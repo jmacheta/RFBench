@@ -1,8 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { applyPreset, openSim, showRail, tileEntry } from "./helpers";
 
-// The docked device panel beside the plots, its width and the dividers' double click.
-
 test.use({ viewport: { width: 1600, height: 900 } });
 test.setTimeout(30_000);
 
@@ -13,7 +11,6 @@ test("the panel lies beside the plots and keeps its width over a reload", async 
   await showRail(page);
   const rail = await widthOf(page, ".rail");
   expect(await widthOf(page, ".plot-zone")).toBeLessThanOrEqual(1600 - rail);
-  // The plots shrink with their tiles: nothing is cut off.
   await expect.poll(async () => (await widthOf(page, ".uplot")) - (await widthOf(page, "section.tile"))).toBeLessThanOrEqual(0);
 
   const divider = page.getByRole("separator", { name: "Resize the device panel" });
@@ -67,7 +64,6 @@ test("a double click on a divider makes the parts equal, nested and between spli
   await page.keyboard.press("Shift+ArrowDown");
   const part = async (at: number): Promise<number> => (await plots.nth(at).boundingBox())!.height;
   expect(await part(0)).toBeGreaterThan((await part(1)) + 60);
-  // The sizes are kept with the tile's settings.
   const stored = await page.evaluate(() => JSON.parse(sessionStorage.getItem("rfb:workspace")!) as { tabs: { root: { settings: { sizes: number[] } } }[] });
   expect(stored.tabs[0].root.settings.sizes[0]).toBeGreaterThan(stored.tabs[0].root.settings.sizes[1]);
   await between.dblclick();

@@ -1,5 +1,4 @@
-// Read, write and run: the device reports nothing but its status, so the answers come from the plugin's copies and a
-// write clamps exactly where the GUI's setter clamps.
+// The device reports nothing but its status: the answers come from the plugin's copies, and a write clamps where the GUI does.
 
 #include "librevna_internal.hpp"
 
@@ -17,7 +16,6 @@ using namespace rfbench::device;
 
 namespace {
 
-// The tolerance of a read-back comparison.
 constexpr double absolute_tolerance = 1e-6;
 constexpr double relative_tolerance = 1e-9;
 bool close_enough(double wanted, double held) { return std::abs(wanted - held) <= absolute_tolerance + (relative_tolerance * std::abs(wanted)); }
@@ -28,8 +26,7 @@ std::string describe_mode(Mode mode) {
   return text;
 }
 
-// The stored table as the schema's table value: the frequency in Hz from the 10 Hz steps, the corrections in dB from
-// the 0.01 dB steps (FW Cal.cpp:15).
+// Hz from 10 Hz steps, dB from 0.01 dB steps (FW Cal.cpp:15).
 device::Table cal_table(std::span<CalPoint const> rows) {
   constexpr double hz_per_step = 10.0;
   constexpr double db_per_step = 0.01;
@@ -47,8 +44,8 @@ device::Table cal_table(std::span<CalPoint const> rows) {
 
 struct LibreVnaDevice::WriteState {
   Values changes;
-  Values before;            // the values before the write
-  Values provenance_before; // the shapes_data values before the write
+  Values before;
+  Values provenance_before;
   std::vector<WriteResult> results;
   std::vector<bool> valid; // the entry passed the checks and is applied
   std::vector<bool> final; // the entry's result is set (rejected or applied)
@@ -97,8 +94,7 @@ Result<Values> LibreVnaDevice::read(std::span<Id const> ids, Progress &progress)
   bool const asks_status =
       everything || std::ranges::any_of(wanted, [](Id const &id) { return id.starts_with("status.") || id.starts_with("temperature."); });
   if(asks_status) {
-    // status.*, temperature.* and read({}) send RequestDeviceStatus and update the copies first; a pending sweep stays
-    // pending and datapoints that arrive during the read join its accumulator.
+    // A pending sweep stays pending: datapoints that arrive during the read join it.
     auto const answer = request(PacketType::RequestDeviceStatus, PacketType::DeviceStatus);
     if(!answer.has_value()) {
       return std::unexpected{answer.error()};
@@ -109,7 +105,6 @@ Result<Values> LibreVnaDevice::read(std::span<Id const> ids, Progress &progress)
     }
     apply_status(status.value(), nullptr);
   }
-  // The stored tables and the frequency correction: the reads fetch them into the copies.
   if(everything || std::ranges::contains(wanted, Id{"calibration.source"})) {
     auto const rows = read_cal_points(PacketType::RequestSourceCal, PacketType::SourceCalPoint, nullptr);
     if(!rows.has_value()) {
@@ -168,7 +163,7 @@ Result<void> LibreVnaDevice::apply_mode(WriteState &state) {
   if(!target.has_value() || target.value() == mode) {
     return {};
   }
-  // The entry switches the copy and sends SetIdle: the device stops every acquisition and switches every output off.
+  // SetIdle stops every acquisition and switches every output off.
   if(auto const done = set_idle(); !done.has_value()) {
     if(done.error().code != Code::device_error) {
       return done;
@@ -185,7 +180,7 @@ Result<void> LibreVnaDevice::apply_mode(WriteState &state) {
   sweeping = false;
   frames_delivered = 0; // the acquisition limit's count starts over with the mode
   mode = target.value();
-  active().output = false; // the tracking generator's enable and the generator output reset with the mode
+  active().output = false; // the outputs reset with the mode
   rebuild_schema();        // at once: a later step of the write may fail, and the mode stays
   state.schema_changed = true;
   state.shaping_sent = true;
@@ -222,7 +217,7 @@ Result<void> LibreVnaDevice::apply_window(WriteState &state) {
     }
     return {};
   }
-  // No command: the plugin computes the window and sends the edges in the next settings packet.
+  // No command: the edges go out in the next settings packet.
   active().start_hz = state.window.start_hz;
   active().stop_hz = state.window.stop_hz;
   couple_rbw();
@@ -247,7 +242,7 @@ Result<void> LibreVnaDevice::send_setting_packet(Packet const &packet, WriteStat
 Result<void> LibreVnaDevice::apply_entries(WriteState &state) {
   std::vector<std::size_t> generator_indices; // the entries the Generator packet sets; a Nack refuses them
   std::vector<std::size_t> reference_indices; // the entries the Reference packet sets
-  // The copies of the two packets' entries: a refused packet leaves the device as it was, and the copies with it.
+  // A refused packet leaves the device as it was, and the copies with it.
   ModeSettings const held = active();
   std::string const held_clock = clock_source;
   std::string const held_output = reference_output;
@@ -272,7 +267,7 @@ Result<void> LibreVnaDevice::apply_entries(WriteState &state) {
     }
     take(found.value());
     if(mode == Mode::gen && setting.id.starts_with("generator.")) {
-      generator_indices.push_back(found.value()); // the packet is the setter: one with all four values
+      generator_indices.push_back(found.value()); // one packet carries all four values
     }
   }
   // The reference is the device's, not a mode's; one Reference packet carries both.
@@ -285,8 +280,7 @@ Result<void> LibreVnaDevice::apply_entries(WriteState &state) {
   }
   if(!generator_indices.empty()) {
     if(auto const done = send_setting_packet(generator_packet(), state, generator_indices); !done.has_value()) {
-      // The device may have taken a switch-on whose Ack was lost: it is not left emitting. An off that is not confirmed
-      // is not off: the output keeps reading on.
+      // The device may have taken a switch-on whose Ack was lost: it is not left emitting. An off that is not confirmed keeps reading on.
       if(held.output) {
         active().output = true;
       } else if(active().output) {
@@ -361,7 +355,7 @@ bool LibreVnaDevice::validate_entries(WriteState &state) {
       continue;
     }
     state.valid.at(index) = true;
-    // A shapes_data entry drops a pending cycle; `continuous` and `acquisition.limit` are copy only.
+    // `continuous` and `acquisition.limit` are copy only and drop no cycle.
     auto const *const known = find_parameter(target_schema.parameters, id);
     shaping = shaping || (known != nullptr && known->shapes_data);
   }
@@ -409,11 +403,11 @@ Result<WriteReport> LibreVnaDevice::write(Values const &changes, Progress &progr
     return std::unexpected{done.error()};
   }
   if(shaping) {
-    // A write with an entry of a shapes_data parameter drops the pending cycle, SetIdle when the device is not idle.
+    // SetIdle when the device is not idle.
     if(auto const dropped = drop_pending(); !dropped.has_value()) {
       return std::unexpected{dropped.error()};
     }
-    trace_hold.clear(); // a shapes_data write resets the hold, as the GUI's ResetLiveTraces does
+    trace_hold.clear(); // as the GUI's ResetLiveTraces does
     sparameter_hold.clear();
   }
   state.window = plan_window(changes, state.valid, HzRange{.low_hz = active().start_hz, .high_hz = active().stop_hz},
@@ -426,8 +420,7 @@ Result<WriteReport> LibreVnaDevice::write(Values const &changes, Progress &progr
   if(auto const done = apply_entries(state); !done.has_value()) {
     return std::unexpected{done.error()};
   }
-  // `continuous` and `acquisition.limit` are copy only and follow the entries; either write starts the acquisition
-  // limit's count over.
+  // Either write starts the acquisition limit's count over.
   if(auto const index = state.find("continuous"); index.has_value()) {
     continuous = std::get<bool>(changes.at(index.value()).second);
     frames_delivered = 0;

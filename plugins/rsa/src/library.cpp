@@ -1,5 +1,4 @@
-// The vendor library seam of the rsa plugin: loading the library and resolving its functions, and mapping its return
-// codes to errors. Nothing here runs at module load or in discovery.
+// Nothing here runs at module load or in discovery.
 
 #include "rsa_internal.hpp"
 
@@ -33,7 +32,7 @@ std::vector<std::string> library_candidates() {
 
 namespace {
 
-// Resolves one function pointer and remembers the first name that is missing (resolve_api).
+// Remembers the first name that is missing.
 struct Resolver {
   std::function<void *(char const *)> find_symbol;
   std::string missing;
@@ -48,7 +47,7 @@ struct Resolver {
 };
 
 #ifdef _WIN32
-// Opens one candidate; its own directory holds the libraries it needs. The handle is never closed.
+// Its own directory holds the libraries it needs. The handle is never closed.
 std::expected<void *, std::string> open_candidate(std::string const &path) {
   // the directory of a full path is searched too; a bare name goes through the default search order
   DWORD const flags = path.find('\\') != std::string::npos ? LOAD_WITH_ALTERED_SEARCH_PATH : 0;
@@ -68,11 +67,11 @@ void *find_function(void *handle, char const *name) {
   return dlsym(handle, name); // NOLINT(concurrency-mt-unsafe): the handle belongs to this open, no other thread uses it yet
 }
 
-// Opens one candidate with the libraries it needs; the handle is never closed.
+// The handle is never closed.
 std::expected<void *, std::string> open_candidate(std::string const &path) {
-  // libusb reads LIBUSB_DEBUG when it initializes, so it is set before anything loads; a value the user set stays.
+  // libusb reads LIBUSB_DEBUG when it initializes; a value the user set stays.
   setenv("LIBUSB_DEBUG", "0", 0); // NOLINT(concurrency-mt-unsafe): nothing else sets the environment
-  // libstdc++ and libusb are needed by libcyusb_shared.so; a missing one shows when that library fails to load.
+  // libcyusb_shared.so needs both; a missing one shows when that library fails to load.
   std::ignore = dlopen("libstdc++.so.6", RTLD_NOW | RTLD_GLOBAL);
   std::ignore = dlopen("libusb-1.0.so.0", RTLD_NOW | RTLD_GLOBAL);
   std::string const cyusb = path.substr(0, path.rfind('/') + 1) + "libcyusb_shared.so";
@@ -128,8 +127,6 @@ device::Result<Api> load_vendor_library(std::vector<std::string> const &candidat
       .code = device::Code::unsupported, .message = "cannot load the Tektronix RSA API (" + errors + "): install it from tek.com", .id = {}}};
 }
 
-// ---- vendor statuses ----
-
 Kind classify(int status) {
   switch(status) {
   case v::errorNotConnected:
@@ -160,7 +157,7 @@ Kind classify(int status) {
   }
 }
 
-// A status that ends a write with an Error instead of rejecting entries.
+// With an Error, instead of rejecting entries.
 bool ends_write(Kind kind) { return kind == Kind::disconnected || kind == Kind::unsupported || kind == Kind::timeout || kind == Kind::transfer; }
 
 Code code_of(Kind kind) {
@@ -189,7 +186,6 @@ Error status_error(Api const &api, std::string_view function, int status, Id id)
   return Error{.code = code_of(classify(status)), .message = status_text(api, function, status), .id = std::move(id)};
 }
 
-// The error of one vendor call: nothing when the status was noError.
 Result<void> RsaDevice::check(std::string_view function, int status, Id const &id) const {
   if(status == v::noError) {
     return {};

@@ -1,6 +1,3 @@
-// The thread of one calibration operation. With a module it switches the standards, takes one sweep of the VNA per
-// standard and computes the error terms; of a manual calibration it takes one standard's sweep. The devices are put back.
-
 #include <algorithm>
 #include <cmath>
 #include <complex>
@@ -130,7 +127,7 @@ Result<measure::Coefficient> DeviceManager::Impl::Sequence::coefficient(std::str
   return out;
 }
 
-// The module's set is chosen and its tables are read: each port's one-port standards, then each pair's through.
+// Each port's one-port standards, then each pair's through.
 Result<void> DeviceManager::Impl::Sequence::read_coefficients(measure::CalibrationInput &input) {
   if(auto const ready = step("reading coefficients"); !ready) {
     return ready;
@@ -167,7 +164,7 @@ Result<void> DeviceManager::Impl::Sequence::read_coefficients(measure::Calibrati
   return {};
 }
 
-// The module is switched and the VNA sweeps once; the sweep has every S-parameter between the calibrated ports.
+// The sweep has every S-parameter between the calibrated ports.
 Result<Frame> DeviceManager::Impl::Sequence::take(std::string const &note, std::map<unsigned, std::string> const &standards,
                                                   measure::CalibrationInput const &input) {
   if(auto const ready = step(note); !ready) {
@@ -194,7 +191,7 @@ Result<Frame> DeviceManager::Impl::Sequence::take(std::string const &note, std::
   return frame;
 }
 
-// Open, short and load, each on every port at once; a port that reads open and short alike is not connected.
+// On every port at once; a port that reads open and short alike is not connected.
 Result<void> DeviceManager::Impl::Sequence::measure_reflections(measure::CalibrationInput &input) {
   for(std::string const standard : {"open", "short", "load"}) {
     std::map<unsigned, std::string> standards;
@@ -223,7 +220,7 @@ Result<void> DeviceManager::Impl::Sequence::measure_reflections(measure::Calibra
   return {};
 }
 
-// Each pair's through, the other ports of the module switched off.
+// The other ports of the module are switched off.
 Result<void> DeviceManager::Impl::Sequence::measure_throughs(measure::CalibrationInput &input) {
   for(auto &thru : input.throughs) {
     auto const ecal_of = [&](unsigned vna_port) { return std::ranges::find(input.ports, vna_port, &measure::PortStandards::vna_port)->ecal_port; };
@@ -364,7 +361,7 @@ Result<nlohmann::json> DeviceManager::Impl::Sequence::calibrate() {
   return result;
 }
 
-// One standard of a manual calibration: the user has connected it, the VNA sweeps it once.
+// The user has connected it; the VNA sweeps it once.
 Result<nlohmann::json> DeviceManager::Impl::Sequence::measure_step() {
   std::vector<device::Id> ids{vna.select.id, vna.continuous.id};
   if(vna.average.has_value()) {
@@ -422,8 +419,7 @@ Result<nlohmann::json> DeviceManager::Impl::Sequence::measure_step() {
   return nlohmann::json{{"step", step_of->id}};
 }
 
-// Both devices as they were: every port of the module `none`, the VNA's settings back. A lost device is skipped.
-// Returns what could not be restored, empty when both are back.
+// Every port of the module `none`, the VNA's settings back; a lost device is skipped. Returns what could not be restored.
 std::string DeviceManager::Impl::Sequence::restore() {
   std::string problem;
   auto const report = [&](Result<void> const &done) {

@@ -3,7 +3,6 @@
   import { numberText, parseQuantity } from "./lib/format";
   import { palette_labels, paletteCss, palettes } from "./lib/waterfall";
 
-  // The colour scale of an image view: its legend and, on the same row, the user's own range and the palette.
   let {
     range,
     unit,
@@ -12,9 +11,9 @@
     onRange,
     onPalette,
   }: {
-    range: Range | null; // the shown scale, null before the first frame
+    range: Range | null; // null before the first frame
     unit: string;
-    manual: boolean; // the user's own range applies
+    manual: boolean;
     palette: string;
     onRange: (range: Range | null) => void; // null returns to the held scale
     onPalette: (palette: string) => void;
@@ -22,7 +21,6 @@
 
   const shown = (value: number | undefined): string => (value === undefined ? "" : numberText(+value.toPrecision(6)));
 
-  /** Takes a typed end of the scale; a text that is no number, or an empty scale, changes nothing. */
   function type(end: "min" | "max", input: HTMLInputElement): void {
     const typed = parseQuantity(input.value, unit);
     const next = range === null ? null : { ...range, [end]: typed.ok ? typed.value : NaN };

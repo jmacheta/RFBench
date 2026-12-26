@@ -4,8 +4,6 @@
   import type { PlaceOps } from "./tile_ops";
   import { minSize, shownOf, type LayoutNode, type Tile } from "./lib/layout";
 
-  // A node of the layout tree: a split lays its children out by their weights with a divider between neighbours; a tile
-  // or a group is a place, whose element the workspace puts the shown tile into. A group has a strip of tabs above it.
   let {
     node,
     path = [],
@@ -18,7 +16,6 @@
     onResize: (path: number[], sizes: number[]) => void;
   } = $props();
 
-  /** The arrows step through the tabs of a strip. */
   function onTabKeydown(event: KeyboardEvent, tiles: Tile[], at: number): void {
     const step = event.altKey ? 0 : event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
     if (step === 0) {

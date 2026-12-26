@@ -1,5 +1,4 @@
-// The frame codec: one Frame as a binary message — a uint32 length, the compact JSON header and the channels' float32
-// data — with its axes, its ISO 8601 UTC times, and the error object the protocol answers with.
+// A uint32 length, the compact JSON header, then the channels' float32 data.
 #include <array>
 #include <bit>
 #include <charconv>
@@ -18,15 +17,13 @@
 namespace rfbench::device {
 namespace {
 
-// The message framing: a uint32 header length, then the header text, then the channels' data.
 constexpr std::uint32_t length_field_bytes = 4;
 constexpr std::uint32_t byte_bits = 8;
 constexpr std::uint32_t float32_bytes = 4;
-// The most a header's pad can add: a length is padded up to a multiple of 4.
+// A length is padded up to a multiple of 4.
 constexpr std::uint32_t max_pad_bytes = 3;
 
-// Hinnant's civil-date algorithm: the Gregorian cycle of 400 years holds 146097 days, a century 36524, four years 1460,
-// a year 365; the algorithm's day zero (0000-03-01) is 719468 days before the Unix epoch.
+// Hinnant's civil-date algorithm: day zero (0000-03-01) is 719468 days before the Unix epoch.
 constexpr std::int64_t era_years = 400;
 constexpr std::int64_t era_days = 146097;
 constexpr std::int64_t era_last_day = era_days - 1;
@@ -35,17 +32,16 @@ constexpr std::int64_t four_year_days = 1460;
 constexpr std::int64_t year_days = 365;
 constexpr std::int64_t epoch_shift = 719468;
 constexpr std::int64_t months_per_year = 12;
-// The algorithm counts the months from March and groups them in fives of 30/31 days: 153 days in five months.
+// Months count from March, in fives of 30/31 days.
 constexpr std::int64_t march_month_days = 153;
 constexpr std::int64_t months_in_group = 5;
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the one caller passes the named locals year, month and day in calendar order
 std::int64_t days_from_civil(std::int64_t year, std::int64_t month, std::int64_t day) {
-  // The year runs from March: January and February belong to the year that started the previous March.
+  // January and February belong to the year that started the previous March.
   auto const shifted_year = month >= 3 ? year : year - 1;
   auto const era = (shifted_year >= 0 ? shifted_year : shifted_year - (era_years - 1)) / era_years;
   auto const year_of_era = shifted_year - (era * era_years);
-  // The month counted from March, 0..11, then the days before it in that March-based year.
   auto const month_of_march = (month >= 3 ? month : month + months_per_year) - 3;
   auto const days_before_month = ((march_month_days * month_of_march) + 2) / months_in_group;
   auto const day_of_year = days_before_month + day - 1;
@@ -74,7 +70,7 @@ Result<std::chrono::system_clock::time_point> parse_iso_utc(std::string_view tex
     }
     return value;
   };
-  // The fixed layout of "YYYY-MM-DDTHH:MM:SS.ffffffZ": the start and the width of every field, and the separators.
+  // "YYYY-MM-DDTHH:MM:SS.ffffffZ"
   constexpr std::size_t year_start = 0;
   constexpr std::size_t year_width = 4;
   constexpr std::size_t two_digits = 2;
@@ -141,7 +137,7 @@ Result<std::chrono::system_clock::time_point> parse_iso_utc(std::string_view tex
   }
   auto const seconds =
       (days_from_civil(*year, *month, *day) * seconds_per_day) + (*hour * seconds_per_hour) + (*minute * seconds_per_minute) + *second;
-  // The system clock holds nanoseconds: refuse a time whose seconds and fraction cannot convert without overflow.
+  // The system clock holds nanoseconds: a time that cannot convert without overflow is refused.
   constexpr std::int64_t nanos_max = std::numeric_limits<std::int64_t>::max();
   constexpr std::int64_t seconds_limit = nanos_max / nanos_per_second;
   if(seconds > seconds_limit || seconds < -seconds_limit ||
@@ -239,7 +235,6 @@ float read_float32_le(std::string_view bytes, std::size_t offset) {
   return std::bit_cast<float>(bits);
 }
 
-// The channels of a header: one object each, real or complex, appended to the frame in order.
 Result<void> channels_from_header(nlohmann::json const &header, Frame &frame) {
   auto const channels_member = required_field(header, "channels");
   if(!channels_member.has_value()) {
@@ -273,7 +268,6 @@ Result<void> channels_from_header(nlohmann::json const &header, Frame &frame) {
   return {};
 }
 
-// The header fields that are not the channels: the identity, the axes, the values and the flags of the frame.
 Result<void> frame_fields_from_header(nlohmann::json const &header, Frame &frame) {
   auto const stream = field_string(header, "stream");
   if(!stream.has_value()) {
@@ -360,7 +354,7 @@ Result<void> frame_fields_from_header(nlohmann::json const &header, Frame &frame
   if(!overload.has_value()) {
     return std::unexpected(overload.error());
   }
-  frame.complete = header.contains("complete") ? *complete : true; // missing: the C++ default, a frame that is whole
+  frame.complete = header.contains("complete") ? *complete : true;
   frame.gap = *gap;
   frame.uncalibrated = *uncalibrated;
   frame.overload = *overload;
@@ -383,14 +377,13 @@ Result<void> frame_fields_from_header(nlohmann::json const &header, Frame &frame
   return {};
 }
 
-// The channels' data after the header: every channel holds x.count values (× y.count with a y), four or eight bytes each.
 Result<void> channel_data_from_message(std::string_view bytes, Frame &frame, std::size_t data_start) {
   auto const x_count = axis_count(frame.x);
   auto const y_count = frame.y.has_value() ? axis_count(*frame.y) : 1;
   if(bytes.size() < data_start) {
     return std::unexpected(invalid("a frame message is truncated before its data"));
   }
-  // The data size is checked against the message while it accumulates, so no product of the axis counts can wrap.
+  // Checked while it accumulates, so no product of the axis counts can wrap.
   auto const available = bytes.size() - data_start;
   constexpr std::uint64_t uint64_max = std::numeric_limits<std::uint64_t>::max();
   std::uint64_t expected = 0;
@@ -480,7 +473,7 @@ std::string_view outcome_name(Outcome outcome) {
   return "rejected"; // unreachable: every Outcome is listed
 }
 
-// Frame times: ISO 8601 UTC with microseconds, "2026-12-10T10:42:54.123456Z"; the civil-date arithmetic is Hinnant's.
+// "2026-12-10T10:42:54.123456Z"
 std::string format_iso_utc(std::chrono::system_clock::time_point const &time) {
   auto const total_micros = std::chrono::duration_cast<std::chrono::microseconds>(time.time_since_epoch()).count();
   auto const floor_div = [](std::int64_t value, std::int64_t divisor) {
@@ -498,7 +491,7 @@ std::string format_iso_utc(std::chrono::system_clock::time_point const &time) {
   std::int64_t month = 0;
   std::int64_t day = 0;
   {
-    // The inverse of days_from_civil: the day number back to its civil date.
+    // The inverse of days_from_civil.
     auto const shifted = days + epoch_shift;
     auto const era = floor_div(shifted, era_days);
     auto const day_of_era = shifted - (era * era_days);
@@ -559,7 +552,7 @@ std::string encode_frame(Frame const &frame, std::string_view device, nlohmann::
   }
   auto const text = header.dump();
 
-  // The wire's data is little-endian float32, the memory layout of every supported host, so a channel is copied whole.
+  // The data is copied whole: the wire is little-endian float32.
   static_assert(std::endian::native == std::endian::little);
   auto const bytes_of = [](Channel const &channel) {
     return std::visit([](auto const &data) { return std::as_bytes(std::span{data}); }, channel.data);

@@ -1,5 +1,4 @@
-// The level calibration over a DeviceManager with the sim module: a simulated generator cabled to a simulated receiver
-// whose response is known, so that K, the shown dBm and every safety path can be checked.
+// A simulated generator cabled to a simulated receiver whose response is known.
 
 #include <gtest/gtest.h>
 
@@ -35,7 +34,7 @@ using nlohmann::json;
 constexpr auto limit = std::chrono::seconds(60);
 constexpr double cable_loss_db = 20; // of the simulated cable
 
-// What the simulated receiver's K is with its gains at 10 dB each, on antenna a.
+// With the gains at 10 dB each, on antenna a.
 double k_of(double freq_hz) { return -10 + (10 * std::log10(freq_hz / 1e8)); }
 
 class LevelTest : public ::testing::Test {
@@ -65,7 +64,7 @@ protected:
     return who;
   }
 
-  // Every message goes through here: events of the main client are kept, its frames too.
+  // Events of the main client are kept, its frames too.
   std::optional<json> next(ClientId const &who, std::chrono::milliseconds timeout) {
     auto const outgoing = manager->queue(who)->pop(timeout);
     if(!outgoing) {
@@ -124,7 +123,7 @@ protected:
     return result.value("values", json::object()).value(parameter, json{});
   }
 
-  // The receiver in its IQ mode and the generator, which is left in its analyzer mode: the calibration switches it.
+  // The generator is left in its analyzer mode: the calibration switches it.
   void bench(std::string const &sdr_options = "cable=1") {
     sdr = open("sim:analyzer?" + sdr_options);
     generator = open("sim:analyzer?speed=20");
@@ -139,7 +138,7 @@ protected:
     return params;
   }
 
-  // The operation.done of an operation; `prompted` answers each prompt of a generator set by hand.
+  // `prompted` answers each prompt of a generator set by hand.
   json done(std::string const &operation, std::function<void(json const &)> const &prompted = {}) {
     std::size_t seen = 0;
     auto const end = std::chrono::steady_clock::now() + limit;
@@ -164,7 +163,6 @@ protected:
     return done(operation);
   }
 
-  // The first curve of a stored calibration.
   json exported_curve(std::string const &name) {
     auto const file = ok("calibration.level.export", {{"device", sdr}, {"name", name}})["file"];
     auto const bytes = std::get<device::Bytes>(device::value_from_json(file, device::Type::bytes).value());
@@ -175,7 +173,6 @@ protected:
     return json::parse(text)["curves"][0];
   }
 
-  // Waits for the first progress of an operation that is under way.
   std::string running(json params) {
     std::string const operation = ok("calibration.level.run", std::move(params)).value("operation", std::string{});
     EXPECT_TRUE(
@@ -195,7 +192,7 @@ protected:
     EXPECT_EQ(value(sdr, "gain.pga"), 10);
   }
 
-  // The latest computed spectrum's highest level and unit, taken after `settled` further frames.
+  // Of the latest computed spectrum, after `settled` further frames.
   std::pair<double, std::string> peak() {
     constexpr int settled = 4;
     for(int count = 0; count < settled; ++count) {
@@ -213,7 +210,7 @@ protected:
     return {std::ranges::max(levels), frame->channels.front().unit};
   }
 
-  // The generator at a level and frequency, the receiver a quarter of its rate below.
+  // The receiver a quarter of its rate below.
   void tone(double freq_hz, double level) {
     write(generator, json::array({json::array({"mode", "generator"})}));
     write(generator, json::array({json::array({"generator.frequency", freq_hz}), json::array({"generator.level", level}),
@@ -247,7 +244,7 @@ TEST_F(LevelTest, ACalibrationMeasuresKAndTheFramesReadTheGeneratorsLevel) {
     EXPECT_TRUE(point["flags"].empty()) << point.dump();
   }
 
-  // The steps: at both ends of the grid and, this receiver's being the same everywhere, at one midpoint, in order.
+  // At both ends of the grid and at one midpoint, in order.
   std::vector<double> stepped;
   for(auto const &table : curve["gains"]) {
     if(table["element"] == "gain.lna") {
@@ -257,7 +254,7 @@ TEST_F(LevelTest, ACalibrationMeasuresKAndTheFramesReadTheGeneratorsLevel) {
   ASSERT_EQ(stepped.size(), 3U) << curve["gains"].dump();
   EXPECT_TRUE(std::ranges::is_sorted(stepped));
 
-  // What is shown, at a frequency and gains no point was measured at.
+  // At a frequency and gains no point was measured at.
   ok("device.watch", {{"device", sdr}, {"streams", {{"rx.spectrum", "latest"}}}});
   tone(3.3e8, -33);
   auto shown = peak();
@@ -402,7 +399,6 @@ TEST_F(LevelTest, ShuttingDownRestoresTheGenerator) {
   bench();
   running(request({{"points", 40}, {"max_points", 40}}));
   manager.reset(); // joins the run, which restores through the still running devices
-  // The simulated cable is off once its generator was told so.
   start();
   sdr = open("sim:analyzer?cable=1");
   write(sdr, json::array({json::array({"mode", "iq"})}));
@@ -430,7 +426,7 @@ TEST_F(LevelTest, FilesAreKeptListedRenamedImportedAndLoadedAgain) {
   EXPECT_EQ(code_of(call("calibration.level.import", named({{"name", "bad"}, {"file", bytes_of("{\"format\":\"else\"}")}}))), "bad_request");
 
   ok("calibration.level.load", named({{"name", "table"}}));
-  // A recording says which calibration holds for it and K of each channel at its center: the table's -20 to 0 dB at 3e8 Hz.
+  // K of each channel at its center: the table's -20 to 0 dB at 3e8 Hz.
   ok("device.watch", {{"device", sdr}, {"streams", {{"rx", "all"}}}});
   ok("record.start", {{"device", sdr}, {"seconds", 0.1}});
   ASSERT_TRUE(
@@ -459,7 +455,6 @@ TEST_F(LevelTest, FilesAreKeptListedRenamedImportedAndLoadedAgain) {
   bench("cable=1&rx_channels=2");
   EXPECT_EQ(ok("calibration.level.list", named(json::object()))["active"], "cable");
 
-  // A damaged file is refused with its reason.
   std::filesystem::path file;
   for(auto const &entry : std::filesystem::recursive_directory_iterator{data}) {
     if(entry.path().filename() == "cable.json") {

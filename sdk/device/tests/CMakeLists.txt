@@ -1,5 +1,4 @@
-# The device model: values, addresses, error mapping and the plugin module loader (rfbench_ut_device), and the runner
-# (rfbench_ut_runner). The two test modules stay in this directory (OUTPUT_DIRECTORY) so that rfb never loads them.
+# the two test modules stay in this directory so that rfb never loads them
 rfbench_add_plugin(abi_ok SOURCES module_abi_ok.cpp OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 rfbench_add_plugin(abi_wrong SOURCES module_abi_wrong.cpp OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 

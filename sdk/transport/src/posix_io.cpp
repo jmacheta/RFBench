@@ -32,7 +32,7 @@ Result<bool> wait_for(int descriptor, short events, std::chrono::milliseconds ti
         std::max(std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()), std::chrono::milliseconds{0});
     ready = ::poll(&request, 1, static_cast<int>(left.count()));
     if(ready >= 0 || errno != EINTR) {
-      break; // a signal does not shorten the wait: only an interrupted poll is repeated
+      break; // only an interrupted poll is repeated
     }
   }
   if(ready < 0) {

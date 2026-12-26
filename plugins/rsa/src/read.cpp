@@ -1,6 +1,3 @@
-// The read of the rsa plugin: the read-back list the Gets run in, and read(ids), which reads the groups its ids need
-// after finishing a pending acquisition.
-
 #include "rsa_internal.hpp"
 
 #include <array>
@@ -16,7 +13,7 @@ namespace rfbench::plugins::rsa {
 
 using namespace rfbench::device;
 
-// One Get of the read-back list that stores what it reads: the group that asks for it and the id an error names.
+// The id is the one an error names.
 struct Get {
   GroupFlags group;
   char const *function;
@@ -26,7 +23,6 @@ struct Get {
 
 namespace {
 
-// The settings up to the trace types, in the order of the read-back list.
 constexpr std::array<Get, 6> setting_gets = {{
     {.group = center_group,
      .function = "CONFIG_GetCenterFreq",
@@ -62,7 +58,6 @@ constexpr std::array<Get, 6> setting_gets = {{
      .call = [](Api const &api, ReadBack &back) { return static_cast<int>(api.CONFIG_GetRFPreampEnable(&back.preamp)); }},
 }};
 
-// The trigger Gets, between the settings and the generator Gets.
 constexpr std::array<Get, 5> trigger_gets = {{
     {.group = trigger_group,
      .function = "TRIG_GetTriggerMode",
@@ -86,7 +81,6 @@ constexpr std::array<Get, 5> trigger_gets = {{
      .call = [](Api const &api, ReadBack &back) { return static_cast<int>(api.TRIG_GetTriggerPositionPercent(&back.trigger_position_percent)); }},
 }};
 
-// The status readings.
 constexpr std::array<Get, 3> status_gets = {{
     {.group = over_temperature_group,
      .function = "DEVICE_GetOverTemperatureStatus",
@@ -102,7 +96,6 @@ constexpr std::array<Get, 3> status_gets = {{
      .call = [](Api const &api, ReadBack &back) { return static_cast<int>(api.ALIGN_GetAlignmentNeeded(&back.alignment_needed)); }},
 }};
 
-// The GNSS frequency correction (mode, state, quality) and the time alignment (enable, state).
 constexpr std::array<Get, 4> correction_gets = {{
     {.group = correction_group,
      .function = "CONFIG_GetModeGnssFreqRefCorrection",
@@ -125,7 +118,6 @@ constexpr std::array<Get, 4> correction_gets = {{
      .call = [](Api const &api, ReadBack &back) { return static_cast<int>(api.CONFIG_GetStatusGnssTimeRefAlign(&back.time_aligned)); }},
 }};
 
-// The reference time source.
 constexpr std::array<Get, 1> reference_time_gets = {{
     {.group = reference_time_group,
      .function = "REFTIME_GetReferenceTimeSource",
@@ -135,8 +127,7 @@ constexpr std::array<Get, 1> reference_time_gets = {{
 
 } // namespace
 
-// Calls the Gets of the groups in the order of the read-back list: the settings first, then the trigger, then the
-// generator, then the status readings.
+// In the order of the read-back list: the settings, the trigger, the generator, the status.
 Result<void> RsaDevice::refresh(GroupFlags groups) {
   for(auto const step : {&RsaDevice::refresh_settings, &RsaDevice::refresh_stream, &RsaDevice::refresh_trigger, &RsaDevice::refresh_outputs,
                          &RsaDevice::refresh_status, &RsaDevice::refresh_reference, &RsaDevice::refresh_gnss, &RsaDevice::refresh_platform}) {
@@ -147,7 +138,7 @@ Result<void> RsaDevice::refresh(GroupFlags groups) {
   return {};
 }
 
-// The Gets of a table whose group is asked for, in its order, up to the first that fails.
+// In the table's order, up to the first that fails.
 Result<void> RsaDevice::run_gets(std::span<Get const> gets, GroupFlags groups) {
   for(Get const &get : gets) {
     if((groups & get.group) == 0) {
@@ -160,7 +151,6 @@ Result<void> RsaDevice::run_gets(std::span<Get const> gets, GroupFlags groups) {
   return {};
 }
 
-// The IQ stream's bandwidth and rate; read only in the mode that has them.
 Result<void> RsaDevice::refresh_stream(GroupFlags groups) {
   if((groups & stream_group) == 0 || mode != Mode::iq) {
     return {};
@@ -230,8 +220,7 @@ constexpr std::size_t max_pending_nmea_bytes = 4096; // a stream without a line 
 
 } // namespace
 
-// The frequency reference: the source and, while the library says the external reference is not enabled (3010), no
-// rate.
+// No rate while the library says the external reference is not enabled (3010).
 Result<void> RsaDevice::refresh_reference(GroupFlags groups) {
   if((groups & clock_group) == 0) {
     return {};
@@ -252,8 +241,7 @@ Result<void> RsaDevice::refresh_reference(GroupFlags groups) {
   return {};
 }
 
-// The GNSS receiver: the switch, the satellite system and the position while it is on, then the two corrections. The
-// Gets of a unit without GNSS are never called.
+// The Gets of a unit without GNSS are never called.
 Result<void> RsaDevice::refresh_gnss(GroupFlags groups) {
   if(!gnss_installed) {
     return {};
@@ -271,7 +259,7 @@ Result<void> RsaDevice::refresh_gnss(GroupFlags groups) {
   return run_gets(correction_gets, groups);
 }
 
-// The receiver switch and, while it is on, the satellite system; a receiver that is off has no system and no position.
+// A receiver that is off has no system and no position.
 Result<void> RsaDevice::refresh_receiver() {
   int const status = api.GNSS_GetEnable(&read_back.gnss_enabled);
   if(classify(status) == Kind::unavailable) {
@@ -299,8 +287,7 @@ Result<void> RsaDevice::refresh_receiver() {
   return {};
 }
 
-// Reads the receiver's message buffer (the bytes since the last call) and takes the position from the last complete GGA
-// sentence in it; a status of the unavailable set is no data.
+// The buffer holds the bytes since the last call; a status of the unavailable set is no data.
 Result<void> RsaDevice::read_nav_messages() {
   int length = 0;
   char const *message = nullptr;
@@ -337,7 +324,7 @@ Result<void> RsaDevice::read_nav_messages() {
   return {};
 }
 
-// The reference time source and the power status; the power Get is made only on a unit that answered it at open.
+// The power Get is made only on a unit that answered it at open.
 Result<void> RsaDevice::refresh_platform(GroupFlags groups) {
   if(auto const read = run_gets(reference_time_gets, groups); !read.has_value()) {
     return std::unexpected{read.error()};

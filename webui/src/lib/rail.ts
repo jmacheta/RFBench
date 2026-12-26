@@ -1,15 +1,9 @@
-/**
- * The device panel: which devices get a card, and the state chips of a card (the correction or
- * calibration state and the run state). Pure functions, no Svelte.
- */
-
 
 import type { OpenDevice } from "./devices";
 import type { Tile } from "./layout";
 import { calibrationChipText } from "./calibration";
 import type { JsonValue, SchemaJson, SchemaParameter } from "./panel";
 
-/** One card of the rail: an open device by its session id, or a "not open" address a tile names. */
 export interface RailCard {
   open: boolean;
   id: string | null;
@@ -17,16 +11,7 @@ export interface RailCard {
   name: string;
 }
 
-/**
- * The cards of the panel: every open device in the server's list order, then the addresses the tab's tiles name that are
- * not open, in the tiles' order. An address the server has open twice (a leftover of another run) keeps the first device
- * of the list, the one its tiles resolve to.
- *
- * @param tiles the tiles of the active tab
- * @param devices the open devices of this server run
- *
- * @return the cards in panel order
- */
+/** The server's order, then the addresses the tab's tiles name that are not open; of an address opened twice the first device. */
 export function railCards(tiles: Tile[], devices: OpenDevice[]): RailCard[] {
   const open: RailCard[] = [];
   for (const device of devices) {
@@ -45,15 +30,7 @@ export function railCards(tiles: Tile[], devices: OpenDevice[]): RailCard[] {
 
 const device_colors = 6;
 
-/**
- * The colour that marks a device in the panel and in its tiles: its own for good, unless an open device seen earlier has it.
- *
- * @param seen the addresses of the devices this browser saw, the first seen first
- * @param address the device's address
- * @param open the addresses of the open devices
- *
- * @return a CSS colour, the dim text colour for a device never seen
- */
+/** Its own for good, unless an open device seen earlier has it. */
 export function deviceColor(seen: string[], address: string, open: string[] = []): string {
   const index = seen.indexOf(address);
   if (index < 0) {
@@ -73,45 +50,25 @@ export function deviceColor(seen: string[], address: string, open: string[] = []
   return "var(--text-dim)";
 }
 
-/** One state chip of a card: its id, the text and whether it is a correction chip (the accent colour). */
+/** `cal` marks a correction chip. */
 export interface StateChip {
   id: string;
   label: string;
   cal: boolean;
-  /** The device transmits: the warning colour. */
+  /** the device transmits */
   warn?: boolean;
-  /** The tooltip, where the label is short of it. */
+  /** where the label is short of it */
   title?: string;
 }
 
-/**
- * Whether a generator or transmitter output of the device is on.
- *
- * @param schema the schema as `device.schema` carries it
- * @param values the current device values
- *
- * @return true when a parameter tagged `generator.output` is true
- */
 export function outputOn(schema: SchemaJson | null, values: Record<string, JsonValue>): boolean {
   return (schema?.parameters ?? []).some((parameter) => parameter.tag === "generator.output" && values[parameter.id] === true);
 }
 
-/** Whether the value of a `device.fault` parameter says something is wrong. */
 export function isFault(value: JsonValue | undefined): boolean {
   return value === true || (typeof value === "string" && value !== "");
 }
 
-/**
- * The state chips of a card, from the schema and the values alone: the correction or calibration state when the schema
- * carries `vna.calibration` or a `correction.transducer` state, and the run state — continuous or stopped, or streaming
- * for a device that only has iq streams.
- *
- * @param schema the schema as `device.schema` carries it
- * @param values the current device values
- * @param uncalibrated the flag of the last frame
- *
- * @return the chips in rail order, empty when the schema says nothing
- */
 export function stateChips(schema: SchemaJson | null, values: Record<string, JsonValue>, uncalibrated = false): StateChip[] {
   if (schema === null) {
     return [];
@@ -121,7 +78,7 @@ export function stateChips(schema: SchemaJson | null, values: Record<string, Jso
   if (outputOn(schema, values)) {
     chips.push({ id: "output", label: "output on", cal: false, warn: true, title: "The generator output is on" });
   }
-  // A fault the device reports: a flag that is set, or a text that says why.
+  // A flag that is set, or a text that says why.
   for (const parameter of parameters.filter((candidate: SchemaParameter) => candidate.tag === "device.fault")) {
     const value = values[parameter.id];
     if (isFault(value)) {
@@ -145,8 +102,7 @@ export function stateChips(schema: SchemaJson | null, values: Record<string, Jso
   } else if ((schema.streams ?? []).some((stream) => stream.kind === "iq")) {
     chips.push({ id: "state", label: "streaming", cal: false });
   }
-  // The position chip of the `device.position` tag: the fix label with the satellite count, no chip while no fix is
-  // valid.
+  // No chip while no fix is valid.
   const fixParameter = parameters.find((parameter: SchemaParameter) => parameter.tag === "device.position" && parameter.id.endsWith(".fix"));
   const fixValue = fixParameter === undefined ? undefined : values[fixParameter.id];
   const label = typeof fixValue === "string" && fixValue !== "none" ? (fixParameter?.choices ?? []).find((choice) => choice.id === fixValue)?.label ?? fixValue : "";

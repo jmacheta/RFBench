@@ -9,7 +9,7 @@ export default defineConfig({
     emptyOutDir: true,
   },
   test: {
-    // The Playwright specs under e2e/ belong to `npm run test:e2e`, not to Vitest.
+    // The Playwright specs under e2e/ belong to `npm run test:e2e`.
     include: ["src/**/*.test.ts"],
   },
 });

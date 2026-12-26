@@ -1,6 +1,3 @@
-// The actions of the fsh plugin: single_sweep and the three device marker results, each one synchronised sweep under
-// marker 1 with the device put back as the action found it.
-
 #include "fsh_internal.hpp"
 
 #include <algorithm>
@@ -22,18 +19,14 @@ using namespace std::chrono_literals;
 
 namespace {
 
-// The five marker values a marker result action saves before it changes anything and puts back after it.
 constexpr std::string_view marker_save_query =
     "CALC:MARK1:STAT?;:CALC:MARK1:COUN:STAT?;:CALC:MARK1:FUNC:NOIS:STAT?;:CALC:MARK1:FUNC:NDBD:STAT?;:CALC:MARK1:FUNC:NDBD?";
-// The no-value sentinel the marker result queries answer when the FSH finds no value (99.1e+36), as the battery query
-// does.
+// The FSH answers 99.1e+36 when it finds no value.
 constexpr double marker_no_value = 9.9e37;
 constexpr auto counter_reask_delay = std::chrono::milliseconds(500); // the count lands about 0.5 s after the sweep
-// The values of the save line: the marker and the three function states and the N dB distance.
 constexpr std::size_t marker_save_fields = 5;
 
-// The number a marker result query answers: nothing inside a Result for the no-value sentinel, an error for text that
-// is no number.
+// Nothing for the no-value sentinel, an error for text that is no number.
 Result<std::optional<double>> parse_marker_number(std::string_view text) {
   auto const value = parse_number(text);
   if(!value.has_value()) {
@@ -45,14 +38,13 @@ Result<std::optional<double>> parse_marker_number(std::string_view text) {
   return value;
 }
 
-// The two numbers of a marker result action: the frequency the marker goes to and, for ndb_down, the distance.
+// The distance is for ndb_down.
 struct MarkerNumbers {
   double frequency_hz = 0;
   double distance_db = 0;
 };
 
-// The arguments of a marker result action: `frequency` a finite number, `db` (only `ndb_down`) a finite number; the
-// error names the argument.
+// The error names the argument.
 Result<void> parse_marker_arguments(Id const &action, Values const &arguments, MarkerNumbers &numbers) {
   auto const argument = [&](char const *name) -> Result<double> {
     auto const found = std::ranges::find_if(arguments, [&](auto const &entry) { return entry.first == name; });
@@ -80,7 +72,6 @@ Result<void> parse_marker_arguments(Id const &action, Values const &arguments, M
   return {};
 }
 
-// One parsed number as the action's result value: the no-value sentinel becomes a Value without a value.
 Result<Value> one_value(Result<std::optional<double>> parsed) {
   if(!parsed.has_value()) {
     return std::unexpected(parsed.error());
@@ -135,7 +126,6 @@ Result<Values> FshDevice::run(Id const &action, Values const &arguments, Progres
   return std::unexpected(Error{.code = Code::invalid_argument, .message = "fsh: no such action", .id = action});
 }
 
-// The five marker values of the save line; a field that is no 0 or 1, or no five values, is a device error.
 Result<MarkerState> FshDevice::parse_marker_save(std::string_view reply) {
   auto const bad = [&](std::string const &why) { return std::unexpected(device_error(why + ": '" + std::string{reply} + "'")); };
   auto const parts = split(reply, ';');
@@ -158,10 +148,7 @@ Result<MarkerState> FshDevice::parse_marker_save(std::string_view reply) {
       .marker = flags[0], .counter = flags[1], .noise = flags[2], .ndb = flags[3], .ndb_distance_db = *distance, .position_hz = std::nullopt};
 }
 
-// The device back as the action found it: the marker, the three function states and the N dB distance, then the sweep
-// state — all unchecked, the action's own writes are the only ones the device keeps. The N dB distance goes before its
-// state, as the switch-on does: the distance write leaves `STAT?` at 0, so the state write last restores the found
-// state whatever the distance write does to it.
+// Unchecked writes. The N dB distance goes before its state: the distance write leaves `STAT?` at 0.
 void FshDevice::restore_marker_state(MarkerState const &found, bool continuous_before) {
   std::ignore = scpi.write(std::string{"CALC:MARK1 "} + (found.marker ? "ON" : "OFF"));
   if(found.position_hz.has_value()) {
@@ -176,9 +163,7 @@ void FshDevice::restore_marker_state(MarkerState const &found, bool continuous_b
   }
 }
 
-// The sweep of a marker action synchronised to its end: *ESR? polled in slices with the stop checked between them, the
-// progress reported every 200 ms, the wait for a signal trigger bounded only by the user, and the limit max(floor, 2 ×
-// T) otherwise.
+// The wait for a signal trigger is bounded only by the user, any other by max(floor, 2 × T).
 Result<void> FshDevice::wait_marker_sweep(Progress &progress) {
   bool const waiting = waits_for_trigger(settings.trigger_source);
   double const estimate_s = static_cast<double>(std::max<std::int64_t>(1, settings.sweep_count)) * (settings.sweep_time_s + sweep_overhead_s);
@@ -214,9 +199,6 @@ Result<void> FshDevice::wait_marker_sweep(Progress &progress) {
   }
 }
 
-// The result queries of a marker action, each one safe in the state the sweep just left the device in: the counter's
-// count asked once more after 500 ms when the first answer is the sentinel, the two N dB crossings from one reply and
-// the bandwidth from the other.
 Result<Values> FshDevice::read_marker_results(Id const &action, Progress &progress) {
   if(action == "frequency_counter") {
     auto const count = ask("CALC:MARK1:COUN:FREQ?");
@@ -224,7 +206,7 @@ Result<Values> FshDevice::read_marker_results(Id const &action, Progress &progre
       return std::unexpected(count.error());
     }
     auto number = parse_marker_number(*count);
-    if(number.has_value() && !number->has_value()) { // the sentinel: the count lands about 0.5 s later, asked once more
+    if(number.has_value() && !number->has_value()) { // the count lands about 0.5 s later, asked once more
       if(auto const ok = wait_for(progress, counter_reask_delay); !ok.has_value()) {
         return std::unexpected(ok.error());
       }
@@ -261,8 +243,7 @@ Result<Values> FshDevice::read_marker_results(Id const &action, Progress &progre
   return parse_ndb_results(*crossings, *width);
 }
 
-// One marker result action: the arguments checked, the marker state saved, the function on, one sweep synchronised to
-// its end under marker 1, the result read and the device put back as the action found it.
+// One synchronised sweep under marker 1, then the device goes back as the action found it.
 Result<Values> FshDevice::run_marker_action(Id const &action, Values const &arguments, Progress &progress) {
   MarkerNumbers numbers;
   if(auto const parsed = parse_marker_arguments(action, arguments, numbers); !parsed.has_value()) {

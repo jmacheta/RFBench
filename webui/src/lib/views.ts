@@ -1,60 +1,37 @@
-/**
- * The view registry: which views exist and which of them a stream offers, decided from the stream's shape and the
- * schema's tags, never from a device name. The Svelte component of each view is bound to its id in
- * `src/view_components.ts`, so these pure parts load without the browser.
- */
+/** Decided from the stream's shape and the schema's tags, never from a device name. */
 
 import type { Offer } from "./layout";
 import type { SchemaJson, SchemaStream } from "./panel";
 import { isImage } from "./spectral2d";
 import { isSParameterStream } from "./vna";
 
-/** One view: its id (kept in layout files), its label and the test for a stream it can show. */
+/** The id is kept in layout files. */
 export interface ViewDef {
   id: string;
   label: string;
   accepts: (schema: SchemaJson, stream: SchemaStream) => boolean;
 }
 
-/**
- * Whether a stream is a trace stream with something to draw: kind `trace` (the default) and not a channel list that is
- * empty. Its frames may be one- or two-dimensional.
- *
- * @param _schema the schema the stream belongs to
- * @param stream the stream
- *
- * @return true for a trace stream
- */
+/** A channel list that is empty has nothing to draw; the frames may be two-dimensional. */
 function isTrace(_schema: SchemaJson, stream: SchemaStream): boolean {
   return (stream.kind ?? "trace") === "trace" && (stream.channels === undefined || stream.channels.length > 0);
 }
 
-/** The computed streams of an IQ stream, by the end of their ids. */
+/** By the end of the computed streams' ids. */
 const iq_kinds = ["time", "constellation", "demod", "audio"] as const;
 
-/**
- * Which of the server's views of IQ a stream is: the values over time, the constellation, the demodulated signal or its
- * spectrum; "" for any other stream.
- *
- * @param stream the stream
- *
- * @return "time", "constellation", "demod", "audio" or ""
- */
+/** "" for any other stream */
 export function iqKind(stream: SchemaStream): (typeof iq_kinds)[number] | "" {
   return (stream.source === undefined ? undefined : iq_kinds.find((kind) => stream.id === `${stream.source}.${kind}`)) ?? "";
 }
 
-/** A one-dimensional trace stream that is no S-parameter stream and no view of IQ: those have their own views. */
+/** S-parameters and IQ have their own views. */
 const isSpectrum = (schema: SchemaJson, stream: SchemaStream): boolean =>
   isTrace(schema, stream) && !isImage(stream) && !isSParameterStream(schema, stream) && iqKind(stream) === "";
 
-/** A view of the values of IQ over time. */
 const isIqTime = (_schema: SchemaJson, stream: SchemaStream): boolean => iqKind(stream) === "time";
 
-/**
- * The views, in the order a preset fills its tiles with them; for an S-parameter stream the 2×2 preset gives S11 log
- * magnitude, S11 Smith, S21 magnitude and phase and S11 VSWR.
- */
+/** In the order a preset fills its tiles with them. */
 export const views: ViewDef[] = [
   { id: "persistence", label: "Persistence", accepts: (schema, stream) => isTrace(schema, stream) && isImage(stream) && stream.y_unit !== "s" },
   { id: "spectrogram", label: "Spectrogram", accepts: (schema, stream) => isTrace(schema, stream) && stream.y_unit === "s" },
@@ -79,40 +56,17 @@ export const views: ViewDef[] = [
   { id: "phase_noise", label: "Phase noise", accepts: isSpectrum },
 ];
 
-/**
- * The views that can show a stream.
- *
- * @param schema the device schema
- * @param stream the stream
- *
- * @return the accepting views
- */
 export function viewsFor(schema: SchemaJson, stream: SchemaStream): ViewDef[] {
   return views.filter((view) => view.accepts(schema, stream));
 }
 
-/**
- * Everything a schema can show, most useful first: every stream through the first view, then through the next one, so a
- * preset of four tiles shows four different things when the device has them.
- *
- * @param schema the device schema
- *
- * @return the (stream, view) pairs
- */
+/** Every stream through the first view, then through the next one, so four tiles show four different things. */
 export function offersOf(schema: SchemaJson): Offer[] {
   const streams = schema.streams ?? [];
   return views.flatMap((view) => streams.filter((stream) => view.accepts(schema, stream)).map((stream) => ({ stream: stream.id, view: view.id })));
 }
 
-/**
- * The preset a device kind with no saved default starts from: 2×2 when the schema has an S-parameter stream, so a
- * network analyzer opens on S11 log mag, S11 Smith, S21 mag + phase and S11 VSWR; two stacked when it has a stream of
- * rows over time, which then stands under the persistence or the trace; one tile otherwise.
- *
- * @param schema the device schema
- *
- * @return the preset id
- */
+/** 2×2 for S-parameters: S11 log mag, S11 Smith, S21 mag + phase and S11 VSWR. */
 export function startPreset(schema: SchemaJson): string {
   const streams = schema.streams ?? [];
   if (streams.some((stream) => isSParameterStream(schema, stream))) {
@@ -121,14 +75,7 @@ export function startPreset(schema: SchemaJson): string {
   return streams.some((stream) => stream.y_unit === "s") ? "2v" : "1";
 }
 
-/**
- * The kind of a device: its capability signature, the stream kinds (`image` for two-dimensional frames) and the tag namespaces of its schema
- * (`trace:correction+spectrum`). Devices with equal signatures share a saved default layout.
- *
- * @param schema the device schema
- *
- * @return the signature
- */
+/** `trace:correction+spectrum`: the stream kinds and the tag namespaces. Devices with equal signatures share a saved default. */
 export function kindSignature(schema: SchemaJson): string {
   const kinds = new Set((schema.streams ?? []).map((stream) => isImage(stream) ? "image" : (stream.kind ?? "trace")));
   const spaces = new Set<string>();
@@ -142,16 +89,7 @@ export function kindSignature(schema: SchemaJson): string {
   return `${sorted(kinds) || "none"}:${sorted(spaces) || "none"}`;
 }
 
-/**
- * Why a plot shows no current data: the run state, the sweep's progress or what the device waits for.
- *
- * @param shown whether an outdated frame stands in the plot; false when the plot is empty
- * @param continuous whether the device sweeps on its own, null when it has no such switch
- * @param progress the running sweep's progress, or null
- * @param waiting the note of a wait with no end in sight (a trigger), or ""
- *
- * @return the text
- */
+/** `shown`: an outdated frame stands in the plot. */
 export function noDataText(shown: boolean, continuous: boolean | null, progress: { fraction: number | null; note: string } | null, waiting: string): string {
   if (progress !== null) {
     const percent = progress.fraction === null ? "" : ` ${Math.round(progress.fraction * 100)} %`;
@@ -166,7 +104,7 @@ export function noDataText(shown: boolean, continuous: boolean | null, progress:
   return shown ? "Waiting for a sweep with the new settings…" : "Waiting for the first sweep…";
 }
 
-/** What a channel of a stream is called: the schema's label of it, else its id. */
+/** The schema's label, else the id. */
 export function channelLabel(stream: SchemaStream | undefined, channel: string): string {
   const own = stream?.channel_labels?.[(stream.channels ?? []).indexOf(channel)];
   if (own !== undefined) {

@@ -1,6 +1,4 @@
-// The requests that reach the device: device.read, device.write, device.run and operation.cancel. Refreshing reads,
-// writes, actions and cancels are enqueued on the runner under the manager mutex; their done callbacks build the answer
-// and put it in the client's queue.
+// The done callbacks of the runner build the answer and put it in the client's queue.
 
 #include <algorithm>
 #include <cstddef>
@@ -31,7 +29,7 @@ device::Parameter const *find_argument(device::Schema const &schema, std::string
   return device::find_parameter(held->arguments, id);
 }
 
-// The ids a device.read names; none when it names no list, which reads every value.
+// None when it names no list, which reads every value.
 std::expected<std::vector<device::Id>, Refusal> ids_of(nlohmann::json const &params) {
   std::vector<device::Id> ids;
   if(auto const asked = params.find("ids"); asked != params.end()) {
@@ -48,13 +46,12 @@ std::expected<std::vector<device::Id>, Refusal> ids_of(nlohmann::json const &par
   return ids;
 }
 
-// One requested change: either a result the manager answers itself or the place of the device's result.
+// Either a result the manager answers itself or the place of the device's result.
 struct WriteSlot {
   std::string id;
   std::optional<nlohmann::json> rejected;
 };
 
-// The changes of a device.write: every entry's place in the results, and what the device is asked.
 struct WriteRequest {
   std::vector<WriteSlot> slots;
   device::Values changes;
@@ -98,7 +95,7 @@ std::expected<WriteRequest, Refusal> parse_changes(device::Schema const &schema,
   return request;
 }
 
-// The results of a write in the order of the request; `applied` are the device's, for the slots without one of their own.
+// In the order of the request; `applied` are the device's, for the slots without one of their own.
 nlohmann::json write_results(std::vector<WriteSlot> const &slots, std::vector<device::WriteResult> const &applied) {
   nlohmann::json results = nlohmann::json::array();
   std::size_t next = 0;
@@ -118,7 +115,7 @@ nlohmann::json write_results(std::vector<WriteSlot> const &slots, std::vector<de
   return results;
 }
 
-// The arguments of a device.run by the action's declared types; one it does not declare converts by its JSON type.
+// By the action's declared types; an argument it does not declare converts by its JSON type.
 std::expected<device::Values, device::Error> parse_arguments(device::Schema const &schema, std::string const &action, nlohmann::json const &asked) {
   device::Values arguments;
   for(auto const &[argument, value] : asked.items()) {
@@ -134,7 +131,7 @@ std::expected<device::Values, device::Error> parse_arguments(device::Schema cons
 
 } // namespace
 
-// device.read: a refresh reads the device; every other read is answered from the cache.
+// Answered from the cache unless it asks for a refresh.
 void DeviceManager::Impl::do_read(std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id,
                                   nlohmann::json const &params, RequestLog const &log) {
   QueuedAnswer answered;
@@ -169,7 +166,7 @@ void DeviceManager::Impl::do_read(std::weak_ptr<Client> const &who, nlohmann::js
   write_answer(answered);
 }
 
-// A device's answer to a read: the cache takes the values and the watchers hear the ones that differ.
+// The watchers hear the values that differ.
 void DeviceManager::Impl::answer_read(DeviceEntry &entry, std::weak_ptr<Client> const &who, nlohmann::json const &id,
                                       device::Result<device::Values> result, RequestLog const &log) {
   if(!result) {
@@ -179,7 +176,7 @@ void DeviceManager::Impl::answer_read(DeviceEntry &entry, std::weak_ptr<Client> 
   nlohmann::json differing = nlohmann::json::object();
   {
     std::scoped_lock const lock{mutex};
-    // Compared with the cache as it was, after labelling: the plugin's raw calibration.active is no news.
+    // After labelling: the plugin's raw calibration.active is no news.
     device::Values const before = entry.cache.values;
     merge_values(entry.cache, *result, entry.cache.settings_sequence);
     label_calibration(entry, *result);
@@ -254,7 +251,7 @@ void DeviceManager::Impl::do_write(std::weak_ptr<Client> const &who, nlohmann::j
   write_answer(answered);
 }
 
-// device.run: the manager gives the action an oN and records it, so that its progress and its done reach that client.
+// The oN lets the action's progress and its done reach that client.
 void DeviceManager::Impl::do_run(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id,
                                  nlohmann::json const &params, RequestLog const &log) {
   QueuedAnswer answered;
@@ -287,7 +284,7 @@ void DeviceManager::Impl::do_run(ClientId const &client, std::weak_ptr<Client> c
       operation->client = client;
       operation->device = device_id;
       operation->entry = *found;
-      // Recorded before run() under its protocol id, so that a done callback already running finds and erases it.
+      // Before run(), so that a done callback already running finds and erases it.
       operations.emplace(operation->id, operation);
       operation->runner_op = entry.runner->run(name, std::move(arguments), [this, who, operation, log](device::Result<device::Values> result) {
         {

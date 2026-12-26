@@ -1,5 +1,3 @@
-# The process host: a Driver that runs a plugin module in rfb-plugin-host, a process of its own per device and per
-# discovery, so that a vendor library that hangs or crashes does not take the server with it.
 project(rfbench_host LANGUAGES CXX)
 
 add_library(rfbench_host STATIC src/hosted.cpp src/wire.cpp)

@@ -1,6 +1,4 @@
-// The answering and the logging of requests: one answer queued under the manager mutex carries its log line, which the
-// caller writes after it released the mutex; and the frame statistics thread, one line per watched device every
-// stats_period.
+// An answer queued under the manager mutex carries its log line, which is written once the mutex is released.
 
 #include <chrono>
 #include <cmath>
@@ -18,23 +16,20 @@
 namespace rfbench::server {
 namespace {
 
-// A number with one decimal, for a log line.
 std::string one_decimal(double value) {
   auto const tenths = std::llround(value * 10);
   return std::to_string(tenths / 10) + "." + std::to_string(std::abs(tenths % 10));
 }
 
-// The milliseconds since a moment, for a log line.
 std::int64_t elapsed_ms(steady_time begin) {
   return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - begin).count();
 }
 
-// The debug line of one answer: the client, the method, its id, the outcome and the time the request took.
+// The client, the method, its id, the outcome and the time the request took.
 std::string answer_line(ClientId const &client, RequestLog const &log, std::string_view outcome) {
   return client + " " + log.method + " " + log.id + " " + std::string{outcome} + " " + std::to_string(elapsed_ms(log.begin)) + " ms";
 }
 
-// One line of a device's frame statistics for the window that just ended.
 std::string statistics_line(std::string const &device_id, std::string const &address, FrameStats const &stats) {
   auto const seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - stats.window_begin).count();
   auto const frames = static_cast<double>(stats.frames);
@@ -45,7 +40,7 @@ std::string statistics_line(std::string const &device_id, std::string const &add
 
 } // namespace
 
-// The queue of a client, or null when it is gone; a response to a client that left is dropped here.
+// Null when the client is gone: a response to it is dropped.
 std::shared_ptr<SendQueue> DeviceManager::Impl::queue_of(std::weak_ptr<Client> const &who) {
   auto const client = who.lock();
   return client != nullptr ? client->queue : nullptr;
@@ -54,13 +49,13 @@ std::shared_ptr<SendQueue> DeviceManager::Impl::queue_of(std::weak_ptr<Client> c
 void DeviceManager::Impl::reply(std::weak_ptr<Client> const &who, nlohmann::json const &id, nlohmann::json result, RequestLog const &log) {
   auto const client = who.lock();
   if(client == nullptr) {
-    return; // the client is gone; the answer is dropped
+    return; // the client is gone
   }
   auto const queued = queue_answer(client->queue, client->id, id, std::move(result), log);
   logging::server_log(queued.level, queued.line);
 }
 
-// An event to one client; nothing when it is gone.
+// Nothing when the client is gone.
 void DeviceManager::Impl::reply_event(std::weak_ptr<Client> const &who, nlohmann::json message) {
   if(auto const queue = queue_of(who)) {
     queue->push_text(std::move(message));
@@ -80,7 +75,7 @@ void DeviceManager::Impl::reply_error(std::weak_ptr<Client> const &who, nlohmann
 QueuedAnswer DeviceManager::Impl::queue_answer(std::shared_ptr<SendQueue> const &queue, ClientId const &client, nlohmann::json const &id,
                                                nlohmann::json result, RequestLog const &log) {
   if(queue == nullptr) {
-    return {}; // the client is gone; the answer is dropped
+    return {}; // the client is gone
   }
   queue->push_text(nlohmann::json{{"id", id}, {"result", std::move(result)}});
   return QueuedAnswer{.line = answer_line(client, log, "ok"), .level = device::Level::debug};
@@ -89,7 +84,7 @@ QueuedAnswer DeviceManager::Impl::queue_answer(std::shared_ptr<SendQueue> const 
 QueuedAnswer DeviceManager::Impl::queue_error(std::shared_ptr<SendQueue> const &queue, ClientId const &client, nlohmann::json const &id,
                                               std::string const &code, std::string message, std::string target, RequestLog const &log) {
   if(queue == nullptr) {
-    return {}; // the client is gone; the answer is dropped
+    return {}; // the client is gone
   }
   std::string line = client + " " + log.method + " " + log.id + " " + code + " " + std::to_string(elapsed_ms(log.begin)) + " ms: " + message;
   nlohmann::json body{{"code", code}, {"message", std::move(message)}};
@@ -121,14 +116,13 @@ QueuedAnswer DeviceManager::Impl::answer(std::weak_ptr<Client> const &who, nlohm
   return client == nullptr ? QueuedAnswer{} : queue_answer(client->queue, client->id, id, std::move(*result), log);
 }
 
-// Writes the line of an answer that was queued under the manager mutex.
 void DeviceManager::Impl::write_answer(QueuedAnswer const &queued) {
   if(!queued.line.empty()) {
     logging::server_log(queued.level, queued.line);
   }
 }
 
-// Queues an event for every watcher of the entry; the mutex must be held.
+// The mutex must be held.
 void DeviceManager::Impl::push_to_watchers(DeviceEntry const &entry, nlohmann::json const &message) {
   for(ClientId const &watcher : entry.watchers) {
     auto const found = clients.find(watcher);
@@ -138,7 +132,7 @@ void DeviceManager::Impl::push_to_watchers(DeviceEntry const &entry, nlohmann::j
   }
 }
 
-// The frame statistics thread: every stats_period one line per open device that has watchers and whose window holds a frame.
+// Every stats_period one line per watched device whose window holds a frame.
 void DeviceManager::Impl::stats_loop() {
   for(;;) {
     {

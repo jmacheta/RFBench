@@ -16,8 +16,6 @@
   import type { Underlay } from "./lib/spectral2d";
   import { drawClipSigns, type Range } from "./lib/axis";
 
-  // One plot of a trace view: the uPlot instance of one PlotUnit, the markers drawn on it, and the pointer and keyboard
-  // interaction; the view computes the units and applies what a click or a key asks for.
   let {
     session,
     unit,
@@ -46,16 +44,16 @@
     session: DeviceSession;
     unit: PlotUnit;
     scheme: "light" | "dark";
-    underlay?: Underlay; // painted over the grid and under the traces
-    sweeps?: boolean; // the x axis is the frequency the device sweeps
+    underlay?: Underlay;
+    sweeps?: boolean;
     stale: boolean;
     streamId: string;
     label: string;
     markers: MarkerSetting[];
     activeId: string;
     frameXUnit: string;
-    limits?: LimitCorner | null; // the drawn frame's worst limit margin for the readout corner, null when none
-    measurement?: MeasurementHeadline | null; // the drawn frame's measurement headline for the readout corner, null when none
+    limits?: LimitCorner | null;
+    measurement?: MeasurementHeadline | null;
     onDown: (id: string) => void;
     onMove: (id: string, x: number) => void;
     onKey: (action: NonNullable<KeyAction>) => void;
@@ -68,34 +66,30 @@
     register?: (plot: uPlot | null) => void;
   } = $props();
 
-  // The readout corner: every marker of the stream, one aligned line each.
   const corner = $derived(cornerRows(unit.readouts, frameXUnit, activeId, pointSpacing(unit.xs)));
 
   let container = $state<HTMLDivElement | null>(null);
-  // The uPlot instance and the key it was built with (units, level axis and colour scheme): any change rebuilds it.
+  // Built for one set of units, level axis and colour scheme; any change rebuilds it.
   let plot: uPlot | null = null;
   let plotKey = "";
   let plotXUnit = "";
-  // The data's x extent the plot was last fitted to. A change of it (a span or centre write) refits and drops the zoom;
-  // between two such changes a drag-zoomed window survives the frames that follow.
+  // A change of the data's window refits and drops the zoom; the frames between keep it.
   let fittedX: [number, number] | null = null;
   let dragId = "";
   let downClientX = 0;
   let dragged = false;
   let observer: ResizeObserver | null = null;
-  // The fixed y range the plot's range function reads; null while Autoscale is on.
+  // null while Autoscale is on
   let fixed: Range | null = null;
-  // The drag-zoomed window in the frame's x unit and the plot area's left edge, null while the whole sweep shows.
+  // `left` is the plot area's left edge.
   let zoom = $state.raw<{ min: number; max: number; left: number } | null>(null);
   let badgesShown = $state(false);
 
-  /** The shown y range with the plot area's place, for the axis handle. */
   function shownRange(): (Range & { top: number; height: number }) | null {
     const { min, max } = plot?.scales.y ?? {};
     return plot === null || min === undefined || max === undefined ? null : { min, max, top: plot.over.offsetTop, height: plot.over.clientHeight };
   }
 
-  /** The plot for a picture, its lines named at their right ends. */
   export function picture(width: number, height: number): HTMLCanvasElement {
     const names = unit.data.series.map((series, index) => ({ name: seriesName(series), color: seriesColor(series, index), values: series.values }));
     return plotPicture((w, h) => plotOptions(unit, w, h), uPlotData(unit), plot, { width, height }, unit.data.series.length > 1 ? names : []);
@@ -145,7 +139,7 @@
       register?.(plot);
       fittedX = extent;
     } else if (fittedX === null || fittedX[0] !== extent[0] || fittedX[1] !== extent[1]) {
-      // The data's window changed: refit both scales, so the zoom on the old window goes with it.
+      // The zoom on the old window goes with it.
       fittedX = extent;
       plot.setData(uPlotData(current));
     } else {
@@ -154,7 +148,7 @@
       if (min === undefined || max === undefined || (min === extent[0] && max === extent[1])) {
         plot.setData(uPlotData(current));
       } else {
-        // The drag zoom: the new data draws once at the window the user chose (setScale commits the redraw).
+        // setScale commits the redraw.
         plot.setData(uPlotData(current), false);
         plot.setScale("x", { min, max });
       }
@@ -162,18 +156,17 @@
     if (fixed !== null && (plot.scales.y.min !== fixed.min || plot.scales.y.max !== fixed.max)) {
       plot.setScale("y", fixed);
     }
-    // The x scale snaps to the data extent (uPlot pads only y), so these are the window the axis shows.
     el.dataset.xMin = String(plot.scales.x.min ?? "");
     el.dataset.xMax = String(plot.scales.x.max ?? "");
     el.dataset.yMin = String(plot.scales.y.min ?? "");
     el.dataset.yMax = String(plot.scales.y.max ?? "");
-    // The markers' drawn points in canvas pixels, for the specs that drag a marker to it.
+    // for the specs that drag a marker
     const drawn = plot;
     el.dataset.markerPos = unit.markers.map((marker) => `${marker.id}:${Math.round(drawn.valToPos(marker.x, "x", true))},${Math.round(drawn.valToPos(marker.y, "y", true))}`).join(";");
     el.dataset.memory = current.memoryNames.map((memory) => memory.name).join(",");
     el.dataset.series = String(current.data.series.length);
-    el.dataset.xUnit = axisScale(current.data.x, current.data.xUnit).unit; // the x axis label and its ticks' prefix
-    el.dataset.yUnit = current.data.series[0]?.unit ?? ""; // the y axis label the plot shows, for the tests
+    el.dataset.xUnit = axisScale(current.data.x, current.data.xUnit).unit;
+    el.dataset.yUnit = current.data.series[0]?.unit ?? "";
   });
 
   // A new underlay repaints; the traces' paths stay.
@@ -183,22 +176,11 @@
     }
   });
 
-  /**
-   * The uPlot options of one unit: the x axis with the scaled unit as its label, the y axis with the channel unit and,
-   * when the level axis holds one, the fixed display range, and one series per channel in its colour slot. The grid,
-   * axis and trace colours come from the CSS custom properties of the current scheme.
-   *
-   * @param current the plot unit
-   * @param width the container width in CSS pixels
-   * @param height the container height in CSS pixels
-   *
-   * @return the uPlot options
-   */
   function plotOptions(current: PlotUnit, width: number, height: number): uPlot.Options {
     const data = current.data;
     const scales: uPlot.Scales = { x: { time: false } };
     if (current.logX === true) {
-      // The data's own window shows as whole decades, so the axis holds while the ends move; a drag zoom keeps its own.
+      // Whole decades, so the axis holds while the ends move.
       scales.x = {
         time: false,
         distr: 3,
@@ -214,7 +196,7 @@
     }
     const grid = cssColor("--uplot-grid", "#c9ccd2");
     const axis_color = cssColor("--uplot-axis", "#5a6068");
-    // a time axis reads in ms or µs by its span; the values stay in s
+    // the values stay in s
     const time = axisScale(data.x, data.xUnit);
     const x_ticks = (_u: uPlot, splits: number[], _axis: number, _space: number, step: number): string[] =>
       tickTexts(splits.map((value) => value / time.factor), step / time.factor);
@@ -230,7 +212,7 @@
     const hooks: uPlot.Hooks.Arrays = {
       drawAxes: [(u) => underlay?.draw(u, plotXUnit)],
       draw: [drawArt, drawLimits, drawMarkers, drawClip],
-      // The window attributes and the zoom buttons follow the zoom; the split plots share the x scale.
+      // The split plots share the x scale.
       setScale: [(u, key) => {
         if (key === "x") {
           if (container !== null) {
@@ -245,13 +227,12 @@
     return {
       width,
       height,
-      // uPlot's x scale is a time scale by default; a spectrum's x axis is a frequency, not a timestamp.
+      // uPlot's x scale is a time scale by default.
       scales,
       // A double click keeps the zoom: the plot's button ends it.
       cursor: { bind: { dblclick: () => () => null } },
-      // The y axis and the right edge have fixed sizes, so a waterfall tile above or below lines up with the plot area.
+      // Fixed sizes, so a waterfall tile above or below lines up with the plot area.
       padding: [8, current.logX === true ? 2 * plot_padding_right : plot_padding_right, 0, 0], // room for the last decade's label
-      // The provenance line below the plot carries the settings; the legend would only repeat the channel ids.
       legend: { show: false },
       hooks,
       series: [
@@ -270,7 +251,6 @@
     };
   }
 
-  /** The window a drag zoomed to, or null while the plot shows its whole data. */
   function zoomOf(u: uPlot): { min: number; max: number; left: number } | null {
     const xs = u.data[0] as ArrayLike<number>;
     const { min, max } = u.scales.x;
@@ -286,7 +266,6 @@
     plot?.setScale("x", { min: xs[0], max: xs[xs.length - 1] });
   }
 
-  /** The failing parts of the drawn limit lines, over the lines themselves. */
   function drawLimits(u: uPlot): void {
     const failed = unit.data.series.filter((series) => series.failing !== undefined);
     if (container !== null) {
@@ -304,13 +283,6 @@
     ctx.restore();
   }
 
-  /**
-   * Paints the measurement's geometry beside the trace: the channel bands as shaded spans of the plot area, the OBW and
-   * gate edges as vertical lines, the burst threshold and the AM envelope's Vmax/Vmin as horizontal lines, and the
-   * harmonic, IM3, peak and burst-edge positions as labelled diamonds.
-   *
-   * @param u the plot
-   */
   function drawArt(u: uPlot): void {
     const art = unit.art;
     if (art === undefined || art === null) {
@@ -359,7 +331,6 @@
     }
     ctx.strokeStyle = cssColor("--uplot-trace-2", "#c2410c");
     ctx.lineWidth = 2 * ratio;
-    // A line past the plot's edge is cut at it.
     ctx.save();
     ctx.beginPath();
     ctx.rect(u.bbox.left, u.bbox.top, u.bbox.width, u.bbox.height);
@@ -404,7 +375,7 @@
       ctx.closePath();
       ctx.fillStyle = trace;
       ctx.fill();
-      // The name sits above the diamond in the text colour on a halo of the plot's background, so the trace line does not cross it.
+      // A halo of the background keeps the trace line from crossing the name.
       ctx.strokeStyle = cssColor("--bg", "#ffffff");
       ctx.strokeText(mark.label, x, y - 6 * ratio - size);
       ctx.fillStyle = cssColor("--text", "#1b1f24");
@@ -413,12 +384,6 @@
     ctx.restore();
   }
 
-  /**
-   * Paints the layer-2 markers: a small triangle above each marker's point and its name; an N dB down marker is a bar
-   * between its two crossings, named at its right end.
-   *
-   * @param u the plot
-   */
   function drawMarkers(u: uPlot): void {
     const ctx = u.ctx;
     const ratio = pixelRatio();
@@ -426,8 +391,7 @@
     ctx.fillStyle = cssColor("--text", "#1b1f24");
     ctx.font = `${11 * ratio}px ${plot_font}`;
     ctx.textAlign = "center";
-    ctx.textBaseline = "alphabetic"; // the names stand clear above their triangles
-    // The name of each drawn memory ends at its line's last point, inside the plot.
+    ctx.textBaseline = "alphabetic";
     ctx.textAlign = "right";
     for (const name of unit.memoryNames) {
       const cx = u.valToPos(name.x, "x", true);
@@ -462,7 +426,6 @@
       ctx.closePath();
       ctx.fill();
       ctx.fillText(marker.id, cx, cy - 7 * ratio - 1.6 * size);
-      // A noise marker carries its density under the point.
       if (marker.noise !== undefined) {
         ctx.fillText(levelText(marker.noise, `${marker.unit ?? ""}/Hz`), cx, cy + 12 * ratio);
       }
@@ -470,7 +433,7 @@
     ctx.restore();
   }
 
-  /** The sign of data outside the y axis; the sides stand in `data-clip`. */
+  /** The sides stand in `data-clip`. */
   function drawClip(u: uPlot): void {
     if (container !== null) {
       container.dataset.clip = drawClipSigns(u, cssColor("--text", "#1b1f24"));
@@ -479,19 +442,11 @@
     }
   }
 
-  /**
-   * The data array uPlot takes: the x values first, then one array per channel.
-   *
-   * @param current the plot unit
-   *
-   * @return the aligned data
-   */
   function uPlotData(current: PlotUnit): uPlot.AlignedData {
-    // uPlot skips null only: a NaN at the start of a series would make its autoscaled range NaN.
+    // uPlot skips null only: a leading NaN would make its autoscaled range NaN.
     return [current.data.x, ...current.data.series.map((series) => (series.values.includes(NaN) ? Array.from(series.values, (value) => (Number.isNaN(value) ? null : value)) : series.values))];
   }
 
-  /** The frame's x value under a pointer event, in the frame's x unit, or null outside the plot area. */
   function frameXAt(event: MouseEvent): number | null {
     if (plot === null) {
       return null;
@@ -501,21 +456,13 @@
     return Number.isFinite(value) ? frameX(value, plotXUnit) : null;
   }
 
-  /**
-   * The id of the drawn marker the pointer is on: within 8 px of it in x, at any height — on a noisy trace the point
-   * jumps with every sweep. Of markers at one x the one nearest in y wins.
-   *
-   * @param event the pointer event
-   *
-   * @return the marker's id, or "" for none
-   */
+  /** Within 8 px in x at any height: on a noisy trace the point jumps with every sweep. */
   function markerAt(event: MouseEvent): string {
     if (plot === null || unit.markers.length === 0) {
       return "";
     }
     const rect = plot.root.getBoundingClientRect();
-    // Both sides in the plot area's own coordinates: the pointer relative to the canvas, the markers' through
-    // valToPos without the plot area's offset.
+    // valToPos includes no offset of the plot area.
     const px = event.clientX - rect.left - plot.bbox.left;
     const py = event.clientY - rect.top - plot.bbox.top;
     let best = "";
@@ -538,7 +485,6 @@
     return best;
   }
 
-  /** A right click or the context-menu key. */
   function onContextMenu(event: MouseEvent): void {
     onMenu(event, frameXAt(event), markerAt(event), zoom === null ? undefined : resetZoom);
   }
@@ -550,8 +496,7 @@
     downClientX = event.clientX;
     dragged = false;
     dragId = markerAt(event);
-    // A drag that starts on a marker moves the marker: uPlot's drag zoom stays off for the gesture, because its moves
-    // read drag.x live, and the next pointer down decides it again.
+    // uPlot reads drag.x live, so its zoom stays off for the whole gesture.
     if (plot !== null && plot.cursor.drag !== undefined) {
       plot.cursor.drag.x = dragId === "";
     }
@@ -576,7 +521,6 @@
       }
       return;
     }
-    // The cursor shows a marker under the pointer is draggable.
     if (container !== null) {
       container.style.cursor = markerAt(event) === "" ? "" : "grab";
     }
@@ -638,7 +582,6 @@
     onAuto={onAutoRange}
     onReset={onResetRange}
   />
-  <!-- The overload and input badges sit past the y axis, in the plot's top-left corner. -->
   <PlotBadges {session} streamId={streamId} left="84px" onVisible={(visible) => (badgesShown = visible)} />
   {#if zoom !== null}
     <ZoomButtons {session} window={zoom} canSweep={sweeps && frameXUnit === "Hz"} left={zoom.left} low={badgesShown} onReset={resetZoom} />
@@ -656,7 +599,6 @@
   }
   .plot-canvas {
     width: 100%;
-    /* The spectrum plot is the centre of the device view: it fills the space the layout leaves it. */
     flex: 1;
     min-height: 0;
     min-width: 0;

@@ -1,4 +1,3 @@
-// A plugin module built against the current ABI, for the loader test.
 #include <memory>
 #include <string_view>
 #include <vector>

@@ -1,7 +1,3 @@
-// The server core: the plugin loader, the client table, the request dispatch and the worker pool that runs discovery,
-// Driver::open and DeviceRunner::close. The other concerns live in their own files: discovery.cpp, open_close.cpp,
-// watch.cpp, write_action.cpp, measure_requests.cpp, record.cpp, request_log.cpp and send_queue.cpp.
-
 #include <algorithm>
 #include <filesystem>
 #include <functional>
@@ -64,7 +60,7 @@ DeviceManager::Impl::Impl(std::vector<std::filesystem::path> plugin_dirs, std::v
       plugin_order.push_back(name);
     }
   }
-  // Counted, not iota: the index is unused, and iota would bind one the compiler warns is unused.
+  // Not iota: it would bind an index the compiler warns is unused.
   for(std::size_t i = 0; i < worker_count; ++i) {
     workers.emplace_back([this] { worker_loop(); });
   }
@@ -117,7 +113,7 @@ std::shared_ptr<SendQueue> DeviceManager::Impl::queue(ClientId const &client) {
   return found == clients.end() ? nullptr : found->second->queue;
 }
 
-// The worker pool: a task runs to completion; stop() lets the threads end once the queue is empty.
+// stop() lets the threads end once the queue is empty.
 void DeviceManager::Impl::post(std::function<void()> task) {
   {
     std::scoped_lock const lock{pool_mutex};
@@ -200,7 +196,7 @@ void DeviceManager::Impl::request(ClientId const &client, nlohmann::json const &
     }
   }
   if(greet_first) {
-    write_answer(refused); // the line goes outside the manager mutex
+    write_answer(refused); // outside the manager mutex
     return;
   }
   dispatch(client, who, id, method, params, log);
@@ -320,7 +316,6 @@ std::span<DeviceManager::Impl::Method const> DeviceManager::Impl::methods() {
   return table;
 }
 
-// One method of the protocol; anything else is bad_request.
 void DeviceManager::Impl::dispatch(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &method,
                                    nlohmann::json const &params, RequestLog const &log) {
   auto const entry = std::ranges::find(methods(), method, &Method::name);
@@ -380,7 +375,6 @@ void DeviceManager::Impl::do_hello(ClientId const &client, std::weak_ptr<Client>
         log);
 }
 
-// A client that went away: out of every watcher set, its calibration cancelled, its queue closed.
 void DeviceManager::Impl::disconnect(ClientId const &client) {
   std::shared_ptr<Client> self;
   {

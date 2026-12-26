@@ -1,6 +1,3 @@
-// The write and its report of the fsh plugin: the validation of the entries, the window plan, the commands in their
-// order, their sending, the transducer read-back and the values the report carries.
-
 #include "fsh_internal.hpp"
 
 #include <algorithm>
@@ -19,14 +16,13 @@ using namespace rfbench::device;
 
 namespace {
 
-// The read-back query and the slots it covers: STAT? of every written transducer, UNIT? after a .select entry, in one
-// line (safe: a factor is selected then).
+// In one line, which is safe: a factor is selected then.
 struct TransducerReadBack {
   std::string query;
   std::vector<std::size_t> slots;
 };
 
-// The target mode of a write: a written mode entry decides, else the copy the plugin holds.
+// A written mode entry decides, else the copy the plugin holds.
 bool target_is_nan(Values const &changes, std::string const &mode) {
   for(auto const &entry : changes) {
     if(entry.first != Id{"mode"}) {
@@ -49,7 +45,7 @@ TransducerReadBack transducer_read_back(WriteState const &state) {
     }
     read_back.slots.push_back(slot);
     if(!read_back.query.empty()) {
-      read_back.query += ";:"; // the separator of the settings query: a bare `;` drops the query that follows
+      read_back.query += ";:"; // a bare `;` drops the query that follows
     }
     read_back.query += std::string{slot == 0 ? "CORR:TRAN1:STAT?" : "CORR:TRAN2:STAT?"};
     if(state.select_sent[slot]) {
@@ -61,10 +57,8 @@ TransducerReadBack transducer_read_back(WriteState const &state) {
 
 } // namespace
 
-// Why a requested value is rejected, "" when it passes: the schema's check, then the rules the schema does not hold.
-// `target` is the schema of the mode the write ends in and `other` the other mode's. `write_selects` and `state_write`
-// describe the rest of the write: a `.state` entry whose factor the same write selects first, and a `unit.power` entry
-// whose transducer the write switches — the axis may move, so its unit goes against the manual's list.
+// "" when it passes. `target` is the schema of the mode the write ends in, `other` the other mode's. With `state_write` the axis
+// may move, so a unit.power goes against the manual's list.
 std::string FshDevice::check_entry(Schema const &target, Schema const &other, bool nan, Id const &id, Value const &value, bool write_selects,
                                    bool state_write) const {
   auto const *text = std::get_if<std::string>(&value);
@@ -80,8 +74,7 @@ std::string FshDevice::check_entry(Schema const &target, Schema const &other, bo
   if(id == "mode" && *text == "other") {
     return "only the analyzer and the network analyzer modes can be entered";
   }
-  // The plugin sends no transducer command while no factor is selected: the instrument answers the state queries with
-  // an execution error there and hangs the connection.
+  // Without a selected factor the instrument answers the state queries with an execution error and hangs the connection.
   if(id.starts_with("correction.transducer") && id.ends_with(".state") && !write_selects &&
      transducers[id.starts_with("correction.transducer[1]") ? 0 : 1].select.empty()) {
     return "no factor is selected; select one first";
@@ -89,9 +82,8 @@ std::string FshDevice::check_entry(Schema const &target, Schema const &other, bo
   return "";
 }
 
-// The entries the plugin accepts, in request order, against the target mode's schema. A `.state` entry is validated
-// after the selections it may need. A point count other than the FSH's is accepted and has no command: the report
-// carries the count it sweeps.
+// A `.state` entry is validated after the selections it may need. Another point count than the FSH's is accepted without a command:
+// the report carries the count it sweeps.
 void FshDevice::validate_entries(Values const &changes, WriteState &state, bool state_write, bool nan) const {
   Schema const target = schema_of(nan);
   Schema const other = schema_of(!nan);
@@ -119,13 +111,12 @@ void FshDevice::validate_entries(Values const &changes, WriteState &state, bool 
     check(index, state.valid.contains(std::string{"correction.transducer["} + number + "].select"));
   }
 }
-// Whether the schema marks this id as shaping the measured data.
 bool FshDevice::shapes_id(std::string_view id) const {
   Parameter const *const parameter = find_parameter(built_schema.parameters, id);
   return parameter != nullptr && parameter->shapes_data;
 }
 
-// The write drops a measurement it shapes: ABOR and *CLS, and the awaited reply goes with it.
+// ABOR and *CLS, and the awaited reply goes with it.
 Result<void> FshDevice::drop_pending_measurement(WriteState const &state) {
   bool const shapes_entry = std::ranges::any_of(state.valid, [this](auto const &item) { return shapes_id(item.first); });
   if(!pending.has_value() || !shapes_entry) {
@@ -143,10 +134,7 @@ Result<void> FshDevice::drop_pending_measurement(WriteState const &state) {
   return {};
 }
 
-// The mode entry of a write: the FSH is asked for its mode, and a mode that is not the target's is switched to it; a
-// device already in the target mode while the plugin's copy says otherwise is a mode change found, not a no-op. A
-// changed mode reads the target mode's settings and rebuilds the schema, so the rest of the write plans from them; the
-// return says whether the mode changed.
+// The FSH is asked, so a mode changed at its front panel is found here too. Returns whether the mode changed.
 Result<bool> FshDevice::apply_mode_write(Progress &progress, std::string_view target) {
   auto const reply = read_mode();
   if(!reply.has_value()) {
@@ -161,24 +149,22 @@ Result<bool> FshDevice::apply_mode_write(Progress &progress, std::string_view ta
     return false;
   }
   mode = target_mode;
-  sweeping = false; // the sweep state belongs to the mode; the next watch sends INIT:CONT ON again
+  sweeping = false; // the next watch sends INIT:CONT ON again
   if(auto const ok = read_mode_values(); !ok.has_value()) {
     return std::unexpected(ok.error());
   }
-  built_schema = build_schema(); // the schema is mode-dependent
+  built_schema = build_schema();
   return true;
 }
 
-// Sends the planned commands in their order; a command the instrument refuses rejects its entries.
+// A command the instrument refuses rejects its entries.
 Result<void> FshDevice::send_commands(Values const &changes, std::vector<WriteCommand> const &commands, WriteState &state) {
   for(WriteCommand const &command : commands) {
     auto const done = scpi.command(command.text);
-    // The receiver switch is no settings command: a write whose only entries are gps.receiver ends without the settings
-    // query.
+    // A write whose only entries are gps.receiver ends without the settings query.
     if(!command.text.starts_with("SYST:POS:GPS ")) {
       state.sent = true;
     }
-    // The sequence rises for a command of a shapes_data parameter only; the display range command shapes no data.
     state.shapes_sent = state.shapes_sent || std::ranges::any_of(command.entries, [&](std::size_t index) { return shapes_id(changes[index].first); });
     if(done.has_value() && command.text.starts_with("SYST:POS:GPS ")) {
       state.gps_sent = true; // the write reads the state line back
@@ -203,8 +189,7 @@ Result<void> FshDevice::send_commands(Values const &changes, std::vector<WriteCo
   return {};
 }
 
-// The read-back: the written file names of the accepted SEL commands, then STAT? after a .state entry and STAT? plus
-// UNIT? after a .select entry, in one line (safe: a factor is selected then).
+// STAT? after a .state entry, STAT? and UNIT? after a .select one.
 Result<void> FshDevice::read_back_transducers(Values const &changes, WriteState const &state) {
   if(state.select_sent[0]) {
     transducers[0].select = std::get<std::string>(changes[state.valid.at("correction.transducer[1].select")].second);
@@ -249,7 +234,6 @@ Result<void> FshDevice::read_back_transducers(Values const &changes, WriteState 
   return {};
 }
 
-// The continuous entry: the watch stops sweeping with the FSH when it is turned off.
 void FshDevice::apply_continuous(Values const &changes, WriteState const &state) {
   if(!state.valid.contains("continuous")) {
     return;
@@ -261,8 +245,6 @@ void FshDevice::apply_continuous(Values const &changes, WriteState const &state)
   }
 }
 
-// After a write that sent commands: the mode's settings are read back, a unit or selection change rebuilds the schema,
-// and the first frame of a sweeping watch waits one sweep time.
 Result<void> FshDevice::reread_settings_after_write(WriteReport &report) {
   if(mode == "network_analyzer") {
     std::string const select_before = nan_settings.s_parameter;
@@ -289,8 +271,7 @@ Result<void> FshDevice::reread_settings_after_write(WriteReport &report) {
   return {};
 }
 
-// The read-back of the entries: every entry reports the value the settings hold now, a rejected one too; the entries of
-// a coerced window write report the window the FSH holds, whatever the read-back equality would say.
+// Every entry reports the value the settings hold now, a rejected one too; those of a coerced window the window the FSH holds.
 void FshDevice::finalize_results(Values const &changes, WriteState &state, WindowPlan const &window) const {
   for(std::size_t const index : iota(std::size_t{0}, changes.size())) {
     auto const &[id, value] = changes[index];
@@ -304,8 +285,7 @@ void FshDevice::finalize_results(Values const &changes, WriteState &state, Windo
     }
   }
 }
-// The changed values of the write: every value that differs from `before` goes to changed, and a shapes_data change
-// raises the sequence and drops the held frame. The two snapshots pair by id: a mode switch changes the id list itself.
+// The snapshots pair by id: a mode switch changes the id list itself.
 void FshDevice::report_write_changes(WriteReport &report, Values const &before, bool shapes_sent) {
   bool shapes_changed = shapes_sent;
   auto const after = snapshot();
@@ -321,7 +301,7 @@ void FshDevice::report_write_changes(WriteReport &report, Values const &before, 
   }
   if(shapes_changed) {
     ++sequence;
-    held_frame.reset(); // a write that changes a shapes_data value drops the held frame
+    held_frame.reset();
   }
 }
 
@@ -353,7 +333,7 @@ Result<WriteReport> FshDevice::write(Values const &changes, Progress &progress) 
     }
     if(*switched) {
       state.shapes_sent = true;
-      report.schema_changed = true; // the schema is mode-dependent
+      report.schema_changed = true;
     }
   }
   WindowPlan const window = plan_window(changes, state, nan);
@@ -374,7 +354,7 @@ Result<WriteReport> FshDevice::write(Values const &changes, Progress &progress) 
     return std::unexpected(read_back.error());
   }
   if(state.gps_sent) {
-    if(auto const ok = read_gps(); !ok.has_value()) { // the state line, and the position line while connected
+    if(auto const ok = read_gps(); !ok.has_value()) {
       return std::unexpected(ok.error());
     }
   }

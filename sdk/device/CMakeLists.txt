@@ -1,6 +1,3 @@
-# The device SDK: types, interfaces, addresses, the plugin module loader and the DeviceRunner. The server and every
-# plugin link it. The sources are split by concern: the device types and the address parser, the clock, the runner, the
-# module loader, the helpers plugins share, and the protocol codec in its three parts (values, schema, frames).
 project(rfbench_device LANGUAGES CXX)
 
 add_library(

@@ -1,5 +1,3 @@
-// The settings check of one client and stream, the peak chain rule and whether settings ask for anything.
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -25,34 +23,15 @@ namespace {
 constexpr std::uint32_t min_average_count = 2;
 constexpr std::uint32_t max_average_count = 10000;
 
-// The bounds of the settings the protocol carries.
 constexpr std::size_t max_adjacent = 4;
 constexpr std::uint32_t max_harmonics = 10;
 constexpr std::uint32_t min_peaks = 1;
 constexpr std::uint32_t max_peaks = 100;
 
-/**
- * Whether a marker id names a marker before position `index`.
- *
- * @param markers the markers
- * @param index the position of the marker that refers
- * @param id the id it refers to
- *
- * @return true when an earlier marker has that id
- */
 bool earlier(std::vector<MarkerSpec> const &markers, std::size_t index, std::string const &id) {
   return std::ranges::any_of(markers | std::views::take(index), [&id](MarkerSpec const &marker) { return marker.id == id; });
 }
 
-/**
- * Checks one marker against the layer-2 rules.
- *
- * @param markers every marker
- * @param index the position of the marker
- * @param channels the stream's channels
- *
- * @return why it is refused, or nullopt
- */
 std::optional<std::string> check_marker(std::vector<MarkerSpec> const &markers, std::size_t index, std::vector<device::Id> const &channels) {
   MarkerSpec const &marker = markers[index];
   if(!marker.channel.empty() && std::ranges::find(channels, marker.channel) == channels.end()) {
@@ -75,14 +54,6 @@ std::optional<std::string> check_marker(std::vector<MarkerSpec> const &markers, 
   return std::nullopt;
 }
 
-/**
- * Checks one trace's math against the layer-2 rules.
- *
- * @param math the trace's math field
- * @param number the trace's number, for the refusals
- *
- * @return why it is refused, or nullopt
- */
 std::optional<std::string> check_math(std::string const &math, std::size_t number) {
   if(math.empty()) {
     return std::nullopt;
@@ -98,15 +69,7 @@ std::optional<std::string> check_math(std::string const &math, std::size_t numbe
   return std::nullopt;
 }
 
-/**
- * The checks of the time domain settings: the mode, the window, the time grid's point count, the velocity factor and
- * the gate's shape and type. The harmonic grid and the alias-free range depend on the frame and the transform refuses
- * them per frame, not here.
- *
- * @param spec the time domain settings
- *
- * @return the first refusal, or nullopt
- */
+/** The harmonic grid and the alias-free range depend on the frame, so the transform refuses them. */
 std::optional<std::string> check_time_domain(TimeDomainSpec const &spec) {
   constexpr std::array modes{"off", "lowpass_impulse", "lowpass_step", "bandpass"};
   constexpr std::array windows{"rect", "hamming", "hann", "kaiser"};
@@ -148,15 +111,7 @@ std::optional<std::string> check_time_domain(TimeDomainSpec const &spec) {
   return std::nullopt;
 }
 
-/**
- * The checks of the VNA settings: the smoothing share, the delay aperture with its span rule, the transducer chain, the
- * ripple tables and the time domain.
- *
- * @param settings the settings to check
- * @param window the device's last frame window, nullopt when none is known
- *
- * @return the first refusal, or nullopt
- */
+/** `window` is the last frame's x range, nullopt when none is known. */
 std::optional<std::string> check_vna(Settings const &settings, std::optional<std::pair<double, double>> const &window) {
   if(!std::isfinite(settings.delay_aperture.value) || settings.delay_aperture.value <= 0) {
     return "delay_aperture is not above 0";
@@ -181,13 +136,6 @@ std::optional<std::string> check_vna(Settings const &settings, std::optional<std
   return check_ripple(settings.ripple, window);
 }
 
-/**
- * The ACLR settings' checks.
- *
- * @param spec the measurement
- *
- * @return why it is refused, or nullopt
- */
 std::optional<std::string> check_aclr(MeasurementSpec const &spec) {
   if(spec.adjacent.size() > max_adjacent) {
     return "measurement: more than 4 adjacent channels";
@@ -203,13 +151,6 @@ std::optional<std::string> check_aclr(MeasurementSpec const &spec) {
   return std::nullopt;
 }
 
-/**
- * The OBW settings' checks.
- *
- * @param spec the measurement
- *
- * @return why it is refused, or nullopt
- */
 std::optional<std::string> check_obw(MeasurementSpec const &spec) {
   if(spec.mode != "percent" && spec.mode != "db_down") {
     return "measurement: mode is not percent or db_down";
@@ -223,13 +164,6 @@ std::optional<std::string> check_obw(MeasurementSpec const &spec) {
   return std::nullopt;
 }
 
-/**
- * The CNR settings' checks.
- *
- * @param spec the measurement
- *
- * @return why it is refused, or nullopt
- */
 std::optional<std::string> check_cnr(MeasurementSpec const &spec) {
   if(!std::isfinite(spec.noise_bandwidth) || spec.noise_bandwidth <= 0) {
     return "measurement: the noise bandwidth is not above 0";
@@ -241,13 +175,6 @@ std::optional<std::string> check_cnr(MeasurementSpec const &spec) {
   return std::nullopt;
 }
 
-/**
- * The window check of harmonics and toi.
- *
- * @param spec the measurement
- *
- * @return why it is refused, or nullopt
- */
 std::optional<std::string> check_window(MeasurementSpec const &spec) {
   if(!std::isfinite(spec.window) || spec.window < 0) {
     return "measurement: window is not a number of at least 0";
@@ -255,13 +182,6 @@ std::optional<std::string> check_window(MeasurementSpec const &spec) {
   return std::nullopt;
 }
 
-/**
- * The harmonics' count check.
- *
- * @param spec the measurement
- *
- * @return why it is refused, or nullopt
- */
 std::optional<std::string> check_count(MeasurementSpec const &spec) {
   if(spec.count < min_harmonics || spec.count > max_harmonics) {
     return "measurement: count is not within 2-10";
@@ -269,13 +189,6 @@ std::optional<std::string> check_count(MeasurementSpec const &spec) {
   return std::nullopt;
 }
 
-/**
- * The TOI settings' checks.
- *
- * @param spec the measurement
- *
- * @return why it is refused, or nullopt
- */
 std::optional<std::string> check_toi(MeasurementSpec const &spec) {
   if(spec.tone1.has_value() != spec.tone2.has_value()) {
     return "measurement: toi needs both tones or none";
@@ -283,13 +196,6 @@ std::optional<std::string> check_toi(MeasurementSpec const &spec) {
   return std::nullopt;
 }
 
-/**
- * The peak table's count check.
- *
- * @param spec the measurement
- *
- * @return why it is refused, or nullopt
- */
 std::optional<std::string> check_peaks(MeasurementSpec const &spec) {
   if(spec.peaks < min_peaks || spec.peaks > max_peaks) {
     return "measurement: peaks is not within 1-100";
@@ -297,13 +203,6 @@ std::optional<std::string> check_peaks(MeasurementSpec const &spec) {
   return std::nullopt;
 }
 
-/**
- * The burst settings' checks: the on/off threshold's drop below the peak.
- *
- * @param spec the measurement
- *
- * @return why it is refused, or nullopt
- */
 std::optional<std::string> check_burst(MeasurementSpec const &spec) {
   if(!std::isfinite(spec.db) || spec.db < 0) {
     return "measurement: db is not a number of at least 0";
@@ -311,7 +210,6 @@ std::optional<std::string> check_burst(MeasurementSpec const &spec) {
   return std::nullopt;
 }
 
-// The rules of phase noise, the emission mask and the spurious search.
 std::optional<std::string> check_phase_noise(MeasurementSpec const &spec) {
   if(spec.offsets.size() > 16 || !std::ranges::all_of(spec.offsets, [](double offset) { return offset > 0 && std::isfinite(offset); })) {
     return "measurement: offsets are not up to 16 numbers above 0";
@@ -369,13 +267,6 @@ std::optional<std::string> check_spurious(MeasurementSpec const &spec) {
   return check_window(spec);
 }
 
-/**
- * The cable_loss settings' check: the cable's length, above 0 when given.
- *
- * @param spec the measurement
- *
- * @return why it is refused, or nullopt
- */
 std::optional<std::string> check_cable_loss(MeasurementSpec const &spec) {
   if(spec.length.has_value() && (!std::isfinite(spec.length.value()) || spec.length.value() <= 0)) {
     return "measurement: length is not above 0";
@@ -492,7 +383,6 @@ std::optional<std::string> check_measurement(MeasurementSpec const &spec) {
 }
 
 void chain_markers(Settings &settings) {
-  // The on markers that track and are of the peak family, per place.
   std::map<std::pair<bool, std::uint8_t>, std::vector<std::size_t>> groups;
   for(auto [index, marker] : enumerate(settings.markers)) {
     if(!marker.enabled || !marker.track || (marker.kind != MarkerKind::peak && marker.kind != MarkerKind::next_peak)) {

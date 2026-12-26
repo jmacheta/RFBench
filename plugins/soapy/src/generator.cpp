@@ -1,6 +1,3 @@
-// The generator of the soapy plugin: its schema rows and writes, the waveforms, the transmit thread and the one way the
-// output goes off.
-
 #include "generator.hpp"
 
 #include <algorithm>
@@ -23,29 +20,24 @@ using namespace rfbench::device;
 
 namespace {
 
-// The transmit channel: TX1.
+// TX1
 constexpr std::size_t tx_channel = 0;
-// The share of the sample rate a waveform may reach from the LO, each side: the usable band below the anti-alias
-// roll-off.
+// Share of the sample rate, each side of the LO: below the anti-alias roll-off.
 constexpr double usable_half_band = 0.4;
-// The samples of one write_stream call.
 constexpr std::size_t block_size = 4096;
 constexpr long write_timeout_us = 50000;
-// The SoapySDR writeStream codes the thread interprets (SoapySDR/Errors.h).
+// writeStream codes (SoapySDR/Errors.h)
 constexpr long soapysdr_timeout = -1;
 constexpr long soapysdr_underflow = -7;
-// ponytail: the underrun estimate from the host clock, for a driver that reports none: a shorter gap than this is within
-// the jitter of the writes and the samples the driver holds, so it is not counted.
+// ponytail: underruns are estimated from the host clock where the driver reports none; a shorter gap is within the jitter of
+// the writes and the samples the driver holds.
 constexpr auto underrun_slack = std::chrono::milliseconds(10);
-// A gain read back this far above the request, or above 0 dB for a request below it, stops the switch-on: the device's
-// own rounding stays below it. The LMS7002M's PAD has steps of 2 dB, and its IAMP cannot go below -6 dB after some TX
-// filter calibrations.
+// The device's own rounding stays below it: the LMS7002M's PAD has steps of 2 dB, and its IAMP cannot go below -6 dB after
+// some TX filter calibrations.
 constexpr double gain_tolerance_db = 2.0;
-// A TX LO read back this far from the request is refused: above the synthesizer steps of the AD9363 (a few Hz) and the
-// LMS7002M (under 30 Hz).
+// Above the synthesizer steps of the AD9363 (a few Hz) and the LMS7002M (under 30 Hz).
 constexpr double lo_tolerance_hz = 1e3;
 
-// The widest modulating rate, deviation and tone spacing a write takes, and the lowest digital level.
 constexpr double modulation_limit_hz = 1e7;
 constexpr double level_floor_dbfs = -90;
 
@@ -91,7 +83,7 @@ Result<void> invalid(std::string message) {
 std::vector<std::string> unique_ids(std::vector<std::string> const &names) {
   std::vector<std::string> ids;
   ids.reserve(names.size());
-  std::map<std::string, int> counts; // base id -> how many names sanitized to it so far
+  std::map<std::string, int> counts; // base id -> names sanitized to it so far
   for(std::string const &name : names) {
     std::string base;
     for(char const character : name) {
@@ -163,7 +155,7 @@ void WaveformSource::fill(std::span<std::complex<float>> block) {
   }
   auto const amplitude = static_cast<float>(modulation.amplitude);
   auto const depth = static_cast<float>(modulation.depth);
-  // The FM index in turns of the phase.
+  // in turns of the phase
   double const index = modulation.waveform == Waveform::fm && modulation.rate_hz > 0
                            ? modulation.deviation_hz / modulation.rate_hz / (2 * std::numbers::pi) * phase_turn
                            : 0;
@@ -339,7 +331,7 @@ WriteResult Generator::write(Id const &id, Value const &value) {
   WriteResult result{};
   result.id = id;
   result.outcome = Outcome::rejected;
-  double const number = as_number(value).value_or(0); // a choice carries none
+  double const number = as_number(value).value_or(0);
   auto const *const text = std::get_if<std::string>(&value);
 
   bool const sets_strength = id == "generator.frequency" || id == "generator.offset" || id.starts_with("generator.gain.");
@@ -485,7 +477,7 @@ Result<void> Generator::switch_on(double sample_rate) {
   return started;
 }
 
-// The order matters: everything that sets the output's strength is written and checked while no stream runs.
+// Everything that sets the output's strength is written and checked while no stream runs.
 Result<void> Generator::start(double sample_rate) {
   if(auto const set = set_rate(sample_rate); !set.has_value()) {
     return set;
@@ -577,7 +569,7 @@ Result<void> Generator::set_rate(double sample_rate) {
   return {};
 }
 
-// Writes the LO and reads it back; a driver that drops the write would transmit elsewhere.
+// Reads it back: a driver that drops the write would transmit elsewhere.
 Result<void> Generator::set_lo() {
   double const wanted = lo_hz();
   if(auto const set = sdr.set_frequency(soapysdr_tx, tx_channel, wanted); !set.has_value()) {
@@ -597,7 +589,7 @@ Result<void> Generator::set_lo() {
   return {};
 }
 
-// Writes one gain element and reads it back; a device that answers more than was asked is not switched on.
+// Reads it back: a device that answers more than was asked is not switched on.
 Result<void> Generator::set_gain(std::size_t element) {
   double const wanted = gains[element];
   if(auto const set = sdr.set_gain(soapysdr_tx, tx_channel, elements[element], wanted); !set.has_value()) {
@@ -700,12 +692,12 @@ std::string Generator::fault() const {
   return fault_message;
 }
 
-// The transmit thread: the only user of the stream while it runs. A dead stream switches the output off from here, as
-// nothing else may call the device for a long time.
+// The only user of the stream while it runs. It switches the output off itself when the stream dies: nothing else may call
+// the device for a long time.
 void Generator::run(std::stop_token const &stop) { // NOLINT(readability-function-cognitive-complexity): one loop, its end cases in order
   std::vector<std::complex<float>> block(block_size);
   auto progressed = std::chrono::steady_clock::now();
-  // The samples written since `origin` and the rate say until when the device has something to send.
+  // Says until when the device has something to send.
   auto origin = progressed;
   double written = 0;
   while(!stop.stop_requested()) {

@@ -1,5 +1,3 @@
-// Reading SigMF recordings: the metadata parser, the names that may be used as files and the directory listing.
-
 #include "rfbench/device/sigmf.hpp"
 
 #include <algorithm>
@@ -29,7 +27,7 @@ std::unexpected<Error> refused(std::string why) {
   return std::unexpected(Error{.code = Code::invalid_argument, .message = std::move(why), .id = ""});
 }
 
-// The member of an object, or null.
+// Null when absent.
 nlohmann::json const *member(nlohmann::json const &object, char const *key) {
   auto const found = object.find(key);
   return found == object.end() ? nullptr : &*found;
@@ -40,7 +38,7 @@ std::string text_of(nlohmann::json const &object, char const *key) {
   return value != nullptr && value->is_string() ? value->get<std::string>() : std::string{};
 }
 
-// A finite number, `without` when the member is absent, NaN when it is no such number.
+// `without` when the member is absent, NaN when it is no finite number.
 double number_of(nlohmann::json const &object, char const *key, double without) {
   auto const *const value = member(object, key);
   if(value == nullptr) {
@@ -49,7 +47,7 @@ double number_of(nlohmann::json const &object, char const *key, double without) 
   return value->is_number() && std::isfinite(value->get<double>()) ? value->get<double>() : std::nan("");
 }
 
-// A sample count, `without` when the member is absent, nothing when it is no such count.
+// `without` when the member is absent, nothing when it is no sample count.
 std::optional<std::uint64_t> index_of(nlohmann::json const &object, char const *key, std::uint64_t without) {
   auto const *const value = member(object, key);
   if(value == nullptr) {
@@ -61,7 +59,7 @@ std::optional<std::uint64_t> index_of(nlohmann::json const &object, char const *
   return value->get<std::uint64_t>();
 }
 
-// Why the global object describes data this reader cannot take, or nothing.
+// Nothing when the reader can take it.
 std::optional<std::string> unsupported(nlohmann::json const &global) {
   std::string const datatype = text_of(global, "core:datatype");
   if(sigmf_sample_bytes(datatype) == 0) {
@@ -80,7 +78,7 @@ std::optional<std::string> unsupported(nlohmann::json const &global) {
   return std::nullopt;
 }
 
-// What rfbench:channels calls each channel.
+// From rfbench:channels.
 std::vector<std::string> labels_of(nlohmann::json const &global, std::size_t channels) {
   std::vector<std::string> labels(channels);
   if(auto const *const list = member(global, "rfbench:channels"); list != nullptr && list->is_array()) {
@@ -95,7 +93,7 @@ std::vector<std::string> labels_of(nlohmann::json const &global, std::size_t cha
 
 bool usable_rate(double rate) { return rate >= min_rate && rate <= max_rate; }
 
-// One entry of `captures`, after the one `before` it; `rate` is the global sample rate.
+// `before`: the entry ahead of it; `rate`: the global sample rate.
 Result<SigmfSegment> parse_capture(nlohmann::json const &capture, SigmfSegment const *before, double rate) {
   if(!capture.is_object()) {
     return refused("a capture is not an object");
@@ -225,8 +223,8 @@ Result<SigmfRecording> read_recording(std::filesystem::path const &directory, st
     return refused("the data file is missing");
   }
   auto const data_bytes = std::filesystem::file_size(recording.data, failed);
-  // Read to its end, whatever its size was a moment ago: a running recorder replaces the file.
-  // On Windows it cannot be opened in the moment of the replacement: a few more tries.
+  // A running recorder replaces the file: it is read to its end, and on Windows, where it cannot be opened in the moment of the
+  // replacement, tried a few times more.
   std::ifstream file{recording.meta, std::ios::binary};
   for(int tries = 0; !file.is_open() && tries < 10; ++tries) {
     std::this_thread::sleep_for(std::chrono::milliseconds{2});

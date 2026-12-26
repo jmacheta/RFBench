@@ -21,17 +21,16 @@
 namespace rfbench::server {
 namespace {
 
-// The low four bits of a WebSocket frame's first byte hold the opcode; the rest are flags.
+// The opcode is in the low four bits of a frame's first byte.
 constexpr unsigned const websocket_opcode_mask = 0xFU;
 constexpr unsigned const websocket_fin = 0x80U;
-// A message above this is dropped: the largest the protocol takes is a 16 MiB file as base64.
+// The largest message the protocol takes is a 16 MiB file as base64.
 constexpr std::size_t const max_message_bytes = std::size_t{32} << 20U;
 
-// One WebSocket client of the server: its id, its send queue and the thread that sends the queue's messages to it.
 struct WsClient {
   ClientId id;
   std::shared_ptr<SendQueue> queue;
-  std::string peer;                     // "<address>:<port>" at connect, for the line of a client leaving
+  std::string peer;                     // "<address>:<port>" at connect
   struct mg_connection *conn = nullptr; // owned by civetweb; valid until the close handler returns
   std::atomic_bool stopping{false};
   std::jthread sender;
@@ -39,13 +38,7 @@ struct WsClient {
   bool fragmented = false;
 };
 
-/**
- * The address a connection comes from, for the log of a client connecting and leaving.
- *
- * @param conn the connection
- *
- * @return "<address>:<port>", or "unknown" when civetweb holds no request information for it
- */
+/** "<address>:<port>", or "unknown" when civetweb holds no request information. */
 std::string peer_of(struct mg_connection *conn) {
   auto const *const info = mg_get_request_info(conn);
   if(info == nullptr) {
@@ -57,14 +50,7 @@ std::string peer_of(struct mg_connection *conn) {
 constexpr int http_ok = 200;
 constexpr int http_not_found = 404;
 
-/**
- * GET /recordings/<name>.sigmf-data and .sigmf-meta: the files of the recordings directory, for a download. Any other
- * path under /recordings/ is 404.
- *
- * @param conn the connection
- *
- * @return the status sent
- */
+/** GET /recordings/<name>.sigmf-data and .sigmf-meta; any other path under /recordings/ is 404. Returns the status sent. */
 int send_recording(struct mg_connection *conn, void * /*cbdata*/) {
   std::string_view file{mg_get_request_info(conn)->local_uri};
   file.remove_prefix(std::string_view{"/recordings/"}.size());
@@ -129,19 +115,14 @@ HttpServer::Impl::~Impl() {
   }
 }
 
-/**
- * Registers the client of a new /ws connection with the manager and starts the thread that sends its queue.
- *
- * @param conn the WebSocket connection
- * @param cbdata the HttpServer::Impl
- */
+/** `cbdata` is the HttpServer::Impl. */
 void HttpServer::Impl::ws_ready(struct mg_connection *conn, void *cbdata) {
   auto *self = static_cast<Impl *>(cbdata);
   auto *client = new WsClient;
   client->id = self->manager.connect();
   client->queue = self->manager.queue(client->id);
   client->conn = conn;
-  client->peer = peer_of(conn); // the connection may be gone when it leaves, so the address is kept here
+  client->peer = peer_of(conn); // the connection may be gone when it leaves
   {
     std::scoped_lock const lock{self->mutex};
     self->clients.insert(client);
@@ -151,18 +132,7 @@ void HttpServer::Impl::ws_ready(struct mg_connection *conn, void *cbdata) {
   client->sender = std::jthread([client] { Impl::send_messages(*client); });
 }
 
-/**
- * Hands one text message of the connection to the manager; a message that is not valid JSON is answered here with
- * bad_request and a null id, as the protocol requires, because the manager takes parsed JSON only.
- *
- * @param conn the WebSocket connection
- * @param bits the first frame byte; only the text opcode is a protocol message
- * @param data the message payload
- * @param data_len the payload length
- * @param cbdata the HttpServer::Impl
- *
- * @return 1, to keep the connection open
- */
+/** Invalid JSON is answered here, because the manager takes parsed JSON only. Returns 1 to keep the connection, 0 to close it. */
 int HttpServer::Impl::ws_data(struct mg_connection *conn, int bits, char *data, size_t data_len, void *cbdata) {
   auto *self = static_cast<Impl *>(cbdata);
   auto *client = static_cast<WsClient *>(mg_get_user_connection_data(conn));
@@ -171,15 +141,14 @@ int HttpServer::Impl::ws_data(struct mg_connection *conn, int bits, char *data, 
   }
   unsigned const opcode = static_cast<unsigned>(bits) & websocket_opcode_mask;
   bool const last = (static_cast<unsigned>(bits) & websocket_fin) != 0;
-  // The protocol sends only text to the server; keep the connection open for anything else, a ping between the
-  // fragments of a message included.
+  // The connection stays open for anything else, a ping between the fragments of a message included.
   if(opcode == MG_WEBSOCKET_OPCODE_TEXT) {
     client->fragments.clear();
   } else if(opcode != MG_WEBSOCKET_OPCODE_CONTINUATION || !client->fragmented) {
     return 1;
   }
   if(data_len > max_message_bytes - client->fragments.size()) {
-    return 0; // closes the connection
+    return 0;
   }
   client->fragments.append(data, data_len);
   client->fragmented = !last;
@@ -204,12 +173,7 @@ void HttpServer::Impl::ws_close(const struct mg_connection *conn, void *cbdata) 
   }
 }
 
-/**
- * Stops one client: sets its stopping flag, disconnects it, joins its sender and deletes it. The disconnect closes
- * the queue, which is what lets the sender's pop return so that the join finishes.
- *
- * @param client the client to stop
- */
+/** The disconnect closes the queue, which lets the sender's pop return so that the join finishes. */
 void HttpServer::Impl::stop_client(WsClient *client) {
   client->stopping.store(true);
   manager.disconnect(client->id);
@@ -224,18 +188,12 @@ void HttpServer::Impl::stop_client(WsClient *client) {
   delete client;
 }
 
-/**
- * The client's sender thread: sends each queued message as one WebSocket message, in the queue's order. It ends when
- * stop_client sets the stopping flag; civetweb joins the connection before mg_stop returns, so it never writes to a
- * closing one.
- *
- * @param client the client to send for
- */
+/** Civetweb joins the connection before mg_stop returns, so this never writes to a closing one. */
 void HttpServer::Impl::send_messages(WsClient &client) {
   while(!client.stopping.load(std::memory_order_acquire)) {
     auto const message = client.queue->pop(std::chrono::milliseconds(100));
     if(!message.has_value()) {
-      // The wait ran out or the queue closed; a message pushed after the close is dropped, as the protocol says.
+      // The wait ran out or the queue closed.
       continue;
     }
     if(std::holds_alternative<EncodedFrame>(*message)) {

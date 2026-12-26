@@ -1,6 +1,3 @@
-// The acquire loops of the simulated device: the sweep loop with its busy states, the IQ block loop, and the frames the
-// sweeps deliver.
-
 #include "sim_internal.hpp"
 
 #include <algorithm>
@@ -23,7 +20,7 @@ using namespace rfbench::device;
 
 namespace {
 
-// The detector table: each detector's offset and noise sigma in dB.
+// Each detector's offset and noise sigma.
 constexpr double peak_offset_db = 5.0;
 constexpr double peak_sigma_db = 1.0;
 constexpr double sample_offset_db = -2.51;
@@ -31,12 +28,10 @@ constexpr double sample_sigma_db = 5.6;
 constexpr double rms_offset_db = 0.0;
 constexpr double rms_sigma_db = 0.5;
 
-// The zero-span envelope of the simulated tone: the tone's amplitude is modulated so a zero-span frame carries a
-// visible envelope; the depth is a fraction of the carrier and the rate in Hz.
+// So that a zero-span frame carries a visible envelope; the depth is a fraction of the carrier.
 constexpr double zero_span_mod_depth = 0.5;
 constexpr double zero_span_mod_hz = 100.0;
 
-// One detector's offset and noise sigma in dB.
 struct DetectorShape {
   double offset_db;
   double sigma_db;
@@ -49,7 +44,7 @@ DetectorShape detector_shape(std::string_view detector) {
   if(detector == "sample") {
     return DetectorShape{.offset_db = sample_offset_db, .sigma_db = sample_sigma_db};
   }
-  return DetectorShape{.offset_db = rms_offset_db, .sigma_db = rms_sigma_db}; // rms
+  return DetectorShape{.offset_db = rms_offset_db, .sigma_db = rms_sigma_db};
 }
 
 } // namespace
@@ -87,7 +82,7 @@ void SimDevice::clear_busy(Progress &progress) {
 
 StopReason SimDevice::wait_until(SteadyTime deadline, Progress &progress) {
   for(;;) {
-    // The stop is asked first: a deadline the device has already passed must not hide a cancel
+    // The stop is asked first: a deadline the device has already passed must not hide a cancel.
     if(StopReason const stop = progress.stop_requested(); stop != StopReason::none) {
       return stop;
     }
@@ -153,8 +148,7 @@ Frame SimDevice::make_frame(Sweep const &sweep) {
   frame.stream = "spectrum";
   frame.settings_sequence = sweep.sequence;
   frame.device_sweep_count = sweeps_done;
-  // The simulated ADC overranges while the tone stands more than the margin above the reference level; the flag follows
-  // the frame, it is not sticky.
+  // The flag follows the frame, it is not sticky.
   frame.overload = sweep.tone_dbm - sweep.ref_dbm > overload_margin_db;
   bool const zero_span = sweep.stop_hz == sweep.start_hz;
   auto const count = static_cast<std::uint32_t>(sweep.points);
@@ -271,7 +265,7 @@ std::vector<double> SimDevice::processed_trace(Sweep const &sweep, std::size_t c
 
 namespace {
 
-// The same samples 6 dB weaker, as a second antenna would hear them.
+// 6 dB weaker, as a second antenna would hear them.
 std::vector<std::complex<float>> half_of(std::vector<std::complex<float>> samples) {
   for(auto &sample : samples) {
     sample *= 0.5F;
@@ -290,7 +284,7 @@ Result<void> SimDevice::acquire_iq(Sink &sink) {
       return Result<void>{}; // pause and idle stop the block loop without losing the stream position
     }
     double const block_s = static_cast<double>(iq_block_samples) / iq_sample_rate_hz;
-    bool const gap = iq_overflow_every > 0 && ((iq_blocks + 1) % static_cast<std::uint64_t>(iq_overflow_every)) == 0; // every n-th block overflows
+    bool const gap = iq_overflow_every > 0 && ((iq_blocks + 1) % static_cast<std::uint64_t>(iq_overflow_every)) == 0;
     ++iq_blocks;
     if(gap) {
       iq_time_s += block_s; // the overflow loses one block of time before this block
@@ -412,8 +406,7 @@ bool SimDevice::deliver_sweep(Sink &sink) {
   ++sweeps_done;
   Frame frame = make_frame(pending);
   sink.frame(std::move(frame));
-  // Not_busy when the sweep's output is delivered, unless the next sweep calls busy_until at once — so a continuous run
-  // of long sweeps announces its new end instead of flickering through not_busy every cycle.
+  // A next sweep announces its own end, so a continuous run of long sweeps does not flicker through not_busy.
   bool const will_arm = continuous || armed_once;
   recompute_derived(); // the next arm's sweep time is what it will announce
   if(!will_arm || std::max(sweep_time_s / options.speed, min_sweep_s) <= busy_report_s) {
@@ -438,7 +431,7 @@ Result<void> SimDevice::acquire(Sink &sink) {
         return std::unexpected(Error{.code = Code::cancelled, .message = "sim: acquire was ended by close", .id = ""});
       }
       if(!pending.running) {
-        clear_busy(sink); // returning with no pending sweep means the device is responsive; busy must not linger
+        clear_busy(sink); // without a pending sweep the device is responsive: busy must not linger
       }
       return Result<void>{}; // pause and idle are the returns the runner asked for, not failures
     }

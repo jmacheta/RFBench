@@ -1,9 +1,5 @@
-// The hardware tests of the LimeSDR-USB and the LibreSDR (plutosdr) on this bench. They skip unless RFBENCH_HARDWARE=1,
-// and a test whose instrument is not found skips with a message naming it. The LimeSDR's TX ports have nothing cabled:
-// its transmit tests (suite LimeTransmit) check read-backs, states and what the receiver does with the chip's own signal. Every test has a time limit
-// and closes its stream on every path, also on failure (the device destructor). No test depends on a signal from the air: the LimeSDR's inputs are
-// terminated and its tone tests use the chip's own test signal. The LibreSDR's advanced tests (label hardware_rf) transmit from TX1A into RX1A and
-// run only when RFBENCH_RF_SETUP names libresdr_loopback_<dB>db, dB at least 20.
+// LimeSDR-USB: inputs terminated, nothing cabled to the TX ports. LibreSDR (label hardware_rf): TX1A into RX1A, only when
+// RFBENCH_RF_SETUP names libresdr_loopback_<dB>db with dB at least 20.
 
 #include <algorithm>
 #include <array>
@@ -45,7 +41,6 @@ using namespace std::chrono_literals;
 using SteadyTime = std::chrono::steady_clock::time_point;
 using std::views::iota;
 
-// A Progress that does nothing but allow the open to run.
 class NullProgress final : public Progress {
 public:
   void report([[maybe_unused]] double fraction, [[maybe_unused]] std::string_view text) override {}
@@ -60,8 +55,7 @@ public:
   [[nodiscard]] std::filesystem::path data_directory() const override { return std::filesystem::temp_directory_path(); }
 };
 
-// Counts the frames of a timed acquisition without keeping them (an iq stream at tens of MS/s is large); stops at a deadline
-// or after the first trace frame.
+// Keeps no iq frames: at tens of MS/s they are large.
 class CountingSink final : public Sink {
 public:
   void report([[maybe_unused]] double fraction, [[maybe_unused]] std::string_view text) override {}
@@ -99,7 +93,7 @@ public:
       if(iq_channels != 0 && frame.channels.size() != iq_channels) {
         ++iq_channel_violation_count;
       }
-      // the iq x axis must be consecutive: each block starts where the previous one ended
+      // each block starts where the previous one ended
       if(auto const *grid = std::get_if<Grid>(&frame.x.points); grid != nullptr) {
         if(have_last_stop && std::abs(grid->start - last_stop) > 1e-9) {
           ++discontinuity_count;
@@ -131,24 +125,21 @@ public:
     stop_after_first_trace = true;
     hold_first_trace = true;
   }
-  // Stops once `wanted` trace frames have arrived; with keep_last_trace() the last one is kept.
   void stop_after_trace_frames(std::size_t wanted) {
     trace_frame_limit = wanted;
     hold_last_trace = true;
   }
-  // Keeps the first and the last trace frame of the run.
   void keep_first_and_last() {
     hold_first_trace = true;
     hold_last_trace = true;
   }
   // The frame limit ends the run with a pause, as a write does: the hardware stream keeps running.
   void leave_running() { limit_reason = StopReason::pause; }
-  // The channel count every iq frame must carry; a frame that differs counts as a violation (0: no check).
+  // 0: no check.
   void expect_iq_channels(std::size_t wanted) { iq_channels = wanted; }
   [[nodiscard]] std::size_t iq_channel_violations() const { return iq_channel_violation_count; }
-  // Skips the first `delay` after the first frame when the rate is measured: the driver's buffers hold older blocks then.
+  // For the rate: the driver's buffers hold older blocks then.
   void skip_first(std::chrono::milliseconds delay) { skip = delay; }
-  // The time between the first and the last counted frame, in seconds.
   [[nodiscard]] double counted_seconds() const {
     if(!counted_from.has_value()) {
       return 0;
@@ -159,7 +150,7 @@ public:
   [[nodiscard]] std::size_t trace_frames() const { return trace_frame_count; }
   [[nodiscard]] std::size_t gaps() const { return gap_count; }
   [[nodiscard]] std::size_t iq_samples() const { return iq_sample_count; }
-  // The mean of the counted iq samples — the DC component of the stream: the centre bin of the LO.
+  // The DC component: the centre bin of the LO.
   [[nodiscard]] std::complex<double> iq_mean() const {
     return iq_sample_count > 0 ? iq_sum / static_cast<double>(iq_sample_count) : std::complex<double>{};
   }
@@ -183,8 +174,8 @@ private:
   std::size_t iq_frame_count = 0;
   std::size_t trace_frame_count = 0;
   std::size_t gap_count = 0;
-  std::size_t iq_channels = 0;                // the channel count every iq frame must carry; 0: no check
-  std::size_t iq_channel_violation_count = 0; // iq frames that did not carry it
+  std::size_t iq_channels = 0; // 0: no check
+  std::size_t iq_channel_violation_count = 0;
   std::size_t iq_sample_count = 0;
   std::complex<double> iq_sum;
   std::size_t discontinuity_count = 0;
@@ -208,7 +199,6 @@ public:
   void progress([[maybe_unused]] OperationId operation, [[maybe_unused]] double fraction, [[maybe_unused]] std::string text) override {}
   void closed([[maybe_unused]] std::optional<Error> error) override {}
 
-  // Waits until n frames arrived, up to the timeout; true when they did.
   [[nodiscard]] bool wait_for_frames(std::size_t wanted, std::chrono::milliseconds timeout) {
     std::unique_lock lock{mutex};
     return condition.wait_for(lock, timeout, [this, wanted] { return frames >= wanted; });
@@ -238,7 +228,7 @@ Parameter const *find_param(Schema const &schema, std::string_view id) {
   return it == schema.parameters.end() ? nullptr : &*it;
 }
 
-// The overall bounds of a parameter's ranges, {0, 0} when it has none.
+// {0, 0} when it has none.
 struct Span {
   double min = 0;
   double max = 0;
@@ -257,7 +247,6 @@ Span span_of(Schema const &schema, std::string_view id) {
   return span;
 }
 
-// A value inside the parameter's range, near the wanted one.
 double fit(double wanted, Span const &span) {
   if(span.min >= span.max) {
     return wanted;
@@ -265,26 +254,19 @@ double fit(double wanted, Span const &span) {
   return std::clamp(wanted, span.min, span.max);
 }
 
-// The LO guard at the default RBW 10 kHz and the rectangle window: 150 kHz + 8 bins = 230 kHz.
+// At RBW 10 kHz and the rectangle window: 150 kHz + 8 bins.
 double const lo_guard_hz = 150e3 + (8 * 10e3);
 
-// The span whose derivation gives the wanted sample rate: span + guard = 0.8 · rate / 2.
+// span + guard = 0.8 · rate / 2
 double span_for_rate(double rate) { return (rate * 0.8 / 2) - lo_guard_hz; }
 
-// The first choice id of a parameter, or an empty string.
 std::string first_choice(Schema const &schema, std::string_view id) {
   auto const *param = find_param(schema, id);
   return (param != nullptr && !param->choices.empty()) ? param->choices.front().id : std::string{};
 }
 
-// The noise floor at each seam of a stepped frame is within `tolerance_db` of the noise floor across it: a stitching
-// artifact — a biased near-LO floor, a leaked DC spike, a filter cutoff at a sub-window edge — is a step at the
-// boundary between two sub-windows. The check compares the 25th-percentile level of the band just below the seam (the
-// previous sub-window's last bins) with that of the band just above it (the next sub-window's first bins). The boundary
-// placement lets a slow frequency feature — an antenna null or a station that straddles the seam — move both sides
-// together without reading as a seam jump, and the low percentile tracks the clean noise floor while the bench's
-// intermittent stations — which raise some bins above it — are ignored (the bench's 489–530 MHz null and its stations
-// read as seam jumps against offset-band medians of a single frame).
+// Compares the 25th-percentile levels just below and just above each seam: a low percentile ignores stations, and a slow
+// feature such as an antenna null moves both sides together.
 void expect_seams_continuous(std::vector<float> const &magnitude, std::size_t n_steps, double tolerance_db) {
   std::size_t const count = magnitude.size();
   auto const percentile = [](std::vector<float> values, double fraction) {
@@ -319,15 +301,7 @@ void expect_seams_continuous(std::vector<float> const &magnitude, std::size_t n_
   std::println("[seams] the largest floor step is {:.2f} dB", largest_db);
 }
 
-/**
- * Writes one setting and checks that the read-back carries the value the write reported; shared by the read-back
- * tests of both fixtures.
- *
- * @param device the open device
- * @param progress the write's and the read's progress sink
- * @param id the parameter
- * @param value the value to write
- */
+// The read-back must carry the value the write reported.
 void check_setting(Device &device, NullProgress &progress, Id const &id, Value value) {
   auto report = device.write({{id, value}}, progress);
   ASSERT_TRUE(report.has_value()) << (report.has_value() ? "" : report.error().message);
@@ -358,15 +332,12 @@ void check_setting(Device &device, NullProgress &progress, Id const &id, Value v
   }
 }
 
-// The start state of the settings a receive-control test writes, restored when the test leaves — also on a failed
-// assertion (the bench rules: the tests set their own start state and restore it). The ids are written back in the
-// order given: the rate and bandwidth writes turn their autos off, the auto writes turn them back on, so the end state
-// has the autos as the test found them.
+// Restores the settings when the test leaves, in the order given: the rate and bandwidth writes turn their autos off, so
+// the autos come last.
 class StartState {
 public:
   StartState(Device &device, NullProgress &progress, std::vector<Id> const &ids) : device_(&device), progress_(&progress) {
-    // Each id is read on its own: a batched read fails whole on the first unknown id, so a device that does not carry
-    // some of the rows (the LibreSDR's rf.dc_offset_mode, rf.iq_tracking) would save nothing and restore nothing.
+    // A batched read fails whole on the first unknown id, and the LibreSDR lacks some of the rows.
     for(Id const &id : ids) {
       std::vector<Id> const one{id};
       auto const back = device.read(one, *progress_);
@@ -392,7 +363,6 @@ private:
   Values saved_;
 };
 
-// One trace frame after a change: its x axis is exactly the window the device holds and its levels finite dBFS.
 void expect_trace_frame(Device &device, NullProgress &progress) {
   CountingSink sink;
   sink.stop_after_trace();
@@ -428,7 +398,7 @@ protected:
     auto const serial_it = devices.front().find("serial");
     serial = serial_it != devices.front().end() ? serial_it->second : std::string{};
   }
-  // The device destructor deactivates and closes the stream; and switches the output off.
+  // The device's destructor closes the stream and switches the output off.
   void TearDown() override {
     device.reset();
     runner.reset();
@@ -438,7 +408,7 @@ protected:
     auto sdr = make_soapy_sdr("lime", serial.empty() ? std::nullopt : std::optional<std::string>{serial});
     ASSERT_TRUE(sdr.has_value()) << sdr.error().message;
     chip = sdr->get();
-    // The driver name the production path passes: it selects the maximum safe input level and the offer of both receivers.
+    // The driver name selects the maximum safe input level and the offer of both receivers.
     auto opened = open_soapy(std::move(*sdr), host, progress, clock, "CF32", "lime");
     ASSERT_TRUE(opened.has_value()) << opened.error().message;
     device = std::move(*opened);
@@ -459,11 +429,10 @@ protected:
   SteadyClock clock;
   std::unique_ptr<Device> device;
   std::unique_ptr<DeviceRunner> runner;
-  Soapy *chip = nullptr; // the open device's Soapy, owned by it: for the chip settings the plugin does not offer
+  Soapy *chip = nullptr; // owned by the device: for the chip settings the plugin does not offer
 };
 
-// The LMS7002M's RX test signal in place of one channel's ADC samples, while this lives: a tone an eighth of the sample
-// rate above the LO, near full scale. It tests the path from the chip's digital part to the frame without an RF signal.
+// The LMS7002M's RX test signal in place of one channel's ADC samples: a tone an eighth of the rate above the LO, near full scale.
 class TestTone {
 public:
   explicit TestTone(Soapy &sdr, std::size_t channel = 0, char const *divider = "8") : sdr_(&sdr), channel_(channel) { set(divider); }
@@ -482,7 +451,6 @@ private:
   std::size_t channel_;
 };
 
-// The strongest point of one channel of a trace frame: its level and, on a Hz axis, its frequency.
 struct Peak {
   double level = 0;
   double hz = 0;
@@ -499,7 +467,6 @@ Peak peak_of(Frame const &frame, std::size_t channel = 0) {
   return {.level = *top, .hz = grid->start + ((grid->stop - grid->start) * index / static_cast<double>(grid->count - 1))};
 }
 
-// One acquire up to its first trace frame.
 std::optional<Frame> one_trace(Device &device) {
   CountingSink sink;
   sink.stop_after_trace();
@@ -528,7 +495,7 @@ TEST_F(SoapyHardware, ALimeSdrOpens) {
   auto const all = dev().read({}, progress);
   ASSERT_TRUE(all.has_value()) << all.error().message;
   EXPECT_TRUE(std::get<std::string>(*find(*all, "info.hardware")).starts_with("LimeSDR")) << "info.hardware";
-  // the LimeSDR does not report its serial through getHardwareInfo; the discovery finds it by enumeration instead
+  // the LimeSDR does not report its serial through getHardwareInfo
   std::println("[open] info.serial '{}' (discovery serial '{}')", std::get<std::string>(*find(*all, "info.serial")), serial);
   auto const schema = dev().schema();
   std::println("[open] {}", schema.device_label);
@@ -548,8 +515,7 @@ TEST_F(SoapyHardware, ALimeSdrReadsBackEverySetting) {
   open();
   Schema const schema = dev().schema();
   auto const check_one = [&](Id const &id, Value value) { check_setting(dev(), progress, id, std::move(value)); };
-  // The writable settings of the schema: the window, the RBW, the gain, the antenna, the channel, the FFT window and
-  // the display values; rf.* and trace.fft_size are read-only results and are not written.
+  // rf.* and trace.fft_size are read-only results.
   check_one("sweep.center", Value{fit(433e6, span_of(schema, "sweep.center"))});
   check_one("sweep.span", Value{2e6});
   check_one("rbw", Value{20e3});
@@ -569,8 +535,6 @@ TEST_F(SoapyHardware, ALimeSdrReadsBackEverySetting) {
   check_one("trace.window", Value{std::string{"hann"}});
 }
 
-// Basic tier: every writable receive control of the LimeSDR, written and read back, never rejected; the start state is
-// restored at the end and on failure, and one trace frame with the right shape arrives after each change.
 TEST_F(SoapyHardware, ALimeSdrReadsBackEveryReceiveControl) {
   open();
   Schema const schema = dev().schema();
@@ -583,7 +547,7 @@ TEST_F(SoapyHardware, ALimeSdrReadsBackEveryReceiveControl) {
     check_setting(dev(), progress, id, std::move(value));
     expect_trace_frame(dev(), progress);
   };
-  // The fixed rate and the span coercion: a window wider than the fixed rate holds reads back coerced.
+  // a window wider than the fixed rate holds
   check_one("rf.sample_rate.auto", Value{false});
   double const fixed_rate = fit(10e6, span_of(schema, "rf.sample_rate"));
   check_one("rf.sample_rate", Value{fixed_rate});
@@ -597,16 +561,13 @@ TEST_F(SoapyHardware, ALimeSdrReadsBackEveryReceiveControl) {
   ASSERT_TRUE(span_back.has_value());
   EXPECT_NEAR(real(*span_back, "sweep.span"), widest, 1.0);
   expect_trace_frame(dev(), progress);
-  // The fixed bandwidth: written and read back; the device's rounding reads back as a coercion.
+  // the device rounds the bandwidth
   check_one("rf.bandwidth.auto", Value{false});
   check_one("rf.bandwidth", Value{fit(2e6, span_of(schema, "rf.bandwidth"))});
-  // Every allowed oversampling ratio the chip accepts at this rate: the module re-applies the rate with the new ratio.
-  // Ratio 32 needs a 640 MHz master clock (rate × 2 × ratio) at 10 MHz — beyond the CGEN range, so the device rejects
-  // it (bench 2026-12-14) and keeps the ratio set; the test writes 0 back to leave the device usable.
+  // Ratio 32 needs a 640 MHz master clock (rate × 2 × ratio) at 10 MHz, beyond the CGEN range: the device rejects it.
   for(std::int64_t ratio : {std::int64_t{0}, std::int64_t{1}, std::int64_t{2}, std::int64_t{4}, std::int64_t{8}, std::int64_t{16}}) {
     check_one("rf.oversampling", Value{ratio});
   }
-  // The chip cannot run 32 at 10 MHz: the write is rejected, the previous ratio stays and the rate still writes.
   auto const ratio_32 = written({{Id{"rf.oversampling"}, Value{std::int64_t{32}}}});
   ASSERT_EQ(ratio_32.results.size(), 1U);
   EXPECT_EQ(ratio_32.results[0].outcome, Outcome::rejected) << ratio_32.results[0].message;
@@ -615,17 +576,14 @@ TEST_F(SoapyHardware, ALimeSdrReadsBackEveryReceiveControl) {
   EXPECT_EQ(std::get<std::int64_t>(*find(*ratio_now, "rf.oversampling")), 16);
   check_setting(dev(), progress, "rf.sample_rate", Value{8e6});
   check_one("rf.oversampling", Value{std::int64_t{0}});
-  // The GFIR on and off: on writes ENABLE_GFIR_LPF with the current bandwidth, off DISABLE_GFIR_LPF.
   check_one("rf.gfir", Value{true});
   check_one("rf.gfir", Value{false});
-  // The DC offset mode, the manual DC offset and the IQ balance.
   check_one("rf.dc_offset_mode", Value{true});
   check_one("rf.dc_offset_mode", Value{false});
   check_one("rf.dc_offset.re", Value{0.25});
   check_one("rf.dc_offset.im", Value{-0.25});
   check_one("rf.iq_balance.re", Value{1.0});
   check_one("rf.iq_balance.im", Value{0.0});
-  // The clocking: the source and the reference rate; the master rate is read-only and printed.
   std::string const external = first_choice(schema, "clock.source") == "internal" ? "external" : "internal";
   check_one("clock.source", Value{external});
   check_one("clock.reference_rate", Value{40e6});
@@ -634,7 +592,6 @@ TEST_F(SoapyHardware, ALimeSdrReadsBackEveryReceiveControl) {
   std::println("[lime] clock.master_rate {} Hz", real(*master, "clock.master_rate"));
 }
 
-// Basic tier: the status sensors are read and printed with their units; read-only, nothing to restore.
 TEST_F(SoapyHardware, ALimeSdrStatusSensorsAreRead) {
   open();
   Schema const schema = dev().schema();
@@ -682,7 +639,7 @@ TEST_F(SoapyHardware, ALimeSdrLocksItsLoAtTwelveHundredMHz) {
 
 TEST_F(SoapyHardware, ALimeSdrStreamsTenSecondsOfIqAtTenMSpsWithNoGap) {
   open();
-  // The window that derives 10 MS/s: span + guard = 0.8 · rate / 2
+  // the window that derives 10 MS/s
   auto const report = written({{Id{"sweep.span"}, Value{span_for_rate(10e6)}}});
   EXPECT_EQ(report.results[0].outcome, Outcome::applied);
   CountingSink sink;
@@ -701,8 +658,7 @@ TEST_F(SoapyHardware, ALimeSdrStreamsTenSecondsOfIqAtTenMSpsWithNoGap) {
 
 TEST_F(SoapyHardware, ALimeSdrFindsTheHighestSustainableSampleRate) {
   open();
-  // The rate ladder's steps, as windows that derive the rate; the run stops at the first rate the device does not
-  // sustain
+  // Windows that derive the rate; the run stops at the first rate the device does not sustain.
   std::array const steps = {10e6, 15e6, 20e6, 25e6, 30e6, 40e6, 50e6, 61.44e6};
   double highest_sustained = 0;
   for(double const rate : steps) {
@@ -719,7 +675,6 @@ TEST_F(SoapyHardware, ALimeSdrFindsTheHighestSustainableSampleRate) {
     (void)dev().acquire(sink); // NOLINT(bugprone-unused-return-value): the ladder measures the sink's counted frames; a failed run only ends it
     double const elapsed_s = sink.counted_seconds();
     double const measured_msps = static_cast<double>(sink.iq_samples()) / elapsed_s / 1e6;
-    // Sustained: no gap and the host keeps up with what the device reads out
     bool const sustained = sink.gaps() == 0 && measured_msps >= 0.98 * read_back / 1e6;
     std::println("[rate] asked {:.2f} MS/s, device reads {:.2f} MS/s: measured {:.2f} MS/s ({:.1f} MB/s CF32), {} gaps -> {}", rate / 1e6,
                  read_back / 1e6, measured_msps, measured_msps * 8, sink.gaps(), sustained ? "sustained" : "NOT sustained");
@@ -734,8 +689,6 @@ TEST_F(SoapyHardware, ALimeSdrFindsTheHighestSustainableSampleRate) {
 
 TEST_F(SoapyHardware, ALimeSdrTraceFrameAtOneHundredMHz) {
   open();
-  // The 99–101 MHz window: the frame's axis is exactly the window and the LO sits outside it; the test writes the whole
-  // window instead of relying on the span the device holds
   written({{Id{"sweep.center"}, Value{100e6}}, {Id{"sweep.span"}, Value{2e6}}});
   CountingSink sink;
   sink.stop_after_trace();
@@ -758,7 +711,7 @@ TEST_F(SoapyHardware, ALimeSdrTraceFrameAtOneHundredMHz) {
   EXPECT_EQ(grid->count, magnitude->size());
   EXPECT_DOUBLE_EQ(grid->start, 99e6);
   EXPECT_DOUBLE_EQ(grid->stop, 101e6);
-  // the LO is outside the window: below the start, at least the guard away
+  // the LO is at least the guard below the start
   auto const back = dev().read(std::vector<Id>{"rf.frequency"}, progress);
   ASSERT_TRUE(back.has_value());
   double const lo_hz = real(*back, "rf.frequency");
@@ -767,8 +720,6 @@ TEST_F(SoapyHardware, ALimeSdrTraceFrameAtOneHundredMHz) {
                *std::ranges::max_element(*magnitude));
 }
 
-// Basic tier: the zero-span frame's shape: the x axis is time from 0 to the sweep time, the points the written count;
-// no assertion on what the RF input sees.
 TEST_F(SoapyHardware, ALimeSdrZeroSpanFrameHasATimeAxis) {
   open();
   auto const report = written({{Id{"sweep.center"}, Value{100e6}},
@@ -799,22 +750,21 @@ TEST_F(SoapyHardware, ALimeSdrZeroSpanFrameHasATimeAxis) {
   EXPECT_EQ(grid->count, 101U);
   EXPECT_DOUBLE_EQ(grid->start, 0.0);
   EXPECT_DOUBLE_EQ(grid->stop, 0.5);
-  // The LO sits below the center — the window is zero-width there — so the measured level is above the DC spike
+  // The LO sits below the zero-width window, so the level is not the DC spike's.
   auto const back = dev().read(std::vector<Id>{"rf.frequency"}, progress);
   ASSERT_TRUE(back.has_value());
   double const lo_hz = real(*back, "rf.frequency");
   EXPECT_LT(lo_hz, 100e6) << "the LO is not below the center";
   std::println("[zero span] {} points, axis 0..{} s, LO {} Hz, max {:.1f} dBFS", static_cast<std::size_t>(grid->count), grid->stop, lo_hz,
                *std::ranges::max_element(*magnitude));
-  // the settings go back to what the session found (bench rules: leave them as found)
+  // as the session found them
   written({{Id{"sweep.center"}, Value{100e6}},
            {Id{"sweep.span"}, Value{2e6}},
            {Id{"sweep.points"}, Value{std::int64_t{1001}}},
            {Id{"sweep_time"}, Value{0.1}}});
 }
 
-// The window 96–104 MHz: with the input terminated the LO's DC spike, left uncorrected, stays outside the frame; with
-// the chip's test signal on, the tone lands on the frequency axis where the LO and the rate put it.
+// The LO's DC spike, left uncorrected, stays outside the frame; the test tone lands where the LO and the rate put it.
 TEST_F(SoapyHardware, ALimeSdrTraceFrameShowsTheTestToneAtItsFrequency) {
   open();
   StartState const restore{dev(), progress, {Id{"sweep.center"}, Id{"sweep.span"}, Id{"rbw"}, Id{"rf.dc_offset_mode"}}};
@@ -830,7 +780,7 @@ TEST_F(SoapyHardware, ALimeSdrTraceFrameShowsTheTestToneAtItsFrequency) {
   double const lo_hz = real(*back, "rf.frequency");
   double const rate = real(*back, "rf.sample_rate");
   EXPECT_GE(96e6 - lo_hz, lo_guard_hz - 1.0) << "the LO is closer to the window than the guard"; // 1 Hz: the PLL's step
-  // the spike's skirt reaches about 100 kHz from the LO: the first 100 kHz of the frame stay at the floor
+  // the spike's skirt reaches about 100 kHz from the LO
   auto const *levels = std::get_if<std::vector<float>>(&quiet->channels[0].data);
   ASSERT_NE(levels, nullptr);
   std::vector<float> sorted(levels->begin(), levels->end());
@@ -850,9 +800,7 @@ TEST_F(SoapyHardware, ALimeSdrTraceFrameShowsTheTestToneAtItsFrequency) {
   EXPECT_NEAR(peak.hz, lo_hz + (rate / 8), 2 * 8e6 / 1000); // two of the frame's points
 }
 
-// The zero-span level at a tone's frequency agrees with the spectrum's peak. The test signal sits an eighth of the rate
-// above the LO, so the fixed rates are chosen around the LO guard: 16 guards put the tone inside the spectrum's window,
-// 8 guards put it on the zero span's center.
+// The tone sits an eighth of the rate above the LO: 16 guards put it inside the spectrum's window, 8 guards on the zero span's center.
 TEST_F(SoapyHardware, ALimeSdrZeroSpanAtTheTestToneAgreesWithTheSpectrumPeak) {
   open();
   StartState const restore{dev(), progress, {Id{"rf.sample_rate.auto"}, Id{"sweep.center"}, Id{"sweep.span"}, Id{"rbw"}, Id{"sweep_time"}}};
@@ -887,7 +835,7 @@ TEST_F(SoapyHardware, ALimeSdrZeroSpanAtTheTestToneAgreesWithTheSpectrumPeak) {
 
 TEST_F(SoapyHardware, ALimeSdrMaxHoldIsAtLeastClearWrite) {
   open();
-  // The FM antenna is on LNAW; the window 88–108 MHz at RBW 10 kHz
+  // The FM antenna is on LNAW.
   auto const schema = dev().schema();
   std::string fm_antenna;
   for(Parameter const &param : schema.parameters) {
@@ -903,7 +851,7 @@ TEST_F(SoapyHardware, ALimeSdrMaxHoldIsAtLeastClearWrite) {
     GTEST_SKIP() << "the LimeSDR reports no LNAW antenna";
   }
   written({{Id{"antenna"}, Value{fm_antenna}}, {Id{"sweep.start"}, Value{88e6}}, {Id{"sweep.stop"}, Value{108e6}}, {Id{"rbw"}, Value{10e3}}});
-  // One clear-write frame as a baseline: printed, not asserted
+  // a baseline: printed, not asserted
   CountingSink clear;
   clear.stop_after_trace();
   clear.deadline(std::chrono::steady_clock::now() + 30s);
@@ -912,7 +860,7 @@ TEST_F(SoapyHardware, ALimeSdrMaxHoldIsAtLeastClearWrite) {
   ASSERT_TRUE(clear.first_trace().has_value()) << "no clear-write trace frame arrived";
   auto const *clear_levels = std::get_if<std::vector<float>>(&clear.first_trace()->channels[0].data);
   ASSERT_NE(clear_levels, nullptr);
-  // the hold runs for 2 s; the mode write restarts it, so its first frame is a clear-write frame
+  // the mode write restarts the hold: its first frame is a clear-write frame
   written({{Id{"trace[1].mode"}, Value{"max_hold"}}});
   CountingSink hold;
   hold.keep_first_and_last();
@@ -926,7 +874,6 @@ TEST_F(SoapyHardware, ALimeSdrMaxHoldIsAtLeastClearWrite) {
   ASSERT_NE(first_levels, nullptr);
   ASSERT_NE(last_levels, nullptr);
   ASSERT_EQ(first_levels->size(), last_levels->size());
-  // the held frame is ≥ the clear-write frame that started the hold at every point
   std::size_t lost = 0;
   for(auto const index : iota(std::size_t{0}, last_levels->size())) {
     if((*last_levels)[index] < (*first_levels)[index]) {
@@ -947,7 +894,7 @@ TEST_F(SoapyHardware, ALimeSdrMaxHoldIsAtLeastClearWrite) {
 
 TEST_F(SoapyHardware, ALimeSdrAverageLowersTheFloorSpread) {
   open();
-  // The FM antenna is on LNAW; the window 88–108 MHz at RBW 10 kHz
+  // The FM antenna is on LNAW.
   auto const schema = dev().schema();
   std::string fm_antenna;
   for(Parameter const &param : schema.parameters) {
@@ -963,7 +910,7 @@ TEST_F(SoapyHardware, ALimeSdrAverageLowersTheFloorSpread) {
     GTEST_SKIP() << "the LimeSDR reports no LNAW antenna";
   }
   written({{Id{"antenna"}, Value{fm_antenna}}, {Id{"sweep.start"}, Value{88e6}}, {Id{"sweep.stop"}, Value{108e6}}, {Id{"rbw"}, Value{10e3}}});
-  // one clear-write frame as the spread's reference
+  // the spread's reference
   CountingSink clear;
   clear.stop_after_trace();
   clear.deadline(std::chrono::steady_clock::now() + 30s);
@@ -972,7 +919,7 @@ TEST_F(SoapyHardware, ALimeSdrAverageLowersTheFloorSpread) {
   ASSERT_TRUE(clear.first_trace().has_value()) << "no clear-write trace frame arrived";
   auto const *clear_levels = std::get_if<std::vector<float>>(&clear.first_trace()->channels[0].data);
   ASSERT_NE(clear_levels, nullptr);
-  // the average of 20 frames: the run stops once 26 trace frames arrived, so the last one averages a full window
+  // 26 frames, so the last one averages a full window of 20
   written({{Id{"trace[1].mode"}, Value{"average"}}, {Id{"trace[1].average_count"}, Value{std::int64_t{20}}}});
   CountingSink avg;
   avg.stop_after_trace_frames(26);
@@ -983,8 +930,8 @@ TEST_F(SoapyHardware, ALimeSdrAverageLowersTheFloorSpread) {
   auto const *avg_levels = std::get_if<std::vector<float>>(&avg.last_trace()->channels[0].data);
   ASSERT_NE(avg_levels, nullptr);
   ASSERT_EQ(clear_levels->size(), avg_levels->size());
-  // the floor: the points at or below the clear-write frame's median, for both frames; the spread: the standard
-  // deviation of the differences of adjacent floor points (slow antenna features cancel in the differences)
+  // The floor: the points at or below the clear-write frame's median. The spread: the deviation of the differences of adjacent floor
+  // points, where slow antenna features cancel.
   auto const spread = [](std::vector<float> const &levels, double median) {
     std::vector<double> diffs;
     auto const pairs = levels.size() >= 2 ? levels.size() - 1 : 0;
@@ -1018,11 +965,9 @@ TEST_F(SoapyHardware, ALimeSdrAverageLowersTheFloorSpread) {
   EXPECT_LE(avg_spread, clear_spread / 2.0) << "the average did not lower the floor spread by 2×";
 }
 
-// Basic tier: the stitched frame's axis is exactly the written window — no assertion on what the RF input sees, so no
-// antenna and no setup is needed; the seams and the FM band are the advanced test below.
 TEST_F(SoapyHardware, ALimeSdrSteppedFrameAxisIsTheWindow) {
   open();
-  // The window 70–1000 MHz at RBW 100 kHz: wider than one capture, so the sweep steps the LO and stitches.
+  // wider than one capture: the sweep steps the LO and stitches
   auto const report = written({{Id{"sweep.start"}, Value{70e6}},
                                {Id{"sweep.stop"}, Value{1000e6}},
                                {Id{"rbw"}, Value{100e3}},
@@ -1049,36 +994,30 @@ TEST_F(SoapyHardware, ALimeSdrSteppedFrameAxisIsTheWindow) {
   ASSERT_NE(grid, nullptr);
   EXPECT_EQ(frame.x.unit, "Hz");
   EXPECT_EQ(grid->count, magnitude->size());
-  // the axis is exactly the written window, not a clamp to one capture
   EXPECT_DOUBLE_EQ(grid->start, 70e6);
   EXPECT_DOUBLE_EQ(grid->stop, 1000e6);
   std::println("[stepped axis] {} points, axis {}..{} Hz", static_cast<std::size_t>(grid->count), grid->start, grid->stop);
 }
 
-// The stitched frame of a window wider than one capture. On the terminated input every step's noise floor repeats from
-// sweep to sweep — a block that still carries the retune does not — and is continuous across the seams; with the chip's
-// test signal on, every step shows the tone where its own LO puts it.
+// The noise floor repeats from sweep to sweep (a block that still carries the retune does not) and is continuous across the seams.
 TEST_F(SoapyHardware, ALimeSdrTracesAWindowWiderThanOneCapture) {
   open();
   StartState const restore{dev(), progress, {Id{"antenna"}, Id{"sweep.center"}, Id{"sweep.span"}, Id{"rbw"}, Id{"sweep.points"}}};
-  // The window 70–1000 MHz at RBW 100 kHz: wider than one capture at the device's highest rate, so the sweep runs in LO
-  // steps and stitches them into one trace frame. No input port: what LNAW picks up on this bench (900 MHz) moves the floor.
+  // No input port: what LNAW picks up on this bench (900 MHz) moves the floor.
   auto const report = written({{Id{"antenna"}, Value{std::string{"none"}}},
                                {Id{"sweep.start"}, Value{70e6}},
                                {Id{"sweep.stop"}, Value{1000e6}},
                                {Id{"rbw"}, Value{100e3}},
                                {Id{"sweep.points"}, Value{std::int64_t{32768}}}});
-  // sweep.points at its maximum is coerced to the bin count: one bin per point, so the checks see the stitched bins.
+  // coerced to the bin count: one bin per point
   for(WriteResult const &result : report.results) {
     EXPECT_NE(result.outcome, Outcome::rejected) << result.id << ": " << result.message;
   }
-  // The derivation's step count: the window is wider than one capture at 61.44 MS/s, and the LO sits at least the 6 MHz
-  // near-LO strip below each sub-window, so a step is 0.8 · rate / 2 − 6 MHz = 18.576 MHz wide and the window sweeps in
-  // ceil(930/18.576) = 51 equal steps.
+  // The LO sits at least the 6 MHz near-LO strip below each sub-window: a step is 0.8 · rate / 2 − 6 MHz = 18.576 MHz wide, 51 steps.
   double const rate = 61.44e6;
-  double const lo_dist = 6e6; // the near-LO strip fits the step rate
+  double const lo_dist = 6e6; // the near-LO strip
   auto const n_steps = static_cast<std::size_t>(std::ceil(930e6 / ((0.8 * rate / 2) - lo_dist)));
-  // One sweep in about a hundred steps would carry the retune, so eight sweeps see it if it is not dropped.
+  // One sweep in about a hundred steps would carry the retune if it is not dropped.
   std::size_t const n_sweeps = 8;
   std::vector<std::vector<double>> floors(n_steps); // each step's noise floor, one per sweep
   std::vector<double> power;
@@ -1134,10 +1073,8 @@ TEST_F(SoapyHardware, ALimeSdrTracesAWindowWiderThanOneCapture) {
     largest_bump_db = std::max(largest_bump_db, bump_db);
     EXPECT_LT(bump_db, 4.0) << "one sweep's noise floor of step " << step << " stands above the other sweeps'";
   }
-  // the axis is exactly the written window, not a clamp to one capture
   EXPECT_DOUBLE_EQ(grid_start, 70e6);
   EXPECT_DOUBLE_EQ(grid_stop, 1000e6);
-  // The averaged power back to dBFS: the level every check below runs on.
   std::vector<float> avg(power.size());
   for(auto const index : iota(std::size_t{0}, power.size())) {
     avg[index] = static_cast<float>(10.0 * std::log10(power[index] / static_cast<double>(n_sweeps)));
@@ -1145,7 +1082,7 @@ TEST_F(SoapyHardware, ALimeSdrTracesAWindowWiderThanOneCapture) {
   std::vector<float> sorted(avg);
   std::ranges::sort(sorted);
   double const median_dbfs = sorted[sorted.size() / 2];
-  // A stitching artifact — a biased near-LO floor, a leaked spike — prints a step of 10–15 dB at a sub-window boundary.
+  // A biased near-LO floor or a leaked spike makes a step of 10–15 dB at a sub-window boundary.
   expect_seams_continuous(avg, n_steps, 8.0);
   std::println("[wide sweep] {} steps, {} points, {} sweeps in {:.2f} s, axis {}..{} Hz, median {:.1f} dBFS, largest floor bump {:.1f} dB", n_steps,
                static_cast<std::size_t>(grid_count), n_sweeps, sweep_s, grid_start, grid_stop, median_dbfs, largest_bump_db);
@@ -1168,8 +1105,7 @@ TEST_F(SoapyHardware, ALimeSdrTracesAWindowWiderThanOneCapture) {
   }
 }
 
-// The DC component of the iq stream — the mean of the samples of LO-centred blocks, the centre bin of the LO — measured
-// with rf.dc_offset_mode on and off over ~1 s each: the chip's own offset, on the terminated input.
+// The chip's own offset, on the terminated input.
 TEST_F(SoapyHardware, ALimeSdrDcOffsetModeChangesTheCentreBin) {
   open();
   StartState const guard{dev(), progress, {Id{"antenna"}, Id{"sweep.center"}, Id{"sweep.span"}, Id{"rbw"}, Id{"rf.dc_offset_mode"}}};
@@ -1177,7 +1113,6 @@ TEST_F(SoapyHardware, ALimeSdrDcOffsetModeChangesTheCentreBin) {
            {Id{"sweep.center"}, Value{100e6}},
            {Id{"sweep.span"}, Value{span_for_rate(2e6)}},
            {Id{"rbw"}, Value{10e3}}});
-  // One ~1 s run of the iq stream at the written mode; the mean of its samples is the DC component.
   auto const measure = [&](bool mode) {
     check_setting(dev(), progress, "rf.dc_offset_mode", Value{mode});
     CountingSink sink;
@@ -1191,23 +1126,20 @@ TEST_F(SoapyHardware, ALimeSdrDcOffsetModeChangesTheCentreBin) {
   std::complex<double> const off_mean = measure(false);
   std::println("[dc lime] the centre bin with the mode on {:.6f}{:+.6f}j (|{:.6f}|), off {:.6f}{:+.6f}j (|{:.6f}|)", on_mean.real(), on_mean.imag(),
                std::abs(on_mean), off_mean.real(), off_mean.imag(), std::abs(off_mean));
-  // The automatic correction suppresses the spike by well over 20 times, so 5 times is a wide margin.
+  // The correction suppresses the spike by well over 20 times.
   EXPECT_TRUE(std::isfinite(on_mean.real()) && std::isfinite(on_mean.imag()));
   EXPECT_TRUE(std::isfinite(off_mean.real()) && std::isfinite(off_mean.imag()));
   EXPECT_GT(std::abs(off_mean), 5.0 * std::abs(on_mean))
       << "the DC offset mode does not move the centre bin: on |" << std::abs(on_mean) << "|, off |" << std::abs(off_mean) << "|";
 }
 
-// Basic tier: both RX channels at once, every iq frame carries both channels, the stream delivers at the
-// configured rate, and the two channels' noise floors agree within a few dB. No input port is selected, so their floors
-// are comparable; the test signal on the second channel alone shows that the channels are not
-// mixed.
+// No input port is selected, so the two noise floors are comparable.
 TEST_F(SoapyHardware, ALimeSdrMimoDeliversBothChannels) {
   open();
   auto const schema = dev().schema();
   ASSERT_NE(find_param(schema, "receiver"), nullptr) << "the receiver choice is not offered on the LimeSDR";
   StartState const guard{dev(), progress, {Id{"antenna"}, Id{"gain"}, Id{"sweep.center"}, Id{"sweep.span"}}};
-  // The same gain on both channels and no input port, so nothing the ports pick up is in the floors
+  // the same gain on both channels and no input port
   Values const changes{{Id{"receiver"}, Value{std::string{"both"}}},
                        {Id{"gain"}, Value{fit(20.0, span_of(schema, "gain"))}},
                        {Id{"rx[2].gain"}, Value{fit(20.0, span_of(schema, "gain"))}},
@@ -1225,8 +1157,8 @@ TEST_F(SoapyHardware, ALimeSdrMimoDeliversBothChannels) {
   std::int64_t const fft_size = std::get<std::int64_t>(*find(*back, "trace.fft_size"));
   CountingSink sink;
   sink.keep_first_and_last();
-  sink.expect_iq_channels(2); // every iq frame carries both channels
-  sink.skip_first(500ms);     // the blocks the driver buffered before the rate write are not counted
+  sink.expect_iq_channels(2);
+  sink.skip_first(500ms); // the blocks the driver buffered before the rate write are not counted
   sink.deadline(std::chrono::steady_clock::now() + 5s);
   auto const result = dev().acquire(sink);
   EXPECT_TRUE(result.has_value()) << (result.has_value() ? "" : result.error().message);
@@ -1247,7 +1179,6 @@ TEST_F(SoapyHardware, ALimeSdrMimoDeliversBothChannels) {
   ASSERT_NE(second, nullptr);
   ASSERT_FALSE(first->empty());
   ASSERT_FALSE(second->empty());
-  // The two receivers alone, without an input: their median floors agree within a few dB
   std::vector<float> sorted(first->begin(), first->end());
   std::ranges::sort(sorted);
   double const floor_first = sorted[sorted.size() / 2];
@@ -1265,8 +1196,7 @@ TEST_F(SoapyHardware, ALimeSdrMimoDeliversBothChannels) {
   EXPECT_GT(peak_of(*toned, 1).level, -3.0);
   EXPECT_LT(peak_of(*toned, 0).level, -40.0) << "the second channel's tone shows in the first channel";
 
-  // Swept in steps on both channels, the tone in every step: a retune that stalls the stream takes seconds, and a block
-  // with samples missing smears the tone.
+  // A retune that stalls the stream takes seconds, and a block with samples missing smears the tone.
   (void)written({{Id{"sweep.start"}, Value{400e6}}, {Id{"sweep.stop"}, Value{500e6}}, {Id{"rbw"}, Value{100e3}}});
   auto const begin = std::chrono::steady_clock::now();
   TestTone const stepped_tone{*chip, 1, "4"}; // a quarter of the rate above the LO: inside every step's sub-window
@@ -1287,15 +1217,15 @@ TEST_F(SoapyHardware, ALimeSdrMimoDeliversBothChannels) {
   EXPECT_LT(smeared, static_cast<std::ptrdiff_t>(levels->size() / 10));
 }
 
-// The median of one channel of a trace frame: its noise floor.
+// The median.
 double floor_of(Frame const &frame, std::size_t channel) {
   auto levels = std::get<std::vector<float>>(frame.channels.at(channel).data);
   std::ranges::sort(levels);
   return levels[levels.size() / 2];
 }
 
-// The receivers share one LO: tuning the second alone must leave no digital shift in the first. With the automatic DC
-// correction off, the chip's own offset stands at 0 Hz of the samples, and a shift left on moves it away from there.
+// The receivers share one LO: tuning the second alone must leave no digital shift in the first. With the DC correction off, the
+// chip's own offset stands at 0 Hz of the samples, and a shift moves it.
 TEST_F(SoapyHardware, ALimeSdrFirstReceiverStaysOnItsFrequencyWhileTheSecondIsTuned) {
   open();
   StartState const guard{dev(), progress, {Id{"antenna"}, Id{"sweep.center"}, Id{"sweep.span"}, Id{"rf.dc_offset_mode"}}};
@@ -1331,8 +1261,6 @@ TEST_F(SoapyHardware, ALimeSdrFirstReceiverStaysOnItsFrequencyWhileTheSecondIsTu
   EXPECT_TRUE(swept.last_trace().has_value()) << "no sweep past the second receiver's frequency";
 }
 
-// Each receiver's gain and antenna are its own on the chip: a write of one leaves the other's read-back and noise floor,
-// and they survive a switch to one receiver and back.
 TEST_F(SoapyHardware, ALimeSdrControlsEachReceiverOnItsOwn) {
   open();
   StartState const guard{dev(), progress, {Id{"receiver"}, Id{"antenna"}, Id{"gain"}, Id{"sweep.center"}, Id{"sweep.span"}}};
@@ -1374,12 +1302,11 @@ TEST_F(SoapyHardware, ALimeSdrControlsEachReceiverOnItsOwn) {
 }
 
 TEST_F(SoapyHardware, ALimeSdrCloseDuringAReadStreamReturnsWithin200Ms) {
-  open(); // the open reads the device's state and writes nothing
+  open();
   RunnerRecorder recorder;
   runner = std::make_unique<DeviceRunner>(nullptr, std::move(device), std::make_unique<QuietHost>(), recorder, clock);
   runner->watch();
-  // The first acquire sets up the stream (the open writes nothing), so the test waits for the first frame and closes
-  // during the readStream — the case its name names.
+  // The first acquire sets up the stream: after the first frame the close meets a readStream.
   ASSERT_TRUE(recorder.wait_for_frames(1, 30s)) << "no frame from the acquisition";
   auto const start = std::chrono::steady_clock::now();
   runner->close();
@@ -1390,9 +1317,7 @@ TEST_F(SoapyHardware, ALimeSdrCloseDuringAReadStreamReturnsWithin200Ms) {
   device.reset();
 }
 
-// ---- the LibreSDR (plutosdr) on this bench ---- Parameterized by transport: "usb" and "ip". A variant
-// skips when its transport is not found, and also when the open of its address fails — the module caches enumeration
-// results process-wide, so a listed device may be gone.
+// A variant also skips when the open fails: the module caches enumeration results, so a listed device may be gone.
 
 class PlutoHardware : public testing::TestWithParam<std::string> {
 protected:
@@ -1401,8 +1326,7 @@ protected:
       GTEST_SKIP() << "RFBENCH_HARDWARE=1 is not set";
     }
     std::string const prefix = GetParam() + ":";
-    // The first plutosdr enumeration in the process scans USB and the network and costs about 1.6 s; the module caches
-    // its results, so the later rounds of this run return them at once.
+    // The first plutosdr enumeration in the process takes about 1.6 s; the module caches its results.
     auto const scan_start = std::chrono::steady_clock::now();
     auto const devices = enumerate_soapy("plutosdr");
     auto const scan_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - scan_start).count();
@@ -1417,9 +1341,7 @@ protected:
     if(uri.empty()) {
       GTEST_SKIP() << "no LibreSDR on the " << GetParam() << " transport (SoapySDR driver=plutosdr)";
     }
-    // The product open, through the driver's address and wire format; a failure here is the clean skip — the module's
-    // cache can list a device that is gone. The driver is a fixture member: the device holds the driver's clock for the
-    // sensor poll, so it must outlive the device.
+    // The device holds the driver's clock, so the driver must outlive it.
     driver = std::make_unique<SoapyDriver>();
     auto opened = driver->open("soapy:driver=plutosdr,uri=" + uri, host, progress);
     if(!opened.has_value()) {
@@ -1427,15 +1349,14 @@ protected:
     }
     device = std::move(*opened);
   }
-  // The device destructor deactivates and closes the stream; these tests never switch the output on.
+  // These tests never switch the output on.
   void TearDown() override {
     device.reset();
     runner.reset();
     driver.reset(); // the device holds the driver's clock; it goes last
   }
 
-  // Opens the device on one wire format for the rate test, which measures CF32 and CS16 itself. It returns false and
-  // fills open_error on failure so the caller asserts in the test body — an ASSERT here would only leave device null.
+  // False and open_error on failure: an ASSERT here would only leave device null.
   [[nodiscard]] bool open_on_format(std::string const &format) {
     auto sdr = make_soapy_sdr("plutosdr", std::nullopt, std::optional<std::string>{uri});
     if(!sdr.has_value()) {
@@ -1509,7 +1430,7 @@ TEST_P(PlutoHardware, APlutoSdrOpens) {
 TEST_P(PlutoHardware, APlutoSdrReadsBackEverySetting) {
   Schema const schema = dev().schema();
   auto const check_one = [&](Id const &id, Value value) { check_setting(dev(), progress, id, std::move(value)); };
-  // The writable settings of the schema; rf.* and trace.fft_size are read-only results and are not written.
+  // rf.* and trace.fft_size are read-only results.
   check_one("sweep.center", Value{fit(433e6, span_of(schema, "sweep.center"))});
   check_one("sweep.span", Value{2e6});
   check_one("rbw", Value{20e3});
@@ -1528,8 +1449,6 @@ TEST_P(PlutoHardware, APlutoSdrReadsBackEverySetting) {
   check_one("trace.window", Value{std::string{"hann"}});
 }
 
-// Basic tier: every writable receive control the schema carries on this transport, written and read back, never
-// rejected; the start state is restored at the end and on failure, and one trace frame arrives after each change.
 TEST_P(PlutoHardware, APlutoSdrReadsBackEveryReceiveControl) {
   Schema const schema = dev().schema();
   StartState const guard{dev(),
@@ -1540,7 +1459,7 @@ TEST_P(PlutoHardware, APlutoSdrReadsBackEveryReceiveControl) {
     check_setting(dev(), progress, id, std::move(value));
     expect_trace_frame(dev(), progress);
   };
-  // Both transports: the fixed rate and the span coercion; the rate stays within the sustained 8 MS/s.
+  // the rate stays within the sustained 8 MS/s
   check_one("rf.sample_rate.auto", Value{false});
   double const fixed_rate = fit(4e6, span_of(schema, "rf.sample_rate"));
   check_one("rf.sample_rate", Value{fixed_rate});
@@ -1554,18 +1473,17 @@ TEST_P(PlutoHardware, APlutoSdrReadsBackEveryReceiveControl) {
   ASSERT_TRUE(span_back.has_value());
   EXPECT_NEAR(real(*span_back, "sweep.span"), widest, 1.0);
   expect_trace_frame(dev(), progress);
-  // The fixed bandwidth: the device's own rounding reads back as a coercion.
+  // the device rounds the bandwidth
   check_one("rf.bandwidth.auto", Value{false});
   check_one("rf.bandwidth", Value{fit(2e6, span_of(schema, "rf.bandwidth"))});
-  // The AGC mode: over usb the module's two choices, over ip: the libiio gain_control_mode's four.
+  // Over usb the module's two choices, over ip: the four of libiio's gain_control_mode.
   check_one("agc.mode", Value{std::string{"manual"}});
   check_one("agc.mode", Value{std::string{"slow_attack"}});
   if(GetParam() == "ip") {
     check_one("agc.mode", Value{std::string{"fast_attack"}});
     check_one("agc.mode", Value{std::string{"hybrid"}});
-    // The libiio rows over ip: rf.dc_offset_mode and rf.iq_tracking need attributes the LibreSDR's firmware does not
-    // carry (bench 2026-12-14), so the schema does not offer them; rf.freq_correction is offered, but the device
-    // refuses the write outside a narrow window around its read value.
+    // The LibreSDR's firmware has no attributes for rf.dc_offset_mode and rf.iq_tracking; it refuses rf.freq_correction outside a
+    // narrow window around its read value.
     std::array<Id, 2> const absent_rows = {Id{"rf.dc_offset_mode"}, Id{"rf.iq_tracking"}};
     for(Id const &id : absent_rows) {
       if(find_param(schema, id) == nullptr) {
@@ -1581,7 +1499,6 @@ TEST_P(PlutoHardware, APlutoSdrReadsBackEveryReceiveControl) {
                  "rf.freq_correction, rf.rssi and the fast_attack/hybrid AGC choices",
                  GetParam());
   }
-  // The libiio context info the module's getHardwareInfo carries: read and printed.
   auto const info = dev().read(std::vector<Id>{"info.hw_serial", "info.fw_version"}, progress);
   ASSERT_TRUE(info.has_value());
   auto const *serial_value = find(*info, "info.hw_serial");
@@ -1591,8 +1508,7 @@ TEST_P(PlutoHardware, APlutoSdrReadsBackEveryReceiveControl) {
   std::println("[{}] info.hw_serial '{}' info.fw_version '{}'", GetParam(), std::get<std::string>(*serial_value), std::get<std::string>(*fw_value));
 }
 
-// Basic tier: every status.* sensor the schema carries is read and printed with its units; the same list over both
-// transports — the sensors travel through the module, not libiio. Read-only, nothing to restore.
+// The sensors travel through the module, not libiio: the same list over both transports.
 TEST_P(PlutoHardware, APlutoSdrStatusSensorsAreRead) {
   Schema const schema = dev().schema();
   auto const all = dev().read({}, progress);
@@ -1608,19 +1524,18 @@ TEST_P(PlutoHardware, APlutoSdrStatusSensorsAreRead) {
     } else if(auto const *flag = std::get_if<bool>(value)) {
       std::println("[sensor {}] {} {}", GetParam(), param.id, *flag ? "true" : "false");
     } else {
-      // The module's sensor list is fixed; a sensor the device does not carry reads back empty and carries no value
-      // (the LibreSDR's adm1177 pair, bench 2026-12-14).
+      // The module's sensor list is fixed: the LibreSDR lacks the adm1177 pair.
       std::println("[sensor {}] {} no value (the device does not carry it)", GetParam(), param.id);
     }
   }
-  // The chip temperature is the one sensor every bench device carries; one that reads no value for it is broken.
+  // The one sensor every bench device carries.
   auto const *temperature = find(*all, "status.temperature");
   ASSERT_NE(temperature, nullptr);
   EXPECT_TRUE(std::holds_alternative<double>(*temperature)) << "status.temperature carries no value";
 }
 
 TEST_P(PlutoHardware, APlutoSdrStreamsTenSecondsOfIqAtTwoMSpsWithNoGap) {
-  // The window that derives 2 MS/s: span + guard = 0.8 · rate / 2
+  // the window that derives 2 MS/s
   auto const report = written({{Id{"sweep.span"}, Value{span_for_rate(2e6)}}});
   EXPECT_EQ(report.results[0].outcome, Outcome::applied);
   CountingSink sink;
@@ -1641,13 +1556,12 @@ TEST_P(PlutoHardware, APlutoSdrStreamsTenSecondsOfIqAtTwoMSpsWithNoGap) {
 }
 
 TEST_P(PlutoHardware, APlutoSdrFindsTheHighestSustainableSampleRate) {
-  device.reset(); // the rate test opens each wire format itself; the busy guard counts sessions
+  device.reset(); // the rate test opens each wire format itself
   std::array const steps = {1e6, 2e6, 2.5e6, 3e6, 4e6, 5e6, 6e6, 8e6, 10e6, 12e6, 15e6, 20e6, 25e6, 30e6};
   for(char const *format : {"CF32", "CS16"}) {
     ASSERT_TRUE(open_on_format(format)) << open_error;
     double highest_sustained = 0;
     for(double const rate : steps) {
-      // The window that derives the step's rate
       auto const report = written({{Id{"sweep.span"}, Value{span_for_rate(rate)}}});
       ASSERT_EQ(report.results.size(), 1U);
       EXPECT_EQ(report.results[0].outcome, Outcome::applied) << "the window write was not applied: " << report.results[0].message;
@@ -1661,7 +1575,7 @@ TEST_P(PlutoHardware, APlutoSdrFindsTheHighestSustainableSampleRate) {
       (void)dev().acquire(sink); // NOLINT(bugprone-unused-return-value): the ladder measures the sink's counted frames; a failed run only ends it
       double const elapsed_s = sink.counted_seconds();
       double const measured_msps = static_cast<double>(sink.iq_samples()) / elapsed_s / 1e6;
-      // Sustained: no gap and the host keeps up with what the device reads out; this module never reports a gap
+      // this module never reports a gap
       bool const sustained = sink.gaps() == 0 && measured_msps >= 0.98 * read_back / 1e6;
       std::println("[rate {} {}] asked {:.2f} MS/s, device reads {:.2f} MS/s: measured {:.2f} MS/s ({:.1f} MB/s), {} gaps -> {}", GetParam(), format,
                    rate / 1e6, read_back / 1e6, measured_msps, measured_msps * 8, sink.gaps(), sustained ? "sustained" : "NOT sustained");
@@ -1678,8 +1592,6 @@ TEST_P(PlutoHardware, APlutoSdrFindsTheHighestSustainableSampleRate) {
 }
 
 TEST_P(PlutoHardware, APlutoSdrTraceFrameAtOneHundredMHz) {
-  // The 99–101 MHz window: the frame's axis is exactly the window and the LO sits outside it; the test writes the whole
-  // window instead of relying on the span the device holds
   written({{Id{"sweep.center"}, Value{100e6}}, {Id{"sweep.span"}, Value{2e6}}});
   CountingSink sink;
   sink.stop_after_trace();
@@ -1710,8 +1622,6 @@ TEST_P(PlutoHardware, APlutoSdrTraceFrameAtOneHundredMHz) {
                grid->stop, lo_hz, *std::ranges::max_element(*magnitude));
 }
 
-// Basic tier: the zero-span frame's shape: the x axis is time from 0 to the sweep time, the points the written count;
-// no assertion on what the RF input sees.
 TEST_P(PlutoHardware, APlutoSdrZeroSpanFrameHasATimeAxis) {
   auto const report = written({{Id{"sweep.center"}, Value{100e6}},
                                {Id{"sweep.span"}, Value{0.0}},
@@ -1741,14 +1651,14 @@ TEST_P(PlutoHardware, APlutoSdrZeroSpanFrameHasATimeAxis) {
   EXPECT_EQ(grid->count, 101U);
   EXPECT_DOUBLE_EQ(grid->start, 0.0);
   EXPECT_DOUBLE_EQ(grid->stop, 0.5);
-  // The LO sits below the center — the window is zero-width there — so the measured level is above the DC spike
+  // The LO sits below the zero-width window, so the level is not the DC spike's.
   auto const back = dev().read(std::vector<Id>{"rf.frequency"}, progress);
   ASSERT_TRUE(back.has_value());
   double const lo_hz = real(*back, "rf.frequency");
   EXPECT_LT(lo_hz, 100e6) << "the LO is not below the center";
   std::println("[zero span {}] {} points, axis 0..{} s, LO {} Hz, max {:.1f} dBFS", GetParam(), static_cast<std::size_t>(grid->count), grid->stop,
                lo_hz, *std::ranges::max_element(*magnitude));
-  // the settings go back to what the session found (bench rules: leave them as found)
+  // as the session found them
   written({{Id{"sweep.center"}, Value{100e6}},
            {Id{"sweep.span"}, Value{2e6}},
            {Id{"sweep.points"}, Value{std::int64_t{1001}}},
@@ -1756,8 +1666,7 @@ TEST_P(PlutoHardware, APlutoSdrZeroSpanFrameHasATimeAxis) {
 }
 
 TEST_P(PlutoHardware, APlutoSdrTraceFrameWithATwoMegahertzWindow) {
-  // The test checks the axis and that no DC spike sits in the window — the bin at the LO is outside it; what
-  // reaches RX1A over the loopback is not asserted.
+  // What reaches RX1A over the loopback is not asserted.
   written({{Id{"sweep.start"}, Value{99e6}}, {Id{"sweep.stop"}, Value{101e6}}});
   CountingSink sink;
   sink.stop_after_trace();
@@ -1774,7 +1683,6 @@ TEST_P(PlutoHardware, APlutoSdrTraceFrameWithATwoMegahertzWindow) {
   ASSERT_NE(grid, nullptr);
   EXPECT_EQ(frame.x.unit, "Hz");
   EXPECT_EQ(grid->count, magnitude->size());
-  // the axis is exactly the 2 MHz window, well inside what the sustained 8 MS/s holds (0.8 · 8 MHz / 2 − guard)
   EXPECT_DOUBLE_EQ(grid->start, 99e6);
   EXPECT_DOUBLE_EQ(grid->stop, 101e6);
   auto const back = dev().read(std::vector<Id>{"rf.frequency", "rf.sample_rate"}, progress);
@@ -1786,11 +1694,8 @@ TEST_P(PlutoHardware, APlutoSdrTraceFrameWithATwoMegahertzWindow) {
                grid->start, grid->stop, lo_hz, real(*back, "rf.sample_rate") / 1e6, *std::ranges::max_element(*magnitude));
 }
 
-// Basic tier: the stitched frame's axis is exactly the written window — no assertion on what the RF input sees; the
-// seams are the advanced test below.
 TEST_P(PlutoHardware, APlutoSdrSteppedFrameAxisIsTheWindow) {
-  // The window 400–500 MHz at RBW 100 kHz: wider than one capture at the step rate (8 MS/s), so the sweep runs 45 LO
-  // steps stitched into one trace frame.
+  // 45 LO steps at 8 MS/s
   auto const report = written({{Id{"sweep.start"}, Value{400e6}},
                                {Id{"sweep.stop"}, Value{500e6}},
                                {Id{"rbw"}, Value{100e3}},
@@ -1817,16 +1722,13 @@ TEST_P(PlutoHardware, APlutoSdrSteppedFrameAxisIsTheWindow) {
   ASSERT_NE(grid, nullptr);
   EXPECT_EQ(frame.x.unit, "Hz");
   EXPECT_EQ(grid->count, magnitude->size());
-  // the axis is exactly the written window, not a clamp to one capture
   EXPECT_DOUBLE_EQ(grid->start, 400e6);
   EXPECT_DOUBLE_EQ(grid->stop, 500e6);
   std::println("[stepped axis {}] {} points, axis {}..{} Hz", GetParam(), static_cast<std::size_t>(grid->count), grid->start, grid->stop);
 }
 
-// A window wider than one capture is one stitched frame.
 TEST_P(PlutoHardware, APlutoSdrTracesAWindowWiderThanOneCapture) {
-  // The window 400–500 MHz at RBW 100 kHz: wider than one capture at the step rate (8 MS/s), so the sweep runs 45 LO
-  // steps stitched into one trace frame. No signal at RX1A is needed: the axis and the seams are all the test checks.
+  // 45 LO steps at 8 MS/s
   auto const report = written({{Id{"sweep.start"}, Value{400e6}},
                                {Id{"sweep.stop"}, Value{500e6}},
                                {Id{"rbw"}, Value{100e3}},
@@ -1855,15 +1757,12 @@ TEST_P(PlutoHardware, APlutoSdrTracesAWindowWiderThanOneCapture) {
   ASSERT_NE(grid, nullptr);
   EXPECT_EQ(frame.x.unit, "Hz");
   EXPECT_EQ(grid->count, magnitude->size());
-  // the axis is exactly the written window, not a clamp to one capture
   EXPECT_DOUBLE_EQ(grid->start, 400e6);
   EXPECT_DOUBLE_EQ(grid->stop, 500e6);
-  // The derivation's step count: the window steps at 8 MS/s (the plutosdr cap), so each sub-window holds 0.8 · 8 MHz /
-  // 2 − guard = 2.25 MHz and the sweep runs 45 steps.
-  double const guard = 150e3 + (8 * 100e3); // the rectangle window (the default), ENBW 1
+  // Each sub-window holds 0.8 · 8 MHz / 2 − guard = 2.25 MHz.
+  double const guard = 150e3 + (8 * 100e3); // the rectangle window, ENBW 1
   double const sub_width = (0.8 * 8e6 / 2) - guard;
   auto const n_steps = static_cast<std::size_t>(std::ceil(100e6 / sub_width));
-  // The noise floor at each seam is within 20 dB of its neighbouring bins.
   expect_seams_continuous(*magnitude, n_steps, 20.0);
   std::vector<double> sorted(magnitude->begin(), magnitude->end());
   std::ranges::sort(sorted);
@@ -1877,8 +1776,7 @@ TEST_P(PlutoHardware, APlutoSdrCloseDuringAReadStreamReturnsWithin200Ms) {
   RunnerRecorder recorder;
   runner = std::make_unique<DeviceRunner>(nullptr, std::move(device), std::make_unique<QuietHost>(), recorder, clock);
   runner->watch();
-  // The first acquire sets up the stream (the open writes nothing), so the test waits for the first frame and closes
-  // during the readStream — the case its name names.
+  // The first acquire sets up the stream: after the first frame the close meets a readStream.
   ASSERT_TRUE(recorder.wait_for_frames(1, 30s)) << "no frame from the acquisition";
   auto const start = std::chrono::steady_clock::now();
   runner->close();
@@ -1891,7 +1789,6 @@ TEST_P(PlutoHardware, APlutoSdrCloseDuringAReadStreamReturnsWithin200Ms) {
 }
 
 TEST_P(PlutoHardware, APlutoSdrSecondOpenIsBusy) {
-  // SetUp holds this transport's device open; a second plutosdr open must be refused while it is.
   SoapyDriver driver;
   std::string const other_uri = GetParam() == "usb" ? std::string("ip:libre.local") : std::string("usb:3.45.5");
   auto const result = driver.open("soapy:driver=plutosdr,uri=" + other_uri, host, progress);
@@ -1900,9 +1797,7 @@ TEST_P(PlutoHardware, APlutoSdrSecondOpenIsBusy) {
   std::println("[busy {}] {} refused while {} is open: {}", GetParam(), other_uri, uri, result.error().message);
 }
 
-// ---- the generator, from TX1A through the attenuator into RX1A ----
-
-// The strongest TX gain a test sets: 89 dB of range minus 40 dB of attenuation, so TX1A stays at or below -32 dBm.
+// 89 dB of range minus 40 dB of attenuation: TX1A stays at or below -32 dBm.
 constexpr double tx_gain_limit_db = 49.0;
 constexpr double tx_gain_db = 39.0;
 constexpr double carrier_hz = 433.92e6;
@@ -1912,7 +1807,7 @@ bool loopback_fitted() {
   return attenuation.has_value() && *attenuation >= 20;
 }
 
-// The level of the strongest point within 2 kHz of a frequency.
+// The strongest point within 2 kHz.
 double level_at(Frame const &frame, double wanted_hz) {
   double out = -300;
   if(frame.channels.empty()) {
@@ -1954,7 +1849,7 @@ protected:
     }
     SoapyHardware::TearDown();
   }
-  // The chip's TX muted: the PAD at its lowest, the IAMP at the lowest the TX filter's calibration leaves it.
+  // The PAD at its lowest, the IAMP at the lowest the TX filter's calibration leaves it.
   static void expect_tx_muted(Soapy &sdr) {
     EXPECT_NEAR(sdr.get_gain(soapysdr_tx, 0, "PAD"), 0.0, 0.1);
     EXPECT_LE(sdr.get_gain(soapysdr_tx, 0, "IAMP"), -6.0);
@@ -1999,8 +1894,7 @@ protected:
     write_all(more);
     ASSERT_TRUE(output_is_on()) << fault();
   }
-  // The eighth trace frame from here: what the driver still held is read through. The receive stream stays running, so
-  // the writes that follow meet it as a client's do.
+  // The eighth trace frame from here: what the driver still held is read through.
   Frame trace() {
     CountingSink sink;
     sink.stop_after_trace_frames(8);
@@ -2011,8 +1905,7 @@ protected:
     EXPECT_TRUE(sink.last_trace().has_value()) << "no trace frame arrived";
     return sink.last_trace().value_or(Frame{});
   }
-  // Each receive channel shows its own test tone (a rate / 8 on the first, a rate / 4 on the second) at the rate that
-  // reads back: the channels are neither mixed nor swapped.
+  // A rate / 8 on the first channel, a rate / 4 on the second.
   void expect_tones(std::vector<std::size_t> const &channels) {
     Frame const frame = trace();
     ASSERT_EQ(frame.channels.size(), channels.size());
@@ -2026,7 +1919,7 @@ protected:
     }
     EXPECT_NEAR(chip->get_sample_rate(soapysdr_rx, channels.front()), rate, 1.0);
   }
-  // A receive window of one capture at about 2 MS/s.
+  // One capture at about 2 MS/s.
   void window_at(double center_hz) { write_all({{Id{"sweep.center"}, Value{center_hz}}, {Id{"sweep.span"}, Value{span_for_rate(2e6)}}}); }
 
   bool switched_on = false;
@@ -2075,7 +1968,7 @@ TEST_F(LimeTransmit, EveryControlReadsBackWhileTheOutputIsOn) {
   set("generator.depth", Value{80.0});
   set("generator.deviation", Value{25e3});
   set("generator.spacing", Value{40e3});
-  // the whole range of both gain elements, between their steps too
+  // between their steps too
   for(char const *const id : {"generator.gain.pad", "generator.gain.iamp"}) {
     Span const span = span_of(schema, id);
     for(int step = 0; span.min + (0.85 * step) < span.max; ++step) {
@@ -2097,12 +1990,11 @@ TEST_F(LimeTransmit, EveryControlReadsBackWhileTheOutputIsOn) {
   expect_no_fault();
 }
 
-// The chip's receiver takes the transmitter's synthesizer while both LOs are equal: moving the transmitter away must
-// not leave the receiver on the LO it had before.
+// The chip's receiver takes the transmitter's synthesizer while both LOs are equal.
 TEST_F(LimeTransmit, TheReceiverKeepsItsLoWhileTheTransmitterMoves) {
   window_at(900e6);
   (void)trace();
-  // the LO the window asks for, to the hertz: only then does the chip take one synthesizer for both
+  // only to the hertz does the chip take one synthesizer for both
   double const shared_lo = number("sweep.start") - lo_guard_hz;
   window_at(600e6);
   (void)trace();
@@ -2141,8 +2033,8 @@ TEST_F(LimeTransmit, ReceivingKeepsItsRateAndItsSignalWhileTransmitting) {
   expect_tones({0});
 }
 
-// SoapyLMS7 crashes on a TX stream set up under the two-channel receiver, and mixes the channels of a receiver set up
-// under a running transmitter until the streams restart.
+// SoapyLMS7 crashes on a TX stream set up under the two-channel receiver, and mixes the channels of a receiver set up under a
+// running transmitter until the streams restart.
 TEST_F(LimeTransmit, TheTwoChannelReceiverAndTheOutputSwitchInEitherOrder) {
   window_at(100e6);
   TestTone const first(*chip, 0, "8");
@@ -2219,7 +2111,6 @@ protected:
     if(device != nullptr && chip != nullptr) {
       (void)dev().write({{Id{"generator.output"}, Value{false}}}, progress); // NOLINT(bugprone-unused-return-value): nothing to report it to
       EXPECT_FALSE(output_is_on());
-      // A test that never switched on leaves the gain as it found it.
       if(switched_on) {
         EXPECT_DOUBLE_EQ(chip_gain(), 0.0) << "the TX attenuation is not the highest after the test";
       }
@@ -2228,7 +2119,7 @@ protected:
     chip = nullptr;
   }
 
-  // The device opened again, keeping hold of its Soapy to read the chip's TX state back.
+  // Keeps hold of its Soapy to read the chip's TX state back.
   void reopen() {
     device.reset();
     chip = nullptr;
@@ -2245,7 +2136,7 @@ protected:
     auto const back = dev().read(std::vector<Id>{"generator.output"}, progress);
     return back.has_value() && std::get<bool>(*find(*back, "generator.output"));
   }
-  // A narrow window around the carrier that leaves the TX LO, 100 kHz below it, outside.
+  // Leaves the TX LO, 100 kHz below the carrier, outside.
   void look_at_the_carrier() {
     written({{Id{"sweep.center"}, Value{carrier_hz}},
              {Id{"sweep.span"}, Value{150e3}},
@@ -2269,7 +2160,7 @@ protected:
     }
     ASSERT_LE(chip_gain(), tx_gain_limit_db);
   }
-  // The eighth trace from here: the driver reports no stream time, so the blocks it still holds are read through.
+  // The driver reports no stream time, so the blocks it still holds are read through.
   Frame trace() {
     CountingSink sink;
     sink.stop_after_trace_frames(8);
@@ -2337,7 +2228,6 @@ TEST_P(PlutoTransmit, TwoTonesStandAtTheSpacing) {
   EXPECT_LT(middle, lower - 20);
 }
 
-// Receive and transmit at once: the receiver keeps its rate and the transmitter does not run dry.
 TEST_P(PlutoTransmit, ReceivingKeepsItsRateWhileTransmitting) {
   written({{Id{"sweep.center"}, Value{carrier_hz}}, {Id{"sweep.span"}, Value{span_for_rate(2e6)}}});
   switch_on(0); // the weakest output: only the data path is measured
@@ -2394,8 +2284,6 @@ TEST_P(PlutoTransmit, TheRssiMovesWithTheTone) {
   EXPECT_GT(quiet - loud, 10.0);
 }
 
-// The tracking generator over the loopback: two sweeps of one window agree point by point, the response stands far above
-// the sweep with the output off, and the output goes off when the sweep stops. A narrow window and one of many steps.
 TEST_P(PlutoTransmit, TheTrackingSweepRepeatsAndStandsAboveTheOutputOff) {
   struct Window {
     double start_hz;
@@ -2455,9 +2343,8 @@ TEST_P(PlutoTransmit, TheTrackingSweepRepeatsAndStandsAboveTheOutputOff) {
   }
 }
 
-// A gap in what the transmitter sends leaves part of a step without signal, and the step is captured once more; a gap
-// that outlasts the second capture shows. Over 150 sweeps of a window of many steps at most one has a point far below
-// what the first sweep read there.
+// A gap in what the transmitter sends leaves part of a step without signal, and the step is captured once more; a gap that
+// outlasts the second capture shows.
 TEST_P(PlutoTransmit, TheTrackingSweepLosesNoStepOverHundredsOfSweeps) {
   written({{Id{"sweep.start"}, Value{485e6}},
            {Id{"sweep.stop"}, Value{515e6}},
@@ -2496,8 +2383,6 @@ TEST_P(PlutoTransmit, TheTrackingSweepLosesNoStepOverHundredsOfSweeps) {
   EXPECT_LE(lost, 1);
 }
 
-// A carrier while the receiver sweeps a window of many steps: it stands at its frequency, so no step reads what the
-// buffers held of the step before, and the rate stays where the transmitter gets its samples.
 TEST_P(PlutoTransmit, ASteppedSweepShowsTheCarrierAtItsFrequency) {
   written({{Id{"sweep.start"}, Value{carrier_hz - 3.2e6}},
            {Id{"sweep.stop"}, Value{carrier_hz + 1.8e6}},
@@ -2516,7 +2401,7 @@ TEST_P(PlutoTransmit, ASteppedSweepShowsTheCarrierAtItsFrequency) {
     ASSERT_TRUE(sink.first_trace().has_value());
     std::println("[stepped carrier {}] highest {:.1f} dBFS at {:.4f} MHz", GetParam(), peak_of(*sink.first_trace()).level,
                  peak_of(*sink.first_trace()).hz / 1e6);
-    // the TX LO stands 100 kHz below the carrier: the highest point is the carrier's
+    // the TX LO stands 100 kHz below the carrier
     EXPECT_NEAR(peak_of(*sink.first_trace()).hz, carrier_hz, 20e3);
   }
 }
@@ -2534,7 +2419,7 @@ TEST_P(PlutoTransmit, TheOutputIsOffAfterClose) {
   EXPECT_LT(after_db, floor_db + 10);
 }
 
-// The child of the next test: switches the output on, says so and waits to be killed.
+// The child of the next test: says that the output is on and waits to be killed.
 TEST_P(PlutoTransmit, DISABLED_TransmitsUntilKilled) {
   look_at_the_carrier();
   switch_on(tx_gain_db);

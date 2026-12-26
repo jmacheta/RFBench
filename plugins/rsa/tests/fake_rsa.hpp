@@ -1,8 +1,7 @@
 #ifndef RFBENCH_PLUGIN_RSA_FAKE_RSA_HPP
 #define RFBENCH_PLUGIN_RSA_FAKE_RSA_HPP
 
-// The scripted fake of the vendor library for the unit tests: script, state and an ordered call log in one
-// mutex-protected global that each test resets. Each Get/Set pair is one state field.
+// One mutex-protected global that each test resets.
 
 #include <algorithm>
 #include <cmath>
@@ -36,8 +35,8 @@ struct Device {
   int id = 1;
 };
 
-// The DPX recording of the tone (tests/data, its .json): the traces in W, the columns 384 to 416 of the persistence
-// bitmap (the rest of the recorded bitmap is cropped away) and the newest 20 lines of the spectrogram.
+// The recording of the tone (tests/data, its .json): the traces in W, columns 384 to 416 of the persistence bitmap and the newest
+// 20 lines of the spectrogram.
 struct DpxRecording {
   static constexpr int width = 801;
   static constexpr int height = 201;
@@ -64,7 +63,6 @@ struct DpxRecording {
 
 class Fake {
 public:
-  // ---- script ----
   std::string version = "1.0.0014";
   std::vector<Device> devices{{"B010676", "RSA507A", 1}};
   std::string nomenclature = "RSA507A";
@@ -76,7 +74,7 @@ public:
   double max_center = 7.5e9;
   v::Spectrum_Limits limits{7.5e9, 1e3, 10e6, 10.0, 10e6, 1.0, 64001, 801};
   v::Spectrum_TraceInfo trace_info{0, 0};
-  std::vector<float> levels;                   // the trace; empty: a ramp of traceLength points
+  std::vector<float> levels;                   // empty: a ramp of traceLength points
   std::optional<int> trace_points;             // what SPECTRUM_GetTrace reports as written, when not the requested count
   int ready_after = 0;                         // WaitForTraceReady calls that return "not ready" per acquisition
   device::ManualClock *clock = nullptr;        // advanced by every not-ready wait
@@ -92,11 +90,11 @@ public:
   v::POWER_INFO power_info{};
   std::string nav_bytes;                  // returned by the next GNSS_GetNavMessageData, then cleared
   bool events[3] = {false, false, false}; // DEVICE_GetEventStatus
-  double iq_min_bandwidth = 100;          // IQBLK_GetMinIQBandwidth, the bench's 100 Hz
+  double iq_min_bandwidth = 100;          // IQBLK_GetMinIQBandwidth
   double iq_max_bandwidth = 40e6;
   std::vector<double> iq_levels_dbm;      // the power of the IQ samples, repeated; empty: -50 dBm flat
   std::uint32_t iq_status = 0;            // IQBLK_ACQINFO.acqStatus
-  double stream_min_bandwidth = 9765.625; // IQSTREAM_GetMinAcqBandwidth, the bench's value
+  double stream_min_bandwidth = 9765.625; // IQSTREAM_GetMinAcqBandwidth
   double stream_max_bandwidth = 40e6;
   int dpx_ready_after = 0;         // DPX_WaitForDataReady calls that return "not ready" before each frame
   int dpx_bitmap_width_off = 0;    // added to the width of the frame buffer, to script a buffer that does not fit
@@ -104,7 +102,6 @@ public:
   int stream_block = 4096;         // IQSTREAM_GetIQDataBufferSize: the samples of a block
   std::uint32_t stream_status = 0; // IQSTRMIQINFO.acqStatus of every block
 
-  // ---- state ----
   bool connected = false;
   bool running = false;
   bool spectrum_enabled = false;
@@ -231,17 +228,17 @@ public:
     set_default();
   }
 
-  // fail(function, status, nth): the nth call of the function from now on returns status and has no effect.
+  // The nth call of the function from now on returns status and has no effect.
   void fail(std::string const &function, int status, int nth = 1) {
     std::scoped_lock const lock{mutex};
     failures[function].push_back({call_counts[function] + nth, status});
   }
-  // coerce(rbw -> actual): SPECTRUM_GetSettings reports actual as the RBW when rbw was set.
+  // SPECTRUM_GetSettings reports `actual` as the RBW when `rbw` was set.
   void coerce(double rbw, double actual) {
     std::scoped_lock const lock{mutex};
     coercions[rbw] = actual;
   }
-  // gate(function): the next calls of the function block until release(function).
+  // The next calls of the function block until release(function).
   void gate(std::string const &function) {
     std::scoped_lock const lock{mutex};
     gates.insert(function);
@@ -273,8 +270,6 @@ public:
     auto const all = calls();
     return static_cast<int>(std::ranges::count_if(all, [&](std::string const &call) { return call.starts_with(prefix); }));
   }
-
-  // ---- the library ----
 
   // Logs the call, blocks on its gate and returns the scripted failure, or noError.
   v::ReturnStatus enter(std::string const &function, std::string const &args = {}) {
@@ -313,7 +308,6 @@ public:
     settings.verticalUnit = v::SpectrumVerticalUnit_dBm;
   }
 
-  // The DPX: what was set, and the buffers of the frame handed out.
   struct Dpx {
     double span = 0, rbw = 0, top = 0, bottom = 0, persistence = 0, line_time = 0, resolution = 0, sogram_top = 0, sogram_bottom = 0;
     int width = 0, points_per_pixel = 0, unit = -1, sogram_type = -1, waits = 0, frames = 0;
@@ -327,7 +321,6 @@ public:
     std::vector<std::int16_t> sogram_triggers;
   } dpx;
 
-  // The level the library holds for an RBW it was asked to set (a coerced read-back).
   [[nodiscard]] double coerced_rbw(double rbw) const {
     std::scoped_lock const lock{mutex};
     auto const found = coercions.find(rbw);
@@ -530,8 +523,7 @@ struct Calls {
     *out = fake().attenuator;
     return v::noError;
   }
-  // The bench (2026-12-14): FRS_EXTREF with nothing at the input returns 3009 and the source stays; FRS_GNSS is accepted;
-  // FRS_USER without a stored setting returns 0 and the source stays.
+  // As the device: FRS_EXTREF with nothing at the input returns 3009, FRS_USER without a stored setting returns 0; the source stays.
   static v::ReturnStatus CONFIG_SetFrequencyReferenceSource(v::FREQREF_SOURCE src) {
     if(v::ReturnStatus const s = fake().enter("CONFIG_SetFrequencyReferenceSource", std::to_string(static_cast<int>(src))); s) {
       return s;
@@ -561,7 +553,7 @@ struct Calls {
     *out = 10e6;
     return v::noError;
   }
-  // The bench: the correction mode is refused with 302 while the source is internal and the receiver off.
+  // As the device: 302 while the source is internal and the receiver off.
   static v::ReturnStatus CONFIG_SetModeGnssFreqRefCorrection(v::GFR_MODE mode) {
     if(v::ReturnStatus const s = fake().enter("CONFIG_SetModeGnssFreqRefCorrection", std::to_string(static_cast<int>(mode))); s) {
       return s;
@@ -641,8 +633,8 @@ struct Calls {
     *out = fake().power_info;
     return v::noError;
   }
-  // The IQ block (bench 2026-12-15): the rate is 56 MS/s / 2^N, the smallest rate at or above 1.4 x the bandwidth's N, and the longest
-  // record 2.25 s; the library aborts an IQ block with the spectrum measurement enabled, the fake fails it with status 3004.
+  // As the device: the rate is 56 MS/s / 2^N, the smallest at or above 1.4 x the bandwidth, the longest record 2.25 s. The library
+  // aborts an IQ block with the spectrum measurement enabled; the fake fails it with 3004.
   static double iq_rate_of(double bandwidth) {
     double rate = 56e6;
     while(rate / 2 >= bandwidth * 1.4 - 1e-6) {
@@ -728,7 +720,7 @@ struct Calls {
     }
     return v::noError;
   }
-  // Interleaved I and Q: sample k has the power of iq_levels_dbm[k % size] across 50 ohm as I, Q = 0.
+  // Sample k has the power of iq_levels_dbm[k % size] across 50 ohm as I, Q = 0.
   static v::ReturnStatus IQBLK_GetIQData(float *data, int *out, int requested) {
     if(v::ReturnStatus const s = fake().enter("IQBLK_GetIQData", std::to_string(requested)); s) {
       return s;
@@ -758,8 +750,7 @@ struct Calls {
     out->acqStatus = fake().iq_status;
     return v::noError;
   }
-  // The IQ stream (bench 2026-12-15): the rate is 56 MS/s / 2^N with the widest bandwidth of a rate 5/7 of it, the timestamp counts
-  // ticks of a 112 MHz clock, and a block's samples have the power of iq_levels_dbm like the IQ block's.
+  // As the device: the rate is 56 MS/s / 2^N, the widest bandwidth 5/7 of it, the timestamp counts a 112 MHz clock.
   static double stream_rate_of(double bandwidth) {
     double rate = 56e6;
     while(rate / 2 * 5.0 / 7.0 >= bandwidth - 1e-6 && rate > 56e6 / 4096) {
@@ -899,7 +890,7 @@ struct Calls {
     out->actualStartFreq = fake().center - out->span / 2;
     out->actualStopFreq = fake().center + out->span / 2;
     out->actualRBW = fake().coerced_rbw(out->rbw);
-    out->actualVBW = 0; // the bench reads 0 even with the VBW on
+    out->actualVBW = 0; // the device reads 0 even with the VBW on
     out->actualFreqStepSize = out->span / (out->traceLength - 1);
     return v::noError;
   }
@@ -937,7 +928,7 @@ struct Calls {
     fake().waits = 0;
     return v::noError;
   }
-  // The first ready_after waits return "not ready" and move the clock by the timeout; the next one is ready.
+  // The first ready_after waits return "not ready" and move the clock by the timeout.
   static v::ReturnStatus SPECTRUM_WaitForTraceReady(int timeout_ms, bool *ready) {
     if(v::ReturnStatus const s = fake().enter("SPECTRUM_WaitForTraceReady", std::to_string(timeout_ms)); s) {
       return s;
@@ -948,7 +939,7 @@ struct Calls {
     }
     return v::noError;
   }
-  // Trace 2 and 3 read 10 and 20 above trace 1; a disabled trace returns status 0 and zeros (bench 2026-12-14).
+  // Trace 2 and 3 read 10 and 20 above trace 1; a disabled trace returns status 0 and zeros, as the device.
   static v::ReturnStatus SPECTRUM_GetTrace(v::SpectrumTraces trace, int max_points, float *data, int *out_points) {
     if(v::ReturnStatus const s = fake().enter("SPECTRUM_GetTrace", std::to_string(static_cast<int>(trace)) + "," + std::to_string(max_points)); s) {
       return s;
@@ -1109,7 +1100,7 @@ struct Calls {
     *out = fake().gnss_enabled;
     return v::noError;
   }
-  // The bench: the satellite system reads 107 while the receiver is off.
+  // As the device: 107 while the receiver is off.
   static v::ReturnStatus GNSS_SetSatSystem(v::GNSS_SATSYS system) {
     if(v::ReturnStatus const s = fake().enter("GNSS_SetSatSystem", std::to_string(static_cast<int>(system))); s) {
       return s;
@@ -1130,7 +1121,7 @@ struct Calls {
     *out = fake().sat_system;
     return v::noError;
   }
-  // The bytes the receiver wrote since the last call: the scripted text once, then nothing.
+  // The scripted text once, then nothing.
   static v::ReturnStatus GNSS_GetNavMessageData(int *length, char const **message) {
     if(v::ReturnStatus const s = fake().enter("GNSS_GetNavMessageData"); s) {
       return s;
@@ -1145,7 +1136,7 @@ struct Calls {
     *message = buffer.c_str();
     return v::noError;
   }
-  // The DPX: the settings are taken only while the device is stopped (RSA-API: DPX_Configure needs the Stop state).
+  // The settings are taken only while the device is stopped (RSA-API: DPX_Configure needs the Stop state).
   static v::ReturnStatus DPX_SetEnable(bool x) {
     if(v::ReturnStatus const s = fake().enter("DPX_SetEnable", std::to_string(x)); s) {
       return s;
@@ -1206,7 +1197,7 @@ struct Calls {
     fake().dpx.traces.at(static_cast<std::size_t>(index)) = type;
     return v::noError;
   }
-  // The bench's ranges (probe 2026-12-15).
+  // The device's ranges.
   static v::ReturnStatus DPX_GetRBWRange(double span, double *minimum, double *maximum) {
     if(v::ReturnStatus const s = fake().enter("DPX_GetRBWRange", Fake::num(span)); s) {
       return s;
@@ -1233,7 +1224,7 @@ struct Calls {
     fake().dpx.sogram_type = type;
     return v::noError;
   }
-  // Ready after the scripted number of waits; a not-ready wait takes its timeout on the clock.
+  // A not-ready wait takes its timeout on the clock.
   static v::ReturnStatus DPX_WaitForDataReady(int timeout_ms, bool *ready) {
     if(v::ReturnStatus const s = fake().enter("DPX_WaitForDataReady"); s) {
       return s;
@@ -1245,8 +1236,8 @@ struct Calls {
     }
     return v::noError;
   }
-  // The recording, at its place when the configuration is the recorded one's width; the traces are picked by index for
-  // other lengths, the bitmap and the spectrogram are empty then.
+  // The recording when the width is the recorded one's; else the traces are picked by index and the bitmap and spectrogram are
+  // empty.
   static v::ReturnStatus DPX_GetFrameBuffer(v::DPX_FrameBuffer *out) {
     if(v::ReturnStatus const s = fake().enter("DPX_GetFrameBuffer"); s) {
       return s;
@@ -1325,7 +1316,6 @@ struct Calls {
   }
 };
 
-// The Api that routes every function to the fake.
 inline Api make_api() {
   Api api;
 #define X(name) api.name = &Calls::name;

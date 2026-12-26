@@ -7,23 +7,20 @@
   import type { DecodedFrame } from "./lib/protocol";
   import type { DeviceSession } from "./lib/session.svelte";
 
-  // The context menu of one plot: a right click or the context-menu key opens it at the pointer; the arrows move, Escape
-  // and a press outside close it, and the focus returns to the plot.
   let { session, streamId }: { session: DeviceSession; streamId: string } = $props();
 
   const measure = $derived(measureOf(session));
 
   let menu = $state<ReturnType<typeof Menu> | undefined>(undefined);
 
-  /** What the plot says about the press; the session supplies the rest. */
   export interface Press {
     x: number | null;
     hit: string;
     frame: DecodedFrame | null;
     markable: boolean;
-    channel?: string; // the tile's channel, where it shows one S-parameter or IQ channel
+    channel?: string; // where the tile shows one S-parameter or IQ channel
     traceNo?: number;
-    levels?: (id: string) => Levels | null; // the trace under a marker, where the tile's channel does not say it
+    levels?: (id: string) => Levels | null; // where the tile's channel does not say it
     resetZoom?: () => void;
     extra?: MenuItem[];
   }
@@ -36,7 +33,6 @@
     }
   }
 
-  /** What the marker under the pointer reads: on the tile's channel where the tile has one. */
   function hitOf(press: Press): Hit | null {
     const readout = measureOfFrame(press.frame)?.markers.find((candidate) => candidate.id === press.hit);
     if (press.hit === "" || press.frame === null || readout === undefined) {
@@ -46,7 +42,7 @@
     return {
       id: press.hit,
       x: readout.found ? (readout.x ?? null) : null,
-      // the reference level is in dBFS: a calibrated reading stands `levelOffset` above it; a difference is no level
+      // The reference level is in dBFS: a calibrated reading stands `levelOffset` above it.
       level: typeof readout.y === "number" && readout.unit !== "dB" ? readout.y - (session.levelOffset ?? 0) : null,
       trace: press.levels?.(press.hit) ?? (channel === undefined ? null : { xs: axisValues(press.frame.header.x), levels: levelsOfChannel(channel) }),
     };

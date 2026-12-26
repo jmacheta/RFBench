@@ -1,6 +1,3 @@
-// The level calibration's requests (calibration.level.*) and the correction of a receiver's dBFS frames, ahead of
-// layer 2. The thread that measures a calibration is level_sequence.cpp.
-
 #include <algorithm>
 #include <cmath>
 #include <iterator>
@@ -13,7 +10,7 @@
 namespace rfbench::server {
 namespace {
 
-// The K of a frame's status is rounded so that only a change that shows is told.
+// K is rounded so that only a change that shows is told.
 constexpr double offset_step_db = 0.01;
 
 std::string text_value(device::Values const &values, std::string const &id) {
@@ -24,7 +21,6 @@ std::string text_value(device::Values const &values, std::string const &id) {
 
 bool writable(device::Parameter const *parameter) { return parameter != nullptr && parameter->access != device::Access::read; }
 
-// The answer of calibration.level.import: the file or table of the request, stored under a name.
 Answer import_level(std::string const &key, nlohmann::json const &params, LevelReceiver const &receiver, device::Values const &values) {
   auto const decoded = device::value_from_json(params.value("file", nlohmann::json()), device::Type::bytes);
   if(!decoded.has_value()) {
@@ -68,7 +64,7 @@ Answer import_level(std::string const &key, nlohmann::json const &params, LevelR
   return level_summary(calibration);
 }
 
-// The generator set by hand is ready: the waiting run goes on.
+// The generator set by hand is ready.
 Answer continue_run(std::shared_ptr<CalibrationRun> const &run, ClientId const &client, nlohmann::json const &params) {
   auto const operation = params.find("operation");
   if(run == nullptr || run->client != client || operation == params.end() || *operation != run->operation) {
@@ -89,7 +85,7 @@ Answer continue_run(std::shared_ptr<CalibrationRun> const &run, ClientId const &
   return nlohmann::json::object();
 }
 
-// Every stored calibration of a receiver, a damaged one with its problem.
+// A damaged one with its problem.
 nlohmann::json list_levels(std::string const &key) {
   nlohmann::json list = nlohmann::json::array();
   std::error_code missing;
@@ -107,7 +103,7 @@ nlohmann::json list_levels(std::string const &key) {
   return list;
 }
 
-// Stores a calibration under the request's `to` and removes the old file.
+// Stored under the request's `to`; the old file goes.
 Answer rename_level(std::string const &key, measure::LevelCalibration &calibration, nlohmann::json const &params) {
   auto const renamed = params.find("to");
   if(renamed == params.end() || !renamed->is_string() || !valid_level_name(renamed->get<std::string>())) {
@@ -197,7 +193,7 @@ nlohmann::json DeviceManager::Impl::level_event(DeviceEntry const &entry) {
                                      {"streams", std::move(streams)}});
 }
 
-// Makes a calibration (or none) the device's and tells the watchers; what layer 2 holds of the old levels starts anew.
+// What layer 2 holds of the old levels starts anew.
 void DeviceManager::Impl::activate_level(DeviceEntry &entry, std::shared_ptr<measure::LevelCalibration const> calibration) {
   entry.level = std::move(calibration);
   entry.level_status.clear();
@@ -208,7 +204,7 @@ void DeviceManager::Impl::activate_level(DeviceEntry &entry, std::shared_ptr<mea
   push_to_watchers(entry, level_event(entry));
 }
 
-// The calibration used last, once the device is a receiver: when it opens or enters its IQ mode.
+// The one used last, when the device opens or enters its IQ mode.
 void DeviceManager::Impl::autoload_level(DeviceEntry &entry) {
   if(entry.level != nullptr || !LevelReceiver::of(entry.cache.schema).has_value()) {
     return;
@@ -227,7 +223,7 @@ void DeviceManager::Impl::autoload_level(DeviceEntry &entry) {
   push_to_watchers(entry, level_event(entry));
 }
 
-// What a recording says of its levels: the samples stay as they are, K of each channel is given for the center and gains set now.
+// The samples stay as they are: K of each channel is given for the center and gains set now.
 nlohmann::json DeviceManager::Impl::level_of_recording(DeviceEntry const &entry, device::Stream const &stream) {
   if(entry.level == nullptr) {
     return nullptr;
@@ -261,7 +257,7 @@ std::shared_ptr<device::Frame const> DeviceManager::Impl::level_frame(DeviceEntr
   return corrected;
 }
 
-// The calibration requests of one receiver; the mutex is held.
+// The mutex is held.
 Answer DeviceManager::Impl::level_request(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, std::string const &method,
                                           nlohmann::json const &params) {
   auto const receiver = LevelReceiver::of(entry->cache.schema);
@@ -320,7 +316,6 @@ Answer DeviceManager::Impl::level_request(ClientId const &client, std::shared_pt
     std::ranges::transform(text, std::back_inserter(bytes), [](char byte) { return static_cast<std::byte>(byte); });
     return nlohmann::json{{"file", device::to_json(device::Value{std::move(bytes)})}};
   }
-  // calibration.level.rename
   auto const renamed = rename_level(key, *read, params);
   if(renamed.has_value() && active) {
     activate_level(*entry, std::make_shared<measure::LevelCalibration const>(std::move(*read)));
@@ -328,7 +323,7 @@ Answer DeviceManager::Impl::level_request(ClientId const &client, std::shared_pt
   return renamed;
 }
 
-// ponytail: the files are read and written under the manager mutex, small and rare; on the worker pool if not
+// ponytail: the files are read and written under the manager mutex, small and rare; on the worker pool if not.
 void DeviceManager::Impl::do_level(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id,
                                    std::string const &method, // NOLINT(bugprone-easily-swappable-parameters)
                                    std::string const &device_id, nlohmann::json const &params, RequestLog const &log) {

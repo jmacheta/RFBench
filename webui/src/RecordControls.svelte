@@ -5,9 +5,6 @@
   import type { Method } from "./lib/protocol";
   import type { DeviceSession } from "./lib/session.svelte";
 
-  // Recording the device's IQ stream on the server: Record with a limit, or how far the running one is and Stop. Only
-  // a device that delivers IQ in its current mode shows it, and only one where the center or the sample rate can be
-  // set: where both are fixed the stream is a playback, and recording it would copy the file.
   let { session }: { session: DeviceSession } = $props();
 
   const status = $derived(session.recording);
@@ -32,7 +29,6 @@
   }
 
   const start = (): Promise<void> => ask("record.start", { device: session.deviceId, ...(unit === "s" ? { seconds: limit } : { bytes: Math.round(limit * 1e6) }) });
-  /** Opens the recording as a device and goes to its screen. */
   async function openRecording(name: string): Promise<void> {
     refusal = "";
     try {

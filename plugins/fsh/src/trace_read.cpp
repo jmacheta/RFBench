@@ -1,6 +1,3 @@
-// The pending trace read of the continuous watch of the fsh plugin: the REAL,32 query, its block, the frame, and the
-// read finished by acquire or held by read, write and run.
-
 #include "fsh_internal.hpp"
 
 #include <algorithm>
@@ -23,14 +20,12 @@ using namespace rfbench::device;
 
 namespace {
 
-// The reply of `TRAC:DATA? TRACE1` in FORM REAL,32: the `#4` header with its four digits, the levels, the newline.
+// The `#4` header with its four digits, the levels, the newline.
 constexpr std::size_t real32_header_bytes = 6;
 constexpr std::size_t real32_data_bytes = 2524;
 constexpr std::size_t real32_reply_bytes = real32_header_bytes + real32_data_bytes + 1;
 
-// The bytes the buffer holds once the block the header names plus its newline has arrived: the `#`, the digit count
-// the header gives, the count and the trailing newline; nullopt while the header is not readable yet or is no `#`
-// with a digit count — a reply whose first two bytes are no header is reported by the parse.
+// nullopt while the header is not readable yet or is none; the parse reports the latter.
 std::optional<std::size_t> real32_block_size(std::string_view bytes) {
   if(bytes.size() < 2 || bytes[0] != '#' || bytes[1] < '0' || bytes[1] > '9') {
     return std::nullopt;
@@ -49,19 +44,17 @@ std::optional<std::size_t> real32_block_size(std::string_view bytes) {
   return count + 3 + digits;
 }
 
-// Whether the bytes in hand are a complete block: the header names it and it has arrived, or no block header at all
-// (the parse reports that).
+// Also when the bytes start with no block header: the parse reports that.
 bool trace_bytes_complete(std::string const &bytes) {
   if(auto const needed = real32_block_size(bytes); needed.has_value()) {
-    return bytes.size() >= *needed; // the block the header names plus its newline has arrived
+    return bytes.size() >= *needed;
   }
   return bytes.size() >= 2 && (bytes[0] != '#' || bytes[1] < '0' || bytes[1] > '9');
 }
 
 } // namespace
 
-// Writes the trace query and captures what its frame carries. The watch holds FORM REAL,32 across its frames: the
-// format is written when the instrument is not already in it, the query on its own every frame.
+// The format is written only when the instrument is not already in REAL,32.
 Result<void> FshDevice::start_trace() {
   if(!real32) {
     if(auto const sent = scpi.write("FORM REAL,32"); !sent.has_value()) {
@@ -84,7 +77,6 @@ Result<void> FshDevice::start_trace() {
   return {};
 }
 
-// The frame of a finished trace read.
 Frame FshDevice::frame_of_trace(TraceRead const &trace_read, std::vector<float> levels, WallTime when) const {
   Frame frame;
   frame.stream = "spectrum";
@@ -106,12 +98,10 @@ Frame FshDevice::frame_of_trace(TraceRead const &trace_read, std::vector<float> 
   return frame;
 }
 
-// Finishes the pending trace read: reads the block and returns its frame, or nothing when stop() ends the read without
-// an error. The empty block `#10\n` and any other complete block that is no 631-point trace are asked again within the
-// reply limit; a reply invalid until the limit is a device error, and an abandoned read leaves ASC.
+// Nothing when stop() ends the read without an error. A reply invalid until the limit is a device error; an abandoned read leaves ASC.
 Result<std::optional<Frame>> FshDevice::finish_trace(std::function<std::optional<Result<void>>()> const &stop) {
   if(!trace.has_value()) {
-    return std::nullopt; // the callers finish a read they started; there is nothing to finish when there is none
+    return std::nullopt; // the callers finish a read they started
   }
   auto const give_up = [this](Error error) -> Result<std::optional<Frame>> {
     raw_stream->discard_input();
@@ -132,7 +122,7 @@ Result<std::optional<Frame>> FshDevice::finish_trace(std::function<std::optional
     if(complete) {
       auto levels = parse_fsh_real32_trace(trace->bytes);
       if(!levels.has_value()) {
-        // The empty block `#10` or a short block: the trace is not ready yet; ask again within the limit.
+        // `#10` or a short block: the trace is not ready yet.
         bool const not_ready = trace->bytes.starts_with('#') && trace->bytes.size() < real32_reply_bytes;
         if(!not_ready) {
           return give_up(levels.error());
@@ -141,7 +131,7 @@ Result<std::optional<Frame>> FshDevice::finish_trace(std::function<std::optional
           return give_up(late("trace"));
         }
         trace->bytes.clear();
-        if(auto const sent = scpi.write("TRAC:DATA? TRACE1"); !sent.has_value()) { // the watch holds REAL,32
+        if(auto const sent = scpi.write("TRAC:DATA? TRACE1"); !sent.has_value()) {
           return std::unexpected(lift(sent.error()));
         }
         continue;
@@ -161,7 +151,6 @@ Result<std::optional<Frame>> FshDevice::finish_trace(std::function<std::optional
   }
 }
 
-// Finishes the pending trace read in acquire: the frame goes through sink.
 Result<void> FshDevice::read_trace(Sink &sink) {
   auto frame = finish_trace([&] { return continuous_stop(sink); });
   if(!frame.has_value()) {
@@ -174,7 +163,7 @@ Result<void> FshDevice::read_trace(Sink &sink) {
   return {};
 }
 
-// Finishes the pending trace read in read, write or run: the frame goes to held_frame for the next acquire.
+// For read, write and run: the next acquire delivers held_frame.
 Result<void> FshDevice::hold_trace(Progress &progress) {
   auto frame = finish_trace([&]() -> std::optional<Result<void>> {
     if(auto const ok = stopped(progress); !ok.has_value()) {

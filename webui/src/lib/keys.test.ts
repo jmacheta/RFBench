@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { keyAction, key_help, type KeyContext } from "./keys";
 import type { MarkerSetting } from "./measure";
 
-/** A context with one peak marker active at 100 MHz on a 20 MHz window. */
+/** One peak marker active at 100 MHz on a 20 MHz window. */
 const context: KeyContext = {
   markers: [{ id: "M1", kind: "peak" }],
   activeId: "M1",

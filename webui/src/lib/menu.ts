@@ -1,14 +1,9 @@
-/**
- * The context menu of the plots: which entries a press offers, from what lies under the pointer and what the device can
- * write; and the peak search behind "Next peak left / right". Pure functions, no Svelte.
- */
-
 import { addMarker, deleteMarker, nextMarkerId, placeMarker, setReference, type MarkerSetting } from "./measure";
 import type { SchemaParameter } from "./panel";
 import type { DecodedChannel } from "./protocol";
 import { magnitudeDb } from "./vna";
 
-/** One entry; a disabled one carries the reason. */
+/** A disabled one carries the reason. */
 export interface MenuItem {
   label: string;
   separator?: boolean; // a line above: the first entry of a group
@@ -16,13 +11,12 @@ export interface MenuItem {
   run: () => void;
 }
 
-/** One trace as the peak search reads it: the x of every point in the frame's x unit and its level in dB. */
+/** x in the frame's x unit, levels in dB */
 export interface Levels {
   xs: ArrayLike<number>;
   levels: ArrayLike<number>;
 }
 
-/** What the marker under the pointer reads. */
 export interface Hit {
   id: string;
   x: number | null;          // the x the tile reads it at, in the frame's x unit
@@ -30,7 +24,6 @@ export interface Hit {
   trace: Levels | null;      // what a peak search runs on
 }
 
-/** What a press knows about its plot. */
 export interface MenuContext {
   x: number | null;          // the x under the pointer in the frame's x unit; null where the plot has none
   hit: Hit | null;           // the marker under the pointer
@@ -50,13 +43,7 @@ export interface MenuContext {
   extra?: MenuItem[];        // a view's own entries, as a group of their own
 }
 
-/**
- * A channel's levels in dB, the magnitude's for a complex one.
- *
- * @param channel the channel
- *
- * @return the levels
- */
+/** A complex one's magnitude. */
 export function levelsOfChannel(channel: DecodedChannel): ArrayLike<number> {
   if (channel.complex) {
     return magnitudeDb(channel.values);
@@ -65,17 +52,7 @@ export function levelsOfChannel(channel: DecodedChannel): ArrayLike<number> {
   return factor === 0 ? channel.values : Float64Array.from(channel.values, (value) => factor * Math.log10(value));
 }
 
-/**
- * The nearest peak beside an x that stands out by the excursion: on each side the level falls that far below it before
- * it rises above it again or the trace ends.
- *
- * @param trace the trace
- * @param from the x the search starts beside
- * @param excursion dB a peak rises above the lowest points beside it
- * @param left true to search towards lower x
- *
- * @return the peak's x, or null when there is none
- */
+/** On each side the level falls the excursion below it before it rises above it again or the trace ends. */
 export function nextPeakX(trace: Levels, from: number, excursion: number, left: boolean): number | null {
   const { xs, levels } = trace;
   const falls = (index: number, step: number): boolean => {
@@ -102,14 +79,7 @@ export function nextPeakX(trace: Levels, from: number, excursion: number, left: 
   return null;
 }
 
-/**
- * The list with a new delta marker to one: a peak marker on its trace, which the server places at the next free peak.
- *
- * @param markers the markers
- * @param id the marker it is a delta to
- *
- * @return the new list
- */
+/** The server places it at the next free peak. */
 export function deltaMarker(markers: MarkerSetting[], id: string): MarkerSetting[] {
   const source = markers.find((marker) => marker.id === id);
   const added: MarkerSetting = { id: nextMarkerId(markers), kind: "peak", reference: id };
@@ -121,14 +91,7 @@ export function deltaMarker(markers: MarkerSetting[], id: string): MarkerSetting
   return [...markers, added];
 }
 
-/**
- * The entries of one press, in the order they are listed: on a marker what concerns it, elsewhere what concerns the
- * pointer's x. An entry that does not apply is not listed.
- *
- * @param context the plot's state
- *
- * @return the entries; empty when the plot offers nothing
- */
+/** An entry that does not apply is not listed. */
 export function plotMenu(context: MenuContext): MenuItem[] {
   const { x, hit, markers, activeId, setMarkers } = context;
   const groups: MenuItem[][] = [];
@@ -166,7 +129,6 @@ export function plotMenu(context: MenuContext): MenuItem[] {
   } else {
     if (markers !== null) {
       next();
-      // A new marker takes the pointer's x, on the plot's channel and trace.
       const placed = (): MarkerSetting[] => placeMarker(markers, "", x as number, context.channel, context.traceNo);
       if (x !== null) {
         add("Add marker here", () => setMarkers(placed()));

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { addTab, emptyWorkspace, makeTile } from "./layout";
 import { loadWorkspace, measure_prefix, saveWorkspace, startRun, workspace_key } from "./workspace_store";
 
-/** A storage whose keys are its own properties, as the browser's. */
+/** Its keys are its own properties, as the browser's. */
 function fake(initial: Record<string, string> = {}): Storage {
   const storage = Object.create({
     getItem(key: string) {

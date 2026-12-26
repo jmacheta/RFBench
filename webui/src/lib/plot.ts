@@ -1,9 +1,3 @@
-/**
- * Plot data: a decoded frame becomes the x values, the axis units and one series per channel, the provenance becomes
- * one line, and a frame is stale while its settings sequence is older than the last write's. Pure functions, no Svelte
- * and no uPlot.
- */
-
 import { levelRange, niceRange, type Range } from "./axis";
 import { display_digits, formatQuantity, formatValue, numberText, pointSpacing } from "./format";
 import type { MeasureHeader, MeasurementArt, Readout } from "./measure";
@@ -11,29 +5,21 @@ import type { Axis, DecodedChannel, DecodedFrame } from "./protocol";
 import type { JsonValue, SchemaJson } from "./panel";
 import { plot_axis_size, plot_label_size } from "./waterfall";
 
-/** The family of every text drawn on a canvas, which reads no custom property: the UI's own. */
+/** A canvas reads no custom property. */
 export const plot_font = '"RFBench Sans", system-ui, sans-serif';
 
-// The pixels a unit of the plot takes while a picture is drawn; null while the page draws itself.
+// null while the page draws itself
 let picture_ratio: number | null = null;
 
-/** Whether a picture is being drawn, not the page. */
 export const drawingPicture = (): boolean => picture_ratio !== null;
 
-/** The canvas pixels one CSS pixel takes: the display's, or the picture's while one is drawn. */
+/** The display's, or the picture's while one is drawn. */
 export const pixelRatio = (): number => picture_ratio ?? (window.devicePixelRatio || 1);
 
-/** How much larger than on screen uPlot, which knows only the display's ratio, has to be told to draw. */
+/** uPlot knows only the display's ratio. */
 export const pictureScale = (): number => pixelRatio() / (window.devicePixelRatio || 1);
 
-/**
- * Draws a picture for a file with the code that draws the screen: in the light colours and at a pixel ratio of its own.
- *
- * @param ratio the pixels of a unit
- * @param draw draws the picture; it must not wait for anything, so that the page is never painted in between
- *
- * @return what `draw` gives
- */
+/** In the light colours at its own pixel ratio; `draw` must not wait for anything, so the page never shows in them. */
 export function inPicture<T>(ratio: number, draw: () => T): T {
   const root = document.documentElement;
   const scheme = root.dataset.scheme;
@@ -47,19 +33,16 @@ export function inPicture<T>(ratio: number, draw: () => T): T {
   }
 }
 
-/** One colour of the scheme in force (src/styles.css), or `fallback` while the property is not set. */
+/** `fallback` while the property is not set */
 export function cssColor(name: string, fallback: string): string {
   const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   return value === "" ? fallback : value;
 }
 
-/** The colour a series is drawn in: its own, or its slot. */
 export const seriesColor = (series: PlotSeries, index: number): string => series.stroke ?? cssColor(`--uplot-trace-${series.color ?? (index % 12) + 1}`, "#0057b8");
 
-/** The name of a drawn line: a limit line's id, a trace's or a memory's name, else the channel. */
 export const seriesName = (series: PlotSeries): string => series.name ?? series.id.replace(/^line:/, "");
 
-/** What an axis shows, by its unit. */
 const quantity_names: [RegExp, string][] = [
   [/^[kMG]?Hz$/, "Frequency"],
   [/^[mµnp]?s$/, "Time"],
@@ -68,27 +51,11 @@ const quantity_names: [RegExp, string][] = [
   [/^(dB|V|W|FS|[mµ][VW])/, "Level"],
 ];
 
-/**
- * The title of an axis: what it shows and the unit, `Frequency (MHz)`.
- *
- * @param unit the axis unit; "" for a bare number
- * @param name what it shows, where the unit does not tell it
- *
- * @return the title; the unit alone where neither tells what the axis shows
- */
+/** `Frequency (MHz)` */
 export function axisTitle(unit: string, name = quantity_names.find(([pattern]) => pattern.test(unit))?.[1] ?? ""): string {
   return name === "" ? unit : unit === "" ? name : `${name} (${unit})`;
 }
 
-/**
- * The look every plot axis shares, as uPlot options: the fonts, the ticks and the room for labels.
- *
- * @param side "x" for the axis below the plot
- * @param grid the grid colour, null for an axis that draws none
- * @param color the colour of the ticks and texts
- *
- * @return the options
- */
 export function axisStyle(side: "x" | "y", grid: string | null, color: string) {
   const k = pictureScale();
   const font = `${Math.round(12 * k)}px ${plot_font}`;
@@ -105,12 +72,12 @@ export function axisStyle(side: "x" | "y", grid: string | null, color: string) {
   };
 }
 
-/** One plotted channel: its id, the unit of its y axis and its values; a memory line is dashed. */
+/** A memory line is dashed. */
 export interface PlotSeries {
   id: string;
   unit: string;
   values: Float64Array;
-  raw?: boolean; // true when the values are the channel's own float32 data (a real channel); a complex channel's magnitude is computed
+  raw?: boolean; // the channel's own float32 data; a complex channel's magnitude is computed
   dashed?: boolean;
   color?: number; // the trace colour slot, 1–12; unset cycles the colours by position
   name?: string; // what the plot calls the line where that is not its id
@@ -118,20 +85,19 @@ export interface PlotSeries {
   failing?: Failing; // where the trace fails a limit line
 }
 
-/** Where a trace fails a limit line, in the plot's x unit: the failing x ranges and the x of the worst margin. */
+/** In the plot's x unit; the last is the worst margin's. */
 export interface Failing {
   ranges: [number, number][];
   worst: number | null;
 }
 
-/** The plot data of one frame: the x values with their unit, and one series per channel. */
 export interface PlotData {
   x: Float64Array;
   xUnit: string;
   series: PlotSeries[];
 }
 
-/** A marker point drawn on a plot: its name, position in the plot's x unit and level, an N dB down's crossings and a noise density. */
+/** x in the plot's x unit */
 export interface PlotMarker {
   id: string;
   x: number;
@@ -142,7 +108,6 @@ export interface PlotMarker {
   unit?: string;
 }
 
-/** One plot of a trace view: what it draws and what a click or a key on it acts on. */
 export interface PlotUnit {
   key: string; // its identity across frames and layouts
   trace?: number; // the layer-2 trace the split plot draws; unset in the overlay, where a new marker sits on trace 1
@@ -156,7 +121,7 @@ export interface PlotUnit {
   logX?: boolean; // a log x axis in whole decades, its ticks in SI units: L(f) against the offset
 }
 
-/** The SI prefixes a Hz axis scales to, smallest first. */
+/** smallest first */
 const frequency_scales: { factor: number; unit: string }[] = [
   { factor: 1, unit: "Hz" },
   { factor: 1e3, unit: "kHz" },
@@ -164,13 +129,7 @@ const frequency_scales: { factor: number; unit: string }[] = [
   { factor: 1e9, unit: "GHz" },
 ];
 
-/**
- * The x values of an axis: its points, or `count` evenly spaced values from start to stop.
- *
- * @param axis the frame's x axis
- *
- * @return the x values; an empty array when the axis holds none
- */
+/** Empty when the axis holds none. */
 export function axisValues(axis: Axis): number[] {
   if (axis.points !== undefined) {
     return axis.points;
@@ -188,14 +147,7 @@ export function axisValues(axis: Axis): number[] {
   return Array.from({ length: count }, (_, index) => start + index * step);
 }
 
-/**
- * Scales a Hz axis to the largest prefix whose values stay below 1000; any other unit passes through.
- *
- * @param values the axis values in the given unit
- * @param unit the axis unit
- *
- * @return the scaled values and the scaled unit
- */
+/** The largest prefix whose values stay below 1000. */
 export function scaleFrequency(values: number[], unit: string): { values: number[]; unit: string } {
   if (unit !== "Hz") {
     return { values, unit };
@@ -214,7 +166,7 @@ export function scaleFrequency(values: number[], unit: string): { values: number
   return { values: values.map((value) => value / largest.factor), unit: largest.unit };
 }
 
-/** The SI prefixes a seconds or metres axis shows its ticks in, largest unit first. */
+/** largest unit first */
 const time_scales: { factor: number; unit: string }[] = [
   { factor: 1, unit: "s" },
   { factor: 1e-3, unit: "ms" },
@@ -228,19 +180,7 @@ const length_scales: { factor: number; unit: string }[] = [
   { factor: 1e-3, unit: "mm" },
 ];
 
-/**
- * The display scale of a seconds or metres axis: the prefix whose unit keeps the largest value's mantissa at least 1, so
- * the ticks and the axis label read `20 ns` rather than a raw `0.00000002 s` the axis's own number formatter rounds to
- * `0`. The seconds' prefixes are 1000× apart and the metres' 100× then 10×, so the chosen unit lands the mantissa at
- * least 1. The plot's values stay in the raw
- * unit — only the ticks and the label take this prefix, because the readout, the fault marks and the specs' x attributes
- * read the raw seconds or metres. Any other unit passes through unscaled.
- *
- * @param values the axis values in the given unit
- * @param unit the axis unit, `s` or `m`
- *
- * @return the factor to divide the ticks by and the unit to label the axis with
- */
+/** The ticks read `20 ns`; uPlot would round 0.00000002 s to `0`. The values stay in the raw unit. */
 export function axisScale(values: Float64Array | number[], unit: string): { factor: number; unit: string } {
   const table = unit === "s" ? time_scales : unit === "m" ? length_scales : null;
   if (table === null) {
@@ -260,13 +200,7 @@ export function axisScale(values: Float64Array | number[], unit: string): { fact
   return chosen;
 }
 
-/**
- * The values of one channel: a complex channel becomes its magnitude in dB, 10·log10(re² + im²).
- *
- * @param channel the decoded channel
- *
- * @return the values as float64, one per point
- */
+/** A complex channel becomes its magnitude in dB. */
 export function channelValues(channel: DecodedChannel): Float64Array {
   if (!channel.complex) {
     return Float64Array.from(channel.values);
@@ -280,13 +214,7 @@ export function channelValues(channel: DecodedChannel): Float64Array {
   return values;
 }
 
-/**
- * The plot data of one frame, or null when the frame is not plotted: 2-D frames carry a y axis and are not plotted.
- *
- * @param frame the decoded frame
- *
- * @return the plot data, or null for a frame with a y axis
- */
+/** null for a 2-D frame: it has a y axis */
 export function frameToPlotData(frame: DecodedFrame): PlotData | null {
   if (frame.header.y !== null) {
     return null;
@@ -299,12 +227,12 @@ export function frameToPlotData(frame: DecodedFrame): PlotData | null {
   };
 }
 
-/** The distance of two points of a frame, 0 without a frame: what a read-out of its x resolves. */
+/** 0 without a frame */
 export function frameStep(frame: DecodedFrame | null): number {
   return frame === null ? 0 : pointSpacing(axisValues(frame.header.x));
 }
 
-/** The labels and units of the entries the server adds to a spectrum it computes from IQ; no parameter carries them. */
+/** No parameter carries them. */
 export const computed: Record<string, { label: string; unit?: string }> = {
   "fft.rbw": { label: "RBW", unit: "Hz" },
   "fft.enbw_ratio": { label: "ENBW ratio" },
@@ -314,15 +242,7 @@ export const computed: Record<string, { label: string; unit?: string }> = {
   "fft.averages": { label: "FFTs" },
 };
 
-/**
- * The provenance of a frame as one line of `label value unit` entries; the labels and units come from the schema where
- * the id is in it, and an id the schema does not hold shows as its id without a unit.
- *
- * @param provenance the frame's provenance
- * @param schema the device schema
- *
- * @return the line, empty when the provenance is empty
- */
+/** An id the schema does not hold shows as its id without a unit. */
 export function plotProvenance(provenance: Record<string, unknown>, schema: SchemaJson): string {
   const parameters = new Map((schema.parameters ?? []).map((parameter) => [parameter.id, parameter]));
   return Object.entries(provenance)
@@ -338,32 +258,15 @@ export function plotProvenance(provenance: Record<string, unknown>, schema: Sche
     .join(", ");
 }
 
-/**
- * A frame is stale while its settings sequence is older than the last write's.
- *
- * @param frameSettingsSequence the frame's settings sequence
- * @param lastWriteSequence the settings sequence of the last write
- *
- * @return true while the frame was taken under older settings
- */
 export function isStale(frameSettingsSequence: number, lastWriteSequence: number): boolean {
   return frameSettingsSequence < lastWriteSequence;
 }
 
-/** The number a level-axis value holds, null when it is missing or not a finite number. */
 function levelNumber(value: JsonValue | undefined): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
-/**
- * The fixed level axis of a plot: `ref_level − display_range … ref_level`, from the device values whose parameters
- * carry the tags `spectrum.ref_level` and `spectrum.display_range` — found by tag, never by id.
- *
- * @param values the device values by id
- * @param schema the device schema
- *
- * @return the y range, or null when the device does not carry both tags or a value is missing or not a number
- */
+/** Found by tag, never by id. */
 export function levelAxis(values: Record<string, JsonValue | undefined>, schema: SchemaJson): { min: number; max: number } | null {
   let ref: number | null = null;
   let range: number | null = null;
@@ -380,14 +283,7 @@ export function levelAxis(values: Record<string, JsonValue | undefined>, schema:
   return { min: ref - range, max: ref };
 }
 
-/**
- * The stable level axis of a plot on a device without the level tags: the range of the frame's values, rounded out to
- * whole 10 dB steps, so the axis does not rescale on every frame.
- *
- * @param data the plot data of the frame the axis is taken from
- *
- * @return the y range, or null when the frame holds no values
- */
+/** Whole 10 dB steps, so the axis does not rescale on every frame. */
 export function stableLevelAxis(data: PlotData): { min: number; max: number } | null {
   let min = Infinity;
   let max = -Infinity;
@@ -403,18 +299,11 @@ export function stableLevelAxis(data: PlotData): { min: number; max: number } | 
   if (!Number.isFinite(min) || !Number.isFinite(max)) {
     return null;
   }
-  // the `|| 0` normalises a −0 edge (what ceil of a small negative number rounds to) to 0
+  // the `|| 0` normalises a −0 edge to 0
   return { min: (Math.floor(min / 10) * 10) || 0, max: (Math.ceil(max / 10) * 10) || 0 };
 }
 
-/**
- * The level axis a plot without a device reference level starts with: for a level (dBm, dBFS, …) 100 dB, for a ratio in dB
- * 40 dB, with headroom above the highest value; any other unit fits its values.
- *
- * @param data the plot data of the sweep the axis is taken from
- *
- * @return the y range, or null when the sweep holds no values
- */
+/** 100 dB for a level, 40 dB for a ratio; any other unit fits its values. */
 export function defaultLevelAxis(data: PlotData): Range | null {
   let min = Infinity;
   let max = -Infinity;
@@ -441,16 +330,7 @@ export function defaultLevelAxis(data: PlotData): Range | null {
   return { min: range.min, max: Math.max(range.max, range.min + 100) };
 }
 
-/**
- * The failing parts of a drawn limit line: per failing range the indices of the line's points in it — the one nearest
- * to the range when the grid has none inside — and the index of the point at the worst margin.
- *
- * @param xs the line's x values, ascending
- * @param values the line's y values, NaN where it does not reach
- * @param failing the server's ranges and worst x, in the unit of `xs`
- *
- * @return the runs of point indices and the worst point's index, null without one
- */
+/** The point nearest to a failing range when the grid has none inside. */
 export function failingPoints(xs: ArrayLike<number>, values: ArrayLike<number>, failing: Failing): { runs: number[][]; worst: number | null } {
   const drawn = Array.from({ length: xs.length }, (_, index) => index).filter((index) => Number.isFinite(values[index]));
   const nearest = (x: number): number | null =>
@@ -463,14 +343,6 @@ export function failingPoints(xs: ArrayLike<number>, values: ArrayLike<number>, 
   return { runs, worst: failing.worst === null ? null : nearest(failing.worst) };
 }
 
-/**
- * Paints the failing parts of a limit line thick over it, and a diamond at the worst margin.
- *
- * @param ctx the plot's canvas context, already clipped to the plot area or not
- * @param at the canvas point of one line point
- * @param points what {@link failingPoints} returns
- * @param ratio the device pixel ratio
- */
 export function drawFailing(ctx: CanvasRenderingContext2D, at: (index: number) => [number, number], points: { runs: number[][]; worst: number | null }, ratio: number): void {
   ctx.save();
   ctx.setLineDash([]);
@@ -499,17 +371,10 @@ export function drawFailing(ctx: CanvasRenderingContext2D, at: (index: number) =
   ctx.restore();
 }
 
-/**
- * The tick labels of an axis with the decimals its step needs, so neighbouring ticks never read the same.
- *
- * @param splits the tick values
- * @param step the distance between two ticks
- *
- * @return the labels
- */
+/** With the decimals the step needs, so neighbouring ticks never read the same. */
 export function tickTexts(splits: number[], step: number): string[] {
   let decimals = 0;
-  // A step such as 0.25 needs two decimals; the tolerance absorbs the binary rounding of 0.1.
+  // The tolerance absorbs the binary rounding of 0.1.
   while (decimals < 12 && Math.abs(step * 10 ** decimals - Math.round(step * 10 ** decimals)) > 1e-6) {
     ++decimals;
   }

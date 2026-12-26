@@ -1,4 +1,4 @@
-// What the screen says of a level calibration, with hand-computed values.
+// Hand-computed values.
 
 import { describe, expect, it } from "vitest";
 import { flaggedLines, inputLimit, levelBadge, levelCalibratable, levelLine, levelOffset, levelView, sharedRange, timeLeft, type LevelState } from "./level";

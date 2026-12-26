@@ -1,5 +1,3 @@
-// The driver: the address, discovery over the servers the user named, and open.
-
 #include <algorithm>
 #include <charconv>
 #include <cstdlib>
@@ -22,10 +20,9 @@ using nlohmann::json;
 
 constexpr std::size_t max_found = 256;
 constexpr std::string_view prefix = "remote:";
-// How long the answers to a discovery query are collected.
 constexpr std::chrono::milliseconds answer_time{300};
 
-// Sends the discovery query on every interface (or to the test's loopback port) and collects what comes back.
+// On every interface, or to the test's loopback port.
 std::vector<transport::Datagram> search(transport::DiscoveryTarget const &target, SteadyTime deadline) {
   std::vector<transport::Datagram> received;
   auto socket = transport::UdpSocket::open(target.lan ? 0 : target.address, 0);
@@ -59,7 +56,6 @@ std::vector<transport::Datagram> search(transport::DiscoveryTarget const &target
   return received;
 }
 
-// One server to ask.
 struct Target {
   ServerAddress server;
   std::map<std::string, std::string> configured; // the address there -> the address written here
@@ -67,7 +63,7 @@ struct Target {
   std::string name;                              // shown beside its devices
 };
 
-// Adds the servers that answer the discovery query; they list everything.
+// They list everything.
 void add_neighbours(std::map<std::string, Target> &servers, SteadyTime deadline) {
   // Only a process that says so searches: rfb does, a test does not unless it asks for its own loopback port.
   auto const discovery = transport::discovery_target(std::getenv("RFBENCH_DISCOVERY")); // NOLINT(concurrency-mt-unsafe)
@@ -75,7 +71,7 @@ void add_neighbours(std::map<std::string, Target> &servers, SteadyTime deadline)
     char const *const instance = std::getenv("RFBENCH_INSTANCE"); // NOLINT(concurrency-mt-unsafe): set before any thread
     std::uint64_t const own = instance == nullptr ? 0 : std::strtoull(instance, nullptr, 10);
     for(Neighbour const &found : neighbours(search(*discovery, deadline), own)) {
-      // the same server configured by its address or name is one server, under the configured spelling
+      // one server under two spellings keeps the configured one
       auto const named = std::ranges::find_if(servers, [&](auto const &held) {
         return held.second.server.port == found.port && (held.second.server.host == found.address || held.second.server.host == found.name);
       });
@@ -92,7 +88,7 @@ void add_neighbours(std::map<std::string, Target> &servers, SteadyTime deadline)
 
 device::Error invalid(std::string message) { return device::Error{.code = device::Code::invalid_argument, .message = std::move(message), .id = ""}; }
 
-// The percent-encoding that lets an address carry another one.
+// Lets an address carry another one.
 std::string encode_option(std::string_view text) {
   std::string out;
   for(char const character : text) {
@@ -111,7 +107,6 @@ std::string encode_option(std::string_view text) {
   return out;
 }
 
-// The server and the address there of a `remote:` address.
 device::Result<std::pair<ServerAddress, std::string>> split(std::string_view address) {
   auto const parsed = device::parse_address(address);
   if(!parsed.has_value()) {
@@ -128,7 +123,6 @@ device::Result<std::pair<ServerAddress, std::string>> split(std::string_view add
   return std::pair{std::move(*server), inner->second};
 }
 
-// The progress of a discovery request: it closes at the deadline.
 class Deadline final : public device::Progress {
 public:
   explicit Deadline(SteadyTime end) : end(end) {}
@@ -143,7 +137,6 @@ private:
   SteadyTime end;
 };
 
-// What one server's discovery lists.
 std::vector<Found> ask(Target const &target, SteadyTime deadline) {
   ServerAddress const &server = target.server;
   Deadline progress{deadline};
@@ -184,7 +177,7 @@ std::vector<Found> ask(Target const &target, SteadyTime deadline) {
     auto const in_use = entry.find("in_use");
     // the server is part of the serial: two servers may each hold a device of the same serial
     found.push_back(Found{.address = std::move(address),
-                          .label = text(entry, "label") + " on " + target.name, // where it is
+                          .label = text(entry, "label") + " on " + target.name,
                           .serial = serial.empty() ? std::string{} : server.spec + "-" + serial,
                           .in_use = in_use != entry.end() && *in_use == true,
                           .role = text(entry, "role")});
@@ -231,7 +224,7 @@ std::vector<Found> RemoteDriver::discover(device::DiscoveryContext const &contex
   if(std::chrono::steady_clock::now() >= context.deadline) {
     return {};
   }
-  // the servers to ask; a server of RFBENCH_REMOTES and one that answered the query list everything
+  // a server of RFBENCH_REMOTES and one that answered the query list everything
   std::map<std::string, Target> servers;
   for(std::string const &address : context.configured) {
     if(auto const parts = split(address); parts.has_value()) {
@@ -259,8 +252,8 @@ std::vector<Found> RemoteDriver::discover(device::DiscoveryContext const &contex
     return {};
   }
   {
-    // A server that asks itself, or two that ask each other, would go round for ever: a round that starts while one is
-    // asking answers with the last result.
+    // A server that asks itself, or two that ask each other, would go round for ever: a round that starts while one is asking answers
+    // with the last result.
     std::scoped_lock const lock{mutex};
     if(asking) {
       return last;

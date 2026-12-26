@@ -16,8 +16,6 @@
   import { colorLevels } from "./lib/spectral2d";
   import { palettes, plot_axis_size, plot_label_size, plot_padding_right } from "./lib/waterfall";
 
-  // The spectrogram view: the rows of the stream's two-dimensional frames as the device keeps them, frequency across and
-  // time downwards, the newest row on top; the margins are the trace plot's, so the frequencies line up with one above.
   let {
     session,
     stream,
@@ -51,12 +49,11 @@
   const stale = $derived(isStale(frame?.header.settings_sequence ?? 0, session.lastWriteSequence));
   const manual = $derived(image === null ? null : axisSetting(settings, "colour", image.unit));
 
-  /** The level range of the frame on screen. */
   function fit(shown: NonNullable<typeof image>): Range | null {
     return stableLevelAxis({ x: Float64Array.from(shown.xs), xUnit: shown.xUnit, series: [{ id: stream.id, unit: shown.unit, values: Float64Array.from(shown.levels) }] });
   }
 
-  // The user's range first, else the device's level axis, else the range of the first sweep, held.
+  // The user's range, else the device's level axis, else the first sweep's, held.
   const range = $derived.by((): Range | null => {
     const shown = image;
     if (shown === null) {
@@ -84,7 +81,6 @@
     canvas.dataset.rows = String(shown.times.length);
   });
 
-  /** The age of a row, as a positive number of seconds back from the newest. */
   const age = (row: number): string => formatQuantity(Math.abs(image?.times[row] ?? 0), "s", 4);
 
   function onMove(event: PointerEvent): void {

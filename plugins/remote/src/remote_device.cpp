@@ -1,6 +1,5 @@
-// The relayed device: every call of the device model as requests of the protocol. It watches the remote device only
-// while it is watched itself, or for the length of a write or an action, so that the remote device sweeps no more than a
-// local one would.
+// Watches the remote device only while it is watched itself, or for the length of a write or an action, so that the remote device
+// sweeps no more than a local one would.
 
 #include <algorithm>
 #include <set>
@@ -24,7 +23,7 @@ constexpr seconds action_patience{600}; // beyond the last progress an action re
 constexpr seconds heartbeat_every{10};
 constexpr seconds close_patience{1};
 
-// The progress of a call nothing watches: the close of the device.
+// For the close of the device.
 class Unwatched final : public device::Progress {
 public:
   void report(double /*fraction*/, std::string_view /*note*/) override {}
@@ -46,8 +45,7 @@ public:
   RemoteDevice(RemoteDevice &&) = delete;
   RemoteDevice &operator=(RemoteDevice &&) = delete;
 
-  // Ends this connection's use of the device: the server closes it unless somebody else uses it there. The close is asked
-  // for, so that it is done when this returns and not when the server notices the closed connection.
+  // The server closes the device unless somebody else uses it there. Asked for, so that it is done when this returns.
   ~RemoteDevice() override {
     if(!session->mirror.device.empty() && !session->lost().has_value()) {
       try {
@@ -194,7 +192,7 @@ public:
 private:
   [[nodiscard]] json target() const { return json{{"device", session->mirror.device}}; }
 
-  // The delivery of each stream: none for a watch that only follows the state.
+  // None for a watch that only follows the state.
   [[nodiscard]] json modes(bool frames) const {
     json streams = json::object();
     for(auto const &stream : session->mirror.schema.streams) {
@@ -204,7 +202,7 @@ private:
     return json{{"streams", std::move(streams)}};
   }
 
-  // Watches, or changes the streams of the watch; a new watch waits for the schema and the values it brings.
+  // A new watch waits for the schema and the values it brings.
   device::Result<void> watch(json const &streams, device::Progress &progress) {
     json params = target();
     params.update(streams);
@@ -317,7 +315,7 @@ private:
     }
   }
 
-  // The values that differ from what the runner was last told.
+  // Those that differ from what the runner was last told.
   void report_changes(device::Sink &sink) {
     if(told_values == session->mirror.values_events) {
       return;

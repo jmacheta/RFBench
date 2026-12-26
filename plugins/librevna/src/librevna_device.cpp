@@ -1,5 +1,3 @@
-// The LibreVnaDevice: the packet layer over the link, the open sequence and close.
-
 #include "librevna_internal.hpp"
 
 #include <algorithm>
@@ -24,8 +22,7 @@ LibreVnaDevice::~LibreVnaDevice() {
 }
 
 bool LibreVnaDevice::stop_requested() const {
-  // Only close and cancel end a running call; pause and idle belong to acquire, which handles them itself, and a read
-  // or write passes them.
+  // Pause and idle belong to acquire, which handles them itself.
   auto const stop = current != nullptr ? current->stop_requested() : StopReason::none;
   return stop == StopReason::close || stop == StopReason::cancel;
 }
@@ -34,8 +31,8 @@ Result<void> LibreVnaDevice::command(Packet const &packet, device::Sink *sink) {
   if(is_never_sent(packet.type)) {
     return std::unexpected{device_error("refusing to send " + std::string{packet_name(packet.type)} + ": it is on the never-send list")};
   }
-  // The device drops a packet when its 6 KB transmit FIFO is full, an Ack with it (FW usb.c:244); the send goes out once
-  // more before the missing Ack is a timeout. Every packet the plugin sends is idempotent to a second send.
+  // The device drops a packet when its 6 KB transmit FIFO is full, an Ack with it (FW usb.c:244). Every packet the plugin sends can
+  // be sent twice without harm.
   for(int attempt = 0; attempt < 2; ++attempt) {
     if(auto const sent = link->send(packet); !sent.has_value()) {
       return std::unexpected{sent.error()};
@@ -50,7 +47,6 @@ Result<void> LibreVnaDevice::command(Packet const &packet, device::Sink *sink) {
       }
       return std::unexpected{device_error("the device refused " + std::string{packet_name(packet.type)} + " (Nack)")};
     }
-    // no Ack arrived: the send goes out once more
   }
   return std::unexpected{
       Error{.code = Code::timeout, .message = "librevna: the device did not answer " + std::string{packet_name(packet.type)}, .id = ""}};
@@ -61,9 +57,8 @@ Result<Packet> LibreVnaDevice::request(PacketType type, PacketType data_type, de
   if(auto const done = command(Packet{.type = type, .payload = {}}, sink); !done.has_value()) {
     return std::unexpected{done.error()};
   }
-  // The firmware answers a request with the Ack first and then the data packet (FW App.cpp:160). The device drops a
-  // packet when its transmit FIFO is full, an answer with it (FW usb.c:244): the request goes out once more before the
-  // missing data packet is a timeout; the resend's second Ack is ignored by the wait.
+  // The Ack comes first, then the data packet (FW App.cpp:160); a full transmit FIFO drops either (FW usb.c:244). The wait ignores
+  // the resend's second Ack.
   for(int attempt = 0; attempt < 2; ++attempt) {
     if(attempt > 0) {
       auto const resent = link->send(Packet{.type = type, .payload = {}});
@@ -78,7 +73,6 @@ Result<Packet> LibreVnaDevice::request(PacketType type, PacketType data_type, de
     if(answer->has_value()) {
       return std::move(**answer);
     }
-    // no data packet arrived: the request goes out once more
   }
   return std::unexpected{Error{.code = Code::timeout, .message = "librevna: the device did not answer " + std::string{packet_name(type)}, .id = ""}};
 }
@@ -140,7 +134,7 @@ void LibreVnaDevice::handle_packet(Packet const &packet, device::Sink *sink) {
     return;
   }
   default:
-    return; // Ack, Nack and the packets the plugin never sends need no handling
+    return;
   }
 }
 
@@ -154,8 +148,7 @@ Result<std::vector<CalPoint>> LibreVnaDevice::read_cal_points(PacketType request
   if(auto const done = command(Packet{.type = request_type, .payload = {}}, sink); !done.has_value()) {
     return std::unexpected{done.error()};
   }
-  // The firmware answers the request with the Ack and then one point packet per point, the first naming the count
-  // (FW App.cpp:237, Cal.cpp:107); an empty table answers nothing and the deadline ends the collection.
+  // The Ack, then one packet per point, the first naming the count (FW App.cpp:237, Cal.cpp:107); an empty table answers nothing.
   std::vector<CalPoint> rows;
   auto const deadline = steady_now() + options.command_limit;
   while(true) {
@@ -207,7 +200,7 @@ Result<void> LibreVnaDevice::read_identity() {
 }
 
 Result<void> LibreVnaDevice::observe() {
-  // The passive look at what the device is doing: no packet is sent, the window is 100 ms.
+  // No packet is sent.
   auto const deadline = steady_now() + observation_window;
   auto const seen = wait_for(deadline, {PacketType::VNADatapoint, PacketType::SpectrumAnalyzerResult}, nullptr);
   if(!seen.has_value()) {

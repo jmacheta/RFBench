@@ -1,6 +1,3 @@
-// The VNA time domain: the low-pass and band-pass transform of the S-parameter channels over pocketfft, the windows,
-// the time gate and the distance-to-fault list.
-
 #include <algorithm>
 #include <cmath>
 #include <complex>
@@ -24,63 +21,51 @@ namespace {
 using std::views::enumerate;
 using std::views::iota;
 
-// The speed of light in vacuum, m/s (the exact SI value), for the distance.
+// m/s, exact
 constexpr double speed_of_light = 299792458.0;
 constexpr double two_pi = 2.0 * std::numbers::pi;
 
-// The byte stride of a contiguous std::complex<double>: pocketfft's strides are in bytes, so 1 would read misaligned.
+// pocketfft's strides are in bytes: 1 would read misaligned.
 constexpr std::ptrdiff_t complex_stride = static_cast<std::ptrdiff_t>(sizeof(std::complex<double>));
 
-// The Kaiser beta of the `normal` and `wide` gate shapes' edges.
+// Of the `normal` and `wide` shapes' edges.
 constexpr double gate_kaiser_beta = 6.0;
 
-// The Hamming window's coefficients, the standard 0.54 and 0.46 of w = 0.54 − 0.46·cos(2π·u).
+// w = 0.54 − 0.46·cos(2π·u)
 constexpr double hamming_alpha = 0.54;
 constexpr double hamming_beta = 0.46;
 
-// The Bessel series' term cap and its convergence threshold.
 constexpr int bessel_max_terms = 200;
 constexpr double bessel_convergence = 1e-18;
 
-// The factor 2 of the distance: the pulse travels to the fault and back, so the one-way distance is t·vf·c / 2.
+// The pulse travels to the fault and back: t·vf·c / 2.
 constexpr double round_trip_factor = 2.0;
 
-// The linear extrapolation of the DC point from the first two samples: 2·s(0) − s(1).
+// 2·s(0) − s(1)
 constexpr double dc_extrapolation_factor = 2.0;
 
 // The mirrored harmonics sit at both ends of the spectrum, so the norm counts them twice.
 constexpr double mirror_factor = 2.0;
 
-// The low-pass's tolerance on the grid's start equaling the frequency step: within 1 % of it.
+// Of the grid's start equaling the frequency step.
 constexpr double lowpass_start_tolerance = 0.01;
 
-// The distance-to-fault skirt: a local maximum within this many resolution cells (1/span) of a stronger peak is its
-// window sidelobe unless it stands above the stronger one's level plus the window's peak sidelobe level. The distance
-// is measured across the grid's wrap, so the negative-time sidelobes of the t≈0 response — wrapped to the cells before
-// 1/Δf — stay masked by that peak.
+// In resolution cells (1/span) from a stronger peak, across the grid's wrap: a maximum there is its window sidelobe
+// unless it stands above that peak's level plus the window's sidelobe level.
 constexpr double dtf_skirt_cells = 10.0;
 
-// The distance-to-fault wrap guard: the wrapped t≈0 response sits in the last cells before 1/Δf, not faults.
+// The wrapped t≈0 response sits in the last cells before 1/Δf.
 constexpr double dtf_wrap_guard = 3.0;
 
-// The skirt rule's tolerance: the grid samples a sidelobe at the window's PSL level a hair above it, so a candidate
-// at that level is masked within this tolerance rather than leaking through the boundary.
+// The grid samples a sidelobe a hair above the window's level.
 constexpr double dtf_sidelobe_tolerance_db = 0.5;
 
-// The windows' peak sidelobe levels, dB re their peak: the skirt rule's threshold. The Kaiser's falls linearly with
-// its beta, matching the rectangular window at beta 0 and −44 dB at beta 6.
+// Peak sidelobe levels, dB re their peak. The Kaiser's falls linearly with beta: rectangular at 0, −44 dB at 6.
 constexpr double sidelobe_rect_db = -13.3;
 constexpr double sidelobe_hamming_db = -42.7;
 constexpr double sidelobe_hann_db = -31.5;
 constexpr double sidelobe_kaiser_per_beta_db = -5.1;
 
-/**
- * The modified Bessel function of the first kind, order 0, by its series.
- *
- * @param arg the argument
- *
- * @return I0(arg)
- */
 double bessel_i0(double arg) {
   double const quarter = (arg / 2.0) * (arg / 2.0);
   double term = 1.0;
@@ -95,15 +80,6 @@ double bessel_i0(double arg) {
   return sum;
 }
 
-/**
- * The window value at a normalised band position.
- *
- * @param name `rect`, `hamming`, `hann` or `kaiser`
- * @param band_pos the band position in [0, 1]
- * @param kaiser_beta the Kaiser window's beta
- *
- * @return the window's weight at band_pos
- */
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the band position and the Kaiser beta are the window's own two quantities
 double window_value(std::string_view name, double band_pos, double kaiser_beta) {
   if(name == "hann") {
@@ -120,16 +96,7 @@ double window_value(std::string_view name, double band_pos, double kaiser_beta) 
   return 1.0; // rect
 }
 
-/**
- * The low-pass window: the right half of the symmetric window over 0…f_max, weight 1 at DC and falling to the band
- * edge.
- *
- * @param name `rect`, `hamming`, `hann` or `kaiser`
- * @param count the grid's harmonic count
- * @param kaiser_beta the Kaiser window's beta
- *
- * @return count + 1 weights: index 0 the DC point, index k the harmonic k·Δf
- */
+/** The right half of the symmetric window: index 0 is DC with weight 1, index k the harmonic k·Δf. */
 std::vector<double> lowpass_window(std::string_view name, std::size_t count, double kaiser_beta) {
   std::vector<double> weights(count + 1);
   for(auto index : iota(std::size_t{0}, count + 1)) {
@@ -139,14 +106,7 @@ std::vector<double> lowpass_window(std::string_view name, std::size_t count, dou
   return weights;
 }
 
-/**
- * The DC point of the low-pass spectrum, extrapolated from the first two samples: the magnitude linearly, the phase
- * linearly and snapped to the nearest multiple of π because the DC point is real.
- *
- * @param samples the channel's points, NaN already 0
- *
- * @return the DC point, real
- */
+/** The phase is snapped to a multiple of π because the DC point is real; NaN points are already 0. */
 std::complex<double> dc_extrapolation(std::vector<std::complex<double>> const &samples) {
   if(samples.empty()) {
     return {0.0, 0.0};
@@ -154,22 +114,14 @@ std::complex<double> dc_extrapolation(std::vector<std::complex<double>> const &s
   if(samples.size() < 2) {
     return samples.front();
   }
-  // The phases' wraps do not matter: a wrap shifts the extrapolated phase by 2π, and the snap to a multiple of π,
-  // hence the sign, stays.
+  // A wrap shifts the extrapolated phase by 2π, so the snapped sign stays.
   double const phase = (dc_extrapolation_factor * std::arg(samples[0])) - std::arg(samples[1]);
   int const half_turns = static_cast<int>(std::lround(phase / std::numbers::pi));
   double const magnitude = std::max(0.0, (dc_extrapolation_factor * std::abs(samples[0])) - std::abs(samples[1]));
   return {magnitude * ((half_turns % 2 == 0) ? 1.0 : -1.0), 0.0};
 }
 
-/**
- * The window's peak sidelobe level, dB re its peak: the distance-to-fault skirt rule's threshold.
- *
- * @param name the window's name
- * @param kaiser_beta the Kaiser window's beta
- *
- * @return the level in dB, negative
- */
+/** dB re its peak, negative */
 double window_sidelobe_db(std::string_view name, double kaiser_beta) {
   if(name == "hamming") {
     return sidelobe_hamming_db;
@@ -183,13 +135,6 @@ double window_sidelobe_db(std::string_view name, double kaiser_beta) {
   return sidelobe_rect_db; // rect
 }
 
-/**
- * The smallest power of two at least n.
- *
- * @param bound the lower bound
- *
- * @return the power of two
- */
 std::uint64_t next_pow2(std::uint64_t bound) {
   std::uint64_t result = 1;
   while(result < bound) {
@@ -199,16 +144,8 @@ std::uint64_t next_pow2(std::uint64_t bound) {
 }
 
 /**
- * The gate window's weight at a time, for the `rect`, `normal` and `wide` shapes. `normal` and `wide` are 1 over the
- * whole interval and taper with a Kaiser half-window (β = 6) beyond each edge, of half the interval's and the
- * interval's width.
- *
- * @param shape `rect`, `normal` or `wide`
- * @param time the time in s
- * @param start the gate's low edge, s
- * @param stop the gate's high edge, s
- *
- * @return the window's weight at time, 0 outside the gate and its edges
+ * `normal` and `wide` are 1 over the interval and taper beyond each edge with a Kaiser half-window, half the interval wide
+ * and as wide as it.
  */
 double gate_window(std::string_view shape, double time, double start, double stop) {
   if(shape == "rect") {
@@ -222,21 +159,13 @@ double gate_window(std::string_view shape, double time, double start, double sto
   if(distance >= width) {
     return 0.0;
   }
-  // The Kaiser half-window edge: the right half of the symmetric window, rescaled to reach 0 at the edge's outer end.
+  // The right half of the symmetric window, rescaled to reach 0 at the edge's outer end.
   double const edge_frac = distance / width;
   double const arg = gate_kaiser_beta * std::sqrt(std::max(0.0, 1.0 - (edge_frac * edge_frac)));
   return (bessel_i0(arg) - 1.0) / (bessel_i0(gate_kaiser_beta) - 1.0);
 }
 
-/**
- * Quadratic interpolation of a grid's values at a time, clamped to the grid's ends.
- *
- * @param grid_t the grid's times, ascending
- * @param grid_v the grid's values
- * @param time the time to interpolate at
- *
- * @return the interpolated value, the end value outside the grid
- */
+/** Quadratic, clamped to the grid's ends; `grid_t` ascends. */
 double interpolate(std::vector<double> const &grid_t, std::vector<double> const &grid_v, double time) {
   std::size_t const count = grid_v.size();
   if(count == 0) {
@@ -266,16 +195,7 @@ double interpolate(std::vector<double> const &grid_t, std::vector<double> const 
   return sum;
 }
 
-/**
- * The impulse magnitude's local maxima on the transform's grid: every point above both its neighbours across the
- * grid's wrap, in range or not, above the threshold or not. The search's candidates are the in-range ones above the
- * threshold; the skirt rule masks against all of them, because the t≈0 lobe's peak masks its wrapped skirt even
- * when the search starts past it.
- *
- * @param mag the impulse magnitude on the transform's grid
- *
- * @return the local maxima's indices, ascending
- */
+/** Across the grid's wrap, in range or not: the t≈0 lobe masks its wrapped skirt even when the search starts past it. */
 std::vector<std::size_t> local_peaks(std::vector<double> const &mag) {
   std::vector<std::size_t> peaks;
   std::size_t const count = mag.size();
@@ -287,30 +207,14 @@ std::vector<std::size_t> local_peaks(std::vector<double> const &mag) {
   return peaks;
 }
 
-/**
- * The distance-to-fault list of a band-pass reflection channel's impulse magnitude: the in-range local maxima at or
- * above the threshold inside [t_lo, t_hi] that no stronger local maximum of the grid masks as its window sidelobe, each
- * refined by the parabola through it and its two neighbours, highest first, up to ten.
- *
- * @param mag the impulse magnitude on the transform's grid, linear
- * @param grid_t the transform's grid's times, s
- * @param t_lo the search's low edge, s
- * @param t_hi the search's high edge, s
- * @param velocity_factor the velocity factor
- * @param threshold_lin the threshold in linear magnitude, 10^(dtf_threshold / 20)
- * @param resolution the transform's resolution 1/span, s
- * @param sidelobe_db the window's peak sidelobe level, dB re its peak
- *
- * @return the faults, the distance in m (t·vf·c / 2) and the level in dB re full reflection
- */
+/** The local maxima inside [t_lo, t_hi] at or above the threshold that no stronger one masks, highest first, up to ten. */
 std::vector<TimeDomainFault> dtf_faults(
     std::vector<double> const &mag, std::vector<double> const &grid_t, double t_lo,
     // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the trailing doubles are the search's two edges, the cable factor, the threshold, the resolution and the sidelobe level, each its own quantity; the check reports the pairs on this line
     double t_hi, double velocity_factor, double threshold_lin, double resolution, double sidelobe_db) {
   std::size_t const count = mag.size();
   std::vector<std::size_t> const peaks = local_peaks(mag);
-  // The candidates: the in-range local maxima above the threshold; the grid's first point joins with the grid's
-  // wrap as its left neighbour, so a reflection whose delay falls below one bin is a candidate too.
+  // The first point's left neighbour is the last: a reflection with a delay below one bin is a candidate too.
   std::vector<std::size_t> candidates;
   for(std::size_t const index : peaks) {
     if(grid_t[index] < t_lo || grid_t[index] > t_hi || mag[index] < threshold_lin) {
@@ -318,12 +222,9 @@ std::vector<TimeDomainFault> dtf_faults(
     }
     candidates.push_back(index);
   }
-  // The skirt rule: a candidate within dtf_skirt_cells resolution cells of a stronger local maximum — in range or
-  // not, above the threshold or not — is that one's window sidelobe unless it stands above the stronger one's level
-  // plus the window's peak sidelobe level, within the grid's sampling tolerance.
+  // Masked by any stronger maximum within dtf_skirt_cells, in range or not.
   double const bin = count > 1 ? grid_t[1] - grid_t[0] : 0.0;
-  // The grid's period, the alias-free range 1/Δf: the skirt rule's distance is measured across its wrap, so the
-  // negative-time sidelobes of the t≈0 response — wrapped to the cells before 1/Δf — stay masked by that peak.
+  // The alias-free range 1/Δf; distances are measured across its wrap.
   double const period = bin * static_cast<double>(count);
   std::vector<std::size_t> kept;
   for(std::size_t const candidate : candidates) {
@@ -335,7 +236,7 @@ std::vector<TimeDomainFault> dtf_faults(
       }
       double const gap = std::abs(grid_t[other] - grid_t[candidate]);
       if(std::min(gap, period - gap) > dtf_skirt_cells * resolution) {
-        continue; // too far apart to be its sidelobe, straight or across the grid's wrap
+        continue; // straight or across the grid's wrap
       }
       if(level_db <= (20.0 * std::log10(mag[other])) + sidelobe_db + dtf_sidelobe_tolerance_db) {
         masked = true;
@@ -348,8 +249,7 @@ std::vector<TimeDomainFault> dtf_faults(
   }
   std::vector<TimeDomainFault> faults;
   for(std::size_t const index : kept) {
-    // The parabola through the point and its two neighbours: a fault between two bins sits at its vertex, not at the
-    // higher sample, so both the distance and the level read the vertex. The grid's first point wraps to its last.
+    // A fault between two bins sits at the parabola's vertex, not at the higher sample.
     double const y_left = mag[(index + count - 1) % count];
     double const y_peak = mag[index];
     double const y_right = mag[index + 1];
@@ -364,27 +264,17 @@ std::vector<TimeDomainFault> dtf_faults(
         TimeDomainFault{.distance = fault_time * velocity_factor * speed_of_light / round_trip_factor, .level_db = 20.0 * std::log10(level)});
   }
   std::ranges::stable_sort(faults, [](TimeDomainFault const &lhs, TimeDomainFault const &rhs) { return lhs.level_db > rhs.level_db; });
-  faults.resize(std::min<std::size_t>(faults.size(), 10)); // the list holds at most ten, highest first
+  faults.resize(std::min<std::size_t>(faults.size(), 10));
   return faults;
 }
 
-// The frequency grid's quantities the transform reads off the frame.
 struct GridInfo {
-  double delta_f = 0.0;    // the grid's frequency step, Hz
-  double alias_free = 0.0; // the alias-free range 1/Δf, the inverse FFT's period, s
-  double span = 0.0;       // the measured span, Hz
+  double delta_f = 0.0;    // Hz
+  double alias_free = 0.0; // 1/Δf, the inverse FFT's period, s
+  double span = 0.0;       // Hz
 };
 
-/**
- * The time domain's grid checks: the low-pass's harmonic grid, the time grid's range — it may start below 0, down to
- * −1/(2Δf) — and the gate's interval.
- *
- * @param axis the frame's x axis, the frequency grid
- * @param spec the time domain settings
- * @param grid out: the grid's step, alias-free range and span
- *
- * @return the refusal reason, or nullopt
- */
+/** The time grid may start at −1/(2Δf). Fills `grid`; returns why it is refused. */
 std::optional<std::string> check_grid(device::Axis const &axis, TimeDomainSpec const &spec, GridInfo &grid) {
   bool const lowpass = spec.mode == "lowpass_impulse" || spec.mode == "lowpass_step";
   std::size_t const axis_count = axis_points(axis);
@@ -416,25 +306,15 @@ std::optional<std::string> check_grid(device::Axis const &axis, TimeDomainSpec c
   return std::nullopt;
 }
 
-// The spectra a transform feeds: the windowed one for the display response, the unwindowed one for the gate.
+// The windowed one for the display, the unwindowed one for the gate.
 struct Spectra {
-  std::vector<std::complex<double>> windowed; // the windowed spectrum on the transform's grid
-  std::vector<std::complex<double>> raw;      // the unwindowed spectrum, the gate's input
-  std::size_t grid_len = 0;                   // the transform grid's length
-  double norm = 1.0;                          // the divisor that makes an aligned impulse of |S| = 1 peak at 1
+  std::vector<std::complex<double>> windowed;
+  std::vector<std::complex<double>> raw;
+  std::size_t grid_len = 0;
+  double norm = 1.0; // the divisor that makes an aligned impulse of |S| = 1 peak at 1
 };
 
-/**
- * The band-pass spectra: the window over the measured band, zero-padded to the next power of two at least
- * max(4·N, points), so the quadratic interpolation reads a peak that falls between two bins within 0.25 %.
- *
- * @param samples the channel's points, NaN already 0
- * @param name the window's name
- * @param kaiser_beta the Kaiser window's beta
- * @param points the output grid's point count
- *
- * @return the windowed and the unwindowed spectrum, the grid's length and the impulse's divisor
- */
+/** Zero-padded to a power of two at least max(4·N, points): a peak between two bins reads within 0.25 %. */
 Spectra bandpass_spectra(std::vector<std::complex<double>> const &samples, std::string_view name, double kaiser_beta, std::size_t points) {
   Spectra out;
   std::size_t const count = samples.size();
@@ -453,16 +333,8 @@ Spectra bandpass_spectra(std::vector<std::complex<double>> const &samples, std::
 }
 
 /**
- * The low-pass spectra: the DC point extrapolated from the first two samples, the harmonics 1…N over the right half
- * of the window, and their conjugate mirrors at the grid's end, zero-padded to the next power of two at least
- * max(8·N, points) so a reflection between two bins reads within 2 %.
- *
- * @param samples the channel's points, NaN already 0
- * @param name the window's name
- * @param kaiser_beta the Kaiser window's beta
- * @param points the output grid's point count
- *
- * @return the windowed and the unwindowed spectrum, the grid's length and the impulse's divisor
+ * DC, the harmonics 1…N and their conjugate mirrors, zero-padded to a power of two at least max(8·N, points):
+ * a reflection between two bins reads within 2 %.
  */
 Spectra lowpass_spectra(std::vector<std::complex<double>> const &samples, std::string_view name, double kaiser_beta, std::size_t points) {
   Spectra out;
@@ -490,14 +362,7 @@ Spectra lowpass_spectra(std::vector<std::complex<double>> const &samples, std::s
   return out;
 }
 
-/**
- * The low-pass step response: the cumulative sum of the un-normalised impulse response, whose sum is the DC point,
- * so the step settles at the reflection for every window.
- *
- * @param time_response the transform's un-normalised time response
- * @param grid_len the grid's length
- * @param out the step response, one per grid point
- */
+/** The un-normalised impulse response sums to the DC point, so the step settles at the reflection for every window. */
 void step_of(std::vector<std::complex<double>> const &time_response, std::size_t grid_len, std::vector<double> &out) {
   double acc = 0.0;
   for(auto index : iota(std::size_t{0}, grid_len)) {
@@ -506,35 +371,20 @@ void step_of(std::vector<std::complex<double>> const &time_response, std::size_t
   }
 }
 
-/**
- * The gated S of one channel: the unwindowed spectrum transformed to time, gated, and transformed back to frequency.
- * The gate acts on the unwindowed response, so no window distorts the S it replaces, and the gate's own shape sets
- * the edge effects.
- *
- * @param raw the unwindowed spectrum on the transform's grid
- * @param grid_len the grid's length
- * @param delta_f the grid's frequency step, Hz
- * @param gate the gate's settings
- * @param bandpass whether the mode is the band-pass
- * @param count the channel's point count
- *
- * @return the gated S, one per channel point
- */
+/** The gate acts on the unwindowed response, so no window distorts the S it replaces. */
 std::vector<std::complex<float>> gate_back(std::vector<std::complex<double>> const &raw, std::size_t grid_len, double delta_f,
                                            TimeGateSpec const &gate, bool bandpass, std::size_t count) {
   bool const notch = gate.type == "notch";
   double const alias_free = 1.0 / delta_f;
-  // The gate acts on the unwindowed time response, so the raw spectrum is transformed to time first — a second
-  // inverse FFT, the window's own transform staying the display response's.
+  // A second inverse FFT: the first one's response is windowed.
   std::vector<std::complex<double>> raw_time(grid_len);
   pocketfft::c2c({grid_len}, {complex_stride}, {complex_stride}, {0}, false, raw.data(), raw_time.data(), 1.0 / static_cast<double>(grid_len));
   std::vector<std::complex<double>> gated_time(grid_len);
   for(auto index : iota(std::size_t{0}, grid_len)) {
     double const time = static_cast<double>(index) / (static_cast<double>(grid_len) * delta_f);
     double weight = gate_window(gate.shape, time, gate.start, gate.stop);
-    // A gate that starts below 0 also keeps the bins past the middle of the grid, at their negative times: the
-    // weight is the max of both windows, because a tapered gate gives such a bin a small non-zero positive-time
-    // weight, and that weight alone would lose the negative-time representative inside the gate.
+    // A gate that starts below 0 also keeps the bins past the grid's middle, at their negative times: the larger of both weights,
+    // as a tapered gate gives such a bin a small positive-time one.
     if(gate.start < 0.0 && index >= grid_len / 2) {
       weight = std::max(weight, gate_window(gate.shape, time - alias_free, gate.start, gate.stop));
     }
@@ -551,8 +401,6 @@ std::vector<std::complex<float>> gate_back(std::vector<std::complex<double>> con
   return gated_s;
 }
 
-// One complex channel's transform: the display response on the output grid, the distance-to-fault list of a
-// band-pass reflection channel, the gated S and the flag that the channel held NaN points.
 struct ChannelTransform {
   std::vector<double> response;
   std::vector<TimeDomainFault> faults;
@@ -560,21 +408,7 @@ struct ChannelTransform {
   bool has_nan = false;
 };
 
-/**
- * One complex channel's transform: the spectra, the inverse FFT to the time response, the display response on the
- * output grid — the magnitude for the band-pass, the real response for the low-pass impulse, its cumulative sum for the
- * step — the distance-to-fault list of a band-pass reflection channel, and, with the gate on, the gated S back in
- * frequency.
- *
- * @param points_f the channel's complex points, NaN still in them
- * @param channel_id the channel's id
- * @param spec the time domain settings
- * @param points the output grid's point count
- * @param time_grid the output grid, s
- * @param grid the frequency grid's step, alias-free range and span
- *
- * @return the channel's transform
- */
+/** The display is the magnitude for a band-pass, the real response for a low-pass impulse, its cumulative sum for a step. */
 ChannelTransform transform_channel(std::vector<std::complex<float>> const &points_f, std::string const &channel_id, TimeDomainSpec const &spec,
                                    std::size_t points, std::vector<double> const &time_grid, GridInfo const &grid) {
   ChannelTransform out;
@@ -594,7 +428,6 @@ ChannelTransform transform_channel(std::vector<std::complex<float>> const &point
   pocketfft::c2c({spectra.grid_len}, {complex_stride}, {complex_stride}, {0}, false, spectra.windowed.data(), time_response.data(),
                  1.0 / static_cast<double>(spectra.grid_len));
 
-  // The display response on the transform's grid, then the same on the output grid.
   std::vector<double> fft_time(spectra.grid_len);
   std::vector<double> fft_response(spectra.grid_len);
   for(auto index : iota(std::size_t{0}, spectra.grid_len)) {
@@ -611,7 +444,7 @@ ChannelTransform transform_channel(std::vector<std::complex<float>> const &point
     out.response[index] = interpolate(fft_time, fft_response, time);
   }
   if(bandpass && is_reflection_id(channel_id)) {
-    // The search stops dtf_wrap_guard resolution cells before 1/Δf: the wrapped t≈0 response sits there.
+    // The wrapped t≈0 response sits in the last dtf_wrap_guard resolution cells before 1/Δf.
     double const resolution = grid.span > 0.0 ? 1.0 / grid.span : 0.0;
     double const t_start = spec.start.value_or(0.0);
     double const t_stop = spec.stop.value_or(grid.alias_free);
@@ -637,13 +470,11 @@ TimeDomainResult time_domain_of(device::Frame const &frame, TimeDomainSpec const
     out.reason = why.value();
     return out;
   }
-  // Echoed only once the grid validated and the transform runs: the badge and the provenance say the gate is on because
-  // it is applied.
+  // Echoed only once the transform runs: the badge and the provenance say that the gate is applied.
   if(spec.gate.has_value() && spec.gate->on) {
     out.gate = spec.gate;
   }
 
-  // The output time grid and the distance grid per channel kind.
   std::size_t const points = spec.points;
   double const t_start = spec.start.value_or(0.0);
   double const t_stop = spec.stop.value_or(grid.alias_free);

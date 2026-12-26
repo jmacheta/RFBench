@@ -9,7 +9,7 @@
 #include <system_error>
 #include <vector>
 
-// A directory of hand-written recordings for the tests, removed with the object.
+// Hand-written recordings, removed with the object.
 class RecordingDir {
 public:
   RecordingDir()
@@ -32,7 +32,7 @@ public:
   std::filesystem::path path;
 };
 
-// The bytes of values as they lie in memory, little endian.
+// As they lie in memory, little endian.
 template <class T> std::string bytes_of(std::vector<T> const &values) {
   std::string bytes(values.size() * sizeof(T), '\0');
   std::memcpy(bytes.data(), values.data(), bytes.size());

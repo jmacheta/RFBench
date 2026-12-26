@@ -1,6 +1,5 @@
-// Replays every regular file of the directories given on the command line through LLVMFuzzerTestOneInput, so the fuzz
-// targets' corpora and regressions run without libFuzzer. A last call without data (nullptr, 0) lets a target that keeps
-// threads between inputs stop them.
+// Runs the fuzz targets' corpora without libFuzzer. A last call without data (nullptr, 0) lets a target that keeps threads
+// between inputs stop them.
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>

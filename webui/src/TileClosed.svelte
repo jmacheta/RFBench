@@ -5,15 +5,12 @@
   import { errorMessage } from "./lib/format";
   import { seenNames } from "./lib/workspace_store";
 
-  // A tile whose device is not open in this server run: the layout names it by address, so the tile keeps its place and
-  // offers to open it; there is nothing to watch, hence no error.
   let { tile, ops }: { tile: Tile; ops: TileOps } = $props();
 
   const name = $derived(seenNames[tile.device] ?? tile.device);
   let opening = $state(false);
   let failure = $state<string | null>(null);
 
-  /** Opens the device; a refusal is shown in the tile. */
   async function open(): Promise<void> {
     opening = true;
     failure = null;
@@ -27,7 +24,6 @@
 
   let handle = $state<ReturnType<typeof TileHandle> | undefined>(undefined);
 
-  /** Moves the focus to this tile when it is pressed or when focus enters it. */
   const focus = (): void => {
     if (!ops.focused) {
       ops.onFocus();

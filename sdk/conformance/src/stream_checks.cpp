@@ -1,5 +1,3 @@
-// Checks 5 and 6: the frames of a running device, and the stops of its calls within their limits.
-
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
@@ -25,13 +23,6 @@ using device::StopReason;
 
 using Clock = std::chrono::steady_clock;
 
-/**
- * The number of points an axis holds, for a grid or a list of points.
- *
- * @param axis the axis
- *
- * @return the number of points
- */
 std::size_t axis_count(Axis const &axis) {
   if(std::holds_alternative<Grid>(axis.points)) {
     return std::get<Grid>(axis.points).count;
@@ -39,14 +30,7 @@ std::size_t axis_count(Axis const &axis) {
   return std::get<std::vector<double>>(axis.points).size();
 }
 
-/**
- * Writes the running values of the fixture and runs its action.
- *
- * @param session the session of the check
- * @param fixture the offline device with its running state
- *
- * @return false when the write or the action fails, true otherwise
- */
+/** False when the write or the action fails. */
 bool start_running(Session &session, Fixture const &fixture) {
   if(!fixture.running.has_value()) {
     return true;
@@ -72,20 +56,14 @@ bool start_running(Session &session, Fixture const &fixture) {
 }
 
 /**
- * Calls acquire with the arm until the stop fires, as the runner does: a call that returns without a stop is called again
- * until the first-frame limit is spent.
- *
- * @param session the session of the check
- * @param fixture the offline device, with its first-frame limit
- * @param arm the stop the calls fire
- *
- * @return the time from the stop request to the return, nothing when the stop did not fire
+ * As the runner does: a call that returns without a stop is called again until the first-frame limit is spent. The time from
+ * the stop request to the return; nothing when the stop did not fire.
  */
 std::optional<Clock::duration> acquire_until_stop(Session &session, Fixture const &fixture, Probe::Arm arm) {
   auto const started = Clock::now();
   while(true) {
     auto result = session.acquire(fixture.first_frame_limit, arm);
-    // A close ends the call with cancelled; any other error is a failure
+    // A close ends the call with cancelled; any other error is a failure.
     bool const closed_by_stop = !result.has_value() && result.error().code == device::Code::cancelled && session.probe.requested_at().has_value();
     if(!result.has_value() && !closed_by_stop) {
       ADD_FAILURE() << "acquire failed: " << result.error().message;
@@ -101,7 +79,7 @@ std::optional<Clock::duration> acquire_until_stop(Session &session, Fixture cons
   }
 }
 
-// An iq frame's provenance holds the values of the parameters tagged iq.center and iq.sample_rate.
+// For the parameters tagged iq.center and iq.sample_rate.
 void check_iq_provenance(Frame const &frame, Schema const &schema) {
   for(auto const *tag : {"iq.center", "iq.sample_rate"}) {
     auto const *const parameter = device::find_tagged(schema.parameters, tag);
@@ -110,7 +88,7 @@ void check_iq_provenance(Frame const &frame, Schema const &schema) {
   }
 }
 
-// Every frame says what it was measured with: the value of each readable shapes_data parameter.
+// A frame carries the value of each readable shapes_data parameter.
 void check_provenance(Frame const &frame, Schema const &schema) {
   for(auto const &parameter : schema.parameters) {
     if(parameter.shapes_data && parameter.access != device::Access::write) {
@@ -120,19 +98,11 @@ void check_provenance(Frame const &frame, Schema const &schema) {
   }
 }
 
-// A two-dimensional frame's y axis is in the unit its stream states, and only such a stream's frames have one.
+// Only a two-dimensional stream's frames have one.
 void check_y_axis(Frame const &frame, device::Stream const &stream) {
   EXPECT_EQ(frame.y.has_value() ? frame.y->unit : std::string{}, stream.y_unit) << frame.stream << ": the frame's y axis is not the stream's";
 }
 
-/**
- * Checks one frame against the schema: its stream, channels, value counts, x unit and settings sequence.
- *
- * @param frame the frame delivered by acquire
- * @param schema the schema of the device
- * @param fixture the offline device, with the x units of its streams
- * @param latest_sequence the settings sequence the session has seen
- */
 void check_frame(Frame const &frame, Schema const &schema, Fixture const &fixture, std::uint64_t latest_sequence) {
   auto const stream = std::ranges::find(schema.streams, frame.stream, &device::Stream::id);
   if(stream == schema.streams.end()) {
@@ -167,27 +137,12 @@ void check_frame(Frame const &frame, Schema const &schema, Fixture const &fixtur
   EXPECT_LE(frame.settings_sequence, latest_sequence) << frame.stream << ": the frame is newer than the device's settings";
 }
 
-/**
- * Whether the fixture opts out of the cancel part of check 6.
- *
- * @param fixture the offline device
- *
- * @return true when the fixture's opt_outs holds the cancel part of check 6
- */
+/** Check 6 has a cancel part of its own. */
 bool cancel_opted_out(Fixture const &fixture) {
   return std::ranges::any_of(fixture.opt_outs, [](OptOut const &opt_out) { return opt_out.check == Check::stop && opt_out.part == "cancel"; });
 }
 
-/**
- * Stops acquire after its first frame with the reason: the call returns within the stop limit of the request.
- *
- * @param session the session of the check
- * @param fixture the offline device, with its stop limit
- * @param reason the stop reason to request
- * @param name the reason's name, for the failure message
- *
- * @return false when no stop fired, true otherwise
- */
+/** False when no stop fired. */
 bool stop_within(Session &session, Fixture const &fixture, StopReason reason, char const *name) {
   auto const elapsed = acquire_until_stop(session, fixture, Probe::Arm{.reason = reason, .frame_count = 1, .on_report = false});
   if(!elapsed.has_value()) {
@@ -198,13 +153,7 @@ bool stop_within(Session &session, Fixture const &fixture, StopReason reason, ch
   return true;
 }
 
-/**
- * Cancels the cancellable action after its first progress report: it returns cancelled within the stop limit.
- *
- * @param session the session of the check
- * @param fixture the offline device, with its cancel_action and stop limit
- * @param schema the schema of the device, which names the action's flags
- */
+/** After its first progress report. */
 void check_cancel(Session &session, Fixture const &fixture, Schema const &schema) {
   if(!fixture.cancel_action.has_value()) {
     if(!cancel_opted_out(fixture)) {

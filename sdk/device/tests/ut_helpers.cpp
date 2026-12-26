@@ -1,5 +1,3 @@
-// The shared device helpers: their edge cases.
-
 #include <cstdint>
 #include <limits>
 #include <string>

@@ -4,9 +4,8 @@ import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { OwnServer, showWaterfall } from "./helpers";
 
-// Two servers: the second one names the first in RFBENCH_REMOTES, or finds it, and presents its sim analyzer as a device
-// of its own.
-// Both load the sim and remote modules alone, so that their discovery asks no instrument.
+// The second server names the first in RFBENCH_REMOTES, or finds it. Both load the sim and remote modules alone, so that
+// their discovery asks no instrument.
 const origin = new OwnServer(18210);
 const relay = new OwnServer(18220);
 
@@ -22,8 +21,7 @@ test.beforeEach(async () => {
     const suffix = existsSync(`${found}.dll`) ? ".dll" : ".so";
     symlinkSync(found + suffix, join(plugins, `rfbench_plugin_${name}${suffix}`));
   }
-  // The origin answers discovery on a loopback UDP port with its own port's number; the relay looks there but does not
-  // answer, so that one datagram has one receiver.
+  // The relay looks on this port but does not answer, so that one datagram has one receiver.
   const discovery = `127.0.0.1:${origin.port}`;
   await origin.start({ RFBENCH_DISCOVERY: discovery }, ["--plugins", plugins]);
 });
@@ -83,7 +81,6 @@ test("Close leaves a device another client uses, and closes it for everyone when
   await page.goto("/");
   const devices = page.getByRole("table", { name: "Devices" });
   const row = devices.getByRole("row").filter({ hasText: "sim:analyzer" });
-  // the page watches the device, then leaves it from the list
   await row.getByRole("button", { name: "Show sim:analyzer" }).click();
   await expect(page.locator('[data-stream="spectrum"]')).toHaveAttribute("data-x-min", "88");
   await page.goBack();
@@ -91,7 +88,6 @@ test("Close leaves a device another client uses, and closes it for everyone when
   await expect(row.getByRole("status")).toHaveText("in use by 1 other");
   expect((await call("devices.list", {})).result.devices).toHaveLength(1);
 
-  // the page shows the device again and gets frames again
   await row.getByRole("button", { name: "Show sim:analyzer" }).click();
   const plot = page.locator('[data-stream="spectrum"]');
   await expect(plot).toHaveAttribute("data-x-min", "88");

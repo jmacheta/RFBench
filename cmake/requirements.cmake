@@ -1,11 +1,8 @@
-# CPM, the language standards and the packages more than one project uses; a package one project uses is declared in
-# that project's CMakeLists.txt.
 include(${CMAKE_CURRENT_LIST_DIR}/CPM.cmake)
 
-# ISO C23 and C++26 without compiler extensions; target_compile_features gives each target its standard
 set(CMAKE_C_EXTENSIONS OFF)
 set(CMAKE_CXX_EXTENSIONS OFF)
-# MSVC has no /std:c++26 and CMake therefore knows no cxx_std_26 for it: its newest mode is /std:c++latest
+# CMake knows no cxx_std_26 for MSVC, whose newest mode is /std:c++latest
 if (MSVC)
   add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/std:c++latest>)
   list(APPEND CMAKE_CXX_COMPILE_FEATURES cxx_std_26)
@@ -13,11 +10,9 @@ if (MSVC)
   add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_WARNINGS)
 endif ()
 
-# JSON: the value codec of sdk/device and the session recordings of sdk/transport
 CPMAddPackage(NAME nlohmann_json URL https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz VERSION 3.12.0 SYSTEM YES)
 
-# civetweb: the server's HTTP and WebSocket layer and the remote plugin's WebSocket client. v1.16 asks for CMake 3.3, which CMake 4 refuses; this
-# variable raises the floor for it.
+# v1.16 asks for CMake 3.3, which CMake 4 refuses
 set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 CPMAddPackage(
   NAME civetweb GITHUB_REPOSITORY civetweb/civetweb GIT_TAG v1.16 SYSTEM YES
@@ -25,8 +20,7 @@ CPMAddPackage(
           "CIVETWEB_ENABLE_ASAN OFF" "BUILD_SHARED_LIBS OFF"
 )
 unset(CMAKE_POLICY_VERSION_MINIMUM)
-# civetweb only checks its stop flag between poll waits of SOCKET_TIMEOUT_QUANTUM (2000 ms by default, civetweb.c), so mg_stop and a client's close
-# would outlast the 2 s they must stay within; a 100 ms quantum keeps them prompt.
+# civetweb looks at its stop flag only between poll waits of this length (2000 ms by default): with it a close would outlast 2 s
 target_compile_definitions(civetweb-c-library PRIVATE SOCKET_TIMEOUT_QUANTUM=100)
 if (NOT WIN32)
   # else its threads share one static time buffer

@@ -1,5 +1,5 @@
-// The calibration over a DeviceManager with the sim module: the simulated network analyzer behind its error box, cabled
-// to the simulated calibration module, so that a corrected frame must equal the simulated device under test.
+// The simulated network analyzer behind its error box, cabled to the simulated calibration module: a corrected frame must equal
+// the simulated device under test.
 
 #include <gtest/gtest.h>
 
@@ -92,7 +92,6 @@ protected:
     return std::nullopt;
   }
 
-  // The answer of one request: the whole message, with "result" or "error".
   json call(std::string const &method, json params, ClientId const &who) {
     int const id = ++next_id;
     manager->request(who, {{"id", id}, {"method", method}, {"params", std::move(params)}});
@@ -103,7 +102,6 @@ protected:
 
   json call(std::string const &method, json params = json::object()) { return call(method, std::move(params), client); }
 
-  // The result of a request that must succeed.
   json ok(std::string const &method, json params = json::object()) {
     json const answer = call(method, std::move(params));
     EXPECT_TRUE(answer.contains("result")) << method << " " << answer.dump();
@@ -124,7 +122,7 @@ protected:
     client = hello();
   }
 
-  // The two devices, the VNA watched so that its frames arrive.
+  // The VNA is watched so that its frames arrive.
   void bench(std::string const &vna_options = "speed=20&ecal=12", std::string const &ecal_options = "") {
     ecal = open("sim:ecal" + (ecal_options.empty() ? "" : "?" + ecal_options));
     vna = open("sim:vna?" + vna_options);
@@ -143,7 +141,7 @@ protected:
     return params;
   }
 
-  // Starts an operation and returns what its operation.done carries; `on_note` runs on every progress note.
+  // `on_note` runs on every progress note.
   json operate(std::string const &method, json params,
                std::function<void(std::string const &note, std::string const &operation)> const &on_note = {}) {
     notes.clear();
@@ -169,7 +167,7 @@ protected:
 
   static std::string error_of(json const &done) { return done.contains("error") ? done["error"].value("message", std::string{}) : std::string{}; }
 
-  // A frame of a sweep that starts now, by the VNA's clock.
+  // Of a sweep that starts now, by the VNA's clock.
   std::optional<device::Frame> fresh_frame() {
     auto const begin = std::chrono::system_clock::now() + vna_clock_offset;
     frame.reset();
@@ -187,7 +185,7 @@ protected:
     return {};
   }
 
-  // The largest distance of a frame's channel from the filter, over the points within [from, until].
+  // Over the points within [from, until].
   static double distance(device::Frame const &one, std::string const &channel, double from = 0, double until = 6e9) {
     static constexpr std::array<std::string_view, 4> names{"s11", "s21", "s12", "s22"};
     auto const slot = static_cast<std::size_t>(std::ranges::find(names, channel) - names.begin());
@@ -292,7 +290,7 @@ TEST_F(CalibrationTest, ACalibratedFrameEqualsTheDeviceUnderTest) {
   EXPECT_EQ(provenance(*louder, "calibration.active"), "SOLT 1,2 · 1.5 GHz–3.5 GHz · level differs from -40 dBm");
   EXPECT_EQ(values(vna)["calibration.active"], "SOLT 1,2 · 1.5 GHz–3.5 GHz · level differs from -40 dBm");
 
-  // Outside the calibrated span the points stay raw and the frame says so.
+  // Outside the calibrated span the points stay raw.
   write(vna, "generator.level", -40);
   write(vna, "sweep.start", 1e9);
   auto const wider = fresh_frame();
@@ -320,7 +318,7 @@ TEST_F(CalibrationTest, ARefreshTellsTheOtherWatchersNothingNewAboutTheCalibrati
   ASSERT_TRUE(operate("calibration.run", request()).contains("result"));
   ClientId const other = hello();
   call("device.watch", {{"device", vna}}, other);
-  // Its own cached read is answered behind everything queued so far; frames keep coming, so there is no quiet to wait for.
+  // Answered behind everything queued so far; frames keep coming, so there is no quiet to wait for.
   call("device.read", {{"device", vna}}, other);
   values(vna); // a refresh
   std::vector<std::string> told;
@@ -341,7 +339,7 @@ TEST_F(CalibrationTest, OnePortCalibratesThatPortAlone) {
   EXPECT_EQ(done["result"]["calibration"], "SOL 1 · 1.5 GHz–3.5 GHz");
   auto const corrected = fresh_frame();
   ASSERT_TRUE(corrected.has_value());
-  // One port cannot undo the load match of port 2 behind the filter, but the raw error is far larger.
+  // One port cannot undo the load match of port 2 behind the filter.
   EXPECT_LT(distance(*corrected, "s11"), 0.2);
   EXPECT_TRUE(corrected->uncalibrated) << "s21 beside it is raw";
 }
@@ -361,7 +359,7 @@ TEST(CalibrationStimulus, APowerSweepIsCorrectedAtItsStimulusFrequencyWhateverTh
   EXPECT_EQ(rfbench::server::fixed_frequency(zero_span, schema), 1e9);
 }
 
-// The VNA's clock may be another machine's (a relayed one): only a frame's own duration counts.
+// The VNA's clock may be another machine's: only a frame's own duration counts.
 TEST_F(CalibrationTest, ASweepThatStartedBeforeItsStandardIsNotTakenWhateverTheVnaClockSays) {
   for(int const offset : {0, 600, -600}) {
     SCOPED_TRACE(offset);
@@ -454,7 +452,6 @@ TEST_F(CalibrationTest, ACopyThatCannotBeKeptOrReadAndASharedModuleAreReported) 
   EXPECT_EQ(code_of(call("calibration.load", {{"device", vna}, {"file", 5}})), "bad_request");
   EXPECT_EQ(code_of(call("calibration.run", request({{"device", "nothing"}}))), "no_such_device");
 
-  // The server's copy grown past any calibration is refused; one that cannot be written is an io_error.
   ok("calibration.save", {{"device", vna}});
   std::filesystem::path copy;
   for(auto const &item : std::filesystem::recursive_directory_iterator{data}) {
@@ -473,7 +470,7 @@ TEST_F(CalibrationTest, ACopyThatCannotBeKeptOrReadAndASharedModuleAreReported) 
   EXPECT_NE(values(vna)["calibration.active"], "None") << "the calibration stays";
 }
 
-// A set recorded on the bench, a LibreVNA and a LibreCAL (every fifth sweep point, the coefficients around them).
+// A LibreVNA and a LibreCAL on the bench: every fifth sweep point, the coefficients around them.
 TEST_F(CalibrationTest, ARecordedBenchCalibrationLoadsForItsOwnVnaOnly) {
   bench();
   std::ifstream recorded{RFBENCH_UT_SERVER_DATA "/librevna_librecal_solt.json", std::ios::binary};
@@ -648,7 +645,6 @@ TEST_F(CalibrationTest, WrongAssignmentsAreReported) {
   json const wrong = operate("calibration.run", request({{"ports", {{"1", 3}, {"2", "unused"}}}}));
   EXPECT_NE(error_of(wrong).find("does not see"), std::string::npos) << wrong.dump();
   expect_ports_none();
-  // A setting the device does not take as asked ends the run, and both devices are restored.
   json const before = values(vna);
   json const loud = operate("calibration.run", request({{"stimulus_dbm", 100}}));
   EXPECT_NE(error_of(loud).find("did not take"), std::string::npos) << loud.dump();
@@ -670,11 +666,10 @@ TEST_F(CalibrationTest, RefusesWhatIsNotAVnaOrAModuleAndMalformedRequests) {
   EXPECT_NE(error_of(operate("calibration.run", request({{"set", "nothing"}}))).find("coefficients.set"), std::string::npos);
 }
 
-// The user's hand on the simulated module: the standards of a manual calibration are switched by ordinary writes, and a
-// kit of Touchstone files holds the module's coefficients.
+// The standards are switched by ordinary writes, as by the user's hand; the Touchstone kit holds the module's coefficients.
 class ManualCalibrationTest : public CalibrationTest {
 protected:
-  // The oldest calibration.manual event not looked at.
+  // The oldest not looked at.
   json session_event() {
     if(sessions.empty()) {
       EXPECT_TRUE(wait([this](json const &) { return !sessions.empty(); }, client).has_value()) << "no calibration.manual";
@@ -702,7 +697,6 @@ protected:
     return done;
   }
 
-  // The module's table of one standard as a Touchstone file.
   std::string touchstone(std::string const &name) {
     json const read = ok("device.read", {{"device", ecal}, {"ids", json::array({"coefficients." + name})}, {"refresh", true}});
     std::string text = "# Hz S RI R 50\n";
@@ -763,7 +757,6 @@ TEST_F(ManualCalibrationTest, StepsInAnyOrderWithARepeatGiveTheDeviceUnderTest) 
   expect_calibrated();
   EXPECT_EQ(code_of(call("calibration.manual.solve", {{"device", vna}})), "bad_request") << "the session is over";
 
-  // It is an ordinary calibration: its file loads.
   json const saved = ok("calibration.save", {{"device", vna}});
   ok("calibration.clear", {{"device", vna}});
   EXPECT_EQ(ok("calibration.load", {{"device", vna}, {"file", saved["file"]}})["calibration"], "SOLT 1,2 · 1.5 GHz–3.5 GHz");

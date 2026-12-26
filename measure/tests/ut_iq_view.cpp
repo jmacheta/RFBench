@@ -1,5 +1,3 @@
-// The views of IQ over time: exact tones and modulations through the mixer, the channel filter and the envelope.
-
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -52,7 +50,6 @@ double number(device::Frame const &frame, std::string const &id) {
   return NAN;
 }
 
-// The time frame of a first capture of these samples.
 std::shared_ptr<device::Frame const> capture(IqViewSpec spec, Samples samples) {
   IqView view{std::move(spec)};
   Source source;
@@ -152,7 +149,7 @@ TEST(IqViewEnvelope, ALongCaptureKeepsTheAmplitudeModulationsPeaksInTwoThousandP
   EXPECT_NEAR(std::get<device::Grid>(frame->x.points).stop, 0.1, 1e-3);
 }
 
-// A real signal whose amplitude goes from `first` to `last` in a straight line.
+// From `first` to `last` in a straight line.
 Samples ramp(double first, double last, std::size_t count) {
   Samples samples(count);
   for(std::size_t n = 0; n < count; ++n) {

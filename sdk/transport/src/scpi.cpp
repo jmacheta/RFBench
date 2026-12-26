@@ -18,11 +18,6 @@ constexpr int most_errors = 32;        // read from a queue at once; more are le
 constexpr unsigned error_bits = 0x3CU; // query, device-dependent, execution and command error
 constexpr std::array<std::string_view, 4> error_names{"a query error", "a device-dependent error", "an execution error", "a command error"};
 
-/**
- * Makes the error of an aborted call.
- *
- * @return the error
- */
 [[nodiscard]] std::unexpected<Error> aborted() { return std::unexpected{Error{.status = Status::aborted, .message = "aborted"}}; }
 
 } // namespace

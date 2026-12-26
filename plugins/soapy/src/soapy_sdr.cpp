@@ -1,6 +1,3 @@
-// The real Soapy interface over SoapySDR::Device: the only file of the plugin that includes the SoapySDR headers.
-// It passes the direction through; only the generator asks for transmit.
-
 #include <SoapySDR/Constants.h>
 #include <SoapySDR/Device.hpp>
 #include <SoapySDR/Errors.h>
@@ -30,8 +27,7 @@ using namespace rfbench::device;
 constexpr double lime_dead_hz = 1200e6;
 
 // The plutosdr module holds its libiio context in a file-static that the first make creates and the first destructor
-// destroys (PlutoSDR_Settings.cpp:6, 17-28, 63-67), so two plutosdr devices at once would dangle; this counts the open
-// plutosdr sessions and make_soapy_sdr refuses a second one.
+// destroys, so a second open plutosdr would dangle: it is refused.
 std::atomic<int> &plutosdr_sessions() {
   static std::atomic<int> sessions{0};
   return sessions;
@@ -46,7 +42,7 @@ SoapyRangeList to_soapy_ranges(SoapySDR::RangeList const &ranges) {
   return out;
 }
 
-// Runs a SoapySDR call that returns nothing and maps a thrown driver exception to a device error, so none escapes.
+// No exception of a driver crosses the plugin boundary.
 template <class Call> device::Result<void> call(Call &&action, char const *what) {
   try {
     std::forward<Call>(action)();
@@ -57,7 +53,7 @@ template <class Call> device::Result<void> call(Call &&action, char const *what)
   }
 }
 
-// Runs a SoapySDR call that returns a value and answers `fallback` when the driver throws, so no exception escapes.
+// `fallback` when the driver throws.
 template <class Value, class Call> Value guarded(Call &&action, Value fallback) {
   try {
     return std::forward<Call>(action)();
@@ -72,14 +68,11 @@ std::mutex &enumeration_mutex() {
   return mutex;
 }
 
-// One SoapySDR::Device wrapped as the Soapy interface; unmake'd in the destructor, after the stream is closed.
 class SoapySdr final : public Soapy {
 public:
   SoapySdr(SoapySDR::Device *device, std::string const &driver, std::optional<std::string> const &uri)
       : device(device), plutosdr(driver == "plutosdr"), lime(driver == "lime") {
-    // The libiio rows exist over the Ethernet transport only: a second context on a USB device resets the module's
-    // pipes when it is created, so the plugin's own context is opened for `ip:` uris only. A failed open leaves the
-    // libiio attributes absent, not the device unusable.
+    // Not over USB: a second context there resets the pipes of the module's own.
     if(plutosdr && uri.has_value() && uri->starts_with("ip:")) {
       iio = IioAccess::open(*uri);
     }
@@ -130,12 +123,8 @@ public:
   device::Result<void> set_frequency(int direction, std::size_t channel, double wanted_hz) override {
     // LimeSuite leaves the receive LO unlocked at exactly 1200 MHz and reports no error; 1 Hz beside it locks.
     double const frequency_hz = lime && direction == SOAPY_SDR_RX && std::abs(wanted_hz - lime_dead_hz) < 1 ? lime_dead_hz + 1 : wanted_hz;
-    // The LimeSDR's receivers share one LO, but LimeSuite tunes each channel by itself: while it holds different
-    // frequencies for the two, received or not, it parks the LO between them, shifts each back digitally and sets the
-    // sample rate anew, which stalls a running stream for 0.3 s; the shift of a channel it is not asked to tune can stay
-    // on, and that channel then reads a wrong frequency until the device is reopened.
-    // Both received: the other channel is given the frequency first, by the LO's own call, and its own turn has nothing
-    // left to do. One received: a frequency held for the other is taken away (0: none) before the first tune.
+    // LimeSuite stalls the stream for 0.3 s and shifts digitally while it holds different frequencies for the two receivers
+    // (doc/plugins/soapy.md): the other one is given the same frequency first, or has its own taken away (0: none).
     constexpr double lime_lo_min_hz = 30e6; // below it LimeSuite mixes digitally
     bool const shared = lime && direction == SOAPY_SDR_RX;
     bool const pair = shared && rx_pair && frequency_hz >= lime_lo_min_hz;
@@ -185,8 +174,6 @@ public:
     return call([&] { device->setAntenna(direction, channel, name); }, "setAntenna");
   }
 
-  // The frontend corrections and the gain mode: each behind the device's has_* answer, so a driver that lacks one says
-  // so and the plugin offers no parameter for it.
   bool has_dc_offset_mode(int direction, std::size_t channel) override {
     return guarded([&] { return device->hasDCOffsetMode(direction, channel); }, false);
   }
@@ -224,7 +211,6 @@ public:
     return call([&] { device->setGainMode(direction, channel, automatic); }, "setGainMode");
   }
 
-  // The clocking.
   std::vector<std::string> list_clock_sources() override {
     return guarded([&] { return device->listClockSources(); }, std::vector<std::string>{});
   }
@@ -244,7 +230,7 @@ public:
     return guarded([&] { return device->getMasterClockRate(); }, 0.0);
   }
 
-  // The settings: a read answers nullopt when the driver throws or carries no such setting (an empty string).
+  // nullopt when the driver throws or has no such setting (an empty string).
   std::optional<std::string> read_setting(int direction, std::size_t channel, std::string const &key) override {
     return guarded(
         [&]() -> std::optional<std::string> {
@@ -268,7 +254,6 @@ public:
     return call([&] { device->writeSetting(key, value); }, "writeSetting");
   }
 
-  // The sensors: the lists, their info and their values; a throw reads as no such sensor.
   std::vector<std::string> list_sensors() override {
     return guarded([&] { return device->listSensors(); }, std::vector<std::string>{});
   }
@@ -310,7 +295,6 @@ public:
         std::optional<std::string>{});
   }
 
-  // The libiio attributes: the plugin's own context, present for the Ethernet transport only.
   std::optional<std::string> iio_device_attr_read(std::string const &device_name, std::string const &attr) override {
     return iio.has_value() ? iio->device_attr_read(device_name, attr) : std::nullopt;
   }
@@ -339,7 +323,7 @@ public:
     return {};
   }
 
-  // SkipCal: SoapyLMS7 otherwise runs a calibration in activateStream, which uses the chip's internal TX loopback.
+  // skipCal: SoapyLMS7 otherwise calibrates in activateStream, over the chip's internal TX loopback.
   device::Result<void *> setup_stream(int direction, std::string const &format, std::vector<std::size_t> const &channels,
                                       std::map<std::string, std::string> const &kwargs) override {
     try {
@@ -358,8 +342,7 @@ public:
       return std::unexpected{Error{.code = Code::device_error, .message = std::string{"soapy: setupStream failed: "} + failure.what(), .id = ""}};
     }
   }
-  // Both map a thrown driver exception and a negative code, so none escapes the plugin boundary; the destructor
-  // deactivates, and a throw there would end the process.
+  // A throw in the destructor, which deactivates too, would end the process.
   device::Result<void> activate_stream(void *stream) override {
     try {
       int const result = device->activateStream(static_cast<SoapySDR::Stream *>(stream), 0, 0, 0);
@@ -401,12 +384,11 @@ public:
     }
   }
   long long stream_time_ns([[maybe_unused]] void *stream) override {
-    // The device's clock, which stamps the blocks too. readStreamStatus carries a time only with an event, so a stream
-    // without one would read as no time and nothing stale would be dropped.
+    // The clock that stamps the blocks. readStreamStatus carries a time only with an event.
     try {
       return device->hasHardwareTime() ? device->getHardwareTime() : 0;
     } catch(std::exception const &) {
-      return 0; // no exception crosses the plugin boundary; a device without a clock reads as no time
+      return 0; // a device without a clock reads as no time
     }
   }
   void close_stream(void *stream) override {
@@ -429,7 +411,7 @@ private:
   bool rx_pair = false;                             // the receive stream runs on both of the LimeSDR's channels
   double pair_hz = 0;                               // the frequency channel 1 was given with channel 0
   std::array<bool, 2> holds_frequency{true, false}; // whether LimeSuite holds one for the receive channel; it tunes the first at make
-  std::optional<IioAccess> iio;                     // the plugin's libiio context; empty over USB and for the LimeSDR
+  std::optional<IioAccess> iio;                     // empty over USB and for the LimeSDR
 };
 
 } // namespace
@@ -437,8 +419,7 @@ private:
 device::Result<std::unique_ptr<Soapy>> make_soapy_sdr(std::string const &driver, std::optional<std::string> const &serial,
                                                       std::optional<std::string> const &uri) {
   bool const pluto = driver == "plutosdr";
-  // The module holds one libiio context per process; take the slot atomically before the make so two concurrent
-  // plutosdr opens cannot both pass the check and dangle the first context.
+  // Taken before the make, so that two concurrent opens cannot both pass the check.
   if(pluto && plutosdr_sessions().fetch_add(1) > 0) {
     --plutosdr_sessions();
     return std::unexpected{

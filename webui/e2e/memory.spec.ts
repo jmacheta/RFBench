@@ -1,9 +1,6 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { card, writeSettings, openGroup, OwnServer } from "./helpers";
 
-// A trace's memory: storing, drawing, saving and loading it, a file that is no frame, and the trace shown relative to it.
-// Every test fails on a console error, a page error or an error banner.
-
 const server = new OwnServer(18750);
 const address = "sim:analyzer";
 
@@ -39,12 +36,9 @@ const traces = (page: Page): Locator => page.getByRole("group", { name: "Traces"
 const tile = (page: Page): Locator => page.locator("section.tile").first();
 const plot = (page: Page): Locator => tile(page).locator(".plot-canvas");
 const line = (page: Page) => page.getByTestId("trace-provenance").first();
-/** One trace section of the chip, by its number. */
 const sect = (page: Page, id: number): Locator => traces(page).locator(`.sect[data-trace="${id}"]`);
-/** The memory row of a trace, by the trace's number. */
 const mem = (page: Page, id: number): Locator => traces(page).locator(`.sect[data-memory="${id}"]`);
 
-/** Opens the sim and the page on it, with the Traces key of its card pressed. */
 async function openTraces(page: Page): Promise<string> {
   const [device] = await server.open(address);
   await page.goto(`/#/device/${device}`);
@@ -53,7 +47,6 @@ async function openTraces(page: Page): Promise<string> {
   return device;
 }
 
-/** Opens a trace's row and returns it. */
 async function openTrace(page: Page, id: number): Promise<Locator> {
   const head = sect(page, id).locator(".shexpand");
   if ((await head.getAttribute("aria-expanded")) !== "true") {
@@ -114,7 +107,7 @@ async function openVnaTraces(page: Page): Promise<void> {
   await openGroup(page, "Traces", card(page, "sim:vna?speed=5"));
 }
 
-/** The magnitude (dB) and phase (°) of marker M1 in the third tile's corner, both cells read in one evaluate. */
+/** Of M1 in the third tile's corner, read in one evaluate. */
 async function vnaMarkerComplex(page: Page): Promise<[number, number]> {
   const row = tileOf(page, 3).getByTestId("readout-corner").locator('[data-marker="M1"]');
   await expect(row.locator(".u").nth(1)).toContainText("∠");
@@ -123,7 +116,6 @@ async function vnaMarkerComplex(page: Page): Promise<[number, number]> {
   return [number(y), number(unit.split("∠")[1] ?? "")];
 }
 
-/** Shows S21 divided by itself, with a marker on it. */
 async function storeAndDivide(page: Page): Promise<void> {
   await expect(tileOf(page, 3).locator(".plot-canvas")).toHaveAttribute("data-x-min", /\d/);
   await store(page, 2);
@@ -161,7 +153,6 @@ test("a memory saved and loaded back gives the same division", async ({ page }) 
   await openGroup(page, "Traces", card(page, "sim:vna?speed=5"));
   const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Save the memory of S21" }).click()]);
   expect(download.suggestedFilename()).toBe("S21 mem.rfb");
-  // Without its memory the trace is undivided again.
   await page.getByRole("button", { name: "Clear the memory of S21" }).click();
   await openTrace(page, 2);
   await expect(page.getByLabel("Math of S21")).toHaveValue("");

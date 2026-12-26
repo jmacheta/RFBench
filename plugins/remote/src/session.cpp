@@ -1,6 +1,3 @@
-// The exchange with the server: requests with their deadlines, the events that arrive meanwhile, the ping of a quiet
-// server.
-
 #include <algorithm>
 #include <utility>
 

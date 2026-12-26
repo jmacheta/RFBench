@@ -1,5 +1,4 @@
-// ChildProcess and Channel on Linux: fork and execve with the parent-death signal, and a socket pair. The signal is tied to
-// the thread that forks, so one thread that lives as long as the process forks every program.
+// PR_SET_PDEATHSIG is tied to the thread that forks, so one thread that lives as long as the process forks every program.
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -35,12 +34,12 @@ namespace rfbench::transport {
 namespace {
 
 constexpr std::chrono::milliseconds wait_step{10};
-// The exit status a shell reports when it cannot exec the program.
+// as a shell reports a program it cannot exec
 constexpr int exec_failed_status = 127;
-// The descriptor the child finds its end of the channel at.
+// in the child
 constexpr int channel_descriptor = 3;
 
-// Runs `task` on the thread that forks. It is never joined: PR_SET_PDEATHSIG fires when this thread ends.
+// Never joined: PR_SET_PDEATHSIG fires when this thread ends.
 void on_spawner(std::function<void()> task) {
   struct Spawner {
     std::mutex mutex;

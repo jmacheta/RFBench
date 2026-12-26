@@ -3,12 +3,7 @@ import { describe, expect, it } from "vitest";
 import { chip_order, chipSections, chips } from "./groups";
 import type { SchemaJson } from "./panel";
 
-/**
- * A schema with the tags of the analyzer mode of the sim and a few untagged parameters, and the transducer parameters
- * of the FSH.
- *
- * @return the schema
- */
+/** The sim's analyzer mode, a few untagged parameters and the FSH's transducers. */
 function analyzerSchema(): SchemaJson {
   return {
     parameters: [
@@ -31,7 +26,6 @@ function analyzerSchema(): SchemaJson {
   };
 }
 
-/** The chip of an id in a chip list, or undefined. */
 function chipOf(list: ReturnType<typeof chips>, id: string): string | undefined {
   return list.find((chip) => chip.parameterIds.includes(id) || chip.actionIds.includes(id))?.id;
 }
@@ -129,13 +123,13 @@ describe("the chips of the plugins' schemas", () => {
     const schema = JSON.parse(readFileSync(new URL("./fixtures/fsh_analyzer.json", import.meta.url), "utf8")) as SchemaJson;
     const list = chips(schema);
     const chip = (id: string) => list.find((entry) => entry.id === id);
-    // Frequency: the FREQ and SPAN menus in their order, then Points.
+    // The FREQ and SPAN menus in their order, then Points.
     expect(chip("frequency")?.parameterIds).toEqual(["sweep.center", "sweep.center_step", "freq.offset", "sweep.start", "sweep.stop", "sweep.span", "sweep.points"]);
-    // Bandwidth: RBW and VBW as auto+value lines; the detector and the trace settings are per trace, in Traces.
+    // The detector and the trace settings are per trace, in Traces.
     expect(chip("bandwidth")?.parameterIds).toEqual(["rbw", "rbw.auto", "vbw", "vbw.auto"]);
     expect(chip("traces")?.parameterIds).toContain("detector");
     expect(chip("traces")?.parameterIds).toContain("trace[1].mode");
-    // Amplitude: the AMPT menu in its order, then the Transducers subsection.
+    // The AMPT menu in its order, then the Transducers subsection.
     expect(chip("amplitude")?.parameterIds).toEqual([
       "ref_level",
       "display.range",
@@ -154,13 +148,12 @@ describe("the chips of the plugins' schemas", () => {
       "correction.transducer[2].select",
       "correction.transducer[2].unit",
     ]);
-    // Sweep, Trigger, Setup and Position in the menu's order, the GPS receiver first.
+    // The GPS receiver first.
     expect(chip("sweep")?.parameterIds).toEqual(["sweep_time", "sweep_time.auto"]);
     expect(chip("sweep")?.actionIds).toEqual([]); // the card's Single runs it
     expect(chip("trigger")?.parameterIds).toEqual(["trigger.source", "trigger.level", "trigger.slope"]);
     expect(chip("setup")?.parameterIds).toEqual(["max_input_level", "clock.source", "options", "power_source", "battery_percent"]);
     expect(chip("position")?.parameterIds).toEqual(["gps.receiver", "position.latitude", "position.longitude", "position.altitude", "position.fix", "position.satellites", "gps.correction"]);
-    // The marker actions carry the Markers chip.
     expect(chip("markers")?.actionIds).toEqual(["frequency_counter", "noise_marker", "ndb_down"]);
   });
 

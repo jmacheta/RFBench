@@ -1,5 +1,3 @@
-// What the network analyzer mode's acquire does differently: the tracking generator, the two traces and their frame.
-
 #include "fsh_internal.hpp"
 
 #include <algorithm>
@@ -20,7 +18,6 @@ namespace rfbench::plugins::fsh {
 
 using namespace rfbench::device;
 
-// The network analyzer's TRACE2 completes the magnitudes into the frame.
 Result<void> FshDevice::finish_nan_measurement(Sink &sink, Pending &measurement, std::string const &reply_text) {
   auto phases = parse_fsh_trace(reply_text);
   if(!phases.has_value()) {
@@ -45,26 +42,13 @@ Result<void> FshDevice::finish_nan_measurement(Sink &sink, Pending &measurement,
   return {};
 }
 
-// --------------------------------------------------------------------------- The network analyzer flow: the watch and
-// the measurement with the mode's commands; the waits, the progress reports, the limit and the stop reasons are the
-// spectrum analyzer's.
-
-// The no-value sentinel the swept trace answers when the tracking generator does not track: |v| above it.
+// The trace answers more than this when the tracking generator does not track.
 constexpr double nan_sentinel = 1e37;
-// The degrees-to-radians factor of the phase trace.
 constexpr float deg_to_rad = std::numbers::pi_v<float> / 180.0F;
 
-// The network analyzer's continuous watch: the FSH sweeps with INIT:CONT ON and every pass reads its newest
-// magnitudes and phases; the mode check ran in acquire.
 /**
- * The frame's two traces, asked until both are complete: an empty or short reply is the trace register not filled yet
- * after INIT:CONT ON or a settings change, and when TRACE2 comes back short the magnitudes go too, so one frame's two
- * traces come from one fill of the register, within the one 5 s limit of the pair.
- *
- * @param sink the pass's sink; its stop reasons end the call, and nothing ends the pass with an error
- *
- * @return nullopt when a stop ended the pass, the TRACE1 and TRACE2 replies when both are complete, otherwise the error
- * of the query or the timeout of the pair's 5 s limit
+ * Both from one fill of the register: a short TRACE2 drops the magnitudes too. One 5 s limit for the pair; nullopt when a stop
+ * ended the pass.
  */
 std::optional<Result<std::pair<std::string, std::string>>> FshDevice::ask_nan_trace_pair(Sink &sink) {
   auto const start = std::chrono::steady_clock::now();
@@ -74,7 +58,7 @@ std::optional<Result<std::pair<std::string, std::string>>> FshDevice::ask_nan_tr
       if(!stop->has_value()) {
         return std::unexpected(stop->error());
       }
-      return std::nullopt; // the stop ended the pass; the call ends with Ok
+      return std::nullopt; // the call ends with Ok
     }
     if(!magnitudes.has_value()) {
       auto reply = scpi.query("TRAC:DATA? TRACE1");
@@ -97,8 +81,7 @@ std::optional<Result<std::pair<std::string, std::string>>> FshDevice::ask_nan_tr
     if(nan_trace_complete(*reply)) {
       return std::pair<std::string, std::string>{std::move(*magnitudes), std::move(*reply)};
     }
-    // The register was cleared after the magnitudes were read: the pair must come from one fill, so both are asked
-    // again.
+    // The register was cleared after the magnitudes were read: both are asked again.
     magnitudes.reset();
     if(std::chrono::steady_clock::now() - start >= options.reply_limit) {
       return std::unexpected(late("trace"));
@@ -107,10 +90,10 @@ std::optional<Result<std::pair<std::string, std::string>>> FshDevice::ask_nan_tr
   }
 }
 
-// The setup both network analyzer flows need, written unchecked.
+// Written unchecked.
 Result<void> FshDevice::set_up_nan(Sink &sink) {
   std::ignore = scpi.write("FORM ASC");
-  real32 = false; // the flag mirrors the format last sent
+  real32 = false;
   if(auto const ok = ensure_tg_auto(sink); !ok.has_value()) {
     return ok;
   }
@@ -118,12 +101,11 @@ Result<void> FshDevice::set_up_nan(Sink &sink) {
   return {};
 }
 
-// One pass of the continuous watch: the frame of the newest two traces. The Result ends the call as it carries; nullopt
-// when the watch goes on.
+// The Result ends the call; nullopt when the watch goes on.
 std::optional<Result<void>> FshDevice::read_nan_frame(Sink &sink) {
   auto traces = ask_nan_trace_pair(sink);
   if(!traces.has_value()) {
-    return Result<void>{}; // the stop ended the pass
+    return Result<void>{};
   }
   if(!traces->has_value()) {
     return fail_acquire(traces->error(), sink);
@@ -153,15 +135,8 @@ std::optional<Result<void>> FshDevice::read_nan_frame(Sink &sink) {
 }
 
 /**
- * Keeps the tracking generator tracking without moving the window the instrument holds: `SOUR:TG:AUTO?` answers `1`
- * when the generator tracks and `0` when it does not, and a query that fails or answers otherwise ends the call in an
- * error. On `0` the window read from `FREQ:STAR?`/`FREQ:STOP?` before the write goes back after `SOUR:TG:AUTO ON`
- * (which re-derives it); a window whose span reads 0 — what the front panel's auto off collapses it to — restores
- * nothing. The settings read back afterwards report what changed.
- *
- * @param sink the watch's sink, for the changed report of the read-back
- * @return an error when the query fails or answers otherwise than `0` or `1`, the window cannot be read, the
- * settings cannot be read back or the FSH does not hold the window
+ * SOUR:TG:AUTO ON re-derives the window, so the one read before goes back after it. A span of 0 is what the front panel's auto off
+ * leaves, and is not restored.
  */
 Result<void> FshDevice::ensure_tg_auto(Sink &sink) {
   auto const reply = ask("SOUR:TG:AUTO?");
@@ -175,8 +150,7 @@ Result<void> FshDevice::ensure_tg_auto(Sink &sink) {
   if(tracks != "0") {
     return std::unexpected(device_error("SOUR:TG:AUTO? answered '" + std::string{tracks} + "', not 0 or 1"));
   }
-  // The window comes from the instrument, not from the settings copy: the copy can be stale or hold the span-0 window
-  // the front panel's auto off leaves.
+  // The settings copy can be stale or hold the span-0 window the front panel's auto off leaves.
   auto const start_reply = ask("FREQ:STAR?");
   if(!start_reply.has_value()) {
     return std::unexpected(start_reply.error());
@@ -190,7 +164,7 @@ Result<void> FshDevice::ensure_tg_auto(Sink &sink) {
   if(!start_hz.has_value() || !stop_hz.has_value()) {
     return std::unexpected(device_error("the window answers '" + *start_reply + "' and '" + *stop_reply + "', not numbers"));
   }
-  auto const restore = *stop_hz > *start_hz; // a span of 0 restores nothing
+  auto const restore = *stop_hz > *start_hz;
   Values const before = snapshot();
   std::ignore = scpi.write("SOUR:TG:AUTO ON");
   if(restore) {
@@ -214,8 +188,7 @@ Result<void> FshDevice::ensure_tg_auto(Sink &sink) {
   return {};
 }
 
-// The frame of the network analyzer flow: the 631 magnitudes in dB and the 631 phases in degrees as one complex channel
-// of the stream `s_parameters`, the window at the start, and the flags and provenance the read ran under.
+// One complex channel from 631 magnitudes in dB and 631 phases in degrees.
 Result<Frame> FshDevice::nan_frame_of(NanTrace const &taken, std::vector<float> magnitudes, std::vector<float> phases, WallTime start, WallTime end) {
   std::vector<std::complex<float>> data;
   data.reserve(magnitudes.size());

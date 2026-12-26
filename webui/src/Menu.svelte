@@ -2,8 +2,6 @@
   import { tick } from "svelte";
   import type { MenuItem } from "./lib/menu";
 
-  // A context menu at a point of the window: the arrows move, Escape and a press outside close it, and the focus returns
-  // to where it was opened from.
   let { label }: { label: string } = $props();
 
   let items = $state<MenuItem[] | null>(null);
@@ -17,7 +15,6 @@
     items = entries;
     await tick();
     if (menu !== null) {
-      // Stays in the viewport.
       const box = menu.getBoundingClientRect();
       position = { left: Math.max(0, Math.min(at.x, window.innerWidth - box.width - 4)), top: Math.max(0, Math.min(at.y, window.innerHeight - box.height - 4)) };
       menu.querySelector<HTMLElement>("[role=menuitem]")?.focus();

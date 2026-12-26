@@ -1,8 +1,3 @@
-/**
- * The tile exports: the CSV text of the frame on screen, the Touchstone text of a VNA frame and the file names of
- * both. Pure functions, no DOM; the picture is composed in `picture.ts`.
- */
-
 import { measureOfFrame, type TraceSetting } from "./measure";
 import { iqViewChannels } from "./iq";
 import { axisValues, channelValues, frameToPlotData } from "./plot";
@@ -11,58 +6,40 @@ import type { JsonValue } from "./panel";
 import { drawnMemories, drawnTraces, isBase, mathLabel, nameOf, type DrawnMemory } from "./traces";
 import { buildLines, memoryLines, shownChannels, timeAxis, timeResponse, type Format } from "./vna";
 
-/** One column of an export: its header cell and its values, one per point of the frame's x axis. */
 export interface ExportColumn {
   header: string;
   values: ArrayLike<number>;
 }
 
-/** A column before its header cell is built: the name the plot gives the series, the unit the plot shows, the values. */
 interface Column {
   name: string;
   unit: string;
   values: ArrayLike<number>;
-  /** True when the values are the channel's own float32 data: they get their shortest round-trip text. */
+  /** The channel's own float32 data get their shortest round-trip text. */
   raw?: boolean;
 }
 
-/** Everything one tile's CSV needs: the frame on screen and what the tile draws of it. */
 export interface CsvInput {
   frame: DecodedFrame;
-  /** The device's display name, for the comment block. */
   device: string;
-  /** The stream id, for the comment block and the file name. */
   stream: string;
-  /** The tile's view id: `trace` for a spectrum tile, a `vna_*` id for a VNA tile. */
+  /** `trace` for a spectrum tile, a `vna_*` id for a VNA tile. */
   view: string;
-  /** The stream's channel ids. */
   channels: string[];
-  /** The layer-2 trace settings of the stream. */
   traces: TraceSetting[];
-  /** The trace numbers the tiles do not draw. */
+  /** trace numbers */
   hidden: number[];
-  /** The memories by trace, and the traces whose memory is switched on. */
+  /** by trace */
   files: Record<number, DecodedFrame | undefined>;
   shownMemories: number[];
-  /** The tile's settings; the VNA views read the channel from it. */
   settings: Record<string, JsonValue>;
-  /** The tile's phase unwrap switch. */
   unwrap: boolean;
-  /** The time view's dB switch: the settings' mode is band-pass and the switch is on. */
+  /** Set only for a band-pass response. */
   timeDb: boolean;
-  /** The time view's distance switch: the x axis in metres from the server's distance grid. */
   timeDistance: boolean;
 }
 
-/**
- * The CSV text of one tile's export: a comment block naming the device, the stream, the frame's UTC time and the
- * settings its provenance carries, the header row, and one row per point — comma-separated, a `.` decimal point, no
- * thousands separator; a raw float32 value gets its shortest round-trip text, a computed one `String`'s.
- *
- * @param input the frame on screen and what the tile draws of it
- *
- * @return the CSV text
- */
+/** Comma-separated, a `.` decimal point, LF line ends. */
 export function tileCsvText(input: CsvInput): string {
   const x = xColumn(input);
   const columns = tileColumns(input);
@@ -82,14 +59,6 @@ export function tileCsvText(input: CsvInput): string {
   return `${lines.join("\n")}\n`;
 }
 
-/**
- * What was made of a frame, one `name=value` a line: a missing calibration, the measured traces, the markers, the limits
- * and the measurement.
- *
- * @param frame the frame on screen
- *
- * @return the lines
- */
 export function factLines(frame: DecodedFrame): string[] {
   const header = measureOfFrame(frame);
   const point = (value: unknown): string => (typeof value === "object" && value !== null ? JSON.stringify(value) : String(value));
@@ -102,7 +71,6 @@ export function factLines(frame: DecodedFrame): string[] {
   ].map(oneLine);
 }
 
-/** The CSV columns of a tile's frame: the VNA views' or the spectrum overlay's. */
 function tileColumns(input: CsvInput): Column[] {
   if (input.view.startsWith("iq_")) {
     return iqColumns(input);
@@ -110,7 +78,6 @@ function tileColumns(input: CsvInput): Column[] {
   return input.view.startsWith("vna_") ? vnaColumns(input) : spectrumColumns(input);
 }
 
-/** The CSV columns of a view of IQ: the channels it draws, a constellation's point as its I and Q. */
 function iqColumns(input: CsvInput): Column[] {
   const wanted = iqViewChannels(input.view, input.settings);
   return input.frame.channels.flatMap((channel) => {
@@ -125,14 +92,6 @@ function iqColumns(input: CsvInput): Column[] {
   });
 }
 
-/**
- * The CSV plan of a tile's frame: the columns it gives, and — when it gives none — the reason the export has no data
- * columns, which the tile's disabled action names.
- *
- * @param input the frame on screen and what the tile draws of it
- *
- * @return the columns and the reason
- */
 export function csvPlan(input: CsvInput): { columns: ExportColumn[]; reason: string | null } {
   const columns = tileColumns(input);
   return {
@@ -141,7 +100,6 @@ export function csvPlan(input: CsvInput): { columns: ExportColumn[]; reason: str
   };
 }
 
-/** Why a frame's CSV has no data columns: the 2-D frame the plot skips, the time view without the transform, or the bare frame. */
 function noDataReason(input: CsvInput): string {
   if (frameToPlotData(input.frame) === null) {
     return "the frame's channels are 2-D; the plot draws no data";
@@ -152,29 +110,19 @@ function noDataReason(input: CsvInput): string {
   return "the frame has no data columns";
 }
 
-/** The Touchstone a VNA frame gives: the file kind, the reason it has none, the reflection an `s1p` holds and the transmissions an `s1p` leaves out. */
 export interface TouchstonePlan {
   kind: "s1p" | "s2p" | null;
-  /** Why no kind fits — the channels the frame lacks, or the x axis that is not Hz; null when a kind fits. */
+  /** null when a kind fits */
   reason: string | null;
-  /** The reflection channel an `s1p` holds; "" for any other kind. */
+  /** The channel an `s1p` holds; "" for any other kind. */
   reflection: string;
-  /** The transmission channels the frame carries that an `s1p` leaves out. */
+  /** The transmissions an `s1p` leaves out. */
   leftOut: string[];
 }
 
-/** The four S-parameter channels, in the Touchstone 1.1 s2p column order. */
+/** The Touchstone 1.1 s2p column order. */
 const s_parameter_ids = ["s11", "s21", "s12", "s22"] as const;
 
-/**
- * The Touchstone plan of a frame: `s2p` when it holds all four S-parameters on a Hz x axis, `s1p` when it holds one
- * reflection channel, else no kind and the reason — the channels it lacks, or the x axis that is not Hz. A `s1p`
- * leaves the frame's transmission channels out, and the plan names them.
- *
- * @param frame the frame on screen
- *
- * @return the plan
- */
 export function touchstonePlan(frame: DecodedFrame): TouchstonePlan {
   const unit = frame.header.x.unit ?? "";
   if (unit !== "Hz") {
@@ -192,25 +140,14 @@ export function touchstonePlan(frame: DecodedFrame): TouchstonePlan {
   return { kind: null, reason: `Touchstone needs one reflection channel or all four S-parameters; the frame lacks ${missing.join(", ")}`, reflection: "", leftOut: [] };
 }
 
-/** The layer-2 settings an export reads the active processing from: the fields of `StreamSettings` that change the data. */
 export interface ProcessingSettings {
   time_domain?: { gate?: { on?: boolean; start?: number; stop?: number } };
   traces?: TraceSetting[];
 }
 
-/**
- * The `!` header lines naming what went into an exported frame: the port extension and fixtures, the time gate, and the
- * mode, math and smoothing of each exported trace.
- *
- * @param settings the stream's settings, as the UI holds and shows them
- * @param provenance the exported frame's provenance
- * @param channels the exported channels; the traces of others and the derived ones are not in the file
- *
- * @return the `!` lines, empty when nothing processes
- */
 export function processingLines(settings: ProcessingSettings, provenance: Record<string, unknown> = {}, channels: string[] = []): string[] {
   const lines: string[] = [];
-  // The port extension and the fixtures are named by the frame: an entry is there only when it went into the data.
+  // An entry is there only when it went into the data.
   if (typeof provenance.port_extension === "string") {
     lines.push(`! port extension ${oneLine(provenance.port_extension)}`);
   }
@@ -236,18 +173,7 @@ export function processingLines(settings: ProcessingSettings, provenance: Record
   return lines;
 }
 
-/**
- * The Touchstone 1.1 text of a frame: a `!` comment naming the device and the time, the `!` lines naming the layer-2
- * processing the frame's data went through, the option line, and one line per frequency with the raw re and im of
- * every parameter in the file's column order — the frame's data as layer 2 delivered it, not the display format.
- *
- * @param frame the frame on screen
- * @param plan the frame's Touchstone plan
- * @param device the device's display name
- * @param processing the `!` lines of the active processing, from `processingLines`
- *
- * @return the Touchstone text
- */
+/** The data after layer 2's processing, not in the display format. */
 export function touchstoneText(frame: DecodedFrame, plan: TouchstonePlan, device: string, processing: string[] = []): string {
   const ids: string[] = plan.kind === "s2p" ? [...s_parameter_ids] : [plan.reflection];
   const channels = ids.map((id) => frame.channels.find((channel) => channel.id === id && channel.complex) ?? null);
@@ -264,27 +190,15 @@ export function touchstoneText(frame: DecodedFrame, plan: TouchstonePlan, device
   return `${lines.join("\n")}\n`;
 }
 
-/**
- * The file name of an export: `<device>_<stream>_<yyyymmdd-hhmmss>.<ext>`, filesystem-safe — every run of
- * characters outside `[A-Za-z0-9._-]` in a name part reads as one `_`.
- *
- * @param device the device's display name
- * @param stream the stream id
- * @param time the frame's UTC time, ISO 8601
- * @param ext the file's extension without the dot
- *
- * @return the file name
- */
 export function exportFileName(device: string, stream: string, time: string, ext: string): string {
   return `${safePart(device)}_${safePart(stream)}_${fileStamp(time)}.${ext}`;
 }
 
-/** One name part as the file holds it: unsafe runs collapse to a single `_`, the edges drop. */
 function safePart(text: string): string {
   return text.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^_+/, "").replace(/_+$/, "");
 }
 
-/** An ISO 8601 UTC time as `yyyymmdd-hhmmss`; an unparseable time reads as zeros. */
+/** An unparseable time reads as zeros. */
 function fileStamp(time: string): string {
   const date = new Date(time);
   if (Number.isNaN(date.getTime())) {
@@ -294,7 +208,6 @@ function fileStamp(time: string): string {
   return `${date.getUTCFullYear()}${pad(date.getUTCMonth() + 1)}${pad(date.getUTCDate())}-${pad(date.getUTCHours())}${pad(date.getUTCMinutes())}${pad(date.getUTCSeconds())}`;
 }
 
-/** The x column of the CSV: the frame's x axis, or the server's time or distance grid on a time-domain view. */
 function xColumn(input: CsvInput): { header: string; values: number[] } {
   if (input.view.replace(/^vna_/, "") === "time") {
     const time = measureOfFrame(input.frame)?.time_domain ?? null;
@@ -308,13 +221,6 @@ function xColumn(input: CsvInput): { header: string; values: number[] } {
   return { header: xHeader(axis.unit ?? ""), values: axisValues(axis) };
 }
 
-/**
- * The x column's header cell of an axis unit: `frequency_Hz`, `time_s`, `distance_m`, or `x_<unit>` for any other.
- *
- * @param unit the axis unit
- *
- * @return the header cell
- */
 export function xHeader(unit: string): string {
   if (unit === "Hz") {
     return "frequency_Hz";
@@ -328,12 +234,10 @@ export function xHeader(unit: string): string {
   return unit === "" ? "x" : `x_${unit}`;
 }
 
-/** The lines a tile draws, and the memories of its input. */
 const liveOf = (input: CsvInput, sources?: string[]) => drawnTraces(input.frame, input.traces, input.hidden, input.channels).filter((trace) => sources === undefined || sources.includes(trace.source));
 const memoriesOf = (input: CsvInput, sources?: string[]): DrawnMemory[] =>
   drawnMemories(input.files, input.shownMemories, input.frame, input.traces, input.channels).filter((memory) => sources === undefined || sources.includes(memory.source));
 
-/** The CSV columns of a spectrum tile: a column for each line of the overlay plot, minus the limit lines. */
 function spectrumColumns(input: CsvInput): Column[] {
   const data = frameToPlotData(input.frame);
   if (data === null) {
@@ -345,15 +249,10 @@ function spectrumColumns(input: CsvInput): Column[] {
   ];
 }
 
-/**
- * The CSV columns of a VNA tile: the shown channels in the view's format, and the shown memories at the tile's
- * channel's format — the lines the view draws, headed by their name and unit.
- */
 function vnaColumns(input: CsvInput): Column[] {
   const format = input.view.replace(/^vna_/, "");
   const header = measureOfFrame(input.frame);
   if (format === "smith" || format === "polar") {
-    // The Γ-plane charts draw the raw complex channel: its re and im are the columns.
     return planeColumns(input, shownChannels(input.settings, input.channels, false, false)[0] ?? "");
   }
   if (format === "time") {
@@ -368,7 +267,6 @@ function vnaColumns(input: CsvInput): Column[] {
   return lines.map((line) => ({ name: line.name, unit: line.unit, values: line.values }));
 }
 
-/** The columns of a Γ-plane chart: the re and im of its traces and memories. */
 function planeColumns(input: CsvInput, channel: string): Column[] {
   return [
     ...liveOf(input, [channel]).map(({ name, index }) => ({ name, held: input.frame.channels[index] })),
@@ -376,7 +274,6 @@ function planeColumns(input: CsvInput, channel: string): Column[] {
   ].flatMap(({ name, held }) => (held.complex ? planeColumn(held.values, name) : []));
 }
 
-/** The re and im of a complex channel as two columns. */
 function planeColumn(values: ArrayLike<number>, name: string): Column[] {
   const re = new Float64Array(values.length / 2);
   const im = new Float64Array(values.length / 2);
@@ -390,7 +287,6 @@ function planeColumn(values: ArrayLike<number>, name: string): Column[] {
   ];
 }
 
-/** The columns of the time domain view: the server's response of every shown channel; none without the transform. */
 function timeColumns(input: CsvInput): Column[] {
   const time = measureOfFrame(input.frame)?.time_domain ?? null;
   if (time === null) {
@@ -400,22 +296,17 @@ function timeColumns(input: CsvInput): Column[] {
   return liveOf(input, shown).flatMap(({ name, index }) => (time.channels[index] == null ? [] : [{ name, unit: input.timeDb ? "dB" : "", values: timeResponse(time, index, input.timeDb) }]));
 }
 
-/** The header cell of one column: `<name>_<unit>`, the unit left out when the plot shows none; the degree sign reads as `deg`. */
+/** The degree sign reads as `deg`. */
 function columnHeader(column: Column): string {
   const word = column.unit === "°" ? "deg" : column.unit;
   return word === "" ? column.name : `${column.name}_${word}`;
 }
 
-/** A computed number as the exports hold it: `String`, the shortest text that reads back as the same float64. */
 function numberText(value: number): string {
   return String(value);
 }
 
-/**
- * A raw float32 value as the shortest text that reads back as the same float32: the precision grows from one
- * significant digit until `Math.fround` of the text equals the value, written in plain notation where JavaScript does. A value no precision up to nine reaches falls
- * back to `String`.
- */
+/** The precision grows until `Math.fround` of the text equals the value. */
 function roundTripText(value: number): string {
   if (!Number.isFinite(value)) {
     return String(value);
@@ -429,12 +320,10 @@ function roundTripText(value: number): string {
   return String(value);
 }
 
-/** One raw value of a column as a cell: its shortest round-trip text, or `NaN` past the column's end. */
 function cellText(values: ArrayLike<number>, index: number): string {
   return index < values.length ? roundTripText(values[index]) : "NaN";
 }
 
-/** One provenance value as the comment block holds it: a number plain, a string as it is on one line, anything else as JSON. */
 function provenanceText(value: unknown): string {
   if (typeof value === "number" || typeof value === "string" || typeof value === "boolean") {
     return oneLine(String(value));
@@ -442,7 +331,7 @@ function provenanceText(value: unknown): string {
   return JSON.stringify(value);
 }
 
-/** A comment value on one line: a newline would end the comment and corrupt the block. */
+/** A newline would end the comment and corrupt the block. */
 function oneLine(text: string): string {
   return text.replaceAll("\r", " ").replaceAll("\n", " ");
 }

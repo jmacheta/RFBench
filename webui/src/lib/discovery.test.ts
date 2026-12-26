@@ -1,11 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { discover_interval_ms, scheduleDiscovery } from "./discovery";
 
-/**
- * A `discover` whose calls end when the test says so, so that a test can tell a second call from a waiting one.
- *
- * @return the call, the function that ends the newest call, and how many calls started
- */
+/** Its calls end when the test says so, so that a test can tell a second call from a waiting one. */
 function controlledDiscover(): {
   discover: () => Promise<void>;
   finish: () => void;
@@ -41,7 +37,7 @@ describe("scheduleDiscovery", () => {
     await Promise.resolve();
     expect(control.started()).toBe(1);
 
-    // One call runs: the interval counts from its end, not from its start.
+    // The interval counts from the call's end, not from its start.
     await vi.advanceTimersByTimeAsync(discover_interval_ms * 2);
     expect(control.started()).toBe(1);
     expect(rounds).toHaveLength(0);
@@ -65,7 +61,7 @@ describe("scheduleDiscovery", () => {
     control.finish();
     await vi.advanceTimersByTimeAsync(discover_interval_ms);
     expect(control.started()).toBe(2);
-    // The second call runs longer than the interval: nothing else starts while it does.
+    // Longer than the interval: nothing else starts while the call runs.
     await vi.advanceTimersByTimeAsync(discover_interval_ms * 3);
     expect(control.started()).toBe(2);
     control.finish();

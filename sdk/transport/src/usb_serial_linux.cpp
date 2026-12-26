@@ -1,4 +1,4 @@
-// USB serial ports and USB devices from sysfs: /sys/class/tty/<name>/device is the USB interface, and one of its parents is the USB device.
+// /sys/class/tty/<name>/device is the USB interface, and one of its parents is the USB device.
 #include <algorithm>
 #include <charconv>
 #include <cstdint>
@@ -17,13 +17,7 @@ namespace {
 constexpr int max_levels = 4; // from the interface up to the device, with room for a hub's ports in between
 constexpr int hex_base = 16;
 
-/**
- * Reads the first line of a sysfs attribute.
- *
- * @param file the attribute's file
- *
- * @return the line, empty when the file is missing
- */
+/** Empty when the file is missing. */
 [[nodiscard]] std::string read_attribute(std::filesystem::path const &file) {
   std::ifstream input{file};
   std::string line;
@@ -31,13 +25,7 @@ constexpr int hex_base = 16;
   return line;
 }
 
-/**
- * Reads a four-digit hexadecimal attribute.
- *
- * @param file the attribute's file
- *
- * @return the number, 0 when it is missing
- */
+/** Four hexadecimal digits; 0 when the file is missing. */
 [[nodiscard]] std::uint16_t read_id(std::filesystem::path const &file) {
   std::string const text = read_attribute(file);
   std::uint16_t value = 0;

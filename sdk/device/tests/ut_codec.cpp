@@ -1,4 +1,3 @@
-// The codec: values, schema, errors and binary frames, as the protocol describes them.
 #include "rfbench/device/json.hpp"
 
 #include <gtest/gtest.h>
@@ -21,7 +20,7 @@ using nlohmann::json;
 
 namespace {
 
-// Compares two table cells; NaN doubles are equal to NaN, which variant equality refuses.
+// NaN counts as equal to NaN.
 void expect_scalar_equal(Scalar const &expected, Scalar const &actual) {
   ASSERT_EQ(expected.index(), actual.index());
   if(expected.index() != actual.index()) {
@@ -29,7 +28,7 @@ void expect_scalar_equal(Scalar const &expected, Scalar const &actual) {
   }
   switch(expected.index()) {
   case 0:
-    break; // monostate
+    break;
   case 1:
     EXPECT_EQ(std::get<bool>(expected), std::get<bool>(actual));
     break;
@@ -50,11 +49,11 @@ void expect_scalar_equal(Scalar const &expected, Scalar const &actual) {
     EXPECT_EQ(std::get<std::string>(expected), std::get<std::string>(actual));
     break;
   default:
-    break; // the Scalar variant holds no other alternative
+    break;
   }
 }
 
-// Compares two values alternative by alternative; Value has no operator== because Table does not.
+// Value has no operator== because Table does not.
 void expect_value_equal(Value const &expected, Value const &actual) {
   ASSERT_EQ(expected.index(), actual.index());
   if(expected.index() != actual.index()) {
@@ -62,7 +61,7 @@ void expect_value_equal(Value const &expected, Value const &actual) {
   }
   switch(expected.index()) {
   case 0:
-    break; // monostate
+    break;
   case 1:
     EXPECT_EQ(std::get<bool>(expected), std::get<bool>(actual));
     break;
@@ -105,11 +104,10 @@ void expect_value_equal(Value const &expected, Value const &actual) {
     break;
   }
   default:
-    break; // the Value variant holds no other alternative
+    break;
   }
 }
 
-// The four little-endian bytes of a float, as the frame data holds them.
 std::string float32_le(float value) {
   std::uint32_t bits = 0;
   std::memcpy(&bits, &value, 4);
@@ -127,7 +125,7 @@ Value decode_untyped(std::string_view text) {
   return result.value_or(Value{std::monostate{}});
 }
 
-// Wraps a header object into a binary message with no data: uint32 LE length, the JSON, zero pad bytes.
+// No data: uint32 LE length, the JSON, zero pad bytes.
 std::string header_message(json const &header) {
   auto const text = header.dump();
   std::string message;
@@ -140,7 +138,6 @@ std::string header_message(json const &header) {
   return message;
 }
 
-// The four little-endian bytes of the header length at the message start.
 std::uint32_t message_header_length(std::string const &message) {
   std::uint32_t header_length = 0;
   for(std::size_t i = 0; i < 4; ++i) {
@@ -149,7 +146,6 @@ std::uint32_t message_header_length(std::string const &message) {
   return header_length;
 }
 
-// Values hold Table, which has no operator==, so the variant equality does not reach them; compare entry by entry.
 void expect_values_equal(Values const &expected, Values const &actual) {
   ASSERT_EQ(expected.size(), actual.size());
   for(std::size_t i = 0; i < expected.size(); ++i) {
@@ -296,7 +292,7 @@ TEST(Codec, ASchemaWithEveryFieldRoundTrips) {
   EXPECT_EQ(parsed["parameters"][0]["type"], "choice");
   EXPECT_EQ(parsed["parameters"][0]["access"], "write");
   EXPECT_EQ(parsed["streams"][0]["kind"], "iq");
-  EXPECT_EQ(parsed["parameters"][0].size(), 18); // every field written, none omitted
+  EXPECT_EQ(parsed["parameters"][0].size(), 18);
   EXPECT_EQ(parsed["actions"][0].size(), 10);
   EXPECT_EQ(parsed["streams"][0].size(), 5);
   EXPECT_EQ(parsed["groups"][0].size(), 3);
@@ -304,7 +300,7 @@ TEST(Codec, ASchemaWithEveryFieldRoundTrips) {
 
   auto const decoded = schema_from_json(parsed);
   ASSERT_TRUE(decoded.has_value()) << (decoded ? "" : decoded.error().message);
-  EXPECT_EQ(to_json(*decoded), encoded); // every field came back as it was written
+  EXPECT_EQ(to_json(*decoded), encoded);
   EXPECT_EQ(decoded->device_label, "Test device (v1.2.3)");
   EXPECT_EQ(decoded->parameters[0].type, Type::choice);
   EXPECT_EQ(decoded->parameters[1].access, Access::read);
@@ -344,7 +340,7 @@ TEST(Codec, ASchemaDecodeUsesDefaultsAndRefusesWrongTypes) {
   EXPECT_EQ(wrong_type.error().code, Code::invalid_argument);
 }
 
-// A schema comes from outside (another server, a recording), so a field of another JSON kind is refused wherever it is.
+// A schema comes from outside: another server, a recording.
 TEST(Codec, ASchemaWithAnyFieldOfAnotherKindIsRefused) {
   auto const schema = json::parse(R"({
     "device_label": "d",
@@ -358,7 +354,7 @@ TEST(Codec, ASchemaWithAnyFieldOfAnotherKindIsRefused) {
     "streams": [{"id": "s", "label": "S", "kind": "trace", "channels": ["c"], "group": "g"}]
   })");
   ASSERT_TRUE(schema_from_json(schema).has_value());
-  // Every node below the root is replaced by a value of another kind: a number by a text, all else by a number.
+  // A number is replaced by a text, all else by a number.
   auto const flat = schema.flatten();
   std::set<std::string> paths;
   for(auto const &[leaf, value] : flat.items()) {
@@ -609,7 +605,7 @@ TEST(Codec, ATruncatedFrameIsRejected) {
 }
 
 TEST(Codec, AFrameTimeWithAnEmptyFractionIsRejected) {
-  // A header written by hand: the time holds "." with no digits, which the decoder must refuse.
+  // The time holds "." with no digits.
   json const header = {
       {"device", "d1"},
       {"stream", "s"},
@@ -635,7 +631,7 @@ TEST(Codec, AFrameTimeWithAnEmptyFractionIsRejected) {
 }
 
 TEST(Codec, AFrameAxisWithoutStopIsRejected) {
-  // The axis holds start but no stop: the decoder refuses it with invalid_argument, it does not throw from json::at.
+  // A start but no stop.
   json const header = {
       {"device", "d1"},
       {"stream", "s"},
@@ -759,7 +755,6 @@ TEST(Codec, AFrameWithoutDeviceSweepCountEncodesNull) {
   frame.time = frame.time_start;
   frame.x = Axis{.points = Grid{.start = 0.0, .stop = 1.0, .count = 1}, .unit = "Hz"};
   frame.channels = {Channel{.id = "trace[1]", .unit = "dBm", .data = std::vector<float>{1.0F}}};
-  // device_sweep_count stays empty: the header carries null and the frame comes back without one
   auto const message = encode_frame(frame, "d1");
   std::uint32_t header_length = 0;
   for(std::size_t i = 0; i < 4; ++i) {
@@ -797,7 +792,7 @@ TEST(Codec, AnErrorEncodesItsCodeName) {
 
 namespace {
 
-// Seconds since 1970 are those of `date -u`; the dates sit on the edges of the calendar arithmetic.
+// As `date -u`; the dates sit on the edges of the calendar arithmetic.
 struct FrameTime {
   std::string_view text;
   std::int64_t seconds;
@@ -824,7 +819,7 @@ INSTANTIATE_TEST_SUITE_P(
                       FrameTime{"2000-02-29T00:00:00.000000Z", 951782400, 0}, FrameTime{"2000-03-01T00:00:00.000000Z", 951868800, 0},
                       FrameTime{"2024-12-31T23:59:59.500000Z", 1735689599, 500000}, FrameTime{"2025-01-31T12:00:00.000000Z", 1738324800, 0},
                       FrameTime{"2100-03-01T00:00:00.000000Z", 4107542400, 0},
-                      // The ends of a nanosecond clock: 2^63 ns on either side of 1970.
+                      // 2^63 ns on either side of 1970.
                       FrameTime{"1677-09-21T00:12:44.000000Z", -9223372036, 0}, FrameTime{"2262-04-11T23:47:16.854775Z", 9223372036, 854775}));
 
 TEST(Codec, AShortOrMissingFractionOfAFrameTimeReadsAsMicroseconds) {
@@ -866,7 +861,7 @@ TEST(Codec, AHeaderThatEndsTheMessageAndAnEmptyAxisAreRead) {
     "device_sweep_count": null, "y": null, "x": {"start": 0.0, "stop": 1.0, "count": 4294967295, "unit": "Hz"},
     "channels": [], "provenance": {}, "info": {}, "gap": false, "uncalibrated": false, "overload": false
   })");
-  // A header whose length is a multiple of four takes no pad: the message ends with its last byte.
+  // A header whose length is a multiple of four takes no pad.
   while(header.dump().size() % 4 != 0) {
     header["stream"] = header["stream"].get<std::string>() + "s";
   }

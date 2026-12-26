@@ -14,8 +14,7 @@ import {
   type TextResult,
 } from "./panel";
 
-// The sim's analyzer schema, built by hand from schema_for(Mode::analyzer) in plugins/sim/sim_device.cpp, with every
-// field the server's codec writes and one action with a prompt, which the sim has none of.
+// As schema_for(Mode::analyzer) in plugins/sim/sim_device.cpp, with one action with a prompt added.
 const simAnalyzer: SchemaJson = {
   device_label: "Simulated analyzer (sim)",
   groups: [
@@ -435,7 +434,7 @@ const simAnalyzer: SchemaJson = {
   streams: [{ id: "spectrum", label: "Spectrum", kind: "trace", channels: ["trace[1]"], group: "spectrum" }],
 };
 
-// Groups nested by `parent`: the sim has none, so a schema of its own covers the nesting and its order.
+// The sim has none nested by `parent`.
 const nestedGroups: SchemaJson = {
   device_label: "nested",
   groups: [
@@ -480,14 +479,7 @@ const otherKinds: SchemaJson = {
   streams: [],
 };
 
-/**
- * Looks a parameter model up by id, through the sections and their nested children.
- *
- * @param model the panel model
- * @param id the parameter id
- *
- * @return the parameter model, or undefined when the panel has no such parameter
- */
+/** Through the sections and their nested children. */
 function findParameter(model: PanelModel, id: string): ParameterModel | undefined {
   for (const section of model.sections) {
     const found = section.parameters.find((parameter) => parameter.id === id);
@@ -504,14 +496,7 @@ function findParameter(model: PanelModel, id: string): ParameterModel | undefine
   return undefined;
 }
 
-/**
- * The ids of the parameters of one section, in order.
- *
- * @param model the panel model
- * @param sectionId the section id
- *
- * @return the parameter ids of that section
- */
+/** In order. */
 function parameterIds(model: PanelModel, sectionId: string): string[] {
   const section = model.sections.find((entry) => entry.id === sectionId);
   return section === undefined ? [] : section.parameters.map((parameter) => parameter.id);
@@ -546,7 +531,6 @@ describe("buildPanel", () => {
 
   it("nests groups by parent and keeps the schema order at every level", () => {
     const model = buildPanel(nestedGroups);
-    // Only the group without a parent is top level; the rest hang under it in schema order.
     expect(model.sections.map((section) => section.id)).toEqual(["outer"]);
     const outer = model.sections[0];
     expect(outer.parameters.map((parameter) => parameter.id)).toEqual(["p_outer"]);
@@ -555,15 +539,13 @@ describe("buildPanel", () => {
     expect(outer.children[0].children.map((child) => child.id)).toEqual(["deep"]);
     expect(outer.children[0].children[0].parameters.map((parameter) => parameter.id)).toEqual(["p_deep"]);
     expect(outer.children[1].parameters.map((parameter) => parameter.id)).toEqual(["p_sibling"]);
-    // A parameter nested three levels deep is still findable.
     expect(findParameter(model, "p_deep")?.id).toBe("p_deep");
   });
 
-  // One parameterized test for the control kind of every row parameter of the sim's analyzer schema.
   it("maps an action's prompt and its long-running and cancellable flags to the model", () => {
     const model = buildPanel(simAnalyzer);
     const top = model.sections.find((section) => section.id === "");
-    // No sim action has a prompt, so the fixture's calibrate does; this covers the prompt the confirmation dialog shows.
+    // No sim action has a prompt, so the fixture's calibrate does.
     expect(top?.actions.find((action) => action.id === "calibrate")?.prompt).toBe("Connect OPEN to port 1");
     expect(top?.actions.find((action) => action.id === "calibrate")?.longRunning).toBe(false);
     expect(top?.actions.find((action) => action.id === "calibrate")?.cancellable).toBe(false);
@@ -673,28 +655,14 @@ describe("buildPanel", () => {
 describe("convertText", () => {
   const model = buildPanel(simAnalyzer);
 
-  /**
-   * Converts the text of one parameter's field; the lookup fails the test when the model lacks the parameter.
-   *
-   * @param id the parameter id
-   * @param text the field text
-   *
-   * @return the conversion result
-   */
+  /** Fails the test when the model lacks the parameter. */
   function convResult(id: string, text: string): TextResult {
     const parameter = findParameter(model, id);
     expect(parameter, `the panel has the parameter ${id}`).toBeDefined();
     return parameter === undefined ? { ok: false, reason: "no parameter" } : convertText(parameter, text);
   }
 
-  /**
-   * The value the text of one parameter's field converts to, or null when it is no value of the type.
-   *
-   * @param id the parameter id
-   * @param text the field text
-   *
-   * @return the converted value or null
-   */
+  /** Null when the text is no value of the type. */
   function conv(id: string, text: string): unknown {
     const result = convResult(id, text);
     return result.ok ? result.value : null;
@@ -729,12 +697,12 @@ describe("convertText", () => {
     expect(conv("rbw", "4000")).toBe(3000);
     expect(conv("rbw", "20 kHz")).toBe(10000);
     expect(conv("rbw", "0.01")).toBe(10);
-    // A parameter without an allowed list keeps the typed value; the device's own rule stays.
+    // A parameter without an allowed list keeps the typed value.
     expect(conv("sweep.center", "100123457")).toBe(100123457);
   });
 
   it("snaps a tie to the smaller entry whatever the allowed list's order", () => {
-    // The RBW ladder declared descending: 20 kHz is equidistant from 30 kHz and 10 kHz.
+    // Declared descending: 20 kHz is equidistant from 30 kHz and 10 kHz.
     const rbw = findParameter(model, "rbw");
     expect(rbw).toBeDefined();
     const descending: ParameterModel = { ...(rbw as ParameterModel), allowed: [30000, 10000, 3000, 1000] };

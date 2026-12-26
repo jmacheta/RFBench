@@ -1,6 +1,3 @@
-// The NMEA 0183 GGA sentence of the rsa plugin: the position the GNSS receiver reports in the message buffer of
-// GNSS_GetNavMessageData.
-
 #include "rsa_internal.hpp"
 
 #include <charconv>
@@ -20,7 +17,7 @@ constexpr int max_quality = 8;
 constexpr double minutes_per_degree = 60.0;
 constexpr std::size_t talker_sentence_size = 5; // "GPGGA", "GNGGA", ...
 
-// The fields of a sentence body, split at every comma (empty fields stay).
+// Empty fields stay.
 std::vector<std::string_view> split_fields(std::string_view body) {
   std::vector<std::string_view> fields;
   std::size_t begin = 0;
@@ -44,7 +41,7 @@ template <class Number> std::optional<Number> number_of(std::string_view field) 
   return number;
 }
 
-// ddmm.mmmm (dddmm.mmmm) and its hemisphere letter as signed degrees, no value outside the axis's range.
+// ddmm.mmmm (dddmm.mmmm) and its hemisphere letter; no value outside the axis's range.
 std::optional<double> degrees_of(std::pair<std::string_view, std::string_view> const &field_and_hemisphere, double limit_deg, char positive,
                                  char negative) {
   auto const &[field, hemisphere] = field_and_hemisphere;

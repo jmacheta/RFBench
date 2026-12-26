@@ -1,8 +1,7 @@
 #ifndef RFBENCH_PLUGINS_REMOTE_REMOTE_INTERNAL_HPP
 #define RFBENCH_PLUGINS_REMOTE_REMOTE_INTERNAL_HPP
 
-// The parts of the remote plugin: the connection (Link), the copy of the remote device's state that its messages build
-// (Mirror), and the exchange of requests over both (Session). The remote server is untrusted input throughout.
+// The remote server is untrusted input throughout.
 
 #include <chrono>
 #include <cstdint>
@@ -37,7 +36,6 @@ struct ServerAddress {
 // "<host>[:<port>]" with an IPv6 address in brackets.
 device::Result<ServerAddress> parse_server(std::string_view text);
 
-// A server that answered the discovery query.
 struct Neighbour {
   std::string address; // the sender's, never one the packet claims
   std::uint16_t port = 0;
@@ -46,11 +44,8 @@ struct Neighbour {
 
 inline constexpr std::size_t max_neighbours = 16;
 
-// The servers among the datagrams received: valid answers only, without this process's own instance and without a second
-// answer of one instance, at most max_neighbours.
+// Without this process's own instance and without a second answer of one instance, at most max_neighbours.
 std::vector<Neighbour> neighbours(std::vector<transport::Datagram> const &received, std::uint64_t own_instance);
-
-// --- the connection ---------------------------------------------------------------------------------------------
 
 struct RemoteFrame {
   std::string device;
@@ -59,7 +54,7 @@ struct RemoteFrame {
 
 struct Inbox;
 
-// One WebSocket connection. civetweb's thread only fills the inbox; every other member is called by the owner's thread.
+// civetweb's thread only fills the inbox; every other member is called by the owner's thread.
 class Link {
 public:
   static constexpr std::size_t max_text_bytes = 16U << 20U;
@@ -77,10 +72,10 @@ public:
   std::optional<RemoteFrame> pop_frame();
   // Returns when something arrived or the span is over.
   void wait(std::chrono::milliseconds span);
-  // Why the connection is unusable; nullopt while it is up.
+  // nullopt while it is up.
   [[nodiscard]] std::optional<std::string> failure() const;
   [[nodiscard]] SteadyTime last_received() const;
-  // The streams whose frames queue up; of the others only the newest frame waits.
+  // Of the other streams only the newest frame waits.
   void set_queued_streams(std::set<device::Id> streams);
   void drop_frames();
 
@@ -90,8 +85,6 @@ private:
   std::shared_ptr<Inbox> inbox;
   void *connection; // mg_connection
 };
-
-// --- the copy of the remote device ------------------------------------------------------------------------------
 
 struct LogNotice {
   device::Level level;
@@ -114,14 +107,14 @@ struct DoneNotice {
   std::string operation;
   nlohmann::json params; // "result" or "error"
 };
-// What an event asks its receiver to pass on; monostate: it only changed the mirror.
+// monostate: the event only changed the mirror.
 using Notice = std::variant<std::monostate, LogNotice, BusyNotice, SweepNotice, OperationNotice, DoneNotice>;
 
 struct Mirror {
-  std::string device; // the device's id at the remote server; empty until it answered device.open
+  std::string device; // at the remote server; empty until it answered device.open
   device::Schema schema;
-  std::string schema_text;          // the schema's canonical JSON, to tell a change
-  std::uint64_t schema_version = 0; // counts the changes
+  std::string schema_text; // canonical JSON, to tell a change
+  std::uint64_t schema_version = 0;
   std::uint64_t schema_events = 0;
   std::map<device::Id, device::Value> values;
   std::uint64_t values_events = 0;
@@ -129,36 +122,29 @@ struct Mirror {
   std::optional<device::Error> gone; // the remote server closed the device
   bool unresponsive = false;
 
-  // One event of the protocol; an error when it is not the event it claims to be.
+  // An error when it is not the event it claims to be.
   device::Result<Notice> apply(nlohmann::json const &message);
 };
 
-// {id: value} decoded by the types of `parameters`; an id they do not hold decodes by its form.
+// {id: value} by the types of `parameters`; an id they do not hold decodes by its form.
 device::Result<device::Values> decode_values(nlohmann::json const &object, std::vector<device::Parameter> const &parameters);
-// The error object of the protocol.
 device::Error decode_error(nlohmann::json const &object);
-// The result of device.write.
 device::Result<device::WriteReport> decode_report(nlohmann::json const &result, std::vector<device::Parameter> const &parameters);
-
-// --- requests -----------------------------------------------------------------------------------------------------
 
 class Session {
 public:
-  // Connects and says hello.
   static device::Result<std::unique_ptr<Session>> connect(ServerAddress const &server, SteadyTime deadline, device::Progress &progress,
                                                           device::Host *host);
 
-  // One request and its result; events are handled while waiting. `patience` is how long the answer may take beyond the
-  // time the remote device says it is busy.
+  // Events are handled while waiting. `patience` is beyond the time the remote device says it is busy.
   device::Result<nlohmann::json> request(std::string const &method, nlohmann::json params, device::Progress &progress, std::chrono::seconds patience);
-  // Sends a request and does not wait for its answer.
+  // Does not wait for the answer.
   void post(std::string const &method, nlohmann::json params);
-  // Takes in what arrived, pings a quiet server, and waits a few milliseconds when there was nothing. With a sink the
-  // frames and the sweep progress go to it. True when a frame or an event went through.
+  // Pings a quiet server and waits a few milliseconds when there was nothing. True when a frame or an event went through.
   bool pump(device::Progress &progress, device::Sink *sink);
-  // The start of a device call: silence is counted from here.
+  // Silence is counted from here.
   void resume();
-  // Why nothing more can be asked; nullopt while the device is reachable.
+  // nullopt while the device is reachable.
   [[nodiscard]] std::optional<device::Error> lost() const;
 
   Mirror mirror;
@@ -183,7 +169,7 @@ private:
   SteadyTime pinged{};
 };
 
-// Opens the device `inner` of the server.
+// `inner` is the device's address at the server.
 device::Result<std::unique_ptr<device::Device>> open_remote(ServerAddress const &server, std::string const &inner, device::Host &host,
                                                             device::Progress &progress);
 

@@ -1,4 +1,4 @@
-// Fuzz target: the coefficient file parser. The first byte picks the port count and the announced point count.
+// The first byte picks the port count and the announced point count.
 #include "rfbench/plugins/librecal/librecal_device.hpp"
 
 #include <cstddef>

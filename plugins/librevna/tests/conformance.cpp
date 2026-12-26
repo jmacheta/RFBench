@@ -1,6 +1,3 @@
-// The conformance suite on the LibreVNA's offline device: the scripted fake of its device protocol (fake_device.hpp). Its
-// call log is the packets the plugin sent, each as its packet name and its payload bytes.
-
 #include <format>
 #include <memory>
 #include <string>
@@ -22,12 +19,10 @@ using rfbench::device::Values;
 using rfbench::librevna_test::FakeDevice;
 using rfbench::librevna_test::FakeLink;
 
-// The fake of the device the fixture last opened; the call log reads it.
 struct Harness {
   std::shared_ptr<FakeDevice> fake;
 };
 
-// One packet as the call log writes it: its name, then its payload bytes in hex.
 std::string format_packet(Packet const &packet) {
   std::string text{packet_name(packet.type)};
   for(auto const byte : packet.payload) {
@@ -57,7 +52,7 @@ std::vector<Fixture> fixtures() {
     }
     return log;
   };
-  // Device protocol requests only: the device answers them and changes nothing
+  // the device answers them and changes nothing
   fixture.read_only = {
       {"RequestDeviceInfo", "the device answers it and changes nothing"},
       {"RequestDeviceStatus", "the device answers it and changes nothing"},

@@ -1,6 +1,3 @@
-// The rfb command line: `rfb devices` lists one discovery round, `rfb serve` runs the server; SIGINT and SIGTERM end
-// serve through the shutdown order. On Windows the console control events (Ctrl+C, Ctrl+Break, the console closing) do.
-
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -42,10 +39,9 @@ using rfbench::server::DeviceManager;
 using rfbench::server::HttpServer;
 using rfbench::server::SendQueue;
 
-// The exit codes: 1 for a run that failed, 2 for a command line the usage does not cover.
+// 1: the run failed, 2: a command line the usage does not cover.
 constexpr int exit_error = 1;
 constexpr int exit_usage = 2;
-// The port serve listens on when --port does not name one.
 constexpr std::uint16_t default_port = 8080;
 
 #ifdef _WIN32
@@ -66,11 +62,7 @@ BOOL WINAPI on_console_event(DWORD type) {
 std::array<int, 2> signal_pipe{{-1, -1}};
 #endif
 
-/**
- * Makes the signals (console events) that end serve wake wait_for_stop.
- *
- * @return false when the system refuses, with the reason on stderr
- */
+/** False when the system refuses, with the reason on stderr. */
 bool catch_stop_requests() {
 #ifdef _WIN32
   stop_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
@@ -106,13 +98,7 @@ void wait_for_stop() {
 #endif
 }
 
-/**
- * The directory of the running executable; the default plugin and web UI directories hang next to it.
- *
- * @param argv0 argv[0], the fallback when the system does not name the executable
- *
- * @return the directory of the executable
- */
+/** The default plugin and web UI directories hang next to it. argv0 is the fallback. */
 std::filesystem::path executable_dir(std::string const &argv0) {
 #ifdef _WIN32
   std::array<wchar_t, 32768> path{}; // the longest path Windows names
@@ -128,7 +114,6 @@ std::filesystem::path executable_dir(std::string const &argv0) {
   return std::filesystem::path{argv0}.parent_path();
 }
 
-// One parsed command line: the subcommand and its options, with their defaults.
 struct CommandLine {
   std::string subcommand;
   std::uint16_t port = default_port;
@@ -142,7 +127,6 @@ struct CommandLine {
   bool announce = true;
 };
 
-// The log level a --log-level value names.
 Level level_from_name(std::string const &name) {
   if(name == "trace") {
     return Level::trace;
@@ -159,23 +143,13 @@ Level level_from_name(std::string const &name) {
   return Level::info;
 }
 
-/**
- * Parses argv into a CommandLine. argparse reports a command line it does not cover as an exception; the message and the
- * usage of the subcommand it names go to the caller, which prints both and ends with the usage code.
- *
- * @param argc the argument count
- * @param argv the arguments
- * @param error the message of the failure, empty on success
- * @param usage_text the usage of the parser that failed
- *
- * @return the command line, or nullopt when it is not one the usage covers
- */
+/** nullopt when the command line is not covered: `error` and `usage_text` then say why. */
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): error and usage_text are different outputs; a wrapper type adds noise
 std::optional<CommandLine> parse_command_line(int argc, char **argv, std::string &error, std::string &usage_text) {
   argparse::ArgumentParser program{"rfb", RFBENCH_VERSION};
   program.add_description("Controls RF measurement instruments from a web browser.");
 
-  // The options both subcommands have; only one of them runs, so they share these stores.
+  // Only one subcommand runs, so they share these stores.
   std::vector<std::string> plugin_texts;
   std::vector<std::string> address_texts;
   std::string level_text = "info";
@@ -269,15 +243,7 @@ std::optional<CommandLine> parse_command_line(int argc, char **argv, std::string
   return cmd;
 }
 
-/**
- * Waits for the answer of one request in a client's queue.
- *
- * @param queue the queue of the client that asked
- * @param id the id of the request
- * @param timeout at most this long in total
- *
- * @return the answer message, or nullopt when it did not come
- */
+/** nullopt when it did not come in time. */
 std::optional<nlohmann::json> wait_answer(std::shared_ptr<SendQueue> const &queue, int id, std::chrono::seconds timeout) {
   auto const end = std::chrono::steady_clock::now() + timeout;
   while(std::chrono::steady_clock::now() < end) {
@@ -293,13 +259,6 @@ std::optional<nlohmann::json> wait_answer(std::shared_ptr<SendQueue> const &queu
   return std::nullopt;
 }
 
-/**
- * `rfb devices`: one discovery round through a DeviceManager, one line per device on stdout.
- *
- * @param cmd the parsed command line
- *
- * @return the exit code: 0, or 1 when the round did not answer
- */
 int run_devices(CommandLine const &cmd) {
   DeviceManager manager{cmd.plugin_dirs, cmd.configured, {}, cmd.hosting};
   ClientId const client = manager.connect();
@@ -327,14 +286,6 @@ int run_devices(CommandLine const &cmd) {
   return 0;
 }
 
-/**
- * `rfb serve`: the HttpServer over the DeviceManager; a SIGINT or SIGTERM wakes the main thread, which ends the
- * server and then the manager.
- *
- * @param cmd the parsed command line
- *
- * @return the exit code: 0, or 1 when civetweb could not listen
- */
 int run_serve(CommandLine const &cmd) {
   if(!catch_stop_requests()) {
     return exit_error;
@@ -347,7 +298,7 @@ int run_serve(CommandLine const &cmd) {
       rfbench::server::logging::server_log(Level::error, "civetweb could not listen: " + started.error().message);
       return exit_error; // the process ends here; the pipe goes with it
     }
-    // The server goes first (it stops civetweb), then the manager (worker pool, then every runner).
+    // The server goes first, then the manager.
     HttpServer const server{std::move(*started)};
     std::string const plugins = [&] {
       std::string names;
@@ -358,7 +309,7 @@ int run_serve(CommandLine const &cmd) {
     }();
     rfbench::server::logging::server_log(Level::info, "listening on " + cmd.bind + ":" + std::to_string(server.port()) + ", web UI " +
                                                           cmd.webui.string() + ", plugins: " + plugins);
-    // Set by main: the discovery the remote plugin uses too, and the id by which it leaves this server out.
+    // main sets both variables (set_discovery_environment).
     std::unique_ptr<Announcer> announcer;
     auto const target = rfbench::transport::discovery_target(std::getenv("RFBENCH_DISCOVERY")); // NOLINT(concurrency-mt-unsafe)
     char const *const instance = std::getenv("RFBENCH_INSTANCE");                               // NOLINT(concurrency-mt-unsafe)
@@ -376,10 +327,7 @@ int run_serve(CommandLine const &cmd) {
   return 0;
 }
 
-/**
- * What the remote plugin and the announcer read: a random id of this process, and the discovery of the local network
- * unless the environment says otherwise. Called before any thread starts.
- */
+/** For the remote plugin and the announcer. Called before any thread starts. */
 void set_discovery_environment() {
   std::random_device random;
   std::string const instance = std::to_string((std::uint64_t{random()} << 32U) | random());

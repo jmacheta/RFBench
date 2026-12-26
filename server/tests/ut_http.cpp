@@ -1,6 +1,3 @@
-// The protocol over WebSocket: the server in-process on port 0, clients with civetweb's WebSocket client API, the sim
-// plugin on real time.
-
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -34,10 +31,8 @@ namespace {
 using rfbench::server::DeviceManager;
 using rfbench::server::HttpServer;
 
-// Every wait of a test ends here; the server answers far inside it.
 constexpr auto limit = std::chrono::seconds(5);
 
-// A server over the plugin directory the build puts the modules in, on a free port, with an empty webui directory.
 class Http : public ::testing::Test {
 protected:
   void SetUp() override {
@@ -75,7 +70,6 @@ TEST_F(Http, AWebSocketClientCompletesHello) {
   EXPECT_FALSE((*answer)["result"]["client"].get<std::string>().empty());
   EXPECT_EQ((*answer)["result"]["protocol"], 2);
   EXPECT_EQ((*answer)["result"]["server"].get<std::string>().rfind("rfbench ", 0), 0U);
-  // The server answers with the plugins it loaded; the sim one is among them.
   bool has_sim = false;
   for(auto const &plugin : (*answer)["result"]["plugins"]) {
     has_sim = has_sim || plugin == "sim";
@@ -119,7 +113,7 @@ TEST_F(Http, StoppingTheServerWithAClientConnectedReturns) {
   EXPECT_LT(std::chrono::steady_clock::now() - begin, limit);
 }
 
-// A pulled cable closes nothing: the server's pings find it out, and what the client held is free again.
+// A pulled cable closes nothing: the server's pings find it out.
 TEST_F(Http, AClientThatAnswersNoPingLosesItsControl) {
   server.reset();
   auto started = HttpServer::start(*manager, "127.0.0.1", 0, webui, std::chrono::milliseconds(50));
@@ -141,8 +135,7 @@ TEST_F(Http, AClientThatAnswersNoPingLosesItsControl) {
   EXPECT_FALSE(alive.wait_closed(std::chrono::milliseconds(700))); // twice what the silent one was given
 }
 
-// The same during a stream: the sender blocks on the full socket, and the pings wait behind it. The connection ends
-// after the send limit and six pings.
+// The sender blocks on the full socket, and the pings wait behind it: the end comes after the send limit and six pings.
 TEST_F(Http, AClientThatStopsReadingAStreamIsDisconnected) {
   server.reset();
   auto const log_file = webui / "server.log";
@@ -187,7 +180,7 @@ TEST_F(Http, AClientThatStopsReadingAStreamIsDisconnected) {
   EXPECT_TRUE(silent.wait_closed(std::chrono::seconds(2)));
 }
 
-// A send waits its limit for a client to take something: a shorter stall costs it nothing.
+// A send waits its limit for a client to take something.
 TEST_F(Http, AClientThatReadsAgainAfterAShortStallKeepsItsConnection) {
   server.reset();
   auto started = HttpServer::start(*manager, "127.0.0.1", 0, webui, std::chrono::seconds(5), std::chrono::seconds(4));
@@ -239,7 +232,7 @@ TEST_F(Http, EveryMethodAnswersOverWebSocket) {
   auto const hello = has_result(ask("hello", {{"client", "test"}, {"protocol", 2}}), "hello");
   ASSERT_FALSE(hello.is_null());
 
-  // Other modules in the directory may find real devices; only the sim entry is checked.
+  // Other modules in the directory may find real devices.
   auto const discovered = has_result(ask("devices.discover"), "devices.discover");
   ASSERT_FALSE(discovered.is_null());
   bool found_sim = false;
@@ -271,7 +264,7 @@ TEST_F(Http, EveryMethodAnswersOverWebSocket) {
   std::string const operation = run.value("operation", std::string{});
   ASSERT_FALSE(operation.empty());
 
-  // The operation may be over by now; its cancel answers with a result or with an error, either way it answers.
+  // The operation may be over by now: a result or an error, either way it answers.
   auto const cancelled = ask("operation.cancel", {{"operation", operation}});
   EXPECT_TRUE(cancelled.has_value());
 
@@ -296,7 +289,7 @@ TEST_F(Http, AFrameArrivesAsOneBinaryMessage) {
   client.send(request(3, "device.watch", {{"device", device}}));
   ASSERT_TRUE(client.wait_answer(3).has_value());
 
-  // The sender writes one frame per binary message, so the whole message decodes as one frame.
+  // The sender writes one frame per binary message.
   auto const frame = client.wait_binary();
   ASSERT_TRUE(frame.has_value());
   auto const decoded = rfbench::device::decode_frame(*frame);
@@ -328,7 +321,6 @@ TEST_F(Http, StaticFilesAreServed) {
   EXPECT_EQ(http_get(server->port(), "/../" + outside.filename().string(), body), 404);
   std::filesystem::remove(outside);
 
-  // A directory is not listed.
   std::filesystem::create_directories(webui / "assets");
   {
     std::ofstream{webui / "assets" / "a.js"} << "x\n";

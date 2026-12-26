@@ -1,6 +1,3 @@
-// The server's side of the process host: one call at a time from the caller's thread, the host's progress and frames
-// passed on to the caller while it waits, and the stop request pushed to the host when it changes.
-
 #include <algorithm>
 #include <chrono>
 #include <optional>
@@ -30,7 +27,6 @@ constexpr milliseconds schema_patience{10000}; // schema() does no device I/O
 constexpr milliseconds discover_margin{500};
 constexpr auto no_limit = steady_clock::time_point::max();
 
-// The Progress of a call nothing watches.
 class Unwatched final : public device::Progress {
 public:
   void report(double /*fraction*/, std::string_view /*note*/) override {}
@@ -53,7 +49,6 @@ template <class T> T value_or_throw(device::Result<T> result) {
   return std::move(*result);
 }
 
-// One host process and the channel to it.
 class Process {
 public:
   static device::Result<std::unique_ptr<Process>> start(std::string const &name, std::filesystem::path const &module,
@@ -73,8 +68,8 @@ public:
   Process(Process &&) = delete;
   Process &operator=(Process &&) = delete;
 
-  // The host ends on the closed channel; one that does not is stopped. The sessions its driver closed have ended by then:
-  // the host answers a close and a failed open only after them.
+  // The host ends on the closed channel; one that does not is stopped. It answers a close and a failed open only after the
+  // sessions its driver closed have ended.
   ~Process() {
     wire.reset();
     for(auto waited = milliseconds{0}; waited < exit_grace && child.is_running(); waited += poll_step) {
@@ -85,7 +80,7 @@ public:
 
   [[nodiscard]] bool alive() const { return wire.has_value(); }
 
-  // One request and its result. `limit`: when a host that has not answered is killed.
+  // `limit`: when a host that has not answered is killed.
   device::Result<json> call(json request, device::Progress &progress, device::Sink *sink, device::Host *host,
                             steady_clock::time_point limit = no_limit) {
     if(!wire.has_value()) {
@@ -117,7 +112,7 @@ public:
         stop = now;
         std::ignore = wire->send_json({{"stop", static_cast<int>(stop)}}, send_patience); // NOLINT(bugprone-unchecked-optional-access): as above
       }
-      // the call has returned, and the host waits for a session to end: that wait has a limit of its own
+      // the host waits for a session to end: that wait has a limit of its own
       if(releasing && !waits_for_release) {
         waits_for_release = true;
         limit = steady_clock::now() + releasing_patience;
@@ -184,7 +179,7 @@ private:
     return std::nullopt;
   }
 
-  // Gives the host up: it is stopped, and every later call fails.
+  // Every later call fails.
   device::Error end(std::string const &why) {
     reason = "the " + name + " plugin host " + why;
     wire.reset();
@@ -201,7 +196,7 @@ private:
   std::optional<Wire> wire;
 
 public:
-  std::vector<device::Parameter> parameters; // of the device's last schema: the types of the values it sends
+  std::vector<device::Parameter> parameters; // the last schema's: the types of the values it sends
 };
 
 class HostedDevice final : public device::Device {
@@ -332,7 +327,7 @@ json describe(device::DiscoveryContext const &context) {
 
 } // namespace
 
-// A host that cannot be started or does not answer leaves its devices unlisted: the error is thrown, as by a driver.
+// A host that cannot be started or does not answer: the error is thrown, as by a driver.
 std::vector<device::Found> HostedDriver::discover(device::DiscoveryContext const &context) {
   auto const process = value_or_throw(Process::start(driver_name, module, program));
   Unwatched progress;

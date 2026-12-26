@@ -1,4 +1,4 @@
-// A plugin module whose record names another abi_version than the host, for the loader's refusal test.
+// Names another abi_version than the host.
 #include <cstdint>
 #include <memory>
 #include <string_view>

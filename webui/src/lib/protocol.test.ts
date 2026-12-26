@@ -2,13 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { decodeFrame, patience_ms, perf, perfDone, ProtocolClient, silence_ms, ProtocolError, type DecodedFrame, type ProtocolSocket } from "./protocol";
 
 /**
- * Builds one frame message exactly as the server lays it out: a little-endian uint32 header length, the header JSON,
- * zero padding to 4 bytes and the channels back to back as float32 little endian.
- *
- * @param header the header object of the frame
- * @param channelData the float32 values of each channel, in header order
- *
- * @return the bytes of one binary WebSocket message
+ * As the server lays it out: a little-endian uint32 header length, the header JSON, zero padding to 4 bytes and the channels
+ * back to back as little-endian float32.
  */
 function buildFrame(header: Record<string, unknown>, channelData: Float32Array[]): ArrayBuffer {
   const headerBytes = new TextEncoder().encode(JSON.stringify(header));
@@ -28,13 +23,7 @@ function buildFrame(header: Record<string, unknown>, channelData: Float32Array[]
   return buffer;
 }
 
-/**
- * The header of a test frame: one real and one complex channel over three points, as the sim plugin sends them.
- *
- * @param pad the header padding the frame should end up with
- *
- * @return the header object, its note field tuned so `(4 - n % 4) % 4 == pad`
- */
+/** One real and one complex channel over three points; the note is tuned so that the header ends up with `pad` bytes. */
 function testHeader(pad: number): Record<string, unknown> {
   const header: Record<string, unknown> = {
     device: "d1",
@@ -57,14 +46,13 @@ function testHeader(pad: number): Record<string, unknown> {
     uncalibrated: false,
     overload: false,
   };
-  // Every added character of the note adds one byte to the header; the filler picks the padding.
   const empty = new TextEncoder().encode(JSON.stringify(header)).length;
   const filler = (((4 - pad) - empty) % 4 + 4) % 4;
   (header.info as { note: string }).note = "x".repeat(filler);
   return header;
 }
 
-/** A socket the tests drive by hand; it records what the client sends. */
+/** Records what the client sends. */
 class FakeSocket implements ProtocolSocket {
   binaryType = "blob";
   sent: string[] = [];
@@ -81,42 +69,32 @@ class FakeSocket implements ProtocolSocket {
     this.onclose?.({});
   }
 
-  /** The connection ends from the other side. */
   drop(): void {
     this.onclose?.({});
   }
 
-  /** Lets the client think the socket opened. */
   open(): void {
     this.onopen?.();
   }
 
-  /** Sends one response message. */
   answer(id: number, result: unknown): void {
     this.onmessage?.({ data: JSON.stringify({ id, result }) });
   }
 
-  /** Sends one error response message. */
   fail(id: number, error: Record<string, unknown>): void {
     this.onmessage?.({ data: JSON.stringify({ id, error }) });
   }
 
-  /** Sends one event message. */
   emit(event: string, params: unknown): void {
     this.onmessage?.({ data: JSON.stringify({ event, params }) });
   }
 
-  /** Sends one binary frame message. */
   frame(buffer: ArrayBuffer): void {
     this.onmessage?.({ data: buffer });
   }
 }
 
-/**
- * Connects a client to a fake socket and answers the `hello`, so the tests start from a connected client.
- *
- * @return the client and its socket
- */
+/** The `hello` is answered. */
 async function connectedClient(): Promise<{ client: ProtocolClient; socket: FakeSocket }> {
   const socket = new FakeSocket();
   const client = new ProtocolClient("ws://test/ws", () => socket);
@@ -196,7 +174,7 @@ describe("ProtocolClient", () => {
       method: "device.read",
       params: { device: "d1", ids: [], refresh: false },
     });
-    // The answers come back in the opposite order; each promise still gets its own result.
+    // The answers come back in the opposite order.
     socket.answer(3, { values: { "sweep.center": 98e6 } });
     socket.answer(2, { devices: [{ address: "sim:analyzer", label: "Simulated analyzer" }] });
     expect(await second).toEqual({ values: { "sweep.center": 98e6 } });
@@ -320,7 +298,7 @@ describe("a connection that ends", () => {
 });
 
 describe("perf", () => {
-  /** The global the debug marks read; the tests set it and the afterEach takes it away again. */
+  /** The global the debug marks read. */
   type MarkedGlobal = { __rfb_perf?: Record<string, { count: number; total: number; max: number }> };
 
   afterEach(() => {
@@ -356,7 +334,7 @@ describe("perf", () => {
 });
 
 describe("what the client refuses or ignores", () => {
-  /** A message whose header is the given text, followed by no data. */
+  /** No data follows the header. */
   function headerOnly(header: string): ArrayBuffer {
     const bytes = new TextEncoder().encode(header);
     const buffer = new ArrayBuffer(4 + bytes.length);

@@ -1,6 +1,4 @@
-// The rfb command line's tests: the built rfb binary as a child process — `devices` through popen, `serve` through
-// posix_spawn (CreateProcessW on Windows), a WebSocket client and plain HTTP against it, each on a port the system picks, so that the tests run
-// next to each other and to anything else.
+// The built rfb binary as a child process, on a port the system picks, so that the tests run next to each other.
 
 #include <gtest/gtest.h>
 
@@ -40,11 +38,10 @@
 
 namespace {
 
-// Every wait of a test ends here; rfb answers far inside it.
 constexpr auto connect_limit = std::chrono::seconds(5);
 constexpr auto exit_limit = std::chrono::seconds(2);
 
-// The serve child: started, asked to end as Ctrl+C does, and asked whether it has ended.
+// Asked to end as Ctrl+C does.
 class Child {
 public:
   Child() = default;
@@ -54,7 +51,7 @@ public:
   Child &operator=(Child &&) = delete;
 
 #ifdef _WIN32
-  // Quoted arguments are enough for the test's own: none holds a quote or ends in a backslash.
+  // Quoted arguments are enough: none holds a quote or ends in a backslash.
   bool start(std::vector<std::string> const &arguments) {
     std::string line;
     for(std::string const &argument : arguments) {
@@ -72,7 +69,6 @@ public:
     return true;
   }
   [[nodiscard]] bool interrupt() const { return GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, group) != FALSE; }
-  // The exit code once the child has ended.
   [[nodiscard]] std::optional<int> exit_code() {
     DWORD code = 0;
     if(process == nullptr || WaitForSingleObject(process, 0) != WAIT_OBJECT_0 || GetExitCodeProcess(process, &code) == FALSE) {
@@ -103,7 +99,7 @@ private:
     return posix_spawn(&pid, argv[0], nullptr, nullptr, argv.data(), environ) == 0;
   }
   [[nodiscard]] bool interrupt() const { return kill(pid, SIGINT) == 0; }
-  // The exit code once the child has ended; -1 for an end by a signal.
+  // -1 for an end by a signal.
   [[nodiscard]] std::optional<int> exit_code() {
     int status = 0;
     if(pid <= 0 || waitpid(pid, &status, WNOHANG) != pid) {
@@ -124,7 +120,6 @@ private:
 #endif
 };
 
-// A fixture over the rfb binary: a temporary web UI directory with an index.html, and the serve child process.
 class Rfb : public ::testing::Test {
 protected:
   void SetUp() override {
@@ -143,19 +138,12 @@ protected:
     std::filesystem::remove_all(webui, ignored); // a child still running keeps its log file open: Windows leaves it
   }
 
-  /**
-   * Starts rfb serve on a free port with the fixture's web UI directory, and waits for the line
-   * that names the port; the line and what follows go to log_file().
-   *
-   * @param extra the options that follow, e.g. {"--log-level", "debug"}
-   *
-   * @return the port it listens on, 0 when it never said so (the test has then failed)
-   */
+  /** The port it listens on, 0 when it never said so; the output goes to log_file(). */
   std::uint16_t spawn_serve(std::vector<std::string> const &extra = {});
 
   [[nodiscard]] std::filesystem::path log_file() const { return webui / "rfb.log"; }
 
-  // Polls until the serve child ended or the exit limit passed; a shutdown regression fails the test instead of hanging it.
+  // Bounded, so that a shutdown regression fails the test instead of hanging it.
   std::optional<int> child_ended() {
     auto const begin = std::chrono::steady_clock::now();
     while(std::chrono::steady_clock::now() - begin < exit_limit) {
@@ -180,20 +168,14 @@ protected:
 #endif
 }();
 
-// The rfb binary as the shell names it: cmd.exe reads a leading "/" as a switch.
+// cmd.exe reads a leading "/" as a switch.
 std::string native_rfb() {
   std::filesystem::path binary{RFBENCH_RFB};
   binary.make_preferred();
   return binary.string();
 }
 
-/**
- * Runs the rfb binary with a command line and collects what it wrote, stdout and stderr together.
- *
- * @param arguments the command line after "rfb"
- *
- * @return the exit code and the output, in `output`
- */
+/** stdout and stderr together. */
 int run_rfb(std::string const &arguments, std::string &output) {
   // NOLINTNEXTLINE(misc-const-correctness): the Windows branch below changes it
   std::string command = "\"" + native_rfb() + "\" " + arguments + " 2>&1";
@@ -214,15 +196,6 @@ int run_rfb(std::string const &arguments, std::string &output) {
   return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
 
-/**
- * Waits until a file holds a line that contains a text, or the deadline passes.
- *
- * @param file the file to read
- * @param text what a line must hold
- * @param end when to give up
- *
- * @return the file's content
- */
 std::string wait_for_line(std::filesystem::path const &file, std::string const &text, std::chrono::steady_clock::time_point end) {
   for(;;) {
     std::ifstream const input{file};
@@ -269,7 +242,7 @@ TEST_F(Rfb, RfbDevicesListsTheSimDevice) {
   ASSERT_TRUE(WIFEXITED(status)) << output;
   EXPECT_EQ(WEXITSTATUS(status), 0) << output;
 
-  // Other modules in the directory may find real devices on the bench; only the sim entry is checked.
+  // Other modules in the directory may find real devices.
   bool found = false;
   std::istringstream stream{output};
   std::string row;
@@ -303,7 +276,6 @@ TEST_F(Rfb, RfbHelpListsEveryOption) {
   for(char const *option : {"--port", "--bind", "--plugins", "--webui", "--address", "--log-level", "--log-file", "--help"}) {
     EXPECT_NE(serve_help.find(option), std::string::npos) << "serve --help misses " << option << ":\n" << serve_help;
   }
-  // Every option's help line says its default.
   for(char const *text : {"(default: 8080)", "(default: 127.0.0.1)", "(default: webui/ next to the executable)",
                           "(default: plugins/ next to the executable)", "(default: info)", "(default: none)"}) {
     EXPECT_NE(serve_help.find(text), std::string::npos) << "serve --help misses the default " << text << ":\n" << serve_help;
@@ -325,7 +297,7 @@ TEST_F(Rfb, RfbWithoutASubcommandEndsWithTheUsageAndTheCode) {
 }
 
 TEST_F(Rfb, RfbServeEndsWithTheErrorWhenThePortIsTaken) {
-  // A socket of this test holds the port, so civetweb cannot listen on it (exit code 1).
+  // This socket holds the port, so civetweb cannot listen on it (exit code 1).
   auto const sock = socket(AF_INET, SOCK_STREAM, 0);
   ASSERT_GE(sock, 0);
   struct sockaddr_in address{};
@@ -389,7 +361,7 @@ TEST_F(Rfb, RfbDebugLevelLogsARequest) {
   std::ifstream const input{log_file()};
   std::ostringstream held;
   held << input.rdbuf();
-  // Every line is "<time> <level> [logger] <message>"; the message is what the test compares.
+  // Every line is "<time> <level> [logger] <message>".
   std::vector<std::string> messages;
   std::istringstream lines{held.str()};
   std::string line;

@@ -2,14 +2,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { hideWaterfall, openSim, openGroup, showWaterfall } from "./helpers";
 import { waterfall_min_height } from "../src/lib/waterfall";
 
-/**
- * Writes settings as a client of its own over the shared server. The sim's second trace has no switch of its own until the channel is on, so the specs enable it
- * this way.
- *
- * @param page the page to drive
- * @param device the device's session id
- * @param changes the changes
- */
+/** As a client of its own over the shared server. */
 async function writeSettings(page: Page, device: string, changes: [string, unknown][]): Promise<void> {
   await page.evaluate(
     ([dev, ch]) =>
@@ -35,15 +28,13 @@ async function writeSettings(page: Page, device: string, changes: [string, unkno
   );
 }
 
-/** The number of distinct non-transparent packed pixels of a canvas's top rows. */
+/** Distinct non-transparent pixels of the top rows. */
 async function colorCount(canvas: Locator): Promise<number> {
   return canvas.evaluate((el: HTMLCanvasElement) => {
     const data = el.getContext("2d")!.getImageData(0, 0, el.width, 5).data;
     return new Set(Array.from(new Uint32Array(data.buffer)).filter((pixel) => pixel !== 0)).size;
   });
 }
-
-// The waterfall on the sim's spectrum stream. Every wait stays within 10 s.
 
 test("the waterfall switch shows the canvas, fills it with rows, hides it and is remembered", async ({ page }) => {
   await openSim(page);
@@ -53,14 +44,12 @@ test("the waterfall switch shows the canvas, fills it with rows, hides it and is
   await expect(canvas).toHaveCount(0);
   await showWaterfall(page);
   await expect(canvas).toBeVisible();
-  // A few rows arrive and the canvas holds more than one colour.
   await expect.poll(async () => Number((await canvas.getAttribute("data-rows")) ?? 0), { timeout: 10_000 }).toBeGreaterThan(5);
   const colors = await canvas.evaluate((el: HTMLCanvasElement) => {
     const data = el.getContext("2d")!.getImageData(0, 0, el.width, 5).data;
     return new Set(new Uint32Array(data.buffer)).size;
   });
   expect(colors).toBeGreaterThan(8);
-  // The canvas sits under the plot area, same left edge and width.
   const aligned = await page.evaluate(() => {
     const over = document.querySelector('[data-stream="spectrum"] .u-over')!.getBoundingClientRect();
     const box = document.querySelector('canvas[data-waterfall="spectrum"]')!.getBoundingClientRect();
@@ -68,7 +57,6 @@ test("the waterfall switch shows the canvas, fills it with rows, hides it and is
   });
   expect(aligned[0]).toBeLessThanOrEqual(1);
   expect(aligned[1]).toBeLessThanOrEqual(1);
-  // The choice survives a reload of the device screen.
   await page.reload();
   await expect(page.locator('canvas[data-waterfall="spectrum"]')).toBeVisible({ timeout: 10_000 });
   await hideWaterfall(page);
@@ -109,7 +97,7 @@ test("screenshots of the plot with the waterfall on, light and dark", async ({ p
     await openSim(page);
     await page.setViewportSize({ width: 1280, height: 800 });
     await showWaterfall(page);
-    await page.keyboard.press("Escape"); // the rail stands aside: the screenshot shows the plots
+    await page.keyboard.press("Escape");
     const canvas = page.locator('canvas[data-waterfall="spectrum"]');
     await expect.poll(async () => Number((await canvas.getAttribute("data-rows")) ?? 0), { timeout: 10_000 }).toBeGreaterThan(100);
     await page.screenshot({ path: `test-results/waterfall-${scheme}.png` });
@@ -120,13 +108,13 @@ test("screenshots of the plot with the waterfall on, light and dark", async ({ p
 test("the Display popup of a waterfall tile sets its rows, palette and scale, and a reload keeps them", async ({ page }) => {
   await openSim(page);
   await showWaterfall(page);
-  await page.keyboard.press("Escape"); // the rail stands aside: its overlay would cover the tile's Display button
+  await page.keyboard.press("Escape"); // the rail's overlay would cover the tile's Display button
   const canvas = page.locator('canvas[data-waterfall="spectrum"]');
   await expect(canvas).toBeVisible();
   expect(await canvas.evaluate((el: HTMLCanvasElement) => el.height)).toBe(300);
   await page.getByRole("button", { name: "Display" }).click();
   const popup = page.getByRole("group", { name: "Waterfall display settings" });
-  // The floor and ceiling apply only when the level axis is not followed.
+  // They apply only when the level axis is not followed.
   await expect(popup.getByLabel("Floor")).toBeDisabled();
   await popup.getByLabel("Follow level axis").uncheck();
   await popup.getByLabel("Floor").fill("-90");
@@ -159,20 +147,19 @@ test("a multi-channel stream stacks one waterfall per channel, labelled, with a 
   // A single channel shows no label strip.
   await expect(page.locator(".wf-label")).toHaveCount(0);
   const device = "sim_sim-1"; // the session id of sim:analyzer
-  // The sim's second trace joins the stream.
   await writeSettings(page, device, [["trace[2].enabled", true]]);
   try {
     const first = page.locator('canvas[data-waterfall="spectrum"][data-channel="trace[1]"]');
     const second = page.locator('canvas[data-waterfall="spectrum"][data-channel="trace[2]"]');
     await expect(second).toBeVisible({ timeout: 10_000 });
     await expect(first).toBeVisible();
-    // One waterfall per channel, each labelled with the channel's name as the trace legend names it, at equal heights.
+    // As the trace legend names them, at equal heights.
     await expect(page.locator(".wf-label")).toHaveText(["Trace 1", "Trace 2"]);
     const boxes = page.locator(".canvas-box");
     const top = (await boxes.nth(0).boundingBox())?.height ?? 0;
     const bottom = (await boxes.nth(1).boundingBox())?.height ?? 0;
     expect(Math.abs(top - bottom)).toBeLessThanOrEqual(1);
-    // A tile too short for both waterfalls keeps the minimum height per waterfall and scrolls.
+    // Too short for both waterfalls: each keeps its minimum height and the tile scrolls.
     await page.setViewportSize({ width: 1280, height: 540 });
     await expect
       .poll(async () => page.locator(".stack").evaluate((el: HTMLElement) => el.scrollHeight - el.clientHeight), { timeout: 5_000 })
@@ -180,11 +167,9 @@ test("a multi-channel stream stacks one waterfall per channel, labelled, with a 
     const blockHeight = await page.locator(".wf-block").first().evaluate((el: HTMLElement) => el.getBoundingClientRect().height);
     expect(blockHeight).toBeGreaterThanOrEqual(waterfall_min_height - 1);
     await page.setViewportSize({ width: 1280, height: 720 });
-    // Both fill with rows of more than one colour.
     await expect.poll(async () => Number((await second.getAttribute("data-rows")) ?? 0), { timeout: 10_000 }).toBeGreaterThan(30);
     expect(await colorCount(first)).toBeGreaterThan(1);
     expect(await colorCount(second)).toBeGreaterThan(1);
-    // The cursor readout names the channel, the frequency, the time and the level of the row under the pointer.
     await second.scrollIntoViewIfNeeded();
     const box = (await second.boundingBox()) ?? { x: 0, y: 0, width: 0, height: 0 };
     await page.mouse.move(box.x + box.width / 2, box.y + box.height * 0.05);
@@ -195,10 +180,8 @@ test("a multi-channel stream stacks one waterfall per channel, labelled, with a 
     const box1 = (await first.boundingBox()) ?? { x: 0, y: 0, width: 0, height: 0 };
     await page.mouse.move(box1.x + box1.width / 2, box1.y + box1.height * 0.05);
     await expect(readout).toContainText(/^Trace 1 · /);
-    // The readout reads a row with the level and the unit the row was drawn with: with the device stopped the rows
-    // stand still, and a palette change leaves the readout's level untouched.
+    // The readout uses the level and unit the row was drawn with: a palette change leaves it untouched.
     await writeSettings(page, device, [["continuous", false]]);
-    // The rows stand still: two reads of data-rows agree.
     await expect
       .poll(async () => {
         const before = Number((await second.getAttribute("data-rows")) ?? -1);
@@ -216,19 +199,18 @@ test("a multi-channel stream stacks one waterfall per channel, labelled, with a 
     await page.getByRole("button", { name: "Display" }).click();
     const popup = page.getByRole("group", { name: "Waterfall display settings" });
     await popup.getByLabel("Palette").selectOption("gray");
-    await page.getByRole("button", { name: "Display" }).click(); // the popup closes
+    await page.getByRole("button", { name: "Display" }).click();
     await page.mouse.move(point.x, point.y);
     await expect(readout).toBeVisible();
     const levelAfter = (await readout.textContent())?.match(/· (−?[\d.]+) dBm$/)?.[1] ?? "";
     expect(levelAfter).toBe(levelBefore);
     await writeSettings(page, device, [["continuous", true]]);
-    // The sim goes back to its single channel.
     await writeSettings(page, device, [["trace[2].enabled", false]]);
     await expect(second).toHaveCount(0, { timeout: 10_000 });
     await expect(page.locator(".wf-label")).toHaveCount(0);
     await hideWaterfall(page);
   } finally {
-    // A failed check must not leave the shared sim stopped or with its second trace on for the next test.
+    // A failed check must not leave the shared sim stopped or with its second trace on.
     await writeSettings(page, device, [["continuous", true]]).catch(() => {});
     await writeSettings(page, device, [["trace[2].enabled", false]]).catch(() => {});
   }
@@ -237,7 +219,7 @@ test("a multi-channel stream stacks one waterfall per channel, labelled, with a 
 test("the cursor readout names the true level of a pixel clamped outside the scale", async ({ page }) => {
   await openSim(page);
   await showWaterfall(page);
-  await page.keyboard.press("Escape"); // the rail stands aside: its overlay would cover the tile's Display button
+  await page.keyboard.press("Escape"); // the rail's overlay would cover the tile's Display button
   const canvas = page.locator('canvas[data-waterfall="spectrum"]');
   await expect.poll(async () => Number((await canvas.getAttribute("data-rows")) ?? 0), { timeout: 10_000 }).toBeGreaterThan(30);
   await page.getByRole("button", { name: "Display" }).click();
@@ -247,15 +229,14 @@ test("the cursor readout names the true level of a pixel clamped outside the sca
   await popup.getByLabel("Floor").press("Tab");
   await popup.getByLabel("Ceiling").fill("-80");
   await popup.getByLabel("Ceiling").press("Tab");
-  // Three more rows: the row under the cursor was then drawn with the fixed scale, where the noise stands below the
-  // floor and its pixel takes the first colour.
+  // The row under the cursor was then drawn with the fixed scale, where the noise stands below the floor.
   const rowsAtCeiling = Number((await canvas.getAttribute("data-rows")) ?? 0);
   if (rowsAtCeiling <= 297) {
     await expect
       .poll(async () => Number((await canvas.getAttribute("data-rows")) ?? 0) >= rowsAtCeiling + 3, { timeout: 5_000 })
       .toBe(true);
   }
-  // The readout names the true level of that pixel, not the floor's.
+  // The true level of that pixel, not the floor's.
   const box = (await canvas.boundingBox()) ?? { x: 0, y: 0, width: 0, height: 0 };
   await page.mouse.move(box.x + box.width * 0.1, box.y + box.height * 0.004);
   const readout = page.locator('[data-testid="waterfall-cursor"]');
@@ -275,13 +256,12 @@ test("screenshots of the multi-channel waterfall, light and dark", async ({ page
     const device = "sim_sim-1"; // the session id of sim:analyzer
     await writeSettings(page, device, [["trace[2].enabled", true]]);
     try {
-      await page.keyboard.press("Escape"); // the rail stands aside: the screenshot shows the plots
+      await page.keyboard.press("Escape");
       const second = page.locator('canvas[data-waterfall="spectrum"][data-channel="trace[2]"]');
       await expect.poll(async () => Number((await second.getAttribute("data-rows")) ?? 0), { timeout: 10_000 }).toBeGreaterThan(100);
       await page.screenshot({ path: `test-results/waterfall-channels-${scheme}.png` });
     } finally {
       await hideWaterfall(page).catch(() => {});
-      // The sim goes back to its single channel for the next run.
       await writeSettings(page, device, [["trace[2].enabled", false]]).catch(() => {});
     }
   }

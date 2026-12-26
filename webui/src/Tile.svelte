@@ -19,8 +19,6 @@
   import { downloadBlob } from "./lib/download";
   import { pictureBlob, type TilePicture } from "./lib/picture";
 
-  // One tile of the workspace: a header with its controls, and the tile's view of the tile's stream. It holds a share
-  // of its device's session for as long as it lives.
   let {
     tile,
     scheme,
@@ -32,7 +30,7 @@
     scheme: "light" | "dark";
     ops: TileOps;
     sessionId: string;
-    color: string; // the device's, as on its card in the panel
+    color: string;
   } = $props();
 
   const pool = getContext<SessionPool>("pool");
@@ -40,7 +38,7 @@
   // svelte-ignore state_referenced_locally
   const deviceId = sessionId;
   const session = pool.acquire(deviceId);
-  // Only a tile draws frames; a card without one needs the values alone.
+  // Only a tile draws frames; a card alone needs the values.
   onDestroy(session.showFrames());
 
   const schema = $derived(session.schema);
@@ -48,21 +46,17 @@
   const View = $derived(viewComponents[tile.view]);
   const accepted = $derived(schema !== null && stream !== undefined && viewsFor(schema, stream).some((view) => view.id === tile.view));
   const offers = $derived(schema === null ? [] : offersOf(schema));
-  // A device with nothing to plot (a calibration module, a generator mode) shows its controls instead of a view.
   const plotless = $derived(schema !== null && offers.length === 0);
   const streamCount = $derived(schema?.streams?.length ?? 0);
   const computed = $derived(stream?.source === undefined ? "" : stream.id);
 
-  // The server computes the streams of IQ only for who asks; this tile asks while it shows one.
+  // The server computes the streams of IQ only for who asks.
   $effect(() => {
     if (computed !== "") {
       return untrack(() => session.showComputed(computed));
     }
   });
 
-  // A tile whose stream and view its device no longer offers together (a new device, a mode change, a saved layout)
-  // takes an offer of its stream, else one with its view, else the first offer.
-  // A changed offer of the whole device first moves the tiles of the tab, so the tiles do not all take the same view.
   $effect(() => {
     const now = schema;
     if (now !== null && untrack(() => ops.onSchema(now))) {
@@ -74,25 +68,15 @@
     }
   });
 
-  /**
-   * The text of one choice in the view select: the view's label, and the stream's when the device has several.
-   *
-   * @param offer the (stream, view) pair
-   *
-   * @return the label
-   */
   function offerLabel(offer: { stream: string; view: string }): string {
     const view = views.find((candidate) => candidate.id === offer.view)?.label ?? offer.view;
     const named = (schema?.streams ?? []).find((candidate) => candidate.id === offer.stream);
     return streamCount > 1 ? `${view} · ${named?.label || offer.stream}` : view;
   }
 
-  /** Whether the tile's own (stream, view) is among the offers; a select needs the current value among its options. */
   const current = $derived(offers.some((offer) => offer.stream === tile.stream && offer.view === tile.view));
 
   const level = $derived(levelBadge(session.level, tile.stream));
-  // The calibration state of the tile's stream, from the frames' `uncalibrated` flag; the last frame itself is what
-  // the export actions write out — the frame on screen.
   let uncalibrated = $state(false);
   let frame = $state<DecodedFrame | null>(null);
   $effect(() => {
@@ -106,7 +90,6 @@
     });
   });
 
-  /** Drops the measurement or marker kind the stream's data can no longer answer, as after a change to a zero span. */
   function dropUnsuited(id: string, next: DecodedFrame): void {
     const measure = measureOf(session);
     const patch = unsuited(measure.of(id), dataKind(schema, stream, next.header.x.unit ?? ""));
@@ -118,7 +101,6 @@
   const isVna = $derived(tile.view.startsWith("vna_"));
   const csvTile = $derived(tile.view === "trace" || tile.view.startsWith("iq_") || isVna);
   const touchstone = $derived<TouchstonePlan>(frame === null ? { kind: null, reason: null, reflection: "", leftOut: [] } : touchstonePlan(frame));
-  // Why the Touchstone action cannot run: no frame, or a frame that fits no kind. Empty when it can run.
   const touchstoneReason = $derived(frame === null ? "no frame yet" : touchstone.kind === null ? (touchstone.reason ?? "the frame fits no kind") : "");
   const touchstoneTitle = $derived(
     touchstoneReason !== ""
@@ -128,7 +110,6 @@
         : `Export Touchstone (.${touchstone.kind === "s2p" ? "s2p" : "s1p"})`,
   );
 
-  /** The CSV input of the frame on screen: the memories and the stream settings the export reads. */
   function csvInput(frame: DecodedFrame): CsvInput {
     const measure = measureOf(session);
     const settings = measure.of(tile.stream);
@@ -149,14 +130,12 @@
     };
   }
 
-  // The CSV plan of the frame on screen: null without a frame or on a tile that exports none. The action disables
-  // itself on its reason, which the wrapper's title shows and the button's label names for assistive technology.
+  // A disabled button shows its reason in the title and the label.
   const csv = $derived(csvTile && frame !== null ? csvPlan(csvInput(frame)) : null);
   const csvReason = $derived(frame === null ? "no frame yet" : (csv?.reason ?? ""));
   const csvTitle = $derived(csvReason === "" ? "Export CSV" : `Export CSV — ${csvReason}`);
   const csvDisabled = $derived(csvReason !== "");
 
-  /** The CSV of the frame on screen: the columns the tile draws under a comment block naming device, stream and time. */
   function exportCsv(): void {
     if (frame === null) {
       return;
@@ -164,7 +143,6 @@
     downloadBlob(new Blob([tileCsvText(csvInput(frame))], { type: "text/csv" }), exportFileName(session.deviceName, tile.stream, frame.header.time, "csv"));
   }
 
-  /** The Touchstone of the frame on screen: the raw complex data as layer 2 delivered it, .s1p or .s2p as the frame's channels allow, with the active processing named in its `!` header. */
   function exportTouchstone(): void {
     if (frame === null || touchstone.kind === null) {
       return;
@@ -173,7 +151,6 @@
     downloadBlob(new Blob([text], { type: "text/plain" }), exportFileName(session.deviceName, tile.stream, frame.header.time, touchstone.kind));
   }
 
-  /** What the tile shows, for a picture of it; null while it has no data. */
   function picture(): TilePicture | null {
     const drawn = viewTools?.picture() ?? null;
     if (drawn === null || schema === null) {
@@ -185,7 +162,6 @@
   // svelte-ignore state_referenced_locally
   onDestroy(ops.onPicture(picture));
 
-  /** The picture of the tile as a PNG, everything that was measured in it. */
   async function exportPng(): Promise<void> {
     const time = picture()?.frame.header.time;
     const blob = time === undefined ? null : await pictureBlob(() => [picture()!], session.client.server);
@@ -194,14 +170,14 @@
     }
   }
 
-  // No current data on the plot: nothing yet, or only what was swept before the last write.
+  // Nothing yet, or only what was swept before the last write.
   const outdated = $derived(frame === null || isStale(frame.header.settings_sequence, session.lastWriteSequence));
 
   // The views key their held axis ranges by their tile, so a remount (a group, another workspace tab) keeps them.
   // svelte-ignore state_referenced_locally
   setContext("tileId", tile.id);
 
-  // What the view of this tile adds to the tool row; a fresh view sets it before the old one takes its own back.
+  // A fresh view sets it before the old one takes its own back.
   let viewTools = $state.raw<TileTools | null>(null);
 
   setContext<TileExports>("exports", {
@@ -217,12 +193,10 @@
 
   const onSettings = (patch: Record<string, JsonValue>): void => ops.onPatch({ settings: { ...tile.settings, ...patch } });
 
-  // The device list of the header: a button with the readable name (ellipsized, the full name on hover) whose popup
-  // lists the open devices; a press outside it or Escape closes the popup, and Escape returns the focus to the button.
   let devPop = $state(false);
   let devBtn = $state<HTMLButtonElement | undefined>(undefined);
   const deviceName = $derived(ops.devices.find((candidate) => candidate.address === tile.device)?.name ?? session.deviceName);
-  // The row has room for the model; the serial stands beside it only where two open devices share the model.
+  // The serial only where two open devices share the model.
   const shortName = $derived.by(() => {
     const model = deviceName.split(" · ")[0];
     return ops.devices.filter((device) => device.name.split(" · ")[0] === model).length > 1 ? deviceName : model;
@@ -232,8 +206,7 @@
       devPop = false;
     }
   }
-  // Escape closes the popup from anywhere and returns the focus to the button; it stops there, so a rail open behind
-  // the popup does not hide as well.
+  // Stops here, so a rail open behind the popup does not hide as well.
   function onDocKeydown(event: KeyboardEvent): void {
     if (devPop && event.key === "Escape") {
       devPop = false;
@@ -245,13 +218,12 @@
     window.addEventListener("mousedown", onDocMousedown);
     window.addEventListener("keydown", onDocKeydown);
   });
-  // The markers, traces, limits and measurement an earlier page left on this device, once its streams are known.
   $effect(() => {
     if (session.schema !== null && session.listed !== null) {
       untrack(() => void measureOf(session).restore());
     }
   });
-  // While the popup is open the other devices' sessions are held, to leave out those with nothing to plot.
+  // Held to leave out the devices with nothing to plot.
   let listedSessions = $state<Record<string, DeviceSession>>({});
   $effect(() => {
     if (!devPop) {
@@ -275,7 +247,6 @@
 
   let handle = $state<ReturnType<typeof TileHandle> | undefined>(undefined);
 
-  /** Moves the focus to this tile when it is pressed or when focus enters it. */
   const focus = (): void => {
     if (!ops.focused) {
       ops.onFocus();
@@ -285,13 +256,13 @@
 
 {#snippet exports(close: () => void)}
   {#if csvTile}
-    <!-- The title sits on the wrapper — a disabled button shows no tooltip of its own — and the label carries the reason, so assistive technology reads it. -->
+    <!-- A disabled button shows no tooltip of its own. -->
     <span title={csvTitle}>
       <button data-offline aria-label={`Export CSV of tile ${ops.index}${csvReason === "" ? "" : ` — ${csvReason}`}`} disabled={csvDisabled} onclick={() => { close(); exportCsv(); }}>CSV</button>
     </span>
   {/if}
   {#if isVna}
-    <!-- The title sits on the wrapper: a disabled button shows no tooltip of its own; the label carries the reason, and the title the s1p note on what it leaves out. -->
+    <!-- A disabled button shows no tooltip of its own. -->
     <span title={touchstoneTitle}>
       <button data-offline aria-label={`Export Touchstone of tile ${ops.index}${touchstone.kind === null ? ` — ${touchstoneReason}` : ""}`} disabled={touchstone.kind === null} onclick={() => { close(); exportTouchstone(); }}>
         {touchstone.kind === null ? "Touchstone" : `Touchstone (.${touchstone.kind})`}
@@ -354,7 +325,7 @@
             </button>
           {/each}
           {#if !ops.devices.some((device) => device.address === tile.device)}
-            <!-- The tile's own device when the list does not name it (a not-yet-listed open device). -->
+            <!-- The list may not name it yet. -->
             <button role="option" aria-selected="true" title={session.deviceName} onclick={() => (devPop = false)}>
               {session.deviceName}
             </button>
@@ -416,7 +387,7 @@
           {#if viewTools?.extra !== undefined}
             <span class="view-tools narrow-only">{@render viewTools.extra()}<hr /></span>
           {/if}
-          <!-- A narrow tile has no Export key: its entries are here. -->
+          <!-- A narrow tile has no Export key. -->
           <span class="narrow-only">{@render exports(close)}<hr /></span>
         {/if}
         <button aria-label="Close tile {ops.index}" disabled={!ops.canClose} onclick={() => { close(); ops.onClose(); }}>Close tile</button>
@@ -436,7 +407,7 @@
     {:else if !accepted || View === undefined}
       <p>{tile.view} cannot show {stream.id}</p>
     {:else}
-      <!-- a view reads one stream; another one gets a fresh view, not the last stream's frame -->
+      <!-- Another stream gets a fresh view, not the last stream's frame. -->
       {#each stream === undefined ? [] : [stream] as shown (shown.id)}
         <View {session} stream={shown} settings={tile.settings} {onSettings} {scheme} view={tile.view} />
       {/each}
@@ -499,7 +470,6 @@
     color: var(--text-dim);
     text-align: center;
   }
-  /* Which tile the keys act on: said only where there is another one. */
   .tile.focused.many {
     border-color: var(--accent);
   }
@@ -507,7 +477,6 @@
   .view-tools.narrow-only {
     display: none;
   }
-  /* One row from two plots side by side up: the device name gives way. */
   @container (width >= 480px) {
     .tile .thead,
     .tile .right,
@@ -550,7 +519,6 @@
     background: color-mix(in srgb, var(--ok) 12%, transparent);
     color: var(--ok);
   }
-  /* One tool row: the device name gives way first; where the tools still do not fit, they take a row of their own. */
   .thead {
     display: flex;
     flex-wrap: wrap;
@@ -599,8 +567,6 @@
   .view-tools :global(select) {
     color: var(--text);
   }
-  /* The device list: a button wide enough for the instrument name, an ellipsis for a longer one and its full name on
-     hover; the arrow makes it read as a list. */
   .devlist {
     position: relative;
     min-width: 0;

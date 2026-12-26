@@ -1,5 +1,3 @@
-// The device model: what a Value can hold, how addresses are parsed, how transport errors map, and how a plugin module is
-// loaded and refused.
 #include <cstdint>
 #include <ostream>
 #include <string>
@@ -100,7 +98,6 @@ TEST(DeviceAddress, ParseAddressRejectsAnAddressWithoutPlugin) {
   }
 }
 
-// Parts the address grammar demands: a locator, and a key=value after every '?' or '&'.
 TEST(DeviceAddress, ParseAddressRejectsAnIncompleteAddress) {
   for(auto const &address : {"sim:x?a=1&", "sim:x?a=1&&b=2", "sim:x?=1", "sim:x?noequals", "sim:", "sim:x?"}) {
     auto const parsed = parse_address(address);
@@ -109,7 +106,7 @@ TEST(DeviceAddress, ParseAddressRejectsAnIncompleteAddress) {
   }
 }
 
-// One row of the mapping table; PrintTo names the instance in the test output.
+// PrintTo names the instance in the test output.
 struct StatusMapCase {
   Status status;
   Code code;
@@ -139,7 +136,7 @@ TEST(DevicePlugin, ALibraryLoadsATestModuleAndCreatesItsDriver) {
   auto &driver = (*library)->driver();
   EXPECT_EQ(driver.name(), "device_test");
   EXPECT_TRUE(driver.discover({}).empty());
-  EXPECT_EQ(&driver, &(*library)->driver()); // the driver is created once
+  EXPECT_EQ(&driver, &(*library)->driver());
 }
 
 TEST(DevicePlugin, ALibraryRefusesAModuleWithAnotherAbiVersion) {
@@ -147,7 +144,6 @@ TEST(DevicePlugin, ALibraryRefusesAModuleWithAnotherAbiVersion) {
   ASSERT_FALSE(library.has_value());
   EXPECT_EQ(library.error().code, Code::unsupported);
   std::string const &message = library.error().message;
-  // The message names the field and both values, each labelled with its side.
   EXPECT_NE(message.find("abi_version: plugin " + std::to_string(abi_version + 1) + ", server " + std::to_string(abi_version)), std::string::npos)
       << message;
 }

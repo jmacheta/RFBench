@@ -1,5 +1,4 @@
-// Fuzz target: the number and integer parsers of the driver's text (sensor values, setting strings). The first byte
-// picks the parser, the rest is the text.
+// The first byte picks the parser, the rest is the text.
 #include "soapy_internal.hpp"
 
 #include <cstddef>
@@ -10,7 +9,7 @@
 using namespace rfbench::plugins::soapy;
 
 extern "C" int LLVMFuzzerTestOneInput(std::uint8_t const *data, std::size_t size) {
-  std::string const text(data, data + size); // the input as bytes of text
+  std::string const text(data, data + size);
   if(size == 0) {
     return 0;
   }

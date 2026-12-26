@@ -27,11 +27,7 @@ class LibreCalDevice final : public device::Device {
 public:
   explicit LibreCalDevice(std::unique_ptr<transport::Stream> stream) : stream{std::move(stream)} {}
 
-  /**
-   * Reads identity, port count, coefficient sets and every value; sends queries only.
-   *
-   * @return nothing, or why this is no LibreCAL the plugin drives
-   */
+  /** Sends queries only; fails when this is no LibreCAL the plugin drives. */
   [[nodiscard]] device::Result<void> open(device::Host &host, device::Progress &progress);
 
   [[nodiscard]] device::Schema schema() override { return current_schema; }
@@ -42,18 +38,13 @@ public:
   [[nodiscard]] device::Result<void> acquire(device::Sink &sink) override;
 
 private:
-  /**
-   * One command and its one reply line. A command is only sent when the previous reply was taken: the firmware holds one
-   * line, so it loses all but one of pipelined commands.
-   *
-   * @return the reply without its line end
-   */
+  /** Sent only when the previous reply was taken: the firmware holds one line and loses all but one of pipelined commands. */
   [[nodiscard]] device::Result<std::string> ask(std::string_view command, device::Progress &progress);
-  // The next reply line without its end; a failure marks the input stale, so the next command first drains it.
+  // A failure marks the input stale, so the next command first drains it.
   [[nodiscard]] device::Result<std::string> line(device::Progress &progress);
-  // Fetches one coefficient file, nullopt when the set has none.
+  // nullopt when the set has no such file.
   [[nodiscard]] device::Result<std::optional<device::Table>> fetch(std::string const &name, device::Progress &progress);
-  // Reads one value from the device into its copy; values the plugin keeps itself need no command.
+  // Values the plugin keeps itself need no command.
   [[nodiscard]] device::Result<void> refresh(device::Id const &id, device::Progress &progress);
   [[nodiscard]] device::Value value_of(device::Id const &id) const;
 
@@ -69,7 +60,6 @@ private:
   std::map<device::Id, device::Table> tables; // the coefficient tables read so far, of coefficient_set
 };
 
-// The schema of a module with `ports` ports and the coefficient sets `sets`.
 [[nodiscard]] device::Schema build_schema(std::string label, std::size_t ports, std::vector<std::string> const &sets);
 
 } // namespace rfbench::plugins::librecal

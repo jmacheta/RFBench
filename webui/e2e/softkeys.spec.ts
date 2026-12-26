@@ -1,10 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { card, openSim, openGroup, showRail } from "./helpers";
 
-// The device panel and its sections: the panel is docked beside the plots and collapses to a strip; a
-// section's fields open inside their card, and the card scrolls instead of the page. The viewport is the
-// 1280×800 of the requirement; every wait stays within 10 s (playwright.config.ts).
-
 test.use({ viewport: { width: 1280, height: 800 } });
 
 test("the panel lies beside the plots, and « collapses it to a strip that stays over a reload", async ({ page }) => {
@@ -34,7 +30,6 @@ test("several chips of a card stay open side by side", async ({ page }) => {
   await openSim(page);
   await openGroup(page, "Frequency");
   await expect(page.getByLabel("Center", { exact: true })).toBeVisible();
-  // The fields of the closed chips are not rendered.
   await expect(page.getByLabel("RBW", { exact: true })).toHaveCount(0);
   await openGroup(page, "Bandwidth");
   await expect(page.getByLabel("RBW", { exact: true })).toBeVisible();
@@ -50,13 +45,12 @@ test("the same chip again and Escape close the open fields", async ({ page }) =>
   await expect(page.getByLabel("Center", { exact: true })).toHaveCount(0);
   await openGroup(page, "Sweep");
   await openGroup(page, "Frequency");
-  // Escape closes the chip opened last, then the next one.
+  // The section opened last closes first, the rail last.
   await page.keyboard.press("Escape");
   await expect(page.getByLabel("Center", { exact: true })).toHaveCount(0);
   await expect(page.getByLabel("Sweep time", { exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByLabel("Sweep time", { exact: true })).toHaveCount(0);
-  // Escape closed the chips first; the rail still stands over the plots.
   await expect(page.locator(".rail")).toBeVisible();
 });
 
@@ -84,13 +78,12 @@ test("the Details chip is gone", async ({ page }) => {
 
 test("the device view has no vertical scroll at 1280x800", async ({ page }) => {
   await openSim(page);
-  // The layout is final once uPlot has built the canvas: the plot fills the space the view leaves it.
+  // The layout is final once uPlot has built the canvas.
   await page.waitForFunction(() => {
     const canvas = document.querySelector('[data-stream="spectrum"] canvas') as HTMLCanvasElement | null;
     return canvas !== null && canvas.width > 0;
   });
-  // The page never scrolls and nothing is clipped: the document, the screen and the plot zone all fit their box (the
-  // rail is the one region allowed to scroll).
+  // The rail is the one region allowed to scroll.
   const overflow = await page.evaluate(() => {
     const screen = document.querySelector(".device-screen") as HTMLElement;
     const plot = document.querySelector(".plot-zone") as HTMLElement;
@@ -110,7 +103,6 @@ test("the status strip shows a running operation with every chip closed", async 
   // Self test carries no tag, so the Setup chip holds it.
   await openGroup(page, "Setup");
   await page.getByRole("button", { name: "Self test" }).click();
-  // The chip closes again, and the strip in the card keeps showing the operation.
   await page.keyboard.press("Escape");
   await expect(page.getByRole("button", { name: "Self test", exact: true })).toHaveCount(0);
   const strip = page.getByRole("status", { name: "Operation status" });
@@ -121,7 +113,7 @@ test("the status strip shows a running operation with every chip closed", async 
 });
 
 test("a chip with more fields than fit scrolls in the rail, not on the page", async ({ page }) => {
-  // A viewport too short for the open chip's fields: the rail's card column is the scroller.
+  // Too short for the open chip's fields: the rail's card column scrolls.
   await page.setViewportSize({ width: 1280, height: 300 });
   await openSim(page);
   await openGroup(page, "Setup");

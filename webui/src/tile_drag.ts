@@ -1,4 +1,4 @@
-/** How far the pointer goes before a press on a title bar or a tab becomes a drag, in CSS pixels. */
+/** CSS pixels the pointer goes before a press becomes a drag. */
 const drag_start = 5;
 
 export interface DragHandlers {
@@ -7,14 +7,7 @@ export interface DragHandlers {
   end: () => void; // after a drop, and when the drag is given up
 }
 
-/**
- * Follows a press that may become a drag. A press on a control of the bar, other than one marked `data-drag`, stays that
- * control's. Escape, a lost pointer and a window that loses the focus give the drag up; a drag that happened swallows the
- * click its release makes.
- *
- * @param event the pointerdown
- * @param handlers what the drag does
- */
+/** A press on a control of the bar stays that control's, unless it is marked `data-drag`. */
 export function followDrag(event: PointerEvent, handlers: DragHandlers): void {
   const control = event.target instanceof Element ? event.target.closest("button, select, input, label, [popover], [role=listbox]") : null;
   if (event.button !== 0 || (control !== null && !control.hasAttribute("data-drag"))) {

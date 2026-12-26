@@ -6,7 +6,6 @@ import type { DecodedFrame, ProtocolClient } from "./protocol";
 import { SessionPool, type DeviceSession } from "./session.svelte";
 import { timeBoxRule } from "./vna";
 
-/** A frame header with the given extra fields. */
 function frame(extra: Record<string, unknown> = {}): DecodedFrame {
   return {
     header: {
@@ -32,7 +31,7 @@ function frame(extra: Record<string, unknown> = {}): DecodedFrame {
   } as DecodedFrame;
 }
 
-/** A frame message the way the server encodes one: the header JSON, pad to 4 bytes, then two float32 samples. */
+/** As the server encodes one: the header JSON, pad to 4 bytes, then two float32 samples. */
 function frameFile(extra: Record<string, unknown> = {}): string {
   const header = {
     device: "d1",
@@ -68,7 +67,7 @@ function frameFile(extra: Record<string, unknown> = {}): string {
   return btoa(text);
 }
 
-/** One entry of the header's `traces`, the defaults under a patch. */
+/** The defaults under a patch. */
 function entry(patch: Partial<TraceEntry>): TraceEntry {
   return { id: 1, source: "t", mode: "average", average_count: 10, count: 1, sweeps: 1, ...patch };
 }
@@ -77,13 +76,12 @@ function header(patch: Partial<MeasureHeader>): MeasureHeader {
   return { traces: [entry({})], trace_mode: "average", average_count: 10, count: 1, sweeps: 1, markers: [], ...patch };
 }
 
-/** Gives a session a stream `spectrum` with these channels. */
 function withChannels(session: DeviceSession, channels = ["trace[1]", "trace[2]"]): DeviceSession {
   session.schema = { parameters: [], streams: [{ id: "spectrum", channels }] };
   return session;
 }
 
-/** The measure state of a device with two traces, and the layer-2 requests it sends. */
+/** With the layer-2 requests it sends. */
 function recorded() {
   const sent: { method: string; params: Record<string, unknown> }[] = [];
   const client = {
@@ -601,7 +599,7 @@ describe("markers and frames", () => {
     ];
     const headerWith = (ids: number[]) => header({ traces: ids.map((id) => entry({ id, source: `t${id}` })) });
     const channelIds = ["t1", "t2", "u"];
-    // Trace 1 sits on the entry's position, trace 2 on its own; a blank trace reads the first channel with its source.
+    // A blank trace reads the first channel with its source.
     expect(readoutChannelIndex({ id: "M1", channel: "t1", found: true, unit: "dBm", warnings: [] }, { id: "M1", kind: "peak", trace_no: 1 }, channelIds, headerWith([1, 2]), traces, "t1")).toBe(0);
     expect(readoutChannelIndex({ id: "M2", channel: "t2", found: true, unit: "dBm", warnings: [] }, { id: "M2", kind: "peak", trace_no: 2 }, channelIds, headerWith([1, 2]), traces, "t1")).toBe(1);
     expect(readoutChannelIndex({ id: "M3", channel: "u", found: true, unit: "dBm", warnings: [] }, { id: "M3", kind: "peak", trace_no: 3 }, channelIds, headerWith([1, 2]), traces, "t1")).toBe(2);
@@ -625,8 +623,7 @@ describe("markers and frames", () => {
 });
 
 describe("device traces", () => {
-  // A device whose schema gives its traces readable settings: trace[1] through the stream's detector and mode,
-  // trace[2] through its own detector.
+  // trace[1] has the stream's detector and mode, trace[2] its own detector.
   const analyzer = {
     parameters: [
       { id: "detector", tag: "spectrum.detector", type: "choice", choices: [{ id: "pos", label: "Positive peak" }] },
@@ -725,7 +722,6 @@ describe("measure header", () => {
   });
 });
 
-// The measurement results: one readout of each kind, with the fields the tests read.
 function readout(over: Partial<MeasurementReadout>): MeasurementReadout {
   return { id: "channel_power", unit: "dBm", warnings: [], ...over };
 }
@@ -1004,7 +1000,7 @@ describe("zero-span measurements", () => {
       lines: [{ x: 0.002 }, { x: 0.004 }],
       marks: [],
     });
-    // A gate with one edge, or the default gate, draws the missing edge at the frame's extent.
+    // A missing edge is drawn at the frame's extent.
     expect(measurementArt(readout({ id: "gate", value: -10 }), { id: "gate", gate_start: 0.002 }, 0, 0.1)).toEqual({
       bands: [{ from: 0.002, to: 0.1 }],
       lines: [{ x: 0.002 }, { x: 0.1 }],
@@ -1027,7 +1023,7 @@ describe("zero-span measurements", () => {
   });
 });
 
-// A limit line across 1–2 MHz from −40 to −20 dBm, upper and linear by default.
+// 1–2 MHz from −40 to −20 dBm, upper and linear by default.
 function limit(over: Partial<LimitSetting> = {}): LimitSetting {
   return { id: "L1", kind: "upper", points: [{ x: 1e6, y: -40 }, { x: 2e6, y: -20 }], interp: "lin", unit: "dBm", ...over };
 }
@@ -1077,7 +1073,7 @@ describe("limit lines", () => {
     };
     expect(worstLimit(report)).toEqual({ passed: false, worst: -10, unit: "dB" });
     expect(worstLimit({ passed: true, lines: [{ id: "L1", name: "", reason: "skipped" }] })).toBe(null);
-    // An SWR of +∞ against an upper line: the worst margin reads −inf and the corner shows −∞.
+    // An SWR of +∞ against an upper line.
     expect(worstLimit({ passed: false, lines: [{ id: "L1", name: "", reason: "", passed: false, worst_margin: "-inf", worst_x: 0, ranges: [], unit: "" }] })).toEqual({ passed: false, worst: -Infinity, unit: "" });
   });
   it("names the failing lines in the badge's tooltip", () => {
@@ -1088,7 +1084,7 @@ describe("limit lines", () => {
   });
 });
 
-// The server's formats of one complex point at 1 GHz, Γ = 0.5·j: −6.02 dB, 90°, SWR 3, Z = 30 + j40 Ω, delay 1 ns.
+// One complex point at 1 GHz, Γ = 0.5·j: −6.02 dB, 90°, SWR 3, Z = 30 + j40 Ω, delay 1 ns.
 const server_formats: PointFormats = {
   logmag: -6.0206,
   mag: 0.5,
@@ -1107,18 +1103,17 @@ const server_formats: PointFormats = {
   delay: 1e-9,
 };
 
-// One ripple band across 1–2 GHz with a 0.5 limit.
+// 1–2 GHz with a 0.5 limit.
 function band(): RippleBandSetting {
   return { f1: 1e9, f2: 2e9, max: 0.5 };
 }
 
-// A ripple table R1 on trace 1 in log mag with one band.
+// On trace 1 in log mag with one band.
 function rippleTable(over: Partial<RippleTableSetting> = {}): RippleTableSetting {
   return { id: "R1", trace_no: 1, bands: [band()], ...over };
 }
 
 describe("S-parameter formats and ripple", () => {
-  // The corner's y of a complex marker in a tile's format, with the server's point formats.
   function row(format: string | undefined, over: Partial<PointFormats> = {}): { y: string; yu: string } {
     const rows = cornerRows([{ id: "M1", channel: "s11", found: true, unit: "", x: 1e9, y: { re: 0, im: 0.5 }, formats: { ...server_formats, ...over }, warnings: [] }],
       "Hz",
@@ -1200,8 +1195,8 @@ describe("the time domain's distance and the cable loss", () => {
     expect(distanceOfSeconds(secondsOfDistance(2.5, 1, false), 1, false)).toBeCloseTo(2.5, 12);
   });
   it("converts the typed start and stop with the rule the Distance switch and channel give", () => {
-    // The boxes in metres follow the tile's Distance switch, and the rule the shown channel's kind gives: a 2 m
-    // reflection is the round trip 2·d/(vf·c), the same text on an S21 tile the one-way delay, half the seconds.
+    // The boxes in metres follow the tile's Distance switch and the shown channel's kind: the same text on an S21 tile is half the
+    // seconds of an S11 one.
     const reflection = timeBoxRule(true, "s11");
     const transmission = timeBoxRule(true, "s21");
     expect(secondsOfDistance(2, 0.66, reflection.reflection)).toBeCloseTo((2 * 2) / (0.66 * speed_of_light), 15);
@@ -1209,8 +1204,7 @@ describe("the time domain's distance and the cable loss", () => {
     expect(distanceOfSeconds((2 * 2) / (0.66 * speed_of_light), 0.66, reflection.reflection)).toBeCloseTo(2, 12);
   });
   it("reads the time domain view's notice from the frame header", () => {
-    // The reason reads as the view's empty-state text, the warnings in the readout corner; a header without a time
-    // domain result reads empty.
+    // The reason is the view's empty-state text, the warnings go to the readout corner.
     const readout: TimeDomainReadout = {
       mode: "bandpass",
       reason: "",

@@ -1,5 +1,3 @@
-// The entry of every check: the opt-outs, and the dispatch to the check that does the work.
-
 #include "rfbench/conformance/suite.hpp"
 
 #include <gtest/gtest.h>

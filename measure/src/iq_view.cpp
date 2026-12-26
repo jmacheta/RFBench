@@ -1,6 +1,3 @@
-// The views of an IQ stream over time: mix to the offset, filter and decimate, then reduce a capture to the envelopes of
-// I, Q, amplitude, frequency and phase and to the points of the constellation.
-
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -124,8 +121,7 @@ inline float dot(float const *taps, float const *values, std::size_t count) {
 }
 // NOLINTEND(readability-identifier-length, readability-magic-numbers)
 
-// The filter without decimation over all outputs, out[n] = sum taps[k] values[n + k]. The taps are symmetric about
-// their largest, so two samples share each product; the loops over the outputs vectorize.
+// out[n] = sum taps[k] values[n + k]. The taps are symmetric, so two samples share each product; the loops over the outputs vectorize.
 void filter_every_sample(std::vector<float> const &taps, float const *values, std::vector<float> &out) {
   auto const middle = static_cast<std::size_t>(std::ranges::max_element(taps) - taps.begin());
   float *const sums = out.data();
@@ -153,7 +149,7 @@ void filter_every_sample(std::vector<float> const &taps, float const *values, st
   }
 }
 
-// The smallest and largest value of each bucket of one quantity, and where in the capture each came.
+// And where in the capture each came.
 struct Envelope {
   struct Bucket {
     float low = std::numeric_limits<float>::max();
@@ -163,7 +159,6 @@ struct Envelope {
   };
   std::vector<Bucket> buckets;
 
-  // Takes the values from the capture's output `first` on, all of them in bucket `index`.
   void add(std::size_t index, float const *values, std::size_t count, std::uint32_t first) {
     Bucket &bucket = buckets[index];
     float low = bucket.low;
@@ -182,7 +177,7 @@ struct Envelope {
     }
   }
 
-  // The points of the trace: each bucket's two extremes in the order they came, or its one value.
+  // Each bucket's two extremes in the order they came, or its one value.
   [[nodiscard]] std::vector<float> points(bool pairs) const {
     std::vector<float> result;
     result.reserve(buckets.size() * (pairs ? 2 : 1));
@@ -300,7 +295,7 @@ struct IqView::State {
     clear_capture();
   }
 
-  // The longest capture at the output rate.
+  // At the output rate.
   [[nodiscard]] double longest() const {
     double const out_rate = input.rate / static_cast<double>(decimation);
     return spec.demod == Demod::off ? max_span : std::min(max_span, static_cast<double>(max_demod_outputs) / out_rate);
@@ -339,7 +334,7 @@ struct IqView::State {
     clear();
   }
 
-  // Appends `count` samples, at most a chunk, mixed down by the offset.
+  // At most a chunk.
   void mix(std::complex<float> const *samples, std::size_t count) {
     std::size_t const held = line_re.size();
     line_re.resize(held + count);
@@ -364,7 +359,7 @@ struct IqView::State {
     }
   }
 
-  // The outputs the line now holds enough samples for, into out_re and out_im.
+  // Into out_re and out_im.
   void filter() {
     out_re.clear();
     out_im.clear();
@@ -394,7 +389,6 @@ struct IqView::State {
     line_start -= passed;
   }
 
-  // Adds the new outputs to the envelopes and the constellation.
   void reduce() {
     std::size_t count = out_re.size();
     if(count == 0) {
@@ -465,7 +459,6 @@ struct IqView::State {
     }
   }
 
-  // The frame of one computed stream of the finished capture, without its channels.
   [[nodiscard]] std::shared_ptr<device::Frame> frame_of(device::Frame const &block, device::Schema const &schema, std::string_view suffix,
                                                         std::size_t points, double stop) const {
     auto frame = std::make_shared<device::Frame>();
@@ -539,7 +532,6 @@ struct IqView::State {
     lost = false;
   }
 
-  // The demodulated signal and its spectrum, with their numbers in both frames' `info`.
   void finish_demod(device::Frame const &block, device::Schema const &schema, std::vector<std::shared_ptr<device::Frame const>> &out, bool volts,
                     double span) const {
     auto const result = demodulate(demod_samples, input.rate / static_cast<double>(decimation), spec, bandwidth, volts);
@@ -557,7 +549,7 @@ struct IqView::State {
     auto time = frame_of(block, schema, demod_suffix, points, span * static_cast<double>(points - 1) / static_cast<double>(points));
     time->channels.push_back(device::Channel{.id = "demod", .unit = unit, .data = envelope.points(pairs)});
 
-    // The spectrum with at most max_audio_points points: the largest bin of each.
+    // At most max_audio_points points: the largest bin of each.
     std::size_t const bins = result.spectrum.size();
     std::size_t const size = std::min(bins, max_audio_points);
     std::vector<float> levels(size, std::numeric_limits<float>::lowest());

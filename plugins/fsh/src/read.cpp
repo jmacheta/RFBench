@@ -1,6 +1,3 @@
-// The read, the single_sweep action and the marker result actions of the fsh plugin: the values as read, the re-queries
-// a read triggers, the mode switch out of another instrument mode, and the three device marker results.
-
 #include "fsh_internal.hpp"
 
 #include <algorithm>
@@ -27,13 +24,12 @@ constexpr std::string_view settings_query =
     "FREQ:CENT?;:FREQ:SPAN?;:BAND?;:BAND:AUTO?;:BAND:VID?;:BAND:VID:AUTO?;:DET?;:DISP:TRAC:MODE?;:SWE:COUN?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:"
     "Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?;:DISP:TRAC:"
     "Y?;:UNIT:POW?;:FREQ:OFFS?;:DISP:TRAC:Y:RPOS?;:DISP:TRAC:Y:SPAC?;:TRIG:LEV:VID?;:FREQ:CENT:STEP?";
-constexpr std::string_view transducer_dir = "\\Public\\Transducers";                                       // the factor directory
-constexpr std::string_view gps_state_query = "SYST:POS:GPS?;:SYST:POS:GPS:CONN?;:SYST:POS:GPS:CORR:FREQ?"; // the state line, one round trip
-constexpr std::string_view gps_position_query =
-    "SYST:POS:VAL?;:SYST:POS:LAT?;:SYST:POS:LONG?;:SYST:POS:ALT?;:SYST:POS:GPS:SAT?;:SYST:POS:GPS:QUAL?"; // the position line, sent only while on and
-                                                                                                          // connected
+constexpr std::string_view transducer_dir = "\\Public\\Transducers";
+constexpr std::string_view gps_state_query = "SYST:POS:GPS?;:SYST:POS:GPS:CONN?;:SYST:POS:GPS:CORR:FREQ?"; // one round trip
+// Sent only while the receiver is on and connected.
+constexpr std::string_view gps_position_query = "SYST:POS:VAL?;:SYST:POS:LAT?;:SYST:POS:LONG?;:SYST:POS:ALT?;:SYST:POS:GPS:SAT?;:SYST:POS:GPS:QUAL?";
 
-// A string reply without its surrounding quotes and whitespace: `""` for no factor selected, `"label"` for one.
+// `""` for no factor selected, `"label"` for one
 std::string_view unquote(std::string_view text) {
   text = trim(text);
   if(text.size() >= 2 && text.front() == '"' && text.back() == '"') {
@@ -42,7 +38,7 @@ std::string_view unquote(std::string_view text) {
   return trim(text);
 }
 
-// The ids whose value shapes the measured data: everything but the mode, the watch state, the readings and the GPS ids.
+// Everything but the mode, the watch state, the readings and the GPS ids.
 bool is_spectrum_id(std::string_view id) {
   return id != "mode" && id != "continuous" && id != "options" && id != "power_source" && id != "battery_percent" && id != "sweep.points" &&
          !id.starts_with("correction.transducer") && !id.starts_with("gps.") && !id.starts_with("position.");
@@ -50,8 +46,7 @@ bool is_spectrum_id(std::string_view id) {
 
 } // namespace
 
-// What a read must re-query on the device for the ids it was asked for; an id the mode's schema does not carry ends the
-// read.
+// An id the mode's schema does not carry ends the read.
 Result<ReadPlan> FshDevice::plan_read(std::vector<Id> const &wanted) const {
   ReadPlan plan;
   for(Id const &id : wanted) {
@@ -62,7 +57,7 @@ Result<ReadPlan> FshDevice::plan_read(std::vector<Id> const &wanted) const {
     plan.mode = plan.mode || id == "mode";
     plan.power = plan.power || id == "power_source" || id == "battery_percent";
     if(mode == "network_analyzer") {
-      // The ids the plugin's copy answers (`is_spectrum_id` is false for them) need no query; the rest share the settings query.
+      // The ids the plugin's copy answers need no query.
       plan.nan_settings = plan.nan_settings || is_spectrum_id(id);
     } else {
       plan.settings = plan.settings || is_spectrum_id(id);
@@ -73,9 +68,7 @@ Result<ReadPlan> FshDevice::plan_read(std::vector<Id> const &wanted) const {
   return plan;
 }
 
-// The mode read: the `INST?` reply; a third mode ends the read, and a mode that differs from the copy updates it,
-// rebuilds the schema and re-plans the read for the new mode's values. The change goes unreported — the next acquire's
-// mode check reports it — so the read does not raise the sequence for it.
+// A changed mode rebuilds the schema and re-plans the read; the next acquire's mode check reports it. A third mode ends the read.
 Result<bool> FshDevice::sync_mode(std::vector<Id> &wanted, ReadPlan &plan) {
   auto const reply = read_mode();
   if(!reply.has_value()) {
@@ -90,7 +83,7 @@ Result<bool> FshDevice::sync_mode(std::vector<Id> &wanted, ReadPlan &plan) {
   }
   mode = *found;
   mode_unreported = true;
-  built_schema = build_schema(); // the new mode's ids; rebuilt again once its values are read
+  built_schema = build_schema(); // rebuilt again once its values are read
   wanted = readable_ids();
   auto replanned = plan_read(wanted);
   if(!replanned.has_value()) {
@@ -100,8 +93,7 @@ Result<bool> FshDevice::sync_mode(std::vector<Id> &wanted, ReadPlan &plan) {
   return true;
 }
 
-// The queries a read plan asks the device for: the mode's settings, the power, and in the analyzer mode the transducers
-// — the catalog on the read of every id, the state on a targeted read — and the GPS state line.
+// The transducer catalog only on the read of every id.
 Result<void> FshDevice::query_values(ReadPlan const &plan, bool full) {
   if(plan.nan_settings) {
     if(auto const ok = read_nan_settings(); !ok.has_value()) {
@@ -164,11 +156,11 @@ Result<Values> FshDevice::read(std::span<Id const> ids, Progress &progress) {
     return std::unexpected(ok.error());
   }
   if(synced) {
-    built_schema = build_schema(); // the schema is mode-dependent; it follows the values the new mode's read holds
+    built_schema = build_schema(); // the schema follows the values of the new mode
   }
   if(!synced &&
      !std::ranges::equal(before, shapes_now(), [](auto const &first, auto const &second) { return same_value(first.second, second.second); })) {
-    ++sequence; // a shaping value changed on the device; the position values are no shapes_data
+    ++sequence; // the position values are no shapes_data
   }
   Values out;
   for(Id const &id : wanted) {
@@ -203,8 +195,7 @@ Result<void> FshDevice::read_nan_settings() {
   return {};
 }
 
-// The values of the mode the copy holds: its settings, and on the first entry into the analyzer mode after an open in
-// the network analyzer mode the transducers and the GPS state, which the network analyzer mode does not answer.
+// The network analyzer mode answers no transducer or GPS query, so they are read on the first entry into the analyzer mode.
 Result<void> FshDevice::read_mode_values() {
   if(mode == "network_analyzer") {
     return read_nan_settings();
@@ -250,9 +241,7 @@ Result<void> FshDevice::read_power() {
 
 Result<std::string> FshDevice::read_mode() { return ask("INST?"); }
 
-// The state half of the transducer read: the two selections, then the state and unit of the selected factors in one
-// line. The state queries go only for a selected transducer: they get no reply while no factor is selected and hang the
-// connection.
+// The state queries go only for a selected transducer: without a factor they get no reply and hang the connection.
 Result<void> FshDevice::read_transducer_state() {
   std::size_t selected = 0;
   for(std::size_t const slot : iota(std::size_t{0}, transducer_count)) {
@@ -276,7 +265,7 @@ Result<void> FshDevice::read_transducer_state() {
     if(!transducers[slot].state) {
       continue;
     }
-    // The `;:` separator as in the settings query: the FSH drops a query that follows a bare `;`.
+    // The FSH drops a query that follows a bare `;`: the separator is `;:`.
     if(!line.empty()) {
       line += ";:";
     }
@@ -310,8 +299,7 @@ Result<void> FshDevice::read_transducer_state() {
   return {};
 }
 
-// The transducer read: the catalog (`MMEM:CDIR?`, `MMEM:CDIR`, `MMEM:CAT?`, `MMEM:CDIR` back, in the same round trip as
-// the catalog query), then the state.
+// The directory goes back in the same round trip as the catalog query.
 Result<void> FshDevice::read_transducers() {
   auto const dir = ask("MMEM:CDIR?");
   if(!dir.has_value()) {
@@ -322,7 +310,7 @@ Result<void> FshDevice::read_transducers() {
     return std::unexpected(sent.error());
   }
   auto parsed = ask("MMEM:CAT?").and_then([](std::string const &catalog) { return parse_fsh_transducer_catalog(catalog); });
-  auto const back = send("MMEM:CDIR '" + original + "'"); // also after a failed catalog: the directory goes back
+  auto const back = send("MMEM:CDIR '" + original + "'"); // also after a failed catalog
   if(!parsed.has_value()) {
     return std::unexpected(parsed.error());
   }
@@ -333,8 +321,7 @@ Result<void> FshDevice::read_transducers() {
   return read_transducer_state();
 }
 
-// The GPS read: the state line in every receiver state, then — while the receiver is on and connected — the position
-// line; the position copy resets while the receiver is off or not connected.
+// The position line only while the receiver is on and connected; else its copy resets.
 Result<void> FshDevice::read_gps() {
   auto const reply = ask(gps_state_query);
   if(!reply.has_value()) {
@@ -351,8 +338,7 @@ Result<void> FshDevice::read_gps() {
   return read_gps_position();
 }
 
-// The position line: sent only while the receiver is on and connected; a reply with `VAL?` `0` resets the copy to the
-// state `none` without coordinates.
+// Only while the receiver is on and connected; a `VAL?` of `0` resets the copy.
 Result<void> FshDevice::read_gps_position() {
   auto const reply = ask(gps_position_query);
   if(!reply.has_value()) {
@@ -366,8 +352,7 @@ Result<void> FshDevice::read_gps_position() {
   return {};
 }
 
-// The state line into the copy: the receiver, the connection and the correction; the position copy resets while the
-// receiver is off or the connection lost.
+// The position copy resets while the receiver is off or the connection lost.
 void FshDevice::apply_gps_state(FshGpsState const &state) {
   gps_state = state;
   if(!gps_state.receiver || !gps_state.connected) {
@@ -375,8 +360,7 @@ void FshDevice::apply_gps_state(FshGpsState const &state) {
   }
 }
 
-// The mode switch: the FSH is deaf for 12-16 s after INST SAN or INST NAN, so INST? is repeated until the target mode
-// answers.
+// The FSH is deaf for 12-16 s after INST SAN or INST NAN, so INST? is repeated until the target mode answers.
 Result<void> FshDevice::mode_switch(Progress &progress, std::string_view target) {
   auto const end = std::chrono::steady_clock::now() + options.mode_switch_limit;
   progress.busy_until(end, target == "SAN" ? "switching to the spectrum analyzer" : "switching to the network analyzer");

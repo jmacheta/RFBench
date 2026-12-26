@@ -1,6 +1,3 @@
-// The librevna plugin's pure functions, discovery and module. The fake device the other unit tests use is scripted from
-// the document, not recorded; no hardware is touched here.
-
 #include <cstdint>
 #include <cstring>
 #include <deque>
@@ -24,12 +21,11 @@ namespace {
 using namespace rfbench::librevna_test;
 using namespace rfbench::plugins::librevna;
 
-// A packet the plugin can send, built the way its builders do.
 Packet made_packet(PacketType type, std::vector<std::uint8_t> payload) { return Packet{.type = type, .payload = std::move(payload)}; }
 
 std::vector<std::uint8_t> ascii(std::string_view text) { return {text.begin(), text.end()}; }
 
-// The recordings of tests/data (made by the hardware tests), or nothing when they are not there yet.
+// Made by the hardware tests; none when they are not there yet.
 std::vector<std::filesystem::path> recordings() {
   std::vector<std::filesystem::path> files;
   for(auto const &entry : std::filesystem::directory_iterator{RFBENCH_UT_LIBREVNA_DATA}) {
@@ -41,7 +37,6 @@ std::vector<std::filesystem::path> recordings() {
   return files;
 }
 
-// The packet types a recording holds: what the plugin sends and what the device answers with.
 bool is_listed_for_replay(PacketType type) {
   switch(type) {
   case PacketType::RequestDeviceInfo:
@@ -70,7 +65,6 @@ bool is_listed_for_replay(PacketType type) {
   }
 }
 
-// The wire bytes of one recording line's "hex" field.
 std::vector<std::uint8_t> hex_bytes(std::string const &line) {
   auto const begin = line.find(R"("hex":")") + 7;
   auto const end = line.find('"', begin);
@@ -103,8 +97,7 @@ TEST(LibreVna, ALibreVnaLocatorRefusesEveryFaultyPartAndNamesIt) {
 }
 
 TEST(LibreVna, ACrcMatchesTheZlibCrc32) {
-  // The check values of CRC-32/ISO-HDLC: the zlib `crc32` answers them, and the firmware's CRC32 (FW Protocol.cpp:15)
-  // computes the same over header, length, type and payload.
+  // CRC-32/ISO-HDLC, as the firmware's CRC32 (FW Protocol.cpp:15) over header, length, type and payload.
   EXPECT_EQ(crc32({}), 0x00000000U);
   EXPECT_EQ(crc32(ascii("123456789")), 0xCBF43926U);
   auto const header = ascii(std::string_view{"\x5a\x08\x00\x07", 4}); // an empty SetIdle's bytes before its CRC
@@ -127,7 +120,7 @@ TEST(LibreVna, APacketRoundTripsThroughEncodeAndDecode) {
        made_packet(PacketType::VNADatapoint, std::vector<std::uint8_t>{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12})}) {
     auto const wire = encode_packet(packet.type, packet.payload);
     ASSERT_TRUE(wire.has_value()) << std::string{packet_name(packet.type)};
-    // The length field carries the whole packet, header and checksum included.
+    // The length covers the whole packet, header and checksum included.
     ASSERT_GE(wire->size(), 8U);
     EXPECT_EQ(wire->at(0), 0x5A);
     EXPECT_EQ(static_cast<unsigned>(wire->at(1)) | (static_cast<unsigned>(wire->at(2)) << 8U), wire->size());
@@ -146,7 +139,6 @@ TEST(LibreVna, ADecodeFollowsTheFirmwareRules) {
   auto const encoded = encode_packet(PacketType::SetIdle, {});
   ASSERT_TRUE(encoded.has_value());
   auto const &wire = *encoded;
-  // Garbage before the header is skipped.
   {
     PacketDecoder decoder;
     std::vector<std::uint8_t> stream{1, 2, 3};
@@ -156,20 +148,18 @@ TEST(LibreVna, ADecodeFollowsTheFirmwareRules) {
     ASSERT_TRUE(packet.has_value());
     EXPECT_EQ(packet->type, PacketType::SetIdle);
   }
-  // A length below 8 or above the bound skips one byte and resynchronises.
   {
     PacketDecoder decoder;
     std::vector<std::uint8_t> short_length{0x5A, 0x03, 0x00, 0x14, 0x00, 0x00, 0x00};
     decoder.feed(short_length);
     EXPECT_FALSE(decoder.next_packet().has_value());
-    std::vector<std::uint8_t> stream{0x5A, 0xFF, 0xFF}; // a length above 1024: skipped as one byte of the scan
+    std::vector<std::uint8_t> stream{0x5A, 0xFF, 0xFF}; // a length above 1024
     stream.insert(stream.end(), wire.begin(), wire.end());
     decoder.feed(stream);
     auto const packet = decoder.next_packet();
     ASSERT_TRUE(packet.has_value());
     EXPECT_EQ(packet->type, PacketType::SetIdle);
   }
-  // A CRC mismatch drops one byte and resynchronises.
   {
     PacketDecoder decoder;
     std::vector<std::uint8_t> broken = wire;
@@ -184,7 +174,7 @@ TEST(LibreVna, ADecodeFollowsTheFirmwareRules) {
     ASSERT_TRUE(packet.has_value());
     EXPECT_EQ(packet->type, PacketType::SetIdle);
   }
-  // A datapoint carries a zero CRC field: a nonzero one is refused, a zero one is accepted.
+  // A datapoint carries a zero CRC field.
   {
     auto const encoded_point = encode_packet(PacketType::VNADatapoint, std::vector<std::uint8_t>(12, 0));
     ASSERT_TRUE(encoded_point.has_value());
@@ -193,12 +183,11 @@ TEST(LibreVna, ADecodeFollowsTheFirmwareRules) {
     decoder.feed(datapoint);
     ASSERT_TRUE(decoder.next_packet().has_value());
     auto wrong = datapoint;
-    wrong.at(wrong.size() - 1) = 0x01; // the CRC field nonzero on a datapoint
+    wrong.at(wrong.size() - 1) = 0x01;
     PacketDecoder other;
     other.feed(wrong);
     EXPECT_FALSE(other.next_packet().has_value());
   }
-  // A partial packet stays buffered until the rest arrives.
   {
     PacketDecoder decoder;
     decoder.feed({wire.data(), wire.size() - 1});
@@ -208,16 +197,15 @@ TEST(LibreVna, ADecodeFollowsTheFirmwareRules) {
   }
 }
 
-// A DeviceInfo payload too short for the identity bytes is a device error, never a throw out of the plugin; the replay
-// path is the trust boundary that can carry one.
+// A replayed recording can carry one.
 TEST(LibreVna, AShortDeviceInfoPayloadIsAnErrorNotAThrow) {
-  std::vector<std::uint8_t> const payload{0x0E, 0x00, 0x01, 0x06, 0x05, 0x01}; // six bytes: the version and four of the five identity bytes
+  std::vector<std::uint8_t> const payload{0x0E, 0x00, 0x01, 0x06, 0x05, 0x01}; // the version and four of the five identity bytes
   auto const info = parse_device_info(payload);
   ASSERT_FALSE(info.has_value());
   EXPECT_EQ(info.error().code, Code::device_error);
 }
 
-// The never-send list in every spelling: the type numbers the firmware lists (FW Protocol.hpp:573).
+// FW Protocol.hpp:573
 TEST(LibreVna, TheNeverSendListIsRefusedInEveryPacketType) {
   std::vector<PacketType> all;
   for(int number = 0; number <= 34; ++number) {
@@ -235,9 +223,8 @@ TEST(LibreVna, TheNeverSendListIsRefusedInEveryPacketType) {
   }
 }
 
-// The scan: every packet the plugin can build passes the guard.
 TEST(LibreVna, EveryPacketThePluginCanBuildPassesTheGuard) {
-  SweepSettings sweep; // the builders with edge values
+  SweepSettings sweep;
   sweep.f_start = 0;
   sweep.f_stop = 6000000000;
   sweep.points = 4501;
@@ -280,7 +267,6 @@ TEST(LibreVna, EveryPacketThePluginCanBuildPassesTheGuard) {
   }
 }
 
-// The fields of the two settings packets, exactly as the firmware lays them out.
 TEST(LibreVna, TheSettingsPacketsCarryTheirBits) {
   SweepSettings const sweep{.f_start = 1000000000,
                             .f_stop = 1000000000,
@@ -295,7 +281,7 @@ TEST(LibreVna, TheSettingsPacketsCarryTheirBits) {
                             .dwell_time_us = 500};
   auto const wire = build_sweep_settings(sweep);
   ASSERT_EQ(wire.size(), 31U);
-  // The configuration byte (offset 24): standby 0x01, suppress peaks 0x04, fixed power off, log 0x10 (FW Protocol.hpp:161).
+  // Offset 24: standby 0x01, suppress peaks 0x04, fixed power off, log 0x10 (FW Protocol.hpp:161).
   EXPECT_EQ(wire.at(24), 0x15U);
   EXPECT_EQ(static_cast<std::uint16_t>(static_cast<unsigned>(wire.at(29)) | (static_cast<unsigned>(wire.at(30)) << 8U)), 500U);
   SpectrumAnalyzerSettings const analyzer{.f_start = 950000000,
@@ -310,26 +296,24 @@ TEST(LibreVna, TheSettingsPacketsCarryTheirBits) {
                                           .tracking_power = -2000};
   auto const sa_wire = build_spectrum_analyzer_settings(analyzer);
   ASSERT_EQ(sa_wire.size(), 34U);
-  // The configuration word (offset 22): signal ID 0x04, DFT 0x40, ARC 0x80 (FW Protocol.hpp:475).
+  // Offset 22: signal ID 0x04, DFT 0x40, ARC 0x80 (FW Protocol.hpp:475).
   EXPECT_EQ(static_cast<unsigned>(sa_wire.at(22)) | (static_cast<unsigned>(sa_wire.at(23)) << 8U), 0xC4U);
 }
 
-// The Reference packet (11, 5 bytes): the output frequency in Hz and the two input bits (FW Protocol.hpp:186).
+// Type 11, 5 bytes: the output frequency in Hz and the two input bits (FW Protocol.hpp:186).
 TEST(LibreVna, AReferencePacketCarriesTheOutputFrequencyAndTheInputBits) {
   auto const wire = build_reference(ReferenceSettings{.output_freq_hz = 10000000, .automatic_switch = false, .use_external_ref = true});
   ASSERT_EQ(wire.size(), 5U);
   EXPECT_EQ(static_cast<std::uint32_t>(static_cast<unsigned>(wire.at(0))) | (static_cast<unsigned>(wire.at(1)) << 8U) |
                 (static_cast<unsigned>(wire.at(2)) << 16U) | (static_cast<unsigned>(wire.at(3)) << 24U),
             10000000U);
-  EXPECT_EQ(wire.at(4), 0x02U); // bit 1 the forced external reference (FW Protocol.hpp:189)
+  EXPECT_EQ(wire.at(4), 0x02U); // bit 1 forces the external reference (FW Protocol.hpp:189)
   EXPECT_EQ(build_reference(ReferenceSettings{.output_freq_hz = 0}).size(), 5U);
 }
 
-// One calibration point packet (18/19, 14 bytes): the count, the number, the frequency in 10 Hz steps and the two
-// port corrections in 0.01 dB; the two trailing port fields hardware 1 never fills (FW Protocol.hpp:519, Cal.cpp:112).
+// Types 18 and 19, 14 bytes; hardware 1 never fills the two trailing port fields (FW Protocol.hpp:519, Cal.cpp:112).
 TEST(LibreVna, ACalPointParsesToItsDocumentFields) {
-  // total 1, number 0, frequency 100000000 (1 GHz in 10 Hz steps), port 1 +100 (1 dB), port 2 −50 (−0.5 dB),
-  // then the two trailing zeros.
+  // Total 1, number 0, 1 GHz in 10 Hz steps, port 1 +1 dB, port 2 −0.5 dB, then the two trailing zeros.
   std::vector<std::uint8_t> payload{1, 0, 0x00, 0xE1, 0xF5, 0x05, 0x64, 0x00, 0xCE, 0xFF, 0x00, 0x00, 0x00, 0x00};
   auto const point = parse_cal_point(payload);
   ASSERT_TRUE(point.has_value()) << point.error().message;
@@ -343,7 +327,7 @@ TEST(LibreVna, ACalPointParsesToItsDocumentFields) {
   EXPECT_EQ(short_payload.error().code, Code::device_error);
 }
 
-// The frequency correction packet (22, 4 bytes): the stored TCXO correction in ppm as a float (FW Protocol.hpp:529).
+// Type 22, 4 bytes: the TCXO correction in ppm as a float (FW Protocol.hpp:529).
 TEST(LibreVna, AFrequencyCorrectionParsesToItsPpm) {
   std::vector<std::uint8_t> payload(4);
   auto const two_five = static_cast<float>(2.5);
@@ -355,9 +339,7 @@ TEST(LibreVna, AFrequencyCorrectionParsesToItsPpm) {
   ASSERT_FALSE(short_payload.has_value());
 }
 
-// Every rx packet of every recording decodes to the fields the document names; the never-send guard covers the tx
-// lines only (NoLibreVnaRecordingContainsAnUnlistedPacket) — an rx table or correction packet is the device's answer
-// to a read, not a send of the plugin.
+// The never-send guard covers the tx lines only: an rx table is the device's answer to a read.
 TEST(LibreVna, ARecordedPacketDecodesToItsDocumentFields) {
   auto const files = recordings();
   if(files.empty()) {
@@ -419,7 +401,6 @@ TEST(LibreVna, NoLibreVnaRecordingContainsAnUnlistedPacket) {
       if(line.find(R"("dir":"tx")") == std::string::npos) {
         continue;
       }
-      // The tx line holds the wire bytes as hex; decode them and check the type against the guard and the list.
       PacketDecoder decoder;
       decoder.feed(hex_bytes(line));
       auto const packet = decoder.next_packet();
@@ -444,8 +425,7 @@ DiscoveryContext usb_context() {
 TEST(LibreVna, ALibreVnaDiscoversUsbAndConfiguredAddresses) {
   LibreVnaDriver driver;
   auto const found = driver.discover(usb_context());
-  // The LibreCAL is never listed, a device without a serial is not listed, and the configured addresses come only
-  // through the bus match: one entry, in_use because the address is open.
+  // One entry, in_use because the address is open; the LibreCAL and a device without a serial are not listed.
   ASSERT_EQ(found.size(), 1U);
   EXPECT_EQ(found.at(0).address, "librevna:209D30805532");
   EXPECT_EQ(found.at(0).label, "LibreVNA 209D30805532");
@@ -471,8 +451,7 @@ TEST(LibreVna, TheLibreVnaModuleLoads) {
   EXPECT_TRUE(library.value()->driver().discover(context).empty());
 }
 
-// The USB link's receive loop over scripted bulk reads: each step is one read's libusb code and the bytes it moved;
-// past the last step every read times out empty.
+// Each step is one read's libusb code and its bytes; past the last step every read times out empty.
 struct BulkScript {
   struct Step {
     int code;

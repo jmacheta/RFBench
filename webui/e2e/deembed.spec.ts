@@ -2,10 +2,6 @@ import { readFile } from "node:fs/promises";
 import { expect, test as base } from "@playwright/test";
 import { card, writeSettings, OwnServer, showRail, tileEntry } from "./helpers";
 
-// Port extension and fixtures on the sim VNA: the Measure chip's De-embedding section, an imported two-port file, the
-// reason while the frame lacks channels, and the extension and fixture named in the Touchstone export. The spec runs its
-// own server; every test fails on a console error, a page error or an error banner.
-
 const server = new OwnServer(19170);
 const address = "sim:vna?speed=5";
 

@@ -3,21 +3,20 @@
 #include <algorithm>
 #include <cmath>
 
-#include "soapy_internal.hpp" // the project's private header: the using-declarations of the views and fft.hpp itself
+#include "soapy_internal.hpp"
 
 namespace rfbench::plugins::soapy {
 namespace {
 
 constexpr double two_pi = 6.283185307179586; // 2*pi; M_PI is not standard
-constexpr double db_floor = -300.0;          // a zero or near-zero magnitude reads no lower than this
+constexpr double db_floor = -300.0;
 
-// The Blackman-Harris coefficients of the periodic four-term window.
 constexpr double blackman_harris_a0 = 0.35875;
 constexpr double blackman_harris_a1 = 0.48829;
 constexpr double blackman_harris_a2 = 0.14128;
 constexpr double blackman_harris_a3 = 0.01168;
 
-// One window coefficient at sample `index` of `count` (periodic, the form an FFT uses).
+// Periodic, not symmetric.
 double window_at(Window window, std::size_t index, std::size_t count) {
   double const phase = two_pi * static_cast<double>(index) / static_cast<double>(count);
   switch(window) {
@@ -52,9 +51,8 @@ void apply_window(std::span<std::complex<float>> samples, std::span<float const>
 void radix2_fft(std::span<std::complex<float>> samples) {
   std::size_t const count = samples.size();
   if(count < 2 || (count & (count - 1)) != 0) {
-    return; // not a power of two: nothing to do (the plugin only calls it with powers of two)
+    return; // only powers of two
   }
-  // Bit-reversal permutation.
   for(std::size_t index = 1, mirror = 0; index < count; ++index) {
     std::size_t bit = count >> 1U;
     for(; (mirror & bit) != 0; bit >>= 1U) {
@@ -65,7 +63,6 @@ void radix2_fft(std::span<std::complex<float>> samples) {
       std::swap(samples[index], samples[mirror]);
     }
   }
-  // The butterflies.
   for(std::size_t length = 2; length <= count; length <<= 1U) {
     double const angle = -two_pi / static_cast<double>(length);
     std::complex<float> const root(static_cast<float>(std::cos(angle)), static_cast<float>(std::sin(angle)));
@@ -87,7 +84,7 @@ void fft_shift(std::span<std::complex<float>> samples) {
   if(count < 2 || (count & 1U) != 0) {
     return;
   }
-  // A left rotation by count/2 puts bin (index + count/2) mod count at index, which is what the fft-shifted axis wants.
+  // fft-shift
   std::ranges::rotate(samples.begin(), samples.begin() + static_cast<long>(count / 2), samples.end());
 }
 

@@ -1,6 +1,3 @@
-// The file plugin on hand-written recordings: what the parser refuses, the sample formats, playback with its gaps, seeks
-// and ends, and the discovery.
-
 #include <fstream>
 #include <gtest/gtest.h>
 
@@ -23,14 +20,13 @@ using namespace rfbench::device;
 using rfbench::plugins::file::FileDriver;
 using Samples = std::vector<std::complex<float>>;
 
-// Logs nothing; open needs one.
 class SilentHost final : public Host {
 public:
   void log(Level /*level*/, std::string /*message*/) override {}
   [[nodiscard]] std::filesystem::path data_directory() const override { return {}; }
 };
 
-// Keeps what acquire delivers and stops after a number of samples.
+// Stops after a number of samples.
 class Collector final : public Sink {
 public:
   explicit Collector(std::size_t wanted) : wanted(wanted) {}
@@ -66,7 +62,7 @@ Samples ramp(std::size_t count) {
   return samples;
 }
 
-// 6000 cf32 samples at 1 MS/s; after 5000 of them 700 were lost and the center moved.
+// cf32 at 1 MS/s; after 5000 of them 700 were lost and the center moved.
 constexpr std::size_t two_count = 6000;
 constexpr std::size_t second_start = 5000;
 constexpr std::size_t lost_samples = 700;
@@ -87,7 +83,7 @@ std::unique_ptr<Device> open_in(RecordingDir const &dir, std::string const &name
   return device.has_value() ? std::move(*device) : nullptr;
 }
 
-// Why the metadata is refused, "" when it is not.
+// "" when it is not.
 std::string why_refused(std::string const &global, std::string const &captures = "[]") {
   auto const parsed = parse_sigmf_meta(R"({"global":)" + global + R"(,"captures":)" + captures + "}");
   return parsed.has_value() ? std::string{} : parsed.error().message;
@@ -149,13 +145,13 @@ TEST(Sigmf, TheListTakesUtf8NamesAndPassesOverOthers) {
   EXPECT_TRUE(read_recording(dir.path, name).has_value());
 }
 
-// The settings of the first segment (0) or the second (1).
+// 0 or 1.
 void expect_settings_of(Frame const &frame, std::uint32_t segment) {
   EXPECT_EQ(as_number(*find_value(frame.provenance, "iq.center")), first_center_hz + (segment * (second_center_hz - first_center_hz)));
   EXPECT_EQ(frame.settings_sequence, segment + 1);
 }
 
-// The frames of the two segments: the gap, the stream time over the loss, and each segment's settings.
+// The gap, the stream time over the loss, and each segment's settings.
 void expect_two_segments(std::vector<Frame> const &frames) {
   double const loss_s = static_cast<double>(lost_samples) / rate_hz;
   std::size_t index = 0;
@@ -288,7 +284,7 @@ Samples two_ramps(std::size_t count) {
   return samples;
 }
 
-// What the first frames of a playback carry, one vector per channel.
+// One vector per channel.
 std::vector<Samples> played_channels(Device &device, std::size_t instants) {
   Collector sink{instants};
   EXPECT_TRUE(device.acquire(sink).has_value());

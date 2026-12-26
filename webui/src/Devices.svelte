@@ -1,5 +1,4 @@
 <script module lang="ts">
-  /** One entry of `devices.discover`. */
   interface FoundDevice {
     address: string;
     label?: string;
@@ -29,7 +28,6 @@
 
   let { client, pool, schemeChoice, onScheme }: { client: ProtocolClient; pool: SessionPool | null; schemeChoice: SchemeChoice; onScheme: (choice: SchemeChoice) => void } = $props();
 
-  /** One open device of `devices.list`. */
   interface OpenDevice {
     device: string;
     address: string;
@@ -37,44 +35,36 @@
     serial?: string;
   }
 
-  /** The params of the `device.closed` event. */
   interface ClosedEvent {
     device: string;
     reason?: { code: string; message: string } | null;
   }
 
   let openDevices = $state<OpenDevice[]>([]);
-  // A refused open or close; it stays until the next open or close, unlike the error of a discovery round.
+  // Stays until the next open or close.
   let error = $state<string | null>(null);
-  // The address form's own refusal, told beside its field.
   let addressError = $state<string | null>(null);
   let discoveryError = $state<string | null>(null);
-  let opening = $state<string | null>(null); // the address being opened
-  // What the driver says it is doing while the open runs (`device.opening`).
+  let opening = $state<string | null>(null);
   let openingNote = $state("");
-  // Why the server closed a device; it stays, unlike the error of a discovery round.
+  // Stays, unlike the error of a discovery round.
   let closedNotice = $state("");
-  // How many others used a device this page left open with Close, by device id.
+  // by device id
   let others = $state<Record<string, number>>({});
-  // An address typed by hand: discovery cannot list every device (a LAN instrument, a simulator's options).
   let address = $state("");
 
-  // The layouts left open: one click goes back to them.
   const workspace = loadWorkspace();
 
-  /** Goes to a tab of the workspace, by the first device it shows. */
   function showTab(index: number): void {
     saveWorkspace({ ...workspace, active: index });
     window.location.hash = deviceLink(tilesOf(workspace.tabs[index].root)[0].device);
   }
 
-  /** Loads the open devices and with them who controls each. */
   const listOpen = async (): Promise<void> => {
     const result = await client.request<{ devices: OpenDevice[] }>("devices.list");
     openDevices = result.devices;
   };
 
-  /** One discovery round; the server gives it a 5 s deadline. The open devices and who controls them are read with it. */
   const discoverOnce = async (): Promise<void> => {
     const result = await client.request<{ devices: FoundDevice[] }>("devices.discover");
     await listOpen();
@@ -82,7 +72,6 @@
     discoveryError = null;
   };
 
-  /** Opens a device and goes to its screen; an address that is open returns its id. */
   const open = async (address: string, typed = false): Promise<void> => {
     opening = address;
     openingNote = "";
@@ -103,10 +92,6 @@
     }
   };
 
-  /**
-   * Ends this page's use of a device. It closes when nobody else uses it, or with `force` for everyone; its
-   * `device.closed` event and the list answer both take it out of the table.
-   */
   const close = async (device: string, force = false): Promise<void> => {
     error = null;
     try {
@@ -127,26 +112,23 @@
     }
   };
 
-  /** The other addresses discovery found for the same instrument, one over the network and one over USB. */
+  /** One instrument over the network and over USB. */
   const alsoAt = (found: FoundDevice): string[] =>
     (discovered ?? []).filter((other) => found.serial && other.serial === found.serial && other.label === found.label && other.address !== found.address).map((other) => other.address);
 
-  // One list: what discovery finds, and what is open beyond that (an address typed by hand).
   const rows = $derived([
     ...(discovered ?? []).map((found) => ({ found, held: openDevices.find((entry) => entry.address === found.address) })),
     ...openDevices.filter((entry) => !(discovered ?? []).some((found) => found.address === entry.address)).map((held) => ({ found: undefined, held })),
   ]);
 
-  // `devices.list` carries the label and serial of each open device, so a row needs no discovery round to be named.
   const nameOf = (entry: OpenDevice): string => displayName(entry.label, entry.serial, entry.address);
 
   onMount(() => {
     document.title = "RFBench";
-    // The open devices are listed whatever discovery does, so a failed round still shows them.
+    // A failed round still shows the open devices.
     listOpen().catch((reason: unknown) => {
       discoveryError = errorMessage(reason);
     });
-    // Discovery runs on its own while the list is shown; leaving the page stops it.
     const stop = scheduleDiscovery(
       discoverOnce,
       () => {},
@@ -181,7 +163,6 @@
 <TabBar titles={tabTitles(workspace)} active={null} onSelect={showTab}>
   <SettingsMenu {schemeChoice} {onScheme} />
 </TabBar>
-<!-- The block wrapper keeps the buttons at their content width inside the flex column of the app. -->
 <div class="devices-page">
   {#if error !== null}
     <p role="alert">{error}</p>
@@ -282,7 +263,6 @@
   tr:last-child td {
     border-bottom: none;
   }
-  /* The name takes what the other columns leave, and is cut there. */
   .who {
     width: 100%;
     max-width: 0;

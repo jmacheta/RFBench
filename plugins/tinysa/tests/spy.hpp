@@ -1,8 +1,7 @@
 #ifndef RFBENCH_TINYSA_TESTS_SPY_HPP
 #define RFBENCH_TINYSA_TESTS_SPY_HPP
 
-// The spy of a replayed tinySA stream: every write the plugin made and every reply it read. The unit tests and the
-// conformance suite share it.
+// Every write the plugin made and every reply it read.
 
 #include <chrono>
 #include <memory>
@@ -16,8 +15,6 @@ namespace rfbench::tinysa_spy {
 
 namespace transport = rfbench::transport;
 
-// A stream that logs every write and every reply around a replay, so a test can check what the plugin sent ("sent"
-// means the spy's log, as the FSH tests do). The replay itself refuses a write the recording does not hold.
 class SpyStream final : public transport::Stream {
 public:
   explicit SpyStream(std::unique_ptr<transport::Stream> inner_stream, std::shared_ptr<std::vector<std::string>> shared_writes = nullptr)
@@ -44,7 +41,7 @@ public:
 
 private:
   std::unique_ptr<transport::Stream> inner;
-  // the writes also kept by the caller, which outlives the device that owns this stream (the conformance suite reads them after close)
+  // also kept by the caller: the conformance suite reads them after close
   std::shared_ptr<std::vector<std::string>> shared;
 };
 

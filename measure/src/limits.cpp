@@ -1,6 +1,3 @@
-// The limit lines: the settings check and the per-frame evaluation — the interpolation at the trace points, the
-// margins, the failing ranges and the relative references.
-
 #include <algorithm>
 #include <cmath>
 #include <complex>
@@ -24,14 +21,7 @@ constexpr std::size_t max_lines = 8;
 constexpr std::size_t max_limit_points = 256;
 constexpr std::size_t max_ranges = 32;
 
-/**
- * The line level interpolated at x, in the line's own coordinates; nullopt outside the line's x range.
- *
- * @param line the limit line
- * @param at_x the x to interpolate at
- *
- * @return the level, or nullopt
- */
+/** nullopt outside the line's x range. */
 std::optional<double> line_level(LimitSpec const &line, double at_x) {
   auto const found = std::ranges::lower_bound(line.points, at_x, std::less<>{}, &LimitPoint::x);
   if(found == line.points.end()) {
@@ -50,17 +40,7 @@ std::optional<double> line_level(LimitSpec const &line, double at_x) {
   return left.y + ((right.y - left.y) * (offset / span));
 }
 
-/**
- * The unit's refusal reason of one line, or nullopt when the line's unit fits what it compares against: a relative
- * line in dB, an absolute line on a complex channel in its format's unit, an absolute line on a real channel in the
- * channel's unit.
- *
- * @param line the limit line
- * @param complex_channel whether the channel holds complex values
- * @param unit the channel's unit
- *
- * @return the reason, or nullopt
- */
+/** A relative line is in dB, one on a complex channel in its format's unit, one on a real channel in the channel's. */
 std::optional<std::string> unit_reason(LimitSpec const &line, bool complex_channel, std::string const &unit) {
   if(line.relative) {
     return line.unit == "dB" ? std::nullopt : std::optional<std::string>{"a relative line's unit is dB"};
@@ -75,19 +55,7 @@ std::optional<std::string> unit_reason(LimitSpec const &line, bool complex_chann
   return line.unit == unit ? std::nullopt : std::optional<std::string>{"the line's unit is not the trace's unit"};
 }
 
-/**
- * The reference's offsets of a relative line: the reference level's value in y, or the marker's x and level; the
- * refusal reason in `reason` when the reference gives none.
- *
- * @param line the limit line
- * @param frame the frame whose provenance and channels the reference reads from
- * @param schema the device schema
- * @param markers the frame's marker readouts
- * @param channel_id the target channel's id, which the reference marker must sit on
- * @param reason the refusal reason when no offsets come back
- *
- * @return the x and y offsets, or nullopt
- */
+/** The reference level's value in y, or the marker's x and level; the marker must sit on the line's channel. */
 std::optional<std::pair<double, double>> reference_shifts(LimitSpec const &line, device::Frame const &frame, device::Schema const &schema,
                                                           std::vector<Readout> const &markers, std::string const &channel_id, std::string &reason) {
   if(line.reference == "ref_level") {
@@ -121,23 +89,6 @@ std::optional<std::pair<double, double>> reference_shifts(LimitSpec const &line,
   return std::nullopt;
 }
 
-/**
- * The scan of one line's points: the margins at the points inside the line's x range, the worst margin with its x and
- * the merged failing ranges up to the cap, written to `out`; the verdict's failure with them.
- *
- * @param out the line's result, the margins and ranges written to it
- * @param line the limit line
- * @param channel the channel the points come from
- * @param format the format the points' levels are read in
- * @param coords the frame's x values
- * @param levels the channel's group delay in s for a `delay` line or its unwrapped phase in ° for `unwrap`, empty
- * otherwise
- * @param shift_x the reference's x offset
- * @param shift_y the reference's y offset
- *
- * @return false, with the reason in `out`, when the line gives no verdict: no point fell inside its x range, or a point
- * there has no value and none fails
- */
 bool scan_points(LimitResult &out, LimitSpec const &line, device::Channel const &channel, SFormat format,
                  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the x values and the levels are different axes; a wrapper type adds noise
                  std::vector<double> const &coords, std::vector<double> const &levels, double shift_x, double shift_y) {

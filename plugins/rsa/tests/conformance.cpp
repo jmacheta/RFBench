@@ -1,6 +1,3 @@
-// The conformance suite on the RSA507A's offline device: the scripted fake of the vendor library (fake_rsa.hpp). The fake's
-// call log is every vendor call with its arguments, and the fixture reads it.
-
 #include <chrono>
 #include <memory>
 #include <string>
@@ -13,8 +10,7 @@
 
 namespace {
 
-// A closed device's disconnect runs on a thread of its own, which calls the fake until it ends (rsa_device.cpp); the suite
-// waits for it before the fake is reset or read, and when the test binary ends.
+// A closed device's disconnect runs on a thread of its own, which calls the fake until it ends (rsa_device.cpp).
 void settle() {
   if(rfbench::plugins::rsa::disconnect_pending()) { // an open device would be waited for to no end
     (void)rfbench::plugins::rsa::wait_until_released(std::chrono::seconds{5});
@@ -32,7 +28,6 @@ using rfbench::device::Value;
 using rfbench::plugins::rsa::fake::fake;
 using rfbench::plugins::rsa::fake::make_api;
 
-// The getters of the vendor library and the connection calls: they read, or change nothing the user sees.
 std::vector<rfbench::conformance::ReadOnlyCommand> read_only_commands() {
   std::vector<rfbench::conformance::ReadOnlyCommand> commands;
   commands.push_back({"DEVICE_Connect(1)", "the connection call; it changes no parameter"});
@@ -120,7 +115,6 @@ std::vector<Fixture> fixtures() {
       {"ref_level", Value{-30.0}, std::nullopt, "an in-range write the device accepts"},
   };
   fixture.opt_outs = {{Check::stop, "cancel", "no long-running action: single_sweep arms and returns, align is not long-running"}};
-  // The same fake switched to its IQ mode, so that the checks of an iq stream and its frames run on the plugin.
   Fixture iq_mode = fixture;
   iq_mode.label = "rsa_iq";
   iq_mode.golden = "";
@@ -132,12 +126,11 @@ std::vector<Fixture> fixtures() {
     return device;
   };
   iq_mode.x_units = {{"rx", "s"}};
-  iq_mode.settings_sequence = 2; // the mode write
+  iq_mode.settings_sequence = 2;
   iq_mode.level_unit = rfbench::conformance::LevelUnit{.unit = "dBm", .doc = "ref_level and the IQ samples are referred to dBm"};
   iq_mode.safe_writes = {{"iq.center", Value{200.0e6}, std::nullopt, "an in-range write the device accepts"}};
   iq_mode.opt_outs.push_back({Check::open_close, "", "the mode write of this fixture sends setters; open is checked by the rsa fixture"});
 
-  // And in its DPX mode, with the spectrogram, so that the three streams and their 2-D frames run through the checks.
   Fixture dpx_mode = fixture;
   dpx_mode.label = "rsa_dpx";
   dpx_mode.golden = "";
@@ -150,7 +143,7 @@ std::vector<Fixture> fixtures() {
     return device;
   };
   dpx_mode.x_units = {{"spectrum", "Hz"}, {"persistence", "Hz"}, {"spectrogram", "Hz"}};
-  dpx_mode.settings_sequence = 3; // the two writes
+  dpx_mode.settings_sequence = 3;
   dpx_mode.level_unit = rfbench::conformance::LevelUnit{.unit = "dBm", .doc = "ref_level and the DPX levels are in dBm"};
   dpx_mode.safe_writes = {
       {"sweep.span", Value{20.0e6}, Value{1.0e12}, "the device accepts it and coerces out-of-range values"},

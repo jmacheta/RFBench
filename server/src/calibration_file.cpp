@@ -1,6 +1,3 @@
-// The views of a VNA and a calibration module by their parameters' tags, the label of an active calibration and the
-// calibration file.
-
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -24,7 +21,7 @@ std::optional<double> number_in(Values const &values, std::string_view id) {
   return value == nullptr ? std::nullopt : device::as_number(*value);
 }
 
-// The `vna.parameters` choice that measures every S_ji of the given ports, or null.
+// The choice that measures every S_ji of the given ports, or null.
 device::Choice const *choice_with(device::Parameter const &select, std::vector<unsigned> const &ports) {
   auto const found = std::ranges::find_if(select.choices, [&](device::Choice const &choice) {
     auto const listed = tag_values(choice.tag_value);
@@ -35,7 +32,7 @@ device::Choice const *choice_with(device::Parameter const &select, std::vector<u
   return found == select.choices.end() ? nullptr : &*found;
 }
 
-// The VNA's ports: the highest N whose S_11..S_NN a `vna.parameters` choice measures.
+// The highest N whose S_11..S_NN a choice measures.
 unsigned port_count(device::Parameter const &select) {
   unsigned count = 0;
   while(count < max_calibration_ports && choice_with(select, {count + 1}) != nullptr) {
@@ -43,8 +40,6 @@ unsigned port_count(device::Parameter const &select) {
   }
   return count;
 }
-
-// --- the label and the file ----------------------------------------------------------------------------------------
 
 namespace {
 
@@ -117,7 +112,7 @@ nlohmann::json input_json(measure::CalibrationInput const &input) {
 
 namespace {
 
-// The readers of a file: false for a missing member or one of another shape.
+// False for a missing member or one of another shape.
 bool read_reals(nlohmann::json const &from, char const *key, std::vector<double> &out) {
   auto const found = from.find(key);
   if(found == from.end() || !found->is_array()) {

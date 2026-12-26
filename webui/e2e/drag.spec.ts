@@ -1,22 +1,20 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { applyPreset, openSim, tileEntry } from "./helpers";
 
-// Tiles dragged by their title bar, tab groups, and the same by keyboard, on the sim.
-
 const tiles = (page: Page) => page.locator("section.tile");
 const tabs = (page: Page) => page.locator("[data-strip] [role=tab]");
 const zone = (page: Page) => page.getByTestId("drop-zone");
 
-/** The views of the tiles in reading order, as their selects show them. */
+/** In reading order. */
 const viewsOf = (page: Page): Promise<string[]> => page.locator("section.tile .thead select").evaluateAll((selects) => selects.map((select) => (select as HTMLSelectElement).value.split("|")[1]));
 
-/** A point inside an element, as fractions of its size. */
+/** As fractions of the element's size. */
 async function pointIn(target: Locator, x: number, y: number): Promise<{ x: number; y: number }> {
   const box = (await target.boundingBox())!;
   return { x: box.x + box.width * x, y: box.y + box.height * y };
 }
 
-/** Presses on the title bar of a tile (its number) or on a tab and moves to a point of `over`, still held. */
+/** Still held at the end. */
 async function hold(page: Page, from: Locator, over: Locator, x = 0.5, y = 0.5): Promise<void> {
   const start = await pointIn(from, 0.5, 0.5);
   const to = await pointIn(over, x, y);
@@ -27,7 +25,7 @@ async function hold(page: Page, from: Locator, over: Locator, x = 0.5, y = 0.5):
 
 const handle = (page: Page, index: number) => page.getByRole("button", { name: `Move tile ${index}`, exact: true });
 
-/** Two tiles side by side: the trace and the waterfall, the rail closed. */
+/** the trace and the waterfall, the rail closed */
 async function twoSideBySide(page: Page): Promise<void> {
   await openSim(page);
   await applyPreset(page, "2 side by side");
@@ -58,7 +56,7 @@ test("a drop on the middle makes a group; a tab drags out, reorders and closes",
   await twoSideBySide(page);
   const plot = page.locator('[data-stream="spectrum"]');
   await expect(plot).toHaveAttribute("data-x-min", /./);
-  // The waterfall joins the trace and is the one shown: the trace is not mounted while hidden.
+  // The hidden trace is not mounted.
   await hold(page, handle(page, 2), tiles(page).first());
   await page.mouse.up();
   await expect(tiles(page)).toHaveCount(1);
@@ -68,18 +66,15 @@ test("a drop on the middle makes a group; a tab drags out, reorders and closes",
   await tabs(page).first().click();
   await expect(plot).toHaveCount(1);
   expect(await viewsOf(page)).toEqual(["trace"]);
-  // Reorder inside the strip.
   await hold(page, tabs(page).first(), tabs(page).nth(1), 0.9, 0.5);
   await page.mouse.up();
   await expect(tabs(page).first()).toContainText("Waterfall");
   await expect(tabs(page).nth(1)).toHaveAttribute("aria-selected", "true");
-  // Dragged out to the right of the group: two tiles, no strip.
   await hold(page, tabs(page).nth(1), tiles(page).first(), 0.95, 0.5);
   await page.mouse.up();
   await expect(tiles(page)).toHaveCount(2);
   await expect(tabs(page)).toHaveCount(0);
   expect(await viewsOf(page)).toEqual(["waterfall", "trace"]);
-  // Group again and close one from its tab.
   await hold(page, handle(page, 2), tiles(page).first());
   await page.mouse.up();
   await page.locator("[data-strip] .tab-close").first().click();
@@ -157,14 +152,12 @@ test("the keyboard moves, groups and ungroups a tile and keeps the focus on it",
   await page.keyboard.press("Alt+Shift+ArrowDown");
   await expect(page.locator('[data-split="col"]')).toHaveCount(1);
   await expect(focusedView).toHaveValue(/waterfall/);
-  // The menu from the keyboard: join the other tile.
   await page.keyboard.press("Alt+g");
   const menu = page.getByRole("menu", { name: "Tile actions" });
   await expect(menu.getByRole("menuitem", { name: /Move down/ })).toHaveAttribute("aria-disabled", "true");
   await menu.getByRole("menuitem", { name: /Group with tile 1/ }).press("Enter");
   await expect(tabs(page)).toHaveCount(2);
   await expect(focusedView).toHaveValue(/waterfall/);
-  // The arrows step through the strip; a right click on a tab moves it out again.
   await tabs(page).nth(1).focus();
   await page.keyboard.press("ArrowLeft");
   await expect(tabs(page).first()).toBeFocused();

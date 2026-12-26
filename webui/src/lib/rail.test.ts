@@ -3,7 +3,7 @@ import { makeTile } from "./layout";
 import { deviceColor, railCards, stateChips } from "./rail";
 import type { SchemaJson } from "./panel";
 
-/** An open device as `devices.list` carries it. */
+/** As `devices.list` carries it. */
 const device = (id: string, address: string) => ({ id, address, name: address });
 
 describe("deviceColor", () => {

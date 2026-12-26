@@ -2,9 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { card, openGroup, openSim, OwnServer, writeSettings } from "./helpers";
 
-// Phase noise, the emission mask and the spurious search on the sim analyzer (a tone at 100 MHz, −40 dBm, over a noise
-// floor): their table dialogs, their lines in the panel, the L(f) view, and the mask's export and import. The spec
-// runs its own server.
+// The sim's tone: 100 MHz, −40 dBm, over a noise floor.
 
 const server = new OwnServer(19260);
 const address = "sim:analyzer";
@@ -40,7 +38,6 @@ test("phase noise, the emission mask and the spurious search show their results"
   const dialog = page.getByRole("dialog");
   const plot = page.locator('section[aria-label="Tile 1"] .plot-canvas');
 
-  // The view says what to do before the measurement is chosen.
   await page.getByLabel("View of tile 1").selectOption("spectrum|phase_noise");
   await expect(page.getByText("Choose Phase noise in the Measure section")).toBeVisible();
 
@@ -60,7 +57,7 @@ test("phase noise, the emission mask and the spurious search show their results"
   await expect(page.getByRole("img", { name: "Phase noise against offset" })).toBeVisible();
   await expect(value).toContainText("dBc/Hz");
 
-  // L(f) in the tile: a log axis of the offset, dBc/Hz, and an axis that stays from sweep to sweep.
+  // The axis stays from sweep to sweep.
   await expect(plot).toHaveAttribute("data-y-unit", "dBc/Hz");
   const axis = () => plot.evaluate((element: HTMLElement) => [element.dataset.yMin, element.dataset.yMax, element.dataset.xMin, element.dataset.xMax].join());
   const held = await axis();
@@ -71,8 +68,8 @@ test("phase noise, the emission mask and the spurious search show their results"
   expect(await axis()).toBe(held);
   await page.screenshot({ path: "test-results/phase-noise-1920x1080.png" });
 
-  // Limits: none, no verdict line. The sim's sidebands are all floor, so a generous line passes and a tight one decides
-  // nothing; a transducer factor that raises 101-103 MHz above the floor fails it.
+  // The sim's sidebands are all floor, so a tight line decides nothing; a transducer factor that raises 101-103 MHz above the
+  // floor fails it.
   const verdict = page.getByTestId("verdict-corner");
   await expect(verdict).toBeHidden();
   await page.getByRole("button", { name: "Edit offsets…" }).click();
@@ -134,7 +131,6 @@ test("phase noise, the emission mask and the spurious search show their results"
   expect(csv).toContain("start,stop,side,dbc,dbm,ibw");
   await page.getByLabel("Mask file").setInputFiles({ name: "mask.csv", mimeType: "text/csv", buffer: Buffer.from(csv.replace("-90", "-20")) });
   await expect(rows.first()).toHaveText("pass");
-  // Escape closes the dialog and leaves the section open.
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
   await expect(lines).toHaveCount(2);
@@ -163,7 +159,7 @@ test("the spurious ranges run one after another with their own settings", async 
   await setField(page, "Exclude ± of the measurement", "0");
   await page.getByRole("button", { name: "Edit ranges…" }).click();
   const dialog = page.getByRole("dialog");
-  // The sim has an RBW and a reference level to set and no attenuation.
+  // The sim has no attenuation to set.
   await expect(dialog.getByRole("columnheader", { name: "RBW" })).toBeVisible();
   await expect(dialog.getByRole("columnheader", { name: "Ref level" })).toBeVisible();
   await expect(dialog.getByRole("columnheader", { name: "Attenuation" })).toHaveCount(0);

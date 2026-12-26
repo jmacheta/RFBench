@@ -1,6 +1,3 @@
-// The DPX mode of the rsa plugin: its schema and values, the configuration the library takes while the device is stopped,
-// and the frame loop that delivers the three traces, the persistence bitmap and the spectrogram.
-
 #include "rsa_internal.hpp"
 
 #include <algorithm>
@@ -24,17 +21,17 @@ using namespace std::chrono_literals;
 namespace {
 
 constexpr int dpx_slice_ms = 40;    // DPX_WaitForDataReady's timeout
-constexpr auto dpx_timeout = 10min; // no frame for this long ends acquire in Error{Code::timeout}
+constexpr auto dpx_timeout = 10min; // no frame for this long ends acquire in Code::timeout
 constexpr std::size_t stream_trace = 0;
 constexpr std::size_t stream_persistence = 1;
 constexpr std::size_t stream_spectrogram = 2;
 
-// The choice of `allowed` (ascending, not empty) nearest to the value.
+// `allowed` ascends and is not empty.
 double nearest(auto const &allowed, double value) {
   return *std::ranges::min_element(allowed, {}, [value](double choice) { return std::abs(choice - value); });
 }
 
-// Takes one number of the DPX configuration into the settings, coerced into its range.
+// Coerced into its range.
 std::string set_dpx_number(Id const &id, double number, DpxSettings &settings) {
   if(id == "sweep.span") {
     if(number < 0) {
@@ -81,9 +78,7 @@ Parameter dpx_parameter(Id const &id, std::string const &label, std::string desc
 
 } // namespace
 
-// The DPX mode's schema: the sweep's parameters give way to the DPX's own center, span, RBW, bitmap, levels, persistence,
-// traces and spectrogram; the receiver, generator, reference and status parameters stay. There is no trigger: the DPX
-// runs free.
+// The DPX has its own center, span, RBW, levels, traces, bitmap and spectrogram, and no trigger: it runs free.
 Schema RsaDevice::build_dpx_schema(Schema schema) const {
   Parameter const *const sweep_span = find_parameter(schema.parameters, "sweep.span");
   Parameter const *const sweep_rbw = find_parameter(schema.parameters, "rbw");
@@ -167,7 +162,7 @@ Schema RsaDevice::build_dpx_schema(Schema schema) const {
   return schema;
 }
 
-// The value of an id the DPX mode holds itself, nothing for the others.
+// Nothing for an id of the other modes.
 std::optional<Value> RsaDevice::dpx_value_of(Id const &id) const {
   if(id == "sweep.span") {
     return Value{dpx.span_hz};
@@ -210,8 +205,7 @@ std::optional<Value> RsaDevice::dpx_value_of(Id const &id) const {
   return std::nullopt;
 }
 
-// Takes one entry of the DPX configuration into the working settings: numbers are coerced into their ranges (the RBW
-// when the configuration knows the range of the span), and every entry shares the one configuration call.
+// Coerced into its range, the RBW when the configuration knows the range of the span.
 std::string RsaDevice::check_dpx_entry(Id const &id, Value const &value, std::size_t index, WriteState &state) {
   DpxSettings &settings = state.dpx;
   if(id == "dpx.persistence.infinite" || id == "dpx.spectrogram") {
@@ -238,14 +232,8 @@ std::string RsaDevice::check_dpx_entry(Id const &id, Value const &value, std::si
 }
 
 /**
- * Sends the whole DPX configuration, in the order the bench probed: the spectrum measurement off, the parameters, the
- * configuration, the trace types, the spectrogram's parameters, and the read-back of the actual RBW. The device is
- * stopped. The settings are kept only when every call succeeded.
- *
- * @param settings the wanted settings; the span and the RBW are clamped to their ranges
- * @param function receives the name of the vendor function that failed
- *
- * @return the first failing status, or noError
+ * In the order probed on the bench: the spectrum measurement off, the parameters, the configuration, the trace types, the
+ * spectrogram, the read-back of the RBW. The settings are kept only when every call succeeded.
  */
 int RsaDevice::configure_dpx(DpxSettings settings, char const *&function) {
   settings.span_hz = std::clamp(settings.span_hz, limits.minSpan, dpx_max_span_hz);
@@ -304,7 +292,6 @@ int RsaDevice::configure_dpx(DpxSettings settings, char const *&function) {
   return v::noError;
 }
 
-// The DPX is configured, enabled and the device runs.
 Result<void> RsaDevice::start_dpx() {
   if(dpx_enabled) {
     return {};
@@ -329,16 +316,7 @@ Result<void> RsaDevice::start_dpx() {
   return {};
 }
 
-/**
- * Takes the ready DPX frame buffer and delivers its frames: the traces every time, the persistence bitmap and the
- * spectrogram at most every 100 ms (the bitmap holds its history, so a skipped one loses nothing). The buffer is given
- * back before anything else happens.
- *
- * @param sink receives the frames
- * @param provenance the settings the run was configured with
- *
- * @return the Error of the failing vendor call, or of a buffer of another size than the configuration's
- */
+/** The bitmap and the spectrogram at most every 100 ms: the bitmap holds its history, so a skipped one loses nothing. */
 Result<void> RsaDevice::take_dpx_frame(Sink &sink, Values const &provenance) {
   v::DPX_FrameBuffer buffer{};
   if(auto const checked = check("DPX_GetFrameBuffer", api.DPX_GetFrameBuffer(&buffer)); !checked.has_value()) {
@@ -369,7 +347,7 @@ Result<void> RsaDevice::take_dpx_frame(Sink &sink, Values const &provenance) {
     }
     if(images) {
       bitmap.assign(buffer.spectrumBitmap, buffer.spectrumBitmap + buffer.spectrumBitmapSize);
-      // The spectrogram's rows are newest first; only the valid ones go out, scaled back to dBm.
+      // Newest first; only the valid rows go out, scaled back to dBm.
       if(dpx.spectrogram && buffer.sogramBitmap != nullptr && buffer.sogramBitmapTimestampArray != nullptr && buffer.sogramBitmapWidth > 0 &&
          buffer.sogramBitmapSize == buffer.sogramBitmapWidth * buffer.sogramBitmapHeight) {
         columns = static_cast<std::size_t>(buffer.sogramBitmapWidth);
@@ -440,8 +418,7 @@ Result<void> RsaDevice::take_dpx_frame(Sink &sink, Values const &provenance) {
   return {};
 }
 
-// The DPX mode's acquire: the frame buffers of the running DPX until a stop request. A pause leaves it running, idle stops
-// it, close ends with the cancellation.
+// A pause leaves the DPX running, idle stops it.
 Result<void> RsaDevice::acquire_dpx(Sink &sink) {
   auto last_frame = clock.now();
   Values provenance;

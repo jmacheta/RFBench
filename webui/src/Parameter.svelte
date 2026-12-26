@@ -4,8 +4,6 @@
   import { display_digits, errorMessage, fieldParts, formatQuantity, formatReadonly, isQuantityText, numberText, outcomeText, readAlike } from "./lib/format";
   import type { ProtocolClient } from "./lib/protocol";
 
-  // One parameter row of a chip: the grid `label | value box | unit column`, the auto switch under its label, and the
-  // message under the box.
   let {
     client,
     deviceId,
@@ -22,18 +20,16 @@
     value: JsonValue | undefined;
     autoValue: JsonValue | undefined;
     onSettingsSequence?: (sequence: number) => void;
-    onWrite?: (label: string) => (refused?: string) => void; // told of each write; the returned function ends it
-    offset?: number; // shown value − the device's, for a level shown in another unit than the device holds
+    onWrite?: (label: string) => (refused?: string) => void; // the returned function ends it
+    offset?: number; // for a level shown in another unit than the device holds
   } = $props();
 
-  /** The outcome of the last write to one id; only coerced and rejected are shown. */
   interface Outcome {
     outcome: string;
     value: JsonValue | null;
     message: string;
   }
 
-  /** The result entries of one `device.write` response. */
   interface WriteResult {
     id: string;
     outcome: string;
@@ -41,7 +37,6 @@
     message: string;
   }
 
-  /** The whole `device.write` response. */
   interface WriteResponse {
     results: WriteResult[];
     settings_sequence: number;
@@ -50,26 +45,20 @@
   let drafts = $state<Record<string, string>>({});
   let pending = $state<Record<string, boolean>>({});
   let outcomes = $state<Record<string, Outcome>>({});
-  // What was sent and not yet answered: a write can wait out a long sweep, and the box shows it meanwhile.
+  // Not yet answered: a write can wait out a long sweep.
   let sent = $state<Record<string, JsonValue>>({});
   let invalid = $state<Record<string, boolean>>({});
-  // The reason a field's text is no value of the parameter, shown beside the field.
   let messages = $state<Record<string, string>>({});
-  // The DOM controls (switch, select, slider) keep a local value: after a rejected write the prop does not change,
-  // so the binding alone would not move the control back.
+  // A rejected write does not change the prop, so the binding alone would not move the control back.
   let mirrors = $state<Record<string, JsonValue | null>>({});
 
   const auto = $derived(parameter.auto);
   const autoOn = $derived(autoValue === true);
   const shownValue = $derived(pending[parameter.id] === true ? sent[parameter.id] : value);
-  // A device that cannot tell a value: no invented slider position and no empty box that reads as a fault.
   const unknown = $derived(shownValue === undefined || shownValue === null);
   const hint = $derived([parameter.description, parameter.range === "" ? "" : `Range: ${parameter.range}`].filter((part) => part !== "").join("\n"));
-  // The main control is disabled for `read` access; the number box of an auto switch that is on
-  // stays focusable and copyable, read-only instead.
+  // The number box of an auto switch that is on stays copyable.
   const mainWritable = $derived(!parameter.readOnly && !(auto !== null && autoOn));
-  // An SI field (Hz, s) shows its value in the unit with the shortest exact representation; the others keep the display
-  // prefix rule. Either way the mantissa sits in the box and the unit in its column.
   const si = $derived(siUnit(parameter.unit));
   const digits = $derived(parameter.readOnly ? display_digits : undefined);
 
@@ -91,12 +80,10 @@
     }
   });
 
-  /** The mirrored value of one id, for the DOM controls. */
   function mirror(id: string): JsonValue | null {
     return mirrors[id] ?? null;
   }
 
-  /** The parts of a number value: the mantissa of the box and the unit of the unit column. */
   function parts(current: JsonValue | undefined): { mantissa: string; unit: string } {
     if (typeof current !== "number") {
       return { mantissa: typeof current === "string" ? current : "", unit: parameter.unit };
@@ -104,7 +91,6 @@
     return fieldParts(current, parameter.unit, digits);
   }
 
-  /** The text of one id's field: what is typed, else the value's mantissa. */
   function fieldText(id: string): string {
     if (drafts[id] !== undefined) {
       return drafts[id];
@@ -115,18 +101,12 @@
   let gone = false;
   onDestroy(() => (gone = true));
 
-  /**
-   * Sends one change as a single-entry write and shows the response's outcome beside the field.
-   *
-   * @param id the parameter id
-   * @param next the value to send
-   */
   function sendWrite(id: string, next: JsonValue): void {
     sent[id] = next;
     pending[id] = true;
     delete outcomes[id];
     const written = onWrite?.(id === parameter.id ? parameter.label : (auto?.label ?? parameter.label));
-    // Why the device refused it, told in the card's status strip when the field is gone by then.
+    // For the status strip, when the field is gone by then.
     let refused: string | undefined;
     const moved = (current: JsonValue | null, by: number): JsonValue | null => (id === parameter.id && typeof current === "number" ? current + by : current);
     client
@@ -142,11 +122,10 @@
             refused = entry.outcome === "rejected" ? entry.message : undefined;
           }
         }
-        // The plots grey frames older than the last write, so the response's sequence goes up.
+        // The plots grey frames older than the last write.
         onSettingsSequence?.(result.settings_sequence);
       })
       .catch((reason: unknown) => {
-        // An error means the write was not carried out; it reads like a rejection beside the field.
         pending[id] = false;
         outcomes[id] = { outcome: "rejected", value: null, message: errorMessage(reason) };
         refused = errorMessage(reason);
@@ -154,20 +133,13 @@
       .finally(() => written?.(gone ? refused : undefined));
   }
 
-  /**
-   * Commits the typed text of a field: converts it for the parameter's type — snapping it to the nearest allowed
-   * value — or shows the reason beside the field and sends nothing when the text is no value of the type.
-   *
-   * @param id the parameter id
-   * @param target the parameter whose type converts the text
-   */
   function commitText(id: string, target: ParameterModel): void {
     if (drafts[id] === undefined) {
-      return; // nothing typed since the last commit
+      return;
     }
     const converted = convertText(target, drafts[id], parts(shownValue).unit);
     if (!converted.ok) {
-      invalid[id] = true; // no write; the field shows the reason, and the value again once it is left
+      invalid[id] = true;
       messages[id] = converted.reason;
       return;
     }
@@ -177,30 +149,17 @@
     sendWrite(id, converted.value);
   }
 
-  /**
-   * Stores what the user typed into a field and clears its mark and message.
-   *
-   * @param id the parameter id
-   * @param text the field text
-   */
   function onInput(id: string, text: string): void {
     drafts[id] = text;
     invalid[id] = false;
     delete messages[id];
   }
 
-  /**
-   * Sends the value of a DOM control (switch, select, slider) right away.
-   *
-   * @param id the parameter id
-   * @param next the new value
-   */
   function onControl(id: string, next: JsonValue): void {
     mirrors[id] = next;
     sendWrite(id, next);
   }
 
-  /** Leaving a field commits its text; one that is no value gives way to the value, and the reason stays beside it. */
   function onLeave(id: string, target: ParameterModel): void {
     commitText(id, target);
     if (invalid[id] === true) {
@@ -209,7 +168,6 @@
     }
   }
 
-  /** One step of the arrows or the wheel on a parameter with a list of values: the next one of them. */
   function onStep(event: Event): void {
     const current = typeof shownValue === "number" ? shownValue : undefined;
     if (parameter.allowed.length < 2 || current === undefined) {
@@ -224,30 +182,27 @@
     }
   }
 
-  // What the arrows step in: whole numbers and decibels by one, anything else by its second digit.
+  // Whole numbers and decibels by one, anything else by its second digit.
   const step = $derived(parameter.type === "integer" || parameter.unit.toLowerCase().includes("db") ? 1 : undefined);
 
-  /** The unit beside the field: a typed text that names its own unit needs none. */
+  /** A typed text can name its own unit. */
   const besideUnit = $derived(/[a-zµμ%°]/i.test((drafts[parameter.id] ?? "").replace(/e[+-]?\d+/i, "")) ? "" : parts(shownValue).unit);
 
-  /** The value as a table, or null before one was read. */
   function tableOf(current: JsonValue | undefined): TableValue | null {
     const table = current as unknown as TableValue | null | undefined;
     if (!Array.isArray(table?.columns) || !Array.isArray(table?.rows)) {
       return null;
     }
-    // A value that names no columns takes the schema's.
     return { columns: table.columns.length > 0 ? table.columns : parameter.columns, rows: table.rows };
   }
 
-  /** Reads a table from the device: some are read by id only. The values arrive as a `device.values` event. */
+  /** Some tables are read by id only; the values arrive as a `device.values` event. */
   function readTable(): void {
     client.request("device.read", { device: deviceId, ids: [parameter.id], refresh: true }).catch((reason: unknown) => {
       outcomes[parameter.id] = { outcome: "rejected", value: null, message: errorMessage(reason) };
     });
   }
 
-  /** Writes the whole table with one cell changed; a number cell takes a decimal comma too. */
   function writeCell(table: TableValue, row: number, column: number, text: string): void {
     const old = table.rows[row][column];
     const number = Number(text.trim().replace(",", "."));
@@ -256,7 +211,6 @@
     sendWrite(parameter.id, { columns: table.columns, rows });
   }
 
-  /** The number the slider input holds: the position of the current value (sliderPosition). */
   function sliderText(): string {
     const slider = parameter.slider;
     if (slider === null) {
@@ -266,12 +220,10 @@
     return String(sliderPosition(slider, typeof current === "number" ? current : slider.min));
   }
 
-  // The id names the field of one device's card: two cards of two devices draw the same parameter ids, and a label
-  // associates with the first element of its id in the document.
+  // Two cards of two devices draw the same parameter ids.
   const fieldId = $derived(`${deviceId}-param-${parameter.id}`);
 
-  // The select's value and whether the catalog names it: a device value outside its choices gets an extra option, for
-  // the select would otherwise render blank.
+  // The select would render a value outside its choices blank.
   const choiceValue = $derived(String(mirror(parameter.id) ?? ""));
   const choiceKnown = $derived(parameter.options.some((option) => String(option.value) === choiceValue));
 </script>
@@ -280,7 +232,6 @@
   <div class="lab">
     <label for={parameter.kind === "switch" ? undefined : fieldId} title={hint}>{parameter.label}</label>
     {#if auto !== null}
-      <!-- The auto caption sits under its label, indented, above the switch. -->
       <span class="autocap">
         <span class="caption">auto</span>
         <input
@@ -341,7 +292,6 @@
       {/if}
     </div>
   {:else if parameter.kind === "readonly"}
-    <!-- The read-only number keeps the box/unit split; a text or null shows its whole value. -->
     <span class="box roval">{typeof value === "boolean" ? (value ? "yes" : "no") : typeof value === "number" ? parts(value).mantissa : value === "" ? "none" : formatReadonly(value, parameter.unit)}</span>
     {#if typeof value === "number"}
       <span class="unitcol">{parts(value).unit}</span>
@@ -368,7 +318,6 @@
       onchange={(event) => onControl(parameter.id, event.currentTarget.value)}
     >
       {#if !choiceKnown && choiceValue !== ""}
-        <!-- The device's value is not in the catalog: an extra option carries it. -->
         <option value={choiceValue}>{choiceValue}</option>
       {/if}
       {#if choiceValue === ""}
@@ -397,7 +346,7 @@
       onblur={() => commitText(parameter.id, parameter)}
     />
   {:else}
-    <!-- The field takes SI-prefixed text (`100 MHz`, `450M`), which a number input would not accept. -->
+    <!-- A number input would not accept `100 MHz`. -->
     <input
       class="box"
       type="text"
@@ -425,8 +374,7 @@
     />
   <span class="unitcol">{parameter.kind === "number" || parameter.kind === "readonly" ? besideUnit : parameter.unit}</span>
   {#if parameter.slider !== null && !si && !unknown}
-    <!-- The unit column sits before the slider in the DOM: a slider spans the box and unit columns of its own row, and
-         auto-placement would put the unit column under the label without this order. -->
+    <!-- Auto-placement would put the unit column under the label without this order. -->
     {@const slider = parameter.slider}
       {@const domain = sliderInput(slider)}
       <input
@@ -442,7 +390,6 @@
       />
     {/if}
     {#if parameter.options.length > 0 && !si}
-      <!-- The allowed values as a select beside the field; the field stays typeable so the device can coerce. -->
       <select
         class="slider"
         aria-label={`${parameter.label} allowed values`}
@@ -477,7 +424,7 @@
     display: flex;
     align-items: center;
     gap: 0.3rem;
-    margin-left: 0.6rem; /* indented so it visibly belongs to the label above it */
+    margin-left: 0.6rem;
     font-size: 0.8em;
     color: var(--text-dim);
   }

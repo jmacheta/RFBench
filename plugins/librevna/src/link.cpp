@@ -1,6 +1,3 @@
-// The packet links: the USB link over libusb-1.0, the recorder and the replay of a recorded session and the trace
-// wrapper of a log at Level::trace.
-
 #include "link.hpp"
 #include "librevna_internal.hpp"
 
@@ -26,7 +23,7 @@ using namespace rfbench::device;
 
 namespace {
 
-// The endpoints of the device (FW usb.c:8-10).
+// FW usb.c:8-10
 constexpr std::uint8_t endpoint_data_out = 0x01; // protocol data from the host
 constexpr std::uint8_t endpoint_data_in = 0x81;  // protocol data from the device
 constexpr std::uint8_t endpoint_log_in = 0x82;   // the ASCII debug log
@@ -66,8 +63,7 @@ constexpr std::string_view hex_digits = "0123456789abcdef";
   return data;
 }
 
-// A libusb failure as a device error: a claim another program holds is busy, a device that is gone during a transfer is
-// disconnected, any other failure an io_error with libusb_strerror in the message.
+// A claim another program holds is busy, a device that is gone during a transfer disconnected.
 [[nodiscard]] Error usb_error(int code, std::string_view what) {
   Code device_code = Code::io_error;
   if(code == LIBUSB_ERROR_BUSY) {
@@ -81,8 +77,7 @@ constexpr std::string_view hex_digits = "0123456789abcdef";
                .id = ""};
 }
 
-// The LibreVNA on USB: interface 0 claimed, the bulk endpoints talked to. The destructor sends nothing; it releases the
-// interface, closes the handle and ends the context.
+// The destructor sends nothing.
 class UsbLink final : public PacketLink {
 public:
   UsbLink(libusb_context *context, libusb_device_handle *handle) : context{context}, handle{handle} {}
@@ -125,7 +120,7 @@ private:
   PacketDecoder decoder_;
   SteadyTime last_byte_ = steady_now();
 
-  // Reads and drops the debug log; its failures do not matter, the data endpoint reports the device.
+  // Its failures do not matter: the data endpoint reports the device.
   void drain_log() {
     std::array<std::uint8_t, 64> buffer{};
     int transferred = 0;
@@ -133,7 +128,7 @@ private:
   }
 };
 
-// Appends every packet sent and received to the JSON Lines file, one line each, flushed so a crash loses nothing.
+// Flushed line by line, so a crash loses nothing.
 class PacketRecorder final : public PacketLink {
 public:
   PacketRecorder(std::unique_ptr<PacketLink> inner, std::ofstream file) : inner{std::move(inner)}, file{std::move(file)} {}
@@ -179,7 +174,7 @@ private:
 
   void append(std::string_view direction, std::string const &value) {
     double const seconds = std::chrono::duration<double>(steady_now() - start).count();
-    // tx/rx carry the packet bytes as "hex"; eof and error carry their message as "data", the shape transport::record writes (stream.hpp:63).
+    // The shape transport::record writes (stream.hpp:63).
     std::string const field = direction == "eof" || direction == "error" ? "data" : "hex";
     nlohmann::ordered_json line{{"t", std::round(seconds * 1e6) / 1e6}, {"dir", direction}};
     line[field] = value;
@@ -187,8 +182,7 @@ private:
   }
 };
 
-// One event of a recording: a packet the plugin sent ("tx"), one the device sent ("rx"), a read that finds nothing
-// ("quiet"), a link that is gone ("eof") or a failing call ("error").
+// "tx", "rx", a read that finds nothing ("quiet"), a link that is gone ("eof"), a failing call ("error").
 enum class Kind : std::uint8_t { write, read, quiet, eof, error };
 
 struct Event {
@@ -197,7 +191,7 @@ struct Event {
   std::size_t line;
 };
 
-// Serves a recording to the plugin that made it: a send must match the recording's next "tx" packet.
+// A send must match the recording's next "tx" packet.
 class ReplayLink final : public PacketLink {
 public:
   explicit ReplayLink(std::vector<Event> events) : events{std::move(events)} {}
@@ -260,7 +254,7 @@ private:
   std::vector<Event> events;
   std::size_t next = 0;
 
-  // The errors that stay: an eof or an error event answers every later call too.
+  // An eof or an error event answers every later call too.
   [[nodiscard]] std::optional<Error> ended() const {
     if(next == events.size()) {
       return std::nullopt;
@@ -283,7 +277,6 @@ private:
   }
 };
 
-// Reports every packet to the log sink, one line each; the packets pass through unchanged.
 class TracedLink final : public PacketLink {
 public:
   TracedLink(std::unique_ptr<PacketLink> inner, std::function<void(std::string)> sink) : inner{std::move(inner)}, sink{std::move(sink)} {}
@@ -319,7 +312,6 @@ private:
   }
 };
 
-// One recording line as an event.
 [[nodiscard]] std::optional<Event> event_from_line(nlohmann::json const &json, std::size_t line) {
   std::string const direction = json.value("dir", "");
   std::optional<Kind> kind;
@@ -359,7 +351,7 @@ Result<std::optional<Packet>> receive_packet(PacketDecoder &decoder, SteadyTime 
     if(now >= deadline) {
       return std::nullopt;
     }
-    // A partial packet that has not grown for a while is dropped: the FIFO reset can cut the stream mid-packet.
+    // The FIFO reset can cut the stream mid-packet.
     if(!decoder.empty() && now - last_byte >= stale_partial) {
       decoder.discard();
     }

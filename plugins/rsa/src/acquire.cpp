@@ -1,6 +1,3 @@
-// The acquire loop and the frames of the rsa plugin: one acquisition per SPECTRUM_AcquireTrace, the slice wait that a
-// stop is seen within, and the frame the ready trace becomes.
-
 #include "rsa_internal.hpp"
 
 #include <algorithm>
@@ -29,41 +26,29 @@ using namespace std::chrono_literals;
 namespace {
 
 constexpr int acquire_slice_ms = 40;            // SPECTRUM_WaitForTraceReady's timeout
-constexpr auto acquire_timeout = 10min;         // a wait longer than this ends in Error{Code::timeout}
+constexpr auto acquire_timeout = 10min;         // a longer wait ends in Code::timeout
 constexpr auto report_every = 250ms;            // the progress report of an acquiring acquire comes at most this often
 constexpr auto status_every = 10s;              // the status poll of the stopped device comes at most this often
 constexpr double busy_margin_s = 2.0;           // a wait expected to last longer announces busy
-constexpr auto align_busy = 5s;                 // the busy window announced for ALIGN_RunAlignment, which takes about 2 s
+constexpr auto align_busy = 5s;                 // ALIGN_RunAlignment takes about 2 s
 constexpr std::uint16_t acq_status_mask = 0x33; // the acqDataStatus bits the frame reports
-// The estimate of an acquisition: the first after a settings change expects the base plus the rate per GHz of span; the
-// later ones expect the last duration grown by the margin.
+// After a settings change the base plus the rate per GHz of span; later the last duration grown by the margin.
 constexpr double first_estimate_base_s = 1.0;
 constexpr double first_estimate_per_ghz_s = 3.0;
 constexpr double estimate_span_hz = 1e9;
 constexpr double estimate_growth = 1.2;
-// The progress report of an acquisition never announces more than this fraction.
 constexpr double max_report_fraction = 0.99;
-// A triggered acquisition still not ready this long after acquire entered and after its estimate is waiting for its
-// trigger: acquire returns without a frame and the next call keeps waiting.
+// Still not ready this long after its estimate, a triggered acquisition waits for its trigger: acquire returns without a frame.
 constexpr auto trigger_wait_slice = 1s;
-// The status bits of an IQ block the frame reports: the six non-sticky bits, 0x3F.
+// The six non-sticky bits.
 constexpr std::uint32_t stream_status_mask = 0x3F;
 
-// The first estimate of a zero-span block: its length plus the filter's settling and the transfer (bench: 10 to 130 ms).
+// The filter's settling and the transfer (bench: 10 to 130 ms).
 constexpr double zero_span_overhead_s = 0.5;
 constexpr double watt_to_dbm_offset = 30.0;
 constexpr double iq_power_divisor = 2.0 * iq_load_ohm; // W = (I^2 + Q^2) / (2 R) for peak-amplitude I and Q
 
-/**
- * Reduces one group of a zero-span block to a level in the vertical unit; the power of each sample is computed here
- * from the group's interleaved I, Q pairs.
- *
- * @param group the interleaved I, Q samples of the group, at least one pair
- * @param detector how the powers of the group become one level
- * @param unit the vertical unit of the level
- *
- * @return the level of the group in the unit
- */
+/** `group` holds interleaved I, Q samples, at least one pair. */
 float reduce_group(std::span<float const> group, v::SpectrumDetectors detector, v::SpectrumVerticalUnits unit) {
   std::size_t const count = group.size() / 2;
   auto const watts = iota(std::size_t{0}, count) | std::views::transform([&](std::size_t sample) {
@@ -83,7 +68,6 @@ float reduce_group(std::span<float const> group, v::SpectrumDetectors detector, 
   return static_cast<float>(from_dbm((10.0 * std::log10(std::max(power, floor_w))) + watt_to_dbm_offset, unit));
 }
 
-// The 250 ms progress report: past its estimate a triggered sweep waits for the trigger, as the fsh plugin reports it.
 void report_wait(Progress &progress, bool waiting_for_trigger, double fraction) {
   if(waiting_for_trigger) {
     progress.report(std::numeric_limits<double>::quiet_NaN(), "waiting for trigger");
@@ -92,7 +76,7 @@ void report_wait(Progress &progress, bool waiting_for_trigger, double fraction) 
   }
 }
 
-// What a stop request does to a wait: acquire ends with "stopped" (a close is an error), read and run end with cancelled.
+// Acquire ends with "stopped" (a close is an error), read and run end with cancelled.
 std::optional<Result<Wait>> stop_outcome(StopReason reason, bool acquiring) {
   if(reason == StopReason::none) {
     return std::nullopt;
@@ -108,8 +92,7 @@ std::optional<Result<Wait>> stop_outcome(StopReason reason, bool acquiring) {
 
 } // namespace
 
-// Waits for the pending acquisition in slices of acquire_slice_ms: acquire reports progress and returns "stopped" on a
-// stop request; read and run follow the busy rule and return Error{cancelled} on one.
+// In slices of acquire_slice_ms.
 Result<Wait> RsaDevice::wait_ready(Progress &progress, bool acquiring) {
   if(!pending.has_value()) {
     return Wait::ready; // every caller waits only for an acquisition it armed or found pending
@@ -158,7 +141,6 @@ Result<Wait> RsaDevice::wait_ready(Progress &progress, bool acquiring) {
   }
 }
 
-// The spectrum measurement is enabled and the device runs before an acquisition starts.
 Result<void> RsaDevice::start_measurement() {
   if(zero_span == spectrum_enabled || (zero_span && !spectrum_set)) { // zero span needs it off (also once after open), the spectrum on
     if(auto const checked = check("SPECTRUM_SetEnable", api.SPECTRUM_SetEnable(!zero_span)); !checked.has_value()) {
@@ -176,7 +158,6 @@ Result<void> RsaDevice::start_measurement() {
   return {};
 }
 
-// One acquisition is armed when none is pending, with the grid, the provenance and the estimate its frame carries.
 Result<void> RsaDevice::arm_acquisition() {
   if(pending.has_value()) {
     return {};
@@ -219,7 +200,7 @@ Result<void> RsaDevice::arm_acquisition() {
   return {};
 }
 
-// The traces of the stream: trace 1 and each enabled trace after it, in order.
+// Trace 1 and each enabled trace after it, in order.
 std::vector<v::SpectrumTraces> RsaDevice::enabled_traces() const {
   std::vector<v::SpectrumTraces> out{v::SpectrumTrace1};
   if(read_back.trace_enabled[1]) {
@@ -231,7 +212,6 @@ std::vector<v::SpectrumTraces> RsaDevice::enabled_traces() const {
   return out;
 }
 
-// Reads the traces of the ready spectrum acquisition and the status bits of its trace info.
 Result<std::vector<Channel>> RsaDevice::read_spectrum_channels(Pending const &acquisition, std::uint16_t &status) {
   auto const points = static_cast<int>(acquisition.grid.count);
   std::vector<Channel> channels;
@@ -256,15 +236,7 @@ Result<std::vector<Channel>> RsaDevice::read_spectrum_channels(Pending const &ac
   return channels;
 }
 
-/**
- * Reads the ready IQ block of a zero-span acquisition: the samples are grouped into the grid's points and each enabled
- * trace reduces a group with its own detector. The block's status bits map onto the flags of a spectrum frame.
- *
- * @param acquisition the pending acquisition: block length, grid, detectors, unit
- * @param status receives the acqDataStatus bits the block maps to
- *
- * @return the channels of the enabled traces, or the Error of the failing vendor call
- */
+/** Each enabled trace reduces a group with its own detector; the block's status bits map onto the flags of a spectrum frame. */
 Result<std::vector<Channel>> RsaDevice::read_iq_channels(Pending const &acquisition, std::uint16_t &status) {
   auto const length = static_cast<std::size_t>(acquisition.iq_length);
   std::vector<float> samples(2 * length);
@@ -310,7 +282,6 @@ Result<std::vector<Channel>> RsaDevice::read_iq_channels(Pending const &acquisit
   return channels;
 }
 
-// Reads the trace of the ready acquisition into a frame.
 Result<Frame> RsaDevice::take_trace(Pending acquisition) {
   last_duration = clock.now() - acquisition.start;
   last_duration_sequence = acquisition.settings_sequence;
@@ -349,7 +320,6 @@ Result<Frame> RsaDevice::take_trace(Pending acquisition) {
   return frame;
 }
 
-// The event status after a frame: overrange, trigger and 1PPS, each the latest answer.
 Result<void> RsaDevice::read_events() {
   for(auto const &[event, id, flag] : {std::tuple{v::DEVEVENT_OVERRANGE, "status.event_overrange", &read_back.event_overrange},
                                        std::tuple{v::DEVEVENT_TRIGGER, "status.event_trigger", &read_back.event_trigger},
@@ -362,8 +332,7 @@ Result<void> RsaDevice::read_events() {
   return {};
 }
 
-// Reports the acquisition flags that differ from what the sink last heard; the settings sequence is not raised, the
-// flags are no shapes_data.
+// The settings sequence is not raised: the flags are no shapes_data.
 void RsaDevice::report_acquisition_flags(Sink &sink) {
   Values now;
   Values changed;
@@ -379,7 +348,7 @@ void RsaDevice::report_acquisition_flags(Sink &sink) {
   }
 }
 
-// Finishes a pending acquisition for read and run: the frame is held for the next acquire.
+// The frame is held for the next acquire.
 Result<void> RsaDevice::finish_pending(Progress &progress) {
   if(!pending.has_value()) {
     return {};
@@ -411,8 +380,7 @@ Result<void> RsaDevice::finish_pending(Progress &progress) {
   return {};
 }
 
-// The status values of the stopped device (the three status Gets, the receiver, its position and corrections, the
-// reference time and the power status), polled every status_every and reported when one differs.
+// At most every status_every.
 Result<void> RsaDevice::poll_status(Sink &sink) {
   if(clock.now() - last_poll < status_every) {
     return {};
@@ -439,8 +407,7 @@ Result<void> RsaDevice::poll_status(Sink &sink) {
   return {};
 }
 
-// Ends what the device is doing before a vendor call that needs it idle: the IQ stream or the DPX, then the run and its pending
-// acquisition.
+// For a vendor call that needs the device idle: the IQ stream or the DPX first, then the run and its pending acquisition.
 Result<void> RsaDevice::stop_run() {
   if(dpx_enabled) {
     if(auto const checked = check("DPX_SetEnable", api.DPX_SetEnable(false)); !checked.has_value()) {
@@ -464,13 +431,7 @@ Result<void> RsaDevice::stop_run() {
   return {};
 }
 
-/**
- * Starts the IQ stream: the spectrum measurement is switched off (once after open even when the plugin believes it is
- * off, the library aborts the process on IQ with it on), the device runs, and the library delivers blocks of CF32
- * samples to the client until IQSTREAM_Stop.
- *
- * @return nothing, or the Error of the first failing vendor call
- */
+/** The library aborts the process on IQ with the spectrum measurement on, so it is switched off, also once after open. */
 Result<void> RsaDevice::start_stream() {
   if(spectrum_enabled || !spectrum_set) {
     if(auto const checked = check("SPECTRUM_SetEnable", api.SPECTRUM_SetEnable(false)); !checked.has_value()) {
@@ -499,11 +460,7 @@ Result<void> RsaDevice::start_stream() {
   return {};
 }
 
-/**
- * Stops the IQ stream when it runs; the device keeps running.
- *
- * @return nothing, or the Error of IQSTREAM_Stop
- */
+/** The device keeps running. */
 Result<void> RsaDevice::stop_stream() {
   if(!streaming) {
     return {};
@@ -515,14 +472,7 @@ Result<void> RsaDevice::stop_stream() {
   return {};
 }
 
-/**
- * The end of an IQ run on a stop request: close ends it with the cancellation, idle stops the hardware stream, pause
- * leaves the stream running so the next block carries the gap of the samples lost meanwhile.
- *
- * @param stop the stop request, not none
- *
- * @return nothing, or the cancellation of a close, or the Error of IQSTREAM_Stop
- */
+/** A pause leaves the stream running, so the next block carries the gap of the samples lost meanwhile. */
 Result<void> RsaDevice::finish_stream(StopReason stop) {
   if(stop == StopReason::close) {
     return std::unexpected{Error{.code = Code::cancelled, .message = "closed during the IQ stream", .id = {}}};
@@ -533,14 +483,7 @@ Result<void> RsaDevice::finish_stream(StopReason stop) {
   return {};
 }
 
-/**
- * The IQ mode's acquire: one frame per block the library delivers, `x` in s from the first block of the settings
- * sequence by the blocks' timestamps, until a stop request ends the run.
- *
- * @param sink receives the frames and the changed values, and tells the stop request
- *
- * @return nothing when a pause or idle ended the run, the cancellation on close, or the Error of the failing vendor call
- */
+/** `x` runs in s from the first block of the settings sequence, by the blocks' timestamps. */
 Result<void> RsaDevice::acquire_stream(Sink &sink) {
   if(StopReason const stop = sink.stop_requested(); stop != StopReason::none) {
     return finish_stream(stop);
@@ -642,7 +585,7 @@ Result<void> RsaDevice::acquire(Sink &sink) {
       return {};
     }
     if(waited.value() == Wait::waiting_for_trigger) {
-      return poll_status(sink); // responsive while it waits: no frame, the status values that are due
+      return poll_status(sink); // no frame, only the status values that are due
     }
     if(pending.has_value()) { // the ready wait ended the acquisition this loop armed or found pending
       auto frame = take_trace(std::move(pending.value()));
@@ -656,8 +599,7 @@ Result<void> RsaDevice::acquire(Sink &sink) {
   }
 }
 
-// The align action: the acquisition ends first as a write ends it, the library aligns while the device is deaf, and the
-// status values are read again so status.alignment_needed follows.
+// The device is deaf while it aligns; the status is read again so that status.alignment_needed follows.
 Result<Values> RsaDevice::align(Progress &progress) {
   if(auto const stopped = stop_run(); !stopped.has_value()) {
     return std::unexpected{stopped.error()};

@@ -4,7 +4,6 @@
   import { fields, formOf, kitOf, standard_names, type Kit, type StandardName } from "./lib/kit";
   import type { DeviceSession } from "./lib/session.svelte";
 
-  // The user's calibration kits, one of them in a form; a kit travels as one JSON file.
   let { session, kits, start, saved }: { session: DeviceSession; kits: Kit[]; start: string; saved: (name: string) => void } = $props();
 
   const named = (name: string): Kit => kits.find((kit) => kit.name === name) ?? { name: "" };

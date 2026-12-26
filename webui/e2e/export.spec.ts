@@ -2,10 +2,6 @@ import { expect, test as base, type Locator, type Page } from "@playwright/test"
 import { readFile } from "node:fs/promises";
 import { applyPreset, card, writeSettings, openGroup, OwnServer, showRail, tileEntry } from "./helpers";
 
-// The tile exports: the CSV of the frame on screen, the Touchstone of a VNA frame's raw data and the tile's PNG
-// screenshot. The spec runs its own server (RFBENCH_PORT + 100, the shared e2e pattern). Every test fails on a
-// console error, a page error or an error banner.
-
 const server = new OwnServer();
 
 const test = base.extend<{ problems: string[] }>({
@@ -38,19 +34,17 @@ test.afterEach(async ({ page }) => {
 
 const tile = (page: Page, index: number): Locator => page.locator("section.tile").nth(index - 1);
 
-/** Opens a sim device through the protocol and lands on its device screen. */
 async function openDevice(page: Page, address: string): Promise<string> {
   const [id] = await server.open(address);
   await page.goto(`/#/device/${id}`);
   return id;
 }
 
-/** The text of a downloaded file. */
 async function downloadText(download: { path(): Promise<string | null> }): Promise<string> {
   return readFile((await download.path()) as string, "utf8");
 }
 
-/** The rows of a CSV text as cells: the comments dropped; the first row is the header. */
+/** The comments dropped; the first row is the header. */
 function csvRows(text: string): string[][] {
   return text
     .split("\n")
@@ -58,7 +52,7 @@ function csvRows(text: string): string[][] {
     .map((line) => line.split(","));
 }
 
-/** A readout corner row's marker x in Hz: the SI-prefixed mantissa with its unit. */
+/** The SI-prefixed mantissa with its unit. */
 async function markerHz(row: Locator): Promise<number> {
   const factors: Record<string, number> = { Hz: 1, kHz: 1e3, MHz: 1e6, GHz: 1e9 };
   const mantissa = Number(((await row.locator(".num.x").textContent()) ?? "").replaceAll("−", "-"));
@@ -66,12 +60,11 @@ async function markerHz(row: Locator): Promise<number> {
   return mantissa * (factors[unit] ?? 1);
 }
 
-/** A readout corner row's level as a number: the comma decimal and the U+2212 minus of the readout. */
 async function markerY(row: Locator): Promise<number> {
   return Number(((await row.locator(".num.y").textContent()) ?? "").replaceAll("−", "-"));
 }
 
-/** The CSV x range against the plot's: both ends share one factor, a power of 1000 — the plot's display prefix. */
+/** Both ends share one factor, a power of 1000: the plot's display prefix. */
 async function expectXRange(plot: Locator, rows: string[][]): Promise<void> {
   const xs = rows.map((cells) => Number(cells[0]));
   const xMin = Number(await plot.getAttribute("data-x-min"));
@@ -81,7 +74,7 @@ async function expectXRange(plot: Locator, rows: string[][]): Promise<void> {
   expect([1, 1e3, 1e6, 1e9, 1e12].some((power) => Math.abs(factor / power - 1) < 1e-6)).toBe(true);
 }
 
-/** The dark or coloured pixels of a PNG by rows of a tenth of its height, decoded in the page. */
+/** Dark or coloured pixels by rows of a tenth of the height. */
 async function inkRows(page: Page, bytes: Buffer): Promise<{ width: number; corner: number[]; rows: number[] }> {
   return page.evaluate(async (b64) => {
     const image = new Image();
@@ -103,7 +96,7 @@ async function inkRows(page: Page, bytes: Buffer): Promise<{ width: number; corn
   }, bytes.toString("base64"));
 }
 
-/** A picture: a PNG of the page's width on white in any colour scheme, with something drawn from its head to its foot. */
+/** The page's width on white in any colour scheme, with something drawn from its head to its foot. */
 async function expectPng(page: Page, download: { path(): Promise<string | null> }): Promise<void> {
   const ink = await inkRows(page, await readFile((await download.path()) as string));
   expect(ink.width).toBe(2160);
@@ -113,7 +106,7 @@ async function expectPng(page: Page, download: { path(): Promise<string | null> 
   }
 }
 
-/** Stops the device's sweep, so the readouts and an export read one frozen frame. */
+/** So that the readouts and an export read one frozen frame. */
 async function stopSweep(page: Page, address: string): Promise<void> {
   await showRail(page);
   const scope = card(page, address);
@@ -121,7 +114,7 @@ async function stopSweep(page: Page, address: string): Promise<void> {
   await expect(scope.getByRole("button", { name: "Run", exact: true })).toBeVisible();
 }
 
-/** The tile's first readout corner row with a found marker, once its level reads as a number. */
+/** Once its level reads as a number. */
 async function markerRow(page: Page, index: number): Promise<Locator> {
   const row = tile(page, index).getByTestId("readout-corner").locator("[data-marker]").first();
   await expect(row.locator(".num.y")).toHaveText(/[-−]?\d/, { timeout: 10_000 });
@@ -132,13 +125,13 @@ test("the analyzer tile exports the frame on screen as CSV: the comment block, o
   await openDevice(page, "sim:analyzer");
   const plot = tile(page, 1).locator(".plot-canvas");
   await expect(plot).toHaveAttribute("data-series", "1", { timeout: 10_000 });
-  // A spectrum tile is no VNA tile: no Touchstone action on it.
+  // A spectrum tile is no VNA tile.
   await expect(tile(page, 1).getByRole("button", { name: /Export Touchstone/ })).toHaveCount(0);
-  // A marker gives the value check: the chain rule places it on the sim's tone.
+  // The chain rule places the marker on the sim's tone.
   await openGroup(page, "Markers", card(page, "sim:analyzer"));
   await page.getByRole("group", { name: "Markers" }).getByRole("button", { name: "Add marker" }).click();
   const row = await markerRow(page, 1);
-  // One frozen frame: the sweep stops before the readout is read and the file is written, so both read the same frame.
+  // Before the readout is read and the file is written, so that both read the same frame.
   await stopSweep(page, "sim:analyzer");
   const markerX = await markerHz(row);
   const markerLevel = await markerY(row);
@@ -154,12 +147,11 @@ test("the analyzer tile exports the frame on screen as CSV: the comment block, o
   expect(lines.some((line) => line.startsWith("# rbw="))).toBe(true);
   const rows = csvRows(text);
   expect(rows[0][0]).toBe("frequency_Hz");
-  // The processed frame's trace column carries its trace number, T1: the marker's trace.
+  // T1: the marker's trace.
   expect(rows[0][1]).toBe("T1_dBm");
   expect(rows[0].length).toBe(Number(await plot.getAttribute("data-series")) + 1);
   expect(rows.length).toBeGreaterThan(1);
   await expectXRange(plot, rows.slice(1));
-  // One value against the readout: the CSV row at the marker's x holds its level.
   const nearest = rows.slice(1).reduce((best, cells) => (Math.abs(Number(cells[0]) - markerX) < Math.abs(Number(best[0]) - markerX) ? cells : best));
   expect(Math.abs(Number(nearest[0]) - markerX)).toBeLessThan(markerX * 1e-3);
   expect(Math.abs(Number(nearest[1]) - markerLevel)).toBeLessThanOrEqual(0.05);
@@ -171,18 +163,18 @@ test("a VNA tile exports the frame as CSV in the format shown and the raw data a
   await expect(plot).toHaveAttribute("data-channels", "S11", { timeout: 10_000 });
   await expect(plot).toHaveAttribute("data-x-min", /\d/, { timeout: 10_000 });
   await expect(await tileEntry(page, 1, /Export Touchstone/)).toHaveText("Touchstone (.s1p)");
-  // A marker on S11 gives the value checks: the corner reads its magnitude and phase.
+  // The corner reads the marker's magnitude and phase.
   await openGroup(page, "Markers", card(page, "sim:vna?speed=5"));
   await page.getByRole("group", { name: "Markers" }).getByRole("button", { name: "Add marker" }).click();
   const row = await markerRow(page, 1);
-  // One frozen frame: the sweep stops before the readout is read and the files are written, so all read the same frame.
+  // Before the readout is read and the files are written, so that all read the same frame.
   await stopSweep(page, "sim:vna?speed=5");
   const markerX = await markerHz(row);
   const { mag, phase } = await row.evaluate((el) => ({
     mag: Number.parseFloat(((el.querySelector(".num.y")?.textContent ?? "")).replaceAll("−", "-")),
     phase: Number.parseFloat((((el.querySelectorAll(".u")[1]?.textContent ?? "").split("∠")[1] ?? "").replaceAll("−", "-"))),
   }));
-  // The CSV: the one dB column the log-mag view shows, the x range against the plot, the value against the readout.
+  // The log-mag view shows one dB column.
   const [csv] = await Promise.all([page.waitForEvent("download"), (await tileEntry(page, 1, /Export CSV/)).click()]);
   expect(csv.suggestedFilename()).toMatch(/^[A-Za-z0-9._-]+_s_parameters_\d{8}-\d{6}\.csv$/);
   const text = await downloadText(csv);
@@ -192,7 +184,7 @@ test("a VNA tile exports the frame as CSV in the format shown and the raw data a
   const nearest = rows.slice(1).reduce((best, cells) => (Math.abs(Number(cells[0]) - markerX) < Math.abs(Number(best[0]) - markerX) ? cells : best));
   expect(Math.abs(Number(nearest[0]) - markerX)).toBeLessThan(markerX * 1e-3);
   expect(Math.abs(Number(nearest[1]) - mag)).toBeLessThanOrEqual(0.05);
-  // The Touchstone of the smith tile: the raw re and im of the one reflection, the transmission left out.
+  // The one reflection's raw re and im; the transmission is left out.
   const points = await tile(page, 2).locator("canvas[data-vna-view]").getAttribute("data-points");
   const [ts] = await Promise.all([page.waitForEvent("download"), (await tileEntry(page, 2, /Export Touchstone/)).click()]);
   expect(ts.suggestedFilename()).toMatch(/\.s1p$/);
@@ -203,7 +195,6 @@ test("a VNA tile exports the frame as CSV in the format shown and the raw data a
   const data = lines.slice(3).map((line) => line.split(" "));
   expect(data.length).toBe(Number(points));
   expect(data.every((cells) => cells.length === 3)).toBe(true);
-  // One value against the readout: the re and im at the marker's x, from its magnitude and phase.
   const nearestTs = data.reduce((best, cells) => (Math.abs(Number(cells[0]) - markerX) < Math.abs(Number(best[0]) - markerX) ? cells : best));
   const magnitude = 10 ** (mag / 20);
   expect(Math.abs(Number(nearestTs[1]) - magnitude * Math.cos((phase * Math.PI) / 180))).toBeLessThanOrEqual(0.02);
@@ -224,7 +215,7 @@ test("the VNA tile exports s2p once all four S-parameters are measured", async (
   expect(lines[2]).toBe("# Hz S RI R 50");
   const data = lines.slice(3).map((line) => line.split(" "));
   expect(data.length).toBeGreaterThan(1);
-  // One frequency and the four parameters' re and im, in the spec's order.
+  // The frequency and four re, im pairs.
   expect(data.every((cells) => cells.length === 9)).toBe(true);
 });
 
@@ -235,7 +226,7 @@ test("a tile and a tab save their picture as a PNG page", async ({ page }) => {
   const [png] = await Promise.all([page.waitForEvent("download"), (await tileEntry(page, 1, /Save PNG/)).click()]);
   expect(png.suggestedFilename()).toMatch(/^[A-Za-z0-9._-]+_spectrum_\d{8}-\d{6}\.png$/);
   await expectPng(page, png);
-  // The waterfall tile saves its own: the "2 stacked" preset puts the trace over its waterfall.
+  // the trace over its waterfall
   await applyPreset(page, "2 stacked");
   const waterfall = tile(page, 2).locator("canvas[data-waterfall]");
   await expect
@@ -244,7 +235,6 @@ test("a tile and a tab save their picture as a PNG page", async ({ page }) => {
   const [shot] = await Promise.all([page.waitForEvent("download"), (await tileEntry(page, 2, /Save PNG/)).click()]);
   expect(shot.suggestedFilename()).toMatch(/\.png$/);
   await expectPng(page, shot);
-  // The whole tab goes into one picture as well.
   await page.getByRole("button", { name: /^Layout/ }).click();
   const [both] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Save picture of the tab" }).click()]);
   expect(both.suggestedFilename()).toMatch(/_tab_\d{8}-\d{6}\.png$/);

@@ -6,7 +6,7 @@ import { SessionPool } from "./session.svelte";
 
 vi.mock("./download", () => ({ downloadBlob: vi.fn() }));
 
-/** A client that records its requests and lets a test send events. */
+/** Records its requests and lets a test send events. */
 function fakeClient(open: string[] = []) {
   const handlers = new Map<string, Set<(params: unknown) => void>>();
   const requests: { method: string; params: unknown }[] = [];
@@ -46,7 +46,7 @@ describe("SessionPool", () => {
     const { client, requests } = fakeClient();
     const pool = new SessionPool(client);
     const session = pool.acquire("d1");
-    const revived = vi.fn(); // the layer-2 settings are forgotten with it: the server dropped them
+    const revived = vi.fn(); // the server dropped them
     session.onRevive(revived);
     session.leave();
     pool.acquire("d1");
@@ -88,7 +88,7 @@ describe("SessionPool", () => {
     // an end in sight: the countdown to it
     emit("device.busy", { device: "d1", busy: true, until: "2026-12-14T12:00:40Z", note: "sweep" });
     expect(session.busyText).toMatch(/^busy until \d{2}:\d{2}:\d{2} \(40 s\)$/);
-    // No end: the device waits for an external event and the note says which
+    // No end: the device waits for an external event and the note says which.
     emit("device.busy", { device: "d1", busy: true, until: null, note: "waiting for trigger" });
     expect(session.busyText).toBe("waiting for trigger");
     emit("device.busy", { device: "d1", busy: true, until: null });

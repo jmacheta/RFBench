@@ -1,4 +1,4 @@
-// Fuzz target: the FSH reply parsers that need no stream. The first byte picks the parser, the rest is the reply.
+// The first byte picks the parser, the rest is the reply.
 #include "rfbench/plugins/fsh/fsh_device.hpp"
 
 #include <cstddef>
@@ -11,13 +11,12 @@ using namespace rfbench::plugins::fsh;
 
 namespace {
 
-// The parsers the first byte selects from; count is the number of them.
 enum class Parser : std::uint8_t { locator, settings, poll, gps_state, gps_position, flags, trace, charge, catalog, count };
 
 } // namespace
 
 extern "C" int LLVMFuzzerTestOneInput(std::uint8_t const *data, std::size_t size) {
-  std::string const text(data, data + size); // the input as bytes of text
+  std::string const text(data, data + size);
   if(size == 0) {
     return 0;
   }

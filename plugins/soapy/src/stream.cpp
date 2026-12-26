@@ -1,6 +1,3 @@
-// The RX stream of the soapy plugin and its buffers: the settings it starts with, setup and teardown, the read's buffer list,
-// the stale-sample mark and the cs16 conversion.
-
 #include "soapy_internal.hpp"
 
 #include <array>
@@ -13,17 +10,13 @@ using namespace rfbench::device;
 
 namespace {
 
-// The native RX full scale of the plutosdr module's CS16 stream (SoapyPlutoSDR getNativeStreamFormat,
-// PlutoSDR_Streaming.cpp:26-35); the plugin's CS16 path converts the module's int16 I/Q pairs by this. LimeSDR keeps
-// CF32, so no other full scale is needed.
+// The plutosdr module's native RX full scale (SoapyPlutoSDR getNativeStreamFormat).
 constexpr float cs16_full_scale = 2048.0F;
 
 } // namespace
 
-// The rate and the bandwidth the current window derives, written before the stream runs: the acquisition is their
-// moment — SoapyLMS7 needs the sample rate configured before activateStream — and the open writes neither. The LO is
-// not written: the window was placed around the LO the device holds. The rate and the bandwidth are shared: every
-// channel of the stream runs at the one derivation's values.
+// Written here because SoapyLMS7 needs the rate configured before activateStream and the open writes nothing. The LO is not
+// written: the window was placed around the one the device holds.
 Result<void> SoapyDevice::apply_stream_settings() {
   Derivation const derived = derive_window(center_hz, span_hz, rbw_target_hz);
   if(!derived.ok) {
@@ -53,8 +46,6 @@ Result<void> SoapyDevice::apply_stream_settings() {
   return transmitting ? generator->resume(sample_rate) : Result<void>{};
 }
 
-// Sets up the RX stream on the channels it runs on and activates it when asked; a rebuild while idle does not activate,
-// so an idle device stays idle.
 Result<void> SoapyDevice::setup_and_activate(bool activate) {
   std::map<std::string, std::string> args{{"skipCal", "true"}};
   stream_buffer = wanted_buffer();
@@ -92,13 +83,11 @@ Result<void> SoapyDevice::teardown_stream() {
   }
   sdr->close_stream(stream);
   stream = nullptr;
-  stream_sequence = 0; // the iq run restarts on the next stream
-  stale_before_ns = 0; // which has its own clock
+  stream_sequence = 0;
+  stale_before_ns = 0; // the next stream has its own clock
   return {};
 }
 
-// The read's buffer list: one entry per stream channel — the CS16 buffer on the module's int16 path, the second
-// channel's float buffer when the stream runs on both, and no second entry otherwise.
 std::array<void *, 2> SoapyDevice::read_buffers(std::size_t offset) {
   void *const first = cs16 ? static_cast<void *>(cs16_buffer.data() + (2 * offset)) : static_cast<void *>(read_buffer.data() + offset);
   void *second = nullptr;
@@ -113,8 +102,6 @@ void SoapyDevice::mark_stale() {
   stale_before_ns = now_ns > 0 ? now_ns + settle_ns : 0; // a driver without a stream time drops nothing
 }
 
-// The module's CS16 path memcpy's raw int16 I/Q pairs; they become full-scale complex floats, so the frames and the FFT
-// see the same buffers as on a CF32 stream.
 void SoapyDevice::convert_cs16(std::size_t count) {
   auto const convert = [count](std::vector<std::int16_t> const &raw, std::vector<std::complex<float>> &out) {
     for(std::size_t const sample : iota(std::size_t{0}, count)) {

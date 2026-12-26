@@ -1,8 +1,6 @@
 #ifndef RFBENCH_LIBRECAL_TESTS_SPY_HPP
 #define RFBENCH_LIBRECAL_TESTS_SPY_HPP
 
-// The spy of a replayed LibreCAL stream: every command the plugin wrote, without its line end.
-
 #include <chrono>
 #include <memory>
 #include <string>

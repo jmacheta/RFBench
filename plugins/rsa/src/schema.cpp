@@ -1,6 +1,3 @@
-// The schema and the values of the rsa plugin: the parameters, the action and the stream the device shows, and the
-// value of one id from the last read-back.
-
 #include "rsa_internal.hpp"
 
 #include <algorithm>
@@ -66,7 +63,7 @@ Value RsaDevice::value_of(Id const &id) const {
     return Value{zero_span ? 0.0 : settings.actualStopFreq - settings.actualStartFreq};
   }
   if(id == "sweep_time") {
-    // Zero span: the block the sweep ran under, whole samples at the IQ rate
+    // Zero span: whole samples at the IQ rate.
     return Value{zero_span && read_back.iq_rate_hz > 0 ? read_back.iq_length / read_back.iq_rate_hz : sweep_time_s};
   }
   if(id == "sweep.points") {
@@ -100,7 +97,7 @@ Value RsaDevice::value_of(Id const &id) const {
     return Value{read_back.attenuation_db};
   }
   if(id == "max_input_level") {
-    // The data sheet's rule follows the attenuation the device holds (auto included) and the center
+    // The data sheet's rule follows the attenuation the device holds (auto included) and the center.
     if(read_back.center_hz < safe_input_min_center_hz) {
       return Value{safe_input_low_frequency_dbm};
     }
@@ -300,8 +297,6 @@ Values RsaDevice::provenance_now() const {
   return out;
 }
 
-// The reference rows: the reference, the GNSS receiver with its position and corrections, the reference time, the power
-// status of a unit that answers it and the flags of the acquisition.
 void RsaDevice::add_reference_parameters(std::vector<Parameter> &list) const {
   auto source = make_parameter("clock.source", "Clock source",
                                "the frequency reference the analyzer locks to; a source the device cannot lock to reads back as it was.",
@@ -394,8 +389,7 @@ void RsaDevice::add_reference_parameters(std::vector<Parameter> &list) const {
   }
 }
 
-// The IQ mode's schema: the spectrum parameters and stream give way to the center, the sample rate and the bandwidth of
-// the IQ stream; the shared receiver, trigger, generator, reference and status parameters stay.
+// The spectrum parameters and stream give way to those of the IQ stream; the others stay.
 Schema RsaDevice::build_iq_schema(Schema schema) const {
   std::erase_if(schema.parameters, [](Parameter const &parameter) {
     Id const &id = parameter.id;
@@ -531,7 +525,7 @@ Schema RsaDevice::build_schema() const {
     add_choices(trace_detector, detectors);
     list.push_back(std::move(trace_detector));
   }
-  // The trigger parameters and their shared ids; unverified on the bench.
+  // Not verified on the bench.
   auto trigger_mode = make("trigger.mode", "Trigger mode", "free-running acquisition or one that waits for its trigger.", Type::choice,
                            Access::read_write, "", true, "spectrum.trigger");
   auto trigger_source =
@@ -581,7 +575,7 @@ Schema RsaDevice::build_schema() const {
   list.push_back(make("status.alignment_needed", "Alignment needed", "the library asks for an alignment (always true after the preset).",
                       Type::boolean, Access::read, "", false, ""));
   add_reference_parameters(list);
-  // The groups the untagged parameters name, so the web UI places them in their chips; the rest is setup.
+  // The web UI places the untagged parameters in its chips by these groups; the rest is setup.
   for(Parameter &parameter : list) {
     if(parameter.tag.empty() && parameter.group.empty()) {
       parameter.group = "setup";

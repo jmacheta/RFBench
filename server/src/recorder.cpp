@@ -1,5 +1,4 @@
-// The writer of a SigMF recording: the queue, the capture segments at gaps and settings changes, the limits and the
-// metadata, renewed while it runs so that a recording survives the server.
+// The metadata is renewed while the recording runs, so that it survives the server.
 
 #include "recorder.hpp"
 
@@ -25,7 +24,7 @@ constexpr double max_lost_samples = 1e15; // a larger jump of x is no loss
 
 using Samples = std::vector<std::complex<float>>;
 
-// Whether the frame carries `channels` IQ channels of one length.
+// Of one length.
 bool carries(device::Frame const &frame, std::size_t channels) {
   if(channels == 0 || frame.channels.size() != channels) {
     return false;
@@ -37,7 +36,7 @@ bool carries(device::Frame const &frame, std::size_t channels) {
          });
 }
 
-// The first `count` instants of all channels: channel 1, channel 2, ... then the next instant.
+// Channel 1, channel 2, ... then the next instant.
 void interleave(device::Frame const &frame, std::size_t count, Samples &out) {
   std::size_t const channels = frame.channels.size();
   out.resize(count * channels);
@@ -53,7 +52,7 @@ std::filesystem::path file_of(Recorder::Setup const &setup, std::string_view ext
   return setup.directory / (setup.name + std::string{extension});
 }
 
-// The number a frame was taken under, by the tag of its parameter.
+// By the tag of its parameter.
 std::optional<double> tagged_number(device::Frame const &frame, device::Schema const &schema, std::string_view tag) {
   auto const *const parameter = device::find_tagged(schema.parameters, tag);
   auto const *const value = parameter == nullptr ? nullptr : device::find_value(frame.provenance, parameter->id);
@@ -218,7 +217,6 @@ std::string Recorder::write(Block const &block) {
   next_x = grid != nullptr ? grid->stop : 0;
   lost += missing;
 
-  // What the limit leaves of this frame.
   std::uint64_t const limit_samples = setup.limit.bytes / instant_bytes; // 0 when the limit is in seconds
   double const left = setup.limit.bytes > 0 ? static_cast<double>(limit_samples - samples) : std::round((setup.limit.seconds - seconds) * rate);
   auto const count = static_cast<std::size_t>(std::clamp(left, 0.0, static_cast<double>(samples_in.size())));

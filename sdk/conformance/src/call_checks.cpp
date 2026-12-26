@@ -1,6 +1,3 @@
-// Checks 2, 3, 4, 7 and 8: what open and close send, what read returns, what write answers, that no call throws, and
-// whether the module loads. These are the calls a check makes without streaming.
-
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -29,15 +26,6 @@ using device::Type;
 using device::Value;
 using device::Values;
 
-/**
- * Whether a number lies in one of the parameter's ranges and, when it has allowed values, is one of them.
- *
- * @param parameter the parameter with its ranges and allowed values
- * @param value the number read
- * @param tolerance the tolerance of the fixture
- *
- * @return true when the number is inside the limits
- */
 bool inside_limits(Parameter const &parameter, double value, Tolerance const &tolerance) {
   if(!parameter.ranges.empty()) {
     bool const in_range = std::ranges::any_of(parameter.ranges, [&](device::Range const &range) {
@@ -53,13 +41,6 @@ bool inside_limits(Parameter const &parameter, double value, Tolerance const &to
   return true;
 }
 
-/**
- * Checks a value read for a parameter against the parameter's type, choices and limits; the failures go to gtest.
- *
- * @param parameter the parameter the value belongs to
- * @param value the value read
- * @param tolerance the tolerance of the fixture
- */
 void check_value(Parameter const &parameter, Value const &value, Tolerance const &tolerance) {
   bool type_ok = false;
   switch(parameter.type) {
@@ -90,7 +71,7 @@ void check_value(Parameter const &parameter, Value const &value, Tolerance const
     break;
   }
   if(std::holds_alternative<std::monostate>(value)) {
-    return; // no value: the device reports none
+    return; // the device reports none
   }
   EXPECT_TRUE(type_ok) << parameter.id << " does not hold a value of its type";
   if(!type_ok) {
@@ -107,14 +88,7 @@ void check_value(Parameter const &parameter, Value const &value, Tolerance const
   }
 }
 
-/**
- * The commands a call sent: the entries of the log past the first before.size() entries.
- *
- * @param before the log before the call
- * @param after the log after the call
- *
- * @return the commands the call added, empty when the log did not grow
- */
+/** What the log gained in a call. */
 std::vector<std::string> grown(std::vector<std::string> const &before, std::vector<std::string> const &after) {
   if(after.size() <= before.size()) {
     return {};
@@ -122,14 +96,7 @@ std::vector<std::string> grown(std::vector<std::string> const &before, std::vect
   return {after.begin() + static_cast<std::ptrdiff_t>(before.size()), after.end()};
 }
 
-/**
- * Expects every command of a call to be a read-only command of the fixture or the cited one.
- *
- * @param fixture the offline device with its read-only commands
- * @param commands the commands the call sent
- * @param cited the command the fixture cites for the rejected write, empty when none
- * @param what the name of the write, for the failure message
- */
+/** `cited`: the command the fixture allows for a rejected write. */
 void expect_allowed(Fixture const &fixture, std::vector<std::string> const &commands, std::string const &cited, char const *what) {
   for(auto const &command : commands) {
     bool const read_only = std::ranges::any_of(fixture.read_only, [&](ReadOnlyCommand const &entry) { return entry.command == command; });
@@ -137,14 +104,7 @@ void expect_allowed(Fixture const &fixture, std::vector<std::string> const &comm
   }
 }
 
-/**
- * Writes an out-of-range value: it must be coerced to the nearest limit, or rejected with only allowed commands sent.
- *
- * @param session the session of check 4
- * @param fixture the offline device
- * @param parameter the parameter written
- * @param value the out-of-range value
- */
+/** It must be coerced to the nearest limit, or rejected with only allowed commands sent. */
 void check_out_of_range(Session &session, Fixture const &fixture, Parameter const &parameter, Value const &value) {
   auto const before = session.sent();
   auto report = session.write({{parameter.id, value}});
@@ -184,13 +144,7 @@ void check_out_of_range(Session &session, Fixture const &fixture, Parameter cons
   expect_allowed(fixture, grown(before, session.sent()), cited, parameter.id.c_str());
 }
 
-/**
- * Writes a value the device must refuse: the write is rejected and sends no command.
- *
- * @param session the session of check 4
- * @param id the id written
- * @param value the value written
- */
+/** The write must be rejected and send no command. */
 void check_refused(Session &session, device::Id const &id, Value const &value) {
   auto const before = session.sent();
   auto report = session.write({{id, value}});

@@ -1,8 +1,8 @@
 #ifndef RFBENCH_HOST_WIRE_HPP
 #define RFBENCH_HOST_WIRE_HPP
 
-// What the two processes send each other: [uint32 length][kind][payload], the payload a JSON object or a frame as
-// device::encode_frame writes it. Each side treats the other as untrusted input.
+// [uint32 length][kind][payload], the payload a JSON object or a frame as device::encode_frame writes it. Each side treats
+// the other as untrusted input.
 
 #include <array>
 #include <chrono>
@@ -22,7 +22,7 @@ namespace rfbench::host {
 
 constexpr std::size_t max_message_bytes = 64U << 20U;
 constexpr std::size_t header_bytes = 5; // the length and the kind
-// How long the host waits for the sessions its driver closed; the server's patience with it follows from this.
+// The host's wait for the sessions its driver closed; the server's patience follows from it.
 constexpr std::chrono::milliseconds release_patience{30000};
 
 struct Message {
@@ -34,14 +34,13 @@ class Wire {
 public:
   explicit Wire(transport::Channel channel) : channel(std::move(channel)) {}
 
-  // May be called from any thread; false when the other end is gone or does not read.
+  // From any thread; false when the other end is gone or does not read.
   bool send(char kind, std::string_view payload, std::chrono::milliseconds timeout);
   bool send_json(nlohmann::json const &message, std::chrono::milliseconds timeout = std::chrono::milliseconds::max()) {
     return send('J', message.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), timeout);
   }
 
-  // The next whole message, waiting up to `timeout` whenever nothing has arrived; nullopt when none is complete yet; an
-  // error when the other end is gone or broke the format. One thread only.
+  // nullopt when no message is complete yet; an error when the other end is gone or broke the format. One thread only.
   std::expected<std::optional<Message>, std::string> receive(std::chrono::milliseconds timeout);
 
 private:
@@ -53,7 +52,7 @@ private:
   bool in_payload = false;
 };
 
-// The JSON object of a message; an error for anything else, or one nested too deep to walk.
+// An error for anything but a JSON object, or one nested too deep to walk.
 std::expected<nlohmann::json, std::string> parse(std::string const &payload);
 
 } // namespace rfbench::host

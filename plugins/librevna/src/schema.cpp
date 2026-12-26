@@ -1,6 +1,3 @@
-// The schema of the current mode and the values the plugin holds for it: the ids, kinds, units, tags and streams are
-// the ones the GUI-era plugin had, so the web UI and its tests change nothing.
-
 #include "compute.hpp"
 #include "librevna_internal.hpp"
 
@@ -28,7 +25,7 @@ std::vector<Choice> choices_of(std::span<Option const> options) {
   return choices;
 }
 
-/** The condition of the sweep window's parameters: only a network analyzer has a sweep that ignores them. */
+/** Only a network analyzer has a sweep that ignores the window. */
 std::optional<AppliesWhen> window_applies(bool network_analyzer) {
   if(!network_analyzer) {
     return std::nullopt;
@@ -100,8 +97,6 @@ Schema LibreVnaDevice::build_schema(Mode target) const {
   add_in("amplitude", read_only(param("max_input_level", "Max input level", Type::real, "dBm", "device.max_input_level"),
                                 "The maximum safe input level of every port, the user manual's limit; the ports have no input protection."));
 
-  // The values and settings every mode carries: the three temperatures of every status packet, the reference in and
-  // out, and the stored corrections the reads fetch.
   add_in("status", read_only(param("temperature.source", "Source temperature", Type::real, "°C"), "The temperature of the source PLL."));
   add_in("status", read_only(param("temperature.lo", "LO temperature", Type::real, "°C"), "The temperature of LO1."));
   add_in("status", read_only(param("temperature.cpu", "CPU temperature", Type::real, "°C"), "The temperature of the MCU."));
@@ -126,7 +121,7 @@ Schema LibreVnaDevice::build_schema(Mode target) const {
   }
 
   if(target != Mode::gen) {
-    // A power sweep holds one frequency, so the network analyzer's window is out of force in it.
+    // A power sweep holds one frequency, so the window is out of force in it.
     auto const window_condition = window_applies(target == Mode::vna);
     for(auto const &[id, label, tag] : {std::tuple{"sweep.start", "Start", "spectrum.start"}, std::tuple{"sweep.stop", "Stop", "spectrum.stop"},
                                         std::tuple{"sweep.center", "Center", "spectrum.center"}}) {
@@ -208,7 +203,6 @@ Schema LibreVnaDevice::build_schema(Mode target) const {
 }
 
 bool LibreVnaDevice::known_in_any_mode(Id const &id) {
-  // What a mode can lack: the settings, the window and the acquisition.
   return is_window_id(id) || std::ranges::contains(setting_table(), std::string_view{id}, &Setting::id) || id == "continuous" ||
          id == "acquisition.limit" || id == "calibration.active";
 }

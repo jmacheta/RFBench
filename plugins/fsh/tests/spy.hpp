@@ -1,8 +1,7 @@
 #ifndef RFBENCH_FSH_TESTS_SPY_HPP
 #define RFBENCH_FSH_TESTS_SPY_HPP
 
-// The spy of a replayed FSH stream: the log of every write the plugin made and every reply it read, and the stream that
-// writes it. The unit tests and the conformance suite share it.
+// Shared by the unit tests and the conformance suite.
 
 #include <chrono>
 #include <cstddef>
@@ -19,7 +18,7 @@ namespace rfbench::fsh_spy {
 
 namespace transport = rfbench::transport;
 
-// What the spy saw on the stream: every write the plugin made and every reply it read, in order.
+// In order.
 struct Entry {
   bool write;
   std::string data;
@@ -39,7 +38,7 @@ public:
     std::scoped_lock const lock{mutex};
     return logged_entries.size();
   }
-  // The writes from an entry on, without the error queries that follow every checked command.
+  // Without the error queries that follow every checked command.
   [[nodiscard]] std::vector<std::string> writes_from(std::size_t first, bool with_error_queries = false) const {
     std::scoped_lock const lock{mutex};
     std::vector<std::string> out;

@@ -1,6 +1,3 @@
-// VNA error correction: the one-port 3-term and the N-port SOLT error terms (no isolation), the correction B·A⁻¹ and the
-// port detection.
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -24,13 +21,13 @@ namespace rfbench::measure {
 namespace {
 
 constexpr std::size_t max_ports = 4;
-// How far outside a grid's ends a frequency still counts as the end: the grids carry rounding of their unit conversion.
+// The grids carry rounding of their unit conversion.
 constexpr double edge_tolerance_hz = 1.0;
-// Below this a divisor of the term equations is zero: the standards' S-parameters and the raw ratios are of order 1.
+// The standards' S-parameters and the raw ratios are of order 1.
 constexpr double singular = 1e-9;
 constexpr double detection_threshold = 0.25;
 
-// The two grid points around a frequency and the weight of the upper one.
+// `weight` is the upper point's.
 struct Place {
   std::size_t low;
   std::size_t high;
@@ -54,7 +51,7 @@ std::optional<Place> locate(std::vector<double> const &grid, double frequency) {
 
 bool ascending(std::vector<double> const &grid) { return !grid.empty() && std::ranges::adjacent_find(grid, std::greater_equal{}) == grid.end(); }
 
-// A coefficient's `width` values at a frequency inside its range, real and imaginary parts linear.
+// Real and imaginary parts linear.
 template <std::size_t Width> std::array<Complex, Width> at(Coefficient const &coefficient, double frequency) {
   Place const place = locate(coefficient.frequencies_hz, frequency).value_or(Place{}); // the caller checked the range
   std::array<Complex, Width> out;
@@ -66,7 +63,7 @@ template <std::size_t Width> std::array<Complex, Width> at(Coefficient const &co
   return out;
 }
 
-// An error term between two calibration points: magnitude and the phase taken the short way round, linear.
+// Magnitude and the phase taken the short way round, linear.
 Complex between(Complex const &low, Complex const &high, double weight) {
   if(weight == 0) {
     return low;
@@ -107,7 +104,7 @@ std::optional<OnePort> one_port(std::array<Complex, 3> const &actual, std::array
   return OnePort{.directivity = directivity, .source_match = source_match, .tracking = tracking};
 }
 
-// The raw reflection and transmission of a through, seen by the driven port.
+// Seen by the driven port.
 struct RawThrough {
   Complex reflected;
   Complex transmitted;
@@ -118,7 +115,6 @@ struct Transmission {
   Complex tracking;
 };
 
-// The load match of the receiving port and the transmission tracking, from the through seen by the driven port:
 // thru = {T11, T21, T12, T22} with port 1 on the driven side.
 std::optional<Transmission> transmission(OnePort const &driven, std::array<Complex, 4> const &thru, RawThrough const &raw) {
   auto const &[t11, t21, t12, t22] = thru;
@@ -158,7 +154,7 @@ System system_of(std::span<Complex const> terms, std::size_t ports, std::span<Co
   return system;
 }
 
-// S = B·A⁻¹ of one point, solved as Aᵀ·Sᵀ = Bᵀ; false when A is singular or the result is not finite.
+// S = B·A⁻¹, solved as Aᵀ·Sᵀ = Bᵀ; false when A is singular or the result is not finite.
 bool correct(std::span<Complex const> terms, std::size_t ports, std::span<Complex const> raw, std::span<Complex> out) {
   System system = system_of(terms, ports, raw);
   for(auto column : iota(std::size_t{0}, ports)) {
@@ -203,7 +199,6 @@ bool consistent(Coefficient const &coefficient, std::size_t width) {
   return ascending(coefficient.frequencies_hz) && coefficient.values.size() == coefficient.frequencies_hz.size() * width;
 }
 
-// What is wrong with the input's shape, nothing when the terms can be computed from it.
 std::optional<std::string> shape_error(CalibrationInput const &input) {
   std::size_t const points = input.frequencies_hz.size();
   std::size_t const ports = input.ports.size();
@@ -235,7 +230,7 @@ std::optional<std::string> shape_error(CalibrationInput const &input) {
   return std::nullopt;
 }
 
-// The frame's channels of the calibrated ports, row-major like the raw matrix, all of one size.
+// Row-major like the raw matrix, all of one size.
 struct Parameters {
   std::array<std::vector<std::complex<float>> *, max_ports * max_ports> channels{};
   std::size_t points = 0;
@@ -280,7 +275,7 @@ std::expected<Calibration, std::string> Calibration::solve(CalibrationInput cons
     return std::unexpected(std::move(*error));
   }
   std::size_t const ports = input.ports.size();
-  // The through of every pair, by port position.
+  // By port position.
   std::array<std::array<ThroughStandard const *, max_ports>, max_ports> throughs{};
   Calibration out;
   for(auto [row, port] : enumerate(input.ports)) {

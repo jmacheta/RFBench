@@ -1,6 +1,3 @@
-// The conformance suite on the soapy plugin's offline device: the Lime behind the fake Soapy of fake_soapy.hpp. The fake's
-// call log is the calls the plugin made, each with its direction, and the fixture reads it.
-
 #include <gtest/gtest.h>
 #include <memory>
 #include <string>
@@ -18,7 +15,6 @@ using rfbench::conformance::Fixture;
 using rfbench::device::Value;
 using rfbench::plugins::soapy::fake::fake;
 
-// The calls that only read: the discovery and identity of the device, its ranges and the current settings.
 std::vector<rfbench::conformance::ReadOnlyCommand> read_only_commands() {
   std::vector<rfbench::conformance::ReadOnlyCommand> commands;
   for(char const *name : {"driver_key", "hardware_key", "hardware_info"}) {
@@ -93,7 +89,7 @@ std::vector<Fixture> fixtures() {
       {"ref_level", Value{-25.0}, std::nullopt, "a plugin-side display value"},
   };
   fixture.opt_outs = {{Check::stop, "cancel", "calibrate_rx is not cancellable and returns no values"}};
-  // The Pluto's schema differs from the Lime's: the fake with what its module lacks turned off
+  // The Pluto: the fake with what its module lacks turned off.
   Fixture pluto = fixture;
   pluto.label = "soapy_pluto";
   pluto.golden = "soapy_pluto";
@@ -104,7 +100,7 @@ std::vector<Fixture> fixtures() {
     fake().set_pluto();
     return rfbench::plugins::soapy::open_soapy(rfbench::plugins::soapy::fake::make(), host, progress, clock);
   };
-  // Both receivers on: the second's controls, the second trace and the channel names
+  // Both receivers on: the second's controls, the second trace and the channel names.
   Fixture both = fixture;
   both.label = "soapy_lime_mimo";
   both.golden = "soapy_lime_mimo";

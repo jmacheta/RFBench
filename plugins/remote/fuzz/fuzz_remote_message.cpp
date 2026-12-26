@@ -1,5 +1,4 @@
-// Fuzz target: lines of text, each a message of a remote server, taken into the mirror of a relayed device and decoded
-// as the answer of a write.
+// Lines of text, each a message of a remote server.
 #include "remote_internal.hpp"
 
 #include <cstddef>

@@ -1,6 +1,3 @@
-// The process host: a plugin that crashes, hangs or is killed takes only its host with it, and no process or descriptor
-// is left. Through the server's DeviceManager, over the sim module and a hostile test module.
-
 #include <algorithm>
 #include <bit>
 #include <chrono>
@@ -41,7 +38,7 @@ std::filesystem::path const program{RFBENCH_UT_HOST_PROGRAM};
 std::filesystem::path const hostile_module{RFBENCH_UT_MODULE_HOSTILE};
 // NOLINTEND(cert-err58-cpp)
 
-// A DeviceManager over the sim and the hostile module, both hosted, and one client of it.
+// Over the sim and the hostile module, both hosted.
 class Server {
 public:
   explicit Server(std::vector<std::string> configured = {}, std::map<std::string, bool> overrides = {{"sim", true}})
@@ -52,7 +49,7 @@ public:
     std::ignore = call("hello", {{"client", "test"}, {"protocol", 2}});
   }
 
-  // The next text message that `wanted` takes; earlier ones are dropped.
+  // Earlier messages are dropped.
   template <class Wanted> std::optional<json> next(Wanted wanted, std::chrono::milliseconds limit = 10s) {
     auto const end = steady_clock::now() + limit;
     while(steady_clock::now() < end) {
@@ -89,10 +86,9 @@ public:
     return id;
   }
 
-  // Watches without frames: the events of a device go to its watchers.
+  // The events of a device go to its watchers.
   void watch(std::string const &device) { EXPECT_TRUE(call("device.watch", {{"device", device}}).contains("result")); }
 
-  // Watches and waits for a frame.
   bool streams(std::string const &device, std::string const &stream) {
     EXPECT_TRUE(call("device.watch", {{"device", device}, {"streams", {{stream, "all"}}}}).contains("result"));
     auto const before = frames;
@@ -111,7 +107,7 @@ public:
 };
 
 #ifndef _WIN32
-// The processes this one started and has not reaped, from every thread's list.
+// Not yet reaped, from every thread's list.
 std::set<pid_t> children() {
   std::set<pid_t> found;
   for(auto const &task : std::filesystem::directory_iterator{"/proc/self/task"}) {
@@ -146,7 +142,6 @@ bool gone(pid_t pid, std::chrono::milliseconds limit) {
 #define EXPECT_NO_CHILDREN()
 #endif
 
-// Records what a HostedDriver's device tells its caller.
 class Listener final : public device::Host, public device::Sink {
 public:
   void log(device::Level level, std::string message) override { logs.push_back(std::to_string(static_cast<int>(level)) + " " + message); }
@@ -241,12 +236,11 @@ TEST(Host, AModuleThatIsNotTheNamedPluginIsRefused) {
   EXPECT_NO_CHILDREN();
 }
 
-// A file that does not exist yet, for the hostile module to write.
 std::filesystem::path fresh_file() {
   return std::filesystem::temp_directory_path() / ("rfbench_linger_" + std::to_string(steady_clock::now().time_since_epoch().count()));
 }
 
-// A vendor's disconnect on a thread of its own takes seconds: the host waits for it.
+// A vendor's disconnect on a thread of its own takes seconds.
 TEST(Host, ASessionThatTakesSecondsToEndEndsBeforeTheHostDoes) {
   auto const file = fresh_file();
   Listener listener;
@@ -364,7 +358,6 @@ TEST(Host, TheMarkerFileAndTheOverrideDecideWhereAPluginRuns) {
 }
 #endif
 
-// Closing ends a host that never returns, and so does shutting down.
 void expect_bounded_shutdown(Server &server) {
   auto const begin = steady_clock::now();
   server.manager.reset();
@@ -436,7 +429,7 @@ TEST(Host, AHostKilledWhileAcquiringDisconnects) {
   EXPECT_NO_CHILDREN();
 }
 
-// The server's worker threads end before its runners close; a host must not end with the thread that started it.
+// The server's worker threads end before its runners close.
 TEST(Host, AHostOutlivesTheThreadThatOpenedIt) {
   Listener listener;
   auto driver = hostile();
@@ -460,7 +453,6 @@ TEST(Host, TwentyOpensAndClosesLeaveNoProcessOrDescriptor) {
   EXPECT_NO_CHILDREN();
 }
 
-// A process that dies without closing anything takes its hosts with it, idle or hung.
 TEST(Host, AKilledServerTakesItsHostsWithIt) {
   std::array<int, 2> ends{};
   ASSERT_EQ(::pipe(ends.data()), 0);
@@ -498,7 +490,6 @@ TEST(Host, AKilledServerTakesItsHostsWithIt) {
   }
 }
 
-// A host that sends what it should not is stopped.
 TEST(Host, AHostThatBreaksTheProtocolIsStopped) {
   auto const script = std::filesystem::temp_directory_path() / ("rfbench_badhost_" + std::to_string(::getpid()));
   auto const answer = script.string() + ".answer";
@@ -506,7 +497,7 @@ TEST(Host, AHostThatBreaksTheProtocolIsStopped) {
     auto const length = static_cast<std::uint32_t>(payload.size());
     return std::string{std::bit_cast<std::array<char, sizeof(length)>>(length).data(), sizeof(length)} + "J" + payload;
   };
-  // an open answered with a length beyond the limit, with a result nested too deep, and with no JSON
+  // a length beyond the limit, a result nested too deep, and no JSON
   std::vector<std::string> const answers{std::string("\xff\xff\xff\xff") + "J",
                                          message(R"({"result":)" + std::string(40, '[') + std::string(40, ']') + "}"), message("no")};
   for(auto const &bytes : answers) {
@@ -526,7 +517,6 @@ TEST(Host, AHostThatBreaksTheProtocolIsStopped) {
   std::filesystem::remove(answer);
 }
 
-// The host gets the channel and the standard output, and none of the server's devices and sockets.
 TEST(Host, AChildInheritsNoOtherDescriptor) {
   int const open_in_parent = ::dup(STDERR_FILENO); // no close-on-exec
   ASSERT_GT(open_in_parent, 3);

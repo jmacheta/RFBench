@@ -1,5 +1,3 @@
-// The transducer chain: the settings check and the correction of a frame's levels by the enabled factors.
-
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -24,20 +22,13 @@ constexpr std::size_t max_factors = 8;
 constexpr std::size_t max_factor_points = 1024;
 // The rounding a grid's computed x may carry past a table's edge.
 constexpr double edge_tolerance = 1e-9;
-// dB to add to a level in dBm, dBmV, dBV or dBW to read dBµV across 50 Ω.
+// dBµV across 50 Ω
 constexpr double dbuv_per_dbm = 106.99;
 constexpr double dbuv_per_dbmv = 60;
 constexpr double dbuv_per_dbv = 120;
 constexpr double dbuv_per_dbw = dbuv_per_dbm + 30;
 
-/**
- * The factor of one table at a frequency, linear in dB over log f; NaN outside the table.
- *
- * @param points the table, at least two points ascending in f
- * @param freq the frequency, Hz
- *
- * @return the factor, dB
- */
+/** Linear in dB over log f; NaN outside the table, whose points ascend in f. */
 double factor_at(std::vector<TransducerPoint> const &points, double freq) {
   if(freq < points.front().f * (1 - edge_tolerance) || freq > points.back().f * (1 + edge_tolerance)) {
     return std::numeric_limits<double>::quiet_NaN();
@@ -51,13 +42,7 @@ double factor_at(std::vector<TransducerPoint> const &points, double freq) {
   return left.db + ((found->db - left.db) * (std::log(inside / left.f) / std::log(found->f / left.f)));
 }
 
-/**
- * The dB to add to a level of a unit to read it in dBµV, or nullopt for a unit that is no voltage or power.
- *
- * @param unit the channel unit
- *
- * @return the offset
- */
+/** dB; nullopt for a unit that is no voltage or power. */
 std::optional<double> to_dbuv(std::string const &unit) {
   if(unit == "dBm") {
     return dbuv_per_dbm;
@@ -77,15 +62,7 @@ std::optional<double> to_dbuv(std::string const &unit) {
   return std::nullopt;
 }
 
-/**
- * What a channel unit adds before the factors: the conversion to dBµV under an antenna factor, else nothing for a unit
- * with a level scale.
- *
- * @param unit the channel unit
- * @param antenna whether an antenna factor is enabled
- *
- * @return the dB to add, or nullopt when the chain does not apply to the unit
- */
+/** The conversion to dBµV under an antenna factor, else nothing; nullopt when the chain does not apply to the unit. */
 std::optional<double> offset_of(std::string const &unit, bool antenna) {
   if(antenna) {
     return to_dbuv(unit);
@@ -93,14 +70,7 @@ std::optional<double> offset_of(std::string const &unit, bool antenna) {
   return scale_of(unit) == Scale::plain ? std::nullopt : std::optional<double>{0};
 }
 
-/**
- * The sum of the enabled factors at each frequency, a gain subtracted; NaN where a table has no value.
- *
- * @param coords the frequencies, Hz
- * @param chain the factors
- *
- * @return the sum, dB
- */
+/** dB, a gain subtracted; NaN where a table has no value. */
 std::vector<double> summed(std::vector<double> const &coords, std::vector<TransducerSpec> const &chain) {
   std::vector<double> total(coords.size(), 0.0);
   for(auto const &factor : chain) {
@@ -115,17 +85,7 @@ std::vector<double> summed(std::vector<double> const &coords, std::vector<Transd
   return total;
 }
 
-/**
- * Adds the offset and the chain's sum to one channel's levels.
- *
- * @param values the levels, corrected in place
- * @param scale the channel unit's scale
- * @param total the chain's sum at each point, dB
- * @param offset the unit conversion, dB
- * @param antenna whether the result is in dB whatever the input's scale
- *
- * @return whether a point got no value
- */
+/** With `antenna` the result is in dB whatever the scale; returns whether a point got no value. */
 bool correct(std::vector<float> &values, Scale scale, std::vector<double> const &total, double offset, bool antenna) {
   bool missing = false;
   for(auto [index, value] : enumerate(values)) {
@@ -137,13 +97,6 @@ bool correct(std::vector<float> &values, Scale scale, std::vector<double> const 
   return missing;
 }
 
-/**
- * The kind's name, as the provenance entry writes it.
- *
- * @param kind the kind
- *
- * @return "loss", "gain" or "antenna"
- */
 std::string kind_text(TransducerKind kind) {
   switch(kind) {
   case TransducerKind::loss:
@@ -156,13 +109,7 @@ std::string kind_text(TransducerKind kind) {
   return "antenna";
 }
 
-/**
- * The provenance entry of a chain: the enabled factors as `name (kind), …`.
- *
- * @param chain the factors
- *
- * @return the text
- */
+/** `name (kind), …` */
 std::string names_of(std::vector<TransducerSpec> const &chain) {
   std::string names;
   for(auto const &factor : chain) {

@@ -1,5 +1,3 @@
-// The transport library: recording and replay, the serial port on a pseudo-terminal, TCP on the loopback interface, SCPI over replays, USB
-// enumeration over a made-up sysfs, and child processes.
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -37,7 +35,7 @@ namespace {
 using namespace std::chrono_literals;
 using rfbench::transport::Status;
 
-// A fixed reply for every read, as a device that answers the same command each time.
+// The same reply for every read.
 class ScriptedStream final : public rfbench::transport::Stream {
 public:
   std::string written;
@@ -61,13 +59,6 @@ public:
   int discarded = 0;
 };
 
-/**
- * Makes a file name in the test's temporary directory.
- *
- * @param name the file's name
- *
- * @return the path, whose directory exists
- */
 [[nodiscard]] std::filesystem::path temporary(std::string const &name) {
   auto const folder = std::filesystem::temp_directory_path() / ("rfbench_ut_transport_" + std::to_string(getpid()));
   std::filesystem::create_directories(folder);
@@ -109,7 +100,7 @@ TEST(Recording, ReplaysWhatWasRecorded) {
 }
 
 TEST(Recording, DiscardInputReachesTheStreamAndWritesNoLine) {
-  // stream.hpp: discard_input drops the bytes that arrived; the recording passes it on and writes no line for it.
+  // The recording passes it on and writes no line for it.
   auto const file = temporary("discard.jsonl");
   auto inner = std::make_unique<ScriptedStream>();
   ScriptedStream const *const wrapped = inner.get();
@@ -129,7 +120,6 @@ TEST(Recording, DiscardInputReachesTheStreamAndWritesNoLine) {
 }
 
 TEST(Recording, ARecordingRefusesAFileItCannotCreate) {
-  // stream.hpp: record returns why the file cannot be written.
   auto const file = temporary("no_such_folder/round.jsonl");
   auto const refused = rfbench::transport::record(std::make_unique<ScriptedStream>(), file);
   ASSERT_FALSE(refused.has_value());
@@ -156,13 +146,6 @@ TEST(Recording, ReplayRefusesWhatTheRecordingLacks) {
 
 namespace {
 
-/**
- * Collects the lines a traced stream reports.
- *
- * @param lines the lines, filled in
- *
- * @return a sink for transport::traced
- */
 [[nodiscard]] std::function<void(std::string)> collector(std::vector<std::string> &lines) {
   return [&lines](std::string line) { lines.push_back(std::move(line)); };
 }
@@ -228,11 +211,11 @@ TEST(Recording, ReplayChecksTheDelimiterAndTheFile) {
   EXPECT_FALSE(rfbench::transport::replay(file).has_value());
 }
 
-// Pseudo-terminals and sysfs: the serial port and the USB lists are tried this way on Linux only.
+// The serial port and the USB lists are tried on Linux only.
 #ifndef _WIN32
 namespace {
 
-// The master side of a pseudo-terminal, whose slave a SerialPort opens.
+// Its slave is what a SerialPort opens.
 struct Terminal {
   int master = ::posix_openpt(O_RDWR | O_NOCTTY);
   std::string slave;
@@ -250,11 +233,6 @@ struct Terminal {
   Terminal &operator=(Terminal &&) = delete;
   ~Terminal() { ::close(master); }
 
-  /**
-   * Plays the device: sends bytes to the port.
-   *
-   * @param data the bytes
-   */
   void send(std::string_view data) const { EXPECT_EQ(::write(master, data.data(), data.size()), static_cast<ssize_t>(data.size())); }
 };
 
@@ -328,7 +306,7 @@ TEST(SerialPort, RestoresTheSettingsItFoundWhenItCloses) {
 
 namespace {
 
-/** Does nothing: a signal handler without SA_RESTART makes a blocked poll fail with EINTR. */
+/** A handler without SA_RESTART makes a blocked poll fail with EINTR. */
 void ignore_signal([[maybe_unused]] int signal_number) {}
 
 } // namespace
@@ -423,7 +401,7 @@ TEST(UsbSerial, TellsDevicesThatShareAnIdPairByTheirProductName) {
 
 namespace {
 
-// A server on a free loopback port that answers each line it reads with the line in capitals, once.
+// Answers each line with the line in capitals, once.
 class UpperServer {
 public:
   UpperServer() : listener(::socket(AF_INET, SOCK_STREAM, 0)) {
@@ -471,7 +449,7 @@ private:
   std::thread thread;
 };
 
-// A replayed SCPI session of an instrument with the event status register only.
+// An instrument with the event status register only.
 [[nodiscard]] std::unique_ptr<rfbench::transport::Scpi>
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the two strings are the recording's file name and its lines; every caller names them
 scpi_replay(std::string const &name, std::string const &lines, bool const &aborted,
@@ -589,7 +567,7 @@ TEST(Scpi, PollsUntilTheExpectedReplyAndStopsOnATimeoutOrAnAbort) {
   EXPECT_EQ(scpi->poll("FIN?", "TRUE", 1s, 1ms).error().status, Status::aborted);
 }
 
-// An instrument that answers a query 20 ms after it, in order, and *ESR? with 0; a command gets no reply.
+// Answers a query 20 ms after it, in order, and *ESR? with 0; a command gets no reply.
 class SlowStream final : public rfbench::transport::Stream {
 public:
   rfbench::transport::Result<void> write(std::string_view data) override {

@@ -1,4 +1,4 @@
-// The IQ blocks waiting for one computation on them: the runner thread pushes, the computation's thread pops.
+// The runner thread pushes, the computation's thread pops.
 #pragma once
 
 #include <complex>
@@ -20,14 +20,13 @@
 
 namespace rfbench::server {
 
-// One IQ frame with the schema it came under.
 struct IqBlock {
   std::shared_ptr<device::Frame const> frame;
   std::shared_ptr<device::Schema const> schema;
   bool demodulate = false; // somebody takes the demodulated streams of the job's settings
 };
 
-// A bounded queue of IQ blocks. A push never waits: past the bound, the waiting blocks are dropped and the next pop says so.
+// A push never waits: past the bound the waiting blocks are dropped and the next pop says so.
 class BlockQueue {
 public:
   struct Popped {
@@ -52,7 +51,7 @@ public:
     ready.notify_one();
   }
 
-  // Waits for a block; nullopt once a stop is requested.
+  // nullopt once a stop is requested.
   std::optional<Popped> pop(std::stop_token const &stop) {
     std::unique_lock lock{mutex};
     if(!ready.wait(lock, stop, [this] { return !waiting.empty(); }) || stop.stop_requested()) {
@@ -81,10 +80,9 @@ private:
   bool lost = false;
 };
 
-// The settings of one computation: a spectrum, or the views over time.
 using IqSpec = std::variant<measure::SpectrumSpec, measure::IqViewSpec>;
 
-// One computation on an IQ stream of a device: the clients with these settings share it.
+// The clients with these settings share it.
 struct IqJob {
   static constexpr std::size_t max_queued_samples = 1U << 22U; // 32 MiB of samples
 

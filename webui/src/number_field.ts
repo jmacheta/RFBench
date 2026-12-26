@@ -1,8 +1,4 @@
-/**
- * What every number field of the page does, whichever component draws it (`input[inputmode=decimal]`): a click into it
- * selects the whole value, the arrow keys and the wheel step it (Shift: ten times), and a text that is no number gives
- * way to the value before when the field is left.
- */
+/** For every `input[inputmode=decimal]`: a click selects the whole value, the arrow keys and the wheel step it (Shift: ten times). */
 
 import { isQuantityText, stepText } from "./lib/format";
 
@@ -11,11 +7,6 @@ const step_settle_ms = 300;
 
 const fieldOf = (event: Event): HTMLInputElement | null => (event.target instanceof HTMLInputElement && event.target.inputMode === "decimal" ? event.target : null);
 
-/**
- * Adds the behaviour to a document.
- *
- * @param root the document
- */
 export function numberFields(root: Document): void {
   let before = ""; // the focused field's text when it was entered
   let entered = false; // the press that is under way gave the field its focus
@@ -29,7 +20,7 @@ export function numberFields(root: Document): void {
     field?.dispatchEvent(new Event("change", { bubbles: true }));
   };
 
-  /** Steps a field; one that knows its values steps itself on the `step` event and prevents the default. */
+  /** A field that knows its values steps itself on the `step` event and prevents the default. */
   const step = (event: Event, up: boolean, coarse: boolean): void => {
     const field = fieldOf(event);
     if (field === null || field.readOnly || field.disabled) {

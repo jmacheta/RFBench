@@ -1,5 +1,5 @@
-// Unit tests of the port extension, the fixtures, the auto extension and the Touchstone parser. The expected S-parameters
-// of the mismatched networks come from a separate script that cascades them by the signal-flow formulas.
+// The expected S-parameters of the mismatched networks come from a separate script that cascades them by the signal-flow
+// formulas.
 
 #include <array>
 #include <chrono>
@@ -40,12 +40,12 @@ constexpr Four net_b{{{0.1, -0.3}, {0.5, 0.6}, {0.55, 0.55}, {0.3, 0.05}}};    /
 constexpr Four dut{{{0.4, 0.3}, {0.25, -0.5}, {0.2, -0.45}, {-0.35, -0.2}}};
 // DUT between A and B.
 constexpr Four measured{{{0.436061136, 0.051907156}, {0.226888410, -0.170305604}, {0.166005273, -0.156136334}, {0.436966144, -0.086857660}}};
-// The DUT's reflection behind A, a one-port.
+// The DUT's reflection behind A.
 constexpr Complex measured_one_port{0.448499516, 0.017328170};
 
 constexpr std::array<char const *, 4> ids{"s11", "s21", "s12", "s22"};
 
-// A frame holding the named S-parameters of `values` at every point of 1-3 GHz.
+// At every point of 1-3 GHz.
 std::shared_ptr<Frame const> s_frame(Four const &values, std::vector<std::size_t> const &which = {0, 1, 2, 3}, std::uint32_t count = 3,
                                      double start = 1e9, double stop = 3e9) {
   auto out = std::make_shared<Frame>();
@@ -64,7 +64,6 @@ Complex at(Frame const &frame, std::size_t channel, std::size_t point = 1) {
   return std::get<std::vector<std::complex<float>>>(frame.channels[channel].data)[point];
 }
 
-// A fixture of the same network at every frequency from `low` to `high`.
 FixtureSpec fixture(Four const &values, std::uint8_t port, std::uint8_t vna_side = 1, FixtureMode mode = FixtureMode::deembed, double low = 0.5e9,
                     double high = 4e9) {
   return {.name = "f" + std::to_string(port),
@@ -151,7 +150,7 @@ TEST(Deembed, NoTransmissionAndPointsOutsideTheFileHaveNoValue) {
 }
 
 TEST(Deembed, AFileIsInterpolatedInRealAndImaginaryPart) {
-  // A through whose transmission goes from 1 to j: halfway it is (0.5, 0.5).
+  // The transmission goes from 1 to j: halfway it is (0.5, 0.5).
   FixtureSpec line{.name = "l", .points = {{.f = 1e9, .s = {{{0, 0}, {1, 0}, {1, 0}, {0, 0}}}}, {.f = 3e9, .s = {{{0, 0}, {0, 1}, {0, 1}, {0, 0}}}}}};
   line.mode = FixtureMode::embed;
   auto const out = apply_deembed(s_frame({Complex{0.5, 0}}, {0}), {}, {}, {line});
@@ -246,7 +245,7 @@ TEST(Touchstone, TheThreeNotationsAndTheUnitsRead) {
   ASSERT_TRUE(real_imag.has_value()) << real_imag.error();
   ASSERT_EQ(real_imag->size(), 2U);
   EXPECT_DOUBLE_EQ((*real_imag)[0].f, 1e3);
-  // The columns are S11, S21, S12, S22.
+  // S11, S21, S12, S22
   expect_near((*real_imag)[0].s[1], {3, 4});
   expect_near((*real_imag)[0].s[2], {5, 6});
   auto const polar = parse_s2p("# MHz MA\n+1 2 90 1 0 1 0 1 180\n");

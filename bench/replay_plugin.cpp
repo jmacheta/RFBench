@@ -1,6 +1,4 @@
-// The benchmark's device: it replays one prepared block, so the data path is measured and not a signal generator.
-// Addresses: bench:iq?samples=N&rate=R (N complex samples a block) and bench:trace?points=N&rate=R (two real channels);
-// rate is in values per second and channel, 0 or absent: as fast as the consumer takes them.
+// bench:iq?samples=N&rate=R and bench:trace?points=N&rate=R; rate is in values per second and channel, 0: as fast as taken.
 
 #include <chrono>
 #include <complex>

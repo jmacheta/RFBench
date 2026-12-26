@@ -1,5 +1,3 @@
-// The schema of the simulated device: the groups, parameters, actions and streams of the current mode.
-
 #include "sim_internal.hpp"
 
 #include "rfbench/device/helpers.hpp"
@@ -19,10 +17,7 @@ namespace {
 constexpr double max_fm_deviation_hz = 2e6;
 constexpr double max_symbol_rate_hz = 2e6;
 
-/// A choice option whose tag_value is its id.
-/// @param id the option id.
-/// @param label the text the user reads; the id when empty.
-/// @return the option.
+// `label` is the id when empty.
 Choice option(std::string_view id, std::string_view label = {}) {
   return Choice{.id = std::string{id}, .label = std::string{label.empty() ? id : label}, .tag_value = std::string{id}};
 }
@@ -216,7 +211,7 @@ Schema SimDevice::schema_for(Mode mode) const {
     kind.description = "How the tone is modulated.";
     kind.choices = {option("none", "None"), option("am", "AM"), option("fm", "FM"), option("pm", "PM"), option("psk", "PSK")};
     add(kind);
-    // One setting of one modulation, in force only while that modulation is chosen.
+    // In force only while that modulation is chosen.
     auto const setting = [&](std::string_view id, std::string_view label, std::string parameter_unit, std::string modulation, double min,
                              double max) {
       Parameter parameter = grouped(id, label, Type::real, std::move(parameter_unit), "tone");

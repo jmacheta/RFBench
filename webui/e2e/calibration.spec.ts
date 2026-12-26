@@ -4,8 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { card, openGroup, OwnServer, showRail, writeSettings } from "./helpers";
 
-// The calibration dialog on the simulated network analyzer and calibration module, on a server of its own (18600) whose
-// saved calibrations go to a directory of the test. Every test fails on a console error or a page error.
+// Its saved calibrations go to a directory of the test.
 
 const server = new OwnServer(18600);
 let data = "";
@@ -43,7 +42,7 @@ test.afterEach(async ({ page }) => {
 
 const dialog = (page: Page) => page.getByRole("dialog", { name: /^Calibration of/ });
 
-/** Opens the VNA (and the module), lands on the VNA and opens its calibration dialog from the chip. */
+/** From the VNA's chip. */
 async function openDialog(page: Page, vna = "sim:vna?ecal=12&speed=20", module: string | null = "sim:ecal") {
   const [id] = await server.open(vna, ...(module === null ? [] : [module]));
   // Both transmitting ports: a two-port calibration does not apply to a forward-only sweep.
@@ -98,7 +97,6 @@ test("save downloads the file, clear drops the calibration, and both loads bring
   await chooser.setInputFiles({ name: "c.json", mimeType: "application/json", buffer: Buffer.from(file) });
   await expect(current).toContainText("SOLT 1,2");
   await clear.click();
-  // Another VNA's file loads only after the user confirms.
   await chooser.setInputFiles({ name: "c.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({ ...JSON.parse(file), vna_serial: "other-1" })) });
   await expect(dialog(page).getByRole("alert")).toContainText("belongs to the VNA other-1");
   await expect(current).toHaveText("No calibration.");
@@ -201,7 +199,7 @@ test("where no module is found the dialog opens on the manual kit and still tell
   await expect(dialog(page).getByRole("button", { name: "Clear" })).toBeDisabled();
 });
 
-/** Switches the simulated module's ports as the user's hand would with a mechanical kit. */
+/** As the user's hand would with a mechanical kit. */
 async function connectStandard(module: string, step: string): Promise<void> {
   const [standard, port] = step.split(" on port ");
   const changes: [string, unknown][] = port === undefined ? [["port[1].standard", "through2"]] : [[`port[${port}].standard`, standard.toLowerCase()]];
@@ -214,7 +212,6 @@ test("a manual calibration with an own kit: every step, a reload in the middle, 
   await dialog(page).getByRole("radio", { name: "Manual kit" }).check();
   await expect(dialog(page).getByLabel("Module", { exact: true })).toHaveCount(0);
 
-  // A kit in the editor: saved, listed and picked; a text in a number field is refused.
   await dialog(page).getByRole("button", { name: "Edit kits…" }).click();
   const editor = dialog(page).getByRole("region", { name: "Calibration kits" });
   await editor.getByRole("button", { name: "Save kit" }).click();
@@ -249,7 +246,6 @@ test("a manual calibration with an own kit: every step, a reload in the middle, 
   await measure("Load on port 2");
   await measure("Open on port 1");
 
-  // The page reloads: the session and its done steps are still there.
   await page.reload();
   await showRail(page);
   await chip.click();

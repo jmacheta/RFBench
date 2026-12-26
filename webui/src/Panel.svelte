@@ -8,8 +8,6 @@
   import { loadMore, saveMore } from "./lib/panel_prefs";
   import type { ProtocolClient } from "./lib/protocol";
 
-  // The fields of one open chip of a device card: its parameters in the chip grid and its actions as buttons; the
-  // Transducers parameters of the Amplitude chip carry their own sub-heading.
   let {
     client,
     deviceId,
@@ -26,7 +24,7 @@
     values: Record<string, JsonValue>;
     schema: SchemaJson | null;
     openGroup: string | null;
-    levelOffset?: number | null; // dBm − dBFS of a calibrated receiver, whose reference level the fields show in dBm
+    levelOffset?: number | null; // dBm − dBFS of a calibrated receiver
     onSettingsSequence?: (sequence: number) => void;
     onRun: (action: ActionModel) => void;
     onWrite?: (label: string) => (refused?: string) => void;
@@ -34,8 +32,6 @@
 
   const model = $derived(schema === null ? null : buildPanel(schema));
 
-  // The open chip and the id → model lookups of the panel model; a closed chip renders nothing, so the DOM holds one
-  // set of controls.
   const chipList = $derived(schema === null ? [] : chips(schema));
   const open = $derived(openGroup === null ? null : (chipList.find((chip) => chip.id === openGroup) ?? null));
 
@@ -61,13 +57,11 @@
     return { parameters, actions };
   });
 
-  // The schema parameter of one id, for the transducer sub-heading.
   const schemaParams = $derived(new Map((schema?.parameters ?? []).map((parameter) => [parameter.id, parameter])));
-  // An auto switch has no model of its own: its target draws it.
+  // An auto switch is drawn by its target.
   const drawn = $derived(
     (open?.parameterIds ?? []).filter((id) => models.parameters.has(id) && inForce(schemaParams.get(id), values, schema?.parameters ?? [])),
   );
-  // Everyday parameters first; the expert ones under "More", which stays as the user left it.
   const expert = $derived(schema === null || open === null ? [] : underMore(schema, open, drawn));
   const everyday = $derived(drawn.filter((id) => !expert.includes(id)));
   const sectionsOf = (ids: string[]) => (schema === null || openGroup === null ? [] : chipSections(schema, openGroup, ids));
@@ -75,7 +69,6 @@
   const moreSections = $derived(sectionsOf(expert));
   let opened = $state(loadMore());
   const moreOpen = $derived(openGroup !== null && opened.includes(openGroup));
-  // The expert settings that are not as the plugin says they start: the closed More names them.
   const changed = $derived(
     expert.flatMap((id) => {
       const parameter = schemaParams.get(id);
@@ -91,25 +84,17 @@
     }
   }
 
-  // The Transducers parameters sit in the Amplitude chip under their own sub-heading.
   const transducerSubhead = $derived(
     drawn.find((id) => (schemaParams.get(id)?.tag ?? "").startsWith("correction.transducer")) ?? null,
   );
   // A lone sub-heading says nothing the section's name does not.
   const headed = $derived(sections.filter((section) => section.label !== "" && !section.continued).length + (transducerSubhead === null ? 0 : 1) > 1);
-  // The status sections the user has opened; closed, each is one line.
   let statusOpen = $state<Record<string, boolean>>({});
-  // The table a group of many tables shows.
   let pickedTable = $state("");
 
   let dialogEl = $state<HTMLDialogElement | null>(null);
   let pendingAction = $state<ActionModel | null>(null);
 
-  /**
-   * Starts one action: its prompt goes into the confirmation dialog first when it is not empty.
-   *
-   * @param action the action whose button was pressed
-   */
   function startAction(action: ActionModel): void {
     if (action.prompt !== "") {
       pendingAction = action;
@@ -153,7 +138,6 @@
       <div class="subhead">{section.label}</div>
     {/if}
     {#if status !== null}
-      <!-- drawn above -->
     {:else if section.tables}
       {@const picked = section.ids.includes(pickedTable) ? pickedTable : section.ids[0]}
       <select class="pick" aria-label="{section.label || "Table"} shown" value={picked} onchange={(event) => (pickedTable = event.currentTarget.value)}>
@@ -222,7 +206,6 @@
     flex-direction: column;
     gap: 0.1rem;
   }
-  /* The size of the fields' boxes. */
   .pick {
     align-self: start;
     font-size: 0.85em;

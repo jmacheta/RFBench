@@ -1,6 +1,3 @@
-// The probe and the session of the checks: the Progress and Sink that stops a device at the point a check asks for, and
-// the device calls with their exceptions turned into failures.
-
 #include "rfbench/conformance/session.hpp"
 
 #include <algorithm>
@@ -15,14 +12,7 @@ namespace rfbench::conformance {
 
 namespace {
 
-/**
- * Runs one device call; an exception it lets out is a failure of the check and a device_error for the caller.
- *
- * @param what the call's name, for the failure message
- * @param call the call, as a function of no arguments
- *
- * @return the call's result, or a device_error when it threw
- */
+/** An exception the call lets out is a failure of the check and a device_error for the caller. */
 template <class T, class Call> device::Result<T> guarded(char const *what, Call call) {
   try {
     return call();
@@ -34,13 +24,6 @@ template <class T, class Call> device::Result<T> guarded(char const *what, Call 
   return std::unexpected(device::Error{.code = device::Code::device_error, .message = std::string{what} + " threw", .id = ""});
 }
 
-/**
- * The error of a call on a device that did not open.
- *
- * @param what the call's name, for the message
- *
- * @return a disconnected error
- */
 device::Error not_open(char const *what) {
   return device::Error{.code = device::Code::disconnected, .message = std::string{what} + ": the device is not open", .id = ""};
 }

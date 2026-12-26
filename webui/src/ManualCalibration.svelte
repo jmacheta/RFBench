@@ -5,12 +5,10 @@
   import type { DeviceSession } from "./lib/session.svelte";
   import KitEditor from "./KitEditor.svelte";
 
-  // The calibration with a mechanical kit: the choice of ports and kit, then one step per standard the user connects.
-  // The session is the server's and the VNA's, so it is found again after the dialog or the page was closed.
   let { session }: { session: DeviceSession } = $props();
 
   let kits = $state<Kit[]>([]);
-  let picked = $state<Record<number, string>>({}); // by port; none or "" is the ideal kit
+  let picked = $state<Record<number, string>>({}); // by port; "" is the ideal kit
   let unused = $state<number[]>([]);
   let editing = $state(false);
   let error = $state<string | null>(null);
@@ -42,7 +40,6 @@
   }
   void listKits();
 
-  /** A kit just saved goes to the ports that have none yet. */
   const saved = (name: string): void => void listKits().then(() => (picked = Object.fromEntries(ports.map((port) => [port, picked[port] || name]))));
 </script>
 

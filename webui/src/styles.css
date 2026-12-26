@@ -1,6 +1,4 @@
-/* The visual design of the UI: the colours, fonts and spacing of every screen come from the custom
-   properties below, the light scheme on :root and the dark one on the `data-scheme` attribute of <html>
-   (src/lib/theme.ts), which the scheme switch and the system preference set. */
+/* The dark scheme is the `data-scheme` attribute of <html>, set by src/lib/theme.ts. */
 
 /* IBM Plex Sans cut to the signs the UI writes, under another name as its licence asks (public/fonts/OFL.txt). */
 @font-face {
@@ -41,7 +39,6 @@
   --gap: 4px;
   --pad: 8px;
   --shadow: 0 4px 16px rgb(0 0 0 / 0.18);
-  /* The three text sizes. */
   --t-s: 12px;
   --t-m: 13px;
   --t-l: 15px;
@@ -60,7 +57,7 @@
   --uplot-trace-10: #005f73;
   --uplot-trace-11: #6a5acd;
   --uplot-trace-12: #6b7280;
-  /* one colour per open device: its card in the panel and the mark in its tiles */
+  /* one colour per open device */
   --device-1: #0b7285;
   --device-2: #c2410c;
   --device-3: #7c3aed;
@@ -106,8 +103,6 @@
   --device-6: #94a3b8;
 }
 
-/* ---------- Base over the properties: the app shell, the shared elements, uPlot ---------- */
-
 * {
   box-sizing: border-box;
 }
@@ -125,7 +120,6 @@ body {
   line-height: 1.4;
 }
 
-/* The app fills the viewport: the device view fits one screen with no page scroll. */
 #app {
   height: 100dvh;
   display: flex;
@@ -175,7 +169,6 @@ select {
   line-height: 1.25;
 }
 
-/* One drawn arrow in place of each browser's own. */
 select {
   appearance: none;
   padding-right: 22px;
@@ -201,7 +194,6 @@ button:disabled {
   cursor: default;
 }
 
-/* The one primary action of a device. */
 button.primary {
   background: var(--accent);
   border-color: var(--accent);
@@ -213,7 +205,7 @@ button.primary:hover:not(:disabled) {
   background: color-mix(in srgb, var(--accent) 85%, var(--text));
 }
 
-/* A tool of a bar: no border until the pointer or the keyboard is on it. */
+/* No border until the pointer or the keyboard is on it. */
 button.quiet {
   background: none;
   border-color: transparent;
@@ -268,7 +260,6 @@ caption {
   padding-bottom: var(--gap);
 }
 
-/* Read by assistive technology only: a name that a visible heading already says. */
 .sr-only {
   position: absolute;
   width: 1px;
@@ -278,9 +269,7 @@ caption {
   white-space: nowrap;
 }
 
-/* The rows of every section of a device card, parameters, traces, markers and measurements alike: the grid
-   `label | value box | unit column`, one width for the boxes and one for the unit column, so that a `%`, a `dBm` or a
-   changed SI unit never shifts a box. */
+/* One width for the boxes and one for the units, so a changed unit never shifts a box. */
 .card .pgrid {
   display: grid;
   grid-template-columns: minmax(5rem, 1fr) 9rem 2.6rem;
@@ -309,7 +298,7 @@ caption {
   text-align: right;
 }
 
-/* A choice is never truncated: its box spans the box and the unit columns. */
+/* A choice is never truncated. */
 .card .box.wide {
   grid-column: 2 / 4;
   text-align: left;
@@ -327,7 +316,6 @@ caption {
   margin: 0;
 }
 
-/* The blocks inside a section: no box inside a box, a line between them. */
 .card .sect {
   display: flex;
   flex-direction: column;
@@ -400,7 +388,6 @@ caption {
   padding-bottom: var(--gap);
 }
 
-/* A row of actions: keys of one width. */
 .card .bar {
   display: flex;
   flex-wrap: wrap;
@@ -412,9 +399,7 @@ caption {
   flex: 1;
 }
 
-/* uPlot draws on canvas: its axes and selection take their colours from the same properties; the trace and grid
-   colours go into the plot options, read from the properties at build time (Plot.svelte). This file is global CSS,
-   so the uPlot classes need no :global() wrapper. */
+/* The trace and grid colours go into the plot options instead. */
 .u-axis {
   color: var(--uplot-axis);
 }
@@ -428,7 +413,6 @@ caption {
 .u-select {
   background: color-mix(in srgb, var(--accent) 15%, transparent);
 }
-/* The calibration dialogs: of a VNA and of a receiver's levels. */
 dialog.calibration {
   width: min(30rem, calc(100vw - 1rem));
   max-height: calc(100dvh - 1rem);

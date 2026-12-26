@@ -1,5 +1,3 @@
-// The lookups, value conversions, parameter builders and the write check that plugins and the core share.
-
 #include "rfbench/device/helpers.hpp"
 
 #include <algorithm>
@@ -23,7 +21,7 @@ bool same_scalar(Scalar const &left, Scalar const &right) {
   return first != nullptr && second != nullptr ? same_real(*first, *second) : left == right;
 }
 
-// What a value of the type must be, or nothing when it is.
+// What a value of the type must be; nothing when it is.
 std::optional<std::string> wrong_type(Parameter const &parameter, Value const &value) {
   auto const require = [](bool ok, char const *reason) { return ok ? std::nullopt : std::optional<std::string>{reason}; };
   switch(parameter.type) {

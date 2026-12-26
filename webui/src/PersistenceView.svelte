@@ -14,8 +14,6 @@
   import { colorHits, hitRange, traceStreamFor, type Underlay } from "./lib/spectral2d";
   import { palettes } from "./lib/waterfall";
 
-  // The persistence view: the trace view of the stream's spectrum, with the hit density of the stream painted under the
-  // traces as a colour map; the traces keep their markers, axis controls and menu.
   let {
     session,
     stream,
@@ -38,7 +36,6 @@
   let frame = $state.raw<DecodedFrame | null>(null);
   onMount(() => latestFrames(session, stream.id, (next) => (frame = next)));
 
-  // The scale the data gives, held while the window stays.
   let held: { window: string; range: Range } | null = null;
   const image = $derived.by(() => {
     const current = frame;
@@ -54,7 +51,7 @@
   });
   const range = $derived(manual !== null && manual !== "auto" ? manual : (image?.range ?? null));
 
-  // The bitmap as a canvas of one pixel a cell, which the plot stretches over its window.
+  // One pixel a cell; the plot stretches it over its window.
   const canvas = document.createElement("canvas");
   const underlay = $derived.by((): Underlay | undefined => {
     const shown = image;
@@ -94,7 +91,6 @@
     };
   });
 
-  /** The traces drawn over the image with what each one holds, in their plot colours. */
   const legend = $derived(
     (traces?.channels ?? []).map((channel) => {
       const parameter = (schema.parameters ?? []).find((candidate) => candidate.tag === "spectrum.trace_mode" && candidate.id === `${channel}.mode`);

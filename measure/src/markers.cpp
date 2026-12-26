@@ -1,5 +1,3 @@
-// Markers: x, peak, next peak and N dB down on one channel, with the delta to a reference.
-
 #include <algorithm>
 #include <cmath>
 #include <complex>
@@ -18,14 +16,11 @@
 namespace rfbench::measure {
 namespace {
 
-// The point spacing warning.
 constexpr std::string_view spacing_warning = "point spacing above RBW / 2";
-// The warning of an x marker outside the frame's x range.
 constexpr std::string_view window_warning = "out of window";
 // The vertex of the parabola through three points lies at middle − (left − right) · offset / 4.
 constexpr double vertex_factor = 0.25;
 
-// One channel prepared for the searches: the x of every point and the level in dB.
 struct Trace {
   device::Channel const *channel = nullptr;
   Scale scale = Scale::plain;
@@ -33,7 +28,6 @@ struct Trace {
   std::vector<double> level;
 };
 
-// What a later marker needs of an earlier one.
 struct Placed {
   bool found = false;
   std::size_t index = 0;
@@ -42,14 +36,6 @@ struct Placed {
   device::Channel const *channel = nullptr;
 };
 
-/**
- * Prepares a channel: x values and levels in dB (magnitude in dB for a complex channel).
- *
- * @param frame the frame
- * @param channel the channel
- *
- * @return the trace
- */
 Trace prepare(device::Frame const &frame, device::Channel const &channel) {
   Trace trace{.channel = &channel, .scale = scale_of(channel.unit), .x = {}, .level = {}};
   if(auto const *values = std::get_if<std::vector<float>>(&channel.data); values != nullptr) {
@@ -69,14 +55,7 @@ Trace prepare(device::Frame const &frame, device::Channel const &channel) {
   return trace;
 }
 
-/**
- * The spacing of the points around an index.
- *
- * @param trace the trace
- * @param index the point
- *
- * @return the larger distance to a neighbour, 0 for a single point
- */
+/** The larger distance to a neighbour, 0 for a single point. */
 double spacing_at(Trace const &trace, std::size_t index) {
   double spacing = 0;
   if(index > 0) {
@@ -88,16 +67,7 @@ double spacing_at(Trace const &trace, std::size_t index) {
   return spacing;
 }
 
-/**
- * Places a marker on an extremum run: its middle, refined by the parabola through the dB levels of the point and its two
- * neighbours unless it lies at the edge, on a plateau or on a complex channel.
- *
- * @param trace the trace
- * @param peak the run
- * @param is_min true for a minimum (the parabola opens up), false for a maximum
- *
- * @return the placed marker
- */
+/** In the middle of the run, refined by a parabola through the dB levels, except at an edge, on a plateau or on a complex channel. */
 Placed place_extremum(Trace const &trace, Peak const &peak, bool is_min) {
   std::size_t const index = (peak.first + peak.last) / 2;
   Placed placed{.found = true, .index = index, .x = trace.x[index], .level = trace.level[index], .channel = trace.channel};
@@ -120,13 +90,7 @@ Placed place_extremum(Trace const &trace, Peak const &peak, bool is_min) {
   return placed;
 }
 
-/**
- * The run of the lowest value of a trace: the global minimum, the first run when the value repeats.
- *
- * @param trace the trace
- *
- * @return the run
- */
+/** The first run when the value repeats. */
 Peak lowest_run(Trace const &trace) {
   std::size_t best = 0;
   for(auto [index, value] : enumerate(trace.level)) {
@@ -145,17 +109,7 @@ Peak lowest_run(Trace const &trace) {
   return Peak{.first = first, .last = last, .level = trace.level[best]};
 }
 
-/**
- * The next peak to the left (`to_left`) or right of a placed marker that stands out by the excursion: the local maxima
- * on that side of its x, nearest first, the first that stands out.
- *
- * @param trace the trace
- * @param relative the marker the search is relative to
- * @param excursion the peak excursion, dB
- * @param to_left true to search left, false right
- *
- * @return the placed marker, or not found
- */
+/** The nearest maximum on that side that stands out by the excursion. */
 Placed place_directional(Trace const &trace, Placed const &relative, double excursion, bool to_left) {
   struct Side {
     Peak peak;
@@ -178,16 +132,7 @@ Placed place_directional(Trace const &trace, Placed const &relative, double excu
   return {};
 }
 
-/**
- * Where the level crosses a threshold between a point above it and the next point outward, interpolated linearly.
- *
- * @param trace the trace
- * @param above the point above the threshold (or at it)
- * @param below the neighbouring point at or below it
- * @param threshold the level, dB
- *
- * @return the x of the crossing
- */
+/** Linear between the two points. */
 double crossing(Trace const &trace, std::size_t above, std::size_t below, double threshold) {
   double const high = trace.level[above];
   double const low = trace.level[below];
@@ -197,13 +142,7 @@ double crossing(Trace const &trace, std::size_t above, std::size_t below, double
   return trace.x[above] + ((high - threshold) / (high - low) * (trace.x[below] - trace.x[above]));
 }
 
-/**
- * The marker's readout from where it was placed: the level in the unit (real) or the point's value (complex).
- *
- * @param readout the readout to fill
- * @param trace the trace
- * @param placed where the marker is
- */
+/** In the unit for a real channel, the point itself for a complex one. */
 void fill_value(Readout &readout, Trace const &trace, Placed const &placed) {
   readout.found = true;
   readout.x = placed.x;
@@ -215,17 +154,8 @@ void fill_value(Readout &readout, Trace const &trace, Placed const &placed) {
 }
 
 /**
- * The noise power density at a point of a trace: N = P − 10·log10(RBW · ENBW ratio) + C, P the level in the channel's
- * dB scale. Where the provenance lacks a term the rule fixes, it returns nullopt and names the reason in `warnings`;
- * the ENBW ratio falls back to 1 with a warning.
- *
- * @param trace the trace
- * @param index the point
- * @param prov the frame's provenance
- * @param trace_mode the layer-2 trace mode the frame was processed under
- * @param warnings where the reasons go
- *
- * @return the density in the channel's unit per Hz, or nullopt
+ * N = P − 10·log10(RBW · ENBW ratio) + C; nullopt with the reason in `warnings` where the provenance lacks a term.
+ * The ENBW ratio falls back to 1 with a warning.
  */
 std::optional<double> noise_density(Trace const &trace, std::size_t index, Provenance const &prov, TraceMode trace_mode,
                                     std::vector<std::string> &warnings) {
@@ -254,16 +184,7 @@ std::optional<double> noise_density(Trace const &trace, std::size_t index, Prove
   return trace.level[index] - (10.0 * std::log10(*prov.rbw * enbw)) + correction.value();
 }
 
-/**
- * Places a fixed marker at an x: the nearest point of the trace, or not found with the window warning when the x lies
- * outside the trace's window.
- *
- * @param trace the trace
- * @param at_x the marker's x, in the frame's x unit
- * @param readout the readout to fill
- *
- * @return where it is
- */
+/** The nearest point of the trace. */
 Placed place_at_x(Trace const &trace, double at_x, Readout &readout) {
   auto const [low, high] = std::ranges::minmax(trace.x);
   if(at_x < low || at_x > high) {
@@ -277,16 +198,7 @@ Placed place_at_x(Trace const &trace, double at_x, Readout &readout) {
   return placed;
 }
 
-/**
- * The next peak after a marker, placed: the first peak beyond the run that holds it (or below its level) that stands
- * out by the excursion, or nullopt when there is none.
- *
- * @param trace the trace
- * @param relative the marker the search starts from
- * @param excursion the peak excursion, dB
- *
- * @return where the next peak is, or nullopt
- */
+/** The first peak beyond the run that holds the marker (or below its level) that stands out by the excursion. */
 std::optional<Placed> next_peak_place(Trace const &trace, Placed const &relative, double excursion) {
   auto const peaks = peaks_of(trace.level);
   auto const holder =
@@ -306,17 +218,7 @@ std::optional<Placed> next_peak_place(Trace const &trace, Placed const &relative
   return place_extremum(trace, *next, false);
 }
 
-/**
- * Places one marker.
- *
- * @param spec the marker
- * @param trace its channel
- * @param relative the marker it is relative to (next_peak, peak_left, peak_right, ndb), or nullptr
- * @param excursion the peak excursion of next_peak, peak_left and peak_right, dB
- * @param readout the readout to fill
- *
- * @return where it is
- */
+/** `relative` is for next_peak, peak_left, peak_right and ndb, else nullptr. */
 Placed place(MarkerSpec const &spec, Trace const &trace, Placed const *relative, double excursion, Readout &readout) {
   std::size_t const count = trace.level.size();
   if(count == 0) {
@@ -330,7 +232,7 @@ Placed place(MarkerSpec const &spec, Trace const &trace, Placed const *relative,
     if(peaks.empty()) {
       return {};
     }
-    // The highest level's first run: peaks_of sorts stably, so equal levels keep their x order.
+    // peaks_of sorts stably, so equal levels keep their x order.
     Placed const placed = place_extremum(trace, peaks.front(), false);
     fill_value(readout, trace, placed);
     return placed;
@@ -411,7 +313,7 @@ std::vector<Readout> evaluate_markers(device::Frame const &frame, device::Schema
   double const reference_ohm = 50.0;                                              // the S-parameters of every device are normalised to 50 Ω
   readouts.reserve(markers.size());
   placed.reserve(markers.size());
-  // The point-spacing warning compares an x spacing to the RBW, so it only means something on a frequency axis.
+  // The point spacing compares to the RBW only on a frequency axis.
   bool const hz_axis = frame.x.unit == "Hz";
   Provenance prov = provenance_inputs(frame, schema);
   auto const placed_of = [&markers, &placed](std::string const &id) -> Placed const * {
@@ -453,7 +355,6 @@ std::vector<Readout> evaluate_markers(device::Frame const &frame, device::Schema
     Trace const &trace = *slot;
     readout.channel = channel.id;
     readout.unit = channel.unit;
-    // The noise density reads the detector and the device trace mode of the channel the marker reads.
     prov.detector = detector_of(frame, schema, channel.id);
     prov.device_trace_mode = device_mode_of(frame, schema, channel.id);
     Placed where = place(spec, trace, placed_of(spec.of), excursion, readout);
@@ -479,7 +380,6 @@ std::vector<Readout> evaluate_markers(device::Frame const &frame, device::Schema
       readout.dx = where.x - reference->x;
       readout.dy = where.level - reference->level;
     }
-    // A complex readout carries every format of its point.
     if(where.found && readout.value.has_value()) {
       auto &delayed = delays[static_cast<std::size_t>(channel_index)];
       if(!delayed.has_value()) {
@@ -499,20 +399,6 @@ std::vector<Readout> evaluate_markers(device::Frame const &frame, device::Schema
   return readouts;
 }
 
-/**
- * The marker readouts: the markers on the live trace evaluate on the result frame at their places, the ones on a memory
- * on their slot's frame.
- *
- * @param result the result whose frame the live markers read
- * @param rules the marker rules, already pinned
- * @param schema the device's schema, for the tags of the provenance
- * @param memory the client's memory of the stream, or nullptr
- * @param excursion the peak excursion, dB
- * @param live_places where each live marker evaluates on the result frame
- * @param aperture the group delay aperture, for the complex readouts' `delay` format
- *
- * @return one readout per marker, in order
- */
 // NOLINTNEXTLINE(readability-function-cognitive-complexity): the grouping of live and memory markers stays beside the evaluation that reads the groups
 std::vector<Readout> evaluate_on_traces(Result const &result, std::vector<MarkerSpec> const &rules, device::Schema const &schema,
                                         Memory const *memory, double excursion, std::vector<MarkerPlace> const &live_places,
@@ -530,8 +416,7 @@ std::vector<Readout> evaluate_on_traces(Result const &result, std::vector<Marker
   std::array<std::vector<std::size_t>, trace_limit + 1> groups; // 0: the live traces, then each trace's memory
   auto const group_of = [&rules](std::size_t position) { return rules[position].memory ? std::size_t{rules[position].trace_no} : std::size_t{0}; };
   for(auto position : enabled) {
-    // An off marker an enabled one places relative to evaluates beside it, before it, on the same frame, without a
-    // readout; a marker it references twice joins the group once.
+    // An off marker is placed before the enabled one that needs it, on the same frame, and joins the group once.
     for(auto [index, marker] : enumerate(rules)) {
       auto &group = groups[group_of(position)];
       if(!marker.enabled && (marker.id == rules[position].of || marker.id == rules[position].reference) &&
@@ -554,7 +439,7 @@ std::vector<Readout> evaluate_on_traces(Result const &result, std::vector<Marker
       Memory::Slot const &stored = memory != nullptr ? memory->slots[static_cast<std::size_t>(group - 1)] : Memory::Slot{};
       if(stored.frame == nullptr) {
         for(auto index : indices) {
-          if(!rules[index].enabled) { // an off marker only joins the group to be placed relative to
+          if(!rules[index].enabled) {
             continue;
           }
           Readout readout;

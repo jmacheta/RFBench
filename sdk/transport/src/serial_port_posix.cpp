@@ -1,4 +1,3 @@
-// SerialPort on POSIX: termios in raw mode, poll for the timeouts, an exclusive lock against other programs.
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
@@ -31,8 +30,8 @@ using posix::wait_for;
 
 struct SerialPort::Impl {
   int descriptor;
-  std::string pending; // bytes read and not returned yet
-  termios original{};  // the port's settings before open, restored on close
+  std::string pending; // read and not returned yet
+  termios original{};  // before open, restored on close
   bool has_original = false;
 
   explicit Impl(int descriptor) : descriptor{descriptor} {}

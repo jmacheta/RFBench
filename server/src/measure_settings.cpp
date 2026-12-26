@@ -1,5 +1,3 @@
-// The settings of a measure.set: one parser per object of the request and the keys they read.
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -12,7 +10,7 @@ namespace {
 
 constexpr double default_excursion = 6;
 constexpr std::int64_t max_average_count = 10000;
-// The largest value the protocol's uint32 count field carries.
+// the protocol's uint32 count field
 constexpr std::int64_t max_count_field = 4294967295;
 // The four modes the legacy trace_mode field takes.
 constexpr std::array<std::pair<std::string_view, measure::TraceMode>, 4> legacy_trace_modes{{
@@ -22,13 +20,6 @@ constexpr std::array<std::pair<std::string_view, measure::TraceMode>, 4> legacy_
     {"min_hold", measure::TraceMode::min_hold},
 }};
 
-/**
- * One entry of a measure.set `traces` list.
- *
- * @param json the entry object
- *
- * @return the trace, or why it is refused
- */
 Parsed<measure::TraceSpec> parse_trace(Fields const &json, std::uint32_t number) {
   measure::TraceSpec spec;
   std::string const prefix = "trace " + std::to_string(number);
@@ -61,8 +52,7 @@ Parsed<measure::TraceSpec> parse_trace(Fields const &json, std::uint32_t number)
   return spec;
 }
 
-// The array `key` of objects, each read by `parse_entry`; absent is empty. False when it is no array or an entry is not
-// what parse_entry reads.
+// Absent is empty. False when it is no array or an entry is not what parse_entry reads.
 template <typename Entry, typename Parse>
 bool read_entries(Fields const &json, char const *key, std::string const &scope, std::vector<Entry> &out, Parse parse_entry) {
   auto const list = json.find(key);
@@ -83,7 +73,7 @@ bool read_entries(Fields const &json, char const *key, std::string const &scope,
   return true;
 }
 
-// The fields of phase_noise, sem and spurious.
+// phase_noise, sem and spurious
 std::optional<std::string> parse_transmitter_fields(Fields const &json, measure::MeasurementSpec &spec) {
   if(!read_optional(json, "carrier", spec.carrier) || !read_string(json, "sides", spec.sides) || !read_optional(json, "int_start", spec.int_start) ||
      !read_optional(json, "int_stop", spec.int_stop) || !read_string(json, "reference", spec.reference) ||
@@ -120,14 +110,7 @@ std::optional<std::string> parse_transmitter_fields(Fields const &json, measure:
   return std::nullopt;
 }
 
-/**
- * One measurement of measure.set: the id and the fields of its kind; a field that is no number reads as the whole
- * measurement being no measurement, the value rules are the check's.
- *
- * @param json the measurement object
- *
- * @return the measurement, or why it is refused
- */
+/** Reads the fields and their types; the rules for the values are the check's. */
 Parsed<measure::MeasurementSpec> parse_measurement(Fields const &json) {
   measure::MeasurementSpec spec;
   constexpr char const *no_measurement =
@@ -177,7 +160,7 @@ Parsed<measure::MeasurementSpec> parse_measurement(Fields const &json) {
   return spec;
 }
 
-// The `spectrum` object of a measure.set on a computed spectrum stream; every field has a default.
+// Every field has a default.
 Parsed<measure::SpectrumSpec> parse_spectrum(Fields const &json) {
   static constexpr std::array<std::pair<std::string_view, measure::SpectrumWindow>, 4> window_names{{
       {"rectangle", measure::SpectrumWindow::rectangle},
@@ -217,7 +200,7 @@ Parsed<measure::SpectrumSpec> parse_spectrum(Fields const &json) {
   return spec;
 }
 
-// The `iq_view` object of a measure.set on a computed IQ view stream; every field has a default.
+// Every field has a default.
 Parsed<measure::IqViewSpec> parse_iq_view(Fields const &json) {
   if(!json.is_object()) {
     return std::unexpected("iq_view is not an object");
@@ -255,14 +238,7 @@ Parsed<measure::IqViewSpec> parse_iq_view(Fields const &json) {
   return spec;
 }
 
-/**
- * The time domain of a measure.set request: its mode, window, time grid, velocity factor, distance-to-fault threshold
- * and gate. This reads the fields and their types; check_time_domain refuses the values.
- *
- * @param json the time_domain object
- *
- * @return the time domain, or why it is refused
- */
+/** Reads the fields and their types; check_time_domain refuses the values. */
 Parsed<measure::TimeDomainSpec> parse_time_domain(Fields const &json) {
   measure::TimeDomainSpec spec;
   if(!json.is_object()) {
@@ -304,13 +280,7 @@ Parsed<measure::TimeDomainSpec> parse_time_domain(Fields const &json) {
   return spec;
 }
 
-/**
- * The settings' port extension: `{"on", "ports": [port 1, port 2]}`, each port's fields defaulting to none.
- *
- * @param json the field
- *
- * @return the extension, or why it is refused
- */
+/** `{"on", "ports": [port 1, port 2]}` */
 Parsed<measure::ExtensionSpec> parse_extension(Fields const &json) {
   measure::ExtensionSpec extension;
   auto const refusal = std::unexpected("port_extension is not {on, ports: [port 1, port 2]} with numbers");
@@ -333,13 +303,6 @@ Parsed<measure::ExtensionSpec> parse_extension(Fields const &json) {
   return extension;
 }
 
-/**
- * One marker of measure.set.
- *
- * @param json the marker object
- *
- * @return the marker, or why it is refused
- */
 Parsed<measure::MarkerSpec> parse_marker(Fields const &json) {
   measure::MarkerSpec marker;
   std::string kind;
@@ -363,13 +326,6 @@ Parsed<measure::MarkerSpec> parse_marker(Fields const &json) {
   return marker;
 }
 
-/**
- * One fixture of a measure.set `fixtures` list.
- *
- * @param json the entry
- *
- * @return the fixture, or why it is refused
- */
 Parsed<measure::FixtureSpec> parse_fixture(Fields const &json) {
   measure::FixtureSpec fixture;
   std::string mode = "deembed";
@@ -388,7 +344,7 @@ Parsed<measure::FixtureSpec> parse_fixture(Fields const &json) {
   if(points == json.end() || !points->is_array()) {
     return no_rows;
   }
-  // The frequency and four complex values.
+  // the frequency and four complex values
   constexpr std::size_t row_numbers = 9;
   for(auto const &row : *points) {
     if(!row.is_array() || row.size() != row_numbers || !std::ranges::all_of(row, [](nlohmann::json const &cell) { return cell.is_number(); })) {
@@ -404,8 +360,7 @@ Parsed<measure::FixtureSpec> parse_fixture(Fields const &json) {
   return fixture;
 }
 
-// The legacy fields set trace 1 after the list, when the request carries them; with the other fields of the traces and
-// markers that are no objects.
+// The legacy fields set trace 1 after the list, when the request carries them.
 Parsed<void> parse_trace_fields(Fields const &params, measure::Settings &settings) {
   if(auto const field = params.find("trace_mode"); field != params.end()) {
     std::string mode = "clear_write";
@@ -431,7 +386,7 @@ Parsed<void> parse_trace_fields(Fields const &params, measure::Settings &setting
   return {};
 }
 
-// The `traces` list: a trace it does not name is blank.
+// A trace the list does not name is blank.
 Parsed<void> parse_traces(Fields const &params, measure::Settings &settings) {
   auto const traces = params.find("traces");
   if(traces == params.end()) {
@@ -473,7 +428,7 @@ Parsed<void> parse_delay_aperture(Fields const &params, measure::Settings &setti
   return {};
 }
 
-// Every entry of the list under `key`, parsed and appended; an absent field adds nothing.
+// An absent field adds nothing.
 template <typename Spec>
 Parsed<void> parse_list(Fields const &params, char const *key, std::string_view scope, Parsed<Spec> (*parse)(Fields const &),
                         std::vector<Spec> &out) {
@@ -494,7 +449,7 @@ Parsed<void> parse_list(Fields const &params, char const *key, std::string_view 
   return {};
 }
 
-// The object under `key`, parsed into `out`; an absent or null field leaves it as it is.
+// An absent or null field leaves `out` as it is.
 template <typename Spec, typename Out>
 Parsed<void> parse_object(Fields const &params, char const *key, std::string_view scope, Parsed<Spec> (*parse)(Fields const &), Out &out) {
   auto const object = params.find(key);
@@ -509,7 +464,7 @@ Parsed<void> parse_object(Fields const &params, char const *key, std::string_vie
   return {};
 }
 
-// The port extension, whose null is refused like any other value that is no object.
+// Null is refused, like any other value that is no object.
 Parsed<void> parse_extension_field(Fields const &params, measure::Settings &settings) {
   auto const extension = params.find("port_extension");
   if(extension == params.end()) {
@@ -525,8 +480,7 @@ Parsed<void> parse_extension_field(Fields const &params, measure::Settings &sett
 
 } // namespace
 
-// The settings of a measure.set request. The order of the steps is the order in which a request with several faults
-// names one; the values' own rules are measure::check's.
+// The order of the steps is the order in which a request with several faults names one.
 Parsed<measure::Settings> parse_settings(Fields const &params, std::vector<device::Id> const &channels) {
   measure::Settings settings{.traces = measure::default_traces(channels),
                              .markers = {},
@@ -561,14 +515,7 @@ Parsed<measure::Settings> parse_settings(Fields const &params, std::vector<devic
   return settings;
 }
 
-/**
- * The JSON of one marker of the `measure.set` answer: the effective marker after the chain rule, with the request's
- * fields.
- *
- * @param marker the marker
- *
- * @return the object
- */
+/** The effective marker, after the chain rule. */
 nlohmann::json marker_answer_json(measure::MarkerSpec const &marker) {
   nlohmann::json out{{"id", marker.id}, {"kind", kind_name(marker.kind)}, {"track", marker.track}, {"enabled", marker.enabled}};
   if(!marker.channel.empty()) {
@@ -595,13 +542,6 @@ nlohmann::json marker_answer_json(measure::MarkerSpec const &marker) {
   return out;
 }
 
-/**
- * The JSON of one fixture: its `measure.set` fields.
- *
- * @param fixture the fixture
- *
- * @return the object
- */
 nlohmann::json fixture_answer_json(measure::FixtureSpec const &fixture) {
   nlohmann::json points = nlohmann::json::array();
   for(auto const &point : fixture.points) {

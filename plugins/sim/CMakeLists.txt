@@ -1,6 +1,3 @@
-# The sim plugin: simulated devices that stand in for hardware. The device is a static library so the module and the
-# tests share it; no source file is compiled into two targets. The sources are split by concern: schema, read/write,
-# acquire/frames, the device and driver seam, and the network analyzer with its device under test.
 project(sim LANGUAGES CXX)
 
 add_library(
@@ -20,7 +17,6 @@ target_include_directories(
   PRIVATE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include_private>
 )
 target_link_libraries(rfbench_sim PUBLIC rfbench_device)
-# the module links this library and still exports only its entry point
 set_target_properties(rfbench_sim PROPERTIES POSITION_INDEPENDENT_CODE ON CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 
 rfbench_add_plugin(sim SOURCES src/plugin.cpp)
@@ -34,7 +30,6 @@ if (RFBENCH_TESTS)
   target_compile_definitions(rfbench_ut_sim PRIVATE RFBENCH_UT_MODULE_SIM="$<TARGET_FILE:rfbench_plugin_sim>")
   gtest_discover_tests(rfbench_ut_sim)
 
-  # The conformance suite on the offline devices, label conformance
   add_executable(rfbench_conformance_sim tests/conformance.cpp)
   target_link_libraries(rfbench_conformance_sim PRIVATE rfbench_sim rfbench_conformance GTest::gtest_main)
   target_compile_definitions(rfbench_conformance_sim PRIVATE RFBENCH_UT_MODULE_SIM="$<TARGET_FILE:rfbench_plugin_sim>")

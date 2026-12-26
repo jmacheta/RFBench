@@ -12,7 +12,6 @@
   const settings = $derived(measure.of(stream));
   let open = $state(false);
   let writeError = $state("");
-  // The time grid of the newest transform and the time of its highest peak.
   let timeGrid = $state<{ lo: number; hi: number; peakTime: number } | null>(null);
   let freqStep = $state(0);
   $effect(() =>
@@ -45,13 +44,12 @@
   const gate_defaults: TimeGateSetting = { on: false, start: 0, stop: 0, shape: "rect", type: "bandpass" };
   const time = $derived(settings.time_domain ?? time_defaults);
   const gate = $derived(time.gate ?? gate_defaults);
-  // The time boxes take metres while the Time domain tile shows a distance; the server always takes seconds.
+  // The boxes take metres while the Time domain tile shows a distance; the server takes seconds.
   const shownTimeChannel = $derived(
     shownChannels(timeTile === undefined ? {} : { channel: timeTile.settings.channel }, channels, false, true)[0] ?? "",
   );
   const boxRule = $derived(timeBoxRule(timeTile?.settings.time_distance === true, shownTimeChannel));
 
-  /** A time box's text in seconds, undefined for an empty box. */
   function parseTimeBox(input: HTMLInputElement, held: number | undefined): { ok: true; value: number | undefined } | { ok: false; reason: string } {
     if (input.value.trim() === "") {
       return { ok: true, value: undefined };
@@ -143,7 +141,7 @@
     commitGate(edge === "start" ? { start: value } : { stop: value });
   }
 
-  /** Switches the gate; an empty interval is first set around the highest peak, as the server refuses it. */
+  /** The server refuses an empty interval, so one is first set around the highest peak. */
   function commitGateOn(checked: boolean): void {
     if (!checked) {
       commitGate({ on: false });

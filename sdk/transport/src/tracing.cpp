@@ -1,5 +1,4 @@
-// The tracing stream: one line per write and per successful read, for the log at the trace level. The bytes pass
-// through unchanged, so a recording of the wrapped stream stays byte-identical.
+// The bytes pass through unchanged, so a recording of the wrapped stream stays byte-identical.
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
@@ -13,25 +12,17 @@
 namespace rfbench::transport {
 namespace {
 
-// The longest a trace line is; a longer one is cut and ends with "…".
+// A longer line is cut and ends with "…".
 constexpr std::size_t max_line = 200;
-// How many bytes of a binary exchange are shown in hexadecimal.
+// of a binary exchange
 constexpr std::size_t shown_bytes = 16;
 constexpr std::string_view hex_digits = "0123456789abcdef";
-// The bounds of printable ASCII; CR and LF are shown escaped as well.
 constexpr std::uint32_t first_printable_ascii = 0x20U;
 constexpr std::uint32_t last_printable_ascii = 0x7EU;
-// One hexadecimal digit is 4 bits of a byte.
 constexpr std::uint32_t hex_digit_bits = 4;
 constexpr std::uint32_t hex_digit_mask = 0xFU;
 
-/**
- * Tells whether bytes can be shown as text: printable ASCII, with CR and LF escaped.
- *
- * @param data the bytes
- *
- * @return true when every byte is printable ASCII, CR or LF
- */
+/** Printable ASCII, CR and LF. */
 [[nodiscard]] bool is_text(std::string_view data) {
   return std::ranges::all_of(data, [](char const byte) {
     auto const value = static_cast<unsigned char>(byte);
@@ -39,13 +30,7 @@ constexpr std::uint32_t hex_digit_mask = 0xFU;
   });
 }
 
-/**
- * Renders bytes for one trace line.
- *
- * @param data the bytes
- *
- * @return the text with CR and LF escaped, or the count and the first bytes in hexadecimal
- */
+/** CR and LF escaped; of binary data the count and the first bytes in hexadecimal. */
 [[nodiscard]] std::string render(std::string_view data) {
   if(!is_text(data)) {
     std::string text = std::to_string(data.size()) + " bytes:";
@@ -71,13 +56,6 @@ constexpr std::uint32_t hex_digit_mask = 0xFU;
   return text;
 }
 
-/**
- * Cuts a line that grew past the length the trace shows.
- *
- * @param line the line
- *
- * @return the line, cut at max_line characters and ended with "…" when it was longer
- */
 [[nodiscard]] std::string cut(std::string line) {
   if(line.size() <= max_line) {
     return line;
@@ -87,7 +65,6 @@ constexpr std::uint32_t hex_digit_mask = 0xFU;
   return line;
 }
 
-// Passes every call to the stream it wraps and reports what succeeded.
 class Tracer final : public Stream {
 public:
   Tracer(std::unique_ptr<Stream> inner, std::function<void(std::string)> sink)
@@ -118,11 +95,6 @@ private:
   std::function<void(std::string)> sink;
   std::chrono::steady_clock::time_point last_write;
 
-  /**
-   * Sends one line to the sink.
-   *
-   * @param line the line, cut to the length the trace shows
-   */
   void report(std::string line) {
     if(sink) {
       sink(cut(std::move(line)));

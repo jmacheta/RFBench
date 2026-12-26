@@ -1,5 +1,3 @@
-// The rsa plugin in a plugin host, over the offline fake: open, a write, frames and close.
-
 #include <filesystem>
 #include <vector>
 
@@ -42,7 +40,6 @@ TEST(RsaHosted, TheOfflineDeviceRunsInAHost) {
   EXPECT_FALSE(std::get<std::vector<float>>(listener.frames.front().channels.at(0).data).empty());
 }
 
-// The 2-D frames of the DPX cross the host's pipe whole: the y axis and width × height values.
 TEST(RsaHosted, TheDpxFramesCrossTheHost) {
   Listener listener;
   rfbench::host::HostedDriver driver{"rsa", RFBENCH_UT_MODULE_RSAFAKE, RFBENCH_UT_HOST_PROGRAM};

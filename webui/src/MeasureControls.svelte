@@ -35,9 +35,6 @@
   import type { DeviceSession } from "./lib/session.svelte";
   import { applies, dataKind } from "./lib/data_kind";
 
-  // The Measure chip of a device card: the measurements layer 2 computes as a select, the chosen one's settings in the
-  // chip grid, the newest frame's result as a compact table, and the stream's limit lines with their verdicts. Nothing
-  // mock: a measurement the server does not compute is not listed.
   let { session }: { session: DeviceSession } = $props();
 
   const measure = $derived(measureOf(session));
@@ -47,15 +44,13 @@
   const channels = $derived(current?.channels ?? []);
   const stream = $derived(streams.some((candidate) => candidate.id === measure.chosen) ? measure.chosen : (streams[0]?.id ?? ""));
   const settings = $derived(measure.of(stream));
-  // The unit of the measurement's Hz fields: the schema's start parameter's unit, Hz when it carries none.
   const edgeUnit = $derived((schema?.parameters ?? []).find((parameter) => parameter.tag === "spectrum.start")?.unit ?? "Hz");
   let fieldError = $state("");
   let fileInput = $state<HTMLInputElement | undefined>(undefined);
 
-  // The newest frame of the chosen stream, for the measurement's result and the new line's window.
   let frame = $state<DecodedFrame | null>(null);
   let header = $state<MeasureHeader | null>(null);
-  // The unit of the limit points' x: the newest frame's x unit, the edge unit until a frame arrives.
+  // The edge unit until a frame arrives.
   const pointUnit = $derived(frame?.header.x.unit ?? edgeUnit);
   $effect(() => {
     const current = stream;
@@ -73,18 +68,15 @@
   let openLimits = $state(false);
   let openSects = $state<Record<string, boolean>>({});
   const result = $derived<MeasurementReadout | null>(header?.measurement ?? null);
-  // What the stream delivers decides which measurements and sections the chip offers (lib/data_kind.ts).
   const kind = $derived(dataKind(schema, streams.find((candidate) => candidate.id === stream), frame?.header.x.unit ?? ""));
   const list = $derived(measurementsFor(kind));
   const chosen = $derived(list.find((descriptor) => descriptor.id === settings.measurement?.id) ?? null);
   const transmitter = $derived(["phase_noise", "sem", "spurious"].includes(chosen?.id ?? ""));
-  // The OBW's mode select and the result table's rows.
   const obwMode = $derived(settings.measurement?.mode ?? "percent");
   const rows = $derived(measurementRows(result, pointUnit, frame?.channels[0]?.unit ?? "", frameStep(frame)));
-  // The threshold's unit column: the newest frame's channel unit, dBm until a frame arrives.
   const levelUnit = $derived(frame?.channels[0]?.unit || "dBm");
 
-  /** The edges' defaults when the settings carry none, or when `own` is false: the schema's window, else the frame's. */
+  /** With `own` false the settings' own edges do not count. */
   function edge(id: "start" | "stop", own = true): number {
     const held = own ? settings.measurement?.[id] : undefined;
     if (typeof held === "number") {
@@ -99,10 +91,9 @@
     return xs.at(id === "start" ? 0 : -1) ?? 0;
   }
 
-  /** Whether a measurement has a window to start on: a received band is known from its first frame only. */
+  /** A received band is known from its first frame only. */
   const windowKnown = $derived(frame !== null || (schema?.parameters ?? []).some((parameter) => parameter.tag === "spectrum.start"));
 
-  /** Picks the measurement of the select: its kind's defaults around the schema's current window; none clears it. */
   function pick(id: string): void {
     fieldError = "";
     if (id === "") {
@@ -118,13 +109,11 @@
     void measure.update(stream, { measurement: defaultMeasurement(id, window.start, window.stop) });
   }
 
-  /** The current value of one settings field, undefined when it is unset. */
   function fieldValue(field: MeasurementField): number | undefined {
     const held: number | undefined = settings.measurement?.[field.id];
     return held;
   }
 
-  /** The SI unit of one settings field: the schema's edge unit for an Hz field, seconds for an `s` field, metres for a length. */
   function fieldSiUnit(field: MeasurementField): string {
     if (field.unit === "s") {
       return "s";
@@ -132,7 +121,6 @@
     return field.unit === "m" ? "m" : edgeUnit;
   }
 
-  /** The detector a noise density needs, where the device has it and another is set. */
   const detector = $derived(noiseDetector(schema, frame?.channels[0]?.id ?? "", session.values));
 
   async function setDetector(): Promise<void> {
@@ -144,7 +132,6 @@
     }
   }
 
-  /** One settings field's box text: the SI mantissa for an Hz, s or m field, the plain number for the rest. */
   function fieldText(field: MeasurementField): string {
     const value = fieldValue(field);
     if (value === undefined) {
@@ -153,7 +140,6 @@
     return field.unit === "hz" || field.unit === "s" ? formatSI(value, fieldSiUnit(field)).mantissa : numberText(value);
   }
 
-  /** One settings field's unit column: the SI unit of its value, or its kind's unit. */
   function fieldUnit(field: MeasurementField): string {
     switch (field.unit) {
       case "hz":
@@ -174,7 +160,6 @@
     }
   }
 
-  /** Commits one settings field on Enter: an SI-prefixed text for an Hz field, a plain number for the rest; an empty optional field leaves it unset. */
   function commitField(field: MeasurementField, text: string): void {
     fieldError = "";
     const held = settings.measurement;
@@ -205,7 +190,6 @@
     void measure.update(stream, { measurement: next });
   }
 
-  /** Commits the OBW's mode select. */
   function commitMode(mode: string): void {
     const held = settings.measurement;
     if (held === undefined) {
@@ -214,7 +198,6 @@
     void measure.update(stream, { measurement: { ...held, mode: mode === "db_down" ? "db_down" : "percent" } });
   }
 
-  /** Adds an adjacent channel at the main channel's width. */
   function addAdjacent(): void {
     const held = settings.measurement;
     if (held === undefined) {
@@ -224,7 +207,6 @@
     void measure.update(stream, { measurement: { ...held, adjacent: [...(held.adjacent ?? []), { offset: width, bandwidth: width }] } });
   }
 
-  /** Removes one adjacent channel. */
   function removeAdjacent(index: number): void {
     const held = settings.measurement;
     if (held === undefined) {
@@ -233,7 +215,6 @@
     void measure.update(stream, { measurement: { ...held, adjacent: (held.adjacent ?? []).filter((_band, at) => at !== index) } });
   }
 
-  /** Commits one adjacent channel's field on Enter: an SI-prefixed text in the edge unit. */
   function commitAdjacent(index: number, which: "offset" | "bandwidth", text: string): void {
     fieldError = "";
     const held = settings.measurement;
@@ -250,7 +231,7 @@
     void measure.update(stream, { measurement: { ...held, adjacent } });
   }
 
-  /** Adds a limit line across the newest frame's window, in the frame's channel unit — `dB` on a complex channel. */
+  /** `dB` on a complex channel. */
   function addLine(): void {
     fieldError = "";
     const xs = frame === null ? [] : axisValues(frame.header.x);
@@ -264,25 +245,18 @@
     measure.addLimitLine(stream, from, to, unit, level);
   }
 
-  /**
-   * A band's max unit column: the unit the server reports for the table in `ripple.tables[].unit`, the format's unit
-   * until a frame carries one.
-   */
   function rippleUnit(table: RippleTableSetting): string {
     return header?.ripple?.tables.find((candidate) => candidate.id === table.id)?.unit ?? sFormatUnit(table.format ?? "logmag");
   }
 
-  /** A number box's text in its unit: the SI mantissa for an `s` or `Hz` unit, the plain formatter's for the rest. */
   function unitParts(unit: string, value: number): { mantissa: string; unit: string } {
     return unit === "s" || unit === "Hz" ? formatSI(value, unit) : formatParts(value, unit);
   }
 
-  /** A limit point's x as the chip grid shows it: the SI mantissa in the box, the unit in the unit column. */
   function xParts(value: number): { mantissa: string; unit: string } {
     return pointUnit === "Hz" || pointUnit === "s" ? formatSI(value, pointUnit) : formatParts(value, pointUnit);
   }
 
-  /** Commits one point field on Enter: x and y as quantity texts in their units; the box shows the value back. */
   function commitPoint(line: LimitSetting, index: number, which: "x" | "y", input: HTMLInputElement): void {
     fieldError = "";
     let value: number;
@@ -306,7 +280,6 @@
     measure.patchLimitLine(stream, line.id, { points: line.points.map((point, at) => (at === index ? { ...point, [which]: value } : point)) });
   }
 
-  // The transducer chain of the stream: each edit sends the whole list.
   const transducers = $derived(settings.transducers ?? []);
   let openTransducers = $state(false);
   let openFactors = $state<Record<number, boolean>>({});
@@ -325,7 +298,6 @@
     setTransducers([...transducers, newTransducer(transducers, xs[0] ?? edge("start"), xs[xs.length - 1] ?? edge("stop"))]);
   }
 
-  /** Commits one table field on Enter: `column` 0 is the frequency, 1 the factor in dB. */
   function commitFactor(index: number, point: number, column: 0 | 1, input: HTMLInputElement): void {
     fieldError = "";
     const unit = column === 0 ? "Hz" : "dB";
@@ -342,7 +314,6 @@
     patchTransducer(index, { points });
   }
 
-  // Port extension and fixtures of an S-parameter stream.
   const extension = $derived<ExtensionSetting>(settings.port_extension ?? { on: false, ports: [{}, {}] });
   const fixtures = $derived(settings.fixtures ?? []);
   let openDeembed = $state(false);
@@ -362,7 +333,6 @@
     void measure.update(stream, { port_extension: { ...extension, ports } });
   }
 
-  /** The text of an extension field: the value in its unit, the defaults shown where unset. */
   function extensionText(port: 1 | 2, key: (typeof extension_fields)[number]["key"], unit: string): string {
     const value = extension.ports[port - 1][key] ?? (key === "loss_hz" ? 1e9 : 0);
     if (unit === "dB") {
@@ -405,24 +375,20 @@
     setFixtures(fixtures.map((fixture, at) => (at === index ? { ...fixture, ...patch } : fixture)));
   }
 
-  // The ripple tables of the stream: up to eight, edited in their own section.
   const rippleTables = $derived(settings.ripple ?? []);
   let openRipple = $state(false);
   let rippleInput = $state<HTMLInputElement | undefined>(undefined);
 
-  /** The x values of the newest frame's window, for a new table's band. */
   function windowEdges(): [number, number] {
     const xs = frame === null ? [] : axisValues(frame.header.x);
     return [xs[0] ?? edge("start"), xs[xs.length - 1] ?? edge("stop")];
   }
 
-  /** Patches one ripple table and sends the settings. */
   function patchTable(id: string, patch: Partial<RippleTableSetting>): void {
     fieldError = "";
     void measure.update(stream, { ripple: rippleTables.map((table) => (table.id === id ? { ...table, ...patch } : table)) });
   }
 
-  /** Adds a ripple table over the newest frame's window and opens it. */
   function addTable(): void {
     fieldError = "";
     const id = nextRippleId(rippleTables);
@@ -431,15 +397,14 @@
     openSects[id] = true;
   }
 
-  /** The trace a limit line judges; an imported one can name a channel instead. */
+  /** An imported line can name a channel instead. */
   const lineTrace = (line: LimitSetting): number => (line.channel ? baseNumber(line.channel, channels) : (line.trace_no ?? 1));
 
-  /** Removes a ripple table and sends the settings. */
   function removeTable(id: string): void {
     void measure.update(stream, { ripple: rippleTables.filter((table) => table.id !== id) });
   }
 
-  /** Adds a band after the table's last one, half the window wide at most; a table whose last band reaches the window's end starts over at its start, and a window of no width adds nothing. */
+  /** A table whose last band reaches the window's end starts over at its start. */
   function addBand(table: RippleTableSetting): void {
     const [from, to] = windowEdges();
     if (to <= from) {
@@ -452,7 +417,6 @@
     patchTable(table.id, { bands: [...table.bands, { f1, f2, max: 0 }] });
   }
 
-  /** Commits one band field on Enter: the edges as quantity texts in the point unit, max as one in the table's unit; the box shows the value back. */
   function commitBand(table: RippleTableSetting, index: number, which: "f1" | "f2" | "max", input: HTMLInputElement): void {
     fieldError = "";
     let value: number;
@@ -1233,7 +1197,6 @@
   .roval {
     color: var(--text-dim);
   }
-  /* A result-table row has no unit column of its own: its value spans the box and unit columns. */
   .rowval {
     grid-column: 2 / 4;
     white-space: nowrap;
@@ -1275,7 +1238,6 @@
     gap: 0.2rem;
     white-space: nowrap;
   }
-  /* An add button spans the chip grid's columns. */
   .addadj {
     grid-column: 1 / 4;
     margin-top: 0.15rem;

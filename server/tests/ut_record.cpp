@@ -1,6 +1,3 @@
-// IQ recording: the recorder's files, limits and gaps, and through the manager the path from the sim over a recording to
-// its playback as a device of the file plugin.
-
 #include <gtest/gtest.h>
 
 #include <atomic>
@@ -41,7 +38,6 @@ using namespace std::chrono_literals;
 constexpr auto limit = 10s;
 constexpr std::size_t block_samples = 4096;
 
-// A directory of its own, removed with the object.
 class Directory {
 public:
   Directory()
@@ -74,8 +70,6 @@ nlohmann::json json_of(std::filesystem::path const &file) {
   return nlohmann::json::parse(stream, nullptr, false);
 }
 
-// --- The recorder alone ---
-
 std::shared_ptr<device::Schema const> iq_schema() {
   device::Schema schema;
   device::Parameter center;
@@ -88,7 +82,7 @@ std::shared_ptr<device::Schema const> iq_schema() {
   return std::make_shared<device::Schema const>(std::move(schema));
 }
 
-// Block number `index` (from 1, its frame sequence) of 1000 samples at 1 MS/s; every sample says the block.
+// 1000 samples at 1 MS/s; `index` counts from 1 and every sample says the block.
 std::shared_ptr<device::Frame const> block(std::uint64_t index, double center = 1e8, std::uint64_t settings = 1) {
   device::Frame frame;
   frame.stream = "rx";
@@ -101,7 +95,6 @@ std::shared_ptr<device::Frame const> block(std::uint64_t index, double center = 
   return std::make_shared<device::Frame const>(std::move(frame));
 }
 
-// A recorder and its reports.
 struct Recording {
   std::mutex mutex;
   std::vector<RecordStatus> reports;
@@ -130,7 +123,6 @@ struct Recording {
     return true;
   }
 
-  // Waits until a report satisfies the test and returns it.
   std::optional<RecordStatus> wait(std::function<bool(RecordStatus const &)> const &wanted) {
     auto const end = std::chrono::steady_clock::now() + limit;
     while(std::chrono::steady_clock::now() < end) {
@@ -194,7 +186,6 @@ TEST(Recorder, WritesTheSamplesUpToTheByteLimitWithASegmentPerChange) {
   EXPECT_EQ(meta["captures"][3]["rfbench:gap"], true);
 }
 
-// A reader that comes while the recorder puts a longer metadata file in the place of a shorter one gets one of the two.
 TEST(Recorder, TheMetadataReadsWholeWhileItIsReplaced) {
   Recording run;
   ASSERT_TRUE(run.start({}, 10).has_value());
@@ -312,7 +303,7 @@ TEST(Recorder, AStreamOfTwoChannelsEndsIt) {
   EXPECT_EQ(last->bytes, 0U);
 }
 
-// Block `index` with a second channel that says the negated block in the imaginary part.
+// The second channel says the negated block in the imaginary part.
 std::shared_ptr<device::Frame const> two_block(std::uint64_t index) {
   auto two = *block(index);
   two.channels.push_back({.id = "rx[2]", .unit = "", .data = Samples(1000, std::complex<float>{0, -static_cast<float>(index)})});
@@ -356,8 +347,6 @@ TEST(Recorder, TheDiskNeededCountsEveryChannel) {
   EXPECT_TRUE(run.start(options, 1).has_value());
 }
 
-// --- Through the manager ---
-
 class RecordServer : public testing::Test {
 protected:
   void SetUp() override {
@@ -377,7 +366,7 @@ protected:
     return id;
   }
 
-  // The next message of a client; frames are kept, events are handed to `seen`.
+  // Frames are kept, events are handed to `seen`.
   nlohmann::json next(ClientId const &who) {
     auto const message = manager->queue(who)->pop(100ms);
     if(!message.has_value()) {
@@ -398,7 +387,6 @@ protected:
     return text;
   }
 
-  // Sends a request and returns its result or error.
   nlohmann::json ask(ClientId const &who, std::string const &method, nlohmann::json const &params) {
     int const id = ++requests;
     manager->request(who, {{"id", id}, {"method", method}, {"params", params}});
@@ -413,7 +401,6 @@ protected:
     return {};
   }
 
-  // Reads messages until the condition holds.
   bool until(std::function<bool()> const &wanted) {
     auto const end = std::chrono::steady_clock::now() + limit;
     while(!wanted() && std::chrono::steady_clock::now() < end) {
@@ -431,7 +418,6 @@ protected:
     return ask(client, "device.write", {{"device", device}, {"changes", changes}}).value("results", nlohmann::json::array({nullptr}))[0];
   }
 
-  // The sim in iq mode.
   std::string open_sim_iq() {
     auto const sim = ask(client, "device.open", {{"address", "sim:analyzer"}}).value("device", "");
     EXPECT_EQ(write(sim, "mode", "iq").value("outcome", ""), "applied");
@@ -467,7 +453,7 @@ TEST_F(RecordServer, WhatTheSimSendsIsRecordedAndPlayedBackSampleForSampleWithIt
   Samples const written = samples_of(files / (name + ".sigmf-data"));
   ASSERT_EQ(written.size(), wanted);
 
-  // The recorded blocks are a run of the frames the client got, gaps and all.
+  // a run of the frames the client got, gaps and all
   auto const recorded_from = [&] {
     return std::ranges::find_if(
         frames, [&](device::Frame const &frame) { return std::equal(samples_in(frame).begin(), samples_in(frame).end(), written.begin()); });
@@ -497,7 +483,6 @@ TEST_F(RecordServer, WhatTheSimSendsIsRecordedAndPlayedBackSampleForSampleWithIt
   EXPECT_EQ(listed[0]["recording"], false);
   EXPECT_EQ(listed[0]["gaps"].get<std::size_t>(), gaps.size() + first_gap);
 
-  // Played back, as a device of its own.
   static_cast<void>(ask(client, "device.close", {{"device", sim}}));
   auto const opened = ask(client, "device.open", {{"address", listed[0]["address"]}});
   ASSERT_TRUE(opened.contains("device")) << opened;
@@ -595,7 +580,7 @@ TEST_F(RecordServer, AnyClientStopsARecordingAndItOutlivesItsStarter) {
   EXPECT_EQ(ask(client, "record.start", {{"device", sim}, {"seconds", 1}, {"bytes", 800}}).at("code"), "bad_request");
   EXPECT_EQ(ask(client, "record.start", {{"device", sim}, {"seconds", -1}}).at("code"), "bad_request");
   EXPECT_EQ(ask(client, "record.start", {{"device", sim}, {"bytes", 1e15}}).at("code"), "io_error");
-  // watched, but no stream of the sim asked for: the recording still takes the samples
+  // no stream of the sim asked for: the recording still takes the samples
   static_cast<void>(ask(client, "device.watch", {{"device", sim}}));
   auto const started = ask(client, "record.start", {{"device", sim}});
   ASSERT_TRUE(started.contains("name")) << started;

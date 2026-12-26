@@ -1,6 +1,5 @@
-// Fuzz target: a tinySA opened on a gated fake stream: each command releases the next prompt-terminated reply of the
-// input. The first byte picks which discards drop a line; the call sequence is schema, read, write and an acquire that
-// stops after one frame. The budget covers the two 300 ms drains of the open.
+// A gated fake stream: each command releases the next prompt-terminated reply of the input. The first byte picks which
+// discards drop a line.
 #include "rfbench/plugins/tinysa/tinysa_device.hpp"
 #include "rfbench/test_support/fuzz_device.hpp"
 #include "rfbench/test_support/fuzz_stream.hpp"
@@ -24,7 +23,7 @@ constexpr double stop_hz = 108e6;
 } // namespace
 
 extern "C" int LLVMFuzzerTestOneInput(std::uint8_t const *data, std::size_t size) {
-  std::string const text(data, data + size); // the input as bytes of text
+  std::string const text(data, data + size);
   if(size < 2) {
     return 0;
   }

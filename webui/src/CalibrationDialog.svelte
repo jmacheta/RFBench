@@ -9,29 +9,25 @@
   import type { JsonValue } from "./lib/panel";
   import ManualCalibration from "./ManualCalibration.svelte";
 
-  // The calibration of one VNA, with a calibration module or by hand with a mechanical kit. The server does the work; the
-  // dialog holds the choices, and a run lives in the VNA's session, so closing the dialog leaves it running.
   let { session }: { session: DeviceSession } = $props();
 
   const pool = getContext<SessionPool>("pool");
 
   let dialog = $state<HTMLDialogElement | null>(null);
   let shown = $state(false);
-  // The sessions of the other open devices while the dialog is open: the modules are those whose schema says so.
   let others = $state<DeviceSession[]>([]);
   let listed = $state(false);
-  // Discovered calibration modules that are not open yet.
   let unopened = $state<{ address: string; label: string }[]>([]);
   let opening = $state(false);
   let discovered = $state(false);
   let picked = $state<string | null>(null);
-  let method = $state<"module" | "manual" | null>(null); // null until the user says: by hand when no module is found
+  let method = $state<"module" | "manual" | null>(null); // null: not chosen yet
   let setChoice = $state<string | null>(null);
   let portChoices = $state<string[]>([]);
   let stimulus = $state("");
   let allowUnstable = $state(false);
   let error = $state<string | null>(null);
-  // A load the server refused for another VNA's serial, kept until the user confirms it.
+  // A load refused for another VNA's serial, until the user confirms it.
   let mismatch = $state<Record<string, unknown> | null>(null);
   let fileInput = $state<HTMLInputElement | null>(null);
 
@@ -50,7 +46,7 @@
     return typeof value === "string" && value !== "None" ? value : "";
   });
   const stimulusProblem = $derived(stimulus.trim() !== "" && !Number.isFinite(Number(stimulus.replace(",", "."))) ? "The stimulus level is not a number." : null);
-  // A manual calibration under way is shown whatever was chosen, and stays chosen once it is over.
+  // A manual calibration under way is shown whatever was chosen.
   $effect(() => {
     if (session.manual !== null) {
       method = "manual";
@@ -85,7 +81,6 @@
     discovered = true;
   }
 
-  /** Holds a session of every other open device, so the modules among them are known by their schema. */
   async function listOpen(): Promise<void> {
     const { devices } = await session.client.request<{ devices: { device: string }[] }>("devices.list");
     if (!shown) {
@@ -96,7 +91,6 @@
     listed = true;
   }
 
-  /** Opens a discovered module and picks it. */
   async function openModule(address: string): Promise<void> {
     opening = true;
     await attempt(async () => {
@@ -186,7 +180,6 @@
     </fieldset>
 
     {#if byHand}
-      <!-- the manual steps follow the control of the VNA -->
     {:else if module === null}
       <p>
         {#if searching}

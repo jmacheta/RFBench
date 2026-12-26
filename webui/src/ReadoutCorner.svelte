@@ -2,24 +2,19 @@
   import { cornerNumber } from "./lib/measure";
   import type { CornerRow, LimitCorner, MeasurementHeadline } from "./lib/measure";
 
-  // The plot's top-right corner: every marker of the stream, one line each — name, x, y, the Δ of a delta marker — in
-  // aligned columns; the active marker's line stands out. The measurement's headline and the limit lines' smallest
-  // worst margin sit under them, in red while any line fails, and the time domain's warnings under all of it.
   let { rows, limits = null, measurement = null, warnings = [], results = [] }: {
     rows: CornerRow[];
     limits?: LimitCorner | null;
     measurement?: MeasurementHeadline | null;
     warnings?: string[];
-    results?: { label: string; value: string }[]; // named numbers of the view itself
+    results?: { label: string; value: string }[];
   } = $props();
 
-  // A warning every found marker carries shows once under the lines; otherwise each line keeps its own.
   const found = $derived(rows.filter((row) => row.found));
   const common = $derived(found.length > 0 && found[0].warn !== "" && found.every((row) => row.warn === found[0].warn) ? found[0].warn : "");
 </script>
 
-<!-- A group, not a live region: it updates with every frame and a live region would announce each one. The corner
-     shows nothing while no marker, limit line or measurement is on. -->
+<!-- No live region: it would announce every frame. -->
 {#if rows.length > 0 || limits !== null || measurement !== null || warnings.length > 0 || results.length > 0}
   <div class="frame">
   <div class="rocorner" role="group" data-testid="readout-corner" aria-label="Marker readouts">
@@ -80,7 +75,6 @@
 {/if}
 
 <style>
-  /* The plot's width, which the corner measures itself against. */
   .frame {
     position: absolute;
     top: 0.4rem;
@@ -105,7 +99,6 @@
     font-size: 11.5px;
     pointer-events: none;
   }
-  /* One line per marker: the cells of every line share the container's columns, so name, x and y align. */
   .r {
     display: contents;
   }
@@ -144,7 +137,6 @@
   .warn.all {
     grid-column: 1 / -1;
   }
-  /* A view's named number takes a line of its own: the name, then the value over the other columns. */
   .r[data-result] .nm {
     grid-column: 1;
   }
@@ -156,8 +148,7 @@
     color: #b28600;
     white-space: nowrap;
   }
-  /* A narrow tile: the columns give way and every line wraps between its values.
-     ponytail: one width for every content, measure the content if a longer line ever overflows a wider plot. */
+  /* ponytail: one width for every content, measure the content if a longer line ever overflows a wider plot. */
   @container (max-width: 28rem) {
     .rocorner {
       display: flex;

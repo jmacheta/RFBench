@@ -1,6 +1,3 @@
-// Analog demodulation of one capture: AM, FM and PM, with the carrier's offset and drift fitted out together with the
-// modulating tone.
-
 #include <algorithm>
 #include <cmath>
 #include <complex>
@@ -66,7 +63,7 @@ std::vector<double> solve(std::vector<double> matrix, std::vector<double> right)
   return result;
 }
 
-// A fitted model: a polynomial in the time -1 … 1 across the capture, plus harmonics of a tone.
+// The polynomial is in the time -1 … 1 across the capture.
 struct Fit {
   std::vector<double> poly;  // by power
   std::vector<double> tones; // cosine and sine amplitude of each harmonic
@@ -75,7 +72,7 @@ struct Fit {
   [[nodiscard]] double amplitude(std::size_t harmonic) const { return std::hypot(tones[2 * harmonic], tones[(2 * harmonic) + 1]); }
 };
 
-// The time of sample n, -1 … 1 across `count` samples.
+// -1 … 1 across `count` samples
 double time_of(std::size_t index, std::size_t count) {
   double const half = static_cast<double>(count) / 2;
   return (static_cast<double>(index) - (static_cast<double>(count - 1) / 2)) / half;
@@ -103,7 +100,7 @@ void columns(std::size_t index, std::size_t count, double omega, std::size_t deg
   }
 }
 
-// Least squares of the model on `values`. With `previous`, one more column moves its frequency by Gauss-Newton.
+// With `previous`, one more column moves its frequency by Gauss-Newton.
 Fit fit(std::vector<double> const &values, double omega, std::size_t degree, std::size_t harmonics, Fit const *previous = nullptr) {
   std::size_t const count = values.size();
   std::size_t const linear = degree + 1 + (2 * harmonics);
@@ -138,7 +135,7 @@ Fit fit(std::vector<double> const &values, double omega, std::size_t degree, std
   return result;
 }
 
-// What is left of the values without the fit's polynomial (and, with `tones`, without its harmonics).
+// With `tones`, its harmonics go too.
 std::vector<double> without(std::vector<double> const &values, Fit const &model, bool tones) {
   std::size_t const degree = model.poly.size() - 1;
   std::size_t const harmonics = tones ? model.tones.size() / 2 : 0;
@@ -155,7 +152,7 @@ std::vector<double> without(std::vector<double> const &values, Fit const &model,
   return result;
 }
 
-// The Hann-windowed spectrum of the values, zero padded to a power of two at least `factor` times as long.
+// Hann-windowed, zero padded to a power of two at least `factor` times as long.
 struct Spectrum {
   std::vector<std::complex<double>> bins; // 0 … size / 2
   std::size_t size = 0;
@@ -179,7 +176,6 @@ Spectrum spectrum_of(std::vector<double> const &values, std::size_t factor) {
   return out;
 }
 
-// The strongest tone of the values: the fitted model and whether it stands out of the rest.
 struct Tone {
   Fit model;
   bool found = false;
@@ -214,7 +210,7 @@ Tone strongest_tone(std::vector<double> const &values, std::size_t degree, doubl
   return tone;
 }
 
-// A second-order Butterworth run forward and backward, -3 dB at `corner`: no phase shift, so the peaks stay.
+// Second order, run forward and backward, -3 dB at `corner`: no phase shift, so the peaks stay.
 void butterworth(std::vector<double> &values, double corner, double rate, bool high) {
   double const two_passes = std::pow(std::numbers::sqrt2 - 1, 0.25); // one pass is -1.5 dB at the corner
   double const warped = std::tan(std::numbers::pi * std::min(corner / rate, 0.49)) * (high ? two_passes : 1 / two_passes);
@@ -253,7 +249,7 @@ void butterworth(std::vector<double> &values, double corner, double rate, bool h
   std::copy_n(line.begin() + static_cast<std::ptrdiff_t>(pad), values.size(), values.begin());
 }
 
-// The first-order low-pass of a de-emphasis with time constant `tau`, warmed up on the capture's start run backwards.
+// First order, warmed up on the capture's start run backwards.
 void deemphasize(std::vector<double> &values, double tau, double rate) {
   double const step = 1 - std::exp(-1 / (rate * tau));
   std::size_t const warm = std::min(values.size() - 1, static_cast<std::size_t>(8 * tau * rate));
@@ -273,7 +269,6 @@ std::optional<double> &number(Demodulated &out, std::string_view name) {
   return out.numbers[static_cast<std::size_t>(std::ranges::find(demod_result_ids, name) - demod_result_ids.begin())];
 }
 
-// The capture as the series to demodulate.
 struct Series {
   std::vector<double> values;    // the envelope, the frequency in Hz or the unwrapped phase in rad
   std::vector<double> frequency; // in Hz; empty for AM
@@ -313,7 +308,7 @@ Series series_of(std::span<std::complex<float> const> samples, double rate, Demo
   return out;
 }
 
-// The degree of the carrier's polynomial in the series: its level; its offset and drift; the phase of these.
+// Its level; its offset and drift; the phase of these.
 std::size_t degree_of(Demod kind) {
   switch(kind) {
   case Demod::fm:
@@ -325,8 +320,7 @@ std::size_t degree_of(Demod kind) {
   }
 }
 
-// The modulating tone of a series. Its rate is searched in the envelope or the frequency; PM then takes its numbers from
-// the phase at that rate.
+// The rate is searched in the envelope or the frequency; PM then takes its numbers from the phase at that rate.
 Tone modulation_of(Series const &series, double rate, Demod kind) {
   // The smallest modulating tone that is not rounding.
   constexpr double smallest_depth = 1e-4;     // of the amplitude
@@ -344,8 +338,7 @@ Tone modulation_of(Series const &series, double rate, Demod kind) {
   return tone;
 }
 
-// Runs the post-detection filters over the signal.
-// @return where they have settled
+// Returns where the filters have settled.
 std::span<double const> post_detection(std::vector<double> &signal, double rate, IqViewSpec const &spec) {
   double const deemphasis = spec.demod == Demod::fm ? spec.deemphasis : 0;
   if(spec.high_pass > 0) {
@@ -357,8 +350,8 @@ std::span<double const> post_detection(std::vector<double> &signal, double rate,
   if(deemphasis > 0) {
     deemphasize(signal, deemphasis, rate);
   }
-  // One and a half periods of the lowest corner at both ends, 6 time constants of the de-emphasis at the start, together
-  // at most half the capture.
+  // One and a half periods of the lowest corner at both ends, 6 time constants of the de-emphasis at the start, together at most half
+  // the capture.
   auto const settling = [&](double samples) { return std::min(signal.size() / 4, static_cast<std::size_t>(samples)); };
   double const lowest = spec.high_pass > 0 ? spec.high_pass : spec.low_pass;
   std::size_t const after = lowest > 0 ? settling(1.5 * rate / lowest) : 0;
@@ -366,7 +359,6 @@ std::span<double const> post_detection(std::vector<double> &signal, double rate,
   return std::span<double const>{signal}.subspan(before, signal.size() - before - after);
 }
 
-// The peaks and the RMS of the settled signal.
 void add_swing(Demodulated &out, std::span<double const> settled) {
   auto const [low, high] = std::ranges::minmax_element(settled);
   double squares = 0;
@@ -387,7 +379,6 @@ double energy(std::vector<double> const &values) {
   return sum;
 }
 
-// SINAD and THD of the settled signal about the tone's `omega`.
 void add_distortion(Demodulated &out, std::vector<double> const &settled, double omega) {
   auto const harmonics = std::clamp(static_cast<std::size_t>(std::numbers::pi * 0.98 / omega), std::size_t{1}, max_harmonics);
   Fit const all = fit(settled, omega, 0, harmonics);
@@ -404,7 +395,7 @@ void add_distortion(Demodulated &out, std::vector<double> const &settled, double
   number(out, "thd") = 100 * std::sqrt(distortion) / all.amplitude(0);
 }
 
-// The bandwidth a tone of `tone_hz` with this swing takes by Carson's rule.
+// Carson's rule
 double carson(Demod kind, double swing, double tone_hz) {
   switch(kind) {
   case Demod::fm:
@@ -416,8 +407,7 @@ double carson(Demod kind, double swing, double tone_hz) {
   }
 }
 
-// The carrier's distance from the filter's middle in Hz. AM's comes from the phase steps, so its modulation does not
-// touch it.
+// Hz from the filter's middle. AM's comes from the phase steps, so its modulation does not touch it.
 double carrier_error(Series const &series, Fit const &trend, double rate, Demod kind) {
   switch(kind) {
   case Demod::fm:
@@ -429,7 +419,7 @@ double carrier_error(Series const &series, Fit const &trend, double rate, Demod 
   }
 }
 
-// The spectrum of the settled signal, up to where it has content: the channel filter's width, or 4 times the low-pass.
+// Up to where it has content: the channel filter's width, or 4 times the low-pass.
 void add_spectrum(Demodulated &out, std::vector<double> const &settled, double rate, double widest) {
   auto const audio = spectrum_of(settled, 1);
   auto const shown = static_cast<std::size_t>(std::ceil(std::min(widest, rate / 2) / rate * static_cast<double>(audio.size))) + 1;

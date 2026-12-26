@@ -1,5 +1,4 @@
-// Fuzz target: parse_sigmf_meta on arbitrary text; an accepted file has a supported datatype and ordered captures with a
-// positive rate, the first at sample 0.
+// An accepted file has a supported datatype and ordered captures with a positive rate, the first at sample 0.
 #include "rfbench/device/sigmf.hpp"
 
 #include <cstddef>

@@ -1,5 +1,4 @@
-// The device under test of the simulated network analyzer: a band-pass filter whose S-parameters come from one ABCD
-// matrix, so magnitude, phase, Smith chart and VSWR describe the same physical network.
+// A band-pass filter from one ABCD matrix, so magnitude, phase, Smith chart and VSWR describe the same physical network.
 
 #include "sim_internal.hpp"
 
@@ -14,7 +13,6 @@ namespace {
 
 using Complex = std::complex<double>;
 
-// A two-port as its ABCD matrix.
 struct Abcd {
   Complex a{1};
   Complex b{0};
@@ -34,16 +32,10 @@ constexpr double center_hz = 2.45e9;
 constexpr double fractional_bandwidth = 0.12;
 constexpr double resonator_q = 300.0;
 constexpr double port_line_s = 60e-12; // the electrical length of the connecting line on each port
-// The 5th-order Chebyshev low-pass prototype with 0.1 dB ripple, g1..g5 (the load g6 is 1).
+// 5th-order Chebyshev low-pass prototype with 0.1 dB ripple, g1..g5 (the load g6 is 1).
 constexpr std::array prototype = {1.1468, 1.3712, 1.9750, 1.3712, 1.1468};
 
-/**
- * A lossless 50 Ω line of the given delay.
- *
- * @param omega the angular frequency in rad/s
- *
- * @return its ABCD matrix
- */
+/** Lossless, 50 Ω. */
 Abcd port_line(double omega) {
   double const theta = omega * port_line_s;
   Complex const imag{0, 1};

@@ -1,6 +1,3 @@
-// Port extension and de-embedding of the S-parameter channels: the settings check, the correction of a frame and the
-// auto extension's fit.
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -34,12 +31,12 @@ constexpr std::size_t max_fixture_points = 2001;
 // The rounding a grid's computed x may carry past a file's edge.
 constexpr double edge_tolerance = 1e-9;
 constexpr std::size_t min_auto_points = 3;
-// The weakest reflection the auto extension takes for an open or a short, dB.
+// The weakest one the auto extension takes for an open or a short.
 constexpr double min_total_reflection_db = -10;
-// The S-parameter channel ids in the order of FixturePoint::s.
+// In the order of FixturePoint::s.
 constexpr std::array<std::string_view, 4> s_ids{"s11", "s21", "s12", "s22"};
 
-// A two-port's S-parameters, or its wave cascade matrix T ([b1, a1] = T [a2, b2]).
+// [b1, a1] = T [a2, b2]
 struct S2 {
   Complex s11, s21, s12, s22;
 };
@@ -47,30 +44,16 @@ struct T2 {
   Complex t11, t12, t21, t22;
 };
 
-/**
- * @param net S-parameters
- *
- * @return their wave cascade matrix, not finite for S21 = 0
- */
+/** Not finite for S21 = 0. */
 T2 to_t(S2 const &net) {
   return {.t11 = ((net.s12 * net.s21) - (net.s11 * net.s22)) / net.s21, .t12 = net.s11 / net.s21, .t21 = -net.s22 / net.s21, .t22 = 1.0 / net.s21};
 }
 
-/**
- * @param wave a wave cascade matrix
- *
- * @return its S-parameters
- */
 S2 to_s(T2 const &wave) {
   return {.s11 = wave.t12 / wave.t22, .s21 = 1.0 / wave.t22, .s12 = wave.t11 - ((wave.t12 * wave.t21) / wave.t22), .s22 = -wave.t21 / wave.t22};
 }
 
-/**
- * @param left the matrix nearer port 1
- * @param right the one behind it
- *
- * @return the chain of both
- */
+/** `left` is nearer port 1. */
 T2 cascade(T2 const &left, T2 const &right) {
   return {.t11 = (left.t11 * right.t11) + (left.t12 * right.t21),
           .t12 = (left.t11 * right.t12) + (left.t12 * right.t22),
@@ -78,34 +61,17 @@ T2 cascade(T2 const &left, T2 const &right) {
           .t22 = (left.t21 * right.t12) + (left.t22 * right.t22)};
 }
 
-/**
- * @param wave a wave cascade matrix
- *
- * @return its inverse, not finite when singular
- */
+/** Not finite when singular. */
 T2 inverse(T2 const &wave) {
   Complex const det = (wave.t11 * wave.t22) - (wave.t12 * wave.t21);
   return {.t11 = wave.t22 / det, .t12 = -wave.t12 / det, .t21 = -wave.t21 / det, .t22 = wave.t11 / det};
 }
 
-/**
- * @param points a file's points, ascending in f
- * @param freq the frequency, Hz
- *
- * @return whether the file holds a value there
- */
 bool covers(std::vector<FixturePoint> const &points, double freq) {
   return freq >= points.front().f * (1 - edge_tolerance) && freq <= points.back().f * (1 + edge_tolerance);
 }
 
-/**
- * A fixture's S at a frequency, linear in real and imaginary part between the file's points; NaN outside them.
- *
- * @param points the file's points, at least two ascending in f
- * @param freq the frequency, Hz
- *
- * @return the four values
- */
+/** Linear in real and imaginary part between the file's points; NaN outside them. */
 std::array<Complex, 4> at(std::vector<FixturePoint> const &points, double freq) {
   if(!covers(points, freq)) {
     Complex const none{std::numeric_limits<double>::quiet_NaN(), 0};
@@ -126,27 +92,16 @@ std::array<Complex, 4> at(std::vector<FixturePoint> const &points, double freq) 
   return out;
 }
 
-/**
- * A fixture's network with its VNA side and DUT side named: `s11` looks into the VNA side, `s22` into the DUT side,
- * `s21` runs from the VNA to the DUT.
- */
+/** `s11` looks into the VNA side, `s22` into the DUT side. */
 S2 oriented(FixtureSpec const &fixture, double freq) {
   auto const values = at(fixture.points, freq);
   S2 const file{.s11 = values[0], .s21 = values[1], .s12 = values[2], .s22 = values[3]};
   return fixture.vna_side == 1 ? file : S2{.s11 = file.s22, .s21 = file.s12, .s12 = file.s21, .s22 = file.s11};
 }
 
-/**
- * @param value a complex number
- *
- * @return whether both parts are finite
- */
 bool finite(Complex const &value) { return std::isfinite(value.real()) && std::isfinite(value.imag()); }
 
-/**
- * The two-port DUT behind (or with) every fixture at one frequency. Each entry works at the VNA side of the data as it
- * stands: port 1's on the left of the cascade, port 2's, mirrored, on the right.
- */
+/** Port 1's fixtures go on the left of the cascade, port 2's, mirrored, on the right. */
 S2 two_port(S2 const &measured, std::vector<FixtureSpec> const &fixtures, double freq) {
   T2 chain = to_t(measured);
   for(auto const &fixture : fixtures) {
@@ -165,9 +120,6 @@ S2 two_port(S2 const &measured, std::vector<FixtureSpec> const &fixtures, double
   return to_s(chain);
 }
 
-/**
- * The reflection of a one-port DUT behind (or with) its port's fixtures at one frequency.
- */
 Complex one_port(Complex gamma, std::vector<FixtureSpec> const &fixtures, unsigned port, double freq) {
   Complex const none{std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::quiet_NaN()};
   for(auto const &fixture : fixtures) {
@@ -189,14 +141,9 @@ Complex one_port(Complex gamma, std::vector<FixtureSpec> const &fixtures, unsign
   return gamma;
 }
 
-// The complex S channels of a frame in s_ids order, nullptr where it carries none of that id and the frame's length.
+// In s_ids order; nullptr where the frame carries none of its length.
 using SChannels = std::array<std::vector<std::complex<float>> *, 4>;
 
-/**
- * @param frame a 1-D frame
- *
- * @param out filled with its complex S channels
- */
 void s_channels(device::Frame &frame, SChannels &out) {
   for(auto &channel : frame.channels) {
     auto const id = std::ranges::find(s_ids, std::string_view{channel.id}); // NOLINT(readability-qualified-auto): an iterator, a class with MSVC
@@ -207,13 +154,7 @@ void s_channels(device::Frame &frame, SChannels &out) {
   }
 }
 
-/**
- * Removes the extension from every channel: S_ij gets the factors of ports i and j.
- *
- * @param channels the frame's S channels, rewritten
- * @param coords the frequency of every point, Hz
- * @param extension the port extension
- */
+/** S_ij gets the factors of ports i and j. */
 void extend(SChannels const &channels, std::vector<double> const &coords, ExtensionSpec const &extension) {
   std::array<std::vector<Complex>, 2> factors;
   for(auto [port, factor] : enumerate(factors)) {
@@ -239,16 +180,6 @@ void extend(SChannels const &channels, std::vector<double> const &coords, Extens
   }
 }
 
-/**
- * Applies the enabled fixtures to the channels, or says why they do not apply.
- *
- * @param channels the frame's S channels, rewritten
- * @param coords the frequency of every point, Hz
- * @param fixtures the fixtures
- * @param warnings where the reasons go
- *
- * @return whether they applied
- */
 bool embed(SChannels const &channels, std::vector<double> const &coords, std::vector<FixtureSpec> const &fixtures,
            std::vector<std::string> &warnings) {
   auto const present = std::ranges::count_if(channels, [](auto const *values) { return values != nullptr; });
@@ -266,8 +197,8 @@ bool embed(SChannels const &channels, std::vector<double> const &coords, std::ve
   bool outside = false;
   bool singular = false;
   std::complex<float> const none{std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::quiet_NaN()};
-  // ponytail: the files are interpolated anew on every sweep (about 5 ms at 10001 points and two fixtures); keep the
-  // fixtures' values per axis, as TransducerSum does, if long chains on large traces need it.
+  // ponytail: the files are interpolated anew on every sweep (about 5 ms at 10001 points and two fixtures); keep the values per axis,
+  // as TransducerSum does, if long chains on large traces need it.
   for(auto [index, freq] : enumerate(coords)) {
     auto const point = static_cast<std::size_t>(index);
     bool const covered = std::ranges::all_of(fixtures, [freq = freq, full, port](FixtureSpec const &fixture) {

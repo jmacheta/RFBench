@@ -1,9 +1,4 @@
-/**
- * The mechanical calibration kits of the editor: the fields printed on kits, and the form as text to and from the
- * protocol's kit. No Svelte.
- */
-
-/** A standard of a kit: the model's numbers, or a Touchstone file's text. A missing one is ideal. */
+/** The model's numbers, or a Touchstone file's text; a missing one is ideal. */
 export type Standard = Record<string, number | string>;
 
 export interface Kit {
@@ -23,7 +18,7 @@ const line: [string, string][] = [
   ["z0_ohm", "Offset Z0 (Ω)"],
 ];
 
-/** The model's fields per standard with their printed units; an empty one is the ideal value. */
+/** As printed on kits; an empty field is the ideal value. */
 export const fields: Record<StandardName, [string, string][]> = {
   open: [...line, ["c0", "C0 (10⁻¹⁵ F)"], ["c1", "C1 (10⁻²⁷ F/Hz)"], ["c2", "C2 (10⁻³⁶ F/Hz²)"], ["c3", "C3 (10⁻⁴⁵ F/Hz³)"]],
   short: [...line, ["l0", "L0 (10⁻¹² H)"], ["l1", "L1 (10⁻²⁴ H/Hz)"], ["l2", "L2 (10⁻³³ H/Hz²)"], ["l3", "L3 (10⁻⁴² H/Hz³)"]],
@@ -31,7 +26,6 @@ export const fields: Record<StandardName, [string, string][]> = {
   through: line,
 };
 
-/** The editor's state: the texts of every standard's fields, or its Touchstone file. */
 export interface KitForm {
   name: string;
   standards: Record<StandardName, { values: Record<string, string>; touchstone: string | null }>;
@@ -49,7 +43,6 @@ export function formOf(kit: Kit): KitForm {
   return { name: kit.name, standards };
 }
 
-/** @return the kit, or why the form is none */
 export function kitOf(form: KitForm): { kit: Kit } | { problem: string } {
   const name = form.name.trim();
   if (name === "") {

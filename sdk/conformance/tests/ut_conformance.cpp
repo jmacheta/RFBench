@@ -1,5 +1,4 @@
-// The conformance suite against a device that keeps every rule, and then breaks one at a time: each check must pass the
-// first and fail the second with the message of the broken rule.
+// Each check must pass a device that keeps every rule and fail one that breaks its rule.
 
 #include <gtest/gtest-spi.h>
 #include <gtest/gtest.h>
@@ -45,7 +44,7 @@ Parameter parameter(std::string id, Type type, std::string tag = "", std::string
   return out;
 }
 
-// A device that keeps every rule while `fault` is empty; `log` is what it "sent".
+// Keeps every rule while `fault` is empty; `log` is what it "sent".
 class ScriptedDevice final : public device::Device {
 public:
   ScriptedDevice(std::string fault, Log log) : fault(std::move(fault)), log(std::move(log)) {}
@@ -313,7 +312,7 @@ Fixture fixture(std::string const &fault) {
   return out;
 }
 
-// The failures a check reports on a fixture, kept from failing this test.
+// Kept from failing this test.
 std::string failures(Fixture const &target, Check check) {
   testing::TestPartResultArray results;
   {
@@ -340,7 +339,7 @@ TEST(Conformance, ADeviceThatKeepsEveryRulePassesEveryCheck) {
 struct Broken {
   Check check;
   std::string fault;
-  std::string message; // what the check says
+  std::string message;
 };
 
 TEST(Conformance, EveryCheckFailsOnADeviceThatBreaksItsRule) {
@@ -412,7 +411,6 @@ TEST(Conformance, EveryCheckFailsOnADeviceThatBreaksItsRule) {
   }
 }
 
-// What a fixture leaves out, or claims about its module, fails too.
 TEST(Conformance, AFixtureThatSkipsARuleFails) {
   auto target = fixture("");
   target.sent = nullptr;

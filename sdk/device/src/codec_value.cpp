@@ -1,4 +1,3 @@
-// The value codec: one Value, a Values object, the Scalar and Table forms a table cell takes, and the base64 of Bytes.
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -17,15 +16,12 @@
 namespace rfbench::device {
 namespace {
 
-// Marks a base64 character that is not in the alphabet.
+// not in the alphabet
 constexpr std::int8_t no_value = -1;
 
-// Standard base64 with '=' padding; the decoder refuses anything outside the alphabet.
 constexpr std::string_view base64_alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-// One base64 character carries 6 bits; the mask keeps one of them.
 constexpr std::uint32_t base64_bits = 6;
 constexpr std::uint32_t base64_mask = 0x3FU;
-// One byte is 8 bits; the mask keeps one of them.
 constexpr std::uint32_t byte_bits = 8;
 constexpr std::uint32_t byte_mask = 0xFFU;
 
@@ -98,7 +94,7 @@ Result<Bytes> base64_decode(std::string_view text) {
   return out;
 }
 
-// A double as the protocol writes it: a number that reads back as a double, NaN and the infinities as strings.
+// NaN and the infinities go as strings.
 nlohmann::json double_to_json(double value) {
   if(std::isnan(value)) {
     return nlohmann::json("nan"); // NOLINT(modernize-return-braced-init-list): a braced list would build an array, not the string
@@ -110,7 +106,7 @@ nlohmann::json double_to_json(double value) {
   return nlohmann::json(value); // NOLINT(modernize-return-braced-init-list): a braced list would build an array, not the number
 }
 
-// A JSON integer that fits in std::int64_t; nlohmann stores a larger positive integer unsigned and get<int64_t> would wrap it.
+// nlohmann stores a larger positive integer unsigned, and get<int64_t> would wrap it.
 Result<std::int64_t> int64_from_json(nlohmann::json const &json, std::string_view what) {
   if(!json.is_number_integer()) {
     return std::unexpected(invalid(std::string(what) + " expects a JSON integer, found " + std::string(json.type_name())));
@@ -122,7 +118,6 @@ Result<std::int64_t> int64_from_json(nlohmann::json const &json, std::string_vie
   return json.get<std::int64_t>();
 }
 
-// One JSON element per cell, decoded as the cell's form says it is.
 nlohmann::json scalar_to_json(Scalar const &scalar) {
   return std::visit(
       []<class T>(T const &item) -> nlohmann::json {
@@ -217,7 +212,6 @@ Result<Table> table_from_json(nlohmann::json const &json) {
   return table;
 }
 
-// One element per JSON number of an array, decoded with what each element's form says.
 template <class T, class Decode> Result<std::vector<T>> array_elements(nlohmann::json const &json, Decode decode) {
   std::vector<T> elements;
   elements.reserve(json.size());
@@ -231,7 +225,7 @@ template <class T, class Decode> Result<std::vector<T>> array_elements(nlohmann:
   return elements;
 }
 
-// An untyped array: empty a vector<double>, all integers a vector<int64>, else a vector<double>.
+// Empty: a vector<double>; all integers: a vector<int64>; else a vector<double>.
 Result<Value> untyped_array_from_json(nlohmann::json const &json) {
   if(json.empty()) {
     return Value{std::vector<double>{}};

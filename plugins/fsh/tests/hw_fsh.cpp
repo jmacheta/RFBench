@@ -1,11 +1,4 @@
-// The hardware tests of the fsh plugin: the FSH20 on this bench at RFBENCH_FSH_HOST, with recordings for the unit
-// tests. They skip unless RFBENCH_HARDWARE=1 and RFBENCH_FSH_HOST are set, and a test whose FSH does not answer *IDN?
-// within 5 s of the fixture's probe skips with a message naming it; with RFBENCH_RECORD_DIR set, each records to
-// <dir>/<test>.jsonl. Port 2 is cabled through 10 dB to port 1; the network analyzer tests run the tracking generator
-// at -20 dBm while a sweep runs, and the fixture's teardown switches the instrument back to SAN with a mode write after
-// its reopen, where the generator is off. The advanced tests AFshSweepsOnceSeesTheNoiseFloor and
-// AFshMeasuresTheThruOfTheTrackingGenerator (label hardware_rf) skip unless RFBENCH_RF_SETUP names the setup
-// fsh_input_10db.
+// The FSH20 at RFBENCH_FSH_HOST; the recordings are for the unit tests.
 
 #include <algorithm>
 #include <array>
@@ -110,8 +103,8 @@ std::string_view outcome_name(Outcome outcome) {
   return "rejected";
 }
 
-// The Progress and Sink of the bench: it records what the plugin reports and ends acquire by one of its rules (idle after a number of
-// frames, pause or idle at a time, close on request, always idle at a limit so that no call can run on).
+// Ends acquire by one of its rules: idle after a number of frames, pause or idle at a time, close on request, and always idle
+// at a limit.
 class BenchSink final : public Sink {
 public:
   void report(double fraction, std::string_view note) override {
@@ -221,7 +214,6 @@ Value const *find(Values const &values, std::string_view id) {
 
 double seconds_since(SteadyTime start) { return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(); }
 
-// A number the way the FSH's SCPI takes it.
 std::string scpi_number(double value) {
   std::array<char, 32> buffer{};
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,hicpp-vararg,cert-err33-c): std::format has no %g and the command bytes must stay as the manual spells them; the buffer is far larger than one number
@@ -229,7 +221,7 @@ std::string scpi_number(double value) {
   return buffer.data();
 }
 
-// The SCPI name of one of the choice ids of the four trigger, impedance and reference parameters.
+// Of a trigger, impedance or reference choice id.
 std::string scpi_name(std::string_view id) {
   if(id == "free_run") {
     return "IMM";
@@ -252,23 +244,17 @@ std::string scpi_name(std::string_view id) {
   return std::string{id};
 }
 
-// The median of a frame's 631 levels, in the frame's unit.
+// Of 631 levels, in the frame's unit.
 double trace_median(Frame const &frame) {
   auto levels = std::get<std::vector<float>>(frame.channels[0].data);
   std::ranges::sort(levels);
   return static_cast<double>(levels[levels.size() / 2]);
 }
 
-// The commands the open does not send: a recording of the open holds none of them.
+// A recording of the open must hold none of them.
 constexpr std::array<std::string_view, 5> open_state_changes{"INIT:CONT", "FORM ", "FREQ:MODE", "TRIG:SOUR ", "SOUR:TG:POW"};
 
-/**
- * Reads the data of every write of a recording, in order.
- *
- * @param file the recording to read
- *
- * @return the bytes of its "tx" lines; a line that is no JSON object counts as nothing
- */
+/** The "tx" lines, in order; a line that is no JSON object counts as nothing. */
 std::vector<std::string> recording_tx(std::filesystem::path const &file) {
   std::vector<std::string> sent;
   std::ifstream input{file};
@@ -282,7 +268,6 @@ std::vector<std::string> recording_tx(std::filesystem::path const &file) {
   return sent;
 }
 
-// The one write after open.
 Values standard_write() {
   return {{Id{"sweep.center"}, Value{433.92e6}},
           {Id{"sweep.span"}, Value{2e6}},
@@ -298,7 +283,7 @@ Values standard_write() {
           {Id{"sweep_time.auto"}, Value{true}}};
 }
 
-// The one NAN write after the mode switch: the tracking generator at -20 dBm.
+// The tracking generator at -20 dBm.
 Values standard_nan_write() {
   return {{Id{"sweep.start"}, Value{950e6}},
           {Id{"sweep.stop"}, Value{1.05e9}},
@@ -307,8 +292,7 @@ Values standard_nan_write() {
           {Id{"generator.level"}, Value{-20.0}}};
 }
 
-// The bench FSH: opened over a recorded TCP socket, and reopened and written back to the analyzer mode after every test so that it ends in spectrum
-// mode with no output.
+// Reopened and written back to the analyzer mode after every test, so that it ends without an output.
 class FshHardware : public ::testing::Test {
 protected:
   void SetUp() override {
@@ -316,7 +300,7 @@ protected:
     if(!host_name.has_value()) {
       GTEST_SKIP() << "RFBENCH_HARDWARE=1 and RFBENCH_FSH_HOST are required";
     }
-    // The basic tier finds the FSH by *IDN? within 5 s; the probe's connection closes with the socket.
+    // The probe's connection closes with the socket.
     auto socket = transport::TcpSocket::connect(*host_name, 5555, 3s);
     if(!socket.has_value()) {
       GTEST_SKIP() << "no R&S FSH at " << *host_name << ": " << socket.error().message;
@@ -343,7 +327,7 @@ protected:
     }
     auto reopened = connect(false, {});
     EXPECT_TRUE(reopened.has_value()) << (reopened.has_value() ? "" : reopened.error().message); // the open changes nothing, the mode included
-    if(reopened.has_value()) { // an instrument left in NAN goes back to SAN by the write of the mode; one in SAN is asked INST? only
+    if(reopened.has_value()) { // an instrument left in NAN goes back to SAN; one in SAN is asked INST? only
       auto const back = (*reopened)->write({{Id{"mode"}, Value{std::string{"analyzer"}}}}, progress);
       EXPECT_TRUE(back.has_value()) << (back.has_value() ? "" : back.error().message);
     }
@@ -375,7 +359,6 @@ protected:
     return open_fsh(std::move(stream), host, progress, options);
   }
 
-  // Opens the test's recorded session; status_interval 1 h unless the test says otherwise.
   void open(std::chrono::milliseconds status_interval = 1h) {
     FshOptions options;
     options.status_interval = status_interval;
@@ -384,7 +367,7 @@ protected:
     device = std::move(*opened);
   }
 
-  // Writes, logs every outcome, and returns the report.
+  // Logs every outcome.
   WriteReport write(Values const &changes, char const *what) {
     auto const start = std::chrono::steady_clock::now();
     auto report = device->write(changes, progress);
@@ -392,8 +375,7 @@ protected:
     if(!report.has_value()) {
       return {};
     }
-    // A mode write switches the instrument's mode: the bench's switch takes up to 13.3 s and the plugin's
-    // mode-switch limit is 18 s; every other write is a settings write.
+    // A mode switch takes up to 13.3 s; the plugin's limit for it is 18 s.
     bool const mode_write = std::ranges::any_of(changes, [](auto const &entry) { return entry.first == Id{"mode"}; });
     EXPECT_LT(seconds_since(start), mode_write ? 18.0 : 15.0)
         << what << (mode_write ? ": a mode write takes more than 18 s" : ": a write takes more than 15 s");
@@ -414,7 +396,7 @@ protected:
     }
   }
 
-  // One acquire call that ends idle after the frames, or at the limit.
+  // Ends idle after the frames, or at the limit.
   std::vector<std::shared_ptr<Frame const>> measure(std::size_t frames, std::chrono::milliseconds limit) {
     BenchSink sink;
     sink.idle_after_frames(frames);
@@ -428,7 +410,7 @@ protected:
   BenchSink progress;
   std::optional<std::string> host_name;
   bool probed = false;                    // the fixture's SetUp answered *IDN?; only then does TearDown reopen
-  std::vector<std::string> restore_lines; // SCPI lines that bring the instrument back to what the test found; TearDown writes them
+  std::vector<std::string> restore_lines; // SCPI lines that TearDown writes to bring the instrument back
   std::unique_ptr<Device> device;
 };
 
@@ -447,7 +429,6 @@ TEST_F(FshHardware, AFshIsDiscoveredAndIdentified) {
   ASSERT_TRUE(opened.has_value()) << opened.error().message;
   device = std::move(*opened);
 
-  // A second connection while one is open.
   auto second = transport::TcpSocket::connect(*host_name, 5555, 3s);
   if(!second.has_value()) {
     std::println("the second connection is refused: {}", second.error().message);
@@ -463,7 +444,6 @@ TEST_F(FshHardware, AFshIsDiscoveredAndIdentified) {
 
 TEST_F(FshHardware, AFshOpens) {
   open(1000ms);
-  // The test writes the mode its assertion needs instead of assuming the instrument's previous state.
   write_ok({{Id{"mode"}, Value{std::string{"analyzer"}}}}, "mode analyzer");
   auto const schema = device->schema();
   EXPECT_TRUE(schema.device_label.starts_with("R&S FSH20 (")) << schema.device_label;
@@ -493,8 +473,7 @@ TEST_F(FshHardware, AFshOpens) {
 }
 
 TEST_F(FshHardware, AFshInNetworkModeOpensInTheNetworkAnalyzerMode) {
-  // The generator runs for under a second at its kept level (at most 0 dBm, -10 dBm at port 1) until the probe lowers
-  // it.
+  // The generator runs for under a second at its kept level (at most 0 dBm, -10 dBm at port 1) until the probe lowers it.
   {
     auto socket = transport::TcpSocket::connect(*host_name, 5555, 3s);
     ASSERT_TRUE(socket.has_value()) << socket.error().message;
@@ -528,8 +507,7 @@ TEST_F(FshHardware, AFshInNetworkModeOpensInTheNetworkAnalyzerMode) {
   EXPECT_EQ(device->schema().streams.front().id, Id{"s_parameters"});
 }
 
-// The basic tier: one continuous sweep, the frame's shape only — the noise floor at the input is the advanced test
-// AFshSweepsOnceSeesTheNoiseFloor below.
+// The frame's shape only: the noise floor needs the cabling of AFshSweepsOnceSeesTheNoiseFloor.
 TEST_F(FshHardware, AFshSweepsOnce) {
   open();
   write_ok(standard_write(), "standard");
@@ -554,8 +532,7 @@ TEST_F(FshHardware, AFshSweepsOnce) {
   EXPECT_FALSE(frame.overload);
 }
 
-// The advanced tier: the noise floor at the input is an assertion on what the RF input sees, so it runs only with the
-// cabling fsh_input_10db (port 2 through the 10 dB attenuator into port 1, tracking generator off).
+// Cabling fsh_input_10db: port 2 through the 10 dB attenuator into port 1, tracking generator off.
 TEST_F(FshHardware, AFshSweepsOnceSeesTheNoiseFloor) {
   if(!test_support::rf_setup("fsh_input_10db")) {
     GTEST_SKIP() << "RFBENCH_RF_SETUP=fsh_input_10db is not set (port 2 through the 10 dB attenuator into port 1, generator off)";
@@ -576,7 +553,7 @@ TEST_F(FshHardware, AFshSweepsOnceSeesTheNoiseFloor) {
 TEST_F(FshHardware, AFshSweepsInZeroSpanAndWithAnAverage) {
   open();
   write_ok(standard_write(), "standard");
-  write_ok({{Id{"continuous"}, Value{false}}}, "continuous off"); // the single-measurement sessions
+  write_ok({{Id{"continuous"}, Value{false}}}, "continuous off");
   write_ok({{Id{"sweep.span"}, Value{0.0}}, {Id{"sweep_time.auto"}, Value{false}}, {Id{"sweep_time"}, Value{0.1}}}, "zero span");
   auto const armed = device->run("single_sweep", {}, progress);
   ASSERT_TRUE(armed.has_value()) << armed.error().message;
@@ -696,7 +673,6 @@ TEST_F(FshHardware, AFshWritesEverySettingInOneWrite) {
     EXPECT_NE(report.results[index].outcome, Outcome::rejected) << report.results[index].id << ": " << report.results[index].message;
   }
   EXPECT_EQ(report.schema_changed, unit0 != "DBUV") << "the write changed the unit";
-  // The unit and the reference level go back to what the session found (bench rules).
   write_ok({{Id{"unit.power"}, Value{unit0}}, {Id{"ref_level"}, Value{-30.0}}}, "restore the unit and the level");
   auto const back = device->read({Id{"unit.power"}}, progress);
   ASSERT_TRUE(back.has_value()) << back.error().message;
@@ -706,7 +682,7 @@ TEST_F(FshHardware, AFshWritesEverySettingInOneWrite) {
 TEST_F(FshHardware, AFshSweepOfTenSecondsReportsProgress) {
   open();
   write_ok(standard_write(), "standard");
-  write_ok({{Id{"continuous"}, Value{false}}}, "continuous off"); // the single-measurement sessions
+  write_ok({{Id{"continuous"}, Value{false}}}, "continuous off");
   write_ok({{Id{"sweep_time.auto"}, Value{false}}, {Id{"sweep_time"}, Value{10.0}}}, "sweep time 10 s");
   double const estimate = 10.0 + 0.3;
   auto const arm = [&] {
@@ -714,7 +690,7 @@ TEST_F(FshHardware, AFshSweepOfTenSecondsReportsProgress) {
     ASSERT_TRUE(done.has_value()) << done.error().message;
   };
 
-  // Phase 1: one frame, reports, no busy.
+  // One frame, reports, no busy.
   {
     arm();
     BenchSink sink;
@@ -734,7 +710,7 @@ TEST_F(FshHardware, AFshSweepOfTenSecondsReportsProgress) {
     EXPECT_EQ(sink.busy_count(), 0U);
   }
 
-  // Phase 2: pause 2 s after INIT; a read during the sweep, then that frame arrives.
+  // Pause 2 s after INIT; a read during the sweep, then that frame arrives.
   {
     arm();
     BenchSink sink;
@@ -750,7 +726,7 @@ TEST_F(FshHardware, AFshSweepOfTenSecondsReportsProgress) {
     EXPECT_EQ(frames.size(), 1U);
   }
 
-  // Phase 3: a write of rbw during a sweep aborts it; the next frame has the new sequence and rbw.
+  // A write of rbw during a sweep aborts it; the next frame has the new sequence and rbw.
   {
     arm();
     BenchSink sink;
@@ -767,7 +743,7 @@ TEST_F(FshHardware, AFshSweepOfTenSecondsReportsProgress) {
     EXPECT_DOUBLE_EQ(std::get<double>(*find(frames[0]->provenance, "rbw")), 10e3);
   }
 
-  // Phase 4: continuous off keeps the paused sweep; single_sweep arms one.
+  // Continuous off keeps the paused sweep; single_sweep arms one.
   {
     arm();
     BenchSink sink;
@@ -784,7 +760,7 @@ TEST_F(FshHardware, AFshSweepOfTenSecondsReportsProgress) {
 TEST_F(FshHardware, AFshCloseDuringASweepReturnsWithin200Ms) {
   open();
   write_ok(standard_write(), "standard");
-  write_ok({{Id{"continuous"}, Value{false}}}, "continuous off"); // the single-measurement sessions
+  write_ok({{Id{"continuous"}, Value{false}}}, "continuous off");
   write_ok({{Id{"sweep_time.auto"}, Value{false}}, {Id{"sweep_time"}, Value{30.0}}}, "sweep time 30 s");
   auto const armed = device->run("single_sweep", {}, progress);
   ASSERT_TRUE(armed.has_value()) << armed.error().message;
@@ -810,7 +786,6 @@ TEST_F(FshHardware, AFshCloseDuringASweepReturnsWithin200Ms) {
   EXPECT_LT(seconds_since(start), 0.2);
 }
 
-// What the runner reports; the sequences it saw and the frames it delivered.
 class RunnerRecorder final : public RunnerEvents {
 public:
   void schema([[maybe_unused]] Schema schema, [[maybe_unused]] Values values, std::uint64_t sequence) override { see(sequence); }
@@ -882,7 +857,7 @@ public:
   std::uint64_t last_sequence = 0;
   std::vector<Values> received_values;
   std::vector<SteadyTime> frame_times;
-  std::vector<std::pair<SteadyTime, std::uint64_t>> frame_arrivals; // the arrival time and the settings sequence of every frame
+  std::vector<std::pair<SteadyTime, std::uint64_t>> frame_arrivals;
 };
 
 TEST_F(FshHardware, AFshDeliversAtLeastTwoFramesPerSecondInContinuousMode) {
@@ -893,7 +868,6 @@ TEST_F(FshHardware, AFshDeliversAtLeastTwoFramesPerSecondInContinuousMode) {
   auto runner = std::make_unique<DeviceRunner>(nullptr, std::move(device), std::make_unique<QuietHost>(), recorder, clock);
   auto const start = std::chrono::steady_clock::now();
   runner->watch();
-  // A write of rbw 10 kHz during the run; the frames after it carry its settings sequence.
   std::atomic<int> state{0};
   std::atomic<std::uint64_t> write_sequence{0};
   auto const issue = std::chrono::steady_clock::now();
@@ -972,7 +946,6 @@ TEST_F(FshHardware, AFshRunsInARunnerForSixtySeconds) {
   EXPECT_TRUE(recorder.wait_for([&] { return recorder.closed_seen; }, 5s));
 }
 
-// The display range writes and reads back; it shapes no data, so the sequence stands.
 TEST_F(FshHardware, AFshWritesAndReadsBackTheDisplayRange) {
   open();
   auto const before = device->read({Id{"display.range"}}, progress);
@@ -985,7 +958,7 @@ TEST_F(FshHardware, AFshWritesAndReadsBackTheDisplayRange) {
   ASSERT_EQ(report.results.size(), 1U);
   EXPECT_EQ(report.results[0].outcome, Outcome::applied) << report.results[0].message;
   EXPECT_DOUBLE_EQ(std::get<double>(report.results[0].value), 50.0); // field 21 of the read-back query
-  EXPECT_EQ(report.settings_sequence, 1U);                           // the display range shapes no data: the sequence stands
+  EXPECT_EQ(report.settings_sequence, 1U);                           // the display range shapes no data
 
   auto const after = device->read({Id{"display.range"}}, progress);
   ASSERT_TRUE(after.has_value()) << after.error().message;
@@ -997,9 +970,6 @@ TEST_F(FshHardware, AFshWritesAndReadsBackTheDisplayRange) {
   EXPECT_DOUBLE_EQ(std::get<double>(*find(*back, "display.range")), range0);
 }
 
-// The open reads the instrument's settings and resets none of them — a non-default RBW and attenuation set through the
-// plugin survive the close and the next open, which reads them back as the instrument's. The settings stay as the test
-// left them: keeping them is the behaviour under test.
 TEST_F(FshHardware, AFshKeepsTheRbwAndAttenuationAcrossACloseAndOpen) {
   open();
   write_ok({{Id{"rbw"}, Value{10e3}}, {Id{"attenuation"}, Value{15.0}}}, "RBW 10 kHz, attenuation 15 dB");
@@ -1010,7 +980,7 @@ TEST_F(FshHardware, AFshKeepsTheRbwAndAttenuationAcrossACloseAndOpen) {
   EXPECT_DOUBLE_EQ(std::get<double>(*find(*before, "rbw")), 10e3);
   EXPECT_DOUBLE_EQ(std::get<double>(*find(*before, "attenuation")), 15.0);
 
-  device.reset(); // close: the instrument keeps its settings; the open resets none
+  device.reset(); // the instrument keeps its settings
   auto reopened = connect(false, {});
   ASSERT_TRUE(reopened.has_value()) << reopened.error().message;
   device = std::move(*reopened);
@@ -1021,14 +991,11 @@ TEST_F(FshHardware, AFshKeepsTheRbwAndAttenuationAcrossACloseAndOpen) {
   EXPECT_DOUBLE_EQ(std::get<double>(*find(*after, "attenuation")), 15.0) << "the next open reset the attenuation";
 }
 
-// The open changes nothing — the non-default RBW and attenuation of the previous write survive the close and the next
-// open, and the recording of that open holds no state-changing command: none of the commands the open does not send is
-// in it.
 TEST_F(FshHardware, AFshKeepsTheRbwAndAttenuationAndTheOpenChangesNothing) {
   open();
   write_ok({{Id{"rbw"}, Value{10e3}}, {Id{"attenuation"}, Value{15.0}}}, "RBW 10 kHz, attenuation 15 dB");
 
-  device.reset(); // close: the instrument keeps its settings; the open resets none
+  device.reset(); // the instrument keeps its settings
   std::filesystem::path const recording = std::filesystem::temp_directory_path() / "fsh_open_recording.jsonl";
   std::filesystem::remove(recording);
   auto reopened = connect(false, FshOptions{}, std::nullopt, recording);
@@ -1049,8 +1016,6 @@ TEST_F(FshHardware, AFshKeepsTheRbwAndAttenuationAndTheOpenChangesNothing) {
   }
 }
 
-// The level unit writes and reads back, the schema and the frames follow it, and the instrument converts the reference
-// level; the unit found at the start goes back.
 TEST_F(FshHardware, AFshWritesAndReadsBackTheLevelUnit) {
   open();
   write_ok(standard_write(), "standard");
@@ -1066,7 +1031,7 @@ TEST_F(FshHardware, AFshWritesAndReadsBackTheLevelUnit) {
     char const *symbol;
   };
   std::vector<UnitCase> const cases{{"DBM", "dBm"}, {"DBUV", "dBµV"}, {"DBMV", "dBmV"}, {"V", "V"}, {"W", "W"}};
-  // The median of a frame back to dBm at 50 Ω: 0 dBm is 223.6 mV, so dBµV = dBm + 106.99, dBmV = dBm + 46.99.
+  // 0 dBm is 223.6 mV at 50 Ω, so dBµV = dBm + 106.99, dBmV = dBm + 46.99.
   auto const to_dbm = [](std::string_view scpi, double median) {
     if(scpi == "DBUV") {
       return median - 106.99;
@@ -1113,18 +1078,15 @@ TEST_F(FshHardware, AFshWritesAndReadsBackTheLevelUnit) {
     }
   }
 
-  // The unit found at the start goes back and reads back (bench rules: leave the instrument as found).
   write_ok({{Id{"unit.power"}, Value{unit0}}}, "restore the unit");
   auto const back = device->read({Id{"unit.power"}}, progress);
   ASSERT_TRUE(back.has_value()) << back.error().message;
   EXPECT_EQ(show(*find(*back, "unit.power")), unit0);
 }
 
-// The transducer selection, state and unit; the field-strength factor moves the axis and the frame unit; the test
-// restores the selection, the state and the unit it found.
 TEST_F(FshHardware, AFshSelectsAndSwitchesATransducerFactor) {
   open();
-  // The found transducer values, through the targeted read (the state queries, no new catalog).
+  // Through the targeted read: the state queries, no new catalog.
   auto const found = device->read({Id{"correction.transducer[1].state"}, Id{"correction.transducer[1].select"}, Id{"correction.transducer[1].unit"},
                                    Id{"correction.transducer[2].state"}, Id{"correction.transducer[2].select"}, Id{"correction.transducer[2].unit"}},
                                   progress);
@@ -1145,7 +1107,7 @@ TEST_F(FshHardware, AFshSelectsAndSwitchesATransducerFactor) {
   double const rlev0 = std::get<double>(*find(level.value(), "ref_level"));
   std::string const unit0 = std::get<std::string>(*find(level.value(), "unit.power"));
 
-  // The primary factor: HE200A-500-3000.pritrd when the catalog holds it, else the first DBVM one.
+  // HE200A-500-3000.pritrd when the catalog holds it, else the first DBVM one.
   auto const choices_of = [&](char const *id) {
     for(Parameter const &parameter : device->schema().parameters) {
       if(parameter.id == id) {
@@ -1179,15 +1141,14 @@ TEST_F(FshHardware, AFshSelectsAndSwitchesATransducerFactor) {
   ASSERT_FALSE(chosen.empty()) << "no DBVM primary factor in the catalog";
   std::println("the chosen primary: {}", chosen);
 
-  // The selection write: applied, the written file name read back, no schema change (the axis stands).
+  // The written file name reads back, and the schema does not change: the axis stands.
   auto const sel_report = write({{Id{"correction.transducer[1].select"}, Value{chosen}}}, "select");
   ASSERT_EQ(sel_report.results.size(), 1U);
   EXPECT_EQ(sel_report.results[0].outcome, Outcome::applied) << sel_report.results[0].message;
   EXPECT_EQ(show(sel_report.results[0].value), chosen);
   EXPECT_FALSE(sel_report.schema_changed);
 
-  // The combined write, the reverse of the plugin's command order: SEL before ON before UNIT:POW, and DUVM accepted
-  // only because the factor is on first.
+  // The reverse of the plugin's command order; DUVM is accepted only because the factor is on first.
   auto const combo = write({{Id{"unit.power"}, Value{std::string{"DUVM"}}},
                             {Id{"correction.transducer[1].state"}, Value{true}},
                             {Id{"correction.transducer[1].select"}, Value{chosen}}},
@@ -1217,7 +1178,7 @@ TEST_F(FshHardware, AFshSelectsAndSwitchesATransducerFactor) {
   ASSERT_TRUE(unit_back.has_value()) << unit_back.error().message;
   EXPECT_EQ(show(*find(unit_back.value(), "unit.power")), unit0);
 
-  // The secondary FSH-Z38: select, on, off; the axis stays.
+  // The secondary FSH-Z38; the axis stays.
   auto const secondaries = choices_of("correction.transducer[2].select");
   std::string secondary;
   for(Choice const &choice : secondaries) {
@@ -1237,8 +1198,7 @@ TEST_F(FshHardware, AFshSelectsAndSwitchesATransducerFactor) {
   EXPECT_EQ(show(*find(unit_mid.value(), "unit.power")), unit0) << "a dB secondary leaves the axis";
   write_ok({{Id{"correction.transducer[2].state"}, Value{false}}}, "secondary off");
 
-  // Restore what the session found (bench rules): the selections — re-selected when they are catalog ids,
-  // left selected-but-off and said aloud when they are none — the states, the unit and the reference level.
+  // A found selection that is no catalog id stays selected but off, and the test says so.
   auto const in_choices = [](std::vector<Choice> const &choices, std::string_view id) {
     return std::ranges::any_of(choices, [&](Choice const &choice) { return choice.id == id; });
   };
@@ -1269,8 +1229,7 @@ TEST_F(FshHardware, AFshSelectsAndSwitchesATransducerFactor) {
                show(*find(restored.value(), "ref_level")));
 }
 
-// An edge entry that would leave the span negative collapses the window onto the written edge, 10 Hz the smallest span
-// the FSH accepts; the window goes back to what the session found.
+// 10 Hz is the smallest span the FSH accepts.
 TEST_F(FshHardware, AFshCoercesAWindowWithStartAboveStop) {
   open();
   auto const before = device->read({Id{"sweep.start"}, Id{"sweep.stop"}}, progress);
@@ -1304,13 +1263,8 @@ TEST_F(FshHardware, AFshCoercesAWindowWithStartAboveStop) {
   EXPECT_DOUBLE_EQ(std::get<double>(*find(*back, "sweep.stop")), stop0);
 }
 
-// The continuous status poll reads the flags, the two display values and the unit in one round trip; a front-panel
-// change reaches the plot through changed, the sequence raised by one (ref_level and unit.power are shapes_data), and a
-// unit change is a schema change. The test writes DBUV from the DBM it writes first.
 TEST_F(FshHardware, AFshContinuousStatusPollSeesADisplayChange) {
   open(300ms);
-  // The test reads the display values as found, then writes the unit its conversion assertions need; the teardown puts
-  // the found unit and values back.
   auto const found = device->read({Id{"ref_level"}, Id{"display.range"}, Id{"unit.power"}}, progress);
   ASSERT_TRUE(found.has_value()) << found.error().message;
   double const ref0 = std::get<double>(*find(*found, "ref_level"));
@@ -1319,10 +1273,10 @@ TEST_F(FshHardware, AFshContinuousStatusPollSeesADisplayChange) {
   write_ok({{Id{"unit.power"}, Value{std::string{"DBM"}}}}, "unit DBM");
   std::println("[M] display values at the start: ref_level {}, display.range {}, unit {}", show(*find(*found, "ref_level")),
                show(*find(*found, "display.range")), unit0);
-  // TearDown writes these back, also when one of the test's asserts fails before the changes end.
+  // Also when one of the test's asserts fails before the changes end.
   restore_lines = {"UNIT:POW " + unit0, "DISP:TRAC:Y:RLEV " + scpi_number(ref0), "DISP:TRAC:Y " + scpi_number(range0)};
 
-  // The first watch: the poll reads the values the session found and reports nothing.
+  // The first poll reads the values the session found and reports nothing.
   std::this_thread::sleep_for(400ms);
   BenchSink first;
   first.idle_after_frames(1);
@@ -1333,7 +1287,7 @@ TEST_F(FshHardware, AFshContinuousStatusPollSeesADisplayChange) {
   EXPECT_TRUE(first.changed().empty()) << "the first poll reports the values as found";
   auto const sequence = first.frames()[0]->settings_sequence;
 
-  // A second connection changes the display values and the unit (the FSH accepts it while one connection is open).
+  // The FSH accepts a second connection while one is open.
   {
     auto second = transport::TcpSocket::connect(*host_name, 5555, 3s);
     ASSERT_TRUE(second.has_value()) << second.error().message;
@@ -1359,7 +1313,7 @@ TEST_F(FshHardware, AFshContinuousStatusPollSeesADisplayChange) {
   ASSERT_EQ(middle.frames().size(), 1U);
   EXPECT_EQ(middle.frames()[0]->settings_sequence, sequence + 1) << "ref_level is shapes_data: the sequence rises first";
 
-  // The next poll, unchanged, reports nothing.
+  // Nothing changed: the poll reports nothing.
   std::this_thread::sleep_for(400ms);
   BenchSink third;
   third.idle_after_frames(1);
@@ -1370,9 +1324,6 @@ TEST_F(FshHardware, AFshContinuousStatusPollSeesADisplayChange) {
   ASSERT_EQ(third.frames().size(), 1U);
 }
 
-// The receiver state read at the open, the switch to the opposite of the found state and back with its read-back, and
-// what the bench's receiver gives. The found state goes back in the body and in the fixture's restore_lines, also when
-// an assert fails.
 TEST_F(FshHardware, AFshSwitchesTheGpsReceiverAndReadsBackItsState) {
   open(1h);
   auto const gps_ids = std::array<Id, 7>{Id{"gps.receiver"},       Id{"gps.correction"},    Id{"position.fix"},       Id{"position.latitude"},
@@ -1395,9 +1346,7 @@ TEST_F(FshHardware, AFshSwitchesTheGpsReceiverAndReadsBackItsState) {
   auto const read_back = device->read(wanted, progress);
   ASSERT_TRUE(read_back.has_value()) << read_back.error().message;
   EXPECT_EQ(show(*find(*read_back, "gps.receiver")), show(*find(*found, "gps.receiver")));
-  // What the bench's receiver gives: with no GPS receiver connected the fix is none and the coordinates and the
-  // satellites carry no value; with a fix all three coordinates and the satellite count carry a value. The report must
-  // be consistent either way, and what it holds is logged, not failed on.
+  // Without a GPS receiver the fix is none and the coordinates and the satellites carry no value; with a fix all of them do.
   auto const fix = std::get<std::string>(*find(*read_back, "position.fix"));
   bool const has_coordinates = find(*read_back, "position.latitude")->index() != 0U;
   if(fix == "none") {
@@ -1415,9 +1364,6 @@ TEST_F(FshHardware, AFshSwitchesTheGpsReceiverAndReadsBackItsState) {
                show(*find(*read_back, "position.satellites")));
 }
 
-// The four settings — trigger source, slope, impedance and reference source — written in one combined write in the
-// reverse of the plugin's command order, all applied with their read-backs, and the found values back. The bench's
-// reference state is logged.
 TEST_F(FshHardware, AFshWritesAndReadsBackTheTriggerAndTheImpedanceAndTheReference) {
   open(1h);
   std::vector<Id> const wanted{Id{"trigger.source"}, Id{"trigger.slope"}, Id{"input_impedance"}, Id{"clock.source"}};
@@ -1429,7 +1375,7 @@ TEST_F(FshHardware, AFshWritesAndReadsBackTheTriggerAndTheImpedanceAndTheReferen
   std::string const reference0 = std::get<std::string>(*find(*found, "clock.source"));
   std::println("the four as found: source {} slope {} impedance {} reference {}", source0, slope0, show(*find(*found, "input_impedance")),
                reference0);
-  // TearDown writes these back, also when one of the test's asserts fails before the restore ends.
+  // Also when one of the test's asserts fails before the restore ends.
   restore_lines = {"TRIG:SOUR " + scpi_name(source0), "TRIG:SLOP " + scpi_name(slope0), "INP:IMP " + scpi_number(impedance0),
                    "ROSC:SOUR " + scpi_name(reference0)};
 
@@ -1472,8 +1418,7 @@ TEST_F(FshHardware, AFshWritesAndReadsBackTheTriggerAndTheImpedanceAndTheReferen
   EXPECT_EQ(show(*find(*read_back, "clock.source")), reference0);
 }
 
-// The 75 Ω setting corrects the levels: the two frames' medians differ by more than 1 dB and the second frame's
-// provenance carries the impedance. The impedance found at the start goes back.
+// The 75 Ω setting corrects the levels: the medians differ by more than 1 dB.
 TEST_F(FshHardware, AFshWritesTheImpedanceAndTheLevelsFollow) {
   open();
   write_ok(standard_write(), "standard");
@@ -1482,7 +1427,6 @@ TEST_F(FshHardware, AFshWritesTheImpedanceAndTheLevelsFollow) {
   double const impedance0 = std::get<double>(*find(*found, "input_impedance"));
   restore_lines = {"INP:IMP " + scpi_number(impedance0)};
   std::println("impedance as found: {}", show(*find(*found, "input_impedance")));
-  // The test writes the impedance its level assertions need.
   write_ok({{Id{"input_impedance"}, Value{50.0}}}, "impedance 50");
   auto const frames50 = measure(1, 15s);
   ASSERT_EQ(frames50.size(), 1U);
@@ -1506,10 +1450,6 @@ TEST_F(FshHardware, AFshWritesTheImpedanceAndTheLevelsFollow) {
   EXPECT_DOUBLE_EQ(std::get<double>(*find(*back, "input_impedance")), impedance0);
 }
 
-// The wait for an external trigger that never comes ends with the user's cancel: the continuous watch writes no query
-// while it waits and reports "waiting for trigger"; the single measurement runs under the user's source and its only
-// writes while waiting are the *ESR? polls; the next read answers with the connection still working. The found four go
-// back in the body and in the fixture's restore_lines, also on failure.
 TEST_F(FshHardware, AFshWaitsForAnExternalTriggerAndIsCancelled) {
   open(1h);
   std::vector<Id> const wanted{Id{"trigger.source"}, Id{"trigger.slope"}, Id{"input_impedance"}, Id{"clock.source"}};
@@ -1526,7 +1466,7 @@ TEST_F(FshHardware, AFshWaitsForAnExternalTriggerAndIsCancelled) {
   EXPECT_EQ(report.results[0].outcome, Outcome::applied) << report.results[0].message;
   EXPECT_EQ(show(report.results[0].value), "external");
 
-  // The continuous watch: it writes INIT:CONT ON and then no query while the FSH waits for its trigger.
+  // INIT:CONT ON, and then no query while the FSH waits for its trigger.
   BenchSink waiting;
   std::atomic<bool> returned{false};
   std::optional<SteadyTime> returned_at;
@@ -1551,7 +1491,7 @@ TEST_F(FshHardware, AFshWaitsForAnExternalTriggerAndIsCancelled) {
   auto const watch_notes = waiting.notes();
   EXPECT_TRUE(std::ranges::find(watch_notes, std::string{"waiting for trigger"}) != watch_notes.end()) << "the progress says it waits for a trigger";
 
-  // The single measurement: it runs under the user's source and waits for the trigger like the watch does.
+  // It waits for the trigger like the watch does.
   write_ok({{Id{"continuous"}, Value{false}}}, "continuous off");
   auto const armed = device->run("single_sweep", {}, progress);
   ASSERT_TRUE(armed.has_value()) << armed.error().message;
@@ -1579,12 +1519,12 @@ TEST_F(FshHardware, AFshWaitsForAnExternalTriggerAndIsCancelled) {
   auto const poll_notes = poll_wait.notes();
   EXPECT_TRUE(std::ranges::find(poll_notes, std::string{"waiting for trigger"}) != poll_notes.end()) << "the progress says it waits for a trigger";
 
-  // The connection works: the next read answers with the four, the source still external.
+  // The connection still works.
   auto const during = device->read(wanted, progress);
   ASSERT_TRUE(during.has_value()) << "the read answers while the FSH waits";
   EXPECT_EQ(show(*find(*during, "trigger.source")), "external");
 
-  // The found source back: the write drops the waiting measurement with its ABOR.
+  // The write drops the waiting measurement with its ABOR.
   auto const back = write({{Id{"trigger.source"}, Value{source0}}}, "the source found back");
   ASSERT_EQ(back.results.size(), 1U);
   EXPECT_EQ(back.results[0].outcome, Outcome::applied) << back.results[0].message;
@@ -1592,8 +1532,7 @@ TEST_F(FshHardware, AFshWaitsForAnExternalTriggerAndIsCancelled) {
   ASSERT_TRUE(restored.has_value()) << restored.error().message;
   EXPECT_EQ(show(*find(*restored, "trigger.source")), source0);
 
-  // The recording: no query between the watch's start and its end, and after the measurement's INIT only the *ESR?
-  // polls — no trace query anywhere, and the measurement ran under the user's source.
+  // No query between the watch's start and its end, and after the measurement's INIT only the *ESR? polls.
   if(auto const dir = record_dir(); dir.has_value()) {
     auto const sent = recording_tx(*dir / (std::string{::testing::UnitTest::GetInstance()->current_test_info()->name()} + ".jsonl"));
     auto const watch_start = std::ranges::find(sent, std::string{"INIT:CONT ON\n"});
@@ -1615,9 +1554,6 @@ TEST_F(FshHardware, AFshWaitsForAnExternalTriggerAndIsCancelled) {
   }
 }
 
-// The five minor settings write and read back; the sequence rises for the two shapes_data ones alone; an out-of-range
-// write is rejected with the queue message and keeps its value; the found values go back in the body and in the
-// fixture's restore_lines, also on failure.
 TEST_F(FshHardware, AFshWritesAndReadsBackTheMinorSettings) {
   open(1h);
   std::vector<Id> const wanted{Id{"freq.offset"}, Id{"sweep.center_step"}, Id{"display.ref_position"}, Id{"display.scale"}, Id{"trigger.level"}};
@@ -1635,13 +1571,13 @@ TEST_F(FshHardware, AFshWritesAndReadsBackTheMinorSettings) {
 
   write_ok(standard_write(), "standard");
 
-  // Each setting alone, to a value that differs from the found one (every write ends with the settings query).
+  // To a value that differs from the found one.
   auto const offset_report = write({{Id{"freq.offset"}, Value{1000.0}}}, "freq.offset 1000");
   ASSERT_EQ(offset_report.results.size(), 1U);
   EXPECT_EQ(offset_report.results[0].outcome, Outcome::applied) << offset_report.results[0].message;
   EXPECT_DOUBLE_EQ(std::get<double>(offset_report.results[0].value), 1000.0);
   EXPECT_NE(find(offset_report.changed, "freq.offset"), nullptr);
-  // The window replies carry the offset while it is set — the plugin's window values follow the read-back center.
+  // The window replies carry the offset while it is set.
   auto const window = device->read({Id{"sweep.start"}, Id{"sweep.stop"}, Id{"sweep.center"}}, progress);
   ASSERT_TRUE(window.has_value()) << window.error().message;
   std::println("the window while the offset is set: start {} stop {} center {}", show(*find(*window, "sweep.start")),
@@ -1676,7 +1612,7 @@ TEST_F(FshHardware, AFshWritesAndReadsBackTheMinorSettings) {
   EXPECT_NE(find(level_report.changed, "trigger.level"), nullptr);
   EXPECT_EQ(level_report.settings_sequence, offset_sequence + 1) << "the trigger level is shapes_data";
 
-  // One combined write in the reverse of the plugin's command order applies all five.
+  // In the reverse of the plugin's command order.
   auto const combined = write({{Id{"trigger.level"}, Value{40.0}},
                                {Id{"display.ref_position"}, Value{6.0}},
                                {Id{"display.scale"}, Value{std::string{"log"}}},
@@ -1697,7 +1633,7 @@ TEST_F(FshHardware, AFshWritesAndReadsBackTheMinorSettings) {
     EXPECT_NE(find(combined.changed, id), nullptr) << "changed holds " << id;
   }
 
-  // The out-of-range writes are rejected with the queue messages and keep their values.
+  // Rejected with the queue messages, the values kept.
   auto const too_far = write({{Id{"freq.offset"}, Value{200e9}}}, "freq.offset 200 GHz");
   ASSERT_EQ(too_far.results.size(), 1U);
   EXPECT_EQ(too_far.results[0].outcome, Outcome::rejected);
@@ -1722,7 +1658,6 @@ TEST_F(FshHardware, AFshWritesAndReadsBackTheMinorSettings) {
   EXPECT_EQ(show(*find(*kept, "display.scale")), "log");
   EXPECT_DOUBLE_EQ(std::get<double>(*find(*kept, "trigger.level")), 40.0);
 
-  // The found values go back and read back.
   auto const back = write({{Id{"freq.offset"}, Value{offset0}},
                            {Id{"sweep.center_step"}, Value{step0}},
                            {Id{"display.ref_position"}, Value{position0}},
@@ -1742,10 +1677,6 @@ TEST_F(FshHardware, AFshWritesAndReadsBackTheMinorSettings) {
   EXPECT_DOUBLE_EQ(std::get<double>(*find(*read_back, "trigger.level")), level0);
 }
 
-// The three device marker results read through their actions: each runs one synchronised sweep under marker 1 and puts
-// the device back as it was — the raw connection reads the save line back as it was found before it. Over the floor the
-// results carry no value; logged. Under zero span the action is refused with invalid_argument naming the frequency
-// window, and the span goes back in the body (the recording holds the writes).
 TEST_F(FshHardware, AFshReadsTheDeviceMarkerResults) {
   open(1h);
   write_ok(standard_write(), "standard");
@@ -1813,9 +1744,6 @@ TEST_F(FshHardware, AFshReadsTheDeviceMarkerResults) {
   write_ok({{Id{"sweep.span"}, Value{2e6}}}, "the span back");
 }
 
-// The mode switch both ways — into the network analyzer with one write, a read({}) that holds every readable id and no
-// spectrum id, and back to the spectrum schema. The switch is logged within the mode_switch_limit; the teardown reopens
-// and writes the analyzer mode (SAN, the generator off).
 TEST_F(FshHardware, AFshSwitchesToTheNetworkAnalyzerAndBack) {
   open();
   auto const start = std::chrono::steady_clock::now();
@@ -1851,9 +1779,6 @@ TEST_F(FshHardware, AFshSwitchesToTheNetworkAnalyzerAndBack) {
   EXPECT_EQ(show((*read_back)[0].second), "analyzer");
 }
 
-// The standard NAN write with every entry applied or coerced with the read-back, the 50 kHz start rejected with the
-// queue message, -23.5 dBm coerced to -24 and the reflection selection a schema change with the stream's channels
-// following. The found values go back and read back; the teardown reopens and writes the analyzer mode.
 TEST_F(FshHardware, AFshWritesAndReadsBackTheNetworkAnalyzerSettings) {
   open();
   write_ok({{Id{"mode"}, Value{std::string{"network_analyzer"}}}}, "mode network_analyzer");
@@ -1867,7 +1792,7 @@ TEST_F(FshHardware, AFshWritesAndReadsBackTheNetworkAnalyzerSettings) {
   double const level0 = std::get<double>(*find(*found, "generator.level"));
   std::println("[M] NAN settings as found: window {} to {} Hz, IF bandwidth {} Hz, select {}, level {} dBm", start0, stop0, bandwidth0, select0,
                level0);
-  // TearDown writes these back, also when one of the test's asserts fails before the found values go back.
+  // Also when one of the test's asserts fails before the found values go back.
   restore_lines = {"FREQ:STAR " + scpi_number(start0), "FREQ:STOP " + scpi_number(stop0),
                    "MEAS:FUNC:SEL " + std::string{select0 == "reflection" ? "S22" : "S12"}, "SOUR:TG:POW " + scpi_number(level0)};
 
@@ -1883,21 +1808,21 @@ TEST_F(FshHardware, AFshWritesAndReadsBackTheNetworkAnalyzerSettings) {
   EXPECT_DOUBLE_EQ(std::get<double>(*find(*after, "if_bandwidth")), 10e3);
   EXPECT_DOUBLE_EQ(std::get<double>(*find(*after, "generator.level")), -20.0);
 
-  // The 100 kHz floor: the 50 kHz start is refused with the queue's message.
+  // The floor is 100 kHz.
   auto const refused = write({{Id{"sweep.start"}, Value{50e3}}}, "start 50 kHz");
   ASSERT_EQ(refused.results.size(), 1U);
   EXPECT_EQ(refused.results[0].outcome, Outcome::rejected);
   std::println("the 50 kHz start: {}", refused.results[0].message);
   EXPECT_NE(refused.results[0].message.find("-222"), std::string::npos) << refused.results[0].message;
 
-  // The level rounds to whole dB: -23.5 is coerced to -24.
+  // The level rounds to whole dB.
   auto const level = write({{Id{"generator.level"}, Value{-23.5}}}, "level -23.5");
   ASSERT_EQ(level.results.size(), 1U);
   EXPECT_EQ(level.results[0].outcome, Outcome::coerced) << level.results[0].message;
   EXPECT_DOUBLE_EQ(std::get<double>(level.results[0].value), -24.0);
   std::println("-23.5 dBm reads back {}", show(level.results[0].value));
 
-  // The selection: the schema's channels follow (a schema change) and the read-back holds it.
+  // The schema's channels follow.
   auto const select = write({{Id{"s_parameters.select"}, Value{std::string{"reflection"}}}}, "select reflection");
   ASSERT_EQ(select.results.size(), 1U);
   EXPECT_NE(select.results[0].outcome, Outcome::rejected) << select.results[0].message;
@@ -1906,7 +1831,6 @@ TEST_F(FshHardware, AFshWritesAndReadsBackTheNetworkAnalyzerSettings) {
   EXPECT_EQ(show(select.results[0].value), "reflection");
   std::println("the selection reads back {}", show(select.results[0].value));
 
-  // The found values go back and read back, then the mode; the teardown reopens and writes the analyzer mode (SAN, the generator off).
   write_ok({{Id{"sweep.start"}, Value{start0}},
             {Id{"sweep.stop"}, Value{stop0}},
             {Id{"if_bandwidth"}, Value{bandwidth0}},
@@ -1924,9 +1848,6 @@ TEST_F(FshHardware, AFshWritesAndReadsBackTheNetworkAnalyzerSettings) {
   write_ok({{Id{"mode"}, Value{std::string{"analyzer"}}}}, "mode analyzer");
 }
 
-// The network analyzer's frames — the single measurement's s12 and s22 frames with the setup writes, the *ESR? polls,
-// the flags line, CAL:STAT? and the two trace queries, and the continuous watch's frame with the 13-value poll due at
-// once. The teardown reopens and writes the analyzer mode.
 TEST_F(FshHardware, AFshDeliversANetworkAnalyzerFrame) {
   open(300ms);
   write_ok({{Id{"mode"}, Value{std::string{"network_analyzer"}}}}, "mode network_analyzer");
@@ -1956,7 +1877,7 @@ TEST_F(FshHardware, AFshDeliversANetworkAnalyzerFrame) {
   }
   std::println("the flags hold uncalibrated {} overload {}", frame.uncalibrated, frame.overload);
 
-  // The reflection selection: the next frame's channel is s22.
+  // The next frame's channel is s22.
   write_ok({{Id{"s_parameters.select"}, Value{std::string{"reflection"}}}}, "select reflection");
   auto const armed_second = device->run("single_sweep", {}, progress);
   ASSERT_TRUE(armed_second.has_value());
@@ -1965,7 +1886,7 @@ TEST_F(FshHardware, AFshDeliversANetworkAnalyzerFrame) {
   EXPECT_EQ(second[0]->stream, "s_parameters");
   EXPECT_EQ(second[0]->channels[0].id, Id{"s22"});
 
-  // The continuous watch: the 13-value poll due at once, the frame read while the sweep runs, then idle.
+  // The 13-value poll is due at once, the frame is read while the sweep runs.
   write_ok({{Id{"continuous"}, Value{true}}}, "continuous on");
   auto const watched = measure(1, 20s);
   ASSERT_EQ(watched.size(), 1U);
@@ -1975,11 +1896,7 @@ TEST_F(FshHardware, AFshDeliversANetworkAnalyzerFrame) {
   write_ok({{Id{"mode"}, Value{std::string{"analyzer"}}}}, "mode analyzer");
 }
 
-// The advanced tier: the tracking generator through the 10 dB attenuator into port 1 — the thru's S12 reads back at the
-// attenuator's loss, flat over the window (median -9.92 dB, spread 0.27 dB on the bench). A reading of the level minus
-// ~10 dB is not runnable: the tracking generator is NAN-only and the FSH reports the factory-corrected ratio,
-// level-independent — this test asserts the corrected ratio instead. It runs only when RFBENCH_RF_SETUP names the setup
-// fsh_input_10db.
+// Port 2 through the 10 dB attenuator into port 1: S12 reads the attenuator's loss, median -9.92 dB, spread 0.27 dB.
 TEST_F(FshHardware, AFshMeasuresTheThruOfTheTrackingGenerator) {
   if(!test_support::rf_setup("fsh_input_10db")) {
     GTEST_SKIP() << "RFBENCH_RF_SETUP=fsh_input_10db is not set (port 2 through the 10 dB attenuator into port 1)";
@@ -2019,7 +1936,7 @@ TEST_F(FshHardware, AFshMeasuresTheThruOfTheTrackingGenerator) {
                sorted.back() - sorted.front());
   EXPECT_NEAR(sorted[315], -10.0, 1.5) << "the thru's median is not at the 10 dB attenuator's loss; measured -9.92 dB on the bench";
   EXPECT_LT(sorted.back() - sorted.front(), 1.5) << "the thru is not flat over the window; measured spread 0.27 dB on the bench";
-  // The frame runs under the window the test wrote and the measurement leaves it unchanged.
+  // The measurement leaves the window unchanged.
   auto const &grid = std::get<Grid>(frame.x.points);
   EXPECT_DOUBLE_EQ(grid.start, 950e6);
   EXPECT_DOUBLE_EQ(grid.stop, 1.05e9);
@@ -2032,7 +1949,6 @@ TEST_F(FshHardware, AFshMeasuresTheThruOfTheTrackingGenerator) {
   auto const phase_at = [&](std::size_t index) { return std::atan2(data[index].imag(), data[index].real()) * 180.0 / std::numbers::pi; };
   std::println("the phases: {:.1f}°, {:.1f}°, {:.1f}° at the first, middle and last point", phase_at(0), phase_at(315), phase_at(630));
 
-  // The level and window found go back, then the mode; the teardown reopens and writes the analyzer mode (SAN, the generator off).
   write_ok({{Id{"sweep.start"}, Value{start0}}, {Id{"sweep.stop"}, Value{stop0}}, {Id{"generator.level"}, Value{level0}}},
            "restore the found level and window");
   write_ok({{Id{"mode"}, Value{std::string{"analyzer"}}}}, "mode analyzer");

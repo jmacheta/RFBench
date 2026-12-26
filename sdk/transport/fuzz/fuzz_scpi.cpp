@@ -1,5 +1,5 @@
-// Fuzz target: SCPI over a fake stream whose replies are the input. The first bytes pick the dialect and how many
-// timeouts the stream reports before it runs out of input (then it reports a disconnect), so no call waits long.
+// The first bytes pick the dialect and how many timeouts the stream reports before it runs out of input, so no call waits
+// long.
 #include "rfbench/test_support/fuzz_stream.hpp"
 #include "rfbench/transport/scpi.hpp"
 
@@ -12,7 +12,7 @@
 #include <tuple>
 
 extern "C" int LLVMFuzzerTestOneInput(std::uint8_t const *data, std::size_t size) {
-  std::string const text(data, data + size); // the input as bytes of text
+  std::string const text(data, data + size);
   if(size < 2) {
     return 0;
   }

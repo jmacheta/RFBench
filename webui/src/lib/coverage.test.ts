@@ -1,6 +1,6 @@
 /**
- * The core and the web UI cannot drift apart. The C++ tests write every plugin's schema in every mode and the names the
- * server speaks into fixtures/; here each of them has a control, or a reason in coverage_exceptions.ts.
+ * The C++ tests write every plugin's schema in every mode and the names the server speaks into fixtures/; here each of them
+ * has a control, or a reason in coverage_exceptions.ts.
  */
 
 import { readdirSync, readFileSync } from "node:fs";
@@ -33,13 +33,12 @@ interface Protocol {
 
 const protocol = read<Protocol>("protocol.json");
 
-/** A source file without its comments, tooltips and labels. */
+/** Without comments, tooltips and labels. */
 function source(file: string): string {
   return readFileSync(new URL(`../${file}`, import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\/|<!--[\s\S]*?-->|(^|\s)\/\/.*$|\b(title|aria-label|placeholder)="[^"]*"/gm, "");
 }
 
-// The names of one list of protocol.json, each with the file the client's record names for it. A file must really hold
-// the name: a method or event as a string, a field as a word.
+// The file the client's record gives for a name must really hold it: a method or event as a string, a field as a word.
 const lists = [
   { list: "methods", prefix: "", names: protocol.methods, record: protocol_methods, quoted: true },
   { list: "events", prefix: "", names: protocol.events, record: protocol_events, quoted: true },
@@ -52,7 +51,7 @@ const schemas = readdirSync(fixtures)
   .filter((file) => file.endsWith(".json") && file !== "protocol.json")
   .map((file) => ({ name: file.replace(/\.json$/, ""), schema: read<SchemaJson>(file) }));
 
-/** Everything the core offers that no component takes up: the exceptions' names. */
+/** Everything the core offers that no component takes up. */
 const gaps = new Set<string>();
 for (const { prefix, names, record, quoted } of lists) {
   for (const name of names.filter((entry) => !entry.endsWith(".*"))) {
@@ -145,7 +144,7 @@ describe("the web UI covers the core", () => {
   });
 });
 
-// "More" hides the expert settings of a section: a section of nothing else would show only that key.
+// A section of expert settings alone would show only that key.
 it.each(schemas)("$name has no section of only a More key", ({ schema }) => {
   for (const chip of chips(schema)) {
     const drawn = chip.parameterIds.filter((id) => !schema.parameters?.find((parameter) => parameter.id === id)?.auto_of);

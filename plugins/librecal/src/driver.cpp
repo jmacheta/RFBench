@@ -1,5 +1,4 @@
-// The discovery and the open seam of the librecal plugin: the module is found by its USB identity and addressed by its
-// serial number, which holds when the tty name changes.
+// Addressed by its serial number, which holds when the tty name changes.
 
 #include "librecal_internal.hpp"
 
@@ -38,7 +37,7 @@ transport::Result<transport::SerialPort> open_port(std::string const &path) {
   return transport::SerialPort::open(path, baud_rate);
 }
 
-// Whether another program holds the port. It refuses at its lock, before a setting is touched; a free port is closed again.
+// It refuses at its lock, before a setting is touched; a free port is closed again.
 bool is_held(std::string const &path) {
   std::scoped_lock const lock{port_mutex};
   auto const probe = transport::SerialPort::open(path, baud_rate);
@@ -48,7 +47,7 @@ bool is_held(std::string const &path) {
 } // namespace
 
 Result<std::unique_ptr<Device>> open_librecal(std::unique_ptr<Stream> stream, Host &host, Progress &progress) {
-  // The trace of the traffic goes outside a recording, so that the recorded bytes stay the ones the device sent.
+  // Outside a recording, so that the recorded bytes stay the ones the device sent.
   if(host.log_level() == Level::trace) {
     stream = transport::traced(std::move(stream), [&host](std::string text) { host.log(Level::trace, std::move(text)); });
   }

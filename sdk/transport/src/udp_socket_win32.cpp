@@ -1,4 +1,3 @@
-// UdpSocket, the interface list and the host name on Windows.
 #include <algorithm>
 #include <array>
 #include <limits>
@@ -19,7 +18,7 @@
 namespace rfbench::transport {
 namespace {
 
-// Winsock is started once and lasts as long as the process.
+// Once, for as long as the process lives.
 void start_winsock() {
   static int const started = [] {
     WSADATA data{};

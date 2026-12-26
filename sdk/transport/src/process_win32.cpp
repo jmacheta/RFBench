@@ -1,5 +1,4 @@
-// ChildProcess and Channel on Windows: CreateProcessW into a job that kills the program when this process ends, however it
-// ends; the channel is a named pipe of one instance whose other end the program inherits.
+// The program runs in a job that kills it when this process ends, however it ends.
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -19,8 +18,7 @@ namespace rfbench::transport {
 
 namespace {
 
-// One argument as the C runtime of the program splits its command line: quoted, with the backslashes before a quote
-// doubled and the quote escaped.
+// As the C runtime splits a command line: quoted, with the backslashes before a quote doubled and the quote escaped.
 void append_argument(std::wstring &line, std::wstring_view argument) {
   if(!line.empty()) {
     line += L' ';
@@ -38,7 +36,7 @@ void append_argument(std::wstring &line, std::wstring_view argument) {
   line += L'"';
 }
 
-// The environment block of the new program: the given variables, then this process's that they do not set.
+// The given variables, then this process's that they do not set.
 std::wstring environment_block(std::vector<std::string> const &environment) {
   std::vector<std::wstring> set;
   set.reserve(environment.size());
@@ -93,7 +91,7 @@ struct Started {
   HANDLE job;
 };
 
-// inherit: the handles the program gets, all inheritable; input, output and error are its standard handles.
+// inherit: the handles the program gets, all inheritable.
 Result<Started> spawn(std::filesystem::path const &program, std::vector<std::string> const &arguments, std::vector<std::string> const &environment,
                       std::vector<HANDLE> inherit, HANDLE input, HANDLE output, HANDLE error) {
   std::wstring line;
@@ -147,7 +145,7 @@ HANDLE open_null() {
   return CreateFileW(L"NUL", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &inherit, OPEN_EXISTING, 0, nullptr);
 }
 
-// One overlapped read or write that ends after `timeout` at the latest; the count, 0 on a timeout.
+// 0 on a timeout.
 template <class Start> Result<std::size_t> transfer(HANDLE handle, std::chrono::milliseconds timeout, Start start) {
   HANDLE const done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
   OVERLAPPED overlapped{};
@@ -207,7 +205,7 @@ Result<Spawned> ChildProcess::start_with_channel(std::filesystem::path const &pr
   arguments.push_back(std::to_string(reinterpret_cast<std::uintptr_t>(client)));
   HANDLE const null = open_null();
   std::vector<HANDLE> handles{client, null};
-  // this process's output and error, as inheritable copies; a process without them gives NUL
+  // inheritable copies; a process without output and error gives NUL
   std::array<HANDLE, 2> outputs{null, null};
   constexpr std::array<DWORD, 2> standard{STD_OUTPUT_HANDLE, STD_ERROR_HANDLE};
   for(std::size_t i = 0; i < outputs.size(); ++i) {

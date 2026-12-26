@@ -1,5 +1,3 @@
-// The golden files: a JSON value compared with, or written to, its file in the web UI's fixtures.
-
 #include "rfbench/conformance/golden.hpp"
 
 #include <array>
@@ -16,7 +14,7 @@ namespace rfbench::conformance {
 
 namespace {
 
-// Every floating-point number rounded to twelve digits.
+// To twelve digits.
 void round_numbers(nlohmann::json &json) { // NOLINT(misc-no-recursion): as deep as the value
   if(json.is_number_float()) {
     std::array<char, 32> text{};

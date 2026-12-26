@@ -37,8 +37,6 @@
     type WaterfallRow,
   } from "./lib/waterfall";
 
-  // The waterfall view: a spectrogram of a trace stream, one waterfall per channel stacked in the tile, drawn from the
-  // frames of its own subscription to the session; the display settings and the colour scale belong to the tile.
   let {
     session,
     stream,
@@ -51,14 +49,13 @@
     onSettings: (patch: Record<string, JsonValue>) => void;
   } = $props();
 
-  /** One channel's waterfall: its canvas and the drawing state of its rows. */
   interface CanvasState {
     el: HTMLCanvasElement | null;
     ctx: CanvasRenderingContext2D | null;
     rowImage: ImageData | null;
     rowPixels: Uint32Array;
     levels: Float64Array;
-    history: WaterfallRow[]; // the drawn rows, newest first
+    history: WaterfallRow[]; // newest first
     lastDrawn: DecodedFrame | null;
     windowId: string;
     clears: number;
@@ -76,21 +73,17 @@
   let windowId = "";
   let observer: ResizeObserver | null = null;
   const tileId = getContext<string>("tileId");
-  // The sides of the colour scale the newest row leaves.
   let clipped = $state({ above: false, below: false });
   let open = $state(false);
-  // The scale of the newest row and the x window, for the colour bar and the axis labels, shared by all channels.
   let barMin = $state(0);
   let barMax = $state(0);
   let xLeft = $state("");
   let xRight = $state("");
-  // The cursor's readout: the waterfall it stands on and the pointer's position within its canvas, in CSS pixels.
   let hover = $state<{ index: number; x: number; y: number; flipX: boolean; flipY: boolean; text: string } | null>(null);
-  // The pointer's last position, so the readout can follow the rows that scroll under it.
+  // The readout follows the rows that scroll under it.
   let lastPointer: { index: number; clientX: number; clientY: number } | null = null;
 
   const plot = $derived(frame === null ? null : frameToPlotData(frame));
-  // The stream's channels in the schema, or the newest frame's when the schema names none.
   const channels = $derived(stream.channels ?? plot?.series.map((series) => series.id) ?? []);
   const multi = $derived(channels.length > 1);
   const blockSizes = $derived(partSizes(settings.sizes, channels.length));
@@ -115,9 +108,7 @@
     };
   });
 
-  // One drawing state per channel, in the channels' order; a channel whose canvas is new or gone starts with a fresh
-  // state, so its history never carries over to another canvas. A changed channel list clears the cursor's readout:
-  // the pointer's place belongs to another waterfall now.
+  // A new canvas starts with a fresh state, so no history carries over to it.
   $effect(() => {
     const holder = stack;
     const list = channels;
@@ -164,7 +155,6 @@
     // Following takes the device's level axis, else the range of the first complete sweep of this window.
     const fallback =
       level !== null ? null : holdRange(`${tileId}:colour`, `${key}:${chain?.revision}:${data.series[0].unit}`, current.header.complete !== false, () => defaultLevelAxis(data));
-    // One scale for every channel of the tile.
     const scale = shown.follow ? (level ?? fallback ?? { min: shown.floor, max: shown.ceiling }) : { min: shown.floor, max: shown.ceiling };
     const hits = data.series.map((series) => outside(series.values, scale));
     const nowClipped = { above: hits.some((hit) => hit.above), below: hits.some((hit) => hit.below) };
@@ -180,14 +170,10 @@
       }
     }
     clipped = nowClipped;
-    // The rows moved under the pointer: the readout names the row that is under it now.
     updateReadout();
   });
 
-  /**
-   * Sizes every canvas: one canvas pixel per device pixel across, one canvas row per waterfall row; a change clears
-   * that canvas's history.
-   */
+  /** One canvas pixel per device pixel across, one canvas row per waterfall row. */
   function layoutAll(): void {
     const holder = stack;
     if (holder === null) {
@@ -199,8 +185,7 @@
       if (el === null) {
         continue;
       }
-      // A canvas the sync effect created fresh has no context yet: it takes the sizing branch even when its default
-      // size already matches, so it never stays unsized.
+      // A fresh canvas has no context yet, even when its default size already matches.
       if (el.width !== pixels || el.height !== display.rows || state.ctx === null) {
         el.width = pixels;
         el.height = display.rows;
@@ -214,19 +199,6 @@
     }
   }
 
-  /**
-   * Draws the frame's channel as the newest row of its canvas: the history moves down one row by copying the canvas
-   * onto itself, the channel is resampled to the canvas width and coloured by the scale, and the row is written at the
-   * top with its time, unit and resampled levels recorded for the cursor's readout. A changed x window clears the
-   * canvas first.
-   *
-   * @param state the channel's drawing state
-   * @param series the channel's series of the frame
-   * @param current the frame the data comes from
-   * @param shown the display settings
-   * @param scale the level scale every channel of the tile draws with
-   * @param key the frame's x window key
-   */
   function drawChannel(state: CanvasState, series: PlotSeries, current: DecodedFrame, shown: ReturnType<typeof waterfallSettings>, scale: { min: number; max: number }, key: string): void {
     const el = state.el;
     const ctx = state.ctx;
@@ -246,13 +218,12 @@
     colorRow(state.levels, state.rowPixels, scale.min, scale.max, palettes[shown.palette]);
     ctx.drawImage(el, 0, 0, el.width, el.height - 1, 0, 1, el.width, el.height - 1);
     ctx.putImageData(state.rowImage, 0, 0);
-    // The row keeps the levels the pixels were coloured from, so the readout names the true level outside the scale.
+    // The readout names the true level outside the scale.
     pushRow(state.history, { time: current.header.time, unit: series.unit, levels: Float32Array.from(state.levels) }, el.height);
     el.dataset.rows = String(state.history.length);
     perfDone(counter, begin);
   }
 
-  /** The waterfalls with their times and the colour scale, for the picture of the tile. */
   function picture(): ViewPicture | null {
     const data = plot;
     if (frame === null || data === null) {
@@ -275,12 +246,10 @@
   const tile = getContext<TileExports | undefined>("exports");
   onMount(() => tile?.tools({ menu: () => [], picture }));
 
-  /** The colour scale as the user's own floor and ceiling. */
   function setScale(range: Range): void {
     onSettings({ follow: false, floor: +range.min.toPrecision(6), ceiling: +range.max.toPrecision(6) });
   }
 
-  /** Keeps the range of the sweep on screen as the colour scale. */
   function fitOnce(): void {
     const range = plot === null ? null : stableLevelAxis(plot);
     if (range !== null) {
@@ -288,7 +257,6 @@
     }
   }
 
-  /** The wheel over the colour bar zooms the scale, a drag moves it. */
   function onBarWheel(event: WheelEvent): void {
     event.preventDefault();
     const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
@@ -309,7 +277,6 @@
     }
   }
 
-  /** A right click or the context-menu key on the colour bar, the colour axis: its range entries. */
   function onBarMenu(event: MouseEvent): void {
     event.preventDefault();
     void barMenu?.show({ x: event.clientX, y: event.clientY }, [
@@ -319,7 +286,6 @@
     ], event.currentTarget as HTMLElement);
   }
 
-  /** A right click on a waterfall: the frequency under the pointer for the window writes. */
   function onContextMenu(event: MouseEvent): void {
     const box = event.target instanceof Element ? event.target.closest<HTMLElement>(".canvas-box") : null;
     const rect = box?.getBoundingClientRect();
@@ -328,12 +294,6 @@
     void menu?.open(event, { x, hit: "", frame, markable: false });
   }
 
-  /**
-   * The pointer's move over the stack: the pointer's last position is kept, so the readout follows the rows that
-   * scroll under it.
-   *
-   * @param event the pointer event on the stack
-   */
   function onCursorMove(event: PointerEvent): void {
     const target = event.target;
     if (!(target instanceof Element)) {
@@ -353,11 +313,7 @@
     updateReadout();
   }
 
-  /**
-   * The cursor's readout at the pointer's last position: the channel, the frequency of the bin the column's maximum
-   * came from, the row's time and the row's own level. Nothing shows where no drawn row is or the column holds no
-   * number.
-   */
+  /** The frequency is of the bin the column's maximum came from. */
   function updateReadout(): void {
     const data = plot;
     const pointer = lastPointer;
@@ -401,7 +357,6 @@
     };
   }
 
-  /** Reads a number field and passes it on; a field that is not a number is ignored. */
   function numberField(name: string, text: string): void {
     const parsed = parseQuantity(text, "dB");
     if (parsed.ok) {
@@ -470,7 +425,6 @@
         <div class="canvas-box">
           <canvas data-waterfall={stream.id} data-channel={channel}></canvas>
           {#if index === 0}
-            <!-- The overload and input badges sit in the first canvas box's top-left corner. -->
             <PlotBadges {session} streamId={stream.id} />
           {/if}
           {#if hover !== null && hover.index === index}
@@ -550,8 +504,6 @@
   .popup input {
     width: 6rem;
   }
-  /* The stack of the tile's waterfalls: one per channel, equal heights, scrolling when the tile is too short for all
-     of them at the minimum height. */
   .stack {
     flex: 1;
     min-height: 0;
@@ -587,7 +539,6 @@
     width: 100%;
     height: 100%;
   }
-  /* The cursor's readout, at the pointer and turned aside near the canvas's edges so it stays inside. */
   .wf-readout {
     position: absolute;
     z-index: 4;

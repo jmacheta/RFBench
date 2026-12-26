@@ -1,16 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { display_digits, fieldParts, formatParts, formatQuantity, formatReadonly, formatSI, formatValue, isQuantityText, levelText, numberText, outcomeText, parseQuantity, pointSpacing, readAlike, readoutText, roundTo, stepText, windowText } from "./format";
 
-// The prefix rules and the display examples of the UI.
-
-/** The value a parsed quantity stands for; the test fails when the text is no quantity of the unit. */
+/** Fails the test when the text is no quantity of the unit. */
 function parsed(text: string, unit: string): number {
   const result = parseQuantity(text, unit);
   expect(result.ok, `"${text}" should parse`).toBe(true);
   return result.ok ? result.value : Number.NaN;
 }
 
-/** The reason parseQuantity refuses a text; the test fails when the text parses. */
+/** Fails the test when the text parses. */
 function refused(text: string, unit: string): string {
   const result = parseQuantity(text, unit);
   expect(result.ok, `"${text}" should be refused`).toBe(false);
@@ -29,7 +27,6 @@ describe("parseQuantity", () => {
   });
 
   it("takes the prefixes case-insensitively where that is unambiguous", () => {
-    // 1g, 1G, 1 GHz and 1ghz all give 1e9 in a Hz field.
     expect(parsed("1g", "Hz")).toBe(1e9);
     expect(parsed("1G", "Hz")).toBe(1e9);
     expect(parsed("1 GHz", "Hz")).toBe(1e9);
@@ -62,7 +59,7 @@ describe("parseQuantity", () => {
   });
 
   it("re-commits the minus sign the UI renders", () => {
-    // numberText and formatSI render a minus as U+2212, so a box's own rendered value parses back.
+    // A rendered minus is U+2212, and a box's own value must parse back.
     expect(parsed("−30", "dBm")).toBe(-30);
     expect(parsed("−1,5 ns", "s")).toBeCloseTo(-1.5e-9, 20);
   });
@@ -154,10 +151,9 @@ describe("the SI input rule", () => {
   });
 
   it("keeps the old value on text that is no quantity: the parser refuses and the value stays", () => {
-    // An invalid input sends nothing, so the field keeps showing the value it had.
     expect(refused("1,1x", "Hz")).toBe("unknown unit `x`");
     expect(refused("", "s")).toBe("not a number");
-    expect(parsed("100M", "Hz")).toBe(100e6); // the value of the field itself never changes in the parser
+    expect(parsed("100M", "Hz")).toBe(100e6);
   });
 
   it("shows an Hz value in the unit with the shortest exact representation", () => {

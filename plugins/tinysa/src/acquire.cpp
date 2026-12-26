@@ -1,6 +1,3 @@
-// The scan and acquire loop of the tinySA plugin: the scanraw command, the deaf read in slices with its busy states,
-// the scan left pending by a stop, and the frames the scans build.
-
 #include "tinysa_internal.hpp"
 
 #include <algorithm>
@@ -19,22 +16,20 @@ namespace {
 
 constexpr double busy_report_s = 2.0;     // an estimate above this announces busy before the scan
 constexpr double busy_growth = 1.5;       // a scan past its announced end grows the wait by 50 %
-constexpr double estimate_factor = 1.2;   // the estimate is the scan's duration plus 20 %
-constexpr double estimate_margin_s = 0.5; // the estimate adds this to the device's sweeptime
+constexpr double estimate_factor = 1.2;   // the scan's duration plus 20 %
+constexpr double estimate_margin_s = 0.5; // added to the device's sweeptime
 
-// A duration in seconds as the steady clock's duration.
 std::chrono::steady_clock::duration seconds_duration(double seconds) {
   return std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(seconds));
 }
 
 } // namespace
 
-constexpr float level_divisor = 32.0F;     // a scanraw level is the uint16 divided by this
-constexpr float level_offset_dbm = 174.0F; // and this subtracted to get dBm
+constexpr float level_divisor = 32.0F;
+constexpr float level_offset_dbm = 174.0F;
 
-// The levels of a scanraw reply: the data block located by its length — the `{` exactly `points`·3 + 1 bytes before the
-// last `}` — and its `points` groups of three bytes: the `x` byte skipped and a uint16 little endian whose value / 32 −
-// 174 is the level in dBm. Whatever precedes the block (the aborted-scan flush) is ignored.
+// The block is located by its length, the `{` exactly points * 3 + 1 bytes before the last `}`: the flush of an aborted scan can
+// precede it. A point is an `x` and a little-endian uint16, value / 32 - 174 dBm.
 Result<std::vector<float>> parse_scanraw(std::string_view output, std::int64_t points) {
   auto const block = (static_cast<std::size_t>(points) * 3) + 1;
   auto const close = output.rfind('}');
@@ -68,7 +63,7 @@ void TinySaDevice::clear_busy(Progress &progress) {
   }
 }
 
-// Past the announced end: a trigger scan waits, the others grow the wait by 50 % each time.
+// A trigger scan waits, the others grow the wait by 50 % each time.
 void TinySaDevice::extend_overdue_scan(SteadyTime now, Progress &progress) {
   if(!scan.zero_span_trigger) {
     scan.wait_s *= busy_growth;
@@ -140,15 +135,14 @@ Result<std::optional<Frame>> TinySaDevice::finish_scan(Progress &progress) {
       return std::unexpected(done.error());
     }
     if(!*done && !scan.waiting_trigger) {
-      // A stop ended the wait and the scan stays pending: the device may still be deaf, so the calling read, write or run
-      // ends too instead of sending commands whose answers would desync the stream.
+      // The device may still be deaf: a command sent now would desync the stream.
       return std::unexpected(Error{.code = Code::cancelled, .message = "tinysa: the wait for the pending scan was ended", .id = ""});
     }
     printed = *done;
   }
   if(!printed) {
-    // The scan waits for its trigger, so a read, write or run discards it: the command ends the device's wait and the
-    // flushed `{}` may ride the next reply, which the firmware answers seconds later.
+    // The scan waits for its trigger, so a command discards it. The flushed `{}` may ride the next reply, which the firmware
+    // answers seconds later.
     scan.active = false;
     clear_busy(progress);
     slow_reply = true;
@@ -156,12 +150,12 @@ Result<std::optional<Frame>> TinySaDevice::finish_scan(Progress &progress) {
   }
   scan.active = false;
   if(scan.levels.empty()) {
-    clear_busy(progress); // the prompt arrived, the device answers again: busy must not linger over an error
+    clear_busy(progress); // busy must not linger over an error
     return std::unexpected(device_error("the scan printed no points"));
   }
   record_duration(scan);
   Frame frame = build_frame(scan);
-  clear_busy(progress); // the device answers commands again
+  clear_busy(progress);
   return frame;
 }
 
@@ -195,7 +189,7 @@ Result<void> TinySaDevice::start_scan(Progress &progress) {
   if(estimate > busy_report_s) { // the device will be deaf for a known long time
     set_busy(progress, scan.scan_start + seconds_duration(estimate));
   }
-  // Only the three-argument form: every other option starts an endless binary stream, never sent.
+  // Only the three-argument form: every other option starts an endless binary stream.
   scan.command = "scanraw " + format_hz(scan.start_hz) + " " + format_hz(scan.stop_hz) + " " + std::to_string(scan.points);
   auto const written = stream->write(scan.command + "\r");
   if(!written.has_value()) {
@@ -215,7 +209,7 @@ double TinySaDevice::estimate_s() const {
   if(timed_scan.has_value() && timed_scan->sequence == settings_sequence && timed_scan->seconds > 0) {
     return timed_scan->seconds * estimate_factor; // the last scan with the same settings sequence, plus 20 %
   }
-  return (sweep_time_s * estimate_factor) + estimate_margin_s; // the device's sweeptime, which it raises to what the window and RBW need
+  return (sweep_time_s * estimate_factor) + estimate_margin_s; // the device raises it to what the window and RBW need
 }
 
 Frame TinySaDevice::build_frame(Scan const &finished) {
@@ -236,7 +230,7 @@ Frame TinySaDevice::build_frame(Scan const &finished) {
   return frame;
 }
 
-// Reads the running scan's output and delivers its frame; false when a stop ended the wait and the scan stays pending.
+// False when a stop ended the wait and the scan stays pending.
 Result<bool> TinySaDevice::finish_running_scan(Sink &sink) {
   auto const done = read_scan(sink);
   if(!done.has_value()) {
@@ -247,7 +241,7 @@ Result<bool> TinySaDevice::finish_running_scan(Sink &sink) {
   }
   scan.active = false;
   if(scan.levels.empty()) {
-    clear_busy(sink); // the prompt arrived: the device answers again, busy must not linger
+    clear_busy(sink); // busy must not linger
     return std::unexpected(device_error("the scan printed no points"));
   }
   record_duration(scan);
@@ -262,7 +256,6 @@ Result<bool> TinySaDevice::finish_running_scan(Sink &sink) {
   return true;
 }
 
-// The battery and display poll of a stopped acquire, when due; the values that differ are reported with changed.
 Result<void> TinySaDevice::poll_stopped_values(Sink &sink) {
   if(std::chrono::steady_clock::now() < last_vbat + options.vbat_every) {
     return Result<void>{};
@@ -277,7 +270,7 @@ Result<void> TinySaDevice::poll_stopped_values(Sink &sink) {
     battery_v = *volts;
     changed.emplace_back(Id{"battery"}, Value{battery_v});
   }
-  if(!in_generator_mode()) { // the display values ride the same poll; the generator mode has none
+  if(!in_generator_mode()) { // the generator mode has none
     auto const trace = ask("trace", sink);
     if(!trace.has_value()) {
       return std::unexpected(trace.error());
@@ -298,8 +291,7 @@ Result<void> TinySaDevice::poll_stopped_values(Sink &sink) {
   return Result<void>{};
 }
 
-// The mode the acquisition needs: the device cannot scan in another mode and prints no mode to read, so the plugin
-// sends `mode low input` when it does not know the device is in it — once after open. True when it was sent.
+// The device cannot scan in another mode and prints none to read, so the mode is sent once after open. True when it was.
 Result<bool> TinySaDevice::ensure_low_input(Progress &progress) {
   if(mode.has_value() && *mode == "analyzer") {
     return false;
@@ -312,8 +304,7 @@ Result<bool> TinySaDevice::ensure_low_input(Progress &progress) {
   return true;
 }
 
-// A device that was in the generator mode resets its RBW, attenuation and sweep time with `mode low input`, so they are
-// read again and what moved is reported.
+// `mode low input` resets the RBW, the attenuation and the sweep time of a device that was in the generator mode.
 Result<void> TinySaDevice::refresh_after_mode(Sink &sink) {
   double const rbw_before = rbw_hz;
   double const attenuation_before = attenuation_db;
@@ -343,7 +334,6 @@ Result<void> TinySaDevice::refresh_after_mode(Sink &sink) {
   return Result<void>{};
 }
 
-// The acquisition's next scan, in the low input.
 Result<void> TinySaDevice::start_next_scan(Sink &sink) {
   auto const low = ensure_low_input(sink);
   if(!low.has_value()) {
@@ -365,7 +355,7 @@ Result<void> TinySaDevice::acquire(Sink &sink) {
     }
     if(stop != StopReason::none) {
       if(!scan.active && busy_announced) {
-        clear_busy(sink); // returning responsive: busy must not linger
+        clear_busy(sink); // busy must not linger
       }
       return Result<void>{}; // pause and idle: a running scan stays pending with its remembered end
     }
@@ -380,11 +370,11 @@ Result<void> TinySaDevice::acquire(Sink &sink) {
       if(!finished.has_value()) {
         return std::unexpected(finished.error());
       }
-      continue; // the frame is delivered; the loop goes on with the next scan
+      continue;
     }
     if(armed && !in_generator_mode()) {
-      armed = false;                                // one scan for the single_sweep action
-    } else if(!continuous || in_generator_mode()) { // stopped, or nothing to scan: poll the battery and the display values when due, and return
+      armed = false; // one scan for the single_sweep action
+    } else if(!continuous || in_generator_mode()) {
       if(auto const polled = poll_stopped_values(sink); !polled.has_value()) {
         return std::unexpected(polled.error());
       }

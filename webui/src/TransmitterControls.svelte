@@ -5,8 +5,6 @@
   import MeasureTableDialog from "./MeasureTableDialog.svelte";
   import type { DeviceSession } from "./lib/session.svelte";
 
-  // What phase noise, the emission mask and the spurious search add to the plain fields: their table's button, one line
-  // per segment, range or offset, and L(f) against the offset on a log axis.
   let {
     id,
     setting,
@@ -28,7 +26,7 @@
     levelUnit: string;
     serverError: string | null;
     onchange: (next: MeasurementSetting) => void;
-    results: Snippet; // the result rows, under the lines
+    results: Snippet;
     session: DeviceSession;
     stream: string;
   } = $props();
@@ -37,7 +35,6 @@
   const lines = $derived(limitLines(result, setting, xUnit, levelUnit));
   const edit = $derived(setting.id === "sem" ? "Edit mask…" : setting.id === "spurious" ? "Edit ranges…" : "Edit offsets…");
 
-  // L(f): log offset across, dB down.
   const size = { width: 260, height: 130, left: 34, bottom: 16 };
   const plot = $derived.by(() => {
     const curve = setting.id === "phase_noise" ? (result?.curve ?? []).filter((point) => Number.isFinite(point.y) && point.x > 0) : [];
@@ -124,7 +121,6 @@
 {/if}
 
 <style>
-  /* One line each, in columns; a narrow panel breaks between the items, never inside a value. */
   .lines {
     list-style: none;
     margin: 0;
@@ -145,7 +141,7 @@
     min-width: 8.5em;
     text-align: right;
   }
-  /* L(f) is long: its margin takes no more than it needs, so the verdict stays on the line. */
+  /* The margin takes no more than it needs, so the verdict stays on the line. */
   .lines .margin.short {
     min-width: 0;
   }

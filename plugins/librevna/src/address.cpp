@@ -1,5 +1,3 @@
-// The address of a LibreVNA: one form, the USB serial.
-
 #include "librevna_internal.hpp"
 
 #include <algorithm>

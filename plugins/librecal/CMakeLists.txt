@@ -1,5 +1,3 @@
-# The librecal plugin: the LibreCAL electronic calibration module behind its serial SCPI port. The device is a static
-# library so the module and the tests share it.
 project(librecal LANGUAGES CXX)
 
 add_library(rfbench_librecal STATIC src/coefficients.cpp src/device.cpp src/driver.cpp src/schema.cpp)
@@ -8,7 +6,6 @@ target_include_directories(
   PRIVATE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include_private>
 )
 target_link_libraries(rfbench_librecal PUBLIC rfbench_device rfbench_transport)
-# the module links this library and still exports only its entry point
 set_target_properties(rfbench_librecal PROPERTIES POSITION_INDEPENDENT_CODE ON CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 
 if (UNIX)
@@ -28,7 +25,6 @@ if (RFBENCH_TESTS)
   add_dependencies(rfbench_ut_librecal rfbench_plugin_librecal)
   gtest_discover_tests(rfbench_ut_librecal)
 
-  # The conformance suite on the replayed sessions, label conformance
   add_executable(rfbench_conformance_librecal tests/conformance.cpp)
   target_link_libraries(rfbench_conformance_librecal PRIVATE rfbench_librecal rfbench_conformance GTest::gtest_main)
   target_compile_definitions(

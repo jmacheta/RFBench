@@ -1,6 +1,3 @@
-// The relay against a real server in the process over the sim module, and against a scripted server for what a real one
-// never does: another protocol, silence, malformed messages.
-
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -45,7 +42,6 @@ using rfbench::plugins::remote::neighbours;
 using rfbench::plugins::remote::RemoteDriver;
 using Clock = std::chrono::steady_clock;
 
-// Everything a device call tells its caller, with the stop the test asks for.
 class Recorder final : public rfbench::device::Sink {
 public:
   void report(double fraction, std::string_view /*note*/) override { fractions.push_back(fraction); }
@@ -67,7 +63,7 @@ public:
   }
   void schema_changed() override { schema_changes += 1; }
 
-  // acquire until `done` holds, or the call fails, or 10 s have passed (then cancelled).
+  // Until `done` holds, the call fails, or 10 s have passed (then cancelled).
   rfbench::device::Result<void> acquire(Device &device, std::function<bool()> done) {
     limit = Clock::now() + 10s;
     stop = [done = std::move(done)] { return done() ? StopReason::pause : StopReason::none; };
@@ -93,7 +89,6 @@ public:
   std::vector<std::string> lines;
 };
 
-// The server the relayed devices live in.
 struct Server {
   Server() : manager({RFBENCH_UT_REMOTE_SERVER_PLUGINS}, {}) {
     auto started = rfbench::server::HttpServer::start(manager, "127.0.0.1", 0, ".");
@@ -107,7 +102,6 @@ struct Server {
   std::string name;
 };
 
-// Another client of that server, in the process.
 class Observer {
 public:
   explicit Observer(Server &server) : manager(server.manager), client(manager.connect()), queue(manager.queue(client)) {
@@ -119,7 +113,7 @@ public:
   Observer(Observer &&) = delete;
   Observer &operator=(Observer &&) = delete;
 
-  // The response to one request; the frames that arrive meanwhile are kept.
+  // The frames that arrive meanwhile are kept.
   json call(std::string const &method, json params = json::object()) {
     int const id = ++last;
     manager.request(client, json{{"id", id}, {"method", method}, {"params", std::move(params)}});
@@ -153,7 +147,7 @@ public:
   int last = 0;
 };
 
-// A server that answers from a script: enough of the protocol to open one device, and then whatever a test sets.
+// Enough of the protocol to open one device, and then whatever a test sets.
 class Script {
 public:
   Script() {
@@ -172,7 +166,7 @@ public:
 
   [[nodiscard]] std::string address() const { return "remote:" + name + "?inner=sim:x"; }
 
-  // What a request of `method` gets instead of the script's answer; returns false to go on with the script.
+  // What a request of `method` gets instead of the script's answer; false goes on with the script.
   std::function<bool(mg_connection *, std::string const &method, json const &id)> instead;
   std::atomic_bool silent{false};
   std::atomic_int pongs{0};
@@ -649,7 +643,7 @@ TEST_F(Remote, AMalformedMessageOrFrameEndsTheConnection) {
   }
 }
 
-// One WebSocket frame written as it is, FIN and opcode in `first`: what mg_websocket_write cannot send.
+// FIN and opcode in `first`: what mg_websocket_write cannot send.
 void raw_frame(mg_connection *conn, unsigned first, std::string const &payload) {
   std::string message{static_cast<char>(first), static_cast<char>(payload.size())};
   ASSERT_LT(payload.size(), 126U);
@@ -761,7 +755,6 @@ TEST_F(Remote, AnIpv6ServerIsReachedByItsAddressInBrackets) {
   EXPECT_NE(opened("remote:[::1]:" + std::to_string(http->port()) + "?inner=sim:vna"), nullptr);
 }
 
-// The calibration of the server works on the devices by their tags: a relayed analyzer with a module opened here.
 TEST_F(Remote, ARelayedVnaIsCalibratedWithALocalModule) {
   Server const origin;
   Server local;
@@ -780,7 +773,6 @@ TEST_F(Remote, ARelayedVnaIsCalibratedWithALocalModule) {
   EXPECT_EQ(done["result"]["calibration"], "SOLT 1,2 · 1.5 GHz–3.5 GHz");
 }
 
-// The IQ of a relayed device reaches this server, which computes the spectrum itself and offers it once.
 TEST_F(Remote, TheSpectrumOfARelayedIqStreamIsComputedHere) {
   Server const origin;
   Server local;
@@ -846,7 +838,6 @@ TEST_F(Remote, AnIqFrameAfterOneTheServerDroppedCarriesAGap) {
   EXPECT_TRUE(progress.frames[2].gap);
 }
 
-// The connection by itself, over a script that sends what `flood` writes when it is asked to.
 std::unique_ptr<rfbench::plugins::remote::Link> linked(Script &script, rfbench::device::Progress const &progress,
                                                        std::function<void(mg_connection *)> flood) {
   script.instead = [flood = std::move(flood)](mg_connection *conn, std::string const &method, json const & /*id*/) {
@@ -890,7 +881,7 @@ TEST_F(Remote, TheStreamsTakeTurnsSoThatAFastOneStarvesNoOther) {
       std::string const message = rfbench::device::encode_frame(frame, "d");
       mg_websocket_write(conn, MG_WEBSOCKET_OPCODE_BINARY, message.data(), message.size());
     }
-    Script::text(conn, json{{"event", "device.log"}}.dump()); // after the frames
+    Script::text(conn, json{{"event", "device.log"}}.dump());
   });
   ASSERT_NE(link, nullptr);
   link->set_queued_streams({"a", "b"});

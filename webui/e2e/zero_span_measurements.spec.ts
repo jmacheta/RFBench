@@ -1,10 +1,7 @@
 import { expect, test as base, type Page } from "@playwright/test";
 import { card, openSim, openGroup, OwnServer } from "./helpers";
 
-// The zero-span measurements of layer 2 on the sim analyzer: the Measure chip's select lists the zero-span kinds on a
-// zero-span view, the AM depth of the sim's envelope (depth 0.5 at 100 Hz) reads 50 % ± 2 % with its modulation
-// frequency at 100 Hz ± 2 %, and the burst measurement shows a value on the same signal. The spec runs its own server;
-// every test fails on a console error, a page error or an error banner.
+// The sim's envelope: AM depth 0.5 at 100 Hz.
 
 const server = new OwnServer(19110);
 const address = "sim:analyzer";
@@ -37,7 +34,6 @@ test.afterEach(async ({ page }) => {
   await server.stop();
 });
 
-/** Opens the sim in zero span on its tone: center 100 MHz, span 0, sweep time 0.1 s, and waits for a zero-span frame. */
 async function openZeroSpan(page: Page): Promise<void> {
   await openSim(page);
   await openGroup(page, "Frequency");
@@ -59,19 +55,17 @@ async function openZeroSpan(page: Page): Promise<void> {
   await expect(plot).toHaveAttribute("data-x-max", "0.1", { timeout: 10_000 });
 }
 
-/** Opens the Measure chip of the device card. */
 async function openMeasure(page: Page): Promise<void> {
   await openGroup(page, "Measure", card(page, address));
   await expect(page.getByRole("group", { name: "Measure" })).toBeVisible();
 }
 
-/** The chip's headline value as a number: NaN while the frame carries none (the box shows a dash). */
+/** NaN while the frame carries none (the box shows a dash). */
 const headline = async (page: Page): Promise<number> => {
   const text = ((await page.locator('[data-testid="measurement-value"]').textContent()) ?? "").replaceAll("−", "-");
   return Number.parseFloat(text);
 };
 
-/** The value of one result-table row as a number, found by its label. */
 const rowNumber = async (page: Page, label: string): Promise<number> => {
   const text = (await page.locator(`div.lab:has-text("${label}") + [data-testid="measurement-row"]`).textContent()) ?? "";
   return Number.parseFloat(text.replaceAll("−", "-"));
@@ -80,13 +74,9 @@ const rowNumber = async (page: Page, label: string): Promise<number> => {
 test("the zero-span view lists the zero-span measurements and the AM depth reads the sim's envelope", async ({ page }) => {
   await openZeroSpan(page);
   await openMeasure(page);
-  // The select lists the zero-span kinds on a view whose x axis is in s, and not the spectrum ones.
   const select = page.getByLabel("Measurement", { exact: true });
   await expect(select.locator("option")).toHaveText(["None", "Burst", "Gate", "AM depth"]);
-  // The AM depth of the sim's envelope (depth 0.5): 50 % ± 2 %, and the modulation frequency 100 Hz ± 2 % from the
-  // envelope's period.
   await select.selectOption("am");
-  // One poll on the range: the depth stays within 48–52 % and the modulation frequency within 98–102 Hz.
   await expect
     .poll(async () => {
       const depth = await headline(page);
@@ -101,7 +91,7 @@ test("the burst measurement shows a value on the sim's AM signal", async ({ page
   await openMeasure(page);
   const select = page.getByLabel("Measurement", { exact: true });
   await select.selectOption("burst");
-  // The envelope's peaks stand above the 3 dB threshold: a value arrives in the channel's unit, never a dash.
+  // The envelope's peaks stand above the burst's 3 dB threshold.
   const value = page.locator('[data-testid="measurement-value"]');
   await expect(value).not.toHaveText(/^(—|waiting for a sweep)$/);
   await expect.poll(async () => Number.isFinite(await headline(page))).toBe(true);

@@ -1,5 +1,4 @@
-// The manual calibration with a mechanical kit: a session of a VNA that holds the kit, the settings and the sweep of
-// every standard the user has connected, until it is solved, cancelled or a held setting changes.
+// A session lives until it is solved, cancelled or a setting it holds changes.
 
 #include <algorithm>
 #include <array>
@@ -37,7 +36,7 @@ std::vector<ManualStep> steps_of(std::vector<unsigned> const &ports) {
   return steps;
 }
 
-// The settings the sweeps of a session are taken with, from the server's cache.
+// From the server's cache.
 Values held_settings(Values const &cached, Vna const &vna) {
   Values held;
   for(auto const *const parameter : {&vna.start, &vna.stop, &vna.points, &vna.bandwidth, &vna.level}) {
@@ -53,7 +52,6 @@ Values held_settings(Values const &cached, Vna const &vna) {
   return held;
 }
 
-// The kit's standards over the sweep and the session's raw sweeps of them.
 std::expected<measure::CalibrationInput, std::string> input_of(ManualCalibration const &session) {
   for(auto const &step : session.steps) {
     if(!session.measured.contains(step.id)) {
@@ -252,7 +250,7 @@ Answer DeviceManager::Impl::calibration_manual(ClientId const &client, std::shar
   return json::object();
 }
 
-// calibration.kit.list, save and delete; they name no device.
+// These name no device.
 void DeviceManager::Impl::do_kits(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &method,
                                   json const &params, RequestLog const &log) {
   QueuedAnswer answered;

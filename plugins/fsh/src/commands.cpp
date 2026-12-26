@@ -1,5 +1,3 @@
-// The commands of a write of the fsh plugin: the window the write ends with and the SCPI commands in their order.
-
 #include "fsh_internal.hpp"
 
 #include <algorithm>
@@ -21,7 +19,7 @@ namespace {
 
 constexpr double min_span_hz = 10; // the smallest span the FSH accepts
 
-// One command with the entries that asked for it; a command no accepted entry asked for is not sent.
+// A command no accepted entry asked for is not sent.
 void add_command(std::vector<WriteCommand> &commands, WriteState const &state, std::string text, std::initializer_list<char const *> ids,
                  int transducer = -1, bool is_select = false) {
   WriteCommand command{.text = std::move(text), .entries = {}, .transducer = transducer, .is_select = is_select};
@@ -48,8 +46,7 @@ struct Row {
 };
 // NOLINTEND(readability-redundant-member-init)
 
-// The spectrum analyzer's settings in the order they are sent: those before the window, then those after it. The offset
-// goes before the window: with an offset set, FREQ:CENT lands the measurement center at what is written.
+// The offset goes before the window: with one set, FREQ:CENT lands the measurement center at what is written.
 constexpr auto before_window = std::to_array<Row>({
     {.id = "unit.power", .command = "UNIT:POW "},
     {.id = "freq.offset", .command = "FREQ:OFFS ", .pattern = "{:.3f}"},
@@ -81,7 +78,7 @@ constexpr auto after_window = std::to_array<Row>({
     {.id = "clock.source", .command = "ROSC:SOUR ", .names = reference_sources},
     {.id = "gps.receiver", .command = "SYST:POS:GPS "},
 });
-// The network analyzer's: the level first, so that a lower level holds before anything else restarts a sweep.
+// The level first, so that a lower level holds before anything else restarts a sweep.
 constexpr auto nan_before_window = std::to_array<Row>({
     {.id = "generator.level", .command = "SOUR:TG:POW ", .pattern = "{:g}"},
 });
@@ -90,7 +87,7 @@ constexpr auto nan_after_window = std::to_array<Row>({
     {.id = "s_parameters.select", .command = "MEAS:FUNC:SEL ", .names = nan_selects},
 });
 
-// The commands of the rows whose entry the write accepted; validation left only values of the row's kind.
+// Validation left only values of the row's kind.
 void add_rows(std::vector<WriteCommand> &commands, std::span<Row const> rows, Values const &changes, WriteState const &state) {
   for(Row const &row : rows) {
     if(!state.valid.contains(row.id)) {
@@ -115,15 +112,14 @@ void add_rows(std::vector<WriteCommand> &commands, std::span<Row const> rows, Va
 
 } // namespace
 
-// The window the entries of a write end with: they act in request order on the center and span of the last settings
-// query — the network analyzer mode's of fields 1–2. An edge entry that would leave the span negative collapses the
-// window onto the written edge; a negative sweep.span rejects every window entry, there is no edge to keep.
+// The entries act in request order. An edge that would leave the span negative collapses the window onto the written edge;
+// a negative sweep.span rejects every window entry.
 WindowPlan FshDevice::plan_window(Values const &changes, WriteState const &state, bool nan) const {
   WindowPlan plan{};
   plan.center = nan ? nan_settings.center_hz : settings.center_hz; // the window the device holds now seeds the candidate
   plan.span = nan ? nan_settings.span_hz : settings.span_hz;
   for(auto const &[entry_index, entry] : enumerate(changes)) {
-    auto const index = static_cast<std::size_t>(entry_index); // the enumerate index is signed; the list is indexed unsigned
+    auto const index = static_cast<std::size_t>(entry_index);
     auto const &id = entry.first;
     if(!state.valid.contains(id) || state.valid.at(id) != index ||
        !(id == "sweep.start" || id == "sweep.stop" || id == "sweep.center" || id == "sweep.span")) {
@@ -169,8 +165,8 @@ WindowPlan FshDevice::plan_window(Values const &changes, WriteState const &state
   return plan;
 }
 
-// The transducer commands: SELect before the state whatever the request order, and both before unit.power — a
-// field-strength factor moved the axis when it is switched on.
+// SELect before the state whatever the request order, and both before unit.power: a field-strength factor moves the axis
+// when it is switched on.
 void FshDevice::add_transducer_commands(Values const &changes, WriteState const &state, std::vector<WriteCommand> &commands) {
   for(int const slot : {0, 1}) {
     std::string const number = std::to_string(slot + 1);
@@ -188,8 +184,7 @@ void FshDevice::add_transducer_commands(Values const &changes, WriteState const 
   }
 }
 
-// The window of a network analyzer write. The edges go in the order that keeps the start below the stop at every point:
-// FREQ:STOP first when the new start is not below the old stop, else FREQ:STAR; only the edges that move are sent.
+// In the order that keeps the start below the stop at every point; only the edges that move are sent.
 void FshDevice::add_nan_window_commands(WriteState const &state, WindowPlan const &window, std::vector<WriteCommand> &commands) const {
   double const new_start = window.center - (window.span / 2);
   double const new_stop = window.center + (window.span / 2);
@@ -211,7 +206,6 @@ void FshDevice::add_nan_window_commands(WriteState const &state, WindowPlan cons
   }
 }
 
-// The commands of a write in their order, each belonging to the entries that asked for it.
 std::vector<WriteCommand> FshDevice::plan_commands(Values const &changes, WriteState const &state, WindowPlan const &window, bool nan) const {
   std::vector<WriteCommand> commands;
   bool const windowed = !window.rejected && !window.entries.empty();
@@ -226,8 +220,7 @@ std::vector<WriteCommand> FshDevice::plan_commands(Values const &changes, WriteS
   add_transducer_commands(changes, state, commands);
   add_rows(commands, before_window, changes, state);
   if(windowed) {
-    // The window parameters are the frequency-domain setters (the manual lists FREQ:SPAN under SWEep), and the
-    // instrument prints no FREQ:MODE to read: the write puts it in the mode it needs.
+    // FREQ:MODE cannot be read back, and the window setters need the frequency domain.
     add_command(commands, state, "FREQ:MODE SWE", {"sweep.start", "sweep.stop", "sweep.span", "sweep.center"});
     add_command(commands, state, "FREQ:SPAN " + std::format("{:.3f}", window.span), {"sweep.start", "sweep.stop", "sweep.span"});
     add_command(commands, state, "FREQ:CENT " + std::format("{:.3f}", window.center), {"sweep.start", "sweep.stop", "sweep.center"});

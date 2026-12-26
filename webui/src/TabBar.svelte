@@ -1,7 +1,6 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
 
-  // The one bar of every screen: the device list first, then the layouts, and the page's menus at the end.
   let {
     titles,
     active,

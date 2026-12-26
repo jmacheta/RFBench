@@ -1,6 +1,3 @@
-// Unit tests of the VNA calibration: round trips through synthetic error boxes with the factory standards of a LibreCAL,
-// the correction of frames, the singular cases and the port detection.
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -68,7 +65,7 @@ Coefficient thru13() {
                 {0.027453, -0.061542},  {-0.082015, 0.033199},  {-0.016364, 0.618857}, {-0.014073, 0.618740},  {-0.095534, -0.106739}});
 }
 
-// The k-th of a coefficient's `width` values at a frequency, linear in real and imaginary part.
+// Linear in real and imaginary part.
 Complex value_at(Coefficient const &coefficient, double freq, std::size_t width = 1, std::size_t which = 0) {
   auto const &grid = coefficient.frequencies_hz;
   std::size_t low = 0;
@@ -80,7 +77,7 @@ Complex value_at(Coefficient const &coefficient, double freq, std::size_t width 
   return from + (weight * (coefficient.values[((low + 1) * width) + which] - from));
 }
 
-// An error box per port and pair, different at every frequency.
+// Different at every frequency.
 struct Box {
   double turn = 1; // radians per GHz of the tracking terms
 
@@ -97,8 +94,8 @@ struct Box {
     return std::polar(0.5 + (0.02 * static_cast<double>(from + (2 * into))), -turn * freq / 1e9);
   }
 
-  // What the VNA reads for a device with the S-matrix `actual` on the ports: for each driven port i the waves obey
-  // a = e_i + M·b and b = S·a, with M the source match of i and the load matches of the others.
+  // For each driven port i the waves obey a = e_i + M·b and b = S·a, with M the source match of i and the load matches of the
+  // others.
   [[nodiscard]] Matrix measure(Matrix const &actual, double freq) const {
     auto const ports = static_cast<std::size_t>(std::lround(std::sqrt(static_cast<double>(actual.size()))));
     Matrix out(actual.size());
@@ -124,14 +121,12 @@ struct Box {
     return out;
   }
 
-  // What the VNA reads with one reflection standard on a port.
   [[nodiscard]] Complex measure(std::size_t port, Complex gamma, double freq) const {
     return directivity(port, freq) + (reflection(port, freq) * gamma / (1.0 - (source(port, freq) * gamma)));
   }
 };
 
-// The sweeps the calibration of `box` would record: the VNA ports 1..n on the given box ports; box ports 1 and 2 use the factory standards of port 1,
-// 3 and 4 those of port 3.
+// VNA ports 1..n on the given box ports; box ports 1 and 2 use the factory standards of port 1, 3 and 4 those of port 3.
 CalibrationInput record(Box const &box, std::vector<double> const &freq, std::vector<unsigned> const &ecal) {
   CalibrationInput input;
   input.frequencies_hz = freq;
@@ -165,7 +160,7 @@ CalibrationInput record(Box const &box, std::vector<double> const &freq, std::ve
       Coefficient const through = thru13();
       for(double const frequency : freq) {
         auto const entry = [&](std::size_t which) { return value_at(through, frequency, 4, reversed ? 3 - which : which); };
-        // The through alone between the two ports, seen through their two boxes.
+        // The through alone, seen through the two ports' boxes.
         std::size_t const size = ecal.size();
         Matrix actual(size * size);
         actual[(first * size) + first] = entry(0);
@@ -184,7 +179,7 @@ CalibrationInput record(Box const &box, std::vector<double> const &freq, std::ve
   return input;
 }
 
-// A device under test: asymmetric, non-reciprocal.
+// Asymmetric and non-reciprocal.
 Matrix dut(std::size_t ports, double freq) {
   Matrix out(ports * ports);
   for(auto index : iota(std::size_t{0}, out.size())) {
@@ -220,7 +215,6 @@ TEST(Calibration, ASwappedPortPairTurnsTheThroughAround) { expect_round_trip({3,
 
 TEST(Calibration, FourPortsReturnTheActualMatrix) { expect_round_trip({2, 4, 1, 3}); }
 
-// A frame of complex channels on a linear grid.
 Frame frame(std::vector<std::string> const &ids, std::vector<std::vector<Complex>> const &data, double start, double stop) {
   Frame out;
   out.uncalibrated = true;
@@ -242,7 +236,7 @@ Complex value_of(Frame const &source, std::size_t channel, std::size_t point) {
 
 std::vector<std::string> two_port_ids() { return {"s11", "s21", "s12", "s22"}; }
 
-// The raw frame of the dut on a linear grid, and the actual values per channel.
+// The raw frame and the actual values per channel.
 std::pair<Frame, std::vector<std::vector<Complex>>> dut_frame(Box const &box, double start, double stop, std::size_t points) {
   std::vector<std::vector<Complex>> raw(4);
   std::vector<std::vector<Complex>> actual(4);
@@ -272,8 +266,8 @@ TEST(Calibration, AFrameOnAnotherGridIsCorrectedFromInterpolatedTerms) {
   Box const box;
   auto calibration = Calibration::solve(record(box, grid(100e6, 3e9, 30), {1, 3}));
   ASSERT_TRUE(calibration.has_value()) << calibration.error();
-  // The standards' tables are linear between their points, so the terms solved on the 100 MHz grid are the box's own.
-  // Twice the first grid, then another one: the cache follows the grid.
+  // The tables are linear between their points, so the terms solved on the 100 MHz grid are the box's own. Twice the first
+  // grid, then another one: the cache follows the grid.
   for(auto const &[start, stop, points] : {std::tuple{150e6, 2.95e9, std::size_t{13}}, {150e6, 2.95e9, 13}, {300e6, 1.9e9, 7}}) {
     auto [raw, actual] = dut_frame(box, start, stop, points);
     ASSERT_EQ(calibration->apply(raw), Corrected::all);
@@ -498,7 +492,6 @@ using rfbench::measure::KitStandard;
 using rfbench::measure::standard_coefficient;
 using rfbench::measure::StandardKind;
 
-// A kit with every parasitic there is.
 Kit parasitic_kit() {
   return {.open = {.delay_s = 29.243e-12, .loss_ohm_s = 2.2e9, .polynomial = {50e-15, -300e-27, 22e-36, -0.15e-45}},
           .shorted = {.delay_s = 31.785e-12, .loss_ohm_s = 2.36e9, .polynomial = {2.0765e-12, -108.54e-24, 2.1705e-33, -0.01e-42}},
@@ -539,11 +532,11 @@ TEST(Kit, AStandardHasTheHandComputedReflection) {
   expect_near(at_hz({.polynomial = {50e-15}}, StandardKind::open, 1e9), Complex{1 - (phase * phase), -2 * phase} / (1 + (phase * phase)));
   // 30 ps of lossless offset turn the reflection by -2·360°·1 GHz·30 ps = -21.6°.
   expect_near(at_hz({.delay_s = 30e-12}, StandardKind::open, 1e9), std::polar(1.0, -21.6 * std::numbers::pi / 180));
-  // A 75 ohm load: (75 - 50) / (75 + 50).
+  // (75 - 50) / (75 + 50)
   expect_near(at_hz({.resistance_ohm = 75}, StandardKind::load, 1e9), 0.2);
-  // A through of 100 ps at 2.5 GHz is a quarter turn.
+  // 100 ps at 2.5 GHz is a quarter turn.
   expect_near(at_hz({.delay_s = 100e-12}, StandardKind::through, 2.5e9, 1), {0.0, -1.0});
-  // Offset, loss, Z0 and polynomial together, against Zin = Zc·(ZT + Zc·tanh γl) / (Zc + ZT·tanh γl) computed apart.
+  // Against Zin = Zc·(ZT + Zc·tanh γl) / (Zc + ZT·tanh γl), computed apart.
   Kit const kit = parasitic_kit();
   expect_near(at_hz(kit.open, StandardKind::open, 3e9), {0.36605329202057196, -0.9300169902527746});
   expect_near(at_hz(kit.shorted, StandardKind::shorted, 3e9), {-0.3567724226348168, 0.9292579976691117});
@@ -557,7 +550,6 @@ TEST(Kit, AMeasuredStandardIsItsTable) {
   EXPECT_EQ(read.values, table_of.values);
 }
 
-// Raw sweeps of a parasitic kit through known error boxes: the solver gives back the actual matrix.
 TEST(Kit, ACalibrationWithAParasiticKitReturnsTheActualMatrix) {
   Box const box;
   Kit const kit = parasitic_kit();

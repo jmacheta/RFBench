@@ -4,8 +4,6 @@
   import { tick } from "svelte";
   import { shiftRange, zoomRange, type Range } from "./lib/axis";
 
-  // The handle over one value axis of a plot: a click opens its range, the wheel zooms, a drag moves it; the arrows and
-  // + / − do the same from the keyboard. Without a manual range the axis holds its fitted or device range.
   let {
     name,
     side = "left",
@@ -18,10 +16,10 @@
     fromZero = false,
     width = 80,
   }: {
-    name: string; // what the axis shows, for the labels
+    name: string;
     side?: "left" | "right";
     unit: string;
-    read: () => (Range & { top: number; height: number }) | null; // the shown range and the plot area in CSS pixels
+    read: () => (Range & { top: number; height: number }) | null;
     onSet: (range: Range) => void;
     onFit: () => void;
     onAuto?: () => void;
@@ -39,7 +37,6 @@
   let first = $state<HTMLInputElement | null>(null);
   let drag: { y: number; range: Range; height: number; moved: boolean } | null = null;
 
-  /** Opens the range fields with the shown range. */
   export async function open(): Promise<void> {
     const range = read();
     low = range === null ? "" : numberText(+range.min.toPrecision(6));
@@ -68,7 +65,6 @@
     close();
   }
 
-  /** A right click or the context-menu key on the axis: its range entries. */
   function onContextMenu(event: MouseEvent): void {
     event.preventDefault();
     const word = /^.[a-z]/.test(name) ? name.toLowerCase() : name;
@@ -106,7 +102,6 @@
     const by = event.clientY - drag.y;
     drag.moved ||= Math.abs(by) > 3;
     if (drag.moved) {
-      // The axis follows the pointer: pulling down brings higher values into view.
       if (fromZero) {
         zoom(drag.range, Math.exp(-by / drag.height), 0);
       } else {
@@ -116,7 +111,7 @@
   }
 
   function onClick(event: MouseEvent): void {
-    // A drag ends in a click too; only a press that stayed put opens the fields.
+    // A drag ends in a click too.
     if (event.detail === 0 || drag === null || !drag.moved) {
       void open();
     }
@@ -144,7 +139,7 @@
     event.stopPropagation();
   }
 
-  /** Escape closes the fields only: a panel open behind them stays. */
+  /** A panel open behind the fields stays. */
   function onFieldsKeydown(event: KeyboardEvent): void {
     if (event.key === "Escape") {
       event.stopPropagation();

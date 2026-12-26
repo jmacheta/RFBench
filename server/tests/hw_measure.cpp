@@ -1,10 +1,4 @@
-// The server's layer-2 hardware tests: the LibreVNA's S21 of the thru (port 1 through 3 dB to port 2) divided by its
-// stored memory reads ≈ 0 dB / 0° over the sweep, through the manager's measure.store and the trace's math; and
-// the FSH's own noise marker agrees with the layer-2 noise marker over the quiet band fsh_input_10db; and the LibreVNA
-// calibrated with the LibreCAL reads the module's standards as its factory coefficients say; and the level calibration of a
-// LimeSDR with a tinySA shows the generator's level. They skip unless
-// RFBENCH_HARDWARE=1 and RFBENCH_RF_SETUP names their setup; the fixtures end the devices at their end, also on
-// failure.
+// Each test needs the setup RFBENCH_RF_SETUP names for it.
 
 #include <gtest/gtest.h>
 
@@ -41,24 +35,14 @@ using rfbench::server::DeviceManager;
 using namespace rfbench::test_support;
 namespace device = rfbench::device;
 
-// Every wait of a test ends here; the manager answers far inside it, and a LibreVNA sweep takes seconds.
+// The manager answers far inside it; a LibreVNA sweep takes seconds.
 constexpr auto limit = std::chrono::seconds(30);
 
-// One message a client received: a text message or an encoded frame.
 struct Message {
   nlohmann::json text;
   std::shared_ptr<std::string const> frame;
 };
 
-/**
- * Waits for the next message of a client.
- *
- * @param manager the manager the client is connected to
- * @param client the client
- * @param timeout at most this long
- *
- * @return the message, or nullopt when nothing came
- */
 std::optional<Message> next_message(DeviceManager &manager, ClientId const &client, std::chrono::milliseconds timeout = limit) {
   auto const queue = manager.queue(client);
   if(queue == nullptr) {
@@ -77,16 +61,6 @@ std::optional<Message> next_message(DeviceManager &manager, ClientId const &clie
   return message;
 }
 
-/**
- * Waits for the answer of one request, skipping the events and frames that come with it.
- *
- * @param manager the manager
- * @param client the client
- * @param id the id of the request
- * @param timeout at most this long
- *
- * @return the message with that id, or nullopt when it did not come
- */
 std::optional<nlohmann::json> wait_answer(DeviceManager &manager, ClientId const &client, int id, std::chrono::milliseconds timeout = limit) {
   auto const end = std::chrono::steady_clock::now() + timeout;
   for(;;) {
@@ -105,13 +79,6 @@ std::optional<nlohmann::json> wait_answer(DeviceManager &manager, ClientId const
   }
 }
 
-/**
- * The header of an encoded frame message: its first four bytes name the JSON header's length.
- *
- * @param bytes the message
- *
- * @return the header
- */
 nlohmann::json frame_header(std::string const &bytes) {
   std::uint32_t length = 0;
   for(std::size_t const byte : {0U, 1U, 2U, 3U}) {
@@ -120,15 +87,6 @@ nlohmann::json frame_header(std::string const &bytes) {
   return nlohmann::json::parse(bytes.substr(4, length));
 }
 
-/**
- * Waits for the next frame of a client whose header passes a test, and decodes it.
- *
- * @param manager the manager
- * @param client the client
- * @param accept the test on the header
- *
- * @return the decoded frame, or nullopt when none came within the limit
- */
 std::optional<device::Frame> wait_decoded_frame(DeviceManager &manager, ClientId const &client,
                                                 std::function<bool(nlohmann::json const &)> const &accept) {
   auto const end = std::chrono::steady_clock::now() + limit;
@@ -149,8 +107,6 @@ std::optional<device::Frame> wait_decoded_frame(DeviceManager &manager, ClientId
   return std::nullopt;
 }
 
-// A manager over the plugin directory the build puts the modules in, one client that said hello, and the LibreVNA on
-// the bus opened by its address.
 class HwMeasure : public ::testing::Test {
 protected:
   void SetUp() override {
@@ -188,9 +144,7 @@ protected:
 
   void TearDown() override {
     if(!device.empty()) {
-      // The bench rule: every output off at the end of the test, also on failure. A mode switch sends SetIdle: the
-      // device stops every acquisition and switches every output off; the generator.output write covers a mode that
-      // carries it (the VNA mode's schema does not).
+      // A mode switch sends SetIdle: the device stops every acquisition and switches every output off.
       manager->request(client,
                        request(91, "device.write",
                                {{"device", device}, {"changes", nlohmann::json::array({nlohmann::json::array({"generator.output", false})})}}));
@@ -212,8 +166,6 @@ protected:
 };
 
 TEST_F(HwMeasure, ALibreVnaThruDividedByItsStoredMemoryReadsZero) {
-  // The network analyzer settings of the bench's thru test (hw_librevna.cpp): 400–500 MHz, 101 points, 10 kHz IFBW, the
-  // stimulus at −30 dBm (bench rule 3).
   manager->request(
       client,
       request(5, "device.write",
@@ -259,14 +211,12 @@ TEST_F(HwMeasure, ALibreVnaThruDividedByItsStoredMemoryReadsZero) {
   std::ranges::sort(phases);
   std::println("[M] the medians of the S21 divided by the memory: {:.2f} dB, {:.1f}°", magnitudes.at(magnitudes.size() / 2),
                phases.at(phases.size() / 2));
-  // The two sweeps differ by the receiver noise at the test's IF bandwidth.
+  // They differ by the receiver noise at the test's IF bandwidth.
   EXPECT_NEAR(magnitudes.at(magnitudes.size() / 2), 0.0, 1.0) << "the median |S21| of the thru divided by its memory";
   EXPECT_NEAR(phases.at(phases.size() / 2), 0.0, 15.0) << "the median phase of the thru divided by its memory";
 }
 
-// The advanced tier: the calibration on the bench, the LibreVNA's ports 1 and 2 on the LibreCAL's ports 1 and 2. After
-// SOLT over 1 MHz – 6 GHz every standard is measured again by a sweep of its own, corrected by the server, and compared
-// with the module's factory coefficients. The stimulus is −20 dBm; the module's ports end `none`, the VNA idle.
+// The LibreVNA's ports 1 and 2 on the LibreCAL's ports 1 and 2. The reference is the module's factory coefficients.
 class HwCalibration : public ::testing::Test {
 protected:
   void SetUp() override {
@@ -336,7 +286,6 @@ protected:
     write(ecal, changes);
   }
 
-  // A frame of a sweep armed now.
   std::optional<device::Frame> sweep() {
     auto const begin = std::chrono::system_clock::now();
     manager->request(client, {{"id", ++next_id}, {"method", "device.run"}, {"params", {{"device", vna}, {"action", "single_sweep"}}}});
@@ -351,7 +300,6 @@ protected:
     return std::nullopt;
   }
 
-  // Starts a calibration operation and returns what its operation.done carries.
   nlohmann::json operate(std::string const &method) {
     auto const begin = std::chrono::steady_clock::now();
     call(method, {{"device", vna}, {"ecal", ecal}, {"stimulus_dbm", -20}});
@@ -365,12 +313,11 @@ protected:
     return nlohmann::json::object();
   }
 
-  // A factory coefficient table as the module's plugin delivers it: the rows of frequency and re/im pairs.
   nlohmann::json coefficients(std::string const &name) {
     return call("device.read", {{"device", ecal}, {"ids", {"coefficients." + name}}, {"refresh", true}})["values"]["coefficients." + name]["rows"];
   }
 
-  // S-parameter `slot` (0: the first after the frequency) of a table at a frequency, interpolated linearly.
+  // `slot` 0 is the first after the frequency; interpolated linearly.
   static std::complex<double> at(nlohmann::json const &rows, double frequency, std::size_t slot) {
     auto const above = std::ranges::upper_bound(rows, frequency, {}, [](nlohmann::json const &row) { return row[0].get<double>(); });
     auto const high = above == rows.end() ? rows.size() - 1 : static_cast<std::size_t>(above - rows.begin());
@@ -384,7 +331,6 @@ protected:
     return value(low) + (weight * (value(high) - value(low)));
   }
 
-  // Prints the largest and the median |ΔS| of one parameter per band and holds them against the limits.
   static void compare(std::string const &what, device::Frame const &frame, std::string const &channel,
                       std::function<std::complex<double>(double)> const &expected, double max_limit, double median_limit) {
     auto const found = std::ranges::find(frame.channels, channel, &device::Channel::id);
@@ -411,7 +357,7 @@ protected:
     std::println("{}", line);
   }
 
-  // The auto extension of a port on the open or the short against the same fit over the factory coefficients.
+  // Against the same fit over the factory coefficients.
   void expect_auto_extension(std::string const &what, device::Frame frame, int port, nlohmann::json const &table) {
     auto const answer = call("measure.extension.auto", {{"device", vna}, {"stream", frame.stream}, {"port", port}});
     ASSERT_TRUE(answer.contains("delay")) << what << " port " << port << ": " << answer.dump();
@@ -465,10 +411,8 @@ TEST_F(HwCalibration, TheCorrectedStandardsAgreeWithTheFactoryCoefficients) {
     std::ofstream{fixture, std::ios::binary}.write(reinterpret_cast<char const *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
   }
 
-  // The limits are about three times what the bench measures: |ΔS| up to 0.008 and a median below 0.002 on the
-  // standards, up to 0.013 between two open ports at 1-3 GHz, which the calibration does not correct (no isolation).
-  // Each standard by a sweep of its own. The reflections check the one-port terms; the through, beside them, the load
-  // match and the transmission tracking; between the open or short ports there is nothing, which checks S21 and S12.
+  // About three times what the bench measures: |ΔS| up to 0.008 on the standards, up to 0.013 between two open ports at
+  // 1-3 GHz, which the calibration does not correct (no isolation).
   auto const through = coefficients("p12_through");
   for(std::string const standard : {"open", "short", "load"}) {
     switch_ports({standard, standard, "", ""});
@@ -498,9 +442,7 @@ TEST_F(HwCalibration, TheCorrectedStandardsAgreeWithTheFactoryCoefficients) {
   }
 }
 
-// The advanced tier: the FSH's own noise marker against the layer-2 noise marker over the quiet band fsh_input_10db, 16
-// pairs per detector. It skips unless RFBENCH_HARDWARE=1, RFBENCH_FSH_HOST names the unit and RFBENCH_RF_SETUP names
-// the setup; the fixture closes the device at its end, also on failure.
+// The FSH's own noise marker against the server's; RFBENCH_FSH_HOST names the unit.
 class HwMeasureFsh : public ::testing::Test {
 protected:
   void SetUp() override {
@@ -539,7 +481,7 @@ protected:
     return nlohmann::json{{"id", id}, {"method", method}, {"params", std::move(params)}};
   }
 
-  // A write of [[id, value]] pairs; every entry must be applied.
+  // [[id, value]] pairs; every entry must be applied.
   void write_ok(nlohmann::json changes, std::string const &what) {
     int const id = next_request++;
     manager->request(client, request(id, "device.write", {{"device", device}, {"changes", std::move(changes)}}));
@@ -552,7 +494,7 @@ protected:
     }
   }
 
-  // The result of the operation.done event of one operation; nullopt on an error or no result value.
+  // nullopt on an error or no result value.
   std::optional<nlohmann::json> wait_operation(std::string const &operation) {
     auto const end = std::chrono::steady_clock::now() + limit;
     while(std::chrono::steady_clock::now() < end) {
@@ -581,7 +523,7 @@ protected:
     return std::nullopt;
   }
 
-  // Drops the messages queued so far, so that the next frame waited for is a new one.
+  // The next frame waited for is then a new one.
   void drain() {
     auto const end = std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
     while(std::chrono::steady_clock::now() < end) {
@@ -592,7 +534,7 @@ protected:
     }
   }
 
-  // One pair: the `noise_marker` action's result against the newest processed frame's layer-2 density at 433.92 MHz.
+  // The `noise_marker` action's result against the newest frame's layer-2 density at 433.92 MHz.
   std::optional<double> take_pair() {
     drain();
     int const id = next_request++;
@@ -640,7 +582,6 @@ protected:
 };
 
 TEST_F(HwMeasureFsh, AFshNoiseMarkerAgreesWithTheLayerTwoNoiseMarker) {
-  // The standard write of the plugin's tests plus the unit the comparison needs.
   write_ok(nlohmann::json::array({nlohmann::json::array({"sweep.center", 433.92e6}), nlohmann::json::array({"sweep.span", 2e6}),
                                   nlohmann::json::array({"rbw.auto", false}), nlohmann::json::array({"rbw", 30e3}),
                                   nlohmann::json::array({"vbw.auto", true}), nlohmann::json::array({"trace[1].mode", "clear_write"}),
@@ -662,7 +603,7 @@ TEST_F(HwMeasureFsh, AFshNoiseMarkerAgreesWithTheLayerTwoNoiseMarker) {
                {"markers", nlohmann::json::array({nlohmann::json({{"id", "nm"}, {"kind", "noise"}, {"channel", "trace[1]"}, {"x", 433.92e6}})})}}));
   ASSERT_TRUE(wait_answer(*manager, client, markers_id).has_value());
 
-  // 16 pairs per detector; the tolerances are the ones the 2026-12-14 bench probe's spreads fix.
+  // The tolerances come from the spread measured on the bench.
   for(auto const &[detector, tolerance] : {std::pair<std::string, double>{"sample", 3.0}, {"rms", 1.5}}) {
     write_ok(nlohmann::json::array({nlohmann::json::array({"detector", detector})}), "the detector " + detector);
     std::vector<double> diffs;
@@ -687,9 +628,7 @@ TEST_F(HwMeasureFsh, AFshNoiseMarkerAgreesWithTheLayerTwoNoiseMarker) {
   }
 }
 
-// The level calibration on the bench: the tinySA through an attenuator into the LimeSDR's RX1, antenna LNAW. A short
-// calibration above 30 MHz, then the shown dBm agrees with the generator's level less the attenuator at a frequency and a
-// gain that were not measured.
+// The tinySA through an attenuator into the LimeSDR's RX1, antenna LNAW. Checked at a frequency and a gain that were not measured.
 class HwLevel : public ::testing::Test {
 protected:
   void SetUp() override {
@@ -755,7 +694,7 @@ protected:
     }
   }
 
-  // The parameters of the operation.done of an operation, empty when it did not come.
+  // Empty when it did not come.
   nlohmann::json done(std::string const &operation) {
     auto const end = std::chrono::steady_clock::now() + std::chrono::seconds(55);
     while(std::chrono::steady_clock::now() < end) {
@@ -768,7 +707,7 @@ protected:
     return nlohmann::json::object();
   }
 
-  // The highest level and the unit of an IQ spectrum frame computed after the last write has settled.
+  // Computed after the last write has settled.
   std::pair<double, std::string> peak() {
     auto const settled = std::chrono::steady_clock::now() + std::chrono::seconds(1);
     while(std::chrono::steady_clock::now() < settled) {

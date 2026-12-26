@@ -1,5 +1,3 @@
-// The `measure` header field of a processed frame: a measure::Result as the protocol's JSON.
-
 #include <cmath>
 #include <functional>
 #include <utility>
@@ -9,13 +7,7 @@
 namespace rfbench::server {
 namespace {
 
-/**
- * One number as the protocol's JSON writes it: NaN and infinities as the strings "nan", "inf" and "-inf".
- *
- * @param value the number
- *
- * @return the JSON value
- */
+/** NaN and infinities go as "nan", "inf" and "-inf". */
 nlohmann::json json_number(double value) {
   if(std::isfinite(value)) {
     return value;
@@ -26,15 +18,7 @@ nlohmann::json json_number(double value) {
   return value > 0 ? "inf" : "-inf";
 }
 
-/**
- * The `transducers` field of the `measure` header: the enabled factors, a revision that differs when their values do and
- * why points have no value.
- *
- * @param chain the stream's factors
- * @param warnings the correction's warnings
- *
- * @return the field
- */
+/** With a revision that differs when the values do. */
 nlohmann::json transducers_json(std::vector<measure::TransducerSpec> const &chain, std::vector<std::string> const &warnings) {
   nlohmann::json factors = nlohmann::json::array();
   constexpr std::size_t hash_step = 31;
@@ -53,13 +37,6 @@ nlohmann::json transducers_json(std::vector<measure::TransducerSpec> const &chai
   return nlohmann::json{{"factors", std::move(factors)}, {"revision", static_cast<std::uint32_t>(revision)}, {"warnings", warnings}};
 }
 
-/**
- * The adjacent channels of an ACLR result as a JSON array.
- *
- * @param measurement the result
- *
- * @return the array
- */
 nlohmann::json aclr_adjacent_json(measure::MeasurementResult const &measurement) {
   nlohmann::json adjacent = nlohmann::json::array();
   for(auto const &band : measurement.adjacent) {
@@ -81,13 +58,6 @@ nlohmann::json aclr_adjacent_json(measure::MeasurementResult const &measurement)
   return adjacent;
 }
 
-/**
- * The harmonics of a harmonics result as a JSON array.
- *
- * @param measurement the result
- *
- * @return the array
- */
 nlohmann::json harmonics_json(measure::MeasurementResult const &measurement) {
   nlohmann::json harmonics = nlohmann::json::array();
   for(auto const &harmonic : measurement.harmonics) {
@@ -103,12 +73,6 @@ nlohmann::json harmonics_json(measure::MeasurementResult const &measurement) {
   return harmonics;
 }
 
-/**
- * The two IM3 sides of a TOI result as JSON objects under their keys.
- *
- * @param out the object to fill
- * @param measurement the result
- */
 void toi_sides_json(nlohmann::json &out, measure::MeasurementResult const &measurement) {
   for(auto const &[key, side] : {std::pair{"im3_lower", measurement.im3_lower}, std::pair{"im3_upper", measurement.im3_upper}}) {
     nlohmann::json entry{{"reason", side.reason}};
@@ -125,13 +89,7 @@ void toi_sides_json(nlohmann::json &out, measure::MeasurementResult const &measu
   }
 }
 
-/**
- * The 10 % and 90 % points of a burst's rise or fall as a JSON array.
- *
- * @param points the points
- *
- * @return the array of `{"x", "level"}` objects
- */
+/** The 10 % and 90 % points. */
 nlohmann::json burst_points_json(std::vector<measure::BurstPoint> const &points) {
   nlohmann::json out = nlohmann::json::array();
   for(auto const &point : points) {
@@ -140,7 +98,7 @@ nlohmann::json burst_points_json(std::vector<measure::BurstPoint> const &points)
   return out;
 }
 
-// The fields of phase_noise, sem and spurious.
+// phase_noise, sem and spurious
 void transmitter_json(nlohmann::json &out, measure::MeasurementResult const &measurement) {
   auto const number = [](nlohmann::json &into, char const *key, std::optional<double> const &value) {
     if(value.has_value()) {
@@ -200,14 +158,6 @@ void transmitter_json(nlohmann::json &out, measure::MeasurementResult const &mea
   }
 }
 
-/**
- * The JSON of one measurement result: the id, the headline value, the unit and the warnings beside the fields of the
- * result's kind.
- *
- * @param measurement the result
- *
- * @return the object
- */
 nlohmann::json measurement_json(measure::MeasurementResult const &measurement) {
   nlohmann::json out{{"id", measurement.id}, {"unit", measurement.unit}, {"warnings", measurement.warnings}};
   if(measurement.value.has_value()) {
@@ -282,14 +232,7 @@ nlohmann::json measurement_json(measure::MeasurementResult const &measurement) {
   return out;
 }
 
-/**
- * One group delay or unwrapped phase number as the protocol's JSON writes it, rounded to six significant digits so
- * the header's arrays stay small.
- *
- * @param value the number
- *
- * @return the JSON value
- */
+/** Six significant digits keep the header's arrays small. */
 nlohmann::json limited_json(double value) {
   if(!std::isfinite(value) || value == 0.0) {
     return json_number(value);
@@ -299,13 +242,6 @@ nlohmann::json limited_json(double value) {
   return json_number(std::round(value * scale) / scale);
 }
 
-/**
- * The JSON of one marker readout.
- *
- * @param readout the readout
- *
- * @return the object
- */
 nlohmann::json readout_json(measure::Readout const &readout) {
   nlohmann::json out{
       {"id", readout.id}, {"channel", readout.channel}, {"found", readout.found}, {"unit", readout.unit}, {"warnings", readout.warnings}};
@@ -342,13 +278,6 @@ nlohmann::json readout_json(measure::Readout const &readout) {
   return out;
 }
 
-/**
- * The `limits` field of the `measure` header: one entry per line with its verdict, worst margin and failing ranges.
- *
- * @param report the limit lines' result
- *
- * @return the field
- */
 nlohmann::json limits_json(measure::LimitsReport const &report) {
   nlohmann::json lines = nlohmann::json::array();
   bool complete = true;
@@ -378,13 +307,6 @@ nlohmann::json limits_json(measure::LimitsReport const &report) {
   return out;
 }
 
-/**
- * The `ripple` field of the `measure` header: one entry per table with its verdict and its bands' results.
- *
- * @param report the ripple tables' result
- *
- * @return the field
- */
 nlohmann::json ripple_json(measure::RippleReport const &report) {
   nlohmann::json tables = nlohmann::json::array();
   bool complete = true;
@@ -413,15 +335,6 @@ nlohmann::json ripple_json(measure::RippleReport const &report) {
   return out;
 }
 
-/**
- * The `time_domain` field of the `measure` header: the mode, the reason and warnings the transform carried, the time
- * grid, the distance grid per channel kind, one response and one distance-to-fault list per channel, every number with six significant digits like
- * `delay`.
- *
- * @param time_domain_result the time domain's result
- *
- * @return the object
- */
 nlohmann::json time_domain_json(measure::TimeDomainResult const &time_domain_result) {
   nlohmann::json out{{"mode", time_domain_result.mode}, {"reason", time_domain_result.reason}, {"warnings", time_domain_result.warnings}};
   out["time"] = limited_array(time_domain_result.time);
@@ -443,15 +356,7 @@ nlohmann::json time_domain_json(measure::TimeDomainResult const &time_domain_res
   return out;
 }
 
-/**
- * The `limits`, `ripple`, `delay`, `unwrap` and `time_domain` fields of the `measure` header: the verdicts of the limit
- * lines and of the ripple tables, the group delay and the unwrapped phase of every complex channel, and the time
- * domain's result with its gate.
- *
- * @param result the processor's result
- *
- * @return the object with those fields, empty when the result carries none
- */
+/** limits, ripple, delay, unwrap and time_domain; empty when the result carries none. */
 nlohmann::json vna_json(measure::Result const &result) {
   nlohmann::json out = nlohmann::json::object();
   if(result.limits.has_value()) {
@@ -460,7 +365,7 @@ nlohmann::json vna_json(measure::Result const &result) {
   if(result.time_domain.has_value()) {
     out["time_domain"] = time_domain_json(result.time_domain.value());
     if(result.time_domain->gate.has_value()) {
-      // The gate is on: the header carries its interval so the readout corner badges it and the time view draws it.
+      // The readout corner badges the gate and the time view draws it.
       out["time_gate"] = nlohmann::json{{"start", result.time_domain->gate->start}, {"stop", result.time_domain->gate->stop}};
     }
   }
@@ -478,14 +383,6 @@ nlohmann::json vna_json(measure::Result const &result) {
 
 } // namespace
 
-/**
- * One channel's array of group delays or unwrapped phases as the protocol's JSON writes it, every number limited to
- * six significant digits.
- *
- * @param values the channel's numbers
- *
- * @return the JSON array
- */
 nlohmann::json limited_array(std::vector<double> const &values) {
   nlohmann::json array = nlohmann::json::array();
   for(double const value : values) {
@@ -494,7 +391,7 @@ nlohmann::json limited_array(std::vector<double> const &values) {
   return array;
 }
 
-// One array per channel of the frame, null for a channel without values.
+// null for a channel without values.
 nlohmann::json channel_arrays(std::vector<std::vector<double>> const &channels) {
   nlohmann::json out = nlohmann::json::array();
   for(auto const &values : channels) {
@@ -503,14 +400,7 @@ nlohmann::json channel_arrays(std::vector<std::vector<double>> const &channels) 
   return out;
 }
 
-/**
- * The correction's field of the `measure` header: `transducers` of a chain, `deembed` of the port extension and the
- * fixtures.
- *
- * @param settings the stream's settings
- * @param warnings the correction's warnings
- * @param measure the header's `measure` object
- */
+/** `transducers` of a chain, `deembed` of the port extension and the fixtures. */
 void add_correction(measure::Settings const &settings, std::vector<std::string> const &warnings, nlohmann::json &measure) {
   if(!settings.extension.on && settings.fixtures.empty()) {
     measure["transducers"] = transducers_json(settings.transducers, warnings);
@@ -519,14 +409,7 @@ void add_correction(measure::Settings const &settings, std::vector<std::string> 
   measure["deembed"] = nlohmann::json{{"warnings", warnings}};
 }
 
-/**
- * The header field `measure` of a processed frame: one entry per non-blank trace, the top-level fields mirroring the
- * lowest-numbered one, the device trace mode, the trace math and the marker readouts.
- *
- * @param result the processor's result
- *
- * @return {"measure": {...}}
- */
+/** {"measure": {...}}: one entry per non-blank trace; the top-level fields mirror the lowest-numbered one. */
 nlohmann::json measure_header(measure::Result const &result) {
   nlohmann::json markers = nlohmann::json::array();
   for(auto const &readout : result.markers) {
@@ -561,7 +444,7 @@ nlohmann::json measure_header(measure::Result const &result) {
 
 nlohmann::json measure_result_json(measure::Result const &result) {
   auto header = measure_header(result);
-  // The correction's field is one of two: the transducer chain's or, with a port extension or a fixture, deembed.
+  // The transducer chain, or with a port extension or a fixture, deembed.
   measure::Settings settings{};
   settings.transducers = {measure::TransducerSpec{}};
   add_correction(settings, result.correction_warnings, header["measure"]);

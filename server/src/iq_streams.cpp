@@ -1,6 +1,4 @@
-// What the server computes from IQ streams, spectra and views over time: one thread per (iq stream, settings) of a
-// device, fed by the frame fan-out. The computations run without any lock; delivery takes the manager mutex like the
-// fan-out does.
+// One thread per (iq stream, settings), fed by the frame fan-out. The computations run without any lock.
 
 #include <algorithm>
 #include <map>
@@ -21,7 +19,6 @@
 namespace rfbench::server {
 namespace {
 
-// The settings a client has on a computed stream.
 IqSpec spec_of(std::map<std::pair<ClientId, device::Id>, measure::Processor> const &measures, ClientId const &client, device::Id const &stream) {
   auto const held = measures.find(std::pair{client, stream});
   auto const *const settings = held == measures.end() ? nullptr : &held->second.settings();
@@ -33,8 +30,8 @@ IqSpec spec_of(std::map<std::pair<ClientId, device::Id>, measure::Processor> con
 
 } // namespace
 
-// Queues one IQ frame for the computations its watchers want, starts the missing ones and hands the unused to
-// `retired`, which the caller destroys after it released the mutex: joining a thread that waits for it would never end.
+// The unused jobs go to `retired`, which the caller destroys after it released the mutex: joining a thread that waits for it
+// would never end.
 void DeviceManager::Impl::feed_computed(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &frame,
                                         std::vector<std::shared_ptr<IqJob>> &retired) {
   std::vector<IqSpec> wanted;
@@ -105,7 +102,7 @@ void DeviceManager::Impl::run_job(std::stop_token const &stop, DeviceEntry &entr
   }
 }
 
-// One computed frame to the watchers that want its stream with the job's settings, through their layer 2.
+// Through the watchers' layer 2.
 void DeviceManager::Impl::deliver_computed(DeviceEntry &entry, IqJob const &job, std::shared_ptr<device::Frame const> const &computed) {
   if(!entry.ready()) {
     return;

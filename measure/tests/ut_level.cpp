@@ -1,4 +1,4 @@
-// The level calibration with hand-computed values: K between points and gain steps, what stays in dBFS and why, the tone.
+// Hand-computed values.
 
 #include <gtest/gtest.h>
 

@@ -1,5 +1,4 @@
-// The connection to the remote server over civetweb's WebSocket client. civetweb's thread checks the size and the form
-// of every message and leaves it in the inbox.
+// civetweb's thread checks the size and the form of every message and leaves it in the inbox.
 
 #include <algorithm>
 #include <array>
@@ -48,7 +47,7 @@ struct Inbox {
   std::optional<std::string> failure;
   SteadyTime received = std::chrono::steady_clock::now();
 
-  // Takes one frame of the connection; false ends the connection.
+  // False ends the connection.
   bool take(unsigned bits, std::string_view payload) {
     unsigned opcode = bits & opcode_mask;
     std::optional<nlohmann::json> text;
@@ -80,8 +79,8 @@ struct Inbox {
     return why.empty();
   }
 
-  // Joins the fragments of a message: the end of one puts its opcode and `whole` in place of what arrived, a part before
-  // the end reads as a ping. Returns why the connection ends, "" when it goes on.
+  // At a message's end its opcode and `whole` replace what arrived; a part before the end reads as a ping. Returns why the
+  // connection ends, "" when it goes on.
   std::string join(unsigned &opcode, bool last, std::string_view &payload, std::string &whole) {
     if(opcode >= MG_WEBSOCKET_OPCODE_CONNECTION_CLOSE) {
       return {}; // a control frame may stand between the fragments
@@ -108,7 +107,7 @@ struct Inbox {
     return {};
   }
 
-  // Decodes a whole message into `text` or `frame`; returns why the connection ends, "" when it goes on.
+  // Returns why the connection ends, "" when it goes on.
   static std::string read_message(unsigned opcode, std::string_view payload, std::optional<nlohmann::json> &text, std::optional<RemoteFrame> &frame) {
     if(opcode == MG_WEBSOCKET_OPCODE_CONNECTION_CLOSE) {
       return "the server closed the connection";
@@ -205,8 +204,8 @@ device::Result<std::unique_ptr<Link>> Link::connect(ServerAddress const &server,
   };
   auto attempt = std::make_shared<Attempt>();
   auto inbox = std::make_shared<Inbox>();
-  // civetweb's connect and upgrade have timeouts of their own, far beyond a discovery deadline, and no way to stop
-  // them; the thread is left behind when the deadline passes and closes what it gets.
+  // civetweb's connect and upgrade cannot be stopped and time out far beyond a discovery deadline: the thread is left behind and
+  // closes what it gets.
   std::thread([attempt, inbox, server] {
     std::array<char, 256> error{};
     struct mg_connection *connection = mg_connect_websocket_client(server.host.c_str(), server.port, 0, error.data(), error.size(), "/ws", nullptr,

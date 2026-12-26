@@ -1,5 +1,4 @@
-// The simulated electronic calibration module `sim:ecal`, its standards and the error box between it and `sim:vna`: the
-// whole chain of a calibration without hardware. The standards are far enough from ideal that ideal formulas fail.
+// A calibration without hardware; the standards are far enough from ideal that ideal formulas fail.
 
 #include "sim_internal.hpp"
 
@@ -37,7 +36,6 @@ Bench &bench() {
   return state;
 }
 
-// A value of the given size behind a delay.
 Complex delayed(double size, double delay_s, double frequency_hz) { return std::polar(1.0, -two_pi * frequency_hz * delay_s) * size; }
 
 // NOLINTBEGIN(readability-magic-numbers): sizes and delays of the simulated standards and cables, any values far from ideal
@@ -51,7 +49,7 @@ Complex reflection(std::string const &standard, double frequency_hz) {
   return delayed(standard == "load" || standard == "none" ? 0.06 : 0.0, 100e-12, frequency_hz);
 }
 
-// The through as the module stores it: port 1 is the lower of its two ports.
+// As the module stores it: port 1 is the lower of its two ports.
 std::array<Complex, 4> through(double frequency_hz) {
   Complex const passed = delayed(0.9, 200e-12, frequency_hz);
   return {delayed(0.04, 70e-12, frequency_hz), passed, passed, delayed(-0.07, 90e-12, frequency_hz)};
@@ -130,7 +128,7 @@ public:
       if(auto const reason = check_change(known.parameters, id, value); reason.has_value()) {
         result = WriteResult{.id = id, .outcome = Outcome::rejected, .value = value_of(id), .message = *reason};
       } else if(std::size_t const port = port_of(id); port != 0) {
-        // A through sets both ends; either end leaving it frees the other. coefficients.set has the one value it holds.
+        // A through sets both ends; either end leaving it frees the other.
         auto const &wanted = std::get<std::string>(value);
         std::string &held = switches.at(port - 1);
         if(held.starts_with("through")) {

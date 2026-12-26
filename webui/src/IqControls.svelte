@@ -7,8 +7,6 @@
   import type { DecodedFrame } from "./lib/protocol";
   import type { DeviceSession } from "./lib/session.svelte";
 
-  // The capture of the IQ views in the Traces chip: span, channel filter offset and bandwidth, and the demodulation with
-  // its filters. They apply to every computed view of one IQ stream alike; the server says in its frames what is in force.
   let { session }: { session: DeviceSession } = $props();
 
   const measure = $derived(measureOf(session));
@@ -22,7 +20,6 @@
   const channels = $derived(iq?.channels ?? []);
   let error = $state("");
 
-  // The last frame of either stream, while a tile shows one.
   let frame = $state<DecodedFrame | null>(null);
   $effect(() => {
     frame = null;
@@ -41,7 +38,6 @@
     { id: "high_pass", label: "Post high-pass", unit: "Hz", title: "High-pass of the demodulated signal; empty or 0: off" },
   ];
 
-  /** The text of a value with its SI prefix, "" for none. */
   function text(value: unknown, unit: string): string {
     if (typeof value !== "number" || value === 0) {
       return "";
@@ -50,7 +46,7 @@
     return `${parts.mantissa} ${parts.unit}`;
   }
 
-  /** What the server allows at the current sample rate, "" before a frame told it. */
+  /** "" before a frame told it */
   function limits(id: Field["id"], unit: string): string {
     const info = frame?.header.info ?? {};
     if (id === "offset") {

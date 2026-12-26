@@ -9,10 +9,7 @@ import IqTimeView from "./IqTimeView.svelte";
 import ConstellationView from "./ConstellationView.svelte";
 import PhaseNoiseView from "./PhaseNoiseView.svelte";
 
-/**
- * The Svelte component of each view id of `lib/views.ts`; every view takes `session`, `stream`, `settings`,
- * `onSettings`, `scheme` and `view`, its own id, which the S-parameter views read their format from.
- */
+/** Every view takes `session`, `stream`, `settings`, `onSettings`, `scheme` and `view`, its own id. */
 export const viewComponents: Record<string, Component<any>> = {
   trace: TraceView,
   waterfall: WaterfallView,

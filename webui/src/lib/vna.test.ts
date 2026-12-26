@@ -67,7 +67,7 @@ describe("S-parameter streams from the vna.parameters tag", () => {
     expect(timeBoxRule(false, "s21")).toEqual({ unit: "s", reflection: false });
     expect(timeBoxRule(true, "s11")).toEqual({ unit: "m", reflection: true });
     expect(timeBoxRule(true, "s21")).toEqual({ unit: "m", reflection: false });
-    // The tile's channel resolves the way the view resolves it: All and unset take the first channel, a set one its own.
+    // As the view resolves it: All and unset take the first channel.
     const channels = ["s11", "s21"];
     expect(timeBoxRule(true, shownChannels({ channel: "all" }, channels, false, true)[0] ?? "")).toEqual({ unit: "m", reflection: true });
     expect(timeBoxRule(true, shownChannels({}, channels, false, true)[0] ?? "")).toEqual({ unit: "m", reflection: true });
@@ -160,7 +160,7 @@ describe("axis ranges", () => {
 });
 
 describe("the time domain view", () => {
-  // The server's transform of a band-pass on a reflection and a transmission, one point of them a NaN the server wrote.
+  // A band-pass on a reflection and a transmission, one point a NaN the server wrote.
   const readout: TimeDomainReadout = {
     mode: "bandpass",
     reason: "",

@@ -1,5 +1,4 @@
-// Fuzz target: the LibreVNA packet decoder over arbitrary bytes, fed in pieces of 1-16 bytes, and the payload parsers on
-// every packet it returns. A decoded packet encodes again to a packet that decodes to the same type and payload.
+// Fed in pieces of 1-16 bytes. A decoded packet encodes again to one that decodes to the same type and payload.
 #include "rfbench/plugins/librevna/librevna_protocol.hpp"
 
 #include <algorithm>
@@ -14,7 +13,6 @@ using namespace rfbench::plugins::librevna;
 
 namespace {
 
-// Decodes the packet of its own encoding; aborts when the packet does not come back unchanged.
 void check_round_trip(Packet const &packet) {
   auto const encoded = encode_packet(packet.type, packet.payload);
   if(!encoded.has_value()) {

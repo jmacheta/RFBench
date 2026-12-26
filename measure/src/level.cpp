@@ -1,5 +1,3 @@
-// The level calibration: K over frequency and gain, and its application to the dBFS channels of a frame.
-
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -21,7 +19,7 @@ namespace {
 constexpr double edge_tolerance = 1e-9;
 constexpr double gain_tolerance_db = 1e-6;
 
-// The receiver a channel "x[n]" is received on and the prefix of its parameters' ids.
+// And the prefix of its parameters' ids.
 std::pair<std::string, std::string> input_of(device::Frame const &frame, std::string_view channel) {
   auto const *const held = device::find_value(frame.provenance, "receiver");
   auto const *const name = held == nullptr ? nullptr : std::get_if<std::string>(held);
@@ -41,7 +39,7 @@ std::string text_of(device::Frame const &frame, std::string const &id) {
 
 std::string hz_text(double at_hz) { return std::format("{:.4g} MHz", at_hz / 1e6); }
 
-// Corrects one channel, or says why it stays in dBFS.
+// Or says why it stays in dBFS.
 LevelChannel correct_channel(device::Channel &channel, device::Frame const &frame, std::vector<double> const &coords,
                              LevelCalibration const &calibration) {
   LevelChannel out{.id = channel.id, .covered = false, .why = {}, .offset_db = 0};
@@ -88,7 +86,7 @@ LevelChannel correct_channel(device::Channel &channel, device::Frame const &fram
 
 } // namespace
 
-// Linear between the neighbours of x in an ascending list of (x, y), x over log when `logarithmic`; nothing outside.
+// `points` ascend; x is over log when `logarithmic`; nothing outside.
 std::optional<double> interpolate(std::span<std::pair<double, double> const> points, double where, bool logarithmic) {
   if(points.empty()) {
     return std::nullopt;
@@ -103,14 +101,13 @@ std::optional<double> interpolate(std::span<std::pair<double, double> const> poi
     return found->second;
   }
   auto const &left = *std::prev(found);
-  double const part = logarithmic ? std::log(inside / left.first) / std::log(found->first / left.first) //
-                                  : (inside - left.first) / (found->first - left.first);
+  double const part =
+      logarithmic ? std::log(inside / left.first) / std::log(found->first / left.first) : (inside - left.first) / (found->first - left.first);
   return left.second + ((found->second - left.second) * part);
 }
 
 namespace {
 
-// The change of the reading an element's value makes at a frequency, from the tables beside it.
 std::optional<double> gain_delta(LevelCurve const &curve, std::string const &element, double value, double at_hz) {
   std::vector<std::pair<double, double>> over_f;
   for(auto const &table : curve.gains) {
@@ -125,7 +122,6 @@ std::optional<double> gain_delta(LevelCurve const &curve, std::string const &ele
   return interpolate(over_f, at_hz, true);
 }
 
-// The step of one element's value in the tables of one frequency.
 std::optional<double> step_of(std::span<GainTable const> tables, std::string const &element, double value) {
   auto const table = std::ranges::find(tables, element, &GainTable::element);
   if(table == tables.end()) {

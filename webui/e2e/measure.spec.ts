@@ -1,11 +1,6 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { applyPreset, card, writeSettings, openGroup, OwnServer, showRail } from "./helpers";
 
-// Layer 2 on the sim analyzer: the power average narrows the noise, max hold stays at or above every frame it held, the
-// Measure chip computes the channel power with its value visible, a marker finds the sim's tone (100 MHz, −40 dBm), a
-// marker that does not track stays put, a window change restarts a hold, and two tiles show the markers. The spec runs
-// its own server; every test fails on a console error, a page error or an error banner.
-
 const server = new OwnServer(18550);
 const address = "sim:analyzer";
 
@@ -37,23 +32,14 @@ test.afterEach(async ({ page }) => {
   await server.stop();
 });
 
-/** One frame as a client of its own receives it: the header and the first channel's values. */
 interface Received {
   header: { sequence: number; x: { start: number; stop: number; count: number }; measure?: { count: number } };
   values: number[];
 }
 
 /**
- * Watches the device from a socket of the page's own, with layer-2 settings or none, and returns the frames that pass
- * `accept` (a JavaScript expression over `h`, the header) until `wanted` of them came.
- *
- * @param page the page
- * @param device the device id
- * @param settings the measure.set params, or null for the device's frames
- * @param accept the test of a header
- * @param wanted how many frames
- *
- * @return the frames
+ * From a socket of the page's own, until `wanted` frames passed `accept`, a JavaScript expression over the header `h`.
+ * `settings` are measure.set params; null: the device's frames.
  */
 async function receive(page: Page, device: string, settings: Record<string, unknown> | null, accept: string, wanted: number): Promise<Received[]> {
   return page.evaluate(
@@ -94,13 +80,7 @@ async function receive(page: Page, device: string, settings: Record<string, unkn
   );
 }
 
-/**
- * The standard deviation of a frame's levels away from the tone (more than 1 MHz from 100 MHz).
- *
- * @param frame the frame
- *
- * @return the spread in dB
- */
+/** Of the levels more than 1 MHz from the tone, in dB. */
 function noiseSpread(frame: Received): number {
   const { start, stop, count } = frame.header.x;
   const noise = frame.values.filter((_, index) => Math.abs(start + ((stop - start) * index) / (count - 1) - 100e6) > 1e6);
@@ -110,18 +90,15 @@ function noiseSpread(frame: Received): number {
 
 const tile = (page: Page, index: number): Locator => page.locator("section.tile").nth(index - 1);
 const line = (page: Page) => page.getByTestId("trace-provenance").first();
-/** One marker's line in the plot's readout corner. */
 const row = (page: Page, id: string) => page.getByTestId("readout-corner").first().locator(`[data-marker="${id}"]`);
-/** One marker section of the Markers chip. */
 const sect = (page: Page, id: string): Locator => page.getByRole("group", { name: "Markers" }).locator(`.sect[data-marker="${id}"]`);
 
-/** The SI scale of a corner's unit column, for the numbers the specs read back. */
+/** For the numbers the specs read back. */
 const si_units: Record<string, number> = { "": 1, ns: 1e-9, µs: 1e-6, ms: 1e-3, s: 1, kHz: 1e3, MHz: 1e6, GHz: 1e9, THz: 1e12 };
 
 /**
- * The number a corner cell stands for. The x cell splits into a mantissa and a unit column (`96.5` + `MHz`, base
- * units); the other cells carry the whole number (`−112.0`). The minus sign of the readouts goes;
- * both cells are read in one evaluate, so a frame between the reads cannot mix them.
+ * The x cell splits into a mantissa and a unit column (`96.5` + `MHz`); the others hold the whole number. Both are read in
+ * one evaluate, so a frame between the reads cannot mix them.
  */
 const numberIn = async (page: Page, id: string, cell: string): Promise<number> => {
   const target = row(page, id);
@@ -139,7 +116,6 @@ const numberIn = async (page: Page, id: string, cell: string): Promise<number> =
   return Number.parseFloat(value) * (si_units[unit.trim()] ?? 1);
 };
 
-/** Opens the sim and the page on it, with the Measure key of its card pressed. */
 async function openMeasure(page: Page): Promise<string> {
   const [device] = await server.open(address);
   await page.goto(`/#/device/${device}`);
@@ -149,16 +125,7 @@ async function openMeasure(page: Page): Promise<string> {
   return device;
 }
 
-/**
- * Watches the device from two sockets of the page at once, one in max hold and one plain, until the hold has `count`
- * frames; returns the held frame and the plain frames of the hold's window (from its first frame to its last).
- *
- * @param page the page
- * @param device the device id
- * @param count the hold's frame count to wait for
- *
- * @return the held frame and the plain frames
- */
+/** One in max hold and one plain, until the hold has `count` frames: the held frame and the plain ones of the hold's window. */
 async function holdBesidePlain(page: Page, device: string, count: number): Promise<{ hold: Received; plain: Received[] }> {
   return page.evaluate(
     ([device, count]) =>
@@ -210,7 +177,6 @@ async function holdBesidePlain(page: Page, device: string, count: number): Promi
   );
 }
 
-/** The sweep number of the provenance line. */
 const sweepOf = async (page: Page): Promise<number> => Number(/sweep (\d+)/.exec((await line(page).textContent()) ?? "")?.[1] ?? 0);
 
 test("the average narrows the noise spread and max hold stays at or above every frame it held", async ({ page }) => {
@@ -224,27 +190,25 @@ test("the average narrows the noise spread and max hold stays at or above every 
   for (const frame of plain) {
     frame.values.forEach((value, index) => expect(hold.values[index]).toBeGreaterThanOrEqual(value));
   }
-  // The hold lies above a single frame almost everywhere: its noise is the highest of ten frames.
+  // A noise's highest of ten frames.
   const above = hold.values.filter((value, index) => value > plain[0].values[index]).length;
   expect(above).toBeGreaterThan(hold.values.length / 2);
 });
 
 test("the Measure chip computes the channel power and its value is visible", async ({ page }) => {
   await openMeasure(page);
-  // The chip lists the measurement the server computes, with its settings fields.
   await expect(page.getByLabel("Measurement", { exact: true })).toHaveValue("");
   await page.getByLabel("Measurement", { exact: true }).selectOption("channel_power");
   await expect(page.getByLabel("Start of the measurement")).toBeVisible();
   await expect(page.getByLabel("Stop of the measurement")).toBeVisible();
-  // The result: a number in the channel's unit, not a dash, once a frame has arrived.
   const value = page.locator('[data-testid="measurement-value"]');
   await expect(value).not.toHaveText(/^(—|waiting for a sweep)$/);
   const shown = Number.parseFloat(((((await value.textContent()) ?? ""))).replaceAll("−", "-"));
   expect(Number.isFinite(shown)).toBe(true);
-  expect(shown).toBeLessThan(-20); // the window's power: the tone dominates, but it is nowhere near 0 dBm
+  expect(shown).toBeLessThan(-20); // the tone dominates, but it is nowhere near 0 dBm
   expect(shown).toBeGreaterThan(-120);
-  await expect(value).toContainText("dBm"); // the value carries the channel's unit
-  // A window away from the tone sums noise only: the value drops to the floor's order, and follows the fields.
+  await expect(value).toContainText("dBm");
+  // A window away from the tone sums noise only.
   await page.getByLabel("Start of the measurement").fill("90M");
   await page.getByLabel("Start of the measurement").press("Enter");
   await page.getByLabel("Stop of the measurement").fill("95M");
@@ -276,13 +240,12 @@ test("a marker that does not track stays at its frequency and is out of window i
   await expect.poll(() => numberIn(page, "M2", ".x")).toBeGreaterThan(101.98e6);
 });
 
-/** The chip's headline value as a number: NaN while the frame carries none (the box shows a dash). */
+/** NaN while the frame carries none (the box shows a dash). */
 const headline = async (page: Page): Promise<number> => {
   const text = ((await page.locator('[data-testid="measurement-value"]').textContent()) ?? "").replaceAll("−", "-");
   return Number.parseFloat(text);
 };
 
-/** Sets one of the measurement's settings fields and commits it with Enter. */
 async function setField(page: Page, label: string, text: string): Promise<void> {
   const field = page.getByLabel(`${label} of the measurement`);
   await field.fill(text);
@@ -292,13 +255,12 @@ async function setField(page: Page, label: string, text: string): Promise<void> 
 test("each measurement selected shows a value", async ({ page }) => {
   const device = await openMeasure(page);
   const select = page.getByLabel("Measurement", { exact: true });
-  // Channel power, OBW, harmonics and the peak table read the whole window as it comes; the tone is in it.
+  // They read the whole window as it comes; the tone is in it.
   for (const id of ["channel_power", "obw", "harmonics", "peak_table"]) {
     await select.selectOption(id);
     await expect.poll(async () => Number.isFinite(await headline(page))).toBe(true);
   }
-  // The ACLR reads the main channel's power; the CNR needs a detector with a noise correction and a noise band in
-  // the span next to the carrier.
+  // The CNR needs a detector with a noise correction and a noise band in the span next to the carrier.
   await writeSettings(server, device, [["detector", "rms"]]);
   await select.selectOption("aclr");
   await expect.poll(async () => Number.isFinite(await headline(page))).toBe(true);
@@ -309,7 +271,7 @@ test("each measurement selected shows a value", async ({ page }) => {
   await setField(page, "Noise bandwidth", "1M");
   await setField(page, "Noise offset", "2M");
   await expect.poll(async () => Number.isFinite(await headline(page))).toBe(true);
-  // The TOI finds its two tones in a span around the tone, where the product on the tone's side is inside it.
+  // The TOI's product on the tone's side must be inside the span.
   await writeSettings(server, device, [["sweep.start", 95e6], ["sweep.stop", 105e6]]);
   await select.selectOption("toi");
   await expect.poll(async () => Number.isFinite(await headline(page))).toBe(true);
@@ -318,7 +280,7 @@ test("each measurement selected shows a value", async ({ page }) => {
 test("the channel power around the tone reads the sim's tone level", async ({ page }) => {
   await openMeasure(page);
   await page.getByLabel("Measurement", { exact: true }).selectOption("channel_power");
-  // The window holds the whole tone (RBW 30 kHz), so the power is its level, −40 dBm, however close the points lie.
+  // The window holds the whole tone (RBW 30 kHz), so the power is its level, −40 dBm.
   await setField(page, "Start", "99.9M");
   await setField(page, "Stop", "100.1M");
   await expect.poll(async () => await headline(page)).toBeGreaterThan(-40.5);
@@ -327,7 +289,6 @@ test("the channel power around the tone reads the sim's tone level", async ({ pa
 
 test("the measurements draw on the plot and the screenshots show them", async ({ page }) => {
   const device = await openMeasure(page);
-  // ACLR: the main channel and both adjacent bands around the tone.
   await page.getByLabel("Measurement", { exact: true }).selectOption("aclr");
   await setField(page, "Start", "99.9M");
   await setField(page, "Stop", "100.1M");
@@ -339,15 +300,13 @@ test("the measurements draw on the plot and the screenshots show them", async ({
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.screenshot({ path: "test-results/aclr-1366x768.png" });
   await page.setViewportSize({ width: 1920, height: 1080 });
-  // OBW: the edges as vertical lines across the plot.
   await page.getByLabel("Measurement", { exact: true }).selectOption("obw");
   await expect(page.locator('[data-testid="measurement-corner"]')).toContainText("OBW");
   await page.screenshot({ path: "test-results/obw-1920x1080.png" });
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.screenshot({ path: "test-results/obw-1366x768.png" });
   await page.setViewportSize({ width: 1920, height: 1080 });
-  // Harmonics: the span keeps the fundamental away from the Measure chip and the second harmonic inside it, the third
-  // and beyond outside — the table's rows, the marks on the plot.
+  // The span holds the fundamental and the second harmonic only.
   await writeSettings(server, device, [["sweep.start", 10e6], ["sweep.stop", 220e6]]);
   await page.getByLabel("Measurement", { exact: true }).selectOption("harmonics");
   await expect(page.locator('[data-testid="measurement-row"]')).toHaveCount(8); // f0, H2 and its level, H3–H5, the two THD rows
@@ -360,7 +319,6 @@ test("the measurements draw on the plot and the screenshots show them", async ({
 test("a window change restarts a max hold and two tiles show the markers", async ({ page }) => {
   const device = await openMeasure(page);
   await writeSettings(server, device, [["sweep_time", 0.25]]); // four sweeps a second, so the restarted count is seen low
-  // The layer-2 hold: a server trace on the device's channel in max hold.
   await openGroup(page, "Traces", card(page, address));
   await page.getByRole("group", { name: "Traces" }).getByRole("button", { name: "Add trace" }).click();
   await page.getByLabel("Mode of trace 3").selectOption("max_hold");

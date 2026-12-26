@@ -132,7 +132,7 @@ describe("pushRow", () => {
 
 describe("cursorCell", () => {
   it("maps a pointer position onto the canvas cell of a drawn row", () => {
-    // A 200×100 CSS canvas of 400×200 pixels: the pointer at (100, 50) stands on column 200, row 100.
+    // A 200×100 CSS canvas of 400×200 pixels.
     expect(cursorCell(100, 50, 200, 100, 400, 200, 200)).toEqual({ col: 200, row: 100 });
   });
   it("is null where no drawn row is", () => {

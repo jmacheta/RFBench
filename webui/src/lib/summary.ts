@@ -1,8 +1,3 @@
-/**
- * What a section header of a device card says about its current values, so that they are read without opening it.
- * Drawn from the schema and the values alone. Pure functions, no Svelte.
- */
-
 import { display_digits, formatQuantity, formatValue, windowText } from "./format";
 import { chip_order, type Chip } from "./groups";
 import { measurements, zero_span_measurements, type StreamSettings, type TraceSetting } from "./measure";
@@ -12,7 +7,7 @@ import type { JsonValue, SchemaJson, SchemaParameter, SchemaStream } from "./pan
 import { isFault } from "./rail";
 import { inForce } from "./rendered";
 
-/** The short names a header has room for, by tag; any other parameter keeps its label. */
+/** By tag; any other parameter keeps its label. */
 const short_names: Record<string, string> = {
   "spectrum.ref_level": "ref",
   "spectrum.attenuation": "att",
@@ -24,7 +19,7 @@ const short_names: Record<string, string> = {
   "vna.if_bandwidth": "IFBW",
 };
 
-/** The values a header is offered; it shows the ones that fit whole. */
+/** The header shows the ones that fit whole. */
 const summary_entries = 4;
 
 const frequency_digits = 6;
@@ -36,10 +31,7 @@ function quantity(value: number, parameter: SchemaParameter, digits = /frequency
 /** A choice that does not name itself. */
 const bare_choice = /^(off|on|auto|none)$/i;
 
-/**
- * One value as a header says it: the value alone where it names itself, else with its short name; "" for one a header
- * cannot say (a table, no value yet).
- */
+/** "" for one a header cannot say: a table, no value yet. */
 function entry(parameter: SchemaParameter, values: Record<string, JsonValue>, auto: SchemaParameter | undefined): string {
   const value = values[parameter.id];
   const short = short_names[parameter.tag ?? ""];
@@ -62,16 +54,7 @@ function entry(parameter: SchemaParameter, values: Record<string, JsonValue>, au
   return bare_choice.test(label) ? `${name} ${label}` : label;
 }
 
-/**
- * The summary of one chip: a start and stop (or center and span) as a range, else the first values of the parameters in
- * force — the tagged ones first, in the chip's tag order, then the writable ones.
- *
- * @param schema the schema
- * @param values the current values
- * @param chip the chip
- *
- * @return the entries, the most important first; none when there is nothing to say
- */
+/** A start and stop (or center and span) as a range, else the first values in force, tagged ones first. */
 export function chipSummary(schema: SchemaJson, values: Record<string, JsonValue>, chip: Chip): string[] {
   const parameters = schema.parameters ?? [];
   const autos = new Map(parameters.filter((parameter) => parameter.auto_of).map((parameter) => [parameter.auto_of as string, parameter]));
@@ -121,7 +104,7 @@ export function chipSummary(schema: SchemaJson, values: Record<string, JsonValue
   return typeof value === "boolean" ? [value ? "continuous" : "single sweeps"] : [];
 }
 
-/** The traces a header names: each shown one with its mode, the plain clear/write left unsaid. */
+/** The plain clear/write is left unsaid. */
 export function traceSummary(settings: StreamSettings, hidden: number[], channels: string[], stream?: SchemaStream): string[] {
   const nameOf = (trace: TraceSetting): string => (stream?.channel_labels !== undefined && isBase(trace, channels) ? channelLabel(stream, trace.source) : traceName(trace, channels));
   const shown = settings.traces
@@ -130,13 +113,11 @@ export function traceSummary(settings: StreamSettings, hidden: number[], channel
   return shown.length > 0 ? shown : ["none"];
 }
 
-/** The markers that are on, or "none". */
 export function markerSummary(settings: StreamSettings): string[] {
   const on = settings.markers.filter((marker) => marker.enabled !== false).map((marker) => marker.id);
   return on.length > 0 ? on : ["none"];
 }
 
-/** What layer 2 computes of the stream, or "off". */
 export function measureSummary(settings: StreamSettings): string[] {
   const counted = (list: unknown[] | undefined, name: string): string => (list?.length ? `${list.length} ${name}${list.length > 1 ? "s" : ""}` : "");
   const said = [
@@ -150,15 +131,7 @@ export function measureSummary(settings: StreamSettings): string[] {
   return said.length > 0 ? said : ["off"];
 }
 
-/**
- * A section of a device's own status: nothing to set and at least one fault flag, so one line says how it is.
- *
- * @param ids the section's parameters
- * @param schema the schema
- * @param values the current values
- *
- * @return the parameters that report a fault now, none when all is well; null when the section is no status section
- */
+/** Nothing to set and at least one fault flag, so one line says how it is. */
 export function statusOf(ids: string[], schema: SchemaJson, values: Record<string, JsonValue>): string[] | null {
   const parameters = (schema.parameters ?? []).filter((parameter) => ids.includes(parameter.id));
   const status = parameters.every((parameter) => parameter.access === "read") && parameters.some((parameter) => parameter.tag === "device.fault");

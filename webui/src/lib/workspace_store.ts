@@ -8,7 +8,6 @@ export const workspace_key = "rfb:workspace";
 export const measure_prefix = "rfb:measure:";
 const run_key = "rfb:run";
 
-/** Drops the tabs and measurement settings of an earlier server run. */
 export function startRun(run: string, storage: Storage = window.sessionStorage): void {
   if (storage.getItem(run_key) === run) {
     return;
@@ -44,7 +43,7 @@ export function saveWorkspace(ws: Workspace, session: Write = window.sessionStor
 
 const names_key = "rfbench.names";
 
-/** The names of the devices seen open, by address, the first seen first: a closed device keeps its name and colour. */
+/** By address, the first seen first: a closed device keeps its name and colour. */
 export const seenNames: Record<string, string> = storedNames();
 
 function storedNames(): Record<string, string> {
@@ -55,7 +54,6 @@ function storedNames(): Record<string, string> {
   }
 }
 
-/** Keeps the names of the open devices. */
 export function rememberNames(devices: OpenDevice[]): void {
   for (const device of devices) {
     seenNames[device.address] = device.name;
@@ -67,9 +65,7 @@ export function rememberNames(devices: OpenDevice[]): void {
   }
 }
 
-/** The colour of a device on every screen. */
 export const colorOf = (address: string, devices: OpenDevice[]): string => deviceColor(Object.keys(seenNames), address, devices.map((device) => device.address));
 
-/** The titles of a workspace's tabs: a tab's name, or the names of its devices. */
 export const tabTitles = (ws: Workspace, devices: OpenDevice[] = []): string[] =>
   ws.tabs.map((tab) => tabTitle(tab, (address) => devices.find((device) => device.address === address)?.name ?? seenNames[address] ?? address));

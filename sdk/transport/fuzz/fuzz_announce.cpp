@@ -1,4 +1,3 @@
-// Fuzz target: the discovery packets, which arrive from anyone on the network.
 #include "rfbench/transport/announce.hpp"
 
 #include <cstddef>

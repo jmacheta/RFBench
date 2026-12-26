@@ -1,6 +1,3 @@
-// Trace processing: the per-trace restart rules, the sweep counter, the power average, the max/min
-// hold, the view freeze, the places of markers that do not track and the trace math.
-
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -29,14 +26,6 @@
 namespace rfbench::measure {
 namespace {
 
-/**
- * Whether two x axes are the same: unit, and grid or points.
- *
- * @param held one axis
- * @param other the other
- *
- * @return true when equal
- */
 bool same_axis(device::Axis const &held, device::Axis const &other) {
   if(held.unit != other.unit || held.points.index() != other.points.index()) {
     return false;
@@ -48,13 +37,6 @@ bool same_axis(device::Axis const &held, device::Axis const &other) {
   return std::get<std::vector<double>>(held.points) == std::get<std::vector<double>>(other.points);
 }
 
-/**
- * One channel as one text: id, unit and complex or not.
- *
- * @param channel the channel
- *
- * @return the text
- */
 std::string source_signature(device::Channel const &channel) {
   return channel.id + '\x1f' + channel.unit +
          (is_complex(channel) ? "\x1f"
@@ -63,17 +45,7 @@ std::string source_signature(device::Channel const &channel) {
                                 "r\x1e");
 }
 
-/**
- * The frame channel a rule reads: its channel by id, else its trace's delivered channel, else the first delivered
- * channel with the trace's source id.
- *
- * @param frame the frame
- * @param channel the rule's channel id, "" for none
- * @param delivered the trace's delivered channel index, nullopt when it delivers none
- * @param source the trace's source channel id
- *
- * @return the index, or nullopt
- */
+/** By `channel`, else the trace's delivered channel, else the first delivered one with the trace's source id. */
 std::optional<std::size_t> read_channel(device::Frame const &frame, device::Id const &channel, std::optional<std::size_t> delivered,
                                         device::Id const &source) {
   if(!channel.empty()) {
@@ -86,15 +58,7 @@ std::optional<std::size_t> read_channel(device::Frame const &frame, device::Id c
   return origin.empty() ? std::nullopt : first_channel(frame, origin);
 }
 
-/**
- * The sweeps between two used frames: the rise of the device's sweep counter when both carry it, else of the sequence.
- *
- * @param frame the new frame
- * @param last_sequence the sequence of the previous used frame
- * @param last_sweep_count its device sweep count
- *
- * @return at least 1
- */
+/** By the device's sweep counter when both frames carry it, else by the sequence; at least 1. */
 std::uint64_t sweeps_between(device::Frame const &frame, std::uint64_t last_sequence, std::optional<std::uint64_t> last_sweep_count) {
   if(frame.device_sweep_count.has_value() && last_sweep_count.has_value() && *frame.device_sweep_count > *last_sweep_count) {
     return *frame.device_sweep_count - *last_sweep_count;
@@ -102,17 +66,7 @@ std::uint64_t sweeps_between(device::Frame const &frame, std::uint64_t last_sequ
   return frame.sequence > last_sequence ? frame.sequence - last_sequence : 1;
 }
 
-/**
- * Adds one frame's source channel to its trace's average or hold and writes the result into the channel.
- *
- * @param spec the trace
- * @param count the frame's number since the restart, from 1
- * @param held the trace's average or hold, sized on the first frame
- * @param values the values of the processed frame's channel
- * @param into a value as the average adds it up
- * @param back the average as a value
- * @param level what a hold compares
- */
+/** `into` turns a value into what the average adds up, `back` the average into a value, `level` into what a hold compares. */
 template <typename Held, typename Sample, typename Into, typename Back, typename Level>
 void accumulate(TraceSpec const &spec, std::uint64_t count, std::vector<Held> &held, std::vector<Sample> &values, Into into, Back back, Level level) {
   bool const first = count == 1 || held.size() != values.size();
@@ -144,14 +98,7 @@ void accumulate(TraceSpec const &spec, std::uint64_t count, std::vector<Held> &h
   }
 }
 
-/**
- * Applies a trace's math to one channel: the difference or the power sum of levels, the ratio or the sum of complex
- * values.
- *
- * @param channel the channel of the processed frame, replaced by the result
- * @param target the target channel, with the same point count
- * @param sum true for the sum, false for the difference or ratio
- */
+/** Difference or power sum of levels, ratio or sum of complex values. */
 void math_channel(device::Channel &channel, device::Channel const &target, bool sum) {
   if(auto *const points = std::get_if<std::vector<std::complex<float>>>(&channel.data); points != nullptr) {
     auto const &others = std::get<std::vector<std::complex<float>>>(target.data); // the caller compared the kinds
@@ -181,10 +128,7 @@ void math_channel(device::Channel &channel, device::Channel const &target, bool 
   }
 }
 
-/**
- * Whether a memory is a tracking generator's reference and the settings moved since: it was stored with the output on,
- * and a setting both frames carry differs.
- */
+/** A tracking generator's reference: stored with the output on, and a setting both frames carry differs. */
 bool reference_outdated(device::Values const &stored, device::Values const &live) {
   auto const *const output = device::find_value(stored, "generator.output");
   if(output == nullptr || !device::same_value(*output, device::Value{true})) {
@@ -196,17 +140,7 @@ bool reference_outdated(device::Values const &stored, device::Values const &live
   });
 }
 
-/**
- * The channel a trace's math reads: the other trace's delivered channel, or the trace's own memory.
- *
- * @param math the trace's math
- * @param index the trace's index
- * @param frame the processed frame, before the trace math
- * @param positions the delivered channel index of each trace
- * @param memory the client's memory of the stream, or nullptr
- *
- * @return the channel, or why the math does not apply
- */
+/** `frame` is the one before the trace math. */
 std::expected<device::Channel const *, std::string> math_target(TraceMath const &math, std::size_t index, device::Frame const &frame,
                                                                 Positions const &positions, Memory const *memory) {
   if(math.trace.has_value()) {
@@ -229,14 +163,7 @@ std::expected<device::Channel const *, std::string> math_target(TraceMath const 
   return &stored->channels.front();
 }
 
-/**
- * The moving average: it rewrites a complex channel's points as the mean of the `h` points either side of it, clipped
- * to the trace, with h = round(percent / 100 · (count − 1) / 2); a window of no width changes nothing. A running sum
- * slides the window over the trace, so one pass does the work (O(n)).
- *
- * @param channel the channel of the processed frame
- * @param percent the aperture in % of the span, above 0
- */
+/** The mean of the h points either side, clipped to the trace: h = round(percent / 100 · (count − 1) / 2). */
 void smooth_channel(device::Channel &channel, double percent) {
   auto *const values = std::get_if<std::vector<std::complex<float>>>(&channel.data);
   if(values == nullptr || percent <= 0 || values->size() < 2) {
@@ -257,7 +184,6 @@ void smooth_channel(device::Channel &channel, double percent) {
     auto const width = static_cast<double>(high - low + 1);
     out[index] = std::complex<float>{static_cast<float>(sum.real() / width), static_cast<float>(sum.imag() / width)};
     if(index + 1 < values->size()) {
-      // The window slides one point: it drops the point that left it and takes the one that entered.
       std::size_t const next_low = index + 1 >= half ? index + 1 - half : 0;
       std::size_t const next_high = std::min(values->size() - 1, index + 1 + half);
       while(low < next_low) {
@@ -272,15 +198,7 @@ void smooth_channel(device::Channel &channel, double percent) {
   channel.data = std::move(out);
 }
 
-/**
- * Whether two settings correct a frame differently: the enabled transducers' kinds and points, the port extension while
- * on, or the enabled fixtures. A rename changes no value.
- *
- * @param held the settings in force
- * @param next the new ones
- *
- * @return true when the correction differs
- */
+/** A rename changes no value. */
 bool corrects_differently(Settings const &held, Settings const &next) {
   auto const factors = [](std::vector<TransducerSpec> const &chain) {
     std::vector<std::pair<TransducerKind, std::vector<TransducerPoint>>> out;
@@ -400,7 +318,7 @@ std::optional<Result> Processor::process(std::shared_ptr<device::Frame const> co
   if(raw == nullptr || !raw->complete || raw->y.has_value() || raw->settings_sequence < settings_sequence) {
     return std::nullopt;
   }
-  // The transducer chain, or the port extension and the fixtures, correct the device's trace before anything else reads it.
+  // The corrections apply to the device's trace before anything else reads it.
   CorrectedFrame const corrected = correct(raw, schema);
   Result result;
   result.frame = corrected.frame;
@@ -418,7 +336,7 @@ std::optional<Result> Processor::process(std::shared_ptr<device::Frame const> co
       result.device_trace_mode = device_mode;
     }
   }
-  // The last frame layer 2 delivered for the client, before the trace math.
+  // Before the trace math.
   processed = result.frame;
   processed_places = positions;
   measure_frame(result, schema);
@@ -470,8 +388,7 @@ device::Channel Processor::run_trace(TraceSpec const &spec, TraceState &state, d
 
 bool Processor::deliver_traces(Result &result, Positions &positions, std::string const &provenance) {
   device::Frame const &frame = *result.frame;
-  // One channel per non-blank trace whose source the frame carries, in trace-number order, then the raw channels no
-  // non-blank trace sources.
+  // One channel per non-blank trace, by trace number, then the raw channels no non-blank trace sources.
   std::vector<device::Channel> delivered;
   std::vector<bool> sourced(frame.channels.size(), false);
   bool processing = false;
@@ -486,7 +403,7 @@ bool Processor::deliver_traces(Result &result, Positions &positions, std::string
       found = 0; // the stream's first channel
     }
     if(!found.has_value()) {
-      state = TraceState{}; // the source left the stream: no delivery, no entry, the state cleared
+      state = TraceState{}; // the source left the stream
       continue;
     }
     sourced[found.value()] = true;
@@ -501,8 +418,7 @@ bool Processor::deliver_traces(Result &result, Positions &positions, std::string
     device::Channel channel = run_trace(spec, state, frame, source, provenance, entry);
     processing = processing || spec.mode != TraceMode::clear_write;
     if(spec.mode == TraceMode::view && data_points(channel) != axis_points(frame.x)) {
-      // A frozen result of another point count cannot ride this frame, whose channels each hold x.count values; the
-      // freeze keeps, and this frame delivers no channel and no entry.
+      // A frozen result of another point count cannot ride this frame, whose channels each hold x.count values.
       continue;
     }
     state.last_delivered = channel;
@@ -543,7 +459,6 @@ void Processor::transform_time_domain(Result &result) const {
       }
       ++complex_index;
     }
-    // The frame's provenance says the gate is on: a `time_gate` entry carrying the gate's two edges in seconds.
     TimeGateSpec const &gate = transformed.gate.value();
     gated_frame->provenance.emplace_back("time_gate", device::Table{.columns = {"start", "stop"}, .rows = {{gate.start, gate.stop}}});
     result.frame = std::move(gated_frame);
@@ -565,7 +480,7 @@ void Processor::smooth(Result &result, Positions const &positions) const {
 }
 
 void Processor::measure_frame(Result &result, device::Schema const &schema) const {
-  // The measurement reads the processed frame's first channel, before the trace math.
+  // The measurement reads the channels before the trace math.
   if(current.measurement.has_value()) {
     TraceMode const mode = result.traces.empty() ? TraceMode::clear_write : result.traces.front().mode;
     result.measurement = evaluate_measurement(*result.frame, schema, *current.measurement, mode, current.excursion);
@@ -614,8 +529,7 @@ void Processor::place_markers(Result &result, Positions const &positions, device
       rule.x = pin.value();
     }
   }
-  // A live marker sits on its trace's delivered channel; one whose trace is blank or whose source left reads the first
-  // delivered channel with its source id.
+  // Else the first delivered channel with the trace's source id.
   std::vector<MarkerPlace> places(rules.size());
   for(auto [index, rule] : enumerate(rules)) {
     places[static_cast<std::size_t>(index)] = {.channel = place_of(*result.frame, rule.channel, rule.trace_no, positions),
@@ -659,7 +573,7 @@ void Processor::check_ripple_tables(Result &result, Positions const &positions) 
 }
 
 void Processor::add_delays(Result &result) const {
-  // The frequency axis gives the coords; a channel whose size differs from it gets no delay (group_delay refuses it).
+  // group_delay refuses a channel whose size differs from the axis.
   if(!std::ranges::any_of(result.frame->channels, is_complex)) {
     return;
   }

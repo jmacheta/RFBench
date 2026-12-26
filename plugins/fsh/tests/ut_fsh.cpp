@@ -1,5 +1,4 @@
-// The fsh plugin replayed against recorded sessions: the recordings are hardware sessions of the hardware tests; the
-// only edits are the scripted ones. Discovery runs against a loopback server. No hardware is touched here.
+// The recordings come from the hardware tests; the only edits are the scripted ones. Discovery runs against a loopback server.
 
 #include <algorithm>
 #include <array>
@@ -78,8 +77,7 @@ using rfbench::fsh_spy::Entry;
 using rfbench::fsh_spy::SpyLog;
 using rfbench::fsh_spy::SpyStream;
 
-// The Progress and Sink of the replay: it counts what the plugin reports, logs the time of every stop check, and returns a stop
-// reason by a rule on the spy's log (the k-th write of a command since another one), after a number of frames, or at a time.
+// Stops by a rule on the spy's log, after a number of frames, or at a time.
 class TestSink final : public Sink {
 public:
   explicit TestSink(std::shared_ptr<SpyLog> log) : log{std::move(log)} {}
@@ -125,7 +123,7 @@ public:
     ++schema_change_count;
   }
 
-  // The stop reason comes at the first stop check after the k-th write of `command` since the last write of `since`.
+  // At the first stop check after the k-th write of `command` since the last write of `since`.
   void stop_after(std::string command, int count, StopReason reason, std::string since = {}) {
     std::scoped_lock const lock{mutex};
     rule = Rule{.command = std::move(command), .k = count, .reason = reason, .since = std::move(since), .first = log->size()};
@@ -138,7 +136,7 @@ public:
     std::scoped_lock const lock{mutex};
     idle_after = count;
   }
-  // The call ends with close at this time, however a wait runs: the wait for a trigger is bounded only by the user.
+  // The wait for a trigger is bounded only by the user.
   void close_in(std::chrono::milliseconds delay) {
     std::scoped_lock const lock{mutex};
     close_at = std::chrono::steady_clock::now() + delay;
@@ -215,7 +213,7 @@ public:
   [[nodiscard]] std::filesystem::path data_directory() const override { return std::filesystem::temp_directory_path(); }
 };
 
-// A host that keeps every line it is given and tells a plugin which level it keeps.
+// Tells a plugin which level it keeps.
 class LoggingHost final : public Host {
 public:
   explicit LoggingHost(Level kept) : kept_level{kept} {}
@@ -238,14 +236,6 @@ private:
   std::vector<std::string> logged_lines;
 };
 
-/**
- * Opens a recording on a host of one level and gives the lines it logged.
- *
- * @param name the recording
- * @param kept the level the host keeps
- *
- * @return the logged lines
- */
 std::vector<std::string> open_logging(char const *name, Level kept) {
   auto replayed = transport::replay(recording(name));
   EXPECT_TRUE(replayed.has_value());
@@ -262,10 +252,8 @@ std::vector<std::string> open_logging(char const *name, Level kept) {
   return host.lines();
 }
 
-// Whether a line is the trace of one exchange with the device.
 bool is_traffic(std::string const &line) { return line.starts_with("> ") || line.starts_with("< "); }
 
-// The largest gap between two stop checks.
 double longest_gap_ms(std::vector<SteadyTime> const &times) {
   double longest = 0;
   for(std::size_t const index : std::views::iota(std::size_t{1}, times.size())) {
@@ -276,17 +264,17 @@ double longest_gap_ms(std::vector<SteadyTime> const &times) {
 
 double seconds_since(SteadyTime start) { return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(); }
 
-// One coordinate as the degrees-minutes-seconds the FSH answers, in decimal degrees.
+// As the FSH answers, in decimal degrees.
 constexpr double dms(double degrees, double minutes, double seconds) { return degrees + (minutes / 60.0) + (seconds / 3600.0); }
 
-// The median of a frame's 631 levels, in the frame's unit.
+// Of 631 levels, in the frame's unit.
 double trace_median(Frame const &frame) {
   auto levels = std::get<std::vector<float>>(frame.channels[0].data);
   std::ranges::sort(levels);
   return static_cast<double>(levels[levels.size() / 2]);
 }
 
-// One replayed session: the recording behind a spy, and the device opened on it.
+// The recording behind a spy, and the device opened on it.
 class Session {
 public:
   explicit Session(char const *name, FshOptions options = default_options()) : spy_log{std::make_shared<SpyLog>()}, test_sink{spy_log} {
@@ -321,7 +309,7 @@ public:
   SpyLog &log() { return *spy_log; }
   std::shared_ptr<SpyLog> log_ptr() { return spy_log; }
   TestSink &sink() { return test_sink; }
-  // A fresh Sink on the same log, for one acquire call.
+  // On the same log, for one acquire call.
   [[nodiscard]] TestSink fresh_sink() const { return TestSink{spy_log}; }
 
   WriteReport write(Values const &changes) {
@@ -354,7 +342,7 @@ private:
   std::optional<Code> open_code;
 };
 
-// The one write after open, as hw_fsh.cpp makes it.
+// As hw_fsh.cpp makes it.
 Values standard_write() {
   return {{Id{"sweep.center"}, Value{433.92e6}},
           {Id{"sweep.span"}, Value{2e6}},
@@ -370,7 +358,7 @@ Values standard_write() {
           {Id{"sweep_time.auto"}, Value{true}}};
 }
 
-// The one NAN write after the mode switch, as hw_fsh.cpp makes it: the tracking generator at -20 dBm.
+// As hw_fsh.cpp makes it: the tracking generator at -20 dBm.
 Values standard_nan_write() {
   return {{Id{"sweep.start"}, Value{950e6}},
           {Id{"sweep.stop"}, Value{1.05e9}},
@@ -384,24 +372,23 @@ constexpr char const *settings_query_text =
     "Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?;:DISP:TRAC:"
     "Y?;:UNIT:POW?;:FREQ:OFFS?;:DISP:TRAC:Y:RPOS?;:DISP:TRAC:Y:SPAC?;:TRIG:LEV:VID?;:FREQ:CENT:STEP?\n";
 
-// The GPS state line: one query line the open, every read and every poll sends.
+// The open, every read and every poll send it.
 constexpr char const *gps_state_query_text = "SYST:POS:GPS?;:SYST:POS:GPS:CONN?;:SYST:POS:GPS:CORR:FREQ?\n";
-// The position line: sent only while the receiver is on and connected.
+// Sent only while the receiver is on and connected.
 constexpr char const *gps_position_query_text =
     "SYST:POS:VAL?;:SYST:POS:LAT?;:SYST:POS:LONG?;:SYST:POS:ALT?;:SYST:POS:GPS:SAT?;:SYST:POS:GPS:QUAL?\n";
-// The twelve-value continuous status poll: the flags, the two display values, the unit, the three GPS state values and
-// the trigger, slope, impedance and reference settings in one round trip.
+// The flags, the two display values, the unit, the three GPS state values and the trigger, slope, impedance and reference
+// settings.
 constexpr char const *status_poll_text =
     "STAT:QUES?;:STAT:QUES:POW?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y?;:UNIT:POW?;:SYST:POS:GPS?;:SYST:POS:GPS:CONN?;:SYST:POS:GPS:CORR:FREQ?;"
     ":TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?\n";
-// The eleven-field network analyzer settings query.
 constexpr char const *nan_settings_query_text =
     "FREQ:CENT?;:FREQ:SPAN?;:BAND?;:SWE:TIME?;:SWE:TIME:AUTO?;:SWE:COUN?;:DISP:TRAC:MODE?;:MEAS:FUNC:SEL?;:SOUR:TG:POW?;:CAL:MODE?;:INIT:CONT?\n";
-// The thirteen-value network analyzer status poll: the two flags and the eleven settings fields.
+// The two flags and the eleven settings fields.
 constexpr char const *nan_status_poll_text = "STAT:QUES?;:STAT:QUES:POW?;:FREQ:CENT?;:FREQ:SPAN?;:BAND?;:SWE:TIME?;:SWE:TIME:AUTO?;:SWE:COUN?;:DISP:"
                                              "TRAC:MODE?;:MEAS:FUNC:SEL?;:SOUR:TG:POW?;:CAL:MODE?;:INIT:CONT?\n";
 
-// The text of the field `key` of one recording line (`"key":"…"`), its JSON escapes undone.
+// `"key":"…"`, its JSON escapes undone.
 std::string recorded_field(std::string const &line, std::string const &key) {
   auto const begin = line.find("\"" + key + "\":\"");
   std::string out;
@@ -419,7 +406,7 @@ std::string recorded_field(std::string const &line, std::string const &key) {
   return out;
 }
 
-// The first answer each recorded session gives to each command, the command without its newline.
+// By command, without its newline.
 std::map<std::string, std::string> recorded_answers(std::initializer_list<char const *> names) {
   std::map<std::string, std::string> answers;
   for(char const *name : names) {
@@ -439,25 +426,23 @@ std::map<std::string, std::string> recorded_answers(std::initializer_list<char c
   return answers;
 }
 
-// The save line of a marker action as the scripted FSH receives it.
 constexpr char const *marker_save_query_text_for_fake =
     "CALC:MARK1:STAT?;:CALC:MARK1:COUN:STAT?;:CALC:MARK1:FUNC:NOIS:STAT?;:CALC:MARK1:FUNC:NDBD:STAT?;:CALC:MARK1:FUNC:NDBD?";
 
-// What the scripted FSH holds: the mode it answers INST? with, the answers by command, and the format the traces come in.
 struct FakeState {
   std::string mode = "SAN";
-  std::map<std::string, std::string> answers; // the reply by command, with its newline
+  std::map<std::string, std::string> answers; // by command, with the newline
   bool real32 = false;
-  std::deque<std::string> trace1_script; // replies TRAC:DATA? TRACE1 gives before the default one, with newlines
+  std::deque<std::string> trace1_script; // what TRAC:DATA? TRACE1 gives before the default reply, with newlines
   std::string tg_auto = "1";             // what SOUR:TG:AUTO? answers: the generator tracks
   bool tg_auto_no_reply = false;         // SOUR:TG:AUTO? goes unanswered, as the spectrum mode leaves it
-  bool tg_auto_rederives_window = false; // SOUR:TG:AUTO ON and the window writes move the window, as the bench's device does
+  bool tg_auto_rederives_window = false; // SOUR:TG:AUTO ON and the window writes move the window, as on the device
   bool refuse_window_writes = false;     // the FREQ:STAR/FREQ:STOP writes change nothing the fake holds
   double nan_start_hz = 950e6;           // the window the settings query answers
   double nan_stop_hz = 1.05e9;
 };
 
-// 631 values of one text, comma separated, as the ASCII trace answers.
+// As the ASCII trace answers.
 std::string ascii_trace(std::string const &value) {
   std::string out;
   for(int point = 0; point < 631; ++point) {
@@ -466,7 +451,7 @@ std::string ascii_trace(std::string const &value) {
   return out + "\n";
 }
 
-// The REAL,32 trace block of 631 values of 1.0.
+// 631 values of 1.0.
 std::string real32_block() {
   std::string out = "#42524";
   for(int point = 0; point < 631; ++point) {
@@ -475,9 +460,8 @@ std::string real32_block() {
   return out + "\n";
 }
 
-// A scripted FSH: it follows INST and FORM, answers the recorded session's queries, the traces and the error queue, and
-// takes the rest of the commands without a reply. The tests change what it holds through the shared state, for a front-panel
-// change or another answer.
+// Follows INST and FORM, answers the recorded session's queries, the traces and the error queue, and takes the other commands
+// without a reply. The tests change what it holds through the shared state.
 class FakeFsh final : public transport::Stream {
 public:
   explicit FakeFsh(std::shared_ptr<FakeState> state) : state{std::move(state)} {}
@@ -508,7 +492,7 @@ public:
     } else if(line == "SOUR:TG:AUTO ON") {
       state->tg_auto = "1";
       if(state->tg_auto_rederives_window) {
-        // The window the bench's device re-derives to on the write (probe 2026-12-18).
+        // The window the device re-derives to on the write.
         state->nan_start_hz = 949990700.0;
         state->nan_stop_hz = 1050009000.0;
         refresh_nan_window();
@@ -533,7 +517,7 @@ public:
     return {};
   }
 
-  // The settings answers follow the window the fake holds, so a read-back sees what the writes left.
+  // So that a read-back sees what the writes left.
   void refresh_nan_window() {
     std::string const fields = std::to_string((state->nan_start_hz + state->nan_stop_hz) / 2) + ";" +
                                std::to_string(state->nan_stop_hz - state->nan_start_hz) + ";10000.000000;0.010000;1;1;WRIT;S12;-20.000000;0;1\n";
@@ -556,8 +540,7 @@ private:
   std::deque<std::string> replies;
 };
 
-// The state of a scripted FSH that opens in the spectrum analyzer mode; the network analyzer mode answers a 1 GHz center with
-// a 100 MHz span, the transmission selection and a short sweep.
+// The network analyzer mode answers a 1 GHz center with a 100 MHz span, the transmission selection and a short sweep.
 std::shared_ptr<FakeState> fake_state(char const *mode = "SAN") {
   auto state = std::make_shared<FakeState>();
   state->mode = mode;
@@ -574,13 +557,12 @@ std::shared_ptr<FakeState> fake_state(char const *mode = "SAN") {
   return state;
 }
 
-// The six transducer ids, in schema order; the hardware test reads them in one targeted read.
+// In schema order; the hardware test reads them in one targeted read.
 std::vector<Id> transducer_ids() {
   return {Id{"correction.transducer[1].state"}, Id{"correction.transducer[1].select"}, Id{"correction.transducer[1].unit"},
           Id{"correction.transducer[2].state"}, Id{"correction.transducer[2].select"}, Id{"correction.transducer[2].unit"}};
 }
 
-// The parameter of a schema with this id.
 Parameter const &parameter_of(Schema const &schema, std::string_view id) {
   for(Parameter const &parameter : schema.parameters) {
     if(parameter.id == id) {
@@ -686,8 +668,6 @@ DiscoveryContext context_with(std::vector<std::string> configured, std::chrono::
   return context;
 }
 
-// ---- pure functions ----
-
 TEST(Fsh, TheFshModuleLoads) {
   auto library = PluginLibrary::load(RFBENCH_UT_MODULE_FSH);
   ASSERT_TRUE(library.has_value()) << library.error().message;
@@ -721,7 +701,6 @@ TEST(Fsh, AnIdnReplyIsAnFshOnlyForTheFourModels) {
   EXPECT_FALSE(is_fsh_idn("Rohde&Schwarz,FSH5,1,V1"));
 }
 
-// The file names of one extension of a parsed catalog, as the `.select` choice ids.
 std::vector<std::string> ids_of(std::vector<FshTransducerFile> const &files, std::string_view extension) {
   std::vector<std::string> out;
   for(auto const &file : files) {
@@ -732,8 +711,7 @@ std::vector<std::string> ids_of(std::vector<FshTransducerFile> const &files, std
   return out;
 }
 
-// Status numbers beyond the 32-bit register range are device errors: the conversion of them overflows the register. The
-// fuzz regressions of plugins/fsh/fuzz/regressions/fsh_reply hold replies of that shape.
+// Converting them would overflow the register.
 TEST(Fsh, AStatusNumberOutsideTheRegisterRangeIsADeviceError) {
   for(std::string_view const reply : {"22222222222;2", "3;9999999999", "8888848888;4", "3;33333333333"}) {
     auto const flags = fsh_flags(reply);
@@ -758,7 +736,7 @@ TEST(Fsh, FshRepliesOfAnotherShapeAreDeviceErrors) {
   EXPECT_EQ(good->y_scale, "LOG");               // field 25
   EXPECT_DOUBLE_EQ(good->trigger_level_pct, 50); // field 26
   EXPECT_DOUBLE_EQ(good->center_step_hz, 1e6);   // field 27
-  // The reply with one field replaced; the fields are numbered 1–27.
+  // The fields are numbered 1–27.
   auto const with_field = [](std::string const &reply, std::size_t field, std::string const &text) {
     std::string out;
     std::size_t start = 0;
@@ -791,7 +769,7 @@ TEST(Fsh, FshRepliesOfAnotherShapeAreDeviceErrors) {
     ASSERT_FALSE(parsed.has_value()) << reply;
     EXPECT_EQ(parsed.error().code, Code::device_error);
   }
-  auto const parsed_video = parse_fsh_settings(with_field(example, 17, "VID")); // the video source parses in the query's field 17 too
+  auto const parsed_video = parse_fsh_settings(with_field(example, 17, "VID"));
   ASSERT_TRUE(parsed_video.has_value());
   EXPECT_EQ(parsed_video->trigger_source, "VID");
   std::string short_trace;
@@ -822,7 +800,7 @@ TEST(Fsh, FshRepliesOfAnotherShapeAreDeviceErrors) {
   EXPECT_FALSE(none->uncalibrated);
   EXPECT_FALSE(none->overload);
   EXPECT_FALSE(fsh_flags("1").has_value());
-  auto const poll = parse_fsh_poll("1024;4;-30;100;DBUV;1;0;1;IMM;POS;50.000000;INT"); // the continuous status poll
+  auto const poll = parse_fsh_poll("1024;4;-30;100;DBUV;1;0;1;IMM;POS;50.000000;INT");
   ASSERT_TRUE(poll.has_value());
   EXPECT_TRUE(poll->flags.uncalibrated);
   EXPECT_TRUE(poll->flags.overload);
@@ -836,8 +814,7 @@ TEST(Fsh, FshRepliesOfAnotherShapeAreDeviceErrors) {
   EXPECT_EQ(poll->trigger_slope, "POS");
   EXPECT_DOUBLE_EQ(poll->impedance_ohm, 50);
   EXPECT_EQ(poll->reference, "INT");
-  auto const video = parse_fsh_poll(
-      "1024;4;-30;100;DBUV;1;0;1;VID;NEG;75.000000;EXT"); // the trigger, slope, impedance and reference values parse in the poll's fields 9-12
+  auto const video = parse_fsh_poll("1024;4;-30;100;DBUV;1;0;1;VID;NEG;75.000000;EXT");
   ASSERT_TRUE(video.has_value());
   EXPECT_EQ(video->trigger_source, "VID");
   EXPECT_EQ(video->trigger_slope, "NEG");
@@ -854,9 +831,6 @@ TEST(Fsh, FshRepliesOfAnotherShapeAreDeviceErrors) {
   EXPECT_FALSE(parse_fsh_poll("1024;4;-30;100;DBUV;1;0;1;IMM;XYZ;50.000000;INT").has_value()); // no name in the slope
   EXPECT_FALSE(parse_fsh_poll("1024;4;-30;100;DBUV;1;0;1;IMM;POS;x;INT").has_value());         // no number in the impedance
   EXPECT_FALSE(parse_fsh_poll("1024;4;-30;100;DBUV;1;0;1;IMM;POS;50.000000;XYZ").has_value()); // no name in the reference
-  // The GPS state line and the position line parse to their structs; another field count, a number outside 0-1, a
-  // non-number part, a coordinate of another shape and a quality that matches none of the manual's names are device
-  // errors.
   auto const state = parse_fsh_gps_state("0;0;1");
   ASSERT_TRUE(state.has_value());
   EXPECT_FALSE(state->receiver);
@@ -911,9 +885,7 @@ TEST(Fsh, FshRepliesOfAnotherShapeAreDeviceErrors) {
   auto const bad_length = parse_fsh_real32_trace(real32.substr(0, 2530));
   ASSERT_FALSE(bad_length.has_value());
   EXPECT_EQ(bad_length.error().code, Code::device_error);
-  // The transducer catalog parses to its files; a one-field reply, a field count after the disk numbers that is no
-  // multiple of nine and a non-number size are device errors. The reply is the bench FSH's (2026-12-11): two disk
-  // numbers, then 9 fields per file; one name holds a space.
+  // The FSH's own reply: two disk numbers, then 9 fields per file; one name holds a space.
   std::string const bench_catalog_reply = "8269824,7643136,BBHA9120,pritrd,8421,2023,07,25,13,14,48,"
                                           "HA-Z350 700-4000,pritrd,7069,2023,07,25,13,14,48,"
                                           "FSH-Z38,sectrd,214,2023,07,25,13,14,48,"
@@ -929,9 +901,6 @@ TEST(Fsh, FshRepliesOfAnotherShapeAreDeviceErrors) {
     ASSERT_FALSE(parsed.has_value()) << bad;
     EXPECT_EQ(parsed.error().code, Code::device_error);
   }
-  // The network analyzer settings query and its status poll parse to their structs; another field count, a non-number
-  // in a numeric field, a name outside the lists and a flag outside 0/1 are device errors. The example is the bench's
-  // reply of 2026-12-15.
   std::string const nan_example = "1550000000.000000;2900000000.000000;10000.000000;0.363000;1;1;WRIT;S22;-40.000000;0;0";
   auto const nan_good = parse_fsh_nan_settings(nan_example);
   ASSERT_TRUE(nan_good.has_value());
@@ -972,8 +941,6 @@ TEST(Fsh, FshRepliesOfAnotherShapeAreDeviceErrors) {
   EXPECT_FALSE(parse_fsh_nan_poll("x;4;" + nan_example).has_value());                                      // no number in the first status field
   EXPECT_FALSE(parse_fsh_nan_poll("1024;4294967296;" + nan_example).has_value());                          // the flag is outside the register range
 }
-
-// ---- discovery ----
 
 TEST(Fsh, AnFshAtAConfiguredAddressIsDiscovered) {
   Loopback const server{bench_idn};
@@ -1072,8 +1039,6 @@ TEST(Fsh, AnotherInstrumentFailsOpen) {
   EXPECT_EQ(server.received(), std::vector<std::string>{"*IDN?"});
 }
 
-// ---- recorded sessions: open ----
-
 TEST(FshTrace, ATraceHostSeesEveryExchange) {
   auto const lines = open_logging("AFshOpens", Level::trace);
   EXPECT_TRUE(std::ranges::any_of(lines, [](std::string const &line) { return line.starts_with("> "); }));
@@ -1106,10 +1071,7 @@ TEST(Fsh, AnFshOpens) {
   EXPECT_EQ(session.write({{Id{"continuous"}, Value{false}}}).settings_sequence, 1U); // the sequence after open
 }
 
-// The open reads the instrument's settings and changes nothing besides the mode switch when the instrument is not in
-// SAN — the identity, status and transducer reads, `*CLS` (a stale error-queue entry of another program would fail the
-// first checked command) and the mode read. `INIT:CONT OFF`, `FORM ASC`, `FREQ:MODE SWE` and `TRIG:SOUR IMM` belong to
-// the operations that need them. The replay pins the rest of the open's writes to the recording.
+// `*CLS` goes because a stale error-queue entry of another program would fail the first checked command.
 TEST(Fsh, AnFshOpenSendsNoResetCommand) {
   Session session{"AFshOpens"};
   ASSERT_TRUE(session.ok()) << session.message();
@@ -1133,8 +1095,6 @@ TEST(Fsh, AnFshOpenSendsNoResetCommand) {
   EXPECT_TRUE(std::equal(head.begin(), head.end(), sent.begin()));
 }
 
-// The destructor of an idle device writes nothing — no pending measurement, no `FORM REAL,32` and no sweeping, so the
-// close path has nothing to end.
 TEST(Fsh, AnFshCloseOfAnIdleDeviceWritesNothing) {
   Session session{"AFshOpens"};
   ASSERT_TRUE(session.ok()) << session.message();
@@ -1144,8 +1104,6 @@ TEST(Fsh, AnFshCloseOfAnIdleDeviceWritesNothing) {
   EXPECT_EQ(session.log().size(), open_entries) << "the close wrote something";
 }
 
-// The open changes nothing, the mode included — an FSH in the network analyzer mode opens in it: no `INST SAN`, the
-// network analyzer settings and the power read, the network analyzer schema.
 TEST(Fsh, AnFshOpenedInNetworkModeStaysInIt) {
   auto state = fake_state("NAN");
   Session session{std::make_unique<FakeFsh>(state)};
@@ -1159,7 +1117,7 @@ TEST(Fsh, AnFshOpenedInNetworkModeStaysInIt) {
   EXPECT_EQ(session.sink().busy_count(), 0U);
   auto const mode = session.read({Id{"mode"}});
   EXPECT_EQ(std::get<std::string>(mode.at(0).second), "network_analyzer");
-  // The first entry into the analyzer mode reads what the network analyzer mode does not answer: the transducers and the GPS state.
+  // The transducers and the GPS state: the network analyzer mode does not answer them.
   auto const mark = session.log().size();
   session.write({{Id{"mode"}, Value{std::string{"analyzer"}}}});
   auto const back = session.log().writes_from(mark);
@@ -1191,7 +1149,6 @@ TEST(Fsh, AnFshThatLeavesForAThirdModeIsReportedOnce) {
   EXPECT_TRUE(second.changed().empty()) << "the retry reports the same mode again";
 }
 
-// A catalog the plugin cannot read still leaves the instrument in the directory it was found in.
 TEST(Fsh, AnFshWhoseTransducerCatalogFailsGoesBackToItsDirectory) {
   auto state = fake_state();
   state->answers["MMEM:CAT?"] = "no catalog\n";
@@ -1203,7 +1160,7 @@ TEST(Fsh, AnFshWhoseTransducerCatalogFailsGoesBackToItsDirectory) {
   EXPECT_NE(std::find(asked, sent.end(), std::string{"MMEM:CDIR '\\Public'\n"}), sent.end());
 }
 
-// A marker that was on stands where the user left it after an action; the queries are scripted, the rest is recorded.
+// The queries are scripted, the rest is recorded.
 TEST(Fsh, AnFshMarkerActionPutsAMarkerThatWasOnBackWhereItStood) {
   auto state = fake_state();
   std::string const save{marker_save_query_text_for_fake};
@@ -1223,8 +1180,6 @@ TEST(Fsh, AnFshMarkerActionPutsAMarkerThatWasOnBackWhereItStood) {
   EXPECT_NE(placed, writes.end()) << "the marker stayed at the action's frequency";
 }
 
-// ---- recorded sessions: writes ----
-
 struct Step {
   char const *what;
   std::vector<std::pair<Outcome, Value>> results;
@@ -1232,7 +1187,6 @@ struct Step {
   Values changes; // filled in from the writes below
 };
 
-// The writes of AFshReadsBackEverySetting after its standard write, and what the FSH answered to each.
 std::vector<Step> read_back_steps() {
   auto const real = [](char const *id, double value) { return Values{{Id{id}, Value{value}}}; };
   auto const flag = [](char const *id, bool value) { return Values{{Id{id}, Value{value}}}; };
@@ -1277,7 +1231,7 @@ std::vector<Step> read_back_steps() {
   changes.push_back(flag("continuous", true));
   changes.push_back(text("mode", "analyzer"));
   changes.push_back(Values{{Id{"sweep.center"}, Value{433.92e6}}, {Id{"sweep.span"}, Value{30e9}}});
-  // what, results, changed ids: from the hardware log of the recorded run
+  // What, results, changed ids: from the hardware log of the recorded run.
   std::vector<Step> steps{
       {"center", {{Outcome::applied, Value{433500000.0}}}, {"sweep.center", "sweep.start", "sweep.stop"}, {}},
       {"span", {{Outcome::applied, Value{4e+06}}}, {"sweep.start", "sweep.stop", "sweep.span", "sweep_time"}, {}},
@@ -1336,7 +1290,7 @@ std::vector<Step> read_back_steps() {
   return steps;
 }
 
-// Replays AFshReadsBackEverySetting: open, the standard write, then every step; returns each step's report and the sequence before it.
+// Each step's report and the sequence before it.
 struct ReadBack {
   std::vector<WriteReport> reports;
   std::vector<std::uint64_t> before;
@@ -1360,8 +1314,7 @@ ReadBack replay_read_back() {
   return out;
 }
 
-// `max_input_level` is +30 dBm from 10 dB attenuation up and +20 dBm below it; the recorded writes cross the threshold
-// downward (10 to 5 dB) and upward again (auto, then 10 dB).
+// +30 dBm from 10 dB attenuation up and +20 dBm below; the recorded writes cross the threshold both ways.
 TEST(Fsh, AnFshMaximumInputFollowsTheAttenuation) {
   auto const run = replay_read_back();
   ASSERT_EQ(run.reports.size(), run.steps.size());
@@ -1471,14 +1424,14 @@ TEST(Fsh, AnFshWriteThePluginRefusesSendsNothing) {
   Session session{"AFshOpens"};
   ASSERT_TRUE(session.ok()) << session.message();
   auto const first = session.log().size();
-  // The refused mode value is `other`: only the analyzer and the network analyzer modes can be entered.
+  // Only the analyzer and the network analyzer modes can be entered.
   Values const changes{{Id{"mode"}, Value{std::string{"other"}}},
                        {Id{"options"}, Value{std::string{"x"}}},
                        {Id{"foo"}, Value{1.0}},
                        {Id{"rbw"}, Value{std::string{"x"}}},
-                       {Id{"unit.power"}, Value{std::string{"DUVM"}}},    // a field unit is not one of the choices
-                       {Id{"trigger.source"}, Value{std::string{"xyz"}}}, // not one of the trigger sources
-                       {Id{"gps.correction"}, Value{1.0}},                // a read-only value
+                       {Id{"unit.power"}, Value{std::string{"DUVM"}}}, // a field unit is not one of the choices
+                       {Id{"trigger.source"}, Value{std::string{"xyz"}}},
+                       {Id{"gps.correction"}, Value{1.0}}, // a read-only value
                        {Id{"correction.transducer[1].select"}, Value{std::string{"NOPE.pritrd"}}}};
   auto const report = session.write(changes);
   ASSERT_EQ(report.results.size(), changes.size());
@@ -1509,8 +1462,6 @@ TEST(Fsh, AnFshCoercesThePointsToTheOnesItSweeps) {
   EXPECT_EQ(session.log().size(), first) << "the plugin sent or read something";
 }
 
-// The network analyzer mode's ids are not offered in the analyzer mode; the write is rejected with the mode's message
-// and sends nothing.
 TEST(Fsh, AnFshRefusesTheNetworkAnalyzerIdsInTheAnalyzerMode) {
   Session session{"AFshOpens"};
   ASSERT_TRUE(session.ok()) << session.message();
@@ -1530,7 +1481,6 @@ TEST(Fsh, AnFshRefusesTheNetworkAnalyzerIdsInTheAnalyzerMode) {
   EXPECT_EQ(report.settings_sequence, 1U);
 }
 
-// The display range writes and reads back as field 21 of the settings query; it shapes no data, so the sequence stands.
 TEST(Fsh, AnFshWritesAndReadsBackTheDisplayRange) {
   Session session{"AFshWritesAndReadsBackTheDisplayRange"};
   ASSERT_TRUE(session.ok()) << session.message();
@@ -1542,14 +1492,13 @@ TEST(Fsh, AnFshWritesAndReadsBackTheDisplayRange) {
   ASSERT_EQ(report.results.size(), 1U);
   EXPECT_EQ(report.results[0].outcome, Outcome::applied) << report.results[0].message;
   EXPECT_DOUBLE_EQ(std::get<double>(report.results[0].value), 50.0);
-  EXPECT_EQ(report.settings_sequence, 1U); // the display range shapes no data: the sequence stands
+  EXPECT_EQ(report.settings_sequence, 1U); // the display range shapes no data
   EXPECT_EQ(session.log().writes_from(first), (std::vector<std::string>{"DISP:TRAC:Y 50\n", settings_query_text}));
   ASSERT_EQ(report.changed.size(), 1U);
   EXPECT_EQ(report.changed[0].first, Id{"display.range"});
   EXPECT_DOUBLE_EQ(std::get<double>(report.changed[0].second), 50.0);
   auto const after = session.read({Id{"display.range"}}); // the hardware test reads it back before restoring
   EXPECT_DOUBLE_EQ(std::get<double>(*find(after, "display.range")), 50.0);
-  // What the session read at its start goes back and reads back.
   auto const restore = session.write({{Id{"display.range"}, Value{range0}}});
   ASSERT_EQ(restore.results.size(), 1U);
   EXPECT_EQ(restore.results[0].outcome, Outcome::applied) << restore.results[0].message;
@@ -1558,8 +1507,7 @@ TEST(Fsh, AnFshWritesAndReadsBackTheDisplayRange) {
   EXPECT_DOUBLE_EQ(std::get<double>(*find(back, "display.range")), range0);
 }
 
-// The open reads the unit the instrument holds (field 22 of the settings query) and writes none — the replay proves it,
-// for every write must equal the next recorded line.
+// The replay proves that the open writes no unit: every write must equal the next recorded line.
 TEST(Fsh, AnFshReadsTheLevelUnitAtOpen) {
   Session session{"AFshWritesAndReadsBackTheLevelUnit"};
   ASSERT_TRUE(session.ok()) << session.message();
@@ -1578,9 +1526,7 @@ TEST(Fsh, AnFshReadsTheLevelUnitAtOpen) {
   }
 }
 
-// A write of the unit applies and reads back, is a schema change with the converted ref_level in changed, and the
-// frames carry the selected unit; the DBM frame is the reference the dBµV one follows. The calls run in the hardware
-// test's order: standard write, the read, the five unit writes each with a frame.
+// In the hardware test's order.
 TEST(Fsh, AnFshWritesTheLevelUnitAndTheSchemaChanges) {
   Session session{"AFshWritesAndReadsBackTheLevelUnit"};
   ASSERT_TRUE(session.ok()) << session.message();
@@ -1641,8 +1587,8 @@ TEST(Fsh, AnFshWritesTheLevelUnitAndTheSchemaChanges) {
   EXPECT_EQ(dbuv_frame.settings_sequence, report.settings_sequence);
   EXPECT_NEAR(frame_median(dbuv_frame), dbm_median + 106.99, 3.0) << "the trace comes in the selected unit";
 
-  // The range keeps following the unit. The DBMV write only keeps the replay in the recording's order; in V the limits
-  // are the linear conversion of the −120 and 30 dBm ends.
+  // The DBMV write only keeps the replay in the recording's order. In V the limits are the linear conversion of the −120 and
+  // 30 dBm ends.
   auto const dbmv_report = session.write({{Id{"unit.power"}, Value{std::string{"DBMV"}}}});
   ASSERT_EQ(dbmv_report.results.size(), 1U);
   EXPECT_EQ(dbmv_report.results[0].outcome, Outcome::applied) << dbmv_report.results[0].message;
@@ -1666,9 +1612,7 @@ TEST(Fsh, AnFshWritesTheLevelUnitAndTheSchemaChanges) {
   }
 }
 
-// The open reads the transducer catalog and the state in its order, and the targeted read of the six ids queries the
-// state only — no MMEM in its writes. The refresh's own re-read of the catalog is
-// AnFshFullReadReReadsTheTransducerCatalog below.
+// The refresh's own re-read of the catalog is AnFshFullReadReReadsTheTransducerCatalog.
 TEST(Fsh, AnFshTransducerCatalogIsReadAtOpen) {
   Session session{"AFshSelectsAndSwitchesATransducerFactor"};
   ASSERT_TRUE(session.ok()) << session.message();
@@ -1690,7 +1634,7 @@ TEST(Fsh, AnFshTransducerCatalogIsReadAtOpen) {
   auto const sent = session.log().writes_from(0);
   ASSERT_GE(sent.size(), open_head.size());
   EXPECT_TRUE(std::equal(open_head.begin(), open_head.end(), sent.begin())) << "the open sent its reads out of order";
-  // The recording's own catalog (83 pritrd, 4 sectrd, 5 isotrd), taken from its MMEM:CAT? reply.
+  // 83 pritrd, 4 sectrd, 5 isotrd, from the recording's MMEM:CAT? reply.
   std::string const catalog_reply = [&] {
     auto const &entries = session.log().entries();
     for(std::size_t const index : std::views::iota(std::size_t{1}, entries.size())) {
@@ -1720,7 +1664,7 @@ TEST(Fsh, AnFshTransducerCatalogIsReadAtOpen) {
   check("1", primaries);
   check("2", secondaries);
   auto const mark = session.log().size();
-  auto const targeted = session.read(transducer_ids()); // the targeted read: the state queries only, no new catalog
+  auto const targeted = session.read(transducer_ids()); // the state queries only, no new catalog
   auto const targeted_sent = session.log().writes_from(mark);
   std::vector<std::string> const targeted_expected{"CORR:TRAN1:SEL?\n", "CORR:TRAN2:SEL?\n",
                                                    "CORR:TRAN1:STAT?;:CORR:TRAN1:UNIT?;:CORR:TRAN2:STAT?;:CORR:TRAN2:UNIT?\n"};
@@ -1731,10 +1675,8 @@ TEST(Fsh, AnFshTransducerCatalogIsReadAtOpen) {
   }
 }
 
-// The read of every id re-reads the catalog and the state in the open's order, and the selection is matched against the
-// catalog that read got. The recording drops HE200A-500-3000 from the refresh's MMEM:CAT? reply: the refresh then
-// reports the label as the device answered it, where the open's catalog names the file and a read gives
-// HE200A-500-3000.pritrd.
+// The recording drops HE200A-500-3000 from the refresh's MMEM:CAT? reply: the selection is matched against the catalog that
+// read got.
 TEST(Fsh, AnFshFullReadReReadsTheTransducerCatalog) {
   Session session{"AFshOpens.catalogchange"};
   ASSERT_TRUE(session.ok()) << session.message();
@@ -1762,8 +1704,6 @@ TEST(Fsh, AnFshFullReadReReadsTheTransducerCatalog) {
   EXPECT_EQ(std::get<std::string>(*find(values, "correction.transducer[2].select")), "FSH-Z38.sectrd");
 }
 
-// With both SEL? replies "" the open sent no state queries, the values carry no selection, and a .state write is
-// rejected and sends nothing.
 TEST(Fsh, AnFshOpensWithNothingSelectedSendsNoStateQueries) {
   Session session{"AFshOpens.notransducers"};
   ASSERT_TRUE(session.ok()) << session.message();
@@ -1788,8 +1728,7 @@ TEST(Fsh, AnFshOpensWithNothingSelectedSendsNoStateQueries) {
   EXPECT_EQ(session.log().size(), mark) << "the rejected write sent or read something";
 }
 
-// The hardware test's calls on the transducers: found values, the .select write, the combined write (SEL → ON →
-// UNIT:POW DUVM), the frame in the factor's unit, the state off, the secondary, the restore.
+// In the hardware test's order.
 TEST(Fsh, AFshSelectsATransducerFactorAndSwitchesItOn) {
   Session session{"AFshSelectsAndSwitchesATransducerFactor"};
   ASSERT_TRUE(session.ok()) << session.message();
@@ -1805,7 +1744,7 @@ TEST(Fsh, AFshSelectsATransducerFactorAndSwitchesItOn) {
   EXPECT_DOUBLE_EQ(std::get<double>(*find(level, "ref_level")), -30.0);
   EXPECT_EQ(std::get<std::string>(*find(level, "unit.power")), "DBM");
 
-  // The selection write: applied, the written file name read back, no schema change (the axis stands).
+  // The written file name reads back, and the schema does not change: the axis stands.
   auto const select_mark = session.log().size();
   auto const sel_report = session.write({{Id{"correction.transducer[1].select"}, Value{std::string{"HE200A-500-3000.pritrd"}}}});
   ASSERT_EQ(sel_report.results.size(), 1U);
@@ -1816,7 +1755,7 @@ TEST(Fsh, AFshSelectsATransducerFactorAndSwitchesItOn) {
                                                  settings_query_text};
   EXPECT_EQ(session.log().writes_from(select_mark), select_expected);
 
-  // The combined write, the reverse of the plugin's command order: SEL before ON before UNIT:POW DUVM.
+  // The reverse of the plugin's command order: SEL before ON before UNIT:POW DUVM.
   auto const combo_mark = session.log().size();
   auto const combo = session.write({{Id{"unit.power"}, Value{std::string{"DUVM"}}},
                                     {Id{"correction.transducer[1].state"}, Value{true}},
@@ -1848,7 +1787,7 @@ TEST(Fsh, AFshSelectsATransducerFactorAndSwitchesItOn) {
   EXPECT_EQ(level_parameter.unit, "dBµV/m");
   EXPECT_TRUE(level_parameter.ranges.empty()) << "the field units have no range";
 
-  // One continuous frame whose channel unit is dBµV/m and whose provenance carries the six transducer ids.
+  // The channel's unit is dBµV/m and the provenance carries the six transducer ids.
   auto frame_sink = session.fresh_sink();
   frame_sink.idle_after_frames(1);
   ASSERT_TRUE(session.device().acquire(frame_sink).has_value());
@@ -1873,7 +1812,7 @@ TEST(Fsh, AFshSelectsATransducerFactorAndSwitchesItOn) {
   auto const unit_back = session.read({Id{"unit.power"}});
   EXPECT_EQ(std::get<std::string>(*find(unit_back, "unit.power")), "DBM") << "the factor off restores the axis";
 
-  // The secondary FSH-Z38: select, on, off; the axis stays.
+  // The secondary FSH-Z38; the axis stays.
   auto const second_select = session.write({{Id{"correction.transducer[2].select"}, Value{std::string{"FSH-Z38.sectrd"}}}});
   ASSERT_EQ(second_select.results.size(), 1U);
   EXPECT_EQ(second_select.results[0].outcome, Outcome::applied) << second_select.results[0].message;
@@ -1887,8 +1826,7 @@ TEST(Fsh, AFshSelectsATransducerFactorAndSwitchesItOn) {
   ASSERT_EQ(second_off.results.size(), 1U);
   EXPECT_EQ(second_off.results[0].outcome, Outcome::applied) << second_off.results[0].message;
 
-  // Restore what the session found: the selection found — re-selected when it is a catalog id — and the state, the
-  // unit.power and the ref_level found at the start.
+  // As the session found them; the selection only when it is a catalog id.
   auto const restore1 = session.write(
       {{Id{"correction.transducer[1].select"}, Value{std::string{"HE200A-500-3000.pritrd"}}}, {Id{"correction.transducer[1].state"}, Value{false}}});
   ASSERT_EQ(restore1.results.size(), 2U);
@@ -1906,7 +1844,7 @@ TEST(Fsh, AFshSelectsATransducerFactorAndSwitchesItOn) {
   for(auto const &result : restore3.results) {
     EXPECT_EQ(result.outcome, Outcome::applied) << result.id << ": " << result.message;
   }
-  // The restored read of the hardware test: the two selections and states plus the axis it restores (the settings query).
+  // The two selections and states plus the axis (the settings query).
   std::vector<Id> restore_watch = transducer_ids();
   restore_watch.emplace_back("unit.power");
   restore_watch.emplace_back("ref_level");
@@ -1921,8 +1859,7 @@ TEST(Fsh, AFshSelectsATransducerFactorAndSwitchesItOn) {
   EXPECT_DOUBLE_EQ(std::get<double>(*find(restored, "ref_level")), -30.0);
 }
 
-// An edge entry that would leave the span negative collapses the window onto the written edge, 10 Hz the smallest span
-// the FSH accepts; the read-back equals the collapsed window.
+// 10 Hz is the smallest span the FSH accepts.
 TEST(Fsh, AnFshWindowWithStartAboveStopIsCoerced) {
   Session session{"AFshCoercesAWindowWithStartAboveStop"};
   ASSERT_TRUE(session.ok()) << session.message();
@@ -1939,7 +1876,7 @@ TEST(Fsh, AnFshWindowWithStartAboveStopIsCoerced) {
   auto const sent = session.log().writes_from(first);
   ASSERT_EQ(sent.size(), 4U);
   EXPECT_EQ(sent[0], "FREQ:MODE SWE\n");    // the window write puts the instrument in the mode it needs
-  EXPECT_EQ(sent[1], "FREQ:SPAN 10.000\n"); // the window collapses onto the written edge, span 10 Hz
+  EXPECT_EQ(sent[1], "FREQ:SPAN 10.000\n"); // onto the written edge, span 10 Hz
   EXPECT_TRUE(sent[2].starts_with("FREQ:CENT "));
   EXPECT_EQ(sent[3], settings_query_text);
   auto const collapsed = session.read({Id{"sweep.start"}, Id{"sweep.stop"}});
@@ -1958,7 +1895,7 @@ TEST(Fsh, AnFshWindowWithStartAboveStopIsCoerced) {
   EXPECT_DOUBLE_EQ(std::get<double>(*find(low, "sweep.start")), start0 - 10);
   EXPECT_DOUBLE_EQ(std::get<double>(*find(low, "sweep.stop")), start0);
 
-  // A negative sweep.span rejects every window entry and sends no window command.
+  // A negative span rejects every window entry and sends no window command.
   auto const third_mark = session.log().size();
   auto const negative = session.write({{Id{"sweep.span"}, Value{-5e6}}});
   ASSERT_EQ(negative.results.size(), 1U);
@@ -1966,7 +1903,6 @@ TEST(Fsh, AnFshWindowWithStartAboveStopIsCoerced) {
   EXPECT_NE(negative.results[0].message.find("the window must end above its start"), std::string::npos);
   EXPECT_EQ(session.log().size(), third_mark) << "the rejected write sent something";
 
-  // The window goes back to what the session found.
   auto const restore = session.write({{Id{"sweep.start"}, Value{start0}}, {Id{"sweep.stop"}, Value{stop0}}});
   ASSERT_EQ(restore.results.size(), 2U);
   for(auto const &result : restore.results) {
@@ -1977,9 +1913,7 @@ TEST(Fsh, AnFshWindowWithStartAboveStopIsCoerced) {
   EXPECT_DOUBLE_EQ(std::get<double>(*find(back, "sweep.stop")), stop0);
 }
 
-// The continuous status poll reads the flags, the two display values and the unit in one round trip; the poll that
-// reads a front-panel change reports it through changed with the sequence raised by one and calls schema_changed for
-// the unit, the next reports nothing. The hardware session of the same name holds the watches the replay runs.
+// The poll reads the flags, the display values and the unit in one round trip.
 TEST(Fsh, AnFshContinuousStatusPollReportsADisplayChange) {
   FshOptions options = Session::default_options();
   options.status_interval = 300ms; // the hardware test's value
@@ -1999,8 +1933,7 @@ TEST(Fsh, AnFshContinuousStatusPollReportsADisplayChange) {
   ASSERT_EQ(frames.size(), 1U);
   auto const sequence = frames[0].settings_sequence;
 
-  // The hardware session changed DISP:TRAC:Y:RLEV to -40, DISP:TRAC:Y to 80 and UNIT:POW to DBUV on a second
-  // connection between the watches; the recording's second poll answers the changed values.
+  // The hardware session changed DISP:TRAC:Y:RLEV to -40, DISP:TRAC:Y to 80 and UNIT:POW to DBUV on a second connection.
   std::this_thread::sleep_for(400ms);
   auto middle = session.fresh_sink();
   middle.idle_after_frames(1);
@@ -2033,9 +1966,7 @@ TEST(Fsh, AnFshContinuousStatusPollReportsADisplayChange) {
   ASSERT_EQ(third.frames().size(), 1U);
 }
 
-// The GPS read. With the receiver off the open ends with the state line and sends no position query, and the values
-// carry the state line's correction and no position; the read of every id holds the same. The bench's state
-// (2026-12-13): receiver off, not connected, `CORR:FREQ?` answers `1`.
+// With the receiver off no position query goes.
 TEST(Fsh, AnFshOpenWithTheReceiverOffSendsNoPositionQuery) {
   Session session{"AFshOpens"};
   ASSERT_TRUE(session.ok()) << session.message();
@@ -2060,8 +1991,6 @@ TEST(Fsh, AnFshOpenWithTheReceiverOffSendsNoPositionQuery) {
       << "the read sent a position query while the receiver is off";
 }
 
-// The receiver on without a GPS receiver connected: the open and the read send the state line and no position query,
-// and the values carry no position.
 TEST(Fsh, AnFshOpenWithTheReceiverOnAndNoConnectionSendsNoPositionQuery) {
   Session session{"AFshOpens.gpson"};
   ASSERT_TRUE(session.ok()) << session.message();
@@ -2072,7 +2001,7 @@ TEST(Fsh, AnFshOpenWithTheReceiverOnAndNoConnectionSendsNoPositionQuery) {
   auto const mark = session.log().size();
   auto const values = session.read();
   EXPECT_EQ(std::get<bool>(*find(values, "gps.receiver")), true);
-  EXPECT_DOUBLE_EQ(std::get<double>(*find(values, "gps.correction")), 1.0); // as the state line's reply holds it
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(values, "gps.correction")), 1.0); // the state line's third field
   EXPECT_EQ(std::get<std::string>(*find(values, "position.fix")), "none");
   EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(values, "position.latitude")));
   EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(values, "position.longitude")));
@@ -2083,8 +2012,7 @@ TEST(Fsh, AnFshOpenWithTheReceiverOnAndNoConnectionSendsNoPositionQuery) {
   EXPECT_TRUE(std::ranges::none_of(read_sent, [](auto const &written) { return written.starts_with("SYST:POS:VAL?"); }));
 }
 
-// The on-and-connected state with a fix (scripted — the bench cannot reach it): the open sends the state line and then
-// the position line, the values carry the fix and the coordinates, and the read of every id sends both lines again.
+// Scripted: the bench has no GPS receiver.
 TEST(Fsh, AnFshOpenWithTheReceiverOnAndConnectedReadsThePosition) {
   Session session{"AFshOpens.gpsfix"};
   ASSERT_TRUE(session.ok()) << session.message();
@@ -2106,8 +2034,6 @@ TEST(Fsh, AnFshOpenWithTheReceiverOnAndConnectedReadsThePosition) {
   EXPECT_EQ(read_sent.back(), gps_position_query_text) << "the read of every id sends both lines again";
 }
 
-// The continuous watch's polls write the twelve-value line and no position query while the receiver is off, and no
-// `changed` entry holds a position id.
 TEST(Fsh, AnFshPollSendsNoPositionQueryWhileTheReceiverIsOff) {
   FshOptions options = Session::default_options();
   options.status_interval = 300ms;
@@ -2135,9 +2061,7 @@ TEST(Fsh, AnFshPollSendsNoPositionQueryWhileTheReceiverIsOff) {
   }
 }
 
-// The same watch with the receiver on and connected from the first poll: every poll writes the twelve-value line and
-// then the position line, and the first poll's `changed` carries the receiver and the five position ids with the
-// scripted values; the sequence stands (the GPS values are no shapes_data).
+// Every poll writes the twelve-value line and then the position line.
 TEST(Fsh, AnFshPollSendsThePositionQueryWhenTheReceiverIsOnAndConnected) {
   FshOptions options = Session::default_options();
   options.status_interval = 300ms;
@@ -2167,9 +2091,6 @@ TEST(Fsh, AnFshPollSendsThePositionQueryWhenTheReceiverIsOnAndConnected) {
   EXPECT_EQ(changed[0].second, frames[0].settings_sequence) << "the sequence stands";
 }
 
-// The single-measurement poll with the receiver on and connected from its one poll: it writes INST?, the settings
-// query, the power queries, the GPS state line and then the position line, and no other position query; its `changed`
-// carries the receiver and the five position ids, and the sequence stands.
 TEST(Fsh, AnFshSingleMeasurementPollSendsThePositionQueryWhenTheReceiverIsOnAndConnected) {
   FshOptions options = Session::default_options();
   options.status_interval = 1000ms;
@@ -2195,8 +2116,7 @@ TEST(Fsh, AnFshSingleMeasurementPollSendsThePositionQueryWhenTheReceiverIsOnAndC
   EXPECT_EQ(changed[0].second, 1U) << "the sequence stands";
 }
 
-// The position copy resets when the fix is lost: the first read of every id holds the fix, and the watch's poll — whose
-// position reply is `VAL?` `0` — resets the copy to `none` without coordinates.
+// The poll's position reply is `VAL?` `0`.
 TEST(Fsh, AnFshReadResetsThePositionCopyWhenTheFixIsLost) {
   FshOptions options = Session::default_options();
   options.status_interval = 1000ms;
@@ -2222,9 +2142,7 @@ TEST(Fsh, AnFshReadResetsThePositionCopyWhenTheFixIsLost) {
   EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(changed[0].first, "position.satellites")));
 }
 
-// The receiver switch write: the write of `gps.receiver` sends the `SYST:POS:GPS` command, the state line read-back and
-// no settings query, is `applied` with the read-back and `changed` carrying the switch; the write of the found state
-// goes back the same way; the sequence never rises and no measurement is dropped.
+// The write sends the `SYST:POS:GPS` command, the state line read-back and no settings query.
 TEST(Fsh, AnFshWritesTheReceiverSwitchAndReadsItBack) {
   Session session{"AFshSwitchesTheGpsReceiverAndReadsBackItsState"};
   ASSERT_TRUE(session.ok()) << session.message();
@@ -2253,7 +2171,6 @@ TEST(Fsh, AnFshWritesTheReceiverSwitchAndReadsItBack) {
   EXPECT_EQ(session.log().count_writes("ABOR\n", ""), 0) << "no measurement is dropped";
 }
 
-// The frame's provenance carries the five `device.position` values with the fix the open read.
 TEST(Fsh, AnFshFrameProvenanceCarriesThePositionWithAValidFix) {
   Session session{"AFshSweepsOnce.gpsfix"};
   ASSERT_TRUE(session.ok()) << session.message();
@@ -2271,8 +2188,7 @@ TEST(Fsh, AnFshFrameProvenanceCarriesThePositionWithAValidFix) {
   EXPECT_EQ(std::get<std::int64_t>(*find(provenance, "position.satellites")), 8);
 }
 
-// Without a valid fix the frame's provenance holds the five position ids: `position.fix` `none`, the coordinates and
-// the satellites without a value.
+// `position.fix` is `none`, the coordinates and the satellites carry no value.
 TEST(Fsh, AnFshFrameProvenanceCarriesNoPositionValuesWithoutAValidFix) {
   Session session{"AFshSweepsOnce"};
   ASSERT_TRUE(session.ok()) << session.message();
@@ -2290,11 +2206,7 @@ TEST(Fsh, AnFshFrameProvenanceCarriesNoPositionValuesWithoutAValidFix) {
   EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(provenance, "position.satellites")));
 }
 
-// ---- the trigger source and slope, the input impedance and the reference source ----
-
-// The four settings read as the bench holds them, are written in one combined write in the reverse of the plugin's
-// command order — the commands still go in that order — and go back in it; every one shapes data, so the sequence rises
-// with each of the two writes.
+// The request is in the reverse of the plugin's command order. All four shape data.
 TEST(Fsh, AnFshWritesAndReadsBackTheTriggerAndTheImpedanceAndTheReference) {
   Session session{"AFshWritesAndReadsBackTheTriggerAndTheImpedanceAndTheReference"};
   ASSERT_TRUE(session.ok()) << session.message();
@@ -2318,7 +2230,7 @@ TEST(Fsh, AnFshWritesAndReadsBackTheTriggerAndTheImpedanceAndTheReference) {
   for(char const *id : {"trigger.source", "trigger.slope", "input_impedance", "clock.source"}) {
     EXPECT_NE(find(report.changed, id), nullptr) << "changed holds " << id;
   }
-  EXPECT_EQ(report.settings_sequence, 2U); // the four shape data: the sequence rises with the write, from its 1 at the open
+  EXPECT_EQ(report.settings_sequence, 2U); // the four shape data
   auto const second = session.log().size();
   auto const back = session.write({{Id{"trigger.source"}, Value{std::string{"free_run"}}},
                                    {Id{"trigger.slope"}, Value{std::string{"rising"}}},
@@ -2338,9 +2250,7 @@ TEST(Fsh, AnFshWritesAndReadsBackTheTriggerAndTheImpedanceAndTheReference) {
   EXPECT_EQ(std::get<std::string>(*find(read_back, "clock.source")), "internal");
 }
 
-// The continuous watch under an external trigger that never comes: its only writes are the mode check and INIT:CONT ON,
-// no query goes while it waits, its progress says "waiting for trigger", and the user's close ends the call within the
-// wait's stop-check slice.
+// The trigger never comes: the mode check and INIT:CONT ON are the only writes.
 TEST(Fsh, AnFshContinuousWatchWaitsForAnExternalTriggerAndDeliversNoFrame) {
   Session session{"AFshWaitsForAnExternalTriggerAndIsCancelled"};
   ASSERT_TRUE(session.ok()) << session.message();
@@ -2368,10 +2278,7 @@ TEST(Fsh, AnFshContinuousWatchWaitsForAnExternalTriggerAndDeliversNoFrame) {
   session.write({{Id{"continuous"}, Value{false}}}); // the instrument leaves the watch's sweep state
 }
 
-// The single measurement runs under the user's trigger source — TRIG:SOUR EXT is one of its unchecked writes — and
-// waits for the trigger like the watch does: the recording's polls are the only queries it writes, no trace query goes
-// while the FSH waits, and the progress says "waiting for trigger". The source found back drops the waiting measurement
-// with its ABOR.
+// TRIG:SOUR EXT is one of its unchecked writes; the recording's polls are the only queries while the FSH waits.
 TEST(Fsh, AnFshSingleMeasurementRunsUnderTheUsersTriggerSource) {
   FshOptions options = Session::default_options();
   options.poll_interval = FshOptions{}.poll_interval; // the wait is reported by time
@@ -2380,7 +2287,7 @@ TEST(Fsh, AnFshSingleMeasurementRunsUnderTheUsersTriggerSource) {
   std::vector<Id> const wanted{Id{"trigger.source"}, Id{"trigger.slope"}, Id{"input_impedance"}, Id{"clock.source"}};
   session.read(wanted);
   session.write({{Id{"trigger.source"}, Value{std::string{"external"}}}});
-  // The recording's watch comes first: the session follows the hardware test's calls so that the replay stays in step.
+  // The recording's watch comes first, so that the replay stays in step.
   auto watch = session.fresh_sink();
   watch.close_in(300ms);
   auto const watch_done = session.device().acquire(watch);
@@ -2415,17 +2322,11 @@ TEST(Fsh, AnFshSingleMeasurementRunsUnderTheUsersTriggerSource) {
   EXPECT_EQ(std::get<std::string>(*find(restored, "trigger.source")), "free_run");
 }
 
-// ---- the five minor settings and the three device marker results ---- The six tests below replay the recordings of
-// the two marker hardware tests (AFshWritesAndReadsBackTheMinorSettings and AFshReadsTheDeviceMarkerResults).
-
-// The save line: the five marker values one round trip, and the four result queries.
+// The five marker values in one round trip, and the four result queries.
 constexpr char const *marker_save_query_text =
     "CALC:MARK1:STAT?;:CALC:MARK1:COUN:STAT?;:CALC:MARK1:FUNC:NOIS:STAT?;:CALC:MARK1:FUNC:NDBD:STAT?;:CALC:MARK1:FUNC:NDBD?\n";
 
-// The hardware test's calls in its order on the minor settings recording: each of the five alone — the sequence rising
-// for the two shapes_data ones alone — the combined write in the reverse of the plugin's command order with its
-// commands in that order, the out-of-range writes rejected with the queue messages keeping their values, and the found
-// values back.
+// In the hardware test's order.
 TEST(Fsh, AnFshWritesAndReadsBackTheMinorSettings) {
   Session session{"AFshWritesAndReadsBackTheMinorSettings"};
   ASSERT_TRUE(session.ok()) << session.message();
@@ -2441,8 +2342,7 @@ TEST(Fsh, AnFshWritesAndReadsBackTheMinorSettings) {
   EXPECT_EQ(standard.results.size(), 12U);
   std::uint64_t const sequence0 = standard.settings_sequence;
 
-  // Each setting alone: applied with the read-back, changed carrying it; only the two shapes_data writes raise the
-  // sequence.
+  // Only the two shapes_data writes raise the sequence.
   auto const offset_mark = session.log().size();
   auto const offset_report = session.write({{Id{"freq.offset"}, Value{1000.0}}});
   ASSERT_EQ(offset_report.results.size(), 1U);
@@ -2451,7 +2351,7 @@ TEST(Fsh, AnFshWritesAndReadsBackTheMinorSettings) {
   EXPECT_NE(find(offset_report.changed, "freq.offset"), nullptr);
   EXPECT_EQ(offset_report.settings_sequence, sequence0 + 1);
   EXPECT_EQ(session.log().writes_from(offset_mark), (std::vector<std::string>{"FREQ:OFFS 1000.000\n", settings_query_text}));
-  // The window replies carry the offset while it is set — the read's window values follow the read-back center.
+  // The window replies carry the offset while it is set.
   auto const window = session.read({Id{"sweep.start"}, Id{"sweep.stop"}, Id{"sweep.center"}});
   EXPECT_DOUBLE_EQ(std::get<double>(*find(window, "sweep.center")), 433.92e6 + 1000.0);
 
@@ -2491,7 +2391,7 @@ TEST(Fsh, AnFshWritesAndReadsBackTheMinorSettings) {
   EXPECT_EQ(level_report.settings_sequence, sequence0 + 2) << "the trigger level is shapes_data";
   EXPECT_EQ(session.log().writes_from(level_mark), (std::vector<std::string>{"TRIG:LEV:VID 30\n", settings_query_text}));
 
-  // One combined write in the reverse of the plugin's command order: the commands still go in that order.
+  // In the reverse of the plugin's command order: the commands still go in that order.
   auto const combined_mark = session.log().size();
   auto const combined = session.write({{Id{"trigger.level"}, Value{40.0}},
                                        {Id{"display.ref_position"}, Value{6.0}},
@@ -2507,7 +2407,7 @@ TEST(Fsh, AnFshWritesAndReadsBackTheMinorSettings) {
             (std::vector<std::string>{"FREQ:OFFS 2000.000\n", "FREQ:CENT:STEP 500000.000\n", "DISP:TRAC:Y:SPAC LOG\n", "DISP:TRAC:Y:RPOS 6\n",
                                       "TRIG:LEV:VID 40\n", settings_query_text}));
 
-  // The out-of-range writes are rejected with the recorded queue messages and keep their values.
+  // Rejected with the recorded queue messages, the values kept.
   for(auto const &[id, value, command] : {std::tuple{Id{"freq.offset"}, Value{200e9}, "FREQ:OFFS 200000000000.000\n"},
                                           {Id{"trigger.level"}, Value{150.0}, "TRIG:LEV:VID 150\n"},
                                           {Id{"sweep.center_step"}, Value{0.5}, "FREQ:CENT:STEP 0.500\n"},
@@ -2526,7 +2426,6 @@ TEST(Fsh, AnFshWritesAndReadsBackTheMinorSettings) {
   EXPECT_EQ(std::get<std::string>(*find(kept, "display.scale")), "log");
   EXPECT_DOUBLE_EQ(std::get<double>(*find(kept, "trigger.level")), 40.0);
 
-  // The found values go back and read back.
   auto const back = session.write({{Id{"freq.offset"}, Value{offset0}},
                                    {Id{"sweep.center_step"}, Value{step0}},
                                    {Id{"display.ref_position"}, Value{position0}},
@@ -2544,8 +2443,7 @@ TEST(Fsh, AnFshWritesAndReadsBackTheMinorSettings) {
   EXPECT_DOUBLE_EQ(std::get<double>(*find(read_back, "trigger.level")), level0);
 }
 
-// The runs that send nothing are refused before anything goes: an unknown action, a missing or no finite `frequency`, a
-// missing `db`, and the zero-span refusal naming the frequency window (the recording's span 0 write holds the state).
+// An unknown action, a missing or no finite `frequency`, a missing `db`, and zero span.
 TEST(Fsh, AnFshMarkerActionRefusesWhatItCannotRun) {
   Session session{"AFshReadsTheDeviceMarkerResults"};
   ASSERT_TRUE(session.ok()) << session.message();
@@ -2568,7 +2466,7 @@ TEST(Fsh, AnFshMarkerActionRefusesWhatItCannotRun) {
   EXPECT_EQ(missing_db.error().code, Code::invalid_argument);
   EXPECT_NE(missing_db.error().message.find("db"), std::string::npos) << missing_db.error().message;
   EXPECT_EQ(session.log().writes_from(mark), std::vector<std::string>{}) << "the refused runs sent nothing";
-  // The recording's session runs to its span-0 write; the refusal there sends nothing either.
+  // The recording's session runs to its span-0 write.
   session.write(standard_write());
   auto const counter = session.device().run("frequency_counter", {{Id{"frequency"}, Value{433.92e6}}}, session.sink());
   ASSERT_TRUE(counter.has_value()) << counter.error().message;
@@ -2586,8 +2484,7 @@ TEST(Fsh, AnFshMarkerActionRefusesWhatItCannotRun) {
   session.write({{Id{"sweep.span"}, Value{2e6}}});
 }
 
-// The hardware test's calls in its order on the counter recording: the save line, marker on and placed, the function
-// on, the sweep synchronised to its end, the count query and the restore — and no count query while the counter is off.
+// In the hardware test's order.
 TEST(Fsh, AnFshRunsTheFrequencyCounterAction) {
   Session session{"AFshReadsTheDeviceMarkerResults"};
   ASSERT_TRUE(session.ok()) << session.message();
@@ -2611,8 +2508,7 @@ TEST(Fsh, AnFshRunsTheFrequencyCounterAction) {
   for(std::size_t const index : std::views::iota(std::size_t{6}, count_at)) {
     EXPECT_EQ(writes[index], "*ESR?\n") << "only the polls between the INIT and the count query";
   }
-  // The restore: the marker state, the three function states and the distance as found — the N dB distance before its
-  // state, as the switch-on goes — then the sweep state.
+  // The N dB distance goes before its state, as at the switch-on.
   EXPECT_EQ(writes.back(), "INIT:CONT ON\n");
   EXPECT_EQ(writes[writes.size() - 2], "CALC:MARK1:FUNC:NDBD:STAT OFF\n");
   std::vector<std::string> const restore{"CALC:MARK1 OFF\n", "CALC:MARK1:COUN OFF\n", "CALC:MARK1:FUNC:NOIS OFF\n", "CALC:MARK1:FUNC:NDBD 3\n",
@@ -2620,12 +2516,11 @@ TEST(Fsh, AnFshRunsTheFrequencyCounterAction) {
   for(std::size_t const offset : std::views::iota(std::size_t{0}, restore.size())) {
     EXPECT_EQ(writes[writes.size() - 6 + offset], restore[offset]) << "the restore writes";
   }
-  // The count query goes only after the counter is on; the recording's answers pin how many go.
+  // The recording's answers pin how many go.
   EXPECT_GE(session.log().count_writes("CALC:MARK1:COUN:FREQ?\n", "", mark), 1);
 }
 
-// The noise marker action's sequence — the function on, one result query after the sweep, the density in the level unit
-// per Hz — and the restore as the counter's.
+// The density is in the level unit per Hz.
 TEST(Fsh, AnFshRunsTheNoiseMarkerAction) {
   Session session{"AFshReadsTheDeviceMarkerResults"};
   ASSERT_TRUE(session.ok()) << session.message();
@@ -2656,8 +2551,7 @@ TEST(Fsh, AnFshRunsTheNoiseMarkerAction) {
   EXPECT_EQ(result_unit->results[0].unit, "") << "the density's unit is the level unit per Hz";
 }
 
-// The N dB down action — the distance and the switch on before the sweep, the two crossings from FREQ? and the
-// bandwidth from RES?, each sentinel landing as no value — and the found distance back.
+// The two crossings come from FREQ? and the bandwidth from RES?; a sentinel is no value.
 TEST(Fsh, AnFshRunsTheNdbDownAction) {
   Session session{"AFshReadsTheDeviceMarkerResults"};
   ASSERT_TRUE(session.ok()) << session.message();
@@ -2694,9 +2588,7 @@ TEST(Fsh, AnFshRunsTheNdbDownAction) {
   EXPECT_EQ(writes[writes.size() - 3], "CALC:MARK1:FUNC:NDBD 3\n") << "the found distance goes back before the state";
 }
 
-// The cancel at the first stop check after the action's first *ESR? write ends the call with cancelled; after it the
-// spy holds the ABOR and the restore writes alone — no result query — and the device object destroys with nothing
-// pending.
+// At the first stop check after the action's first *ESR?.
 TEST(Fsh, AnFshMarkerActionCancelledDuringItsSweepAbortsAndRestores) {
   Session session{"AFshReadsTheDeviceMarkerResults"};
   ASSERT_TRUE(session.ok()) << session.message();
@@ -2724,12 +2616,10 @@ TEST(Fsh, AnFshMarkerActionCancelledDuringItsSweepAbortsAndRestores) {
   EXPECT_EQ(writes[abort_at + 6], "INIT:CONT ON\n") << "the restore ends with the sweep state";
   EXPECT_EQ(session.log().count_writes("ABOR\n", "", mark), 1);
   auto device = session.take();
-  device.reset(); // the destructor writes nothing: no pending measurement, no REAL,32, no sweep state of its own
+  device.reset(); // no pending measurement, no REAL,32, no sweep state of its own
   EXPECT_EQ(session.log().count_writes("ABOR\n", "", mark), 1);
 }
 
-// The frame's provenance carries the four settings as the session found them — every shapes_data frame does, and these
-// four are shapes_data.
 TEST(Fsh, AnFshFrameProvenanceCarriesTheTriggerAndImpedanceAndReference) {
   Session session{"AFshSweepsOnce"};
   ASSERT_TRUE(session.ok()) << session.message();
@@ -2746,8 +2636,7 @@ TEST(Fsh, AnFshFrameProvenanceCarriesTheTriggerAndImpedanceAndReference) {
   EXPECT_EQ(std::get<std::string>(*find(provenance, "clock.source")), "internal");
 }
 
-// The 75 Ω setting corrects the levels: the two frames' medians differ by more than 1 dB and the second frame's
-// provenance carries the impedance.
+// The 75 Ω setting corrects the levels: the medians differ by more than 1 dB.
 TEST(Fsh, AnFshWritesTheImpedanceAndTheLevelsFollow) {
   Session session{"AFshWritesTheImpedanceAndTheLevelsFollow"};
   ASSERT_TRUE(session.ok()) << session.message();
@@ -2755,7 +2644,7 @@ TEST(Fsh, AnFshWritesTheImpedanceAndTheLevelsFollow) {
   auto const found = session.read({Id{"input_impedance"}});
   double const impedance0 = std::get<double>(*find(found, "input_impedance"));
   EXPECT_DOUBLE_EQ(impedance0, 50.0);
-  session.write({{Id{"input_impedance"}, Value{50.0}}}); // the test writes the impedance its assertions need
+  session.write({{Id{"input_impedance"}, Value{50.0}}}); // the impedance the assertions need
   auto const measure = [&] {
     auto sink = session.fresh_sink();
     sink.idle_after_frames(1);
@@ -2773,12 +2662,10 @@ TEST(Fsh, AnFshWritesTheImpedanceAndTheLevelsFollow) {
   auto const &provenance = frames75[0].provenance;
   ASSERT_NE(find(provenance, "input_impedance"), nullptr);
   EXPECT_DOUBLE_EQ(std::get<double>(*find(provenance, "input_impedance")), 75.0);
-  session.write({{Id{"input_impedance"}, Value{impedance0}}}); // the impedance found back
+  session.write({{Id{"input_impedance"}, Value{impedance0}}});
   auto const back = session.read({Id{"input_impedance"}});
   EXPECT_DOUBLE_EQ(std::get<double>(*find(back, "input_impedance")), impedance0);
 }
-
-// ---- recorded sessions: sweeps ----
 
 TEST(Fsh, AnFshContinuousSweepBecomesAFrame) {
   Session session{"AFshSweepsOnce"};
@@ -2793,12 +2680,11 @@ TEST(Fsh, AnFshContinuousSweepBecomesAFrame) {
   ASSERT_GE(sent.size(), 6U);
   EXPECT_EQ(sent[0], "INST?\n");
   EXPECT_EQ(sent[1], "INIT:CONT ON\n");
-  EXPECT_EQ(sent[2], "FORM REAL,32\n"); // the watch holds the format: written once per watch, not per frame
-  // The trace query is asked again while the device's trace is not ready: the recorded session held empty or short
-  // blocks before its first full one.
+  EXPECT_EQ(sent[2], "FORM REAL,32\n"); // written once per watch, not per frame
+  // The trace is asked for again while the device's is not ready: the recorded session held empty or short blocks first.
   EXPECT_TRUE(std::all_of(sent.begin() + 3, sent.end() - 2, [](auto const &written) { return written == "TRAC:DATA? TRACE1\n"; }));
   EXPECT_EQ(sent[sent.size() - 2], "FORM ASC\n"); // the idle leaves the instrument in ASC
-  EXPECT_EQ(sent.back(), "INIT:CONT ON\n");       // the watch's sweep state ends at the front panel's normal state
+  EXPECT_EQ(sent.back(), "INIT:CONT ON\n");       // the front panel's normal state
   EXPECT_EQ(session.log().count_writes("*ESR?\n", ""), 0);
   EXPECT_EQ(session.log().count_writes("*CLS;:INIT;*OPC\n", ""), 0);
   auto const frames = sink.frames();
@@ -2834,13 +2720,13 @@ TEST(Fsh, AnFshCloseDuringAContinuousWatchLeavesTheInstrumentSweeping) {
   ASSERT_TRUE(session.ok()) << session.message();
   session.write(standard_write());
   auto sink = session.fresh_sink();
-  sink.stop_after("TRAC:DATA? TRACE1\n", 1, StopReason::close); // close while the first trace read is in progress
+  sink.stop_after("TRAC:DATA? TRACE1\n", 1, StopReason::close); // while the first trace read is in progress
   auto const done = session.device().acquire(sink);
   ASSERT_FALSE(done.has_value());
   EXPECT_EQ(done.error().code, Code::cancelled);
   EXPECT_TRUE(sink.frames().empty()) << "the pending read is left as it is";
   auto device = session.take();
-  device.reset(); // the destructor writes FORM ASC and INIT:CONT ON — the end of its watch
+  device.reset(); // the destructor writes FORM ASC and INIT:CONT ON, the end of its watch
   auto const entries = session.log().entries();
   ASSERT_GE(entries.size(), 2U);
   EXPECT_TRUE(entries[entries.size() - 2].write);
@@ -2890,9 +2776,8 @@ TEST(Fsh, AnFshSweepInZeroSpanAndWithAnAverage) {
   EXPECT_EQ(session.log().count_writes("TRIG:SOUR IMM\n", ""), 2) << "and the trigger source it needs";
 }
 
-// The phases of AFshSweepOfTenSecondsReportsProgress; each runs on the state the earlier ones left. As the hardware
-// test does, the session is a single-measurement one (`continuous` false) and every measurement is armed with
-// `single_sweep` — a call that sends nothing.
+// Each phase runs on the state the earlier ones left. `continuous` is false and every measurement is armed with
+// `single_sweep`, a call that sends nothing.
 struct TenSeconds {
   explicit TenSeconds(Session &borrowed) : session{borrowed} {}
 
@@ -2905,7 +2790,6 @@ struct TenSeconds {
     auto sink = session.fresh_sink();
     EXPECT_TRUE(session.device().run("single_sweep", {}, sink).has_value());
   }
-  // Phase 1: one frame.
   std::unique_ptr<TestSink> phase1() {
     arm();
     auto sink = std::make_unique<TestSink>(session.log_ptr());
@@ -2913,10 +2797,8 @@ struct TenSeconds {
     EXPECT_TRUE(session.device().acquire(*sink).has_value());
     return sink;
   }
-  // The pause of a phase: acquire returns after the count-th poll of the measurement and leaves it pending; count
-  // is the last poll the recording kept before the hardware test's next call (32 in phase 2, 33 in phase 3), or any
-  // earlier one (phase 4: the continuous-off write sends nothing, so the resumed call goes on polling where the
-  // pause left it).
+  // Acquire returns after the count-th poll and leaves the measurement pending; count is the last poll the recording kept before
+  // the hardware test's next call (32 in phase 2, 33 in phase 3), or an earlier one.
   void pause(int count) {
     arm();
     auto sink = session.fresh_sink();
@@ -2931,21 +2813,20 @@ struct TenSeconds {
     EXPECT_TRUE(session.device().acquire(sink).has_value());
     return sink.frames();
   }
-  // Phase 2: a read during the sweep, then its frame.
+  // A read during the sweep, then its frame.
   void phase2() {
     pause(32);
     auto const values = session.read();
-    EXPECT_EQ(values.size(), 49U); // the readable set grew with max_input_level, display.range, unit.power, the six transducer ids, the seven GPS
-                                   // ids, the trigger, slope, impedance and reference settings and the five minor settings
+    EXPECT_EQ(values.size(), 49U); // every readable id of the mode
     EXPECT_EQ(frame().size(), 1U);
   }
-  // Phase 3: a write of rbw during the sweep; returns what the write said and the next frames.
+  // A write of rbw during the sweep: its report and the next frames.
   std::pair<WriteReport, std::vector<Frame>> phase3() {
     pause(33);
     auto const before = session.log().size();
     auto report = session.write({{Id{"rbw"}, Value{10e3}}});
     aborts = session.log().writes_from(before);
-    arm(); // the write aborted the measurement; the hardware test re-arms before the next acquire
+    arm(); // the write aborted the measurement
     return {report, frame()};
   }
   // NOLINTNEXTLINE(cppcoreguidelines-avoid-const-or-ref-data-members) the fixture borrows the session the test owns; a pointer member would only add a check that can never fail
@@ -3041,8 +2922,7 @@ TEST(Fsh, AnFshWithContinuousOffMeasuresOnlyWhenArmed) {
   EXPECT_EQ(unknown.error().code, Code::invalid_argument);
 }
 
-// A pause that comes while a query waits for its reply lets the reply be read, so a late reply never becomes the next
-// query's (bench 2026-12-14: the marker save query read the INST? reply "SAN").
+// A late reply must never become the next query's: the marker save query once read the INST? reply "SAN".
 TEST(Fsh, AnFshPauseDuringAQueryReadsItsReply) {
   Session session{"AFshSweepsOnce.quiet"};
   ASSERT_TRUE(session.ok()) << session.message();
@@ -3068,8 +2948,8 @@ TEST(Fsh, AnFshPauseDuringASweepLeavesItPending) {
   paused.stop_after("TRAC:DATA? TRACE1\n", 1, StopReason::pause);
   auto const begin = std::chrono::steady_clock::now();
   auto const done = session.device().acquire(paused);
-  // The call ran its wait for the sweep (~120 ms at the recorded sweep time) before the query write, and the pause
-  // ended it at the first stop check after that write: the block read has not started.
+  // The call waited for the sweep (~120 ms at the recorded sweep time) before the query, and the pause ended it before the
+  // block read.
   EXPECT_GE(seconds_since(begin), 0.1);
   ASSERT_TRUE(done.has_value()) << done.error().message;
   EXPECT_TRUE(paused.frames().empty());
@@ -3085,8 +2965,7 @@ TEST(Fsh, AnFshPauseDuringASweepLeavesItPending) {
   ASSERT_GT(entries.size(), mark);
   EXPECT_FALSE(entries[mark].write) << "the pending query is read, not re-written before its reply";
   EXPECT_EQ(resumed.frames().size(), 1U);
-  // The watch's start and the idle end of the resumed call both write INIT:CONT ON: the watch's sweep state ends at the
-  // front panel's normal state.
+  // The watch's start and the idle end of the resumed call.
   EXPECT_EQ(session.log().count_writes("INIT:CONT ON\n", ""), 2);
   // 50 ms, one tick of Windows' 15.6 ms timer, and a loaded machine
   EXPECT_LE(longest_gap_ms(resumed.stop_times()), 80.0) << "stop checks are at most 50 ms apart";
@@ -3208,9 +3087,7 @@ TEST(Fsh, AnFshReplyLostAfterTheStatusQueryEndsTheMeasurement) {
   EXPECT_EQ(sent.front(), "INST?\n") << "*ESR? bit 0 is cleared: nothing is left to poll";
 }
 
-// The same reply limit met through a read: the flags query was written and a write paused the acquire before its
-// reply was read; the device then stops answering. settle() abandons the reply the way step_measurement does: the
-// measurement ended with it, so the next acquire starts a new one and never polls *ESR? for the old one.
+// A write paused the acquire after the flags query and before its reply; then the device stops answering.
 TEST(Fsh, AnFshSettleTimeoutAfterTheStatusQueryEndsTheMeasurement) {
   Session session{"AFshSweepsInZeroSpanAndWithAnAverage.lostreply"};
   ASSERT_TRUE(session.ok()) << session.message();
@@ -3246,10 +3123,10 @@ TEST(Fsh, TheProductWaitsFiveSecondsForAReply) {
   EXPECT_EQ(options.mode_reply_wait, 1s);
 }
 
-// The degrees-to-radians factor of the phase trace, as nan_acquire.cpp spells it.
+// As nan_acquire.cpp spells it.
 constexpr float deg_to_rad = std::numbers::pi_v<float> / 180.0F;
 
-// The reply the spy log holds after the nth write of `command` (1-based), without its newline; empty when there is none.
+// `nth` counts from 1; without the newline, empty when there is none.
 std::string reply_after_nth_write(SpyLog const &log, std::string const &command, int nth) {
   int seen = 0;
   std::vector<Entry> const entries = log.entries();
@@ -3270,9 +3147,7 @@ std::string reply_after_nth_write(SpyLog const &log, std::string const &command,
   return {};
 }
 
-// The mode switch — into the network analyzer with one write: the `INST?` check, `INST NAN`, the polls until the new
-// mode answers, `*CLS` and the mode's settings query, one busy report, the schema changed and the sequence raised by
-// one; a read({}) holds the NAN ids and no spectrum id; the write back is applied with the spectrum schema.
+// The `INST?` check, `INST NAN`, the polls until the new mode answers, `*CLS` and the mode's settings query.
 TEST(Fsh, AnFshModeSwitchEntersTheNetworkAnalyzer) {
   Session session{"AFshSwitchesToTheNetworkAnalyzerAndBack"};
   ASSERT_TRUE(session.ok()) << session.message();
@@ -3312,9 +3187,7 @@ TEST(Fsh, AnFshModeSwitchEntersTheNetworkAnalyzer) {
   EXPECT_EQ(schema.streams.front().id, Id{"spectrum"});
 }
 
-// The standard NAN write with the plugin's command order, the 50 kHz start refused with the device's queue message, the
-// -23.5 dBm level coerced to -24 and the reflection selection a schema change with the stream's channels following; the
-// found values go back and read back, then the mode.
+// In the plugin's command order.
 TEST(Fsh, AnFshNetworkAnalyzerSettingsWriteAndReadBack) {
   Session session{"AFshWritesAndReadsBackTheNetworkAnalyzerSettings"};
   ASSERT_TRUE(session.ok()) << session.message();
@@ -3341,24 +3214,23 @@ TEST(Fsh, AnFshNetworkAnalyzerSettingsWriteAndReadBack) {
   EXPECT_DOUBLE_EQ(std::get<double>(*find(after, "sweep.stop")), 1.05e9);
   EXPECT_DOUBLE_EQ(std::get<double>(*find(after, "if_bandwidth")), 10e3);
   EXPECT_DOUBLE_EQ(std::get<double>(*find(after, "generator.level")), -20.0);
-  // The 100 kHz floor: the 50 kHz start is refused with the queue's message.
+  // The floor is 100 kHz.
   auto const refused = session.write({{Id{"sweep.start"}, Value{50e3}}});
   ASSERT_EQ(refused.results.size(), 1U);
   EXPECT_EQ(refused.results[0].outcome, Outcome::rejected);
   EXPECT_NE(refused.results[0].message.find("-222"), std::string::npos) << refused.results[0].message;
-  // The level rounds to whole dB: -23.5 is coerced to -24.
+  // The level rounds to whole dB.
   auto const level = session.write({{Id{"generator.level"}, Value{-23.5}}});
   ASSERT_EQ(level.results.size(), 1U);
   EXPECT_EQ(level.results[0].outcome, Outcome::coerced) << level.results[0].message;
   EXPECT_DOUBLE_EQ(std::get<double>(level.results[0].value), -24.0);
-  // The selection: the schema's channels follow (a schema change) and the read-back holds it.
+  // The schema's channels follow.
   auto const select = session.write({{Id{"s_parameters.select"}, Value{std::string{"reflection"}}}});
   ASSERT_EQ(select.results.size(), 1U);
   EXPECT_NE(select.results[0].outcome, Outcome::rejected) << select.results[0].message;
   EXPECT_TRUE(select.schema_changed);
   EXPECT_EQ(session.device().schema().streams.front().channels, (std::vector<std::string>{"s22"}));
   EXPECT_EQ(std::get<std::string>(select.results[0].value), "reflection");
-  // The found values go back and read back, then the mode.
   session.write({{Id{"sweep.start"}, Value{start0}},
                  {Id{"sweep.stop"}, Value{stop0}},
                  {Id{"if_bandwidth"}, Value{bandwidth0}},
@@ -3376,8 +3248,7 @@ TEST(Fsh, AnFshNetworkAnalyzerSettingsWriteAndReadBack) {
   EXPECT_TRUE(back.schema_changed);
 }
 
-// The ids of the spectrum analyzer mode in the network analyzer mode: the write refuses them with the mode's message
-// and sends nothing, and so does the marker action.
+// With the mode's message, sending nothing.
 TEST(Fsh, AnFshRefusesTheSpectrumIdsInTheNetworkAnalyzerMode) {
   Session session{"AFshWritesAndReadsBackTheNetworkAnalyzerSettings"};
   ASSERT_TRUE(session.ok()) << session.message();
@@ -3404,8 +3275,8 @@ TEST(Fsh, AnFshRefusesTheSpectrumIdsInTheNetworkAnalyzerMode) {
   EXPECT_EQ(session.log().writes_from(mark).size(), 0U) << "the refused action sent nothing";
 }
 
-// A stream that answers the first `TRAC:DATA? TRACE1` with the no-value sentinel: the frame ends with a device error.
-// The recording holds no sentinel — the bench's tracking generator tracks.
+// The recording holds no sentinel, since the bench's tracking generator tracks: this answers the first `TRAC:DATA? TRACE1`
+// with one.
 class SentinelStream final : public transport::Stream {
 public:
   explicit SentinelStream(std::unique_ptr<transport::Stream> inner) : inner{std::move(inner)} {}
@@ -3436,10 +3307,7 @@ private:
   bool fired = false;
 };
 
-// The network analyzer's frames — the single measurement's s12 frame with the setup writes, the *ESR? polls, the flags
-// line, CAL:STAT? and the two trace queries; the s22 frame of the reflection selection and the continuous watch's frame
-// with the 13-value poll due at the watch's start and the trace asked again while the device's register fills; a
-// sentinel reply is a device error.
+// In the hardware test's order.
 TEST(Fsh, AnFshDeliversANetworkAnalyzerFrame) {
   FshOptions options = Session::default_options();
   options.status_interval = 0ms; // the replay runs faster than the bench's sweeps, so every poll is due as the recording holds it
@@ -3486,7 +3354,7 @@ TEST(Fsh, AnFshDeliversANetworkAnalyzerFrame) {
   EXPECT_DOUBLE_EQ(grid.start, 950e6);
   EXPECT_DOUBLE_EQ(grid.stop, 1.05e9);
   EXPECT_EQ(grid.count, 631U);
-  // The values are the formula of the recorded magnitudes and phases.
+  // The recorded magnitudes and phases.
   auto const magnitudes = parse_fsh_trace(reply_after_nth_write(session.log(), "TRAC:DATA? TRACE1\n", 1));
   auto const phases = parse_fsh_trace(reply_after_nth_write(session.log(), "TRAC:DATA? TRACE2\n", 1));
   ASSERT_TRUE(magnitudes.has_value()) << "the recorded TRACE1 reply";
@@ -3504,7 +3372,7 @@ TEST(Fsh, AnFshDeliversANetworkAnalyzerFrame) {
   EXPECT_FALSE(frame.uncalibrated) << "the recorded flags hold 0;0";
   EXPECT_FALSE(frame.overload);
 
-  // The reflection selection: the next frame's channel is s22.
+  // The next frame's channel is s22.
   session.write({{Id{"s_parameters.select"}, Value{std::string{"reflection"}}}});
   ASSERT_TRUE(session.device().run("single_sweep", {}, session.sink()).has_value());
   auto sink2 = session.fresh_sink();
@@ -3516,8 +3384,7 @@ TEST(Fsh, AnFshDeliversANetworkAnalyzerFrame) {
   EXPECT_EQ(frames2[0].stream, "s_parameters");
   EXPECT_EQ(frames2[0].channels[0].id, Id{"s22"});
 
-  // The continuous watch: the 13-value poll due at the watch's start, the trace asked again while the device's register
-  // fills and the idle end that leaves the instrument sweeping.
+  // The trace is asked for again while the device's register fills; the idle end leaves the instrument sweeping.
   session.write({{Id{"continuous"}, Value{true}}});
   auto const mark3 = session.log().size();
   auto sink3 = session.fresh_sink();
@@ -3544,7 +3411,7 @@ TEST(Fsh, AnFshDeliversANetworkAnalyzerFrame) {
   ASSERT_EQ(back.results.size(), 1U);
   EXPECT_EQ(back.results[0].outcome, Outcome::applied) << back.results[0].message;
 
-  // The sentinel: a trace reply of |v| above 1e37 — the tracking generator not tracking — is a device error.
+  // |v| above 1e37: the tracking generator does not track.
   auto replayed = transport::replay(recording("AFshDeliversANetworkAnalyzerFrame"));
   ASSERT_TRUE(replayed.has_value());
   QuietHost host;
@@ -3567,8 +3434,7 @@ TEST(Fsh, AnFshDeliversANetworkAnalyzerFrame) {
   EXPECT_NE(done.error().message.find("the no-value sentinel"), std::string::npos) << done.error().message;
 }
 
-// A short TRACE1 reply — the trace register still filling after INIT:CONT ON — is asked again and the watch delivers a
-// complete frame.
+// The trace register still fills after INIT:CONT ON.
 TEST(Fsh, ANetworkAnalyzerWatchAsksAgainAfterAShortTraceReply) {
   auto state = fake_state();
   Session session{std::make_unique<FakeFsh>(state)};
@@ -3579,7 +3445,7 @@ TEST(Fsh, ANetworkAnalyzerWatchAsksAgainAfterAShortTraceReply) {
     short_trace += (i == 0 ? "-90.5" : ",-90.5");
   }
   short_trace += "\n";
-  state->trace1_script = {std::move(short_trace)}; // the first reply is the partial fill, the next the complete one
+  state->trace1_script = {std::move(short_trace)}; // the partial fill; the next reply is the complete one
   auto const mark = session.log().size();
   auto sink = session.fresh_sink();
   sink.idle_after_frames(1);
@@ -3595,9 +3461,7 @@ TEST(Fsh, ANetworkAnalyzerWatchAsksAgainAfterAShortTraceReply) {
   EXPECT_EQ(session.log().count_writes("TRAC:DATA? TRACE2\n", "", mark), 1);
 }
 
-// The tracking generator's auto write re-derives the window, as the bench's device does it on every write; the
-// measurement still runs under the window the user set: the query says the generator does not track, the write
-// runs, the window goes back before the sweep and the frame carries it.
+// The auto write re-derives the window on every write, as on the device: the user's window goes back before the sweep.
 TEST(Fsh, ANetworkAnalyzerMeasurementKeepsTheWrittenWindowWhenTheTrackingGeneratorWriteReDerivesIt) {
   auto state = fake_state();
   state->tg_auto = "0";
@@ -3618,7 +3482,7 @@ TEST(Fsh, ANetworkAnalyzerMeasurementKeepsTheWrittenWindowWhenTheTrackingGenerat
   auto const &grid = std::get<Grid>(frames[0].x.points);
   EXPECT_DOUBLE_EQ(grid.start, 950e6);
   EXPECT_DOUBLE_EQ(grid.stop, 1.05e9);
-  // The device holds the window the user set: the re-derivation went back before the sweep.
+  // The device holds the window the user set.
   auto const after = session.read({Id{"sweep.start"}, Id{"sweep.stop"}});
   ASSERT_NE(find(after, "sweep.start"), nullptr);
   ASSERT_NE(find(after, "sweep.stop"), nullptr);
@@ -3640,8 +3504,7 @@ TEST(Fsh, ANetworkAnalyzerMeasurementKeepsTheWrittenWindowWhenTheTrackingGenerat
   EXPECT_EQ(sent[11], "*CLS;:INIT;*OPC\n");
 }
 
-// The generator already tracks: every measurement queries it and none writes SOUR:TG:AUTO ON, whose write would
-// move the window.
+// The write of SOUR:TG:AUTO ON would move the window.
 TEST(Fsh, ANetworkAnalyzerMeasurementsSkipTheTrackingGeneratorWriteWhenItAlreadyTracks) {
   auto state = fake_state();
   state->tg_auto_rederives_window = true; // if a write ran, the window would move and the read below would show it
@@ -3668,8 +3531,7 @@ TEST(Fsh, ANetworkAnalyzerMeasurementsSkipTheTrackingGeneratorWriteWhenItAlready
   EXPECT_DOUBLE_EQ(std::get<double>(*find(after, "sweep.stop")), 1.05e9);
 }
 
-// The tracking generator's auto write re-derives the window and the FSH does not hold the window back: the
-// measurement fails with a device error naming the window instead of running under a window it did not set.
+// The FSH does not take the window back: the measurement must not run under one it did not set.
 TEST(Fsh, ANetworkAnalyzerMeasurementFailsWhenTheFSHDoesNotHoldTheWindowBack) {
   auto state = fake_state();
   state->tg_auto = "0";
@@ -3690,8 +3552,7 @@ TEST(Fsh, ANetworkAnalyzerMeasurementFailsWhenTheFSHDoesNotHoldTheWindowBack) {
   EXPECT_EQ(sink.frames().size(), 0U) << "no frame under a window the device did not hold";
 }
 
-// The front panel switched the instrument to the spectrum mode between the measurements: SOUR:TG:AUTO? goes
-// unanswered and the call ends in the query's error instead of writing into a mode that does not answer.
+// SOUR:TG:AUTO? goes unanswered in the spectrum mode.
 TEST(Fsh, ANetworkAnalyzerMeasurementFailsWhenTheTrackingGeneratorQueryGetsNoReply) {
   auto state = fake_state();
   state->tg_auto_no_reply = true;
@@ -3714,8 +3575,7 @@ TEST(Fsh, ANetworkAnalyzerMeasurementFailsWhenTheTrackingGeneratorQueryGetsNoRep
   EXPECT_EQ(sink.frames().size(), 0U);
 }
 
-// The query answers something the manual does not know: the call ends in an error naming the answer instead of
-// writing on a guess.
+// No write on a guess.
 TEST(Fsh, ANetworkAnalyzerMeasurementFailsWhenTheTrackingGeneratorAnswersNeitherZeroNorOne) {
   auto state = fake_state();
   state->tg_auto = "2";
@@ -3735,9 +3595,8 @@ TEST(Fsh, ANetworkAnalyzerMeasurementFailsWhenTheTrackingGeneratorAnswersNeither
   EXPECT_EQ(sink.frames().size(), 0U);
 }
 
-// The front panel's auto off collapsed the window's span to 0 (probe 2026-12-18) and the generator does not track:
-// the auto write runs, the zero-span window restores nothing, the measurement runs under the window the write
-// re-derived, and the read-back's window reaches the sink as changed with the sequence risen.
+// The front panel's auto off collapses the window's span to 0: there is nothing to restore, and the measurement runs under the
+// window the auto write derives.
 TEST(Fsh, ANetworkAnalyzerMeasurementSkipsTheRestoreWhenTheSpanReadsZeroAndReportsTheWindow) {
   auto state = fake_state();
   Session session{std::make_unique<FakeFsh>(state)};
@@ -3745,7 +3604,7 @@ TEST(Fsh, ANetworkAnalyzerMeasurementSkipsTheRestoreWhenTheSpanReadsZeroAndRepor
   session.write({{Id{"mode"}, Value{std::string{"network_analyzer"}}}});
   session.write(standard_nan_write());
   auto const continuous = session.write({{Id{"continuous"}, Value{false}}});
-  // The front panel turns the generator off and collapses the window: the instrument holds start == stop.
+  // As the front panel leaves it: start == stop.
   state->tg_auto = "0";
   state->tg_auto_rederives_window = true;
   state->nan_start_hz = 1e9;
@@ -3780,11 +3639,6 @@ TEST(Fsh, ANetworkAnalyzerMeasurementSkipsTheRestoreWhenTheSpanReadsZeroAndRepor
   EXPECT_TRUE(saw_start) << "the changed report carries the window's new start";
 }
 
-// ---- the mode flows on a scripted FSH ----
-
-// A front-panel change SAN to NAN that the mode check of a watch finds: the schema the runner reads after the
-// schema_changed is the network analyzer's, and the first frame has the s12 channel, a real axis and the mode's
-// provenance.
 TEST(Fsh, AModeCheckThatFindsTheNetworkAnalyzerRebuildsTheSchema) {
   auto state = fake_state();
   Session session{std::make_unique<FakeFsh>(state)};
@@ -3810,8 +3664,7 @@ TEST(Fsh, AModeCheckThatFindsTheNetworkAnalyzerRebuildsTheSchema) {
   EXPECT_EQ(find(frame.provenance, "rbw"), nullptr);
 }
 
-// The other way, NAN to SAN found by the mode check of a call that began in the network analyzer mode: the schema is
-// the spectrum analyzer's, and the call asks INST? once, not again in the flow it hands over to.
+// The call asks INST? once, not again in the flow it hands over to.
 TEST(Fsh, AModeCheckThatFindsTheAnalyzerRebuildsTheSchemaAndAsksOnce) {
   auto state = fake_state();
   Session session{std::make_unique<FakeFsh>(state)};
@@ -3831,8 +3684,7 @@ TEST(Fsh, AModeCheckThatFindsTheAnalyzerRebuildsTheSchemaAndAsksOnce) {
   EXPECT_EQ(std::ranges::count(sent, std::string{"INST?\n"}), 1) << "INST? once per call";
 }
 
-// The plugin holds the analyzer, the device already answers NAN, and the write asks for NAN: no switch command, but the
-// mode change is found — the schema changes and the report carries the network analyzer's values read from the device.
+// The device already answers NAN: no switch command, but the mode change is found.
 TEST(Fsh, AWriteOfTheModeTheDeviceAlreadyHoldsReportsTheChange) {
   auto state = fake_state();
   Session session{std::make_unique<FakeFsh>(state)};
@@ -3852,9 +3704,8 @@ TEST(Fsh, AWriteOfTheModeTheDeviceAlreadyHoldsReportsTheChange) {
   EXPECT_EQ(std::get<std::string>(*find(session.read({Id{"mode"}}), "mode")), "network_analyzer");
 }
 
-// A write that switches the mode and edits the window plans the window from the target mode's settings. From the
-// spectrum analyzer's 433.92 MHz the NAN start 950 MHz would be above the old stop and collapse the window; against the
-// NAN window 950 MHz to 1.05 GHz... only the start moves, and the stop stays the device's.
+// Planned from the target mode's settings: against the spectrum analyzer's 433.92 MHz the NAN start 950 MHz would be above
+// the old stop and collapse the window.
 TEST(Fsh, AWriteThatSwitchesTheModeAndEditsTheWindowPlansFromTheTargetMode) {
   auto state = fake_state();
   state->answers
@@ -3872,9 +3723,8 @@ TEST(Fsh, AWriteThatSwitchesTheModeAndEditsTheWindowPlansFromTheTargetMode) {
       << "the stop stays the device's: no command that collapses the window";
 }
 
-// The format and the sweep state the plugin holds mirror what was last sent. A spectrum watch paused with FORM REAL,32
-// in effect, a network analyzer acquire that sends FORM ASC, and the spectrum watch again: it sends FORM REAL,32 and
-// INIT:CONT ON again.
+// The format and the sweep state the plugin holds mirror what was last sent, so the second spectrum watch sends FORM REAL,32
+// and INIT:CONT ON again.
 TEST(Fsh, ASpectrumWatchAfterANetworkAnalyzerAcquireSetsItsFormatAgain) {
   auto state = fake_state();
   Session session{std::make_unique<FakeFsh>(state)};
@@ -3899,8 +3749,7 @@ TEST(Fsh, ASpectrumWatchAfterANetworkAnalyzerAcquireSetsItsFormatAgain) {
   EXPECT_TRUE(state->real32);
 }
 
-// A CAL:STAT? answer that changes calibration.active after a network analyzer measurement goes to `changed` with the
-// sequence raised (shapes_data).
+// calibration.active shapes data, so the sequence rises.
 TEST(Fsh, ACalibrationStateThatChangesAfterAMeasurementIsReported) {
   auto state = fake_state();
   Session session{std::make_unique<FakeFsh>(state)};
@@ -4036,8 +3885,7 @@ TEST(Fsh, NoFshRecordingContainsAnUnlistedCommand) {
                            return command.starts_with(prefix) && command.size() > prefix.size();
                          });
       EXPECT_TRUE(known) << entry.path().filename() << " sends '" << command << "'";
-      // The tracking generator's commands are the exception to the never-send list: the level write, the auto
-      // write and the auto query, which reads the state the write would change.
+      // The tracking generator's commands are the exception to the never-send list.
       bool const tg_command = command.starts_with("SOUR:TG:POW ") || command.starts_with("SOUR:TG:AUTO ON") || command == "SOUR:TG:AUTO?";
       for(auto const *never : {"*RST", "SYST:PRES", "SYST:COMM"}) {
         EXPECT_FALSE(command.starts_with(never)) << "a forbidden command: " << command;

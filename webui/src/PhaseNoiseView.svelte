@@ -12,8 +12,6 @@
   import TracePlot from "./TracePlot.svelte";
   import type { ViewPicture } from "./lib/picture";
 
-  // L(f) of the stream's phase noise measurement: dBc/Hz against the offset from the carrier on a log axis, the
-  // measured offsets marked.
   let {
     session,
     stream,
@@ -36,7 +34,6 @@
   const autoscale = $derived(settings.autoscale === true);
   const result = $derived(measureOfFrame(frame)?.measurement ?? null);
   const curve = $derived(result?.id === "phase_noise" ? (result.curve ?? []).filter((point) => Number.isFinite(point.y) && point.x > 0) : []);
-  // Why there is no curve.
   const note = $derived(
     result?.id !== "phase_noise" ? "Choose Phase noise in the Measure section of the device panel." : result.warnings.join("; ") || "Waiting for a sweep…",
   );
@@ -52,9 +49,8 @@
     };
     const limits = noiseLimitLine(result?.noise_points);
     const own = axisSetting(settings, "phase_noise", unit_name);
-    // Held from the first complete sweep of the window, so the axis does not move from sweep to sweep.
+    // Held from the first complete sweep, so the axis does not move from sweep to sweep.
     const levels = [...data.series[0].values, ...limits.flatMap((piece) => [piece.y, piece.y2!])];
-    // The limits belong to the window: a new one moves the axis.
     const shown = `${frame.header.x.start}:${frame.header.x.stop}:${limits.map((piece) => `${piece.y},${piece.y2}`).join()}`;
     const complete = frame.header.complete !== false;
     const axis = own !== null && own !== "auto" ? own : autoscale ? null : holdRange(`${tileId}:phase_noise`, shown, complete, () => levelRange(Math.min(...levels), Math.max(...levels), 40));

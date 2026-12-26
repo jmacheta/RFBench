@@ -1,5 +1,3 @@
-// The spectrum of an IQ stream: windowed FFTs without overlap over pocketfft, combined per update in power.
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -31,7 +29,7 @@ constexpr double power_floor = 1e-30;      // -300 dB
 constexpr double volts_to_dbm_offset = 10; // a complex amplitude A in V at 50 ohm: |A|^2 / 100 W = 20 log10 A + 10 dBm
 constexpr std::string_view stream_suffix = ".spectrum";
 
-// The cosine-sum coefficients of the periodic windows, in the order of SpectrumWindow: w = sum (-1)^k a_k cos(2 pi k n / N).
+// Of the periodic windows, in the order of SpectrumWindow: w = sum (-1)^k a_k cos(2 pi k n / N).
 constexpr std::size_t window_terms = 5;
 struct WindowRow {
   std::string_view name;
@@ -44,7 +42,7 @@ constexpr std::array<WindowRow, 4> windows{{
     {.name = "flat_top", .coefficients = {0.21557895, 0.41663158, 0.277263158, 0.083578947, 0.006947368}},
 }};
 
-// The equivalent noise bandwidth of a cosine-sum window in bins: (a0^2 + sum a_k^2 / 2) / a0^2.
+// (a0^2 + sum a_k^2 / 2) / a0^2
 double enbw_bins(std::array<double, window_terms> const &coefficients) {
   double const mean_square = coefficients[0] * coefficients[0];
   double squares = mean_square;
@@ -99,7 +97,7 @@ device::Schema spectrum_schema(device::Schema const &schema) {
 struct IqSpectrum::State {
   SpectrumSpec spec;
 
-  IqRun input; // the continuity of the blocks; its rate and channel count are what the computation is built for
+  IqRun input; // its rate and channel count are what the computation is built for
 
   std::size_t size = 0;
   std::vector<float> window;
@@ -108,7 +106,7 @@ struct IqSpectrum::State {
   std::vector<std::complex<float>> buffer;               // scratch for one windowed FFT
   std::vector<std::vector<std::complex<float>>> pending; // per channel, the samples not yet a whole FFT
   std::vector<std::vector<double>> power;                // per channel, the combined |X|^2
-  std::size_t ffts = 0;                                  // FFTs combined so far
+  std::size_t ffts = 0;
   bool overload = false;
   bool uncalibrated = false;
   bool lost = false; // the next frame says gap
@@ -152,7 +150,6 @@ struct IqSpectrum::State {
     clear();
   }
 
-  // Windows, transforms and combines the FFT of `size` samples.
   void transform(std::size_t channel, std::complex<float> const *samples) {
     for(std::size_t const index : iota(std::size_t{0}, size)) {
       buffer[index] = samples[index] * window[index];
@@ -213,7 +210,7 @@ struct IqSpectrum::State {
     return frame;
   }
 
-  // Starts the next update; the samples that are not yet a whole FFT stay.
+  // The samples that are not yet a whole FFT stay.
   void clear_update() {
     for(auto &bins : power) {
       std::ranges::fill(bins, 0.0);

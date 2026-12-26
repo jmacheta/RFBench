@@ -1,6 +1,3 @@
-// The entries of a write of the rsa plugin: the validation entry by entry against the schema and the working values, and
-// the vendor call each accepted entry becomes.
-
 #include "rsa_internal.hpp"
 
 #include <algorithm>
@@ -20,8 +17,7 @@ namespace rfbench::plugins::rsa {
 
 using namespace rfbench::device;
 
-// A parameter whose value goes to one vendor function: a boolean as 0 or 1, a choice as the vendor's value, a real
-// clamped to the plugin's range.
+// A boolean goes as 0 or 1, a choice as the vendor's value, a real clamped to the plugin's range.
 struct Setter {
   std::string_view id;
   char const *function;
@@ -120,18 +116,7 @@ bool is_settings_id(std::string_view id) {
   return id == "sweep.points" || id == "rbw" || id == "window" || id == "vbw" || id == "vbw.enabled" || id == "unit.power";
 }
 
-/**
- * Sends SPECTRUM_SetSettings from the working values; a zero span keeps the spectrum setting valid at the narrowest span
- * the RBW allows.
- *
- * @param api the vendor functions
- * @param settings the settings the library holds, changed by the working values
- * @param state the working values of the write
- * @param min_span the library's smallest span in Hz
- * @param sweep_given whether the write carried a sweep entry
- *
- * @return the status of SPECTRUM_SetSettings
- */
+/** A zero span keeps the spectrum setting valid at the narrowest span the RBW allows. */
 int send_settings(Api const &api, v::Spectrum_Settings settings, WriteState const &state, double min_span, bool sweep_given) {
   if(state.zero_span) {
     settings.span = std::max(min_span, state.rbw_hz);
@@ -147,7 +132,7 @@ int send_settings(Api const &api, v::Spectrum_Settings settings, WriteState cons
   return api.SPECTRUM_SetSettings(settings);
 }
 
-// The output goes on, then its level is set; a failed level switches the output off again and names its function.
+// A failed level switches the output off again.
 int switch_generator_on(Api const &api, double level_dbm, char const *&function) {
   function = "TRKGEN_SetEnable";
   int status = api.TRKGEN_SetEnable(true);
@@ -161,7 +146,7 @@ int switch_generator_on(Api const &api, double level_dbm, char const *&function)
   return status;
 }
 
-// A change the plugin keeps itself: no vendor call, taken in request order with the others.
+// No vendor call, taken in request order with the others.
 void add_local_call(WriteState &state, std::size_t index, std::function<void()> apply) {
   state.calls.push_back(WriteCall{.kind = CallKind::local,
                                   .send =
@@ -246,7 +231,6 @@ void RsaDevice::validate_entries(Values const &changes, WriteState &state) {
   }
 }
 
-// An entry whose value has the parameter's type, apart from the sweep window's.
 std::string RsaDevice::check_entry(Id const &id, Value const &value, std::size_t index, WriteState &state) {
   if(mode == Mode::dpx && dpx_value_of(id).has_value()) {
     return check_dpx_entry(id, value, index, state);
@@ -270,7 +254,7 @@ std::string RsaDevice::check_entry(Id const &id, Value const &value, std::size_t
   return "";
 }
 
-// The values the library has none of: the plugin keeps them.
+// The library has none of these: the plugin keeps them.
 void RsaDevice::check_plugin_entry(Id const &id, Value const &value, std::size_t index, WriteState &state) {
   if(id == "continuous") {
     add_local_call(state, index, [this, flag = std::get<bool>(value)] { continuous = flag; });
@@ -312,8 +296,7 @@ std::string RsaDevice::check_setter_entry(Setter const &setter, Value const &val
   return "";
 }
 
-// The window math for one sweep entry: clamped to its range, the written edge wins over the other one, and the working
-// values move with the entries.
+// The written edge wins over the other one, and the working values move with the entries.
 std::string RsaDevice::check_sweep_entry(Id const &id, Value const &value, WriteState &state) const {
   double const number = as_number(value).value_or(0);
   if(id == "sweep.span" && number < 0) { // a negative span has no edge to keep
@@ -328,7 +311,7 @@ std::string RsaDevice::check_sweep_entry(Id const &id, Value const &value, Write
     low = 0; // zero span; a span between 0 and minSpan is coerced up to minSpan below
     high = limits.maxSpan;
   }
-  double wanted = std::clamp(number, low, high); // coerced to the nearest limit
+  double wanted = std::clamp(number, low, high);
   if(id == "sweep.span" && wanted > 0 && wanted < limits.minSpan) {
     wanted = limits.minSpan;
   }
@@ -366,17 +349,7 @@ std::string RsaDevice::check_sweep_entry(Id const &id, Value const &value, Write
   return "";
 }
 
-/**
- * Validates one `iq.*` entry: the center joins the shared center call, the sample rate and the bandwidth set one
- * working bandwidth, the later entry winning, and share one IQSTREAM_SetAcqBandwidth call.
- *
- * @param id the entry's parameter id
- * @param value the requested value
- * @param index the entry's position in the write
- * @param state the working values and the calls of the write
- *
- * @return an empty string when the entry is taken, else the reason it is rejected
- */
+/** The center joins the shared center call; the sample rate and the bandwidth share one call, the later entry winning. */
 std::string RsaDevice::check_stream_entry(Id const &id, Value const &value, std::size_t index, WriteState &state) const {
   double const number = as_number(value).value_or(0);
   if(id == "iq.center") {
@@ -404,8 +377,7 @@ std::string RsaDevice::check_stream_entry(Id const &id, Value const &value, std:
 
 std::string RsaDevice::check_settings_entry(Id const &id, Value const &value, std::size_t index, WriteState &state) const {
   if(id == "sweep.points") {
-    // Coerced to the nearest limit, and an even count up to the next odd one (the library takes odd counts only,
-    // RSA_API.h; both limits are odd).
+    // An even count goes up to the next odd one: the library takes odd counts only (RSA_API.h), and both limits are odd.
     std::int64_t const clamped = std::clamp<std::int64_t>(std::get<std::int64_t>(value), limits.minTraceLength, limits.maxTraceLength);
     state.points = clamped + (1 - (clamped % 2));
   } else if(id == "rbw") {
@@ -430,7 +402,7 @@ std::string RsaDevice::check_settings_entry(Id const &id, Value const &value, st
   return "";
 }
 
-// The trace rules: the enabled flag and the detector of trace 2 or 3 share one SPECTRUM_SetTraceType.
+// The enabled flag and the detector of a trace share one SPECTRUM_SetTraceType.
 std::string RsaDevice::check_trace_entry(Id const &id, Value const &value, std::size_t index, WriteState &state) const {
   std::size_t const slot = id.starts_with("trace[2]") ? 1 : 2;
   if(id.ends_with(".enabled")) {
@@ -449,8 +421,7 @@ std::string RsaDevice::check_trace_entry(Id const &id, Value const &value, std::
   return "";
 }
 
-// The generator rules: the level is sent as the device takes it, a switch on needs a level, and a level written while
-// the output is off is only kept.
+// A switch on needs a level; a level written while the output is off is only kept.
 std::string RsaDevice::check_generator_entry(Id const &id, Value const &value, std::size_t index, WriteState &state) {
   if(id == "generator.level") {
     double const level = as_number(value).value_or(0);
@@ -497,8 +468,7 @@ std::string RsaDevice::check_generator_entry(Id const &id, Value const &value, s
   return "";
 }
 
-// The sweep window check: a derived window outside the ranges rejects every sweep entry and sends no sweep call; the
-// working center and span go back to what the write started with.
+// The working center and span go back to what the write started with.
 void RsaDevice::reject_sweep_entries(WriteState &state) const {
   if(!state.sweep_entries.empty() && state.sweep_problem.empty()) {
     bool const zero = state.span_hz == 0 && state.start_hz == state.stop_hz; // zero span: the window is the center
@@ -516,7 +486,7 @@ void RsaDevice::reject_sweep_entries(WriteState &state) const {
     }
     state.center_hz = state.initial_center_hz;
     state.span_hz = state.initial_span_hz;
-    // No sweep call: drop the rejected entries from their calls; a call without entries is not sent.
+    // A call without entries is not sent.
     for(WriteCall &call : state.calls) {
       std::erase_if(call.entries, [&](std::size_t index) { return state.rejected[index].has_value(); });
     }

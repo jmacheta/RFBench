@@ -1,5 +1,3 @@
-// The files of the level calibrations: their JSON, the CSV table of an import and the server's copies per serial.
-
 #include <algorithm>
 #include <charconv>
 #include <cmath>

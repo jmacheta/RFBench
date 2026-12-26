@@ -1,5 +1,3 @@
-# The remote plugin: the devices of another RFBench server as local ones, over a WebSocket. The sources are split by
-# concern: the connection, the copy of the remote device's state, the exchange of requests, the device, and the driver.
 project(remote LANGUAGES CXX)
 
 add_library(rfbench_remote STATIC src/driver.cpp src/link.cpp src/mirror.cpp src/remote_device.cpp src/session.cpp)
@@ -8,7 +6,6 @@ target_include_directories(
   PRIVATE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include_private>
 )
 target_link_libraries(rfbench_remote PUBLIC rfbench_device rfbench_transport PRIVATE civetweb-c-library)
-# the module links this library and still exports only its entry point
 set_target_properties(rfbench_remote PROPERTIES POSITION_INDEPENDENT_CODE ON CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 
 rfbench_add_plugin(remote SOURCES src/plugin.cpp)

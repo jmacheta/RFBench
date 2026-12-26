@@ -1,28 +1,21 @@
-/**
- * The panel model: a schema as `device.schema` carries it becomes the sections, controls and actions the panel renders,
- * plus the text → value conversion of an edited field. Pure functions, no Svelte.
- */
-
 import { formatQuantity, parseQuantity } from "./format";
 
-/** A JSON value as the protocol encodes a device value. */
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 
-/** One entry of a parameter's `ranges`; step 0 means continuous. */
+/** step 0 means continuous */
 export interface SchemaRange {
   min: number;
   max: number;
   step: number;
 }
 
-/** One option of a `choice` parameter. */
 export interface SchemaChoice {
   id: string;
   label: string;
   tag_value: string;
 }
 
-/** A parameter of a schema; a field the protocol omits keeps its C++ default. */
+/** A field the protocol omits keeps its C++ default. */
 export interface SchemaParameter {
   id: string;
   label?: string;
@@ -44,7 +37,6 @@ export interface SchemaParameter {
   default_value?: JsonValue; // advanced only: what it holds while nothing is set up, when the plugin knows
 }
 
-/** An action of a schema; the panel renders one button each and does not edit its arguments. */
 export interface SchemaAction {
   id: string;
   label?: string;
@@ -58,14 +50,13 @@ export interface SchemaAction {
   group?: string;
 }
 
-/** A group of the panel; parent "" is top level. */
+/** parent "" is top level */
 export interface SchemaGroup {
   id: string;
   label?: string;
   parent?: string;
 }
 
-/** A stream of a schema; Plot.svelte renders one plot per trace stream. */
 export interface SchemaStream {
   id: string;
   label?: string;
@@ -77,7 +68,6 @@ export interface SchemaStream {
   y_unit?: string; // two-dimensional frames: the unit of their y axis, "s" when the rows are time
 }
 
-/** A schema as the `device.schema` event carries it. */
 export interface SchemaJson {
   device_label?: string;
   groups?: SchemaGroup[];
@@ -86,13 +76,9 @@ export interface SchemaJson {
   streams?: SchemaStream[];
 }
 
-/** The control a parameter gets. */
 export type ControlKind = "switch" | "number" | "select" | "text" | "table" | "readonly";
 
-/**
- * The slider of a number parameter: over its `allowed` values when it has two or more (one position per value), else
- * over the single entry of `ranges`.
- */
+/** Over the `allowed` values when it has two or more, else over the single entry of `ranges`. */
 export interface SliderModel {
   min: number;
   max: number;
@@ -101,7 +87,6 @@ export interface SliderModel {
   integer: boolean; // the value is rounded to a whole number
 }
 
-/** The attributes of the slider's range input: its position domain. */
 export function sliderInput(slider: SliderModel): { min: number; max: number; step: number | "any" } {
   if (slider.stops !== null) {
     return { min: 0, max: slider.stops.length - 1, step: 1 };
@@ -109,15 +94,7 @@ export function sliderInput(slider: SliderModel): { min: number; max: number; st
   return { min: slider.min, max: slider.max, step: slider.step ?? (slider.integer ? 1 : "any") };
 }
 
-/**
- * Maps a slider position to the value it stands for: the stop at that index or the position itself; an integer
- * parameter's value is rounded.
- *
- * @param slider the slider model
- * @param pos the input's position
- *
- * @return the value to write
- */
+/** The stop at that index or the position itself. */
 export function sliderValue(slider: SliderModel, pos: number): number {
   let value = pos;
   if (slider.stops !== null) {
@@ -127,15 +104,7 @@ export function sliderValue(slider: SliderModel, pos: number): number {
   return slider.integer ? Math.round(value) : value;
 }
 
-/**
- * Maps a value to the slider position that shows it: the index of the nearest stop (on a log scale for positive
- * stops) or the value itself.
- *
- * @param slider the slider model
- * @param value the parameter value
- *
- * @return the position
- */
+/** The nearest stop, on a log scale for positive stops. */
 export function sliderPosition(slider: SliderModel, value: number): number {
   if (slider.stops !== null) {
     const distance = (stop: number): number =>
@@ -151,13 +120,12 @@ export function sliderPosition(slider: SliderModel, value: number): number {
   return value;
 }
 
-/** One option of a select: a choice option or one of the `allowed` values. */
 export interface OptionModel {
   value: number | string;
   label: string;
 }
 
-/** One parameter of the panel; `auto` is the auto switch attached to it, if it has one. */
+/** `auto` is the auto switch attached to it. */
 export interface ParameterModel {
   id: string;
   label: string;
@@ -171,22 +139,19 @@ export interface ParameterModel {
   ranges: SchemaRange[];
   auto: ParameterModel | null;
   readOnly: boolean;
-  columns: string[]; // a table's column ids
+  columns: string[];
   range: string; // what the parameter permits, "" when the schema does not say
 }
 
-/** A table value as the protocol encodes it. */
 export interface TableValue {
   columns: string[];
   rows: (number | string | boolean | null)[][];
 }
 
-/** Whether a unit is an SI one whose field shows the value in its shortest exact unit. */
 export function siUnit(unit: string): boolean {
   return unit === "Hz" || unit === "s";
 }
 
-/** One action of the panel. */
 export interface ActionModel {
   id: string;
   label: string;
@@ -197,7 +162,6 @@ export interface ActionModel {
   results?: SchemaParameter[];
 }
 
-/** One section of the panel: a group, its parameters and actions, and the groups nested in it by `parent`. */
 export interface SectionModel {
   id: string;
   label: string;
@@ -206,28 +170,18 @@ export interface SectionModel {
   actions: ActionModel[];
 }
 
-/** The whole panel: the top-level sections in schema order. */
 export interface PanelModel {
   sections: SectionModel[];
 }
 
-// The parameter types the panel shows read-only: it has no editor for them.
 const readonly_types = new Set(["real_array", "integer_array", "bytes"]);
-// The units whose writable settings also get a slider.
 const slider_units = new Set(["dB", "dBm", "dBFS"]);
 
-/**
- * The control kind of one schema parameter: a switch for boolean, a select for choice, a number field for integer and
- * real, a text field for text, a table for table, and a read-only view for arrays, bytes and `read` access.
- *
- * @param parameter the schema parameter
- *
- * @return its control kind; an unknown type is read-only
- */
+/** Arrays, bytes and `read` access are read-only. */
 function controlKind(parameter: SchemaParameter): ControlKind {
   const type = parameter.type ?? "real";
   if (type === "table") {
-    return "table"; // drawn as rows and columns, editable when the parameter is writable
+    return "table";
   }
   if (parameter.access === "read" || readonly_types.has(type)) {
     return "readonly";
@@ -247,9 +201,7 @@ function controlKind(parameter: SchemaParameter): ControlKind {
   return "readonly";
 }
 
-/**
- * @return the values a writable number permits, as `100 kHz to 6 GHz` or the list of its `allowed` values; "" else
- */
+/** `100 kHz to 6 GHz` or the list of its `allowed` values; "" else. */
 export function rangeText(parameter: SchemaParameter): string {
   const unit = parameter.unit ?? "";
   if (parameter.access === "read") {
@@ -261,14 +213,6 @@ export function rangeText(parameter: SchemaParameter): string {
   return (parameter.ranges ?? []).map((range) => `${formatQuantity(range.min ?? 0, unit)} to ${formatQuantity(range.max ?? 0, unit)}`).join(", ");
 }
 
-/**
- * Builds the model of one schema parameter: its kind, the slider of a level setting, the select options from
- * `choices` or from `allowed`, and the read-only flag of `read` access.
- *
- * @param parameter the schema parameter
- *
- * @return the parameter model
- */
 function parameterModel(parameter: SchemaParameter): ParameterModel {
   const kind = controlKind(parameter);
   const model: ParameterModel = {
@@ -291,7 +235,7 @@ function parameterModel(parameter: SchemaParameter): ParameterModel {
     const ranges = parameter.ranges ?? [];
     const integer = parameter.type === "integer";
     const stops = [...new Set(parameter.allowed ?? [])].sort((a, b) => a - b);
-    // A slider only where dragging sets a level by feel: a writable setting in dB. The display range is a view's own.
+    // A slider only where dragging sets a level by feel: a writable setting in dB.
     const sliding = !model.readOnly && slider_units.has(model.unit) && parameter.tag !== "spectrum.display_range";
     if (sliding && stops.length >= 2) {
       model.slider = { min: stops[0], max: stops[stops.length - 1], step: null, stops, integer };
@@ -304,8 +248,7 @@ function parameterModel(parameter: SchemaParameter): ParameterModel {
         integer,
       };
     }
-    // A single allowed value becomes a select beside the field; two or more are the slider's stops. The field stays
-    // typeable so the device can coerce a value outside them (the sim coerces RBW this way).
+    // The field stays typeable so the device can coerce a value outside the stops.
     if (stops.length === 1) {
       model.options.push({ value: stops[0], label: formatQuantity(stops[0], parameter.unit ?? "") });
     }
@@ -317,13 +260,6 @@ function parameterModel(parameter: SchemaParameter): ParameterModel {
   return model;
 }
 
-/**
- * Builds the model of one schema action.
- *
- * @param action the schema action
- *
- * @return the action model
- */
 export function actionModel(action: SchemaAction): ActionModel {
   return {
     id: action.id,
@@ -336,15 +272,7 @@ export function actionModel(action: SchemaAction): ActionModel {
   };
 }
 
-/**
- * Builds the panel model of a schema: one section per group nested by `parent`, in schema order, with the parameters
- * and actions of group "" in a top-level section; an `auto_of` parameter attaches as the auto switch of its target
- * instead of a row of its own.
- *
- * @param schema the schema as `device.schema` carries it
- *
- * @return the panel model
- */
+/** In schema order; an `auto_of` parameter attaches to its target. */
 export function buildPanel(schema: SchemaJson): PanelModel {
   const sections = new Map<string, SectionModel>();
   const top: SectionModel = { id: "", label: "", children: [], parameters: [], actions: [] };
@@ -393,7 +321,6 @@ export function buildPanel(schema: SchemaJson): PanelModel {
     const section = sections.get(parameter.group ?? "") ?? top;
     section.parameters.push(model);
   }
-  // The implicit section holds what no group names; it comes first, and only when it holds something.
   const ordered: SectionModel[] = [];
   if (top.parameters.length > 0 || top.actions.length > 0) {
     ordered.push(top);
@@ -402,17 +329,8 @@ export function buildPanel(schema: SchemaJson): PanelModel {
   return { sections: ordered };
 }
 
-/** The result of converting a field's text: the value to send, or the reason the text is no value of the parameter. */
 export type TextResult = { ok: true; value: JsonValue } | { ok: false; reason: string };
 
-/**
- * The entry of a list a value is nearest to; a tie goes to the smaller entry.
- *
- * @param allowed the list
- * @param value the value
- *
- * @return the nearest entry
- */
 function nearest(allowed: number[], value: number): number {
   let best = allowed[0];
   for (const entry of allowed) {
@@ -425,16 +343,6 @@ function nearest(allowed: number[], value: number): number {
   return best;
 }
 
-/**
- * Converts the text of an edited field to the value the protocol sends for the parameter's type. A number field takes
- * an SI prefix and an optional unit through {@link parseQuantity}.
- *
- * @param parameter the parameter whose field was edited
- * @param text the text of the field
- * @param shown the unit the field shows, see {@link parseQuantity}
- *
- * @return the JSON value, or the reason the text is no value of the type: no write, the field shows the reason
- */
 export function convertText(parameter: ParameterModel, text: string, shown?: string): TextResult {
   const trimmed = text.trim();
   switch (parameter.kind) {
@@ -448,10 +356,10 @@ export function convertText(parameter: ParameterModel, text: string, shown?: str
       if (!parsed.ok) {
         return parsed;
       }
-      // A value of an `allowed` list snaps to its nearest entry; the device's own rule stays.
+      // The device's own rule stays.
       const value = parameter.allowed.length >= 2 ? nearest(parameter.allowed, parsed.value) : parsed.value;
       if (parameter.type === "integer") {
-        // The protocol sends an integer as a JSON integer; a fraction, even after the prefix, is invalid text.
+        // The protocol sends an integer as a JSON integer.
         return Number.isSafeInteger(value) ? { ok: true, value } : { ok: false, reason: "not a whole number" };
       }
       return { ok: true, value };

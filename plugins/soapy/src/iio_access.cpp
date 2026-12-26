@@ -1,7 +1,4 @@
-// The libiio attribute access of the soapy plugin: the plugin's own libiio context for a plutosdr device over the
-// Ethernet transport, reached over dlopen/dlsym because the build machine carries no libiio development package — only
-// the runtime library the SoapyPlutoSDR module already loads. The prototypes below are the libiio 0.26 public API
-// (iio.h); a symbol that is missing makes the attributes unavailable, never the open fail.
+// dlopen, because only libiio's runtime library is needed: the SoapyPlutoSDR module already loads it.
 
 #include "iio_access.hpp"
 
@@ -14,8 +11,7 @@ namespace rfbench::plugins::soapy {
 
 namespace {
 
-// The libiio 0.26 public API the wrapper uses (iio.h). The structs are opaque here; the functions are resolved with
-// dlsym and called through the pointers the Impl holds.
+// libiio 0.26 (iio.h)
 extern "C" {
 using CreateContextFn = struct iio_context *(*)(char const *uri);
 using DestroyContextFn = void (*)(struct iio_context *context);
@@ -27,10 +23,8 @@ using ChannelAttrReadFn = ssize_t (*)(const struct iio_channel *channel, char co
 using ChannelAttrWriteFn = ssize_t (*)(const struct iio_channel *channel, char const *attr, char const *src);
 } // extern "C"
 
-// Resolves one symbol, or answers nullptr when the library or the symbol is missing.
 void *symbol(void *library, char const *name) { return library == nullptr ? nullptr : dlsym(library, name); }
 
-// Resolves one libiio function into `slot` and says whether it was found (the same interop the rsa plugin's dlsym uses).
 template <class Pointer>
 // NOLINTNEXTLINE(readability-convert-member-functions-to-static): the anonymous namespace makes it static already
 bool resolve(Pointer &slot, void *library, char const *name) {
@@ -41,9 +35,8 @@ bool resolve(Pointer &slot, void *library, char const *name) {
 
 } // namespace
 
-// The context and the resolved functions; owned by the IioAccess.
 struct IioAccess::Impl {
-  void *library = nullptr; // the dlopen handle of libiio.so.0
+  void *library = nullptr;
   struct iio_context *context = nullptr;
   DestroyContextFn destroy_context = nullptr;
   FindDeviceFn find_device = nullptr;
@@ -67,8 +60,7 @@ struct IioAccess::Impl {
   Impl(Impl &&) = delete;
   Impl &operator=(Impl &&) = delete;
 
-  // The channel `channel` (input) of the device `device_name`, or nullptr when either is absent. The libiio functions
-  // take and answer const pointers, so the wrapper holds them as const throughout.
+  // Input channels only; nullptr when the device or the channel is absent.
   [[nodiscard]] const struct iio_channel *channel(std::string const &device_name, std::string const &channel) const {
     const struct iio_device *const device = find_device == nullptr ? nullptr : find_device(context, device_name.c_str());
     if(device == nullptr || find_channel == nullptr) {
@@ -82,8 +74,7 @@ struct IioAccess::Impl {
 };
 
 std::optional<IioAccess> IioAccess::open(std::string const &uri) {
-  // The module already loaded libiio.so.0 as a dependency, so this dlopen resolves the same library; the exact
-  // versioned soname is the file the runtime carries.
+  // The library the SoapyPlutoSDR module already loaded.
   void *library = dlopen("libiio.so.0", RTLD_NOW | RTLD_LOCAL);
   if(library == nullptr) {
     return std::nullopt;
@@ -108,7 +99,7 @@ std::optional<IioAccess> IioAccess::open(std::string const &uri) {
   return access;
 }
 
-// The out-of-line definitions sit here, where Impl is complete, so the unique_ptr members move and delete it (iio_access.hpp).
+// Here Impl is complete, as its unique_ptr needs.
 IioAccess::~IioAccess() = default;
 IioAccess::IioAccess(IioAccess &&) = default;
 IioAccess &IioAccess::operator=(IioAccess &&) = default;

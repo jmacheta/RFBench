@@ -1,6 +1,5 @@
-// The thread of one spurious search over several ranges (spurious.run): per range it writes the sweep window and the
-// range's own settings, takes one sweep, or several where the points are too far apart for the RBW, and judges them
-// with the spurious search of layer 2. The device gets its settings back however the run ends.
+// A range takes several sweeps where the points are too far apart for the RBW. The device gets its settings back however the
+// run ends.
 
 #include <algorithm>
 #include <chrono>
@@ -28,7 +27,6 @@ constexpr double seam_rbw = 2;           // what a sweep of a split range goes p
 constexpr double spacing_slack = 1 + 1e-6;
 constexpr std::uint32_t most_peaks = 100;
 
-// One range of the request: what is searched, and the settings it asks for.
 struct RunRange {
   measure::SpurRange limits;
   std::optional<double> rbw;
@@ -41,7 +39,7 @@ struct SpurRequest {
   std::vector<RunRange> ranges;
 };
 
-// The settings a range may name: the request's field, the parameter's tag and what a refusal calls it.
+// The request's field, the parameter's tag and what a refusal calls it.
 struct Optional {
   char const *field;
   char const *tag;
@@ -93,7 +91,7 @@ std::optional<device::Parameter> tagged(device::Schema const &schema, char const
   return writable(found) ? std::optional{*found} : std::nullopt;
 }
 
-// The parameters a run touches, by their tags.
+// By tag.
 struct Sweeper {
   device::Id start;
   device::Id stop;
@@ -132,7 +130,7 @@ struct Sweeper {
   }
 };
 
-// The points to ask for, at least `wanted` where the device has that many.
+// At least `wanted` where the device has that many.
 double points_for(device::Parameter const &points, double wanted) {
   double top = 0;
   for(auto const &range : points.ranges) {
@@ -169,7 +167,6 @@ public:
       : RunCalls(manager, std::move(run)), entry(std::move(entry)), sweeper(std::move(sweeper)), request(std::move(request)),
         excursion(layer.excursion), corrections(std::move(layer)) {}
 
-  // Runs the search, restores the device and reports the end.
   void operator()() {
     auto result = search();
     std::string const problem = restore();
@@ -185,7 +182,6 @@ private:
     std::shared_ptr<device::Frame const> frame;
     std::shared_ptr<device::Schema const> schema;
   };
-  // What one range was swept with.
   struct Swept {
     std::map<std::string, double> used; // rbw, attenuation, ref_level as read back
     std::size_t sweeps = 0;
@@ -204,7 +200,7 @@ private:
     return judge();
   }
 
-  // The settings as they were, and the continuous run on: without it no sweep comes.
+  // The continuous run goes on: without it no sweep comes.
   Result<void> remember() {
     std::vector<device::Id> ids{sweeper.start, sweeper.stop};
     auto const add = [&](device::Id const &id) {
@@ -232,7 +228,7 @@ private:
     return {};
   }
 
-  // A write whose sequence the next sweep must have reached.
+  // The next sweep must have reached its sequence.
   Result<void> set(Values changes, bool restoring = false, device::WriteReport *answered = nullptr) {
     device::WriteReport report;
     if(auto const done = apply(entry, std::move(changes), restoring, &report); !done) {
@@ -256,7 +252,7 @@ private:
     return enabled != nullptr && *enabled;
   }
 
-  // The change that puts a setting back: its auto switch where that was on, else its value.
+  // The auto switch where it was on, else the value.
   void put_back(Values &changes, device::Id const &id) const {
     if(auto const found = sweeper.automatic.find(id); found != sweeper.automatic.end() && is_on(found->second)) {
       changes.emplace_back(found->second, Value{true});
@@ -265,8 +261,8 @@ private:
     }
   }
 
-  // Both edges, in one write with the other changes, so that no sweep runs with half of them. A device that does not
-  // take a start above the stop it still has gets the edges again the other way round.
+  // Both edges in one write with the other changes, so that no sweep runs with half of them. A device that does not take a
+  // start above the stop it still has gets the edges again the other way round.
   Result<void> set_window(double start, double stop, Values changes = {}, bool restoring = false) {
     if(start == stop && sweeper.center && sweeper.span) {
       changes.emplace_back(sweeper.center->id, Value{start});
@@ -305,7 +301,7 @@ private:
     return found == sweeper.settings.end() ? std::nullopt : std::optional{found->second};
   }
 
-  // The settings of one range: what it names, and what another range names as it was before the run.
+  // What it names, and what another range names as it was before the run.
   Result<void> set_range(RunRange const &range) {
     Values changes;
     for(auto const &one : optional_settings) {
@@ -326,8 +322,8 @@ private:
     return set_window(range.limits.start, range.limits.stop, std::move(changes));
   }
 
-  // How many sweeps the range takes so that its points are no farther apart than the RBW: more points where the device
-  // has them, else the range in parts, with the RBW held (an automatic one would follow the span).
+  // So many sweeps that the points are no farther apart than the RBW: more points where the device has them, else the range in
+  // parts, with the RBW held (an automatic one would follow the span).
   Result<std::size_t> plan(std::size_t index) {
     measure::SpurRange const &limits = request.ranges[index].limits;
     auto const rbw_id = setting("rbw");
@@ -379,7 +375,7 @@ private:
     return static_cast<std::size_t>(std::ceil(span / part));
   }
 
-  // The first complete sweep with the settings written last.
+  // With the settings written last.
   Result<std::shared_ptr<device::Frame const>> take_sweep() {
     device::Id sweep_time;
     {
@@ -416,7 +412,6 @@ private:
     }
   }
 
-  // The optional settings as the device holds them now.
   Result<std::map<std::string, double>> read_settings() {
     std::map<std::string, double> used;
     for(auto const &one : optional_settings) {
@@ -433,7 +428,7 @@ private:
     return used;
   }
 
-  // Keeps a sweep for judge(), corrected as the live trace is, and notes what the input and the device say of it.
+  // Corrected as the live trace is.
   void keep(std::size_t index, double low, double high, std::shared_ptr<device::Frame const> const &frame) {
     std::shared_ptr<device::Schema const> schema;
     {
@@ -507,7 +502,7 @@ private:
     }
   }
 
-  // The highest point of all ranges, the carrier the harmonics are counted from where the request names none.
+  // The carrier the harmonics are counted from where the request names none.
   [[nodiscard]] std::optional<double> highest_point() const {
     std::optional<std::pair<double, double>> best; // level, x
     for(auto const &sweep : sweeps) {
@@ -530,7 +525,6 @@ private:
     return best ? std::optional{best->second} : std::nullopt;
   }
 
-  // Every sweep searched by layer 2's rule, the spurs of all of them in one list.
   Result<nlohmann::json> judge() {
     auto const carrier = request.spec.carrier.has_value() ? request.spec.carrier : highest_point();
     std::vector<measure::Spur> spurs;
@@ -574,8 +568,8 @@ private:
     return report(std::move(spurs), failing, found, carrier, unit);
   }
 
-  // Adds a sweep's spurs to the list. A spur on the seam of two parts of a range is in both: within `same` of one
-  // listed already it is once enough; `same` below 0: the range had one sweep.
+  // A spur on the seam of two parts of a range is in both: within `same` of one listed already it counts once; below 0: the
+  // range had one sweep.
   static void merge(std::vector<measure::Spur> &spurs, std::uint32_t &found, std::vector<measure::Spur> const &more, std::size_t range, double same) {
     for(auto spur : more) {
       spur.range = static_cast<std::uint32_t>(range + 1);
@@ -636,7 +630,7 @@ private:
     return out;
   }
 
-  // The device as it was; a lost one is skipped. Returns what could not be restored.
+  // A lost device is skipped. Returns what could not be restored.
   std::string restore() {
     std::string problem;
     auto const report_problem = [&](Result<void> const &done) {
@@ -689,7 +683,6 @@ private:
   std::vector<std::string> warnings;
 };
 
-// spurious.run: checks the request against the device and starts the thread.
 Answer DeviceManager::Impl::spurious_start(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) {
   if(entry->calibrating != nullptr) {
     return refused("busy", entry->id + " is in use by a " + entry->calibrating->kind);

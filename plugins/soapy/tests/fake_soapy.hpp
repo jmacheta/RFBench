@@ -1,8 +1,7 @@
 #ifndef RFBENCH_PLUGIN_SOAPY_FAKE_SOAPY_HPP
 #define RFBENCH_PLUGIN_SOAPY_FAKE_SOAPY_HPP
 
-// The fake of the Soapy interface for the unit tests: script, state and an ordered call log (with the direction of
-// every call, so ASoapyMakesNoTransmitCall can check) in one mutex-protected global that each test resets.
+// One mutex-protected global that each test resets.
 
 #include <cmath>
 #include <complex>
@@ -27,19 +26,15 @@ namespace rfbench::plugins::soapy::fake {
 
 namespace s = rfbench::plugins::soapy;
 
-// The channel value a call that takes none carries.
 inline constexpr std::size_t no_channel = ~std::size_t{0};
 
-// One logged call: the method name, the direction it was made with (-1 when the method takes none) and the channel
-// argument it was made with (no_channel when the method takes none).
+// -1 and no_channel when the method takes none.
 struct Call {
   std::string method;
   int direction;
   std::size_t channel = no_channel;
 };
 
-// The format, kwargs and channel set one setup_stream call carried, so a test can check skipCal, the wire format and
-// the channels the stream runs on.
 struct SetupCall {
   std::string format;
   std::map<std::string, std::string> kwargs;
@@ -47,7 +42,6 @@ struct SetupCall {
 };
 
 struct Fake {
-  // ---- script: what the device reports ----
   std::string driver_key = "lime";
   std::string hardware_key = "LimeSDR";
   std::map<std::string, std::string> hardware_info{{"name", "LimeSDR-USB"}, {"serial", "0009070602503135"}};
@@ -59,25 +53,22 @@ struct Fake {
   std::vector<std::string> gain_elements{"LNA", "TIA"};
   std::map<std::string, s::SoapyRange> gain_element_ranges{{"LNA", {0, 40, 1}}, {"TIA", {0, 20, 1}}, {"VGA", {0, 15, 1}}};
   std::vector<std::string> antennas{"LNAP", "LNAW", "BX"};
-  // What a channel other than 0 reports, so a test can check the schema follows the channel
+  // What a channel other than 0 reports.
   std::vector<std::string> other_gain_elements{"LNA", "TIA", "VGA"};
   std::vector<std::string> other_antennas{"LNAP", "LNAW", "BX", "LNAH"};
   double full_scale = 32767;
 
-  // ---- state: the current settings ----
   double frequency = 100e6;
   double sample_rate = 2e6;
   double bandwidth = 1e6;
   double gain = 20;
   std::map<std::string, double> element_gains{{"LNA", 20}, {"TIA", 0}};
   std::string antenna = "LNAP";
-  // Every set_frequency value in order, so a test can check the LOs a stepped sweep wrote
   std::vector<double> frequency_writes;
-  // The receiver's TIA gain whenever a Lime would tune its filter: a changed bandwidth, a tune below 30 MHz or back
+  // The TIA gain whenever a Lime would tune its filter: a changed bandwidth, a tune below 30 MHz or back.
   std::vector<double> tia_at_filter_tunes;
 
-  // ---- the receive controls: the corrections, the gain mode, the clocking, the settings, the sensors, the libiio ----
-  // The Lime script's answers; set_pluto() turns the ones the module lacks off.
+  // The Lime's answers; set_pluto() turns off what its module lacks.
   bool has_dc_offset_mode = true;
   bool dc_offset_mode_auto = false;
   std::complex<double> dc_offset{0.25, -0.5};
@@ -90,10 +81,8 @@ struct Fake {
   std::string clock_source = "internal";
   double reference_clock_rate = 0;
   double master_clock_rate = 40e6;
-  // the device-level and channel-level settings; the Lime carries OVERSAMPLING and ENABLE_GFIR_LPF, the module none
   std::map<std::string, std::string> device_settings{{"OVERSAMPLING", "0"}};
   std::map<std::string, std::string> channel_settings{{"ENABLE_GFIR_LPF", "-1"}};
-  // the sensors: the global and the channel lists, their info and their values (a test changes a value to check the poll)
   std::vector<std::string> sensors{"clock_locked", "lms7_temp"};
   std::map<std::string, s::SoapySensorInfo> sensor_infos{{"clock_locked", {.is_bool = true, .unit = "", .name = "Clock Locked"}},
                                                          {"lms7_temp", {.is_bool = false, .unit = "C", .name = "LMS7 Temperature"}}};
@@ -101,14 +90,11 @@ struct Fake {
   std::vector<std::string> channel_sensors{"lo_locked"};
   std::map<std::string, s::SoapySensorInfo> channel_sensor_infos{{"lo_locked", {.is_bool = true, .unit = "", .name = "LO Locked"}}};
   std::map<std::string, std::string> channel_sensor_values{{"lo_locked", "true"}};
-  // The libiio context: present when iio_present, the attributes in iio_attrs keyed "device.attr" or
-  // "device.channel.attr"; a test fills it for the Pluto over ip: and leaves it empty over usb
+  // Keyed "device.attr" or "device.channel.attr".
   bool iio_present = false;
   std::map<std::string, std::string> iio_attrs;
-  // Every write_setting/write_device_setting call, so a test can check what reached the device
   std::vector<std::pair<std::string, std::string>> setting_writes;
 
-  // ---- the transmit side: what the TX channels report and hold ----
   std::size_t tx_channels = 2;
   std::vector<std::string> tx_gain_elements{"PAD", "IAMP"};
   std::map<std::string, s::SoapyRange> tx_gain_ranges{{"PAD", {0, 52, 1}}, {"IAMP", {-12, 12, 1}}};
@@ -119,15 +105,14 @@ struct Fake {
   double tx_bandwidth = 10e6;
   std::string tx_antenna = "BAND1";
   std::map<std::string, double> tx_gains{{"PAD", 30}, {"IAMP", 0}};
-  // Faults: the TX-direction calls named here fail; a gain reads back this much above what was written; write_stream
-  // returns this code while it is not 0; one write waits this long before it takes its samples.
+  // The TX calls named here fail; a gain reads back this much above what was written; write_stream returns this code while it is
+  // not 0; one write waits this long before it takes its samples.
   std::set<std::string> fail_tx;
   double tx_gain_surplus = 0;
   std::map<std::string, double> tx_gain_floor; // an element reads no lower than this
   bool tx_drop_frequency = false;              // set_frequency answers ok and keeps the old LO
   long tx_write_result = 0;
   std::chrono::microseconds tx_stall_once{0};
-  // What the TX stream did
   bool tx_stream_open = false;
   bool tx_stream_active = false;
   std::size_t tx_written = 0;
@@ -137,22 +122,21 @@ struct Fake {
 
   std::map<std::string, std::string> tx_setup_kwargs;
 
-  // ---- read script ----
   std::int64_t tone_bin = 0;       // the FFT bin the generated tone sits at
-  double tone_amplitude = 1.0;     // its amplitude; 1.0 with a rectangular window reads 0 dBFS
-  double tone_amplitude_mod = 0;   // the depth of the tone's amplitude modulation; the envelope is 1 + depth·cos(2π·rate·t)
-  double tone_mod_rate_hz = 0;     // the modulation rate in Hz; t runs on the fake's stream clock
+  double tone_amplitude = 1.0;     // 1.0 with a rectangular window reads 0 dBFS
+  double tone_amplitude_mod = 0;   // the envelope is 1 + depth·cos(2π·rate·t)
+  double tone_mod_rate_hz = 0;     // on the fake's stream clock
   int burst_reads = 0;             // the tone is on for the first n read_stream calls and off after; 0 keeps it on
   std::set<int> silent_reads;      // the read_stream calls (by read_count) whose block carries no tone
   std::int64_t steady_bin = 0;     // a second tone of the first channel that silent_reads and burst_reads leave on
-  double steady_amplitude = 0;     // its amplitude; 0 is none
-  double dc_amplitude = 0.0;       // a constant (DC) component at the LO, the spike the LO leakage makes
-  double noise_sigma = 0;          // the per-component sigma of the Gaussian noise added to every sample; 0 adds none
+  double steady_amplitude = 0;     // 0 is none
+  double dc_amplitude = 0.0;       // the spike the LO leakage makes
+  double noise_sigma = 0;          // per I and Q; 0 adds no noise
   int overflow_nth = 0;            // the nth read_stream call returns SOAPY_SDR_OVERFLOW; 0 never
-  long read_error = 0;             // read_stream returns this code while it is not 0, as a lost device does
+  long read_error = 0;             // read_stream returns this code while it is not 0
   bool block_reads = false;        // read_stream waits out its timeout instead of returning data
-  long long time_jump_ns = 0;      // one read's timestamp jumps this far ahead (a drop the readStream status never reports)
-  long long time_lag_ns = 0;       // the blocks report a stream time this far behind the fake's own clock (stale samples)
+  long long time_jump_ns = 0;      // one read's timestamp jumps this far ahead: a drop the status does not report
+  long long time_lag_ns = 0;       // the stream time is this far behind the fake's clock (stale samples)
   int read_count = 0;              // read_stream calls so far
   int setup_count = 0;             // setup_stream calls so far
   int fail_setups = 0;             // the next n setup_stream calls fail
@@ -162,18 +146,15 @@ struct Fake {
   std::size_t max_read = 0;        // read_stream returns at most this many samples; 0 returns what was asked
   std::size_t tone_period = 0;     // the samples one tone cycle set spans; 0 is the read's size. Needed with max_read
   std::size_t tone_position = 0;   // where the tone stands after the reads so far, so pieces join into one tone
-  std::string refused_setting;     // a device setting value the write stores and then fails on, as the Lime module does
+  std::string refused_setting;     // a value the write stores and then fails on, as the Lime module does
   int activate_count = 0;          // activate_stream calls so far
-  std::string last_setup_format;   // the format of the latest setup_stream; read() emits int16 I/Q pairs when it is CS16
-  bool cs16_stream = false;        // set by the latest setup_stream, so read() fills the buffer the way the module does
-  // The channel set of the latest setup_stream: read() fills one buffer per channel, each with its own tone.
+  std::string last_setup_format;   // of the latest setup_stream; read() emits int16 I/Q pairs when it is CS16
+  bool cs16_stream = false;
   std::vector<std::size_t> stream_channels;
-  // The second stream channel's own tone (MIMO): a different bin and amplitude, so a test can tell the two channels'
-  // frames apart. The first channel keeps tone_bin/tone_amplitude; set_gain/set_antenna do not touch the answers below.
+  // The second stream channel's own tone; the first keeps tone_bin and tone_amplitude.
   std::int64_t second_tone_bin = 8;
   double second_tone_amplitude = 0.5;
-  // Per-channel answers for the MIMO read-back check: a channel without an entry answers the shared value, so a test
-  // can make the two channels' read-backs differ (a write then reads back coerced with the first channel's value).
+  // A channel without an entry answers the shared value.
   std::map<std::size_t, double> gain_answers;
   std::map<std::size_t, std::string> antenna_answers;
   long long stream_time_ns = 1000000000; // the fake stream's clock, advanced by every read
@@ -285,7 +266,7 @@ struct Fake {
     burst_reads = 0;
     dc_amplitude = 0.0;
     noise_sigma = 0;
-    rng.seed(20261212); // the noise generator restarts with the script, so a test's frames are reproducible
+    rng.seed(20261212); // restarts with the script, so a test's frames are reproducible
     overflow_nth = 0;
     read_error = 0;
     block_reads = false;
@@ -313,8 +294,7 @@ struct Fake {
     stream_time_ns = 1000000000;
   }
 
-  // The Pluto-like script of the bench LibreSDR: one channel, the PGA element, the A_BALANCED antenna, the module's
-  // ranges, and the CS16 full scale 2048. Called after reset() by the plutosdr unit tests.
+  // The bench LibreSDR. Call after reset().
   void set_pluto() {
     std::scoped_lock const lock{mutex};
     driver_key = "PlutoSDR";
@@ -345,11 +325,10 @@ struct Fake {
     gain = 20;
     element_gains = {{"PGA", 20}};
     antenna = "A_BALANCED";
-    // The module's answers (PlutoSDR_Settings.cpp): no DC offset mode, the gain mode yes, no clocking, no settings, the
-    // 14 sensors of listSensors, no channel sensors, and no libiio context until a test opens one (ip:).
+    // PlutoSDR_Settings.cpp; the libiio context comes only when a test opens one (ip:).
     has_dc_offset_mode = false;
     has_gain_mode = true;
-    gain_mode_auto = false; // the module's constructor sets the RX gain mode manual (PlutoSDR_Settings.cpp:45)
+    gain_mode_auto = false; // PlutoSDR_Settings.cpp:45
     clock_sources.clear();
     clock_source.clear();
     reference_clock_rate = 0;
@@ -380,12 +359,10 @@ struct Fake {
     std::scoped_lock const lock{mutex};
     return call_log;
   }
-  // The setup_stream calls recorded, in order.
   [[nodiscard]] std::vector<SetupCall> setup_calls() const {
     std::scoped_lock const lock{mutex};
     return setups;
   }
-  // True when any logged call was made with the transmit direction.
   [[nodiscard]] bool saw_tx() const {
     std::scoped_lock const lock{mutex};
     for(Call const &call : call_log) {
@@ -395,7 +372,7 @@ struct Fake {
     }
     return false;
   }
-  // The TX-direction calls that change or drive the device: everything but the queries.
+  // Everything but the queries.
   void clear_calls() {
     std::scoped_lock const lock{mutex};
     call_log.clear();
@@ -412,12 +389,11 @@ struct Fake {
     }
     return out;
   }
-  // Names the one TX call that fails from now on; "" none.
+  // "" none.
   void tx_fail(std::string const &method) {
     std::scoped_lock const lock{mutex};
     fail_tx = {method};
   }
-  // Records a TX call that can fail; an error when the script names it.
   [[nodiscard]] device::Result<void> tx_call(std::string const &method) {
     log(method, s::soapysdr_tx, 0);
     std::scoped_lock const lock{mutex};
@@ -426,7 +402,7 @@ struct Fake {
     }
     return {};
   }
-  // write_stream: takes the samples at the pace of the sample rate, as a blocking driver does.
+  // Takes the samples at the pace of the sample rate, as a blocking driver does.
   long write(void const *const *buffs, std::size_t num_elems, long timeout_us) {
     std::chrono::microseconds wait{0};
     long result = 0;
@@ -450,7 +426,6 @@ struct Fake {
     return result;
   }
 
-  // True when every setup_stream the plugin made carried skipCal=true.
   [[nodiscard]] bool every_setup_skips_calibration() const {
     std::scoped_lock const lock{mutex};
     if(setups.empty()) {
@@ -468,11 +443,10 @@ struct Fake {
     std::scoped_lock const lock{mutex};
     setups.push_back(SetupCall{.format = format, .kwargs = kwargs, .channels = channels});
     last_setup_format = format;
-    cs16_stream = format == "CS16"; // the module's CS16 path memcpy's raw int16 I/Q pairs (PlutoSDR_Streaming.cpp:401-404)
+    cs16_stream = format == "CS16"; // the module's CS16 path copies raw int16 I/Q pairs (PlutoSDR_Streaming.cpp:401-404)
     stream_channels = channels;
   }
 
-  // read_stream: fills every channel's buffer with the generated tone, or scripts an overflow or a blocked read.
   s::StreamRead read(void *const *buffs, std::size_t num_elems, long timeout_us) {
     std::unique_lock lock{mutex};
     ++read_count;
@@ -492,10 +466,8 @@ struct Fake {
     }
     std::size_t const period = tone_period != 0 ? tone_period : num_elems;
     constexpr double two_pi = 6.283185307179586;
-    // The distribution is only constructed with a positive sigma (the debug assertions refuse 0); draws happen only
-    // when noise_sigma is set, so a test without noise never touches the generator.
+    // The debug assertions refuse a sigma of 0.
     std::normal_distribution<double> noise(0.0, noise_sigma > 0 ? noise_sigma : 1.0);
-    // The tone's amplitude over the block: the burst switch and the AM envelope, whose time runs on the fake's clock.
     double const block_start_s = static_cast<double>(stream_time_ns) / 1e9;
     double const rate = sample_rate > 0 ? sample_rate : 1.0;
     bool const burst_on = (burst_reads == 0 || count <= static_cast<int>(burst_reads)) && !silent_reads.contains(count);
@@ -511,7 +483,6 @@ struct Fake {
       if(buffs[channel] == nullptr) {
         continue; // the plugin passed no buffer for this channel
       }
-      // Each channel carries its own tone: the first the script's, the second its own, so a test can tell them apart.
       std::int64_t const bin = channel == 0 ? tone_bin : second_tone_bin;
       double const base = channel == 0 ? tone_amplitude : second_tone_amplitude;
       for(std::size_t const sample : std::views::iota(std::size_t{0}, num_elems)) {
@@ -525,7 +496,7 @@ struct Fake {
         double const re = amplitude * std::cos(phase) + steady * std::cos(steady_phase) + dc_amplitude + ni;
         double const im = amplitude * std::sin(phase) + steady * std::sin(steady_phase) + nq;
         if(cs16_stream) {
-          // The module's CS16 read fills interleaved I/Q int16 pairs at the device's full scale (PlutoSDR_Streaming.cpp:401-404).
+          // The module's CS16 read fills int16 I/Q pairs at the device's full scale (PlutoSDR_Streaming.cpp:401-404).
           auto *out16 = static_cast<std::int16_t *>(buffs[channel]);
           out16[2 * sample] = static_cast<std::int16_t>(std::lround(re * full_scale));
           out16[(2 * sample) + 1] = static_cast<std::int16_t>(std::lround(im * full_scale));
@@ -537,7 +508,6 @@ struct Fake {
     if(tone_period != 0) {
       tone_position = (tone_position + num_elems) % tone_period;
     }
-    // The fake's stream clock: every block covers num_elems samples at the current sample rate.
     long long const block_ns = sample_rate > 0 ? static_cast<long long>(static_cast<double>(num_elems) * 1e9 / sample_rate) : 0;
     long long const reported = stream_time_ns - time_lag_ns;
     stream_time_ns += block_ns + time_jump_ns;
@@ -552,7 +522,7 @@ struct Fake {
   }
 
   mutable std::mutex mutex;
-  std::mt19937 rng{20261212}; // the noise generator; reset() reseeds it and read() draws it under mutex
+  std::mt19937 rng{20261212}; // reset() reseeds it and read() draws it under mutex
 
 private:
   std::condition_variable condition;
@@ -565,7 +535,6 @@ inline Fake &fake() {
   return instance;
 }
 
-// The Soapy that routes every call to the global fake and logs it with its direction.
 class FakeSoapy final : public s::Soapy {
   static inline char tx_handle = 0; // the address is the TX stream's handle
 
@@ -803,7 +772,6 @@ public:
     fake().log("close_stream", -1);
   }
 
-  // The receive-control seam methods: each logs its call and answers the fake's scripted state.
   bool has_dc_offset_mode(int direction, std::size_t channel) override {
     fake().log("has_dc_offset_mode", direction, channel);
     return fake().has_dc_offset_mode;
@@ -986,15 +954,12 @@ public:
   }
 };
 
-// The drivers the fake enumeration was asked for, so a discovery test can check it walked the plugin's driver list and
-// nothing else.
 inline std::vector<std::string> &pluto_enumerated() {
   static std::vector<std::string> asked;
   return asked;
 }
 
-// The fake enumeration of the plutosdr driver: the bench LibreSDR listed twice, once per transport, with the kwargs the
-// module's find produces (device, uri, label; no serial, no name). Empty for every other driver.
+// The bench LibreSDR once per transport, with the kwargs the module's find produces: device, uri, label; no serial, no name.
 inline std::vector<std::map<std::string, std::string>> pluto_enumerate(std::string const &driver) {
   pluto_enumerated().push_back(driver);
   if(driver != "plutosdr") {

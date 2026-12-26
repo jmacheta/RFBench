@@ -1,4 +1,3 @@
-// TcpSocket on Windows: a non-blocking Winsock socket without Nagle's delay, WSAPoll for the timeouts.
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -19,7 +18,7 @@ namespace {
 
 constexpr std::chrono::milliseconds write_timeout{1000};
 
-// Winsock is started once and lasts as long as the process.
+// Once, for as long as the process lives.
 void start_winsock() {
   static int const started = [] {
     WSADATA data{};
@@ -32,7 +31,7 @@ std::unexpected<Error> socket_error(std::string const &what, int code = WSAGetLa
   return win32::system_error(what, static_cast<unsigned long>(code));
 }
 
-// True when the socket is ready for `events`, false on a timeout.
+// False on a timeout.
 [[nodiscard]] Result<bool> wait_for(SOCKET descriptor, short events, std::chrono::milliseconds timeout) {
   constexpr std::chrono::milliseconds longest{std::numeric_limits<int>::max()};
   WSAPOLLFD request{.fd = descriptor, .events = events, .revents = 0};
@@ -50,7 +49,7 @@ std::unexpected<Error> socket_error(std::string const &what, int code = WSAGetLa
 
 struct TcpSocket::Impl {
   SOCKET descriptor;
-  std::string pending; // bytes read and not returned yet
+  std::string pending; // read and not returned yet
 
   explicit Impl(SOCKET descriptor) : descriptor{descriptor} {}
   Impl(Impl const &) = delete;
@@ -76,7 +75,7 @@ Result<TcpSocket> TcpSocket::connect(std::string const &host, std::uint16_t port
   }
   std::unique_ptr<addrinfo, decltype(&freeaddrinfo)> const addresses{found, freeaddrinfo};
   std::string const where = host + ":" + std::to_string(port);
-  // Connects to one address in the time left; a host name can resolve to an IPv6 address the service does not listen on.
+  // A host name can resolve to an IPv6 address the service does not listen on.
   auto const connect_to = [&where](addrinfo const &address, std::chrono::milliseconds left) -> Result<std::unique_ptr<Impl>> {
     SOCKET const descriptor = socket(address.ai_family, SOCK_STREAM, IPPROTO_TCP);
     if(descriptor == INVALID_SOCKET) {

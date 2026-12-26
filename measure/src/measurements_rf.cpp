@@ -1,6 +1,3 @@
-// The transmitter measurements of a spectrum: phase noise around a carrier, the spectrum emission mask and the spurious
-// search.
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -21,18 +18,18 @@
 namespace rfbench::measure {
 namespace {
 
-// The offsets of a phase noise measurement that names none, Hz.
+// Hz, where the measurement names none.
 constexpr std::array<double, 4> default_offsets{1e3, 1e4, 1e5, 1e6};
-// The half-width of the window a phase noise value is averaged over, as a share of the offset.
+// The half-width a value is averaged over, as a share of the offset.
 constexpr double offset_window = 0.1;
 // The nearest offset with a value, in RBWs.
 constexpr double nearest_rbws = 3;
 // The share of the span at each edge the floor is read from.
 constexpr double floor_share = 0.1;
-// The points of the L(f) curve per decade of offset.
+// points of L(f)
 constexpr double curve_per_decade = 20;
 
-// Two x values, low <= high.
+// low <= high
 struct Extent {
   double low = 0;
   double high = 0;
@@ -47,7 +44,7 @@ struct Carrier {
   double level = 0; // dB scale of the unit
 };
 
-/** The carrier: the highest point (near the given frequency), refined by a parabola through three dB values. */
+/** The highest point (near the given frequency), refined by a parabola through three dB values. */
 std::optional<Carrier> carrier_of(Prepared const &prepared, std::optional<double> given, double rbw) {
   std::optional<std::size_t> best;
   for(std::size_t point = 0; point < prepared.x.size(); ++point) {
@@ -76,7 +73,7 @@ std::optional<Carrier> carrier_of(Prepared const &prepared, std::optional<double
   return out;
 }
 
-/** The mean linear power of the points in the extent, or of the point nearest its middle when none is in it. */
+/** Of the point nearest the middle when none is in the extent. */
 std::optional<std::pair<double, std::size_t>> mean_power(Prepared const &prepared, Extent extent) {
   double const middle = (extent.low + extent.high) / 2;
   if(middle < prepared.x_min || middle > prepared.x_max) {
@@ -97,7 +94,6 @@ std::optional<std::pair<double, std::size_t>> mean_power(Prepared const &prepare
   return std::pair{prepared.power[static_cast<std::size_t>(nearest - prepared.x.begin())], std::size_t{1}};
 }
 
-// What turns the level of a trace point into L(f).
 struct PhaseNoise {
   Prepared const *prepared = nullptr;
   Carrier carrier;
@@ -107,7 +103,7 @@ struct PhaseNoise {
   bool better = false;   // the lower sideband counts, not the mean of both
   double floor = 0;      // the floor beside the carrier, linear power
 
-  /** The mean power of both sidebands (or the better one) between two offsets from the carrier. */
+  /** Of the better one when asked for. */
   [[nodiscard]] std::optional<std::pair<double, std::size_t>> sidebands(Extent offsets) const {
     auto const upper = mean_power(*prepared, {.low = carrier.x + offsets.low, .high = carrier.x + offsets.high});
     auto const lower = mean_power(*prepared, {.low = carrier.x - offsets.high, .high = carrier.x - offsets.low});
@@ -120,14 +116,14 @@ struct PhaseNoise {
     return std::pair{(upper->first + lower->first) / 2, upper->second + lower->second};
   }
 
-  /** A mean power as L(f) in dBc/Hz. */
+  /** dBc/Hz */
   [[nodiscard]] double dbc_per_hz(std::pair<double, std::size_t> const &mean) const {
     double const own = single && mean.second > 1 ? 0.0 : correction;
     return (10.0 * std::log10(mean.first)) - (10.0 * std::log10(bandwidth)) + own - carrier.level;
   }
 };
 
-/** The floor beside the carrier: the lower of the mean powers of the span's two outer tenths. */
+/** The lower of the mean powers of the span's two outer tenths. */
 double floor_of(Prepared const &prepared) {
   double const width = (prepared.x_max - prepared.x_min) * floor_share;
   auto const left = mean_power(prepared, {.low = prepared.x_min, .high = prepared.x_min + width});
@@ -135,10 +131,8 @@ double floor_of(Prepared const &prepared) {
   return std::min(left.value_or(std::pair{0.0, std::size_t{0}}).first, right.value_or(std::pair{0.0, std::size_t{0}}).first);
 }
 
-/** The point spacing of the trace. */
 double spacing_of(Prepared const &prepared) { return (prepared.x_max - prepared.x_min) / static_cast<double>(prepared.x.size() - 1); }
 
-/** The RMS phase jitter of the sidebands between the two offsets. */
 void integrate_jitter(MeasurementResult &out, PhaseNoise const &noise, MeasurementSpec const &spec, double rbw) {
   Prepared const &prepared = *noise.prepared;
   double const above = prepared.x_max - noise.carrier.x;
@@ -188,7 +182,7 @@ void integrate_jitter(MeasurementResult &out, PhaseNoise const &noise, Measureme
   out.jitter_at_most = mean <= 2 * noise.floor;
 }
 
-// The limit line of phase noise: the limited offsets, ascending, each once with its strictest limit.
+// The limited offsets, ascending, each once with its strictest limit.
 using LimitLine = std::vector<std::pair<double, double>>;
 
 LimitLine limit_line(std::vector<PhaseNoisePoint> const &points) {
@@ -204,7 +198,7 @@ LimitLine limit_line(std::vector<PhaseNoisePoint> const &points) {
   return line;
 }
 
-/** The line at an offset: linear in dB over log f between its neighbours, nullopt outside them. */
+/** Linear in dB over log f, nullopt outside. */
 std::optional<double> limit_at(LimitLine const &line, double offset) {
   auto const above = std::ranges::lower_bound(line, offset, {}, &std::pair<double, double>::first);
   if(above == line.end() || (above == line.begin() && offset < above->first)) {
@@ -217,7 +211,7 @@ std::optional<double> limit_at(LimitLine const &line, double offset) {
   return std::lerp(below->second, above->second, std::log(offset / below->first) / std::log(above->first / below->first));
 }
 
-/** A level under its limit passes; above it fails, unless the level is only an upper bound. */
+/** Above the limit it fails, unless the level is only an upper bound. */
 std::optional<bool> judged(double margin, bool at_most) {
   if(margin >= 0) {
     return true;
@@ -225,14 +219,12 @@ std::optional<bool> judged(double margin, bool at_most) {
   return at_most ? std::nullopt : std::optional{false};
 }
 
-// One level against its limit.
 struct Judged {
   double offset = 0;
   double margin = 0;                         // limit - level, dB
   std::optional<bool> passed = std::nullopt; // nullopt: the level decides nothing
 };
 
-// The verdict over the table's offsets and the curve between them.
 struct Verdict {
   bool failed = false;
   bool open = false; // a limit no value decides
@@ -257,7 +249,7 @@ struct Verdict {
   }
 };
 
-/** The RBW times the ENBW ratio, the width one point's noise is in. */
+/** RBW times the ENBW ratio */
 double noise_bandwidth_of(MeasurementResult &out, Provenance const &prov) {
   if(!prov.enbw_ratio.has_value()) {
     out.warnings.emplace_back("no ENBW ratio, using 1");
@@ -265,13 +257,12 @@ double noise_bandwidth_of(MeasurementResult &out, Provenance const &prov) {
   return prov.rbw.value_or(0) * prov.enbw_ratio.value_or(1.0);
 }
 
-// The bandwidths an integration takes: the one asked for and the one a point's level is in, Hz.
+// Hz: the one asked for and the one a point's level is in.
 struct Bandwidths {
   double integration = 0; // 0: the points as read
   double noise = 0;
 };
 
-// The levels of a trace integrated over a bandwidth.
 struct Integrated {
   Prepared const *prepared = nullptr;
   double half = 0;  // half the integration bandwidth, x unit
@@ -285,21 +276,21 @@ struct Integrated {
     }
   }
 
-  /** The power between two x values, dB scale of the unit. */
+  /** dB scale of the unit */
   [[nodiscard]] double between(Extent extent) const {
     auto const from = std::ranges::lower_bound(prepared->x, extent.low) - prepared->x.begin();
     auto const past = std::ranges::upper_bound(prepared->x, extent.high) - prepared->x.begin();
     return 10.0 * std::log10((running[static_cast<std::size_t>(past)] - running[static_cast<std::size_t>(from)]) * scale);
   }
 
-  /** The level at a point: as read with a bandwidth of 0, else the power in the bandwidth around it. */
+  /** As read with a bandwidth of 0, else the power in the bandwidth around it. */
   [[nodiscard]] double at(std::size_t point) const {
     double const x_value = prepared->x[point];
     return half > 0 ? between({.low = x_value - half, .high = x_value + half}) : prepared->level[point];
   }
 };
 
-/** The carrier window's highest level in the integration bandwidth, the reference of "peak". */
+/** The reference of "peak". */
 double peak_reference(Integrated const &levels, MeasurementSpec const &spec) {
   double best = -std::numeric_limits<double>::infinity();
   for(std::size_t point = 0; point < levels.prepared->x.size(); ++point) {
@@ -312,11 +303,10 @@ double peak_reference(Integrated const &levels, MeasurementSpec const &spec) {
 
 // What a mask's offsets and dBc limits are against.
 struct Anchor {
-  double centre = 0;    // the carrier window's middle, x unit
-  double reference = 0; // the level dBc is against
+  double centre = 0; // the carrier window's middle, x unit
+  double reference = 0;
 };
 
-/** One segment's smallest margin over its side or sides. */
 SemSegmentResult segment_result(Integrated const &levels, SemSegment const &segment, Anchor anchor) {
   double const centre = anchor.centre;
   SemSegmentResult out;
@@ -369,7 +359,7 @@ SemSegmentResult segment_result(Integrated const &levels, SemSegment const &segm
   return out;
 }
 
-/** The verdict of a list of verdicts: false with any failure, true when all passed, none otherwise. */
+/** False with any failure, true when all passed, none otherwise. */
 std::optional<bool> overall(std::vector<SemSegmentResult> const &segments) {
   if(std::ranges::any_of(segments, [](auto const &segment) { return segment.passed.has_value() && !*segment.passed; })) {
     return false;
@@ -380,7 +370,7 @@ std::optional<bool> overall(std::vector<SemSegmentResult> const &segments) {
   return std::nullopt;
 }
 
-/** The harmonic of the carrier a frequency sits on, 0 for none. */
+/** 0 for none. */
 std::uint32_t harmonic_of(double frequency, Carrier const &carrier, double tolerance) {
   if(!(carrier.x > 0)) {
     return 0;

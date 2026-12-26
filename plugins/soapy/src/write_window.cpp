@@ -1,6 +1,3 @@
-// The window half of a write of the soapy plugin: the sweep window, the RBW, the points, the rate, the bandwidth and their
-// autos, the derivation that runs once over them and the results it fills in.
-
 #include "soapy_internal.hpp"
 
 #include <algorithm>
@@ -16,7 +13,6 @@ using namespace rfbench::device;
 
 namespace {
 
-// The edge of the sweep window a write entry names.
 WindowEdge window_edge_of(Id const &id) {
   if(id == "sweep.start") {
     return WindowEdge::start;
@@ -32,9 +28,7 @@ WindowEdge window_edge_of(Id const &id) {
 
 } // namespace
 
-// The write of one sweep.start/stop/center/span entry: the request is clamped into the device's frequency range and
-// recorded, and the window moves with it — a written edge wins and the other edge moves to it, a negative span rejects
-// every window entry.
+// A written edge wins and the other moves to it; a negative span rejects every window entry.
 WriteResult SoapyDevice::write_window_entry(std::size_t index, Id const &id, Value const &value, WriteState &state) {
   WriteResult result{};
   result.id = id;
@@ -42,19 +36,18 @@ WriteResult SoapyDevice::write_window_entry(std::size_t index, Id const &id, Val
   WindowEdge const kind = window_edge_of(id);
   auto const freq_bounds = bounds_of(frequency_range);
   if(kind == WindowEdge::span && number < 0) {
-    state.window_rejected = true; // a negative span rejects every window entry; the others follow below
+    state.window_rejected = true;
     result.outcome = Outcome::rejected;
     result.message = "the window must end above its start";
     return result;
   }
-  // A written edge outside the device's frequency range is coerced to the nearest limit; the request stays as written
-  // in the entry, so the result comparison below reports the coercion.
+  // The entry keeps the request, so the comparison below reports the coercion.
   double const edge = kind != WindowEdge::span && freq_bounds.has_value() ? std::clamp(number, freq_bounds->min, freq_bounds->max) : number;
   state.window_entries.push_back(WindowEntry{.index = index, .wanted = number, .kind = kind});
   state.window_touched = true;
-  if(kind == WindowEdge::start) { // start keeps the stop
+  if(kind == WindowEdge::start) {
     double const stop_now = state.center + (state.span / 2);
-    if(edge > stop_now) { // the written edge wins, the other edge moves to it (smallest span 0)
+    if(edge > stop_now) {
       state.span = 0;
       state.center = edge;
       state.window_coerced = true;
@@ -63,7 +56,7 @@ WriteResult SoapyDevice::write_window_entry(std::size_t index, Id const &id, Val
       state.center = (edge + stop_now) / 2;
       state.window_coerced = false; // a later edge entry that lands as written ends the collapse
     }
-  } else if(kind == WindowEdge::stop) { // stop keeps the start
+  } else if(kind == WindowEdge::stop) {
     double const start_now = state.center - (state.span / 2);
     if(edge < start_now) {
       state.span = 0;
@@ -74,15 +67,14 @@ WriteResult SoapyDevice::write_window_entry(std::size_t index, Id const &id, Val
       state.center = (start_now + edge) / 2;
       state.window_coerced = false;
     }
-  } else if(kind == WindowEdge::center) { // center keeps the span
+  } else if(kind == WindowEdge::center) {
     state.center = edge;
-  } else { // span keeps the center
+  } else {
     state.span = edge;
   }
   return result;
 }
 
-// The write of the rbw entry: the requested RBW, which the derivation resolves to the FFT size.
 WriteResult SoapyDevice::write_rbw(std::size_t index, Value const &value, WriteState &state) {
   WriteResult result{};
   result.id = "rbw";
@@ -98,9 +90,7 @@ WriteResult SoapyDevice::write_rbw(std::size_t index, Value const &value, WriteS
   return result;
 }
 
-// The write of sweep.points: clamped into its range; the request is then capped by the window's bin count — one bin per
-// point above it — and the cap is filled in after the derivation, with the window and RBW entries, so a combined write
-// reports the window it ends on.
+// Capped by the window's bin count, which is known only after the derivation.
 WriteResult SoapyDevice::write_points(std::size_t index, Value const &value, WriteState &state) {
   WriteResult result{};
   result.id = "sweep.points";
@@ -110,8 +100,6 @@ WriteResult SoapyDevice::write_points(std::size_t index, Value const &value, Wri
   return result;
 }
 
-// The write of rf.sample_rate: clamped into the device's rate bounds, the auto turns off and the value becomes the
-// fixed rate; the derivation writes it and the read-back fills the result.
 WriteResult SoapyDevice::write_sample_rate(std::size_t index, Value const &value, WriteState &state) {
   WriteResult result{};
   result.id = "rf.sample_rate";
@@ -124,8 +112,6 @@ WriteResult SoapyDevice::write_sample_rate(std::size_t index, Value const &value
   return result;
 }
 
-// The write of rf.bandwidth: clamped into the device's bandwidth bounds, the auto turns off and the value becomes the
-// fixed bandwidth; the derivation writes it and the read-back fills the result.
 WriteResult SoapyDevice::write_bandwidth(std::size_t index, Value const &value, WriteState &state) {
   WriteResult result{};
   result.id = "rf.bandwidth";
@@ -138,8 +124,7 @@ WriteResult SoapyDevice::write_bandwidth(std::size_t index, Value const &value, 
   return result;
 }
 
-// The write of one auto flag: off freezes the value it controls at the value it reads; the derivation runs on the
-// write, and the flag itself reads back as written.
+// Off freezes the value the flag controls at the one it reads.
 WriteResult SoapyDevice::write_auto(std::size_t index, Id const &flag_id, Value const &value, WriteState &state) {
   WriteResult result{};
   result.id = flag_id;
@@ -161,14 +146,12 @@ WriteResult SoapyDevice::write_auto(std::size_t index, Id const &flag_id, Value 
   return result;
 }
 
-// The derivation runs once per write that touched the window, the RBW or a rate, bandwidth or auto entry; a rejected
-// window with an RBW entry still derives, on the window the plugin holds. True when the device took the derivation's
-// settings.
+// True when the device took the derivation's settings.
 bool SoapyDevice::run_derivation(WriteState &state, std::string &derive_error) {
   bool const derives = state.rbw_touched || !state.rate_entries.empty() || !state.bandwidth_entries.empty() || !state.auto_entries.empty() ||
                        (!state.window_rejected && state.window_touched);
   if(!derives) {
-    return false; // a write that moved none of them sends nothing
+    return false;
   }
   Derivation const derived =
       state.window_rejected ? derive_window(center_hz, span_hz, state.rbw_target) : derive_window(state.center, state.span, state.rbw_target);
@@ -177,7 +160,7 @@ bool SoapyDevice::run_derivation(WriteState &state, std::string &derive_error) {
     return false;
   }
   if(!apply_derivation(derived, derive_error)) {
-    // A failed Set rejects the entries; the settings are re-read, so a read shows what the device holds
+    // The settings are read again, so a read shows what the device holds.
     std::size_t const channel_index = stream_channels().front();
     frequency = sdr->get_frequency(soapysdr_rx, channel_index);
     sample_rate = sdr->get_sample_rate(soapysdr_rx, channel_index);
@@ -200,7 +183,6 @@ bool SoapyDevice::run_derivation(WriteState &state, std::string &derive_error) {
   return true;
 }
 
-// The window results: each entry is compared with what the plugin holds after the derivation.
 void SoapyDevice::fill_window_results(WriteState const &state, std::vector<WriteResult> &results, bool derived_ok,
                                       std::string const &derive_error) const {
   double const final_start = center_hz - (span_hz / 2);
@@ -237,8 +219,6 @@ void SoapyDevice::fill_window_results(WriteState const &state, std::vector<Write
   }
 }
 
-// The RBW results: the entry applies when the resolved RBW is the request, and is coerced to the resolved one
-// otherwise.
 void SoapyDevice::fill_rbw_results(WriteState const &state, std::vector<WriteResult> &results, bool derived_ok, std::string const &derive_error) {
   double const resolved_rbw = sample_rate > 0 && fft_size > 0 ? enbw_of(effective_window()) * sample_rate / static_cast<double>(fft_size) : 0.0;
   for(std::size_t const index : state.rbw_entries) {
@@ -253,8 +233,6 @@ void SoapyDevice::fill_rbw_results(WriteState const &state, std::vector<WriteRes
   }
 }
 
-// The sweep.points results: the cap is the window's bin count as the plugin holds it after the derivation, so a
-// combined window write reports the count the delivered frame carries (the value is as read back).
 void SoapyDevice::fill_points_results(WriteState const &state, std::vector<WriteResult> &results) {
   for(auto const &[index, wanted] : state.points_entries) {
     WriteResult &result = results[index];
@@ -264,7 +242,6 @@ void SoapyDevice::fill_points_results(WriteState const &state, std::vector<Write
   }
 }
 
-// The rf.sample_rate results: the derivation wrote the fixed rate; the read-back decides applied or coerced.
 void SoapyDevice::fill_rate_results(WriteState const &state, std::vector<WriteResult> &results, bool derived_ok,
                                     std::string const &derive_error) const {
   for(auto const &[index, wanted] : state.rate_entries) {
@@ -279,7 +256,6 @@ void SoapyDevice::fill_rate_results(WriteState const &state, std::vector<WriteRe
   }
 }
 
-// The rf.bandwidth results: the derivation wrote the fixed bandwidth; the read-back decides applied or coerced.
 void SoapyDevice::fill_bandwidth_results(WriteState const &state, std::vector<WriteResult> &results, bool derived_ok,
                                          std::string const &derive_error) const {
   for(auto const &[index, wanted] : state.bandwidth_entries) {
@@ -294,7 +270,6 @@ void SoapyDevice::fill_bandwidth_results(WriteState const &state, std::vector<Wr
   }
 }
 
-// The auto results: the flag reads back as written; the derivation ran on the write.
 void SoapyDevice::fill_auto_results(WriteState const &state, std::vector<WriteResult> &results) const {
   for(auto const &[index, wanted] : state.auto_entries) {
     WriteResult &result = results[index];

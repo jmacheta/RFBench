@@ -1,6 +1,3 @@
-// The ripple tables: the settings check and the per-frame evaluation — the peak-to-peak of each band's points in the
-// table's format.
-
 #include <cmath>
 #include <complex>
 #include <cstddef>
@@ -23,19 +20,7 @@ constexpr std::size_t max_tables = 8;
 constexpr std::size_t max_bands = 64;
 constexpr double infinity = std::numeric_limits<double>::infinity();
 
-/**
- * The result of one ripple band: the peak-to-peak of the points inside its edges in the format's level, passed when it
- * stays at or below the max.
- *
- * @param band the band
- * @param coords the frame's x values
- * @param channel the channel the points come from
- * @param format the table's format
- * @param levels the channel's group delay in s for the `delay` format or its unwrapped phase in ° for `unwrap`,
- * empty otherwise
- *
- * @return the band's result, whether it was judged, and whether it could not be for a point without a value
- */
+/** `levels` is the group delay in s or the unwrapped phase in °, empty for the other formats. */
 std::tuple<RippleBandResult, bool, bool> ripple_band(RippleBandSpec const &band, std::vector<double> const &coords, device::Channel const &channel,
                                                      SFormat format, std::vector<double> const &levels) {
   RippleBandResult entry{.f1 = band.f1, .f2 = band.f2, .max = band.max};

@@ -6,8 +6,6 @@
   import type { MeasurementSetting, SpurRunResult } from "./lib/measure";
   import type { DeviceSession } from "./lib/session.svelte";
 
-  // The mask segments, spurious ranges or phase noise offsets of a measurement as a table, one row each. The spurious
-  // ranges can also be run one after another on the device, each with its own settings (`spurious.run`).
   let {
     setting,
     edgeUnit,
@@ -30,8 +28,6 @@
   type Column = { key: Key; label: string; name: string; kind: "hz" | "db" | "level"; optional?: boolean };
 
   const what = $derived(setting.id === "sem" ? { title: "Emission mask", row: "segment" } : setting.id === "spurious" ? { title: "Spurious ranges", row: "range" } : { title: "Phase noise offsets", row: "offset" });
-  // What the run needs of the device, by tag: a sweep window it can set on a swept stream; the optional columns are the
-  // settings it can write.
   const settable = (tag: string): boolean => (session.schema?.parameters ?? []).some((parameter) => parameter.tag === tag && parameter.access !== "read");
   const swept = $derived(
     setting.id === "spurious" &&
@@ -129,7 +125,7 @@
     onchange(withRows(setting, next));
   }
 
-  /** A typed cell: a bare number reads in the unit the cell showed; an empty optional cell is unset. */
+  /** A bare number reads in the unit the cell showed. */
   function commit(index: number, column: Column, input: HTMLInputElement): void {
     error = "";
     const next: TableRow = { ...rows[index] };
@@ -320,7 +316,6 @@
     width: 100%;
     min-width: 0;
   }
-  /* the side's words are never cut */
   td select {
     min-width: 6rem;
   }

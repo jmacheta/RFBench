@@ -8,7 +8,7 @@ namespace {
 
 constexpr std::string_view hex_digits = "0123456789ABCDEF";
 
-// Decodes %XX escapes; nullopt when a % does not start a complete hex escape.
+// nullopt when a % does not start a complete hex escape.
 std::optional<std::string> percent_decode(std::string_view text) {
   if(text.find('%') == std::string_view::npos) {
     return std::string(text);
@@ -61,15 +61,15 @@ Result<Address> parse_address(std::string_view address) {
     return std::unexpected(invalid("the locator holds a malformed percent escape: " + std::string(address)));
   }
   parsed.locator = *locator;
-  if(!options.empty()) { // a '?' with no options was refused above; without a '?' there is simply nothing to parse
-    for(;;) {            // one pass per segment; an empty segment (double or trailing '&') is refused
+  if(!options.empty()) {
+    for(;;) { // an empty segment (double or trailing '&') is refused
       auto const ampersand = options.find('&');
       auto const option = options.substr(0, ampersand);
       auto const equals = option.find('=');
       if(option.empty() || equals == std::string_view::npos || equals == 0) {
         return std::unexpected(invalid("an option is <key>=<value>: " + std::string(option)));
       }
-      // The address encodes the locator and the values; decoding the key as well is a harmless superset.
+      // Keys are not encoded; decoding them is harmless.
       auto const key = percent_decode(option.substr(0, equals));
       auto const value = percent_decode(option.substr(equals + 1));
       if(!key || !value) {

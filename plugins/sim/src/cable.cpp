@@ -1,5 +1,4 @@
-// The simulated cable: one signal of the process, sent by a sim:analyzer in generator mode and received by one opened
-// with cable=1.
+// Sent by a sim:analyzer in generator mode and received by one opened with cable=1.
 
 #include <algorithm>
 #include <cmath>

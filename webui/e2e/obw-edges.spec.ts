@@ -1,8 +1,7 @@
 import { expect, test as base, type Page } from "@playwright/test";
 import { card, OwnServer, showRail } from "./helpers";
 
-// The OBW's edges reach the canvas as vertical lines: two columns of axis colour across the plot's height, where no
-// other drawing leaves one.
+// The edges are two columns of axis colour across the plot's height, where no other drawing leaves one.
 const server = new OwnServer(18559);
 const address = "sim:analyzer";
 
@@ -34,7 +33,6 @@ test.afterEach(async ({ page }) => {
   await server.stop();
 });
 
-/** The columns of the plot's middle that hold an axis-coloured pixel across most of its height: the OBW's edges. */
 async function edgeColumns(page: Page): Promise<number> {
   return page.evaluate(() => {
     const canvas = document.querySelector("canvas");

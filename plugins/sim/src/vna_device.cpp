@@ -1,5 +1,4 @@
-// The simulated network analyzer `sim:vna`: the LibreVNA's network analyzer schema and its `s_parameters` stream,
-// measuring the band-pass filter of vna_model.cpp with noise that follows the IF bandwidth and the stimulus level.
+// The LibreVNA's network analyzer schema and stream.
 
 #include "sim_internal.hpp"
 
@@ -32,12 +31,12 @@ constexpr double min_if_bandwidth_hz = 10;
 constexpr double max_if_bandwidth_hz = 50e3;
 constexpr double min_level_dbm = -40;
 constexpr double max_level_dbm = 0;
-// The receiver's noise in dB below the stimulus at an IF bandwidth of 1 kHz.
+// At an IF bandwidth of 1 kHz.
 constexpr double noise_below_stimulus_db = 110;
 // A center or span write whose window lands this close to the request applied it.
 constexpr double frequency_tolerance_hz = 1e-6;
 
-// The settings a sweep is taken under; a frame reports them as provenance.
+// A frame reports them as provenance.
 struct VnaSettings {
   double start_hz = 1.5e9;
   double stop_hz = 3.5e9;
@@ -47,8 +46,7 @@ struct VnaSettings {
   bool full = false; // s_parameters.select: full measures S12 and S22 too
 };
 
-// The simulated network analyzer. Every method runs on the runner's one thread; it answers during a sweep, as the
-// LibreVNA-GUI does, so it never reports busy.
+// Every method runs on the runner's one thread; it answers during a sweep, so it never reports busy.
 class SimVna final : public Device {
 public:
   SimVna(Clock const &clock, SimOptions const &options)
@@ -181,32 +179,12 @@ private:
     std::array<std::string, ecal_port_count> switches; // the module as the sweep started: a sweep sees what was there then
   };
 
-  /**
-   * The channel ids of the stream.
-   *
-   * @param full whether all four S-parameters are measured
-   *
-   * @return s11, s21 and, when full, s12, s22
-   */
   static std::vector<Id> channels(bool full) { return full ? std::vector<Id>{"s11", "s21", "s12", "s22"} : std::vector<Id>{"s11", "s21"}; }
 
-  /**
-   * The value of a parameter as the settings have it now.
-   *
-   * @param id the parameter
-   *
-   * @return its value, monostate for an id the VNA does not have
-   */
+  /** monostate for an id the VNA does not have */
   [[nodiscard]] Value value_of(Id const &id) const { return value_in(settings, id); }
 
-  /**
-   * The value of a parameter under the given settings.
-   *
-   * @param from the settings
-   * @param id the parameter
-   *
-   * @return its value, monostate for an id the VNA does not have
-   */
+  /** monostate for an id the VNA does not have */
   [[nodiscard]] Value value_in(VnaSettings const &from, Id const &id) const {
     if(id == "sweep.start") {
       return from.start_hz;
@@ -241,7 +219,6 @@ private:
     return std::monostate{};
   }
 
-  /** Every readable value, in schema order. */
   [[nodiscard]] Values snapshot() const {
     Values values;
     for(char const *id : {"sweep.start", "sweep.stop", "sweep.center", "sweep.span", "sweep.points", "if_bandwidth", "generator.level",
@@ -251,15 +228,7 @@ private:
     return values;
   }
 
-  /**
-   * Applies one change: numbers outside their range are coerced to the nearest limit, a window edge past the other
-   * edge drags it along.
-   *
-   * @param id the parameter
-   * @param value the requested value
-   *
-   * @return what the device did, with the value it holds afterwards
-   */
+  /** A window edge past the other edge drags it along. */
   WriteResult apply(Id const &id, Value const &value) {
     auto result = [&](Outcome outcome, std::string message = {}) {
       return WriteResult{.id = id, .outcome = outcome, .value = value_of(id), .message = std::move(message)};
@@ -313,14 +282,7 @@ private:
     return written;
   }
 
-  /**
-   * Builds the frame of a finished sweep: the filter's S-parameters plus complex Gaussian noise whose level follows the
-   * IF bandwidth and the stimulus level.
-   *
-   * @param sweep the sweep with the settings it was taken under
-   *
-   * @return the frame of the `s_parameters` stream
-   */
+  /** The noise level follows the IF bandwidth and the stimulus level. */
   Frame make_frame(Pending const &sweep) {
     VnaSettings const &taken = sweep.settings;
     Frame frame;

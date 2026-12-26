@@ -18,10 +18,6 @@
 
 #include "server_internal.hpp"
 
-// What the calibration's sources share: the views of a VNA and a calibration module by their parameters' tags, the
-// calibration file, and the thread that runs one operation. calibration_file.cpp holds the views and the file,
-// calibration_sequence.cpp the sequence, calibration.cpp the requests and the correction of the frames.
-
 namespace rfbench::server {
 
 using device::Code;
@@ -44,17 +40,13 @@ constexpr std::string_view file_format = "rfbench-vna-calibration";
 std::unexpected<Error> failed(Code code, std::string message);
 std::optional<double> number_in(Values const &values, std::string_view id);
 
-/**
- * The `vna.parameters` choice that measures every S_ji of the given ports.
- *
- * @return the choice, or null
- */
+/** The `vna.parameters` choice that measures every S_ji of the given ports, or null. */
 device::Choice const *choice_with(device::Parameter const &select, std::vector<unsigned> const &ports);
 
-// The VNA's ports: the highest N whose S_11..S_NN a `vna.parameters` choice measures.
+// The highest N whose S_11..S_NN a `vna.parameters` choice measures.
 unsigned port_count(device::Parameter const &select);
 
-// What the calibration needs of a VNA, by tag.
+// By tag.
 struct Vna {
   device::Parameter select, start, stop, points, bandwidth, level, continuous;
   std::optional<device::Parameter> average;
@@ -86,10 +78,10 @@ struct Vna {
   }
 };
 
-// What the calibration needs of an electronic calibration module, by tag.
+// By tag.
 struct Ecal {
-  std::vector<device::Id> ports;  // the `ecal.port_standard` parameters, port 1 first
-  std::vector<device::Id> tables; // the `ecal.coefficients` parameters
+  std::vector<device::Id> ports;  // `ecal.port_standard`, port 1 first
+  std::vector<device::Id> tables; // `ecal.coefficients`
   device::Id set;
   std::optional<device::Id> stable;
 
@@ -113,7 +105,7 @@ struct Ecal {
     return out;
   }
 
-  // The table of a standard, named "...p<port>_<standard>" or "...p<low><high>_through".
+  // "...p<port>_<standard>" or "...p<low><high>_through"
   [[nodiscard]] std::optional<device::Id> table(std::string const &name) const {
     auto const found = std::ranges::find_if(tables, [&](device::Id const &id) { return id.ends_with(name); });
     return found == tables.end() ? std::nullopt : std::optional{*found};
@@ -122,27 +114,24 @@ struct Ecal {
 
 // `SOLT 1,2 · 100 kHz–6 GHz`, with a note when the stimulus level is not the calibration's.
 std::string label_of(ActiveCalibration const &calibration, std::optional<double> level_dbm);
-// The sweeps and standards of a calibration as the file holds them.
 nlohmann::json input_json(measure::CalibrationInput const &input);
-// The other way; nothing for a damaged file.
+// Nothing for a damaged file.
 std::optional<measure::CalibrationInput> read_input(nlohmann::json const &from);
-// The calibration of these sweeps with its file, or why there is none. `about` names the devices and the standards.
+// Or why there is none. `about` names the devices and the standards.
 std::expected<std::unique_ptr<ActiveCalibration>, std::string> make_calibration(measure::CalibrationInput const &input, double level_dbm,
                                                                                 nlohmann::json const &about);
-// Why the sweeps are not of standards on their ports: an open and a short that read the same. Nothing when they differ.
+// An open and a short that read the same are not on their port. Nothing when they differ.
 std::optional<std::string> unseen_port(measure::CalibrationInput const &input);
-// The kit of this name in the user's data directory; the ideal kit for an empty name.
+// The ideal kit for an empty name.
 std::expected<measure::Kit, Refusal> stored_kit(std::string const &name);
-// The calibration.kit.list, save and delete requests.
+// calibration.kit.list, save and delete.
 Answer kit_request(std::string const &method, nlohmann::json const &params);
-// The server's copy of a VNA's saved calibration.
 std::filesystem::path saved_path(std::string const &serial);
 
-// The samples of the channel "s<receiving><driven>"; empty when the frame has none.
+// "s<receiving><driven>"; empty when the frame has none.
 std::vector<Complex> channel_of(device::Frame const &frame, unsigned receiving, unsigned driven);
 std::vector<double> frequencies_of(device::Frame const &frame, std::size_t points);
 
-// What one request asked for.
 struct Request {
   bool detect_only = false;
   std::vector<std::optional<unsigned>> ports; // per VNA port: the module's port, nothing for an unused or automatic one
@@ -154,11 +143,9 @@ struct Request {
   std::string step;                           // the step to measure
 };
 
-// One sweep of the VNA as the calibration takes it.
 using Frame = std::shared_ptr<device::Frame const>;
 
-// The thread's side of one operation: blocking calls on the two devices that a cancel or a lost device end.
-// The calls a calibration's thread makes on a device's runner, each waited for; a cancel or a lost device ends the wait.
+// Blocking calls on the devices' runners; a cancel or a lost device ends the wait.
 class DeviceManager::Impl::RunCalls {
 public:
   using Entry = std::shared_ptr<DeviceManager::Impl::DeviceEntry>;
@@ -166,7 +153,7 @@ public:
 protected:
   RunCalls(DeviceManager::Impl &manager, std::shared_ptr<CalibrationRun> run) : manager(manager), run(std::move(run)) {}
 
-  // Why the run must stop now; nothing while it goes on. The restoring calls only stop for a lost device.
+  // The restoring calls only stop for a lost device.
   [[nodiscard]] std::optional<Error> stopped_locked() const {
     if(!run->lost.empty()) {
       return Error{.code = Code::disconnected, .message = run->lost + " was lost", .id = ""};
@@ -182,8 +169,7 @@ protected:
     return stopped_locked();
   }
 
-  // What a call may wait beyond its own time: some analyzers answer nothing until the sweep they are in has ended, and
-  // the time they state for one is short of what it takes. The mutex is held.
+  // Some analyzers answer nothing until their sweep has ended, and the time they state for one is too short. The mutex is held.
   static std::chrono::steady_clock::duration running_sweep(DeviceEntry const &entry) {
     auto const *const sweep_time = device::find_tagged(entry.cache.schema.parameters, "spectrum.sweep_time");
     auto const *const value = sweep_time == nullptr ? nullptr : device::find_value(entry.cache.values, sweep_time->id);
@@ -191,7 +177,6 @@ protected:
     return std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(2 * seconds));
   }
 
-  // Queues one call on a device's runner and waits for its result.
   template <class T, class Enqueue> Result<T> call(Entry const &entry, bool restoring, Enqueue enqueue) {
     if(!restoring) {
       if(auto error = stopped(); error.has_value()) {
@@ -228,7 +213,7 @@ protected:
     return call<Values>(entry, restoring, [&](device::DeviceRunner &runner, auto done) { runner.read(std::move(ids), std::move(done)); });
   }
 
-  // A write whose every entry the device must take.
+  // The device must take every entry.
   Result<void> write(Entry const &entry, Values changes, bool restoring = false) {
     auto report = call<device::WriteReport>(entry, restoring,
                                             [&](device::DeviceRunner &runner, auto done) { runner.write(std::move(changes), std::move(done)); });
@@ -243,7 +228,7 @@ protected:
     return {};
   }
 
-  // A write the device may coerce, but must not reject; `report` takes what it answered.
+  // The device may coerce, but must not reject; `report` takes what it answered.
   Result<void> apply(Entry const &entry, Values changes, bool restoring = false, device::WriteReport *report = nullptr) {
     auto answered = call<device::WriteReport>(entry, restoring,
                                               [&](device::DeviceRunner &runner, auto done) { runner.write(std::move(changes), std::move(done)); });
@@ -261,7 +246,7 @@ protected:
     return {};
   }
 
-  // The frames queued since the last call, at least one: waits until the deadline. `what` names what did not come.
+  // At least one: waits until the deadline. `what` names what did not come.
   Result<std::deque<std::shared_ptr<device::Frame const>>> take_frames(std::chrono::steady_clock::time_point deadline, std::string const &what) {
     std::unique_lock lock{run->mutex};
     // frames that keep coming do not move the deadline
@@ -275,7 +260,6 @@ protected:
     return std::exchange(run->frames, {});
   }
 
-  // Sends the client that started the run an event.
   void tell_client(EventName name, nlohmann::json params) {
     std::scoped_lock const lock{manager.mutex};
     if(auto const client = manager.clients.find(run->client); client != manager.clients.end()) {
@@ -283,7 +267,7 @@ protected:
     }
   }
 
-  // The end of a run whose devices are restored: they are free again and `operation.done` goes out.
+  // The devices are free again and `operation.done` goes out.
   void finish(Result<nlohmann::json> result, std::string const &restore_problem, std::initializer_list<Entry> entries) {
     nlohmann::json done{{"operation", run->operation}};
     logging::server_log(result ? device::Level::info : device::Level::warning,
@@ -324,11 +308,10 @@ public:
       : RunCalls(manager, std::move(run)), vna_entry(std::move(vna_entry)), ecal_entry(std::move(ecal_entry)), vna(std::move(vna)),
         ecal(std::move(ecal)), request(std::move(request)) {}
 
-  // Runs the operation, restores both devices and reports the end.
   void operator()();
 
 private:
-  // The module's standards, by port number; a through names its lower port only, the other follows.
+  // A through names its lower port only, the other follows.
   Result<void> switch_ports(std::map<unsigned, std::string> const &standards) {
     Values changes;
     for(auto const &[port, standard] : standards) {
@@ -360,7 +343,7 @@ private:
     return {};
   }
 
-  // One complete sweep that started after this call: a sweep that was under way is discarded and armed again.
+  // A sweep that was under way is discarded and armed again.
   Result<Frame> sweep() {
     auto const settings = read(vna_entry, {vna.points.id, vna.bandwidth.id});
     if(!settings) {
@@ -391,8 +374,7 @@ private:
         return std::unexpected(std::move(*error));
       }
       Frame frame = std::exchange(run->frame, nullptr);
-      // The frame's times may be another machine's clock, so only their difference counts: the sweep started that long
-      // before the frame arrived, or earlier.
+      // The frame's times may be another machine's clock, so only their difference counts.
       auto const lasted = std::max(frame->time - frame->time_start, std::chrono::system_clock::duration::zero());
       if(run->arrived - lasted < answered) {
         continue;

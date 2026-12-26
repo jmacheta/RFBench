@@ -1,8 +1,3 @@
-/**
- * Layer 2 in the web UI: the settings a client sends with `measure.set`, the marker list edits, and the texts of the
- * `measure` header of a processed frame. Pure functions, no Svelte.
- */
-
 import { applies, type DataKind } from "./data_kind";
 import { formatParts, formatSI, formatValue, levelNumber, levelText, numberText, readoutParts, readoutText } from "./format";
 import { type JsonValue, type SchemaJson, type SchemaParameter } from "./panel";
@@ -11,17 +6,15 @@ import { decodeFrame, type Axis, type DecodedFrame } from "./protocol";
 export type TraceMode = "clear_write" | "average" | "max_hold" | "min_hold" | "view" | "blank";
 export type MarkerKind = "x" | "peak" | "min" | "next_peak" | "peak_left" | "peak_right" | "ndb" | "noise";
 
-/** One layer-2 trace as `measure.set` takes it; its number is its id. */
 export interface TraceSetting {
   id: number; // 1–12
-  source: string; // the channel it processes
+  source: string;
   mode: TraceMode;
   count?: number; // the average count, 2–10000, used by `average`
   math?: string; // "" none, "T<n>" minus or divided by trace n, "+T<n>" plus it, "MEM" minus or divided by its own memory
   smoothing?: number; // complex channels: the moving average's width in % of the span; 0 or unset: off
 }
 
-/** One marker as `measure.set` takes it. */
 export interface MarkerSetting {
   id: string;
   kind: MarkerKind;
@@ -36,7 +29,6 @@ export interface MarkerSetting {
   enabled?: boolean; // false: switched off — not evaluated, no readout, not drawn
 }
 
-/** One measurement as `measure.set` takes it; the fields of the other kinds are optional. */
 export interface MeasurementSetting {
   id: string; // "channel_power", "aclr", "obw", "cnr", "harmonics", "toi" or "peak_table"
   start?: number; // the window's low edge, in the frame's x unit
@@ -65,13 +57,13 @@ export interface MeasurementSetting {
   int_start?: number; // phase_noise: the jitter integral's offsets; unset: 3 RBW
   int_stop?: number; // unset: the farthest offset the span covers on both sides
   reference?: "channel_power" | "peak"; // sem: what dBc is against
-  segments?: MaskSegment[]; // sem: the mask
-  ranges?: SpurRange[]; // spurious: the ranges searched
+  segments?: MaskSegment[];
+  ranges?: SpurRange[];
   margin?: number; // spurious: peaks above limit − margin are listed, dB
   exclude?: number; // spurious: the distance from the carrier that is skipped; 0: none
 }
 
-/** One segment of an emission mask: the distances from the carrier channel's centre, and its limit. */
+/** The distances are from the carrier channel's centre. */
 export interface MaskSegment {
   start: number;
   stop: number;
@@ -81,7 +73,6 @@ export interface MaskSegment {
   ibw?: number; // the integration bandwidth; unset or 0: the trace's RBW
 }
 
-/** One range of a spurious search. */
 export interface SpurRange {
   start: number;
   stop: number;
@@ -92,7 +83,6 @@ export interface SpurRange {
   ref_level?: number;
 }
 
-/** The result of `spurious.run`. */
 export interface SpurRunResult {
   passed: boolean | null;
   unit: string;
@@ -103,10 +93,8 @@ export interface SpurRunResult {
   warnings: string[];
 }
 
-/** The settings fields a measurement's kind takes; `hz` and `s` fields show the schema's x unit, `level` the channel's. */
 export type MeasurementFieldUnit = "hz" | "s" | "m" | "percent" | "db" | "level" | "";
 
-/** One settings field of a measurement descriptor. */
 export interface MeasurementField {
   id: "start" | "stop" | "gate_start" | "gate_stop" | "percent" | "db_down" | "db" | "noise_offset" | "noise_bandwidth" | "fundamental" | "count" | "window" | "tone1" | "tone2" | "peaks" | "threshold" | "length" | "carrier" | "int_start" | "int_stop" | "margin" | "exclude";
   label: string;
@@ -114,12 +102,11 @@ export interface MeasurementField {
   optional?: boolean; // an empty box leaves the field unset
 }
 
-/** One measurement the server computes, with its settings fields. */
 export interface MeasurementDescriptor {
   id: string;
   label: string;
   fields: MeasurementField[];
-  data: DataKind[]; // the kinds of data it reads; the select lists it for those only
+  data: DataKind[]; // the select lists it for these kinds only
 }
 
 const window_fields: MeasurementField[] = [
@@ -127,7 +114,7 @@ const window_fields: MeasurementField[] = [
   { id: "stop", label: "Stop", unit: "hz" },
 ];
 
-/** The measurements of layer 2, in their order; a measurement the server does not compute is not listed. */
+/** A measurement the server does not compute is not listed. */
 export const measurements: MeasurementDescriptor[] = [
   { id: "channel_power", label: "Channel power", data: ["spectrum"], fields: window_fields },
   { id: "aclr", label: "ACLR", data: ["spectrum"], fields: window_fields },
@@ -212,7 +199,6 @@ export const measurements: MeasurementDescriptor[] = [
   },
 ];
 
-/** The zero-span measurements of layer 2, listed only on a zero-span view. */
 export const zero_span_measurements: MeasurementDescriptor[] = [
   {
     id: "burst",
@@ -235,26 +221,11 @@ export const zero_span_measurements: MeasurementDescriptor[] = [
   { id: "am", label: "AM depth", data: ["zero_span"], fields: [] },
 ];
 
-/**
- * The measurements the Measure chip's select lists for a kind of data.
- *
- * @param kind the stream's data kind
- *
- * @return the descriptors that read such data
- */
 export function measurementsFor(kind: DataKind): MeasurementDescriptor[] {
   return [...measurements, ...zero_span_measurements].filter((descriptor) => descriptor.data.includes(kind));
 }
 
-/**
- * The settings of a stream that its data cannot answer, as the patch that drops them: a measurement of another kind of
- * data is cleared and a noise marker becomes a fixed one.
- *
- * @param settings the stream's measurement and markers
- * @param kind the stream's data kind
- *
- * @return the patch, or null when everything applies
- */
+/** A measurement of another kind of data is cleared, a noise marker becomes a fixed one. */
 export function unsuited(
   settings: { measurement?: MeasurementSetting; markers: MarkerSetting[] },
   kind: DataKind,
@@ -270,15 +241,7 @@ export function unsuited(
   return Object.keys(patch).length === 0 ? null : patch;
 }
 
-/**
- * The channel an ACLR or a C/N starts with: the window held from another measurement when the bands beside it fit into
- * the sweep too, else a fifth of the sweep around its middle.
- *
- * @param held the window in use, null for none
- * @param span the sweep
- *
- * @return the channel's edges
- */
+/** The window held from another measurement when the bands beside it fit into the sweep too, else a fifth of the sweep. */
 export function channelWindow(held: { start: number; stop: number } | null, span: { start: number; stop: number }): { start: number; stop: number } {
   if (held !== null) {
     const width = held.stop - held.start;
@@ -291,16 +254,6 @@ export function channelWindow(held: { start: number; stop: number } | null, span
   return { start: centre - half, stop: centre + half };
 }
 
-/**
- * The settings a measurement starts with when it is picked: the window from the schema's current one, and the kind's
- * defaults around it.
- *
- * @param id the measurement's id
- * @param start the schema's current start, in the frame's x unit
- * @param stop the schema's current stop
- *
- * @return the measurement settings
- */
 export function defaultMeasurement(id: string, start: number, stop: number): MeasurementSetting {
   const width = stop - start;
   switch (id) {
@@ -325,7 +278,7 @@ export function defaultMeasurement(id: string, start: number, stop: number): Mea
     case "phase_noise":
       return { id, sides: "both" };
     case "sem": {
-      // A neutral example around the middle of the window, to be edited: no standard's mask.
+      // A neutral example, to be edited: no standard's mask.
       const centre = (start + stop) / 2;
       return {
         id,
@@ -345,10 +298,8 @@ export function defaultMeasurement(id: string, start: number, stop: number): Mea
   }
 }
 
-/** An S-parameter format a limit line, a ripple table or a corner row compares and shows in. */
 export type SFormat = "logmag" | "phase" | "delay" | "swr" | "mag" | "re" | "im" | "unwrap";
 
-/** The S-parameter formats with their labels and units. */
 export const s_formats: { id: SFormat; label: string; unit: string }[] = [
   { id: "logmag", label: "Log mag", unit: "dB" },
   { id: "phase", label: "Phase", unit: "°" },
@@ -360,13 +311,7 @@ export const s_formats: { id: SFormat; label: string; unit: string }[] = [
   { id: "im", label: "Imaginary", unit: "" },
 ];
 
-/**
- * The unit of a format, "" for the unitless ones.
- *
- * @param format the format
- *
- * @return its unit
- */
+/** "" for the unitless ones */
 export function sFormatUnit(format: SFormat): string {
   return s_formats.find((candidate) => candidate.id === format)?.unit ?? "";
 }
@@ -374,16 +319,15 @@ export function sFormatUnit(format: SFormat): string {
 export type LimitKind = "upper" | "lower";
 export type LimitInterp = "lin" | "log";
 
-/** One point of a limit line: x in the frame's x unit, y in the line's unit. */
+/** x in the frame's x unit, y in the line's unit */
 export interface LimitPoint {
   x: number;
   y: number;
 }
 
-/** One limit line as `measure.set` takes it. */
 export interface LimitSetting {
   id: string;
-  name?: string; // the display name
+  name?: string;
   kind: LimitKind;
   points: LimitPoint[]; // at least 2, the x strictly ascending
   interp?: LimitInterp; // linear in x or in log x, `lin` when unset
@@ -395,29 +339,21 @@ export interface LimitSetting {
   format?: SFormat; // the format an absolute line on a complex channel compares in; `logmag` when unset
 }
 
-/** One ripple band: f1…f2 in the frame's x unit, max in the table's format's unit. */
+/** f1…f2 in the frame's x unit, max in the format's unit */
 export interface RippleBandSetting {
   f1: number;
   f2: number;
   max: number;
 }
 
-/** One ripple table as `measure.set` takes it. */
 export interface RippleTableSetting {
   id: string; // R1…
-  name?: string; // the display name
+  name?: string;
   trace_no?: number; // the layer-2 trace the table reads, 1–12; trace 1 when unset
   format?: SFormat; // the format the bands measure in; `logmag` when unset
   bands: RippleBandSetting[]; // 1–64
 }
 
-/**
- * The name of the next ripple table: R and one more than the highest number in use.
- *
- * @param tables the ripple tables
- *
- * @return the id
- */
 export function nextRippleId(tables: RippleTableSetting[]): string {
   let highest = 0;
   for (const table of tables) {
@@ -429,20 +365,13 @@ export function nextRippleId(tables: RippleTableSetting[]): string {
   return `R${highest + 1}`;
 }
 
-/**
- * The summary line of a ripple table's section: its trace, format and band count — `T1 · Log mag · 2 bands`.
- *
- * @param table the ripple table
- *
- * @return the summary text
- */
+/** `T1 · Log mag · 2 bands` */
 export function rippleSummary(table: RippleTableSetting, trace = `T${table.trace_no ?? 1}`): string {
   const label = s_formats.find((candidate) => candidate.id === (table.format ?? "logmag"))?.label ?? "Log mag";
   const bands = table.bands.length;
   return [trace, label, `${bands} ${bands === 1 ? "band" : "bands"}`].join(" · ");
 }
 
-/** The time gate of a stream's time domain: a window in the time domain on the transformed response. */
 export interface TimeGateSetting {
   on: boolean; // false: the gate does not apply
   start: number; // the gate's low edge, s
@@ -451,7 +380,6 @@ export interface TimeGateSetting {
   type: "bandpass" | "notch"; // keeps the interval or removes it
 }
 
-/** The time domain of a stream as `measure.set` takes it. */
 export interface TimeDomainSetting {
   mode: "off" | "lowpass_impulse" | "lowpass_step" | "bandpass";
   window: "rect" | "hamming" | "hann" | "kaiser";
@@ -464,26 +392,25 @@ export interface TimeDomainSetting {
   gate?: TimeGateSetting; // the time gate; unset: none
 }
 
-/** The settings of one stream. */
 export interface StreamSettings {
   traces: TraceSetting[];
   excursion: number;
   markers: MarkerSetting[];
-  measurement?: MeasurementSetting; // the measurement of the stream; none when unset
-  limits?: LimitSetting[]; // the stream's limit lines; none when unset
-  ripple?: RippleTableSetting[]; // the stream's ripple tables; none when unset
+  measurement?: MeasurementSetting;
+  limits?: LimitSetting[];
+  ripple?: RippleTableSetting[];
   time_domain?: TimeDomainSetting; // the time domain transform; unset or mode `off`: off
   delay_aperture?: number; // the group delay aperture's value; 2 by default
   delay_aperture_unit?: "pts" | "hz"; // points either side or a frequency span; `pts` by default
   stop_on_fail?: boolean; // a failing frame stops the device's continuous run
-  transducers?: TransducerSetting[]; // the transducer chain applied to the trace; none when unset
+  transducers?: TransducerSetting[];
   port_extension?: ExtensionSetting; // the port extension of an S-parameter stream; off when unset
-  fixtures?: FixtureSetting[]; // the fixtures of an S-parameter stream; none when unset
+  fixtures?: FixtureSetting[];
   spectrum?: SpectrumSetting; // a computed spectrum stream's FFT settings; unset: the defaults
   iq_view?: IqViewSetting; // a computed IQ view stream's capture settings; unset: the defaults
 }
 
-/** One capture of the views of IQ, as `measure.set` takes it: span in s, offset and bandwidth in Hz; 0 or unset is the default. */
+/** Span in s, offset and bandwidth in Hz; 0 or unset is the default. */
 export interface IqViewSetting {
   span?: number;
   offset?: number;
@@ -495,14 +422,14 @@ export interface IqViewSetting {
   deemphasis?: number; // s of the FM de-emphasis: 0, 50e-6 or 75e-6
 }
 
-/** How a computed spectrum is taken from its IQ stream, as `measure.set` takes it; rbw 0 or unset is automatic. */
+/** rbw 0 or unset is automatic. */
 export interface SpectrumSetting {
   rbw?: number;
   window?: "rectangle" | "hann" | "blackman_harris" | "flat_top";
   detector?: "average" | "peak";
 }
 
-/** What the port extension removes from one port, as `measure.set` takes it; unset fields are none. */
+/** Unset fields are none. */
 export interface PortExtensionSetting {
   delay?: number; // s
   loss?: number; // dB at loss_hz, growing with the square root of the frequency
@@ -511,13 +438,12 @@ export interface PortExtensionSetting {
   velocity_factor?: number; // of the UI's length field only, 1 when unset
 }
 
-/** The port extension of an S-parameter stream as `measure.set` takes it: port 1 and port 2. */
 export interface ExtensionSetting {
   on: boolean;
   ports: [PortExtensionSetting, PortExtensionSetting];
 }
 
-/** One fixture as `measure.set` takes it: the points are [Hz, then re and im of S11, S21, S12, S22]. */
+/** The points are [Hz, then re and im of S11, S21, S12, S22]. */
 export interface FixtureSetting {
   name: string;
   port: 1 | 2;
@@ -527,14 +453,7 @@ export interface FixtureSetting {
   points: number[][];
 }
 
-/**
- * The fixtures with one moved a place earlier among its port's: it then applies before the one it passed.
- *
- * @param fixtures the list
- * @param index the fixture to move
- *
- * @return the new list, the same when the port has none before it
- */
+/** It then applies before the one it passed; the same list when the port has none before it. */
 export function moveFixtureUp(fixtures: FixtureSetting[], index: number): FixtureSetting[] {
   const before = fixtures.slice(0, index).map((other) => other.port).lastIndexOf(fixtures[index].port);
   if (before < 0) {
@@ -547,7 +466,7 @@ export function moveFixtureUp(fixtures: FixtureSetting[], index: number): Fixtur
 
 export type TransducerKind = "loss" | "gain" | "antenna";
 
-/** One transducer factor as `measure.set` takes it: the points are [Hz, dB], ascending in Hz. */
+/** The points are [Hz, dB], ascending in Hz. */
 export interface TransducerSetting {
   name: string;
   enabled?: boolean; // true when unset
@@ -555,15 +474,7 @@ export interface TransducerSetting {
   points: [number, number][];
 }
 
-/**
- * The next factor of the chain: a 0 dB loss across the window, named by the lowest free `T<n>`.
- *
- * @param factors the factors
- * @param from the window's first frequency, Hz
- * @param to its last frequency, Hz
- *
- * @return the factor
- */
+/** A 0 dB loss across the window in Hz, named by the lowest free `T<n>`. */
 export function newTransducer(factors: TransducerSetting[], from: number, to: number): TransducerSetting {
   let number = 1;
   while (factors.some((factor) => factor.name === `T${number}`)) {
@@ -573,10 +484,7 @@ export function newTransducer(factors: TransducerSetting[], from: number, to: nu
   return { name: `T${number}`, enabled: true, kind: "loss", points: [[low, 0], [Math.max(to, low + 1), 0]] };
 }
 
-/**
- * Every format of one complex S point, as the readout carries it: a finite number, or the texts `nan`, `inf` and `-inf`
- * for the values no number holds; `delay` in seconds, `unwrap` the unwrapped phase in °.
- */
+/** `nan`, `inf` and `-inf` stand for the values no number holds; `delay` in s, `unwrap` in °. */
 export interface PointFormats {
   logmag: number | string;
   mag: number | string;
@@ -595,7 +503,6 @@ export interface PointFormats {
   delay: number | string;
 }
 
-/** One marker readout of the `measure` header. */
 export interface Readout {
   id: string;
   channel: string;
@@ -614,7 +521,6 @@ export interface Readout {
   memory?: boolean; // read on the trace's memory
 }
 
-/** One non-blank trace's entry in the `measure` header. */
 export interface TraceEntry {
   id: number;
   source: string; // the trace's resolved channel id
@@ -625,7 +531,6 @@ export interface TraceEntry {
   math_reason?: string; // why the trace's math did not apply to this frame, absent when it did or is off
 }
 
-/** One IM3 product and its TOI of a TOI result. */
 export interface ToiSide {
   x?: number; // the point the product was read at; absent: outside the span
   power?: number; // the product's level, in the channel's unit
@@ -633,7 +538,6 @@ export interface ToiSide {
   reason: string; // "outside span" when it was not searched, "" otherwise
 }
 
-/** One adjacent channel's result of an ACLR measurement. */
 export interface AclrBand {
   offset: number;
   bandwidth: number;
@@ -643,7 +547,6 @@ export interface AclrBand {
   upper_ratio?: number; // dBc
 }
 
-/** One harmonic of a harmonics result. */
 export interface HarmonicEntry {
   n: number;
   x?: number; // the point the level was read at; absent: outside the span
@@ -651,25 +554,21 @@ export interface HarmonicEntry {
   reason: string; // "outside span" when it was not searched, "" otherwise
 }
 
-/** One peak of a peak table result. */
 export interface PeakEntry {
   x: number;
   y: number; // in the channel's unit
 }
 
-/** One on-period of a burst measurement: the x range at or above the threshold. */
 export interface BurstPeriod {
   start: number; // in the frame's x unit (s)
   end: number;
 }
 
-/** One 10 % or 90 % point of a burst's rise or fall. */
 export interface BurstPoint {
   x: number; // in the frame's x unit (s)
   level: number; // in the channel's unit
 }
 
-/** The measurement's result in the `measure` header; the fields each kind fills are named by its id. */
 export interface MeasurementReadout {
   id: string;
   value?: number; // the headline result; absent when the frame gives none
@@ -728,39 +627,26 @@ export interface MeasurementReadout {
   passed?: boolean; // phase_noise, sem, spurious: the verdict; absent: none
 }
 
-/** One row of the measurement's result table in the Measure chip: its text carries the unit. */
 export interface MeasurementRow {
   label: string;
   value: string;
 }
 
-/**
- * A number as the result table shows it: a level by the one rule of the read-outs, `%` with 3 significant digits, any
- * other unit with the prefix that keeps the mantissa in 1..999.
- */
 function quantity(value: number, unit: string): string {
   return unit === "%" ? `${numberText(Number(value.toPrecision(3)))} %` : unit.toLowerCase().includes("db") ? levelText(value, unit) : siText(value, unit);
 }
 
-/** An x value as the result table shows it, with the decimals the point spacing carries where it is given. */
+/** With the decimals the point spacing carries where it is given. */
 function siText(value: number, unit: string, step = 0): string {
   return readoutText(value, unit, step);
 }
 
-/** The leakage of an ACLR's worst side in dBc, undefined while no side is in the sweep; the channel's own power is a row. */
+/** undefined while no side is in the sweep */
 function worstRatio(readout: MeasurementReadout): number | undefined {
   const ratios = (readout.adjacent ?? []).flatMap((band) => [band.lower_ratio, band.upper_ratio]).filter((ratio) => ratio !== undefined);
   return ratios.length === 0 ? undefined : Math.max(...ratios);
 }
 
-/**
- * The headline value of the Measure chip's result table: an x-unit value (the OBW) in the SI form of the table's
- * rows, a level in the table's level form.
- *
- * @param readout the frame's measurement result, or null when the frame carries none
- *
- * @return the text, an em dash when there is no value
- */
 export function measurementValue(readout: MeasurementReadout | null, step = 0): string {
   if (readout?.id === "aclr") {
     const worst = worstRatio(readout);
@@ -772,17 +658,6 @@ export function measurementValue(readout: MeasurementReadout | null, step = 0): 
   return readout.unit === "Hz" || readout.unit === "s" ? siText(readout.value, readout.unit, step) : quantity(readout.value, readout.unit);
 }
 
-/**
- * The rows of the measurement's result table: one row per result field of the kind, the headline value itself staying
- * in the chip's value row.
- *
- * @param readout the frame's measurement result, or null when the frame carries none
- * @param xUnit the frame's x unit, for the x values
- * @param levelUnit the frame's channel unit, for the CNR's carrier, noise and density
- * @param step the distance of two points of the trace, 0 when unknown
- *
- * @return the rows, empty when there is no result
- */
 export function measurementRows(readout: MeasurementReadout | null, xUnit: string, levelUnit: string, step = 0): MeasurementRow[] {
   if (readout === null) {
     return [];
@@ -993,7 +868,6 @@ export function measurementRows(readout: MeasurementReadout | null, xUnit: strin
   return rows;
 }
 
-/** One line of the panel's limits: a mask segment, a spurious range or a phase noise offset. */
 export interface LimitLineRow {
   name: string; // the segment's or range's place, or the offset
   value: string; // the limit, or L at the offset
@@ -1002,29 +876,18 @@ export interface LimitLineRow {
   worst: number; // the margin in dB the lines are ordered by; Infinity without one
 }
 
-/** Two x values as one range, the unit said once where both share it. */
+/** The unit is said once where both share it. */
 function rangeText(from: number, to: number, unit: string): string {
   const [low, high] = [siText(from, unit), siText(to, unit)];
   const [number, prefix] = low.split(" ");
   return `${prefix === high.split(" ")[1] || from === 0 ? number : low}–${high}`;
 }
 
-/** A level limit in the panel's short form: no decimals it does not have. */
 function limitText(value: number, unit: string): string {
   return `${numberText(value)} ${unit}`;
 }
 
-/**
- * The lines under a mask, a spurious search or phase noise: the mask's segments and the ranges worst first, the offsets
- * in their order.
- *
- * @param readout the frame's measurement result, or null when the frame carries none
- * @param setting the measurement's settings
- * @param xUnit the frame's x unit
- * @param levelUnit the frame's channel unit
- *
- * @return the lines
- */
+/** Segments and ranges worst first, offsets in their order. */
 export function limitLines(readout: MeasurementReadout | null, setting: MeasurementSetting, xUnit: string, levelUnit: string): LimitLineRow[] {
   const result = readout?.id === setting.id ? readout : null;
   if (setting.id === "phase_noise") {
@@ -1083,22 +946,19 @@ export function limitLines(readout: MeasurementReadout | null, setting: Measurem
   return lines.sort((a, b) => (a.worst === b.worst ? 0 : a.worst - b.worst));
 }
 
-/** Whether any offset of a phase noise result has a limit. */
 function limited(readout: MeasurementReadout): boolean {
   return (readout.noise_points ?? []).some((point) => point.limit !== undefined);
 }
 
-/** The worst margin and where it is; the offsets of the curve are no round numbers. */
+/** The offsets of the curve are no round numbers. */
 function worstText(margin: number, offset: number): string {
   return `${quantity(margin, "dB")} at ${siText(Number(offset.toPrecision(3)), "Hz")}`;
 }
 
-/** The words of a verdict. */
 function verdictText(passed: boolean | undefined): string {
   return passed === undefined ? "no verdict" : passed ? "pass" : "FAIL";
 }
 
-/** The readout corner's measurement line: the headline value, or the warnings without one. */
 export interface MeasurementHeadline {
   label: string;
   value: string;
@@ -1107,7 +967,6 @@ export interface MeasurementHeadline {
   verdict?: { text: string; fail: boolean }; // phase_noise with limits: PASS or FAIL and the worst margin
 }
 
-/** The corner's label of each measurement kind. */
 const headline_labels: Record<string, string> = {
   channel_power: "Channel power",
   aclr: "ACLR",
@@ -1125,13 +984,6 @@ const headline_labels: Record<string, string> = {
   spurious: "Spur margin",
 };
 
-/**
- * The readout corner's line of a measurement result.
- *
- * @param readout the frame's measurement result, or null when the frame carries none
- *
- * @return the line, or null
- */
 export function measurementHeadline(readout: MeasurementReadout | null, step = 0): MeasurementHeadline | null {
   if (readout === null) {
     return null;
@@ -1140,7 +992,6 @@ export function measurementHeadline(readout: MeasurementReadout | null, step = 0
     const worst = worstRatio(readout);
     return { label: "ACLR", value: worst === undefined ? "" : levelNumber(worst, "dBc"), unit: worst === undefined ? "" : "dBc", warnings: readout.warnings.join("; ") };
   }
-  // An x-unit value reads in the SI unit that keeps the mantissa short; a level by the one rule of the read-outs.
   const parts = readout.value !== undefined && (readout.unit === "Hz" || readout.unit === "s") ? readoutParts(readout.value, readout.unit, step) : null;
   return {
     label: headline_labels[readout.id] ?? readout.id,
@@ -1157,10 +1008,7 @@ function verdictLine(readout: MeasurementReadout): { text: string; fail: boolean
   return { text: `${word}${worst}`, fail: readout.passed === false };
 }
 
-/**
- * The measurement's geometry on the plot: shaded bands, vertical and horizontal lines and labelled marks, the x in the
- * frame's x unit.
- */
+/** x in the frame's x unit */
 export interface MeasurementArt {
   bands: { from: number; to: number }[];
   lines: { x: number }[];
@@ -1169,10 +1017,7 @@ export interface MeasurementArt {
   marks: { x: number; y: number; label: string }[];
 }
 
-/**
- * The limit line of L(f) on a log offset axis: straight pieces between neighbouring limited offsets (the strictest limit
- * of a repeated one), no extrapolation; a single limited offset is a short level piece around it.
- */
+/** No extrapolation; a single limited offset is a short level piece around it. */
 export function noiseLimitLine(points: MeasurementReadout["noise_points"]): NonNullable<MeasurementArt["segments"]> {
   const limits = new Map<number, number>();
   for (const { offset, limit } of points ?? []) {
@@ -1188,10 +1033,7 @@ export function noiseLimitLine(points: MeasurementReadout["noise_points"]): NonN
   return pieces.map((piece, at) => ({ ...piece, dashed: true, ...(at === pieces.length - 1 ? { label: "Limit" } : {}) }));
 }
 
-/**
- * A level `dbc` dB above a base level, in the unit the plot draws in: the sum on a dB scale, the power or the
- * voltage ratio on the linear scales.
- */
+/** The sum on a dB scale, the power or the voltage ratio on the linear ones. */
 function atLevel(base: number, dbC: number, unit: string): number {
   if (unit.startsWith("dB")) {
     return base + dbC;
@@ -1199,19 +1041,6 @@ function atLevel(base: number, dbC: number, unit: string): number {
   return unit === "V" ? base * Math.pow(10, dbC / 20) : base * Math.pow(10, dbC / 10);
 }
 
-/**
- * The geometry a measurement draws beside the trace: the channel bands of channel power, ACLR and CNR, the OBW edges as
- * lines, and the fundamental, the harmonics in the span, the tones, the IM3 products in the span and the peaks as
- * labelled marks. The zero-span kinds draw the burst's threshold line, on-periods and rise and fall points, the gate's
- * edges and span and the AM's Vmax and Vmin lines. The browser draws the geometry; the numbers are the server's.
- *
- * @param readout the frame's measurement result, or null when the frame carries none
- * @param setting the stream's measurement settings, or undefined when none is set
- * @param frame_start the frame's low x, for a gate edge that is absent
- * @param frame_stop the frame's high x, for a gate edge that is absent
- *
- * @return the geometry, or null when there is no measurement
- */
 export function measurementArt(
   readout: MeasurementReadout | null,
   setting: MeasurementSetting | undefined,
@@ -1358,7 +1187,6 @@ export function measurementArt(
   return art;
 }
 
-/** One limit line's entry in the `measure` header's `limits`. */
 export interface LimitEntry {
   id: string;
   name: string;
@@ -1370,12 +1198,7 @@ export interface LimitEntry {
   reason: string; // why the line was skipped, "" when it was evaluated
 }
 
-/**
- * Where a failing line fails, in the plot's x unit, or undefined for a line without failing ranges.
- *
- * @param entry the line's result
- * @param unit the plot's x unit
- */
+/** In the plot's x unit; undefined for a line without failing ranges. */
 export function failingOf(entry: LimitEntry | undefined, unit: string): { ranges: [number, number][]; worst: number | null } | undefined {
   if (entry?.passed !== false || entry.ranges === undefined) {
     return undefined;
@@ -1386,16 +1209,7 @@ export function failingOf(entry: LimitEntry | undefined, unit: string): { ranges
   };
 }
 
-/**
- * A limit line's points with one more where it shows: a tenth of the window after the last point, up to the window's
- * end; for a line that already reaches the end, the middle of its last segment.
- *
- * @param points the line's points, x ascending
- * @param from the window's first x
- * @param to the window's last x
- *
- * @return the points, x ascending
- */
+/** A tenth of the window after the last point; for a line that already reaches the end, the middle of its last segment. */
 export function addLimitPoint(points: LimitPoint[], from: number, to: number): LimitPoint[] {
   const last = points[points.length - 1];
   if (last.x < to) {
@@ -1405,13 +1219,11 @@ export function addLimitPoint(points: LimitPoint[], from: number, to: number): L
   return [...points.slice(0, -1), { x: (before.x + last.x) / 2, y: (before.y + last.y) / 2 }, last];
 }
 
-/** The limit lines' result in the `measure` header. */
 export interface LimitsReport {
   passed?: boolean; // absent: a line was skipped and none failed
   lines: LimitEntry[];
 }
 
-/** One band's result of a ripple table. */
 export interface RippleBandResult {
   f1: number;
   f2: number;
@@ -1421,7 +1233,6 @@ export interface RippleBandResult {
   measured?: number | string; // the peak-to-peak in the table's unit, absent without a point; `inf` for an infinite one
 }
 
-/** One ripple table's result in the `measure` header. */
 export interface RippleTableResult {
   id: string;
   name: string;
@@ -1431,49 +1242,30 @@ export interface RippleTableResult {
   bands?: RippleBandResult[];
 }
 
-/** The ripple tables' result in the `measure` header. */
 export interface RippleReport {
   passed?: boolean; // absent: a table was skipped and none failed
   tables: RippleTableResult[];
 }
 
-/** One distance-to-fault of a reflection channel's band-pass transform. */
 export interface TimeDomainFault {
   distance: number; // m
   level_db: number; // dB re full reflection
 }
 
-/** The speed of light in vacuum, m/s (the exact SI value), for the time domain's distance. */
+/** m/s, exact */
 export const speed_of_light = 299792458;
 
-/**
- * The seconds a distance along a cable covers: a reflection's round trip 2·d/(vf·c) or a transmission's one-way
- * d/(vf·c). The time domain's settings are typed in metres only here; the server always gets seconds.
- *
- * @param distance the distance in m
- * @param velocityFactor the cable's velocity factor, 0 < vf ≤ 1
- * @param reflection whether the distance is a reflection's round trip (the default) or a transmission's one-way delay
- *
- * @return the seconds
- */
+/** 2·d/(vf·c) for a reflection's round trip, d/(vf·c) for a transmission. */
 export function secondsOfDistance(distance: number, velocityFactor: number, reflection = true): number {
   return (distance / (velocityFactor * speed_of_light)) * (reflection ? 2 : 1);
 }
 
-/**
- * The distance a number of seconds covers, the inverse of `secondsOfDistance`.
- *
- * @param seconds the seconds
- * @param velocityFactor the cable's velocity factor, 0 < vf ≤ 1
- * @param reflection whether the distance is a reflection's round trip (the default) or a transmission's one-way delay
- *
- * @return the distance in m
- */
+/** The inverse of `secondsOfDistance`. */
 export function distanceOfSeconds(seconds: number, velocityFactor: number, reflection = true): number {
   return (seconds * velocityFactor * speed_of_light) / (reflection ? 2 : 1);
 }
 
-/** The time domain's result in the `measure` header; a non-finite number reads `"nan"`. */
+/** A non-finite number reads `"nan"`. */
 export interface TimeDomainReadout {
   mode: string; // the mode that produced it
   reason: string; // why the transform refused, "" when it computed
@@ -1484,10 +1276,9 @@ export interface TimeDomainReadout {
   faults: TimeDomainFault[][]; // the distance-to-fault list of each channel, empty for a transmission
 }
 
-/** One array per channel of the frame, null for a real channel. */
+/** null for a real channel */
 export type ChannelArrays = ((number | string)[] | null)[];
 
-/** The `measure` field of a processed frame's header. */
 export interface MeasureHeader {
   traces: TraceEntry[]; // one per non-blank trace, in trace-number order — the frame's per-trace channels
   trace_mode?: TraceMode; // the mirror of the lowest-numbered entry, absent when it has none
@@ -1507,14 +1298,6 @@ export interface MeasureHeader {
   deembed?: { warnings: string[] } | null; // present while the port extension or a fixture is on
 }
 
-/**
- * The time domain view's notice: the transform's reason, for the view's empty-state text, and its warnings, for the
- * readout corner; empty when the header carries no time domain result.
- *
- * @param header the frame's measure header, or null
- *
- * @return the reason and the warnings
- */
 export function timeDomainNotice(header: MeasureHeader | null | undefined): { reason: string; warnings: string[] } {
   return { reason: header?.time_domain?.reason ?? "", warnings: header?.time_domain?.warnings ?? [] };
 }
@@ -1528,25 +1311,11 @@ export const trace_modes: { id: TraceMode; label: string }[] = [
   { id: "blank", label: "Blank" },
 ];
 
-/**
- * The active marker: the one the user picked while it exists, otherwise the newest.
- *
- * @param markers the markers
- * @param picked the id the user picked, or ""
- *
- * @return its id, or "" when there is no marker
- */
+/** The one picked while it exists, otherwise the newest; "" when there is none. */
 export function activeMarker(markers: MarkerSetting[], picked: string): string {
   return markers.some((marker) => marker.id === picked) ? picked : (markers.at(-1)?.id ?? "");
 }
 
-/**
- * The name of the next marker: M and one more than the highest number in use.
- *
- * @param markers the markers
- *
- * @return the id
- */
 export function nextMarkerId(markers: MarkerSetting[]): string {
   let highest = 0;
   for (const marker of markers) {
@@ -1558,18 +1327,7 @@ export function nextMarkerId(markers: MarkerSetting[]): string {
   return `M${highest + 1}`;
 }
 
-/**
- * Adds a marker; next peak, peak left, peak right and N dB down are relative to a marker (the newest by default), and
- * need one, inheriting its trace number and channel so their `of` and `reference` resolve on the same channel. A
- * `noise` marker takes the x it is placed at; Peak, Min, Noise and the frequency field's marker sit on trace 1.
- *
- * @param markers the markers
- * @param kind the kind
- * @param value the x of an `x` or `noise` marker, or the dB of an `ndb` marker
- * @param of the marker the relative kinds are relative to
- *
- * @return the new list, or the same list when the kind needs a marker and there is none
- */
+/** A relative kind needs a marker (the newest by default) and inherits its trace and channel, so both resolve on the same one. */
 export function addMarker(markers: MarkerSetting[], kind: MarkerKind, value?: number, of = markers.at(-1)?.id): MarkerSetting[] {
   const id = nextMarkerId(markers);
   const source = markers.find((marker) => marker.id === of);
@@ -1597,27 +1355,12 @@ export function addMarker(markers: MarkerSetting[], kind: MarkerKind, value?: nu
   }
 }
 
-/**
- * Switches the tracking of a peak or next peak marker; switched off, its search runs once more and it stays there.
- *
- * @param markers the markers
- * @param id the marker
- * @param track true to search on every frame
- *
- * @return the new list
- */
+/** Switched off, its search runs once more and it stays there. */
 export function setTrack(markers: MarkerSetting[], id: string, track: boolean): MarkerSetting[] {
   return markers.map((marker) => (marker.id === id ? { ...marker, track: track ? undefined : false } : marker));
 }
 
-/**
- * Deletes a marker, the markers placed relative to it (and theirs), and the deltas to them.
- *
- * @param markers the markers
- * @param id the marker to delete
- *
- * @return the new list
- */
+/** Also the markers placed relative to it (and theirs), and the deltas to them. */
 export function deleteMarker(markers: MarkerSetting[], id: string): MarkerSetting[] {
   const gone = new Set([id]);
   const kept: MarkerSetting[] = [];
@@ -1631,26 +1374,11 @@ export function deleteMarker(markers: MarkerSetting[], id: string): MarkerSettin
   return kept.map((marker) => (marker.reference !== undefined && gone.has(marker.reference) ? { ...marker, reference: undefined } : marker));
 }
 
-/**
- * Sets or clears the marker a marker is a delta to.
- *
- * @param markers the markers
- * @param id the marker
- * @param reference an earlier marker's id, or "" for none
- *
- * @return the new list
- */
+/** `reference` is an earlier marker's id, or "" for none. */
 export function setReference(markers: MarkerSetting[], id: string, reference: string): MarkerSetting[] {
   return markers.map((marker) => (marker.id === id ? { ...marker, reference: reference === "" ? undefined : reference } : marker));
 }
 
-/**
- * The name of the next limit line: L and one more than the highest number in use.
- *
- * @param lines the limit lines
- *
- * @return the id
- */
 export function nextLimitId(lines: LimitSetting[]): string {
   let highest = 0;
   for (const line of lines) {
@@ -1662,31 +1390,12 @@ export function nextLimitId(lines: LimitSetting[]): string {
   return `L${highest + 1}`;
 }
 
-/**
- * A new upper limit line across `from`…`to` (the window's ends), in `unit`.
- *
- * @param lines the stream's lines, for the id
- * @param from the window's first x, in the frame's x unit
- * @param to the window's last x, in the frame's x unit
- * @param unit the line's unit
- * @param level the line's level
- *
- * @return the new line
- */
+/** `from`…`to` in the frame's x unit. */
 export function newLimit(lines: LimitSetting[], from: number, to: number, unit: string, level = 0): LimitSetting {
   return { id: nextLimitId(lines), kind: "upper", points: [{ x: from, y: level }, { x: to, y: level }], interp: "lin", unit };
 }
 
-/**
- * Where a new limit line lies so that it is seen: the next ten dB above the trace, under the reference level when the
- * device has one. A level in a linear unit starts at the trace's own maximum.
- *
- * @param values the trace
- * @param unit its unit
- * @param reference the reference level, undefined without one
- *
- * @return the level, 0 for a trace without a value
- */
+/** The next ten dB above the trace, under the reference level; in a linear unit the trace's own maximum. */
 export function limitLevel(values: Iterable<number>, unit: string, reference?: number): number {
   let top = -Infinity;
   for (const value of values) {
@@ -1701,14 +1410,7 @@ export function limitLevel(values: Iterable<number>, unit: string, reference?: n
   return Math.min(Math.floor(top / 10) * 10 + 10, (reference ?? Infinity) - 5);
 }
 
-/**
- * The summary line of a limit line's section: its kind, trace, unit and point count — `Upper · T1 · dBm · 2
- * points` — with its reference when it is relative.
- *
- * @param line the limit line
- *
- * @return the summary text
- */
+/** `Upper · T1 · dBm · 2 points` */
 export function limitSummary(line: LimitSetting, trace = `T${line.trace_no ?? 1}`): string {
   const parts = [line.kind === "lower" ? "Lower" : "Upper", trace, line.unit, `${line.points.length} points`];
   if (line.relative === true) {
@@ -1717,19 +1419,7 @@ export function limitSummary(line: LimitSetting, trace = `T${line.trace_no ?? 1}
   return parts.join(" · ");
 }
 
-/**
- * The line's y at each frame x, in the plot's x unit: NaN where the line does not reach. The relative line's
- * reference offsets — shiftX in the frame's x unit, shiftY in its levels — move the line with its reference; the
- * browser draws the geometry, the verdict is the server's.
- *
- * @param line the limit line
- * @param xs the frame's x values, in the plot's x unit
- * @param unit the plot's x unit (`MHz` for a Hz axis scaled to MHz)
- * @param shiftX the reference's x, in the frame's x unit, 0 for none
- * @param shiftY the reference's level, 0 for none
- *
- * @return one y per frame x
- */
+/** NaN where the line does not reach; shiftX is in the frame's x unit. */
 export function sampleLimitLine(line: LimitSetting, xs: ArrayLike<number>, unit: string, shiftX = 0, shiftY = 0): number[] {
   const points = line.points.map((point) => ({ x: plotX(point.x, unit), y: point.y }));
   const shift = plotX(shiftX, unit);
@@ -1758,21 +1448,13 @@ export function sampleLimitLine(line: LimitSetting, xs: ArrayLike<number>, unit:
   });
 }
 
-/** The readout corner's limit line: the smallest worst margin of the evaluated lines. */
 export interface LimitCorner {
   passed: boolean;
   worst: number;
   unit: string;
 }
 
-/**
- * A header margin or measured ripple as a number: `inf` and `-inf` become the matching infinity, `nan` and anything
- * else NaN; undefined stays undefined.
- *
- * @param value the header's value
- *
- * @return the number, or undefined
- */
+/** `inf` and `-inf` become the infinities, anything else NaN. */
 function marginNumber(value: number | string | undefined): number | undefined {
   if (value === undefined) {
     return undefined;
@@ -1780,14 +1462,6 @@ function marginNumber(value: number | string | undefined): number | undefined {
   return typeof value === "number" ? value : formatNumber(value);
 }
 
-/**
- * The readout corner's limit line of a `limits` report: the smallest worst margin with its unit, or null when the
- * report carries no evaluated line.
- *
- * @param report the frame's limit results
- *
- * @return the corner's line, or null
- */
 export function worstLimit(report: LimitsReport | null | undefined): LimitCorner | null {
   if (report === null || report === undefined) {
     return null;
@@ -1805,12 +1479,11 @@ export function worstLimit(report: LimitsReport | null | undefined): LimitCorner
   return worst;
 }
 
-/** The unit of a distance between two values of a unit: dB between two levels. */
+/** dB between two levels */
 function marginUnit(unit: string): string {
   return unit.startsWith("dB") ? "dB" : unit;
 }
 
-/** Why each skipped limit line or ripple table gives no verdict. */
 function skippedText(entries: { id: string; name: string; passed?: boolean; reason: string }[]): string {
   return entries
     .filter((entry) => entry.passed === undefined)
@@ -1818,13 +1491,6 @@ function skippedText(entries: { id: string; name: string; passed?: boolean; reas
     .join("; ");
 }
 
-/**
- * The tooltip of the plot's PASS/FAIL badge: the failing lines with their worst margins.
- *
- * @param report the frame's limit results
- *
- * @return the tooltip text
- */
 export function limitTooltip(report: LimitsReport): string {
   const failed = report.lines.filter((line) => line.passed === false);
   if (failed.length === 0) {
@@ -1841,13 +1507,6 @@ export function limitTooltip(report: LimitsReport): string {
     .join("; ");
 }
 
-/**
- * The tooltip of the plot's ripple PASS/FAIL badge: the failing bands with their measured ripple.
- *
- * @param report the frame's ripple results
- *
- * @return the tooltip text
- */
 export function rippleTooltip(report: RippleReport): string {
   const failed: string[] = [];
   report.tables.forEach((table) => {
@@ -1865,15 +1524,6 @@ export function rippleTooltip(report: RippleReport): string {
   return failed.join("; ");
 }
 
-/**
- * A band's measured ripple as the tooltip shows it: two decimals with the unit, the symbol for the header's `inf`,
- * `-inf` and `nan`, and nothing without a point.
- *
- * @param value the band's measured ripple, or undefined
- * @param unit the table's unit
- *
- * @return the text, a leading space when it carries one
- */
 function measuredText(value: number | string | undefined, unit: string | undefined): string {
   if (value === undefined) {
     return "";
@@ -1886,15 +1536,7 @@ function measuredText(value: number | string | undefined, unit: string | undefin
   return ` ${numberText(value.toFixed(2))}${suffix}`;
 }
 
-/**
- * The detector parameter of a channel: the parameter tagged `spectrum.detector` whose id is the channel's own
- * `<id>.detector`, else the stream's `detector` for `trace[1]`; undefined when the schema carries none.
- *
- * @param schema the device schema
- * @param channel the channel's id
- *
- * @return the parameter, or undefined
- */
+/** Tagged `spectrum.detector` with the id `<id>.detector`, else the stream's `detector` for `trace[1]`. */
 export function detectorParameter(schema: SchemaJson | null, channel: string): SchemaParameter | undefined {
   const parameters = schema?.parameters ?? [];
   const own = parameters.find((parameter) => parameter.tag === "spectrum.detector" && parameter.id === `${channel}.detector`);
@@ -1904,22 +1546,13 @@ export function detectorParameter(schema: SchemaJson | null, channel: string): S
   return channel === "trace[1]" ? parameters.find((parameter) => parameter.tag === "spectrum.detector") : undefined;
 }
 
-/** A write that gives a channel a detector a noise density can be read with. */
 export interface DetectorChange {
-  id: string; // the detector parameter
-  value: string; // its choice
+  id: string;
+  value: string;
   label: string;
 }
 
-/**
- * What turns a channel's detector into one a noise density can be read with, the RMS detector first.
- *
- * @param schema the device schema
- * @param channel the channel
- * @param values the current device values
- *
- * @return the change, or null when the detector is one already or the device offers none
- */
+/** The RMS detector first; null when the detector is one already or the device offers none. */
 export function noiseDetector(schema: SchemaJson | null, channel: string, values: Record<string, JsonValue>): DetectorChange | null {
   const parameter = detectorParameter(schema, channel);
   const suited = ["rms", "sample"].flatMap((name) => (parameter?.choices ?? []).filter((choice) => (choice.tag_value || choice.id) === name));
@@ -1929,10 +1562,8 @@ export function noiseDetector(schema: SchemaJson | null, channel: string, values
   return { id: parameter.id, value: suited[0].id, label: suited[0].label || suited[0].id };
 }
 
-/** The marker kinds a marker section's kind select offers. */
 export const marker_kinds: MarkerKind[] = ["peak", "min", "next_peak", "peak_left", "peak_right", "x", "noise", "ndb"];
 
-/** The readable label of a marker kind. */
 export function markerKindLabel(kind: MarkerKind): string {
   switch (kind) {
     case "x":
@@ -1954,7 +1585,6 @@ export function markerKindLabel(kind: MarkerKind): string {
   }
 }
 
-/** The line beside a marker's name: its kind, the trace it is on, its reference and whether it is off. */
 export function markerSummary(marker: MarkerSetting, place = ""): string {
   const parts = [markerKindLabel(marker.kind), ...(place === "" ? [] : [place])];
   if (marker.reference !== undefined && marker.reference !== "") {
@@ -1966,7 +1596,6 @@ export function markerSummary(marker: MarkerSetting, place = ""): string {
   return parts.join(" · ");
 }
 
-/** One marker of the `measure.set` answer. */
 export interface AnswerMarker {
   id: string;
   kind: MarkerKind;
@@ -1981,14 +1610,7 @@ export interface AnswerMarker {
   enabled?: boolean;
 }
 
-/**
- * The marker list of the `measure.set` answer as the settings' markers: the server's effective list after the chain
- * rule, which the client adopts.
- *
- * @param answer the answer's markers, or undefined
- *
- * @return the marker settings
- */
+/** The server's effective list after the chain rule. */
 export function adoptMarkers(answer: AnswerMarker[] | undefined): MarkerSetting[] {
   return (answer ?? []).map((marker) => {
     const out: MarkerSetting = { id: marker.id, kind: marker.kind };
@@ -2023,21 +1645,7 @@ export function adoptMarkers(answer: AnswerMarker[] | undefined): MarkerSetting[
   });
 }
 
-/**
- * Places the active marker at an x (a click, a drag, a keyboard move): an already-fixed marker (`x` or `noise`) keeps
- * its kind and moves its x, a tracking marker becomes a fixed `x` marker there — a placed marker stops tracking — and a
- * new `x` marker is added when the stream has none. A placed marker keeps its channel and trace number; a new one takes
- * the channel and trace number passed, the stream's default trace when none is (a trace view's click keeps the
- * marker's, a split plot's new marker sits on the plot's trace, a VNA tile's on its channel).
- *
- * @param markers the markers
- * @param activeId the active marker's id, or "" for none
- * @param x the x to place at, in the frame's x unit
- * @param channel the channel to place on, or undefined to keep the marker's
- * @param traceNo the layer-2 trace a new marker sits on, or undefined for the stream's default (trace 1)
- *
- * @return the new list
- */
+/** A tracking marker becomes a fixed one there; without a marker a new one is added. */
 export function placeMarker(markers: MarkerSetting[], activeId: string, x: number, channel?: string, traceNo?: number): MarkerSetting[] {
   const placed = channel === undefined ? {} : { channel };
   if (activeId === "") {
@@ -2055,13 +1663,6 @@ export function placeMarker(markers: MarkerSetting[], activeId: string, x: numbe
   });
 }
 
-/**
- * The `measure` header of a frame, when layer 2 processed it for this client.
- *
- * @param frame the frame
- *
- * @return the header field, or null
- */
 export function measureOfFrame(frame: DecodedFrame | null): MeasureHeader | null {
   const measure = (frame?.header as { measure?: MeasureHeader } | undefined)?.measure ?? null;
   if (measure === null || measure.measurement === null || measure.measurement === undefined) {
@@ -2070,14 +1671,7 @@ export function measureOfFrame(frame: DecodedFrame | null): MeasureHeader | null
   return { ...measure, measurement: withoutNullLevels(measure.measurement) };
 }
 
-/**
- * The measurement readout with the server's null levels read as absent: nlohmann writes null where a level would be
- * −inf, and a null would reach the formatters as a number.
- *
- * @param readout the readout
- *
- * @return the readout without its null fields
- */
+/** nlohmann writes null where a level would be −inf. */
 function withoutNullLevels(readout: MeasurementReadout): MeasurementReadout {
   const out: Record<string, unknown> = { ...readout };
   for (const key of Object.keys(out)) {
@@ -2088,20 +1682,12 @@ function withoutNullLevels(readout: MeasurementReadout): MeasurementReadout {
   return out as unknown as MeasurementReadout;
 }
 
-/**
- * Whether two x axes are the same: the unit and the points form (a grid's start, stop and count, or the points vector) —
- * the same check the trace math's axis rule makes.
- *
- * @param a the shown frame's x axis
- * @param b the memory's x axis
- *
- * @return whether the memory can be drawn on or divided into the frame
- */
+/** The same check as the trace math's axis rule. */
 export function sameAxis(a: Axis | undefined, b: Axis | undefined): boolean {
   if (a === undefined || b === undefined) {
     return a === b;
   }
-  // The unit and the points form: a grid axis never equals a points axis, as on the server (measure/processor.cpp).
+  // A grid axis never equals a points axis, as on the server (measure/processor.cpp).
   if (a.unit !== b.unit || (a.points !== undefined) !== (b.points !== undefined)) {
     return false;
   }
@@ -2113,13 +1699,6 @@ export function sameAxis(a: Axis | undefined, b: Axis | undefined): boolean {
   return a.start === b.start && a.stop === b.stop && a.count === b.count;
 }
 
-/**
- * The bytes of a memory file's base64.
- *
- * @param base64 the file's bytes as base64
- *
- * @return the bytes
- */
 export function decodeBytes(base64: string): Uint8Array {
   const text = atob(base64);
   const bytes = new Uint8Array(text.length);
@@ -2129,24 +1708,10 @@ export function decodeBytes(base64: string): Uint8Array {
   return bytes;
 }
 
-/**
- * A memory file as the answer of a store or a load carries it: the base64 of the binary frame message.
- *
- * @param base64 the file's bytes
- *
- * @return the frame inside
- */
 export function decodeFile(base64: string): DecodedFrame {
   return decodeFrame(decodeBytes(base64).buffer as ArrayBuffer);
 }
 
-/**
- * A file read for `measure.load`: the base64 of its bytes.
- *
- * @param file the file
- *
- * @return the bytes as base64
- */
 export async function encodeFile(file: File): Promise<string> {
   const bytes = new Uint8Array(await file.arrayBuffer());
   let text = "";
@@ -2156,28 +1721,12 @@ export async function encodeFile(file: File): Promise<string> {
   return btoa(text);
 }
 
-/**
- * The writable parameter of a tag, or undefined when the schema has none or it is read-only. Marker → Center and
- * Reference level, and the keyboard's `c`, write the active marker's readout to it.
- *
- * @param schema the device schema
- * @param tag the semantic tag
- *
- * @return the parameter, or undefined
- */
+/** undefined when the schema has none or it is read-only */
 export function writableParameter(schema: SchemaJson | null, tag: string): SchemaParameter | undefined {
   return (schema?.parameters ?? []).find((parameter) => parameter.tag === tag && parameter.access !== "read");
 }
 
-/**
- * The centre of the current window in the frame's x unit: the parameter tagged `spectrum.center`, else the midpoint of
- * `spectrum.start` and `spectrum.stop`, else 0. The Noise marker is placed here.
- *
- * @param schema the device schema
- * @param values the device values by id
- *
- * @return the centre, in Hz for a frequency window
- */
+/** The midpoint of start and stop where the device has no centre; 0 without either. */
 export function windowCentre(schema: SchemaJson, values: Record<string, JsonValue | undefined>): number {
   const number = (tag: string): number | null => {
     const parameter = (schema.parameters ?? []).find((candidate) => candidate.tag === tag);
@@ -2193,15 +1742,7 @@ export function windowCentre(schema: SchemaJson, values: Record<string, JsonValu
   return start !== null && stop !== null ? (start + stop) / 2 : 0;
 }
 
-/**
- * The layer-2 state as the provenance line shows it: one numbered segment per trace that processes — `T1 average 7/10`,
- * `T2 max hold 12 of 14 sweeps`, `T3 view` — and a separate trailing `on device average` segment. A view segment
- * carries no count: its frozen count stays in the header entry.
- *
- * @param measure the header field
- *
- * @return the segments, empty when no trace processes
- */
+/** `T1 average 7/10`, `T2 max hold 12 of 14 sweeps`, `T3 view`, then `on device average`. */
 export function measureSegments(measure: MeasureHeader | null, name = (id: number): string => `T${id}`): string[] {
   if (measure === null) {
     return [];
@@ -2245,15 +1786,6 @@ export function measureSegments(measure: MeasureHeader | null, name = (id: numbe
   return segments;
 }
 
-/**
- * The calibration and correction state of a frame: the value of the parameter tagged `vna.calibration` in its
- * provenance, `uncalibrated` when the frame says so, and each transducer that is on.
- *
- * @param frame the frame
- * @param schema the device schema
- *
- * @return the texts, empty when the device has none
- */
 export function calibrationText(frame: DecodedFrame, schema: SchemaJson): string[] {
   const provenance = frame.header.provenance;
   const texts: string[] = [];
@@ -2275,25 +1807,18 @@ export function calibrationText(frame: DecodedFrame, schema: SchemaJson): string
   return texts;
 }
 
-/** One memory the provenance line names. */
 export interface MemoryNote {
   name: string;
   frame: DecodedFrame;
 }
 
-/**
- * A frame's time as `12:03:44`, or "" when its header carries no valid time.
- *
- * @param frame the frame
- *
- * @return the clock text
- */
+/** `12:03:44`, or "" without a valid time */
 export function clockOf(frame: DecodedFrame): string {
   const time = new Date(frame.header.time);
   return Number.isNaN(time.getTime()) ? "" : time.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
 }
 
-/** The bin noise bandwidth of a spectrum the server computed from IQ, "" for a device's trace. */
+/** "" for a device's trace */
 function rbwOfFft(frame: DecodedFrame): string {
   const rbw = frame.header.provenance["fft.rbw"];
   if (typeof rbw !== "number") {
@@ -2303,16 +1828,6 @@ function rbwOfFft(frame: DecodedFrame): string {
   return `RBW ${parts.mantissa} ${parts.unit}`;
 }
 
-/**
- * The compact provenance line under every trace: device, time, sweep, layer-2 state, each shown memory with its time,
- * calibration.
- *
- * @param frame the shown frame
- * @param schema the device schema
- * @param memories the shown memories, by trace
- *
- * @return the line
- */
 export function provenanceLine(frame: DecodedFrame, schema: SchemaJson, memories: MemoryNote[] = [], name?: (id: number) => string): string {
   const sweep = frame.header.device_sweep_count ?? frame.header.sequence;
   const shown = memories.map((memory) => {
@@ -2324,40 +1839,18 @@ export function provenanceLine(frame: DecodedFrame, schema: SchemaJson, memories
     .join(" · ");
 }
 
-/** The factors of the x axis prefixes the plot scales a Hz axis to (lib/plot.ts). */
+/** the prefixes the plot scales a Hz axis to (lib/plot.ts) */
 const x_factors: Record<string, number> = { kHz: 1e3, MHz: 1e6, GHz: 1e9 };
 
-/**
- * An x value in the plot's scaled unit.
- *
- * @param x the value in the frame's x unit
- * @param plotUnit the plot's x unit (`MHz` for a Hz axis scaled to MHz)
- *
- * @return the value on the plot's axis
- */
 export function plotX(x: number, plotUnit: string): number {
   return x / (x_factors[plotUnit] ?? 1);
 }
 
-/**
- * A plot x value back in the frame's x unit, the inverse of {@link plotX}: a click's position becomes a marker's x.
- *
- * @param x the value on the plot's axis
- * @param plotUnit the plot's x unit
- *
- * @return the value in the frame's x unit
- */
 export function frameX(x: number, plotUnit: string): number {
   return x * (x_factors[plotUnit] ?? 1);
 }
 
-/**
- * The level a marker is drawn at: its value, or for a complex value its magnitude in dB as the plot draws it.
- *
- * @param y the readout's y
- *
- * @return the level, or null when there is none
- */
+/** A complex value reads as its magnitude in dB, as the plot draws it. */
 export function plotLevel(y: Readout["y"]): number | null {
   if (y === undefined) {
     return null;
@@ -2368,7 +1861,6 @@ export function plotLevel(y: Readout["y"]): number | null {
   return 10 * Math.log10(y.re * y.re + y.im * y.im);
 }
 
-/** One line of the plot's readout corner: the marker's name, its x and y, its Δ and its note. */
 export interface CornerRow {
   id: string;
   active: boolean;
@@ -2383,13 +1875,7 @@ export interface CornerRow {
   note: string; // `not found — the warnings`, "" for a found marker
 }
 
-/**
- * A header number as a number: `inf` and `-inf` become the matching infinity, `nan` and anything else NaN.
- *
- * @param value the header's value
- *
- * @return the number
- */
+/** `inf` and `-inf` become the infinities, anything else NaN. */
 function formatNumber(value: number | string | undefined): number {
   if (typeof value === "number") {
     return value;
@@ -2397,14 +1883,6 @@ function formatNumber(value: number | string | undefined): number {
   return value === "inf" ? Infinity : value === "-inf" ? -Infinity : NaN;
 }
 
-/**
- * A number as the corner shows it: with `digits` decimals, ∞ and −∞ for the infinities, an em dash for NaN.
- *
- * @param value the number
- * @param digits the decimals of a finite value
- *
- * @return its text
- */
 export function cornerNumber(value: number, digits = 2): string {
   if (Number.isFinite(value)) {
     return numberText(value.toFixed(digits));
@@ -2412,15 +1890,7 @@ export function cornerNumber(value: number, digits = 2): string {
   return value === Infinity ? "∞" : value === -Infinity ? "−∞" : "—";
 }
 
-/**
- * The corner's y of a complex readout in the tile's format: the server's `formats` of the point — the browser computes
- * no format; an em dash when the frame carries none.
- *
- * @param formats the readout's formats, or null or undefined
- * @param format the tile's format — logmag, returnloss, phase, magphase, vswr, delay, polar, smith (R + jX) or smith_z_mag, smith_y, smith_y_mag; undefined: the dB magnitude
- *
- * @return the mantissa text and the unit text
- */
+/** The server's `formats` of the point: the browser computes no format. */
 function complexCorner(formats: PointFormats | null | undefined, format: string | undefined): { y: string; yu: string } {
   if (formats === null || formats === undefined) {
     return { y: "—", yu: "" };
@@ -2464,19 +1934,6 @@ function complexCorner(formats: PointFormats | null | undefined, format: string 
   }
 }
 
-/**
- * The lines of the readout corner of a plot: every marker of the list, one line each, the active one marked, a delta
- * marker with its Δ values and a marker the frame did not find with its warnings. A complex readout shows the tile's
- * format of the server's point formats.
- *
- * @param readouts the frame's marker readouts to list
- * @param xUnit the frame's x unit, `Hz` or `s`
- * @param activeId the active marker's id
- * @param step the distance of two points of the frame, which sets the decimals of every x
- * @param format the tile's format of the complex readouts' y, undefined for the dB magnitude
- *
- * @return one row per readout, in the readouts' order
- */
 export function cornerRows(readouts: Readout[], xUnit: string, activeId: string, step: number, format?: string): CornerRow[] {
   return readouts.map((readout) => {
     const base = { id: readout.id, active: readout.id === activeId, found: readout.found };
@@ -2509,20 +1966,7 @@ export function cornerRows(readouts: Readout[], xUnit: string, activeId: string,
   });
 }
 
-/**
- * The frame channel index a live marker's readout sits on: its `channel` by id, else the delivered channel of its trace
- * — the header entry's position — else the first channel with its trace's source id, which is what a `trace_no` naming
- * a blank trace reads.
- *
- * @param readout the readout
- * @param setting the marker's setting, when the frame's readouts have one
- * @param channelIds the frame's channel ids, in order
- * @param header the frame's `measure` header
- * @param traces the settings' traces
- * @param firstChannel the stream's first channel's id
- *
- * @return the index, or null when the marker sits on a memory or no channel resolves
- */
+/** By `channel`, else the delivered channel of its trace, else the first with the trace's source: a blank trace is not delivered. */
 export function readoutChannelIndex(
   readout: Readout,
   setting: MarkerSetting | undefined,

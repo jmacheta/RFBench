@@ -1,6 +1,3 @@
-// The schema and the values of the fsh plugin: the parameters, the action and the stream of build_schema, and the value
-// of every id from the settings and the plugin's own state.
-
 #include "fsh_internal.hpp"
 
 #include <array>
@@ -27,41 +24,38 @@ constexpr std::array<double, 16> rbw_steps_hz{1, 3, 10, 30, 100, 300, 1e3, 3e3, 
 // NOLINTNEXTLINE(readability-magic-numbers) the VBW ladder as the manual lists it
 constexpr std::array<double, 14> vbw_steps_hz{1, 3, 10, 30, 100, 300, 1e3, 3e3, 10e3, 30e3, 100e3, 300e3, 1e6, 3e6};
 
-// The limits of the schema's ranges.
 constexpr double min_center_hz = 9e3;             // the lowest sweep.center the FSH accepts
-constexpr double max_frequency_offset_hz = 100e9; // the freq.offset range: the widest converter the FSH knows
-constexpr double max_level_offset_db = 200;       // the ref_level.offset range
-constexpr double max_display_range_db = 150;      // the display.range range
-constexpr double max_attenuation_db = 40;         // the highest input attenuation
-constexpr double attenuation_step_db = 5;         // the attenuation steps
-constexpr double max_sweep_count = 999;           // the trace[1].average_count range
-constexpr double ref_level_range_min_dbm = -120;  // the bottom of the ref_level range in dBm
-constexpr double ref_level_range_max_dbm = 30;    // the top of the ref_level range in dBm
-constexpr double max_latitude_deg = 90;           // the coordinate ranges of the position
+constexpr double max_frequency_offset_hz = 100e9; // the widest converter the FSH knows
+constexpr double max_level_offset_db = 200;
+constexpr double max_display_range_db = 150;
+constexpr double max_attenuation_db = 40;
+constexpr double attenuation_step_db = 5;
+constexpr double max_sweep_count = 999;
+constexpr double ref_level_range_min_dbm = -120;
+constexpr double ref_level_range_max_dbm = 30;
+constexpr double max_latitude_deg = 90;
 constexpr double max_longitude_deg = 180;
 
-// The two input impedances: the 75 ohm one assumes the RAZ matching pad and corrects the levels.
+// The 75 ohm one assumes the RAZ matching pad and corrects the levels.
 constexpr double impedance_direct_ohm = 50;
 constexpr double impedance_matching_ohm = 75;
 
-// The network analyzer's window and IF bandwidth ranges: the bench refuses a 50 kHz start with -222, and the plugin
-// enforces none of it.
+// The instrument refuses a 50 kHz start with -222; the plugin enforces none of it.
 constexpr double nan_min_frequency_hz = 1e5;
 constexpr double nan_max_frequency_hz = 8e9;
 constexpr double nan_min_if_bandwidth_hz = 1;
 constexpr double nan_max_if_bandwidth_hz = 3e6;
-// The tracking generator's level range: whole dB steps between -40 and 0 dBm.
+// Whole dB steps.
 constexpr double nan_min_level_dbm = -40;
 constexpr double nan_max_level_dbm = 0;
 
-// The conversions of a level in dBm to the units: 0 dBm is 223.6 mV at 50 Ω.
+// 0 dBm is 223.6 mV at 50 Ω.
 constexpr double dbuv_offset_db = 106.99;
 constexpr double dbmv_offset_db = 46.99;
 constexpr double volt_offset_db = 13.01;
 constexpr double watt_offset_db = 30.0;
 
-// A level in dBm as the selected unit shows it: the dB units by their offset at 50 Ω, V and W by the same conversion
-// the sim uses, monotonic, so the ref_level range's limits map to limits. DBM and the field units stay dBm.
+// At 50 Ω and monotonic, so the ref_level range's limits map to limits. DBM and the field units stay dBm.
 double from_dbm(double dbm, std::string_view scpi) {
   if(scpi == "DBUV") {
     return dbm + dbuv_offset_db;
@@ -95,14 +89,11 @@ Parameter choice_parameter(std::string_view id, std::string_view label, std::str
   return parameter;
 }
 
-// One real argument or result of a marker result action: the plugin checks the number at run time.
 Parameter action_parameter(std::string_view id, std::string_view label, std::string description, std::string unit, Access access) {
   Parameter parameter = described(param(id, label, Type::real, std::move(unit)), std::move(description));
   parameter.access = access;
   return parameter;
 }
-
-// The parameters, the action and the stream both modes carry.
 
 Parameter mode_parameter() {
   return choice_parameter("mode", "Mode", "the instrument mode; only the analyzer and the network analyzer modes can be entered.", "device.mode",
@@ -111,7 +102,6 @@ Parameter mode_parameter() {
                            Choice{.id = "other", .label = "Other", .tag_value = ""}});
 }
 
-// One of the four window parameters, from `low` to `high`.
 Parameter window_parameter(std::string_view id, std::string_view label, char const *description, char const *tag, double low, double high) {
   Parameter parameter = real_parameter(id, label, description, "Hz", tag, true);
   parameter.ranges = {Range{.min = low, .max = high, .step = 0}};
@@ -129,7 +119,7 @@ Parameter continuous_parameter() {
   return flag_parameter("continuous", "Continuous", "measures while watched; off: only when armed.", "spectrum.continuous", false);
 }
 
-// The options, the power source and the battery: the SETUP key's readings.
+// The SETUP key's readings.
 void add_state_parameters(std::vector<Parameter> &out) {
   Parameter options = read_only(param("options", "Options", Type::text), "the options the FSH reports.");
   options.group = "setup";
@@ -167,8 +157,7 @@ device::Stream trace_stream(Id id, std::string label, Id channel) {
 
 } // namespace
 
-// The units the instrument accepts with the axis in its current unit: the five without a
-// field-strength transducer, the dBµV/m family with a dBµV/m axis, dBµA/m alone with a dBµA/m axis.
+// The five without a field-strength transducer, the dBµV/m family with a dBµV/m axis, dBµA/m alone with a dBµA/m axis.
 std::vector<std::string_view> FshDevice::unit_names() const {
   if(settings.unit == "DUAM") {
     return {"DUAM"};
@@ -179,8 +168,7 @@ std::vector<std::string_view> FshDevice::unit_names() const {
   return {"DBM", "DBUV", "DBMV", "V", "W"};
 }
 
-// The choices of one transducer's `.select`: the catalog files of its list, `pritrd` for [1], `sectrd` for [2]; the id
-// is the file name, the label the name without the extension.
+// `pritrd` files for [1], `sectrd` for [2]; the label is the name without the extension.
 std::vector<Choice> FshDevice::factor_choices(std::size_t slot) const {
   std::string_view const extension = slot == 0 ? "pritrd" : "sectrd";
   std::vector<Choice> out;
@@ -192,24 +180,21 @@ std::vector<Choice> FshDevice::factor_choices(std::size_t slot) const {
   return out;
 }
 
-// The schema of the FSH in one mode, from the copy; the analyzer schema's choices of unit.power and ref_level follow the
-// selected unit, so a unit change rebuilds it.
+// The choices of unit.power and ref_level follow the selected unit, so a unit change rebuilds the schema.
 Schema FshDevice::schema_of(bool nan) const { return nan ? nan_schema() : analyzer_schema(); }
 
-// The schema of the spectrum analyzer mode.
 Schema FshDevice::analyzer_schema() const {
   Schema schema;
   schema.device_label = "R&S " + model + " (" + firmware + ")";
   auto &out = schema.parameters;
-  // The groups the untagged parameters name, so the web UI places them in their chips.
+  // The web UI places the untagged parameters in its chips by these groups.
   schema.groups = {Group{.id = "frequency", .label = "Frequency", .parent = ""}, Group{.id = "amplitude", .label = "Amplitude", .parent = ""},
                    Group{.id = "setup", .label = "Setup", .parent = ""}, Group{.id = "position", .label = "Position", .parent = ""},
                    Group{.id = "markers", .label = "Markers", .parent = ""}};
 
   out.push_back(mode_parameter());
 
-  // The FREQ and SPAN menus in their order: the center with its step and the converter offset first, then the window's
-  // edges, the span and the points.
+  // In the order of the FREQ and SPAN menus.
   out.push_back(
       window_parameter("sweep.center", "Center", "the middle of the window; the span stays.", "spectrum.center", min_center_hz, max_frequency_hz));
   auto center_step = real_parameter("sweep.center_step", "Center step",
@@ -264,13 +249,11 @@ Schema FshDevice::analyzer_schema() const {
   count.applies_when = AppliesWhen{.id = "trace[1].mode", .values = {"max_hold", "min_hold", "average"}};
   out.push_back(std::move(count));
 
-  // The AMPT menu in its order: the reference level, the display, the unit, the offset, the attenuation with its auto,
-  // the preamp and the impedance; the transducers sit under the AMPT key and follow it.
+  // In the order of the AMPT menu; the transducers sit under that key.
   auto level = real_parameter("ref_level", "Reference level", "the top of the display; with automatic attenuation it sets the attenuation.",
                               std::string{unit_label(settings.unit)}, "spectrum.ref_level", true);
   if(settings.unit != "DUVM" && settings.unit != "V_M" && settings.unit != "W_M2" && settings.unit != "DUAM") {
-    // The range follows the unit, like the value; the field units have none: their conversion to dBm depends on the
-    // factor the device holds.
+    // The field units have no range: their conversion to dBm depends on the factor the device holds.
     level.ranges = {
         Range{.min = from_dbm(ref_level_range_min_dbm, settings.unit), .max = from_dbm(ref_level_range_max_dbm, settings.unit), .step = 0}};
   }
@@ -318,7 +301,7 @@ Schema FshDevice::analyzer_schema() const {
   impedance.group = "amplitude";
   out.push_back(std::move(impedance));
 
-  for(std::size_t const slot : iota(std::size_t{0}, transducer_count)) { // the two transducers, in schema order state, select, unit
+  for(std::size_t const slot : iota(std::size_t{0}, transducer_count)) {
     auto const number = std::to_string(slot + 1);
     auto const which = std::string{slot == 0 ? "Primary" : "Secondary"};
     out.push_back(flag_parameter("correction.transducer[" + number + "].state", which + " on",
@@ -357,7 +340,6 @@ Schema FshDevice::analyzer_schema() const {
   trigger_slope.applies_when = AppliesWhen{.id = "trigger.source", .values = {"external", "internal", "video"}};
   out.push_back(std::move(trigger_slope));
 
-  // The SETUP key's general settings: the clock source, the options, the power source and the battery.
   auto clock = choice_parameter(
       "clock.source", "Clock source", "the frequency reference: the internal oscillator or an external 10 MHz signal.", "",
       {Choice{.id = "internal", .label = "Internal", .tag_value = ""}, Choice{.id = "external", .label = "External", .tag_value = ""}});
@@ -365,7 +347,6 @@ Schema FshDevice::analyzer_schema() const {
   out.push_back(std::move(clock));
   add_state_parameters(out);
 
-  // The GPS: the receiver switch first — the position values need it — and the coordinates right under it.
   auto receiver = flag_parameter("gps.receiver", "GPS receiver", "the GPS receiver is on; the position needs it.", "", false);
   receiver.group = "position";
   out.push_back(std::move(receiver));
@@ -407,8 +388,6 @@ Schema FshDevice::analyzer_schema() const {
 
   schema.actions.push_back(single_sweep_action());
 
-  // The three marker result actions: one synchronised sweep under marker 1, the device back as found after it; no tag —
-  // no layer-2 consumer keys on them yet. Their group is the Markers chip.
   Action counter;
   counter.id = "frequency_counter";
   counter.label = "Frequency counter";
@@ -460,9 +439,6 @@ Schema FshDevice::analyzer_schema() const {
   return schema;
 }
 
-// The schema of the FSH in the network analyzer mode: the shared rows and the mode's own — the window derived from the
-// settings query's fields 1–2, the IF bandwidth, the S-parameter selection, the tracking generator's level and the
-// calibration state; no transducer, GPS, trigger or marker rows.
 Schema FshDevice::nan_schema() const {
   Schema schema;
   schema.device_label = "R&S " + model + " (" + firmware + ")";

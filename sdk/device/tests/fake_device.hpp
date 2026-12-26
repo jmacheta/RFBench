@@ -1,9 +1,7 @@
 #ifndef RFBENCH_DEVICE_TESTS_FAKE_DEVICE_HPP
 #define RFBENCH_DEVICE_TESTS_FAKE_DEVICE_HPP
 
-// The runner tests' scripted fake Device, the Recorder of events and device calls, and the Harness that starts a
-// DeviceRunner on them with a ManualClock. Every shared piece of test state is an Entry in the Recorder, so waits hold one
-// mutex and no lock order between objects can form.
+// All shared test state is an Entry in the Recorder: waits hold one mutex, so no lock order can form.
 
 #include <atomic>
 #include <chrono>
@@ -68,7 +66,6 @@ inline char const *stop_name(StopReason reason) {
   return "?";
 }
 
-// One recorded event, device call or done callback, in arrival order, with the thread that produced it.
 struct Entry {
   std::string kind;               // schema, values, frame, busy, unresponsive, progress, closed, log,
                                   // done_values, done_write, acquire_begin, acquire, stop, run, at, begin
@@ -79,7 +76,7 @@ struct Entry {
   std::thread::id thread = std::this_thread::get_id();
 };
 
-// The test's RunnerEvents, Host and recorder. The mutex is recursive so a wait_for predicate can read the log freely.
+// The recursive mutex lets a wait_for predicate read the log.
 class Recorder final : public RunnerEvents, public Host {
 public:
   void schema(Schema schema, Values values, std::uint64_t settings_sequence) override {
@@ -90,7 +87,7 @@ public:
     add(Entry{.kind = "values", .number = settings_sequence, .values = std::move(values)});
   }
 
-  std::function<void(Frame const &)> on_frame; // a test hook: looks at the delivered frame
+  std::function<void(Frame const &)> on_frame;
 
   void frame(std::shared_ptr<Frame const> frame) override {
     if(on_frame) {
@@ -117,18 +114,18 @@ public:
     add(Entry{.kind = "log", .number = static_cast<std::uint64_t>(level), .text = std::move(message)});
   }
 
-  [[nodiscard]] std::filesystem::path data_directory() const override { return {}; } // the runner only logs
+  [[nodiscard]] std::filesystem::path data_directory() const override { return {}; }
 
   void add(Entry entry) {
     std::scoped_lock const lock{mutex};
     entries.push_back(entry);
     if(on_add) {
-      on_add(entries.back()); // the event handler runs under the recorder's recursive mutex, on the caller's thread
+      on_add(entries.back()); // under the recursive mutex, on the caller's thread
     }
     condition.notify_all();
   }
 
-  std::function<void(Entry const &)> on_add; // a test hook: what an event handler does to the runner
+  std::function<void(Entry const &)> on_add; // what an event handler does to the runner
 
   [[nodiscard]] std::size_t count(std::string_view kind) {
     std::scoped_lock const lock{mutex};
@@ -139,7 +136,6 @@ public:
     return n;
   }
 
-  // The last entry of the kind, or nullopt.
   [[nodiscard]] std::optional<Entry> last(std::string_view kind) {
     std::scoped_lock const lock{mutex};
     for(auto it = entries.rbegin(); it != entries.rend(); ++it) {
@@ -150,7 +146,7 @@ public:
     return std::nullopt;
   }
 
-  // The index of the n-th entry of the kind in arrival order, or entries.size() when there are fewer.
+  // The n-th entry of the kind, or entries.size().
   [[nodiscard]] std::size_t index_of(std::string_view kind, std::size_t occurrence) {
     std::scoped_lock const lock{mutex};
     for(std::size_t index = 0; index < entries.size(); ++index) {
@@ -172,8 +168,7 @@ public:
     return found;
   }
 
-  // Waits until the predicate holds; predicates touch only this recorder and atomics (tests wait with a real-time
-  // limit).
+  // Predicates touch only this recorder and atomics.
   template <class Predicate> bool wait_for(Predicate &&predicate, std::chrono::milliseconds timeout = 5000ms) {
     std::unique_lock lock{mutex};
     return condition.wait_for(lock, timeout, [&] { return predicate(); });
@@ -185,7 +180,6 @@ private:
   std::vector<Entry> entries;
 };
 
-// Gives the runner a Host that logs into the Recorder; the Recorder itself is owned by the test.
 class HostProxy final : public Host {
 public:
   explicit HostProxy(Recorder &recorder) : recorder(recorder) {}
@@ -197,7 +191,7 @@ private:
   Recorder &recorder;
 };
 
-// A Device whose every method is a script the test installs; every call is recorded through the Recorder.
+// Every method is a script the test installs.
 class FakeDevice final : public Device {
 public:
   std::function<Schema()> schema_fn;
@@ -243,7 +237,6 @@ public:
   }
 };
 
-// A device that acquires until a stop holds and records which stop it saw.
 inline std::function<Result<void>(Sink &, Recorder &)> loop_until_stop() {
   return [](Sink &sink, Recorder &rec) -> Result<void> {
     StopReason reason = StopReason::none;
@@ -255,8 +248,7 @@ inline std::function<Result<void>(Sink &, Recorder &)> loop_until_stop() {
   };
 }
 
-// The test fixture: clock, recorder and fake device; start() hands them to a runner. Scripts must be installed before
-// start(): the runner reads schema() and values() the moment its thread runs.
+// Install scripts before start(): the runner reads schema() and values() the moment its thread runs.
 struct Harness {
   ManualClock clock;
   std::shared_ptr<Recorder> rec = std::make_shared<Recorder>();
@@ -274,7 +266,6 @@ struct Harness {
     }
   }
 
-  // acquire_fn that loops until any stop and records it.
   void acquire_loop() {
     auto const loop = loop_until_stop();
     dev->acquire_fn = [loop, rec = rec](Sink &sink) { return loop(sink, *rec); };
@@ -283,8 +274,7 @@ struct Harness {
   [[nodiscard]] int acquire_calls() { return static_cast<int>(rec->count("acquire")); }
 };
 
-// A timed wait of the runner: it fires at its deadline, within one clock-turn step (200 ms) after it, plus scheduling
-// slack for the runner's 10 ms wake pass and the test's 20 ms turn period.
+// At the deadline, plus one clock turn (200 ms) and slack for the runner's 10 ms wake pass and the test's 20 ms turn period.
 inline void expect_delay(std::chrono::nanoseconds delay, std::chrono::seconds expected) {
   EXPECT_GE(delay, expected);
   EXPECT_LT(delay, expected + 500ms);

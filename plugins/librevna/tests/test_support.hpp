@@ -1,9 +1,6 @@
 #ifndef RFBENCH_LIBREVNA_TEST_SUPPORT_HPP
 #define RFBENCH_LIBREVNA_TEST_SUPPORT_HPP
 
-// What the unit tests of the librevna plugin share: the Progress and Sink, the host, and a device opened over the
-// scripted fake. The fake device is scripted from the document, not recorded; no hardware is touched here.
-
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -32,8 +29,6 @@ public:
   [[nodiscard]] std::filesystem::path data_directory() const override { return std::filesystem::temp_directory_path(); }
 };
 
-// The Progress and Sink of a test: it keeps what the plugin reports and returns the stop reason the test set, or one set
-// after a number of frames.
 class TestSink final : public Sink {
 public:
   void report(double fraction, [[maybe_unused]] std::string_view note) override {
@@ -98,7 +93,6 @@ private:
   std::vector<std::pair<Values, std::uint64_t>> changes;
 };
 
-// The options of a test: the stall limit as the test needs it; the only knob.
 inline LibreVnaOptions test_options(std::chrono::milliseconds stall_limit = 60s) {
   LibreVnaOptions options;
   options.stall_limit = stall_limit;
@@ -106,7 +100,6 @@ inline LibreVnaOptions test_options(std::chrono::milliseconds stall_limit = 60s)
   return options;
 }
 
-// A device opened over the scripted fake, with what the test needs to look at.
 struct Session {
   std::shared_ptr<FakeDevice> fake = std::make_shared<FakeDevice>();
   QuietHost host;
@@ -139,7 +132,6 @@ inline Value const *find_value(Values const &values, std::string_view id) {
   return found == values.end() ? nullptr : &found->second;
 }
 
-// The packets of one type the plugin sent.
 inline std::vector<Packet> sent_of_type(Session const &session, PacketType type) {
   std::vector<Packet> found;
   for(Packet const &packet : session.fake->sent_packets()) {
@@ -155,7 +147,6 @@ inline Parameter const *find_parameter(Schema const &schema, std::string_view id
   return found == schema.parameters.end() ? nullptr : &*found;
 }
 
-// One value of a read, or a monostate the test reports on.
 inline Value read_one(Session &session, std::string const &id) {
   auto const values = session.read({id});
   EXPECT_TRUE(values.has_value()) << (values.has_value() ? "" : values.error().message);
@@ -166,10 +157,8 @@ inline Value read_one(Session &session, std::string const &id) {
   return found != nullptr ? *found : Value{};
 }
 
-// A text value, the way the choice entries arrive.
 inline Value text(std::string value) { return Value{std::move(value)}; }
 
-// A write the test expects to pass: every entry applied or coerced, none rejected.
 inline void write_ok(Session &session, Values const &changes, char const *what) {
   auto const report = session.write(changes);
   ASSERT_TRUE(report.has_value()) << what << ": " << (report.has_value() ? "" : report.error().message);
@@ -178,7 +167,7 @@ inline void write_ok(Session &session, Values const &changes, char const *what) 
   }
 }
 
-// Acquire until the fake generated `count` points, then pause: the cycle stays pending, the device keeps sweeping.
+// The cycle stays pending, the device keeps sweeping.
 inline void pause_mid_cycle(Session &session, std::int64_t count, TestSink &sink) {
   std::optional<Result<void>> outcome;
   std::thread acquiring{[&] { outcome = session.device->acquire(sink); }};

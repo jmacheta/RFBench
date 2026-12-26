@@ -1,22 +1,15 @@
 import { expect, test, type Page } from "@playwright/test";
 import { applyPreset as preset, openSim, openGroup, pickTileDevice, showRail, tileEntry } from "./helpers";
 
-// The workspace on the sim: presets, tiles that draw, dividers, maximize, close, tabs, focus, persistence and the
-// layout file. The presets and the layout actions live in the General card of the rail, which the specs show first.
-// Every wait stays within 10 s (playwright.config.ts).
-
 const tiles = (page: Page) => page.locator("section.tile");
 
-/** The width of tile `index` (0-based) in CSS pixels. */
+/** `index` is 0-based. */
 async function widthOf(page: Page, index: number): Promise<number> {
   const box = await tiles(page).nth(index).boundingBox();
   return box?.width ?? 0;
 }
 
-/**
- * Opens a second sim device through a WebSocket of the page and returns its id; the address differs by its seed, so the
- * server makes a second device of it.
- */
+/** The seed makes another address, so the server makes a second device of it. */
 async function openSecondDevice(page: Page): Promise<string> {
   return page.evaluate(
     () =>
@@ -37,7 +30,6 @@ async function openSecondDevice(page: Page): Promise<string> {
   );
 }
 
-/** Closes a device through a WebSocket of the page. */
 async function closeDevice(page: Page, device: string): Promise<void> {
   await page.evaluate(
     (id) =>
@@ -97,7 +89,6 @@ test("dragging a divider changes the tile sizes and stops at the minimum", async
   await page.mouse.move(box.x + box.width / 2 + 120, box.y + box.height / 2, { steps: 5 });
   await page.mouse.up();
   expect(Math.abs((await widthOf(page, 0)) - (before + 120))).toBeLessThan(8);
-  // A drag far past the edge leaves the other tile its minimum width.
   const moved = (await divider.boundingBox())!;
   await page.mouse.move(moved.x + 2, moved.y + 20);
   await page.mouse.down();
@@ -181,14 +172,11 @@ test("tabs hold whole layouts and a tab can mix two devices", async ({ page }) =
     await page.getByRole("button", { name: "New tab" }).click();
     await preset(page, "2 side by side");
     await expect(tiles(page)).toHaveCount(2);
-    // Tile 2 shows the second device; the tab then mixes two devices side by side. The second device has no discovery
-    // label, so its list entry shows the address.
+    // The second device has no discovery label, so its list entry shows the address.
     await pickTileDevice(page, 2, "sim:analyzer?seed=2");
     await expect(page.getByLabel("View of tile 2")).toHaveValue("spectrum|waterfall", { timeout: 10_000 });
-    // The tile keeps its view and draws the second device's frames.
     const canvas = page.locator('canvas[data-waterfall="spectrum"]');
     await expect.poll(async () => Number((await canvas.getAttribute("data-rows")) ?? 0), { timeout: 10_000 }).toBeGreaterThan(3);
-    // The first tab keeps its own layout.
     await page.getByRole("tab").first().click();
     await expect(tiles(page)).toHaveCount(1);
     await page.getByRole("tab").nth(1).click();
@@ -205,13 +193,11 @@ test("the focused tile rings its card", async ({ page }) => {
     await preset(page, "2 side by side");
     await pickTileDevice(page, 2, "sim:analyzer?seed=2");
     await expect(page.getByLabel("View of tile 2")).toHaveValue("spectrum|waterfall", { timeout: 10_000 });
-    // Two devices in the tab, two cards; the ring sits on the card of the focused tile. The rail shows first: the cards
-    // live in it.
     await showRail(page);
     for (const device of ["sim:analyzer", "sim:analyzer?seed=2"]) {
       await expect(page.locator(`.card[data-address="${device}"]`)).toBeVisible();
     }
-    // Using the device list of tile 2 focused it; Alt+1 returns to tile 1.
+    // Using the device list of tile 2 focused it.
     await page.keyboard.press("Alt+1");
     await expect(tiles(page).nth(0)).toHaveAttribute("data-focused", "true");
     const ring = page.locator(".card.rung");
@@ -220,9 +206,8 @@ test("the focused tile rings its card", async ({ page }) => {
     await tiles(page).nth(1).click({ position: { x: 40, y: 150 } });
     await expect(tiles(page).nth(1)).toHaveAttribute("data-focused", "true");
     await expect(tiles(page).nth(0)).toHaveAttribute("data-focused", "false");
-    await showRail(page); // the tile press hid the rail; the ring sits on its cards
+    await showRail(page);
     await expect(ring).toHaveAttribute("data-device", second);
-    // The ringed card is the second device's: a chip opens its fields there and only there.
     await openGroup(page, "Frequency", page.locator(`.card[data-device="${second}"]`));
     await expect(page.getByLabel("Center", { exact: true })).toHaveCount(1);
     await expect(page.locator(`.card[data-device="${second}"]`).getByLabel("Center", { exact: true })).toBeVisible();
@@ -261,7 +246,6 @@ test("a layout file exports and imports, and a wrong file is refused", async ({ 
   const exported = JSON.parse(text);
   expect(exported.version).toBe(3);
   expect(exported.tabs).toHaveLength(1);
-  // The same file with a 2 side by side layout replaces the workspace.
   const tile = (view: string) => ({ ...exported.tabs[0].root.kids[0].kids[0], view });
   const edited = { ...exported, tabs: [{ name: "Imported", root: { t: "split", dir: "row", kids: [tile("trace"), tile("waterfall")], sizes: [1, 1] } }] };
   await page.getByLabel("Layout file").setInputFiles({ name: "layout.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(edited)) });
@@ -299,7 +283,6 @@ test("on a narrow screen tiles keep their minimum size and the grid scrolls", as
   for (let index = 0; index < 6; ++index) {
     expect(await widthOf(page, index)).toBeGreaterThanOrEqual(219);
   }
-  // The page itself does not scroll.
   expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
 });
 

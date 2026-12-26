@@ -1,5 +1,3 @@
-// The driver of the file plugin: the recordings of its directory as devices.
-
 #include <algorithm>
 #include <utility>
 

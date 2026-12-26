@@ -1,6 +1,3 @@
-// The rsa plugin on the scripted fake of the vendor library: statuses and values are scripted and every call is logged
-// with its arguments. No test needs the analyzer.
-
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -41,7 +38,7 @@ constexpr std::array<char const *, 7> acquisition_flag_ids_for_test = {"status.a
                                                                        "status.data_lost",     "status.event_overrange", "status.event_trigger",
                                                                        "status.event_1pps"};
 
-// Records what the plugin tells its caller; stop_requested follows a script.
+// stop_requested follows a script.
 class Probe final : public Sink {
 public:
   void report(double fraction, std::string_view note) override {
@@ -79,11 +76,10 @@ public:
     std::scoped_lock const lock{mutex};
     stop_script = std::move(script);
   }
-  // pause once that many frames have arrived in total
   void pause_after_frames(std::size_t count) {
     script([this, count] { return frames().size() >= count ? StopReason::pause : StopReason::none; });
   }
-  // pause once the fake has seen that many waits since the log was cleared
+  // as many waits since the log was cleared
   void pause_after_waits(int count) {
     script([count] { return fake().count_of("SPECTRUM_WaitForTraceReady") >= count ? StopReason::pause : StopReason::none; });
   }
@@ -189,7 +185,6 @@ WriteResult const &result_for(WriteReport const &report, std::string_view id) {
   return none;
 }
 
-// The call names without their arguments.
 std::vector<std::string> names(std::vector<std::string> calls) {
   for(auto &call : calls) {
     call = call.substr(0, call.find('('));
@@ -211,7 +206,7 @@ std::ptrdiff_t position(std::vector<std::string> const &calls, std::string const
   return -1;
 }
 
-// The calls that change something: the Sets, Run and Stop, without the Gets and the waits.
+// The Sets, Run and Stop, without the Gets and the waits.
 std::vector<std::string> mutating(std::vector<std::string> calls) {
   std::erase_if(calls, [](std::string const &call) { return call.find("_Get") != std::string::npos || call.starts_with("SPECTRUM_WaitFor"); });
   return calls;
@@ -263,7 +258,7 @@ protected:
     EXPECT_TRUE(out.has_value()) << (out.has_value() ? "" : out.error().message);
     return out.has_value() ? *out : Values{};
   }
-  // runs acquire until that many more frames have arrived in total
+  // that many more frames
   Result<void> acquire_until(std::size_t frames) {
     probe.pause_after_frames(frames);
     return dev().acquire(probe);
@@ -411,8 +406,6 @@ TEST_F(Rsa, ARsaRefusesLibraryVersion2_0_0096) {
 
 TEST_F(Rsa, ARsaOpensIntoTheAnalyzer) {
   open();
-  // The open reads every value with the library's getters and changes nothing — no preset, no default, no output
-  // switched off, no stop of a running measurement.
   std::vector<std::string> const expected = {"DEVICE_GetAPIVersion",
                                              "DEVICE_Search",
                                              "DEVICE_Connect",
@@ -462,8 +455,6 @@ TEST_F(Rsa, ARsaOpensIntoTheAnalyzer) {
   EXPECT_EQ(claimed_serial(), (std::optional<std::string>{serial}));
 }
 
-// The open switches no output off — a generator or GNSS power the device holds is read, not switched, and no value
-// stays on fails the open.
 TEST_F(Rsa, ARsaOpenSwitchesNoOutputOff) {
   fake().generator_on = true;
   fake().gnss_power_on = true;
@@ -547,7 +538,6 @@ TEST_F(Rsa, ARsaFailedOpenReleasesTheClaimAndDisconnectsWhenItCameAfterTheConnec
   EXPECT_EQ(absent.error().code, Code::invalid_argument) << "sysfs shows no such RSA";
 }
 
-// waits until the probe saw a busy note
 bool busy_noted(Probe const &probe, std::string_view note) {
   return wait_for([&] { return std::ranges::any_of(probe.busy(), [&](auto const &entry) { return entry.second == note; }); });
 }
@@ -569,7 +559,6 @@ TEST_F(Rsa, ARsaOpenReportsBusyForTheConnectAndTheWaitForThePreviousDisconnect) 
   EXPECT_TRUE(std::ranges::any_of(waiting.busy(), [](auto const &entry) { return entry.second == "connecting to the analyzer"; }));
   EXPECT_GE(waiting.not_busy_count(), 2);
 
-  // cancelled on stop
   fake().gate("DEVICE_Disconnect");
   device.reset();
   ASSERT_TRUE(wait_for([] { return fake().count_of("DEVICE_Disconnect") == 2; }));
@@ -598,15 +587,13 @@ TEST_F(Rsa, ARsaOpenReportsBusyForTheConnectAndTheWaitForThePreviousDisconnect) 
 
 TEST_F(Rsa, ARsaCloseReturnsBeforeTheDisconnectEndsAndRunsStopDisconnectOnTheThread) {
   open();
-  ASSERT_TRUE(acquire_until(1).has_value()); // the device runs
+  ASSERT_TRUE(acquire_until(1).has_value());
   fake().gate("DEVICE_Disconnect");
   fake().clear_calls();
   auto const started = std::chrono::steady_clock::now();
   device.reset();
   EXPECT_LT(std::chrono::steady_clock::now() - started, 200ms) << "close does not wait for the disconnect";
   ASSERT_TRUE(wait_for([] { return fake().count_of("DEVICE_Disconnect") == 1; }));
-  // Close ends the session only — it stops the plugin's own running acquisition and disconnects; it switches no output
-  // off.
   EXPECT_EQ(fake().calls(), (std::vector<std::string>{"DEVICE_Stop", "DEVICE_Disconnect"}));
   EXPECT_FALSE(wait_until_released(5ms));
   RsaDriver driver; // what a plugin host asks before it ends
@@ -662,7 +649,6 @@ TEST_F(Rsa, ARsaWritesAndReadsBackEveryParameter) {
   EXPECT_DOUBLE_EQ(real(all, "sweep.span"), real(all, "sweep.stop") - real(all, "sweep.start"));
   EXPECT_DOUBLE_EQ(real(all, "sweep.start"), 2e9 - 2.5e6);
 
-  // start and stop set center and span
   fake().clear_calls();
   auto const edges = written({{Id{"sweep.start"}, Value{1.0e9}}, {Id{"sweep.stop"}, Value{1.2e9}}});
   EXPECT_EQ(result_for(edges, "sweep.start").outcome, Outcome::applied);
@@ -670,17 +656,16 @@ TEST_F(Rsa, ARsaWritesAndReadsBackEveryParameter) {
   EXPECT_TRUE(contains(fake().calls(), "CONFIG_SetCenterFreq(1100000000)"));
   EXPECT_NE(fake().calls().at(static_cast<std::size_t>(position(fake().calls(), "SPECTRUM_SetSettings"))).find("span=200000000"), std::string::npos);
 
-  // a coerced RBW
   fake().coerce(4e3, 3e3);
   auto const coerced = written({{Id{"rbw"}, Value{4e3}}});
   EXPECT_EQ(result_for(coerced, "rbw").outcome, Outcome::coerced);
   EXPECT_DOUBLE_EQ(std::get<double>(result_for(coerced, "rbw").value), 3e3);
 
-  // the library's few-ppm rounding of an RBW is the value asked for (bench 2026-12-14: 3 kHz reads 2999.98 Hz)
+  // an RBW reads back a few ppm off: 3 kHz as 2999.98 Hz
   fake().coerce(3e3, 2999.98062);
   EXPECT_EQ(result_for(written({{Id{"rbw"}, Value{3e3}}}), "rbw").outcome, Outcome::applied);
 
-  // an even point count goes up to the next odd one (RSA_API.h: odd only), and the schema steps by 2
+  // RSA_API.h: odd only
   fake().clear_calls();
   auto const even = written({{Id{"sweep.points"}, Value{std::int64_t{1000}}}});
   EXPECT_EQ(result_for(even, "sweep.points").outcome, Outcome::coerced);
@@ -690,8 +675,7 @@ TEST_F(Rsa, ARsaWritesAndReadsBackEveryParameter) {
   EXPECT_EQ(parameter_of(dev().schema(), "detector")->choices.at(2).label, "RMS");
 }
 
-// Vbw and vbw.enabled go into the one SPECTRUM_SetSettings; the read-back is Spectrum_Settings.vbw (the fake's
-// actualVBW reads 0, as the bench's does); a vbw outside minVBW..maxVBW is coerced.
+// The read-back is Spectrum_Settings.vbw: actualVBW reads 0.
 TEST_F(Rsa, ARsaWritesAndReadsBackTheVbw) {
   open();
   EXPECT_EQ(std::get<bool>(*find(values({"vbw.enabled"}), "vbw.enabled")), false);
@@ -725,8 +709,6 @@ TEST_F(Rsa, ARsaWritesAndReadsBackTheVbw) {
   EXPECT_DOUBLE_EQ(vbw->ranges.at(0).max, 10e6);
 }
 
-// `trace[2]` and `trace[3]` are one SPECTRUM_SetTraceType each; enabling one is a schema change, the stream's channels
-// follow, and a frame carries exactly the enabled traces, each read by its own SPECTRUM_GetTrace.
 TEST_F(Rsa, ARsaTracesTwoAndThreeAreSchemaChangesAndFramesCarryTheEnabledOnes) {
   open();
   auto const channels = [&] { return dev().schema().streams.at(0).channels; };
@@ -782,8 +764,7 @@ TEST_F(Rsa, ARsaTracesTwoAndThreeAreSchemaChangesAndFramesCarryTheEnabledOnes) {
   EXPECT_EQ(result_for(bad, "trace[3].detector").outcome, Outcome::rejected);
 }
 
-// `unit.power` sends the vendor unit in SPECTRUM_SetSettings and is a schema change; the reference level converts
-// between dBm (the API) and the unit at 50 ohm; the frame channel carries the unit symbol.
+// The API takes dBm; converted at 50 ohm.
 TEST_F(Rsa, ARsaUnitPowerSendsTheVendorUnitConvertsTheReferenceLevelAndLabelsTheFrame) {
   open();
   struct Row {
@@ -852,7 +833,6 @@ TEST_F(Rsa, ARsaUnitPowerSendsTheVendorUnitConvertsTheReferenceLevelAndLabelsThe
   EXPECT_NEAR(real(values({"display.range"}), "display.range"), 100.0, 0) << "dB values stay dB";
 }
 
-// `generator.frequency` is the read-only center frequency, present with the generator only.
 TEST_F(Rsa, ARsaGeneratorFrequencyFollowsTheCenterAndIsAbsentWithoutAGenerator) {
   open();
   EXPECT_DOUBLE_EQ(real(values({"generator.frequency"}), "generator.frequency"), 1.5e9);
@@ -873,8 +853,7 @@ TEST_F(Rsa, ARsaGeneratorFrequencyFollowsTheCenterAndIsAbsentWithoutAGenerator) 
   EXPECT_EQ(parameter_of(dev().schema(), "generator.frequency"), nullptr);
 }
 
-// Unverified on hardware: the five trigger entries send one TRIG_Set each with its vendor enum or number, the read-back
-// equals the request; the position is coerced to the plugin's 0-100 before the call.
+// Not verified on hardware.
 TEST_F(Rsa, ARsaWritesAndReadsBackTheTrigger) {
   open();
   struct Row {
@@ -901,7 +880,7 @@ TEST_F(Rsa, ARsaWritesAndReadsBackTheTrigger) {
     EXPECT_TRUE(values_equal_for_test(read_back[0].second, row.value)) << row.id;
   }
 
-  // The choice ids map back from the vendor values, including the two that are no shared tag_value.
+  // Two of them are no shared tag_value.
   fake().clear_calls();
   auto const back = written({{Id{"trigger.mode"}, Value{std::string{"auto"}}},
                              {Id{"trigger.source"}, Value{std::string{"external"}}},
@@ -932,7 +911,6 @@ TEST_F(Rsa, ARsaWritesAndReadsBackTheTrigger) {
   EXPECT_EQ(tag_of("trigger.slope", "rising"), "rising");
   EXPECT_EQ(tag_of("trigger.slope", "either"), "vendor:either");
 
-  // A position outside 0-100 is coerced to the nearest limit before the call, and the call carries the limit.
   fake().clear_calls();
   auto const above = written({{Id{"trigger.position"}, Value{150.0}}});
   EXPECT_EQ(result_for(above, "trigger.position").outcome, Outcome::coerced);
@@ -943,7 +921,6 @@ TEST_F(Rsa, ARsaWritesAndReadsBackTheTrigger) {
   EXPECT_EQ(result_for(below, "trigger.position").outcome, Outcome::coerced);
   EXPECT_TRUE(contains(fake().calls(), "TRIG_SetTriggerPositionPercent(0)"));
 
-  // An unknown choice, a value of the wrong type and a non-finite level are rejected without a call and a read-back.
   fake().clear_calls();
   auto const rejected =
       written({{Id{"trigger.mode"}, Value{std::string{"single"}}}, {Id{"trigger.slope"}, Value{true}}, {Id{"trigger.level"}, Value{std::nan("")}}});
@@ -952,8 +929,6 @@ TEST_F(Rsa, ARsaWritesAndReadsBackTheTrigger) {
   EXPECT_EQ(result_for(rejected, "trigger.level").outcome, Outcome::rejected);
   EXPECT_TRUE(fake().calls().empty());
 
-  // The write stops a pending acquisition like any other vendor-call entry, and its read-back carries the five trigger
-  // Gets.
   fake().ready_after = 1000;
   probe.pause_after_waits(1);
   ASSERT_TRUE(dev().acquire(probe).has_value());
@@ -975,8 +950,6 @@ TEST_F(Rsa, ARsaSweepEntriesApplyInOrderAndAnInvalidOneRejectsAllWithoutACall) {
   report = written({{Id{"sweep.center"}, Value{3e9}}, {Id{"sweep.span"}, Value{2e6}}});
   EXPECT_DOUBLE_EQ(real(values({"sweep.stop"}), "sweep.stop"), 3e9 + 1e6) << "the span keeps the center";
 
-  // A derived window the library cannot hold, and a non-finite entry, reject every sweep entry without a call; a
-  // written value outside its own range is coerced instead (ARsaCoercesNumbersOutsideTheirRanges).
   auto const rejected_without_call = [&](Values const &changes, std::vector<Id> const &ids) {
     fake().clear_calls();
     auto const sweep_report = written(changes);
@@ -1007,12 +980,9 @@ TEST_F(Rsa, ARsaSweepEntriesApplyInOrderAndAnInvalidOneRejectsAllWithoutACall) {
   EXPECT_EQ(result_for(report, "sweep.span").outcome, Outcome::applied);
 }
 
-// A number outside a parameter's range is coerced to the nearest limit, and the result carries the value applied; the
-// device then holds that value.
 TEST_F(Rsa, ARsaCoercesNumbersOutsideTheirRanges) {
   open();
-  // A written sweep value outside its own range is clamped; the sweep call goes out with the clamped value. The order
-  // keeps every derived window inside the library's center and span ranges.
+  // The order keeps every derived window inside the library's center and span ranges.
   fake().clear_calls();
   auto const start = written({{Id{"sweep.start"}, Value{-1e9}}});
   EXPECT_EQ(result_for(start, "sweep.start").outcome, Outcome::coerced);
@@ -1026,17 +996,15 @@ TEST_F(Rsa, ARsaCoercesNumbersOutsideTheirRanges) {
   EXPECT_DOUBLE_EQ(std::get<double>(result_for(span, "sweep.span").value), 7.5e9);
   EXPECT_TRUE(contains(mutating(fake().calls()), "SPECTRUM_SetSettings(span=7500000000"));
 
-  // An RBW above the maximum is coerced to it.
   auto const rbw = written({{Id{"rbw"}, Value{2e7}}});
   EXPECT_EQ(result_for(rbw, "rbw").outcome, Outcome::coerced);
   EXPECT_DOUBLE_EQ(std::get<double>(result_for(rbw, "rbw").value), 1e7);
 
-  // A reference level above +30 dBm is coerced to it.
   auto const ref = written({{Id{"ref_level"}, Value{40.0}}});
   EXPECT_EQ(result_for(ref, "ref_level").outcome, Outcome::coerced);
   EXPECT_DOUBLE_EQ(std::get<double>(result_for(ref, "ref_level").value), 30.0);
 
-  // A display range above 200 dB is coerced to the limit; it is plugin-side and makes no vendor call.
+  // Kept in the plugin: no vendor call.
   fake().clear_calls();
   auto const range = written({{Id{"display.range"}, Value{201.0}}});
   EXPECT_EQ(result_for(range, "display.range").outcome, Outcome::coerced);
@@ -1044,11 +1012,9 @@ TEST_F(Rsa, ARsaCoercesNumbersOutsideTheirRanges) {
   EXPECT_TRUE(mutating(fake().calls()).empty());
 }
 
-// An edge entry that would leave start above stop is coerced: the written edge wins, the other moves toward it, the
-// span is minSpan; the sweep call is sent. The library holds exactly this window.
+// The written edge wins, the other moves toward it, the span is minSpan.
 TEST_F(Rsa, ARsaCoercesAWindowWithStartAboveStop) {
   open();
-  // A start above the stop collapses the window onto the written start, span minSpan (the fake's 1000 Hz).
   fake().clear_calls();
   auto const above = written({{Id{"sweep.start"}, Value{2e9}}});
   EXPECT_EQ(result_for(above, "sweep.start").outcome, Outcome::coerced) << result_for(above, "sweep.start").message;
@@ -1060,7 +1026,6 @@ TEST_F(Rsa, ARsaCoercesAWindowWithStartAboveStop) {
   EXPECT_DOUBLE_EQ(real(now, "sweep.stop"), 2e9 + 1000);
   EXPECT_DOUBLE_EQ(real(now, "sweep.span"), 1000);
 
-  // A stop below the start collapses the window onto the written stop.
   ASSERT_EQ(written({{Id{"sweep.center"}, Value{3e9}}, {Id{"sweep.span"}, Value{2e6}}}).results.size(), 2U);
   fake().clear_calls();
   auto const below = written({{Id{"sweep.stop"}, Value{1e9}}});
@@ -1080,13 +1045,11 @@ TEST_F(Rsa, ARsaCoercesAWindowWithStartAboveStop) {
   EXPECT_FALSE(contains(mutating(fake().calls()), "CONFIG_SetCenterFreq")) << "no sweep call";
 }
 
-// The display range is plugin-side: the default 100, a write that makes no vendor call, and a value outside 10-200
-// coerced to the limit.
 TEST_F(Rsa, ARsaWritesDisplayRangeWithoutAVendorCall) {
   open();
   auto const initial = values({"display.range"});
   ASSERT_EQ(initial.size(), 1U);
-  EXPECT_DOUBLE_EQ(real(initial, "display.range"), 100); // the default
+  EXPECT_DOUBLE_EQ(real(initial, "display.range"), 100);
 
   fake().clear_calls();
   auto const report = written({{Id{"display.range"}, Value{50.0}}});
@@ -1101,11 +1064,9 @@ TEST_F(Rsa, ARsaWritesDisplayRangeWithoutAVendorCall) {
   EXPECT_EQ(result_for(outside, "display.range").outcome, Outcome::coerced);
   EXPECT_TRUE(fake().calls().empty()) << "the coerced write makes no vendor call";
   auto const back = values({"display.range"});
-  EXPECT_DOUBLE_EQ(real(back, "display.range"), 200.0); // the limit applied
+  EXPECT_DOUBLE_EQ(real(back, "display.range"), 200.0);
 }
 
-// A second `generator.output: true` while the output is already on changes nothing: the display range stands in the
-// read and out of `changed` (the no-call op is dispatched by its entry id).
 TEST_F(Rsa, ARsaWritingGeneratorOutputOnAgainKeepsTheDisplayRange) {
   open();
   written({{Id{"generator.level"}, Value{-25.0}}});
@@ -1152,8 +1113,6 @@ TEST_F(Rsa, ARsaIqCenterIsComparedAsAFrequency) {
   EXPECT_EQ(result_for(report, "iq.center").outcome, Outcome::coerced);
 }
 
-// `max_input_level` is the data sheet's rule of the attenuation and the center the device holds; a write that moves the
-// rule's inputs reports the new value.
 TEST_F(Rsa, ARsaMaximumInputFollowsTheAttenuationAndTheCenter) {
   open();
   auto const maximum = [&] { return std::get<double>(values({Id{"max_input_level"}}).at(0).second); };
@@ -1252,7 +1211,7 @@ TEST_F(Rsa, ARsaSetSettingsStatuses1101_1103_1104RejectOnlyTheirEntries) {
   EXPECT_EQ(result_for(report, "ref_level").outcome, Outcome::rejected);
   EXPECT_EQ(result_for(report, "preamp").outcome, Outcome::applied);
 
-  // these statuses end the write with the mapped Error
+  // these statuses end the write
   for(auto const &[status, code] : std::vector<std::pair<int, Code>>{{3001, Code::timeout}, {101, Code::disconnected}}) {
     fake().fail("SPECTRUM_SetSettings", status);
     auto const failed = write(all);
@@ -1341,7 +1300,7 @@ TEST_F(Rsa, ARsaGeneratorRulesForLevelAndSwitchOn) {
   EXPECT_NE(result_for(report, "generator.output").message.find("set generator.level first"), std::string::npos);
   EXPECT_TRUE(mutating(fake().calls()).empty());
 
-  // A level above -3 dBm is applied as the device takes it — the plugin adds no limit of its own; NaN is rejected.
+  // The plugin adds no limit of its own.
   for(double level : {-2.9, 0.0}) {
     report = written({{Id{"generator.level"}, Value{level}}});
     EXPECT_EQ(result_for(report, "generator.level").outcome, Outcome::applied) << level;
@@ -1363,14 +1322,14 @@ TEST_F(Rsa, ARsaGeneratorRulesForLevelAndSwitchOn) {
   EXPECT_EQ(mutating(fake().calls()), (std::vector<std::string>{"TRKGEN_SetEnable(1)", "TRKGEN_SetOutputLevel(-25)"}));
   EXPECT_TRUE(fake().generator_on);
 
-  // -43.1 is sent and coerced to the library's clamp
+  // the library clamps -43.1
   fake().clear_calls();
   report = written({{Id{"generator.level"}, Value{-43.1}}});
   EXPECT_EQ(mutating(fake().calls()), (std::vector<std::string>{"TRKGEN_SetOutputLevel(-43.1)"}));
   EXPECT_EQ(result_for(report, "generator.level").outcome, Outcome::coerced);
   EXPECT_DOUBLE_EQ(std::get<double>(result_for(report, "generator.level").value), -43.0);
 
-  // on, -25, off, on: the level kept while off is used
+  // the level kept while off is used
   written({{Id{"generator.output"}, Value{false}}});
   EXPECT_FALSE(fake().generator_on);
   written({{Id{"generator.level"}, Value{-25.0}}});
@@ -1410,8 +1369,6 @@ TEST_F(Rsa, ARsaFailedGeneratorLevelSwitchesTheOutputOffAgainAndRejects) {
   EXPECT_FALSE(fake().generator_on);
 }
 
-// A removed device, met at any call of a write, a read or an acquisition: the operation ends in an error or rejects an
-// entry, and never reports success.
 TEST_F(Rsa, ARsaRemovedDeviceAtAnyVendorCallFailsTheOperation) {
   Values const changes{{Id{"sweep.center"}, Value{1.0e9}},    {Id{"sweep.span"}, Value{10.0e6}},      {Id{"rbw"}, Value{100.0e3}},
                        {Id{"ref_level"}, Value{-30.0}},       {Id{"attenuation.auto"}, Value{false}}, {Id{"attenuation"}, Value{10.0}},
@@ -1666,7 +1623,6 @@ TEST_F(Rsa, ARsaStoppedAcquiresOnlyWhenArmedPollsStatusEveryTenSecondsAndSingleS
   EXPECT_EQ(changed[0].first.size(), 1U);
   EXPECT_EQ(fake().count_of("SPECTRUM_AcquireTrace"), 0);
 
-  // single sweep: one frame, then the flag is clear
   auto const result = dev().run("single_sweep", {}, probe);
   ASSERT_TRUE(result.has_value());
   EXPECT_TRUE(result->empty());
@@ -1678,7 +1634,7 @@ TEST_F(Rsa, ARsaStoppedAcquiresOnlyWhenArmedPollsStatusEveryTenSecondsAndSingleS
   EXPECT_EQ(fake().count_of("SPECTRUM_AcquireTrace"), 1) << "the flag was cleared by the frame";
   EXPECT_EQ(probe.frames().size(), 1U);
 
-  // armed with continuous on, the flag holds over to the stop: one more frame after continuous goes off
+  // armed with continuous on: one more frame after continuous goes off
   written({{Id{"continuous"}, Value{true}}});
   EXPECT_TRUE(dev().run("single_sweep", {}, probe).has_value());
   written({{Id{"continuous"}, Value{false}}});
@@ -1731,7 +1687,6 @@ TEST_F(Rsa, ARsaEstimateAndBusyFollowTheRules) {
   EXPECT_EQ(probe.not_busy_count(), base_not_busy + 1);
   EXPECT_EQ(fake().count_of("SPECTRUM_GetTrace("), 1);
 
-  // none for a short wait
   probe.script({});
   written({{Id{"sweep.span"}, Value{40e6}}});
   Probe quiet;
@@ -1765,8 +1720,6 @@ TEST_F(Rsa, ARsaAcquisitionOfTenMinutesEndsInATimeoutAndKeepsTheAcquisitionPendi
   EXPECT_FALSE(contains(fake().calls(), "DEVICE_Stop"));
 }
 
-// A triggered acquisition that waits stays responsive: acquire returns without a frame after the trigger wait slice and
-// the next call waits for the same acquisition; a read ends it with DEVICE_Stop instead of waiting.
 TEST_F(Rsa, ARsaTriggeredAcquisitionWaitsWithoutBlockingAndAReadEndsIt) {
   open();
   ASSERT_EQ(written({{Id{"trigger.mode"}, Value{"normal"}}}).results.at(0).outcome, Outcome::applied);
@@ -1825,7 +1778,7 @@ TEST_F(Rsa, ARsaVendorStatusesMapToErrorCodes) {
               "RSA CONFIG_GetCenterFreq failed: " + std::string{fake::Calls::DEVICE_GetErrorString(static_cast<vendor::ReturnStatus>(row.status))} +
                   " (" + std::to_string(row.status) + ")");
   }
-  // inside write: the rejecting set rejects, the end set ends the write, other statuses reject with the vendor text
+  // the rejecting set rejects, the end set ends the write, other statuses reject with the vendor text
   for(Row const &row : rows) {
     fake().fail("CONFIG_SetReferenceLevel", row.status);
     auto const report = write({{Id{"ref_level"}, Value{-20.0}}});
@@ -1841,8 +1794,6 @@ TEST_F(Rsa, ARsaVendorStatusesMapToErrorCodes) {
   }
 }
 
-// The source reads and writes through the vendor enum; what the bench's device did with a source it could not take
-// (2026-12-14) is the fake's behavior.
 TEST_F(Rsa, ARsaClockSourceWritesReadsBackAndReportsWhatTheDeviceDidNotTake) {
   open();
   Schema const schema_copy = dev().schema(); // schema() returns a copy: keep it alive while a pointer into it is used
@@ -1872,7 +1823,7 @@ TEST_F(Rsa, ARsaClockSourceWritesReadsBackAndReportsWhatTheDeviceDidNotTake) {
   EXPECT_NE(result_for(external, "clock.source").message.find("(3009)"), std::string::npos);
   EXPECT_EQ(std::get<std::string>(result_for(external, "clock.source").value), "internal");
 
-  // no stored user setting: status 0 and the source reads back internal
+  // no stored user setting: status 0 and the source stays
   auto const user = written({{Id{"clock.source"}, Value{std::string{"user"}}}});
   EXPECT_EQ(result_for(user, "clock.source").outcome, Outcome::coerced);
   EXPECT_EQ(std::get<std::string>(result_for(user, "clock.source").value), "internal");
@@ -1886,8 +1837,6 @@ TEST_F(Rsa, ARsaClockSourceWritesReadsBackAndReportsWhatTheDeviceDidNotTake) {
   EXPECT_EQ(result_for(written({{Id{"clock.source"}, Value{true}}}), "clock.source").outcome, Outcome::rejected);
 }
 
-// The receiver switch, the satellite system (no value while the receiver is off: 107), the antenna power as a write,
-// and the two corrections with their status values.
 TEST_F(Rsa, ARsaGnssReceiverSystemAntennaAndCorrectionsReadAndWrite) {
   open();
   EXPECT_EQ(parameter_of(dev().schema(), "gps.receiver")->access, Access::read_write);
@@ -1897,11 +1846,11 @@ TEST_F(Rsa, ARsaGnssReceiverSystemAntennaAndCorrectionsReadAndWrite) {
   EXPECT_FALSE(std::get<bool>(*find(off, "gps.receiver")));
   EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(off, "gnss.system")));
 
-  // a system write while the receiver is off: the vendor's 107 rejects it
+  // the vendor's 107 while the receiver is off
   auto const early = written({{Id{"gnss.system"}, Value{std::string{"gps"}}}});
   EXPECT_EQ(result_for(early, "gnss.system").outcome, Outcome::rejected);
   EXPECT_NE(result_for(early, "gnss.system").message.find("(107)"), std::string::npos);
-  // the correction mode is refused with 302 with the internal source and the receiver off (bench)
+  // 302 with the internal source and the receiver off
   auto const refused = written({{Id{"gnss.freq_correction"}, Value{std::string{"hold"}}}});
   EXPECT_EQ(result_for(refused, "gnss.freq_correction").outcome, Outcome::rejected);
   EXPECT_NE(result_for(refused, "gnss.freq_correction").message.find("(302)"), std::string::npos);
@@ -1947,14 +1896,11 @@ TEST_F(Rsa, ARsaGnssReceiverSystemAntennaAndCorrectionsReadAndWrite) {
   EXPECT_TRUE(fake().gnss_power);
   EXPECT_EQ(result_for(written({{Id{"gnss.antenna_power"}, Value{false}}}), "gnss.antenna_power").outcome, Outcome::applied);
 
-  // the receiver off again: the system has no value and a position goes
   EXPECT_EQ(result_for(written({{Id{"gps.receiver"}, Value{false}}}), "gps.receiver").outcome, Outcome::applied);
   EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(values({"gnss.system"}), "gnss.system")));
 }
 
-// The position comes from the GGA sentences of GNSS_GetNavMessageData: the fix is none until a GGA reports a quality
-// above 0, the last sentence of a read wins, a sentence split across two reads is joined, and a bad checksum or another
-// sentence is ignored.
+// The last sentence of a read wins; a sentence split across two reads is joined.
 TEST_F(Rsa, ARsaPositionComesFromTheGgaSentencesOfTheNavMessageBuffer) {
   open();
   for(std::string_view const id : {"position.latitude", "position.longitude", "position.altitude", "position.fix", "position.satellites"}) {
@@ -1970,7 +1916,6 @@ TEST_F(Rsa, ARsaPositionComesFromTheGgaSentencesOfTheNavMessageBuffer) {
   EXPECT_EQ(parameter_of(dev().schema(), "position.satellites")->type, Type::integer);
   auto const position_ids = std::vector<Id>{"position.latitude", "position.longitude", "position.altitude", "position.fix", "position.satellites"};
 
-  // receiver off: no call of the buffer, no fix
   fake().clear_calls();
   auto const idle = values(position_ids);
   EXPECT_FALSE(contains(fake().calls(), "GNSS_GetNavMessageData"));
@@ -1979,14 +1924,14 @@ TEST_F(Rsa, ARsaPositionComesFromTheGgaSentencesOfTheNavMessageBuffer) {
   EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(idle, "position.satellites")));
 
   fake().gnss_enabled = true;
-  // quality 0: still none; the satellites carry no value either
+  // quality 0: no fix
   fake().nav_bytes = "$GPGGA,235947.000,0000.0000,N,00000.0000,E,0,00,99.99,0.0,M,0.0,M,,*63\r\n";
   auto const none = values(position_ids);
   EXPECT_EQ(std::get<std::string>(*find(none, "position.fix")), "none");
   EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(none, "position.longitude")));
   EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(none, "position.satellites")));
 
-  // a fix; the NMEA example of the standard (north, east)
+  // the NMEA example of the standard
   fake().nav_bytes = "$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*47\r\n";
   auto const fixed = values(position_ids);
   EXPECT_EQ(std::get<std::string>(*find(fixed, "position.fix")), "gps");
@@ -2000,12 +1945,12 @@ TEST_F(Rsa, ARsaPositionComesFromTheGgaSentencesOfTheNavMessageBuffer) {
   EXPECT_EQ(fix_parameter->choices.front().tag_value, "none");
   EXPECT_EQ(fix_parameter->choices[1].tag_value, "vendor:gps");
 
-  // no new bytes: the position stays; a sentence of another talker and kind, a bad checksum and a partial line change nothing
+  // another talker and kind, a bad checksum and a partial line change nothing
   EXPECT_EQ(std::get<std::string>(*find(values(position_ids), "position.fix")), "gps");
   fake().nav_bytes = "$GPGLL,4916.45,N,12311.12,W,225444,A*31\r\n$GPGGA,134658.00,5106.9792,S,11402.3003,W,2,09,1.0,1048.47,M,-16.27,M,08,AAAA*00\r\n"
                      "$GPGGA,134658.00,5106.9792,S,114";
   EXPECT_DOUBLE_EQ(real(values(position_ids), "position.altitude"), 545.4);
-  // the rest of the split sentence arrives: south and west are negative, the quality names dgps
+  // the rest of the split sentence; the quality names dgps
   fake().nav_bytes = "02.3003,W,2,09,1.0,1048.47,M,-16.27,M,08,AAAA*7D\r\n";
   auto const joined = values(position_ids);
   EXPECT_EQ(std::get<std::string>(*find(joined, "position.fix")), "dgps");
@@ -2014,7 +1959,7 @@ TEST_F(Rsa, ARsaPositionComesFromTheGgaSentencesOfTheNavMessageBuffer) {
   EXPECT_DOUBLE_EQ(real(joined, "position.altitude"), 1048.47);
   EXPECT_EQ(std::get<std::int64_t>(*find(joined, "position.satellites")), 9);
 
-  // two sentences in one read: the last wins, and a GGA without a fix takes the fix away
+  // the last sentence wins, and a GGA without a fix takes the fix away
   fake().nav_bytes = "$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*47\r\n"
                      "$GNGGA,092750.000,5321.6802,N,00630.3372,W,1,8,1.03,61.7,M,55.2,M,,*68\r\n";
   auto const latest = values(position_ids);
@@ -2023,7 +1968,6 @@ TEST_F(Rsa, ARsaPositionComesFromTheGgaSentencesOfTheNavMessageBuffer) {
   fake().nav_bytes = "$GPGGA,235947.000,0000.0000,N,00000.0000,E,0,00,99.99,0.0,M,0.0,M,,*63\r\n";
   EXPECT_EQ(std::get<std::string>(*find(values(position_ids), "position.fix")), "none");
 
-  // switching the receiver off clears a fix
   fake().nav_bytes = "$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*47\r\n";
   EXPECT_EQ(std::get<std::string>(*find(values(position_ids), "position.fix")), "gps");
   fake().gnss_enabled = false;
@@ -2032,7 +1976,6 @@ TEST_F(Rsa, ARsaPositionComesFromTheGgaSentencesOfTheNavMessageBuffer) {
   EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(gone, "position.latitude")));
 }
 
-// The status poll of the stopped device reads the buffer and reports a position that arrived.
 TEST_F(Rsa, ARsaStatusPollReportsAPositionThatArrived) {
   fake().gnss_enabled = true;
   open();
@@ -2057,8 +2000,7 @@ TEST_F(Rsa, ARsaReadsTheReferenceTimeSource) {
   EXPECT_EQ(parameter_of(dev().schema(), "status.reference_time_source")->access, Access::read);
 }
 
-// The power rows exist only when POWER_GetStatus succeeds at open; the bench's 3502 leaves them out and the open
-// succeeds.
+// The bench's device answers 3502.
 TEST_F(Rsa, ARsaPowerRowsExistOnlyWhenPowerStatusAnswersAtOpen) {
   open();
   EXPECT_TRUE(contains(fake().calls(), "POWER_GetStatus"));
@@ -2092,7 +2034,6 @@ TEST_F(Rsa, ARsaPowerRowsExistOnlyWhenPowerStatusAnswersAtOpen) {
   EXPECT_EQ(result_for(written({{Id{"status.battery_level"}, Value{1.0}}}), "status.battery_level").outcome, Outcome::rejected);
 }
 
-// A failure of POWER_GetStatus of the disconnected kind fails the open; any other status leaves the rows out.
 TEST_F(Rsa, ARsaPowerStatusOfAnotherFailureLeavesTheRowsOutAndADisconnectFailsTheOpen) {
   fake().power_status = 3603;
   open();
@@ -2106,8 +2047,6 @@ TEST_F(Rsa, ARsaPowerStatusOfAnotherFailureLeavesTheRowsOutAndADisconnectFailsTh
   ASSERT_TRUE(wait_until_released(5s));
 }
 
-// Every frame updates the flags of its acqDataStatus and the event status; a change goes to Sink::changed, a repeat
-// does not, and frame.info keeps acq_status.
 TEST_F(Rsa, ARsaAcquisitionFlagsAndEventsFollowEveryFrameAndAreReportedWhenTheyChange) {
   open();
   for(char const *const id : acquisition_flag_ids_for_test) {
@@ -2160,7 +2099,6 @@ TEST_F(Rsa, ARsaAcquisitionFlagsAndEventsFollowEveryFrameAndAreReportedWhenTheyC
   EXPECT_FALSE(std::get<bool>(*find(changed[1].first, "status.event_1pps")));
 }
 
-// A read that finishes a pending acquisition takes the frame's flags too; the held frame's delivery reports them.
 TEST_F(Rsa, ARsaFlagsOfAFrameFinishedByAReadAreReportedWhenItsFrameIsDelivered) {
   open();
   fake().ready_after = 3;
@@ -2176,8 +2114,6 @@ TEST_F(Rsa, ARsaFlagsOfAFrameFinishedByAReadAreReportedWhenItsFrameIsDelivered) 
   EXPECT_TRUE(std::get<bool>(*find(probe.changed_values()[0].first, "status.adc_overrange")));
 }
 
-// The align action stops the acquisition like a write, announces the deaf time, runs the alignment and reads the status
-// back; it is not cancellable and carries the confirmation text.
 TEST_F(Rsa, ARsaAlignStopsTheAcquisitionRunsTheAlignmentAndReadsTheStatusBack) {
   open();
   auto const schema = dev().schema();
@@ -2206,7 +2142,7 @@ TEST_F(Rsa, ARsaAlignStopsTheAcquisitionRunsTheAlignmentAndReadsTheStatusBack) {
   EXPECT_EQ(probe.not_busy_count(), not_busy_before + 1);
   EXPECT_FALSE(std::get<bool>(*find(values({"status.alignment_needed"}), "status.alignment_needed")));
 
-  // stopped and nothing pending: no stop; a failure of the call is the call's error
+  // nothing pending: no stop
   fake().clear_calls();
   EXPECT_TRUE(dev().run("align", {}, probe).has_value());
   EXPECT_FALSE(contains(fake().calls(), "DEVICE_Stop"));
@@ -2216,8 +2152,6 @@ TEST_F(Rsa, ARsaAlignStopsTheAcquisitionRunsTheAlignmentAndReadsTheStatusBack) {
   EXPECT_EQ(failed.error().code, Code::device_error);
   EXPECT_EQ(probe.not_busy_count(), not_busy_before + 3) << "busy ends on a failure too";
 }
-
-// ---- zero span from the IQ block ----
 
 TEST_F(Rsa, ARsaSpanZeroIsZeroSpanItsWindowIsTheCenterAndItConfiguresTheIqBlock) {
   open();
@@ -2288,7 +2222,6 @@ TEST_F(Rsa, ARsaZeroSpanFrameIsTheLevelAgainstTimeOfOneIqBlockReducedByEachTrace
   EXPECT_EQ(fake().count_of("IQBLK_FinishedIQData"), 1);
   EXPECT_FALSE(fake().spectrum_enabled) << "the library aborts an IQ block with the spectrum measurement enabled";
 
-  // The unit of the vertical axis applies to the levels.
   written({{Id{"unit.power"}, Value{"W"}}});
   probe.pause_after_frames(2);
   ASSERT_TRUE(dev().acquire(probe).has_value());
@@ -2321,7 +2254,6 @@ TEST_F(Rsa, ARsaZeroSpanSweepTimeSetsTheRecordAndIsCoercedIntoItsRange) {
   auto const grid = std::get<Grid>(probe.frames().back().x.points);
   EXPECT_EQ(grid.count, 2U) << "1 ms at 213.6 S/s is under one sample: the shortest record, two samples";
 
-  // The sweep time of a spectrum sweep is kept without a vendor call.
   written({{Id{"sweep.span"}, Value{40e6}}});
   fake().clear_calls();
   report = written({{Id{"sweep_time"}, Value{0.3}}});
@@ -2362,8 +2294,6 @@ TEST_F(Rsa, ARsaZeroSpanFlagsFollowTheIqBlockStatusAndTheSpectrumComesBackWithAS
   EXPECT_TRUE(contains(calls, "SPECTRUM_AcquireTrace"));
   EXPECT_FALSE(contains(calls, "IQBLK_AcquireIQData"));
 }
-
-// ---- the IQ mode ----
 
 TEST_F(Rsa, ARsaIqModeIsAModeWriteThatSwapsTheSpectrumForTheIqStreamAndBack) {
   open();
@@ -2595,11 +2525,9 @@ TEST_F(Rsa, ARsaIqStreamSeesTheMissingBlocksOfAGapInX) {
 
 } // namespace
 
-// ---- the recordings of tests/data: each states its settings and level in a JSON beside it ----
+// Each recording states its settings and level in a JSON beside it.
 
 namespace {
-
-// ---- the DPX mode ----
 
 std::vector<std::string> stream_ids(Schema const &schema) {
   std::vector<std::string> out;
@@ -2641,7 +2569,6 @@ TEST_F(Rsa, ARsaDpxModeConfiguresTheDpxWithTheSpectrumOffAndSwapsTheSchema) {
   EXPECT_DOUBLE_EQ(real(values({"sweep.span"}), "sweep.span"), 10e6);
   EXPECT_EQ(dev().run("single_sweep", {}, probe).error().code, Code::invalid_argument);
 
-  // and back: the analyzer's own span is as it was, the spectrum is enabled again
   fake().clear_calls();
   written({{Id{"mode"}, Value{std::string{"analyzer"}}}});
   EXPECT_DOUBLE_EQ(real(values({"sweep.span"}), "sweep.span"), 40e6);
@@ -2744,7 +2671,6 @@ TEST_F(Rsa, ARsaDpxKeepsRunningOnPauseStopsOnIdleAndCloseIsCancelled) {
   probe.script([] { return StopReason::close; });
   EXPECT_EQ(dev().acquire(probe).error().code, Code::cancelled);
 
-  // a close while the DPX runs: the DPX is disabled, the device stopped, then disconnected
   probe.pause_after_frames(probe.frames().size() + 1);
   ASSERT_TRUE(dev().acquire(probe).has_value());
   fake().clear_calls();
@@ -2790,14 +2716,12 @@ TEST_F(Rsa, ARsaDpxWritesStopTheRunReconfigureAndCoerceIntoTheRanges) {
   report = written({{Id{"dpx.level_bottom"}, Value{-10.0}}});
   EXPECT_DOUBLE_EQ(real(report.changed, "dpx.level_top"), -9.0);
 
-  // a center write moves the frames' axis
   written({{Id{"sweep.center"}, Value{2e9}}, {Id{"sweep.span"}, Value{10e6}}});
   auto const before = probe.frames().size();
   probe.pause_after_frames(before + 1);
   ASSERT_TRUE(dev().acquire(probe).has_value());
   EXPECT_DOUBLE_EQ(std::get<Grid>(probe.frames().at(before).x.points).start, 2e9 - 5e6);
 
-  // wrong types and names
   report = written({{Id{"trace[1].mode"}, Value{std::string{"view"}}},
                     {Id{"dpx.spectrogram"}, Value{1.0}},
                     {Id{"dpx.persistence"}, Value{true}},
@@ -2877,7 +2801,7 @@ std::string slurp(std::string const &name) {
   return std::string{std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
 }
 
-// The number after "key": in a flat JSON object, NaN when the key is absent or null.
+// NaN when the key is absent or null.
 double json_number(std::string const &text, std::string const &key) {
   auto const found = text.find("\"" + key + "\":");
   if(found == std::string::npos) {

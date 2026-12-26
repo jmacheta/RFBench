@@ -1,5 +1,4 @@
-// rfb-plugin-host <module> <name> <channel>: loads one plugin module and makes the calls the server sends, one at a time.
-// One discovery or one device per process; it ends when the channel does.
+// rfb-plugin-host <module> <name> <channel>: one discovery or one device per process; it ends when the channel does.
 
 #include <chrono>
 #include <cstdio>
@@ -36,7 +35,7 @@ class Server {
 public:
   explicit Server(host::Wire &wire) : wire(wire) {}
 
-  // The next request; nullopt when the channel ended. A stop that arrives between calls is stale.
+  // nullopt when the channel ended. A stop that arrives between calls is stale.
   std::optional<json> request() {
     while(true) {
       auto const message = wire.receive(milliseconds::max());
@@ -92,7 +91,6 @@ private:
   device::StopReason stop = device::StopReason::none;
 };
 
-// The Progress and Sink the plugin sees: what it reports goes to the server.
 class Relay final : public device::Sink {
 public:
   explicit Relay(Server &server) : server(server) {}
@@ -172,7 +170,6 @@ json found_to_json(std::vector<device::Found> const &found) {
   return list;
 }
 
-// One call of the open device; the reply's body.
 json device_call(device::Device &device, json const &request, Relay &relay) {
   auto const call = request.at("call").get<std::string>();
   auto const failed = [](device::Error const &error) { return json{{"error", device::to_json(error)}}; };
@@ -237,7 +234,7 @@ void serve(Server &server, std::filesystem::path const &module, std::string cons
   std::unique_ptr<device::Device> device;
   Relay relay{server};
   bool opened = false; // the driver may still hold a session
-  // Destroys the device and waits until the driver's sessions have ended: the process ends the threads that do it.
+  // The driver's sessions must have ended first: the end of the process ends the threads that do it.
   auto const close = [&] {
     device.reset();
     if(!std::exchange(opened, false)) {

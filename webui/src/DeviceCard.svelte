@@ -20,10 +20,6 @@
   import { computedSpectra, recordable, traceStreams } from "./lib/rendered";
   import type { SessionPool } from "./lib/session.svelte";
 
-  // One card of the device rail: the device's name, Run/Stop and Single, its state chips, and one list of
-  // sections in a fixed order — the groups the mapping fills plus the layer-2 Traces, Markers and Measure — each saying
-  // its current values in its header and opening its fields under it. A folded card is one line. It holds a share of its device's session while it lives. `timeTile` is the device's first
-  // Time domain tile, whose Distance switch and channel the Traces chip's time boxes follow.
   let {
     deviceId,
     address,
@@ -37,11 +33,11 @@
     deviceId: string;
     address: string;
     rung: boolean;
-    color: string; // marks the device here and in its tiles
+    color: string;
     timeTile?: Tile;
-    focusedStream?: string; // what the focused tile shows of this device, "" for another's
+    focusedStream?: string; // "" when it shows another device
     collapsed?: boolean;
-    onCollapse?: () => void; // the card has a disclosure button when set
+    onCollapse?: () => void; // the card folds when set
   } = $props();
 
   const pool = getContext<SessionPool>("pool");
@@ -51,15 +47,12 @@
   const session = pool.acquire(heldId);
 
   let cardEl = $state<HTMLElement | null>(null);
-  // The Traces, Markers and Measure chips of layer 2, for a schema with a trace stream.
   const hasTrace = $derived((session.schema?.streams ?? []).some((stream) => (stream.kind ?? "trace") === "trace"));
 
-  // The spectra the server computes from this device's IQ: their FFT is set in Bandwidth.
   const spectra = $derived(computedSpectra(session.schema));
 
   const hasLevel = $derived(levelCalibratable(session.schema));
   let levelDialog = $state<LevelDialog | null>(null);
-  // The chip row: the chips the schema fills, with the layer-2 chips in their place, in the chip order.
   const chipRow = $derived.by(() => {
     const list: Chip[] = session.schema === null ? [] : chips(session.schema);
     for (const [id, label] of [["traces", "Traces"], ["markers", "Markers"], ["measure", "Measure"]] as const) {
@@ -79,13 +72,12 @@
       return at < 0 ? chip_order.length : at;
     };
     list.sort((a, b) => rank(a.id) - rank(b.id));
-    // Recording is a section of its own, after the device's.
     if (session.schema !== null && recordable(session.schema, session.recording?.active === true)) {
       list.push({ id: "record", label: "Record", parameterIds: [], actionIds: [] });
     }
-    return list.filter((chip) => chip.id !== "mode"); // drawn above the sections
+    return list.filter((chip) => chip.id !== "mode");
   });
-  // The stream the Traces, Markers and Measure sections work on: what the focused tile shows, until another is picked here.
+  // What the focused tile shows, until another is picked here.
   const measure = $derived(measureOf(session));
   const streams = $derived(traceStreams(session.schema));
   const stream = $derived(streams.some((candidate) => candidate.id === measure.chosen) ? measure.chosen : (streams[0]?.id ?? ""));
@@ -111,7 +103,6 @@
     const settings = measure.of(stream);
     return chip.id === "traces" ? traceSummary(settings, measure.hidden[stream] ?? [], measure.channels(stream), session.schema?.streams?.find((entry) => entry.id === stream)) : chip.id === "markers" ? markerSummary(settings) : measureSummary(settings);
   }
-  // The last frame's flag, for the calibration chip.
   let uncalibrated = $state(false);
   $effect(() => {
     const unsubscribe = (session.schema?.streams ?? [])
@@ -121,27 +112,21 @@
   });
   const status = $derived(stateChips(session.schema, session.values, uncalibrated));
   const calibratable = $derived(vnaPorts(session.schema) > 0);
-  // The calibration has its own row among the sections, which says its state.
   const correction = $derived(status.find((chip) => chip.id === "correction"));
-  // The run state stands beside the name; the other states under the buttons.
   const runState = $derived(session.unresponsive !== null ? "not responding" : (status.find((chip) => chip.id === "state")?.label ?? ""));
   const others = $derived(status.filter((chip) => chip.id !== "state" && (chip.id !== "correction" || !calibratable) && (chip.id !== "output" || !collapsed)));
   const output = $derived(status.find((chip) => chip.id === "output"));
   let calibrationDialog = $state<CalibrationDialog | null>(null);
-  // The ring ties the focused tile to its device: when the ring comes to this card, it scrolls into view.
   $effect(() => {
     if (rung) {
       cardEl?.scrollIntoView({ block: "nearest" });
     }
   });
 
-  /**
-   * Closes the open chip on Escape, as an analyzer's menu does; the rail keeps its own Escape then. The capture phase
-   * runs it before the rail's window handler, so stopImmediatePropagation keeps the rail standing.
-   */
+  /** The capture phase comes before the rail's own Escape. */
   function onKeydown(event: KeyboardEvent): void {
     if (event.key === "Escape" && cardEl?.querySelector("dialog.calibration[open]")) {
-      event.stopImmediatePropagation(); // the dialog closes itself; the rail stays
+      event.stopImmediatePropagation();
     } else if (event.key === "Escape" && !collapsed && session.openKeys.length > 0) {
       session.closeLastKey();
       event.stopImmediatePropagation();
@@ -149,8 +134,7 @@
   }
 </script>
 
-<!-- The capture phase (the `capture` suffix, no underscore: the `_capture` form registers a "keydown_" event that
-     never fires): the card takes Escape before the rail's window handler, so stopping it keeps the rail standing. -->
+<!-- `capture` without an underscore: `_capture` registers an event that never fires. -->
 <svelte:window onkeydowncapture={onKeydown} />
 
 {#snippet run()}
@@ -179,7 +163,7 @@
     <button aria-expanded={open} aria-label={chip.label} aria-describedby="{session.deviceId}-sum-{chip.id}" onclick={() => session.toggleKey(chip.id)}>
       <span class="sign" aria-hidden="true">{open ? "▾" : "▸"}</span>
       <span class="name">{chip.label}</span>
-      <!-- Entries that do not fit wrap onto a line that is clipped away: none is cut in the middle. -->
+      <!-- An entry that does not fit is clipped whole. -->
       <span class="summary" id="{session.deviceId}-sum-{chip.id}" title={summary.join(", ")}>{#each summary as item, at (at)}<span>{at > 0 ? ", " : ""}{item}</span>{/each}</span>
     </button>
   </h3>
@@ -236,8 +220,6 @@
   {#if session.commandError !== null}
     <p role="alert">{session.commandError}</p>
   {/if}
-  <!-- The status strip of the device: the busy countdown, the running operations with their Cancel buttons and the
-       outcome of the last one, visible whichever section is open or closed. -->
   {#if session.stripVisible}
     <div class="status-strip" role="status" aria-label="Operation status">
       {#if session.busy !== null}
@@ -440,7 +422,6 @@
     color: var(--text);
     border-color: var(--text-dim);
   }
-  /* The sections: one list, a line between them, the header as wide as the card. */
   .sections {
     margin: 0 calc(-1 * var(--pad)) 0 -9px;
   }

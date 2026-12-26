@@ -1,6 +1,3 @@
-// The SCPI layer of the fsh plugin: the query, the command, the waits and the awaited reply, and the parsers of the
-// replies the FSH answers.
-
 #include "fsh_internal.hpp"
 
 #include <algorithm>
@@ -24,8 +21,7 @@ using namespace rfbench::device;
 
 namespace {
 
-// The fields of the settings query's reply, in the order; the reply holds exactly settings_field_count of them, the
-// numbers span the positions center_field to display_range_field.
+// The numbers span the positions center_field to display_range_field.
 constexpr std::size_t settings_field_count = 27;
 constexpr std::size_t center_field = 0;
 constexpr std::size_t span_field = 1;
@@ -55,63 +51,56 @@ constexpr std::size_t y_scale_field = 24;
 constexpr std::size_t trigger_level_field = 25;
 constexpr std::size_t center_step_field = 26;
 
-// The fields of the continuous status poll's reply: the two status numbers, the reference level and the display range
-// in the selected unit, the unit itself, the three GPS state values, and the trigger source, slope, impedance and
-// reference source.
+// Two status numbers, the reference level, the display range, the unit, three GPS state values, the trigger source, the slope,
+// the impedance and the reference source.
 constexpr std::size_t poll_field_count = 12;
 constexpr std::size_t poll_number_count = 8;
-// The poll's reply fields by name: the unit, the trigger source, the slope and the reference.
 constexpr std::size_t poll_unit_field = 4;
 constexpr std::size_t poll_trigger_source_field = 8;
 constexpr std::size_t poll_trigger_slope_field = 9;
 constexpr std::size_t poll_reference_field = 11;
-// The numbers array's indices of the three GPS state values: the receiver, the connection and the correction.
+// Indices into the numbers, not the fields.
 constexpr std::size_t poll_gps_receiver_number = 4;
 constexpr std::size_t poll_gps_connected_number = 5;
 constexpr std::size_t poll_gps_correction_number = 6;
-// The numbers array's index of the impedance.
+// An index into the numbers, not the fields.
 constexpr std::size_t poll_impedance_number = 7;
-// The two numbers of a `STAT:QUES?;:STAT:QUES:POW?` reply.
+// `STAT:QUES?;:STAT:QUES:POW?`
 constexpr std::size_t status_number_count = 2;
 
-// The degrees-minutes-seconds conversion of a coordinate.
 constexpr double seconds_per_minute = 60;
 constexpr double seconds_per_hour = 3600;
 
-// The fields of the network analyzer settings query's reply: eleven values, nine of them numbers — fields 1–6, 9, 10
-// and 11 — and the poll holds the two status numbers before them.
+// Eleven values, nine of them numbers; the poll holds the two status numbers before them.
 constexpr std::size_t nan_field_count = 11;
 constexpr std::size_t nan_poll_field_count = 13;
 constexpr std::array<std::size_t, 9> nan_number_fields{0, 1, 2, 3, 4, 5, 8, 9, 10};
-// The reply's fields by name: the trace mode (field 7) and the S-parameter (field 8).
+// Fields 7 and 8 of the reply.
 constexpr std::size_t nan_trace_mode_field = 6;
 constexpr std::size_t nan_s_parameter_field = 7;
-// The numbers array's indices of the sweep count (field 6), the tracking generator's level (field 9) and the user
-// calibration (field 10).
+// Indices into the numbers: fields 6, 9 and 10 of the reply.
 constexpr std::size_t nan_sweep_count_number = 5;
 constexpr std::size_t nan_tg_level_number = 6;
 constexpr std::size_t nan_user_calibration_number = 7;
-// The four S-parameter names field 8 answers on an instrument whose port allows them.
+// Field 8 answers all four on an instrument whose port allows them.
 constexpr std::array<std::string_view, 4> nan_s_parameters{"S11", "S21", "S12", "S22"};
 
-// The fields of the position line's reply.
 constexpr std::size_t gps_position_field_count = 6;
 
-// The `MMEM:CAT?` reply: the two disk numbers, then nine fields per file.
+// Two disk numbers, then nine fields per file.
 constexpr std::size_t disk_number_fields = 2;
 constexpr std::size_t catalog_file_fields = 9;
 
-// The reply of `TRAC:DATA? TRACE1` in FORM REAL,32: the `#4` header with its four digits, the levels, the `\n`.
+// FORM REAL,32: the `#4` header with its four digits, the levels, a newline.
 constexpr std::size_t real32_header_bytes = 6;
 constexpr std::size_t real32_data_bytes = 2524;
 constexpr std::size_t real32_reply_bytes = real32_header_bytes + real32_data_bytes + 1;
-constexpr std::size_t real32_float_bytes = 4; // one float32 level
+constexpr std::size_t real32_float_bytes = 4;
 
-// The charge `SYST:POW:STAT?` answers when no battery is in the FSH (99.1e+36).
+// `SYST:POW:STAT?` answers 99.1e+36 when no battery is in the FSH.
 constexpr double battery_absent_charge = 9.9e37;
 
-// The five quality names of the manual with the choice id each lands on; the reply matches a name when it is a
-// case-insensitive prefix of at least three letters of it.
+// A reply matches a name as a case-insensitive prefix of at least three letters.
 constexpr std::array<std::pair<std::string_view, std::string_view>, 5> qualities{
     {{"INSufficient", "insufficient"}, {"LOW", "low"}, {"MEDium", "medium"}, {"HIGh", "high"}, {"EXCellent", "excellent"}}};
 
@@ -121,7 +110,6 @@ std::string lower(std::string_view text) {
   return out;
 }
 
-// The choice id a quality reply lands on, nullopt when it matches none of the manual's names.
 std::optional<std::string_view> match_quality(std::string_view reply) {
   auto const given = lower(trim(reply));
   if(given.size() < 3) {
@@ -135,8 +123,7 @@ std::optional<std::string_view> match_quality(std::string_view reply) {
   return std::nullopt;
 }
 
-// One coordinate as the degrees-minutes-seconds the FSH answers: `<sign><degrees>,<minutes>,<seconds>`, the sign
-// optional, in decimal degrees.
+// `<sign><degrees>,<minutes>,<seconds>`, the sign optional; returns decimal degrees.
 std::optional<double> parse_coordinate(std::string_view field) {
   auto const parts = split(field, ',');
   if(parts.size() != 3) {
@@ -195,7 +182,7 @@ Result<void> FshDevice::stopped(Progress &progress) {
   return {};
 }
 
-// Waits in slices of at most 50 ms, checking for a stop between them.
+// In slices of at most 50 ms, checking for a stop between them.
 Result<void> FshDevice::wait_for(Progress &progress, std::chrono::steady_clock::duration duration) {
   auto const end = std::chrono::steady_clock::now() + duration;
   for(;;) {
@@ -210,7 +197,7 @@ Result<void> FshDevice::wait_for(Progress &progress, std::chrono::steady_clock::
   }
 }
 
-// Reads the reply of an awaited query and keeps it for acquire.
+// Kept for acquire.
 Result<void> FshDevice::settle(Progress &progress) {
   while(awaiting != Await::none && !reply.has_value()) {
     if(auto const ok = stopped(progress); !ok.has_value()) {
@@ -231,9 +218,8 @@ Result<void> FshDevice::settle(Progress &progress) {
   return {};
 }
 
-// What an abandoned awaited reply leaves of the measurement: *ESR? may still be running, so the measurement is lost and
-// step_lost polls it to its end; once the flags or the trace were asked for, bit 0 is cleared and the next acquire
-// starts a new measurement.
+// *ESR? may still be running, so the measurement is lost and polled to its end; once the flags or the trace were asked for,
+// bit 0 is cleared and the next acquire starts a new one.
 void FshDevice::abandon_reply() {
   if(std::exchange(awaiting, Await::none) == Await::esr) {
     if(pending.has_value()) {
@@ -342,8 +328,6 @@ Result<FshPoll> parse_fsh_poll(std::string_view reply) {
     return std::unexpected(
         device_error("the status poll reply has " + std::to_string(parts.size()) + " fields, not 12: '" + std::string{reply} + "'"));
   }
-  // The reply holds eight numbers — the two status numbers, the reference level, the display range, the three GPS state
-  // values and the impedance — and the unit and the three names between them.
   constexpr std::array<std::size_t, poll_number_count> number_fields{0, 1, 2, 3, 5, 6, 7, 10};
   std::array<double, poll_number_count> numbers{};
   for(std::size_t const index : iota(std::size_t{0}, poll_number_count)) {
@@ -363,7 +347,6 @@ Result<FshPoll> parse_fsh_poll(std::string_view reply) {
      !find_name(reference_sources, parts[poll_reference_field]).has_value()) {
     return std::unexpected(device_error("the status poll reply's field 9, 10 or 12 is not a known name: '" + std::string{reply} + "'"));
   }
-  // The two GPS state numbers hold 0 or 1.
   for(std::size_t const index : {poll_gps_receiver_number, poll_gps_connected_number}) {
     if(numbers[index] < 0 || numbers[index] > 1) {
       return std::unexpected(device_error("the status poll reply's GPS state field is not 0 or 1: '" + std::string{reply} + "'"));
@@ -388,8 +371,7 @@ Result<FshPoll> parse_fsh_poll(std::string_view reply) {
 
 namespace {
 
-// The eleven settings fields of a reply's parts, with the refusals; the status poll feeds them the parts after its two
-// status numbers, so the messages name the settings' fields.
+// The messages name the settings' fields; the poll passes the parts after its two status numbers.
 Result<FshNanSettings> nan_settings_from(std::string_view reply, std::span<std::string_view const> parts) {
   auto const bad = [&](std::string const &why) { return std::unexpected{device_error(why + ": '" + std::string{reply} + "'")}; };
   if(parts.size() != nan_field_count) {
@@ -590,7 +572,7 @@ Result<std::vector<float>> parse_fsh_real32_trace(std::string_view reply) {
   levels.reserve(trace_points);
   for(std::size_t const point : iota(std::size_t{0}, static_cast<std::size_t>(trace_points))) {
     std::size_t const offset = real32_header_bytes + (point * real32_float_bytes);
-    // The four bytes of one float32, little endian, as one 32-bit number.
+    // little endian
     std::uint32_t bits = 0;
     for(std::size_t const byte : iota(std::size_t{0}, real32_float_bytes)) {
       bits |= static_cast<std::uint32_t>(static_cast<unsigned char>(reply[offset + byte])) << (byte * 8);

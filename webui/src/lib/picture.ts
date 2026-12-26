@@ -1,8 +1,4 @@
-/**
- * The PNG a tile or a whole tab is exported as: a page of a fixed width in light colours that says by itself what was
- * measured — the device and time, the settings, the plots with named axes, the traces with their colours, the markers,
- * the measurement and the limits. The views draw their plots (`TileTools.picture`); this module lays the page out.
- */
+/** A page of a fixed width in light colours that says by itself what was measured. */
 
 import { formatQuantity, formatValue, levelText, numberText, readoutText } from "./format";
 import { chip_order } from "./groups";
@@ -13,7 +9,6 @@ import type { DecodedFrame } from "./protocol";
 import { inForce } from "./rendered";
 import { palettes, palette_size } from "./waterfall";
 
-/** The colour scale of an image. */
 export interface ColorBar {
   min: number;
   max: number;
@@ -22,24 +17,20 @@ export interface ColorBar {
   log?: boolean; // the colours follow the logarithm of the value over `min`, as `colorHits`
 }
 
-/** One plot of a page. */
 export interface PicturePart {
   caption: string; // what the plot shows, where the page has several
   height: number;
-  /** Draws the plot at a size in units of the page. */
+  /** The size is in units of the page. */
   draw: (width: number, height: number) => HTMLCanvasElement;
-  /** The colour scale beside an image. */
   bar?: ColorBar;
 }
 
-/** One setting or result: what it is called and its value. */
 export interface Fact {
   label: string;
   value: string;
   warn?: boolean;
 }
 
-/** One drawn line: its name and colour in the plot, what it holds and of how many sweeps. */
 export interface PictureTrace {
   name: string;
   color: string; // a CSS colour or the name of a custom property
@@ -48,22 +39,18 @@ export interface PictureTrace {
   sweeps: string;
 }
 
-/** What a view gives for the picture of its tile. */
 export interface ViewPicture {
-  /** What the view shows of its stream, "" where the view's own name says it. */
+  /** "" where the view's own name says it */
   subject: string;
-  /** The frame the settings, markers and results are read from, and its stream. */
   frame: DecodedFrame;
   stream: SchemaStream;
   parts: PicturePart[];
   traces: PictureTrace[];
-  /** The markers as the view reads them, each with the trace it is on. */
   markers: { row: CornerRow; on: string }[];
   /** What the frame's provenance does not say. */
   facts: Fact[];
 }
 
-/** The picture of one tile. */
 export interface TilePicture extends ViewPicture {
   title: string;
   device: string;
@@ -71,19 +58,10 @@ export interface TilePicture extends ViewPicture {
   values: Record<string, JsonValue>;
 }
 
-/** Settings the trace table says, and those that only scale the screen. */
+/** Said by the trace table, or only scaling the screen. */
 const untold = new Set(["spectrum.trace_mode", "spectrum.trace_enabled", "spectrum.average_count", "spectrum.level_unit", "spectrum.display_range", "spectrum.continuous"]);
 
-/**
- * The settings of a frame as the page lists them: its provenance with the schema's labels, in the order of the panel's
- * sections; a coupled value says `(auto)`, one that is not in force stays out.
- *
- * @param frame the frame
- * @param schema the device schema
- * @param values the device's values, for the reference level, which no frame carries
- *
- * @return the settings
- */
+/** In the order of the panel's sections; a value that is not in force stays out. */
 export function pictureFacts(frame: DecodedFrame, schema: SchemaJson, values: Record<string, JsonValue>): Fact[] {
   const parameters = schema.parameters ?? [];
   const provenance = { ...frame.header.provenance } as Record<string, JsonValue>;
@@ -135,7 +113,6 @@ export function pictureFacts(frame: DecodedFrame, schema: SchemaJson, values: Re
   return result;
 }
 
-/** What a server trace holds and of how many sweeps, for the trace table. */
 export function traceText(entry: TraceEntry): { what: string; sweeps: string } {
   const mode = trace_modes.find((candidate) => candidate.id === entry.mode)?.label ?? entry.mode;
   return {
@@ -144,7 +121,7 @@ export function traceText(entry: TraceEntry): { what: string; sweeps: string } {
   };
 }
 
-/** What a drawn channel holds: by its measured trace, else by the device's own trace mode. */
+/** By its measured trace, else by the device's own trace mode. */
 export function channelText(frame: DecodedFrame, schema: SchemaJson, channel: string, trace?: number): { what: string; sweeps: string } {
   const entry = measureOfFrame(frame)?.traces.find((candidate) => candidate.source === channel && (trace === undefined || candidate.id === trace));
   if (entry !== undefined) {
@@ -155,10 +132,8 @@ export function channelText(frame: DecodedFrame, schema: SchemaJson, channel: st
   return { what: mode?.choices?.find((choice) => choice.id === value)?.label ?? "Clear/write", sweeps: "" };
 }
 
-/** A stored trace beside the live ones. */
 export const memoryTrace = (name: string, stored: DecodedFrame, color: string): PictureTrace => ({ name, color, dashed: true, what: `Stored ${pictureTimes(stored.header.time).local}`, sweeps: "" });
 
-/** A time as the page's head shows it: the local one with its offset, and UTC. */
 export function pictureTimes(iso: string): { local: string; utc: string } {
   const time = new Date(iso);
   if (Number.isNaN(time.getTime())) {
@@ -174,7 +149,7 @@ export function pictureTimes(iso: string): { local: string; utc: string } {
   };
 }
 
-/** A cell of a table; `swatch` draws the line's sample before the text. */
+/** `swatch` draws the line's sample before the text. */
 interface Cell {
   text: string;
   bold?: boolean;
@@ -205,7 +180,7 @@ function traceTable(tiles: TilePicture[]): Table {
   };
 }
 
-/** The markers of one stream: of one tile with their traces and differences, of several with a column for each. */
+/** Several tiles get a column each in place of the traces and differences. */
 export function markerTable(tiles: Pick<TilePicture, "title" | "markers">[]): Table {
   const held = tiles.filter((tile) => tile.markers.length > 0);
   const quantity = (value: string, unit: string): string => (unit === "" ? value : `${value} ${unit}`);
@@ -237,7 +212,6 @@ export function markerTable(tiles: Pick<TilePicture, "title" | "markers">[]): Ta
   };
 }
 
-/** The limit lines and ripple bands with their verdicts. */
 function limitTable(frame: DecodedFrame): Table {
   const header = measureOfFrame(frame);
   const xUnit = frame.header.x.unit ?? "";
@@ -265,7 +239,6 @@ function limitTable(frame: DecodedFrame): Table {
   };
 }
 
-/** The measurement's results, the headline first; none while no measurement is on. */
 function resultFacts(frame: DecodedFrame): Fact[] {
   const readout = measureOfFrame(frame)?.measurement ?? null;
   const step = frameStep(frame);
@@ -280,12 +253,12 @@ function resultFacts(frame: DecodedFrame): Fact[] {
   ];
 }
 
-// The page: its width, what one of its units is in the file (2160 px, 180 mm at 300 dpi) and its margin.
+// `scale` gives 2160 px in the file: 180 mm at 300 dpi.
 const page = { width: 900, scale: 2.4, margin: 24 };
 const inner = page.width - 2 * page.margin;
 const bar_room = 78;
 
-/** What is drawn so far and the height it takes; the canvas is made when that is known. */
+/** The canvas is made when the height is known. */
 class Page {
   y = page.margin;
   readonly #ops: ((ctx: CanvasRenderingContext2D) => void)[] = [];
@@ -304,7 +277,7 @@ class Page {
     this.#ops.push(draw);
   }
 
-  /** A text on a baseline; one wider than `room` is drawn smaller, never cut. */
+  /** One wider than `room` is drawn smaller, never cut. */
   text(text: string, x: number, y: number, size: number, look: { bold?: boolean; color?: string; align?: CanvasTextAlign; room?: number } = {}): void {
     const width = this.measure(text, size, look.bold);
     const fitted = look.room !== undefined && width > look.room ? (size * look.room) / width : size;
@@ -323,7 +296,6 @@ class Page {
     });
   }
 
-  /** The settings: a name over its value, in as many aligned columns as fit. */
   facts(facts: Fact[]): void {
     const gap = 18;
     const widths = facts.map((fact) => Math.max(this.measure(fact.label, 10.5), this.measure(fact.value, 12.5, true)));
@@ -346,7 +318,6 @@ class Page {
     this.y += Math.ceil(facts.length / count) * 38;
   }
 
-  /** The width a table asks for. */
   naturalWidth(table: Table): number {
     return this.#columns(table).reduce((sum, width) => sum + width, 0) + 14 * (table.head.length - 1);
   }
@@ -355,7 +326,7 @@ class Page {
     return table.head.map((head, at) => Math.max(this.measure(head, 10.5), ...table.rows.map((row) => this.measure(row[at].text, 12, row[at].bold) + (row[at].swatch === undefined ? 0 : 25))));
   }
 
-  /** A table in a box; returns its height. One wider than the box is drawn smaller. */
+  /** Returns its height; one wider than the box is drawn smaller. */
   table(table: Table, x: number, width: number): number {
     const natural = this.#columns(table);
     const total = this.naturalWidth(table);
@@ -391,7 +362,6 @@ class Page {
     return 40 + (table.rows.length - 1) * 19;
   }
 
-  /** The tables beside each other when they fit, else one under the other. */
   tables(tables: Table[]): void {
     const held = tables.filter((table) => table.rows.length > 0);
     const widths = held.map((table) => this.naturalWidth(table));
@@ -405,7 +375,6 @@ class Page {
     }
   }
 
-  /** A plot with its colour scale. */
   part(part: PicturePart, x: number, y: number, width: number, height: number): void {
     const plot = part.draw(width - (part.bar === undefined ? 0 : bar_room), height);
     this.op((ctx) => ctx.drawImage(plot, x, y, plot.width / page.scale, plot.height / page.scale));
@@ -466,14 +435,7 @@ function byStream(tiles: TilePicture[]): TilePicture[][] {
   return [...groups.values()];
 }
 
-/**
- * The page of one tile or of all tiles of a tab.
- *
- * @param read gives the tiles' pictures, in reading order and at least one; called in the picture's colours
- * @param server the server's name and version, for the foot
- *
- * @return the PNG, or null when the browser cannot make one
- */
+/** `read` is called in the picture's colours and gives at least one tile, in reading order. */
 export async function pictureBlob(read: () => TilePicture[], server: string): Promise<Blob | null> {
   const out = inPicture(page.scale, () => drawPage(read(), server));
   return await new Promise<Blob | null>((resolve) => out.toBlob(resolve, "image/png"));

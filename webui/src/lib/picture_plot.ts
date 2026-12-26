@@ -1,11 +1,10 @@
-/** The plots of a picture: a second, off-screen uPlot with the options of the one on screen, drawn at the picture's size. */
+/** A second, off-screen uPlot with the options of the one on screen, drawn at the picture's size. */
 
 import uPlot from "uplot";
 import { formatQuantity } from "./format";
 import { axisScale, axisStyle, axisTitle, cssColor, pictureScale, pixelRatio, plot_font, tickTexts } from "./plot";
 import { plot_padding_right } from "./waterfall";
 
-/** A line's name at the plot's right edge. */
 export interface EdgeName {
   name: string;
   color: string;
@@ -13,10 +12,9 @@ export interface EdgeName {
   scale?: "y" | "y2";
 }
 
-/** The room right of a plot for its lines' names. */
 const edge_room = 40;
 
-/** Writes the lines' names beside their right ends, moved apart where they would overlap. */
+/** Moved apart where they would overlap. */
 function drawEdgeNames(u: uPlot, names: EdgeName[]): void {
   const ratio = pixelRatio();
   const xs = u.data[0] as ArrayLike<number>;
@@ -49,17 +47,7 @@ function drawEdgeNames(u: uPlot, names: EdgeName[]): void {
   ctx.restore();
 }
 
-/**
- * Draws a plot for a picture; to be called inside `inPicture`.
- *
- * @param make the options of the plot on screen at a size
- * @param data the data on screen
- * @param live the plot on screen, whose scales (a zoom, a held range) the picture takes
- * @param size the picture's size in its units
- * @param names the lines to name at the right edge
- *
- * @return the drawn canvas
- */
+/** To be called inside `inPicture`; takes the scales of `live` (a zoom, a held range). */
 export function plotPicture(make: (width: number, height: number) => uPlot.Options, data: uPlot.AlignedData, live: uPlot | null, size: { width: number; height: number }, names: EdgeName[]): HTMLCanvasElement {
   const k = pictureScale();
   const options = make(size.width * k, size.height * k);
@@ -87,14 +75,7 @@ export function plotPicture(make: (width: number, height: number) => uPlot.Optio
   return canvas;
 }
 
-/**
- * The ticks of a time axis over rows, whose times need not be even: round ages, each at the first row that old.
- *
- * @param ages the age of every row in s, the newest first
- * @param room the rows two ticks need between them
- *
- * @return the rows and the ages of the ticks
- */
+/** Round ages in s, each at the first row that old: the rows' times need not be even. */
 export function ageTicks(ages: number[], room: number): { row: number; age: number }[] {
   const total = ages.length === 0 ? 0 : ages[ages.length - 1];
   if (!(total > 0)) {
@@ -113,7 +94,6 @@ export function ageTicks(ages: number[], room: number): { row: number; age: numb
   return ticks;
 }
 
-/** An image of levels over frequency, its rows in time. */
 export interface RowImage {
   image: HTMLCanvasElement; // the newest row on top; only the first `ages.length` rows are drawn
   from: number;
@@ -122,7 +102,7 @@ export interface RowImage {
   ages: number[]; // of each row, in s
 }
 
-/** Draws an image of rows with a frequency axis below and a time axis beside it; to be called inside `inPicture`. */
+/** To be called inside `inPicture`. */
 export function imagePicture(shown: RowImage, size: { width: number; height: number }): HTMLCanvasElement {
   const grid = null;
   const color = cssColor("--uplot-axis", "#5a6068");

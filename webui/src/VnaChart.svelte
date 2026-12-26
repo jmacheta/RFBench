@@ -20,8 +20,6 @@
   import { drawnMemories, drawnTraces, markerTraceNo, traceOfMarker } from "./lib/traces";
   import { gammaOf, impedance, markersOnChannel, nearestPoint, reactanceCircle, reference_impedance, resistanceCircle, shownChannels, smith_grid } from "./lib/vna";
 
-  // The Smith chart and the polar view: one complex channel on the Γ plane, drawn on a canvas at the device's pixel
-  // ratio, with a cursor readout of the nearest point; the format is the view id.
   let {
     session,
     stream,
@@ -48,10 +46,9 @@
   let canvas = $state<HTMLCanvasElement | null>(null);
   let box = $state<HTMLDivElement | null>(null);
   let control = $state<AxisControl | null>(null);
-  let cursor = $state(-1); // the point under the cursor, −1 when none
+  let cursor = $state(-1); // −1 when none
   let observer: ResizeObserver | null = null;
   let size = $state({ width: 0, height: 0 });
-  // The marker drag: the marker grabbed at the pointer down, moved while it travels.
   let dragId = "";
   let downX = 0;
   let downY = 0;
@@ -59,7 +56,6 @@
 
   const stale = $derived(isStale(frame?.header.settings_sequence ?? 0, session.lastWriteSequence));
   const provenanceText = $derived(frame === null ? "" : plotProvenance(frame.header.provenance, schema));
-  /** One trace or memory of the S-parameter on the chart. */
   interface PlaneLine {
     id: number;
     name: string;
@@ -79,20 +75,14 @@
       ...stored.map(({ id, name, frame: file }) => ({ id, name, values: file.channels[0].values, stored: file })),
     ];
   });
-  // The cursor reads the first live trace.
   const values = $derived(lines.find((line) => line.stored === null)?.values ?? null);
   const frequencies = $derived(frame === null ? [] : axisValues(frame.header.x));
   const readout = $derived(readoutAt(cursor));
 
-  // The layer-2 markers of this stream: a dot at each marker's point on the Γ plane and the stream's markers in the
-  // chart's corner, Z on the Smith chart and |S| with its angle on the polar one; a click places the active marker at
-  // the nearest trace point.
   const measure = $derived(measureOf(session));
   const streamId = $derived(stream.id);
-  // What a marker reads on the Smith chart; the tile keeps the choice.
   const smith_readouts = { smith: "R + jX", smith_z_mag: "|Z|", smith_y: "G + jB", smith_y_mag: "|Y|" };
   const smithReadout = $derived(typeof settings.readout === "string" && settings.readout in smith_readouts ? settings.readout : "smith");
-  // The chart is of one S-parameter: every marker reads on it.
   const readouts = $derived(
     markersOnChannel(measureOfFrame(frame)?.markers ?? [], channel, (id) => measure.of(streamId).markers.find((marker) => marker.id === id)?.reference, (readout) => {
       const index = readout.memory === true ? -1 : (frame?.channels.findIndex((candidate) => candidate.id === channel && candidate.complex) ?? -1);
@@ -100,11 +90,9 @@
     }),
   );
   const corner = $derived(cornerRows(readouts, frame?.header.x.unit ?? "", measure.active(streamId), frameStep(frame), smith ? smithReadout : "polar"));
-  // The full provenance of the shown frame behind its own toggle in the caption.
   let showProvenance = $state(false);
   let markerDots: { id: string; re: number; im: number }[] = [];
 
-  // The polar view's radius: 1, the user's, or the trace's largest magnitude when Fit once or Auto ask for it.
   const radiusSetting = $derived(smith ? null : axisSetting(settings, "radius", ""));
   const fitted = (trace: Float32Array | null): number => {
     let top = 0;
@@ -116,7 +104,7 @@
   const full = $derived(radiusSetting === null ? 1 : radiusSetting === "auto" ? fitted(values) : radiusSetting.max);
   const setRadius = (range: Range | "auto" | null): void => onSettings({ ranges: withAxis(settings, "radius", range) });
 
-  // The space left around the chart for the labels at its rim, in CSS pixels.
+  // CSS pixels, for the labels at the rim
   const label_margin = 26;
 
   onMount(() => {
@@ -138,13 +126,11 @@
   });
 
   $effect(() => {
-    // The chart draws the markers of its channel; the table lists all of the stream's.
     markerDots = readouts.flatMap((readout) => {
       const y = readout.y;
       if (readout.channel !== channel || y === undefined || typeof y !== "object") {
         return [];
       }
-      // A marker on a memory is drawn on that memory's trace when the memory is drawn.
       const setting = measure.of(streamId).markers.find((marker) => marker.id === readout.id);
       if (readout.memory === true && !lines.some((line) => line.stored !== null && setting !== undefined && line.id === markerTraceNo(setting, channels))) {
         return [];
@@ -156,7 +142,6 @@
     }
   });
 
-  /** The chart with its trace and markers, for the picture of the tile. */
   function picture(): ViewPicture | null {
     const current = frame;
     if (current === null || lines.length === 0) {
@@ -183,21 +168,11 @@
     };
   }
 
-  /** The centre and the radius of the unit circle in CSS pixels. */
   function geometry(width: number, height: number): { cx: number; cy: number; radius: number } {
     return { cx: width / 2, cy: height / 2, radius: Math.max(10, Math.min(width, height) / 2 - label_margin) };
   }
 
-  /**
-   * Draws the grid and the traces: the canvas holds one pixel per device pixel and draws in CSS pixels.
-   *
-   * @param el the canvas to size and draw on
-   * @param lines the traces and memories, none before the first frame
-   * @param area the box size in CSS pixels
-   * @param _scheme the colour scheme, so a change redraws
-   * @param isSmith whether the grid is the Smith chart's or the polar one
-   * @param marked the point under the cursor, −1 for none
-   */
+  /** One canvas pixel per device pixel, drawn in CSS pixels; `_scheme` only makes a colour change redraw. */
   function draw(el: HTMLCanvasElement, lines: PlaneLine[], area: { width: number; height: number }, _scheme: string, isSmith: boolean, marked: number, top: number): void {
     if (area.width === 0 || area.height === 0) {
       return;
@@ -223,7 +198,6 @@
       ctx.arc(x, y, r, 0, 2 * Math.PI);
       ctx.stroke();
     };
-    // The grid stays inside the unit circle; its outline and the labels are drawn after.
     ctx.save();
     ctx.beginPath();
     ctx.arc(cx, cy, radius, 0, 2 * Math.PI);
@@ -260,7 +234,6 @@
     circle(cx, cy, radius);
     ctx.fillStyle = axis;
     if (isSmith) {
-      // Resistance labels above the real axis at each circle's left edge, reactance labels outside the rim.
       ctx.textAlign = "center";
       ctx.textBaseline = "bottom";
       for (const r of [0, ...smith_grid]) {
@@ -294,7 +267,7 @@
     if (drawn.length === 0) {
       return;
     }
-    // The data's Γ to pixels; what the radius cuts off is marked in the corner.
+    // What the radius cuts off is marked in the corner.
     const unit = radius / top;
     let beyond = false;
     for (const line of smith ? [] : drawn) {
@@ -326,7 +299,7 @@
       ctx.stroke();
       ctx.setLineDash([]);
       if (line.stored === null) {
-        // The first point of the sweep shows the direction of the trace.
+        // The first point shows the direction of the trace.
         ctx.beginPath();
         ctx.arc(x0, y0, 3, 0, 2 * Math.PI);
         ctx.fill();
@@ -341,7 +314,6 @@
       ctx.strokeStyle = axis;
       circle(cx + trace[2 * marked] * unit, cy - trace[2 * marked + 1] * unit, 5);
     }
-    // The layer-2 markers: a ring at each marker's point on the Γ plane.
     ctx.strokeStyle = cssColor("--accent", "#0057b8");
     ctx.lineWidth = 1.5;
     for (const dot of markerDots) {
@@ -356,13 +328,6 @@
     el.dataset.points = String(trace.length / 2);
   }
 
-  /**
-   * The Γ-plane coordinates of a pointer event, relative to the chart's centre, with the chart's radius in pixels.
-   *
-   * @param event the pointer event on the canvas
-   *
-   * @return the coordinates, or null before the canvas exists
-   */
   function planeOf(event: { clientX: number; clientY: number }): { re: number; im: number; radius: number } | null {
     const el = canvas;
     if (el === null) {
@@ -374,11 +339,6 @@
     return { re: (event.clientX - bounds.left - cx) / unit, im: -(event.clientY - bounds.top - cy) / unit, radius: unit };
   }
 
-  /**
-   * The point nearest to the pointer, on the Γ plane; the cursor readout follows it.
-   *
-   * @param event the pointer event on the canvas
-   */
   function track(event: PointerEvent): void {
     const plane = planeOf(event);
     if (plane === null || values === null) {
@@ -387,7 +347,6 @@
     cursor = Math.hypot(plane.re, plane.im) > 1.1 * full ? -1 : nearestPoint(values, plane.re, plane.im);
   }
 
-  /** The id of the tile's own marker whose dot lies within ten pixels of the pointer's, or "" for none. */
   function markerAt(event: MouseEvent): string {
     const plane = planeOf(event);
     if (plane === null) {
@@ -409,7 +368,6 @@
     return best;
   }
 
-  /** Moves a marker to the trace point nearest to the pointer. */
   function placeAt(event: PointerEvent, id: string): void {
     const plane = planeOf(event);
     if (plane === null || values === null || Math.hypot(plane.re, plane.im) > 1.1 * full) {
@@ -422,11 +380,9 @@
     void measure.update(streamId, { markers: placeMarker(measure.of(streamId).markers, id, frequencies[index]) });
   }
 
-  /** A right click or the context-menu key: a new marker goes to the trace point nearest to the pointer. */
   function onContextMenu(event: MouseEvent): void {
     const plane = planeOf(event);
     const index = plane === null || values === null || Math.hypot(plane.re, plane.im) > 1.1 * full ? -1 : nearestPoint(values, plane.re, plane.im);
-    // A marker of one of the drawn traces stays on it.
     const hit = markerAt(event);
     const settings = measure.of(streamId);
     const live = traceOfMarker(frame, settings.markers.find((marker) => marker.id === hit), settings.traces, channels, [channel]);
@@ -463,12 +419,11 @@
     }
   }
 
-  // A click only picks a marker (on the press); it never places or moves one.
+  // A click only picks a marker, on the press.
   function onPointerUp(): void {
     dragId = "";
   }
 
-  /** Writes the active marker's x to the centre parameter, when the schema has a writable one and this client controls. */
   async function writeToCenter(x: number): Promise<void> {
     const parameter = writableParameter(schema, "spectrum.center");
     if (parameter === undefined) {
@@ -477,11 +432,9 @@
     try {
       await session.client.request("device.write", { device: session.deviceId, changes: [[parameter.id, x]] });
     } catch {
-      // the card's control button shows the state; a refused write needs no banner here
     }
   }
 
-  /** The keyboard moves on the frequency axis of the shown channel. */
   function onKeyDown(event: KeyboardEvent): void {
     const xs = frequencies;
     if (xs.length < 2) {
@@ -510,13 +463,6 @@
     }
   }
 
-  /**
-   * The cursor readout: the frequency and, on the Smith chart, the impedance R + jX, on the polar view |S| and its angle.
-   *
-   * @param index the point, −1 for none
-   *
-   * @return the text, empty without a point
-   */
   function readoutAt(index: number): string {
     if (values === null || index < 0 || index >= values.length / 2) {
       return "";
@@ -563,7 +509,6 @@
 
 <figure class="chart">
   <div bind:this={box} class="chart-box" data-stale={stale ? "true" : "false"}>
-    <!-- The chart is an interactive widget: a press picks and drags a marker, the arrows move it. -->
     <!-- svelte-ignore a11y_no_interactive_element_to_noninteractive_role -->
     <canvas
       bind:this={canvas}
@@ -589,12 +534,10 @@
         read={() => ({ min: 0, max: full, top: 0, height: size.height })}
         onSet={setRadius} onFit={() => setRadius({ min: 0, max: fitted(values) })} onAuto={() => setRadius("auto")} onReset={() => setRadius(null)} />
     {/if}
-    <!-- The overload and input badges sit in the chart's top-left corner. -->
     <PlotBadges {session} streamId={stream.id} />
     <ReadoutCorner rows={corner} />
   </div>
   <PlotMenu bind:this={menu} {session} streamId={stream.id} />
-  <!-- The cursor readout of the point under the cursor. -->
   <p class="readout" data-readout>{readout}</p>
   {#if showProvenance}
     <p class="provenance">{provenanceText}</p>

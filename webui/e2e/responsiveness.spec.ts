@@ -1,26 +1,18 @@
 import { expect, test, type Page } from "@playwright/test";
 import { boxOf, openSim, openGroup } from "./helpers";
 
-// The UI stays responsive while a fast stream runs. The sim's sweeps reach their 10 ms floor at sweep time 0.01, so the
-// spectrum stream runs at ~100 frames/s. Every wait stays within 10 s.
+// The sim's sweeps reach their 10 ms floor at sweep time 0.01: ~100 frames/s.
 
-// Each test holds fixed measurement windows of seconds on top of its setup, on a page that draws ~100 frames/s.
+// Each test holds fixed measurement windows of seconds on top of its setup.
 test.describe.configure({ timeout: 30_000 });
 
-/** The page globals the tests read: the app's debug marks and the test's own rAF counter. */
 interface MarkedWindow {
   __rfb_perf?: Record<string, { count: number; total: number; max: number }>;
   __rafCount?: number;
 }
 
-/**
- * Puts the sim into its fastest stream: the sweep time field is read-only while its auto switch is on, and the write
- * turns the auto switch off on its own.
- *
- * @param page the page to drive
- */
+/** The write turns the auto switch off on its own. */
 async function makeStreamFast(page: Page): Promise<void> {
-  // The sweep time controls live in the Sweep group.
   await openGroup(page, "Sweep");
   const auto = page.getByLabel("Sweep time auto");
   if (await auto.isChecked()) {
@@ -29,19 +21,13 @@ async function makeStreamFast(page: Page): Promise<void> {
   const sweepTime = page.getByLabel("Sweep time", { exact: true });
   await sweepTime.fill("0.01 s");
   await sweepTime.press("Enter");
-  // The field splits into mantissa and unit column: 0.01 s reads back as 10 ms.
   await expect
     .poll(async () => boxOf(page, "Sweep time"), { timeout: 10_000 })
     .toEqual({ value: "10", unit: "ms" });
 }
 
-/**
- * Puts the sweep time auto switch back on, so the device keeps its fast auto sweeps for the tests that follow.
- *
- * @param page the page to drive
- */
+/** For the tests that follow. */
 async function restoreAuto(page: Page): Promise<void> {
-  // The other test may have left another group open; openGroup keeps the open one open.
   await openGroup(page, "Sweep");
   const auto = page.getByLabel("Sweep time auto");
   if (!(await auto.isChecked())) {
@@ -50,8 +36,6 @@ async function restoreAuto(page: Page): Promise<void> {
 }
 
 test("a Center write shows its value within 200 ms while a fast stream runs", async ({ page }) => {
-  // The frames that reach the browser, to show the stream runs while the write is measured; the listener goes before
-  // the page connects, as the specs of sim.spec.ts do.
   let frames = 0;
   page.on("websocket", (ws) => {
     ws.on("framereceived", (frame) => {
@@ -63,8 +47,7 @@ test("a Center write shows its value within 200 ms while a fast stream runs", as
   await openSim(page);
   await makeStreamFast(page);
   await page.waitForTimeout(300);
-  // A setup write to a known value: the measured write must differ from what the field shows; Center lives in
-  // Frequency.
+  // The measured write must differ from what the field shows.
   await openGroup(page, "Frequency");
   const center = page.getByLabel("Center", { exact: true });
   await center.fill("98M");
@@ -73,8 +56,7 @@ test("a Center write shows its value within 200 ms while a fast stream runs", as
     .poll(async () => boxOf(page, "Center"), { timeout: 10_000 })
     .toEqual({ value: "98", unit: "MHz" });
   await center.fill("101M");
-  // The page times itself, from the key to the frame that shows the read-back: the mantissa "101" in the box, "MHz" in
-  // the unit column. A clock in the test's process would add its own round trips to the figure.
+  // The page times itself: a clock in the test's process would add its own round trips.
   await center.evaluate((input: HTMLInputElement) => {
     const unit = input.closest(".prow")?.querySelector(".unitcol");
     (window as unknown as { __shown: Promise<number> }).__shown = new Promise((resolve) => {
@@ -95,7 +77,6 @@ test("a Center write shows its value within 200 ms while a fast stream runs", as
   await center.press("Enter");
   const shownMs = await page.evaluate(() => (window as unknown as { __shown: Promise<number> }).__shown);
   expect(shownMs).toBeLessThan(200); // the 200 ms target
-  // The stream kept running at its fast rate while and after the write.
   await page.waitForTimeout(200);
   expect(frames).toBeGreaterThanOrEqual(5);
   await restoreAuto(page);
@@ -129,10 +110,10 @@ test("the plot redraws at most once per animation frame and only with the latest
       raf: w.__rafCount ?? 0,
     };
   });
-  // The plot mark counts the effect runs that reach the data, one per redraw; the rAF counter the animation frames.
-  expect(counts.decode).toBeGreaterThan(100); // the stream is fast: ~100 frames/s over 3 s
+  // The plot mark counts one per redraw, the rAF counter the animation frames.
+  expect(counts.decode).toBeGreaterThan(100); // ~100 frames/s over 3 s
   expect(counts.plot).toBeLessThanOrEqual(counts.raf + 20); // at most one redraw per animation frame
-  expect(counts.plot).toBeLessThan(counts.decode); // frames between two redraws are dropped, the newest drawn only
+  expect(counts.plot).toBeLessThan(counts.decode); // frames between two redraws are dropped
   expect(counts.plot).toBeGreaterThan(100); // and the plot does draw
   await restoreAuto(page);
 });

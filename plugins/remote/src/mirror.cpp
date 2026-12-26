@@ -1,6 +1,3 @@
-// What the remote server's messages say about the device: the decoding of its events and answers into the device model,
-// without any I/O.
-
 #include <algorithm>
 #include <limits>
 #include <utility>
@@ -17,7 +14,7 @@ device::Error malformed(std::string what) {
   return device::Error{.code = device::Code::io_error, .message = "the server sent " + std::move(what), .id = ""};
 }
 
-// A member of an object, or a null value when it is missing.
+// A null value when it is missing.
 json const &member(json const &object, std::string_view name) {
   static json const none;
   if(!object.is_object()) {
@@ -58,7 +55,7 @@ device::Level level_of(std::string_view name) {
   return name == "trace" ? device::Level::trace : device::Level::debug;
 }
 
-// The steady-clock time of an ISO 8601 UTC time of the server; an absurd one is held within a day of now.
+// Held within a day of now.
 SteadyTime steady_from_utc(std::chrono::system_clock::time_point utc) {
   constexpr std::chrono::hours day{24};
   auto const now = std::chrono::system_clock::now();
@@ -164,7 +161,7 @@ device::Result<Notice> Mirror::apply(json const &message) {
       return std::unexpected(malformed("a schema that does not decode: " + decoded.error().message));
     }
     std::string text = device::to_json(*decoded).dump(-1, ' ', false, json::error_handler_t::replace);
-    // The streams the other server computes (spectra of IQ) are not the device's: the server here computes its own.
+    // The server here computes its own spectra of IQ.
     std::erase_if(decoded->streams, [](device::Stream const &stream) { return !stream.source.empty(); });
     ++schema_events;
     if(text != schema_text) {

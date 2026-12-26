@@ -1,5 +1,5 @@
-// The recording and replaying streams: the file is JSON Lines, a header and then one object per write ("tx"), read ("rx") or event of the
-// device: "quiet" (one read finds nothing), "eof" (the port closes) and "error" (a call fails, with the message in "data").
+// JSON Lines: a header, then one object per write ("tx"), read ("rx") or event: "quiet" (one read finds nothing), "eof" (the
+// port closes) and "error" (a call fails, the message in "data").
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -23,30 +23,16 @@ constexpr std::string_view header_key = "rfbench_serial_recording";
 constexpr int format_version = 1;
 constexpr std::size_t shown_size = 80;
 constexpr std::string_view hex_digits = "0123456789abcdef";
-// One hexadecimal digit is 4 bits of a byte.
 constexpr std::uint32_t hex_digit_bits = 4;
 constexpr std::uint32_t hex_digit_mask = 0xFU;
 
-/**
- * Quotes bytes for a message: escaped, cut at a length that fits a line.
- *
- * @param data the bytes
- *
- * @return the JSON string of them, with invalid UTF-8 replaced
- */
+/** Escaped, cut to a length that fits a line, invalid UTF-8 replaced. */
 [[nodiscard]] std::string quote_text(std::string_view data) {
   bool const cut = data.size() > shown_size;
   std::string const text = nlohmann::json(std::string{data.substr(0, shown_size)}).dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
   return cut ? text + "..." : text;
 }
 
-/**
- * Writes bytes as a hexadecimal string.
- *
- * @param data the bytes
- *
- * @return two digits per byte
- */
 [[nodiscard]] std::string to_hex(std::string_view data) {
   std::string text;
   for(char const byte : data) {
@@ -56,13 +42,7 @@ constexpr std::uint32_t hex_digit_mask = 0xFU;
   return text;
 }
 
-/**
- * Reads bytes from a hexadecimal string.
- *
- * @param text two digits per byte
- *
- * @return the bytes, or nothing when the text is not hexadecimal
- */
+/** Nothing when the text is not hexadecimal. */
 [[nodiscard]] std::optional<std::string> from_hex(std::string_view text) {
   if(text.size() % 2 != 0) {
     return std::nullopt;
@@ -79,7 +59,6 @@ constexpr std::uint32_t hex_digit_mask = 0xFU;
   return data;
 }
 
-// Passes every call to the stream it wraps and appends what succeeded to the file.
 class Recorder final : public Stream {
 public:
   Recorder(std::unique_ptr<Stream> inner, std::ofstream file) : inner{std::move(inner)}, file{std::move(file)} {}
@@ -112,23 +91,14 @@ private:
   // NOLINTNEXTLINE(cppcoreguidelines-avoid-const-or-ref-data-members): the recording's zero point is fixed when it opens and never moves again
   std::chrono::steady_clock::time_point const start = std::chrono::steady_clock::now();
 
-  /**
-   * Appends the event of a failure, unless it is a timeout.
-   *
-   * @param error what the stream reported
-   */
+  /** Not of a timeout. */
   void append_failure(Error const &error) {
     if(error.status != Status::timeout) {
       append(error.status == Status::disconnected ? "eof" : "error", error.message);
     }
   }
 
-  /**
-   * Appends one line and flushes it, so that a crash loses nothing.
-   *
-   * @param direction "tx", "rx", "eof" or "error"
-   * @param data the bytes
-   */
+  /** Flushed, so that a crash loses nothing. */
   void append(std::string_view direction, std::string_view data) {
     double const seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     nlohmann::ordered_json line{{"t", std::round(seconds * 1e6) / 1e6}, {"dir", direction}, {"data", std::string{data}}};
@@ -144,17 +114,14 @@ private:
   }
 };
 
-// What a recording has at a point: the driver's write, the device's reply, a read that finds nothing, a closed port, a failing call.
 enum class Kind : std::uint8_t { write, read, quiet, eof, error };
 
-// One event of a recording.
 struct Event {
   Kind kind;
   std::string data;
   std::size_t line;
 };
 
-// Serves a recording to the driver that made it.
 class Replay final : public Stream {
 public:
   explicit Replay(std::vector<Event> events) : events{std::move(events)} {}
@@ -205,11 +172,7 @@ private:
   std::vector<Event> events;
   std::size_t next = 0;
 
-  /**
-   * Tells what a call finds when the recording is at an end or a failure: these events stay, so every later call finds them too.
-   *
-   * @return the error, or nothing when the recording goes on
-   */
+  /** These events stay, so every later call finds them too. */
   [[nodiscard]] std::optional<Error> ended() const {
     if(next == events.size()) {
       return std::nullopt;
@@ -224,11 +187,6 @@ private:
     return std::nullopt;
   }
 
-  /**
-   * Describes the event that the driver's next call must match.
-   *
-   * @return the text for a message
-   */
   [[nodiscard]] std::string describe_next() const {
     if(next == events.size()) {
       return "nothing more";
@@ -238,25 +196,11 @@ private:
   }
 };
 
-/**
- * Makes an error of a recording that cannot be read.
- *
- * @param message what is wrong
- *
- * @return the error
- */
 [[nodiscard]] std::unexpected<Error> unreadable(std::string message) {
   return std::unexpected{Error{.status = Status::failed, .message = std::move(message)}};
 }
 
-/**
- * Decodes one recording line into its event: the data or hex of a tx or rx line, the fixed data of quiet, eof or error.
- *
- * @param json the parsed line
- * @param line the line's number, which the event carries
- *
- * @return the event, or nothing when the dir is none of those
- */
+/** Nothing when the dir is none of the kinds. The event carries the line's number. */
 [[nodiscard]] std::optional<Event> event_from_line(nlohmann::json const &json, std::size_t line) {
   std::string const direction = json.value("dir", "");
   std::optional<std::string> data;

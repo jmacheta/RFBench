@@ -1,11 +1,6 @@
 import { expect, test as base, type Page } from "@playwright/test";
 import { card, OwnServer, showRail } from "./helpers";
 
-// The transducer chain on the sim analyzer: a factor added in the Measure chip moves the trace and is named in the
-// provenance line, a table that covers part of the window leaves a gap and a warning, and an antenna factor file turns
-// the axis into dBµV/m. The spec runs its own server; every test fails on a console error, a page error or an error
-// banner.
-
 const server = new OwnServer(19130);
 const address = "sim:analyzer";
 
@@ -37,7 +32,6 @@ test.afterEach(async ({ page }) => {
   await server.stop();
 });
 
-/** Opens the sim and the page on it, with the Measure chip's Transducers section open. */
 async function openTransducers(page: Page): Promise<void> {
   const [device] = await server.open(address);
   await page.goto(`/#/device/${device}`);
@@ -82,7 +76,6 @@ test("an imported antenna factor turns the axis into dBµV/m, in the light and t
   }
 });
 
-/** Types a value into one field of the factor T1 and commits it. */
 async function setField(page: Page, field: string, value: string): Promise<void> {
   const input = page.getByLabel(`T1 ${field}`);
   await input.fill(value);

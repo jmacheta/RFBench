@@ -1,6 +1,3 @@
-// The write and the action of the tinySA device: the entries with their coercion, clamping and read-back, the report's
-// changed values, and the single_sweep action.
-
 #include "tinysa_internal.hpp"
 
 #include <algorithm>
@@ -25,23 +22,21 @@ WriteResult rejected(Id const &id, std::string message) {
   return WriteResult{.id = id, .outcome = Outcome::rejected, .value = Value{}, .message = std::move(message)};
 }
 
-// Applied, or coerced when what was taken differs from what was written; the value is filled in as the report is made.
+// The value is filled in as the report is made.
 WriteResult accepted(Id const &id, bool coerced) {
   return WriteResult{.id = id, .outcome = coerced ? Outcome::coerced : Outcome::applied, .value = Value{}, .message = ""};
 }
 
-// True when the device took the entry's command.
 bool taken(Result<WriteResult> const &result) { return result.has_value() && result->outcome != Outcome::rejected; }
 
-// A written number inside the parameter's range: what is outside is coerced to the nearest limit.
+// Coerced to the nearest limit.
 double fit(Parameter const &parameter, double wanted) {
   return parameter.ranges.empty() ? wanted : std::clamp(wanted, parameter.ranges.front().min, parameter.ranges.front().max);
 }
 
 } // namespace
 
-// Sends the one command of a write entry: taken, or rejected when the device answered `?` or its usage line; an error
-// when the call itself could not go on.
+// Rejected when the device answered `?` or its usage line; an error when the call itself could not go on.
 Result<WriteResult> TinySaDevice::send_entry(Id const &id, std::string const &command, bool coerced, WriteState &state) {
   auto const body = ask(command, state.progress);
   if(body.has_value()) {
@@ -56,7 +51,6 @@ Result<WriteResult> TinySaDevice::send_entry(Id const &id, std::string const &co
   return std::unexpected(body.error());
 }
 
-// Reads back what the changes can affect; the device's answer is the value.
 Result<void> TinySaDevice::read_back_entries(WriteState &state, Progress &progress) {
   if(state.read_back_rbw) {
     if(auto const error = refresh_rbw(progress); !error.has_value()) {
@@ -107,14 +101,14 @@ Result<WriteResult> TinySaDevice::write_rbw(Parameter const &parameter, double w
   return result;
 }
 
-// The mode entry: the device switches between the two modes, each with a schema of its own.
+// Each mode has a schema of its own.
 Result<WriteResult> TinySaDevice::write_mode(std::string const &wanted, WriteState &state) {
   auto const before = std::pair{in_generator_mode(), level_range_dbm};
   auto result = send_entry("mode", wanted == "analyzer" ? "mode low input" : "mode low output", false, state);
   if(!taken(result)) {
     return result;
   }
-  mode = wanted; // the copy answers: the device prints no mode
+  mode = wanted; // the device prints no mode
   current_schema = build_schema();
   forget_reset_settings();
   state.read_back_rbw = true;
@@ -138,7 +132,7 @@ Result<WriteResult> TinySaDevice::write_mode(std::string const &wanted, WriteSta
   return result;
 }
 
-// The usage line of `modulation` lists the words the firmware takes; a firmware with ctcss prints its state.
+// The usage line lists the words the firmware takes; a firmware with ctcss prints its state.
 Result<void> TinySaDevice::refresh_modulations(Progress &progress) {
   auto const usage = ask("modulation", progress);
   if(!usage.has_value()) {
@@ -159,8 +153,7 @@ Result<void> TinySaDevice::refresh_ctcss(Progress &progress) {
   return {};
 }
 
-// The burst period and on time: the device keeps the on time a microsecond inside the period and moves it without saying,
-// so the plugin does the same with what it knows.
+// The device keeps the on time a microsecond inside the period and moves it without saying, so the plugin does the same.
 Result<WriteResult> TinySaDevice::write_burst_time(Parameter const &parameter, double wanted, WriteState &state) {
   bool const on_time = parameter.id == "generator.modulation.on_time";
   double sent = fit(parameter, wanted);
@@ -175,8 +168,8 @@ Result<WriteResult> TinySaDevice::write_burst_time(Parameter const &parameter, d
   return result;
 }
 
-// The generator's frequency sweep is the device's sweep window in the generator mode; the device moves the other edge as it
-// needs, so the window is read back. The analyzer's window copy stays: every scan carries its own.
+// The generator's sweep is the device's sweep window in that mode, and the device moves the other edge as it needs: it is
+// read back. The analyzer's copy stays, as every scan carries its own.
 Result<WriteResult> TinySaDevice::write_generator_sweep(Parameter const &parameter, double wanted, WriteState &state) {
   double const sent = std::round(fit(parameter, wanted));
   auto const edge = parameter.id.substr(std::string_view{"generator.sweep."}.size());
@@ -198,16 +191,16 @@ Result<WriteResult> TinySaDevice::write_generator_sweep(Parameter const &paramet
 
 Result<WriteResult> TinySaDevice::write_generator_output(bool wanted, WriteState &state) {
   auto result = send_and_keep("generator.output", wanted ? "output on" : "output off", false, generator_output, wanted, state);
-  // The device may have taken a switch-on whose reply was lost: it is not left emitting. An off that is not confirmed is
-  // not off: the output reads on. The switch-on's error is the one to report.
+  // The device may have taken a switch-on whose reply was lost: it is not left emitting. An off that is not confirmed leaves
+  // the output reading on.
   if(!result.has_value() && wanted && !generator_output) {
     generator_output = !ask("output off", state.progress).has_value();
   }
   return result;
 }
 
-// The calibration output is an RF output the device prints no state of. A switch-on whose reply does not come is followed by
-// an off; an off that is not confirmed leaves the output reading on.
+// The device prints no state of it. A switch-on without a reply is followed by an off; an off that is not confirmed leaves
+// the output reading on.
 Result<WriteResult> TinySaDevice::write_calibration_output(std::string const &wanted, WriteState &state) {
   auto result = send_and_keep("calibration.output", "caloutput " + wanted, false, calibration_output, wanted, state);
   if(!result.has_value() && wanted != "off") {
@@ -266,7 +259,7 @@ Result<WriteResult> TinySaDevice::write_channel_width(Parameter const &parameter
   return result;
 }
 
-// A number entry, already checked to be finite.
+// Already checked to be finite.
 Result<WriteResult> TinySaDevice::apply_number(Parameter const &parameter, double wanted, WriteState &state) {
   Id const &id = parameter.id;
   double const chosen = fit(parameter, wanted);
@@ -299,7 +292,7 @@ Result<WriteResult> TinySaDevice::apply_number(Parameter const &parameter, doubl
     auto result = send_entry(id, "trace reflevel " + format_plain(wanted), false, state);
     if(taken(result)) {
       state.read_back_trace = true;
-      state.round_check.emplace_back(state.index, wanted); // the device reads the level back unchanged, checked all the same
+      state.round_check.emplace_back(state.index, wanted);
     }
     return result;
   }
@@ -337,7 +330,6 @@ Result<WriteResult> TinySaDevice::apply_number(Parameter const &parameter, doubl
   return write_unreported(parameter, wanted, state);
 }
 
-// The whole counts: the bursts a trigger starts and the samples of a point.
 Result<WriteResult> TinySaDevice::write_count(Parameter const &parameter, double wanted, WriteState &state) {
   auto const whole = std::llround(fit(parameter, wanted));
   bool const coerced = static_cast<double>(whole) != wanted;
@@ -351,7 +343,7 @@ Result<WriteResult> TinySaDevice::write_count(Parameter const &parameter, double
   return result;
 }
 
-// The numbers the device does not report: the plugin's copy answers.
+// The plugin's copy answers.
 Result<WriteResult> TinySaDevice::write_unreported(Parameter const &parameter, double wanted, WriteState &state) {
   Id const &id = parameter.id;
   double const chosen = fit(parameter, wanted);
@@ -386,7 +378,7 @@ Result<WriteResult> TinySaDevice::write_unreported(Parameter const &parameter, d
   return result;
 }
 
-// A choice entry, already checked to be one of the schema's choices.
+// Already checked against the schema's choices.
 Result<WriteResult> TinySaDevice::apply_choice(Id const &id, std::string const &wanted, WriteState &state) {
   if(id == "mode") {
     return write_mode(wanted, state);
@@ -397,7 +389,7 @@ Result<WriteResult> TinySaDevice::apply_choice(Id const &id, std::string const &
   if(id == "calibration.output") {
     return write_calibration_output(wanted, state);
   }
-  // The word-taking settings: the device takes the word silently, the plugin's copy answers.
+  // The device takes the word silently, so the plugin's copy answers.
   struct Setting {
     std::string_view id;
     std::string_view command;
@@ -424,7 +416,7 @@ Result<WriteResult> TinySaDevice::apply_choice(Id const &id, std::string const &
     state.schema_changed = takes_burst;
   }
   if(taken(result) && id == "trace[1].mode") {
-    state.read_back_calc = true; // the device prints the mode in caps; the read-back is the value
+    state.read_back_calc = true; // the read-back is the value
   }
   return result;
 }
@@ -468,7 +460,7 @@ Result<WriteResult> TinySaDevice::apply_boolean(Id const &id, bool wanted, Write
   return result;
 }
 
-// The write of one non-window entry against the current schema; an error ends the whole write.
+// An error ends the whole write.
 Result<WriteResult> TinySaDevice::apply_entry(Id const &id, Value const &value, WriteState &state) {
   if(auto reason = check_change(current_schema.parameters, id, value); reason.has_value()) {
     return rejected(id, std::move(*reason));
@@ -483,8 +475,7 @@ Result<WriteResult> TinySaDevice::apply_entry(Id const &id, Value const &value, 
   return apply_number(parameter, as_number(value).value_or(0), state); // check_change left only numbers
 }
 
-// Fills the entries' values: as read back for the taken ones, the one held for a rejected one; what the device rounds
-// differently is coerced.
+// What the device rounds differently is coerced.
 void TinySaDevice::report_read_back_values(WriteState &state) {
   for(WriteResult &result : state.results) {
     if(result.outcome != Outcome::rejected || find_parameter(current_schema.parameters, result.id) != nullptr) {
@@ -498,7 +489,7 @@ void TinySaDevice::report_read_back_values(WriteState &state) {
   }
 }
 
-// The values the write changed, into the report; true when a shaping value moved.
+// True when a shaping value moved.
 bool TinySaDevice::collect_changes(Values const &before, WriteReport &report) {
   bool shapes_changed = false;
   for(auto const &[id, old_value] : before) {
@@ -515,7 +506,7 @@ bool TinySaDevice::collect_changes(Values const &before, WriteReport &report) {
   return shapes_changed;
 }
 
-// The window entries of a write: sent as one window, or all rejected.
+// Sent as one window, or all rejected.
 Result<void> TinySaDevice::apply_window(Values const &changes, WindowPlan const &window, WriteState &state) {
   if(find_parameter(current_schema.parameters, "sweep.start") == nullptr) { // the mode has no window
     for(std::size_t const index : window.indices) {
@@ -524,8 +515,7 @@ Result<void> TinySaDevice::apply_window(Values const &changes, WindowPlan const 
     }
     return {};
   }
-  // The derived window stays inside the model range (place_window_entry clamps it), so only the type and the negative
-  // span can still reject the write.
+  // place_window_entry keeps the window inside the model range, so only these can still reject it.
   if(!window.valid_types || window.rejected || window.nonfinite) {
     reject_window_entries(changes, window, state.results);
     return {};
@@ -540,8 +530,7 @@ Result<void> TinySaDevice::apply_window(Values const &changes, WindowPlan const 
       return std::unexpected(again.error());
     }
   }
-  // The window lets the device recompute the auto RBW from the span and the sweep time from the span and RBW: both read
-  // back once per write, whether or not the batch carried their own entry.
+  // The device recomputes the auto RBW and the sweep time from the span.
   state.read_back_rbw = true;
   state.read_back_sweep_time = true;
   for(std::size_t const index : window.indices) {
@@ -560,10 +549,10 @@ Result<WriteReport> TinySaDevice::write(Values const &changes, Progress &progres
   for(auto const &[id, value] : changes) {
     results.push_back(rejected(id, "not applied"));
   }
-  std::vector<std::pair<std::size_t, double>> round_check; // entries whose device read-back may differ (coerced)
+  std::vector<std::pair<std::size_t, double>> round_check; // entries whose device read-back may differ
   WriteState state{.results = results, .round_check = round_check, .progress = progress};
 
-  // The values of the mode's parameters now; the report compares them afterwards.
+  // The report compares them afterwards.
   Values before;
   for(Id const &id : readable_ids(current_schema)) {
     before.emplace_back(id, value_of(id));
@@ -579,9 +568,8 @@ Result<WriteReport> TinySaDevice::write(Values const &changes, Progress &progres
     return {};
   };
 
-  // The window entries set one candidate, applied in request order, and go to the device ahead of the other entries: a
-  // window change makes the device raise a sweeptime below the new span's minimum. A mode entry written before them
-  // goes first, since the window belongs to the mode.
+  // Ahead of the other entries: a window change makes the device raise a sweeptime below the new span's minimum. A mode entry
+  // written before them goes first, since the window belongs to the mode.
   WindowPlan const window = plan_window(changes);
   std::size_t const first_window = window.indices.empty() ? 0 : window.indices.front();
   auto const goes_first = [&](std::size_t index) { return index < first_window && changes[index].first == "mode"; };
@@ -612,8 +600,8 @@ Result<WriteReport> TinySaDevice::write(Values const &changes, Progress &progres
   report_read_back_values(state);
   bool const shapes_changed = collect_changes(before, report);
   if(shapes_changed) {
-    ++settings_sequence;   // the counter moves with every shaping change
-    pending_frame.reset(); // a write that shapes data drops the pending frame
+    ++settings_sequence;
+    pending_frame.reset();
   }
   report.schema_changed = state.schema_changed;
   report.results = std::move(results);
@@ -621,8 +609,7 @@ Result<WriteReport> TinySaDevice::write(Values const &changes, Progress &progres
   return report;
 }
 
-// `capture` prints the screen's pixels after the echo, then the prompt. The pixels are binary and may hold the prompt's
-// bytes, so the reply is complete when it has its length.
+// The pixels are binary and may hold the prompt's bytes, so the reply is complete when it has its length.
 Result<Bytes> TinySaDevice::capture_screen(Progress &progress) {
   bool const basic = model == Model::basic;
   std::uint32_t const width = basic ? basic_screen_width : ultra_screen_width;

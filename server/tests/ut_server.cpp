@@ -1,6 +1,3 @@
-// The server core's tests: a DeviceManager with the sim module on real time, clients that talk to it through connect,
-// request and their send queue.
-
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -41,24 +38,13 @@ using rfbench::server::DeviceManager;
 using rfbench::server::SendQueue;
 namespace device = rfbench::device;
 
-// Every wait of a test ends here; the manager answers far inside it.
 constexpr auto limit = std::chrono::seconds(5);
 
-// One message a client received: a text message or an encoded frame.
 struct Message {
   nlohmann::json text;
   std::shared_ptr<std::string const> frame;
 };
 
-/**
- * Waits for the next message of a client.
- *
- * @param manager the manager the client is connected to
- * @param client the client
- * @param timeout at most this long
- *
- * @return the message, or nullopt when nothing came
- */
 std::optional<Message> next_message(DeviceManager &manager, ClientId const &client, std::chrono::milliseconds timeout = limit) {
   auto const queue = manager.queue(client);
   if(queue == nullptr) {
@@ -77,15 +63,6 @@ std::optional<Message> next_message(DeviceManager &manager, ClientId const &clie
   return message;
 }
 
-/**
- * Collects the text messages of a client until one answers the request with the given id.
- *
- * @param manager the manager
- * @param client the client
- * @param id the id of the request
- *
- * @return the messages in the order they arrived, the answer last
- */
 std::vector<nlohmann::json> texts_until(DeviceManager &manager, ClientId const &client, int id) {
   std::vector<nlohmann::json> seen;
   for(;;) {
@@ -104,16 +81,6 @@ std::vector<nlohmann::json> texts_until(DeviceManager &manager, ClientId const &
   return seen;
 }
 
-/**
- * Waits for the answer of one request, skipping the events that come with it.
- *
- * @param manager the manager
- * @param client the client
- * @param id the id of the request
- * @param timeout at most this long
- *
- * @return the message with that id, or nullopt when it did not come
- */
 std::optional<nlohmann::json> wait_answer(DeviceManager &manager, ClientId const &client, int id, std::chrono::milliseconds timeout = limit) {
   auto const end = std::chrono::steady_clock::now() + timeout;
   for(;;) {
@@ -132,16 +99,7 @@ std::optional<nlohmann::json> wait_answer(DeviceManager &manager, ClientId const
   }
 }
 
-/**
- * Waits for the parameters of the next event of one name, skipping everything else.
- *
- * @param manager the manager
- * @param client the client
- * @param name the event name
- * @param timeout at most this long
- *
- * @return the parameters, or nullopt when the event did not come
- */
+/** Skips everything else; nullopt when the event did not come. */
 std::optional<nlohmann::json> wait_event(DeviceManager &manager, ClientId const &client, std::string_view name,
                                          std::chrono::milliseconds timeout = limit) {
   auto const end = std::chrono::steady_clock::now() + timeout;
@@ -162,15 +120,13 @@ std::optional<nlohmann::json> wait_event(DeviceManager &manager, ClientId const 
   }
 }
 
-// The header JSON of one encoded frame message: a uint32 little-endian length, the JSON header, the padding and the
-// channels.
+// A uint32 little-endian length, the JSON header, the padding and the channels.
 nlohmann::json frame_header(std::shared_ptr<std::string const> const &frame) {
   std::uint32_t length = 0;
   std::memcpy(&length, frame->data(), sizeof(length));
   return nlohmann::json::parse(std::string_view{frame->data() + sizeof(length), length});
 }
 
-// The header of the next frame whose header `wanted` accepts, or nullopt when no such frame came within the limit.
 std::optional<nlohmann::json> wait_frame_header(DeviceManager &manager, ClientId const &client,
                                                 std::function<bool(nlohmann::json const &)> const &wanted) {
   auto const end = std::chrono::steady_clock::now() + limit;
@@ -187,7 +143,6 @@ std::optional<nlohmann::json> wait_frame_header(DeviceManager &manager, ClientId
   return std::nullopt;
 }
 
-// The client helpers every fixture shares; each fixture builds its own manager.
 class ManagerTest : public ::testing::Test {
 protected:
   void TearDown() override { manager.reset(); }
@@ -196,7 +151,6 @@ protected:
     return nlohmann::json{{"id", id}, {"method", method}, {"params", std::move(params)}};
   }
 
-  // A client that said hello.
   ClientId hello() {
     ClientId const client = manager->connect();
     int const id = ++next_id;
@@ -205,7 +159,7 @@ protected:
     return client;
   }
 
-  // Opens a device and answers with its id, or the empty string when the open failed.
+  // The empty string when the open failed.
   std::string open_device(ClientId const &client, std::string const &address) {
     int const id = ++next_id;
     manager->request(client, request(id, "device.open", {{"address", address}}));
@@ -217,7 +171,6 @@ protected:
     return (*answer)["result"].value("device", std::string{});
   }
 
-  // Watches a device.
   void watch(ClientId const &client, std::string const &device) {
     int const id = ++next_id;
     manager->request(client, request(id, "device.watch", {{"device", device}}));
@@ -230,7 +183,6 @@ protected:
 
 std::vector<float> frame_levels(std::string const &frame); // defined with the spectrum tests
 
-// A manager over the plugin directory the build puts the modules in.
 class Server : public ManagerTest {
 protected:
   void SetUp() override {
@@ -245,7 +197,6 @@ TEST_F(Server, HelloMustComeFirst) {
   ASSERT_TRUE(before_hello.has_value());
   EXPECT_EQ((*before_hello)["error"]["code"], "bad_request");
 
-  // A message without an id or a method is answered with the id null.
   manager->request(client, nlohmann::json{{"method", "devices.list"}});
   auto const without_id = next_message(*manager, client, std::chrono::milliseconds(500));
   ASSERT_TRUE(without_id.has_value());
@@ -273,7 +224,7 @@ TEST_F(Server, DiscoverListsTheSimAnalyzer) {
   auto const answer = wait_answer(*manager, client, 2);
   ASSERT_TRUE(answer.has_value());
   ASSERT_TRUE(answer->contains("result")) << answer->dump();
-  // Other modules in the directory may find real devices; only the sim entry is checked.
+  // Other modules in the directory may find real devices.
   bool found = false;
   for(auto const &device : (*answer)["result"]["devices"]) {
     if(device["address"] != "sim:analyzer") {
@@ -327,7 +278,7 @@ TEST_F(Server, DiscoverOrderIsSortedAndStable) {
 
 TEST_F(Server, DevicesListIsSortedByAddressNotById) {
   ClientId const client = hello();
-  // Opened in the reverse order of their addresses: the list follows the addresses, not the ids.
+  // In the reverse order of their addresses: the list follows the addresses, not the ids.
   std::string const second = open_device(client, "sim:analyzer?seed=2");
   std::string const first = open_device(client, "sim:analyzer?seed=1");
   ASSERT_FALSE(first.empty());
@@ -346,7 +297,7 @@ TEST_F(Server, OpeningAnOpenAddressReturnsItsId) {
   ClientId const client = hello();
   std::string const first = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(first.empty());
-  // Opened before any discovery, the device has no serial and takes the sim plugin's counter id.
+  // Without a discovery there is no serial, so the plugin's counter names the device.
   EXPECT_EQ(first, "sim_1");
 
   manager->request(client, request(3, "device.open", {{"address", "sim:analyzer?speed=1000"}}));
@@ -365,10 +316,9 @@ TEST_F(Server, OpeningAnOpenAddressReturnsItsId) {
 
 TEST_F(Server, DevicesListCarriesTheSerial) {
   ClientId const client = hello();
-  // Id 3 keeps the discover request clear of the id open_device takes from the fixture counter.
+  // Id 3 keeps clear of the id open_device takes from the fixture counter.
   manager->request(client, request(3, "devices.discover"));
   ASSERT_TRUE(wait_answer(*manager, client, 3).has_value());
-  // The open device carries the label and serial of the discovery entry it was opened from.
   std::string const device = open_device(client, "sim:analyzer");
   ASSERT_FALSE(device.empty());
 
@@ -416,7 +366,7 @@ TEST_F(Server, TheControllerWritesAndGetsValuesBeforeTheResponse) {
   EXPECT_EQ(answer["result"]["results"][0]["value"], 1000.0);
   EXPECT_GT(answer["result"]["settings_sequence"].get<std::uint64_t>(), 1U);
 
-  // The values the runner emitted for the write, with the new RBW, came before the answer.
+  // The values with the new RBW come before the answer.
   bool values_first = false;
   for(std::size_t i = 0; i + 1 < answers.size(); ++i) {
     if(answers[i].value("event", std::string{}) == "device.values" && answers[i]["params"]["values"].contains("rbw") &&
@@ -428,7 +378,7 @@ TEST_F(Server, TheControllerWritesAndGetsValuesBeforeTheResponse) {
   EXPECT_TRUE(values_first);
 }
 
-// The seconds since the epoch of the protocol's ISO 8601 UTC times; the civil date is Hinnant's algorithm inverted.
+// The civil date is Hinnant's algorithm inverted.
 std::int64_t epoch_seconds(std::string const &text) {
   auto const part = [&text](std::size_t from, std::size_t width) { return std::stoll(text.substr(from, width)); };
   auto const year = part(0, 4);
@@ -443,10 +393,8 @@ std::int64_t epoch_seconds(std::string const &text) {
   return (days * 86400) + (part(11, 2) * 3600) + (part(14, 2) * 60) + part(17, 2);
 }
 
-// The seconds since the epoch of std::chrono::system_clock::now().
 std::int64_t epoch_now() { return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count(); }
 
-// A device.values that carries the given parameter.
 std::optional<nlohmann::json> wait_values_of(DeviceManager &manager, ClientId const &client, std::string_view parameter,
                                              std::chrono::milliseconds timeout = limit) {
   auto const end = std::chrono::steady_clock::now() + timeout;
@@ -473,8 +421,7 @@ TEST_F(Server, AWatchersReadIsAnsweredFromTheCache) {
   watch(watcher, device);
   ASSERT_TRUE(wait_event(*manager, watcher, "device.schema").has_value());
 
-  // The write moves the noise floor with the RBW and reports it in changed: the answer carries it, the watchers hear
-  // it, and the cache the watcher's read is answered from holds it.
+  // The write moves the noise floor with the RBW.
   manager->request(controller,
                    request(6, "device.write", {{"device", device}, {"changes", nlohmann::json::array({nlohmann::json::array({"rbw", 100000.0})})}}));
   auto const answer = wait_answer(*manager, controller, 6);
@@ -519,7 +466,6 @@ TEST_F(Server, TwoClientsWriteAtOnceTheLastWriteWinsAndBothSeeIt) {
     ASSERT_TRUE(messages.back().contains("result")) << messages.back().dump();
     EXPECT_EQ(messages.back()["result"]["results"][0]["outcome"], "applied");
   }
-  // The first client hears the second's change too.
   std::optional<nlohmann::json> heard = wait_values_of(*manager, first, "rbw");
   while(heard.has_value() && (*heard)["values"]["rbw"] != 3000.0) {
     heard = wait_values_of(*manager, first, "rbw");
@@ -630,7 +576,6 @@ TEST_F(Server, ARefreshUpdatesTheCacheAndOtherWatchers) {
   ASSERT_TRUE(fresh->contains("result")) << fresh->dump();
   auto const from_device = (*fresh)["result"]["values"]["noise_floor"].get<double>();
 
-  // The watcher hears the value the read found and the cache holds it from then on.
   auto const updated = wait_values_of(*manager, watcher, "noise_floor");
   ASSERT_TRUE(updated.has_value());
   EXPECT_EQ((*updated)["values"]["noise_floor"].get<double>(), from_device);
@@ -642,14 +587,13 @@ TEST_F(Server, ARefreshUpdatesTheCacheAndOtherWatchers) {
 }
 
 TEST_F(Server, TheFrameHeaderCarriesTheInputWarning) {
-  // The server compares the frame's highest `dBm` level with the device's maximum and carries the warning in the
-  // frame's header; the sim's maximum is +20 dBm.
+  // The sim's maximum is +20 dBm.
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
   watch(client, device);
 
-  // The default tone at −40 dBm stands below the near band: the frames carry no `input_warning`.
+  // The default tone is at −40 dBm.
   auto const clean = wait_frame_header(*manager, client, [](nlohmann::json const &) { return true; });
   ASSERT_TRUE(clean.has_value());
   EXPECT_FALSE(clean->contains("input_warning"));
@@ -663,7 +607,7 @@ TEST_F(Server, TheFrameHeaderCarriesTheInputWarning) {
     return [state](nlohmann::json const &header) { return header.contains("input_warning") && header["input_warning"]["state"] == state; };
   };
 
-  // A tone 5 dB below the maximum warns `near` with the frame's level and the device's maximum.
+  // 5 dB below the maximum.
   write(6, 15.0);
   auto const near = wait_frame_header(*manager, client, with_state("near"));
   ASSERT_TRUE(near.has_value()) << "no near-warning frame arrived";
@@ -672,7 +616,6 @@ TEST_F(Server, TheFrameHeaderCarriesTheInputWarning) {
   EXPECT_GE(level, 10.0);
   EXPECT_LT(level, 20.0);
 
-  // A tone at or above the maximum warns `over`.
   write(7, 30.0);
   auto const over = wait_frame_header(*manager, client, with_state("over"));
   ASSERT_TRUE(over.has_value()) << "no over-warning frame arrived";
@@ -764,13 +707,11 @@ TEST(SendQueue, QueuedValuesAreMergedPerId) {
   EXPECT_EQ(text["params"]["values"].size(), 2U);
   EXPECT_EQ(text["params"]["values"]["rbw"], 2.0);
 
-  // A message of another device is not merged into it.
   queue.push_text(values("d2", {{"rbw", 3.0}}));
   auto const second = queue.pop(std::chrono::milliseconds(100));
   ASSERT_TRUE(second.has_value());
   EXPECT_EQ(std::get<nlohmann::json>(*second)["params"]["device"], "d2");
 
-  // A frame waits per stream and a stream the client set to none gets none.
   queue.set_streams("d1", {{"spectrum", "latest"}, {"rx", "none"}});
   auto const bytes = [](std::string const &what) { return std::make_shared<std::string const>(what); };
   queue.push_frame("d1", "rx", bytes("dropped"));
@@ -783,7 +724,6 @@ TEST(SendQueue, QueuedValuesAreMergedPerId) {
 }
 
 TEST(SendQueue, ANoneStreamDropsTheFrameItAlreadyHolds) {
-  // A stream set to none gets no frames, not even one already waiting.
   SendQueue queue;
   queue.set_streams("d1", {{"spectrum", "latest"}});
   queue.push_frame("d1", "spectrum", std::make_shared<std::string const>("held"));
@@ -791,7 +731,7 @@ TEST(SendQueue, ANoneStreamDropsTheFrameItAlreadyHolds) {
   EXPECT_FALSE(queue.pop(std::chrono::milliseconds(10)).has_value());
 }
 
-// Pops the queued frame and returns its bytes, "" when no frame waits.
+// "" when no frame waits.
 std::string pop_frame(SendQueue &queue) {
   auto const out = queue.pop(std::chrono::milliseconds(0));
   return out.has_value() ? *std::get<rfbench::server::EncodedFrame>(*out) : std::string{};
@@ -807,7 +747,7 @@ void push_numbered(SendQueue &queue, std::string const &stream, std::size_t coun
 }
 
 TEST(SendQueue, AnAllStreamKeepsItsFramesInOrderAndDropsTheOldestPast1024) {
-  // The client never pops while the frames come in: a blocked client.
+  // The client never pops while the frames come in.
   SendQueue queue;
   queue.set_streams("d1", {{"rx", "all"}});
   push_numbered(queue, "rx", SendQueue::all_max_frames + 3);
@@ -859,7 +799,6 @@ TEST_F(Server, TwoClientsGetOneFrameAtTheSameAddress) {
   ASSERT_FALSE(device.empty());
   watch(first, device);
   watch(second, device);
-  // Collect frames by sequence from both until one sequence came to both.
   std::map<std::uint64_t, std::shared_ptr<std::string const>> seen;
   auto const end = std::chrono::steady_clock::now() + limit;
   while(std::chrono::steady_clock::now() < end) {
@@ -888,8 +827,7 @@ TEST_F(Server, ASlowClientGetsOnlyTheNewestFrameAndEveryTextMessage) {
   ASSERT_TRUE(wait_event(*manager, client, "device.schema").has_value());
   ASSERT_TRUE(wait_event(*manager, client, "device.values").has_value());
 
-  // Three writes go in, then the client reads nothing for a while: the queue keeps the newest frame of the stream and
-  // drops the ones before it, and every answer arrives.
+  // The client reads nothing for a while: the queue keeps the newest frame of the stream.
   for(int i = 0; i < 3; ++i) {
     manager->request(client,
                      request(10 + i, "device.write",
@@ -945,10 +883,9 @@ TEST_F(Server, AWatchDuringALongSweepGetsTheBusyState) {
   auto const ahead = epoch_seconds((*busy)["until"].get<std::string>()) - epoch_now();
   EXPECT_GE(ahead, 590);
   EXPECT_LE(ahead, 610);
-  // The sweep runs for 600 s: no frame comes while it does.
+  // The sweep runs for 600 s.
   EXPECT_FALSE(next_message(*manager, client, std::chrono::milliseconds(200)).has_value());
 
-  // A client that watches later gets the busy state from the cache.
   ClientId const later = hello();
   watch(later, device);
   auto const cached = wait_event(*manager, later, "device.busy");
@@ -968,8 +905,7 @@ TEST_F(Server, AResponseForADisconnectedClientIsDropped) {
   manager->request(leaving, request(6, "device.read", {{"device", device}, {"refresh", true}}));
   manager->disconnect(leaving);
 
-  // The device reads in order, so the answer to this refresh comes after the read of the client that left was
-  // finished and found no queue to answer into.
+  // The device reads in order: the answer to this refresh comes after the read of the client that left.
   manager->request(staying, request(2, "device.read", {{"device", device}, {"refresh", true}}));
   auto const answer = wait_answer(*manager, staying, 2);
   ASSERT_TRUE(answer.has_value());
@@ -986,7 +922,7 @@ TEST_F(Server, ADeviceThatDisconnectsIsRemoved) {
   ASSERT_FALSE(device.empty());
   watch(client, device);
 
-  // The device delivers its sweeps and then goes away; the client hears that as device.closed.
+  // The device delivers its sweeps and then goes away.
   int frames = 0;
   std::optional<nlohmann::json> closed;
   auto const end = std::chrono::steady_clock::now() + limit;
@@ -1028,7 +964,6 @@ TEST_F(Server, ClosingADeviceSendsClosedOnceAndRemovesIt) {
 
   auto const closed = wait_event(*manager, client, "device.closed");
   ASSERT_TRUE(closed.has_value());
-  // A close on request sends the event with `"reason": null`, the key present.
   EXPECT_TRUE(closed->contains("reason"));
   EXPECT_TRUE((*closed)["reason"].is_null());
   EXPECT_FALSE(wait_event(*manager, client, "device.closed", std::chrono::milliseconds(300)).has_value());
@@ -1139,7 +1074,7 @@ TEST_F(Server, ARunReportsProgressAndDoneToItsClientOnly) {
   }
 }
 
-// The runner numbers its operations from 1 per device, so the manager tells two devices' actions apart.
+// The runner numbers its operations from 1 per device.
 TEST_F(Server, OperationsOfTwoDevicesAreToldApart) {
   ClientId const first = hello();
   ClientId const second = hello();
@@ -1161,7 +1096,6 @@ TEST_F(Server, OperationsOfTwoDevicesAreToldApart) {
   std::string const operation_b = (*answer_b)["result"]["operation"];
   EXPECT_NE(operation_a, operation_b);
 
-  // Both operations are recorded, and each cancel reaches its own device and its own client.
   manager->request(second, request(7, "operation.cancel", {{"operation", operation_b}}));
   auto const cancelled_b = wait_answer(*manager, second, 7);
   ASSERT_TRUE(cancelled_b.has_value());
@@ -1222,14 +1156,7 @@ TEST_F(Server, AnyClientCancelsAnOperation) {
   EXPECT_EQ((*done)["error"]["code"], "cancelled");
 }
 
-// The frame statistics are logged every 10 s, so this test watches a device for 11 s (labelled slow).
-/**
- * The JSON header of an encoded frame.
- *
- * @param bytes the binary message
- *
- * @return the header object
- */
+// The frame statistics are logged every 10 s.
 nlohmann::json frame_header(std::string const &bytes) {
   std::uint32_t length = 0;
   for(std::size_t const byte : {0U, 1U, 2U, 3U}) {
@@ -1238,15 +1165,6 @@ nlohmann::json frame_header(std::string const &bytes) {
   return nlohmann::json::parse(bytes.substr(4, length));
 }
 
-/**
- * Waits for the next frame of a client whose header passes a test.
- *
- * @param manager the manager
- * @param client the client
- * @param accept the test
- *
- * @return the header, or nullopt when none came within the limit
- */
 std::optional<nlohmann::json> wait_frame(DeviceManager &manager, ClientId const &client, std::function<bool(nlohmann::json const &)> const &accept) {
   auto const end = std::chrono::steady_clock::now() + limit;
   while(std::chrono::steady_clock::now() < end) {
@@ -1262,16 +1180,7 @@ std::optional<nlohmann::json> wait_frame(DeviceManager &manager, ClientId const 
   return std::nullopt;
 }
 
-/**
- * A frame for the measure.load tests: one channel on a 2-point grid.
- *
- * @param stream the frame's stream
- * @param channel the channel's id
- * @param unit the channel's unit
- * @param two_dimensional when true, the frame carries a y axis of 2 rows
- *
- * @return the frame
- */
+/** One channel on a 2-point grid; two_dimensional adds a y axis of 2 rows. */
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): stream and channel are different protocol fields; a wrapper type adds noise
 device::Frame load_test_frame(device::Id const &stream, device::Id const &channel, std::string const &unit, bool two_dimensional = false) {
   device::Frame frame;
@@ -1288,14 +1197,7 @@ device::Frame load_test_frame(device::Id const &stream, device::Id const &channe
   return frame;
 }
 
-/**
- * A frame message as the protocol's base64 object, for the measure.load params.
- *
- * @param frame the frame
- * @param extra the header fields beyond the frame's own, nullptr for none
- *
- * @return {"base64": ...} of its encoding
- */
+/** {"base64": ...}; `extra` holds the header fields beyond the frame's own. */
 nlohmann::json frame_file(device::Frame const &frame, nlohmann::json const &extra = nullptr) {
   std::string const bytes = device::encode_frame(frame, "d1", extra);
   device::Bytes raw(bytes.size());
@@ -1321,7 +1223,6 @@ TEST_F(Server, MeasureSetSendsTheClientProcessedFramesWithItsMarkerReadouts) {
           {{"device", device}, {"stream", "spectrum"}, {"trace_mode", "average"}, {"average_count", 4}, {"excursion", 0.0}, {"markers", markers}}));
   auto const answer = wait_answer(*manager, client, 50);
   ASSERT_TRUE(answer.has_value());
-  // The answer carries the effective marker list, the chain rule applied.
   auto const &markers_answer = (*answer)["result"]["markers"];
   ASSERT_EQ(markers_answer.size(), 4U);
   EXPECT_EQ(markers_answer[0]["kind"], "peak");
@@ -1349,7 +1250,7 @@ TEST_F(Server, MeasureSetSendsTheClientProcessedFramesWithItsMarkerReadouts) {
   EXPECT_TRUE(fixed["found"].get<bool>());
   EXPECT_NEAR(fixed["x"].get<double>(), 100e6, 20e3); // placed once on the tone, then an x marker there
 
-  // Reset restarts the average; clear_write without markers ends the processing.
+  // Reset restarts the average.
   manager->request(client, request(51, "measure.reset", {{"device", device}, {"stream", "spectrum"}}));
   ASSERT_TRUE(wait_answer(*manager, client, 51).has_value());
   EXPECT_TRUE(
@@ -1396,10 +1297,6 @@ TEST_F(Server, MeasureSetRefusesSettingsThatBreakARule) {
   EXPECT_EQ((*missing)["error"]["code"], "no_such_device");
 }
 
-// The limit lines in the server: measure.set carries them and the frame header returns their verdicts, the import
-// parses untrusted files, the export returns a line, and stop on fail stops the device's continuous run.
-
-// The params' file of a limit file's text, as the protocol's base64 Bytes object.
 nlohmann::json limit_file(std::string const &text) {
   device::Bytes raw(text.size());
   for(std::size_t index = 0; index < text.size(); ++index) {
@@ -1408,7 +1305,6 @@ nlohmann::json limit_file(std::string const &text) {
   return device::to_json(device::Value{std::move(raw)});
 }
 
-// The text of a limit file's base64 Bytes object, or the empty string when it is no bytes.
 std::string limit_file_text(nlohmann::json const &file) {
   auto const decoded = device::value_from_json(file, device::Type::bytes);
   if(!decoded.has_value()) {
@@ -1422,7 +1318,7 @@ std::string limit_file_text(nlohmann::json const &file) {
   return out;
 }
 
-// The `limits` params of a flat upper line at `level` dBm spanning the whole frequency range.
+// Flat, over the whole frequency range.
 nlohmann::json limit_params(double level) {
   nlohmann::json points = nlohmann::json::array();
   points.push_back(nlohmann::json{{"x", 0}, {"y", level}});
@@ -1435,7 +1331,7 @@ TEST_F(Server, LimitLinesReachTheFrameHeaderWithTheirVerdicts) {
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
   watch(client, device);
-  // The sim's −40 dBm tone fails the −50 line and passes the −30 one.
+  // The sim's tone is at −40 dBm.
   manager->request(
       client, request(50, "measure.set", {{"device", device}, {"stream", "spectrum"}, {"limits", nlohmann::json::array({limit_params(-50.0)})}}));
   ASSERT_TRUE(wait_answer(*manager, client, 50).has_value());
@@ -1460,7 +1356,7 @@ TEST_F(Server, LimitLinesReachTheFrameHeaderWithTheirVerdicts) {
   });
   ASSERT_TRUE(passing.has_value());
   EXPECT_NEAR((*passing)["measure"]["limits"]["lines"][0]["worst_margin"].get<double>(), 10.0, 3.0);
-  // A line in a unit the trace does not have is skipped: the report is neither passed nor failed.
+  // A line in a unit the trace does not have is skipped.
   auto other = limit_params(-30.0);
   other["unit"] = "dBuV";
   manager->request(client, request(52, "measure.set", {{"device", device}, {"stream", "spectrum"}, {"limits", nlohmann::json::array({other})}}));
@@ -1479,7 +1375,6 @@ TEST_F(Server, LimitImportParsesCsvAndExportReturnsTheLine) {
   ASSERT_FALSE(device.empty());
   watch(client, device);
   int id = 60;
-  // A CSV import: the absolute line with the file's unit, interpolation and kind, and the lowest free id.
   manager->request(
       client,
       request(++id, "measure.limit.import",
@@ -1496,13 +1391,11 @@ TEST_F(Server, LimitImportParsesCsvAndExportReturnsTheLine) {
   ASSERT_EQ(lines[0]["points"].size(), 2U);
   EXPECT_DOUBLE_EQ(lines[0]["points"][0]["x"].get<double>(), 9e6);
   EXPECT_DOUBLE_EQ(lines[0]["points"][1]["y"].get<double>(), -30.0);
-  // The imported line reaches the frames of the stream.
   auto const header =
       wait_frame(*manager, client, [](nlohmann::json const &head) { return head.contains("measure") && head["measure"].contains("limits"); });
   ASSERT_TRUE(header.has_value());
   ASSERT_EQ((*header)["measure"]["limits"]["lines"].size(), 1U);
   EXPECT_EQ((*header)["measure"]["limits"]["lines"][0]["id"], "L1");
-  // The JSON export returns the line as its measure.set object; the CSV export its points with the header row.
   manager->request(client, request(++id, "measure.limit.export", {{"device", device}, {"stream", "spectrum"}, {"id", "L1"}}));
   auto const json_answer = wait_answer(*manager, client, id);
   ASSERT_TRUE(json_answer.has_value());
@@ -1515,7 +1408,6 @@ TEST_F(Server, LimitImportParsesCsvAndExportReturnsTheLine) {
   auto const csv_answer = wait_answer(*manager, client, id);
   ASSERT_TRUE(csv_answer.has_value());
   EXPECT_EQ(limit_file_text((*csv_answer)["result"]["file"]), "# unit=dBm interp=lin kind=upper\nx,y\n9e+06,-10\n1.1e+08,-30\n");
-  // An unknown id is refused with its reason.
   manager->request(client, request(++id, "measure.limit.export", {{"device", device}, {"stream", "spectrum"}, {"id", "L9"}}));
   auto const missing = wait_answer(*manager, client, id);
   ASSERT_TRUE(missing.has_value());
@@ -1529,7 +1421,7 @@ TEST_F(Server, LimitImportMergesJsonLinesAndRefusesBrokenRules) {
   ASSERT_FALSE(device.empty());
   watch(client, device);
   int id = 70;
-  // A line of measure.set stands first; the JSON import replaces it by id and appends a second.
+  // The JSON import replaces L1 by its id and appends a second.
   manager->request(
       client, request(++id, "measure.set", {{"device", device}, {"stream", "spectrum"}, {"limits", nlohmann::json::array({limit_params(-50.0)})}}));
   ASSERT_TRUE(wait_answer(*manager, client, id).has_value());
@@ -1550,7 +1442,6 @@ TEST_F(Server, LimitImportMergesJsonLinesAndRefusesBrokenRules) {
   EXPECT_EQ(lines[0]["id"], "L1");
   EXPECT_EQ(lines[0]["kind"], "lower"); // the imported L1 replaced the set one
   EXPECT_EQ(lines[1]["id"], "L2");
-  // A line that breaks a rule is refused with the rule's reason, and the settings stay as they were.
   manager->request(
       client,
       request(
@@ -1566,8 +1457,7 @@ TEST_F(Server, LimitImportMergesJsonLinesAndRefusesBrokenRules) {
   EXPECT_EQ((*refused)["error"]["message"], "limit L3: reference names no marker");
 }
 
-// The parser of the untrusted limit files refuses every shape it cannot parse, with a clear reason; the shapes are the
-// fuzz targets' feed, kept as regression cases.
+// The fuzz target's feed, kept as regression cases.
 TEST_F(Server, LimitImportRefusesMalformedFiles) {
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer");
@@ -1620,10 +1510,7 @@ TEST_F(Server, LimitImportRefusesMalformedFiles) {
   }
 }
 
-// The ripple tables in the server: measure.set carries them and the frame header returns their verdicts, the import
-// parses files, the export returns a table.
-
-// One 10 dB loss over the sim's whole range, as measure.set takes it.
+// Over the sim's whole range.
 nlohmann::json loss_params(std::string const &kind = "loss") {
   return nlohmann::json{{"name", "cable"}, {"kind", kind}, {"points", {{1, 10}, {1e10, 10}}}};
 }
@@ -1633,7 +1520,7 @@ TEST_F(Server, ATransducerCorrectsTheTraceAndTheHeaderNamesTheChain) {
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
   watch(client, device);
-  // The sim's −40 dBm tone fails a −35 dBm line only with the 10 dB loss added.
+  // The −40 dBm tone fails a −35 dBm line only with the 10 dB loss added.
   manager->request(client, request(50, "measure.set",
                                    {{"device", device},
                                     {"stream", "spectrum"},
@@ -1779,13 +1666,12 @@ TEST_F(Server, ThePortExtensionAndFixturesCorrectAnSParameterStreamAndTheHeaderS
     manager->request(client, request(++id, method, params));
     return wait_answer(*manager, client, id).value_or(nlohmann::json::object());
   };
-  // The sim's DUT is no open: the auto extension says so.
+  // The sim's DUT is no open.
   auto const fit = ask("measure.extension.auto", {{"port", 1}});
   ASSERT_TRUE(fit.contains("error")) << fit.dump();
   EXPECT_TRUE(fit["error"]["message"].get<std::string>().starts_with("the reflection is not close to total")) << fit.dump();
   EXPECT_EQ(ask("measure.extension.auto", {{"port", 3}})["error"]["message"], "port is not 1 or 2");
 
-  // A fixture import: a malformed file is refused with its line, a good one joins the list with the defaults.
   auto const bad = ask("measure.fixture.import", {{"port", 1}, {"name", "pad"}, {"file", limit_file("# GHz RI\n1 0 0\n")}});
   EXPECT_EQ(bad["error"]["message"], "line 2: a two-port line holds 9 numbers");
   std::string const through = "# GHz S RI R 50\n0.000001 0 0 0.5 0 0.5 0 0 0\n10 0 0 0.5 0 0.5 0 0 0\n";
@@ -1793,7 +1679,7 @@ TEST_F(Server, ThePortExtensionAndFixturesCorrectAnSParameterStreamAndTheHeaderS
   ASSERT_TRUE(imported.contains("result")) << imported.dump();
   nlohmann::json fixtures = imported["result"]["fixtures"];
   ASSERT_EQ(fixtures.size(), 1U);
-  // Every number of a fixture's points stands where the request put it, and port 2 and its other side are ports too.
+  // Port 2 and its other side are ports too.
   nlohmann::json other = fixtures[0];
   other["port"] = 2;
   other["vna_side"] = 2;
@@ -1812,7 +1698,7 @@ TEST_F(Server, ThePortExtensionAndFixturesCorrectAnSParameterStreamAndTheHeaderS
   EXPECT_EQ(fixtures[0]["mode"], "deembed");
   EXPECT_EQ(fixtures[0]["vna_side"], 1);
   EXPECT_EQ(fixtures[0]["points"][1], nlohmann::json::array({10e9, 0.0, 0.0, 0.5, 0.0, 0.5, 0.0, 0.0, 0.0}));
-  // Frames of the two fixtures may still be on their way: the one of the pad alone counts.
+  // Frames of the two fixtures may still be on their way.
   auto const header = wait_frame(*manager, client, [](nlohmann::json const &head) {
     return head.contains("measure") && head["measure"].contains("deembed") && head["provenance"].value("fixtures", "") == "port 1: de-embed pad";
   });
@@ -1820,7 +1706,7 @@ TEST_F(Server, ThePortExtensionAndFixturesCorrectAnSParameterStreamAndTheHeaderS
   EXPECT_EQ((*header)["measure"]["deembed"]["warnings"], nlohmann::json::array());
   EXPECT_EQ((*header)["provenance"]["fixtures"], "port 1: de-embed pad");
 
-  // A file as a VNA exports it, 2001 points with full numbers, takes the place of the held one; one point more does not.
+  // A file as a VNA exports it: 2001 points with full numbers.
   std::string wide = "# HZ S RI R 50\n";
   for(int index = 0; index < 2001; ++index) {
     wide += std::to_string(1000000 + (index * 3000000LL));
@@ -1833,7 +1719,6 @@ TEST_F(Server, ThePortExtensionAndFixturesCorrectAnSParameterStreamAndTheHeaderS
   auto const more = ask("measure.fixture.import", {{"port", 1}, {"name", "pad"}, {"file", limit_file(wide + "9e9 0 0 1 0 1 0 0 0\n")}});
   EXPECT_EQ(more["error"]["message"], "fixture pad: a fixture holds 2-2001 points");
 
-  // The list sent back by measure.set, with the extension beside it, is accepted and both are named.
   nlohmann::json const extension{{"on", true}, {"ports", {{{"delay", 1e-10}}, {{"loss", 0.5}, {"loss_hz", 1e9}}}}};
   auto const set = ask("measure.set", {{"fixtures", fixtures}, {"port_extension", extension}});
   ASSERT_TRUE(set.contains("result")) << set.dump();
@@ -1844,7 +1729,6 @@ TEST_F(Server, ThePortExtensionAndFixturesCorrectAnSParameterStreamAndTheHeaderS
   EXPECT_EQ(ask("measure.set", {{"fixtures", fixtures}})["error"]["message"], "a fixture must be an object with the fixture fields");
   EXPECT_EQ(ask("measure.set", {{"port_extension", {{"on", 1}}}})["error"]["message"],
             "port_extension is not {on, ports: [port 1, port 2]} with numbers");
-  // Nothing on: the frames are the device's again, without the field.
   ASSERT_TRUE(ask("measure.set", nlohmann::json::object()).contains("result"));
   EXPECT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &head) {
                 return !head.contains("provenance") || !head["provenance"].contains("port_extension");
@@ -1874,7 +1758,6 @@ TEST_F(Server, RippleImportParsesCsvAndExportReturnsTheTable) {
   ASSERT_FALSE(device.empty());
   watch(client, device);
   int id = 100;
-  // A CSV import: the table with the file's trace and bands, and the lowest free id.
   manager->request(
       client, request(++id, "measure.ripple.import",
                       {{"device", device}, {"stream", "spectrum"}, {"file", limit_file("# trace=1 format=logmag\nf1,f2,max\n9e6,1.08e8,0.5\n")}}));
@@ -1889,7 +1772,6 @@ TEST_F(Server, RippleImportParsesCsvAndExportReturnsTheTable) {
   EXPECT_DOUBLE_EQ(tables[0]["bands"][0]["f1"].get<double>(), 9e6);
   EXPECT_DOUBLE_EQ(tables[0]["bands"][0]["max"].get<double>(), 0.5);
   EXPECT_FALSE(tables[0].contains("format")); // the default format is not written
-  // The JSON export returns the table as its measure.set object; the CSV export its bands with the header row.
   manager->request(client, request(++id, "measure.ripple.export", {{"device", device}, {"stream", "spectrum"}, {"id", "R1"}}));
   auto const json_answer = wait_answer(*manager, client, id);
   ASSERT_TRUE(json_answer.has_value());
@@ -1901,7 +1783,6 @@ TEST_F(Server, RippleImportParsesCsvAndExportReturnsTheTable) {
   auto const csv_answer = wait_answer(*manager, client, id);
   ASSERT_TRUE(csv_answer.has_value());
   EXPECT_EQ(limit_file_text((*csv_answer)["result"]["file"]), "# trace=1\nf1,f2,max\n9e+06,1.08e+08,0.5\n");
-  // An unknown id is refused with its reason.
   manager->request(client, request(++id, "measure.ripple.export", {{"device", device}, {"stream", "spectrum"}, {"id", "R9"}}));
   auto const missing = wait_answer(*manager, client, id);
   ASSERT_TRUE(missing.has_value());
@@ -1941,10 +1822,6 @@ TEST_F(Server, RippleImportRefusesMalformedFiles) {
   }
 }
 
-// The VNA results in the server on the sim VNA: the processed frame carries the group delay of its complex channels and
-// the marker readout's formats, a phase limit line and a ripple table reach their verdicts, and the span rules of the
-// delay aperture and the ripple bands refuse against the last frame.
-
 TEST_F(Server, TheVnaFormatsAndDelayReachTheFrameHeader) {
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:vna?speed=1000");
@@ -1952,7 +1829,6 @@ TEST_F(Server, TheVnaFormatsAndDelayReachTheFrameHeader) {
   watch(client, device);
   auto const first = wait_frame(*manager, client, [](nlohmann::json const &) { return true; });
   ASSERT_TRUE(first.has_value()); // the span rules read the device's last frame from here on
-  // A marker on trace 1 (the stream's first channel, s11) and the delay arrays.
   nlohmann::json const markers = nlohmann::json::array({{{"id", "m1"}, {"kind", "x"}, {"x", 1500000000.0}}});
   manager->request(client, request(50, "measure.set", {{"device", device}, {"stream", "s_parameters"}, {"markers", markers}}));
   ASSERT_TRUE(wait_answer(*manager, client, 50).has_value());
@@ -1973,7 +1849,6 @@ TEST_F(Server, TheVnaFormatsAndDelayReachTheFrameHeader) {
   }
   EXPECT_GE(formats["phase"].get<double>(), -180.0);
   EXPECT_LE(formats["phase"].get<double>(), 180.0);
-  // A phase limit at 180° passes on every wrapped phase; one 10° below the marker's phase fails at the marker.
   auto const phase_line = [](double level) {
     nlohmann::json const pts = nlohmann::json::array({nlohmann::json{{"x", 1.5e9}, {"y", level}}, nlohmann::json{{"x", 3.5e9}, {"y", level}}});
     return nlohmann::json{{"id", "L1"}, {"kind", "upper"}, {"format", "phase"}, {"unit", "°"}, {"points", pts}};
@@ -2000,7 +1875,7 @@ TEST_F(Server, TheVnaFormatsAndDelayReachTheFrameHeader) {
     return head.contains("measure") && head["measure"].contains("limits") && !head["measure"]["limits"]["passed"].get<bool>();
   });
   ASSERT_TRUE(failing.has_value());
-  // A ripple table: the whole span's log-mag ripple is far above 0.05 dB and far below 100.
+  // The log-mag ripple of the span is far above 0.05 dB and far below 100.
   nlohmann::json const vna_bands = nlohmann::json::array(
       {nlohmann::json{{"f1", 1.5e9}, {"f2", 3.5e9}, {"max", 0.05}}, nlohmann::json{{"f1", 2.44e9}, {"f2", 2.46e9}, {"max", 100.0}}});
   nlohmann::json const vna_table = nlohmann::json{{"id", "R1"}, {"trace_no", 1}, {"bands", vna_bands}};
@@ -2020,7 +1895,7 @@ TEST_F(Server, TheVnaFormatsAndDelayReachTheFrameHeader) {
   EXPECT_LT(table["bands"][1]["measured"].get<double>(), 100.0);
   EXPECT_TRUE(table["bands"][1]["passed"].get<bool>());
   EXPECT_FALSE(report["passed"].get<bool>());
-  // The span rules refuse against the last frame: a 5 GHz aperture in a 2 GHz window, a band beyond it.
+  // A 5 GHz aperture in a 2 GHz window, a band beyond it.
   manager->request(
       client, request(54, "measure.set", {{"device", device}, {"stream", "s_parameters"}, {"delay_aperture", 5e9}, {"delay_aperture_unit", "hz"}}));
   auto const wide = wait_answer(*manager, client, 54);
@@ -2054,8 +1929,7 @@ TEST_F(Server, StopOnFailStopsTheContinuousRun) {
   std::string const device = open_device(client, "sim:analyzer");
   ASSERT_FALSE(device.empty());
   watch(client, device);
-  // The failing line with stop on fail: the frame carries the failing verdict and the device's continuous run stops
-  // — the server writes the continuous parameter false, the way the Stop button does.
+  // The server writes `continuous` false, as the Stop button does.
   manager->request(
       client,
       request(90, "measure.set",
@@ -2065,8 +1939,7 @@ TEST_F(Server, StopOnFailStopsTheContinuousRun) {
     return head.contains("measure") && head["measure"].contains("limits") && !head["measure"]["limits"]["passed"].get<bool>();
   });
   ASSERT_TRUE(header.has_value());
-  // The stop shows in the server's cache: the value event may queue ahead of the failing frame, which a frame
-  // wait skips, so the read answers from the cache until the value says false.
+  // The value event may queue ahead of the failing frame, which a frame wait skips: read the cache instead.
   auto const end = std::chrono::steady_clock::now() + limit;
   bool stopped = false;
   while(!stopped && std::chrono::steady_clock::now() < end) {
@@ -2102,7 +1975,6 @@ TEST_F(Server, TwoClientsKeepTheirOwnLayer2Settings) {
   };
   EXPECT_TRUE(wait_frame(*manager, first, held("max_hold")).has_value());
   EXPECT_TRUE(wait_frame(*manager, second, held("min_hold")).has_value());
-  // The client without settings receives the device's frames, and a reset of one client leaves the other's hold.
   EXPECT_TRUE(wait_frame(*manager, plain, [](nlohmann::json const &head) { return !head.contains("measure"); }).has_value());
   manager->request(first, request(72, "measure.reset", {{"device", device}, {"stream", "spectrum"}}));
   ASSERT_TRUE(wait_answer(*manager, first, 72).has_value());
@@ -2112,7 +1984,6 @@ TEST_F(Server, TwoClientsKeepTheirOwnLayer2Settings) {
   ASSERT_TRUE(kept.has_value());
   EXPECT_GE((*kept)["measure"]["count"].get<int>(), 3);
 
-  // An unwatch drops the client's settings.
   manager->request(second, request(73, "device.unwatch", {{"device", device}}));
   ASSERT_TRUE(wait_answer(*manager, second, 73).has_value());
   watch(second, device);
@@ -2124,7 +1995,6 @@ TEST_F(Server, MeasureStoreClearSaveLoadRoundTrip) {
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
   watch(client, device);
-  // The fan-out records the first frame; the store copies it into the memory of trace 1 and answers with its file.
   ASSERT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &) { return true; }).has_value());
   manager->request(client, request(80, "measure.store", {{"device", device}, {"stream", "spectrum"}}));
   auto const stored = wait_answer(*manager, client, 80);
@@ -2132,7 +2002,7 @@ TEST_F(Server, MeasureStoreClearSaveLoadRoundTrip) {
   ASSERT_TRUE(stored->contains("result")) << stored->dump();
   auto const first = (*stored)["result"].value("file", nlohmann::json{});
   ASSERT_TRUE(first.contains("base64")) << first.dump();
-  // The save answers with the same file; the load of it into trace 2 stores the frame and answers with it, byte-exact.
+  // byte-exact
   manager->request(client, request(81, "measure.save", {{"device", device}, {"stream", "spectrum"}}));
   auto const saved = wait_answer(*manager, client, 81);
   ASSERT_TRUE(saved.has_value());
@@ -2142,12 +2012,10 @@ TEST_F(Server, MeasureStoreClearSaveLoadRoundTrip) {
   ASSERT_TRUE(loaded.has_value());
   ASSERT_TRUE(loaded->contains("result")) << loaded->dump();
   EXPECT_EQ((*loaded)["result"]["file"], first);
-  // Saving trace 2's memory gives the same bytes.
   manager->request(client, request(83, "measure.save", {{"device", device}, {"stream", "spectrum"}, {"trace", 2}}));
   auto const again = wait_answer(*manager, client, 83);
   ASSERT_TRUE(again.has_value());
   EXPECT_EQ((*again)["result"]["file"], first);
-  // The clear empties the memory; the save of it is refused with the reason.
   manager->request(client, request(84, "measure.clear", {{"device", device}, {"stream", "spectrum"}}));
   ASSERT_TRUE(wait_answer(*manager, client, 84).has_value());
   manager->request(client, request(85, "measure.save", {{"device", device}, {"stream", "spectrum"}}));
@@ -2163,7 +2031,6 @@ TEST_F(Server, MeasureLoadRefusesAMalformedOrMismatchedFile) {
   ASSERT_FALSE(device.empty());
   watch(client, device);
   ASSERT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &) { return true; }).has_value());
-  // A file that is not base64, not a frame, from another stream, with another channel unit or 2-D: refused.
   std::vector<nlohmann::json> const refused = {
       nlohmann::json{{"base64", "not base64!"}},
       frame_file(load_test_frame("rx", "trace[1]", "dBm")),
@@ -2198,19 +2065,11 @@ TEST_F(Server, MeasureMathReplacesTheChannelsAndAMarkerCanSitOnAMemory) {
   ASSERT_TRUE(header.has_value());
   auto const &measure = (*header)["measure"];
   EXPECT_FALSE(measure["traces"][0].contains("math_reason"));
-  // The result channel carries the difference's unit, and the marker reads the memory.
   EXPECT_EQ((*header)["channels"][0]["unit"], "dB");
   EXPECT_EQ(measure["markers"][0]["memory"], true);
   EXPECT_TRUE(measure["markers"][0]["found"].get<bool>());
 }
 
-/**
- * The measure object of a memory file's base64 answer field.
- *
- * @param file the {"base64": ...} field of a store, save or load answer
- *
- * @return the header's measure object
- */
 nlohmann::json file_measure(nlohmann::json const &file) {
   auto decoded = device::value_from_json(file, device::Type::bytes);
   EXPECT_TRUE(decoded.has_value());
@@ -2230,7 +2089,7 @@ TEST_F(Server, MeasureSetCarriesThePerTraceHeader) {
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
   watch(client, device);
-  // Two traces on one source — the cheap way — and no entry for traces 3–6.
+  // Two traces on one source, the cheap way.
   nlohmann::json const traces =
       nlohmann::json::array({{{"id", 1}, {"mode", "max_hold"}}, {{"id", 2}, {"source", "trace[1]"}, {"mode", "average"}, {"count", 4}}});
   manager->request(client, request(92, "measure.set", {{"device", device}, {"stream", "spectrum"}, {"traces", traces}}));
@@ -2249,7 +2108,7 @@ TEST_F(Server, MeasureSetCarriesThePerTraceHeader) {
   EXPECT_EQ(measure["traces"][1]["source"], "trace[1]");
   EXPECT_EQ(measure["traces"][1]["mode"], "average");
   EXPECT_EQ(measure["traces"][1]["average_count"], 4);
-  // The top-level fields mirror the lowest-numbered entry, and the frame carries one channel per trace.
+  // The top-level fields mirror the lowest-numbered entry.
   EXPECT_EQ(measure["trace_mode"], "max_hold");
   EXPECT_EQ(measure["average_count"], 10);
   EXPECT_EQ(measure["count"], measure["traces"][0]["count"]);
@@ -2270,7 +2129,7 @@ TEST_F(Server, MeasureSetWithoutTracesTakesTraceOneFromTheLegacyFields) {
       wait_frame(*manager, client, [](nlohmann::json const &head) { return head.contains("measure") && head["measure"]["count"].get<int>() >= 3; });
   ASSERT_TRUE(header.has_value());
   auto const &measure = (*header)["measure"];
-  ASSERT_EQ(measure["traces"].size(), 1U); // traces 2–6 stay blank
+  ASSERT_EQ(measure["traces"].size(), 1U); // the other traces stay blank
   EXPECT_EQ(measure["traces"][0]["id"], 1);
   EXPECT_EQ(measure["traces"][0]["mode"], "average");
   EXPECT_EQ(measure["traces"][0]["average_count"], 3);
@@ -2321,7 +2180,7 @@ TEST_F(Server, MeasureStoreFromATraceRecordsItsMode) {
   ASSERT_FALSE(device.empty());
   watch(client, device);
   ASSERT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &) { return true; }).has_value());
-  // The list names trace 2 only, so every other is blank and a store from one of them is refused.
+  // The list names trace 2 only, so every other is blank.
   manager->request(client,
                    request(94, "measure.set",
                            {{"device", device}, {"stream", "spectrum"}, {"traces", nlohmann::json::array({{{"id", 2}, {"mode", "max_hold"}}})}}));
@@ -2345,14 +2204,12 @@ TEST_F(Server, MeasureStoreFromATraceRecordsItsMode) {
   ASSERT_TRUE(stored->contains("result")) << stored->dump();
   auto const measure = file_measure((*stored)["result"]["file"]);
   EXPECT_EQ(measure["trace_mode"], "max_hold");
-  // The save answers with the same file.
   manager->request(client, request(++id, "measure.save", {{"device", device}, {"stream", "spectrum"}, {"trace", 2}}));
   auto const saved = wait_answer(*manager, client, id);
   ASSERT_TRUE(saved.has_value());
   EXPECT_EQ((*saved)["result"]["file"], (*stored)["result"]["file"]);
 }
 
-// The values of a frame message's channel.
 std::vector<float> channel_levels(std::string const &bytes, std::size_t channel) {
   auto const decoded = device::decode_frame(bytes);
   EXPECT_TRUE(decoded.has_value());
@@ -2409,8 +2266,6 @@ TEST_F(Server, AStoredVnaMemoryCarriesTheServersDelay) {
   ASSERT_FALSE(device.empty());
   watch(client, device);
   ASSERT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &) { return true; }).has_value());
-  // The store of an S-parameter stream, with no setting changed, carries the server's group delay in the file's measure
-  // header, and the load keeps it so the save answers with the same file.
   int id = 140;
   manager->request(client, request(++id, "measure.store", {{"device", device}, {"stream", "s_parameters"}}));
   auto const stored = wait_answer(*manager, client, id);
@@ -2445,7 +2300,7 @@ TEST_F(Server, MeasureLoadFitsAProcessedFrameByChannelId) {
   auto const stored = wait_answer(*manager, client, 121);
   ASSERT_TRUE(stored.has_value());
   ASSERT_TRUE(stored->contains("result")) << stored->dump();
-  // The stored processed frame carries two channels of trace[1]; the load fits it by id, not by position.
+  // The load fits the channel by id, not by position.
   manager->request(client,
                    request(122, "measure.load", {{"device", device}, {"stream", "spectrum"}, {"trace", 2}, {"file", (*stored)["result"]["file"]}}));
   auto const loaded = wait_answer(*manager, client, 122);
@@ -2480,7 +2335,6 @@ TEST_F(Server, MeasureSetAppliesTheLegacyFieldsToTraceOneAfterTheTracesList) {
 }
 
 TEST_F(Server, MeasureSetParsesTraceMathAndAnswersTheEffectiveTraces) {
-  // A trace's `math` parses and round-trips through the answer's marker list and the header.
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
@@ -2500,7 +2354,6 @@ TEST_F(Server, MeasureSetParsesTraceMathAndAnswersTheEffectiveTraces) {
 }
 
 TEST_F(Server, MeasureSetRefusesTraceMathThatNamesItsOwnTrace) {
-  // A trace's math may not name the trace itself.
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
@@ -2516,7 +2369,6 @@ TEST_F(Server, MeasureSetRefusesTraceMathThatNamesItsOwnTrace) {
 }
 
 TEST_F(Server, MeasureSetParsesTheMeasurementAndCarriesItInTheHeader) {
-  // The stream's measurement parses and the header carries its id, unit and value.
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
@@ -2538,8 +2390,6 @@ TEST_F(Server, MeasureSetParsesTheMeasurementAndCarriesItInTheHeader) {
 }
 
 TEST_F(Server, MeasureSetCarriesTheAclrResultInTheHeader) {
-  // The ACLR result carries the main channel's power and every adjacent channel's sides with their power and ratio in
-  // dBc.
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
@@ -2567,8 +2417,6 @@ TEST_F(Server, MeasureSetCarriesTheAclrResultInTheHeader) {
 }
 
 TEST_F(Server, MeasureSetCarriesTheTransmitterResultsInTheHeader) {
-  // The sim's tone at 100 MHz: the phase noise names its carrier and offsets, the mask and the spurious search give a
-  // verdict against their limits.
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
@@ -2595,7 +2443,7 @@ TEST_F(Server, MeasureSetCarriesTheTransmitterResultsInTheHeader) {
   EXPECT_TRUE(noise["noise_points"][1]["at_most"].get<bool>()); // 10 MHz off the sim's tone there is only the floor
   EXPECT_FALSE(noise["curve"].empty());
   EXPECT_TRUE(noise.contains("jitter_deg"));
-  // The floor bound lies far under the limit: it passes, and the margin is where the line is.
+  // The floor bound lies far under the limit.
   EXPECT_FALSE(noise["noise_points"][0].contains("limit"));
   EXPECT_EQ(noise["noise_points"][1]["limit"], -20);
   EXPECT_GT(noise["noise_points"][1]["margin"].get<double>(), 0);
@@ -2621,7 +2469,6 @@ TEST_F(Server, MeasureSetCarriesTheTransmitterResultsInTheHeader) {
 }
 
 TEST_F(Server, MeasureSetParsesAMarkerSwitchedOffAndAnswersItDisabled) {
-  // A marker's `enabled` parses; the answer's effective list carries it and the header reads out the on marker only.
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
@@ -2689,7 +2536,6 @@ TEST_F(Server, MeasureStoreRefusesTheTraceBeforeTheNoFrameYet) {
 }
 
 TEST_F(Server, ATextMessageThatIsNoObjectIsRefusedWithANullId) {
-  // A message that lacks id or method gets bad_request with id null.
   ClientId const client = hello();
   manager->request(client, nlohmann::json::array({request(3, "devices.list")}));
   auto const answer = next_message(*manager, client);
@@ -2710,7 +2556,6 @@ TEST_F(Server, ARunOnAnUnknownDeviceIsRefused) {
 }
 
 TEST_F(Server, AWriteToAnUnknownDeviceIsRefusedWithNoSuchDevice) {
-  // A device that does not exist answers no_such_device.
   ClientId const client = hello();
   manager->request(client, request(3, "device.write", {{"device", "d99"}, {"changes", nlohmann::json::array()}}));
   auto const answer = wait_answer(*manager, client, 3);
@@ -2720,7 +2565,6 @@ TEST_F(Server, AWriteToAnUnknownDeviceIsRefusedWithNoSuchDevice) {
 }
 
 TEST_F(Server, MeasureStoreWithNoFrameYetIsRefused) {
-  // With no frame yet a store is refused with `no frame yet`.
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
@@ -2733,7 +2577,6 @@ TEST_F(Server, MeasureStoreWithNoFrameYetIsRefused) {
 }
 
 TEST_F(Server, MeasureLoadRefusesAFileWhoseHeaderHasNoTraceMode) {
-  // The file's trace_mode is one of the five non-blank mode names.
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
@@ -2752,7 +2595,6 @@ TEST_F(Server, MeasureLoadRefusesAFileWhoseHeaderHasNoTraceMode) {
 }
 
 TEST_F(Server, MeasureLoadOfAFileWithoutAMeasureHeaderIsAccepted) {
-  // A file without the measure header loads as clear_write.
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
@@ -2764,7 +2606,6 @@ TEST_F(Server, MeasureLoadOfAFileWithoutAMeasureHeaderIsAccepted) {
   auto const answer = wait_answer(*manager, client, 3);
   ASSERT_TRUE(answer.has_value());
   ASSERT_TRUE(answer->contains("result")) << answer->dump();
-  // The memory's file carries the default in its header: measure.save answers with it.
   manager->request(client, request(4, "measure.save", {{"device", device}, {"stream", "spectrum"}}));
   auto const saved = wait_answer(*manager, client, 4);
   ASSERT_TRUE(saved.has_value());
@@ -2779,11 +2620,10 @@ TEST_F(Server, MeasureLoadOfAFileWithoutAMeasureHeaderIsAccepted) {
 }
 
 TEST_F(Server, MeasureLoadRefusesAFileThatIsNoFrameMessage) {
-  // A message that is not a frame is refused with the reason.
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
-  // The base64 of the bytes "hello", which carry no frame header.
+  // The bytes "hello".
   manager->request(client,
                    request(3, "measure.load", {{"device", device}, {"stream", "spectrum"}, {"file", nlohmann::json{{"base64", "aGVsbG8="}}}}));
   auto const answer = wait_answer(*manager, client, 3);
@@ -2794,7 +2634,6 @@ TEST_F(Server, MeasureLoadRefusesAFileThatIsNoFrameMessage) {
 }
 
 TEST_F(Server, MeasureSetRefusesAnUnknownMarkerKind) {
-  // `kind` is x, peak, min, next_peak, peak_left, peak_right, ndb or noise.
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
@@ -2809,7 +2648,6 @@ TEST_F(Server, MeasureSetRefusesAnUnknownMarkerKind) {
 }
 
 TEST_F(Server, MeasureSetRefusesAMarkersListAndAnExcursionOfTheWrongType) {
-  // Markers is an array; excursion is a number of at least 0 dB.
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
@@ -2826,7 +2664,6 @@ TEST_F(Server, MeasureSetRefusesAMarkersListAndAnExcursionOfTheWrongType) {
 }
 
 TEST_F(Server, MeasureHeaderNamesTheDeviceTraceModeOnceItIsNotClearWrite) {
-  // `device_trace_mode` is present when the device's trace mode is not clear_write and a trace processes.
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
@@ -2881,8 +2718,7 @@ TEST_F(Server, MeasureLoadWithoutAFileIsRefused) {
 }
 
 TEST_F(Server, MeasureLoadChecksUnitsOnlyAgainstAFrameTheDeviceHas) {
-  // The unit is checked against the device's last frame on the stream, and none is checked while the device has no
-  // frame yet.
+  // None is checked while the device has no frame yet.
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
@@ -2895,7 +2731,6 @@ TEST_F(Server, MeasureLoadChecksUnitsOnlyAgainstAFrameTheDeviceHas) {
 }
 
 TEST_F(Server, MeasureLoadFitsAChannelTheDevicesLastFrameLacks) {
-  // A channel the device's last frame does not carry is not checked against it.
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
@@ -2951,8 +2786,6 @@ TEST(ServerLogging, FrameStatisticsAreLoggedForAWatchedDevice) {
   EXPECT_NE(held.str().find("acquire mean"), std::string::npos) << held.str();
 }
 
-// The refusals: one test per method's distinct refusal, checking the reply shape.
-
 TEST_F(Server, HelloWithAnUnsupportedProtocolIsRefused) {
   ClientId const client = manager->connect();
   std::vector<nlohmann::json> const params{nlohmann::json{{"protocol", 1}}, nlohmann::json{{"protocol", "2"}}};
@@ -2969,8 +2802,7 @@ TEST_F(Server, HelloWithAnUnsupportedProtocolIsRefused) {
 
 TEST_F(Server, AnUnknownMethodIsRefused) {
   ClientId const client = hello();
-  // dispatch checks the device parameter before the method name, so an unknown method with a device reaches the
-  // "there is no method" fallback; one without a device is refused "there is no device" first.
+  // The device is checked before the method name.
   manager->request(client, request(2, "device.nope", {{"device", "d1"}}));
   auto const answer = wait_answer(*manager, client, 2);
   ASSERT_TRUE(answer.has_value());
@@ -3012,7 +2844,7 @@ TEST_F(Server, DeviceOpenRefusesAMissingBadOrUnknownAddress) {
 
 TEST_F(Server, EveryDeviceMethodOnAnUnknownDeviceIsRefusedWithNoSuchDevice) {
   ClientId const client = hello();
-  // write, run and measure.set on an unknown device are covered by their own tests; the rest is checked here.
+  // write, run and measure.set have their own tests.
   int id = 1;
   for(char const *const method : {"device.close", "device.watch", "device.unwatch", "device.read"}) {
     manager->request(client, request(++id, method, {{"device", "d99"}}));
@@ -3094,7 +2926,6 @@ TEST_F(Server, DeviceWriteRefusesBadChanges) {
   }
 }
 
-// An entry the server refuses is answered in its place with the reason, and the device is not asked for it.
 TEST_F(Server, AWriteEntryTheDeviceCannotTakeIsRejectedWithItsReason) {
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
@@ -3140,8 +2971,7 @@ TEST_F(Server, DeviceRunRefusesAnArgumentThatDoesNotConvert) {
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
-  // `self_test` takes no arguments, so an object argument has no typed parameter and fails the untyped conversion; the
-  // error's id is empty, so the refusal carries no target.
+  // `self_test` takes no arguments.
   nlohmann::json const params{{"device", device}, {"action", "self_test"}, {"arguments", {{"x", {{"foo", 1}}}}}};
   manager->request(client, request(3, "device.run", params));
   auto const answer = wait_answer(*manager, client, 3);
@@ -3172,7 +3002,7 @@ TEST_F(Server, OperationCancelRefusesAMissingOrUnknownOperation) {
 
 TEST_F(Server, EveryMeasureMethodOnAnUnknownDeviceIsRefusedWithNoSuchDevice) {
   ClientId const client = hello();
-  // measure.set on an unknown device is covered by MeasureSetRefusesSettingsThatBreakARule; the rest is checked here.
+  // measure.set: see MeasureSetRefusesSettingsThatBreakARule.
   int id = 1;
   for(char const *const method : {"measure.reset", "measure.store", "measure.clear", "measure.save", "measure.load"}) {
     manager->request(client, request(++id, method, {{"device", "d99"}, {"stream", "spectrum"}}));
@@ -3188,7 +3018,7 @@ TEST_F(Server, EveryMeasureMethodWithABadStreamIsRefused) {
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
-  // measure.set with a bad stream is covered by MeasureSetRefusesSettingsThatBreakARule; the rest is checked here.
+  // measure.set: see MeasureSetRefusesSettingsThatBreakARule.
   int id = 1;
   for(char const *const method : {"measure.reset", "measure.store", "measure.clear", "measure.save", "measure.load"}) {
     manager->request(client, request(++id, method, {{"device", device}, {"stream", "nope"}}));
@@ -3253,16 +3083,12 @@ TEST_F(Server, MeasureSetRefusesMeasurementErrors) {
   }
 }
 
-// The time domain's refusals and header in the server: measure.set refuses every time_domain error the parser and the
-// settings check can reach from JSON, and the frame header carries the transform's fields, the applied gate and the
-// provenance entry — and none of them when the gate is refused per frame.
 TEST_F(Server, MeasureSetRefusesTimeDomainErrors) {
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
   auto const with = [](nlohmann::json time_domain) { return nlohmann::json{{"time_domain", std::move(time_domain)}}; };
-  // The parser's refusals first, then the settings check's. The non-finite refusals (a NaN dtf_threshold or gate
-  // edge, a non-finite start or stop) are not reachable from JSON, which has no NaN or infinity literal.
+  // The non-finite refusals are not reachable: JSON has no NaN or infinity.
   std::vector<std::pair<nlohmann::json, std::string>> const refused{
       {with(5), "time_domain is not an object"},
       {with(nlohmann::json{{"mode", 5}}), "time_domain mode or window is not a string"},
@@ -3309,13 +3135,12 @@ TEST_F(Server, TheTimeDomainReachesTheFrameHeaderAndProvenance) {
   watch(client, device);
   auto const first = wait_frame(*manager, client, [](nlohmann::json const &) { return true; });
   ASSERT_TRUE(first.has_value());
-  // The sim VNA's grid step from its first frame: the gate has to sit inside the alias-free range 1/Δf.
+  // The gate has to sit inside the alias-free range 1/Δf.
   auto const &axis_x = (*first)["x"];
   ASSERT_TRUE(axis_x.contains("start") && axis_x.contains("stop") && axis_x.contains("count")) << axis_x.dump();
   double const delta_f = (axis_x["stop"].get<double>() - axis_x["start"].get<double>()) / (axis_x["count"].get<int>() - 1);
   double const alias_free = 1.0 / delta_f;
   int id = 50;
-  // Band-pass without a gate: the header carries the transform's fields and no time_gate.
   manager->request(
       client, request(++id, "measure.set",
                       {{"device", device}, {"stream", "s_parameters"}, {"time_domain", nlohmann::json{{"mode", "bandpass"}, {"window", "rect"}}}}));
@@ -3334,7 +3159,6 @@ TEST_F(Server, TheTimeDomainReachesTheFrameHeaderAndProvenance) {
   EXPECT_EQ(readout["channels"].size(), (*plain)["channels"].size());
   EXPECT_EQ(readout["faults"].size(), (*plain)["channels"].size());
   EXPECT_FALSE((*plain)["provenance"].contains("time_gate"));
-  // A valid gate: the header carries time_gate and the frame's provenance a time_gate table with the two edges.
   nlohmann::json const gate{{"on", true}, {"start", 0.1 * alias_free}, {"stop", 0.2 * alias_free}, {"shape", "rect"}, {"type", "bandpass"}};
   manager->request(client,
                    request(++id, "measure.set",
@@ -3351,8 +3175,7 @@ TEST_F(Server, TheTimeDomainReachesTheFrameHeaderAndProvenance) {
   ASSERT_EQ(prov["rows"].size(), 1U);
   EXPECT_DOUBLE_EQ(prov["rows"][0][0].get<double>(), 0.1 * alias_free);
   EXPECT_DOUBLE_EQ(prov["rows"][0][1].get<double>(), 0.2 * alias_free);
-  // An invalid gate (its stop below its start): the transform refuses it per frame, the header's reason says why, and
-  // neither time_gate nor the provenance entry appears.
+  // The stop below the start: refused per frame, with the reason in the header.
   nlohmann::json const bad_gate{{"on", true}, {"start", 0.2 * alias_free}, {"stop", 0.1 * alias_free}, {"shape", "rect"}, {"type", "bandpass"}};
   manager->request(
       client, request(++id, "measure.set",
@@ -3368,7 +3191,6 @@ TEST_F(Server, TheTimeDomainReachesTheFrameHeaderAndProvenance) {
   EXPECT_FALSE((*refused)["provenance"].contains("time_gate"));
 }
 
-// Every file of the three kinds that cannot be read, and every export that cannot be made, names why.
 TEST_F(Server, AnUnreadableLimitRippleOrTransducerFileIsRefusedWithItsReason) {
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer");
@@ -3432,13 +3254,12 @@ TEST_F(Server, AnUnreadableLimitRippleOrTransducerFileIsRefusedWithItsReason) {
   for(std::string const kind : {"limit", "ripple", "transducer"}) {
     EXPECT_EQ(refusal("measure." + kind + ".import", nlohmann::json::object()), "file is missing") << kind;
   }
-  // Nothing of the refused files is held, so there is nothing to export until one is imported.
   EXPECT_EQ(refusal("measure.limit.export", {{"id", 1}}), "id is not a string");
   EXPECT_EQ(refusal("measure.ripple.export", nlohmann::json::object()), "id is not a string");
   EXPECT_EQ(refusal("measure.limit.export", {{"id", "L1"}}), "the stream has no limit line L1");
   EXPECT_EQ(refusal("measure.ripple.export", {{"id", "R1"}}), "the stream has no ripple table R1");
   EXPECT_EQ(refusal("measure.transducer.export", {{"name", "a"}}), "the stream has no transducer a");
-  // A CSV with Windows line ends and blank rows imports.
+  // Windows line ends and blank rows.
   EXPECT_EQ(refusal("measure.limit.import", {{"file", limit_file("# unit=dBm interp=lin\r\n\r\nx,y\r\n1,0\r\n2,0\r\n")}}), "not refused");
   EXPECT_EQ(refusal("measure.ripple.import", {{"file", limit_file("# trace=1\nf1,f2,max\n99000000,101000000,3\n")}}), "not refused");
   EXPECT_EQ(refusal("measure.transducer.import", {{"file", limit_file(R"({"name":"a","kind":"loss","points":[[1,0],[2,0]]})")}}), "not refused");
@@ -3447,7 +3268,6 @@ TEST_F(Server, AnUnreadableLimitRippleOrTransducerFileIsRefusedWithItsReason) {
   EXPECT_EQ(refusal("measure.transducer.export", {{"name", "a"}, {"format", "xml"}}), "format is not json or csv");
 }
 
-// What a line or table holds survives its export and the import of that file.
 TEST_F(Server, AnExportedLimitLineAndRippleTableImportAsTheyWere) {
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer");
@@ -3479,7 +3299,6 @@ TEST_F(Server, AnExportedLimitLineAndRippleTableImportAsTheyWere) {
             "# trace=3 format=mag\nf1,f2,max\n9e+06,1.1e+08,1.5\n");
 }
 
-// A memory file's group delay keeps its non-finite values, and one that is no list of number arrays is refused.
 TEST_F(Server, AMemoryFilesDelayKeepsNonFiniteValuesAndAMalformedOneIsRefused) {
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer");
@@ -3509,7 +3328,6 @@ TEST_F(Server, AMemoryFilesDelayKeepsNonFiniteValuesAndAMalformedOneIsRefused) {
   }
 }
 
-// The refusals of settings that break a rule name the rule and what broke it.
 TEST_F(Server, MeasureSetNamesTheRuleASettingBreaks) {
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer");
@@ -3541,9 +3359,7 @@ TEST_F(Server, MeasureSetNamesTheRuleASettingBreaks) {
   }
 }
 
-// The device id rule and the events the sim cannot raise: a manager over the evtest module alone, whose discovery lists
-// the devices these tests open, with the watchdog's spans lowered so that a call past its expected end reports after
-// about 400 ms.
+// The evtest module alone, with the watchdog's spans lowered: a call past its expected end reports after about 400 ms.
 class EvTest : public ManagerTest {
 protected:
   void SetUp() override {
@@ -3552,23 +3368,12 @@ protected:
         device::WatchdogTiming{.heartbeat_span = std::chrono::milliseconds(200), .unresponsive_after = std::chrono::milliseconds(200)});
   }
 
-  /**
-   * Runs one discovery round and waits for its answer.
-   *
-   * @param client the client that asks
-   */
   void discover(ClientId const &client) {
     int const id = ++next_id;
     manager->request(client, request(id, "devices.discover"));
     EXPECT_TRUE(wait_answer(*manager, client, id).has_value());
   }
 
-  /**
-   * Closes a device and waits for its answer.
-   *
-   * @param client the client that asks
-   * @param device the device id
-   */
   void close_device(ClientId const &client, std::string const &device) {
     int const id = ++next_id;
     manager->request(client, request(id, "device.close", {{"device", device}}));
@@ -3576,7 +3381,6 @@ protected:
   }
 };
 
-// A measurement's header carries each result under its own key, on a signal whose results are known.
 TEST_F(EvTest, EveryMeasurementKindReachesTheHeaderUnderItsKeys) {
   ClientId const client = hello();
   std::string const device = open_device(client, "evtest:signals");
@@ -3655,7 +3459,6 @@ TEST_F(EvTest, EveryMeasurementKindReachesTheHeaderUnderItsKeys) {
   }
 }
 
-// A plugin that throws out of its open answers with the error instead of taking the server down.
 TEST_F(EvTest, AnOpenThatThrowsAnswersWithAnError) {
   ClientId const client = hello();
   for(auto const &[address, message] :
@@ -3691,7 +3494,7 @@ TEST_F(EvTest, AWatcherSeesTheOutputOnWhenItsSwitchOnLostItsReply) {
   auto const answer = wait_answer(*manager, controller, next_id);
   ASSERT_TRUE(answer.has_value());
   EXPECT_EQ((*answer)["error"]["code"], "timeout") << answer->dump();
-  // The open's own values may still come after the watch's; the last word is the re-read after the failed write.
+  // The open's own values may still come after the watch's.
   auto after = wait_values_of(*manager, watcher, "generator.output");
   while(after.has_value() && (*after)["values"]["generator.output"] == false) {
     after = wait_values_of(*manager, watcher, "generator.output");
@@ -3702,7 +3505,7 @@ TEST_F(EvTest, AWatcherSeesTheOutputOnWhenItsSwitchOnLostItsReply) {
 TEST_F(EvTest, AnOpenSanitisesTheSerialOfItsId) {
   ClientId const client = hello();
   discover(client);
-  // The serial "a/b c:d" keeps only [A-Za-z0-9_-]; the rest becomes '-', so the id stays safe in links.
+  // Only [A-Za-z0-9_-] stays, so that the id is safe in links.
   EXPECT_EQ(open_device(client, "evtest:dirty"), "evtest_a-b-c-d");
 }
 
@@ -3710,7 +3513,7 @@ TEST_F(EvTest, AnOpenWithoutASerialTakesThePluginCounter) {
   ClientId const client = hello();
   discover(client);
   EXPECT_EQ(open_device(client, "evtest:blank"), "evtest_1");
-  // An address discovery never listed has no serial either, and the plugin's counter moves on.
+  // An address discovery never listed has no serial either.
   EXPECT_EQ(open_device(client, "evtest:other"), "evtest_2");
 }
 
@@ -3767,12 +3570,11 @@ TEST_F(EvTest, ACloseThenAReopenFromAnotherClientSendsDeviceClosedFirst) {
   ASSERT_TRUE(texts.back().contains("result")) << texts.back().dump();
   EXPECT_LT(closed_at, texts.size() - 1); // device.closed of the old runner precedes the answer of the new open
   EXPECT_EQ(texts.back()["result"]["device"], device);
-  // The old runner's sweep progress stopped with its device.closed, and the reopened device has no watcher yet.
+  // The old runner's progress stopped with its device.closed, and the reopened device has no watcher yet.
   for(std::size_t index = closed_at + 1; index < texts.size(); ++index) {
     EXPECT_NE(texts[index].value("event", std::string{}), "device.progress");
   }
   EXPECT_FALSE(wait_event(*manager, other, "device.progress", std::chrono::milliseconds(300)).has_value());
-  // Watching the reopened device again delivers its events.
   watch(other, device);
   EXPECT_TRUE(wait_event(*manager, other, "device.progress").has_value());
 }
@@ -3827,7 +3629,7 @@ TEST_F(EvTest, AnOpenLogsToTheClientThatAsked) {
       logs.push_back(text["params"]);
     }
   }
-  // The warning reaches the client; the trace line the plugin logged stays in the server log.
+  // The trace line stays in the server log.
   ASSERT_EQ(logs.size(), 1U) << answer.dump();
   EXPECT_EQ(logs[0]["device"], device);
   EXPECT_EQ(logs[0]["level"], "warning");
@@ -3844,12 +3646,12 @@ TEST_F(EvTest, AWatchedCallPastItsExpectedEndIsReportedUnresponsive) {
   auto const started = wait_answer(*manager, client, id);
   ASSERT_TRUE(started.has_value());
   ASSERT_TRUE(started->contains("result")) << started->dump();
-  // The watchdog's spans are lowered in this fixture: the running action passes its expected end within the test.
+  // The running action passes its lowered expected end.
   auto const since = wait_event(*manager, client, "device.unresponsive");
   ASSERT_TRUE(since.has_value());
   EXPECT_EQ((*since)["device"], device);
   EXPECT_TRUE((*since)["since"].is_string()) << since->dump();
-  // The call returns: the device is responsive again, with a null since.
+  // A null since: responsive again.
   auto const again = wait_event(*manager, client, "device.unresponsive");
   ASSERT_TRUE(again.has_value());
   EXPECT_EQ((*again)["device"], device);
@@ -3917,13 +3719,7 @@ TEST_F(EvTest, AnActionThatFailsAnswersDoneWithTheError) {
   EXPECT_EQ((*done)["error"]["target"], "fail");
 }
 
-/**
- * Reads a whole file into a string.
- *
- * @param path the file to read
- *
- * @return its contents, empty when it cannot be opened
- */
+/** Empty when it cannot be opened. */
 std::string read_whole_file(std::filesystem::path const &path) {
   std::ifstream const input{path};
   std::ostringstream held;
@@ -3931,14 +3727,7 @@ std::string read_whole_file(std::filesystem::path const &path) {
   return held.str();
 }
 
-/**
- * The names of one `### <heading>` table of doc/protocol.md: the first backticked token of every `| ` row.
- *
- * @param text the document
- * @param heading the heading text after `### `, e.g. "Methods"
- *
- * @return the set of names in that table
- */
+/** The first backticked token of every `| ` row under `### <heading>` in doc/protocol.md. */
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): text is the whole document, heading names the table to read
 std::set<std::string> doc_table_names(std::string const &text, std::string const &heading) {
   std::set<std::string> names;
@@ -3962,8 +3751,6 @@ std::set<std::string> doc_table_names(std::string const &text, std::string const
   return names;
 }
 
-// The drift check: the names the server dispatches and emits equal the names protocol.md lists, so a message added
-// without a doc entry fails here.
 TEST(ProtocolDoc, EveryDispatchedMethodAndEventIsDocumented) {
   auto const methods_list = DeviceManager::methods();
   auto const events_list = DeviceManager::events();
@@ -3975,7 +3762,7 @@ TEST(ProtocolDoc, EveryDispatchedMethodAndEventIsDocumented) {
   EXPECT_EQ(events, doc_table_names(doc, "Events"));
 }
 
-// The dotted paths of every object key of a JSON value; the entries of an array share their array's path.
+// Dotted; the entries of an array share their array's path.
 void key_paths(nlohmann::json const &json, std::string const &prefix, std::set<std::string> &out) { // NOLINT(misc-no-recursion): as deep as the value
   if(json.is_object()) {
     for(auto const &[key, value] : json.items()) {
@@ -3989,7 +3776,7 @@ void key_paths(nlohmann::json const &json, std::string const &prefix, std::set<s
   }
 }
 
-// A measure.set that names every key the server reads; a new key goes here.
+// Every key the server reads; a new key goes here.
 nlohmann::json full_settings() {
   return nlohmann::json::parse(R"json({
     "traces": [{"id": 1, "source": "s11", "mode": "average", "count": 4, "math": "MEM", "smoothing": 1}],
@@ -4022,7 +3809,7 @@ nlohmann::json full_settings() {
   })json");
 }
 
-// A processor's result with every optional field set, one per measurement, so that the header shows every key.
+// Every optional field set, one result per measurement.
 std::set<std::string> result_keys() {
   namespace measure = rfbench::measure;
   std::set<std::string> keys;
@@ -4085,7 +3872,7 @@ std::set<std::string> result_keys() {
   return keys;
 }
 
-// The keys of a binary frame's JSON header, with the x axis as a grid and as points.
+// The x axis as a grid and as points.
 std::set<std::string> frame_header_keys() {
   std::set<std::string> keys;
   rfbench::device::Frame frame;
@@ -4096,7 +3883,6 @@ std::set<std::string> frame_header_keys() {
   frame.channels = {{.id = "c", .unit = "dB", .data = std::vector<float>{0, 1}}};
   auto const extra = rfbench::server::input_warning_json({.state = rfbench::measure::InputState::over, .level = 1, .max = 0});
   auto const message = rfbench::device::encode_frame(frame, "d", extra);
-  // The other forms of the two axes.
   std::swap(frame.x.points, frame.y->points);
   auto const swapped = rfbench::device::encode_frame(frame, "d", extra);
   for(auto const &one : {message, swapped}) {
@@ -4107,7 +3893,7 @@ std::set<std::string> frame_header_keys() {
   return keys;
 }
 
-// spurious.run on the sim analyzer: a tone at 100 MHz, -40 dBm, over a noise floor.
+// The sim analyzer: a tone at 100 MHz, -40 dBm, over a noise floor.
 class SpurRun : public Server {
 protected:
   static constexpr auto run_limit = std::chrono::seconds(30);
@@ -4134,14 +3920,12 @@ protected:
 
   static nlohmann::json range(double start, double stop, double limit) { return {{"start", start}, {"stop", stop}, {"limit", limit}}; }
 
-  // The answer of spurious.run.
   nlohmann::json start(nlohmann::json ranges, nlohmann::json params = nlohmann::json::object()) {
     params["stream"] = "spectrum";
     params["ranges"] = std::move(ranges);
     return call("spurious.run", std::move(params), client);
   }
 
-  // The params of the run's operation.done.
   nlohmann::json run(nlohmann::json ranges, nlohmann::json params = nlohmann::json::object()) {
     auto const answer = start(std::move(ranges), std::move(params));
     EXPECT_TRUE(answer.contains("result")) << answer.dump();
@@ -4178,7 +3962,7 @@ TEST_F(SpurRun, EachRangeIsSweptWithItsSettingsAndTheDeviceIsRestored) {
 
 TEST_F(SpurRun, ALimitTheToneExceedsFailsItsRangeAndTheSpursComeWorstFirst) {
   open();
-  // limit -60 with margin 25 lists what is above -85 dBm: the tone at -40 dBm fails range 2 by 20 dB.
+  // Limit -60 with margin 25 lists what is above -85 dBm.
   auto const done = run(nlohmann::json::array({range(150e6, 250e6, -20), range(90e6, 110e6, -60)}), {{"margin", 25}});
   ASSERT_TRUE(done.contains("result")) << done.dump();
   auto const &result = done["result"];
@@ -4194,8 +3978,7 @@ TEST_F(SpurRun, ALimitTheToneExceedsFailsItsRangeAndTheSpursComeWorstFirst) {
 
 TEST_F(SpurRun, TheCarrierIsTheHighestPointOfAllRanges) {
   open();
-  // Noise above the limit fills the range without the tone, and all of it lies within `exclude` of the 100 MHz carrier,
-  // which only the other range holds: without it nothing would be excluded.
+  // All the noise lies within `exclude` of the 100 MHz carrier, which only the other range holds.
   auto const done = run(nlohmann::json::array({range(150e6, 250e6, -200), range(90e6, 110e6, -20)}), {{"exclude", 200e6}});
   ASSERT_TRUE(done.contains("result")) << done.dump();
   EXPECT_NEAR(done["result"]["carrier"].get<double>(), 100e6, 1e5);
@@ -4204,7 +3987,7 @@ TEST_F(SpurRun, TheCarrierIsTheHighestPointOfAllRanges) {
 
 TEST_F(SpurRun, ARangeWiderThanThePointsReachIsSplitAndItsSpurFoundOnce) {
   open();
-  // 20 MHz at 1 kHz needs 20001 points, the sim has 10001: the points go up and the range is swept in three parts.
+  // 20 MHz at 1 kHz needs 20001 points, the sim has 10001: three parts.
   auto wide = range(90e6, 110e6, -60);
   wide["rbw"] = 1e3;
   auto const before = settings();
@@ -4231,7 +4014,7 @@ TEST_F(SpurRun, MorePointsWhereTheyAreEnough) {
 }
 
 TEST_F(SpurRun, ARejectedSettingEndsTheRunWithTheReasonAndTheDeviceIsRestored) {
-  // The writes of a run: the continuous run, then one per range with its window and settings. The third: range 2's.
+  // The continuous run, then one write per range: the third is range 2's.
   open("speed=1000&reject_write=3");
   auto const before = settings();
   auto narrow = range(90e6, 110e6, -20);
@@ -4306,8 +4089,7 @@ TEST_F(SpurRun, WhatTheDeviceDoesNotOfferAndAMalformedRequestAreRefused) {
             "bad_request");
 }
 
-// The golden file of the protocol's names, which the web UI's coverage test reads: a new method, event, setting, frame or
-// result key, or enum name fails here and then there.
+// The web UI's coverage test reads this file.
 TEST(ProtocolGolden, TheNamesTheServerSpeaksAreTheOnesTheWebUiKnows) {
   auto const request = full_settings();
   std::string why;
@@ -4329,7 +4111,7 @@ TEST(ProtocolGolden, TheNamesTheServerSpeaksAreTheOnesTheWebUiKnows) {
   rfbench::conformance::expect_golden("protocol.json", golden);
 }
 
-// The levels of a computed spectrum frame: the floats after the header.
+// The floats after the header.
 std::vector<float> frame_levels(std::string const &frame) {
   std::uint32_t length = 0;
   std::memcpy(&length, frame.data(), sizeof(length));
@@ -4339,7 +4121,7 @@ std::vector<float> frame_levels(std::string const &frame) {
   return levels;
 }
 
-// A client's computed spectrum of the sim's IQ stream: the tone at 100.1 MHz, 0 dBFS, over a center of 100 MHz.
+// The tone at 100.1 MHz, 0 dBFS, over a center of 100 MHz.
 class IqServer : public Server {
 protected:
   ClientId client;
@@ -4364,7 +4146,6 @@ protected:
 
   void watch_spectrum(ClientId const &who) { ASSERT_TRUE(ask(who, "device.watch", {{"streams", {{"rx.spectrum", "latest"}}}}).contains("result")); }
 
-  // The next spectrum frame the test accepts.
   std::shared_ptr<std::string const> spectrum(ClientId const &who, std::function<bool(nlohmann::json const &)> const &wanted) {
     auto const end = std::chrono::steady_clock::now() + limit;
     while(std::chrono::steady_clock::now() < end) {
@@ -4421,7 +4202,7 @@ TEST_F(IqServer, TheDemodulationOfTheSimsModulatedToneReadsItsSettings) {
     char const *unit;
     double tolerance;
   };
-  // the sim's rate of every modulation is 1 kHz; the AM depth is read against the mean envelope as the sim defines it
+  // the sim's rate of every modulation is 1 kHz; the AM depth is read against the mean envelope
   for(auto const &one : {Case{.demod = "am", .setting = "tone.am.depth", .value = 30, .unit = "%", .tolerance = 0.2},
                          Case{.demod = "fm", .setting = "tone.fm.deviation", .value = 5000, .unit = "Hz", .tolerance = 20},
                          Case{.demod = "pm", .setting = "tone.pm.deviation", .value = 1, .unit = "rad", .tolerance = 0.01}}) {
@@ -4499,8 +4280,7 @@ TEST_F(IqServer, ANoiseMarkerReadsTheSpectrumsRbwFromItsProvenance) {
   ASSERT_NE(frame, nullptr);
   auto const header = frame_header(frame);
   auto const marker = header["measure"]["markers"][0];
-  // A power mean of FFTs and a noise bandwidth of fft.rbw: the density is the level less 10 log10(RBW), with no
-  // detector correction and no warning about a missing RBW or ENBW ratio.
+  // A power mean of FFTs and a noise bandwidth of fft.rbw: the level less 10 log10(RBW), without a detector correction.
   ASSERT_TRUE(marker.contains("noise")) << marker.dump();
   double const rbw = header["provenance"]["fft.rbw"];
   EXPECT_NEAR(marker["noise"].get<double>(), marker["y"].get<double>() - (10 * std::log10(rbw)), 0.001);
@@ -4519,7 +4299,6 @@ TEST_F(IqServer, TwoClientsKeepTheirOwnSpectrumSettings) {
   EXPECT_EQ(frame_header(first_frame)["provenance"]["fft.size"], 4096);
   EXPECT_NEAR(frame_header(second_frame)["provenance"]["fft.rbw"].get<double>(), 1000.0, 30.0);
   EXPECT_EQ(frame_header(second_frame)["provenance"]["fft.window"], "hann");
-  // A change of the settings reaches the frames.
   ASSERT_TRUE(ask(second, "measure.set", {{"stream", "rx.spectrum"}, {"spectrum", {{"detector", "peak"}}}}).contains("result"));
   EXPECT_NE(spectrum(second, [](auto const &header) { return header["provenance"]["fft.detector"] == "peak"; }), nullptr);
 }

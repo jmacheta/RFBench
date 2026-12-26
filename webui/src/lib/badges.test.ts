@@ -2,12 +2,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { BadgeHold, badge_hold_ms, no_badges, type BadgeState } from "./badges";
 import type { FrameHeader, InputWarning } from "./protocol";
 
-// A frame header carrying only the fields the hold reads.
 function header(overload: boolean, input: InputWarning | null = null): FrameHeader {
   return { overload, input_warning: input } as FrameHeader;
 }
 
-// A hold and the states it emitted, in order.
+// The states it emitted, in order.
 function tracked(): { hold: BadgeHold; states: BadgeState[] } {
   const states: BadgeState[] = [];
   const hold = new BadgeHold((next) => states.push(next));
@@ -111,9 +110,9 @@ describe("BadgeHold", () => {
     hold.note({ ...header(false), measure: { time_gate: { start: 2e-9, stop: 6e-9 } } } as FrameHeader);
     expect(hold.state().gated).toEqual({ start: 2e-9, stop: 6e-9 });
     expect(states).toHaveLength(1);
-    hold.note({ ...header(false), measure: { time_gate: { start: 2e-9, stop: 8e-9 } } } as FrameHeader); // the edge moves
+    hold.note({ ...header(false), measure: { time_gate: { start: 2e-9, stop: 8e-9 } } } as FrameHeader);
     expect(states).toHaveLength(2);
-    hold.note({ ...header(false), measure: {} } as FrameHeader); // the gate is off: the badge clears
+    hold.note({ ...header(false), measure: {} } as FrameHeader); // the gate is off
     expect(hold.state().gated).toBe(null);
     expect(states).toHaveLength(3);
     hold.note(header(false)); // a frame without a measure header keeps the last state
@@ -130,7 +129,7 @@ describe("BadgeHold", () => {
     expect(states).toHaveLength(1);
     hold.dispose();
     vi.advanceTimersByTime(badge_hold_ms * 2);
-    expect(states).toHaveLength(1); // the timer is gone: no emission after dispose
+    expect(states).toHaveLength(1); // the timer is gone
   });
 });
 describe("BadgeHold, the other flags", () => {

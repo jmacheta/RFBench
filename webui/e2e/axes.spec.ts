@@ -1,9 +1,7 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { applyPreset, card, OwnServer, showRail } from "./helpers";
 
-// No axis moves from sweep to sweep: the page's socket is routed through the spec, which changes the level and the
-// phase slope of every sweep on the way, and every view's axis attributes are recorded while the sweeps run. Then the
-// manual ranges over an axis. The spec runs its own server.
+// The page's socket is routed through the spec, which changes the level and the phase slope of every sweep on the way.
 
 const server = new OwnServer(18780);
 const test = base.extend({});
@@ -17,7 +15,6 @@ test.afterEach(async ({ page }) => {
   await server.stop();
 });
 
-/** What the routed socket does to the sweeps. */
 interface Feed {
   frames: number; // sweeps passed on
   partial: boolean; // mark sweeps as partial
@@ -25,7 +22,6 @@ interface Feed {
   untagged: boolean; // the schema loses the device's level axis
 }
 
-/** Rewrites one binary frame: complex points scaled and given a phase slope, real levels shifted. */
 function rewrite(message: Buffer, feed: Feed): Buffer {
   const length = message.readUInt32LE(0);
   const header = JSON.parse(message.subarray(4, 4 + length).toString("utf8"));
@@ -60,7 +56,6 @@ function rewrite(message: Buffer, feed: Feed): Buffer {
   return Buffer.concat([out, data]);
 }
 
-/** Routes the page's socket through the feed. */
 async function route(page: Page, feed: Feed): Promise<void> {
   await page.routeWebSocket("**/ws", (socket) => {
     const upstream = socket.connectToServer();
@@ -74,7 +69,7 @@ async function route(page: Page, feed: Feed): Promise<void> {
   });
 }
 
-/** A feed whose levels stay put for now; `swing` then moves them by up to 80 dB from sweep to sweep. */
+/** The levels stay put for now; `swing` then moves them by up to 80 dB from sweep to sweep. */
 const still = (untagged = false): Feed => ({ frames: 0, partial: false, level: () => 0, untagged });
 const swing = (feed: Feed): void => {
   feed.level = (frame) => [0, 25, -30, 50, -10][frame % 5];
@@ -87,7 +82,6 @@ async function open(page: Page, address: string): Promise<void> {
 
 const tile = (page: Page, index: number): Locator => page.locator("section.tile").nth(index - 1);
 
-/** The axis attributes of every plot, one line each. */
 const axes = (page: Page): Promise<string[]> =>
   page.locator("[data-stream][data-y-min], canvas[data-radius], .bar[data-clip]").evaluateAll((plots) =>
     plots.map((plot) => {
@@ -96,10 +90,7 @@ const axes = (page: Page): Promise<string[]> =>
     }),
   );
 
-/**
- * Records every value the axis attributes take while `sweeps` sweeps pass and expects one per axis: the one it starts
- * with.
- */
+/** Every value an axis attribute takes while `sweeps` sweeps pass must be the one it starts with. */
 async function expectStill(page: Page, feed: Feed, sweeps = 12): Promise<void> {
   await page.evaluate(() => {
     const seen: string[] = [];
@@ -120,7 +111,6 @@ async function expectStill(page: Page, feed: Feed, sweeps = 12): Promise<void> {
   expect(await axes(page)).toEqual(before);
 }
 
-/** The plots drawn and their axes set. */
 async function fitted(page: Page, count: number): Promise<void> {
   await expect.poll(async () => (await axes(page)).filter((line) => !line.startsWith("…")).length, { timeout: 20_000 }).toBe(count);
 }
@@ -138,7 +128,6 @@ test("the spectrum, split plots and waterfall of a device without a reference le
   expect(Number(await plot.getAttribute("data-y-max")) - Number(await plot.getAttribute("data-y-min"))).toBeGreaterThanOrEqual(100);
   swing(feed);
   await expectStill(page, feed);
-  // Data that left the range is marked.
   await expect(plot).toHaveAttribute("data-clip", /above/, { timeout: 20_000 });
   await expect(tile(page, 2).locator(".bar")).toHaveAttribute("data-clip", /above/, { timeout: 20_000 });
 });
@@ -214,7 +203,7 @@ test("a range set on an axis stays with the tile, moves by wheel and drag and go
   await fields.getByLabel("Max").fill("6");
   await fields.getByRole("button", { name: "Set", exact: true }).click();
   await expect.poll(range).toEqual([-30, 6]);
-  // The wheel zooms about the pointer; dragging down brings higher values into view.
+  // Dragging down brings higher values into view.
   await handle.hover();
   await page.mouse.wheel(0, -100);
   await expect.poll(async () => (await range())[1] - (await range())[0]).toBeCloseTo(28.8, 3);
@@ -241,7 +230,6 @@ test("a range set on an axis stays with the tile, moves by wheel and drag and go
   await expect(fields.getByLabel("Min")).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(fields).toHaveCount(0);
-  // The phase of mag + phase has its own axis on the right.
   await tile(page, 3).getByRole("button", { name: "Phase axis range" }).click();
   const phase = tile(page, 3).getByRole("form", { name: "Phase range" });
   await phase.getByLabel("Min").fill("-90");

@@ -1,6 +1,3 @@
-// The sweep window of a write: the start/stop/center/span entries plan one candidate window, the two edges go to the
-// device in a safe order, and the entries report what landed.
-
 #include "tinysa_internal.hpp"
 
 #include <algorithm>
@@ -16,7 +13,6 @@ namespace rfbench::plugins::tinysa {
 
 using namespace rfbench::device;
 
-// The entries of a write whose window cannot be applied stay rejected with the reason.
 void reject_window_entries(Values const &changes, WindowPlan const &window, std::vector<WriteResult> &results) {
   std::string message;
   if(!window.valid_types) {
@@ -27,12 +23,11 @@ void reject_window_entries(Values const &changes, WindowPlan const &window, std:
     message = "a negative span leaves no edge to keep";
   }
   for(std::size_t const index : window.indices) {
-    results[index] = WriteResult{.id = changes[index].first, .outcome = Outcome::rejected, .value = Value{}, .message = message}; // stays rejected
+    results[index] = WriteResult{.id = changes[index].first, .outcome = Outcome::rejected, .value = Value{}, .message = message};
   }
 }
 
-// Sends the window's two edges, reordered so no intermediate window is invalid, and lands them in the copies; on a
-// failed edge the window is read back so the copy does not stay on the pre-write value.
+// Reordered so that no intermediate window is invalid.
 Result<void> TinySaDevice::send_window(WindowPlan const &window, Progress &progress) {
   auto const send_edge = [&](bool stop_first) -> Result<void> {
     auto const body = ask(stop_first ? "sweep stop " + format_hz(window.stop_hz) : "sweep start " + format_hz(window.start_hz), progress);
@@ -47,8 +42,7 @@ Result<void> TinySaDevice::send_window(WindowPlan const &window, Progress &progr
     applied = send_edge(!stop_first);
   }
   if(!applied.has_value()) {
-    // The first edge may have reached the device: read the window back so the copy does not stay on the pre-write
-    // value. A failed re-read keeps the original error.
+    // The first edge may have reached the device. A failed re-read keeps the original error.
     if(auto const back = ask("sweep", progress); back.has_value()) {
       if(auto const read_back = parse_window(value_line(*back)); read_back.has_value()) {
         start_hz = (*read_back)[0];
@@ -62,25 +56,23 @@ Result<void> TinySaDevice::send_window(WindowPlan const &window, Progress &progr
   return Result<void>{};
 }
 
-// One window entry's place in the candidate window: a span keeps the middle, an edge lands as written, the center goes
-// where window_around puts it; a value outside the model range is clamped to the nearest limit and tracked in the plan. An entry that
-// would invert the window collapses it onto the written edge — the device's own rule.
+// An entry that would invert the window collapses it onto the written edge: the device's own rule.
 void TinySaDevice::place_window_entry(Id const &id, double wanted, std::size_t index, WindowPlan &plan) const {
   ModelInfo const model = info();
   if(id == "sweep.span") {
     if(wanted < 0) {
-      plan.rejected = true; // a negative span: there is no edge to keep
+      plan.rejected = true; // no edge to keep
       return;
     }
     double const middle = (plan.start_hz + plan.stop_hz) / 2;
-    double const span = std::min(wanted, model.f_max_hz - model.f_min_hz); // a span above the model range is the largest one
+    double const span = std::min(wanted, model.f_max_hz - model.f_min_hz);
     if(span != wanted) {
       plan.clamped.push_back(index);
     }
     plan.start_hz = std::clamp(middle - (span / 2), model.f_min_hz, model.f_max_hz);
     plan.stop_hz = std::clamp(middle + (span / 2), model.f_min_hz, model.f_max_hz);
   } else {
-    double const edge = std::clamp(wanted, model.f_min_hz, model.f_max_hz); // a written edge outside the model range is coerced to the nearest limit
+    double const edge = std::clamp(wanted, model.f_min_hz, model.f_max_hz);
     if(edge != wanted) {
       plan.clamped.push_back(index);
     }
@@ -96,26 +88,24 @@ void TinySaDevice::place_window_entry(Id const &id, double wanted, std::size_t i
       }
     }
   }
-  if(plan.start_hz > plan.stop_hz) { // the entry inverted the window
+  if(plan.start_hz > plan.stop_hz) {
     if(id == "sweep.start") {
-      plan.stop_hz = plan.start_hz; // the written edge wins, the other edge moves to it
+      plan.stop_hz = plan.start_hz; // the written edge wins
       plan.coerced = true;
     } else if(id == "sweep.stop") {
       plan.start_hz = plan.stop_hz;
       plan.coerced = true;
     } else {
-      plan.rejected = true; // a negative span: there is no edge to keep
+      plan.rejected = true; // no edge to keep
     }
   } else if(id == "sweep.start" || id == "sweep.stop") {
     plan.coerced = false; // a later edge entry that lands as written ends the collapse
   }
 }
 
-// The window a write's start/stop/center/span entries end with: all of them set one candidate, applied in request
-// order on the window the device holds now.
 WindowPlan TinySaDevice::plan_window(Values const &changes) const {
   WindowPlan plan;
-  plan.start_hz = start_hz; // the window the device holds now seeds the candidate
+  plan.start_hz = start_hz;
   plan.stop_hz = stop_hz;
   for(auto const &[entry_index, entry] : enumerate(changes)) {
     auto const index = static_cast<std::size_t>(entry_index);
@@ -130,7 +120,7 @@ WindowPlan TinySaDevice::plan_window(Values const &changes) const {
       continue;
     }
     if(!std::isfinite(*wanted)) {
-      plan.nonfinite = true; // a non-finite number is rejected, never clamped or sent
+      plan.nonfinite = true; // rejected, never clamped or sent
       continue;
     }
     place_window_entry(id, *wanted, index, plan);
@@ -138,8 +128,7 @@ WindowPlan TinySaDevice::plan_window(Values const &changes) const {
   return plan;
 }
 
-// The entries of an applied window report the window the device holds; an entry clamped into the model range is coerced
-// with the value applied.
+// Coerced when the value was clamped into the model range.
 void TinySaDevice::report_window_entry(Id const &id, std::size_t index, WindowPlan const &window, WriteState &state) {
   bool const collapsed = window.coerced;
   bool const clamped = std::ranges::find(window.clamped, index) != window.clamped.end();

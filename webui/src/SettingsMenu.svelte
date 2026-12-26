@@ -2,7 +2,6 @@
   import Popup from "./Popup.svelte";
   import type { SchemeChoice } from "./lib/theme";
 
-  // The page's own settings: the colour scheme and, on a device screen, the layout file.
   let {
     schemeChoice,
     onScheme,

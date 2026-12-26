@@ -1,7 +1,3 @@
-# The web UI: a Vite + Svelte 5 project that npm builds into ${CMAKE_BINARY_DIR}/$<CONFIG>/webui, the placeholder page
-# when Node.js is not available, and Vitest and Playwright as CTest tests. A CMake project like every component; it
-# compiles no C++, and its tests keep the npm layout (Vitest in src/lib/, Playwright in e2e/) because the npm scripts
-# and their configs name those paths.
 project(rfbench_webui NONE)
 
 option(RFBENCH_WEBUI "Build the web UI with Node.js" ON)

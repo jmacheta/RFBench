@@ -25,9 +25,6 @@
   import { actionModel, type JsonValue, type SchemaAction, type SchemaParameter } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
 
-  // The Markers chip of a device card: "+ Add marker" with the chain rule the server applies, "Clear all", one
-  // collapsible section per marker, and the schema's marker actions (the FSH's frequency counter, noise marker and N dB
-  // down) inside their marker's section.
   let { session }: { session: DeviceSession } = $props();
 
   const measure = $derived(measureOf(session));
@@ -40,10 +37,9 @@
   const active = $derived(measure.active(stream));
   let openSects = $state<Record<string, boolean>>({});
 
-  // The newest frame of the chosen stream, for the actions' frequency, the kind changes' x and the marker writes.
   let header = $state<MeasureHeader | null>(null);
   let frameXUnit = $state("");
-  let xStep = $state(0); // the distance of two points: what a marker's x resolves
+  let xStep = $state(0); // the distance of two points
   $effect(() => {
     const current = stream;
     if (current === "") {
@@ -57,9 +53,7 @@
       xStep = frameStep(frame);
     });
   });
-  // What the stream delivers decides the marker kinds and functions (lib/data_kind.ts).
   const kind = $derived(dataKind(schema, streams.find((candidate) => candidate.id === stream), frameXUnit));
-  // The marker actions of the schema's `markers` group, run with the marker's position.
   const markerActions = $derived(applies.marker_actions.includes(kind) ? actionsOf(schema) : []);
   const rows = $derived(cornerRows(header?.markers ?? [], frameXUnit || "Hz", active, xStep));
   const readOf = $derived(new Map(rows.filter((row) => row.found).map((row) => [row.id, row])));
@@ -69,12 +63,10 @@
   let writeError = $state("");
   let positionError = $state("");
 
-  /** A marker position's box and unit column, as the schema fields show an x. */
   function positionParts(x: number, unit: string): { mantissa: string; unit: string } {
     return unit === "Hz" || unit === "s" ? formatSI(x, unit) : formatParts(x, unit);
   }
 
-  /** Writes the active marker's x to the centre, or its level to the reference level; a refusal is shown. */
   async function writeTo(parameter: SchemaParameter | undefined, value: number | undefined): Promise<void> {
     if (value === undefined || parameter === undefined) {
       return;
@@ -89,12 +81,11 @@
 
   const offered = $derived(marker_kinds.filter((entry) => entry !== "noise" || applies.noise_marker.includes(kind)));
 
-  /** The searching kinds: the ones a track switch applies to. */
   function tracks(marker: MarkerSetting): boolean {
     return marker.kind === "peak" || marker.kind === "min" || marker.kind === "next_peak" || marker.kind === "peak_left" || marker.kind === "peak_right";
   }
 
-  /** The x a marker reads on the newest frame: its readout's x when found, else its own x. */
+  /** Its own x until it is found. */
   function readoutX(marker: MarkerSetting): number | undefined {
     const readout = header?.markers.find((candidate) => candidate.id === marker.id);
     if (readout !== undefined && readout.found && readout.x !== undefined) {
@@ -103,13 +94,12 @@
     return marker.x;
   }
 
-  /** Replaces one marker in the list and sends the settings. */
   function patchMarker(id: string, patch: Partial<MarkerSetting>): void {
     const markers = settings.markers.map((marker) => (marker.id === id ? { ...marker, ...patch } : marker));
     void measure.update(stream, { markers });
   }
 
-  /** Sets the peak excursion of the peak searches, dB; a text that is no number of at least 0 keeps the current one. */
+  /** dB */
   function setExcursion(text: string): void {
     const parsed = Number.parseFloat(text.replace(",", "."));
     if (Number.isFinite(parsed) && parsed >= 0) {
@@ -117,19 +107,17 @@
     }
   }
 
-  /** The places a marker can sit on: every trace, then the memories. */
   const places = $derived([
     ...settings.traces.map((trace) => ({ value: String(trace.id), label: traceName(trace, channels) })),
     ...settings.traces.filter((trace) => measure.fileOf(stream, trace.id) !== undefined).map((trace) => ({ value: `${trace.id}m`, label: `${traceName(trace, channels)} mem` })),
   ]);
   const placeOf = (marker: MarkerSetting): string => `${markerTraceNo(marker, channels)}${marker.memory === true ? "m" : ""}`;
 
-  /** The place as a marker's summary says it, nothing where there is only one. */
   function placeText(marker: MarkerSetting): string {
     return places.length < 2 ? "" : (places.find((place) => place.value === placeOf(marker))?.label ?? "");
   }
 
-  /** Adds a marker of the chain: the server places it at the next free peak of the trace. */
+  /** The server places it at the next free peak. */
   function add(): void {
     const markers = settings.markers;
     const held = markers.find((marker) => marker.id === active);
@@ -143,13 +131,7 @@
     void measure.update(stream, { markers: [...markers, added] });
   }
 
-  /**
-   * Sets a marker's kind from its section: an `x` or `noise` marker takes the x it reads, or the window's centre, and a
-   * relative kind without an `of` takes the marker before it as its search base.
-   *
-   * @param marker the marker
-   * @param kind the new kind
-   */
+  /** A fixed marker takes the x it reads; a relative one the marker before it as its search base. */
   function setKind(marker: MarkerSetting, kind: MarkerKind): void {
     const patch: Partial<MarkerSetting> = { kind };
     if (kind === "x" || kind === "noise") {
@@ -163,7 +145,6 @@
     patchMarker(marker.id, patch);
   }
 
-  /** Runs one of the schema's marker actions with the marker's position; the N dB down action takes its distance. */
   async function runMarkerAction(action: SchemaAction, marker: MarkerSetting): Promise<void> {
     const arguments_ = markerArguments(action, readoutX(marker) ?? windowCentre(schema ?? { parameters: [] }, session.values) ?? 0, marker.db ?? 3);
     await session.runAction(actionModel(action), arguments_);
@@ -403,7 +384,7 @@
     flex-direction: column;
     gap: var(--gap);
   }
-  /* The values wrap under the name rather than clip beside the row's buttons. */
+  /* The values wrap under the name rather than clip beside the buttons. */
   .shexpand {
     flex-wrap: wrap;
   }

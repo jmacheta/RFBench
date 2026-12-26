@@ -2,12 +2,10 @@
   import { writableParameter } from "./lib/measure";
   import type { DeviceSession } from "./lib/session.svelte";
 
-  // The buttons a zoomed plot carries at the top left of its plot area: back to the whole sweep, and where the device
-  // can write start and stop, a sweep of the zoomed range.
   let { session, window: shown, canSweep, left, low, onReset }: {
     session: DeviceSession;
-    window: { min: number; max: number }; // the zoomed x range, in Hz where canSweep
-    canSweep: boolean;                   // the x axis is a frequency the device sweeps
+    window: { min: number; max: number }; // in Hz where canSweep
+    canSweep: boolean;
     left: number;                         // the plot area's left edge, CSS pixels
     low: boolean;                         // a badge stands in the top row
     onReset: () => void;

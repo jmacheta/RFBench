@@ -1,7 +1,3 @@
-// Watch and the frame fan-out: device.watch adds a client to the watcher set and queues the cached schema, values and
-// busy state; the runner's data events update the cache and push schema, values, frames and the busy and unresponsive
-// state to the watchers.
-
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -20,7 +16,7 @@
 namespace rfbench::server {
 namespace {
 
-// A busy or unresponsive time: the UTC of a steady-clock point, null for "no end in sight".
+// As UTC; null for "no end in sight".
 nlohmann::json until_of(std::optional<steady_time> until, steady_time const &steady_base, std::chrono::system_clock::time_point const &system_base) {
   if(!until) {
     return nullptr;
@@ -32,7 +28,6 @@ nlohmann::json until_of(std::optional<steady_time> until, steady_time const &ste
   return device::format_iso_utc(system_base + span);
 }
 
-// Adds one frame to the statistics of a device: the interval to the last one and the time in acquire until it.
 void count_frame(FrameStats &stats, steady_time now) {
   if(stats.has_last_frame) {
     auto const gap = std::chrono::duration<double, std::milli>(now - stats.last_frame).count();
@@ -48,18 +43,16 @@ void count_frame(FrameStats &stats, steady_time now) {
 
 } // namespace
 
-// The `input_warning` header field of one frame's warning.
 nlohmann::json input_warning_json(measure::InputWarning const &warning) {
   return nlohmann::json{
       {"input_warning", {{"state", warning.state == measure::InputState::over ? "over" : "near"}, {"level", warning.level}, {"max", warning.max}}}};
 }
 
-// A device.values of the values given.
 nlohmann::json DeviceManager::Impl::values_event(DeviceEntry const &entry, device::Values const &values, std::uint64_t sequence) {
   return event("device.values", {{"device", entry.id}, {"values", device::to_json(values)}, {"settings_sequence", sequence}});
 }
 
-// Puts the values into the cache, one entry per id, and moves the settings sequence with them.
+// One entry per id.
 void DeviceManager::Impl::merge_values(Cache &cache, device::Values const &values, std::uint64_t sequence) {
   for(auto const &[id, value] : values) {
     auto const found = std::ranges::find_if(cache.values, [&](auto const &held) { return held.first == id; });
@@ -74,14 +67,13 @@ void DeviceManager::Impl::merge_values(Cache &cache, device::Values const &value
   }
 }
 
-// A fraction the plugin does not know is null in the protocol. The number is constructed directly: braces would
-// build a one-element array.
+// Unknown is null in the protocol. Not braces: they would build a one-element array.
 nlohmann::json DeviceManager::Impl::fraction_json(double fraction) { return std::isnan(fraction) ? nlohmann::json{} : nlohmann::json(fraction); }
 
-// A steady time of a plugin as the protocol's UTC, null for time_point::max() and for no end at all.
+// null for time_point::max() and for no end at all.
 nlohmann::json DeviceManager::Impl::until_json(std::optional<steady_time> until) const { return until_of(until, steady_base, system_base); }
 
-// The delivery modes a client wants: the kind's default, then what it asked for.
+// The kind's default, then what the client asked for.
 std::map<device::Id, std::string> DeviceManager::Impl::watch_modes(DeviceEntry const &entry, nlohmann::json const &params, std::string &why) {
   std::map<device::Id, std::string> modes;
   for(auto const &stream : entry.cache.schema.streams) {
@@ -112,7 +104,7 @@ std::map<device::Id, std::string> DeviceManager::Impl::watch_modes(DeviceEntry c
   return modes;
 }
 
-// What a client that starts watching hears beside the schema and the values; the mutex must be held.
+// The mutex must be held.
 void DeviceManager::Impl::push_state(DeviceEntry const &entry, SendQueue &queue) const {
   if(entry.cache.busy_until.has_value()) {
     queue.push_text(
@@ -193,7 +185,7 @@ void DeviceManager::Impl::do_unwatch(ClientId const &client, std::weak_ptr<Clien
   write_answer(answered);
 }
 
-// The runner's schema event: the cache takes the schema and the values, and everyone who asked to open is answered.
+// Everyone who asked to open is answered now.
 void DeviceManager::Impl::on_schema(DeviceEntry &entry, device::Schema schema, device::Values const &values, std::uint64_t sequence) {
   std::vector<OpenWaiter> waiters;
   std::string opened;
@@ -255,14 +247,12 @@ void DeviceManager::Impl::on_values(DeviceEntry &entry, device::Values const &va
   check_manual(entry);
 }
 
-// An acquire call began: its frames are timed from here.
 void DeviceManager::Impl::on_acquire_started(DeviceEntry &entry) {
   std::scoped_lock const lock{mutex};
   entry.stats.acquire_begin = clock.now();
 }
 
-// One frame is encoded once and its bytes are shared by every client that receives the stream; a client with layer-2
-// settings on it gets its own processed frame instead.
+// Encoded once for every client without layer-2 settings on the stream; the others get their own processed frame.
 void DeviceManager::Impl::on_frame(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &raw) {
   std::vector<std::shared_ptr<IqJob>> retired; // destroyed, and so joined, after the lock is released
   std::scoped_lock const lock{mutex};
@@ -277,7 +267,7 @@ void DeviceManager::Impl::on_frame(DeviceEntry &entry, std::shared_ptr<device::F
     return;
   }
   count_frame(entry.stats, clock.now());
-  entry.last_frames[frame->stream] = frame; // the device's last raw frame, for the measure.load check
+  entry.last_frames[frame->stream] = frame; // raw, for the measure.load check
   nlohmann::json extra;
   if(auto const warning = measure::input_warning(*frame, entry.cache.schema, entry.cache.values); warning.has_value()) {
     extra = input_warning_json(warning.value());
@@ -320,7 +310,7 @@ void DeviceManager::Impl::on_unresponsive(DeviceEntry &entry, std::optional<stea
   logging::server_log(device::Level::info, note);
 }
 
-// The progress of an action goes to the client that started it; the sweep's progress goes to the watchers.
+// An action's progress goes to the client that started it, the sweep's to the watchers.
 void DeviceManager::Impl::on_progress(DeviceEntry &entry, device::OperationId operation, double fraction, std::string note) {
   std::scoped_lock const lock{mutex};
   if(operation == 0) {

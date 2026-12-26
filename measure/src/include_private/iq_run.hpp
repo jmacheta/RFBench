@@ -11,12 +11,9 @@
 
 #include "measure_internal.hpp"
 
-// What the computations on an IQ stream share: whether a block continues the samples before it, and which of its tags
-// their frames keep.
-
 namespace rfbench::measure {
 
-// Whether a provenance entry describes the device's own trace or RBW filter, which a computed frame does not have.
+// A computed frame has none.
 inline bool of_the_device_trace(device::Schema const &schema, device::Id const &id) {
   auto const *const parameter = device::find_parameter(schema.parameters, id);
   if(parameter == nullptr) {
@@ -27,7 +24,6 @@ inline bool of_the_device_trace(device::Schema const &schema, device::Id const &
          tag == "spectrum.trace_mode" || tag == "spectrum.average_count";
 }
 
-// The continuity of the blocks of one IQ stream.
 struct IqRun {
   enum class Step : std::uint8_t {
     unusable, // no rate, no center or not complex channels of one length: the block is left out

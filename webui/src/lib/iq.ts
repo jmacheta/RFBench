@@ -1,17 +1,7 @@
-/** The views of IQ over time and the constellation: what each draws and the ranges its axes start with. Pure functions. */
-
 import { niceRange, type Range } from "./axis";
 import { formatQuantity, levelText, numberText } from "./format";
 import type { JsonValue } from "./panel";
 
-/**
- * The channels of the time frame a view draws.
- *
- * @param view the view id
- * @param settings the tile's settings; the amplitude view reads `amplitude_db`
- *
- * @return the channel ids
- */
 export function iqViewChannels(view: string, settings: Record<string, JsonValue>): string[] {
   switch (view) {
     case "iq_iq":
@@ -30,16 +20,7 @@ export function iqViewChannels(view: string, settings: Record<string, JsonValue>
   }
 }
 
-/**
- * The y range a view starts with, from what it shows and never from noise where the values are bounded: ±180° for the
- * phase, ± half the bandwidth for the frequency, symmetric around 0 for I and Q, from 0 for the amplitude.
- *
- * @param view the view id
- * @param values the shown series of one frame
- * @param bandwidth the frame's effective bandwidth in Hz, its provenance `iqv.bandwidth`
- *
- * @return the range, or null for the level in dB, which the plot's level default sets
- */
+/** Not from noise where the values are bounded: ±180° of phase, ± half the bandwidth of frequency. */
 export function iqRange(view: string, values: ArrayLike<number>[], bandwidth: unknown): Range | null {
   if (view === "iq_phase") {
     return { min: -180, max: 180 };
@@ -65,13 +46,7 @@ export function iqRange(view: string, values: ArrayLike<number>[], bandwidth: un
   return view === "iq_amplitude" ? { min: 0, max: top } : null;
 }
 
-/**
- * A round number above the largest magnitude of the values, with headroom; 1 for no values.
- *
- * @param values the series
- *
- * @return the limit
- */
+/** 1 for no values */
 export function largest(values: ArrayLike<number>[]): number {
   let top = 0;
   for (const series of values) {
@@ -83,7 +58,6 @@ export function largest(values: ArrayLike<number>[]): number {
   return top === 0 ? 1 : niceRange({ min: 0, max: top * 1.2 }).max;
 }
 
-/** The demodulations the server offers, with their labels. */
 export const demod_modes = [
   { id: "off", label: "Off" },
   { id: "am", label: "AM" },
@@ -91,10 +65,9 @@ export const demod_modes = [
   { id: "pm", label: "PM" },
 ] as const;
 
-/** The quantity the peaks and the RMS of a demodulation are of. */
 const swings: Record<string, string> = { am: "AM depth", fm: "FM deviation", pm: "PM deviation" };
 
-/** The numbers of a demodulated capture, as the frames' `info` names them after `demod.`, with their readout. */
+/** Named as in the frames' `info`, after `demod.`. */
 export const demod_results: Record<string, { label: (swing: string) => string; text: (value: number, kind: string, powerUnit: string) => string }> = {
   peak_pos: { label: (swing) => `${swing} +`, text: swingText },
   peak_neg: { label: (swing) => `${swing} −`, text: swingText },
@@ -117,14 +90,6 @@ function swingText(value: number, kind: string): string {
   return formatQuantity(value, "Hz", 4);
 }
 
-/**
- * The readout of a demodulated frame: the numbers it carries, in the order of {@link demod_results}, and its warnings.
- *
- * @param info the frame's `info`
- * @param kind the frame's demodulation, its provenance `iqv.demod`
- *
- * @return the rows and the warnings
- */
 export function demodReadout(info: Record<string, JsonValue>, kind: string): { rows: { label: string; value: string }[]; warnings: string[] } {
   const unit = String(info["demod.power_unit"] ?? "");
   const rows = Object.entries(demod_results).flatMap(([id, result]) => {

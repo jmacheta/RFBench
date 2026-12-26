@@ -1,5 +1,4 @@
-// The conformance suite on two relayed devices, the sim analyzer and network analyzer of a server in the process. The
-// relay has no call log: open and close are covered by the relay's own tests.
+// The relay has no call log: its own tests cover open and close.
 
 #include <filesystem>
 #include <memory>
@@ -19,8 +18,7 @@ namespace {
 using rfbench::conformance::Check;
 using rfbench::conformance::Fixture;
 
-// The server the relayed devices live in: one for the run, on a free port. gtest ends it after the last test, before the
-// static objects it logs with are destroyed.
+// One for the run. gtest ends it after the last test, before the static objects it logs with are destroyed.
 class RelayServer final : public ::testing::Environment {
 public:
   void SetUp() override {

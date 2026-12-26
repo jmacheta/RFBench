@@ -1,6 +1,3 @@
-// The receiver half of a write of the soapy plugin: the gains, the antenna, the receiver choice, the corrections, the AGC, the
-// clock and the receive-chain settings. Every entry has passed the schema's check before it gets here.
-
 #include "soapy_internal.hpp"
 
 #include <algorithm>
@@ -36,9 +33,8 @@ bool attribute_on(std::string const &text) { return text == "true" || text == "1
 
 } // namespace
 
-// One control of one receiver: written to its channel only and read back from it.
 WriteResult SoapyDevice::write_receiver_control(Control const &control, Value const &value, WriteState &state) {
-  state.settings_moved = true; // the receive chain moved: the buffered samples are stale
+  state.settings_moved = true; // the buffered samples are stale
   if(control.base == "gain") {
     return write_gain(control, value);
   }
@@ -57,7 +53,6 @@ WriteResult SoapyDevice::write_receiver_control(Control const &control, Value co
   return control.base.starts_with("rf.dc_offset.") ? write_dc_offset_component(control, value) : write_iq_balance_component(control, value);
 }
 
-// The overall gain, clamped into the device's range.
 WriteResult SoapyDevice::write_gain(Control const &control, Value const &value) {
   double const number = as_number(value).value_or(0);
   std::size_t const channel_index = stream_channels()[control.slot];
@@ -69,7 +64,6 @@ WriteResult SoapyDevice::write_gain(Control const &control, Value const &value) 
   return read_back_result(control.id, std::abs(back - number) <= value_tolerance_abs, Value{back});
 }
 
-// One gain element: its id maps to the device's element name, the request is clamped into the element's range.
 WriteResult SoapyDevice::write_element_gain(Control const &control, Value const &value) {
   double const number = as_number(value).value_or(0);
   std::string const &element = gain_id_to_name.at(control.base);
@@ -83,7 +77,7 @@ WriteResult SoapyDevice::write_element_gain(Control const &control, Value const 
   return read_back_result(control.id, std::abs(back - number) <= value_tolerance_abs, Value{back});
 }
 
-// The antenna: the choice id maps to the device's antenna name; the read-back decides, not the request alone.
+// The read-back decides, not the request.
 WriteResult SoapyDevice::write_antenna(Control const &control, Value const &value) {
   auto const &wanted = std::get<std::string>(value);
   std::size_t const channel_index = stream_channels()[control.slot];
@@ -95,7 +89,6 @@ WriteResult SoapyDevice::write_antenna(Control const &control, Value const &valu
   return read_back_result(control.id, same_value(now, Value{wanted}), now);
 }
 
-// The settings a user writes that the channel holds for itself; they are written again when the stream comes back to it.
 void SoapyDevice::remember_receive_setting(Id const &id, Value const &value) {
   if(id == "rf.gfir") {
     wanted_gfir = std::get<bool>(value);
@@ -113,7 +106,7 @@ void SoapyDevice::remember_receive_setting(Id const &id, Value const &value) {
   settings.emplace_back(base, value); // in the order last written: an element's gain stays after the overall one
 }
 
-// Writes the remembered settings of the stream's channels to them. Returns what did not take, empty when all did.
+// Returns what did not take, empty when all did.
 std::string SoapyDevice::replay_receive_settings() {
   std::string failed;
   auto const note = [&failed](Id const &id, WriteResult const &result) {
@@ -141,8 +134,7 @@ std::string SoapyDevice::replay_receive_settings() {
   return failed;
 }
 
-// The write of the receiver: the stream is rebuilt here, so the entries after it in the same write reach the new
-// receiver (in order); a write of the set the stream already runs rebuilds nothing.
+// The stream is rebuilt here, so the entries after it in the same write reach the new receiver.
 Result<WriteResult> SoapyDevice::write_receiver(Value const &value, WriteState &state) {
   auto const &wanted = std::get<std::string>(value);
   bool const both = wanted == "both";
@@ -162,26 +154,25 @@ Result<WriteResult> SoapyDevice::write_receiver(Value const &value, WriteState &
   return result;
 }
 
-// The write of rf.oversampling: one of the allowed ratios; the device write follows the derivation and
-// apply_receive_chain fills the result.
+// The device write follows the derivation, in apply_receive_chain.
 WriteResult SoapyDevice::write_oversampling(std::size_t index, Value const &value, WriteState &state) {
   auto const ratio = std::get<std::int64_t>(value);
   if(std::ranges::find(oversampling_ratios, ratio) == oversampling_ratios.end()) {
     return rejected("rf.oversampling", "not one of the oversampling ratios");
   }
   state.oversampling_entries.emplace_back(index, ratio);
-  state.settings_moved = true; // the receive chain moved: the buffered samples are stale
+  state.settings_moved = true;
   return read_back_result("rf.oversampling", true, {});
 }
 
-// The write of rf.gfir: on or off; the device write follows the derivation and apply_receive_chain fills the result.
+// The device write follows the derivation, in apply_receive_chain.
 WriteResult SoapyDevice::write_gfir(std::size_t index, Value const &value, WriteState &state) {
   state.gfir_entries.emplace_back(index, std::get<bool>(value));
-  state.settings_moved = true; // the receive chain moved: the buffered samples are stale
+  state.settings_moved = true;
   return read_back_result("rf.gfir", true, {});
 }
 
-// Writes one ad9361-phy device attribute and reads it back; nothing when the read fails.
+// An ad9361-phy attribute; nothing when the read back fails.
 Result<std::optional<std::string>> SoapyDevice::write_attribute(std::string const &attribute, std::string const &text) {
   if(auto const written = sdr->iio_device_attr_write("ad9361-phy", attribute, text); !written.has_value()) {
     return std::unexpected(written.error());
@@ -189,8 +180,7 @@ Result<std::optional<std::string>> SoapyDevice::write_attribute(std::string cons
   return sdr->iio_device_attr_read("ad9361-phy", attribute);
 }
 
-// The write of rf.dc_offset_mode: the Lime's through SoapySDR, the Pluto's through the libiio tracking attributes — one
-// switch writes both and reads the first.
+// The Pluto has two tracking attributes: one switch writes both and reads the first.
 WriteResult SoapyDevice::write_dc_offset_mode(Control const &control, Value const &value) {
   bool const wanted = std::get<bool>(value);
   if(has_dc_offset_mode) {
@@ -213,7 +203,6 @@ WriteResult SoapyDevice::write_dc_offset_mode(Control const &control, Value cons
   return read_back_result(control.id, now == wanted, Value{now});
 }
 
-// The write of one manual DC offset component (rf.dc_offset.re/.im): the complex value is set and read back.
 WriteResult SoapyDevice::write_dc_offset_component(Control const &control, Value const &value) {
   double const number = as_number(value).value_or(0);
   bool const real_part = control.base.ends_with("re");
@@ -229,7 +218,6 @@ WriteResult SoapyDevice::write_dc_offset_component(Control const &control, Value
   return read_back_result(control.id, values_equal(component, number), Value{component});
 }
 
-// The write of one IQ balance component (rf.iq_balance.re/.im): the complex value is set and read back.
 WriteResult SoapyDevice::write_iq_balance_component(Control const &control, Value const &value) {
   double const number = as_number(value).value_or(0);
   bool const real_part = control.base.ends_with("re");
@@ -245,7 +233,7 @@ WriteResult SoapyDevice::write_iq_balance_component(Control const &control, Valu
   return read_back_result(control.id, values_equal(component, number), Value{component});
 }
 
-// The write of rf.iq_tracking: the libiio quadrature_tracking_en attribute.
+// quadrature_tracking_en
 WriteResult SoapyDevice::write_iq_tracking(Value const &value, WriteState &state) {
   Id const id = "rf.iq_tracking";
   bool const wanted = std::get<bool>(value);
@@ -254,12 +242,11 @@ WriteResult SoapyDevice::write_iq_tracking(Value const &value, WriteState &state
     return rejected(id, back.error().message);
   }
   iq_tracking = back->has_value() ? std::optional<bool>{attribute_on(**back)} : std::nullopt;
-  state.settings_moved = true; // the receive chain moved: the buffered samples are stale
+  state.settings_moved = true;
   return read_back_result(id, iq_tracking == wanted, value_of(id));
 }
 
-// The write of agc.mode: over ip: the libiio gain_control_mode attribute carries all four choices, over usb the
-// module's gain mode its two.
+// Over ip: libiio's gain_control_mode has all four choices, over usb the module has two.
 WriteResult SoapyDevice::write_agc_mode(Control const &control, Value const &value) {
   auto const &wanted = std::get<std::string>(value);
   if(agc_libiio) {
@@ -278,8 +265,7 @@ WriteResult SoapyDevice::write_agc_mode(Control const &control, Value const &val
   return read_back_result(control.id, same_value(now, Value{wanted}), now);
 }
 
-// The write of rf.freq_correction: the libiio xo_correction attribute, written to the driver at run time only and read
-// back; nothing is stored in the device's flash or EEPROM.
+// libiio's xo_correction, held at run time only: nothing goes to the device's flash or EEPROM.
 WriteResult SoapyDevice::write_freq_correction(Value const &value, WriteState &state) {
   Id const id = "rf.freq_correction";
   double const number = as_number(value).value_or(0);
@@ -288,11 +274,10 @@ WriteResult SoapyDevice::write_freq_correction(Value const &value, WriteState &s
     return rejected(id, back.error().message);
   }
   freq_correction_value = back->has_value() ? parse_number(**back).value_or(number) : number;
-  state.settings_moved = true; // the receive chain moved: the buffered samples are stale
+  state.settings_moved = true;
   return read_back_result(id, values_equal(freq_correction_value, number), Value{freq_correction_value});
 }
 
-// The write of clock.source: one of the device's clock sources, set and read back.
 WriteResult SoapyDevice::write_clock_source(Value const &value) {
   auto const &wanted = std::get<std::string>(value);
   if(auto const set = sdr->set_clock_source(wanted); !set.has_value()) {
@@ -302,8 +287,7 @@ WriteResult SoapyDevice::write_clock_source(Value const &value) {
   return read_back_result("clock.source", clock_source == wanted, Value{clock_source});
 }
 
-// The write of clock.reference_rate: the device clamps a negative rate to 0 and reads 0 while the source is internal;
-// the read-back decides applied or coerced.
+// The device clamps a negative rate to 0 and reads 0 while the source is internal.
 WriteResult SoapyDevice::write_clock_reference_rate(Value const &value) {
   double const number = as_number(value).value_or(0);
   if(auto const set = sdr->set_reference_clock_rate(number); !set.has_value()) {
@@ -313,8 +297,6 @@ WriteResult SoapyDevice::write_clock_reference_rate(Value const &value) {
   return read_back_result("clock.reference_rate", values_equal(reference_clock_rate_hz, number), Value{reference_clock_rate_hz});
 }
 
-// The receive-chain writes that follow the derivation: the oversampling ratio and the GFIR LPF, each written and read
-// back; the read-back decides applied or coerced and stamps the stale samples.
 void SoapyDevice::apply_receive_chain(WriteState &state, std::vector<WriteResult> &results) {
   // SoapyLMS7 re-applies both directions' rates on an oversampling write, restarting the streams under the generator.
   bool const transmitting = !state.oversampling_entries.empty() && generator != nullptr && generator->is_on();
@@ -359,7 +341,6 @@ void SoapyDevice::apply_receive_chain(WriteState &state, std::vector<WriteResult
   }
 }
 
-// The GFIR LPF on every channel of the stream, read back from each.
 void SoapyDevice::apply_gfir(bool requested, WriteResult &result) {
   char const *const key = requested ? "ENABLE_GFIR_LPF" : "DISABLE_GFIR_LPF";
   std::vector<std::size_t> const channels = stream_channels();

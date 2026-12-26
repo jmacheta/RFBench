@@ -12,7 +12,7 @@
   import IqControls from "./IqControls.svelte";
   import TimeDomainControls from "./TimeDomainControls.svelte";
 
-  // One row per line on the plots. `timeTile` is the device's Time domain tile, whose unit the time boxes follow.
+  // The time boxes follow the unit of `timeTile`.
   let { session, timeTile = undefined }: { session: DeviceSession; timeTile?: Tile } = $props();
 
   const measure = $derived(measureOf(session));
@@ -29,7 +29,6 @@
   let openRows = $state<Record<string, boolean>>({});
   let writeError = $state("");
 
-  /** A row's name: "Trace 1", or the S-parameter. */
   const rowName = (trace: TraceSetting): string => (isS(trace.source) ? traceName(trace, channels) : `Trace ${trace.id}`);
 
   function summary(trace: TraceSetting): string {
@@ -61,7 +60,6 @@
     }
   }
 
-  // From the newest frame: why a trace's math does not apply, and what the stream delivers.
   let reasons = $state<Record<number, string>>({});
   let xUnit = $state("");
   $effect(() => {
@@ -80,7 +78,7 @@
   const complex = $derived(applies.complex_processing.includes(kind));
   const modes = $derived(trace_modes.filter((mode) => mode.id !== "blank" && (processing || mode.id === "clear_write" || mode.id === "view")));
 
-  /** The maths a trace can take: its memory, and the other traces of the same kind. */
+  /** A trace takes maths only with its own kind. */
   function maths(trace: TraceSetting): string[] {
     const others = traces.filter((other) => other.id !== trace.id && isS(other.source) === isS(trace.source));
     const list = ["", "MEM", ...others.map((other) => `T${other.id}`), ...others.map((other) => `+T${other.id}`)];
@@ -88,8 +86,7 @@
     return list.includes(held) ? list : [...list, held];
   }
 
-  // With the generator's output on, a spectrum is a tracking measurement; a generator that can also send a fixed carrier
-  // says when it does not track.
+  // A generator that can also send a fixed carrier says when it does not track.
   const output = $derived(schema?.parameters?.find((parameter) => parameter.tag === "generator.output"));
   const normalised = $derived(traces.find((trace) => trace.id === 1)?.math === "MEM");
   const normalisable = $derived(

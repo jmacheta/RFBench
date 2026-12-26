@@ -1,6 +1,3 @@
-// The device and the driver seam of the fsh plugin: the open that brings an FSH into the analyzer mode and reads every
-// value, and the driver's discovery over configured addresses and USB.
-
 #include "fsh_internal.hpp"
 
 #include <algorithm>
@@ -37,7 +34,6 @@ std::string lower(std::string_view text) {
 
 std::string canonical_key(FshLocator const &locator) { return lower(locator.host) + ":" + std::to_string(locator.port); }
 
-// The top of the tuning range of one model.
 double top_frequency_hz(std::string_view model) {
   if(model == "FSH4") {
     return fsh4_max_frequency_hz;
@@ -55,7 +51,7 @@ double top_frequency_hz(std::string_view model) {
 
 Result<std::unique_ptr<Device>> FshDevice::open_device(std::unique_ptr<transport::Stream> stream, Host &host, Progress &progress,
                                                        FshOptions options) {
-  // The trace of the traffic goes outside a recording, so that the recorded bytes stay the ones the device sent.
+  // Outside a recording, so that the recorded bytes stay the ones the device sent.
   if(host.log_level() == Level::trace) {
     stream = transport::traced(std::move(stream), [&host](std::string line) { host.log(Level::trace, std::move(line)); });
   }
@@ -99,19 +95,17 @@ Result<std::unique_ptr<Device>> FshDevice::open_device(std::unique_ptr<transport
       return std::unexpected(ok.error());
     }
   } else {
-    // The open sends no state-changing command besides the transducer catalog's directory writes, which are restored:
-    // INIT:CONT, FORM, FREQ:MODE and TRIG:SOUR move into the operations that need them, and the instrument keeps the
-    // settings it holds.
+    // Only the transducer catalog's directory writes change state, and they are restored.
     if(auto const ok = opened->read_settings(); !ok.has_value()) {
       return std::unexpected(ok.error());
     }
     if(auto const ok = opened->read_power(); !ok.has_value()) {
       return std::unexpected(ok.error());
     }
-    if(auto const ok = opened->read_transducers(); !ok.has_value()) { // the catalog, the selections, the states
+    if(auto const ok = opened->read_transducers(); !ok.has_value()) {
       return std::unexpected(ok.error());
     }
-    if(auto const ok = opened->read_gps(); !ok.has_value()) { // the state, and the position when connected
+    if(auto const ok = opened->read_gps(); !ok.has_value()) {
       return std::unexpected(ok.error());
     }
   }

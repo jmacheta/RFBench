@@ -1,5 +1,4 @@
-// The parser of the coefficient files: the Touchstone subset the LibreCAL writes. The input comes from the device's
-// storage, which a user can write, so every line is checked.
+// A user can write the device's storage, so every line is checked.
 
 #include "librecal_internal.hpp"
 
@@ -22,7 +21,6 @@ std::unexpected<Error> bad(std::string const &what) {
   return std::unexpected(Error{.code = Code::device_error, .message = "librecal: coefficient file: " + what, .id = ""});
 }
 
-// The words of a line, split at spaces, tabs and the carriage return.
 std::vector<std::string_view> words(std::string_view text) {
   constexpr std::string_view blanks = " \t\r";
   std::vector<std::string_view> found;

@@ -1,5 +1,3 @@
-// The window a write's start, stop, center and span entries end with.
-
 #include "librevna_internal.hpp"
 
 #include "rfbench/device/helpers.hpp"
@@ -19,7 +17,6 @@ struct Edges {
   double stop_hz;
 };
 
-// The window one entry asks for, on the window `from`.
 Edges requested(Id const &id, double wanted, Edges from, HzRange allowed) {
   if(id == "sweep.start") {
     return {.start_hz = wanted, .stop_hz = from.stop_hz};

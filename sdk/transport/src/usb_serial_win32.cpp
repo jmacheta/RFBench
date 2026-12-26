@@ -1,5 +1,4 @@
-// USB serial ports and USB devices from SetupAPI: a port's USB device is the nearest parent of its device node whose
-// instance ID is USB\VID_vvvv&PID_pppp\serial.
+// A port's USB device is the nearest parent of its device node whose instance ID is USB\VID_vvvv&PID_pppp\serial.
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -57,7 +56,7 @@ std::uint16_t read_id(std::string const &id, std::string_view tag) {
   return value;
 }
 
-// The device that an instance ID names, unless it names an interface of a composite device or no USB device at all.
+// Nothing for an interface of a composite device or a device that is not USB.
 std::optional<UsbDevice> usb_device(DEVINST node) {
   std::string id = instance_id(node);
   std::ranges::transform(id, id.begin(), [](char c) { return c >= 'a' && c <= 'z' ? static_cast<char>(c - 'a' + 'A') : c; });
@@ -76,7 +75,6 @@ std::optional<UsbDevice> usb_device(DEVINST node) {
                    .manufacturer = node_property(node, DEVPKEY_Device_Manufacturer)};
 }
 
-// Calls `visit` with every present device of a class or enumerator.
 template <class Visit> void for_each_device(GUID const *device_class, wchar_t const *enumerator, DWORD flags, Visit const &visit) {
   HDEVINFO const set = SetupDiGetClassDevsW(device_class, enumerator, nullptr, flags | DIGCF_PRESENT);
   if(set == INVALID_HANDLE_VALUE) {
@@ -90,7 +88,7 @@ template <class Visit> void for_each_device(GUID const *device_class, wchar_t co
   SetupDiDestroyDeviceInfoList(set);
 }
 
-// The COM name the port driver gave the device, empty when it is no COM port.
+// Empty when the device is no COM port.
 std::string port_name(HDEVINFO set, SP_DEVINFO_DATA &info) {
   HKEY const key = SetupDiOpenDevRegKey(set, &info, DICS_FLAG_GLOBAL, 0, DIREG_DEV, KEY_QUERY_VALUE);
   if(key == INVALID_HANDLE_VALUE) {

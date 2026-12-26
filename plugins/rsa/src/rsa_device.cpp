@@ -1,6 +1,3 @@
-// The device and discovery seam of the rsa plugin: the process-wide claim, the open that reads the connected unit, and
-// the driver.
-
 #include "rsa_internal.hpp"
 
 #include <algorithm>
@@ -29,12 +26,9 @@ constexpr auto claim_slice = 50ms;                    // the longest real-time w
 constexpr auto claim_deadline = 30s;                  // the wait for a previous disconnect
 constexpr auto connect_busy = 10s;                    // the busy window announced for a connect
 constexpr auto busy_refresh = 5s;                     // the busy announcement of the wait is refreshed within it
-constexpr std::uint16_t tektronix_vendor_id = 0x0699; // the Tektronix vendor id; the product ID is not matched
+constexpr std::uint16_t tektronix_vendor_id = 0x0699; // Tektronix; the product ID is not matched
 
-// A USB device is an RSA when its vendor is Tektronix, its product starts "RSA" and its serial is not empty.
 bool is_rsa(transport::UsbDevice const &usb) { return usb.vendor_id == tektronix_vendor_id && usb.product.starts_with("RSA") && !usb.serial.empty(); }
-
-// ---- the process-wide claim ----
 
 enum class Phase : std::uint8_t { connecting, connected, disconnecting };
 
@@ -92,8 +86,7 @@ RsaDevice::~RsaDevice() {
   }
 }
 
-// The open reads every value with the library's getters and changes nothing — no preset, no default, no output switched
-// off.
+// Changes nothing on the device: no preset, no default, no output switched off.
 Result<void> RsaDevice::initialize() {
   if(auto const checked = check("DEVICE_GetInfo", api.DEVICE_GetInfo(&info)); !checked.has_value()) {
     return std::unexpected{checked.error()};
@@ -135,7 +128,7 @@ Result<void> RsaDevice::initialize() {
   if(auto const refreshed = refresh(all_groups & ~power_group); !refreshed.has_value()) {
     return std::unexpected{refreshed.error()};
   }
-  // The power rows exist only on a unit that answers POWER_GetStatus (the RSA507A answers 3502).
+  // The RSA507A answers POWER_GetStatus with 3502.
   if(int const status = api.POWER_GetStatus(&read_back.power); status == v::noError) {
     power_installed = true;
   } else if(ends_write(classify(status))) {
@@ -151,7 +144,7 @@ Result<void> RsaDevice::initialize() {
 
 Result<std::unique_ptr<Device>> open_rsa(Api api, std::string_view serial, Host &host, Progress &progress, Clock const &clock) {
   Claim &claim_state = claim();
-  // Take the claim; a disconnect still running is waited for.
+  // A disconnect still running is waited for.
   {
     std::unique_lock lock{claim_state.mutex};
     auto const deadline = clock.now() + claim_deadline;
@@ -204,7 +197,6 @@ Result<std::unique_ptr<Device>> open_rsa(Api api, std::string_view serial, Host 
     Release &operator=(Release &&) = delete;
   } release;
 
-  // The API version and the device search.
   std::array<char, v::DEVINFO_MAX_STRLEN + 1> version{};
   if(int const status = api.DEVICE_GetAPIVersion(version.data()); status != v::noError) {
     return std::unexpected{status_error(api, "DEVICE_GetAPIVersion", status)};
@@ -228,7 +220,7 @@ Result<std::unique_ptr<Device>> open_rsa(Api api, std::string_view serial, Host 
   std::optional<int> device_id;
   for(auto const [index, found_serial] : enumerate(serials)) {
     if(found <= index) {
-      break; // the library found fewer units than the table holds; a negative found ends the loop at the first entry
+      break; // the library found fewer units than the table holds; a negative count ends the loop at once
     }
     found_serial.back() = '\0';
     if(std::string_view{found_serial.data()} == serial) {
@@ -240,7 +232,6 @@ Result<std::unique_ptr<Device>> open_rsa(Api api, std::string_view serial, Host 
     return std::unexpected{Error{.code = Code::invalid_argument, .message = "no RSA with the serial number " + std::string{serial}, .id = {}}};
   }
 
-  // Connect to the unit.
   progress.busy_until(clock.now() + connect_busy, "connecting to the analyzer");
   int const connected = api.DEVICE_Connect(*device_id);
   progress.not_busy();
@@ -271,8 +262,6 @@ bool wait_until_released(std::chrono::milliseconds timeout) {
   std::unique_lock lock{claim_state.mutex};
   return claim_state.cv.wait_for(lock, timeout, [&] { return !claim_state.serial.has_value(); });
 }
-
-// ---- driver ----
 
 RsaDriver::RsaDriver(std::move_only_function<Result<Api>()> loader, std::function<std::vector<transport::UsbDevice>()> list_usb)
     : loader(std::move(loader)), list_usb(std::move(list_usb)) {}

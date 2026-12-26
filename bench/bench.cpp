@@ -1,13 +1,3 @@
-// The data path benchmark. For each case it measures, one stage after another:
-//   runner    acquire -> DeviceRunner -> consumer in the process
-//   encode    device::encode_frame of one of those frames
-//   queue     SendQueue push_frame + pop
-//   ws N      device -> DeviceManager -> HttpServer -> N WebSocket clients (and one client that reads slowly)
-//
-// rfbench_bench [--seconds S] [--mode latest|all] [--block SAMPLES] [--points N] [--rate VALUES_PER_S]
-// --host on: the device runs in a plugin host, as a hosted plugin does.
-// rfbench_bench --device ADDRESS --stream ID [--write ID=VALUE]... [--plugins DIR]   (any device, e.g. soapy:driver=lime)
-
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -128,7 +118,6 @@ public:
   device::StopReason stop_requested() const override { return device::StopReason::none; }
 };
 
-// The in-process consumer: counts what arrives between start() and stop().
 class Consumer final : public device::RunnerEvents {
 public:
   void schema(device::Schema, device::Values, std::uint64_t) override {}
@@ -211,7 +200,6 @@ std::shared_ptr<device::Frame const> runner_stage(Case const &one, Options const
   return last;
 }
 
-// The encoder and the queue on one captured frame, in this thread.
 void local_stages(device::Frame const &frame, Options const &options) {
   auto const stage = [&](char const *name, auto &&body) {
     std::uint64_t frames = 0;
@@ -240,7 +228,6 @@ void local_stages(device::Frame const &frame, Options const &options) {
   });
 }
 
-// One WebSocket client: it counts the binary messages and reads each header's sequence.
 struct Client {
   mg_connection *conn = nullptr;
   std::chrono::milliseconds delay{0};
@@ -281,7 +268,6 @@ struct Client {
     return conn != nullptr;
   }
 
-  // Sends one request and waits for its answer's result.
   Json call(std::string const &method, Json params) {
     static int id = 0;
     int const sent = ++id;
@@ -308,8 +294,7 @@ struct Client {
   }
 };
 
-// N clients watch the stream; the last one sleeps `slow` in every frame. CPU and allocations are the whole process's per
-// frame received, the clients included.
+// The last one sleeps `slow` in every frame. CPU and allocations are the whole process's, the clients included.
 void server_stage(Case const &one, Options const &options, int clients, std::chrono::milliseconds slow) {
   server::PluginHosting const hosting{.program = options.hosted ? RFBENCH_BENCH_HOST : "",
                                       .overrides = {{one.address.substr(0, one.address.find(':')), true}}};
@@ -390,7 +375,7 @@ void run(Case const &one, Options const &options) {
   server_stage(one, options, 2, std::chrono::milliseconds(200));
 }
 
-// One computation on an IQ stream on one core, as the server runs it per client setting, without its queue.
+// On one core, as the server runs it, without its queue.
 template <class Computation> void iq_stage(char const *name, Computation computation, std::size_t block, double rate, Options const &options) {
   device::Schema schema;
   for(auto const *id : {"iq.center", "iq.sample_rate"}) {
@@ -495,7 +480,7 @@ int main(int argc, char **argv) {
   auto const block = static_cast<std::size_t>(options.block);
   constexpr double iq_rate = 61.44e6;
   iq_stage("spectrum from IQ, 4096 points", measure::IqSpectrum{measure::SpectrumSpec{}}, block, iq_rate, options);
-  // Captures of 0.1 s are processed without a pause between them: every sample counts.
+  // Captures of 0.1 s without a pause: every sample counts.
   iq_stage("IQ views at the full rate, mixed to an offset", measure::IqView{{.span = 0.1, .offset = 1e6}}, block, iq_rate, options);
   iq_stage("IQ views with FM demodulation, 200 kHz filter",
            measure::IqView{{.span = 0.1, .offset = 1e6, .bandwidth = 200e3, .demod = measure::Demod::fm, .low_pass = 15e3}}, block, iq_rate, options);

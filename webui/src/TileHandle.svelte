@@ -2,14 +2,11 @@
   import Menu from "./Menu.svelte";
   import type { TileOps } from "./tile_ops";
 
-  // The grip of a tile in its title bar: the bar drags from it too, and it opens the menu that moves the tile without
-  // a pointer (also by a right click on the bar).
   let { ops }: { ops: TileOps } = $props();
 
   let menu = $state<ReturnType<typeof Menu> | undefined>(undefined);
   let handle = $state<HTMLButtonElement | undefined>(undefined);
 
-  /** Opens the menu at the pointer, or at the handle for a press without one. */
   export function open(event: MouseEvent): void {
     const items = ops.moves();
     if (items.length === 0 || handle === undefined) {

@@ -16,9 +16,6 @@
   import { displayName } from "./lib/name";
   import type { DeviceSession, SessionPool } from "./lib/session.svelte";
 
-  // The level calibration of one receiver in four steps: the source of known levels, the connection, the run and its
-  // result, with the stored calibrations beside the first. The server does the work; a run lives in the receiver's
-  // session, so closing the dialog leaves it running.
   let { session }: { session: DeviceSession } = $props();
 
   const pool = getContext<SessionPool>("pool");
@@ -31,7 +28,7 @@
   let active = $state<string | null>(null);
   let error = $state<string | null>(null);
   let chosen = $state<1 | 2>(1);
-  // "manual", "file" or a generator's device id; "" until one is picked
+  // "manual", "file" or a generator's device id
   let source = $state("");
   let loss = $state("");
   let lossFile = $state<{ name: string; base64: string } | null>(null);
@@ -93,8 +90,6 @@
   const summary = $derived(run?.done?.result as unknown as (LevelSummary & { skipped?: { hz: number; why: string; element?: string }[] }) | undefined);
   const failure = $derived(run?.check === false ? run.done?.error : undefined);
 
-  // The measured points as the curve of K over log f: a circle for a good point, a triangle for a flagged one, a cross
-  // at the foot for one without a level.
   const chart = $derived.by(() => {
     const points = run?.points ?? [];
     const levels = points.flatMap((point) => (point.k_db === undefined ? [] : [point.k_db]));
@@ -162,7 +157,6 @@
     }
   }
 
-  /** One request about the stored calibrations; the list is read again after it. */
   function manage(method: "calibration.level.load" | "calibration.level.clear" | "calibration.level.rename" | "calibration.level.delete", params: Record<string, unknown> = {}): void {
     editing = null;
     deleting = null;
@@ -179,7 +173,6 @@
     });
   }
 
-  /** Stores a chosen file under its own name and uses it. */
   function importFile(file: File): void {
     void attempt(async () => {
       const wanted = file.name.replace(/\.[^.]*$/, "").replace(/[^A-Za-z0-9 _.-]/g, "_").replace(/^\./, "_").slice(0, 64) || "imported";
@@ -231,7 +224,6 @@
     });
   }
 
-  // The clock of the time left, while a run is shown.
   $effect(() => {
     if (!shown || run === null || run.done !== null) {
       return;
@@ -240,7 +232,7 @@
     return () => clearInterval(ticker);
   });
 
-  // A new step is announced and takes the focus, so the keyboard goes on from its top.
+  // The keyboard goes on from the top of the new step.
   let heading = $state<HTMLHeadingElement | null>(null);
   let focused = 1;
   $effect(() => {

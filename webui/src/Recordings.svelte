@@ -4,10 +4,9 @@
   import { formatQuantity, errorMessage } from "./lib/format";
   import type { ProtocolClient } from "./lib/protocol";
 
-  // The IQ recordings in the server's data directory: open one as a device, download its two SigMF files, delete it.
   let { client, onOpen, opening }: { client: ProtocolClient; onOpen: (address: string) => void; opening: boolean } = $props();
 
-  /** One entry of `recordings.list`; one whose metadata is unreadable has `error` and no facts. */
+  /** One whose metadata is unreadable has `error` and no facts. */
   interface Recording {
     name: string;
     address: string;
@@ -24,7 +23,7 @@
   }
 
   let recordings = $state<Recording[] | null>(null);
-  let failure = $state(""); // a refused delete; it stays until the next one
+  let failure = $state("");
   let readFailure = $state("");
 
   const load = async (): Promise<void> => {
@@ -48,7 +47,7 @@
   const date = (datetime: string | undefined): string => (datetime ? new Date(datetime).toLocaleString() : "");
   const file = (name: string, extension: string): string => `/recordings/${encodeURIComponent(name)}.${extension}`;
 
-  // Read again as often as the devices are discovered: a recording starts and ends without this page hearing of it.
+  // A recording starts and ends without this page hearing of it.
   onMount(() => {
     const stop = scheduleDiscovery(
       load,
@@ -59,7 +58,6 @@
         readFailure = errorMessage(reason);
       },
     );
-    // The lost banner says it; the reading stops with the discovery.
     const offLost = client.on("connection.lost", () => {
       stop();
       readFailure = "";

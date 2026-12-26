@@ -1,5 +1,4 @@
-// The librecal plugin replayed against recorded sessions of the bench unit (the table session holds the first two and
-// the last point of each file) and against sessions written here for what the unit does not do. No hardware is touched.
+// The recorded table session holds the first two and the last point of each file.
 
 #include <algorithm>
 #include <atomic>
@@ -83,10 +82,9 @@ struct Session {
 
 std::filesystem::path recorded(char const *name) { return std::filesystem::path{RFBENCH_UT_LIBRECAL_DATA} / (std::string{name} + ".jsonl"); }
 
-using Exchange = std::pair<std::string, std::string>; // the command and the reply line, both without the line end
+using Exchange = std::pair<std::string, std::string>; // without the line ends
 
-// A session written here: the open of a module with all ports at none, then `more`. An empty command is a reply that
-// arrives without one.
+// The open of a module with all ports at none, then `more`. An empty command is a reply that arrives without one.
 std::filesystem::path scripted(std::vector<Exchange> const &more, std::string const &firmware = "0.3.0") {
   std::vector<Exchange> exchanges{{"*IDN?", "LibreCAL,LibreCAL,TEST," + firmware},
                                   {":PORTS?", "4"},
@@ -99,7 +97,7 @@ std::filesystem::path scripted(std::vector<Exchange> const &more, std::string co
                                   {":TEMPerature:STABLE?", "TRUE"},
                                   {":HEATer:POWer?", "0.05"}};
   exchanges.insert(exchanges.end(), more.begin(), more.end());
-  // In the build directory, where ctest runs it: tests of two trees at once do not share it.
+  // In the build directory: tests of two trees at once do not share it.
   auto const file = std::filesystem::current_path() / (std::string{::testing::UnitTest::GetInstance()->current_test_info()->name()} + ".jsonl");
   std::ofstream out{file};
   out << R"({"rfbench_serial_recording":1})" << '\n';
@@ -345,7 +343,7 @@ TEST(LibreCal, ALibreCalIsFoundByItsUsbIdentity) {
   EXPECT_TRUE(found[1].in_use);
 }
 
-#ifndef _WIN32 // a port is stood in for by a pseudo-terminal
+#ifndef _WIN32 // needs a pseudo-terminal
 TEST(LibreCal, ALibreCalAnotherProgramHoldsIsListedAsInUse) {
   int const master = ::posix_openpt(O_RDWR | O_NOCTTY);
   ASSERT_GE(master, 0);

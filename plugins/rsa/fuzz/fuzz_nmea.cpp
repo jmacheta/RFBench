@@ -1,4 +1,4 @@
-// Fuzz target: parse_gga on arbitrary text, one NMEA line per input.
+// One NMEA line per input.
 #include "rsa_internal.hpp"
 
 #include <cstddef>
@@ -9,7 +9,7 @@
 using namespace rfbench::plugins::rsa;
 
 extern "C" int LLVMFuzzerTestOneInput(std::uint8_t const *data, std::size_t size) {
-  std::string const text(data, data + size); // the input as bytes of text
+  std::string const text(data, data + size);
   std::string_view const line(text.data(), size);
   std::ignore = parse_gga(line);
   return 0;

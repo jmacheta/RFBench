@@ -1,9 +1,6 @@
 #ifndef RFBENCH_SERVER_TESTS_WS_CLIENT_HPP
 #define RFBENCH_SERVER_TESTS_WS_CLIENT_HPP
 
-// The WebSocket and plain-HTTP test clients of the server tests, shared by ut_http.cpp and ut_rfb.cpp; every wait ends
-// at the class's limit, the server answers far inside it.
-
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -19,7 +16,6 @@
 
 #include "civetweb.h"
 
-// A client of the /ws endpoint: it collects the text and binary messages that arrive and answers waits from them.
 class WsClient {
 public:
   WsClient() = default;
@@ -33,14 +29,7 @@ public:
     }
   }
 
-  /**
-   * Connects to the /ws endpoint, retrying every 100 ms until the deadline, because the server may still be starting.
-   *
-   * @param port the port the server listens on
-   * @param end when to give up
-   *
-   * @return true when the connection is up
-   */
+  /** Retries every 100 ms: the server may still be starting. */
   bool connect(std::uint16_t port, std::chrono::steady_clock::time_point end) {
     while(std::chrono::steady_clock::now() < end) {
       char error[256] = {0};
@@ -56,45 +45,22 @@ public:
 
   [[nodiscard]] bool connected() const { return conn != nullptr; }
 
-  // Whether the client answers the server's pings; without it, it looks like one whose network went silent.
+  // Without it the client looks like one whose network went silent.
   std::atomic_bool answers_pings{true};
 
-  // false: nothing more is read from the socket, as with a client that stopped taking the stream. Set it back to true
-  // before the client is destroyed.
+  // false: nothing more is read from the socket. Set it back to true before the client is destroyed.
   std::atomic_bool reads{true};
 
-  /**
-   * Waits for the server to end the connection.
-   *
-   * @param patience how long to wait
-   *
-   * @return true when it did
-   */
   bool wait_closed(std::chrono::milliseconds patience) {
     std::unique_lock lock{mutex};
     return cv.wait_for(lock, patience, [this] { return closed; });
   }
 
-  /**
-   * Sends one text message to the server.
-   *
-   * @param message the message, as JSON
-   */
   void send(nlohmann::json const &message) { send_raw(message.dump()); }
 
-  /**
-   * Sends one text message to the server as it is.
-   *
-   * @param text the message bytes
-   */
   void send_raw(std::string const &text) { mg_websocket_client_write(conn, MG_WEBSOCKET_OPCODE_TEXT, text.data(), text.size()); }
 
-  /**
-   * Sends one text message of up to 125 bytes a frame as two frames, as a browser does with a large one; civetweb's own
-   * write always sends one, so the frames are written by hand.
-   *
-   * @param text the message bytes
-   */
+  /** As a browser sends a large message; up to 125 bytes a frame. civetweb's own write always sends one frame. */
   void send_in_two(std::string const &text) {
     auto const frame = [this](unsigned char first, std::string const &payload) {
       // A client's frames are masked; a key of zeros leaves the payload as it is.
@@ -107,13 +73,7 @@ public:
     frame(0x80, text.substr(half));    // continuation, the last one
   }
 
-  /**
-   * Waits for the answer of one request, skipping the events that come with it.
-   *
-   * @param id the id of the request; null for the answer to a message that is not JSON
-   *
-   * @return the message with that id, or nullopt when it did not come
-   */
+  /** A null id takes the answer to a message that is not JSON. */
   std::optional<nlohmann::json> wait_answer(nlohmann::json const &id) {
     auto const end = std::chrono::steady_clock::now() + limit;
     std::unique_lock lock{mutex};
@@ -133,11 +93,6 @@ public:
     }
   }
 
-  /**
-   * Waits for the next binary message.
-   *
-   * @return the message bytes, or nullopt when none came
-   */
   std::optional<std::string> wait_binary() {
     auto const end = std::chrono::steady_clock::now() + limit;
     std::unique_lock lock{mutex};
@@ -199,15 +154,7 @@ private:
   bool closed = false;
 };
 
-/**
- * GETs one path over plain HTTP.
- *
- * @param port the server's port
- * @param path the URI to request
- * @param body the response body, filled in
- *
- * @return the response's status code, or -1 when the connection or the response failed
- */
+/** The status code, or -1 when the connection or the response failed. */
 inline int http_get(std::uint16_t port, std::string const &path, std::string &body) {
   char error[256] = {0};
   struct mg_connection *conn = mg_connect_client("127.0.0.1", static_cast<int>(port), 0, error, sizeof(error));

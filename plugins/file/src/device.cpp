@@ -1,6 +1,3 @@
-// The playback device: its schema and values, the writes that seek, and the acquire loop that delivers the recording's
-// samples at their own rate.
-
 #include "file_internal.hpp"
 
 #include <algorithm>
@@ -25,11 +22,10 @@ static_assert(std::endian::native == std::endian::little, "the samples are read 
 constexpr std::uint64_t min_block = 4096;
 constexpr std::uint64_t max_block = std::uint64_t{1} << 20U;
 constexpr double blocks_per_second = 50;
-// What a single sweep plays: enough for a few updates of the computed spectrum.
+// Enough for a few updates of the computed spectrum.
 constexpr double single_seconds = 0.1;
 constexpr auto position_period = std::chrono::milliseconds{250};
 constexpr auto wait_slice = std::chrono::milliseconds{10};
-// What an integer sample of full scale is.
 constexpr float int16_full_scale = 32768.0F;
 constexpr float int8_full_scale = 128.0F;
 // A playback that fell further behind goes on from now instead of delivering a burst.

@@ -1,9 +1,6 @@
 import { expect, test as base } from "@playwright/test";
 import { card, writeSettings, openGroup, OwnServer, tileEntry } from "./helpers";
 
-// The spectrum the server computes from an IQ stream: a device in IQ mode shows it in its tile, and the Traces chip
-// changes how it is taken. The spec runs its own server; every test fails on a console error or a page error.
-
 const server = new OwnServer(18700);
 const address = "sim:analyzer";
 

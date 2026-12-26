@@ -1,5 +1,3 @@
-// The Touchstone 1.1 parser of fixture and calibration standard files: one or two ports, S-parameters, 50 ohm.
-
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -24,29 +22,22 @@
 namespace rfbench::measure {
 namespace {
 
-// A two-port line: the frequency and four complex values; a one-port line: the frequency and one.
+// The frequency and four complex values, or one for a one-port file.
 constexpr std::size_t network_numbers = 9;
 constexpr std::size_t one_port_numbers = 3;
-// A line of the noise data that may follow the network data.
+// The noise data may follow the network data.
 constexpr std::size_t noise_numbers = 5;
 constexpr double reference_ohm = 50;
 
-// How the two numbers of a value read.
 enum class Notation : std::uint8_t { magnitude_angle, db_angle, real_imag };
 
-// The option line; the defaults are the format's.
+// The defaults are the format's.
 struct Options {
   double unit = 1e9;
   Notation notation = Notation::magnitude_angle;
 };
 
-/**
- * The words of one line, without its comment.
- *
- * @param line the line
- *
- * @return the words
- */
+/** Without its comment. */
 std::vector<std::string_view> words_of(std::string_view line) {
   constexpr std::string_view blanks = " \t\r";
   line = line.substr(0, line.find('!'));
@@ -59,13 +50,7 @@ std::vector<std::string_view> words_of(std::string_view line) {
   return words;
 }
 
-/**
- * A finite number that is the whole word.
- *
- * @param word the word, a leading `+` allowed
- *
- * @return the number, or nullopt
- */
+/** The whole word, a leading `+` allowed. */
 std::optional<double> number(std::string_view word) {
   if(word.starts_with('+')) {
     word.remove_prefix(1);
@@ -78,13 +63,7 @@ std::optional<double> number(std::string_view word) {
   return value;
 }
 
-/**
- * Reads the option line after its `#`.
- *
- * @param words the line's words, the first starting with `#`
- *
- * @return the options, or why the line is refused
- */
+/** `words` starts with the `#` one. */
 std::expected<Options, std::string> options_of(std::vector<std::string_view> words) {
   words.front().remove_prefix(1);
   Options options;
@@ -122,15 +101,7 @@ std::expected<Options, std::string> options_of(std::vector<std::string_view> wor
   return options;
 }
 
-/**
- * One complex value of its two numbers.
- *
- * @param first the magnitude, the dB or the real part
- * @param second the angle in degrees or the imaginary part
- * @param notation which
- *
- * @return the value
- */
+/** The angle is in degrees. */
 std::complex<double> value_of(double first, double second, Notation notation) {
   if(notation == Notation::real_imag) {
     return {first, second};
@@ -140,16 +111,7 @@ std::complex<double> value_of(double first, double second, Notation notation) {
   return {magnitude * std::cos(angle), magnitude * std::sin(angle)};
 }
 
-/**
- * One data line.
- *
- * @param words its words, at least one
- * @param ports the file's, 1 or 2
- * @param options the option line's
- * @param points the points read so far
- *
- * @return the line's point, nullopt where the noise data begins, or why the line is refused
- */
+/** nullopt where the noise data begins. */
 std::expected<std::optional<FixturePoint>, std::string> point_of(std::vector<std::string_view> const &words, unsigned ports, Options const &options,
                                                                  std::vector<FixturePoint> const &points) {
   std::array<double, network_numbers> values{};

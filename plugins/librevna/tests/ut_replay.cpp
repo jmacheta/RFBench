@@ -1,8 +1,4 @@
-// The plugin replayed against sessions recorded on the bench LibreVNA: the recordings are real sessions of the hardware
-// tests, copied from the files they recorded, and replay strictly — a send that differs from the recording fails the
-// test. The steps of each test are the steps of the hardware test of the same name. The replay tests use the
-// recordings, not the fake device; the last one scripts a failing fake to check the error lines the recorder writes. No
-// hardware is touched.
+// Sessions of the hardware tests on the bench LibreVNA: a send that differs from the recording fails the test.
 
 #include <filesystem>
 #include <fstream>
@@ -19,12 +15,10 @@ namespace {
 using namespace rfbench::librevna_test;
 using namespace rfbench::plugins::librevna;
 
-// The recording a test replays, or nothing when the bench has not re-made it yet.
+// Nothing when the bench has not made it yet.
 std::filesystem::path recording(std::string const &name) { return std::filesystem::path{RFBENCH_UT_LIBREVNA_DATA} / ("ALibreVna" + name + ".jsonl"); }
 
-// Whether a recording predates the stored-table and frequency-correction reads: read({}) asks for those tables and the
-// correction, and a recording whose sends carry none of the three request types is stale — the bench re-makes it and
-// the replay follows.
+// A recording whose sends carry none of the three request types is stale: the bench has to make it again.
 bool recording_predates_stored_table_reads(std::filesystem::path const &path) {
   std::ifstream file(path);
   std::string line;
@@ -37,7 +31,7 @@ bool recording_predates_stored_table_reads(std::filesystem::path const &path) {
     if(hex_start == std::string::npos || line.size() < hex_start + 7 + 8) {
       continue;
     }
-    // The type byte is the fourth of the packet: the hex characters 6-7 of the line's hex field.
+    // The type is the packet's fourth byte: characters 6-7 of the hex field.
     std::string const type_hex = line.substr(hex_start + 7 + 6, 2);
     saw_stored_table_request =
         type_hex == "10" || type_hex == "11" || type_hex == "15"; // RequestSourceCal, RequestReceiverCal, RequestFrequencyCorrection
@@ -45,8 +39,6 @@ bool recording_predates_stored_table_reads(std::filesystem::path const &path) {
   return !saw_stored_table_request;
 }
 
-// The value of a read as the type the test expects; a missing entry or the wrong type fails the test and the return is
-// not looked at.
 template <class T> T read_typed(Values const &held, std::string const &id) {
   auto const *found = find_value(held, id);
   if(found == nullptr) {
@@ -61,7 +53,6 @@ template <class T> T read_typed(Values const &held, std::string const &id) {
   return *typed;
 }
 
-// A device opened on a recording through the replaying link.
 struct Replayed {
   QuietHost host;
   TestSink sink;
@@ -120,8 +111,7 @@ TEST(LibreVna, ARecordedSwitchOfModesFollowsTheSendsOfTheBench) {
   }
 }
 
-// The recorder writes an error line's message under "data", the shape transport::record uses and event_from_line reads
-// (stream.hpp:63); under "hex" the message would be lost on the replay.
+// Under "hex" the message would be lost on the replay.
 TEST(LibreVna, ARecordedErrorLineCarriesItsMessageUnderData) {
   auto fake = std::make_shared<FakeDevice>();
   fake->fail_receive = Error{.code = Code::io_error, .message = "the link broke", .id = ""};

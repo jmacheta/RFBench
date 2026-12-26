@@ -1,5 +1,4 @@
-// The conformance suite on the FSH's replayed sessions. A replay refuses any command the recording does not hold next,
-// so each check opens the recording of its own sequence; a check with no recording of its sequence is opted out.
+// A replay refuses any command the recording does not hold next, so each check opens the recording of its own sequence.
 
 #include <chrono>
 #include <memory>
@@ -24,14 +23,14 @@ using rfbench::plugins::fsh::open_fsh;
 namespace transport = rfbench::transport;
 using namespace std::chrono_literals;
 
-// The log of the device the fixture last opened.
+// Of the device the fixture last opened.
 struct Harness {
   std::shared_ptr<SpyLog> log;
 };
 
 std::filesystem::path recording(char const *name) { return std::filesystem::path{RFBENCH_UT_FSH_DATA} / (std::string{name} + ".jsonl"); }
 
-// The writes of the log, each without its line end: the commands as the plugin sent them.
+// Without the line ends.
 std::vector<std::string> commands_of(SpyLog const &log) {
   std::vector<std::string> commands;
   for(auto const &entry : log.entries()) {
@@ -42,7 +41,7 @@ std::vector<std::string> commands_of(SpyLog const &log) {
   return commands;
 }
 
-// The recording a check replays: the one of its own sequence, or nothing when there is none.
+// Nothing when no recording holds the check's sequence.
 char const *recording_of(Check check) {
   switch(check) {
   case Check::schema:
@@ -62,7 +61,7 @@ char const *recording_of(Check check) {
   return "AFshOpens";
 }
 
-// The options of a replayed open: no status poll, and no wait for what the recording does not hold.
+// No status poll, and no wait for what the recording does not hold.
 FshOptions replay_options() {
   using namespace std::chrono_literals;
   FshOptions options;
@@ -90,7 +89,6 @@ std::vector<Fixture> fixtures() {
     return open_fsh(std::make_unique<SpyStream>(std::move(*replayed), harness->log), host, progress, replay_options());
   };
   fixture.golden = "fsh";
-  // The network analyzer's schema on the recording of the switch
   fixture.open_mode = [open =
                            fixture.open](std::string const &mode, rfbench::device::Host &host,
                                          rfbench::device::Progress &progress) -> rfbench::device::Result<std::unique_ptr<rfbench::device::Device>> {
@@ -109,7 +107,7 @@ std::vector<Fixture> fixtures() {
   };
   fixture.unreachable_modes = {{"other", "the mode cannot be entered"}};
   fixture.sent = [harness] { return harness->log == nullptr ? std::vector<std::string>{} : commands_of(*harness->log); };
-  // The open's queries; *CLS, the directory changes of the transducer read and the error queue change no setting
+  // *CLS, the directory changes of the transducer read and the error queue change no setting
   fixture.read_only = {
       {"*IDN?", "the device's identity; it changes no setting"},
       {"*OPT?", "the device's options; it changes no setting"},
@@ -134,7 +132,7 @@ std::vector<Fixture> fixtures() {
   fixture.level_unit = rfbench::conformance::LevelUnit{.unit = "dBm", .doc = "an analyzer's level unit is dBm"};
   fixture.shapes_data_deviations = {{"ref_level", true, "the FSH's ref_level sets the input range"}};
   fixture.x_units = {{"spectrum", "Hz"}};
-  // The values the unit tests write before a sweep (AFshSweepsOnce): the running state of acquire
+  // The values the unit tests write before a sweep (AFshSweepsOnce).
   fixture.running = rfbench::conformance::Running{.values = {{"sweep.center", Value{433.92e6}},
                                                              {"sweep.span", Value{2e6}},
                                                              {"rbw.auto", Value{false}},

@@ -1,11 +1,6 @@
 import { expect, test as base, type Page } from "@playwright/test";
 import { card, openSim, openGroup, OwnServer } from "./helpers";
 
-// The sim analyzer in zero span shows a time axis and a marker reads seconds: the zero-span frame's x is in s from 0 to
-// the sweep time, the plot's axis follows it through the frame's unit only (no per-device code), and the marker
-// readouts format with the frame's x unit. The spec runs its own server; every test fails on a console error, a page
-// error or an error banner.
-
 const server = new OwnServer(18450);
 const address = "sim:analyzer";
 
@@ -39,7 +34,7 @@ test.afterEach(async ({ page }) => {
 
 test("the sim analyzer in zero span shows a time axis and a marker reads seconds", async ({ page }) => {
   await openSim(page);
-  // The center goes to the tone (100 MHz) and the span to 0: the zero-span frame is the level at the tone against time.
+  // The tone stands at 100 MHz.
   await openGroup(page, "Frequency");
   const center = page.getByLabel("Center", { exact: true });
   await center.fill("100M");
@@ -47,7 +42,7 @@ test("the sim analyzer in zero span shows a time axis and a marker reads seconds
   const span = page.getByLabel("Span", { exact: true });
   await span.fill("0");
   await span.press("Enter");
-  // The sweep time sets the window: its auto switch off, then 0.1 s (the field is read-only while auto is on).
+  // The field is read-only while auto is on.
   await openGroup(page, "Sweep");
   const auto = page.getByLabel("Sweep time auto");
   await expect(auto).toBeChecked();
@@ -55,16 +50,14 @@ test("the sim analyzer in zero span shows a time axis and a marker reads seconds
   const sweepTime = page.getByLabel("Sweep time", { exact: true });
   await sweepTime.fill("0.1 s");
   await sweepTime.press("Enter");
-  // The plot's x axis is time from 0 to the sweep time, through the frame's unit only.
   const plot = page.locator('[data-stream="spectrum"]');
   await expect(plot).toBeVisible({ timeout: 10_000 });
   await expect(plot).toHaveAttribute("data-x-min", "0", { timeout: 10_000 });
   await expect(plot).toHaveAttribute("data-x-max", "0.1", { timeout: 10_000 });
-  // A marker reads seconds: the Markers chip's added marker's x cell carries the frame's x unit, in its SI form.
   await card(page, address).getByRole("button", { name: "Markers", exact: true }).click();
   await expect(page.getByRole("group", { name: "Markers" })).toBeVisible();
   await page.getByRole("button", { name: "Add marker" }).click();
-  // The corner's line splits the value: the mantissa in its cell, the SI unit in the column beside it.
+  // The mantissa in its cell, the SI unit in the column beside it.
   const corner = page.getByTestId("readout-corner").first();
   await expect(corner.locator('[data-marker="M1"] .x')).toHaveText(/^(0|[1-9]\d*(,\d+)?)$/);
   await expect(corner.locator('[data-marker="M1"] .u').first()).toHaveText(/^(ms|µs|ns|s)$/);

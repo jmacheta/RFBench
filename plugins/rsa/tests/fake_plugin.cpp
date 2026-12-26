@@ -1,4 +1,4 @@
-// The test-only module of the hosted rsa test: the plugin's device over the offline fake of the vendor library.
+// A test-only module: the plugin's device over the fake of the vendor library.
 
 #include "fake_rsa.hpp"
 #include "rfbench/device/clock.hpp"

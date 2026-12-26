@@ -1,5 +1,3 @@
-// The cable loss measurement on a complex reflection channel.
-
 #include <cmath>
 #include <complex>
 #include <cstddef>
@@ -13,17 +11,7 @@
 
 namespace rfbench::measure {
 
-/**
- * The cable loss: from the S11 (or S22) of a cable ended in a short or open, the one-way loss loss(f) = −10·log10|S11|
- * dB — half the return loss RL = −20·log10|S11|, the round trip losing twice the cable loss. The result is the mean
- * loss over the window in dB, the loss at the window's first and last points, and the loss per metre when `length` is
- * given. A window of start and stop both 0 reads as the whole span.
- *
- * @param out the result to fill
- * @param frame the processed frame, for the x axis
- * @param channel the frame's first channel
- * @param spec the measurement
- */
+/** −10·log10|S11| dB, half the return loss: the round trip through a cable ended in a short or open loses twice. */
 void run_cable_loss(MeasurementResult &out, device::Frame const &frame, device::Channel const &channel, MeasurementSpec const &spec) {
   out.unit = "dB";
   auto const *values = std::get_if<std::vector<std::complex<float>>>(&channel.data);

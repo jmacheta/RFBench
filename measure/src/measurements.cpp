@@ -1,6 +1,3 @@
-// The measurements: the kinds the server computes from the processed frame's first channel; the shared band and
-// crossing helpers and the power and peak measurements of a spectrum.
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -25,21 +22,13 @@
 namespace rfbench::measure {
 namespace {
 
-// The power summed over the points of a band, and how many points the band held.
 struct Band {
   double power = 0;
   double sum = 0; // of the points as read
   std::size_t count = 0;
 };
 
-/**
- * The width of x a point stands for: half the way to each neighbour, at an end the whole way to the only one.
- *
- * @param x the points' x, ascending
- * @param index the point
- *
- * @return the width, in the frame's x unit; 0 for a single point
- */
+/** Half the way to each neighbour, at an end the whole way to the only one; 0 for a single point. */
 double width_of(std::vector<double> const &grid, std::size_t index) {
   if(grid.size() < 2) {
     return 0;
@@ -53,16 +42,7 @@ double width_of(std::vector<double> const &grid, std::size_t index) {
   return (grid[index + 1] - grid[index - 1]) / 2;
 }
 
-/**
- * The power between the two edges, a channel window or an adjacent band: each point's power is in the noise bandwidth
- * and counts for the width it stands for, so that points closer than the RBW are not counted twice.
- *
- * @param prepared the prepared channel
- * @param edge_low the band's low edge, in the frame's x unit
- * @param edge_high the band's high edge
- *
- * @return the linear power, the plain sum of the points and their count
- */
+/** Each point's power is in the noise bandwidth and counts for the width it stands for: points closer than the RBW are not counted twice. */
 Band band_of(Prepared const &prepared, double edge_low, double edge_high) {
   Band band;
   for(auto [position, frequency] : enumerate(prepared.x)) {
@@ -77,54 +57,23 @@ Band band_of(Prepared const &prepared, double edge_low, double edge_high) {
   return band;
 }
 
-/** Whether a band lies in the sweep, whose points each stand for half their distance to either side: a part of a band has no power to compare. */
+/** A part of a band has no power to compare. */
 bool covers(Prepared const &prepared, double edge_low, double edge_high) {
   double const slack = (prepared.x_max - prepared.x_min) / static_cast<double>(std::max<std::size_t>(prepared.x.size() - 1, 1)) / 2;
   return edge_low >= prepared.x_min - slack && edge_high <= prepared.x_max + slack;
 }
 
-/**
- * The index of the highest point of the channel, the first of a plateau.
- *
- * @param prepared the prepared channel
- *
- * @return the point's index
- */
+/** The first of a plateau. */
 std::size_t highest_of(Prepared const &prepared) {
   auto const best = std::ranges::max_element(prepared.level);
   return static_cast<std::size_t>(best - prepared.level.begin());
 }
 
-/**
- * Whether an expected frequency lies inside the frame's x extent.
- *
- * @param prepared the prepared channel
- * @param expected the frequency, in the frame's x unit
- *
- * @return true when it lies between the first and the last x
- */
 bool in_span(Prepared const &prepared, double expected) { return expected >= prepared.x_min && expected <= prepared.x_max; }
 
-/**
- * Whether a point has no value.
- *
- * @param prepared the prepared channel
- * @param point the point's index
- *
- * @return true for a point without a value
- */
 bool gap_at(Prepared const &prepared, std::size_t point) { return std::isnan(prepared.power[point]); }
 
-/**
- * The index of the highest point within ±window of an expected frequency, or the point nearest it when the window
- * holds none.
- *
- * @param prepared the prepared channel
- * @param expected the frequency, in the frame's x unit
- * @param window the search half-width, in the frame's x unit
- *
- * @return the point's index, or nullopt when no point there has a value
- */
+/** The point nearest to it when the window holds none; nullopt when no point there has a value. */
 std::optional<std::size_t> search_at(Prepared const &prepared, double expected, double window) {
   std::optional<std::size_t> best;
   for(auto [index, frequency] : enumerate(prepared.x)) {
@@ -144,17 +93,7 @@ std::optional<std::size_t> search_at(Prepared const &prepared, double expected, 
   return gap_at(prepared, point) ? std::nullopt : std::optional<std::size_t>{point};
 }
 
-/**
- * The x where the level falls to a threshold between a point above it and the next point outward, interpolated
- * linearly — the crossing of the N dB down markers.
- *
- * @param prepared the prepared channel
- * @param above the point above the threshold (or at it)
- * @param below the neighbouring point at or below it
- * @param threshold the level, in the unit's dB scale
- *
- * @return the x of the crossing
- */
+/** Linear between the two points. */
 double crossing(Prepared const &prepared, std::size_t above, std::size_t below, double threshold) {
   double const high = prepared.level[above];
   double const low = prepared.level[below];
@@ -164,15 +103,7 @@ double crossing(Prepared const &prepared, std::size_t above, std::size_t below, 
   return prepared.x[above] + ((high - threshold) / (high - low) * (prepared.x[below] - prepared.x[above]));
 }
 
-/**
- * Whether a point without a value lies in a window the measurement reads. The searches of harmonics, TOI and the peak
- * table read none: they pass over such points.
- *
- * @param prepared the prepared channel
- * @param spec the measurement
- *
- * @return true when the measurement cannot be taken
- */
+/** Harmonics, TOI and the peak table pass over such points. */
 bool reads_gap(Prepared const &prepared, MeasurementSpec const &spec) {
   if(spec.id == "harmonics" || spec.id == "toi" || spec.id == "peak_table" || spec.id == "spurious") {
     return false;
@@ -181,7 +112,6 @@ bool reads_gap(Prepared const &prepared, MeasurementSpec const &spec) {
     return std::ranges::any_of(iota(std::size_t{0}, prepared.x.size()),
                                [&](std::size_t point) { return prepared.x[point] >= low && prepared.x[point] <= high && gap_at(prepared, point); });
   };
-  // A window of a centre and a width.
   auto const around = [&within](double centre, double width) { return within(centre - (width / 2), centre + (width / 2)); };
   double const centre = (spec.start + spec.stop) / 2;
   if(spec.id == "channel_power") {
@@ -201,17 +131,7 @@ bool reads_gap(Prepared const &prepared, MeasurementSpec const &spec) {
   return within(prepared.x_min, prepared.x_max); // OBW, burst and AM read the whole frame
 }
 
-/**
- * What a transducer chain can rule out: a power in 50 ohm of a field strength and a window holding a point without a
- * value are refused, the searches that pass over such points say so.
- *
- * @param out the result the warning goes to
- * @param unit the channel's unit
- * @param prepared the prepared channel
- * @param spec the measurement
- *
- * @return true when the measurement is refused
- */
+/** A power in 50 ohm of a field strength, or a window holding a point without a value. */
 bool refused_for_chain(MeasurementResult &out, std::string const &unit, Prepared const &prepared, MeasurementSpec const &spec) {
   if(unit == "dBµV/m" &&
      (spec.id == "channel_power" || spec.id == "aclr" || spec.id == "cnr" || spec.id == "toi" || spec.id == "gate" || spec.id == "sem")) {
@@ -229,13 +149,6 @@ bool refused_for_chain(MeasurementResult &out, std::string const &unit, Prepared
   return false;
 }
 
-/**
- * The channel power: the power of the window's points and the density per Hz.
- *
- * @param out the result to fill
- * @param prepared the prepared channel
- * @param spec the measurement
- */
 void run_channel_power(MeasurementResult &out, Prepared const &prepared, MeasurementSpec const &spec) {
   Band const band = band_of(prepared, spec.start, spec.stop);
   if(band.count == 0) {
@@ -248,13 +161,6 @@ void run_channel_power(MeasurementResult &out, Prepared const &prepared, Measure
   }
 }
 
-/**
- * The ACLR: the main channel's power and the power and ratio of every adjacent channel's two sides.
- *
- * @param out the result to fill
- * @param prepared the prepared channel
- * @param spec the measurement
- */
 void run_aclr(MeasurementResult &out, Prepared const &prepared, MeasurementSpec const &spec) {
   Band const main = band_of(prepared, spec.start, spec.stop);
   if(main.count == 0) {
@@ -288,14 +194,7 @@ void run_aclr(MeasurementResult &out, Prepared const &prepared, MeasurementSpec 
   }
 }
 
-/**
- * The OBW of the whole frame: the x % power edges from the two running sums, or the x dB down edges interpolated from
- * the highest point.
- *
- * @param out the result to fill
- * @param prepared the prepared channel
- * @param spec the measurement
- */
+/** From two running sums, or interpolated from the highest point. */
 void run_obw(MeasurementResult &out, Prepared const &prepared, MeasurementSpec const &spec) {
   std::optional<double> lower;
   std::optional<double> upper;
@@ -350,15 +249,6 @@ void run_obw(MeasurementResult &out, Prepared const &prepared, MeasurementSpec c
   out.offset = out.centre.value() - ((prepared.x_min + prepared.x_max) / 2);
 }
 
-/**
- * The CNR: the carrier power, the noise band's power and density, and C/N and C/N0 in dB.
- *
- * @param out the result to fill
- * @param prepared the prepared channel
- * @param prov the frame's provenance inputs
- * @param mode the layer-2 trace mode of the trace whose channel is read
- * @param spec the measurement
- */
 void run_cnr(MeasurementResult &out, Prepared const &prepared, Provenance const &prov, TraceMode mode, MeasurementSpec const &spec) {
   out.unit = "dB";
   Band const carrier = band_of(prepared, spec.start, spec.stop);
@@ -393,14 +283,6 @@ void run_cnr(MeasurementResult &out, Prepared const &prepared, Provenance const 
   out.value = out.cn0.value() - (10.0 * std::log10(spec.stop - spec.start));
 }
 
-/**
- * The harmonics and THD: the fundamental by peak search or as given, every harmonic searched at n · f0, and the THD of
- * the harmonics in the span.
- *
- * @param out the result to fill
- * @param prepared the prepared channel
- * @param spec the measurement
- */
 void run_harmonics(MeasurementResult &out, Prepared const &prepared, MeasurementSpec const &spec) {
   std::size_t fundamental_at = 0;
   double fundamental = 0;
@@ -460,15 +342,7 @@ void run_harmonics(MeasurementResult &out, Prepared const &prepared, Measurement
   out.thd_db = 10.0 * std::log10(thd_power);
 }
 
-/**
- * One IM3 product of the TOI and its side's third-order intercept.
- *
- * @param side the result's side to fill
- * @param prepared the prepared channel
- * @param spec the measurement
- * @param expected the product's frequency, in the frame's x unit
- * @param tone_level the tone on that side's level, in the unit's dB scale
- */
+/** `tone_level` is the tone's on that side. */
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the two doubles read in that order at both call sites
 void run_toi_side(ToiSide &side, Prepared const &prepared, MeasurementSpec const &spec, double expected, double tone_level) {
   if(!in_span(prepared, expected)) {
@@ -486,16 +360,9 @@ void run_toi_side(ToiSide &side, Prepared const &prepared, MeasurementSpec const
   side.toi = from_db(tone_level + ((tone_level - prepared.level[point]) / 2), prepared.scale);
 }
 
-/**
- * The TOI: the two tones — given or the two highest peaks — the IM3 products at 2f1 − f2 and 2f2 − f1 and the TOI per
- * side and their mean.
- *
- * @param out the result to fill
- * @param prepared the prepared channel
- * @param spec the measurement
- */
+/** IM3 products at 2f1 − f2 and 2f2 − f1. */
 void run_toi(MeasurementResult &out, Prepared const &prepared, MeasurementSpec const &spec) {
-  // One tone: its x and its level in the unit's dB scale.
+  // The level is in the unit's dB scale.
   struct Tone {
     double x = 0;
     double level = 0;
@@ -549,15 +416,6 @@ void run_toi(MeasurementResult &out, Prepared const &prepared, MeasurementSpec c
   out.value = std::ranges::fold_left(sides, 0.0, std::plus<>()) / static_cast<double>(sides.size());
 }
 
-/**
- * The peak table: the local maxima that stand out by the excursion and reach the threshold, the first `peaks` of them,
- * highest first.
- *
- * @param out the result to fill
- * @param prepared the prepared channel
- * @param spec the measurement
- * @param excursion the stream's peak excursion, dB
- */
 void run_peak_table(MeasurementResult &out, Prepared const &prepared, MeasurementSpec const &spec, double excursion) {
   double const threshold_db = spec.threshold.has_value() ? to_db(spec.threshold.value(), prepared.scale) : -std::numeric_limits<double>::infinity();
   for(Peak const &peak : peaks_of(prepared.level)) {
@@ -576,14 +434,7 @@ void run_peak_table(MeasurementResult &out, Prepared const &prepared, Measuremen
   out.value = out.peaks.front().y;
 }
 
-/**
- * The noise bandwidth a band's points are weighed by, with a warning where it is a guess or the points miss signals.
- *
- * @param out the result that takes the warnings
- * @param prepared the prepared channel, its noise bandwidth is set
- * @param rbw the RBW
- * @param enbw_ratio its noise bandwidth divided by it, where the frame says so
- */
+/** With a warning where it is a guess or the points miss signals. */
 void set_noise_bandwidth(MeasurementResult &out, Prepared &prepared, double rbw, std::optional<double> enbw_ratio) {
   constexpr double rounding = 1.01; // a spacing of one RBW is fine, whatever the grid's rounding
   prepared.noise_bandwidth = rbw * enbw_ratio.value_or(1.0);
@@ -595,7 +446,6 @@ void set_noise_bandwidth(MeasurementResult &out, Prepared &prepared, double rbw,
   }
 }
 
-// What a measurement is run with beside the prepared channel.
 struct Run {
   TraceMode mode;
   double excursion;

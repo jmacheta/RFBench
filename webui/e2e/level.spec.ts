@@ -4,9 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { card, openGroup, OwnServer, writeSettings } from "./helpers";
 
-// The level calibration's dialog, from the source to the stored calibrations, on two sim analyzers joined by the
-// simulated cable, on a server of its own whose files go to a directory of the test. Every test fails on a console error
-// or a page error.
+// Two sim analyzers joined by the simulated cable; the server's files go to a directory of the test.
 
 const server = new OwnServer(18090);
 let data = "";
@@ -42,7 +40,6 @@ test.afterEach(async ({ page }) => {
 
 const dialog = (page: Page) => page.getByRole("dialog", { name: /^Level calibration of/ });
 
-/** Opens the receiver in its IQ mode and the generator, and lands on the receiver's Amplitude section. */
 async function openReceiver(page: Page) {
   const [sdr, generator] = await server.open("sim:analyzer?cable=1", "sim:analyzer?speed=20");
   await writeSettings(server, sdr, [["mode", "iq"]]);

@@ -1,10 +1,6 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { card, openGroup, OwnServer, showRail } from "./helpers";
 
-// The S-parameter views on the simulated network analyzer: the 2×2 preset, every view drawing, a channel and a view per
-// tile, a window write reaching every tile, the calibration chips and the Smith cursor readout. The spec runs its own
-// server on 18400. Every test fails on a console error, a page error or an error banner.
-
 const server = new OwnServer(18400);
 
 const test = base.extend<{ problems: string[] }>({
@@ -37,14 +33,14 @@ test.afterEach(async ({ page }) => {
 
 const tile = (page: Page, index: number): Locator => page.locator("section.tile").nth(index - 1);
 
-/** Opens a sim VNA through the protocol and the page on it; a VNA with no saved default starts in the 2×2 preset. */
+/** A VNA with no saved default starts in the 2×2 preset. */
 async function openVna(page: Page, address = "sim:vna?speed=5"): Promise<void> {
   const [id] = await server.open(address);
   await page.goto(`/#/device/${id}`);
   await expect(page.locator("section.tile")).toHaveCount(4);
 }
 
-/** The pixels of the tile's canvases that are not transparent: the grid alone is far below the bar a trace reaches. */
+/** Not transparent ones: the grid alone is far below the bar a trace reaches. */
 async function inkOf(where: Locator): Promise<number> {
   return where.locator("canvas").evaluateAll((canvases) =>
     (canvases as HTMLCanvasElement[]).reduce((sum, canvas) => {
@@ -73,7 +69,6 @@ test("a fresh VNA opens in the 2×2 preset of S11 log mag, S11 Smith, S21 mag an
     await expect.poll(() => inkOf(tile(page, index + 1))).toBeGreaterThan(2000);
   }
   await expect(tile(page, 2).locator("canvas[data-vna-view]")).toHaveAttribute("data-points", "501");
-  // The remaining views draw too.
   for (const view of ["vna_phase", "vna_polar", "vna_delay", "vna_returnloss"]) {
     await page.getByLabel("View of tile 4").selectOption(`s_parameters|${view}`);
     await expect(tile(page, 4).locator(`[data-vna-view="${view}"]`)).toBeVisible();
@@ -100,7 +95,7 @@ test("each tile picks its own channel and view", async ({ page }) => {
 
 test("a window write reaches every tile", async ({ page }) => {
   await openVna(page);
-  await showRail(page); // the rail is hidden by default; the fields live in the card
+  await showRail(page);
   const vna = card(page, "sim:vna?speed=5");
   await openGroup(page, "Frequency", vna);
   for (const [label, text] of [["Center", "2.45G"], ["Span", "400M"], ["Points", "201"]]) {
@@ -118,7 +113,7 @@ test("a window write reaches every tile", async ({ page }) => {
 
 test("the calibration state shows on the card and on every tile of an uncalibrated device", async ({ page }) => {
   await openVna(page);
-  await showRail(page); // the rail is hidden by default; the chips live in the card
+  await showRail(page);
   await expect(card(page, "sim:vna?speed=5").getByRole("button", { name: /^Calibration:/ }).locator(".summary")).toHaveText("no calibration");
   await expect(page.locator(".tile .uncal")).toHaveCount(4);
   await page.goto("about:blank");

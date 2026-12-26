@@ -3,14 +3,7 @@ import { axisScale, failingPoints, axisValues, scaleFrequency, defaultLevelAxis,
 import type { DecodedFrame } from "./protocol";
 import type { SchemaJson } from "./panel";
 
-/**
- * Builds a decoded frame as the sim's spectrum frames carry it: one channel, a grid x axis.
- *
- * @param header the header fields that differ from the defaults below
- * @param channels the channels of the frame
- *
- * @return the decoded frame
- */
+/** As the sim's spectrum frames: one channel, a grid x axis. */
 function frame(header: Partial<DecodedFrame["header"]> = {}, channels: DecodedFrame["channels"] = []): DecodedFrame {
   return {
     header: {
@@ -133,7 +126,7 @@ describe("isStale", () => {
 });
 
 describe("levelAxis", () => {
-  // A schema with both tags, and one that names its reference level differently: the values are found by tag, never by id.
+  // The values are found by tag, never by id.
   const tagged: SchemaJson = {
     device_label: "An analyzer",
     parameters: [
@@ -171,7 +164,7 @@ describe("levelAxis", () => {
 });
 
 describe("stableLevelAxis", () => {
-  /** One frame's plot data: the series values of the fallback axis. */
+  /** On the fallback axis. */
   function data(values: number[]): PlotData {
     return {
       x: Float64Array.from(values.map((_, index) => 96e6 + index)),
@@ -211,7 +204,7 @@ describe("stableLevelAxis", () => {
 });
 
 describe("axisScale", () => {
-  // A 501-point grid over 10 MHz…5.01 GHz has a 10 MHz step, so the time axis spans the 100 ns alias-free range.
+  // 501 points over 10 MHz…5.01 GHz have a 10 MHz step, so the time axis spans the 100 ns alias-free range.
   const grid_100ns = Float64Array.from({ length: 501 }, (_, index) => index * 2e-10);
 
   it("scales a nanosecond seconds axis so its ticks read 0…100 under ns, not 0 under a raw s", () => {

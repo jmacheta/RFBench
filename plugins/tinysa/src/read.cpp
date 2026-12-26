@@ -1,6 +1,3 @@
-// The read of the tinySA device: the values as read, the shaping values a read re-queries on the device, and the frame
-// a finished scan keeps.
-
 #include "tinysa_internal.hpp"
 
 #include <algorithm>
@@ -55,7 +52,7 @@ Result<void> TinySaDevice::refresh_trace(Progress &progress) {
   if(!body.has_value()) {
     return std::unexpected(body.error());
   }
-  // The reply carries one line per configured trace; the values are trace 1's, the first line.
+  // One line per configured trace; trace 1's is the first.
   if(auto const trace = parse_trace(first_line(*body)); trace.has_value()) {
     ref_level_dbm = (*trace)[0];
     scale_db_per_div = (*trace)[1];
@@ -69,7 +66,7 @@ Result<void> TinySaDevice::refresh_ext_gain(Progress &progress) {
     return std::unexpected(body.error());
   }
   if(auto const value_db = parse_with_unit(value_line(*body)); value_db.has_value()) {
-    ext_gain_db = value_db; // the device prints the usage line and the value; the value line is the last
+    ext_gain_db = value_db; // below the usage line
   }
   return Result<void>{};
 }
@@ -79,7 +76,7 @@ Result<void> TinySaDevice::refresh_calc(Progress &progress) {
   if(!body.has_value()) {
     return std::unexpected(body.error());
   }
-  std::string mode{value_line(*body)}; // the device prints the current mode in caps
+  std::string mode{value_line(*body)}; // in caps
   std::ranges::transform(mode, mode.begin(), [](unsigned char byte) { return static_cast<char>(std::tolower(byte)); });
   Parameter const *const trace_mode = find_parameter(current_schema.parameters, "trace[1].mode");
   if(trace_mode != nullptr && std::ranges::contains(trace_mode->choices, mode, &Choice::id)) {
@@ -88,8 +85,8 @@ Result<void> TinySaDevice::refresh_calc(Progress &progress) {
   return Result<void>{}; // text the plugin cannot parse keeps the last copy
 }
 
-// The device computes the channel powers on its own sweeps, which every scan of the plugin interrupts: one of them is run to
-// its end (the device then pauses), the values are read and the device's sweep is resumed.
+// The device measures on its own sweeps, which every scan of the plugin interrupts: one is run to its end (the device then
+// pauses), the values are read and the sweep is resumed.
 Result<void> TinySaDevice::refresh_channel_power(Progress &progress) {
   channel_power_dbm.reset();
   auto const sweep = std::chrono::milliseconds(static_cast<std::int64_t>(sweep_time_s * 2000)) + std::chrono::seconds(2);
@@ -106,7 +103,6 @@ Result<void> TinySaDevice::refresh_channel_power(Progress &progress) {
   return Result<void>{};
 }
 
-// The device queries a read triggers: the shaping values the plugin re-reads, the battery and the status line.
 Result<void> TinySaDevice::refresh_for_read(Id const &id, Progress &progress, bool &trace_refreshed) {
   if(id == "rbw") {
     return refresh_rbw(progress);
@@ -154,8 +150,7 @@ Result<Values> TinySaDevice::read(std::span<Id const> ids, Progress &progress) {
     return std::unexpected(kept.error());
   }
   std::vector<Id> const wanted = ids.empty() ? readable_ids(current_schema) : std::vector<Id>{ids.begin(), ids.end()};
-  // The shaping values a read can find changed on the device (front panel): a change the plugin detects moves the
-  // settings sequence too, not only a write.
+  // A change made on the front panel moves the settings sequence too.
   double const rbw_before = rbw_hz;
   bool channels_refreshed = false; // the three powers share one device sweep
   double const attenuation_before = attenuation_db;
@@ -181,12 +176,11 @@ Result<Values> TinySaDevice::read(std::span<Id const> ids, Progress &progress) {
     }
     out.emplace_back(id, value_of(id));
   }
-  // ext_gain and the trace mode hold no value until this read fills them; filling an unknown value is not a change the
-  // device made, so only a value that was already held and moved counts.
+  // Filling a value that was not known is not a change the device made.
   if(rbw_hz != rbw_before || attenuation_db != attenuation_before || sweep_time_s != sweep_time_before ||
      (ext_gain_before.has_value() && ext_gain_db != ext_gain_before) || (calc_before.has_value() && calc_mode != calc_before) ||
      (ctcss_before.has_value() && ctcss != ctcss_before)) {
-    ++settings_sequence; // a shaping change seen on the device; frames under the old value are stale
+    ++settings_sequence; // frames under the old value are stale
   }
   return out;
 }

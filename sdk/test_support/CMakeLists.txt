@@ -1,5 +1,3 @@
-# The test support shared by the plugins' hardware tests: the tier and RF-setup checks. A header-only interface library;
-# its own unit tests exercise the environment parsing.
 project(rfbench_test_support LANGUAGES CXX)
 
 add_library(rfbench_test_support INTERFACE)

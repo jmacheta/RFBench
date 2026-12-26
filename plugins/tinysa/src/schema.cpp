@@ -1,6 +1,3 @@
-// The schema and the value table of the tinySA plugin: the parameters, the action and the stream the device reports,
-// and the value of each id.
-
 #include "tinysa_internal.hpp"
 
 #include <array>
@@ -17,17 +14,16 @@ using namespace rfbench::device;
 
 namespace {
 
-// The Gaussian ENBW ratio the device filter is assumed to have; its shape is not documented.
+// Assumed Gaussian: the filter's shape is not documented.
 constexpr double enbw_ratio = 1.065;
-// The top of the firmware's gain ladder the lna2 and agc choices follow; it silently takes more.
+// The top of the firmware's gain ladder; it silently takes more.
 constexpr int max_gain_step = 7;
 
-// The words the firmware takes: the modulations of the Ultra and of the Basic, and the calibration output's frequencies in MHz.
+// The words the firmware takes; the calibration output's are frequencies in MHz.
 constexpr std::array<std::string_view, 3> ultra_modulations = {"off", "am", "fm"};
 constexpr std::array<std::string_view, 4> basic_modulations = {"off", "am", "nfm", "wfm"};
 constexpr std::array<std::string_view, 8> calibration_outputs = {"off", "30", "15", "10", "4", "3", "2", "1"};
 
-// A choice parameter; a change of each of the plugin's alters the measured or generated signal.
 Parameter choice(std::string_view id, std::string_view label, std::string description, std::vector<Choice> choices, std::string group = {},
                  std::string tag = {}) {
   Parameter parameter = described(param(id, label, Type::choice, "", std::move(tag), true), std::move(description));
@@ -36,7 +32,6 @@ Parameter choice(std::string_view id, std::string_view label, std::string descri
   return parameter;
 }
 
-// Choices whose label is the word the device takes.
 std::vector<Choice> words(std::span<std::string_view const> ids) {
   std::vector<Choice> choices;
   for(std::string_view const id : ids) {
@@ -65,7 +60,7 @@ Parameter grouped(Parameter parameter, std::string group) {
 Value TinySaDevice::value_of(Id const &id) const {
   auto const known = [](auto const &copy) { return copy.has_value() ? Value{*copy} : Value{}; };
   if(id == "mode") {
-    return known(mode); // no value until the plugin knows it: the device prints no mode
+    return known(mode);
   }
   if(id == "sweep.start") {
     return Value{start_hz};
@@ -86,19 +81,19 @@ Value TinySaDevice::value_of(Id const &id) const {
     return Value{rbw_hz};
   }
   if(id == "rbw.auto") {
-    return known(rbw_auto); // no value until a write: the device does not report it
+    return known(rbw_auto);
   }
   if(id == "attenuation") {
     return Value{attenuation_db};
   }
   if(id == "attenuation.auto") {
-    return known(attenuation_auto); // no value until a write
+    return known(attenuation_auto);
   }
   if(id == "sweep_time") {
     return Value{sweep_time_s};
   }
   if(id == "measurement") {
-    return known(measurement); // no value until a write
+    return known(measurement);
   }
   if(id == "measurement.channel_width") {
     return Value{channel_width_hz};
@@ -120,19 +115,19 @@ Value TinySaDevice::value_of(Id const &id) const {
     return Value{scale_db_per_div * display_divisions};
   }
   if(id == "preamp") {
-    return known(lna); // no value until a write: the device does not report it
+    return known(lna);
   }
   if(id == "spur_removal") {
-    return known(spur_removal); // no value until a write
+    return known(spur_removal);
   }
   if(id == "ext_gain") {
-    return known(ext_gain_db); // no value until the first read of the id or a write
+    return known(ext_gain_db);
   }
   if(id == "lna2") {
-    return known(lna2); // no value until a write: the device does not report its state
+    return known(lna2);
   }
   if(id == "agc") {
-    return known(agc); // no value until a write
+    return known(agc);
   }
   if(id == "repeat") {
     return known(repeat);
@@ -147,19 +142,19 @@ Value TinySaDevice::value_of(Id const &id) const {
     return known(direct_stop_hz);
   }
   if(id == "avoid") {
-    return known(avoid); // no value until a write
+    return known(avoid);
   }
   if(id == "ultra") {
-    return known(ultra); // no value until a write
+    return known(ultra);
   }
   if(id == "trace[1].mode") {
-    return known(calc_mode); // no value until the first read of the id or a write
+    return known(calc_mode);
   }
   if(id == "trigger.mode") {
-    return known(trigger_mode); // no value until a write: the device does not report it
+    return known(trigger_mode);
   }
   if(id == "trigger.level") {
-    return known(trigger_level_dbm); // no value until a write
+    return known(trigger_level_dbm);
   }
   if(id == "enbw_ratio") {
     return Value{enbw_ratio};
@@ -176,7 +171,7 @@ Value TinySaDevice::value_of(Id const &id) const {
   if(id == "continuous") {
     return Value{continuous};
   }
-  // The generator and the calibration output: the device reports no state, so the plugin answers what it wrote.
+  // The device reports no state, so the plugin answers what it wrote.
   if(id == "generator.frequency") {
     return known(generator_frequency_hz);
   }
@@ -226,7 +221,7 @@ Value TinySaDevice::value_of(Id const &id) const {
     return Value{*sweep_stop_hz - *sweep_start_hz};
   }
   if(id == "generator.sweep.time") {
-    return Value{sweep_time_s}; // the one sweep time of the device, which it prints
+    return Value{sweep_time_s}; // the one sweep time of the device
   }
   return Value{};
 }
@@ -244,7 +239,6 @@ Values TinySaDevice::provenance_now() const {
 void TinySaDevice::add_generator_settings(Schema &schema) const {
   ModelInfo const table = info();
   auto const add = [&](Parameter parameter) { schema.parameters.push_back(std::move(parameter)); };
-  // The further settings have no tag, so their group places them.
   auto const further = [&](Id const &id, std::string_view label, std::string description, std::string unit, double min, double max, double step) {
     add(grouped(ranged(real(id, label, std::move(description), std::move(unit), "", true), min, max, step), "generator"));
   };
@@ -357,7 +351,7 @@ void TinySaDevice::add_analyzer_settings(Schema &schema) const {
   add(grouped(ranged(described(param("sweep.points", "Points", Type::integer, "", "spectrum.points", true),
                                "the points per scan; every scan sends it to the device."),
                      2, static_cast<double>(table.max_points), 1),
-              "sweep")); // the device keeps its sweep settings together, as its DISPLAY menu does
+              "sweep")); // as in the device's DISPLAY menu
 
   Parameter rbw = real("rbw", "RBW", "the resolution bandwidth; the device rounds other values to this ladder.", "Hz", "spectrum.rbw", true);
   for(double const khz : table.rbw_allowed_khz) {
@@ -380,13 +374,13 @@ void TinySaDevice::add_analyzer_settings(Schema &schema) const {
   add(choice("spur_removal", "Spur removal", "spurious signals are removed off, on or by the device; the device does not report its state.",
              {Choice{.id = "off", .label = "Off", .tag_value = ""}, Choice{.id = "on", .label = "On", .tag_value = ""},
               Choice{.id = "auto", .label = "Auto", .tag_value = ""}},
-             "setup")); // the CONFIG menu's item
+             "setup")); // as in the CONFIG menu
 
   add(real("ref_level", "Reference level", "the top of the display's level axis.", "dBm", "spectrum.ref_level", false));
   add(ranged(real("display.range", "Display range", "the level span from the reference level down.", "dB", "spectrum.display_range", false),
              min_display_range_db, max_display_range_db));
 
-  // The device's `calc 1`: untagged, the mode is not applied to the scanned levels, so no reader may treat them as held.
+  // `calc 1`. Untagged: the mode is not applied to the scanned levels.
   add(choice("trace[1].mode", "Trace mode", "the device's display and sweep engine mode; the scanraw output is unaffected.",
              {Choice{.id = "off", .label = "Clear/write", .tag_value = ""}, Choice{.id = "minh", .label = "Min hold", .tag_value = ""},
               Choice{.id = "maxh", .label = "Max hold", .tag_value = ""}, Choice{.id = "maxd", .label = "Max deviation", .tag_value = ""},
@@ -406,7 +400,6 @@ Schema TinySaDevice::build_schema() const {
   Schema schema;
   schema.device_label = device_label;
   auto const add = [&](Parameter parameter) { schema.parameters.push_back(std::move(parameter)); };
-  // The groups the untagged parameters name, so the web UI places them in their chips.
   if(!generator) {
     schema.groups = {Group{.id = "sweep", .label = "Sweep", .parent = ""}, Group{.id = "amplitude", .label = "Amplitude", .parent = ""}};
   }
@@ -434,11 +427,11 @@ Schema TinySaDevice::build_schema() const {
 
   add(read_only(param("max_input_level", "Max input level", Type::real, "dBm", "device.max_input_level"),
                 "the maximum safe input level of the model, its data sheet's absolute maximum."));
-  add(grouped(read_only(param("battery", "Battery", Type::real, "V"), "the battery voltage."), "setup")); // a status line of the Setup chip
+  add(grouped(read_only(param("battery", "Battery", Type::real, "V"), "the battery voltage."), "setup"));
   add(grouped(read_only(param("status", "Status", Type::text), "the device's status line."), "setup"));
   if(generator) {
     schema.actions.push_back(std::move(capture));
-    return schema; // the generator has no sweep: no settings of one and no stream
+    return schema; // the generator has no sweep and no stream
   }
 
   add(described(param("continuous", "Continuous", Type::boolean, "", "spectrum.continuous"),
@@ -446,7 +439,7 @@ Schema TinySaDevice::build_schema() const {
   add(grouped(ranged(real("ext_gain", "External gain",
                           "the gain an external preamplifier or attenuator adds; the device applies it to the measured levels.", "dB", "", true),
                      min_ext_gain_db, max_ext_gain_db),
-              "amplitude")); // the LEVEL menu's item
+              "amplitude")); // as in the LEVEL menu
   std::vector<Choice> gain_ladder{Choice{.id = "auto", .label = "Auto", .tag_value = ""}};
   for(int step = 0; step <= max_gain_step; ++step) {
     gain_ladder.push_back(Choice{.id = std::to_string(step), .label = std::to_string(step), .tag_value = ""});
@@ -464,7 +457,7 @@ Schema TinySaDevice::build_schema() const {
                      1, max_repeat, 1),
               "sweep"));
   if(model != Model::basic) {
-    // The signal path that samples the input without the first mixer, in its band around the first IF.
+    // Samples the input without the first mixer, in its band around the first IF.
     add(grouped(described(param("direct", "Direct sampling", Type::boolean, "", "", true),
                           "inside the direct band the input bypasses the first mixer; the device does not report its state."),
                 "setup"));
@@ -482,7 +475,7 @@ Schema TinySaDevice::build_schema() const {
              "", "spectrum.trigger"));
   add(real("trigger.level", "Trigger level",
            "the zero-span trigger fires when the level crosses this threshold; a level that stays on one side never fires it.", "dBm",
-           "spectrum.trigger", true)); // no range
+           "spectrum.trigger", true));
   schema.parameters.back().applies_when = AppliesWhen{.id = "trigger.mode", .values = {"normal", "single"}};
 
   Action single;
@@ -516,7 +509,6 @@ Schema TinySaDevice::build_schema() const {
   return schema;
 }
 
-// The readable ids in schema order; read({}) answers all of them.
 std::vector<Id> readable_ids(Schema const &schema) {
   std::vector<Id> ids;
   for(Parameter const &parameter : schema.parameters) {

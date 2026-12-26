@@ -1,9 +1,6 @@
 import { expect, test as base, type Page } from "@playwright/test";
 import { card, writeSettings, openGroup, OwnServer, tileEntry } from "./helpers";
 
-// The views of an IQ stream over time and its constellation, on the sim's modulated tone. The spec runs its own server;
-// every test fails on a console error or a page error.
-
 const server = new OwnServer(18760);
 const address = "sim:analyzer";
 
@@ -34,7 +31,7 @@ test.afterEach(async ({ page }) => {
   await server.stop();
 });
 
-/** Opens the sim in IQ mode, its tone 100 kHz above the centre with a modulation. */
+/** The tone 100 kHz above the centre. */
 async function open(page: Page, modulation: string): Promise<void> {
   const [device] = await server.open(address);
   await writeSettings(server, device, [["mode", "iq"]]);
@@ -46,12 +43,10 @@ const tile = (page: Page) => page.locator("section.tile").first();
 const show = (page: Page, view: string) => tile(page).getByRole("combobox", { name: "View of tile 1" }).selectOption(view);
 const plot = (page: Page) => tile(page).locator(".plot-canvas");
 
-/** The shown y range of the tile's plot. */
 async function range(page: Page): Promise<[number, number]> {
   return [Number(await plot(page).getAttribute("data-y-min")), Number(await plot(page).getAttribute("data-y-max"))];
 }
 
-/** Sets the filter's offset in the Traces chip. */
 async function offset(page: Page, text: string): Promise<void> {
   await openGroup(page, "Traces", card(page, address));
   const box = page.getByRole("group", { name: "Traces" }).getByLabel("Filter offset");

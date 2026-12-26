@@ -22,12 +22,11 @@ Error unsupported(std::filesystem::path const &path, std::string message) {
   return Error{.code = Code::unsupported, .message = path.string() + ": " + std::move(message), .id = ""};
 }
 
-// A refusal naming a record field and both values, as the checks require.
 Error mismatch(std::filesystem::path const &path, std::string_view field, std::uint64_t plugin_value, std::uint64_t host_value) {
   return unsupported(path, std::string(field) + ": plugin " + std::to_string(plugin_value) + ", server " + std::to_string(host_value));
 }
 
-// The module's entry point; the module stays mapped.
+// The module stays mapped.
 Result<std::pair<void *, Entry>> open_module(std::filesystem::path const &path) {
 #ifdef _WIN32
   // the module's own directory and the default ones hold the libraries it needs
@@ -42,7 +41,7 @@ Result<std::pair<void *, Entry>> open_module(std::filesystem::path const &path) 
   void *const handle = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
   if(handle == nullptr) {
     // NOLINTNEXTLINE(concurrency-mt-unsafe): the loader keeps dlerror's text per thread, and no other thread loads here yet
-    char const *const reason = dlerror(); // reading clears it: read once
+    char const *const reason = dlerror(); // reading clears it
     return std::unexpected(unsupported(path, reason != nullptr ? reason : "dlopen failed"));
   }
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): dlsym returns void *, the entry point is a function
@@ -104,7 +103,7 @@ std::shared_ptr<PluginLibrary> PluginLibrary::adopt(std::unique_ptr<Driver> driv
 PluginLibrary::PluginLibrary(void *handle, Driver *driver, void (*destroy)(Driver *)) : handle(handle), plugin_driver(driver, destroy) {}
 
 PluginLibrary::~PluginLibrary() {
-  plugin_driver.reset(); // the module's own destroy(); handle is never dlclose'd: the code must outlive what it made
+  plugin_driver.reset(); // the module's own destroy(); the code must outlive what it made
 }
 
 Driver &PluginLibrary::driver() const { return *plugin_driver; }

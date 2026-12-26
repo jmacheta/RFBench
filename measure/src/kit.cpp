@@ -1,5 +1,4 @@
-// The offset-line model of a calibration kit's standards: a lossy line of the offset's delay and impedance in front of a
-// capacitance (open), an inductance (short) or a resistance (load); a through is the line alone.
+// A standard is a lossy line in front of a capacitance (open), an inductance (short) or a resistance (load); a through is the line alone.
 
 #include <algorithm>
 #include <cmath>
@@ -24,7 +23,7 @@ Coefficient standard_coefficient(KitStandard const &standard, StandardKind kind,
   Coefficient out{.frequencies_hz = frequencies, .values = {}};
   for(double const frequency : frequencies) {
     double const omega = 2 * std::numbers::pi * std::max(frequency, 1.0); // 1 Hz stands for 0, where the line has no impedance
-    // The skin effect of the offset line: its loss grows with √f and adds as much phase and series reactance.
+    // The skin effect: the loss grows with √f and adds as much phase and series reactance.
     double const skin = std::sqrt(frequency / loss_frequency_hz);
     double const alpha = standard.loss_ohm_s * standard.delay_s * skin / (2 * standard.z0_ohm);
     Complex const line = standard.z0_ohm + (Complex{1, -1} * (standard.loss_ohm_s * skin / (2 * omega)));
@@ -39,7 +38,7 @@ Coefficient standard_coefficient(KitStandard const &standard, StandardKind kind,
     }
     auto const &terms = standard.polynomial;
     double const value = terms[0] + (frequency * (terms[1] + (frequency * (terms[2] + (frequency * terms[3])))));
-    // The termination's reflection seen from the line; an open without capacitance stays finite this way.
+    // Seen from the line; an open without capacitance stays finite this way.
     Complex termination;
     if(kind == StandardKind::open) {
       Complex const admitted = Complex{0, omega * value} * line;

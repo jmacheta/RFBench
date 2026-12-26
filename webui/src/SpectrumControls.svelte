@@ -5,7 +5,6 @@
   import type { SchemaStream } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
 
-  // The FFT of one spectrum the server computes from IQ, in the Bandwidth chip; an absent field is the server's default.
   let { session, stream, headed }: { session: DeviceSession; stream: SchemaStream; headed: boolean } = $props();
 
   const measure = $derived(measureOf(session));
@@ -13,13 +12,12 @@
   const id = $derived(`${session.deviceId}-${stream.id}-fft`);
   let refusal = $state("");
 
-  /** Sends the stream's spectrum settings with one of them changed. */
   function update(patch: Partial<SpectrumSetting>): void {
     refusal = "";
     void measure.update(stream.id, { spectrum: { ...fft, ...patch } });
   }
 
-  /** Commits the RBW box: a frequency with an optional SI prefix, empty or 0 for automatic. */
+  /** Empty or 0 is automatic. */
   function commitRbw(text: string): void {
     const parsed = text.trim() === "" ? { ok: true as const, value: 0 } : parseQuantity(text, "Hz");
     if (parsed.ok) {

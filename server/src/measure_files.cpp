@@ -1,6 +1,3 @@
-// The limit, ripple and transducer files: one line, table or factor from its JSON or CSV, the files of a list, and their
-// JSON and CSV exports.
-
 #include <algorithm>
 #include <array>
 #include <format>
@@ -11,7 +8,6 @@
 namespace rfbench::server {
 namespace {
 
-// The protocol names of the limit line kinds and interpolations.
 constexpr std::array<std::pair<std::string_view, measure::LimitKind>, 2> limit_kinds{{
     {"upper", measure::LimitKind::upper},
     {"lower", measure::LimitKind::lower},
@@ -21,13 +17,7 @@ constexpr std::array<std::pair<std::string_view, measure::LimitInterp>, 2> limit
     {"log", measure::LimitInterp::log},
 }};
 
-/**
- * Numbers separated by commas.
- *
- * @param row the text
- *
- * @return exactly N numbers, or nullopt for another count or a field that is no number
- */
+/** Exactly N, or nullopt. */
 template <std::size_t N> std::optional<std::array<double, N>> numbers_of(std::string_view row) {
   std::array<double, N> numbers{};
   for(auto const index : iota(std::size_t{0}, N)) {
@@ -41,13 +31,7 @@ template <std::size_t N> std::optional<std::array<double, N>> numbers_of(std::st
   return numbers;
 }
 
-/**
- * The non-blank rows of a CSV file text, without the trailing carriage returns.
- *
- * @param text the file
- *
- * @return the rows
- */
+/** Without the trailing carriage returns. */
 std::vector<std::string> csv_rows(std::string const &text) {
   std::vector<std::string> rows;
   std::istringstream stream{text};
@@ -57,20 +41,14 @@ std::vector<std::string> csv_rows(std::string const &text) {
       row.pop_back();
     }
     if(std::ranges::all_of(row, [](char character) { return character == ' ' || character == '\t'; })) {
-      continue; // blank rows carry nothing
+      continue;
     }
     rows.push_back(row);
   }
   return rows;
 }
 
-/**
- * One CSV limit line: a `#` header row with the unit and the interpolation, the `x,y` row and one `x,y` row per point.
- *
- * @param text the file
- *
- * @return the line without an id, or why it is refused
- */
+/** A `#` header row with the unit and the interpolation, the `x,y` row and one row per point. The line has no id. */
 Parsed<measure::LimitSpec> parse_limit_csv(std::string const &text) {
   measure::LimitSpec line;
   std::vector<std::string> const rows = csv_rows(text);
@@ -81,7 +59,7 @@ Parsed<measure::LimitSpec> parse_limit_csv(std::string const &text) {
   std::string interp;
   std::string format = "logmag";
   {
-    // The header's tokens are space-separated `key=value` pairs.
+    // space-separated `key=value` pairs
     std::istringstream header{std::string{std::string_view{rows.front()}.substr(1)}};
     std::string token;
     while(header >> token) {
@@ -133,13 +111,7 @@ Parsed<measure::LimitSpec> parse_limit_csv(std::string const &text) {
   return line;
 }
 
-/**
- * One CSV ripple table: a `#` header row with the trace and the format, the `f1,f2,max` row and one row per band.
- *
- * @param text the file
- *
- * @return the table without an id, or why it is refused
- */
+/** A `#` header row with the trace and the format, the `f1,f2,max` row and one row per band. The table has no id. */
 Parsed<measure::RippleTableSpec> parse_ripple_csv(std::string const &text) {
   measure::RippleTableSpec table;
   std::vector<std::string> const rows = csv_rows(text);
@@ -149,7 +121,7 @@ Parsed<measure::RippleTableSpec> parse_ripple_csv(std::string const &text) {
   std::string format = "logmag";
   bool has_trace = false;
   {
-    // The header's tokens are space-separated `key=value` pairs.
+    // space-separated `key=value` pairs
     std::istringstream header{std::string{std::string_view{rows.front()}.substr(1)}};
     std::string token;
     while(header >> token) {
@@ -192,13 +164,7 @@ Parsed<measure::RippleTableSpec> parse_ripple_csv(std::string const &text) {
   return table;
 }
 
-/**
- * One CSV transducer factor; the header's `name=` takes the rest of its row.
- *
- * @param text the file
- *
- * @return the factor, or why it is refused
- */
+/** The header's `name=` takes the rest of its row. */
 Parsed<measure::TransducerSpec> parse_transducer_csv(std::string const &text) {
   measure::TransducerSpec factor;
   std::vector<std::string> const rows = csv_rows(text);
@@ -236,14 +202,7 @@ Parsed<measure::TransducerSpec> parse_transducer_csv(std::string const &text) {
   return factor;
 }
 
-/**
- * Gives every imported spec without an id the lowest free one among the stream's specs and the imported ones.
- *
- * @param imported the imported specs, given their ids in place
- * @param existing the stream's specs the ids must stay free of
- * @param id the member that holds the id
- * @param prefix the id's prefix
- */
+/** The lowest one free among the stream's and the imported ones. `id` is the member that holds it. */
 template <typename Spec>
 void fill_free_ids(std::vector<Spec> &imported, std::vector<Spec> const &existing, std::string Spec::*id, std::string_view prefix) {
   auto const used = [&](std::string const &wanted) {
@@ -258,7 +217,7 @@ void fill_free_ids(std::vector<Spec> &imported, std::vector<Spec> const &existin
   }
 }
 
-// The specs of a file: a JSON object or an array of them when the first non-blank byte opens one, else one CSV.
+// A JSON object or an array of them when the first non-blank byte opens one, else one CSV.
 template <typename Spec>
 Parsed<std::vector<Spec>> parse_specs(std::string const &text, std::string_view scope, Parsed<Spec> (*from_json)(Fields const &),
                                       Parsed<Spec> (*from_csv)(std::string const &)) {
@@ -312,18 +271,11 @@ Parsed<std::vector<measure::TransducerSpec>> parse_file(std::string const &text,
   return imported;
 }
 
-/**
- * One limit line of a measure.set `limits` list or a limit file's JSON.
- *
- * @param json the line object
- *
- * @return the line, or why it is refused
- */
 Parsed<measure::LimitSpec> parse_limit(Fields const &json) {
   measure::LimitSpec line;
   std::string kind;
-  std::string interp = "lin";    // the absent field reads as its default
-  std::string format = "logmag"; // the absent field reads as its default
+  std::string interp = "lin";    // the default
+  std::string format = "logmag"; // the default
   if(!json.is_object() || !read_string(json, "id", line.id) || !read_string(json, "kind", kind) || !read_string(json, "interp", interp) ||
      !read_string(json, "format", format) || !read_string(json, "name", line.name) || !read_string(json, "unit", line.unit) ||
      !read_string(json, "channel", line.channel) || !read_string(json, "reference", line.reference) || !read_bool(json, "relative", line.relative)) {
@@ -365,16 +317,9 @@ Parsed<measure::LimitSpec> parse_limit(Fields const &json) {
   return line;
 }
 
-/**
- * One ripple table of a measure.set `ripple` list or a ripple file's JSON.
- *
- * @param json the table object
- *
- * @return the table, or why it is refused
- */
 Parsed<measure::RippleTableSpec> parse_ripple(Fields const &json) {
   measure::RippleTableSpec table;
-  std::string format = "logmag"; // the absent field reads as its default
+  std::string format = "logmag"; // the default
   if(!json.is_object() || !read_string(json, "id", table.id) || !read_string(json, "name", table.name) || !read_string(json, "format", format)) {
     return std::unexpected("a ripple table must be an object with the ripple table fields");
   }
@@ -405,13 +350,6 @@ Parsed<measure::RippleTableSpec> parse_ripple(Fields const &json) {
   return table;
 }
 
-/**
- * One transducer factor of a measure.set `transducers` list or a factor file's JSON.
- *
- * @param json the factor object
- *
- * @return the factor, or why it is refused
- */
 Parsed<measure::TransducerSpec> parse_transducer(Fields const &json) {
   measure::TransducerSpec factor;
   std::string kind;
@@ -438,14 +376,7 @@ Parsed<measure::TransducerSpec> parse_transducer(Fields const &json) {
   return factor;
 }
 
-/**
- * The JSON of one limit line: its `measure.set` fields, as the `measure.limit.import` answer and the JSON export
- * carry it.
- *
- * @param line the line
- *
- * @return the object
- */
+/** The fields of `measure.set`, also in the import's answer and the export. */
 nlohmann::json file_json(measure::LimitSpec const &line) {
   nlohmann::json points = nlohmann::json::array();
   for(auto const &point : line.points) {
@@ -475,13 +406,6 @@ nlohmann::json file_json(measure::LimitSpec const &line) {
   return out;
 }
 
-/**
- * The CSV export of one limit line.
- *
- * @param line the line
- *
- * @return the file text
- */
 std::string file_csv(measure::LimitSpec const &line) {
   std::string out = std::format("# unit={} interp={} kind={}", line.unit, line.interp == measure::LimitInterp::lin ? "lin" : "log",
                                 line.kind == measure::LimitKind::upper ? "upper" : "lower");
@@ -495,14 +419,7 @@ std::string file_csv(measure::LimitSpec const &line) {
   return out;
 }
 
-/**
- * The JSON of one ripple table: its `measure.set` fields, as the `measure.ripple.import` answer and the JSON export
- * carry it.
- *
- * @param table the table
- *
- * @return the object
- */
+/** The fields of `measure.set`, also in the import's answer and the export. */
 nlohmann::json file_json(measure::RippleTableSpec const &table) {
   nlohmann::json bands = nlohmann::json::array();
   for(auto const &band : table.bands) {
@@ -518,13 +435,6 @@ nlohmann::json file_json(measure::RippleTableSpec const &table) {
   return out;
 }
 
-/**
- * The CSV export of one ripple table.
- *
- * @param table the table
- *
- * @return the file text
- */
 std::string file_csv(measure::RippleTableSpec const &table) {
   std::string out = std::format("# trace={}", table.trace_no);
   if(table.format != measure::SFormat::logmag) {
@@ -537,13 +447,7 @@ std::string file_csv(measure::RippleTableSpec const &table) {
   return out;
 }
 
-/**
- * The JSON of one transducer factor: its `measure.set` fields, as the import answer and the JSON export carry them.
- *
- * @param factor the factor
- *
- * @return the object
- */
+/** The fields of `measure.set`, also in the import's answer and the export. */
 nlohmann::json file_json(measure::TransducerSpec const &factor) {
   nlohmann::json points = nlohmann::json::array();
   for(auto const &point : factor.points) {
@@ -552,13 +456,7 @@ nlohmann::json file_json(measure::TransducerSpec const &factor) {
   return nlohmann::json{{"name", factor.name}, {"enabled", factor.enabled}, {"kind", kind_name(factor.kind)}, {"points", std::move(points)}};
 }
 
-/**
- * The CSV of one transducer factor: a `# kind=<kind> name=<name>` row, the `f,db` row and one row per point.
- *
- * @param factor the factor
- *
- * @return the file text
- */
+/** A `# kind=<kind> name=<name>` row, the `f,db` row and one row per point. */
 std::string file_csv(measure::TransducerSpec const &factor) {
   std::string out = "# kind=" + kind_name(factor.kind) + " name=" + factor.name + "\nf,db\n";
   for(auto const &point : factor.points) {

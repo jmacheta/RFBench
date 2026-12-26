@@ -1,5 +1,3 @@
-// The values of the fsh plugin: the value of every id from the settings and the plugin's own state.
-
 #include "fsh_internal.hpp"
 
 #include <array>
@@ -18,14 +16,13 @@ using namespace rfbench::device;
 
 namespace {
 
-// The maximum permissible CW input of the data sheet: +30 dBm from 10 dB attenuation up, +20 dBm below it.
+// Maximum CW input of the data sheet: +30 dBm from 10 dB attenuation up, +20 dBm below.
 constexpr double safe_input_high_dbm = 30;
 constexpr double safe_input_low_dbm = 20;
 constexpr double safe_input_min_attenuation_db = 10;
 } // namespace
 
-// The selection a `SEL?` reply names: the file name when the label is one of the catalog's names, else the label as the
-// device answered it.
+// The file name when the label is one of the catalog's, else the label as the device answered it.
 std::string FshDevice::match_selection(std::string_view label) const {
   for(auto const &file : transducer_catalog) {
     if(file.name == label) {
@@ -35,7 +32,6 @@ std::string FshDevice::match_selection(std::string_view label) const {
   return std::string{label};
 }
 
-// The value of one of the six transducer ids.
 Value FshDevice::value_of_transducer(Id const &id) const {
   auto const slot = id.starts_with("correction.transducer[1]") ? std::size_t{0} : std::size_t{1};
   if(id.ends_with(".state")) {
@@ -49,8 +45,7 @@ Value FshDevice::value_of_transducer(Id const &id) const {
   return unit.has_value() ? Value{*unit} : Value{};
 }
 
-// The value of one of the seven GPS ids: the receiver, the correction and the five position values, the coordinates and
-// the satellites without a value while no fix is valid.
+// The coordinates and the satellites have no value while no fix is valid.
 Value FshDevice::value_of_gps(Id const &id) const {
   if(id == "gps.receiver") {
     return Value{gps_state.receiver};
@@ -76,7 +71,6 @@ Value FshDevice::value_of_gps(Id const &id) const {
   return Value{};
 }
 
-// The value of one of the four window ids, computed from the settings' center and span.
 Value FshDevice::value_of_window(Id const &id) const {
   if(id == "sweep.start") {
     return Value{settings.center_hz - (settings.span_hz / 2)};
@@ -90,7 +84,6 @@ Value FshDevice::value_of_window(Id const &id) const {
   return Value{settings.span_hz};
 }
 
-// The plugin's own read-only state values: the options text, the power source and the battery.
 Value FshDevice::value_of_state(Id const &id) const {
   if(id == "options") {
     return Value{options_text};
@@ -104,8 +97,6 @@ Value FshDevice::value_of_state(Id const &id) const {
   return Value{};
 }
 
-// The value of one of the five minor settings: the frequency offset and step, the Y scale and the reference position,
-// and the trigger level.
 Value FshDevice::value_of_minor(Id const &id) const {
   if(id == "freq.offset") {
     return Value{settings.freq_offset_hz};
@@ -125,8 +116,7 @@ Value FshDevice::value_of_minor(Id const &id) const {
   return value_of_state(id);
 }
 
-// The spectrum analyzer mode's measurement settings: the bandwidths, the detector, the trace, the levels, the sweep and
-// the trigger; an id it does not hold answers no value.
+// No value for an id it does not hold.
 Value FshDevice::value_of_spectrum(Id const &id) const {
   if(id == "rbw") {
     return Value{settings.rbw_hz};
@@ -168,7 +158,6 @@ Value FshDevice::value_of_spectrum(Id const &id) const {
     return Value{settings.attenuation_auto};
   }
   if(id == "max_input_level") {
-    // The data sheet's CW rating follows the attenuation the instrument holds
     return Value{settings.attenuation_db >= safe_input_min_attenuation_db ? safe_input_high_dbm : safe_input_low_dbm};
   }
   if(id == "preamp") {
@@ -198,7 +187,6 @@ Value FshDevice::value_of_spectrum(Id const &id) const {
   return value_of_minor(id);
 }
 
-// The value of one of the network analyzer mode's ids.
 Value FshDevice::value_of_nan(Id const &id) const {
   if(id == "mode") {
     return Value{mode};
@@ -216,7 +204,7 @@ Value FshDevice::value_of_nan(Id const &id) const {
     return Value{nan_settings.if_bandwidth_hz};
   }
   if(id == "s_parameters.select") {
-    // The choice the table holds for the SCPI name, or the name as the device answered it.
+    // Or the name as the device answered it.
     auto const choice = find_name(nan_selects, nan_settings.s_parameter);
     return Value{choice.has_value() ? std::string{*choice} : nan_settings.s_parameter};
   }
@@ -232,7 +220,6 @@ Value FshDevice::value_of_nan(Id const &id) const {
   return value_of_state(id);
 }
 
-// The value of one id as the settings and the plugin's own state hold it now.
 Value FshDevice::value_of(Id const &id) const {
   if(mode == "network_analyzer") {
     return value_of_nan(id);
@@ -255,7 +242,6 @@ Value FshDevice::value_of(Id const &id) const {
   return value_of_spectrum(id);
 }
 
-// The ids of the schema's parameters the device reads, in schema order.
 std::vector<Id> FshDevice::readable_ids() const {
   std::vector<Id> ids;
   for(Parameter const &parameter : built_schema.parameters) {
@@ -266,7 +252,6 @@ std::vector<Id> FshDevice::readable_ids() const {
   return ids;
 }
 
-// Every readable value, in schema order.
 Values FshDevice::snapshot() const {
   Values out;
   for(Id const &id : readable_ids()) {
@@ -275,8 +260,7 @@ Values FshDevice::snapshot() const {
   return out;
 }
 
-// The values of the shapes_data parameters the schema offers, without the position ones: the sequence rises for a
-// shaping change only.
+// Without the position ones: the sequence rises for a shaping change only.
 Values FshDevice::shapes_now() const {
   Values out;
   for(Parameter const &parameter : built_schema.parameters) {
@@ -287,8 +271,7 @@ Values FshDevice::shapes_now() const {
   return out;
 }
 
-// The values the provenance of a frame carries: the shapes_data parameters and the five `device.position` values, an
-// entry without a value carrying `std::monostate`.
+// With the five `device.position` values; one without a value carries `std::monostate`.
 Values FshDevice::provenance_now() const {
   Values out;
   for(Parameter const &parameter : built_schema.parameters) {

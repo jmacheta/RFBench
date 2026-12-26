@@ -1,7 +1,4 @@
-// VNA calibration with an electronic calibration module (calibration.detect, run, clear, save, load) and the correction
-// of the VNA's frames. The server runs the sequence because it is the only one that sees both devices: a thread per
-// operation switches the module's standards, takes one sweep of the VNA per standard and computes the error terms. Both
-// devices are recognised by their parameters' tags.
+// The server runs the sequence because only it sees both devices, which it knows by their parameters' tags.
 
 #include <algorithm>
 #include <chrono>
@@ -34,7 +31,6 @@
 namespace rfbench::server {
 namespace {
 
-// The request's fields, or why they are not the protocol's.
 std::optional<Request> parse_request(nlohmann::json const &params, unsigned vna_ports, std::size_t ecal_ports, std::string &why) {
   Request request;
   request.ports.assign(vna_ports, std::nullopt);
@@ -102,8 +98,7 @@ std::optional<double> fixed_frequency(device::Frame const &raw, device::Schema c
   return start == nullptr ? std::nullopt : number_in(raw.provenance, start->id);
 }
 
-// The `calibration.active` value of a device: the active calibration's label, or what the plugin last reported. The
-// cache takes it, and `values`, the values about to go out, get it when they hold the parameter or `announce` asks.
+// The cache takes the label; `values`, about to go out, get it when they hold the parameter or `announce` asks.
 void DeviceManager::Impl::label_calibration(DeviceEntry &entry, device::Values &values, bool announce) {
   auto const *const parameter = device::find_tagged(entry.cache.schema.parameters, "vna.calibration");
   if(parameter == nullptr) {
@@ -131,7 +126,6 @@ void DeviceManager::Impl::label_calibration(DeviceEntry &entry, device::Values &
   }
 }
 
-// Tells the watchers that the correction of a device changed.
 void DeviceManager::Impl::publish_calibration(DeviceEntry &entry) {
   device::Values values;
   label_calibration(entry, values, true);
@@ -140,7 +134,7 @@ void DeviceManager::Impl::publish_calibration(DeviceEntry &entry) {
   }
 }
 
-// The frame the clients get: a running calibration collects the raw one; an active calibration corrects it.
+// A running calibration collects the raw frame; an active one corrects it.
 std::shared_ptr<device::Frame const> DeviceManager::Impl::calibrate_frame(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &raw) {
   if(entry.calibrating != nullptr && entry.calibrating->vna == entry.id && !entry.calibrating->corrected) {
     if(entry.calibrating->stream.empty()) {
@@ -177,7 +171,7 @@ std::shared_ptr<device::Frame const> DeviceManager::Impl::calibrate_frame(Device
   return corrected;
 }
 
-// calibration.save: the file of the active calibration; the server keeps a copy for the VNA's serial.
+// The server keeps a copy for the VNA's serial.
 Answer DeviceManager::Impl::calibration_save(DeviceEntry const &entry) {
   if(entry.calibration == nullptr) {
     return refused("bad_request", "there is no calibration");
@@ -201,7 +195,7 @@ Answer DeviceManager::Impl::calibration_clear(DeviceEntry &entry) {
   return nlohmann::json::object();
 }
 
-// calibration.load: the request's file, or the server's copy for the VNA.
+// The request's file, or the server's copy for the VNA.
 Answer DeviceManager::Impl::calibration_load(DeviceEntry &entry, nlohmann::json const &params) {
   std::string text;
   if(auto const file = params.find("file"); file != params.end()) {
@@ -254,7 +248,6 @@ Answer DeviceManager::Impl::calibration_load(DeviceEntry &entry, nlohmann::json 
   return nlohmann::json{{"calibration", label_of(*entry.calibration, std::nullopt)}};
 }
 
-// calibration.detect and calibration.run: checks the module and starts the thread.
 Answer DeviceManager::Impl::calibration_start(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, Vna const &vna,
                                               std::string const &method, nlohmann::json const &params) {
   auto const named = params.find("ecal");
@@ -287,7 +280,7 @@ Answer DeviceManager::Impl::calibration_start(ClientId const &client, std::share
   return nlohmann::json{{"operation", run->operation}};
 }
 
-// The run of a new operation on a VNA, listed for cancel; the VNA is watched for its sweeps.
+// Listed for cancel; the VNA is watched for its sweeps.
 std::shared_ptr<CalibrationRun> DeviceManager::Impl::new_run(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry) {
   auto run = std::make_shared<CalibrationRun>();
   run->client = client;
@@ -304,9 +297,8 @@ std::shared_ptr<CalibrationRun> DeviceManager::Impl::new_run(ClientId const &cli
   return run;
 }
 
-// The calibration requests; `device` is the VNA. The refusals come in the order the protocol gives them.
-// ponytail: save and load do their file, JSON and solving under the manager mutex, a few ten ms for 4501 points; on the
-// worker pool if frames of other devices must not wait for it
+// `device` is the VNA. ponytail: save and load do their file, JSON and solving under the manager mutex, a few ten ms for 4501
+// points; on the worker pool if frames of other devices must not wait for it.
 void DeviceManager::Impl::do_calibration(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id,
                                          std::string const &method, // NOLINT(bugprone-easily-swappable-parameters)
                                          std::string const &device_id, nlohmann::json const &params, RequestLog const &log) {
@@ -351,7 +343,7 @@ void DeviceManager::Impl::do_calibration(ClientId const &client, std::weak_ptr<C
   write_answer(answered);
 }
 
-// Cancels every running calibration and waits for its thread, which restores the devices.
+// Waits for the threads, which restore the devices.
 void DeviceManager::Impl::stop_calibrations() {
   decltype(calibrations) running;
   {

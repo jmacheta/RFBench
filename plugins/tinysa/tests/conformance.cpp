@@ -1,5 +1,5 @@
-// The conformance suite on the tinySA's replayed sessions. A replay refuses any command the recording does not hold
-// next, so each check opens the recording of its own sequence; a check with no recording of its sequence is opted out.
+// A replay refuses any command the recording does not hold next: each check opens the recording of its own sequence, and one
+// without a recording is opted out.
 
 #include <filesystem>
 #include <memory>
@@ -20,15 +20,14 @@ using rfbench::device::Value;
 using rfbench::tinysa_spy::SpyStream;
 namespace transport = rfbench::transport;
 
-// The writes of the device the fixture last opened. The device owns its stream, so the writes are kept here, where they
-// outlive the device that a check closes before it reads them.
+// Kept here to outlive the device: a check closes it before it reads its writes.
 struct Harness {
   std::shared_ptr<std::vector<std::string>> writes = std::make_shared<std::vector<std::string>>();
 };
 
 std::filesystem::path recording(char const *name) { return std::filesystem::path{RFBENCH_UT_TINYSA_DATA} / (std::string{name} + ".jsonl"); }
 
-// The recording a check replays: the one of its own sequence, or nothing when there is none.
+// Nothing when there is none.
 char const *recording_of(Check check) {
   switch(check) {
   case Check::acquire:
@@ -45,7 +44,6 @@ char const *recording_of(Check check) {
   return "ATinySaOpens";
 }
 
-// The commands the plugin wrote, each without its line end: the commands as the device received them.
 std::vector<std::string> commands_of(std::vector<std::string> const &writes) {
   std::vector<std::string> commands;
   for(auto command : writes) {
@@ -75,7 +73,6 @@ std::vector<Fixture> fixtures() {
     return rfbench::plugins::tinysa::open_tinysa(std::move(spy), host, progress);
   };
   fixture.golden = "tinysa";
-  // The generator's schema on the recording that enters the mode as the bench session does
   fixture.open_mode = [open =
                            fixture.open](std::string const &mode, rfbench::device::Host &host,
                                          rfbench::device::Progress &progress) -> rfbench::device::Result<std::unique_ptr<rfbench::device::Device>> {
@@ -94,7 +91,7 @@ std::vector<Fixture> fixtures() {
     return device;
   };
   fixture.sent = [harness] { return commands_of(*harness->writes); };
-  // The open's commands: every one a read, and the bare line end that syncs the shell
+  // every one a read, and the bare line end that syncs the shell
   fixture.read_only = {
       {"", "the bare line end that syncs the shell; it changes nothing"},
       {"version", "the firmware version query; it changes nothing"},
@@ -109,7 +106,7 @@ std::vector<Fixture> fixtures() {
       {"calc 1", "the trace 1 calc mode query; it changes nothing"},
       {"ext_gain", "the external gain query; it changes nothing"},
   };
-  // the scan's write: the recording holds it between the open and the scan (the values of ut_tinysa.cpp's short_window)
+  // the recording holds it between the open and the scan
   fixture.running = rfbench::conformance::Running{.values = {{"sweep.center", Value{98e6}},
                                                              {"sweep.span", Value{1e6}},
                                                              {"sweep.points", Value{std::int64_t{200}}},

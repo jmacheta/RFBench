@@ -14,7 +14,6 @@
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
 
-  // The constellation of an IQ capture: its points on the I/Q plane, a square with the same scale on both axes.
   let {
     session,
     stream,
@@ -42,8 +41,7 @@
   const stale = $derived(isStale(frame?.header.settings_sequence ?? 0, session.lastWriteSequence));
   const provenanceText = $derived(frame === null ? "" : plotProvenance(frame.header.provenance, session.schema as SchemaJson));
 
-  // The half width of both axes: the user's, the one of every frame with Autoscale, else the first capture's, held until
-  // the capture's settings change.
+  // Without a manual range the first capture's, held until the capture's settings change.
   const manual = $derived(axisSetting(settings, "radius", unit));
   const full = $derived.by((): number => {
     if (manual !== null && manual !== "auto") {
@@ -86,7 +84,6 @@
     }
   });
 
-  /** Draws the axes and the points: the canvas holds one pixel per device pixel and draws in CSS pixels. */
   function draw(el: HTMLCanvasElement, area: { width: number; height: number }, radius: number, current: ArrayLike<number> | null): void {
     if (area.width === 0 || area.height === 0) {
       return;

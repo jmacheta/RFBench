@@ -64,8 +64,6 @@
   import type { ProtocolClient } from "./lib/protocol";
   import type { PlaceOps, TileOps } from "./tile_ops";
 
-  // The workspace: a top bar with the tabs of split-tree layouts and the page's menus, the device panel docked beside
-  // the plots, and the focused tile's device the one whose card is marked and unfolded.
   let {
     client,
     pool,
@@ -82,7 +80,6 @@
     onScheme: (choice: SchemeChoice) => void;
   } = $props();
 
-  // The panel is docked beside the plots, never over them; collapsed it is a strip.
   let prefs = $state<PanelPrefs>(loadPanelPrefs());
   let workArea = $state<HTMLDivElement | null>(null);
   let workWidth = $state(0);
@@ -94,7 +91,7 @@
     savePanelPrefs(prefs);
   }
 
-  // A device opened by another client since shows when the panel opens.
+  // Another client may have opened one since.
   $effect(() => {
     if (prefs.open) {
       untrack(() => void listDevices());
@@ -109,33 +106,30 @@
   let focusId = $state<string | null>(null);
   let maximizedId = $state<string | null>(null);
   let notice = $state<string | null>(null);
-  // The open devices of this server run; a layout names a device by its address and the session id is looked up here.
+  // A layout names a device by its address; the session id is looked up here.
   let devices = $state<OpenDevice[]>([]);
   let listed = $state(false);
-  // Why a device was lost, by its address: the tiles and cards say it until the device opens again.
+  // By address; kept until the device opens again.
   let closedReasons = $state<Record<string, string>>({});
-  // The address of the device the page was opened for; null when an old link names a session id nothing has.
+  // null when an old link names a session id nothing has
   let routeKey = $state<string | null>(null);
   const routeId = $derived(routeKey === null ? null : idOf(devices, routeKey));
   let routeSession = $state<DeviceSession | null>(null);
 
-  // The tab of the device the page was opened for is shown once, when the page comes up.
   let entered = $state(false);
 
   const tab = $derived(workspace.tabs[workspace.active] as Layout | undefined);
   const tiles = $derived(tab === undefined ? [] : tilesOf(tab.root));
-  // The tile each place of the grid draws, in reading order: the tiles a group hides are not mounted.
+  // The tiles a group hides are not mounted.
   const placed = $derived(tab === undefined ? [] : placesOf(tab.root).map(shownOf));
   const shown = $derived(maximizedId === null ? null : (tiles.find((candidate) => candidate.id === maximizedId) ?? null));
   const focused = $derived(placed.find((candidate) => candidate.id === focusId) ?? placed[0]);
   // In a stable order, so that a move in the layout moves no element of this list.
   const mounted = $derived((shown !== null ? [shown] : [...placed]).sort((a, b) => a.id.localeCompare(b.id)));
-  // The device the page's actions start from: the focused tile's, or the page's own while the tab is made.
   const focusDevice = $derived(focused?.device ?? routeKey);
   const focusSessionId = $derived(focusDevice === null ? null : idOf(devices, focusDevice));
 
-  // The device the layout actions and Alt+R/Alt+S act on: the focused tile's. Focusing a tile whose device is not open
-  // keeps the previous device until that device closes, so the actions stay on a device that exists.
+  // Focusing a tile whose device is not open keeps the previous device until that one closes.
   let barDeviceId = $state<string | null>(null);
   $effect(() => {
     const id = focusSessionId;
@@ -146,7 +140,6 @@
     }
   });
 
-  // The address of that device: presets, Reset and new tabs are built for it.
   const barAddress = $derived(devices.find((entry) => entry.id === barDeviceId)?.address ?? null);
 
   let focusSession = $state<DeviceSession | null>(null);
@@ -159,7 +152,7 @@
     focusSession = pool.acquire(id);
   });
 
-  // The route names the device by its address or by its session id. The page's first tab is made from its schema.
+  // The route names the device by its address or by its session id.
   $effect(() => {
     if (routeKey === null && listed) {
       routeKey = devices.find((entry) => entry.id === deviceId || entry.address === deviceId)?.address ?? (deviceId.includes(":") ? deviceId : null);
@@ -171,7 +164,7 @@
     }
   });
 
-  // The browser's tab says what is measured, for a window among many.
+  // For a window among many.
   $effect(() => {
     const device = devices.find((entry) => entry.id === barDeviceId);
     const session = focusSession;
@@ -183,41 +176,21 @@
   const focusSchema = $derived<SchemaJson | null>(focusSession?.schema ?? null);
   const kind = $derived(focusSchema === null ? null : kindSignature(focusSchema));
 
-  /**
-   * Stores a new workspace in memory and in localStorage.
-   *
-   * @param next the workspace
-   */
   function commit(next: Workspace): void {
     workspace = next;
     saveWorkspace(next);
   }
 
-  /**
-   * Replaces the tree of the active tab.
-   *
-   * @param root the new tree
-   */
   function setRoot(root: LayoutNode): void {
     commit({ ...workspace, tabs: workspace.tabs.map((entry, index) => (index === workspace.active ? { ...entry, root } : entry)) });
   }
 
-  /**
-   * The tree a new tab of a device starts with: the kind's saved default pointed at the device, or its start preset.
-   *
-   * @param device the device id
-   * @param schema its schema
-   *
-   * @return the tree
-   */
   function startTree(device: string, schema: SchemaJson): LayoutNode {
     const offers = offersOf(schema);
     const saved = workspace.defaults[kindSignature(schema)];
     return saved === undefined ? applyPreset(startPreset(schema), device, offers) : retarget(freshIds(saved), device, offers);
   }
 
-  // The page's device gets a tab the first time its schema is known: the active one when a tab already shows it, whose
-  // tiles offer to open a device that is closed.
   $effect(() => {
     const key = routeKey;
     const schema = routeSession?.schema ?? null;
@@ -242,7 +215,6 @@
     });
   });
 
-  /** Reads the open devices: the device selects of the tiles, the session ids of the layout's addresses. */
   async function listDevices(): Promise<void> {
     try {
       const result = await client.request<{ devices: ListedDevice[] }>("devices.list");
@@ -256,7 +228,6 @@
 
   onMount(() => {
     void listDevices();
-    // A device that closes turns its tiles into "not open" tiles.
     return client.on("device.closed", (params) => {
       const { device, reason } = params as { device: string; reason?: { message: string } | null };
       const lost = devices.find((entry) => entry.id === device);
@@ -267,14 +238,9 @@
     });
   });
 
-  /** The tab titles: the tab's name or the display names of its devices. */
   const titleOf = (index: number): string => tabTitles(workspace, devices)[index];
 
-  /**
-   * Opens the device a tile names and puts the tile on the address the list gives it (one device may be reachable at two).
-   *
-   * @param tileId the tile
-   */
+  /** The list may give another address: one device can be reachable at two. */
   async function openTileDevice(tileId: string): Promise<void> {
     const tile = tiles.find((candidate) => candidate.id === tileId);
     if (tile === undefined) {
@@ -288,10 +254,9 @@
     }
   }
 
-  // The devices found but not open, which a tile's device list offers too; a module without a plot and a recording stay out.
+  // A module without a plot and a recording stay out.
   let found = $state<{ address: string; name: string }[]>([]);
 
-  /** Looks for more devices while a tile's device list is open. */
   async function findDevices(): Promise<void> {
     try {
       const result = await client.request<{ devices: (Omit<ListedDevice, "device"> & { open: boolean; in_use: boolean; role?: string })[] }>("devices.discover");
@@ -306,7 +271,7 @@
   let opening = $state(false);
   let refusal = $state<string | null>(null);
 
-  /** Opens the device the page's link names, which may answer at another address than the link's. */
+  /** The device may answer at another address than the link's. */
   async function openRoute(address: string): Promise<void> {
     opening = true;
     refusal = null;
@@ -323,19 +288,12 @@
     opening = false;
   }
 
-  /** Changes a tile; a settings patch arrives as the whole new `settings`. */
   function patchTile(id: string, patch: Partial<Omit<TileNode, "t" | "id">>): void {
     if (tab !== undefined) {
       setRoot(updateTile(tab.root, id, patch));
     }
   }
 
-  /**
-   * Splits a tile: the new tile shows the device's next offer after the tile's own.
-   *
-   * @param id the tile
-   * @param dir the direction
-   */
   function split(id: string, dir: Direction): void {
     const tile = tiles.find((candidate) => candidate.id === id);
     if (tab === undefined || tile === undefined) {
@@ -350,10 +308,9 @@
     focusId = fresh.id;
   }
 
-  /** Closes a tile; the last one of a tab stays. */
+  /** The last one of a tab stays. */
   function close(id: string): void {
     if (tab !== undefined && tiles.length > 1) {
-      // The focus stays in the place when it was a group.
       const beside = placesOf(tab.root).find((place) => place.t === "group" && place.tiles.some((tile) => tile.id === id));
       const next = closeTile(tab.root, id);
       setRoot(next);
@@ -372,14 +329,7 @@
     focusId = id;
   };
 
-  /**
-   * Gives a device's tiles in the active tab the layout of what it offers now; every tile asks, the first one acts.
-   *
-   * @param device the device address
-   * @param schema its schema
-   *
-   * @return whether the tree changed, so the asking tile is no longer the one to adjust
-   */
+  /** Every tile asks, the first one acts; true when the asking tile is no longer the one to adjust. */
   function onSchema(device: string, schema: SchemaJson): boolean {
     const before = tab;
     const next = before === undefined ? null : followMode(before, device, offersOf(schema), () => startTree(device, schema));
@@ -395,10 +345,9 @@
     return true;
   }
 
-  // A tile names its device only where another one is beside it; the tab and the panel name the only one.
+  // The tab and the panel name an only device.
   const severalDevices = $derived(new Set(placed.map((tile) => tile.device)).size > 1);
 
-  /** What a tile of this tab may do and show. */
   function opsFor(id: string): TileOps {
     const index = placed.findIndex((candidate) => candidate.id === id);
     const tile = placed[index];
@@ -438,7 +387,7 @@
     };
   }
 
-  // The layout stays as it is on a page that lost its server: a tile taken out of sight would lose its data.
+  // A tile taken out of sight would lose its data while the server is gone.
   let lost = $state(false);
   onMount(() => client.on("connection.lost", () => (lost = true)));
 
@@ -446,7 +395,6 @@
 
   const tileTitle = (tile: TileNode): string => `${views.find((view) => view.id === tile.view)?.label ?? tile.view} · ${devices.find((entry) => entry.address === tile.device)?.name ?? tile.device}`;
 
-  /** Shows a tile of a group and focuses it. */
   function show(id: string): void {
     if (tab !== undefined) {
       setRoot(showTile(tab.root, id));
@@ -454,10 +402,7 @@
     }
   }
 
-  /**
-   * Stores the layout after a tile moved. The focus stays with the tile: on the element that had it, when that is still
-   * in the tile, else on its handle.
-   */
+  /** The focus stays on the element that had it, when that is still in the tile, else goes to its handle. */
   async function moved(id: string, next: Workspace): Promise<void> {
     if (next === workspace) {
       return;
@@ -474,12 +419,10 @@
     }
   }
 
-  /** The workspace with the active tab's tree replaced; itself when the tree is the same. */
   function withRoot(root: LayoutNode): Workspace {
     return tab === undefined || root === tab.root ? workspace : { ...workspace, tabs: workspace.tabs.map((entry, index) => (index === workspace.active ? { ...entry, root } : entry)) };
   }
 
-  /** A tile moved one step to a side: beyond its neighbour there, else along that edge of the grid. */
   const sideways = (root: LayoutNode, id: string, side: Side): LayoutNode => moveTile(root, id, neighbourOf(root, id, side), side);
 
   const directions: [Side, string][] = [
@@ -489,7 +432,6 @@
     ["bottom", "down"],
   ];
 
-  /** The menu entries that move a tile. */
   function movesFor(id: string): MenuItem[] {
     if (!movable || tab === undefined) {
       return [];
@@ -520,7 +462,6 @@
     return items;
   }
 
-  /** Where a dragged tile would go: the workspace after the drop, and the area that shows it beforehand. */
   interface Drop {
     next: Workspace;
     area: DOMRect;
@@ -544,7 +485,7 @@
     const target = place.dataset.place as string;
     const strip = under.closest<HTMLElement>("[data-strip]");
     if (strip !== null) {
-      // In a strip the tile goes before the first tab whose middle is right of the pointer.
+      // Before the first tab whose middle is right of the pointer.
       const others = [...strip.querySelectorAll<HTMLElement>("[data-tab]")].filter((entry) => entry.dataset.tab !== id);
       const at = others.filter((entry) => (entry.getBoundingClientRect().left + entry.getBoundingClientRect().right) / 2 < x).length;
       const member = others[0]?.dataset.tab ?? target;
@@ -564,7 +505,6 @@
     return drop(withRoot(moveTile(root, id, target, zone)), area);
   }
 
-  // The drop zone of the running drag; null while there is none under the pointer.
   let preview = $state<DOMRect | null>(null);
   let dragging = $state(false);
 
@@ -592,7 +532,6 @@
 
   let tabMenu = $state<ReturnType<typeof Menu> | undefined>(undefined);
 
-  // The elements the places of the tree take their shown tile into, by the tile's id.
   const slots = new SvelteMap<string, HTMLElement>();
 
   const places: PlaceOps = {
@@ -618,8 +557,7 @@
     },
   };
 
-  // A tile is mounted once, in the list below the grid, and its element moved into its place: it stays mounted, with
-  // all it holds, wherever it goes.
+  // A tile is mounted once and its element moved into its place, so it keeps all it holds wherever it goes.
   const park =
     (id: string): Attachment<HTMLElement> =>
     (holder) => {
@@ -636,7 +574,6 @@
     }
   };
 
-  /** Replaces the tab's layout by a preset for the focused tile's device. */
   function usePreset(id: string): void {
     if (tab === undefined || focusSchema === null || barAddress === null) {
       return;
@@ -646,7 +583,6 @@
     maximizedId = null;
   }
 
-  /** Keeps the active tab's layout as the default of the focused device's kind. */
   function saveDefault(): void {
     if (tab !== undefined && kind !== null) {
       commit({ ...workspace, defaults: { ...workspace.defaults, [kind]: tab.root } });
@@ -654,7 +590,6 @@
     }
   }
 
-  /** Returns the active tab to the default of the focused device's kind. */
   function reset(): void {
     if (tab !== undefined && focusSchema !== null && barAddress !== null) {
       setRoot(startTree(barAddress, focusSchema));
@@ -663,7 +598,6 @@
     }
   }
 
-  /** Adds a tab with the start layout of the focused device. */
   function newTab(): void {
     if (focusSchema !== null && barAddress !== null) {
       commit(addTab(workspace, startTree(barAddress, focusSchema)));
@@ -688,10 +622,9 @@
     maximizedId = null;
   }
 
-  // What each tile gives for a picture; read only when one is saved.
+  // Read only when a picture is saved.
   const pictures = new Map<string, () => TilePicture | null>();
 
-  /** Saves one picture of all tiles of the tab in sight. */
   async function savePicture(): Promise<void> {
     const read = (): TilePicture[] => placed.flatMap((tile) => pictures.get(tile.id)?.() ?? []);
     const shown = read();
@@ -703,12 +636,10 @@
     downloadBlob(blob, exportFileName(shown[0].device, "tab", shown[0].frame.header.time, "png"));
   }
 
-  /** Downloads the workspace as a layout file. */
   function exportLayout(): void {
     downloadBlob(new Blob([serialiseWorkspace(workspace)], { type: "application/json" }), "rfbench-layout.json");
   }
 
-  /** Reads a layout file the user chose and replaces the workspace by it. */
   async function importLayout(file: File): Promise<void> {
     try {
       const imported = parseWorkspace(await file.text());
@@ -725,7 +656,6 @@
     }
   }
 
-  /** Alt+1 … 9 focuses a tile, Alt+M maximizes or restores the focused one, Alt+R runs or stops and Alt+S starts a single sweep. */
   function onKeydown(event: KeyboardEvent): void {
     if (!event.altKey) {
       return;
@@ -764,7 +694,6 @@
     }
   }
 
-  // The grid needs at least this much room; a smaller area scrolls.
   const least = $derived(tab === undefined ? { width: 0, height: 0 } : minSize(shown ?? tab.root));
   onDestroy(() => {
     focusSession = null;
@@ -957,7 +886,6 @@
     color: var(--text-dim);
     font-size: var(--t-s);
   }
-  /* The grid scrolls when its tiles' minimum sizes need more room than the area has. */
   .grid-scroll {
     flex: 1;
     min-height: 0;

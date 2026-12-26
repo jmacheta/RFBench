@@ -2,9 +2,6 @@ import { expect, test, type Page } from "@playwright/test";
 import { card, OwnServer, showRail, tileEntry } from "./helpers";
 import { discover_interval_ms } from "../src/lib/discovery";
 
-// A server that goes away under a page: the banner, the frozen screen that still exports, and Reconnect. The spec stops
-// and restarts a server of its own.
-
 const server = new OwnServer(18900);
 let running = false;
 
@@ -28,7 +25,7 @@ async function stop(): Promise<void> {
   }
 }
 
-/** Whether an element lies under an inert one. */
+/** Under an inert element. */
 const frozen = (page: Page, selector: string): Promise<boolean> =>
   page.locator(selector).first().evaluate((element) => element.closest("[inert]") !== null);
 
@@ -51,7 +48,6 @@ test("a server that stops under a sweep: the banner, nothing looks live or takes
   await page.keyboard.press("Alt+m");
   await expect(plot).toHaveAttribute("data-series", "1");
   expect(await frozen(page, ".plot-canvas")).toBe(true);
-  // The last data still leaves the page.
   for (const name of [/Export CSV/, /Save PNG/]) {
     const [download] = await Promise.all([page.waitForEvent("download"), (await tileEntry(page, 1, name)).click()]);
     expect(download.suggestedFilename()).toMatch(/_spectrum_/);
@@ -103,7 +99,6 @@ test("the link of a closed device without a layout offers to open it", async ({ 
   await expect(page.getByRole("heading", { name: "sim:vna is not open" })).toBeVisible();
   await page.getByRole("button", { name: "Open", exact: true }).click();
   await expect(page.locator("[data-vna-view]").first()).toBeVisible();
-  // The layout left behind is one click away from the list of devices.
   await page.getByRole("button", { name: "All devices" }).click();
   await page.getByRole("tab", { name: "Simulated network analyzer" }).click();
   await expect(page.locator("[data-vna-view]").first()).toBeVisible();

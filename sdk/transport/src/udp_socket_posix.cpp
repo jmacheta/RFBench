@@ -1,4 +1,3 @@
-// UdpSocket, the interface list and the host name on POSIX.
 #include <array>
 #include <memory>
 #include <string>

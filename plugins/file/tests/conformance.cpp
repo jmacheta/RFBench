@@ -1,5 +1,3 @@
-// The conformance suite on the playback of a small recording the fixture writes.
-
 #include <complex>
 #include <memory>
 #include <string>

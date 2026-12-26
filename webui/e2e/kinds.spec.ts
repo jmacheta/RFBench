@@ -1,9 +1,6 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { applyPreset, card, writeSettings, openGroup, OwnServer, showRail } from "./helpers";
 
-// What the screen offers follows the data: the measurement choices per kind of data, a device with nothing to plot, the
-// calibration entry, the state of an empty plot and the plots' context menu. The spec runs its own server.
-
 const server = new OwnServer(19200);
 
 const test = base.extend<{ problems: string[] }>({
@@ -108,7 +105,6 @@ test("a device with nothing to plot shows its controls, and a tile's device list
   await expect(tile(page).getByRole("button", { name: /Save PNG/ })).toHaveCount(0);
   await expect(tile(page).getByLabel("View of tile 1")).toHaveCount(0);
   await controls.getByRole("button", { name: "Read", exact: true }).first().click();
-  // The coefficient tables, as rows and columns.
   await expect(controls.getByRole("table", { name: "coefficients.p1_open" }).getByRole("columnheader")).toHaveText(["frequency", "s11_re", "s11_im"]);
   await showRail(page);
   await page.getByRole("button", { name: "Layout ▾" }).click();
@@ -126,7 +122,6 @@ test("a mode switch shows one plot for four, keeps the other device's tile and b
   const tiles = page.locator("section.tile");
   await writeSettings(server, device, [["mode", "iq"]]);
   await expect(tiles).toHaveCount(1);
-  // Four plots in this mode, and the second tile given to another device.
   await showRail(page);
   await applyPreset(page, "2×2");
   await expect(tiles).toHaveCount(4);
@@ -138,7 +133,6 @@ test("a mode switch shows one plot for four, keeps the other device's tile and b
   await expect(tiles).toHaveCount(2);
   await expect(tile(page, 1).locator(".plot-canvas")).toBeVisible();
   await expect(picker(2)).toContainText("network");
-  // The way through a mode with no data, and back to the four as they were.
   await writeSettings(server, device, [["mode", "generator"]]);
   await expect(tile(page, 1).getByText("No plot for this device")).toBeVisible();
   await expect(tiles).toHaveCount(2);
@@ -163,7 +157,7 @@ test("the context menu adds markers, writes the window and works from the keyboa
   await entry(page, "Add marker here").click();
   await expect(menu(page)).toHaveCount(0);
   await expect(plot(page)).toHaveAttribute("data-marker-pos", /M1:/);
-  // A second marker; a click on the first selects it and leaves it where it is, and its menu is the marker's.
+  // A click on a marker selects it and leaves it where it is, and its menu is the marker's.
   await rightClick(page, 0.75);
   await entry(page, "Delta marker here from M1").click();
   await expect(plot(page)).toHaveAttribute("data-marker-pos", /M2:/);
@@ -180,7 +174,6 @@ test("the context menu adds markers, writes the window and works from the keyboa
   expect(await where("M1")).toBe(before);
   await rightClick(page, 0.5);
   await expect(entry(page, "Delta marker here from M1")).toBeVisible();
-  // The arrows move within the menu and Escape returns the focus to the plot.
   await expect(entry(page, "Add marker here")).toBeFocused();
   await page.keyboard.press("ArrowDown");
   await expect(entry(page, "Add peak marker")).toBeFocused();

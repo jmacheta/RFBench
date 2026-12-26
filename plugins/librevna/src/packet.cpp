@@ -1,5 +1,4 @@
-// The device protocol's codec: the framing and the CRC, the pure encode and decode, and the typed packets exactly as
-// the firmware v1.6.5 lays them out.
+// The packets are as the firmware v1.6.5 lays them out.
 
 #include "librevna_internal.hpp"
 
@@ -24,7 +23,7 @@ constexpr std::uint32_t crc_initial = 0xFFFFFFFF; // the init and the final XOR 
 constexpr unsigned stage_shift = 5;               // the description byte: bits 5-7 the stage, 0-4 the sources (FW Protocol.hpp:43)
 constexpr unsigned active_port_mask = 0x07;       // the Generator config byte: bits 0-2 the active port (FW Protocol.hpp:195)
 
-// The payload sizes of the firmware's structs (PacketConstants.h, Protocol.hpp).
+// PacketConstants.h, Protocol.hpp
 constexpr std::size_t device_status_len = 6;
 constexpr std::size_t spectrum_result_len = 26;
 constexpr std::size_t sweep_settings_len = 31;
@@ -36,14 +35,7 @@ constexpr std::size_t frequency_correction_len = 4;
 constexpr std::size_t datapoint_head_len = 12; // frequency 8, cdbm 2, point number 2
 constexpr std::size_t datapoint_value_len = 9; // real 4, imag 4, description 1
 
-/**
- * Reads a little-endian integer at an offset of a payload.
- *
- * @param data the payload
- * @param offset where the integer starts
- *
- * @return the integer, or Code::device_error when the payload is too short for it
- */
+/** Little-endian; Code::device_error when the payload is too short. */
 template <class T> [[nodiscard]] Result<T> read_at(std::span<std::uint8_t const> data, std::size_t offset, std::string_view what) {
   if(offset + sizeof(T) > data.size()) {
     return std::unexpected{device_error("the " + std::string{what} + " payload has " + std::to_string(data.size()) + " bytes, the protocol sends " +
@@ -54,8 +46,7 @@ template <class T> [[nodiscard]] Result<T> read_at(std::span<std::uint8_t const>
   return value;
 }
 
-// Appends a little-endian integer; the object representation of a trivially copyable type is its bytes (the vendor
-// device protocol document §3).
+// Little-endian.
 template <class T> void put(std::vector<std::uint8_t> &out, T value) {
   auto const bytes = std::bit_cast<std::array<std::uint8_t, sizeof(T)>>(value);
   out.insert(out.end(), bytes.begin(), bytes.end());
@@ -138,8 +129,7 @@ std::string_view packet_name(PacketType type) {
 }
 
 bool is_never_sent(PacketType type) {
-  // The firmware update packets, the writes of the stored calibration and correction tables and the manual hardware
-  // control; the read directions of the table packets are not sends of the plugin at all.
+  // The firmware update packets, the writes of the stored calibration and correction tables and the manual hardware control.
   switch(type) {
   case PacketType::ManualControl:
   case PacketType::FirmwarePacket:
@@ -176,9 +166,7 @@ Result<std::vector<std::uint8_t>> encode_packet(PacketType type, std::span<std::
   put<std::uint16_t>(out, static_cast<std::uint16_t>(total));
   out.push_back(static_cast<std::uint8_t>(type));
   out.insert(out.end(), payload.begin(), payload.end());
-  // The datapoints carry a zero checksum field: the firmware skips the calculation for them (FW Protocol.cpp:147). The
-  // checksum covers everything before the field itself: header, length, type and payload (the vendor device protocol
-  // document §3).
+  // The firmware skips the checksum of datapoints (FW Protocol.cpp:147); it covers everything before its field.
   put<std::uint32_t>(out, type == PacketType::VNADatapoint ? 0U : crc32(out));
   return out;
 }
@@ -235,7 +223,7 @@ Result<DeviceInfo> parse_device_info(std::span<std::uint8_t const> payload) {
     return std::unexpected{version.error()};
   }
   info.protocol_version = version.value();
-  // The identity bytes go through read_at like the rest: a payload too short for them is a device error, never a throw.
+  // A payload too short for the identity bytes is a device error, never a throw.
   auto const fw_major = read_at<std::uint8_t>(payload, 2, "DeviceInfo");
   auto const fw_minor = read_at<std::uint8_t>(payload, 3, "DeviceInfo");
   auto const fw_patch = read_at<std::uint8_t>(payload, 4, "DeviceInfo");
@@ -381,8 +369,7 @@ std::vector<std::uint8_t> build_sweep_settings(SweepSettings const &settings) {
   put<std::uint16_t>(out, settings.points);
   put<std::uint32_t>(out, settings.if_bandwidth);
   put<std::int16_t>(out, settings.cdbm_excitation_start);
-  // The configuration byte (FW Protocol.hpp:161): the sync master and the sync mode stay 0: the plugin sends no
-  // compound-device commands.
+  // FW Protocol.hpp:161; the sync master and mode stay 0: the plugin sends no compound-device commands.
   put<std::uint8_t>(out, static_cast<std::uint8_t>((settings.standby ? 0x01U : 0U) | (settings.suppress_peaks ? 0x04U : 0U) |
                                                    (settings.fixed_power ? 0x08U : 0U) | (settings.log_sweep ? 0x10U : 0U)));
   put<std::uint16_t>(out, settings.stages_word);
@@ -398,7 +385,7 @@ std::vector<std::uint8_t> build_spectrum_analyzer_settings(SpectrumAnalyzerSetti
   put<std::uint64_t>(out, settings.f_stop);
   put<std::uint32_t>(out, settings.rbw);
   put<std::uint16_t>(out, settings.points);
-  // The configuration word (FW Protocol.hpp:475): the sync mode and the sync master stay 0.
+  // FW Protocol.hpp:475; the sync mode and the sync master stay 0.
   auto const config = static_cast<std::uint16_t>(
       (static_cast<unsigned>(settings.window) & 0x03U) | (settings.signal_id ? 0x04U : 0U) | (static_cast<unsigned>(settings.detector) << 3U) |
       (settings.use_dft ? 0x40U : 0U) | (settings.apply_receiver_correction ? 0x80U : 0U) | (settings.tracking_generator ? 0x100U : 0U) |
@@ -413,7 +400,7 @@ std::vector<std::uint8_t> build_reference(ReferenceSettings const &settings) {
   std::vector<std::uint8_t> out;
   out.reserve(reference_len);
   put<std::uint32_t>(out, settings.output_freq_hz);
-  // The configuration byte (FW Protocol.hpp:188): bit 0 the automatic switch, bit 1 the forced external reference.
+  // FW Protocol.hpp:188: bit 0 the automatic switch, bit 1 the forced external reference.
   put<std::uint8_t>(out, static_cast<std::uint8_t>((settings.automatic_switch ? 0x01U : 0U) | (settings.use_external_ref ? 0x02U : 0U)));
   return out;
 }
@@ -437,7 +424,7 @@ Result<CalPoint> parse_cal_point(std::span<std::uint8_t const> payload) {
   point.freq_lsb10hz = freq.value();
   point.port1_dbm100 = port1.value();
   point.port2_dbm100 = port2.value();
-  // The payload is 14 bytes: the two port 3 and port 4 corrections trail and the firmware leaves them unfilled.
+  // 14 bytes: the trailing port 3 and port 4 corrections are left unfilled by the firmware.
   if(payload.size() < cal_point_len) {
     return std::unexpected{device_error("the calibration point payload has " + std::to_string(payload.size()) + " bytes, the protocol sends " +
                                         std::to_string(cal_point_len))};
@@ -462,7 +449,7 @@ std::vector<std::uint8_t> build_generator(GeneratorSettings const &settings) {
   out.reserve(generator_len);
   put<std::uint64_t>(out, settings.frequency);
   put<std::int16_t>(out, settings.cdbm_level);
-  // The configuration byte (FW Protocol.hpp:195): the active port, 0 for off, and the amplitude correction.
+  // FW Protocol.hpp:195: the active port, 0 for off, and the amplitude correction.
   put<std::uint8_t>(out, static_cast<std::uint8_t>((static_cast<unsigned>(settings.active_port) & active_port_mask) |
                                                    (settings.apply_amplitude_correction ? 0x08U : 0U)));
   return out;

@@ -1,9 +1,4 @@
-/**
- * Makes everything under an element inert except the elements marked `data-offline` and the ones that hold them: those
- * work without the server.
- *
- * @param element the element whose descendants are frozen
- */
+/** All but the elements marked `data-offline` and the ones that hold them. */
 export function freeze(element: Element): void {
   for (const child of element.children) {
     if (child.matches("[data-offline]")) {

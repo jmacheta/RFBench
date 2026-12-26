@@ -1,5 +1,3 @@
-// The memories of the traces: measure.store, clear, save and load, and their file, one frame message.
-
 #include <algorithm>
 #include <cmath>
 #include <complex>
@@ -12,7 +10,7 @@ namespace {
 
 constexpr char const *delay_refusal = "the file's delay is not an array of arrays";
 
-// The trace a memory method names, 1 by default.
+// 1 by default.
 Parsed<std::size_t> read_trace(nlohmann::json const &params) {
   auto const trace = params.find("trace");
   if(trace == params.end()) {
@@ -25,15 +23,7 @@ Parsed<std::size_t> read_trace(nlohmann::json const &params) {
   return static_cast<std::size_t>(value - 1);
 }
 
-/**
- * The file of a memory slot: the frame encoding of its frame with the slot's trace mode and the server's group delay of
- * the frame in the measure header.
- *
- * @param slot the slot
- * @param device the device id the header carries
- *
- * @return the file bytes, or nullopt when the slot is empty
- */
+/** A frame message with the slot's trace mode and the server's group delay in the measure header; nullopt for an empty slot. */
 std::optional<std::string> memory_file(measure::Memory::Slot const &slot, std::string const &device) {
   if(slot.frame == nullptr) {
     return std::nullopt;
@@ -46,14 +36,7 @@ std::optional<std::string> memory_file(measure::Memory::Slot const &slot, std::s
   return device::encode_frame(*slot.frame, device, nlohmann::json{{"measure", std::move(measure)}});
 }
 
-/**
- * The group delay arrays a memory file's measure header carries, one per channel: every number a double or one of the
- * "nan", "inf" and "-inf" texts.
- *
- * @param bytes the file
- *
- * @return the arrays, empty when the header carries no delay
- */
+/** One array per channel, a number a double or "nan", "inf" and "-inf"; empty when the header carries no delay. */
 Parsed<std::vector<std::vector<double>>> file_delay(std::string const &bytes) {
   std::vector<std::vector<double>> delay;
   if(bytes.size() < 4) {
@@ -107,13 +90,7 @@ Parsed<std::vector<std::vector<double>>> file_delay(std::string const &bytes) {
   return delay;
 }
 
-/**
- * The trace mode a memory file's header carries; a file cannot carry `blank`, no store makes one.
- *
- * @param bytes the file
- *
- * @return the mode, clear_write when the header carries no measure object
- */
+/** clear_write when the header carries no measure object. No store makes a `blank`. */
 Parsed<measure::TraceMode> file_mode(std::string const &bytes) {
   if(bytes.size() < 4) {
     return std::unexpected("the file is not a frame message");
@@ -142,15 +119,8 @@ Parsed<measure::TraceMode> file_mode(std::string const &bytes) {
 }
 
 /**
- * The reason a memory file does not fit the stream, or nullopt when it does. The channels match by id — a processed
- * frame delivers one channel per trace, so ids repeat and the count need not equal the stream's — and on unit and
- * complex-or-not against the device's last frame for that id when it has one.
- *
- * @param file the frame the file holds
- * @param stream the stream the request names
- * @param last the device's last frame on that stream, or nullptr when it has none
- *
- * @return the reason, or nullopt
+ * nullopt when the file fits the stream. Channels match by id, unit and complex-or-not against `last`, the device's last
+ * frame or nullptr. A processed frame has one channel per trace, so ids repeat.
  */
 std::optional<std::string> check_memory_file(device::Frame const &file, device::Stream const &stream, device::Frame const *last) {
   if(file.stream != stream.id) {
@@ -183,7 +153,7 @@ std::optional<std::string> check_memory_file(device::Frame const &file, device::
   return std::nullopt;
 }
 
-// The answer's file of a trace's memory, or why when it has none.
+// Or why there is none.
 Parsed<nlohmann::json> memory_reply(measure::Memory const &memory, std::size_t trace, std::string const &device) {
   auto const file = memory_file(memory.slots[trace], device);
   if(!file.has_value()) {
@@ -192,7 +162,6 @@ Parsed<nlohmann::json> memory_reply(measure::Memory const &memory, std::size_t t
   return file_reply(*file);
 }
 
-// Keeps one channel of a frame and its delay in a slot.
 measure::Memory::Slot slot_of_channel(device::Frame frame, std::vector<std::vector<double>> delay, std::size_t channel, measure::TraceMode mode) {
   frame.channels = std::vector<device::Channel>{std::move(frame.channels[channel])};
   measure::Memory::Slot slot;

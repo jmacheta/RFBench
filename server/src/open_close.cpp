@@ -1,7 +1,3 @@
-// Open, close and control: device.open creates the entry and runs Driver::open on the worker pool under one mutex per
-// driver, device.close takes the entry out and closes the runner on the pool, and a
-// device that closed itself is removed and answered.
-
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -16,7 +12,7 @@
 
 namespace rfbench::server {
 
-// A device.log: to the watchers of the entry that logs and, while its open runs, to the client that asked to open.
+// To the watchers of the entry and, while its open runs, to the client that asked.
 void DeviceManager::Impl::send_log(std::shared_ptr<DeviceEntry> const &entry, std::string level, std::string message,
                                    std::optional<std::weak_ptr<Client>> const &opening) {
   if(entry == nullptr) {
@@ -32,7 +28,7 @@ void DeviceManager::Impl::send_log(std::shared_ptr<DeviceEntry> const &entry, st
   }
 }
 
-// A device.opening to every client that asked for this device.
+// To every client that asked for this device.
 void DeviceManager::Impl::send_opening(std::shared_ptr<DeviceEntry> const &entry, nlohmann::json params, std::string note) {
   std::scoped_lock const lock{mutex};
   auto const found = devices.find(entry->id);
@@ -49,14 +45,14 @@ void DeviceManager::Impl::send_opening(std::shared_ptr<DeviceEntry> const &entry
   }
 }
 
-// A client that asks to open or watches a device uses it; one that has disconnected does not.
+// One that has disconnected does not count.
 void DeviceManager::Impl::add_user(DeviceEntry &entry, std::weak_ptr<Client> const &who) const {
   if(auto const client = who.lock(); client != nullptr && clients.contains(client->id)) {
     entry.users.insert(client->id);
   }
 }
 
-// One mutex per plugin, so that the opens of one driver run one at a time.
+// The opens of one driver run one at a time.
 std::shared_ptr<std::mutex> DeviceManager::Impl::open_mutex(std::string const &plugin) {
   std::scoped_lock const lock{mutex};
   auto const found = open_mutexes.find(plugin);
@@ -68,7 +64,7 @@ std::shared_ptr<std::mutex> DeviceManager::Impl::open_mutex(std::string const &p
   return created;
 }
 
-// A second device.open of an address that is open: its id at once, or the waiter of the open still running.
+// The open device's id at once, or a waiter of the open still running.
 QueuedAnswer DeviceManager::Impl::answer_open(std::weak_ptr<Client> const &who, nlohmann::json const &id, DeviceEntry &entry,
                                               RequestLog const &log) const {
   auto const client = who.lock();
@@ -84,15 +80,8 @@ QueuedAnswer DeviceManager::Impl::answer_open(std::weak_ptr<Client> const &who, 
 }
 
 /**
- * The id a device that opens gets: the plugin and the discovery entry's serial, every character outside [A-Za-z0-9_-]
- * of the serial as '-', or, when the serial is empty, the id the address got before or a per-plugin counter from 1; an
- * id another device of the table holds gets _2, _3. The manager mutex must be held.
- *
- * @param plugin the driver's name
- * @param serial the device's serial, empty when discovery gave none
- * @param address the address that opens, whose id a device without serial gets again
- *
- * @return the id, free in the table (a device that closed itself does not hold its id)
+ * <plugin>_<serial>, every character outside [A-Za-z0-9_-] as '-'; without a serial the id the address got before, or a
+ * counter per plugin. A taken id gets _2, _3. The manager mutex must be held.
  */
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): plugin, serial and address are the parts of the id; wrapper types add noise
 std::string DeviceManager::Impl::next_device_id(std::string const &plugin, std::string const &serial, std::string const &address) {
@@ -132,7 +121,7 @@ std::string DeviceManager::Impl::next_device_id(std::string const &plugin, std::
   return id;
 }
 
-// The entry of an open that begins: the table takes it, and the request waits for its result.
+// The table takes the entry, and the request waits for its result.
 std::shared_ptr<DeviceManager::Impl::DeviceEntry> DeviceManager::Impl::start_open(std::weak_ptr<Client> const &who, nlohmann::json const &id,
                                                                                   std::string const &address,
                                                                                   std::shared_ptr<device::PluginLibrary> const &library,
@@ -164,7 +153,7 @@ void DeviceManager::Impl::do_open(std::weak_ptr<Client> const &who, nlohmann::js
   std::shared_ptr<DeviceEntry> entry;
   QueuedAnswer answered;
   std::shared_ptr<device::PluginLibrary> probe; // set when the serial of the address must be asked of the plugin first
-  bool handled = false;                         // the request is answered, or recorded as the waiter of an open still running
+  bool handled = false;                         // answered, or recorded as the waiter of an open still running
   auto const retry = [this, who, id, address, log] { do_open(who, id, address, log); };
   {
     std::scoped_lock const lock{mutex};
@@ -176,7 +165,7 @@ void DeviceManager::Impl::do_open(std::weak_ptr<Client> const &who, nlohmann::js
       if(held != by_address.end()) {
         auto const open = held->second.lock();
         if(open != nullptr && open->closing) {
-          open->after_close.emplace_back(retry); // the open runs once the old runner has closed and device.closed is out
+          open->after_close.emplace_back(retry); // once the old runner has closed and device.closed is out
           handled = true;
         } else if(open != nullptr && !open->dead) {
           answered = answer_open(who, id, *open, log);
@@ -228,7 +217,7 @@ void DeviceManager::Impl::do_open(std::weak_ptr<Client> const &who, nlohmann::js
   }
 }
 
-// The worker task of one open: Driver::open under the plugin's mutex, then the runner.
+// A worker's task.
 void DeviceManager::Impl::run_open(std::shared_ptr<DeviceEntry> const &entry) {
   std::shared_ptr<std::mutex> const guard = open_mutex(entry->plugin);
   std::scoped_lock const opened{*guard};
@@ -260,7 +249,7 @@ void DeviceManager::Impl::run_open(std::shared_ptr<DeviceEntry> const &entry) {
   }
 }
 
-// Takes an entry that never came up out of the table and answers everyone who asked with the error.
+// Answers everyone who asked with the error.
 void DeviceManager::Impl::fail_open(std::shared_ptr<DeviceEntry> const &entry, device::Error const &error) {
   std::vector<OpenWaiter> waiters;
   {
@@ -277,9 +266,8 @@ void DeviceManager::Impl::fail_open(std::shared_ptr<DeviceEntry> const &entry, d
   }
 }
 
-// device.close ends the client's use of the device, its watch included, and closes it when nobody else uses it or with
-// `force`. The closer is answered at once; a closing entry keeps its id and address until the runner has closed on the
-// worker pool, and an open of that device waits for it (finish_close).
+// Closes the device when nobody else uses it, or with `force`. The entry keeps its id and address until the runner has closed
+// on the worker pool; an open of that device waits for it (finish_close).
 void DeviceManager::Impl::do_close(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id,
                                    nlohmann::json const &params, RequestLog const &log) {
   std::shared_ptr<DeviceEntry> entry;
@@ -323,8 +311,7 @@ void DeviceManager::Impl::do_close(ClientId const &client, std::weak_ptr<Client>
   }
   write_answer(answered);
   if(closes) {
-    // The task holds the entry until close() has returned, so the runner cannot outlive it. The pool is still running
-    // here: shutdown stops accepting and civetweb before ~DeviceManager stops the pool.
+    // The task holds the entry until close() has returned, so the runner cannot outlive it.
     post([this, entry] {
       if(entry->runner != nullptr) {
         entry->runner->close(); // sends device.closed to the watchers
@@ -336,7 +323,7 @@ void DeviceManager::Impl::do_close(ClientId const &client, std::weak_ptr<Client>
   }
 }
 
-// The runner of a closed entry is done: the entry leaves the table, and the opens that waited for it run.
+// The entry leaves the table, and the opens that waited for it run.
 void DeviceManager::Impl::finish_close(std::shared_ptr<DeviceEntry> const &entry) {
   std::vector<std::function<void()>> waiting;
   {
@@ -354,8 +341,7 @@ void DeviceManager::Impl::finish_close(std::shared_ptr<DeviceEntry> const &entry
   }
 }
 
-// A device.closed to every watcher. A close on request carries no error for the client that asked, and every other
-// watcher is told that another client closed it; the mutex must be held.
+// No error for the client that asked; every other watcher is told that another client closed it. The mutex must be held.
 void DeviceManager::Impl::push_closed(DeviceEntry const &entry, std::optional<device::Error> const &reason) {
   nlohmann::json const asked = reason.has_value() ? device::to_json(*reason) : nlohmann::json(nullptr);
   nlohmann::json const other =
@@ -369,8 +355,7 @@ void DeviceManager::Impl::push_closed(DeviceEntry const &entry, std::optional<de
   }
 }
 
-// The device closed itself: the watchers hear it, everyone who asked to open is answered with the error, and a worker
-// takes the entry out and closes the runner.
+// The device closed itself: everyone who asked to open is answered with the error, and a worker closes the runner.
 void DeviceManager::Impl::on_closed(DeviceEntry &entry, std::optional<device::Error> reason) {
   std::vector<OpenWaiter> waiters;
   std::shared_ptr<DeviceEntry> held;

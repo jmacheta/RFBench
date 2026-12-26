@@ -23,8 +23,6 @@
   import { drawnMemories, drawnTraces, markerTraceNo, mathApplied, nameOf, type DrawnMemory } from "./lib/traces";
   import { channelLabel } from "./lib/views";
 
-  // The trace view: the overlay draws every shown trace on one plot, the split layout one plot per shown trace stacked,
-  // sharing the x scale; the session gives the frames, the schema and the values it reads the level axis from.
   let {
     session,
     stream,
@@ -43,21 +41,15 @@
   const schema = $derived(session.schema as SchemaJson);
   const values = $derived(session.values);
   const lastWriteSequence = $derived(session.lastWriteSequence);
-  // The full provenance of the shown frame behind its own toggle in the caption.
   let showProvenance = $state(false);
 
-  /** The last frame of this stream; the plot shows it until the next one arrives. */
   let frame = $state<DecodedFrame | null>(null);
   const frameXUnit = $derived(frame?.header.x.unit ?? "");
   const stale = $derived(isStale(frame?.header.settings_sequence ?? 0, lastWriteSequence));
   const provenanceText = $derived(frame === null ? "" : plotProvenance(frame.header.provenance, schema));
-  // The limit lines' smallest worst margin for the readout corner.
   const limitCorner = $derived(worstLimit(measureOfFrame(frame)?.limits));
-  // The measurement's headline for the readout corner.
   const measurementCorner = $derived(measurementHeadline(measureOfFrame(frame)?.measurement ?? null, frameStep(frame)));
-  // The fixed y range from the device's display values; null when Autoscale is on or a math is applied.
   const deviceLevel = $derived(levelAxis(values, schema));
-  // The shown memories named in the provenance line.
   let memoryNotes = $state.raw<DrawnMemory[]>([]);
 
   const measure = $derived(measureOf(session));
@@ -74,7 +66,7 @@
   let units = $state.raw<PlotUnit[]>([]);
   const plotSizes = $derived(partSizes(settings.sizes, units.length));
   let menu = $state<PlotMenu | null>(null);
-  // The uPlot instances of the split plots for the x-scale sync; plain state the template never reads.
+  // plain state: the template never reads it
   let plots: Record<string, uPlot | null> = {};
   let parts: Record<string, TracePlot | undefined> = {};
 
@@ -92,7 +84,6 @@
       memoryNotes = [];
       return;
     }
-    // The plot mark counts the effect runs that reach the data (the plot's update rate) and times them.
     const counter = perf("plot");
     const begin = counter === null ? 0 : performance.now();
     const data = frameToPlotData(current);
@@ -108,9 +99,7 @@
     const readouts = header?.markers ?? [];
     const markerSettings = traceSettings.markers;
     const xs = axisValues(current.header.x);
-    // The measurement's geometry on the plot: the bands, lines and marks of the frame's measurement result, in the
-    // plot's x unit; a split plot draws them only on the plot of the trace the measurement reads — the lowest-numbered
-    // non-blank one, the first delivered channel's trace.
+    // A split plot draws it only at the trace the measurement reads: the lowest-numbered one not blank.
     const frameX = current.header.x;
     const frameStart = frameX.points?.[0] ?? frameX.start;
     const frameStop = frameX.points?.[frameX.points.length - 1] ?? frameX.stop;
@@ -129,7 +118,6 @@
       };
     };
 
-    /** The marker points a filter keeps, in the plot's x unit. */
     const points = (keeps: (readout: Readout, setting: MarkerSetting | undefined, channelIndex: number | null) => boolean): PlotMarker[] =>
       readouts.flatMap((readout) => {
         const setting = markerSettings.find((marker) => marker.id === readout.id);
@@ -149,7 +137,6 @@
         return [{ id: readout.id, x: plotX(readout.x, data.xUnit), y, noise: readout.noise, unit: readout.unit, ...ends }];
       });
 
-    /** A memory marker is drawn where its memory is drawn. */
     const memoryDrawn = (readout: Readout, setting: MarkerSetting | undefined): boolean =>
       readout.memory !== true || (setting !== undefined && drawn.some((memory) => memory.id === markerTraceNo(setting, channels)));
 
@@ -159,10 +146,7 @@
     const memorySeries = (memories: DrawnMemory[]): PlotSeries[] =>
       memories.map(({ id, name, frame: file }) => ({ id: name, unit: file.channels[0].unit, values: channelValues(file.channels[0]), dashed: true, color: id }));
 
-    /**
-     * A relative line's reference offsets: the reference level's value, or the marker's x and level; null when the
-     * reference is missing, and the line is not drawn then.
-     */
+    /** null when the reference is missing: the line is not drawn then */
     const referenceShift = (line: LimitSetting): { x: number; y: number } | null => {
       if (line.relative !== true) {
         return { x: 0, y: 0 };
@@ -175,17 +159,14 @@
         const value = parameter === undefined ? undefined : values[parameter.id];
         return typeof value === "number" ? { x: 0, y: value + (session.levelOffset ?? 0) } : null;
       }
-      // The server skips a marker on another channel than the line's target; the drawn line follows that rule.
+      // The server skips a marker on another channel than the line's target.
       const target = line.channel ?? entries.find((entry) => entry.id === (line.trace_no ?? 1))?.source ?? "";
       const readout = readouts.find((candidate) => candidate.id === line.reference && candidate.found && candidate.channel === target);
       const level = readout === undefined || readout.x === undefined ? null : plotLevel(readout.y);
       return level === null ? null : { x: readout?.x ?? 0, y: level };
     };
 
-    /**
-     * The drawn limit lines as dashed series whose stroke is the verdict's colour; the browser draws the geometry,
-     * the verdict is the server's.
-     */
+    /** The verdict is the server's. */
     const limitSeries = (keeps: (line: LimitSetting) => boolean): PlotSeries[] =>
       (traceSettings.limits ?? []).flatMap((line) => {
         if (!measure.lineShown(streamId, line.id) || !keeps(line)) {
@@ -201,7 +182,6 @@
         return [{ id: `line:${line.id}`, unit: data.series[0]?.unit ?? "", values: Float64Array.from(sampleLimitLine(line, data.x, data.xUnit, shift.x, shift.y)), dashed: true, stroke, failing }];
       });
 
-    /** The drawn memories' names at their line's last point of a unit's data; a memory without a line has none. */
     const names = (unitData: PlotData): { name: string; x: number; y: number }[] =>
       drawn.flatMap((memory) => {
         const series = unitData.series.find((candidate) => candidate.id === memory.name);
@@ -212,8 +192,7 @@
         return [{ name: memory.name, x: unitData.x[last] ?? 0, y: series.values[last] ?? 0 }];
       });
 
-    // The user's range first; else the device's level axis; else the range of the first complete sweep of what is
-    // shown, held so the axis does not move from sweep to sweep. Autoscale releases it.
+    // The first complete sweep's range is held, so the axis does not move from sweep to sweep.
     const axisFor = (key: string, unitData: PlotData, lines: typeof live): Range | null => {
       const unit = unitData.series[0]?.unit ?? "";
       const own = axisSetting(settings, key, unit);
@@ -226,11 +205,11 @@
       if (underlay?.axis != null) {
         return underlay.axis;
       }
-      // The device's level axis is in its own unit and level: corrected values and a math result have their own.
+      // Corrected values and a math result have a unit and a level of their own.
       const maths = traceSettings.traces.filter((trace) => lines.some((line) => line.id === trace.id) && mathApplied(trace, header)).map((trace) => `${trace.id}${trace.math}`);
       const chain = header?.transducers ?? null;
       if (deviceLevel !== null && chain === null && maths.length === 0) {
-        // the device's reference level is in dBFS: a calibrated trace stands `levelOffset` above it
+        // the reference level is in dBFS: a calibrated trace stands `levelOffset` above it
         const moved = unit === "dBm" ? (session.levelOffset ?? 0) : 0;
         return { min: deviceLevel.min + moved, max: deviceLevel.max + moved };
       }
@@ -247,7 +226,6 @@
       units = [overlayUnit()];
     } else {
       units = live.map((line) => {
-        // A split plot draws the lines aimed at its trace: by trace number, or by the channel when the line names one.
         const limits = limitSeries((limit) => (limit.channel === undefined || limit.channel === "" ? (limit.trace_no ?? 1) === line.id : limit.channel === line.source));
         const unitData: PlotData = { x: data.x, xUnit: data.xUnit, series: [...liveSeries([line]), ...memorySeries(drawn.filter((memory) => memory.id === line.id)), ...limits] };
         return {
@@ -268,12 +246,11 @@
     perfDone(counter, begin);
   });
 
-  /** A manual range ends Autoscale; Fit once keeps the range of the sweep on screen. */
+  /** Fit once keeps the range of the sweep on screen. */
   function setRange(key: string, unit: string, range: Range | null): void {
     onSettings({ autoscale: false, ranges: withAxis(settings, key, range, unit) });
   }
 
-  /** Applies a keyboard action: the new marker list, or the centre write of the active marker's x. */
   function applyAction(action: NonNullable<KeyAction>): void {
     if (action.type === "markers") {
       void measure.update(streamId, { markers: action.markers });
@@ -282,7 +259,6 @@
     }
   }
 
-  /** Writes the active marker's x to the centre parameter, when the schema has a writable one and this client controls. */
   async function writeToCenter(x: number): Promise<void> {
     const parameter = writableParameter(schema, "spectrum.center");
     if (frame?.header.x.unit !== "Hz" || parameter === undefined) {
@@ -291,11 +267,9 @@
     try {
       await session.client.request("device.write", { device: session.deviceId, changes: [[parameter.id, x]] });
     } catch {
-      // the card's control button shows the state; a refused write needs no banner here
     }
   }
 
-  /** The trace under a marker: its delivered channel's levels, or its memory's. */
   function levelsUnder(id: string): Levels | null {
     const header = measureOfFrame(frame);
     const readout = header?.markers.find((candidate) => candidate.id === id);
@@ -310,7 +284,6 @@
     return source === undefined || channel === undefined ? null : { xs: axisValues(source.header.x), levels: levelsOfChannel(channel) };
   }
 
-  /** The x-scale sync of the split plots: a zoom of one moves the others. */
   function onScale(source: uPlot): void {
     const min = source.scales.x.min;
     const max = source.scales.x.max;
@@ -327,7 +300,6 @@
     }
   }
 
-  /** The plots with their traces and markers, for the picture of the tile. */
   function picture(): ViewPicture | null {
     const current = frame;
     if (current === null || units.length === 0) {
@@ -432,7 +404,6 @@
   </div>
   <PlotMenu bind:this={menu} {session} streamId={stream.id} />
   <TraceReadout {frame} {schema} memories={memoryNotes} name={(id) => nameOf(id, traceSettings.traces, channels)} />
-  <!-- The full provenance line lives behind the caption's toggle, closed by default. -->
   {#if showProvenance}
     <p class="provenance">{provenanceText}</p>
   {/if}

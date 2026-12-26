@@ -1,5 +1,4 @@
-// The conformance suite on the sim plugin's two offline devices, the analyzer and the network analyzer. Both are
-// in-process: no command goes to a device, so there is no call log and check 2 is opted out.
+// The devices are in the process: there is no call log, so check 2 is opted out.
 
 #include <memory>
 #include <vector>
@@ -17,7 +16,7 @@ using rfbench::plugins::sim::make_sim_ecal;
 using rfbench::plugins::sim::make_sim_vna;
 using rfbench::plugins::sim::SimOptions;
 
-// The clock of the devices: real time, with the sweeps run 1000 times faster than it.
+// Real time, with the sweeps run 1000 times faster.
 rfbench::device::SteadyClock const &clock() {
   static rfbench::device::SteadyClock const instance;
   return instance;
@@ -68,7 +67,7 @@ std::vector<Fixture> fixtures() {
     return rfbench::device::Result<std::unique_ptr<rfbench::device::Device>>{std::move(device)};
   };
   iq_mode.x_units = {{"rx", "s"}};
-  iq_mode.settings_sequence = 2; // the mode write
+  iq_mode.settings_sequence = 2;
   iq_mode.safe_writes = {
       {"iq.center", rfbench::device::Value{200.0e6}, rfbench::device::Value{1.0e18}, "the device accepts it and coerces out-of-range values"},
       {"iq.sample_rate", rfbench::device::Value{2.0e6}, std::nullopt, "an in-range write the device accepts"},

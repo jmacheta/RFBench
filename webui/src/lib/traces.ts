@@ -1,7 +1,4 @@
-/**
- * The traces of a stream: one row of the Traces section is one line on the plots. Every channel has a trace of its own,
- * with a number that stays when other channels come and go; further ones derive from them. Pure functions, no Svelte.
- */
+/** Every channel has a trace of its own, whose number stays when other channels come and go; further ones derive from them. */
 
 import { clockOf, detectorParameter, measureOfFrame, sameAxis, trace_modes, type MarkerSetting, type MeasureHeader, type TraceMode, type TraceSetting } from "./measure";
 import type { JsonValue, SchemaJson, SchemaParameter } from "./panel";
@@ -11,10 +8,9 @@ export const trace_limit = 12;
 
 const s_parameters = ["s11", "s21", "s12", "s22"];
 
-/** Whether a trace is an S-parameter's, which goes by its name instead of a number. */
+/** It goes by its name instead of a number. */
 export const isS = (source: string): boolean => s_parameters.includes(source);
 
-/** The number of a channel's own trace. */
 export function baseNumber(channel: string, channels: string[]): number {
   const numbered = /^trace\[(\d+)\]$/.exec(channel);
   if (numbered !== null) {
@@ -23,19 +19,12 @@ export function baseNumber(channel: string, channels: string[]): number {
   return (isS(channel) ? s_parameters : channels).indexOf(channel) + 1;
 }
 
-/** Whether a trace is its channel's own; the others are derived ones the user added. */
+/** The others are derived ones the user added. */
 export function isBase(trace: Pick<TraceSetting, "id" | "source">, channels: string[]): boolean {
   return baseNumber(trace.source, channels) === trace.id;
 }
 
-/**
- * The traces in force: one of every channel, with the changes made to it, and the derived ones whose channel is there.
- *
- * @param kept the traces the user changed or added
- * @param channels the stream's channels
- *
- * @return the traces by number
- */
+/** One of every channel, with the user's changes, and the derived ones whose channel is there. */
 export function effectiveTraces(kept: TraceSetting[], channels: string[]): TraceSetting[] {
   const base = channels
     .map((source): TraceSetting => {
@@ -47,7 +36,7 @@ export function effectiveTraces(kept: TraceSetting[], channels: string[]): Trace
   return [...base, ...derived].sort((a, b) => a.id - b.id);
 }
 
-/** The lowest free number of a derived trace, null when there is none; the channels that are off keep theirs. */
+/** The channels that are off keep theirs; null when all are taken. */
 export function freeNumber(traces: TraceSetting[], channels: string[], off: number[]): number | null {
   const taken = new Set([...traces.map((trace) => trace.id), ...off, ...(channels.some(isS) ? s_parameters.map((_, at) => at + 1) : [])]);
   for (let id = 1; id <= trace_limit; ++id) {
@@ -58,15 +47,13 @@ export function freeNumber(traces: TraceSetting[], channels: string[], off: numb
   return null;
 }
 
-/** The short words of a mode in a trace's name. */
 function modeWord(mode: TraceMode, count: number): string {
   return mode === "average" ? `avg ${count}` : mode === "max_hold" ? "max" : mode === "min_hold" ? "min" : mode === "view" ? "view" : "";
 }
 
-/** What a trace's name is made of; the setting and the header entry both have it. */
 type Named = Pick<TraceSetting, "id" | "source"> & Partial<Pick<TraceSetting, "mode" | "count" | "math">>;
 
-/** A trace's name on the plots and in the markers' lists: `T1`, `S11`, `S11 avg 16`. */
+/** `T1`, `S11`, `S11 avg 16` */
 export function traceName(trace: Named, channels: string[]): string {
   if (!isS(trace.source)) {
     return `T${trace.id}`;
@@ -78,28 +65,19 @@ export function traceName(trace: Named, channels: string[]): string {
   return `${own} ${modeWord(trace.mode ?? "clear_write", trace.count ?? 10) || `T${trace.id}`}`;
 }
 
-/** The name of the trace with a number, `T5` when there is none. */
+/** `T5` when there is none */
 export function nameOf(id: number, traces: TraceSetting[], channels: string[]): string {
   const trace = traces.find((candidate) => candidate.id === id);
   return trace === undefined ? `T${id}` : traceName(trace, channels);
 }
 
-/** One line of a frame: a trace and the frame channel that holds it. */
 export interface LiveTrace {
   id: number;
   source: string;
   index: number;
 }
 
-/**
- * The traces a frame delivers, by number: the processed ones the header names, then the channels it passed on as they are.
- *
- * @param ids the frame's channel ids
- * @param header its `measure` header
- * @param channels the stream's channels
- *
- * @return the traces
- */
+/** The processed ones the header names, then the channels it passed on as they are. */
 export function liveTraces(ids: string[], header: MeasureHeader | null, channels: string[]): LiveTrace[] {
   const entries = header?.traces ?? [];
   return ids
@@ -107,7 +85,7 @@ export function liveTraces(ids: string[], header: MeasureHeader | null, channels
     .sort((a, b) => a.id - b.id);
 }
 
-/** A trace's math as its list names it: `÷ memory`, `− T2`, `+ T2`. */
+/** `÷ memory`, `− T2`, `+ T2` */
 export function mathLabel(math: string, complex: boolean, name: (id: number) => string): string {
   if (math === "") {
     return "None";
@@ -117,32 +95,28 @@ export function mathLabel(math: string, complex: boolean, name: (id: number) => 
   return `${sum ? "+" : complex ? "÷" : "−"} ${target}`;
 }
 
-/** Whether a trace shows the result of its math in this frame. */
 export function mathApplied(trace: TraceSetting | undefined, header: MeasureHeader | null): boolean {
   return (trace?.math ?? "") !== "" && header !== null && header.traces.some((entry) => entry.id === trace?.id && entry.math_reason === undefined);
 }
 
-/** The traces of a frame the plots draw, by number. */
 export function drawnTraces(frame: DecodedFrame, traces: TraceSetting[], hidden: number[], channels: string[]): (LiveTrace & { name: string })[] {
   return liveTraces(frame.channels.map((channel) => channel.id), measureOfFrame(frame), channels)
     .filter((trace) => !hidden.includes(trace.id))
     .map((trace) => ({ ...trace, name: traceName(traces.find((held) => held.id === trace.id) ?? trace, channels) }));
 }
 
-/** The frame's trace a marker sits on, when it is one of the shown channels. */
 export function traceOfMarker(frame: DecodedFrame | null, marker: MarkerSetting | undefined, traces: TraceSetting[], channels: string[], shown: string[]): LiveTrace | undefined {
   return frame === null || marker === undefined ? undefined : drawnTraces(frame, traces, [], channels).find((trace) => trace.id === markerTraceNo(marker, channels) && shown.includes(trace.source));
 }
 
-/** A stored trace a plot draws beside its live one. */
 export interface DrawnMemory {
-  id: number; // its trace
+  id: number;
   source: string;
   name: string;
-  frame: DecodedFrame; // its one channel
+  frame: DecodedFrame;
 }
 
-/** The memories switched on that fit a frame's plot: a trace that shows its math is in another unit than its memory. */
+/** A trace that shows its math is in another unit than its memory. */
 export function drawnMemories(files: Record<number, DecodedFrame | undefined>, shown: number[], frame: DecodedFrame, traces: TraceSetting[], channels: string[]): DrawnMemory[] {
   const header = measureOfFrame(frame);
   return traces.flatMap((trace) => {
@@ -154,20 +128,17 @@ export function drawnMemories(files: Record<number, DecodedFrame | undefined>, s
   });
 }
 
-/** The time a memory was stored. */
 export const memoryTime = (file: DecodedFrame | undefined): string => (file === undefined ? "" : clockOf(file));
 
-/** The number of the trace a marker reads. */
 export function markerTraceNo(marker: MarkerSetting, channels: string[]): number {
   return marker.channel === undefined || marker.channel === "" || !channels.includes(marker.channel) ? (marker.trace_no ?? 1) : baseNumber(marker.channel, channels);
 }
 
-/** The markers with one on another trace, or on its memory. */
 export function setMarkerTrace(markers: MarkerSetting[], id: string, traceNo: number, memory: boolean): MarkerSetting[] {
   return markers.map((marker) => (marker.id === id ? { ...marker, channel: undefined, trace_no: traceNo, memory: memory ? true : undefined } : marker));
 }
 
-/** The enable switches of the device traces that are off: such a trace delivers no channel. */
+/** A trace that is off delivers no channel. */
 export function offTraceSwitches(schema: SchemaJson | null, channels: string[]): SchemaParameter[] {
   if (!channels.some((channel) => /^trace\[\d+\]$/.test(channel))) {
     return [];
@@ -178,22 +149,13 @@ export function offTraceSwitches(schema: SchemaJson | null, channels: string[]):
   });
 }
 
-/** An S-parameter the device can measure and does not now, with the write that adds it. */
 export interface Unmeasured {
   channel: string;
   parameter: string;
   value: string;
 }
 
-/**
- * The S-parameters a stream could deliver beside those it does. The write takes the smallest set that keeps what is
- * measured now, else the smallest one that has the new one.
- *
- * @param schema the device schema
- * @param channels the stream's channels
- *
- * @return the S-parameters, none for another stream
- */
+/** The smallest set that keeps what is measured now, else the smallest one that has the new one. */
 export function unmeasured(schema: SchemaJson | null, channels: string[]): Unmeasured[] {
   const parameter = (schema?.parameters ?? []).find((candidate) => candidate.tag === "vna.parameters");
   if (parameter === undefined || parameter.access === "read" || channels.length === 0 || !channels.every(isS)) {
@@ -211,24 +173,12 @@ export function unmeasured(schema: SchemaJson | null, channels: string[]): Unmea
     });
 }
 
-/** The label of a choice parameter's current value. */
 function choiceLabel(parameter: SchemaParameter | undefined, values: Record<string, JsonValue>): string {
   const value = parameter === undefined ? undefined : values[parameter.id];
   return typeof value !== "string" ? "" : (parameter?.choices?.find((choice) => choice.id === value)?.label ?? value);
 }
 
-/**
- * The line beside a trace's name: the device's mode, count and detector where the device has them, then what the server
- * makes of it.
- *
- * @param trace the trace
- * @param traces the traces in force
- * @param channels the stream's channels
- * @param schema the device schema
- * @param values the device values
- *
- * @return the text
- */
+/** The device's mode, count and detector where it has them, then what the server makes of it. */
 export function traceSummary(trace: TraceSetting, traces: TraceSetting[], channels: string[], schema: SchemaJson | null, values: Record<string, JsonValue>): string {
   const parts: string[] = [];
   const own = (id: string): SchemaParameter | undefined => (schema?.parameters ?? []).find((parameter) => parameter.id === `${trace.source}.${id}`);

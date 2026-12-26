@@ -1,7 +1,3 @@
-// Discovery and the device list: devices.discover runs one task per driver on the worker pool with one shared deadline,
-// and the list a client sees is sorted by plugin, then label, then address; devices.list lists the open devices the
-// same way.
-
 #include <algorithm>
 #include <atomic>
 #include <map>
@@ -17,16 +13,12 @@
 
 namespace rfbench::server {
 
-// devices.discover runs on the worker pool: one task per driver, one shared deadline, and the answer when the last one
-// is back.
-// `local`: only this server's own devices, without the plugin that lists those of other servers, so that servers which
-// find each other do not ask each other round and round.
+// One task per driver on the worker pool, one shared deadline. `local`: without the plugin that lists other servers' devices,
+// so that servers which find each other do not ask each other round and round.
 void DeviceManager::Impl::do_discover(std::weak_ptr<Client> const &who, nlohmann::json const &id, bool local, RequestLog const &log) {
   post([this, who, id, local, log] { discover_round(who, id, local, log); });
 }
 
-// What a discovery round of this manager hands the drivers: the buses, the addresses to probe, the open addresses and the
-// deadline.
 device::DiscoveryContext DeviceManager::Impl::discovery_context(std::vector<std::string> configured_addresses) {
   std::vector<std::string> open_addresses;
   {
@@ -46,8 +38,7 @@ device::DiscoveryContext DeviceManager::Impl::discovery_context(std::vector<std:
   return context;
 }
 
-// The serial of an address nothing has discovered yet: the plugin's own discovery over that address, remembered with
-// whatever else it found. An address the plugin does not list stays without serial.
+// Asks the plugin's own discovery over that address. An address it does not list stays without serial.
 void DeviceManager::Impl::probe_serial(std::string const &address, std::shared_ptr<device::PluginLibrary> const &library) {
   std::vector<std::string> addresses = configured;
   addresses.push_back(address);
@@ -93,7 +84,7 @@ void DeviceManager::Impl::discover_round(std::weak_ptr<Client> const &who, nlohm
   }
 }
 
-// The sort key of a listed device: the plugin (the address up to its first ':'), then the label, then the address.
+// The plugin (the address up to its first ':'), then the label, then the address.
 auto DeviceManager::Impl::listing_key(std::string const &address, std::string const &label) {
   return std::make_tuple(address.substr(0, address.find(':')), label, address);
 }
@@ -101,7 +92,6 @@ auto DeviceManager::Impl::listing_key(std::string const &address, std::string co
 void DeviceManager::Impl::finish_discover(std::weak_ptr<Client> const &who, nlohmann::json const &id,
                                           std::shared_ptr<std::vector<device::Found>> const &found, RequestLog const &log) {
   nlohmann::json devices = nlohmann::json::array();
-  // The drivers answer in the order their tasks finish; the list a client sees is sorted.
   std::ranges::sort(*found, [](device::Found const &left, device::Found const &right) {
     return listing_key(left.address, left.label) < listing_key(right.address, right.label);
   });
@@ -122,13 +112,13 @@ void DeviceManager::Impl::finish_discover(std::weak_ptr<Client> const &who, nloh
   reply(who, id, nlohmann::json{{"devices", std::move(devices)}}, log);
 }
 
-// What discovery said last about an address; the mutex must be held.
+// The mutex must be held.
 device::Found const *DeviceManager::Impl::discovered_of(std::string const &address) {
   auto const found = discovered.find(address);
   return found == discovered.end() ? nullptr : &found->second;
 }
 
-// devices.list: the open devices, without an open that has not answered yet.
+// Without an open that has not answered yet.
 void DeviceManager::Impl::do_list(std::weak_ptr<Client> const &who, nlohmann::json const &id, RequestLog const &log) {
   nlohmann::json listed = nlohmann::json::array();
   {

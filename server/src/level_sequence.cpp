@@ -1,6 +1,5 @@
-// The thread of one level calibration: it tunes the receiver to a tone of known level, from a generator it drives or one
-// the operator sets, reads the tone off the IQ stream and keeps K = dBm - dBFS over frequency and over the gain steps.
-// The input level never exceeds the limit, the generator ends switched off and both devices get their settings back.
+// K = dBm - dBFS. The input level never exceeds the limit, the generator ends switched off and both devices get their
+// settings back.
 
 #include <algorithm>
 #include <chrono>
@@ -21,7 +20,6 @@
 namespace rfbench::server {
 namespace {
 
-// The highest level into the receiver, and how far below its damage level.
 constexpr double default_settle_ms = 300;
 constexpr double no_level = 200; // dBm, beyond any generator
 constexpr double input_limit_dbm = -20;
@@ -46,7 +44,6 @@ constexpr std::size_t spread_gain_values = 7;
 
 using Table = std::vector<std::pair<double, double>>;
 
-// The request of calibration.level.run.
 struct LevelRequest {
   std::string name;
   std::string generator; // a device id, "" for one the operator sets
@@ -71,7 +68,7 @@ double smallest_loss(Table const &loss) {
   return std::ranges::min(loss, {}, [](auto const &point) { return point.second; }).second;
 }
 
-// The loss a request names: loss_db, a table loss = [[Hz, dB], ...], or loss_s2p, a Touchstone file.
+// loss_db, a table loss = [[Hz, dB], ...], or loss_s2p, a Touchstone file.
 std::expected<Table, std::string> loss_of(nlohmann::json const &params) {
   Table out;
   if(auto const one = params.find("loss_db"); one != params.end() && one->is_number()) {
@@ -167,7 +164,7 @@ std::expected<LevelRequest, std::string> parse_level_request(nlohmann::json cons
   return out;
 }
 
-// The generator's parameters by their tags, and its mode choice that brings them.
+// The parameters by their tags, and the mode choice that brings them.
 struct Generator {
   device::Parameter frequency;
   device::Parameter level;
@@ -199,7 +196,7 @@ std::pair<double, double> limits_of(device::Parameter const &parameter, double l
   return {low, high};
 }
 
-// The values of a gain element worth measuring: all of a short list, else some spread over its range.
+// All of a short list, else some spread over the range.
 std::vector<double> gain_values(device::Parameter const &gain) {
   if(!gain.allowed.empty() && gain.allowed.size() <= max_gain_values) {
     return gain.allowed;
@@ -226,17 +223,15 @@ public:
       : RunCalls(manager, std::move(run)), sdr(std::move(sdr)), generator(std::move(generator)), receiver(std::move(receiver)),
         request(std::move(request)), limit_dbm(limit_dbm) {}
 
-  // Runs the operation, restores both devices and reports the end.
   void operator()();
 
 private:
-  // One reading of the tone.
   struct Reading {
     double peak = 0;
     double floor = 0;
     bool clipped = false;
   };
-  // A reading at a level the receiver takes, or why there is none.
+  // At a level the receiver takes, or why there is none.
   struct Probe {
     double peak = 0;
     double level = 0; // the generator's
@@ -252,7 +247,7 @@ private:
   Result<void> measure_points();
   Result<std::optional<double>> measure_point(double freq_hz);
   Result<void> measure_gains();
-  // The gain tables at one frequency, none where the reference reading fails.
+  // None where the reference reading fails.
   Result<std::vector<measure::GainTable>> measure_gains_at(double freq_hz);
   Result<void> measure_element(double freq_hz, device::Parameter const &gain, Probe const &reference);
   Result<nlohmann::json> save();
@@ -327,7 +322,7 @@ void DeviceManager::Impl::LevelSequence::progress(std::string const &note, nlohm
   tell_client("operation.progress", std::move(params));
 }
 
-// The generator in its generator mode, switched off, its settings remembered.
+// Switched off, its settings remembered.
 Result<void> DeviceManager::Impl::LevelSequence::prepare_generator() {
   device::Parameter mode;
   {
@@ -369,7 +364,7 @@ Result<void> DeviceManager::Impl::LevelSequence::prepare_generator() {
   return {};
 }
 
-// The receiver's settings remembered, then a narrow span, a manual gain and the reference gain.
+// A narrow span, a manual gain and the reference gain, once the receiver's settings are remembered.
 Result<void> DeviceManager::Impl::LevelSequence::prepare_receiver() {
   std::vector<device::Id> ids{receiver.tune};
   std::string agc;
@@ -481,7 +476,7 @@ Result<void> DeviceManager::Impl::LevelSequence::prepare() {
   return choose_range();
 }
 
-// The receiver's center a quarter of its rate away from the tone, clear of the offset spike at the center.
+// The center goes a quarter of the rate away from the tone, clear of the offset spike.
 Result<void> DeviceManager::Impl::LevelSequence::tune(double freq_hz) {
   constexpr double quarter = 4;
   if(rate == 0) {
@@ -518,14 +513,14 @@ Result<void> DeviceManager::Impl::LevelSequence::tune(double freq_hz) {
   return {};
 }
 
-// The highest generator level that keeps the input at the limit, also while the frequency changes from the last one.
+// Keeps the input at the limit also while the frequency changes from the last one.
 double DeviceManager::Impl::LevelSequence::highest_level(double freq_hz) const {
   double const loss = loss_at(request.loss, freq_hz).value_or(smallest_loss(request.loss));
   double const before = last_hz.has_value() ? loss_at(request.loss, *last_hz).value_or(loss) : loss;
   return std::min({levels.second, linear_up_to, limit_dbm + std::min(loss, before)});
 }
 
-// Asks the operator to set the generator and waits for calibration.level.continue; the same setting is asked once.
+// Waits for calibration.level.continue; the same setting is asked once.
 Result<std::optional<double>> DeviceManager::Impl::LevelSequence::prompt(double freq_hz, double level, bool output) {
   auto const asked = std::tuple{freq_hz, level, output};
   if(prompted == asked) {
@@ -562,7 +557,7 @@ Result<std::optional<double>> DeviceManager::Impl::LevelSequence::set_generator(
     }
     return set;
   }
-  // Read back every write: what the generator has is what counts.
+  // What the generator reads back is what counts.
   if(auto const written = apply(generator, {{source.level.id, Value{level}}, {source.frequency.id, Value{freq_hz}}}); !written) {
     return std::unexpected(written.error());
   }
@@ -593,8 +588,7 @@ Result<void> DeviceManager::Impl::LevelSequence::set_output(double freq_hz, doub
   return write(generator, {{source.output, Value{enabled}}});
 }
 
-// The tone as the IQ stream reads it once everything has settled: the median of some spectra through a flat top window,
-// which reads a tone's level wherever it lies between two bins.
+// The median of some spectra through a flat top window, which reads a tone's level wherever it lies between two bins.
 Result<DeviceManager::Impl::LevelSequence::Reading> DeviceManager::Impl::LevelSequence::reading(double freq_hz) {
   if(auto const waited = sleep(request.settle); !waited) {
     return std::unexpected(waited.error());
@@ -645,7 +639,7 @@ Result<DeviceManager::Impl::LevelSequence::Reading> DeviceManager::Impl::LevelSe
   return Reading{.peak = peaks[peaks.size() / 2], .floor = floors[floors.size() / 2], .clipped = clipped};
 }
 
-// A reading at a level the receiver takes: lowered while it clips, raised while the tone is in the noise.
+// The level is lowered while the receiver clips, raised while the tone is in the noise.
 Result<DeviceManager::Impl::LevelSequence::Probe> DeviceManager::Impl::LevelSequence::probe(double freq_hz, double level) {
   std::string flag = "weak";
   for(int attempt = 0; attempt < level_tries; ++attempt) {
@@ -675,7 +669,7 @@ Result<DeviceManager::Impl::LevelSequence::Probe> DeviceManager::Impl::LevelSequ
   return Probe{.peak = 0, .level = level, .flag = flag};
 }
 
-// Whether the tone arrives at all: it rises when the output is switched on.
+// It arrives when it rises as the output is switched on.
 Result<void> DeviceManager::Impl::LevelSequence::check_tone() {
   double const freq_hz = std::sqrt(range.first * range.second);
   progress("checking that the tone arrives");
@@ -718,7 +712,7 @@ Result<void> DeviceManager::Impl::LevelSequence::check_tone() {
                                                 enabled, off.value_or(0), freq_hz));
 }
 
-// One point of the curve, with its linearity checked where the server drives the generator; K, or nothing.
+// The linearity is checked where the server drives the generator. K, or nothing.
 Result<std::optional<double>> DeviceManager::Impl::LevelSequence::measure_point(double freq_hz) {
   if(auto const tuned = tune(freq_hz); !tuned) {
     return std::unexpected(tuned.error());
@@ -814,7 +808,7 @@ Result<void> DeviceManager::Impl::LevelSequence::measure_points() {
   return {};
 }
 
-// One element stepped with the others at the reference: how far each value moves the reading.
+// The others stay at the reference.
 Result<void> DeviceManager::Impl::LevelSequence::measure_element(double freq_hz, device::Parameter const &gain, Probe const &reference) {
   double const set = input.gains.at(gain.id);
   measure::GainTable table{.element = gain.id, .hz = freq_hz, .steps = {{set, 0}}};
@@ -874,8 +868,7 @@ Result<std::vector<measure::GainTable>> DeviceManager::Impl::LevelSequence::meas
   return std::vector<measure::GainTable>(gains.begin() + static_cast<std::ptrdiff_t>(before), gains.end());
 }
 
-// The steps over a grid, then at the midpoints, and on where a midpoint lies off the line between its neighbours, the
-// worst first, until the limit.
+// A grid, then the midpoints, and on where one lies off the line between its neighbours, the worst first, until the limit.
 Result<void> DeviceManager::Impl::LevelSequence::measure_gains() {
   std::vector<double> usable;
   for(auto const &point : points) {
@@ -968,8 +961,7 @@ Result<nlohmann::json> DeviceManager::Impl::LevelSequence::calibrate() {
   return save();
 }
 
-// The generator off and as it was, the receiver as it was. A lost device is skipped.
-// Returns what could not be restored, empty when both are back.
+// A lost device is skipped. Returns what could not be restored.
 std::string DeviceManager::Impl::LevelSequence::restore() {
   std::string problem;
   auto const report = [&](Result<void> const &done) {
@@ -1005,7 +997,6 @@ void DeviceManager::Impl::LevelSequence::operator()() {
   finish(std::move(result), problem, {sdr, generator});
 }
 
-// calibration.level.run: checks the request and the generator and starts the thread.
 Answer DeviceManager::Impl::level_start(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) {
   auto receiver = LevelReceiver::of(entry->cache.schema);
   if(!receiver.has_value()) {

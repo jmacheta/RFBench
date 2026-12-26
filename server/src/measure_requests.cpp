@@ -1,7 +1,3 @@
-// Layer 2 in the server: measure.set and measure.reset keep one measure::Processor per client and stream, the import,
-// export and fixture requests change its settings, and the frame fan-out sends a client with settings its own processed
-// frame.
-
 #include <algorithm>
 #include <format>
 #include <map>
@@ -24,15 +20,7 @@ constexpr std::size_t max_limit_file_bytes = 65536;
 // A Touchstone file of the 2001 points a fixture holds, at up to 260 bytes a line.
 constexpr std::size_t max_fixture_file_bytes = 524288;
 
-/**
- * The device's last frame's x range (first, last), for the span rules of the delay aperture and the ripple bands;
- * nullopt when the device has no frame of the stream yet.
- *
- * @param last_frames the device's last frame per stream
- * @param stream_id the stream's id
- *
- * @return the x range, or nullopt
- */
+/** For the span rules of the delay aperture and the ripple bands; nullopt when the device has no frame of the stream yet. */
 std::optional<std::pair<double, double>> last_window(std::map<device::Id, std::shared_ptr<device::Frame const>> const &last_frames,
                                                      device::Id const &stream_id) {
   auto const last = last_frames.find(stream_id);
@@ -50,15 +38,7 @@ std::optional<std::pair<double, double>> last_window(std::map<device::Id, std::s
   return std::pair{grid.start, grid.stop};
 }
 
-/**
- * Whether the stream carries S-parameters: every channel is named by a `vna.parameters` choice's tag values, so its
- * frames are processed with the default settings too and carry the header's group delay.
- *
- * @param schema the device schema
- * @param channels the stream's channel ids
- *
- * @return true for an S-parameter stream
- */
+/** Every channel is named by a tag value of a `vna.parameters` choice. */
 bool s_parameter_stream(device::Schema const &schema, std::vector<device::Id> const &channels) {
   auto const select = std::ranges::find(schema.parameters, std::string_view{"vna.parameters"}, &device::Parameter::tag);
   if(select == schema.parameters.end()) {
@@ -71,7 +51,7 @@ bool s_parameter_stream(device::Schema const &schema, std::vector<device::Id> co
   return !channels.empty() && std::ranges::all_of(channels, [&named](auto const &id) { return named.contains(id); });
 }
 
-// The export of one line, table or factor in the request's `format`.
+// In the request's `format`.
 template <typename Spec> Parsed<nlohmann::json> export_file(nlohmann::json const &params, Spec const &spec) {
   std::string format = "json";
   if(!read_string({.json = params, .scope = ""}, "format", format) || (format != "json" && format != "csv")) {
@@ -80,7 +60,7 @@ template <typename Spec> Parsed<nlohmann::json> export_file(nlohmann::json const
   return file_reply(format == "json" ? file_json(spec).dump() : file_csv(spec));
 }
 
-// The export of the line or table the request's `id` names; `what` names the kind in the refusal.
+// `what` names the kind in the refusal.
 template <typename Spec> Parsed<nlohmann::json> export_by_id(nlohmann::json const &params, std::vector<Spec> const &list, std::string const &what) {
   auto const asked = params.find("id");
   if(asked == params.end() || !asked->is_string()) {
@@ -94,7 +74,7 @@ template <typename Spec> Parsed<nlohmann::json> export_by_id(nlohmann::json cons
   return export_file(params, *found);
 }
 
-// The port 1 or 2 of a fixture or an auto extension, which an S-parameter stream alone has.
+// 1 or 2; only an S-parameter stream has them.
 Parsed<std::uint8_t> s_parameter_port(device::Schema const &schema, device::Stream const &stream, nlohmann::json const &params) {
   double port = 1;
   if(!s_parameter_stream(schema, stream.channels)) {
@@ -106,13 +86,7 @@ Parsed<std::uint8_t> s_parameter_port(device::Schema const &schema, device::Stre
   return static_cast<std::uint8_t>(port);
 }
 
-/**
- * The reason of a failing limit report: the first failing line with its worst margin.
- *
- * @param report the frame's limit results
- *
- * @return the reason text
- */
+/** The first failing line with its worst margin. */
 std::string fail_reason(measure::LimitsReport const &report) {
   for(auto const &line : report.lines) {
     if(line.evaluated && !line.passed) {
@@ -125,14 +99,7 @@ std::string fail_reason(measure::LimitsReport const &report) {
 
 } // namespace
 
-/**
- * The trace stream a layer-2 request names.
- *
- * @param schema the device's schema
- * @param params the request's params
- *
- * @return the stream, or nullptr when the request names none of kind trace
- */
+/** nullptr when the request names no stream of kind trace. */
 device::Stream const *trace_stream(device::Schema const &schema, nlohmann::json const &params) {
   auto const name = params.find("stream");
   if(name == params.end() || !name->is_string()) {
@@ -397,18 +364,13 @@ void DeviceManager::Impl::drop_measures(DeviceEntry &entry, ClientId const &clie
   std::erase_if(entry.memories, [&client](auto const &held) { return held.first.first == client; });
 }
 
-// The client's own processed frame, or null when the frame is not used or the stream neither has a processor nor is an
-// S-parameter stream, which gets one at the default settings; the client's memory records the last frame layer 2
-// processed for it, before the trace math. `input_extra` carries the frame's `input_warning` header field, merged into
-// the `measure` header.
-//
+// Null when the client gets the frame as it is. `input_extra` is merged into the `measure` header.
 // ponytail: processing and encoding per client under the manager mutex; share results of equal settings if many clients
 EncodedFrame DeviceManager::Impl::measured_frame(DeviceEntry &entry, ClientId const &client, std::shared_ptr<device::Frame const> const &frame,
                                                  measure::Memory &memory, nlohmann::json const &input_extra) {
   auto held = entry.measures.find(std::pair{client, frame->stream});
   if(held == entry.measures.end()) {
-    // An S-parameter stream processes with the default settings too, so its frames carry the header's group delay
-    // before the client changes a setting.
+    // With the default settings too, so that its frames carry the header's group delay before the client changes a setting.
     auto const stream = std::ranges::find_if(entry.cache.schema.streams, [&](auto const &one) { return one.id == frame->stream; });
     if(stream == entry.cache.schema.streams.end() || !s_parameter_stream(entry.cache.schema, stream->channels)) {
       memory.last = measure::Memory::Slot{.frame = frame};
@@ -437,7 +399,6 @@ EncodedFrame DeviceManager::Impl::measured_frame(DeviceEntry &entry, ClientId co
     }
     return std::make_shared<std::string const>(device::encode_frame(*corrected.frame, entry.id, header));
   }
-  // The stop on fail: a failing frame of a stream that asks for it stops the device's continuous run.
   if(auto const &limits = result->limits; limits.has_value() && !limits->passed && held->second.settings().stop_on_fail) {
     stop_continuous_run(entry, frame->stream, fail_reason(limits.value()));
   }
@@ -452,8 +413,7 @@ EncodedFrame DeviceManager::Impl::measured_frame(DeviceEntry &entry, ClientId co
   return std::make_shared<std::string const>(device::encode_frame(*result->frame, entry.id, header));
 }
 
-// The stop on fail of one stream: writes `false` to the parameter tagged `spectrum.continuous`, the way the Stop
-// button does, and does nothing when the device carries no writable boolean parameter of it or its value is false.
+// Writes `false` to the parameter tagged `spectrum.continuous`, when the device has a writable one that is on.
 void DeviceManager::Impl::stop_continuous_run(DeviceEntry &entry, std::string const &stream, std::string const &reason) {
   if(entry.calibrating != nullptr) {
     return; // the frames are the calibration's standards

@@ -1,5 +1,3 @@
-// The demodulation of IQ: exact AM, FM and PM of a tone with a carrier offset, noise and a gap.
-
 #include <algorithm>
 #include <cmath>
 #include <complex>
@@ -58,7 +56,7 @@ Samples make(Signal const &signal, std::size_t count) {
   return samples;
 }
 
-// The frames of the first demodulated capture.
+// The first demodulated capture's.
 struct Result {
   std::shared_ptr<device::Frame const> time;
   std::shared_ptr<device::Frame const> audio;

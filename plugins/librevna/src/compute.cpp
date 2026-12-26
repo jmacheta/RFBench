@@ -1,6 +1,3 @@
-// What the plugin computes from the raw packets, exactly as the GUI computes it: the S-parameters from the receiver
-// values, the dBm levels, the axes and the trace hold.
-
 #include "compute.hpp"
 #include "librevna_internal.hpp"
 
@@ -21,7 +18,7 @@ constexpr std::uint8_t source_port2 = 0x02;
 constexpr std::uint8_t source_reference = 0x10;
 constexpr double uniform_tolerance_hz = 1.0;  // a frequency list this close to a grid is one
 constexpr double uniform_tolerance_db = 0.02; // a power list this close to a grid is one
-constexpr double seconds_from_us = 1e-6;      // the device's zero-span times are in µs, the frame's axis is in s
+constexpr double seconds_from_us = 1e-6;      // the device's zero-span times are in µs
 
 [[nodiscard]] std::complex<double> nan_value() { return {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::quiet_NaN()}; }
 
@@ -95,7 +92,7 @@ void apply_trace_hold(std::string_view mode, std::span<double const> current, st
   for(std::size_t index = 0; index < held.size(); ++index) {
     auto const value = static_cast<float>(current[index]);
     if(std::isnan(value)) {
-      continue; // a point no pass carried keeps what the hold has, as the GUI's comparison leaves it
+      continue; // a point no pass carried keeps what the hold has
     }
     if(std::isnan(held.at(index))) {
       held.at(index) = value; // a point the first cycle lost
@@ -110,7 +107,7 @@ void apply_trace_hold(std::string_view mode, std::span<std::complex<double> cons
   held.resize(current.size());
   for(std::size_t index = 0; index < held.size(); ++index) {
     std::complex<float> const value{static_cast<float>(current[index].real()), static_cast<float>(current[index].imag())};
-    // The larger or smaller magnitude wins, the value keeps its phase; a NaN compares false and leaves the hold.
+    // A NaN compares false and leaves the hold.
     bool const wins = mode == "max_hold" ? std::abs(value) > std::abs(held[index]) : std::abs(value) < std::abs(held[index]);
     if(fresh || wins || std::isnan(std::abs(held[index]))) {
       held[index] = value;

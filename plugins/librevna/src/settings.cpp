@@ -1,6 +1,3 @@
-// The settings of the three modes and the packets they build: the copies the device cannot report and the status flags
-// the device does report.
-
 #include "librevna_internal.hpp"
 
 #include "rfbench/device/helpers.hpp"
@@ -19,7 +16,7 @@ using namespace rfbench::device;
 
 namespace {
 
-// The stages word layout: bits 6-8 port 2, 9-11 port 3, 12-14 port 4 (FW Protocol.hpp:175).
+// Bits 6-8 port 2, 9-11 port 3, 12-14 port 4 (FW Protocol.hpp:175).
 constexpr unsigned port1_stage_shift = 3;
 constexpr unsigned port2_stage_shift = 6;
 constexpr unsigned port3_stage_shift = 9;
@@ -33,13 +30,13 @@ constexpr double sa_start_hz = 950e6;
 constexpr double sa_stop_hz = 1050e6;
 constexpr double sa_rbw_hz = 10e3; // rbw.auto in zero span, where there is no span to follow
 
-// rbw.auto: the span over this. The device takes 2·span/RBW samples a sweep (at least one a point, six to eight times
-// that with signal ID), so a narrow RBW over a wide span costs minutes. Below the floor a sweep costs seconds again.
+// rbw.auto is the span over this. The device takes 2·span/RBW samples a sweep, six to eight times that with signal ID: a narrow RBW
+// over a wide span costs minutes. Below the floor a sweep costs seconds again.
 constexpr double rbw_span_ratio = 100;
 constexpr double rbw_auto_floor_hz = 100;
 constexpr double gen_level_dbm = -40;
 
-// The GUI's DFT RBW limit (GUI librevnausbdriver.cpp:33): the DFT bit goes out at RBW at most 3 kHz.
+// The GUI's limit for the DFT (GUI librevnausbdriver.cpp:33).
 constexpr double dft_rbw_limit_hz = 3e3;
 
 constexpr unsigned in_vna = in_mode(Mode::vna);
@@ -330,7 +327,7 @@ void hold_value(Setting const &setting, ModeSettings &held, Value const &value, 
     Range const range = setting.range(info);
     return std::clamp(number, range.min, range.max);
   };
-  // The place of a written choice; the write's check let only the listed ones through.
+  // The write's check let only the listed choices through.
   auto const chosen = [&] {
     return static_cast<std::size_t>(std::ranges::find(setting.choices, std::get<std::string>(value), &Option::id) - setting.choices.begin());
   };
@@ -358,7 +355,7 @@ ModeSettings &LibreVnaDevice::active() { return settings.at(static_cast<std::siz
 ModeSettings const &LibreVnaDevice::active() const { return settings.at(static_cast<std::size_t>(mode)); }
 
 void LibreVnaDevice::apply_defaults() {
-  // s_parameters.select forward is the plugin's choice, so the default excites nothing on the port 2 antenna.
+  // forward by default, so nothing is excited on the port 2 antenna.
   settings.at(static_cast<std::size_t>(Mode::vna)) = ModeSettings{.start_hz = 1e6,
                                                                   .stop_hz = vna_stop_hz,
                                                                   .average_count = 1,
@@ -392,8 +389,8 @@ void LibreVnaDevice::couple_rbw() {
 }
 
 std::uint16_t LibreVnaDevice::stages_word() const {
-  // The GUI's mapping (GUI librevnadriver.cpp:504, :517): the stage count minus one in bits 0-2, then each port's stage;
-  // a port that is not excited takes the position after the last excited one.
+  // GUI librevnadriver.cpp:504, :517: the stage count minus one in bits 0-2, then each port's stage; an idle port takes the position
+  // after the last excited one.
   bool const full = active().sparameters == "full";
   bool const reverse = active().sparameters == "reverse";
   auto const stages = static_cast<std::uint16_t>(full ? 1 : 0);
@@ -411,7 +408,7 @@ Packet LibreVnaDevice::sweep_packet() const {
   if(mode == Mode::vna) {
     SweepSettings settings;
     if(held.power_sweep) {
-      // The power sweep: the stimulus frequency is both edges, the power endpoints the excitation (GUI vna.cpp:2037).
+      // The stimulus frequency is both edges, the power endpoints the excitation (GUI vna.cpp:2037).
       settings.f_start = static_cast<std::uint64_t>(std::llround(held.stimulus_freq_hz));
       settings.f_stop = settings.f_start;
       settings.cdbm_excitation_start = static_cast<std::int16_t>(std::llround(held.power_start_dbm * 100));
@@ -419,20 +416,17 @@ Packet LibreVnaDevice::sweep_packet() const {
     } else {
       settings.f_start = static_cast<std::uint64_t>(std::llround(held.start_hz));
       settings.f_stop = static_cast<std::uint64_t>(std::llround(held.stop_hz));
-      // One stimulus level: the firmware's zero-span rule needs start and stop equal (FW VNA.cpp:217).
+      // The firmware's zero-span rule needs start and stop equal (FW VNA.cpp:217).
       settings.cdbm_excitation_start = static_cast<std::int16_t>(std::llround(held.stimulus_dbm * 100));
       settings.cdbm_excitation_stop = settings.cdbm_excitation_start;
     }
     settings.points = static_cast<std::uint16_t>(held.points);
     settings.if_bandwidth = static_cast<std::uint32_t>(std::llround(held.if_bandwidth_hz));
-    settings.log_sweep = held.log_spacing; // the standby bit stays 0: the bench rejected the firmware's standby flow
-    // The GUI derives the fixed power bit as its adjust setting or unequal excitation levels (GUI
-    // librevnadriver.cpp:513); the plugin derives it as the parameter and the two levels' equality, the same bit at the
-    // GUI's defaults.
+    settings.log_sweep = held.log_spacing; // the standby bit stays 0: the firmware's standby flow did not work on the bench
+    // The GUI derives the bit from unequal excitation levels too (GUI librevnadriver.cpp:513); at its defaults both give the same.
     settings.fixed_power = held.fixed_power && settings.cdbm_excitation_start == settings.cdbm_excitation_stop;
     settings.suppress_peaks = held.suppress_peaks;
-    // The firmware's own dwell clamp runs on the previous settings (FW VNA.cpp:159), so the plugin clamps the packet's
-    // to the device's limit.
+    // The firmware clamps the dwell time by the previous settings (FW VNA.cpp:159), so it is clamped here.
     settings.dwell_time_us = static_cast<std::uint16_t>(std::llround(std::min(held.dwell_time_s * 1e6, static_cast<double>(info.max_dwell_time_us))));
     settings.stages_word = stages_word();
     return Packet{.type = PacketType::SweepSettings, .payload = build_sweep_settings(settings)};
@@ -445,8 +439,7 @@ Packet LibreVnaDevice::sweep_packet() const {
   settings.window = static_cast<std::uint8_t>(option_by_id(dft_windows, held.dft_window)->code);
   settings.detector = static_cast<std::uint8_t>(option_by_id(detectors, held.detector)->code);
   settings.signal_id = held.signal_id;
-  // The GUI computes the DFT bit as its setting with the tracking generator off, a non-zero span and the RBW at most
-  // the limit (GUI librevnadriver.cpp:568); the plugin derives it the same way from the copies.
+  // As the GUI derives it (GUI librevnadriver.cpp:568).
   settings.use_dft = held.dft_mode && !held.output && held.rbw_hz <= dft_rbw_limit_hz && held.start_hz != held.stop_hz;
   settings.apply_receiver_correction = held.arc;
   settings.apply_source_correction = held.asc;
@@ -466,7 +459,7 @@ Packet LibreVnaDevice::reference_packet() const {
   } else if(reference_output == "10") {
     settings.output_freq_hz = output_10_mhz;
   }
-  // Internal sets both bits to 0, external forces the external input, auto sets the automatic switch.
+  // Internal sets both bits to 0.
   settings.automatic_switch = clock_source == "auto";
   settings.use_external_ref = clock_source == "external";
   return Packet{.type = PacketType::Reference, .payload = build_reference(settings)};
@@ -483,13 +476,12 @@ Packet LibreVnaDevice::generator_packet() const {
 }
 
 void LibreVnaDevice::apply_status(DeviceStatus const &status, device::Sink *sink) {
-  // The three temperatures update with every status packet and carry no changed event.
+  // They update with every status packet and carry no changed event.
   temp_source_c = static_cast<double>(status.temp_source);
   temp_lo_c = static_cast<double>(status.temp_lo);
   temp_cpu_c = static_cast<double>(status.temp_mcu);
-  // The flags the GUI maps from the status bits (GUI librevnadriver.cpp:305): source or LO1 not locked is the PLL one.
-  // The firmware can send both the bit and the temperature of a PLL it has not read yet, as 0, for a whole session in
-  // which the sweeps are good: that says nothing about the lock.
+  // GUI librevnadriver.cpp:305. The firmware can send both the lock bit and the temperature of a PLL it has not read yet as 0 for a
+  // whole session of good sweeps: that says nothing about the lock.
   auto const unlocked = (!status.source_locked && status.temp_source != 0) || (!status.lo_locked && status.temp_lo != 0);
   Values changes;
   if(unlocked != pll_unlocked) {

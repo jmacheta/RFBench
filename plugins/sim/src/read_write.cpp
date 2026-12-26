@@ -1,6 +1,3 @@
-// The read, write and run of the simulated device: the values as read, the writes with their coercion and clamping, and
-// the actions.
-
 #include "sim_internal.hpp"
 
 #include "rfbench/device/helpers.hpp"
@@ -21,10 +18,10 @@ using namespace rfbench::device;
 
 namespace {
 
-// The auto RBW: the span divided by this, coerced to the ladder.
+// The span divided by this, coerced to the ladder.
 constexpr double auto_rbw_divisor = 500.0;
 
-// The modulation setting an id names, or null.
+// Null for another id.
 double *modulation_setting(ToneModulation &modulation, Id const &id) {
   for(auto const &[name, value] : std::initializer_list<std::pair<std::string_view, double *>>{{"tone.am.depth", &modulation.am_depth},
                                                                                                {"tone.am.rate", &modulation.am_rate_hz},
@@ -40,7 +37,7 @@ double *modulation_setting(ToneModulation &modulation, Id const &id) {
   return nullptr;
 }
 
-// A rejected entry; write fills in the value the device holds.
+// write fills in the value the device holds.
 WriteResult rejected(Id const &id, std::string message) {
   return WriteResult{.id = id, .outcome = Outcome::rejected, .value = Value{}, .message = std::move(message)};
 }
@@ -114,7 +111,7 @@ Result<WriteReport> SimDevice::write(Values const &changes, Progress &progress) 
     start_hz = window.start; // the collapsed window lands as one window; the entries above only reported it
     stop_hz = window.stop;
   }
-  recompute_derived(); // the auto values follow the applied changes
+  recompute_derived();
   bool shapes_changed = false;
   bool schema_changed = false;
   bool mode_changed = false;
@@ -130,10 +127,9 @@ Result<WriteReport> SimDevice::write(Values const &changes, Progress &progress) 
     }
   }
   if(mode_changed) {
-    armed_once = false; // an arm belongs to the mode that armed it; it does not carry across a mode change
+    armed_once = false; // an arm belongs to the mode that armed it
   }
-  // A write that actually changes a shapes_data value aborts a pending sweep (the simulator can); one that changes no
-  // shaping value is deaf to it and waits the sweep out, keeping its frame for the next acquire.
+  // A shaping change aborts a pending sweep; any other write waits it out and keeps its frame for the next acquire.
   if(shapes_changed) {
     if(pending.running) {
       pending.running = false;
@@ -144,7 +140,7 @@ Result<WriteReport> SimDevice::write(Values const &changes, Progress &progress) 
   }
 
   if(shapes_changed) {
-    ++settings_sequence; // the plugin's counter moves with every shaping change
+    ++settings_sequence;
     power_history.clear();
     max_hold_dbm.clear();
     held_sequence = 0;
@@ -259,7 +255,7 @@ WriteResult SimDevice::write_real(Id const &id, Value const &value, WindowPlan c
 
 WriteResult SimDevice::write_frequency(Id const &id, Value const &value, double wanted) {
   if(wanted < 0 || wanted > max_frequency_hz) {
-    double const clamped = std::clamp(wanted, 0.0, max_frequency_hz); // coerced to the nearest limit
+    double const clamped = std::clamp(wanted, 0.0, max_frequency_hz);
     if(id == "tone.frequency") {
       tone_hz = clamped;
     } else if(id == "generator.frequency") {
@@ -311,7 +307,7 @@ WriteResult SimDevice::write_window(Id const &id, double wanted, WindowPlan cons
     auto const raw_start = wanted - (span / 2); // the derived window stays inside 0-6 GHz (the schema range)
     auto const raw_stop = wanted + (span / 2);
     std::tie(start_hz, stop_hz) = window_around(wanted, span, 0.0, max_frequency_hz);
-    bool const moved = start_hz != raw_start || stop_hz != raw_stop; // report the value as read back
+    bool const moved = start_hz != raw_start || stop_hz != raw_stop;
     return WriteResult{.id = id,
                        .outcome = moved ? Outcome::coerced : Outcome::applied,
                        .value = Value{(start_hz + stop_hz) / 2},
@@ -389,7 +385,7 @@ Result<Values> SimDevice::run(Id const &action, Values const &arguments, Progres
     if(mode != Mode::analyzer) { // an analyzer action; it is absent from the other modes' schemas
       return std::unexpected(Error{.code = Code::invalid_argument, .message = "sim: single_sweep belongs to the analyzer", .id = action});
     }
-    armed_once = true; // acquire delivers the armed sweep
+    armed_once = true;
     return Values{};
   }
   if(action == "self_test") {
@@ -476,7 +472,7 @@ Value SimDevice::value_of(Id const &id) const {
     return Value{noise_floor_dbm(rbw_hz)};
   }
   if(id == "max_input_level") {
-    return Value{max_input_level_dbm}; // the plugin-side constant
+    return Value{max_input_level_dbm};
   }
   if(id == "enbw_ratio") {
     return Value{enbw_ratio};

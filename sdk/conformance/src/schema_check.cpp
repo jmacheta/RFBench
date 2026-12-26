@@ -1,5 +1,3 @@
-// Check 1: the schema of the device against the device model's rules, and the call that reads its level unit.
-
 #include <algorithm>
 #include <optional>
 #include <set>
@@ -23,25 +21,19 @@ using device::Parameter;
 using device::Schema;
 using device::Type;
 
-// One id of a tag and its unit: "*" when the unit varies, "" when the id has none.
+// The unit is "*" when it varies, "" when the id has none.
 struct IdRow {
   std::string_view id;
   std::string_view unit;
 };
 
-// One row of the tag table: the tag, the ids it may carry (indices are written [n], except the fixed trace[1]), and its
-// shapes_data (1 yes, 0 no, -1 set by the fixture, as ref_level is).
+// Indices are written [n], except the fixed trace[1]. shapes_data: 1 yes, 0 no, -1 set by the fixture.
 struct TagRow {
   std::string_view tag;
   std::vector<IdRow> ids;
   int shapes;
 };
 
-/**
- * The rows of the tag table, one per tag.
- *
- * @return the table, built once
- */
 std::vector<TagRow> const &tag_table() {
   static std::vector<TagRow> const table{
       {"iq.center", {{"iq.center", "Hz"}, {"rf.frequency", "Hz"}}, 1},
@@ -123,14 +115,7 @@ std::vector<TagRow> const &tag_table() {
   return table;
 }
 
-/**
- * The id with each index written as [n], so that trace[2].mode matches trace[n].mode. The index of trace[1] stays, because
- * the device model fixes that channel's ids.
- *
- * @param id the parameter's or action's id
- *
- * @return the id with its indices normalized
- */
+/** So that trace[2].mode matches trace[n].mode. trace[1] stays: the device model fixes that channel's ids. */
 std::string normalized(std::string_view id) {
   std::string out;
   while(!id.empty()) {
@@ -151,11 +136,6 @@ std::string normalized(std::string_view id) {
   return out;
 }
 
-/**
- * Checks the ranges, choices and columns of a parameter against its type.
- *
- * @param parameter the parameter to check
- */
 // NOLINTNEXTLINE(readability-function-cognitive-complexity): one check per field and type rule of the device model, read top to bottom
 void check_fields_fit_type(Parameter const &parameter) {
   bool const numeric = parameter.type == Type::integer || parameter.type == Type::real;
@@ -185,12 +165,7 @@ void check_fields_fit_type(Parameter const &parameter) {
   }
 }
 
-/**
- * Checks that a parameter's applies_when names another choice or boolean parameter and values it can hold.
- *
- * @param parameter the parameter to check
- * @param all the parameters it may name
- */
+/** It names another choice or boolean parameter and values that one can hold. */
 void check_applies_when(Parameter const &parameter, std::vector<Parameter> const &all) {
   if(!parameter.applies_when.has_value()) {
     return;
@@ -209,14 +184,7 @@ void check_applies_when(Parameter const &parameter, std::vector<Parameter> const
   }
 }
 
-/**
- * The schema of the device in one value of its mode parameter.
- *
- * @param fixture the offline device
- * @param mode the mode to enter
- *
- * @return the schema, or nothing when the device did not enter the mode, which is a failure
- */
+/** Nothing when the device did not enter the mode, which is a failure. */
 std::optional<Schema> schema_in_mode(Fixture const &fixture, std::string const &mode) {
   Session session{fixture, Check::schema, mode};
   if(!session.opened()) {
@@ -232,12 +200,6 @@ std::optional<Schema> schema_in_mode(Fixture const &fixture, std::string const &
   return session.schema();
 }
 
-/**
- * Compares the schema of every mode with its golden file.
- *
- * @param fixture the offline device
- * @param schema its schema after open
- */
 void check_golden_schemas(Fixture const &fixture, Schema const &schema) {
   if(fixture.golden.empty()) {
     return;
@@ -257,14 +219,7 @@ void check_golden_schemas(Fixture const &fixture, Schema const &schema) {
   }
 }
 
-/**
- * The unit of ref_level: the tag_value of the choice the device reports for unit.power, else the fixture's level unit.
- *
- * @param session the session of the check, which reads unit.power
- * @param schema the schema of the device
- *
- * @return the unit, or nothing when neither the schema nor the fixture gives one
- */
+/** From the choice the device reports for unit.power, else the fixture's level unit. */
 std::optional<std::string> level_unit(Session &session, Schema const &schema) {
   Parameter const *const parameter = device::find_parameter(schema.parameters, "unit.power");
   if(parameter == nullptr) {
@@ -275,7 +230,7 @@ std::optional<std::string> level_unit(Session &session, Schema const &schema) {
   }
   auto values = session.read({"unit.power"});
   if(!values.has_value() || values->empty() || !std::holds_alternative<std::string>(values->front().second)) {
-    // A replay holds no read of unit.power: the fixture's level unit stands in
+    // A replay holds no read of unit.power.
     return session.fixture().level_unit.has_value() ? std::optional<std::string>{session.fixture().level_unit->unit} : std::nullopt;
   }
   auto const &current = std::get<std::string>(values->front().second);
@@ -330,7 +285,7 @@ void check_schema(Fixture const &fixture) {
   }
 
   auto const &table = tag_table();
-  std::optional<std::optional<std::string>> ref_unit; // computed on first use: nullopt-of-optional means none
+  std::optional<std::optional<std::string>> ref_unit; // the inner one is empty when there is no unit
   for(auto const &parameter : schema.parameters) {
     if(parameter.tag.empty()) {
       continue;

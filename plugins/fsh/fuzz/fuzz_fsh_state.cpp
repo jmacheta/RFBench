@@ -1,5 +1,4 @@
-// Fuzz target: an FSH opened on a fake stream whose replies are the input (the first byte picks how many timeouts it
-// reports and which discards drop a line), then a fixed call sequence: schema, read, write, a marker run, and an acquire that stops after one frame.
+// The first byte picks how many timeouts the fake stream reports and which discards drop a line; the rest is its replies.
 #include "rfbench/plugins/fsh/fsh_device.hpp"
 #include "rfbench/test_support/fuzz_device.hpp"
 #include "rfbench/test_support/fuzz_stream.hpp"
@@ -23,7 +22,7 @@ constexpr double step_hz = 30e3;
 } // namespace
 
 extern "C" int LLVMFuzzerTestOneInput(std::uint8_t const *data, std::size_t size) {
-  std::string const text(data, data + size); // the input as bytes of text
+  std::string const text(data, data + size);
   if(size < 2) {
     return 0;
   }

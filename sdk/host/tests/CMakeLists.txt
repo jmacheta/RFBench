@@ -1,4 +1,4 @@
-# The test-only modules of the host tests: a directory of their own, so that `rfb` never loads them.
+# a directory of their own, so that rfb never loads them
 set(hosted "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/plugins")
 # HOSTED: its marker file puts it in a host, the sim module goes there by the tests' override
 rfbench_add_plugin(hostile SOURCES hostile_plugin.cpp OUTPUT_DIRECTORY "${hosted}" HOSTED)

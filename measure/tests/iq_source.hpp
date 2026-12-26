@@ -1,4 +1,3 @@
-// The IQ source of the tests of what is computed from IQ: a schema with one IQ stream, tones and consecutive blocks.
 #pragma once
 
 #include <cmath>
@@ -48,7 +47,7 @@ inline Samples tone(double amplitude, double offset, std::size_t count, std::siz
   return samples;
 }
 
-// The IQ source of a test: consecutive blocks with their sequence numbers and stream time.
+// Consecutive blocks with their sequence numbers and stream time.
 struct Source {
   std::uint64_t sequence = 0;
   double time = 0;

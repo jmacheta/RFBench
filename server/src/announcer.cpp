@@ -1,5 +1,3 @@
-// The answering side of server discovery: one thread on the discovery port.
-
 #include <chrono>
 #include <memory>
 #include <stop_token>

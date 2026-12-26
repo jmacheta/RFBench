@@ -1,5 +1,4 @@
-// The conformance suite on the LibreCAL's replayed sessions. A replay refuses any command the recording does not hold
-// next, so the write check opens the recording of its own sequence.
+// A replay refuses any command the recording does not hold next, so the write check opens the recording of its own sequence.
 
 #include <filesystem>
 #include <memory>

@@ -1,8 +1,6 @@
 <script lang="ts">
   import { resizeSizes } from "./lib/layout";
 
-  // The divider between two neighbours of a flex row or column: it drags with the pointer, moves with the arrow keys
-  // and a double click or Enter sets the parts equal. The sizes are the weights of all the parent's parts.
   let {
     row,
     sizes,
@@ -13,17 +11,17 @@
     onSizes,
     onReset = () => onSizes(sizes.map(() => sizes.reduce((sum, size) => sum + size, 0) / sizes.length)),
   }: {
-    row: boolean; // the parts lie side by side
+    row: boolean;
     sizes: number[];
-    index: number; // the part before the divider
-    mins: [number, number]; // the smallest size of the part before and after it, in CSS pixels
+    index: number;
+    mins: [number, number]; // of the part before and after, in CSS pixels
     label?: string;
-    total?: () => number; // the length the parts share; the parent's without its dividers by default
+    total?: () => number; // the parent's without its dividers by default
     onSizes: (sizes: number[]) => void;
     onReset?: () => void;
   } = $props();
 
-  /** The share of a step of the keyboard, of the whole; Shift takes the larger one. */
+  /** of the whole */
   const key_step = 0.02;
   const key_step_large = 0.1;
 

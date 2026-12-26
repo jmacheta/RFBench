@@ -1,9 +1,6 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { card, writeSettings, openGroup, OwnServer, showRail, tileEntry } from "./helpers";
 
-// The Traces section: a row for every line on the plot, derived traces, the device's own second trace, the split layout,
-// and the S-parameters of a network analyzer. Every test fails on a console error, a page error or an error banner.
-
 const server = new OwnServer(18850);
 const address = "sim:analyzer";
 
@@ -40,9 +37,7 @@ const tile = (page: Page): Locator => page.locator("section.tile").first();
 const plot = (page: Page): Locator => tile(page).locator(".plot-canvas");
 const line = (page: Page) => page.getByTestId("trace-provenance").first();
 
-/** One trace section of the chip, by its number. */
 const sect = (page: Page, id: number): Locator => traces(page).locator(`.sect[data-trace="${id}"]`);
-/** Opens the sim and the page on it, with the Traces key of its card pressed. */
 async function openTraces(page: Page): Promise<string> {
   const [device] = await server.open(address);
   await page.goto(`/#/device/${device}`);
@@ -63,7 +58,6 @@ test("a trace added to the plot is an average of the first, beside it, until its
   await expect(page.getByLabel("Source of Trace 3")).toHaveValue("trace[1]");
   await expect(plot(page)).toHaveAttribute("data-series", "2");
   await expect(line(page)).toContainText("T3 average");
-  // The device's trace keeps the device's own mode and detector.
   await sect(page, 1).locator(".shexpand").click();
   await expect(page.getByLabel("Detector of Trace 1")).toBeVisible();
   await expect(page.getByLabel("Mode of Trace 1")).toBeVisible();
@@ -88,7 +82,6 @@ test("an S-parameter can have a clear/write trace and an average, and one that i
   await expect(log).toHaveAttribute("data-channels", "S11,S11 avg 16");
   await page.getByLabel("Show S11", { exact: true }).uncheck();
   await expect(log).toHaveAttribute("data-channels", "S11 avg 16");
-  // The other traces stay as they are when the device measures more.
   await page.getByLabel("Measure S12").check();
   await expect(names).toHaveText(["S11", "S21", "S12", "S22", "S11 avg 16", "Time domain"]);
   await expect(traces(page).locator("[data-unmeasured]")).toHaveCount(0);
@@ -113,7 +106,6 @@ test("the device's second trace has a row, its switch turns it off, and the spli
   await (await tileEntry(page, 1, "One plot per trace")).click();
   await expect(plot(page)).toHaveCount(3);
   await expect(plot(page).first()).toHaveAttribute("data-series", "1");
-  // A drag selection on the first plot zooms it, and the others follow: the same x window.
   const first = plot(page).first();
   const before = await first.getAttribute("data-x-min");
   const box = (await first.boundingBox()) ?? { x: 0, y: 0, width: 0, height: 0 };
@@ -124,7 +116,6 @@ test("the device's second trace has a row, its switch turns it off, and the spli
   const last = plot(page).nth(2);
   await expect.poll(async () => last.getAttribute("data-x-min")).toBe(await first.getAttribute("data-x-min"));
   expect(await first.getAttribute("data-x-min")).not.toBe(before);
-  // The drag above hid the rail; the Traces chip lives in it.
   await showRail(page);
   await page.getByLabel("Show trace 3").uncheck();
   await expect(plot(page)).toHaveCount(2);

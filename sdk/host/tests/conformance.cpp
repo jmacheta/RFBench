@@ -1,5 +1,3 @@
-// The conformance suite on the sim analyzer and network analyzer, each in a plugin host.
-
 #include <vector>
 
 #include <gtest/gtest.h>

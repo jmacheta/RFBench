@@ -1,8 +1,4 @@
-/**
- * The device session store: everything the screen knows about one open device (schema, values, busy state,
- * operations, frames) in one object that every panel of the device shares, so the device is watched once however many
- * tiles show it. `SessionPool` counts the panels that hold a session.
- */
+/** One session a device for the page, so a device is watched once however many panels show it. */
 
 import { downloadBlob } from "./download";
 import { levelOffset, levelView, type LevelPoint, type LevelState } from "./level";
@@ -25,7 +21,6 @@ interface ValuesEvent {
   values: Record<string, JsonValue>;
 }
 
-/** The params of the `device.busy` event. */
 interface BusyEvent {
   device: string;
   busy: boolean;
@@ -33,7 +28,6 @@ interface BusyEvent {
   note?: string;
 }
 
-/** The params of the `device.recording` event: how far the device's IQ recording has come. */
 export interface RecordingState {
   device: string;
   name: string;
@@ -46,14 +40,12 @@ export interface RecordingState {
   limit_bytes?: number;
 }
 
-/** One entry of `devices.list`. */
 interface ListEntry {
   address: string;
   label?: string;
   serial?: string;
 }
 
-/** The params of the `operation.progress` event. */
 interface ProgressEvent {
   operation: string;
   fraction: number | null;
@@ -61,7 +53,6 @@ interface ProgressEvent {
   point?: LevelPoint; // of a level calibration
 }
 
-/** What a level calibration with a generator set by hand asks for. */
 export interface LevelPrompt {
   operation: string;
   frequency_hz: number;
@@ -69,7 +60,7 @@ export interface LevelPrompt {
   output: boolean;
 }
 
-/** A level calibration this window started: it lives here so the dialog finds it again after it was closed. */
+/** It lives here so the dialog finds it again after it was closed. */
 export interface LevelRun {
   operation: string | null;
   name: string;
@@ -80,16 +71,14 @@ export interface LevelRun {
   done: DoneEvent | null;
 }
 
-/** The params of the `operation.done` event. */
 export interface DoneEvent {
   operation: string;
   result?: Record<string, JsonValue>;
   error?: { code: string; message: string; target?: string };
-  // A calibration that could not put the devices back, whatever its outcome.
+  // Set when the devices could not be put back, whatever the outcome.
   restore_problem?: string;
 }
 
-/** The spurious search over all ranges this window started, and its `operation.done` with the time it came. */
 export interface SpurRun {
   operation: string | null;
   stream: string;
@@ -97,15 +86,12 @@ export interface SpurRun {
   ended: string; // ISO 8601, "" while it runs
 }
 
-/** The result entries of one `device.run` response. */
 interface RunResult {
   operation: string;
 }
 
-/** The `device.log` lines a session keeps. */
 const log_lines = 20;
 
-/** One operation that runs; the status strip shows its progress and its Cancel button. */
 export interface Running {
   label: string;
   fraction: number | null;
@@ -114,15 +100,6 @@ export interface Running {
   results?: SchemaParameter[]; // the action's, which name its result entries
 }
 
-/**
- * The result of a finished operation as text: every entry as `label value unit`, the label and unit from the action's
- * `results`.
- *
- * @param result the operation's result entries
- * @param declared the action's result parameters
- *
- * @return the text, `done` without entries
- */
 function formatResult(result: Record<string, JsonValue>, declared: SchemaParameter[] = []): string {
   const entries = Object.entries(result).map(([id, value]) => {
     const parameter = declared.find((entry) => entry.id === id);
@@ -135,12 +112,6 @@ function formatResult(result: Record<string, JsonValue>, declared: SchemaParamet
   return entries.length === 0 ? "done" : entries.join(", ");
 }
 
-/**
- * Downloads every `bytes` entry of a finished operation as a file named by the entry's id.
- *
- * @param event the done event
- * @param declared the action's result parameters
- */
 function saveFiles(event: DoneEvent, declared: SchemaParameter[] = []): void {
   for (const [id, value] of Object.entries(event.result ?? {})) {
     if (declared.find((entry) => entry.id === id)?.type === "bytes") {
@@ -149,16 +120,14 @@ function saveFiles(event: DoneEvent, declared: SchemaParameter[] = []): void {
   }
 }
 
-/** What the status strip says of a done event. */
 function doneText(event: DoneEvent, declared?: SchemaParameter[]): string {
   const outcome = event.error !== undefined ? (event.error.message === "" ? event.error.code : event.error.message) : formatResult(event.result ?? {}, declared);
   return event.restore_problem === undefined ? outcome : `${outcome}; the devices were not put back: ${event.restore_problem}`;
 }
 
-/** How long a write waits before the card says it is pending: shorter ones would only make the card jump. */
+/** A shorter write would only make the card jump. */
 const pending_after_ms = 300;
 
-/** One open device as the screen sees it. */
 export class DeviceSession {
   readonly client: ProtocolClient;
   readonly deviceId: string;
@@ -168,59 +137,49 @@ export class DeviceSession {
   units = $state<Record<string, string>>({});
   error = $state<string | null>(null);
   refreshing = $state(false);
-  // The `devices.list` entry; its address, label and serial give the device its display name.
   listed = $state<ListEntry | null>(null);
-  // The settings sequence of the last write; frames older than it are drawn greyed.
+  // Older frames are drawn greyed.
   lastWriteSequence = $state(0);
   busy = $state<{ until: string | null; note: string } | null>(null);
   now = $state(Date.now());
-  // Why the last Run/Stop or menu write was refused.
   commandError = $state<string | null>(null);
-  // The open keys of the device's card in the order they were opened, none by default: chip ids, measure, traces, markers.
+  // In the order they were opened: chip ids, measure, traces, markers.
   openKeys = $state<string[]>([]);
   readonly openGroups = $derived(this.openKeys.filter((key) => !layer_chips.includes(key)));
   readonly measureOpen = $derived(this.openKeys.includes("measure"));
   readonly tracesOpen = $derived(this.openKeys.includes("traces"));
   readonly markersOpen = $derived(this.openKeys.includes("markers"));
-  // The running sweep's progress (`device.progress`); a frame ends it.
+  // a frame ends it
   progress = $state<{ fraction: number | null; note: string } | null>(null);
   running = $state<Record<string, Running>>({});
-  // Since when the device has not answered (`device.unresponsive`); null while it answers.
+  // null while it answers
   unresponsive = $state<string | null>(null);
-  // The Run/Stop write under way: it can wait for the running sweep to end.
+  // It can wait for the running sweep to end.
   runPending = $state<boolean | null>(null);
-  // The labels of the field writes that have waited long enough to be told on the card.
   writing = $state<string[]>([]);
-  // The last lines the device logged (`device.log`), oldest first.
+  // oldest first
   log = $state<{ level: string; message: string }[]>([]);
-  // The IQ recording, running or the last one this window heard of.
   recording = $state<RecordingState | null>(null);
   operationStatus = $state<{ label: string; text: string; error: boolean } | null>(null);
-  // The level calibration of this receiver as the server tells it, and the run this window started.
   level = $state<LevelState | null>(null);
   levelRun = $state<LevelRun | null>(null);
   spurRun = $state<SpurRun | null>(null);
-  // The schema and values as the screen shows them: a calibrated receiver's reference level in dBm.
   readonly levelOffset = $derived(levelOffset(this.level));
   readonly shown = $derived(this.schema === null ? null : levelView(this.schema, this.values, this.levelOffset));
-  // The calibration this window started on this VNA: the module it uses, and its `operation.done` once it ended. It
-  // lives here so the dialog finds it again after it was closed.
+  // It lives here so the dialog finds it again after it was closed.
   calibration = $state<{ operation: string | null; ecal: string; done: DoneEvent | null } | null>(null);
-  // The manual calibration of this VNA as the server tells it, whoever started it, and why the last one ended.
+  // Whoever started it.
   manual = $state<ManualSession | null>(null);
   manualEnded = $state<string | null>(null);
-  // The last step this window measured, with its `operation.done` once it ended.
   manualStep = $state<{ operation: string | null; step: string; done: DoneEvent | null } | null>(null);
-  // The `device.run` requests under way: only then is an unknown operation's done event this device's.
+  // Only while a `device.run` waits is an unknown operation's done event this device's.
   private starting = 0;
 
   // Assigned in the constructor, after the ids they read.
   readonly deviceName: string;
-  // The writable boolean parameter tagged `spectrum.continuous` and the action tagged `spectrum.single_sweep`; the
-  // Run/Stop and Single buttons exist only for a schema that has them.
   readonly runParameter = $derived(runParameterOf(this.schema));
   readonly singleAction = $derived((this.schema?.actions ?? []).find((candidate) => candidate.tag === "spectrum.single_sweep") ?? null);
-  // Whether the device sweeps on its own; null when the schema has no such parameter or the value is not known yet.
+  // null when the schema has no such parameter or the value is not known yet
   readonly continuous = $derived.by(() => {
     const parameter = (this.schema?.parameters ?? []).find((candidate) => candidate.tag === "spectrum.continuous");
     const value = parameter === undefined ? undefined : this.values[parameter.id];
@@ -231,7 +190,7 @@ export class DeviceSession {
       return "";
     }
     if (this.busy.until === null) {
-      // No end in sight: the device waits for an external event and the note says which.
+      // The device waits for an external event and the note says which.
       return this.busy.note !== "" ? this.busy.note : "busy";
     }
     const end = Date.parse(this.busy.until);
@@ -242,11 +201,10 @@ export class DeviceSession {
   readonly stripVisible = $derived(this.busy !== null || Object.keys(this.running).length > 0 || this.writing.length > 0 || this.operationStatus !== null);
   readonly valueIds = $derived(Object.keys(this.values).sort());
 
-  // The device closed (`device.closed`) or this page left it: there is nothing left to unwatch.
+  // Closed or left: there is nothing left to unwatch.
   private closed = false;
   private readonly reviveListeners: (() => void)[] = [];
-  // The server queues an operation's `done` event before its `device.run` answer, so a fast operation can finish before
-  // its answer arrives; the ids seen done must not register afterwards.
+  // The done event is queued before the `device.run` answer; an id seen done must not register afterwards.
   private readonly shownComputed = new Map<string, number>(); // computed stream id → tiles showing it
   private readonly finished = new Set<string>();
   private readonly early = new Map<string, DoneEvent>();
@@ -255,10 +213,6 @@ export class DeviceSession {
   private viewers = 0; // the tiles drawing this device; without one it sends values only
   private ticker: ReturnType<typeof setInterval> | null = null;
 
-  /**
-   * @param client the protocol client
-   * @param deviceId the device id
-   */
   constructor(client: ProtocolClient, deviceId: string) {
     this.client = client;
     this.deviceId = deviceId;
@@ -267,15 +221,7 @@ export class DeviceSession {
     );
   }
 
-  /**
-   * Calls `listener` with every frame of a stream, as it arrives. A stopped device sends none, so a new listener (a
-   * tile of a changed layout) starts with the last one there was.
-   *
-   * @param stream the stream id
-   * @param listener the callback
-   *
-   * @return the function that removes it
-   */
+  /** A stopped device sends none, so a new listener starts with the last one there was. */
   onFrame(stream: string, listener: (frame: DecodedFrame) => void): () => void {
     const set = this.frameListeners.get(stream) ?? new Set();
     set.add(listener);
@@ -289,25 +235,15 @@ export class DeviceSession {
     };
   }
 
-  /** Calls `listener` each time the session starts over on a device that opened again. */
   onRevive(listener: () => void): void {
     this.reviveListeners.push(listener);
   }
 
-  /** Records the settings sequence of a write so the plots can grey older frames. */
   noteWrite = (sequence: number): void => {
     this.lastWriteSequence = sequence;
   };
 
-  /**
-   * Follows one write of a field: the card names it as pending once it has waited `pending_after_ms`, whether or not
-   * its chip is still open. Ending it takes the name away; a write refused while its field is gone is told in the
-   * card's status strip.
-   *
-   * @param label the field's label
-   *
-   * @return ends the write, with why it was refused when nobody else shows that
-   */
+  /** Named as pending after `pending_after_ms`, also when its chip is closed. */
   trackWrite = (label: string): ((refused?: string) => void) => {
     let shown = false;
     const timer = setTimeout(() => {
@@ -326,22 +262,17 @@ export class DeviceSession {
     };
   };
 
-  /** Opens or closes a key of the card; the others stay as they are. */
   toggleKey = (key: string): void => {
     this.openKeys = this.openKeys.includes(key) ? this.openKeys.filter((open) => open !== key) : [...this.openKeys, key];
   };
 
-  /** Closes the key opened last, as Escape does on an analyzer's menu. */
   closeLastKey = (): void => {
     this.openKeys = this.openKeys.slice(0, -1);
   };
 
-  /**
-   * Sends the delivery mode of every stream: each trace stream of the device "latest", a stream the server computes
-   * from IQ only while a tile shows it, every other stream none.
-   */
+  /** A stream computed from IQ only while a tile shows it. */
   private watchStreams(): void {
-    // A closed device: the session no longer has it open, and the server would refuse the watch.
+    // The server would refuse the watch of a closed device.
     if (this.closed || this.schema === null) {
       return;
     }
@@ -355,11 +286,7 @@ export class DeviceSession {
     });
   }
 
-  /**
-   * Asks for the device's frames while a tile draws it.
-   *
-   * @return gives the request up again
-   */
+  /** The returned function gives the request up. */
   showFrames(): () => void {
     this.viewers += 1;
     if (this.viewers === 1) {
@@ -373,13 +300,7 @@ export class DeviceSession {
     };
   }
 
-  /**
-   * Asks for a computed stream while a tile shows it.
-   *
-   * @param stream the computed stream's id
-   *
-   * @return gives the request up again
-   */
+  /** The returned function gives the request up. */
   showComputed(stream: string): () => void {
     const count = this.shownComputed.get(stream) ?? 0;
     this.shownComputed.set(stream, count + 1);
@@ -395,11 +316,10 @@ export class DeviceSession {
     };
   }
 
-  /** Starts watching: subscribes to the device's events and asks the server for its schema, values and frames. */
   start(): void {
     const client = this.client;
     const deviceId = this.deviceId;
-    // The subscriptions live as long as the session, which lives as long as the page.
+    // The subscriptions live as long as the page.
     client.on("device.schema", (params) => {
       const event = params as SchemaEvent;
       if (event.device !== deviceId) {
@@ -527,11 +447,7 @@ export class DeviceSession {
     this.bootstrap();
   }
 
-  /**
-   * Watches the device and reads what it is called.
-   *
-   * @param revived true when the device had closed; a refused watch then leaves the session closed instead of an error
-   */
+  /** With `revived` a refused watch leaves the session closed instead of an error. */
   private bootstrap(revived = false): void {
     const client = this.client;
     const deviceId = this.deviceId;
@@ -541,7 +457,6 @@ export class DeviceSession {
         this.error = errorMessage(reason);
       }
     });
-    // The label and serial that name the device come from devices.list.
     client
       .request<{ devices: (ListEntry & { device: string })[] }>("devices.list")
       .then((result) => {
@@ -556,22 +471,18 @@ export class DeviceSession {
       });
   }
 
-  /** Whether the device closed and the session has not seen it open again. */
   get isClosed(): boolean {
     return this.closed;
   }
 
-  /**
-   * A closed device may open again under the same id: this watches it anew and clears the closed state; a refused watch
-   * means it is not open yet, and the session stays closed.
-   */
+  /** A closed device may open again under the same id; a refused watch means it is not open yet. */
   revive(): void {
     if (!this.closed) {
       return;
     }
     this.closed = false;
     this.error = null;
-    // The device opened anew: its settings sequence starts over, and the server holds nothing of the old one.
+    // The settings sequence starts over, and the server holds nothing of the old device.
     this.lastWriteSequence = 0;
     this.lastFrames.clear();
     this.progress = null;
@@ -583,12 +494,12 @@ export class DeviceSession {
     this.bootstrap(true);
   }
 
-  /** After a `device.close` that left the device open for others: the server dropped this page's watch, the next panel watches again. */
+  /** For a `device.close` that left the device open for others: the server dropped this page's watch. */
   leave(): void {
     this.closed = true;
   }
 
-  /** After a `device.closed`: asks the server whether the id is open again, as it is when another client reopened it at once. */
+  /** Another client may have reopened it at once. */
   private reviveIfOpen(): void {
     this.client
       .request<{ devices: { device: string }[] }>("devices.list")
@@ -602,7 +513,6 @@ export class DeviceSession {
       });
   }
 
-  /** Sets the busy state; the countdown ticks every second while an end is in sight. */
   private setBusy(busy: { until: string | null; note: string } | null): void {
     this.busy = busy;
     if (this.ticker !== null) {
@@ -657,12 +567,6 @@ export class DeviceSession {
     this.operationStatus = { label: held.label, text, error: event.error !== undefined };
   }
 
-  /**
-   * Sends `device.run` and records the operation, so that its progress and its done find it.
-   *
-   * @param action the action to run
-   * @param arguments_ the action's arguments; empty when the action takes none
-   */
   async runAction(action: ActionModel, arguments_: Record<string, JsonValue> = {}): Promise<void> {
     this.starting += 1;
     try {
@@ -683,18 +587,10 @@ export class DeviceSession {
     }
   }
 
-  /** Whether a calibration this window started on the device is under way. */
   get calibrating(): boolean {
     return (this.calibration !== null && this.calibration.done === null) || (this.manualStep !== null && this.manualStep.done === null);
   }
 
-  /**
-   * Sends `calibration.run`, or `calibration.detect`, for this VNA; its progress shows in the status strip like an action's. A refusal rejects.
-   *
-   * @param ecal the module's device id
-   * @param params the request's fields beside `device` and `ecal`
-   * @param detect true to find the ports only
-   */
   async startCalibration(ecal: string, params: Record<string, unknown>, detect = false): Promise<void> {
     this.calibration = { operation: null, ecal, done: null };
     this.operationStatus = null;
@@ -710,11 +606,6 @@ export class DeviceSession {
     }
   }
 
-  /**
-   * Sends `calibration.level.run`; its progress shows in the status strip and in the dialog. A refusal rejects.
-   *
-   * @param params the request's fields beside `device`
-   */
   async startLevel(params: Record<string, unknown> & { name: string; check?: boolean }): Promise<void> {
     this.levelRun = { operation: null, name: params.name, started: Date.now(), check: params.check === true, points: [], prompt: null, done: null };
     this.operationStatus = null;
@@ -728,12 +619,6 @@ export class DeviceSession {
     }
   }
 
-  /**
-   * Sends `spurious.run`; its progress shows in the status strip and in the range table. A refusal rejects.
-   *
-   * @param stream the spectrum stream to search
-   * @param params the request's fields beside `device` and `stream`
-   */
   async startSpurious(stream: string, params: Record<string, unknown>): Promise<void> {
     this.spurRun = { operation: null, stream, done: null, ended: "" };
     this.operationStatus = null;
@@ -747,12 +632,6 @@ export class DeviceSession {
     }
   }
 
-  /**
-   * Sends `calibration.manual.measure` for one step; its progress shows in the status strip. A refusal rejects.
-   *
-   * @param step the step id
-   * @param title the step in words
-   */
   async measureStep(step: string, title: string): Promise<void> {
     this.manualStep = { operation: null, step, done: null };
     this.operationStatus = null;
@@ -766,22 +645,13 @@ export class DeviceSession {
     }
   }
 
-  /**
-   * Asks the server to cancel a running operation; its done event then reports it as cancelled.
-   *
-   * @param operation the operation id
-   */
   cancelOperation(operation: string): void {
     this.client.request("operation.cancel", { operation }).catch((reason: unknown) => {
       this.operationStatus = { label: this.running[operation]?.label ?? operation, text: errorMessage(reason), error: true };
     });
   }
 
-  /**
-   * Starts or stops the continuous sweep; the shown frames stay as they are (the write does not grey them).
-   *
-   * @param run true to sweep continuously, false to stop
-   */
+  /** The shown frames are not greyed. */
   async setContinuous(run: boolean): Promise<void> {
     const parameter = this.runParameter;
     if (parameter === null) {
@@ -797,21 +667,12 @@ export class DeviceSession {
     this.runPending = null;
   }
 
-  /**
-   * Writes one parameter; a `rejected` outcome throws with the plugin's message, as an error response does.
-   *
-   * @param id the parameter id
-   * @param value the value to write
-   */
+  /** A `rejected` outcome throws, as an error response does. */
   async write(id: string, value: unknown): Promise<void> {
     await this.writeAll([[id, value]]);
   }
 
-  /**
-   * Writes several parameters in one request, in order; the first `rejected` outcome throws as `write` does.
-   *
-   * @param changes the parameter ids and values
-   */
+  /** In order; the first `rejected` outcome throws as `write` does. */
   async writeAll(changes: [string, unknown][]): Promise<void> {
     const response = await this.client.request<{ results?: { outcome: string; message?: string }[] }>("device.write", {
       device: this.deviceId,
@@ -823,7 +684,7 @@ export class DeviceSession {
     }
   }
 
-  /** Runs the `single_sweep` action when the schema has one (the Single button); a continuous sweep stops first, so one sweep stays. */
+  /** A continuous sweep stops first, so one sweep stays. */
   async runSingle(): Promise<void> {
     if (this.singleAction !== null) {
       if (this.continuous === true) {
@@ -833,7 +694,6 @@ export class DeviceSession {
     }
   }
 
-  /** Reads every value from the device. */
   async refresh(): Promise<void> {
     this.refreshing = true;
     this.error = null;
@@ -847,33 +707,19 @@ export class DeviceSession {
   }
 }
 
-/**
- * The sessions of one page, one per device. A session stays when its last panel goes: unwatching would make the server
- * drop this client's traces, markers, limits and memories.
- */
+/** A session outlives its panels: unwatching would drop this client's traces, markers, limits and memories. */
 export class SessionPool {
   private readonly entries = new Map<string, DeviceSession>();
   private readonly client: ProtocolClient;
 
-  /**
-   * @param client the protocol client
-   */
   constructor(client: ProtocolClient) {
     this.client = client;
   }
 
-  /**
-   * The session of a device, started when it is the first panel to ask for it.
-   *
-   * @param deviceId the device id
-   *
-   * @return the shared session
-   */
   acquire(deviceId: string): DeviceSession {
     let session = this.entries.get(deviceId);
     if (session === undefined) {
-      // The session's deriveds must not belong to whichever effect or component asks first: that owner's teardown would
-      // freeze them, so they get a root of their own.
+      // In a root of their own: the teardown of the component that asks first would freeze the deriveds.
       let made: DeviceSession | undefined;
       $effect.root(() => {
         made = new DeviceSession(this.client, deviceId);
@@ -887,22 +733,10 @@ export class SessionPool {
     return session;
   }
 
-  /**
-   * The session of a device when one was made.
-   *
-   * @param deviceId the device id
-   *
-   * @return the session, or undefined
-   */
   peek(deviceId: string): DeviceSession | undefined {
     return this.entries.get(deviceId);
   }
 
-  /**
-   * The number of sessions that run, for the tests.
-   *
-   * @return the count
-   */
   get size(): number {
     return this.entries.size;
   }

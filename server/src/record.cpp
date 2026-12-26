@@ -1,6 +1,3 @@
-// The IQ recordings: record.start and record.stop on an open device, the frames handed to its recorder, the
-// device.recording event, and the list and deletion of the recordings in the data directory.
-
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
@@ -18,14 +15,14 @@
 namespace rfbench::server {
 namespace {
 
-// The limit of a record.start that names none.
+// for a record.start that names none
 constexpr double default_record_seconds = 10;
 // Far above any limit a disk takes; a larger one is a mistake.
 constexpr double max_record_limit = 1e15;
 
 std::filesystem::path recordings_directory() { return user_data_directory("recordings"); }
 
-// The limit a record.start asks for, or why it is none.
+// Or why it is none.
 std::optional<std::string> limit_of(nlohmann::json const &params, RecordLimit &limit) {
   auto const seconds = params.find("seconds");
   auto const bytes = params.find("bytes");
@@ -73,7 +70,6 @@ std::string recording_name(std::filesystem::path const &directory, std::string c
   return unused;
 }
 
-// One entry of recordings.list.
 nlohmann::json listed_recording(std::filesystem::path const &directory, std::string const &name) {
   nlohmann::json listed{{"name", name}, {"address", device::recording_address(name)}};
   auto const recording = device::read_recording(directory, name);
@@ -207,7 +203,7 @@ void DeviceManager::Impl::do_record_stop(ClientId const &client, std::weak_ptr<C
       }
       DeviceEntry const &entry = **found;
       if(entry.recording) {
-        entry.recorder->stop("stopped"); // the writer ends; its last device.recording says so
+        entry.recorder->stop("stopped"); // the writer's last device.recording says so
       }
       return queue_answer(queue_of(who), client, id, nlohmann::json::object(), log);
     }();
@@ -215,7 +211,7 @@ void DeviceManager::Impl::do_record_stop(ClientId const &client, std::weak_ptr<C
   write_answer(answered);
 }
 
-// The recorder of an entry whose runner is closed: taken out under the lock, ended and joined without it.
+// Taken out under the lock, ended and joined without it.
 void DeviceManager::Impl::drop_recorder(DeviceEntry &entry) {
   std::shared_ptr<Recorder> gone;
   {
@@ -224,7 +220,7 @@ void DeviceManager::Impl::drop_recorder(DeviceEntry &entry) {
   }
 }
 
-// recordings.list reads every metadata file, so it runs on the worker pool.
+// Reads every metadata file, so it runs on the worker pool.
 void DeviceManager::Impl::do_recordings_list(std::weak_ptr<Client> const &who, nlohmann::json const &id, RequestLog const &log) {
   post([this, who, id, log] {
     auto const directory = recordings_directory();
@@ -242,7 +238,7 @@ void DeviceManager::Impl::do_recordings_list(std::weak_ptr<Client> const &who, n
   });
 }
 
-// Whether a device writes the recording of this name; the mutex must be held.
+// The mutex must be held.
 bool DeviceManager::Impl::being_recorded(std::string const &name) const {
   return std::ranges::any_of(devices, [&](auto const &held) { return held.second->recording && held.second->recorder->name() == name; });
 }

@@ -1,5 +1,3 @@
-// The spectrum of IQ: levels and frequencies of synthetic tones and noise, the restarts and the computed stream.
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -186,7 +184,7 @@ TEST(IqSpectrumStream, AtMostThirtyUpdatesPerSecondOfStreamTime) {
   EXPECT_GE(frames.size(), 27U);
 }
 
-// Half an FFT of a tone at +100 kHz, then a change, then a tone at -100 kHz: the old samples never reach a frame.
+// Half an FFT of a tone at +100 kHz, then a change, then a tone at -100 kHz.
 TEST(IqSpectrumStream, NoFftMixesSamplesAcrossAChange) {
   struct Change {
     char const *name;

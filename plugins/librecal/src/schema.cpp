@@ -1,5 +1,3 @@
-// The schema of the LibreCAL: a standard per port, the temperature control's state and the coefficient tables.
-
 #include "librecal_internal.hpp"
 
 #include "rfbench/device/helpers.hpp"

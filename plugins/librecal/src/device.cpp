@@ -1,6 +1,5 @@
-// The protocol and the device calls: one command line, one reply line (a coefficient file: START, the file, END).
-// Only queries, `:PORT` and nothing else are ever sent: the commands that change coefficients, the temperature target,
-// the date, the factory storage or the firmware have no code here.
+// Only queries and `:PORT` are ever sent: the commands that change coefficients, the temperature target, the date, the factory
+// storage or the firmware have no code here.
 
 #include "librecal_internal.hpp"
 
@@ -50,7 +49,6 @@ std::vector<std::string> split(std::string_view text, char separator) {
   return parts;
 }
 
-// The port a `port[n].standard` id names, nullopt for any other id.
 std::optional<std::size_t> port_of(std::string_view id) {
   constexpr std::string_view prefix = "port[";
   constexpr std::string_view suffix = "].standard";
@@ -60,7 +58,7 @@ std::optional<std::size_t> port_of(std::string_view id) {
   return number<std::size_t>(id.substr(prefix.size(), id.size() - prefix.size() - suffix.size()));
 }
 
-// The choice id of a `:PORT?` reply: `OPEN`, `SHORT`, `LOAD`, `NONE` or `THROUGH <dest>`.
+// `OPEN`, `SHORT`, `LOAD`, `NONE` or `THROUGH <dest>`
 std::optional<std::string> standard_of(std::string_view reply) {
   constexpr std::string_view through = "THROUGH ";
   if(reply.starts_with(through)) {
@@ -75,7 +73,6 @@ std::optional<std::string> standard_of(std::string_view reply) {
   return std::nullopt;
 }
 
-// The `:PORT <p>` argument of a choice id.
 std::string argument_of(std::string_view standard) {
   constexpr std::string_view through = "through";
   if(standard.starts_with(through)) {
@@ -86,7 +83,7 @@ std::string argument_of(std::string_view standard) {
   return word;
 }
 
-// The file name of a table id: `coefficients.p12_through` -> `P12_THROUGH`.
+// `coefficients.p12_through` -> `P12_THROUGH`
 std::string file_of(std::string_view id) {
   std::string name{id.substr(id.find('.') + 1)};
   std::ranges::transform(name, name.begin(), [](char byte) { return byte >= 'a' && byte <= 'z' ? static_cast<char>(byte - 'a' + 'A') : byte; });
@@ -289,7 +286,7 @@ Result<void> LibreCalDevice::open(Host &host, Progress &progress) {
 }
 
 Result<Values> LibreCalDevice::read(std::span<Id const> ids, Progress &progress) {
-  // A read of every value reports the tables read so far: all of them together take seconds.
+  // All tables together take seconds, so each is reported as it comes.
   std::vector<Id> wanted{ids.begin(), ids.end()};
   bool const everything = wanted.empty();
   if(everything) {
@@ -324,7 +321,7 @@ Result<Values> LibreCalDevice::read(std::span<Id const> ids, Progress &progress)
 // NOLINTNEXTLINE(readability-function-cognitive-complexity): one pass over the entries, then one read-back
 Result<WriteReport> LibreCalDevice::write(Values const &changes, Progress &progress) {
   WriteReport report;
-  report.settings_sequence = 1; // no parameter shapes data: there is none
+  report.settings_sequence = 1; // no parameter shapes data
   auto const before = standards;
   std::vector<std::size_t> sent; // the results of the ports a command was sent for
   for(auto const &[id, value] : changes) {
@@ -389,7 +386,7 @@ Result<Values> LibreCalDevice::run(Id const &action, Values const & /*arguments*
   return std::unexpected(Error{.code = Code::invalid_argument, .message = "librecal: unknown action " + action, .id = action});
 }
 
-// The idle read pass: the front buttons switch standards and the temperature moves. There are no frames.
+// The front buttons switch standards and the temperature moves. There are no frames.
 Result<void> LibreCalDevice::acquire(Sink &sink) {
   Values changed;
   for(Parameter const &entry : current_schema.parameters) {

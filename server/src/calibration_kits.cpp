@@ -1,5 +1,4 @@
-// The user's mechanical calibration kits: one file in the data directory holds them all, each as the protocol gives it,
-// with the units printed on kits and Touchstone standards as their file's text.
+// One file holds them all, with the units printed on kits; Touchstone standards as their file's text.
 
 #include <algorithm>
 #include <array>
@@ -27,7 +26,7 @@ constexpr double pico = 1e-12;
 
 std::filesystem::path kits_path() { return user_data_directory("calibration_kits") / "kits.json"; }
 
-// The number fields of a standard by their names, and what one unit of each is in SI.
+// What one unit of each field is in SI.
 std::expected<void, std::string> read_field(measure::KitStandard &out, std::string_view standard, std::string const &key, double value) {
   constexpr std::array<std::pair<std::string_view, double>, 4> capacitance{{{"c0", 1e-15}, {"c1", 1e-27}, {"c2", 1e-36}, {"c3", 1e-45}}};
   constexpr std::array<std::pair<std::string_view, double>, 4> inductance{{{"l0", 1e-12}, {"l1", 1e-24}, {"l2", 1e-33}, {"l3", 1e-42}}};
@@ -93,7 +92,6 @@ std::expected<measure::KitStandard, std::string> standard_of(json const &kit, ch
   return out;
 }
 
-// The kit a JSON object describes, or what is wrong with it.
 std::expected<measure::Kit, std::string> kit_of(json const &from) {
   if(!from.is_object()) {
     return std::unexpected("a kit is an object");
@@ -115,7 +113,7 @@ std::expected<measure::Kit, std::string> kit_of(json const &from) {
   return kit;
 }
 
-// The kits of the file; none without one, a refusal for a file that is not one.
+// None without a file, a refusal for one that is not a kits file.
 std::expected<json, Refusal> read_kits() {
   std::error_code missing;
   if(!std::filesystem::exists(kits_path(), missing)) {

@@ -1,8 +1,6 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
 
-  // A button that opens a small panel under it: the platform's popover, so Escape and a press outside close it and the
-  // focus order stays. The content gets the function that closes it.
   let {
     label,
     text,
@@ -11,11 +9,11 @@
     offline = false,
     children,
   }: {
-    label: string; // the accessible name of the panel, and the button's tooltip
+    label: string;
     text: string;
-    name?: string; // the button's accessible name where its text is only a sign
+    name?: string; // where the button's text is only a sign
     primary?: boolean;
-    offline?: boolean; // the button stays usable without the server (lib/offline.ts)
+    offline?: boolean; // usable without the server (lib/offline.ts)
     children: Snippet<[close: () => void]>;
   } = $props();
 
@@ -61,7 +59,6 @@
     flex-direction: column;
     gap: 2px;
   }
-  /* The entries read as a list, not as a stack of boxes. */
   .popup :global(button:not([aria-pressed="true"])) {
     width: 100%;
     text-align: left;

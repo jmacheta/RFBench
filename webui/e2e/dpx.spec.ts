@@ -1,7 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { card, openGroup, OwnServer, showRail } from "./helpers";
 
-// The sim's DPX mode: the persistence and spectrogram views a two-dimensional stream gets, on a server of this spec's own.
 const server = new OwnServer(19220);
 const address = "sim:analyzer";
 
@@ -14,7 +13,7 @@ async function setMode(page: Page, mode: string): Promise<void> {
   await page.getByLabel("Mode", { exact: true }).selectOption(mode);
 }
 
-/** The number of distinct colours of a canvas: an image that was painted has many. */
+/** An image that was painted has many. */
 const colours = (page: Page, selector: string): Promise<number> =>
   page.locator(selector).first().evaluate((canvas: HTMLCanvasElement) => {
     const data = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height).data;
@@ -27,7 +26,7 @@ test("DPX mode shows the persistence with its traces and markers and the spectro
   await showRail(page);
   await setMode(page, "dpx");
 
-  // Two stacked tiles: the persistence over the spectrogram, chosen by the streams' shapes.
+  // the persistence over the spectrogram, chosen by the streams' shapes
   const view = (tile: number) => page.getByRole("combobox", { name: `View of tile ${tile}` });
   await expect(view(1)).toHaveValue("persistence|persistence");
   await expect(view(2)).toHaveValue("spectrogram|spectrogram");
@@ -41,7 +40,7 @@ test("DPX mode shows the persistence with its traces and markers and the spectro
   await expect(page.locator("canvas[data-spectrogram]")).toHaveAttribute("data-rows", "20");
   await expect.poll(() => colours(page, "canvas[data-spectrogram]")).toBeGreaterThan(5);
 
-  // The menu on the persistence puts a marker on the trace. Escape closes the chip, then the rail.
+  // Escape closes the chip, then the rail.
   await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
   await first.locator(".u-over").click({ button: "right", position: { x: 200, y: 50 } });

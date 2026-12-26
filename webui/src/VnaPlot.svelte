@@ -25,8 +25,6 @@
   import { drawnMemories, drawnTraces, markerTraceNo, nameOf, traceOfMarker } from "./lib/traces";
   import { all_channels, buildLines, delayRange, isTransmission, magnitudeDb, memoryLines as linesOfMemory, roundedRange, markersOnChannel, shownChannels, timeAxis, timeResponse, type Format, type Line } from "./lib/vna";
 
-  // The cartesian S-parameter views: log magnitude, phase, magnitude with phase on a second axis, VSWR, return loss,
-  // group delay and the time domain of the tile's channel(s); the format is the view id.
   let {
     session,
     stream,
@@ -43,7 +41,6 @@
     view: string;
   } = $props();
 
-  /** The gate's drawn interval and the faults' marks of the time domain view. */
   interface GateArt {
     start: number;
     stop: number;
@@ -55,11 +52,10 @@
   }
 
   const format = $derived(view.replace(/^vna_/, "") as Format);
-  /** What the y axis of a format shows, where its unit does not tell it. */
+  /** where the unit does not tell it */
   const axis_names: Partial<Record<Format, string>> = { logmag: "Magnitude", magphase: "Magnitude", returnloss: "Return loss", vswr: "VSWR", delay: "Group delay", time: "Magnitude" };
   const colorOf = (line: Line): string => `--uplot-trace-${line.color}`;
   const channels = $derived(stream.channels ?? []);
-  // Magnitude with phase draws one channel on two axes; the other formats may draw every channel.
   const allowAll = $derived(format !== "magphase");
   const shown = $derived(shownChannels(settings, channels, format === "magphase" || format === "delay", allowAll));
   const unwrap = $derived(settings.unwrap === true);
@@ -70,37 +66,29 @@
   let container = $state<HTMLDivElement | null>(null);
   let plot: uPlot | null = null;
   let plotKey = "";
-  // The data's x extent the plot was last fitted to. A change of it (a span or centre write) refits and drops the zoom;
-  // between two such changes a drag-zoomed window survives the frames that follow.
+  // A change of the data's window refits and drops the zoom; the frames between keep it.
   let fittedX: [number, number] | null = null;
   let observer: ResizeObserver | null = null;
   const tileId = getContext<string>("tileId");
   let control = $state<AxisControl | null>(null);
   let control2 = $state<AxisControl | null>(null);
-  // The y units of the drawn scales, for the handles and the stored ranges.
   let units = $state({ y: "", y2: "" });
-  // The ranges the scales take on the next redraw; the range functions of the plot read them.
   let ranges: { y: { min: number; max: number } | null; y2: { min: number; max: number } | null } = { y: null, y2: null };
   let lines: Line[] = [];
   let memoryLines: Line[] = [];
   let memoryNames: { name: string; x: number; y: number }[] = [];
   let xValues = new Float64Array(0);
   let xUnit = "";
-  // The time domain view's x axis display prefix: the ticks and label read `20 ns`, the values stay in raw s or m so
-  // the readout, the fault marks and the specs' x attributes keep the server's unit.
+  // The values stay in s or m; only the ticks and the label take the prefix.
   let timeAxisScale = { factor: 1, unit: "" };
   let readout = $state("");
-  // The ranges a fit of the sweep on screen gives.
   let fit: () => { y: Range | null; y2: Range | null } = () => ({ y: null, y2: null });
 
   const stale = $derived(isStale(frame?.header.settings_sequence ?? 0, session.lastWriteSequence));
   const provenanceText = $derived(frame === null ? "" : plotProvenance(frame.header.provenance, schema));
 
-  // The layer-2 markers of this stream and the plot interaction: a drag or the keyboard moves a marker. The plot's corner
-  // lists the stream's markers beside the cursor readout, in the view's format of the server's point formats.
   const measure = $derived(measureOf(session));
   const streamId = $derived(stream.id);
-  // A tile of one S-parameter reads every marker on it; a tile of several reads each on its own and names it.
   const readouts = $derived.by(() => {
     const held = measureOfFrame(frame)?.markers ?? [];
     const only = shown.length === 1 ? shown[0] : null;
@@ -113,47 +101,33 @@
     });
   });
   const corner = $derived(cornerRows(readouts, frame?.header.x.unit ?? "", measure.active(streamId), frameStep(frame), format).map((row, at) => (shown.length > 1 ? { ...row, extra: `${readouts[at].channel.toUpperCase()} ${row.extra}` } : row)));
-  // The limit lines' verdict reaches the VNA views too: the corner's worst margin beside the markers.
   const limitCorner = $derived(worstLimit(measureOfFrame(frame)?.limits));
-  // The time domain view's notice: the transform's refusal as the view's empty-state text under the plot, and its
-  // warnings in the readout corner.
   const timeNotice = $derived(format === "time" ? timeDomainNotice(measureOfFrame(frame)) : { reason: "", warnings: [] });
-  // The full provenance of the shown frame behind its own toggle in the caption.
   let showProvenance = $state(false);
   let markerPoints: { id: string; x: number }[] = [];
-  // The drawn limit lines and ripple brackets of the view's format, rebuilt with every frame.
   let limitArt: { id: string; values: number[]; color: string; failing?: Failing }[] = [];
   let rippleArt: { id: string; label: string; bands: { from: number; to: number; passed: boolean | null }[] }[] = [];
-  // The time domain view's gate interval and fault marks, rebuilt with every frame.
   let gateArt: GateArt | null = null;
   let faultArt: FaultArt[] = [];
-  // Whether a corner badge stands over the plot's top-left, so the fault labels' rows start below it.
   let badgesShown = $state(false);
 
-  /**
-   * Notes whether any corner badge stands, from the badges' own state.
-   *
-   * @param visible true while a badge shows
-   */
   function onBadgesVisible(visible: boolean): void {
     badgesShown = visible;
   }
-  // The time domain view's two switches: the x axis in metres from the server's distance grid, and a band-pass
-  // response in dB re full reflection instead of linear. A low-pass response stays linear — its ρ can be negative.
+  // A low-pass response stays linear: its ρ can be negative.
   const timeDomain = $derived(measure.of(streamId).time_domain);
   const timeDistance = $derived(settings.time_distance === true);
   const timeDb = $derived(settings.time_db === true && timeDomain?.mode === "bandpass");
   let dragId = "";
   let downClientX = 0;
   let dragged = false;
-  // The drag-zoomed x window and the plot area's left edge, null while the whole sweep shows.
+  // `left` is the plot area's left edge.
   let zoom = $state.raw<{ min: number; max: number; left: number; hz: boolean } | null>(null);
 
   function resetZoom(): void {
     plot?.setScale("x", { min: xValues[0], max: xValues[xValues.length - 1] });
   }
 
-  /** Follows the x scale: whether a drag zoomed it. */
   function onScale(u: uPlot, key: string): void {
     const { min, max } = u.scales.x;
     if (key !== "x" || min === undefined || max === undefined) {
@@ -163,7 +137,6 @@
     zoom = min <= xValues[0] + slack && max >= xValues[xValues.length - 1] - slack ? null : { min: frameX(min, xUnit), max: frameX(max, xUnit), left: u.over.offsetLeft, hz: xUnit === "Hz" };
   }
 
-  /** The frame's x value under a pointer event, in the frame's x unit, or null outside the plot area. */
   function frameXAt(event: MouseEvent): number | null {
     if (plot === null) {
       return null;
@@ -178,7 +151,7 @@
   }
 
   function markerAt(event: MouseEvent): string {
-    // The time domain view draws no marker: its x is a time or a distance, not the marker's frequency.
+    // The x of a time domain view is no frequency.
     if (format === "time") {
       return "";
     }
@@ -189,7 +162,7 @@
       return "";
     }
     const spacing = (xs[xs.length - 1] - xs[0]) / (xs.length - 1);
-    // A marker is a vertical line, so only x matters; the hit area is at least 8 px wide.
+    // A marker is a vertical line, so only x matters.
     const hit = Math.max((8 * (xs[xs.length - 1] - xs[0])) / plot.bbox.width, spacing);
     let best = "";
     let bestDistance = hit;
@@ -206,11 +179,9 @@
     return best;
   }
 
-  /** A right click or the context-menu key; the time domain view draws no marker and its x is no frequency. */
   function onContextMenu(event: MouseEvent): void {
     const markable = format !== "time";
     const hit = markerAt(event);
-    // A marker of one of the drawn traces stays on it; another one comes to the tile's S-parameter, as a new one does.
     const settings = measure.of(streamId);
     const live = traceOfMarker(frame, settings.markers.find((marker) => marker.id === hit), settings.traces, channels, shown);
     void menu?.open(event, {
@@ -231,8 +202,7 @@
     downClientX = event.clientX;
     dragged = false;
     dragId = markerAt(event);
-    // A drag that starts on a marker moves the marker: uPlot's drag zoom stays off for the gesture, because its moves
-    // read drag.x live, and the next pointer down decides it again.
+    // uPlot reads drag.x live, so its zoom stays off for the whole gesture.
     if (plot !== null && plot.cursor.drag !== undefined) {
       plot.cursor.drag.x = dragId === "";
     }
@@ -257,13 +227,11 @@
       }
       return;
     }
-    // The cursor shows a marker under the pointer is draggable.
     if (container !== null) {
       container.style.cursor = markerAt(event) === "" ? "" : "grab";
     }
   }
 
-  // A click only picks a marker (on the press); it never places or moves one.
   function onPointerUp(): void {
     dragId = "";
     if (container !== null) {
@@ -279,7 +247,6 @@
     try {
       await session.client.request("device.write", { device: session.deviceId, changes: [[parameter.id, x]] });
     } catch {
-      // a refused write needs no banner here
     }
   }
 
@@ -343,9 +310,7 @@
     const live = drawnTraces(current, traces, measure.hidden[streamId] ?? [], channels).filter((trace) => shown.includes(trace.source));
     const time = format === "time" ? (header?.time_domain ?? null) : null;
     if (time !== null) {
-      // The time domain view draws the server's transform, not the frame's channels: its x is the server's time or
-      // distance grid and its y the response. It draws no marker, memory, limit line or ripple band — those live on the
-      // frequency axis — and computes no transform of its own.
+      // Markers, memories, limit lines and ripple bands live on the frequency axis.
       xValues = Float64Array.from(timeAxis(time, shown[0] ?? "", timeDistance), (value) =>
         typeof value === "number" ? value : Number.NaN,
       );
@@ -388,19 +353,18 @@
       });
       limitArt = limitArtOf(current);
       rippleArt = rippleArtOf(current);
-      // The ripple brackets' x in the plot's unit, for the specs that check a band is drawn.
+      // for the specs that check a band is drawn
       el.dataset.bands = rippleArt.map((table) => `${table.id}:${table.bands.map((band) => `${band.from}|${band.to}`).join(",")}`).join(";");
       gateArt = null;
       faultArt = [];
     }
-    // The drawn limit lines join the ranges, so a line above the trace still shows.
+    // A line above the trace still shows.
     const ranged = [...lines, ...limitArt.map((line) => ({ trace: 0, color: 0, name: line.id, label: line.id, scale: "y" as const, unit: "", values: Float64Array.from(line.values) }))];
     const unitsNow = {
       y: ranged.find((line) => line.scale === "y")?.unit || (format === "time" ? (timeDb ? "dB" : "") : (ranged[0]?.unit ?? "")),
       y2: ranged.find((line) => line.scale === "y2")?.unit ?? "",
     };
     units = unitsNow;
-    // What the axes show: a change of it fits them anew, anything else keeps them.
     const shownData = [format, unwrap, timeDb, timeDistance, xUnit, xValues[0], xValues[xValues.length - 1], lines.map((line) => line.label).join(",")].join(":");
     const complete = current.header.complete !== false && lines.length > 0;
     fit = () => rangesOf(ranged, format, unwrap);
@@ -423,7 +387,7 @@
       plot = new uPlot(plotOptions(el.clientWidth, el.clientHeight), data, el);
       fittedX = extent;
     } else if (fittedX === null || fittedX[0] !== extent[0] || fittedX[1] !== extent[1]) {
-      // The data's window changed: refit both scales, so the zoom on the old window goes with it.
+      // The zoom on the old window goes with it.
       fittedX = extent;
       plot.setData(data);
     } else {
@@ -432,7 +396,7 @@
       if (min === undefined || max === undefined || (min === extent[0] && max === extent[1])) {
         plot.setData(data);
       } else {
-        // The drag zoom: the new data draws once at the window the user chose (setScale commits the redraw).
+        // setScale commits the redraw.
         plot.setData(data, false);
         plot.setScale("x", { min, max });
       }
@@ -447,30 +411,27 @@
     el.dataset.xMax = String(plot.scales.x.max ?? "");
     el.dataset.yMin = String(plot.scales.y.min ?? "");
     el.dataset.yMax = String(plot.scales.y.max ?? "");
-    // The markers' drawn x in canvas pixels, for the specs that drag a marker to it; a VNA marker is a vertical line,
-    // so it carries no y.
+    // for the specs that drag a marker
     const canvas = plot;
     el.dataset.markerPos = markerPoints.map((marker) => `${marker.id}:${Math.round(canvas.valToPos(marker.x, "x", true))}`).join(";");
     el.dataset.channels = lines.map((line) => line.label).join(",");
-    // The time domain view's peak and fault marks in the plot's x unit, for the specs that check what it draws; empty
-    // on every other view.
+    // for the specs that check what it draws
     el.dataset.peak = format === "time" ? String(peakOf(lines, xValues)) : "";
     el.dataset.faults = format === "time" ? faultArt.map((mark) => `${mark.x}|${mark.label}`).join(";") : "";
   });
 
-  /** The data uPlot takes: x, then every line; it skips null only. */
+  /** uPlot skips null only. */
   function plotData(): uPlot.AlignedData {
     return [xValues, ...[...lines, ...memoryLines].map((line) => Array.from(line.values, (value) => (Number.isFinite(value) ? value : null)))];
   }
 
-  /** The plot with its lines and markers, for the picture of the tile. */
   function picture(): ViewPicture | null {
     const current = frame;
     if (current === null || lines.length === 0) {
       return null;
     }
     const drawn = [...lines, ...memoryLines];
-    // Two axes have no free edge to name the lines at: the trace table's samples tell them.
+    // Two axes have no free edge to name the lines at.
     const edge = (): EdgeName[] =>
       format === "magphase" || drawn.length + limitArt.length < 2
         ? []
@@ -508,28 +469,24 @@
     };
   }
 
-  /** The trace a marker reads, as the picture's table names it. */
   function markerPlace(readout: Readout): string {
     const setting = measure.of(streamId).markers.find((marker) => marker.id === readout.id);
     const name = setting === undefined || readout.channel !== measure.of(streamId).traces.find((trace) => trace.id === markerTraceNo(setting, channels))?.source ? readout.channel.toUpperCase() : nameOf(markerTraceNo(setting, channels), measure.of(streamId).traces, channels);
     return readout.memory === true ? `${name} mem` : name;
   }
 
-  /** Stores an axis's own range, `"auto"` or, with null, drops it. */
   function setRange(scale: "y" | "y2", range: Range | "auto" | null): void {
     onSettings({ ranges: withAxis(settings, scale, range, units[scale]) });
   }
 
-  /** Keeps the range of the sweep on screen. */
   const fitOnce = (scale: "y" | "y2"): void => setRange(scale, fit()[scale]);
 
-  /** The shown range of a scale with the plot area's place, for the axis handle. */
   function shownRange(scale: "y" | "y2"): (Range & { top: number; height: number }) | null {
     const { min, max } = plot?.scales[scale] ?? {};
     return plot === null || min === undefined || max === undefined ? null : { min, max, top: plot.over.offsetTop, height: plot.over.clientHeight };
   }
 
-  /** The sign of data outside an axis; the sides stand in `data-clip`. */
+  /** The sides stand in `data-clip`. */
   function drawClip(u: uPlot): void {
     if (container !== null) {
       container.dataset.clip = drawClipSigns(u, cssColor("--text", "#1b1f24"));
@@ -540,15 +497,6 @@
     }
   }
 
-  /**
-   * The x of the largest finite value the drawn lines hold — the peak of what the plot shows — or NaN when no point
-   * is finite.
-   *
-   * @param drawn the lines
-   * @param xs the x values they are drawn against
-   *
-   * @return the peak's x
-   */
   function peakOf(drawn: Line[], xs: Float64Array): number {
     let best = -Infinity;
     let at = Number.NaN;
@@ -564,14 +512,6 @@
     return at;
   }
 
-  /**
-   * The gate's drawn interval of the time domain view: the frame's `time_gate` edges in the view's x unit, and whether
-   * that interval is the removed notch or the kept band, from the stream's gate setting.
-   *
-   * @param header the frame's measure header, or null
-   *
-   * @return the interval, null when the gate is off
-   */
   function gateArtOf(header: MeasureHeader | null): GateArt | null {
     const gate = header?.time_gate;
     if (gate === null || gate === undefined) {
@@ -580,14 +520,12 @@
     return { start: gate.start * distanceFactor(), stop: gate.stop * distanceFactor(), notch: timeDomain?.gate?.type === "notch" };
   }
 
-  /** The listed faults of the drawn reflections, in the view's x unit. */
   function faultArtOf(time: TimeDomainReadout, live: { source: string; index: number }[]): FaultArt[] {
     const marks: FaultArt[] = [];
     const vf = timeDomain?.velocity_factor ?? 1;
     for (const { source: id, index } of live) {
       const list = time.faults[index] ?? [];
-      // The server lists a reflection's fault distance as t·vf·c/2; the metre view takes it as it is, the seconds view
-      // converts it back with the same rule (distanceFactor() is 1 in time mode, so it cannot serve here).
+      // The server's fault distance is t·vf·c/2; distanceFactor() is 1 in time mode, so it cannot serve here.
       const rule = (vf * speed_of_light) / (isTransmission(id) ? 1 : 2);
       for (const fault of list) {
         const x = timeDistance ? fault.distance : fault.distance / rule;
@@ -597,12 +535,7 @@
     return marks;
   }
 
-  /**
-   * The factor that turns a server time in s into the view's x unit: 1 for seconds, and the reflection's or the
-   * transmission's distance rule (t·vf·c/2, t·vf·c) for metres, with the stream's velocity factor.
-   *
-   * @return the factor
-   */
+  /** t·vf·c/2 for a reflection, t·vf·c for a transmission */
   function distanceFactor(): number {
     if (!timeDistance) {
       return 1;
@@ -611,15 +544,7 @@
     return (vf * speed_of_light) / (isTransmission(shown[0] ?? "") ? 1 : 2);
   }
 
-  /**
-   * The channel id a limit line or ripple table reads: its `channel`, else its trace's source, else the stream's first
-   * channel — the resolution the server's `read_channel` makes.
-   *
-   * @param channel the rule's channel id, undefined for none
-   * @param traceNo the rule's trace number
-   *
-   * @return the channel id
-   */
+  /** The same resolution as the server's `read_channel`. */
   function ruleChannel(channel: string | undefined, traceNo: number | undefined): string {
     if (channel !== undefined && channel !== "") {
       return channel;
@@ -628,16 +553,7 @@
     return source === "" ? (channels[0] ?? "") : source;
   }
 
-  /**
-   * The y ranges of a format, stable from frame to frame: dB in 10 dB steps, a wrapped phase ±180°, an unwrapped one in
-   * 90° steps, VSWR from 1 to at most 10, the group delay of the points within 30 dB of the peak.
-   *
-   * @param drawn the lines
-   * @param shownFormat the format
-   * @param unwrapped whether the phase is unwrapped
-   *
-   * @return the range of each scale, null to let uPlot choose
-   */
+  /** Stable from frame to frame; the group delay reads only the points within 30 dB of the peak. */
   function rangesOf(drawn: Line[], shownFormat: Format, unwrapped: boolean): typeof ranges {
     // A drawn limit line has trace 0, so it finds none.
     const live = frame === null ? [] : drawnTraces(frame, measure.of(streamId).traces, [], channels);
@@ -646,7 +562,7 @@
       return frame === null || index === undefined ? null : magnitudeDb(frame.channels[index].values);
     };
     const on = (scale: "y" | "y2"): Float64Array[] => drawn.filter((line) => line.scale === scale).map((line) => line.values);
-    // An unwrapped phase walks wherever noise takes it: only the points near the channel's peak count.
+    // An unwrapped phase walks wherever noise takes it: only the points near the peak count.
     const phaseRange = (values: Float64Array[]) => (unwrapped ? atLeast(roundedRange(values.map((line, index) => overNoise(line, index)), 90), 180) : { min: -180, max: 180 });
     const overNoise = (values: Float64Array, index: number): Float64Array => {
       const magnitudes = magnitudesOf(drawn.filter((line) => line.unit === "°")[index]);
@@ -656,7 +572,7 @@
       const peak = magnitudes.reduce((top, value) => Math.max(top, value), -Infinity);
       return values.map((value, at) => (magnitudes[at] >= peak - 30 ? value : Number.NaN));
     };
-    // At least 40 dB with headroom, so a flat trace does not fill the plot with its ripple.
+    // At least 40 dB, so a flat trace does not fill the plot with its ripple.
     const decibels = (values: Float64Array[]): Range | null => {
       const range = roundedRange(values, 10);
       return range === null ? null : levelRange(range.min, range.max, 40);
@@ -682,7 +598,6 @@
             range = range === null ? own : { min: Math.min(range.min, own.min), max: Math.max(range.max, own.max) };
             return;
           }
-          // A drawn limit line joins the range over its finite values, so a line above the trace still shows.
           for (const value of line.values) {
             if (Number.isFinite(value)) {
               range = range === null ? { min: value, max: value } : { min: Math.min(range.min, value), max: Math.max(range.max, value) };
@@ -692,7 +607,7 @@
         return { y: range === null ? null : niceRange(atLeast(range, 10)), y2: null }; // at least 10 ns
       }
       case "time": {
-        // The response's own range with a margin, so the axis does not jump from frame to frame on a noisy trace.
+        // The margin keeps the axis still on a noisy trace.
         let range: { min: number; max: number } | null = null;
         for (const values of on("y")) {
           for (const value of values) {
@@ -711,7 +626,6 @@
     }
   }
 
-  /** A range widened about its middle to at least `span`. */
   function atLeast<R extends Range | null>(range: R, span: number): R {
     if (range === null || range.max - range.min >= span) {
       return range;
@@ -720,30 +634,15 @@
     return { min: middle - span / 2, max: middle + span / 2 } as R;
   }
 
-  /**
-   * The S-parameter format a cartesian view draws limit lines in, "" for the views that draw none (mag + phase mixes
-   * two scales).
-   *
-   * @param shownFormat the view's format
-   *
-   * @return the format, or ""
-   */
+  /** "" for magnitude with phase: it mixes two scales. */
   function limitFormatOf(shownFormat: Format): string {
     if (shownFormat === "magphase") {
       return "";
     }
-    // The view's id and the protocol's format name differ on VSWR.
     return shownFormat === "vswr" ? "swr" : shownFormat;
   }
 
-  /**
-   * The limit lines whose format the view draws, sampled on the plot's x in the view's y unit — the delay line's seconds
-   * become the view's nanoseconds — coloured by the frame's verdict.
-   *
-   * @param current the frame
-   *
-   * @return the lines
-   */
+  /** A delay line is in seconds, the view in nanoseconds. */
   function limitArtOf(current: DecodedFrame): typeof limitArt {
     const wanted = limitFormatOf(format);
     if (wanted === "") {
@@ -755,7 +654,6 @@
       if (line.relative === true || (line.format ?? "logmag") !== wanted || !measure.lineShown(streamId, line.id)) {
         continue;
       }
-      // The line draws only on tiles that show its channel and trace.
       if (!shown.includes(ruleChannel(line.channel, line.trace_no))) {
         continue;
       }
@@ -771,14 +669,6 @@
     return out;
   }
 
-  /**
-   * The ripple tables whose format the view draws, as bracket bands in the plot's x with the frame's per-band verdict,
-   * null while the frame carries none.
-   *
-   * @param current the frame
-   *
-   * @return the tables
-   */
   function rippleArtOf(current: DecodedFrame): { id: string; label: string; bands: { from: number; to: number; passed: boolean | null }[] }[] {
     const wanted = limitFormatOf(format);
     if (wanted === "") {
@@ -789,7 +679,6 @@
       if ((table.format ?? "logmag") !== wanted) {
         return [];
       }
-      // The brackets draw only on tiles that show the table's trace channel.
       if (!shown.includes(ruleChannel(undefined, table.trace_no))) {
         return [];
       }
@@ -802,23 +691,7 @@
     });
   }
 
-  /**
-   * The uPlot options: the x axis in the scaled frequency unit, the y axis in the format's unit and, for magnitude with
-   * phase, the phase on a right axis; the ranges come from `ranges` on every redraw.
-   *
-   * @param width the container width in CSS pixels
-   * @param height the container height in CSS pixels
-   *
-   * @return the options
-   */
-  /**
-   * The text of a time domain x-axis tick: the raw tick value in the axis's display prefix, a plain number,
-   * so a nanosecond axis reads `20`, `40` … under an `ns` label rather than uPlot's `0` for `0.00000002`.
-   *
-   * @param value the tick's value in the view's raw x unit (s or m)
-   *
-   * @return its text in the display prefix
-   */
+  /** uPlot would write `0` for `0.00000002`. */
   function timeTick(value: number): string {
     return numberText(Number((value / timeAxisScale.factor).toPrecision(12)));
   }
@@ -831,8 +704,6 @@
       return fixed === null ? [min, max] : [fixed.min, fixed.max];
     };
     const yUnit = lines.find((line) => line.scale === "y")?.unit ?? "";
-    // The time domain view labels its x axis with the display prefix and renders the ticks in it; every other view
-    // labels it with the frame's unit and ticks in it.
     const ticks = (_u: uPlot, splits: number[], _axis: number, _space: number, step: number): string[] => tickTexts(splits, step);
     const xAxis: uPlot.Axis = { ...axisStyle("x", grid, axisColor), label: axisTitle(format === "time" ? timeAxisScale.unit : xUnit), values: ticks };
     if (format === "time") {
@@ -866,12 +737,6 @@
     };
   }
 
-  /**
-   * Paints the view's drawn art under the markers: the ripple bands filled between their edges with the table's name,
-   * then the limit lines dashed in the verdict's colour, both clipped to the plot area.
-   *
-   * @param u the plot
-   */
   function drawLimitArt(u: uPlot): void {
     const ctx = u.ctx;
     const ratio = pixelRatio();
@@ -890,7 +755,7 @@
         if (!Number.isFinite(x1) || !Number.isFinite(x2)) {
           continue;
         }
-        ctx.fillStyle = `${colorOf(band.passed)}24`; // the verdict's colour at ~14 %
+        ctx.fillStyle = `${colorOf(band.passed)}24`; // ~14 %
         ctx.fillRect(x1, u.bbox.top, x2 - x1, u.bbox.height);
         ctx.strokeStyle = colorOf(band.passed);
         ctx.setLineDash([4 * ratio, 4 * ratio]);
@@ -935,12 +800,6 @@
     ctx.restore();
   }
 
-  /**
-   * Paints the time domain view's art under the lines: the gate's interval shaded between its two edges — the kept
-   * band in the trace's colour, a removed notch in amber — and the distance-to-fault marks as labelled dashed lines.
-   *
-   * @param u the plot
-   */
   function drawTimeArt(u: uPlot): void {
     if (format !== "time") {
       return;
@@ -959,7 +818,7 @@
       const x2 = u.valToPos(gateArt.stop, "x", true);
       if (Number.isFinite(x1) && Number.isFinite(x2)) {
         const color = gateArt.notch ? "#b28600" : "#0057b8";
-        ctx.fillStyle = `${color}24`; // the colour at ~14 %
+        ctx.fillStyle = `${color}24`; // ~14 %
         ctx.fillRect(Math.min(x1, x2), u.bbox.top, Math.abs(x2 - x1), u.bbox.height);
         ctx.strokeStyle = color;
         ctx.lineWidth = 1;
@@ -973,10 +832,7 @@
     }
     ctx.strokeStyle = "#b28600";
     ctx.setLineDash([3 * ratio, 3 * ratio]);
-    // The labels of faults close together would overlap on one line, so each takes the first row (down from the top)
-    // whose placed labels it does not horizontally collide with. The rows start below the corner-badge row while a
-    // badge stands, and each label is clamped into the plot, on a background box, so a fault near an edge keeps its
-    // whole text instead of losing its half to the clip.
+    // Labels of close faults would overlap: each takes the first row where it fits, below the badges.
     const placed: { row: number; x1: number; x2: number }[] = [];
     const rowStep = 13 * ratio;
     const rowTop = u.bbox.top + (badgesShown ? 26 : 14) * ratio;
@@ -1011,12 +867,6 @@
     ctx.restore();
   }
 
-  /**
-   * Paints the layer-2 markers: a vertical line at each marker's x with its name at the top, the marker's frequency on
-   * every format.
-   *
-   * @param u the plot
-   */
   function drawMarkers(u: uPlot): void {
     const ctx = u.ctx;
     const ratio = pixelRatio();
@@ -1026,7 +876,6 @@
     ctx.font = `${11 * ratio}px ${plot_font}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
-    // The name of each drawn memory at its line's last point.
     ctx.textAlign = "right";
     for (const name of memoryNames) {
       const cx = u.valToPos(name.x, "x", true);
@@ -1036,7 +885,7 @@
       }
     }
     ctx.textAlign = "center";
-    // A name under the readout corner moves below it, so the corner does not cover it.
+    // A name under the readout corner moves below it.
     const canvas = ctx.canvas.getBoundingClientRect();
     const box = drawingPicture() ? undefined : container?.parentElement?.querySelector(".rocorner")?.getBoundingClientRect();
     for (const marker of markerPoints) {
@@ -1048,7 +897,6 @@
       ctx.moveTo(cx, u.bbox.top);
       ctx.lineTo(cx, u.bbox.top + u.bbox.height);
       ctx.stroke();
-      // The name stands beside its line: right of it, or left at the plot's right edge.
       const half = ctx.measureText(marker.id).width / 2;
       const beside = half + 3 * ratio;
       const nx = cx + (cx + beside + half > u.bbox.left + u.bbox.width ? -beside : beside);
@@ -1058,13 +906,6 @@
     ctx.restore();
   }
 
-  /**
-   * The cursor readout: the frequency and every line's value at the point under the cursor.
-   *
-   * @param index the point index, null when the cursor is outside the plot
-   *
-   * @return the text, empty outside the plot
-   */
   function readoutAt(index: number | null): string {
     if (index === null || index < 0 || index >= xValues.length) {
       return "";
@@ -1117,7 +958,6 @@
 
 <figure class="plot">
   <div class="canvas-wrap">
-    <!-- The plot is the widget the arrows and the click go to, the WAI-ARIA application region of the view. -->
     <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
     <div
       bind:this={container}
@@ -1142,16 +982,13 @@
       <AxisControl bind:this={control2} name="Phase" side="right" unit={units.y2} read={() => shownRange("y2")}
         onSet={(range) => setRange("y2", range)} onFit={() => fitOnce("y2")} onAuto={() => setRange("y2", "auto")} onReset={() => setRange("y2", null)} />
     {/if}
-    <!-- The overload and input badges sit past the y axis, in the plot's top-left corner. -->
     <PlotBadges {session} streamId={stream.id} left="84px" onVisible={onBadgesVisible} />
     <ReadoutCorner rows={corner} limits={limitCorner} warnings={timeNotice.warnings} />
     {#if zoom !== null}
       <ZoomButtons {session} window={zoom} canSweep={format !== "time" && zoom.hz} left={zoom.left} low={badgesShown} onReset={resetZoom} />
     {/if}
   </div>
-  <!-- The cursor readout of the point under the cursor. -->
   <p class="readout" data-readout>{readout}</p>
-  <!-- The time domain view's refusal reads as the view's empty-state text. -->
   {#if timeNotice.reason !== ""}
     <p class="message" data-time-reason>{timeNotice.reason}</p>
   {/if}

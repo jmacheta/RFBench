@@ -12,8 +12,7 @@
 #include "rfbench/device/device.hpp"
 #include "rfbench/device/json.hpp"
 
-// What the three codec sources share: the error maker, the enum name of a parameter type and the field getters of the
-// decoders (a missing field is its default, a wrong JSON type is invalid_argument).
+// A missing field is its default, a wrong JSON type is invalid_argument.
 
 namespace rfbench::device {
 
@@ -22,7 +21,6 @@ using std::views::iota;
 
 inline Error invalid(std::string message) { return Error{.code = Code::invalid_argument, .message = std::move(message), .id = ""}; }
 
-// The JSON name of a parameter type; the decoders refuse any name they do not know.
 constexpr std::string_view enum_name(Type type) {
   switch(type) {
   case Type::boolean:
@@ -57,7 +55,7 @@ inline Result<Type> type_from_name(std::string_view name) {
   return std::unexpected(invalid("an unknown parameter type: " + std::string(name)));
 }
 
-// A double as the protocol reads it: a number, or one of the three strings NaN and the infinities are written as.
+// A number, or one of the three strings for NaN and the infinities.
 inline Result<double> double_from_json(nlohmann::json const &json, std::string_view what) {
   if(json.is_number()) {
     return json.get<double>();

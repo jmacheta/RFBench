@@ -1,4 +1,4 @@
-// Fuzz target: the tinySA reply parsers that need no stream. The first byte picks the parser, the rest is the reply.
+// The first byte picks the parser, the rest is the reply.
 #include "rfbench/plugins/tinysa/tinysa_device.hpp"
 #include "tinysa_internal.hpp"
 
@@ -17,7 +17,7 @@ constexpr std::size_t reply_points_modulus = 300;
 } // namespace
 
 extern "C" int LLVMFuzzerTestOneInput(std::uint8_t const *data, std::size_t size) {
-  std::string const text(data, data + size); // the input as bytes of text
+  std::string const text(data, data + size);
   if(size == 0) {
     return 0;
   }

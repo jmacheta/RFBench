@@ -1,13 +1,6 @@
-/**
- * The level calibration of a receiver that reads dB relative to full scale, as the screen shows it: whether a schema has
- * one, what the state says, the reference level in the shown unit, the input level of a connection and the words of a
- * result. Pure functions, no Svelte.
- */
-
 import { numberText, formatQuantity } from "./format";
 import type { JsonValue, SchemaJson, SchemaParameter } from "./panel";
 
-/** One curve of a calibration as the server lists it. */
 export interface LevelCurve {
   receiver: string;
   antenna: string;
@@ -17,7 +10,7 @@ export interface LevelCurve {
   flagged: number;
 }
 
-/** A stored calibration; a file that cannot be read has its problem instead. */
+/** A file that cannot be read has its problem instead. */
 export interface LevelSummary {
   name: string;
   time?: string;
@@ -26,7 +19,6 @@ export interface LevelSummary {
   problem?: string;
 }
 
-/** Whether one channel of a stream reads dBm, and why not. */
 export interface LevelChannel {
   channel: string;
   covered: boolean;
@@ -34,20 +26,19 @@ export interface LevelChannel {
   why?: string;
 }
 
-/** What the `calibration.level` event says of a device. */
 export interface LevelState {
   calibration: LevelSummary | null;
   streams: Record<string, LevelChannel[]>;
 }
 
-/** One point of a run: K, or why there is none. */
+/** K, or why there is none. */
 export interface LevelPoint {
   hz: number;
   k_db?: number;
   flags: string[];
 }
 
-/** The highest level into a receiver a calibration uses, and how far below its damage level. */
+/** The highest level a calibration lets into a receiver. */
 export const input_limit_dbm = -20;
 const damage_margin_db = 20;
 
@@ -55,7 +46,7 @@ const tagged = (schema: SchemaJson | null, tag: string): SchemaParameter | undef
 
 const writable = (parameter: SchemaParameter | undefined): parameter is SchemaParameter => parameter !== undefined && parameter.access !== "read";
 
-/** The parameter a receiver is tuned with, undefined for a device that has no level calibration. */
+/** undefined for a device that has no level calibration */
 export function tuneParameter(schema: SchemaJson | null): SchemaParameter | undefined {
   const center = tagged(schema, "iq.center");
   const sweep = tagged(schema, "spectrum.center");
@@ -63,10 +54,7 @@ export function tuneParameter(schema: SchemaJson | null): SchemaParameter | unde
   return writable(tune) ? tune : undefined;
 }
 
-/**
- * Whether a device's levels can be calibrated: an IQ stream with a center it can tune, a sample rate, and a level that
- * is not already in dBm.
- */
+/** Not when the level is already in dBm. */
 export function levelCalibratable(schema: SchemaJson | null): boolean {
   const reference = tagged(schema, "spectrum.ref_level")?.unit;
   return (
@@ -78,13 +66,13 @@ export function levelCalibratable(schema: SchemaJson | null): boolean {
   );
 }
 
-/** Whether an open device can be the calibration's generator, in its present mode or in another. */
+/** In its present mode or in another. */
 export function generates(schema: SchemaJson | null): boolean {
   const has = ["generator.frequency", "generator.level", "generator.output"].every((tag) => tagged(schema, tag) !== undefined);
   return has || (tagged(schema, "device.mode")?.choices ?? []).some((choice) => choice.id === "generator");
 }
 
-/** The channels the screen speaks of: the sweep's where there is one, else every stream's. */
+/** The sweep's where there is one, else every stream's. */
 function channels(state: LevelState | null, stream?: string): LevelChannel[] {
   if (state === null || state.calibration === null) {
     return [];
@@ -93,19 +81,19 @@ function channels(state: LevelState | null, stream?: string): LevelChannel[] {
   return named ?? Object.values(state.streams).flat();
 }
 
-/** dBm − dBFS while the shown levels of a stream are calibrated, else null. */
+/** dBm − dBFS while the stream's levels are calibrated, else null. */
 export function levelOffset(state: LevelState | null, stream?: string): number | null {
   const list = channels(state, stream);
   return list.length > 0 && list.every((channel) => channel.covered) ? (list[0].offset_db ?? null) : null;
 }
 
-/** The badge of a tile: nothing without a calibration or before its first frame. */
+/** Nothing without a calibration or before its first frame. */
 export function levelBadge(state: LevelState | null, stream: string): "calibrated" | "outside" | null {
   const list = state?.calibration == null ? [] : (state.streams[stream] ?? []);
   return list.length === 0 ? null : list.every((channel) => channel.covered) ? "calibrated" : "outside";
 }
 
-/** The range of the curves of the receiver and antenna in use, else of all, as words; "" without curves. */
+/** Of the receiver and antenna in use, else of all; "" without curves. */
 export function rangeText(summary: LevelSummary, receiver?: JsonValue, antenna?: JsonValue): string {
   const curves = summary.curves ?? [];
   const used = curves.filter((curve) => curve.receiver === (receiver ?? "") && curve.antenna === (antenna ?? ""));
@@ -116,7 +104,6 @@ export function rangeText(summary: LevelSummary, receiver?: JsonValue, antenna?:
   return `${formatQuantity(Math.min(...list.map((curve) => curve.start_hz)), "Hz", 4)} – ${formatQuantity(Math.max(...list.map((curve) => curve.stop_hz)), "Hz", 4)}`;
 }
 
-/** The line of the Amplitude section: the unit the levels are in, and why. */
 export function levelLine(state: LevelState | null, values: Record<string, JsonValue>): string {
   if (state === null || state.calibration === null) {
     return "dBFS, not calibrated";
@@ -129,10 +116,7 @@ export function levelLine(state: LevelState | null, values: Record<string, JsonV
   return `dBm, calibration ${state.calibration.name}${range === "" ? "" : ` (${range})`}`;
 }
 
-/**
- * The schema and values as the screen shows a calibrated receiver: the reference level in dBm, everything else as it is.
- * A write of it subtracts the offset again.
- */
+/** The reference level in dBm; a write of it subtracts the offset again. */
 export function levelView(
   schema: SchemaJson,
   values: Record<string, JsonValue>,
@@ -157,12 +141,12 @@ export function levelView(
   };
 }
 
-/** The highest level a calibration lets into the receiver: -20 dBm, or less on an input that stands less. */
+/** -20 dBm, or less on an input that stands less. */
 export function inputLimit(maxInput: JsonValue | undefined): number {
   return typeof maxInput === "number" ? Math.min(input_limit_dbm, maxInput - damage_margin_db) : input_limit_dbm;
 }
 
-/** The frequencies both a receiver and a generator tune, from 1 MHz; a side that does not say does not narrow. */
+/** From 1 MHz; a side that does not say does not narrow. */
 export function sharedRange(tune: SchemaParameter | undefined, source: SchemaParameter | undefined): { start: number; stop: number } | null {
   let start = 1e6;
   let stop = Infinity;
@@ -183,7 +167,6 @@ const skip_words: Record<string, string> = {
   nonlinear: "no level step read right (compression or a spur)",
 };
 
-/** The flagged and skipped points of a finished run in words, one line per reason. */
 export function flaggedLines(points: LevelPoint[], skipped: { hz: number; why: string; element?: string }[] = []): string[] {
   const reasons = new Map<string, number[]>();
   const add = (why: string, hz: number): void => {
@@ -209,7 +192,7 @@ export function flaggedLines(points: LevelPoint[], skipped: { hz: number; why: s
   });
 }
 
-/** The time a run has left from how far it came, "" while that says too little. */
+/** "" while the progress says too little */
 export function timeLeft(fraction: number | null, elapsed_s: number): string {
   if (fraction === null || fraction < 0.05 || elapsed_s <= 0) {
     return "";

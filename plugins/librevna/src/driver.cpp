@@ -1,5 +1,3 @@
-// The driver of the librevna plugin: discovery without connecting, and the open of the one address form.
-
 #include "librevna_internal.hpp"
 #include "link.hpp"
 
@@ -26,7 +24,7 @@ std::vector<Found> LibreVnaDriver::discover(DiscoveryContext const &context) {
   std::vector<Found> found;
   std::set<std::string> listed;
   for(transport::UsbDevice const &usb : context.usb) {
-    // Discovery lists the LibreVNA (1209:4121) only, never the LibreCAL (1209:4122), and opens nothing.
+    // The LibreVNA (1209:4121) only, never the LibreCAL (1209:4122).
     if(usb.vendor_id != usb_vendor_id || usb.product_id != usb_product_id || usb.serial.empty() || !listed.insert(usb.serial).second) {
       continue;
     }
@@ -34,8 +32,7 @@ std::vector<Found> LibreVnaDriver::discover(DiscoveryContext const &context) {
     found.push_back(
         Found{.address = address, .label = "LibreVNA " + usb.serial, .serial = usb.serial, .in_use = std::ranges::contains(context.open, address)});
   }
-  // A configured address is listed only through the bus match above: its serial on the bus is the check, and a listed
-  // address is never duplicated.
+  // A configured address is listed only through the bus match above, so never twice.
   return found;
 }
 
@@ -74,7 +71,7 @@ Result<std::unique_ptr<Device>> LibreVnaDriver::open(std::string_view address, H
 }
 
 Result<std::unique_ptr<Device>> open_librevna(std::unique_ptr<PacketLink> link, Host &host, Progress &progress, LibreVnaOptions options) {
-  // The trace of the traffic goes outside a recording, so that the recorded packets stay the ones the device sent.
+  // Outside a recording, so that the recorded packets stay the ones the device sent.
   if(host.log_level() == Level::trace) {
     link = traced_link(std::move(link), [&host](std::string line) { host.log(Level::trace, std::move(line)); });
   }

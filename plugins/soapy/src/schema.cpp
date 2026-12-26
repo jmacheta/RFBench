@@ -1,6 +1,3 @@
-// The schema and the values of the soapy plugin: the parameters, the streams the device shows, and the value of one id
-// from the settings the plugin and the device hold.
-
 #include "soapy_internal.hpp"
 
 #include <algorithm>
@@ -21,20 +18,18 @@ using namespace rfbench::device;
 
 namespace {
 
-// The `.re` or `.im` component of a correction, by the id's ending; no value on a device without the correction.
+// By the id's ending, `.re` or `.im`.
 Value component_of(bool offered, std::complex<double> correction, Id const &id) {
   return offered ? Value{id.ends_with("re") ? correction.real() : correction.imag()} : Value{};
 }
 
-// The FFT sizes the trace parameter takes, powers of two; the derived size stays inside them.
 constexpr std::array<std::int64_t, 7> fft_sizes = {256, 512, 1024, 2048, 4096, 8192, 16384};
 
-// The maximum safe RX input levels of the two drivers' SDRs: the LimeSDR-USB's and the AD9361 data sheet's peak rating,
-// which the AD9363 shares.
+// The LimeSDR-USB's, and the AD9361 data sheet's peak rating, which the AD9363 shares.
 constexpr double lime_max_input_dbm = 10.0;
 constexpr double plutosdr_max_input_dbm = 2.5;
 
-// A control's label with its receiver in front: "RX1 gain", "RX2 LNA gain".
+// "RX1 gain", "RX2 LNA gain"
 std::string receiver_prefixed(std::string const &receiver, std::string label) {
   if(receiver.empty()) {
     return label;
@@ -45,7 +40,7 @@ std::string receiver_prefixed(std::string const &receiver, std::string label) {
   return receiver + " " + label;
 }
 
-// The schema group of one receiver parameter; "" is the top level.
+// "" is the top level.
 std::string group_of(std::string_view id) {
   if(id.starts_with(second_receiver_prefix)) {
     id.remove_prefix(second_receiver_prefix.size());
@@ -80,8 +75,7 @@ std::optional<double> SoapyDevice::max_input_level_dbm() const {
   return std::nullopt;
 }
 
-// Both receivers at once are offered on the Lime with two RX channels: the driver gate max_input_level uses and the
-// channel count the feature needs. The LibreSDR reports one channel, so it never offers it.
+// The LibreSDR reports one channel.
 bool SoapyDevice::offers_mimo() const { return driver == "lime" && num_channels >= 2; }
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity): a flat table of the schema's parameters and rows, one block per id; splitting it would scatter the table
@@ -92,8 +86,7 @@ void SoapyDevice::build_schema() {
   auto make = [](Id const &id, std::string const &label, std::string description, Type type, std::string unit, bool shapes, std::string tag) {
     return described(param(id, label, type, std::move(unit), std::move(tag), shapes), std::move(description));
   };
-  // One control of every running receiver: the first one's under its id, the second's beside it, both named by their
-  // receiver then.
+  // The first receiver's under its id, the second's beside it.
   auto per_receiver = [&](Id const &id, std::string const &label, std::string const &description, Type type, std::string const &unit,
                           auto const &shape) {
     for(auto const &[entry_index, channel_index] : enumerate(stream_channels())) {
@@ -106,7 +99,6 @@ void SoapyDevice::build_schema() {
   };
   auto const plain = [](Parameter & /*param*/) {};
 
-  // The sweep window and the RBW are the settings; the labels and tags are the analyzers'.
   {
     auto param = make("sweep.start", "Start", "the low edge of the sweep window.", Type::real, "Hz", true, "spectrum.start");
     for(SoapyRange const &range : frequency_range) {
@@ -201,7 +193,7 @@ void SoapyDevice::build_schema() {
     for(SoapyRange const &range : frequency_range) {
       param.ranges.push_back(Range{.min = range.min, .max = range.max, .step = range.step});
     }
-    param.access = Access::read; // a result of the window, not a setting
+    param.access = Access::read;
     list.push_back(std::move(param));
   }
   {
@@ -259,7 +251,7 @@ void SoapyDevice::build_schema() {
     per_receiver("rf.iq_balance.im", "IQ balance Q", "the imaginary part of the chip's IQ balance (Lime).", Type::real, "", plain);
   }
   {
-    // The libiio rows (Pluto over ip:): present when the attribute read at open.
+    // The Pluto's libiio attributes (ip: only).
     if(iq_tracking.has_value()) {
       auto param = make("rf.iq_tracking", "IQ tracking", "the chip's quadrature (image) tracking.", Type::boolean, "", true, "");
       list.push_back(std::move(param));
@@ -287,8 +279,7 @@ void SoapyDevice::build_schema() {
       list.push_back(std::move(master));
     }
     if(freq_correction_present) {
-      // The unit is the attribute's own: the bench (2026-12-14) found it is not ppm — the value reads 40000000 and
-      // writes outside a narrow window around it are refused.
+      // Not ppm: the attribute reads 40000000, and writes outside a narrow window around it are refused.
       auto param = make("rf.freq_correction", "Frequency correction", "the reference oscillator correction, written to the driver at run time only.",
                         Type::real, "", true, "");
       list.push_back(std::move(param));
@@ -313,14 +304,14 @@ void SoapyDevice::build_schema() {
   }
   per_receiver("antenna", "Antenna", "the receive antenna port.", Type::choice, "", [this](Parameter &param) {
     for(auto const &[entry_index, antenna_name] : enumerate(antennas)) {
-      auto const index = static_cast<std::size_t>(entry_index); // the enumerate index is signed; the list is indexed unsigned
+      auto const index = static_cast<std::size_t>(entry_index);
       param.choices.push_back(Choice{.id = antenna_ids[index], .label = antenna_name, .tag_value = ""});
     }
   });
   per_receiver("gain", "Gain", "the overall receive gain, distributed across the elements.", Type::real, "dB",
                [this](Parameter &param) { param.ranges = {Range{.min = gain_range.min, .max = gain_range.max, .step = gain_range.step}}; });
   for(auto const &[entry_index, element] : enumerate(gain_elements)) {
-    auto const index = static_cast<std::size_t>(entry_index); // the enumerate index is signed; the list is indexed unsigned
+    auto const index = static_cast<std::size_t>(entry_index);
     per_receiver("gain." + gain_ids[index], element + " gain", "the gain of the " + element + " element.", Type::real, "dB",
                  [this, index](Parameter &param) {
                    SoapyRange const &range = gain_element_ranges[index];
@@ -328,8 +319,7 @@ void SoapyDevice::build_schema() {
                  });
   }
   {
-    // Untagged: the points per trace carry the spectrum.points tag (sweep.points), and the frame is cropped to the
-    // window, so the FFT size is not the points per trace.
+    // Untagged: the frame is cropped to the window, so the FFT size is not the points per trace.
     auto param = make("trace.fft_size", "FFT size", "the size of the trace FFT, a power of two the RBW sets.", Type::integer, "", true, "");
     for(std::int64_t size : fft_sizes) {
       param.allowed.push_back(static_cast<double>(size));
@@ -355,10 +345,9 @@ void SoapyDevice::build_schema() {
   for(auto const &[id, label] : {std::pair{"info.driver", "Driver"}, std::pair{"info.hardware", "Hardware"}, std::pair{"info.serial", "Serial"},
                                  std::pair{"info.name", "Name"}}) {
     auto param = make(id, label, "the " + std::string{label} + " the device reports at open.", Type::text, "", false, "");
-    param.access = Access::read; // the info values are read at open and never written
+    param.access = Access::read;
     list.push_back(std::move(param));
   }
-  // The libiio context info the module's getHardwareInfo carries: present only when the device reports the key.
   if(hw_serial.has_value()) {
     auto param = make("info.hw_serial", "Hardware serial", "the device's hardware serial.", Type::text, "", false, "");
     param.access = Access::read;
@@ -371,8 +360,6 @@ void SoapyDevice::build_schema() {
   }
 
   for(Sensor const &sensor : sensors) {
-    // The shared status.temperature carries the fixed label; the device-specific sensors carry the name the device
-    // reports, or its id when it reports none.
     std::string label = sensor.info.name.empty() ? sensor.id : sensor.info.name;
     if(sensor.id == "status.temperature") {
       label = "Temperature";
@@ -387,7 +374,7 @@ void SoapyDevice::build_schema() {
     param.access = Access::read;
     list.push_back(std::move(param));
   }
-  // The group places a parameter in its chip of the web UI; what no chip holds and no group names goes to Setup.
+  // What no chip holds and no group names goes to Setup in the web UI.
   schema.groups = {Group{.id = "input", .label = "Input", .parent = ""}, Group{.id = "frequency", .label = "Frequency", .parent = ""},
                    Group{.id = "bandwidth", .label = "Bandwidth", .parent = ""}, Group{.id = "amplitude", .label = "Amplitude", .parent = ""},
                    Group{.id = "status", .label = "Status", .parent = ""}};
@@ -401,8 +388,6 @@ void SoapyDevice::build_schema() {
 
   add_streams(schema);
 
-  // The calibrate_rx action: the user starts it, on the devices that carry the CALIBRATE setting (the Lime), not
-  // cancellable, no values.
   if(has_calibrate_rx) {
     Action action;
     action.id = "calibrate_rx";
@@ -413,7 +398,6 @@ void SoapyDevice::build_schema() {
     schema.actions.push_back(std::move(action));
   }
 
-  // An element's gain is expert: the overall gain is offered beside it.
   mark_advanced(schema.parameters, std::array{
                                        Advanced{.id = "rf.dc_offset_mode", .default_value = Value{true}},
                                        Advanced{.id = "rf.dc_offset.re", .default_value = Value{0.0}},
@@ -462,7 +446,6 @@ void SoapyDevice::add_streams(Schema &schema) const {
   trace.id = "trace";
   trace.label = "Spectrum";
   trace.kind = StreamKind::trace;
-  // With both receivers on, every frame carries both channels, in order.
   for(std::size_t const slot : iota(std::size_t{0}, stream_channels().size())) {
     auto const number = std::to_string(slot + 1);
     iq_stream.channels.emplace_back("rx[" + number + "]");
@@ -490,7 +473,7 @@ Value SoapyDevice::value_of(Id const &id) const {
     return Value{span_hz};
   }
   if(id == "rbw") {
-    // The resolved RBW: ENBW × rate / FFT size, always the number
+    // ENBW * rate / FFT size
     return Value{sample_rate > 0 && fft_size > 0 ? enbw_of(effective_window()) * sample_rate / static_cast<double>(fft_size) : 0.0};
   }
   if(id == "enbw_ratio") {
@@ -503,7 +486,6 @@ Value SoapyDevice::value_of(Id const &id) const {
     return Value{display_range};
   }
   if(id == "sweep.points") {
-    // The frame's point count: the request capped by the window's bin count
     return Value{static_cast<std::int64_t>(std::min<std::int64_t>(points, static_cast<std::int64_t>(frame_bin_count())))};
   }
   if(id == "detector" || (id == "trace[2].detector" && mimo)) {
@@ -621,7 +603,7 @@ Value SoapyDevice::value_of_reported(Id const &id) const {
   return value_of_receiver(receivers[0], id);
 }
 
-// The value of one control of one receiver, by the first receiver's id.
+// `base` is the first receiver's id.
 Value SoapyDevice::value_of_receiver(Receiver const &receiver, Id const &base) const {
   if(base == "rf.dc_offset_mode") {
     if(has_dc_offset_mode) {
@@ -661,7 +643,7 @@ Value SoapyDevice::value_of_receiver(Receiver const &receiver, Id const &base) c
   return Value{};
 }
 
-// The shapes_data values of the current settings sequence, built once and reused by every frame of the run.
+// Built once per settings sequence.
 Values SoapyDevice::provenance_now() {
   if(provenance_valid) {
     return provenance;

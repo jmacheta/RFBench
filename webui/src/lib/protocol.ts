@@ -1,8 +1,3 @@
-/**
- * The protocol client: one WebSocket, `hello` first, one promise per request, events and decoded binary frames to
- * subscribers.
- */
-
 import type {
   AclrBand,
   BurstPeriod,
@@ -41,10 +36,8 @@ import type {
   SpurRange,
 } from "./measure";
 
-// What the server speaks, by name, each with the source file that sends, reads or offers it; null: the UI does not,
-// and coverage_exceptions.ts says why. The coverage test holds these against the names the server's tests write down.
+// Each name with the source file that uses it; null: coverage_exceptions.ts says why the UI does not.
 
-/** The methods of the protocol. */
 export const protocol_methods = {
   "calibration.clear": "CalibrationDialog.svelte",
   "calibration.detect": "lib/session.svelte.ts",
@@ -99,7 +92,6 @@ export const protocol_methods = {
   "spurious.run": "lib/session.svelte.ts",
 } satisfies Record<string, string | null>;
 
-/** The events of the protocol. */
 export const protocol_events = {
   "calibration.level": "lib/session.svelte.ts",
   "calibration.level.prompt": "lib/session.svelte.ts",
@@ -145,7 +137,6 @@ type SettingKey =
   | Below<"spectrum", SpectrumSetting>
   | Below<"iq_view", IqViewSetting>;
 
-/** The fields of `measure.set`. */
 export const measure_set_keys: Record<SettingKey, string | null> = {
   delay_aperture: "TracesControls.svelte",
   delay_aperture_unit: "TracesControls.svelte",
@@ -321,7 +312,6 @@ type ResultKey =
   | "transducers.warnings"
   | "deembed.warnings";
 
-/** The fields of a frame's `measure` header. */
 export const measure_result_keys: Record<ResultKey, string | null> = {
   average_count: "lib/measure.ts",
   count: "TracesControls.svelte",
@@ -523,7 +513,6 @@ export const measure_result_keys: Record<ResultKey, string | null> = {
   unwrap: "VnaPlot.svelte",
 };
 
-/** The result of `hello`. */
 export interface HelloResult {
   server: string;
   protocol: number;
@@ -532,23 +521,18 @@ export interface HelloResult {
   plugins: string[];
 }
 
-/** The error object of a response. */
 export interface ErrorBody {
   code: string;
   message: string;
   target?: string;
 }
 
-/** A response error: the call was not carried out. */
+/** The call was not carried out. */
 export class ProtocolError extends Error {
   readonly code: string;
   readonly target: string | undefined;
 
-  /**
-   * @param code the protocol error code
-   * @param message the server's message
-   * @param target the parameter id the error names, when it has one
-   */
+  /** `target` is the parameter id the error names, when it has one. */
   constructor(code: string, message: string, target?: string) {
     super(message);
     this.name = "ProtocolError";
@@ -557,7 +541,6 @@ export class ProtocolError extends Error {
   }
 }
 
-/** An axis of a frame header: a range with a count or explicit points. */
 export interface Axis {
   start?: number;
   stop?: number;
@@ -566,21 +549,18 @@ export interface Axis {
   unit?: string;
 }
 
-/** One channel of a frame header. */
 export interface ChannelSpec {
   id: string;
   unit: string;
   complex: boolean;
 }
 
-/** The frame's `input_warning`. */
 export interface InputWarning {
   state: "near" | "over";
   level: number; // the frame's highest level, dBm
   max: number; // the device's maximum safe input, dBm
 }
 
-/** The JSON header of a binary frame message. */
 export interface FrameHeader {
   device: string;
   stream: string;
@@ -601,7 +581,7 @@ export interface FrameHeader {
   input_warning?: InputWarning | null;
 }
 
-/** One channel's data; a complex channel holds re and im back to back. */
+/** A complex channel holds re and im back to back. */
 export interface DecodedChannel {
   id: string;
   unit: string;
@@ -611,7 +591,6 @@ export interface DecodedChannel {
 
 type HeaderKey = keyof FrameHeader | Below<"x", Axis> | Below<"y", Axis> | Below<"channels", ChannelSpec> | Below<"input_warning", InputWarning>;
 
-/** The fields of a binary frame's JSON header. */
 export const frame_header_keys: Record<HeaderKey, string | null> = {
   channels: "TraceView.svelte",
   "channels.complex": "lib/measure.ts",
@@ -648,13 +627,11 @@ export const frame_header_keys: Record<HeaderKey, string | null> = {
   "y.unit": "lib/badges.ts",
 };
 
-/** A decoded binary frame message. */
 export interface DecodedFrame {
   header: FrameHeader;
   channels: DecodedChannel[];
 }
 
-/** The number of points an axis holds. */
 function axisCount(axis: Axis | undefined): number {
   if (axis === undefined) {
     throw new Error("a frame header has an x axis");
@@ -662,14 +639,7 @@ function axisCount(axis: Axis | undefined): number {
   return axis.count ?? axis.points?.length ?? 0;
 }
 
-/**
- * Decodes one binary frame message as the server lays it out: a little-endian uint32 header length, the JSON header,
- * 0–3 zero padding bytes and the channels back to back as float32 little endian.
- *
- * @param buffer the bytes of one binary WebSocket message
- *
- * @return the header and the decoded channels
- */
+/** A little-endian uint32 header length, the JSON header, 0–3 zero bytes, then the channels as float32 little endian. */
 export function decodeFrame(buffer: ArrayBuffer): DecodedFrame {
   if (buffer.byteLength < 4) {
     throw new Error("a frame message starts with a 4-byte little-endian header length");
@@ -710,7 +680,6 @@ export function decodeFrame(buffer: ArrayBuffer): DecodedFrame {
   return { header, channels };
 }
 
-/** The socket subset the client uses; the browser WebSocket satisfies it and the tests pass a fake. */
 export interface ProtocolSocket {
   binaryType: string;
   send(data: string): void;
@@ -721,13 +690,7 @@ export interface ProtocolSocket {
   onclose: ((event: unknown) => void) | null;
 }
 
-/**
- * One debug counter behind `window.__rfb_perf`; the marks measure the browser side of the frame path (decode, plot)
- * and stay off by default.
- *
- * @param name the counter's name
- * @return the counter, or null when the flag is not set
- */
+/** Measured behind `window.__rfb_perf`, null while that is off. */
 export function perf(name: string): { count: number; total: number; max: number } | null {
   const store = globalThis as { __rfb_perf?: Record<string, { count: number; total: number; max: number }> };
   if (store.__rfb_perf === undefined) {
@@ -736,12 +699,7 @@ export function perf(name: string): { count: number; total: number; max: number 
   return (store.__rfb_perf[name] ??= { count: 0, total: 0, max: 0 });
 }
 
-/**
- * Adds one measurement to a perf counter.
- *
- * @param counter the counter `perf` returned, null when nothing is measured
- * @param begin `performance.now()` when the measured work began
- */
+/** `begin` is `performance.now()` when the measured work began. */
 export function perfDone(counter: { count: number; total: number; max: number } | null, begin: number): void {
   if (counter === null) {
     return;
@@ -752,24 +710,18 @@ export function perfDone(counter: { count: number; total: number; max: number } 
   counter.max = Math.max(counter.max, ms);
 }
 
-/** How long the connection may be silent before the page asks for a sign of life; the browser reports no pulled cable. */
+/** The browser reports no pulled cable, so after this silence the page asks for a sign of life. */
 export const silence_ms = 5000;
-/** How long the server may stay silent after that before the connection counts as lost. */
+/** The connection counts as lost after this much more. */
 export const patience_ms = 15000;
 
-/** The WebSocket URL of the server that served the page. */
 function defaultUrl(): string {
   const scheme = window.location.protocol === "https:" ? "wss:" : "ws:";
   return `${scheme}//${window.location.host}/ws`;
 }
 
-/**
- * One connection to the server: `connect` sends `hello` and resolves with its result, `request` sends one request and
- * resolves with its result or rejects with a {@link ProtocolError}, and events and frames reach the subscribers of
- * {@link on}. A connection that ends after `hello` without `close` is reported once as `"connection.lost"`.
- */
 export class ProtocolClient {
-  /** The server's name and version, once `hello` answered. */
+  /** once `hello` answered */
   server = "";
   #socket: ProtocolSocket | null = null;
   #nextId = 1;
@@ -781,14 +733,9 @@ export class ProtocolClient {
   #url: string;
   #factory: (url: string) => ProtocolSocket;
 
-  /**
-   * @param url the WebSocket URL; the server that served the page by default
-   * @param factory builds the socket; the browser WebSocket by default, a fake in the tests
-   */
   constructor(
     url?: string,
     factory: (url: string) => ProtocolSocket = (socketUrl) => {
-      // The browser WebSocket carries every member ProtocolSocket uses; its event types are wider than the interface.
       const socket = new WebSocket(socketUrl);
       return socket as unknown as ProtocolSocket;
     },
@@ -797,11 +744,6 @@ export class ProtocolClient {
     this.#factory = factory;
   }
 
-  /**
-   * Opens the socket and sends `hello`, the first request of a connection.
-   *
-   * @return the result of `hello`
-   */
   connect(): Promise<HelloResult> {
     if (this.#socket !== null) {
       return Promise.reject(new Error("the client is already connected"));
@@ -846,14 +788,6 @@ export class ProtocolClient {
     });
   }
 
-  /**
-   * Sends one request and answers with its response.
-   *
-   * @param method the protocol method
-   * @param params the method's parameters
-   *
-   * @return the promise of the result; an error response rejects with a {@link ProtocolError}
-   */
   request<T = unknown>(method: Method, params: Record<string, unknown> = {}): Promise<T> {
     const socket = this.#socket;
     if (socket === null) {
@@ -866,14 +800,7 @@ export class ProtocolClient {
     });
   }
 
-  /**
-   * Subscribes to one server event, to `"frame"` for the decoded binary frames or to `"connection.lost"`.
-   *
-   * @param event the event name, `"frame"` or `"connection.lost"`
-   * @param handler receives the event's params, or the {@link DecodedFrame}
-   *
-   * @return the function that removes the handler again
-   */
+  /** Also `"frame"` for the decoded binary frames and `"connection.lost"`. */
   on(event: ServerEvent | "frame" | "connection.lost", handler: (params: unknown) => void): () => void {
     let handlers = this.#handlers.get(event);
     if (handlers === undefined) {
@@ -886,7 +813,6 @@ export class ProtocolClient {
     };
   }
 
-  /** Closes the connection and fails every request still waiting. */
   close(): void {
     const socket = this.#socket;
     this.#socket = null;
@@ -895,7 +821,6 @@ export class ProtocolClient {
     socket?.close();
   }
 
-  /** Asks a silent server for a sign of life, and gives the connection up when none comes. */
   #checkLife(ended: () => void): void {
     const now = Date.now();
     if (this.#asked !== null) {
@@ -911,7 +836,6 @@ export class ProtocolClient {
     }
   }
 
-  /** Fails every waiting request with one error. */
   #failPending(error: Error): void {
     for (const pending of this.#pending.values()) {
       pending.reject(error);
@@ -919,7 +843,7 @@ export class ProtocolClient {
     this.#pending.clear();
   }
 
-  /** Sends one event or frame to the subscribers of its name; one handler throwing must not stop the others. */
+  /** One handler throwing must not stop the others. */
   #dispatch(event: string, params: unknown): void {
     for (const handler of [...(this.#handlers.get(event) ?? [])]) {
       try {
@@ -930,7 +854,6 @@ export class ProtocolClient {
     }
   }
 
-  /** Handles one socket message: a response settles its request, an event or frame reaches the subscribers. */
   #onMessage(event: { data: unknown }): void {
     if (typeof event.data === "string") {
       let message: unknown;

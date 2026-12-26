@@ -1,6 +1,3 @@
-// The unit tests of the hardware tier helpers: the environment parsing every hardware test's skip check runs on. The
-// fixture saves and restores the two variables it touches.
-
 #include <cstdlib>
 #include <optional>
 #include <string>
@@ -23,7 +20,7 @@ protected:
   void SetUp() override {
     hardware_saved = take("RFBENCH_HARDWARE");
     setup_saved = take("RFBENCH_RF_SETUP");
-    // The tests start from a clean environment: a shell that exported the hardware variables must not break them.
+    // A shell that exported the hardware variables must not break the tests.
     unsetenv("RFBENCH_HARDWARE");
     unsetenv("RFBENCH_RF_SETUP");
   }

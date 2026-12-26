@@ -1,6 +1,3 @@
-// The read and the write of the soapy plugin: the values a read reports, the dispatch of a write's entries, which act on
-// the plugin's state in request order before the derivation runs once over them, and the report of what changed.
-
 #include "soapy_internal.hpp"
 
 #include <algorithm>
@@ -15,11 +12,7 @@ namespace rfbench::plugins::soapy {
 
 using namespace rfbench::device;
 
-// ---- read ----
-
 Result<Values> SoapyDevice::read(std::span<Id const> ids, [[maybe_unused]] Progress &progress) {
-  // Read from the device what it reports; fft_size, window and receiver are plugin copies. The receive controls and the
-  // sensors are refreshed with it.
   read_settings();
   refresh_sensors();
 
@@ -41,8 +34,6 @@ Result<Values> SoapyDevice::read(std::span<Id const> ids, [[maybe_unused]] Progr
   return out;
 }
 
-// ---- write ----
-
 Result<WriteReport> SoapyDevice::write(Values const &changes, Progress &progress) {
   // Only close/cancel abort a write; pause and idle leave it to run.
   StopReason const stop = progress.stop_requested();
@@ -60,8 +51,7 @@ Result<WriteReport> SoapyDevice::write(Values const &changes, Progress &progress
       before.back().second = Value{reported_fault};
     }
   }
-  // The window, RBW and sweep.points entries act on the plugin's state in request order; the derivation runs once after
-  // the loop, and their results are filled in with what the plugin holds afterwards.
+  // The derivation runs once after the loop and fills in the results of the window, RBW and sweep.points entries.
   WriteState state;
   state.center = center_hz;
   state.span = span_hz;
@@ -74,7 +64,7 @@ Result<WriteReport> SoapyDevice::write(Values const &changes, Progress &progress
 
   std::vector<WriteResult> results(changes.size());
   for(auto const &[entry_index, entry] : enumerate(changes)) {
-    auto const index = static_cast<std::size_t>(entry_index); // the enumerate index is signed; the list is indexed unsigned
+    auto const index = static_cast<std::size_t>(entry_index);
     auto applied = apply_change(index, entry.first, entry.second, state);
     if(!applied.has_value()) {
       if(generator != nullptr) {
@@ -113,7 +103,7 @@ Result<WriteReport> SoapyDevice::write(Values const &changes, Progress &progress
   fill_rate_results(state, results, derived_ok, derive_error);
   fill_bandwidth_results(state, results, derived_ok, derive_error);
   fill_auto_results(state, results);
-  apply_receive_chain(state, results); // the ratio and the LPF follow the rate, after the derivation
+  apply_receive_chain(state, results); // the ratio and the LPF follow the rate
   switch_output_on(state, results);    // last: on the rate the whole write ends on
   // A refused entry carries what the device holds.
   for(WriteResult &result : results) {
@@ -123,13 +113,11 @@ Result<WriteReport> SoapyDevice::write(Values const &changes, Progress &progress
   }
   report.results = std::move(results);
 
-  // A trace parameter change re-sizes the buffers.
   if(state.trace_changed) {
     read_block = static_cast<std::size_t>(fft_size);
     prepare_trace();
   }
-  // The buffered samples of a frequency, gain or antenna write carry the old settings: drop what is older than the
-  // stream time now.
+  // The buffered samples still carry the old settings.
   if(state.settings_moved && stream != nullptr) {
     mark_stale();
   }
@@ -232,7 +220,7 @@ WriteResult SoapyDevice::write_generator(std::size_t index, Id const &id, Value 
         result.message = set.error().message;
         return result;
       }
-      // The window is derived again: the sweep, its rate and its FFT window depend on the mode.
+      // The sweep, its rate and its FFT window depend on the mode.
       state.tracking_entry = {index, was};
       state.rbw_touched = true;
       state.trace_changed = true;
@@ -259,8 +247,7 @@ WriteResult SoapyDevice::write_generator(std::size_t index, Id const &id, Value 
   return result;
 }
 
-// Switches the output on at the receiver's rate. An idle receiver has not been given the window's rate yet, so it is
-// written first: the two share it.
+// An idle receiver has not been given the window's rate yet, so it is written first: the two share it.
 void SoapyDevice::switch_output_on(WriteState &state, std::vector<WriteResult> &results) {
   if(!state.output_on_entry.has_value()) {
     return;
@@ -292,7 +279,6 @@ void SoapyDevice::switch_output_on(WriteState &state, std::vector<WriteResult> &
   }
 }
 
-// The write of a plugin-side display value (ref_level, display.range): no device call, no settings sequence.
 WriteResult SoapyDevice::write_display_value(Id const &id, Value const &value) {
   WriteResult result{};
   result.id = id;
@@ -303,7 +289,6 @@ WriteResult SoapyDevice::write_display_value(Id const &id, Value const &value) {
   return result;
 }
 
-// The write of the FFT window: one of the three the schema offers; a change re-sizes the buffers.
 WriteResult SoapyDevice::write_trace_window(Value const &value, WriteState &state) {
   WriteResult result{};
   result.id = "trace.window";
@@ -319,7 +304,6 @@ WriteResult SoapyDevice::write_trace_window(Value const &value, WriteState &stat
   return result;
 }
 
-// The write of the detector: one of the four the schema offers; it combines the frame's bins into its points.
 WriteResult SoapyDevice::write_detector(Value const &value) {
   WriteResult result{};
   result.id = "detector";
@@ -329,7 +313,6 @@ WriteResult SoapyDevice::write_detector(Value const &value) {
   return result;
 }
 
-// The write of the trace mode: one of the four the schema offers; a mode write restarts the hold and average.
 WriteResult SoapyDevice::write_trace_mode(Value const &value) {
   WriteResult result{};
   result.id = "trace[1].mode";
@@ -340,7 +323,6 @@ WriteResult SoapyDevice::write_trace_mode(Value const &value) {
   return result;
 }
 
-// The write of the average count: clamped into its range; the average mode combines that many frames' power.
 WriteResult SoapyDevice::write_average_count(Value const &value) {
   WriteResult result{};
   result.id = "trace[1].average_count";
@@ -352,8 +334,6 @@ WriteResult SoapyDevice::write_average_count(Value const &value) {
   return result;
 }
 
-// The write of the zero-span sweep time: clamped into its range; it shapes the zero-span frame's x axis and its block
-// count.
 WriteResult SoapyDevice::write_sweep_time(Value const &value) {
   WriteResult result{};
   result.id = "sweep_time";
@@ -365,7 +345,7 @@ WriteResult SoapyDevice::write_sweep_time(Value const &value) {
   return result;
 }
 
-// Report what changed, by id: a stream rebuild changed the schema, so the old schema's order and size are not it.
+// By id: after a stream rebuild the schema's order and size differ.
 void SoapyDevice::report_changes(WriteReport &report, Values const &before, bool stream_changed) {
   // The stream channels are named by their antennas: a new one is a new schema.
   for(char const *const id : {"antenna", "rx[2].antenna"}) {
@@ -384,10 +364,10 @@ void SoapyDevice::report_changes(WriteReport &report, Values const &before, bool
       shapes_changed = shapes_changed || param.shapes_data;
     }
   }
-  report.schema_changed = stream_changed; // the channel set or a channel's name, with their rows and ranges, is in the schema
+  report.schema_changed = stream_changed;
   if(shapes_changed) {
     ++settings_sequence;
-    provenance_valid = false; // the frames of the new run carry the new values
+    provenance_valid = false;
   }
   report.settings_sequence = settings_sequence;
   reported_output = generator != nullptr && generator->reads_on();
@@ -405,8 +385,6 @@ Result<Values> SoapyDevice::run(Id const &action, [[maybe_unused]] Values const 
   if(!has_calibrate_rx) {
     return std::unexpected{Error{.code = Code::unsupported, .message = "soapy: the calibrate_rx action is not offered on this device", .id = action}};
   }
-  // The bandwidth is the current rf.bandwidth clamped into the CALIBRATE setting's range; the action returns no values.
-  // Every running receiver is calibrated.
   double const calibration_bandwidth_hz = std::clamp(bandwidth, calibrate_rx_min_hz, calibrate_rx_max_hz);
   // The calibration replaces the manual corrections: they are not written back over it.
   for(std::size_t const channel_index : stream_channels()) {

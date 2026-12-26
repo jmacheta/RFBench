@@ -1,5 +1,3 @@
-// The log of the server and of its plugins: spdlog loggers named "server" and after each plugin, one colour sink on
-// stderr and one file sink when --log-file names a file.
 #include <atomic>
 #include <chrono>
 #include <memory>
@@ -17,7 +15,7 @@
 namespace rfbench::server::logging {
 namespace {
 
-// The line of a log entry: the time, the level in colour, the logger and the message.
+// time, level in colour, logger, message
 constexpr std::string_view pattern = "%H:%M:%S.%e %^%-7l%$ [%n] %v";
 
 // The sinks every logger writes to; empty until start() ran, so a line goes nowhere then.
@@ -28,7 +26,6 @@ std::atomic<device::Level> kept = device::Level::debug;
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables): guards the registry look-up-or-make in logger_of
 std::mutex mutex;
 
-// One device Level as the spdlog level of the same name.
 spdlog::level::level_enum to_spdlog(device::Level level) {
   switch(level) {
   case device::Level::trace:
@@ -45,13 +42,7 @@ spdlog::level::level_enum to_spdlog(device::Level level) {
   return spdlog::level::info; // unreachable: every Level is listed
 }
 
-/**
- * The logger of one name, made with the sinks when it does not exist yet.
- *
- * @param name the logger's name, "server" or a plugin's
- *
- * @return the logger
- */
+/** Made with the sinks when it does not exist yet. */
 std::shared_ptr<spdlog::logger> logger_of(std::string const &name) {
   if(auto const found = spdlog::get(name); found != nullptr) {
     return found;
@@ -64,13 +55,6 @@ std::shared_ptr<spdlog::logger> logger_of(std::string const &name) {
   return created;
 }
 
-/**
- * Writes one message to the logger of a name, and makes that logger when it does not exist yet.
- *
- * @param name the logger's name, "server" or a plugin's
- * @param level the message's level
- * @param message what to write
- */
 void write(std::string const &name, device::Level level, std::string const &message) {
   if(level < kept) {
     return;
@@ -93,7 +77,7 @@ void start(device::Level level, std::filesystem::path const &file) {
   if(!file.empty()) {
     sinks.push_back(std::make_shared<spdlog::sinks::basic_file_sink_mt>(file.string(), false));
   }
-  spdlog::drop_all(); // a logger made before start() would keep its empty sinks; every logger is remade with them
+  spdlog::drop_all(); // a logger made before start() would keep its empty sinks
   logger_of("server");
   spdlog::flush_every(std::chrono::seconds{1});
 }

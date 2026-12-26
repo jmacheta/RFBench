@@ -7,8 +7,6 @@
   import { colorOf, seenNames } from "./lib/workspace_store";
   import type { ProtocolClient } from "./lib/protocol";
 
-  // The device panel: one card per open device, the focused one unfolded and the others a line each, then the "not open"
-  // cards of the active tab. Workspace places it beside the tiles; the tiles are views only.
   let {
     tiles,
     devices,
@@ -32,23 +30,20 @@
   } = $props();
 
   let cards = $derived(railCards(tiles, devices));
-  // The device's first Time domain tile, by address: its Distance switch and channel decide the unit and the distance
-  // rule the card's time boxes are typed in.
+  // The card's time boxes follow its Distance switch and channel.
   const timeTiles = $derived.by(() => {
     const out = new Map<string, Tile>();
     for (const tile of tiles) {
       if (tile.view === "vna_time" && !out.has(tile.device)) {
-        out.set(tile.device, tile); // the first in reading order
+        out.set(tile.device, tile);
       }
     }
     return out;
   });
-  // The address whose Open button is in flight and the refusal of one open, named by its address so that one card's
-  // state never shows in another's.
+  // By address, so that one card's state never shows in another's.
   let opening = $state<string | null>(null);
   let failure = $state<{ address: string; message: string } | null>(null);
 
-  /** Opens the device a "not open" card names; a refusal is shown in that card. */
   async function openCard(address: string): Promise<void> {
     opening = address;
     failure = null;
@@ -71,7 +66,7 @@
     {#each cards as card (card.address)}
       {#if card.open && card.id !== null}
         {@const folded = folds[card.address] ?? (focusedAddress !== null && focusedAddress !== card.address)}
-        <!-- The key is the session id: a reopened device gets a new id and a fresh card. -->
+        <!-- A reopened device gets a new id and a fresh card. -->
         {#key card.id}
           <DeviceCard deviceId={card.id} address={card.address} rung={focusedAddress === card.address} focusedStream={focusedAddress === card.address ? focusedStream : ""} timeTile={timeTiles.get(card.address)}
             color={colorOf(card.address, devices)} collapsed={folded} onCollapse={() => onFold(card.address, !folded)} />

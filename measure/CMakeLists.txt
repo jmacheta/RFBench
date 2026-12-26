@@ -1,7 +1,3 @@
-# Layer 2: trace processing and markers on the frames of a trace stream, linked into the server. The sources are split
-# by concern: the processing, its settings check, the markers, the measurements (power family, zero span, cable loss), the limit lines, the ripple tables,
-# the VNA formats, the time domain, the input warning, the VNA calibration, the transducer chain, the port extension and fixtures with their Touchstone parser,
-# and the spectrum and time views of IQ.
 project(measure LANGUAGES CXX)
 
 add_library(
@@ -39,8 +35,7 @@ set_source_files_properties(
   src/iq_view.cpp PROPERTIES COMPILE_OPTIONS
                              "$<$<CXX_COMPILER_ID:GNU,Clang>:-fno-math-errno;-fno-trapping-math;-fno-signed-zeros;-ffinite-math-only>"
 )
-# pocketfft's header-only implementation trips GCC's -Wnull-dereference in its blue transform; the warning is a false positive in a header we do not
-# control, so only this source file relaxes it.
+# pocketfft's header trips GCC's -Wnull-dereference in its blue transform, a false positive
 if (NOT MSVC)
   set_source_files_properties(src/time_domain.cpp src/spectrum.cpp src/iq_demod.cpp PROPERTIES COMPILE_OPTIONS "-Wno-null-dereference")
 endif ()

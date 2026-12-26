@@ -1,5 +1,5 @@
-// The discovery packets: "RFBQ" and the version, padded with zeros; "RFBA", the version, the instance (8 bytes), the
-// port (2 bytes), the length of the name and the name. Integers are big-endian.
+// "RFBQ" and the version, padded with zeros; "RFBA", the version, the instance (8 bytes), the port (2 bytes), the length of
+// the name and the name. Integers are big-endian.
 #include "rfbench/transport/announce.hpp"
 
 #include <algorithm>

@@ -1,5 +1,3 @@
-// The log-scale coercion and the window plan of a write.
-
 #include "sim_internal.hpp"
 
 #include "rfbench/device/helpers.hpp"
@@ -16,14 +14,7 @@ namespace rfbench::plugins::sim {
 
 using namespace rfbench::device;
 
-/**
- * Returns the nearest allowed value on a log scale; the simulator coerces RBW this way.
- *
- * @param wanted the requested value; a non-positive one gives the smallest allowed
- * @param allowed the ladder, ascending
- *
- * @return the entry of allowed nearest to wanted on a log scale
- */
+/** `allowed` ascends; a value that is not positive gives its first entry. */
 double nearest_on_log_scale(double wanted, std::vector<double> const &allowed) {
   double best = allowed.front();
   if(wanted > 0) {
@@ -40,16 +31,8 @@ double nearest_on_log_scale(double wanted, std::vector<double> const &allowed) {
 }
 
 /**
- * The window a write would end with: its window entries applied in request order on the current window; entries the
- * branches reject move nothing. A written edge outside the range is clamped to the nearest limit first. An edge entry
- * that would invert the window wins and the other edge collapses onto it — the sim's smallest span is 0.
- *
- * @param changes the requested values, in request order
- * @param current_start the window the device holds now, in Hz
- * @param current_stop the window the device holds now, in Hz
- *
- * @return the window plan: the ends it would have, whether an edge collapsed onto the written one, and whether a
- * negative span rejected every window entry of the write
+ * An edge outside the range is clamped first. An edge that would invert the window wins and the other collapses onto it:
+ * the smallest span is 0.
  */
 WindowPlan plan_window(Values const &changes, double current_start, double current_stop) {
   WindowPlan plan{.start = current_start, .stop = current_stop};
@@ -76,7 +59,7 @@ WindowPlan plan_window(Values const &changes, double current_start, double curre
       plan.start = std::clamp(middle - (*wanted / 2), 0.0, max_frequency_hz);
       plan.stop = std::clamp(middle + (*wanted / 2), 0.0, max_frequency_hz);
     }
-    if(plan.start > plan.stop) { // only an edge entry can invert the window; it wins, the other edge moves to it
+    if(plan.start > plan.stop) { // only an edge entry can invert the window
       if(id == "sweep.start") {
         plan.stop = plan.start;
       } else {

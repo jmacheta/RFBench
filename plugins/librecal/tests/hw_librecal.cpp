@@ -1,6 +1,4 @@
-// The hardware tests: the LibreCAL on this bench, found by discovery, with recordings for the unit tests. They skip
-// unless RFBENCH_HARDWARE=1 and without a LibreCAL; with RFBENCH_RECORD_DIR set, each records to <dir>/<test>.jsonl.
-// They send queries and switch standards only, and every test ends with all ports at none.
+// With RFBENCH_RECORD_DIR set, each test records to <dir>/<test>.jsonl, for the unit tests.
 
 #include <chrono>
 #include <cstdlib>

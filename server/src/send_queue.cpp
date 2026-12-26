@@ -1,5 +1,4 @@
-// The per-client send queue: text messages are never dropped, go before frames and device.values of one device are
-// merged per id; per (device, stream) the frames wait by the stream's delivery mode.
+// Text messages are never dropped and go before frames; the frames wait per (device, stream), by its delivery mode.
 
 #include <algorithm>
 #include <chrono>
@@ -18,7 +17,7 @@
 namespace rfbench::server {
 namespace {
 
-// The device of a device.values message, when it is one; the send queue merges those per id.
+// Null for another message; the queue merges these per id.
 std::string const *values_device(nlohmann::json const &message) {
   if(!message.is_object()) {
     return nullptr;
@@ -46,7 +45,7 @@ void SendQueue::push_text(nlohmann::json message) {
     return;
   }
   std::string const *const device_id = values_device(message);
-  // Merge only when both this and the last queued message are device.values carrying a values object.
+  // Only when both this and the last queued message are device.values.
   nlohmann::json const *values = nullptr;
   if(device_id != nullptr) {
     auto const &params = message.at("params");

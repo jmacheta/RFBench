@@ -1,4 +1,4 @@
-// The screen capture's file: an 8-bit RGB PNG whose zlib stream holds stored blocks, so no compression library is needed.
+// The zlib stream holds stored blocks, so no compression library is needed.
 
 #include "tinysa_internal.hpp"
 
@@ -47,7 +47,6 @@ std::uint32_t adler32(std::string_view data) {
   return (high << 16U) | low;
 }
 
-// One chunk: the data's length, the type and data, their CRC.
 void append_chunk(std::string &out, std::string_view type, std::string_view data) {
   append_be32(out, static_cast<std::uint32_t>(data.size()));
   std::size_t const start = out.size();
@@ -83,7 +82,7 @@ device::Bytes png_of_rgb565(std::string_view pixels, std::uint32_t width, std::u
     rows.push_back('\0'); // the row's filter: none
     for(std::uint32_t x = 0; x < width; ++x, next += 2) {
       unsigned const pixel = (static_cast<unsigned>(static_cast<unsigned char>(pixels[next])) << 8U) | static_cast<unsigned char>(pixels[next + 1]);
-      // Five or six bits widened to eight by repeating the top ones, so that full scale stays full scale.
+      // Widened to eight bits by repeating the top ones, so that full scale stays full scale.
       unsigned const red = pixel >> 11U;
       unsigned const green = (pixel >> 5U) & 0x3FU;
       unsigned const blue = pixel & 0x1FU;

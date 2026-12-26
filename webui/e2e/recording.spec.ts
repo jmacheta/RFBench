@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { writeSettings, OwnServer, ring, showRail, openGroup } from "./helpers";
 
-// Recording the sim's IQ stream and playing it back, on a server of its own whose data directory is a temporary one.
+// Its data directory is a temporary one.
 
 const server = new OwnServer(19240);
 let data = "";
@@ -32,7 +32,6 @@ test("records the sim's IQ stream, lists it, plays it back and deletes it", asyn
   await expect(recording.getByRole("status")).not.toContainText(/Recording 0 B/);
   await recording.getByRole("button", { name: "Stop recording" }).click();
   await expect(recording.getByRole("status")).toContainText("stopped");
-  // The message of the end opens what was recorded.
   await recording.getByRole("button", { name: /^Open the recording/ }).click();
   await expect(page).toHaveURL(/#\/device\/file%3A/);
   const played = (await server.rpc("devices.list")).devices.find((entry: { address: string }) => entry.address.startsWith("file:"));
@@ -40,7 +39,6 @@ test("records the sim's IQ stream, lists it, plays it back and deletes it", asyn
 
   await page.goto(`${server.base}/#/`);
   const table = page.getByRole("table").filter({ hasText: "Recordings" });
-  // The heading says it; the table's caption only names the table.
   await expect(page.getByRole("table", { name: "Recordings" })).toBeVisible();
   expect((await table.locator("caption").boundingBox())!.width).toBeLessThanOrEqual(1);
   const row = table.getByRole("row").filter({ hasText: "Simulated analyzer" });
@@ -57,9 +55,9 @@ test("records the sim's IQ stream, lists it, plays it back and deletes it", asyn
   await showRail(page);
   const playback = page.getByRole("region", { name: /^Device Recording / });
   await expect(playback).toBeVisible();
-  // A playback is not recorded again: it would only copy the file.
+  // It would only copy the file.
   await expect(playback.getByRole("group", { name: "IQ recording" })).toHaveCount(0);
-  // A name longer than the card (a recording from a device with a long serial) is read whole in the header.
+  // Longer than the card: it is read whole in the header.
   const whole = await playback.locator("h2").evaluate((heading) => {
     const name = heading.textContent;
     heading.textContent = "Recording 0009070602503135_20261224-000000_0009070602503135";

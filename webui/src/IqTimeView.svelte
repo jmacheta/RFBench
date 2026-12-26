@@ -18,8 +18,6 @@
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
 
-  // One quantity of an IQ capture against time (I and Q, amplitude, frequency, phase or the demodulated signal) or the
-  // spectrum of the demodulated signal; the view id says which.
   let {
     session,
     stream,
@@ -44,7 +42,7 @@
   const autoscale = $derived(settings.autoscale === true);
   let frame = $state<DecodedFrame | null>(null);
   const demodulated = $derived(view === "iq_demod" || view === "iq_audio");
-  // with the demodulation off no frames come, and the last one would stand as if it were current
+  // With the demodulation off no frames come, and the last one would look current.
   const off = $derived(demodulated && (measure.of(streamId).iq_view?.demod ?? "off") === "off");
   const readout = $derived(demodulated && frame !== null ? demodReadout((frame.header.info ?? {}) as Record<string, JsonValue>, String(frame.header.provenance?.["iqv.demod"])) : null);
   let menu = $state<PlotMenu | null>(null);
@@ -63,7 +61,6 @@
     const data: PlotData = {
       x: all.x,
       xUnit: all.xUnit,
-      // I and Q take the first two trace colours, a single quantity the first
       series: channels.flatMap((id, index) => all.series.filter((series) => series.id === id).map((series) => ({ ...series, color: index + 1 }))),
     };
     const key = channels.length === 1 ? channels[0] : "iq";
@@ -76,13 +73,12 @@
     } else if (autoscale) {
       axis = null;
     } else {
-      // held until the capture's settings change, so the axis stands still from frame to frame
+      // Held until the capture's settings change, so the axis stands still.
       const shown = [key, yUnit, data.x[data.x.length - 1], provenance["iqv.bandwidth"], provenance["iqv.offset"], provenance["iqv.rate"],
         provenance["iqv.low_pass"], provenance["iqv.high_pass"], provenance["iqv.deemphasis"]].join(":");
       const values = data.series.map((series) => series.values);
       axis = holdRange(`${tileId}:${key}`, shown, true, () => iqRange(view, values, provenance["iqv.bandwidth"]) ?? defaultLevelAxis(data));
     }
-    // a marker stands on the channel it was placed on, and shows in the view that draws it
     const readouts: Readout[] = (measureOfFrame(current)?.markers ?? []).filter((readout) => channels.includes(readout.channel ?? ""));
     const markers = readouts.flatMap((readout) => {
       const y = plotLevel(readout.y);

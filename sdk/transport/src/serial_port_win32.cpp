@@ -1,4 +1,3 @@
-// SerialPort on Windows: a COM port opened without sharing, overlapped transfers for the timeouts.
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -26,8 +25,8 @@ using win32::system_error;
 struct SerialPort::Impl {
   HANDLE port;
   HANDLE done = CreateEventW(nullptr, TRUE, FALSE, nullptr); // one transfer at a time: a stream has one thread
-  std::string pending;                                       // bytes read and not returned yet
-  DCB original{};                                            // the port's settings before open, restored on close
+  std::string pending;                                       // read and not returned yet
+  DCB original{};                                            // before open, restored on close
   bool has_original = false;
 
   explicit Impl(HANDLE port) : port{port} {}
@@ -43,16 +42,7 @@ struct SerialPort::Impl {
     CloseHandle(done);
   }
 
-  /**
-   * Waits for the transfer that a ReadFile or WriteFile started, and cancels it when the time is up.
-   *
-   * @param started what ReadFile or WriteFile returned
-   * @param transfer its OVERLAPPED
-   * @param timeout how long to wait
-   * @param what the call, for the error
-   *
-   * @return the bytes transferred, which on a timeout is what arrived before the cancel
-   */
+  /** `started`: what ReadFile or WriteFile returned. On a timeout the transfer is cancelled, and the count is what arrived before. */
   [[nodiscard]] Result<std::size_t> finish(BOOL started, OVERLAPPED &transfer, std::chrono::milliseconds timeout, char const *what) const {
     if(started == FALSE) {
       if(DWORD const code = GetLastError(); code != ERROR_IO_PENDING) {

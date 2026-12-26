@@ -1,8 +1,4 @@
-/**
- * What the core offers and the web UI deliberately does not: the name and the reason. The coverage test fails on a gap
- * without an entry here, on an empty reason and on an entry that no longer names a gap. A method or event is named by
- * its name, a field by its list and path, a parameter or action by its schema fixture and id.
- */
+/** What the core offers and the UI deliberately does not, with the reason; coverage.test.ts reads it. */
 export const coverage_exceptions: Record<string, string> = {
   "device.unwatch": "a session lives as long as the page: a device out of sight has its streams off through device.watch, and the connection's end unwatches",
   "measure_set.trace_mode": "the older form of traces[0].mode",

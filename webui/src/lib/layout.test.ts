@@ -48,7 +48,7 @@ const offers = [
   { stream: "s", view: "waterfall" },
 ];
 
-/** The (view) of every tile in reading order. */
+/** In reading order. */
 const views = (node: LayoutNode): string[] => tilesOf(node).map((tile) => tile.view);
 
 describe("splitTile", () => {
@@ -216,7 +216,7 @@ describe("followMode", () => {
     expect(followMode(first, "a", vna, one)).toBeNull();
     const sa = followMode(first, "a", spectrum, one)!;
     expect(tilesOf(sa.root).map((tile) => [tile.device, tile.stream])).toEqual([["a", "spectrum"], ["b", "rx"]]);
-    // A reload gives every tile a new id; the arrangement still comes back.
+    // A reload gives every tile a new id.
     const reloaded = parseWorkspace(serialiseWorkspace({ version: layout_version, tabs: [sa], active: 0, defaults: {} }))!.tabs[0];
     const back = followMode(reloaded, "a", vna, one)!;
     expect(tilesOf(back.root).map((tile) => [tile.device, tile.view])).toEqual(tilesOf(start.root).map((tile) => [tile.device, tile.view]));
@@ -255,7 +255,7 @@ describe("serialisation", () => {
     ws.defaults["trace:spectrum"] = applyPreset("2h", "a", offers);
     return ws;
   };
-  /** The tree without ids, which a read gives fresh ones. */
+  /** Without the ids, which a read gives anew. */
   const bare = (node: LayoutNode): unknown => JSON.parse(JSON.stringify(node, (key, value) => (key === "id" ? undefined : value)));
 
   it("writes the version and reads the same workspace back", () => {
@@ -402,7 +402,6 @@ describe("groups and moves", () => {
     const layout: Layout = { name: "", root: makeSplit("row", [group(0, a, b), c]), shown: { d: "s|trace" } };
     const next = followMode(layout, "d", offers, () => makeTile("d", "v", "vna_logmag")) as Layout;
     expect(tilesOf(next.root).map((entry) => entry.view)).toEqual(["vna_logmag"]);
-    // Back in the old mode the saved arrangement, group and all, comes back.
     const back = followMode(next, "d", [{ stream: "s", view: "trace" }], () => a) as Layout;
     expect(back.root).toEqual(layout.root);
     expect(tilesOf(freshIds(layout.root))).toHaveLength(3);

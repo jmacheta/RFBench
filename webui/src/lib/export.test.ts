@@ -3,7 +3,6 @@ import { csvPlan, exportFileName, processingLines, tileCsvText, touchstonePlan, 
 import type { MeasureHeader } from "./measure";
 import type { Axis, DecodedChannel, DecodedFrame, FrameHeader } from "./protocol";
 
-/** A test frame: an x axis, the channels and the header fields a frame carries; the measure header when given. */
 function makeFrame(x: Axis, channels: DecodedChannel[], measure?: Partial<MeasureHeader>, provenance?: Record<string, unknown>): DecodedFrame {
   const header: FrameHeader = {
     device: "sim_analyzer",
@@ -29,17 +28,16 @@ function makeFrame(x: Axis, channels: DecodedChannel[], measure?: Partial<Measur
   return { header, channels };
 }
 
-/** One real channel. */
 function real(id: string, unit: string, values: number[]): DecodedChannel {
   return { id, unit, complex: false, values: Float32Array.from(values) };
 }
 
-/** One complex channel, re and im back to back. */
+/** Re and im back to back. */
 function complexChannel(id: string, values: number[]): DecodedChannel {
   return { id, unit: "", complex: true, values: Float32Array.from(values) };
 }
 
-/** The CSV input of a spectrum tile: one shown clear-write trace on the stream's first channel. */
+/** One shown clear-write trace on the stream's first channel. */
 function spectrumInput(frame: DecodedFrame, overrides: Partial<CsvInput> = {}): CsvInput {
   return {
     frame,
@@ -59,7 +57,6 @@ function spectrumInput(frame: DecodedFrame, overrides: Partial<CsvInput> = {}): 
   };
 }
 
-/** The CSV input of a VNA tile. */
 function vnaInput(frame: DecodedFrame, overrides: Partial<CsvInput> = {}): CsvInput {
   return {
     frame,
@@ -79,7 +76,7 @@ function vnaInput(frame: DecodedFrame, overrides: Partial<CsvInput> = {}): CsvIn
   };
 }
 
-/** The rows of a CSV text as cells: the comments dropped; the first row is the header. */
+/** The comments dropped; the first row is the header. */
 function allRows(text: string): string[][] {
   return text
     .split("\n")
@@ -87,7 +84,7 @@ function allRows(text: string): string[][] {
     .map((line) => line.split(","));
 }
 
-/** The data rows of a CSV text as cells: the comments and the header row dropped. */
+/** The comments and the header row dropped. */
 function dataRows(text: string): string[][] {
   return allRows(text).slice(1);
 }
@@ -122,11 +119,10 @@ describe("tileCsvText on a spectrum tile", () => {
     expect(lines).toContain("# sweep.span=10000000");
     expect(lines).toContain("# rbw=1000");
     expect(lines).toContain("# detector=RMS");
-    // The shown trace's column carries its trace number: T1, the number the UI shows.
     expect(lines[7]).toBe("# T1=trace[1], clear_write");
     expect(lines[8]).toBe("frequency_Hz,T1_dBm");
     expect(lines[9]).toBe("95000000,-40.5");
-    // 0.1 as a float32: the shortest text that reads back as the same float32.
+    // The shortest text that reads back as the same float32.
     expect(lines[10]).toBe("100000000,0.1");
     expect(lines[11]).toBe("105000000,12.25");
     expect(lines[12]).toBe("");
@@ -135,7 +131,7 @@ describe("tileCsvText on a spectrum tile", () => {
   it("heads the x column time_s in zero span", () => {
     const text = tileCsvText(spectrumInput(makeFrame({ start: 0, stop: 0.002, count: 2, unit: "s" }, [real("trace[1]", "dBm", [-40, -39])])));
     expect(text).toContain("time_s,T1_dBm");
-    // −40 round-trips at one significant digit and is written −40, not −4e+1.
+    // Not −4e+1.
     expect(text).toContain("0,-40");
     expect(text).toContain("0.002,-39");
   });
@@ -176,7 +172,7 @@ describe("tileCsvText on a spectrum tile", () => {
         { channels: ["trace[1]"], traces: [{ id: 1, source: "trace[1]", mode: "clear_write" }, { id: 2, source: "trace[2]", mode: "max_hold" }] },
       ),
     );
-    // The processor copies the source id to both traces' channels: the columns tell the traces apart by their numbers.
+    // Both traces' channels have the same source id: the columns tell them apart by their numbers.
     expect(text).toContain("frequency_Hz,T1_dBm,T2_dBm");
     expect(dataRows(text)).toEqual([
       ["0", "-40", "-30"],
@@ -258,7 +254,6 @@ describe("tileCsvText on a VNA tile", () => {
       vnaInput(makeFrame({ start: 1e9, stop: 2e9, count: 2, unit: "Hz" }, [complexChannel("s11", [0.3, 0.4, -0.5, 0.25])]), { view: "vna_smith", channels: ["s11"] }),
     );
     expect(text).toContain("frequency_Hz,S11_re,S11_im");
-    // The raw float32 values as the shortest text that reads back as the same float32.
     expect(dataRows(text)).toEqual([
       ["1000000000", "0.3", "0.4"],
       ["2000000000", "-0.5", "0.25"],
@@ -381,7 +376,7 @@ describe("touchstone", () => {
     const plan = touchstonePlan(frame);
     expect(plan.kind).toBe("s1p");
     expect(plan.reflection).toBe("s11");
-    // The plan names the transmission the one-port file leaves out.
+    // The transmission the one-port file leaves out.
     expect(plan.leftOut).toEqual(["s21"]);
     const text = touchstoneText(frame, plan, "Simulated network analyzer");
     const lines = text.split("\n");
@@ -453,7 +448,7 @@ describe("the processing lines", () => {
   it("names the processing and the device on one line in the Touchstone header", () => {
     const frame = makeFrame({ start: 1e9, stop: 2e9, count: 1, unit: "Hz" }, [complexChannel("s11", [1, 0])]);
     const lines = touchstoneText(frame, touchstonePlan(frame), "dev\nname", ["! smoothing 20 %", "! averaging 7"]).split("\n");
-    // The device name's newline reads as a space: a comment breaks at a newline.
+    // A comment breaks at a newline, so the device name's reads as a space.
     expect(lines[0]).toBe("! RFBench export, S11, device dev name, time 2026-12-18T10:00:01.5Z");
     expect(lines[1]).toBe("! smoothing 20 %");
     expect(lines[2]).toBe("! averaging 7");
@@ -470,7 +465,6 @@ describe("the CSV plan", () => {
     );
     const plan = csvPlan(spectrumInput(frame));
     expect(plan.reason).toBeNull();
-    // The plan's columns are the data columns; the CSV text heads them with the x column.
     expect(plan.columns.map((column) => column.header)).toEqual(["T1_dBm"]);
   });
 

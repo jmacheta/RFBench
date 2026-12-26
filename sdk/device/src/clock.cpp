@@ -1,5 +1,3 @@
-// The runner's time sources.
-
 #include <utility>
 
 #include "rfbench/device/clock.hpp"

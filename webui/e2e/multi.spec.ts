@@ -1,12 +1,7 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { applyPreset, card, openGroup, pickTileDevice, ring, showRail, tileEntry, OwnServer } from "./helpers";
 
-// Several simulated devices at once: the rail's one card per device of the tab, presets on each, mixed tabs, the ring
-// that follows the focus, one card per device, Run/Stop, stale layouts after a server restart, the order of the lists and
-// the "All devices" button. The rail is hidden by default and a tile press hides it again, so the specs show it (☰)
-// before they touch a card. The specs run their own server so that the device ids are known: sim:analyzer takes its
-// serial (sim_sim-1), the other addresses the sim plugin's counter ids (sim_1, sim_2 in the order they are opened).
-// Every test fails on a console error, a page error or an error banner.
+// A tile press hides the rail, so the specs show it again (☰) before they touch a card.
 
 const addresses = ["sim:analyzer", "sim:analyzer?seed=2", "sim:analyzer?seed=3"];
 const server = new OwnServer();
@@ -41,20 +36,18 @@ test.afterEach(async ({ page }) => {
 });
 
 const tiles = (page: Page) => page.locator("section.tile");
-/** The device cards of the rail, without its General card. */
+/** Without the General card. */
 const cards = (page: Page) => page.locator(".card:not(.general)");
 const preset = applyPreset;
 const alerts = (page: Page) => page.locator('[role="alert"]');
 
-/** The device list button of a tile; its `data-address` names the device the tile points at. */
+/** `data-address` names the device the tile points at. */
 const deviceButton = (page: Page, index: number): Locator => page.getByRole("button", { name: `Device of tile ${index}`, exact: true });
 
-/** Points tile `index` (1-based) at a device address through its device list. */
 async function pointTile(page: Page, index: number, address: string): Promise<void> {
   await pickTileDevice(page, index, address);
 }
 
-/** Opens the three sims and the page on the first one. */
 async function openThree(page: Page): Promise<string[]> {
   const ids = await server.open(...addresses);
   await page.goto(`/#/device/${ids[0]}`);
@@ -62,13 +55,13 @@ async function openThree(page: Page): Promise<string[]> {
   return ids;
 }
 
-/** The value of a parameter read through the protocol (the first id that ends in `name`). */
+/** Of the first id that ends in `name`. */
 async function valueOf(device: string, name: string): Promise<unknown> {
   const { values } = await server.rpc("device.read", { device, ids: [], refresh: false });
   return values[Object.keys(values).find((id) => id === name || id.endsWith(`.${name}`)) as string];
 }
 
-/** The rows a waterfall tile (0-based among the waterfalls) has drawn. */
+/** `index` is 0-based among the waterfalls. */
 const rowsOf = async (page: Page, index: number): Promise<number> => Number((await page.locator('canvas[data-waterfall="spectrum"]').nth(index).getAttribute("data-rows")) ?? 0);
 
 test("every preset builds its tiles on each of three devices and every trace draws", async ({ page }) => {
@@ -100,7 +93,7 @@ test("every open device has a card, also one no tile shows, and each folds on it
   for (const [at, id] of ids.entries()) {
     await expect(cards(page).nth(at)).toHaveAttribute("data-device", id);
   }
-  // The focused tile's device is the ringed one; the card of a device without a tile controls it all the same.
+  // The card of a device without a tile controls it all the same.
   await expect(page.locator(".card.rung")).toHaveAttribute("data-device", ids[0]);
   await openGroup(page, "Frequency", card(page, addresses[2]));
   await openGroup(page, "Frequency", card(page, addresses[1]));
@@ -145,7 +138,7 @@ test("a write in card B reaches only device B", async ({ page }) => {
   await preset(page, "2 side by side");
   await pointTile(page, 2, addresses[1]);
   const before = await valueOf(ids[0], "center");
-  await showRail(page); // the tile press hid the rail; the card lives in it
+  await showRail(page);
   await openGroup(page, "Frequency", card(page, addresses[1]));
   const center = card(page, addresses[1]).getByLabel("Center", { exact: true });
   await center.fill("77M");
@@ -159,14 +152,13 @@ test("a write in card B reaches only device B", async ({ page }) => {
 test("the ring follows the focused tile", async ({ page }) => {
   const ids = await openThree(page);
   await preset(page, "2 side by side");
-  // Pointing tile 2 focused it, so the ring sits on its card from the start.
   await pointTile(page, 2, addresses[1]);
   await showRail(page);
   await expect(ring(page)).toHaveAttribute("data-device", ids[1]);
   await page.keyboard.press("Alt+1"); // the keyboard does not hide the rail
   await expect(ring(page)).toHaveAttribute("data-device", ids[0]);
   await tiles(page).nth(1).click({ position: { x: 40, y: 120 } });
-  await showRail(page); // the tile press hid the rail
+  await showRail(page);
   await expect(ring(page)).toHaveAttribute("data-device", ids[1]);
   await page.keyboard.press("Alt+2");
   await page.keyboard.press("Alt+1");
@@ -187,15 +179,14 @@ test("a mixed tab: focus by click and Alt+1..4, writes only to the focused devic
     await expect(ring(page)).toHaveAttribute("data-address", addresses[at % 3]);
   }
   for (const at of [2, 0, 1, 3]) {
-    await page.keyboard.press("Escape"); // the rail stands aside: its overlay covers the left tiles
+    await page.keyboard.press("Escape"); // the rail's overlay covers the left tiles
     await tiles(page).nth(at).click({ position: { x: 40, y: 120 } });
-    await showRail(page); // the tile press hid the rail
+    await showRail(page);
     await expect(tiles(page).nth(at)).toHaveAttribute("data-focused", "true");
     await expect(ring(page)).toHaveAttribute("data-address", addresses[at % 3]);
   }
   const centers = async () => Promise.all(ids.map((id) => valueOf(id, "center")));
   const before = await centers();
-  // A write from the card of tile 3 reaches the third device only.
   await openGroup(page, "Frequency", card(page, addresses[2]));
   const center = card(page, addresses[2]).getByLabel("Center", { exact: true });
   await center.fill("123M");
@@ -212,7 +203,7 @@ test("Run/Stop and Single act per card and keep the last frame drawn", async ({ 
   await pointTile(page, 3, addresses[1]);
   await pointTile(page, 4, addresses[0]);
   // Waterfalls: tile 2 (second device) and tile 4 (first device); traces: tiles 1 and 3.
-  await showRail(page); // the tile presses hid the rail; the card lives in it
+  await showRail(page);
   const held = card(page, addresses[1]);
   const stop = held.getByRole("button", { name: "Stop", exact: true });
   const run = held.getByRole("button", { name: "Run", exact: true });
@@ -225,7 +216,7 @@ test("Run/Stop and Single act per card and keep the last frame drawn", async ({ 
   await expect(held.locator(".state")).toHaveText("stopped");
   await expect.poll(() => valueOf(ids[1], "continuous")).toBe(false);
   expect(await valueOf(ids[0], "continuous")).toBe(true);
-  // The frames of the stopped device stop; its tiles keep the last one drawn, not greyed; the other device runs on.
+  // The tiles of the stopped device keep the last frame, not greyed; the other device runs on.
   await page.waitForTimeout(400);
   const frozen = await rowsOf(page, 0);
   const otherBefore = await rowsOf(page, 1);
@@ -235,18 +226,16 @@ test("Run/Stop and Single act per card and keep the last frame drawn", async ({ 
   await expect(page.locator('[data-stream="spectrum"]').first()).toHaveAttribute("data-stale", "false");
   await expect(page.locator('[data-stream="spectrum"]').first()).toHaveAttribute("data-x-min", /./);
   await expect(page.locator(".waterfall").first()).toHaveAttribute("data-stale", "false");
-  // Single draws one more row and stays stopped.
   await single.click();
   await expect.poll(() => rowsOf(page, 0)).toBeGreaterThan(frozen);
   expect(await valueOf(ids[1], "continuous")).toBe(false);
-  // The shortcut runs again on the focused device: tile 2 is the second device's.
+  // Tile 2 is the second device's.
   await page.keyboard.press("Alt+2");
   await page.keyboard.press("Alt+r");
   await expect(stop).toBeVisible();
   await expect.poll(() => valueOf(ids[1], "continuous")).toBe(true);
   const resumed = await rowsOf(page, 0);
   await expect.poll(() => rowsOf(page, 0)).toBeGreaterThan(resumed + 2);
-  // The Alt+R shortcut stops it once more.
   await page.keyboard.press("Alt+r");
   await expect(run).toBeVisible();
   await expect(alerts(page)).toHaveCount(0);
@@ -287,7 +276,7 @@ test("maximize, restore and close tiles of a mixed tab, then reload", async ({ p
     await expect(deviceButton(page, at + 1)).toHaveAttribute("data-address", address);
   }
   await page.keyboard.press("Alt+3");
-  await showRail(page); // the rail hides again after a reload: it keeps no state
+  await showRail(page); // the rail hides again after a reload
   await expect(ring(page)).toHaveAttribute("data-device", ids[2]);
   await expect(alerts(page)).toHaveCount(0);
 });
@@ -303,7 +292,6 @@ test("closing a device turns its tiles into not-open tiles; Open brings it back"
   await expect(tiles(page).nth(1)).toHaveAttribute("data-device-open", "false");
   await expect(tiles(page).nth(1)).toContainText("is not open");
   await expect(tiles(page).nth(1)).toContainText("closed by another client");
-  // The card of the closed device keeps its place with only its name and an Open button, and the ring follows it.
   await expect(card(page, addresses[1]).getByRole("button", { name: "Open" })).toBeVisible();
   await expect(card(page, addresses[1]).locator(".run-stop")).toHaveCount(0);
   await expect(ring(page)).toHaveAttribute("data-address", addresses[1]);
@@ -316,7 +304,7 @@ test("closing a device turns its tiles into not-open tiles; Open brings it back"
   await card(page, addresses[1]).getByRole("button", { name: "Open" }).click();
   await expect(tiles(page).nth(1)).not.toHaveAttribute("data-device-open", "false");
   await page.keyboard.press("Alt+2");
-  // The device has a new session id now (the counter never repeats a number), found by its address.
+  // A new session id: the counter never repeats a number.
   const listed = await server.rpc("devices.list");
   const reopened = (listed.devices as { address: string; device: string }[]).find((entry) => entry.address === addresses[1])?.device;
   await expect(ring(page)).toHaveAttribute("data-device", reopened ?? "");
@@ -363,9 +351,9 @@ test("a version 1 layout with session ids is dropped without an error", async ({
 });
 
 test("the discovery and open lists keep one order over several refreshes", async ({ page }) => {
-  // Opened in reverse order of their addresses, so that the ids and the addresses disagree.
+  // So that the ids and the addresses disagree.
   await server.open(...[...addresses].reverse());
-  // The server's order: plugin, then label, then address, each compared as text.
+  // Plugin, then label, then address, each compared as text.
   const keyOf = (entry: { address: string; label: string }) => [entry.address.split(":")[0], entry.label, entry.address];
   const byKey = (left: string[], right: string[]) => {
     const at = left.findIndex((part, index) => part !== right[index]);
@@ -378,12 +366,12 @@ test("the discovery and open lists keep one order over several refreshes", async
   const discoveredRows = () => page.getByRole("table").filter({ hasText: "Devices" }).first().locator("tbody tr .device-detail").allTextContents();
   const openRows = () => page.getByRole("table", { name: "Devices" }).locator("tbody tr:has(a) .device-detail").allTextContents();
   await page.goto("/");
-  // The open devices and the discovery answer separately; nothing has opened the sim VNA, so discovery names it.
+  // The open devices and the discovery answer separately; nothing has opened the sim VNA.
   await expect.poll(discoveredRows).toContain("sim:vna");
   await expect.poll(openRows).toEqual(addresses);
   const first = [await discoveredRows(), await openRows()];
   for (let refresh = 0; refresh < 4; ++refresh) {
-    // A reload, then two discovery rounds of the running page (discover_interval_ms is 2 s).
+    // Two discovery rounds of the running page (discover_interval_ms is 2 s).
     await page.reload();
     await expect.poll(async () => [await discoveredRows(), await openRows()]).toEqual(first);
   }
@@ -394,8 +382,7 @@ test("the discovery and open lists keep one order over several refreshes", async
 test("the All devices button goes to the list and the device link comes back to the layout", async ({ page }) => {
   const ids = await openThree(page);
   await preset(page, "2 stacked");
-  const button = page.getByRole("button", { name: "All devices" }); // in the top bar
-  // Same keyboard behaviour as the other buttons: it takes the focus and Enter presses it.
+  const button = page.getByRole("button", { name: "All devices" });
   await button.focus();
   await expect(button).toBeFocused();
   await page.keyboard.press("Enter");
@@ -437,7 +424,7 @@ test("the whole switching scenario three times in a row stays stable", async ({ 
       await pointTile(page, at + 1, address);
     }
     const owner = [ids[0], ids[1], ids[2], ids[0]];
-    await showRail(page); // the ring shows on the rail's cards; the Alt keys do not hide it
+    await showRail(page);
     for (const at of [0, 1, 2, 3, 2, 1, 0]) {
       await page.keyboard.press(`Alt+${at + 1}`);
       await expect(tiles(page).nth(at)).toHaveAttribute("data-focused", "true");
@@ -445,9 +432,9 @@ test("the whole switching scenario three times in a row stays stable", async ({ 
     }
     for (const at of [1, 2, 0]) {
       const held = card(page, addresses[at]);
-      await page.keyboard.press("Escape"); // the rail stands aside: its overlay covers the left tiles
+      await page.keyboard.press("Escape"); // the rail's overlay covers the left tiles
       await tiles(page).nth(at).click({ position: { x: 40, y: 120 } });
-      await showRail(page); // the tile press hid the rail
+      await showRail(page);
       await held.getByRole("button", { name: "Stop", exact: true }).click();
       await expect(held.getByRole("button", { name: "Run", exact: true })).toBeVisible();
       await held.getByRole("button", { name: "Run", exact: true }).click();
@@ -460,7 +447,6 @@ test("the whole switching scenario three times in a row stays stable", async ({ 
     await preset(page, "1");
     await expect(tiles(page)).toHaveCount(1);
     await expect(alerts(page)).toHaveCount(0);
-    // The next round starts from another device's route.
     await page.goto(`/#/device/${ids[(round + 1) % 3]}`);
     await showRail(page);
     await expect(ring(page)).toHaveAttribute("data-device", ids[(round + 1) % 3]);
