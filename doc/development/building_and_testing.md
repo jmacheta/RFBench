@@ -2,7 +2,8 @@
 
 ## Requirements
 
-Linux x86_64, GCC 15 or newer (CI uses the newest GCC of [setup-gcc-toolchain](https://github.com/jmacheta/setup-gcc-toolchain)), CMake ≥ 3.30, Ninja. The `librevna` plugin needs libusb-1.0 with its development files, found
+Linux x86_64, GCC 16 or newer for the C++26 contracts ([conventions](conventions.md#contracts)); where it is not the default compiler,
+configure with `CC=gcc-16 CXX=g++-16`. CMake ≥ 3.30, Ninja. The `librevna` plugin needs libusb-1.0 with its development files, found
 through `pkg-config`; the `soapy` plugin is built only where CMake finds the SoapySDR package. The web UI needs Node.js ≥ 22 (with an older one or
 none only a placeholder page is built), and its end-to-end tests need Playwright's Chromium, installed once with `npx playwright install chromium`
 in `webui/`. Dependencies are fetched by CPM into `.cpm-cache/`;
@@ -19,7 +20,7 @@ a package one project uses is declared in that project's `CMakeLists.txt`, one s
 | sanitizers | `cmake --workflow --preset native-linux-asan`, `cmake --workflow --preset native-linux-tsan` |
 | formatting | `git ls-files '*.cpp' '*.hpp' \| xargs clang-format -i`; `git ls-files '*CMakeLists.txt' '*.cmake' \| grep -v CPM.cmake \| xargs cmake-format -c .cmake-format -i` |
 | spelling | `npx cspell@10.7.0 lint --config .cspell.yml --no-progress "**"` |
-| clang-tidy, one project | `run-clang-tidy -p build/native-linux '<source-dir regex>'`, e.g. `run-clang-tidy -p build/native-linux 'plugins/sim'` (no warnings are allowed: [conventions](conventions.md#style-checks)) |
+| clang-tidy, one project | `cmake/tidy-database.sh`, then `run-clang-tidy -p build/tidy '<source-dir regex>'`, e.g. `'plugins/sim'` (no warnings are allowed: [conventions](conventions.md#style-checks)) |
 | hardware tests | see [hardware bench](hardware_bench.md) |
 | cppcheck (optional) | `cmake --build --preset native-linux-debug --target static_analysis`; the target exists when cppcheck is installed (`cmake/static_analysis.cmake`) |
 | run the server with its log | `build/<preset>/<Config>/rfb serve --log-level debug` ([server logging](../server.md#logging)) |

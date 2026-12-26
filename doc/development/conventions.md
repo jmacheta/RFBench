@@ -2,7 +2,7 @@
 
 ## Code
 
-- C++26 (builds with GCC 15 and newer), no compiler extensions. Errors as `std::expected<T, Error>`; exceptions only inside a component, never
+- C++26 (builds with GCC 16 and newer), no compiler extensions. Errors as `std::expected<T, Error>`; exceptions only inside a component, never
   across a plugin boundary.
 - Names: `snake_case` for functions, variables and files; `PascalCase` for types; `kConstants` are not used, constants are
   `snake_case` `constexpr`.
@@ -74,10 +74,22 @@ Everything the core offers has a control in the web UI, and the UI offers nothin
   (`renderedIn` of `lib/rendered.ts`, whose functions the components themselves use). What has no control stands in
   `lib/coverage_exceptions.ts` with its reason; an exception without a gap fails too.
 
+## Contracts
+
+- What a caller must hold is a `RFBENCH_PRE`, what a function promises a `RFBENCH_POST`, an invariant inside one a
+  `RFBENCH_ASSERT` ([contract.hpp](../../sdk/device/src/include/rfbench/device/contract.hpp)): C++26 contracts with GCC;
+  with clang and MSVC, which have none, only the assert of a Debug build.
+- A Debug build ends at a broken contract. A Release build writes it to the standard error and goes on, because ending the
+  server would leave a generator's output on.
+- A contract is for a mistake in our code. What comes from outside (a request, a file, a device's reply) is checked and
+  answered with an error; the runner drops and logs a frame or a report that breaks the device model, whoever wrote the plugin.
+- A parameter a `RFBENCH_POST` names is `const` in every declaration; a virtual function takes no contract.
+- A Release build also keeps the bounds checks of the standard library (`cmake/hardening.cmake`).
+
 ## Style checks
 
 - clang-tidy: no warnings under the repository's `.clang-tidy` (what clangd shows in the editor). A `NOLINT(check-name)`
-  only with a reason on the same line. Command: `run-clang-tidy -p build/native-linux '<source-dir regex>'`
+  only with a reason on the same line. Command: `run-clang-tidy -p build/tidy '<source-dir regex>'`
   ([building and testing](building_and_testing.md)).
 - Test code relaxes only the checks that fight it, in the project's own `tests/.clang-tidy` (`InheritParentConfig: true`),
   each disabled check named with a one-line reason in that file's header; the sim plugin's file is the pattern the other

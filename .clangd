@@ -6,6 +6,8 @@ CompileFlags:
   Add:
    - -ferror-limit=0
    - -Wall
+  Remove:
+   - -fcontract*
 
 Index:
   Background: Build

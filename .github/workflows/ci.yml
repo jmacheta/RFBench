@@ -51,35 +51,33 @@ jobs:
           persist-credentials: false
 
       # SoapySDR: with it the soapy plugin is configured, and so checked, too.
-      - name: 🔧 Install clang-tidy, Ninja, libusb-1.0 and SoapySDR
+      - name: 🔧 Install clang-tidy, GCC 16, Ninja, libusb-1.0 and SoapySDR
         run: |
           sudo install -m 644 /dev/stdin /etc/apt/trusted.gpg.d/llvm.asc < <(curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key)
           echo "deb https://apt.llvm.org/$(lsb_release -cs)/ llvm-toolchain-$(lsb_release -cs)-21 main" | sudo tee /etc/apt/sources.list.d/llvm.list
-          sudo apt-get update && sudo apt-get install -y clang-tidy-21 ninja-build libusb-1.0-0-dev libsoapysdr-dev
-
-      - name: 🔧 Install the newest GCC
-        uses: jmacheta/setup-gcc-toolchain@v2
-        with:
-          toolchain: x86_64-gcc
+          sudo apt-get update && sudo apt-get install -y clang-tidy-21 g++-16 ninja-build libusb-1.0-0-dev libsoapysdr-dev
 
       - name: 🔨 Configure
         run: cmake --preset native-linux
+        env:
+          CC: gcc-16
+          CXX: g++-16
 
       # One entry per file (the Debug one), and this part's share of the files.
       - name: 🧹 clang-tidy
         run: |
-          mkdir build/tidy
-          jq 'map(select((.output | contains("Debug")) and (.file | test("/\\.cpm-cache/|/build/") | not))) | unique_by(.file)' \
-            build/native-linux/compile_commands.json > build/tidy/compile_commands.json
+          cmake/tidy-database.sh
           jq -r '.[].file' build/tidy/compile_commands.json | awk 'NR % 4 == ${{ matrix.part }} % 4' |
             xargs -P "$(nproc)" -n 1 clang-tidy-21 -p build/tidy --quiet --warnings-as-errors='*' \
-              --extra-arg-before=--gcc-install-dir="$(dirname "$(g++ -print-libgcc-file-name)")"
+              --extra-arg-before=--gcc-install-dir="$(dirname "$(g++-16 -print-libgcc-file-name)")"
 
   linux:
     name: 🔨 Linux tests (${{ matrix.preset }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
+      CC: gcc-16
+      CXX: g++-16
       CTEST_PARALLEL_LEVEL: 4 # the runner's cores; ctest runs one test at a time by default
     strategy:
       fail-fast: false
@@ -91,18 +89,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: 🔧 Install Ninja and libusb-1.0
-        run: sudo apt-get update && sudo apt-get install -y ninja-build libusb-1.0-0-dev
-
-      # The moving v2 tag and version latest give the newest GCC the action offers; it goes first in PATH.
-      - name: 🔧 Install the newest GCC
-        id: gcc
-        uses: jmacheta/setup-gcc-toolchain@v2
-        with:
-          toolchain: x86_64-gcc
-
-      - name: ℹ️ GCC version
-        run: echo "GCC ${{ steps.gcc.outputs.gcc-version }}"
+      - name: 🔧 Install GCC 16, Ninja and libusb-1.0
+        run: sudo apt-get update && sudo apt-get install -y g++-16 ninja-build libusb-1.0-0-dev
 
       # The e2e tests (plain preset only) need Playwright's Chromium, which npm ci does not download.
       - name: 🔧 Install the web UI packages and Chromium
