@@ -105,8 +105,8 @@ void accumulate(TraceSpec const &spec, std::uint64_t count, std::vector<Held> &h
   }
 }
 
-std::complex<float> combined(std::complex<float> value, std::complex<float> other, char op) {
-  switch(op) {
+std::complex<float> combined(std::complex<float> value, std::complex<float> other, char operation) {
+  switch(operation) {
   case '+':
     return value + other;
   case '*':
@@ -119,13 +119,13 @@ std::complex<float> combined(std::complex<float> value, std::complex<float> othe
 }
 
 /** Levels: their difference in dB or their sum in power. */
-void math_channel(device::Channel &channel, device::Channel const &target, char op)
-    RFBENCH_PRE(is_complex(channel) == is_complex(target) && (is_complex(channel) || op == '-' || op == '+')) {
+void math_channel(device::Channel &channel, device::Channel const &target, char operation)
+    RFBENCH_PRE(is_complex(channel) == is_complex(target) && (is_complex(channel) || operation == '-' || operation == '+')) {
   if(auto *const points = std::get_if<std::vector<std::complex<float>>>(&channel.data); points != nullptr) {
     auto const &others = std::get<std::vector<std::complex<float>>>(target.data);
     RFBENCH_ASSERT(others.size() == points->size());
     for(auto [point, value] : enumerate(*points)) {
-      value = combined(value, others[static_cast<std::size_t>(point)], op);
+      value = combined(value, others[static_cast<std::size_t>(point)], operation);
     }
     channel.unit = "";
     return;
@@ -135,7 +135,7 @@ void math_channel(device::Channel &channel, device::Channel const &target, char 
   if(values == nullptr || target_values == nullptr || values->size() != target_values->size()) {
     return;
   }
-  bool const sum = op == '+';
+  bool const sum = operation == '+';
   Scale const scale = scale_of(channel.unit);
   std::vector<float> result(values->size());
   for(auto [point, value] : enumerate(*values)) {
@@ -270,7 +270,7 @@ std::optional<TraceMath> parse_math(std::string_view text) {
   if(text.empty() || !std::string_view{"-+*/"}.contains(text.front())) {
     return std::nullopt;
   }
-  char const op = text.front();
+  char const operation = text.front();
   text.remove_prefix(1);
   auto const number = [&text](char letter, std::size_t limit) -> std::size_t { // 0: none
     std::size_t value = 0;
@@ -288,7 +288,7 @@ std::optional<TraceMath> parse_math(std::string_view text) {
   if(trace == 0 || !text.empty() || (!live && memory == 0)) {
     return std::nullopt;
   }
-  return TraceMath{.op = op, .trace = trace - 1, .memory = static_cast<std::uint8_t>(memory)};
+  return TraceMath{.op = operation, .trace = trace - 1, .memory = static_cast<std::uint8_t>(memory)};
 }
 
 Processor::Processor(Settings settings) : current(std::move(settings)), pinned(current.markers.size()) {}

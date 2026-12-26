@@ -41,6 +41,12 @@ constexpr auto iq_slice = std::chrono::milliseconds(2);
 constexpr std::uint32_t iq_block_samples = 4096;
 // Every frequency is clamped to it.
 constexpr double max_frequency_hz = 6e9;
+// The settings it starts with, and those a preset brings back.
+constexpr double start_frequency_hz = 88e6;
+constexpr double stop_frequency_hz = 108e6;
+constexpr std::int64_t start_points = 1001;
+constexpr double start_tone_hz = 100e6;
+constexpr double start_generator_dbm = -30;
 constexpr std::int64_t min_sweep_points = 11;
 constexpr std::int64_t max_sweep_points = 10001;
 constexpr double min_sweep_time_s = 0.01;
@@ -303,9 +309,9 @@ private:
   std::mt19937_64 rng;
 
   Mode mode = Mode::analyzer;
-  double start_hz = 88e6;
-  double stop_hz = 108e6;
-  std::int64_t points = 1001;
+  double start_hz = start_frequency_hz;
+  double stop_hz = stop_frequency_hz;
+  std::int64_t points = start_points;
   double rbw_hz = 0; // resolved by recompute_derived() from span/500 when rbw_auto
   bool rbw_auto = true;
   std::string detector = "peak";
@@ -317,12 +323,12 @@ private:
   double display_range_db = 100; // plugin-side
   bool trace2 = false;
   bool continuous = true;
-  double tone_hz = 100e6;
+  double tone_hz = start_tone_hz;
   double tone_dbm = -40;
-  double generator_hz = 100e6;
-  double generator_dbm = -30;
+  double generator_hz = start_tone_hz;
+  double generator_dbm = start_generator_dbm;
   bool generator_output = false;
-  double iq_center_hz = 100e6;
+  double iq_center_hz = start_tone_hz;
   double iq_sample_rate_hz = 1e6;
   // And whether this device has been the cable's generator.
   std::string antenna = "a";

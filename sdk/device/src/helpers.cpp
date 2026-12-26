@@ -189,8 +189,8 @@ Values preset_values(Schema const &schema) {
     if(!parameter.default_value.has_value() || parameter.access != Access::read_write || goes_automatic(parameter)) {
       continue;
     }
-    Values &into = parameter.tag == "generator.output" ? outputs : parameter.auto_of.empty() ? values : switches;
-    into.emplace_back(parameter.id, *parameter.default_value);
+    Values &rest = parameter.auto_of.empty() ? values : switches;
+    (parameter.tag == "generator.output" ? outputs : rest).emplace_back(parameter.id, *parameter.default_value);
   }
   outputs.append_range(std::move(values));
   outputs.append_range(std::move(switches));

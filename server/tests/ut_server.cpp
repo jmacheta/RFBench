@@ -2322,7 +2322,7 @@ TEST_F(Server, MeasureStoreFromATraceRecordsItsMode) {
   auto const saved = wait_answer(*manager, client, id);
   ASSERT_TRUE(saved.has_value());
   EXPECT_EQ((*saved)["result"]["file"], (*stored)["result"]["file"]);
-  auto const third = [&](std::string const &method, nlohmann::json extra) {
+  auto const third = [&](std::string const &method, nlohmann::json const &extra) {
     nlohmann::json params{{"device", device}, {"stream", "spectrum"}, {"trace", 2}, {"memory", 3}};
     params.update(extra);
     manager->request(client, request(++id, method, params));

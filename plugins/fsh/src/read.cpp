@@ -367,6 +367,7 @@ Result<void> FshDevice::mode_switch(Progress &progress, std::string_view target)
 }
 
 // An empty target takes whichever mode answers first.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the mode to wait for, then the text for the user
 Result<void> FshDevice::enter_mode(Progress &progress, std::string const &command, std::string_view target, std::string_view note) {
   auto const end = std::chrono::steady_clock::now() + options.mode_switch_limit;
   progress.busy_until(end, note);

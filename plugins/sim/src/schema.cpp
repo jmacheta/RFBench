@@ -277,9 +277,9 @@ Schema SimDevice::schema_for(Mode mode) const {
   self_test.results.push_back(grouped("result", "Result", Type::text, "", ""));
   schema.actions.push_back(self_test);
   mark_advanced(schema.parameters, std::array{Advanced{.id = "iq.overflow_every"}});
-  set_defaults(schema.parameters, {{"sweep.start", Value{88e6}},
-                                   {"sweep.stop", Value{108e6}},
-                                   {"sweep.points", Value{std::int64_t{1001}}},
+  set_defaults(schema.parameters, {{"sweep.start", Value{start_frequency_hz}},
+                                   {"sweep.stop", Value{stop_frequency_hz}},
+                                   {"sweep.points", Value{start_points}},
                                    {"rbw.auto", Value{true}},
                                    {"detector", Value{std::string{"peak"}}},
                                    {"trace[1].mode", Value{std::string{"clear_write"}}},
@@ -290,9 +290,9 @@ Schema SimDevice::schema_for(Mode mode) const {
                                    {"trace[2].enabled", Value{false}},
                                    {"continuous", Value{true}},
                                    {"generator.output", Value{false}},
-                                   {"generator.frequency", Value{100e6}},
-                                   {"generator.level", Value{-30.0}},
-                                   {"iq.center", Value{100e6}},
+                                   {"generator.frequency", Value{start_tone_hz}},
+                                   {"generator.level", Value{start_generator_dbm}},
+                                   {"iq.center", Value{start_tone_hz}},
                                    {"iq.sample_rate", Value{1e6}},
                                    {"iq.overflow_every", Value{std::int64_t{0}}},
                                    {"gain.lna", Value{10.0}},

@@ -25,6 +25,16 @@ std::vector<Choice> choices_of(std::span<Option const> options) {
   return choices;
 }
 
+Type type_of(Setting const &setting) {
+  if(!setting.choices.empty()) {
+    return Type::choice;
+  }
+  if(std::holds_alternative<bool ModeSettings::*>(setting.member)) {
+    return Type::boolean;
+  }
+  return std::holds_alternative<std::int64_t ModeSettings::*>(setting.member) ? Type::integer : Type::real;
+}
+
 /** Only a network analyzer has a sweep that ignores the window. */
 std::optional<AppliesWhen> window_applies(bool network_analyzer) {
   if(!network_analyzer) {
@@ -140,13 +150,7 @@ Schema LibreVnaDevice::build_schema(Mode target) const {
     if((setting.modes & in_mode(target)) == 0) {
       continue;
     }
-    Type type = setting.choices.empty() ? Type::real : Type::choice;
-    if(setting.choices.empty() && std::holds_alternative<bool ModeSettings::*>(setting.member)) {
-      type = Type::boolean;
-    } else if(setting.choices.empty() && std::holds_alternative<std::int64_t ModeSettings::*>(setting.member)) {
-      type = Type::integer;
-    }
-    Parameter parameter = described(param(setting.id, setting.label, type, std::string{setting.unit}, std::string{setting.tag}, true),
+    Parameter parameter = described(param(setting.id, setting.label, type_of(setting), std::string{setting.unit}, std::string{setting.tag}, true),
                                     std::string{setting.description});
     parameter.choices = choices_of(setting.choices);
     if(setting.range != nullptr) {

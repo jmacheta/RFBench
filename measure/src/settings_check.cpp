@@ -275,26 +275,30 @@ std::optional<std::string> check_cable_loss(MeasurementSpec const &spec) {
   return std::nullopt;
 }
 
+std::optional<std::string> check_trace(TraceSpec const &spec, std::size_t trace_no, std::vector<device::Id> const &channels) {
+  std::string const number = std::to_string(trace_no);
+  bool const known = spec.source.empty() ? !channels.empty() : std::ranges::find(channels, spec.source) != channels.end();
+  if(!known) {
+    return "trace " + number + ": source is not a channel of the stream";
+  }
+  if(spec.count < min_average_count || spec.count > max_average_count) {
+    return "trace " + number + ": count is not within 2-10000";
+  }
+  if(!std::isfinite(spec.smoothing) || spec.smoothing < 0 || spec.smoothing > 100) {
+    return "trace " + number + ": smoothing is not within 0-100";
+  }
+  if(!std::isfinite(spec.offset) || std::abs(spec.offset) > max_offset) {
+    return "trace " + number + ": offset is not within -200-200";
+  }
+  return check_math(spec.math, trace_no);
+}
+
 } // namespace
 
 std::optional<std::string> check(Settings const &settings, std::vector<device::Id> const &channels,
                                  std::optional<std::pair<double, double>> const &window) {
   for(auto [index, spec] : enumerate(settings.traces)) {
-    std::string const number = std::to_string(index + 1);
-    bool const known = spec.source.empty() ? !channels.empty() : std::ranges::find(channels, spec.source) != channels.end();
-    if(!known) {
-      return "trace " + number + ": source is not a channel of the stream";
-    }
-    if(spec.count < min_average_count || spec.count > max_average_count) {
-      return "trace " + number + ": count is not within 2-10000";
-    }
-    if(!std::isfinite(spec.smoothing) || spec.smoothing < 0 || spec.smoothing > 100) {
-      return "trace " + number + ": smoothing is not within 0-100";
-    }
-    if(!std::isfinite(spec.offset) || std::abs(spec.offset) > max_offset) {
-      return "trace " + number + ": offset is not within -200-200";
-    }
-    if(auto why = check_math(spec.math, static_cast<std::size_t>(index) + 1); why.has_value()) {
+    if(auto why = check_trace(spec, static_cast<std::size_t>(index) + 1, channels); why.has_value()) {
       return why;
     }
   }

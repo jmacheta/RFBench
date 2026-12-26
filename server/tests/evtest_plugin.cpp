@@ -336,8 +336,8 @@ private:
     double const set = attenuator ? number("attenuation") : number("gain");
     double const floor = attenuator ? set - 95 : -120 + (set / 2);
     std::vector<float> levels(count);
-    auto const put = [&](double hz, double level) {
-      auto const point = static_cast<std::ptrdiff_t>(std::lround((hz - start) / step));
+    auto const put = [&](double frequency, double level) {
+      auto const point = static_cast<std::ptrdiff_t>(std::lround((frequency - start) / step));
       if(point >= 0 && point < std::ssize(levels)) {
         levels[static_cast<std::size_t>(point)] = static_cast<float>(level);
       }

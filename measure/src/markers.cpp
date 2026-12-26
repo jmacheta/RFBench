@@ -445,8 +445,8 @@ std::vector<Readout> evaluate_on_traces(Result const &result, std::vector<Marker
     places.reserve(indices.size());
     device::Frame const *target = result.frame.get();
     if(group > 0) {
-      auto const at = static_cast<std::size_t>(group - 1);
-      Memory::Slot const &stored = memory != nullptr ? memory->slots[at / memory_limit][at % memory_limit] : Memory::Slot{};
+      auto const place = static_cast<std::size_t>(group - 1);
+      Memory::Slot const &stored = memory != nullptr ? memory->slots[place / memory_limit][place % memory_limit] : Memory::Slot{};
       if(stored.frame == nullptr) {
         for(auto index : indices) {
           if(!rules[index].enabled) {

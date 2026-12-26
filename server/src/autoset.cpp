@@ -51,10 +51,10 @@ struct Look {
   [[nodiscard]] double spacing() const { return axis.size() < 2 ? 0 : (axis.back() - axis.front()) / static_cast<double>(axis.size() - 1); }
 
   // The highest within two points.
-  [[nodiscard]] double level_at(double x) const {
+  [[nodiscard]] double level_at(double frequency) const {
     double best = floor;
     for(std::size_t point = 0; point < axis.size(); ++point) {
-      if(std::abs(axis[point] - x) <= 2 * spacing()) {
+      if(std::abs(axis[point] - frequency) <= 2 * spacing()) {
         best = std::max(best, levels[point]);
       }
     }
@@ -149,9 +149,9 @@ Values start_values(device::Schema const &schema, Sweeper const &sweeper) {
 
 class DeviceManager::Impl::AutosetSequence : private DeviceManager::Impl::SweepCalls {
 public:
-  AutosetSequence(DeviceManager::Impl &manager, std::shared_ptr<CalibrationRun> run, Entry entry, Sweeper sweeper, device::Schema const &schema,
+  AutosetSequence(DeviceManager::Impl &manager, std::shared_ptr<CalibrationRun> run, Entry entry, Sweeper sweeper, device::Schema schema,
                   std::string stream)
-      : SweepCalls(manager, std::move(run), std::move(entry), std::move(sweeper)), schema(schema), stream_id(std::move(stream)) {}
+      : SweepCalls(manager, std::move(run), std::move(entry), std::move(sweeper)), schema(std::move(schema)), stream_id(std::move(stream)) {}
 
   void operator()() {
     auto result = search();
@@ -218,15 +218,15 @@ private:
     if(auto const attenuation = setting("attenuation")) {
       stepped = *attenuation;
       auto const [low, high] = ends_of(schema, stepped);
-      for(double value = high; value > std::max(low, 0.0); value -= step_db) {
-        steps.push_back(value);
+      for(int count = 0; high - (count * step_db) > std::max(low, 0.0); ++count) {
+        steps.push_back(high - (count * step_db));
       }
     } else if(device::find_parameter(schema.parameters, "gain") != nullptr) {
       stepped = "gain";
       attenuates = false;
       auto const [low, high] = ends_of(schema, stepped);
-      for(double value = low; value < high; value += step_db) {
-        steps.push_back(value);
+      for(int count = 0; low + (count * step_db) < high; ++count) {
+        steps.push_back(low + (count * step_db));
       }
     }
     if(steps.empty()) {
@@ -244,8 +244,8 @@ private:
     auto const *const parameter = reference ? device::find_parameter(schema.parameters, *reference) : nullptr;
     if(attenuates && parameter != nullptr && parameter->shapes_data) { // it sets the input range too
       if(auto const level = from_dbm(std::min(steps[step] - step_db, top_reference), parameter->unit)) {
-        std::erase_if(changes, [&](auto const &change) { return change.first == *reference; });
-        changes.emplace_back(*reference, Value{*level});
+        std::erase_if(changes, [&](auto const &change) { return change.first == parameter->id; });
+        changes.emplace_back(parameter->id, Value{*level});
       }
     }
   }
@@ -312,7 +312,8 @@ private:
 
   // One sweep of the whole range per step.
   Result<Look const *> look_with(std::size_t step) RFBENCH_PRE(step < looks.size()) {
-    if(!looks[step]) {
+    auto &held = looks[step];
+    if(!held) {
       tell(std::format("whole range{}", steps.empty() ? "" : std::format(", {} {:g} dB", attenuates ? "attenuation" : "gain", steps[step])),
            static_cast<double>(step) / static_cast<double>(looks.size() + 1));
       if(auto const done = go_to(step).and_then([&] { return widen(); }); !done) {
@@ -322,9 +323,9 @@ private:
       if(!seen) {
         return std::unexpected(seen.error());
       }
-      looks[step] = std::move(*seen);
+      held.emplace(std::move(*seen));
     }
-    return &*looks[step];
+    return &*held;
   }
 
   // What the receiver makes itself follows the attenuation or stays where the gain moves it: the step beside this one tells.
@@ -383,10 +384,11 @@ private:
   Result<std::optional<nlohmann::json>> approach(Peak signal) {
     double span = range.second - range.first;
     std::optional<Look> seen;
-    double spacing = looks[at] ? looks[at]->spacing() : 0;
+    auto const &whole_look = looks[at];
+    double spacing = whole_look ? whole_look->spacing() : 0;
     for(int round = 1; span > narrowest_span_hz; ++round) {
       double const next = std::max(span / 10, narrowest_span_hz);
-      tell(std::format("{:.6g} MHz", signal.x / 1e6), std::min(0.95, 0.6 + (0.07 * round)));
+      tell(std::format("{:.6g} MHz", signal.x / 1e6), 1 - std::pow(0.5, round + 1));
       auto closer = look_around(signal.x, next);
       if(!closer) {
         return std::unexpected(closer.error());
@@ -426,7 +428,7 @@ private:
     auto const reference = setting("ref_level");
     auto const *const parameter = reference ? device::find_parameter(schema.parameters, *reference) : nullptr;
     if(parameter != nullptr && parameter->unit == last->unit) {
-      if(auto const done = set({{*reference, Value{std::ceil((signal.level + step_db) / step_db) * step_db}}}); !done) {
+      if(auto const done = set({{parameter->id, Value{std::ceil((signal.level + step_db) / step_db) * step_db}}}); !done) {
         return std::unexpected(done.error());
       }
     }

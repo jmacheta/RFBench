@@ -869,6 +869,7 @@ TEST(Measure, AComplexTraceTakesTheFourOperationsAndAnOffset) {
 }
 
 TEST(Measure, ALevelTakesAnOffsetInDbButNoProduct) {
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the unit, then the math
   auto const run = [](std::string const &unit, std::string const &math, double offset) {
     Settings settings = mode(TraceMode::clear_write);
     settings.traces[0].math = math;
