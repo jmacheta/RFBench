@@ -9,6 +9,9 @@
 
 #include <process.h>
 #pragma comment(lib, "ws2_32.lib")
+// macros of windows.h, names in measure.hpp
+#undef near
+#undef far
 
 #include <cstdlib>
 #include <string_view>
