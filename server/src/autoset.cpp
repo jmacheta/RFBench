@@ -129,7 +129,8 @@ std::pair<double, double> ends_of(device::Schema const &schema, device::Id const
 // dBm as a level in `unit`, in 50 ohm; none for a relative or linear one.
 std::optional<double> from_dbm(double level, std::string const &unit) {
   constexpr std::array<std::pair<char const *, double>, 4> offsets{{{"dBm", 0}, {"dBµV", 107}, {"dBuV", 107}, {"dBmV", 47}}};
-  auto const *const found = std::ranges::find(offsets, unit, &std::pair<char const *, double>::first);
+  // NOLINTNEXTLINE(readability-qualified-auto): an iterator, a class with MSVC
+  auto const found = std::ranges::find(offsets, unit, &std::pair<char const *, double>::first);
   return found == offsets.end() ? std::nullopt : std::optional{level + found->second};
 }
 
