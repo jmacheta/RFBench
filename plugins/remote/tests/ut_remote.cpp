@@ -838,6 +838,34 @@ TEST_F(Remote, AnIqFrameAfterOneTheServerDroppedCarriesAGap) {
   EXPECT_TRUE(progress.frames[2].gap);
 }
 
+TEST_F(Remote, AFrameWithTheChannelsOfAnEarlierSchemaIsDropped) {
+  Script script;
+  script.kind = "iq";
+  auto device = opened(script.address());
+  ASSERT_NE(device, nullptr);
+  int watches = 0;
+  script.instead = [&watches](mg_connection *conn, std::string const &method, json const &id) {
+    if(method != "device.watch" || ++watches > 1) {
+      return false;
+    }
+    Script::text(conn, json{{"id", id}, {"result", json::object()}}.dump());
+    Script::event(conn, "device.schema", {{"schema", Script::schema("iq")}});
+    Script::event(conn, "device.values", {{"values", {{"level", 1.0}}}, {"settings_sequence", 1}});
+    for(char const *channel : {"of_the_old_schema", "c"}) {
+      Frame frame;
+      frame.stream = "s";
+      frame.x = {.points = rfbench::device::Grid{.start = 0, .stop = 1, .count = 1}, .unit = "s"};
+      frame.channels = {{.id = channel, .unit = "", .data = std::vector<float>{0.0F}}};
+      std::string const message = rfbench::device::encode_frame(frame, "d");
+      mg_websocket_write(conn, MG_WEBSOCKET_OPCODE_BINARY, message.data(), message.size());
+    }
+    return true;
+  };
+  ASSERT_TRUE(progress.acquire(*device, [this] { return !progress.frames.empty(); }).has_value());
+  ASSERT_EQ(progress.frames.size(), 1U);
+  EXPECT_EQ(progress.frames[0].channels[0].id, "c");
+}
+
 std::unique_ptr<rfbench::plugins::remote::Link> linked(Script &script, rfbench::device::Progress const &progress,
                                                        std::function<void(mg_connection *)> flood) {
   script.instead = [flood = std::move(flood)](mg_connection *conn, std::string const &method, json const & /*id*/) {

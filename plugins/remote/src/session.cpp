@@ -108,9 +108,10 @@ bool Session::pump(device::Progress &progress, device::Sink *sink) {
   if(sink != nullptr && !broken.has_value()) {
     if(auto remote = link->pop_frame(); remote.has_value()) {
       moved = true;
-      // a frame of another device, or of a stream of an earlier schema, is not this device's
-      if(remote->device == mirror.device &&
-         std::ranges::find(mirror.schema.streams, remote->frame.stream, &device::Stream::id) != mirror.schema.streams.end()) {
+      // a frame of another device or of an earlier schema is not this device's
+      auto const stream = std::ranges::find(mirror.schema.streams, remote->frame.stream, &device::Stream::id);
+      if(remote->device == mirror.device && stream != mirror.schema.streams.end() &&
+         std::ranges::equal(remote->frame.channels, stream->channels, {}, &device::Channel::id)) {
         sink->frame(std::move(remote->frame));
       }
     }
