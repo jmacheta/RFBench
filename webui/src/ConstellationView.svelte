@@ -153,7 +153,7 @@
     }
     const part = {
       caption: "Constellation",
-      height: 520,
+      aspect: 1,
       draw: (width: number, height: number) => {
         const el = document.createElement("canvas");
         draw(el, { width, height }, full, points);

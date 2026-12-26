@@ -12,7 +12,7 @@
   import type { DeviceSession } from "./lib/session.svelte";
   import type { TileExports } from "./tile_ops";
   import type { ViewPicture } from "./lib/picture";
-  import { imagePicture } from "./lib/picture_plot";
+  import { aspectOf, image_axes, imagePicture } from "./lib/picture_plot";
   import { colorLevels } from "./lib/spectral2d";
   import { palettes, plot_axis_size, plot_label_size, plot_padding_right } from "./lib/waterfall";
 
@@ -110,7 +110,7 @@
       subject: "",
       frame,
       stream,
-      parts: [{ caption: stream.label || stream.id, height: 400, draw: (width, height) => imagePicture(rows, { width, height }), bar: { ...scale, unit: shown.unit, palette } }],
+      parts: [{ caption: stream.label || stream.id, aspect: aspectOf(source, image_axes), draw: (width, height) => imagePicture(rows, { width, height }), bar: { ...scale, unit: shown.unit, palette } }],
       traces: [],
       markers: [],
       facts: [],

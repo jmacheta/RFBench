@@ -3,7 +3,7 @@
   import { getContext, onMount } from "svelte";
   import TracePlot from "./TracePlot.svelte";
   import type { ViewPicture } from "./lib/picture";
-  import { seriesColor, frameStep } from "./lib/plot";
+  import { seriesColor, seriesName, frameStep } from "./lib/plot";
   import { channelLabel } from "./lib/views";
   import PlotMenu from "./PlotMenu.svelte";
   import ReadoutCorner from "./ReadoutCorner.svelte";
@@ -104,8 +104,8 @@
       subject: "",
       frame,
       stream,
-      parts: [{ caption: label, height: 400, draw: (width, height) => plot!.picture(width, height) }],
-      traces: unit.data.series.map((series, index) => ({ name: channelLabel(stream, series.id), color: seriesColor(series, index), what: "One capture", sweeps: "" })),
+      parts: [{ caption: label, aspect: plot!.aspect(), draw: (width, height) => plot!.picture(width, height) }],
+      traces: unit.data.series.map((series, index) => ({ key: seriesName(series), name: channelLabel(stream, series.id), color: seriesColor(series, index), what: "One capture", sweeps: "" })),
       markers: cornerRows(unit.readouts, frame.header.x.unit ?? "", "", frameStep(frame)).map((row, at) => ({ row, on: channelLabel(stream, unit.readouts[at].channel ?? "") })),
       facts: (readout?.rows ?? []).map((row) => ({ label: row.label, value: row.value })),
     };

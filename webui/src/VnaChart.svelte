@@ -3,7 +3,7 @@
   import { onMount, getContext } from "svelte";
   import AxisControl from "./AxisControl.svelte";
   import { axisSetting, outside, withAxis, type Range } from "./lib/axis";
-  import { axisValues, cssColor, isStale, pixelRatio, plot_font, plotProvenance, frameStep } from "./lib/plot";
+  import { axisValues, cssColor, isLeftOut, isStale, pixelRatio, plot_font, plotProvenance, frameStep } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
   import { channelText, memoryTrace, type ViewPicture } from "./lib/picture";
   import PlotBadges from "./PlotBadges.svelte";
@@ -155,15 +155,15 @@
       parts: [
         {
           caption: `${channel.toUpperCase()} ${smith ? "Smith chart" : "polar"}`,
-          height: 520,
+          aspect: 1,
           draw: (width, height) => {
             const el = document.createElement("canvas");
-            draw(el, lines, { width, height }, "light", smith, -1, full);
+            draw(el, lines.filter((line) => !isLeftOut(line.name)), { width, height }, "", smith, -1, full);
             return el;
           },
         },
       ],
-      traces: lines.map(({ id, name, stored }) => (stored !== null ? memoryTrace(name, stored, `--uplot-trace-${id}`) : { name, color: `--uplot-trace-${id}`, ...channelText(current, schema, channel, id) })),
+      traces: lines.map(({ id, name, stored }) => (stored !== null ? memoryTrace(name, stored, `--uplot-trace-${id}`) : { key: name, name, color: `--uplot-trace-${id}`, ...channelText(current, schema, channel, id) })),
       markers: cornerRows(readouts, current.header.x.unit ?? "", "", frameStep(current), smith ? smithReadout : "polar").map((row) => ({ row, on: channel.toUpperCase() })),
       facts: smith ? [{ label: "Reference impedance", value: `${reference_impedance} Ω` }] : [],
     };
@@ -324,7 +324,7 @@
     }
     ctx.strokeStyle = cssColor("--accent", "#0057b8");
     ctx.lineWidth = 1.5;
-    for (const dot of markerDots) {
+    for (const dot of markerDots.filter(({ id }) => !isLeftOut(id))) {
       const [x, y] = [cx + dot.re * unit, cy - dot.im * unit];
       circle(x, y, 4);
       ctx.fillStyle = cssColor("--text", "#1b1f24");

@@ -15,7 +15,7 @@
   import type { DeviceSession } from "./lib/session.svelte";
   import type { TileExports } from "./tile_ops";
   import type { ViewPicture } from "./lib/picture";
-  import { imagePicture } from "./lib/picture_plot";
+  import { aspectOf, image_axes, imagePicture } from "./lib/picture_plot";
   import { numberText, parseQuantity, pointSpacing, windowText } from "./lib/format";
   import {
     colorRow,
@@ -238,7 +238,7 @@
       const ages = state.history.map((row) => (newest - Date.parse(row.time)) / 1000);
       const rows = { image: el, from: data.x[0], to: data.x[data.x.length - 1], xUnit: data.xUnit, ages };
       const bar = { min: barMin, max: barMax, unit: state.history[0].unit, palette: display.palette };
-      return [{ caption: channelLabel(stream, channels[index]), height: multi ? 280 : 400, draw: (width: number, height: number) => imagePicture(rows, { width, height }), bar }];
+      return [{ caption: channelLabel(stream, channels[index]), aspect: aspectOf(el, image_axes), draw: (width: number, height: number) => imagePicture(rows, { width, height }), bar }];
     });
     const rows = states[0]?.history.length ?? 0;
     return parts.length === 0 ? null : { subject: "", frame, stream, parts, traces: [], markers: [], facts: [{ label: "Rows", value: `${rows} sweeps` }] };

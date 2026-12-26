@@ -99,7 +99,7 @@ async function inkRows(page: Page, bytes: Buffer): Promise<{ width: number; corn
 /** The page's width on white in any colour scheme, with something drawn from its head to its foot. */
 async function expectPng(page: Page, download: { path(): Promise<string | null> }): Promise<void> {
   const ink = await inkRows(page, await readFile((await download.path()) as string));
-  expect(ink.width).toBe(2160);
+  expect(ink.width).toBe(2126);
   expect(ink.corner).toEqual([255, 255, 255]);
   for (const row of ink.rows) {
     expect(row).toBeGreaterThan(50);
@@ -219,24 +219,65 @@ test("the VNA tile exports s2p once all four S-parameters are measured", async (
   expect(data.every((cells) => cells.length === 9)).toBe(true);
 });
 
-test("a tile and a tab save their picture as a PNG page", async ({ page }) => {
+/** Its size, and its resolution from the pHYs chunk. */
+function pngFacts(bytes: Buffer): { width: number; height: number; perMetre: number } {
+  const at = bytes.indexOf("pHYs");
+  return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20), perMetre: at < 0 ? 0 : bytes.readUInt32BE(at + 4) };
+}
+
+test("the export dialog saves the chosen plots of every tab and device at the chosen size", async ({ page }) => {
   await openDevice(page, "sim:analyzer");
-  const plot = tile(page, 1).locator(".plot-canvas");
-  await expect(plot).toHaveAttribute("data-series", "1", { timeout: 10_000 });
-  const [png] = await Promise.all([page.waitForEvent("download"), (await tileEntry(page, 1, /Save PNG/)).click()]);
-  expect(png.suggestedFilename()).toMatch(/^[A-Za-z0-9._-]+_spectrum_\d{8}-\d{6}\.png$/);
-  await expectPng(page, png);
-  // the trace over its waterfall
+  await expect(tile(page, 1).locator(".plot-canvas")).toHaveAttribute("data-series", "1", { timeout: 10_000 });
   await applyPreset(page, "2 stacked");
-  const waterfall = tile(page, 2).locator("canvas[data-waterfall]");
-  await expect
-    .poll(async () => Number((await waterfall.getAttribute("data-rows")) ?? 0), { timeout: 10_000 })
-    .toBeGreaterThan(0);
-  const [shot] = await Promise.all([page.waitForEvent("download"), (await tileEntry(page, 2, /Save PNG/)).click()]);
-  expect(shot.suggestedFilename()).toMatch(/\.png$/);
-  await expectPng(page, shot);
-  await page.getByRole("button", { name: /^Layout/ }).click();
-  const [both] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Save picture of the tab" }).click()]);
-  expect(both.suggestedFilename()).toMatch(/_tab_\d{8}-\d{6}\.png$/);
-  await expectPng(page, both);
+  // the second tab, of another device
+  await openDevice(page, "sim:vna?speed=5");
+  await expect(tile(page, 1).locator("[data-vna-view]").first()).toHaveAttribute("data-channels", "S11", { timeout: 10_000 });
+  const dialog = page.getByRole("dialog", { name: "Export" });
+  const size = dialog.getByTestId("export-size");
+  const heightOf = async (): Promise<number> => Number(/× (\d+)/.exec((await size.textContent()) ?? "")?.[1] ?? 0);
+  const save = async (): Promise<{ name: string; file: { path(): Promise<string | null> } }> => {
+    const [file] = await Promise.all([page.waitForEvent("download"), dialog.getByRole("button", { name: "Save PNG" }).click()]);
+    await expect(dialog).toBeHidden();
+    return { name: file.suggestedFilename(), file };
+  };
+  const mounted = await page.locator("section.tile").count();
+
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await expect(dialog.getByRole("group", { name: "Plots" }).getByRole("checkbox", { disabled: true })).toHaveCount(0, { timeout: 10_000 });
+  await expect(dialog.getByRole("group", { name: /^Simulated .* · / })).toHaveCount(2); // the traces by device
+  const all = await save();
+  expect(all.name).toMatch(/^rfbench_export_\d{8}-\d{6}\.png$/);
+  await expectPng(page, all.file);
+  const full = pngFacts(await readFile((await all.file.path()) as string));
+  expect(full).toMatchObject({ width: 2126, perMetre: 11811 });
+  await expect(page.locator("section.tile")).toHaveCount(mounted);
+
+  // one tile: its plot alone, and the settings are kept
+  await (await tileEntry(page, 1, /Export PNG/)).click();
+  await expect.poll(heightOf, { timeout: 10_000 }).toBeGreaterThan(0);
+  expect(await heightOf()).toBeLessThan(full.height / 2);
+  const withMore = await heightOf();
+  await dialog.getByRole("checkbox", { name: "Settings" }).uncheck();
+  await dialog.getByRole("checkbox", { name: "Trace table" }).uncheck();
+  await expect.poll(heightOf).toBeLessThan(withMore);
+  await dialog.getByLabel("Resolution").selectOption("150");
+  await dialog.getByRole("spinbutton", { name: "Width" }).fill("90");
+  await dialog.getByRole("spinbutton", { name: "Width" }).press("Enter");
+  await expect(size).toHaveText(/^531 × /);
+  // a trace left out takes its line with it
+  const blue = (): Promise<number> =>
+    dialog.locator("canvas").evaluate((canvas: HTMLCanvasElement) => {
+      const data = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height).data;
+      let count = 0;
+      for (let at = 0; at < data.length; at += 4) {
+        count += data[at + 2] > data[at] + 100 ? 1 : 0;
+      }
+      return count;
+    });
+  expect(await blue()).toBeGreaterThan(100);
+  await dialog.getByRole("checkbox", { name: "S11", exact: true }).uncheck();
+  await expect.poll(async () => (await size.textContent()) === "" ? -1 : await blue()).toBe(0);
+  const one = await save();
+  expect(one.name).toMatch(/_s_parameters_\d{8}-\d{6}\.png$/);
+  expect(pngFacts(await readFile((await one.file.path()) as string))).toMatchObject({ width: 531, perMetre: 5906 });
 });

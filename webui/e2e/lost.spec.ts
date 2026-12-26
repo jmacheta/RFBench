@@ -48,10 +48,11 @@ test("a server that stops under a sweep: the banner, nothing looks live or takes
   await page.keyboard.press("Alt+m");
   await expect(plot).toHaveAttribute("data-series", "1");
   expect(await frozen(page, ".plot-canvas")).toBe(true);
-  for (const name of [/Export CSV/, /Save PNG/]) {
-    const [download] = await Promise.all([page.waitForEvent("download"), (await tileEntry(page, 1, name)).click()]);
-    expect(download.suggestedFilename()).toMatch(/_spectrum_/);
-  }
+  const [csv] = await Promise.all([page.waitForEvent("download"), (await tileEntry(page, 1, /Export CSV/)).click()]);
+  expect(csv.suggestedFilename()).toMatch(/_spectrum_.*csv$/);
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  const [png] = await Promise.all([page.waitForEvent("download"), page.getByRole("dialog", { name: "Export" }).getByRole("button", { name: "Save PNG" }).click()]);
+  expect(png.suggestedFilename()).toMatch(/_spectrum_.*png$/);
 });
 
 test("a server that stops under the devices page: the banner, no more discovery; the page comes back with the server", async ({ page }) => {

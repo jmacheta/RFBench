@@ -316,7 +316,7 @@
       stream,
       parts: units.map((unit) => ({
         caption: unit.trace === undefined ? streamLabel : nameOf(unit.trace, traceSettings.traces, channels),
-        height: units.length > 1 ? 280 : 400,
+        aspect: parts[unit.key]!.aspect(),
         draw: (width, height) => parts[unit.key]!.picture(width, height),
         bar: underlay?.bar,
       })),
@@ -330,7 +330,7 @@
         }
         const label = channelLabel(stream, series.id);
         const text = channelText(current, schema, series.id, series.color);
-        return [{ name: series.name ?? label, color, ...text, what: series.name !== undefined && channels.length > 1 ? `${label}, ${text.what}` : text.what }];
+        return [{ key: name, name: series.name ?? label, color, ...text, what: series.name !== undefined && channels.length > 1 ? `${label}, ${text.what}` : text.what }];
       }),
       markers: cornerRows(readouts, frameXUnit, "", frameStep(current)).map((row, at) => {
         const readout = readouts[at];

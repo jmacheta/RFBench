@@ -21,7 +21,8 @@
   import { chipSummary } from "./lib/summary";
   import { downloadBlob } from "./lib/download";
   import { exportFileName } from "./lib/export";
-  import { pictureBlob, type TilePicture } from "./lib/picture";
+  import type { TilePicture } from "./lib/picture";
+  import ExportDialog from "./ExportDialog.svelte";
   import {
     addTab,
     applyPreset,
@@ -124,8 +125,11 @@
   const placed = $derived(tab === undefined ? [] : placesOf(tab.root).map(shownOf));
   const shown = $derived(maximizedId === null ? null : (tiles.find((candidate) => candidate.id === maximizedId) ?? null));
   const focused = $derived(placed.find((candidate) => candidate.id === focusId) ?? placed[0]);
+  // Every tab draws while the export dialog is open; one that is not on screen stands beside it.
+  let exporting = $state(false);
+  const everyTile = $derived(workspace.tabs.flatMap((entry) => tilesOf(entry.root)));
   // In a stable order, so that a move in the layout moves no element of this list.
-  const mounted = $derived((shown !== null ? [shown] : [...placed]).sort((a, b) => a.id.localeCompare(b.id)));
+  const mounted = $derived((exporting ? [...everyTile] : shown !== null ? [shown] : [...placed]).sort((a, b) => a.id.localeCompare(b.id)));
   const focusDevice = $derived(focused?.device ?? routeKey);
   const focusSessionId = $derived(focusDevice === null ? null : idOf(devices, focusDevice));
 
@@ -306,9 +310,7 @@
   }
 
   function patchTile(id: string, patch: Partial<Omit<TileNode, "t" | "id">>): void {
-    if (tab !== undefined) {
-      setRoot(updateTile(tab.root, id, patch));
-    }
+    commit({ ...workspace, tabs: workspace.tabs.map((entry) => ({ ...entry, root: updateTile(entry.root, id, patch) })) });
   }
 
   function split(id: string, dir: Direction): void {
@@ -367,7 +369,7 @@
 
   function opsFor(id: string): TileOps {
     const index = placed.findIndex((candidate) => candidate.id === id);
-    const tile = placed[index];
+    const tile = index < 0 ? everyTile.find((candidate) => candidate.id === id) : placed[index];
     return {
       index: index + 1,
       sessionId: tile === undefined ? null : idOf(devices, tile.device),
@@ -401,6 +403,7 @@
           }
         };
       },
+      onExport: () => void openExport(id),
     };
   }
 
@@ -639,18 +642,30 @@
     maximizedId = null;
   }
 
-  // Read only when a picture is saved.
+  // Read only for an export.
   const pictures = new Map<string, () => TilePicture | null>();
 
-  async function savePicture(): Promise<void> {
-    const read = (): TilePicture[] => placed.flatMap((tile) => pictures.get(tile.id)?.() ?? []);
-    const shown = read();
-    const blob = shown.length === 0 ? null : await pictureBlob(read, client.server);
-    if (blob === null) {
-      notice = "There is no data to save yet.";
-      return;
+  let stage = $state({ width: 0, height: 0 });
+  let exportDialog = $state<ReturnType<typeof ExportDialog> | undefined>(undefined);
+  let grid = $state<HTMLDivElement | null>(null);
+  let maximizedBefore: string | null = null;
+  const exportTabs = $derived(workspace.tabs.map((entry, index) => ({ title: titleOf(index), tiles: tilesOf(entry.root).map((tile) => ({ id: tile.id, title: tileTitle(tile) })) })));
+  const unseen = $derived(everyTile.filter((tile) => !workspace.tabs.some((entry) => placesOf(entry.root).some((place) => shownOf(place).id === tile.id))));
+
+  async function openExport(only?: string): Promise<void> {
+    stage = { width: grid?.clientWidth ?? 0, height: grid?.clientHeight ?? 0 };
+    maximizedBefore = maximizedId;
+    if (!lost) {
+      maximizedId = null;
+      exporting = true;
     }
-    downloadBlob(blob, exportFileName(shown[0].device, "tab", shown[0].frame.header.time, "png"));
+    await tick();
+    exportDialog?.open(only);
+  }
+
+  function endExport(): void {
+    exporting = false;
+    maximizedId = maximizedBefore;
   }
 
   function exportLayout(): void {
@@ -752,10 +767,9 @@
         <hr />
         <button onclick={() => { close(); saveDefault(); }} disabled={!ready || kind === null} title="Keep this layout for devices of kind {kind ?? ''}">Save as default for this kind</button>
         <button onclick={() => { close(); reset(); }} disabled={!ready || kind === null} title="Back to the default of this kind">Reset</button>
-        <hr />
-        <button onclick={() => { close(); void savePicture(); }} disabled={!ready} title="All plots of this tab in one PNG">Save picture of the tab</button>
       {/snippet}
     </Popup>
+    <button class="quiet" data-offline disabled={tab === undefined} title="All plots in one PNG" onclick={() => void openExport()}>Export</button>
     <SettingsMenu {schemeChoice} {onScheme} onExport={exportLayout} onImport={importLayout} />
   </TabBar>
   <div class="work-area" bind:this={workArea} bind:clientWidth={workWidth}>
@@ -793,7 +807,7 @@
         {#if tab === undefined}
           <p>{focusSchema === null ? "Waiting for the device schema…" : "This device has no traces."}</p>
         {:else}
-          <div class="grid" style:min-width="{least.width}px" style:min-height="{least.height}px">
+          <div class="grid" bind:this={grid} style:min-width="{least.width}px" style:min-height="{least.height}px">
             {#if shown !== null}
               <Tree node={shown} {places} onResize={resize} />
             {:else}
@@ -802,6 +816,18 @@
               {/key}
             {/if}
           </div>
+          {#if exporting}
+            <div class="offstage" inert aria-hidden="true">
+              {#each workspace.tabs as entry, index (index)}
+                {#if index !== workspace.active}
+                  <div class="scene" style:width="{stage.width}px" style:height="{stage.height}px"><Tree node={entry.root} {places} onResize={() => {}} /></div>
+                {/if}
+              {/each}
+              {#each unseen as tile (tile.id)}
+                <div class="scene" style:width="{Math.max(500, stage.width / 2)}px" style:height="{Math.max(300, stage.height / 2)}px" {@attach places.slot(tile.id)}></div>
+              {/each}
+            </div>
+          {/if}
           <div class="pool">
             {#each mounted as tile (`${tile.id}|${tile.device}|${idOf(devices, tile.device)}`)}
               {@const ops = opsFor(tile.id)}
@@ -824,6 +850,7 @@
 {/if}
 
 <Menu bind:this={tabMenu} label="Tile actions" />
+<ExportDialog bind:this={exportDialog} tabs={exportTabs} server={client.server} read={(id) => pictures.get(id)?.() ?? null} onClose={endExport} />
 {#if preview !== null}
   <div class="drop-zone" data-testid="drop-zone" style:left="{preview.x}px" style:top="{preview.y}px" style:width="{preview.width}px" style:height="{preview.height}px"></div>
 {/if}
@@ -832,6 +859,14 @@
   /* Holds each tile until the grid has its place. */
   .pool {
     display: none;
+  }
+  .offstage {
+    position: fixed;
+    top: 0;
+    left: -20000px;
+  }
+  .scene {
+    display: flex;
   }
   .holder {
     flex: 1;

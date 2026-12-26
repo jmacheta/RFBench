@@ -21,7 +21,7 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
 Every page connected to a device controls it; two pages see each other's changes.
 
 - **Top bar** (`src/TabBar.svelte`), the same on every screen: **Devices**, the workspace tabs and **+**; at the right the **Layout** menu (presets, saved default of
-  the kind, reset) and **Settings** (colour scheme auto, light or dark; export and import of the layout). The scheme
+  the kind, reset), **Export** and **Settings** (colour scheme auto, light or dark; export and import of the layout). The scheme
   follows `prefers-color-scheme` until chosen, is kept in `localStorage`, and `?scheme=` overrides it for one page load.
 - **Links**: `#/device/<address>` (or a session id) is a device's screen. A closed device's link shows its tiles with
   **Open**, or, without a layout, a page with **Open**. The browser's tab is named by the focused device and its band.
@@ -125,10 +125,14 @@ A tile has one tool row: grip, device (its colour and the list of open devices a
 **Export** (CSV, Touchstone, PNG) and **⋯** (split, maximize, close, overlay or split traces, provenance). A narrow tile
 has the export entries and the Smith chart's readout choice in ⋯; from about two plots side by side the row is one line. With two or more tiles the focused one is framed. A device that is not open shows **Open**.
 
-**Pictures** (`lib/picture.ts`): the PNG of a tile, or of the whole tab from the Layout menu, is a page of its own: 2160
-pixels wide, light in every scheme, with device, time (UTC), settings, named axes, traces, markers, measurement and limits. A
+**Export** in the top bar, or **PNG…** of a tile, opens `ExportDialog`: which plots of all tabs and which traces, the contents (settings, trace table,
+markers, measurements and limits, a title, a note), width, resolution, plot shape, plots in a row and colours, over a preview, which is the picture
+that is saved or copied. The choices of the page are kept in the browser (`lib/export_settings.ts`). While it is open the tiles of the other tabs are
+mounted off screen. The page (`lib/picture.ts`) has a section per device and stream with its name, time (UTC), settings, plots, traces, markers,
+measurement and limits; its unit is 0.2 mm, so texts keep their size at every width and resolution, and the PNG carries its resolution. A
 view gives its part through `TileTools.picture`; it draws its plot a second time off screen (`lib/picture_plot.ts`) with
-the code that draws the screen, whose sizes follow `pixelRatio` and `pictureScale`. A new view must give one too. The
+the code that draws the screen, whose sizes follow `pixelRatio` and `pictureScale`. A new view must give one too, with
+its shape on screen; what the user left out is asked with `isLeftOut`. The
 settings are the frame's provenance through the schema, so a new parameter needs no change here. CSV and Touchstone
 (`lib/export.ts`) carry the same facts as comments.
 

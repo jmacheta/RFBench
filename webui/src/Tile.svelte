@@ -19,7 +19,7 @@
   import { csvPlan, exportFileName, processingLines, tileCsvText, touchstonePlan, touchstoneText, type CsvInput, type TouchstonePlan } from "./lib/export";
   import { forgetRanges } from "./lib/axis";
   import { downloadBlob } from "./lib/download";
-  import { pictureBlob, type TilePicture } from "./lib/picture";
+  import type { TilePicture } from "./lib/picture";
 
   let {
     tile,
@@ -189,18 +189,10 @@
       return null;
     }
     const view = views.find((candidate) => candidate.id === tile.view)?.label ?? tile.view;
-    return { ...drawn, title: `${drawn.subject} ${view}`.trim(), device: session.deviceName, schema, values: session.values };
+    return { ...drawn, id: tile.id, title: `${drawn.subject} ${view}`.trim(), device: session.deviceName, schema, values: session.values };
   }
   // svelte-ignore state_referenced_locally
   onDestroy(ops.onPicture(picture));
-
-  async function exportPng(): Promise<void> {
-    const time = picture()?.frame.header.time;
-    const blob = time === undefined ? null : await pictureBlob(() => [picture()!], session.client.server);
-    if (time !== undefined && blob !== null) {
-      downloadBlob(blob, exportFileName(session.deviceName, tile.stream, time, "png"));
-    }
-  }
 
   // Nothing yet, or only what was swept before the last write.
   const outdated = $derived(frame === null || isStale(frame.header.settings_sequence, session.lastWriteSequence));
@@ -312,7 +304,7 @@
       </button>
     </span>
   {/if}
-  <button data-offline aria-label={`Save PNG of tile ${ops.index}`} disabled={frame === null} title={frame === null ? "No data yet" : undefined} onclick={() => { close(); void exportPng(); }}>PNG picture</button>
+  <button data-offline aria-label={`Export PNG of tile ${ops.index}`} disabled={frame === null} title={frame === null ? "No data yet" : undefined} onclick={() => { close(); ops.onExport(); }}>PNG…</button>
 {/snippet}
 
 <section class="tile" class:focused={ops.focused} class:many={ops.canClose} data-tile-id={tile.id} data-focused={ops.focused ? "true" : "false"} aria-label="Tile {ops.index}" onpointerdown={focus} onfocusin={focus}>

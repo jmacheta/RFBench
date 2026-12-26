@@ -71,7 +71,7 @@
   const tile = getContext<TileExports | undefined>("exports");
   let plot = $state<TracePlot | undefined>(undefined);
   const picture = (): ViewPicture | null =>
-    frame === null || unit === null ? null : { subject: "", frame, stream, parts: [{ caption: "Phase noise", height: 400, draw: (width, height) => plot!.picture(width, height) }], traces: [], markers: [], facts: [] };
+    frame === null || unit === null ? null : { subject: "", frame, stream, parts: [{ caption: "Phase noise", aspect: plot!.aspect(), draw: (width, height) => plot!.picture(width, height) }], traces: [], markers: [], facts: [] };
   onMount(() => tile?.tools({ controls: viewControls, menu: () => [], picture }));
   const nothing = (): void => {};
 </script>

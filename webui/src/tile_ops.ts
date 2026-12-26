@@ -37,6 +37,7 @@ export interface TileOps {
   onSchema: (schema: SchemaJson) => boolean;
   /** Returns the function that takes it back. */
   onPicture: (picture: () => TilePicture | null) => () => void;
+  onExport: () => void;
 }
 
 export interface PlaceOps {

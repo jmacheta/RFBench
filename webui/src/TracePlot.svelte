@@ -9,8 +9,8 @@
   import { cornerRows, frameX, type LimitCorner, type MarkerSetting, type MeasurementHeadline } from "./lib/measure";
   import { formatSI, levelText, pointSpacing, readoutText } from "./lib/format";
   import { keyAction, key_help, type KeyAction, type KeyContext } from "./lib/keys";
-  import { axisScale, axisStyle, axisTitle, cssColor, drawFailing, failingPoints, pixelRatio, plot_font, seriesColor, seriesName, tickTexts, type PlotUnit } from "./lib/plot";
-  import { plotPicture } from "./lib/picture_plot";
+  import { axisScale, axisStyle, axisTitle, cssColor, drawFailing, failingPoints, isLeftOut, pixelRatio, plot_font, seriesColor, seriesName, tickTexts, type PlotUnit } from "./lib/plot";
+  import { aspectOf, plotPicture } from "./lib/picture_plot";
   import type { DeviceSession } from "./lib/session.svelte";
   import AxisControl from "./AxisControl.svelte";
   import type { Underlay } from "./lib/spectral2d";
@@ -93,8 +93,10 @@
 
   export function picture(width: number, height: number): HTMLCanvasElement {
     const names = unit.data.series.map((series, index) => ({ name: seriesName(series), color: seriesColor(series, index), values: series.values }));
-    return plotPicture((w, h) => plotOptions(unit, w, h), uPlotData(unit), plot, { width, height }, unit.data.series.length > 1 ? names : []);
+    return plotPicture((w, h) => plotOptions(unit, w, h), uPlotData(unit), plot, { width, height }, unit.data.series.length > 1 ? names : [], unit.data.series.map(seriesName));
   }
+
+  export const aspect = (): number => aspectOf(container);
 
   onMount(() => {
     observer = new ResizeObserver(() => {
@@ -411,6 +413,9 @@
     ctx.textBaseline = "alphabetic";
     drawLineNames(u, unit.memoryNames);
     for (const marker of unit.markers) {
+      if (isLeftOut(marker.id)) {
+        continue;
+      }
       const cx = u.valToPos(marker.x, "x", true);
       const cy = u.valToPos(marker.y, "y", true);
       if (!Number.isFinite(cx) || !Number.isFinite(cy)) {

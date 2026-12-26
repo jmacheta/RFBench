@@ -2,8 +2,15 @@
 
 import uPlot from "uplot";
 import { formatQuantity } from "./format";
-import { axisScale, axisStyle, axisTitle, cssColor, pictureScale, pixelRatio, plot_font, tickTexts } from "./plot";
-import { plot_padding_right } from "./waterfall";
+import { axisScale, axisStyle, axisTitle, cssColor, isLeftOut, pictureScale, pixelRatio, plot_font, tickTexts } from "./plot";
+import { plot_axis_size, plot_label_size, plot_padding_right } from "./waterfall";
+
+/** Width over height on screen. */
+export const aspectOf = (box: HTMLElement | null, around = { width: 0, height: 0 }): number =>
+  box === null || box.clientHeight === 0 ? 2 : (box.clientWidth + around.width) / (box.clientHeight + around.height);
+
+/** The axes of `imagePicture`. */
+export const image_axes = { width: plot_axis_size + plot_label_size + plot_padding_right, height: 56 };
 
 export interface EdgeName {
   name: string;
@@ -54,9 +61,10 @@ function drawEdgeNames(u: uPlot, names: EdgeName[]): void {
   ctx.restore();
 }
 
-/** To be called inside `inPicture`; takes the scales of `live` (a zoom, a held range). */
-export function plotPicture(make: (width: number, height: number) => uPlot.Options, data: uPlot.AlignedData, live: uPlot | null, size: { width: number; height: number }, names: EdgeName[]): HTMLCanvasElement {
+/** To be called inside `inPicture`; takes the scales of `live` (a zoom, a held range). `keys` are those of the series, the first `edge` names too. */
+export function plotPicture(make: (width: number, height: number) => uPlot.Options, data: uPlot.AlignedData, live: uPlot | null, size: { width: number; height: number }, edge: EdgeName[], keys: string[]): HTMLCanvasElement {
   const k = pictureScale();
+  const names = edge.filter((_name, at) => at >= keys.length || !isLeftOut(keys[at]));
   const options = make(size.width * k, size.height * k);
   const [top, right, bottom, left] = (options.padding ?? [0, 0, 0, 0]).map((side) => (typeof side === "number" ? side * k : 0));
   const plot = new uPlot(
@@ -64,7 +72,7 @@ export function plotPicture(make: (width: number, height: number) => uPlot.Optio
       ...options,
       cursor: { show: false },
       padding: [top, right + (names.length > 0 ? (Math.max(0, edgeRoom(names) - plot_padding_right)) * k : 0), bottom, left],
-      series: options.series.map((series) => ({ ...series, width: (series.width ?? 1) * k, points: { show: false }, ...(series.dash === undefined ? {} : { dash: series.dash.map((part) => part * k) }) })),
+      series: options.series.map((series, at) => ({ ...series, show: at === 0 || at > keys.length || !isLeftOut(keys[at - 1]), width: (series.width ?? 1) * k, points: { show: false }, ...(series.dash === undefined ? {} : { dash: series.dash.map((part) => part * k) }) })),
       hooks: { drawAxes: options.hooks?.drawAxes ?? [], draw: [...(options.hooks?.draw ?? []), (u: uPlot) => drawEdgeNames(u, names)] },
     },
     data,
@@ -126,7 +134,7 @@ export function imagePicture(shown: RowImage, size: { width: number; height: num
     series: [{}, {}],
     axes: [
       { ...axisStyle("x", grid, color), label: axisTitle(scale.unit), values: (_u, splits, _axis, _space, step) => tickTexts(splits.map((value) => value / scale.factor), step / scale.factor) },
-      { ...axisStyle("y", grid, color), label: axisTitle(unit.unit, "Time before the last sweep"), splits: () => ticks.map((tick) => tick.row), values: () => ticks.map((tick) => formatQuantity(tick.age / unit.factor, "")) },
+      { ...axisStyle("y", grid, color), label: axisTitle(unit.unit, "Age"), splits: () => ticks.map((tick) => tick.row), values: () => ticks.map((tick) => formatQuantity(tick.age / unit.factor, "")) },
     ],
     hooks: {
       drawAxes: [
@@ -140,5 +148,5 @@ export function imagePicture(shown: RowImage, size: { width: number; height: num
       ],
     },
   });
-  return plotPicture(make, [[shown.from, shown.to], [0, 0].map(() => null)], null, size, []);
+  return plotPicture(make, [[shown.from, shown.to], [0, 0].map(() => null)], null, size, [], []);
 }

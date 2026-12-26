@@ -5,10 +5,10 @@
   import { axisSetting, drawClipSigns, holdRange, levelRange, niceRange, withAxis, type Range } from "./lib/axis";
   import uPlot from "uplot";
   import "uplot/dist/uPlot.min.css";
-  import { axisScale, axisStyle, axisTitle, axisValues, cssColor, drawFailing, drawingPicture, failingPoints, isStale, pixelRatio, plot_font, plotProvenance, scaleFrequency, tickTexts, type Failing, frameStep } from "./lib/plot";
+  import { axisScale, axisStyle, axisTitle, axisValues, cssColor, drawFailing, drawingPicture, failingPoints, isLeftOut, isStale, pixelRatio, plot_font, plotProvenance, scaleFrequency, tickTexts, type Failing, frameStep } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
   import { channelText, memoryTrace, type ViewPicture } from "./lib/picture";
-  import { plotPicture, type EdgeName } from "./lib/picture_plot";
+  import { aspectOf, plotPicture, type EdgeName } from "./lib/picture_plot";
   import PlotBadges from "./PlotBadges.svelte";
   import PlotMenu from "./PlotMenu.svelte";
   import ReadoutCorner from "./ReadoutCorner.svelte";
@@ -457,10 +457,10 @@
       subject: names,
       frame: current,
       stream,
-      parts: [{ caption: names, height: 400, draw: (width, height) => plotPicture(plotOptions, plotData(), plot, { width, height }, edge()) }],
+      parts: [{ caption: names, aspect: aspectOf(container), draw: (width, height) => plotPicture(plotOptions, plotData(), plot, { width, height }, edge(), drawn.map((line) => line.label)) }],
       traces: drawn.map((line) => {
         const source = traces.find((trace) => trace.id === line.trace)?.source ?? "";
-        return line.memory !== undefined ? memoryTrace(line.label, line.memory, colorOf(line)) : { name: line.label, color: colorOf(line), ...channelText(current, schema, source, line.trace) };
+        return line.memory !== undefined ? memoryTrace(line.label, line.memory, colorOf(line)) : { key: line.label, name: line.label, color: colorOf(line), ...channelText(current, schema, source, line.trace) };
       }),
       markers: format === "time" ? [] : cornerRows(readouts, current.header.x.unit ?? "", "", frameStep(current), format).map((row, at) => ({ row, on: markerPlace(readouts[at]) })),
       facts,
@@ -896,7 +896,7 @@
     const box = drawingPicture() ? undefined : container?.parentElement?.querySelector(".rocorner")?.getBoundingClientRect();
     for (const marker of markerPoints) {
       const cx = u.valToPos(marker.x, "x", true);
-      if (!Number.isFinite(cx) || cx < u.bbox.left || cx > u.bbox.left + u.bbox.width) {
+      if (isLeftOut(marker.id) || !Number.isFinite(cx) || cx < u.bbox.left || cx > u.bbox.left + u.bbox.width) {
         continue;
       }
       ctx.beginPath();
