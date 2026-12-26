@@ -46,8 +46,8 @@ connection; any other before it gets `bad_request`.
 | `calibration.detect` | `{"device", "ecal", "ports", "stimulus_dbm", "allow_unstable"}` (all but `device` and `ecal` optional; [Calibration](#calibration)) | `{"operation": "<id>"}` |
 | `calibration.run` | as `calibration.detect`, and `"set"` | `{"operation": "<id>"}` |
 | `calibration.clear` | `{"device"}` | `{}`; the VNA's frames are raw again |
-| `calibration.save` | `{"device"}` | `{"file": "<base64>"}`; also kept by the server for the VNA's serial |
-| `calibration.load` | `{"device", "file": "<base64>", "force": bool}` (`file` and `force` optional) | `{"calibration": "<label>"}` |
+| `calibration.save` | `{"device"}` | `{"file": <Bytes>}`; also kept by the server for the VNA's serial |
+| `calibration.load` | `{"device", "file": <Bytes>, "force": bool}` (`file` and `force` optional) | `{"calibration": "<label>"}` |
 | `calibration.manual.start` | `{"device", "ports": [1, 2], "kits": ["<name>", "<name>"]}` (`kits` optional, one per port, empty: ideal; [Manual calibration](#manual-calibration)) | `{}` |
 | `calibration.manual.measure` | `{"device", "step"}` | `{"operation": "<id>"}` |
 | `calibration.manual.solve` | `{"device"}` | `{"calibration": "<label>"}` |
@@ -59,25 +59,25 @@ connection; any other before it gets `bad_request`.
 | `calibration.level.clear` | `{"device"}` | `{}` |
 | `calibration.level.rename` | `{"device", "name", "to"}` | `{}` |
 | `calibration.level.delete` | `{"device", "name"}` | `{}` |
-| `calibration.level.export` | `{"device", "name"}` | `{"file": "<base64>"}` |
-| `calibration.level.import` | `{"device", "name", "file": "<base64>"}` | `<summary>` |
+| `calibration.level.export` | `{"device", "name"}` | `{"file": <Bytes>}` |
+| `calibration.level.import` | `{"device", "name", "file": <Bytes>}` | `<summary>` |
 | `calibration.kit.list` | `{}` | `{"kits": [<kit>]}` ([Kits](#kits)) |
 | `calibration.kit.save` | `{"kit": <kit>}` | `{}`; a kit of the same name is replaced |
 | `calibration.kit.delete` | `{"name"}` | `{}` |
 | `measure.set` | `{"device", "stream", ...settings}` ([Layer 2](#layer-2)) | `{"markers": [...]}`, the effective marker list |
 | `measure.reset` | `{"device", "stream"}` | `{}`; restarts every trace's average or hold |
-| `measure.store` | `{"device", "stream", "trace"}` | `{"file": "<base64>"}` of the trace's memory ([Memories](#memories)) |
+| `measure.store` | `{"device", "stream", "trace"}` | `{"file": <Bytes>}` of the trace's memory ([Memories](#memories)) |
 | `measure.clear` | `{"device", "stream", "trace"}` | `{}`; empties the memory |
-| `measure.save` | `{"device", "stream", "trace"}` | `{"file": "<base64>"}` ([Memories](#memories)) |
-| `measure.load` | `{"device", "stream", "trace", "file": "<base64>"}` | `{"file": "<base64>"}` of the memory ([Memories](#memories)) |
-| `measure.limit.import` | `{"device", "stream", "file": "<base64>"}` | `{"limits": [...]}`: the effective list ([Limit files](#limit-files)) |
-| `measure.limit.export` | `{"device", "stream", "id", "format"}` | `{"file": "<base64>"}`; `format` `json` (default) or `csv` |
-| `measure.ripple.import` | `{"device", "stream", "file": "<base64>"}` | `{"ripple": [...]}`: the effective list ([Ripple files](#ripple-files)) |
-| `measure.ripple.export` | `{"device", "stream", "id", "format"}` | `{"file": "<base64>"}`; `format` `json` (default) or `csv` |
-| `measure.transducer.import` | `{"device", "stream", "file": "<base64>"}` | `{"transducers": [...]}`: the effective chain ([Transducer files](#transducer-files)) |
-| `measure.fixture.import` | `{"device", "stream", "port", "name", "file": "<base64>"}` | `{"fixtures": [...]}`: the effective list ([Fixture files](#fixture-files)) |
+| `measure.save` | `{"device", "stream", "trace"}` | `{"file": <Bytes>}` ([Memories](#memories)) |
+| `measure.load` | `{"device", "stream", "trace", "file": <Bytes>}` | `{"file": <Bytes>}` of the memory ([Memories](#memories)) |
+| `measure.limit.import` | `{"device", "stream", "file": <Bytes>}` | `{"limits": [...]}`: the effective list ([Limit files](#limit-files)) |
+| `measure.limit.export` | `{"device", "stream", "id", "format"}` | `{"file": <Bytes>}`; `format` `json` (default) or `csv` |
+| `measure.ripple.import` | `{"device", "stream", "file": <Bytes>}` | `{"ripple": [...]}`: the effective list ([Ripple files](#ripple-files)) |
+| `measure.ripple.export` | `{"device", "stream", "id", "format"}` | `{"file": <Bytes>}`; `format` `json` (default) or `csv` |
+| `measure.transducer.import` | `{"device", "stream", "file": <Bytes>}` | `{"transducers": [...]}`: the effective chain ([Transducer files](#transducer-files)) |
+| `measure.fixture.import` | `{"device", "stream", "port", "name", "file": <Bytes>}` | `{"fixtures": [...]}`: the effective list ([Fixture files](#fixture-files)) |
 | `measure.extension.auto` | `{"device", "stream", "port"}` | `{"delay", "loss", "loss_hz", "dc_loss", "max_delay"}`: the [auto extension](measurement.md#port-extension-and-fixtures) of the port from the device's last frame; `max_delay` is the alias-free limit of the delay in s. It changes nothing |
-| `measure.transducer.export` | `{"device", "stream", "name", "format"}` | `{"file": "<base64>"}`; `format` `json` (default) or `csv` |
+| `measure.transducer.export` | `{"device", "stream", "name", "format"}` | `{"file": <Bytes>}`; `format` `json` (default) or `csv` |
 | `record.start` | `{"device", "stream"?, "seconds"?, "bytes"?}` | `{"name": "<recording>"}` ([IQ recordings](#iq-recordings)) |
 | `record.stop` | `{"device"}` | `{}`; also `{}` when nothing is being recorded |
 | `recordings.list` | `{}` | `{"recordings": [...]}` ([IQ recordings](#iq-recordings)) |

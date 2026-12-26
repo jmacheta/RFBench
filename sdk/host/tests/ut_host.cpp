@@ -17,6 +17,7 @@
 
 #ifndef _WIN32
 #include <csignal>
+#include <cstdlib>
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
@@ -453,22 +454,31 @@ TEST(Host, TwentyOpensAndClosesLeaveNoProcessOrDescriptor) {
   EXPECT_NO_CHILDREN();
 }
 
+// The process AKilledServerTakesItsHostsWithIt starts: writes the ids of its hosts to the descriptor and kills itself.
+TEST(Host, DISABLED_AServerToKill) {
+  char const *const descriptor = std::getenv("RFBENCH_TEST_HOSTS_FD");
+  ASSERT_NE(descriptor, nullptr);
+  Listener listener;
+  auto driver = hostile();
+  auto idle = driver.open("hostile:x", listener, listener);
+  auto hung = driver.open("hostile:x?hang=write", listener, listener);
+  for(pid_t const pid : children()) {
+    std::ignore = ::write(std::stoi(descriptor), &pid, sizeof(pid));
+  }
+  std::thread([&] { std::ignore = (*hung)->write({{"level", 1.0}}, listener); }).detach();
+  std::this_thread::sleep_for(200ms);
+  std::ignore = ::raise(SIGKILL);
+}
+
 TEST(Host, AKilledServerTakesItsHostsWithIt) {
   std::array<int, 2> ends{};
   ASSERT_EQ(::pipe(ends.data()), 0);
+  ASSERT_EQ(::setenv("RFBENCH_TEST_HOSTS_FD", std::to_string(ends[1]).c_str(), 1), 0);
   pid_t const server = ::fork();
   if(server == 0) {
-    Listener listener;
-    auto driver = hostile();
-    auto idle = driver.open("hostile:x", listener, listener);
-    auto hung = driver.open("hostile:x?hang=write", listener, listener);
-    auto const hosts = children();
-    for(pid_t const pid : hosts) {
-      std::ignore = ::write(ends[1], &pid, sizeof(pid));
-    }
-    std::thread([&] { std::ignore = (*hung)->write({{"level", 1.0}}, listener); }).detach();
-    std::this_thread::sleep_for(200ms);
-    std::ignore = ::raise(SIGKILL);
+    // a forked copy lacks the thread that starts the hosts, so the program runs anew
+    ::execl("/proc/self/exe", "ut_host", "--gtest_filter=Host.DISABLED_AServerToKill", "--gtest_also_run_disabled_tests", nullptr);
+    ::_exit(1);
   }
   ::close(ends[1]);
   std::vector<pid_t> hosts;

@@ -779,15 +779,15 @@ TEST(SendQueue, AnAllStreamHoldsNoMoreThanItsByteBound) {
 
 TEST(SendQueue, TheStreamsTakeTurns) {
   SendQueue queue;
-  queue.set_streams("d1", {{"a", "all"}, {"b", "all"}, {"c", "all"}});
-  for(std::string const stream : {"a", "a", "b", "b", "c", "c"}) {
+  queue.set_streams("d1", {{"1", "all"}, {"2", "all"}, {"3", "all"}});
+  for(std::string const stream : {"1", "1", "2", "2", "3", "3"}) {
     queue.push_frame("d1", stream, std::make_shared<std::string const>(stream));
   }
   std::string order;
   for(std::string frame = pop_frame(queue); !frame.empty(); frame = pop_frame(queue)) {
     order += frame;
   }
-  EXPECT_EQ(order, "abcabc");
+  EXPECT_EQ(order, "123123");
 }
 
 TEST(SendQueue, TextGoesBeforeQueuedFramesAndAFullStreamStarvesNoOther) {

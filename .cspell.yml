@@ -132,6 +132,8 @@ words:
 - farproc
 - flipx
 - flipy
+- fcontract
+- fcontracts
 - fpass
 - fprofile
 - framereceived
@@ -161,6 +163,7 @@ words:
 - gpson
 - gpspoll
 - grecord
+- gsub
 - hdevinfo
 - hdlc
 - hicpp
