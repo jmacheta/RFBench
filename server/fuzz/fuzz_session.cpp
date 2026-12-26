@@ -15,6 +15,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <print>
 #include <set>
 #include <span>
 #include <string>
@@ -31,10 +32,12 @@ namespace device = rfbench::device;
 
 constexpr int inputs_per_manager = 200;
 constexpr std::size_t max_steps = 200;
+constexpr std::size_t shown_detail = 4000; // bytes
+constexpr auto poll_interval = std::chrono::milliseconds{5};
 constexpr auto answer_limit = std::chrono::seconds{60}; // an instrumented build on a busy machine
 
 [[noreturn]] void broken(std::string const &what, json const &detail) {
-  std::fprintf(stderr, "PROTOCOL VIOLATION: %s\n%s\n", what.c_str(), detail.dump().substr(0, 4000).c_str());
+  std::println(stderr, "PROTOCOL VIOLATION: {}\n{}", what, detail.dump().substr(0, shown_detail));
   std::abort();
 }
 
@@ -48,7 +51,7 @@ public:
   std::size_t below(std::size_t count) {
     std::size_t value = next();
     if(count > 256) {
-      value = value * 256 + next();
+      value = (value * 256) + next();
     }
     return count == 0 ? 0 : value % count;
   }
@@ -80,96 +83,111 @@ struct Template {
 // "$x", "$y": two channels of the stream; "$op": a running operation; "$other": another open device.
 std::array const templates{
     Template{
-        "measure.set",
-        R"({"traces":[{"id":1,"mode":"average","count":3},{"id":2,"source":"$x","mode":"max_hold","math":"MEM"},{"id":12,"mode":"min_hold","math":"T1","smoothing":5}]})"},
+        .method = "measure.set",
+        .params =
+            R"({"traces":[{"id":1,"mode":"average","count":3},{"id":2,"source":"$x","mode":"max_hold","math":"MEM"},{"id":12,"mode":"min_hold","math":"T1","smoothing":5}]})"},
     Template{
-        "measure.set",
-        R"({"markers":[{"id":"M1","kind":"peak"},{"id":"M2","kind":"next_peak","of":"M1"},{"id":"M3","kind":"x","x":1e8,"reference":"M1"},{"id":"M4","kind":"ndb","of":"M1","db":3},{"id":"M5","kind":"noise","x":1e8,"channel":"$y"},{"id":"M6","kind":"min","memory":true}]})"},
+        .method = "measure.set",
+        .params =
+            R"({"markers":[{"id":"M1","kind":"peak"},{"id":"M2","kind":"next_peak","of":"M1"},{"id":"M3","kind":"x","x":1e8,"reference":"M1"},{"id":"M4","kind":"ndb","of":"M1","db":3},{"id":"M5","kind":"noise","x":1e8,"channel":"$y"},{"id":"M6","kind":"min","memory":true}]})"},
     Template{
-        "measure.set",
-        R"({"limits":[{"id":"L1","kind":"upper","unit":"dBm","points":[{"x":0,"y":-50},{"x":6e9,"y":-20}]},{"id":"L2","kind":"lower","unit":"dB","relative":true,"reference":"M1","points":[{"x":0,"y":-50},{"x":6e9,"y":-20}]}],"markers":[{"id":"M1","kind":"peak"}],"stop_on_fail":true})"},
-    Template{"measure.set", R"({"ripple":[{"id":"R1","trace_no":1,"format":"logmag","bands":[{"f1":1e6,"f2":5e9,"max":1}]}]})"},
+        .method = "measure.set",
+        .params =
+            R"({"limits":[{"id":"L1","kind":"upper","unit":"dBm","points":[{"x":0,"y":-50},{"x":6e9,"y":-20}]},{"id":"L2","kind":"lower","unit":"dB","relative":true,"reference":"M1","points":[{"x":0,"y":-50},{"x":6e9,"y":-20}]}],"markers":[{"id":"M1","kind":"peak"}],"stop_on_fail":true})"},
+    Template{.method = "measure.set", .params = R"({"ripple":[{"id":"R1","trace_no":1,"format":"logmag","bands":[{"f1":1e6,"f2":5e9,"max":1}]}]})"},
     Template{
-        "measure.set",
-        R"({"time_domain":{"mode":"bandpass","window":"kaiser","points":101,"gate":{"on":true,"start":0,"stop":1e-8,"shape":"normal"}},"delay_aperture":3})"},
-    Template{"measure.set", R"({"time_domain":{"mode":"lowpass_step","start":0,"stop":1e-8,"points":51,"velocity_factor":0.7}})"},
+        .method = "measure.set",
+        .params =
+            R"({"time_domain":{"mode":"bandpass","window":"kaiser","points":101,"gate":{"on":true,"start":0,"stop":1e-8,"shape":"normal"}},"delay_aperture":3})"},
+    Template{.method = "measure.set", .params = R"({"time_domain":{"mode":"lowpass_step","start":0,"stop":1e-8,"points":51,"velocity_factor":0.7}})"},
     Template{
-        "measure.set",
-        R"({"port_extension":{"on":true,"ports":[{"delay":1e-9,"loss":0.1,"loss_hz":1e9},{"delay":0}]},"fixtures":[{"name":"f","port":1,"points":[[0,0,0,1,0,1,0,0,0],[9e9,0,0,0,1,0,1,0,0]]}]})"},
+        .method = "measure.set",
+        .params =
+            R"({"port_extension":{"on":true,"ports":[{"delay":1e-9,"loss":0.1,"loss_hz":1e9},{"delay":0}]},"fixtures":[{"name":"f","port":1,"points":[[0,0,0,1,0,1,0,0,0],[9e9,0,0,0,1,0,1,0,0]]}]})"},
     Template{
-        "measure.set",
-        R"({"transducers":[{"name":"cable","kind":"loss","points":[[1,0],[6e9,5]]},{"name":"ant","kind":"antenna","points":[[1,10],[6e9,30]]}]})"},
-    Template{"measure.set", R"({"measurement":{"id":"channel_power","start":9e7,"stop":1.1e8}})"},
-    Template{"measure.set", R"({"measurement":{"id":"aclr","start":9.9e7,"stop":1.01e8,"adjacent":[{"offset":2e6,"bandwidth":1e6}]}})"},
-    Template{"measure.set", R"({"measurement":{"id":"obw","mode":"db_down","db_down":3}})"},
-    Template{"measure.set", R"({"measurement":{"id":"cnr","start":9.9e7,"stop":1.01e8,"noise_offset":3e6,"noise_bandwidth":1e6}})"},
-    Template{"measure.set", R"({"measurement":{"id":"harmonics","count":3,"window":1e6}})"},
-    Template{"measure.set", R"({"measurement":{"id":"toi","window":1e5}})"},
-    Template{"measure.set", R"({"measurement":{"id":"peak_table","peaks":10,"threshold":-80}})"},
-    Template{"measure.set", R"({"measurement":{"id":"burst","db":3}})"},
-    Template{"measure.set", R"({"measurement":{"id":"gate","gate_start":0,"gate_stop":1}})"},
-    Template{"measure.set", R"({"measurement":{"id":"am"}})"},
-    Template{"measure.set", R"({"measurement":{"id":"cable_loss","start":1e6,"stop":1e9,"length":2}})"},
+        .method = "measure.set",
+        .params =
+            R"({"transducers":[{"name":"cable","kind":"loss","points":[[1,0],[6e9,5]]},{"name":"ant","kind":"antenna","points":[[1,10],[6e9,30]]}]})"},
+    Template{.method = "measure.set", .params = R"({"measurement":{"id":"channel_power","start":9e7,"stop":1.1e8}})"},
+    Template{.method = "measure.set",
+             .params = R"({"measurement":{"id":"aclr","start":9.9e7,"stop":1.01e8,"adjacent":[{"offset":2e6,"bandwidth":1e6}]}})"},
+    Template{.method = "measure.set", .params = R"({"measurement":{"id":"obw","mode":"db_down","db_down":3}})"},
+    Template{.method = "measure.set",
+             .params = R"({"measurement":{"id":"cnr","start":9.9e7,"stop":1.01e8,"noise_offset":3e6,"noise_bandwidth":1e6}})"},
+    Template{.method = "measure.set", .params = R"({"measurement":{"id":"harmonics","count":3,"window":1e6}})"},
+    Template{.method = "measure.set", .params = R"({"measurement":{"id":"toi","window":1e5}})"},
+    Template{.method = "measure.set", .params = R"({"measurement":{"id":"peak_table","peaks":10,"threshold":-80}})"},
+    Template{.method = "measure.set", .params = R"({"measurement":{"id":"burst","db":3}})"},
+    Template{.method = "measure.set", .params = R"({"measurement":{"id":"gate","gate_start":0,"gate_stop":1}})"},
+    Template{.method = "measure.set", .params = R"({"measurement":{"id":"am"}})"},
+    Template{.method = "measure.set", .params = R"({"measurement":{"id":"cable_loss","start":1e6,"stop":1e9,"length":2}})"},
     Template{
-        "measure.set",
-        R"({"measurement":{"id":"phase_noise","offsets":[1e3,1e4],"offset_limits":[-80,null],"sides":"better","int_start":1e3,"int_stop":1e6}})"},
-    Template{"measure.set",
-             R"({"measurement":{"id":"sem","start":9.9e7,"stop":1.01e8,"segments":[{"start":1e6,"stop":2e6,"side":"both","dbc":-30,"ibw":1e5}]}})"},
-    Template{"measure.set", R"({"measurement":{"id":"spurious","ranges":[{"start":9e7,"stop":1.1e8,"limit":-60}],"exclude":1e6}})"},
-    Template{"measure.set", R"({"spectrum":{"rbw":1000,"window":"hann","detector":"peak"}})"},
-    Template{"measure.set", R"({"iq_view":{"demod":"fm","span":0.001,"bandwidth":1e5,"low_pass":1e4,"deemphasis":5e-5}})"},
-    Template{"measure.set", R"({})"},
-    Template{"measure.reset", R"({})"},
-    Template{"measure.store", R"({"trace":1})"},
-    Template{"measure.store", R"({"trace":2})"},
-    Template{"measure.clear", R"({"trace":1})"},
-    Template{"measure.save", R"({"trace":1})"},
-    Template{"measure.load", R"({"trace":2,"file":"$file"})"},
-    Template{"measure.limit.export", R"({"id":"L1","format":"csv"})"},
-    Template{"measure.limit.import", R"({"file":"$file"})"},
-    Template{"measure.ripple.export", R"({"id":"R1"})"},
-    Template{"measure.ripple.import", R"({"file":"$file"})"},
-    Template{"measure.transducer.export", R"({"name":"cable","format":"csv"})"},
-    Template{"measure.transducer.import", R"({"file":"$file"})"},
-    Template{"measure.fixture.import", R"({"port":1,"name":"f","file":"$file"})"},
-    Template{"measure.extension.auto", R"({"port":1})"},
-    Template{"record.start", R"({"seconds":0.02})"},
-    Template{"record.start", R"({"bytes":65536})"},
-    Template{"record.stop", R"({})"},
-    Template{"recordings.list", R"({})"},
-    Template{"recordings.delete", R"({"name":"$recording"})"},
-    Template{"calibration.detect", R"({"ecal":"$other"})"},
-    Template{"calibration.run", R"({"ecal":"$other","ports":{"1":"auto","2":"auto"}})"},
-    Template{"calibration.clear", R"({})"},
-    Template{"calibration.save", R"({})"},
-    Template{"calibration.load", R"({})"},
-    Template{"calibration.load", R"({"file":"$file","force":true})"},
-    Template{"calibration.manual.start", R"({"ports":[1]})"},
-    Template{"calibration.manual.start", R"({"ports":[1,2]})"},
-    Template{"calibration.manual.measure", R"({"step":"open:1"})"},
-    Template{"calibration.manual.measure", R"({"step":"short:1"})"},
-    Template{"calibration.manual.measure", R"({"step":"load:1"})"},
-    Template{"calibration.manual.solve", R"({})"},
-    Template{"calibration.manual.abandon", R"({})"},
+        .method = "measure.set",
+        .params =
+            R"({"measurement":{"id":"phase_noise","offsets":[1e3,1e4],"offset_limits":[-80,null],"sides":"better","int_start":1e3,"int_stop":1e6}})"},
     Template{
-        "calibration.level.run",
-        R"({"name":"a","generator":"$other","loss_db":20,"start_hz":1e8,"stop_hz":2e8,"points":2,"max_points":2,"gain_points":0,"settle_ms":1})"},
+        .method = "measure.set",
+        .params =
+            R"({"measurement":{"id":"sem","start":9.9e7,"stop":1.01e8,"segments":[{"start":1e6,"stop":2e6,"side":"both","dbc":-30,"ibw":1e5}]}})"},
+    Template{.method = "measure.set",
+             .params = R"({"measurement":{"id":"spurious","ranges":[{"start":9e7,"stop":1.1e8,"limit":-60}],"exclude":1e6}})"},
+    Template{.method = "measure.set", .params = R"({"spectrum":{"rbw":1000,"window":"hann","detector":"peak"}})"},
+    Template{.method = "measure.set", .params = R"({"iq_view":{"demod":"fm","span":0.001,"bandwidth":1e5,"low_pass":1e4,"deemphasis":5e-5}})"},
+    Template{.method = "measure.set", .params = R"({})"},
+    Template{.method = "measure.reset", .params = R"({})"},
+    Template{.method = "measure.store", .params = R"({"trace":1})"},
+    Template{.method = "measure.store", .params = R"({"trace":2})"},
+    Template{.method = "measure.clear", .params = R"({"trace":1})"},
+    Template{.method = "measure.save", .params = R"({"trace":1})"},
+    Template{.method = "measure.load", .params = R"({"trace":2,"file":"$file"})"},
+    Template{.method = "measure.limit.export", .params = R"({"id":"L1","format":"csv"})"},
+    Template{.method = "measure.limit.import", .params = R"({"file":"$file"})"},
+    Template{.method = "measure.ripple.export", .params = R"({"id":"R1"})"},
+    Template{.method = "measure.ripple.import", .params = R"({"file":"$file"})"},
+    Template{.method = "measure.transducer.export", .params = R"({"name":"cable","format":"csv"})"},
+    Template{.method = "measure.transducer.import", .params = R"({"file":"$file"})"},
+    Template{.method = "measure.fixture.import", .params = R"({"port":1,"name":"f","file":"$file"})"},
+    Template{.method = "measure.extension.auto", .params = R"({"port":1})"},
+    Template{.method = "record.start", .params = R"({"seconds":0.02})"},
+    Template{.method = "record.start", .params = R"({"bytes":65536})"},
+    Template{.method = "record.stop", .params = R"({})"},
+    Template{.method = "recordings.list", .params = R"({})"},
+    Template{.method = "recordings.delete", .params = R"({"name":"$recording"})"},
+    Template{.method = "calibration.detect", .params = R"({"ecal":"$other"})"},
+    Template{.method = "calibration.run", .params = R"({"ecal":"$other","ports":{"1":"auto","2":"auto"}})"},
+    Template{.method = "calibration.clear", .params = R"({})"},
+    Template{.method = "calibration.save", .params = R"({})"},
+    Template{.method = "calibration.load", .params = R"({})"},
+    Template{.method = "calibration.load", .params = R"({"file":"$file","force":true})"},
+    Template{.method = "calibration.manual.start", .params = R"({"ports":[1]})"},
+    Template{.method = "calibration.manual.start", .params = R"({"ports":[1,2]})"},
+    Template{.method = "calibration.manual.measure", .params = R"({"step":"open:1"})"},
+    Template{.method = "calibration.manual.measure", .params = R"({"step":"short:1"})"},
+    Template{.method = "calibration.manual.measure", .params = R"({"step":"load:1"})"},
+    Template{.method = "calibration.manual.solve", .params = R"({})"},
+    Template{.method = "calibration.manual.abandon", .params = R"({})"},
     Template{
-        "calibration.level.run",
-        R"({"name":"b","generator":"manual","loss_db":20,"start_hz":1e8,"stop_hz":2e8,"points":2,"max_points":2,"gain_points":0,"settle_ms":1})"},
-    Template{"calibration.level.continue", R"({"operation":"$op"})"},
-    Template{"calibration.level.list", R"({})"},
-    Template{"calibration.level.load", R"({"name":"a"})"},
-    Template{"calibration.level.clear", R"({})"},
-    Template{"calibration.level.rename", R"({"name":"a","to":"b"})"},
-    Template{"calibration.level.delete", R"({"name":"b"})"},
-    Template{"calibration.level.export", R"({"name":"a"})"},
-    Template{"calibration.level.import", R"({"name":"a","file":"$file"})"},
-    Template{"calibration.level.import", R"({"name":"a","file":{"base64":"MWU4LC01MAoyZTgsLTUxCg=="}})"},
-    Template{"calibration.kit.list", R"({})"},
-    Template{"calibration.kit.save", R"({"kit":{"name":"k"}})"},
-    Template{"calibration.kit.delete", R"({"name":"k"})"},
-    Template{"spurious.run", R"({"margin":6,"ranges":[{"start":9e7,"stop":1.1e8,"limit":-60,"rbw":1e5},{"start":1.5e8,"stop":2.5e8,"limit":-40}]})"},
+        .method = "calibration.level.run",
+        .params =
+            R"({"name":"a","generator":"$other","loss_db":20,"start_hz":1e8,"stop_hz":2e8,"points":2,"max_points":2,"gain_points":0,"settle_ms":1})"},
+    Template{
+        .method = "calibration.level.run",
+        .params =
+            R"({"name":"b","generator":"manual","loss_db":20,"start_hz":1e8,"stop_hz":2e8,"points":2,"max_points":2,"gain_points":0,"settle_ms":1})"},
+    Template{.method = "calibration.level.continue", .params = R"({"operation":"$op"})"},
+    Template{.method = "calibration.level.list", .params = R"({})"},
+    Template{.method = "calibration.level.load", .params = R"({"name":"a"})"},
+    Template{.method = "calibration.level.clear", .params = R"({})"},
+    Template{.method = "calibration.level.rename", .params = R"({"name":"a","to":"b"})"},
+    Template{.method = "calibration.level.delete", .params = R"({"name":"b"})"},
+    Template{.method = "calibration.level.export", .params = R"({"name":"a"})"},
+    Template{.method = "calibration.level.import", .params = R"({"name":"a","file":"$file"})"},
+    Template{.method = "calibration.level.import", .params = R"({"name":"a","file":{"base64":"MWU4LC01MAoyZTgsLTUxCg=="}})"},
+    Template{.method = "calibration.kit.list", .params = R"({})"},
+    Template{.method = "calibration.kit.save", .params = R"({"kit":{"name":"k"}})"},
+    Template{.method = "calibration.kit.delete", .params = R"({"name":"k"})"},
+    Template{.method = "spurious.run",
+             .params = R"({"margin":6,"ranges":[{"start":9e7,"stop":1.1e8,"limit":-60,"rbw":1e5},{"start":1.5e8,"stop":2.5e8,"limit":-40}]})"},
 };
 
 // What one client was told of one device.
@@ -198,7 +216,7 @@ bool fits(device::Parameter const &parameter, device::Value const &value) {
     return true;
   }
   auto const inside = [&](double number) {
-    double const slack = 1e-6 + 1e-9 * std::abs(number);
+    double const slack = 1e-6 + (1e-9 * std::abs(number));
     bool const in_range = parameter.ranges.empty() || std::ranges::any_of(parameter.ranges, [&](device::Range const &range) {
                             return number >= range.min - slack && number <= range.max + slack;
                           });
@@ -270,11 +288,12 @@ private:
   }
 
   // The latest schema any client has of the device.
-  device::Schema const *schema_of(std::string const &id) const {
+  [[nodiscard]] device::Schema const *schema_of(std::string const &id) const {
     auto const found = schemas.find(id);
     return found == schemas.end() ? nullptr : &found->second;
   }
 
+  // NOLINTBEGIN(readability-magic-numbers): the numbers are weights of the choices
   void one_step(Source &source) {
     Client &client = clients[source.below(clients.size())];
     switch(source.below(14)) {
@@ -356,12 +375,12 @@ private:
       return parameter.choices.empty() ? json("") : json(source.pick(parameter.choices).id);
     case device::Type::integer:
     case device::Type::real: {
-      double number = static_cast<double>(source.below(65536));
+      auto number = static_cast<double>(source.below(65536));
       if(!parameter.allowed.empty()) {
         number = source.pick(parameter.allowed);
       } else if(!parameter.ranges.empty()) {
         auto const &range = source.pick(parameter.ranges);
-        number = range.min + (range.max - range.min) * static_cast<double>(source.below(257)) / 256;
+        number = range.min + ((range.max - range.min) * static_cast<double>(source.below(257)) / 256);
       }
       return parameter.type == device::Type::integer ? json(std::llround(number)) : json(number);
     }
@@ -420,6 +439,7 @@ private:
     send(client, chosen.method, std::move(params));
   }
 
+  // NOLINTNEXTLINE(misc-no-recursion): as deep as the templates
   void fill(json &value, Client const &client, std::vector<std::string> const &channels, Source &source) {
     if(value.is_structured()) {
       for(auto &item : value) {
@@ -447,17 +467,19 @@ private:
   static void change_a_field(json &params, Source &source) {
     static std::array const odd{json(nullptr), json(false),     json(-1),         json(0),   json(1),       json(1e18),     json(-1e300), json("nan"),
                                 json(""),      json("average"), json(4294967298), json(2.5), json::array(), json::object(), json("inf")};
-    json *at = &params;
-    while(at->is_structured() && !at->empty()) {
-      auto item = at->begin();
-      std::advance(item, static_cast<std::ptrdiff_t>(source.below(at->size())));
-      at = &*item;
+    json *field = &params;
+    while(field->is_structured() && !field->empty()) {
+      auto item = field->begin();
+      std::advance(item, static_cast<std::ptrdiff_t>(source.below(field->size())));
+      field = &*item;
       if(source.below(3) == 0) {
         break;
       }
     }
-    *at = source.pick(odd);
+    *field = source.pick(odd);
   }
+
+  // NOLINTEND(readability-magic-numbers)
 
   void settle(bool everything) {
     auto const end = std::chrono::steady_clock::now() + answer_limit;
@@ -470,7 +492,7 @@ private:
           }
           broken("no answer or no end of an operation", waiting);
         }
-        receive(client, std::chrono::milliseconds{5});
+        receive(client, poll_interval);
       }
     }
   }
@@ -643,7 +665,7 @@ private:
     return grid != nullptr ? grid->count : std::get<std::vector<double>>(axis.points).size();
   }
 
-  DeviceManager &manager;
+  DeviceManager &manager; // NOLINT(cppcoreguidelines-avoid-const-or-ref-data-members): lives as long as the target
   std::array<Client, 3> clients;
   int next_id = 0;
   std::set<std::string> devices;
