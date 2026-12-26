@@ -60,6 +60,7 @@ export const protocol_methods = {
   "calibration.manual.start": "ManualCalibration.svelte",
   "calibration.run": "lib/session.svelte.ts",
   "calibration.save": "CalibrationDialog.svelte",
+  "device.autoset": "lib/session.svelte.ts",
   "device.close": "Devices.svelte",
   "device.open": "Devices.svelte",
   "device.preset": "lib/session.svelte.ts",

@@ -41,6 +41,7 @@ connection; any other before it gets `bad_request`.
 | `device.read` | `{"device", "ids": [], "refresh": bool}` | `{"values": {id: value}}`; empty `ids`: all. `refresh: true` reads the device; every other read is answered from the server's cache, which holds the values the watchers have heard (a value it does not hold, such as a large table, needs `refresh`) |
 | `device.write` | `{"device", "changes": [[id, value], ...]}` | `{"results": [{"id", "outcome", "value", "message"}], "changed": {id: value}, "settings_sequence": n}` |
 | `device.run` | `{"device", "action", "arguments": {id: value}}` | `{"operation": "<id>"}` |
+| `device.autoset` | `{"device"}` ([Auto set](#auto-set)) | `{"operation": "<id>"}` |
 | `device.preset` | `{"device"}` ([Preset](#preset)) | `{"operation": "<id>"}` |
 | `operation.cancel` | `{"operation"}` | `{}`; any client may cancel an operation |
 | `spurious.run` | `{"device", "stream", "ranges", "margin", "carrier", "exclude", "peaks"}` ([Spurious runs](#spurious-runs)) | `{"operation": "<id>"}` |
@@ -101,7 +102,8 @@ s ends the connection too. A client that reads slowly stays connected while it t
   by or after its last user (or with `force`), a `disconnected` error or server exit: a disconnect alone never closes it.
 - There is no owner: every client may write, run, record, calibrate and close (`force`) an open device. Writes run one after
   another, the last one wins, and every watcher gets the changes. One operation or calibration runs at a time (`busy`).
-- A `calibration.level.run` makes both devices `busy` for everyone, a `spurious.run` and a `device.preset` their device.
+- A `calibration.level.run` makes both devices `busy` for everyone, a `spurious.run`, a `device.autoset` and a `device.preset` their
+  device.
 - `operation.progress` and `operation.done` go to the client that started the operation. Operation ids (`o1`, `o2`, ...)
   are unique per server.
 
@@ -132,6 +134,7 @@ opening) is `no_such_device`.
 | `device.write` | `busy` for a setting a manual calibration holds |
 | `calibration.level.*` | `unsupported` when `device` is no such receiver or `generator` no generator; `busy` while a calibration uses a device; `bad_request` for a malformed field, no loss, a level above the limit, an unknown or damaged file, a `continue` nothing waits for |
 | `spurious.run` | `unsupported` when the device has no swept spectrum stream with a settable start and stop; `busy` while it is in use by a calibration or run, or records; `bad_request` for a `stream` that is no trace stream, a malformed field, or a range naming a setting the device cannot write |
+| `device.autoset` | `unsupported` when the device has no swept spectrum stream with a settable start and stop, or is a network analyzer; `busy` as for `device.preset` |
 | `device.preset` | `unsupported` when the schema has neither a `default_value` nor an action tagged `device.preset`; `busy` while the device is in use by a calibration or run, or records |
 | `calibration.save` | `bad_request` without a calibration; `io_error` when the server cannot keep its copy |
 | `calibration.load` | `bad_request` when there is no saved calibration, or the file is above 16 MiB, no calibration, damaged, without solution, or of another VNA without `force` |
@@ -336,6 +339,18 @@ off first and must be off before anything else happens. Then the device runs its
 `device.preset`, where it has one. Last, every parameter with a `default_value` is written, values before their "auto"
 switches. What the server holds (calibrations, layer 2) stays. The result is `{"refused": [{"id", "message"}]}`, the
 entries the device did not take.
+
+## Auto set
+
+`device.autoset` sets a swept analyzer up for the strongest signal at its input. It sweeps the whole range with the
+[preset's](#preset) settings, first with the highest attenuation and then in steps of 10 dB down; it never sets 0 dB. A
+device without an attenuation takes its `gain` from the lowest value up, never to the highest. A signal stands 15 dB
+above the median of the sweep, and keeps its level within 5 dB at the neighbouring step: what does not is made in the
+receiver. Around the signal the span narrows to ten times its width, at least 1 MHz, and the reference level goes 10 to 20
+dB above it. Outputs and expert settings are left alone.
+
+The result is `{"found": true, "frequency", "level", "unit", "stream", "channel"}` or `{"found": false}`. Without a signal,
+after an error and after `operation.cancel` the device has its former settings back.
 
 ## Spurious runs
 

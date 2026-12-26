@@ -446,6 +446,13 @@ Schema FshDevice::analyzer_schema() const {
                                        Advanced{.id = "ref_level.offset", .default_value = Value{0.0}},
                                        Advanced{.id = "input_impedance"},
                                    });
+  set_defaults(schema.parameters, {{"continuous", Value{true}},
+                                   {"trace[1].mode", Value{std::string{"clear_write"}}},
+                                   {"trigger.source", Value{std::string{"free_run"}}},
+                                   {"preamp", Value{false}},
+                                   {"attenuation.auto", Value{true}},
+                                   {"rbw.auto", Value{true}},
+                                   {"vbw.auto", Value{true}}});
   return schema;
 }
 

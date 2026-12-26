@@ -275,6 +275,7 @@
         }
       ],
       "columns": [],
+      "default_value": "auto",
       "description": "free-running acquisition or one that waits for its trigger.",
       "group": "",
       "id": "trigger.mode",

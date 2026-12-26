@@ -224,12 +224,12 @@
     },
   });
 
-  // The view itself starts over with `session.presets` below.
+  // The view itself starts over with `session.freshStarts` below.
   // svelte-ignore state_referenced_locally
-  let presetsSeen = session.presets;
+  let startsSeen = session.freshStarts;
   $effect(() => {
-    if (session.presets !== presetsSeen) {
-      presetsSeen = session.presets;
+    if (session.freshStarts !== startsSeen) {
+      startsSeen = session.freshStarts;
       forgetRanges(tile.id);
       untrack(() => onSettings({ ranges: {}, autoscale: false }));
     }
@@ -467,7 +467,7 @@
       <p>{tile.view} cannot show {stream.id}</p>
     {:else}
       <!-- Another stream gets a fresh view, not the last stream's frame. -->
-      {#each stream === undefined ? [] : [stream] as shown (`${shown.id}|${session.presets}`)}
+      {#each stream === undefined ? [] : [stream] as shown (`${shown.id}|${session.freshStarts}`)}
         <View {session} stream={shown} settings={tile.settings} {onSettings} {scheme} view={tile.view} />
       {/each}
       {#if outdated}

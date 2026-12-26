@@ -49,6 +49,7 @@
   let cardEl = $state<HTMLElement | null>(null);
   const hasTrace = $derived((session.schema?.streams ?? []).some((stream) => (stream.kind ?? "trace") === "trace"));
 
+  const canAutoset = $derived(hasTrace && (session.measuresNetwork || session.hasSweep));
   const spectra = $derived(computedSpectra(session.schema));
 
   const hasLevel = $derived(levelCalibratable(session.schema));
@@ -196,7 +197,7 @@
     {/if}
   </header>
   {#if !collapsed}
-  {#if session.runParameter !== null || session.singleAction !== null || session.hasPreset}
+  {#if session.runParameter !== null || session.singleAction !== null || session.hasPreset || canAutoset}
     <div class="cardcontrols">
       {@render run()}
       {#if session.singleAction !== null}
@@ -204,6 +205,9 @@
       {/if}
       {#if session.hasPreset}
         <button class="single" title="Start settings of {session.deviceName}" disabled={Object.keys(session.running).length > 0} onclick={askPreset}>Preset</button>
+      {/if}
+      {#if canAutoset}
+        <button class="single" title={session.measuresNetwork ? "Fit the scales, remove the markers" : "Find the strongest signal and set up for it"} disabled={Object.keys(session.running).length > 0} onclick={() => session.autoset()}>Auto set</button>
       {/if}
     </div>
   {/if}

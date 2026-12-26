@@ -4,6 +4,7 @@ import { downloadBlob } from "./download";
 import { errorMessage } from "./format";
 import {
   activeMarker,
+  addMarker,
   adoptMarkers,
   decodeBytes,
   decodeFile,
@@ -17,7 +18,7 @@ import {
   type TransducerSetting,
 } from "./measure";
 import type { DecodedFrame, Method } from "./protocol";
-import type { DeviceSession } from "./session.svelte";
+import type { DeviceSession, FoundSignal } from "./session.svelte";
 import { baseNumber, effectiveTraces, freeNumber, isBase, offTraceSwitches } from "./traces";
 import { measure_prefix } from "./workspace_store";
 
@@ -67,6 +68,7 @@ export class MeasureState {
     this.session = session;
     session.onRevive(() => this.forget());
     session.onPreset(() => void this.preset());
+    session.onAutoset((found) => void this.autoset(found));
   }
 
   private remember(stream: string): void {
@@ -130,6 +132,19 @@ export class MeasureState {
       }
       this.streams[stream] = { ...emptySettings(), transducers, port_extension, fixtures };
       await this.update(stream, {});
+    }
+  }
+
+  /** The traces and memories stay; the one marker sits on the signal that was found. */
+  private async autoset(found: FoundSignal | null): Promise<void> {
+    for (const stream of Object.keys(this.streams)) {
+      if (this.of(stream).markers.length > 0) {
+        await this.update(stream, { markers: [] });
+      }
+    }
+    if (found !== null) {
+      const trace_no = this.of(found.stream).traces.find((trace) => trace.source === found.channel)?.id;
+      await this.update(found.stream, { markers: addMarker([], "peak").map((marker) => ({ ...marker, trace_no })) });
     }
   }
 

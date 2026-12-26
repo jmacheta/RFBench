@@ -51,7 +51,9 @@ and Run/Stop. From top to bottom:
 - **Run/Stop**, the one primary button, and **Single**, where the schema has the tags `spectrum.continuous` and
   `spectrum.single_sweep` (Alt+R and Alt+S act on the focused tile's device). Single stops a continuous sweep first.
   **Preset** runs `device.preset`, after a confirmation when an output is on, and drops the page's markers, added traces,
-  math, memories, limits, measurements, zoom and scales of the device; corrections (transducers, port extension, fixtures) stay. A stopped device keeps its last frames.
+  math, memories, limits, measurements, zoom and scales of the device; corrections (transducers, port extension, fixtures) stay.
+  **Auto set** runs `device.autoset`, then replaces the markers by one on the peak found and drops zoom and scales; traces
+  and memories stay. For a network analyzer it drops markers, zoom and scales only: another sweep would void the calibration. A stopped device keeps its last frames.
 - The **mode** (`device.mode`), always in sight: it decides what the sections hold.
 - State chips: output on, correction state, position fix.
 - The status strip while there is something to say: busy countdown, writes waiting over 300 ms, running operations with

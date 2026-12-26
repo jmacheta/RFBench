@@ -457,6 +457,7 @@
     "calibration.manual.start",
     "calibration.run",
     "calibration.save",
+    "device.autoset",
     "device.close",
     "device.open",
     "device.preset",

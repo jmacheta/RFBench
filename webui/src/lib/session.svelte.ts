@@ -40,6 +40,15 @@ export interface RecordingState {
   limit_bytes?: number;
 }
 
+/** What `device.autoset` found. */
+export interface FoundSignal {
+  frequency: number;
+  level: number;
+  unit: string;
+  stream: string;
+  channel: string;
+}
+
 interface ListEntry {
   address: string;
   label?: string;
@@ -182,8 +191,13 @@ export class DeviceSession {
   readonly hasPreset = $derived(
     (this.schema?.actions ?? []).some((action) => action.tag === "device.preset") || (this.schema?.parameters ?? []).some((parameter) => (parameter.default_value ?? null) !== null),
   );
-  presets = $state(0); // the presets that finished here
+  readonly hasSweep = $derived(
+    ["spectrum.start", "spectrum.stop"].every((tag) => (this.schema?.parameters ?? []).some((parameter) => parameter.tag === tag && parameter.access !== "read")),
+  );
+  readonly measuresNetwork = $derived((this.schema?.parameters ?? []).some((parameter) => parameter.tag === "vna.parameters"));
+  freshStarts = $state(0); // the presets and auto sets that finished here
   private presetRun: string | null = null;
+  private autosetRun: string | null = null;
   // null when the schema has no such parameter or the value is not known yet
   readonly continuous = $derived.by(() => {
     const parameter = (this.schema?.parameters ?? []).find((candidate) => candidate.tag === "spectrum.continuous");
@@ -210,6 +224,7 @@ export class DeviceSession {
   private closed = false;
   private readonly reviveListeners: (() => void)[] = [];
   private readonly presetListeners: (() => void)[] = [];
+  private readonly autosetListeners: ((found: FoundSignal | null) => void)[] = [];
   // The done event is queued before the `device.run` answer; an id seen done must not register afterwards.
   private readonly shownComputed = new Map<string, number>(); // computed stream id → tiles showing it
   private readonly finished = new Set<string>();
@@ -247,6 +262,18 @@ export class DeviceSession {
 
   onPreset(listener: () => void): void {
     this.presetListeners.push(listener);
+  }
+
+  /** `found` is null for a network analyzer: only the page starts over. */
+  onAutoset(listener: (found: FoundSignal | null) => void): void {
+    this.autosetListeners.push(listener);
+  }
+
+  private setUpFor(found: FoundSignal | null): void {
+    this.freshStarts += 1;
+    for (const listener of this.autosetListeners) {
+      listener(found);
+    }
   }
 
   noteWrite = (sequence: number): void => {
@@ -571,10 +598,20 @@ export class DeviceSession {
       const refused = ((event.result?.refused ?? []) as { id: string }[]).map(({ id }) => this.schema?.parameters?.find((parameter) => parameter.id === id)?.label || id);
       this.operationStatus = { label: held.label, text: event.error !== undefined ? text : refused.length === 0 ? "done" : `not set: ${refused.join(", ")}`, error: event.error !== undefined };
       if (event.error === undefined) {
-        this.presets += 1;
+        this.freshStarts += 1;
         for (const listener of this.presetListeners) {
           listener();
         }
+      }
+      return;
+    }
+    if (this.autosetRun === event.operation) {
+      this.autosetRun = null;
+      const result = event.result as (FoundSignal & { found: true }) | { found: false } | undefined;
+      const at = result?.found === true ? `${formatQuantity(result.frequency, "Hz", 6)}, ${result.level.toFixed(1)} ${result.unit}` : "no signal found, nothing changed";
+      this.operationStatus = { label: held.label, text: event.error !== undefined ? text : at, error: event.error !== undefined };
+      if (result?.found === true) {
+        this.setUpFor(result);
       }
       return;
     }
@@ -663,6 +700,23 @@ export class DeviceSession {
       const { operation } = await this.client.request<RunResult>("device.preset", { device: this.deviceId });
       this.presetRun = operation;
       this.running[operation] = { label: "Preset", fraction: null, note: "", cancellable: false };
+    } catch (reason) {
+      this.commandError = errorMessage(reason);
+    }
+  }
+
+  /** An analyzer looks for the strongest signal; a network analyzer keeps its sweep, a calibration holds for it only. */
+  async autoset(): Promise<void> {
+    this.operationStatus = null;
+    this.commandError = null;
+    if (this.measuresNetwork) {
+      this.setUpFor(null);
+      return;
+    }
+    try {
+      const { operation } = await this.client.request<RunResult>("device.autoset", { device: this.deviceId });
+      this.autosetRun = operation;
+      this.running[operation] = { label: "Auto set", fraction: null, note: "", cancellable: true };
     } catch (reason) {
       this.commandError = errorMessage(reason);
     }

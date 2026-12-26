@@ -143,8 +143,9 @@ Values start_values(device::Schema const &schema, Sweeper const &sweeper) {
 
 class DeviceManager::Impl::AutosetSequence : private DeviceManager::Impl::SweepCalls {
 public:
-  AutosetSequence(DeviceManager::Impl &manager, std::shared_ptr<CalibrationRun> run, Entry entry, Sweeper sweeper, device::Schema const &schema)
-      : SweepCalls(manager, std::move(run), std::move(entry), std::move(sweeper)), schema(schema) {}
+  AutosetSequence(DeviceManager::Impl &manager, std::shared_ptr<CalibrationRun> run, Entry entry, Sweeper sweeper, device::Schema const &schema,
+                  std::string stream)
+      : SweepCalls(manager, std::move(run), std::move(entry), std::move(sweeper)), schema(schema), stream_id(std::move(stream)) {}
 
   void operator()() {
     auto result = search();
@@ -383,7 +384,8 @@ private:
         return std::unexpected(done.error());
       }
     }
-    return nlohmann::json{{"found", true}, {"frequency", signal.x}, {"level", signal.level}, {"unit", last->unit}, {"channel", last->channel}};
+    return nlohmann::json{{"found", true},      {"frequency", signal.x}, {"level", signal.level},
+                          {"unit", last->unit}, {"stream", stream_id},   {"channel", last->channel}};
   }
 
   void tell(std::string const &note, double fraction) {
@@ -391,6 +393,7 @@ private:
   }
 
   device::Schema schema;
+  std::string stream_id;
   std::pair<double, double> range;
   device::Id stepped;        // the attenuation or the gain, "" without either
   std::vector<double> steps; // from the least sensitive
@@ -417,7 +420,7 @@ Answer DeviceManager::Impl::autoset_start(ClientId const &client, std::shared_pt
     device::Lock const lock{run->mutex};
     run->stream = stream->id;
   }
-  calibrations.emplace_back(run, std::jthread{AutosetSequence{*this, run, entry, std::move(*sweeper), schema}});
+  calibrations.emplace_back(run, std::jthread{AutosetSequence{*this, run, entry, std::move(*sweeper), schema, stream->id}});
   return nlohmann::json{{"operation", run->operation}};
 }
 

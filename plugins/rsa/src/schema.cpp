@@ -638,6 +638,8 @@ Schema RsaDevice::build_schema() const {
                                    {"trace[2].enabled", Value{false}},
                                    {"trace[3].enabled", Value{false}},
                                    {"generator.output", Value{false}},
+                                   {"unit.power", Value{std::string{"dBm"}}},
+                                   {"trigger.mode", Value{std::string{"auto"}}},
                                    {"continuous", Value{true}}});
   if(mode == Mode::dpx) {
     set_defaults(schema.parameters, dpx_defaults());
