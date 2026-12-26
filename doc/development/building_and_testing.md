@@ -74,7 +74,7 @@ The HTML report lands in `build/coverage/index.html`; the web UI is measured by 
 A run changes the code (a comparison, a boundary, an arithmetic operator, a removed call) and reports the changes no test
 notices. It takes minutes, so it is run by hand when the tests of a covered file change, or before a release, not on each push.
 
-C++ (`measure/src`, `sdk/device/src`; `mull.yml`) uses [Mull](https://github.com/mull-project/mull/releases) for LLVM 21: the
+C++ (`measure/src`, `sdk/device/src`, `sdk/transport/src`, `sdk/host/src`, `server/src`; `mull.yml`) uses [Mull](https://github.com/mull-project/mull/releases) for LLVM 21: the
 packages `Mull-21-*` and `Mull-*` of one release, installed or unpacked (`dpkg-deb -x`) with `MULL` naming the `usr` directory.
 All mutants are built into the binary once:
 
@@ -85,6 +85,9 @@ cmake --build build/mull --config Debug --target rfbench_ut_measure rfbench_ut_c
 GTEST_FAIL_FAST=1 GTEST_FILTER='-*IsTimed*:*FrameRate*' $MULL/bin/mull-runner --timeout 30000 --workers 6 build/mull/Debug/rfbench_ut_measure
 $MULL/bin/mull-runner --workers 6 build/mull/Debug/rfbench_ut_codec
 ```
+
+A mutant is switched on by its identifier as an environment variable (`strings` lists them: `cxx_...:<file>:<line>:<column>:...`).
+The server's suite takes minutes, so its mutants are run that way, each against the tests of its file.
 
 The filter leaves out the timing tests, which the unoptimised build misses. A removed call reported on a line that builds a
 temporary (`x.push_back(T{...})`) is usually the temporary's destructor, which no test can notice.
