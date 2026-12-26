@@ -11,7 +11,8 @@ export interface TraceSetting {
   source: string;
   mode: TraceMode;
   count?: number; // the average count, 2–10000, used by `average`
-  math?: string; // "" none, "T<n>" minus or divided by trace n, "+T<n>" plus it, "MEM" minus or divided by its own memory
+  math?: string; // "" none, "-T2" less trace 2, "-T2M1" less its memory 1; "+", and "*" and "/" of complex traces, likewise
+  offset?: number; // dB, after the math
   smoothing?: number; // complex channels: the moving average's width in % of the span; 0 or unset: off
 }
 
@@ -25,7 +26,7 @@ export interface MarkerSetting {
   reference?: string;
   track?: boolean;
   trace_no?: number; // the trace the marker sits on, 1–12; trace 1 when unset
-  memory?: boolean; // on the trace's memory instead of the live trace
+  memory?: number; // 1–4: on that memory of the trace
   enabled?: boolean; // false: switched off — not evaluated, no readout, not drawn
 }
 
@@ -527,7 +528,7 @@ export interface Readout {
   bandwidth?: number;
   noise?: number;
   warnings: string[];
-  memory?: boolean; // read on the trace's memory
+  memory?: number; // read on that memory of the trace
 }
 
 export interface TraceEntry {
@@ -1610,7 +1611,7 @@ export interface AnswerMarker {
   kind: MarkerKind;
   channel?: string;
   trace_no?: number;
-  memory?: boolean;
+  memory?: number;
   x?: number;
   of?: string;
   db?: number;
@@ -1626,8 +1627,8 @@ export function adoptMarkers(answer: AnswerMarker[] | undefined): MarkerSetting[
     if (marker.channel !== undefined) {
       out.channel = marker.channel;
     }
-    if (marker.memory === true) {
-      out.memory = true;
+    if (marker.memory !== undefined) {
+      out.memory = marker.memory;
     }
     if (marker.trace_no !== undefined) {
       out.trace_no = marker.trace_no;
@@ -1668,7 +1669,7 @@ export function placeMarker(markers: MarkerSetting[], activeId: string, x: numbe
     if (marker.kind === "x" || marker.kind === "noise") {
       return { ...marker, ...placed, x };
     }
-    return { id: marker.id, kind: "x", ...placed, x, reference: marker.reference, trace_no: marker.trace_no, ...(marker.memory === true ? { memory: true } : {}) };
+    return { id: marker.id, kind: "x", ...placed, x, reference: marker.reference, trace_no: marker.trace_no, ...(marker.memory === undefined ? {} : { memory: marker.memory }) };
   });
 }
 
@@ -1984,7 +1985,7 @@ export function readoutChannelIndex(
   traces: TraceSetting[],
   firstChannel: string,
 ): number | null {
-  if (!readout.found || (setting?.memory === true)) {
+  if (!readout.found || (setting?.memory ?? 0) > 0) {
     return null;
   }
   if (setting?.channel !== undefined && setting.channel !== "") {

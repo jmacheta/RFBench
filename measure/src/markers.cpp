@@ -419,8 +419,11 @@ std::vector<Readout> evaluate_on_traces(Result const &result, std::vector<Marker
     }
   }
   std::vector<Readout> readouts(enabled.size());
-  std::array<std::vector<std::size_t>, trace_limit + 1> groups; // 0: the live traces, then each trace's memory
-  auto const group_of = [&rules](std::size_t position) { return rules[position].memory ? std::size_t{rules[position].trace_no} : std::size_t{0}; };
+  std::array<std::vector<std::size_t>, (trace_limit * memory_limit) + 1> groups; // 0: the live traces, then each memory
+  auto const group_of = [&rules](std::size_t position) -> std::size_t {
+    auto const &rule = rules[position];
+    return rule.memory == 0 ? 0 : ((rule.trace_no - 1U) * memory_limit) + rule.memory;
+  };
   for(auto position : enabled) {
     // An off marker is placed before the enabled one that needs it, on the same frame, and joins the group once.
     for(auto [index, marker] : enumerate(rules)) {
@@ -442,7 +445,8 @@ std::vector<Readout> evaluate_on_traces(Result const &result, std::vector<Marker
     places.reserve(indices.size());
     device::Frame const *target = result.frame.get();
     if(group > 0) {
-      Memory::Slot const &stored = memory != nullptr ? memory->slots[static_cast<std::size_t>(group - 1)] : Memory::Slot{};
+      auto const at = static_cast<std::size_t>(group - 1);
+      Memory::Slot const &stored = memory != nullptr ? memory->slots[at / memory_limit][at % memory_limit] : Memory::Slot{};
       if(stored.frame == nullptr) {
         for(auto index : indices) {
           if(!rules[index].enabled) {
@@ -451,8 +455,8 @@ std::vector<Readout> evaluate_on_traces(Result const &result, std::vector<Marker
           Readout readout;
           readout.id = rules[index].id;
           readout.channel = rules[index].channel;
-          readout.memory = true;
-          readout.warnings = {"the trace has no memory"};
+          readout.memory = rules[index].memory;
+          readout.warnings = {"trace " + std::to_string(rules[index].trace_no) + " has no memory " + std::to_string(rules[index].memory)};
           readouts[slot_of[static_cast<std::size_t>(index)]] = std::move(readout);
         }
         continue;

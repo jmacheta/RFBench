@@ -243,7 +243,6 @@ export function timeResponse(readout: TimeDomainReadout, index: number, db: bool
 /** The view id without its `vna_` prefix. */
 export type Format = "logmag" | "phase" | "magphase" | "vswr" | "returnloss" | "delay" | "time";
 
-/** A memory line is dashed. */
 export interface Line {
   trace: number;
   name: string; // the trace's name (S11), what an export heads its column with
@@ -252,7 +251,7 @@ export interface Line {
   unit: string;
   values: Float64Array;
   color: number;
-  dashed?: boolean;
+  memory?: DrawnMemory;
 }
 
 /** The server's unwrapped phase and group delay where the frame carries them, else the browser's own with a ±2-point slope. */
@@ -305,7 +304,7 @@ export function buildLines(
 
 export function memoryLines(memory: DrawnMemory, hz: number[], shownFormat: Format, unwrapped: boolean): Line[] {
   const header = measureOfFrame(memory.frame);
-  return buildLines(memory.frame, hz, shownFormat, [{ id: memory.id, name: memory.name, index: 0 }], unwrapped, header?.delay ?? null, header?.unwrap ?? null).map((line) => ({ ...line, dashed: true }));
+  return buildLines(memory.frame, hz, shownFormat, [{ id: memory.id, name: memory.name, index: 0 }], unwrapped, header?.delay ?? null, header?.unwrap ?? null).map((line) => ({ ...line, memory }));
 }
 
 /** re and im back to back */

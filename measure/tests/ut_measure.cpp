@@ -741,7 +741,7 @@ TEST(Measure, AProcessorKeepsUpWithALargeTraceAtFrameRate) {
   auto const tags = schema();
   Settings settings = mode(TraceMode::average);
   settings.markers = {marker("m1", MarkerKind::peak), marker("m2", MarkerKind::next_peak, "m1"), marker("m3", MarkerKind::ndb, "m1")};
-  settings.traces[0].math = "MEM";
+  settings.traces[0].math = "-T1M1";
   Memory memory;
   Processor processor{settings};
   std::vector<float> values(10001);
@@ -753,7 +753,7 @@ TEST(Measure, AProcessorKeepsUpWithALargeTraceAtFrameRate) {
   for(int sequence = 1; sequence <= frames; ++sequence) {
     ASSERT_TRUE(processor.process(frame(values, "dBm", static_cast<std::uint64_t>(sequence)), tags, 1, &memory).has_value());
     if(sequence == 1) {
-      memory.slots[0] = Memory::Slot{.frame = processor.last_processed()};
+      memory.slots[0][0] = Memory::Slot{.frame = processor.last_processed()};
     }
   }
   double const per_frame_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count() / frames;
@@ -779,9 +779,9 @@ TEST(Measure, DataMinusMemoryInDbOnARealChannel) {
   // difference.
   Memory memory;
   Settings settings = mode(TraceMode::clear_write);
-  settings.traces[0].math = "MEM";
+  settings.traces[0].math = "-T1M1";
   Processor processor{settings};
-  memory.slots[0] = Memory::Slot{.frame = frame({-20.0F, -20.0F}), .mode = TraceMode::clear_write};
+  memory.slots[0][0] = Memory::Slot{.frame = frame({-20.0F, -20.0F}), .mode = TraceMode::clear_write};
   auto const dbm = processor.process(frame({-10.0F, -30.0F}), schema(), 1, &memory);
   ASSERT_TRUE(dbm.has_value());
   EXPECT_EQ(dbm->frame->channels.front().unit, "dB");
@@ -789,19 +789,19 @@ TEST(Measure, DataMinusMemoryInDbOnARealChannel) {
   auto const &dbm_values = std::get<std::vector<float>>(dbm->frame->channels.front().data);
   EXPECT_NEAR(dbm_values[0], 10.0, 1e-5);
   EXPECT_NEAR(dbm_values[1], -10.0, 1e-5);
-  memory.slots[0] = Memory::Slot{.frame = frame({1.0F, 1.0F}, "W"), .mode = TraceMode::clear_write};
+  memory.slots[0][0] = Memory::Slot{.frame = frame({1.0F, 1.0F}, "W"), .mode = TraceMode::clear_write};
   auto const watt = processor.process(frame({2.0F, 0.5F}, "W"), schema(), 1, &memory);
   ASSERT_TRUE(watt.has_value());
   auto const &watt_values = std::get<std::vector<float>>(watt->frame->channels.front().data);
   EXPECT_NEAR(watt_values[0], 3.0103, 1e-3);
   EXPECT_NEAR(watt_values[1], -3.0103, 1e-3);
-  memory.slots[0] = Memory::Slot{.frame = frame({1.0F, 1.0F}, "V"), .mode = TraceMode::clear_write};
+  memory.slots[0][0] = Memory::Slot{.frame = frame({1.0F, 1.0F}, "V"), .mode = TraceMode::clear_write};
   auto const volt = processor.process(frame({2.0F, 0.5F}, "V"), schema(), 1, &memory);
   ASSERT_TRUE(volt.has_value());
   auto const &volt_values = std::get<std::vector<float>>(volt->frame->channels.front().data);
   EXPECT_NEAR(volt_values[0], 6.0206, 1e-3);
   EXPECT_NEAR(volt_values[1], -6.0206, 1e-3);
-  memory.slots[0] = Memory::Slot{.frame = frame({2.0F, 2.0F}, "counts"), .mode = TraceMode::clear_write};
+  memory.slots[0][0] = Memory::Slot{.frame = frame({2.0F, 2.0F}, "counts"), .mode = TraceMode::clear_write};
   auto const plain = processor.process(frame({5.0F, 1.0F}, "counts"), schema(), 1, &memory);
   ASSERT_TRUE(plain.has_value());
   EXPECT_EQ(plain->frame->channels.front().unit, "counts");
@@ -812,14 +812,14 @@ TEST(Measure, DataMinusMemoryInDbOnARealChannel) {
 
 TEST(Measure, EachTraceComparesWithItsOwnMemory) {
   Memory memory;
-  memory.slots[0] = Memory::Slot{.frame = frame({-20.0F, -20.0F})};
-  memory.slots[1] = Memory::Slot{.frame = frame({-40.0F, -40.0F})};
+  memory.slots[0][0] = Memory::Slot{.frame = frame({-20.0F, -20.0F})};
+  memory.slots[1][0] = Memory::Slot{.frame = frame({-40.0F, -40.0F})};
   Settings settings = mode(TraceMode::clear_write);
-  settings.traces[0].math = "MEM";
+  settings.traces[0].math = "-T1M1";
   settings.traces[1].mode = TraceMode::max_hold;
-  settings.traces[1].math = "MEM";
+  settings.traces[1].math = "-T2M1";
   MarkerSpec on_memory = marker("m1", MarkerKind::peak);
-  on_memory.memory = true;
+  on_memory.memory = 1;
   on_memory.trace_no = 2;
   settings.markers = {on_memory};
   Processor processor{settings};
@@ -835,9 +835,9 @@ TEST(Measure, EachTraceComparesWithItsOwnMemory) {
 TEST(Measure, DataOverMemoryOnAComplexChannel) {
   // (1 + 1j) / (1 + 0j) is 1 + 1j; (2 + 0j) / (1 + 1j) is 1 − 1j; the result has no unit.
   Memory memory;
-  memory.slots[0] = Memory::Slot{.frame = complex_frame({{1, 0}, {1, 1}}), .mode = TraceMode::clear_write};
+  memory.slots[0][0] = Memory::Slot{.frame = complex_frame({{1, 0}, {1, 1}}), .mode = TraceMode::clear_write};
   Settings settings = mode(TraceMode::clear_write);
-  settings.traces[0].math = "MEM";
+  settings.traces[0].math = "/T1M1";
   Processor processor{settings};
   auto const result = processor.process(complex_frame({{1, 1}, {2, 0}}), schema(), 1, &memory);
   ASSERT_TRUE(result.has_value());
@@ -849,12 +849,82 @@ TEST(Measure, DataOverMemoryOnAComplexChannel) {
   EXPECT_NEAR(values[1].imag(), -1.0, 1e-6);
 }
 
+TEST(Measure, AComplexTraceTakesTheFourOperationsAndAnOffset) {
+  Memory memory;
+  memory.slots[1][2] = Memory::Slot{.frame = complex_frame({{0, 2}, {0, 2}}), .mode = TraceMode::clear_write};
+  for(auto const &[math, offset, expected] :
+      {std::tuple{"-T2M3", 0.0, std::complex{4.0F, -2.0F}}, std::tuple{"+T2M3", 0.0, std::complex{4.0F, 2.0F}},
+       std::tuple{"*T2M3", 0.0, std::complex{0.0F, 8.0F}}, std::tuple{"/T2M3", 20.0, std::complex{0.0F, -20.0F}},
+       std::tuple{"", -20.0, std::complex{0.4F, 0.0F}}}) {
+    Settings settings = mode(TraceMode::clear_write);
+    settings.traces[0].math = math;
+    settings.traces[0].offset = offset;
+    Processor processor{settings};
+    auto const result = processor.process(complex_frame({{4, 0}, {4, 0}}), schema(), 1, &memory);
+    ASSERT_TRUE(result.has_value());
+    EXPECT_EQ(result->traces[0].math_reason, "") << math;
+    auto const value = std::get<std::vector<std::complex<float>>>(result->frame->channels.front().data)[1];
+    EXPECT_NEAR(std::abs(value - expected), 0, 1e-5) << math << " " << value;
+  }
+}
+
+TEST(Measure, ALevelTakesAnOffsetInDbButNoProduct) {
+  auto const run = [](std::string const &unit, std::string const &math, double offset) {
+    Settings settings = mode(TraceMode::clear_write);
+    settings.traces[0].math = math;
+    settings.traces[0].offset = offset;
+    settings.traces[1].mode = TraceMode::clear_write;
+    Processor processor{settings};
+    auto const result = processor.process(frame({2.0F, 2.0F}, unit), schema(), 1);
+    return std::pair{std::get<std::vector<float>>(result->frame->channels.front().data)[0], result->traces[0].math_reason};
+  };
+  EXPECT_NEAR(run("dBm", "", 10).first, 12, 1e-5);
+  EXPECT_NEAR(run("dBm", "-T2", 10).first, 10, 1e-5);
+  EXPECT_NEAR(run("W", "", 10).first, 20, 1e-5);
+  EXPECT_NEAR(run("V", "", 20).first, 20, 1e-5);
+  EXPECT_NEAR(run("V", "-T2", 20).first, 20, 1e-5); // a difference is in dB
+  EXPECT_EQ(run("counts", "", 10), (std::pair{2.0F, std::string{"an offset in dB needs a level"}}));
+  EXPECT_EQ(run("dBm", "*T2", 10), (std::pair{2.0F, std::string{"× and ÷ need a complex trace"}}));
+  EXPECT_EQ(run("dBm", "/T2", 0), (std::pair{2.0F, std::string{"× and ÷ need a complex trace"}}));
+  Settings settings = mode(TraceMode::clear_write);
+  EXPECT_FALSE(rfbench::measure::active(settings));
+  settings.traces[0].offset = 1;
+  EXPECT_TRUE(rfbench::measure::active(settings));
+  for(double const outside : {-201.0, 201.0, static_cast<double>(NAN)}) {
+    settings.traces[0].offset = outside;
+    EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}).value_or(""), "trace 1: offset is not within -200-200");
+  }
+}
+
+TEST(Measure, ATraceHasFourMemoriesWithMarkersOfTheirOwn) {
+  Memory memory;
+  Settings settings = mode(TraceMode::clear_write);
+  for(std::uint8_t number = 1; number <= rfbench::measure::memory_limit; ++number) {
+    memory.slots[0][number - 1U] = Memory::Slot{.frame = frame({-10.0F * static_cast<float>(number), -90.0F})};
+    settings.markers.push_back(marker("m" + std::to_string(number), MarkerKind::peak));
+    settings.markers.back().memory = number;
+  }
+  rfbench::measure::chain_markers(settings); // one marker per memory: each stays a peak
+  settings.traces[0].math = "-T1M4";
+  Processor processor{settings};
+  auto const result = processor.process(frame({-10.0F, -30.0F}), schema(), 1, &memory);
+  ASSERT_TRUE(result.has_value());
+  EXPECT_EQ(std::get<std::vector<float>>(result->frame->channels.front().data), (std::vector<float>{30.0F, 60.0F}));
+  ASSERT_EQ(result->markers.size(), 4U);
+  for(auto const &[index, readout] : std::views::enumerate(result->markers)) {
+    EXPECT_EQ(readout.memory, index + 1);
+    EXPECT_NEAR(readout.y.value_or(0), -10.0 * static_cast<double>(index + 1), 1e-5);
+  }
+  settings.markers[0].memory = 5;
+  EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}).value_or(""), "marker m1: memory is not within 0-4");
+}
+
 TEST(Measure, TheMemoryMathIsRefusedWhenTheXAxisDoesNotMatch) {
   // The memory holds three points, the frame two: the math is refused and the frame is delivered unchanged.
   Memory memory;
-  memory.slots[0] = Memory::Slot{.frame = frame({-20.0F, -20.0F, -20.0F}), .mode = TraceMode::clear_write};
+  memory.slots[0][0] = Memory::Slot{.frame = frame({-20.0F, -20.0F, -20.0F}), .mode = TraceMode::clear_write};
   Settings settings = mode(TraceMode::clear_write);
-  settings.traces[0].math = "MEM";
+  settings.traces[0].math = "-T1M1";
   Processor processor{settings};
   auto const result = processor.process(frame({-10.0F, -30.0F}), schema(), 1, &memory);
   ASSERT_TRUE(result.has_value());
@@ -867,9 +937,9 @@ TEST(Measure, TheMemoryMathIsRefusedWhenTheXAxisDoesNotMatch) {
 TEST(Measure, TheMemoryMathIsRefusedWhenTheChannelsDoNotMatch) {
   // A unit change (dBm to dBµV) leaves the x axis alone; the channels differ and the math is refused.
   Memory memory;
-  memory.slots[0] = Memory::Slot{.frame = frame({-20.0F, -20.0F}, "dBµV"), .mode = TraceMode::clear_write};
+  memory.slots[0][0] = Memory::Slot{.frame = frame({-20.0F, -20.0F}, "dBµV"), .mode = TraceMode::clear_write};
   Settings settings = mode(TraceMode::clear_write);
-  settings.traces[0].math = "MEM";
+  settings.traces[0].math = "-T1M1";
   Processor processor{settings};
   auto const result = processor.process(frame({-10.0F, -30.0F}, "dBm"), schema(), 1, &memory);
   ASSERT_TRUE(result.has_value());
@@ -885,46 +955,46 @@ TEST(Measure, ATrackingReferenceIsRefusedOnceASettingChanged) {
   };
   Memory memory;
   Settings settings = mode(TraceMode::clear_write);
-  settings.traces[0].math = "MEM";
+  settings.traces[0].math = "-T1M1";
   Processor processor{settings};
   auto const reason = [&](std::shared_ptr<Frame const> const &live) {
     auto const result = processor.process(live, schema(), 1, &memory);
     EXPECT_TRUE(result.has_value());
     return result.has_value() ? result->traces[0].math_reason : std::string{"failed"};
   };
-  memory.slots[0] = Memory::Slot{.frame = with(frame({-20.0F, -20.0F}), true, 10), .mode = TraceMode::clear_write};
+  memory.slots[0][0] = Memory::Slot{.frame = with(frame({-20.0F, -20.0F}), true, 10), .mode = TraceMode::clear_write};
   EXPECT_EQ(reason(with(frame({-10.0F, -30.0F}), true, 10)), "");
   EXPECT_EQ(reason(with(frame({-10.0F, -30.0F}), true, 20)), "the settings changed since the reference was stored with the output on");
   EXPECT_EQ(reason(with(frame({-10.0F, -30.0F}), false, 10)), "the settings changed since the reference was stored with the output on");
   // any other memory keeps comparing across a settings change
-  memory.slots[0] = Memory::Slot{.frame = with(frame({-20.0F, -20.0F}), false, 10), .mode = TraceMode::clear_write};
+  memory.slots[0][0] = Memory::Slot{.frame = with(frame({-20.0F, -20.0F}), false, 10), .mode = TraceMode::clear_write};
   EXPECT_EQ(reason(with(frame({-10.0F, -30.0F}), false, 20)), "");
 }
 
 TEST(Measure, TheMemoryMathIsRefusedWithoutAMemory) {
   Memory const memory;
   Settings settings = mode(TraceMode::clear_write);
-  settings.traces[0].math = "MEM";
+  settings.traces[0].math = "-T1M1";
   Processor processor{settings};
   auto const result = processor.process(frame({-10.0F, -30.0F}), schema(), 1, &memory);
   ASSERT_TRUE(result.has_value());
-  EXPECT_EQ(result->traces[0].math_reason, "the trace has no memory");
+  EXPECT_EQ(result->traces[0].math_reason, "trace 1 has no memory 1");
 }
 
 TEST(Measure, AMarkerOnAMemoryReadsTheMemorysTrace) {
   // The memory peaks at its first point (−10 dBm at the edge, so no parabola moves it).
   Memory memory;
-  memory.slots[0] = Memory::Slot{.frame = frame({-10.0F, -30.0F, -50.0F}), .mode = TraceMode::clear_write};
+  memory.slots[0][0] = Memory::Slot{.frame = frame({-10.0F, -30.0F, -50.0F}), .mode = TraceMode::clear_write};
   Settings settings = mode(TraceMode::clear_write);
   MarkerSpec on_memory = marker("m1", MarkerKind::peak);
-  on_memory.memory = true;
+  on_memory.memory = 1;
   settings.markers = {on_memory};
   Processor processor{settings};
   auto const result = processor.process(frame({-30.0F, -50.0F, -10.0F}), schema(), 1, &memory);
   ASSERT_TRUE(result.has_value());
   ASSERT_EQ(result->markers.size(), 1U);
   EXPECT_TRUE(result->markers[0].found);
-  EXPECT_TRUE(result->markers[0].memory);
+  EXPECT_EQ(result->markers[0].memory, 1);
   EXPECT_NEAR(result->markers[0].x, 0.0, 1e-9);
   EXPECT_TRUE(result->markers[0].y.has_value());
   EXPECT_NEAR(result->markers[0].y.value(), -10.0, 1e-5);
@@ -935,15 +1005,15 @@ TEST(Measure, AMarkerOnAnEmptyMemoryIsNotFound) {
   Memory const memory;
   Settings settings = mode(TraceMode::clear_write);
   MarkerSpec on_memory = marker("m1", MarkerKind::peak);
-  on_memory.memory = true;
+  on_memory.memory = 1;
   settings.markers = {on_memory};
   Processor processor{settings};
   auto const result = processor.process(frame({-10.0F, -30.0F}), schema(), 1, &memory);
   ASSERT_TRUE(result.has_value());
   ASSERT_EQ(result->markers.size(), 1U);
   EXPECT_FALSE(result->markers[0].found);
-  EXPECT_TRUE(result->markers[0].memory);
-  EXPECT_EQ(result->markers[0].warnings, std::vector<std::string>{"the trace has no memory"});
+  EXPECT_EQ(result->markers[0].memory, 1);
+  EXPECT_EQ(result->markers[0].warnings, std::vector<std::string>{"trace 1 has no memory 1"});
 }
 
 // On a grid from 0 to count − 1.
@@ -1130,9 +1200,9 @@ TEST(Measure, ASourceThatLeftTheStreamDeliversNoChannelAndClearsTheState) {
 
 TEST(Measure, ALastProcessedHoldsTheFrameBeforeTheTraceMath) {
   Memory memory;
-  memory.slots[0] = Memory::Slot{.frame = frame({-20.0F, -20.0F}), .mode = TraceMode::clear_write};
+  memory.slots[0][0] = Memory::Slot{.frame = frame({-20.0F, -20.0F}), .mode = TraceMode::clear_write};
   Settings settings = mode(TraceMode::max_hold);
-  settings.traces[0].math = "MEM";
+  settings.traces[0].math = "-T1M1";
   Processor processor{settings};
   auto const result = processor.process(frame({-10.0F, -30.0F}), schema(), 1, &memory);
   ASSERT_TRUE(result.has_value());
@@ -1388,7 +1458,7 @@ TEST(Measure, TheChainGroupsPerTraceAndPerMemory) {
   MarkerSpec on_trace_2 = marker("M1", MarkerKind::peak);
   on_trace_2.trace_no = 2;
   MarkerSpec on_memory = marker("M2", MarkerKind::peak);
-  on_memory.memory = true;
+  on_memory.memory = 1;
   settings.markers = {marker("M0", MarkerKind::peak), on_trace_2, on_memory, marker("M3", MarkerKind::peak)};
   rfbench::measure::chain_markers(settings);
   EXPECT_EQ(settings.markers[1].kind, MarkerKind::peak); // the first on trace 2
@@ -1402,7 +1472,7 @@ TEST(Measure, ATraceMathSubtractsAnotherTracesChannel) {
   Settings settings = mode(TraceMode::clear_write);
   settings.traces[1].mode = TraceMode::clear_write;
   settings.traces[1].source = "trace[1]";
-  settings.traces[1].math = "T1";
+  settings.traces[1].math = "-T1";
   Processor processor{settings};
   auto const result = processor.process(frame({-10.0F, -30.0F}), schema(), 1);
   ASSERT_TRUE(result.has_value());
@@ -1451,12 +1521,12 @@ TEST(Measure, ATraceMathSumOfVoltsAndWattsKeepsTheUnit) {
 TEST(Measure, ATraceMathSubtractsAMemory) {
   // The memory holds −20 dBm, the frame reads −10 dBm.
   Memory memory;
-  memory.slots[1] = Memory::Slot{.frame = frame({-20.0F, -20.0F}), .mode = TraceMode::clear_write};
+  memory.slots[1][0] = Memory::Slot{.frame = frame({-20.0F, -20.0F}), .mode = TraceMode::clear_write};
   Settings settings = mode(TraceMode::clear_write);
   settings.traces[0].mode = TraceMode::blank;
   settings.traces[1].mode = TraceMode::clear_write;
   settings.traces[1].source = "trace[1]";
-  settings.traces[1].math = "MEM";
+  settings.traces[1].math = "-T2M1";
   Processor processor{settings};
   auto const result = processor.process(frame({-10.0F, -30.0F}), schema(), 1, &memory);
   ASSERT_TRUE(result.has_value());
@@ -1470,7 +1540,7 @@ TEST(Measure, TheTraceMathReasonNamesWhyItDidNotApply) {
   // The frame is delivered as it was.
   {
     Settings settings = mode(TraceMode::clear_write);
-    settings.traces[0].math = "T2"; // trace 2 is blank: it delivers no channel
+    settings.traces[0].math = "-T2"; // trace 2 is blank: it delivers no channel
     Processor processor{settings};
     auto const result = processor.process(frame({-10.0F, -30.0F}), schema(), 1);
     ASSERT_TRUE(result.has_value());
@@ -1478,11 +1548,11 @@ TEST(Measure, TheTraceMathReasonNamesWhyItDidNotApply) {
   }
   {
     Memory memory;
-    memory.slots[1] = Memory::Slot{.frame = frame({-20.0F, -20.0F, -20.0F}), .mode = TraceMode::clear_write};
+    memory.slots[1][0] = Memory::Slot{.frame = frame({-20.0F, -20.0F, -20.0F}), .mode = TraceMode::clear_write};
     Settings settings = mode(TraceMode::clear_write);
     settings.traces[1].mode = TraceMode::clear_write;
     settings.traces[1].source = "trace[1]";
-    settings.traces[1].math = "MEM";
+    settings.traces[1].math = "-T2M1";
     Processor processor{settings};
     auto const result = processor.process(frame({-10.0F, -30.0F}), schema(), 1, &memory);
     ASSERT_TRUE(result.has_value());
@@ -1600,15 +1670,19 @@ TEST(Measure, AChannelPowerOnAComplexChannelCarriesNoValue) {
 TEST(Measure, TheMathAndMeasurementFieldsAreChecked) {
   // The math names, the trace's own number and the measurement's fields are refused.
   Settings settings = mode(TraceMode::clear_write);
-  settings.traces[0].math = "T13";
-  EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}).value_or(""), "trace 1: math is not none, T<n>, +T<n> or MEM");
-  settings.traces[0].math = "T1";
+  settings.traces[0].math = "-T13";
+  EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}).value_or(""),
+            "trace 1: math is not none or an operation -, +, * or / with T<n> or T<n>M<k>");
+  settings.traces[0].math = "-T1";
   EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}).value_or(""), "trace 1: the math names its own trace");
-  settings.traces[0].math = "+MEM";
-  EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}).value_or(""), "trace 1: math is not none, T<n>, +T<n> or MEM");
-  for(auto const *const outside : {"MEM1", "T0", "T1x"}) {
+  settings.traces[0].math = "+M1";
+  EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}).value_or(""),
+            "trace 1: math is not none or an operation -, +, * or / with T<n> or T<n>M<k>");
+  for(auto const *const outside : {"T1", "MEM", "-T0", "-T1x", "-T1M", "-T1M0", "-T1M5", "-T1M1M1", "-"}) {
     settings.traces[0].math = outside;
-    EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}).value_or(""), "trace 1: math is not none, T<n>, +T<n> or MEM") << outside;
+    EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}).value_or(""),
+              "trace 1: math is not none or an operation -, +, * or / with T<n> or T<n>M<k>")
+        << outside;
   }
   settings.traces[0].math = "";
   settings.measurement = rfbench::measure::MeasurementSpec{.id = "noise_figure", .start = 0, .stop = 1};
@@ -4311,12 +4385,12 @@ TEST(Transducers, AViewFrozenBeforeTheChainKeepsItsUnitAndTheMathAgainstItIsRefu
   auto const input = points_frame({100, 1000}, {-50, -50});
   Memory memory;
   (void)processor.process(input, schema(), 1, &memory);
-  memory.slots[0] = Memory::Slot{.frame = processor.last_processed()};
+  memory.slots[0][0] = Memory::Slot{.frame = processor.last_processed()};
   settings.traces[1].mode = TraceMode::view;
   processor.configure(settings);
   (void)processor.process(input, schema(), 1, &memory);
   settings.transducers = {factor("horn", TransducerKind::antenna, {{1, 10}, {10000, 10}})};
-  for(std::string const math : {"T2", "+T2"}) {
+  for(std::string const math : {"-T2", "+T2"}) {
     settings.traces[0].math = math;
     processor.configure(settings);
     auto const result = processor.process(input, schema(), 1, &memory);
@@ -4326,7 +4400,7 @@ TEST(Transducers, AViewFrozenBeforeTheChainKeepsItsUnitAndTheMathAgainstItIsRefu
     EXPECT_EQ(result->traces[0].math_reason, "the units of the two traces differ") << math;
     EXPECT_NEAR(values_of(*result)[0], 66.99, 1e-4);
   }
-  settings.traces[0].math = "MEM";
+  settings.traces[0].math = "-T1M1";
   settings.traces[1].mode = TraceMode::blank;
   processor.configure(settings);
   auto const stored = processor.process(input, schema(), 1, &memory);
@@ -4409,7 +4483,7 @@ TEST(Measure, SettingsAtTheDocumentedLimitsAreAccepted) {
   settings.excursion = 0;
   settings.traces[0].count = 2;
   settings.traces[1].count = 10000;
-  settings.traces[0].math = "T12";
+  settings.traces[0].math = "-T12";
   settings.markers = {marker("m", MarkerKind::peak)};
   settings.markers[0].trace_no = 12;
   for(int i = 0; i < 8; ++i) {

@@ -268,6 +268,7 @@ export const measure_set_keys: Record<SettingKey, string | null> = {
   "traces.count": "TracesControls.svelte",
   "traces.id": "MarkersControls.svelte",
   "traces.math": "TracesControls.svelte",
+  "traces.offset": "TracesControls.svelte",
   "traces.mode": "MeasureControls.svelte",
   "traces.smoothing": "TracesControls.svelte",
   "traces.source": "TracesControls.svelte",

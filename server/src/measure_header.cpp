@@ -245,8 +245,8 @@ nlohmann::json limited_json(double value) {
 nlohmann::json readout_json(measure::Readout const &readout) {
   nlohmann::json out{
       {"id", readout.id}, {"channel", readout.channel}, {"found", readout.found}, {"unit", readout.unit}, {"warnings", readout.warnings}};
-  if(readout.memory) {
-    out["memory"] = true;
+  if(readout.memory != 0) {
+    out["memory"] = readout.memory;
   }
   if(!readout.found) {
     return out;

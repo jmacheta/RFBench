@@ -17,7 +17,7 @@
     type MeasureHeader,
   } from "./lib/measure";
   import { deltaMarker } from "./lib/menu";
-  import { markerTraceNo, setMarkerTrace, traceName } from "./lib/traces";
+  import { markerTraceNo, memoryName, setMarkerTrace, traceName } from "./lib/traces";
   import { numberText, formatParts, formatSI, parseQuantity } from "./lib/format";
   import { applies, dataKind } from "./lib/data_kind";
   import { measureOf } from "./lib/measure.svelte";
@@ -109,9 +109,9 @@
 
   const places = $derived([
     ...settings.traces.map((trace) => ({ value: String(trace.id), label: traceName(trace, channels) })),
-    ...settings.traces.filter((trace) => measure.fileOf(stream, trace.id) !== undefined).map((trace) => ({ value: `${trace.id}m`, label: `${traceName(trace, channels)} mem` })),
+    ...measure.memoriesOf(stream).map(({ trace, slot }) => ({ value: `${trace}M${slot}`, label: memoryName(trace, slot, settings.traces, channels, measure.memoriesOf(stream)) })),
   ]);
-  const placeOf = (marker: MarkerSetting): string => `${markerTraceNo(marker, channels)}${marker.memory === true ? "m" : ""}`;
+  const placeOf = (marker: MarkerSetting): string => `${markerTraceNo(marker, channels)}${marker.memory === undefined ? "" : `M${marker.memory}`}`;
 
   function placeText(marker: MarkerSetting): string {
     return places.length < 2 ? "" : (places.find((place) => place.value === placeOf(marker))?.label ?? "");
@@ -124,9 +124,7 @@
     const added: MarkerSetting = { id: nextMarkerId(markers), kind: "peak" };
     if (held !== undefined) {
       added.trace_no = markerTraceNo(held, channels);
-      if (held.memory === true) {
-        added.memory = true;
-      }
+      added.memory = held.memory;
     }
     void measure.update(stream, { markers: [...markers, added] });
   }
@@ -245,7 +243,7 @@
               value={placeOf(marker)}
               onchange={(event) => {
                 const place = event.currentTarget.value;
-                void measure.update(stream, { markers: setMarkerTrace(settings.markers, marker.id, Number.parseInt(place, 10), place.endsWith("m")) });
+                void measure.update(stream, { markers: setMarkerTrace(settings.markers, marker.id, Number.parseInt(place, 10), Number(place.split("M")[1] ?? 0)) });
               }}
             >
               {#each places as place (place.value)}

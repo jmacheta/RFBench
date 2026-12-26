@@ -47,8 +47,8 @@ A (client, stream) has **traces 1–12**. A trace has:
   computed);
 - an **average count** 2–10000, used by `average`;
 - a [**smoothing**](#smoothing) aperture, on a complex source;
-- a [**math**](#trace-math);
-- one [**memory**](#memories).
+- a [**math** and an **offset**](#trace-math);
+- up to four [**memories**](#memories).
 
 Several traces can take one source: a clear/write and an average of S21 come from the same sweep and need no second
 device trace. Detectors are the device's (`detector`, `trace[n].detector`), and layer 2 never writes them. The trigger
@@ -215,7 +215,7 @@ low-pass, 15 ms with a gate.
 
 ## Memories
 
-Every trace has one memory, per client and stream; not persistent (save to a file to keep one across a reload).
+Every trace has memories 1–4, per client and stream; not persistent (save to a file to keep one across a reload).
 
 - **Store** (`measure.store`): the trace's channel of the last processed frame (after averaging, hold and smoothing,
   before math; the device's frame if none was processed) with provenance, time and the trace's mode. Refused for a blank
@@ -231,13 +231,16 @@ Every trace has one memory, per client and stream; not persistent (save to a fil
 ## Trace math
 
 A trace's `math` replaces its values after its own processing and smoothing; markers then evaluate on the result:
-`MEM` (against its own memory), `T<n>` (against trace n) or `+T<n>` (the sum with trace n).
+an operation, then `T<n>` (another trace) or `T<n>M<k>` (memory k of any trace), such as `-T2` or `/T1M1`.
 
-| Channel | `MEM`, `T<n>` | Unit | `+T<n>` |
+| Channel | `-` | `+` | `*`, `/` |
 | --- | --- | --- | --- |
-| dB, `W` or `V` | difference of the levels on the dB scale | `dB` | powers added (−10 + −10 dBm = −6.99 dBm; 3 V + 4 V = 5 V) |
-| complex | ratio (against a stored through: the uncalibrated normalisation) | `""` | sum |
-| plain | difference of the values | channel's | sum |
+| dB, `W` or `V` | difference of the levels, in `dB` | powers added (−10 + −10 dBm = −6.99 dBm; 3 V + 4 V = 5 V) | refused |
+| complex | difference | sum | product; ratio (against a stored through: the uncalibrated normalisation) |
+| plain | difference of the values | sum | refused |
+
+The **offset** (dB) is added last, also without a math: to a level, or to the magnitude of a complex value. A plain
+channel takes none. A math that does not apply leaves out the offset too.
 
 The frame keeps the live x axis and provenance. The memory's x axis (unit, form, count, start/stop or points) must equal
 the frame's exactly; there is no interpolation. The other side must be of the same unit and kind. A math that does not
@@ -246,7 +249,7 @@ both carry are unchanged (a tracking-generator normalization: store with a throu
 
 ### Markers on a memory
 
-A marker with `memory` is evaluated on the memory of its trace, with the memory's provenance and stored mode. Without a
+A marker with `memory` 1–4 is evaluated on that memory of its trace, with the memory's provenance and stored mode. Without a
 memory: not found. `of` must name a marker on the same place; a `reference` elsewhere leaves the marker found without
 `dx`/`dy`.
 

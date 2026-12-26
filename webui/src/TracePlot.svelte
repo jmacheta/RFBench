@@ -15,7 +15,7 @@
   import AxisControl from "./AxisControl.svelte";
   import type { Underlay } from "./lib/spectral2d";
   import { drawClipSigns, type Range } from "./lib/axis";
-  import { cursorTags } from "./lib/cursor_tags";
+  import { cursorTags, drawLineNames } from "./lib/cursor_tags";
 
   let {
     session,
@@ -258,7 +258,7 @@
           label: series.id,
           stroke: seriesColor(series, index),
           width: 1,
-          ...(series.dashed === true ? { dash: [4, 4] } : {}),
+          ...(series.dash === undefined ? {} : { dash: series.dash }),
         })),
       ],
       axes: [
@@ -409,15 +409,7 @@
     ctx.font = `${11 * ratio}px ${plot_font}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "alphabetic";
-    ctx.textAlign = "right";
-    for (const name of unit.memoryNames) {
-      const cx = u.valToPos(name.x, "x", true);
-      const cy = u.valToPos(name.y, "y", true);
-      if (Number.isFinite(cx) && Number.isFinite(cy)) {
-        ctx.fillText(name.name, cx, Math.max(cy - 4 * ratio, u.bbox.top + 12 * ratio));
-      }
-    }
-    ctx.textAlign = "center";
+    drawLineNames(u, unit.memoryNames);
     for (const marker of unit.markers) {
       const cx = u.valToPos(marker.x, "x", true);
       const cy = u.valToPos(marker.y, "y", true);

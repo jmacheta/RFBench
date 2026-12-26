@@ -183,7 +183,7 @@ TEST_F(HwMeasure, ALibreVnaThruDividedByItsStoredMemoryReadsZero) {
   }
   manager->request(client, request(6, "device.watch", {{"device", device}}));
   ASSERT_TRUE(wait_answer(*manager, client, 6).has_value());
-  nlohmann::json const traces = nlohmann::json::array({nlohmann::json{{"id", 1}, {"source", "s21"}, {"math", "MEM"}}});
+  nlohmann::json const traces = nlohmann::json::array({nlohmann::json{{"id", 1}, {"source", "s21"}, {"math", "/T1M1"}}});
   manager->request(client, request(7, "measure.set", {{"device", device}, {"stream", "s_parameters"}, {"traces", traces}}));
   ASSERT_TRUE(wait_answer(*manager, client, 7).has_value());
   ASSERT_TRUE(wait_decoded_frame(*manager, client, [](nlohmann::json const &head) { return head.contains("measure"); }).has_value());

@@ -342,11 +342,15 @@ describe("MeasureState", () => {
     const { state, sent } = recorded();
     await state.normalise("spectrum");
     expect(sent.map(({ method }) => method)).toEqual(["measure.set", "measure.store", "measure.set"]); // the server knows no trace before the first settings
-    expect(sent[1].params).toMatchObject({ trace: 1 });
-    expect((sent[2].params.traces as TraceSetting[])[0]).toMatchObject({ id: 1, math: "MEM" });
+    expect(sent[1].params).toMatchObject({ trace: 1, memory: 1 });
+    expect((sent[2].params.traces as TraceSetting[])[0]).toMatchObject({ id: 1, math: "-T1M1" });
     await state.normalise("spectrum");
     expect((sent[3].params.traces as TraceSetting[])[0]).toMatchObject({ id: 1, math: "" });
     expect(sent).toHaveLength(4);
+    await state.store("spectrum", 1);
+    await state.normalise("spectrum");
+    expect(sent.at(-2)!.params).toMatchObject({ trace: 1, memory: 1 }); // the same memory again
+    expect(state.memoriesOf("spectrum").map(({ slot, name }) => [slot, name])).toEqual([[1, "Through"], [2, ""]]);
   });
   it("takes a refused value back, so later changes are not refused for it", async () => {
     const sent: Record<string, unknown>[] = [];
@@ -419,13 +423,12 @@ describe("MeasureState", () => {
     const state = measureOf(session);
     await state.update("spectrum", { markers: addMarker([], "peak") });
     await state.store("spectrum", 1);
-    expect(state.shownMemories("spectrum")).toEqual([1]);
+    expect(state.memoriesOf("spectrum")).toHaveLength(1);
     session.noteWrite(40);
     closed({ device: "d1" });
     await vi.waitFor(() => expect(session.isClosed).toBe(false));
     expect(state.of("spectrum").markers).toEqual([]);
-    expect(state.fileOf("spectrum", 1)).toBeUndefined();
-    expect(state.shownMemories("spectrum")).toEqual([]);
+    expect(state.memoriesOf("spectrum")).toEqual([]);
     expect(session.lastWriteSequence).toBe(0); // the new run's frames are not greyed
   });
   it("watches again when a device whose first watch was refused opens", async () => {
@@ -477,7 +480,7 @@ describe("MeasureState", () => {
     const first = await page();
     await first.state.restore();
     expect(first.sent).toEqual([]);
-    await first.state.update("spectrum", { markers: addMarker([], "peak"), traces: [{ id: 1, source: "trace[1]", mode: "max_hold", math: "MEM" }] });
+    await first.state.update("spectrum", { markers: addMarker([], "peak"), traces: [{ id: 1, source: "trace[1]", mode: "max_hold", math: "-T1M1" }] });
     first.state.addTrace("spectrum");
     await vi.waitFor(() => expect(first.sent).toHaveLength(2));
     await Promise.resolve();
@@ -508,7 +511,7 @@ describe("MeasureState", () => {
     const state = measureOf(new SessionPool(client).acquire("d1"));
     await state.store("spectrum", 1);
     expect(state.error).toBe("no frame yet");
-    expect(state.shownMemories("spectrum")).toEqual([]);
+    expect(state.memoriesOf("spectrum")).toEqual([]);
   });
   it("shares the chosen stream per session", () => {
     const client = { on: () => () => undefined, request: () => Promise.resolve({ devices: [] }) } as unknown as ProtocolClient;
@@ -528,28 +531,41 @@ describe("MeasureState", () => {
     await state.updateTrace("spectrum", 1, { count: 1 });
     expect(state.error).toContain("count");
   });
-  it("shows and hides a trace's memory, per device and stream", () => {
-    const client = { on: () => () => undefined, request: () => Promise.resolve({ devices: [] }) } as unknown as ProtocolClient;
-    const pool = new SessionPool(client);
-    const state = measureOf(pool.acquire("d1"));
-    state.toggleShow("spectrum", 1);
-    state.toggleShow("spectrum", 3);
-    expect(state.shownMemories("spectrum")).toEqual([1, 3]);
-    state.toggleShow("spectrum", 1);
-    expect(state.shownMemories("spectrum")).toEqual([3]);
-    expect(state.shownMemories("zero")).toEqual([]);
-    expect(measureOf(pool.acquire("d2")).shownMemories("spectrum")).toEqual([]);
+  it("keeps four memories of a trace, with a switch and a name of their own", async () => {
+    const { state, sent } = recorded();
+    for (let count = 0; count < 5; ++count) {
+      await state.store("spectrum", 2);
+    }
+    const slots = () => state.memoriesOf("spectrum").map(({ trace, slot, name, shown }) => [trace, slot, name, shown]);
+    expect(slots()).toEqual([1, 2, 3, 4].map((slot) => [2, slot, "", true]));
+    expect(state.error).toBe("All 4 memories of the trace are taken");
+    expect(sent.filter(({ method }) => method === "measure.store").map(({ params }) => params.memory)).toEqual([1, 2, 3, 4]);
+    const [first, second, third] = state.memoriesOf("spectrum", 2);
+    expect(first.frame.header.time).toBe("2026-12-13T10:00:01.000000Z");
+    state.patchMemory("spectrum", first, { shown: false });
+    state.renameMemory("spectrum", second, " Filter ");
+    state.renameMemory("spectrum", third, "Filter");
+    expect(slots()).toEqual([[2, 1, "", false], [2, 2, "Filter", true], [2, 3, "Filter 2", true], [2, 4, "", true]]);
+    state.renameMemory("spectrum", second, "");
+    state.renameMemory("spectrum", third, "T2 mem 4");
+    expect(slots().map((entry) => entry[2])).toEqual(["", "", "T2 mem 4 2", ""]);
+    expect(state.memoriesOf("zero")).toEqual([]);
+    await state.clear("spectrum", [second]);
+    expect(state.freeSlot("spectrum", 2)).toBe(2);
+    expect(state.freeSlot("spectrum", 1)).toBe(1);
   });
-  it("keeps a stored trace, and clears it with the math that needs it", async () => {
+  it("clears a memory with the math and the markers on it, of any trace", async () => {
     const { state, sent } = recorded();
     await state.store("spectrum", 2);
-    expect(state.fileOf("spectrum", 2)?.header.time).toBe("2026-12-13T10:00:01.000000Z");
-    expect(state.fileOf("spectrum", 1)).toBeUndefined();
-    expect(state.fileOf("zero", 2)).toBeUndefined();
-    await state.updateTrace("spectrum", 2, { math: "MEM" });
-    await state.clear("spectrum", 2);
-    expect(state.fileOf("spectrum", 2)).toBeUndefined();
-    expect((sent.at(-1)!.params.traces as TraceSetting[])[1]).toMatchObject({ id: 2, math: "" });
+    await state.store("spectrum", 2);
+    await state.updateTrace("spectrum", 1, { math: "+T2M1" });
+    await state.updateTrace("spectrum", 2, { math: "-T2M2" });
+    await state.update("spectrum", { markers: [{ id: "M1", kind: "peak", trace_no: 2, memory: 1 }, { id: "M2", kind: "peak", trace_no: 2, memory: 2 }] });
+    await state.clear("spectrum", state.memoriesOf("spectrum").slice(0, 1));
+    expect(sent.at(-1)).toEqual({ method: "measure.clear", params: { device: "d1", stream: "spectrum", trace: 2, memory: 1 } });
+    expect(state.of("spectrum").traces.map((trace) => trace.math ?? "")).toEqual(["", "-T2M2"]);
+    expect(state.of("spectrum").markers.map((marker) => marker.memory)).toEqual([undefined, 2]);
+    expect(state.memoriesOf("spectrum").map(({ slot }) => slot)).toEqual([2]);
   });
   it("adds an average of the first shown trace, and removes it with its memory and what hangs on it", async () => {
     const { state, sent } = recorded();
@@ -557,8 +573,8 @@ describe("MeasureState", () => {
     expect(state.addTrace("spectrum")).toBe(3);
     expect(state.of("spectrum").traces[2]).toEqual({ id: 3, source: "trace[2]", mode: "average", count: 10 });
     await state.store("spectrum", 3);
-    await state.updateTrace("spectrum", 1, { math: "T3" });
-    await state.update("spectrum", { markers: [{ id: "M1", kind: "peak", trace_no: 3, memory: true }] });
+    await state.updateTrace("spectrum", 1, { math: "-T3" });
+    await state.update("spectrum", { markers: [{ id: "M1", kind: "peak", trace_no: 3, memory: 1 }] });
     await state.removeTrace("spectrum", 3);
     expect(sent.filter(({ method }) => method === "measure.clear").map(({ params }) => params.trace)).toEqual([3]);
     expect(state.of("spectrum").traces.map((trace) => [trace.id, trace.math ?? ""])).toEqual([[1, ""], [2, ""]]);
@@ -569,7 +585,7 @@ describe("MeasureState", () => {
     const id = state.addTrace("spectrum");
     await state.store("spectrum", id);
     await state.updateTrace("spectrum", id, { source: "trace[2]" });
-    expect(state.fileOf("spectrum", id)).toBeUndefined();
+    expect(state.memoriesOf("spectrum", id)).toEqual([]);
   });
   it("sends the settings again when the stream's channels changed", async () => {
     const { state, sent, session } = recorded();
@@ -605,7 +621,7 @@ describe("markers and frames", () => {
     expect(readoutChannelIndex({ id: "M3", channel: "u", found: true, unit: "dBm", warnings: [] }, { id: "M3", kind: "peak", trace_no: 3 }, channelIds, headerWith([1, 2]), traces, "t1")).toBe(2);
     // A channel setting wins over the trace, and a memory marker resolves to none.
     expect(readoutChannelIndex({ id: "M4", channel: "u", found: true, unit: "dBm", warnings: [] }, { id: "M4", kind: "peak", trace_no: 1, channel: "u" }, channelIds, headerWith([1, 2]), traces, "t1")).toBe(2);
-    expect(readoutChannelIndex({ id: "M5", channel: "t1", found: true, unit: "dBm", warnings: [] }, { id: "M5", kind: "peak", memory: true }, channelIds, headerWith([1, 2]), traces, "t1")).toBeNull();
+    expect(readoutChannelIndex({ id: "M5", channel: "t1", found: true, unit: "dBm", warnings: [] }, { id: "M5", kind: "peak", memory: 1 }, channelIds, headerWith([1, 2]), traces, "t1")).toBeNull();
   });
   it("matches x axes the way the trace math does: the unit and the points form", () => {
     expect(sameAxis({ start: 0, stop: 1, count: 2, unit: "Hz" }, { start: 0, stop: 1, count: 2, unit: "Hz" })).toBe(true);
@@ -655,7 +671,7 @@ describe("marker and memory summaries", () => {
   it("summarises a marker by kind, trace, delta reference and off", () => {
     expect(markerSummary({ id: "M2", kind: "next_peak", of: "M1", trace_no: 1, reference: "M1" })).toBe("Next peak · Δ M1");
     expect(markerSummary({ id: "M3", kind: "peak", enabled: false })).toBe("Peak · off");
-    expect(markerSummary({ id: "M4", kind: "x", x: 95e6, memory: true }, "S11 mem")).toBe("Fixed · S11 mem");
+    expect(markerSummary({ id: "M4", kind: "x", x: 95e6, memory: 1 }, "S11 mem")).toBe("Fixed · S11 mem");
   });
   it("adopts the server's effective marker list, keeping what it sent", () => {
     expect(
@@ -1414,7 +1430,7 @@ describe("marker edits", () => {
     expect(placeMarker(chain, "", 7, "c", 2).at(-1)).toEqual({ id: "M6", kind: "x", channel: "c", trace_no: 2, x: 7 });
   });
   it("adopts every field the server answers with, and no other", () => {
-    const full = { id: "M1", kind: "ndb" as const, channel: "c", memory: true, trace_no: 2, x: 0, of: "M0", db: 0, reference: "M2", track: false, enabled: false };
+    const full = { id: "M1", kind: "ndb" as const, channel: "c", memory: 3, trace_no: 2, x: 0, of: "M0", db: 0, reference: "M2", track: false, enabled: false };
     expect(adoptMarkers([full])).toEqual([full]);
     expect(Object.keys(adoptMarkers([{ id: "M1", kind: "peak" }])[0])).toEqual(["id", "kind"]);
     expect(adoptMarkers(undefined)).toEqual([]);
@@ -1506,8 +1522,8 @@ describe("frame texts", () => {
     const index = (setting: object | undefined, channels = ["a", "b"], header: MeasureHeader | null = null, traces: TraceSetting[] = []) =>
       readoutChannelIndex(found as never, setting as never, channels, header, traces, "b");
     expect(index(undefined)).toBe(1);
-    expect(index({ memory: false })).toBe(1);
-    expect(index({ memory: true })).toBeNull();
+    expect(index({ memory: 0 })).toBe(1);
+    expect(index({ memory: 4 })).toBeNull();
     expect(index({ channel: "a" })).toBe(0);
     expect(index({ channel: "c" })).toBeNull();
     expect(index({ trace_no: 2 }, ["a", "b"], null, [{ id: 1, source: "b" } as TraceSetting, { id: 2, source: "a" } as TraceSetting])).toBe(0);

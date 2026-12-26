@@ -12,7 +12,14 @@ export interface EdgeName {
   scale?: "y" | "y2";
 }
 
-const edge_room = 40;
+const edge_font = `600 11px ${plot_font}`;
+
+/** For the longest name. */
+function edgeRoom(names: EdgeName[]): number {
+  const ctx = document.createElement("canvas").getContext("2d")!;
+  ctx.font = edge_font;
+  return Math.max(...names.map(({ name }) => ctx.measureText(name).width)) + 12;
+}
 
 /** Moved apart where they would overlap. */
 function drawEdgeNames(u: uPlot, names: EdgeName[]): void {
@@ -37,7 +44,7 @@ function drawEdgeNames(u: uPlot, names: EdgeName[]): void {
   const over = placed.length === 0 ? 0 : Math.max(0, placed[placed.length - 1].y - bottom);
   const ctx = u.ctx;
   ctx.save();
-  ctx.font = `600 ${11 * ratio}px ${plot_font}`;
+  ctx.font = edge_font.replace("11", String(11 * ratio));
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
   for (const entry of placed) {
@@ -56,7 +63,7 @@ export function plotPicture(make: (width: number, height: number) => uPlot.Optio
     {
       ...options,
       cursor: { show: false },
-      padding: [top, right + (names.length > 0 ? (edge_room - plot_padding_right) * k : 0), bottom, left],
+      padding: [top, right + (names.length > 0 ? (Math.max(0, edgeRoom(names) - plot_padding_right)) * k : 0), bottom, left],
       series: options.series.map((series) => ({ ...series, width: (series.width ?? 1) * k, points: { show: false }, ...(series.dash === undefined ? {} : { dash: series.dash.map((part) => part * k) }) })),
       hooks: { drawAxes: options.hooks?.drawAxes ?? [], draw: [...(options.hooks?.draw ?? []), (u: uPlot) => drawEdgeNames(u, names)] },
     },

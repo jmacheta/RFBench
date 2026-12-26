@@ -17,13 +17,15 @@ namespace rfbench::measure {
 enum class TraceMode : std::uint8_t { clear_write, average, max_hold, min_hold, view, blank };
 
 inline constexpr std::size_t trace_limit = 12;
+inline constexpr std::uint8_t memory_limit = 4; // of one trace
 
 // One layer-2 trace; its number is its position in Settings::traces plus one.
 struct TraceSpec {
   device::Id source; // "" = the stream's first channel
   TraceMode mode = TraceMode::clear_write;
   std::uint32_t count = 10; // the average count, 2–10000
-  std::string math;         // "" none, "T<n>" Ta − Tb, "+T<n>" Ta + Tb in power, "MEM" Ta − its own memory; complex: a ratio or a sum
+  std::string math;         // "" none, "-T2": less trace 2, "-T2M1": less its memory 1; "+", and "*" and "/" of complex values, likewise
+  double offset = 0;        // added after the math, dB
   double smoothing = 0;     // complex channels: the moving average's aperture in % of the span, 0 = off
 
   /**

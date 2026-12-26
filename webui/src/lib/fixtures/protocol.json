@@ -411,6 +411,7 @@
     "traces.id",
     "traces.math",
     "traces.mode",
+    "traces.offset",
     "traces.smoothing",
     "traces.source",
     "transducers",

@@ -1,5 +1,7 @@
 import type uPlot from "uplot";
 
+import { drawingPicture, pixelRatio } from "./plot";
+
 export interface CursorTexts {
   x: string;
   y: string;
@@ -13,7 +15,7 @@ export interface TraceValues {
   highest?: boolean;
 }
 
-const tag_height = 17;
+export const tag_height = 17;
 
 /** Tops that keep the order and do not overlap, as close to the wanted ones as the height allows. */
 export function spreadTags(wanted: number[], height: number): number[] {
@@ -30,6 +32,23 @@ export function spreadTags(wanted: number[], height: number): number[] {
     limit = tops[index] - tag_height;
   }
   return tops;
+}
+
+/** At the end of their lines, one under the other where they would overlap. A picture names its lines at the edge. */
+export function drawLineNames(u: uPlot, names: { name: string; x: number; y: number }[]): void {
+  if (drawingPicture()) {
+    return;
+  }
+  const ratio = pixelRatio();
+  const seen = names
+    .map(({ name, x, y }) => ({ name, x: u.valToPos(x, "x", true), y: u.valToPos(y, "y", true) }))
+    .filter(({ x, y }) => Number.isFinite(x) && Number.isFinite(y));
+  const tops = spreadTags(seen.map(({ y }) => (y - u.bbox.top) / ratio - tag_height), u.bbox.height / ratio);
+  u.ctx.save();
+  u.ctx.textAlign = "right";
+  u.ctx.textBaseline = "top";
+  seen.forEach(({ name, x }, at) => u.ctx.fillText(name, x, u.bbox.top + (tops[at] + 3) * ratio));
+  u.ctx.restore();
 }
 
 /** The values under the cursor: on the axes at the ends of its lines, and each trace's beside the vertical one. */

@@ -20,7 +20,7 @@
   import type { DeviceSession } from "./lib/session.svelte";
   import { channelText, memoryTrace, type ViewPicture } from "./lib/picture";
   import { seriesColor, seriesName } from "./lib/plot";
-  import { drawnMemories, drawnTraces, markerTraceNo, mathApplied, nameOf, type DrawnMemory } from "./lib/traces";
+  import { drawnMemories, drawnTraces, holds, markerTraceNo, mathApplied, memoryDash, memoryName, nameOf, type DrawnMemory } from "./lib/traces";
   import { channelLabel } from "./lib/views";
 
   let {
@@ -91,7 +91,7 @@
       return;
     }
     const header = measureOfFrame(current);
-    const drawn = drawnMemories(measure.files[streamId] ?? {}, measure.shownMemories(streamId), current, traceSettings.traces, channels);
+    const drawn = drawnMemories(measure.memoriesOf(streamId), current, traceSettings.traces, channels);
     memoryNotes = drawn;
     const entries = header?.traces ?? [];
     const channelIds = data.series.map((series) => series.id);
@@ -128,8 +128,7 @@
         if (y === null) {
           return [];
         }
-        const onMemory = setting?.memory === true;
-        const channelIndex = onMemory ? null : readoutChannelIndex(readout, setting, channelIds, header, traceSettings.traces, firstChannel);
+        const channelIndex = readoutChannelIndex(readout, setting, channelIds, header, traceSettings.traces, firstChannel);
         if (!keeps(readout, setting, channelIndex)) {
           return [];
         }
@@ -138,13 +137,13 @@
       });
 
     const memoryDrawn = (readout: Readout, setting: MarkerSetting | undefined): boolean =>
-      readout.memory !== true || (setting !== undefined && drawn.some((memory) => memory.id === markerTraceNo(setting, channels)));
+      readout.memory === undefined || drawn.some((memory) => holds(memory, setting, channels));
 
     const liveSeries = (lines: typeof live): PlotSeries[] =>
       lines.flatMap(({ id, name, index }) => (data.series[index] === undefined ? [] : [{ ...data.series[index], color: id, name }]));
 
     const memorySeries = (memories: DrawnMemory[]): PlotSeries[] =>
-      memories.map(({ id, name, frame: file }) => ({ id: name, unit: file.channels[0].unit, values: channelValues(file.channels[0]), dashed: true, color: id }));
+      memories.map(({ id, slot, name, frame: file }) => ({ id: name, unit: file.channels[0].unit, values: channelValues(file.channels[0]), dash: memoryDash(slot), color: id }));
 
     /** null when the reference is missing: the line is not drawn then */
     const referenceShift = (line: LimitSetting): { x: number; y: number } | null => {
@@ -179,7 +178,7 @@
         const entry = header?.limits?.lines.find((candidate) => candidate.id === line.id);
         const stroke = entry?.passed === true ? "#2f9e44" : entry?.passed === false ? "#e03131" : "#5a6068";
         const failing = failingOf(entry, data.xUnit);
-        return [{ id: `line:${line.id}`, unit: data.series[0]?.unit ?? "", values: Float64Array.from(sampleLimitLine(line, data.x, data.xUnit, shift.x, shift.y)), dashed: true, stroke, failing }];
+        return [{ id: `line:${line.id}`, unit: data.series[0]?.unit ?? "", values: Float64Array.from(sampleLimitLine(line, data.x, data.xUnit, shift.x, shift.y)), dash: [4, 4], stroke, failing }];
       });
 
     const names = (unitData: PlotData): { name: string; x: number; y: number }[] =>
@@ -234,7 +233,7 @@
           data: unitData,
           axis: axisFor(`split-${line.id}`, unitData, [line]),
           markers: points((readout, setting, channelIndex) =>
-            readout.memory === true ? setting !== undefined && markerTraceNo(setting, channels) === line.id && memoryDrawn(readout, setting) : channelIndex === line.index,
+            readout.memory !== undefined ? drawn.some((memory) => memory.id === line.id && holds(memory, setting, channels)) : channelIndex === line.index,
           ),
           art: plotArt(firstTrace === undefined ? line === live[0] : line.id === firstTrace),
           memoryNames: names(unitData),
@@ -277,8 +276,8 @@
       return null;
     }
     const setting = traceSettings.markers.find((candidate) => candidate.id === id);
-    const stored = readout.memory === true;
-    const source = !stored ? frame : setting === undefined ? undefined : measure.fileOf(streamId, markerTraceNo(setting, channels));
+    const stored = readout.memory !== undefined;
+    const source = !stored ? frame : setting === undefined ? undefined : measure.memoriesOf(streamId).find((memory) => holds({ id: memory.trace, slot: memory.slot }, setting, channels))?.frame;
     const index = !stored ? readoutChannelIndex(readout, setting, frame.channels.map((channel) => channel.id), header, traceSettings.traces, firstChannel) : 0;
     const channel = index === null ? undefined : source?.channels[index];
     return source === undefined || channel === undefined ? null : { xs: axisValues(source.header.x), levels: levelsOfChannel(channel) };
@@ -327,7 +326,7 @@
         }
         const memory = memoryNotes.find((note) => note.name === series.id);
         if (memory !== undefined) {
-          return [memoryTrace(name, memory.frame, color)];
+          return [memoryTrace(name, memory, color)];
         }
         const label = channelLabel(stream, series.id);
         const text = channelText(current, schema, series.id, series.color);
@@ -336,8 +335,8 @@
       markers: cornerRows(readouts, frameXUnit, "", frameStep(current)).map((row, at) => {
         const readout = readouts[at];
         const setting = traceSettings.markers.find((marker) => marker.id === readout.id);
-        if (readout.memory === true && setting !== undefined) {
-          return { row, on: `${nameOf(markerTraceNo(setting, channels), traceSettings.traces, channels)} mem` };
+        if (readout.memory !== undefined && setting !== undefined) {
+          return { row, on: memoryName(markerTraceNo(setting, channels), readout.memory, traceSettings.traces, channels, measure.memoriesOf(streamId)) };
         }
         const index = readoutChannelIndex(readout, setting, channelIds, header, traceSettings.traces, firstChannel);
         return { row, on: all.find((trace) => trace.index === index)?.name ?? "" };

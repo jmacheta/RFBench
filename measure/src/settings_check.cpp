@@ -24,6 +24,7 @@ constexpr std::uint32_t min_average_count = 2;
 constexpr std::uint32_t max_average_count = 10000;
 
 constexpr std::size_t max_adjacent = 4;
+constexpr double max_offset = 200; // dB
 constexpr std::uint32_t max_harmonics = 10;
 constexpr std::uint32_t min_peaks = 1;
 constexpr std::uint32_t max_peaks = 100;
@@ -61,9 +62,9 @@ std::optional<std::string> check_math(std::string const &math, std::size_t numbe
   std::string const prefix = "trace " + std::to_string(number) + ": ";
   auto const parsed = parse_math(math);
   if(!parsed.has_value()) {
-    return prefix + "math is not none, T<n>, +T<n> or MEM";
+    return prefix + "math is not none or an operation -, +, * or / with T<n> or T<n>M<k>";
   }
-  if(parsed->trace == number - 1) {
+  if(parsed->memory == 0 && parsed->trace == number - 1) {
     return prefix + "the math names its own trace";
   }
   return std::nullopt;
@@ -290,6 +291,9 @@ std::optional<std::string> check(Settings const &settings, std::vector<device::I
     if(!std::isfinite(spec.smoothing) || spec.smoothing < 0 || spec.smoothing > 100) {
       return "trace " + number + ": smoothing is not within 0-100";
     }
+    if(!std::isfinite(spec.offset) || std::abs(spec.offset) > max_offset) {
+      return "trace " + number + ": offset is not within -200-200";
+    }
     if(auto why = check_math(spec.math, static_cast<std::size_t>(index) + 1); why.has_value()) {
       return why;
     }
@@ -310,6 +314,9 @@ std::optional<std::string> check(Settings const &settings, std::vector<device::I
     }
     if(marker.trace_no < 1 || marker.trace_no > trace_limit) {
       return "marker " + marker.id + ": trace_no is not within 1-12";
+    }
+    if(marker.memory > memory_limit) {
+      return "marker " + marker.id + ": memory is not within 0-4";
     }
     if(auto why = check_marker(settings.markers, index, channels); why.has_value()) {
       return why;
@@ -383,7 +390,7 @@ std::optional<std::string> check_measurement(MeasurementSpec const &spec) {
 }
 
 void chain_markers(Settings &settings) {
-  std::map<std::pair<bool, std::uint8_t>, std::vector<std::size_t>> groups;
+  std::map<std::pair<std::uint8_t, std::uint8_t>, std::vector<std::size_t>> groups;
   for(auto [index, marker] : enumerate(settings.markers)) {
     if(!marker.enabled || !marker.track || (marker.kind != MarkerKind::peak && marker.kind != MarkerKind::next_peak)) {
       continue;
@@ -402,7 +409,7 @@ void chain_markers(Settings &settings) {
 
 bool active(Settings const &settings) {
   bool const processing = std::ranges::any_of(settings.traces, [](TraceSpec const &spec) {
-    return (spec.mode != TraceMode::clear_write && spec.mode != TraceMode::blank) || !spec.math.empty() || spec.smoothing > 0;
+    return (spec.mode != TraceMode::clear_write && spec.mode != TraceMode::blank) || !spec.math.empty() || spec.offset != 0 || spec.smoothing > 0;
   });
   bool const time_domain_on = settings.time_domain.has_value() && settings.time_domain->mode != "off";
   return processing || !settings.markers.empty() || settings.measurement.has_value() || !settings.limits.empty() || !settings.ripple.empty() ||

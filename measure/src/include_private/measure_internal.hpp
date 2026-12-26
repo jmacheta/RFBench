@@ -25,11 +25,12 @@ using std::views::enumerate;
 using std::views::iota;
 
 struct TraceMath {
-  bool sum = false;
-  std::optional<std::size_t> trace; // its index; nullopt: the memory
+  char op = '-';           // - + * /
+  std::size_t trace = 0;   // its index
+  std::uint8_t memory = 0; // of that trace; 0: the trace itself
 };
 
-/** "T<n>", "+T<n>" or "MEM"; nullopt for any other text. */
+/** "<op>T<n>" or "<op>T<n>M<k>"; nullopt for any other text. */
 [[nodiscard]] std::optional<TraceMath> parse_math(std::string_view text);
 
 inline constexpr std::uint32_t min_harmonics = 2;

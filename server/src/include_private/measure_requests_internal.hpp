@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <format>
 #include <map>
 #include <optional>
 #include <set>
@@ -152,17 +153,21 @@ inline bool read_optional(Fields const &object, char const *key, std::optional<d
 }
 
 // `what` names the object in the refusal.
-inline Parsed<void> read_trace_no(Fields const &object, std::string const &what, std::uint8_t &out) {
-  auto const found = object.find("trace_no");
+inline Parsed<void> read_count(Fields const &object, char const *key, std::string const &what, int low, int high, std::uint8_t &out) {
+  auto const found = object.find(key);
   if(found == object.end()) {
     return {};
   }
-  std::int64_t const number = found->is_number_integer() ? found->get<std::int64_t>() : 0;
-  if(number < 1 || number > last_trace) {
-    return std::unexpected(what + ": trace_no is not within 1-12");
+  std::int64_t const number = found->is_number_integer() ? found->get<std::int64_t>() : -1;
+  if(number < low || number > high) {
+    return std::unexpected(std::format("{}: {} is not within {}-{}", what, key, low, high));
   }
   out = static_cast<std::uint8_t>(number);
   return {};
+}
+
+inline Parsed<void> read_trace_no(Fields const &object, std::string const &what, std::uint8_t &out) {
+  return read_count(object, "trace_no", what, 1, last_trace, out);
 }
 
 inline device::Bytes to_bytes(std::string const &text) {

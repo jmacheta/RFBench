@@ -72,13 +72,12 @@ export function axisStyle(side: "x" | "y", grid: string | null, color: string) {
   };
 }
 
-/** A memory line is dashed. */
 export interface PlotSeries {
   id: string;
   unit: string;
   values: Float64Array;
   raw?: boolean; // the channel's own float32 data; a complex channel's magnitude is computed
-  dashed?: boolean;
+  dash?: number[];
   color?: number; // the trace colour slot, 1–12; unset cycles the colours by position
   name?: string; // what the plot calls the line where that is not its id
   stroke?: string; // an explicit stroke colour, for the limit lines whose colour is their verdict

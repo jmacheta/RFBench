@@ -3,7 +3,7 @@ import { iqViewChannels } from "./iq";
 import { axisValues, channelValues, frameToPlotData } from "./plot";
 import type { DecodedFrame } from "./protocol";
 import type { JsonValue } from "./panel";
-import { drawnMemories, drawnTraces, isBase, mathLabel, nameOf, type DrawnMemory } from "./traces";
+import { drawnMemories, drawnTraces, isBase, mathLabel, type DrawnMemory, type StoredMemory } from "./traces";
 import { buildLines, memoryLines, tileChannels, timeAxis, timeResponse, type Format } from "./vna";
 
 export interface ExportColumn {
@@ -29,9 +29,7 @@ export interface CsvInput {
   traces: TraceSetting[];
   /** trace numbers */
   hidden: number[];
-  /** by trace */
-  files: Record<number, DecodedFrame | undefined>;
-  shownMemories: number[];
+  memories: StoredMemory[];
   settings: Record<string, JsonValue>;
   unwrap: boolean;
   /** Set only for a band-pass response. */
@@ -65,7 +63,7 @@ export function factLines(frame: DecodedFrame): string[] {
   return [
     ...(frame.header.uncalibrated ? ["uncalibrated=true"] : []),
     ...(header?.traces ?? []).map((trace) => `T${trace.id}=${trace.source}, ${trace.mode}${trace.mode === "average" ? `, ${Math.min(trace.count, trace.average_count)} of ${trace.average_count} sweeps` : ""}`),
-    ...(header?.markers ?? []).map((marker) => `${marker.id}=${marker.found ? `${marker.channel}${marker.memory === true ? " memory" : ""}, x ${marker.x}, y ${point(marker.y)} ${marker.unit ?? ""}` : "not found"}`.trimEnd()),
+    ...(header?.markers ?? []).map((marker) => `${marker.id}=${marker.found ? `${marker.channel}${marker.memory === undefined ? "" : ` mem ${marker.memory}`}, x ${marker.x}, y ${point(marker.y)} ${marker.unit ?? ""}` : "not found"}`.trimEnd()),
     ...(header?.limits?.lines ?? []).map((line) => `${line.id}=${line.name === "" ? "" : `${line.name}, `}${line.passed === undefined ? line.reason : `${line.passed ? "pass" : "fail"}, worst margin ${line.worst_margin} ${line.unit ?? ""}`}`.trimEnd()),
     ...(header?.measurement != null ? [`measurement=${header.measurement.id}${header.measurement.value === undefined ? "" : `, ${header.measurement.value} ${header.measurement.unit ?? ""}`}`.trimEnd()] : []),
   ].map(oneLine);
@@ -163,7 +161,8 @@ export function processingLines(settings: ProcessingSettings, provenance: Record
     const name = trace.source.toUpperCase();
     const made = [
       ...(trace.mode === "clear_write" ? [] : [trace.mode === "average" ? `averaging ${trace.count}` : trace.mode]),
-      ...((trace.math ?? "") === "" ? [] : [`math ${mathLabel(trace.math ?? "", true, (id) => nameOf(id, traces, channels))}`]),
+      ...((trace.math ?? "") === "" ? [] : [`math ${mathLabel(trace.math, traces, channels)}`]),
+      ...((trace.offset ?? 0) === 0 ? [] : [`offset ${trace.offset} dB`]),
       ...((trace.smoothing ?? 0) === 0 ? [] : [`smoothing ${trace.smoothing} %`]),
     ];
     if (made.length > 0) {
@@ -236,7 +235,7 @@ export function xHeader(unit: string): string {
 
 const liveOf = (input: CsvInput, sources?: string[]) => drawnTraces(input.frame, input.traces, input.hidden, input.channels).filter((trace) => sources === undefined || sources.includes(trace.source));
 const memoriesOf = (input: CsvInput, sources?: string[]): DrawnMemory[] =>
-  drawnMemories(input.files, input.shownMemories, input.frame, input.traces, input.channels).filter((memory) => sources === undefined || sources.includes(memory.source));
+  drawnMemories(input.memories, input.frame, input.traces, input.channels).filter((memory) => sources === undefined || sources.includes(memory.source));
 
 function spectrumColumns(input: CsvInput): Column[] {
   const data = frameToPlotData(input.frame);

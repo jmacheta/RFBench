@@ -85,11 +85,11 @@ std::array const templates{
     Template{
         .method = "measure.set",
         .params =
-            R"({"traces":[{"id":1,"mode":"average","count":3},{"id":2,"source":"$x","mode":"max_hold","math":"MEM"},{"id":12,"mode":"min_hold","math":"T1","smoothing":5}]})"},
+            R"({"traces":[{"id":1,"mode":"average","count":3},{"id":2,"source":"$x","mode":"max_hold","math":"/T2M3","offset":-3},{"id":12,"mode":"min_hold","math":"-T1","smoothing":5}]})"},
     Template{
         .method = "measure.set",
         .params =
-            R"({"markers":[{"id":"M1","kind":"peak"},{"id":"M2","kind":"next_peak","of":"M1"},{"id":"M3","kind":"x","x":1e8,"reference":"M1"},{"id":"M4","kind":"ndb","of":"M1","db":3},{"id":"M5","kind":"noise","x":1e8,"channel":"$y"},{"id":"M6","kind":"min","memory":true}]})"},
+            R"({"markers":[{"id":"M1","kind":"peak"},{"id":"M2","kind":"next_peak","of":"M1"},{"id":"M3","kind":"x","x":1e8,"reference":"M1"},{"id":"M4","kind":"ndb","of":"M1","db":3},{"id":"M5","kind":"noise","x":1e8,"channel":"$y"},{"id":"M6","kind":"min","memory":1}]})"},
     Template{
         .method = "measure.set",
         .params =
@@ -136,7 +136,7 @@ std::array const templates{
     Template{.method = "measure.set", .params = R"({})"},
     Template{.method = "measure.reset", .params = R"({})"},
     Template{.method = "measure.store", .params = R"({"trace":1})"},
-    Template{.method = "measure.store", .params = R"({"trace":2})"},
+    Template{.method = "measure.store", .params = R"({"trace":2,"memory":3})"},
     Template{.method = "measure.clear", .params = R"({"trace":1})"},
     Template{.method = "measure.save", .params = R"({"trace":1})"},
     Template{.method = "measure.load", .params = R"({"trace":2,"file":"$file"})"},

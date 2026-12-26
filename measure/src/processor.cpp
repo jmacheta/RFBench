@@ -105,14 +105,27 @@ void accumulate(TraceSpec const &spec, std::uint64_t count, std::vector<Held> &h
   }
 }
 
-/** Difference or power sum of levels, ratio or sum of complex values. */
-void math_channel(device::Channel &channel, device::Channel const &target, bool sum) RFBENCH_PRE(is_complex(channel) == is_complex(target)) {
+std::complex<float> combined(std::complex<float> value, std::complex<float> other, char op) {
+  switch(op) {
+  case '+':
+    return value + other;
+  case '*':
+    return value * other;
+  case '/':
+    return value / other;
+  default:
+    return value - other;
+  }
+}
+
+/** Levels: their difference in dB or their sum in power. */
+void math_channel(device::Channel &channel, device::Channel const &target, char op)
+    RFBENCH_PRE(is_complex(channel) == is_complex(target) && (is_complex(channel) || op == '-' || op == '+')) {
   if(auto *const points = std::get_if<std::vector<std::complex<float>>>(&channel.data); points != nullptr) {
     auto const &others = std::get<std::vector<std::complex<float>>>(target.data);
     RFBENCH_ASSERT(others.size() == points->size());
     for(auto [point, value] : enumerate(*points)) {
-      auto const other = others[static_cast<std::size_t>(point)];
-      value = sum ? value + other : value / other;
+      value = combined(value, others[static_cast<std::size_t>(point)], op);
     }
     channel.unit = "";
     return;
@@ -122,6 +135,7 @@ void math_channel(device::Channel &channel, device::Channel const &target, bool 
   if(values == nullptr || target_values == nullptr || values->size() != target_values->size()) {
     return;
   }
+  bool const sum = op == '+';
   Scale const scale = scale_of(channel.unit);
   std::vector<float> result(values->size());
   for(auto [point, value] : enumerate(*values)) {
@@ -134,6 +148,23 @@ void math_channel(device::Channel &channel, device::Channel const &target, bool 
   if(!sum && scale != Scale::plain) { // a sum of two levels is a level in the same unit
     channel.unit = "dB";
   }
+}
+
+/** False for a unit without a level in dB. */
+bool offset_channel(device::Channel &channel, double offset) RFBENCH_PRE(std::isfinite(offset)) {
+  if(auto *const points = std::get_if<std::vector<std::complex<float>>>(&channel.data); points != nullptr) {
+    auto const factor = static_cast<float>(std::pow(10.0, offset / 20));
+    std::ranges::for_each(*points, [factor](auto &value) { value *= factor; });
+    return true;
+  }
+  Scale const scale = scale_of(channel.unit);
+  if(scale == Scale::plain) {
+    return false;
+  }
+  for(float &value : std::get<std::vector<float>>(channel.data)) {
+    value = static_cast<float>(scale == Scale::db ? value + offset : value * from_db(offset, scale));
+  }
+  return true;
 }
 
 /** A tracking generator's reference: stored with the output on, and a setting both frames carry differs. */
@@ -149,18 +180,18 @@ bool reference_outdated(device::Values const &stored, device::Values const &live
 }
 
 /** `frame` is the one before the trace math. */
-std::expected<device::Channel const *, std::string> math_target(TraceMath const &math, std::size_t index, device::Frame const &frame,
-                                                                Positions const &positions, Memory const *memory) {
-  if(math.trace.has_value()) {
-    auto const delivered = positions[*math.trace];
+std::expected<device::Channel const *, std::string> math_target(TraceMath const &math, device::Frame const &frame, Positions const &positions,
+                                                                Memory const *memory) {
+  if(math.memory == 0) {
+    auto const delivered = positions[math.trace];
     if(!delivered.has_value()) {
-      return std::unexpected("trace " + std::to_string(*math.trace + 1) + " delivers no channel");
+      return std::unexpected("trace " + std::to_string(math.trace + 1) + " delivers no channel");
     }
     return &frame.channels[*delivered];
   }
-  device::Frame const *const stored = memory != nullptr ? memory->slots[index].frame.get() : nullptr;
+  device::Frame const *const stored = memory != nullptr ? memory->slots[math.trace][math.memory - 1U].frame.get() : nullptr;
   if(stored == nullptr) {
-    return std::unexpected("the trace has no memory");
+    return std::unexpected("trace " + std::to_string(math.trace + 1) + " has no memory " + std::to_string(math.memory));
   }
   if(!same_axis(stored->x, frame.x)) {
     return std::unexpected("the memory's x axis does not match the frame's");
@@ -236,22 +267,28 @@ bool corrects_differently(Settings const &held, Settings const &next) {
 } // namespace
 
 std::optional<TraceMath> parse_math(std::string_view text) {
-  if(text == "MEM") {
-    return TraceMath{};
-  }
-  TraceMath math{.sum = text.starts_with("+"), .trace = std::nullopt};
-  text.remove_prefix(math.sum ? 1 : 0);
-  if(!text.starts_with("T")) {
+  if(text.empty() || !std::string_view{"-+*/"}.contains(text.front())) {
     return std::nullopt;
   }
+  char const op = text.front();
   text.remove_prefix(1);
-  std::size_t number = 0;
-  auto const [stop, error] = std::from_chars(text.data(), text.data() + text.size(), number);
-  if(error != std::errc{} || stop != text.data() + text.size() || number < 1 || number > trace_limit) {
+  auto const number = [&text](char letter, std::size_t limit) -> std::size_t { // 0: none
+    std::size_t value = 0;
+    if(!text.starts_with(letter)) {
+      return 0;
+    }
+    text.remove_prefix(1);
+    auto const [stop, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+    text.remove_prefix(static_cast<std::size_t>(stop - text.data()));
+    return error == std::errc{} && value <= limit ? value : 0;
+  };
+  std::size_t const trace = number('T', trace_limit);
+  bool const live = text.empty();
+  std::size_t const memory = live ? 0 : number('M', memory_limit);
+  if(trace == 0 || !text.empty() || (!live && memory == 0)) {
     return std::nullopt;
   }
-  math.trace = number - 1;
-  return math;
+  return TraceMath{.op = op, .trace = trace - 1, .memory = static_cast<std::uint8_t>(memory)};
 }
 
 Processor::Processor(Settings settings) : current(std::move(settings)), pinned(current.markers.size()) {}
@@ -512,13 +549,14 @@ void Processor::measure_frame(Result &result, device::Schema const &schema) cons
 }
 
 void Processor::apply_trace_math(Result &result, Positions const &positions, Memory const *memory) const {
-  if(std::ranges::all_of(current.traces, [](TraceSpec const &spec) { return spec.math.empty(); })) {
+  auto const untouched = [](TraceSpec const &spec) { return spec.math.empty() && spec.offset == 0; };
+  if(std::ranges::all_of(current.traces, untouched)) {
     return;
   }
   auto mathed = std::make_shared<device::Frame>(*result.frame);
   for(auto [index, spec] : enumerate(current.traces)) {
     auto const delivered = positions[static_cast<std::size_t>(index)];
-    if(spec.math.empty() || !delivered.has_value()) {
+    if(untouched(spec) || !delivered.has_value()) {
       continue;
     }
     std::size_t const position = delivered.value();
@@ -526,14 +564,20 @@ void Processor::apply_trace_math(Result &result, Positions const &positions, Mem
     TraceResult &entry = result.traces[position];
     device::Channel &channel = mathed->channels[position];
     // result.frame still holds the channels before the math.
-    TraceMath const math = parse_math(spec.math).value_or(TraceMath{}); // check() refuses any other text
-    auto const target = math_target(math, static_cast<std::size_t>(index), *result.frame, positions, memory);
-    if(!target.has_value()) {
-      entry.math_reason = target.error();
-    } else if(is_complex(channel) != is_complex(*target.value()) || target.value()->unit != channel.unit) {
-      entry.math_reason = "the units of the two traces differ";
-    } else {
-      math_channel(channel, *target.value(), math.sum);
+    if(auto const math = parse_math(spec.math)) {
+      auto const target = math_target(*math, *result.frame, positions, memory);
+      if(!target.has_value()) {
+        entry.math_reason = target.error();
+      } else if(is_complex(channel) != is_complex(*target.value()) || target.value()->unit != channel.unit) {
+        entry.math_reason = "the units of the two traces differ";
+      } else if(!is_complex(channel) && (math->op == '*' || math->op == '/')) {
+        entry.math_reason = "× and ÷ need a complex trace";
+      } else {
+        math_channel(channel, *target.value(), math->op);
+      }
+    }
+    if(spec.offset != 0 && entry.math_reason.empty() && !offset_channel(channel, spec.offset)) {
+      entry.math_reason = "an offset in dB needs a level";
     }
   }
   result.frame = std::move(mathed);

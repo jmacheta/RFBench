@@ -59,7 +59,7 @@ struct Settings {
   bool operator==(Settings const &other) const = default;
 };
 
-// The memory of one client and trace stream: one slot per trace and the last frame layer 2 processed for the client.
+// The memories of one client and trace stream, and the last frame layer 2 processed for the client.
 // The server holds one per (client, stream) and drops it with the client's processors on unwatch or disconnect.
 struct Memory {
   // The stored frame holds its trace's channel alone; a null frame is an empty slot.
@@ -70,7 +70,7 @@ struct Memory {
     std::vector<std::vector<double>> delay = {};    // the group delay per channel of the frame, empty for a real one
   };
 
-  std::array<Slot, trace_limit> slots; // by trace number minus one
+  std::array<std::array<Slot, memory_limit>, trace_limit> slots; // by trace and memory number minus one
   Slot last; // the last frame for a store: the one layer 2 processed, or the device's when it processed none; a null frame: none yet
 };
 
@@ -161,8 +161,8 @@ struct InputWarning {
 void chain_markers(Settings &settings);
 
 /**
- * Whether settings ask layer 2 for anything: a trace that processes, a marker, a trace math, a measurement, a memory
- * math or a limit line.
+ * Whether settings ask layer 2 for anything: a trace that processes, a marker, a trace math or offset, a measurement or
+ * a limit line.
  *
  * @param settings the settings
  *
@@ -324,7 +324,7 @@ private:
   void measure_frame(Result &result, device::Schema const &schema) const;
 
   /**
-   * Each trace's math: the difference, ratio or sum against another trace or its own memory.
+   * Each trace's math against another trace or a memory, then its offset.
    *
    * @param result the result so far, its frame the processed frame
    * @param positions the delivered channel index of each trace

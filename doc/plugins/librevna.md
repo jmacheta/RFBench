@@ -200,7 +200,7 @@ settings packet and `SetIdle` (plus one `SetIdle` if a sweep had to be stopped).
 | `generator.frequency`, `.level`, `.port`, `.output` | | | `generator.*` |
 
 Not offered: `ref_level`, `display.range`, `attenuation`, `preamp`, `sweep_time`, `unit.power` (the device has none);
-tracking-generator normalization is layer-2 memory math (store the reference with a through, set `memory_math`;
+tracking-generator normalization is layer-2 memory math (store the reference with a through, then `math`;
 [measurement](../measurement.md#trace-math)).
 
 ## 5. Safety and tests

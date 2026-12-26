@@ -7,6 +7,7 @@ import { axisValues, computed, cssColor, frameStep, inPicture, plot_font } from 
 import type { JsonValue, SchemaJson, SchemaStream } from "./panel";
 import type { DecodedFrame } from "./protocol";
 import { inForce } from "./rendered";
+import { memoryDash, type DrawnMemory } from "./traces";
 import { palettes, palette_size } from "./waterfall";
 
 export interface ColorBar {
@@ -34,7 +35,7 @@ export interface Fact {
 export interface PictureTrace {
   name: string;
   color: string; // a CSS colour or the name of a custom property
-  dashed?: boolean;
+  dash?: number[];
   what: string;
   sweeps: string;
 }
@@ -132,7 +133,7 @@ export function channelText(frame: DecodedFrame, schema: SchemaJson, channel: st
   return { what: mode?.choices?.find((choice) => choice.id === value)?.label ?? "Clear/write", sweeps: "" };
 }
 
-export const memoryTrace = (name: string, stored: DecodedFrame, color: string): PictureTrace => ({ name, color, dashed: true, what: `Stored ${pictureTime(stored.header.time)}`, sweeps: "" });
+export const memoryTrace = (name: string, memory: Pick<DrawnMemory, "slot" | "frame">, color: string): PictureTrace => ({ name, color, dash: memoryDash(memory.slot), what: `Stored ${pictureTime(memory.frame.header.time)}`, sweeps: "" });
 
 /** `2026-12-25 18:35:50 UTC` */
 export function pictureTime(iso: string): string {
@@ -145,7 +146,7 @@ interface Cell {
   text: string;
   bold?: boolean;
   color?: string;
-  swatch?: { color: string; dashed: boolean };
+  swatch?: { color: string; dash?: number[] };
 }
 interface Table {
   head: string[];
@@ -167,7 +168,7 @@ function traceTable(tiles: TilePicture[]): Table {
   return {
     head: ["Trace", "Holds", "Sweeps"],
     right: [false, false, true],
-    rows: [...seen.values()].map((trace) => [{ text: trace.name, bold: true, swatch: { color: trace.color, dashed: trace.dashed === true } }, cell(trace.what), cell(trace.sweeps)]),
+    rows: [...seen.values()].map((trace) => [{ text: trace.name, bold: true, swatch: { color: trace.color, dash: trace.dash } }, cell(trace.what), cell(trace.sweeps)]),
   };
 }
 
@@ -336,7 +337,7 @@ class Page {
           this.op((ctx) => {
             ctx.strokeStyle = cssColor(swatch.color, swatch.color);
             ctx.lineWidth = 2.5;
-            ctx.setLineDash(swatch.dashed ? [4, 3] : []);
+            ctx.setLineDash(swatch.dash ?? []);
             ctx.beginPath();
             ctx.moveTo(left_of, y - 4);
             ctx.lineTo(left_of + 18, y - 4);

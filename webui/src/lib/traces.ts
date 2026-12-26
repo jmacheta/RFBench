@@ -85,14 +85,44 @@ export function liveTraces(ids: string[], header: MeasureHeader | null, channels
     .sort((a, b) => a.id - b.id);
 }
 
-/** `÷ memory`, `− T2`, `+ T2` */
-export function mathLabel(math: string, complex: boolean, name: (id: number) => string): string {
-  if (math === "") {
-    return "None";
+export const memory_limit = 4;
+
+export interface StoredMemory {
+  trace: number;
+  slot: number; // 1–4
+  name: string; // "": after its trace
+  frame: DecodedFrame;
+  shown: boolean;
+}
+
+/** `Through`, `S21 mem 1` */
+export function memoryName(trace: number, slot: number, traces: TraceSetting[], channels: string[], memories: StoredMemory[]): string {
+  const own = memories.find((memory) => memory.trace === trace && memory.slot === slot)?.name ?? "";
+  return own === "" ? `${nameOf(trace, traces, channels)} mem ${slot}` : own; // M1 is a marker
+}
+
+export const memoryDash = (slot: number): number[] => [[4, 4], [1.5, 3], [9, 4], [9, 3, 2, 3]][slot - 1];
+
+export const math_signs: Record<string, string> = { "-": "−", "+": "+", "*": "×", "/": "÷" };
+
+export interface TraceMath {
+  op: string;
+  trace: number;
+  slot: number; // of its memory; 0: the trace itself
+}
+
+export function parseMath(math: string | undefined): TraceMath | null {
+  const match = /^([-+*/])T(\d+)(?:M(\d))?$/.exec(math ?? "");
+  return match === null ? null : { op: match[1], trace: Number(match[2]), slot: Number(match[3] ?? 0) };
+}
+
+/** `÷ S21 mem 1`, `− T2`; "" without one */
+export function mathLabel(text: string | undefined, traces: TraceSetting[], channels: string[], memories: StoredMemory[] = []): string {
+  const math = parseMath(text);
+  if (math === null) {
+    return "";
   }
-  const sum = math.startsWith("+");
-  const target = math === "MEM" ? "memory" : name(Number.parseInt(math.replace(/^\+?T/, ""), 10));
-  return `${sum ? "+" : complex ? "÷" : "−"} ${target}`;
+  return `${math_signs[math.op]} ${math.slot === 0 ? nameOf(math.trace, traces, channels) : memoryName(math.trace, math.slot, traces, channels, memories)}`;
 }
 
 export function mathApplied(trace: TraceSetting | undefined, header: MeasureHeader | null): boolean {
@@ -110,23 +140,28 @@ export function traceOfMarker(frame: DecodedFrame | null, marker: MarkerSetting 
 }
 
 export interface DrawnMemory {
-  id: number;
+  id: number; // the trace's
+  slot: number;
   source: string;
   name: string;
   frame: DecodedFrame;
 }
 
 /** A trace that shows its math is in another unit than its memory. */
-export function drawnMemories(files: Record<number, DecodedFrame | undefined>, shown: number[], frame: DecodedFrame, traces: TraceSetting[], channels: string[]): DrawnMemory[] {
+export function drawnMemories(memories: StoredMemory[], frame: DecodedFrame, traces: TraceSetting[], channels: string[]): DrawnMemory[] {
   const header = measureOfFrame(frame);
-  return traces.flatMap((trace) => {
-    const file = files[trace.id];
-    if (file === undefined || file.channels.length === 0 || !shown.includes(trace.id) || !sameAxis(file.header.x, frame.header.x) || mathApplied(trace, header)) {
+  return memories.flatMap(({ trace: id, slot, frame: file, shown }) => {
+    const trace = traces.find((candidate) => candidate.id === id);
+    if (trace === undefined || !shown || file.channels.length === 0 || !sameAxis(file.header.x, frame.header.x) || mathApplied(trace, header)) {
       return [];
     }
-    return [{ id: trace.id, source: trace.source, name: `${traceName(trace, channels)} mem`, frame: file }];
+    return [{ id, slot, source: trace.source, name: memoryName(id, slot, traces, channels, memories), frame: file }];
   });
 }
+
+/** Whether a marker sits on it. */
+export const holds = (memory: Pick<DrawnMemory, "id" | "slot">, marker: MarkerSetting | undefined, channels: string[]): boolean =>
+  marker !== undefined && marker.memory === memory.slot && markerTraceNo(marker, channels) === memory.id;
 
 export const memoryTime = (file: DecodedFrame | undefined): string => (file === undefined ? "" : clockOf(file));
 
@@ -134,8 +169,8 @@ export function markerTraceNo(marker: MarkerSetting, channels: string[]): number
   return marker.channel === undefined || marker.channel === "" || !channels.includes(marker.channel) ? (marker.trace_no ?? 1) : baseNumber(marker.channel, channels);
 }
 
-export function setMarkerTrace(markers: MarkerSetting[], id: string, traceNo: number, memory: boolean): MarkerSetting[] {
-  return markers.map((marker) => (marker.id === id ? { ...marker, channel: undefined, trace_no: traceNo, memory: memory ? true : undefined } : marker));
+export function setMarkerTrace(markers: MarkerSetting[], id: string, traceNo: number, memory: number): MarkerSetting[] {
+  return markers.map((marker) => (marker.id === id ? { ...marker, channel: undefined, trace_no: traceNo, memory: memory > 0 ? memory : undefined } : marker));
 }
 
 /** A trace that is off delivers no channel. */
@@ -179,7 +214,7 @@ function choiceLabel(parameter: SchemaParameter | undefined, values: Record<stri
 }
 
 /** The device's mode, count and detector where it has them, then what the server makes of it. */
-export function traceSummary(trace: TraceSetting, traces: TraceSetting[], channels: string[], schema: SchemaJson | null, values: Record<string, JsonValue>): string {
+export function traceSummary(trace: TraceSetting, traces: TraceSetting[], channels: string[], schema: SchemaJson | null, values: Record<string, JsonValue>, memories: StoredMemory[] = []): string {
   const parts: string[] = [];
   const own = (id: string): SchemaParameter | undefined => (schema?.parameters ?? []).find((parameter) => parameter.id === `${trace.source}.${id}`);
   const mode = isBase(trace, channels) ? own("mode") : undefined;
@@ -196,8 +231,9 @@ export function traceSummary(trace: TraceSetting, traces: TraceSetting[], channe
     const label = trace_modes.find((candidate) => candidate.id === trace.mode)?.label ?? trace.mode;
     parts.push(trace.mode === "average" ? `${label} ${trace.count ?? 10}` : label);
   }
-  if ((trace.math ?? "") !== "") {
-    parts.push(mathLabel(trace.math ?? "", isS(trace.source), (id) => nameOf(id, traces, channels)));
+  parts.push(mathLabel(trace.math, traces, channels, memories));
+  if ((trace.offset ?? 0) !== 0) {
+    parts.push(`${(trace.offset ?? 0) > 0 ? "+" : "−"}${Math.abs(trace.offset ?? 0)} dB`);
   }
   if ((trace.smoothing ?? 0) > 0) {
     parts.push(`smoothed ${trace.smoothing} %`);

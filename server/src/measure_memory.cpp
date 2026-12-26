@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <format>
 #include <limits>
 
 #include "measure_requests_internal.hpp"
@@ -10,17 +11,29 @@ namespace {
 
 constexpr char const *delay_refusal = "the file's delay is not an array of arrays";
 
-// 1 by default.
-Parsed<std::size_t> read_trace(nlohmann::json const &params) {
-  auto const trace = params.find("trace");
-  if(trace == params.end()) {
-    return 0;
-  }
-  std::int64_t const value = trace->is_number_integer() ? trace->get<std::int64_t>() : 0;
-  if(value < 1 || value > last_trace) {
-    return std::unexpected("trace is not within 1-12");
-  }
-  return static_cast<std::size_t>(value - 1);
+struct Place {
+  std::size_t trace = 0; // indices
+  std::size_t memory = 0;
+
+  [[nodiscard]] measure::Memory::Slot &in(measure::Memory &memories) const { return memories.slots[trace][memory]; }
+};
+
+// The first memory of trace 1 by default.
+Parsed<Place> read_place(nlohmann::json const &params) {
+  auto const index = [&params](char const *key, std::int64_t last) -> Parsed<std::size_t> {
+    auto const found = params.find(key);
+    if(found == params.end()) {
+      return 0;
+    }
+    std::int64_t const value = found->is_number_integer() ? found->get<std::int64_t>() : 0;
+    if(value < 1 || value > last) {
+      return std::unexpected(std::format("{} is not within 1-{}", key, last));
+    }
+    return static_cast<std::size_t>(value - 1);
+  };
+  return index("trace", last_trace).and_then([&](std::size_t trace) {
+    return index("memory", measure::memory_limit).transform([trace](std::size_t memory) { return Place{.trace = trace, .memory = memory}; });
+  });
 }
 
 /** A frame message with the slot's trace mode and the server's group delay in the measure header; nullopt for an empty slot. */
@@ -154,10 +167,10 @@ std::optional<std::string> check_memory_file(device::Frame const &file, device::
 }
 
 // Or why there is none.
-Parsed<nlohmann::json> memory_reply(measure::Memory const &memory, std::size_t trace, std::string const &device) {
-  auto const file = memory_file(memory.slots[trace], device);
+Parsed<nlohmann::json> memory_reply(measure::Memory &memories, Place place, std::string const &device) {
+  auto const file = memory_file(place.in(memories), device);
   if(!file.has_value()) {
-    return std::unexpected("trace " + std::to_string(trace + 1) + " has no memory");
+    return std::unexpected(std::format("trace {} has no memory {}", place.trace + 1, place.memory + 1));
   }
   return file_reply(*file);
 }
@@ -176,13 +189,13 @@ measure::Memory::Slot slot_of_channel(device::Frame frame, std::vector<std::vect
 } // namespace
 
 DeviceManager::Impl::MeasureRequest::Reply DeviceManager::Impl::MeasureRequest::memory_store() {
-  auto const trace = read_trace(params);
-  if(!trace.has_value()) {
-    return std::unexpected(trace.error());
+  auto const place = read_place(params);
+  if(!place.has_value()) {
+    return std::unexpected(place.error());
   }
-  std::string const name = "trace " + std::to_string(*trace + 1);
+  std::string const name = "trace " + std::to_string(place->trace + 1);
   auto &memory = entry.memories[key];
-  auto const spec = current().traces[*trace];
+  auto const spec = current().traces[place->trace];
   if(spec.mode == measure::TraceMode::blank) {
     return std::unexpected(name + " is blank");
   }
@@ -191,42 +204,42 @@ DeviceManager::Impl::MeasureRequest::Reply DeviceManager::Impl::MeasureRequest::
   }
   // The trace's channel: where layer 2 put it, else the channel its source names on the unprocessed frame.
   auto const &channels = memory.last.frame->channels;
-  std::optional<std::size_t> place;
+  std::optional<std::size_t> channel;
   if(memory.last.places.has_value()) {
-    place = (*memory.last.places)[*trace];
+    channel = (*memory.last.places)[place->trace];
   } else if(auto const found = spec.source.empty() ? channels.begin() : std::ranges::find(channels, spec.source, &device::Channel::id);
             found != channels.end()) {
-    place = static_cast<std::size_t>(found - channels.begin());
+    channel = static_cast<std::size_t>(found - channels.begin());
   }
-  if(!place.has_value()) {
+  if(!channel.has_value()) {
     return std::unexpected(name + " delivers no channel");
   }
   auto const mode = memory.last.places.has_value() ? spec.mode : measure::TraceMode::clear_write;
-  memory.slots[*trace] = slot_of_channel(*memory.last.frame, memory.last.delay, *place, mode);
-  return memory_reply(memory, *trace, entry.id);
+  place->in(memory) = slot_of_channel(*memory.last.frame, memory.last.delay, *channel, mode);
+  return memory_reply(memory, *place, entry.id);
 }
 
 DeviceManager::Impl::MeasureRequest::Reply DeviceManager::Impl::MeasureRequest::memory_clear() {
-  auto const trace = read_trace(params);
-  if(!trace.has_value()) {
-    return std::unexpected(trace.error());
+  auto const place = read_place(params);
+  if(!place.has_value()) {
+    return std::unexpected(place.error());
   }
-  entry.memories[key].slots[*trace] = measure::Memory::Slot{};
+  place->in(entry.memories[key]) = measure::Memory::Slot{};
   return nlohmann::json::object();
 }
 
 DeviceManager::Impl::MeasureRequest::Reply DeviceManager::Impl::MeasureRequest::memory_save() {
-  auto const trace = read_trace(params);
-  if(!trace.has_value()) {
-    return std::unexpected(trace.error());
+  auto const place = read_place(params);
+  if(!place.has_value()) {
+    return std::unexpected(place.error());
   }
-  return memory_reply(entry.memories[key], *trace, entry.id);
+  return memory_reply(entry.memories[key], *place, entry.id);
 }
 
 DeviceManager::Impl::MeasureRequest::Reply DeviceManager::Impl::MeasureRequest::memory_load() {
-  auto const trace = read_trace(params);
-  if(!trace.has_value()) {
-    return std::unexpected(trace.error());
+  auto const place = read_place(params);
+  if(!place.has_value()) {
+    return std::unexpected(place.error());
   }
   auto const bytes = file_bytes(params);
   if(!bytes.has_value()) {
@@ -252,11 +265,11 @@ DeviceManager::Impl::MeasureRequest::Reply DeviceManager::Impl::MeasureRequest::
   }
   // A recorded frame may hold several channels: the trace's own, else the first.
   auto const &channels = decoded->second.channels;
-  auto const own = std::ranges::find(channels, current().traces[*trace].source, &device::Channel::id);
-  auto const place = own == channels.end() ? std::size_t{0} : static_cast<std::size_t>(own - channels.begin());
+  auto const own = std::ranges::find(channels, current().traces[place->trace].source, &device::Channel::id);
+  auto const channel = own == channels.end() ? std::size_t{0} : static_cast<std::size_t>(own - channels.begin());
   auto &memory = entry.memories[key];
-  memory.slots[*trace] = slot_of_channel(std::move(decoded->second), std::move(*delay), place, *mode);
-  return memory_reply(memory, *trace, entry.id);
+  place->in(memory) = slot_of_channel(std::move(decoded->second), std::move(*delay), channel, *mode);
+  return memory_reply(memory, *place, entry.id);
 }
 
 } // namespace rfbench::server

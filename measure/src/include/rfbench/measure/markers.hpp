@@ -23,8 +23,8 @@ enum class MarkerKind : std::uint8_t { x, peak, min, next_peak, peak_left, peak_
 // One marker rule; it refers only to markers before it in the list.
 struct MarkerSpec {
   std::string id;
-  device::Id channel;  // "" = the trace's channel
-  bool memory = false; // on the memory of the trace instead of the trace
+  device::Id channel;      // "" = the trace's channel
+  std::uint8_t memory = 0; // 1–4: on that memory of the trace instead of the trace
   MarkerKind kind = MarkerKind::peak;
   std::uint8_t trace_no = 1; // the layer-2 trace the marker sits on
   double x = 0;              // kind x: the position in the frame's x unit
@@ -48,8 +48,8 @@ struct MarkerSpec {
 struct Readout {
   std::string id;
   device::Id channel;
-  bool memory = false; // read on its trace's memory
-  std::string unit;    // the channel's unit
+  std::uint8_t memory = 0; // read on that memory of its trace
+  std::string unit;        // the channel's unit
   bool found = false;
   double x = 0;
   std::optional<double> y;                   // the level in the channel's unit (real channels)

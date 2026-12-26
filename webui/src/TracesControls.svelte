@@ -4,7 +4,7 @@
   import { measureOf } from "./lib/measure.svelte";
   import { applies, dataKind } from "./lib/data_kind";
   import { deviceTraceParameters, inForce, traceStreams } from "./lib/rendered";
-  import { isBase, isS, mathLabel, memoryTime, nameOf, offTraceSwitches, traceName, traceSummary, trace_limit, unmeasured } from "./lib/traces";
+  import { isBase, isS, math_signs, memoryDash, memoryName, memoryTime, offTraceSwitches, parseMath, traceName, traceSummary, trace_limit, unmeasured, type StoredMemory } from "./lib/traces";
   import { channelLabel } from "./lib/views";
   import type { SchemaParameter } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
@@ -24,6 +24,7 @@
   const current = $derived(streams.find((candidate) => candidate.id === stream));
   const channels = $derived(current?.channels ?? []);
   const hidden = $derived(measure.hidden[stream] ?? []);
+  const memories = $derived(measure.memoriesOf(stream));
   const off = $derived(offTraceSwitches(schema, channels));
   const missing = $derived(unmeasured(schema, channels));
   let openRows = $state<Record<string, boolean>>({});
@@ -33,7 +34,7 @@
 
   function summary(trace: TraceSetting): string {
     const name = current?.channel_labels === undefined || isS(trace.source) ? "" : channelLabel(current, trace.source);
-    return [name, traceSummary(trace, traces, channels, schema, session.values)].filter((part) => part !== "").join(" · ");
+    return [name, traceSummary(trace, traces, channels, schema, session.values, memories)].filter((part) => part !== "").join(" · ");
   }
 
   async function write(parameter: string, value: unknown): Promise<void> {
@@ -78,17 +79,22 @@
   const complex = $derived(applies.complex_processing.includes(kind));
   const modes = $derived(trace_modes.filter((mode) => mode.id !== "blank" && (processing || mode.id === "clear_write" || mode.id === "view")));
 
+  const nameOfMemory = (memory: StoredMemory): string => memoryName(memory.trace, memory.slot, traces, channels, memories);
+
   /** A trace takes maths only with its own kind. */
-  function maths(trace: TraceSetting): string[] {
-    const others = traces.filter((other) => other.id !== trace.id && isS(other.source) === isS(trace.source));
-    const list = ["", "MEM", ...others.map((other) => `T${other.id}`), ...others.map((other) => `+T${other.id}`)];
-    const held = trace.math ?? "";
-    return list.includes(held) ? list : [...list, held];
+  function operands(trace: TraceSetting): { value: string; label: string }[] {
+    const alike = traces.filter((other) => isS(other.source) === isS(trace.source));
+    return [
+      ...alike.filter((other) => other.id !== trace.id).map((other) => ({ value: `T${other.id}`, label: traceName(other, channels) })),
+      ...memories.filter((memory) => alike.some((other) => other.id === memory.trace)).map((memory) => ({ value: `T${memory.trace}M${memory.slot}`, label: nameOfMemory(memory) })),
+    ].sort((a, b) => Number(b.value.startsWith(`T${trace.id}M`)) - Number(a.value.startsWith(`T${trace.id}M`)));
   }
+
+  const setMath = (trace: TraceSetting, math: string): void => void measure.updateTrace(stream, trace.id, { math });
 
   // A generator that can also send a fixed carrier says when it does not track.
   const output = $derived(schema?.parameters?.find((parameter) => parameter.tag === "generator.output"));
-  const normalised = $derived(traces.find((trace) => trace.id === 1)?.math === "MEM");
+  const normalised = $derived(measure.normalised(stream));
   const normalisable = $derived(
     output !== undefined && processing && !complex && session.values[output.id] === true && session.values["generator.tracking"] !== false,
   );
@@ -156,7 +162,6 @@
     {@const open = openRows[`T${trace.id}`] === true}
     {@const base = isBase(trace, channels)}
     {@const id = `${session.deviceId}-trace-${trace.id}`}
-    {@const memory = measure.fileOf(stream, trace.id)}
     <div class="sect" data-trace={trace.id} data-kind={base ? "own" : "derived"}>
       <div class="shead">
         <button class="shexpand" aria-expanded={open} onclick={() => (openRows[`T${trace.id}`] = !open)}>
@@ -177,6 +182,7 @@
         {@const mode = drawn(own.mode)}
         {@const detector = drawn(own.detector)}
         {@const count = drawn(own.count)}
+        {@const full = measure.freeSlot(stream, trace.id) === 0}
         <div class="sbody">
           <div class="pgrid">
             {#if mode !== undefined}
@@ -220,12 +226,33 @@
               {/if}
             {/if}
             {#if processing}
+              {@const others = operands(trace)}
+              {@const math = parseMath(trace.math)}
               <div class="lab"><label for={`${id}-math`}>Math</label></div>
-              <select class="box wide" id={`${id}-math`} aria-label={`Math of ${name}`} value={trace.math ?? ""} onchange={(event) => void measure.updateTrace(stream, trace.id, { math: event.currentTarget.value })}>
-                {#each maths(trace) as math (math)}
-                  <option value={math}>{mathLabel(math, complex, (other) => nameOf(other, traces, channels))}</option>
-                {/each}
-              </select>
+              <span class="math">
+                <select
+                  class="box"
+                  id={`${id}-math`}
+                  aria-label={`Math of ${name}`}
+                  title={others.length === 0 ? "Needs a memory or another trace" : ""}
+                  disabled={others.length === 0 && math === null}
+                  value={math?.op ?? ""}
+                  onchange={(event) => setMath(trace, event.currentTarget.value === "" ? "" : `${event.currentTarget.value}${math === null ? others[0].value : trace.math?.slice(1)}`)}
+                >
+                  <option value="">None</option>
+                  {#each complex ? ["-", "+", "*", "/"] : ["-", "+"] as op (op)}
+                    <option value={op}>{math_signs[op]}</option>
+                  {/each}
+                </select>
+                {#if math !== null}
+                  <select class="box" aria-label={`Operand of ${name}`} value={trace.math?.slice(1)} onchange={(event) => setMath(trace, `${math.op}${event.currentTarget.value}`)}>
+                    {#each others as other (other.value)}
+                      <option value={other.value}>{other.label}</option>
+                    {/each}
+                  </select>
+                {/if}
+              </span>
+              {@render number(`${id}-offset`, "Offset", `Offset of ${name}`, trace.offset ?? 0, "dB", "1", false, (value) => void measure.updateTrace(stream, trace.id, { offset: value }))}
             {/if}
             {#if complex}
               {@render number(`${id}-smoothing`, "Smoothing", `Smoothing of ${name}`, trace.smoothing ?? 0, "%", undefined, false, (value) => void measure.updateTrace(stream, trace.id, { smoothing: value }))}
@@ -235,12 +262,13 @@
             <p class="message">{reasons[trace.id]}</p>
           {/if}
           <div class="bar">
-            <button aria-label={`Store ${name} in its memory`} onclick={() => void measure.store(stream, trace.id)}>Store memory</button>
-            <label class="load">
+            <button aria-label={`Store ${name} in a memory`} disabled={full} title={full ? "Clear a memory first" : ""} onclick={() => void measure.store(stream, trace.id)}>Store memory</button>
+            <label class="load" class:full title={full ? "Clear a memory first" : ""}>
               <span>Load…</span>
               <input
                 type="file"
-                aria-label={`Load the memory of ${name}`}
+                disabled={full}
+                aria-label={`Load a memory of ${name}`}
                 onchange={(event) => {
                   const file = event.currentTarget.files?.[0];
                   event.currentTarget.value = "";
@@ -254,22 +282,26 @@
         </div>
       {/if}
     </div>
-    {#if memory !== undefined}
-      <div class="sect memory" data-memory={trace.id}>
+    {#each measure.memoriesOf(stream, trace.id) as memory (memory.slot)}
+      {@const own = nameOfMemory(memory)}
+      <div class="sect memory" data-memory="T{memory.trace}M{memory.slot}">
         <div class="shead">
           <span class="shexpand">
-            <span class="dash" style="border-color: var(--uplot-trace-{trace.id})"></span>
-            <span class="nm">{name} mem</span>
-            <span class="st">{memoryTime(memory)}</span>
+            <svg class="dash" viewBox="0 0 18 2" aria-hidden="true"><line x1="0" y1="1" x2="18" y2="1" stroke="var(--uplot-trace-{trace.id})" stroke-width="2" stroke-dasharray={memoryDash(memory.slot).join()} /></svg>
+            <input class="nm" type="text" aria-label={`Name of ${own}`} value={own} onchange={(event) => {
+              measure.renameMemory(stream, memory, event.currentTarget.value);
+              event.currentTarget.value = memoryName(memory.trace, memory.slot, traces, channels, measure.memoriesOf(stream));
+            }} />
+            <span class="st">{memoryTime(memory.frame)}</span>
           </span>
           <span class="sp">
-            <button class="quiet" aria-label={`Save the memory of ${name}`} onclick={() => void measure.save(stream, trace.id, `${name} mem`)}>Save</button>
-            <input type="checkbox" class="switch" aria-label={`Show the memory of ${name}`} checked={measure.shownMemories(stream).includes(trace.id)} onchange={() => measure.toggleShow(stream, trace.id)} />
-            <button class="trash" aria-label={`Clear the memory of ${name}`} title="Clear the memory" onclick={() => void measure.clear(stream, trace.id)}></button>
+            <button class="quiet" aria-label={`Save ${own}`} onclick={() => void measure.save(stream, memory, own)}>Save</button>
+            <input type="checkbox" class="switch" aria-label={`Show ${own}`} checked={memory.shown} onchange={(event) => measure.patchMemory(stream, memory, { shown: event.currentTarget.checked })} />
+            <button class="trash" aria-label={`Clear ${own}`} title="Clear the memory" onclick={() => void measure.clear(stream, [memory])}></button>
           </span>
         </div>
       </div>
-    {/if}
+    {/each}
   {/each}
   {#each missing as entry (entry.channel)}
     <div class="sect off" data-unmeasured={entry.channel}>
@@ -355,9 +387,35 @@
   }
   .dash {
     flex: none;
-    width: 0.7em;
+    width: 1.5em;
     align-self: center;
-    border-top: 2px dashed;
+  }
+  .math {
+    grid-column: 2 / 4;
+    display: flex;
+    gap: var(--gap);
+  }
+  .math select {
+    text-align: left;
+  }
+  .math select:not(:last-child) {
+    flex: none;
+    width: 3rem;
+  }
+  input.nm {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 0 2px;
+    border-color: transparent;
+    background: none;
+  }
+  input.nm:hover,
+  input.nm:focus {
+    border-color: var(--border-control);
+  }
+  .load.full {
+    opacity: 0.5;
+    cursor: default;
   }
   .message {
     color: var(--danger);

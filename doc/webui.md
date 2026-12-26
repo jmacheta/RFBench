@@ -204,11 +204,12 @@ them per device address for one server run, and a page that opens the device sen
 
 - **Traces** (`lib/traces.ts`): one row per line on the plots, with a show switch. Every channel of the stream has one: `S11`, or `Trace 1`
   with the channel's label. It opens to the device's own mode, detector and count where there are any, or else layer 2's
-  mode, then math and, on S-parameters, smoothing. A channel that is off is a grey row whose switch turns it on.
+  mode, then math (an operation and a trace or memory), offset and, on S-parameters, smoothing. A channel that is off is a grey row whose switch turns it on.
   - **+ Add trace** adds a derived trace of any channel (an average of the first one until changed; up to 12); only these
     can be deleted.
-  - **Store memory** and **Load…** give the trace its memory, a dashed line of the same colour with a row below the
-    trace: store time, save, show, clear. A trace shown relative to its memory (math) hides the memory's line.
+  - **Store memory** and **Load…** fill the next free of the trace's four memories: a line of the same colour with a dash
+    of its own and a row below the trace: name (kept by the page, also the file's), store time, save, show, clear. A
+    trace that shows its math hides its memories' lines.
   - **Restart traces** (average and hold); **Normalise** on a device whose generator output is on.
   - **Time domain** (`src/TimeDomainControls.svelte`), on S-parameters: mode, window, start, stop, points, velocity
     factor, fault threshold, gate; typed in metres while the Time domain view shows distance.

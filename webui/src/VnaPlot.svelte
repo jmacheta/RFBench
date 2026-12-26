@@ -16,14 +16,14 @@
   import { cornerRows, failingOf, frameX, measureOfFrame, placeMarker, plotX, sampleLimitLine, speed_of_light, timeDomainNotice, worstLimit, writableParameter, type MeasureHeader, type Readout, type TimeDomainReadout } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
   import { levelsOfChannel } from "./lib/menu";
-  import { cursorTags } from "./lib/cursor_tags";
+  import { cursorTags, drawLineNames } from "./lib/cursor_tags";
   import { keyAction, key_help, type KeyContext } from "./lib/keys";
   import { plot_padding_right } from "./lib/waterfall";
   import { formatQuantity, levelText, numberText, readoutText } from "./lib/format";
   import type { DecodedFrame } from "./lib/protocol";
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
-  import { drawnMemories, drawnTraces, markerTraceNo, nameOf, traceOfMarker } from "./lib/traces";
+  import { drawnMemories, drawnTraces, holds, markerTraceNo, memoryDash, memoryName, nameOf, traceOfMarker } from "./lib/traces";
   import { buildLines, delayRange, isTransmission, magnitudeDb, memoryLines as linesOfMemory, roundedRange, markersOnChannel, tileChannels, timeAxis, timeResponse, type Format, type Line } from "./lib/vna";
 
   let {
@@ -95,7 +95,7 @@
       return held;
     }
     return markersOnChannel(held, only, (id) => measure.of(streamId).markers.find((marker) => marker.id === id)?.reference, (readout) => {
-      const index = readout.memory === true ? -1 : (frame?.channels.findIndex((candidate) => candidate.id === only && candidate.complex) ?? -1);
+      const index = readout.memory !== undefined ? -1 : (frame?.channels.findIndex((candidate) => candidate.id === only && candidate.complex) ?? -1);
       return frame === null || index < 0 ? null : { xs: axisValues(frame.header.x), values: frame.channels[index].values, delay: measureOfFrame(frame)?.delay?.[index] };
     });
   });
@@ -332,14 +332,14 @@
       const scaled = scaleFrequency(hz, current.header.x.unit ?? "");
       xValues = Float64Array.from(scaled.values);
       xUnit = scaled.unit;
-      const drawn = drawnMemories(measure.files[streamId] ?? {}, measure.shownMemories(streamId), current, traces, channels).filter((memory) => shown.includes(memory.source));
+      const drawn = drawnMemories(measure.memoriesOf(streamId), current, traces, channels).filter((memory) => shown.includes(memory.source));
       el.dataset.memory = drawn.map((memory) => memory.name).join(",");
       markerPoints = readouts.flatMap((readout) => {
         if (!readout.found || readout.x === undefined || !shown.includes(readout.channel)) {
           return [];
         }
-        const setting = readout.memory === true ? measure.of(streamId).markers.find((marker) => marker.id === readout.id) : undefined;
-        if (readout.memory === true && !drawn.some((memory) => setting !== undefined && memory.id === markerTraceNo(setting, channels))) {
+        const setting = measure.of(streamId).markers.find((marker) => marker.id === readout.id);
+        if (readout.memory !== undefined && !drawn.some((memory) => holds(memory, setting, channels))) {
           return [];
         }
         return [{ id: readout.id, x: plotX(readout.x, xUnit) }];
@@ -347,7 +347,7 @@
       lines = buildLines(current, hz, format, live, unwrap, header?.delay ?? null, header?.unwrap ?? null);
       memoryLines = drawn.flatMap((memory) => linesOfMemory(memory, hz, format, unwrap));
       memoryNames = drawn.flatMap((memory) => {
-        const line = memoryLines.find((candidate) => candidate.trace === memory.id);
+        const line = memoryLines.find((candidate) => candidate.memory === memory);
         return line === undefined ? [] : [{ name: memory.name, x: xValues[line.values.length - 1] ?? 0, y: line.values[line.values.length - 1] ?? 0 }];
       });
       limitArt = limitArtOf(current);
@@ -459,9 +459,8 @@
       stream,
       parts: [{ caption: names, height: 400, draw: (width, height) => plotPicture(plotOptions, plotData(), plot, { width, height }, edge()) }],
       traces: drawn.map((line) => {
-        const stored = line.dashed === true ? measure.fileOf(streamId, line.trace) : undefined;
         const source = traces.find((trace) => trace.id === line.trace)?.source ?? "";
-        return stored !== undefined ? memoryTrace(line.label, stored, colorOf(line)) : { name: line.label, color: colorOf(line), ...channelText(current, schema, source, line.trace) };
+        return line.memory !== undefined ? memoryTrace(line.label, line.memory, colorOf(line)) : { name: line.label, color: colorOf(line), ...channelText(current, schema, source, line.trace) };
       }),
       markers: format === "time" ? [] : cornerRows(readouts, current.header.x.unit ?? "", "", frameStep(current), format).map((row, at) => ({ row, on: markerPlace(readouts[at]) })),
       facts,
@@ -471,7 +470,7 @@
   function markerPlace(readout: Readout): string {
     const setting = measure.of(streamId).markers.find((marker) => marker.id === readout.id);
     const name = setting === undefined || readout.channel !== measure.of(streamId).traces.find((trace) => trace.id === markerTraceNo(setting, channels))?.source ? readout.channel.toUpperCase() : nameOf(markerTraceNo(setting, channels), measure.of(streamId).traces, channels);
-    return readout.memory === true ? `${name} mem` : name;
+    return readout.memory === undefined || setting === undefined ? name : memoryName(markerTraceNo(setting, channels), readout.memory, measure.of(streamId).traces, channels, measure.memoriesOf(streamId));
   }
 
   function setRange(scale: "y" | "y2", range: Range | "auto" | null): void {
@@ -743,7 +742,7 @@
           },
         }),
       ],
-      series: [{}, ...drawn.map((line) => ({ label: line.label, scale: line.scale, stroke: cssColor(colorOf(line), "#0057b8"), width: 1.5, ...(line.dashed === true ? { dash: [4, 4] } : {}) }))],
+      series: [{}, ...drawn.map((line) => ({ label: line.label, scale: line.scale, stroke: cssColor(colorOf(line), "#0057b8"), width: 1.5, ...(line.memory === undefined ? {} : { dash: memoryDash(line.memory.slot) }) }))],
       axes,
       hooks: {
         draw: [drawLimitArt, drawTimeArt, drawMarkers, drawClip],
@@ -891,15 +890,7 @@
     ctx.font = `${11 * ratio}px ${plot_font}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
-    ctx.textAlign = "right";
-    for (const name of memoryNames) {
-      const cx = u.valToPos(name.x, "x", true);
-      const cy = u.valToPos(name.y, "y", true);
-      if (Number.isFinite(cx) && Number.isFinite(cy)) {
-        ctx.fillText(name.name, cx, Math.max(cy - 14 * ratio, u.bbox.top + 2 * ratio));
-      }
-    }
-    ctx.textAlign = "center";
+    drawLineNames(u, memoryNames);
     // A name under the readout corner moves below it.
     const canvas = ctx.canvas.getBoundingClientRect();
     const box = drawingPicture() ? undefined : container?.parentElement?.querySelector(".rocorner")?.getBoundingClientRect();

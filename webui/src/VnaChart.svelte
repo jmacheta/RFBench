@@ -13,11 +13,12 @@
   import { measureOf } from "./lib/measure.svelte";
   import { levelsOfChannel } from "./lib/menu";
   import { keyAction, key_help, type KeyContext } from "./lib/keys";
+  import { spreadTags, tag_height } from "./lib/cursor_tags";
   import { numberText, pointSpacing, readoutText } from "./lib/format";
   import type { DecodedFrame } from "./lib/protocol";
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
-  import { drawnMemories, drawnTraces, markerTraceNo, traceOfMarker } from "./lib/traces";
+  import { drawnMemories, drawnTraces, holds, memoryDash, traceOfMarker, type DrawnMemory } from "./lib/traces";
   import { gammaOf, impedance, markersOnChannel, nearestPoint, reactanceCircle, reference_impedance, resistanceCircle, smith_grid, tileChannels } from "./lib/vna";
 
   let {
@@ -60,7 +61,7 @@
     id: number;
     name: string;
     values: Float32Array;
-    stored: DecodedFrame | null; // a memory's file
+    stored: DrawnMemory | null;
   }
   const lines = $derived.by((): PlaneLine[] => {
     const current = frame;
@@ -69,10 +70,10 @@
     }
     const traces = measure.of(streamId).traces;
     const live = drawnTraces(current, traces, measure.hidden[streamId] ?? [], channels).filter((trace) => trace.source === channel && current.channels[trace.index].complex);
-    const stored = drawnMemories(measure.files[streamId] ?? {}, measure.shownMemories(streamId), current, traces, channels).filter((memory) => memory.source === channel);
+    const stored = drawnMemories(measure.memoriesOf(streamId), current, traces, channels).filter((memory) => memory.source === channel);
     return [
       ...live.map(({ id, name, index }) => ({ id, name, values: current.channels[index].values, stored: null })),
-      ...stored.map(({ id, name, frame: file }) => ({ id, name, values: file.channels[0].values, stored: file })),
+      ...stored.map((memory) => ({ id: memory.id, name: memory.name, values: memory.frame.channels[0].values, stored: memory })),
     ];
   });
   const values = $derived(lines.find((line) => line.stored === null)?.values ?? null);
@@ -85,7 +86,7 @@
   const smithReadout = $derived(typeof settings.readout === "string" && settings.readout in smith_readouts ? settings.readout : "smith");
   const readouts = $derived(
     markersOnChannel(measureOfFrame(frame)?.markers ?? [], channel, (id) => measure.of(streamId).markers.find((marker) => marker.id === id)?.reference, (readout) => {
-      const index = readout.memory === true ? -1 : (frame?.channels.findIndex((candidate) => candidate.id === channel && candidate.complex) ?? -1);
+      const index = readout.memory !== undefined ? -1 : (frame?.channels.findIndex((candidate) => candidate.id === channel && candidate.complex) ?? -1);
       return frame === null || index < 0 ? null : { xs: axisValues(frame.header.x), values: frame.channels[index].values, delay: measureOfFrame(frame)?.delay?.[index] };
     }),
   );
@@ -132,7 +133,7 @@
         return [];
       }
       const setting = measure.of(streamId).markers.find((marker) => marker.id === readout.id);
-      if (readout.memory === true && !lines.some((line) => line.stored !== null && setting !== undefined && line.id === markerTraceNo(setting, channels))) {
+      if (readout.memory !== undefined && !lines.some((line) => line.stored !== null && holds(line.stored, setting, channels))) {
         return [];
       }
       return [{ id: readout.id, re: y.re, im: y.im }];
@@ -287,10 +288,12 @@
       ctx.clip();
     }
     ctx.lineWidth = 1.5;
+    const starts: { name: string; color: string; x: number; y: number }[] = [];
     for (const line of drawn) {
       const [x0, y0] = [cx + line.values[0] * unit, cy - line.values[1] * unit];
-      ctx.strokeStyle = ctx.fillStyle = cssColor(`--uplot-trace-${line.id}`, "#0057b8");
-      ctx.setLineDash(line.stored === null ? [] : [4, 4]);
+      const color = cssColor(`--uplot-trace-${line.id}`, "#0057b8");
+      ctx.strokeStyle = ctx.fillStyle = color;
+      ctx.setLineDash(line.stored === null ? [] : memoryDash(line.stored.slot));
       ctx.beginPath();
       ctx.moveTo(x0, y0);
       for (let index = 2; index + 1 < line.values.length; index += 2) {
@@ -304,11 +307,16 @@
         ctx.arc(x0, y0, 3, 0, 2 * Math.PI);
         ctx.fill();
       }
-      if (drawn.length > 1) {
-        ctx.textAlign = "left";
-        ctx.textBaseline = "bottom";
-        ctx.fillText(line.name, x0 + 4, y0 - 4);
+      if (Number.isFinite(x0 + y0)) {
+        starts.push({ name: line.name, color, x: x0 + 4, y: y0 - 4 - tag_height });
       }
+    }
+    const tops = spreadTags(starts.map(({ y }) => y), area.height);
+    ctx.textAlign = "left";
+    ctx.textBaseline = "bottom";
+    for (const [at, { name, color, x }] of starts.length > 1 ? starts.entries() : []) {
+      ctx.fillStyle = color;
+      ctx.fillText(name, x, tops[at] + tag_height);
     }
     if (marked >= 0 && marked < trace.length / 2) {
       ctx.strokeStyle = axis;

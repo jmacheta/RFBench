@@ -47,8 +47,7 @@ function spectrumInput(frame: DecodedFrame, overrides: Partial<CsvInput> = {}): 
     channels: ["trace[1]"],
     traces: [{ id: 1, source: "trace[1]", mode: "clear_write" }],
     hidden: [],
-    files: {},
-    shownMemories: [],
+    memories: [],
     settings: {},
     unwrap: false,
     timeDb: false,
@@ -56,6 +55,8 @@ function spectrumInput(frame: DecodedFrame, overrides: Partial<CsvInput> = {}): 
     ...overrides,
   };
 }
+
+const stored = (trace: number, frame: DecodedFrame, slot = 1, name = "") => ({ trace, slot, name, frame, shown: true });
 
 function vnaInput(frame: DecodedFrame, overrides: Partial<CsvInput> = {}): CsvInput {
   return {
@@ -66,8 +67,7 @@ function vnaInput(frame: DecodedFrame, overrides: Partial<CsvInput> = {}): CsvIn
     channels: [],
     traces: [{ id: 1, source: "s11", mode: "clear_write" }],
     hidden: [],
-    files: {},
-    shownMemories: [],
+    memories: [],
     settings: {},
     unwrap: false,
     timeDb: false,
@@ -181,14 +181,14 @@ describe("tileCsvText on a spectrum tile", () => {
   });
 
   const two_traces = { traces: [1, 2].map((id) => ({ id, source: `trace[${id}]`, mode: "clear_write" as const, average_count: 10, count: 1, sweeps: 1 })) };
-  const two_channels = { channels: ["trace[1]", "trace[2]"], traces: [1, 2].map((id) => ({ id, source: `trace[${id}]`, mode: "clear_write" as const, ...(id === 1 ? { math: "MEM" } : {}) })), shownMemories: [1, 2] };
+  const two_channels = { channels: ["trace[1]", "trace[2]"], traces: [1, 2].map((id) => ({ id, source: `trace[${id}]`, mode: "clear_write" as const, ...(id === 1 ? { math: "-T1M1" } : {}) })) };
 
   it("adds a column for each shown memory, without the ones on another axis", () => {
     const grid = { start: 0, stop: 2, count: 2, unit: "Hz" };
     const live = makeFrame(grid, [real("trace[1]", "dBm", [-40, -41]), real("trace[2]", "dBm", [-50, -51])], two_traces);
-    const files = { 1: makeFrame({ ...grid, stop: 3 }, [real("trace[1]", "dBm", [-20, -21])]), 2: makeFrame(grid, [real("trace[2]", "dBm", [-30, -31])]) };
-    const text = tileCsvText(spectrumInput(live, { ...two_channels, files }));
-    expect(text).toContain("frequency_Hz,T1_dBm,T2_dBm,T2 mem_dBm");
+    const memories = [stored(1, makeFrame({ ...grid, stop: 3 }, [real("trace[1]", "dBm", [-20, -21])])), stored(2, makeFrame(grid, [real("trace[2]", "dBm", [-30, -31])]), 3), { ...stored(2, makeFrame(grid, [real("trace[2]", "dBm", [-1, -1])]), 4), shown: false }];
+    const text = tileCsvText(spectrumInput(live, { ...two_channels, memories }));
+    expect(text).toContain("frequency_Hz,T1_dBm,T2_dBm,T2 mem 3_dBm");
     expect(dataRows(text)).toEqual([
       ["0", "-40", "-50", "-30"],
       ["2", "-41", "-51", "-31"],
@@ -198,10 +198,10 @@ describe("tileCsvText on a spectrum tile", () => {
   it("leaves out the memory a trace is divided by, unless the math does not apply", () => {
     const grid = { start: 0, stop: 2, count: 2, unit: "Hz" };
     const channels = [real("trace[1]", "dB", [0, 1]), real("trace[2]", "dBm", [-50, -51])];
-    const files = { 1: makeFrame(grid, [real("trace[1]", "dBm", [-40, -42])]) };
+    const memories = [stored(1, makeFrame(grid, [real("trace[1]", "dBm", [-40, -42])]))];
     const header = (reason?: string) => ({ traces: two_traces.traces.map((entry) => (entry.id === 1 && reason !== undefined ? { ...entry, math_reason: reason } : entry)) });
-    expect(allRows(tileCsvText(spectrumInput(makeFrame(grid, channels, header()), { ...two_channels, files })))[0]).toEqual(["frequency_Hz", "T1_dB", "T2_dBm"]);
-    expect(allRows(tileCsvText(spectrumInput(makeFrame(grid, channels, header("the axes differ")), { ...two_channels, files })))[0]).toEqual(["frequency_Hz", "T1_dB", "T2_dBm", "T1 mem_dBm"]);
+    expect(allRows(tileCsvText(spectrumInput(makeFrame(grid, channels, header()), { ...two_channels, memories })))[0]).toEqual(["frequency_Hz", "T1_dB", "T2_dBm"]);
+    expect(allRows(tileCsvText(spectrumInput(makeFrame(grid, channels, header("the axes differ")), { ...two_channels, memories })))[0]).toEqual(["frequency_Hz", "T1_dB", "T2_dBm", "T1 mem 1_dBm"]);
   });
 
   it("keeps the comment block intact when a provenance value carries a newline", () => {
@@ -307,12 +307,11 @@ describe("tileCsvText on a VNA tile", () => {
         view: "vna_smith",
         channels: ["s11", "s21"],
         traces: [{ id: 1, source: "s11", mode: "clear_write" }, { id: 2, source: "s21", mode: "clear_write" }, { id: 5, source: "s11", mode: "average", count: 16 }],
-        files: { 1: makeFrame(axis, [complexChannel("s11", [0.5, 0.5])]), 2: makeFrame(axis, [complexChannel("s21", [1, 0])]) },
-        shownMemories: [1, 2],
+        memories: [stored(1, makeFrame(axis, [complexChannel("s11", [0.5, 0.5])]), 1, "Open"), stored(2, makeFrame(axis, [complexChannel("s21", [1, 0])]))],
       }),
     );
     const rows = allRows(text);
-    expect(rows[0]).toEqual(["frequency_Hz", "S11_re", "S11_im", "S11 avg 16_re", "S11 avg 16_im", "S11 mem_re", "S11 mem_im"]);
+    expect(rows[0]).toEqual(["frequency_Hz", "S11_re", "S11_im", "S11 avg 16_re", "S11 avg 16_im", "Open_re", "Open_im"]);
     expect(rows[1]).toEqual(["1000000000", "1", "0", "0.25", "0", "0.5", "0.5"]);
   });
 
@@ -361,8 +360,8 @@ describe("tileCsvText on a VNA tile", () => {
     const mag05 = String(10 * Math.log10(0.25));
     const live = makeFrame(axis, [complexChannel("s11", [1, 0, 0.5, 0])]);
     const memory = makeFrame(axis, [complexChannel("s11", [0.5, 0, 1, 0])]);
-    const text = tileCsvText(vnaInput(live, { channels: ["s11"], files: { 1: memory }, shownMemories: [1] }));
-    expect(allRows(text)[0]).toEqual(["frequency_Hz", "S11_dB", "S11 mem_dB"]);
+    const text = tileCsvText(vnaInput(live, { channels: ["s11"], memories: [stored(1, memory)] }));
+    expect(allRows(text)[0]).toEqual(["frequency_Hz", "S11_dB", "S11 mem 1_dB"]);
     expect(dataRows(text)).toEqual([
       ["1000000000", "0", mag05],
       ["2000000000", mag05, "0"],
@@ -429,7 +428,7 @@ describe("the processing lines", () => {
     const s11 = (more: object) => processingLines({ traces: [{ id: 1, source: "s11", mode: "clear_write", count: 10, ...more }] }, {}, ["s11"]);
     expect(s11({})).toEqual([]);
     expect(s11({ mode: "average", count: 7 })).toEqual(["! S11 averaging 7"]);
-    expect(s11({ mode: "max_hold", math: "MEM", smoothing: 20 })).toEqual(["! S11 max_hold, math ÷ memory, smoothing 20 %"]);
+    expect(s11({ mode: "max_hold", math: "/T1M1", offset: -3, smoothing: 20 })).toEqual(["! S11 max_hold, math ÷ S11 mem 1, offset -3 dB, smoothing 20 %"]);
   });
 
   it("names the exported traces only: no derived one, none of another channel", () => {

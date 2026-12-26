@@ -52,20 +52,20 @@ describe("the drawn lines", () => {
   });
   it("have the memories that fit the axis and the unit", () => {
     const file = frame(["trace[1]"], null);
-    const drawn = (math: string, reason?: string) => drawnMemories({ 1: file }, [1], frame(["trace[1]"], [entry(1, "trace[1]", reason)]), [plain(1, "trace[1]", { math })], spectrum).map((memory) => memory.name);
-    expect(drawn("")).toEqual(["T1 mem"]);
-    expect(drawn("MEM")).toEqual([]);
-    expect(drawn("MEM", "the axes differ")).toEqual(["T1 mem"]);
-    expect(drawnMemories({ 1: file }, [], frame(["trace[1]"], null), [plain(1, "trace[1]")], spectrum)).toEqual([]);
+    const drawn = (math: string, reason?: string) => drawnMemories([{ trace: 1, slot: 1, name: "", frame: file, shown: true }, { trace: 1, slot: 2, name: "Through", frame: file, shown: true }], frame(["trace[1]"], [entry(1, "trace[1]", reason)]), [plain(1, "trace[1]", { math })], spectrum).map((memory) => memory.name);
+    expect(drawn("")).toEqual(["T1 mem 1", "Through"]);
+    expect(drawn("-T1M1")).toEqual([]);
+    expect(drawn("-T1M1", "the axes differ")).toEqual(["T1 mem 1", "Through"]);
+    expect(drawnMemories([{ trace: 1, slot: 1, name: "", frame: file, shown: false }], frame(["trace[1]"], null), [plain(1, "trace[1]")], spectrum)).toEqual([]);
   });
 });
 
 it("puts a marker on a trace or its memory", () => {
   const markers = [{ id: "M1", kind: "peak" as const, channel: "s21" }, { id: "M2", kind: "peak" as const }];
   expect(markers.map((marker) => markerTraceNo(marker, ["s11", "s21"]))).toEqual([2, 1]);
-  const moved = setMarkerTrace(markers, "M1", 5, true);
-  expect(moved).toEqual([{ id: "M1", kind: "peak", channel: undefined, trace_no: 5, memory: true }, markers[1]]);
-  expect(setMarkerTrace(moved, "M1", 1, false)[0].memory).toBeUndefined();
+  const moved = setMarkerTrace(markers, "M1", 5, 3);
+  expect(moved).toEqual([{ id: "M1", kind: "peak", channel: undefined, trace_no: 5, memory: 3 }, markers[1]]);
+  expect(setMarkerTrace(moved, "M1", 1, 0)[0].memory).toBeUndefined();
 });
 
 it("offers the switch of a device trace that is off, and none where a channel is no trace", () => {
@@ -99,11 +99,11 @@ describe("a trace's summary", () => {
     expect(traceSummary(plain(1, "trace[1]"), [], spectrum, schema, values)).toBe("Average 5, Positive peak");
     expect(traceSummary(plain(3, "trace[1]", { mode: "average", count: 20 }), [], spectrum, schema, values)).toBe("Average 20");
     expect(traceSummary(average, [], ["s11"], null, {})).toBe("");
-    expect(traceSummary(plain(1, "s11", { math: "MEM", smoothing: 2 }), [], ["s11"], null, {})).toBe("Clear/write, ÷ memory, smoothed 2 %");
+    expect(traceSummary(plain(1, "s11", { math: "/T1M1", offset: -3, smoothing: 2 }), [plain(1, "s11")], ["s11"], null, {})).toBe("Clear/write, ÷ S11 mem 1, −3 dB, smoothed 2 %");
   });
-  it("names the other trace of a math", () => {
-    const label = (math: string, complex: boolean) => mathLabel(math, complex, (id) => `T${id}`);
-    expect(["", "MEM", "T2", "+T2"].map((math) => label(math, false))).toEqual(["None", "− memory", "− T2", "+ T2"]);
-    expect(["MEM", "T2"].map((math) => label(math, true))).toEqual(["÷ memory", "÷ T2"]);
+  it("names the other side of a math", () => {
+    const memories = [{ trace: 2, slot: 3, name: "Filter", frame: {} as DecodedFrame, shown: true }];
+    const label = (math: string) => mathLabel(math, [], ["trace[1]", "trace[2]"], memories);
+    expect(["", "-T2", "+T2M1", "*T2M3", "/T12", "MEM", "T2", "-T2M"].map(label)).toEqual(["", "− T2", "+ T2 mem 1", "× Filter", "÷ T12", "", "", ""]);
   });
 });

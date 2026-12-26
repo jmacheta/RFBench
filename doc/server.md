@@ -258,7 +258,7 @@ the server.
   the same run record; the `frame` event queues its raw IQ and corrects dBFS frames, computed ones included, ahead of
   layer 2.
 - **Layer 2.** Each `DeviceEntry` holds, under the mutex, a `measure::Processor` per (client, stream) with settings (the
-  state of the traces) and a `measure::Memory` per (client, stream): a memory per trace and the last processed frame,
+  state of the traces) and a `measure::Memory` per (client, stream): four memories per trace and the last processed frame,
   created by the first frame delivered or the first `measure.load`. Both drop on unwatch or disconnect. The `frame`
   event runs the processors on the runner thread and encodes a frame per processed client; the raw frame is encoded
   once, only when needed. The entry keeps the last raw frame per stream for the `measure.load` checks.

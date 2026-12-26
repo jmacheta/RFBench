@@ -1294,6 +1294,7 @@ TEST_F(Server, MeasureSetRefusesSettingsThatBreakARule) {
       {{"device", device}, {"stream", "spectrum"}, {"markers", nlohmann::json::array({{{"id", "m1"}, {"kind", "peak"}, {"track", "no"}}})}},
       {{"device", device}, {"stream", "spectrum"}, {"excursion", -1.0}},
       {{"device", device}, {"stream", "spectrum"}, {"traces", nlohmann::json::array({{{"id", 1}, {"math", "M1"}}})}},
+      {{"device", device}, {"stream", "spectrum"}, {"traces", nlohmann::json::array({{{"id", 1}, {"offset", 201.0}}})}},
       {{"device", device}, {"stream", "spectrum"}, {"traces", nlohmann::json::array({{{"id", 1}, {"smoothing", 101.0}}})}},
       {{"device", device}, {"stream", "spectrum"}, {"delay_aperture", 0}},
       {{"device", device}, {"stream", "spectrum"}, {"delay_aperture", 4.0}, {"delay_aperture_unit", "points"}},
@@ -2133,7 +2134,7 @@ TEST_F(Server, MeasureStoreClearSaveLoadRoundTrip) {
   auto const emptied = wait_answer(*manager, client, 85);
   ASSERT_TRUE(emptied.has_value());
   EXPECT_EQ((*emptied)["error"]["code"], "bad_request");
-  EXPECT_EQ((*emptied)["error"]["message"], "trace 1 has no memory");
+  EXPECT_EQ((*emptied)["error"]["message"], "trace 1 has no memory 1");
 }
 
 TEST_F(Server, MeasureLoadRefusesAMalformedOrMismatchedFile) {
@@ -2166,11 +2167,12 @@ TEST_F(Server, MeasureMathReplacesTheChannelsAndAMarkerCanSitOnAMemory) {
   ASSERT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &) { return true; }).has_value());
   manager->request(client, request(90, "measure.store", {{"device", device}, {"stream", "spectrum"}}));
   ASSERT_TRUE(wait_answer(*manager, client, 90).has_value());
-  nlohmann::json const markers = nlohmann::json::array({{{"id", "m1"}, {"kind", "peak"}, {"memory", true}}});
+  nlohmann::json const markers = nlohmann::json::array({{{"id", "m1"}, {"kind", "peak"}, {"memory", 1}}});
   manager->request(
       client,
-      request(91, "measure.set",
-              {{"device", device}, {"stream", "spectrum"}, {"traces", nlohmann::json::array({{{"id", 1}, {"math", "MEM"}}})}, {"markers", markers}}));
+      request(
+          91, "measure.set",
+          {{"device", device}, {"stream", "spectrum"}, {"traces", nlohmann::json::array({{{"id", 1}, {"math", "-T1M1"}}})}, {"markers", markers}}));
   ASSERT_TRUE(wait_answer(*manager, client, 91).has_value());
   auto const header =
       wait_frame(*manager, client, [](nlohmann::json const &head) { return head.contains("measure") && !head["measure"]["markers"].empty(); });
@@ -2178,7 +2180,7 @@ TEST_F(Server, MeasureMathReplacesTheChannelsAndAMarkerCanSitOnAMemory) {
   auto const &measure = (*header)["measure"];
   EXPECT_FALSE(measure["traces"][0].contains("math_reason"));
   EXPECT_EQ((*header)["channels"][0]["unit"], "dB");
-  EXPECT_EQ(measure["markers"][0]["memory"], true);
+  EXPECT_EQ(measure["markers"][0]["memory"], 1);
   EXPECT_TRUE(measure["markers"][0]["found"].get<bool>());
 }
 
@@ -2320,6 +2322,18 @@ TEST_F(Server, MeasureStoreFromATraceRecordsItsMode) {
   auto const saved = wait_answer(*manager, client, id);
   ASSERT_TRUE(saved.has_value());
   EXPECT_EQ((*saved)["result"]["file"], (*stored)["result"]["file"]);
+  auto const third = [&](std::string const &method, nlohmann::json extra) {
+    nlohmann::json params{{"device", device}, {"stream", "spectrum"}, {"trace", 2}, {"memory", 3}};
+    params.update(extra);
+    manager->request(client, request(++id, method, params));
+    return wait_answer(*manager, client, id).value_or(nlohmann::json::object());
+  };
+  EXPECT_EQ(third("measure.save", nlohmann::json::object())["error"]["message"], "trace 2 has no memory 3");
+  EXPECT_EQ(third("measure.load", {{"file", (*stored)["result"]["file"]}})["result"]["file"], (*stored)["result"]["file"]);
+  EXPECT_TRUE(third("measure.clear", {{"memory", 1}}).contains("result"));
+  EXPECT_EQ(third("measure.save", nlohmann::json::object())["result"]["file"], (*stored)["result"]["file"]);
+  EXPECT_EQ(third("measure.save", {{"memory", 1}})["error"]["message"], "trace 2 has no memory 1");
+  EXPECT_EQ(third("measure.save", {{"memory", 5}})["error"]["message"], "memory is not within 1-4");
 }
 
 std::vector<float> channel_levels(std::string const &bytes, std::size_t channel) {
@@ -2459,7 +2473,7 @@ TEST_F(Server, MeasureSetParsesTraceMathAndAnswersTheEffectiveTraces) {
   ASSERT_FALSE(device.empty());
   watch(client, device);
   nlohmann::json const traces = nlohmann::json::array(
-      {{{"id", 1}, {"mode", "average"}, {"count", 4}}, {{"id", 2}, {"source", "trace[1]"}, {"mode", "average"}, {"count", 4}, {"math", "T1"}}});
+      {{{"id", 1}, {"mode", "average"}, {"count", 4}}, {{"id", 2}, {"source", "trace[1]"}, {"mode", "average"}, {"count", 4}, {"math", "-T1"}}});
   manager->request(client, request(140, "measure.set", {{"device", device}, {"stream", "spectrum"}, {"traces", traces}}));
   auto const answer = wait_answer(*manager, client, 140);
   ASSERT_TRUE(answer.has_value());
@@ -2479,7 +2493,7 @@ TEST_F(Server, MeasureSetRefusesTraceMathThatNamesItsOwnTrace) {
   manager->request(
       client,
       request(141, "measure.set",
-              {{"device", device}, {"stream", "spectrum"}, {"traces", nlohmann::json::array({{{"id", 1}, {"mode", "average"}, {"math", "T1"}}})}}));
+              {{"device", device}, {"stream", "spectrum"}, {"traces", nlohmann::json::array({{{"id", 1}, {"mode", "average"}, {"math", "-T1"}}})}}));
   auto const answer = wait_answer(*manager, client, 141);
   ASSERT_TRUE(answer.has_value());
   ASSERT_TRUE(answer->contains("error")) << answer->dump();
@@ -3459,7 +3473,7 @@ TEST_F(Server, MeasureSetNamesTheRuleASettingBreaks) {
   }
   std::vector<std::pair<std::string, std::string>> const refused{
       {R"({"markers":[{"id":"m1","kind":"x"}]})", "marker m1: an x or noise marker needs x"},
-      {R"({"markers":[{"id":"m1","kind":"peak","memory":"yes"}]})", "a marker must be an object with the marker fields"},
+      {R"({"markers":[{"id":"m1","kind":"peak","memory":"yes"}]})", "marker m1: memory is not within 0-4"},
       {R"({"markers":[{"id":"m1","kind":"next_peak","of":"m0"}]})", "marker m1: of names no earlier marker"},
       {R"({"markers":[{"id":"m1","kind":"peak"},{"id":"m2","kind":"ndb","of":"m1","db":0}]})", "marker m2: db is not a number above 0"},
       {R"({"delay_aperture":2,"delay_aperture_unit":"MHz"})", "delay_aperture_unit is not pts or hz"},
@@ -3985,7 +3999,7 @@ void key_paths(nlohmann::json const &json, std::string const &prefix, std::set<s
 // Every key the server reads; a new key goes here.
 nlohmann::json full_settings() {
   return nlohmann::json::parse(R"json({
-    "traces": [{"id": 1, "source": "s11", "mode": "average", "count": 4, "math": "MEM", "smoothing": 1}],
+    "traces": [{"id": 1, "source": "s11", "mode": "average", "count": 4, "math": "/T1M1", "offset": 0.5, "smoothing": 1}],
     "trace_mode": "average",
     "average_count": 4,
     "excursion": 6,
@@ -3998,7 +4012,7 @@ nlohmann::json full_settings() {
                     "int_start": 1, "int_stop": 2, "reference": "peak", "margin": 6, "exclude": 1,
                     "segments": [{"start": 1, "stop": 2, "side": "both", "dbc": -30, "dbm": 0, "ibw": 0}],
                     "ranges": [{"start": 1, "stop": 2, "limit": -40}]},
-    "markers": [{"id": "M1", "kind": "x", "channel": "s11", "memory": true, "of": "M1", "reference": "M1", "x": 1, "db": 3,
+    "markers": [{"id": "M1", "kind": "x", "channel": "s11", "memory": 2, "of": "M1", "reference": "M1", "x": 1, "db": 3,
                  "track": true, "enabled": true, "trace_no": 1}],
     "limits": [{"id": "L1", "kind": "upper", "interp": "lin", "format": "logmag", "name": "l", "unit": "dB", "channel": "s11",
                 "reference": "M1", "relative": true, "points": [{"x": 1, "y": 1}], "trace_no": 1}],
@@ -4050,7 +4064,7 @@ std::set<std::string> result_keys() {
     result.traces = {{.id = 1, .source = "s11", .math_reason = "why"}};
     result.device_trace_mode = "max_hold";
     // NOLINTBEGIN(clang-diagnostic-missing-designated-field-initializers): the rest keep their defaults
-    measure::Readout marker{.id = "M1", .channel = "s11", .memory = true, .unit = "dB", .found = true, .y = {}};
+    measure::Readout marker{.id = "M1", .channel = "s11", .memory = 2, .unit = "dB", .found = true, .y = {}};
     marker.y = 1.0;
     marker.formats = measure::PointFormats{};
     marker.dx = marker.dy = marker.left = marker.right = marker.noise = 1.0;

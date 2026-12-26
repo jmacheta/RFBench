@@ -44,7 +44,10 @@ Parsed<measure::TraceSpec> parse_trace(Fields const &json, std::uint32_t number)
     spec.count = static_cast<std::uint32_t>(value);
   }
   if(!read_string(json, "math", spec.math)) {
-    return std::unexpected(prefix + ": math is not none, T<n>, +T<n> or MEM");
+    return std::unexpected(prefix + ": math is not a text");
+  }
+  if(!read_number(json, "offset", spec.offset)) {
+    return std::unexpected(prefix + ": offset is not within -200-200");
   }
   if(!read_number(json, "smoothing", spec.smoothing)) {
     return std::unexpected(prefix + ": smoothing is not within 0-100");
@@ -307,9 +310,8 @@ Parsed<measure::MarkerSpec> parse_marker(Fields const &json) {
   measure::MarkerSpec marker;
   std::string kind;
   if(!json.is_object() || !read_string(json, "id", marker.id) || !read_string(json, "kind", kind) || !read_string(json, "channel", marker.channel) ||
-     !read_bool(json, "memory", marker.memory) || !read_string(json, "of", marker.of) || !read_string(json, "reference", marker.reference) ||
-     !read_number(json, "x", marker.x) || !read_number(json, "db", marker.db) || !read_bool(json, "track", marker.track) ||
-     !read_bool(json, "enabled", marker.enabled)) {
+     !read_string(json, "of", marker.of) || !read_string(json, "reference", marker.reference) || !read_number(json, "x", marker.x) ||
+     !read_number(json, "db", marker.db) || !read_bool(json, "track", marker.track) || !read_bool(json, "enabled", marker.enabled)) {
     return std::unexpected("a marker must be an object with the marker fields");
   }
   auto const found = lookup(marker_kinds, kind);
@@ -320,7 +322,10 @@ Parsed<measure::MarkerSpec> parse_marker(Fields const &json) {
   if((marker.kind == measure::MarkerKind::x || marker.kind == measure::MarkerKind::noise) && !json.contains("x")) {
     return std::unexpected("marker " + marker.id + ": an x or noise marker needs x");
   }
-  if(auto const read = read_trace_no(json, "marker " + marker.id, marker.trace_no); !read.has_value()) {
+  auto const read = read_trace_no(json, "marker " + marker.id, marker.trace_no).and_then([&] {
+    return read_count(json, "memory", "marker " + marker.id, 0, measure::memory_limit, marker.memory);
+  });
+  if(!read.has_value()) {
     return std::unexpected(read.error());
   }
   return marker;
@@ -521,8 +526,8 @@ nlohmann::json marker_answer_json(measure::MarkerSpec const &marker) {
   if(!marker.channel.empty()) {
     out["channel"] = marker.channel;
   }
-  if(marker.memory) {
-    out["memory"] = true;
+  if(marker.memory != 0) {
+    out["memory"] = marker.memory;
   }
   if(marker.trace_no != 1) {
     out["trace_no"] = marker.trace_no;
