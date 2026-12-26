@@ -63,6 +63,19 @@ Result<std::unique_ptr<Device>> TinySaDevice::open_device(std::unique_ptr<Stream
     return std::unexpected(synced.error());
   }
 
+  // First, as it waits for a scan of an earlier session: the shell answers `version` and `info` while that one still prints.
+  auto const sweep = device->ask("sweep", progress, scan_wait); // `<start> <stop> <points>`
+  if(!sweep.has_value()) {
+    return std::unexpected(sweep.error());
+  }
+  auto const window = parse_window(value_line(*sweep));
+  if(!window.has_value()) {
+    return std::unexpected(device_error("the sweep reply is not '<start> <stop> <points>': '" + std::string{value_line(*sweep)} + "'"));
+  }
+  device->start_hz = (*window)[0];
+  device->stop_hz = (*window)[1];
+  device->points = static_cast<std::int64_t>((*window)[2]);
+
   auto const version = device->ask("version", progress);
   if(!version.has_value()) {
     return std::unexpected(version.error());
@@ -85,18 +98,6 @@ Result<std::unique_ptr<Device>> TinySaDevice::open_device(std::unique_ptr<Stream
   device->current_schema = device->build_schema();
 
   // The open sends no state-changing command; the acquisition sends the mode it needs.
-
-  auto const sweep = device->ask("sweep", progress); // `<start> <stop> <points>`
-  if(!sweep.has_value()) {
-    return std::unexpected(sweep.error());
-  }
-  auto const window = parse_window(value_line(*sweep));
-  if(!window.has_value()) {
-    return std::unexpected(device_error("the sweep reply is not '<start> <stop> <points>': '" + std::string{value_line(*sweep)} + "'"));
-  }
-  device->start_hz = (*window)[0];
-  device->stop_hz = (*window)[1];
-  device->points = static_cast<std::int64_t>((*window)[2]);
 
   auto const rbw = device->ask("rbw", progress);
   if(!rbw.has_value()) {

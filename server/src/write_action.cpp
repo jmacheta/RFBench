@@ -14,6 +14,7 @@
 #include "server_internal.hpp"
 
 #include "rfbench/device/helpers.hpp"
+#include "rfbench/device/json.hpp"
 
 namespace rfbench::server {
 namespace {
@@ -221,7 +222,7 @@ void DeviceManager::Impl::do_write(std::weak_ptr<Client> const &who, nlohmann::j
       nlohmann::json const asked = device::to_json(request->changes);
       if(request->changes.empty()) { // every entry was refused: the device is not called
         nlohmann::json results = write_results(request->slots, {});
-        write_line = "write " + entry->id + " " + asked.dump() + " -> " + results.dump();
+        write_line = "write " + entry->id + " " + device::json_text(asked) + " -> " + device::json_text(results);
         return answer(who, id,
                       nlohmann::json{{"results", std::move(results)},
                                      {"changed", nlohmann::json::object()},
@@ -235,7 +236,7 @@ void DeviceManager::Impl::do_write(std::weak_ptr<Client> const &who, nlohmann::j
           return;
         }
         nlohmann::json results = write_results(slots, result->results);
-        logging::server_log(device::Level::debug, "write " + entry->id + " " + asked.dump() + " -> " + results.dump());
+        logging::server_log(device::Level::debug, "write " + entry->id + " " + device::json_text(asked) + " -> " + device::json_text(results));
         reply(who, id,
               nlohmann::json{
                   {"results", std::move(results)}, {"changed", device::to_json(result->changed)}, {"settings_sequence", result->settings_sequence}},

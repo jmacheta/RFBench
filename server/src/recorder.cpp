@@ -298,7 +298,7 @@ bool Recorder::write_meta(bool complete) {
     global["core:sample_rate"] = first_rate;
   }
   nlohmann::json const meta{{"global", std::move(global)}, {"captures", captures}, {"annotations", nlohmann::json::array()}};
-  return write_file(file_of(setup, device::sigmf_meta_extension), meta.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace));
+  return write_file(file_of(setup, device::sigmf_meta_extension), device::json_text(meta));
 }
 
 } // namespace rfbench::server

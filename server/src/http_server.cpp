@@ -16,6 +16,7 @@
 
 #include "civetweb.h"
 #include "rfbench/device/helpers.hpp"
+#include "rfbench/device/json.hpp"
 #include "rfbench/device/sigmf.hpp"
 #include "rfbench/server/logging.hpp"
 
@@ -211,7 +212,7 @@ void HttpServer::Impl::send_messages(WsClient &client) {
       continue;
     }
     auto const &text_message = std::get<nlohmann::json>(*message);
-    std::string const text = text_message.dump();
+    std::string const text = device::json_text(text_message);
     if(std::cmp_less(mg_websocket_write(client.conn, MG_WEBSOCKET_OPCODE_TEXT, text.data(), text.size()), text.size())) {
       break;
     }

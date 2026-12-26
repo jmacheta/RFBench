@@ -525,6 +525,8 @@ std::string format_iso_utc(std::chrono::system_clock::time_point const &time) {
   return std::string{text.data()};
 }
 
+std::string json_text(nlohmann::json const &message) { return message.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace); }
+
 nlohmann::json to_json(Error const &error) {
   nlohmann::json out{{"code", std::string(enum_name(error.code))}, {"message", error.message}};
   if(!error.id.empty()) {
@@ -562,7 +564,7 @@ std::string encode_frame(Frame const &frame, std::string_view device, nlohmann::
   if(extra.is_object()) {
     header.update(extra);
   }
-  auto const text = header.dump();
+  auto const text = json_text(header);
 
   // The data is copied whole: the wire is little-endian float32.
   static_assert(std::endian::native == std::endian::little);

@@ -70,8 +70,8 @@ using namespace std::chrono_literals;
 using SteadyTime = std::chrono::steady_clock::time_point;
 
 // A recording of an open may hold nothing else.
-constexpr std::array<std::string_view, 10> open_reads{"\r",          "version\r",   "info\r",  "sweep\r", "rbw\r",
-                                                      "attenuate\r", "sweeptime\r", "trace\r", "vbat\r",  "status\r"};
+constexpr std::array<std::string_view, 10> open_reads{"\r",          "sweep\r",     "version\r", "info\r", "rbw\r",
+                                                      "attenuate\r", "sweeptime\r", "trace\r",   "vbat\r", "status\r"};
 
 /** The bytes of the "tx" lines, in order. */
 std::vector<std::string> recording_tx(std::filesystem::path const &file) {

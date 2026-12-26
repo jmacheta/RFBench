@@ -13,6 +13,7 @@
 #include <variant>
 
 #include "level_internal.hpp"
+#include "rfbench/device/json.hpp"
 #include "rfbench/measure/deembed.hpp"
 #include "rfbench/measure/spectrum.hpp"
 #include "rfbench/transport/contract.hpp"
@@ -804,7 +805,7 @@ Result<void> DeviceManager::Impl::LevelSequence::measure_points() {
     }
   }
   if(points.size() < 2) {
-    return failed(Code::device_error, "fewer than two points could be measured: " + skipped.dump());
+    return failed(Code::device_error, "fewer than two points could be measured: " + device::json_text(skipped));
   }
   return {};
 }

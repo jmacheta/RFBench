@@ -32,7 +32,7 @@ constexpr float level_divisor = 32.0F;
 constexpr float level_offset_dbm = 174.0F;
 
 // A point is an `x` and a little-endian uint16, value / 32 - 174 dBm.
-std::vector<float> levels_in(std::string_view block, std::int64_t points) RFBENCH_PRE(points > 0) {
+static std::vector<float> levels_in(std::string_view block, std::int64_t points) RFBENCH_PRE(points > 0) {
   auto const count = std::min(static_cast<std::size_t>(points), block.size() / 3);
   std::vector<float> levels;
   levels.reserve(static_cast<std::size_t>(points));
@@ -87,7 +87,6 @@ void TinySaDevice::extend_overdue_scan(SteadyTime now, Progress &progress) {
 
 Result<bool> TinySaDevice::read_scan(Progress &progress, Sink *sink) {
   auto shown = std::chrono::steady_clock::now();
-  std::size_t shown_bytes = 0;
   for(;;) {
     auto const stop = progress.stop_requested();
     if(stop == StopReason::close || stop == StopReason::cancel) {
@@ -113,10 +112,8 @@ Result<bool> TinySaDevice::read_scan(Progress &progress, Sink *sink) {
       if(sink == nullptr && scan.waiting_trigger) {
         return false; // a command does not wait for a trigger
       }
-      auto const arrived = stream->waiting().size();
-      if(sink != nullptr && arrived != shown_bytes && now - shown >= running_interval) {
+      if(sink != nullptr && now - shown >= running_interval) {
         shown = now;
-        shown_bytes = arrived;
         show_running_scan(*sink);
       }
       continue;
@@ -151,9 +148,10 @@ void TinySaDevice::show_running_scan(Sink &sink) {
   Scan running = scan;
   running.levels = levels_in(read.substr(open + 1), scan.points);
   auto const swept = static_cast<std::uint32_t>(running.levels.size());
-  if(swept == 0) {
+  if(swept == 0 || swept == scan.shown) {
     return;
   }
+  scan.shown = swept;
   running.levels.resize(static_cast<std::size_t>(scan.points), std::numeric_limits<float>::quiet_NaN());
   Frame frame = build_frame(running);
   frame.complete = false;

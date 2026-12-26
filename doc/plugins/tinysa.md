@@ -79,7 +79,7 @@ A written RBW becomes the nearest listed one (`coerced`). The Basic's high input
 
 **Open** checks the USB identity, drains stale input (read until 300 ms pass quiet, cap 3 s; after power-up there is a banner
 and an earlier session's bytes may be pending), sends `\r`, reads to `ch> ` (a running scan makes the device deaf: waits up to
-10 min with `busy_until(max, "waiting for a running scan")` after 2 s), drains again, then reads `version`, `info`, `sweep`,
+10 min with `busy_until(max, "waiting for a running scan")` after 2 s), drains again, then reads `sweep`, `version`, `info`,
 `rbw`, `attenuate`, `sweeptime`, `trace`, `vbat`, `status`. **Open changes nothing**: no `output off`, no `mode low input`, no
 `resume`. **Close sends nothing**, so a generator output stays on. The device reports no mode, RBW or attenuation auto state,
 LNA or spur state, so `mode`, `rbw.auto`, `attenuation.auto`, `preamp` and `spur_removal` hold no value until written.
@@ -105,7 +105,9 @@ With `continuous` false or in generator mode, `acquire` only polls `vbat` (and `
 
 `pause`/`idle` return at once and keep the scan pending; `read`, `write` and `run` first finish it and keep the levels as the
 next frame (a write that changes a setting drops it). `close` returns without reading; the next open waits for the scan's end.
-The firmware under `1781:0a44` ends an abandoned scan when the port is reopened.
+The firmware under `1781:0a44` starts a new shell when the port is reopened: it answers the empty line, `version` and `info`
+while the abandoned scan still prints, and `sweep` only after it. So `sweep` is asked first, with up to 10 min of patience,
+and what stands before the last `}` of a reply is dropped.
 
 **Trigger** (`trigger.mode` `normal`/`single`) gates zero-span scans only; a span scan ignores it. The scan prints nothing until
 the level crosses `trigger.level`; the plugin reports `waiting for trigger` and waits without the 10 min limit. A command sent

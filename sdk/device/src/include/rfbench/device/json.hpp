@@ -27,6 +27,15 @@ namespace rfbench::device {
 nlohmann::json to_json(Value const &value);
 
 /**
+ * The text of a message. A device's words may hold any bytes: what is no UTF-8 becomes U+FFFD, where `dump` would throw.
+ *
+ * @param message the message
+ *
+ * @return the compact JSON text
+ */
+std::string json_text(nlohmann::json const &message);
+
+/**
  * Decodes one value as the schema's type says it is: boolean a JSON boolean, integer a JSON integer, real any number or
  * one of the three strings, text and choice a string, the arrays element-wise, bytes the base64 object, table the table
  * object; null is std::monostate for every type.

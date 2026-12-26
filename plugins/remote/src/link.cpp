@@ -245,7 +245,7 @@ device::Result<std::unique_ptr<Link>> Link::connect(ServerAddress const &server,
 Link::~Link() { mg_close_connection(static_cast<struct mg_connection *>(connection)); } // joins civetweb's thread
 
 bool Link::send(nlohmann::json const &message) {
-  std::string const text = message.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+  std::string const text = device::json_text(message);
   return mg_websocket_client_write(static_cast<struct mg_connection *>(connection), MG_WEBSOCKET_OPCODE_TEXT, text.data(), text.size()) > 0;
 }
 

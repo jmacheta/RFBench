@@ -62,8 +62,8 @@ std::optional<std::string_view> after_echo(std::string_view reply, std::string_v
     auto const end = reply.find('\n');
     auto line = trim(reply.substr(0, end));
     reply = end == std::string_view::npos ? std::string_view{} : reply.substr(end + 1);
-    if(line.starts_with("{}")) {
-      line = trim(line.substr(2));
+    if(auto const flushed = line.rfind('}'); flushed != std::string_view::npos) {
+      line = trim(line.substr(flushed + 1));
     }
     if(line == command) {
       return reply;
@@ -196,10 +196,16 @@ std::string format_plain(double value, int decimals) {
 }
 
 Result<std::string> TinySaDevice::read_reply(std::string_view command, Progress &progress, std::chrono::milliseconds timeout) {
-  auto const deadline = std::chrono::steady_clock::now() + timeout;
+  auto const start = std::chrono::steady_clock::now();
+  auto const deadline = start + timeout;
+  bool announced = false;
   for(;;) {
     if(auto const stop = progress.stop_requested(); stop == StopReason::close || stop == StopReason::cancel) {
       return std::unexpected(Error{.code = Code::cancelled, .message = "tinysa: the call was ended before the prompt", .id = ""});
+    }
+    if(!announced && timeout >= scan_wait && std::chrono::steady_clock::now() >= start + sync_deaf_after) {
+      announced = true;
+      progress.busy_until(std::chrono::steady_clock::time_point::max(), "waiting for a running scan");
     }
     if(std::chrono::steady_clock::now() >= deadline) {
       return std::unexpected(
@@ -212,6 +218,9 @@ Result<std::string> TinySaDevice::read_reply(std::string_view command, Progress 
         reply.remove_suffix(prompt.size());
       }
       if(auto const output = after_echo(reply, command); output.has_value()) {
+        if(announced) {
+          progress.not_busy();
+        }
         return std::string{*output};
       }
       continue; // the late reply of an earlier command
@@ -236,9 +245,9 @@ Result<std::string> TinySaDevice::ask(std::string_view command, Progress &progre
     return std::unexpected(output.error());
   }
   std::string_view body = trim(*output);
-  // A scan the previous session left waiting flushes its empty `{}` block onto the first reply.
-  if(body.starts_with("{}")) {
-    body = trim(body.substr(2));
+  // The scan an earlier session left behind prints the rest of its block, or an empty `{}`, ahead of the first answer.
+  if(auto const flushed = body.rfind('}'); flushed != std::string_view::npos && !body.starts_with("usage")) {
+    body = trim(body.substr(flushed + 1));
   }
   if(body == "?") {
     return std::unexpected(device_error("the device does not know the command '" + std::string{command} + "'"));

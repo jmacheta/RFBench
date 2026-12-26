@@ -36,7 +36,8 @@ constexpr auto limit = std::chrono::seconds(5);
 class Http : public ::testing::Test {
 protected:
   void SetUp() override {
-    manager = std::make_unique<DeviceManager>(std::vector<std::filesystem::path>{RFBENCH_UT_HTTP_PLUGINS}, std::vector<std::string>{});
+    manager =
+        std::make_unique<DeviceManager>(std::vector<std::filesystem::path>{RFBENCH_UT_HTTP_PLUGINS, RFBENCH_UT_EVTEST}, std::vector<std::string>{});
     webui = std::filesystem::temp_directory_path() / ("rfbench_ut_http_" + std::to_string(static_cast<long>(getpid())));
     std::filesystem::create_directories(webui);
     auto started = HttpServer::start(*manager, "127.0.0.1", 0, webui);
@@ -85,6 +86,16 @@ TEST_F(Http, ANonJsonMessageIsAnsweredWithBadRequest) {
   ASSERT_TRUE(answer.has_value());
   EXPECT_EQ((*answer)["error"]["code"], "bad_request") << answer->dump();
   EXPECT_EQ((*answer)["error"]["message"], "the message is not valid JSON") << answer->dump();
+}
+
+TEST_F(Http, AnErrorWithBytesThatAreNoTextIsSent) {
+  WsClient client;
+  ASSERT_TRUE(client.connect(server->port(), std::chrono::steady_clock::now() + limit));
+  client.send(request(1, "hello", {{"client", "test"}, {"protocol", 2}}));
+  client.send(request(2, "device.open", {{"address", "evtest:plain?throw=3"}}));
+  auto const answer = client.wait_answer(2);
+  ASSERT_TRUE(answer.has_value());
+  EXPECT_NE((*answer)["error"].value("message", "").find("x\uFFFD"), std::string::npos) << answer->dump();
 }
 
 // A browser sends a large message, a calibration file, as several frames.

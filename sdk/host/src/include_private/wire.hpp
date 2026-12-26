@@ -16,6 +16,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "rfbench/device/json.hpp"
 #include "rfbench/transport/process.hpp"
 
 namespace rfbench::host {
@@ -37,7 +38,7 @@ public:
   // From any thread; false when the other end is gone or does not read.
   bool send(char kind, std::string_view payload, std::chrono::milliseconds timeout);
   bool send_json(nlohmann::json const &message, std::chrono::milliseconds timeout = std::chrono::milliseconds::max()) {
-    return send('J', message.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), timeout);
+    return send('J', rfbench::device::json_text(message), timeout);
   }
 
   // nullopt when no message is complete yet; an error when the other end is gone or broke the format. One thread only.

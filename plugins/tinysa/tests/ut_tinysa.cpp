@@ -570,8 +570,8 @@ TEST(TinySa, ATinySaOpenSendsNoResetCommand) {
   TestProgress progress;
   auto device = open_tinysa(std::move(spy), host, progress);
   ASSERT_TRUE(device.has_value()) << (device.has_value() ? "" : device.error().message);
-  std::vector<std::string> const reads_only = {"\r",          "version\r",   "info\r",  "sweep\r", "rbw\r",
-                                               "attenuate\r", "sweeptime\r", "trace\r", "vbat\r",  "status\r"};
+  std::vector<std::string> const reads_only = {"\r",          "sweep\r",     "version\r", "info\r", "rbw\r",
+                                               "attenuate\r", "sweeptime\r", "trace\r",   "vbat\r", "status\r"};
   EXPECT_EQ(log.writes, reads_only);
 }
 
@@ -1546,9 +1546,9 @@ private:
   std::string buffer;
   std::size_t answer_index = 0;
   // In the order the driver sends the commands.
-  std::vector<std::string> answers{"version\r\ntinySA4_v1.4-347\r\nch> ",
+  std::vector<std::string> answers{"sweep\r\n88000000 108000000 450\r\nch> ",
+                                   "version\r\ntinySA4_v1.4-347\r\nch> ",
                                    "info\r\ntinySA ULTRA+ ZS407\r\nch> ",
-                                   "sweep\r\n88000000 108000000 450\r\nch> ",
                                    "rbw\r\n100kHz\r\nch> ",
                                    "attenuate\r\n30\r\nch> ",
                                    "sweeptime\r\n192ms\r\nch> ",
@@ -1626,6 +1626,23 @@ TEST(TinySa, ATinySaStripsTheFlushedEmptyBlockFromAReply) {
   ASSERT_TRUE(values.has_value()) << values.error().message;
   EXPECT_DOUBLE_EQ(std::get<double>(values->at(0).second), 88e6);
   EXPECT_DOUBLE_EQ(std::get<double>(values->at(1).second), 108e6);
+}
+
+// The shell starts anew with the port and answers while the scan of the session before still prints.
+TEST(TinySa, AnOpenSkipsTheRestOfAnAbandonedScan) {
+  for(std::string const &first :
+      {"sweep\r\nx\x08\xBCx\n\x15x}\x16}88000000 108000000 450\r\n", "x\x08\xBCx\n\x15}sweep\r\n88000000 108000000 450\r\n"}) {
+    auto stream = std::make_unique<ScriptedStream>();
+    stream->answers = open_answers();
+    stream->answers["sweep"] = first;
+    QuietHost host;
+    TestProgress progress;
+    auto device = open_tinysa(std::move(stream), host, progress, quick);
+    ASSERT_TRUE(device.has_value()) << device.error().message;
+    auto const values = (*device)->read({Id{"sweep.start"}}, progress);
+    ASSERT_TRUE(values.has_value()) << values.error().message;
+    EXPECT_DOUBLE_EQ(std::get<double>(values->at(0).second), 88e6);
+  }
 }
 
 TEST(TinySa, ATinySaRejectsTheControlWritesWithoutSendingAnything) {

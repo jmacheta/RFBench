@@ -263,7 +263,10 @@ public:
     bool logging = false;
     bool reports_sweep = false;
     for(auto const &[key, value] : parsed->options) {
-      if(key == "throw") { // 1: an exception with a text, 2: one without
+      if(key == "throw") { // 1: an exception with a text, 2: one without, 3: with bytes that are no text
+        if(value == "3") {
+          throw std::runtime_error("the reply is 'x\xBC\x08'");
+        }
         if(value == "1") {
           throw std::runtime_error("the plugin lost its library");
         }

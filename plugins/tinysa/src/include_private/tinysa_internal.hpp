@@ -184,6 +184,7 @@ struct Scan {
   device::Values provenance; // as the scan was sent
   std::string command;       // the line sent, which the reply echoes
   std::string raw;           // the block's bytes read so far
+  std::uint32_t shown = 0;   // the points of the last running frame
   std::vector<float> levels;
 };
 
