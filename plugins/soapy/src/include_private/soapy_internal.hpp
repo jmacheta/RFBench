@@ -220,6 +220,7 @@ struct WriteState {
   std::optional<std::size_t> output_on_entry; // a generator.output true entry: applied last, on the final rate
   // Its slot and the mode held before, for a refused derivation.
   std::optional<std::pair<std::size_t, bool>> tracking_entry;
+  std::optional<std::pair<std::size_t, Window>> fft_window_entry;
   bool settings_moved = false; // a frequency, gain or antenna write: the buffered samples are stale
 };
 
@@ -314,7 +315,7 @@ private:
   [[nodiscard]] device::WriteResult write_element_gain(Control const &control, device::Value const &value);
   [[nodiscard]] device::WriteResult write_antenna(Control const &control, device::Value const &value);
   device::Result<device::WriteResult> write_receiver(device::Value const &value, WriteState &state);
-  [[nodiscard]] device::WriteResult write_trace_window(device::Value const &value, WriteState &state);
+  [[nodiscard]] device::WriteResult write_trace_window(std::size_t index, device::Value const &value, WriteState &state);
   [[nodiscard]] device::WriteResult write_points(std::size_t index, device::Value const &value, WriteState &state);
   [[nodiscard]] device::WriteResult write_detector(device::Value const &value);
   [[nodiscard]] device::WriteResult write_trace_mode(device::Value const &value);

@@ -3142,6 +3142,22 @@ TEST_F(Generator, ASoapyBothReceiversAreRefusedWhileTheWaveformNeedsMoreThanThei
   EXPECT_TRUE(std::get<bool>(*find(values(), "generator.output")));
 }
 
+TEST_F(Generator, ASoapyAnFftWindowWhoseRateTheWaveformDoesNotFitIsRefused) {
+  open("lime");
+  (void)written({{Id{"trace.window"}, Value{"rectangle"}}, {Id{"sweep.span"}, Value{1e3}}, {Id{"rbw"}, Value{60e3}}});
+  double const one = real(values(), "rf.sample_rate");
+  (void)written({{Id{"trace.window"}, Value{"blackman_harris"}}});
+  double const other = real(values(), "rf.sample_rate");
+  ASSERT_GT(one, other);
+  (void)written({{Id{"trace.window"}, Value{"rectangle"}}, {Id{"generator.offset"}, Value{0.2 * (one + other)}}});
+  ASSERT_EQ(output(true).outcome, Outcome::applied);
+  auto const report = written({{Id{"trace.window"}, Value{"blackman_harris"}}});
+  EXPECT_EQ(report.results.front().outcome, Outcome::rejected);
+  EXPECT_EQ(std::get<std::string>(*find(values(), "trace.window")), "rectangle");
+  probe.pause_after_frames(1);
+  EXPECT_TRUE(dev().acquire(probe).has_value());
+}
+
 TEST_F(Generator, ASoapyALowFixedRateNarrowsATrackingSweepToABoundedNumberOfSteps) {
   open("lime");
   (void)written({{Id{"generator.tracking"}, Value{true}}, {Id{"sweep.center"}, Value{1.9e9}}, {Id{"sweep.span"}, Value{3e9}}});

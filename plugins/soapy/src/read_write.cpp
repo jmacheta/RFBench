@@ -86,6 +86,12 @@ Result<WriteReport> SoapyDevice::write(Values const &changes, Progress &progress
       results[index].message = derive_error;
     }
   }
+  if(state.fft_window_entry.has_value() && !derived_ok) {
+    auto const [index, was] = *state.fft_window_entry;
+    window = was;
+    results[index].outcome = Outcome::rejected;
+    results[index].message = derive_error;
+  }
   if(!derived_ok) {
     // A refused write leaves the autos and the fixed values as they were.
     sample_rate_auto = held_sample_rate_auto;
@@ -180,7 +186,7 @@ Result<WriteResult> SoapyDevice::apply_change(std::size_t index, Id const &id, V
     return write_receiver(value, state);
   }
   if(id == "trace.window") {
-    return write_trace_window(value, state);
+    return write_trace_window(index, value, state);
   }
   if(id == "sweep.points") {
     return write_points(index, value, state);
@@ -285,9 +291,10 @@ WriteResult SoapyDevice::write_display_value(Id const &id, Value const &value) {
   return result;
 }
 
-WriteResult SoapyDevice::write_trace_window(Value const &value, WriteState &state) {
+WriteResult SoapyDevice::write_trace_window(std::size_t index, Value const &value, WriteState &state) {
   WriteResult result{};
   result.id = "trace.window";
+  state.fft_window_entry = {index, window};
   auto const &wanted = std::get<std::string>(value);
   if(wanted == "rectangle") {
     window = Window::rectangle;
