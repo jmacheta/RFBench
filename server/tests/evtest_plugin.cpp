@@ -239,6 +239,127 @@ private:
   bool preset_ran = false;
 };
 
+/**
+ * A swept analyzer with an attenuator (31 dB) or a gain (0-60 dB). Its floor follows them. A tone of its own at 500 MHz reads 25 dB
+ * above the floor whatever comes in; the input, when it has a signal, one at 1.2345 GHz: -60 dBm, or -110 dBFS plus the gain.
+ */
+class SearchDevice final : public Device {
+public:
+  SearchDevice(bool attenuator, bool signal) : attenuator(attenuator), signal(signal) {
+    values = {{"sweep.start", Value{1e9}}, {"sweep.stop", Value{2e9}}, {"continuous", Value{false}}, {"ref_level", Value{0.0}}};
+    if(attenuator) {
+      values.insert(values.end(), {{"attenuation", Value{0.0}}, {"attenuation.auto", Value{true}}});
+    } else {
+      values.emplace_back("gain", Value{30.0});
+    }
+  }
+
+  [[nodiscard]] Schema schema() override {
+    Schema schema;
+    schema.device_label = "Event test analyzer";
+    auto const add = [&](char const *id, Type type, char const *unit, char const *tag, double max) {
+      Parameter parameter;
+      parameter.id = parameter.label = id;
+      parameter.type = type;
+      parameter.unit = unit;
+      parameter.tag = tag;
+      parameter.shapes_data = true;
+      if(type == Type::real) {
+        parameter.ranges = {{.min = 0, .max = max, .step = 0}};
+      }
+      schema.parameters.push_back(std::move(parameter));
+    };
+    add("sweep.start", Type::real, "Hz", "spectrum.start", 3e9);
+    add("sweep.stop", Type::real, "Hz", "spectrum.stop", 3e9);
+    add("continuous", Type::boolean, "", "spectrum.continuous", 0);
+    add("ref_level", Type::real, attenuator ? "dBm" : "dBFS", "spectrum.ref_level", 30);
+    schema.parameters.back().ranges = {{.min = -200, .max = 30, .step = 0}};
+    schema.parameters.back().shapes_data = attenuator;
+    if(attenuator) {
+      add("attenuation", Type::real, "dB", "spectrum.attenuation", 31);
+      add("attenuation.auto", Type::boolean, "", "", 0);
+      schema.parameters.back().auto_of = "attenuation";
+      add("least_attenuation", Type::real, "dB", "", 31);
+      schema.parameters.back().access = Access::read;
+    } else {
+      add("gain", Type::real, "dB", "", 60);
+    }
+    schema.streams.push_back(Stream{.id = "spectrum", .label = "", .kind = StreamKind::trace, .channels = {"trace[1]"}, .group = "", .source = {}});
+    return schema;
+  }
+
+  Result<Values> read([[maybe_unused]] std::span<Id const> ids, [[maybe_unused]] Progress &progress) override {
+    Values out = values;
+    if(attenuator) {
+      out.emplace_back("least_attenuation", Value{least_attenuation});
+    }
+    return out;
+  }
+
+  Result<WriteReport> write(Values const &changes, [[maybe_unused]] Progress &progress) override {
+    WriteReport report;
+    for(auto const &[id, value] : changes) {
+      std::ranges::find(values, id, &std::pair<Id, Value>::first)->second = value;
+      report.results.push_back(WriteResult{.id = id, .outcome = Outcome::applied, .value = value, .message = ""});
+      report.changed.emplace_back(id, value);
+      if(id == "attenuation") {
+        least_attenuation = std::min(least_attenuation, number("attenuation"));
+      }
+    }
+    report.settings_sequence = ++sequence;
+    return report;
+  }
+
+  Result<Values> run([[maybe_unused]] Id const &action, [[maybe_unused]] Values const &arguments, [[maybe_unused]] Progress &progress) override {
+    return Values{};
+  }
+
+  Result<void> acquire(Sink &sink) override {
+    while(sink.stop_requested() == StopReason::none) {
+      sweep(sink);
+      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    return {};
+  }
+
+private:
+  void sweep(Sink &sink) const {
+    constexpr std::uint32_t count = 1001;
+    double const start = number("sweep.start");
+    double const step = (number("sweep.stop") - start) / (count - 1);
+    double const set = attenuator ? number("attenuation") : number("gain");
+    double const floor = attenuator ? set - 95 : -120 + (set / 2);
+    std::vector<float> levels(count);
+    auto const put = [&](double hz, double level) {
+      auto const point = static_cast<std::ptrdiff_t>(std::lround((hz - start) / step));
+      if(point >= 0 && point < std::ssize(levels)) {
+        levels[static_cast<std::size_t>(point)] = static_cast<float>(level);
+      }
+    };
+    for(std::size_t point = 0; point < levels.size(); ++point) {
+      levels[point] = static_cast<float>(floor + static_cast<double>(point % 7));
+    }
+    put(500e6, attenuator ? floor + 25 : -80);
+    if(signal) {
+      put(1.2345e9, std::max(floor, attenuator ? -60 : -110 + set));
+    }
+    Frame frame;
+    frame.stream = "spectrum";
+    frame.settings_sequence = sequence;
+    frame.x = Axis{.points = Grid{.start = start, .stop = start + (step * (count - 1)), .count = count}, .unit = "Hz"};
+    frame.channels.push_back(Channel{.id = "trace[1]", .unit = attenuator ? "dBm" : "dBFS", .data = std::move(levels)});
+    sink.frame(std::move(frame));
+  }
+
+  [[nodiscard]] double number(char const *id) const { return std::get<double>(std::ranges::find(values, id, &std::pair<Id, Value>::first)->second); }
+
+  bool attenuator;
+  bool signal;
+  Values values;
+  double least_attenuation = 31;
+  std::uint64_t sequence = 1;
+};
+
 Result<bool> option_flag(std::string const &key, std::string_view value) {
   if(value == "0") {
     return false;
@@ -310,6 +431,9 @@ public:
     if(logging) {
       host.log(Level::trace, "the traffic stays in the server log");
       host.log(Level::warning, "the device warns while it opens");
+    }
+    if(parsed->locator.starts_with("search")) { // search, search-gain, search-empty, search-gain-empty
+      return std::make_unique<SearchDevice>(!parsed->locator.contains("gain"), !parsed->locator.contains("empty"));
     }
     return std::make_unique<TestDevice>(reports_sweep, parsed->locator == "drop", parsed->locator == "signals", parsed->locator == "lost");
   }

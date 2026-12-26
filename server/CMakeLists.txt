@@ -5,6 +5,7 @@ CPMAddPackage(NAME spdlog GITHUB_REPOSITORY gabime/spdlog GIT_TAG v1.15.3 SYSTEM
 add_library(
   rfbench_server STATIC
   src/announcer.cpp
+  src/autoset.cpp
   src/calibration.cpp
   src/calibration_file.cpp
   src/calibration_kits.cpp
@@ -24,11 +25,11 @@ add_library(
   src/measure_requests.cpp
   src/measure_settings.cpp
   src/open_close.cpp
+  src/preset.cpp
   src/record.cpp
   src/recorder.cpp
   src/request_log.cpp
   src/send_queue.cpp
-  src/preset.cpp
   src/spur_sequence.cpp
   src/watch.cpp
   src/write_action.cpp

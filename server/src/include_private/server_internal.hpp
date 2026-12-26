@@ -586,6 +586,13 @@ public:
   // Why no such run can start now.
   [[nodiscard]] static std::optional<Refusal> occupied(DeviceEntry const &entry);
 
+  // sweep_calls_internal.hpp
+  class SweepCalls;
+
+  // autoset.cpp
+  Answer autoset_start(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) RFBENCH_REQUIRES(mutex);
+  class AutosetSequence;
+
   // preset.cpp
   Answer preset_start(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) RFBENCH_REQUIRES(mutex);
   class PresetSequence;

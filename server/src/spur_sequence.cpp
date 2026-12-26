@@ -15,10 +15,10 @@
 #include <variant>
 #include <vector>
 
-#include "calibration_internal.hpp"
 #include "measure_requests_internal.hpp"
 #include "rfbench/measure/measure.hpp"
 #include "rfbench/transport/contract.hpp"
+#include "sweep_calls_internal.hpp"
 
 namespace rfbench::server {
 namespace {
@@ -40,17 +40,16 @@ struct SpurRequest {
   std::vector<RunRange> ranges;
 };
 
-// The request's field, the parameter's tag and what a refusal calls it.
+// The request's field and what a refusal calls it.
 struct Optional {
   char const *field;
-  char const *tag;
   char const *name;
   std::optional<double> RunRange::*value;
 };
 constexpr std::array<Optional, 3> optional_settings{{
-    {.field = "rbw", .tag = "spectrum.rbw", .name = "RBW", .value = &RunRange::rbw},
-    {.field = "ref_level", .tag = "spectrum.ref_level", .name = "reference level", .value = &RunRange::ref_level},
-    {.field = "attenuation", .tag = "spectrum.attenuation", .name = "attenuation", .value = &RunRange::attenuation},
+    {.field = "rbw", .name = "RBW", .value = &RunRange::rbw},
+    {.field = "ref_level", .name = "reference level", .value = &RunRange::ref_level},
+    {.field = "attenuation", .name = "attenuation", .value = &RunRange::attenuation},
 }};
 
 std::expected<SpurRequest, std::string> parse_spur_request(nlohmann::json const &params, std::vector<device::Id> const &channels) {
@@ -85,50 +84,6 @@ std::expected<SpurRequest, std::string> parse_spur_request(nlohmann::json const 
   return out;
 }
 
-std::optional<device::Parameter> tagged(device::Schema const &schema, char const *tag) {
-  auto const *const found = device::find_tagged(schema.parameters, tag);
-  return writable(found) ? std::optional{*found} : std::nullopt;
-}
-
-// By tag.
-struct Sweeper {
-  device::Id start;
-  device::Id stop;
-  std::optional<device::Parameter> center;
-  std::optional<device::Parameter> span;
-  std::optional<device::Parameter> points;
-  std::optional<device::Parameter> continuous;
-  std::map<std::string, device::Id> settings; // by the request's field: rbw, ref_level, attenuation
-  std::map<device::Id, device::Id> automatic; // a setting's "auto" switch
-
-  static std::optional<Sweeper> of(device::Schema const &schema) {
-    auto const start = tagged(schema, "spectrum.start");
-    auto const stop = tagged(schema, "spectrum.stop");
-    if(!start || !stop) {
-      return std::nullopt;
-    }
-    Sweeper out{.start = start->id,
-                .stop = stop->id,
-                .center = tagged(schema, "spectrum.center"),
-                .span = tagged(schema, "spectrum.span"),
-                .points = tagged(schema, "spectrum.points"),
-                .continuous = tagged(schema, "spectrum.continuous"),
-                .settings = {},
-                .automatic = {}};
-    for(auto const &setting : optional_settings) {
-      if(auto const found = tagged(schema, setting.tag)) {
-        out.settings.emplace(setting.field, found->id);
-      }
-    }
-    for(auto const &parameter : schema.parameters) {
-      if(!parameter.auto_of.empty() && parameter.type == device::Type::boolean && writable(&parameter)) {
-        out.automatic.emplace(parameter.auto_of, parameter.id);
-      }
-    }
-    return out;
-  }
-};
-
 // At least `wanted` where the device has that many.
 double points_for(device::Parameter const &points, double wanted) {
   double top = 0;
@@ -153,18 +108,14 @@ std::pair<double, double> x_ends(device::Frame const &frame, std::size_t points)
   return axis.empty() ? std::pair{0.0, 0.0} : std::pair{axis.front(), axis.back()};
 }
 
-std::size_t length_of(device::Channel const &channel) {
-  return std::visit([](auto const &data) { return data.size(); }, channel.data);
-}
-
 } // namespace
 
-class DeviceManager::Impl::SpurSequence : private DeviceManager::Impl::RunCalls {
+class DeviceManager::Impl::SpurSequence : private DeviceManager::Impl::SweepCalls {
 public:
   SpurSequence(DeviceManager::Impl &manager, std::shared_ptr<CalibrationRun> run, Entry entry, Sweeper sweeper, SpurRequest request,
                measure::Settings layer)
-      : RunCalls(manager, std::move(run)), entry(std::move(entry)), sweeper(std::move(sweeper)), request(std::move(request)),
-        excursion(layer.excursion), corrections(std::move(layer)) {}
+      : SweepCalls(manager, std::move(run), std::move(entry), std::move(sweeper)), request(std::move(request)), excursion(layer.excursion),
+        corrections(std::move(layer)) {}
 
   void operator()() {
     auto result = search();
@@ -197,107 +148,6 @@ private:
       }
     }
     return judge();
-  }
-
-  // The continuous run goes on: without it no sweep comes.
-  Result<void> remember() {
-    std::vector<device::Id> ids{sweeper.start, sweeper.stop};
-    auto const add = [&](device::Id const &id) {
-      ids.push_back(id);
-      if(auto const found = sweeper.automatic.find(id); found != sweeper.automatic.end()) {
-        ids.push_back(found->second);
-      }
-    };
-    for(auto const &[field, id] : sweeper.settings) {
-      add(id);
-    }
-    for(auto const &parameter : {sweeper.points, sweeper.continuous}) {
-      if(parameter) {
-        add(parameter->id);
-      }
-    }
-    auto held = read(entry, ids);
-    if(!held) {
-      return std::unexpected(held.error());
-    }
-    before = std::move(*held);
-    if(sweeper.continuous) {
-      return set({{sweeper.continuous->id, Value{true}}});
-    }
-    return {};
-  }
-
-  // The next sweep must have reached its sequence.
-  Result<void> set(Values changes, bool restoring = false, device::WriteReport *answered = nullptr) {
-    device::WriteReport report;
-    if(auto const done = apply(entry, std::move(changes), restoring, &report); !done) {
-      return done;
-    }
-    sequence = std::max(sequence, report.settings_sequence);
-    if(answered != nullptr) {
-      *answered = std::move(report);
-    }
-    return {};
-  }
-
-  [[nodiscard]] std::optional<Value> held_value(device::Id const &id) const {
-    Value const *const value = device::find_value(before, id);
-    return value == nullptr || std::holds_alternative<std::monostate>(*value) ? std::nullopt : std::optional{*value};
-  }
-
-  [[nodiscard]] bool is_on(device::Id const &id) const {
-    auto const value = held_value(id);
-    bool const *const enabled = value ? std::get_if<bool>(&*value) : nullptr;
-    return enabled != nullptr && *enabled;
-  }
-
-  // The auto switch where it was on, else the value.
-  void put_back(Values &changes, device::Id const &id) const {
-    if(auto const found = sweeper.automatic.find(id); found != sweeper.automatic.end() && is_on(found->second)) {
-      changes.emplace_back(found->second, Value{true});
-    } else if(auto const value = held_value(id)) {
-      changes.emplace_back(id, *value);
-    }
-  }
-
-  // Both edges in one write with the other changes, so that no sweep runs with half of them. A device that does not take a
-  // start above the stop it still has gets the edges again the other way round.
-  Result<void> set_window(double start, double stop, Values changes = {}, bool restoring = false) RFBENCH_PRE(start <= stop) {
-    if(start == stop && sweeper.center && sweeper.span) {
-      changes.emplace_back(sweeper.center->id, Value{start});
-      changes.emplace_back(sweeper.span->id, Value{0.0});
-      return set(std::move(changes), restoring);
-    }
-    changes.emplace_back(sweeper.start, Value{start});
-    changes.emplace_back(sweeper.stop, Value{stop});
-    device::WriteReport report;
-    if(auto const done = set(changes, restoring, &report); !done) {
-      return done;
-    }
-    if(std::ranges::all_of(report.results, [](auto const &one) { return one.outcome == device::Outcome::applied; })) {
-      return {};
-    }
-    auto const now = read(entry, {sweeper.start, sweeper.stop}, restoring);
-    if(!now) {
-      return std::unexpected(now.error());
-    }
-    if(number_in(*now, sweeper.start) == start && number_in(*now, sweeper.stop) == stop) {
-      return {};
-    }
-    return set({{sweeper.stop, Value{stop}}, {sweeper.start, Value{start}}}, restoring);
-  }
-
-  Result<std::optional<double>> number(device::Id const &id) {
-    auto const values = read(entry, {id});
-    if(!values) {
-      return std::unexpected(values.error());
-    }
-    return number_in(*values, id);
-  }
-
-  [[nodiscard]] std::optional<device::Id> setting(char const *field) const {
-    auto const found = sweeper.settings.find(field);
-    return found == sweeper.settings.end() ? std::nullopt : std::optional{found->second};
   }
 
   // What it names, and what another range names as it was before the run.
@@ -373,43 +223,6 @@ private:
     pad = seam_rbw * resolution;
     RFBENCH_ASSERT(span / part <= static_cast<double>(max_sweeps));
     return static_cast<std::size_t>(std::ceil(span / part));
-  }
-
-  // With the settings written last.
-  Result<std::shared_ptr<device::Frame const>> take_sweep() {
-    device::Id sweep_time;
-    {
-      device::Lock const lock{manager.mutex};
-      if(auto const *const found = device::find_tagged(entry->cache.schema.parameters, "spectrum.sweep_time"); found != nullptr) {
-        sweep_time = found->id;
-      }
-    }
-    double seconds = 0;
-    if(!sweep_time.empty()) {
-      auto const value = number(sweep_time);
-      if(!value) {
-        return std::unexpected(value.error());
-      }
-      seconds = value->value_or(0);
-    }
-    {
-      device::Lock const lock{run->mutex};
-      run->frames.clear();
-    }
-    // A device averages or holds over several sweeps: four times one, and the time a call may take.
-    auto const deadline = std::chrono::steady_clock::now() + call_timeout +
-                          std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(4 * seconds));
-    for(;;) {
-      auto const frames = take_frames(deadline, entry->id + " delivered no sweep with the new settings");
-      if(!frames) {
-        return std::unexpected(frames.error());
-      }
-      for(auto const &frame : *frames) {
-        if(frame->complete && frame->settings_sequence >= sequence && !frame->channels.empty()) {
-          return frame;
-        }
-      }
-    }
   }
 
   Result<std::map<std::string, double>> read_settings() {
@@ -630,55 +443,13 @@ private:
     return out;
   }
 
-  // A lost device is skipped. Returns what could not be restored.
-  std::string restore() {
-    std::string problem;
-    auto const report_problem = [&](Result<void> const &done) {
-      if(!done && done.error().code != Code::disconnected) {
-        logging::server_log(device::Level::warning, run->kind + " " + run->operation + ": restoring: " + done.error().message);
-        problem += (problem.empty() ? "" : "; ") + done.error().message;
-      }
-    };
-    // The restoring calls must run although the run was cancelled.
-    {
-      device::Lock const lock{run->mutex};
-      run->cancelled = false;
-    }
-    if(before.empty()) {
-      return problem;
-    }
-    tell_client("operation.progress",
-                {{"operation", run->operation}, {"fraction", nullptr}, {"note", "putting the settings back once the sweep has ended"}});
-    Values changes;
-    for(auto const &one : optional_settings) {
-      if(auto const id = setting(one.field)) {
-        put_back(changes, *id);
-      }
-    }
-    for(auto const &parameter : {sweeper.points, sweeper.continuous}) {
-      if(parameter) {
-        put_back(changes, parameter->id);
-      }
-    }
-    auto const start = number_in(before, sweeper.start);
-    auto const stop = number_in(before, sweeper.stop);
-    if(start && stop) {
-      report_problem(set_window(*start, *stop, std::move(changes), true));
-    }
-    return problem;
-  }
-
-  Entry entry;
-  Sweeper sweeper;
   SpurRequest request;
   double excursion;
   measure::Processor corrections; // the client's transducer chain of the stream
 
-  Values before;
-  std::uint64_t sequence = 0; // of the last write
-  bool pinned_rbw = false;    // the run holds the RBW for a split range
-  double pad = 0;             // what the sweeps of the split range go past their parts
-  std::vector<Sweep> sweeps;  // ponytail: all frames held until the carrier is known; judge per sweep if memory counts
+  bool pinned_rbw = false;   // the run holds the RBW for a split range
+  double pad = 0;            // what the sweeps of the split range go past their parts
+  std::vector<Sweep> sweeps; // ponytail: all frames held until the carrier is known; judge per sweep if memory counts
   std::vector<Swept> results;
   std::vector<std::string> warnings;
 };

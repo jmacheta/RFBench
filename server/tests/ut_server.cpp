@@ -3519,6 +3519,65 @@ TEST_F(EvTest, APresetRunsTheDevicesOwnAndThenSetsTheDefaultsItLeaves) {
   EXPECT_EQ(ask("device.preset", {{"device", plain}})["error"].value("code", ""), "unsupported");
 }
 
+class Autoset : public EvTest {
+protected:
+  nlohmann::json ask(std::string const &method, nlohmann::json params = nlohmann::json::object()) {
+    int const id = ++next_id;
+    params["device"] = device;
+    manager->request(client, request(id, method, std::move(params)));
+    return wait_answer(*manager, client, id).value_or(nlohmann::json::object());
+  }
+
+  nlohmann::json values() { return ask("device.read", {{"ids", nlohmann::json::array()}, {"refresh", true}})["result"]["values"]; }
+
+  nlohmann::json run(std::string const &address) {
+    client = hello();
+    device = open_device(client, address);
+    watch(client, device);
+    before = values();
+    auto const answer = ask("device.autoset");
+    EXPECT_TRUE(answer.contains("result")) << answer.dump();
+    return wait_event(*manager, client, "operation.done").value_or(nlohmann::json::object())["result"];
+  }
+
+  ClientId client;
+  std::string device;
+  nlohmann::json before;
+};
+
+TEST_F(Autoset, TheAttenuationGoesDownUntilTheSignalShowsAndTheReceiversOwnToneIsLeftOut) {
+  auto const result = run("evtest:search");
+  EXPECT_EQ(result["found"], true) << result.dump();
+  EXPECT_NEAR(result["frequency"].get<double>(), 1.2345e9, 1e3);
+  EXPECT_NEAR(result["level"].get<double>(), -60, 0.1);
+  auto const now = values();
+  EXPECT_EQ(now["attenuation"], 11.0);
+  EXPECT_EQ(now["attenuation.auto"], false);
+  EXPECT_EQ(now["ref_level"], -50.0);
+  EXPECT_NEAR((now["sweep.start"].get<double>() + now["sweep.stop"].get<double>()) / 2, 1.2345e9, 1e3);
+  EXPECT_LE(now["sweep.stop"].get<double>() - now["sweep.start"].get<double>(), 1e6 + 1);
+}
+
+TEST_F(Autoset, WithoutASignalTheSettingsComeBackAndTheAttenuatorWasNeverOff) {
+  EXPECT_EQ(run("evtest:search-empty"), (nlohmann::json{{"found", false}}));
+  auto now = values();
+  EXPECT_EQ(now["least_attenuation"], 1.0);
+  for(char const *id : {"least_attenuation", "attenuation"}) { // the switch is on again, and the value is the device's then
+    now.erase(id);
+    before.erase(id);
+  }
+  EXPECT_EQ(now, before);
+}
+
+TEST_F(Autoset, AReceiverWithoutAnAttenuatorRaisesItsGain) {
+  auto const result = run("evtest:search-gain");
+  EXPECT_EQ(result["found"], true) << result.dump();
+  EXPECT_NEAR(result["frequency"].get<double>(), 1.2345e9, 1e3);
+  EXPECT_EQ(values()["gain"], 20.0);
+  EXPECT_EQ(run("evtest:search-gain-empty")["found"], false);
+  EXPECT_EQ(values()["gain"], 30.0);
+}
+
 TEST_F(EvTest, EveryMeasurementKindReachesTheHeaderUnderItsKeys) {
   ClientId const client = hello();
   std::string const device = open_device(client, "evtest:signals");
