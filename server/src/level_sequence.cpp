@@ -618,7 +618,7 @@ Result<DeviceManager::Impl::LevelSequence::Reading> DeviceManager::Impl::LevelSe
   auto const deadline = std::chrono::steady_clock::now() + reading_timeout;
   constexpr double window_part = 32;
   while(peaks.size() < spectra) {
-    auto const blocks = take_frames(deadline, sdr->id + " delivered no IQ samples");
+    auto const blocks = take_frames(deadline, sdr->id + " delivered no IQ samples without gaps");
     if(!blocks) {
       return std::unexpected(blocks.error());
     }

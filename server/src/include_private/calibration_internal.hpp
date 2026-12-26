@@ -264,7 +264,9 @@ protected:
   // The frames queued since the last call, at least one: waits until the deadline. `what` names what did not come.
   Result<std::deque<std::shared_ptr<device::Frame const>>> take_frames(std::chrono::steady_clock::time_point deadline, std::string const &what) {
     std::unique_lock lock{run->mutex};
-    if(!run->changed.wait_until(lock, deadline, [&] { return !run->frames.empty() || stopped_locked().has_value(); })) {
+    // frames that keep coming do not move the deadline
+    if(std::chrono::steady_clock::now() > deadline ||
+       !run->changed.wait_until(lock, deadline, [&] { return !run->frames.empty() || stopped_locked().has_value(); })) {
       return failed(Code::timeout, what);
     }
     if(auto error = stopped_locked(); error.has_value()) {

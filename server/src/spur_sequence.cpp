@@ -404,7 +404,7 @@ private:
     auto const deadline = std::chrono::steady_clock::now() + call_timeout +
                           std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(4 * seconds));
     for(;;) {
-      auto const frames = take_frames(deadline, entry->id + " delivered no sweep");
+      auto const frames = take_frames(deadline, entry->id + " delivered no sweep with the new settings");
       if(!frames) {
         return std::unexpected(frames.error());
       }
@@ -412,10 +412,6 @@ private:
         if(frame->complete && frame->settings_sequence >= sequence && !frame->channels.empty()) {
           return frame;
         }
-      }
-      // Frames that keep coming from before the last write do not count.
-      if(std::chrono::steady_clock::now() > deadline) {
-        return failed(Code::timeout, entry->id + " delivered no sweep with the new settings");
       }
     }
   }
