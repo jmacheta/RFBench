@@ -71,6 +71,7 @@ words:
 - cdbm
 - cdir
 - cfgmgr
+- clsx
 - iphlpapi
 - rfba
 - rfbq
@@ -292,6 +293,7 @@ words:
 - rtld
 - rtlsdr
 - rtsrc
+- Ruofei
 - rxclear
 - satsys
 - saveconfig

@@ -56,7 +56,8 @@ Close LibreVNA-GUI, tinySA-App or any other program that holds the instrument fi
 | Instrument | Driver |
 | --- | --- |
 | LibreVNA | WinUSB; if Windows has not assigned it by itself, choose it for the device "LibreVNA" in [Zadig](https://zadig.akeo.ie) |
-| LimeSDR | [Lime Microsystems' driver](https://wiki.myriadrf.org/LimeSDR-USB_driver_installation), assigned in the Device Manager |
+| LimeSDR-USB | WinUSB, chosen for it in Zadig; Lime Microsystems' own driver does not work with RFBench, and LimeSuite's programs need it back |
+| LimeSDR Mini | [the D3XX driver](https://ftdichip.com/drivers/d3xx-drivers/) |
 | LibreSDR, PlutoSDR | [Analog Devices' driver](https://github.com/analogdevicesinc/plutosdr-m2k-drivers-win/releases) |
 
 ### LibreSDR and PlutoSDR over the network

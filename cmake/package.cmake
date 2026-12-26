@@ -18,6 +18,8 @@ foreach (
         "pocketfft=${pocketfft_SOURCE_DIR}/LICENSE.md"
         "spdlog=${spdlog_SOURCE_DIR}/LICENSE"
         "svelte=${CMAKE_SOURCE_DIR}/webui/node_modules/svelte/LICENSE.md"
+        "clsx=${CMAKE_SOURCE_DIR}/webui/node_modules/clsx/license"
+        "turbo=${CMAKE_SOURCE_DIR}/packaging/licenses/turbo.txt"
         "uplot=${CMAKE_SOURCE_DIR}/webui/node_modules/uplot/LICENSE"
         "ibm-plex-sans=${CMAKE_SOURCE_DIR}/webui/public/fonts/OFL.txt"
 )
@@ -25,7 +27,7 @@ foreach (
   install(FILES "${CMAKE_MATCH_2}" DESTINATION licenses COMPONENT rfbench RENAME "${CMAKE_MATCH_1}.txt")
 endforeach ()
 
-# Linux: made by packaging/build_sdr.sh; Windows: an unpacked PothosSDR
+# made by packaging/build_sdr.sh
 set(RFBENCH_SDR "" CACHE PATH "SoapySDR, its LimeSDR and PlutoSDR modules and their libraries, to go into the archive")
 if (RFBENCH_SDR)
   set(soapy_modules lib/SoapySDR/modules0.8)
@@ -33,22 +35,17 @@ if (RFBENCH_SDR)
     install(FILES "${RFBENCH_SDR}/${soapy_modules}/LMS7Support.dll" "${RFBENCH_SDR}/${soapy_modules}/PlutoSDRSupport.dll" DESTINATION ${soapy_modules}
             COMPONENT rfbench
     )
-    install(FILES packaging/sources_windows.txt DESTINATION licenses COMPONENT rfbench RENAME SOURCES.txt)
     # beside plugins/, where SoapySDR.dll looks for lib/SoapySDR
     install(FILES "${RFBENCH_SDR}/bin/SoapySDR.dll" DESTINATION plugins COMPONENT rfbench)
-    foreach (library IN ITEMS LimeSuite libiio libad9361 libusb-1.0)
+    foreach (library IN ITEMS LimeSuite libiio libad9361 libusb-1.0 libxml2)
       install(FILES "${RFBENCH_SDR}/bin/${library}.dll" DESTINATION . COMPONENT rfbench)
-    endforeach ()
-    foreach (entry IN ITEMS SoapySDR/LICENSE_1_0.txt LimeSuite/COPYING SoapyPlutoSDR/LICENSE libiio/COPYING.txt libad9361/LICENSE libxml2/Copyright)
-      get_filename_component(library "${entry}" DIRECTORY)
-      install(FILES "${RFBENCH_SDR}/licenses/${entry}" DESTINATION licenses COMPONENT rfbench RENAME "${library}.txt")
     endforeach ()
   else ()
     install(DIRECTORY "${RFBENCH_SDR}/${soapy_modules}" DESTINATION lib/SoapySDR COMPONENT rfbench)
     file(GLOB sdr_libraries "${RFBENCH_SDR}/lib/*.so.*")
     install(FILES ${sdr_libraries} DESTINATION lib COMPONENT rfbench)
-    install(DIRECTORY "${RFBENCH_SDR}/licenses" DESTINATION . COMPONENT rfbench)
   endif ()
+  install(DIRECTORY "${RFBENCH_SDR}/licenses" DESTINATION . COMPONENT rfbench)
 endif ()
 
 if (WIN32)
@@ -68,6 +65,8 @@ else ()
     file(REAL_PATH "${found}" found)
     install(FILES "${found}" DESTINATION lib COMPONENT rfbench RENAME ${library})
   endforeach ()
+  install(FILES /usr/share/doc/libstdc++6/copyright DESTINATION licenses COMPONENT rfbench RENAME gcc.txt)
+  install(FILES /usr/share/common-licenses/GPL-3 DESTINATION licenses COMPONENT rfbench RENAME GPL-3.txt)
   set_target_properties(rfb rfb-plugin-host PROPERTIES INSTALL_RPATH "$ORIGIN/lib")
   string(REPLACE aarch64 arm64 package_architecture "${CMAKE_SYSTEM_PROCESSOR}")
   set(package_system linux-${package_architecture})

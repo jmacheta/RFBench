@@ -52,8 +52,9 @@ pseudo-terminal) and of the USB lists (on a made-up sysfs).
 
 `cpack -C Release` in a build directory configured with `-DRFBENCH_TESTS=OFF` writes the archive to `package/` there
 (`cmake/package.cmake`); `packaging/smoke.sh <unpacked archive>` tries it. An archive built on Linux runs from that system's glibc on.
-`-DRFBENCH_SDR=<dir>` puts SoapySDR, its LimeSDR and PlutoSDR modules and their libraries into it: on Linux `packaging/build_sdr.sh <dir>` builds them
-(`-DSoapySDR_DIR=<dir>/share/cmake/SoapySDR`), on Windows `<dir>` is an unpacked PothosSDR (`-DSoapySDR_DIR=<dir>/cmake`).
+`-DRFBENCH_SDR=<dir>` puts SoapySDR, its LimeSDR and PlutoSDR modules and their libraries into it; `packaging/build_sdr.sh <dir>` builds them,
+on Windows in Git's bash with MSVC in the environment (`-DSoapySDR_DIR=<dir>/share/cmake/SoapySDR`, on Windows `<dir>/cmake`).
+What goes into the archive brings its license into `licenses/`, and the source of an LGPL library into the `library-sources` archive.
 `packaging/make_deb.sh <archive>` makes the Debian package of a Linux archive.
 
 | Workflow | When | What |

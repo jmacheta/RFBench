@@ -23,6 +23,8 @@ another RFBench on the network. A simulated spectrum analyzer and network analyz
 | other Linux with glibc 2.35 or newer | `rfbench-*-linux-*.tar.gz` |
 | Windows 10 and 11, 64-bit | `rfbench-*-windows-x64.zip` |
 
+The `library-sources` files are for whoever wants to change the bundled LGPL libraries; nobody needs them to run RFBench.
+
 Start `rfb`, and the web UI opens in the browser. The Tektronix RSA needs Tektronix's own library, and some instruments need a USB driver on Windows:
 [what each instrument needs](https://github.com/jmacheta/RFBench/blob/main/doc/running.md).
 
