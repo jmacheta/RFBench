@@ -61,7 +61,8 @@ pseudo-terminal) and of the USB lists (on a made-up sysfs).
 | `package.yml` | every push to `dev` and `main`, or by hand | the archives for Linux x86_64, Linux arm64 and Windows x64 and the Debian packages, each tried, as artifacts of the run |
 | `release.yml` | by hand | CI, the archives, checksums and a GitHub release `v<VERSION.txt>`; a draft unless told otherwise |
 
-A draft becomes the release, with its tag, when it is published on GitHub; then run `sync_version_tags.yml` for `vX` and `vX.Y`.
+Before a release set the version in `VERSION.txt` and `webui/package.json` (and its lock file), and write `packaging/release_notes.md`, the text of
+the release. Run `release.yml` on `main`. A draft becomes the release, with its tag, when it is published on GitHub; then run `sync_version_tags.yml` for `vX` and `vX.Y`.
 
 ## Where tests live
 

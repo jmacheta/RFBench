@@ -6,6 +6,7 @@ prefix=$(realpath -m "$1")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$prefix/licenses"
+echo "The sources of the libraries in lib/. SoapyPlutoSDR: without its scan for a local device." >"$prefix/licenses/SOURCES.txt"
 
 # <repository> <name> <commit>
 fetch() {
@@ -24,7 +25,7 @@ build() {
   cmake --build "$work/$name/out" >>"$work/$name.log" 2>&1 || { tail -50 "$work/$name.log"; exit 1; }
   cmake --install "$work/$name/out" >>"$work/$name.log"
   install -m 644 "$work/$name/$license" "$prefix/licenses/$name.txt"
-  echo "$name $commit" | tee -a "$prefix/licenses/SOURCES.txt"
+  echo "$name: https://github.com/$repository commit $commit" | tee -a "$prefix/licenses/SOURCES.txt"
 }
 
 build pothosware/SoapySDR 1cf5a539a21414ff509ff7d0eedfc5fa8edb90c6 SoapySDR LICENSE_1_0.txt -DENABLE_PYTHON=OFF -DENABLE_PYTHON2=OFF -DENABLE_PYTHON3=OFF -DENABLE_DOCS=OFF -DENABLE_TESTS=OFF
@@ -45,6 +46,8 @@ for library in libusb-1.0.so.0 libavahi-client.so.3 libavahi-common.so.3 libdbus
 done
 for package in libusb-1.0-0 libavahi-client3 libdbus-1-3; do
   cp -L "/usr/share/doc/$package/copyright" "$prefix/licenses/$package.txt"
+  # shellcheck disable=SC2016 # fields of dpkg-query
+  dpkg-query -W -f '${Package}: source package ${source:Package} ${source:Version} of '"$(. /etc/os-release && echo "$PRETTY_NAME")"'\n' "$package" | tee -a "$prefix/licenses/SOURCES.txt"
 done
 chmod u+w "$prefix"/lib/*.so*
 find "$prefix/lib" -maxdepth 1 -name '*.so*' -type f -exec patchelf --set-rpath '$ORIGIN' {} +

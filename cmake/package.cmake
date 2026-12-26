@@ -33,6 +33,7 @@ if (RFBENCH_SDR)
     install(FILES "${RFBENCH_SDR}/${soapy_modules}/LMS7Support.dll" "${RFBENCH_SDR}/${soapy_modules}/PlutoSDRSupport.dll" DESTINATION ${soapy_modules}
             COMPONENT rfbench
     )
+    install(FILES packaging/sources_windows.txt DESTINATION licenses COMPONENT rfbench RENAME SOURCES.txt)
     # beside plugins/, where SoapySDR.dll looks for lib/SoapySDR
     install(FILES "${RFBENCH_SDR}/bin/SoapySDR.dll" DESTINATION plugins COMPONENT rfbench)
     foreach (library IN ITEMS LimeSuite libiio libad9361 libusb-1.0)
