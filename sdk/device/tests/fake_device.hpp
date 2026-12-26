@@ -28,6 +28,14 @@ namespace rfbench::device::fake {
 using SteadyTime = std::chrono::steady_clock::time_point;
 using namespace std::chrono_literals;
 
+inline Schema with_streams(std::vector<Id> const &ids) {
+  Schema schema;
+  for(auto const &id : ids) {
+    schema.streams.push_back(Stream{.id = id});
+  }
+  return schema;
+}
+
 inline char const *code_name(Code code) {
   switch(code) {
   case Code::invalid_argument:
@@ -202,7 +210,7 @@ public:
   std::function<void()> destructor_fn;
   Recorder *rec = nullptr;
 
-  Schema schema() override { return schema_fn ? schema_fn() : Schema{}; }
+  Schema schema() override { return schema_fn ? schema_fn() : with_streams({"a", "b"}); }
 
   using Device::read;
   Result<Values> read(std::span<Id const> ids, Progress &progress) override { return read_fn ? read_fn(ids, progress) : Values{}; }
@@ -212,6 +220,9 @@ public:
       return write_fn(changes, progress);
     }
     WriteReport report;
+    for(auto const &[id, value] : changes) {
+      report.results.push_back(WriteResult{.id = id, .outcome = Outcome::applied, .value = value, .message = ""});
+    }
     report.settings_sequence = 1;
     return report;
   }

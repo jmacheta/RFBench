@@ -57,6 +57,7 @@ TEST(DeviceRunner, AWriteDuringAcquirePausesItAndEmitsValuesBeforeDone) {
   };
   harness.dev->write_fn = [](Values const &, Progress &) -> Result<WriteReport> {
     WriteReport report;
+    report.results.push_back(WriteResult{.id = "written", .outcome = Outcome::applied, .value = 2.0, .message = ""});
     report.changed = {{Id{"of_the_old_mode"}, Value{1.0}}, {Id{"written"}, Value{2.0}}};
     report.settings_sequence = 5;
     return report;
@@ -136,6 +137,7 @@ TEST(DeviceRunner, CommandsQueueWhileBusyAndBusyCarriesTheExpectedEnd) {
   };
   harness.dev->write_fn = [](Values const &, Progress &) -> Result<WriteReport> {
     WriteReport report;
+    report.results.push_back(WriteResult{.id = "x", .outcome = Outcome::applied, .value = 1.0, .message = ""});
     report.settings_sequence = 2;
     return report;
   };
@@ -380,12 +382,18 @@ TEST(DeviceRunner, FramesAreNumberedPerStream) {
 TEST(DeviceRunner, AFrameReachesTheOwnerWithTheDataThePluginFilled) {
   Harness harness;
   std::atomic<float const *> filled{nullptr};
+  harness.dev->schema_fn = [] {
+    Schema schema;
+    schema.streams.push_back(Stream{.id = "a", .channels = {"trace[1]"}});
+    return schema;
+  };
   harness.dev->acquire_fn = [&filled](Sink &sink) -> Result<void> {
     if(filled.load() == nullptr) {
       std::vector<float> data(1000, 1.0F);
       filled.store(data.data());
       Frame frame;
       frame.stream = "a";
+      frame.x = Axis{.points = Grid{.start = 0, .stop = 1, .count = 1000}, .unit = "Hz"};
       frame.channels.push_back(Channel{.id = "trace[1]", .unit = "dBm", .data = std::move(data)});
       sink.frame(std::move(frame));
     }
@@ -723,5 +731,25 @@ TEST(DeviceRunner, ASinkChangeKeepsItsSettingsSequenceForLaterReads) {
   ASSERT_EQ(reread.values.size(), 1U);
   EXPECT_EQ(std::get<double>(reread.values[0].second), 1.0);
 }
+
+#if defined(__cpp_contracts) && !defined(NDEBUG)
+TEST(DeviceRunnerDeathTest, AFrameThatIsNotItsStreamsEndsADebugBuild) {
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  EXPECT_DEATH(
+      {
+        Harness harness;
+        harness.dev->acquire_fn = [](Sink &sink) -> Result<void> {
+          Frame frame;
+          frame.stream = "of no schema";
+          sink.frame(std::move(frame));
+          return {};
+        };
+        harness.start();
+        harness.runner->watch();
+        harness.rec->wait_for([] { return false; });
+      },
+      "breach.empty");
+}
+#endif
 
 } // namespace
