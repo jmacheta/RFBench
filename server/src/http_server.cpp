@@ -1,10 +1,10 @@
 #include "rfbench/server/http_server.hpp"
+#include "rfbench/device/mutex.hpp"
 
 #include <array>
 #include <atomic>
 #include <chrono>
 #include <exception>
-#include <mutex>
 #include <set>
 #include <string>
 #include <system_error>
@@ -96,8 +96,8 @@ private:
   DeviceManager &manager;
   mg_context *ctx;
   std::uint16_t bound_port;
-  std::mutex mutex;
-  std::set<WsClient *> clients;
+  device::Mutex mutex;
+  std::set<WsClient *> clients RFBENCH_GUARDED_BY(mutex);
 };
 
 HttpServer::Impl::~Impl() {
@@ -108,7 +108,7 @@ HttpServer::Impl::~Impl() {
   // A client whose close handler did not run is stopped here, so that no sender thread outlives the server.
   std::vector<WsClient *> left;
   {
-    std::scoped_lock const lock{mutex};
+    device::Lock const lock{mutex};
     left.assign(clients.begin(), clients.end());
   }
   for(WsClient *client : left) {
@@ -125,7 +125,7 @@ void HttpServer::Impl::ws_ready(struct mg_connection *conn, void *cbdata) {
   client->conn = conn;
   client->peer = peer_of(conn); // the connection may be gone when it leaves
   {
-    std::scoped_lock const lock{self->mutex};
+    device::Lock const lock{self->mutex};
     self->clients.insert(client);
   }
   mg_set_user_connection_data(conn, client);
@@ -188,7 +188,7 @@ void HttpServer::Impl::stop_client(WsClient *client) {
     client->sender.join();
   }
   {
-    std::scoped_lock const lock{mutex};
+    device::Lock const lock{mutex};
     clients.erase(client);
   }
   logging::server_log(device::Level::info, "client " + client->id + " left " + client->peer);

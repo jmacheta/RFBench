@@ -6,7 +6,6 @@
 #include <cstddef>
 #include <deque>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <stop_token>
 #include <thread>
@@ -15,6 +14,7 @@
 #include <vector>
 
 #include "rfbench/device/device.hpp"
+#include "rfbench/device/mutex.hpp"
 #include "rfbench/measure/iq_view.hpp"
 #include "rfbench/measure/spectrum.hpp"
 
@@ -38,7 +38,7 @@ public:
 
   void push(IqBlock block) {
     {
-      std::scoped_lock const lock{mutex};
+      device::Lock const lock{mutex};
       std::size_t const count = samples_of(*block.frame);
       if(!waiting.empty() && samples + count > max_samples) {
         waiting.clear();
@@ -53,8 +53,8 @@ public:
 
   // nullopt once a stop is requested.
   std::optional<Popped> pop(std::stop_token const &stop) {
-    std::unique_lock lock{mutex};
-    if(!ready.wait(lock, stop, [this] { return !waiting.empty(); }) || stop.stop_requested()) {
+    device::Lock lock{mutex};
+    if(!ready.wait(lock, stop, [this]() RFBENCH_REQUIRES(mutex) { return !waiting.empty(); }) || stop.stop_requested()) {
       return std::nullopt;
     }
     Popped popped{.block = std::move(waiting.front()), .lost = std::exchange(lost, false)};
@@ -73,11 +73,11 @@ private:
   }
 
   std::size_t max_samples;
-  std::mutex mutex;
+  device::Mutex mutex;
   std::condition_variable_any ready;
-  std::deque<IqBlock> waiting;
-  std::size_t samples = 0;
-  bool lost = false;
+  std::deque<IqBlock> waiting RFBENCH_GUARDED_BY(mutex);
+  std::size_t samples RFBENCH_GUARDED_BY(mutex) = 0;
+  bool lost RFBENCH_GUARDED_BY(mutex) = false;
 };
 
 using IqSpec = std::variant<measure::SpectrumSpec, measure::IqViewSpec>;

@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <map>
 #include <memory>
-#include <mutex>
 #include <stop_token>
 #include <string>
 #include <type_traits>
@@ -88,7 +87,7 @@ void DeviceManager::Impl::run_job(std::stop_token const &stop, DeviceEntry &entr
         computed = computation.add(*popped->block.frame, *popped->block.schema);
       }
       for(auto const &frame : computed) {
-        std::scoped_lock const lock{mutex};
+        device::Lock const lock{mutex};
         if(!stop.stop_requested()) {
           deliver_computed(entry, job, frame);
         }

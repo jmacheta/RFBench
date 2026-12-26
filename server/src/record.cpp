@@ -2,7 +2,6 @@
 #include <cmath>
 #include <filesystem>
 #include <memory>
-#include <mutex>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -115,7 +114,7 @@ nlohmann::json DeviceManager::Impl::recording_event(DeviceEntry const &entry, Re
 // On the recorder's thread: every period, and once when the recording ended, which gives up its watch.
 void DeviceManager::Impl::on_recording(DeviceEntry &entry, RecordStatus const &status) {
   {
-    std::scoped_lock const lock{mutex};
+    device::Lock const lock{mutex};
     push_to_watchers(entry, recording_event(entry, status));
     if(status.active) {
       return;
@@ -133,8 +132,8 @@ void DeviceManager::Impl::do_record_start(ClientId const &client, std::weak_ptr<
   std::shared_ptr<Recorder> finished; // the last recording's, joined after the lock is released
   std::string note;
   {
-    std::scoped_lock const lock{mutex};
-    answered = [&]() -> QueuedAnswer {
+    device::Lock const lock{mutex};
+    answered = [&]() RFBENCH_REQUIRES(mutex) -> QueuedAnswer {
       auto const found = find_entry(device_id);
       if(!found.has_value()) {
         return refuse(who, id, found.error(), log);
@@ -195,8 +194,8 @@ void DeviceManager::Impl::do_record_stop(ClientId const &client, std::weak_ptr<C
                                          std::string const &device_id, RequestLog const &log) {
   QueuedAnswer answered;
   {
-    std::scoped_lock const lock{mutex};
-    answered = [&]() -> QueuedAnswer {
+    device::Lock const lock{mutex};
+    answered = [&]() RFBENCH_REQUIRES(mutex) -> QueuedAnswer {
       auto const found = find_entry(device_id);
       if(!found.has_value()) {
         return refuse(who, id, found.error(), log);
@@ -215,7 +214,7 @@ void DeviceManager::Impl::do_record_stop(ClientId const &client, std::weak_ptr<C
 void DeviceManager::Impl::drop_recorder(DeviceEntry &entry) {
   std::shared_ptr<Recorder> gone;
   {
-    std::scoped_lock const lock{mutex};
+    device::Lock const lock{mutex};
     gone = std::move(entry.recorder);
   }
 }
@@ -229,7 +228,7 @@ void DeviceManager::Impl::do_recordings_list(std::weak_ptr<Client> const &who, n
       listed.push_back(listed_recording(directory, name));
     }
     {
-      std::scoped_lock const lock{mutex};
+      device::Lock const lock{mutex};
       for(auto &one : listed) {
         one["recording"] = being_recorded(one["name"].get<std::string>());
       }
@@ -238,7 +237,6 @@ void DeviceManager::Impl::do_recordings_list(std::weak_ptr<Client> const &who, n
   });
 }
 
-// The mutex must be held.
 bool DeviceManager::Impl::being_recorded(std::string const &name) const {
   return std::ranges::any_of(devices, [&](auto const &held) { return held.second->recording && held.second->recorder->name() == name; });
 }
@@ -258,7 +256,7 @@ void DeviceManager::Impl::do_recordings_delete(std::weak_ptr<Client> const &who,
   }
   std::string refused;
   {
-    std::scoped_lock const lock{mutex};
+    device::Lock const lock{mutex};
     bool const open = std::ranges::any_of(devices, [&](auto const &held) {
       auto const address = device::parse_address(held.second->address);
       return !held.second->dead && address.has_value() && address->plugin == "file" && address->locator == name;

@@ -11,7 +11,6 @@
 #include <fstream>
 #include <functional>
 #include <memory>
-#include <mutex>
 #include <string>
 #include <thread>
 #include <utility>
@@ -20,6 +19,7 @@
 #include <nlohmann/json.hpp>
 
 #include "rfbench/device/device.hpp"
+#include "rfbench/device/mutex.hpp"
 
 // A SigMF recording, the samples of several channels interleaved. A frame that finds the queue full is dropped and recorded
 // as a gap: the device never waits for the disk.
@@ -107,12 +107,12 @@ private:
   RecorderOptions options;
   Report report;
 
-  mutable std::mutex mutex; // guards queue, queued_bytes, stop_reason and state
+  mutable device::Mutex mutex;
   std::condition_variable condition;
-  std::deque<Block> queue;
-  std::size_t queued_bytes = 0;
-  std::string stop_reason;
-  RecordStatus state;
+  std::deque<Block> queue RFBENCH_GUARDED_BY(mutex);
+  std::size_t queued_bytes RFBENCH_GUARDED_BY(mutex) = 0;
+  std::string stop_reason RFBENCH_GUARDED_BY(mutex);
+  RecordStatus state RFBENCH_GUARDED_BY(mutex);
 
   // The writer thread's own.
   std::ofstream data;

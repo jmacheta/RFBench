@@ -3,7 +3,6 @@
 #include <cmath>
 #include <map>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <string>
 #include <utility>
@@ -104,7 +103,6 @@ std::map<device::Id, std::string> DeviceManager::Impl::watch_modes(DeviceEntry c
   return modes;
 }
 
-// The mutex must be held.
 void DeviceManager::Impl::push_state(DeviceEntry const &entry, SendQueue &queue) const {
   if(entry.cache.busy_until.has_value()) {
     queue.push_text(
@@ -122,8 +120,8 @@ void DeviceManager::Impl::do_watch(ClientId const &client, std::weak_ptr<Client>
                                    nlohmann::json const &params, RequestLog const &log) {
   QueuedAnswer answered;
   {
-    std::scoped_lock const lock{mutex};
-    answered = [&]() -> QueuedAnswer {
+    device::Lock const lock{mutex};
+    answered = [&]() RFBENCH_REQUIRES(mutex) -> QueuedAnswer {
       auto const found = find_entry(device_id);
       if(!found.has_value()) {
         return refuse(who, id, found.error(), log);
@@ -168,8 +166,8 @@ void DeviceManager::Impl::do_unwatch(ClientId const &client, std::weak_ptr<Clien
                                      RequestLog const &log) {
   QueuedAnswer answered;
   {
-    std::scoped_lock const lock{mutex};
-    answered = [&]() -> QueuedAnswer {
+    device::Lock const lock{mutex};
+    answered = [&]() RFBENCH_REQUIRES(mutex) -> QueuedAnswer {
       auto const found = find_entry(device_id);
       if(!found.has_value()) {
         return refuse(who, id, found.error(), log);
@@ -190,7 +188,7 @@ void DeviceManager::Impl::on_schema(DeviceEntry &entry, device::Schema schema, d
   std::vector<OpenWaiter> waiters;
   std::string opened;
   {
-    std::scoped_lock const lock{mutex};
+    device::Lock const lock{mutex};
     bool const first_schema = !entry.cache.has_schema;
     measure::add_spectrum_streams(schema);
     measure::add_iq_view_streams(schema);
@@ -239,7 +237,7 @@ void DeviceManager::Impl::on_schema(DeviceEntry &entry, device::Schema schema, d
 }
 
 void DeviceManager::Impl::on_values(DeviceEntry &entry, device::Values const &values, std::uint64_t sequence) {
-  std::scoped_lock const lock{mutex};
+  device::Lock const lock{mutex};
   merge_values(entry.cache, values, sequence);
   device::Values reported = values;
   label_calibration(entry, reported);
@@ -248,14 +246,14 @@ void DeviceManager::Impl::on_values(DeviceEntry &entry, device::Values const &va
 }
 
 void DeviceManager::Impl::on_acquire_started(DeviceEntry &entry) {
-  std::scoped_lock const lock{mutex};
+  device::Lock const lock{mutex};
   entry.stats.acquire_begin = clock.now();
 }
 
 // Encoded once for every client without layer-2 settings on the stream; the others get their own processed frame.
 void DeviceManager::Impl::on_frame(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &raw) {
   std::vector<std::shared_ptr<IqJob>> retired; // destroyed, and so joined, after the lock is released
-  std::scoped_lock const lock{mutex};
+  device::Lock const lock{mutex};
   auto const frame = level_frame(entry, calibrate_frame(entry, raw));
   if(entry.recording && frame->stream == entry.recorder->stream()) {
     entry.recorder->push(frame, entry.cache.schema_of_iq); // the recording takes the stream whatever the clients watch
@@ -292,7 +290,7 @@ void DeviceManager::Impl::on_frame(DeviceEntry &entry, std::shared_ptr<device::F
 }
 
 void DeviceManager::Impl::on_busy(DeviceEntry &entry, std::optional<steady_time> until, std::string note) {
-  std::scoped_lock const lock{mutex};
+  device::Lock const lock{mutex};
   entry.cache.busy_until = until;
   entry.cache.busy_note = std::move(note);
   push_to_watchers(entry, event("device.busy",
@@ -302,7 +300,7 @@ void DeviceManager::Impl::on_busy(DeviceEntry &entry, std::optional<steady_time>
 void DeviceManager::Impl::on_unresponsive(DeviceEntry &entry, std::optional<steady_time> since) {
   std::string note;
   {
-    std::scoped_lock const lock{mutex};
+    device::Lock const lock{mutex};
     entry.cache.unresponsive_since = since;
     push_to_watchers(entry, event("device.unresponsive", {{"device", entry.id}, {"since", until_json(since)}}));
     note = since.has_value() ? entry.id + " unresponsive since " + until_json(since).get<std::string>() : entry.id + " responsive again";
@@ -312,7 +310,7 @@ void DeviceManager::Impl::on_unresponsive(DeviceEntry &entry, std::optional<stea
 
 // An action's progress goes to the client that started it, the sweep's to the watchers.
 void DeviceManager::Impl::on_progress(DeviceEntry &entry, device::OperationId operation, double fraction, std::string note) {
-  std::scoped_lock const lock{mutex};
+  device::Lock const lock{mutex};
   if(operation == 0) {
     push_to_watchers(entry, event("device.progress", {{"device", entry.id}, {"fraction", fraction_json(fraction)}, {"note", std::move(note)}}));
     return;

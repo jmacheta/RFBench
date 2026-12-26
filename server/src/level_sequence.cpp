@@ -9,7 +9,6 @@
 #include <format>
 #include <iterator>
 #include <map>
-#include <mutex>
 #include <utility>
 #include <variant>
 
@@ -304,8 +303,8 @@ Result<double> DeviceManager::Impl::LevelSequence::read_number(Entry const &entr
 }
 
 Result<void> DeviceManager::Impl::LevelSequence::sleep(std::chrono::milliseconds duration) {
-  std::unique_lock lock{run->mutex};
-  run->changed.wait_for(lock, duration, [&] { return stopped_locked().has_value(); });
+  device::Lock lock{run->mutex};
+  run->changed.wait_for(lock, duration, [&]() RFBENCH_REQUIRES(run->mutex) { return stopped_locked().has_value(); });
   if(auto error = stopped_locked(); error.has_value()) {
     return std::unexpected(std::move(*error));
   }
@@ -326,7 +325,7 @@ void DeviceManager::Impl::LevelSequence::progress(std::string const &note, nlohm
 Result<void> DeviceManager::Impl::LevelSequence::prepare_generator() {
   device::Parameter mode;
   {
-    std::scoped_lock const lock{manager.mutex};
+    device::Lock const lock{manager.mutex};
     source = Generator::of(generator->cache.schema).value_or(Generator{});
     if(auto const *const found = Generator::mode_of(generator->cache.schema); source.output.empty() && found != nullptr) {
       mode = *found;
@@ -344,7 +343,7 @@ Result<void> DeviceManager::Impl::LevelSequence::prepare_generator() {
     if(auto const written = write(generator, {{mode.id, Value{std::string{"generator"}}}}); !written) {
       return written;
     }
-    std::scoped_lock const lock{manager.mutex};
+    device::Lock const lock{manager.mutex};
     source = Generator::of(generator->cache.schema).value_or(Generator{});
   }
   if(source.output.empty()) {
@@ -370,7 +369,7 @@ Result<void> DeviceManager::Impl::LevelSequence::prepare_receiver() {
   std::string agc;
   std::string continuous;
   {
-    std::scoped_lock const lock{manager.mutex};
+    device::Lock const lock{manager.mutex};
     if(auto const *const found = device::find_parameter(sdr->cache.schema.parameters, "agc.mode"); found != nullptr) {
       agc = found->id;
     }
@@ -422,7 +421,7 @@ Result<void> DeviceManager::Impl::LevelSequence::prepare_receiver() {
     named.push_back(gain.id);
   }
   {
-    std::scoped_lock const lock{manager.mutex};
+    device::Lock const lock{manager.mutex};
     std::erase_if(named, [&](auto const &id) { return device::find_parameter(sdr->cache.schema.parameters, id) == nullptr; });
   }
   auto const set = read(sdr, named);
@@ -438,7 +437,7 @@ Result<void> DeviceManager::Impl::LevelSequence::choose_range() {
   constexpr double unbounded = 1e12;
   std::pair<double, double> shared{0, unbounded};
   {
-    std::scoped_lock const lock{manager.mutex};
+    device::Lock const lock{manager.mutex};
     if(auto const *const tune = device::find_parameter(sdr->cache.schema.parameters, receiver.tune); tune != nullptr) {
       shared = limits_of(*tune, shared.first, shared.second);
     }
@@ -489,7 +488,7 @@ Result<void> DeviceManager::Impl::LevelSequence::tune(double freq_hz) {
   double const offset = std::min(rate, span_hz) / quarter;
   double low = 0;
   {
-    std::scoped_lock const lock{manager.mutex};
+    device::Lock const lock{manager.mutex};
     if(auto const *const parameter = device::find_parameter(sdr->cache.schema.parameters, receiver.tune); parameter != nullptr) {
       low = limits_of(*parameter, 0, 0).first;
     }
@@ -527,7 +526,8 @@ Result<std::optional<double>> DeviceManager::Impl::LevelSequence::prompt(double 
     return std::optional<double>{level_now.value_or(level)};
   }
   {
-    std::scoped_lock const lock{manager.mutex, run->mutex};
+    device::Lock const lock{manager.mutex};
+    device::Lock const run_lock{run->mutex};
     run->prompting = true;
     run->answered_level_dbm.reset();
     if(auto const client = manager.clients.find(run->client); client != manager.clients.end()) {
@@ -535,8 +535,8 @@ Result<std::optional<double>> DeviceManager::Impl::LevelSequence::prompt(double 
           event("calibration.level.prompt", {{"operation", run->operation}, {"frequency_hz", freq_hz}, {"level_dbm", level}, {"output", output}}));
     }
   }
-  std::unique_lock lock{run->mutex};
-  run->changed.wait(lock, [&] { return !run->prompting || stopped_locked().has_value(); });
+  device::Lock lock{run->mutex};
+  run->changed.wait(lock, [&]() RFBENCH_REQUIRES(run->mutex) { return !run->prompting || stopped_locked().has_value(); });
   if(auto error = stopped_locked(); error.has_value()) {
     return std::unexpected(std::move(*error));
   }
@@ -596,12 +596,12 @@ Result<DeviceManager::Impl::LevelSequence::Reading> DeviceManager::Impl::LevelSe
   std::shared_ptr<device::Schema const> schema;
   std::uint64_t sequence = 0;
   {
-    std::scoped_lock const lock{manager.mutex};
+    device::Lock const lock{manager.mutex};
     schema = sdr->cache.schema_of_iq;
     sequence = sdr->cache.settings_sequence;
   }
   {
-    std::scoped_lock const lock{run->mutex};
+    device::Lock const lock{run->mutex};
     run->frames.clear();
   }
   measure::IqSpectrum spectrum{{.rbw = 0, .window = measure::SpectrumWindow::flat_top, .detector = measure::SpectrumDetector::average}};
@@ -919,7 +919,7 @@ Result<void> DeviceManager::Impl::LevelSequence::measure_gains() {
 }
 
 Result<nlohmann::json> DeviceManager::Impl::LevelSequence::save() {
-  std::scoped_lock const lock{manager.mutex};
+  device::Lock const lock{manager.mutex};
   std::string const key = level_key(sdr->serial, sdr->address);
   measure::LevelCalibration calibration;
   if(auto held = read_level(key, request.name); held.has_value()) {
@@ -972,7 +972,7 @@ std::string DeviceManager::Impl::LevelSequence::restore() {
   };
   // The restoring calls must run although the run was cancelled or the other device is gone.
   {
-    std::scoped_lock const lock{run->mutex};
+    device::Lock const lock{run->mutex};
     run->cancelled = false;
     run->lost.clear();
   }
@@ -1036,7 +1036,7 @@ Answer DeviceManager::Impl::level_start(ClientId const &client, std::shared_ptr<
   }
   auto run = new_run(client, entry);
   {
-    std::scoped_lock const lock{run->mutex};
+    device::Lock const lock{run->mutex};
     run->stream = receiver->stream;
   }
   if(generator != nullptr) {

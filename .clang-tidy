@@ -26,6 +26,7 @@ Checks: >-
   -cppcoreguidelines-pro-bounds-constant-array-index,
   -cppcoreguidelines-pro-bounds-pointer-arithmetic,
   -hicpp-no-array-decay
+ExtraArgs: ['-Wthread-safety']
 CheckOptions:
   - key: readability-magic-numbers.IgnoreBitFieldsWidths
     value: 'true'

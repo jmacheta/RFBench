@@ -7,6 +7,7 @@
 #include <system_error>
 
 #include "level_internal.hpp"
+#include "write_file.hpp"
 
 namespace rfbench::server {
 namespace {
@@ -178,9 +179,7 @@ std::expected<measure::LevelCalibration, std::string> read_level(std::string con
 std::expected<void, std::string> write_level(std::string const &key, measure::LevelCalibration const &calibration) {
   std::error_code ignored;
   std::filesystem::create_directories(level_directory(key), ignored);
-  std::ofstream file{file_of(key, calibration.name), std::ios::binary | std::ios::trunc};
-  file << level_json(calibration).dump();
-  if(!file.flush()) {
+  if(!write_file(file_of(key, calibration.name), level_json(calibration).dump())) {
     return std::unexpected("the calibration could not be written to " + file_of(key, calibration.name).string());
   }
   return {};

@@ -1,7 +1,6 @@
 #include <algorithm>
 #include <cmath>
 #include <iterator>
-#include <mutex>
 #include <system_error>
 #include <variant>
 
@@ -69,7 +68,7 @@ Answer continue_run(std::shared_ptr<CalibrationRun> const &run, ClientId const &
   if(run == nullptr || run->client != client || operation == params.end() || *operation != run->operation) {
     return refused("bad_request", "there is no such calibration");
   }
-  std::scoped_lock const lock{run->mutex};
+  device::Lock const lock{run->mutex};
   if(!run->prompting) {
     return refused("bad_request", "the calibration does not wait for the generator");
   }
@@ -256,7 +255,6 @@ std::shared_ptr<device::Frame const> DeviceManager::Impl::level_frame(DeviceEntr
   return corrected;
 }
 
-// The mutex is held.
 Answer DeviceManager::Impl::level_request(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, std::string const &method,
                                           nlohmann::json const &params) {
   auto const receiver = LevelReceiver::of(entry->cache.schema);
@@ -328,11 +326,11 @@ void DeviceManager::Impl::do_level(ClientId const &client, std::weak_ptr<Client>
                                    std::string const &device_id, nlohmann::json const &params, RequestLog const &log) {
   QueuedAnswer answered;
   {
-    std::scoped_lock const lock{mutex};
+    device::Lock const lock{mutex};
     std::erase_if(calibrations, [](auto const &held) { return held.first->finished.load(); });
     answered = answer(
         who, id,
-        [&]() -> Answer {
+        [&]() RFBENCH_REQUIRES(mutex) -> Answer {
           auto const found = find_entry(device_id);
           if(!found.has_value()) {
             return std::unexpected(found.error());

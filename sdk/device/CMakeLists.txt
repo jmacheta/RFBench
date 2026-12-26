@@ -27,6 +27,7 @@ target_sources(
          src/include/rfbench/device/device.hpp
          src/include/rfbench/device/helpers.hpp
          src/include/rfbench/device/json.hpp
+         src/include/rfbench/device/mutex.hpp
          src/include/rfbench/device/plugin.hpp
          src/include/rfbench/device/runner.hpp
          src/include/rfbench/device/sigmf.hpp

@@ -13,6 +13,7 @@
 #include <utility>
 
 #include "calibration_internal.hpp"
+#include "write_file.hpp"
 
 #include "rfbench/measure/deembed.hpp"
 
@@ -127,22 +128,9 @@ std::expected<json, Refusal> read_kits() {
   return held;
 }
 
-// Written beside and renamed over, so that a failed write loses no kit.
 Answer write_kits(json const &kits) {
-  auto const path = kits_path();
-  auto beside = path;
-  beside += ".tmp";
-  std::error_code failed;
-  {
-    std::ofstream file{beside, std::ios::binary | std::ios::trunc};
-    file << kits.dump();
-    if(!file.flush()) {
-      return refused("io_error", "the kits could not be written to " + beside.string());
-    }
-  }
-  std::filesystem::rename(beside, path, failed);
-  if(failed) {
-    return refused("io_error", "the kits could not be written to " + path.string() + ": " + failed.message());
+  if(!write_file(kits_path(), kits.dump())) {
+    return refused("io_error", "the kits could not be written to " + kits_path().string());
   }
   return json::object();
 }

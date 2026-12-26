@@ -255,7 +255,7 @@ void DeviceManager::Impl::do_kits(ClientId const &client, std::weak_ptr<Client> 
                                   json const &params, RequestLog const &log) {
   QueuedAnswer answered;
   {
-    std::scoped_lock const lock{mutex}; // one writer of the kits file at a time
+    device::Lock const lock{mutex}; // one writer of the kits file at a time
     Answer const answer = kit_request(method, params);
     answered = answer.has_value() ? queue_answer(queue_of(who), client, id, *answer, log)
                                   : refuse(who, id, answer.error().code, answer.error().message, log);

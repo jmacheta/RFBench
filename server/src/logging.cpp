@@ -1,7 +1,6 @@
 #include <atomic>
 #include <chrono>
 #include <memory>
-#include <mutex>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -10,6 +9,7 @@
 #include <spdlog/sinks/stdout_color_sinks.h>
 #include <spdlog/spdlog.h>
 
+#include "rfbench/device/mutex.hpp"
 #include "rfbench/server/logging.hpp"
 
 namespace rfbench::server::logging {
@@ -24,7 +24,7 @@ std::vector<spdlog::sink_ptr> sinks;
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables): the kept level, set by start() and read on every write
 std::atomic<device::Level> kept = device::Level::debug;
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables): guards the registry look-up-or-make in logger_of
-std::mutex mutex;
+device::Mutex mutex;
 
 spdlog::level::level_enum to_spdlog(device::Level level) {
   switch(level) {
@@ -61,7 +61,7 @@ void write(std::string const &name, device::Level level, std::string const &mess
   }
   std::shared_ptr<spdlog::logger> logger;
   {
-    std::scoped_lock const lock{mutex}; // the registry is thread safe; its look-up-or-make is not
+    device::Lock const lock{mutex}; // the registry is thread safe; its look-up-or-make is not
     logger = logger_of(name);
   }
   logger->log(to_spdlog(level), message); // the sinks lock themselves; no global lock while writing
@@ -70,7 +70,7 @@ void write(std::string const &name, device::Level level, std::string const &mess
 } // namespace
 
 void start(device::Level level, std::filesystem::path const &file) {
-  std::scoped_lock const lock{mutex};
+  device::Lock const lock{mutex};
   kept = level;
   sinks.clear();
   sinks.push_back(std::make_shared<spdlog::sinks::stderr_color_sink_mt>());

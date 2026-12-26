@@ -2,7 +2,6 @@
 #include <cmath>
 #include <complex>
 #include <format>
-#include <mutex>
 #include <ranges>
 #include <utility>
 #include <variant>
@@ -342,7 +341,7 @@ Result<nlohmann::json> DeviceManager::Impl::Sequence::calibrate() {
   double const level = number_in(before, vna.level.id).value_or(0);
   nlohmann::json about{{"set", request.set.value_or("")}};
   {
-    std::scoped_lock const lock{manager.mutex};
+    device::Lock const lock{manager.mutex};
     about.update({{"vna_serial", vna_entry->serial}, {"ecal_serial", ecal_entry->serial}});
   }
   auto active = make_calibration(*input, level, about);
@@ -351,7 +350,7 @@ Result<nlohmann::json> DeviceManager::Impl::Sequence::calibrate() {
   }
   result["calibration"] = label_of(**active, std::nullopt);
   {
-    std::scoped_lock const lock{manager.mutex};
+    device::Lock const lock{manager.mutex};
     if(!vna_entry->ready()) {
       return failed(Code::disconnected, vna_entry->id + " was lost");
     }
@@ -410,7 +409,7 @@ Result<nlohmann::json> DeviceManager::Impl::Sequence::measure_step() {
   if(std::ranges::any_of(raw, [](auto const &one) { return one.empty(); })) {
     return failed(Code::device_error, "the VNA's sweep lacks an S-parameter of " + step_of->id);
   }
-  std::scoped_lock const lock{manager.mutex};
+  device::Lock const lock{manager.mutex};
   if(vna_entry->manual != request.session) {
     return failed(Code::cancelled, "the manual calibration was ended");
   }
@@ -430,7 +429,7 @@ std::string DeviceManager::Impl::Sequence::restore() {
   };
   // The restoring calls must run although the run was cancelled or the other device is gone.
   {
-    std::scoped_lock const lock{run->mutex};
+    device::Lock const lock{run->mutex};
     run->cancelled = false;
     run->lost.clear();
   }
@@ -462,7 +461,7 @@ void DeviceManager::Impl::Sequence::operator()() {
   logging::server_log(result ? device::Level::info : device::Level::warning,
                       "calibration " + run->operation + ": " + (result ? "done" : result.error().message));
   {
-    std::scoped_lock const lock{manager.mutex};
+    device::Lock const lock{manager.mutex};
     for(auto const &entry : {vna_entry, ecal_entry}) {
       if(entry != nullptr && entry->calibrating == run) {
         entry->calibrating.reset();

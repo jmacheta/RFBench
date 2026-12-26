@@ -6,13 +6,13 @@
 #include <exception>
 #include <map>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <string>
 #include <thread>
 #include <utility>
 
 #include "rfbench/device/helpers.hpp"
+#include "rfbench/device/mutex.hpp"
 #include "rfbench/device/runner.hpp"
 
 namespace rfbench::device {
@@ -59,7 +59,7 @@ public:
 
   void close() {
     {
-      std::scoped_lock const lock{mutex};
+      Lock const lock{mutex};
       closing = true;
     }
     condition.notify_all();
@@ -67,7 +67,7 @@ public:
       runner.join();
     }
     {
-      std::scoped_lock const lock{mutex};
+      Lock const lock{mutex};
       watchdog_stop = true;
     }
     condition.notify_all();
@@ -113,7 +113,7 @@ public:
       return;
     }
     {
-      std::scoped_lock const lock{mutex};
+      Lock const lock{mutex};
       if(running_op.has_value() && *running_op == operation) {
         cancel_op = operation;
         return;
@@ -130,7 +130,7 @@ public:
 
   void watch() {
     {
-      std::scoped_lock const lock{mutex};
+      Lock const lock{mutex};
       if(closing || fatal) {
         return;
       }
@@ -149,7 +149,7 @@ public:
 
   void unwatch() {
     {
-      std::scoped_lock const lock{mutex};
+      Lock const lock{mutex};
       if(watch_count > 0) {
         --watch_count;
       }
@@ -225,15 +225,15 @@ private:
   };
 
   [[nodiscard]] OperationId next_op() {
-    std::scoped_lock const lock{mutex};
+    Lock const lock{mutex};
     return next_op_locked();
   }
 
-  [[nodiscard]] OperationId next_op_locked() { return next_operation_id++; }
+  [[nodiscard]] OperationId next_op_locked() RFBENCH_REQUIRES(mutex) { return next_operation_id++; }
 
   void enqueue(Command command) {
     {
-      std::scoped_lock const lock{mutex};
+      Lock const lock{mutex};
       queue.push_back(std::move(command));
     }
     condition.notify_all();
@@ -241,7 +241,7 @@ private:
 
   // In this order: close, cancel (the running command), idle then pause (in acquire).
   [[nodiscard]] StopReason stop_for(OperationId operation, bool in_acquire) {
-    std::scoped_lock const lock{mutex};
+    Lock const lock{mutex};
     if(closing) {
       return StopReason::close;
     }
@@ -264,11 +264,11 @@ private:
   }
 
   void heartbeat() {
-    std::scoped_lock const lock{mutex};
+    Lock const lock{mutex};
     heartbeat_locked();
   }
 
-  void heartbeat_locked() {
+  void heartbeat_locked() RFBENCH_REQUIRES(mutex) {
     if(call_active) {
       auto expected = clock.now() + watchdog_timing.heartbeat_span;
       if(busy_floor.has_value() && *busy_floor > expected) {
@@ -281,7 +281,7 @@ private:
 
   void report_busy_until(SteadyTime expected_end, std::string_view note) {
     {
-      std::scoped_lock const lock{mutex};
+      Lock const lock{mutex};
       busy_floor = expected_end;
       heartbeat_locked();
     }
@@ -290,7 +290,7 @@ private:
 
   void report_not_busy() {
     {
-      std::scoped_lock const lock{mutex};
+      Lock const lock{mutex};
       busy_floor = std::nullopt;
       heartbeat_locked();
     }
@@ -300,7 +300,7 @@ private:
   void emit_frame(Frame frame) {
     std::shared_ptr<Frame const> shared;
     {
-      std::scoped_lock const lock{mutex};
+      Lock const lock{mutex};
       if(frame.settings_sequence != 0) {
         current_settings_sequence = frame.settings_sequence;
       }
@@ -319,7 +319,7 @@ private:
   void emit_changed(Values values, std::uint64_t settings_sequence) {
     drop_unknown(values);
     {
-      std::scoped_lock const lock{mutex};
+      Lock const lock{mutex};
       if(settings_sequence != 0) {
         current_settings_sequence = settings_sequence;
       }
@@ -329,13 +329,13 @@ private:
   }
 
   void mark_schema_pending() {
-    std::scoped_lock const lock{mutex};
+    Lock const lock{mutex};
     schema_pending = true;
     heartbeat_locked();
   }
 
   [[nodiscard]] std::uint64_t settings_sequence() {
-    std::scoped_lock const lock{mutex};
+    Lock const lock{mutex};
     return current_settings_sequence;
   }
 
@@ -346,14 +346,14 @@ private:
   }
 
   void begin_call(OperationId operation) {
-    std::scoped_lock const lock{mutex};
+    Lock const lock{mutex};
     running_op = operation;
     call_active = true;
     heartbeat_locked(); // the call start counts as the first heartbeat
   }
 
   void end_call() {
-    std::scoped_lock const lock{mutex};
+    Lock const lock{mutex};
     call_active = false;
     running_op = std::nullopt;
     cancel_op = std::nullopt;
@@ -425,7 +425,7 @@ private:
       }
       std::uint64_t const sequence = result->settings_sequence;
       if(sequence != 0) {
-        std::scoped_lock const lock{mutex};
+        Lock const lock{mutex};
         current_settings_sequence = sequence;
       }
       if(result->schema_changed) {
@@ -459,14 +459,14 @@ private:
   }
 
   [[nodiscard]] bool is_closing() {
-    std::scoped_lock const lock{mutex};
+    Lock const lock{mutex};
     return closing;
   }
 
   // Clears the running mark the main loop set when popping it.
   void complete_cancelled(Command &command, char const *why) {
     {
-      std::scoped_lock const lock{mutex};
+      Lock const lock{mutex};
       if(running_op.has_value() && *running_op == command.operation) {
         running_op = std::nullopt;
       }
@@ -484,7 +484,7 @@ private:
   // The closed event must be last, so nothing may follow it.
   void halt_watchdog() {
     {
-      std::scoped_lock const lock{mutex};
+      Lock const lock{mutex};
       watchdog_stop = true;
     }
     condition.notify_all();
@@ -511,7 +511,7 @@ private:
     if(start_error.has_value()) {
       bool emit_closed = false;
       {
-        std::scoped_lock const lock{mutex};
+        Lock const lock{mutex};
         fatal = true;
         if(!closing && !closed_emitted) {
           closed_emitted = true;
@@ -529,7 +529,7 @@ private:
 
   void acquire_once() {
     {
-      std::scoped_lock const lock{mutex};
+      Lock const lock{mutex};
       pending_idle_acquire = false;
       acquire_now = false;
       acquire_last_stop = std::nullopt;
@@ -545,7 +545,7 @@ private:
     bool schema_pending_now = false;
     std::optional<std::string> error_log;
     {
-      std::scoped_lock const lock{mutex};
+      Lock const lock{mutex};
       schema_pending_now = schema_pending;
       schema_pending = false;
       bool const returned_on_pause = acquire_last_stop == StopReason::pause || schema_pending_now;
@@ -596,8 +596,8 @@ private:
   void run() {
     emit_initial_state();
     for(;;) {
-      std::unique_lock lock{mutex};
-      condition.wait_for(lock, wait_pass, [this] { return closing || (!fatal && has_work_locked()); });
+      Lock lock{mutex};
+      condition.wait_for(lock, wait_pass, [this]() RFBENCH_REQUIRES(mutex) { return closing || (!fatal && has_work_locked()); });
       if(closing) {
         std::deque<Command> pending;
         pending.swap(queue);
@@ -639,7 +639,7 @@ private:
     }
   }
 
-  [[nodiscard]] bool has_work_locked() {
+  [[nodiscard]] bool has_work_locked() RFBENCH_REQUIRES(mutex) {
     return !queue.empty() || pending_idle_acquire || (watch_count > 0 && (acquire_now || clock.now() >= acquire_deadline));
   }
 
@@ -647,8 +647,8 @@ private:
   // into a spin.
   void watchdog_loop() {
     for(;;) {
-      std::unique_lock lock{mutex};
-      condition.wait_for(lock, wait_pass, [this] { return watchdog_stop; });
+      Lock lock{mutex};
+      condition.wait_for(lock, wait_pass, [this]() RFBENCH_REQUIRES(mutex) { return watchdog_stop; });
       if(watchdog_stop) {
         return;
       }
@@ -683,33 +683,33 @@ private:
   // NOLINTEND(cppcoreguidelines-avoid-const-or-ref-data-members)
   WatchdogTiming watchdog_timing;
 
-  std::mutex mutex;
+  Mutex mutex;
   std::condition_variable condition;
-  std::deque<Command> queue;
-  bool closing = false;
-  bool fatal = false; // closed(error) was emitted; commands wait for close()
-  bool closed_emitted = false;
-  bool watchdog_stop = false;
-  int watch_count = 0;
-  bool pending_idle_acquire = false;
-  bool acquire_now = false; // watch() took the count 0→1: start acquire as soon as the queued read is done
-  bool schema_pending = false;
-  std::optional<StopReason> acquire_last_stop; // the stop the acquire's plugin saw last
-  SteadyTime acquire_deadline;
-  std::chrono::nanoseconds acquire_backoff = retry_first;
-  std::optional<OperationId> running_op;
-  std::optional<OperationId> cancel_op;
-  std::uint64_t next_operation_id = 1;
+  std::deque<Command> queue RFBENCH_GUARDED_BY(mutex);
+  bool closing RFBENCH_GUARDED_BY(mutex) = false;
+  bool fatal RFBENCH_GUARDED_BY(mutex) = false; // closed(error) was emitted; commands wait for close()
+  bool closed_emitted = false;                  // the runner thread alone uses it
+  bool watchdog_stop RFBENCH_GUARDED_BY(mutex) = false;
+  int watch_count RFBENCH_GUARDED_BY(mutex) = 0;
+  bool pending_idle_acquire RFBENCH_GUARDED_BY(mutex) = false;
+  bool acquire_now RFBENCH_GUARDED_BY(mutex) = false; // watch() took the count 0→1: start acquire as soon as the queued read is done
+  bool schema_pending RFBENCH_GUARDED_BY(mutex) = false;
+  std::optional<StopReason> acquire_last_stop RFBENCH_GUARDED_BY(mutex); // the stop the acquire's plugin saw last
+  SteadyTime acquire_deadline RFBENCH_GUARDED_BY(mutex);
+  std::chrono::nanoseconds acquire_backoff RFBENCH_GUARDED_BY(mutex) = retry_first;
+  std::optional<OperationId> running_op RFBENCH_GUARDED_BY(mutex);
+  std::optional<OperationId> cancel_op RFBENCH_GUARDED_BY(mutex);
+  std::uint64_t next_operation_id RFBENCH_GUARDED_BY(mutex) = 1;
 
-  bool call_active = false;
-  SteadyTime expected_end;
-  std::optional<SteadyTime> busy_floor;
-  bool unresponsive_reported = false;
-  std::uint64_t heartbeat_sequence = 0;
-  std::uint64_t reported_heartbeat_sequence = 0;
+  bool call_active RFBENCH_GUARDED_BY(mutex) = false;
+  SteadyTime expected_end RFBENCH_GUARDED_BY(mutex);
+  std::optional<SteadyTime> busy_floor RFBENCH_GUARDED_BY(mutex);
+  bool unresponsive_reported RFBENCH_GUARDED_BY(mutex) = false;
+  std::uint64_t heartbeat_sequence RFBENCH_GUARDED_BY(mutex) = 0;
+  std::uint64_t reported_heartbeat_sequence RFBENCH_GUARDED_BY(mutex) = 0;
 
-  std::uint64_t current_settings_sequence = 1;
-  std::map<Id, std::uint64_t> stream_sequences;
+  std::uint64_t current_settings_sequence RFBENCH_GUARDED_BY(mutex) = 1;
+  std::map<Id, std::uint64_t> stream_sequences RFBENCH_GUARDED_BY(mutex);
   Schema held_schema; // the runner thread alone uses it
 
   std::jthread runner;

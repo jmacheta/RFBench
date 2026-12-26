@@ -4,7 +4,6 @@
 #include <chrono>
 #include <deque>
 #include <map>
-#include <mutex>
 #include <optional>
 #include <string>
 #include <utility>
@@ -40,7 +39,7 @@ std::string const *values_device(nlohmann::json const &message) {
 } // namespace
 
 void SendQueue::push_text(nlohmann::json message) {
-  std::scoped_lock const lock{mutex};
+  device::Lock const lock{mutex};
   if(closed) {
     return;
   }
@@ -74,7 +73,7 @@ void SendQueue::push_text(nlohmann::json message) {
 }
 
 void SendQueue::push_frame(std::string const &device, device::Id const &stream, EncodedFrame frame) {
-  std::scoped_lock const lock{mutex};
+  device::Lock const lock{mutex};
   if(closed) {
     return;
   }
@@ -100,7 +99,7 @@ void SendQueue::push_frame(std::string const &device, device::Id const &stream, 
 }
 
 void SendQueue::set_streams(std::string const &device, std::map<device::Id, std::string> const &modes, bool only_new) {
-  std::scoped_lock const lock{mutex};
+  device::Lock const lock{mutex};
   for(auto const &[stream, mode] : modes) {
     if(only_new && stream_modes.contains({device, stream})) {
       continue;
@@ -113,15 +112,15 @@ void SendQueue::set_streams(std::string const &device, std::map<device::Id, std:
 }
 
 bool SendQueue::wants(std::string const &device, device::Id const &stream) const {
-  std::scoped_lock const lock{mutex};
+  device::Lock const lock{mutex};
   auto const found = stream_modes.find(std::make_pair(device, stream));
   return found != stream_modes.end() && found->second != "none";
 }
 
 std::optional<Outgoing> SendQueue::pop(std::chrono::milliseconds timeout) {
-  std::unique_lock lock{mutex};
+  device::Lock lock{mutex};
   auto const has_frame = [](Waiting const &one) { return !one.frames.empty(); };
-  cv.wait_for(lock, timeout, [&] { return closed || !text.empty() || std::ranges::any_of(waiting, has_frame); });
+  cv.wait_for(lock, timeout, [&]() RFBENCH_REQUIRES(mutex) { return closed || !text.empty() || std::ranges::any_of(waiting, has_frame); });
   if(closed) {
     return std::nullopt;
   }
@@ -147,7 +146,7 @@ std::optional<Outgoing> SendQueue::pop(std::chrono::milliseconds timeout) {
 
 void SendQueue::close() {
   {
-    std::scoped_lock const lock{mutex};
+    device::Lock const lock{mutex};
     closed = true;
     text.clear();
     waiting.clear();

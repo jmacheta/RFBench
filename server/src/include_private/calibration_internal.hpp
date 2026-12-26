@@ -154,7 +154,7 @@ protected:
   RunCalls(DeviceManager::Impl &manager, std::shared_ptr<CalibrationRun> run) : manager(manager), run(std::move(run)) {}
 
   // The restoring calls only stop for a lost device.
-  [[nodiscard]] std::optional<Error> stopped_locked() const {
+  [[nodiscard]] std::optional<Error> stopped_locked() const RFBENCH_REQUIRES(run->mutex) {
     if(!run->lost.empty()) {
       return Error{.code = Code::disconnected, .message = run->lost + " was lost", .id = ""};
     }
@@ -165,11 +165,11 @@ protected:
   }
 
   [[nodiscard]] std::optional<Error> stopped() const {
-    std::scoped_lock const lock{run->mutex};
+    device::Lock const lock{run->mutex};
     return stopped_locked();
   }
 
-  // Some analyzers answer nothing until their sweep has ended, and the time they state for one is too short. The mutex is held.
+  // Some analyzers answer nothing until their sweep has ended, and the time they state for one is too short.
   static std::chrono::steady_clock::duration running_sweep(DeviceEntry const &entry) {
     auto const *const sweep_time = device::find_tagged(entry.cache.schema.parameters, "spectrum.sweep_time");
     auto const *const value = sweep_time == nullptr ? nullptr : device::find_value(entry.cache.values, sweep_time->id);
@@ -186,19 +186,20 @@ protected:
     auto const held = std::make_shared<std::optional<Result<T>>>();
     std::chrono::steady_clock::duration patience = call_timeout;
     {
-      std::scoped_lock const lock{manager.mutex};
+      device::Lock const lock{manager.mutex};
       if(!entry->ready()) {
         return failed(Code::disconnected, entry->id + " was lost");
       }
       patience += running_sweep(*entry);
       enqueue(*entry->runner, [held, run = run](Result<T> result) {
-        std::scoped_lock const guard{run->mutex};
+        device::Lock const guard{run->mutex};
         *held = std::move(result);
         run->changed.notify_all();
       });
     }
-    std::unique_lock lock{run->mutex};
-    bool const ended = run->changed.wait_for(lock, patience, [&] { return held->has_value() || (!restoring && stopped_locked().has_value()); });
+    device::Lock lock{run->mutex};
+    bool const ended = run->changed.wait_for(
+        lock, patience, [&]() RFBENCH_REQUIRES(run->mutex) { return held->has_value() || (!restoring && stopped_locked().has_value()); });
     // A lost device's runner answers what it still held as cancelled: the loss is what to report.
     if(auto &result = *held; result.has_value() && (restoring || run->lost.empty())) {
       return std::move(*result);
@@ -248,10 +249,11 @@ protected:
 
   // At least one: waits until the deadline. `what` names what did not come.
   Result<std::deque<std::shared_ptr<device::Frame const>>> take_frames(std::chrono::steady_clock::time_point deadline, std::string const &what) {
-    std::unique_lock lock{run->mutex};
+    device::Lock lock{run->mutex};
     // frames that keep coming do not move the deadline
-    if(std::chrono::steady_clock::now() > deadline ||
-       !run->changed.wait_until(lock, deadline, [&] { return !run->frames.empty() || stopped_locked().has_value(); })) {
+    if(std::chrono::steady_clock::now() > deadline || !run->changed.wait_until(lock, deadline, [&]() RFBENCH_REQUIRES(run->mutex) {
+         return !run->frames.empty() || stopped_locked().has_value();
+       })) {
       return failed(Code::timeout, what);
     }
     if(auto error = stopped_locked(); error.has_value()) {
@@ -261,7 +263,7 @@ protected:
   }
 
   void tell_client(EventName name, nlohmann::json params) {
-    std::scoped_lock const lock{manager.mutex};
+    device::Lock const lock{manager.mutex};
     if(auto const client = manager.clients.find(run->client); client != manager.clients.end()) {
       client->second->queue->push_text(event(name, std::move(params)));
     }
@@ -281,7 +283,7 @@ protected:
       done["restore_problem"] = restore_problem;
     }
     {
-      std::scoped_lock const lock{manager.mutex};
+      device::Lock const lock{manager.mutex};
       for(auto const &entry : entries) {
         if(entry != nullptr && entry->calibrating == run) {
           entry->calibrating.reset();
@@ -333,7 +335,7 @@ private:
         return failed(Code::busy, "the calibration module's temperature is not stable");
       }
     }
-    std::scoped_lock const lock{manager.mutex};
+    device::Lock const lock{manager.mutex};
     if(auto const client = manager.clients.find(run->client); client != manager.clients.end()) {
       client->second->queue->push_text(
           event("operation.progress",
@@ -358,7 +360,7 @@ private:
     auto const deadline = std::chrono::steady_clock::now() + limit;
     for(;;) {
       {
-        std::scoped_lock const lock{run->mutex};
+        device::Lock const lock{run->mutex};
         run->frame.reset();
       }
       auto const armed =
@@ -366,8 +368,9 @@ private:
       if(!armed) {
         return std::unexpected(armed.error());
       }
-      std::unique_lock lock{run->mutex};
-      if(!run->changed.wait_until(lock, deadline, [&] { return run->frame != nullptr || stopped_locked().has_value(); })) {
+      device::Lock lock{run->mutex};
+      if(!run->changed.wait_until(lock, deadline,
+                                  [&]() RFBENCH_REQUIRES(run->mutex) { return run->frame != nullptr || stopped_locked().has_value(); })) {
         return failed(Code::timeout, "the VNA delivered no sweep");
       }
       if(auto error = stopped_locked(); error.has_value()) {

@@ -379,7 +379,7 @@ private:
   Result<std::shared_ptr<device::Frame const>> take_sweep() {
     device::Id sweep_time;
     {
-      std::scoped_lock const lock{manager.mutex};
+      device::Lock const lock{manager.mutex};
       if(auto const *const found = device::find_tagged(entry->cache.schema.parameters, "spectrum.sweep_time"); found != nullptr) {
         sweep_time = found->id;
       }
@@ -393,7 +393,7 @@ private:
       seconds = value->value_or(0);
     }
     {
-      std::scoped_lock const lock{run->mutex};
+      device::Lock const lock{run->mutex};
       run->frames.clear();
     }
     // A device averages or holds over several sweeps: four times one, and the time a call may take.
@@ -432,7 +432,7 @@ private:
   void keep(std::size_t index, double low, double high, std::shared_ptr<device::Frame const> const &frame) {
     std::shared_ptr<device::Schema const> schema;
     {
-      std::scoped_lock const lock{manager.mutex};
+      device::Lock const lock{manager.mutex};
       schema = std::make_shared<device::Schema const>(entry->cache.schema);
       if(auto const near = measure::input_warning(*frame, *schema, entry->cache.values)) {
         warn(index, near->state == measure::InputState::over ? "the input level is above the maximum safe input"
@@ -641,7 +641,7 @@ private:
     };
     // The restoring calls must run although the run was cancelled.
     {
-      std::scoped_lock const lock{run->mutex};
+      device::Lock const lock{run->mutex};
       run->cancelled = false;
     }
     if(before.empty()) {
@@ -719,7 +719,7 @@ Answer DeviceManager::Impl::spurious_start(ClientId const &client, std::shared_p
   run->kind = "spurious search";
   run->corrected = true;
   {
-    std::scoped_lock const lock{run->mutex};
+    device::Lock const lock{run->mutex};
     run->stream = stream->id;
   }
   // The thread needs the mutex for its first event, so the answer is queued before that.
@@ -732,11 +732,11 @@ void DeviceManager::Impl::do_spurious(ClientId const &client, std::weak_ptr<Clie
                                       nlohmann::json const &params, RequestLog const &log) {
   QueuedAnswer answered;
   {
-    std::scoped_lock const lock{mutex};
+    device::Lock const lock{mutex};
     std::erase_if(calibrations, [](auto const &held) { return held.first->finished.load(); });
     answered = answer(
         who, id,
-        [&]() -> Answer {
+        [&]() RFBENCH_REQUIRES(mutex) -> Answer {
           auto const found = find_entry(device_id);
           if(!found.has_value()) {
             return std::unexpected(found.error());

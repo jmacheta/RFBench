@@ -2,7 +2,6 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
-#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -69,7 +68,7 @@ DeviceManager::Impl::Impl(std::vector<std::filesystem::path> plugin_dirs, std::v
 
 DeviceManager::Impl::~Impl() {
   {
-    std::scoped_lock const lock{mutex};
+    device::Lock const lock{mutex};
     shutting_down = true;
   }
   stop_calibrations(); // they restore their devices while the runners still run
@@ -77,7 +76,7 @@ DeviceManager::Impl::~Impl() {
   stop_workers();
   std::vector<std::shared_ptr<DeviceEntry>> entries;
   {
-    std::scoped_lock const lock{mutex};
+    device::Lock const lock{mutex};
     for(auto &[id, entry] : devices) {
       entries.push_back(std::move(entry));
     }
@@ -91,7 +90,7 @@ DeviceManager::Impl::~Impl() {
     entry->jobs.clear();
     drop_recorder(*entry);
   }
-  std::scoped_lock const lock{mutex};
+  device::Lock const lock{mutex};
   for(auto &[id, client] : clients) {
     client->queue->close();
   }
@@ -101,14 +100,14 @@ DeviceManager::Impl::~Impl() {
 std::vector<std::string> DeviceManager::Impl::plugins() const { return plugin_order; }
 
 ClientId DeviceManager::Impl::connect() {
-  std::scoped_lock const lock{mutex};
+  device::Lock const lock{mutex};
   auto const id = "c" + std::to_string(next_client++);
   clients.emplace(id, std::make_shared<Client>(Client{.id = id, .queue = std::make_shared<SendQueue>(), .greeted = false}));
   return id;
 }
 
 std::shared_ptr<SendQueue> DeviceManager::Impl::queue(ClientId const &client) {
-  std::scoped_lock const lock{mutex};
+  device::Lock const lock{mutex};
   auto const found = clients.find(client);
   return found == clients.end() ? nullptr : found->second->queue;
 }
@@ -116,7 +115,7 @@ std::shared_ptr<SendQueue> DeviceManager::Impl::queue(ClientId const &client) {
 // stop() lets the threads end once the queue is empty.
 void DeviceManager::Impl::post(std::function<void()> task) {
   {
-    std::scoped_lock const lock{pool_mutex};
+    device::Lock const lock{pool_mutex};
     if(pool_stopping) {
       return;
     }
@@ -129,8 +128,8 @@ void DeviceManager::Impl::worker_loop() {
   for(;;) {
     std::function<void()> task;
     {
-      std::unique_lock lock{pool_mutex};
-      pool_cv.wait(lock, [this] { return pool_stopping || !tasks.empty(); });
+      device::Lock lock{pool_mutex};
+      pool_cv.wait(lock, [this]() RFBENCH_REQUIRES(pool_mutex) { return pool_stopping || !tasks.empty(); });
       if(tasks.empty()) {
         return;
       }
@@ -143,7 +142,7 @@ void DeviceManager::Impl::worker_loop() {
 
 void DeviceManager::Impl::stop_workers() {
   {
-    std::scoped_lock const lock{pool_mutex};
+    device::Lock const lock{pool_mutex};
     pool_stopping = true;
   }
   pool_cv.notify_all();
@@ -158,7 +157,7 @@ void DeviceManager::Impl::stop_workers() {
 void DeviceManager::Impl::request(ClientId const &client, nlohmann::json const &message) {
   std::shared_ptr<Client> self;
   {
-    std::scoped_lock const lock{mutex};
+    device::Lock const lock{mutex};
     auto const found = clients.find(client);
     if(found == clients.end()) {
       return; // the client is gone
@@ -189,7 +188,7 @@ void DeviceManager::Impl::request(ClientId const &client, nlohmann::json const &
   QueuedAnswer refused;
   bool greet_first = false;
   {
-    std::scoped_lock const lock{mutex};
+    device::Lock const lock{mutex};
     if(!self->greeted && method != "hello") {
       refused = refuse(who, id, "bad_request", "hello comes first", log);
       greet_first = true;
@@ -360,7 +359,7 @@ void DeviceManager::Impl::do_hello(ClientId const &client, std::weak_ptr<Client>
     }
   }
   {
-    std::scoped_lock const lock{mutex};
+    device::Lock const lock{mutex};
     if(auto const found = clients.find(client); found != clients.end()) {
       found->second->greeted = true;
     }
@@ -378,7 +377,7 @@ void DeviceManager::Impl::do_hello(ClientId const &client, std::weak_ptr<Client>
 void DeviceManager::Impl::disconnect(ClientId const &client) {
   std::shared_ptr<Client> self;
   {
-    std::scoped_lock const lock{mutex};
+    device::Lock const lock{mutex};
     auto const found = clients.find(client);
     if(found == clients.end()) {
       return;

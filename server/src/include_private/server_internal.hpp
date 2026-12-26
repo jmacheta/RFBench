@@ -12,7 +12,6 @@
 #include <iterator>
 #include <map>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <ranges>
 #include <set>
@@ -33,6 +32,7 @@
 #include "../recorder.hpp"
 #include "rfbench/device/helpers.hpp"
 #include "rfbench/device/json.hpp"
+#include "rfbench/device/mutex.hpp"
 #include "rfbench/device/plugin.hpp"
 #include "rfbench/device/runner.hpp"
 #include "rfbench/measure/level.hpp"
@@ -253,7 +253,7 @@ public:
 
     // Under the manager mutex: send_log reads `opening` under it, and a plugin thread may still be logging.
     void open_finished() {
-      std::scoped_lock const lock{manager.mutex};
+      device::Lock const lock{manager.mutex};
       opening.reset();
     }
 
@@ -345,37 +345,37 @@ public:
   std::vector<std::string> plugin_order;
   std::string const run = std::to_string(std::chrono::system_clock::now().time_since_epoch().count()); // in `hello`
 
-  std::mutex mutex;
-  std::map<ClientId, std::shared_ptr<Client>> clients;
-  std::map<std::string, std::shared_ptr<DeviceEntry>> devices;  // by id
-  std::map<std::string, std::weak_ptr<DeviceEntry>> by_address; // open or being opened
-  std::map<std::string, device::Found> discovered;              // what discovery said last of an address
-  std::set<std::string> probed;                                 // addresses the open asked its plugin's discovery about
-  std::map<std::string, std::string> address_ids;               // address -> the id a device without serial got
+  device::Mutex mutex;
+  std::map<ClientId, std::shared_ptr<Client>> clients RFBENCH_GUARDED_BY(mutex);
+  std::map<std::string, std::shared_ptr<DeviceEntry>> devices RFBENCH_GUARDED_BY(mutex);  // by id
+  std::map<std::string, std::weak_ptr<DeviceEntry>> by_address RFBENCH_GUARDED_BY(mutex); // open or being opened
+  std::map<std::string, device::Found> discovered RFBENCH_GUARDED_BY(mutex);              // what discovery said last of an address
+  std::set<std::string> probed RFBENCH_GUARDED_BY(mutex);                                 // addresses the open asked its plugin's discovery about
+  std::map<std::string, std::string> address_ids RFBENCH_GUARDED_BY(mutex);               // address -> the id a device without serial got
   // By the protocol id (oN), set before run(), so that the done callback always finds it.
-  std::map<std::string, std::shared_ptr<Operation>> operations;
-  std::uint64_t next_client = 1;
-  std::map<std::string, std::uint64_t> device_counters; // plugin name -> the last number a device without serial got
-  std::uint64_t next_operation = 1;
+  std::map<std::string, std::shared_ptr<Operation>> operations RFBENCH_GUARDED_BY(mutex);
+  std::uint64_t next_client RFBENCH_GUARDED_BY(mutex) = 1;
+  std::map<std::string, std::uint64_t> device_counters RFBENCH_GUARDED_BY(mutex); // plugin name -> the last number a device without serial got
+  std::uint64_t next_operation RFBENCH_GUARDED_BY(mutex) = 1;
   std::atomic<bool> shutting_down{false}; // read without the mutex by the Progress of a running open
 
   // A finished one is dropped at the next calibration request.
-  std::vector<std::pair<std::shared_ptr<CalibrationRun>, std::jthread>> calibrations;
+  std::vector<std::pair<std::shared_ptr<CalibrationRun>, std::jthread>> calibrations RFBENCH_GUARDED_BY(mutex);
 
   std::vector<std::jthread> workers;
-  std::deque<std::function<void()>> tasks;
-  std::mutex pool_mutex;
+  std::deque<std::function<void()>> tasks RFBENCH_GUARDED_BY(pool_mutex);
+  device::Mutex pool_mutex;
   std::condition_variable pool_cv;
-  bool pool_stopping = false;
+  bool pool_stopping RFBENCH_GUARDED_BY(pool_mutex) = false;
 
   // Per plugin: opens of one driver run one at a time.
-  std::map<std::string, std::shared_ptr<std::mutex>> open_mutexes;
+  std::map<std::string, std::shared_ptr<device::Mutex>> open_mutexes RFBENCH_GUARDED_BY(mutex);
 
   // One line per watched device.
   std::chrono::milliseconds stats_period;
-  std::mutex stats_mutex;
+  device::Mutex stats_mutex;
   std::condition_variable stats_cv;
-  bool stats_stopping = false;
+  bool stats_stopping RFBENCH_GUARDED_BY(stats_mutex) = false;
   std::jthread stats;
 
   Impl(Impl const &) = delete;
@@ -387,7 +387,7 @@ public:
 
   // device_manager.cpp
   [[nodiscard]] std::vector<std::string> plugins() const;
-  void add_user(DeviceEntry &entry, std::weak_ptr<Client> const &who) const; // under the manager mutex
+  void add_user(DeviceEntry &entry, std::weak_ptr<Client> const &who) const RFBENCH_REQUIRES(mutex);
   [[nodiscard]] ClientId connect();
   [[nodiscard]] std::shared_ptr<SendQueue> queue(ClientId const &client);
   void request(ClientId const &client, nlohmann::json const &message);
@@ -431,10 +431,10 @@ public:
 
   // Nothing, or to use the device, which a calibration forbids.
   enum class Need : std::uint8_t { device, use };
-  // The mutex must be held.
-  [[nodiscard]] std::expected<std::shared_ptr<DeviceEntry>, Refusal> find_entry(std::string const &device_id, Need need = Need::device) const;
+  [[nodiscard]] std::expected<std::shared_ptr<DeviceEntry>, Refusal> find_entry(std::string const &device_id, Need need = Need::device) const
+      RFBENCH_REQUIRES(mutex);
   static void write_answer(QueuedAnswer const &queued);
-  void push_to_watchers(DeviceEntry const &entry, nlohmann::json const &message);
+  void push_to_watchers(DeviceEntry const &entry, nlohmann::json const &message) RFBENCH_REQUIRES(mutex);
   void stats_loop();
   void stop_stats();
 
@@ -444,7 +444,7 @@ public:
   [[nodiscard]] static auto listing_key(std::string const &address, std::string const &label);
   void finish_discover(std::weak_ptr<Client> const &who, nlohmann::json const &id, std::shared_ptr<std::vector<device::Found>> const &found,
                        RequestLog const &log);
-  [[nodiscard]] device::Found const *discovered_of(std::string const &address);
+  [[nodiscard]] device::Found const *discovered_of(std::string const &address) RFBENCH_REQUIRES(mutex);
   [[nodiscard]] device::DiscoveryContext discovery_context(std::vector<std::string> configured_addresses);
   void probe_serial(std::string const &address, std::shared_ptr<device::PluginLibrary> const &library);
   void do_list(std::weak_ptr<Client> const &who, nlohmann::json const &id, RequestLog const &log);
@@ -453,18 +453,20 @@ public:
   void send_opening(std::shared_ptr<DeviceEntry> const &entry, nlohmann::json params, std::string note);
   void send_log(std::shared_ptr<DeviceEntry> const &entry, std::string level, std::string message,
                 std::optional<std::weak_ptr<Client>> const &opening);
-  [[nodiscard]] std::shared_ptr<std::mutex> open_mutex(std::string const &plugin);
-  [[nodiscard]] std::string next_device_id(std::string const &plugin, std::string const &serial, std::string const &address);
-  [[nodiscard]] QueuedAnswer answer_open(std::weak_ptr<Client> const &who, nlohmann::json const &id, DeviceEntry &entry, RequestLog const &log) const;
+  [[nodiscard]] std::shared_ptr<device::Mutex> open_mutex(std::string const &plugin);
+  [[nodiscard]] std::string next_device_id(std::string const &plugin, std::string const &serial, std::string const &address) RFBENCH_REQUIRES(mutex);
+  [[nodiscard]] QueuedAnswer answer_open(std::weak_ptr<Client> const &who, nlohmann::json const &id, DeviceEntry &entry, RequestLog const &log) const
+      RFBENCH_REQUIRES(mutex);
   std::shared_ptr<DeviceEntry> start_open(std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &address,
-                                          std::shared_ptr<device::PluginLibrary> const &library, std::string const &plugin, RequestLog const &log);
+                                          std::shared_ptr<device::PluginLibrary> const &library, std::string const &plugin, RequestLog const &log)
+      RFBENCH_REQUIRES(mutex);
   void do_open(std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &address, RequestLog const &log);
   void run_open(std::shared_ptr<DeviceEntry> const &entry);
   void finish_close(std::shared_ptr<DeviceEntry> const &entry);
   void fail_open(std::shared_ptr<DeviceEntry> const &entry, device::Error const &error);
   void do_close(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id,
                 nlohmann::json const &params, RequestLog const &log);
-  void push_closed(DeviceEntry const &entry, std::optional<device::Error> const &reason);
+  void push_closed(DeviceEntry const &entry, std::optional<device::Error> const &reason) RFBENCH_REQUIRES(mutex);
   void on_closed(DeviceEntry &entry, std::optional<device::Error> reason);
 
   // watch.cpp
@@ -486,11 +488,12 @@ public:
   void on_progress(DeviceEntry &entry, device::OperationId operation, double fraction, std::string note);
 
   // iq_streams.cpp
-  void feed_computed(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &frame, std::vector<std::shared_ptr<IqJob>> &retired);
+  void feed_computed(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &frame, std::vector<std::shared_ptr<IqJob>> &retired)
+      RFBENCH_REQUIRES(mutex);
   void run_job(std::stop_token const &stop, DeviceEntry &entry, IqJob &job);
-  void deliver_computed(DeviceEntry &entry, IqJob const &job, std::shared_ptr<device::Frame const> const &computed);
+  void deliver_computed(DeviceEntry &entry, IqJob const &job, std::shared_ptr<device::Frame const> const &computed) RFBENCH_REQUIRES(mutex);
 
-  // record.cpp; the mutex is held for recording_event and being_recorded.
+  // record.cpp
   void do_record_start(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id,
                        nlohmann::json const &params, RequestLog const &log);
   void do_record_stop(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id,
@@ -498,9 +501,9 @@ public:
   void do_recordings_list(std::weak_ptr<Client> const &who, nlohmann::json const &id, RequestLog const &log);
   void do_recordings_delete(std::weak_ptr<Client> const &who, nlohmann::json const &id, nlohmann::json const &params, RequestLog const &log);
   void on_recording(DeviceEntry &entry, RecordStatus const &status);
-  void push_state(DeviceEntry const &entry, SendQueue &queue) const;
+  void push_state(DeviceEntry const &entry, SendQueue &queue) const RFBENCH_REQUIRES(mutex);
   [[nodiscard]] static nlohmann::json recording_event(DeviceEntry const &entry, RecordStatus const &status);
-  [[nodiscard]] bool being_recorded(std::string const &name) const;
+  [[nodiscard]] bool being_recorded(std::string const &name) const RFBENCH_REQUIRES(mutex);
   void drop_recorder(DeviceEntry &entry);
 
   // measure_requests.cpp, measure_memory.cpp
@@ -524,50 +527,53 @@ public:
               nlohmann::json const &params, RequestLog const &log);
   void do_cancel(std::weak_ptr<Client> const &who, nlohmann::json const &id, nlohmann::json const &params, RequestLog const &log);
 
-  // calibration.cpp; the mutex is held for label_calibration, publish_calibration and calibrate_frame.
+  // calibration.cpp; the mutex is also held for label_calibration and calibrate_frame.
   void do_calibration(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &method,
                       std::string const &device_id, nlohmann::json const &params, RequestLog const &log);
   static Answer calibration_save(DeviceEntry const &entry);
-  Answer calibration_clear(DeviceEntry &entry);
-  Answer calibration_load(DeviceEntry &entry, nlohmann::json const &params);
+  Answer calibration_clear(DeviceEntry &entry) RFBENCH_REQUIRES(mutex);
+  Answer calibration_load(DeviceEntry &entry, nlohmann::json const &params) RFBENCH_REQUIRES(mutex);
   Answer calibration_start(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, Vna const &vna, std::string const &method,
-                           nlohmann::json const &params);
-  std::shared_ptr<CalibrationRun> new_run(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry);
+                           nlohmann::json const &params) RFBENCH_REQUIRES(mutex);
+  std::shared_ptr<CalibrationRun> new_run(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry) RFBENCH_REQUIRES(mutex);
   Answer calibration_manual(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, Vna const &vna, std::string const &method,
-                            nlohmann::json const &params);
-  Answer manual_start(DeviceEntry &entry, Vna const &vna, nlohmann::json const &params);
-  Answer manual_measure(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, Vna const &vna, nlohmann::json const &params);
-  Answer manual_solve(DeviceEntry &entry);
-  // calibration_manual.cpp; the mutex is held for all but do_kits.
-  void publish_manual(DeviceEntry &entry, std::string const &ended = {});
+                            nlohmann::json const &params) RFBENCH_REQUIRES(mutex);
+  Answer manual_start(DeviceEntry &entry, Vna const &vna, nlohmann::json const &params) RFBENCH_REQUIRES(mutex);
+  Answer manual_measure(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, Vna const &vna, nlohmann::json const &params)
+      RFBENCH_REQUIRES(mutex);
+  Answer manual_solve(DeviceEntry &entry) RFBENCH_REQUIRES(mutex);
+  // calibration_manual.cpp
+  void publish_manual(DeviceEntry &entry, std::string const &ended = {}) RFBENCH_REQUIRES(mutex);
   static nlohmann::json manual_event(DeviceEntry const &entry, std::string const &ended = {});
-  void check_manual(DeviceEntry &entry);
+  void check_manual(DeviceEntry &entry) RFBENCH_REQUIRES(mutex);
   void do_kits(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &method,
                nlohmann::json const &params, RequestLog const &log);
   static void label_calibration(DeviceEntry &entry, device::Values &values, bool announce = false);
-  void publish_calibration(DeviceEntry &entry);
+  void publish_calibration(DeviceEntry &entry) RFBENCH_REQUIRES(mutex);
   [[nodiscard]] static std::shared_ptr<device::Frame const> calibrate_frame(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &raw);
   void stop_calibrations();
 
   class Sequence; // the thread of one calibration or port detection
   class RunCalls; // the calls such a thread makes on a device and waits for
 
-  // level_calibration.cpp, level_sequence.cpp; the mutex is held for all but do_level.
+  // level_calibration.cpp, level_sequence.cpp
   void do_level(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &method,
                 std::string const &device_id, nlohmann::json const &params, RequestLog const &log);
-  Answer level_request(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, std::string const &method, nlohmann::json const &params);
-  Answer level_start(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params);
-  [[nodiscard]] std::shared_ptr<device::Frame const> level_frame(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &frame);
+  Answer level_request(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, std::string const &method, nlohmann::json const &params)
+      RFBENCH_REQUIRES(mutex);
+  Answer level_start(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) RFBENCH_REQUIRES(mutex);
+  [[nodiscard]] std::shared_ptr<device::Frame const> level_frame(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &frame)
+      RFBENCH_REQUIRES(mutex);
   [[nodiscard]] static nlohmann::json level_event(DeviceEntry const &entry);
   [[nodiscard]] static nlohmann::json level_of_recording(DeviceEntry const &entry, device::Stream const &stream);
-  void activate_level(DeviceEntry &entry, std::shared_ptr<measure::LevelCalibration const> calibration);
-  void autoload_level(DeviceEntry &entry);
+  void activate_level(DeviceEntry &entry, std::shared_ptr<measure::LevelCalibration const> calibration) RFBENCH_REQUIRES(mutex);
+  void autoload_level(DeviceEntry &entry) RFBENCH_REQUIRES(mutex);
   class LevelSequence;
 
   // spur_sequence.cpp
   void do_spurious(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id,
                    nlohmann::json const &params, RequestLog const &log);
-  Answer spurious_start(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params);
+  Answer spurious_start(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) RFBENCH_REQUIRES(mutex);
   class SpurSequence;
 
   // stop() lets the threads end once the queue is empty.

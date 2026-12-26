@@ -1,7 +1,6 @@
 #include <algorithm>
 #include <atomic>
 #include <map>
-#include <mutex>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -22,7 +21,7 @@ void DeviceManager::Impl::do_discover(std::weak_ptr<Client> const &who, nlohmann
 device::DiscoveryContext DeviceManager::Impl::discovery_context(std::vector<std::string> configured_addresses) {
   std::vector<std::string> open_addresses;
   {
-    std::scoped_lock const lock{mutex};
+    device::Lock const lock{mutex};
     for(auto const &[address, held] : by_address) {
       if(auto const entry = held.lock(); entry != nullptr && !entry->closing) {
         open_addresses.push_back(address);
@@ -48,7 +47,7 @@ void DeviceManager::Impl::probe_serial(std::string const &address, std::shared_p
     result = library->driver().discover(context);
   } catch(...) { // NOLINT(bugprone-empty-catch): a driver that throws leaves the address without serial
   }
-  std::scoped_lock const lock{mutex};
+  device::Lock const lock{mutex};
   for(auto &item : result) {
     discovered[item.address] = std::move(item);
   }
@@ -59,7 +58,7 @@ void DeviceManager::Impl::discover_round(std::weak_ptr<Client> const &who, nlohm
   device::DiscoveryContext const context = discovery_context(configured);
 
   auto const found = std::make_shared<std::vector<device::Found>>();
-  auto const found_mutex = std::make_shared<std::mutex>();
+  auto const found_mutex = std::make_shared<device::Mutex>();
   auto libraries = loaded_plugins;
   if(local) {
     libraries.erase("remote");
@@ -73,7 +72,7 @@ void DeviceManager::Impl::discover_round(std::weak_ptr<Client> const &who, nlohm
     post([this, who, id, context, library, found, found_mutex, remaining, log] {
       try {
         auto const result = library->driver().discover(context);
-        std::scoped_lock const lock{*found_mutex};
+        device::Lock const lock{*found_mutex};
         found->insert(found->end(), result.begin(), result.end());
       } catch(...) { // NOLINT(bugprone-empty-catch): a driver that throws leaves its devices unlisted; the round still answers
       }
@@ -96,7 +95,7 @@ void DeviceManager::Impl::finish_discover(std::weak_ptr<Client> const &who, nloh
     return listing_key(left.address, left.label) < listing_key(right.address, right.label);
   });
   {
-    std::scoped_lock const lock{mutex};
+    device::Lock const lock{mutex};
     for(auto const &item : *found) {
       discovered[item.address] = item; // a later round overwrites an address; the others stay
       nlohmann::json listed{{"address", item.address}, {"label", item.label}, {"serial", item.serial}, {"in_use", item.in_use}};
@@ -112,7 +111,6 @@ void DeviceManager::Impl::finish_discover(std::weak_ptr<Client> const &who, nloh
   reply(who, id, nlohmann::json{{"devices", std::move(devices)}}, log);
 }
 
-// The mutex must be held.
 device::Found const *DeviceManager::Impl::discovered_of(std::string const &address) {
   auto const found = discovered.find(address);
   return found == discovered.end() ? nullptr : &found->second;
@@ -122,7 +120,7 @@ device::Found const *DeviceManager::Impl::discovered_of(std::string const &addre
 void DeviceManager::Impl::do_list(std::weak_ptr<Client> const &who, nlohmann::json const &id, RequestLog const &log) {
   nlohmann::json listed = nlohmann::json::array();
   {
-    std::scoped_lock const lock{mutex};
+    device::Lock const lock{mutex};
     for(auto const &[device_id, entry] : devices) {
       if(!entry->ready()) {
         continue;

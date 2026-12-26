@@ -329,10 +329,10 @@ void DeviceManager::Impl::do_measure(ClientId const &client, std::weak_ptr<Clien
   }};
   QueuedAnswer answered;
   {
-    std::scoped_lock const lock{mutex};
+    device::Lock const lock{mutex};
     answered = answer(
         who, id,
-        [&]() -> Answer {
+        [&]() RFBENCH_REQUIRES(mutex) -> Answer {
           auto const found = find_entry(device_id);
           if(!found.has_value()) {
             return std::unexpected(found.error());

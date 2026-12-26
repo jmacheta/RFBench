@@ -23,6 +23,7 @@
 #include "rfbench/device/json.hpp"
 #include "rfbench/device/sigmf.hpp"
 #include "rfbench/server/device_manager.hpp"
+#include "write_file.hpp"
 
 namespace {
 
@@ -32,6 +33,7 @@ using rfbench::server::DeviceManager;
 using rfbench::server::Recorder;
 using rfbench::server::RecorderOptions;
 using rfbench::server::RecordStatus;
+using rfbench::server::write_file;
 using Samples = std::vector<std::complex<float>>;
 using namespace std::chrono_literals;
 
@@ -290,6 +292,31 @@ TEST(Recorder, RefusesALimitTheDiskCannotHoldAndStopsAtTheReserve) {
   ASSERT_TRUE(last.has_value());
   EXPECT_EQ(last->reason, "the free disk space reached the reserve");
 }
+
+#ifdef __linux__ // /dev/full stands for the full disk
+TEST(Recorder, ADiskThatFillsUpEndsIt) {
+  Recording run;
+  std::filesystem::create_symlink("/dev/full", run.data());
+  ASSERT_TRUE(run.start({}, 10).has_value());
+  for(std::uint64_t index = 1; index <= 3; ++index) {
+    run.recorder->push(block(index), iq_schema());
+  }
+  auto const last = run.ended();
+  ASSERT_TRUE(last.has_value());
+  EXPECT_EQ(last->reason, "writing the data failed");
+}
+
+TEST(WriteFile, AFullDiskLeavesTheOldFile) {
+  Recording const run; // for its directory
+  auto const path = run.data();
+  ASSERT_TRUE(write_file(path, "old"));
+  std::filesystem::create_symlink("/dev/full", path.string() + ".tmp");
+  EXPECT_FALSE(write_file(path, "new"));
+  std::ifstream file{path};
+  EXPECT_EQ((std::string{std::istreambuf_iterator<char>{file}, {}}), "old");
+  EXPECT_FALSE(std::filesystem::exists(std::filesystem::symlink_status(path.string() + ".tmp")));
+}
+#endif
 
 TEST(Recorder, AStreamOfTwoChannelsEndsIt) {
   Recording run;

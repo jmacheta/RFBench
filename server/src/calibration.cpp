@@ -13,7 +13,6 @@
 #include <iterator>
 #include <map>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -25,6 +24,7 @@
 #include <nlohmann/json.hpp>
 
 #include "calibration_internal.hpp"
+#include "write_file.hpp"
 
 #include "rfbench/device/helpers.hpp"
 
@@ -138,7 +138,7 @@ void DeviceManager::Impl::publish_calibration(DeviceEntry &entry) {
 std::shared_ptr<device::Frame const> DeviceManager::Impl::calibrate_frame(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &raw) {
   if(entry.calibrating != nullptr && entry.calibrating->vna == entry.id && !entry.calibrating->corrected) {
     if(entry.calibrating->stream.empty()) {
-      std::scoped_lock const lock{entry.calibrating->mutex};
+      device::Lock const lock{entry.calibrating->mutex};
       entry.calibrating->frame = raw;
       entry.calibrating->arrived = std::chrono::steady_clock::now();
       entry.calibrating->changed.notify_all();
@@ -177,12 +177,8 @@ Answer DeviceManager::Impl::calibration_save(DeviceEntry const &entry) {
     return refused("bad_request", "there is no calibration");
   }
   std::string const &file = entry.calibration->file;
-  if(!entry.serial.empty()) {
-    std::ofstream saved{saved_path(entry.serial), std::ios::binary | std::ios::trunc};
-    saved << file;
-    if(!saved.flush()) {
-      return refused("io_error", "the calibration could not be written to " + saved_path(entry.serial).string());
-    }
+  if(!entry.serial.empty() && !write_file(saved_path(entry.serial), file)) {
+    return refused("io_error", "the calibration could not be written to " + saved_path(entry.serial).string());
   }
   device::Bytes bytes;
   std::ranges::transform(file, std::back_inserter(bytes), [](char byte) { return static_cast<std::byte>(byte); });
@@ -304,11 +300,11 @@ void DeviceManager::Impl::do_calibration(ClientId const &client, std::weak_ptr<C
                                          std::string const &device_id, nlohmann::json const &params, RequestLog const &log) {
   QueuedAnswer answered;
   {
-    std::scoped_lock const lock{mutex};
+    device::Lock const lock{mutex};
     std::erase_if(calibrations, [](auto const &held) { return held.first->finished.load(); });
     answered = answer(
         who, id,
-        [&]() -> Answer {
+        [&]() RFBENCH_REQUIRES(mutex) -> Answer {
           auto const found = find_entry(device_id);
           if(!found.has_value()) {
             return std::unexpected(found.error());
@@ -347,7 +343,7 @@ void DeviceManager::Impl::do_calibration(ClientId const &client, std::weak_ptr<C
 void DeviceManager::Impl::stop_calibrations() {
   decltype(calibrations) running;
   {
-    std::scoped_lock const lock{mutex};
+    device::Lock const lock{mutex};
     running.swap(calibrations);
   }
   for(auto const &[run, thread] : running) {

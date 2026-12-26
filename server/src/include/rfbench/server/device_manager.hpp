@@ -7,7 +7,6 @@
 #include <filesystem>
 #include <map>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <string>
 #include <utility>
@@ -17,6 +16,7 @@
 #include <nlohmann/json.hpp>
 
 #include "rfbench/device/device.hpp"
+#include "rfbench/device/mutex.hpp"
 #include "rfbench/device/runner.hpp"
 
 // The server core: plugin loading, discovery, open and close on a worker pool, one DeviceRunner per device, control
@@ -101,13 +101,13 @@ private:
     std::size_t bytes = 0; // of the frames held
   };
 
-  mutable std::mutex mutex;
+  mutable device::Mutex mutex;
   std::condition_variable cv;
-  std::deque<nlohmann::json> text;
-  std::vector<Waiting> waiting; // one per stream that had a frame; kept when empty, so a push allocates nothing
-  std::size_t turn = 0;         // where pop looks first, one past the stream it took from
-  std::map<std::pair<std::string, device::Id>, std::string> stream_modes; // per (device, stream): latest, all or none
-  bool closed = false;
+  std::deque<nlohmann::json> text RFBENCH_GUARDED_BY(mutex);
+  std::vector<Waiting> waiting RFBENCH_GUARDED_BY(mutex); // one per stream that had a frame; kept when empty, so a push allocates nothing
+  std::size_t turn RFBENCH_GUARDED_BY(mutex) = 0;         // where pop looks first, one past the stream it took from
+  std::map<std::pair<std::string, device::Id>, std::string> stream_modes RFBENCH_GUARDED_BY(mutex); // per (device, stream): latest, all or none
+  bool closed RFBENCH_GUARDED_BY(mutex) = false;
 };
 
 // Which plugins run in a process of their own: those whose module has a file rfbench_plugin_<name>.host beside it, the

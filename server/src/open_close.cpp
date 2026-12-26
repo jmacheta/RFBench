@@ -1,6 +1,5 @@
 #include <functional>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <string>
 #include <utility>
@@ -18,7 +17,7 @@ void DeviceManager::Impl::send_log(std::shared_ptr<DeviceEntry> const &entry, st
   if(entry == nullptr) {
     return;
   }
-  std::scoped_lock const lock{mutex};
+  device::Lock const lock{mutex};
   nlohmann::json const text = event("device.log", {{"device", entry->id}, {"level", std::move(level)}, {"message", std::move(message)}});
   push_to_watchers(*entry, text);
   if(opening) {
@@ -30,7 +29,7 @@ void DeviceManager::Impl::send_log(std::shared_ptr<DeviceEntry> const &entry, st
 
 // To every client that asked for this device.
 void DeviceManager::Impl::send_opening(std::shared_ptr<DeviceEntry> const &entry, nlohmann::json params, std::string note) {
-  std::scoped_lock const lock{mutex};
+  device::Lock const lock{mutex};
   auto const found = devices.find(entry->id);
   if(found == devices.end() || found->second != entry) {
     return;
@@ -53,13 +52,13 @@ void DeviceManager::Impl::add_user(DeviceEntry &entry, std::weak_ptr<Client> con
 }
 
 // The opens of one driver run one at a time.
-std::shared_ptr<std::mutex> DeviceManager::Impl::open_mutex(std::string const &plugin) {
-  std::scoped_lock const lock{mutex};
+std::shared_ptr<device::Mutex> DeviceManager::Impl::open_mutex(std::string const &plugin) {
+  device::Lock const lock{mutex};
   auto const found = open_mutexes.find(plugin);
   if(found != open_mutexes.end()) {
     return found->second;
   }
-  auto const created = std::make_shared<std::mutex>();
+  auto const created = std::make_shared<device::Mutex>();
   open_mutexes.emplace(plugin, created);
   return created;
 }
@@ -81,11 +80,11 @@ QueuedAnswer DeviceManager::Impl::answer_open(std::weak_ptr<Client> const &who, 
 
 /**
  * <plugin>_<serial>, every character outside [A-Za-z0-9_-] as '-'; without a serial the id the address got before, or a
- * counter per plugin. A taken id gets _2, _3. The manager mutex must be held.
+ * counter per plugin. A taken id gets _2, _3.
  */
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): plugin, serial and address are the parts of the id; wrapper types add noise
 std::string DeviceManager::Impl::next_device_id(std::string const &plugin, std::string const &serial, std::string const &address) {
-  auto const taken = [this](std::string const &id) {
+  auto const taken = [this](std::string const &id) RFBENCH_REQUIRES(mutex) {
     auto const found = devices.find(id);
     return found != devices.end() && !found->second->dead;
   };
@@ -156,7 +155,7 @@ void DeviceManager::Impl::do_open(std::weak_ptr<Client> const &who, nlohmann::js
   bool handled = false;                         // answered, or recorded as the waiter of an open still running
   auto const retry = [this, who, id, address, log] { do_open(who, id, address, log); };
   {
-    std::scoped_lock const lock{mutex};
+    device::Lock const lock{mutex};
     auto const found_library = loaded_plugins.find(parsed->plugin);
     if(found_library == loaded_plugins.end()) {
       answered = refuse(who, id, "invalid_argument", "there is no plugin named " + parsed->plugin, log);
@@ -219,11 +218,11 @@ void DeviceManager::Impl::do_open(std::weak_ptr<Client> const &who, nlohmann::js
 
 // A worker's task.
 void DeviceManager::Impl::run_open(std::shared_ptr<DeviceEntry> const &entry) {
-  std::shared_ptr<std::mutex> const guard = open_mutex(entry->plugin);
-  std::scoped_lock const opened{*guard};
+  std::shared_ptr<device::Mutex> const guard = open_mutex(entry->plugin);
+  device::Lock const opened{*guard};
   std::weak_ptr<Client> opening_client;
   {
-    std::scoped_lock const lock{mutex};
+    device::Lock const lock{mutex};
     if(!entry->opening.empty()) {
       opening_client = entry->opening.front().client;
     }
@@ -244,7 +243,7 @@ void DeviceManager::Impl::run_open(std::shared_ptr<DeviceEntry> const &entry) {
     return;
   }
   {
-    std::scoped_lock const lock{mutex};
+    device::Lock const lock{mutex};
     entry->runner = std::make_shared<device::DeviceRunner>(entry->library, std::move(*device), std::move(host), *entry->events, clock, watchdog);
   }
 }
@@ -253,7 +252,7 @@ void DeviceManager::Impl::run_open(std::shared_ptr<DeviceEntry> const &entry) {
 void DeviceManager::Impl::fail_open(std::shared_ptr<DeviceEntry> const &entry, device::Error const &error) {
   std::vector<OpenWaiter> waiters;
   {
-    std::scoped_lock const lock{mutex};
+    device::Lock const lock{mutex};
     auto const found = devices.find(entry->id);
     if(found != devices.end() && found->second == entry) {
       devices.erase(found);
@@ -275,8 +274,8 @@ void DeviceManager::Impl::do_close(ClientId const &client, std::weak_ptr<Client>
   bool closes = false;
   QueuedAnswer answered;
   {
-    std::scoped_lock const lock{mutex};
-    answered = [&]() -> QueuedAnswer {
+    device::Lock const lock{mutex};
+    answered = [&]() RFBENCH_REQUIRES(mutex) -> QueuedAnswer {
       auto const found = find_entry(device_id, Need::use);
       if(!found.has_value()) {
         return refuse(who, id, found.error(), log);
@@ -327,7 +326,7 @@ void DeviceManager::Impl::do_close(ClientId const &client, std::weak_ptr<Client>
 void DeviceManager::Impl::finish_close(std::shared_ptr<DeviceEntry> const &entry) {
   std::vector<std::function<void()>> waiting;
   {
-    std::scoped_lock const lock{mutex};
+    device::Lock const lock{mutex};
     if(auto const found = devices.find(entry->id); found != devices.end() && found->second == entry) {
       devices.erase(found);
     }
@@ -341,7 +340,7 @@ void DeviceManager::Impl::finish_close(std::shared_ptr<DeviceEntry> const &entry
   }
 }
 
-// No error for the client that asked; every other watcher is told that another client closed it. The mutex must be held.
+// No error for the client that asked; every other watcher is told that another client closed it.
 void DeviceManager::Impl::push_closed(DeviceEntry const &entry, std::optional<device::Error> const &reason) {
   nlohmann::json const asked = reason.has_value() ? device::to_json(*reason) : nlohmann::json(nullptr);
   nlohmann::json const other =
@@ -362,7 +361,7 @@ void DeviceManager::Impl::on_closed(DeviceEntry &entry, std::optional<device::Er
   std::string closed;
   bool closing = false; // device.close is closing it, and finish_close takes it out
   {
-    std::scoped_lock const lock{mutex};
+    device::Lock const lock{mutex};
     auto const found = devices.find(entry.id);
     if(found != devices.end() && found->second.get() == &entry) {
       held = found->second;
@@ -393,7 +392,7 @@ void DeviceManager::Impl::on_closed(DeviceEntry &entry, std::optional<device::Er
   if(reason.has_value() && held != nullptr && !closing) {
     post([this, held] {
       {
-        std::scoped_lock const lock{mutex};
+        device::Lock const lock{mutex};
         // A reopen may have taken the id and the address over already; only this entry's own rows go.
         if(auto const found = devices.find(held->id); found != devices.end() && found->second == held) {
           devices.erase(found);

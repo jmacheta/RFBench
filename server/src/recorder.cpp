@@ -12,6 +12,7 @@
 #include "rfbench/device/helpers.hpp"
 #include "rfbench/device/json.hpp"
 #include "rfbench/device/sigmf.hpp"
+#include "write_file.hpp"
 
 namespace rfbench::server {
 namespace {
@@ -112,7 +113,7 @@ Recorder::~Recorder() {
 void Recorder::push(std::shared_ptr<device::Frame const> frame, std::shared_ptr<device::Schema const> schema) {
   std::size_t const bytes = size_of(*frame);
   {
-    std::scoped_lock const lock{mutex};
+    device::Lock const lock{mutex};
     // A dropped frame leaves a jump in the frame sequence, which the writer records as a gap.
     if(!stop_reason.empty() || !state.active || queued_bytes + bytes > options.queue_bytes) {
       return;
@@ -125,7 +126,7 @@ void Recorder::push(std::shared_ptr<device::Frame const> frame, std::shared_ptr<
 
 void Recorder::stop(std::string reason) {
   {
-    std::scoped_lock const lock{mutex};
+    device::Lock const lock{mutex};
     if(stop_reason.empty()) {
       stop_reason = std::move(reason);
     }
@@ -134,7 +135,7 @@ void Recorder::stop(std::string reason) {
 }
 
 RecordStatus Recorder::status() const {
-  std::scoped_lock const lock{mutex};
+  device::Lock const lock{mutex};
   return state;
 }
 
@@ -144,8 +145,8 @@ void Recorder::run() {
   while(reason.empty()) {
     Block block;
     {
-      std::unique_lock lock{mutex};
-      condition.wait_until(lock, next_report, [this] { return !queue.empty() || !stop_reason.empty(); });
+      device::Lock lock{mutex};
+      condition.wait_until(lock, next_report, [this]() RFBENCH_REQUIRES(mutex) { return !queue.empty() || !stop_reason.empty(); });
       if(!queue.empty()) {
         block = std::move(queue.front());
         queue.pop_front();
@@ -179,7 +180,7 @@ void Recorder::run() {
     std::this_thread::sleep_for(rename_retry);
   }
   {
-    std::scoped_lock const lock{mutex};
+    device::Lock const lock{mutex};
     state.active = false;
     state.reason = reason;
     queue.clear();
@@ -242,7 +243,7 @@ std::string Recorder::write(Block const &block) {
   samples += count;
   seconds += static_cast<double>(count) / rate;
   {
-    std::scoped_lock const lock{mutex};
+    device::Lock const lock{mutex};
     state.bytes = samples * instant_bytes;
     state.seconds = seconds;
     state.gaps = gaps;
@@ -292,20 +293,7 @@ bool Recorder::write_meta(bool complete) {
     global["core:sample_rate"] = first_rate;
   }
   nlohmann::json const meta{{"global", std::move(global)}, {"captures", captures}, {"annotations", nlohmann::json::array()}};
-  auto const target = file_of(setup, device::sigmf_meta_extension);
-  auto temporary = target;
-  temporary += ".tmp";
-  {
-    std::ofstream file{temporary, std::ios::binary | std::ios::trunc};
-    file << meta.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
-    file.close();
-    if(file.fail()) {
-      return false;
-    }
-  }
-  std::error_code failed;
-  std::filesystem::rename(temporary, target, failed);
-  return !failed;
+  return write_file(file_of(setup, device::sigmf_meta_extension), meta.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace));
 }
 
 } // namespace rfbench::server

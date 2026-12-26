@@ -3,7 +3,6 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
-#include <mutex>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -122,7 +121,6 @@ void DeviceManager::Impl::write_answer(QueuedAnswer const &queued) {
   }
 }
 
-// The mutex must be held.
 void DeviceManager::Impl::push_to_watchers(DeviceEntry const &entry, nlohmann::json const &message) {
   for(ClientId const &watcher : entry.watchers) {
     auto const found = clients.find(watcher);
@@ -136,15 +134,15 @@ void DeviceManager::Impl::push_to_watchers(DeviceEntry const &entry, nlohmann::j
 void DeviceManager::Impl::stats_loop() {
   for(;;) {
     {
-      std::unique_lock lock{stats_mutex};
-      stats_cv.wait_for(lock, stats_period, [this] { return stats_stopping; });
+      device::Lock lock{stats_mutex};
+      stats_cv.wait_for(lock, stats_period, [this]() RFBENCH_REQUIRES(stats_mutex) { return stats_stopping; });
       if(stats_stopping) {
         return;
       }
     }
     std::vector<std::string> lines;
     {
-      std::scoped_lock const lock{mutex};
+      device::Lock const lock{mutex};
       auto const now = clock.now();
       for(auto const &[id, entry] : devices) {
         if(entry->watchers.empty() || entry->stats.frames == 0) {
@@ -162,7 +160,7 @@ void DeviceManager::Impl::stats_loop() {
 
 void DeviceManager::Impl::stop_stats() {
   {
-    std::scoped_lock const lock{stats_mutex};
+    device::Lock const lock{stats_mutex};
     stats_stopping = true;
   }
   stats_cv.notify_all();

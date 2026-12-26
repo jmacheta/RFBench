@@ -4,7 +4,6 @@
 #include <cstddef>
 #include <expected>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <string>
 #include <utility>
@@ -136,8 +135,8 @@ void DeviceManager::Impl::do_read(std::weak_ptr<Client> const &who, nlohmann::js
                                   nlohmann::json const &params, RequestLog const &log) {
   QueuedAnswer answered;
   {
-    std::scoped_lock const lock{mutex};
-    answered = [&]() -> QueuedAnswer {
+    device::Lock const lock{mutex};
+    answered = [&]() RFBENCH_REQUIRES(mutex) -> QueuedAnswer {
       auto const found = find_entry(device_id);
       if(!found.has_value()) {
         return refuse(who, id, found.error(), log);
@@ -175,7 +174,7 @@ void DeviceManager::Impl::answer_read(DeviceEntry &entry, std::weak_ptr<Client> 
   }
   nlohmann::json differing = nlohmann::json::object();
   {
-    std::scoped_lock const lock{mutex};
+    device::Lock const lock{mutex};
     // After labelling: the plugin's raw calibration.active is no news.
     device::Values const before = entry.cache.values;
     merge_values(entry.cache, *result, entry.cache.settings_sequence);
@@ -200,8 +199,8 @@ void DeviceManager::Impl::do_write(std::weak_ptr<Client> const &who, nlohmann::j
   QueuedAnswer answered;
   std::string write_line; // the debug line of a write the manager answers itself
   {
-    std::scoped_lock const lock{mutex};
-    answered = [&]() -> QueuedAnswer {
+    device::Lock const lock{mutex};
+    answered = [&]() RFBENCH_REQUIRES(mutex) -> QueuedAnswer {
       auto const found = find_entry(device_id, Need::use);
       if(!found.has_value()) {
         return refuse(who, id, found.error(), log);
@@ -256,8 +255,8 @@ void DeviceManager::Impl::do_run(ClientId const &client, std::weak_ptr<Client> c
                                  nlohmann::json const &params, RequestLog const &log) {
   QueuedAnswer answered;
   {
-    std::scoped_lock const lock{mutex};
-    answered = [&]() -> QueuedAnswer {
+    device::Lock const lock{mutex};
+    answered = [&]() RFBENCH_REQUIRES(mutex) -> QueuedAnswer {
       auto const found = find_entry(device_id, Need::use);
       if(!found.has_value()) {
         return refuse(who, id, found.error(), log);
@@ -288,7 +287,7 @@ void DeviceManager::Impl::do_run(ClientId const &client, std::weak_ptr<Client> c
       operations.emplace(operation->id, operation);
       operation->runner_op = entry.runner->run(name, std::move(arguments), [this, who, operation, log](device::Result<device::Values> result) {
         {
-          std::scoped_lock const guard{mutex};
+          device::Lock const guard{mutex};
           operations.erase(operation->id);
         }
         if(result) {
@@ -307,8 +306,8 @@ void DeviceManager::Impl::do_run(ClientId const &client, std::weak_ptr<Client> c
 void DeviceManager::Impl::do_cancel(std::weak_ptr<Client> const &who, nlohmann::json const &id, nlohmann::json const &params, RequestLog const &log) {
   QueuedAnswer answered;
   {
-    std::scoped_lock const lock{mutex};
-    answered = [&]() -> QueuedAnswer {
+    device::Lock const lock{mutex};
+    answered = [&]() RFBENCH_REQUIRES(mutex) -> QueuedAnswer {
       auto const asked = params.find("operation");
       if(asked == params.end() || !asked->is_string()) {
         return refuse(who, id, "bad_request", "there is no operation", log);
