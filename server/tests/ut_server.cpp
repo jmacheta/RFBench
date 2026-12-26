@@ -2283,13 +2283,20 @@ TEST_F(Server, AStoreKeepsTheChannelOfTheNamedTraceAlone) {
   nlohmann::json const traces = nlohmann::json::array({{{"id", 1}}, {{"id", 2}, {"mode", "min_hold"}}, {{"id", 3}, {"mode", "average"}}});
   manager->request(client, request(150, "measure.set", {{"device", device}, {"stream", "spectrum"}, {"traces", traces}}));
   ASSERT_TRUE(wait_answer(*manager, client, 150).has_value());
-  ASSERT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &head) {
-                return head.contains("measure") && head["measure"]["traces"].size() == 3 && head["measure"]["count"].get<int>() >= 1;
-              }).has_value());
+  std::string last;
+  for(auto const end = std::chrono::steady_clock::now() + limit; last.empty() && std::chrono::steady_clock::now() < end;) {
+    if(auto const message = next_message(*manager, client, std::chrono::milliseconds(200)); message.has_value() && message->frame != nullptr) {
+      auto const head = frame_header(message->frame);
+      if(head.contains("measure") && head["measure"]["traces"].size() == 3 &&
+         head["measure"]["traces"][1]["count"].get<int>() >= 2) { // a hold of one sweep is the sweep
+        last = *message->frame;                                   // the last one already, when the device stops before the next
+      }
+    }
+  }
+  ASSERT_FALSE(last.empty());
   // Stopped, so that the last frame message is the frame the store takes: under "latest" an earlier one may be dropped.
   manager->request(
       client, request(151, "device.write", {{"device", device}, {"changes", nlohmann::json::array({nlohmann::json::array({"continuous", false})})}}));
-  std::string last;
   while(auto const message = next_message(*manager, client, std::chrono::milliseconds(500))) {
     if(message->frame != nullptr) {
       last = *message->frame;
