@@ -412,14 +412,17 @@ private:
     return done_at(signal, std::min(wanted, range.second - range.first));
   }
 
-  Result<nlohmann::json> done_at(Peak signal, double span) {
+  // None when it is gone.
+  Result<std::optional<nlohmann::json>> done_at(Peak signal, double span) {
     auto const last = look_around(signal.x, span);
     if(!last) {
       return std::unexpected(last.error());
     }
-    if(!last->peaks.empty()) {
-      signal = last->peaks.front();
+    auto const there = std::ranges::find_if(last->peaks, [&](Peak const &peak) { return std::abs(peak.x - signal.x) <= span / width_share; });
+    if(there == last->peaks.end()) {
+      return std::optional<nlohmann::json>{};
     }
+    signal = *there;
     auto const reference = setting("ref_level");
     auto const *const parameter = reference ? device::find_parameter(schema.parameters, *reference) : nullptr;
     if(parameter != nullptr && parameter->unit == last->unit) {

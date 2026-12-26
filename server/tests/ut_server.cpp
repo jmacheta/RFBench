@@ -3579,6 +3579,7 @@ TEST_F(Autoset, AnImageAndTheLineAtZeroAreNoSignals) {
   EXPECT_EQ(values()["signal_id"], true);
   EXPECT_EQ(run("evtest:search-images-empty")["found"], false);
   EXPECT_EQ(values()["signal_id"], false);
+  EXPECT_EQ(values()["attenuation.auto"], true); // the device did not say what it was
 }
 
 TEST_F(Autoset, WithoutASignalTheSettingsComeBackAndTheAttenuatorWasNeverOff) {

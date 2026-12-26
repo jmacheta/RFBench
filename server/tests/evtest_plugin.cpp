@@ -248,7 +248,7 @@ public:
   SearchDevice(bool attenuator, bool signal, bool images) : attenuator(attenuator), signal(signal), images(images) {
     values = {{"sweep.start", Value{1e9}}, {"sweep.stop", Value{2e9}}, {"continuous", Value{false}}, {"ref_level", Value{0.0}}};
     if(attenuator) {
-      values.insert(values.end(), {{"attenuation", Value{0.0}}, {"attenuation.auto", Value{true}}});
+      values.insert(values.end(), {{"attenuation", Value{0.0}}, {"attenuation.auto", images ? Value{} : Value{true}}});
     } else {
       values.emplace_back("gain", Value{30.0});
     }
@@ -347,6 +347,7 @@ private:
     }
     if(images) {
       put(0, -20);
+      put(start, number("sweep.stop") - start < 2e9 ? -30 : -200); // higher than the signal, at the edge of a narrow window
       if(!std::get<bool>(std::ranges::find(values, Id{"signal_id"}, &std::pair<Id, Value>::first)->second)) {
         put(2e9, -40);
       }

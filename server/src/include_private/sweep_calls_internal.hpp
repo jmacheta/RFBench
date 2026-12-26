@@ -125,15 +125,15 @@ protected:
     return value == nullptr || std::holds_alternative<std::monostate>(*value) ? std::nullopt : std::optional{*value};
   }
 
-  [[nodiscard]] bool is_on(device::Id const &id) const {
+  [[nodiscard]] bool is_off(device::Id const &id) const {
     auto const value = held_value(id);
     bool const *const enabled = value ? std::get_if<bool>(&*value) : nullptr;
-    return enabled != nullptr && *enabled;
+    return enabled != nullptr && !*enabled;
   }
 
-  // The auto switch where it was on, else the value.
+  // The auto switch unless it was off: where the device does not say, a value it reads may be none it can take.
   void put_back(Values &changes, device::Id const &id) const {
-    if(auto const found = sweeper.automatic.find(id); found != sweeper.automatic.end() && is_on(found->second)) {
+    if(auto const found = sweeper.automatic.find(id); found != sweeper.automatic.end() && !is_off(found->second)) {
       changes.emplace_back(found->second, Value{true});
     } else if(auto const value = held_value(id)) {
       changes.emplace_back(id, *value);
