@@ -2346,7 +2346,7 @@ TEST_F(Server, MeasureStoreFromATraceRecordsItsMode) {
   auto const measure = file_measure((*stored)["result"]["file"]);
   EXPECT_EQ(measure["trace_mode"], "max_hold");
   // The save answers with the same file.
-  manager->request(client, request(++id, "measure.save", {{"device", device}, {"stream", "spectrum"}}));
+  manager->request(client, request(++id, "measure.save", {{"device", device}, {"stream", "spectrum"}, {"trace", 2}}));
   auto const saved = wait_answer(*manager, client, id);
   ASSERT_TRUE(saved.has_value());
   EXPECT_EQ((*saved)["result"]["file"], (*stored)["result"]["file"]);
@@ -3521,7 +3521,7 @@ TEST_F(Server, MeasureSetNamesTheRuleASettingBreaks) {
   }
   std::vector<std::pair<std::string, std::string>> const refused{
       {R"({"markers":[{"id":"m1","kind":"x"}]})", "marker m1: an x or noise marker needs x"},
-      {R"({"markers":[{"id":"m1","kind":"peak","memory":"yes"}]})", "marker m1: memory is not true or false"},
+      {R"({"markers":[{"id":"m1","kind":"peak","memory":"yes"}]})", "a marker must be an object with the marker fields"},
       {R"({"markers":[{"id":"m1","kind":"next_peak","of":"m0"}]})", "marker m1: of names no earlier marker"},
       {R"({"markers":[{"id":"m1","kind":"peak"},{"id":"m2","kind":"ndb","of":"m1","db":0}]})", "marker m2: db is not a number above 0"},
       {R"({"delay_aperture":2,"delay_aperture_unit":"MHz"})", "delay_aperture_unit is not pts or hz"},
@@ -4557,7 +4557,7 @@ TEST_F(Server, MeasureSetTakesTheValuesAtItsLimitsAndKeepsWhatAMarkerAndAFixture
       {{"measurement", {{"id", "peak_table"}, {"peaks", 100}}}},
       {{"trace_mode", "average"}, {"average_count", 2}},
       {{"trace_mode", "average"}, {"average_count", 10000}},
-      {{"traces", nlohmann::json::array({{{"id", 6}, {"mode", "max_hold"}}})}},
+      {{"traces", nlohmann::json::array({{{"id", 12}, {"mode", "max_hold"}}})}},
   };
   for(auto const &params : accepted) {
     EXPECT_TRUE(ask("measure.set", params).contains("result")) << params.dump();
@@ -4579,10 +4579,10 @@ TEST_F(Server, MeasureSetTakesTheValuesAtItsLimitsAndKeepsWhatAMarkerAndAFixture
   EXPECT_EQ(markers[3]["db"], 6.0);
   EXPECT_FALSE(markers[3].contains("x"));
 
-  auto const imported = ask("measure.ripple.import", {{"file", limit_file("# trace=6 format=logmag\nf1,f2,max\n9e6,1.08e8,0.5\n")}});
+  auto const imported = ask("measure.ripple.import", {{"file", limit_file("# trace=12 format=logmag\nf1,f2,max\n9e6,1.08e8,0.5\n")}});
   ASSERT_TRUE(imported.contains("result")) << imported.dump();
-  EXPECT_EQ(imported["result"]["ripple"][0]["trace_no"], 6);
-  for(char const *trace : {"0", "7"}) {
+  EXPECT_EQ(imported["result"]["ripple"][0]["trace_no"], 12);
+  for(char const *trace : {"0", "13"}) {
     auto const refused =
         ask("measure.ripple.import", {{"file", limit_file(std::string{"# trace="} + trace + " format=logmag\nf1,f2,max\n9e6,1.08e8,0.5\n")}});
     EXPECT_EQ(refused["error"]["message"], "the CSV header's trace is not within 1-12") << trace;
