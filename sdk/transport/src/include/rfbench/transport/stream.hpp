@@ -53,6 +53,13 @@ public:
    */
   [[nodiscard]] virtual Result<std::string> read_until(std::string_view delimiter, std::chrono::milliseconds timeout) = 0;
 
+  /**
+   * The bytes a read_until that timed out has collected so far; the next one starts with them.
+   *
+   * @return the bytes, valid until the next call; empty for a stream that does not show them
+   */
+  [[nodiscard]] virtual std::string_view waiting() const { return {}; }
+
   /** Drops the bytes that arrived and were not read. */
   virtual void discard_input() = 0;
 };

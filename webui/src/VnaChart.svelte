@@ -18,7 +18,7 @@
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
   import { drawnMemories, drawnTraces, markerTraceNo, traceOfMarker } from "./lib/traces";
-  import { gammaOf, impedance, markersOnChannel, nearestPoint, reactanceCircle, reference_impedance, resistanceCircle, shownChannels, smith_grid } from "./lib/vna";
+  import { gammaOf, impedance, markersOnChannel, nearestPoint, reactanceCircle, reference_impedance, resistanceCircle, smith_grid, tileChannels } from "./lib/vna";
 
   let {
     session,
@@ -38,7 +38,7 @@
 
   const smith = $derived(view === "vna_smith");
   const channels = $derived(stream.channels ?? []);
-  const channel = $derived(shownChannels(settings, channels, false, false)[0] ?? "");
+  const channel = $derived(tileChannels(view, settings, channels)[0] ?? "");
   const schema = $derived(session.schema as SchemaJson);
 
   let frame = $state<DecodedFrame | null>(null);
@@ -480,21 +480,12 @@
   const tile = getContext<TileExports | undefined>("exports");
   onMount(() =>
     tile?.tools({
-      controls: viewControls,
       picture,
       extra: smithControls,
       menu: () => [{ label: showProvenance ? "Hide provenance" : "Show provenance", run: () => (showProvenance = !showProvenance) }],
     }),
   );
 </script>
-
-{#snippet viewControls()}
-  <select aria-label="Channel" value={channel} onchange={(event) => onSettings({ channel: event.currentTarget.value })}>
-      {#each channels as id (id)}
-        <option value={id}>{id.toUpperCase()}</option>
-      {/each}
-    </select>
-{/snippet}
 
 {#snippet smithControls()}
     {#if smith}

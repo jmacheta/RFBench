@@ -56,7 +56,7 @@
     rowPixels: Uint32Array;
     levels: Float64Array;
     history: WaterfallRow[]; // newest first
-    lastDrawn: DecodedFrame | null;
+    lastDrawn: string | null; // its time
     windowId: string;
     clears: number;
   }
@@ -94,7 +94,7 @@
   onMount(() => {
     const off = latestFrames(session, stream.id, (next) => {
       frame = next;
-    });
+    }, true);
     observer = new ResizeObserver(() => {
       layoutAll();
       updateReadout();
@@ -202,12 +202,12 @@
   function drawChannel(state: CanvasState, series: PlotSeries, current: DecodedFrame, shown: ReturnType<typeof waterfallSettings>, scale: { min: number; max: number }, key: string): void {
     const el = state.el;
     const ctx = state.ctx;
-    if (el === null || ctx === null || state.rowImage === null || state.lastDrawn === current) {
+    if (el === null || ctx === null || state.rowImage === null || state.lastDrawn === current.header.time) {
       return;
     }
     const counter = perf("waterfall");
     const begin = counter === null ? 0 : performance.now();
-    state.lastDrawn = current;
+    state.lastDrawn = current.header.time; // the server sends a sweep again after a change of its markers
     if (key !== state.windowId) {
       state.windowId = key;
       ctx.clearRect(0, 0, el.width, el.height);

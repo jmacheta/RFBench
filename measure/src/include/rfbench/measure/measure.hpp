@@ -198,14 +198,15 @@ public:
   [[nodiscard]] Settings const &settings() const { return current; }
 
   /**
-   * Processes one frame of the stream.
+   * Processes one frame of the stream. The same frame again changes no average or hold, and the frame of a running sweep
+   * shows them with its points added without keeping them.
    *
    * @param raw the device's frame
    * @param schema the device's schema, for the tags of the provenance
    * @param settings_sequence the device's current settings sequence; older frames are not used
    * @param memory the client's memory of the stream, for the trace math and the markers on a memory; nullptr: none
    *
-   * @return the result, or nullopt when the frame is not used (incomplete, 2-D or older than the settings)
+   * @return the result, or nullopt when the frame is not used (it lost points, is 2-D or older than the settings)
    */
   [[nodiscard]] std::optional<Result> process(std::shared_ptr<device::Frame const> const &raw, device::Schema const &schema,
                                               std::uint64_t settings_sequence, Memory const *memory = nullptr);
@@ -241,6 +242,8 @@ public:
   [[nodiscard]] Positions const &last_places() const { return processed_places; }
 
 private:
+  [[nodiscard]] Result evaluate(std::shared_ptr<device::Frame const> const &raw, device::Schema const &schema, Memory const *memory);
+
   // The processing state of one trace.
   struct TraceState {
     std::uint64_t count = 0; // frames since the restart; 0: no frame yet
@@ -266,8 +269,10 @@ private:
    * @param frame the frame
    * @param source the trace's source channel of the frame
    * @param provenance the frame's provenance as one text
+   *
+   * @return false when the trace already holds this frame
    */
-  static void advance(TraceState &state, device::Frame const &frame, device::Channel const &source, std::string const &provenance);
+  static bool advance(TraceState &state, device::Frame const &frame, device::Channel const &source, std::string const &provenance);
 
   /**
    * One non-blank trace on its source channel: the freeze, the average or the hold.

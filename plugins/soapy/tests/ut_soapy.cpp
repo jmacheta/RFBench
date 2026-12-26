@@ -39,6 +39,9 @@ public:
   void report(double fraction, std::string_view note) override {
     std::scoped_lock const lock{mutex};
     reports.emplace_back(fraction, std::string{note});
+    if(on_report) {
+      on_report();
+    }
   }
   void busy_until([[maybe_unused]] SteadyTime until, [[maybe_unused]] std::string_view note) override {}
   void not_busy() override {}
@@ -52,7 +55,7 @@ public:
   }
   void frame(Frame frame) override {
     std::scoped_lock const lock{mutex};
-    recorded_frames.push_back(std::move(frame));
+    (frame.swept.has_value() ? running : recorded_frames).push_back(std::move(frame));
   }
   void changed(Values values, std::uint64_t sequence) override {
     std::scoped_lock const lock{mutex};
@@ -68,6 +71,9 @@ public:
     std::scoped_lock const lock{mutex};
     return changed_seq;
   }
+
+  std::function<void()> on_report;
+  std::vector<Frame> running; // the frames of sweeps that had not ended
 
   void pause_after_frames(std::size_t wanted) {
     std::scoped_lock const lock{mutex};
@@ -1148,6 +1154,28 @@ TEST_F(Soapy, ASoapyTheSteppedSweepReportsProgressRisingToOne) {
     EXPECT_DOUBLE_EQ(fractions[index], static_cast<double>(index + 1) / 5.0) << "the progress fraction is not rising to 1";
   }
   EXPECT_DOUBLE_EQ(fractions.back(), 1.0);
+}
+
+TEST_F(Soapy, ASoapyALongSteppedSweepShowsTheStepsItHasDone) {
+  auto opened = open_soapy(fake::make(), host, probe, poll_clock);
+  ASSERT_TRUE(opened.has_value()) << opened.error().message;
+  device = std::move(*opened);
+  probe.on_report = [this] { poll_clock.advance(100ms); }; // each step
+  double const span = 3.5 * ((0.8 * 61e6 / 2) - 230e3);
+  (void)written({{Id{"sweep.start"}, Value{200e6}}, {Id{"sweep.stop"}, Value{200e6 + span}}, {Id{"trace[1].mode"}, Value{std::string{"average"}}}});
+  acquire_until(1);
+  auto const whole = probe.last_trace_points();
+  ASSERT_EQ(probe.running.size(), 4U) << "one after each step but the last";
+  for(std::size_t const step : std::views::iota(std::size_t{0}, probe.running.size())) {
+    Frame const &frame = probe.running[step];
+    EXPECT_FALSE(frame.complete);
+    auto const &points = std::get<std::vector<float>>(frame.channels[0].data);
+    ASSERT_EQ(points.size(), whole.size());
+    std::size_t const swept = frame.swept.value_or(0);
+    EXPECT_NEAR(static_cast<double>(swept) / static_cast<double>(whole.size()), static_cast<double>(step + 1) / 5.0, 0.01);
+    EXPECT_TRUE(std::ranges::none_of(points | std::views::take(swept), [](float point) { return std::isnan(point); }));
+    EXPECT_TRUE(std::ranges::all_of(points | std::views::drop(swept), [](float point) { return std::isnan(point); }));
+  }
 }
 
 TEST_F(Soapy, ASoapyMaxTracePointsCoercesTheRbw) {

@@ -88,7 +88,7 @@ public:
     std::scoped_lock const lock{mutex};
     std::size_t total = 0;
     for(auto const &entry : entries) {
-      if(entry.kind == kind) {
+      if(entry.kind == kind && (entry.frame == nullptr || !entry.frame->swept.has_value())) { // not the running sweeps
         ++total;
       }
     }

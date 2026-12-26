@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { TimeDomainReadout, ChannelArrays } from "./measure";
 import type { SchemaJson } from "./panel";
 import {
+  all_channels,
   markersOnChannel,
   buildLines,
   delayRange,
@@ -24,6 +25,7 @@ import {
   timeBoxRule,
   timeResponse,
   unwrapDeg,
+  viewFits,
   vswr,
 } from "./vna";
 
@@ -266,5 +268,15 @@ describe("markers on a tile of one S-parameter", () => {
   it("keeps the server's readout on the marker's own channel and says where the data lacks one", () => {
     expect(markersOnChannel(readouts, "s11", () => undefined, () => trace)).toEqual(readouts);
     expect(markersOnChannel(readouts, "s21", () => undefined, () => null)[0]).toMatchObject({ found: false, warnings: ["no S21"] });
+  });
+});
+
+describe("viewFits", () => {
+  it("keeps the reflection views to a reflection and the views of one trace to one", () => {
+    const views = ["vna_logmag", "vna_phase", "vna_vswr", "vna_smith", "vna_polar", "vna_magphase"];
+    const fitting = (channel: string) => views.filter((view) => viewFits(view, channel));
+    expect(fitting("s11")).toEqual(views);
+    expect(fitting("s21")).toEqual(["vna_logmag", "vna_phase", "vna_polar", "vna_magphase"]);
+    expect(fitting(all_channels)).toEqual(["vna_logmag", "vna_phase"]);
   });
 });

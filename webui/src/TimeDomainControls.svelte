@@ -1,6 +1,6 @@
 <script lang="ts">
   import { formatSI, numberText, parseQuantity } from "./lib/format";
-  import { distanceOfSeconds, measureOfFrame, secondsOfDistance, type TimeDomainSetting, type TimeGateSetting } from "./lib/measure";
+  import { distanceOfSeconds, measureOfFrame, secondsOfDistance, time_defaults, type TimeDomainSetting, type TimeGateSetting } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
   import type { DeviceSession } from "./lib/session.svelte";
   import type { Tile } from "./lib/layout";
@@ -33,14 +33,6 @@
     }),
   );
 
-  const time_defaults: TimeDomainSetting = {
-    mode: "off",
-    window: "rect",
-    kaiser_beta: 6,
-    points: 1001,
-    velocity_factor: 1,
-    dtf_threshold: -30,
-  };
   const gate_defaults: TimeGateSetting = { on: false, start: 0, stop: 0, shape: "rect", type: "bandpass" };
   const time = $derived(settings.time_domain ?? time_defaults);
   const gate = $derived(time.gate ?? gate_defaults);

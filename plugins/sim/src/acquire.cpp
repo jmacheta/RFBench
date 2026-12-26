@@ -6,8 +6,10 @@
 #include <complex>
 #include <cstdint>
 #include <deque>
+#include <limits>
 #include <optional>
 #include <random>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -401,10 +403,28 @@ Result<void> SimDevice::acquire_dpx(Sink &sink) {
   }
 }
 
+void SimDevice::show_running_sweep(Sink &sink) {
+  if(!pending.frame.has_value()) {
+    pending.frame = make_frame(pending);
+  }
+  Frame frame = *pending.frame;
+  double const left = std::chrono::duration<double>(pending.end - clock.now()).count() / pending.clock_duration_s;
+  frame.swept = static_cast<std::uint32_t>(std::clamp(1 - left, 0.0, 1.0) * static_cast<double>(pending.points));
+  frame.complete = false;
+  frame.device_sweep_count = sweeps_done + 1;
+  for(auto &channel : frame.channels) {
+    std::ranges::fill(std::get<std::vector<float>>(channel.data) | std::views::drop(*frame.swept), std::numeric_limits<float>::quiet_NaN());
+  }
+  sink.frame(std::move(frame));
+}
+
 bool SimDevice::deliver_sweep(Sink &sink) {
   pending.running = false;
   ++sweeps_done;
-  Frame frame = make_frame(pending);
+  Frame frame = pending.frame.has_value() ? std::move(*pending.frame) : make_frame(pending);
+  pending.frame.reset();
+  frame.device_sweep_count = sweeps_done;
+  frame.time = std::chrono::system_clock::now();
   sink.frame(std::move(frame));
   // A next sweep announces its own end, so a continuous run of long sweeps does not flicker through not_busy.
   bool const will_arm = continuous || armed_once;
@@ -446,7 +466,14 @@ Result<void> SimDevice::acquire(Sink &sink) {
         set_busy(sink, pending.end);
       }
     }
-    if(StopReason const stop = wait_until(pending.end, sink); stop != StopReason::none) {
+    StopReason stop = StopReason::none;
+    while(stop == StopReason::none && clock.now() < pending.end) {
+      stop = wait_until(std::min(pending.end, clock.now() + running_interval), sink);
+      if(stop == StopReason::none && clock.now() < pending.end) {
+        show_running_sweep(sink);
+      }
+    }
+    if(stop != StopReason::none) {
       if(stop == StopReason::close) {
         return std::unexpected(Error{.code = Code::cancelled, .message = "sim: acquire was ended by close", .id = ""}); // the sweep stays pending
       }

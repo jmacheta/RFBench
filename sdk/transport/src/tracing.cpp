@@ -88,6 +88,7 @@ public:
     return result;
   }
 
+  [[nodiscard]] std::string_view waiting() const override { return inner->waiting(); }
   void discard_input() override { inner->discard_input(); }
 
 private:

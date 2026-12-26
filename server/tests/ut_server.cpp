@@ -128,8 +128,9 @@ nlohmann::json frame_header(std::shared_ptr<std::string const> const &frame) {
 }
 
 std::optional<nlohmann::json> wait_frame_header(DeviceManager &manager, ClientId const &client,
-                                                std::function<bool(nlohmann::json const &)> const &wanted) {
-  auto const end = std::chrono::steady_clock::now() + limit;
+                                                std::function<bool(nlohmann::json const &)> const &wanted,
+                                                std::chrono::milliseconds timeout = limit) {
+  auto const end = std::chrono::steady_clock::now() + timeout;
   while(std::chrono::steady_clock::now() < end) {
     auto message = next_message(manager, client, std::chrono::milliseconds(100));
     if(!message || message->frame == nullptr) {
@@ -897,7 +898,9 @@ TEST_F(Server, AWatchDuringALongSweepGetsTheBusyState) {
   EXPECT_GE(ahead, 590);
   EXPECT_LE(ahead, 610);
   // The sweep runs for 600 s.
-  EXPECT_FALSE(next_message(*manager, client, std::chrono::milliseconds(200)).has_value());
+  EXPECT_FALSE(wait_frame_header(
+                   *manager, client, [](nlohmann::json const &header) { return !header.contains("swept"); }, std::chrono::milliseconds(200))
+                   .has_value());
 
   ClientId const later = hello();
   watch(later, device);
@@ -1526,6 +1529,59 @@ TEST_F(Server, LimitImportRefusesMalformedFiles) {
 // Over the sim's whole range.
 nlohmann::json loss_params(std::string const &kind = "loss") {
   return nlohmann::json{{"name", "cable"}, {"kind", kind}, {"points", {{1, 10}, {1e10, 10}}}};
+}
+
+TEST_F(Server, AMarkerShowsAndGoesWithoutWaitingForASweep) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  watch(client, device);
+  ASSERT_TRUE(wait_frame_header(*manager, client, [](nlohmann::json const &header) { return !header.contains("swept"); }).has_value());
+  manager->request(
+      client, request(50, "device.write", {{"device", device}, {"changes", nlohmann::json::array({nlohmann::json::array({"continuous", false})})}}));
+  ASSERT_TRUE(wait_answer(*manager, client, 50).has_value());
+  while(next_message(*manager, client, std::chrono::milliseconds(200)).has_value()) {
+  }
+  nlohmann::json const peak{{"id", "M1"}, {"kind", "peak"}};
+  nlohmann::json const fixed{{"id", "M2"}, {"kind", "x"}, {"x", 1e8}};
+  auto const markers_after = [&](int id, nlohmann::json const &markers) {
+    manager->request(client, request(id, "measure.set", {{"device", device}, {"stream", "spectrum"}, {"markers", markers}}));
+    auto const header = wait_frame_header(*manager, client, [](nlohmann::json const &) { return true; });
+    return header.has_value() && header->contains("measure") ? (*header)["measure"]["markers"].size() : 0;
+  };
+  EXPECT_EQ(markers_after(51, nlohmann::json::array({peak, fixed})), 2U);
+  EXPECT_EQ(markers_after(52, nlohmann::json::array({peak})), 1U);
+}
+
+TEST_F(Server, ARunningSweepShowsOverTheSweepBeforeIt) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer");
+  ASSERT_FALSE(device.empty());
+  watch(client, device);
+  manager->request(
+      client, request(50, "device.write", {{"device", device}, {"changes", nlohmann::json::array({nlohmann::json::array({"sweep_time", 0.5})})}}));
+  ASSERT_TRUE(wait_answer(*manager, client, 50).has_value());
+  auto const levels = [&](bool complete, bool swept) -> std::vector<float> {
+    for(int attempt = 0; attempt < 60; ++attempt) {
+      auto const message = next_message(*manager, client, std::chrono::milliseconds(200));
+      if(!message.has_value() || message->frame == nullptr || frame_header(message->frame)["provenance"]["sweep_time"] != 0.5) {
+        continue;
+      }
+      auto const decoded = rfbench::device::decode_frame(*message->frame);
+      if(decoded.has_value() && decoded->second.complete == complete && decoded->second.swept.has_value() == swept) {
+        return std::get<std::vector<float>>(decoded->second.channels.front().data);
+      }
+    }
+    return {};
+  };
+  auto const first = levels(false, true);
+  ASSERT_FALSE(first.empty());
+  EXPECT_TRUE(std::isnan(first.back()));
+  auto const whole = levels(true, false);
+  auto const next = levels(false, true);
+  ASSERT_FALSE(next.empty());
+  EXPECT_EQ(next.back(), whole.back());
+  EXPECT_NE(next.front(), whole.front());
 }
 
 TEST_F(Server, ATransducerCorrectsTheTraceAndTheHeaderNamesTheChain) {
@@ -3944,6 +4000,7 @@ std::set<std::string> frame_header_keys() {
   frame.x = {.points = rfbench::device::Grid{.start = 0, .stop = 1, .count = 2}, .unit = "Hz"};
   frame.y = rfbench::device::Axis{.points = std::vector<double>{0, 1}, .unit = "s"};
   frame.device_sweep_count = 1;
+  frame.swept = 1;
   frame.channels = {{.id = "c", .unit = "dB", .data = std::vector<float>{0, 1}}};
   auto const extra = rfbench::server::input_warning_json({.state = rfbench::measure::InputState::over, .level = 1, .max = 0});
   auto const message = rfbench::device::encode_frame(frame, "d", extra);

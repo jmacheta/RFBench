@@ -30,6 +30,7 @@ using SteadyTime = std::chrono::steady_clock::time_point;
 
 constexpr double two_pi = 6.283185307179586; // M_PI is not standard
 // Every wait checks stop_requested() at least this often, in real time.
+constexpr auto running_interval = std::chrono::milliseconds(100); // between two frames of one sweep
 constexpr auto wait_slice = std::chrono::milliseconds(10);
 // A sweep longer than this on the clock is deaf and reports busy.
 constexpr double busy_report_s = 2.0;
@@ -242,6 +243,7 @@ private:
     double sweep_time_s = 0;
     bool sweep_time_auto = true;
     std::uint64_t sequence = 1;
+    std::optional<device::Frame> frame; // made when the first part of the sweep shows
   };
 
   [[nodiscard]] device::Schema schema_for(Mode mode) const;
@@ -252,6 +254,7 @@ private:
   void arm_sweep();
 
   /** One channel per enabled trace, with the trace-mode hold applied. */
+  void show_running_sweep(device::Sink &sink);
   [[nodiscard]] device::Frame make_frame(Sweep const &sweep);
 
   /** False when disconnect_after was reached and acquire returns disconnected. */

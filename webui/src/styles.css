@@ -478,6 +478,13 @@ dialog.calibration .spacer {
   margin-right: 3px;
   transform: translateY(-50%);
 }
+.cursor-tag.point {
+  border: solid;
+  border-width: 0 0 0 3px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 0 2px var(--text-dim);
+}
 .cursor-tag.y2 {
   left: 100%;
   margin-left: 3px;

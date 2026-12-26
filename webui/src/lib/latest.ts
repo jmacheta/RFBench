@@ -8,13 +8,17 @@ import type { DecodedFrame } from "./protocol";
  * @param session the device session
  * @param stream the stream id
  * @param draw called with the newest frame
+ * @param whole leaves out the running sweeps
  *
  * @return the function that stops it
  */
-export function latestFrames(session: DeviceSession, stream: string, draw: (frame: DecodedFrame) => void): () => void {
+export function latestFrames(session: DeviceSession, stream: string, draw: (frame: DecodedFrame) => void, whole = false): () => void {
   let pending: DecodedFrame | null = null;
   let scheduled = 0;
   const off = session.onFrame(stream, (frame) => {
+    if (whole && frame.header.swept !== undefined) {
+      return;
+    }
     pending = frame; // a faster stream replaces the frame before the next animation frame draws it
     if (scheduled === 0) {
       scheduled = requestAnimationFrame(() => {

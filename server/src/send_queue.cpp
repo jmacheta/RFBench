@@ -72,7 +72,7 @@ void SendQueue::push_text(nlohmann::json message) {
   cv.notify_one();
 }
 
-void SendQueue::push_frame(std::string const &device, device::Id const &stream, EncodedFrame frame) {
+void SendQueue::push_frame(std::string const &device, device::Id const &stream, EncodedFrame frame, bool running) {
   device::Lock const lock{mutex};
   if(closed) {
     return;
@@ -86,6 +86,9 @@ void SendQueue::push_frame(std::string const &device, device::Id const &stream, 
     found = waiting.insert(waiting.end(), Waiting{.device = device, .stream = stream, .frames = {}});
   }
   if(mode->second == "latest") {
+    if(running && !found->frames.empty()) {
+      return; // a running sweep must not take the place of a whole one
+    }
     found->frames.clear(); // a newer frame replaces the unsent one
     found->bytes = 0;
   }

@@ -108,8 +108,8 @@ acquire takes it over) and returns within 200 ms.
 
 One frame per cycle: `SetIdle` if running, the settings packet, collect `average_count` passes, `SetIdle`, deliver. With
 `continuous` false a cycle runs only when armed (`single_sweep`); `acquisition.limit` N > 0 stops after N frames. Otherwise
-`acquire` just reads status for 50 ms. In the analyzer, until the first complete sweep after a settings change each 250 ms
-progress tick also delivers a partial frame (NaN where nothing arrived). No packet for 60 s: `SetIdle`, `timeout`.
+`acquire` just reads status for 50 ms. Every 100 ms a running sweep is
+delivered as far as it has come (`swept`); not in zero span, and in a log or power sweep only after a whole one. No packet for 60 s: `SetIdle`, `timeout`.
 `pause` leaves the device sweeping; `idle` sends `SetIdle`.
 
 The firmware's standby + `InitiateSweep` flow (~0.05 s a sweep against ~5 s) is **not used**: on the bench two of three

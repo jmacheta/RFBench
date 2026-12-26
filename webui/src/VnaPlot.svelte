@@ -19,12 +19,12 @@
   import { cursorTags } from "./lib/cursor_tags";
   import { keyAction, key_help, type KeyContext } from "./lib/keys";
   import { plot_padding_right } from "./lib/waterfall";
-  import { formatQuantity, levelText, numberText, pointSpacing, readoutText } from "./lib/format";
+  import { formatQuantity, levelText, numberText, readoutText } from "./lib/format";
   import type { DecodedFrame } from "./lib/protocol";
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
   import { drawnMemories, drawnTraces, markerTraceNo, nameOf, traceOfMarker } from "./lib/traces";
-  import { all_channels, buildLines, delayRange, isTransmission, magnitudeDb, memoryLines as linesOfMemory, roundedRange, markersOnChannel, shownChannels, timeAxis, timeResponse, type Format, type Line } from "./lib/vna";
+  import { buildLines, delayRange, isTransmission, magnitudeDb, memoryLines as linesOfMemory, roundedRange, markersOnChannel, tileChannels, timeAxis, timeResponse, type Format, type Line } from "./lib/vna";
 
   let {
     session,
@@ -57,8 +57,7 @@
   const axis_names: Partial<Record<Format, string>> = { logmag: "Magnitude", magphase: "Magnitude", returnloss: "Return loss", vswr: "VSWR", delay: "Group delay", time: "Magnitude" };
   const colorOf = (line: Line): string => `--uplot-trace-${line.color}`;
   const channels = $derived(stream.channels ?? []);
-  const allowAll = $derived(format !== "magphase");
-  const shown = $derived(shownChannels(settings, channels, format === "magphase" || format === "delay", allowAll));
+  const shown = $derived(tileChannels(view, settings, channels));
   const unwrap = $derived(settings.unwrap === true);
   const schema = $derived(session.schema as SchemaJson);
 
@@ -82,7 +81,6 @@
   let xUnit = "";
   // The values stay in s or m; only the ticks and the label take the prefix.
   let timeAxisScale = { factor: 1, unit: "" };
-  let readout = $state("");
   let fit: () => { y: Range | null; y2: Range | null } = () => ({ y: null, y2: null });
 
   const stale = $derived(isStale(frame?.header.settings_sequence ?? 0, session.lastWriteSequence));
@@ -101,7 +99,7 @@
       return frame === null || index < 0 ? null : { xs: axisValues(frame.header.x), values: frame.channels[index].values, delay: measureOfFrame(frame)?.delay?.[index] };
     });
   });
-  const corner = $derived(cornerRows(readouts, frame?.header.x.unit ?? "", measure.active(streamId), frameStep(frame), format).map((row, at) => (shown.length > 1 ? { ...row, extra: `${readouts[at].channel.toUpperCase()} ${row.extra}` } : row)));
+  const corner = $derived(format === "time" ? [] : cornerRows(readouts, frame?.header.x.unit ?? "", measure.active(streamId), frameStep(frame), format).map((row, at) => (shown.length > 1 ? { ...row, extra: `${readouts[at].channel.toUpperCase()} ${row.extra}` } : row)));
   const limitCorner = $derived(worstLimit(measureOfFrame(frame)?.limits));
   const timeNotice = $derived(format === "time" ? timeDomainNotice(measureOfFrame(frame)) : { reason: "", warnings: [] });
   let showProvenance = $state(false);
@@ -336,7 +334,7 @@
       xUnit = scaled.unit;
       const drawn = drawnMemories(measure.files[streamId] ?? {}, measure.shownMemories(streamId), current, traces, channels).filter((memory) => shown.includes(memory.source));
       el.dataset.memory = drawn.map((memory) => memory.name).join(",");
-      markerPoints = (header?.markers ?? []).flatMap((readout) => {
+      markerPoints = readouts.flatMap((readout) => {
         if (!readout.found || readout.x === undefined || !shown.includes(readout.channel)) {
           return [];
         }
@@ -736,12 +734,18 @@
             y: levelText(u.posToVal(top, "y"), yUnit),
             ...(format === "magphase" ? { y2: levelText(u.posToVal(top, "y2"), "°") } : {}),
           };
+        }, {
+          text: (_u, index, value) => {
+            const all = [...lines, ...memoryLines];
+            const line = all[index - 1];
+            const text = line === undefined ? "" : `${numberText(value.toFixed(2))}${line.unit === "" ? "" : ` ${line.unit}`}`;
+            return line === undefined ? null : all.length > 1 ? `${line.label} ${text}` : text;
+          },
         }),
       ],
       series: [{}, ...drawn.map((line) => ({ label: line.label, scale: line.scale, stroke: cssColor(colorOf(line), "#0057b8"), width: 1.5, ...(line.dashed === true ? { dash: [4, 4] } : {}) }))],
       axes,
       hooks: {
-        setCursor: [(u: uPlot) => (readout = readoutAt(u.cursor.idx ?? null))],
         draw: [drawLimitArt, drawTimeArt, drawMarkers, drawClip],
         setScale: [onScale],
       },
@@ -917,17 +921,6 @@
     ctx.restore();
   }
 
-  function readoutAt(index: number | null): string {
-    if (index === null || index < 0 || index >= xValues.length) {
-      return "";
-    }
-    const parts = lines.map((line) => {
-      const value = line.values[index];
-      return `${line.label} ${Number.isFinite(value) ? numberText(value.toFixed(2)) : "∞"}${line.unit === "" ? "" : ` ${line.unit}`}`;
-    });
-    return [readoutText(xValues[index], xUnit, pointSpacing(xValues)), ...parts].join("  ");
-  }
-
   const tile = getContext<TileExports | undefined>("exports");
   onMount(() =>
     tile?.tools({
@@ -939,14 +932,6 @@
 </script>
 
 {#snippet viewControls()}
-  <select aria-label="Channel" value={allowAll && settings.channel === all_channels ? all_channels : (shown[0] ?? "")} onchange={(event) => onSettings({ channel: event.currentTarget.value })}>
-      {#each channels as id (id)}
-        <option value={id}>{id.toUpperCase()}</option>
-      {/each}
-      {#if allowAll && channels.length > 1}
-        <option value={all_channels}>All</option>
-      {/if}
-    </select>
     {#if format === "phase" || format === "magphase"}
       <label class="option">
         <input type="checkbox" checked={unwrap} onchange={(event) => onSettings({ unwrap: event.currentTarget.checked })} />
@@ -999,8 +984,9 @@
       <ZoomButtons {session} window={zoom} canSweep={format !== "time" && zoom.hz} left={zoom.left} low={badgesShown} onReset={resetZoom} />
     {/if}
   </div>
-  <p class="readout" data-readout>{readout}</p>
-  {#if timeNotice.reason !== ""}
+  {#if format === "time" && (timeDomain?.mode ?? "off") === "off"}
+    <p class="message">Time domain is off: Traces › Time domain</p>
+  {:else if timeNotice.reason !== ""}
     <p class="message" data-time-reason>{timeNotice.reason}</p>
   {/if}
   {#if showProvenance}
@@ -1034,14 +1020,6 @@
   }
   .plot-canvas[data-stale="true"] {
     opacity: 0.35;
-  }
-  .readout {
-    margin: 0;
-    min-height: 1.3em;
-    font-size: 0.8em;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
   .message {
     color: var(--danger);

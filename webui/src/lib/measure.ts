@@ -392,6 +392,15 @@ export interface TimeDomainSetting {
   gate?: TimeGateSetting; // the time gate; unset: none
 }
 
+export const time_defaults: TimeDomainSetting = {
+  mode: "off",
+  window: "rect",
+  kaiser_beta: 6,
+  points: 1001,
+  velocity_factor: 1,
+  dtf_threshold: -30,
+};
+
 export interface StreamSettings {
   traces: TraceSetting[];
   excursion: number;

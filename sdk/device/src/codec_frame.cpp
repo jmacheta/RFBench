@@ -1,4 +1,5 @@
 // A uint32 length, the compact JSON header, then the channels' float32 data.
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <charconv>
@@ -355,6 +356,13 @@ Result<void> frame_fields_from_header(nlohmann::json const &header, Frame &frame
     return std::unexpected(overload.error());
   }
   frame.complete = header.contains("complete") ? *complete : true;
+  if(header.contains("swept")) {
+    auto const swept = field_uint(header, "swept");
+    if(!swept.has_value()) {
+      return std::unexpected(swept.error());
+    }
+    frame.swept = static_cast<std::uint32_t>(std::min<std::uint64_t>(*swept, axis_count(frame.x)));
+  }
   frame.gap = *gap;
   frame.uncalibrated = *uncalibrated;
   frame.overload = *overload;
@@ -544,6 +552,9 @@ std::string encode_frame(Frame const &frame, std::string_view device, nlohmann::
   header["provenance"] = to_json(frame.provenance);
   header["info"] = to_json(frame.info);
   header["complete"] = frame.complete;
+  if(frame.swept.has_value()) {
+    header["swept"] = *frame.swept;
+  }
   header["gap"] = frame.gap;
   header["uncalibrated"] = frame.uncalibrated;
   header["overload"] = frame.overload;

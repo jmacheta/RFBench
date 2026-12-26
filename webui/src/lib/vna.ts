@@ -49,6 +49,18 @@ export function shownChannels(settings: Record<string, JsonValue>, channels: str
   return fallback === undefined ? [] : [fallback];
 }
 
+/** What the format means something for: an impedance and a match are read from a reflection only. */
+export function viewFits(view: string, channel: string): boolean {
+  const reflection = view === "vna_smith" || view === "vna_vswr" || view === "vna_returnloss";
+  const single = reflection || view === "vna_magphase" || view === "vna_polar";
+  return channel === all_channels ? !single : !(reflection && isTransmission(channel));
+}
+
+/** The `channel` setting, else what the view is made for. */
+export function tileChannels(view: string, settings: Record<string, JsonValue>, channels: string[]): string[] {
+  return shownChannels(settings, channels, view === "vna_magphase" || view === "vna_delay", viewFits(view, all_channels));
+}
+
 /** A reflection's distance is its round trip, a transmission's its one way. */
 export function timeBoxRule(timeDistance: boolean, channel: string): { unit: "s" | "m"; reflection: boolean } {
   return { unit: timeDistance ? "m" : "s", reflection: !isTransmission(channel) };

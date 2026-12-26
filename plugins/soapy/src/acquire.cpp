@@ -8,7 +8,10 @@
 #include <complex>
 #include <cstdint>
 #include <functional>
+#include <limits>
+#include <ranges>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -476,6 +479,7 @@ Result<void> SoapyDevice::acquire_stepped(Sink &sink) {
     std::vector<std::vector<float>> bins(stream_channels().size());
     bool dropped = false;
     step_clipped = false;
+    auto shown = clock != nullptr ? clock->now() : std::chrono::steady_clock::now();
     for(std::size_t const step : iota(std::size_t{0}, plan.n_steps)) {
       auto const stepped = sweep_step(step, plan, sink, bins, dropped);
       if(!stepped.has_value()) {
@@ -484,12 +488,37 @@ Result<void> SoapyDevice::acquire_stepped(Sink &sink) {
       if(dropped) {
         break;
       }
+      auto const now = clock != nullptr ? clock->now() : std::chrono::steady_clock::now();
+      if(step + 1 < plan.n_steps && now - shown >= running_interval) {
+        shown = now;
+        sink.frame(make_running_trace_frame(plan.start, plan.stop, bins));
+      }
     }
     if(dropped) {
       continue;
     }
     sink.frame(make_stepped_trace_frame(plan.start, plan.stop, std::move(bins)));
   }
+}
+
+// The holds and averages count only whole sweeps.
+Frame SoapyDevice::make_running_trace_frame(double start, double stop, std::vector<std::vector<float>> bins) {
+  constexpr float unmeasured = std::numeric_limits<float>::quiet_NaN();
+  std::size_t const measured = bins.front().size();
+  std::size_t const total = std::max(measured, frame_bin_count());
+  for(auto &one : bins) {
+    one.resize(total, unmeasured);
+  }
+  auto const kept = std::tuple{max_hold, min_hold, power_ring};
+  Frame frame = make_stepped_trace_frame(start, stop, std::move(bins));
+  std::tie(max_hold, min_hold, power_ring) = kept;
+  frame.complete = false;
+  auto const count = std::get<Grid>(frame.x.points).count;
+  frame.swept = static_cast<std::uint32_t>(measured * count / total);
+  for(auto &channel : frame.channels) {
+    std::ranges::fill(std::get<std::vector<float>>(channel.data) | std::views::drop(*frame.swept), unmeasured);
+  }
+  return frame;
 }
 
 Frame SoapyDevice::make_stepped_trace_frame(double start, double stop, std::vector<std::vector<float>> bins) {

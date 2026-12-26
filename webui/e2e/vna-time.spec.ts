@@ -89,7 +89,7 @@ async function centreDb(page: Page): Promise<number> {
   const box = await plot.boundingBox();
   expect(box).not.toBeNull();
   await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2);
-  const text = (await tile(page, 1).locator("[data-readout]").textContent()) ?? "";
+  const text = (await tile(page, 1).locator(".cursor-tag.point:visible").first().textContent()) ?? "";
   const found = /([−-]?\d+(?:\.\d+)?) dB/.exec(text);
   return found === null ? Number.NaN : Number(found[1].replace("−", "-"));
 }

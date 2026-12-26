@@ -447,7 +447,7 @@ TEST(LibreVna, AnAnalyzerFrameWithoutReceiverCorrectionIsUncalibrated) {
   EXPECT_FALSE(session.fake->sa_arc);
 }
 
-TEST(LibreVna, ALibreVnaFirstSweepOfNewSettingsGrowsInPartialFrames) {
+TEST(LibreVna, ALibreVnaSweepGrowsInPartialFrames) {
   Session session;
   ASSERT_TRUE(session.open()) << session.error.message;
   write_ok(session, {{"mode", text("analyzer")}, {"sweep.points", std::int64_t{11}}, {"trace[1].mode", text("min_hold")}}, "the sweep");
@@ -477,8 +477,10 @@ TEST(LibreVna, ALibreVnaFirstSweepOfNewSettingsGrowsInPartialFrames) {
   EXPECT_TRUE(std::isnan(levels->back())); // not swept yet
   EXPECT_TRUE(first.back().complete);
   auto const second = sweep_until_complete();
-  ASSERT_FALSE(second.empty());
-  EXPECT_TRUE(second.front().complete);
+  ASSERT_GE(second.size(), 2U);
+  EXPECT_LT(second.front().swept, 11U);
+  EXPECT_TRUE(std::isnan(std::get<std::vector<float>>(second.front().channels.front().data).back()));
+  EXPECT_TRUE(second.back().complete);
 }
 
 TEST(LibreVna, ALibreVnaRunningSweepIsAnnouncedAsSweeping) {

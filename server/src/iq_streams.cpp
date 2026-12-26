@@ -108,26 +108,11 @@ void DeviceManager::Impl::deliver_computed(DeviceEntry &entry, IqJob const &job,
   }
   auto const frame = level_frame(entry, computed);
   entry.last_frames[frame->stream] = frame;
-  nlohmann::json extra;
-  if(auto const warning = measure::input_warning(*frame, *entry.cache.spectrum_schema, entry.cache.values); warning.has_value()) {
-    extra = input_warning_json(warning.value());
-  }
-  EncodedFrame shared;
+  Outgoing outgoing{.frame = frame, .schema = *entry.cache.spectrum_schema};
   for(ClientId const &watcher : entry.watchers) {
-    auto const client = clients.find(watcher);
-    if(client == clients.end() || !client->second->queue->wants(entry.id, frame->stream) ||
-       !(spec_of(entry.measures, watcher, frame->stream) == job.spec)) {
-      continue;
+    if(spec_of(entry.measures, watcher, frame->stream) == job.spec) {
+      send_frame(entry, watcher, outgoing);
     }
-    auto &memory = entry.memories[std::pair{watcher, frame->stream}];
-    EncodedFrame bytes = measured_frame(entry, watcher, frame, memory, extra);
-    if(bytes == nullptr) {
-      if(shared == nullptr) {
-        shared = std::make_shared<std::string const>(device::encode_frame(*frame, entry.id, extra));
-      }
-      bytes = shared;
-    }
-    client->second->queue->push_frame(entry.id, frame->stream, std::move(bytes));
   }
 }
 

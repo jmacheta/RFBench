@@ -27,6 +27,7 @@ public:
 
   [[nodiscard]] Result<void> write(std::string_view data) override;
   [[nodiscard]] Result<std::string> read_until(std::string_view delimiter, std::chrono::milliseconds timeout) override;
+  [[nodiscard]] std::string_view waiting() const override;
   void discard_input() override;
 
 private:

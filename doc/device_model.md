@@ -479,6 +479,7 @@ struct Frame {
   Values info;                                       // per-frame device readings that are not settings: device time,
                                                      // trigger positions; ids documented by the plugin
   bool complete = true;                              // false: a partial sweep
+  std::optional<std::uint32_t> swept;                // a sweep still running: its first points, NaN after them
   bool gap = false;                                  // data was lost in the device or driver before this frame (overflow)
   bool uncalibrated = false;
   bool overload = false;
@@ -490,6 +491,9 @@ struct Frame {
   one per non-blank layer-2 trace plus the raw channels no trace sources ([traces](measurement.md#traces)).
 - A stream whose frames carry `y` states `y_unit` (conformance checks both), so a client picks the view before the first
   frame: rows in `s` are a history over time, newest first; rows in a level unit are an image over level, row 0 the top.
+- **Running sweeps**: a sweep that takes long may be delivered as it grows, about every 100 ms: `swept` points measured,
+  NaN after them, `complete` false. The runner gives such a frame the `sequence` its whole sweep will have. It is for the
+  screen: holds, averages, calibrations, triggers and recordings take the whole sweep.
 - A jump of `sequence` shows frames dropped on the way; `gap` reports data lost before the frame was made.
 
 **Zero span.** `spectrum.span` 0 is the level at the center frequency against time: `x` is `Grid{0, sweep_time, count}`

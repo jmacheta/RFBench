@@ -132,21 +132,12 @@ export function channelText(frame: DecodedFrame, schema: SchemaJson, channel: st
   return { what: mode?.choices?.find((choice) => choice.id === value)?.label ?? "Clear/write", sweeps: "" };
 }
 
-export const memoryTrace = (name: string, stored: DecodedFrame, color: string): PictureTrace => ({ name, color, dashed: true, what: `Stored ${pictureTimes(stored.header.time).local}`, sweeps: "" });
+export const memoryTrace = (name: string, stored: DecodedFrame, color: string): PictureTrace => ({ name, color, dashed: true, what: `Stored ${pictureTime(stored.header.time)}`, sweeps: "" });
 
-export function pictureTimes(iso: string): { local: string; utc: string } {
+/** `2026-12-25 18:35:50 UTC` */
+export function pictureTime(iso: string): string {
   const time = new Date(iso);
-  if (Number.isNaN(time.getTime())) {
-    return { local: iso, utc: "" };
-  }
-  const offset = -time.getTimezoneOffset();
-  const two = (value: number): string => String(value).padStart(2, "0");
-  const text = (date: Date): string => date.toISOString().slice(0, 19).replace("T", " ");
-  const sign = offset < 0 ? "−" : "+";
-  return {
-    local: `${text(new Date(time.getTime() + offset * 60_000))} ${sign}${two(Math.floor(Math.abs(offset) / 60))}:${two(Math.abs(offset) % 60)}`,
-    utc: `UTC ${text(time)}`,
-  };
+  return Number.isNaN(time.getTime()) ? iso : `${time.toISOString().slice(0, 19).replace("T", " ")} UTC`;
 }
 
 /** `swatch` draws the line's sample before the text. */
@@ -446,12 +437,10 @@ function drawPage(tiles: TilePicture[], server: string): HTMLCanvasElement {
   const sheet = new Page();
   const right = page.width - page.margin;
   const latest = tiles.map((tile) => tile.frame.header.time).sort().at(-1) ?? "";
-  const { local, utc } = pictureTimes(latest);
   const devices = [...new Set(tiles.map((tile) => tile.device))];
   sheet.text(tiles.length === 1 ? tiles[0].title : [...new Set(groups.map((group) => group[0].stream.label || group[0].stream.id))].join(", "), page.margin, sheet.y + 16, 18, { bold: true, room: 600 });
-  sheet.text(local, right, sheet.y + 16, 12, { align: "right" });
+  sheet.text(pictureTime(latest), right, sheet.y + 16, 12, { align: "right" });
   sheet.text(devices.join(", "), page.margin, sheet.y + 37, 12, { color: "--text-dim", room: 640 });
-  sheet.text(utc, right, sheet.y + 37, 12, { color: "--text-dim", align: "right" });
   sheet.rule(sheet.y + 47, page.margin, inner, 1.5, "--text");
   sheet.y += 58;
 

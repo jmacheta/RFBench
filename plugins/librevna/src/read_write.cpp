@@ -409,6 +409,7 @@ Result<WriteReport> LibreVnaDevice::write(Values const &changes, Progress &progr
     }
     trace_hold.clear(); // as the GUI's ResetLiveTraces does
     sparameter_hold.clear();
+    whole_axis.reset();
   }
   state.window = plan_window(changes, state.valid, HzRange{.low_hz = active().start_hz, .high_hz = active().stop_hz},
                              HzRange{.low_hz = static_cast<double>(info.min_freq_hz), .high_hz = static_cast<double>(info.max_freq_hz)});

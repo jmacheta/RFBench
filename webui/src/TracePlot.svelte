@@ -236,7 +236,17 @@
         cursorTags((u, left, top) => ({
           x: readoutText(frameX(u.posToVal(left, "x"), plotXUnit), frameXUnit, Math.abs(frameX(u.posToVal(left + 1, "x"), plotXUnit) - frameX(u.posToVal(left, "x"), plotXUnit))),
           y: levelText(u.posToVal(top, "y"), unit.data.series[0]?.unit ?? ""),
-        })),
+        }), {
+          highest: true,
+          text: (_u, index, value) => {
+            const series = unit.data.series[index - 1];
+            if (series === undefined || series.id.startsWith("line:")) {
+              return null;
+            }
+            const several = unit.data.series.filter((one) => !one.id.startsWith("line:")).length > 1;
+            return `${several ? `${seriesName(series)} ` : ""}${levelText(value, series.unit)}`;
+          },
+        }),
       ],
       // Fixed sizes, so a waterfall tile above or below lines up with the plot area.
       padding: [8, current.logX === true ? 2 * plot_padding_right : plot_padding_right, 0, 0], // room for the last decade's label

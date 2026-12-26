@@ -108,6 +108,8 @@ Result<std::string> SerialPort::read_until(std::string_view delimiter, std::chro
   return posix::read_until(impl->descriptor, impl->pending, delimiter, timeout);
 }
 
+std::string_view SerialPort::waiting() const { return impl->pending; }
+
 void SerialPort::discard_input() {
   impl->pending.clear();
   std::ignore = ::tcflush(impl->descriptor, TCIFLUSH); // a port that is gone fails the next read anyway

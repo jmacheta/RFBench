@@ -429,6 +429,7 @@ test("the cursor's lines carry the values of both axes", async ({ page }) => {
   const [min, max] = await plot(page).evaluate((el) => [Number(el.dataset.yMin), Number(el.dataset.yMax)]);
   await expect(plot(page).locator(".cursor-tag.x")).toHaveText(/^98(\.0\d*)? MHz$/);
   await expect(plot(page).locator(".cursor-tag.y")).toHaveText(/dBm$/);
+  await expect(plot(page).locator(".cursor-tag.point")).toHaveText(/^[−-]?\d+(\.\d+)? dBm$/);
   const level = Number((await plot(page).locator(".cursor-tag.y").textContent())!.replace("−", "-").split(" ")[0]);
   expect(Math.abs(level - (min + max) / 2)).toBeLessThan((max - min) / 50);
   await page.mouse.move(2, 2);

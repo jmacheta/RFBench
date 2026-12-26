@@ -4,7 +4,7 @@ import { axisValues, channelValues, frameToPlotData } from "./plot";
 import type { DecodedFrame } from "./protocol";
 import type { JsonValue } from "./panel";
 import { drawnMemories, drawnTraces, isBase, mathLabel, nameOf, type DrawnMemory } from "./traces";
-import { buildLines, memoryLines, shownChannels, timeAxis, timeResponse, type Format } from "./vna";
+import { buildLines, memoryLines, tileChannels, timeAxis, timeResponse, type Format } from "./vna";
 
 export interface ExportColumn {
   header: string;
@@ -212,7 +212,7 @@ function xColumn(input: CsvInput): { header: string; values: number[] } {
   if (input.view.replace(/^vna_/, "") === "time") {
     const time = measureOfFrame(input.frame)?.time_domain ?? null;
     if (time !== null) {
-      const shown = shownChannels(input.settings, input.channels, false, true);
+      const shown = tileChannels(input.view, input.settings, input.channels);
       const values = timeAxis(time, shown[0] ?? "", input.timeDistance);
       return { header: input.timeDistance ? "distance_m" : "time_s", values: values.map((value) => (typeof value === "number" ? value : Number.NaN)) };
     }
@@ -253,12 +253,12 @@ function vnaColumns(input: CsvInput): Column[] {
   const format = input.view.replace(/^vna_/, "");
   const header = measureOfFrame(input.frame);
   if (format === "smith" || format === "polar") {
-    return planeColumns(input, shownChannels(input.settings, input.channels, false, false)[0] ?? "");
+    return planeColumns(input, tileChannels(input.view, input.settings, input.channels)[0] ?? "");
   }
   if (format === "time") {
     return timeColumns(input);
   }
-  const shown = shownChannels(input.settings, input.channels, format === "magphase" || format === "delay", format !== "magphase");
+  const shown = tileChannels(input.view, input.settings, input.channels);
   const hz = axisValues(input.frame.header.x);
   const lines = [
     ...buildLines(input.frame, hz, format as Format, liveOf(input, shown), input.unwrap, header?.delay ?? null, header?.unwrap ?? null),
@@ -292,7 +292,7 @@ function timeColumns(input: CsvInput): Column[] {
   if (time === null) {
     return []; // the view draws nothing without the server's transform
   }
-  const shown = shownChannels(input.settings, input.channels, false, true);
+  const shown = tileChannels(input.view, input.settings, input.channels);
   return liveOf(input, shown).flatMap(({ name, index }) => (time.channels[index] == null ? [] : [{ name, unit: input.timeDb ? "dB" : "", values: timeResponse(time, index, input.timeDb) }]));
 }
 

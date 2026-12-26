@@ -217,12 +217,13 @@ struct Frame {
   std::chrono::system_clock::time_point time;       // end of the sweep or block, host clock
   std::optional<std::uint64_t> device_sweep_count;  // the device's own sweep counter when it has one
   Axis x;
-  std::optional<Axis> y;         // 2-D data (DPX, spectrogram): channels hold y.count rows of x.count
-  std::vector<Channel> channels; // one per Stream::channels entry, same order
-  Values provenance;             // the value of every shapes_data parameter for this sweep
-  Values info;                   // per-frame device readings that are not settings; ids documented by the plugin
-  bool complete = true;          // false: a partial sweep
-  bool gap = false;              // data was lost in the device or driver before this frame (overflow)
+  std::optional<Axis> y;              // 2-D data (DPX, spectrogram): channels hold y.count rows of x.count
+  std::vector<Channel> channels;      // one per Stream::channels entry, same order
+  Values provenance;                  // the value of every shapes_data parameter for this sweep
+  Values info;                        // per-frame device readings that are not settings; ids documented by the plugin
+  bool complete = true;               // false: a partial sweep
+  std::optional<std::uint32_t> swept; // set while the sweep runs: the points measured so far, from the first; NaN after them
+  bool gap = false;                   // data was lost in the device or driver before this frame (overflow)
   bool uncalibrated = false;
   bool overload = false;
 };

@@ -93,6 +93,34 @@ test("each tile picks its own channel and view", async ({ page }) => {
   await expect(tile(page, 3).locator("[data-vna-view]")).toHaveAttribute("data-channels", "S21 mag,S21 phase");
 });
 
+test("the S-parameter stays when the view changes, and only views that fit it are offered", async ({ page }) => {
+  await openVna(page);
+  const view = page.getByLabel("View of tile 4");
+  await expect(view).toHaveValue("s_parameters|vna_vswr");
+  await tile(page, 4).getByLabel("Channel").selectOption("s21");
+  await expect(view).toHaveValue("s_parameters|vna_logmag");
+  await expect(view.locator("option", { hasText: /VSWR|Smith|Return loss/ })).toHaveCount(0);
+  await view.selectOption("s_parameters|vna_phase");
+  await expect(tile(page, 4).locator("[data-vna-view]")).toHaveAttribute("data-channels", "S21");
+  await view.selectOption("s_parameters|vna_time");
+  await expect(tile(page, 4).locator("[data-vna-view]")).toHaveAttribute("data-peak", /^[^0]/, { timeout: 15_000 });
+  await tile(page, 4).getByLabel("Channel").selectOption("s11");
+  await expect(view.locator("option", { hasText: "VSWR" })).toHaveCount(1);
+});
+
+test("a marker stands in every view over frequency", async ({ page }) => {
+  await openVna(page);
+  const plot = tile(page, 3).locator("[data-vna-view]");
+  await expect(plot).toHaveAttribute("data-x-min", /\d/);
+  const box = (await plot.boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, { button: "right" });
+  await page.getByRole("menuitem", { name: /^Marker here|^Add marker|marker/i }).first().click();
+  await expect(tile(page, 4).locator("[data-vna-view]")).toHaveAttribute("data-marker-pos", /M1:\d+/);
+  await expect(tile(page, 4).locator('[data-marker="M1"] .y')).toHaveText(/\d|∞/);
+  await page.getByLabel("View of tile 4").selectOption("s_parameters|vna_phase");
+  await expect(tile(page, 4).locator("[data-vna-view]")).toHaveAttribute("data-marker-pos", /M1:\d+/);
+});
+
 test("a window write reaches every tile", async ({ page }) => {
   await openVna(page);
   await showRail(page);

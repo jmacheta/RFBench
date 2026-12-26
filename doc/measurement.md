@@ -12,7 +12,9 @@ fields; this one says what they compute.
 - Inputs are frames with provenance ([device model](device_model.md) §6). A function that needs a parameter value takes
   it from the frame's provenance through its tag, never from the current device values. The
   [input warning](#input-warning) is the exception: it reads the device's current `max_input_level`.
-- Only complete frames whose settings sequence is at least the one of the last write are used.
+- Only complete frames whose settings sequence is at least the one of the last write are used. A
+  [running sweep](device_model.md#6-frames) is processed on a copy of the state, so traces and markers follow it and only
+  the whole sweep counts in a hold or an average.
 - Trace averaging is done in linear power, in the frame's unit.
 - Max/min hold detects missed sweeps from `device_sweep_count` when the device has one, otherwise from a jump in
   `sequence`; a gap marks the held trace incomplete ("k of n sweeps"). Holding or averaging on top of a device hold or

@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -68,7 +69,8 @@ std::uint64_t sweeps_between(device::Frame const &frame, std::uint64_t last_sequ
 
 /** `into` turns a value into what the average adds up, `back` the average into a value, `level` into what a hold compares. */
 template <typename Held, typename Sample, typename Into, typename Back, typename Level>
-void accumulate(TraceSpec const &spec, std::uint64_t count, std::vector<Held> &held, std::vector<Sample> &values, Into into, Back back, Level level) {
+void accumulate(TraceSpec const &spec, std::uint64_t count, std::size_t fresh, std::vector<Held> &held, std::vector<Sample> &values, Into into,
+                Back back, Level level) {
   bool const first = count == 1 || held.size() != values.size();
   if(first) {
     held.assign(values.size(), Held{});
@@ -76,6 +78,10 @@ void accumulate(TraceSpec const &spec, std::uint64_t count, std::vector<Held> &h
   double const weight = 1.0 / static_cast<double>(std::min<std::uint64_t>(count, spec.count));
   for(auto [point, value] : enumerate(values)) {
     Held &acc = held[static_cast<std::size_t>(point)];
+    if(!first && static_cast<std::size_t>(point) >= fresh) {
+      value = static_cast<Sample>(spec.mode == TraceMode::average ? back(acc) : acc);
+      continue;
+    }
     Held const next = static_cast<Held>(value);
     switch(spec.mode) {
     case TraceMode::average:
@@ -291,7 +297,7 @@ void Processor::configure(Settings settings) {
 
 void Processor::reset() { states = {}; }
 
-void Processor::advance(TraceState &state, device::Frame const &frame, device::Channel const &source, std::string const &provenance) {
+bool Processor::advance(TraceState &state, device::Frame const &frame, device::Channel const &source, std::string const &provenance) {
   std::string signature = source_signature(source);
   if(state.count == 0 || !same_axis(state.held_x, frame.x) || signature != state.held_source || provenance != state.held_provenance) {
     state.count = 0;
@@ -302,6 +308,9 @@ void Processor::advance(TraceState &state, device::Frame const &frame, device::C
     state.held_source = std::move(signature);
     state.held_provenance = provenance;
   }
+  if(state.count > 0 && frame.sequence == state.last_sequence) {
+    return false;
+  }
   if(state.count == 0) {
     state.count = 1;
     state.sweeps = 1;
@@ -311,13 +320,23 @@ void Processor::advance(TraceState &state, device::Frame const &frame, device::C
   }
   state.last_sequence = frame.sequence;
   state.last_sweep_count = frame.device_sweep_count;
+  return true;
 }
 
 std::optional<Result> Processor::process(std::shared_ptr<device::Frame const> const &raw, device::Schema const &schema,
                                          std::uint64_t settings_sequence, Memory const *memory) {
-  if(raw == nullptr || !raw->complete || raw->y.has_value() || raw->settings_sequence < settings_sequence) {
+  if(raw == nullptr || (!raw->complete && !raw->swept.has_value()) || raw->y.has_value() || raw->settings_sequence < settings_sequence) {
     return std::nullopt;
   }
+  if(raw->swept.has_value()) {
+    // On a copy: the averages and holds count only whole sweeps.
+    Processor running = *this;
+    return running.evaluate(raw, schema, memory);
+  }
+  return evaluate(raw, schema, memory);
+}
+
+Result Processor::evaluate(std::shared_ptr<device::Frame const> const &raw, device::Schema const &schema, Memory const *memory) {
   // The corrections apply to the device's trace before anything else reads it.
   CorrectedFrame const corrected = correct(raw, schema);
   Result result;
@@ -365,20 +384,21 @@ device::Channel Processor::run_trace(TraceSpec const &spec, TraceState &state, d
     break;
   case TraceMode::average:
   case TraceMode::max_hold:
-  case TraceMode::min_hold:
-    advance(state, frame, source, provenance);
+  case TraceMode::min_hold: {
+    std::size_t const fresh = advance(state, frame, source, provenance) ? frame.swept.value_or(std::numeric_limits<std::uint32_t>::max()) : 0;
     if(auto *const points = std::get_if<std::vector<std::complex<float>>>(&channel.data); points != nullptr) {
-      accumulate(spec, state.count, state.held_complex, *points, std::identity{}, std::identity{},
+      accumulate(spec, state.count, fresh, state.held_complex, *points, std::identity{}, std::identity{},
                  [](auto const &value) { return std::norm(value); });
     } else if(auto *const values = std::get_if<std::vector<float>>(&channel.data); values != nullptr) {
       Scale const scale = scale_of(channel.unit);
       accumulate(
-          spec, state.count, state.held, *values, [scale](double value) { return to_power(value, scale); },
+          spec, state.count, fresh, state.held, *values, [scale](double value) { return to_power(value, scale); },
           [scale](double power) { return from_power(power, scale); }, std::identity{});
     }
     entry.count = state.count;
     entry.sweeps = state.sweeps;
     break;
+  }
   case TraceMode::clear_write:
   case TraceMode::blank:
     break;

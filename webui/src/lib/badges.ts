@@ -88,7 +88,7 @@ export class BadgeHold {
     if (header.overload === true) {
       this.#overloadUntil = now + badge_hold_ms;
     }
-    if (header.complete === false) {
+    if (header.complete === false && header.swept === undefined) {
       this.#partialUntil = now + badge_hold_ms;
     }
     if (header.gap === true) {

@@ -152,7 +152,8 @@ bandwidth result while their autos are on. One derivation per write:
    window narrower than a bin: the nearest bin). **Zero span**: the LO sits `guard` below the center; one level per block
    for `sweep_time·rate/N` blocks, then one frame over time; no `iq` frames.
 8. **Wide windows** (`span > 0.4·rate_max − guard`) are swept in LO steps and stitched into one frame (≤ 32768 points,
-   else the RBW is coerced up); `iq` delivers nothing; progress is reported and the stop checked per step. Step rate:
+   else the RBW is coerced up); `iq` delivers nothing; progress is reported and the stop checked per step. Every 100 ms the
+   steps done so far are delivered (`swept`). Step rate:
    the device's highest, 8 MS/s on plutosdr, 30.72 MS/s on two LimeSDR channels. Each step's LO sits at least 6 MHz
    below its sub-window when the rate allows (the LimeSDR's noise floor within a few MHz of the LO is biased and shows as
    seams), else `guard`; every step reads one block per channel. Every write and step drops 1 ms of stale samples (a

@@ -298,7 +298,8 @@ public:
     std::vector<std::shared_ptr<IqJob>> jobs;
     // Per client and trace stream.
     std::map<std::pair<ClientId, device::Id>, measure::Memory> memories;
-    // Raw, for the check of a measure.load's channel units.
+    std::map<device::Id, std::shared_ptr<device::Frame const>> last_raw; // the last whole sweep before any correction
+    // The last one sent, for the check of a measure.load's channel units and a change of layer 2 between two sweeps.
     std::map<device::Id, std::shared_ptr<device::Frame const>> last_frames;
     // Destroyed, and so joined, without the mutex.
     bool recording = false;
@@ -483,6 +484,14 @@ public:
   void on_values(DeviceEntry &entry, device::Values const &values, std::uint64_t sequence);
   void on_acquire_started(DeviceEntry &entry);
   void on_frame(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &raw);
+  // One frame on its way to the watchers, encoded once for those without layer-2 settings.
+  struct Outgoing {
+    std::shared_ptr<device::Frame const> frame;
+    device::Schema const &schema; // NOLINT(cppcoreguidelines-avoid-const-or-ref-data-members): lives for one call
+    std::optional<nlohmann::json> extra = std::nullopt;
+    EncodedFrame shared = nullptr;
+  };
+  void send_frame(DeviceEntry &entry, ClientId const &watcher, Outgoing &outgoing) RFBENCH_REQUIRES(mutex);
   void on_busy(DeviceEntry &entry, std::optional<steady_time> until, std::string note);
   void on_unresponsive(DeviceEntry &entry, std::optional<steady_time> since);
   void on_progress(DeviceEntry &entry, device::OperationId operation, double fraction, std::string note);
@@ -510,6 +519,7 @@ public:
   struct MeasureRequest; // measure_requests_internal.hpp
   void do_measure(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &method,
                   std::string const &device_id, nlohmann::json const &params, RequestLog const &log);
+  void show_again(DeviceEntry &entry, ClientId const &client, device::Stream const &stream) RFBENCH_REQUIRES(mutex);
   static void drop_measures(DeviceEntry &entry, ClientId const &client);
   [[nodiscard]] static EncodedFrame measured_frame(DeviceEntry &entry, ClientId const &client, std::shared_ptr<device::Frame const> const &frame,
                                                    measure::Memory &memory, nlohmann::json const &input_extra);

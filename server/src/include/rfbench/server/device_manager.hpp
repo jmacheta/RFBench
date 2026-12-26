@@ -59,8 +59,9 @@ public:
    * @param device the device id in the frame's header
    * @param stream the stream the frame belongs to
    * @param frame the encoded frame
+   * @param running whether it shows a sweep not at its end; in "latest" mode it then replaces no waiting frame
    */
-  void push_frame(std::string const &device, device::Id const &stream, EncodedFrame frame);
+  void push_frame(std::string const &device, device::Id const &stream, EncodedFrame frame, bool running = false);
 
   /**
    * Sets what the client wants of one device's streams.

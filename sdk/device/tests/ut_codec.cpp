@@ -389,6 +389,7 @@ TEST(Codec, ATwoChannelFrameEncodesByteForByte) {
   frame.provenance = {{"rbw", Value{3000.0}}, {"span", Value{1000000.0}}};
   frame.info = {{"battery", Value{static_cast<std::int64_t>(87)}}};
   frame.complete = false;
+  frame.swept = 2;
   frame.gap = true;
   frame.uncalibrated = true;
 
@@ -413,6 +414,7 @@ TEST(Codec, ATwoChannelFrameEncodesByteForByte) {
       {"provenance", {{"rbw", 3000.0}, {"span", 1000000.0}}},
       {"info", {{"battery", 87}}},
       {"complete", false},
+      {"swept", 2},
       {"gap", true},
       {"uncalibrated", true},
       {"overload", false},
@@ -465,6 +467,7 @@ TEST(Codec, ATwoChannelFrameEncodesByteForByte) {
   expect_values_equal(back.provenance, frame.provenance);
   expect_values_equal(back.info, frame.info);
   EXPECT_FALSE(back.complete);
+  EXPECT_EQ(back.swept, 2U);
   EXPECT_TRUE(back.gap);
   EXPECT_TRUE(back.uncalibrated);
   EXPECT_FALSE(back.overload);

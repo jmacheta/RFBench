@@ -215,19 +215,24 @@ TEST(Deembed, AChangedExtensionRestartsAHoldAndSettingsAreChecked) {
   Settings settings;
   settings.traces[0].mode = rfbench::measure::TraceMode::max_hold;
   Processor processor{settings};
-  auto const frame = s_frame(measured);
-  EXPECT_EQ(processor.process(frame, {}, 1).value().traces[0].count, 1U);
-  EXPECT_EQ(processor.process(frame, {}, 1).value().traces[0].count, 2U);
+  std::uint64_t sequence = 0;
+  auto const next = [&sequence] {
+    auto frame = std::make_shared<rfbench::device::Frame>(*s_frame(measured));
+    frame->sequence = ++sequence;
+    return std::shared_ptr<rfbench::device::Frame const>(frame);
+  };
+  EXPECT_EQ(processor.process(next(), {}, 1).value().traces[0].count, 1U);
+  EXPECT_EQ(processor.process(next(), {}, 1).value().traces[0].count, 2U);
   processor.configure(settings);
-  EXPECT_EQ(processor.process(frame, {}, 1).value().traces[0].count, 3U);
+  EXPECT_EQ(processor.process(next(), {}, 1).value().traces[0].count, 3U);
   settings.extension.on = true;
   settings.extension.ports[0].delay = 1e-12;
   EXPECT_TRUE(rfbench::measure::active(settings));
   processor.configure(settings);
-  EXPECT_EQ(processor.process(frame, {}, 1).value().traces[0].count, 1U);
+  EXPECT_EQ(processor.process(next(), {}, 1).value().traces[0].count, 1U);
   settings.fixtures = {fixture(net_a, 1)};
   processor.configure(settings);
-  EXPECT_EQ(processor.process(frame, {}, 1).value().traces[0].count, 1U);
+  EXPECT_EQ(processor.process(next(), {}, 1).value().traces[0].count, 1U);
 
   std::vector<rfbench::device::Id> const channels{"s11"};
   settings.traces[0].source = "s11";

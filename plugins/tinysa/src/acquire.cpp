@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -14,10 +15,11 @@ using namespace rfbench::device;
 
 namespace {
 
-constexpr double busy_report_s = 2.0;     // an estimate above this announces busy before the scan
-constexpr double busy_growth = 1.5;       // a scan past its announced end grows the wait by 50 %
-constexpr double estimate_factor = 1.2;   // the scan's duration plus 20 %
-constexpr double estimate_margin_s = 0.5; // added to the device's sweeptime
+constexpr std::chrono::milliseconds running_interval{100}; // between two frames of one scan
+constexpr double busy_report_s = 2.0;                      // an estimate above this announces busy before the scan
+constexpr double busy_growth = 1.5;                        // a scan past its announced end grows the wait by 50 %
+constexpr double estimate_factor = 1.2;                    // the scan's duration plus 20 %
+constexpr double estimate_margin_s = 0.5;                  // added to the device's sweeptime
 
 std::chrono::steady_clock::duration seconds_duration(double seconds) {
   return std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(seconds));
@@ -28,8 +30,22 @@ std::chrono::steady_clock::duration seconds_duration(double seconds) {
 constexpr float level_divisor = 32.0F;
 constexpr float level_offset_dbm = 174.0F;
 
+// A point is an `x` and a little-endian uint16, value / 32 - 174 dBm.
+std::vector<float> levels_in(std::string_view block, std::int64_t points) {
+  auto const count = std::min(static_cast<std::size_t>(points), block.size() / 3);
+  std::vector<float> levels;
+  levels.reserve(static_cast<std::size_t>(points));
+  for(auto const group : iota(std::size_t{0}, count)) {
+    auto const offset = group * 3;
+    auto const value = static_cast<unsigned>(static_cast<unsigned char>(block[offset + 1])) |
+                       (static_cast<unsigned>(static_cast<unsigned char>(block[offset + 2])) << 8U);
+    levels.push_back((static_cast<float>(value) / level_divisor) - level_offset_dbm);
+  }
+  return levels;
+}
+
 // The block is located by its length, the `{` exactly points * 3 + 1 bytes before the last `}`: the flush of an aborted scan can
-// precede it. A point is an `x` and a little-endian uint16, value / 32 - 174 dBm.
+// precede it.
 Result<std::vector<float>> parse_scanraw(std::string_view output, std::int64_t points) {
   auto const block = (static_cast<std::size_t>(points) * 3) + 1;
   auto const close = output.rfind('}');
@@ -40,15 +56,7 @@ Result<std::vector<float>> parse_scanraw(std::string_view output, std::int64_t p
   if(output[open] != '{') {
     return std::unexpected(device_error("the scanraw output has no { ... } block"));
   }
-  std::vector<float> levels;
-  levels.reserve(static_cast<std::size_t>(points));
-  for(auto const group : iota(std::size_t{0}, static_cast<std::size_t>(points))) {
-    auto const offset = open + 1 + (group * 3);
-    auto const value = static_cast<unsigned>(static_cast<unsigned char>(output[offset + 1])) |
-                       (static_cast<unsigned>(static_cast<unsigned char>(output[offset + 2])) << 8U);
-    levels.push_back((static_cast<float>(value) / level_divisor) - level_offset_dbm);
-  }
-  return levels;
+  return levels_in(output.substr(open + 1), points);
 }
 
 void TinySaDevice::set_busy(Progress &progress, SteadyTime until) {
@@ -76,7 +84,9 @@ void TinySaDevice::extend_overdue_scan(SteadyTime now, Progress &progress) {
   }
 }
 
-Result<bool> TinySaDevice::read_scan(Progress &progress, bool for_command) {
+Result<bool> TinySaDevice::read_scan(Progress &progress, Sink *sink) {
+  auto shown = std::chrono::steady_clock::now();
+  std::size_t shown_bytes = 0;
   for(;;) {
     auto const stop = progress.stop_requested();
     if(stop == StopReason::close || stop == StopReason::cancel) {
@@ -99,8 +109,14 @@ Result<bool> TinySaDevice::read_scan(Progress &progress, bool for_command) {
       if(got.error().status != transport::Status::timeout) {
         return std::unexpected(to_device_error(got.error()));
       }
-      if(for_command && scan.waiting_trigger) {
+      if(sink == nullptr && scan.waiting_trigger) {
         return false; // a command does not wait for a trigger
+      }
+      auto const arrived = stream->waiting().size();
+      if(sink != nullptr && arrived != shown_bytes && now - shown >= running_interval) {
+        shown = now;
+        shown_bytes = arrived;
+        show_running_scan(*sink);
       }
       continue;
     }
@@ -123,6 +139,27 @@ Result<bool> TinySaDevice::read_scan(Progress &progress, bool for_command) {
   }
 }
 
+// The device prints each point as it measures it.
+void TinySaDevice::show_running_scan(Sink &sink) {
+  auto const read = stream->waiting();
+  auto const echo = read.find(scan.command);
+  auto const open = echo == std::string_view::npos ? echo : read.find('{', echo);
+  if(open == std::string_view::npos) {
+    return;
+  }
+  Scan running = scan;
+  running.levels = levels_in(read.substr(open + 1), scan.points);
+  auto const swept = static_cast<std::uint32_t>(running.levels.size());
+  if(swept == 0) {
+    return;
+  }
+  running.levels.resize(static_cast<std::size_t>(scan.points), std::numeric_limits<float>::quiet_NaN());
+  Frame frame = build_frame(running);
+  frame.complete = false;
+  frame.swept = swept;
+  sink.frame(std::move(frame));
+}
+
 Result<std::optional<Frame>> TinySaDevice::finish_scan(Progress &progress) {
   if(!scan.active) {
     return std::nullopt;
@@ -130,7 +167,7 @@ Result<std::optional<Frame>> TinySaDevice::finish_scan(Progress &progress) {
   bool printed = false;
   if(!scan.waiting_trigger) {
     set_busy(progress, scan.announced_end); // read, write and run announce the remembered end of the pending scan
-    auto const done = read_scan(progress, true);
+    auto const done = read_scan(progress, nullptr);
     if(!done.has_value()) {
       return std::unexpected(done.error());
     }
@@ -232,7 +269,7 @@ Frame TinySaDevice::build_frame(Scan const &finished) {
 
 // False when a stop ended the wait and the scan stays pending.
 Result<bool> TinySaDevice::finish_running_scan(Sink &sink) {
-  auto const done = read_scan(sink);
+  auto const done = read_scan(sink, &sink);
   if(!done.has_value()) {
     return std::unexpected(done.error());
   }

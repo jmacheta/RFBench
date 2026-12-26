@@ -252,7 +252,8 @@ private:
   // From the usage line; asked in the generator mode.
   device::Result<void> refresh_modulations(device::Progress &);
 
-  device::Result<bool> read_scan(device::Progress &progress, bool for_command = false);
+  device::Result<bool> read_scan(device::Progress &progress, device::Sink *sink); // sink: null for a command, which waits for no trigger
+  void show_running_scan(device::Sink &sink);
   void extend_overdue_scan(SteadyTime now, device::Progress &progress);
   device::Result<std::optional<device::Frame>> finish_scan(device::Progress &progress); // none when no scan
   device::Result<void> start_scan(device::Progress &progress);

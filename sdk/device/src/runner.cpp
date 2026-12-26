@@ -59,6 +59,9 @@ std::string breach_of(Frame const &frame, Schema const &schema) {
       return "channel " + channel.id + " has another number of values than the axes of " + frame.stream;
     }
   }
+  if(frame.swept.has_value() && (frame.complete || *frame.swept > points)) {
+    return "a running sweep of " + frame.stream + " that is complete or has more points than its axis";
+  }
   return {};
 }
 
@@ -352,7 +355,12 @@ private:
       if(frame.settings_sequence != 0) {
         current_settings_sequence = frame.settings_sequence;
       }
-      frame.sequence = ++stream_sequences[frame.stream];
+      // A running sweep already has the number its complete frame will take.
+      auto &sequence = stream_sequences[frame.stream];
+      frame.sequence = sequence + 1;
+      if(!frame.swept.has_value()) {
+        ++sequence;
+      }
       heartbeat_locked();
       shared = std::make_shared<Frame const>(std::move(frame));
     }

@@ -575,6 +575,7 @@ export interface FrameHeader {
   provenance: Record<string, unknown>;
   info: Record<string, unknown>;
   complete: boolean;
+  swept?: number; // the points a running sweep has measured
   gap: boolean;
   uncalibrated: boolean;
   overload: boolean;
@@ -610,6 +611,7 @@ export const frame_header_keys: Record<HeaderKey, string | null> = {
   sequence: "lib/session.svelte.ts",
   settings_sequence: "TraceView.svelte",
   stream: "TraceView.svelte",
+  swept: "lib/latest.ts",
   time: "WaterfallView.svelte",
   time_start: null,
   uncalibrated: "DeviceCard.svelte",

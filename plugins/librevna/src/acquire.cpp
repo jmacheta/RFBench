@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <chrono>
 #include <limits>
+#include <ranges>
 #include <string>
 #include <utility>
 #include <vector>
@@ -164,9 +165,9 @@ void LibreVnaDevice::report_progress(Cycle const &cycle, device::Sink &sink) {
   auto const fraction =
       std::clamp((static_cast<double>(cycle.passes) * points + static_cast<double>(cycle.next_point)) / (averages * points), 0.0, 1.0);
   sink.report(fraction, "sweeping");
-  // The first sweep of new settings grows on the screen; later sweeps replace the trace when they are complete.
-  bool const first_sweep = mode == Mode::sa && trace_hold.empty() && !cycle.zero_span;
-  if(first_sweep && (cycle.passes > 0 || cycle.next_point > 0)) {
+  // The other axes are known only from a whole sweep, the time axis only at the end.
+  bool const axis_known = !cycle.zero_span && (whole_axis.has_value() || !(cycle.settings.power_sweep || cycle.settings.log_spacing));
+  if(axis_known && (cycle.passes > 0 || cycle.next_point > 0)) {
     sink.frame(build_frame(cycle, std::chrono::system_clock::now(), true));
   }
 }
@@ -256,8 +257,11 @@ Frame LibreVnaDevice::build_frame(Cycle const &cycle, WallTime finished, bool pa
   times.resize(size, nan());
   std::vector<double> powers = cycle.power_dbm;
   powers.resize(size, nan());
+  std::size_t const swept = !partial || cycle.passes > 0 ? size : std::min<std::size_t>(cycle.next_point, size);
   // A power sweep's axis is the excitation in dBm; a log sweep's frequencies lie on no grid.
-  if(partial) {
+  if(partial && whole_axis.has_value()) {
+    frame.x = *whole_axis;
+  } else if(partial) {
     // The device interpolates the frequencies of the points still to come linearly.
     frame.x = Axis{
         .points =
@@ -279,25 +283,36 @@ Frame LibreVnaDevice::build_frame(Cycle const &cycle, WallTime finished, bool pa
       channel.resize(size, {0.0, 0.0});
     }
     auto const means = mean_complex(sums, counts);
-    sparameter_hold.resize(cycle.channels.size());
+    auto hold = sparameter_hold;
+    hold.resize(cycle.channels.size());
     for(std::size_t index = 0; index < cycle.channels.size(); ++index) {
-      apply_trace_hold(cycle.settings.trace_mode, means.at(index), sparameter_hold.at(index));
-      frame.channels.push_back(Channel{.id = cycle.channels.at(index), .unit = "", .data = sparameter_hold.at(index)});
+      apply_trace_hold(cycle.settings.trace_mode, means.at(index), hold.at(index));
+      auto shown = hold.at(index);
+      std::ranges::fill(shown | std::views::drop(swept), std::complex<float>{std::numeric_limits<float>::quiet_NaN(), 0});
+      frame.channels.push_back(Channel{.id = cycle.channels.at(index), .unit = "", .data = std::move(shown)});
+    }
+    if(!partial) {
+      sparameter_hold = std::move(hold);
     }
   } else {
     std::vector<double> level_sums = cycle.level_sums;
     level_sums.resize(size, 0);
     auto const means = mean_per_point(level_sums, counts);
-    if(!partial && cycle.settings.trace_mode == "average") {
-      averaged_sweeps = trace_hold.size() == size ? std::min(averaged_sweeps + 1, cycle.settings.average_count) : 1;
-      average_levels(means, averaged_sweeps, trace_hold);
-    } else if(!partial) {
-      apply_trace_hold(cycle.settings.trace_mode, means, trace_hold); // the hold lives on the linear levels
+    auto hold = trace_hold; // on the linear levels
+    auto const sweeps = hold.size() == size ? std::min(averaged_sweeps + 1, cycle.settings.average_count) : 1;
+    if(cycle.settings.trace_mode == "average") {
+      average_levels(means, sweeps, hold);
+    } else {
+      apply_trace_hold(cycle.settings.trace_mode, means, hold);
     }
     std::vector<float> levels;
     levels.reserve(size);
     for(std::size_t index = 0; index < size; ++index) {
-      levels.push_back(to_dbm(partial ? static_cast<float>(means.at(index)) : trace_hold.at(index)));
+      levels.push_back(index < swept ? to_dbm(hold.at(index)) : std::numeric_limits<float>::quiet_NaN());
+    }
+    if(!partial) {
+      averaged_sweeps = sweeps;
+      trace_hold = std::move(hold);
     }
     frame.channels.push_back(Channel{.id = "trace[1]", .unit = "dBm", .data = std::move(levels)});
     if(cycle.settings.port2_trace) {
@@ -318,6 +333,11 @@ Frame LibreVnaDevice::build_frame(Cycle const &cycle, WallTime finished, bool pa
   frame.uncalibrated = mode == Mode::vna || !cycle.settings.arc;
   frame.overload = adc_overload;
   frame.complete = !partial && !cycle.lost;
+  if(partial) {
+    frame.swept = static_cast<std::uint32_t>(swept);
+  } else {
+    whole_axis = frame.x;
+  }
   frame.gap = false;
   return frame;
 }

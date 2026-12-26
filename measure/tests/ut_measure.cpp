@@ -270,6 +270,41 @@ TEST(Measure, IncompleteFramesAndFramesOlderThanTheSettingsAreNotUsed) {
   EXPECT_EQ(used->traces.front().count, 1U);
 }
 
+TEST(Measure, ARunningSweepAddsItsPointsToAnAverageWithoutBeingCounted) {
+  auto const tags = schema();
+  Processor processor{mode(TraceMode::average)};
+  auto const running = [](std::vector<float> values, std::uint32_t swept, std::uint64_t sequence) {
+    auto out = std::make_shared<Frame>(*frame(std::move(values), "W", sequence));
+    out->complete = false;
+    out->swept = swept;
+    return std::shared_ptr<Frame const>(out);
+  };
+  std::ignore = processor.process(frame({1.0F, 1.0F}, "W", 1), tags, 1);
+  for(int again = 0; again < 2; ++again) {
+    auto const shown = processor.process(running({3.0F, 1.0F}, 1, 2), tags, 1);
+    ASSERT_TRUE(shown.has_value());
+    EXPECT_EQ(values_of(*shown), (std::vector<float>{2.0F, 1.0F}));
+  }
+  auto const whole = processor.process(frame({3.0F, 3.0F}, "W", 2), tags, 1);
+  ASSERT_TRUE(whole.has_value());
+  EXPECT_EQ(values_of(*whole), (std::vector<float>{2.0F, 2.0F}));
+  EXPECT_EQ(whole->traces.front().count, 2U);
+}
+
+TEST(Measure, TheSameFrameAgainIsNotCountedTwice) {
+  auto const tags = schema();
+  for(auto const held : {TraceMode::average, TraceMode::max_hold}) {
+    Processor processor{mode(held)};
+    std::ignore = processor.process(frame({1.0F}, "W", 1), tags, 1);
+    auto const first = processor.process(frame({3.0F}, "W", 2), tags, 1);
+    auto const again = processor.process(frame({3.0F}, "W", 2), tags, 1);
+    ASSERT_TRUE(first.has_value());
+    ASSERT_TRUE(again.has_value());
+    EXPECT_EQ(values_of(*again), values_of(*first));
+    EXPECT_EQ(again->traces.front().count, 2U);
+  }
+}
+
 TEST(Measure, ConfigureRestartsOnlyWhenTheModeOrTheCountChanges) {
   auto const tags = schema();
   Processor processor{mode(TraceMode::average)};

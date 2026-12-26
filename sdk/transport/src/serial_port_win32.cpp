@@ -143,6 +143,8 @@ Result<std::string> SerialPort::read_until(std::string_view delimiter, std::chro
       impl->pending, delimiter, timeout);
 }
 
+std::string_view SerialPort::waiting() const { return impl->pending; }
+
 void SerialPort::discard_input() {
   impl->pending.clear();
   std::ignore = PurgeComm(impl->port, PURGE_RXCLEAR); // a port that is gone fails the next read anyway

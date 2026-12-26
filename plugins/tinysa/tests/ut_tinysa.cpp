@@ -249,8 +249,10 @@ public:
     std::this_thread::sleep_for(timeout);
     return std::unexpected(transport::Error{.status = transport::Status::timeout, .message = "the scripted stream holds no answer"});
   }
+  [[nodiscard]] std::string_view waiting() const override { return arrived; }
   void discard_input() override {}
 
+  std::string arrived;                           // the start of an answer that has not ended
   std::map<std::string, std::string> answers;    // by command, without its \r
   std::vector<std::string> writes;               // every write, in order
   std::optional<transport::Status> read_failure; // a read with no answer fails this way instead of timing out
@@ -618,6 +620,27 @@ TEST(TinySa, ATinySaAcquireSendsTheModeOnce) {
   EXPECT_EQ(modes, 1) << "the acquisition sent the mode " << modes << " times";
   auto const scan = std::ranges::count_if(log.writes, [](std::string const &write) { return write.starts_with("scanraw "); });
   EXPECT_EQ(scan, 1);
+}
+
+TEST(TinySa, ATinySaScanShowsThePointsItHasPrinted) {
+  ScriptedSession session;
+  ASSERT_NE(session.device, nullptr);
+  session.stream->answers["mode low input"] = "mode low input\r\n"; // and none to the scan
+  // 100 dB above -174 dBm and 101 dB: 3200 and 3232 of 1/32 dB; the third point has not come whole
+  session.stream->arrived = std::string{"scanraw 88000000 108000000 450\r\n{x\x80\x0Cx\xA0\x0Cx\x80", 41};
+  session.progress.pause_after_frames(1);
+  auto const acquired = session.device->acquire(session.progress);
+  ASSERT_TRUE(acquired.has_value()) << acquired.error().message;
+  auto const frames = session.progress.frames();
+  ASSERT_EQ(frames.size(), 1U);
+  EXPECT_FALSE(frames[0]->complete);
+  EXPECT_EQ(frames[0]->swept, 2U);
+  EXPECT_EQ(std::get<Grid>(frames[0]->x.points).count, 450U);
+  auto const &levels = std::get<std::vector<float>>(frames[0]->channels[0].data);
+  ASSERT_EQ(levels.size(), 450U);
+  EXPECT_FLOAT_EQ(levels[0], -74.0F);
+  EXPECT_FLOAT_EQ(levels[1], -73.0F);
+  EXPECT_TRUE(std::isnan(levels[2]));
 }
 
 TEST(TinySa, ATinySaSwitchOnWhoseReplyIsLostSwitchesTheOutputOffAgain) {

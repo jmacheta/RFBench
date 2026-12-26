@@ -63,7 +63,7 @@ pass `transport::replay(file)`.
 
 | Header (`rfbench/transport/`) | Use |
 | --- | --- |
-| `stream.hpp` | `Stream`: `write(data)`, `read_until(delimiter, timeout)`, `discard_input()`; the base of all transports |
+| `stream.hpp` | `Stream`: `write(data)`, `read_until(delimiter, timeout)`, `waiting()` (input read and not yet returned), `discard_input()`; the base of all transports |
 | `serial_port.hpp` | `SerialPort::open(path, baud)`, exclusive; the path is `/dev/ttyACM1` or `COM3` |
 | `tcp_socket.hpp` | `TcpSocket::connect(host, port, timeout)` |
 | `udp_socket.hpp`, `announce.hpp` | `UdpSocket` (broadcast, multicast, shared port), the IPv4 interfaces, and the packets of server discovery |

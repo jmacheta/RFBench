@@ -145,6 +145,8 @@ struct CropIndices {
   std::size_t last = 0;
 };
 
+constexpr std::chrono::milliseconds running_interval{100}; // between two frames of one stepped sweep
+
 // The LO sits lo_dist below each sub-window: the near-LO strip when the step rate holds it, else the guard.
 struct SweepPlan {
   double start = 0;
@@ -390,6 +392,7 @@ private:
   // `dropped`: a stop ended the step.
   [[nodiscard]] device::Result<void> sweep_step(std::size_t step, SweepPlan const &plan, device::Sink &sink, std::vector<std::vector<float>> &bins,
                                                 bool &dropped);
+  [[nodiscard]] device::Frame make_running_trace_frame(double start, double stop, std::vector<std::vector<float>> bins);
   [[nodiscard]] device::Frame make_stepped_trace_frame(double start, double stop, std::vector<std::vector<float>> bins);
 
   std::unique_ptr<Soapy> sdr;

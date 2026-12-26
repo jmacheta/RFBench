@@ -437,7 +437,9 @@ export class DeviceSession {
     client.on("frame", (params) => {
       const event = params as DecodedFrame;
       if (event.header.device === deviceId) {
-        this.progress = null;
+        if (event.header.swept === undefined) {
+          this.progress = null;
+        }
         this.lastFrames.set(event.header.stream, event);
         for (const listener of this.frameListeners.get(event.header.stream) ?? []) {
           listener(event);

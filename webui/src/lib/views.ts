@@ -56,6 +56,9 @@ export const views: ViewDef[] = [
   { id: "phase_noise", label: "Phase noise", accepts: isSpectrum },
 ];
 
+/** What a tile shows, before how: a spectrum device in its IQ mode has both. */
+export const dataOf = (view: string): "spectrum" | "iq" => (view.startsWith("iq_") ? "iq" : "spectrum");
+
 export function viewsFor(schema: SchemaJson, stream: SchemaStream): ViewDef[] {
   return views.filter((view) => view.accepts(schema, stream));
 }

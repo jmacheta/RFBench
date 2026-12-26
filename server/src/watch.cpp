@@ -4,8 +4,11 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <string>
+#include <type_traits>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include <nlohmann/json.hpp>
@@ -250,43 +253,90 @@ void DeviceManager::Impl::on_acquire_started(DeviceEntry &entry) {
   entry.stats.acquire_begin = clock.now();
 }
 
+namespace {
+
+/** The points a running sweep has not reached show the sweep before it. */
+std::shared_ptr<device::Frame const> over_last(std::shared_ptr<device::Frame const> const &running,
+                                               std::shared_ptr<device::Frame const> const &last) {
+  auto const fits = [](device::Channel const &one, device::Channel const &other) {
+    return one.id == other.id && one.unit == other.unit && one.data.index() == other.data.index() &&
+           std::visit([](auto const &data) { return data.size(); }, one.data) == std::visit([](auto const &data) { return data.size(); }, other.data);
+  };
+  if(last == nullptr || !last->complete || last->settings_sequence != running->settings_sequence || last->x.unit != running->x.unit ||
+     !std::ranges::equal(running->channels, last->channels, fits)) {
+    return running;
+  }
+  auto merged = std::make_shared<device::Frame>(*last);
+  for(auto const &[into, from] : std::views::zip(merged->channels, running->channels)) {
+    std::visit(
+        [&](auto &data) {
+          auto const &fresh = std::get<std::remove_cvref_t<decltype(data)>>(from.data);
+          std::ranges::copy(fresh | std::views::take(running->swept.value_or(0)), data.begin());
+        },
+        into.data);
+  }
+  merged->sequence = running->sequence;
+  merged->time_start = running->time_start;
+  merged->time = running->time;
+  merged->info = running->info;
+  merged->complete = false;
+  merged->swept = running->swept;
+  merged->overload = running->overload;
+  return merged;
+}
+
+} // namespace
+
 // Encoded once for every client without layer-2 settings on the stream; the others get their own processed frame.
 void DeviceManager::Impl::on_frame(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &raw) {
   std::vector<std::shared_ptr<IqJob>> retired; // destroyed, and so joined, after the lock is released
   device::Lock const lock{mutex};
-  auto const frame = level_frame(entry, calibrate_frame(entry, raw));
+  bool const running = raw->swept.has_value();
+  auto const frame = level_frame(entry, calibrate_frame(entry, running ? over_last(raw, entry.last_raw[raw->stream]) : raw));
+  if(!running) {
+    entry.last_raw[raw->stream] = raw;
+  }
   if(entry.recording && frame->stream == entry.recorder->stream()) {
     entry.recorder->push(frame, entry.cache.schema_of_iq); // the recording takes the stream whatever the clients watch
   }
-  if(entry.calibrating != nullptr && entry.calibrating->corrected && frame->stream == entry.calibrating->stream) {
+  if(entry.calibrating != nullptr && entry.calibrating->corrected && !running && frame->stream == entry.calibrating->stream) {
     entry.calibrating->queue(frame);
   }
   if(entry.watchers.empty()) {
     return;
   }
-  count_frame(entry.stats, clock.now());
-  entry.last_frames[frame->stream] = frame; // raw, for the measure.load check
-  nlohmann::json extra;
-  if(auto const warning = measure::input_warning(*frame, entry.cache.schema, entry.cache.values); warning.has_value()) {
-    extra = input_warning_json(warning.value());
+  if(!running) {
+    count_frame(entry.stats, clock.now());
   }
-  EncodedFrame shared;
+  // Not a running sweep, unless it is the first with its settings.
+  if(auto &last = entry.last_frames[frame->stream]; !running || last == nullptr || last->settings_sequence < frame->settings_sequence) {
+    last = frame;
+  }
+  Outgoing outgoing{.frame = frame, .schema = entry.cache.schema};
   for(ClientId const &watcher : entry.watchers) {
-    auto const client = clients.find(watcher);
-    if(client == clients.end() || !client->second->queue->wants(entry.id, frame->stream)) {
-      continue;
-    }
-    auto &memory = entry.memories[std::pair{watcher, frame->stream}];
-    EncodedFrame bytes = measured_frame(entry, watcher, frame, memory, extra);
-    if(bytes == nullptr) {
-      if(shared == nullptr) {
-        shared = std::make_shared<std::string const>(device::encode_frame(*frame, entry.id, extra));
-      }
-      bytes = shared;
-    }
-    client->second->queue->push_frame(entry.id, frame->stream, std::move(bytes));
+    send_frame(entry, watcher, outgoing);
   }
   feed_computed(entry, frame, retired);
+}
+
+void DeviceManager::Impl::send_frame(DeviceEntry &entry, ClientId const &watcher, Outgoing &outgoing) {
+  device::Frame const &frame = *outgoing.frame;
+  auto const client = clients.find(watcher);
+  if(client == clients.end() || !client->second->queue->wants(entry.id, frame.stream)) {
+    return;
+  }
+  if(!outgoing.extra.has_value()) {
+    auto const warning = measure::input_warning(frame, outgoing.schema, entry.cache.values);
+    outgoing.extra = warning.has_value() ? input_warning_json(*warning) : nlohmann::json{};
+  }
+  EncodedFrame bytes = measured_frame(entry, watcher, outgoing.frame, entry.memories[std::pair{watcher, frame.stream}], *outgoing.extra);
+  if(bytes == nullptr) {
+    if(outgoing.shared == nullptr) {
+      outgoing.shared = std::make_shared<std::string const>(device::encode_frame(frame, entry.id, *outgoing.extra));
+    }
+    bytes = outgoing.shared;
+  }
+  client->second->queue->push_frame(entry.id, frame.stream, std::move(bytes), frame.swept.has_value());
 }
 
 void DeviceManager::Impl::on_busy(DeviceEntry &entry, std::optional<steady_time> until, std::string note) {

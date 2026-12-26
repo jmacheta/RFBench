@@ -100,6 +100,7 @@ located by length from the last `}`, so anything before it (a flushed `{}`) is i
 Before the first scan the plugin sends `mode low input` once and re-reads `rbw`, `attenuate`, `sweeptime` (leaving the generator
 mode resets them). The estimate is the last scan's duration plus 20 %, else `sweeptime` x 1.2 + 0.5 s; over 2 s it announces
 `busy_until` and extends by 50 % each time. The read waits 10 min or three estimates, whichever is longer, then `timeout`.
+The points of a running scan arrive 20 at a time (one USB packet), and each lot is delivered (`swept`), at most every 100 ms.
 With `continuous` false or in generator mode, `acquire` only polls `vbat` (and `trace` in analyzer mode) every 10 s.
 
 `pause`/`idle` return at once and keep the scan pending; `read`, `write` and `run` first finish it and keep the levels as the

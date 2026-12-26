@@ -348,11 +348,22 @@ void DeviceManager::Impl::do_measure(ClientId const &client, std::weak_ptr<Clien
           if(!reply.has_value()) {
             return refused("bad_request", std::move(reply.error()));
           }
+          show_again(entry, client, *stream);
           return std::move(*reply);
         }(),
         log);
   }
   write_answer(answered);
+}
+
+// A change of layer 2 shows on the sweep already there; the next may take long or, on hold, never come.
+void DeviceManager::Impl::show_again(DeviceEntry &entry, ClientId const &client, device::Stream const &stream) {
+  auto const last = entry.last_frames.find(stream.id);
+  if(last == entry.last_frames.end() || last->second->y.has_value() || last->second->settings_sequence < entry.cache.settings_sequence) {
+    return;
+  }
+  Outgoing outgoing{.frame = last->second, .schema = stream.source.empty() ? entry.cache.schema : *entry.cache.spectrum_schema};
+  send_frame(entry, client, outgoing);
 }
 
 void DeviceManager::Impl::drop_measures(DeviceEntry &entry, ClientId const &client) {
@@ -369,7 +380,9 @@ EncodedFrame DeviceManager::Impl::measured_frame(DeviceEntry &entry, ClientId co
     // With the default settings too, so that its frames carry the header's group delay before the client changes a setting.
     auto const stream = std::ranges::find_if(entry.cache.schema.streams, [&](auto const &one) { return one.id == frame->stream; });
     if(stream == entry.cache.schema.streams.end() || !s_parameter_stream(entry.cache.schema, stream->channels)) {
-      memory.last = measure::Memory::Slot{.frame = frame};
+      if(!frame->swept.has_value()) {
+        memory.last = measure::Memory::Slot{.frame = frame};
+      }
       return nullptr;
     }
     held = entry.measures
@@ -395,10 +408,13 @@ EncodedFrame DeviceManager::Impl::measured_frame(DeviceEntry &entry, ClientId co
     }
     return std::make_shared<std::string const>(device::encode_frame(*corrected.frame, entry.id, header));
   }
-  if(auto const &limits = result->limits; limits.has_value() && !limits->passed && held->second.settings().stop_on_fail) {
+  bool const running = frame->swept.has_value();
+  if(auto const &limits = result->limits; !running && limits.has_value() && !limits->passed && held->second.settings().stop_on_fail) {
     stop_continuous_run(entry, frame->stream, fail_reason(limits.value()));
   }
-  memory.last = measure::Memory::Slot{.frame = held->second.last_processed(), .places = held->second.last_places(), .delay = result->delay};
+  if(!running) {
+    memory.last = measure::Memory::Slot{.frame = held->second.last_processed(), .places = held->second.last_places(), .delay = result->delay};
+  }
   auto header = measure_header(result.value());
   if(result->corrected) {
     add_correction(held->second.settings(), result->correction_warnings, header["measure"]);

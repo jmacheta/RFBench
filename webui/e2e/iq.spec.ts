@@ -40,7 +40,10 @@ async function open(page: Page, modulation: string): Promise<void> {
 }
 
 const tile = (page: Page) => page.locator("section.tile").first();
-const show = (page: Page, view: string) => tile(page).getByRole("combobox", { name: "View of tile 1" }).selectOption(view);
+async function show(page: Page, view: string): Promise<void> {
+  await tile(page).getByLabel("Data of tile 1").selectOption(/\|iq_/.test(view) ? "iq" : "spectrum");
+  await tile(page).getByRole("combobox", { name: "View of tile 1" }).selectOption(view);
+}
 const plot = (page: Page) => tile(page).locator(".plot-canvas");
 
 async function range(page: Page): Promise<[number, number]> {

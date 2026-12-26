@@ -387,7 +387,8 @@ One binary WebSocket message per frame:
 Header fields: `device`, `stream`, `sequence`, `settings_sequence`, `time_start` and `time` (ISO 8601 UTC),
 `device_sweep_count` (or null), `x` (`{"start", "stop", "count", "unit"}` or `{"points": [...], "unit"}`, where `count`
 is the length of `points`), `y` (same form, or null), `channels` (`[{"id", "unit", "complex"}]`), `provenance` ({id:
-value}), `info` ({id: value}), `complete`, `gap`, `uncalibrated`, `overload`, `input_warning` (present only when the
+value}), `info` ({id: value}), `complete`, `swept` (only in a running sweep: the points measured so far, the rest from
+the sweep before it or NaN; its `sequence` comes again with the whole sweep), `gap`, `uncalibrated`, `overload`, `input_warning` (present only when the
 server warns of the input level: `{"state": "near" | "over", "level": <dBm>, "max": <dBm>}` — the frame's highest level
 against the device's maximum safe input, [measurement](measurement.md#input-warning)). Each channel holds `x.count`
 values (`x.count × y.count` when `y` is given). A frame processed for one client by layer 2 also carries `measure`
@@ -396,7 +397,8 @@ values (`x.count × y.count` when `y` is given). A frame processed for one clien
 ## Delivery
 
 - A client receives frames of the devices it watches, per stream as chosen in `device.watch`:
-  - `latest` (default for `trace` streams): at most one frame waits; a newer one replaces an unsent one.
+  - `latest` (default for `trace` streams): at most one frame waits; a newer one replaces an unsent one, but a running
+    sweep never replaces a whole one.
   - `all`: up to 1024 frames and 64 MiB of encoded frames per client and stream; the oldest are dropped when either is
     exceeded (the newest stays even when it alone is larger). A jump of `sequence` shows the drop.
   - `none` (default for `iq` streams and streams computed from them): no frames.
@@ -426,6 +428,8 @@ applies to `S.spectrum` and `S.time` as to a device's trace stream):
   `iqv.*` in `provenance`, the sample rate's limits in `info`.
 - `S.demod` (channel `demod`, `x` in s) and `S.audio` (its spectrum, `x` in Hz) send frames only with a demodulation
   set; `info` carries its numbers and warnings as `demod.*` ([demodulation](measurement.md#demodulation-of-iq)).
+
+After a `measure.*` request that changes what is shown, the last sweep is sent again, processed anew, before the answer.
 
 `measure.set` replaces the client's settings of one stream (`stream`: a `trace` stream of the schema). A settings object
 that breaks a rule is refused with `bad_request` (the message says which) and the previous settings stay. Fields are

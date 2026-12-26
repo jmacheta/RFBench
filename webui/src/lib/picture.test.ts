@@ -4,7 +4,7 @@ vi.stubGlobal("window", { matchMedia: () => ({ matches: false }), devicePixelRat
 
 import type { SchemaJson } from "./panel";
 import type { CornerRow } from "./measure";
-import { markerTable, pictureFacts, pictureTimes } from "./picture";
+import { markerTable, pictureFacts, pictureTime } from "./picture";
 import { ageTicks } from "./picture_plot";
 import type { DecodedFrame } from "./protocol";
 
@@ -52,10 +52,8 @@ describe("markerTable", () => {
   });
 });
 
-it("tells a time with its offset and in UTC", () => {
-  const { local, utc } = pictureTimes("2026-12-25T18:35:50.25Z");
-  expect(utc).toBe("UTC 2026-12-25 18:35:50");
-  expect(new Date(local.replace(" ", "T").replace(" ", "").replace("−", "-")).toISOString()).toBe("2026-12-25T18:35:50.000Z");
+it("tells a time in UTC", () => {
+  expect(pictureTime("2026-12-25T18:35:50.25Z")).toBe("2026-12-25 18:35:50 UTC");
 });
 
 describe("ageTicks", () => {

@@ -8,13 +8,14 @@
   import Popup from "./Popup.svelte";
   import { outputOn } from "./lib/rail";
   import type { DeviceSession, SessionPool } from "./lib/session.svelte";
-  import { noDataText, offersOf, views, viewsFor } from "./lib/views";
+  import { dataOf, noDataText, offersOf, views, viewsFor } from "./lib/views";
   import { isStale } from "./lib/plot";
   import { viewComponents } from "./view_components";
   import type { DecodedFrame } from "./lib/protocol";
   import { measureOf } from "./lib/measure.svelte";
-  import { unsuited } from "./lib/measure";
+  import { time_defaults, unsuited } from "./lib/measure";
   import { dataKind } from "./lib/data_kind";
+  import { all_channels, tileChannels, viewFits } from "./lib/vna";
   import { csvPlan, exportFileName, processingLines, tileCsvText, touchstonePlan, touchstoneText, type CsvInput, type TouchstonePlan } from "./lib/export";
   import { downloadBlob } from "./lib/download";
   import { pictureBlob, type TilePicture } from "./lib/picture";
@@ -46,6 +47,14 @@
   const View = $derived(viewComponents[tile.view]);
   const accepted = $derived(schema !== null && stream !== undefined && viewsFor(schema, stream).some((view) => view.id === tile.view));
   const offers = $derived(schema === null ? [] : offersOf(schema));
+  const isVna = $derived(tile.view.startsWith("vna_"));
+  const channels = $derived(stream?.channels ?? []);
+  const channel = $derived.by(() => {
+    const shown = tileChannels(tile.view, tile.settings, channels);
+    return shown.length > 1 ? all_channels : (shown[0] ?? "");
+  });
+  const fitting = $derived(isVna ? offers.filter((offer) => viewFits(offer.view, channel)) : offers.filter((offer) => dataOf(offer.view) === dataOf(tile.view)));
+  const both = $derived(!isVna && new Set(offers.map((offer) => dataOf(offer.view))).size > 1);
   const plotless = $derived(schema !== null && offers.length === 0);
   const streamCount = $derived(schema?.streams?.length ?? 0);
   const computed = $derived(stream?.source === undefined ? "" : stream.id);
@@ -62,11 +71,35 @@
     if (now !== null && untrack(() => ops.onSchema(now))) {
       return;
     }
+    if (accepted && isVna && !viewFits(tile.view, channel)) {
+      ops.onPatch({ view: "vna_logmag" });
+    }
     if (schema !== null && !accepted && offers.length > 0) {
       const next = offers.find((offer) => offer.stream === tile.stream) ?? offers.find((offer) => offer.view === tile.view) ?? offers[0];
       ops.onPatch({ stream: next.stream, view: next.view });
     }
   });
+
+  function pickChannel(id: string): void {
+    ops.onPatch({ view: viewFits(tile.view, id) ? tile.view : "vna_logmag", settings: { ...tile.settings, channel: id } });
+  }
+
+  function pickData(data: string): void {
+    const next = offers.find((offer) => dataOf(offer.view) === data);
+    if (next !== undefined) {
+      ops.onPatch({ ...next, settings: {} });
+    }
+  }
+
+  /** The S-parameter stays when the format changes. */
+  function pickView(streamId: string, view: string): void {
+    ops.onPatch({ stream: streamId, view, settings: isVna && view.startsWith("vna_") ? { channel } : {} });
+    const measure = measureOf(session);
+    const time = measure.of(streamId).time_domain ?? time_defaults;
+    if (view === "vna_time" && time.mode === "off") {
+      void measure.update(streamId, { time_domain: { ...time, mode: "bandpass" } });
+    }
+  }
 
   function offerLabel(offer: { stream: string; view: string }): string {
     const view = views.find((candidate) => candidate.id === offer.view)?.label ?? offer.view;
@@ -98,7 +131,6 @@
     }
   }
 
-  const isVna = $derived(tile.view.startsWith("vna_"));
   const csvTile = $derived(tile.view === "trace" || tile.view.startsWith("iq_") || isVna);
   const touchstone = $derived<TouchstonePlan>(frame === null ? { kind: null, reason: null, reflection: "", leftOut: [] } : touchstonePlan(frame));
   const touchstoneReason = $derived(frame === null ? "no frame yet" : touchstone.kind === null ? (touchstone.reason ?? "the frame fits no kind") : "");
@@ -333,19 +365,34 @@
         </span>
       {/if}
     </span>
+    {#if isVna && !plotless}
+      <select aria-label="Channel" value={channel} onchange={(event) => pickChannel(event.currentTarget.value)}>
+        {#each channels as id (id)}
+          <option value={id}>{id.toUpperCase()}</option>
+        {/each}
+        {#if channels.length > 1}
+          <option value={all_channels}>All</option>
+        {/if}
+      </select>
+    {:else if both && !plotless}
+      <select aria-label="Data of tile {ops.index}" value={dataOf(tile.view)} onchange={(event) => pickData(event.currentTarget.value)}>
+        <option value="spectrum">Spectrum</option>
+        <option value="iq">IQ</option>
+      </select>
+    {/if}
     {#if !plotless}
     <select
       aria-label="View of tile {ops.index}"
       value={`${tile.stream}|${tile.view}`}
       onchange={(event) => {
         const [streamId, viewId] = event.currentTarget.value.split("|");
-        ops.onPatch({ stream: streamId, view: viewId, settings: {} });
+        pickView(streamId, viewId);
       }}
     >
       {#if !current}
         <option value={`${tile.stream}|${tile.view}`}>{tile.view === "" ? "No view" : tile.view}</option>
       {/if}
-      {#each offers as offer (`${offer.stream}|${offer.view}`)}
+      {#each fitting as offer (`${offer.stream}|${offer.view}`)}
         <option value={`${offer.stream}|${offer.view}`}>{offerLabel(offer)}</option>
       {/each}
     </select>
