@@ -351,7 +351,7 @@ Result<void> SimDevice::acquire_dpx(Sink &sink) {
       dpx_history.clear();
     }
     double const span = stop_hz - start_hz;
-    double const floor_dbm = noise_floor_dbm(span / 500);
+    double const floor_dbm = noise_floor_dbm(std::max(span / 500, 1.0));
     std::normal_distribution<double> noise(0.0, sample_sigma_db);
     std::vector<float> line(dpx_columns);
     for(auto column : iota(std::uint32_t{0}, dpx_columns)) {

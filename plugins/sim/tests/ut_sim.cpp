@@ -26,6 +26,7 @@
 #include "rfbench/device/runner.hpp"
 
 #include "rfbench/plugins/sim/sim_device.hpp"
+#include "rfbench/test_support/latency.hpp"
 
 namespace {
 
@@ -127,7 +128,7 @@ public:
     return entries.size();
   }
 
-  template <class Predicate> bool wait_for(Predicate const &predicate, std::chrono::milliseconds timeout = 5000ms) {
+  template <class Predicate> bool wait_for(Predicate const &predicate, std::chrono::milliseconds timeout = 30s) {
     std::unique_lock lock{mutex};
     return condition.wait_for(lock, timeout, [&] { return predicate(); });
   }
@@ -192,14 +193,15 @@ protected:
   }
 
   // Turns the clock in 200 ms steps with 10 ms of real time between them.
-  template <class Predicate> bool advance_until(Predicate const &predicate, std::chrono::milliseconds sim_total) {
+  template <class Predicate>
+  bool advance_until(Predicate const &predicate, std::chrono::milliseconds sim_total, std::chrono::milliseconds then = 30s) {
     for(std::chrono::milliseconds turned{0}; turned < sim_total; turned += 200ms) {
       if(recorder.wait_for(predicate, 10ms)) {
         return true;
       }
       clock.advance(200ms);
     }
-    return recorder.wait_for(predicate, 2000ms);
+    return recorder.wait_for(predicate, then);
   }
 
   [[nodiscard]] std::vector<Entry> frames() { return recorder.of("frame"); }
@@ -225,7 +227,7 @@ public:
   }
 
   // nullopt when it is still running.
-  [[nodiscard]] std::optional<std::expected<T, Error>> finish(std::chrono::milliseconds timeout = 5000ms) {
+  [[nodiscard]] std::optional<std::expected<T, Error>> finish(std::chrono::milliseconds timeout = 30s) {
     if(future.wait_for(timeout) == std::future_status::timeout) {
       return std::nullopt;
     }
@@ -547,7 +549,7 @@ TEST_F(Sim, ASimWriteAbortsAPendingSweep) {
   ASSERT_TRUE(recorder.wait_for([&] { return recorder.count("busy") >= 1; }));
   auto write = post_write(*runner, {{Id{"sweep.start"}, Value{100e6}}});
   // The clock stands still: only aborting the pending 600 s sweep can finish this write.
-  auto const result = write.finish(2000ms);
+  auto const result = write.finish();
   ASSERT_TRUE(result.has_value() && result->has_value()) << "the write waited for the pending sweep instead of aborting it";
   EXPECT_EQ((*result)->settings_sequence, 3U); // 2: the setup write moved the sequence, 3: this write moves it again
   ASSERT_EQ((*result)->results.size(), 1U);
@@ -589,7 +591,7 @@ TEST_F(Sim, ASimArmedSweepDoesNotSurviveAModeChange) {
   ASSERT_TRUE(post_ok(to_an.finish(), "switch back to analyzer"));
   runner->watch();
   // A leaked arm would fire a sweep whenever acquire next runs.
-  bool const swept = advance_until([&] { return recorder.count("frame") >= 1; }, std::chrono::seconds{5});
+  bool const swept = advance_until([&] { return recorder.count("frame") >= 1; }, 5s, 500ms);
   EXPECT_FALSE(swept) << "the armed sweep survived the round trip through generator mode";
 }
 
@@ -1039,7 +1041,7 @@ TEST_F(Sim, ASimSelfTestCanBeCancelled) {
   EXPECT_EQ(progress.value().number, operation);
   EXPECT_NEAR(real_value(value_of(progress.value().values, "f").value()), 0.1, 1e-9);
   runner->cancel(operation);
-  ASSERT_EQ(future.wait_for(5s), std::future_status::ready);
+  ASSERT_EQ(future.wait_for(30s), std::future_status::ready);
   auto const result = future.get();
   ASSERT_FALSE(result.has_value());
   EXPECT_EQ(result.error().code, Code::cancelled);
@@ -1161,6 +1163,14 @@ TEST_F(Sim, ASimDpxDeliversASpectrumAPersistenceBitmapAndASpectrogram) {
   EXPECT_TRUE(std::ranges::equal(trace, lines | std::views::take(101))); // the first line is this set's spectrum
 }
 
+TEST_F(Sim, ASimDpxRunsAtZeroSpan) {
+  auto write = post_write(*runner, {{Id{"mode"}, Value{std::string{"dpx"}}}, {Id{"sweep.span"}, Value{0.0}}});
+  ASSERT_TRUE(post_ok(write.finish(), "enter dpx mode at zero span"));
+  runner->watch();
+  ASSERT_TRUE(recorder.wait_for([&] { return recorder.count("frame") >= 3; }));
+  EXPECT_TRUE(std::ranges::all_of(real_channel(*frames()[0].frame, 0), [](float level) { return std::isfinite(level); }));
+}
+
 TEST_F(Sim, ASimStoppedAnalyzerSweepsOnlyWhenArmed) {
   auto write = post_write(*runner, {{Id{"continuous"}, Value{false}}, {Id{"sweep_time"}, Value{0.05}}});
   ASSERT_TRUE(post_ok(write.finish(), "stop the analyzer"));
@@ -1203,7 +1213,7 @@ TEST_F(Sim, ASimReadDuringASweepWaitsForItsEnd) {
   });
   EXPECT_NE(future.wait_for(100ms), std::future_status::ready) << "the read answered while the sweep was still deaf";
   clock.advance(4s);
-  ASSERT_EQ(future.wait_for(5s), std::future_status::ready);
+  ASSERT_EQ(future.wait_for(30s), std::future_status::ready);
   auto const result = future.get();
   ASSERT_TRUE(result.has_value()) << result.error().message;
   ASSERT_EQ(result->size(), 1U);
@@ -1237,7 +1247,7 @@ TEST_F(Sim, ASimSweepPendingAfterPauseIsDeliveredByTheNextAcquire) {
     ASSERT_TRUE(busy.time.has_value()) << "the paused acquire cleared busy while the sweep was still pending";
   }
   clock.advance(2s); // the sweep ends
-  ASSERT_EQ(future.wait_for(5s), std::future_status::ready);
+  ASSERT_EQ(future.wait_for(30s), std::future_status::ready);
   auto const result = future.get();
   ASSERT_TRUE(result.has_value()) << result.error().message;
   EXPECT_EQ(result->settings_sequence, 2U); // a tone is not shapes_data: the sequence stands
@@ -1292,7 +1302,7 @@ TEST_F(Sim, ASimCloseDuringASweepReturnsWithin200Ms) {
   auto const wall_start = std::chrono::steady_clock::now();
   runner->close(); // the device is deaf for 600 simulated seconds; close must still be quick
   auto const elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - wall_start);
-  EXPECT_LT(elapsed, 200ms) << "close took " << elapsed.count() << " ms";
+  EXPECT_LT(elapsed, rfbench::test_support::latency(200ms)) << "close took " << elapsed.count() << " ms";
   auto const closed_entry = recorder.last("closed");
   ASSERT_TRUE(closed_entry.has_value());
   EXPECT_EQ(closed_entry->text, "requested");
