@@ -42,17 +42,13 @@ std::vector<float> window_table(Window window, std::size_t count) {
 }
 
 void apply_window(std::span<std::complex<float>> samples, std::span<float const> table) {
-  std::size_t const count = std::min(samples.size(), table.size());
-  for(std::size_t const index : iota(std::size_t{0}, count)) {
+  for(std::size_t const index : iota(std::size_t{0}, samples.size())) {
     samples[index] *= table[index];
   }
 }
 
 void radix2_fft(std::span<std::complex<float>> samples) {
   std::size_t const count = samples.size();
-  if(count < 2 || (count & (count - 1)) != 0) {
-    return; // only powers of two
-  }
   for(std::size_t index = 1, mirror = 0; index < count; ++index) {
     std::size_t bit = count >> 1U;
     for(; (mirror & bit) != 0; bit >>= 1U) {
@@ -80,12 +76,7 @@ void radix2_fft(std::span<std::complex<float>> samples) {
 }
 
 void fft_shift(std::span<std::complex<float>> samples) {
-  std::size_t const count = samples.size();
-  if(count < 2 || (count & 1U) != 0) {
-    return;
-  }
-  // fft-shift
-  std::ranges::rotate(samples.begin(), samples.begin() + static_cast<long>(count / 2), samples.end());
+  std::ranges::rotate(samples.begin(), samples.begin() + static_cast<std::ptrdiff_t>(samples.size() / 2), samples.end());
 }
 
 std::vector<float> magnitude_dbfs(std::span<std::complex<float> const> spectrum, double coherent_gain) {

@@ -14,6 +14,7 @@
 #include <variant>
 #include <vector>
 
+#include "rfbench/device/contract.hpp"
 #include "rfbench/device/device.hpp"
 #include "rfbench/device/helpers.hpp"
 #include "rfbench/measure/measure.hpp"
@@ -214,7 +215,8 @@ inline std::size_t data_points(device::Channel const &channel) {
                                                 DelayAperture const &aperture);
 
 /** `levels` is the channel's format_levels; nullopt for a non-finite level. */
-[[nodiscard]] std::optional<double> point_level(device::Channel const &channel, std::size_t index, SFormat format, std::vector<double> const &levels);
+[[nodiscard]] std::optional<double> point_level(device::Channel const &channel, std::size_t index, SFormat format, std::vector<double> const &levels)
+    RFBENCH_PRE(index < data_points(channel));
 
 inline bool is_reflection_id(std::string_view id) { return id.size() == 3 && (id[0] == 's' || id[0] == 'S') && id[1] == id[2]; }
 

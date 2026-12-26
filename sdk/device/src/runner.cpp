@@ -7,10 +7,12 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <utility>
 
+#include "rfbench/device/contract.hpp"
 #include "rfbench/device/helpers.hpp"
 #include "rfbench/device/mutex.hpp"
 #include "rfbench/device/runner.hpp"
@@ -35,6 +37,34 @@ template <class T, class F> Result<T> guard_call(Id id, F &&call) {
   } catch(...) {
     return std::unexpected(Error{.code = Code::device_error, .message = "the device threw an exception", .id = std::move(id)});
   }
+}
+
+std::size_t points_of(Axis const &axis) {
+  auto const *const grid = std::get_if<Grid>(&axis.points);
+  return grid != nullptr ? grid->count : std::get<std::vector<double>>(axis.points).size();
+}
+
+// What a frame breaks of the device model, or "".
+std::string breach_of(Frame const &frame, Schema const &schema) {
+  auto const stream = std::ranges::find(schema.streams, frame.stream, &Stream::id);
+  if(stream == schema.streams.end()) {
+    return "a frame of the unknown stream " + frame.stream;
+  }
+  if(!std::ranges::equal(frame.channels, stream->channels, {}, &Channel::id)) {
+    return "a frame of " + frame.stream + " without exactly the channels of its stream";
+  }
+  std::size_t const points = points_of(frame.x) * (frame.y.has_value() ? points_of(*frame.y) : 1);
+  for(auto const &channel : frame.channels) {
+    if(std::visit([](auto const &data) { return data.size(); }, channel.data) != points) {
+      return "channel " + channel.id + " has another number of values than the axes of " + frame.stream;
+    }
+  }
+  return {};
+}
+
+std::string breach_of(WriteReport const &report, Values const &changes) {
+  return std::ranges::equal(report.results, changes, {}, &WriteResult::id, &Values::value_type::first) ? std::string{}
+                                                                                                       : "a write without one result per change";
 }
 
 } // namespace
@@ -297,7 +327,25 @@ private:
     events.busy(std::nullopt, "");
   }
 
+  // Each breach is logged once.
+  [[nodiscard]] bool kept(std::string const &breach) {
+    if(!breach.empty() && breaches.insert(breach).second) {
+      log(Level::error, "the plugin breaks the device model: " + breach);
+    }
+    RFBENCH_ASSERT(breach.empty());
+    return breach.empty();
+  }
+
+  // A schema the plugin announced and the runner did not read yet describes nothing.
+  [[nodiscard]] bool schema_holds() {
+    std::scoped_lock const lock{mutex};
+    return !schema_pending;
+  }
+
   void emit_frame(Frame frame) {
+    if(schema_holds() && !kept(breach_of(frame, held_schema))) {
+      return;
+    }
     std::shared_ptr<Frame const> shared;
     {
       Lock const lock{mutex};
@@ -423,6 +471,7 @@ private:
         }
         break;
       }
+      static_cast<void>(kept(breach_of(*result, command.changes))); // the server fills in a result that is missing
       std::uint64_t const sequence = result->settings_sequence;
       if(sequence != 0) {
         Lock const lock{mutex};
@@ -711,6 +760,7 @@ private:
   std::uint64_t current_settings_sequence RFBENCH_GUARDED_BY(mutex) = 1;
   std::map<Id, std::uint64_t> stream_sequences RFBENCH_GUARDED_BY(mutex);
   Schema held_schema; // the runner thread alone uses it
+  std::set<std::string> breaches;
 
   std::jthread runner;
   std::jthread watchdog;

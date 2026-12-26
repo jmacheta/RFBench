@@ -237,7 +237,7 @@ std::optional<Tone> find_tone(device::Frame const &frame, std::size_t channel, d
   return Tone{.peak_db = *peak, .floor_db = *middle};
 }
 
-std::vector<double> log_grid(double start, double stop, std::size_t count) {
+std::vector<double> log_grid(double start, double stop, std::size_t const count) {
   if(count < 2) {
     return {std::sqrt(start * stop)};
   }

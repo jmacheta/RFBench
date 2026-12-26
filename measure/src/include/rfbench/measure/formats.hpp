@@ -8,6 +8,7 @@
 #include <string_view>
 #include <vector>
 
+#include "rfbench/device/contract.hpp"
 #include "rfbench/device/device.hpp"
 
 // The display formats of complex points and the group delay.
@@ -114,7 +115,8 @@ struct DelayAperture {
  * @return the delay in seconds, one per point; NaN where the window holds no frequency step, empty for a real channel
  * or a size that does not match the frequency axis
  */
-[[nodiscard]] std::vector<double> group_delay(device::Channel const &channel, std::vector<double> const &freqs, DelayAperture const &aperture);
+[[nodiscard]] std::vector<double> group_delay(device::Channel const &channel, std::vector<double> const &freqs, DelayAperture const &aperture)
+    RFBENCH_PRE(aperture.value > 0);
 
 } // namespace rfbench::measure
 

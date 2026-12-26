@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "rfbench/device/contract.hpp"
 #include "rfbench/device/device.hpp"
 
 // The level calibration of a receiver that reads dB relative to full scale: dBm = dBFS + K(f, gains). Pure functions,
@@ -127,7 +128,8 @@ struct Tone {
  *
  * @return the tone, or nothing when the window holds no bin
  */
-[[nodiscard]] std::optional<Tone> find_tone(device::Frame const &frame, std::size_t channel, double at_hz, double window_hz);
+[[nodiscard]] std::optional<Tone> find_tone(device::Frame const &frame, std::size_t channel, double at_hz, double window_hz)
+    RFBENCH_PRE(window_hz >= 0);
 
 /**
  * Frequencies evenly spaced over log f, both ends included.
@@ -138,7 +140,8 @@ struct Tone {
  *
  * @return the frequencies
  */
-[[nodiscard]] std::vector<double> log_grid(double start, double stop, std::size_t count);
+[[nodiscard]] std::vector<double> log_grid(double start, double stop, std::size_t const count) RFBENCH_PRE(start > 0 && stop >= start)
+    RFBENCH_POST(grid : grid.size() == (count < 2 ? 1 : count));
 
 } // namespace rfbench::measure
 

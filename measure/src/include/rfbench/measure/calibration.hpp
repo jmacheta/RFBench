@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "rfbench/device/contract.hpp"
 #include "rfbench/device/device.hpp"
 
 // VNA error correction from electronic standards: the SOL and SOLT error terms of a set of raw sweeps, the correction of
@@ -88,14 +89,14 @@ public:
    *
    * @return the frequency in Hz
    */
-  [[nodiscard]] double start_hz() const { return frequencies.front(); }
+  [[nodiscard]] double start_hz() const RFBENCH_PRE(!frequencies.empty()) { return frequencies.front(); }
 
   /**
    * The last calibrated frequency.
    *
    * @return the frequency in Hz
    */
-  [[nodiscard]] double stop_hz() const { return frequencies.back(); }
+  [[nodiscard]] double stop_hz() const RFBENCH_PRE(!frequencies.empty()) { return frequencies.back(); }
 
   /**
    * One corrected point.
@@ -123,7 +124,7 @@ public:
 private:
   Calibration() = default;
   [[nodiscard]] std::size_t stride() const { return (2 * vna_ports.size() * vna_ports.size()) + vna_ports.size(); }
-  bool terms_at(double frequency_hz, std::span<Complex> out) const;
+  bool terms_at(double frequency_hz, std::span<Complex> out) const RFBENCH_PRE(out.size() == stride());
 
   std::vector<unsigned> vna_ports;
   std::vector<double> frequencies;

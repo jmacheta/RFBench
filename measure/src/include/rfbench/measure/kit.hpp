@@ -1,11 +1,13 @@
 #ifndef RFBENCH_MEASURE_KIT_HPP
 #define RFBENCH_MEASURE_KIT_HPP
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <optional>
 #include <vector>
 
+#include "rfbench/device/contract.hpp"
 #include "rfbench/measure/calibration.hpp"
 
 // The standards of a mechanical calibration kit: the offset-line model with a terminating polynomial that kit data
@@ -39,12 +41,13 @@ struct Kit {
  *
  * @param standard     the standard
  * @param kind         which it is
- * @param frequencies  where the model is evaluated; above 0
+ * @param frequencies  where the model is evaluated, in Hz
  *
  * @return the measured table when the standard has one, else the model's values at `frequencies`: Γ per frequency, or
  *         S11, S21, S12, S22 of a through
  */
-[[nodiscard]] Coefficient standard_coefficient(KitStandard const &standard, StandardKind kind, std::vector<double> const &frequencies);
+[[nodiscard]] Coefficient standard_coefficient(KitStandard const &standard, StandardKind kind, std::vector<double> const &frequencies)
+    RFBENCH_PRE(std::ranges::all_of(frequencies, [](double hertz) { return hertz >= 0; }));
 
 } // namespace rfbench::measure
 

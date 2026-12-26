@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "rfbench/device/contract.hpp"
 #include "rfbench/measure/iq_view.hpp"
 
 namespace rfbench::measure {
@@ -22,7 +23,8 @@ struct Demodulated {
 };
 
 /** `samples` starts with the one before the capture; `volts`: they are in V at 50 ohm, so the carrier power is in dBm. */
-[[nodiscard]] Demodulated demodulate(std::span<std::complex<float> const> samples, double rate, IqViewSpec const &spec, double bandwidth, bool volts);
+[[nodiscard]] Demodulated demodulate(std::span<std::complex<float> const> samples, double rate, IqViewSpec const &spec, double bandwidth, bool volts)
+    RFBENCH_PRE(!samples.empty() && rate > 0);
 
 } // namespace rfbench::measure
 

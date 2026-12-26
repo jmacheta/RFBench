@@ -7,6 +7,7 @@
 #include <string>
 #include <string_view>
 
+#include "rfbench/device/contract.hpp"
 #include "rfbench/device/device.hpp"
 
 // Lookups, value conversions, parameter builders and the check of a written value, for plugins and the core.
@@ -83,7 +84,8 @@ namespace rfbench::device {
  *
  * @return the start and the stop, both inside the range
  */
-[[nodiscard]] std::pair<double, double> window_around(double center, double span, double low, double high);
+[[nodiscard]] std::pair<double, double> window_around(double center, double span, double const low, double const high) RFBENCH_PRE(span >= 0 && low <= high)
+    RFBENCH_POST(window : low <= window.first && window.first <= window.second && window.second <= high);
 
 /**
  * Builds a read-write parameter; the fields not named here keep their defaults.
