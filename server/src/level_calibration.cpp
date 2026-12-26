@@ -22,16 +22,15 @@ std::string text_value(device::Values const &values, std::string const &id) {
 bool writable(device::Parameter const *parameter) { return parameter != nullptr && parameter->access != device::Access::read; }
 
 Answer import_level(std::string const &key, nlohmann::json const &params, LevelReceiver const &receiver, device::Values const &values) {
-  auto const decoded = device::value_from_json(params.value("file", nlohmann::json()), device::Type::bytes);
-  if(!decoded.has_value()) {
+  auto const bytes = file_of(params.value("file", nlohmann::json()));
+  if(!bytes.has_value()) {
     return refused("bad_request", "there is no file");
   }
-  auto const &bytes = std::get<device::Bytes>(*decoded);
-  if(bytes.size() > max_file_bytes) {
+  if(bytes->size() > max_file_bytes) {
     return refused("bad_request", "the calibration file is too large");
   }
   std::string text;
-  std::ranges::transform(bytes, std::back_inserter(text), [](std::byte byte) { return static_cast<char>(byte); });
+  std::ranges::transform(*bytes, std::back_inserter(text), [](std::byte byte) { return static_cast<char>(byte); });
   measure::LevelCalibration calibration;
   if(text.starts_with('{')) {
     auto parsed = parse_level(text);

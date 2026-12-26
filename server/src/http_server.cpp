@@ -3,6 +3,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <exception>
 #include <mutex>
 #include <set>
 #include <string>
@@ -161,7 +162,13 @@ int HttpServer::Impl::ws_data(struct mg_connection *conn, int bits, char *data, 
     client->queue->push_text({{"id", nullptr}, {"error", {{"code", "bad_request"}, {"message", "the message is not valid JSON"}}}});
     return 1;
   }
-  self->manager.request(client->id, message);
+  try {
+    self->manager.request(client->id, message);
+  } catch(std::exception const &error) { // civetweb is C: an exception that left this callback would end the server
+    logging::server_log(device::Level::error, client->id + ": a request failed: " + error.what());
+    client->queue->push_text({{"id", message.contains("id") ? message["id"] : nlohmann::json{}},
+                              {"error", {{"code", "device_error"}, {"message", "the server failed at this request"}}}});
+  }
   return 1;
 }
 

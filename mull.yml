@@ -9,3 +9,6 @@ mutators:
 includePaths:
   - .*/measure/src/.*
   - .*/sdk/device/src/.*
+  - .*/sdk/transport/src/.*
+  - .*/sdk/host/src/.*
+  - .*/server/src/.*

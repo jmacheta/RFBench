@@ -50,9 +50,14 @@ TEST(DeviceRunner, AnAcquireStartedEventComesBeforeEveryAcquireCall) {
 TEST(DeviceRunner, AWriteDuringAcquirePausesItAndEmitsValuesBeforeDone) {
   Harness harness;
   harness.acquire_loop();
+  harness.dev->schema_fn = [] {
+    Schema schema;
+    schema.parameters.push_back(Parameter{.id = "written"});
+    return schema;
+  };
   harness.dev->write_fn = [](Values const &, Progress &) -> Result<WriteReport> {
     WriteReport report;
-    report.changed = {{Id{"written"}, Value{2.0}}};
+    report.changed = {{Id{"of_the_old_mode"}, Value{1.0}}, {Id{"written"}, Value{2.0}}};
     report.settings_sequence = 5;
     return report;
   };

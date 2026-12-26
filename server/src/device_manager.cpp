@@ -354,7 +354,7 @@ std::expected<std::shared_ptr<DeviceManager::Impl::DeviceEntry>, Refusal> Device
 void DeviceManager::Impl::do_hello(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, nlohmann::json const &params,
                                    RequestLog const &log) {
   if(auto const protocol = params.find("protocol"); protocol != params.end()) {
-    if(!protocol->is_number_integer() || protocol->get<int>() != 2) {
+    if(!protocol->is_number_integer() || *protocol != 2) {
       reply_error(who, id, "unsupported", "this server speaks protocol 2", "", log);
       return;
     }

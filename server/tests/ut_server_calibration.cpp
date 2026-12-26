@@ -450,6 +450,7 @@ TEST_F(CalibrationTest, ACopyThatCannotBeKeptOrReadAndASharedModuleAreReported) 
   ASSERT_TRUE(checked);
   ASSERT_TRUE(done.contains("result")) << done.dump();
   EXPECT_EQ(code_of(call("calibration.load", {{"device", vna}, {"file", 5}})), "bad_request");
+  EXPECT_EQ(code_of(call("calibration.load", {{"device", vna}, {"file", nullptr}})), "bad_request");
   EXPECT_EQ(code_of(call("calibration.run", request({{"device", "nothing"}}))), "no_such_device");
 
   ok("calibration.save", {{"device", vna}});

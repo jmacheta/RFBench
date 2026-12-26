@@ -81,12 +81,12 @@ std::expected<Table, std::string> loss_of(nlohmann::json const &params) {
       out.emplace_back(point[0].get<double>(), point[1].get<double>());
     }
   } else if(auto const file = params.find("loss_s2p"); file != params.end()) {
-    auto const decoded = device::value_from_json(*file, device::Type::bytes);
-    if(!decoded.has_value() || std::get<device::Bytes>(*decoded).size() > max_file_bytes) {
+    auto const bytes = file_of(*file);
+    if(!bytes.has_value() || bytes->size() > max_file_bytes) {
       return std::unexpected("loss_s2p is not a file");
     }
     std::string text;
-    std::ranges::transform(std::get<device::Bytes>(*decoded), std::back_inserter(text), [](std::byte byte) { return static_cast<char>(byte); });
+    std::ranges::transform(*bytes, std::back_inserter(text), [](std::byte byte) { return static_cast<char>(byte); });
     auto const points = measure::parse_s2p(text);
     if(!points.has_value()) {
       return std::unexpected("loss_s2p: " + points.error());

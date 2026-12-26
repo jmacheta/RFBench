@@ -22,6 +22,7 @@
 #include <thread>
 #include <tuple>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include <expected>
@@ -138,6 +139,19 @@ using Answer = std::expected<nlohmann::json, Refusal>;
 
 inline std::unexpected<Refusal> refused(std::string code, std::string message) {
   return std::unexpected(Refusal{.code = std::move(code), .message = std::move(message)});
+}
+
+// The bytes of a request's file. Null converts to "no value" of any type, and is no file.
+inline std::expected<device::Bytes, std::string> file_of(nlohmann::json const &file) {
+  auto decoded = device::value_from_json(file, device::Type::bytes);
+  if(!decoded.has_value()) {
+    return std::unexpected(decoded.error().message);
+  }
+  auto *const bytes = std::get_if<device::Bytes>(&*decoded);
+  if(bytes == nullptr) {
+    return std::unexpected("there is no file");
+  }
+  return std::move(*bytes);
 }
 
 // Comma-separated, without blanks around them.

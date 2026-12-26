@@ -12,6 +12,7 @@
 #include <thread>
 #include <utility>
 
+#include "rfbench/device/helpers.hpp"
 #include "rfbench/device/runner.hpp"
 
 namespace rfbench::device {
@@ -310,7 +311,13 @@ private:
     events.frame(std::move(shared));
   }
 
+  // A write that switches the mode also changes values the new mode does not have.
+  void drop_unknown(Values &values) const {
+    std::erase_if(values, [this](auto const &item) { return find_parameter(held_schema.parameters, item.first) == nullptr; });
+  }
+
   void emit_changed(Values values, std::uint64_t settings_sequence) {
+    drop_unknown(values);
     {
       std::scoped_lock const lock{mutex};
       if(settings_sequence != 0) {
@@ -358,6 +365,9 @@ private:
     begin_call(0); // a re-read is no command of its own; operation 0 can never be cancelled
     auto result = guard_call<Schema>("", [this] { return device->schema(); });
     end_call();
+    if(result.has_value()) {
+      held_schema = *result;
+    }
     return result;
   }
 
@@ -421,6 +431,7 @@ private:
       if(result->schema_changed) {
         reread_schema();
       }
+      drop_unknown(result->changed);
       events.values(result->changed, sequence);
       if(command.done_write) {
         command.done_write(std::move(result));
@@ -699,6 +710,7 @@ private:
 
   std::uint64_t current_settings_sequence = 1;
   std::map<Id, std::uint64_t> stream_sequences;
+  Schema held_schema; // the runner thread alone uses it
 
   std::jthread runner;
   std::jthread watchdog;

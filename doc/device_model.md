@@ -590,7 +590,8 @@ Rules:
 - `cancel(op)` makes the running action's `stop_requested()` return `cancel`; a queued one gets `done` with
   `Error{Code::cancelled}` from the runner thread; otherwise nothing happens.
 - After a successful `write`: `schema(...)` if `report.schema_changed`, then
-  `values(report.changed, report.settings_sequence)`, then `done`. After a `write` error other than `disconnected` the
+  `values(report.changed, report.settings_sequence)`, then `done`. Changed values the schema has no
+  parameter for (those of the mode the write left) are dropped. After a `write` error other than `disconnected` the
   device may have taken part of it (a mode switch included): unless closing, `schema()` and `read({})`, emit
   `schema(...)`, then `done`.
 - `read` results go to `done` only; `values` events come from writes, `Sink::changed` and the reads above.

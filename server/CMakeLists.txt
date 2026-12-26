@@ -105,6 +105,15 @@ if (RFBENCH_TESTS)
       DEFINITIONS
       "RFBENCH_FUZZ_PLUGINS=\"${fuzz_plugins}\""
     )
+    rfbench_add_fuzzer(
+      session
+      LIBRARY
+      rfbench_server
+      DEPENDS
+      rfbench_fuzz_sim_module
+      DEFINITIONS
+      "RFBENCH_FUZZ_PLUGINS=\"${fuzz_plugins}\""
+    )
   endif ()
 
   # setups: librevna_thru, librevna_librecal, tinysa_lime_<dB>db, fsh_input_10db with RFBENCH_FSH_HOST

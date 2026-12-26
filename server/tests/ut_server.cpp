@@ -2033,6 +2033,7 @@ TEST_F(Server, MeasureLoadRefusesAMalformedOrMismatchedFile) {
   ASSERT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &) { return true; }).has_value());
   std::vector<nlohmann::json> const refused = {
       nlohmann::json{{"base64", "not base64!"}},
+      nlohmann::json(nullptr),
       frame_file(load_test_frame("rx", "trace[1]", "dBm")),
       frame_file(load_test_frame("spectrum", "trace[1]", "dBµV")),
       frame_file(load_test_frame("spectrum", "trace[1]", "dBm", true)),
@@ -2788,7 +2789,8 @@ TEST(ServerLogging, FrameStatisticsAreLoggedForAWatchedDevice) {
 
 TEST_F(Server, HelloWithAnUnsupportedProtocolIsRefused) {
   ClientId const client = manager->connect();
-  std::vector<nlohmann::json> const params{nlohmann::json{{"protocol", 1}}, nlohmann::json{{"protocol", "2"}}};
+  std::vector<nlohmann::json> const params{nlohmann::json{{"protocol", 1}}, nlohmann::json{{"protocol", "2"}},
+                                           nlohmann::json{{"protocol", 4294967298}}};
   int id = 0;
   for(auto const &one : params) {
     manager->request(client, request(++id, "hello", one));

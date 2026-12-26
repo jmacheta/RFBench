@@ -114,11 +114,7 @@ Parsed<device::Bytes> file_bytes(nlohmann::json const &params) {
   if(file == params.end()) {
     return std::unexpected("file is missing");
   }
-  auto const decoded = device::value_from_json(*file, device::Type::bytes);
-  if(!decoded.has_value()) {
-    return std::unexpected(decoded.error().message);
-  }
-  return std::get<device::Bytes>(decoded.value());
+  return file_of(*file);
 }
 
 measure::Settings DeviceManager::Impl::MeasureRequest::current() const {

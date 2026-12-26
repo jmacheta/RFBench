@@ -323,6 +323,7 @@ TEST_F(LevelTest, TheInputNeverGetsMoreThanTheLimit) {
   bench();
   EXPECT_EQ(code_of(call("calibration.level.run", request({{"level_dbm", 1}}))), "bad_request") << "1 dBm less 20 dB is above -20 dBm";
   EXPECT_EQ(code_of(call("calibration.level.run", request({{"loss_db", nullptr}}))), "bad_request") << "no loss given";
+  EXPECT_EQ(code_of(call("calibration.level.run", request({{"loss_db", nullptr}, {"loss_s2p", nullptr}}))), "bad_request");
 
   // Nothing is connected, so the level is raised as far as it goes: 15 dB of loss allow -5 dBm.
   std::string const operation = ok("calibration.level.run", request({{"generator", "manual"}, {"loss_db", 15}})).value("operation", std::string{});
@@ -424,6 +425,8 @@ TEST_F(LevelTest, FilesAreKeptListedRenamedImportedAndLoadedAgain) {
   EXPECT_EQ(code_of(call("calibration.level.import", named({{"name", "../x"}, {"file", bytes_of("1e7,0\n1e9,0\n")}}))), "bad_request");
   EXPECT_EQ(code_of(call("calibration.level.import", named({{"name", "bad"}, {"file", bytes_of("1e9,0\n1e7,zero\n")}}))), "bad_request");
   EXPECT_EQ(code_of(call("calibration.level.import", named({{"name", "bad"}, {"file", bytes_of("{\"format\":\"else\"}")}}))), "bad_request");
+  EXPECT_EQ(code_of(call("calibration.level.import", named({{"name", "bad"}, {"file", nullptr}}))), "bad_request");
+  EXPECT_EQ(code_of(call("calibration.level.import", named({{"name", "bad"}}))), "bad_request");
 
   ok("calibration.level.load", named({{"name", "table"}}));
   // K of each channel at its center: the table's -20 to 0 dB at 3e8 Hz.

@@ -199,11 +199,11 @@ Answer DeviceManager::Impl::calibration_clear(DeviceEntry &entry) {
 Answer DeviceManager::Impl::calibration_load(DeviceEntry &entry, nlohmann::json const &params) {
   std::string text;
   if(auto const file = params.find("file"); file != params.end()) {
-    auto const decoded = device::value_from_json(*file, device::Type::bytes);
-    if(!decoded.has_value()) {
-      return refused("bad_request", decoded.error().message);
+    auto const bytes = file_of(*file);
+    if(!bytes.has_value()) {
+      return refused("bad_request", bytes.error());
     }
-    for(std::byte const byte : std::get<device::Bytes>(decoded.value())) {
+    for(std::byte const byte : *bytes) {
       text += static_cast<char>(byte);
     }
   } else {
