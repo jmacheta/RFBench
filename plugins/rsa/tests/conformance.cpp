@@ -13,7 +13,7 @@ namespace {
 // A closed device's disconnect runs on a thread of its own, which calls the fake until it ends (rsa_device.cpp).
 void settle() {
   if(rfbench::plugins::rsa::disconnect_pending()) { // an open device would be waited for to no end
-    (void)rfbench::plugins::rsa::wait_until_released(std::chrono::seconds{5});
+    (void)rfbench::plugins::rsa::wait_until_released(std::chrono::seconds{30});
   }
 }
 

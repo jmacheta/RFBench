@@ -8,7 +8,6 @@ let running = false;
 const lost = "Connection lost. Reconnecting…";
 
 test.use({ baseURL: server.base, viewport: { width: 1920, height: 1080 } });
-test.setTimeout(30_000);
 test.beforeEach(async () => {
   await server.start();
   running = true;
@@ -71,7 +70,7 @@ test("a server that stops under the devices page: the banner, no more discovery;
 
   await server.start();
   running = true;
-  await expect(page.getByRole("alert")).toHaveCount(0, { timeout: 10_000 });
+  await expect(page.getByRole("alert")).toHaveCount(0);
   await open.click();
   await expect(page.locator(".plot-canvas").first()).toHaveAttribute("data-series", "1");
 });
@@ -87,7 +86,7 @@ test("a restarted server closed the device: the last data stay until Reconnect, 
   await expect(page.getByRole("alert")).toContainText(lost);
   await server.start();
   running = true;
-  await expect(page.getByRole("alert")).toContainText("Server restarted", { timeout: 10_000 });
+  await expect(page.getByRole("alert")).toContainText("Server restarted");
   await expect(plot).toHaveAttribute("data-series", "1");
   await page.getByRole("button", { name: "Reconnect" }).click();
   await expect(page.getByRole("heading", { name: /is not open$/ })).toBeVisible();

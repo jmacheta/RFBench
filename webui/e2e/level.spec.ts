@@ -73,7 +73,7 @@ test("a run with a generator measures, saves and calibrates the levels; the stor
   await expect(box.getByText("Tone detected")).toBeVisible();
   await box.getByRole("button", { name: "Start", exact: true }).click();
   await expect(box.getByRole("progressbar", { name: "Calibration progress" })).toBeVisible();
-  await expect(box.getByRole("img", { name: /^Correction over frequency/ })).toBeVisible({ timeout: 30_000 });
+  await expect(box.getByRole("img", { name: /^Correction over frequency/ })).toBeVisible();
   await expect(box.getByRole("status").filter({ hasText: "Saved and in use" })).toContainText("10 MHz – 1 GHz", { timeout: 120_000 });
   await box.getByLabel("Name").fill("cable");
   await box.getByRole("button", { name: "Save" }).click();

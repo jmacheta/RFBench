@@ -25,7 +25,6 @@ const test = base.extend<{ problems: string[] }>({
 });
 
 test.use({ baseURL: server.base, viewport: { width: 1920, height: 1080 } });
-test.setTimeout(60_000);
 test.beforeEach(async () => {
   await server.start();
 });
@@ -77,7 +76,7 @@ test("smoothing flattens the drawn log magnitude and the axis stays", async ({ p
   await smoothing.press("Enter");
   await expect(vna.locator("[data-trace='1'] .st")).toContainText("smoothed 100 %");
   await page.getByRole("button", { name: "Hide the device rail" }).click();
-  await expect.poll(() => drawnSpan(page), { timeout: 20_000 }).toBeLessThan(before / 2);
+  await expect.poll(() => drawnSpan(page)).toBeLessThan(before / 2);
   expect([await plot.getAttribute("data-y-min"), await plot.getAttribute("data-y-max")]).toEqual(axis);
 });
 

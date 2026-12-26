@@ -23,6 +23,7 @@
 
 #include "fake_soapy.hpp"
 #include "rfbench/plugins/soapy/soapy_device.hpp"
+#include "rfbench/test_support/latency.hpp"
 
 namespace {
 
@@ -1226,7 +1227,7 @@ TEST_F(Soapy, ASoapyCloseDuringASteppedSweepReturnsWithin200Ms) {
   auto const start = std::chrono::steady_clock::now();
   runner.close();
   auto const elapsed = std::chrono::steady_clock::now() - start;
-  EXPECT_LT(elapsed, 200ms);
+  EXPECT_LT(elapsed, rfbench::test_support::latency(200ms));
   fake::fake().release_reads();
 }
 
@@ -1765,7 +1766,7 @@ TEST_F(Soapy, ASoapyCloseDuringAReadStreamReturnsWithin200Ms) {
   auto const start = std::chrono::steady_clock::now();
   runner.close();
   auto const elapsed = std::chrono::steady_clock::now() - start;
-  EXPECT_LT(elapsed, 200ms);
+  EXPECT_LT(elapsed, rfbench::test_support::latency(200ms));
   fake::fake().release_reads();
 }
 

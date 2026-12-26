@@ -21,7 +21,6 @@ const test = base.extend<{ problems: string[] }>({
 });
 
 test.use({ baseURL: server.base, viewport: { width: 1366, height: 768 } });
-test.setTimeout(60_000);
 test.beforeEach(async () => {
   await server.start({}, ["--address", "sim:ecal"]);
 });

@@ -38,7 +38,7 @@ using rfbench::server::DeviceManager;
 using rfbench::server::SendQueue;
 namespace device = rfbench::device;
 
-constexpr auto limit = std::chrono::seconds(5);
+constexpr auto limit = std::chrono::seconds(30);
 
 struct Message {
   nlohmann::json text;
@@ -1196,6 +1196,32 @@ std::optional<nlohmann::json> wait_frame(DeviceManager &manager, ClientId const 
   return std::nullopt;
 }
 
+/** From 3 counted sweeps or more. The device is stopped, as a running one may replace the first frames before the client takes them. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): a test helper
+bool counts_anew_after_a_reset(DeviceManager &manager, ClientId const &client, std::string const &device) {
+  int id = 9000;
+  auto const ask = [&](char const *method, nlohmann::json params) {
+    params["device"] = device;
+    manager.request(client, {{"id", ++id}, {"method", method}, {"params", std::move(params)}});
+  };
+  auto const answered = [&] {
+    auto const answer = wait_answer(manager, client, id);
+    return answer.has_value() && answer->contains("result");
+  };
+  auto const run = [&](bool running) { ask("device.write", {{"changes", nlohmann::json::array({nlohmann::json::array({"continuous", running})})}}); };
+  run(false);
+  if(!answered()) {
+    return false;
+  }
+  // the frames may come before the answers: the sweep that ran at the stop, and this one
+  ask("measure.reset", {{"stream", "spectrum"}});
+  ask("device.run", {{"action", "single_sweep"}});
+  auto const anew =
+      wait_frame(manager, client, [](nlohmann::json const &head) { return head.contains("measure") && head["measure"]["count"].get<int>() < 3; });
+  run(true);
+  return answered() && anew.has_value();
+}
+
 /** One channel on a 2-point grid; two_dimensional adds a y axis of 2 rows. */
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): stream and channel are different protocol fields; a wrapper type adds noise
 device::Frame load_test_frame(device::Id const &stream, device::Id const &channel, std::string const &unit, bool two_dimensional = false) {
@@ -1267,10 +1293,7 @@ TEST_F(Server, MeasureSetSendsTheClientProcessedFramesWithItsMarkerReadouts) {
   EXPECT_NEAR(fixed["x"].get<double>(), 100e6, 20e3); // placed once on the tone, then an x marker there
 
   // Reset restarts the average.
-  manager->request(client, request(51, "measure.reset", {{"device", device}, {"stream", "spectrum"}}));
-  ASSERT_TRUE(wait_answer(*manager, client, 51).has_value());
-  EXPECT_TRUE(
-      wait_frame(*manager, client, [](nlohmann::json const &head) { return head.contains("measure") && head["measure"]["count"] == 1; }).has_value());
+  EXPECT_TRUE(counts_anew_after_a_reset(*manager, client, device));
   manager->request(client, request(52, "measure.set", {{"device", device}, {"stream", "spectrum"}}));
   ASSERT_TRUE(wait_answer(*manager, client, 52).has_value());
   EXPECT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &head) { return !head.contains("measure"); }).has_value());
@@ -2088,10 +2111,7 @@ TEST_F(Server, TwoClientsKeepTheirOwnLayer2Settings) {
   EXPECT_TRUE(wait_frame(*manager, first, held("max_hold")).has_value());
   EXPECT_TRUE(wait_frame(*manager, second, held("min_hold")).has_value());
   EXPECT_TRUE(wait_frame(*manager, plain, [](nlohmann::json const &head) { return !head.contains("measure"); }).has_value());
-  manager->request(first, request(72, "measure.reset", {{"device", device}, {"stream", "spectrum"}}));
-  ASSERT_TRUE(wait_answer(*manager, first, 72).has_value());
-  EXPECT_TRUE(
-      wait_frame(*manager, first, [](nlohmann::json const &head) { return head.contains("measure") && head["measure"]["count"] == 1; }).has_value());
+  EXPECT_TRUE(counts_anew_after_a_reset(*manager, first, device));
   auto const kept = wait_frame(*manager, second, [](nlohmann::json const &head) { return head.contains("measure"); });
   ASSERT_TRUE(kept.has_value());
   EXPECT_GE((*kept)["measure"]["count"].get<int>(), 3);
@@ -4513,7 +4533,7 @@ TEST_F(IqServer, TheSpectrumOfTheSimsIqStreamReachesTheClientWithoutTheSamples) 
 
 TEST_F(IqServer, AWatchWithoutStreamChoicesComputesNoSpectrum) {
   watch(client, device);
-  EXPECT_EQ(wait_frame_header(*manager, client, [](auto const &) { return true; }), std::nullopt);
+  EXPECT_EQ(wait_frame_header(*manager, client, [](auto const &) { return true; }, std::chrono::seconds(2)), std::nullopt);
 }
 
 TEST_F(IqServer, ANoiseMarkerReadsTheSpectrumsRbwFromItsProvenance) {

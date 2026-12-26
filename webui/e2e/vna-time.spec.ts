@@ -24,7 +24,6 @@ const test = base.extend<{ problems: string[] }>({
 });
 
 test.use({ baseURL: server.base, viewport: { width: 1920, height: 1080 } });
-test.setTimeout(60_000);
 test.beforeEach(async () => {
   await server.start();
 });
@@ -54,7 +53,7 @@ async function harmonicGrid(page: Page): Promise<void> {
     const field = page.getByLabel(label, { exact: true });
     await field.fill(value);
     await field.press("Enter");
-    await expect(field).toHaveValue(/./, { timeout: 10_000 });
+    await expect(field).toHaveValue(/./);
   }
 }
 
@@ -67,7 +66,7 @@ async function openData(page: Page): Promise<Locator> {
     await key.click();
   }
   const expand = vna.locator("[data-time-domain] .shexpand");
-  await expand.waitFor({ state: "visible", timeout: 10_000 });
+  await expand.waitFor({ state: "visible" });
   if ((await expand.getAttribute("aria-expanded")) !== "true") {
     await expand.click();
   }
@@ -104,12 +103,12 @@ test("the band-pass time domain of a harmonic grid peaks at the DUT's delay and 
   const plot = await tileView(page, "vna_time", "s21");
   // The peak is the DUT's ~3.9 ns group delay; between the lines' 120 ps and 10 ns it is neither a wrap nor the far end of the
   // range.
-  await expect(plot).toHaveAttribute("data-x-min", "0", { timeout: 20_000 });
+  await expect(plot).toHaveAttribute("data-x-min", "0");
   await expect
-    .poll(async () => Number(await plot.getAttribute("data-x-max")), { timeout: 20_000 })
+    .poll(async () => Number(await plot.getAttribute("data-x-max")))
     .toBeGreaterThan(5e-8);
   await expect
-    .poll(async () => Number(await plot.getAttribute("data-peak")), { timeout: 20_000 })
+    .poll(async () => Number(await plot.getAttribute("data-peak")))
     .toBeGreaterThan(120e-12);
   const peak = Number(await plot.getAttribute("data-peak"));
   expect(peak).toBeLessThan(10e-9);
@@ -157,10 +156,10 @@ for (const [width, height] of [[1920, 1080], [1366, 768]] as const) {
     const plot = await tileView(page, "vna_time", "s11");
     // The alias-free range 1/Δf = 100 ns.
     await expect
-      .poll(async () => Number(await plot.getAttribute("data-x-max")), { timeout: 20_000 })
+      .poll(async () => Number(await plot.getAttribute("data-x-max")))
       .toBeGreaterThan(5e-8);
     await expect
-      .poll(async () => (await plot.getAttribute("data-faults")) ?? "", { timeout: 20_000 })
+      .poll(async () => (await plot.getAttribute("data-faults")) ?? "")
       .not.toBe("");
     const peak = Number(await plot.getAttribute("data-peak"));
     await openData(page);
@@ -183,7 +182,7 @@ for (const [width, height] of [[1920, 1080], [1366, 768]] as const) {
     await tile(page, 1).getByLabel("Distance", { exact: true }).check();
     await expect(plot).toHaveAttribute("data-x-min", "0");
     await expect
-      .poll(async () => (await plot.getAttribute("data-faults")) ?? "", { timeout: 20_000 })
+      .poll(async () => (await plot.getAttribute("data-faults")) ?? "")
       .not.toBe("");
     await page.evaluate(() => (document.activeElement instanceof HTMLElement ? document.activeElement.blur() : undefined));
     await page.waitForTimeout(600); // the view repaints when it turns to distance

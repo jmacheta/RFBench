@@ -6,7 +6,6 @@ import { applyPreset, card, OwnServer, showRail } from "./helpers";
 const server = new OwnServer(18780);
 const test = base.extend({});
 test.use({ baseURL: server.base, viewport: { width: 1600, height: 900 } });
-test.setTimeout(60_000);
 test.beforeEach(async () => {
   await server.start();
 });
@@ -106,13 +105,13 @@ async function expectStill(page: Page, feed: Feed, sweeps = 12): Promise<void> {
   });
   const before = await axes(page);
   const from = feed.frames;
-  await expect.poll(() => feed.frames, { timeout: 30_000 }).toBeGreaterThan(from + sweeps);
+  await expect.poll(() => feed.frames).toBeGreaterThan(from + sweeps);
   expect(await page.evaluate(() => (window as unknown as { axisMoves: string[] }).axisMoves)).toEqual([]);
   expect(await axes(page)).toEqual(before);
 }
 
 async function fitted(page: Page, count: number): Promise<void> {
-  await expect.poll(async () => (await axes(page)).filter((line) => !line.startsWith("…")).length, { timeout: 20_000 }).toBe(count);
+  await expect.poll(async () => (await axes(page)).filter((line) => !line.startsWith("…")).length).toBe(count);
 }
 
 test("the spectrum, split plots and waterfall of a device without a reference level hold their axes", async ({ page }) => {
@@ -128,8 +127,8 @@ test("the spectrum, split plots and waterfall of a device without a reference le
   expect(Number(await plot.getAttribute("data-y-max")) - Number(await plot.getAttribute("data-y-min"))).toBeGreaterThanOrEqual(100);
   swing(feed);
   await expectStill(page, feed);
-  await expect(plot).toHaveAttribute("data-clip", /above/, { timeout: 20_000 });
-  await expect(tile(page, 2).locator(".bar")).toHaveAttribute("data-clip", /above/, { timeout: 20_000 });
+  await expect(plot).toHaveAttribute("data-clip", /above/);
+  await expect(tile(page, 2).locator(".bar")).toHaveAttribute("data-clip", /above/);
 });
 
 test("partial sweeps stand in and the axis settles once on the first complete one", async ({ page }) => {
@@ -181,7 +180,7 @@ test("every VNA view holds its axes", async ({ page }) => {
   await page.getByRole("button", { name: "Hide the device rail" }).click();
   await fitted(page, 4);
   const from = feed.frames;
-  await expect.poll(() => feed.frames, { timeout: 20_000 }).toBeGreaterThan(from + 5);
+  await expect.poll(() => feed.frames).toBeGreaterThan(from + 5);
   swing(feed);
   await expectStill(page, feed);
 });

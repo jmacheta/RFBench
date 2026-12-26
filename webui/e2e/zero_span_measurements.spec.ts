@@ -25,7 +25,6 @@ const test = base.extend<{ problems: string[] }>({
 });
 
 test.use({ baseURL: server.base, viewport: { width: 1920, height: 1080 } });
-test.setTimeout(60_000);
 test.beforeEach(async () => {
   await server.start();
 });
@@ -51,8 +50,8 @@ async function openZeroSpan(page: Page): Promise<void> {
   await sweepTime.fill("0.1 s");
   await sweepTime.press("Enter");
   const plot = page.locator('[data-stream="spectrum"]');
-  await expect(plot).toBeVisible({ timeout: 10_000 });
-  await expect(plot).toHaveAttribute("data-x-max", "0.1", { timeout: 10_000 });
+  await expect(plot).toBeVisible();
+  await expect(plot).toHaveAttribute("data-x-max", "0.1");
 }
 
 async function openMeasure(page: Page): Promise<void> {

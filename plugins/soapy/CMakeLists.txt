@@ -31,7 +31,7 @@ endif ()
 
 if (RFBENCH_TESTS)
   add_executable(rfbench_ut_soapy tests/ut_soapy.cpp)
-  target_link_libraries(rfbench_ut_soapy PRIVATE rfbench_soapy GTest::gtest_main)
+  target_link_libraries(rfbench_ut_soapy PRIVATE rfbench_soapy rfbench_test_support GTest::gtest_main)
   target_compile_definitions(rfbench_ut_soapy PRIVATE RFBENCH_UT_MODULE_SOAPY="$<TARGET_FILE:rfbench_plugin_soapy>")
   # The module-load test runs a real discovery, whose first plutosdr enumeration scans USB and the network (~1.6 s).
   gtest_discover_tests(rfbench_ut_soapy PROPERTIES TIMEOUT 60)

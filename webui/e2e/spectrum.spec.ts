@@ -23,7 +23,6 @@ const test = base.extend<{ problems: string[] }>({
 });
 
 test.use({ baseURL: server.base, viewport: { width: 1920, height: 1080 } });
-test.setTimeout(60_000);
 test.beforeEach(async () => {
   await server.start();
 });

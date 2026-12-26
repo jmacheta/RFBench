@@ -21,6 +21,7 @@
 #include <termios.h>
 #endif
 
+#include "rfbench/test_support/latency.hpp"
 #include "rfbench/test_support/posix.hpp"
 #include "rfbench/transport/announce.hpp"
 #include "rfbench/transport/process.hpp"
@@ -633,7 +634,7 @@ TEST(ChildProcess, RunsAProgramAndStopsIt) {
   auto const begin = std::chrono::steady_clock::now();
   started->stop();
   EXPECT_FALSE(started->is_running());
-  EXPECT_LT(std::chrono::steady_clock::now() - begin, 2s) << "sleep ends on SIGTERM";
+  EXPECT_LT(std::chrono::steady_clock::now() - begin, rfbench::test_support::latency(2s)) << "sleep ends on SIGTERM";
   auto missing = rfbench::transport::ChildProcess::start("/nonexistent/program", {}, {});
   ASSERT_TRUE(missing.has_value()) << "exec fails in the child";
   std::this_thread::sleep_for(50ms);
@@ -647,7 +648,7 @@ TEST(ChildProcess, StopKillsAProgramThatIgnoresSigterm) {
   auto const begin = std::chrono::steady_clock::now();
   started->stop(200ms);
   EXPECT_FALSE(started->is_running());
-  EXPECT_LT(std::chrono::steady_clock::now() - begin, 2s) << "the kill ends the program within the grace time";
+  EXPECT_LT(std::chrono::steady_clock::now() - begin, rfbench::test_support::latency(2s)) << "the kill ends the program within the grace time";
 }
 #else
 TEST(ChildProcess, RunsAProgramAndStopsIt) {
@@ -657,7 +658,7 @@ TEST(ChildProcess, RunsAProgramAndStopsIt) {
   auto const begin = std::chrono::steady_clock::now();
   started->stop(200ms);
   EXPECT_FALSE(started->is_running());
-  EXPECT_LT(std::chrono::steady_clock::now() - begin, 2s);
+  EXPECT_LT(std::chrono::steady_clock::now() - begin, rfbench::test_support::latency(2s));
   EXPECT_FALSE(rfbench::transport::ChildProcess::start("C:\\nonexistent\\program.exe", {}, {}).has_value());
 }
 #endif

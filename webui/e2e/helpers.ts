@@ -77,7 +77,7 @@ export async function tileEntry(page: Page, index: number, name: string | RegExp
       }
     }
     expect(await entry.isVisible()).toBe(true);
-  }).toPass({ timeout: 10_000 });
+  }).toPass();
   return entry;
 }
 

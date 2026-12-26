@@ -5,7 +5,6 @@ const server = new OwnServer();
 const address = "sim:analyzer";
 
 test.use({ baseURL: server.base, viewport: { width: 1920, height: 1080 } });
-test.setTimeout(30_000);
 test.beforeEach(async () => {
   await server.start();
 });

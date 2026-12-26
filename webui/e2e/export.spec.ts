@@ -23,7 +23,6 @@ const test = base.extend<{ problems: string[] }>({
 });
 
 test.use({ baseURL: server.base, viewport: { width: 1920, height: 1080 } });
-test.setTimeout(60_000);
 test.beforeEach(async () => {
   await server.start();
 });
@@ -117,14 +116,14 @@ async function stopSweep(page: Page, address: string): Promise<void> {
 /** Once its level reads as a number. */
 async function markerRow(page: Page, index: number): Promise<Locator> {
   const row = tile(page, index).getByTestId("readout-corner").locator("[data-marker]").first();
-  await expect(row.locator(".num.y")).toHaveText(/[-−]?\d/, { timeout: 10_000 });
+  await expect(row.locator(".num.y")).toHaveText(/[-−]?\d/);
   return row;
 }
 
 test("the analyzer tile exports the frame on screen as CSV: the comment block, one column per drawn trace, the x range against the plot and a value against the marker readout", async ({ page }) => {
   await openDevice(page, "sim:analyzer");
   const plot = tile(page, 1).locator(".plot-canvas");
-  await expect(plot).toHaveAttribute("data-series", "1", { timeout: 10_000 });
+  await expect(plot).toHaveAttribute("data-series", "1");
   // A spectrum tile is no VNA tile.
   await expect(tile(page, 1).getByRole("button", { name: /Export Touchstone/ })).toHaveCount(0);
   // The chain rule places the marker on the sim's tone.
@@ -160,8 +159,8 @@ test("the analyzer tile exports the frame on screen as CSV: the comment block, o
 test("a VNA tile exports the frame as CSV in the format shown and the raw data as Touchstone s1p", async ({ page }) => {
   await openDevice(page, "sim:vna?speed=5");
   const plot = tile(page, 1).locator("[data-vna-view]").first();
-  await expect(plot).toHaveAttribute("data-channels", "S11", { timeout: 10_000 });
-  await expect(plot).toHaveAttribute("data-x-min", /\d/, { timeout: 10_000 });
+  await expect(plot).toHaveAttribute("data-channels", "S11");
+  await expect(plot).toHaveAttribute("data-x-min", /\d/);
   await expect(await tileEntry(page, 1, /Export Touchstone/)).toHaveText("Touchstone (.s1p)");
   // The corner reads the marker's magnitude and phase.
   await openGroup(page, "Markers", card(page, "sim:vna?speed=5"));
@@ -204,10 +203,10 @@ test("a VNA tile exports the frame as CSV in the format shown and the raw data a
 test("the VNA tile exports s2p once all four S-parameters are measured", async ({ page }) => {
   const device = await openDevice(page, "sim:vna?speed=5");
   const button = await tileEntry(page, 1, /Export Touchstone/);
-  await expect(button).toHaveText("Touchstone (.s1p)", { timeout: 10_000 });
+  await expect(button).toHaveText("Touchstone (.s1p)");
   await writeSettings(server, device, [["s_parameters.select", "full"]]);
   // The frame's channels follow the schema: the plan turns s2p and the button names the file.
-  await expect(button).toHaveText("Touchstone (.s2p)", { timeout: 10_000 });
+  await expect(button).toHaveText("Touchstone (.s2p)");
   const [ts] = await Promise.all([page.waitForEvent("download"), button.click()]);
   expect(ts.suggestedFilename()).toMatch(/\.s2p$/);
   const lines = (await downloadText(ts)).split("\n").filter((line) => line !== "");
@@ -227,11 +226,11 @@ function pngFacts(bytes: Buffer): { width: number; height: number; perMetre: num
 
 test("the export dialog saves the chosen plots of every tab and device at the chosen size", async ({ page }) => {
   await openDevice(page, "sim:analyzer");
-  await expect(tile(page, 1).locator(".plot-canvas")).toHaveAttribute("data-series", "1", { timeout: 10_000 });
+  await expect(tile(page, 1).locator(".plot-canvas")).toHaveAttribute("data-series", "1");
   await applyPreset(page, "2 stacked");
   // the second tab, of another device
   await openDevice(page, "sim:vna?speed=5");
-  await expect(tile(page, 1).locator("[data-vna-view]").first()).toHaveAttribute("data-channels", "S11", { timeout: 10_000 });
+  await expect(tile(page, 1).locator("[data-vna-view]").first()).toHaveAttribute("data-channels", "S11");
   const dialog = page.getByRole("dialog", { name: "Export" });
   const size = dialog.getByTestId("export-size");
   const heightOf = async (): Promise<number> => Number(/× (\d+)/.exec((await size.textContent()) ?? "")?.[1] ?? 0);
@@ -243,7 +242,7 @@ test("the export dialog saves the chosen plots of every tab and device at the ch
   const mounted = await page.locator("section.tile").count();
 
   await page.getByRole("button", { name: "Export", exact: true }).click();
-  await expect(dialog.getByRole("group", { name: "Plots" }).getByRole("checkbox", { disabled: true })).toHaveCount(0, { timeout: 10_000 });
+  await expect(dialog.getByRole("group", { name: "Plots" }).getByRole("checkbox", { disabled: true })).toHaveCount(0);
   await expect(dialog.getByRole("group", { name: /^Simulated .* · / })).toHaveCount(2); // the traces by device
   const all = await save();
   expect(all.name).toMatch(/^rfbench_export_\d{8}-\d{6}\.png$/);
@@ -254,7 +253,7 @@ test("the export dialog saves the chosen plots of every tab and device at the ch
 
   // one tile: its plot alone, and the settings are kept
   await (await tileEntry(page, 1, /Export PNG/)).click();
-  await expect.poll(heightOf, { timeout: 10_000 }).toBeGreaterThan(0);
+  await expect.poll(heightOf).toBeGreaterThan(0);
   expect(await heightOf()).toBeLessThan(full.height / 2);
   const withMore = await heightOf();
   await dialog.getByRole("checkbox", { name: "Settings" }).uncheck();

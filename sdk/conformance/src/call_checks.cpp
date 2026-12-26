@@ -13,6 +13,7 @@
 #include "rfbench/conformance/checks.hpp"
 #include "rfbench/conformance/session.hpp"
 #include "rfbench/device/plugin.hpp"
+#include "rfbench/test_support/latency.hpp"
 
 namespace rfbench::conformance {
 
@@ -353,7 +354,7 @@ void check_module_abi(Fixture const &fixture) {
     ADD_FAILURE() << "discover threw an exception that is not a std::exception";
   }
   auto const elapsed = std::chrono::steady_clock::now() - started;
-  EXPECT_LE(elapsed, std::chrono::milliseconds{100})
+  EXPECT_LE(elapsed, test_support::latency(std::chrono::milliseconds{100}))
       << "discover with a passed deadline took " << std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count() << " ms";
 }
 

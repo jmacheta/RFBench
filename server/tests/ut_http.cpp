@@ -31,7 +31,7 @@ namespace {
 using rfbench::server::DeviceManager;
 using rfbench::server::HttpServer;
 
-constexpr auto limit = std::chrono::seconds(5);
+constexpr auto limit = std::chrono::seconds(30);
 
 class Http : public ::testing::Test {
 protected:
@@ -175,7 +175,7 @@ TEST_F(Http, AClientThatStopsReadingAStreamIsDisconnected) {
   silent.reads = false;
   silent.answers_pings = false;
   // About 3 s once the socket is full, how soon that is depends on the system; a send without its limit waits 30 s.
-  auto const end = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+  auto const end = std::chrono::steady_clock::now() + std::chrono::seconds(25);
   auto const left = [&log_file] {
     std::ifstream const input{log_file};
     std::ostringstream held;
@@ -188,7 +188,7 @@ TEST_F(Http, AClientThatStopsReadingAStreamIsDisconnected) {
   EXPECT_TRUE(left()) << "the server still waits for the client";
   silent.reads = true;
   silent.answers_pings = true; // only an end the server already made closes it now
-  EXPECT_TRUE(silent.wait_closed(std::chrono::seconds(2)));
+  EXPECT_TRUE(silent.wait_closed(limit));
 }
 
 // A send waits its limit for a client to take something.

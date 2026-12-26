@@ -51,7 +51,7 @@ if (RFBENCH_TESTS)
     tests/ut_measure.cpp
     tests/ut_spectrum.cpp
   )
-  target_link_libraries(rfbench_ut_measure PRIVATE rfbench_measure GTest::gtest_main)
+  target_link_libraries(rfbench_ut_measure PRIVATE rfbench_measure rfbench_test_support GTest::gtest_main)
   gtest_discover_tests(rfbench_ut_measure)
 endif ()
 

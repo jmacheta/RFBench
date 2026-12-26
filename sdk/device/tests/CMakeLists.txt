@@ -21,5 +21,5 @@ gtest_discover_tests(rfbench_ut_helpers)
 add_executable(rfbench_ut_runner ut_runner.cpp)
 # The recorder builds entries with partial designated initializers; the missing fields are the intended defaults.
 target_compile_options(rfbench_ut_runner PRIVATE $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Wno-missing-field-initializers>)
-target_link_libraries(rfbench_ut_runner PRIVATE rfbench_device GTest::gtest_main)
+target_link_libraries(rfbench_ut_runner PRIVATE rfbench_device rfbench_test_support GTest::gtest_main)
 gtest_discover_tests(rfbench_ut_runner)

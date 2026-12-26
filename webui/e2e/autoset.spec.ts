@@ -4,7 +4,6 @@ import { card, OwnServer, showRail } from "./helpers";
 const server = new OwnServer();
 
 test.use({ baseURL: server.base, viewport: { width: 1920, height: 1080 } });
-test.setTimeout(30_000);
 test.beforeEach(async () => {
   await server.start();
 });
@@ -28,7 +27,7 @@ test("Auto set finds the strongest signal, marks it and keeps the added trace", 
 
   await own.getByRole("button", { name: "Auto set" }).click();
   const status = own.getByRole("status", { name: "Operation status" });
-  await expect(status).toContainText(/Auto set: .*Hz, .* dBm/, { timeout: 15_000 });
+  await expect(status).toContainText(/Auto set: .*Hz, .* dBm/);
   const { result } = await page.evaluate(() => ({ result: document.querySelector(".operation-result")?.textContent ?? "" }));
   const found = Number(/([\d.]+) MHz/.exec(result)?.[1]);
   const plot = page.locator(".plot-canvas").first();

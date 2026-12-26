@@ -194,6 +194,7 @@ protected:
 
   // Turns the clock in 200 ms steps with 10 ms of real time between them.
   template <class Predicate>
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): simulated time, then real time
   bool advance_until(Predicate const &predicate, std::chrono::milliseconds sim_total, std::chrono::milliseconds then = 30s) {
     for(std::chrono::milliseconds turned{0}; turned < sim_total; turned += 200ms) {
       if(recorder.wait_for(predicate, 10ms)) {

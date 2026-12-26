@@ -19,6 +19,7 @@
 #include <gtest/gtest.h>
 
 #include "rfbench/measure/measure.hpp"
+#include "rfbench/test_support/latency.hpp"
 
 namespace {
 
@@ -758,7 +759,9 @@ TEST(Measure, AProcessorKeepsUpWithALargeTraceAtFrameRate) {
   }
   double const per_frame_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count() / frames;
   std::cout << "10001 points, average, 3 markers and the math: " << per_frame_ms << " ms per frame\n";
-  EXPECT_LT(per_frame_ms, 10.0); // 100 frames/s; the frame building above is counted too
+  EXPECT_LT(per_frame_ms,
+            static_cast<double>(
+                rfbench::test_support::latency(std::chrono::milliseconds{10}).count())); // 100 frames/s; the frame building above is counted too
 }
 
 // On a grid from 0 to count − 1.

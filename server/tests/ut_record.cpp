@@ -38,7 +38,7 @@ using rfbench::server::write_file;
 using Samples = std::vector<std::complex<float>>;
 using namespace std::chrono_literals;
 
-constexpr auto limit = 10s;
+constexpr auto limit = 30s;
 constexpr std::size_t block_samples = 4096;
 
 class Directory {

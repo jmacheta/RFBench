@@ -18,6 +18,7 @@
 
 #include "rfbench/conformance/suite.hpp"
 #include "rfbench/device/device.hpp"
+#include "rfbench/test_support/latency.hpp"
 
 namespace {
 
@@ -151,7 +152,7 @@ public:
       std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     if(is("slow to stop")) {
-      std::this_thread::sleep_for(std::chrono::milliseconds(150));
+      std::this_thread::sleep_for(rfbench::test_support::latency(std::chrono::milliseconds(150)));
     }
     return {};
   }

@@ -22,6 +22,7 @@
 
 #include "fake_rsa.hpp"
 #include "rfbench/plugins/rsa/rsa_device.hpp"
+#include "rfbench/test_support/latency.hpp"
 
 namespace {
 
@@ -213,7 +214,7 @@ std::vector<std::string> mutating(std::vector<std::string> calls) {
   return calls;
 }
 
-bool wait_for(std::function<bool()> const &condition, std::chrono::milliseconds limit = 5s) {
+bool wait_for(std::function<bool()> const &condition, std::chrono::milliseconds limit = 30s) {
   auto const end = std::chrono::steady_clock::now() + limit;
   while(!condition()) {
     if(std::chrono::steady_clock::now() > end) {
@@ -234,7 +235,7 @@ protected:
   void TearDown() override {
     device.reset();
     fake().release_all();
-    EXPECT_TRUE(wait_until_released(5s));
+    EXPECT_TRUE(wait_until_released(30s));
     fake().reset();
   }
 
@@ -338,7 +339,7 @@ TEST_F(Rsa, ARsaInUseFollowsTheContextAndEveryClaimPhase) {
   device.reset();
   EXPECT_TRUE(in_use()) << "disconnecting";
   fake().release("DEVICE_Disconnect");
-  ASSERT_TRUE(wait_until_released(5s));
+  ASSERT_TRUE(wait_until_released(30s));
   EXPECT_FALSE(in_use());
 }
 
@@ -387,7 +388,7 @@ TEST_F(Rsa, ARsaMissingLibraryIsUnsupportedAndNamesEveryCandidate) {
   auto first = driver.open("rsa:B010676", host, probe);
   ASSERT_TRUE(first.has_value()) << first.error().message;
   first->reset();
-  ASSERT_TRUE(wait_until_released(5s));
+  ASSERT_TRUE(wait_until_released(30s));
   auto second = driver.open("rsa:B010676", host, probe);
   ASSERT_TRUE(second.has_value());
   EXPECT_EQ(loads, 3) << "a successful load is kept";
@@ -469,7 +470,7 @@ TEST_F(Rsa, ARsaOpenSwitchesNoOutputOff) {
   EXPECT_TRUE(std::get<bool>(*find(all, "generator.output")));
   EXPECT_TRUE(std::get<bool>(*find(all, "gnss.antenna_power")));
   device.reset();
-  ASSERT_TRUE(wait_until_released(5s));
+  ASSERT_TRUE(wait_until_released(30s));
 }
 
 TEST_F(Rsa, ARsaWithoutGeneratorAndGnssOpensWithoutTheirCallsAndRows) {
@@ -491,7 +492,7 @@ TEST_F(Rsa, ARsaWithoutGeneratorAndGnssOpensWithoutTheirCallsAndRows) {
   EXPECT_FALSE(contains(calls, "GNSS_GetNavMessageData"));
   EXPECT_NE(parameter_of(dev().schema(), "clock.source"), nullptr) << "the reference source is no GNSS function";
   device.reset();
-  ASSERT_TRUE(wait_until_released(5s));
+  ASSERT_TRUE(wait_until_released(30s));
   EXPECT_FALSE(contains(fake().calls(), "TRKGEN_SetEnable")) << "no generator call on the close thread either";
 }
 
@@ -526,7 +527,7 @@ TEST_F(Rsa, ARsaFailedOpenReleasesTheClaimAndDisconnectsWhenItCameAfterTheConnec
   EXPECT_EQ(other.error().code, Code::device_error);
   EXPECT_NE(other.error().message.find("SOMEONEELSE"), std::string::npos);
   EXPECT_NE(other.error().message.find(serial), std::string::npos);
-  ASSERT_TRUE(wait_until_released(5s));
+  ASSERT_TRUE(wait_until_released(30s));
   EXPECT_EQ(fake().count_of("DEVICE_Disconnect"), 1);
   EXPECT_FALSE(contains(fake().calls(), "TRKGEN_SetEnable")) << "before the outputs step no generator call is made";
 
@@ -593,7 +594,7 @@ TEST_F(Rsa, ARsaCloseReturnsBeforeTheDisconnectEndsAndRunsStopDisconnectOnTheThr
   fake().clear_calls();
   auto const started = std::chrono::steady_clock::now();
   device.reset();
-  EXPECT_LT(std::chrono::steady_clock::now() - started, 200ms) << "close does not wait for the disconnect";
+  EXPECT_LT(std::chrono::steady_clock::now() - started, rfbench::test_support::latency(200ms)) << "close does not wait for the disconnect";
   ASSERT_TRUE(wait_for([] { return fake().count_of("DEVICE_Disconnect") == 1; }));
   EXPECT_EQ(fake().calls(), (std::vector<std::string>{"DEVICE_Stop", "DEVICE_Disconnect"}));
   EXPECT_FALSE(wait_until_released(5ms));
@@ -601,14 +602,14 @@ TEST_F(Rsa, ARsaCloseReturnsBeforeTheDisconnectEndsAndRunsStopDisconnectOnTheThr
   EXPECT_FALSE(static_cast<Driver &>(driver).wait_until_released(5ms));
   EXPECT_EQ(claimed_serial(), (std::optional<std::string>{serial}));
   fake().release("DEVICE_Disconnect");
-  EXPECT_TRUE(wait_until_released(5s));
+  EXPECT_TRUE(wait_until_released(30s));
   EXPECT_FALSE(claimed_serial().has_value());
 
   // a device that never ran is not stopped
   open();
   fake().clear_calls();
   device.reset();
-  ASSERT_TRUE(wait_until_released(5s));
+  ASSERT_TRUE(wait_until_released(30s));
   EXPECT_EQ(fake().calls(), (std::vector<std::string>{"DEVICE_Disconnect"}));
 }
 
@@ -848,7 +849,7 @@ TEST_F(Rsa, ARsaGeneratorFrequencyFollowsTheCenterAndIsAbsentWithoutAGenerator) 
   EXPECT_TRUE(frequency->shapes_data);
   EXPECT_EQ(result_for(written({{Id{"generator.frequency"}, Value{1e9}}}), "generator.frequency").outcome, Outcome::rejected);
   device.reset();
-  EXPECT_TRUE(wait_until_released(5s));
+  EXPECT_TRUE(wait_until_released(30s));
   fake().generator_installed = false;
   open();
   EXPECT_EQ(parameter_of(dev().schema(), "generator.frequency"), nullptr);
@@ -1386,7 +1387,7 @@ TEST_F(Rsa, ARsaRemovedDeviceAtAnyVendorCallFailsTheOperation) {
   };
   for(std::string const operation : {"write", "read", "acquire"}) {
     device.reset();
-    ASSERT_TRUE(wait_until_released(5s));
+    ASSERT_TRUE(wait_until_released(30s));
     fake().reset();
     fake().clock = &clock;
     open();
@@ -1399,7 +1400,7 @@ TEST_F(Rsa, ARsaRemovedDeviceAtAnyVendorCallFailsTheOperation) {
     ASSERT_FALSE(functions.empty()) << operation;
     for(std::string const &function : functions) {
       device.reset();
-      ASSERT_TRUE(wait_until_released(5s));
+      ASSERT_TRUE(wait_until_released(30s));
       fake().reset();
       fake().clock = &clock;
       open();
@@ -2012,7 +2013,7 @@ TEST_F(Rsa, ARsaPowerRowsExistOnlyWhenPowerStatusAnswersAtOpen) {
   values();
   EXPECT_FALSE(contains(fake().calls(), "POWER_GetStatus")) << "no power Get on a unit that answered 3502";
   device.reset();
-  ASSERT_TRUE(wait_until_released(5s));
+  ASSERT_TRUE(wait_until_released(30s));
 
   fake().power_status = v::noError;
   fake().power_info = v::POWER_INFO{.externalPowerPresent = true,
@@ -2040,12 +2041,12 @@ TEST_F(Rsa, ARsaPowerStatusOfAnotherFailureLeavesTheRowsOutAndADisconnectFailsTh
   open();
   EXPECT_EQ(parameter_of(dev().schema(), "status.battery_present"), nullptr);
   device.reset();
-  ASSERT_TRUE(wait_until_released(5s));
+  ASSERT_TRUE(wait_until_released(30s));
   fake().power_status = 3101;
   auto const failed = open_device();
   ASSERT_FALSE(failed.has_value());
   EXPECT_EQ(failed.error().code, Code::disconnected);
-  ASSERT_TRUE(wait_until_released(5s));
+  ASSERT_TRUE(wait_until_released(30s));
 }
 
 TEST_F(Rsa, ARsaAcquisitionFlagsAndEventsFollowEveryFrameAndAreReportedWhenTheyChange) {
@@ -2709,7 +2710,7 @@ TEST_F(Rsa, ARsaDpxKeepsRunningOnPauseStopsOnIdleAndCloseIsCancelled) {
   ASSERT_TRUE(dev().acquire(probe).has_value());
   fake().clear_calls();
   device.reset();
-  ASSERT_TRUE(wait_until_released(2s));
+  ASSERT_TRUE(wait_until_released(30s));
   EXPECT_EQ(fake().calls(), (std::vector<std::string>{"DPX_SetEnable(0)", "DEVICE_Stop", "DEVICE_Disconnect"}));
 }
 

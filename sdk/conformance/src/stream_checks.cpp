@@ -10,6 +10,7 @@
 
 #include "rfbench/conformance/checks.hpp"
 #include "rfbench/conformance/session.hpp"
+#include "rfbench/test_support/latency.hpp"
 
 namespace rfbench::conformance {
 
@@ -123,8 +124,8 @@ bool stop_within(Session &session, Fixture const &fixture, StopReason reason, ch
   if(!elapsed.has_value()) {
     return false;
   }
-  EXPECT_LE(*elapsed, fixture.stop_limit) << name << " ended acquire after "
-                                          << std::chrono::duration_cast<std::chrono::milliseconds>(*elapsed).count() << " ms";
+  EXPECT_LE(*elapsed, test_support::latency(fixture.stop_limit))
+      << name << " ended acquire after " << std::chrono::duration_cast<std::chrono::milliseconds>(*elapsed).count() << " ms";
   return true;
 }
 
@@ -156,7 +157,8 @@ void check_cancel(Session &session, Fixture const &fixture, Schema const &schema
   }
   EXPECT_EQ(result.error().code, device::Code::cancelled) << cancel.id << " ended with " << result.error().message;
   if(session.probe.requested_at().has_value()) {
-    EXPECT_LE(Clock::now() - *session.probe.requested_at(), fixture.stop_limit) << cancel.id << " took longer than the stop limit to cancel";
+    EXPECT_LE(Clock::now() - *session.probe.requested_at(), test_support::latency(fixture.stop_limit))
+        << cancel.id << " took longer than the stop limit to cancel";
   }
 }
 

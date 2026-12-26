@@ -42,7 +42,7 @@ using rfbench::server::DeviceManager;
 namespace device = rfbench::device;
 using nlohmann::json;
 
-constexpr auto limit = std::chrono::seconds(10);
+constexpr auto limit = std::chrono::seconds(30);
 
 class CalibrationTest : public ::testing::Test {
 protected:

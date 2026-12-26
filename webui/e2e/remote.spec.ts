@@ -12,6 +12,7 @@ const relay = new OwnServer(18220);
 let plugins = "";
 
 test.use({ baseURL: relay.base });
+
 const named = () => ({ RFBENCH_REMOTES: `127.0.0.1:${origin.port}` });
 const searching = () => ({ RFBENCH_DISCOVERY: `127.0.0.1:${origin.port}` });
 test.beforeEach(async () => {

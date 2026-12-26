@@ -2,7 +2,6 @@ import { expect, test, type Page } from "@playwright/test";
 import { applyPreset, openSim, showRail, tileEntry } from "./helpers";
 
 test.use({ viewport: { width: 1600, height: 900 } });
-test.setTimeout(30_000);
 
 const widthOf = async (page: Page, selector: string, at = 0): Promise<number> => (await page.locator(selector).nth(at).boundingBox())!.width;
 

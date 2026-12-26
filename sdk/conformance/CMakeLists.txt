@@ -30,7 +30,7 @@ target_compile_definitions(rfbench_conformance PRIVATE RFBENCH_GOLDEN_DIR="${PRO
 target_link_libraries(rfbench_conformance PUBLIC rfbench_device GTest::gtest nlohmann_json::nlohmann_json PRIVATE rfbench_test_support)
 if (RFBENCH_TESTS)
   add_executable(rfbench_ut_conformance tests/ut_conformance.cpp)
-  target_link_libraries(rfbench_ut_conformance PRIVATE rfbench_conformance GTest::gtest_main)
+  target_link_libraries(rfbench_ut_conformance PRIVATE rfbench_conformance rfbench_test_support GTest::gtest_main)
   # The two module_abi cases load the device tests' modules.
   target_compile_definitions(
     rfbench_ut_conformance PRIVATE RFBENCH_UT_MODULE_OK="$<TARGET_FILE:rfbench_plugin_abi_ok>"

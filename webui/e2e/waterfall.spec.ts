@@ -39,12 +39,12 @@ async function colorCount(canvas: Locator): Promise<number> {
 test("the waterfall switch shows the canvas, fills it with rows, hides it and is remembered", async ({ page }) => {
   await openSim(page);
   const plot = page.locator('[data-stream="spectrum"]');
-  await expect(plot).toBeVisible({ timeout: 10_000 });
+  await expect(plot).toBeVisible();
   const canvas = page.locator('canvas[data-waterfall="spectrum"]');
   await expect(canvas).toHaveCount(0);
   await showWaterfall(page);
   await expect(canvas).toBeVisible();
-  await expect.poll(async () => Number((await canvas.getAttribute("data-rows")) ?? 0), { timeout: 10_000 }).toBeGreaterThan(5);
+  await expect.poll(async () => Number((await canvas.getAttribute("data-rows")) ?? 0)).toBeGreaterThan(5);
   const colors = await canvas.evaluate((el: HTMLCanvasElement) => {
     const data = el.getContext("2d")!.getImageData(0, 0, el.width, 5).data;
     return new Set(new Uint32Array(data.buffer)).size;
@@ -58,7 +58,7 @@ test("the waterfall switch shows the canvas, fills it with rows, hides it and is
   expect(aligned[0]).toBeLessThanOrEqual(1);
   expect(aligned[1]).toBeLessThanOrEqual(1);
   await page.reload();
-  await expect(page.locator('canvas[data-waterfall="spectrum"]')).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator('canvas[data-waterfall="spectrum"]')).toBeVisible();
   await hideWaterfall(page);
   await expect(page.locator('canvas[data-waterfall="spectrum"]')).toHaveCount(0);
 });
@@ -78,20 +78,19 @@ test("a window change clears the waterfall", async ({ page }) => {
   await span.fill("20000000 Hz");
   await span.press("Enter");
   const plot = page.locator('[data-stream="spectrum"]');
-  await expect(plot).toHaveAttribute("data-x-min", /./, { timeout: 10_000 });
+  await expect(plot).toHaveAttribute("data-x-min", /./);
   await showWaterfall(page);
   const canvas = page.locator('canvas[data-waterfall="spectrum"]');
-  await expect.poll(async () => Number((await canvas.getAttribute("data-rows")) ?? 0), { timeout: 10_000 }).toBeGreaterThan(5);
+  await expect.poll(async () => Number((await canvas.getAttribute("data-rows")) ?? 0)).toBeGreaterThan(5);
   const clears = Number(await canvas.getAttribute("data-clears"));
   await span.fill("40000000 Hz");
   await span.press("Enter");
-  await expect(plot).toHaveAttribute("data-x-min", "78", { timeout: 10_000 });
-  await expect.poll(async () => Number(await canvas.getAttribute("data-clears")), { timeout: 10_000 }).toBeGreaterThan(clears);
+  await expect(plot).toHaveAttribute("data-x-min", "78");
+  await expect.poll(async () => Number(await canvas.getAttribute("data-clears"))).toBeGreaterThan(clears);
   await hideWaterfall(page);
 });
 
 test("screenshots of the plot with the waterfall on, light and dark", async ({ page }) => {
-  test.setTimeout(30_000); // two schemes, each waiting for more than 100 sweeps to arrive
   for (const scheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme: scheme });
     await openSim(page);
@@ -99,7 +98,7 @@ test("screenshots of the plot with the waterfall on, light and dark", async ({ p
     await showWaterfall(page);
     await page.keyboard.press("Escape");
     const canvas = page.locator('canvas[data-waterfall="spectrum"]');
-    await expect.poll(async () => Number((await canvas.getAttribute("data-rows")) ?? 0), { timeout: 10_000 }).toBeGreaterThan(100);
+    await expect.poll(async () => Number((await canvas.getAttribute("data-rows")) ?? 0)).toBeGreaterThan(100);
     await page.screenshot({ path: `test-results/waterfall-${scheme}.png` });
     await hideWaterfall(page);
   }
@@ -127,14 +126,14 @@ test("the Display popup of a waterfall tile sets its rows, palette and scale, an
   await expect.poll(() => canvas.evaluate((el: HTMLCanvasElement) => el.height)).toBe(80);
   await expect(page.locator("section.tile .bar").first()).toContainText("−90");
   // Gray rows: every pixel has equal red, green and blue.
-  await expect.poll(async () => Number((await canvas.getAttribute("data-rows")) ?? 0), { timeout: 10_000 }).toBeGreaterThan(3);
+  await expect.poll(async () => Number((await canvas.getAttribute("data-rows")) ?? 0)).toBeGreaterThan(3);
   const gray = await canvas.evaluate((el: HTMLCanvasElement) => {
     const data = el.getContext("2d")!.getImageData(0, 0, el.width, 1).data;
     return Array.from({ length: el.width }, (_, index) => data[4 * index] === data[4 * index + 1] && data[4 * index] === data[4 * index + 2]).every(Boolean);
   });
   expect(gray).toBe(true);
   await page.reload();
-  await expect(canvas).toBeVisible({ timeout: 10_000 });
+  await expect(canvas).toBeVisible();
   expect(await canvas.evaluate((el: HTMLCanvasElement) => el.height)).toBe(80);
   await page.getByRole("button", { name: "Display" }).click();
   await expect(page.getByLabel("Palette")).toHaveValue("gray");
@@ -151,7 +150,7 @@ test("a multi-channel stream stacks one waterfall per channel, labelled, with a 
   try {
     const first = page.locator('canvas[data-waterfall="spectrum"][data-channel="trace[1]"]');
     const second = page.locator('canvas[data-waterfall="spectrum"][data-channel="trace[2]"]');
-    await expect(second).toBeVisible({ timeout: 10_000 });
+    await expect(second).toBeVisible();
     await expect(first).toBeVisible();
     // As the trace legend names them, at equal heights.
     await expect(page.locator(".wf-label")).toHaveText(["Trace 1", "Trace 2"]);
@@ -162,12 +161,12 @@ test("a multi-channel stream stacks one waterfall per channel, labelled, with a 
     // Too short for both waterfalls: each keeps its minimum height and the tile scrolls.
     await page.setViewportSize({ width: 1280, height: 540 });
     await expect
-      .poll(async () => page.locator(".stack").evaluate((el: HTMLElement) => el.scrollHeight - el.clientHeight), { timeout: 5_000 })
+      .poll(async () => page.locator(".stack").evaluate((el: HTMLElement) => el.scrollHeight - el.clientHeight))
       .toBeGreaterThan(0);
     const blockHeight = await page.locator(".wf-block").first().evaluate((el: HTMLElement) => el.getBoundingClientRect().height);
     expect(blockHeight).toBeGreaterThanOrEqual(waterfall_min_height - 1);
     await page.setViewportSize({ width: 1280, height: 720 });
-    await expect.poll(async () => Number((await second.getAttribute("data-rows")) ?? 0), { timeout: 10_000 }).toBeGreaterThan(30);
+    await expect.poll(async () => Number((await second.getAttribute("data-rows")) ?? 0)).toBeGreaterThan(30);
     expect(await colorCount(first)).toBeGreaterThan(1);
     expect(await colorCount(second)).toBeGreaterThan(1);
     await second.scrollIntoViewIfNeeded();
@@ -187,7 +186,7 @@ test("a multi-channel stream stacks one waterfall per channel, labelled, with a 
         const before = Number((await second.getAttribute("data-rows")) ?? -1);
         await page.waitForTimeout(250);
         return Number((await second.getAttribute("data-rows")) ?? -1) === before && before > 0;
-      }, { timeout: 10_000 })
+      })
       .toBe(true);
     await second.scrollIntoViewIfNeeded();
     const box2 = (await second.boundingBox()) ?? { x: 0, y: 0, width: 0, height: 0 };
@@ -206,7 +205,7 @@ test("a multi-channel stream stacks one waterfall per channel, labelled, with a 
     expect(levelAfter).toBe(levelBefore);
     await writeSettings(page, device, [["continuous", true]]);
     await writeSettings(page, device, [["trace[2].enabled", false]]);
-    await expect(second).toHaveCount(0, { timeout: 10_000 });
+    await expect(second).toHaveCount(0);
     await expect(page.locator(".wf-label")).toHaveCount(0);
     await hideWaterfall(page);
   } finally {
@@ -221,7 +220,7 @@ test("the cursor readout names the true level of a pixel clamped outside the sca
   await showWaterfall(page);
   await page.keyboard.press("Escape"); // the rail's overlay would cover the tile's Display button
   const canvas = page.locator('canvas[data-waterfall="spectrum"]');
-  await expect.poll(async () => Number((await canvas.getAttribute("data-rows")) ?? 0), { timeout: 10_000 }).toBeGreaterThan(30);
+  await expect.poll(async () => Number((await canvas.getAttribute("data-rows")) ?? 0)).toBeGreaterThan(30);
   await page.getByRole("button", { name: "Display" }).click();
   const popup = page.getByRole("group", { name: "Waterfall display settings" });
   await popup.getByLabel("Follow level axis").uncheck();
@@ -233,7 +232,7 @@ test("the cursor readout names the true level of a pixel clamped outside the sca
   const rowsAtCeiling = Number((await canvas.getAttribute("data-rows")) ?? 0);
   if (rowsAtCeiling <= 297) {
     await expect
-      .poll(async () => Number((await canvas.getAttribute("data-rows")) ?? 0) >= rowsAtCeiling + 3, { timeout: 5_000 })
+      .poll(async () => Number((await canvas.getAttribute("data-rows")) ?? 0) >= rowsAtCeiling + 3)
       .toBe(true);
   }
   // The true level of that pixel, not the floor's.
@@ -247,7 +246,6 @@ test("the cursor readout names the true level of a pixel clamped outside the sca
 });
 
 test("screenshots of the multi-channel waterfall, light and dark", async ({ page }) => {
-  test.setTimeout(30_000); // two schemes, each waiting for more than 100 sweeps to arrive
   for (const scheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme: scheme });
     await openSim(page);
@@ -258,7 +256,7 @@ test("screenshots of the multi-channel waterfall, light and dark", async ({ page
     try {
       await page.keyboard.press("Escape");
       const second = page.locator('canvas[data-waterfall="spectrum"][data-channel="trace[2]"]');
-      await expect.poll(async () => Number((await second.getAttribute("data-rows")) ?? 0), { timeout: 10_000 }).toBeGreaterThan(100);
+      await expect.poll(async () => Number((await second.getAttribute("data-rows")) ?? 0)).toBeGreaterThan(100);
       await page.screenshot({ path: `test-results/waterfall-channels-${scheme}.png` });
     } finally {
       await hideWaterfall(page).catch(() => {});

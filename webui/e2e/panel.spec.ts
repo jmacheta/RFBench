@@ -18,7 +18,7 @@ test("snaps an RBW outside the ladder to the nearest step and the auto switch ma
   await rbw.fill("4000 Hz");
   await rbw.press("Enter");
   // 4 kHz is no ladder step.
-  await expect(rbw).toHaveValue("3", { timeout: 10_000 });
+  await expect(rbw).toHaveValue("3");
   expect((await boxOf(page, "RBW")).unit).toBe("kHz");
   // The value is not asserted: the device recomputes it from the window.
   await auto.click();
@@ -40,14 +40,14 @@ test("a span write with RBW auto on shows the recomputed RBW in the field", asyn
   await span.press("Enter");
   await openGroup(page, "Bandwidth");
   // 2 MHz / 500 is 4 kHz, and the ladder's nearest is 3 kHz.
-  await expect(page.getByLabel("RBW", { exact: true })).toHaveValue("3", { timeout: 10_000 });
+  await expect(page.getByLabel("RBW", { exact: true })).toHaveValue("3");
   expect((await boxOf(page, "RBW")).unit).toBe("kHz");
   // The specs that follow keep the default window: back to 20 MHz.
   await openGroup(page, "Frequency");
   await span.fill("20M");
   await span.press("Enter");
   await openGroup(page, "Bandwidth");
-  await expect(page.getByLabel("RBW", { exact: true })).toHaveValue("30", { timeout: 10_000 });
+  await expect(page.getByLabel("RBW", { exact: true })).toHaveValue("30");
   expect((await boxOf(page, "RBW")).unit).toBe("kHz");
 });
 
@@ -58,7 +58,7 @@ test("a lowercase g prefix reads as giga and the Stop field shows the read-back"
   await stop.fill("1g");
   await stop.press("Enter");
   // g and G are giga.
-  await expect(stop).toHaveValue("1", { timeout: 10_000 });
+  await expect(stop).toHaveValue("1");
   expect((await boxOf(page, "Stop")).unit).toBe("GHz");
   // The specs that follow keep the span: back to the default 88–108 MHz.
   await stop.fill("108M");
@@ -72,7 +72,7 @@ test("an SI entry with a decimal comma reads back in the shortest exact unit", a
   // Decimal comma and prefix.
   await center.fill("1,1g");
   await center.press("Enter");
-  await expect(center).toHaveValue("1.1", { timeout: 10_000 });
+  await expect(center).toHaveValue("1.1");
   expect((await boxOf(page, "Center")).unit).toBe("GHz");
   // The value the SI-prefix test left.
   await center.fill("100M");
@@ -161,7 +161,7 @@ test("a number field takes an SI prefix and sends the number it stands for", asy
   const center = page.getByLabel("Center", { exact: true });
   await center.fill("100M");
   await center.press("Enter");
-  await expect(center).toHaveValue("100", { timeout: 10_000 });
+  await expect(center).toHaveValue("100");
   expect((await boxOf(page, "Center")).unit).toBe("MHz");
   const sent = await page.evaluate(() => {
     const holder = window as unknown as { sentTexts: string[] };
@@ -262,12 +262,12 @@ test("a second context sees the first's changes and writes too", async ({ browse
   const toneA = pageA.getByLabel("Tone frequency", { exact: true });
   await toneA.fill("101000000 Hz");
   await toneA.press("Enter");
-  await expect(toneA).toHaveValue("101", { timeout: 5000 });
+  await expect(toneA).toHaveValue("101");
   expect((await boxOf(pageA, "Tone frequency")).unit).toBe("MHz");
-  await expect(toneB).toHaveValue("101", { timeout: 5000 });
+  await expect(toneB).toHaveValue("101");
   await toneB.fill("102000000 Hz");
   await toneB.press("Enter");
-  await expect(toneA).toHaveValue("102", { timeout: 5000 });
+  await expect(toneA).toHaveValue("102");
 
   await contextA.close();
   await contextB.close();

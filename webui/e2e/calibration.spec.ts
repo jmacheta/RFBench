@@ -27,7 +27,6 @@ const test = base.extend<{ problems: string[] }>({
 });
 
 test.use({ baseURL: server.base, viewport: { width: 1280, height: 800 } });
-test.setTimeout(60_000);
 test.beforeEach(async () => {
   data = mkdtempSync(join(tmpdir(), "rfbench-cal-"));
   process.env.XDG_DATA_HOME = data;

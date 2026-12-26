@@ -56,6 +56,8 @@
 
 - Every new behavior has a unit test that fails when it breaks: break it once, see the test fail, restore. Plugins test
   against recorded sessions.
+- CI is slow and stalls: wait for a condition, up to 30 s, never for a time; bound a latency with `test_support::latency()`;
+  never wait for one frame of a running stream, as newer frames replace it.
 - Tests use the device's own resources, terminated inputs or a named setup, never signals from the air.
 - Hardware tests follow [the bench rules](hardware_bench.md).
 - A test name says what is expected: `ATinySaScanOfTwoMinutesReportsBusyUntilItsEnd`.

@@ -4,7 +4,6 @@ import { applyPreset, boxOf, card, openGroup, openSim, pickTileDevice, showRail,
 // A tile press hides the rail, so the specs show it again (☰) before they touch a card.
 
 test.use({ viewport: { width: 1920, height: 1080 } });
-test.setTimeout(30_000);
 
 const tiles = (page: Page) => page.locator("section.tile");
 

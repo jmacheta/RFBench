@@ -23,7 +23,6 @@ const test = base.extend<{ problems: string[] }>({
 });
 
 test.use({ baseURL: server.base, viewport: { width: 1920, height: 1080 } });
-test.setTimeout(60_000);
 test.beforeEach(async () => {
   await server.start();
 });
@@ -51,9 +50,9 @@ test("the sim analyzer in zero span shows a time axis and a marker reads seconds
   await sweepTime.fill("0.1 s");
   await sweepTime.press("Enter");
   const plot = page.locator('[data-stream="spectrum"]');
-  await expect(plot).toBeVisible({ timeout: 10_000 });
-  await expect(plot).toHaveAttribute("data-x-min", "0", { timeout: 10_000 });
-  await expect(plot).toHaveAttribute("data-x-max", "0.1", { timeout: 10_000 });
+  await expect(plot).toBeVisible();
+  await expect(plot).toHaveAttribute("data-x-min", "0");
+  await expect(plot).toHaveAttribute("data-x-max", "0.1");
   await card(page, address).getByRole("button", { name: "Markers", exact: true }).click();
   await expect(page.getByRole("group", { name: "Markers" })).toBeVisible();
   await page.getByRole("button", { name: "Add marker" }).click();

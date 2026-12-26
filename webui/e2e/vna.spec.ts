@@ -22,7 +22,6 @@ const test = base.extend<{ problems: string[] }>({
 });
 
 test.use({ baseURL: server.base, viewport: { width: 1920, height: 1080 } });
-test.setTimeout(60_000);
 test.beforeEach(async () => {
   await server.start();
 });
@@ -103,7 +102,7 @@ test("the S-parameter stays when the view changes, and only views that fit it ar
   await view.selectOption("s_parameters|vna_phase");
   await expect(tile(page, 4).locator("[data-vna-view]")).toHaveAttribute("data-channels", "S21");
   await view.selectOption("s_parameters|vna_time");
-  await expect(tile(page, 4).locator("[data-vna-view]")).toHaveAttribute("data-peak", /^[^0]/, { timeout: 15_000 });
+  await expect(tile(page, 4).locator("[data-vna-view]")).toHaveAttribute("data-peak", /^[^0]/);
   await tile(page, 4).getByLabel("Channel").selectOption("s11");
   await expect(view.locator("option", { hasText: "VSWR" })).toHaveCount(1);
 });

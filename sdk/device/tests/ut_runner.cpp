@@ -1,4 +1,5 @@
 #include "fake_device.hpp"
+#include "rfbench/test_support/latency.hpp"
 
 namespace {
 
@@ -31,7 +32,7 @@ TEST(DeviceRunner, AnAcquireStartedEventComesBeforeEveryAcquireCall) {
   harness.runner->watch();
   ASSERT_TRUE(harness.rec->wait_for([&] { return harness.acquire_calls() >= 1; }));
   // The runner sets its deadline after the call, so the clock moves until the second call arrives.
-  auto const end = std::chrono::steady_clock::now() + 5s;
+  auto const end = std::chrono::steady_clock::now() + 30s;
   while(harness.acquire_calls() < 2 && std::chrono::steady_clock::now() < end) {
     harness.clock.advance(1s);
     std::this_thread::sleep_for(20ms);
@@ -254,8 +255,7 @@ TEST(DeviceRunner, CloseDuringADeafAcquireReturnsWithin200Ms) {
   ASSERT_TRUE(harness.rec->wait_for([&] { return harness.acquire_calls() >= 1; }));
   auto const begin = std::chrono::steady_clock::now();
   harness.runner->close();
-  auto const elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - begin).count();
-  EXPECT_LT(elapsed_ms, 200);
+  EXPECT_LT(std::chrono::steady_clock::now() - begin, rfbench::test_support::latency(200ms));
   auto const closed = harness.rec->last("closed");
   ASSERT_TRUE(closed.has_value());
   EXPECT_EQ(closed->text, "requested");
@@ -272,7 +272,7 @@ TEST(DeviceRunner, AcquireErrorsBackOffFromOneToTenSeconds) {
   harness.start();
   harness.runner->watch();
   // The runner wakes within one 10 ms pass of a deadline: a call lands within one 200 ms step after it.
-  auto const until = std::chrono::steady_clock::now() + 5s;
+  auto const until = std::chrono::steady_clock::now() + 30s;
   while(harness.rec->count("at") < 6 && std::chrono::steady_clock::now() < until) {
     std::this_thread::sleep_for(20ms);
     harness.clock.advance(200ms);

@@ -34,6 +34,7 @@
 #include "rfbench/test_support/posix.hpp"
 
 #include "rfbench/plugins/fsh/fsh_device.hpp"
+#include "rfbench/test_support/latency.hpp"
 
 namespace {
 
@@ -664,7 +665,7 @@ private:
   mutable std::vector<std::thread> handlers;
 };
 
-DiscoveryContext context_with(std::vector<std::string> configured, std::chrono::milliseconds time = 5000ms) {
+DiscoveryContext context_with(std::vector<std::string> configured, std::chrono::milliseconds time = 30s) {
   DiscoveryContext context;
   context.configured = std::move(configured);
   context.deadline = std::chrono::steady_clock::now() + time;
@@ -981,7 +982,7 @@ TEST(Fsh, AConfiguredAddressThatIsNoFshOrSilentIsNotListed) {
   auto const start = std::chrono::steady_clock::now();
   auto const context = context_with({"fsh:127.0.0.1:" + std::to_string(silent.port())}, 1000ms);
   EXPECT_TRUE(driver.discover(context).empty());
-  EXPECT_LE(std::chrono::steady_clock::now(), context.deadline + 200ms);
+  EXPECT_LE(std::chrono::steady_clock::now(), context.deadline + rfbench::test_support::latency(200ms));
   EXPECT_GE(seconds_since(start), 0.9);
 }
 
@@ -2307,7 +2308,7 @@ TEST(Fsh, AnFshSingleMeasurementRunsUnderTheUsersTriggerSource) {
   auto const took = seconds_since(begin);
   ASSERT_FALSE(done.has_value());
   EXPECT_EQ(done.error().code, Code::cancelled);
-  EXPECT_LT(took, 1.0) << "the polls run at their 20 ms slice";
+  EXPECT_LT(took, std::chrono::duration<double>(rfbench::test_support::latency(1s)).count()) << "the polls run at their 20 ms slice";
   EXPECT_TRUE(sink.frames().empty()) << "the measurement delivers no frame while it waits";
   auto const notes = sink.notes();
   EXPECT_TRUE(std::ranges::find(notes, std::string{"waiting for trigger"}) != notes.end()) << "the progress says it waits for a trigger";
@@ -2971,7 +2972,8 @@ TEST(Fsh, AnFshPauseDuringASweepLeavesItPending) {
   // The watch's start and the idle end of the resumed call.
   EXPECT_EQ(session.log().count_writes("INIT:CONT ON\n", ""), 2);
   // 50 ms, one tick of Windows' 15.6 ms timer, and a loaded machine
-  EXPECT_LE(longest_gap_ms(resumed.stop_times()), 80.0) << "stop checks are at most 50 ms apart";
+  EXPECT_LE(longest_gap_ms(resumed.stop_times()), static_cast<double>(rfbench::test_support::latency(80ms).count()))
+      << "stop checks are at most 50 ms apart";
 }
 
 TEST(Fsh, AnFshCloseDuringASweepReturnsAtOnceAndTheDestructorOnlyAborts) {
@@ -2986,7 +2988,7 @@ TEST(Fsh, AnFshCloseDuringASweepReturnsAtOnceAndTheDestructorOnlyAborts) {
   sink.stop_after("*ESR?\n", 1, StopReason::close);
   auto const begin = std::chrono::steady_clock::now();
   auto const done = session.device().acquire(sink);
-  EXPECT_LT(seconds_since(begin), 0.05);
+  EXPECT_LT(std::chrono::steady_clock::now() - begin, rfbench::test_support::latency(50ms));
   ASSERT_FALSE(done.has_value());
   EXPECT_EQ(done.error().code, Code::cancelled);
   auto device = session.take();

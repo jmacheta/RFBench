@@ -59,13 +59,13 @@ test("the 2×2 preset gives four tiles and every tile draws frames", async ({ pa
   const plots = page.locator('[data-stream="spectrum"]');
   await expect(plots).toHaveCount(2);
   for (const index of [0, 1]) {
-    await expect(plots.nth(index)).toHaveAttribute("data-x-min", /./, { timeout: 10_000 });
+    await expect(plots.nth(index)).toHaveAttribute("data-x-min", /./);
     expect(await plots.nth(index).locator("canvas").first().evaluate((el: HTMLCanvasElement) => el.width)).toBeGreaterThan(0);
   }
   const canvases = page.locator('canvas[data-waterfall="spectrum"]');
   await expect(canvases).toHaveCount(2);
   for (const index of [0, 1]) {
-    await expect.poll(async () => Number((await canvases.nth(index).getAttribute("data-rows")) ?? 0), { timeout: 10_000 }).toBeGreaterThan(3);
+    await expect.poll(async () => Number((await canvases.nth(index).getAttribute("data-rows")) ?? 0)).toBeGreaterThan(3);
   }
 });
 
@@ -174,9 +174,9 @@ test("tabs hold whole layouts and a tab can mix two devices", async ({ page }) =
     await expect(tiles(page)).toHaveCount(2);
     // The second device has no discovery label, so its list entry shows the address.
     await pickTileDevice(page, 2, "sim:analyzer?seed=2");
-    await expect(page.getByLabel("View of tile 2")).toHaveValue("spectrum|waterfall", { timeout: 10_000 });
+    await expect(page.getByLabel("View of tile 2")).toHaveValue("spectrum|waterfall");
     const canvas = page.locator('canvas[data-waterfall="spectrum"]');
-    await expect.poll(async () => Number((await canvas.getAttribute("data-rows")) ?? 0), { timeout: 10_000 }).toBeGreaterThan(3);
+    await expect.poll(async () => Number((await canvas.getAttribute("data-rows")) ?? 0)).toBeGreaterThan(3);
     await page.getByRole("tab").first().click();
     await expect(tiles(page)).toHaveCount(1);
     await page.getByRole("tab").nth(1).click();
@@ -192,7 +192,7 @@ test("the focused tile rings its card", async ({ page }) => {
   try {
     await preset(page, "2 side by side");
     await pickTileDevice(page, 2, "sim:analyzer?seed=2");
-    await expect(page.getByLabel("View of tile 2")).toHaveValue("spectrum|waterfall", { timeout: 10_000 });
+    await expect(page.getByLabel("View of tile 2")).toHaveValue("spectrum|waterfall");
     await showRail(page);
     for (const device of ["sim:analyzer", "sim:analyzer?seed=2"]) {
       await expect(page.locator(`.card[data-address="${device}"]`)).toBeVisible();
@@ -298,10 +298,10 @@ for (const [width, height] of [
       await preset(page, "2×2");
       await pickTileDevice(page, 2, "sim:analyzer?seed=2");
       await pickTileDevice(page, 4, "sim:analyzer?seed=2");
-      await expect(page.getByLabel("View of tile 4")).toHaveValue("spectrum|waterfall", { timeout: 10_000 });
+      await expect(page.getByLabel("View of tile 4")).toHaveValue("spectrum|waterfall");
       const canvases = page.locator('canvas[data-waterfall="spectrum"]');
       for (const index of [0, 1]) {
-        await expect.poll(async () => Number((await canvases.nth(index).getAttribute("data-rows")) ?? 0), { timeout: 10_000 }).toBeGreaterThan(20);
+        await expect.poll(async () => Number((await canvases.nth(index).getAttribute("data-rows")) ?? 0)).toBeGreaterThan(20);
       }
       await page.screenshot({ path: `test-results/workspace-${width}x${height}.png` });
     } finally {

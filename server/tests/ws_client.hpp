@@ -144,7 +144,7 @@ private:
     self->cv.notify_all();
   }
 
-  static constexpr auto limit = std::chrono::seconds(5);
+  static constexpr auto limit = std::chrono::seconds(30);
 
   struct mg_connection *conn = nullptr;
   std::mutex mutex;

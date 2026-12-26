@@ -8,7 +8,6 @@ const server = new OwnServer(19260);
 const address = "sim:analyzer";
 
 test.use({ baseURL: server.base, viewport: { width: 1920, height: 1080 } });
-test.setTimeout(60_000);
 test.beforeEach(async () => {
   await server.start();
 });
@@ -204,6 +203,6 @@ test("the spurious ranges run one after another with their own settings", async 
   await expect(dialog.getByRole("progressbar", { name: "Spurious search progress" })).toBeVisible();
   await expect(run).toBeDisabled();
   await dialog.getByRole("button", { name: "Cancel" }).click();
-  await expect(dialog.getByRole("alert")).toHaveText("the spurious search was cancelled", { timeout: 30_000 });
+  await expect(dialog.getByRole("alert")).toHaveText("the spurious search was cancelled");
   expect(problems).toEqual([]);
 });

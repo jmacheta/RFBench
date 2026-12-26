@@ -22,6 +22,7 @@
 #include "rfbench/device/clock.hpp"
 #include "rfbench/device/device.hpp"
 #include "rfbench/device/runner.hpp"
+#include "rfbench/test_support/latency.hpp"
 
 namespace rfbench::device::fake {
 
@@ -177,7 +178,7 @@ public:
   }
 
   // Predicates touch only this recorder and atomics.
-  template <class Predicate> bool wait_for(Predicate &&predicate, std::chrono::milliseconds timeout = 5000ms) {
+  template <class Predicate> bool wait_for(Predicate &&predicate, std::chrono::milliseconds timeout = 30s) {
     std::unique_lock lock{mutex};
     return condition.wait_for(lock, timeout, [&] { return predicate(); });
   }
@@ -288,7 +289,7 @@ struct Harness {
 // At the deadline, plus one clock turn (200 ms) and slack for the runner's 10 ms wake pass and the test's 20 ms turn period.
 inline void expect_delay(std::chrono::nanoseconds delay, std::chrono::seconds expected) {
   EXPECT_GE(delay, expected);
-  EXPECT_LT(delay, expected + 500ms);
+  EXPECT_LT(delay, expected + rfbench::test_support::latency(500ms));
 }
 
 inline Schema labeled(std::string label) {

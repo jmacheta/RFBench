@@ -38,7 +38,7 @@
 
 namespace {
 
-constexpr auto connect_limit = std::chrono::seconds(5);
+constexpr auto connect_limit = std::chrono::seconds(30);
 constexpr auto exit_limit = std::chrono::seconds(2);
 
 // Asked to end as Ctrl+C does.

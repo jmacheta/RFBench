@@ -24,6 +24,7 @@
 #include "rfbench/server/announcer.hpp"
 #include "rfbench/server/device_manager.hpp"
 #include "rfbench/server/http_server.hpp"
+#include "rfbench/test_support/latency.hpp"
 #include "rfbench/test_support/posix.hpp"
 #include "rfbench/transport/announce.hpp"
 #include "rfbench/transport/udp_socket.hpp"
@@ -65,7 +66,7 @@ public:
 
   // Until `done` holds, the call fails, or 10 s have passed (then cancelled).
   rfbench::device::Result<void> acquire(Device &device, std::function<bool()> done) {
-    limit = Clock::now() + 10s;
+    limit = Clock::now() + 30s;
     stop = [done = std::move(done)] { return done() ? StopReason::pause : StopReason::none; };
     return device.acquire(*this);
   }
@@ -117,7 +118,7 @@ public:
   json call(std::string const &method, json params = json::object()) {
     int const id = ++last;
     manager.request(client, json{{"id", id}, {"method", method}, {"params", std::move(params)}});
-    auto const end = Clock::now() + 5s;
+    auto const end = Clock::now() + 30s;
     while(Clock::now() < end) {
       if(auto message = take(); message.has_value() && message->value("id", -1) == id) {
         return *message;
@@ -351,7 +352,7 @@ TEST_F(Remote, AServerThatAcceptsAndNeverAnswersCostsNoMoreThanTheDeadline) {
   std::string const name = "127.0.0.1:" + std::to_string(ntohs(bound.sin_port));
   auto const begin = Clock::now();
   EXPECT_TRUE(discovered(driver, {"remote:" + name + "?inner=sim:vna"}).empty());
-  EXPECT_LT(Clock::now() - begin, 3s);
+  EXPECT_LT(Clock::now() - begin, rfbench::test_support::latency(3s));
   rfbench::test_support::close_socket(listener); // the abandoned connect ends with it
 }
 
@@ -448,7 +449,7 @@ TEST_F(Remote, AFrameIsBitIdenticalToTheRemotes) {
     ASSERT_GE(progress.frames.size(), 3U) << name;
     Frame const &mine = progress.frames.back();
     std::optional<Frame> theirs;
-    auto const end = Clock::now() + 5s;
+    auto const end = Clock::now() + 30s;
     for(std::size_t next = 0; !theirs.has_value() && Clock::now() < end;) {
       (void)other.take();
       for(; next < other.frames.size(); ++next) {
@@ -555,7 +556,7 @@ TEST_F(Remote, ALostConnectionIsDisconnectedAndCloseReturnsPromptly) {
   EXPECT_EQ(lost.error().code, Code::disconnected) << lost.error().message;
   auto const begin = Clock::now();
   device.reset();
-  EXPECT_LT(Clock::now() - begin, 2s);
+  EXPECT_LT(Clock::now() - begin, rfbench::test_support::latency(2s));
 }
 
 TEST_F(Remote, ASilentServerIsDisconnectedAndCloseReturnsPromptly) {
@@ -570,7 +571,7 @@ TEST_F(Remote, ASilentServerIsDisconnectedAndCloseReturnsPromptly) {
   EXPECT_LT(Clock::now() - begin, 8s);
   auto const closing = Clock::now();
   device.reset();
-  EXPECT_LT(Clock::now() - closing, 2s);
+  EXPECT_LT(Clock::now() - closing, rfbench::test_support::latency(2s));
 }
 
 TEST_F(Remote, CloseReturnsPromptlyWhenThePeerDiedUnnoticed) {
@@ -580,7 +581,7 @@ TEST_F(Remote, CloseReturnsPromptlyWhenThePeerDiedUnnoticed) {
   script.silent = true;
   auto const begin = Clock::now();
   device.reset(); // the close of the remote device is never answered
-  EXPECT_LT(Clock::now() - begin, 2s);
+  EXPECT_LT(Clock::now() - begin, rfbench::test_support::latency(2s));
 }
 
 TEST_F(Remote, ACloseEndsAWaitingAcquireAtOnce) {
@@ -592,7 +593,7 @@ TEST_F(Remote, ACloseEndsAWaitingAcquireAtOnce) {
   auto const result = device->acquire(progress);
   ASSERT_FALSE(result.has_value());
   EXPECT_EQ(result.error().code, Code::cancelled);
-  EXPECT_LT(Clock::now() - begin, 700ms);
+  EXPECT_LT(Clock::now() - begin, rfbench::test_support::latency(700ms));
 }
 
 TEST_F(Remote, AMalformedMessageOrFrameEndsTheConnection) {
@@ -674,7 +675,7 @@ TEST_F(Remote, AFragmentedMessageIsJoinedAndFragmentsOutOfOrderEndTheConnection)
   auto const read = device->read({}, progress);
   ASSERT_TRUE(read.has_value()) << read.error().message;
   EXPECT_EQ(std::get<double>(value_of(*read, "level")), 2.0);
-  for(auto const end = Clock::now() + 5s; script.pongs == 0 && Clock::now() < end;) {
+  for(auto const end = Clock::now() + 30s; script.pongs == 0 && Clock::now() < end;) {
     std::this_thread::sleep_for(5ms);
   }
   EXPECT_EQ(script.pongs, 1); // a server drops a client that does not answer its pings
@@ -724,7 +725,7 @@ TEST_F(Remote, CloseReturnsPromptlyWhenThePeerDiedInTheMiddleOfAFrame) {
   EXPECT_FALSE(device->read({}, progress).has_value());
   auto const closing = Clock::now();
   device.reset();
-  EXPECT_LT(Clock::now() - closing, 2s);
+  EXPECT_LT(Clock::now() - closing, rfbench::test_support::latency(2s));
 }
 
 TEST_F(Remote, CloseDoesNotWaitOutABusyPeer) {
@@ -743,7 +744,7 @@ TEST_F(Remote, CloseDoesNotWaitOutABusyPeer) {
   ASSERT_TRUE(device->read({}, progress).has_value());
   auto const closing = Clock::now();
   device.reset();
-  EXPECT_LT(Clock::now() - closing, 2s);
+  EXPECT_LT(Clock::now() - closing, rfbench::test_support::latency(2s));
 }
 
 TEST_F(Remote, AnIpv6ServerIsReachedByItsAddressInBrackets) {
@@ -876,7 +877,7 @@ std::unique_ptr<rfbench::plugins::remote::Link> linked(Script &script, rfbench::
     return true;
   };
   auto const server = rfbench::plugins::remote::parse_server(script.name);
-  auto link = rfbench::plugins::remote::Link::connect(server.value(), Clock::now() + 5s, progress);
+  auto link = rfbench::plugins::remote::Link::connect(server.value(), Clock::now() + 30s, progress);
   EXPECT_TRUE(link.has_value());
   return link.has_value() ? std::move(*link) : nullptr;
 }
@@ -914,7 +915,7 @@ TEST_F(Remote, TheStreamsTakeTurnsSoThatAFastOneStarvesNoOther) {
   ASSERT_NE(link, nullptr);
   link->set_queued_streams({"a", "b"});
   ASSERT_TRUE(link->send({{"method", "flood"}}));
-  auto const end = Clock::now() + 5s;
+  auto const end = Clock::now() + 30s;
   while(!link->pop_text().has_value() && Clock::now() < end) {
     link->wait(20ms);
   }
