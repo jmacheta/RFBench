@@ -40,6 +40,7 @@ constexpr std::string_view file_format = "rfbench-vna-calibration";
 
 std::unexpected<Error> failed(Code code, std::string message);
 std::optional<double> number_in(Values const &values, std::string_view id);
+inline bool writable(device::Parameter const *parameter) { return parameter != nullptr && parameter->access != device::Access::read; }
 
 /** The `vna.parameters` choice that measures every S_ji of the given ports, or null. */
 device::Choice const *choice_with(device::Parameter const &select, std::vector<unsigned> const &ports);

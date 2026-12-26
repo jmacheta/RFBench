@@ -11,6 +11,18 @@
       "prompt": "Runs the internal alignment (about 2 s); the acquisition stops while it runs.",
       "results": [],
       "tag": ""
+    },
+    {
+      "arguments": [],
+      "cancellable": false,
+      "description": "the library's preset: center, span, RBW, reference level and trigger.",
+      "group": "",
+      "id": "preset",
+      "label": "Preset",
+      "long_running": false,
+      "prompt": "",
+      "results": [],
+      "tag": "device.preset"
     }
   ],
   "device_label": "Tektronix RSA507A B010676 (firmware FW 3.4)",
@@ -176,6 +188,7 @@
       "auto_of": "attenuation",
       "choices": [],
       "columns": [],
+      "default_value": true,
       "description": "the library picks the input attenuator from the reference level.",
       "group": "amplitude",
       "id": "attenuation.auto",
@@ -233,6 +246,7 @@
       "auto_of": "",
       "choices": [],
       "columns": [],
+      "default_value": false,
       "description": "the RF preamplifier; it lowers the noise floor by about 20 dB (not below a reference level of -50 dBm).",
       "group": "",
       "id": "preamp",
@@ -409,6 +423,7 @@
       "auto_of": "",
       "choices": [],
       "columns": [],
+      "default_value": false,
       "description": "the tracking generator output.",
       "group": "",
       "id": "generator.output",

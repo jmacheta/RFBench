@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstdint>
 #include <limits>
 #include <string>
@@ -107,6 +108,41 @@ TEST(Helpers, CheckChangeRefusesWhatTheSchemaDoesNotTake) {
   EXPECT_EQ(why("name", Value{true}), "a text is required");
   EXPECT_EQ(why("detector", Value{std::string{"peak"}}), "");
   EXPECT_EQ(why("detector", Value{std::string{"rms"}}), "not one of the choices");
+}
+
+TEST(Helpers, DefaultsAreClampedAndUnknownOnesLeftOut) {
+  auto list = parameters();
+  list[0].ranges = {Range{.min = 10, .max = 100, .step = 0}, Range{.min = 1000, .max = 2000, .step = 0}};
+  list[1].ranges = {Range{.min = 1, .max = 400, .step = 1}};
+  set_defaults(list, {{"rbw", Value{900.0}},
+                      {"sweep.points", Value{std::int64_t{1000}}},
+                      {"detector", Value{std::string{"rms"}}},
+                      {"firmware", Value{std::string{"x"}}},
+                      {"no.such", Value{true}}});
+  EXPECT_TRUE(same_value(list[0].default_value.value(), Value{1000.0}));
+  EXPECT_TRUE(same_value(list[1].default_value.value(), Value{std::int64_t{400}}));
+  EXPECT_FALSE(list[4].default_value.has_value()) << "not one of the choices";
+  EXPECT_FALSE(list[5].default_value.has_value()) << "read-only";
+}
+
+TEST(Helpers, APresetWritesOutputsFirstAndLeavesWhatAnAutoSwitchSets) {
+  Schema schema;
+  Parameter automatic = param("rbw.auto", "RBW auto", Type::boolean);
+  automatic.auto_of = "rbw";
+  Parameter manual = param("vbw.auto", "VBW auto", Type::boolean);
+  manual.auto_of = "vbw";
+  schema.parameters = {automatic,
+                       manual,
+                       param("rbw", "RBW", Type::real, "Hz"),
+                       param("vbw", "VBW", Type::real, "Hz"),
+                       param("span", "Span", Type::real, "Hz"),
+                       param("output", "Output", Type::boolean, "", "generator.output")};
+  set_defaults(schema.parameters,
+               {{"rbw.auto", Value{true}}, {"vbw.auto", Value{false}}, {"rbw", Value{1.0}}, {"vbw", Value{2.0}}, {"output", Value{false}}});
+  Values const wanted{{"output", Value{false}}, {"vbw", Value{2.0}}, {"rbw.auto", Value{true}}, {"vbw.auto", Value{false}}};
+  EXPECT_TRUE(std::ranges::equal(preset_values(schema), wanted, [](auto const &one, auto const &other) {
+    return one.first == other.first && same_value(one.second, other.second);
+  }));
 }
 
 TEST(Helpers, CodeAndOutcomeNamesAreTheProtocolSpelling) {

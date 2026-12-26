@@ -79,6 +79,22 @@ Parameter dpx_parameter(Id const &id, std::string const &label, std::string desc
 
 } // namespace
 
+Values dpx_defaults() {
+  DpxSettings const start;
+  return {{"sweep.span", Value{start.span_hz}},
+          {"rbw", Value{start.rbw_hz}},
+          {"sweep.points", Value{static_cast<std::int64_t>(start.width)}},
+          {"dpx.points_per_pixel", Value{static_cast<std::int64_t>(start.points_per_pixel)}},
+          {"dpx.level_top", Value{start.top_dbm}},
+          {"dpx.level_bottom", Value{start.bottom_dbm}},
+          {"dpx.persistence", Value{start.persistence_s}},
+          {"dpx.persistence.infinite", Value{start.infinite_persistence}},
+          {"trace[1].mode", Value{std::string{name_of(dpx_trace_types, start.traces[0])}}},
+          {"trace[2].mode", Value{std::string{name_of(dpx_trace_types, start.traces[1])}}},
+          {"trace[3].mode", Value{std::string{name_of(dpx_trace_types, start.traces[2])}}},
+          {"dpx.spectrogram", Value{start.spectrogram}}};
+}
+
 // The DPX has its own center, span, RBW, levels, traces, bitmap and spectrogram, and no trigger: it runs free.
 Schema RsaDevice::build_dpx_schema(Schema schema) const {
   Parameter const *const sweep_span = find_parameter(schema.parameters, "sweep.span");

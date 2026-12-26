@@ -137,6 +137,25 @@ struct Advanced {
 void mark_advanced(std::span<Parameter> parameters, std::span<Advanced const> settings);
 
 /**
+ * Gives parameters the value a preset sets. A number is clamped into the parameter's ranges; an id the parameters do not hold
+ * and a choice they do not have are left out.
+ *
+ * @param parameters the parameters
+ * @param defaults the values
+ */
+void set_defaults(std::span<Parameter> parameters, Values const &defaults);
+
+/**
+ * What a preset writes: the outputs first, then the values, then the "auto" switches. A value whose switch goes on is left out,
+ * because writing it would switch the automatic off.
+ *
+ * @param schema the schema of the current mode
+ *
+ * @return the changes, for one write
+ */
+[[nodiscard]] Values preset_values(Schema const &schema);
+
+/**
  * Checks one entry of a write against the schema: the id, the access, the type, a finite number and a known choice.
  * Ranges are not checked: an out-of-range number is coerced, not refused.
  *

@@ -85,8 +85,6 @@ std::expected<SpurRequest, std::string> parse_spur_request(nlohmann::json const 
   return out;
 }
 
-bool writable(device::Parameter const *parameter) { return parameter != nullptr && parameter->access != device::Access::read; }
-
 std::optional<device::Parameter> tagged(device::Schema const &schema, char const *tag) {
   auto const *const found = device::find_tagged(schema.parameters, tag);
   return writable(found) ? std::optional{*found} : std::nullopt;
@@ -686,14 +684,8 @@ private:
 };
 
 Answer DeviceManager::Impl::spurious_start(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) {
-  if(entry->calibrating != nullptr) {
-    return refused("busy", entry->id + " is in use by a " + entry->calibrating->kind);
-  }
-  if(entry->manual != nullptr) {
-    return refused("busy", "a manual calibration of " + entry->id + " is under way; finish or cancel it");
-  }
-  if(entry->recording) {
-    return refused("busy", entry->id + " is recording");
+  if(auto why = occupied(*entry); why.has_value()) {
+    return std::unexpected(std::move(*why));
   }
   auto const *const stream = trace_stream(entry->cache.schema, params);
   if(stream == nullptr) {
@@ -727,27 +719,6 @@ Answer DeviceManager::Impl::spurious_start(ClientId const &client, std::shared_p
   // The thread needs the mutex for its first event, so the answer is queued before that.
   calibrations.emplace_back(run, std::jthread{SpurSequence{*this, run, entry, std::move(*sweeper), std::move(*request), std::move(layer)}});
   return nlohmann::json{{"operation", run->operation}};
-}
-
-void DeviceManager::Impl::do_spurious(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id,
-                                      std::string const &device_id, // NOLINT(bugprone-easily-swappable-parameters)
-                                      nlohmann::json const &params, RequestLog const &log) {
-  QueuedAnswer answered;
-  {
-    device::Lock const lock{mutex};
-    std::erase_if(calibrations, [](auto const &held) { return held.first->finished.load(); });
-    answered = answer(
-        who, id,
-        [&]() RFBENCH_REQUIRES(mutex) -> Answer {
-          auto const found = find_entry(device_id);
-          if(!found.has_value()) {
-            return std::unexpected(found.error());
-          }
-          return spurious_start(client, *found, params);
-        }(),
-        log);
-  }
-  write_answer(answered);
 }
 
 } // namespace rfbench::server

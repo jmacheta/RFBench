@@ -66,6 +66,7 @@ export class MeasureState {
   constructor(session: DeviceSession) {
     this.session = session;
     session.onRevive(() => this.forget());
+    session.onPreset(() => void this.preset());
   }
 
   private remember(stream: string): void {
@@ -113,6 +114,23 @@ export class MeasureState {
     }
     this.restored.clear();
     this.error = null;
+  }
+
+  /** Corrections of the setup (transducers, port extension, fixtures) stay. */
+  private async preset(): Promise<void> {
+    for (const stream of new Set([...Object.keys(this.streams), ...Object.keys(this.files)])) {
+      for (const [id, file] of Object.entries(this.files[stream] ?? {})) {
+        if (file !== undefined) {
+          await this.clear(stream, Number(id));
+        }
+      }
+      const { transducers, port_extension, fixtures } = this.of(stream);
+      for (const held of [this.shown, this.hidden, this.hiddenLines, this.picked]) {
+        delete held[stream];
+      }
+      this.streams[stream] = { ...emptySettings(), transducers, port_extension, fixtures };
+      await this.update(stream, {});
+    }
   }
 
   channels(stream: string): string[] {

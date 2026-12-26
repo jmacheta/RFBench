@@ -186,8 +186,8 @@ private:
       level.applies_when = device::AppliesWhen{.id = "mode", .values = {}};
     } else if(is("applies with an unknown value")) {
       level.applies_when = device::AppliesWhen{.id = "mode", .values = {"z"}};
-    } else if(is("a default on an everyday parameter")) {
-      level.default_value = device::Value{0.0};
+    } else if(is("a default of another type")) {
+      level.default_value = device::Value{true};
     } else if(is("columns on a number")) {
       level.columns = {"x"};
     } else if(is("two groups share an id")) {
@@ -353,7 +353,7 @@ TEST(Conformance, EveryCheckFailsOnADeviceThatBreaksItsRule) {
       {Check::schema, "a choice without choices", "a choice parameter without choices"},
       {Check::schema, "two choices share an id", "two choices share an id"},
       {Check::schema, "choices on a number", "choices on a non-choice parameter"},
-      {Check::schema, "a default on an everyday parameter", "a default value on an everyday parameter"},
+      {Check::schema, "a default of another type", "a default value it does not take"},
       {Check::schema, "columns on a number", "columns on a non-table parameter"},
       {Check::schema, "applies with no parameter", "applies_when names no other parameter: colour"},
       {Check::schema, "applies with itself", "applies_when names no other parameter: mode"},

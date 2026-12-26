@@ -370,28 +370,27 @@ ModeSettings &LibreVnaDevice::active() { return settings.at(static_cast<std::siz
 
 ModeSettings const &LibreVnaDevice::active() const { return settings.at(static_cast<std::size_t>(mode)); }
 
-void LibreVnaDevice::apply_defaults() {
-  // forward by default, so nothing is excited on the port 2 antenna.
-  settings.at(static_cast<std::size_t>(Mode::vna)) = ModeSettings{.start_hz = 1e6,
-                                                                  .stop_hz = vna_stop_hz,
-                                                                  .average_count = 1,
-                                                                  .points = vna_points,
-                                                                  .if_bandwidth_hz = 1e3,
-                                                                  .stimulus_dbm = vna_stimulus_dbm,
-                                                                  .sparameters = "forward"};
-  settings.at(static_cast<std::size_t>(Mode::sa)) = ModeSettings{.start_hz = sa_start_hz,
-                                                                 .stop_hz = sa_stop_hz,
-                                                                 .average_count = sa_average_count,
-                                                                 .points = analyzer_points,
-                                                                 .rbw_hz = sa_rbw_hz,
-                                                                 .detector = "peak",
-                                                                 .dft_window = "kaiser",
-                                                                 .trace_mode = "clear_write",
-                                                                 .tracking_level_dbm = -20,
-                                                                 .tracking_offset_hz = 0,
-                                                                 .port = 1,
-                                                                 .output = false};
-  settings.at(static_cast<std::size_t>(Mode::gen)) = ModeSettings{.frequency_hz = 1e9, .level_dbm = gen_level_dbm, .port = 1, .output = false};
+ModeSettings start_settings(Mode mode) {
+  switch(mode) {
+  case Mode::vna: // forward by default, so nothing is excited on the port 2 antenna.
+    return {.start_hz = 1e6,
+            .stop_hz = vna_stop_hz,
+            .average_count = 1,
+            .points = vna_points,
+            .if_bandwidth_hz = 1e3,
+            .stimulus_dbm = vna_stimulus_dbm,
+            .sparameters = "forward"};
+  case Mode::sa:
+    return {.start_hz = sa_start_hz,
+            .stop_hz = sa_stop_hz,
+            .average_count = sa_average_count,
+            .points = analyzer_points,
+            .rbw_hz = sa_rbw_hz,
+            .tracking_level_dbm = -20};
+  case Mode::gen:
+    return {.frequency_hz = 1e9, .level_dbm = gen_level_dbm};
+  }
+  return {};
 }
 
 void LibreVnaDevice::couple_rbw() {

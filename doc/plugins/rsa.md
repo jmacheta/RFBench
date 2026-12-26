@@ -88,6 +88,7 @@ points). Fixed in the plugin: reference level -130 to +30 dBm, attenuator 0 to 5
 - While an acquisition is pending the plugin makes no other call than the wait, reads and `DEVICE_Stop` (plus the status
   poll of a trigger wait). With `continuous` false and nothing armed the status, GNSS and power values are polled every 10 s.
 - `align` (about 2 s, blocks, `busy_until`) ends a running acquisition and re-reads the status values.
+- `preset` ends a running acquisition and calls `CONFIG_Preset` and `SPECTRUM_SetDefault`; the DPX, trace and display settings the library leaves come from `default_value`. Not verified on hardware.
 - Frame flags from `acqDataStatus`: `ADC_OVERRANGE` 0x1 is `overload`, `REF_OSC_UNLOCK` 0x2 `uncalibrated`,
   `ADC_DATA_LOST` 0x20 `gap`, `LOW_SUPPLY_VOLTAGE` 0x10 only `info.acq_status` and a log line.
 
@@ -161,7 +162,7 @@ rules for tests are in [hardware_bench.md](../development/hardware_bench.md).
 | `trigger.mode` | `auto`, `normal` | no `single` |
 | `trigger.source`, `.slope`, `.level`, `.position` | `external`, `video` (IF power), `time`; `rising`, `falling`, `either`; dBm; 0-100 % | |
 | `generator.output`, `.level`, `.frequency` | level below -43 dBm coerced; frequency = center, read-only | present with the generator |
-| `continuous`, action `single_sweep`, action `align` | | |
+| `continuous`, action `single_sweep`, action `align`, action `preset` | | |
 | `info.*` | model, serial, firmware, FPGA, hardware, API version | read-only |
 | `status.over_temperature`, `.warmed_up`, `.alignment_needed` | | polled |
 | `status.adc_overrange`, `.ref_osc_unlock`, `.low_supply`, `.data_lost`, `status.event_overrange`, `.event_trigger`, `.event_1pps` | | from the last frame |

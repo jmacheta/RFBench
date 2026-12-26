@@ -55,6 +55,8 @@ constexpr double max_sweep_time_s = 600.0;
 constexpr double default_frequency_hz = 100e6;
 constexpr std::int64_t min_sweep_points = 1; // a narrow window holds few bins
 constexpr std::int64_t default_sweep_points = 1001;
+constexpr std::int64_t default_average_count = 10;
+constexpr double default_gain_db = 30; // of a preset
 // A fast iq rate must not flood the trace consumers.
 constexpr double trace_min_interval_s = 1.0 / 30.0;
 // Every sensor at most once per second of host clock.
@@ -498,7 +500,7 @@ private:
   std::int64_t points = default_sweep_points;
   std::string detector = "peak";
   std::string trace_mode = "clear_write";
-  std::int64_t average_count = 10;
+  std::int64_t average_count = default_average_count;
 
   // Restarted with the settings sequence or a mode write; one slot per stream channel.
   std::uint64_t held_sequence = 0;

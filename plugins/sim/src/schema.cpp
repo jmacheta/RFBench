@@ -276,7 +276,27 @@ Schema SimDevice::schema_for(Mode mode) const {
   self_test.cancellable = true;
   self_test.results.push_back(grouped("result", "Result", Type::text, "", ""));
   schema.actions.push_back(self_test);
-  mark_advanced(schema.parameters, std::array{Advanced{.id = "iq.overflow_every", .default_value = Value{std::int64_t{0}}}});
+  mark_advanced(schema.parameters, std::array{Advanced{.id = "iq.overflow_every"}});
+  set_defaults(schema.parameters, {{"sweep.start", Value{88e6}},
+                                   {"sweep.stop", Value{108e6}},
+                                   {"sweep.points", Value{std::int64_t{1001}}},
+                                   {"rbw.auto", Value{true}},
+                                   {"detector", Value{std::string{"peak"}}},
+                                   {"trace[1].mode", Value{std::string{"clear_write"}}},
+                                   {"sweep_time.auto", Value{true}},
+                                   {"unit.power", Value{std::string{"dBm"}}},
+                                   {"ref_level", Value{-20.0}},
+                                   {"display.range", Value{100.0}},
+                                   {"trace[2].enabled", Value{false}},
+                                   {"continuous", Value{true}},
+                                   {"generator.output", Value{false}},
+                                   {"generator.frequency", Value{100e6}},
+                                   {"generator.level", Value{-30.0}},
+                                   {"iq.center", Value{100e6}},
+                                   {"iq.sample_rate", Value{1e6}},
+                                   {"iq.overflow_every", Value{std::int64_t{0}}},
+                                   {"gain.lna", Value{10.0}},
+                                   {"gain.pga", Value{10.0}}});
   return schema;
 }
 

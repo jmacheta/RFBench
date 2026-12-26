@@ -45,6 +45,13 @@ export function holdRange(key: string, shown: string, complete: boolean, fit: ()
   return range;
 }
 
+/** The next sweep fits them again. */
+export function forgetRanges(tileId: string): void {
+  for (const key of [...held.keys()].filter((key) => key.startsWith(`${tileId}:`))) {
+    held.delete(key);
+  }
+}
+
 /** Whole 10 dB steps, at least 5 dB above the highest value and at least `span` high. */
 export function levelRange(min: number, max: number, span: number): Range {
   const top = Math.ceil((max + 5) / 10) * 10;

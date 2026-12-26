@@ -49,7 +49,9 @@ and Run/Stop. From top to bottom:
 - The first line, alike for every device: name, run state (continuous, stopped, streaming, not responding) and Refresh,
   which reads all values anew.
 - **Run/Stop**, the one primary button, and **Single**, where the schema has the tags `spectrum.continuous` and
-  `spectrum.single_sweep` (Alt+R and Alt+S act on the focused tile's device). Single stops a continuous sweep first. A stopped device keeps its last frames.
+  `spectrum.single_sweep` (Alt+R and Alt+S act on the focused tile's device). Single stops a continuous sweep first.
+  **Preset** runs `device.preset`, after a confirmation when an output is on, and drops the page's markers, added traces,
+  math, memories, limits, measurements, zoom and scales of the device; corrections (transducers, port extension, fixtures) stay. A stopped device keeps its last frames.
 - The **mode** (`device.mode`), always in sight: it decides what the sections hold.
 - State chips: output on, correction state, position fix.
 - The status strip while there is something to say: busy countdown, writes waiting over 300 ms, running operations with
@@ -69,7 +71,7 @@ read-only tables of one group share a selector; picking one reads it from the de
 
 - A parameter's place is its schema group when the group's id names a section, else its tag (`lib/groups.ts`); an
   `auto_of` switch goes with its target; a generator level without an output switch (a VNA's stimulus) is in Amplitude;
-  the rest is Setup. What the card's own buttons and rows do (Run/Stop, Single, Calibration) is not repeated. Actions are buttons in their section; a `prompt` is confirmed
+  the rest is Setup. What the card's own buttons and rows do (Run/Stop, Single, Preset, Calibration) is not repeated. Actions are buttons in their section; a `prompt` is confirmed
   first.
 - A header says the values alone, the most important first ("88 – 108 MHz", "RX1, LNAP", "ref −20 dBm, att 10 dB");
   a value that does not fit is left out whole (`lib/summary.ts`). Read-only values do not fill a header, except the IQ

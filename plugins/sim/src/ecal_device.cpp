@@ -76,6 +76,7 @@ public:
     };
     for(auto const port : iota(std::size_t{1}, ecal_port_count + 1)) {
       auto *const standard = add("port[" + std::to_string(port) + "].standard", Type::choice, Access::read_write, "ecal.port_standard");
+      standard->default_value = Value{std::string{"none"}};
       for(std::string const id : {"none", "open", "short", "load"}) {
         standard->choices.push_back({.id = id, .label = id, .tag_value = ""});
       }

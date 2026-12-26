@@ -11,7 +11,9 @@ using namespace std::chrono_literals;
 
 LibreVnaDevice::LibreVnaDevice(std::unique_ptr<PacketLink> link_, Host &host_, LibreVnaOptions options_)
     : link{std::move(link_)}, host{host_}, options{options_} {
-  apply_defaults();
+  for(Mode const one : {Mode::vna, Mode::sa, Mode::gen}) {
+    settings.at(static_cast<std::size_t>(one)) = start_settings(one);
+  }
 }
 
 LibreVnaDevice::~LibreVnaDevice() {

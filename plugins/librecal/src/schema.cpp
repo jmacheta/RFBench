@@ -42,6 +42,7 @@ Schema build_schema(std::string label, std::size_t ports, std::vector<std::strin
         grouped("port[" + number + "].standard", "Port " + number,
                 "The standard switched to port " + number + "; a through also switches its other port.", Type::choice, "ecal.port_standard", "ports");
     standard.choices = alone;
+    standard.default_value = Value{std::string{"none"}};
     for(auto const other : iota(std::size_t{1}, ports + 1)) {
       if(other != port) {
         standard.choices.push_back({.id = "through" + std::to_string(other), .label = "Through to port " + std::to_string(other), .tag_value = ""});

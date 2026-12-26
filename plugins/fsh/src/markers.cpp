@@ -120,6 +120,9 @@ Result<Values> FshDevice::run(Id const &action, Values const &arguments, Progres
     armed = true;
     return Values{};
   }
+  if(action == "preset") {
+    return preset(progress);
+  }
   if(action == "frequency_counter" || action == "noise_marker" || action == "ndb_down") {
     return run_marker_action(action, arguments, progress);
   }

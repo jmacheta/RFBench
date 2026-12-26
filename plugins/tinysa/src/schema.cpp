@@ -19,6 +19,11 @@ constexpr double enbw_ratio = 1.065;
 // The top of the firmware's gain ladder; it silently takes more.
 constexpr int max_gain_step = 7;
 
+// What a preset sets.
+constexpr double start_generator_hz = 10e6;
+constexpr double start_ref_level_dbm = -10;
+constexpr double start_range_db = 100;
+
 // The words the firmware takes; the calibration output's are frequencies in MHz.
 constexpr std::array<std::string_view, 3> ultra_modulations = {"off", "am", "fm"};
 constexpr std::array<std::string_view, 4> basic_modulations = {"off", "am", "nfm", "wfm"};
@@ -431,6 +436,13 @@ Schema TinySaDevice::build_schema() const {
   add(grouped(read_only(param("status", "Status", Type::text), "the device's status line."), "setup"));
   if(generator) {
     schema.actions.push_back(std::move(capture));
+    set_defaults(schema.parameters, {{"generator.output", Value{false}},
+                                     {"generator.frequency", Value{start_generator_hz}},
+                                     {"generator.level", Value{info().generator_level_min_dbm}},
+                                     {"generator.modulation", Value{std::string{"off"}}},
+                                     {"generator.sweep.span", Value{0.0}},
+                                     {"generator.level_change", Value{0.0}},
+                                     {"calibration.output", Value{std::string{"off"}}}});
     return schema; // the generator has no sweep and no stream
   }
 
@@ -494,18 +506,40 @@ Schema TinySaDevice::build_schema() const {
   schema.streams.push_back(std::move(spectrum));
 
   mark_advanced(schema.parameters, std::array{
-                                       Advanced{.id = "ext_gain", .default_value = Value{0.0}},
-                                       Advanced{.id = "lna2", .default_value = Value{std::string{"auto"}}},
-                                       Advanced{.id = "agc", .default_value = Value{std::string{"auto"}}},
-                                       Advanced{.id = "avoid", .default_value = Value{std::string{"auto"}}},
-                                       Advanced{.id = "spur_removal", .default_value = Value{std::string{"auto"}}},
-                                       Advanced{.id = "ultra", .default_value = Value{std::string{"auto"}}},
-                                       Advanced{.id = "repeat", .default_value = Value{std::int64_t{1}}},
-                                       Advanced{.id = "direct", .default_value = Value{false}},
+                                       Advanced{.id = "ext_gain"},
+                                       Advanced{.id = "lna2"},
+                                       Advanced{.id = "agc"},
+                                       Advanced{.id = "avoid"},
+                                       Advanced{.id = "spur_removal"},
+                                       Advanced{.id = "ultra"},
+                                       Advanced{.id = "repeat"},
+                                       Advanced{.id = "direct"},
                                        Advanced{.id = "direct.start"},
                                        Advanced{.id = "direct.stop"},
                                    });
-
+  std::string const automatic = "auto";
+  set_defaults(schema.parameters, {{"measurement", Value{std::string{"off"}}},
+                                   {"calibration.output", Value{std::string{"off"}}},
+                                   {"sweep.start", Value{0.0}},
+                                   {"sweep.stop", Value{info().generator_f_max_hz}}, // its range without the ultra mode
+                                   {"sweep.points", Value{info().max_points}},
+                                   {"rbw.auto", Value{true}},
+                                   {"attenuation.auto", Value{true}},
+                                   {"sweep_time", Value{min_sweep_time_s}},
+                                   {"preamp", Value{false}},
+                                   {"spur_removal", Value{automatic}},
+                                   {"ref_level", Value{start_ref_level_dbm}},
+                                   {"display.range", Value{start_range_db}},
+                                   {"trace[1].mode", Value{std::string{"off"}}},
+                                   {"continuous", Value{true}},
+                                   {"ext_gain", Value{0.0}},
+                                   {"lna2", Value{automatic}},
+                                   {"agc", Value{automatic}},
+                                   {"avoid", Value{automatic}},
+                                   {"ultra", Value{automatic}},
+                                   {"repeat", Value{std::int64_t{1}}},
+                                   {"direct", Value{false}},
+                                   {"trigger.mode", Value{automatic}}});
   return schema;
 }
 

@@ -201,6 +201,38 @@ void DeviceManager::Impl::request(ClientId const &client, nlohmann::json const &
   dispatch(client, who, id, method, params, log);
 }
 
+std::optional<Refusal> DeviceManager::Impl::occupied(DeviceEntry const &entry) {
+  if(entry.calibrating != nullptr) {
+    return Refusal{.code = "busy", .message = entry.id + " is in use by a " + entry.calibrating->kind};
+  }
+  if(entry.manual != nullptr) {
+    return Refusal{.code = "busy", .message = "a manual calibration of " + entry.id + " is under way; finish or cancel it"};
+  }
+  if(entry.recording) {
+    return Refusal{.code = "busy", .message = entry.id + " is recording"};
+  }
+  return std::nullopt;
+}
+
+template <DeviceManager::Impl::StartRun Start> void DeviceManager::Impl::do_run_of(MethodCall const &call) {
+  QueuedAnswer answered;
+  {
+    device::Lock const lock{mutex};
+    std::erase_if(calibrations, [](auto const &held) { return held.first->finished.load(); });
+    answered = answer(
+        call.who, call.id,
+        [&]() RFBENCH_REQUIRES(mutex) -> Answer {
+          auto const found = find_entry(call.device);
+          if(!found.has_value()) {
+            return std::unexpected(found.error());
+          }
+          return (this->*Start)(call.client, *found, call.params);
+        }(),
+        call.log);
+  }
+  write_answer(answered);
+}
+
 std::span<DeviceManager::Impl::Method const> DeviceManager::Impl::methods() {
   static constexpr auto measure =
       +[](Impl &impl, MethodCall const &call) { impl.do_measure(call.client, call.who, call.id, call.method, call.device, call.params, call.log); };
@@ -306,8 +338,10 @@ std::span<DeviceManager::Impl::Method const> DeviceManager::Impl::methods() {
       Method{.name = "calibration.level.import", .names_device = true, .handle = level},
       Method{.name = "spurious.run",
              .names_device = true,
-             .handle =
-                 +[](Impl &impl, MethodCall const &call) { impl.do_spurious(call.client, call.who, call.id, call.device, call.params, call.log); }},
+             .handle = +[](Impl &impl, MethodCall const &call) { impl.do_run_of<&Impl::spurious_start>(call); }},
+      Method{.name = "device.preset",
+             .names_device = true,
+             .handle = +[](Impl &impl, MethodCall const &call) { impl.do_run_of<&Impl::preset_start>(call); }},
       Method{.name = "calibration.kit.list", .names_device = false, .handle = kits},
       Method{.name = "calibration.kit.save", .names_device = false, .handle = kits},
       Method{.name = "calibration.kit.delete", .names_device = false, .handle = kits},

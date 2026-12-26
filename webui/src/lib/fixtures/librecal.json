@@ -99,6 +99,7 @@
         }
       ],
       "columns": [],
+      "default_value": "none",
       "description": "The standard switched to port 1; a through also switches its other port.",
       "group": "ports",
       "id": "port[1].standard",
@@ -152,6 +153,7 @@
         }
       ],
       "columns": [],
+      "default_value": "none",
       "description": "The standard switched to port 2; a through also switches its other port.",
       "group": "ports",
       "id": "port[2].standard",
@@ -205,6 +207,7 @@
         }
       ],
       "columns": [],
+      "default_value": "none",
       "description": "The standard switched to port 3; a through also switches its other port.",
       "group": "ports",
       "id": "port[3].standard",
@@ -258,6 +261,7 @@
         }
       ],
       "columns": [],
+      "default_value": "none",
       "description": "The standard switched to port 4; a through also switches its other port.",
       "group": "ports",
       "id": "port[4].standard",

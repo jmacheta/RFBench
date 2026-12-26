@@ -1,9 +1,11 @@
 #include "rfbench/device/helpers.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <limits>
 #include <system_error>
 #include <type_traits>
 #include <utility>
@@ -147,6 +149,52 @@ void mark_advanced(std::span<Parameter> parameters, std::span<Advanced const> se
       parameter.default_value = found->default_value;
     }
   }
+}
+
+void set_defaults(std::span<Parameter> parameters, Values const &defaults) {
+  for(Parameter &parameter : parameters) {
+    Value const *const found = find_value(defaults, parameter.id);
+    if(found == nullptr) {
+      continue;
+    }
+    Value value = *found;
+    if(auto const number = as_number(value); number.has_value() && !parameter.ranges.empty()) {
+      double nearest = *number;
+      double distance = std::numeric_limits<double>::infinity();
+      for(Range const &range : parameter.ranges) {
+        double const inside = std::clamp(*number, range.min, range.max);
+        if(std::abs(inside - *number) < distance) {
+          distance = std::abs(inside - *number);
+          nearest = inside;
+        }
+      }
+      value = parameter.type == Type::integer ? Value{static_cast<std::int64_t>(nearest)} : Value{nearest};
+    }
+    if(!check_change(std::array{parameter}, parameter.id, value).has_value()) {
+      parameter.default_value = std::move(value);
+    }
+  }
+}
+
+Values preset_values(Schema const &schema) {
+  auto const goes_automatic = [&](Parameter const &parameter) {
+    return std::ranges::any_of(schema.parameters, [&](Parameter const &other) {
+      return other.auto_of == parameter.id && other.default_value.has_value() && same_value(*other.default_value, Value{true});
+    });
+  };
+  Values outputs;
+  Values values;
+  Values switches;
+  for(Parameter const &parameter : schema.parameters) {
+    if(!parameter.default_value.has_value() || parameter.access != Access::read_write || goes_automatic(parameter)) {
+      continue;
+    }
+    Values &into = parameter.tag == "generator.output" ? outputs : parameter.auto_of.empty() ? values : switches;
+    into.emplace_back(parameter.id, *parameter.default_value);
+  }
+  outputs.append_range(std::move(values));
+  outputs.append_range(std::move(switches));
+  return outputs;
 }
 
 std::optional<std::string> check_change(std::span<Parameter const> parameters, std::string_view id, Value const &value) {

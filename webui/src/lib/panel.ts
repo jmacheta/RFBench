@@ -34,7 +34,7 @@ export interface SchemaParameter {
   log_scale?: boolean;
   applies_when?: { id: string; values: string[] }; // in force only while the parameter `id` holds one of `values`
   advanced?: boolean; // an expert setting, drawn under "More"
-  default_value?: JsonValue; // advanced only: what it holds while nothing is set up, when the plugin knows
+  default_value?: JsonValue; // what a preset sets
 }
 
 export interface SchemaAction {

@@ -18,8 +18,6 @@ std::string text_value(device::Values const &values, std::string const &id) {
   return text == nullptr ? std::string{} : *text;
 }
 
-bool writable(device::Parameter const *parameter) { return parameter != nullptr && parameter->access != device::Access::read; }
-
 Answer import_level(std::string const &key, nlohmann::json const &params, LevelReceiver const &receiver, device::Values const &values) {
   auto const bytes = file_of(params.value("file", nlohmann::json()));
   if(!bytes.has_value()) {

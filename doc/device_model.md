@@ -75,7 +75,7 @@ struct Parameter {
   bool log_scale = false;            // UI hint for sliders and axes
   std::optional<AppliesWhen> applies_when; // in force only while another parameter holds one of these values
   bool advanced = false;             // an expert setting: a UI shows it apart, under "More"
-  std::optional<Value> default_value;  // advanced only: what it holds while nothing is set up, when known
+  std::optional<Value> default_value;  // what a preset sets; unset: a preset leaves it
 };
 
 struct AppliesWhen {
@@ -133,8 +133,10 @@ Rules:
   and names that value in `applies_when`. A UI hides it otherwise, and when the named parameter is itself out of force.
   It can still be read and written.
 - Mark what a user rarely needs as `advanced` (DC offset, IQ balance, FFT window, corrections, offsets, per-element gain
-  where an overall gain exists). Name in `default_value` what it holds while nothing is set up, where known, so that a
-  UI can show which expert settings were changed. No section of a device is made of advanced settings only.
+  where an overall gain exists). No section of a device is made of advanced settings only.
+- `default_value` is the start setting: the server's [preset](protocol.md#preset) writes it and a UI shows which expert
+  settings differ from it. Leave it unset for what belongs to the setup (reference clock, antenna, port, corrections). A
+  device with a preset of its own offers it as an action tagged `device.preset` and names only what that one leaves.
 
 ## 4. Device and driver interfaces
 
@@ -329,6 +331,7 @@ tagged ids, units and `shapes_data` against this table.
 | `spectrum.preamp` | `preamp` (Preamp) | boolean | yes | preamplifier or LNA |
 | `spectrum.continuous` | `continuous` (Continuous) | boolean | no | sweeps continuously; false: only when armed |
 | `spectrum.single_sweep` | `single_sweep` (Single sweep) | action | — | arm one sweep; its frame comes from `acquire` |
+| `device.preset` | `preset` (Preset) | action | — | the device's own preset; it may change any setting, the runner reads schema and values again |
 | `spectrum.trigger` | `trigger.mode`, `.source`, `.level`, `.slope`, `.position` (Trigger mode, …) | choice, real; level unit or % (`.level`), % (`.position`) | yes | Trigger below |
 | `correction.transducer` | `correction.transducer[c].state`, `.select`, `.unit` (the transducer's name with on, factor, unit) | boolean, choice, text | yes | Transducers below |
 | `device.position` | `position.latitude`, `.longitude`, `.altitude`, `.fix`, `.satellites` (Latitude, Longitude, Altitude, Fix, Satellites) | °, °, m, choice, integer | no | GPS position, read-only (Position below) |

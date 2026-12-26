@@ -16,7 +16,7 @@
   import { measureOf } from "./lib/measure.svelte";
   import { chipSummary, markerSummary, measureSummary, traceSummary } from "./lib/summary";
   import type { Tile } from "./lib/layout";
-  import { stateChips } from "./lib/rail";
+  import { outputOn, stateChips } from "./lib/rail";
   import { computedSpectra, recordable, traceStreams } from "./lib/rendered";
   import type { SessionPool } from "./lib/session.svelte";
 
@@ -123,6 +123,12 @@
     }
   });
 
+  function askPreset(): void {
+    if (!outputOn(session.schema, session.values) || window.confirm(`Preset ${session.deviceName}? Its output is on and goes off.`)) {
+      void session.preset();
+    }
+  }
+
   /** The capture phase comes before the rail's own Escape. */
   function onKeydown(event: KeyboardEvent): void {
     if (event.key === "Escape" && cardEl?.querySelector("dialog.calibration[open]")) {
@@ -190,11 +196,14 @@
     {/if}
   </header>
   {#if !collapsed}
-  {#if session.runParameter !== null || session.singleAction !== null}
+  {#if session.runParameter !== null || session.singleAction !== null || session.hasPreset}
     <div class="cardcontrols">
       {@render run()}
       {#if session.singleAction !== null}
         <button class="single" title="One sweep of {session.deviceName} (Alt+S)" onclick={() => session.runSingle()}>Single</button>
+      {/if}
+      {#if session.hasPreset}
+        <button class="single" title="Start settings of {session.deviceName}" disabled={Object.keys(session.running).length > 0} onclick={askPreset}>Preset</button>
       {/if}
     </div>
   {/if}

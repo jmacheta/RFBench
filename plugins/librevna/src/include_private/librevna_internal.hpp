@@ -157,6 +157,9 @@ struct Setting {
   bool log_scale = false;
 };
 
+// What a fresh open and a preset hold.
+[[nodiscard]] ModeSettings start_settings(Mode mode);
+
 [[nodiscard]] constexpr unsigned in_mode(Mode mode) { return 1U << static_cast<unsigned>(mode); }
 
 // In the order of the schema, which is also the order a write applies them in.
@@ -249,7 +252,6 @@ private:
   // librevna_device.cpp
   device::Result<void> read_identity();
   device::Result<void> observe();
-  void apply_defaults();
   // While rbw.auto is on.
   void couple_rbw();
 

@@ -11,6 +11,18 @@
       "prompt": "",
       "results": [],
       "tag": "spectrum.single_sweep"
+    },
+    {
+      "arguments": [],
+      "cancellable": false,
+      "description": "the FSH's own default setup, as its PRESET key.",
+      "group": "",
+      "id": "preset",
+      "label": "Preset",
+      "long_running": false,
+      "prompt": "",
+      "results": [],
+      "tag": "device.preset"
     }
   ],
   "device_label": "R&S FSH20 (V3.50)",

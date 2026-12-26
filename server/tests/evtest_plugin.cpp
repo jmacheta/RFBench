@@ -112,7 +112,15 @@ public:
       rbw.type = Type::real;
       rbw.tag = "spectrum.rbw";
       rbw.shapes_data = true;
+      if(preset_ran) {
+        rbw.default_value = Value{5.0};
+      }
       schema.parameters.push_back(std::move(rbw));
+      Action preset;
+      preset.id = "start_over";
+      preset.label = "Preset";
+      preset.tag = "device.preset";
+      schema.actions.push_back(std::move(preset));
       for(char const *id : {"tones", "burst", "am", "reflection"}) {
         Id const channel = std::string_view{id} == "reflection" ? "s11" : "c"; // S11 is what reads as a reflection
         schema.streams.push_back(Stream{.id = id, .label = id, .kind = StreamKind::trace, .channels = {channel}, .group = "", .source = {}});
@@ -153,6 +161,10 @@ public:
   }
 
   Result<Values> run(Id const &action, [[maybe_unused]] Values const &arguments, Progress &progress) override {
+    if(action == "start_over") {
+      preset_ran = true;
+      return Values{};
+    }
     if(action == "fail") {
       return std::unexpected(Error{.code = Code::device_error, .message = "the action failed", .id = "fail"});
     }
@@ -224,6 +236,7 @@ private:
   bool loses_replies; // a write switches the output on and answers with a timeout
   bool output = false;
   std::uint64_t sequence = 1;
+  bool preset_ran = false;
 };
 
 Result<bool> option_flag(std::string const &key, std::string_view value) {

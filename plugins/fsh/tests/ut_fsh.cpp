@@ -471,6 +471,8 @@ public:
     std::string const line{data.substr(0, data.size() - 1)};
     if(line.starts_with("INST ")) {
       state->mode = line.substr(5);
+    } else if(line == "*RST") {
+      state->mode = "SAN";
     } else if(line == "INST?") {
       replies.push_back(state->mode + "\n");
     } else if(line.starts_with("FORM ")) {
@@ -3683,6 +3685,23 @@ TEST(Fsh, AModeCheckThatFindsTheAnalyzerRebuildsTheSchemaAndAsksOnce) {
   EXPECT_NE(std::ranges::find(schema.parameters, Id{"rbw"}, &Parameter::id), schema.parameters.end());
   auto const sent = session.log().writes_from(mark);
   EXPECT_EQ(std::ranges::count(sent, std::string{"INST?\n"}), 1) << "INST? once per call";
+}
+
+TEST(Fsh, APresetKeepsTheModeAndReadsTheSettingsBack) {
+  for(std::string const mode : {"SAN", "NAN"}) {
+    auto state = fake_state(mode.c_str());
+    Session session{std::make_unique<FakeFsh>(state)};
+    ASSERT_TRUE(session.ok()) << session.message();
+    auto const mark = session.log().size();
+    auto const done = session.device().run("preset", {}, session.sink());
+    ASSERT_TRUE(done.has_value()) << done.error().message;
+    auto const sent = session.log().writes_from(mark);
+    EXPECT_EQ(sent.front(), "*RST\n");
+    EXPECT_EQ(std::ranges::count(sent, std::string{"INST NAN\n"}), mode == "NAN" ? 1 : 0);
+    EXPECT_NE(std::ranges::find(sent, std::string{mode == "NAN" ? nan_settings_query_text : settings_query_text}), sent.end());
+    EXPECT_EQ(state->mode, mode);
+    EXPECT_EQ(session.device().schema().streams.front().id, Id{mode == "NAN" ? "s_parameters" : "spectrum"});
+  }
 }
 
 // The device already answers NAN: no switch command, but the mode change is found.

@@ -88,6 +88,14 @@ public:
     stream.label = "S-parameters";
     stream.channels = channels(settings.full);
     schema.streams.push_back(stream);
+    VnaSettings const fresh;
+    set_defaults(schema.parameters, {{"sweep.start", Value{fresh.start_hz}},
+                                     {"sweep.stop", Value{fresh.stop_hz}},
+                                     {"sweep.points", Value{fresh.points}},
+                                     {"if_bandwidth", Value{fresh.if_bandwidth_hz}},
+                                     {"generator.level", Value{fresh.level_dbm}},
+                                     {"s_parameters.select", Value{std::string{"forward"}}},
+                                     {"continuous", Value{true}}});
     return schema;
   }
 

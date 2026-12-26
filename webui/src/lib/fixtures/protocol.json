@@ -459,6 +459,7 @@
     "calibration.save",
     "device.close",
     "device.open",
+    "device.preset",
     "device.read",
     "device.run",
     "device.unwatch",

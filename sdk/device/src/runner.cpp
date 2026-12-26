@@ -503,12 +503,21 @@ private:
     }
     case Command::Kind::run: {
       auto result = call_run(command);
+      if(result.has_value() && is_preset(command.action)) { // it moves any setting, the mode too
+        reread_schema();
+      }
       if(command.done_values) {
         command.done_values(std::move(result));
       }
       break;
     }
     }
+  }
+
+  [[nodiscard]] bool is_preset(Id const &action) {
+    auto const schema = call_schema();
+    return schema.has_value() && std::ranges::contains(schema->actions, std::pair{action, std::string{"device.preset"}},
+                                                       [](Action const &known) { return std::pair{known.id, known.tag}; });
   }
 
   // `failure` goes before the logged message.

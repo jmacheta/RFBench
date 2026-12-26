@@ -58,6 +58,7 @@ std::vector<TagRow> const &tag_table() {
       {"spectrum.preamp", {{"preamp", ""}}, 1},
       {"spectrum.continuous", {{"continuous", ""}}, 0},
       {"spectrum.single_sweep", {{"single_sweep", ""}}, 0},
+      {"device.preset", {{"preset", ""}}, 0},
       {"spectrum.trigger",
        {{"trigger.mode", ""}, {"trigger.source", ""}, {"trigger.level", "*"}, {"trigger.slope", ""}, {"trigger.position", "%"}},
        1},
@@ -158,7 +159,8 @@ void check_fields_fit_type(Parameter const &parameter) {
     EXPECT_TRUE(parameter.choices.empty()) << parameter.id << ": choices on a non-choice parameter";
   }
   if(parameter.default_value.has_value()) {
-    EXPECT_TRUE(parameter.advanced) << parameter.id << ": a default value on an everyday parameter";
+    EXPECT_FALSE(device::check_change(std::array{parameter}, parameter.id, *parameter.default_value).has_value())
+        << parameter.id << ": a default value it does not take";
   }
   if(parameter.type != Type::table) {
     EXPECT_TRUE(parameter.columns.empty()) << parameter.id << ": columns on a non-table parameter";

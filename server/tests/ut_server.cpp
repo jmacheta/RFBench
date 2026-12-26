@@ -3501,6 +3501,24 @@ protected:
   }
 };
 
+TEST_F(EvTest, APresetRunsTheDevicesOwnAndThenSetsTheDefaultsItLeaves) {
+  ClientId const client = hello();
+  auto const ask = [&](std::string const &method, nlohmann::json params) {
+    int const id = ++next_id;
+    manager->request(client, request(id, method, std::move(params)));
+    return wait_answer(*manager, client, id).value_or(nlohmann::json::object());
+  };
+  std::string const device = open_device(client, "evtest:signals");
+  watch(client, device);
+  ASSERT_TRUE(ask("device.preset", {{"device", device}}).contains("result"));
+  auto const done = wait_event(*manager, client, "operation.done").value_or(nlohmann::json::object());
+  ASSERT_TRUE(done.contains("result")) << done.dump();
+  // The schema names the default only after the device's own preset.
+  EXPECT_EQ(ask("device.read", {{"device", device}, {"ids", nlohmann::json::array({"rbw"})}})["result"]["values"]["rbw"], 5.0);
+  std::string const plain = open_device(client, "evtest:plain");
+  EXPECT_EQ(ask("device.preset", {{"device", plain}})["error"].value("code", ""), "unsupported");
+}
+
 TEST_F(EvTest, EveryMeasurementKindReachesTheHeaderUnderItsKeys) {
   ClientId const client = hello();
   std::string const device = open_device(client, "evtest:signals");
@@ -4156,6 +4174,28 @@ TEST_F(SpurRun, AFailureAfterTheSweepsRestoresTheDevice) {
   ASSERT_TRUE(done.contains("error")) << done.dump();
   EXPECT_EQ(done["error"].value("message", std::string{}), "the limits need a trace in a dB unit");
   EXPECT_EQ(settings(), before);
+}
+
+TEST_F(SpurRun, APresetSetsTheStartSettingsOfTheModeAndSwitchesTheOutputOff) {
+  open();
+  auto const preset_after = [&](nlohmann::json changes) {
+    call("device.write", {{"changes", std::move(changes)}}, client);
+    auto const answer = call("device.preset", nlohmann::json::object(), client);
+    EXPECT_TRUE(answer.contains("result")) << answer.dump();
+    auto const done = wait_event(*manager, client, "operation.done", run_limit).value_or(nlohmann::json::object());
+    EXPECT_EQ(done["result"]["refused"], nlohmann::json::array()) << done.dump();
+    return call("device.read", {{"ids", nlohmann::json::array()}, {"refresh", true}}, client)["result"]["values"];
+  };
+  auto now = preset_after({{"sweep.start", 100e6}, {"sweep.stop", 101e6}, {"rbw", 1e3}, {"ref_level", 0.0}});
+  EXPECT_EQ(now["sweep.start"], 88e6);
+  EXPECT_EQ(now["sweep.stop"], 108e6);
+  EXPECT_EQ(now["rbw.auto"], true);
+  EXPECT_EQ(now["ref_level"], -20.0);
+  call("device.write", {{"changes", nlohmann::json::array({nlohmann::json::array({"mode", "generator"})})}}, client);
+  now = preset_after({{"generator.level", -10.0}, {"generator.output", true}});
+  EXPECT_EQ(now["mode"], "generator");
+  EXPECT_EQ(now["generator.output"], false);
+  EXPECT_EQ(now["generator.level"], -30.0);
 }
 
 TEST_F(SpurRun, ACancelRestoresTheDeviceAndNobodyElseWritesMeanwhile) {

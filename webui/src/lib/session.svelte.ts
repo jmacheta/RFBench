@@ -179,6 +179,11 @@ export class DeviceSession {
   readonly deviceName: string;
   readonly runParameter = $derived(runParameterOf(this.schema));
   readonly singleAction = $derived((this.schema?.actions ?? []).find((candidate) => candidate.tag === "spectrum.single_sweep") ?? null);
+  readonly hasPreset = $derived(
+    (this.schema?.actions ?? []).some((action) => action.tag === "device.preset") || (this.schema?.parameters ?? []).some((parameter) => (parameter.default_value ?? null) !== null),
+  );
+  presets = $state(0); // the presets that finished here
+  private presetRun: string | null = null;
   // null when the schema has no such parameter or the value is not known yet
   readonly continuous = $derived.by(() => {
     const parameter = (this.schema?.parameters ?? []).find((candidate) => candidate.tag === "spectrum.continuous");
@@ -204,6 +209,7 @@ export class DeviceSession {
   // Closed or left: there is nothing left to unwatch.
   private closed = false;
   private readonly reviveListeners: (() => void)[] = [];
+  private readonly presetListeners: (() => void)[] = [];
   // The done event is queued before the `device.run` answer; an id seen done must not register afterwards.
   private readonly shownComputed = new Map<string, number>(); // computed stream id → tiles showing it
   private readonly finished = new Set<string>();
@@ -237,6 +243,10 @@ export class DeviceSession {
 
   onRevive(listener: () => void): void {
     this.reviveListeners.push(listener);
+  }
+
+  onPreset(listener: () => void): void {
+    this.presetListeners.push(listener);
   }
 
   noteWrite = (sequence: number): void => {
@@ -556,6 +566,18 @@ export class DeviceSession {
       this.operationStatus = { label: held.label, text: event.error === undefined ? "done" : text, error: event.error !== undefined };
       return;
     }
+    if (this.presetRun === event.operation) {
+      this.presetRun = null;
+      const refused = ((event.result?.refused ?? []) as { id: string }[]).map(({ id }) => this.schema?.parameters?.find((parameter) => parameter.id === id)?.label || id);
+      this.operationStatus = { label: held.label, text: event.error !== undefined ? text : refused.length === 0 ? "done" : `not set: ${refused.join(", ")}`, error: event.error !== undefined };
+      if (event.error === undefined) {
+        this.presets += 1;
+        for (const listener of this.presetListeners) {
+          listener();
+        }
+      }
+      return;
+    }
     if (this.manualStep !== null && this.manualStep.operation === event.operation) {
       this.manualStep.done = event;
     }
@@ -631,6 +653,18 @@ export class DeviceSession {
     } catch (reason) {
       this.spurRun = null;
       throw reason;
+    }
+  }
+
+  async preset(): Promise<void> {
+    this.operationStatus = null;
+    this.commandError = null;
+    try {
+      const { operation } = await this.client.request<RunResult>("device.preset", { device: this.deviceId });
+      this.presetRun = operation;
+      this.running[operation] = { label: "Preset", fraction: null, note: "", cancellable: false };
+    } catch (reason) {
+      this.commandError = errorMessage(reason);
     }
   }
 

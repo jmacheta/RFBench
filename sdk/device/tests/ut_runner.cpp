@@ -319,6 +319,28 @@ TEST(DeviceRunner, ASchemaChangeRereadsSchemaAndValues) {
   EXPECT_EQ(std::get<std::int64_t>(schemas[1].values[0].second), 1);
 }
 
+TEST(DeviceRunner, APresetActionRereadsSchemaAndValues) {
+  Harness harness;
+  std::atomic<int> version{0};
+  harness.dev->schema_fn = [&version] {
+    auto schema = labeled("v" + std::to_string(version.load()));
+    schema.actions = {Action{.id = "start_over", .tag = "device.preset"}, Action{.id = "other"}};
+    return schema;
+  };
+  harness.dev->run_fn = [&version](Id const &, Values const &, Progress &) -> Result<Values> {
+    ++version;
+    return Values{};
+  };
+  harness.start();
+  for(char const *action : {"other", "start_over"}) {
+    harness.runner->run(action, {}, [&harness](auto const &) { harness.rec->add(Entry{.kind = "ran"}); });
+  }
+  ASSERT_TRUE(harness.rec->wait_for([&] { return harness.rec->count("ran") == 2; }));
+  auto const schemas = harness.rec->of("schema");
+  ASSERT_EQ(schemas.size(), 2U) << "the start's and the preset's";
+  EXPECT_EQ(schemas[1].text, "v2");
+}
+
 TEST(DeviceRunner, TheLastUnwatchRequestsIdle) {
   Harness harness;
   harness.acquire_loop();

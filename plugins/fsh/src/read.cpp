@@ -362,13 +362,19 @@ void FshDevice::apply_gps_state(FshGpsState const &state) {
 
 // The FSH is deaf for 12-16 s after INST SAN or INST NAN, so INST? is repeated until the target mode answers.
 Result<void> FshDevice::mode_switch(Progress &progress, std::string_view target) {
+  return enter_mode(progress, "INST " + std::string{target}, target,
+                    target == "SAN" ? "switching to the spectrum analyzer" : "switching to the network analyzer");
+}
+
+// An empty target takes whichever mode answers first.
+Result<void> FshDevice::enter_mode(Progress &progress, std::string const &command, std::string_view target, std::string_view note) {
   auto const end = std::chrono::steady_clock::now() + options.mode_switch_limit;
-  progress.busy_until(end, target == "SAN" ? "switching to the spectrum analyzer" : "switching to the network analyzer");
+  progress.busy_until(end, note);
   auto const leave = [&](Error error) -> Result<void> {
     progress.not_busy();
     return std::unexpected{std::move(error)};
   };
-  if(auto const sent = scpi.write("INST " + std::string{target}); !sent.has_value()) {
+  if(auto const sent = scpi.write(command); !sent.has_value()) {
     return leave(lift(sent.error()));
   }
   for(;;) {
@@ -377,14 +383,15 @@ Result<void> FshDevice::mode_switch(Progress &progress, std::string_view target)
     }
     auto const left = end - std::chrono::steady_clock::now();
     if(left <= std::chrono::steady_clock::duration::zero()) {
-      return leave(Error{.code = Code::timeout, .message = "fsh: the FSH did not enter the mode " + std::string{target} + " in time", .id = ""});
+      return leave(Error{.code = Code::timeout, .message = "fsh: the FSH did not answer in time after " + command, .id = ""});
     }
     if(auto const sent = scpi.write("INST?"); !sent.has_value()) {
       return leave(lift(sent.error()));
     }
     auto const reply =
         scpi.read_reply(std::min<std::chrono::milliseconds>(options.mode_reply_wait, std::chrono::ceil<std::chrono::milliseconds>(left)));
-    if(reply.has_value() && *reply == target) {
+    if(auto const found = reply.has_value() ? mode_of(*reply) : std::nullopt; found.has_value() && (target.empty() || *reply == target)) {
+      mode = *found;
       break;
     }
     if(reply.has_value()) { // the old mode still answers
@@ -402,7 +409,6 @@ Result<void> FshDevice::mode_switch(Progress &progress, std::string_view target)
     return leave(cleared.error());
   }
   progress.not_busy();
-  mode = target == "SAN" ? "analyzer" : "network_analyzer";
   return {};
 }
 

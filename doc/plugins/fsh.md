@@ -41,10 +41,11 @@ The plugin sends only these (a test checks every recording):
 | `SYST:POW:SOUR?`, `:STAT?` | `ADAP\|BATT`; percent, `99.1e+36` when none |
 | `SYST:POS:GPS ON\|OFF`, `:GPS?`, `:GPS:CONN?`, `:GPS:CORR:FREQ?`, `:VAL?`, `:LAT?`, `:LONG?`, `:ALT?`, `:GPS:SAT?`, `:GPS:QUAL?` | GPS receiver (R&S HA-Z240) |
 | `MMEM:CDIR?`, `MMEM:CDIR '\Public\Transducers'`, `MMEM:CAT?`, `CORR:TRAN<c>[:SEL] …`, `:STAT?`, `:UNIT?` | transducer factors, see §3 |
+| `*RST` | action `preset`: the PRESET key (manual p. 35); then `INST?` is polled as after a mode switch, and the former mode is entered again if it changed. Not verified on hardware |
 | `CALC:MARK1 …` (state, X, `COUN`, `FUNC:NOIS`, `FUNC:NDBD`) | marker result actions |
 | `MEAS:FUNC:SEL S12\|S22`, `MEAS:FORM MPH`, `SOUR:TG:POW <dBm>`, `SOUR:TG:AUTO?`, `SOUR:TG:AUTO ON`, `CAL:MODE?`, `CAL:STAT?` | network analyzer |
 
-**Never send:** `*RST`, `SYST:PRES`, `SYST:COMM:*` (network address); any calibration command (`CALC:CALKit*`,
+**Never send:** `SYST:PRES`, `SYST:COMM:*` (network address); any calibration command (`CALC:CALKit*`,
 calibration start — only the queries `CAL:MODE?` and `CAL:STAT?`); `MMEM` store, load, copy or delete; `SOUR:TG`
 beyond the three above; `MEAS:PORT` writes; `INST` other than `SAN` and `NAN`.
 

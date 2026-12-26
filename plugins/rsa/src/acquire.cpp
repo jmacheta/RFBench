@@ -619,9 +619,31 @@ Result<Values> RsaDevice::align(Progress &progress) {
   return Values{};
 }
 
+Result<Values> RsaDevice::preset() {
+  if(auto const stopped = stop_run(); !stopped.has_value()) {
+    return std::unexpected{stopped.error()};
+  }
+  if(auto const done = check("CONFIG_Preset", api.CONFIG_Preset()); !done.has_value()) {
+    return std::unexpected{done.error()};
+  }
+  if(auto const done = check("SPECTRUM_SetDefault", api.SPECTRUM_SetDefault()); !done.has_value()) {
+    return std::unexpected{done.error()};
+  }
+  zero_span = false;
+  ++settings_sequence;
+  if(auto const refreshed = refresh(all_groups & ~power_group); !refreshed.has_value()) {
+    return std::unexpected{refreshed.error()};
+  }
+  built_schema = build_schema();
+  return Values{};
+}
+
 Result<Values> RsaDevice::run(Id const &action, [[maybe_unused]] Values const &arguments, Progress &progress) {
   if(action == "align") {
     return align(progress);
+  }
+  if(action == "preset") {
+    return preset();
   }
   if(action != "single_sweep" || mode != Mode::analyzer) {
     return std::unexpected{Error{.code = Code::invalid_argument, .message = "rsa: unknown action " + action, .id = action}};

@@ -415,6 +415,8 @@ private:
   device::Result<void> read_gps_position();
   void apply_gps_state(FshGpsState const &state);
   device::Result<void> mode_switch(device::Progress &progress, std::string_view target);
+  device::Result<void> enter_mode(device::Progress &progress, std::string const &command, std::string_view target, std::string_view note);
+  [[nodiscard]] device::Result<device::Values> preset(device::Progress &progress);
   [[nodiscard]] device::Result<ReadPlan> plan_read(std::vector<device::Id> const &wanted) const;
   device::Result<bool> sync_mode(std::vector<device::Id> &wanted, ReadPlan &plan);
   device::Result<void> query_values(ReadPlan const &plan, bool full);

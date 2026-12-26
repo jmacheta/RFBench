@@ -17,6 +17,7 @@
 
 #include <gtest/gtest.h>
 
+#include "rfbench/device/helpers.hpp"
 #include "rfbench/device/plugin.hpp"
 
 #include "fake_rsa.hpp"
@@ -2112,6 +2113,28 @@ TEST_F(Rsa, ARsaFlagsOfAFrameFinishedByAReadAreReportedWhenItsFrameIsDelivered) 
   ASSERT_TRUE(acquire_until(1).has_value());
   ASSERT_EQ(probe.changed_values().size(), 1U);
   EXPECT_TRUE(std::get<bool>(*find(probe.changed_values()[0].first, "status.adc_overrange")));
+}
+
+TEST_F(Rsa, ARsaPresetIsTheLibrarysAndTheValuesFollow) {
+  open();
+  auto const before = values();
+  written({{Id{"sweep.start"}, Value{100e6}}, {Id{"sweep.stop"}, Value{110e6}}, {Id{"ref_level"}, Value{-37.0}}});
+  fake().ready_after = 1000000; // an acquisition stays pending
+  probe.pause_after_waits(1);
+  ASSERT_TRUE(dev().acquire(probe).has_value());
+  probe.script({});
+  fake().clear_calls();
+  auto const result = dev().run("preset", {}, probe);
+  ASSERT_TRUE(result.has_value()) << result.error().message;
+  auto const calls = names(fake().calls());
+  ASSERT_GE(calls.size(), 3U);
+  EXPECT_EQ((std::vector<std::string>{calls.begin(), calls.begin() + 3}),
+            (std::vector<std::string>{"DEVICE_Stop", "CONFIG_Preset", "SPECTRUM_SetDefault"}));
+  for(char const *id : {"sweep.center", "sweep.span", "ref_level"}) {
+    EXPECT_TRUE(rfbench::device::same_value(*find(values({id}), id), *find(before, id))) << id;
+  }
+  fake().fail("CONFIG_Preset", 3004);
+  EXPECT_FALSE(dev().run("preset", {}, probe).has_value());
 }
 
 TEST_F(Rsa, ARsaAlignStopsTheAcquisitionRunsTheAlignmentAndReadsTheStatusBack) {

@@ -28,6 +28,7 @@ add_library(
   src/recorder.cpp
   src/request_log.cpp
   src/send_queue.cpp
+  src/preset.cpp
   src/spur_sequence.cpp
   src/watch.cpp
   src/write_action.cpp

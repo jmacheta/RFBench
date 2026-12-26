@@ -241,6 +241,9 @@ struct DpxSettings {
   v::TraceType spectrogram_trace = v::TraceTypeMax;
 };
 
+// What a preset sets, as after the open.
+[[nodiscard]] device::Values dpx_defaults();
+
 enum class Mode : std::uint8_t { analyzer, iq, dpx };
 
 // library.cpp
@@ -601,6 +604,7 @@ private:
   device::Result<void> stop_stream();
   device::Result<void> finish_stream(device::StopReason stop);
   device::Result<void> acquire_stream(device::Sink &sink);
+  device::Result<device::Values> preset();
   device::Result<void> stop_run();
   device::Result<bool> apply_mode(device::Values const &changes, WriteState &state);
   device::Result<void> arm_acquisition();

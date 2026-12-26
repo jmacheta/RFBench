@@ -146,6 +146,15 @@ Action single_sweep_action() {
   return single;
 }
 
+Action preset_action() {
+  Action preset;
+  preset.id = "preset";
+  preset.label = "Preset";
+  preset.description = "the FSH's own default setup, as its PRESET key.";
+  preset.tag = "device.preset";
+  return preset;
+}
+
 device::Stream trace_stream(Id id, std::string label, Id channel) {
   device::Stream stream;
   stream.id = std::move(id);
@@ -387,6 +396,7 @@ Schema FshDevice::analyzer_schema() const {
   out.push_back(std::move(correction));
 
   schema.actions.push_back(single_sweep_action());
+  schema.actions.push_back(preset_action());
 
   Action counter;
   counter.id = "frequency_counter";
@@ -478,6 +488,7 @@ Schema FshDevice::nan_schema() const {
   out.push_back(continuous_parameter());
   add_state_parameters(out);
   schema.actions.push_back(single_sweep_action());
+  schema.actions.push_back(preset_action());
   // The stream's one channel is the selection's, in lowercase.
   schema.streams.push_back(trace_stream("s_parameters", "S-parameters", nan_channel_id(nan_settings.s_parameter)));
   return schema;

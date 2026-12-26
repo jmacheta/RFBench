@@ -45,6 +45,7 @@
         }
       ],
       "columns": [],
+      "default_value": "none",
       "description": "",
       "group": "",
       "id": "port[1].standard",
@@ -98,6 +99,7 @@
         }
       ],
       "columns": [],
+      "default_value": "none",
       "description": "",
       "group": "",
       "id": "port[2].standard",
@@ -151,6 +153,7 @@
         }
       ],
       "columns": [],
+      "default_value": "none",
       "description": "",
       "group": "",
       "id": "port[3].standard",
@@ -204,6 +207,7 @@
         }
       ],
       "columns": [],
+      "default_value": "none",
       "description": "",
       "group": "",
       "id": "port[4].standard",

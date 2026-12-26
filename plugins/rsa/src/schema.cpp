@@ -624,6 +624,24 @@ Schema RsaDevice::build_schema() const {
                                        Advanced{.id = "gnss.time_align", .default_value = Value{false}},
                                        Advanced{.id = "dpx.points_per_pixel"},
                                    });
+  Action preset;
+  preset.id = "preset";
+  preset.label = "Preset";
+  preset.description = "the library's preset: center, span, RBW, reference level and trigger.";
+  preset.tag = "device.preset";
+  schema.actions.push_back(std::move(preset));
+  // What the library's preset leaves as it is.
+  set_defaults(schema.parameters, {{"display.range", Value{100.0}},
+                                   {"attenuation.auto", Value{true}},
+                                   {"preamp", Value{false}},
+                                   {"detector", Value{std::string{"peak"}}},
+                                   {"trace[2].enabled", Value{false}},
+                                   {"trace[3].enabled", Value{false}},
+                                   {"generator.output", Value{false}},
+                                   {"continuous", Value{true}}});
+  if(mode == Mode::dpx) {
+    set_defaults(schema.parameters, dpx_defaults());
+  }
   return schema;
 }
 

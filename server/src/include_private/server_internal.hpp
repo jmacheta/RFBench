@@ -580,9 +580,17 @@ public:
   void autoload_level(DeviceEntry &entry) RFBENCH_REQUIRES(mutex);
   class LevelSequence;
 
+  // A device's run of several writes and sweeps, which answers with its operation.
+  using StartRun = Answer (Impl::*)(ClientId const &, std::shared_ptr<DeviceEntry> const &, nlohmann::json const &);
+  template <StartRun Start> void do_run_of(MethodCall const &call);
+  // Why no such run can start now.
+  [[nodiscard]] static std::optional<Refusal> occupied(DeviceEntry const &entry);
+
+  // preset.cpp
+  Answer preset_start(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) RFBENCH_REQUIRES(mutex);
+  class PresetSequence;
+
   // spur_sequence.cpp
-  void do_spurious(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id,
-                   nlohmann::json const &params, RequestLog const &log);
   Answer spurious_start(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) RFBENCH_REQUIRES(mutex);
   class SpurSequence;
 

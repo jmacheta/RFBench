@@ -34,11 +34,11 @@ export function runParameterOf(schema: SchemaJson | null): SchemaParameter | nul
   return (schema?.parameters ?? []).find((entry) => entry.tag === "spectrum.continuous" && entry.type === "boolean" && entry.access !== "read") ?? null;
 }
 
-/** The Run/Stop and Single buttons and the Calibration row of a VNA. */
+/** The Run/Stop, Single and Preset buttons and the Calibration row of a VNA. */
 export function drawnByCard(schema: SchemaJson, id: string): boolean {
   return (
     runParameterOf(schema)?.id === id ||
-    (schema.actions ?? []).find((action) => action.tag === "spectrum.single_sweep")?.id === id ||
+    (schema.actions ?? []).some((action) => action.id === id && (action.tag === "spectrum.single_sweep" || action.tag === "device.preset")) ||
     (vnaPorts(schema) > 0 && (schema.parameters ?? []).find((parameter) => parameter.tag === "vna.calibration")?.id === id)
   );
 }

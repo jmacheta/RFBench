@@ -41,6 +41,7 @@ connection; any other before it gets `bad_request`.
 | `device.read` | `{"device", "ids": [], "refresh": bool}` | `{"values": {id: value}}`; empty `ids`: all. `refresh: true` reads the device; every other read is answered from the server's cache, which holds the values the watchers have heard (a value it does not hold, such as a large table, needs `refresh`) |
 | `device.write` | `{"device", "changes": [[id, value], ...]}` | `{"results": [{"id", "outcome", "value", "message"}], "changed": {id: value}, "settings_sequence": n}` |
 | `device.run` | `{"device", "action", "arguments": {id: value}}` | `{"operation": "<id>"}` |
+| `device.preset` | `{"device"}` ([Preset](#preset)) | `{"operation": "<id>"}` |
 | `operation.cancel` | `{"operation"}` | `{}`; any client may cancel an operation |
 | `spurious.run` | `{"device", "stream", "ranges", "margin", "carrier", "exclude", "peaks"}` ([Spurious runs](#spurious-runs)) | `{"operation": "<id>"}` |
 | `calibration.detect` | `{"device", "ecal", "ports", "stimulus_dbm", "allow_unstable"}` (all but `device` and `ecal` optional; [Calibration](#calibration)) | `{"operation": "<id>"}` |
@@ -100,7 +101,7 @@ s ends the connection too. A client that reads slowly stays connected while it t
   by or after its last user (or with `force`), a `disconnected` error or server exit: a disconnect alone never closes it.
 - There is no owner: every client may write, run, record, calibrate and close (`force`) an open device. Writes run one after
   another, the last one wins, and every watcher gets the changes. One operation or calibration runs at a time (`busy`).
-- A `calibration.level.run` makes both devices `busy` for everyone, a `spurious.run` its device.
+- A `calibration.level.run` makes both devices `busy` for everyone, a `spurious.run` and a `device.preset` their device.
 - `operation.progress` and `operation.done` go to the client that started the operation. Operation ids (`o1`, `o2`, ...)
   are unique per server.
 
@@ -131,6 +132,7 @@ opening) is `no_such_device`.
 | `device.write` | `busy` for a setting a manual calibration holds |
 | `calibration.level.*` | `unsupported` when `device` is no such receiver or `generator` no generator; `busy` while a calibration uses a device; `bad_request` for a malformed field, no loss, a level above the limit, an unknown or damaged file, a `continue` nothing waits for |
 | `spurious.run` | `unsupported` when the device has no swept spectrum stream with a settable start and stop; `busy` while it is in use by a calibration or run, or records; `bad_request` for a `stream` that is no trace stream, a malformed field, or a range naming a setting the device cannot write |
+| `device.preset` | `unsupported` when the schema has neither a `default_value` nor an action tagged `device.preset`; `busy` while the device is in use by a calibration or run, or records |
 | `calibration.save` | `bad_request` without a calibration; `io_error` when the server cannot keep its copy |
 | `calibration.load` | `bad_request` when there is no saved calibration, or the file is above 16 MiB, no calibration, damaged, without solution, or of another VNA without `force` |
 | `device.write`, `device.run`, `device.close` | `busy` while a calibration uses the device |
@@ -326,6 +328,14 @@ receiver, antenna and gains the device is set to; it does not activate it. `cali
 `{device, calibration: <summary> | null, streams: {"<stream>": [{"channel", "covered", "offset_db"?, "why"?}]}}` is sent
 when the calibration or a channel's state changes and to a client that starts watching. `offset_db` is K at the middle
 of the frame: a reference level in dBFS shows at `ref_level + offset_db` dBm.
+
+## Preset
+
+`device.preset` puts a device back to its start settings in the mode it is in. The output tagged `generator.output` goes
+off first and must be off before anything else happens. Then the device runs its own preset, the action tagged
+`device.preset`, where it has one. Last, every parameter with a `default_value` is written, values before their "auto"
+switches. What the server holds (calibrations, layer 2) stays. The result is `{"refused": [{"id", "message"}]}`, the
+entries the device did not take.
 
 ## Spurious runs
 

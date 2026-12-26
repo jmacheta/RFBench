@@ -193,15 +193,26 @@ Schema LibreVnaDevice::build_schema(Mode target) const {
     }
   }
   mark_advanced(schema.parameters, std::array{
-                                       Advanced{.id = "dft_window", .default_value = Value{std::string{"kaiser"}}},
-                                       Advanced{.id = "dft_mode", .default_value = Value{true}},
-                                       Advanced{.id = "signal_id", .default_value = Value{true}},
-                                       Advanced{.id = "apply_receiver_correction", .default_value = Value{true}},
-                                       Advanced{.id = "apply_source_correction", .default_value = Value{false}},
-                                       Advanced{.id = "acquisition.limit", .default_value = Value{std::int64_t{0}}},
-                                       Advanced{.id = "sweep.suppress_peaks", .default_value = Value{true}},
-                                       Advanced{.id = "dwell_time", .default_value = Value{0.0}},
+                                       Advanced{.id = "dft_window"},
+                                       Advanced{.id = "dft_mode"},
+                                       Advanced{.id = "signal_id"},
+                                       Advanced{.id = "apply_receiver_correction"},
+                                       Advanced{.id = "apply_source_correction"},
+                                       Advanced{.id = "acquisition.limit"},
+                                       Advanced{.id = "sweep.suppress_peaks"},
+                                       Advanced{.id = "dwell_time"},
                                    });
+  ModeSettings const start = start_settings(target);
+  Values defaults{{"sweep.start", Value{start.start_hz}},
+                  {"sweep.stop", Value{start.stop_hz}},
+                  {"continuous", Value{true}},
+                  {"acquisition.limit", Value{std::int64_t{0}}}};
+  for(Setting const &setting : setting_table()) {
+    if((setting.modes & in_mode(target)) != 0 && setting.id != "generator.port") { // the port is a matter of the cabling
+      defaults.emplace_back(setting.id, held_value(setting, start));
+    }
+  }
+  set_defaults(schema.parameters, defaults);
   return schema;
 }
 

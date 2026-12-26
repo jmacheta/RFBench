@@ -399,31 +399,70 @@ void SoapyDevice::build_schema() {
   }
 
   mark_advanced(schema.parameters, std::array{
-                                       Advanced{.id = "rf.dc_offset_mode", .default_value = Value{true}},
-                                       Advanced{.id = "rf.dc_offset.re", .default_value = Value{0.0}},
-                                       Advanced{.id = "rf.dc_offset.im", .default_value = Value{0.0}},
+                                       Advanced{.id = "rf.dc_offset_mode"},
+                                       Advanced{.id = "rf.dc_offset.re"},
+                                       Advanced{.id = "rf.dc_offset.im"},
                                        Advanced{.id = "rf.iq_balance.re"},
                                        Advanced{.id = "rf.iq_balance.im"},
                                        Advanced{.id = "gain.lna"},
                                        Advanced{.id = "gain.tia"},
                                        Advanced{.id = "gain.pga"},
-                                       Advanced{.id = "rx[2].rf.dc_offset_mode", .default_value = Value{true}},
-                                       Advanced{.id = "rx[2].rf.dc_offset.re", .default_value = Value{0.0}},
-                                       Advanced{.id = "rx[2].rf.dc_offset.im", .default_value = Value{0.0}},
+                                       Advanced{.id = "rx[2].rf.dc_offset_mode"},
+                                       Advanced{.id = "rx[2].rf.dc_offset.re"},
+                                       Advanced{.id = "rx[2].rf.dc_offset.im"},
                                        Advanced{.id = "rx[2].rf.iq_balance.re"},
                                        Advanced{.id = "rx[2].rf.iq_balance.im"},
                                        Advanced{.id = "rx[2].gain.lna"},
                                        Advanced{.id = "rx[2].gain.tia"},
                                        Advanced{.id = "rx[2].gain.pga"},
-                                       Advanced{.id = "rf.oversampling", .default_value = Value{std::int64_t{0}}},
+                                       Advanced{.id = "rf.oversampling"},
                                        Advanced{.id = "rf.gfir"},
                                        Advanced{.id = "trace.window"},
                                        Advanced{.id = "enbw_ratio"},
-                                       Advanced{.id = "rf.iq_tracking", .default_value = Value{true}},
+                                       Advanced{.id = "rf.iq_tracking"},
                                        Advanced{.id = "rf.freq_correction"},
                                        Advanced{.id = "clock.reference_rate"},
                                        Advanced{.id = "generator.offset"},
                                    });
+
+  Modulation const carrier;
+  Values defaults{{"sweep.start", Value{default_frequency_hz - (default_span_hz / 2)}},
+                  {"sweep.stop", Value{default_frequency_hz + (default_span_hz / 2)}},
+                  {"sweep.points", Value{default_sweep_points}},
+                  {"rbw", Value{default_rbw_hz}},
+                  {"detector", Value{std::string{"peak"}}},
+                  {"trace[1].mode", Value{std::string{"clear_write"}}},
+                  {"trace[1].average_count", Value{default_average_count}},
+                  {"trace.window", Value{std::string{"rectangle"}}},
+                  {"sweep_time", Value{default_sweep_time_s}},
+                  {"ref_level", Value{default_ref_level_dbfs}},
+                  {"display.range", Value{default_display_range_db}},
+                  {"rf.sample_rate.auto", Value{true}},
+                  {"rf.bandwidth.auto", Value{true}},
+                  {"rf.oversampling", Value{std::int64_t{0}}},
+                  {"rf.gfir", Value{false}},
+                  {"rf.iq_tracking", Value{true}},
+                  {"generator.output", Value{false}},
+                  {"generator.tracking", Value{false}},
+                  {"generator.waveform", Value{std::string{"cw"}}},
+                  {"generator.offset", Value{carrier.offset_hz}},
+                  {"generator.mod_rate", Value{carrier.rate_hz}},
+                  {"generator.depth", Value{carrier.depth * 100}},
+                  {"generator.deviation", Value{carrier.deviation_hz}},
+                  {"generator.spacing", Value{carrier.spacing_hz}}};
+  for(Parameter const &parameter : schema.parameters) {
+    std::string_view const base = std::string_view{parameter.id}.substr(parameter.id.starts_with("rx[2].") ? 6 : 0);
+    if(base == "gain") {
+      defaults.emplace_back(parameter.id, Value{default_gain_db});
+    } else if(base == "agc.mode") {
+      defaults.emplace_back(parameter.id, Value{std::string{"manual"}});
+    } else if(base == "rf.dc_offset_mode") {
+      defaults.emplace_back(parameter.id, Value{true});
+    } else if(base.starts_with("generator.gain.")) {
+      defaults.emplace_back(parameter.id, Value{parameter.ranges.empty() ? 0.0 : parameter.ranges.front().min});
+    }
+  }
+  set_defaults(schema.parameters, defaults);
 
   built_schema = std::move(schema);
 }

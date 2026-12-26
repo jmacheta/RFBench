@@ -157,6 +157,30 @@ Result<bool> FshDevice::apply_mode_write(Progress &progress, std::string_view ta
   return true;
 }
 
+// *RST is the PRESET key; the mode it is pressed in stays.
+Result<Values> FshDevice::preset(Progress &progress) {
+  std::string const target = mode == "network_analyzer" ? "NAN" : "SAN";
+  if(auto const reset = enter_mode(progress, "*RST", "", "preset"); !reset.has_value()) {
+    return std::unexpected(reset.error());
+  }
+  pending.reset();
+  awaiting = Await::none;
+  reply.reset();
+  if(mode != (target == "SAN" ? "analyzer" : "network_analyzer")) {
+    if(auto const switched = mode_switch(progress, target); !switched.has_value()) {
+      return std::unexpected(switched.error());
+    }
+  }
+  sweeping = false; // the next watch sends INIT:CONT ON again
+  spectrum_unread = true;
+  if(auto const ok = read_mode_values(); !ok.has_value()) {
+    return std::unexpected(ok.error());
+  }
+  ++sequence;
+  built_schema = build_schema();
+  return Values{};
+}
+
 // A command the instrument refuses rejects its entries.
 Result<void> FshDevice::send_commands(Values const &changes, std::vector<WriteCommand> const &commands, WriteState &state) {
   for(WriteCommand const &command : commands) {

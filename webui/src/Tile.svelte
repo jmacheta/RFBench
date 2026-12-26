@@ -17,6 +17,7 @@
   import { dataKind } from "./lib/data_kind";
   import { all_channels, tileChannels, viewFits } from "./lib/vna";
   import { csvPlan, exportFileName, processingLines, tileCsvText, touchstonePlan, touchstoneText, type CsvInput, type TouchstonePlan } from "./lib/export";
+  import { forgetRanges } from "./lib/axis";
   import { downloadBlob } from "./lib/download";
   import { pictureBlob, type TilePicture } from "./lib/picture";
 
@@ -221,6 +222,17 @@
         }
       };
     },
+  });
+
+  // The view itself starts over with `session.presets` below.
+  // svelte-ignore state_referenced_locally
+  let presetsSeen = session.presets;
+  $effect(() => {
+    if (session.presets !== presetsSeen) {
+      presetsSeen = session.presets;
+      forgetRanges(tile.id);
+      untrack(() => onSettings({ ranges: {}, autoscale: false }));
+    }
   });
 
   const onSettings = (patch: Record<string, JsonValue>): void => ops.onPatch({ settings: { ...tile.settings, ...patch } });
@@ -455,7 +467,7 @@
       <p>{tile.view} cannot show {stream.id}</p>
     {:else}
       <!-- Another stream gets a fresh view, not the last stream's frame. -->
-      {#each stream === undefined ? [] : [stream] as shown (shown.id)}
+      {#each stream === undefined ? [] : [stream] as shown (`${shown.id}|${session.presets}`)}
         <View {session} stream={shown} settings={tile.settings} {onSettings} {scheme} view={tile.view} />
       {/each}
       {#if outdated}
