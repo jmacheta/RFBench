@@ -28,6 +28,10 @@ unset(CMAKE_POLICY_VERSION_MINIMUM)
 # civetweb only checks its stop flag between poll waits of SOCKET_TIMEOUT_QUANTUM (2000 ms by default, civetweb.c), so mg_stop and a client's close
 # would outlast the 2 s they must stay within; a 100 ms quantum keeps them prompt.
 target_compile_definitions(civetweb-c-library PRIVATE SOCKET_TIMEOUT_QUANTUM=100)
+if (NOT WIN32)
+  # else its threads share one static time buffer
+  target_compile_definitions(civetweb-c-library PRIVATE REENTRANT_TIME)
+endif ()
 # a plugin module links it too
 set_target_properties(civetweb-c-library PROPERTIES POSITION_INDEPENDENT_CODE ON)
 

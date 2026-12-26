@@ -12,6 +12,7 @@
 #include <complex>
 #include <exception>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <utility>
@@ -63,6 +64,12 @@ template <class Value, class Call> Value guarded(Call &&action, Value fallback) 
   } catch(std::exception const &) {
     return fallback;
   }
+}
+
+// SoapyPlutoSDR keeps what it found in a static vector without a lock: two enumerations at once corrupt the heap.
+std::mutex &enumeration_mutex() {
+  static std::mutex mutex;
+  return mutex;
 }
 
 // One SoapySDR::Device wrapped as the Soapy interface; unmake'd in the destructor, after the stream is closed.
@@ -448,6 +455,7 @@ device::Result<std::unique_ptr<Soapy>> make_soapy_sdr(std::string const &driver,
   // NOLINTNEXTLINE(misc-const-correctness): the device is handed to SoapySdr, which configures and unmake's it through the non-const pointer
   SoapySDR::Device *device = nullptr;
   try {
+    std::scoped_lock const lock{enumeration_mutex()}; // make enumerates too
     device = SoapySDR::Device::make(args);
   } catch(std::exception const &failure) {
     if(pluto) {
@@ -473,6 +481,7 @@ device::Result<std::unique_ptr<Soapy>> make_soapy_sdr(std::string const &driver,
 std::vector<std::map<std::string, std::string>> enumerate_soapy(std::string const &driver) {
   std::vector<std::map<std::string, std::string>> out;
   try {
+    std::scoped_lock const lock{enumeration_mutex()};
     // Only this driver is enumerated, so no other module's device is opened.
     SoapySDR::KwargsList const list = SoapySDR::Device::enumerate("driver=" + driver);
     for(SoapySDR::Kwargs const &kwargs : list) {
