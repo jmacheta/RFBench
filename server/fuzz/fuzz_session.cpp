@@ -527,8 +527,8 @@ private:
       devices.insert(result.at("device").get<std::string>());
     } else if(method == "device.close" && result.at("closed").get<bool>()) {
       devices.erase(request.params["device"].get<std::string>());
-    } else if(method == "device.unwatch") {
-      client.seen.erase(request.params["device"].get<std::string>()); // a close is not told to it, and a reopened device counts from 1
+    } else if(method == "device.unwatch" || method == "device.close") {
+      client.seen.erase(request.params["device"].get<std::string>()); // no longer a watcher: it hears no close, and a reopened device counts from 1
     } else if(method == "record.start") {
       recording = result.at("name").get<std::string>();
     } else if(method == "device.write") {
