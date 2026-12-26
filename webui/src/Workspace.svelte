@@ -198,6 +198,13 @@
       return;
     }
     untrack(() => {
+      if (schema !== null && offersOf(schema).length === 0) {
+        if (!entered) {
+          entered = true;
+          showCard(key);
+        }
+        return;
+      }
       const at = tabShowing(workspace, key);
       if (at < 0) {
         if (schema !== null) {
@@ -214,6 +221,16 @@
       }
     });
   });
+
+  /** For a device with nothing to plot. */
+  function showCard(address: string): void {
+    const blank = (entry: Layout): boolean => tilesOf(entry.root).every((tile) => tile.device === address && tile.stream === "");
+    const tabs = workspace.tabs.filter((entry) => !blank(entry));
+    if (tabs.length < workspace.tabs.length) {
+      commit({ ...workspace, tabs, active: Math.max(0, Math.min(workspace.active, tabs.length - 1)) });
+    }
+    setPrefs({ open: true, folds: { ...prefs.folds, [address]: false } });
+  }
 
   async function listDevices(): Promise<void> {
     try {
@@ -721,7 +738,7 @@
   </div>
 {:else}
 <div class="device-screen" class:dragging>
-  <TabBar titles={workspace.tabs.map((_, index) => titleOf(index))} active={workspace.active} onSelect={selectTab} onClose={closeTab} onAdd={newTab} canAdd={focusSchema !== null}>
+  <TabBar titles={workspace.tabs.map((_, index) => titleOf(index))} active={workspace.active} onSelect={selectTab} onClose={closeTab} onAdd={newTab} canAdd={focusSchema !== null && offersOf(focusSchema).length > 0}>
     {#if notice !== null}
       <span class="notice" role="status" title={notice}>{notice}</span>
     {/if}
@@ -774,7 +791,7 @@
     <div class="plot-zone">
       <div class="grid-scroll">
         {#if tab === undefined}
-          <p>Waiting for the device schema…</p>
+          <p>{focusSchema === null ? "Waiting for the device schema…" : "This device has no traces."}</p>
         {:else}
           <div class="grid" style:min-width="{least.width}px" style:min-height="{least.height}px">
             {#if shown !== null}

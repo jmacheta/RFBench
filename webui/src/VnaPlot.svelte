@@ -16,9 +16,10 @@
   import { cornerRows, failingOf, frameX, measureOfFrame, placeMarker, plotX, sampleLimitLine, speed_of_light, timeDomainNotice, worstLimit, writableParameter, type MeasureHeader, type Readout, type TimeDomainReadout } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
   import { levelsOfChannel } from "./lib/menu";
+  import { cursorTags } from "./lib/cursor_tags";
   import { keyAction, key_help, type KeyContext } from "./lib/keys";
   import { plot_padding_right } from "./lib/waterfall";
-  import { formatQuantity, numberText, pointSpacing, readoutText } from "./lib/format";
+  import { formatQuantity, levelText, numberText, pointSpacing, readoutText } from "./lib/format";
   import type { DecodedFrame } from "./lib/protocol";
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
@@ -179,13 +180,13 @@
     return best;
   }
 
-  function onContextMenu(event: MouseEvent): void {
-    const markable = format !== "time";
-    const hit = markerAt(event);
+  function onContextMenu(event: MouseEvent, row = ""): void {
+    const markable = format !== "time" || row !== "";
+    const hit = row === "" ? markerAt(event) : row;
     const settings = measure.of(streamId);
     const live = traceOfMarker(frame, settings.markers.find((marker) => marker.id === hit), settings.traces, channels, shown);
     void menu?.open(event, {
-      x: markable ? frameXAt(event) : null,
+      x: markable && row === "" ? frameXAt(event) : null,
       hit,
       frame,
       markable,
@@ -727,6 +728,16 @@
       legend: { show: false },
       // A double click keeps the zoom: the plot's button ends it.
       cursor: { bind: { dblclick: () => () => null } },
+      plugins: [
+        cursorTags((u, left, top) => {
+          const at = (px: number): number => (format === "time" ? u.posToVal(px, "x") : frameX(u.posToVal(px, "x"), xUnit));
+          return {
+            x: readoutText(at(left), format === "time" ? xUnit : (frame?.header.x.unit ?? ""), Math.abs(at(left + 1) - at(left))),
+            y: levelText(u.posToVal(top, "y"), yUnit),
+            ...(format === "magphase" ? { y2: levelText(u.posToVal(top, "y2"), "°") } : {}),
+          };
+        }),
+      ],
       series: [{}, ...drawn.map((line) => ({ label: line.label, scale: line.scale, stroke: cssColor(colorOf(line), "#0057b8"), width: 1.5, ...(line.dashed === true ? { dash: [4, 4] } : {}) }))],
       axes,
       hooks: {
@@ -974,7 +985,7 @@
       onpointerup={onPointerUp}
       onpointerleave={() => (dragId = "")}
       onkeydown={onKeyDown}
-      oncontextmenu={onContextMenu}
+      oncontextmenu={(event) => onContextMenu(event)}
     ></div>
     <AxisControl bind:this={control} name={format === "magphase" ? "Magnitude" : "Y"} unit={units.y} read={() => shownRange("y")}
       onSet={(range) => setRange("y", range)} onFit={() => fitOnce("y")} onAuto={() => setRange("y", "auto")} onReset={() => setRange("y", null)} />
@@ -983,7 +994,7 @@
         onSet={(range) => setRange("y2", range)} onFit={() => fitOnce("y2")} onAuto={() => setRange("y2", "auto")} onReset={() => setRange("y2", null)} />
     {/if}
     <PlotBadges {session} streamId={stream.id} left="84px" onVisible={onBadgesVisible} />
-    <ReadoutCorner rows={corner} limits={limitCorner} warnings={timeNotice.warnings} />
+    <ReadoutCorner rows={corner} limits={limitCorner} warnings={timeNotice.warnings} onMenu={onContextMenu} />
     {#if zoom !== null}
       <ZoomButtons {session} window={zoom} canSweep={format !== "time" && zoom.hz} left={zoom.left} low={badgesShown} onReset={resetZoom} />
     {/if}

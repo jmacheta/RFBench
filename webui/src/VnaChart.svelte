@@ -380,10 +380,10 @@
     void measure.update(streamId, { markers: placeMarker(measure.of(streamId).markers, id, frequencies[index]) });
   }
 
-  function onContextMenu(event: MouseEvent): void {
-    const plane = planeOf(event);
+  function onContextMenu(event: MouseEvent, row = ""): void {
+    const plane = row === "" ? planeOf(event) : null;
     const index = plane === null || values === null || Math.hypot(plane.re, plane.im) > 1.1 * full ? -1 : nearestPoint(values, plane.re, plane.im);
-    const hit = markerAt(event);
+    const hit = row === "" ? markerAt(event) : row;
     const settings = measure.of(streamId);
     const live = traceOfMarker(frame, settings.markers.find((marker) => marker.id === hit), settings.traces, channels, [channel]);
     void menu?.open(event, {
@@ -527,7 +527,7 @@
         dragId = "";
       }}
       onkeydown={onKeyDown}
-      oncontextmenu={onContextMenu}
+      oncontextmenu={(event) => onContextMenu(event)}
     ></canvas>
     {#if !smith}
       <AxisControl bind:this={control} name="Radius" unit="" width={36} fromZero
@@ -535,7 +535,7 @@
         onSet={setRadius} onFit={() => setRadius({ min: 0, max: fitted(values) })} onAuto={() => setRadius("auto")} onReset={() => setRadius(null)} />
     {/if}
     <PlotBadges {session} streamId={stream.id} />
-    <ReadoutCorner rows={corner} />
+    <ReadoutCorner rows={corner} onMenu={onContextMenu} />
   </div>
   <PlotMenu bind:this={menu} {session} streamId={stream.id} />
   <p class="readout" data-readout>{readout}</p>

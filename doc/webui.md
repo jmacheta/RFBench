@@ -61,8 +61,9 @@ and Run/Stop. From top to bottom:
   the one opened last.
 - The device log, when the device wrote one.
 
-A device with nothing to plot (a calibration module, a generator mode) has the same card; its tile holds only a note
-that the controls are in the panel.
+A device with nothing to plot (a calibration module) has the same card and opens no tile; the tab that is there stays. A
+tile whose device changes into such a mode (a generator) holds a note that the controls are in the panel. More than two
+read-only tables of one group share a selector; picking one reads it from the device.
 
 #### Sections
 
@@ -105,7 +106,7 @@ decimal point and the minus U+2212 everywhere, whatever the locale (`lib/format.
   a list of values by one entry, decibels and whole numbers by 1, others in their second digit, with Shift ten times.
 - A value is sent on Enter or on leaving the field and shows as pending until answered. What the device made of it
   stands below: `limited to 6 GHz (maximum)`, `adjusted to 3 kHz` or `not accepted` with the plugin's message. An entry
-  off an `allowed` list snaps to the nearest.
+  off an `allowed` list snaps to the nearest. The notice goes when the device moves the value on.
 - While an `auto_of` switch is on, its target's box is read-only and shows the device's value.
 
 ### Workspace and tiles
@@ -150,6 +151,8 @@ of silence the page asks `devices.list`; 15 s later the connection counts as los
   moves it.
 - **Badges** (`lib/badges.ts`): `OVLD`, `INPUT` and `INPUT MAX` (held 1 s), `PASS`/`FAIL`/`NOT EVALUATED` for limit
   lines and ripple, `GATED`, `PARTIAL`, `GAP`.
+- **Cursor** (`lib/cursor_tags.ts`): the ends of its two lines carry the values of the axes. A right click on a marker's
+  row in the readout corner opens that marker's menu, also for one outside the span.
 - **Value axes** (`lib/axis.ts`) do not move from sweep to sweep. `spectrum.ref_level` and `spectrum.display_range` set
   the level axis; every other one is fitted to the first complete sweep of what it shows and held. A click on an axis
   opens Min, Max, Set, Fit once, Auto and Reset; a right click lists Set, Fit once and Reset; wheel and drag zoom and move; a tile's **Autoscale** fits every sweep.

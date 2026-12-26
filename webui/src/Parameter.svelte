@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import { convertText, siUnit, sliderInput, sliderPosition, sliderValue, type JsonValue, type ParameterModel, type TableValue } from "./lib/panel";
   import { display_digits, errorMessage, fieldParts, formatQuantity, formatReadonly, isQuantityText, numberText, outcomeText, readAlike } from "./lib/format";
   import type { ProtocolClient } from "./lib/protocol";
@@ -13,6 +13,7 @@
     onSettingsSequence,
     onWrite,
     offset = 0,
+    readAtOnce = false,
   }: {
     client: ProtocolClient;
     deviceId: string;
@@ -22,6 +23,7 @@
     onSettingsSequence?: (sequence: number) => void;
     onWrite?: (label: string) => (refused?: string) => void; // the returned function ends it
     offset?: number; // for a level shown in another unit than the device holds
+    readAtOnce?: boolean; // a table without a value, which only a read by id fetches
   } = $props();
 
   interface Outcome {
@@ -77,6 +79,22 @@
       if (!pending[id]) {
         mirrors[id] = current;
       }
+    }
+  });
+
+  const alike = (a: JsonValue | null, b: JsonValue | null): boolean => a === b || (typeof a === "number" && typeof b === "number" && readAlike(a, b, parameter.unit, digits));
+
+  // A notice about a write goes when the device moves the value on.
+  const seen: Record<string, JsonValue | null> = {};
+  $effect(() => {
+    for (const [id, current] of sources) {
+      const moved = id in seen && !alike(seen[id], current);
+      seen[id] = current;
+      untrack(() => {
+        if (moved && outcomes[id] !== undefined && !alike(outcomes[id].value, current)) {
+          delete outcomes[id];
+        }
+      });
     }
   });
 
@@ -198,10 +216,19 @@
 
   /** Some tables are read by id only; the values arrive as a `device.values` event. */
   function readTable(): void {
-    client.request("device.read", { device: deviceId, ids: [parameter.id], refresh: true }).catch((reason: unknown) => {
-      outcomes[parameter.id] = { outcome: "rejected", value: null, message: errorMessage(reason) };
-    });
+    pending[parameter.id] = true;
+    delete outcomes[parameter.id];
+    client
+      .request("device.read", { device: deviceId, ids: [parameter.id], refresh: true })
+      .catch((reason: unknown) => (outcomes[parameter.id] = { outcome: "rejected", value: null, message: errorMessage(reason) }))
+      .finally(() => (pending[parameter.id] = false));
   }
+
+  $effect(() => {
+    if (readAtOnce && parameter.kind === "table" && (value ?? null) === null) {
+      untrack(readTable);
+    }
+  });
 
   function writeCell(table: TableValue, row: number, column: number, text: string): void {
     const old = table.rows[row][column];
@@ -257,8 +284,10 @@
     {@const table = tableOf(value)}
     <div class="tablebox">
       {#if table === null}
-        <span class="roval">no value yet</span>
-        <button onclick={() => readTable()}>Read</button>
+        {#if pending[parameter.id] !== true}
+          <span class="roval">no values</span>
+          <button onclick={() => readTable()}>Read from the device</button>
+        {/if}
       {:else}
         <table aria-label={parameter.label}>
           <thead>
@@ -407,7 +436,7 @@
     <span class="field-message">{messages[parameter.id]}</span>
   {/if}
   {#if pending[parameter.id] === true}
-    <span class="pending">pending</span>
+    <span class="pending">{parameter.kind === "table" && parameter.readOnly ? "reading…" : "pending"}</span>
   {/if}
   {#if outcomes[parameter.id] !== undefined && (outcomes[parameter.id].outcome === "coerced" || outcomes[parameter.id].outcome === "rejected")}
     <span class="outcome-{outcomes[parameter.id].outcome}">

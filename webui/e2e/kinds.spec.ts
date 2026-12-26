@@ -93,7 +93,8 @@ test("the Calibration key opens a discovered module from the dialog", async ({ p
 test("a device with nothing to plot shows its controls, and a tile's device list leaves it out", async ({ page }) => {
   const [vna] = await server.open("sim:vna?speed=5");
   await open(page, "sim:ecal");
-  await expect(tile(page).getByText("No plot for this device")).toBeVisible();
+  await expect(page.getByText("This device has no traces.")).toBeVisible();
+  await expect(page.locator("section.tile")).toHaveCount(0);
   await showRail(page);
   const controls = card(page, "sim:ecal");
   const folded = controls.locator('.section-head button[aria-expanded="false"]');
@@ -101,10 +102,7 @@ test("a device with nothing to plot shows its controls, and a tile's device list
     await folded.first().click();
   }
   await expect(controls.getByText("temperature.stable")).toBeVisible();
-  await expect(page.getByText("No trace streams")).toHaveCount(0);
-  await expect(tile(page).getByRole("button", { name: /Save PNG/ })).toHaveCount(0);
-  await expect(tile(page).getByLabel("View of tile 1")).toHaveCount(0);
-  await controls.getByRole("button", { name: "Read", exact: true }).first().click();
+  await controls.getByRole("combobox", { name: "Table shown" }).selectOption("coefficients.p1_open");
   await expect(controls.getByRole("table", { name: "coefficients.p1_open" }).getByRole("columnheader")).toHaveText(["frequency", "s11_re", "s11_im"]);
   await showRail(page);
   await page.getByRole("button", { name: "Layout ▾" }).click();
@@ -114,6 +112,27 @@ test("a device with nothing to plot shows its controls, and a tile's device list
   await expect(tile(page).locator("[data-vna-view]").or(tile(page).locator(".plot-canvas")).first()).toBeVisible();
   await tile(page).getByRole("button", { name: "Device of tile 1" }).click();
   await expect(page.getByRole("listbox").getByRole("option")).toHaveCount(1);
+});
+
+test("a device with nothing to plot joins the tab that is there", async ({ page }) => {
+  await open(page, "sim:vna?speed=5");
+  await expect(page.locator("section.tile")).toHaveCount(4);
+  await open(page, "sim:ecal");
+  await expect(card(page, "sim:ecal").getByRole("button", { name: /^Setup/ })).toBeVisible();
+  await expect(page.locator("section.tile")).toHaveCount(4);
+  await expect(page.getByRole("tab")).toHaveCount(1);
+});
+
+test("a notice of an adjusted value goes when the device moves the value on", async ({ page }) => {
+  const device = await open(page, "sim:analyzer");
+  await openGroup(page, "Frequency");
+  const center = page.getByLabel("Center", { exact: true });
+  await center.fill("7 GHz");
+  await center.press("Enter");
+  await expect(page.getByText("adjusted to 5.99 GHz")).toBeVisible();
+  await writeSettings(server, device, [["sweep.center", 1e9]]);
+  await expect(center).toHaveValue("1");
+  await expect(page.getByText(/adjusted to/)).toHaveCount(0);
 });
 
 test("a mode switch shows one plot for four, keeps the other device's tile and brings each mode's layout back", async ({ page }) => {

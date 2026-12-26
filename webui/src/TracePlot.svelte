@@ -7,7 +7,7 @@
   import ReadoutCorner from "./ReadoutCorner.svelte";
   import { plot_padding_right } from "./lib/waterfall";
   import { cornerRows, frameX, type LimitCorner, type MarkerSetting, type MeasurementHeadline } from "./lib/measure";
-  import { formatSI, levelText, pointSpacing } from "./lib/format";
+  import { formatSI, levelText, pointSpacing, readoutText } from "./lib/format";
   import { keyAction, key_help, type KeyAction, type KeyContext } from "./lib/keys";
   import { axisScale, axisStyle, axisTitle, cssColor, drawFailing, failingPoints, pixelRatio, plot_font, seriesColor, seriesName, tickTexts, type PlotUnit } from "./lib/plot";
   import { plotPicture } from "./lib/picture_plot";
@@ -15,6 +15,7 @@
   import AxisControl from "./AxisControl.svelte";
   import type { Underlay } from "./lib/spectral2d";
   import { drawClipSigns, type Range } from "./lib/axis";
+  import { cursorTags } from "./lib/cursor_tags";
 
   let {
     session,
@@ -231,6 +232,12 @@
       scales,
       // A double click keeps the zoom: the plot's button ends it.
       cursor: { bind: { dblclick: () => () => null } },
+      plugins: [
+        cursorTags((u, left, top) => ({
+          x: readoutText(frameX(u.posToVal(left, "x"), plotXUnit), frameXUnit, Math.abs(frameX(u.posToVal(left + 1, "x"), plotXUnit) - frameX(u.posToVal(left, "x"), plotXUnit))),
+          y: levelText(u.posToVal(top, "y"), unit.data.series[0]?.unit ?? ""),
+        })),
+      ],
       // Fixed sizes, so a waterfall tile above or below lines up with the plot area.
       padding: [8, current.logX === true ? 2 * plot_padding_right : plot_padding_right, 0, 0], // room for the last decade's label
       legend: { show: false },
@@ -586,7 +593,7 @@
   {#if zoom !== null}
     <ZoomButtons {session} window={zoom} canSweep={sweeps && frameXUnit === "Hz"} left={zoom.left} low={badgesShown} onReset={resetZoom} />
   {/if}
-  <ReadoutCorner rows={corner} limits={limits} measurement={measurement} />
+  <ReadoutCorner rows={corner} limits={limits} measurement={measurement} onMenu={(event, id) => onMenu(event, null, id, undefined)} />
 </div>
 
 <style>

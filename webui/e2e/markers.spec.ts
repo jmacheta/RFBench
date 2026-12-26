@@ -409,3 +409,28 @@ test("a network analyzer's marker line ends at the plot area", async ({ page }) 
   await expect.poll(async () => (await painted()).inside).toBeGreaterThan(39);
   expect((await painted()).above).toBe(0);
 });
+
+test("a marker outside the span is removed from its row in the plot's corner", async ({ page }) => {
+  const device = await openMarkers(page);
+  await placeOnPlot(page, plot(page), 0.3);
+  await expect(row(page, "M1").locator(".x")).toHaveText(/\d/);
+  await writeSettings(server, device, [["sweep.start", 400e6], ["sweep.stop", 500e6]]);
+  await expect(row(page, "M1").locator(".nf")).toBeVisible();
+  await row(page, "M1").locator(".nm").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Remove M1" }).click();
+  await expect(row(page, "M1")).toHaveCount(0);
+});
+
+test("the cursor's lines carry the values of both axes", async ({ page }) => {
+  await openMarkers(page);
+  await expect(plot(page)).toHaveAttribute("data-y-min", /\d/);
+  const box = (await plot(page).locator(".u-over").boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  const [min, max] = await plot(page).evaluate((el) => [Number(el.dataset.yMin), Number(el.dataset.yMax)]);
+  await expect(plot(page).locator(".cursor-tag.x")).toHaveText(/^98(\.0\d*)? MHz$/);
+  await expect(plot(page).locator(".cursor-tag.y")).toHaveText(/dBm$/);
+  const level = Number((await plot(page).locator(".cursor-tag.y").textContent())!.replace("−", "-").split(" ")[0]);
+  expect(Math.abs(level - (min + max) / 2)).toBeLessThan((max - min) / 50);
+  await page.mouse.move(2, 2);
+  await expect(plot(page).locator(".cursor-tag.x")).toBeHidden();
+});

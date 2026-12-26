@@ -2,12 +2,13 @@
   import { cornerNumber } from "./lib/measure";
   import type { CornerRow, LimitCorner, MeasurementHeadline } from "./lib/measure";
 
-  let { rows, limits = null, measurement = null, warnings = [], results = [] }: {
+  let { rows, limits = null, measurement = null, warnings = [], results = [], onMenu }: {
     rows: CornerRow[];
     limits?: LimitCorner | null;
     measurement?: MeasurementHeadline | null;
     warnings?: string[];
     results?: { label: string; value: string }[];
+    onMenu?: (event: MouseEvent, id: string) => void;
   } = $props();
 
   const found = $derived(rows.filter((row) => row.found));
@@ -19,7 +20,7 @@
   <div class="frame">
   <div class="rocorner" role="group" data-testid="readout-corner" aria-label="Marker readouts">
     {#each rows as row (row.id)}
-      <div class="r" class:act={row.active} data-marker={row.id}>
+      <div class="r" class:act={row.active} data-marker={row.id} role="listitem" oncontextmenu={(event) => onMenu?.(event, row.id)}>
         <span class="nm">{row.id}</span>
         {#if row.found}
           <span class="num x">{row.x}</span>
@@ -101,6 +102,9 @@
   }
   .r {
     display: contents;
+  }
+  .r[data-marker] {
+    pointer-events: auto;
   }
   .nm {
     font-weight: 600;

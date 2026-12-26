@@ -105,7 +105,7 @@
   }
 </script>
 
-{#snippet row(id: string)}
+{#snippet row(id: string, readAtOnce = false)}
   {@const parameter = models.parameters.get(id)!}
   <Parameter
     {client}
@@ -116,6 +116,7 @@
     offset={schemaParams.get(parameter.id)?.tag === "spectrum.ref_level" ? (levelOffset ?? 0) : 0}
     onSettingsSequence={onSettingsSequence}
     onWrite={onWrite}
+    {readAtOnce}
   />
 {/snippet}
 
@@ -139,15 +140,18 @@
     {/if}
     {#if status !== null}
     {:else if section.tables}
-      {@const picked = section.ids.includes(pickedTable) ? pickedTable : section.ids[0]}
+      {@const picked = section.ids.includes(pickedTable) ? pickedTable : ""}
       <select class="pick" aria-label="{section.label || "Table"} shown" value={picked} onchange={(event) => (pickedTable = event.currentTarget.value)}>
+          <option value="">Show a table…</option>
         {#each section.ids as id (id)}
           <option value={id}>{models.parameters.get(id)?.label}</option>
         {/each}
       </select>
-      {#key picked}
-        {@render row(picked)}
-      {/key}
+      {#if picked !== ""}
+        {#key picked}
+          {@render row(picked, true)}
+        {/key}
+      {/if}
     {:else}
       {#each section.ids as id (id)}
         {#if headings && id === transducerSubhead}
