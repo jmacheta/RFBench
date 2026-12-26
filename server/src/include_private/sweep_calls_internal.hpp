@@ -202,11 +202,16 @@ protected:
       run->frames.clear();
     }
     // A device averages or holds over several sweeps: four times one, and the time a call may take.
-    auto const deadline = std::chrono::steady_clock::now() + call_timeout +
-                          std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(4 * seconds));
+    auto const patience = call_timeout + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(4 * seconds));
+    auto deadline = std::chrono::steady_clock::now() + patience;
     for(;;) {
       auto const frames = take_frames(deadline, entry->id + " delivered no sweep with the new settings");
       if(!frames) {
+        device::Lock const lock{run->mutex};
+        if(auto const grows = run->arrived + patience; frames.error().code == Code::timeout && grows > std::chrono::steady_clock::now()) {
+          deadline = grows; // a long sweep under way
+          continue;
+        }
         return std::unexpected(frames.error());
       }
       for(auto const &frame : *frames) {

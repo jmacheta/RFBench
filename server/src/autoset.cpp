@@ -5,9 +5,11 @@
 #include <cmath>
 #include <cstddef>
 #include <format>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <utility>
 #include <variant>
@@ -26,8 +28,10 @@ constexpr double step_db = 10;       // of the attenuation or gain, the referenc
 constexpr double same_level_db = 5;  // a signal at the input keeps its level when the attenuation changes
 constexpr double top_reference = 30; // dBm
 constexpr double narrowest_span_hz = 1e6;
-constexpr double width_share = 10; // the span is so many times the signal's width
+constexpr double image_span_hz = 100e6; // a removal of images that takes time is on from here down
+constexpr double width_share = 10;      // the span is so many times the signal's width
 constexpr std::size_t most_candidates = 20;
+constexpr std::size_t most_tried = 5; // the others are images
 
 struct Peak {
   double x = 0;
@@ -42,6 +46,7 @@ struct Look {
   std::string unit;
   double floor = 0;
   bool overload = false;
+  bool zero = false; // a line at 0 Hz, the receiver's own oscillator, was taken off the peaks
 
   [[nodiscard]] double spacing() const { return axis.size() < 2 ? 0 : (axis.back() - axis.front()) / static_cast<double>(axis.size() - 1); }
 
@@ -85,7 +90,8 @@ std::optional<Look> look_at(device::Frame const &frame) {
            .channel = channel.id,
            .unit = channel.unit,
            .floor = 0,
-           .overload = frame.overload};
+           .overload = frame.overload,
+           .zero = false};
   if(out.axis.size() != out.levels.size()) {
     return std::nullopt;
   }
@@ -165,12 +171,15 @@ private:
     }
     looks.resize(std::max<std::size_t>(steps.size(), 1));
     for(std::size_t step = 0; step < looks.size(); ++step) {
-      auto const signal = signal_at(step);
-      if(!signal) {
-        return std::unexpected(signal.error());
+      auto const signals = signals_at(step);
+      if(!signals) {
+        return std::unexpected(signals.error());
       }
-      if(signal->has_value()) {
-        return approach(**signal);
+      for(Peak const &one : *signals | std::views::take(most_tried)) {
+        auto result = approach(one);
+        if(!result || result->has_value()) {
+          return result.and_then([](auto found) -> Result<nlohmann::json> { return std::move(*found); });
+        }
       }
     }
     return nlohmann::json{{"found", false}};
@@ -189,6 +198,9 @@ private:
     if(!stepped.empty()) {
       ids.push_back(stepped);
     }
+    if(images != nullptr) {
+      ids.push_back(images->id);
+    }
     if(auto const done = remember(std::move(ids)); !done) {
       return done;
     }
@@ -196,10 +208,8 @@ private:
     if(!steps.empty()) { // together with the settings: no sweep runs at the full sensitivity
       add_step(setup, 0);
     }
-    if(auto const rbw = setting("rbw"); rbw && !sweeper.automatic.contains(*rbw)) {
-      std::erase_if(setup, [&](auto const &change) { return change.first == *rbw; });
-    }
     add_rbw(setup, range.second - range.first);
+    add_images(setup, range.second - range.first);
     return set_window(range.first, range.second, std::move(setup));
   }
 
@@ -240,7 +250,7 @@ private:
     }
   }
 
-  // Without an automatic one two points share an RBW.
+  // Without an automatic one two points share an RBW; one without a range the device fits to the window itself.
   void add_rbw(Values &changes, double span) const {
     auto const rbw = setting("rbw");
     if(!rbw || sweeper.automatic.contains(*rbw) || !sweeper.points) {
@@ -248,9 +258,17 @@ private:
     }
     auto const *const count = device::find_value(before, sweeper.points->id);
     double const points = count == nullptr ? 0 : device::as_number(*count).value_or(0);
-    if(points > 1) {
-      auto const [low, high] = ends_of(schema, *rbw);
+    auto const [low, high] = ends_of(schema, *rbw);
+    if(points > 1 && low < high) {
+      std::erase_if(changes, [&](auto const &change) { return change.first == *rbw; });
       changes.emplace_back(*rbw, Value{std::min(std::max(2 * span / points, low), high)});
+    }
+  }
+
+  void add_images(Values &changes, double span) const {
+    if(images != nullptr) {
+      std::erase_if(changes, [&](auto const &change) { return change.first == images->id; });
+      changes.emplace_back(images->id, Value{span <= image_span_hz});
     }
   }
 
@@ -279,12 +297,25 @@ private:
     return {};
   }
 
+  // Back to the whole range after a candidate that was no signal.
+  Result<void> widen() {
+    if(whole) {
+      return {};
+    }
+    double const span = range.second - range.first;
+    Values changes;
+    add_rbw(changes, span);
+    add_images(changes, span);
+    whole = true;
+    return set_window(range.first, range.second, std::move(changes));
+  }
+
   // One sweep of the whole range per step.
   Result<Look const *> look_with(std::size_t step) RFBENCH_PRE(step < looks.size()) {
     if(!looks[step]) {
       tell(std::format("whole range{}", steps.empty() ? "" : std::format(", {} {:g} dB", attenuates ? "attenuation" : "gain", steps[step])),
            static_cast<double>(step) / static_cast<double>(looks.size() + 1));
-      if(auto const done = go_to(step); !done) {
+      if(auto const done = go_to(step).and_then([&] { return widen(); }); !done) {
         return std::unexpected(done.error());
       }
       auto seen = look();
@@ -297,51 +328,59 @@ private:
   }
 
   // What the receiver makes itself follows the attenuation or stays where the gain moves it: the step beside this one tells.
-  Result<std::optional<Peak>> signal_at(std::size_t step) {
+  Result<std::vector<Peak>> signals_at(std::size_t step) {
     auto const seen = look_with(step);
     if(!seen) {
       return std::unexpected(seen.error());
     }
     Look const &here = **seen;
-    if(here.overload && step > 0) {
-      if(auto const done = go_to(step - 1); !done) {
-        return std::unexpected(done.error());
-      }
-      return here.peaks.empty() ? std::nullopt : std::optional{here.peaks.front()};
-    }
     if(here.peaks.empty() || looks.size() == 1) {
-      return here.peaks.empty() ? std::nullopt : std::optional{here.peaks.front()};
+      return here.peaks;
     }
-    std::size_t const other = step + 1 < looks.size() ? step + 1 : step - 1;
-    auto const beside = look_with(other);
+    // An overloaded receiver tells nothing: then the step before.
+    bool const back = step > 0 && (here.overload || step + 1 == looks.size());
+    std::size_t other = back ? step - 1 : step + 1;
+    auto beside = look_with(other);
+    if(beside && (*beside)->overload && step > 0) {
+      other = step - 1;
+      beside = look_with(other);
+    }
     if(!beside) {
       return std::unexpected(beside.error());
     }
     Look const &less = other > step ? here : **beside; // sensitive
     Look const &more = other > step ? **beside : here;
     double const rise = attenuates ? -same_level_db : same_level_db;
-    auto const real =
-        std::ranges::find_if(here.peaks, [&](Peak const &peak) { return more.overload || more.level_at(peak.x) - less.level_at(peak.x) > rise; });
-    if(real == here.peaks.end()) {
-      return std::optional<Peak>{};
+    std::vector<Peak> real;
+    std::ranges::copy_if(here.peaks, std::back_inserter(real),
+                         [&](Peak const &peak) { return (more.overload && step == 0) || more.level_at(peak.x) - less.level_at(peak.x) > rise; });
+    if(real.empty()) {
+      return real;
     }
-    if(auto const done = go_to(step); !done) {
+    if(auto const done = go_to(here.overload && step > 0 ? step - 1 : step); !done) {
       return std::unexpected(done.error());
     }
-    return std::optional{*real};
+    return real;
   }
 
   Result<Look> look_around(double center, double span) {
     double const low = std::clamp(center - (span / 2), range.first, range.second - span);
     Values changes;
     add_rbw(changes, span);
+    add_images(changes, span);
+    whole = false;
     if(auto const done = set_window(low, low + span, std::move(changes)); !done) {
       return std::unexpected(done.error());
     }
-    return look();
+    auto seen = look();
+    if(seen && seen->axis.front() < seen->spacing()) {
+      seen->zero = std::erase_if(seen->peaks, [&](Peak const &peak) { return peak.x <= seen->axis[2]; }) > 0;
+    }
+    return seen;
   }
 
-  Result<nlohmann::json> approach(Peak signal) {
+  // None for an image of the receiver or its line at 0 Hz.
+  Result<std::optional<nlohmann::json>> approach(Peak signal) {
     double span = range.second - range.first;
     std::optional<Look> seen;
     double spacing = looks[at] ? looks[at]->spacing() : 0;
@@ -353,6 +392,10 @@ private:
         return std::unexpected(closer.error());
       }
       auto const same = std::ranges::find_if(closer->peaks, [&](Peak const &peak) { return std::abs(peak.x - signal.x) <= 3 * spacing; });
+      bool const image = images != nullptr && next <= image_span_hz && span > image_span_hz;
+      if(same == closer->peaks.end() && (image || closer->zero)) {
+        return std::optional<nlohmann::json>{};
+      }
       if(same == closer->peaks.end()) { // too wide for this span, or gone
         return done_at(signal, span);
       }
@@ -398,7 +441,9 @@ private:
   device::Id stepped;        // the attenuation or the gain, "" without either
   std::vector<double> steps; // from the least sensitive
   bool attenuates = true;
+  device::Parameter const *images = device::find_tagged(schema.parameters, "spectrum.image_rejection");
   std::size_t at = 0;
+  bool whole = true;                      // the window
   std::vector<std::optional<Look>> looks; // of the whole range, by step
 };
 

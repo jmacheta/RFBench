@@ -348,6 +348,9 @@ device without an attenuation takes its `gain` from the lowest value up, never t
 above the median of the sweep, and keeps its level within 5 dB at the neighbouring step: what does not is made in the
 receiver. Around the signal the span narrows to ten times its width, at least 1 MHz, and the reference level goes 10 to 20
 dB above it. Outputs and expert settings are left alone.
+A `spectrum.image_rejection` is off for spans above 100 MHz and on below them: what goes away then was an image. The line
+at 0 Hz is no signal. A spur that enters before the attenuator or gain is taken for one (LimeSDR: 1290.24 MHz, the 42nd
+harmonic of its 30.72 MHz clock).
 
 The result is `{"found": true, "frequency", "level", "unit", "stream", "channel"}` or `{"found": false}`. Without a signal,
 after an error and after `operation.cancel` the device has its former settings back.

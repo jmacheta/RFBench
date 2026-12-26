@@ -46,6 +46,7 @@ std::vector<TagRow> const &tag_table() {
       {"spectrum.rbw", {{"rbw", "Hz"}}, 1},
       {"spectrum.vbw", {{"vbw", "Hz"}}, 1},
       {"spectrum.enbw_ratio", {{"enbw_ratio", ""}}, 1},
+      {"spectrum.image_rejection", {{"signal_id", ""}}, 1},
       {"spectrum.detector", {{"detector", ""}, {"trace[n].detector", ""}}, 1},
       {"spectrum.trace_mode", {{"trace[1].mode", ""}, {"trace[n].mode", ""}}, 1},
       {"spectrum.average_count", {{"trace[1].average_count", ""}, {"trace[n].average_count", ""}}, 1},

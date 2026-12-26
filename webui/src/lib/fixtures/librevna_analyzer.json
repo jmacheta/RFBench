@@ -639,7 +639,7 @@
       "log_scale": false,
       "ranges": [],
       "shapes_data": true,
-      "tag": "",
+      "tag": "spectrum.image_rejection",
       "type": "boolean",
       "unit": ""
     },

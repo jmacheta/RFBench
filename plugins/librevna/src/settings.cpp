@@ -184,6 +184,7 @@ constexpr std::array table{
             .label = "Signal ID",
             .member = &ModeSettings::signal_id,
             .description = "The device samples every point with six to eight LO and prescaler combinations and keeps the smallest.",
+            .tag = "spectrum.image_rejection",
             .group = "sweep"},
     Setting{.modes = in_sa,
             .id = "dft_mode",

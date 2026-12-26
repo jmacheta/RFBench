@@ -191,7 +191,8 @@ settings packet and `SetIdle` (plus one `SetIdle` if a sweep had to be stopped).
 | `rbw`, `rbw.auto` | Hz | 13…111500 | `spectrum.rbw` |
 | `detector` | choice | `peak neg_peak normal sample average` | `spectrum.detector` |
 | `dft_window` | choice | `none kaiser hann flattop` | |
-| `signal_id`, `dft_mode`, `apply_receiver_correction`, `apply_source_correction` | bool | | |
+| `signal_id` | bool | | `spectrum.image_rejection` |
+| `dft_mode`, `apply_receiver_correction`, `apply_source_correction` | bool | | |
 | `trace[1].mode`, `.average_count` (default 10), `trace[2].enabled` | | `clear_write max_hold min_hold average`; `trace[2]`: port 2, clear/write | `spectrum.*` |
 | `generator.output`, `.level`, `.offset`, `.port` | tracking generator | `port1 port2` | `generator.*` |
 | stream `spectrum` | `trace[1]`, `trace[2]` | dBm | |

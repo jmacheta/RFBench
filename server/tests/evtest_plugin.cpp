@@ -245,12 +245,15 @@ private:
  */
 class SearchDevice final : public Device {
 public:
-  SearchDevice(bool attenuator, bool signal) : attenuator(attenuator), signal(signal) {
+  SearchDevice(bool attenuator, bool signal, bool images) : attenuator(attenuator), signal(signal), images(images) {
     values = {{"sweep.start", Value{1e9}}, {"sweep.stop", Value{2e9}}, {"continuous", Value{false}}, {"ref_level", Value{0.0}}};
     if(attenuator) {
       values.insert(values.end(), {{"attenuation", Value{0.0}}, {"attenuation.auto", Value{true}}});
     } else {
       values.emplace_back("gain", Value{30.0});
+    }
+    if(images) {
+      values.emplace_back("signal_id", Value{false});
     }
   }
 
@@ -283,6 +286,9 @@ public:
       schema.parameters.back().access = Access::read;
     } else {
       add("gain", Type::real, "dB", "", 60);
+    }
+    if(images) {
+      add("signal_id", Type::boolean, "", "spectrum.image_rejection", 0);
     }
     schema.streams.push_back(Stream{.id = "spectrum", .label = "", .kind = StreamKind::trace, .channels = {"trace[1]"}, .group = "", .source = {}});
     return schema;
@@ -339,6 +345,12 @@ private:
     for(std::size_t point = 0; point < levels.size(); ++point) {
       levels[point] = static_cast<float>(floor + static_cast<double>(point % 7));
     }
+    if(images) {
+      put(0, -20);
+      if(!std::get<bool>(std::ranges::find(values, Id{"signal_id"}, &std::pair<Id, Value>::first)->second)) {
+        put(2e9, -40);
+      }
+    }
     put(500e6, attenuator ? floor + 25 : -80);
     if(signal) {
       put(1.2345e9, std::max(floor, attenuator ? -60 : -110 + set));
@@ -355,6 +367,7 @@ private:
 
   bool attenuator;
   bool signal;
+  bool images; // one at 2 GHz while they are not rejected, and a line at 0 Hz
   Values values;
   double least_attenuation = 31;
   std::uint64_t sequence = 1;
@@ -433,7 +446,8 @@ public:
       host.log(Level::warning, "the device warns while it opens");
     }
     if(parsed->locator.starts_with("search")) { // search, search-gain, search-empty, search-gain-empty
-      return std::make_unique<SearchDevice>(!parsed->locator.contains("gain"), !parsed->locator.contains("empty"));
+      return std::make_unique<SearchDevice>(!parsed->locator.contains("gain"), !parsed->locator.contains("empty"),
+                                            parsed->locator.contains("images"));
     }
     return std::make_unique<TestDevice>(reports_sweep, parsed->locator == "drop", parsed->locator == "signals", parsed->locator == "lost");
   }

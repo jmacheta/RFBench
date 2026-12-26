@@ -3558,6 +3558,15 @@ TEST_F(Autoset, TheAttenuationGoesDownUntilTheSignalShowsAndTheReceiversOwnToneI
   EXPECT_LE(now["sweep.stop"].get<double>() - now["sweep.start"].get<double>(), 1e6 + 1);
 }
 
+TEST_F(Autoset, AnImageAndTheLineAtZeroAreNoSignals) {
+  auto const result = run("evtest:search-images");
+  EXPECT_EQ(result["found"], true) << result.dump();
+  EXPECT_NEAR(result["frequency"].get<double>(), 1.2345e9, 1e3);
+  EXPECT_EQ(values()["signal_id"], true);
+  EXPECT_EQ(run("evtest:search-images-empty")["found"], false);
+  EXPECT_EQ(values()["signal_id"], false);
+}
+
 TEST_F(Autoset, WithoutASignalTheSettingsComeBackAndTheAttenuatorWasNeverOff) {
   EXPECT_EQ(run("evtest:search-empty"), (nlohmann::json{{"found", false}}));
   auto now = values();

@@ -31,7 +31,7 @@ struct CalibrationRun {
   bool cancelled RFBENCH_GUARDED_BY(mutex) = false;
   std::string lost RFBENCH_GUARDED_BY(mutex);                              // the device that closed itself, empty while both are there
   std::shared_ptr<device::Frame const> frame RFBENCH_GUARDED_BY(mutex);    // the last raw one that has not been looked at
-  std::chrono::steady_clock::time_point arrived RFBENCH_GUARDED_BY(mutex); // when `frame` came
+  std::chrono::steady_clock::time_point arrived RFBENCH_GUARDED_BY(mutex); // when `frame`, or a part of a sweep, came
   std::atomic<bool> finished{false};                                       // its thread has left the manager alone
   // Only of a level calibration: the stream whose blocks are queued in `frames` instead of `frame`.
   std::string stream;

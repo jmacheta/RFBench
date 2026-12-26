@@ -136,6 +136,10 @@ void DeviceManager::Impl::publish_calibration(DeviceEntry &entry) {
 
 // A running calibration collects the raw frame; an active one corrects it.
 std::shared_ptr<device::Frame const> DeviceManager::Impl::calibrate_frame(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &raw) {
+  if(raw->swept.has_value() && entry.calibrating != nullptr && raw->stream == entry.calibrating->stream) {
+    device::Lock const lock{entry.calibrating->mutex};
+    entry.calibrating->arrived = std::chrono::steady_clock::now();
+  }
   if(!raw->swept.has_value() && entry.calibrating != nullptr && entry.calibrating->vna == entry.id && !entry.calibrating->corrected) {
     if(entry.calibrating->stream.empty()) {
       device::Lock const lock{entry.calibrating->mutex};

@@ -319,6 +319,7 @@ tagged ids, units and `shapes_data` against this table.
 | `spectrum.rbw` | `rbw` (RBW) | real, Hz | yes | resolution bandwidth, the resolved number, never "auto" |
 | `spectrum.vbw` | `vbw` (VBW) | real, Hz | yes | video bandwidth, resolved |
 | `spectrum.enbw_ratio` | `enbw_ratio` (ENBW ratio) | real | yes | equivalent noise bandwidth ÷ RBW of the RBW filter |
+| `spectrum.image_rejection` | `signal_id` (Signal ID) | boolean | yes | the device removes its receiver's images, for a longer sweep |
 | `spectrum.detector` | `detector` (Detector) for channel `trace[1]`, `trace[n].detector` (Trace n detector), n ≥ 2 | choice | yes | detector of a channel's trace; options carry `tag_value` (below) |
 | `spectrum.trace_mode` | `trace[1].mode` (Trace mode), `trace[n].mode` (Trace n mode) | choice | yes | device trace mode: `tag_value` `clear_write`, `max_hold`, `min_hold`, `average`, `view` |
 | `spectrum.average_count` | `trace[1].average_count`, `trace[n].average_count` (Sweep count) | integer | yes | sweeps averaged by the device |
