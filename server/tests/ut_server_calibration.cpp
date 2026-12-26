@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <complex>
@@ -16,6 +17,7 @@
 #include <iterator>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -31,6 +33,7 @@
 #include "sim_internal.hpp"
 
 #include "calibration.hpp"
+#include "calibration_internal.hpp"
 
 namespace {
 
@@ -154,6 +157,10 @@ protected:
         [&](json const &message) {
           if(message.value("event", std::string{}) == "operation.progress") {
             notes.push_back(message["params"].value("note", std::string{}));
+            double const fraction = message["params"].value("fraction", -1.0);
+            EXPECT_GE(fraction, notes.size() == 1 ? 0 : last_fraction) << notes.back();
+            EXPECT_LE(fraction, 1) << notes.back();
+            last_fraction = fraction;
             if(on_note) {
               on_note(notes.back(), operation);
             }
@@ -221,6 +228,7 @@ protected:
   std::string ecal;
   std::optional<device::Frame> frame;
   std::vector<std::string> notes;
+  double last_fraction = 0;   // of the operation's progress
   std::vector<json> sessions; // the client's calibration.manual events, not yet looked at
   std::chrono::seconds vna_clock_offset{0};
   int next_id = 0;
@@ -889,6 +897,28 @@ TEST_F(ManualCalibrationTest, MalformedRequestsAndKitsAreRefused) {
     EXPECT_EQ(code_of(call("calibration.kit.save", {{"kit", kit}})), "bad_request") << kit.dump();
   }
   EXPECT_EQ(ok("calibration.kit.list")["kits"], json::array());
+}
+
+TEST_F(ManualCalibrationTest, AKitIsReadInTheUnitsOfADatasheet) {
+  ok("calibration.kit.save", {{"kit",
+                               {{"name", "units"},
+                                {"open", {{"c0", 2}, {"c1", 3}, {"c2", 4}, {"c3", 5}, {"delay_ps", 30}, {"loss_gohm_s", 2}, {"z0_ohm", 51}}},
+                                {"short", {{"l0", 2}, {"l1", 3}, {"l2", 4}, {"l3", 5}}},
+                                {"load", {{"l0", 3}, {"r_ohm", 50.2}}}}}});
+  auto const kit = rfbench::server::stored_kit("units");
+  ASSERT_TRUE(kit.has_value());
+  auto const expect = [](auto const &polynomial, std::array<double, 4> const &wanted) {
+    for(auto const [index, value] : std::views::enumerate(wanted)) {
+      EXPECT_DOUBLE_EQ(polynomial[static_cast<std::size_t>(index)], value) << index;
+    }
+  };
+  expect(kit->open.polynomial, {2e-15, 3e-27, 4e-36, 5e-45});
+  expect(kit->shorted.polynomial, {2e-12, 3e-24, 4e-33, 5e-42});
+  expect(kit->load.polynomial, {3e-12, 0, 0, 0});
+  EXPECT_DOUBLE_EQ(kit->open.delay_s, 30e-12);
+  EXPECT_DOUBLE_EQ(kit->open.loss_ohm_s, 2e9);
+  EXPECT_DOUBLE_EQ(kit->open.z0_ohm, 51);
+  EXPECT_DOUBLE_EQ(kit->load.resistance_ohm, 50.2);
 }
 
 TEST_F(ManualCalibrationTest, KitsAreKeptReplacedAndDeleted) {

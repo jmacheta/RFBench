@@ -12,6 +12,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <regex>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -186,6 +187,19 @@ TEST(Recorder, WritesTheSamplesUpToTheByteLimitWithASegmentPerChange) {
   EXPECT_EQ(meta["captures"][2]["rfbench:gap"], true);
   EXPECT_EQ(meta["captures"][3]["core:sample_start"], 3000);
   EXPECT_EQ(meta["captures"][3]["rfbench:gap"], true);
+}
+
+TEST(Recorder, WritesTheSamplesUpToTheTimeLimit) {
+  Recording run;
+  ASSERT_TRUE(run.start({}, 2.5e-3).has_value());
+  for(std::uint64_t index = 1; index <= 4; ++index) {
+    run.recorder->push(block(index), iq_schema());
+  }
+  auto const last = run.ended();
+  ASSERT_TRUE(last.has_value());
+  EXPECT_EQ(last->reason, "the limit was reached");
+  EXPECT_EQ(samples_of(run.data()).size(), 2500U);
+  EXPECT_FALSE(json_of(run.meta())["captures"][0].contains("rfbench:sample_rate"));
 }
 
 TEST(Recorder, TheMetadataReadsWholeWhileItIsReplaced) {
@@ -473,6 +487,7 @@ TEST_F(RecordServer, WhatTheSimSendsIsRecordedAndPlayedBackSampleForSampleWithIt
   auto const started = ask(client, "record.start", {{"device", sim}, {"bytes", wanted * 8}});
   ASSERT_TRUE(started.contains("name")) << started;
   std::string const name = started["name"];
+  EXPECT_TRUE(std::regex_match(name, std::regex{"[A-Za-z0-9_-]+_20[0-9]{6}-[0-9]{6}"})) << name;
   ASSERT_TRUE(until([&] { return recording_ended(); }));
   EXPECT_EQ(recordings.back().at("reason"), "the limit was reached");
   EXPECT_EQ(recordings.back().at("bytes"), wanted * 8);

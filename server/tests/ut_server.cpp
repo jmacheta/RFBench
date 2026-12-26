@@ -777,6 +777,19 @@ TEST(SendQueue, AnAllStreamHoldsNoMoreThanItsByteBound) {
   EXPECT_EQ(pop_frame(queue).size(), SendQueue::all_max_bytes + 1);
 }
 
+TEST(SendQueue, TheStreamsTakeTurns) {
+  SendQueue queue;
+  queue.set_streams("d1", {{"a", "all"}, {"b", "all"}, {"c", "all"}});
+  for(std::string const stream : {"a", "a", "b", "b", "c", "c"}) {
+    queue.push_frame("d1", stream, std::make_shared<std::string const>(stream));
+  }
+  std::string order;
+  for(std::string frame = pop_frame(queue); !frame.empty(); frame = pop_frame(queue)) {
+    order += frame;
+  }
+  EXPECT_EQ(order, "abcabc");
+}
+
 TEST(SendQueue, TextGoesBeforeQueuedFramesAndAFullStreamStarvesNoOther) {
   SendQueue queue;
   queue.set_streams("d1", {{"rx", "all"}, {"spectrum", "latest"}});
@@ -1245,7 +1258,7 @@ TEST_F(Server, MeasureSetSendsTheClientProcessedFramesWithItsMarkerReadouts) {
   EXPECT_LT(next["dy"].get<double>(), -40.0); // a noise peak, far below the tone: excursion 0 takes any peak
   auto const &ndb = measure["markers"][2];
   EXPECT_TRUE(ndb["found"].get<bool>());
-  EXPECT_GT(ndb["bandwidth"].get<double>(), 0.0);
+  EXPECT_NEAR(ndb["bandwidth"].get<double>(), ndb["right"].get<double>() - ndb["left"].get<double>(), 1);
   auto const &fixed = measure["markers"][3];
   EXPECT_TRUE(fixed["found"].get<bool>());
   EXPECT_NEAR(fixed["x"].get<double>(), 100e6, 20e3); // placed once on the tone, then an x marker there
