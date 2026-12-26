@@ -257,6 +257,7 @@ private:
 
   /** One channel per enabled trace, with the trace-mode hold applied. */
   void show_running_sweep(device::Sink &sink);
+  device::StopReason run_sweep(device::Sink &sink);
   [[nodiscard]] device::Frame make_frame(Sweep const &sweep) RFBENCH_PRE(sweep.points > 1 && sweep.rbw_hz > 0 && sweep.start_hz <= sweep.stop_hz);
 
   /** False when disconnect_after was reached and acquire returns disconnected. */

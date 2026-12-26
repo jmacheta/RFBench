@@ -246,6 +246,29 @@ Result<void> LibreVnaDevice::read_pass(device::Sink &sink) {
   return {};
 }
 
+Axis LibreVnaDevice::frame_axis(Cycle const &cycle, bool partial) const {
+  auto const size = static_cast<std::size_t>(cycle.points);
+  if(partial && whole_axis.has_value()) {
+    return *whole_axis;
+  }
+  if(partial) {
+    // The device interpolates the frequencies of the points still to come linearly.
+    return Axis{
+        .points =
+            Grid{.start = std::round(cycle.settings.start_hz), .stop = std::round(cycle.settings.stop_hz), .count = static_cast<std::uint32_t>(size)},
+        .unit = "Hz"};
+  }
+  auto const whole = [size](std::vector<double> values) {
+    values.resize(size, nan());
+    return values;
+  };
+  if(cycle.zero_span) {
+    return time_axis(whole(cycle.times_us));
+  }
+  // A power sweep's axis is the excitation in dBm; a log sweep's frequencies lie on no grid.
+  return cycle.settings.power_sweep ? power_axis(whole(cycle.power_dbm)) : frequency_axis(whole(cycle.frequencies));
+}
+
 Frame LibreVnaDevice::build_frame(Cycle const &cycle, WallTime finished, bool partial) {
   Frame frame;
   frame.stream = mode == Mode::vna ? "s_parameters" : "spectrum";
@@ -253,29 +276,8 @@ Frame LibreVnaDevice::build_frame(Cycle const &cycle, WallTime finished, bool pa
   frame.time_start = cycle.wall_started;
   frame.time = finished;
   auto const size = static_cast<std::size_t>(cycle.points);
-  std::vector<double> frequencies = cycle.frequencies;
-  frequencies.resize(size, nan());
-  std::vector<double> times = cycle.times_us;
-  times.resize(size, nan());
-  std::vector<double> powers = cycle.power_dbm;
-  powers.resize(size, nan());
   std::size_t const swept = !partial || cycle.passes > 0 ? size : std::min<std::size_t>(cycle.next_point, size);
-  // A power sweep's axis is the excitation in dBm; a log sweep's frequencies lie on no grid.
-  if(partial && whole_axis.has_value()) {
-    frame.x = *whole_axis;
-  } else if(partial) {
-    // The device interpolates the frequencies of the points still to come linearly.
-    frame.x = Axis{
-        .points =
-            Grid{.start = std::round(cycle.settings.start_hz), .stop = std::round(cycle.settings.stop_hz), .count = static_cast<std::uint32_t>(size)},
-        .unit = "Hz"};
-  } else if(cycle.zero_span) {
-    frame.x = time_axis(times);
-  } else if(cycle.settings.power_sweep) {
-    frame.x = power_axis(powers);
-  } else {
-    frame.x = frequency_axis(frequencies);
-  }
+  frame.x = frame_axis(cycle, partial);
   std::vector<std::uint32_t> counts = cycle.counts;
   counts.resize(size, 0);
   if(mode == Mode::vna) {
@@ -321,12 +323,8 @@ Frame LibreVnaDevice::build_frame(Cycle const &cycle, WallTime finished, bool pa
       // The plugin's trace modes apply to trace[1] only.
       std::vector<double> level2_sums = cycle.level2_sums;
       level2_sums.resize(size, 0);
-      auto const means2 = mean_per_point(level2_sums, counts);
-      std::vector<float> levels2;
-      levels2.reserve(size);
-      for(double const &mean : means2) {
-        levels2.push_back(to_dbm(static_cast<float>(mean)));
-      }
+      std::vector<float> levels2(size);
+      std::ranges::transform(mean_per_point(level2_sums, counts), levels2.begin(), [](auto mean) { return to_dbm(static_cast<float>(mean)); });
       frame.channels.push_back(Channel{.id = "trace[2]", .unit = "dBm", .data = std::move(levels2)});
     }
   }

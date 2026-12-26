@@ -70,7 +70,7 @@ std::uint64_t sweeps_between(device::Frame const &frame, std::uint64_t last_sequ
 
 /** `into` turns a value into what the average adds up, `back` the average into a value, `level` into what a hold compares. */
 template <typename Held, typename Sample, typename Into, typename Back, typename Level>
-void accumulate(TraceSpec const &spec, std::uint64_t count, std::size_t fresh, std::vector<Held> &held, std::vector<Sample> &values, Into into,
+void accumulate(TraceSpec const &spec, std::uint64_t count, std::vector<Held> &held, std::vector<Sample> &values, std::size_t fresh, Into into,
                 Back back, Level level) {
   bool const first = count == 1 || held.size() != values.size();
   if(first) {
@@ -390,12 +390,12 @@ device::Channel Processor::run_trace(TraceSpec const &spec, TraceState &state, d
   case TraceMode::min_hold: {
     std::size_t const fresh = advance(state, frame, source, provenance) ? frame.swept.value_or(std::numeric_limits<std::uint32_t>::max()) : 0;
     if(auto *const points = std::get_if<std::vector<std::complex<float>>>(&channel.data); points != nullptr) {
-      accumulate(spec, state.count, fresh, state.held_complex, *points, std::identity{}, std::identity{},
+      accumulate(spec, state.count, state.held_complex, *points, fresh, std::identity{}, std::identity{},
                  [](auto const &value) { return std::norm(value); });
     } else if(auto *const values = std::get_if<std::vector<float>>(&channel.data); values != nullptr) {
       Scale const scale = scale_of(channel.unit);
       accumulate(
-          spec, state.count, fresh, state.held, *values, [scale](double value) { return to_power(value, scale); },
+          spec, state.count, state.held, *values, fresh, [scale](double value) { return to_power(value, scale); },
           [scale](double power) { return from_power(power, scale); }, std::identity{});
     }
     entry.count = state.count;

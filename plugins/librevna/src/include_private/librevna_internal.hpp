@@ -301,6 +301,7 @@ private:
   device::Result<void> read_pass(device::Sink &sink);
   [[nodiscard]] device::Result<bool> wait_for_cycle(device::Sink &sink); // true: the cycle's passes are all in
   // `partial`: the points that have not arrived are NaN and the trace hold is left alone.
+  [[nodiscard]] device::Axis frame_axis(Cycle const &cycle, bool partial) const;
   [[nodiscard]] device::Frame build_frame(Cycle const &cycle, WallTime finished, bool partial = false);
 
   std::unique_ptr<PacketLink> link;

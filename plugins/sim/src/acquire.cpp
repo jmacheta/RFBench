@@ -438,6 +438,18 @@ bool SimDevice::deliver_sweep(Sink &sink) {
   return options.disconnect_after == 0 || sweeps_done < options.disconnect_after;
 }
 
+StopReason SimDevice::run_sweep(Sink &sink) {
+  while(clock.now() < pending.end) {
+    if(auto const stop = wait_until(std::min(pending.end, clock.now() + running_interval), sink); stop != StopReason::none) {
+      return stop;
+    }
+    if(clock.now() < pending.end) {
+      show_running_sweep(sink);
+    }
+  }
+  return StopReason::none;
+}
+
 Result<void> SimDevice::acquire(Sink &sink) {
   if(mode == Mode::generator) {
     return Result<void>{}; // generator mode has no stream
@@ -469,14 +481,7 @@ Result<void> SimDevice::acquire(Sink &sink) {
         set_busy(sink, pending.end);
       }
     }
-    StopReason stop = StopReason::none;
-    while(stop == StopReason::none && clock.now() < pending.end) {
-      stop = wait_until(std::min(pending.end, clock.now() + running_interval), sink);
-      if(stop == StopReason::none && clock.now() < pending.end) {
-        show_running_sweep(sink);
-      }
-    }
-    if(stop != StopReason::none) {
+    if(StopReason const stop = run_sweep(sink); stop != StopReason::none) {
       if(stop == StopReason::close) {
         return std::unexpected(Error{.code = Code::cancelled, .message = "sim: acquire was ended by close", .id = ""}); // the sweep stays pending
       }
