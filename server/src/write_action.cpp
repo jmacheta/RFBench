@@ -72,7 +72,7 @@ std::expected<WriteRequest, Refusal> parse_changes(device::Schema const &schema,
     }
     std::string const id = change[0].get<std::string>();
     auto const reject = [&](std::string message) {
-      request.slots.push_back(WriteSlot{.id = id, .rejected = rejected_result(id, std::move(message))});
+      request.slots.push_back(WriteSlot{.id = id, .rejected = std::make_optional(rejected_result(id, std::move(message)))});
     };
     device::Parameter const *const parameter = device::find_parameter(schema.parameters, id);
     if(parameter == nullptr) {
