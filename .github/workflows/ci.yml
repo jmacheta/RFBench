@@ -1,0 +1,124 @@
+name: CI
+
+on:
+  workflow_dispatch:
+  workflow_call:
+  pull_request:
+  push:
+    branches: [dev, main]
+
+permissions:
+  contents: read
+
+jobs:
+  format:
+    name: 🧹 Formatting and spelling
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: 📥 Checkout repository
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      # The versions are fixed: another one formats differently.
+      - name: 🔧 Install clang-format and cmake-format
+        run: pipx install clang-format==21.1.8 && pipx install "cmakelang[YAML]==0.6.13"
+
+      - name: 🧹 clang-format
+        run: git ls-files '*.cpp' '*.hpp' | xargs clang-format --dry-run -Werror
+
+      - name: 🧹 cmake-format
+        if: always()
+        run: git ls-files '*CMakeLists.txt' '*.cmake' | grep -v CPM.cmake | xargs cmake-format -c .cmake-format --check
+
+      - name: 🧹 cspell
+        if: always()
+        run: npx --yes cspell@10.7.0 lint --config .cspell.yml --no-progress "**"
+
+  clang-tidy:
+    name: 🧹 clang-tidy (${{ matrix.part }} of 4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      - name: 📥 Checkout repository
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      # SoapySDR: with it the soapy plugin is configured, and so checked, too.
+      - name: 🔧 Install clang-tidy, GCC 16, Ninja, libusb-1.0 and SoapySDR
+        run: |
+          sudo install -m 644 /dev/stdin /etc/apt/trusted.gpg.d/llvm.asc < <(curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key)
+          echo "deb https://apt.llvm.org/$(lsb_release -cs)/ llvm-toolchain-$(lsb_release -cs)-21 main" | sudo tee /etc/apt/sources.list.d/llvm.list
+          sudo apt-get update && sudo apt-get install -y clang-tidy-21 g++-16 ninja-build libusb-1.0-0-dev libsoapysdr-dev
+          sudo ln -sf gcc-16 /usr/bin/gcc && sudo ln -sf g++-16 /usr/bin/g++ # the presets name gcc and g++
+
+      - name: 🔨 Configure
+        run: cmake --preset native-linux
+
+      # One entry per file (the Debug one), and this part's share of the files.
+      - name: 🧹 clang-tidy
+        run: |
+          cmake/tidy-database.sh
+          jq -r '.[].file' build/tidy/compile_commands.json | awk 'NR % 4 == ${{ matrix.part }} % 4' |
+            xargs -P "$(nproc)" -n 1 clang-tidy-21 -p build/tidy --quiet --warnings-as-errors='*' \
+              --extra-arg-before=--gcc-install-dir="$(dirname "$(g++-16 -print-libgcc-file-name)")"
+
+  linux:
+    name: 🔨 Linux tests (${{ matrix.preset }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CTEST_PARALLEL_LEVEL: 4 # the runner's cores; ctest runs one test at a time by default
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [native-linux, native-linux-asan, native-linux-tsan]
+    steps:
+      - name: 📥 Checkout repository
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: 🔧 Install GCC 16, Ninja and libusb-1.0
+        run: |
+          sudo apt-get update && sudo apt-get install -y g++-16 ninja-build libusb-1.0-0-dev
+          sudo ln -sf gcc-16 /usr/bin/gcc && sudo ln -sf g++-16 /usr/bin/g++ # the presets name gcc and g++
+
+      # The e2e tests (plain preset only) need Playwright's Chromium, which npm ci does not download.
+      - name: 🔧 Install the web UI packages and Chromium
+        if: matrix.preset == 'native-linux'
+        working-directory: webui
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+
+      - name: 🔨 Configure, build, test
+        uses: lukka/run-cmake@5d55ea7949e25f69f0ecb516d8d572297e03a956 # v10.9
+        with:
+          workflowPreset: ${{ matrix.preset }}
+
+  windows:
+    name: 🔨 Windows tests (native-windows)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: 📥 Checkout repository
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      # The presets use the compiler, Ninja and CMake of Visual Studio's developer prompt. The browser tests stay on
+      # Linux, as do the hardware tests.
+      - name: 🔨 Configure, build, test
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          cmake --preset native-windows || exit /b 1
+          cmake --build --preset native-windows-debug || exit /b 1
+          ctest --preset native-windows -LE "hardware|hardware_rf|hw_long|webui_e2e" -j4

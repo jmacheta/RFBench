@@ -1,0 +1,678 @@
+{
+  "actions": [],
+  "device_label": "Simulated calibration module",
+  "groups": [],
+  "parameters": [
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "none",
+          "label": "none",
+          "tag_value": ""
+        },
+        {
+          "id": "open",
+          "label": "open",
+          "tag_value": ""
+        },
+        {
+          "id": "short",
+          "label": "short",
+          "tag_value": ""
+        },
+        {
+          "id": "load",
+          "label": "load",
+          "tag_value": ""
+        },
+        {
+          "id": "through2",
+          "label": "through2",
+          "tag_value": ""
+        },
+        {
+          "id": "through3",
+          "label": "through3",
+          "tag_value": ""
+        },
+        {
+          "id": "through4",
+          "label": "through4",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "default_value": "none",
+      "description": "",
+      "group": "",
+      "id": "port[1].standard",
+      "label": "port[1].standard",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "ecal.port_standard",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "none",
+          "label": "none",
+          "tag_value": ""
+        },
+        {
+          "id": "open",
+          "label": "open",
+          "tag_value": ""
+        },
+        {
+          "id": "short",
+          "label": "short",
+          "tag_value": ""
+        },
+        {
+          "id": "load",
+          "label": "load",
+          "tag_value": ""
+        },
+        {
+          "id": "through1",
+          "label": "through1",
+          "tag_value": ""
+        },
+        {
+          "id": "through3",
+          "label": "through3",
+          "tag_value": ""
+        },
+        {
+          "id": "through4",
+          "label": "through4",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "default_value": "none",
+      "description": "",
+      "group": "",
+      "id": "port[2].standard",
+      "label": "port[2].standard",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "ecal.port_standard",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "none",
+          "label": "none",
+          "tag_value": ""
+        },
+        {
+          "id": "open",
+          "label": "open",
+          "tag_value": ""
+        },
+        {
+          "id": "short",
+          "label": "short",
+          "tag_value": ""
+        },
+        {
+          "id": "load",
+          "label": "load",
+          "tag_value": ""
+        },
+        {
+          "id": "through1",
+          "label": "through1",
+          "tag_value": ""
+        },
+        {
+          "id": "through2",
+          "label": "through2",
+          "tag_value": ""
+        },
+        {
+          "id": "through4",
+          "label": "through4",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "default_value": "none",
+      "description": "",
+      "group": "",
+      "id": "port[3].standard",
+      "label": "port[3].standard",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "ecal.port_standard",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "none",
+          "label": "none",
+          "tag_value": ""
+        },
+        {
+          "id": "open",
+          "label": "open",
+          "tag_value": ""
+        },
+        {
+          "id": "short",
+          "label": "short",
+          "tag_value": ""
+        },
+        {
+          "id": "load",
+          "label": "load",
+          "tag_value": ""
+        },
+        {
+          "id": "through1",
+          "label": "through1",
+          "tag_value": ""
+        },
+        {
+          "id": "through2",
+          "label": "through2",
+          "tag_value": ""
+        },
+        {
+          "id": "through3",
+          "label": "through3",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "default_value": "none",
+      "description": "",
+      "group": "",
+      "id": "port[4].standard",
+      "label": "port[4].standard",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "ecal.port_standard",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "",
+      "group": "",
+      "id": "temperature.stable",
+      "label": "temperature.stable",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "ecal.stable",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "FACTORY",
+          "label": "FACTORY",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "description": "",
+      "group": "",
+      "id": "coefficients.set",
+      "label": "coefficients.set",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "ecal.coefficient_set",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [
+        "frequency",
+        "s11_re",
+        "s11_im"
+      ],
+      "description": "",
+      "group": "",
+      "id": "coefficients.p1_open",
+      "label": "coefficients.p1_open",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "ecal.coefficients",
+      "type": "table",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [
+        "frequency",
+        "s11_re",
+        "s11_im"
+      ],
+      "description": "",
+      "group": "",
+      "id": "coefficients.p1_short",
+      "label": "coefficients.p1_short",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "ecal.coefficients",
+      "type": "table",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [
+        "frequency",
+        "s11_re",
+        "s11_im"
+      ],
+      "description": "",
+      "group": "",
+      "id": "coefficients.p1_load",
+      "label": "coefficients.p1_load",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "ecal.coefficients",
+      "type": "table",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [
+        "frequency",
+        "s11_re",
+        "s11_im"
+      ],
+      "description": "",
+      "group": "",
+      "id": "coefficients.p2_open",
+      "label": "coefficients.p2_open",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "ecal.coefficients",
+      "type": "table",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [
+        "frequency",
+        "s11_re",
+        "s11_im"
+      ],
+      "description": "",
+      "group": "",
+      "id": "coefficients.p2_short",
+      "label": "coefficients.p2_short",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "ecal.coefficients",
+      "type": "table",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [
+        "frequency",
+        "s11_re",
+        "s11_im"
+      ],
+      "description": "",
+      "group": "",
+      "id": "coefficients.p2_load",
+      "label": "coefficients.p2_load",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "ecal.coefficients",
+      "type": "table",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [
+        "frequency",
+        "s11_re",
+        "s11_im"
+      ],
+      "description": "",
+      "group": "",
+      "id": "coefficients.p3_open",
+      "label": "coefficients.p3_open",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "ecal.coefficients",
+      "type": "table",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [
+        "frequency",
+        "s11_re",
+        "s11_im"
+      ],
+      "description": "",
+      "group": "",
+      "id": "coefficients.p3_short",
+      "label": "coefficients.p3_short",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "ecal.coefficients",
+      "type": "table",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [
+        "frequency",
+        "s11_re",
+        "s11_im"
+      ],
+      "description": "",
+      "group": "",
+      "id": "coefficients.p3_load",
+      "label": "coefficients.p3_load",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "ecal.coefficients",
+      "type": "table",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [
+        "frequency",
+        "s11_re",
+        "s11_im"
+      ],
+      "description": "",
+      "group": "",
+      "id": "coefficients.p4_open",
+      "label": "coefficients.p4_open",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "ecal.coefficients",
+      "type": "table",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [
+        "frequency",
+        "s11_re",
+        "s11_im"
+      ],
+      "description": "",
+      "group": "",
+      "id": "coefficients.p4_short",
+      "label": "coefficients.p4_short",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "ecal.coefficients",
+      "type": "table",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [
+        "frequency",
+        "s11_re",
+        "s11_im"
+      ],
+      "description": "",
+      "group": "",
+      "id": "coefficients.p4_load",
+      "label": "coefficients.p4_load",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "ecal.coefficients",
+      "type": "table",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [
+        "frequency",
+        "s11_re",
+        "s11_im",
+        "s21_re",
+        "s21_im",
+        "s12_re",
+        "s12_im",
+        "s22_re",
+        "s22_im"
+      ],
+      "description": "",
+      "group": "",
+      "id": "coefficients.p12_through",
+      "label": "coefficients.p12_through",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "ecal.coefficients",
+      "type": "table",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [
+        "frequency",
+        "s11_re",
+        "s11_im",
+        "s21_re",
+        "s21_im",
+        "s12_re",
+        "s12_im",
+        "s22_re",
+        "s22_im"
+      ],
+      "description": "",
+      "group": "",
+      "id": "coefficients.p13_through",
+      "label": "coefficients.p13_through",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "ecal.coefficients",
+      "type": "table",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [
+        "frequency",
+        "s11_re",
+        "s11_im",
+        "s21_re",
+        "s21_im",
+        "s12_re",
+        "s12_im",
+        "s22_re",
+        "s22_im"
+      ],
+      "description": "",
+      "group": "",
+      "id": "coefficients.p14_through",
+      "label": "coefficients.p14_through",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "ecal.coefficients",
+      "type": "table",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [
+        "frequency",
+        "s11_re",
+        "s11_im",
+        "s21_re",
+        "s21_im",
+        "s12_re",
+        "s12_im",
+        "s22_re",
+        "s22_im"
+      ],
+      "description": "",
+      "group": "",
+      "id": "coefficients.p23_through",
+      "label": "coefficients.p23_through",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "ecal.coefficients",
+      "type": "table",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [
+        "frequency",
+        "s11_re",
+        "s11_im",
+        "s21_re",
+        "s21_im",
+        "s12_re",
+        "s12_im",
+        "s22_re",
+        "s22_im"
+      ],
+      "description": "",
+      "group": "",
+      "id": "coefficients.p24_through",
+      "label": "coefficients.p24_through",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "ecal.coefficients",
+      "type": "table",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [
+        "frequency",
+        "s11_re",
+        "s11_im",
+        "s21_re",
+        "s21_im",
+        "s12_re",
+        "s12_im",
+        "s22_re",
+        "s22_im"
+      ],
+      "description": "",
+      "group": "",
+      "id": "coefficients.p34_through",
+      "label": "coefficients.p34_through",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "ecal.coefficients",
+      "type": "table",
+      "unit": ""
+    }
+  ],
+  "streams": []
+}

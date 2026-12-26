@@ -1,0 +1,33 @@
+{"rfbench_serial_recording":1}
+{"t":2.1e-05,"dir":"tx","data":"*IDN?\r\n"}
+{"t":0.00043,"dir":"rx","data":"LibreCAL,LibreCAL,5mOUNssjiikA,0.3.0\r\n"}
+{"t":0.000514,"dir":"tx","data":":PORTS?\r\n"}
+{"t":0.001436,"dir":"rx","data":"4\r\n"}
+{"t":0.0015,"dir":"tx","data":":COEFF:LIST?\r\n"}
+{"t":0.003181,"dir":"rx","data":"FACTORY\r\n"}
+{"t":0.003531,"dir":"tx","data":":PORT? 1\r\n"}
+{"t":0.004677,"dir":"rx","data":"NONE\r\n"}
+{"t":0.004754,"dir":"tx","data":":PORT? 2\r\n"}
+{"t":0.005683,"dir":"rx","data":"NONE\r\n"}
+{"t":0.005729,"dir":"tx","data":":PORT? 3\r\n"}
+{"t":0.006729,"dir":"rx","data":"NONE\r\n"}
+{"t":0.006775,"dir":"tx","data":":PORT? 4\r\n"}
+{"t":0.008779,"dir":"rx","data":"NONE\r\n"}
+{"t":0.008898,"dir":"tx","data":":TEMP?\r\n"}
+{"t":0.010064,"dir":"rx","data":"35.004120\r\n"}
+{"t":0.010159,"dir":"tx","data":":TEMPerature:STABLE?\r\n"}
+{"t":0.010982,"dir":"rx","data":"TRUE\r\n"}
+{"t":0.011066,"dir":"tx","data":":HEATer:POWer?\r\n"}
+{"t":0.012084,"dir":"rx","data":"0.043805\r\n"}
+{"t":0.012278,"dir":"tx","data":":PORT? 1\r\n"}
+{"t":0.013105,"dir":"rx","data":"NONE\r\n"}
+{"t":0.013178,"dir":"tx","data":":PORT 1 OPEN\r\n"}
+{"t":0.014185,"dir":"rx","data":"\r\n"}
+{"t":0.01429,"dir":"tx","data":":PORT? 1\r\n"}
+{"t":0.015279,"dir":"rx","data":"OPEN\r\n"}
+{"t":0.015346,"dir":"tx","data":":PORT? 2\r\n"}
+{"t":0.016398,"dir":"rx","data":"NONE\r\n"}
+{"t":0.016488,"dir":"tx","data":":PORT? 3\r\n"}
+{"t":0.017412,"dir":"rx","data":"NONE\r\n"}
+{"t":0.017494,"dir":"tx","data":":PORT? 4\r\n"}
+{"t":0.01848,"dir":"rx","data":"NONE\r\n"}

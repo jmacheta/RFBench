@@ -1,0 +1,89 @@
+{"rfbench_serial_recording":1}
+{"t":0.339559,"dir":"tx","data":"\r"}
+{"t":0.340365,"dir":"rx","data":"\r\n?\r\nch> "}
+{"t":0.679987,"dir":"tx","data":"sweep\r"}
+{"t":0.682339,"dir":"rx","data":"sweep\r\n100000000 100000000 450\r\nch> "}
+{"t":0.682392,"dir":"tx","data":"version\r"}
+{"t":0.684302,"dir":"rx","data":"version\r\ntinySA4_v1.4-347-gb87432b\r\nHW Version:V0.5.4 max2871\r\nch> "}
+{"t":0.684582,"dir":"tx","data":"info\r"}
+{"t":0.685194,"dir":"rx","data":"info\r\ntinySA ULTRA+ ZS407\r\n2019-2026 Copyright @Erik Kaashoek\r\n2016-2020 Copyright @edy555\r\nSW licensed under GPL. See: https://github.com/erikkaashoek/tinySA\r\nVersion: tinySA4_v1.4-347-gb87432b\r\nBuild Time: Dec  7 2026 - 11:19:05\r\nKernel: 4.0.0\r\nCompiler: GCC 11.3.1 20220712\r\nArchitecture: ARMv7E-M Core Variant: Cortex-M4F\r\nPort Info: Advanced kernel mode\r\nPlatform: STM32F303xC Analog & DSP\r\nch> "}
+{"t":0.685262,"dir":"tx","data":"rbw\r"}
+{"t":0.705275,"dir":"rx","data":"rbw\r\nusage: rbw 0.2..850|auto\r\n30kHz\r\nch> "}
+{"t":0.705335,"dir":"tx","data":"attenuate\r"}
+{"t":0.709389,"dir":"rx","data":"attenuate\r\nusage: attenuate 0..31|auto\r\n  10\r\nch> "}
+{"t":0.709501,"dir":"tx","data":"sweeptime\r"}
+{"t":0.712688,"dir":"rx","data":"sweeptime\r\nusage: sweeptime 0.003..60\r\n 100ms\r\nch> "}
+{"t":0.712802,"dir":"tx","data":"trace\r"}
+{"t":0.717781,"dir":"rx","data":"trace\r\n1: dBm -20.000000000 10.000000000 \r\n2: dBm -20.000000000 10.000000000 \r\n4: dBm -20.000000000 10.000000000 \r\nch> "}
+{"t":0.717903,"dir":"tx","data":"vbat\r"}
+{"t":0.721547,"dir":"rx","data":"vbat\r\n4261 mV\r\nch> "}
+{"t":0.721687,"dir":"tx","data":"status\r"}
+{"t":0.722496,"dir":"rx","data":"status\r\nResumed\r\nch> "}
+{"t":0.722678,"dir":"tx","data":"rbw\r"}
+{"t":0.72569,"dir":"rx","data":"rbw\r\nusage: rbw 0.2..850|auto\r\n30kHz\r\nch> "}
+{"t":0.725822,"dir":"tx","data":"attenuate\r"}
+{"t":0.728737,"dir":"rx","data":"attenuate\r\nusage: attenuate 0..31|auto\r\n  10\r\nch> "}
+{"t":0.728875,"dir":"tx","data":"sweeptime\r"}
+{"t":0.732336,"dir":"rx","data":"sweeptime\r\nusage: sweeptime 0.003..60\r\n 100ms\r\nch> "}
+{"t":0.732589,"dir":"tx","data":"sweep start 100000000\r"}
+{"t":0.736231,"dir":"rx","data":"sweep start 100000000\r\nch> "}
+{"t":0.736324,"dir":"tx","data":"sweep stop 100000000\r"}
+{"t":0.860528,"dir":"rx","data":"sweep stop 100000000\r\nch> "}
+{"t":0.860764,"dir":"tx","data":"sweeptime 0.1\r"}
+{"t":0.985759,"dir":"rx","data":"sweeptime 0.1\r\nch> "}
+{"t":0.986182,"dir":"tx","data":"trigger 60\r"}
+{"t":0.987342,"dir":"rx","data":"trigger 60\r\nch> "}
+{"t":0.987475,"dir":"tx","data":"trigger normal\r"}
+{"t":0.988402,"dir":"rx","data":"trigger normal\r\nch> "}
+{"t":0.988514,"dir":"tx","data":"rbw\r"}
+{"t":1.109778,"dir":"rx","data":"rbw\r\nusage: rbw 0.2..850|auto\r\n30kHz\r\nch> "}
+{"t":1.110008,"dir":"tx","data":"sweeptime\r"}
+{"t":1.231766,"dir":"rx","data":"sweeptime\r\nusage: sweeptime 0.003..60\r\n 100ms\r\nch> "}
+{"t":1.232955,"dir":"tx","data":"rbw\r"}
+{"t":1.235305,"dir":"rx","data":"rbw\r\nusage: rbw 0.2..850|auto\r\n30kHz\r\nch> "}
+{"t":1.235403,"dir":"tx","data":"attenuate\r"}
+{"t":1.239674,"dir":"rx","data":"attenuate\r\nusage: attenuate 0..31|auto\r\n  10\r\nch> "}
+{"t":1.239803,"dir":"tx","data":"sweeptime\r"}
+{"t":1.243201,"dir":"rx","data":"sweeptime\r\nusage: sweeptime 0.003..60\r\n 100ms\r\nch> "}
+{"t":1.243256,"dir":"tx","data":"trace\r"}
+{"t":1.247252,"dir":"rx","data":"trace\r\n1: dBm -20.000000000 10.000000000 \r\n2: dBm -20.000000000 10.000000000 \r\n4: dBm -20.000000000 10.000000000 \r\nch> "}
+{"t":1.247335,"dir":"tx","data":"calc 1\r"}
+{"t":1.25125,"dir":"rx","data":"calc 1\r\nusage: calc [{trace#}] off|minh|maxh|maxd|aver4|aver16|aver|quasi|log|lin\r\nOFF\r\nch> "}
+{"t":1.251304,"dir":"tx","data":"vbat\r"}
+{"t":1.255174,"dir":"rx","data":"vbat\r\n4261 mV\r\nch> "}
+{"t":1.255214,"dir":"tx","data":"status\r"}
+{"t":1.256136,"dir":"rx","data":"status\r\nResumed\r\nch> "}
+{"t":1.256171,"dir":"tx","data":"ext_gain\r"}
+{"t":1.257203,"dir":"rx","data":"ext_gain\r\nusage: ext_gain -100.0..+100.0\r\n0.0\r\nch> "}
+{"t":1.2573,"dir":"tx","data":"rbw\r"}
+{"t":1.259183,"dir":"rx","data":"rbw\r\nusage: rbw 0.2..850|auto\r\n30kHz\r\nch> "}
+{"t":1.259211,"dir":"tx","data":"attenuate\r"}
+{"t":1.263177,"dir":"rx","data":"attenuate\r\nusage: attenuate 0..31|auto\r\n  10\r\nch> "}
+{"t":1.263261,"dir":"tx","data":"sweeptime\r"}
+{"t":1.267157,"dir":"rx","data":"sweeptime\r\nusage: sweeptime 0.003..60\r\n 100ms\r\nch> "}
+{"t":1.267185,"dir":"tx","data":"trace\r"}
+{"t":1.271277,"dir":"rx","data":"trace\r\n1: dBm -20.000000000 10.000000000 \r\n2: dBm -20.000000000 10.000000000 \r\n4: dBm -20.000000000 10.000000000 \r\nch> "}
+{"t":1.271312,"dir":"tx","data":"calc 1\r"}
+{"t":1.275201,"dir":"rx","data":"calc 1\r\nusage: calc [{trace#}] off|minh|maxh|maxd|aver4|aver16|aver|quasi|log|lin\r\nOFF\r\nch> "}
+{"t":1.275232,"dir":"tx","data":"vbat\r"}
+{"t":1.279251,"dir":"rx","data":"vbat\r\n4261 mV\r\nch> "}
+{"t":1.279277,"dir":"tx","data":"status\r"}
+{"t":1.280158,"dir":"rx","data":"status\r\nResumed\r\nch> "}
+{"t":1.280183,"dir":"tx","data":"ext_gain\r"}
+{"t":1.281159,"dir":"rx","data":"ext_gain\r\nusage: ext_gain -100.0..+100.0\r\n0.0\r\nch> "}
+{"t":1.2812,"dir":"tx","data":"mode low input\r"}
+{"t":1.283204,"dir":"rx","data":"mode low input\r\nch> "}
+{"t":1.283204,"dir":"tx","data":"rbw\r"}
+{"t":1.283204,"dir":"rx","data":"rbw\r\nusage: rbw 0.2..850|auto\r\n30kHz\r\nch> "}
+{"t":1.283204,"dir":"tx","data":"attenuate\r"}
+{"t":1.283204,"dir":"rx","data":"attenuate\r\nusage: attenuate 0..31|auto\r\n  10\r\nch> "}
+{"t":1.283204,"dir":"tx","data":"sweeptime\r"}
+{"t":1.283204,"dir":"rx","data":"sweeptime\r\nusage: sweeptime 0.003..60\r\n 100ms\r\nch> "}
+{"t":1.283262,"dir":"tx","data":"scanraw 100000000 100000000 450\r"}
+{"t":3.369854,"dir":"tx","data":"trigger auto\r"}
+{"t":6.361449,"dir":"rx","data":"scanraw 100000000 100000000 450\r\ntrigger auto\r\nch> "}
+{"t":6.361754,"dir":"tx","data":"scanraw 100000000 100000000 450\r"}
+{"t":6.518316,"dir":"rx","hex":"7363616e7261772031303030303030303020313030303030303030203435300d0a7b7d7b78040878d40978340c78340c78040c78240c78440c78340c78540c78240c78440c78340c78140c78540c78540c78540c78540c78640c78540c78340c78640c78740c78540c78740c78540c78340c78540c78540c78440c78440c78440c78340c78240c78740c78640c78340c78340c78540c78640c78140c78240c78440c78440c78540c78340c78f40b78440c78440c78240c78340c78340c78640c78840c78740c78640c78540c78140c78440c78640c78640c78440c78440c78440c78340c78540c78540c78440c78240c78540c78840c78640c78440c78240c78540c78740c78740c78440c78440c78540c78340c78440c78440c78540c78440c78740c78640c78540c78740c78640c78740c78440c78540c78740c78640c78340c78440c78640c78740c78340c78440c78740c78540c78340c78740c78640c78540c78540c78640c78640c78540c78840c78740c78740c78240c78540c78740c78a40c78640c78740c78640c78640c78740c78a40c78a40c78940c78940c78a40c78940c78140c78d40b78c40b78140c78340c78340c78e40b78040c78240c78340c78440c78040c78140c78440c78440c78040c78e40b78440c78640c78640c78440c78140c78140c78540c78440c78140c78040c78140c78340c78540c78440c78d40b78140c78340c78340c78140c78340c78140c78240c78140c78340c78040c78f40b78440c78340c78240c78040c78340c78240c78340c78440c78240c78140c78340c78240c78f40b78240c78440c78540c78340c78640c78240c78e40b78240c78440c78340c78240c78140c78340c78140c78240c78140c78340c78340c78440c78440c78040c78140c78540c78440c78340c78240c78540c78540c78540c78540c78640c78240c78440c78440c78540c78540c78740c78640c78340c78540c78640c78540c78440c78440c78440c78440c78540c78240c78240c78640c78640c78540c78540c78640c78340c78140c78440c78540c78640c78340c78640c78340c78440c78540c78240c78340c78440c78540c78540c78640c78540c78440c78540c78940c78740c78540c78440c78640c78440c78340c78440c78840c78640c78740c78740c78540c78540c78740c78740c78740c78640c78940c78a40c78a40c78940c78a40c78a40c78b40c78940c78b40c78a40c78a40c78b40c78c40c78d40c78c40c78b40c78d40c78c40c78b40c78c40c78b40c78c40c78d40c78b40c78c40c78b40c78b40c78c40c78c40c78a40c78c40c78e40c78d40c78b40c78d40c78c40c78b40c78c40c78a40c78a40c78a40c78b40c78b40c78a40c78840c78a40c78a40c78a40c78b40c78c40c78b40c78b40c78b40c78a40c78940c78c40c78c40c78540c78340c78540c78640c78640c78240c78340c78440c78740c78640c78440c78440c78540c78540c78440c78440c78540c78440c78340c78340c78240c78640c78140c78240c78240c78340c78440c78340c78240c78340c78440c78240c78340c78540c78340c78440c78440c78240c78340c78440c78440c78440c78440c78440c78240c78340c78440c78440c78740c78640c78640c78640c78540c78640c78840c78640c78440c78540c78440c78340c78340c78540c78940c78640c78540c78540c78240c78440c78340c78640c78640c78440c78340c78440c78440c78240c78240c78240c78640c78740c78440c78440c78440c78540c78540c78340c78340c78140c78240c78340c78440c78540c78440c78540c78440c78540c78540c78040c78f40b78440c78640c78440c78440c78340c78540c78640c78740c78640c78240c78140c78840c78840c78340c78240c78240c78540c78640c78640c7d63683e20"}
+{"t":6.519027,"dir":"tx","data":"trigger normal\r"}
+{"t":6.520273,"dir":"rx","data":"trigger normal\r\nch> "}
+{"t":6.52045,"dir":"tx","data":"scanraw 100000000 100000000 450\r"}

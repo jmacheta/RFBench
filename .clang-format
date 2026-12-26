@@ -1,0 +1,8 @@
+---
+BasedOnStyle: LLVM
+ColumnLimit: "150"
+SpaceBeforeParens: Never
+QualifierAlignment: Right
+InsertNewlineAtEOF: true
+# The line after a NOLINTNEXTLINE is the one it holds for: the comment is never broken
+CommentPragmas: "^ NOLINTNEXTLINE"

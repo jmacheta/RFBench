@@ -1,0 +1,43 @@
+{"rfbench_serial_recording":1}
+{"t":0.33889,"dir":"tx","data":"\r"}
+{"t":0.339361,"dir":"rx","data":"\r\n?\r\nch> "}
+{"t":0.678712,"dir":"tx","data":"sweep\r"}
+{"t":0.680417,"dir":"rx","data":"sweep\r\n97500000 98500000 450\r\nch> "}
+{"t":0.680516,"dir":"tx","data":"version\r"}
+{"t":0.68255,"dir":"rx","data":"version\r\ntinySA4_v1.4-347-gb87432b\r\nHW Version:V0.5.4 max2871\r\nch> "}
+{"t":0.682836,"dir":"tx","data":"info\r"}
+{"t":0.685303,"dir":"rx","data":"info\r\ntinySA ULTRA+ ZS407\r\n2019-2026 Copyright @Erik Kaashoek\r\n2016-2020 Copyright @edy555\r\nSW licensed under GPL. See: https://github.com/erikkaashoek/tinySA\r\nVersion: tinySA4_v1.4-347-gb87432b\r\nBuild Time: Dec  7 2026 - 11:19:05\r\nKernel: 4.0.0\r\nCompiler: GCC 11.3.1 20220712\r\nArchitecture: ARMv7E-M Core Variant: Cortex-M4F\r\nPort Info: Advanced kernel mode\r\nPlatform: STM32F303xC Analog & DSP\r\nch> "}
+{"t":0.685388,"dir":"tx","data":"rbw\r"}
+{"t":0.69033,"dir":"rx","data":"rbw\r\nusage: rbw 0.2..850|auto\r\n10kHz\r\nch> "}
+{"t":0.690401,"dir":"tx","data":"attenuate\r"}
+{"t":0.694339,"dir":"rx","data":"attenuate\r\nusage: attenuate 0..31|auto\r\n   0\r\nch> "}
+{"t":0.694408,"dir":"tx","data":"sweeptime\r"}
+{"t":0.698321,"dir":"rx","data":"sweeptime\r\nusage: sweeptime 0.003..60\r\n 462ms\r\nch> "}
+{"t":0.698391,"dir":"tx","data":"trace\r"}
+{"t":0.702274,"dir":"rx","data":"trace\r\n1: dBm -20.000000000 10.000000000 \r\nch> "}
+{"t":0.702348,"dir":"tx","data":"vbat\r"}
+{"t":0.70631,"dir":"rx","data":"vbat\r\n4272 mV\r\nch> "}
+{"t":0.706381,"dir":"tx","data":"status\r"}
+{"t":0.707295,"dir":"rx","data":"status\r\nResumed\r\nch> "}
+{"t":0.707471,"dir":"tx","data":"sweep start 97500000\r"}
+{"t":0.710284,"dir":"rx","data":"sweep start 97500000\r\nch> "}
+{"t":0.710351,"dir":"tx","data":"sweep stop 98500000\r"}
+{"t":0.836403,"dir":"rx","data":"sweep stop 98500000\r\nch> "}
+{"t":0.836547,"dir":"tx","data":"rbw auto\r"}
+{"t":0.962689,"dir":"rx","data":"rbw auto\r\nch> "}
+{"t":0.962852,"dir":"tx","data":"sweeptime 0.1\r"}
+{"t":0.981741,"dir":"rx","data":"sweeptime 0.1\r\nch> "}
+{"t":0.981889,"dir":"tx","data":"rbw\r"}
+{"t":1.107458,"dir":"rx","data":"rbw\r\nusage: rbw 0.2..850|auto\r\n10kHz\r\nch> "}
+{"t":1.107565,"dir":"tx","data":"sweeptime\r"}
+{"t":1.125379,"dir":"rx","data":"sweeptime\r\nusage: sweeptime 0.003..60\r\n 462ms\r\nch> "}
+{"t":1.125704,"dir":"tx","data":"mode low input\r"}
+{"t":1.129294,"dir":"rx","data":"mode low input\r\nch> "}
+{"t":1.129294,"dir":"tx","data":"rbw\r"}
+{"t":1.129294,"dir":"rx","data":"rbw\r\nusage: rbw 0.2..850|auto\r\n10kHz\r\nch> "}
+{"t":1.129294,"dir":"tx","data":"attenuate\r"}
+{"t":1.129294,"dir":"rx","data":"attenuate\r\nusage: attenuate 0..31|auto\r\n   0\r\nch> "}
+{"t":1.129294,"dir":"tx","data":"sweeptime\r"}
+{"t":1.129294,"dir":"rx","data":"sweeptime\r\nusage: sweeptime 0.003..60\r\n 462ms\r\nch> "}
+{"t":1.129399,"dir":"tx","data":"scanraw 97500000 98500000 200\r"}
+{"t":1.674758,"dir":"rx","hex":"7363616e726177203937353030303030203938353030303030203230300d0a7b78310778f10778e10878110978d10878c10878910778f10878b10878b10878010878e10878310878a10778a10778a10778910878510878310878d10878710878b10878910878d10778710778410878b10878010878c10778610878010878210878d10778e10878a10878510878d10778910778d10778910878f10878910878710878010978510878710878d10778210878710878210878d10778910878310878510878710778110878c10778a10778410878910778a10778210878610778710878910778a10778f10778610878110878310778d10778f10778910778c10778810878a10878110878c10878910878210878210878010878a10878910878910878910778910778110878910778f10778010878210878010878310778310778210878610778710878310878110878d10778910778d10778c10878a10778610878610878310778910778610878310778610778910778210878010878610778910778610878010878310778810878110878410878210878d10778110878910778910778910878a10878f10778210878c10778710878510878f10778b10878d10778110878010878f10778010878610878f10778c10778710778a10778610778010878210878c10778210878910878410878310878f10778b10878810878d10778410878c10778210878010878310878610878310878010878310878210878b10878c10778310878b10878a10978810978410978f10778a10978710978b10978310a78a10878c10978310878510878610878810978510978a10878510878310878d10778610878610878910778f10778710878a10878210878e1087d63683e20"}

@@ -1,0 +1,58 @@
+project(measure LANGUAGES CXX)
+
+add_library(
+  rfbench_measure STATIC
+  src/cable_loss.cpp
+  src/calibration.cpp
+  src/deembed.cpp
+  src/formats.cpp
+  src/input_warning.cpp
+  src/iq_demod.cpp
+  src/iq_view.cpp
+  src/kit.cpp
+  src/level.cpp
+  src/limits.cpp
+  src/markers.cpp
+  src/measurements.cpp
+  src/measurements_burst.cpp
+  src/measurements_rf.cpp
+  src/processor.cpp
+  src/ripple.cpp
+  src/settings_check.cpp
+  src/spectrum.cpp
+  src/time_domain.cpp
+  src/touchstone.cpp
+  src/transducers.cpp
+)
+target_include_directories(
+  rfbench_measure PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include>
+  PRIVATE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include_private>
+)
+target_compile_features(rfbench_measure PUBLIC cxx_std_26)
+target_link_libraries(rfbench_measure PUBLIC rfbench_device PRIVATE pocketfft)
+# The loops over every IQ sample vectorize only when the compiler may skip errno, traps, signed zeros and non-finite values.
+set_source_files_properties(
+  src/iq_view.cpp PROPERTIES COMPILE_OPTIONS
+                             "$<$<CXX_COMPILER_ID:GNU,Clang>:-fno-math-errno;-fno-trapping-math;-fno-signed-zeros;-ffinite-math-only>"
+)
+# pocketfft's header trips GCC's -Wnull-dereference in its blue transform, a false positive
+if (NOT MSVC)
+  set_source_files_properties(src/time_domain.cpp src/spectrum.cpp src/iq_demod.cpp PROPERTIES COMPILE_OPTIONS "-Wno-null-dereference")
+endif ()
+
+if (RFBENCH_TESTS)
+  add_executable(
+    rfbench_ut_measure
+    tests/ut_calibration.cpp
+    tests/ut_deembed.cpp
+    tests/ut_iq_demod.cpp
+    tests/ut_iq_view.cpp
+    tests/ut_level.cpp
+    tests/ut_measure.cpp
+    tests/ut_spectrum.cpp
+  )
+  target_link_libraries(rfbench_ut_measure PRIVATE rfbench_measure GTest::gtest_main)
+  gtest_discover_tests(rfbench_ut_measure)
+endif ()
+
+rfbench_add_fuzzer(touchstone LIBRARY rfbench_measure)

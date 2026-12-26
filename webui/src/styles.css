@@ -1,0 +1,492 @@
+/* The dark scheme is the `data-scheme` attribute of <html>, set by src/lib/theme.ts. */
+
+/* IBM Plex Sans cut to the signs the UI writes, under another name as its licence asks (public/fonts/OFL.txt). */
+@font-face {
+  font-family: "RFBench Sans";
+  src: url("/fonts/rfbench-sans-400.woff2") format("woff2");
+  font-weight: 400;
+}
+
+@font-face {
+  font-family: "RFBench Sans";
+  src: url("/fonts/rfbench-sans-600.woff2") format("woff2");
+  font-weight: 600 700;
+}
+
+:root {
+  color-scheme: light;
+  --font-ui: "RFBench Sans", system-ui, "Segoe UI", sans-serif;
+
+  --bg: #eef0f3;
+  --surface: #ffffff;
+  --surface-2: #f5f6f8;
+  --text: #14171c;
+  --text-dim: #545b66;
+  --border: #dde0e5;
+  --border-control: #b9bfc9;
+  --accent: #0b5cd6;
+  --on-accent: #ffffff;
+  --danger: #b3261e;
+  --warn: #8a5a00;
+  --ok: #1d7a34;
+  --key-active-bg: var(--accent);
+  --key-active-text: var(--on-accent);
+
+  --radius: 6px;
+  --border-w: 1px;
+  /* the height of every button, field and list */
+  --control-h: 26px;
+  --gap: 4px;
+  --pad: 8px;
+  --shadow: 0 4px 16px rgb(0 0 0 / 0.18);
+  --t-s: 12px;
+  --t-m: 13px;
+  --t-l: 15px;
+
+  --uplot-grid: #e6e8ec;
+  --uplot-axis: #545b66;
+  --uplot-trace-1: #1669f2;
+  --uplot-trace-2: #960000;
+  --uplot-trace-3: #00a100;
+  --uplot-trace-4: #8a1a9e;
+  --uplot-trace-5: #00a4bf;
+  --uplot-trace-6: #8a5e00;
+  --uplot-trace-7: #d6336c;
+  --uplot-trace-8: #4b5d00;
+  --uplot-trace-9: #e06c00;
+  --uplot-trace-10: #005f73;
+  --uplot-trace-11: #6a5acd;
+  --uplot-trace-12: #6b7280;
+  /* one colour per open device */
+  --device-1: #0b7285;
+  --device-2: #c2410c;
+  --device-3: #7c3aed;
+  --device-4: #4d7c0f;
+  --device-5: #be185d;
+  --device-6: #475569;
+}
+
+:root[data-scheme="dark"] {
+  color-scheme: dark;
+  --bg: #0e1013;
+  --surface: #17191d;
+  --surface-2: #202328;
+  --text: #e8eaed;
+  --text-dim: #a4abb5;
+  --border: #2c3037;
+  --border-control: #4a515b;
+  --accent: #7cb0ff;
+  --on-accent: #0b1220;
+  --danger: #ff8a80;
+  --warn: #e8b84b;
+  --ok: #6fd08c;
+  --shadow: 0 4px 16px rgb(0 0 0 / 0.6);
+  --uplot-grid: #282c33;
+  --uplot-axis: #a4abb5;
+  --uplot-trace-1: #3f7dff;
+  --uplot-trace-2: #ff6472;
+  --uplot-trace-3: #7df57a;
+  --uplot-trace-4: #ee7ff8;
+  --uplot-trace-5: #19e0da;
+  --uplot-trace-6: #bd7e00;
+  --uplot-trace-7: #ff9ec7;
+  --uplot-trace-8: #c5d94a;
+  --uplot-trace-9: #ff9a4d;
+  --uplot-trace-10: #7fc4d6;
+  --uplot-trace-11: #a99bff;
+  --uplot-trace-12: #b4bac4;
+  --device-1: #3bc9db;
+  --device-2: #fb923c;
+  --device-3: #b197fc;
+  --device-4: #a3e635;
+  --device-5: #f472b6;
+  --device-6: #94a3b8;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  font-size: var(--t-m);
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+}
+
+#app {
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+h1,
+h2,
+h3 {
+  font-size: var(--t-l);
+  margin: 0 0 var(--pad);
+}
+
+h3 {
+  font-size: var(--t-m);
+}
+
+a {
+  color: var(--accent);
+}
+
+code {
+  font-family: inherit;
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+button,
+input,
+select {
+  background: var(--surface);
+  border: var(--border-w) solid var(--border-control);
+  border-radius: var(--radius);
+  padding: 4px 8px;
+}
+
+button,
+input:not([type="checkbox"], [type="radio"], [type="range"]),
+select {
+  min-height: var(--control-h);
+  line-height: 1.25;
+}
+
+select {
+  appearance: none;
+  padding-right: 22px;
+  background-image: linear-gradient(45deg, transparent 50%, var(--text-dim) 50%), linear-gradient(-45deg, transparent 50%, var(--text-dim) 50%);
+  background-position:
+    right 11px center,
+    right 7px center;
+  background-size: 4px 4px;
+  background-repeat: no-repeat;
+}
+
+button {
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+button:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+
+button.primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 85%, var(--text));
+}
+
+/* No border until the pointer or the keyboard is on it. */
+button.quiet {
+  background: none;
+  border-color: transparent;
+}
+
+button[aria-pressed="true"] {
+  background: var(--key-active-bg);
+  border-color: var(--key-active-bg);
+  color: var(--key-active-text);
+}
+
+button[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--key-active-bg);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+input[type="checkbox"],
+input[type="radio"],
+input[type="range"] {
+  accent-color: var(--accent);
+  padding: 0;
+}
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+  background: var(--surface);
+}
+
+th,
+td {
+  text-align: left;
+  padding: var(--pad) 12px;
+  border-bottom: var(--border-w) solid var(--border);
+}
+
+th {
+  color: var(--text-dim);
+  font-weight: 600;
+  font-size: var(--t-s);
+}
+
+caption {
+  caption-side: top;
+  text-align: left;
+  color: var(--text-dim);
+  font-size: var(--t-s);
+  padding-bottom: var(--gap);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* One width for the boxes and one for the units, so a changed unit never shifts a box. */
+.card .pgrid {
+  display: grid;
+  grid-template-columns: minmax(5rem, 1fr) 9rem 2.6rem;
+  column-gap: 0.4rem;
+  row-gap: 0.15rem;
+  align-items: center;
+  min-width: 0;
+}
+
+.card .lab {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  color: var(--text-dim);
+}
+
+.card .lab label {
+  overflow-wrap: anywhere;
+}
+
+.card .box {
+  width: 100%;
+  min-width: 0;
+  font-size: var(--t-s);
+  padding: 3px 6px;
+  text-align: right;
+}
+
+/* A choice is never truncated. */
+.card .box.wide {
+  grid-column: 2 / 4;
+  text-align: left;
+}
+
+.card .unitcol {
+  font-size: var(--t-s);
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.card .switch {
+  justify-self: start;
+  margin: 0;
+}
+
+.card .sect {
+  display: flex;
+  flex-direction: column;
+  border-top: var(--border-w) solid var(--border);
+}
+
+.card .shead {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 26px;
+}
+
+.card .shexpand {
+  min-height: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 0.35rem;
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  background: none;
+  border: none;
+  padding: 2px 0;
+}
+
+.card .nm {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.card .st {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.card .sp {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  flex: none;
+}
+
+.card .trash {
+  width: 24px;
+  min-height: 22px;
+  padding: 0;
+  background: none;
+  border-color: transparent;
+}
+
+.card .trash::before {
+  content: "";
+  display: block;
+  width: 14px;
+  height: 14px;
+  margin: auto;
+  background: var(--text-dim);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 4.5h11M6 4.5V2.5h4v2M4 4.5l.6 9h6.8l.6-9M6.7 7v4M9.3 7v4'/%3E%3C/svg%3E");
+}
+
+.card .sbody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  padding-bottom: var(--gap);
+}
+
+.card .bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap);
+}
+
+.card .bar > button {
+  flex: 1;
+}
+
+/* The trace and grid colours go into the plot options instead. */
+.u-axis {
+  color: var(--uplot-axis);
+}
+
+.u-axis line,
+.u-axis tick,
+.u-axis path {
+  stroke: var(--uplot-axis);
+}
+
+.u-select {
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+}
+dialog.calibration {
+  width: min(30rem, calc(100vw - 1rem));
+  max-height: calc(100dvh - 1rem);
+  box-sizing: border-box;
+  overflow: auto;
+  background: var(--surface);
+  color: var(--text);
+  border: var(--border-w) solid var(--border);
+  border-radius: var(--radius);
+}
+dialog.calibration::backdrop {
+  background: rgb(0 0 0 / 0.4);
+}
+dialog.calibration :is(h3, h4, p, ul) {
+  margin: 0.3rem 0;
+}
+dialog.calibration .grid {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.25rem 0.6rem;
+  align-items: center;
+  margin: 0.4rem 0;
+}
+dialog.calibration .progress {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  margin: 0.4rem 0;
+}
+dialog.calibration .bar:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap);
+  margin-top: 0.4rem;
+}
+dialog.calibration .primary {
+  background: var(--key-active-bg);
+  color: var(--key-active-text);
+}
+dialog.calibration .spacer {
+  margin-left: auto;
+}
+
+.cursor-tag {
+  position: absolute;
+  z-index: 2;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--text);
+  color: var(--bg);
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.cursor-tag.x {
+  top: 100%;
+  margin-top: 3px;
+  transform: translateX(-50%);
+}
+.cursor-tag.y {
+  right: 100%;
+  margin-right: 3px;
+  transform: translateY(-50%);
+}
+.cursor-tag.point {
+  border: solid;
+  border-width: 0 0 0 3px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 0 2px var(--text-dim);
+}
+.cursor-tag.y2 {
+  left: 100%;
+  margin-left: 3px;
+  transform: translateY(-50%);
+}

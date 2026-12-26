@@ -1,0 +1,165 @@
+{"rfbench_serial_recording":1}
+{"t":4.8e-05,"dir":"tx","data":"*IDN?\n"}
+{"t":0.094082,"dir":"rx","data":"Rohde&Schwarz,FSH20,120655/030,V3.50\n"}
+{"t":0.094182,"dir":"tx","data":"*OPT?\n"}
+{"t":0.116114,"dir":"rx","data":"K40,K42,K43,K15,K16\n"}
+{"t":0.116226,"dir":"tx","data":"*CLS\n"}
+{"t":0.116248,"dir":"tx","data":"INST?\n"}
+{"t":0.150012,"dir":"rx","data":"SAN\n"}
+{"t":0.150122,"dir":"tx","data":"FREQ:CENT?;:FREQ:SPAN?;:BAND?;:BAND:AUTO?;:BAND:VID?;:BAND:VID:AUTO?;:DET?;:DISP:TRAC:MODE?;:SWE:COUN?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?;:DISP:TRAC:Y?;:UNIT:POW?;:FREQ:OFFS?;:DISP:TRAC:Y:RPOS?;:DISP:TRAC:Y:SPAC?;:TRIG:LEV:VID?;:FREQ:CENT:STEP?\n"}
+{"t":0.999294,"dir":"rx","data":"433920000.000000;2000000.000000;10000.000000;0;100000.000000;1;RMS;WRIT;1;-30;0.000000;15.000000;0;0;0.161000;1;IMM;POS;50.000000;INT;100.000000;DBM;0.000000;10.000000;LOG;50.000000;1000000.000000\n"}
+{"t":0.999399,"dir":"tx","data":"SYST:POW:SOUR?\n"}
+{"t":1.01931,"dir":"rx","data":"ADAP\n"}
+{"t":1.019356,"dir":"tx","data":"SYST:POW:STAT?\n"}
+{"t":1.03991,"dir":"rx","data":"99.1e+36\n"}
+{"t":1.039964,"dir":"tx","data":"MMEM:CDIR?\n"}
+{"t":1.055223,"dir":"rx","data":"\"\\Public\"\n"}
+{"t":1.055266,"dir":"tx","data":"MMEM:CDIR '\\Public\\Transducers'\n"}
+{"t":1.055287,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":1.154213,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":1.154341,"dir":"tx","data":"MMEM:CAT?\n"}
+{"t":1.488442,"dir":"rx","data":"8269824,7643136,BBHA9120,pritrd,8421,2023,07,25,13,14,48,BBHA9170,pritrd,736,2023,07,25,13,14,48,CBL6111,pritrd,888,2023,07,25,13,14,48,CBL6112,pritrd,993,2023,07,25,13,14,48,FSH-Z38,sectrd,214,2023,07,25,13,14,48,HA-Z1900,pritrd,178,2023,07,25,13,14,48,HA-Z350 700-4000,pritrd,7069,2023,07,25,13,14,48,HA-Z901,pritrd,174,2023,07,25,13,14,48,HE200A-200-500,pritrd,710,2023,07,25,13,14,48,HE200A-20-200,pritrd,1079,2023,07,25,13,14,48,HE200A-500-3000,pritrd,1823,2023,07,25,13,14,48,HE200A-HF,pritrd,2675,2023,07,25,13,14,48,HE200P-200-500,pritrd,704,2023,07,25,13,14,48,HE200P-20-200,pritrd,1085,2023,07,25,13,14,48,HE200P-500-3000,pritrd,1824,2023,07,25,13,14,48,HE200P-HF,pritrd,2676,2023,07,25,13,14,48,HE300A-200-500,pritrd,332,2023,07,25,13,14,48,HE300A-20-200,pritrd,225,2023,07,25,13,14,48,HE300A-500-7500,pritrd,439,2023,07,25,13,14,48,HE300A-HF,pritrd,597,2023,07,25,13,14,48,HE300P-200-500,pritrd,333,2023,07,25,13,14,48,HE300P-20-200,pritrd,224,2023,07,25,13,14,48,HE300P-500-7500,pritrd,440,2023,07,25,13,14,48,HE300P-HF,pritrd,596,2023,07,25,13,14,48,HE400A-CEL,pritrd,512,2023,07,25,13,14,48,HE400A-HF,pritrd,779,2023,07,25,13,14,48,HE400A-LP,pritrd,654,2023,07,25,13,14,48,HE400A-SCB,pritrd,1946,2023,07,25,13,14,48,HE400A-SHF,pritrd,770,2023,07,25,13,14,48,HE400A-UWB,pritrd,1012,2023,07,25,13,14,48,HE400A-VHF,pritrd,510,2023,07,25,13,14,48,HE400BC-A-HF,pritrd,794,2023,07,25,13,14,48,HE400BC-A-LP,pritrd,773,2023,07,25,13,14,48,HE400BC-A-SHF,pritrd,1719,2023,07,25,13,14,48,HE400BC-A-UWB,pritrd,1866,2023,07,25,13,14,48,HE400BC-A-VHF,pritrd,899,2023,07,25,13,14,48,HE400BC-P-HF,pritrd,794,2023,07,25,13,14,48,HE400BC-P-LP,pritrd,773,2023,07,25,13,14,48,HE400BC-P-SHF,pritrd,1719,2023,07,25,13,14,48,HE400BC-P-UWB,pritrd,1866,2023,07,25,13,14,48,HE400BC-P-VHF,pritrd,900,2023,07,25,13,14,48,HE400MW-A-CEL,pritrd,522,2023,07,25,13,14,48,HE400MW-A-LP,pritrd,962,2023,07,25,13,14,48,HE400MW-A-SCB,pritrd,1950,2023,07,25,13,14,48,HE400MW-A-SHF,pritrd,1719,2023,07,25,13,14,48,HE400MW-A-UWB,pritrd,1866,2023,07,25,13,14,48,HE400MW-A-VHF,pritrd,899,2023,07,25,13,14,48,HE400MW-P-CEL,pritrd,522,2023,07,25,13,14,48,HE400MW-P-LP,pritrd,962,2023,07,25,13,14,48,HE400MW-P-SCB,pritrd,1950,2023,07,25,13,14,48,HE400MW-P-SHF,pritrd,1719,2023,07,25,13,14,48,HE400MW-P-UWB,pritrd,1866,2023,07,25,13,14,48,HE400MW-P-VHF,pritrd,900,2023,07,25,13,14,48,HE400P-CEL,pritrd,513,2023,07,25,13,14,48,HE400P-HF,pritrd,780,2023,07,25,13,14,48,HE400P-LP,pritrd,655,2023,07,25,13,14,48,HE400P-SCB,pritrd,1947,2023,07,25,13,14,48,HE400P-SHF,pritrd,771,2023,07,25,13,14,48,HE400P-UWB,pritrd,1014,2023,07,25,13,14,48,HE400P-VHF,pritrd,511,2023,07,25,13,14,48,HF907,pritrd,9161,2023,07,25,13,14,48,HFH2-Z1,pritrd,156,2023,07,25,13,14,48,HFH2-Z2,pritrd,155,2023,07,25,13,14,48,HFH2-Z2E,pritrd,3181,2023,07,25,13,14,48,HFH2-Z6,pritrd,147,2023,07,25,13,14,48,HFH2-Z6E,pritrd,3180,2023,07,25,13,14,48,HK116,pritrd,1304,2023,07,25,13,14,48,HK116E,pritrd,6010,2023,07,25,13,14,48,HL024,pritrd,585,2023,07,25,13,14,48,HL050,pritrd,10898,2023,07,25,13,14,48,HL050E,pritrd,10102,2023,07,25,13,14,48,HL223,pritrd,1049,2023,07,25,13,14,48,HL300 450-8000,pritrd,508,2023,07,25,13,14,48,HL562,pritrd,1156,2023,07,25,13,14,48,HL562E,pritrd,12099,2023,07,25,13,14,48,HUF-Z2,pritrd,892,2023,07,25,13,14,48,HUF-Z3,pritrd,808,2023,07,25,13,14,48,HUF-Z4,pritrd,808,2023,07,25,13,14,48,HZ-11,pritrd,219,2023,07,25,13,14,48,HZ-12,pritrd,513,2023,07,25,13,14,48,HZ-13,pritrd,513,2023,07,25,13,14,48,HZ-14_E,pritrd,400,2023,07,25,13,14,48,HZ-14_H_high,pritrd,269,2023,07,25,13,14,48,HZ-14_H_low,pritrd,226,2023,07,25,13,14,48,PreAmp,sectrd,174,2023,07,25,13,14,48,RAM,sectrd,252,2023,07,25,13,14,48,RFEX_Dummy,isotrd,251,2023,07,25,13,14,48,TS-EMF_Example,isotrd,3327,2023,07,25,13,14,48,TSEMF-B1_typical,isotrd,3340,2023,07,25,13,14,48,TSEMF-B2_typical,isotrd,3592,2023,07,25,13,14,48,TSEMF-B3_typical,isotrd,3905,2023,07,25,13,14,48,TSEMFZ2 example,sectrd,852,2023,07,25,13,14,48\n"}
+{"t":1.48861,"dir":"tx","data":"MMEM:CDIR '\\Public'\n"}
+{"t":1.488628,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":1.739205,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":1.739318,"dir":"tx","data":"CORR:TRAN1:SEL?\n"}
+{"t":1.763817,"dir":"rx","data":"\"HE200A-500-3000\"\n"}
+{"t":1.763843,"dir":"tx","data":"CORR:TRAN2:SEL?\n"}
+{"t":1.788026,"dir":"rx","data":"\"FSH-Z38\"\n"}
+{"t":1.788083,"dir":"tx","data":"CORR:TRAN1:STAT?;:CORR:TRAN1:UNIT?;:CORR:TRAN2:STAT?;:CORR:TRAN2:UNIT?\n"}
+{"t":1.894819,"dir":"rx","data":"0;DBVM;0;DB\n"}
+{"t":1.89493,"dir":"tx","data":"SYST:POS:GPS?;:SYST:POS:GPS:CONN?;:SYST:POS:GPS:CORR:FREQ?\n"}
+{"t":2.049012,"dir":"rx","data":"0;0;1\n"}
+{"t":2.049347,"dir":"tx","data":"FREQ:MODE SWE\n"}
+{"t":2.049377,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":2.093831,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":2.093922,"dir":"tx","data":"FREQ:SPAN 2000000.000\n"}
+{"t":2.093945,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":2.19243,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":2.192523,"dir":"tx","data":"FREQ:CENT 433920000.000\n"}
+{"t":2.192538,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":2.36425,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":2.364377,"dir":"tx","data":"BAND:AUTO OFF\n"}
+{"t":2.364391,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":2.430695,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":2.430751,"dir":"tx","data":"BAND 30000\n"}
+{"t":2.430771,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":3.017815,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":3.017928,"dir":"tx","data":"BAND:VID:AUTO ON\n"}
+{"t":3.01795,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":3.075069,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":3.07516,"dir":"tx","data":"DISP:TRAC:MODE WRIT\n"}
+{"t":3.07517,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":3.165599,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":3.165698,"dir":"tx","data":"SWE:COUN 1\n"}
+{"t":3.165713,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":3.36346,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":3.363586,"dir":"tx","data":"DISP:TRAC:Y:RLEV -30\n"}
+{"t":3.363602,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":3.820068,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":3.820194,"dir":"tx","data":"INP:ATT:AUTO OFF\n"}
+{"t":3.820212,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":3.878646,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":3.878744,"dir":"tx","data":"INP:ATT 10\n"}
+{"t":3.878758,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":4.394987,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":4.395079,"dir":"tx","data":"INP:GAIN:STAT OFF\n"}
+{"t":4.395092,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":4.448294,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":4.448412,"dir":"tx","data":"SWE:TIME:AUTO ON\n"}
+{"t":4.448427,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":4.535506,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":4.535603,"dir":"tx","data":"FREQ:CENT?;:FREQ:SPAN?;:BAND?;:BAND:AUTO?;:BAND:VID?;:BAND:VID:AUTO?;:DET?;:DISP:TRAC:MODE?;:SWE:COUN?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?;:DISP:TRAC:Y?;:UNIT:POW?;:FREQ:OFFS?;:DISP:TRAC:Y:RPOS?;:DISP:TRAC:Y:SPAC?;:TRIG:LEV:VID?;:FREQ:CENT:STEP?\n"}
+{"t":5.357553,"dir":"rx","data":"433920000.000000;2000000.000000;30000.000000;0;300000.000000;1;RMS;WRIT;1;-30;0.000000;10.000000;0;0;0.020000;1;IMM;POS;50.000000;INT;100.000000;DBM;0.000000;10.000000;LOG;50.000000;1000000.000000\n"}
+{"t":5.357749,"dir":"tx","data":"INST?\n"}
+{"t":5.378461,"dir":"rx","data":"SAN\n"}
+{"t":5.378536,"dir":"tx","data":"INIT:CONT ON\n"}
+{"t":5.498679,"dir":"tx","data":"FORM REAL,32\n"}
+{"t":5.498721,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
+{"t":5.776548,"dir":"rx","data":"#10\n"}
+{"t":5.776694,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
+{"t":5.827601,"dir":"rx","data":"#10\n"}
+{"t":5.827712,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
+{"t":5.871603,"dir":"rx","data":"#10\n"}
+{"t":5.8717,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
+{"t":5.922605,"dir":"rx","data":"#10\n"}
+{"t":5.922695,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
+{"t":5.981051,"dir":"rx","data":"#10\n"}
+{"t":5.981167,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
+{"t":6.028181,"dir":"rx","data":"#10\n"}
+{"t":6.028316,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
+{"t":6.075235,"dir":"rx","data":"#10\n"}
+{"t":6.075321,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
+{"t":6.121929,"dir":"rx","data":"#10\n"}
+{"t":6.122064,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
+{"t":6.168709,"dir":"rx","data":"#10\n"}
+{"t":6.168823,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
+{"t":6.215751,"dir":"rx","data":"#10\n"}
+{"t":6.215838,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
+{"t":6.262553,"dir":"rx","data":"#10\n"}
+{"t":6.262727,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
+{"t":6.310284,"dir":"rx","data":"#10\n"}
+{"t":6.310367,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
+{"t":6.356353,"dir":"rx","data":"#10\n"}
+{"t":6.356436,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
+{"t":6.408736,"dir":"rx","data":"#10\n"}
+{"t":6.40879,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
+{"t":6.455544,"dir":"rx","data":"#10\n"}
+{"t":6.455644,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
+{"t":6.5026,"dir":"rx","data":"#10\n"}
+{"t":6.50269,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
+{"t":6.549296,"dir":"rx","data":"#10\n"}
+{"t":6.549424,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
+{"t":6.605194,"dir":"rx","data":"#10\n"}
+{"t":6.60531,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
+{"t":6.6518370000000004,"dir":"rx","data":"#10\n"}
+{"t":6.651925,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
+{"t":6.699044,"dir":"rx","data":"#10\n"}
+{"t":6.699131,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
+{"t":6.745916,"dir":"rx","data":"#10\n"}
+{"t":6.746065,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
+{"t":6.792936,"dir":"rx","data":"#10\n"}
+{"t":6.793084,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
+{"t":6.841012,"dir":"rx","data":"#10\n"}
+{"t":6.841106,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
+{"t":6.887238,"dir":"rx","data":"#10\n"}
+{"t":6.887354,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
+{"t":6.934401,"dir":"rx","data":"#10\n"}
+{"t":6.934503,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
+{"t":6.980811,"dir":"rx","data":"#10\n"}
+{"t":6.98091,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
+{"t":7.033052,"dir":"rx","data":"#10\n"}
+{"t":7.033201,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
+{"t":7.07983,"dir":"rx","data":"#10\n"}
+{"t":7.079929,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
+{"t":7.12685,"dir":"rx","data":"#10\n"}
+{"t":7.126949,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
+{"t":7.173116,"dir":"rx","data":"#10\n"}
+{"t":7.173226,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
+{"t":7.220246,"dir":"rx","data":"#10\n"}
+{"t":7.220364,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
+{"t":7.276226,"dir":"rx","data":"#10\n"}
+{"t":7.276327,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
+{"t":7.323213,"dir":"rx","data":"#10\n"}
+{"t":7.323327,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
+{"t":7.369662,"dir":"rx","data":"#10\n"}
+{"t":7.369762,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
+{"t":7.416599,"dir":"rx","data":"#10\n"}
+{"t":7.416745,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
+{"t":7.46453,"dir":"rx","data":"#10\n"}
+{"t":7.464632,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
+{"t":7.511526,"dir":"rx","data":"#10\n"}
+{"t":7.511626,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
+{"t":7.558038,"dir":"rx","data":"#10\n"}
+{"t":7.558129,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
+{"t":7.605064,"dir":"rx","data":"#10\n"}
+{"t":7.605153,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
+{"t":7.65141,"dir":"rx","data":"#10\n"}
+{"t":7.651496,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
+{"t":7.734852,"dir":"rx","hex":"2334323532343d73bcc2a972bcc2f4e2bac2fa7cbec2ca49c1c2d4b9bfc227d6c2c2cf2abbc29ce6b1c299a9b7c28a8fbfc2ced0c4c2b86cbec29304c7c2028eb2c20d44b6c24093b5c2404bc2c21116c4c2c5aab9c28169cec29ed6b7c2d377c0c2b1e1bec2f8b6b8c25401b8c288d0b6c26f15c1c24d9bbec2026dbac25948c7c28046bfc25e7bc4c23321b8c2cc24bcc202bcc5c2c198b9c2a989bdc21a3fc2c255c7bdc23763c3c210e6c3c29dd3c2c2ee7cb9c2c9fdc6c27a0a"}
+{"t":7.734992,"dir":"rx","hex":"b8c29dedb9c27a32b9c2741bb3c26575b8c2c508bcc29c22c0c2a150c0c2ecfdb5c2e46fc0c2fb79bdc22d06bbc2a261bec23a1fb9c26899aec21bbcb8c278b7bbc2cdebbac2b2edbdc2f722c5c21279c8c2f99fc8c2f577c8c2c197bdc2d6c7bfc23f41bdc23fa9c2c24c22bcc236efbdc29247bac201d7bac215e4b9c25452b9c255ceb8c25143c0c27bf1bec242d1bdc2acddbcc2d6f3c7c26305bbc20d36c1c2d759bfc293afc0c2c194bec27ce1bfc26d3cccc27630bbc28eb0b6c29223c5c262acc7c21ad4bfc246dac0c23a89c1c2c1bcbec23a3db6c2b1abb6c20638bfc290c7b7c25a37b9c265a4b9c25c62c8c29cc3b9c2031cb9c2436db6c213dabdc2e04ebbc2b5bdbfc21cd2b9c24717b7c29da7bfc24430c9c2fc0a"}
+{"t":7.73501,"dir":"rx","hex":"c2c2a047bec2f422c1c2e5d1bbc290b6c0c28bb3bcc2350cc4c2d98cc7c277a8bac22605b8c2b705bec2ab00cec2f694bec2994fc3c207b5bdc299bdbfc26682c3c2e2a2b9c2ad3cbac2f989b8c2ec4cb1c2b32db9c2dfb5bac2d601bbc2c96fbbc22908bbc2acf6bac21c74bcc20098bcc29291bec2ccf9bdc22302c4c2630eb5c2bfc9b4c2a2b0c0c2cda7bfc2dc8ac4c2b9d3c0c23fa9b6c2b08fbdc24251b8c2987fc2c255c5bbc2ab40b9c26d6bbcc2202db2c2ae57bac2a507bfc24c48c7c22dbebfc20f57c0c29064c7c2f85dbac24d5bbac2eaa5b4c28396bdc225e3bcc21274bec24a99bac23084c1c2f7f6c1c2a1c5bfc266a1c4c20a"}
+{"t":7.735533,"dir":"rx","hex":"6cc1c27cbdbbc2f133bbc2f703bec2a110c1c26c93bec2bc93c8c2e8c2c4c242d0c3c27480bcc25d57b9c25261bcc206cfbfc21125bbc21772bdc265f5c2c2bf4dbdc2f8c6bac24432bdc25192bac247b5b6c24026b8c2d958bbc2da7ec3c27b66bdc24b47c1c2eeadbdc2ff8eb9c2904dbcc2f903b9c2b49dbcc244debec2ba5eb7c2804eb8c2566bbfc20310bfc2da94bdc28d97bac27c70bac27f61bcc2d100bcc2199cc0c2cfaac4c21fdac3c2a3b6bec21d9abbc2b9aabdc22eb6bec20336c1c2154dbbc2c78abbc283e7b5c21b4bb4c297c9bec219b5c8c2bb9cbfc23242bbc29f12bec2a086c2c2bcf2c1c2bc83bec20b09b8c2382bbec23605c5c28676b8c24f1abfc24ba4c2c2f6f6bec218cdc2c2edbfc6c2a4c3c7c250f1c4c24c74c5c2c4dcc2c22e58bec2830dbcc254bbb8c2c49dbcc2442dc6c23bdec3c2b530bec2f8b1bdc20f97bbc22096b7c2d6f0b6c233e7bcc22132bfc2d6e8bdc200cdbfc29412c2c20c3abec222c6c4c215bac6c2ae6ac0c230d4b8c2ce73bbc2124ac5c226e1c4c2a94dc1c2c349c4c2e08fc7c2162fc3c28499c8c2b43dc0c2f19cb9c25695bac22684bcc2492db9c2d8f6b8c2a354c3c23a52c6c244b5bec20decb6c2215fb7c257aeb5c2db25b8c2d903bcc2e5aab9c26e76c1c2d344cac24db1c3c240a1c0c26d5cc0c2a5f2c2c2bf7fcbc21d1ec0c29b60bec23bcfc7c234acbec27726b4c29ef3b5c23df7bcc29b2db9c2f23db9c25e86bbc29afabdc29b8bbdc26dbcbac2b982bbc25df4b9c27c3fc5c2c37ac6c2a678b3c2b8b8b6c2c302bdc21e5db8c2afc6b7c2f9a2bcc27bb4b9c272b8cdc21c5cc1c2e0e0bcc29171bfc2d83abdc2a2c6b7c220bbbdc26362b8c23df5bac27138bcc251d2b8c29579b6c208b0c1c2ca89bbc2f750bdc266b0b4c27262b7c268ecbac2e557c1c2fce9bdc251a4c0c2a6d6bac23de5bbc2609cc2c26e39c1c22ed0c1c2cb14bbc2d63fb8c292f5b7c2e43bb9c2eac2bec23593bac2fde4c5c291d2c2c2fae6c2c2c931c1c2d5abbcc288aac3c24562b9c2bfd6bcc2b65ec1c28dbfc5c207b3bfc2e92cc2c21bcbbec2dfa0c2c2da63c7c2b2ddbfc259f3bec21a83bdc215a0bac2304cb9c2151eb9c257c4b8c29521bbc284b7bbc25ee3bec2ecbcbec25c95b4c2b327bac28344b7c21f7cb5c2e55ac0c24395b8c22bacbac272dfc6c230e1c7c2a326bdc20903b3c2131fb3c24ef7bbc2aebcc3c2441bbdc24acac1c22281b4c23ebbbec2312ebbc2cd70bbc29616b0c24ddfb6c21a89c2c2b8d0b7c20b18bdc26b68c7c2baa2bcc20873b8c26b52b9c2f426c3c2b407bcc23b56c1c2597ec5c2549dc3c2f2a4bbc200fbc3c29dc6b9c231b1b3c23aecb9c2e50eb6c2e5c0bac29c9ccac25702cec27a1ac0c25e66c7c2bbc9bec2572bc3c25fdfbbc299a8c0c2a8fac2c271efb8c23ce0b8c2a3e0b7c2dacbb8c2f735c9c2eb42b9c27a06bfc25e7dbdc20ed8bdc295a9bbc27463bac20718b6c22eafc3c25c98bec2c26eb9c2d4f3c3c2750dc0c284e8c4c2eebebbc224bebdc24584bec2568cbec27e30cbc29aa4c2c274b3b7c2701cb3c2bb29c5c2ce9dc5c22c93bcc22c22bac22302bfc25120b9c292b5b9c2d1edbac29b0bbdc202e8bfc224ddccc243cfc3c2c111c1c25663bfc27cafb6c2766bbcc2b370bec2672fb8c2d158b4c2536cb8c2ca2bbfc20332b8c21313b5c2b91bc3c23e67bfc25ce7b6c20eccb8c263cfb7c2fc7ec0c28bf4c6c20f44ccc2eabfbdc26316bec2b4a4bdc20e88c0c20f2ac0c235eabbc2e4a7bcc22a45bac2e284b8c2b249b9c25758c4c25cc4c6c2e67ac6c2bbdec1c285afbdc29b2ab9c2fe7ab7c270a3bac21c0a"}
+{"t":7.735585,"dir":"rx","hex":"bfc245b4bdc2ea97bec24173c2c2de50bdc2ff6db7c22495bec29d2ac0c21560c0c22ad9b9c2fe3cbac2bfcfbcc2e3a2bbc2627ec1c273bcc4c2e06cc2c2e929c0c2fd5bbec232c7bac2afe2bac219b7b5c28aabb9c287fbbdc26f55bdc21134b9c2e6c3bac2a7afc2c27c18bcc2db90b8c2de18bac21494b9c28b65c2c26858c2c23dd7bbc223e4b8c20410b9c29832b8c2d6f0bac20ebfbdc2254bbcc25d8db5c212ecb8c2bee6bdc253a3b9c25ccdb8c2ba58bcc28484c6c2a73ccbc20ea3bdc20175b6c2df54bbc22c0ebbc2ce47b7c27dfeb7c2dd7bb9c2a349b8c20090b8c24f58b8c2ad19bbc2a3a1c0c2cd8bc3c2e050c3c28888bfc2a612bfc2c73cb9c29b78cdc2851bc8c2b0cbbac2b16bc6c29f2ac4c268cfc4c2d479c2c2b794c8c2af4cc3c2ba7cbec2331fbbc2e6adc2c2c8d0c1c26bdbbbc27aa3bfc21f68bfc23a4fc5c2af46c6c2032dbcc268e7b3c25531bdc281deb7c2a455b7c2c713c1c2d3babcc2c516bbc2f9d0bfc2efe2c6c2452ac1c2b4a1b8c2014ec4c2aa80bac29bf2c2c2bb03bbc20bd8b8c2fab4bbc2e08cc2c27b03bbc253f0bcc2c601bbc2e01fb8c2a155bdc22591bfc29869bcc2b315bcc23ffcb7c26295b9c21245bdc218c2c2c24534bac257c8b9c2367eb9c28dccccc276dcbcc22d04c1c20a"}
+{"t":7.735626,"dir":"tx","data":"FORM ASC\n"}
+{"t":7.735639,"dir":"tx","data":"INIT:CONT ON\n"}

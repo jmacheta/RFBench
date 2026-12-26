@@ -1,0 +1,114 @@
+name: Packages
+
+# The release archives as artifacts of the run; nothing is published.
+on:
+  workflow_dispatch:
+  workflow_call:
+  push:
+    branches: [dev, main]
+  pull_request:
+    paths: [.github/workflows/package.yml, cmake/package.cmake, packaging/**]
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: 📦 Linux ${{ matrix.arch }}
+    # The oldest runner: the archive needs its glibc (2.35) or a newer one.
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-22.04 }
+          - { arch: arm64, runner: ubuntu-22.04-arm }
+    steps:
+      - name: 📥 Checkout repository
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: 🔧 Install Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: 🔧 Install GCC 16, Ninja and what the SDR libraries need
+        run: |
+          sudo add-apt-repository -y ppa:ubuntu-toolchain-r/test
+          sudo apt-get update && sudo apt-get install -y g++-16 ninja-build patchelf libusb-1.0-0-dev libavahi-client-dev
+          pipx install --force "cmake>=3.30"
+
+      - name: 🔨 Build and pack
+        run: |
+          export PATH="$(pipx environment --value PIPX_BIN_DIR):$PATH"
+          packaging/build_sdr.sh build/sdr
+          cmake --preset native-linux -DCMAKE_C_COMPILER=gcc-16 -DCMAKE_CXX_COMPILER=g++-16 -DRFBENCH_TESTS=OFF \
+            -DRFBENCH_SDR="$PWD/build/sdr" -DSoapySDR_DIR="$PWD/build/sdr/share/cmake/SoapySDR"
+          cmake --build --preset native-linux-release
+          (cd build/native-linux && cpack -C Release)
+          packaging/make_deb.sh build/native-linux/package/*.tar.gz
+
+      # Debian 12 is Raspberry Pi OS 12: no GCC 16 runtime, no libusb and no SoapySDR
+      - name: 🧪 Run the archive and the package on Debian 12
+        run: |
+          mkdir try && tar xf build/native-linux/package/*.tar.gz -C try && cp packaging/smoke.sh build/native-linux/package/*.deb try/
+          docker run --rm -v "$PWD/try:/try" debian:12 sh -c \
+            'apt-get update -qq && apt-get install -qq -y curl >/dev/null && /try/smoke.sh /try/rfbench-*/ &&
+             apt-get install -qq -y --no-install-recommends /try/*.deb >/dev/null && /try/smoke.sh /opt/rfbench && rfb --version'
+
+      - name: ⬆️ Upload archive
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: rfbench-linux-${{ matrix.arch }}
+          path: |
+            build/native-linux/package/*.tar.gz
+            build/native-linux/package/*.deb
+          if-no-files-found: error
+
+  windows:
+    name: 📦 Windows x64
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: 📥 Checkout repository
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: 🔧 Install Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      # SoapySDR, its LimeSDR and PlutoSDR modules and their libraries; unpacked, not installed
+      - name: 🔧 Get PothosSDR
+        shell: bash
+        run: |
+          curl -fsSL -o pothos.exe https://downloads.myriadrf.org/builds/PothosSDR/PothosSDR-2021.07.25-vc16-x64.exe
+          echo "705d962f578a9595a31d00e71ac68eb5ca951f3d3cb6091bf99bd13368960da9  pothos.exe" | sha256sum -c
+          7z x -y -obuild/sdr pothos.exe >/dev/null
+
+      - name: 🔨 Build and pack
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          cmake --preset native-windows -DRFBENCH_TESTS=OFF -DRFBENCH_SDR="%CD:\=/%/build/sdr" -DSoapySDR_DIR="%CD:\=/%/build/sdr/cmake" || exit /b 1
+          cmake --build --preset native-windows-release || exit /b 1
+          cd build\native-windows && cpack -C Release
+
+      - name: 🧪 Run the archive
+        shell: bash
+        run: |
+          7z x -y -otry build/native-windows/package/*.zip >/dev/null
+          test -e try/rfbench-*/msvcp140.dll
+          packaging/smoke.sh try/rfbench-*
+
+      - name: ⬆️ Upload archive
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: rfbench-windows-x64
+          path: build/native-windows/package/*.zip
+          if-no-files-found: error

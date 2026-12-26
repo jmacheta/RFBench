@@ -1,0 +1,7 @@
+The sources of the SDR libraries, as built for PothosSDR 2021.07.25 (https://github.com/pothosware/PothosSDR):
+SoapySDR 0.8.1: https://github.com/pothosware/SoapySDR
+LimeSuite 20.10.0: https://github.com/myriadrf/LimeSuite
+SoapyPlutoSDR 0.2.1, commit c880222: https://github.com/pothosware/SoapyPlutoSDR
+libiio 0.19: https://github.com/analogdevicesinc/libiio
+libad9361 0.2: https://github.com/analogdevicesinc/libad9361-iio
+libusb: https://github.com/libusb/libusb
