@@ -1,0 +1,769 @@
+{
+  "actions": [],
+  "device_label": "LibreCAL 5mOUNssjiikA (firmware 0.3.0)",
+  "groups": [
+    {
+      "id": "ports",
+      "label": "Ports",
+      "parent": ""
+    },
+    {
+      "id": "coefficients",
+      "label": "Coefficients",
+      "parent": ""
+    },
+    {
+      "id": "temperature",
+      "label": "Temperature",
+      "parent": ""
+    }
+  ],
+  "parameters": [
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "none",
+          "label": "None",
+          "tag_value": ""
+        },
+        {
+          "id": "open",
+          "label": "Open",
+          "tag_value": ""
+        },
+        {
+          "id": "short",
+          "label": "Short",
+          "tag_value": ""
+        },
+        {
+          "id": "load",
+          "label": "Load",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "description": "Switches every port to one standard; no value while the ports differ.",
+      "group": "ports",
+      "id": "ports.standard",
+      "label": "All ports",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "none",
+          "label": "None",
+          "tag_value": ""
+        },
+        {
+          "id": "open",
+          "label": "Open",
+          "tag_value": ""
+        },
+        {
+          "id": "short",
+          "label": "Short",
+          "tag_value": ""
+        },
+        {
+          "id": "load",
+          "label": "Load",
+          "tag_value": ""
+        },
+        {
+          "id": "through2",
+          "label": "Through to port 2",
+          "tag_value": ""
+        },
+        {
+          "id": "through3",
+          "label": "Through to port 3",
+          "tag_value": ""
+        },
+        {
+          "id": "through4",
+          "label": "Through to port 4",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "default_value": "none",
+      "description": "The standard switched to port 1; a through also switches its other port.",
+      "group": "ports",
+      "id": "port[1].standard",
+      "label": "Port 1",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "ecal.port_standard",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "none",
+          "label": "None",
+          "tag_value": ""
+        },
+        {
+          "id": "open",
+          "label": "Open",
+          "tag_value": ""
+        },
+        {
+          "id": "short",
+          "label": "Short",
+          "tag_value": ""
+        },
+        {
+          "id": "load",
+          "label": "Load",
+          "tag_value": ""
+        },
+        {
+          "id": "through1",
+          "label": "Through to port 1",
+          "tag_value": ""
+        },
+        {
+          "id": "through3",
+          "label": "Through to port 3",
+          "tag_value": ""
+        },
+        {
+          "id": "through4",
+          "label": "Through to port 4",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "default_value": "none",
+      "description": "The standard switched to port 2; a through also switches its other port.",
+      "group": "ports",
+      "id": "port[2].standard",
+      "label": "Port 2",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "ecal.port_standard",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "none",
+          "label": "None",
+          "tag_value": ""
+        },
+        {
+          "id": "open",
+          "label": "Open",
+          "tag_value": ""
+        },
+        {
+          "id": "short",
+          "label": "Short",
+          "tag_value": ""
+        },
+        {
+          "id": "load",
+          "label": "Load",
+          "tag_value": ""
+        },
+        {
+          "id": "through1",
+          "label": "Through to port 1",
+          "tag_value": ""
+        },
+        {
+          "id": "through2",
+          "label": "Through to port 2",
+          "tag_value": ""
+        },
+        {
+          "id": "through4",
+          "label": "Through to port 4",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "default_value": "none",
+      "description": "The standard switched to port 3; a through also switches its other port.",
+      "group": "ports",
+      "id": "port[3].standard",
+      "label": "Port 3",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "ecal.port_standard",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "none",
+          "label": "None",
+          "tag_value": ""
+        },
+        {
+          "id": "open",
+          "label": "Open",
+          "tag_value": ""
+        },
+        {
+          "id": "short",
+          "label": "Short",
+          "tag_value": ""
+        },
+        {
+          "id": "load",
+          "label": "Load",
+          "tag_value": ""
+        },
+        {
+          "id": "through1",
+          "label": "Through to port 1",
+          "tag_value": ""
+        },
+        {
+          "id": "through2",
+          "label": "Through to port 2",
+          "tag_value": ""
+        },
+        {
+          "id": "through3",
+          "label": "Through to port 3",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "default_value": "none",
+      "description": "The standard switched to port 4; a through also switches its other port.",
+      "group": "ports",
+      "id": "port[4].standard",
+      "label": "Port 4",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "ecal.port_standard",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "FACTORY",
+          "label": "FACTORY",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "description": "The set of stored coefficients the tables are read from.",
+      "group": "coefficients",
+      "id": "coefficients.set",
+      "label": "Coefficient set",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "ecal.coefficient_set",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [
+        "frequency",
+        "s11_re",
+        "s11_im"
+      ],
+      "description": "The stored S-parameters of this standard; read when asked for by id.",
+      "group": "coefficients",
+      "id": "coefficients.p1_open",
+      "label": "Port 1 open",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "ecal.coefficients",
+      "type": "table",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [
+        "frequency",
+        "s11_re",
+        "s11_im"
+      ],
+      "description": "The stored S-parameters of this standard; read when asked for by id.",
+      "group": "coefficients",
+      "id": "coefficients.p1_short",
+      "label": "Port 1 short",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "ecal.coefficients",
+      "type": "table",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [
+        "frequency",
+        "s11_re",
+        "s11_im"
+      ],
+      "description": "The stored S-parameters of this standard; read when asked for by id.",
+      "group": "coefficients",
+      "id": "coefficients.p1_load",
+      "label": "Port 1 load",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "ecal.coefficients",
+      "type": "table",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [
+        "frequency",
+        "s11_re",
+        "s11_im"
+      ],
+      "description": "The stored S-parameters of this standard; read when asked for by id.",
+      "group": "coefficients",
+      "id": "coefficients.p2_open",
+      "label": "Port 2 open",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "ecal.coefficients",
+      "type": "table",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [
+        "frequency",
+        "s11_re",
+        "s11_im"
+      ],
+      "description": "The stored S-parameters of this standard; read when asked for by id.",
+      "group": "coefficients",
+      "id": "coefficients.p2_short",
+      "label": "Port 2 short",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "ecal.coefficients",
+      "type": "table",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [
+        "frequency",
+        "s11_re",
+        "s11_im"
+      ],
+      "description": "The stored S-parameters of this standard; read when asked for by id.",
+      "group": "coefficients",
+      "id": "coefficients.p2_load",
+      "label": "Port 2 load",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "ecal.coefficients",
+      "type": "table",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [
+        "frequency",
+        "s11_re",
+        "s11_im"
+      ],
+      "description": "The stored S-parameters of this standard; read when asked for by id.",
+      "group": "coefficients",
+      "id": "coefficients.p3_open",
+      "label": "Port 3 open",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "ecal.coefficients",
+      "type": "table",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [
+        "frequency",
+        "s11_re",
+        "s11_im"
+      ],
+      "description": "The stored S-parameters of this standard; read when asked for by id.",
+      "group": "coefficients",
+      "id": "coefficients.p3_short",
+      "label": "Port 3 short",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "ecal.coefficients",
+      "type": "table",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [
+        "frequency",
+        "s11_re",
+        "s11_im"
+      ],
+      "description": "The stored S-parameters of this standard; read when asked for by id.",
+      "group": "coefficients",
+      "id": "coefficients.p3_load",
+      "label": "Port 3 load",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "ecal.coefficients",
+      "type": "table",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [
+        "frequency",
+        "s11_re",
+        "s11_im"
+      ],
+      "description": "The stored S-parameters of this standard; read when asked for by id.",
+      "group": "coefficients",
+      "id": "coefficients.p4_open",
+      "label": "Port 4 open",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "ecal.coefficients",
+      "type": "table",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [
+        "frequency",
+        "s11_re",
+        "s11_im"
+      ],
+      "description": "The stored S-parameters of this standard; read when asked for by id.",
+      "group": "coefficients",
+      "id": "coefficients.p4_short",
+      "label": "Port 4 short",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "ecal.coefficients",
+      "type": "table",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [
+        "frequency",
+        "s11_re",
+        "s11_im"
+      ],
+      "description": "The stored S-parameters of this standard; read when asked for by id.",
+      "group": "coefficients",
+      "id": "coefficients.p4_load",
+      "label": "Port 4 load",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "ecal.coefficients",
+      "type": "table",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [
+        "frequency",
+        "s11_re",
+        "s11_im",
+        "s21_re",
+        "s21_im",
+        "s12_re",
+        "s12_im",
+        "s22_re",
+        "s22_im"
+      ],
+      "description": "The stored S-parameters of this standard; read when asked for by id.",
+      "group": "coefficients",
+      "id": "coefficients.p12_through",
+      "label": "Through 1-2",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "ecal.coefficients",
+      "type": "table",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [
+        "frequency",
+        "s11_re",
+        "s11_im",
+        "s21_re",
+        "s21_im",
+        "s12_re",
+        "s12_im",
+        "s22_re",
+        "s22_im"
+      ],
+      "description": "The stored S-parameters of this standard; read when asked for by id.",
+      "group": "coefficients",
+      "id": "coefficients.p13_through",
+      "label": "Through 1-3",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "ecal.coefficients",
+      "type": "table",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [
+        "frequency",
+        "s11_re",
+        "s11_im",
+        "s21_re",
+        "s21_im",
+        "s12_re",
+        "s12_im",
+        "s22_re",
+        "s22_im"
+      ],
+      "description": "The stored S-parameters of this standard; read when asked for by id.",
+      "group": "coefficients",
+      "id": "coefficients.p14_through",
+      "label": "Through 1-4",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "ecal.coefficients",
+      "type": "table",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [
+        "frequency",
+        "s11_re",
+        "s11_im",
+        "s21_re",
+        "s21_im",
+        "s12_re",
+        "s12_im",
+        "s22_re",
+        "s22_im"
+      ],
+      "description": "The stored S-parameters of this standard; read when asked for by id.",
+      "group": "coefficients",
+      "id": "coefficients.p23_through",
+      "label": "Through 2-3",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "ecal.coefficients",
+      "type": "table",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [
+        "frequency",
+        "s11_re",
+        "s11_im",
+        "s21_re",
+        "s21_im",
+        "s12_re",
+        "s12_im",
+        "s22_re",
+        "s22_im"
+      ],
+      "description": "The stored S-parameters of this standard; read when asked for by id.",
+      "group": "coefficients",
+      "id": "coefficients.p24_through",
+      "label": "Through 2-4",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "ecal.coefficients",
+      "type": "table",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [
+        "frequency",
+        "s11_re",
+        "s11_im",
+        "s21_re",
+        "s21_im",
+        "s12_re",
+        "s12_im",
+        "s22_re",
+        "s22_im"
+      ],
+      "description": "The stored S-parameters of this standard; read when asked for by id.",
+      "group": "coefficients",
+      "id": "coefficients.p34_through",
+      "label": "Through 3-4",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "ecal.coefficients",
+      "type": "table",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "advanced": true,
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "The temperature of the standards.",
+      "group": "temperature",
+      "id": "temperature",
+      "label": "Temperature",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "real",
+      "unit": "°C"
+    },
+    {
+      "access": "read",
+      "advanced": true,
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "The temperature has held its target for a minute; the coefficients are valid then.",
+      "group": "temperature",
+      "id": "temperature.stable",
+      "label": "Temperature stable",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "ecal.stable",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "advanced": true,
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "The power of the heater.",
+      "group": "temperature",
+      "id": "heater.power",
+      "label": "Heater power",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "real",
+      "unit": "W"
+    }
+  ],
+  "streams": []
+}

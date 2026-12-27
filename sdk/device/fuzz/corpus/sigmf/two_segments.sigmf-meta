@@ -1,0 +1,1 @@
+{"global":{"core:datatype":"cf32_le","core:version":"1.2.6","core:sample_rate":1000000,"core:hw":"sim"},"captures":[{"core:sample_start":0,"core:frequency":100e6},{"core:sample_start":4096,"core:global_index":8192,"rfbench:gap":true}],"annotations":[]}

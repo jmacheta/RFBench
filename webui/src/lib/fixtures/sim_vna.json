@@ -1,0 +1,262 @@
+{
+  "actions": [
+    {
+      "arguments": [],
+      "cancellable": false,
+      "description": "Arms one sweep; its frame comes from acquire.",
+      "group": "",
+      "id": "single_sweep",
+      "label": "Single sweep",
+      "long_running": false,
+      "prompt": "",
+      "results": [],
+      "tag": "spectrum.single_sweep"
+    }
+  ],
+  "device_label": "Simulated network analyzer",
+  "groups": [],
+  "parameters": [
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "default_value": 1500000000.0,
+      "description": "",
+      "group": "",
+      "id": "sweep.start",
+      "label": "Start",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 6000000000.0,
+          "min": 0.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "spectrum.start",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "default_value": 3500000000.0,
+      "description": "",
+      "group": "",
+      "id": "sweep.stop",
+      "label": "Stop",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 6000000000.0,
+          "min": 0.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "spectrum.stop",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "",
+      "group": "",
+      "id": "sweep.center",
+      "label": "Center",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 6000000000.0,
+          "min": 0.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "spectrum.center",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "",
+      "group": "",
+      "id": "sweep.span",
+      "label": "Span",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 6000000000.0,
+          "min": 0.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "spectrum.span",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "default_value": 501,
+      "description": "",
+      "group": "",
+      "id": "sweep.points",
+      "label": "Points",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 4501.0,
+          "min": 2.0,
+          "step": 1.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "spectrum.points",
+      "type": "integer",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "default_value": 1000.0,
+      "description": "",
+      "group": "",
+      "id": "if_bandwidth",
+      "label": "IF bandwidth",
+      "log_scale": true,
+      "ranges": [
+        {
+          "max": 50000.0,
+          "min": 10.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "vna.if_bandwidth",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "default_value": -40.0,
+      "description": "",
+      "group": "",
+      "id": "generator.level",
+      "label": "Level",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 0.0,
+          "min": -40.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "generator.level",
+      "type": "real",
+      "unit": "dBm"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "forward",
+          "label": "S11, S21",
+          "tag_value": "s11,s21"
+        },
+        {
+          "id": "full",
+          "label": "S11, S21, S12, S22",
+          "tag_value": "s11,s21,s12,s22"
+        }
+      ],
+      "columns": [],
+      "default_value": "forward",
+      "description": "",
+      "group": "",
+      "id": "s_parameters.select",
+      "label": "S-parameters",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "vna.parameters",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "",
+      "group": "",
+      "id": "calibration.active",
+      "label": "Calibration",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "vna.calibration",
+      "type": "text",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "default_value": true,
+      "description": "",
+      "group": "",
+      "id": "continuous",
+      "label": "Continuous",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "spectrum.continuous",
+      "type": "boolean",
+      "unit": ""
+    }
+  ],
+  "streams": [
+    {
+      "channels": [
+        "s11",
+        "s21"
+      ],
+      "group": "",
+      "id": "s_parameters",
+      "kind": "trace",
+      "label": "S-parameters"
+    }
+  ]
+}

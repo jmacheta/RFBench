@@ -1,0 +1,23 @@
+# The benchmark is a developer's tool, not part of the product: it prints with printf, replaces operator new to count allocations, and its
+# numbers are the parameters of its cases.
+InheritParentConfig: true
+Checks: >-
+  -bugprone-exception-escape,
+  -cert-err33-c,
+  -cppcoreguidelines-avoid-c-arrays,
+  -cppcoreguidelines-avoid-non-const-global-variables,
+  -cppcoreguidelines-pro-type-vararg,
+  -cppcoreguidelines-special-member-functions,
+  -hicpp-avoid-c-arrays,
+  -hicpp-named-parameter,
+  -hicpp-signed-bitwise,
+  -hicpp-special-member-functions,
+  -hicpp-vararg,
+  -misc-const-correctness,
+  -modernize-avoid-c-arrays,
+  -modernize-use-nodiscard,
+  -modernize-use-std-print,
+  -readability-identifier-length,
+  -readability-isolate-declaration,
+  -readability-magic-numbers,
+  -readability-named-parameter

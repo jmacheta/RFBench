@@ -1,0 +1,394 @@
+import { levelRange, niceRange, type Range } from "./axis";
+import { display_digits, formatQuantity, formatValue, numberText, pointSpacing } from "./format";
+import type { MeasureHeader, MeasurementArt, Readout } from "./measure";
+import type { Axis, DecodedChannel, DecodedFrame } from "./protocol";
+import type { JsonValue, SchemaJson } from "./panel";
+import { plot_axis_size, plot_label_size } from "./waterfall";
+
+/** A canvas reads no custom property. */
+export const plot_font = '"RFBench Sans", system-ui, sans-serif';
+
+// null while the page draws itself
+let picture_ratio: number | null = null;
+let left_out: ReadonlySet<string> = new Set();
+
+export const drawingPicture = (): boolean => picture_ratio !== null;
+
+/** The display's, or the picture's while one is drawn. */
+export const pixelRatio = (): number => picture_ratio ?? (window.devicePixelRatio || 1);
+
+/** uPlot knows only the display's ratio. */
+export const pictureScale = (): number => pixelRatio() / (window.devicePixelRatio || 1);
+
+/** In its own colours and pixel ratio; `draw` must not wait for anything, so the page never shows in them. */
+export function inPicture<T>(ratio: number, colors: "light" | "dark", draw: () => T): T {
+  const root = document.documentElement;
+  const scheme = root.dataset.scheme;
+  picture_ratio = ratio;
+  root.dataset.scheme = colors;
+  try {
+    return draw();
+  } finally {
+    picture_ratio = null;
+    root.dataset.scheme = scheme;
+  }
+}
+
+/** `names` holds keys of traces and ids of markers. */
+export function leavingOut<T>(names: ReadonlySet<string>, draw: () => T): T {
+  left_out = names;
+  try {
+    return draw();
+  } finally {
+    left_out = new Set();
+  }
+}
+
+export const isLeftOut = (name: string): boolean => left_out.has(name);
+
+/** `fallback` while the property is not set */
+export function cssColor(name: string, fallback: string): string {
+  const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return value === "" ? fallback : value;
+}
+
+export const seriesColor = (series: PlotSeries, index: number): string => series.stroke ?? cssColor(`--uplot-trace-${series.color ?? (index % 12) + 1}`, "#0057b8");
+
+export const seriesName = (series: PlotSeries): string => series.name ?? series.id.replace(/^line:/, "");
+
+const quantity_names: [RegExp, string][] = [
+  [/^[kMG]?Hz$/, "Frequency"],
+  [/^[mµnp]?s$/, "Time"],
+  [/^[mc]?m$/, "Distance"],
+  [/^°$/, "Phase"],
+  [/^(dB|V|W|FS|[mµ][VW])/, "Level"],
+];
+
+/** `Frequency (MHz)` */
+export function axisTitle(unit: string, name = quantity_names.find(([pattern]) => pattern.test(unit))?.[1] ?? ""): string {
+  return name === "" ? unit : unit === "" ? name : `${name} (${unit})`;
+}
+
+export function axisStyle(side: "x" | "y", grid: string | null, color: string) {
+  const k = pictureScale();
+  const font = `${Math.round(12 * k)}px ${plot_font}`;
+  return {
+    font,
+    labelFont: `600 ${font}`,
+    space: (side === "x" ? 60 : 44) * k,
+    gap: 5 * k,
+    size: (side === "x" ? 28 : plot_axis_size) * k,
+    labelSize: (side === "x" ? 20 : plot_label_size) * k,
+    grid: grid === null ? { show: false } : { stroke: grid, width: k },
+    ticks: { stroke: color, size: 5 * k, width: k },
+    stroke: color,
+  };
+}
+
+export interface PlotSeries {
+  id: string;
+  unit: string;
+  values: Float64Array;
+  raw?: boolean; // the channel's own float32 data; a complex channel's magnitude is computed
+  dash?: number[];
+  color?: number; // the trace colour slot, 1–12; unset cycles the colours by position
+  name?: string; // what the plot calls the line where that is not its id
+  stroke?: string; // an explicit stroke colour, for the limit lines whose colour is their verdict
+  failing?: Failing; // where the trace fails a limit line
+}
+
+/** In the plot's x unit; the last is the worst margin's. */
+export interface Failing {
+  ranges: [number, number][];
+  worst: number | null;
+}
+
+export interface PlotData {
+  x: Float64Array;
+  xUnit: string;
+  series: PlotSeries[];
+}
+
+/** x in the plot's x unit */
+export interface PlotMarker {
+  id: string;
+  x: number;
+  y: number;
+  left?: number;
+  right?: number;
+  noise?: number;
+  unit?: string;
+}
+
+export interface PlotUnit {
+  key: string; // its identity across frames and layouts
+  trace?: number; // the layer-2 trace the split plot draws; unset in the overlay, where a new marker sits on trace 1
+  data: PlotData;
+  axis: { min: number; max: number } | null; // the fixed level range, null to scale to the data
+  markers: PlotMarker[]; // the markers drawn on it, in the plot's x unit
+  art?: MeasurementArt | null; // the measurement's bands, lines and marks on it, in the plot's x unit
+  memoryNames: { name: string; x: number; y: number }[]; // the shown memories named at their line's last point
+  xs: number[]; // the frame's x values, one per point, in its x unit
+  readouts: Readout[]; // the drawn frame's marker readouts
+  logX?: boolean; // a log x axis in whole decades, its ticks in SI units: L(f) against the offset
+}
+
+/** smallest first */
+const frequency_scales: { factor: number; unit: string }[] = [
+  { factor: 1, unit: "Hz" },
+  { factor: 1e3, unit: "kHz" },
+  { factor: 1e6, unit: "MHz" },
+  { factor: 1e9, unit: "GHz" },
+];
+
+/** Empty when the axis holds none. */
+export function axisValues(axis: Axis): number[] {
+  if (axis.points !== undefined) {
+    return axis.points;
+  }
+  const count = axis.count ?? 0;
+  const start = axis.start ?? 0;
+  const stop = axis.stop ?? 0;
+  if (count <= 0) {
+    return [];
+  }
+  if (count === 1) {
+    return [start];
+  }
+  const step = (stop - start) / (count - 1);
+  return Array.from({ length: count }, (_, index) => start + index * step);
+}
+
+/** The largest prefix whose values stay below 1000. */
+export function scaleFrequency(values: number[], unit: string): { values: number[]; unit: string } {
+  if (unit !== "Hz") {
+    return { values, unit };
+  }
+  let largest = frequency_scales[frequency_scales.length - 1];
+  let max = 0;
+  for (const value of values) {
+    max = Math.max(max, Math.abs(value));
+  }
+  for (const scale of frequency_scales) {
+    if (max / scale.factor < 1000) {
+      largest = scale;
+      break;
+    }
+  }
+  return { values: values.map((value) => value / largest.factor), unit: largest.unit };
+}
+
+/** largest unit first */
+const time_scales: { factor: number; unit: string }[] = [
+  { factor: 1, unit: "s" },
+  { factor: 1e-3, unit: "ms" },
+  { factor: 1e-6, unit: "µs" },
+  { factor: 1e-9, unit: "ns" },
+  { factor: 1e-12, unit: "ps" },
+];
+const length_scales: { factor: number; unit: string }[] = [
+  { factor: 1, unit: "m" },
+  { factor: 1e-2, unit: "cm" },
+  { factor: 1e-3, unit: "mm" },
+];
+
+/** The ticks read `20 ns`; uPlot would round 0.00000002 s to `0`. The values stay in the raw unit. */
+export function axisScale(values: Float64Array | number[], unit: string): { factor: number; unit: string } {
+  const table = unit === "s" ? time_scales : unit === "m" ? length_scales : null;
+  if (table === null) {
+    return { factor: 1, unit };
+  }
+  let max = 0;
+  for (const value of values) {
+    max = Math.max(max, Math.abs(value));
+  }
+  let chosen = table[table.length - 1]; // below every prefix's reach, the smallest unit reads best
+  for (const scale of table) {
+    if (max / scale.factor >= 1) {
+      chosen = scale;
+      break;
+    }
+  }
+  return chosen;
+}
+
+/** A complex channel becomes its magnitude in dB. */
+export function channelValues(channel: DecodedChannel): Float64Array {
+  if (!channel.complex) {
+    return Float64Array.from(channel.values);
+  }
+  const values = new Float64Array(channel.values.length / 2);
+  for (let index = 0; index < values.length; ++index) {
+    const re = channel.values[2 * index];
+    const im = channel.values[2 * index + 1];
+    values[index] = 10 * Math.log10(re * re + im * im);
+  }
+  return values;
+}
+
+/** null for a 2-D frame: it has a y axis */
+export function frameToPlotData(frame: DecodedFrame): PlotData | null {
+  if (frame.header.y !== null) {
+    return null;
+  }
+  const scaled = scaleFrequency(axisValues(frame.header.x), frame.header.x.unit ?? "");
+  return {
+    x: Float64Array.from(scaled.values),
+    xUnit: scaled.unit,
+    series: frame.channels.map((channel) => ({ id: channel.id, unit: channel.unit, values: channelValues(channel), raw: !channel.complex })),
+  };
+}
+
+/** 0 without a frame */
+export function frameStep(frame: DecodedFrame | null): number {
+  return frame === null ? 0 : pointSpacing(axisValues(frame.header.x));
+}
+
+/** No parameter carries them. */
+export const computed: Record<string, { label: string; unit?: string }> = {
+  "fft.rbw": { label: "RBW", unit: "Hz" },
+  "fft.enbw_ratio": { label: "ENBW ratio" },
+  "fft.detector": { label: "FFT detector" },
+  "fft.window": { label: "Window" },
+  "fft.size": { label: "FFT size" },
+  "fft.averages": { label: "FFTs" },
+};
+
+/** An id the schema does not hold shows as its id without a unit. */
+export function plotProvenance(provenance: Record<string, unknown>, schema: SchemaJson): string {
+  const parameters = new Map((schema.parameters ?? []).map((parameter) => [parameter.id, parameter]));
+  return Object.entries(provenance)
+    .map(([id, value]) => {
+      const parameter = parameters.get(id) ?? computed[id];
+      const label = parameter === undefined || parameter.label === undefined || parameter.label === "" ? id : parameter.label;
+      const unit = parameter?.unit ?? "";
+      if (typeof value === "number") {
+        return `${label} ${formatQuantity(value, unit, display_digits)}`;
+      }
+      return unit === "" ? `${label} ${formatValue(value)}` : `${label} ${formatValue(value)} ${unit}`;
+    })
+    .join(", ");
+}
+
+export function isStale(frameSettingsSequence: number, lastWriteSequence: number): boolean {
+  return frameSettingsSequence < lastWriteSequence;
+}
+
+function levelNumber(value: JsonValue | undefined): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+/** Found by tag, never by id. */
+export function levelAxis(values: Record<string, JsonValue | undefined>, schema: SchemaJson): { min: number; max: number } | null {
+  let ref: number | null = null;
+  let range: number | null = null;
+  for (const parameter of schema.parameters ?? []) {
+    if (parameter.tag === "spectrum.ref_level") {
+      ref = levelNumber(values[parameter.id]);
+    } else if (parameter.tag === "spectrum.display_range") {
+      range = levelNumber(values[parameter.id]);
+    }
+  }
+  if (ref === null || range === null) {
+    return null;
+  }
+  return { min: ref - range, max: ref };
+}
+
+/** Whole 10 dB steps, so the axis does not rescale on every frame. */
+export function stableLevelAxis(data: PlotData): { min: number; max: number } | null {
+  let min = Infinity;
+  let max = -Infinity;
+  for (const series of data.series) {
+    for (const value of series.values) {
+      if (!Number.isFinite(value)) {
+        continue; // a point without a value
+      }
+      min = Math.min(min, value);
+      max = Math.max(max, value);
+    }
+  }
+  if (!Number.isFinite(min) || !Number.isFinite(max)) {
+    return null;
+  }
+  // the `|| 0` normalises a −0 edge to 0
+  return { min: (Math.floor(min / 10) * 10) || 0, max: (Math.ceil(max / 10) * 10) || 0 };
+}
+
+/** 100 dB for a level, 40 dB for a ratio; any other unit fits its values. */
+export function defaultLevelAxis(data: PlotData): Range | null {
+  let min = Infinity;
+  let max = -Infinity;
+  for (const series of data.series) {
+    for (const value of series.values) {
+      if (Number.isFinite(value)) {
+        min = Math.min(min, value);
+        max = Math.max(max, value);
+      }
+    }
+  }
+  if (min > max) {
+    return null;
+  }
+  const unit = data.series[0]?.unit ?? "";
+  if (!unit.startsWith("dB")) {
+    return niceRange({ min, max });
+  }
+  if (unit === "dB") {
+    return levelRange(min, max, 40);
+  }
+  // A spectrum's first sweep may hold only noise: it stands near the bottom, the room above is for the signals.
+  const range = levelRange(min, max, 0);
+  return { min: range.min, max: Math.max(range.max, range.min + 100) };
+}
+
+/** The point nearest to a failing range when the grid has none inside. */
+export function failingPoints(xs: ArrayLike<number>, values: ArrayLike<number>, failing: Failing): { runs: number[][]; worst: number | null } {
+  const drawn = Array.from({ length: xs.length }, (_, index) => index).filter((index) => Number.isFinite(values[index]));
+  const nearest = (x: number): number | null =>
+    drawn.reduce<number | null>((best, index) => (best === null || Math.abs(xs[index] - x) < Math.abs(xs[best] - x) ? index : best), null);
+  const runs = failing.ranges.map(([from, to]) => {
+    const inside = drawn.filter((index) => xs[index] >= from && xs[index] <= to);
+    const fallback = nearest((from + to) / 2);
+    return inside.length > 0 || fallback === null ? inside : [fallback];
+  });
+  return { runs, worst: failing.worst === null ? null : nearest(failing.worst) };
+}
+
+export function drawFailing(ctx: CanvasRenderingContext2D, at: (index: number) => [number, number], points: { runs: number[][]; worst: number | null }, ratio: number): void {
+  ctx.save();
+  ctx.setLineDash([]);
+  ctx.strokeStyle = ctx.fillStyle = "#e03131";
+  ctx.lineWidth = 4 * ratio;
+  ctx.lineCap = "round";
+  for (const run of points.runs) {
+    if (run.length === 0) {
+      continue;
+    }
+    ctx.beginPath();
+    ctx.moveTo(...at(run[0]));
+    run.forEach((index) => ctx.lineTo(...at(index)));
+    ctx.stroke();
+  }
+  if (points.worst !== null) {
+    const [x, y] = at(points.worst);
+    const size = 6 * ratio;
+    ctx.beginPath();
+    ctx.moveTo(x, y - size);
+    ctx.lineTo(x + size, y);
+    ctx.lineTo(x, y + size);
+    ctx.lineTo(x - size, y);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+/** With the decimals the step needs, so neighbouring ticks never read the same. */
+export function tickTexts(splits: number[], step: number): string[] {
+  let decimals = 0;
+  // The tolerance absorbs the binary rounding of 0.1.
+  while (decimals < 12 && Math.abs(step * 10 ** decimals - Math.round(step * 10 ** decimals)) > 1e-6) {
+    ++decimals;
+  }
+  return splits.map((value) => numberText(value.toFixed(decimals)));
+}

@@ -1,0 +1,160 @@
+#include <algorithm>
+#include <cstdint>
+#include <limits>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include <gtest/gtest.h>
+
+#include "rfbench/device/helpers.hpp"
+#include "rfbench/device/json.hpp"
+
+namespace {
+
+using namespace rfbench::device;
+
+constexpr double nan = std::numeric_limits<double>::quiet_NaN();
+
+std::vector<Parameter> parameters() {
+  Parameter choice = param("detector", "Detector", Type::choice, "", "spectrum.detector", true);
+  choice.choices = {Choice{.id = "peak", .label = "Peak", .tag_value = "peak"}};
+  return {param("rbw", "RBW", Type::real, "Hz"),
+          param("sweep.points", "Points", Type::integer),
+          param("continuous", "Continuous", Type::boolean),
+          param("name", "Name", Type::text),
+          choice,
+          read_only(param("firmware", "Firmware", Type::text), "The firmware.")};
+}
+
+TEST(Helpers, AWrittenCenterNeverLeavesAnEmptyWindow) {
+  using Window = std::pair<double, double>;
+  EXPECT_EQ(window_around(50, 20, 0, 100), Window(40, 60));
+  EXPECT_EQ(window_around(10, 100, 0, 100), Window(0, 20)) << "a center inside the range is kept, the span narrows";
+  EXPECT_EQ(window_around(95, 20, 0, 100), Window(90, 100));
+  EXPECT_EQ(window_around(1000, 20, 0, 100), Window(80, 100)) << "a center outside keeps the span";
+  EXPECT_EQ(window_around(100, 20, 0, 100), Window(80, 100)) << "nothing fits around the end itself";
+  EXPECT_EQ(window_around(-5, 20, 0, 100), Window(0, 20));
+  EXPECT_EQ(window_around(0, 500, 0, 100), Window(0, 100));
+}
+
+TEST(Helpers, LookupsFindByIdAndTagAndAnswerNullWhenAbsent) {
+  auto const list = parameters();
+  ASSERT_NE(find_parameter(list, "rbw"), nullptr);
+  EXPECT_EQ(find_parameter(list, "rbw")->unit, "Hz");
+  EXPECT_EQ(find_parameter(list, "rb"), nullptr);
+  ASSERT_NE(find_tagged(list, "spectrum.detector"), nullptr);
+  EXPECT_EQ(find_tagged(list, "spectrum.detector")->id, "detector");
+  EXPECT_EQ(find_tagged(list, ""), nullptr) << "an untagged parameter is not found by the empty tag";
+  Values const values{{"rbw", Value{1.0}}};
+  ASSERT_NE(find_value(values, "rbw"), nullptr);
+  EXPECT_EQ(find_value(values, "rbw"), &values.front().second);
+  EXPECT_EQ(find_value(values, "vbw"), nullptr);
+}
+
+TEST(Helpers, AsNumberTakesBothNumberTypesAndNothingElse) {
+  EXPECT_EQ(as_number(Value{std::int64_t{3}}), 3.0);
+  EXPECT_EQ(as_number(Value{2.5}), 2.5);
+  EXPECT_TRUE(as_number(Value{nan}).has_value());
+  EXPECT_FALSE(as_number(Value{true}).has_value());
+  EXPECT_FALSE(as_number(Value{std::string{"3"}}).has_value());
+  EXPECT_FALSE(as_number(Value{}).has_value());
+}
+
+TEST(Helpers, SameValueComparesContentAndTakesNaNForUnchanged) {
+  EXPECT_TRUE(same_value(Value{nan}, Value{nan}));
+  EXPECT_TRUE(same_value(Value{std::vector<double>{1.0, nan}}, Value{std::vector<double>{1.0, nan}}));
+  EXPECT_FALSE(same_value(Value{std::vector<double>{1.0}}, Value{std::vector<double>{2.0}}));
+  EXPECT_FALSE(same_value(Value{std::int64_t{1}}, Value{1.0}));
+  EXPECT_TRUE(same_value(Value{}, Value{}));
+  Table const table{.columns = {"a"}, .rows = {{Scalar{nan}}}};
+  Table other = table;
+  EXPECT_TRUE(same_value(Value{table}, Value{other}));
+  other.rows[0][0] = Scalar{1.0};
+  EXPECT_FALSE(same_value(Value{table}, Value{other}));
+}
+
+TEST(Helpers, TheWindowIsItsFourIds) {
+  for(auto const *id : {"sweep.start", "sweep.stop", "sweep.center", "sweep.span"}) {
+    EXPECT_TRUE(is_window_id(id)) << id;
+  }
+  EXPECT_FALSE(is_window_id("sweep.points"));
+}
+
+TEST(Helpers, TheBuildersSetAccessAndDescription) {
+  Parameter const fixed = read_only(param("firmware", "Firmware", Type::text), "The firmware.");
+  EXPECT_EQ(fixed.access, Access::read);
+  EXPECT_EQ(fixed.description, "The firmware.");
+  Parameter const open = described(param("rbw", "RBW", Type::real, "Hz", "spectrum.rbw", true), "The RBW.");
+  EXPECT_EQ(open.access, Access::read_write);
+  EXPECT_EQ(open.description, "The RBW.");
+  EXPECT_TRUE(open.shapes_data);
+  EXPECT_EQ(open.tag, "spectrum.rbw");
+}
+
+TEST(Helpers, CheckChangeRefusesWhatTheSchemaDoesNotTake) {
+  auto const list = parameters();
+  auto const why = [&list](char const *id, Value const &value) { return check_change(list, id, value).value_or(""); };
+  EXPECT_EQ(why("no.such", Value{true}), "unknown parameter");
+  EXPECT_EQ(why("firmware", Value{std::string{"x"}}), "read-only");
+  EXPECT_EQ(why("rbw", Value{std::int64_t{5}}), "") << "an integer counts for a real";
+  EXPECT_EQ(why("rbw", Value{1e30}), "") << "a range is coerced, not refused";
+  EXPECT_EQ(why("rbw", Value{nan}), "a finite number is required");
+  EXPECT_EQ(why("rbw", Value{std::numeric_limits<double>::infinity()}), "a finite number is required");
+  EXPECT_EQ(why("sweep.points", Value{std::int64_t{5}}), "");
+  EXPECT_EQ(why("sweep.points", Value{5.0}), "an integer is required");
+  EXPECT_EQ(why("continuous", Value{std::int64_t{1}}), "a boolean is required");
+  EXPECT_EQ(why("name", Value{std::string{"a"}}), "");
+  EXPECT_EQ(why("name", Value{true}), "a text is required");
+  EXPECT_EQ(why("detector", Value{std::string{"peak"}}), "");
+  EXPECT_EQ(why("detector", Value{std::string{"rms"}}), "not one of the choices");
+}
+
+TEST(Helpers, DefaultsAreClampedAndUnknownOnesLeftOut) {
+  auto list = parameters();
+  list[0].ranges = {Range{.min = 10, .max = 100, .step = 0}, Range{.min = 1000, .max = 2000, .step = 0}};
+  list[1].ranges = {Range{.min = 1, .max = 400, .step = 1}};
+  set_defaults(list, {{"rbw", Value{900.0}},
+                      {"sweep.points", Value{std::int64_t{1000}}},
+                      {"detector", Value{std::string{"rms"}}},
+                      {"firmware", Value{std::string{"x"}}},
+                      {"no.such", Value{true}}});
+  EXPECT_TRUE(same_value(list[0].default_value.value(), Value{1000.0}));
+  EXPECT_TRUE(same_value(list[1].default_value.value(), Value{std::int64_t{400}}));
+  EXPECT_FALSE(list[4].default_value.has_value()) << "not one of the choices";
+  EXPECT_FALSE(list[5].default_value.has_value()) << "read-only";
+}
+
+TEST(Helpers, APresetWritesOutputsFirstAndLeavesWhatAnAutoSwitchSets) {
+  Schema schema;
+  Parameter automatic = param("rbw.auto", "RBW auto", Type::boolean);
+  automatic.auto_of = "rbw";
+  Parameter manual = param("vbw.auto", "VBW auto", Type::boolean);
+  manual.auto_of = "vbw";
+  schema.parameters = {automatic,
+                       manual,
+                       param("rbw", "RBW", Type::real, "Hz"),
+                       param("vbw", "VBW", Type::real, "Hz"),
+                       param("span", "Span", Type::real, "Hz"),
+                       param("output", "Output", Type::boolean, "", "generator.output")};
+  set_defaults(schema.parameters,
+               {{"rbw.auto", Value{true}}, {"vbw.auto", Value{false}}, {"rbw", Value{1.0}}, {"vbw", Value{2.0}}, {"output", Value{false}}});
+  Values const wanted{{"output", Value{false}}, {"vbw", Value{2.0}}, {"rbw.auto", Value{true}}, {"vbw.auto", Value{false}}};
+  EXPECT_TRUE(std::ranges::equal(preset_values(schema), wanted, [](auto const &one, auto const &other) {
+    return one.first == other.first && same_value(one.second, other.second);
+  }));
+}
+
+TEST(Helpers, CodeAndOutcomeNamesAreTheProtocolSpelling) {
+  for(Code const code : {Code::invalid_argument, Code::unsupported, Code::busy, Code::timeout, Code::cancelled, Code::device_error,
+                         Code::disconnected, Code::io_error}) {
+    EXPECT_EQ(code_from_name(enum_name(code)), code);
+  }
+  EXPECT_FALSE(code_from_name("no_such_device").has_value());
+  EXPECT_FALSE(code_from_name("").has_value());
+  EXPECT_EQ(outcome_name(Outcome::applied), "applied");
+  EXPECT_EQ(outcome_name(Outcome::coerced), "coerced");
+  EXPECT_EQ(outcome_name(Outcome::rejected), "rejected");
+}
+
+} // namespace

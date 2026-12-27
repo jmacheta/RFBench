@@ -1,0 +1,323 @@
+{
+  "actions": [
+    {
+      "arguments": [],
+      "cancellable": false,
+      "description": "arms one measurement; its frame comes from acquire.",
+      "group": "",
+      "id": "single_sweep",
+      "label": "Single sweep",
+      "long_running": false,
+      "prompt": "",
+      "results": [],
+      "tag": "spectrum.single_sweep"
+    },
+    {
+      "arguments": [],
+      "cancellable": false,
+      "description": "the FSH's own default setup, as its PRESET key.",
+      "group": "",
+      "id": "preset",
+      "label": "Preset",
+      "long_running": false,
+      "prompt": "",
+      "results": [],
+      "tag": "device.preset"
+    }
+  ],
+  "device_label": "R&S FSH20 (V3.50)",
+  "groups": [
+    {
+      "id": "setup",
+      "label": "Setup",
+      "parent": ""
+    }
+  ],
+  "parameters": [
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "analyzer",
+          "label": "Spectrum analyzer",
+          "tag_value": ""
+        },
+        {
+          "id": "network_analyzer",
+          "label": "Network analyzer",
+          "tag_value": ""
+        },
+        {
+          "id": "other",
+          "label": "Other",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "description": "the instrument mode; only the analyzer and the network analyzer modes can be entered.",
+      "group": "",
+      "id": "mode",
+      "label": "Mode",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "device.mode",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the low edge of the sweep window.",
+      "group": "",
+      "id": "sweep.start",
+      "label": "Start",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 8000000000.0,
+          "min": 100000.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "spectrum.start",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the high edge of the sweep window.",
+      "group": "",
+      "id": "sweep.stop",
+      "label": "Stop",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 8000000000.0,
+          "min": 100000.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "spectrum.stop",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [
+        631.0
+      ],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the points per trace; the FSH always sweeps 631.",
+      "group": "",
+      "id": "sweep.points",
+      "label": "Points",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "spectrum.points",
+      "type": "integer",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the IF bandwidth the sweep runs at; the bench accepts the manual's range and more.",
+      "group": "",
+      "id": "if_bandwidth",
+      "label": "IF bandwidth",
+      "log_scale": true,
+      "ranges": [
+        {
+          "max": 3000000.0,
+          "min": 1.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "vna.if_bandwidth",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "transmission",
+          "label": "S12",
+          "tag_value": "s12"
+        },
+        {
+          "id": "reflection",
+          "label": "S22",
+          "tag_value": "s22"
+        }
+      ],
+      "columns": [],
+      "description": "the measured S-parameter; the stream's channel and the frame's data follow it.",
+      "group": "",
+      "id": "s_parameters.select",
+      "label": "S-parameters",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "vna.parameters",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the tracking generator's output level; the stimulus is on while the sweep runs.",
+      "group": "",
+      "id": "generator.level",
+      "label": "Level",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 0.0,
+          "min": -40.0,
+          "step": 1.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "generator.level",
+      "type": "real",
+      "unit": "dBm"
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the calibration the FSH applies to its S-parameters; the plugin runs none of its own.",
+      "group": "",
+      "id": "calibration.active",
+      "label": "Calibration",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "vna.calibration",
+      "type": "text",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "measures while watched; off: only when armed.",
+      "group": "",
+      "id": "continuous",
+      "label": "Continuous",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "spectrum.continuous",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the options the FSH reports.",
+      "group": "setup",
+      "id": "options",
+      "label": "Options",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "text",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "mains",
+          "label": "Mains",
+          "tag_value": ""
+        },
+        {
+          "id": "battery",
+          "label": "Battery",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "description": "where the FSH gets its power.",
+      "group": "setup",
+      "id": "power_source",
+      "label": "Power source",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the battery charge; no value without a battery.",
+      "group": "setup",
+      "id": "battery_percent",
+      "label": "Battery",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 100.0,
+          "min": 0.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": false,
+      "tag": "",
+      "type": "real",
+      "unit": "%"
+    }
+  ],
+  "streams": [
+    {
+      "channels": [
+        "s12"
+      ],
+      "group": "",
+      "id": "s_parameters",
+      "kind": "trace",
+      "label": "S-parameters"
+    }
+  ]
+}

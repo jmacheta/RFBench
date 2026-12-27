@@ -1,0 +1,18 @@
+# Lets the user of the desktop session, and the group plugdev, open the instruments.
+# sudo cp udev/60-rfbench.rules /etc/udev/rules.d/ && sudo udevadm control --reload && sudo udevadm trigger
+
+# LibreVNA
+SUBSYSTEM=="usb", ATTR{idVendor}=="1209", ATTR{idProduct}=="4121", MODE="0660", GROUP="plugdev", TAG+="uaccess"
+# LibreCAL
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="4122", MODE="0660", GROUP="plugdev", TAG+="uaccess"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="4122", MODE="0660", GROUP="plugdev", TAG+="uaccess"
+# tinySA; the first is the STM32 port of other devices too
+SUBSYSTEM=="tty", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="5740", MODE="0660", GROUP="plugdev", TAG+="uaccess"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1781", ATTRS{idProduct}=="0a44", MODE="0660", GROUP="plugdev", TAG+="uaccess"
+# Tektronix RSA
+SUBSYSTEM=="usb", ATTR{idVendor}=="0699", MODE="0660", GROUP="plugdev", TAG+="uaccess", ATTR{power/control}="on"
+# LimeSDR
+SUBSYSTEM=="usb", ATTR{idVendor}=="1d50", ATTR{idProduct}=="6108", MODE="0660", GROUP="plugdev", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="0403", ATTR{idProduct}=="601f", MODE="0660", GROUP="plugdev", TAG+="uaccess"
+# PlutoSDR, LibreSDR
+SUBSYSTEM=="usb", ATTR{idVendor}=="0456", ATTR{idProduct}=="b673", MODE="0660", GROUP="plugdev", TAG+="uaccess"

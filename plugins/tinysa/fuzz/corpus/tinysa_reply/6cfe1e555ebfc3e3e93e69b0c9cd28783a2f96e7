@@ -1,0 +1,4 @@
+calc 1
+usage: calc [{trace#}] off|minh|maxh|maxd|aver4|aver16|aver|quasi|log|lin
+OFF
+ch> 

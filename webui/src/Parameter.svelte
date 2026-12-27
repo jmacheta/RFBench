@@ -1,0 +1,517 @@
+<script lang="ts">
+  import { onDestroy, untrack } from "svelte";
+  import { convertText, siUnit, sliderInput, sliderPosition, sliderValue, type JsonValue, type ParameterModel, type TableValue } from "./lib/panel";
+  import { display_digits, errorMessage, fieldParts, formatQuantity, formatReadonly, isQuantityText, numberText, outcomeText, readAlike } from "./lib/format";
+  import type { ProtocolClient } from "./lib/protocol";
+
+  let {
+    client,
+    deviceId,
+    parameter,
+    value,
+    autoValue,
+    onSettingsSequence,
+    onWrite,
+    offset = 0,
+    readAtOnce = false,
+  }: {
+    client: ProtocolClient;
+    deviceId: string;
+    parameter: ParameterModel;
+    value: JsonValue | undefined;
+    autoValue: JsonValue | undefined;
+    onSettingsSequence?: (sequence: number) => void;
+    onWrite?: (label: string) => (refused?: string) => void; // the returned function ends it
+    offset?: number; // for a level shown in another unit than the device holds
+    readAtOnce?: boolean; // a table without a value, which only a read by id fetches
+  } = $props();
+
+  interface Outcome {
+    outcome: string;
+    value: JsonValue | null;
+    message: string;
+  }
+
+  interface WriteResult {
+    id: string;
+    outcome: string;
+    value: JsonValue | null;
+    message: string;
+  }
+
+  interface WriteResponse {
+    results: WriteResult[];
+    settings_sequence: number;
+  }
+
+  let drafts = $state<Record<string, string>>({});
+  let pending = $state<Record<string, boolean>>({});
+  let outcomes = $state<Record<string, Outcome>>({});
+  // Not yet answered: a write can wait out a long sweep.
+  let sent = $state<Record<string, JsonValue>>({});
+  let invalid = $state<Record<string, boolean>>({});
+  let messages = $state<Record<string, string>>({});
+  // A rejected write does not change the prop, so the binding alone would not move the control back.
+  let mirrors = $state<Record<string, JsonValue | null>>({});
+
+  const auto = $derived(parameter.auto);
+  const autoOn = $derived(autoValue === true);
+  const shownValue = $derived(pending[parameter.id] === true ? sent[parameter.id] : value);
+  const unknown = $derived(shownValue === undefined || shownValue === null);
+  const hint = $derived([parameter.description, parameter.range === "" ? "" : `Range: ${parameter.range}`].filter((part) => part !== "").join("\n"));
+  // The number box of an auto switch that is on stays copyable.
+  const mainWritable = $derived(!parameter.readOnly && !(auto !== null && autoOn));
+  const si = $derived(siUnit(parameter.unit));
+  const digits = $derived(parameter.readOnly ? display_digits : undefined);
+
+  const sources = $derived.by((): [string, JsonValue | null][] => {
+    const entries: [string, JsonValue | null][] = [
+      [parameter.id, value ?? null],
+    ];
+    if (auto !== null) {
+      entries.push([auto.id, autoValue ?? null]);
+    }
+    return entries;
+  });
+
+  $effect(() => {
+    for (const [id, current] of sources) {
+      if (!pending[id]) {
+        mirrors[id] = current;
+      }
+    }
+  });
+
+  const alike = (a: JsonValue | null, b: JsonValue | null): boolean => a === b || (typeof a === "number" && typeof b === "number" && readAlike(a, b, parameter.unit, digits));
+
+  // A notice about a write goes when the device moves the value on.
+  const seen: Record<string, JsonValue | null> = {};
+  $effect(() => {
+    for (const [id, current] of sources) {
+      const moved = id in seen && !alike(seen[id], current);
+      seen[id] = current;
+      untrack(() => {
+        if (moved && outcomes[id] !== undefined && !alike(outcomes[id].value, current)) {
+          delete outcomes[id];
+        }
+      });
+    }
+  });
+
+  function mirror(id: string): JsonValue | null {
+    return mirrors[id] ?? null;
+  }
+
+  function parts(current: JsonValue | undefined): { mantissa: string; unit: string } {
+    if (typeof current !== "number") {
+      return { mantissa: typeof current === "string" ? current : "", unit: parameter.unit };
+    }
+    return fieldParts(current, parameter.unit, digits);
+  }
+
+  function fieldText(id: string): string {
+    if (drafts[id] !== undefined) {
+      return drafts[id];
+    }
+    return parts(shownValue).mantissa;
+  }
+
+  let gone = false;
+  onDestroy(() => (gone = true));
+
+  function sendWrite(id: string, next: JsonValue): void {
+    sent[id] = next;
+    pending[id] = true;
+    delete outcomes[id];
+    const written = onWrite?.(id === parameter.id ? parameter.label : (auto?.label ?? parameter.label));
+    // For the status strip, when the field is gone by then.
+    let refused: string | undefined;
+    const moved = (current: JsonValue | null, by: number): JsonValue | null => (id === parameter.id && typeof current === "number" ? current + by : current);
+    client
+      .request<WriteResponse>("device.write", { device: deviceId, changes: [[id, moved(next, -offset)]] })
+      .then((result) => {
+        pending[id] = false;
+        for (const answered of result.results) {
+          const entry = { ...answered, value: moved(answered.value, offset) };
+          // A value coerced by less than the box can show needs no notice.
+          const same = entry.outcome === "coerced" && typeof next === "number" && typeof entry.value === "number" && readAlike(next, entry.value, parameter.unit, digits);
+          if (entry.id === id && !same) {
+            outcomes[id] = { outcome: entry.outcome, value: entry.value, message: entry.message };
+            refused = entry.outcome === "rejected" ? entry.message : undefined;
+          }
+        }
+        // The plots grey frames older than the last write.
+        onSettingsSequence?.(result.settings_sequence);
+      })
+      .catch((reason: unknown) => {
+        pending[id] = false;
+        outcomes[id] = { outcome: "rejected", value: null, message: errorMessage(reason) };
+        refused = errorMessage(reason);
+      })
+      .finally(() => written?.(gone ? refused : undefined));
+  }
+
+  function commitText(id: string, target: ParameterModel): void {
+    if (drafts[id] === undefined) {
+      return;
+    }
+    const converted = convertText(target, drafts[id], parts(shownValue).unit);
+    if (!converted.ok) {
+      invalid[id] = true;
+      messages[id] = converted.reason;
+      return;
+    }
+    invalid[id] = false;
+    delete messages[id];
+    delete drafts[id];
+    sendWrite(id, converted.value);
+  }
+
+  function onInput(id: string, text: string): void {
+    drafts[id] = text;
+    invalid[id] = false;
+    delete messages[id];
+  }
+
+  function onControl(id: string, next: JsonValue): void {
+    mirrors[id] = next;
+    sendWrite(id, next);
+  }
+
+  function onLeave(id: string, target: ParameterModel): void {
+    commitText(id, target);
+    if (invalid[id] === true) {
+      delete drafts[id];
+      invalid[id] = false;
+    }
+  }
+
+  function onStep(event: Event): void {
+    const current = typeof shownValue === "number" ? shownValue : undefined;
+    if (parameter.allowed.length < 2 || current === undefined) {
+      return;
+    }
+    event.preventDefault();
+    const up = (event as CustomEvent<number>).detail > 0;
+    const beyond = parameter.allowed.filter((entry) => (up ? entry > current : entry < current));
+    if (beyond.length > 0) {
+      delete drafts[parameter.id];
+      onControl(parameter.id, up ? Math.min(...beyond) : Math.max(...beyond));
+    }
+  }
+
+  // Whole numbers and decibels by one, anything else by its second digit.
+  const step = $derived(parameter.type === "integer" || parameter.unit.toLowerCase().includes("db") ? 1 : undefined);
+
+  /** A typed text can name its own unit. */
+  const besideUnit = $derived(/[a-zµμ%°]/i.test((drafts[parameter.id] ?? "").replace(/e[+-]?\d+/i, "")) ? "" : parts(shownValue).unit);
+
+  function tableOf(current: JsonValue | undefined): TableValue | null {
+    const table = current as unknown as TableValue | null | undefined;
+    if (!Array.isArray(table?.columns) || !Array.isArray(table?.rows)) {
+      return null;
+    }
+    return { columns: table.columns.length > 0 ? table.columns : parameter.columns, rows: table.rows };
+  }
+
+  /** Some tables are read by id only; the values arrive as a `device.values` event. */
+  function readTable(): void {
+    pending[parameter.id] = true;
+    delete outcomes[parameter.id];
+    client
+      .request("device.read", { device: deviceId, ids: [parameter.id], refresh: true })
+      .catch((reason: unknown) => (outcomes[parameter.id] = { outcome: "rejected", value: null, message: errorMessage(reason) }))
+      .finally(() => (pending[parameter.id] = false));
+  }
+
+  $effect(() => {
+    if (readAtOnce && parameter.kind === "table" && (value ?? null) === null) {
+      untrack(readTable);
+    }
+  });
+
+  function writeCell(table: TableValue, row: number, column: number, text: string): void {
+    const old = table.rows[row][column];
+    const number = Number(text.trim().replace(",", "."));
+    const cell = typeof old === "number" && text.trim() !== "" && Number.isFinite(number) ? number : text;
+    const rows = table.rows.map((cells, at) => (at === row ? cells.map((held, index) => (index === column ? cell : held)) : cells));
+    sendWrite(parameter.id, { columns: table.columns, rows });
+  }
+
+  function sliderText(): string {
+    const slider = parameter.slider;
+    if (slider === null) {
+      return "0";
+    }
+    const current = mirror(parameter.id);
+    return String(sliderPosition(slider, typeof current === "number" ? current : slider.min));
+  }
+
+  // Two cards of two devices draw the same parameter ids.
+  const fieldId = $derived(`${deviceId}-param-${parameter.id}`);
+
+  // The select would render a value outside its choices blank.
+  const choiceValue = $derived(String(mirror(parameter.id) ?? ""));
+  const choiceKnown = $derived(parameter.options.some((option) => String(option.value) === choiceValue));
+</script>
+
+<div class="pgrid prow">
+  <div class="lab">
+    <label for={parameter.kind === "switch" ? undefined : fieldId} title={hint}>{parameter.label}</label>
+    {#if auto !== null}
+      <span class="autocap">
+        <span class="caption">auto</span>
+        <input
+          type="checkbox"
+          class="switch"
+          aria-label={auto.label}
+          checked={mirror(auto.id) === true}
+          disabled={pending[auto.id] === true}
+          onchange={(event) => onControl(auto.id, event.currentTarget.checked)}
+        />
+        {#if pending[auto.id] === true}
+          <span class="pending">pending</span>
+        {/if}
+        {#if outcomes[auto.id] !== undefined && (outcomes[auto.id].outcome === "coerced" || outcomes[auto.id].outcome === "rejected")}
+          <span class="outcome-{outcomes[auto.id].outcome}">
+            {outcomeText(outcomes[auto.id].outcome, outcomes[auto.id].value, outcomes[auto.id].message, auto.unit, auto.ranges)}
+          </span>
+        {/if}
+      </span>
+    {/if}
+  </div>
+  {#if parameter.kind === "table"}
+    {@const table = tableOf(value)}
+    <div class="tablebox">
+      {#if table === null}
+        {#if pending[parameter.id] !== true}
+          <span class="roval">no values</span>
+          <button onclick={() => readTable()}>Read from the device</button>
+        {/if}
+      {:else}
+        <table aria-label={parameter.label}>
+          <thead>
+            <tr>
+              {#each table.columns as column (column)}
+                <th>{column}</th>
+              {/each}
+            </tr>
+          </thead>
+          <tbody>
+            {#each table.rows as cells, row (row)}
+              <tr>
+                {#each cells as cell, column (column)}
+                  <td>
+                    {#if parameter.readOnly}
+                      {typeof cell !== "number" ? String(cell ?? "") : table.columns[column] === "frequency" ? formatQuantity(cell, "Hz") : numberText(cell)}
+                    {:else}
+                      <input
+                        type="text"
+                        aria-label={`${parameter.label} row ${row + 1} ${table.columns[column]}`}
+                        value={typeof cell === "number" ? numberText(cell) : String(cell ?? "")}
+                        onchange={(event) => writeCell(table, row, column, event.currentTarget.value)}
+                      />
+                    {/if}
+                  </td>
+                {/each}
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      {/if}
+    </div>
+  {:else if parameter.kind === "readonly"}
+    <span class="box roval">{typeof value === "boolean" ? (value ? "yes" : "no") : typeof value === "number" ? parts(value).mantissa : value === "" ? "none" : formatReadonly(value, parameter.unit)}</span>
+    {#if typeof value === "number"}
+      <span class="unitcol">{parts(value).unit}</span>
+    {/if}
+  {:else if parameter.kind === "switch"}
+    <input
+      type="checkbox"
+      class="switch"
+      id={fieldId}
+      aria-label={parameter.label}
+      checked={mirror(parameter.id) === true}
+      indeterminate={mirror(parameter.id) === null}
+      title={hint}
+      disabled={!mainWritable}
+      onchange={(event) => onControl(parameter.id, event.currentTarget.checked)}
+    />
+  {:else if parameter.kind === "select"}
+    <select
+      class="box wide"
+      id={fieldId}
+      aria-label={parameter.label}
+      value={choiceValue}
+      disabled={!mainWritable}
+      onchange={(event) => onControl(parameter.id, event.currentTarget.value)}
+    >
+      {#if !choiceKnown && choiceValue !== ""}
+        <option value={choiceValue}>{choiceValue}</option>
+      {/if}
+      {#if choiceValue === ""}
+        <option value="">—</option>
+      {/if}
+      {#each parameter.options as option (String(option.value))}
+        <option value={String(option.value)}>{option.label}</option>
+      {/each}
+    </select>
+  {:else if parameter.kind === "text"}
+    <input
+      class="box wide"
+      type="text"
+      id={fieldId}
+      value={fieldText(parameter.id)}
+      aria-label={parameter.label}
+      aria-invalid={invalid[parameter.id] === true ? "true" : undefined}
+      class:invalid={invalid[parameter.id] === true}
+      disabled={!mainWritable}
+      oninput={(event) => onInput(parameter.id, event.currentTarget.value)}
+      onkeydown={(event) => {
+        if (event.key === "Enter") {
+          commitText(parameter.id, parameter);
+        }
+      }}
+      onblur={() => commitText(parameter.id, parameter)}
+    />
+  {:else}
+    <!-- A number input would not accept `100 MHz`. -->
+    <input
+      class="box"
+      type="text"
+      inputmode="decimal"
+      id={fieldId}
+      aria-label={parameter.label}
+      value={fieldText(parameter.id)}
+      placeholder={unknown ? "—" : ""}
+      title={hint}
+      readonly={auto !== null && autoOn}
+      aria-invalid={invalid[parameter.id] === true ? "true" : undefined}
+      class:invalid={invalid[parameter.id] === true}
+      disabled={parameter.readOnly}
+      oninput={(event) => onInput(parameter.id, event.currentTarget.value)}
+      onkeydown={(event) => {
+        if (event.key === "Enter") {
+          commitText(parameter.id, parameter);
+        }
+      }}
+      onchange={() => commitText(parameter.id, parameter)}
+      onblur={() => onLeave(parameter.id, parameter)}
+      data-revert="own"
+      data-step={step}
+      {...{ onstep: onStep }}
+    />
+  <span class="unitcol">{parameter.kind === "number" || parameter.kind === "readonly" ? besideUnit : parameter.unit}</span>
+  {#if parameter.slider !== null && !si && !unknown}
+    <!-- Auto-placement would put the unit column under the label without this order. -->
+    {@const slider = parameter.slider}
+      {@const domain = sliderInput(slider)}
+      <input
+        class="slider"
+        type="range"
+        aria-label={`${parameter.label} slider`}
+        min={domain.min}
+        max={domain.max}
+        step={domain.step}
+        value={sliderText()}
+        disabled={!mainWritable}
+        onchange={(event) => onControl(parameter.id, sliderValue(slider, Number(event.currentTarget.value)))}
+      />
+    {/if}
+    {#if parameter.options.length > 0 && !si}
+      <select
+        class="slider"
+        aria-label={`${parameter.label} allowed values`}
+        value={String(mirror(parameter.id) ?? "")}
+        disabled={!mainWritable}
+        onchange={(event) => onControl(parameter.id, Number(event.currentTarget.value))}
+      >
+        {#each parameter.options as option (String(option.value))}
+          <option value={String(option.value)}>{option.label}</option>
+        {/each}
+      </select>
+    {/if}
+  {/if}
+  {#if messages[parameter.id] !== undefined}
+    <span class="field-message">{messages[parameter.id]}</span>
+  {/if}
+  {#if pending[parameter.id] === true}
+    <span class="pending">{parameter.kind === "table" && parameter.readOnly ? "reading…" : "pending"}</span>
+  {/if}
+  {#if outcomes[parameter.id] !== undefined && (outcomes[parameter.id].outcome === "coerced" || outcomes[parameter.id].outcome === "rejected")}
+    <span class="outcome-{outcomes[parameter.id].outcome}">
+      {outcomeText(outcomes[parameter.id].outcome, outcomes[parameter.id].value, outcomes[parameter.id].message, parameter.unit, parameter.ranges)}
+    </span>
+  {/if}
+</div>
+
+<style>
+  .prow {
+    padding: 0.15rem 0;
+  }
+  .autocap {
+    display: flex;
+    align-items: center;
+    gap: 0.3rem;
+    margin-left: 0.6rem;
+    font-size: 0.8em;
+    color: var(--text-dim);
+  }
+  .roval {
+    font-size: 0.85em;
+    text-align: right;
+    color: var(--text-dim);
+  }
+  input[readonly].box {
+    color: var(--text-dim);
+    background: var(--surface-2);
+  }
+  .tablebox {
+    grid-column: 1 / -1;
+    max-height: 12rem;
+    overflow: auto;
+    font-size: 0.8em;
+  }
+  .tablebox table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+  .tablebox th,
+  .tablebox td {
+    border: var(--border-w) solid var(--border);
+    padding: 0 0.25rem;
+    text-align: right;
+  }
+  .tablebox th {
+    position: sticky;
+    top: 0;
+    background: var(--surface-2);
+  }
+  .tablebox input {
+    width: 100%;
+    min-width: 4rem;
+    text-align: right;
+    font: inherit;
+  }
+  .slider {
+    grid-column: 2 / 4;
+    width: 100%;
+    min-width: 0;
+  }
+  .field-message,
+  .outcome-rejected {
+    grid-column: 2 / 4;
+    color: var(--danger);
+    font-size: 0.8em;
+  }
+  .outcome-coerced {
+    grid-column: 2 / 4;
+    color: var(--warn);
+    font-size: 0.8em;
+  }
+  .pending {
+    grid-column: 2 / 4;
+    color: var(--text-dim);
+    font-size: 0.8em;
+  }
+</style>

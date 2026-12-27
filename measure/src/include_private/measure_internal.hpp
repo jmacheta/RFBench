@@ -1,0 +1,361 @@
+#ifndef RFBENCH_MEASURE_INTERNAL_HPP
+#define RFBENCH_MEASURE_INTERNAL_HPP
+
+#include <algorithm>
+#include <cmath>
+#include <complex>
+#include <cstdint>
+#include <limits>
+#include <optional>
+#include <ranges>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#include "rfbench/device/device.hpp"
+#include "rfbench/device/helpers.hpp"
+#include "rfbench/measure/measure.hpp"
+#include "rfbench/transport/contract.hpp"
+
+namespace rfbench::measure {
+
+using std::views::enumerate;
+using std::views::iota;
+
+struct TraceMath {
+  char op = '-';           // - + * /
+  std::size_t trace = 0;   // its index
+  std::uint8_t memory = 0; // of that trace; 0: the trace itself
+};
+
+/** "<op>T<n>" or "<op>T<n>M<k>"; nullopt for any other text. */
+[[nodiscard]] std::optional<TraceMath> parse_math(std::string_view text);
+
+inline constexpr std::uint32_t min_harmonics = 2;
+
+// A dB unit, watts, volts, or plain values without a power.
+enum class Scale : std::uint8_t { db, watt, volt, plain };
+
+inline Scale scale_of(std::string_view unit) {
+  if(unit.starts_with("dB")) {
+    return Scale::db;
+  }
+  if(unit == "W") {
+    return Scale::watt;
+  }
+  if(unit == "V") {
+    return Scale::volt;
+  }
+  return Scale::plain;
+}
+
+/** Plain values pass through. */
+inline double to_power(double value, Scale scale) {
+  switch(scale) {
+  case Scale::db:
+    return std::pow(10.0, value / 10.0);
+  case Scale::volt:
+    return value * value;
+  case Scale::watt:
+  case Scale::plain:
+    break;
+  }
+  return value;
+}
+
+inline double from_power(double power, Scale scale) {
+  switch(scale) {
+  case Scale::db:
+    return 10.0 * std::log10(power);
+  case Scale::volt:
+    return std::sqrt(power);
+  case Scale::watt:
+  case Scale::plain:
+    break;
+  }
+  return power;
+}
+
+/** The scale markers compare in; plain values pass through. */
+inline double to_db(double value, Scale scale) {
+  switch(scale) {
+  case Scale::watt:
+    return 10.0 * std::log10(value);
+  case Scale::volt:
+    return 20.0 * std::log10(std::abs(value));
+  case Scale::db:
+  case Scale::plain:
+    break;
+  }
+  return value;
+}
+
+inline double from_db(double level, Scale scale) {
+  switch(scale) {
+  case Scale::watt:
+    return std::pow(10.0, level / 10.0);
+  case Scale::volt:
+    return std::pow(10.0, level / 20.0);
+  case Scale::db:
+  case Scale::plain:
+    break;
+  }
+  return level;
+}
+
+inline std::optional<std::size_t> first_channel(device::Frame const &frame, device::Id const &id) {
+  auto const found = std::ranges::find(frame.channels, id, &device::Channel::id);
+  if(found == frame.channels.end()) {
+    return std::nullopt;
+  }
+  return static_cast<std::size_t>(found - frame.channels.begin());
+}
+
+inline bool is_complex(device::Channel const &channel) { return std::holds_alternative<std::vector<std::complex<float>>>(channel.data); }
+
+inline std::uint64_t axis_points(device::Axis const &axis) {
+  if(auto const *points = std::get_if<std::vector<double>>(&axis.points); points != nullptr) {
+    return points->size();
+  }
+  return std::get<device::Grid>(axis.points).count;
+}
+
+inline std::vector<double> x_values(device::Axis const &axis, std::size_t count) {
+  if(auto const *points = std::get_if<std::vector<double>>(&axis.points); points != nullptr) {
+    std::vector<double> out = *points;
+    out.resize(count, out.empty() ? 0.0 : out.back());
+    return out;
+  }
+  auto const &grid = std::get<device::Grid>(axis.points);
+  double const step = count > 1 ? (grid.stop - grid.start) / static_cast<double>(count - 1) : 0.0;
+  std::vector<double> out(count);
+  for(auto [index, value] : enumerate(out)) {
+    value = grid.start + (static_cast<double>(index) * step);
+  }
+  return out;
+}
+
+/** "" when the provenance carries none of the parameter's choices. */
+inline std::string choice_tag_value(device::Parameter const &parameter, device::Frame const &frame) {
+  auto const *const value = device::find_value(frame.provenance, parameter.id);
+  if(value == nullptr || !std::holds_alternative<std::string>(*value)) {
+    return {};
+  }
+  auto const choice = std::ranges::find(parameter.choices, std::get<std::string>(*value), &device::Choice::id);
+  return choice == parameter.choices.end() ? std::string{} : choice->tag_value;
+}
+
+/** "" when the device has no such parameter or the provenance none of its choices. */
+inline std::string tag_value_of(device::Frame const &frame, device::Schema const &schema, std::string_view tag) {
+  auto const *const parameter = device::find_tagged(schema.parameters, tag);
+  return parameter == nullptr ? std::string{} : choice_tag_value(*parameter, frame);
+}
+
+inline std::optional<double> number_of(device::Frame const &frame, device::Schema const &schema, std::string_view tag) {
+  auto const *const parameter = device::find_tagged(schema.parameters, tag);
+  if(parameter == nullptr) {
+    return std::nullopt;
+  }
+  auto const *const value = device::find_value(frame.provenance, parameter->id);
+  return value == nullptr ? std::nullopt : device::as_number(*value);
+}
+
+/** The channel's own `<id>.detector`, else the stream's `detector`; "" when the provenance carries neither. */
+inline std::string detector_of(device::Frame const &frame, device::Schema const &schema, device::Id const &channel) {
+  auto const *const own = device::find_parameter(schema.parameters, channel + ".detector");
+  if(own != nullptr && own->tag == "spectrum.detector") {
+    if(auto const tag_value = choice_tag_value(*own, frame); !tag_value.empty()) {
+      return tag_value;
+    }
+  }
+  return tag_value_of(frame, schema, "spectrum.detector");
+}
+
+/** The channel's `<id>.mode`, else the stream's; "" when the device has none. */
+inline std::string device_mode_of(device::Frame const &frame, device::Schema const &schema, device::Id const &channel) {
+  auto const *const own = device::find_parameter(schema.parameters, channel + ".mode");
+  if(own != nullptr && own->tag == "spectrum.trace_mode") {
+    return choice_tag_value(*own, frame);
+  }
+  return tag_value_of(frame, schema, "spectrum.trace_mode");
+}
+
+/** `detector` is per channel and replaced by detector_of at the marker. */
+inline Provenance provenance_inputs(device::Frame const &frame, device::Schema const &schema) {
+  return Provenance{.rbw = number_of(frame, schema, "spectrum.rbw"),
+                    .enbw_ratio = number_of(frame, schema, "spectrum.enbw_ratio"),
+                    .detector = tag_value_of(frame, schema, "spectrum.detector"),
+                    .device_trace_mode = tag_value_of(frame, schema, "spectrum.trace_mode")};
+}
+
+/** Returns why they are refused. */
+[[nodiscard]] std::optional<std::string> check_limits(std::vector<LimitSpec> const &limits, std::vector<MarkerSpec> const &markers,
+                                                      std::vector<device::Id> const &channels);
+
+/** `window` is the last frame's x range; without it the span rule is not checked. Returns why they are refused. */
+[[nodiscard]] std::optional<std::string> check_ripple(std::vector<RippleTableSpec> const &tables,
+                                                      std::optional<std::pair<double, double>> const &window);
+
+inline std::size_t data_points(device::Channel const &channel) {
+  if(auto const *values = std::get_if<std::vector<float>>(&channel.data); values != nullptr) {
+    return values->size();
+  }
+  return std::get<std::vector<std::complex<float>>>(channel.data).size();
+}
+
+/** °, continuous from the first finite value; a non-finite point is NaN there only. */
+[[nodiscard]] std::vector<double> unwrapped_phase(device::Channel const &channel);
+
+/** +∞ for an SWR at |Γ| ≥ 1; nullopt for a non-finite one and for delay and unwrap, whose arrays the callers hold. */
+[[nodiscard]] std::optional<double> format_level(std::complex<double> const &value, SFormat format);
+
+/** What a `delay` (s) or an `unwrap` (°) line reads instead of the points; empty for any other format. */
+[[nodiscard]] std::vector<double> format_levels(device::Channel const &channel, SFormat format, std::vector<double> const &freqs,
+                                                DelayAperture const &aperture);
+
+/** `levels` is the channel's format_levels; nullopt for a non-finite level. */
+[[nodiscard]] std::optional<double> point_level(device::Channel const &channel, std::size_t index, SFormat format, std::vector<double> const &levels)
+    RFBENCH_PRE(index < data_points(channel));
+
+inline bool is_reflection_id(std::string_view id) { return id.size() == 3 && (id[0] == 's' || id[0] == 'S') && id[1] == id[2]; }
+
+// A run of equal levels whose neighbours, or the trace edge, are lower.
+struct Peak {
+  std::size_t first = 0;
+  std::size_t last = 0;
+  double level = 0;
+};
+
+/** Highest first, then by x. */
+inline std::vector<Peak> peaks_of(std::vector<double> const &levels) {
+  std::vector<Peak> peaks;
+  std::size_t const count = levels.size();
+  std::size_t first = 0;
+  while(first < count) {
+    RFBENCH_ASSERT(!std::isnan(levels[first])); // -inf stands for no value
+    std::size_t last = first;
+    while(last + 1 < count && levels[last + 1] == levels[first]) {
+      ++last;
+    }
+    double const level = levels[first];
+    bool const left_lower = first == 0 || levels[first - 1] < level;
+    bool const right_lower = last + 1 == count || levels[last + 1] < level;
+    // A point without a value reads as -inf and is no peak.
+    if(left_lower && right_lower && level > -std::numeric_limits<double>::infinity()) {
+      peaks.push_back(Peak{.first = first, .last = last, .level = level});
+    }
+    first = last + 1;
+  }
+  std::ranges::stable_sort(peaks, [](Peak const &first_peak, Peak const &second_peak) { return first_peak.level > second_peak.level; });
+  return peaks;
+}
+
+/**
+ * On each side the level falls `excursion` dB below it before it rises above it again or the trace ends; a side without points
+ * does not count.
+ */
+inline bool stands_out(std::vector<double> const &levels, Peak const &peak, double excursion)
+    RFBENCH_PRE(peak.first <= peak.last && peak.last < levels.size() && excursion >= 0) {
+  double const floor = peak.level - excursion;
+  auto const falls = [&levels, &peak, floor](auto indices) {
+    for(std::size_t const index : indices) {
+      if(levels[index] <= floor) {
+        return true;
+      }
+      if(levels[index] > peak.level) {
+        return false;
+      }
+    }
+    return std::ranges::empty(indices);
+  };
+  auto const has_value = [&levels](std::size_t index) { return levels[index] > -std::numeric_limits<double>::infinity(); };
+  return falls(iota(std::size_t{0}, peak.first) | std::views::reverse | std::views::take_while(has_value)) &&
+         falls(iota(peak.last + 1, levels.size()) | std::views::take_while(has_value));
+}
+
+// The mean of the logarithm of an exponentially distributed power sits 2.51 dB below the logarithm of its mean.
+inline constexpr double log_average_correction = 2.51;
+
+/** dB; nullopt when the detector or a trace mode allows none, with the reasons in `warnings`. */
+inline std::optional<double> noise_correction(Provenance const &prov, TraceMode mode, std::vector<std::string> &warnings) {
+  bool const held =
+      mode == TraceMode::max_hold || mode == TraceMode::min_hold || prov.device_trace_mode == "max_hold" || prov.device_trace_mode == "min_hold";
+  if(held) {
+    warnings.emplace_back("held trace");
+    return std::nullopt;
+  }
+  if(prov.detector != "sample" && prov.detector != "rms") {
+    warnings.emplace_back("a noise density needs the RMS or sample detector" + (prov.detector.empty() ? std::string{} : ", not " + prov.detector));
+    return std::nullopt;
+  }
+  if(prov.device_trace_mode == "average") {
+    // No parameter says in which domain a device averages, so a device average has no known correction.
+    warnings.emplace_back("the device average has no averaging domain in the provenance");
+    return std::nullopt;
+  }
+  if(mode == TraceMode::average) {
+    return 0.0; // layer 2 averages in power
+  }
+  return prov.detector == "sample" ? log_average_correction : 0.0;
+}
+
+/** Returns why it is refused. */
+[[nodiscard]] std::optional<std::string> check_transducers(std::vector<TransducerSpec> const &chain);
+
+/** Returns why they are refused. */
+[[nodiscard]] std::optional<std::string> check_deembed(ExtensionSpec const &extension, std::vector<FixtureSpec> const &fixtures);
+
+/** Returns why it is refused. */
+[[nodiscard]] std::optional<std::string> check_measurement(MeasurementSpec const &spec);
+
+/**
+ * The transform for the header's `time_domain`; with the gate on, also the gated S of each complex channel, which replaces its data
+ * for every later step.
+ */
+[[nodiscard]] TimeDomainResult time_domain_of(device::Frame const &frame, TimeDomainSpec const &spec,
+                                              std::vector<std::optional<std::vector<std::complex<float>>>> &gated);
+
+// A point without a value has level -inf, which wins no search, and power NaN.
+struct Prepared {
+  Scale scale = Scale::plain;
+  std::vector<double> x;
+  std::vector<double> level;
+  std::vector<double> power;
+  double x_min = 0;
+  double x_max = 0;
+  double noise_bandwidth = 1; // RBW · ENBW ratio, the width the power of one point is in
+
+  [[nodiscard]] bool consistent() const { return level.size() == x.size() && power.size() == x.size() && x_min <= x_max && noise_bandwidth > 0; }
+};
+
+/** The period, repetition frequency and duty cycle need two bursts in the window. */
+void run_burst(MeasurementResult &out, Prepared const &prepared, Provenance const &prov, MeasurementSpec const &spec)
+    RFBENCH_PRE(prepared.consistent());
+
+/** A missing gate edge reads as the window's. */
+void run_gate(MeasurementResult &out, Prepared const &prepared, MeasurementSpec const &spec) RFBENCH_PRE(prepared.consistent());
+
+/** m = (Vmax − Vmin) / (Vmax + Vmin) of the voltage envelope. */
+void run_am(MeasurementResult &out, Prepared const &prepared) RFBENCH_PRE(prepared.consistent());
+
+/** A window of start and stop both 0 is the whole span. */
+void run_cable_loss(MeasurementResult &out, device::Frame const &frame, device::Channel const &channel, MeasurementSpec const &spec);
+
+// They need the RBW; the caller checked that it is there.
+void run_phase_noise(MeasurementResult &out, Prepared const &prepared, Provenance const &prov, TraceMode mode, MeasurementSpec const &spec)
+    RFBENCH_PRE(prepared.consistent());
+void run_sem(MeasurementResult &out, Prepared const &prepared, Provenance const &prov, MeasurementSpec const &spec)
+    RFBENCH_PRE(prepared.consistent());
+void run_spurious(MeasurementResult &out, Prepared const &prepared, Provenance const &prov, MeasurementSpec const &spec, double excursion)
+    RFBENCH_PRE(prepared.consistent());
+
+/** A marker on a memory is evaluated on that slot's frame, the others on the result's. */
+std::vector<Readout> evaluate_on_traces(Result const &result, std::vector<MarkerSpec> const &rules, device::Schema const &schema,
+                                        Memory const *memory, double excursion, std::vector<MarkerPlace> const &live_places,
+                                        DelayAperture const &aperture);
+
+} // namespace rfbench::measure
+
+#endif

@@ -1,0 +1,17 @@
+build/
+install/
+.cpm-cache/
+CMakeUserPresets.json
+.cache/
+__pycache__/
+*.pyc
+node_modules/
+# The RSA API's calibration cache, written to the working directory of the process that opens the RSA
+Tektronix/
+# Stryker's work and report directories
+webui/.stryker-tmp/
+webui/reports/
+# Local working directories of editors and agents
+.claude/
+.vscode/
+attic/

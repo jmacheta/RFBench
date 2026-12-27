@@ -1,0 +1,345 @@
+// A command line ends with `\r`; the reply is the echo, the output lines and the prompt `ch> `.
+
+#include "tinysa_internal.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <charconv>
+#include <chrono>
+#include <cmath>
+#include <format>
+#include <limits>
+#include <string>
+#include <string_view>
+#include <utility>
+
+namespace rfbench::plugins::tinysa {
+
+using namespace rfbench::device;
+
+namespace {
+
+constexpr auto first_reply_timeout = std::chrono::milliseconds(10000); // the first reply after a discarded trigger wait
+constexpr auto sync_deaf_after = std::chrono::milliseconds(2000);      // open: no prompt this long means a scan runs
+constexpr auto drain_gap = std::chrono::milliseconds(300);             // the drain ends when this long passes without input
+constexpr auto drain_cap = std::chrono::seconds(3);
+
+constexpr std::string_view spaces = " \t\r\n";
+
+} // namespace
+
+std::string_view trim(std::string_view text) {
+  auto const first = text.find_first_not_of(spaces);
+  if(first == std::string_view::npos) {
+    return {};
+  }
+  return text.substr(first, text.find_last_not_of(spaces) - first + 1);
+}
+
+std::string first_line(std::string_view text) {
+  auto const end = text.find('\n');
+  return std::string{trim(text.substr(0, end))};
+}
+
+namespace {
+
+// The number a text starts with, without its unit.
+std::optional<double> parse_number(std::string_view text) {
+  text = trim(text);
+  double value = 0;
+  auto const [ptr, ec] = std::from_chars(text.data(), text.data() + text.size(), value);
+  if(ec != std::errc{} || ptr == text.data() || !std::isfinite(value)) {
+    return std::nullopt;
+  }
+  return value;
+}
+
+} // namespace
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the text read and the line looked for in it, as find takes them
+std::optional<std::string_view> after_echo(std::string_view reply, std::string_view command) {
+  while(!reply.empty()) {
+    auto const end = reply.find('\n');
+    auto line = trim(reply.substr(0, end));
+    reply = end == std::string_view::npos ? std::string_view{} : reply.substr(end + 1);
+    if(auto const flushed = line.rfind('}'); flushed != std::string_view::npos) {
+      line = trim(line.substr(flushed + 1));
+    }
+    if(line == command) {
+      return reply;
+    }
+  }
+  return std::nullopt;
+}
+
+// `30kHz`, `4248 mV`, `1500 ms`, returned in SI units.
+std::optional<double> parse_with_unit(std::string_view text) {
+  text = trim(text);
+  double value = 0;
+  auto const [ptr, ec] = std::from_chars(text.data(), text.data() + text.size(), value);
+  if(ec != std::errc{} || ptr == text.data()) {
+    return std::nullopt;
+  }
+  std::string unit{trim(std::string_view{ptr, static_cast<std::size_t>(text.data() + text.size() - ptr)})};
+  std::ranges::transform(unit, unit.begin(), [](unsigned char byte) { return static_cast<char>(std::tolower(byte)); });
+  if(unit.empty() || unit == "hz" || unit == "s" || unit == "db") {
+    return value;
+  }
+  if(unit == "khz") {
+    return value * 1e3;
+  }
+  if(unit == "mhz") {
+    return value * 1e6;
+  }
+  if(unit == "ms") {
+    return value / 1e3;
+  }
+  if(unit == "mv") {
+    return value / 1e3;
+  }
+  return std::nullopt;
+}
+
+// The value line stands below the usage line.
+std::string_view value_line(std::string_view body) {
+  std::string_view last;
+  std::size_t start = 0;
+  while(start <= body.size()) {
+    auto const end = body.find('\n', start);
+    auto const line = trim(body.substr(start, end == std::string_view::npos ? std::string_view::npos : end - start));
+    if(!line.empty()) {
+      last = line;
+    }
+    if(end == std::string_view::npos) {
+      break;
+    }
+    start = end + 1;
+  }
+  return last;
+}
+
+// `<start> <stop> <points>`
+std::optional<std::array<double, 3>> parse_window(std::string_view text) {
+  std::array<double, 3> values{};
+  for(double &slot : values) {
+    text = trim(text);
+    auto const space = text.find(' ');
+    auto const number = parse_number(text.substr(0, space));
+    if(!number.has_value()) {
+      return std::nullopt;
+    }
+    slot = *number;
+    text = space == std::string_view::npos ? std::string_view{} : text.substr(space + 1);
+  }
+  constexpr double most_points = 65535;
+  if(values[0] > values[1] || values[2] < 1 || values[2] > most_points) {
+    return std::nullopt;
+  }
+  return values;
+}
+
+std::optional<std::pair<double, double>> parse_range(std::string_view text) {
+  text = trim(text);
+  auto const dots = text.find("..");
+  auto const blank = text.rfind(' ', dots);
+  if(dots == std::string_view::npos || blank == std::string_view::npos) {
+    return std::nullopt;
+  }
+  auto const low = parse_number(text.substr(blank + 1, dots - blank - 1));
+  auto const high = parse_number(text.substr(dots + 2));
+  if(!low.has_value() || !high.has_value() || *low >= *high) {
+    return std::nullopt;
+  }
+  return std::pair{*low, *high};
+}
+
+std::optional<std::array<double, 3>> parse_channels(std::string_view text) {
+  std::array<double, 3> values{};
+  for(double &slot : values) {
+    auto const colon = text.find(':');
+    if(colon == std::string_view::npos) {
+      return std::nullopt;
+    }
+    text = text.substr(colon + 1);
+    auto const number = parse_number(text.substr(0, text.find('\n')));
+    if(!number.has_value()) {
+      return std::nullopt;
+    }
+    slot = *number;
+  }
+  return values;
+}
+
+std::string format_hz(double frequency_hz) { return std::to_string(std::llround(frequency_hz)); }
+
+// `0.2`, `10`, `850`
+std::string format_khz(double rbw_hz) {
+  double const khz = rbw_hz / 1e3;
+  if(khz == std::floor(khz)) {
+    return std::to_string(static_cast<long long>(khz));
+  }
+  return std::format("{:.1f}", khz);
+}
+
+// Trailing zeros cut: `0.003`, `2.5`, `-20`.
+std::string format_plain(double value, int decimals) {
+  std::array<char, std::numeric_limits<double>::max_exponent10 + 16> buffer{};
+  auto const written = std::to_chars(buffer.data(), buffer.data() + buffer.size(), value, std::chars_format::fixed, decimals);
+  std::string text{buffer.data(), written.ptr};
+  while(text.ends_with('0')) {
+    text.pop_back();
+  }
+  if(text.ends_with('.')) {
+    text.pop_back();
+  }
+  return text;
+}
+
+Result<std::string> TinySaDevice::read_reply(std::string_view command, Progress &progress, std::chrono::milliseconds timeout) {
+  auto const start = std::chrono::steady_clock::now();
+  auto const deadline = start + timeout;
+  bool announced = false;
+  for(;;) {
+    if(auto const stop = progress.stop_requested(); stop == StopReason::close || stop == StopReason::cancel) {
+      return std::unexpected(Error{.code = Code::cancelled, .message = "tinysa: the call was ended before the prompt", .id = ""});
+    }
+    if(!announced && timeout >= scan_wait && std::chrono::steady_clock::now() >= start + sync_deaf_after) {
+      announced = true;
+      progress.busy_until(std::chrono::steady_clock::time_point::max(), "waiting for a running scan");
+    }
+    if(std::chrono::steady_clock::now() >= deadline) {
+      return std::unexpected(
+          Error{.code = Code::timeout, .message = "tinysa: the prompt did not come within " + std::to_string(timeout.count()) + " ms", .id = ""});
+    }
+    auto const got = stream->read_until(prompt, slice);
+    if(got.has_value()) {
+      std::string_view reply = *got;
+      if(reply.ends_with(prompt)) {
+        reply.remove_suffix(prompt.size());
+      }
+      if(auto const output = after_echo(reply, command); output.has_value()) {
+        if(announced) {
+          progress.not_busy();
+        }
+        return std::string{*output};
+      }
+      continue; // the late reply of an earlier command
+    }
+    if(got.error().status == transport::Status::timeout) {
+      continue; // the bytes read so far stay in the stream
+    }
+    return std::unexpected(to_device_error(got.error()));
+  }
+}
+
+Result<std::string> TinySaDevice::ask(std::string_view command, Progress &progress, std::chrono::milliseconds at_least) {
+  auto const written = stream->write(std::string{command} + "\r");
+  if(!written.has_value()) {
+    return std::unexpected(to_device_error(written.error()));
+  }
+  // The first reply after a discarded trigger wait takes seconds and carries the flushed `{}`.
+  auto const timeout = std::max(slow_reply ? first_reply_timeout : options.command_timeout, at_least);
+  slow_reply = false;
+  auto const output = read_reply(command, progress, timeout);
+  if(!output.has_value()) {
+    return std::unexpected(output.error());
+  }
+  std::string_view body = trim(*output);
+  // The scan an earlier session left behind prints the rest of its block, or an empty `{}`, ahead of the first answer.
+  if(auto const flushed = body.rfind('}'); flushed != std::string_view::npos && !body.starts_with("usage")) {
+    body = trim(body.substr(flushed + 1));
+  }
+  if(body == "?") {
+    return std::unexpected(device_error("the device does not know the command '" + std::string{command} + "'"));
+  }
+  return std::string{body};
+}
+
+// Until drain_gap passes without input, at most drain_cap.
+Result<void> TinySaDevice::drain_stale_input(Progress &progress) {
+  auto const start = std::chrono::steady_clock::now();
+  auto last = start;
+  for(;;) {
+    if(auto const stop = progress.stop_requested(); stop == StopReason::close || stop == StopReason::cancel) {
+      return std::unexpected(Error{.code = Code::cancelled, .message = "tinysa: the open was ended during the drain", .id = ""});
+    }
+    auto const now = std::chrono::steady_clock::now();
+    if(now - last >= drain_gap || now - start >= drain_cap) {
+      return {};
+    }
+    auto const got = stream->read_until(prompt, slice);
+    if(got.has_value()) {
+      last = std::chrono::steady_clock::now();
+    } else if(got.error().status == transport::Status::timeout) {
+      continue; // the bytes read stay for the `\r` read below
+    } else {
+      return std::unexpected(to_device_error(got.error()));
+    }
+  }
+}
+
+Result<void> TinySaDevice::sync_input(Progress &progress) {
+  if(auto const ok = drain_stale_input(progress); !ok.has_value()) {
+    return ok;
+  }
+  auto const written = stream->write(std::string{"\r"}); // no device command: the shell answers the empty line with `?`
+  if(!written.has_value()) {
+    return std::unexpected(to_device_error(written.error()));
+  }
+  // A running scan leaves the device deaf, so this waits up to scan_wait and announces busy.
+  auto const start = std::chrono::steady_clock::now();
+  auto waiting_for_scan = false;
+  for(;;) {
+    if(auto const stop = progress.stop_requested(); stop == StopReason::close || stop == StopReason::cancel) {
+      return std::unexpected(Error{.code = Code::cancelled, .message = "tinysa: the open was ended during the sync", .id = ""});
+    }
+    if(!waiting_for_scan && std::chrono::steady_clock::now() >= start + sync_deaf_after) {
+      waiting_for_scan = true;
+      progress.busy_until(std::chrono::steady_clock::time_point::max(), "waiting for a running scan");
+    }
+    if(std::chrono::steady_clock::now() >= start + scan_wait) {
+      return std::unexpected(Error{.code = Code::timeout, .message = "tinysa: no prompt within 10 min of opening", .id = ""});
+    }
+    auto const got = stream->read_until(prompt, slice);
+    if(got.has_value()) {
+      if(waiting_for_scan) {
+        progress.not_busy(); // the abandoned scan's output has been read
+      }
+      break;
+    }
+    if(got.error().status == transport::Status::timeout) {
+      continue;
+    }
+    return std::unexpected(to_device_error(got.error()));
+  }
+  if(auto const ok = drain_stale_input(progress); !ok.has_value()) {
+    return ok;
+  }
+  return {};
+}
+
+std::optional<std::array<double, 2>> parse_trace(std::string_view text) {
+  text = trim(text);
+  auto const colon = text.find(':');
+  if(colon == std::string_view::npos || !parse_number(text.substr(0, colon)).has_value()) {
+    return std::nullopt;
+  }
+  text = trim(text.substr(colon + 1));
+  auto const unit_end = text.find(' ');
+  if(unit_end == std::string_view::npos || trim(text.substr(0, unit_end)) != "dBm") {
+    return std::nullopt;
+  }
+  text = trim(text.substr(unit_end + 1));
+  auto const ref_end = text.find(' ');
+  auto const ref = parse_number(ref_end == std::string_view::npos ? text : text.substr(0, ref_end));
+  if(!ref.has_value()) {
+    return std::nullopt;
+  }
+  auto const scale = parse_number(trim(ref_end == std::string_view::npos ? std::string_view{} : text.substr(ref_end + 1)));
+  if(!scale.has_value()) {
+    return std::nullopt;
+  }
+  return std::array<double, 2>{{*ref, *scale}};
+}
+
+} // namespace rfbench::plugins::tinysa

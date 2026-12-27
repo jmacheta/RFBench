@@ -1,0 +1,472 @@
+{
+  "actions": [
+    {
+      "arguments": [],
+      "cancellable": true,
+      "description": "Runs for five seconds and reports pass.",
+      "group": "",
+      "id": "self_test",
+      "label": "Self test",
+      "long_running": true,
+      "prompt": "",
+      "results": [
+        {
+          "access": "read_write",
+          "allowed": [],
+          "auto_of": "",
+          "choices": [],
+          "columns": [],
+          "description": "",
+          "group": "",
+          "id": "result",
+          "label": "Result",
+          "log_scale": false,
+          "ranges": [],
+          "shapes_data": false,
+          "tag": "",
+          "type": "text",
+          "unit": ""
+        }
+      ],
+      "tag": ""
+    }
+  ],
+  "device_label": "Simulated analyzer (sim)",
+  "groups": [
+    {
+      "id": "iq",
+      "label": "IQ",
+      "parent": ""
+    },
+    {
+      "id": "tone",
+      "label": "Tone",
+      "parent": ""
+    }
+  ],
+  "parameters": [
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "analyzer",
+          "label": "Spectrum analyzer",
+          "tag_value": ""
+        },
+        {
+          "id": "generator",
+          "label": "Generator",
+          "tag_value": ""
+        },
+        {
+          "id": "iq",
+          "label": "IQ",
+          "tag_value": ""
+        },
+        {
+          "id": "dpx",
+          "label": "DPX",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "description": "What the device does; changing it changes the schema.",
+      "group": "",
+      "id": "mode",
+      "label": "Mode",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "device.mode",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "default_value": 100000000.0,
+      "description": "Center frequency of the received block.",
+      "group": "iq",
+      "id": "iq.center",
+      "label": "Center",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 6000000000.0,
+          "min": 0.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "iq.center",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [
+        1000000.0,
+        2000000.0,
+        4000000.0
+      ],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "default_value": 1000000.0,
+      "description": "Samples per second; requests are coerced to one of the allowed rates.",
+      "group": "iq",
+      "id": "iq.sample_rate",
+      "label": "Sample rate",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "iq.sample_rate",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "advanced": true,
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "default_value": 0,
+      "description": "Every n-th block skips one block of time and sets gap; 0 never.",
+      "group": "iq",
+      "id": "iq.overflow_every",
+      "label": "Overflow every",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 1000.0,
+          "min": 0.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": false,
+      "tag": "",
+      "type": "integer",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "none",
+          "label": "None",
+          "tag_value": "none"
+        },
+        {
+          "id": "am",
+          "label": "AM",
+          "tag_value": "am"
+        },
+        {
+          "id": "fm",
+          "label": "FM",
+          "tag_value": "fm"
+        },
+        {
+          "id": "pm",
+          "label": "PM",
+          "tag_value": "pm"
+        },
+        {
+          "id": "psk",
+          "label": "PSK",
+          "tag_value": "psk"
+        }
+      ],
+      "columns": [],
+      "description": "How the tone is modulated.",
+      "group": "tone",
+      "id": "tone.modulation",
+      "label": "Modulation",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "applies_when": {
+        "id": "tone.modulation",
+        "values": [
+          "am"
+        ]
+      },
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "A setting of the tone's modulation.",
+      "group": "tone",
+      "id": "tone.am.depth",
+      "label": "AM depth",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 100.0,
+          "min": 0.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": false,
+      "tag": "",
+      "type": "real",
+      "unit": "%"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "applies_when": {
+        "id": "tone.modulation",
+        "values": [
+          "am"
+        ]
+      },
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "A setting of the tone's modulation.",
+      "group": "tone",
+      "id": "tone.am.rate",
+      "label": "AM rate",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 1000000.0,
+          "min": 1.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": false,
+      "tag": "",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "applies_when": {
+        "id": "tone.modulation",
+        "values": [
+          "fm"
+        ]
+      },
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "A setting of the tone's modulation.",
+      "group": "tone",
+      "id": "tone.fm.deviation",
+      "label": "FM deviation",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 2000000.0,
+          "min": 0.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": false,
+      "tag": "",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "applies_when": {
+        "id": "tone.modulation",
+        "values": [
+          "fm"
+        ]
+      },
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "A setting of the tone's modulation.",
+      "group": "tone",
+      "id": "tone.fm.rate",
+      "label": "FM rate",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 1000000.0,
+          "min": 1.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": false,
+      "tag": "",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "applies_when": {
+        "id": "tone.modulation",
+        "values": [
+          "pm"
+        ]
+      },
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "A setting of the tone's modulation.",
+      "group": "tone",
+      "id": "tone.pm.deviation",
+      "label": "PM deviation",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 100.0,
+          "min": 0.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": false,
+      "tag": "",
+      "type": "real",
+      "unit": "rad"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "applies_when": {
+        "id": "tone.modulation",
+        "values": [
+          "pm"
+        ]
+      },
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "A setting of the tone's modulation.",
+      "group": "tone",
+      "id": "tone.pm.rate",
+      "label": "PM rate",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 1000000.0,
+          "min": 1.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": false,
+      "tag": "",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "applies_when": {
+        "id": "tone.modulation",
+        "values": [
+          "psk"
+        ]
+      },
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "A setting of the tone's modulation.",
+      "group": "tone",
+      "id": "tone.psk.symbol_rate",
+      "label": "Symbol rate",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 2000000.0,
+          "min": 1.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": false,
+      "tag": "",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "Frequency of the simulated tone.",
+      "group": "tone",
+      "id": "tone.frequency",
+      "label": "Tone frequency",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 6000000000.0,
+          "min": 0.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": false,
+      "tag": "",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "Level of the simulated tone.",
+      "group": "tone",
+      "id": "tone.level",
+      "label": "Tone level",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "real",
+      "unit": "dBm"
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "Noise floor: -174 dBm/Hz + 10 log10(RBW * ENBW) + a 10 dB noise figure.",
+      "group": "",
+      "id": "noise_floor",
+      "label": "Noise floor",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "real",
+      "unit": "dBm"
+    }
+  ],
+  "streams": [
+    {
+      "channels": [
+        "rx[1]"
+      ],
+      "group": "iq",
+      "id": "rx",
+      "kind": "iq",
+      "label": "IQ receiver"
+    }
+  ]
+}

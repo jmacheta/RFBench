@@ -1,0 +1,46 @@
+#ifndef RFBENCH_TRANSPORT_ANNOUNCE_HPP
+#define RFBENCH_TRANSPORT_ANNOUNCE_HPP
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+
+// The packets by which RFBench servers find each other: a query to a multicast group and to broadcast, and one answer
+// per server, sent back to where the query came from. Everything received is untrusted.
+
+namespace rfbench::transport {
+
+inline constexpr std::uint16_t discovery_port = 48650;
+inline constexpr std::uint32_t discovery_group = 0xEFFF5246; // 239.255.82.70
+// The query is longer than any answer, so that a forged sender gains nothing by it.
+inline constexpr std::size_t discovery_query_size = 80;
+inline constexpr std::size_t max_announced_name = 63;
+
+struct Announcement {
+  std::uint64_t instance = 0; // random per server process
+  std::uint16_t port = 0;     // of its HTTP server, not 0
+  std::string name;           // its host name: 1 to max_announced_name printable ASCII characters without blanks
+};
+
+[[nodiscard]] std::string discovery_query();
+[[nodiscard]] bool is_discovery_query(std::string_view packet);
+// The answer packet of an announcement whose fields are within their limits.
+[[nodiscard]] std::string encode_announcement(Announcement const &announcement);
+// The announcement of an answer packet; nullopt for anything that is not exactly one.
+[[nodiscard]] std::optional<Announcement> parse_announcement(std::string_view packet);
+
+// Where discovery goes: the local network, or one loopback port (tests).
+struct DiscoveryTarget {
+  bool lan = true;
+  std::uint32_t address = 0; // host byte order; loopback only
+  std::uint16_t port = discovery_port;
+};
+
+// The value of RFBENCH_DISCOVERY: "lan", or "127.x.x.x:<port>"; nullopt (no discovery) for anything else, "off" and unset.
+[[nodiscard]] std::optional<DiscoveryTarget> discovery_target(char const *value);
+
+} // namespace rfbench::transport
+
+#endif

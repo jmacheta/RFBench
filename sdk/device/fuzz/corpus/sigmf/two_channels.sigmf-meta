@@ -1,0 +1,1 @@
+{"global":{"core:datatype":"cf32_le","core:sample_rate":1000000,"core:num_channels":2,"rfbench:channels":[{"label":"RX1"},{"label":"RX2"}],"rfbench:complete":false},"captures":[{"core:sample_start":0,"core:frequency":100000000}],"annotations":[]}

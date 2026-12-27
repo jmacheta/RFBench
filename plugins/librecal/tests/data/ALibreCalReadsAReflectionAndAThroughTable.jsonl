@@ -1,0 +1,41 @@
+{"rfbench_serial_recording":1}
+{"t":2e-05,"dir":"tx","data":"*IDN?\r\n"}
+{"t":0.000465,"dir":"rx","data":"LibreCAL,LibreCAL,5mOUNssjiikA,0.3.0\r\n"}
+{"t":0.000559,"dir":"tx","data":":PORTS?\r\n"}
+{"t":0.001458,"dir":"rx","data":"4\r\n"}
+{"t":0.001511,"dir":"tx","data":":COEFF:LIST?\r\n"}
+{"t":0.002608,"dir":"rx","data":"FACTORY\r\n"}
+{"t":0.002948,"dir":"tx","data":":PORT? 1\r\n"}
+{"t":0.003586,"dir":"rx","data":"NONE\r\n"}
+{"t":0.003643,"dir":"tx","data":":PORT? 2\r\n"}
+{"t":0.004874,"dir":"rx","data":"NONE\r\n"}
+{"t":0.004927,"dir":"tx","data":":PORT? 3\r\n"}
+{"t":0.005697,"dir":"rx","data":"NONE\r\n"}
+{"t":0.005744,"dir":"tx","data":":PORT? 4\r\n"}
+{"t":0.006758,"dir":"rx","data":"NONE\r\n"}
+{"t":0.006808,"dir":"tx","data":":TEMP?\r\n"}
+{"t":0.007857,"dir":"rx","data":"35.008728\r\n"}
+{"t":0.007944,"dir":"tx","data":":TEMPerature:STABLE?\r\n"}
+{"t":0.008847,"dir":"rx","data":"TRUE\r\n"}
+{"t":0.008919,"dir":"tx","data":":HEATer:POWer?\r\n"}
+{"t":0.009946,"dir":"rx","data":"0.041634\r\n"}
+{"t":0.010106,"dir":"tx","data":":COEFF:NUM? FACTORY P1_OPEN\r\n"}
+{"t":0.200757,"dir":"rx","data":"3\r\n"}
+{"t":0.200868,"dir":"tx","data":":COEFF:GET? FACTORY P1_OPEN\r\n"}
+{"t":0.201677,"dir":"rx","data":"START\r\n"}
+{"t":0.212518,"dir":"rx","data":"! Automatically created by LibreCAL firmware\r\n"}
+{"t":0.212596,"dir":"rx","data":"# GHz S RI R 50.0\r\n"}
+{"t":0.212628,"dir":"rx","data":"0.000009 1.001068 -0.011124\r\n"}
+{"t":0.212657,"dir":"rx","data":"0.000010 1.000508 -0.010856\r\n"}
+{"t":0.387817,"dir":"rx","data":"8.500000 -0.030850 -0.634696\r\n"}
+{"t":0.387846,"dir":"rx","data":"END\r\n"}
+{"t":0.393678,"dir":"tx","data":":COEFF:NUM? FACTORY P12_THROUGH\r\n"}
+{"t":0.948402,"dir":"rx","data":"3\r\n"}
+{"t":0.948539,"dir":"tx","data":":COEFF:GET? FACTORY P12_THROUGH\r\n"}
+{"t":0.949617,"dir":"rx","data":"START\r\n"}
+{"t":0.960341,"dir":"rx","data":"! Automatically created by LibreCAL firmware\r\n"}
+{"t":0.960438,"dir":"rx","data":"# GHz S RI R 50.0\r\n"}
+{"t":0.960506,"dir":"rx","data":"0.000009 0.146413 -0.006063 0.853574 -0.002599 0.853284 -0.004773 0.145591 -0.007633\r\n"}
+{"t":0.960544,"dir":"rx","data":"0.000010 0.146226 -0.005655 0.853734 -0.002797 0.853205 -0.004595 0.145315 -0.006980\r\n"}
+{"t":1.476509,"dir":"rx","data":"8.500000 -0.090701 -0.017951 0.080031 -0.534841 0.075341 -0.535158 -0.079864 0.002494\r\n"}
+{"t":1.476541,"dir":"rx","data":"END\r\n"}

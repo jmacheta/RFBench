@@ -1,0 +1,359 @@
+{
+    "version": 8,
+    "configurePresets": [
+        {
+            "name": "common",
+            "hidden": true,
+            "generator": "Ninja Multi-Config",
+            "binaryDir": "${sourceDir}/build/${presetName}",
+            "installDir": "${sourceDir}/install/${presetName}",
+            "cacheVariables": {
+                "CMAKE_CONFIGURATION_TYPES": "Release;Debug",
+                "CMAKE_CROSS_CONFIGS": "all",
+                "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+                "CMAKE_CXX_SCAN_FOR_MODULES": "OFF",
+                "CMAKE_VERIFY_INTERFACE_HEADER_SETS": "ON",
+                "CMAKE_CXX_FLAGS_DEBUG": "-g -D_GLIBCXX_ASSERTIONS -fstack-protector-strong -ftrivial-auto-var-init=pattern"
+            },
+            "environment": {
+                "CFLAGS": "-Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion",
+                "CXXFLAGS": "-Wall -Wextra -Wpedantic -Wunused-parameter -Winit-self -Wcast-align -Wconversion -Wnull-dereference -Wduplicated-cond -Wsign-conversion -Wlogical-op -Wno-psabi",
+                "CPM_SOURCE_CACHE": "${sourceDir}/.cpm-cache",
+                "CPM_USE_NAMED_CACHE_DIRECTORIES": "ON"
+            }
+        },
+        {
+            "name": "native-linux",
+            "displayName": "Linux native",
+            "description": "Native Linux build: the SDK, the plugins, the server and the unit tests",
+            "inherits": "common",
+            "cacheVariables": {
+                "CMAKE_CXX_COMPILER": "g++",
+                "CMAKE_C_COMPILER": "gcc"
+            }
+        },
+        {
+            "name": "native-linux-asan",
+            "displayName": "[Sanitize] Linux native (ASan+UBSan)",
+            "description": "Unit tests instrumented with AddressSanitizer and UndefinedBehaviorSanitizer",
+            "inherits": "native-linux",
+            "cacheVariables": {
+                "CMAKE_CXX_FLAGS": "-fsanitize=address,undefined -fno-sanitize-recover=all -g -O1",
+                "CMAKE_EXE_LINKER_FLAGS": "-fsanitize=address,undefined",
+                "CMAKE_C_FLAGS": "-fsanitize=address,undefined -fno-sanitize-recover=all -g -O1",
+                "CMAKE_SHARED_LINKER_FLAGS": "-fsanitize=address,undefined",
+                "CMAKE_MODULE_LINKER_FLAGS": "-fsanitize=address,undefined",
+                "RFBENCH_WEBUI": "OFF"
+            }
+        },
+        {
+            "name": "native-linux-tsan",
+            "displayName": "[Sanitize] Linux native (TSan)",
+            "description": "Unit tests instrumented with ThreadSanitizer",
+            "inherits": "native-linux",
+            "cacheVariables": {
+                "CMAKE_CXX_FLAGS": "-fsanitize=thread -g -O1",
+                "CMAKE_EXE_LINKER_FLAGS": "-fsanitize=thread",
+                "CMAKE_C_FLAGS": "-fsanitize=thread -g -O1",
+                "CMAKE_SHARED_LINKER_FLAGS": "-fsanitize=thread",
+                "CMAKE_MODULE_LINKER_FLAGS": "-fsanitize=thread",
+                "RFBENCH_WEBUI": "OFF"
+            }
+        },
+        {
+            "name": "native-linux-coverage",
+            "displayName": "[Coverage] Linux native (gcov)",
+            "description": "Unit tests instrumented for gcov; the report is made with gcovr",
+            "inherits": "native-linux",
+            "cacheVariables": {
+                "CMAKE_CXX_FLAGS": "--coverage -fprofile-update=atomic -g -O0",
+                "CMAKE_EXE_LINKER_FLAGS": "--coverage",
+                "CMAKE_C_FLAGS": "--coverage -fprofile-update=atomic -g -O0",
+                "CMAKE_SHARED_LINKER_FLAGS": "--coverage",
+                "CMAKE_MODULE_LINKER_FLAGS": "--coverage",
+                "RFBENCH_WEBUI": "OFF"
+            }
+        },
+        {
+            "name": "native-linux-fuzz",
+            "displayName": "[Fuzz] Linux native (clang, libFuzzer, ASan+UBSan)",
+            "description": "clang 21: the fuzz targets (fuzz/) as libFuzzer executables, the libraries with AddressSanitizer and UndefinedBehaviorSanitizer",
+            "inherits": "native-linux",
+            "cacheVariables": {
+                "CMAKE_CXX_COMPILER": "clang++-21",
+                "CMAKE_C_COMPILER": "clang-21",
+                "CMAKE_CXX_FLAGS": "-fsanitize=fuzzer-no-link,address,undefined -fno-sanitize-recover=undefined -g -O1",
+                "CMAKE_EXE_LINKER_FLAGS": "-fsanitize=address,undefined",
+                "CMAKE_C_FLAGS": "-fsanitize=fuzzer-no-link,address,undefined -fno-sanitize-recover=undefined -g -O1",
+                "CMAKE_SHARED_LINKER_FLAGS": "-fsanitize=address,undefined",
+                "CMAKE_MODULE_LINKER_FLAGS": "-fsanitize=address,undefined",
+                "RFBENCH_WEBUI": "OFF",
+                "RFBENCH_FUZZ": "ON"
+            }
+        },
+        {
+            "name": "native-windows",
+            "displayName": "Windows native (MSVC)",
+            "description": "Windows x64 with Visual Studio's compiler, from its developer prompt",
+            "inherits": "common",
+            "cacheVariables": {
+                "CMAKE_CXX_FLAGS_DEBUG": "/Ob0 /Od /RTC1",
+                "CMAKE_MSVC_DEBUG_INFORMATION_FORMAT": "Embedded",
+                "CMAKE_POLICY_DEFAULT_CMP0141": "NEW"
+            },
+            "environment": {
+                "CC": "cl",
+                "CXX": "cl",
+                "CFLAGS": "/W4 /utf-8",
+                "CXXFLAGS": "/W4 /permissive- /utf-8 /EHsc /Zc:__cplusplus /bigobj"
+            }
+        },
+        {
+            "name": "cross-windows",
+            "displayName": "Windows cross (MSVC under Wine)",
+            "description": "Windows x64 built on Linux with msvc-wine; the tests run under Wine",
+            "inherits": "native-windows",
+            "toolchainFile": "${sourceDir}/cmake/toolchains/msvc-wine.cmake"
+        }
+    ],
+    "buildPresets": [
+        {
+            "name": "native-windows-debug",
+            "displayName": "all [Debug]",
+            "configurePreset": "native-windows",
+            "configuration": "Debug"
+        },
+        {
+            "name": "native-windows-release",
+            "displayName": "all [Release]",
+            "configurePreset": "native-windows",
+            "configuration": "Release"
+        },
+        {
+            "name": "cross-windows-debug",
+            "displayName": "all [Debug]",
+            "configurePreset": "cross-windows",
+            "configuration": "Debug"
+        },
+        {
+            "name": "cross-windows-release",
+            "displayName": "all [Release]",
+            "configurePreset": "cross-windows",
+            "configuration": "Release"
+        },
+        {
+            "name": "native-linux-debug",
+            "displayName": "all [Debug]",
+            "configurePreset": "native-linux",
+            "configuration": "Debug"
+        },
+        {
+            "name": "native-linux-release",
+            "displayName": "all [Release]",
+            "configurePreset": "native-linux",
+            "configuration": "Release"
+        },
+        {
+            "name": "native-linux-asan-debug",
+            "displayName": "all [Debug]",
+            "configurePreset": "native-linux-asan",
+            "configuration": "Debug"
+        },
+        {
+            "name": "native-linux-tsan-debug",
+            "displayName": "all [Debug]",
+            "configurePreset": "native-linux-tsan",
+            "configuration": "Debug"
+        },
+        {
+            "name": "native-linux-coverage-debug",
+            "displayName": "all [Debug]",
+            "configurePreset": "native-linux-coverage",
+            "configuration": "Debug"
+        },
+        {
+            "name": "native-linux-fuzz-debug",
+            "displayName": "all [Debug]",
+            "configurePreset": "native-linux-fuzz",
+            "configuration": "Debug"
+        }
+    ],
+    "testPresets": [
+        {
+            "name": "native-windows",
+            "displayName": "Run Tests [Debug]",
+            "configurePreset": "native-windows",
+            "configuration": "Debug",
+            "output": {
+                "outputOnFailure": true
+            },
+            "execution": {
+                "noTestsAction": "error"
+            }
+        },
+        {
+            "name": "cross-windows",
+            "displayName": "Run Tests [Debug]",
+            "configurePreset": "cross-windows",
+            "configuration": "Debug",
+            "output": {
+                "outputOnFailure": true
+            },
+            "execution": {
+                "noTestsAction": "error"
+            }
+        },
+        {
+            "name": "native-linux",
+            "displayName": "Run Tests [Debug]",
+            "configurePreset": "native-linux",
+            "configuration": "Debug",
+            "output": {
+                "outputOnFailure": true
+            },
+            "execution": {
+                "noTestsAction": "error",
+                "stopOnFailure": true
+            }
+        },
+        {
+            "name": "native-linux-asan",
+            "displayName": "Run Tests [Debug, ASan+UBSan]",
+            "configurePreset": "native-linux-asan",
+            "configuration": "Debug",
+            "output": {
+                "outputOnFailure": true
+            },
+            "execution": {
+                "noTestsAction": "error",
+                "stopOnFailure": true
+            }
+        },
+        {
+            "name": "native-linux-coverage",
+            "displayName": "Run Tests [Debug, gcov]",
+            "configurePreset": "native-linux-coverage",
+            "configuration": "Debug",
+            "output": {
+                "outputOnFailure": true
+            },
+            "filter": {
+                "exclude": {
+                    "name": "AProcessorKeepsUpWithALargeTraceAtFrameRate"
+                }
+            },
+            "execution": {
+                "noTestsAction": "error",
+                "stopOnFailure": true
+            }
+        },
+        {
+            "name": "native-linux-tsan",
+            "displayName": "Run Tests [Debug, TSan]",
+            "configurePreset": "native-linux-tsan",
+            "configuration": "Debug",
+            "environment": {
+                "TSAN_OPTIONS": "suppressions=${sourceDir}/cmake/tsan-suppressions.txt"
+            },
+            "output": {
+                "outputOnFailure": true
+            },
+            "execution": {
+                "noTestsAction": "error",
+                "stopOnFailure": true
+            }
+        }
+    ],
+    "workflowPresets": [
+        {
+            "name": "cross-windows",
+            "displayName": "Windows cross: configure, build [Debug], test under Wine",
+            "steps": [
+                {
+                    "type": "configure",
+                    "name": "cross-windows"
+                },
+                {
+                    "type": "build",
+                    "name": "cross-windows-debug"
+                },
+                {
+                    "type": "test",
+                    "name": "cross-windows"
+                }
+            ]
+        },
+        {
+            "name": "native-windows",
+            "displayName": "Windows: configure, build [Debug], test",
+            "steps": [
+                {
+                    "type": "configure",
+                    "name": "native-windows"
+                },
+                {
+                    "type": "build",
+                    "name": "native-windows-debug"
+                },
+                {
+                    "type": "test",
+                    "name": "native-windows"
+                }
+            ]
+        },
+        {
+            "name": "native-linux",
+            "displayName": "Linux native: configure, build [Debug], test",
+            "steps": [
+                {
+                    "type": "configure",
+                    "name": "native-linux"
+                },
+                {
+                    "type": "build",
+                    "name": "native-linux-debug"
+                },
+                {
+                    "type": "test",
+                    "name": "native-linux"
+                }
+            ]
+        },
+        {
+            "name": "native-linux-asan",
+            "displayName": "ASan+UBSan: configure, build, test",
+            "steps": [
+                {
+                    "type": "configure",
+                    "name": "native-linux-asan"
+                },
+                {
+                    "type": "build",
+                    "name": "native-linux-asan-debug"
+                },
+                {
+                    "type": "test",
+                    "name": "native-linux-asan"
+                }
+            ]
+        },
+        {
+            "name": "native-linux-tsan",
+            "displayName": "TSan: configure, build, test",
+            "steps": [
+                {
+                    "type": "configure",
+                    "name": "native-linux-tsan"
+                },
+                {
+                    "type": "build",
+                    "name": "native-linux-tsan-debug"
+                },
+                {
+                    "type": "test",
+                    "name": "native-linux-tsan"
+                }
+            ]
+        }
+    ]
+}

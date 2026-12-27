@@ -1,0 +1,182 @@
+#ifndef RFBENCH_DEVICE_HELPERS_HPP
+#define RFBENCH_DEVICE_HELPERS_HPP
+
+#include <filesystem>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+
+#include "rfbench/device/device.hpp"
+#include "rfbench/transport/contract.hpp"
+
+// Lookups, value conversions, parameter builders and the check of a written value, for plugins and the core.
+
+namespace rfbench::device {
+
+/**
+ * Finds a parameter by its id.
+ *
+ * @param parameters a schema's parameters, or an action's arguments or results
+ * @param id the id
+ *
+ * @return the parameter, or nullptr
+ */
+[[nodiscard]] Parameter const *find_parameter(std::span<Parameter const> parameters, std::string_view id);
+
+/**
+ * Finds the first parameter that carries a semantic tag.
+ *
+ * @param parameters the parameters to search
+ * @param tag the tag; "" finds nothing
+ *
+ * @return the parameter, or nullptr
+ */
+[[nodiscard]] Parameter const *find_tagged(std::span<Parameter const> parameters, std::string_view tag);
+
+/**
+ * Finds the value of an id.
+ *
+ * @param values the values
+ * @param id the id
+ *
+ * @return the value inside `values`, or nullptr
+ */
+[[nodiscard]] Value const *find_value(Values const &values, std::string_view id);
+
+/**
+ * The number a value holds; NaN and the infinities are numbers here.
+ *
+ * @param value the value
+ *
+ * @return the double or the int64 as a double, or nothing for the other alternatives
+ */
+[[nodiscard]] std::optional<double> as_number(Value const &value);
+
+/**
+ * Tells whether a value did not change: the same alternative with the same content, NaN equal to NaN.
+ *
+ * @param left the first value
+ * @param right the second value
+ *
+ * @return true when they are the same
+ */
+[[nodiscard]] bool same_value(Value const &left, Value const &right);
+
+/**
+ * Tells whether an id is one of the sweep window: sweep.start, .stop, .center or .span.
+ *
+ * @param id the id
+ *
+ * @return true for the four
+ */
+[[nodiscard]] bool is_window_id(std::string_view id);
+
+/**
+ * The sweep window a written center gives inside a device's frequency range. A center inside the range is kept, and a
+ * span that does not fit around it narrows on both sides; a center at or beyond an end of the range keeps the span and
+ * moves to the nearest place that holds it, so that a mistyped center never leaves an empty window.
+ *
+ * @param center the written center
+ * @param span the span held now, 0 or more
+ * @param low the lower end of the range
+ * @param high the upper end of the range
+ *
+ * @return the start and the stop, both inside the range
+ */
+[[nodiscard]] std::pair<double, double> window_around(double center, double span, double const low, double const high)
+    RFBENCH_PRE(span >= 0 && low <= high) RFBENCH_POST(window : low <= window.first && window.first <= window.second && window.second <= high);
+
+/**
+ * Builds a read-write parameter; the fields not named here keep their defaults.
+ *
+ * @param id the id
+ * @param label the UI label
+ * @param type the value form
+ * @param unit the SI symbol
+ * @param tag the semantic tag
+ * @param shapes_data whether a change alters measured data
+ *
+ * @return the parameter
+ */
+[[nodiscard]] Parameter param(std::string_view id, std::string_view label, Type type, std::string unit = {}, std::string tag = {},
+                              bool shapes_data = false);
+
+/**
+ * Makes a parameter read-only and describes it.
+ *
+ * @param parameter the parameter
+ * @param description its description
+ *
+ * @return the parameter
+ */
+[[nodiscard]] Parameter read_only(Parameter parameter, std::string description);
+
+/**
+ * Describes a parameter.
+ *
+ * @param parameter the parameter
+ * @param description its description
+ *
+ * @return the parameter
+ */
+[[nodiscard]] Parameter described(Parameter parameter, std::string description);
+
+// One expert setting of a schema and, where the plugin knows it, the value it holds while nothing is set up.
+struct Advanced {
+  std::string_view id;
+  std::optional<Value> default_value = {};
+};
+
+/**
+ * Marks the expert settings of a schema; an id the parameters do not hold is left out.
+ *
+ * @param parameters the parameters to mark
+ * @param settings the expert settings
+ */
+void mark_advanced(std::span<Parameter> parameters, std::span<Advanced const> settings);
+
+/**
+ * Gives parameters the value a preset sets. A number is clamped into the parameter's ranges; an id the parameters do not hold
+ * and a choice they do not have are left out.
+ *
+ * @param parameters the parameters
+ * @param defaults the values
+ */
+void set_defaults(std::span<Parameter> parameters, Values const &defaults);
+
+/**
+ * What a preset writes: the outputs first, then the values, then the "auto" switches. A value whose switch goes on is left out,
+ * because writing it would switch the automatic off.
+ *
+ * @param schema the schema of the current mode
+ *
+ * @return the changes, for one write
+ */
+[[nodiscard]] Values preset_values(Schema const &schema);
+
+/**
+ * Checks one entry of a write against the schema: the id, the access, the type, a finite number and a known choice.
+ * Ranges are not checked: an out-of-range number is coerced, not refused.
+ *
+ * @param parameters the parameters of the current schema
+ * @param id the id written
+ * @param value the value written
+ *
+ * @return why the entry is rejected ("unknown parameter", "read-only", ...), or nothing when it passes
+ */
+[[nodiscard]] std::optional<std::string> check_change(std::span<Parameter const> parameters, std::string_view id, Value const &value);
+
+/**
+ * The writable per-user directory $XDG_DATA_HOME/rfbench/<name> (~/.local/share/rfbench/<name>, on Windows
+ * %LOCALAPPDATA%\rfbench\<name>), created when missing.
+ *
+ * @param name the subdirectory
+ *
+ * @return the directory
+ */
+[[nodiscard]] std::filesystem::path user_data_directory(std::string_view name);
+
+} // namespace rfbench::device
+
+#endif

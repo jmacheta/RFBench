@@ -1,0 +1,1 @@
+{"id":5,"method":"device.read","params":{"device":"d1","ids":[],"refresh":true}}
