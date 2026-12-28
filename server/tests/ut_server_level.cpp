@@ -338,9 +338,9 @@ TEST_F(LevelTest, TheInputNeverGetsMoreThanTheLimit) {
   EXPECT_EQ(std::ranges::max(levels), -5);
 
   // The operator says the generator is higher than asked.
-  std::string const loud = ok("calibration.level.run", request({{"generator", "manual"}})).value("operation", std::string{});
-  json const refused = done(loud, [&](json const &asked) {
-    json params{{"device", sdr}, {"operation", loud}};
+  std::string const far = ok("calibration.level.run", request({{"generator", "manual"}})).value("operation", std::string{});
+  json const refused = done(far, [&](json const &asked) {
+    json params{{"device", sdr}, {"operation", far}};
     if(asked["output"] == true) {
       params["level_dbm"] = 10;
     }
@@ -386,6 +386,81 @@ TEST_F(LevelTest, AClientThatLeavesEndsItsRunWithTheOutputOff) {
   }
   ASSERT_LT(std::chrono::steady_clock::now(), end) << "the run went on without its client";
   expect_as_before();
+}
+
+TEST_F(LevelTest, AResponseStepsTheGeneratorAndReadsTheReceiver) {
+  bench();
+  auto const respond = [&](json const &more) {
+    json params{{"device", sdr}, {"generator", generator}, {"settle_ms", 20}};
+    params.update(more);
+    return done(ok("response.run", std::move(params)).value("operation", std::string{}));
+  };
+  json const end = respond({{"start", 1e8}, {"stop", 1e9}, {"points", 3}, {"log", true}, {"level_dbm", -40}});
+  ASSERT_TRUE(end.contains("result")) << end.dump();
+  json const &result = end["result"];
+  EXPECT_EQ(result["unit"], "dBFS");
+  EXPECT_LT(result["floor"], -60);
+  ASSERT_EQ(result["points"].size(), 3U);
+  for(json const &point : result["points"]) {
+    double const at_input = point["in"].get<double>() - cable_loss_db;
+    EXPECT_NEAR(point["out"].get<double>(), at_input - k_of(point["x"].get<double>()), 0.5) << point.dump();
+    EXPECT_TRUE(point["flags"].empty()) << point.dump();
+  }
+  EXPECT_NEAR(result["points"][1]["x"].get<double>(), std::sqrt(1e17), 1);
+  EXPECT_TRUE(result["compression"].is_null());
+  expect_as_before();
+}
+
+TEST_F(LevelTest, AResponseOverTheLevelFindsWhereTheReceiverCompresses) {
+  bench();
+  write(sdr, json::array({json::array({"gain.lna", 40})})); // full scale at the input is below what the generator gives
+  json const end = done(ok("response.run", {{"device", sdr},
+                                            {"generator", generator},
+                                            {"settle_ms", 20},
+                                            {"sweep", "level"},
+                                            {"frequency_hz", 1e8},
+                                            {"start", -60},
+                                            {"stop", -12},
+                                            {"points", 25}})
+                            .value("operation", std::string{}));
+  ASSERT_TRUE(end.contains("result")) << end.dump();
+  json const &result = end["result"];
+  ASSERT_TRUE(result["compression"].is_object()) << result.dump();
+  EXPECT_NEAR(result["compression"]["out"].get<double>(), 0, 1.5); // it clips at full scale
+  EXPECT_TRUE(std::ranges::contains(result["points"].back()["flags"], json("overload")));
+}
+
+TEST_F(LevelTest, AResponseReadsASweptReceiverAndRefusesWhatIsNone) {
+  bench();
+  std::string const analyzer = open("sim:analyzer?speed=20&seed=2");
+  json const params{{"device", analyzer}, {"generator", generator}, {"settle_ms", 0}, {"start", 2e8}, {"stop", 3e8},
+                    {"points", 2},        {"level_dbm", -30}};
+  json const before = value(analyzer, "sweep.start");
+  json const end = done(ok("response.run", params).value("operation", std::string{}));
+  ASSERT_TRUE(end.contains("result")) << end.dump();
+  EXPECT_EQ(end["result"]["unit"], "dBm");
+  EXPECT_EQ(end["result"]["points"].size(), 2U);
+  EXPECT_EQ(value(analyzer, "sweep.start"), before);
+  auto const refused = [&](json const &more) {
+    json changed = params;
+    changed.update(more);
+    return code_of(call("response.run", std::move(changed)));
+  };
+  EXPECT_EQ(refused({{"generator", analyzer}}), "unsupported");
+  EXPECT_EQ(refused({{"generator", "none"}}), "no_such_device");
+  EXPECT_EQ(refused({{"start", 3e8}}), "bad_request");
+  EXPECT_EQ(refused({{"points", 1}}), "bad_request");
+  EXPECT_EQ(refused({{"level_dbm", nullptr}}), "bad_request");
+  EXPECT_EQ(refused({{"sweep", "time"}}), "bad_request");
+  json const far = done(ok("response.run",
+                           [&] {
+                             json changed = params;
+                             changed["stop"] = 1e12;
+                             return changed;
+                           }())
+                            .value("operation", std::string{}));
+  ASSERT_TRUE(far.contains("error")) << far.dump();
+  EXPECT_EQ(far["error"]["code"], "invalid_argument") << far.dump();
 }
 
 TEST_F(LevelTest, ALostReceiverEndsTheRunWithTheOutputOff) {

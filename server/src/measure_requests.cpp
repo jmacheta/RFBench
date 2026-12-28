@@ -126,7 +126,9 @@ Parsed<void> DeviceManager::Impl::MeasureRequest::store(measure::Settings settin
   if(auto why = measure::check(settings, stream.channels, last_window(entry.last_frames, stream.id)); why.has_value()) {
     return std::unexpected(std::move(*why));
   }
-  bool const active = measure::active(settings);
+  // a memory is stored and loaded for the trace's source
+  bool const active = measure::active(settings) || !std::ranges::equal(settings.traces, measure::default_traces(stream.channels), {},
+                                                                       &measure::TraceSpec::source, &measure::TraceSpec::source);
   if(keep == Keep::drop_when_inactive && !active) {
     entry.measures.erase(key);
   } else if(auto const held = entry.measures.find(key); held != entry.measures.end()) {

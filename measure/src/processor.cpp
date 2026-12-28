@@ -179,19 +179,48 @@ bool reference_outdated(device::Values const &stored, device::Values const &live
   });
 }
 
-/** `frame` is the one before the trace math. */
-std::expected<device::Channel const *, std::string> math_target(TraceMath const &math, device::Frame const &frame, Positions const &positions,
-                                                                Memory const *memory) {
+/** A file's points at the frame's frequencies, linear in real and imaginary part; NaN outside them. */
+std::expected<device::Channel, std::string> resampled(device::Frame const &file, device::Axis const &axis) {
+  device::Channel out = file.channels.front();
+  auto *const values = std::get_if<std::vector<std::complex<float>>>(&out.data);
+  if(values == nullptr || file.x.unit != axis.unit) {
+    return std::unexpected("the memory's x axis does not match the frame's");
+  }
+  auto const from = x_values(file.x, values->size());
+  auto const wanted = x_values(axis, axis_points(axis));
+  std::vector<std::complex<float>> moved(wanted.size(), {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::quiet_NaN()});
+  constexpr double edge = 1e-9; // the text of a file rounds its frequencies
+  for(auto [index, value] : enumerate(moved)) {
+    double const freq = wanted[static_cast<std::size_t>(index)];
+    if(freq < from.front() * (1 - edge) || freq > from.back() * (1 + edge)) {
+      continue;
+    }
+    auto const above = static_cast<std::size_t>(std::ranges::lower_bound(from, freq) - from.begin());
+    std::size_t const right = std::min(above, from.size() - 1);
+    std::size_t const left = right == 0 ? 0 : right - 1;
+    double const share = right == left ? 0 : std::min((freq - from[left]) / (from[right] - from[left]), 1.0);
+    value = (*values)[left] + (((*values)[right] - (*values)[left]) * static_cast<float>(share));
+  }
+  *values = std::move(moved);
+  return out;
+}
+
+/** `frame` is the one before the trace math; the target lives as long as it and the memory. */
+std::expected<std::shared_ptr<device::Channel const>, std::string> math_target(TraceMath const &math, device::Frame const &frame,
+                                                                               Positions const &positions, Memory const *memory) {
   if(math.memory == 0) {
     auto const delivered = positions[math.trace];
     if(!delivered.has_value()) {
       return std::unexpected("trace " + std::to_string(math.trace + 1) + " delivers no channel");
     }
-    return &frame.channels[*delivered];
+    return std::shared_ptr<device::Channel const>{std::shared_ptr<void>{}, &frame.channels[*delivered]};
   }
   device::Frame const *const stored = memory != nullptr ? memory->slots[math.trace][math.memory - 1U].frame.get() : nullptr;
   if(stored == nullptr) {
     return std::unexpected("trace " + std::to_string(math.trace + 1) + " has no memory " + std::to_string(math.memory));
+  }
+  if(device::find_value(stored->provenance, touchstone_file) != nullptr) {
+    return resampled(*stored, frame.x).transform([](device::Channel channel) { return std::make_shared<device::Channel const>(std::move(channel)); });
   }
   if(!same_axis(stored->x, frame.x)) {
     return std::unexpected("the memory's x axis does not match the frame's");
@@ -199,7 +228,7 @@ std::expected<device::Channel const *, std::string> math_target(TraceMath const 
   if(reference_outdated(stored->provenance, frame.provenance)) {
     return std::unexpected("the settings changed since the reference was stored with the output on");
   }
-  return &stored->channels.front();
+  return std::shared_ptr<device::Channel const>{std::shared_ptr<void>{}, &stored->channels.front()};
 }
 
 /** The mean of the h points either side, clipped to the trace: h = round(percent / 100 · (count − 1) / 2). */

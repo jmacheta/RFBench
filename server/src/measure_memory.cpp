@@ -1,14 +1,18 @@
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <complex>
 #include <format>
 #include <limits>
 
 #include "measure_requests_internal.hpp"
+#include "rfbench/measure/deembed.hpp"
+#include "rfbench/measure/formats.hpp"
 
 namespace rfbench::server {
 namespace {
 
+constexpr std::array<std::string_view, 4> s_parameters{"s11", "s21", "s12", "s22"}; // as FixturePoint::s
 constexpr char const *delay_refusal = "the file's delay is not an array of arrays";
 
 struct Place {
@@ -175,6 +179,41 @@ Parsed<nlohmann::json> memory_reply(measure::Memory &memories, Place place, std:
   return file_reply(*file);
 }
 
+/** The parameter of the trace out of a file of one or two ports; the frame has the stream's id. */
+Parsed<device::Frame> touchstone_frame(std::string const &text, device::Stream const &stream, device::Id const &source) {
+  device::Id const &wanted = source.empty() ? stream.channels.front() : source;
+  auto const found = std::ranges::find(s_parameters, std::string_view{wanted}); // NOLINT(readability-qualified-auto): an iterator, a class with MSVC
+  if(found == s_parameters.end()) {
+    return std::unexpected("a Touchstone file has no " + wanted);
+  }
+  auto which = static_cast<std::size_t>(found - s_parameters.begin());
+  auto points = measure::parse_touchstone(text, 2);
+  if(!points.has_value()) {
+    if(auto one = measure::parse_touchstone(text, 1); one.has_value()) {
+      if(which == 1 || which == 2) {
+        return std::unexpected("the file has one port and no " + wanted);
+      }
+      which = 0;
+      points = std::move(one);
+    }
+  }
+  if(!points.has_value()) {
+    return std::unexpected(points.error());
+  }
+  std::vector<double> freqs;
+  std::vector<std::complex<float>> values;
+  for(auto const &point : *points) {
+    freqs.push_back(point.f);
+    values.emplace_back(point.s[which]);
+  }
+  device::Frame frame;
+  frame.stream = stream.id;
+  frame.x = device::Axis{.points = std::move(freqs), .unit = "Hz"};
+  frame.channels.push_back(device::Channel{.id = wanted, .unit = "", .data = std::move(values)});
+  frame.provenance.emplace_back(measure::touchstone_file, device::Value{true});
+  return frame;
+}
+
 measure::Memory::Slot slot_of_channel(device::Frame frame, std::vector<std::vector<double>> delay, std::size_t channel, measure::TraceMode mode) {
   frame.channels = std::vector<device::Channel>{std::move(frame.channels[channel])};
   measure::Memory::Slot slot;
@@ -246,6 +285,17 @@ DeviceManager::Impl::MeasureRequest::Reply DeviceManager::Impl::MeasureRequest::
     return std::unexpected(bytes.error());
   }
   auto const text = to_string(*bytes);
+  // a frame message begins with the length of its header, its fourth byte is 0
+  if(text.size() > 3 && text[3] != '\0' && std::ranges::contains(s_parameters, std::string_view{stream.channels.front()})) {
+    auto frame = touchstone_frame(text, stream, current().traces[place->trace].source);
+    if(!frame.has_value()) {
+      return std::unexpected(frame.error());
+    }
+    auto delay = measure::group_delay(frame->channels.front(), std::get<std::vector<double>>(frame->x.points), current().delay_aperture);
+    auto &memory = entry.memories[key];
+    place->in(memory) = slot_of_channel(std::move(*frame), {std::move(delay)}, 0, measure::TraceMode::clear_write);
+    return memory_reply(memory, *place, entry.id);
+  }
   auto decoded = device::decode_frame(text);
   if(!decoded.has_value()) {
     return std::unexpected(decoded.error().message);

@@ -117,11 +117,13 @@ std::optional<std::string> parse_transmitter_fields(Fields const &json, measure:
 Parsed<measure::MeasurementSpec> parse_measurement(Fields const &json) {
   measure::MeasurementSpec spec;
   constexpr char const *no_measurement =
-      "measurement is not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate, am, cable_loss, phase_noise, sem or spurious";
+      "measurement is not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate, am, cable_loss, phase_noise, sem, "
+      "spurious, compression or noise_figure";
   if(!json.is_object() || !read_string(json, "id", spec.id) || !read_string(json, "mode", spec.mode) || !read_number(json, "start", spec.start) ||
      !read_number(json, "stop", spec.stop) || !read_number(json, "percent", spec.percent) || !read_number(json, "db_down", spec.db_down) ||
      !read_number(json, "db", spec.db) || !read_number(json, "noise_offset", spec.noise_offset) ||
-     !read_number(json, "noise_bandwidth", spec.noise_bandwidth) || !read_number(json, "window", spec.window)) {
+     !read_number(json, "noise_bandwidth", spec.noise_bandwidth) || !read_number(json, "window", spec.window) ||
+     !read_number(json, "drop", spec.drop) || !read_number(json, "gain", spec.gain) || !read_optional(json, "receiver_nf", spec.receiver_nf)) {
     return std::unexpected(no_measurement);
   }
   if(!read_optional(json, "gate_start", spec.gate_start) || !read_optional(json, "gate_stop", spec.gate_stop) ||

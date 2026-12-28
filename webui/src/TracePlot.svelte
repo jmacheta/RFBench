@@ -264,8 +264,8 @@
         })),
       ],
       axes: [
-        { ...axisStyle("x", grid, axis_color), label: current.logX === true ? "Offset from the carrier" : axisTitle(time.unit), values: current.logX === true ? decades : x_ticks },
-        { ...axisStyle("y", grid, axis_color), label: axisTitle(data.series[0]?.unit ?? ""), values: ticks },
+        { ...axisStyle("x", grid, axis_color), label: current.xName ?? axisTitle(time.unit), values: current.logX === true ? decades : x_ticks },
+        { ...axisStyle("y", grid, axis_color), label: axisTitle(data.series[0]?.unit ?? "", current.yName), values: ticks },
       ],
     };
   }

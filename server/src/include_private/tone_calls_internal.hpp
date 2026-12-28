@@ -1,0 +1,87 @@
+#ifndef RFBENCH_SERVER_TONE_CALLS_INTERNAL_HPP
+#define RFBENCH_SERVER_TONE_CALLS_INTERNAL_HPP
+
+#include <algorithm>
+#include <chrono>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "level_internal.hpp"
+#include "rfbench/transport/contract.hpp"
+
+namespace rfbench::server {
+
+// The parameters by their tags, and the mode choice that brings them.
+struct Generator {
+  device::Parameter frequency;
+  device::Parameter level;
+  std::string output;
+
+  static std::optional<Generator> of(device::Schema const &schema) {
+    auto const *const frequency = device::find_tagged(schema.parameters, "generator.frequency");
+    auto const *const level = device::find_tagged(schema.parameters, "generator.level");
+    auto const *const output = device::find_tagged(schema.parameters, "generator.output");
+    if(frequency == nullptr || level == nullptr || output == nullptr) {
+      return std::nullopt;
+    }
+    return Generator{.frequency = *frequency, .level = *level, .output = output->id};
+  }
+
+  // The device.mode parameter that has a generator choice, or null.
+  static device::Parameter const *mode_of(device::Schema const &schema) {
+    auto const *const mode = device::find_tagged(schema.parameters, "device.mode");
+    bool const offers = mode != nullptr && std::ranges::contains(mode->choices, std::string{"generator"}, &device::Choice::id);
+    return offers ? mode : nullptr;
+  }
+};
+
+inline std::pair<double, double> limits_of(device::Parameter const &parameter, double low, double high) RFBENCH_PRE(low <= high) {
+  if(!parameter.ranges.empty()) {
+    low = std::ranges::min(parameter.ranges, {}, &device::Range::min).min;
+    high = std::ranges::max(parameter.ranges, {}, &device::Range::max).max;
+  }
+  return {low, high};
+}
+
+// A generator's tone and a receiver that reads its level. Both get their settings back, the generator ends switched off.
+class DeviceManager::Impl::ToneCalls : protected DeviceManager::Impl::RunCalls {
+protected:
+  struct Reading {
+    double peak = 0;
+    double floor = 0;
+    bool clipped = false;
+    double level = 0;      // the peak with the receiver's level calibration
+    std::string unit = ""; // of the level
+  };
+
+  // `generator` null: the operator sets it
+  ToneCalls(DeviceManager::Impl &manager, std::shared_ptr<CalibrationRun> run, Entry sdr, Entry generator, LevelReceiver receiver)
+      : RunCalls(manager, std::move(run)), sdr(std::move(sdr)), generator(std::move(generator)), receiver(std::move(receiver)) {}
+
+  Result<double> read_number(Entry const &entry, std::string const &id);
+  Result<void> sleep(std::chrono::milliseconds duration);
+  Result<void> prepare_generator();
+  Result<void> prepare_receiver(std::optional<double> gain = std::nullopt);
+  Result<void> tune(double freq_hz);
+  Result<Reading> reading(double freq_hz);
+  Result<Reading> sweep_reading();
+  [[nodiscard]] std::string restore();
+
+  Entry sdr;
+  Entry generator;
+  LevelReceiver receiver;
+  std::chrono::milliseconds settle{300};
+  Generator source; // without an output until the generator is prepared
+  Values sdr_before;
+  Values generator_before;
+  std::optional<std::pair<std::string, Value>> mode_before;
+  bool generator_touched = false;
+  double rate = 0;
+  LevelInput input;
+};
+
+} // namespace rfbench::server
+
+#endif

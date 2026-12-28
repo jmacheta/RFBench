@@ -226,7 +226,7 @@ Every trace has memories 1–4, per client and stream; not persistent (save to a
   `measure.load` refuses a non-frame, another `stream`, channels that do not match the stream's (id, unit, complex), a
   2-D frame, a mode not among `clear_write`, `average`, `max_hold`, `min_hold`, `view`, or a `delay` that is not an array
   of arrays. The device id in the file is ignored. Of a file with several channels the trace takes its source's, or else
-  the first.
+  the first. An S-parameter trace also loads a Touchstone file of one or two ports and takes its own parameter.
 
 ## Trace math
 
@@ -243,7 +243,7 @@ The **offset** (dB) is added last, also without a math: to a level, or to the ma
 channel takes none. A math that does not apply leaves out the offset too.
 
 The frame keeps the live x axis and provenance. The memory's x axis (unit, form, count, start/stop or points) must equal
-the frame's exactly; there is no interpolation. The other side must be of the same unit and kind. A math that does not
+the frame's exactly; only a memory read from a Touchstone file is interpolated (real and imaginary part, no value outside it). The other side must be of the same unit and kind. A math that does not
 apply is named in the trace's `math_reason`. A memory stored with `generator.output` true applies only while the settings
 both carry are unchanged (a tracking-generator normalization: store with a through, show live − memory).
 
@@ -377,8 +377,8 @@ all output samples (at most 2^21 per capture), computed only while a client watc
 ## Measurements
 
 One measurement per stream (`id` with settings, [protocol](protocol.md#layer-2)). Each reads the processed frame's first
-channel (the lowest non-blank trace) before the math, needs a dB, `W` or `V` unit, and, except `cable_loss`, the
-provenance's `spectrum.rbw`. `burst`, `gate` and `am` need a zero span (x in s); the others need a spectrum. Their
+channel (the lowest non-blank trace) before the math, needs a dB, `W` or `V` unit, and, except `cable_loss` and
+`compression`, the provenance's `spectrum.rbw`. `burst`, `gate` and `am` need a zero span (x in s); the others need a spectrum. Their
 envelope is filtered by the RBW and read by the detector, so edges faster than about 1/RBW are not resolved.
 
 | `id` | Computes |
@@ -387,12 +387,14 @@ envelope is filtered by the RBW and read by the detector, so edges faster than a
 | `aclr` | main channel `start`…`stop`, up to 4 `adjacent` {`offset` from the main centre, `bandwidth`}; each side's power and ratio in dBc; one not wholly in the span has none and gives a warning; at least one adjacent channel required |
 | `obw` | `percent` (default 99): edges where the sum from each end holds (100 − percent)/2; `db_down` (default 3): edges that far below the peak, interpolated; returns `value`, `lower`, `upper`, `centre`, `offset` |
 | `cnr` | C = carrier power in `start`…`stop`; noise band at centre + `noise_offset`, `noise_bandwidth` wide, not overlapping; N0 by the noise rule; C/N = C − N0 − 10·log10(stop − start), C/N0 = C − N0 |
+| `noise_figure` | the noise density of `start`…`stop` (as for `cnr`) minus `gain` minus -173.975 dBm/Hz (290 K), needs dBm; see [below](#noise-figure) |
 | `harmonics` | fundamental given or the highest point; `count` 2–10 (default 5) searched at n·f0 ±`window`; levels in dBc; `outside span` where not covered; `thd_percent`, `thd_db` |
 | `toi` | tones `tone1`, `tone2` or the two highest peaks; IM3 at 2f_lo − f_hi and 2f_hi − f_lo, read ±`window`; per side P + (P − P_IM3)/2, `value` the mean |
 | `peak_table` | maxima above the excursion and `threshold`, by level, first `peaks` (1–100, default 10) |
 | `burst` | on/off threshold `db` (default 3) below peak or absolute `threshold`, 1 dB hysteresis; burst power (mean linear over on-periods), `off_level`, 10–90 % `rise_time`/`fall_time`, `width`, `period`, `frequency`, `duty_cycle` (need two complete bursts; a burst touching the window edge is excluded), `on_periods`; refused if the burst is not `db` above the off level |
 | `gate` | mean linear power, `peak` and `min` inside `gate_start`…`gate_stop` (default: the window) |
 | `am` | m = (Vmax − Vmin)/(Vmax + Vmin) of the voltage envelope; `frequency` from rising mid-level crossings (hysteresis of a tenth of the span) |
+| `compression` | `s21`/`s12` over the power: the input level where the gain is `drop` (1 dB) lower; see [below](#compression) |
 | `cable_loss` | reflection `s11`/`s22` only: one-way loss = −10·log10\|S11\| dB over `start`…`stop` (both 0: all), `start_loss`, `stop_loss`, `per_metre` with `length` |
 
 CNR's noise level is the power average of the noise band. A window that holds no point gives no result and says so.
@@ -439,6 +441,21 @@ a spur on a seam is listed once. Without `carrier` the carrier is the highest po
 excursion are those of the client's stream settings; trace modes, averaging and markers of layer 2 do not apply.
 `passed` is false with any spur over its limit, true when every range passed, else absent: a range passes when it was
 swept completely without one.
+
+### Noise figure
+
+Whatever is before the input ends in 50 Ω at room temperature, and the reading is in dBm: a spectrum analyzer's own, or a
+[level calibration](#level-calibration) and then as exact as that. Without `gain` it is the receiver's own noise figure.
+With a device of known `gain` in front it is that of both; `receiver_nf`, measured first without the device, takes the
+receiver's part out (Friis): F = 10^(NF/10) − (10^(NF_receiver/10) − 1)/10^(gain/10). Signals in the window count as
+noise.
+
+### Compression
+
+The small-signal gain is the median gain of the lowest quarter of the levels, at least 3 points. Looked at from the top
+level down, the point is where the gain comes back above that minus the drop, linear between two points; a single low
+point further down does not count. `compression` is for a network analyzer's power sweep and offered there alone, a `response.run` over the level
+([protocol](protocol.md#response)) applies the same rule to a generator and a receiver.
 
 ## Limit lines
 

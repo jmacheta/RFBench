@@ -21,9 +21,11 @@ struct LevelReceiver {
   std::string tune;                     // the writable center frequency
   std::string span;                     // the writable span, "" without one
   std::string center;                   // tagged iq.center
-  std::string rate;                     // tagged iq.sample_rate
+  std::string rate;                     // tagged iq.sample_rate; "" when the level is read off a swept trace
   std::vector<device::Parameter> gains; // the writable gain elements, or the one gain
   std::string overall;                  // "gain" beside elements, else ""
+
+  [[nodiscard]] bool sweeps() const { return rate.empty(); }
 
   static std::optional<LevelReceiver> of(device::Schema const &schema);
 };

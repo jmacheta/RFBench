@@ -61,6 +61,8 @@ struct Settings {
 
 // The memories of one client and trace stream, and the last frame layer 2 processed for the client.
 // The server holds one per (client, stream) and drops it with the client's processors on unwatch or disconnect.
+inline constexpr char const *touchstone_file = "touchstone"; // in the provenance of a memory read from one: the math interpolates it
+
 struct Memory {
   // The stored frame holds its trace's channel alone; a null frame is an empty slot.
   struct Slot {

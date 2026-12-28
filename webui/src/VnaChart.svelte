@@ -82,7 +82,7 @@
 
   const measure = $derived(measureOf(session));
   const streamId = $derived(stream.id);
-  const smith_readouts = { smith: "R + jX", smith_z_mag: "|Z|", smith_y: "G + jB", smith_y_mag: "|Y|" };
+  const smith_readouts = { smith: "R + jX", smith_series: "R + L/C", smith_parallel: "R ∥ L/C", smith_z_mag: "|Z|", smith_y: "G + jB", smith_y_mag: "|Y|" };
   const smithReadout = $derived(typeof settings.readout === "string" && settings.readout in smith_readouts ? settings.readout : "smith");
   const readouts = $derived(
     markersOnChannel(measureOfFrame(frame)?.markers ?? [], channel, (id) => measure.of(streamId).markers.find((marker) => marker.id === id)?.reference, (readout) => {

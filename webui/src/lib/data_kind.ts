@@ -4,8 +4,8 @@ import type { SchemaJson, SchemaStream } from "./panel";
 import { iqKind } from "./views";
 import { isSParameterStream } from "./vna";
 
-/** `zero_span` is power against time, `demod` a demodulated signal of IQ or its spectrum. */
-export type DataKind = "spectrum" | "zero_span" | "sparam" | "sparam_zero_span" | "iq" | "demod" | "none";
+/** `zero_span` is power against time, `sparam_power` S-parameters against the stimulus level, `demod` a demodulated signal of IQ or its spectrum. */
+export type DataKind = "spectrum" | "zero_span" | "sparam" | "sparam_zero_span" | "sparam_power" | "iq" | "demod" | "none";
 
 /** "" as `xUnit` before a frame arrived reads as a frequency axis. */
 export function dataKind(schema: SchemaJson | null, stream: SchemaStream | undefined, xUnit: string): DataKind {
@@ -23,7 +23,7 @@ export function dataKind(schema: SchemaJson | null, stream: SchemaStream | undef
     return "demod";
   }
   if (isSParameterStream(schema, stream)) {
-    return xUnit === "s" ? "sparam_zero_span" : "sparam";
+    return xUnit === "s" ? "sparam_zero_span" : xUnit === "dBm" ? "sparam_power" : "sparam";
   }
   return xUnit === "s" ? "zero_span" : "spectrum";
 }
@@ -33,8 +33,8 @@ const real: DataKind[] = ["spectrum", "zero_span"];
 export const applies = {
   noise_marker: real,                                   // a noise density needs a power level
   marker_actions: ["spectrum"] as DataKind[],           // the device's marker functions take a frequency
-  trace_processing: [...real, "sparam", "sparam_zero_span"] as DataKind[],
-  complex_processing: ["sparam", "sparam_zero_span"] as DataKind[],
+  trace_processing: [...real, "sparam", "sparam_zero_span", "sparam_power"] as DataKind[],
+  complex_processing: ["sparam", "sparam_zero_span", "sparam_power"] as DataKind[],
   transducers: real,                                    // a factor corrects a level
-  limit_format: ["sparam", "sparam_zero_span"] as DataKind[],
+  limit_format: ["sparam", "sparam_zero_span", "sparam_power"] as DataKind[],
 };

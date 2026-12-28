@@ -228,6 +228,9 @@ nlohmann::json measurement_json(measure::MeasurementResult const &measurement) {
     number("start_loss", measurement.start_loss);
     number("stop_loss", measurement.stop_loss);
     number("per_metre", measurement.per_metre);
+  } else if(measurement.id == "compression") {
+    number("gain", measurement.gain);
+    number("level_out", measurement.level_out);
   }
   return out;
 }

@@ -923,6 +923,32 @@ TEST(Measure, ATraceHasFourMemoriesWithMarkersOfTheirOwn) {
   EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}).value_or(""), "marker m1: memory is not within 0-4");
 }
 
+TEST(Measure, TheMathReadsATouchstoneMemoryBetweenItsPoints) {
+  auto const complex_frame = [](device::Axis axis, std::vector<std::complex<float>> values) {
+    auto out = std::make_shared<Frame>(*frame({0}));
+    out->x = std::move(axis);
+    out->channels.front().unit = "";
+    out->channels.front().data = std::move(values);
+    return out;
+  };
+  auto const file = complex_frame({.points = std::vector<double>{1e9, 2e9}, .unit = "Hz"}, {{1, 0}, {0, 1}});
+  file->provenance.emplace_back(rfbench::measure::touchstone_file, device::Value{true});
+  Memory memory;
+  memory.slots[0][0] = Memory::Slot{.frame = file};
+  Settings settings = mode(TraceMode::clear_write);
+  settings.traces[0].math = "*T1M1";
+  Processor processor{settings};
+  auto const live = complex_frame({.points = device::Grid{.start = 1e9, .stop = 2.5e9, .count = 4}, .unit = "Hz"}, {1, 1, 1, 1});
+  auto const result = processor.process(live, schema(), 1, &memory);
+  ASSERT_TRUE(result.has_value());
+  EXPECT_EQ(result->traces[0].math_reason, "");
+  auto const &values = std::get<std::vector<std::complex<float>>>(result->frame->channels.front().data);
+  EXPECT_NEAR(std::abs(values[0] - std::complex<float>{1, 0}), 0, 1e-6);
+  EXPECT_NEAR(std::abs(values[1] - std::complex<float>{0.5F, 0.5F}), 0, 1e-6);
+  EXPECT_NEAR(std::abs(values[2] - std::complex<float>{0, 1}), 0, 1e-6);
+  EXPECT_TRUE(std::isnan(values[3].real()));
+}
+
 TEST(Measure, TheMemoryMathIsRefusedWhenTheXAxisDoesNotMatch) {
   // The memory holds three points, the frame two: the math is refused and the frame is delivered unchanged.
   Memory memory;
@@ -1689,10 +1715,10 @@ TEST(Measure, TheMathAndMeasurementFieldsAreChecked) {
         << outside;
   }
   settings.traces[0].math = "";
-  settings.measurement = rfbench::measure::MeasurementSpec{.id = "noise_figure", .start = 0, .stop = 1};
+  settings.measurement = rfbench::measure::MeasurementSpec{.id = "noise_temperature", .start = 0, .stop = 1};
   EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}).value_or(""),
-            "measurement is not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate, am, cable_loss, phase_noise, sem or "
-            "spurious");
+            "measurement is not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate, am, cable_loss, phase_noise, sem, "
+            "spurious, compression or noise_figure");
   settings.measurement = rfbench::measure::MeasurementSpec{.id = "channel_power", .start = 2, .stop = 1};
   EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}).value_or(""), "measurement: the channel's start is above its stop");
   settings.measurement = rfbench::measure::MeasurementSpec{.id = "channel_power", .start = 0, .stop = 1};
@@ -1891,6 +1917,50 @@ TEST(Measure, AFlatFloorGivesTheCnrAndItsNoiseDensity) {
   ASSERT_TRUE(result->measurement->value.has_value());
   EXPECT_NEAR(*result->measurement->value, (10.0 * std::log10(5e-5)) + 50.0 - (10.0 * std::log10(4.0)), 1e-3);
   EXPECT_EQ(result->measurement->warnings, std::vector<std::string>{"no ENBW ratio, using 1"});
+}
+
+TEST(Measure, TheNoiseFigureIsTheNoiseAboveThatOf50Ohm) {
+  auto const figure = [](float level, double gain, std::optional<double> receiver) {
+    auto const [tags, input] = cnr_case(std::vector<float>(15, level), "rms");
+    Processor processor{
+        measured_settings(rfbench::measure::MeasurementSpec{.id = "noise_figure", .start = 0, .stop = 14, .gain = gain, .receiver_nf = receiver})};
+    return processor.process(input, tags, 1)->measurement.value();
+  };
+  EXPECT_NEAR(figure(-153.975F, 0, std::nullopt).value.value_or(0), 20, 1e-3);
+  EXPECT_NEAR(figure(-153.975F, 15, std::nullopt).value.value_or(0), 5, 1e-3);
+  // a receiver of 10 dB behind 10 dB of gain and 3 dB: F = 1.9953 + 9 / 10 = 2.8953
+  EXPECT_NEAR(figure(static_cast<float>(-163.975 + (10 * std::log10(2.8953))), 10, 10).value.value_or(0), 3, 1e-3);
+  EXPECT_EQ(figure(-180, 0, std::nullopt).warnings.back(), "below the noise of 50 ohm: check the level calibration and the gain");
+}
+
+TEST(Measure, TheCompressionPointIsWhereTheGainStaysBelow) {
+  std::vector<std::pair<double, double>> points;
+  for(int level = -30; level <= 0; ++level) {
+    points.emplace_back(level, level + 10 - std::max(0.0, 0.5 * (level + 10))); // 0.5 dB per dB above -10 dBm
+  }
+  auto const found = rfbench::measure::compression_point(points, 1);
+  ASSERT_TRUE(found.has_value());
+  EXPECT_NEAR(found->gain_db, 10, 1e-9);
+  EXPECT_NEAR(found->in, -8, 1e-9);
+  EXPECT_NEAR(found->out, 1, 1e-9);
+  points[12].second -= 3; // a single low point is no compression
+  EXPECT_NEAR(rfbench::measure::compression_point(points, 1)->in, -8, 1e-9);
+  EXPECT_FALSE(rfbench::measure::compression_point(points, 20).has_value());
+
+  auto sweep = std::make_shared<Frame>(*frame({0}));
+  std::vector<std::complex<float>> gain;
+  gain.reserve(points.size());
+  for(auto const &[level_in, level_out] : points) {
+    gain.emplace_back(static_cast<float>(std::pow(10, (level_out - level_in) / 20)));
+  }
+  sweep->x = {.points = device::Grid{.start = -30, .stop = 0, .count = 31}, .unit = "dBm"};
+  sweep->channels.front() = {.id = "s21", .unit = "", .data = std::move(gain)};
+  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "compression"})};
+  auto const result = processor.process(sweep, schema(), 1);
+  EXPECT_NEAR(result->measurement->value.value_or(0), -8, 1e-3);
+  EXPECT_NEAR(result->measurement->level_out.value_or(0), 1, 1e-3);
+  sweep->x.unit = "Hz";
+  EXPECT_EQ(processor.process(sweep, schema(), 1)->measurement->warnings.front(), "not a power sweep");
 }
 
 TEST(Measure, ACnrOnAHeldDetectorCarriesThePowersAndNoDensity) {

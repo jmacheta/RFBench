@@ -12,11 +12,10 @@
 #include <utility>
 #include <variant>
 
-#include "level_internal.hpp"
 #include "rfbench/device/json.hpp"
 #include "rfbench/measure/deembed.hpp"
-#include "rfbench/measure/spectrum.hpp"
 #include "rfbench/transport/contract.hpp"
+#include "tone_calls_internal.hpp"
 
 namespace rfbench::server {
 namespace {
@@ -34,12 +33,8 @@ constexpr double linearity_db = 1.5;        // how far a level step may read off
 constexpr double refine_db = 0.5;           // a midpoint further from the line between its neighbours splits again
 constexpr double narrowest_interval = 1.02; // as a ratio of its ends
 constexpr double lowest_default_hz = 1e6;
-constexpr double span_hz = 4e6; // what the receiver is set to for the calibration
 constexpr double frequency_tolerance = 1e-6;
 constexpr int level_tries = 8;
-constexpr int tune_tries = 3;
-constexpr std::size_t spectra = 3; // per reading, after one that is dropped
-constexpr auto reading_timeout = std::chrono::seconds(5);
 constexpr std::size_t max_gain_values = 9;
 constexpr std::size_t spread_gain_values = 7;
 
@@ -165,38 +160,6 @@ std::expected<LevelRequest, std::string> parse_level_request(nlohmann::json cons
   return out;
 }
 
-// The parameters by their tags, and the mode choice that brings them.
-struct Generator {
-  device::Parameter frequency;
-  device::Parameter level;
-  std::string output;
-
-  static std::optional<Generator> of(device::Schema const &schema) {
-    auto const *const frequency = device::find_tagged(schema.parameters, "generator.frequency");
-    auto const *const level = device::find_tagged(schema.parameters, "generator.level");
-    auto const *const output = device::find_tagged(schema.parameters, "generator.output");
-    if(frequency == nullptr || level == nullptr || output == nullptr) {
-      return std::nullopt;
-    }
-    return Generator{.frequency = *frequency, .level = *level, .output = output->id};
-  }
-
-  // The device.mode parameter that has a generator choice, or null.
-  static device::Parameter const *mode_of(device::Schema const &schema) {
-    auto const *const mode = device::find_tagged(schema.parameters, "device.mode");
-    bool const offers = mode != nullptr && std::ranges::contains(mode->choices, std::string{"generator"}, &device::Choice::id);
-    return offers ? mode : nullptr;
-  }
-};
-
-std::pair<double, double> limits_of(device::Parameter const &parameter, double low, double high) RFBENCH_PRE(low <= high) {
-  if(!parameter.ranges.empty()) {
-    low = std::ranges::min(parameter.ranges, {}, &device::Range::min).min;
-    high = std::ranges::max(parameter.ranges, {}, &device::Range::max).max;
-  }
-  return {low, high};
-}
-
 // All of a short list, else some spread over the range.
 std::vector<double> gain_values(device::Parameter const &gain) {
   if(!gain.allowed.empty() && gain.allowed.size() <= max_gain_values) {
@@ -217,21 +180,18 @@ std::vector<double> gain_values(device::Parameter const &gain) {
 
 } // namespace
 
-class DeviceManager::Impl::LevelSequence : private DeviceManager::Impl::RunCalls {
+class DeviceManager::Impl::LevelSequence : private DeviceManager::Impl::ToneCalls {
 public:
   LevelSequence(DeviceManager::Impl &manager, std::shared_ptr<CalibrationRun> run, Entry sdr, Entry generator, LevelReceiver receiver,
                 LevelRequest request, double limit_dbm)
-      : RunCalls(manager, std::move(run)), sdr(std::move(sdr)), generator(std::move(generator)), receiver(std::move(receiver)),
-        request(std::move(request)), limit_dbm(limit_dbm) {}
+      : ToneCalls(manager, std::move(run), std::move(sdr), std::move(generator), std::move(receiver)), request(std::move(request)),
+        limit_dbm(limit_dbm) {
+    settle = this->request.settle;
+  }
 
   void operator()();
 
 private:
-  struct Reading {
-    double peak = 0;
-    double floor = 0;
-    bool clipped = false;
-  };
   // At a level the receiver takes, or why there is none.
   struct Probe {
     double peak = 0;
@@ -241,8 +201,6 @@ private:
 
   Result<nlohmann::json> calibrate();
   Result<void> prepare();
-  Result<void> prepare_generator();
-  Result<void> prepare_receiver();
   Result<void> choose_range();
   Result<void> check_tone();
   Result<void> measure_points();
@@ -252,66 +210,30 @@ private:
   Result<std::vector<measure::GainTable>> measure_gains_at(double freq_hz);
   Result<void> measure_element(double freq_hz, device::Parameter const &gain, Probe const &reference);
   Result<nlohmann::json> save();
-  [[nodiscard]] std::string restore();
 
-  Result<double> read_number(Entry const &entry, std::string const &id);
-  Result<void> sleep(std::chrono::milliseconds duration);
-  Result<void> tune(double freq_hz);
   // The level the generator really has, or nothing when it does not reach the frequency.
   Result<std::optional<double>> set_generator(double freq_hz, double level);
   Result<std::optional<double>> prompt(double freq_hz, double level, bool output);
   Result<void> set_output(double freq_hz, double level, bool enabled);
-  Result<Reading> reading(double freq_hz);
   Result<Probe> probe(double freq_hz, double level);
   [[nodiscard]] double highest_level(double freq_hz) const;
   void progress(std::string const &note, nlohmann::json point = {});
 
-  Entry sdr;
-  Entry generator; // null: the operator sets it
-  LevelReceiver receiver;
   LevelRequest request;
   double limit_dbm;
 
-  Generator source; // without an output until the generator is prepared
-  Values sdr_before;
-  Values generator_before;
-  std::optional<std::pair<std::string, Value>> mode_before;
-  bool generator_touched = false;
   std::pair<double, double> range{0, 0};                     // of the calibration
   std::pair<double, double> levels{-no_level, no_level / 2}; // of the generator
   std::optional<double> last_hz;                             // where the generator is
   std::optional<double> level_now;                           // the last level asked of it
   double linear_up_to = no_level;                            // dBm, above this the generator or the receiver compresses
   std::optional<std::tuple<double, double, bool>> prompted;
-  double rate = 0;
-  LevelInput input;
   std::vector<measure::LevelPoint> points;
   std::vector<measure::GainTable> gains;
   nlohmann::json skipped = nlohmann::json::array();
   std::size_t steps_done = 0;
   std::size_t steps = 1;
 };
-
-Result<double> DeviceManager::Impl::LevelSequence::read_number(Entry const &entry, std::string const &id) {
-  auto const values = read(entry, {id});
-  if(!values) {
-    return std::unexpected(values.error());
-  }
-  auto const number = number_in(*values, id);
-  if(!number.has_value()) {
-    return failed(Code::device_error, entry->id + " does not say its " + id);
-  }
-  return *number;
-}
-
-Result<void> DeviceManager::Impl::LevelSequence::sleep(std::chrono::milliseconds duration) {
-  device::Lock lock{run->mutex};
-  run->changed.wait_for(lock, duration, [&]() RFBENCH_REQUIRES(run->mutex) { return stopped_locked().has_value(); });
-  if(auto error = stopped_locked(); error.has_value()) {
-    return std::unexpected(std::move(*error));
-  }
-  return {};
-}
 
 void DeviceManager::Impl::LevelSequence::progress(std::string const &note, nlohmann::json point) {
   constexpr double almost = 0.99;
@@ -321,117 +243,6 @@ void DeviceManager::Impl::LevelSequence::progress(std::string const &note, nlohm
     params["point"] = std::move(point);
   }
   tell_client("operation.progress", std::move(params));
-}
-
-// Switched off, its settings remembered.
-Result<void> DeviceManager::Impl::LevelSequence::prepare_generator() {
-  device::Parameter mode;
-  {
-    device::Lock const lock{manager.mutex};
-    source = Generator::of(generator->cache.schema).value_or(Generator{});
-    if(auto const *const found = Generator::mode_of(generator->cache.schema); source.output.empty() && found != nullptr) {
-      mode = *found;
-    }
-  }
-  if(source.output.empty()) {
-    auto const held = read(generator, {mode.id});
-    if(!held) {
-      return std::unexpected(held.error());
-    }
-    // A device that cannot say its mode yet goes back to its first one, the measuring mode.
-    Value const *const before = device::find_value(*held, mode.id);
-    bool const known = before != nullptr && !std::holds_alternative<std::monostate>(*before);
-    mode_before = std::pair{mode.id, known ? *before : Value{mode.choices.front().id}};
-    if(auto const written = write(generator, {{mode.id, Value{std::string{"generator"}}}}); !written) {
-      return written;
-    }
-    device::Lock const lock{manager.mutex};
-    source = Generator::of(generator->cache.schema).value_or(Generator{});
-  }
-  if(source.output.empty()) {
-    return failed(Code::unsupported, generator->id + " has no generator");
-  }
-  generator_touched = true;
-  if(auto const off = write(generator, {{source.output, Value{false}}}); !off) {
-    return off;
-  }
-  auto held = read(generator, {source.level.id, source.frequency.id});
-  if(!held) {
-    return std::unexpected(held.error());
-  }
-  generator_before = std::move(*held);
-  // what the device cannot say (never written) cannot be written back
-  std::erase_if(generator_before, [](auto const &one) { return std::holds_alternative<std::monostate>(one.second); });
-  return {};
-}
-
-// A narrow span, a manual gain and the reference gain, once the receiver's settings are remembered.
-Result<void> DeviceManager::Impl::LevelSequence::prepare_receiver() {
-  std::vector<device::Id> ids{receiver.tune};
-  std::string agc;
-  std::string continuous;
-  {
-    device::Lock const lock{manager.mutex};
-    if(auto const *const found = device::find_parameter(sdr->cache.schema.parameters, "agc.mode"); found != nullptr) {
-      agc = found->id;
-    }
-    if(auto const *const found = device::find_tagged(sdr->cache.schema.parameters, "spectrum.continuous"); found != nullptr) {
-      continuous = found->id;
-    }
-  }
-  // the order they are written back in: the whole gain before its parts, the automatic gain last
-  for(std::string const &id : {receiver.span, receiver.overall}) {
-    if(!id.empty()) {
-      ids.push_back(id);
-    }
-  }
-  for(auto const &gain : receiver.gains) {
-    ids.push_back(gain.id);
-  }
-  for(std::string const &id : {agc, continuous}) {
-    if(!id.empty()) {
-      ids.push_back(id);
-    }
-  }
-  auto held = read(sdr, ids);
-  if(!held) {
-    return std::unexpected(held.error());
-  }
-  for(auto const &id : ids) {
-    if(auto const *const value = device::find_value(*held, id); value != nullptr && !std::holds_alternative<std::monostate>(*value)) {
-      sdr_before.emplace_back(id, *value);
-    }
-  }
-  Values settings;
-  if(!agc.empty()) {
-    settings.emplace_back(agc, Value{std::string{"manual"}});
-  }
-  if(!continuous.empty()) {
-    settings.emplace_back(continuous, Value{true});
-  }
-  if(!receiver.span.empty()) {
-    settings.emplace_back(receiver.span, Value{span_hz});
-  }
-  if(request.gain.has_value() && !receiver.gains.empty()) {
-    settings.emplace_back(receiver.overall.empty() ? receiver.gains.front().id : receiver.overall, Value{*request.gain});
-  }
-  if(auto const written = apply(sdr, std::move(settings)); !written) {
-    return written;
-  }
-  std::vector<device::Id> named{"receiver", "antenna"};
-  for(auto const &gain : receiver.gains) {
-    named.push_back(gain.id);
-  }
-  {
-    device::Lock const lock{manager.mutex};
-    std::erase_if(named, [&](auto const &id) { return device::find_parameter(sdr->cache.schema.parameters, id) == nullptr; });
-  }
-  auto const set = read(sdr, named);
-  if(!set) {
-    return std::unexpected(set.error());
-  }
-  input = level_input(receiver, *set);
-  return {};
 }
 
 // The range asked for, or all the generator and the receiver share.
@@ -471,47 +282,10 @@ Result<void> DeviceManager::Impl::LevelSequence::prepare() {
       return done;
     }
   }
-  if(auto const done = prepare_receiver(); !done) {
+  if(auto const done = prepare_receiver(request.gain); !done) {
     return done;
   }
   return choose_range();
-}
-
-// The center goes a quarter of the rate away from the tone, clear of the offset spike.
-Result<void> DeviceManager::Impl::LevelSequence::tune(double freq_hz) {
-  constexpr double quarter = 4;
-  if(rate == 0) {
-    auto const now = read_number(sdr, receiver.rate);
-    if(!now) {
-      return std::unexpected(now.error());
-    }
-    rate = *now;
-  }
-  double const offset = std::min(rate, span_hz) / quarter;
-  double low = 0;
-  {
-    device::Lock const lock{manager.mutex};
-    if(auto const *const parameter = device::find_parameter(sdr->cache.schema.parameters, receiver.tune); parameter != nullptr) {
-      low = limits_of(*parameter, 0, 0).first;
-    }
-  }
-  // A receiver's filter tuning fails now and then: the write is tried again.
-  Result<void> written;
-  for(int attempt = 0; attempt < tune_tries; ++attempt) {
-    written = apply(sdr, {{receiver.tune, Value{freq_hz - offset >= low ? freq_hz - offset : freq_hz + offset}}});
-    if(written || written.error().code != Code::device_error) {
-      break;
-    }
-  }
-  if(!written) {
-    return written;
-  }
-  auto const now = read_number(sdr, receiver.rate);
-  if(!now) {
-    return std::unexpected(now.error());
-  }
-  rate = *now;
-  return {};
 }
 
 // Keeps the input at the limit also while the frequency changes from the last one.
@@ -588,57 +362,6 @@ Result<void> DeviceManager::Impl::LevelSequence::set_output(double freq_hz, doub
     return done ? Result<void>{} : std::unexpected(done.error());
   }
   return write(generator, {{source.output, Value{enabled}}});
-}
-
-// The median of some spectra through a flat top window, which reads a tone's level wherever it lies between two bins.
-Result<DeviceManager::Impl::LevelSequence::Reading> DeviceManager::Impl::LevelSequence::reading(double freq_hz) {
-  if(auto const waited = sleep(request.settle); !waited) {
-    return std::unexpected(waited.error());
-  }
-  std::shared_ptr<device::Schema const> schema;
-  std::uint64_t sequence = 0;
-  {
-    device::Lock const lock{manager.mutex};
-    schema = sdr->cache.schema_of_iq;
-    sequence = sdr->cache.settings_sequence;
-  }
-  {
-    device::Lock const lock{run->mutex};
-    run->frames.clear();
-  }
-  measure::IqSpectrum spectrum{{.rbw = 0, .window = measure::SpectrumWindow::flat_top, .detector = measure::SpectrumDetector::average}};
-  std::vector<double> peaks;
-  std::vector<double> floors;
-  bool dropped = false;
-  bool clipped = false;
-  auto const deadline = std::chrono::steady_clock::now() + reading_timeout;
-  constexpr double window_part = 32;
-  while(peaks.size() < spectra) {
-    auto const blocks = take_frames(deadline, sdr->id + " delivered no IQ samples without gaps");
-    if(!blocks) {
-      return std::unexpected(blocks.error());
-    }
-    for(auto const &block : *blocks) {
-      if(block->settings_sequence < sequence) {
-        continue;
-      }
-      clipped = clipped || block->overload;
-      for(auto const &frame : spectrum.add(*block, *schema)) {
-        if(!std::exchange(dropped, true)) {
-          continue;
-        }
-        if(auto const tone = measure::find_tone(*frame, 0, freq_hz, rate / window_part); tone.has_value()) {
-          peaks.push_back(tone->peak_db);
-          floors.push_back(tone->floor_db);
-        } else {
-          return failed(Code::device_error, "the received band does not hold the tone's frequency");
-        }
-      }
-    }
-  }
-  std::ranges::sort(peaks);
-  std::ranges::sort(floors);
-  return Reading{.peak = peaks[peaks.size() / 2], .floor = floors[floors.size() / 2], .clipped = clipped};
 }
 
 // The level is lowered while the receiver clips, raised while the tone is in the noise.
@@ -961,36 +684,6 @@ Result<nlohmann::json> DeviceManager::Impl::LevelSequence::calibrate() {
     return std::unexpected(done.error());
   }
   return save();
-}
-
-// A lost device is skipped. Returns what could not be restored.
-std::string DeviceManager::Impl::LevelSequence::restore() {
-  std::string problem;
-  auto const report = [&](Result<void> const &done) {
-    if(!done && done.error().code != Code::disconnected) {
-      logging::server_log(device::Level::warning, "calibration " + run->operation + ": restoring: " + done.error().message);
-      problem += (problem.empty() ? "" : "; ") + done.error().message;
-    }
-  };
-  // The restoring calls must run although the run was cancelled or the other device is gone.
-  {
-    device::Lock const lock{run->mutex};
-    run->cancelled = false;
-    run->lost.clear();
-  }
-  if(generator_touched) {
-    report(write(generator, {{source.output, Value{false}}}, true));
-    if(!generator_before.empty()) {
-      report(apply(generator, generator_before, true));
-    }
-  }
-  if(mode_before.has_value()) {
-    report(apply(generator, {*mode_before}, true));
-  }
-  if(!sdr_before.empty()) {
-    report(apply(sdr, sdr_before, true));
-  }
-  return problem;
 }
 
 void DeviceManager::Impl::LevelSequence::operator()() {

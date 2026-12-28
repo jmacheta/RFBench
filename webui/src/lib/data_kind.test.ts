@@ -30,5 +30,6 @@ describe("the kinds of the odd streams", () => {
     expect(dataKind(schema, { id: "a", channels: [] }, "Hz")).toBe("none");
     expect(dataKind(null, { id: "a" }, "Hz")).toBe("none");
     expect(dataKind(schema, { id: "a", channels: ["s11"] }, "s")).toBe("sparam_zero_span");
+    expect(dataKind(schema, { id: "a", channels: ["s21"] }, "dBm")).toBe("sparam_power");
   });
 });

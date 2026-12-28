@@ -579,6 +579,8 @@ public:
   void activate_level(DeviceEntry &entry, std::shared_ptr<measure::LevelCalibration const> calibration) RFBENCH_REQUIRES(mutex);
   void autoload_level(DeviceEntry &entry) RFBENCH_REQUIRES(mutex);
   class LevelSequence;
+  class ToneCalls; // a generator and a receiver that reads its tone
+  class ResponseSequence;
 
   // A device's run of several writes and sweeps, which answers with its operation.
   using StartRun = Answer (Impl::*)(ClientId const &, std::shared_ptr<DeviceEntry> const &, nlohmann::json const &);
@@ -591,6 +593,7 @@ public:
 
   // autoset.cpp
   Answer autoset_start(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) RFBENCH_REQUIRES(mutex);
+  Answer response_start(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) RFBENCH_REQUIRES(mutex);
   class AutosetSequence;
 
   // preset.cpp

@@ -4,9 +4,13 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
+
+#include "rfbench/transport/contract.hpp"
 
 // The measurements of a stream: their settings and results.
 
@@ -51,8 +55,9 @@ struct SpurRange {
 };
 
 // The measurement ids of the protocol.
-inline constexpr std::array<std::string_view, 14> measurement_ids{"channel_power", "aclr", "obw", "cnr",        "harmonics",   "toi", "peak_table",
-                                                                  "burst",         "gate", "am",  "cable_loss", "phase_noise", "sem", "spurious"};
+inline constexpr std::array<std::string_view, 16> measurement_ids{
+    "channel_power", "aclr", "obw",        "cnr",         "harmonics", "toi",      "peak_table",  "burst",
+    "gate",          "am",   "cable_loss", "phase_noise", "sem",       "spurious", "compression", "noise_figure"};
 
 // The measurement of one client and stream; each kind reads the fields its id names.
 struct MeasurementSpec {
@@ -88,6 +93,9 @@ struct MeasurementSpec {
   std::vector<SpurRange> ranges = {};                    // spurious: the ranges to search
   double margin = 6;                                     // spurious: list peaks above limit - margin, dB
   double exclude = 0;                                    // spurious: skip peaks within this distance of the carrier; 0: none
+  double drop = 1;                                       // compression: how far the gain falls, dB
+  double gain = 0;                                       // noise_figure: of what stands before the receiver, dB
+  std::optional<double> receiver_nf = std::nullopt;      // noise_figure: the receiver's own, dB; nullopt: the whole chain is measured
 
   /**
    * Whether two measurements are the same rule.
@@ -291,6 +299,8 @@ struct MeasurementResult {
   std::optional<bool> passed = std::nullopt;         // phase_noise, sem, spurious: the verdict; nullopt: none
   std::optional<double> worst_margin = std::nullopt; // phase_noise: the smallest judged margin along the limit line, dB
   std::optional<double> worst_offset = std::nullopt; // phase_noise: the offset it is at
+  std::optional<double> gain = std::nullopt;         // compression: the small-signal gain, dB
+  std::optional<double> level_out = std::nullopt;    // compression: the output level at the point, dBm
 
   /**
    * Whether two results are the same.
@@ -301,6 +311,24 @@ struct MeasurementResult {
    */
   bool operator==(MeasurementResult const &other) const = default;
 };
+
+// Where the gain has fallen.
+struct Compression {
+  double gain_db = 0; // for small signals
+  double in = 0;      // dBm
+  double out = 0;     // in the unit of the output levels
+};
+
+/**
+ * The input level from which on the gain stays below the small-signal gain by `drop_db`, interpolated between two points.
+ *
+ * @param points (input, output) levels in dB, ascending by input
+ * @param drop_db how far the gain falls
+ *
+ * @return the point, or nothing when the gain does not fall that far or the points are too few
+ */
+[[nodiscard]] std::optional<Compression> compression_point(std::span<std::pair<double, double> const> points, double drop_db)
+    RFBENCH_PRE(drop_db > 0);
 
 } // namespace rfbench::measure
 

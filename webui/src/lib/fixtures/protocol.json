@@ -152,6 +152,7 @@
     "measurement.found",
     "measurement.frequency",
     "measurement.fundamental_x",
+    "measurement.gain",
     "measurement.harmonics",
     "measurement.harmonics.level",
     "measurement.harmonics.n",
@@ -173,6 +174,7 @@
     "measurement.jitter_at_most",
     "measurement.jitter_deg",
     "measurement.jitter_s",
+    "measurement.level_out",
     "measurement.lower",
     "measurement.min",
     "measurement.noise",
@@ -334,8 +336,10 @@
     "measurement.count",
     "measurement.db",
     "measurement.db_down",
+    "measurement.drop",
     "measurement.exclude",
     "measurement.fundamental",
+    "measurement.gain",
     "measurement.gate_start",
     "measurement.gate_stop",
     "measurement.id",
@@ -354,6 +358,7 @@
     "measurement.ranges.limit",
     "measurement.ranges.start",
     "measurement.ranges.stop",
+    "measurement.receiver_nf",
     "measurement.reference",
     "measurement.segments",
     "measurement.segments.dbc",
@@ -434,7 +439,9 @@
     "cable_loss",
     "phase_noise",
     "sem",
-    "spurious"
+    "spurious",
+    "compression",
+    "noise_figure"
   ],
   "methods": [
     "calibration.clear",
@@ -489,6 +496,7 @@
     "record.stop",
     "recordings.delete",
     "recordings.list",
+    "response.run",
     "spurious.run"
   ],
   "trace_modes": [

@@ -5,6 +5,7 @@
   import MarkersControls from "./MarkersControls.svelte";
   import MeasureControls from "./MeasureControls.svelte";
   import Panel from "./Panel.svelte";
+  import ResponseDialog from "./ResponseDialog.svelte";
   import RecordControls from "./RecordControls.svelte";
   import SpectrumControls from "./SpectrumControls.svelte";
   import TracesControls from "./TracesControls.svelte";
@@ -13,6 +14,7 @@
   import { nameParts } from "./lib/name";
   import { chip_order, chips, type Chip } from "./lib/groups";
   import { levelCalibratable, levelLine } from "./lib/level";
+  import { hears } from "./lib/response";
   import { measureOf } from "./lib/measure.svelte";
   import { chipSummary, markerSummary, measureSummary, traceSummary } from "./lib/summary";
   import type { Tile } from "./lib/layout";
@@ -54,6 +56,8 @@
 
   const hasLevel = $derived(levelCalibratable(session.schema));
   let levelDialog = $state<LevelDialog | null>(null);
+  const hasResponse = $derived(hears(session.schema));
+  let responseDialog = $state<ResponseDialog | null>(null);
   const chipRow = $derived.by(() => {
     const list: Chip[] = session.schema === null ? [] : chips(session.schema);
     for (const [id, label] of [["traces", "Traces"], ["markers", "Markers"], ["measure", "Measure"]] as const) {
@@ -227,6 +231,9 @@
   {#if hasLevel}
     <LevelDialog bind:this={levelDialog} {session} />
   {/if}
+  {#if hasResponse}
+    <ResponseDialog bind:this={responseDialog} {session} />
+  {/if}
   {#if session.error !== null}
     <p role="alert">{session.error}</p>
   {/if}
@@ -314,6 +321,15 @@
           </div>
         {/if}
       {/each}
+      {#if hasResponse}
+        <h3 class="section-head">
+          <button aria-haspopup="dialog" aria-label="Response" title="Step a generator and read this receiver" onclick={() => responseDialog?.open()}>
+            <span class="sign" aria-hidden="true">▸</span>
+            <span class="name">Response</span>
+            <span class="summary">{session.responseRun !== null && session.responseRun.done === null ? "running…" : ""}</span>
+          </button>
+        </h3>
+      {/if}
     </div>
   {#if session.log.length > 0}
     <details class="device-log">

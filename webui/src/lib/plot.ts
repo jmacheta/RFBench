@@ -131,6 +131,8 @@ export interface PlotUnit {
   xs: number[]; // the frame's x values, one per point, in its x unit
   readouts: Readout[]; // the drawn frame's marker readouts
   logX?: boolean; // a log x axis in whole decades, its ticks in SI units: L(f) against the offset
+  xName?: string; // in place of the quantity and unit under the x axis
+  yName?: string; // the quantity of the y axis where the unit does not tell it
 }
 
 /** smallest first */

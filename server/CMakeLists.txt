@@ -29,8 +29,10 @@ add_library(
   src/record.cpp
   src/recorder.cpp
   src/request_log.cpp
+  src/response_sequence.cpp
   src/send_queue.cpp
   src/spur_sequence.cpp
+  src/tone_calls.cpp
   src/watch.cpp
   src/write_action.cpp
 )

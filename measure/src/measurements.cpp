@@ -284,6 +284,42 @@ void run_cnr(MeasurementResult &out, Prepared const &prepared, Provenance const 
   out.value = out.cn0.value() - (10.0 * std::log10(spec.stop - spec.start));
 }
 
+/** The receiver's input ends in 50 ohm at room temperature, or what stands before it does. */
+void run_noise_figure(MeasurementResult &out, Prepared const &prepared, Provenance const &prov, TraceMode mode, MeasurementSpec const &spec) {
+  constexpr double thermal_density = -173.975; // kT at 290 K, dBm/Hz
+  if(out.unit != "dBm") {
+    out.unit = "dB";
+    out.warnings.emplace_back("needs a level in dBm");
+    return;
+  }
+  out.unit = "dB";
+  Band const noise = band_of(prepared, spec.start, spec.stop);
+  if(noise.count == 0) {
+    out.warnings.emplace_back("no points in the window");
+    return;
+  }
+  auto const correction = noise_correction(prov, mode, out.warnings);
+  if(!correction.has_value()) {
+    return;
+  }
+  bool const mean_of_samples = prov.detector == "sample" && noise.count > 1;
+  double const density =
+      (10.0 * std::log10(noise.sum / static_cast<double>(noise.count) / prepared.noise_bandwidth)) + (mean_of_samples ? 0.0 : correction.value());
+  out.density = density;
+  double const whole = density - spec.gain - thermal_density;
+  if(!spec.receiver_nf.has_value()) {
+    out.value = whole;
+  } else {
+    double const factor = std::pow(10, whole / 10) - ((std::pow(10, *spec.receiver_nf / 10) - 1) / std::pow(10, spec.gain / 10));
+    if(factor > 0) {
+      out.value = 10 * std::log10(factor);
+    }
+  }
+  if(out.value.value_or(-1) < 0) {
+    out.warnings.emplace_back("below the noise of 50 ohm: check the level calibration and the gain");
+  }
+}
+
 void run_harmonics(MeasurementResult &out, Prepared const &prepared, MeasurementSpec const &spec) {
   std::size_t fundamental_at = 0;
   double fundamental = 0;
@@ -463,6 +499,8 @@ void run_measurement(MeasurementResult &out, Prepared const &prepared, Provenanc
     run_obw(out, prepared, spec);
   } else if(spec.id == "cnr") {
     run_cnr(out, prepared, prov, how.mode, spec);
+  } else if(spec.id == "noise_figure") {
+    run_noise_figure(out, prepared, prov, how.mode, spec);
   } else if(spec.id == "harmonics") {
     run_harmonics(out, prepared, spec);
   } else if(spec.id == "toi") {
@@ -498,6 +536,10 @@ MeasurementResult evaluate_measurement(device::Frame const &frame, device::Schem
   if(spec.id == "cable_loss") {
     // The cable loss reads a complex reflection channel, so it runs before the real-channel and power-unit guards.
     run_cable_loss(out, frame, channel, spec);
+    return out;
+  }
+  if(spec.id == "compression") {
+    run_compression(out, frame, spec);
     return out;
   }
   out.unit = channel.unit;
@@ -546,7 +588,7 @@ MeasurementResult evaluate_measurement(device::Frame const &frame, device::Schem
     out.warnings.emplace_back("not a spectrum");
     return out;
   }
-  if(spec.id == "channel_power" || spec.id == "aclr" || spec.id == "cnr") {
+  if(spec.id == "channel_power" || spec.id == "aclr" || spec.id == "cnr" || spec.id == "noise_figure") {
     set_noise_bandwidth(out, prepared, *prov.rbw, prov.enbw_ratio);
   }
   run_measurement(out, prepared, prov, spec, {.mode = mode, .excursion = excursion, .x_unit = frame.x.unit});

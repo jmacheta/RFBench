@@ -179,7 +179,7 @@ of silence the page asks `devices.list`; 15 s later the connection counts as los
 
 | Kind | Measurements | Markers | Traces | Other |
 | --- | --- | --- | --- | --- |
-| spectrum (power against Hz) | channel power, ACLR, OBW, CNR, harmonics, TOI, peak table, phase noise, emission mask, spurious | every kind, the schema's marker actions | every mode and math | transducers, limit lines, ripple |
+| spectrum (power against Hz) | channel power, ACLR, OBW, CNR, harmonics, TOI, peak table, phase noise, emission mask, spurious, noise figure | every kind, the schema's marker actions | every mode and math | transducers, limit lines, ripple |
 | zero span (power against s) | burst, gate, AM depth | every kind | every mode and math | transducers, limit lines, ripple |
 | S-parameters (complex) | cable loss (against Hz) | every kind but noise | every mode and math | smoothing, delay, time domain, limit format, ripple, de-embedding |
 | demodulated IQ | none | every kind but noise | Clear/write and View | |
@@ -251,7 +251,7 @@ Menu entries act on the S-parameter or IQ channel of the tile.
 For streams with complex channels (tag `vna.parameters`): log magnitude, phase (wrapped or unwrapped), group delay,
 VSWR, return loss, magnitude and phase, Smith, polar and the time domain. A tile's S-parameter comes first: only views
 that fit it are offered (`viewFits`), and a change of view keeps it. The Time domain view turns the transform on
-(band-pass) when it is off and has no markers. Smith and polar are canvas charts (Z0 50 Ω) with a readout of Z or |S| ∠ angle under the cursor. A tile of one S-parameter reads
+(band-pass) when it is off and has no markers. Smith and polar are canvas charts (Z0 50 Ω) with a readout of Z, |S| ∠ angle or, with the L or C, the series or parallel equivalent (`lumped`, `lib/measure.ts`) under the cursor. A tile of one S-parameter reads
 every marker, and its delta, on that S-parameter at the marker's frequency (`markersOnChannel`, `lib/vna.ts`); a tile
 of several reads each on its own and names it. Markers read in the tile's format; shown memories and limit lines are drawn where their format matches.
 
@@ -271,6 +271,14 @@ calibrated, the reference level shows and is written in dBm. The dialog (`src/Le
 source (an open generator, one set by hand, or a file), connection (drawing, loss, range, the level at the input against
 the -20 dBm limit, a check that the tone arrives), progress (K over frequency, time left, the settings to make by hand)
 and result. It also lists the stored calibrations: use, rename, delete, export, none.
+
+## Response
+
+A receiver whose center can be set (`hears`, `lib/response.ts`) has a **Response** section that opens
+`src/ResponseDialog.svelte`: an open generator is stepped over the frequency or the level (`response.run`). It draws the
+level over the frequency or the gain over the level, with the 1 dB compression point marked. **Set as reference** keeps
+the run, and later ones are shown against it, interpolated. The run and the reference live in the session, so they outlast
+the dialog; CSV exports the points.
 
 ## Accessibility
 

@@ -334,7 +334,8 @@ std::optional<std::string> check(Settings const &settings, std::vector<device::I
 
 std::optional<std::string> check_measurement(MeasurementSpec const &spec) {
   if(std::ranges::find(measurement_ids, std::string_view{spec.id}) == measurement_ids.end()) {
-    return "measurement is not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate, am, cable_loss, phase_noise, sem or spurious";
+    return "measurement is not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate, am, cable_loss, phase_noise, sem, "
+           "spurious, compression or noise_figure";
   }
   if(!std::isfinite(spec.start)) {
     return "measurement: start is not a number";
@@ -389,6 +390,12 @@ std::optional<std::string> check_measurement(MeasurementSpec const &spec) {
   }
   if(spec.id == "cable_loss") {
     return check_cable_loss(spec);
+  }
+  if(spec.id == "compression" && (spec.drop <= 0 || !std::isfinite(spec.drop))) {
+    return "measurement: drop is not above 0";
+  }
+  if(spec.id == "noise_figure" && (!std::isfinite(spec.gain) || spec.receiver_nf.value_or(0) < 0 || !std::isfinite(spec.receiver_nf.value_or(0)))) {
+    return "measurement: gain is not a number or receiver_nf is below 0";
   }
   return std::nullopt;
 }

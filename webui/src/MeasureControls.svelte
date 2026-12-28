@@ -784,7 +784,7 @@
       </div>
     {/if}
   </div>
-  {#if kind === "sparam"}
+  {#if kind === "sparam" || kind === "sparam_power"}
     <div class="sect" data-testid="deembed">
       <div class="shead">
         <button class="shexpand" aria-expanded={openDeembed} onclick={() => (openDeembed = !openDeembed)}>

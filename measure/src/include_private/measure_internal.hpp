@@ -341,6 +341,7 @@ void run_gate(MeasurementResult &out, Prepared const &prepared, MeasurementSpec 
 void run_am(MeasurementResult &out, Prepared const &prepared) RFBENCH_PRE(prepared.consistent());
 
 /** A window of start and stop both 0 is the whole span. */
+void run_compression(MeasurementResult &out, device::Frame const &frame, MeasurementSpec const &spec);
 void run_cable_loss(MeasurementResult &out, device::Frame const &frame, device::Channel const &channel, MeasurementSpec const &spec);
 
 // They need the RBW; the caller checked that it is there.

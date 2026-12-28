@@ -713,6 +713,8 @@ describe("measure header", () => {
       "phase_noise",
       "sem",
       "spurious",
+      "noise_figure",
+      "compression",
       "cable_loss",
     ]);
     expect(measurements[0].fields.map((field) => field.id)).toEqual(["start", "stop"]);
@@ -735,6 +737,7 @@ describe("measure header", () => {
     ]);
     expect(measurementsFor("spectrum").map((descriptor) => descriptor.id)).not.toContain("cable_loss");
     expect(measurementsFor("sparam").map((descriptor) => descriptor.id)).toEqual(["cable_loss"]);
+    expect(measurementsFor("sparam_power").map((descriptor) => descriptor.id)).toEqual(["compression"]);
   });
 });
 
@@ -946,7 +949,7 @@ describe("measurement settings, table, corner and plot geometry", () => {
 describe("zero-span measurements", () => {
   it("lists the zero-span kinds on a seconds axis and the spectrum kinds on any other", () => {
     expect(measurementsFor("zero_span").map((descriptor) => descriptor.id)).toEqual(["burst", "gate", "am"]);
-    expect(measurementsFor("spectrum").map((descriptor) => descriptor.id)).toEqual(["channel_power", "aclr", "obw", "cnr", "harmonics", "toi", "peak_table", "phase_noise", "sem", "spurious"]);
+    expect(measurementsFor("spectrum").map((descriptor) => descriptor.id)).toEqual(["channel_power", "aclr", "obw", "cnr", "harmonics", "toi", "peak_table", "phase_noise", "sem", "spurious", "noise_figure"]);
   });
   it("starts the zero-span kinds with their defaults: a 3 dB threshold, no gate edges, no AM settings", () => {
     expect(defaultMeasurement("burst", 0, 0.001)).toEqual({ id: "burst", db: 3 });
@@ -1287,6 +1290,11 @@ describe("the Smith chart's marker readouts", () => {
     expect(corner("smith_z_mag")).toBe("50.00 Ω |Z|");
     expect(corner("smith_y")).toBe("12.00 − j16.00 mS");
     expect(corner("smith_y_mag")).toBe("20.00 mS |Y|");
+    expect(corner("smith_series")).toBe("30.00 Ω + 6.366 nH"); // 40 / 2π·1 GHz
+    expect(corner("smith_parallel")).toBe("83.33 Ω ∥ 9.947 nH"); // 1 / (2π·1 GHz · 16 mS)
+    Object.assign(formats, { z_x: -40, b: 0.016 });
+    expect(corner("smith_series")).toBe("30.00 Ω + 3.979 pF");
+    expect(corner("smith_parallel")).toBe("83.33 Ω ∥ 2.546 pF");
   });
 });
 
@@ -1313,7 +1321,7 @@ describe("addLimitPoint", () => {
 describe("the result table, field by field", () => {
   const rows = (over: Partial<MeasurementReadout>, x = "Hz", level = "dBm") => measurementRows(readout(over), x, level).map((row) => [row.label, row.value]);
   it("has a row only for what the readout carries", () => {
-    for (const id of ["channel_power", "aclr", "obw", "cnr", "harmonics", "toi", "peak_table", "burst", "gate", "am", "cable_loss"] as const) {
+    for (const id of ["channel_power", "aclr", "obw", "cnr", "noise_figure", "harmonics", "toi", "peak_table", "burst", "gate", "am", "cable_loss"] as const) {
       expect(rows({ id }), id).toEqual([]);
     }
     expect(measurementRows(null, "Hz", "dBm")).toEqual([]);

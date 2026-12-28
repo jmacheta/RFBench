@@ -62,6 +62,9 @@ export interface MeasurementSetting {
   ranges?: SpurRange[];
   margin?: number; // spurious: peaks above limit − margin are listed, dB
   exclude?: number; // spurious: the distance from the carrier that is skipped; 0: none
+  drop?: number; // compression: how far the gain falls, dB
+  gain?: number; // noise_figure: of what stands before the receiver, dB
+  receiver_nf?: number; // noise_figure: the receiver's own, dB; unset: the whole chain is measured
 }
 
 /** The distances are from the carrier channel's centre. */
@@ -97,7 +100,7 @@ export interface SpurRunResult {
 export type MeasurementFieldUnit = "hz" | "s" | "m" | "percent" | "db" | "level" | "";
 
 export interface MeasurementField {
-  id: "start" | "stop" | "gate_start" | "gate_stop" | "percent" | "db_down" | "db" | "noise_offset" | "noise_bandwidth" | "fundamental" | "count" | "window" | "tone1" | "tone2" | "peaks" | "threshold" | "length" | "carrier" | "int_start" | "int_stop" | "margin" | "exclude";
+  id: "start" | "stop" | "gate_start" | "gate_stop" | "percent" | "db_down" | "db" | "noise_offset" | "noise_bandwidth" | "fundamental" | "count" | "window" | "tone1" | "tone2" | "peaks" | "threshold" | "length" | "carrier" | "int_start" | "int_stop" | "margin" | "exclude" | "drop" | "gain" | "receiver_nf";
   label: string;
   unit: MeasurementFieldUnit;
   optional?: boolean; // an empty box leaves the field unset
@@ -189,6 +192,17 @@ export const measurements: MeasurementDescriptor[] = [
       { id: "peaks", label: "Count", unit: "" },
     ],
   },
+  {
+    id: "noise_figure",
+    label: "Noise figure",
+    data: ["spectrum"],
+    fields: [
+      ...window_fields,
+      { id: "gain", label: "Gain in front", unit: "db" },
+      { id: "receiver_nf", label: "Receiver's own", unit: "db", optional: true },
+    ],
+  },
+  { id: "compression", label: "Compression", data: ["sparam_power"], fields: [{ id: "drop", label: "Gain drop", unit: "db" }] },
   {
     id: "cable_loss",
     label: "Cable loss",
@@ -294,6 +308,10 @@ export function defaultMeasurement(id: string, start: number, stop: number): Mea
     }
     case "spurious":
       return { id, ranges: [{ start, stop, limit: -40 }], exclude: width / 20, margin: 6, peaks: 10 };
+    case "compression":
+      return { id, drop: 1 };
+    case "noise_figure":
+      return { id, start: start + width / 10, stop: stop - width / 10, gain: 0 };
     default:
       return { id, start, stop };
   }
@@ -622,6 +640,8 @@ export interface MeasurementReadout {
   start_loss?: number; // cable_loss: the one-way loss at the window's first point, dB
   stop_loss?: number; // cable_loss: the one-way loss at the window's last point, dB
   per_metre?: number; // cable_loss: the mean loss per metre, dB/m; absent without a length
+  gain?: number; // compression: the small-signal gain, dB
+  level_out?: number; // compression: the output level at the point, dBm
   noise_points?: { offset: number; level?: number; at_most: boolean; reason: string; limit?: number; margin?: number; passed?: boolean }[]; // phase_noise: dBc/Hz per offset
   worst_margin?: number; // phase_noise: the smallest margin along the limit line, dB
   worst_offset?: number; // phase_noise: the offset it is at
@@ -862,6 +882,18 @@ export function measurementRows(readout: MeasurementReadout | null, xUnit: strin
       });
       break;
     }
+    case "noise_figure": {
+      if (readout.density !== undefined) {
+        rows.push({ label: "Noise", value: quantity(readout.density, "dBm/Hz") });
+      }
+      break;
+    }
+    case "compression": {
+      if (readout.gain !== undefined && readout.level_out !== undefined) {
+        rows.push({ label: "Gain", value: quantity(readout.gain, "dB") }, { label: "Output", value: quantity(readout.level_out, "dBm") });
+      }
+      break;
+    }
     case "cable_loss": {
       if (readout.start_loss !== undefined) {
         rows.push({ label: "Loss at start", value: quantity(readout.start_loss, "dB") });
@@ -989,6 +1021,8 @@ const headline_labels: Record<string, string> = {
   gate: "Gate",
   am: "AM depth",
   cable_loss: "Cable loss",
+  compression: "Compression",
+  noise_figure: "Noise figure",
   phase_noise: "Phase noise",
   sem: "Mask margin",
   spurious: "Spur margin",
@@ -1900,8 +1934,20 @@ export function cornerNumber(value: number, digits = 2): string {
   return value === Infinity ? "∞" : value === -Infinity ? "−∞" : "—";
 }
 
+/** R and the L or C in series or in parallel that have the point's impedance. */
+function lumped(num: (key: keyof PointFormats) => number, series: boolean, omega: number): { y: string; yu: string } {
+  const resistance = series ? num("z_r") : 1 / num("g");
+  const reactive = series ? num("z_x") : num("b");
+  if (!Number.isFinite(reactive) || !(omega > 0)) {
+    return { y: "—", yu: "" };
+  }
+  const inductive = reactive > 0 === series;
+  const part = formatParts(inductive === series ? Math.abs(reactive) / omega : 1 / (omega * Math.abs(reactive)), inductive ? "H" : "F", 4);
+  return { y: `${cornerNumber(resistance)} Ω ${series ? "+" : "∥"} ${part.mantissa}`, yu: part.unit };
+}
+
 /** The server's `formats` of the point: the browser computes no format. */
-function complexCorner(formats: PointFormats | null | undefined, format: string | undefined): { y: string; yu: string } {
+function complexCorner(formats: PointFormats | null | undefined, format: string | undefined, frequency: number): { y: string; yu: string } {
   if (formats === null || formats === undefined) {
     return { y: "—", yu: "" };
   }
@@ -1927,6 +1973,9 @@ function complexCorner(formats: PointFormats | null | undefined, format: string 
         ? { y: `${cornerNumber(z.r)} ${z.x < 0 ? "−" : "+"} j${cornerNumber(Math.abs(z.x))}`, yu: "Ω" }
         : { y: "∞", yu: "Ω" };
     }
+    case "smith_series":
+    case "smith_parallel":
+      return lumped(num, format === "smith_series", 2 * Math.PI * frequency);
     case "smith_z_mag":
       return { y: cornerNumber(num("z_mag")), yu: "Ω |Z|" };
     case "smith_y": {
@@ -1957,7 +2006,7 @@ export function cornerRows(readouts: Readout[], xUnit: string, activeId: string,
     if (typeof readout.y === "number") {
       y = levelNumber(readout.y, readout.unit);
     } else if (readout.y !== undefined) {
-      const complex = complexCorner(readout.formats, format);
+      const complex = complexCorner(readout.formats, format, xUnit === "Hz" ? (readout.x ?? 0) : 0);
       y = complex.y;
       yu = complex.yu;
     }

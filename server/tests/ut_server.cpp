@@ -2438,6 +2438,45 @@ TEST_F(Server, AStoredVnaMemoryCarriesTheServersDelay) {
   EXPECT_EQ((*loaded)["result"]["file"], (*stored)["result"]["file"]);
 }
 
+TEST_F(Server, ATouchstoneFileIsLoadedAsAMemory) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:vna?speed=1000");
+  ASSERT_FALSE(device.empty());
+  watch(client, device);
+  ASSERT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &) { return true; }).has_value());
+  auto const file = [](std::string_view text) {
+    device::Bytes raw;
+    std::ranges::transform(text, std::back_inserter(raw), [](char letter) { return static_cast<std::byte>(letter); });
+    return device::to_json(device::Value{std::move(raw)});
+  };
+  int id = 160;
+  auto const load = [&](std::string const &source, std::string_view text) {
+    nlohmann::json const traces = nlohmann::json::array({{{"id", 2}, {"mode", "clear_write"}, {"source", source}}});
+    manager->request(client, request(++id, "measure.set", {{"device", device}, {"stream", "s_parameters"}, {"traces", traces}}));
+    auto const set = wait_answer(*manager, client, id).value_or(nlohmann::json::object());
+    EXPECT_TRUE(set.contains("result")) << set.dump();
+    manager->request(client, request(++id, "measure.load", {{"device", device}, {"stream", "s_parameters"}, {"trace", 2}, {"file", file(text)}}));
+    return wait_answer(*manager, client, id).value_or(nlohmann::json::object());
+  };
+  std::string_view const two = "! two ports\n# MHz S RI R 50\n1 0.1 0 0.2 0 0.3 0 0.4 0\n2 0.1 0 0.2 -0.5 0.3 0 0.4 0\n";
+  auto const loaded = load("s21", two);
+  ASSERT_TRUE(loaded.contains("result")) << loaded.dump();
+  auto const bytes = std::get<device::Bytes>(device::value_from_json(loaded["result"]["file"], device::Type::bytes).value());
+  std::string text(bytes.size(), '\0');
+  std::ranges::transform(bytes, text.begin(), [](std::byte byte) { return std::to_integer<char>(byte); });
+  auto const frame = device::decode_frame(text);
+  ASSERT_TRUE(frame.has_value());
+  EXPECT_EQ(std::get<std::vector<double>>(frame->second.x.points), (std::vector<double>{1e6, 2e6}));
+  EXPECT_EQ(frame->second.channels.front().id, "s21");
+  EXPECT_EQ(std::get<std::vector<std::complex<float>>>(frame->second.channels.front().data),
+            (std::vector<std::complex<float>>{{0.2F, 0.0F}, {0.2F, -0.5F}}));
+  std::string_view const one = "# Hz S DB R 50\n1000000 -20 0\n2000000 -20 90\n";
+  auto const single = load("s11", one);
+  EXPECT_TRUE(single.contains("result")) << single.dump();
+  EXPECT_EQ(load("s21", one)["error"]["message"], "the file has one port and no s21");
+  EXPECT_EQ(load("s11", "# Hz S DB R 50\n1 2\n")["error"]["message"], "line 2: a two-port line holds 9 numbers");
+}
+
 TEST_F(Server, MeasureLoadFitsAProcessedFrameByChannelId) {
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
@@ -3190,12 +3229,14 @@ TEST_F(Server, MeasureSetRefusesMeasurementErrors) {
   ASSERT_FALSE(device.empty());
   auto const with = [](nlohmann::json measurement) { return nlohmann::json{{"measurement", std::move(measurement)}}; };
   std::vector<std::pair<nlohmann::json, std::string>> const refused{
-      {with(5),
-       "measurement is not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate, am, cable_loss, phase_noise, sem or spurious"},
-      {with(nlohmann::json{{"id", "noise_figure"}, {"start", 0}, {"stop", 1}}),
-       "measurement is not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate, am, cable_loss, phase_noise, sem or spurious"},
+      {with(5), "measurement is not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate, am, cable_loss, phase_noise, sem, "
+                "spurious, compression or noise_figure"},
+      {with(nlohmann::json{{"id", "noise_temperature"}, {"start", 0}, {"stop", 1}}),
+       "measurement is not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate, am, cable_loss, phase_noise, sem, spurious, "
+       "compression or noise_figure"},
       {with(nlohmann::json{{"id", "channel_power"}, {"start", "x"}, {"stop", 1}}),
-       "measurement is not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate, am, cable_loss, phase_noise, sem or spurious"},
+       "measurement is not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate, am, cable_loss, phase_noise, sem, spurious, "
+       "compression or noise_figure"},
       {with(nlohmann::json{{"id", "channel_power"}, {"start", 2}, {"stop", 1}}), "measurement: the channel's start is above its stop"},
       {with(nlohmann::json{{"id", "channel_power"}, {"start", std::numeric_limits<double>::infinity()}, {"stop", 0}}),
        "measurement: start is not a number"},
@@ -3207,6 +3248,8 @@ TEST_F(Server, MeasureSetRefusesMeasurementErrors) {
       {with(nlohmann::json{{"id", "obw"}, {"mode", "x"}}), "measurement: mode is not percent or db_down"},
       {with(nlohmann::json{{"id", "obw"}, {"percent", 101}}), "measurement: percent is not within 0-100"},
       {with(nlohmann::json{{"id", "obw"}, {"mode", "db_down"}, {"db_down", 0}}), "measurement: db_down is not above 0"},
+      {with(nlohmann::json{{"id", "compression"}, {"drop", 0}}), "measurement: drop is not above 0"},
+      {with(nlohmann::json{{"id", "noise_figure"}, {"receiver_nf", -1}}), "measurement: gain is not a number or receiver_nf is below 0"},
       {with(nlohmann::json{{"id", "cnr"}, {"noise_bandwidth", 0}}), "measurement: the noise bandwidth is not above 0"},
       {with(nlohmann::json{{"id", "cnr"}, {"stop", 10}, {"noise_offset", 0}, {"noise_bandwidth", 4}}),
        "measurement: the noise band overlaps the carrier"},
@@ -4030,7 +4073,7 @@ nlohmann::json full_settings() {
     "measurement": {"id": "obw", "mode": "percent", "start": 1, "stop": 2, "percent": 99, "db_down": 3, "db": 3, "noise_offset": 1,
                     "noise_bandwidth": 1, "window": 1, "gate_start": 0, "gate_stop": 1, "fundamental": 1, "tone1": 1, "tone2": 2,
                     "threshold": -30, "length": 1, "count": 5, "peaks": 5, "adjacent": [{"offset": 1, "bandwidth": 1}], "carrier": 1, "offsets": [1000], "offset_limits": [-80], "sides": "both",
-                    "int_start": 1, "int_stop": 2, "reference": "peak", "margin": 6, "exclude": 1,
+                    "int_start": 1, "int_stop": 2, "reference": "peak", "margin": 6, "exclude": 1, "drop": 1, "gain": 0, "receiver_nf": 1,
                     "segments": [{"start": 1, "stop": 2, "side": "both", "dbc": -30, "dbm": 0, "ibw": 0}],
                     "ranges": [{"start": 1, "stop": 2, "limit": -40}]},
     "markers": [{"id": "M1", "kind": "x", "channel": "s11", "memory": 2, "of": "M1", "reference": "M1", "x": 1, "db": 3,
@@ -4057,11 +4100,12 @@ std::set<std::string> result_keys() {
   for(auto const id : measure::measurement_ids) {
     measure::MeasurementResult one{};
     one.id = std::string{id};
-    for(auto *field : {&one.value,      &one.density,     &one.lower,         &one.upper,       &one.centre,    &one.offset,     &one.carrier,
-                       &one.noise,      &one.cn0,         &one.fundamental_x, &one.thd_percent, &one.thd_db,    &one.tone1_x,    &one.tone1_power,
-                       &one.tone2_x,    &one.tone2_power, &one.off_level,     &one.threshold,   &one.rise_time, &one.fall_time,  &one.width,
-                       &one.period,     &one.frequency,   &one.duty_cycle,    &one.peak,        &one.min,       &one.vmax,       &one.vmin,
-                       &one.start_loss, &one.stop_loss,   &one.per_metre,     &one.int_start,   &one.int_stop,  &one.jitter_deg, &one.jitter_s}) {
+    for(auto *field :
+        {&one.value,     &one.density,       &one.lower,       &one.upper,     &one.centre,     &one.offset,      &one.carrier,   &one.noise,
+         &one.cn0,       &one.fundamental_x, &one.thd_percent, &one.thd_db,    &one.tone1_x,    &one.tone1_power, &one.tone2_x,   &one.tone2_power,
+         &one.off_level, &one.threshold,     &one.rise_time,   &one.fall_time, &one.width,      &one.period,      &one.frequency, &one.duty_cycle,
+         &one.peak,      &one.min,           &one.vmax,        &one.vmin,      &one.start_loss, &one.stop_loss,   &one.per_metre, &one.int_start,
+         &one.int_stop,  &one.jitter_deg,    &one.jitter_s,    &one.gain,      &one.level_out}) {
       *field = 1.0;
     }
     one.adjacent = {{.offset = 1, .bandwidth = 1, .lower_power = 1, .lower_ratio = 1, .upper_power = 1, .upper_ratio = 1}};

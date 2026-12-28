@@ -91,6 +91,7 @@ export const protocol_methods = {
   "record.stop": "RecordControls.svelte",
   "recordings.delete": "Recordings.svelte",
   "recordings.list": "Recordings.svelte",
+  "response.run": "lib/session.svelte.ts",
   "spurious.run": "lib/session.svelte.ts",
 } satisfies Record<string, string | null>;
 
@@ -192,7 +193,10 @@ export const measure_set_keys: Record<SettingKey, string | null> = {
   "measurement.count": "lib/measure.ts",
   "measurement.db": "MarkersControls.svelte",
   "measurement.db_down": "MeasureControls.svelte",
+  "measurement.drop": "lib/measure.ts",
   "measurement.fundamental": "lib/measure.ts",
+  "measurement.gain": "lib/measure.ts",
+  "measurement.receiver_nf": "lib/measure.ts",
   "measurement.gate_start": "lib/measure.ts",
   "measurement.gate_stop": "lib/measure.ts",
   "measurement.id": "MarkersControls.svelte",
@@ -377,6 +381,8 @@ export const measure_result_keys: Record<ResultKey, string | null> = {
   "measurement.carrier": "lib/measure.ts",
   "measurement.centre": "lib/measure.ts",
   "measurement.cn0": "lib/measure.ts",
+  "measurement.gain": "lib/measure.ts",
+  "measurement.level_out": "lib/measure.ts",
   "measurement.density": "lib/measure.ts",
   "measurement.duty_cycle": "lib/measure.ts",
   "measurement.fall_points": "lib/measure.ts",

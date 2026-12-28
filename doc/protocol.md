@@ -45,6 +45,7 @@ connection; any other before it gets `bad_request`.
 | `device.preset` | `{"device"}` ([Preset](#preset)) | `{"operation": "<id>"}` |
 | `operation.cancel` | `{"operation"}` | `{}`; any client may cancel an operation |
 | `spurious.run` | `{"device", "stream", "ranges", "margin", "carrier", "exclude", "peaks"}` ([Spurious runs](#spurious-runs)) | `{"operation": "<id>"}` |
+| `response.run` | `{"device", "generator", "sweep", "start", "stop", "points", "log", "level_dbm" \| "frequency_hz", "settle_ms"}` ([Response](#response)) | `{"operation": "<id>"}` |
 | `calibration.detect` | `{"device", "ecal", "ports", "stimulus_dbm", "allow_unstable"}` (all but `device` and `ecal` optional; [Calibration](#calibration)) | `{"operation": "<id>"}` |
 | `calibration.run` | as `calibration.detect`, and `"set"` | `{"operation": "<id>"}` |
 | `calibration.clear` | `{"device"}` | `{}`; the VNA's frames are raw again |
@@ -102,7 +103,7 @@ s ends the connection too. A client that reads slowly stays connected while it t
   by or after its last user (or with `force`), a `disconnected` error or server exit: a disconnect alone never closes it.
 - There is no owner: every client may write, run, record, calibrate and close (`force`) an open device. Writes run one after
   another, the last one wins, and every watcher gets the changes. One operation or calibration runs at a time (`busy`).
-- A `calibration.level.run` makes both devices `busy` for everyone, a `spurious.run`, a `device.autoset` and a `device.preset` their
+- A `calibration.level.run` and a `response.run` make both devices `busy` for everyone, a `spurious.run`, a `device.autoset` and a `device.preset` their
   device.
 - `operation.progress` and `operation.done` go to the client that started the operation. Operation ids (`o1`, `o2`, ...)
   are unique per server.
@@ -134,6 +135,7 @@ opening) is `no_such_device`.
 | `device.write` | `busy` for a setting a manual calibration holds |
 | `calibration.level.*` | `unsupported` when `device` is no such receiver or `generator` no generator; `busy` while a calibration uses a device; `bad_request` for a malformed field, no loss, a level above the limit, an unknown or damaged file, a `continue` nothing waits for |
 | `spurious.run` | `unsupported` when the device has no swept spectrum stream with a settable start and stop; `busy` while it is in use by a calibration or run, or records; `bad_request` for a `stream` that is no trace stream, a malformed field, or a range naming a setting the device cannot write |
+| `response.run` | `unsupported` when `device` has no spectrum whose center can be set or `generator` is no generator; `busy` as for `spurious.run`, for either device; `bad_request` for a malformed field or `start` not below `stop` |
 | `device.autoset` | `unsupported` when the device has no swept spectrum stream with a settable start and stop, or is a network analyzer; `busy` as for `device.preset` |
 | `device.preset` | `unsupported` when the schema has neither a `default_value` nor an action tagged `device.preset`; `busy` while the device is in use by a calibration or run, or records |
 | `calibration.save` | `bad_request` without a calibration; `io_error` when the server cannot keep its copy |
@@ -355,6 +357,31 @@ harmonic of its 30.72 MHz clock).
 The result is `{"found": true, "frequency", "level", "unit", "stream", "channel"}` or `{"found": false}`. Without a signal,
 after an error and after `operation.cancel` the device has its former settings back.
 
+## Response
+
+`response.run` steps the generator of one device and reads the level on another, for what is between them. `device` is
+the receiver: its IQ stream where it reads dBFS (as for a [level calibration](#level-calibration)), else its swept
+spectrum. `generator` is an open device with `generator.*` parameters in one of its modes.
+
+| field | meaning |
+| --- | --- |
+| `sweep` | `"frequency"` (default) or `"level"` |
+| `start`, `stop` | Hz, or dBm in a level sweep |
+| `points` | 2–1001 (51), evenly spaced, or on a log grid with `log: true` (frequency only) |
+| `level_dbm` | the generator level of a frequency sweep |
+| `frequency_hz` | the frequency of a level sweep |
+| `settle_ms` | waited before every reading, 0–10000 (100) |
+
+The run keeps no level below a limit: what is between the devices is the user's. A frequency or level outside what the
+devices reach ends it with `invalid_argument`. The output is off at the end and both devices have their former settings
+back, as after a level calibration.
+
+`operation.progress` of a measured point adds `"point": {"x", "in", "out", "flags"}`: `x` in Hz or dBm, `in` the level the
+generator gave, `out` the level read. `flags` holds `overload`, and `weak` for less than 10 dB above the reading with the
+output off. The result is `{"sweep", "unit", "floor", "points", "compression"}`: `floor` is that reading, `unit` is `dBm`
+where the receiver is calibrated. `compression` of a level sweep is `{"db": 1, "gain_db", "in", "out"}`
+([measurement](measurement.md#compression)), or `null` where the gain does not fall by 1 dB.
+
 ## Spurious runs
 
 `spurious.run` searches a swept analyzer for spurs over several ranges, each with its own settings
@@ -541,6 +568,8 @@ unknown id or a value outside its rule is refused.
 | `burst` | `threshold` (absolute on/off level), else `db` ≥ 0 (3) below the peak |
 | `gate` | `gate_start`, `gate_stop` in s (missing: the whole window) |
 | `am` | none |
+| `noise_figure` | `start`, `stop`, `gain` in dB before the receiver (0), `receiver_nf` in dB, ≥ 0 (absent: no correction) |
+| `compression` | `drop` in dB, > 0 (1) |
 | `cable_loss` | `start`, `stop`, `length` in m, > 0 (absent: no per-metre result) |
 | `phase_noise` | `carrier` (x, absent: highest point), `offsets` up to 16 above 0 (1k, 10k, 100k, 1M), `offset_limits` (dBc/Hz or null, one per entry of `offsets`; absent: none), `sides` `both` (default) or `better`, `int_start`, `int_stop` (stop above start) |
 | `sem` | `reference` `channel_power` (default) or `peak`; `segments` 1–16 `{"start", "stop", "side", "dbc", "dbm", "ibw"}`: offsets from the window's middle, 0 ≤ start < stop, `side` `both`, `lower`, `upper`, at least one of `dbc`/`dbm`, `ibw` ≥ 0 |
@@ -661,6 +690,9 @@ unwatch or disconnect. Refusals are `bad_request` with the reason.
   Refused: not a frame (or bad base64), another `stream`, a channel unknown to the stream or whose unit or complex-ness
   differs from the device's last frame (unit not compared for a frame whose provenance has `transducers`), a 2-D frame.
   The x axis is not checked (a mismatch surfaces at the math).
+- On an S-parameter stream `load` also takes a Touchstone 1.1 file of one or two ports (50 Ω). The answer is the frame made of it: the
+  trace's parameter on the file's frequencies, `touchstone` true in the provenance. Refused: `line <n>: …`, `the file has one port and no
+  s21`.
 
 ### The `measure` header of a processed frame
 
@@ -714,4 +746,6 @@ unwatch or disconnect. Refusals are `bad_request` with the reason.
 | `burst` | `threshold`, `off_level`, `rise_time`, `fall_time`, `width`, `period`, `frequency` (need two bursts), `duty_cycle` (%), `on_periods` (`start`, `end` in s), `rise_points`, `fall_points` (`x`, `level` at 10 % and 90 % of the first burst) |
 | `gate` | `peak`, `min` |
 | `am` | `frequency` (Hz), `vmax`, `vmin` |
+| `noise_figure` (`value` in dB) | `density` (dBm per Hz) |
+| `compression` (`value` in dBm at the input) | `gain` (small signal, dB), `level_out` (dBm) |
 | `cable_loss` | `start_loss`, `stop_loss` (one-way, dB), `per_metre` (dB/m, only with `length`) |

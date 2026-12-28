@@ -4,6 +4,7 @@ add_library(
   rfbench_measure STATIC
   src/cable_loss.cpp
   src/calibration.cpp
+  src/compression.cpp
   src/deembed.cpp
   src/formats.cpp
   src/input_warning.cpp

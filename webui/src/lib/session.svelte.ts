@@ -4,6 +4,7 @@ import { downloadBlob } from "./download";
 import { levelOffset, levelView, type LevelPoint, type LevelState } from "./level";
 import { decodeBytes } from "./measure";
 import { layer_chips } from "./rendered";
+import type { ResponsePoint, ResponseReference } from "./response";
 import { formatQuantity, display_digits, errorMessage, formatValue } from "./format";
 import { chips, runParameterOf } from "./groups";
 import { displayName } from "./name";
@@ -59,7 +60,7 @@ interface ProgressEvent {
   operation: string;
   fraction: number | null;
   note?: string;
-  point?: LevelPoint; // of a level calibration
+  point?: LevelPoint | ResponsePoint; // of a level calibration or a response
 }
 
 export interface LevelPrompt {
@@ -91,6 +92,15 @@ export interface DoneEvent {
 export interface SpurRun {
   operation: string | null;
   stream: string;
+  done: DoneEvent | null;
+  ended: string; // ISO 8601, "" while it runs
+}
+
+export interface ResponseRun {
+  operation: string | null;
+  sweep: "frequency" | "level";
+  logarithmic: boolean;
+  points: ResponsePoint[];
   done: DoneEvent | null;
   ended: string; // ISO 8601, "" while it runs
 }
@@ -173,6 +183,8 @@ export class DeviceSession {
   level = $state<LevelState | null>(null);
   levelRun = $state<LevelRun | null>(null);
   spurRun = $state<SpurRun | null>(null);
+  responseRun = $state<ResponseRun | null>(null);
+  responseReference = $state.raw<ResponseReference | null>(null);
   readonly levelOffset = $derived(levelOffset(this.level));
   readonly shown = $derived(this.schema === null ? null : levelView(this.schema, this.values, this.levelOffset));
   // It lives here so the dialog finds it again after it was closed.
@@ -406,7 +418,10 @@ export class DeviceSession {
         held.note = event.note ?? "";
       }
       if (event.point !== undefined && this.levelRun?.operation === event.operation) {
-        this.levelRun.points = [...this.levelRun.points, event.point];
+        this.levelRun.points = [...this.levelRun.points, event.point as LevelPoint];
+      }
+      if (event.point !== undefined && this.responseRun?.operation === event.operation) {
+        this.responseRun.points = [...this.responseRun.points, event.point as ResponsePoint];
       }
     });
     client.on("device.progress", (params) => {
@@ -465,6 +480,9 @@ export class DeviceSession {
       this.running = {};
       if (this.levelRun?.done === null) {
         this.levelRun = null;
+      }
+      if (this.responseRun?.done === null) {
+        this.responseRun = null;
       }
       if (this.calibrating) {
         this.calibration = null;
@@ -593,6 +611,12 @@ export class DeviceSession {
       this.operationStatus = { label: held.label, text: event.error === undefined ? "done" : text, error: event.error !== undefined };
       return;
     }
+    if (this.responseRun?.operation === event.operation) {
+      this.responseRun.done = event;
+      this.responseRun.ended = new Date().toISOString();
+      this.operationStatus = { label: held.label, text: event.error === undefined ? "done" : text, error: event.error !== undefined };
+      return;
+    }
     if (this.presetRun === event.operation) {
       this.presetRun = null;
       const refused = ((event.result?.refused ?? []) as { id: string }[]).map(({ id }) => this.schema?.parameters?.find((parameter) => parameter.id === id)?.label || id);
@@ -689,6 +713,19 @@ export class DeviceSession {
       this.running[operation] = { label: "Spurious search", fraction: null, note: "", cancellable: true };
     } catch (reason) {
       this.spurRun = null;
+      throw reason;
+    }
+  }
+
+  async startResponse(params: { sweep: "frequency" | "level"; log?: boolean } & Record<string, unknown>): Promise<void> {
+    this.responseRun = { operation: null, sweep: params.sweep, logarithmic: params.log === true, points: [], done: null, ended: "" };
+    this.operationStatus = null;
+    try {
+      const { operation } = await this.client.request<RunResult>("response.run", { ...params, device: this.deviceId });
+      this.responseRun.operation = operation;
+      this.running[operation] = { label: "Response", fraction: null, note: "", cancellable: true };
+    } catch (reason) {
+      this.responseRun = null;
       throw reason;
     }
   }
