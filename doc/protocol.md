@@ -248,7 +248,8 @@ directory; a device without a serial has no copy. `calibration.load` without `fi
 ### Manual calibration
 
 `calibration.manual.start` opens a calibration of the VNA over the given ports, each with its kit: the standards for a
-male and a female port differ. A through is the one of its lower port's kit. Its steps are `open:<p>`, `short:<p>` and
+male and a female port differ. A through is the one of its lower port's kit; with `unknown_through: true` it is any
+reciprocal two-port, found from its own sweep ([measurement](measurement.md#terms-and-correction)). Its steps are `open:<p>`, `short:<p>` and
 `load:<p>` for every port and `through:<a>-<b>` for every pair (one port gives SOL, more give SOLT). The user connects a
 standard and sends `calibration.manual.measure` with its step, in any order and as often as wanted: the server stops the
 continuous run, selects the S-parameters of all the ports, takes one sweep with the VNA's averaging, puts both settings

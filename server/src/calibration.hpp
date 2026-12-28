@@ -75,6 +75,7 @@ struct ManualCalibration {
   std::vector<unsigned> ports;        // the VNA's, ascending
   std::vector<std::string> kit_names; // per port; empty: the ideal kit
   std::vector<measure::Kit> kits;     // per port; a through is its first port's
+  bool unknown_through = false;       // found by the solution, whatever the kits say
   std::vector<ManualStep> steps;
   device::Values held; // the settings the sweeps were taken with
   std::vector<double> frequencies;

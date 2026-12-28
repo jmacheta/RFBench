@@ -96,6 +96,7 @@ export interface ManualSession {
   ports: number[];
   /** Per port; "" is the ideal kit. */
   kits: string[];
+  unknown_through: boolean;
   steps: ManualStep[];
 }
 

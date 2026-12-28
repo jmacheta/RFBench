@@ -107,7 +107,10 @@ json DeviceManager::Impl::manual_event(DeviceEntry const &entry, std::string con
       steps.push_back(
           {{"step", step.id}, {"standard", name_of(step.kind)}, {"ports", std::move(ports)}, {"done", entry.manual->measured.contains(step.id)}});
     }
-    session = {{"ports", entry.manual->ports}, {"kits", entry.manual->kit_names}, {"steps", std::move(steps)}};
+    session = {{"ports", entry.manual->ports},
+               {"kits", entry.manual->kit_names},
+               {"unknown_through", entry.manual->unknown_through},
+               {"steps", std::move(steps)}};
   }
   json params{{"device", entry.id}, {"session", std::move(session)}};
   if(!ended.empty()) {
@@ -159,6 +162,10 @@ Answer DeviceManager::Impl::manual_start(DeviceEntry &entry, Vna const &vna, jso
     return refused("bad_request", "kits is not a list of one kit name per port");
   }
   std::map<unsigned, std::string> names; // by port, so ascending as the ports below
+  auto const unknown = params.value("unknown_through", json(false));
+  if(!unknown.is_boolean()) {
+    return refused("bad_request", "unknown_through is not true or false");
+  }
   for(auto const [index, port] : enumerate(ports)) {
     names[port] = kits.empty() ? "" : kits[static_cast<std::size_t>(index)].get<std::string>();
   }
@@ -180,6 +187,7 @@ Answer DeviceManager::Impl::manual_start(DeviceEntry &entry, Vna const &vna, jso
   entry.manual = std::make_shared<ManualCalibration>(ManualCalibration{.ports = ports,
                                                                        .kit_names = names | std::views::values | std::ranges::to<std::vector>(),
                                                                        .kits = std::move(held_kits),
+                                                                       .unknown_through = unknown.get<bool>(),
                                                                        .steps = steps_of(ports),
                                                                        .held = held_settings(entry.cache.values, vna),
                                                                        .frequencies = {},
@@ -204,13 +212,18 @@ Answer DeviceManager::Impl::manual_measure(ClientId const &client, std::shared_p
 }
 
 Answer DeviceManager::Impl::manual_solve(DeviceEntry &entry) {
-  auto const input = input_of(*entry.manual);
+  auto input = input_of(*entry.manual);
   if(!input.has_value()) {
     return refused("bad_request", input.error());
   }
   RFBENCH_ASSERT(input->ports.size() == entry.manual->ports.size());
   if(auto const problem = unseen_port(*input); problem.has_value()) {
     return refused("device_error", *problem);
+  }
+  if(entry.manual->unknown_through) {
+    if(auto const found = measure::find_throughs(*input); !found.has_value()) {
+      return refused("device_error", found.error());
+    }
   }
   double level = 0;
   if(auto const *const parameter = device::find_tagged(entry.cache.schema.parameters, "generator.level"); parameter != nullptr) {

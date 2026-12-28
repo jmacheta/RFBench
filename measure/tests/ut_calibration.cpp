@@ -27,7 +27,10 @@ using rfbench::measure::Coefficient;
 using rfbench::measure::Complex;
 using rfbench::measure::Corrected;
 using rfbench::measure::detect_ports;
+using rfbench::measure::find_throughs;
 using rfbench::measure::PortStandards;
+using rfbench::measure::standard_coefficient;
+using rfbench::measure::StandardKind;
 using rfbench::measure::ThroughStandard;
 namespace device = rfbench::device;
 using std::views::iota;
@@ -79,7 +82,8 @@ Complex value_at(Coefficient const &coefficient, double freq, std::size_t width 
 
 // Different at every frequency.
 struct Box {
-  double turn = 1; // radians per GHz of the tracking terms
+  double turn = 1;         // radians per GHz of the tracking terms
+  bool same_match = false; // a port matches alike driving and receiving, and each direction's tracking is its two ports' paths
 
   static Complex term(double scale, double seed, double freq) { return std::polar(scale, seed + (freq / 2e9)); }
   [[nodiscard]] static Complex directivity(std::size_t port, double freq) { return term(0.1, 1.0 + static_cast<double>(port), freq); }
@@ -87,10 +91,17 @@ struct Box {
   [[nodiscard]] Complex reflection(std::size_t port, double freq) const {
     return std::polar(0.7 + (0.05 * static_cast<double>(port)), -turn * freq / 1e9);
   }
-  [[nodiscard]] static Complex load(std::size_t from, std::size_t into, double freq) {
+  [[nodiscard]] Complex load(std::size_t from, std::size_t into, double freq) const {
+    if(same_match) {
+      return source(into, freq);
+    }
     return term(0.15, static_cast<double>((3 * from) + into), freq);
   }
+  static Complex sending(std::size_t port, double freq) { return term(0.9, static_cast<double>(port), freq); }
   [[nodiscard]] Complex tracking(std::size_t from, std::size_t into, double freq) const {
+    if(same_match) {
+      return sending(from, freq) * reflection(into, freq) / sending(into, freq);
+    }
     return std::polar(0.5 + (0.02 * static_cast<double>(from + (2 * into))), -turn * freq / 1e9);
   }
 
@@ -214,6 +225,106 @@ TEST(Calibration, ATwoPortSoltReturnsTheActualMatrix) { expect_round_trip({1, 3}
 TEST(Calibration, ASwappedPortPairTurnsTheThroughAround) { expect_round_trip({3, 1}); }
 
 TEST(Calibration, FourPortsReturnTheActualMatrix) { expect_round_trip({2, 4, 1, 3}); }
+
+void forget_throughs(CalibrationInput &input, double delay_s = 0) {
+  for(auto &thru : input.throughs) {
+    thru.through = standard_coefficient({.delay_s = delay_s}, StandardKind::through, input.frequencies_hz);
+  }
+}
+
+Coefficient line(std::vector<double> const &freq, double delay_s) {
+  Coefficient out{.frequencies_hz = freq, .values = {}};
+  for(double const frequency : freq) {
+    Complex const through = std::polar(0.8, -2 * std::numbers::pi * frequency * delay_s);
+    out.values.insert(out.values.end(), {{0.1, 0.02}, through, through, {-0.05, 0.08}});
+  }
+  return out;
+}
+
+CalibrationInput record_line(Box const &box, std::vector<double> const &freq, std::vector<unsigned> const &ecal, double delay_s) {
+  CalibrationInput input = record(box, freq, ecal);
+  auto &thru = input.throughs.at(0);
+  thru.through = line(freq, delay_s);
+  bool const reversed = ecal[0] > ecal[1];
+  for(auto point : iota(std::size_t{0}, freq.size())) {
+    auto const entry = [&](std::size_t which) { return thru.through.values[(point * 4) + (reversed ? 3 - which : which)]; };
+    Matrix const raw = box.measure({entry(0), entry(2), entry(1), entry(3)}, freq[point]);
+    thru.raw_s11[point] = raw[0];
+    thru.raw_s12[point] = raw[1];
+    thru.raw_s21[point] = raw[2];
+    thru.raw_s22[point] = raw[3];
+  }
+  return input;
+}
+
+std::vector<double> even_sweep(double start, std::size_t points) {
+  std::vector<double> out;
+  for(auto point : iota(std::size_t{0}, points)) {
+    out.push_back(start + ((6e9 - start) * static_cast<double>(point) / static_cast<double>(points - 1)));
+  }
+  return out;
+}
+
+TEST(UnknownThrough, AReciprocalThroughIsFoundWithItsSign) {
+  Box const box{.same_match = true};
+  for(std::vector<unsigned> const &ecal : {std::vector<unsigned>{1, 3}, std::vector<unsigned>{3, 1}}) {
+    for(double const start : {1e6, 2e9}) { // 300 ps turn by 216° up to 2 GHz
+      CalibrationInput input = record_line(box, even_sweep(start, 41), ecal, 300e-12);
+      Coefficient const actual = input.throughs[0].through;
+      forget_throughs(input);
+      auto const found = find_throughs(input);
+      ASSERT_TRUE(found.has_value()) << found.error();
+      ASSERT_EQ(input.throughs[0].through.frequencies_hz, actual.frequencies_hz);
+      for(auto index : iota(std::size_t{0}, actual.values.size())) {
+        EXPECT_LT(std::abs(input.throughs[0].through.values[index] - actual.values[index]), 1e-9) << start << " Hz, entry " << index;
+      }
+      auto const calibration = Calibration::solve(input);
+      ASSERT_TRUE(calibration.has_value()) << calibration.error();
+      Matrix const device = dut(2, 3e9);
+      auto const corrected = calibration->correct_at(actual.frequencies_hz[20], box.measure(device, actual.frequencies_hz[20]));
+      ASSERT_TRUE(corrected.has_value());
+      for(auto index : iota(std::size_t{0}, device.size())) {
+        EXPECT_LT(std::abs((*corrected)[index] - device[index]), 1e-9);
+      }
+    }
+  }
+}
+
+TEST(UnknownThrough, ALongCableNeedsItsApproximateDelay) {
+  Box const box{.same_match = true};
+  CalibrationInput input = record_line(box, even_sweep(1e6, 41), {1, 3}, 1.5e-9); // 81° per point
+  Coefficient const actual = input.throughs[0].through;
+  forget_throughs(input);
+  auto const lost = find_throughs(input);
+  ASSERT_FALSE(lost.has_value());
+  EXPECT_TRUE(lost.error().starts_with("through 1-2: its phase turns too far before 150975000 Hz")) << lost.error();
+  forget_throughs(input, 1.3e-9);
+  ASSERT_TRUE(find_throughs(input).has_value());
+  for(auto index : iota(std::size_t{0}, actual.values.size())) {
+    EXPECT_LT(std::abs(input.throughs[0].through.values[index] - actual.values[index]), 1e-9) << "entry " << index;
+  }
+}
+
+TEST(UnknownThrough, WhatCannotBeFoundIsReported) {
+  CalibrationInput const good = record_line({.same_match = true}, even_sweep(1e6, 41), {1, 3}, 300e-12);
+  auto const error_of = [&](auto const &change) {
+    CalibrationInput input = good;
+    change(input);
+    auto const found = find_throughs(input);
+    return found.has_value() ? std::string{} : found.error();
+  };
+  EXPECT_EQ(error_of([](CalibrationInput & /*input*/) {}), "");
+  EXPECT_EQ(error_of([](CalibrationInput &input) { input.throughs[0].second = 4; }), "through 1-4: a port without standards");
+  EXPECT_EQ(error_of([](CalibrationInput &input) { input.throughs[0].raw_s21.pop_back(); }), "through 1-2: a raw sweep does not have 41 points");
+  EXPECT_EQ(error_of([](CalibrationInput &input) { input.ports[1].raw_short = input.ports[1].raw_open; }),
+            "port 2: the standards give no solution at 1000000 Hz");
+  EXPECT_EQ(error_of([](CalibrationInput &input) {
+              for(double &frequency : input.frequencies_hz) {
+                frequency += 7e9;
+              }
+            }),
+            "no sweep point lies inside the frequency range of the standards");
+}
 
 Frame frame(std::vector<std::string> const &ids, std::vector<std::vector<Complex>> const &data, double start, double stop) {
   Frame out;
@@ -489,8 +600,6 @@ namespace {
 
 using rfbench::measure::Kit;
 using rfbench::measure::KitStandard;
-using rfbench::measure::standard_coefficient;
-using rfbench::measure::StandardKind;
 
 Kit parasitic_kit() {
   return {.open = {.delay_s = 29.243e-12, .loss_ohm_s = 2.2e9, .polynomial = {50e-15, -300e-27, 22e-36, -0.15e-45}},

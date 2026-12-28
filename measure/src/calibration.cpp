@@ -5,8 +5,10 @@
 #include <cstddef>
 #include <expected>
 #include <format>
+#include <functional>
 #include <numbers>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <string>
 #include <utility>
@@ -235,6 +237,91 @@ std::optional<std::string> shape_error(CalibrationInput const &input) {
   return std::nullopt;
 }
 
+std::optional<OnePort> port_terms(PortStandards const &port, double frequency, std::size_t index) {
+  auto const actual = [&](Coefficient const &coefficient) { return at<1>(coefficient, frequency)[0]; };
+  return one_port({actual(port.open), actual(port.shorted), actual(port.load)}, {port.raw_open[index], port.raw_short[index], port.raw_load[index]});
+}
+
+bool covers(PortStandards const &port, double frequency) {
+  return std::ranges::all_of(std::array{&port.open, &port.shorted, &port.load},
+                             [&](Coefficient const *table) { return locate(table->frequencies_hz, frequency).has_value(); });
+}
+
+// S11, S21², S22: the raw product S21·S12 holds the squared transmission of a reciprocal through.
+std::array<Complex, 3> reciprocal(OnePort const &first, OnePort const &second, ThroughStandard const &thru, std::size_t index) {
+  Complex const b11 = (thru.raw_s11[index] - first.directivity) / first.tracking;
+  Complex const b22 = (thru.raw_s22[index] - second.directivity) / second.tracking;
+  Complex const a11 = 1.0 + (first.source_match * b11);
+  Complex const a22 = 1.0 + (second.source_match * b22);
+  Complex const both = thru.raw_s21[index] * thru.raw_s12[index] / (first.tracking * second.tracking);
+  Complex const determinant = (a11 * a22) - (first.source_match * second.source_match * both);
+  return {((b11 * a22) - (both * second.source_match)) / determinant,
+          both * (a22 - (b22 * second.source_match)) * (a11 - (b11 * first.source_match)) / (determinant * determinant),
+          ((b22 * a11) - (both * first.source_match)) / determinant};
+}
+
+// The phase a straight line through the points has at 0 Hz.
+double phase_at_zero(std::vector<double> const &frequencies, std::vector<double> const &phases)
+    RFBENCH_PRE(!frequencies.empty() && frequencies.size() == phases.size()) {
+  auto const count = static_cast<double>(frequencies.size());
+  double const middle = std::ranges::fold_left(frequencies, 0.0, std::plus{}) / count;
+  double const mean = std::ranges::fold_left(phases, 0.0, std::plus{}) / count;
+  double slope = 0;
+  double spread = 0;
+  for(auto const &[frequency, phase] : std::views::zip(frequencies, phases)) {
+    slope += (frequency - middle) * (phase - mean);
+    spread += (frequency - middle) * (frequency - middle);
+  }
+  return spread > 0 ? mean - (slope / spread * middle) : mean;
+}
+
+// A root's sign is lost where it turns by 90° between two points.
+constexpr double max_turn = std::numbers::pi / 3;
+
+std::expected<Coefficient, std::string> found_through(ThroughStandard const &thru, PortStandards const &first, PortStandards const &second,
+                                                      std::vector<double> const &sweep) {
+  Coefficient out;
+  std::vector<double> phases; // of S21 beside the approximate one
+  for(auto [point, frequency] : enumerate(sweep)) {
+    if(!covers(first, frequency) || !covers(second, frequency) || !locate(thru.through.frequencies_hz, frequency).has_value()) {
+      continue;
+    }
+    auto const index = static_cast<std::size_t>(point);
+    auto const near = port_terms(first, frequency, index);
+    auto const far = port_terms(second, frequency, index);
+    if(!near.has_value() || !far.has_value()) {
+      return std::unexpected(std::format("port {}: the standards give no solution at {:.0f} Hz", near ? second.vna_port : first.vna_port, frequency));
+    }
+    auto const [s11, squared, s22] = reciprocal(*near, *far, thru, index);
+    double const approximate = std::arg(at<4>(thru.through, frequency)[1]);
+    double phase = std::arg(squared * std::polar(1.0, -2 * approximate)) / 2;
+    if(!phases.empty()) {
+      double const turn = std::remainder(phase - phases.back(), std::numbers::pi);
+      if(std::abs(turn) > max_turn) {
+        return std::unexpected(std::format("through {}-{}: its phase turns too far before {:.0f} Hz; use more points or a kit with its delay",
+                                           thru.first, thru.second, frequency));
+      }
+      phase = phases.back() + turn;
+    }
+    phases.push_back(phase);
+    out.frequencies_hz.push_back(frequency);
+    Complex const s21 = std::polar(std::sqrt(std::abs(squared)), phase + approximate);
+    // Port 1 of the table is the lower box port.
+    bool const turned = first.ecal_port > second.ecal_port;
+    out.values.insert(out.values.end(), {turned ? s22 : s11, s21, s21, turned ? s11 : s22});
+  }
+  if(phases.empty()) {
+    return std::unexpected("no sweep point lies inside the frequency range of the standards");
+  }
+  if(std::cos(phase_at_zero(out.frequencies_hz, phases)) < 0) {
+    for(std::size_t entry = 0; entry < out.values.size(); entry += 4) {
+      out.values[entry + 1] *= -1.0;
+      out.values[entry + 2] *= -1.0;
+    }
+  }
+  return out;
+}
+
 // Row-major like the raw matrix, all of one size.
 struct Parameters {
   std::array<std::vector<std::complex<float>> *, max_ports * max_ports> channels{};
@@ -274,6 +361,25 @@ bool same_axis(device::Axis const &left, device::Axis const &right) {
 
 } // namespace
 
+std::expected<void, std::string> find_throughs(CalibrationInput &input) {
+  if(auto error = shape_error(input); error.has_value()) {
+    return std::unexpected(std::move(*error));
+  }
+  for(auto &thru : input.throughs) {
+    auto const first = std::ranges::find(input.ports, thru.first, &PortStandards::vna_port);
+    auto const second = std::ranges::find(input.ports, thru.second, &PortStandards::vna_port);
+    if(first == input.ports.end() || second == input.ports.end()) {
+      return std::unexpected(std::format("through {}-{}: a port without standards", thru.first, thru.second));
+    }
+    auto found = found_through(thru, *first, *second, input.frequencies_hz);
+    if(!found.has_value()) {
+      return std::unexpected(std::move(found.error()));
+    }
+    thru.through = std::move(*found);
+  }
+  return {};
+}
+
 // NOLINTNEXTLINE(readability-function-cognitive-complexity): one loop over the points, the ports and the pairs
 std::expected<Calibration, std::string> Calibration::solve(CalibrationInput const &input) {
   if(auto error = shape_error(input); error.has_value()) {
@@ -303,12 +409,7 @@ std::expected<Calibration, std::string> Calibration::solve(CalibrationInput cons
     auto const index = static_cast<std::size_t>(point);
     // Only points inside the range of every standard are calibrated.
     bool const covered =
-        std::ranges::all_of(input.ports,
-                            [&](PortStandards const &port) {
-                              return locate(port.open.frequencies_hz, frequency).has_value() &&
-                                     locate(port.shorted.frequencies_hz, frequency).has_value() &&
-                                     locate(port.load.frequencies_hz, frequency).has_value();
-                            }) &&
+        std::ranges::all_of(input.ports, [&](PortStandards const &port) { return covers(port, frequency); }) &&
         std::ranges::all_of(input.throughs, [&](ThroughStandard const &thru) { return locate(thru.through.frequencies_hz, frequency).has_value(); });
     if(!covered) {
       continue;
@@ -318,9 +419,7 @@ std::expected<Calibration, std::string> Calibration::solve(CalibrationInput cons
     std::span<Complex> const terms = std::span(out.terms).last(stride);
     for(auto [row, port] : enumerate(input.ports)) {
       auto const driven = static_cast<std::size_t>(row);
-      auto const reflection = [&](Coefficient const &coefficient) { return at<1>(coefficient, frequency)[0]; };
-      auto const single = one_port({reflection(port.open), reflection(port.shorted), reflection(port.load)},
-                                   {port.raw_open[index], port.raw_short[index], port.raw_load[index]});
+      auto const single = port_terms(port, frequency, index);
       if(!single.has_value()) {
         return std::unexpected(std::format("port {}: the standards give no solution at {:.0f} Hz", port.vna_port, frequency));
       }

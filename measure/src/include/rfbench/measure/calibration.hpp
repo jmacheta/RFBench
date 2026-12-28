@@ -56,6 +56,18 @@ struct CalibrationInput {
   std::vector<ThroughStandard> throughs; // one per pair of ports
 };
 
+/**
+ * Measures the throughs instead of knowing them: each is taken as reciprocal, and every VNA port as having the same match
+ * driving and receiving.
+ *
+ * @param input the raw sweeps and the standards; the table of each through is only its approximate phase, for the sign of
+ *              its S21, and is replaced with what was found
+ *
+ * @return nothing, or why a through was not found: an inconsistent input, a port without a solution, no sweep point inside
+ *         the standards' range, or a phase that turns too far from one point to the next to be followed
+ */
+[[nodiscard]] std::expected<void, std::string> find_throughs(CalibrationInput &input);
+
 // What the correction did to a frame.
 enum class Corrected : std::uint8_t {
   all,               // every point of every calibrated parameter

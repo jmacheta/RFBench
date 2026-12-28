@@ -541,6 +541,12 @@ range.
 - Per driven port i and receiving port j from the through T (port 1 on the driven side, δ = T11 T22 − T21 T12,
   M11 = S_ii, M21 = S_ji, X = M11 − D): load match L = (X(1 − S T11) − T11 R)/(X(T22 − S δ) − δ R), transmission
   tracking Tr = M21(1 − S T11 − L T22 + S L δ)/T21. A through wired in reverse port order is turned around.
+- **Unknown through** (`find_throughs`, manual calibration): S11, S22 and S21² = S12² of the through follow from its raw
+  sweep and the two ports' D, S, R when a port's load match is its source match and Tr_ij Tr_ji = R_i R_j. The root's sign
+  goes on from point to point beside the phase of the kit's through, and the line through these phases ends nearest 0° at
+  0 Hz. A step above 60° is refused: more points, or the approximate delay in the kit. The VNA's load match is then
+  computed from the found through as from a known one. On a LibreVNA from 10 MHz to 6 GHz the corrected
+  S21 stays within 0.2 dB and 2° and S11 and S22 within 0.03, as its load and source match differ by up to 0.05.
 - A singular system (equal standards, nothing connected, no transmission) gives no calibration and names the port and
   frequency.
 - **Correction**, for each driven port i: b_ii = (M_ii − D_i)/R_i, a_ii = 1 + S_i b_ii; for j ≠ i b_ji = M_ji/Tr_ij,

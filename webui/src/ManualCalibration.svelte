@@ -10,6 +10,7 @@
   let kits = $state<Kit[]>([]);
   let picked = $state<Record<number, string>>({}); // by port; "" is the ideal kit
   let unused = $state<number[]>([]);
+  let unknownThrough = $state(false);
   let editing = $state(false);
   let error = $state<string | null>(null);
 
@@ -61,6 +62,9 @@
       </span>
     {/each}
   </fieldset>
+  {#if chosen.length > 1}
+    <label title="Any passive cable or adapter; a kit's through delay helps with a long one"><input type="checkbox" bind:checked={unknownThrough} /> Unknown through</label>
+  {/if}
   <div class="row">
     <button aria-expanded={editing} onclick={() => (editing = !editing)}>Edit kits…</button>
   </div>
@@ -68,10 +72,10 @@
     <KitEditor {session} {kits} start={picked[chosen[0]] ?? ""} {saved} />
   {/if}
   <div class="row">
-    <button class="primary" disabled={session.calibrating || chosen.length === 0} onclick={() => void attempt(() => request("calibration.manual.start", { ports: chosen, kits: chosen.map((port) => picked[port] ?? "") }))}>Start manual calibration</button>
+    <button class="primary" disabled={session.calibrating || chosen.length === 0} onclick={() => void attempt(() => request("calibration.manual.start", { ports: chosen, kits: chosen.map((port) => picked[port] ?? ""), unknown_through: unknownThrough && chosen.length > 1 }))}>Start manual calibration</button>
   </div>
 {:else}
-  <p>{manual.ports.map((port, index) => `Port ${port}: ${manual.kits[index] || "ideal kit"}`).join(", ")}</p>
+  <p>{manual.ports.map((port, index) => `Port ${port}: ${manual.kits[index] || "ideal kit"}`).join(", ")}{manual.unknown_through ? ", unknown through" : ""}</p>
   <ol aria-label="Calibration steps">
     {#each manual.steps as step (step.step)}
       <li>

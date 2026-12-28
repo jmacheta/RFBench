@@ -772,6 +772,39 @@ TEST_F(ManualCalibrationTest, StepsInAnyOrderWithARepeatGiveTheDeviceUnderTest) 
   expect_calibrated();
 }
 
+TEST_F(ManualCalibrationTest, AnUnknownThroughNeedsNoTableOfItsOwn) {
+  bench();
+  save_module_kit();
+  json kit = ok("calibration.kit.list")["kits"][0];
+  kit.erase("through"); // the module's has 230 ps and is not ideal
+  ok("calibration.kit.save", {{"kit", kit}});
+  for(bool const unknown : {true, false}) {
+    json request = start();
+    request["unknown_through"] = unknown;
+    sessions.clear();
+    ok("calibration.manual.start", request);
+    json const session = session_event()["session"];
+    EXPECT_EQ(session["unknown_through"], unknown);
+    for(auto const &step : session["steps"]) {
+      connect_standard(step["step"]);
+      measure(step["step"]);
+    }
+    ok("calibration.manual.solve", {{"device", vna}});
+    write(ecal, "port[1].standard", "none");
+    write(ecal, "port[2].standard", "none");
+    if(unknown) {
+      expect_calibrated();
+    } else {
+      auto const corrected = fresh_frame();
+      ASSERT_TRUE(corrected.has_value());
+      EXPECT_GT(distance(*corrected, "s21"), 0.1);
+    }
+  }
+  json request = start();
+  request["unknown_through"] = 1;
+  EXPECT_EQ(code_of(call("calibration.manual.start", request)), "bad_request");
+}
+
 TEST_F(ManualCalibrationTest, EveryPortHasItsOwnKit) {
   bench();
   save_module_kit();
