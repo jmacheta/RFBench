@@ -67,6 +67,7 @@ Open <http://127.0.0.1:8080>. Connected instruments are already on the list: cli
 | [LibreCAL](doc/plugins/librecal.md) | USB | electronic calibration of a VNA without swapping standards |
 | [LimeSDR, LibreSDR / PlutoSDR](doc/plugins/soapy.md) | USB, network | live spectrum, IQ, transmitter, tracking generator |
 | [Rohde & Schwarz FSH4 – FSH20](doc/plugins/fsh.md) | LAN, USB | spectrum and network analyzer, tracking generator |
+| [Rohde & Schwarz ESR, ESRP](doc/plugins/esr.md) (from its manual, not yet tried on one) | LAN | EMI receiver: scans, readings, peaks, final measurement; spectrum |
 | [Tektronix RSA507A](doc/plugins/rsa.md) | USB | real-time spectrum with DPX, IQ, tracking generator |
 | [Another RFBench](doc/plugins/remote.md) | network | the instruments of a remote bench, as if they were local |
 

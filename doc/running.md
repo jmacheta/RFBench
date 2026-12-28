@@ -32,6 +32,7 @@ encryption**: do this on a trusted network only.
 | LibreSDR, PlutoSDR over USB | nothing | nothing | [a driver](#drivers-on-windows) |
 | LibreSDR, PlutoSDR over the network | nothing | nothing | nothing |
 | R&S FSH | [its address](#rs-fsh) | the same | the same |
+| R&S ESR, ESRP | [its address](#rs-esr-and-esrp) | the same | the same |
 | Tektronix RSA | [Tektronix's RSA API](#tektronix-rsa) | not possible: the library exists for x86_64 only | [Tektronix's RSA API](#tektronix-rsa) |
 
 An instrument on a computer it does not run on can still be used from another one: start RFBench on both, with `--bind`
@@ -73,6 +74,14 @@ rfb serve --address fsh:192.168.1.50    # over LAN: the address set in the instr
 ```
 
 Over USB the FSH is a network adapter with the address `172.16.10.10` and is found by itself.
+
+### R&S ESR and ESRP
+
+No driver. The plugin was written from the manual and not yet tried on an instrument: reports are welcome.
+
+```sh
+rfb serve --address esr:192.168.1.60    # the address set in the instrument
+```
 
 ### Tektronix RSA
 

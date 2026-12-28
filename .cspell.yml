@@ -57,6 +57,7 @@ words:
 - autosuspend
 - avahi
 - backticked
+- bargraph
 - bbha
 - bbox
 - beidou
@@ -72,10 +73,20 @@ words:
 - cdbm
 - cdir
 - cfgmgr
+- cfil
 - clsx
+- dbpt
+- dbpw
+- dbua
+- eaut
+- esci
+- espi
+- esrp
 - friis
 - iphlpapi
 - papr
+- pexc
+- poin
 - rfba
 - rfbq
 - cgen
@@ -293,6 +304,7 @@ words:
 - rowval
 - rsafake
 - rssi
+- rtim
 - rtld
 - rtlsdr
 - rtsrc
@@ -330,6 +342,7 @@ words:
 - startupinfoexw
 - stopfail
 - strequal
+- subr
 - suppr
 - susceptance
 - sweeptime

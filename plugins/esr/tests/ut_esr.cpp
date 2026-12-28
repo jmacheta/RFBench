@@ -1,0 +1,420 @@
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include <gtest/gtest.h>
+
+#include "fake_esr.hpp"
+#include "rfbench/device/helpers.hpp"
+#include "rfbench/plugins/esr/esr_device.hpp"
+
+namespace {
+
+using namespace rfbench::device;
+using namespace rfbench::plugins::esr;
+using namespace std::chrono_literals;
+using namespace std::string_literals;
+using rfbench::esr_fake::Instrument;
+using SteadyTime = std::chrono::steady_clock::time_point;
+
+class QuietHost final : public Host {
+public:
+  void log([[maybe_unused]] Level level, [[maybe_unused]] std::string message) override {}
+  [[nodiscard]] std::filesystem::path data_directory() const override { return {}; }
+};
+
+/** Stops an acquire when the test has seen what it waits for, at the latest after 30 s. */
+class TestSink final : public Sink {
+public:
+  std::vector<Frame> frames;
+  Values told;
+  int schemas = 0;
+  StopReason reason = StopReason::pause;
+  std::function<bool(TestSink const &)> done = [](TestSink const &) { return false; };
+
+  void report([[maybe_unused]] double fraction, [[maybe_unused]] std::string_view note) override {}
+  void busy_until([[maybe_unused]] SteadyTime expected_end, [[maybe_unused]] std::string_view note) override {}
+  void not_busy() override {}
+  [[nodiscard]] StopReason stop_requested() const override {
+    return done(*this) || std::chrono::steady_clock::now() > deadline ? reason : StopReason::none;
+  }
+  void frame(Frame frame) override { frames.push_back(std::move(frame)); }
+  void changed(Values values, [[maybe_unused]] std::uint64_t settings_sequence) override { told.append_range(std::move(values)); }
+  void schema_changed() override { ++schemas; }
+
+  [[nodiscard]] Frame const *last_of(std::string_view stream) const {
+    auto const found = std::ranges::find_last(frames, stream, &Frame::stream);
+    return found.empty() ? nullptr : &found.front();
+  }
+
+private:
+  SteadyTime deadline = std::chrono::steady_clock::now() + 30s;
+};
+
+std::vector<double> points_of(Frame const &frame) { return std::get<std::vector<double>>(frame.x.points); }
+std::vector<float> levels_of(Frame const &frame, std::size_t channel) { return std::get<std::vector<float>>(frame.channels.at(channel).data); }
+
+class Esr : public ::testing::Test {
+protected:
+  std::shared_ptr<Instrument> instrument = std::make_shared<Instrument>();
+  QuietHost host;
+  TestSink sink;
+  std::unique_ptr<Device> device;
+
+  void open() {
+    EsrOptions options;
+    options.poll_interval = 1ms;
+    options.reading_interval = 5ms;
+    options.reply_limit = 20s;
+    options.refusal_wait = 5ms;
+    options.status_interval = 50ms;
+    auto opened = open_esr(std::make_unique<rfbench::esr_fake::Stream>(instrument), host, sink, options);
+    ASSERT_TRUE(opened.has_value()) << opened.error().message;
+    device = std::move(opened.value());
+  }
+
+  void two_ranges() {
+    instrument->receiver["SCAN:RANG:COUN"] = "2";
+    instrument->receiver["SCAN1:STEP"] = "9950000"; // 150 kHz, 10.1 MHz, 20.05 MHz, 30 MHz
+    instrument->receiver["SCAN2:STAR"] = "30000000";
+    instrument->receiver["SCAN2:STOP"] = "50000000";
+    instrument->receiver["SCAN2:STEP"] = "10000000";
+  }
+
+  WriteResult write(Id const &id, Value value) {
+    auto const report = device->write({{id, std::move(value)}}, sink);
+    EXPECT_TRUE(report.has_value());
+    return report.has_value() ? report->results.front() : WriteResult{};
+  }
+
+  Value read(Id const &id) {
+    auto const values = device->read({id}, sink);
+    EXPECT_TRUE(values.has_value()) << id;
+    return values.has_value() ? values->front().second : Value{};
+  }
+
+  Frame measure(std::string_view stream) {
+    EXPECT_TRUE(device->run("single_sweep", {}, sink).has_value());
+    return watch(stream);
+  }
+
+  Frame watch(std::string_view stream) {
+    sink.frames.clear();
+    sink.done = [stream](TestSink const &seen) { return seen.last_of(stream) != nullptr; };
+    auto const ended = device->acquire(sink);
+    EXPECT_TRUE(ended.has_value()) << (ended.has_value() ? "" : ended.error().message);
+    Frame const *const last = sink.last_of(stream);
+    EXPECT_NE(last, nullptr) << "no frame of " << stream;
+    return last == nullptr ? Frame{} : *last;
+  }
+};
+
+TEST(EsrReplies, AnAddressHasAHostAndPerhapsAPort) {
+  EXPECT_EQ(parse_esr_locator("10.0.0.7").value().port, 5025);
+  EXPECT_EQ(parse_esr_locator("esr.lab:5555").value().port, 5555);
+  for(auto const *const wrong : {"", ":5025", "host:", "host:0", "host:70000", "host:5025x"}) {
+    EXPECT_FALSE(parse_esr_locator(wrong).has_value()) << wrong;
+  }
+}
+
+TEST(EsrReplies, TheModelGivesTheHighestFrequency) {
+  EXPECT_EQ(parse_esr_identity("Rohde&Schwarz,ESR-7,101234/007,2.28").value().max_frequency_hz, 7e9);
+  EXPECT_EQ(parse_esr_identity("Rohde&Schwarz,ESRP3,101234/003,2.17").value().model, "ESRP3");
+  EXPECT_EQ(parse_esr_identity("Rohde&Schwarz,ESCI,100000/003,4.42").error().code, Code::unsupported);
+  EXPECT_FALSE(parse_esr_identity("my receiver").has_value());
+}
+
+TEST(EsrReplies, ABlockIsReadOnlyWhole) {
+  std::string const block = "#18"s + std::string("\0\0\x80\x3f\0\0\0\xc0", 8);
+  EXPECT_EQ(parse_esr_block(block).value(), (std::vector<float>{1, -2}));
+  EXPECT_EQ(parse_esr_block(block + "\n").value().size(), 2U);
+  for(auto const &wrong : {block.substr(0, 9), "#0"s, "#1"s, "18"s, "#13abc"s, "#1x"s, ""s}) {
+    EXPECT_FALSE(parse_esr_block(wrong).has_value()) << wrong;
+  }
+}
+
+TEST_F(Esr, OpensWithoutChangingTheInstrument) {
+  auto const before = instrument->receiver;
+  open();
+  EXPECT_EQ(instrument->receiver, before);
+  EXPECT_EQ(std::get<std::string>(read("mode")), "receiver");
+  EXPECT_EQ(std::get<double>(read("receiver.frequency")), 1e6);
+  EXPECT_EQ(std::get<std::string>(read("unit.power")), "dBµV");
+  EXPECT_EQ(std::get<double>(read("ref_level")), 100);
+}
+
+TEST_F(Esr, RefusesAnInstrumentInAnotherMode) {
+  instrument->mode = "RTIM";
+  auto const opened = open_esr(std::make_unique<rfbench::esr_fake::Stream>(instrument), host, sink, {});
+  ASSERT_FALSE(opened.has_value());
+  EXPECT_TRUE(opened.error().message.contains("RTIM"));
+}
+
+TEST_F(Esr, AScanHasThePointWhereTwoRangesMeetOnce) {
+  two_ranges();
+  open();
+  auto const frame = measure("scan");
+  EXPECT_EQ(points_of(frame), (std::vector<double>{150e3, 10.1e6, 20.05e6, 30e6, 40e6, 50e6}));
+  EXPECT_EQ(levels_of(frame, 0), (std::vector<float>{1000, 1001, 1002, 1003, 1005, 1006}));
+  EXPECT_EQ(frame.channels.front().unit, "dBµV");
+  EXPECT_TRUE(frame.overload);
+  EXPECT_TRUE(frame.uncalibrated);
+}
+
+TEST_F(Esr, AScanCarriesEveryTraceThatIsOn) {
+  two_ranges();
+  open();
+  write("trace[3].enabled", true);
+  auto const frame = measure("scan");
+  ASSERT_EQ(frame.channels.size(), 2U);
+  EXPECT_EQ(frame.channels[1].id, "trace[3]");
+  EXPECT_EQ(levels_of(frame, 1).front(), 3000);
+}
+
+TEST_F(Esr, AScanWithOtherPointsThanItsRangesAsksForThem) {
+  two_ranges();
+  instrument->points = 11;
+  open();
+  EXPECT_EQ(points_of(measure("scan")).size(), 11U);
+  EXPECT_EQ(points_of(measure("scan")).size(), 11U);
+  EXPECT_EQ(instrument->count_of("FORM ASC;:TRAC:X? TRACE1"), 1U);
+}
+
+TEST_F(Esr, AScanWithoutKnownPointsFailsInsteadOfGuessing) {
+  two_ranges();
+  instrument->points = 11;
+  instrument->answers_x = false;
+  open();
+  ASSERT_TRUE(device->run("single_sweep", {}, sink).has_value());
+  auto const ended = device->acquire(sink);
+  ASSERT_FALSE(ended.has_value());
+  EXPECT_TRUE(ended.error().message.contains("11 points")) << ended.error().message;
+  EXPECT_EQ(sink.last_of("scan"), nullptr);
+}
+
+TEST_F(Esr, WithoutRangesTheScanGoesFromStartToStop) {
+  instrument->answers_x = false;
+  open();
+  auto const points = points_of(measure("scan"));
+  ASSERT_EQ(points.size(), 1001U);
+  EXPECT_DOUBLE_EQ(points.front(), 150e3);
+  EXPECT_DOUBLE_EQ(points.back(), 30e6);
+}
+
+TEST_F(Esr, ReadingsAreNamedInTheOrderTheInstrumentSendsThem) {
+  instrument->receiver["DET:REC"] = "AVER,QPE,POS";
+  open();
+  EXPECT_EQ(std::get<std::string>(read("level[1].detector")), "peak");
+  EXPECT_EQ(std::get<std::string>(read("level[3].detector")), "average");
+  auto const frame = watch("level");
+  ASSERT_EQ(frame.channels.size(), 3U);
+  EXPECT_EQ(levels_of(frame, 2).front(), 58);
+}
+
+TEST_F(Esr, TwoReadingsCannotHaveTheSameDetector) {
+  open();
+  EXPECT_EQ(write("level[2].detector", "quasi_peak"s).outcome, Outcome::coerced); // it moves before the average
+  EXPECT_EQ(instrument->receiver["DET:REC"], "AVER,QPE");
+  EXPECT_EQ(write("level[3].detector", "average"s).outcome, Outcome::rejected);
+  EXPECT_EQ(write("level[2].detector", "off"s).outcome, Outcome::applied);
+  EXPECT_EQ(instrument->receiver["DET:REC"], "QPE");
+}
+
+TEST_F(Esr, RangesAreWrittenWithTheirInput) {
+  open();
+  auto table = std::get<Table>(read("scan.ranges"));
+  ASSERT_EQ(table.rows.size(), 1U);
+  table.rows = {{30e6, 1e9, 60e3, 120e3, 0.01, "20"s, "auto"s, "2"s}, {150e3, 30e6, 4e3, 9e3, 0.001, "auto"s, "on"s, "1"s}};
+  EXPECT_NE(write("scan.ranges", table).outcome, Outcome::rejected);
+  auto &held = instrument->receiver;
+  EXPECT_EQ(held["SCAN:RANG:COUN"], "2");
+  EXPECT_EQ(held["SCAN1:STAR"], "150000");
+  EXPECT_EQ(held["SCAN1:INP:ATT:AUTO"], "1");
+  EXPECT_EQ(held["SCAN1:INP:GAIN"], "1");
+  EXPECT_EQ(held["SCAN2:BAND:RES"], "120000");
+  EXPECT_EQ(held["SCAN2:INP:ATT"], "20");
+  EXPECT_EQ(held["SCAN2:INP:GAIN:AUTO"], "1");
+  EXPECT_EQ(held["SCAN2:INP:TYPE"], "INPUT2");
+  EXPECT_EQ(std::get<std::string>(std::get<Table>(read("scan.ranges")).rows.at(1).at(5)), "20");
+  EXPECT_EQ(std::get<std::string>(std::get<Table>(read("scan.ranges")).rows.at(0).at(5)), "auto");
+}
+
+TEST_F(Esr, PeaksAreSearchedWrittenAndMeasured) {
+  open();
+  ASSERT_TRUE(device->run("peak_search", {}, sink).has_value());
+  EXPECT_EQ(std::get<Table>(read("scan.peaks")).rows.size(), 2U);
+  EXPECT_EQ(write("scan.peaks", Table{.columns = {"frequency", "trace", "level"}, .rows = {{5e6, std::int64_t{1}, 0.0}, {7e6, std::int64_t{1}, 0.0}}})
+                .outcome,
+            Outcome::coerced);
+  ASSERT_TRUE(device->run("final_measurement", {}, sink).has_value());
+  auto const results = std::get<Table>(read("scan.final"));
+  ASSERT_EQ(results.rows.size(), 2U);
+  EXPECT_EQ(results.rows[1], (std::vector<Scalar>{7e6, std::int64_t{1}, "Quasi-peak"s, 51.0}));
+  sink.done = [](TestSink const &seen) { return find_value(seen.told, "scan.final") != nullptr; };
+  EXPECT_TRUE(device->acquire(sink).has_value());
+  EXPECT_NE(find_value(sink.told, "scan.final"), nullptr);
+}
+
+TEST_F(Esr, AFinalMeasurementIsCancelledOnTheInstrumentToo) {
+  instrument->measurement = 1h;
+  open();
+  EXPECT_FALSE(device->run("final_measurement", {}, sink).has_value()) << "an empty list";
+  ASSERT_TRUE(device->run("peak_search", {}, sink).has_value());
+  sink.reason = StopReason::cancel;
+  sink.done = [this](TestSink const &) { return instrument->count_of("*ESR?") > 0; };
+  auto const ended = device->run("final_measurement", {}, sink);
+  ASSERT_FALSE(ended.has_value());
+  EXPECT_EQ(ended.error().code, Code::cancelled);
+  EXPECT_EQ(instrument->sent.back(), "ABOR");
+}
+
+TEST_F(Esr, WhatTheInstrumentDoesNotAnswerIsNotOffered) {
+  instrument->lacks = {"INP:TYPE", "SCAN1:INP:TYPE", "DEM"};
+  open();
+  auto const schema = device->schema();
+  EXPECT_EQ(find_parameter(schema.parameters, "receiver.input"), nullptr);
+  EXPECT_EQ(find_parameter(schema.parameters, "receiver.demodulation"), nullptr);
+  EXPECT_FALSE(std::ranges::contains(find_parameter(schema.parameters, "scan.ranges")->columns, "input"s));
+  EXPECT_NE(find_parameter(schema.parameters, "receiver.preamp"), nullptr);
+}
+
+TEST_F(Esr, TimeDomainScansNeedTheirOption) {
+  instrument->options = "B29";
+  open();
+  auto const schema = device->schema();
+  EXPECT_FALSE(std::ranges::contains(find_parameter(schema.parameters, "scan.method")->choices, "time_domain"s, &Choice::id));
+}
+
+TEST_F(Esr, ARefusedSettingIsRejectedWithTheReasonOfTheInstrument) {
+  open();
+  instrument->refuses = {"INP:COUP"};
+  auto const refused = write("input.coupling", "dc"s);
+  EXPECT_EQ(refused.outcome, Outcome::rejected);
+  EXPECT_TRUE(refused.message.contains("Settings conflict")) << refused.message;
+  EXPECT_EQ(std::get<std::string>(refused.value), "ac");
+}
+
+TEST_F(Esr, ANumberIsClampedToItsRange) {
+  open();
+  EXPECT_EQ(write("receiver.attenuation", 500.0).outcome, Outcome::coerced);
+  EXPECT_EQ(instrument->receiver["INP:ATT"], "75");
+  EXPECT_EQ(instrument->receiver["INP:ATT:AUTO"], "0");
+}
+
+TEST_F(Esr, AQueryThatStopsAnsweringDoesNotFailTheNextCommand) {
+  open();
+  instrument->lacks = {"INP:COUP"};
+  EXPECT_FALSE(device->read({}, sink).has_value());
+  instrument->lacks.clear();
+  EXPECT_EQ(write("receiver.time", 0.01).outcome, Outcome::applied);
+}
+
+TEST_F(Esr, ARefusedQueryIsNotWaitedFor) {
+  instrument->lacks = {"INP:COUP"};
+  auto const start = std::chrono::steady_clock::now();
+  open(); // the lists of peaks are empty and refused too
+  EXPECT_LT(std::chrono::steady_clock::now() - start, 10s);
+}
+
+TEST_F(Esr, ASlowReplyIsNotTakenForARefusal) {
+  open();
+  instrument->silent_reads = 3;
+  EXPECT_TRUE(device->read({}, sink).has_value());
+  EXPECT_EQ(write("receiver.time", 0.01).outcome, Outcome::applied);
+}
+
+TEST_F(Esr, ThePeakListIsReadWhenTheReceiverComesBack) {
+  instrument->mode = "SAN";
+  instrument->peak_list = {1e6};
+  open();
+  EXPECT_EQ(write("mode", "receiver"s).outcome, Outcome::applied);
+  EXPECT_EQ(std::get<Table>(read("scan.peaks")).rows.size(), 1U);
+}
+
+TEST_F(Esr, ChangesModeAndMeasuresASpectrum) {
+  open();
+  EXPECT_EQ(write("mode", "analyzer"s).outcome, Outcome::applied);
+  EXPECT_EQ(instrument->mode, "SAN");
+  write("sweep.center", 1e9);
+  write("sweep.span", 1e8);
+  auto const frame = measure("spectrum");
+  auto const grid = std::get<Grid>(frame.x.points);
+  EXPECT_EQ(grid.start, 950e6);
+  EXPECT_EQ(grid.stop, 1050e6);
+  EXPECT_EQ(grid.count, 691U);
+  EXPECT_EQ(frame.channels.front().unit, "dBm");
+  write("sweep.span", 0.0);
+  auto const flat = measure("spectrum");
+  EXPECT_EQ(flat.x.unit, "s");
+  EXPECT_EQ(std::get<Grid>(flat.x.points).stop, 0.0025);
+}
+
+TEST_F(Esr, TheTriggerLevelFollowsTheSource) {
+  instrument->mode = "SAN";
+  open();
+  EXPECT_EQ(find_parameter(device->schema().parameters, "trigger.level"), nullptr);
+  write("trigger.source", "video"s);
+  EXPECT_EQ(find_parameter(device->schema().parameters, "trigger.level")->unit, "%");
+  write("trigger.source", "external"s);
+  EXPECT_EQ(find_parameter(device->schema().parameters, "trigger.level")->unit, "V");
+  EXPECT_EQ(std::get<double>(read("trigger.level")), 1.4);
+}
+
+TEST_F(Esr, ASettingChangedOnTheFrontPanelIsTold) {
+  open();
+  instrument->receiver["FREQ:CENT"] = "5000000";
+  sink.done = [](TestSink const &seen) { return find_value(seen.told, "receiver.frequency") != nullptr; };
+  EXPECT_TRUE(device->acquire(sink).has_value());
+  Value const *const told = find_value(sink.told, "receiver.frequency");
+  ASSERT_NE(told, nullptr);
+  EXPECT_EQ(std::get<double>(*told), 5e6);
+  instrument->mode = "SAN";
+  sink.done = [](TestSink const &seen) { return seen.schemas > 0; };
+  EXPECT_TRUE(device->acquire(sink).has_value());
+  EXPECT_EQ(sink.schemas, 1);
+}
+
+TEST_F(Esr, ASettingWrittenDuringASingleScanStartsItAgain) {
+  two_ranges();
+  instrument->measurement = 1h;
+  open();
+  ASSERT_TRUE(device->run("single_sweep", {}, sink).has_value());
+  sink.done = [this](TestSink const &) { return instrument->count_of("*ESR?") > 0; };
+  EXPECT_TRUE(device->acquire(sink).has_value());
+  instrument->measurement = 1ms;
+  EXPECT_EQ(write("detector", "average"s).outcome, Outcome::applied);
+  EXPECT_EQ(instrument->count_of("ABOR"), 1U);
+  EXPECT_EQ(std::get<std::string>(*find_value(watch("scan").provenance, "detector")), "average");
+}
+
+TEST_F(Esr, LeavesTheInstrumentMeasuringAsItWas) {
+  open();
+  EXPECT_EQ(write("continuous", true).outcome, Outcome::applied);
+  watch("scan");
+  EXPECT_EQ(instrument->receiver["INIT2:CONT"], "0");
+  device.reset();
+  EXPECT_EQ(instrument->receiver["INIT2:CONT"], "1");
+}
+
+TEST_F(Esr, LeavesAnInstrumentThatStoodStillStopped) {
+  instrument->receiver["INIT2:CONT"] = "0";
+  open();
+  measure("scan");
+  device.reset();
+  EXPECT_EQ(instrument->receiver["INIT2:CONT"], "0");
+}
+
+TEST_F(Esr, APresetIsToldWithTheModeItLeadsTo) {
+  instrument->mode = "SAN";
+  open();
+  ASSERT_TRUE(device->run("preset", {}, sink).has_value());
+  sink.done = [](TestSink const &seen) { return seen.schemas > 0; };
+  EXPECT_TRUE(device->acquire(sink).has_value());
+  EXPECT_EQ(std::get<std::string>(*find_value(sink.told, "mode")), "receiver");
+}
+
+} // namespace

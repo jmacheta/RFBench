@@ -1,0 +1,1092 @@
+{
+  "actions": [
+    {
+      "arguments": [],
+      "cancellable": false,
+      "description": "Starts one measurement; its frame comes from acquire.",
+      "group": "",
+      "id": "single_sweep",
+      "label": "Single sweep",
+      "long_running": false,
+      "prompt": "",
+      "results": [],
+      "tag": "spectrum.single_sweep"
+    },
+    {
+      "arguments": [],
+      "cancellable": false,
+      "description": "*RST: the instrument's own default setup, in the receiver mode.",
+      "group": "",
+      "id": "preset",
+      "label": "Preset",
+      "long_running": false,
+      "prompt": "",
+      "results": [],
+      "tag": "device.preset"
+    }
+  ],
+  "device_label": "R&S ESR7 101234/007",
+  "groups": [
+    {
+      "id": "bandwidth",
+      "label": "Bandwidth",
+      "parent": ""
+    },
+    {
+      "id": "amplitude",
+      "label": "Amplitude",
+      "parent": ""
+    },
+    {
+      "id": "sweep",
+      "label": "Sweep",
+      "parent": ""
+    },
+    {
+      "id": "input",
+      "label": "Input",
+      "parent": ""
+    },
+    {
+      "id": "setup",
+      "label": "Setup",
+      "parent": ""
+    }
+  ],
+  "parameters": [
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "receiver",
+          "label": "Receiver",
+          "tag_value": ""
+        },
+        {
+          "id": "analyzer",
+          "label": "Spectrum analyzer",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "description": "",
+      "group": "",
+      "id": "mode",
+      "label": "Mode",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "device.mode",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "",
+      "group": "",
+      "id": "sweep.center",
+      "label": "Center",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 7000000000.0,
+          "min": 0.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "spectrum.center",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "",
+      "group": "",
+      "id": "sweep.span",
+      "label": "Span",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 7000000000.0,
+          "min": 0.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "spectrum.span",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "",
+      "group": "",
+      "id": "sweep.start",
+      "label": "Start",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 7000000000.0,
+          "min": 0.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "spectrum.start",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "",
+      "group": "",
+      "id": "sweep.stop",
+      "label": "Stop",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 7000000000.0,
+          "min": 0.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "spectrum.stop",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "",
+      "group": "",
+      "id": "sweep.points",
+      "label": "Points",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 32001.0,
+          "min": 101.0,
+          "step": 1.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "spectrum.points",
+      "type": "integer",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "",
+      "group": "",
+      "id": "rbw",
+      "label": "RBW",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "spectrum.rbw",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "rbw",
+      "choices": [],
+      "columns": [],
+      "description": "",
+      "group": "",
+      "id": "rbw.auto",
+      "label": "RBW auto",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "normal",
+          "label": "Gauss",
+          "tag_value": ""
+        },
+        {
+          "id": "cispr",
+          "label": "CISPR (6 dB)",
+          "tag_value": ""
+        },
+        {
+          "id": "channel",
+          "label": "Channel",
+          "tag_value": ""
+        },
+        {
+          "id": "rrc",
+          "label": "RRC",
+          "tag_value": ""
+        },
+        {
+          "id": "5_pole",
+          "label": "5 pole",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "description": "",
+      "group": "bandwidth",
+      "id": "rbw.filter",
+      "label": "Filter",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "",
+      "group": "",
+      "id": "vbw",
+      "label": "VBW",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "spectrum.vbw",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "vbw",
+      "choices": [],
+      "columns": [],
+      "description": "",
+      "group": "",
+      "id": "vbw.auto",
+      "label": "VBW auto",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "",
+      "group": "",
+      "id": "ref_level",
+      "label": "Reference level",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "spectrum.ref_level",
+      "type": "real",
+      "unit": "dBm"
+    },
+    {
+      "access": "read_write",
+      "advanced": true,
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "",
+      "group": "amplitude",
+      "id": "ref_level.offset",
+      "label": "Level offset",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 200.0,
+          "min": -200.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "",
+      "type": "real",
+      "unit": "dB"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "",
+      "group": "",
+      "id": "attenuation",
+      "label": "Attenuation",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 75.0,
+          "min": 0.0,
+          "step": 5.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "spectrum.attenuation",
+      "type": "real",
+      "unit": "dB"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "attenuation",
+      "choices": [],
+      "columns": [],
+      "description": "",
+      "group": "",
+      "id": "attenuation.auto",
+      "label": "Attenuation auto",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "",
+      "group": "",
+      "id": "preamp",
+      "label": "Preamp",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "spectrum.preamp",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "1",
+          "label": "Input 1",
+          "tag_value": ""
+        },
+        {
+          "id": "2",
+          "label": "Input 2",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "description": "",
+      "group": "input",
+      "id": "input.select",
+      "label": "Input",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "",
+      "group": "input",
+      "id": "input.preselector",
+      "label": "Preselector",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "",
+      "group": "",
+      "id": "sweep_time",
+      "label": "Sweep time",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "spectrum.sweep_time",
+      "type": "real",
+      "unit": "s"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "sweep_time",
+      "choices": [],
+      "columns": [],
+      "description": "",
+      "group": "",
+      "id": "sweep_time.auto",
+      "label": "Sweep time auto",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "advanced": true,
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "auto",
+          "label": "Auto",
+          "tag_value": ""
+        },
+        {
+          "id": "sweep",
+          "label": "Sweep",
+          "tag_value": ""
+        },
+        {
+          "id": "fft",
+          "label": "FFT",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "description": "",
+      "group": "sweep",
+      "id": "sweep.type",
+      "label": "Sweep type",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "free_run",
+          "label": "Free run",
+          "tag_value": "free_run"
+        },
+        {
+          "id": "external",
+          "label": "External",
+          "tag_value": "external"
+        },
+        {
+          "id": "video",
+          "label": "Video",
+          "tag_value": "video"
+        },
+        {
+          "id": "if_power",
+          "label": "IF power",
+          "tag_value": "vendor:if_power"
+        }
+      ],
+      "columns": [],
+      "description": "",
+      "group": "",
+      "id": "trigger.source",
+      "label": "Trigger source",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "spectrum.trigger",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "rising",
+          "label": "Rising",
+          "tag_value": "rising"
+        },
+        {
+          "id": "falling",
+          "label": "Falling",
+          "tag_value": "falling"
+        }
+      ],
+      "columns": [],
+      "description": "",
+      "group": "",
+      "id": "trigger.slope",
+      "label": "Trigger slope",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "spectrum.trigger",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "dBµV",
+          "label": "dBµV",
+          "tag_value": "dBµV"
+        },
+        {
+          "id": "dBm",
+          "label": "dBm",
+          "tag_value": "dBm"
+        },
+        {
+          "id": "dBmV",
+          "label": "dBmV",
+          "tag_value": "dBmV"
+        },
+        {
+          "id": "dBµA",
+          "label": "dBµA",
+          "tag_value": "dBµA"
+        },
+        {
+          "id": "dBpW",
+          "label": "dBpW",
+          "tag_value": "dBpW"
+        },
+        {
+          "id": "dBpT",
+          "label": "dBpT",
+          "tag_value": "dBpT"
+        },
+        {
+          "id": "V",
+          "label": "V",
+          "tag_value": "V"
+        },
+        {
+          "id": "A",
+          "label": "A",
+          "tag_value": "A"
+        },
+        {
+          "id": "W",
+          "label": "W",
+          "tag_value": "W"
+        }
+      ],
+      "columns": [],
+      "description": "",
+      "group": "",
+      "id": "unit.power",
+      "label": "Unit",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "spectrum.level_unit",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "ac",
+          "label": "AC",
+          "tag_value": ""
+        },
+        {
+          "id": "dc",
+          "label": "DC",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "description": "",
+      "group": "input",
+      "id": "input.coupling",
+      "label": "Coupling",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "advanced": true,
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "50",
+          "label": "50 Ω",
+          "tag_value": ""
+        },
+        {
+          "id": "75",
+          "label": "75 Ω",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "description": "",
+      "group": "input",
+      "id": "input.impedance",
+      "label": "Impedance",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "internal",
+          "label": "Internal",
+          "tag_value": "internal"
+        },
+        {
+          "id": "external",
+          "label": "External",
+          "tag_value": "external"
+        },
+        {
+          "id": "auto",
+          "label": "External if present",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "description": "",
+      "group": "setup",
+      "id": "clock.source",
+      "label": "Clock source",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "",
+      "group": "setup",
+      "id": "screen.update",
+      "label": "Update its screen",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "",
+      "group": "",
+      "id": "display.range",
+      "label": "Display range",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 200.0,
+          "min": 10.0,
+          "step": 10.0
+        }
+      ],
+      "shapes_data": false,
+      "tag": "spectrum.display_range",
+      "type": "real",
+      "unit": "dB"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "auto_peak",
+          "label": "Auto peak",
+          "tag_value": "peak"
+        },
+        {
+          "id": "peak",
+          "label": "Peak",
+          "tag_value": "peak"
+        },
+        {
+          "id": "neg_peak",
+          "label": "Min peak",
+          "tag_value": "neg_peak"
+        },
+        {
+          "id": "sample",
+          "label": "Sample",
+          "tag_value": "sample"
+        },
+        {
+          "id": "rms",
+          "label": "RMS",
+          "tag_value": "rms"
+        },
+        {
+          "id": "average",
+          "label": "Average",
+          "tag_value": "average_voltage"
+        },
+        {
+          "id": "quasi_peak",
+          "label": "Quasi-peak",
+          "tag_value": "quasi_peak"
+        },
+        {
+          "id": "cispr_average",
+          "label": "CISPR average",
+          "tag_value": "cispr_average"
+        },
+        {
+          "id": "cispr_rms",
+          "label": "CISPR RMS",
+          "tag_value": "cispr_rms"
+        }
+      ],
+      "columns": [],
+      "description": "",
+      "group": "",
+      "id": "detector",
+      "label": "Detector",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "spectrum.detector",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "clear_write",
+          "label": "Clear/write",
+          "tag_value": "clear_write"
+        },
+        {
+          "id": "max_hold",
+          "label": "Max hold",
+          "tag_value": "max_hold"
+        },
+        {
+          "id": "min_hold",
+          "label": "Min hold",
+          "tag_value": "min_hold"
+        },
+        {
+          "id": "average",
+          "label": "Average",
+          "tag_value": "average"
+        },
+        {
+          "id": "view",
+          "label": "View",
+          "tag_value": "vendor:view"
+        }
+      ],
+      "columns": [],
+      "description": "",
+      "group": "",
+      "id": "trace[1].mode",
+      "label": "Trace mode",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "spectrum.trace_mode",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "",
+      "group": "",
+      "id": "trace[2].enabled",
+      "label": "Trace 2",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "spectrum.trace_enabled",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "",
+      "group": "",
+      "id": "trace[3].enabled",
+      "label": "Trace 3",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "spectrum.trace_enabled",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "",
+      "group": "",
+      "id": "trace[4].enabled",
+      "label": "Trace 4",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "spectrum.trace_enabled",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "",
+      "group": "",
+      "id": "trace[5].enabled",
+      "label": "Trace 5",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "spectrum.trace_enabled",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "",
+      "group": "",
+      "id": "trace[6].enabled",
+      "label": "Trace 6",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "spectrum.trace_enabled",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "",
+      "group": "",
+      "id": "trace[1].average_count",
+      "label": "Sweep count",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 32767.0,
+          "min": 0.0,
+          "step": 1.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "spectrum.average_count",
+      "type": "integer",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "",
+      "group": "",
+      "id": "continuous",
+      "label": "Continuous",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "spectrum.continuous",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "",
+      "group": "setup",
+      "id": "info.model",
+      "label": "Model",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "text",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "",
+      "group": "setup",
+      "id": "info.serial",
+      "label": "Serial number",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "text",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "",
+      "group": "setup",
+      "id": "info.firmware",
+      "label": "Firmware",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "text",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "",
+      "group": "setup",
+      "id": "options",
+      "label": "Options",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "text",
+      "unit": ""
+    }
+  ],
+  "streams": [
+    {
+      "channels": [
+        "trace[1]"
+      ],
+      "group": "",
+      "id": "spectrum",
+      "kind": "trace",
+      "label": "Spectrum"
+    }
+  ]
+}

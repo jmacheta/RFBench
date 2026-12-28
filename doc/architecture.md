@@ -14,6 +14,7 @@ network. It has two layers:
  other server ───────┘          │ (in-process C++ interface, one thread per device)
    (plugin remote)              ├── plugin tinysa  ── USB serial ── tinySA
                                 ├── plugin fsh     ── TCP SCPI   ── R&S FSH
+                                ├── plugin esr     ── TCP SCPI   ── R&S ESR, ESRP
                                 ├── plugin rsa     ── (in rfb-plugin-host) ── vendor lib ── Tektronix RSA
                                 ├── plugin librevna ── USB (libusb) ── LibreVNA
                                 ├── plugin librecal ── USB serial ── LibreCAL
