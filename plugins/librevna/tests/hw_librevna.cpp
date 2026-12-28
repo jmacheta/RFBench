@@ -163,7 +163,6 @@ protected:
   // Acquire returns on the pause the sink asks for after the frame.
   std::optional<Frame> sweep_once() {
     TestSink one;
-    one.count_complete_only = true;
     one.request_after_frames(1, StopReason::pause);
     auto const started = Clock::now();
     auto const acquired = device->acquire(one);
@@ -261,6 +260,7 @@ TEST_F(LibreVnaHardware, ALibreVnaDefaultAnalyzerShowsATraceWithinTwoSeconds) {
   ASSERT_TRUE(open());
   write_ok({{"mode", Value{std::string{"analyzer"}}}}, "the mode alone: every analyzer setting is the default");
   TestSink live;
+  live.keep_partial = true;
   live.count_complete_only = true;
   live.request_after_frames(1, StopReason::pause);
   auto const started = Clock::now();

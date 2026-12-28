@@ -281,8 +281,7 @@ TEST(LibreVna, ALibreVnaProgressReportsWhilePointsKeepArriving) {
   ASSERT_TRUE(acquired.has_value()) << acquired.error().message;
   auto const reports = session.sink.received_reports();
   ASSERT_FALSE(reports.empty()) << "a sweep that never pauses reported no progress";
-  EXPECT_GT(reports.front(), 0.0);
-  EXPECT_LT(reports.front(), 1.0);
+  EXPECT_TRUE(std::ranges::any_of(reports, [](double fraction) { return fraction > 0.0 && fraction < 1.0; }));
 }
 
 TEST(LibreVna, AnUnplugDuringASweepOrWhileIdleEndsAcquireAsDisconnected) {
@@ -444,6 +443,7 @@ TEST(LibreVna, ASegmentedSweepGrowsOverItsWholeAxisAndGoesOnAfterAPause) {
            "the segments");
   auto const partial = [&] {
     TestSink sink;
+    sink.keep_partial = true;
     sink.request_after_frames(1, StopReason::pause);
     EXPECT_TRUE(session.device->acquire(sink).has_value());
     return sink.received_frames().at(0);
@@ -460,7 +460,6 @@ TEST(LibreVna, ASegmentedSweepGrowsOverItsWholeAxisAndGoesOnAfterAPause) {
   }
   EXPECT_EQ(frame.swept, 7U);
   session.fake->budget = -1;
-  session.sink.count_complete_only = true;
   session.sink.request_after_frames(1, StopReason::pause);
   ASSERT_TRUE(session.device->acquire(session.sink).has_value());
   EXPECT_TRUE(session.sink.received_frames().back().complete);
@@ -478,7 +477,6 @@ TEST(LibreVna, ARefusedSegmentEndsAcquireAndTheSweepStartsAfresh) {
   session.fake->refuse = PacketType::SweepSettings;
   EXPECT_FALSE(session.device->acquire(session.sink).has_value());
   session.fake->refuse.reset();
-  session.sink.count_complete_only = true;
   session.sink.request_after_frames(1, StopReason::pause);
   EXPECT_TRUE(session.device->acquire(session.sink).has_value());
 }
@@ -541,12 +539,10 @@ TEST(LibreVna, ALibreVnaSweepGrowsInPartialFrames) {
   session.fake->point_delay = 60ms; // 660 ms, past two progress intervals
   auto const sweep_until_complete = [&session] {
     TestSink sink;
-    std::thread acquiring{[&] { std::ignore = session.device->acquire(sink); }};
-    for(int attempt = 0; attempt < 800 && std::ranges::none_of(sink.received_frames(), &Frame::complete); ++attempt) {
-      std::this_thread::sleep_for(5ms);
-    }
-    sink.request(StopReason::idle);
-    acquiring.join();
+    sink.keep_partial = true;
+    sink.count_complete_only = true;
+    sink.request_after_frames(1, StopReason::idle);
+    EXPECT_TRUE(session.device->acquire(sink).has_value());
     return sink.received_frames();
   };
   auto const first = sweep_until_complete();

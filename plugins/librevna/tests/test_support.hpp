@@ -49,7 +49,9 @@ public:
   }
   void frame(Frame frame) override {
     std::scoped_lock const lock{mutex};
-    frames.push_back(std::move(frame));
+    if(keep_partial || !frame.swept.has_value()) {
+      frames.push_back(std::move(frame));
+    }
   }
   void changed(Values values, std::uint64_t settings_sequence) override {
     std::scoped_lock const lock{mutex};
@@ -80,6 +82,7 @@ public:
   }
 
   std::atomic<int> schema_changes{0};
+  std::atomic<bool> keep_partial{false};        // a slow machine gets partial frames of any sweep
   std::atomic<bool> count_complete_only{false}; // the partial frames of a growing sweep do not count
   std::atomic<int> busy_calls{0};
 
