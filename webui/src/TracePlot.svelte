@@ -58,7 +58,7 @@
     onDown: (id: string) => void;
     onMove: (id: string, x: number) => void;
     onKey: (action: NonNullable<KeyAction>) => void;
-    onMenu: (event: MouseEvent, x: number | null, hit: string, resetZoom: (() => void) | undefined) => void;
+    onMenu: (event: MouseEvent, x: number | null, hit: string, resetZoom: (() => void) | undefined, level?: number | null) => void;
     onRange: (range: Range) => void;
     onFit: () => void;
     onAutoRange: () => void;
@@ -235,7 +235,7 @@
     const ticks = (_u: uPlot, splits: number[], _axis: number, _space: number, step: number): string[] => tickTexts(splits, step);
     const hooks: uPlot.Hooks.Arrays = {
       drawAxes: [(u) => underlay?.draw(u, plotXUnit)],
-      draw: [drawArt, drawLimits, drawPoints, drawMarkers, drawClip],
+      draw: [drawArt, drawDisplayLine, drawLimits, drawPoints, drawMarkers, drawClip],
       // The split plots share the x scale.
       setScale: [(u, key) => {
         if (key === "x") {
@@ -424,6 +424,33 @@
     ctx.restore();
   }
 
+  function drawDisplayLine(u: uPlot): void {
+    const level = unit.displayLine;
+    if (container !== null) {
+      container.dataset.displayLine = level === undefined ? "" : String(level);
+    }
+    const y = level === undefined ? NaN : u.valToPos(level, "y", true);
+    const { left, top, width, height } = u.bbox;
+    if (level === undefined || !(y >= top && y <= top + height)) {
+      return;
+    }
+    const ctx = u.ctx;
+    const ratio = pixelRatio();
+    ctx.save();
+    ctx.strokeStyle = ctx.fillStyle = cssColor("--accent", "#0057b8");
+    ctx.lineWidth = ratio;
+    ctx.beginPath();
+    ctx.moveTo(left, y);
+    ctx.lineTo(left + width, y);
+    ctx.stroke();
+    ctx.font = `${11 * ratio}px ${plot_font}`;
+    ctx.textAlign = "left";
+    const below = y - top < 16 * ratio;
+    ctx.textBaseline = below ? "top" : "bottom";
+    ctx.fillText(valueText(level, unit.data.series[0]?.unit ?? ""), left + 4 * ratio, y + (below ? 3 : -2) * ratio);
+    ctx.restore();
+  }
+
   function drawPoints(u: uPlot): void {
     const ctx = u.ctx;
     const ratio = pixelRatio();
@@ -556,7 +583,9 @@
   }
 
   function onContextMenu(event: MouseEvent): void {
-    onMenu(event, frameXAt(event), markerAt(event), zoom === null ? undefined : resetZoom);
+    const top = plot === null ? NaN : event.clientY - plot.over.getBoundingClientRect().top;
+    const level = plot !== null && top >= 0 && top <= plot.over.clientHeight ? Number(plot.posToVal(top, "y").toPrecision(4)) : null;
+    onMenu(event, frameXAt(event), markerAt(event), zoom === null ? undefined : resetZoom, level);
   }
 
   function onPointerDown(event: PointerEvent): void {

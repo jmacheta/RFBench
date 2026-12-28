@@ -208,7 +208,7 @@ Layout presets do not put it in a tile.
 
 Layer 2 runs in the server ([measurement](measurement.md), [protocol](protocol.md#layer-2)); the web UI sets it and shows
 its results. Settings are held per session and stream (`lib/measure.svelte.ts`) and sent whole with `measure.set`; `sessionStorage` keeps
-them per device address for one server run, and a page that opens the device sends them again, without the memories. Only → Center, → Ref level and the device's own trace parameters write the device.
+them per device address for one server run, and a page that opens the device sends them again, without the memories. Only → Center, → Ref level, Signal track and the device's own trace parameters write the device.
 
 - **Traces** (`lib/traces.ts`): one row per line on the plots, with a show switch. Every channel of the stream has one: `S11`, or `Trace 1`
   with the channel's label. It opens to the device's own mode, detector and count where there are any, or else layer 2's
@@ -226,6 +226,10 @@ them per device address for one server run, and a page that opens the device sen
   Ref level. One row per marker with kind, frequency, level and, on S-parameters, the S-parameter they are read on, a
   **Δ** button that adds a delta marker to it, and a chevron; it opens to kind, trace or memory, position, channel,
   search base, delta reference, tracking and the peak functions. The schema's marker actions run at the marker.
+  - **Signal track** (`lib/track.ts`; a frequency axis with a writable centre): after each sweep the page writes the centre when the active
+    marker's signal stands more than 1 % of the span from the middle and 15 dB above the median. It works on one stream at a time, turns
+    a marker that searches nothing into a peak marker, and ends with a preset or a refused write.
+  - **Display line**: a level drawn across the stream's spectrum and zero span plots; also in the plot's context menu. Held by the page.
 - **Measure**: the measurement of the data's kind with its settings and result rows. The emission mask's segments, the
   spurious ranges and the phase noise offsets are tables in a dialog (`src/MeasureTableDialog.svelte`; add, duplicate,
   delete; the mask also imports and exports JSON and CSV). The spurious ranges of a swept analyzer add a column per

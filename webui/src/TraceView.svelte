@@ -9,7 +9,8 @@
   import { writableParameter } from "./lib/rendered";
   import { measureOf } from "./lib/measure.svelte";
   import type { KeyAction } from "./lib/keys";
-  import { levelsOfChannel, type Levels } from "./lib/menu";
+  import { applies, dataKind } from "./lib/data_kind";
+  import { levelsOfChannel, type Levels, type MenuItem } from "./lib/menu";
   import PlotMenu from "./PlotMenu.svelte";
   import TracePlot from "./TracePlot.svelte";
   import type { Underlay } from "./lib/spectral2d";
@@ -116,6 +117,7 @@
     const frameStop = frameX.points?.[frameX.points.length - 1] ?? frameX.stop;
     const art = measurementArt(header?.measurement ?? null, traceSettings.measurement, frameStart, frameStop);
     const firstTrace = header?.traces[0]?.id;
+    const displayLine = applies.display_line.includes(dataKind(schema, stream, frameXUnit)) ? measure.displayLines[streamId] : undefined;
     const plotArt = (drawn: boolean): MeasurementArt | null => {
       if (art === null || !drawn) {
         return null;
@@ -233,7 +235,7 @@
 
     const overlayUnit = (): PlotUnit => {
       const unitData: PlotData = { x: data.x, xUnit: data.xUnit, series: [...liveSeries(live), ...memorySeries(drawn), ...limitSeries(() => true)] };
-      return { key: "overlay", data: unitData, axis: axisFor("overlay", unitData, live), markers: points(memoryDrawn), art: plotArt(true), memoryNames: names(unitData), xs, readouts, logX, points: peaksOn(live) };
+      return { key: "overlay", data: unitData, axis: axisFor("overlay", unitData, live), markers: points(memoryDrawn), displayLine, art: plotArt(true), memoryNames: names(unitData), xs, readouts, logX, points: peaksOn(live) };
     };
 
     if (layout === "overlay" || live.length === 0) {
@@ -250,6 +252,7 @@
           markers: points((readout, setting, channelIndex) =>
             readout.memory !== undefined ? drawn.some((memory) => memory.id === line.id && holds(memory, setting, channels)) : channelIndex === line.index,
           ),
+          displayLine,
           art: plotArt(firstTrace === undefined ? line === live[0] : line.id === firstTrace),
           memoryNames: names(unitData),
           xs,
@@ -298,6 +301,16 @@
     const index = !stored ? readoutChannelIndex(readout, setting, frame.channels.map((channel) => channel.id), header, traceSettings.traces, firstChannel) : 0;
     const channel = index === null ? undefined : source?.channels[index];
     return source === undefined || channel === undefined ? null : { xs: axisValues(source.header.x), levels: levelsOfChannel(channel) };
+  }
+
+  function lineEntries(level: number | null = null): MenuItem[] {
+    if (!applies.display_line.includes(dataKind(schema, stream, frameXUnit))) {
+      return [];
+    }
+    return [
+      ...(level === null ? [] : [{ label: "Display line here", run: () => measure.setDisplayLine(streamId, level) }]),
+      ...(measure.displayLines[streamId] === undefined ? [] : [{ label: "Remove display line", run: () => measure.setDisplayLine(streamId, null) }]),
+    ];
   }
 
   function onScale(source: uPlot): void {
@@ -412,7 +425,7 @@
         onFit={() => setRange(unit.key, unit.data.series[0]?.unit ?? "", stableLevelAxis(unit.data))}
         onAutoRange={() => onSettings({ autoscale: true, ranges: {} })}
         onResetRange={() => setRange(unit.key, "", null)}
-        onMenu={(event, x, hit, resetZoom) => void menu?.open(event, { x, hit, frame, markable: true, traceNo: unit.trace, levels: levelsUnder, resetZoom })}
+        onMenu={(event, x, hit, resetZoom, level) => void menu?.open(event, { x, hit, frame, markable: true, traceNo: unit.trace, levels: levelsUnder, resetZoom, extra: lineEntries(level) })}
         onScale={onScale}
         register={(plot) => (plots[unit.key] = plot)}
       />

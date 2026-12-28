@@ -38,6 +38,7 @@
 
   let header = $state<MeasureHeader | null>(null);
   let frameXUnit = $state("");
+  let levelUnit = $state("");
   let xStep = $state(0); // the distance of two points
   $effect(() => {
     const current = stream;
@@ -49,11 +50,13 @@
     return session.onFrame(current, (frame) => {
       header = measureOfFrame(frame);
       frameXUnit = frame.header.x.unit ?? "";
+      levelUnit = frame.channels[0]?.unit ?? "";
       xStep = frameStep(frame);
     });
   });
   const kind = $derived(dataKind(schema, streams.find((candidate) => candidate.id === stream), frameXUnit));
   const markerActions = $derived(applies.marker_actions.includes(kind) ? actionsOf(schema) : []);
+  const lineText = $derived(measure.displayLines[stream] === undefined ? "" : numberText(measure.displayLines[stream]));
   const rows = $derived(cornerRows(header?.markers ?? [], frameXUnit || "Hz", active, xStep));
   const readOf = $derived(new Map(rows.filter((row) => row.found).map((row) => [row.id, row])));
   const activeReadout = $derived(header?.markers.find((marker) => marker.id === active) ?? null);
@@ -104,6 +107,17 @@
     if (Number.isFinite(parsed) && parsed >= 0) {
       void measure.update(stream, { excursion: parsed });
     }
+  }
+
+  /** Empty removes it; a text that is no level goes back. */
+  function setDisplayLine(field: HTMLInputElement): void {
+    const parsed = parseQuantity(field.value, levelUnit);
+    if (field.value.trim() === "") {
+      measure.setDisplayLine(stream, null);
+    } else if (parsed.ok) {
+      measure.setDisplayLine(stream, parsed.value);
+    }
+    field.value = lineText;
   }
 
   const places = $derived([
@@ -186,6 +200,21 @@
       </button>
     {/if}
   </div>
+  {#if applies.display_line.includes(kind)}
+    <div class="bar">
+      <label class="exc">
+        Display line
+        <input class="box" type="text" inputmode="decimal" aria-label="Display line" placeholder="off" value={lineText} onchange={(event) => setDisplayLine(event.currentTarget)} />
+        {levelUnit}
+      </label>
+      {#if centerParameter !== undefined && kind === "spectrum" && frameXUnit === "Hz"}
+        <label class="exc track" title="The center follows the active marker">
+          Signal track
+          <input type="checkbox" class="switch" aria-label="Signal track" checked={measure.tracked === stream} onchange={(event) => measure.track(event.currentTarget.checked ? stream : "")} />
+        </label>
+      {/if}
+    </div>
+  {/if}
   {#each settings.markers as marker (marker.id)}
     {@const open = openSects[marker.id] === true}
     <div class="sect" data-marker={marker.id}>
@@ -400,6 +429,9 @@
     align-items: center;
     gap: 0.25rem;
     color: var(--text-dim);
+  }
+  .track {
+    margin-left: auto;
   }
   .exc .box {
     width: 4rem;

@@ -31,6 +31,7 @@ export function dataKind(schema: SchemaJson | null, stream: SchemaStream | undef
 const real: DataKind[] = ["spectrum", "zero_span"];
 
 export const applies = {
+  display_line: real,
   noise_marker: real,                                   // a noise density needs a power level
   marker_actions: ["spectrum"] as DataKind[],           // the device's marker functions take a frequency
   trace_processing: [...real, "sparam", "sparam_zero_span", "sparam_power"] as DataKind[],

@@ -19,7 +19,10 @@ import {
 } from "./measure";
 import type { Method } from "./protocol";
 import type { DeviceSession, FoundSignal } from "./session.svelte";
+import { findsSignal, trackedCentre } from "./track";
+import { isStale } from "./plot";
 import { baseNumber, effectiveTraces, freeNumber, isBase, memoryName, memory_limit, offTraceSwitches, parseMath, traceName, type StoredMemory, type TraceMath } from "./traces";
+import { writableParameter } from "./rendered";
 import { measure_prefix } from "./workspace_store";
 
 function download(base64: string, name: string): void {
@@ -73,6 +76,9 @@ export class MeasureState {
   chosen = $state(""); // the stream the keys work on, shared per session
   hidden = $state<Record<string, number[]>>({}); // the traces the tiles do not draw, per stream
   hiddenLines = $state<Record<string, string[]>>({}); // the limit lines the plots do not draw, per stream
+  displayLines = $state<Record<string, number>>({}); // the level of the display line, in the plot's unit
+  tracked = $state(""); // the stream whose active marker the centre follows
+  private stopTracking: () => void = () => undefined;
 
   constructor(session: DeviceSession) {
     this.session = session;
@@ -119,7 +125,8 @@ export class MeasureState {
 
   /** The server dropped it when the device closed. */
   private forget(): void {
-    for (const held of [this.accepted, this.streams, this.hidden, this.hiddenLines, this.picked]) {
+    this.track("");
+    for (const held of [this.accepted, this.streams, this.hidden, this.hiddenLines, this.displayLines, this.picked]) {
       for (const stream of Object.keys(held)) {
         delete held[stream];
       }
@@ -131,6 +138,8 @@ export class MeasureState {
 
   /** Corrections of the setup (transducers, port extension, fixtures, reference impedance) stay. */
   private async preset(): Promise<void> {
+    this.track("");
+    this.displayLines = {};
     for (const stream of new Set([...Object.keys(this.streams), ...Object.keys(this.memories)])) {
       await this.clear(stream, this.memoriesOf(stream));
       const { transducers, port_extension, fixtures, reference_ohm } = this.of(stream);
@@ -314,6 +323,60 @@ export class MeasureState {
   toggleLimitShown(stream: string, id: string): void {
     const hidden = this.hiddenLines[stream] ?? [];
     this.hiddenLines[stream] = hidden.includes(id) ? hidden.filter((other) => other !== id) : [...hidden, id];
+  }
+
+  setDisplayLine(stream: string, level: number | null): void {
+    if (level === null) {
+      delete this.displayLines[stream];
+    } else {
+      this.displayLines[stream] = level;
+    }
+  }
+
+  /** "" ends it. A marker that finds no signal by itself becomes a peak marker. */
+  track(stream: string): void {
+    this.stopTracking();
+    this.stopTracking = () => undefined;
+    this.tracked = stream;
+    if (stream === "") {
+      return;
+    }
+    const { markers } = this.of(stream);
+    const active = this.active(stream);
+    if (markers.length === 0) {
+      void this.update(stream, { markers: addMarker([], "peak") });
+    } else if (markers.some((marker) => marker.id === active && !findsSignal(marker))) {
+      void this.update(stream, { markers: markers.map((marker) => (marker.id === active ? { ...marker, kind: "peak", track: true, memory: undefined } : marker)) });
+    }
+    let busy = false;
+    let asked: number | null = null;
+    let from: number | null = null; // the centre the last answer left, which may stand at the device's limit
+    const off = this.session.onFrame(stream, (frame) => {
+      const parameter = writableParameter(this.session.schema, "spectrum.center", this.session.values);
+      if (busy || parameter === undefined || frame.header.swept !== undefined || isStale(frame.header.settings_sequence, this.session.lastWriteSequence)) {
+        return;
+      }
+      const centre = trackedCentre(frame, this.active(stream));
+      const held = this.session.values[parameter.id];
+      if (centre === null || (centre === asked && held === from)) {
+        return;
+      }
+      asked = centre;
+      busy = true;
+      this.session
+        .write(parameter.id, centre)
+        .then(
+          () => (from = this.session.values[parameter.id] as number),
+          (reason) => {
+            if (this.stopTracking === off) {
+              this.track("");
+              this.error = errorMessage(reason);
+            }
+          },
+        )
+        .finally(() => (busy = false));
+    });
+    this.stopTracking = off;
   }
 
   /** `from`…`to` in the frame's x unit; the server refuses more than eight lines. */

@@ -230,6 +230,46 @@ test("the Marker → Center write moves the sim's centre to the marker", async (
     .toBeCloseTo(placed, -3); // within a kHz of the corner's x
 });
 
+test("signal track keeps the centre on a signal that moves", async ({ page }) => {
+  const device = await openMarkers(page);
+  await page.getByRole("checkbox", { name: "Signal track" }).check();
+  await expect(row(page, "M1")).toBeVisible();
+  const centre = async (): Promise<unknown> => (await server.rpc("device.read", { device, ids: ["sweep.center"], refresh: true })).values["sweep.center"];
+  const { values } = await server.rpc("device.read", { device, ids: ["tone.frequency", "sweep.span"], refresh: true });
+  const tolerance = (values["sweep.span"] as number) / 50;
+  for (const move of [0.2, 0.4]) {
+    const to = (values["tone.frequency"] as number) + move * (values["sweep.span"] as number);
+    await writeSettings(server, device, [["tone.frequency", to]]);
+    await expect.poll(async () => Math.abs(((await centre()) as number) - to)).toBeLessThan(tolerance);
+  }
+  //SHOT track
+  await page.getByRole("checkbox", { name: "Signal track" }).uncheck();
+});
+
+test("the display line is set in the plot's menu and in the panel, and an empty box removes it", async ({ page }) => {
+  await openMarkers(page);
+  await expect(plot(page)).toHaveAttribute("data-y-min", /\d/);
+  const box = (await plot(page).boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, { button: "right" });
+  await page.getByRole("menuitem", { name: "Display line here" }).click();
+  await expect(plot(page)).toHaveAttribute("data-display-line", /^-?\d/);
+  await showRail(page);
+  const field = page.getByRole("textbox", { name: "Display line" });
+  await field.fill("-42.5");
+  await field.press("Enter");
+  await expect(plot(page)).toHaveAttribute("data-display-line", "-42.5");
+  await field.fill("loud");
+  await field.press("Enter");
+  await expect(field).toHaveValue("−42.5");
+  //SHOT line_light
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.waitForTimeout(400);
+  //SHOT line_dark
+  await field.fill("");
+  await field.press("Enter");
+  await expect(plot(page)).toHaveAttribute("data-display-line", "");
+});
+
 test("the keyboard moves the marker one point, a tenth of the window with Shift, and p places the peak", async ({ page }) => {
   await openMarkers(page);
   await placeOnPlot(page, plot(page), 0.4);
