@@ -8,7 +8,8 @@ Protocol version: `2`. Fields not described here are ignored by both sides.
 ## HTTP
 
 `GET /` serves the files of the web UI directory, without directory listing: 404 for a missing file, 403 for a
-directory. `GET /ws` upgrades to the protocol. `GET /recordings/<name>.sigmf-data` and `.sigmf-meta` download an [IQ
+directory. `GET /ws` upgrades to the protocol; a request with an `Origin` other than the server's own
+address is refused, and one without `Origin` (no browser) is taken. `GET /recordings/<name>.sigmf-data` and `.sigmf-meta` download an [IQ
 recording](#iq-recordings) as attachments; any other name under `/recordings/` is 404. There is no other endpoint.
 
 ## Text messages

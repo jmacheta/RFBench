@@ -78,6 +78,32 @@ TEST_F(Http, AWebSocketClientCompletesHello) {
   EXPECT_TRUE(has_sim);
 }
 
+TEST_F(Http, OnlyThisServersPagesConnect) {
+  auto const status = [&](std::string const &host, std::string const &origin) {
+    std::array<char, 256> error{};
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,hicpp-vararg): civetweb's API
+    auto *const conn = mg_download("127.0.0.1", server->port(), 0, error.data(), error.size(),
+                                   "GET /ws HTTP/1.1\r\nHost: %s\r\n%sUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n"
+                                   "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
+                                   host.c_str(), origin.empty() ? "" : ("Origin: " + origin + "\r\n").c_str());
+    if(conn == nullptr) {
+      return 0;
+    }
+    int const code = mg_get_response_info(conn)->status_code;
+    mg_close_connection(conn);
+    return code;
+  };
+  EXPECT_EQ(status("127.0.0.1:8080", ""), 101);
+  EXPECT_EQ(status("127.0.0.1:8080", "http://127.0.0.1:8080"), 101);
+  EXPECT_EQ(status("localhost:8080", "http://LocalHost:8080"), 101);
+  EXPECT_EQ(status("[::1]:8080", "http://[::1]:8080"), 101);
+  EXPECT_EQ(status("bench.local", "https://bench.local"), 101);
+  EXPECT_NE(status("127.0.0.1:8080", "http://example.com"), 101);
+  EXPECT_NE(status("127.0.0.1:8080", "http://127.0.0.1:3000"), 101);
+  EXPECT_NE(status("127.0.0.1:8080", "null"), 101);
+  EXPECT_NE(status("example.com:8080", "http://example.com:8080"), 101); // its name points at 127.0.0.1
+}
+
 TEST_F(Http, ANonJsonMessageIsAnsweredWithBadRequest) {
   WsClient client;
   ASSERT_TRUE(client.connect(server->port(), std::chrono::steady_clock::now() + limit));

@@ -1,12 +1,14 @@
 #include "rfbench/server/http_server.hpp"
 #include "rfbench/device/mutex.hpp"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
 #include <exception>
 #include <set>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <thread>
 #include <utility>
@@ -47,6 +49,36 @@ std::string peer_of(struct mg_connection *conn) {
     return "unknown";
   }
   return std::string{info->remote_addr} + ":" + std::to_string(info->remote_port);
+}
+
+std::string header_of(struct mg_connection const *conn, char const *name) {
+  char const *const value = mg_get_header(conn, name);
+  std::string text = value == nullptr ? "" : value;
+  std::ranges::transform(text, text.begin(),
+                         [](char letter) { return letter >= 'A' && letter <= 'Z' ? static_cast<char>(letter - 'A' + 'a') : letter; });
+  return text;
+}
+
+/** An address, or a name nobody can register: a foreign page may point a name of its own at 127.0.0.1. */
+bool names_this_computer(std::string const &host) {
+  std::string_view const name = std::string_view{host}.substr(0, host.starts_with('[') ? host.find(']') + 1 : host.find(':'));
+  return name.starts_with('[') || name.ends_with(".local") || !name.contains('.') || name.find_first_not_of("0123456789.") == std::string_view::npos;
+}
+
+/** Only pages of this server; a program that is no browser sends no Origin. Returns 0 to take the connection. */
+int refuse_foreign_page(struct mg_connection const *conn, void * /*cbdata*/) {
+  std::string const origin = header_of(conn, "Origin");
+  if(origin.empty()) {
+    return 0;
+  }
+  std::string const host = header_of(conn, "Host");
+  bool const loopback = std::string_view{mg_get_request_info(conn)->remote_addr}.starts_with("127.");
+  if((origin == "http://" + host || origin == "https://" + host) && (!loopback || names_this_computer(host))) {
+    return 0;
+  }
+  logging::server_log(device::Level::warning,
+                      "refused a page of " + nlohmann::json(origin).dump(-1, ' ', true, nlohmann::json::error_handler_t::replace));
+  return 1;
 }
 
 constexpr int http_ok = 200;
@@ -261,7 +293,7 @@ device::Result<HttpServer> HttpServer::start(DeviceManager &manager, std::string
   }
   auto impl = std::make_unique<Impl>(manager, ctx, static_cast<std::uint16_t>(bound[0].port));
   mg_set_request_handler(ctx, "/recordings/", &send_recording, nullptr);
-  mg_set_websocket_handler(ctx, "/ws", nullptr, &Impl::ws_ready, &Impl::ws_data, &Impl::ws_close, impl.get());
+  mg_set_websocket_handler(ctx, "/ws", &refuse_foreign_page, &Impl::ws_ready, &Impl::ws_data, &Impl::ws_close, impl.get());
   return HttpServer(std::move(impl));
 }
 

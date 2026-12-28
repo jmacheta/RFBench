@@ -109,7 +109,7 @@ rfb serve --port 9000                          # another port
 
 A server listens to your own computer only. With `--bind` it is announced on the local network and has **no password and
 no encryption**: whoever reaches it controls your instruments, so use it on a trusted network only (`--no-announce` keeps
-it unlisted, not protected). On Windows, allow `rfb` in the firewall for private networks.
+it unlisted, not protected). Web pages of other sites cannot connect. On Windows, allow `rfb` in the firewall for private networks.
 
 ## Documentation
 
