@@ -6,7 +6,9 @@ SUBSYSTEM=="usb", ATTR{idVendor}=="1209", ATTR{idProduct}=="4121", MODE="0660", 
 # LibreCAL
 SUBSYSTEM=="tty", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="4122", MODE="0660", GROUP="plugdev", TAG+="uaccess"
 SUBSYSTEM=="tty", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="4122", MODE="0660", GROUP="plugdev", TAG+="uaccess"
-# tinySA; the first is the STM32 port of other devices too
+# NanoVNA V2, LiteVNA
+SUBSYSTEM=="tty", ATTRS{idVendor}=="04b4", ATTRS{idProduct}=="0008", MODE="0660", GROUP="plugdev", TAG+="uaccess"
+# tinySA, NanoVNA-H; the first is the STM32 port of other devices too
 SUBSYSTEM=="tty", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="5740", MODE="0660", GROUP="plugdev", TAG+="uaccess"
 SUBSYSTEM=="tty", ATTRS{idVendor}=="1781", ATTRS{idProduct}=="0a44", MODE="0660", GROUP="plugdev", TAG+="uaccess"
 # Tektronix RSA

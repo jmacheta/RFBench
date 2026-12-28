@@ -1,0 +1,397 @@
+{
+  "actions": [
+    {
+      "arguments": [],
+      "cancellable": false,
+      "description": "Arms one sweep; its frame comes from acquire.",
+      "group": "",
+      "id": "single_sweep",
+      "label": "Single sweep",
+      "long_running": false,
+      "prompt": "",
+      "results": [],
+      "tag": "spectrum.single_sweep"
+    }
+  ],
+  "device_label": "NanoVNA-H4 (firmware 1.2.52)",
+  "groups": [
+    {
+      "id": "bandwidth",
+      "label": "Bandwidth",
+      "parent": ""
+    },
+    {
+      "id": "generator",
+      "label": "Generator",
+      "parent": ""
+    },
+    {
+      "id": "calibration",
+      "label": "Calibration",
+      "parent": ""
+    },
+    {
+      "id": "status",
+      "label": "Status",
+      "parent": ""
+    }
+  ],
+  "parameters": [
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "default_value": 1600.0,
+      "description": "",
+      "group": "",
+      "id": "sweep.start",
+      "label": "Start",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 2000000000.0,
+          "min": 1600.0,
+          "step": 1.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "spectrum.start",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "default_value": 2000000000.0,
+      "description": "",
+      "group": "",
+      "id": "sweep.stop",
+      "label": "Stop",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 2000000000.0,
+          "min": 1600.0,
+          "step": 1.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "spectrum.stop",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "",
+      "group": "",
+      "id": "sweep.center",
+      "label": "Center",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 2000000000.0,
+          "min": 1600.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "spectrum.center",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "",
+      "group": "",
+      "id": "sweep.span",
+      "label": "Span",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 1999998400.0,
+          "min": 0.0,
+          "step": 1.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "spectrum.span",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "default_value": 201,
+      "description": "",
+      "group": "",
+      "id": "sweep.points",
+      "label": "Points",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 10001.0,
+          "min": 2.0,
+          "step": 1.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "spectrum.points",
+      "type": "integer",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "default_value": 1000.0,
+      "description": "",
+      "group": "bandwidth",
+      "id": "if_bandwidth",
+      "label": "IF bandwidth",
+      "log_scale": true,
+      "ranges": [
+        {
+          "max": 8000.0,
+          "min": 15.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "vna.if_bandwidth",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "auto",
+          "label": "Auto",
+          "tag_value": ""
+        },
+        {
+          "id": "2ma",
+          "label": "2 mA",
+          "tag_value": ""
+        },
+        {
+          "id": "4ma",
+          "label": "4 mA",
+          "tag_value": ""
+        },
+        {
+          "id": "6ma",
+          "label": "6 mA",
+          "tag_value": ""
+        },
+        {
+          "id": "8ma",
+          "label": "8 mA",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "default_value": "auto",
+      "description": "The drive current of the clock generator behind both ports.",
+      "group": "generator",
+      "id": "generator.drive",
+      "label": "Drive",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "Corrects with the calibration held by the device.",
+      "group": "calibration",
+      "id": "calibration.apply",
+      "label": "Device calibration",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "default_value": 0.0,
+      "description": "",
+      "group": "calibration",
+      "id": "s11.delay",
+      "label": "S11 delay",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "",
+      "type": "real",
+      "unit": "s"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "default_value": 0.0,
+      "description": "",
+      "group": "calibration",
+      "id": "s21.offset",
+      "label": "S21 offset",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "",
+      "type": "real",
+      "unit": "dB"
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "The battery voltage.",
+      "group": "status",
+      "id": "battery.voltage",
+      "label": "Battery",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "real",
+      "unit": "V"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "0",
+          "label": "Slot 0",
+          "tag_value": ""
+        },
+        {
+          "id": "1",
+          "label": "Slot 1",
+          "tag_value": ""
+        },
+        {
+          "id": "2",
+          "label": "Slot 2",
+          "tag_value": ""
+        },
+        {
+          "id": "3",
+          "label": "Slot 3",
+          "tag_value": ""
+        },
+        {
+          "id": "4",
+          "label": "Slot 4",
+          "tag_value": ""
+        },
+        {
+          "id": "5",
+          "label": "Slot 5",
+          "tag_value": ""
+        },
+        {
+          "id": "6",
+          "label": "Slot 6",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "description": "Loads the window and the calibration of a slot of the device.",
+      "group": "calibration",
+      "id": "calibration.slot",
+      "label": "Stored setup",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "The active error correction.",
+      "group": "calibration",
+      "id": "calibration.active",
+      "label": "Calibration",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "vna.calibration",
+      "type": "text",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "default_value": true,
+      "description": "",
+      "group": "",
+      "id": "continuous",
+      "label": "Continuous",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "spectrum.continuous",
+      "type": "boolean",
+      "unit": ""
+    }
+  ],
+  "streams": [
+    {
+      "channels": [
+        "s11",
+        "s21"
+      ],
+      "group": "",
+      "id": "s_parameters",
+      "kind": "trace",
+      "label": "S-parameters"
+    }
+  ]
+}

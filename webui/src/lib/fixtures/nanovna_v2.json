@@ -1,0 +1,263 @@
+{
+  "actions": [
+    {
+      "arguments": [],
+      "cancellable": false,
+      "description": "Arms one sweep; its frame comes from acquire.",
+      "group": "",
+      "id": "single_sweep",
+      "label": "Single sweep",
+      "long_running": false,
+      "prompt": "",
+      "results": [],
+      "tag": "spectrum.single_sweep"
+    }
+  ],
+  "device_label": "NanoVNA V2 (firmware 1.3, hardware 4)",
+  "groups": [
+    {
+      "id": "bandwidth",
+      "label": "Bandwidth",
+      "parent": ""
+    },
+    {
+      "id": "generator",
+      "label": "Generator",
+      "parent": ""
+    },
+    {
+      "id": "calibration",
+      "label": "Calibration",
+      "parent": ""
+    }
+  ],
+  "parameters": [
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "default_value": 50000.0,
+      "description": "",
+      "group": "",
+      "id": "sweep.start",
+      "label": "Start",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 4400000000.0,
+          "min": 50000.0,
+          "step": 1.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "spectrum.start",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "default_value": 4400000000.0,
+      "description": "",
+      "group": "",
+      "id": "sweep.stop",
+      "label": "Stop",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 4400000000.0,
+          "min": 50000.0,
+          "step": 1.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "spectrum.stop",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "",
+      "group": "",
+      "id": "sweep.center",
+      "label": "Center",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 4400000000.0,
+          "min": 50000.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "spectrum.center",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "",
+      "group": "",
+      "id": "sweep.span",
+      "label": "Span",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 4399950000.0,
+          "min": 0.0,
+          "step": 1.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "spectrum.span",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "default_value": 201,
+      "description": "",
+      "group": "",
+      "id": "sweep.points",
+      "label": "Points",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 1024.0,
+          "min": 2.0,
+          "step": 1.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "spectrum.points",
+      "type": "integer",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "default_value": 1,
+      "description": "The measurements taken and averaged at each frequency.",
+      "group": "bandwidth",
+      "id": "average",
+      "label": "Average",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 255.0,
+          "min": 1.0,
+          "step": 1.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "",
+      "type": "integer",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "3",
+          "label": "Maximum",
+          "tag_value": ""
+        },
+        {
+          "id": "2",
+          "label": "−3 dB",
+          "tag_value": ""
+        },
+        {
+          "id": "1",
+          "label": "−6 dB",
+          "tag_value": ""
+        },
+        {
+          "id": "0",
+          "label": "−9 dB",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "description": "The source level above 140 MHz, below the highest.",
+      "group": "generator",
+      "id": "generator.drive",
+      "label": "Drive",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "The active error correction.",
+      "group": "calibration",
+      "id": "calibration.active",
+      "label": "Calibration",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "vna.calibration",
+      "type": "text",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "default_value": true,
+      "description": "",
+      "group": "",
+      "id": "continuous",
+      "label": "Continuous",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "spectrum.continuous",
+      "type": "boolean",
+      "unit": ""
+    }
+  ],
+  "streams": [
+    {
+      "channels": [
+        "s11",
+        "s21"
+      ],
+      "group": "",
+      "id": "s_parameters",
+      "kind": "trace",
+      "label": "S-parameters"
+    }
+  ]
+}

@@ -26,11 +26,12 @@ encryption**: do this on a trusted network only.
 
 | Instrument | Linux x86_64 | Raspberry Pi | Windows |
 | --- | --- | --- | --- |
-| tinySA, LibreCAL | nothing | nothing | nothing |
+| tinySA, LibreCAL, NanoVNA | nothing | nothing | nothing |
 | LibreVNA | nothing | nothing | [a driver](#drivers-on-windows) |
 | LimeSDR | nothing | nothing | [a driver](#drivers-on-windows) |
 | LibreSDR, PlutoSDR over USB | nothing | nothing | [a driver](#drivers-on-windows) |
 | LibreSDR, PlutoSDR over the network | nothing | nothing | nothing |
+| RTL-SDR, HackRF, Airspy, bladeRF, USRP | [their packages](#other-sdrs) | the same | [their modules](#other-sdrs) |
 | R&S FSH | [its address](#rs-fsh) | the same | the same |
 | R&S ESR, ESRP | [its address](#rs-esr-and-esrp) | the same | the same |
 | Tektronix RSA | [Tektronix's RSA API](#tektronix-rsa) | not possible: the library exists for x86_64 only | [Tektronix's RSA API](#tektronix-rsa) |
@@ -60,6 +61,18 @@ Close LibreVNA-GUI, tinySA-App or any other program that holds the instrument fi
 | LimeSDR-USB | WinUSB, chosen for it in Zadig; Lime Microsystems' own driver does not work with RFBench, and LimeSuite's programs need it back |
 | LimeSDR Mini | [the D3XX driver](https://ftdichip.com/drivers/d3xx-drivers/) |
 | LibreSDR, PlutoSDR | [Analog Devices' driver](https://github.com/analogdevicesinc/plutosdr-m2k-drivers-win/releases) |
+
+### Other SDRs
+
+RFBench talks to them through SoapySDR modules, which it does not bring. On Debian, Ubuntu and Raspberry Pi OS install the one of yours,
+with it come the USB rules:
+
+```sh
+sudo apt install soapysdr-module-rtlsdr     # or -hackrf, -airspy, -airspyhf, -bladerf, -uhd
+```
+
+A USRP also needs its images: `sudo uhd_images_downloader`. Modules in another directory, and those for Windows, are found through the
+environment variable `SOAPY_SDR_PLUGIN_PATH`. They must be built for SoapySDR 0.8; on Windows this was not tried.
 
 ### LibreSDR and PlutoSDR over the network
 

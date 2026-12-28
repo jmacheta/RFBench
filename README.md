@@ -65,7 +65,9 @@ Open <http://127.0.0.1:8080>. Connected instruments are already on the list: cli
 | [tinySA Basic / Ultra](doc/plugins/tinysa.md) | USB | spectrum, zero span, generator with modulation, screenshots |
 | [LibreVNA](doc/plugins/librevna.md) | USB | network analyzer, spectrum analyzer, generator |
 | [LibreCAL](doc/plugins/librecal.md) | USB | electronic calibration of a VNA without swapping standards |
+| [NanoVNA-H / H4, NanoVNA V2, LiteVNA](doc/plugins/nanovna.md) (from their firmware's source, not yet tried on one) | USB | network analyzer: S11 and S21 with any number of points |
 | [LimeSDR, LibreSDR / PlutoSDR](doc/plugins/soapy.md) | USB, network | live spectrum, IQ, transmitter, tracking generator |
+| [RTL-SDR, HackRF, Airspy, bladeRF, USRP](doc/plugins/soapy.md#7-the-other-drivers) (from their documentation, not yet tried on one) | USB, network | live spectrum, IQ; bladeRF and USRP: transmitter |
 | [Rohde & Schwarz FSH4 – FSH20](doc/plugins/fsh.md) | LAN, USB | spectrum and network analyzer, tracking generator |
 | [Rohde & Schwarz ESR, ESRP](doc/plugins/esr.md) (from its manual, not yet tried on one) | LAN | EMI receiver: scans, readings, peaks, final measurement; spectrum |
 | [Tektronix RSA507A](doc/plugins/rsa.md) | USB | real-time spectrum with DPX, IQ, tracking generator |

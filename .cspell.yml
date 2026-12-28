@@ -46,6 +46,8 @@ words:
 - adap
 - addadj
 - advapi
+- airspy
+- airspyhf
 - altvoltage
 - ampt
 - aoff
@@ -62,8 +64,10 @@ words:
 - bbha
 - bbox
 - beidou
+- biastee
 - bigobj
 - bist
+- bladerf
 - bugprone
 - calib
 - calibratable
@@ -85,9 +89,11 @@ words:
 - espi
 - esrp
 - friis
+- hackrf
 - hardwaregain
 - highpass
 - iphlpapi
+- mboard
 - papr
 - pexc
 - poin
@@ -215,6 +221,9 @@ words:
 - libdbus
 - libiio
 - librecal
+- nanovna
+- edelay
+- Chibi
 - libresdr
 - librevna
 - librevnadriver
@@ -298,6 +307,7 @@ words:
 - returnloss
 - rfbench
 - rfex
+- rfic
 - rlev
 - rndis
 - rocorner
@@ -376,6 +386,7 @@ words:
 - untunable
 - unwindowed
 - uplot
+- usrp
 - vbat
 - vite
 - vitest

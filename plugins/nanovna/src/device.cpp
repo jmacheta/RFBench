@@ -1,0 +1,404 @@
+#include "nanovna_internal.hpp"
+
+#include "rfbench/device/helpers.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <format>
+#include <limits>
+#include <numeric>
+#include <span>
+#include <tuple>
+#include <utility>
+
+namespace rfbench::plugins::nanovna {
+
+using namespace rfbench::device;
+
+namespace {
+
+constexpr auto slice = milliseconds(50); // the longest wait without a stop check
+constexpr auto quiet_time = milliseconds(100);
+constexpr int most_drained = 100; // a device that never falls silent
+constexpr auto partial_interval = milliseconds(100);
+constexpr auto forgotten_after = milliseconds(500); // a pause this long ends the sweep
+constexpr double same_value_part = 1e-6;            // a text shell prints and takes decimal numbers
+constexpr std::int64_t min_points = 2;
+
+} // namespace
+
+std::unexpected<Error> failure(Code code, std::string_view message, Id const &id) {
+  return std::unexpected(Error{.code = code, .message = "nanovna: " + std::string{message}, .id = id});
+}
+
+Result<void> Line::send(std::string_view bytes) {
+  if(auto const written = stream->write(bytes); !written.has_value()) {
+    return std::unexpected(to_device_error(written.error()));
+  }
+  return {};
+}
+
+Result<std::string> Line::until(std::string_view delimiter, milliseconds timeout, Progress const &progress) {
+  auto const deadline = std::chrono::steady_clock::now() + timeout;
+  for(;;) {
+    if(progress.stop_requested() == StopReason::close) {
+      return failure(Code::cancelled, "the call was ended before the reply");
+    }
+    auto got = stream->read_until(delimiter, slice);
+    if(got.has_value()) {
+      return std::move(*got);
+    }
+    if(got.error().status != transport::Status::timeout) {
+      return std::unexpected(to_device_error(got.error()));
+    }
+    if(std::chrono::steady_clock::now() >= deadline) {
+      return failure(Code::timeout, "no reply within " + std::to_string(timeout.count()) + " ms");
+    }
+  }
+}
+
+void Line::drain() {
+  for(int count = 0; count < most_drained; ++count) {
+    auto const before = stream->waiting().size();
+    if(!stream->read_until("\n", quiet_time).has_value() && stream->waiting().size() == before) {
+      break;
+    }
+  }
+  stream->discard_input();
+}
+
+namespace {
+
+constexpr std::array<char const *, 5> window_ids{"sweep.start", "sweep.stop", "sweep.center", "sweep.span", "sweep.points"};
+constexpr char const *correction_id = "calibration.active";
+
+class NanoVna final : public Device {
+public:
+  NanoVna(std::unique_ptr<Instrument> instrument, std::string product) : instrument{std::move(instrument)}, product{std::move(product)} {}
+
+  Result<void> open(Host &host, Progress &progress) {
+    if(auto const opened = instrument->open(progress); !opened.has_value()) {
+      return opened;
+    }
+    adopt_window();
+    host.log(Level::info, "nanovna: opened " + label());
+    return {};
+  }
+
+  Schema schema() override {
+    Schema schema;
+    schema.device_label = label();
+    Range const frequencies = instrument->frequencies;
+    auto const add = [&](char const *id, char const *name, char const *tag, Range range) {
+      schema.parameters.push_back(param(id, name, Type::real, "Hz", tag, true));
+      schema.parameters.back().ranges = {range};
+    };
+    add("sweep.start", "Start", "spectrum.start", frequencies);
+    add("sweep.stop", "Stop", "spectrum.stop", frequencies);
+    add("sweep.center", "Center", "spectrum.center", Range{.min = frequencies.min, .max = frequencies.max, .step = 0});
+    add("sweep.span", "Span", "spectrum.span", Range{.min = 0, .max = frequencies.max - frequencies.min, .step = 1});
+    Parameter points = param("sweep.points", "Points", Type::integer, "", "spectrum.points", true);
+    points.ranges = {Range{.min = min_points, .max = static_cast<double>(instrument->max_points), .step = 1}};
+    schema.parameters.push_back(points);
+    schema.parameters.append_range(instrument->parameters);
+    Parameter correction = read_only(param(correction_id, "Calibration", Type::text, "", "vna.calibration", true), "The active error correction.");
+    correction.group = "calibration";
+    schema.parameters.push_back(correction);
+    schema.parameters.push_back(param("continuous", "Continuous", Type::boolean, "", "spectrum.continuous"));
+    Action single;
+    single.id = "single_sweep";
+    single.label = "Single sweep";
+    single.description = "Arms one sweep; its frame comes from acquire.";
+    single.tag = "spectrum.single_sweep";
+    schema.actions.push_back(single);
+    for(auto const &[id, name] : {std::pair{"bandwidth", "Bandwidth"}, std::pair{"generator", "Generator"}, std::pair{"calibration", "Calibration"},
+                                  std::pair{"status", "Status"}}) {
+      if(std::ranges::contains(schema.parameters, std::string_view{id}, &Parameter::group)) {
+        schema.groups.push_back(Group{.id = id, .label = name, .parent = ""});
+      }
+    }
+    Stream stream;
+    stream.id = "s_parameters";
+    stream.label = "S-parameters";
+    stream.channels = {"s11", "s21"};
+    schema.streams.push_back(stream);
+    set_defaults(schema.parameters, {{"sweep.start", Value{frequencies.min}},
+                                     {"sweep.stop", Value{frequencies.max}},
+                                     {"sweep.points", Value{default_points}},
+                                     {"continuous", Value{true}}});
+    return schema;
+  }
+
+  using Device::read;
+  Result<Values> read(std::span<Id const> ids, Progress &progress) override {
+    Values const known = snapshot();
+    std::vector<Id> wanted{ids.begin(), ids.end()};
+    if(wanted.empty()) {
+      std::ranges::transform(known, std::back_inserter(wanted), &std::pair<Id, Value>::first);
+    }
+    Values values;
+    for(Id const &id : wanted) {
+      if(find_value(known, id) == nullptr) {
+        return failure(Code::invalid_argument, "unknown parameter " + id, id);
+      }
+      if(auto const fresh = instrument->refresh(id, progress); !fresh.has_value()) {
+        return std::unexpected(fresh.error());
+      }
+      values.emplace_back(id, value_of(id));
+    }
+    return values;
+  }
+
+  Result<WriteReport> write(Values const &changes, Progress &progress) override {
+    Values const before = snapshot();
+    WriteReport report;
+    for(auto const &[id, value] : changes) {
+      auto written = apply(id, value, progress);
+      if(!written.has_value()) {
+        return std::unexpected(written.error());
+      }
+      report.results.push_back(std::move(*written));
+    }
+    report.changed = changes_since(before);
+    report.settings_sequence = settings_sequence;
+    return report;
+  }
+
+  Result<Values> run(Id const &action, Values const & /*arguments*/, Progress & /*progress*/) override {
+    if(action == "single_sweep") {
+      armed = true;
+      return Values{};
+    }
+    return failure(Code::invalid_argument, "no such action", action);
+  }
+
+  Result<void> acquire(Sink &sink) override {
+    if(std::chrono::steady_clock::now() - left > forgotten_after) {
+      pending.reset();
+      instrument->interrupted();
+    }
+    auto const ended = acquire_run(sink);
+    left = std::chrono::steady_clock::now();
+    return ended;
+  }
+
+private:
+  [[nodiscard]] std::string label() const { return product + " (firmware " + instrument->firmware + ")"; }
+
+  [[nodiscard]] Value value_of(Id const &id) const {
+    if(id == "sweep.start") {
+      return window.start_hz;
+    }
+    if(id == "sweep.stop") {
+      return window.stop_hz;
+    }
+    if(id == "sweep.center") {
+      return std::midpoint(window.start_hz, window.stop_hz);
+    }
+    if(id == "sweep.span") {
+      return window.stop_hz - window.start_hz;
+    }
+    if(id == "sweep.points") {
+      return window.points;
+    }
+    if(id == correction_id) {
+      return std::string{instrument->corrected() ? "Device" : "None"};
+    }
+    if(id == "continuous") {
+      return continuous;
+    }
+    auto const *const held = find_value(instrument->values, id);
+    return held == nullptr ? Value{} : *held;
+  }
+
+  void adopt_window() { window = std::exchange(instrument->loaded, std::nullopt).value_or(window); }
+
+  /** Every parameter, in schema order. */
+  [[nodiscard]] Values snapshot() const {
+    Values values;
+    auto const add = [&](Id const &id) { values.emplace_back(id, value_of(id)); };
+    std::ranges::for_each(window_ids, add);
+    std::ranges::for_each(instrument->parameters, add, &Parameter::id);
+    add(correction_id);
+    add("continuous");
+    return values;
+  }
+
+  [[nodiscard]] bool shapes_data(Id const &id) const {
+    auto const *const own = find_parameter(instrument->parameters, id);
+    return own != nullptr ? own->shapes_data : id != "continuous";
+  }
+
+  /** Data under other settings than before gets another settings sequence. */
+  Values changes_since(Values const &before) {
+    Values changed;
+    bool shaped = false;
+    for(auto const &[id, old_value] : before) {
+      if(Value now = value_of(id); !same_value(now, old_value)) {
+        shaped = shaped || shapes_data(id);
+        changed.emplace_back(id, std::move(now));
+      }
+    }
+    if(shaped) {
+      ++settings_sequence;
+      pending.reset();
+    }
+    return changed;
+  }
+
+  Result<WriteResult> apply(Id const &id, Value const &value, Progress &progress) {
+    auto const result = [&](Outcome outcome, std::string message = {}) {
+      return WriteResult{.id = id, .outcome = outcome, .value = value_of(id), .message = std::move(message)};
+    };
+    if(auto const reason = check_change(schema().parameters, id, value); reason.has_value()) {
+      return result(Outcome::rejected, *reason);
+    }
+    if(id == "continuous") {
+      continuous = std::get<bool>(value);
+      return result(Outcome::applied);
+    }
+    if(id == "sweep.points") {
+      window.points = std::clamp(std::get<std::int64_t>(value), min_points, instrument->max_points);
+    } else if(is_window_id(id)) {
+      if(id == "sweep.span" && as_number(value).value_or(0) < 0) {
+        return result(Outcome::rejected, "nanovna: a span is not negative");
+      }
+      move_window(id, as_number(value).value_or(0));
+    } else {
+      auto const *const own = find_parameter(instrument->parameters, id);
+      RFBENCH_ASSERT(own != nullptr);
+      Value wanted = value;
+      if(auto const number = as_number(value); number.has_value() && !own->ranges.empty()) {
+        double const inside = std::clamp(*number, own->ranges.front().min, own->ranges.front().max);
+        wanted = own->type == Type::integer ? Value{static_cast<std::int64_t>(inside)} : Value{inside};
+      }
+      if(auto const sent = instrument->set(id, wanted, progress); !sent.has_value()) {
+        return std::unexpected(sent.error());
+      }
+      adopt_window();
+    }
+    return result(holds(value, value_of(id)) ? Outcome::applied : Outcome::coerced);
+  }
+
+  static bool holds(Value const &wanted, Value const &held) {
+    auto const left_number = as_number(wanted);
+    auto const right_number = as_number(held);
+    if(left_number.has_value() && right_number.has_value()) {
+      return std::abs(*left_number - *right_number) <= same_value_part * std::max(std::abs(*left_number), std::abs(*right_number));
+    }
+    return same_value(wanted, held);
+  }
+
+  void move_window(Id const &id, double wanted) {
+    auto const [low, high, step] = instrument->frequencies;
+    if(id == "sweep.start" || id == "sweep.stop") {
+      double &edge = id == "sweep.start" ? window.start_hz : window.stop_hz;
+      edge = std::round(std::clamp(wanted, low, high));
+      double const written = edge;
+      window.start_hz = std::min(window.start_hz, written); // the other edge follows the written one past it
+      window.stop_hz = std::max(window.stop_hz, written);
+      return;
+    }
+    if(id == "sweep.center") {
+      std::tie(window.start_hz, window.stop_hz) = window_around(wanted, window.stop_hz - window.start_hz, low, high);
+    } else {
+      double const center = std::midpoint(window.start_hz, window.stop_hz);
+      window.start_hz = std::clamp(center - (wanted / 2), low, high);
+      window.stop_hz = std::clamp(center + (wanted / 2), low, high);
+    }
+    window.start_hz = std::round(window.start_hz);
+    window.stop_hz = std::round(window.stop_hz);
+  }
+
+  Result<void> acquire_run(Sink &sink) {
+    auto shown = std::chrono::steady_clock::now();
+    for(;;) {
+      StopReason const stop = sink.stop_requested();
+      if(stop == StopReason::close) {
+        return failure(Code::cancelled, "acquire was ended by close");
+      }
+      if(stop != StopReason::none) {
+        return {};
+      }
+      if(!pending.has_value()) {
+        if(!continuous && !armed) {
+          return {}; // the runner calls acquire again later
+        }
+        armed = false;
+        pending = Sweep{.window = window, .settings_sequence = settings_sequence, .begun = std::chrono::system_clock::now()};
+      }
+      if(auto const advanced = instrument->advance(*pending, sink); !advanced.has_value()) {
+        pending.reset();
+        return advanced;
+      }
+      bool const whole = std::cmp_equal(pending->s11.size(), pending->window.points);
+      if(whole || std::chrono::steady_clock::now() - shown >= partial_interval) {
+        shown = std::chrono::steady_clock::now();
+        if(!pending->s11.empty()) {
+          sink.frame(make_frame(*pending, whole));
+        }
+      }
+      if(whole) {
+        pending.reset();
+      }
+    }
+  }
+
+  [[nodiscard]] Frame make_frame(Sweep const &sweep, bool whole) const {
+    auto const count = static_cast<std::size_t>(sweep.window.points);
+    RFBENCH_ASSERT(sweep.s11.size() == sweep.s21.size() && sweep.s11.size() <= count);
+    Frame frame;
+    frame.stream = "s_parameters";
+    frame.settings_sequence = sweep.settings_sequence;
+    frame.time_start = sweep.begun;
+    frame.time = std::chrono::system_clock::now();
+    frame.x = Axis{.points = Grid{.start = sweep.window.start_hz,
+                                  .stop = instrument->last_frequency(sweep.window),
+                                  .count = static_cast<std::uint32_t>(sweep.window.points)},
+                   .unit = "Hz"};
+    for(auto &[id, value] : snapshot()) { // a change of a setting ends the sweep, so these are the sweep's
+      if(shapes_data(id)) {
+        frame.provenance.emplace_back(id, std::move(value));
+      }
+    }
+    frame.uncalibrated = !instrument->corrected();
+    frame.complete = whole;
+    if(!whole) {
+      frame.swept = static_cast<std::uint32_t>(sweep.s11.size());
+    }
+    for(auto const &[id, measured] : {std::pair{"s11", &sweep.s11}, std::pair{"s21", &sweep.s21}}) {
+      auto data = *measured;
+      data.resize(count, {std::numeric_limits<float>::quiet_NaN(), 0});
+      frame.channels.push_back(Channel{.id = id, .unit = "", .data = std::move(data)});
+    }
+    return frame;
+  }
+
+  std::unique_ptr<Instrument> instrument;
+  std::string product;
+  Window window;
+  bool continuous = true;
+  bool armed = false;
+  std::uint64_t settings_sequence = 1;
+  std::optional<Sweep> pending;
+  std::chrono::steady_clock::time_point left; // when acquire last returned
+};
+
+} // namespace
+
+Result<std::unique_ptr<Device>> open_nanovna(std::unique_ptr<transport::Stream> stream, NanoVnaOptions const &options, Host &host,
+                                             Progress &progress) {
+  if(host.log_level() == Level::trace) { // outside a recording, which holds the bytes of the device alone
+    stream = transport::traced(std::move(stream), [&host](std::string text) { host.log(Level::trace, std::move(text)); });
+  }
+  Line line{std::move(stream)};
+  auto instrument = options.dialect == Dialect::shell ? make_shell(std::move(line), options) : make_registers(std::move(line), options);
+  auto device = std::make_unique<NanoVna>(std::move(instrument), options.product);
+  if(auto const opened = device->open(host, progress); !opened.has_value()) {
+    return std::unexpected(opened.error());
+  }
+  return device;
+}
+
+} // namespace rfbench::plugins::nanovna

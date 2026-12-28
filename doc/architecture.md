@@ -18,6 +18,7 @@ network. It has two layers:
                                 ├── plugin rsa     ── (in rfb-plugin-host) ── vendor lib ── Tektronix RSA
                                 ├── plugin librevna ── USB (libusb) ── LibreVNA
                                 ├── plugin librecal ── USB serial ── LibreCAL
+                                ├── plugin nanovna ── USB serial ── NanoVNA, LiteVNA
                                 ├── plugin soapy   ── SoapySDR   ── SDRs
                                 ├── plugin remote  ── WebSocket  ── another RFBench server
                                 ├── plugin file    ── IQ recordings (SigMF) on disk

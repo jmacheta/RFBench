@@ -5,6 +5,7 @@ add_subdirectory(fsh)
 add_subdirectory(esr)
 add_subdirectory(librevna)
 add_subdirectory(librecal)
+add_subdirectory(nanovna)
 add_subdirectory(remote)
 add_subdirectory(file)
 # built only where SoapySDR is found
