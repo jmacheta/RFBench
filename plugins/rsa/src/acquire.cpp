@@ -619,6 +619,13 @@ Result<Values> RsaDevice::align(Progress &progress) {
   return Values{};
 }
 
+Result<Values> RsaDevice::store_reference() {
+  if(auto const stored = check("CONFIG_SetFreqRefUserSetting", api.CONFIG_SetFreqRefUserSetting(nullptr)); !stored.has_value()) {
+    return std::unexpected{stored.error()};
+  }
+  return Values{};
+}
+
 Result<Values> RsaDevice::preset() {
   if(auto const stopped = stop_run(); !stopped.has_value()) {
     return std::unexpected{stopped.error()};
@@ -644,6 +651,9 @@ Result<Values> RsaDevice::run(Id const &action, [[maybe_unused]] Values const &a
   }
   if(action == "preset") {
     return preset();
+  }
+  if(action == "store_reference") {
+    return store_reference();
   }
   if(action != "single_sweep" || mode != Mode::analyzer) {
     return std::unexpected{Error{.code = Code::invalid_argument, .message = "rsa: unknown action " + action, .id = action}};

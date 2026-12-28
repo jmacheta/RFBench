@@ -543,6 +543,13 @@ struct Calls {
     *out = fake().ref_source;
     return v::noError;
   }
+  static v::ReturnStatus CONFIG_SetFreqRefUserSetting(char const *setting) {
+    if(v::ReturnStatus const s = fake().enter("CONFIG_SetFreqRefUserSetting", setting == nullptr ? "null" : setting); s) {
+      return s;
+    }
+    fake().user_setting_stored = true;
+    return v::noError;
+  }
   static v::ReturnStatus CONFIG_GetExternalRefFrequency(double *out) {
     if(v::ReturnStatus const s = fake().enter("CONFIG_GetExternalRefFrequency"); s) {
       return s;

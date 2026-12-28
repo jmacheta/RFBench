@@ -909,7 +909,7 @@ TEST_F(Rsa, ARsaWritesAndReadsBackTheTrigger) {
   EXPECT_EQ(tag_of("trigger.mode", "auto"), "auto");
   EXPECT_EQ(tag_of("trigger.mode", "normal"), "normal");
   EXPECT_EQ(tag_of("trigger.source", "video"), "video");
-  EXPECT_EQ(tag_of("trigger.source", "time"), "vendor:time");
+  EXPECT_EQ(tag_of("trigger.source", "time"), "<no such choice>") << "the API manual does not document it";
   EXPECT_EQ(tag_of("trigger.slope", "rising"), "rising");
   EXPECT_EQ(tag_of("trigger.slope", "either"), "vendor:either");
 
@@ -1829,6 +1829,12 @@ TEST_F(Rsa, ARsaClockSourceWritesReadsBackAndReportsWhatTheDeviceDidNotTake) {
   auto const user = written({{Id{"clock.source"}, Value{std::string{"user"}}}});
   EXPECT_EQ(result_for(user, "clock.source").outcome, Outcome::coerced);
   EXPECT_EQ(std::get<std::string>(result_for(user, "clock.source").value), "internal");
+
+  Probe probe;
+  ASSERT_TRUE(dev().run("store_reference", {}, probe).has_value());
+  EXPECT_TRUE(contains(fake().calls(), "CONFIG_SetFreqRefUserSetting(null)"));
+  auto const stored = written({{Id{"clock.source"}, Value{std::string{"user"}}}});
+  EXPECT_EQ(result_for(stored, "clock.source").outcome, Outcome::applied);
 
   fake().external_reference_present = true;
   auto const locked = written({{Id{"clock.source"}, Value{std::string{"external"}}}});

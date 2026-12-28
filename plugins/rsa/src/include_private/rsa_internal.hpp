@@ -71,10 +71,9 @@ constexpr std::array<Named, 4> detectors = {
 // An id that is no shared tag_value carries `vendor:`.
 constexpr std::array<Named, 2> trigger_modes = {{{.id = "auto", .label = "Auto", .value = v::freeRun, .tag_value = "auto"},
                                                  {.id = "normal", .label = "Normal", .value = v::triggered, .tag_value = "normal"}}};
-constexpr std::array<Named, 3> trigger_sources = {
+constexpr std::array<Named, 2> trigger_sources = {
     {{.id = "external", .label = "External", .value = v::TriggerSourceExternal, .tag_value = "external"},
-     {.id = "video", .label = "Video (IF power)", .value = v::TriggerSourceIFPowerLevel, .tag_value = "video"},
-     {.id = "time", .label = "Time", .value = v::TriggerSourceTime, .tag_value = "vendor:time"}}};
+     {.id = "video", .label = "Video (IF power)", .value = v::TriggerSourceIFPowerLevel, .tag_value = "video"}}};
 constexpr std::array<Named, 3> trigger_transitions = {
     {{.id = "rising", .label = "Rising", .value = v::TriggerTransitionLH, .tag_value = "rising"},
      {.id = "falling", .label = "Falling", .value = v::TriggerTransitionHL, .tag_value = "falling"},
@@ -618,6 +617,7 @@ private:
   device::Result<void> read_events();
   void report_acquisition_flags(device::Sink &sink);
   device::Result<device::Values> align(device::Progress &progress);
+  device::Result<device::Values> store_reference();
 
   Api api;
   std::string serial;

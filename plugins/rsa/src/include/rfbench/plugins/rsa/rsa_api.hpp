@@ -241,6 +241,7 @@ ReturnStatus CONFIG_GetRFAttenuator(double *);
 ReturnStatus CONFIG_SetFrequencyReferenceSource(FREQREF_SOURCE);
 ReturnStatus CONFIG_GetFrequencyReferenceSource(FREQREF_SOURCE *);
 ReturnStatus CONFIG_GetExternalRefFrequency(double *);
+ReturnStatus CONFIG_SetFreqRefUserSetting(char const *);
 ReturnStatus CONFIG_SetModeGnssFreqRefCorrection(GFR_MODE);
 ReturnStatus CONFIG_GetModeGnssFreqRefCorrection(GFR_MODE *);
 ReturnStatus CONFIG_GetStatusGnssFreqRefCorrection(GFR_STATE *, GFR_QUALITY *);
@@ -353,6 +354,7 @@ ReturnStatus DPX_SetSogramTraceType(TraceType);
   X(CONFIG_SetFrequencyReferenceSource)                                                                                                              \
   X(CONFIG_GetFrequencyReferenceSource)                                                                                                              \
   X(CONFIG_GetExternalRefFrequency)                                                                                                                  \
+  X(CONFIG_SetFreqRefUserSetting)                                                                                                                    \
   X(CONFIG_SetModeGnssFreqRefCorrection)                                                                                                             \
   X(CONFIG_GetModeGnssFreqRefCorrection)                                                                                                             \
   X(CONFIG_GetStatusGnssFreqRefCorrection)                                                                                                           \

@@ -160,13 +160,13 @@ rules for tests are in [hardware_bench.md](../development/hardware_bench.md).
 | `max_input_level`, `preamp` | dBm (read-only), boolean | 2i |
 | `detector`, `trace[2\|3].enabled`, `.detector` | `peak`, `neg_peak`, `rms`, `sample` | `rms` is the vendor's voltage RMS average |
 | `trigger.mode` | `auto`, `normal` | no `single` |
-| `trigger.source`, `.slope`, `.level`, `.position` | `external`, `video` (IF power), `time`; `rising`, `falling`, `either`; dBm; 0-100 % | |
+| `trigger.source`, `.slope`, `.level`, `.position` | `external`, `video` (IF power); `rising`, `falling`, `either`; dBm; 0-100 % | |
 | `generator.output`, `.level`, `.frequency` | level below -43 dBm coerced; frequency = center, read-only | present with the generator |
 | `continuous`, action `single_sweep`, action `align`, action `preset` | | |
 | `info.*` | model, serial, firmware, FPGA, hardware, API version | read-only |
 | `status.over_temperature`, `.warmed_up`, `.alignment_needed` | | polled |
 | `status.adc_overrange`, `.ref_osc_unlock`, `.low_supply`, `.data_lost`, `status.event_overrange`, `.event_trigger`, `.event_1pps` | | from the last frame |
-| `clock.source` | `internal`, `external` (10 MHz), `gnss`, `user` | |
+| `clock.source` | `internal`, `external` (10 MHz), `gnss`, `user` | `user` needs the action `store_reference` first; the library forgets it at close |
 | `clock.reference_rate`, `status.reference_time_source` | read-only | the rate has no value unless external |
 | `gps.receiver`, `gnss.system`, `gnss.antenna_power`, `gnss.freq_correction`, `gnss.time_align` | | with the GNSS hardware; the system has no value while off |
 | `status.gnss_freq_correction`, `.gnss_freq_quality`, `.gnss_time_aligned` | read-only | unverified |
@@ -174,7 +174,8 @@ rules for tests are in [hardware_bench.md](../development/hardware_bench.md).
 | `status.external_power`, `.battery_*` | read-only | only if `POWER_GetStatus` works |
 
 Streams: `spectrum` (traces `trace[1..3]`, in the selected unit over Hz, or over s in zero span), `rx` (mode `iq`), and in
-mode `dpx` `spectrum`, `persistence` and `spectrogram`. Not offered: audio, IF stream, reference time, ENBW per window.
+mode `dpx` `spectrum`, `persistence` and `spectrogram`. Not offered: audio, IF stream, reference time, ENBW per window,
+the time trigger (in the header, not in the API manual).
 
 **Rules.**
 

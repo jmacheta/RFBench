@@ -528,9 +528,8 @@ Schema RsaDevice::build_schema() const {
   // Not verified on the bench.
   auto trigger_mode = make("trigger.mode", "Trigger mode", "free-running acquisition or one that waits for its trigger.", Type::choice,
                            Access::read_write, "", true, "spectrum.trigger");
-  auto trigger_source =
-      make("trigger.source", "Trigger source", "what the trigger waits for: the external input, the IF power level or a scheduled time.",
-           Type::choice, Access::read_write, "", true, "spectrum.trigger");
+  auto trigger_source = make("trigger.source", "Trigger source", "what the trigger waits for: the external input or the IF power level.",
+                             Type::choice, Access::read_write, "", true, "spectrum.trigger");
   auto trigger_slope = make("trigger.slope", "Trigger slope", "the edge the external trigger trips on.", Type::choice, Access::read_write, "", true,
                             "spectrum.trigger");
   add_choices(trigger_mode, trigger_modes);
@@ -600,6 +599,12 @@ Schema RsaDevice::build_schema() const {
   align.long_running = false;
   align.cancellable = false;
   schema.actions.push_back(std::move(align));
+
+  Action store_reference;
+  store_reference.id = "store_reference";
+  store_reference.label = "Store reference";
+  store_reference.description = "keeps the present frequency reference for the clock source \"User setting\", until the device is closed.";
+  schema.actions.push_back(std::move(store_reference));
 
   Stream spectrum;
   spectrum.id = "spectrum";

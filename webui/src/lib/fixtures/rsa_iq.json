@@ -15,6 +15,18 @@
     {
       "arguments": [],
       "cancellable": false,
+      "description": "keeps the present frequency reference for the clock source \"User setting\", until the device is closed.",
+      "group": "",
+      "id": "store_reference",
+      "label": "Store reference",
+      "long_running": false,
+      "prompt": "",
+      "results": [],
+      "tag": ""
+    },
+    {
+      "arguments": [],
+      "cancellable": false,
       "description": "the library's preset: center, span, RBW, reference level and trigger.",
       "group": "",
       "id": "preset",
@@ -307,15 +319,10 @@
           "id": "video",
           "label": "Video (IF power)",
           "tag_value": "video"
-        },
-        {
-          "id": "time",
-          "label": "Time",
-          "tag_value": "vendor:time"
         }
       ],
       "columns": [],
-      "description": "what the trigger waits for: the external input, the IF power level or a scheduled time.",
+      "description": "what the trigger waits for: the external input or the IF power level.",
       "group": "",
       "id": "trigger.source",
       "label": "Trigger source",
