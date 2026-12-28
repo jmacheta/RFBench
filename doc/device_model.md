@@ -68,6 +68,8 @@ struct Parameter {
   std::vector<double> allowed;       // integer and real: the only values the device takes; empty = range
   std::vector<Choice> choices;       // choice
   std::vector<std::string> columns;  // table: column ids
+  std::vector<std::string> column_labels;  // table: the UI label of each column; empty: by its id
+  std::vector<std::string> column_units;   // table: the unit of each column, "" for none; empty: none has one
   bool shapes_data = false;          // a change alters measured data: frames carry it as provenance (§6)
   std::string tag;                   // semantic tag (§5), "" when none
   std::string group;                 // id of the Group it is shown in, "" = top level
@@ -345,6 +347,7 @@ tagged ids, units and `shapes_data` against this table.
 | `iq.center` | `iq.center` (Center), `rf.frequency` (LO frequency; SDRs: the derived LO) | real, Hz | yes | center of the `iq` streams; a device with an `iq` stream carries it and `iq.sample_rate` ([spectrum](measurement.md#spectrum-from-iq)) |
 | `iq.sample_rate` | `iq.sample_rate`, `rf.sample_rate` (Sample rate; SDRs) | real, Hz | yes | |
 | `vna.if_bandwidth` | `if_bandwidth` (IF bandwidth) | real, Hz | yes | |
+| `vna.segments` | `sweep.segments` (Segments) | table | yes | the parts of a segmented sweep: `start`, `stop` (Hz), `points`, `if_bandwidth` (Hz), `level` (dBm); in force while `sweep.type` is `segments` ([segments](#segmented-sweep)) |
 | `vna.parameters` | `s_parameters.select` (S-parameters) | choice | yes | what a sweep measures, so also which ports transmit; `tag_value` the channel ids joined by `,` (`s11,s21`) |
 | `vna.calibration` | `calibration.active` (Calibration) | text | yes | the active error correction as the device names it, `None` without |
 | `ecal.port_standard` | `port[n].standard` (Port n) | choice | no | standard the calibration module switches to port n: `none`, `open`, `short`, `load`, `through<m>` (port m switches too) |
@@ -456,6 +459,13 @@ choice (or whose reference output is only off) carries none.
 | --- | --- | --- | --- | --- |
 | `clock.source` | choice | Clock source | FSH, LibreVNA yes; RSA, SDR no | FSH (`internal`, `external`), RSA (`internal`, `external`, `gnss`, `user`), LimeSDR (`listClockSources`), LibreVNA (`internal`, `external`, `auto`) |
 | `reference.output` | choice, MHz | Reference output | yes | LibreVNA (`0`, `10`, `100`) |
+
+### Segmented sweep
+
+`rfbench/device/segments.hpp` holds the list both network analyzers share. A write is sorted by start and clamped to the
+device's limits; a segment that overlaps the one before it starts where that ends, and one that lies inside it moves above
+it with its width, so a copied row becomes the next segment. A list with a stop below its start, more than 32 segments or
+10001 points is rejected. The frame's axis lists every point; where two segments meet, the upper one starts 1 Hz higher.
 
 ## 6. Frames
 

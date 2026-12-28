@@ -321,6 +321,25 @@ TEST(LibreVna, ALibreVnaReadAnswersFromTheCopiesAndAsksForTheStatus) {
   EXPECT_EQ(unknown.error().code, Code::invalid_argument);
 }
 
+TEST(LibreVna, ASegmentTableIsHeldAsWrittenCorrectedOrRefused) {
+  Session session;
+  ASSERT_TRUE(session.open()) << session.error.message;
+  Table table = std::get<Table>(read_one(session, "sweep.segments"));
+  auto const outcome = [&] {
+    auto const report = session.write({{"sweep.segments", table}});
+    return report.has_value() ? report->results.front().outcome : Outcome::rejected;
+  };
+  table.rows.at(0).at(2) = std::int64_t{21};
+  EXPECT_EQ(outcome(), Outcome::applied);
+  EXPECT_EQ(std::get<Table>(read_one(session, "sweep.segments")).rows, table.rows);
+  table.rows.at(0).at(4) = 20.0;
+  EXPECT_EQ(outcome(), Outcome::coerced);
+  EXPECT_EQ(std::get<Table>(read_one(session, "sweep.segments")).rows.at(0).at(4), Scalar{0.0});
+  table.rows.clear();
+  EXPECT_EQ(outcome(), Outcome::rejected);
+  EXPECT_EQ(std::get<Table>(read_one(session, "sweep.segments")).rows.size(), 2U);
+}
+
 TEST(LibreVna, ALibreVnaNewSettingsWriteAppliesAndReadsBack) {
   Session session;
   ASSERT_TRUE(session.open()) << session.error.message;

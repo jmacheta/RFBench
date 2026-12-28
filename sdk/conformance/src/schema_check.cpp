@@ -88,6 +88,7 @@ std::vector<TagRow> const &tag_table() {
       {"generator.level", {{"generator.level", "dBm"}}, 1},
       {"generator.output", {{"generator.output", ""}}, 1},
       {"vna.if_bandwidth", {{"if_bandwidth", "Hz"}}, 1},
+      {"vna.segments", {{"sweep.segments", ""}}, 1},
       {"vna.parameters", {{"s_parameters.select", ""}}, 1},
       {"vna.calibration", {{"calibration.active", ""}}, 1},
       {"ecal.port_standard", {{"port[n].standard", ""}}, 0},
@@ -165,6 +166,9 @@ void check_fields_fit_type(Parameter const &parameter) {
   }
   if(parameter.type != Type::table) {
     EXPECT_TRUE(parameter.columns.empty()) << parameter.id << ": columns on a non-table parameter";
+  }
+  for(auto const *const list : {&parameter.column_labels, &parameter.column_units}) {
+    EXPECT_TRUE(list->empty() || list->size() == parameter.columns.size()) << parameter.id << ": not one label and one unit per column";
   }
 }
 

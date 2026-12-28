@@ -14,11 +14,23 @@
     }
   ],
   "device_label": "Simulated network analyzer",
-  "groups": [],
+  "groups": [
+    {
+      "id": "sweep",
+      "label": "Sweep",
+      "parent": ""
+    }
+  ],
   "parameters": [
     {
       "access": "read_write",
       "allowed": [],
+      "applies_when": {
+        "id": "sweep.type",
+        "values": [
+          "frequency"
+        ]
+      },
       "auto_of": "",
       "choices": [],
       "columns": [],
@@ -43,6 +55,12 @@
     {
       "access": "read_write",
       "allowed": [],
+      "applies_when": {
+        "id": "sweep.type",
+        "values": [
+          "frequency"
+        ]
+      },
       "auto_of": "",
       "choices": [],
       "columns": [],
@@ -67,6 +85,12 @@
     {
       "access": "read_write",
       "allowed": [],
+      "applies_when": {
+        "id": "sweep.type",
+        "values": [
+          "frequency"
+        ]
+      },
       "auto_of": "",
       "choices": [],
       "columns": [],
@@ -90,6 +114,12 @@
     {
       "access": "read_write",
       "allowed": [],
+      "applies_when": {
+        "id": "sweep.type",
+        "values": [
+          "frequency"
+        ]
+      },
       "auto_of": "",
       "choices": [],
       "columns": [],
@@ -113,6 +143,12 @@
     {
       "access": "read_write",
       "allowed": [],
+      "applies_when": {
+        "id": "sweep.type",
+        "values": [
+          "frequency"
+        ]
+      },
       "auto_of": "",
       "choices": [],
       "columns": [],
@@ -137,6 +173,12 @@
     {
       "access": "read_write",
       "allowed": [],
+      "applies_when": {
+        "id": "sweep.type",
+        "values": [
+          "frequency"
+        ]
+      },
       "auto_of": "",
       "choices": [],
       "columns": [],
@@ -161,6 +203,12 @@
     {
       "access": "read_write",
       "allowed": [],
+      "applies_when": {
+        "id": "sweep.type",
+        "values": [
+          "frequency"
+        ]
+      },
       "auto_of": "",
       "choices": [],
       "columns": [],
@@ -209,6 +257,110 @@
       "shapes_data": true,
       "tag": "vna.parameters",
       "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "frequency",
+          "label": "Frequency",
+          "tag_value": ""
+        },
+        {
+          "id": "segments",
+          "label": "Segments",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "default_value": "frequency",
+      "description": "",
+      "group": "sweep",
+      "id": "sweep.type",
+      "label": "Sweep type",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "applies_when": {
+        "id": "sweep.type",
+        "values": [
+          "segments"
+        ]
+      },
+      "auto_of": "",
+      "choices": [],
+      "column_labels": [
+        "Start",
+        "Stop",
+        "Points",
+        "IFBW",
+        "Level"
+      ],
+      "column_units": [
+        "Hz",
+        "Hz",
+        "",
+        "Hz",
+        "dBm"
+      ],
+      "columns": [
+        "start",
+        "stop",
+        "points",
+        "if_bandwidth",
+        "level"
+      ],
+      "default_value": {
+        "columns": [
+          "start",
+          "stop",
+          "points",
+          "if_bandwidth",
+          "level"
+        ],
+        "rows": [
+          [
+            1000000000.0,
+            2200000000.0,
+            51,
+            10000.0,
+            -10.0
+          ],
+          [
+            2200000000.0,
+            2700000000.0,
+            401,
+            1000.0,
+            -10.0
+          ],
+          [
+            2700000000.0,
+            4000000000.0,
+            51,
+            10000.0,
+            -10.0
+          ]
+        ]
+      },
+      "description": "The parts of a segmented sweep, each with its own points, IF bandwidth and level.",
+      "group": "sweep",
+      "id": "sweep.segments",
+      "label": "Segments",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "vna.segments",
+      "type": "table",
       "unit": ""
     },
     {

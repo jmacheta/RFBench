@@ -26,6 +26,7 @@ constexpr unsigned port4_stage_shift = 12;
 constexpr double vna_stop_hz = 6e9;
 constexpr std::int64_t vna_points = 501;
 constexpr double vna_stimulus_dbm = -40;
+constexpr std::int64_t segment_points = 201;
 constexpr double sa_start_hz = 950e6;
 constexpr double sa_stop_hz = 1050e6;
 constexpr std::int64_t sa_average_count = 10;
@@ -45,8 +46,12 @@ constexpr unsigned in_sa = in_mode(Mode::sa);
 constexpr unsigned in_gen = in_mode(Mode::gen);
 
 constexpr std::array<Option, 2> spacings{{{.id = "linear", .label = "Linear", .tag_value = ""}, {.id = "log", .label = "Log", .tag_value = ""}}};
-constexpr std::array<Option, 2> sweep_types{
-    {{.id = "frequency", .label = "Frequency", .tag_value = ""}, {.id = "power", .label = "Power", .tag_value = ""}}};
+constexpr std::array<Option, 3> sweep_types{{{.id = "frequency", .label = "Frequency", .tag_value = ""},
+                                             {.id = "power", .label = "Power", .tag_value = ""},
+                                             {.id = "segments", .label = "Segments", .tag_value = ""}}};
+constexpr std::array<std::string_view, 1> window_sweeps{"frequency"};
+constexpr std::array<std::string_view, 1> power_sweeps{"power"};
+constexpr std::array<std::string_view, 2> whole_sweeps{"frequency", "power"}; // a segment has its own
 constexpr std::array<Option, 2> ports{{{.id = "port1", .label = "Port 1", .tag_value = ""}, {.id = "port2", .label = "Port 2", .tag_value = ""}}};
 // `full` stays ahead of `reverse`: a calibration takes the first set that measures its ports.
 constexpr std::array<Option, 3> sparameter_sets{{{.id = "forward", .label = "S11, S21", .tag_value = "s11,s21"},
@@ -77,7 +82,8 @@ constexpr std::array table{
             .member = &ModeSettings::points,
             .description = "Points per trace.",
             .tag = "spectrum.points",
-            .range = points_range},
+            .range = points_range,
+            .only_in_sweep_types = whole_sweeps},
     Setting{.modes = in_vna,
             .id = "if_bandwidth",
             .label = "IF bandwidth",
@@ -86,6 +92,7 @@ constexpr std::array table{
             .unit = "Hz",
             .tag = "vna.if_bandwidth",
             .range = if_bandwidth_range,
+            .only_in_sweep_types = whole_sweeps,
             .log_scale = true},
     Setting{.modes = in_vna,
             .id = "sweep.spacing",
@@ -94,12 +101,12 @@ constexpr std::array table{
             .description = "How the point frequencies run.",
             .group = "sweep",
             .choices = spacings,
-            .only_in_sweep_type = "frequency"},
+            .only_in_sweep_types = window_sweeps},
     Setting{.modes = in_vna,
             .id = "sweep.type",
             .label = "Sweep type",
-            .member = &ModeSettings::power_sweep,
-            .description = "Frequency: the S-parameters against the window; power: against the stimulus power.",
+            .member = &ModeSettings::sweep_type,
+            .description = "Against the window, against the stimulus power, or over the segments, each with its own settings.",
             .group = "sweep",
             .choices = sweep_types},
     Setting{.modes = in_vna,
@@ -110,7 +117,7 @@ constexpr std::array table{
             .unit = "Hz",
             .group = "sweep",
             .range = frequency_range,
-            .only_in_sweep_type = "power"},
+            .only_in_sweep_types = power_sweeps},
     Setting{.modes = in_vna,
             .id = "sweep.power_start",
             .label = "Power start",
@@ -119,7 +126,7 @@ constexpr std::array table{
             .unit = "dBm",
             .group = "sweep",
             .range = level_range,
-            .only_in_sweep_type = "power"},
+            .only_in_sweep_types = power_sweeps},
     Setting{.modes = in_vna,
             .id = "sweep.power_stop",
             .label = "Power stop",
@@ -128,7 +135,7 @@ constexpr std::array table{
             .unit = "dBm",
             .group = "sweep",
             .range = level_range,
-            .only_in_sweep_type = "power"},
+            .only_in_sweep_types = power_sweeps},
     Setting{.modes = in_vna,
             .id = "sweep.fixed_power",
             .label = "Fixed power",
@@ -260,7 +267,8 @@ constexpr std::array table{
             .description = "The stimulus level of a sweep, on during a sweep.",
             .unit = "dBm",
             .tag = "generator.level",
-            .range = level_range},
+            .range = level_range,
+            .only_in_sweep_types = window_sweeps},
     Setting{.modes = in_sa,
             .id = "generator.level",
             .label = "Level",
@@ -311,6 +319,10 @@ constexpr std::array table{
 } // namespace
 
 std::span<Setting const> setting_table() { return table; }
+
+SegmentLimits segment_limits(DeviceInfo const &info) {
+  return {.frequency = frequency_range(info), .points = points_range(info), .if_bandwidth = if_bandwidth_range(info), .level = level_range(info)};
+}
 
 Setting const *setting_of(std::string_view id, Mode mode) {
   for(Setting const &setting : table) {
@@ -380,7 +392,9 @@ ModeSettings start_settings(Mode mode) {
             .points = vna_points,
             .if_bandwidth_hz = 1e3,
             .stimulus_dbm = vna_stimulus_dbm,
-            .sparameters = "forward"};
+            .sparameters = "forward",
+            .segments = {{.start_hz = 1e6, .stop_hz = 1e9, .points = segment_points, .if_bandwidth_hz = 1e3, .level_dbm = vna_stimulus_dbm},
+                         {.start_hz = 1e9, .stop_hz = vna_stop_hz, .points = segment_points, .if_bandwidth_hz = 1e3, .level_dbm = vna_stimulus_dbm}}};
   case Mode::sa:
     return {.start_hz = sa_start_hz,
             .stop_hz = sa_stop_hz,
@@ -419,26 +433,30 @@ std::uint16_t LibreVnaDevice::stages_word() const {
   return static_cast<std::uint16_t>(word);
 }
 
-Packet LibreVnaDevice::sweep_packet() const {
+Packet LibreVnaDevice::sweep_packet(std::size_t segment) const {
   ModeSettings const &held = active();
   if(mode == Mode::vna) {
-    SweepSettings settings;
-    if(held.power_sweep) {
-      // The stimulus frequency is both edges, the power endpoints the excitation (GUI vna.cpp:2037).
-      settings.f_start = static_cast<std::uint64_t>(std::llround(held.stimulus_freq_hz));
-      settings.f_stop = settings.f_start;
-      settings.cdbm_excitation_start = static_cast<std::int16_t>(std::llround(held.power_start_dbm * 100));
-      settings.cdbm_excitation_stop = static_cast<std::int16_t>(std::llround(held.power_stop_dbm * 100));
-    } else {
-      settings.f_start = static_cast<std::uint64_t>(std::llround(held.start_hz));
-      settings.f_stop = static_cast<std::uint64_t>(std::llround(held.stop_hz));
-      // The firmware's zero-span rule needs start and stop equal (FW VNA.cpp:217).
-      settings.cdbm_excitation_start = static_cast<std::int16_t>(std::llround(held.stimulus_dbm * 100));
-      settings.cdbm_excitation_stop = settings.cdbm_excitation_start;
+    // The stimulus frequency of a power sweep is both edges, the power endpoints the excitation (GUI vna.cpp:2037).
+    bool const power = held.sweeps(SweepType::power);
+    SweepSegment part{.start_hz = power ? held.stimulus_freq_hz : held.start_hz,
+                      .stop_hz = power ? held.stimulus_freq_hz : held.stop_hz,
+                      .points = held.points,
+                      .if_bandwidth_hz = held.if_bandwidth_hz,
+                      .level_dbm = power ? held.power_start_dbm : held.stimulus_dbm};
+    if(held.sweeps(SweepType::segments)) {
+      part = held.segments.at(segment);
+      part.start_hz = first_frequency(held.segments, segment);
     }
-    settings.points = static_cast<std::uint16_t>(held.points);
-    settings.if_bandwidth = static_cast<std::uint32_t>(std::llround(held.if_bandwidth_hz));
-    settings.log_sweep = held.log_spacing; // the standby bit stays 0: the firmware's standby flow did not work on the bench
+    SweepSettings settings;
+    settings.f_start = static_cast<std::uint64_t>(std::llround(part.start_hz));
+    settings.f_stop = static_cast<std::uint64_t>(std::llround(part.stop_hz));
+    // The firmware's zero-span rule needs start and stop equal (FW VNA.cpp:217).
+    settings.cdbm_excitation_start = static_cast<std::int16_t>(std::llround(part.level_dbm * 100));
+    settings.cdbm_excitation_stop = power ? static_cast<std::int16_t>(std::llround(held.power_stop_dbm * 100)) : settings.cdbm_excitation_start;
+    settings.points = static_cast<std::uint16_t>(part.points);
+    settings.if_bandwidth = static_cast<std::uint32_t>(std::llround(part.if_bandwidth_hz));
+    // the standby bit stays 0: the firmware's standby flow did not work on the bench
+    settings.log_sweep = held.log_spacing && !held.sweeps(SweepType::segments);
     // The GUI derives the bit from unequal excitation levels too (GUI librevnadriver.cpp:513); at its defaults both give the same.
     settings.fixed_power = held.fixed_power && settings.cdbm_excitation_start == settings.cdbm_excitation_stop;
     settings.suppress_peaks = held.suppress_peaks;

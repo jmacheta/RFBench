@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { activeMarker, addMarker, adoptMarkers, calibrationText, channelWindow, cornerRows, failingOf, limitLevel, addLimitPoint, defaultMeasurement, deleteMarker, detectorParameter, distanceOfSeconds, limitSummary, limitTooltip, markerKindLabel, markerSummary, measurementArt, measurementHeadline, measurementRows, measurements, measurementsFor, measurementValue, measureOfFrame, measureSegments, newLimit, newTransducer, noiseDetector, sFormatUnit, frameX, nextLimitId, nextMarkerId, nextRippleId, placeMarker, plotLevel, plotX, provenanceLine, readoutChannelIndex, rippleSummary, rippleTooltip, sameAxis, sampleLimitLine, moveFixtureUp, secondsOfDistance, setReference, setTrack, speed_of_light, timeDomainNotice, windowCentre, worstLimit, writableParameter, type FixtureSetting, type LimitSetting, type MeasureHeader, type MeasurementReadout, type PointFormats, type RippleBandSetting, type RippleTableSetting, type TimeDomainReadout, type TraceEntry, type TraceSetting } from "./measure";
+import { activeMarker, addMarker, adoptMarkers, calibrationText, channelWindow, cornerRows, failingOf, limitLevel, addLimitPoint, defaultMeasurement, deleteMarker, detectorParameter, distanceOfSeconds, limitSummary, limitTooltip, markerKindLabel, markerSummary, measurementArt, measurementHeadline, measurementRows, measurements, measurementsFor, measurementValue, measureOfFrame, measureSegments, newLimit, newTransducer, noiseDetector, sFormatUnit, frameX, nextLimitId, nextMarkerId, nextRippleId, placeMarker, plotLevel, plotX, provenanceLine, readoutChannelIndex, rippleSummary, rippleTooltip, sameAxis, sampleLimitLine, moveFixtureUp, secondsOfDistance, setReference, setTrack, speed_of_light, timeDomainNotice, windowCentre, worstLimit, type FixtureSetting, type LimitSetting, type MeasureHeader, type MeasurementReadout, type PointFormats, type RippleBandSetting, type RippleTableSetting, type TimeDomainReadout, type TraceEntry, type TraceSetting } from "./measure";
 import { measureOf } from "./measure.svelte";
 import type { SchemaJson } from "./panel";
 import type { DecodedFrame, ProtocolClient } from "./protocol";
@@ -166,22 +166,17 @@ describe("placing and writing", () => {
     expect(placed).toEqual([{ id: "M1", kind: "x", trace_no: 2, x: 100e6 }]);
     expect(placeMarker(placed, "M1", 101e6, undefined, 3)).toEqual([{ id: "M1", kind: "x", trace_no: 2, x: 101e6 }]);
   });
-  it("finds the window's centre from the schema's tags, and the centre write's gate", () => {
+  it("finds the window's centre from the schema's tags", () => {
     const schema = {
       parameters: [
         { id: "centre", tag: "spectrum.center", type: "real" },
         { id: "start", tag: "spectrum.start", type: "real" },
         { id: "stop", tag: "spectrum.stop", type: "real" },
-        { id: "ref", tag: "spectrum.ref_level", type: "real", access: "read" },
       ],
     } as SchemaJson;
     expect(windowCentre(schema, { centre: 1e9 })).toBe(1e9);
     expect(windowCentre(schema, { start: 90e6, stop: 110e6 })).toBe(100e6);
     expect(windowCentre(schema, {})).toBe(0);
-    expect(writableParameter(schema, "spectrum.center")?.id).toBe("centre");
-    expect(writableParameter(schema, "spectrum.ref_level")).toBeUndefined();
-    expect(writableParameter(schema, "spectrum.detector")).toBeUndefined();
-    expect(writableParameter(schema, "spectrum.center")).toBeDefined();
   });
 });
 

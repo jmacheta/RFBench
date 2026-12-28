@@ -191,6 +191,8 @@ private:
       level.default_value = device::Value{true};
     } else if(is("columns on a number")) {
       level.columns = {"x"};
+    } else if(is("units without columns")) {
+      level.column_units = {"Hz"};
     } else if(is("two groups share an id")) {
       out.groups.push_back(out.groups.front());
     } else if(is("a group without its parent")) {
@@ -356,6 +358,7 @@ TEST(Conformance, EveryCheckFailsOnADeviceThatBreaksItsRule) {
       {Check::schema, "choices on a number", "choices on a non-choice parameter"},
       {Check::schema, "a default of another type", "a default value it does not take"},
       {Check::schema, "columns on a number", "columns on a non-table parameter"},
+      {Check::schema, "units without columns", "not one label and one unit per column"},
       {Check::schema, "applies with no parameter", "applies_when names no other parameter: colour"},
       {Check::schema, "applies with itself", "applies_when names no other parameter: mode"},
       {Check::schema, "applies without values", "applies_when without values"},

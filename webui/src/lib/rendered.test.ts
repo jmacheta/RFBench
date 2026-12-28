@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SchemaJson, SchemaParameter } from "./panel";
-import { inForce, recordedText } from "./rendered";
+import { inForce, recordedText, writableParameter } from "./rendered";
 
 const parameter = (id: string, on?: string, values: string[] = []): SchemaParameter =>
   ({ id, label: id, type: "choice", ...(on === undefined ? {} : { applies_when: { id: on, values } }) }) as SchemaParameter;
@@ -36,4 +36,18 @@ describe("what a recording would hold", () => {
     expect(recordedText(schema(["rx[1]"]), { fs: 10e6 })).toBe("1 channel, 10 MS/s, 80 MB/s");
     expect(recordedText(schema(["rx[1]", "rx[2]"]), {})).toBe("2 channels");
   });
+});
+
+it("finds a tag's parameter while a write of it does something", () => {
+  const schema = {
+    parameters: [
+      { id: "type" },
+      { id: "centre", tag: "spectrum.center", applies_when: { id: "type", values: ["window"] } },
+      { id: "ref", tag: "spectrum.ref_level", access: "read" },
+    ],
+  } as SchemaJson;
+  expect(writableParameter(schema, "spectrum.center", { type: "window" })?.id).toBe("centre");
+  expect(writableParameter(schema, "spectrum.center", { type: "segments" })).toBeUndefined();
+  expect(writableParameter(schema, "spectrum.ref_level", {})).toBeUndefined();
+  expect(writableParameter(schema, "spectrum.detector", {})).toBeUndefined();
 });

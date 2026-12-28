@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { writableParameter } from "./lib/measure";
+  import { writableParameter } from "./lib/rendered";
   import type { DeviceSession } from "./lib/session.svelte";
 
   let { session, window: shown, canSweep, left, low, onReset }: {
@@ -11,8 +11,8 @@
     onReset: () => void;
   } = $props();
 
-  const start = $derived(writableParameter(session.schema, "spectrum.start"));
-  const stop = $derived(writableParameter(session.schema, "spectrum.stop"));
+  const start = $derived(writableParameter(session.schema, "spectrum.start", session.values));
+  const stop = $derived(writableParameter(session.schema, "spectrum.stop", session.values));
 
   async function sweep(): Promise<void> {
     try {

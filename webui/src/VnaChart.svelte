@@ -9,7 +9,8 @@
   import PlotBadges from "./PlotBadges.svelte";
   import PlotMenu from "./PlotMenu.svelte";
   import ReadoutCorner from "./ReadoutCorner.svelte";
-  import { cornerRows, measureOfFrame, placeMarker, writableParameter } from "./lib/measure";
+  import { cornerRows, measureOfFrame, placeMarker } from "./lib/measure";
+  import { writableParameter } from "./lib/rendered";
   import { measureOf } from "./lib/measure.svelte";
   import { levelsOfChannel } from "./lib/menu";
   import { keyAction, key_help, type KeyContext } from "./lib/keys";
@@ -433,7 +434,7 @@
   }
 
   async function writeToCenter(x: number): Promise<void> {
-    const parameter = writableParameter(schema, "spectrum.center");
+    const parameter = writableParameter(schema, "spectrum.center", session.values);
     if (parameter === undefined) {
       return;
     }

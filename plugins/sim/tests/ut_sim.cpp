@@ -24,6 +24,7 @@
 #include "rfbench/device/clock.hpp"
 #include "rfbench/device/plugin.hpp"
 #include "rfbench/device/runner.hpp"
+#include "rfbench/device/segments.hpp"
 
 #include "rfbench/plugins/sim/sim_device.hpp"
 #include "rfbench/test_support/latency.hpp"
@@ -1479,6 +1480,30 @@ TEST_F(SimVna, ASimVnaWindowWriteChangesTheNextFrame) {
   EXPECT_DOUBLE_EQ(grid_of(frame.value()).start, 2.25e9);
   EXPECT_DOUBLE_EQ(grid_of(frame.value()).stop, 2.65e9);
   EXPECT_EQ(grid_of(frame.value()).count, 201U);
+}
+
+TEST_F(SimVna, ASimVnaSweepsItsSegmentsEachWithItsOwnNoise) {
+  runner->watch();
+  ASSERT_TRUE(collect_frames(1));
+  Table const segments = to_table(std::vector<SweepSegment>{
+      {.start_hz = 1e6, .stop_hz = 2e6, .points = 201, .if_bandwidth_hz = 50e3, .level_dbm = -40},
+      {.start_hz = 2e6, .stop_hz = 3e6, .points = 101, .if_bandwidth_hz = 1e3, .level_dbm = 0},
+  });
+  auto write = post_write(*runner, {{Id{"sweep.type"}, Value{std::string{"segments"}}}, {Id{"sweep.segments"}, Value{segments}}});
+  ASSERT_TRUE(post_ok(write.finish(), "write the segments"));
+  auto const frame = frame_of(2);
+  ASSERT_TRUE(frame.has_value());
+  auto const &points = std::get<std::vector<double>>(frame->x.points);
+  ASSERT_EQ(points.size(), 302U);
+  EXPECT_EQ(points[201], 2e6 + 1);
+  EXPECT_EQ(points.back(), 3e6);
+  // the filter blocks here: S21 is noise
+  auto const &through = complex_channel(*frame, 1);
+  auto const largest = [&](std::size_t first, std::size_t count) {
+    return db_of(std::ranges::max(std::span{through}.subspan(first, count), {}, [](auto value) { return std::abs(value); }));
+  };
+  EXPECT_NEAR(largest(0, 201), -85, 6);
+  EXPECT_NEAR(largest(201, 101), -142, 6);
 }
 
 TEST_F(SimVna, ASimVnaCoercesNumbersOutsideTheirRanges) {

@@ -116,7 +116,7 @@ The firmware's standby + `InitiateSweep` flow (~0.05 s a sweep against ~5 s) is 
 runs stalled mid-sweep and the GUI never exercises that path. `InitiateSweep` after `SetIdle` gets an `Ack` and no sweep.
 
 **Frames.** Analyzer: `spectrum`/`trace[1]` (and `trace[2]` = port 2), dBm, `x` in Hz. Network: `s_parameters` channels,
-complex linear, `x` in Hz (`Grid`, or the device's list for a log sweep) or in dBm for a power sweep (from the reported
+complex linear, `x` in Hz (`Grid`, or the device's list for a log or segmented sweep) or in dBm for a power sweep (from the reported
 power). **Zero span** (start = stop): `x` is the device's µs timestamps in seconds. `uncalibrated` in the network mode and
 when receiver correction is off; `overload` from the ADC status bit; `complete` false when points were lost.
 
@@ -135,6 +135,9 @@ when receiver correction is off; `overload` from the ADC status bit; `complete` 
   levels; frequency window and `generator.level` are inert. `sweep.fixed_power` sets the fixed-power bit only when the
   two levels are equal; `sweep.suppress_peaks` default on. `dwell_time` adds to the PLL settling; the firmware's own clamp
   runs on the previous values, so the plugin clamps.
+- **Segmented sweep** (`sweep.type` `segments`): the firmware has none, so each segment is a sweep of its own, with a
+  settings packet, its `average_count` passes and `SetIdle`; the points go into one frame. Window, `sweep.points`,
+  `if_bandwidth`, `generator.level` and `sweep.spacing` are inert.
 - **Averaging**: a network sweep is the complex mean of `average_count` passes per point, one frame per cycle. The analyzer
   sends every sweep; its trace mode `average` is the running mean of the power over `average_count` sweeps.
 - **Trace mode**: max/min hold across cycles, `trace[1]` only in the analyzer, every S-parameter channel by magnitude
@@ -181,7 +184,8 @@ settings packet and `SetIdle` (plus one `SetIdle` if a sweep had to be stopped).
 | `s_parameters.select` | choice | `forward`, `reverse`, `full` | `vna.parameters` |
 | `calibration.active` | text | `None` | `vna.calibration` |
 | `dwell_time` | s | 0…10239 µs | |
-| `sweep.spacing`, `sweep.type` | choice | `linear log`; `frequency power` | |
+| `sweep.spacing`, `sweep.type` | choice | `linear log`; `frequency power segments` | |
+| `sweep.segments` | table | 1–32 segments, 10001 points together | `vna.segments` |
 | `sweep.stimulus_frequency`, `.power_start`, `.power_stop` | Hz, dBm | defaults 1 GHz, −30, −10 | |
 | `sweep.fixed_power`, `.suppress_peaks` | bool | default true | |
 | `continuous`, `single_sweep`, `acquisition.limit` (0–65535, 0 unlimited) | | | `spectrum.continuous`, `.single_sweep` |

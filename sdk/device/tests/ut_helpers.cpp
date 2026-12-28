@@ -72,6 +72,9 @@ TEST(Helpers, SameValueComparesContentAndTakesNaNForUnchanged) {
   EXPECT_TRUE(same_value(Value{table}, Value{other}));
   other.rows[0][0] = Scalar{1.0};
   EXPECT_FALSE(same_value(Value{table}, Value{other}));
+  Table whole = table;
+  whole.rows[0][0] = Scalar{std::int64_t{1}};
+  EXPECT_TRUE(same_value(Value{whole}, Value{other}));
 }
 
 TEST(Helpers, TheWindowIsItsFourIds) {

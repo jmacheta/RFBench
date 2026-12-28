@@ -22,6 +22,7 @@
 
 #include "rfbench/device/clock.hpp"
 #include "rfbench/device/runner.hpp"
+#include "rfbench/device/segments.hpp"
 #include "rfbench/test_support/hw_tiers.hpp"
 #include "rfbench/transport/usb_serial.hpp"
 #include "test_support.hpp"
@@ -665,6 +666,33 @@ TEST_F(LibreVnaHardware, ALibreVnaSweepsLogAndPowerAndPort2) {
   EXPECT_EQ(levels2->size(), 1001U);
   EXPECT_TRUE(std::ranges::all_of(*levels2, [](float level) { return std::isfinite(level); }));
   write_ok({{"trace[2].enabled", false}}, "trace 2 off");
+  settle();
+}
+
+TEST_F(LibreVnaHardware, ALibreVnaSweepsItsSegmentsIntoOneFrame) {
+  ASSERT_TRUE(open());
+  standard_network_analyzer_write();
+  std::vector<SweepSegment> const segments = {{.start_hz = 400e6, .stop_hz = 450e6, .points = 11, .if_bandwidth_hz = 10e3, .level_dbm = -30},
+                                              {.start_hz = 450e6, .stop_hz = 460e6, .points = 51, .if_bandwidth_hz = 1e3, .level_dbm = -20},
+                                              {.start_hz = 2e9, .stop_hz = 3e9, .points = 21, .if_bandwidth_hz = 10e3, .level_dbm = -30}};
+  write_ok({{"sweep.type", Value{std::string{"segments"}}}, {"sweep.segments", to_table(segments)}}, "the segments");
+  for([[maybe_unused]] int const sweep : {1, 2}) {
+    auto const frame = sweep_once();
+    ASSERT_TRUE(frame.has_value());
+    EXPECT_TRUE(frame->complete);
+    auto const *const frequencies = std::get_if<std::vector<double>>(&frame->x.points);
+    ASSERT_NE(frequencies, nullptr);
+    auto const expected = segment_frequencies(segments);
+    ASSERT_EQ(frequencies->size(), expected.size());
+    for(std::size_t point = 0; point < expected.size(); ++point) {
+      EXPECT_NEAR(frequencies->at(point), expected[point], 1.0) << point;
+    }
+    for(auto const &channel : frame->channels) {
+      auto const &values = std::get<std::vector<std::complex<float>>>(channel.data);
+      EXPECT_TRUE(std::ranges::all_of(values, [](auto value) { return std::isfinite(std::abs(value)) && std::abs(value) > 0; })) << channel.id;
+    }
+  }
+  write_ok({{"sweep.type", Value{std::string{"frequency"}}}}, "the window again");
   settle();
 }
 

@@ -19,7 +19,7 @@
   import { chipSummary, markerSummary, measureSummary, traceSummary } from "./lib/summary";
   import type { Tile } from "./lib/layout";
   import { outputOn, stateChips } from "./lib/rail";
-  import { computedSpectra, recordable, traceStreams } from "./lib/rendered";
+  import { computedSpectra, recordable, traceStreams, inForce } from "./lib/rendered";
   import type { SessionPool } from "./lib/session.svelte";
 
   let {
@@ -59,7 +59,9 @@
   const hasResponse = $derived(hears(session.schema));
   let responseDialog = $state<ResponseDialog | null>(null);
   const chipRow = $derived.by(() => {
-    const list: Chip[] = session.schema === null ? [] : chips(session.schema);
+    const parameters = session.schema?.parameters ?? [];
+    const applies = (id: string): boolean => inForce(parameters.find((parameter) => parameter.id === id), session.values, parameters);
+    const list: Chip[] = session.schema === null ? [] : chips(session.schema).filter((chip) => chip.actionIds.length > 0 || chip.parameterIds.some(applies));
     for (const [id, label] of [["traces", "Traces"], ["markers", "Markers"], ["measure", "Measure"]] as const) {
       if (hasTrace && !list.some((chip) => chip.id === id)) {
         list.push({ id, label, parameterIds: [], actionIds: [] });

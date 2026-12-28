@@ -101,6 +101,8 @@ below with the LibreVNA's tags, a subset of its parameters. Its device label is 
 | `if_bandwidth` | real, Hz, log scale | 10 Hz–50 kHz | rw | yes | `vna.if_bandwidth` |
 | `generator.level` | real, dBm | −40–0, the stimulus level | rw | yes | `generator.level` |
 | `s_parameters.select` | choice | `forward` (`tag_value` `s11,s21`), `full` (`s11,s21,s12,s22`) | rw | yes | `vna.parameters` |
+| `sweep.type` | choice | `frequency`, `segments` | rw | yes | |
+| `sweep.segments` | table | [segments](../device_model.md#segmented-sweep) | rw | yes | `vna.segments` |
 | `calibration.active` | text | `None`, or `SOLT` with `calibrated=1` | r | yes | `vna.calibration` |
 | `continuous`; action `single_sweep` | boolean, default true | | rw | no | `spectrum.continuous`, `spectrum.single_sweep` |
 | stream `s_parameters` | trace, channels `s11`, `s21` (and `s12`, `s22` with `full`), complex linear, unit `""`, vs Hz | | | | |

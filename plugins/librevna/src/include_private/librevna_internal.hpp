@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "rfbench/device/device.hpp"
+#include "rfbench/device/segments.hpp"
 #include "rfbench/plugins/librevna/librevna_device.hpp"
 #include "rfbench/plugins/librevna/librevna_protocol.hpp"
 #include "rfbench/transport/contract.hpp"
@@ -74,6 +75,8 @@ inline constexpr std::array<Option, 4> analyzer_trace_modes{{{"clear_write", "Cl
 
 [[nodiscard]] Option const *option_by_id(std::span<Option const> options, std::string_view id);
 
+enum class SweepType : std::int64_t { frequency = 1, power = 2, segments = 3 }; // the places of sweep.type's choices
+
 // What was sent last, one copy per mode; a fresh open fills it with what a fresh GUI held.
 struct ModeSettings {
   double start_hz = 0;
@@ -95,20 +98,23 @@ struct ModeSettings {
   std::int64_t port = 1;                  // analyzer and generator mode: generator.port
   bool output = false;                    // analyzer and generator mode: generator.output
   // The defaults are the GUI's startup ones.
-  bool log_spacing = false;      // sweep.spacing: linear false, log true
-  bool power_sweep = false;      // sweep.type: frequency false, power true
-  double stimulus_freq_hz = 1e9; // sweep.stimulus_frequency, the power sweep's fixed frequency
-  double power_start_dbm = -30;  // sweep.power_start
-  double power_stop_dbm = -10;   // sweep.power_stop
-  bool fixed_power = true;       // sweep.fixed_power
-  bool suppress_peaks = true;    // sweep.suppress_peaks
-  double dwell_time_s = 0;       // dwell_time, seconds
+  bool log_spacing = false;                     // sweep.spacing: linear false, log true
+  std::int64_t sweep_type = 1;                  // sweep.type: a SweepType
+  double stimulus_freq_hz = 1e9;                // sweep.stimulus_frequency, the power sweep's fixed frequency
+  double power_start_dbm = -30;                 // sweep.power_start
+  double power_stop_dbm = -10;                  // sweep.power_stop
+  bool fixed_power = true;                      // sweep.fixed_power
+  bool suppress_peaks = true;                   // sweep.suppress_peaks
+  double dwell_time_s = 0;                      // dwell_time, seconds
+  std::vector<device::SweepSegment> segments{}; // sweep.segments
   // The GUI's defaults; it never sets the source correction.
   bool signal_id = true;    // signal_id
   bool dft_mode = true;     // dft_mode, the GUI's SAUseDFT
   bool arc = true;          // apply_receiver_correction
   bool asc = false;         // apply_source_correction
   bool port2_trace = false; // trace[2].enabled
+
+  [[nodiscard]] bool sweeps(SweepType type) const { return sweep_type == static_cast<std::int64_t>(type); }
 };
 
 // From the settings packet to the delivered frame, which carries the mean of the passes.
@@ -122,8 +128,12 @@ struct Cycle {
   device::Values provenance;
   std::vector<std::string> channels;
   bool zero_span = false;
-  std::int64_t points = 0; // the points one pass carries
-  std::int64_t passes = 0; // the passes that arrived complete
+  std::int64_t points = 0; // of the frame
+  // The part on its way: a segment, or the whole sweep.
+  std::size_t segment = 0;
+  std::int64_t part_start = 0;
+  std::int64_t part_points = 0; // the points one pass carries
+  std::int64_t passes = 0;      // the passes that arrived complete
   std::int64_t passes_wanted = 1;
   std::vector<std::vector<std::complex<double>>> sums; // [channel][point], the network analyzer
   std::vector<double> level_sums;                      // [point], the analyzer's linear levels
@@ -151,7 +161,7 @@ struct Setting {
   std::string_view group{};                                 // empty: the tag places it in the web UI
   std::span<Option const> choices{};                        // a choice when not empty
   device::Range (*range)(DeviceInfo const &info) = nullptr; // a number's limits; a write is clamped into them
-  std::string_view only_in_sweep_type{};                    // in force only in this sweep.type
+  std::span<std::string_view const> only_in_sweep_types{};  // network analyzer: in force only in these; empty: in all
   std::string_view only_in_trace_mode{};                    // in force only in this trace[1].mode
   std::string_view auto_of{};
   bool log_scale = false;
@@ -166,6 +176,7 @@ struct Setting {
 [[nodiscard]] std::span<Setting const> setting_table();
 [[nodiscard]] Setting const *setting_of(std::string_view id, Mode mode); // nullptr when the mode has no such setting
 [[nodiscard]] device::Value held_value(Setting const &setting, ModeSettings const &held);
+[[nodiscard]] device::SegmentLimits segment_limits(DeviceInfo const &info);
 // Rounded and clamped as the setting says.
 void hold_value(Setting const &setting, ModeSettings &held, device::Value const &value, DeviceInfo const &info);
 
@@ -258,7 +269,8 @@ private:
   // settings.cpp
   [[nodiscard]] ModeSettings &active();
   [[nodiscard]] ModeSettings const &active() const;
-  [[nodiscard]] Packet sweep_packet() const;
+  // `segment` counts in a segmented sweep only.
+  [[nodiscard]] Packet sweep_packet(std::size_t segment) const;
   [[nodiscard]] Packet generator_packet() const;
   [[nodiscard]] Packet reference_packet() const;
   void apply_status(DeviceStatus const &status, device::Sink *sink);
@@ -298,6 +310,8 @@ private:
   // Only when it differs from what the owner was last told.
   void announce_sweeping(device::Sink &sink);
   device::Result<void> start_cycle(device::Sink &sink);
+  // True while a segment is still to come, which it starts.
+  device::Result<bool> next_segment(device::Sink &sink);
   void report_progress(Cycle const &cycle, device::Sink &sink); // and the partial frame of a growing sweep
   device::Result<void> finish_cycle(device::Sink &sink);
   device::Result<void> read_pass(device::Sink &sink);

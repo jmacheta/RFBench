@@ -50,11 +50,11 @@ std::optional<std::size_t> take_point(Cycle &cycle, std::uint16_t point_num, dou
   if(cycle.passes >= cycle.passes_wanted) {
     return std::nullopt; // the mean is over the cycle's passes; passes beyond it do not join
   }
-  if(!std::cmp_less(point_num, cycle.points)) {
+  if(!std::cmp_less(point_num, cycle.part_points)) {
     cycle.lost = true;
     return std::nullopt;
   }
-  auto const index = static_cast<std::size_t>(point_num);
+  auto const index = static_cast<std::size_t>(cycle.part_start + point_num);
   if(point_num != cycle.next_point) {
     cycle.lost = true;
   }
@@ -65,7 +65,7 @@ std::optional<std::size_t> take_point(Cycle &cycle, std::uint16_t point_num, dou
   if(cycle.zero_span) {
     cycle.times_us.at(index) = frequency_or_us;
   }
-  if(point_num + 1 == cycle.points) {
+  if(point_num + 1 == cycle.part_points) {
     cycle.passes += 1;
     cycle.next_point = 0;
   }
@@ -147,11 +147,17 @@ Result<void> LibreVnaDevice::start_cycle(device::Sink &sink) {
   cycle.provenance = provenance_now();
   cycle.channels = channels_of(mode, cycle.settings);
   // The firmware's zero-span rule: both edges and both excitations equal (FW VNA.cpp:217). In a power sweep the edges always are.
-  cycle.zero_span = cycle.settings.power_sweep ? cycle.settings.power_start_dbm == cycle.settings.power_stop_dbm
-                                               : cycle.settings.start_hz == cycle.settings.stop_hz;
+  cycle.zero_span = cycle.settings.sweeps(SweepType::power) ? cycle.settings.power_start_dbm == cycle.settings.power_stop_dbm
+                                                            : cycle.settings.start_hz == cycle.settings.stop_hz;
   cycle.points = cycle.settings.points;
+  cycle.part_points = cycle.points;
+  if(cycle.settings.sweeps(SweepType::segments)) {
+    cycle.zero_span = false;
+    cycle.points = std::ranges::fold_left(cycle.settings.segments | std::views::transform(&SweepSegment::points), std::int64_t{0}, std::plus{});
+    cycle.part_points = cycle.settings.segments.front().points;
+  }
   pending = std::move(cycle); // before the settings packet: its own datapoints join it
-  if(auto const done = command(sweep_packet(), &sink); !done.has_value()) {
+  if(auto const done = command(sweep_packet(0), &sink); !done.has_value()) {
     pending.reset();
     return done;
   }
@@ -161,15 +167,42 @@ Result<void> LibreVnaDevice::start_cycle(device::Sink &sink) {
   return {};
 }
 
+Result<bool> LibreVnaDevice::next_segment(device::Sink &sink) {
+  if(!pending.has_value() || !pending->settings.sweeps(SweepType::segments) || pending->segment + 1 == pending->settings.segments.size()) {
+    return false;
+  }
+  auto const sent = [&]() -> Result<void> {
+    // The segment's own points still on their way are beyond its passes and do not join.
+    if(auto const done = set_idle(); !done.has_value()) {
+      return done;
+    }
+    Cycle &cycle = pending.value();
+    cycle.part_start += cycle.part_points;
+    ++cycle.segment;
+    cycle.part_points = cycle.settings.segments.at(cycle.segment).points;
+    cycle.passes = 0;
+    cycle.next_point = 0;
+    cycle.last_packet = steady_now();
+    return command(sweep_packet(cycle.segment), &sink);
+  }();
+  if(!sent.has_value()) {
+    pending.reset();
+    sweeping = false;
+    return std::unexpected{sent.error()};
+  }
+  return true;
+}
+
 void LibreVnaDevice::report_progress(Cycle const &cycle, device::Sink &sink) {
   auto const points = static_cast<double>(cycle.points);
   auto const averages = static_cast<double>(cycle.passes_wanted);
-  auto const fraction =
-      std::clamp((static_cast<double>(cycle.passes) * points + static_cast<double>(cycle.next_point)) / (averages * points), 0.0, 1.0);
+  auto const taken = static_cast<double>((cycle.part_start * cycle.passes_wanted) + (cycle.passes * cycle.part_points) + cycle.next_point);
+  auto const fraction = std::clamp(taken / (averages * points), 0.0, 1.0);
   sink.report(fraction, "sweeping");
   // The other axes are known only from a whole sweep, the time axis only at the end.
-  bool const axis_known = !cycle.zero_span && (whole_axis.has_value() || !(cycle.settings.power_sweep || cycle.settings.log_spacing));
-  if(axis_known && (cycle.passes > 0 || cycle.next_point > 0)) {
+  bool const axis_known = !cycle.zero_span && (whole_axis.has_value() || cycle.settings.sweeps(SweepType::segments) ||
+                                               (cycle.settings.sweeps(SweepType::frequency) && !cycle.settings.log_spacing));
+  if(axis_known && (cycle.part_start > 0 || cycle.passes > 0 || cycle.next_point > 0)) {
     sink.frame(build_frame(cycle, std::chrono::system_clock::now(), true));
   }
 }
@@ -178,7 +211,13 @@ Result<bool> LibreVnaDevice::wait_for_cycle(device::Sink &sink) {
   while(pending.has_value()) {
     Cycle &cycle = pending.value(); // only this function drops it below, and returns when it does
     if(cycle.passes >= cycle.passes_wanted) {
-      return true;
+      auto const more = next_segment(sink);
+      if(!more.has_value()) {
+        return std::unexpected{more.error()};
+      }
+      if(!more.value()) {
+        return true;
+      }
     }
     if(sink.stop_requested() != StopReason::none) {
       return false; // the caller's stop switch handles it; the cycle stays pending
@@ -251,6 +290,9 @@ Axis LibreVnaDevice::frame_axis(Cycle const &cycle, bool partial) const {
   if(partial && whole_axis.has_value()) {
     return *whole_axis;
   }
+  if(partial && cycle.settings.sweeps(SweepType::segments)) {
+    return frequency_axis(segment_frequencies(cycle.settings.segments));
+  }
   if(partial) {
     // The device interpolates the frequencies of the points still to come linearly.
     return Axis{
@@ -266,7 +308,7 @@ Axis LibreVnaDevice::frame_axis(Cycle const &cycle, bool partial) const {
     return time_axis(whole(cycle.times_us));
   }
   // A power sweep's axis is the excitation in dBm; a log sweep's frequencies lie on no grid.
-  return cycle.settings.power_sweep ? power_axis(whole(cycle.power_dbm)) : frequency_axis(whole(cycle.frequencies));
+  return cycle.settings.sweeps(SweepType::power) ? power_axis(whole(cycle.power_dbm)) : frequency_axis(whole(cycle.frequencies));
 }
 
 Frame LibreVnaDevice::build_frame(Cycle const &cycle, WallTime finished, bool partial) {
@@ -276,7 +318,8 @@ Frame LibreVnaDevice::build_frame(Cycle const &cycle, WallTime finished, bool pa
   frame.time_start = cycle.wall_started;
   frame.time = finished;
   auto const size = static_cast<std::size_t>(cycle.points);
-  std::size_t const swept = !partial || cycle.passes > 0 ? size : std::min<std::size_t>(cycle.next_point, size);
+  std::int64_t const arrived = cycle.part_start + (cycle.passes > 0 ? cycle.part_points : cycle.next_point);
+  std::size_t const swept = partial ? std::min(static_cast<std::size_t>(arrived), size) : size;
   frame.x = frame_axis(cycle, partial);
   std::vector<std::uint32_t> counts = cycle.counts;
   counts.resize(size, 0);

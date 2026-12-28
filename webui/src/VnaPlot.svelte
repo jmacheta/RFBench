@@ -13,7 +13,8 @@
   import PlotMenu from "./PlotMenu.svelte";
   import ReadoutCorner from "./ReadoutCorner.svelte";
   import ZoomButtons from "./ZoomButtons.svelte";
-  import { cornerRows, failingOf, frameX, measureOfFrame, placeMarker, plotX, sampleLimitLine, speed_of_light, timeDomainNotice, worstLimit, writableParameter, type MeasureHeader, type Readout, type TimeDomainReadout } from "./lib/measure";
+  import { cornerRows, failingOf, frameX, measureOfFrame, placeMarker, plotX, sampleLimitLine, speed_of_light, timeDomainNotice, worstLimit, type MeasureHeader, type Readout, type TimeDomainReadout } from "./lib/measure";
+  import { writableParameter } from "./lib/rendered";
   import { measureOf } from "./lib/measure.svelte";
   import { levelsOfChannel } from "./lib/menu";
   import { cursorTags, drawLineNames } from "./lib/cursor_tags";
@@ -239,7 +240,7 @@
   }
 
   async function writeToCenter(x: number): Promise<void> {
-    const parameter = writableParameter(schema, "spectrum.center");
+    const parameter = writableParameter(schema, "spectrum.center", session.values);
     if (parameter === undefined) {
       return;
     }

@@ -50,7 +50,8 @@ struct LibreVnaDevice::WriteState {
   std::vector<bool> valid; // the entry passed the checks and is applied
   std::vector<bool> final; // the entry's result is set (rejected or applied)
   WindowPlan window;
-  bool shaping_sent = false; // the write sent a command for a shapes_data parameter (a mode switch or the generator packet)
+  std::vector<SweepSegment> segments; // of a valid write of sweep.segments
+  bool shaping_sent = false;          // the write sent a command for a shapes_data parameter (a mode switch or the generator packet)
   bool schema_changed = false;
 
   [[nodiscard]] std::optional<std::size_t> find(std::string_view id) const {
@@ -270,6 +271,10 @@ Result<void> LibreVnaDevice::apply_entries(WriteState &state) {
       generator_indices.push_back(found.value()); // one packet carries all four values
     }
   }
+  if(auto const found = state.find("sweep.segments"); found.has_value()) {
+    active().segments = state.segments;
+    take(found.value());
+  }
   // The reference is the device's, not a mode's; one Reference packet carries both.
   for(auto const &[id, copy] : {std::pair{"clock.source", &clock_source}, std::pair{"reference.output", &reference_output}}) {
     if(auto const found = state.find(id); found.has_value()) {
@@ -350,6 +355,14 @@ bool LibreVnaDevice::validate_entries(WriteState &state) {
     auto const index = static_cast<std::size_t>(position);
     auto const &[id, value] = change;
     auto reason = reject_reason(id, value, id == "mode" ? mode : target, id == "mode" ? current_schema : target_schema);
+    if(!reason.has_value() && id == "sweep.segments") {
+      auto segments = segments_from(std::get<Table>(value), segment_limits(info));
+      if(segments.has_value()) {
+        state.segments = std::move(segments.value());
+      } else {
+        reason = segments.error();
+      }
+    }
     if(reason.has_value()) {
       state.reject(index, reason.value());
       continue;
@@ -394,7 +407,8 @@ Result<WriteReport> LibreVnaDevice::write(Values const &changes, Progress &progr
                    .results = {},
                    .valid = std::vector<bool>(changes.size(), false),
                    .final = std::vector<bool>(changes.size(), false),
-                   .window = {}};
+                   .window = {},
+                   .segments = {}};
   for(auto const &[id, value] : changes) {
     state.results.push_back(WriteResult{.id = id, .outcome = Outcome::rejected, .value = value_of(id), .message = ""});
   }

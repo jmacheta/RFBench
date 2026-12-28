@@ -10,6 +10,7 @@ add_library(
   src/helpers.cpp
   src/plugin.cpp
   src/runner.cpp
+  src/segments.cpp
   src/sigmf.cpp
 )
 target_include_directories(
@@ -30,6 +31,7 @@ target_sources(
          src/include/rfbench/device/mutex.hpp
          src/include/rfbench/device/plugin.hpp
          src/include/rfbench/device/runner.hpp
+         src/include/rfbench/device/segments.hpp
          src/include/rfbench/device/sigmf.hpp
 )
 target_compile_features(rfbench_device PUBLIC cxx_std_26)

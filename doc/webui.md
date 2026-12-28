@@ -101,7 +101,7 @@ decimal point and the minus U+2212 everywhere, whatever the locale (`lib/format.
 
 - `boolean` switch; `integer` and `real` text field, with a slider where the unit is `dB`, `dBm` or `dBFS` and the
   parameter is writable (not the display range); `choice` select; `text` field; `table` cells (a write sends
-  the whole table; **Read** while it has none; a read-only `frequency` column reads with its unit); read-only values as text.
+  the whole table; **+ Add** copies the last row; **Read** while it has none; a cell reads with its column's unit); read-only values as text.
 - Input takes an SI prefix, a decimal comma or point and the parameter's unit: `100M`, `1.1g`, `433.92 M`, `1e6`. `M`
   is mega; `m` is mega in a `Hz` field and milli elsewhere; `dB` units take no prefix. A bare number is in the unit
   shown. Text that is no quantity says why, sends nothing and gives way to the value on leaving the field. `Hz` and `s`

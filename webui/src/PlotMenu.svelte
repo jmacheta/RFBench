@@ -1,7 +1,8 @@
 <script lang="ts">
   import Menu from "./Menu.svelte";
   import { axisValues } from "./lib/plot";
-  import { measureOfFrame, writableParameter } from "./lib/measure";
+  import { measureOfFrame } from "./lib/measure";
+  import { writableParameter } from "./lib/rendered";
   import { measureOf } from "./lib/measure.svelte";
   import { levelsOfChannel, plotMenu, type Hit, type Levels, type MenuItem } from "./lib/menu";
   import type { DecodedFrame } from "./lib/protocol";
@@ -60,10 +61,10 @@
       channel: press.channel,
       traceNo: press.traceNo,
       xUnit: press.frame?.header.x.unit ?? "",
-      center: writableParameter(schema, "spectrum.center"),
-      start: writableParameter(schema, "spectrum.start"),
-      stop: writableParameter(schema, "spectrum.stop"),
-      refLevel: writableParameter(schema, "spectrum.ref_level"),
+      center: writableParameter(schema, "spectrum.center", session.values),
+      start: writableParameter(schema, "spectrum.start", session.values),
+      stop: writableParameter(schema, "spectrum.stop", session.values),
+      refLevel: writableParameter(schema, "spectrum.ref_level", session.values),
       setMarkers: (list) => void measure.update(streamId, { markers: list }),
       write: (parameter, value) => void write(parameter.id, value),
       resetZoom: press.resetZoom,

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, untrack } from "svelte";
   import { convertText, siUnit, sliderInput, sliderPosition, sliderValue, type JsonValue, type ParameterModel, type TableValue } from "./lib/panel";
-  import { display_digits, errorMessage, fieldParts, formatQuantity, formatReadonly, isQuantityText, numberText, outcomeText, readAlike } from "./lib/format";
+  import { display_digits, errorMessage, fieldParts, formatReadonly, isQuantityText, outcomeText, parseQuantity, readAlike } from "./lib/format";
   import type { ProtocolClient } from "./lib/protocol";
 
   let {
@@ -230,12 +230,31 @@
     }
   });
 
-  function writeCell(table: TableValue, row: number, column: number, text: string): void {
+  const columnOf = (table: TableValue, column: number): string => parameter.columnLabels[column] ?? table.columns[column];
+  const unitOf = (table: TableValue, column: number): string => parameter.columnUnits[column] ?? (table.columns[column] === "frequency" ? "Hz" : "");
+
+  function cellText(table: TableValue, cell: number | string | boolean | null, column: number): string {
+    if (typeof cell !== "number") {
+      return String(cell ?? "");
+    }
+    const { mantissa, unit } = fieldParts(cell, unitOf(table, column), digits);
+    return siUnit(unitOf(table, column)) ? `${mantissa} ${unit}` : mantissa; // any other unit stands in the header
+  }
+
+  const writeRows = (table: TableValue, rows: TableValue["rows"]): void => sendWrite(parameter.id, { columns: table.columns, rows } as unknown as JsonValue);
+
+  function writeCell(table: TableValue, row: number, column: number, box: HTMLInputElement): void {
     const old = table.rows[row][column];
-    const number = Number(text.trim().replace(",", "."));
-    const cell = typeof old === "number" && text.trim() !== "" && Number.isFinite(number) ? number : text;
-    const rows = table.rows.map((cells, at) => (at === row ? cells.map((held, index) => (index === column ? cell : held)) : cells));
-    sendWrite(parameter.id, { columns: table.columns, rows });
+    const text = box.value;
+    box.value = cellText(table, old, column); // until the device says what it holds
+    let cell: typeof old = text;
+    if (typeof old === "number") {
+      const parsed = parseQuantity(text, unitOf(table, column), fieldParts(old, unitOf(table, column)).unit);
+      cell = parsed.ok ? parsed.value : old;
+    }
+    if (cell !== old) {
+      writeRows(table, table.rows.map((cells, at) => (at === row ? cells.map((held, index) => (index === column ? cell : held)) : cells)));
+    }
   }
 
   function sliderText(): string {
@@ -281,7 +300,7 @@
     {/if}
   </div>
   {#if parameter.kind === "table"}
-    {@const table = tableOf(value)}
+    {@const table = tableOf(parameter.readOnly ? value : shownValue)}
     <div class="tablebox">
       {#if table === null}
         {#if pending[parameter.id] !== true}
@@ -292,9 +311,12 @@
         <table aria-label={parameter.label}>
           <thead>
             <tr>
-              {#each table.columns as column (column)}
-                <th>{column}</th>
+              {#each table.columns as id, column (id)}
+                <th>{columnOf(table, column)}{unitOf(table, column) === "" || siUnit(unitOf(table, column)) ? "" : ` (${unitOf(table, column)})`}</th>
               {/each}
+              {#if !parameter.readOnly}
+                <th aria-label="Delete"></th>
+              {/if}
             </tr>
           </thead>
           <tbody>
@@ -303,21 +325,30 @@
                 {#each cells as cell, column (column)}
                   <td>
                     {#if parameter.readOnly}
-                      {typeof cell !== "number" ? String(cell ?? "") : table.columns[column] === "frequency" ? formatQuantity(cell, "Hz") : numberText(cell)}
+                      {cellText(table, cell, column)}
                     {:else}
                       <input
                         type="text"
-                        aria-label={`${parameter.label} row ${row + 1} ${table.columns[column]}`}
-                        value={typeof cell === "number" ? numberText(cell) : String(cell ?? "")}
-                        onchange={(event) => writeCell(table, row, column, event.currentTarget.value)}
+                        aria-label={`${parameter.label} row ${row + 1} ${columnOf(table, column)}`}
+                        title={cellText(table, cell, column)}
+                        value={cellText(table, cell, column)}
+                        onchange={(event) => writeCell(table, row, column, event.currentTarget)}
                       />
                     {/if}
                   </td>
                 {/each}
+                {#if !parameter.readOnly}
+                  <td>
+                    <button class="trash" aria-label={`Delete ${parameter.label} row ${row + 1}`} title="Delete" disabled={table.rows.length < 2} onclick={() => writeRows(table, table.rows.filter((_cells, at) => at !== row))}></button>
+                  </td>
+                {/if}
               </tr>
             {/each}
           </tbody>
         </table>
+        {#if !parameter.readOnly && table.rows.length > 0}
+          <button aria-label={`Add ${parameter.label} row`} onclick={() => writeRows(table, [...table.rows, table.rows[table.rows.length - 1]])}>+ Add</button>
+        {/if}
       {/if}
     </div>
   {:else if parameter.kind === "readonly"}
@@ -487,9 +518,13 @@
     top: 0;
     background: var(--surface-2);
   }
+  .tablebox td:has(input) {
+    padding: 0;
+  }
   .tablebox input {
     width: 100%;
-    min-width: 4rem;
+    min-width: 2.2rem;
+    padding: 0 0.15rem;
     text-align: right;
     font: inherit;
   }

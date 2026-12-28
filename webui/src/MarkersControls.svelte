@@ -11,7 +11,6 @@
     setReference,
     setTrack,
     windowCentre,
-    writableParameter,
     type MarkerKind,
     type MarkerSetting,
     type MeasureHeader,
@@ -21,7 +20,7 @@
   import { numberText, formatParts, formatSI, parseQuantity } from "./lib/format";
   import { applies, dataKind } from "./lib/data_kind";
   import { measureOf } from "./lib/measure.svelte";
-  import { markerActions as actionsOf, markerArguments, traceStreams } from "./lib/rendered";
+  import { markerActions as actionsOf, markerArguments, traceStreams, writableParameter } from "./lib/rendered";
   import { actionModel, type JsonValue, type SchemaAction, type SchemaParameter } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
 
@@ -58,8 +57,8 @@
   const rows = $derived(cornerRows(header?.markers ?? [], frameXUnit || "Hz", active, xStep));
   const readOf = $derived(new Map(rows.filter((row) => row.found).map((row) => [row.id, row])));
   const activeReadout = $derived(header?.markers.find((marker) => marker.id === active) ?? null);
-  const centerParameter = $derived(writableParameter(schema, "spectrum.center"));
-  const refLevelParameter = $derived(writableParameter(schema, "spectrum.ref_level"));
+  const centerParameter = $derived(writableParameter(schema, "spectrum.center", session.values));
+  const refLevelParameter = $derived(writableParameter(schema, "spectrum.ref_level", session.values));
   let writeError = $state("");
   let positionError = $state("");
 

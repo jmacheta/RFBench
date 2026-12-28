@@ -176,6 +176,16 @@ Result<Parameter> parameter_from_json(nlohmann::json const &json) {
   if(!columns.has_value()) {
     return std::unexpected(columns.error());
   }
+  auto column_labels =
+      field_array_of<std::string>(json, "column_labels", [](nlohmann::json const &item) { return string_element(item, "a column's label"); });
+  if(!column_labels.has_value()) {
+    return std::unexpected(column_labels.error());
+  }
+  auto column_units =
+      field_array_of<std::string>(json, "column_units", [](nlohmann::json const &item) { return string_element(item, "a column's unit"); });
+  if(!column_units.has_value()) {
+    return std::unexpected(column_units.error());
+  }
   auto const shapes_data = field_bool(json, "shapes_data");
   if(!shapes_data.has_value()) {
     return std::unexpected(shapes_data.error());
@@ -238,6 +248,8 @@ Result<Parameter> parameter_from_json(nlohmann::json const &json) {
   parameter.allowed = std::move(*allowed);
   parameter.choices = std::move(*choices);
   parameter.columns = std::move(*columns);
+  parameter.column_labels = std::move(*column_labels);
+  parameter.column_units = std::move(*column_units);
   parameter.shapes_data = *shapes_data;
   parameter.tag = *tag;
   parameter.group = *group;
@@ -397,6 +409,12 @@ nlohmann::json parameter_to_json(Parameter const &parameter) {
   };
   if(parameter.applies_when.has_value()) {
     out["applies_when"] = nlohmann::json{{"id", parameter.applies_when->id}, {"values", parameter.applies_when->values}};
+  }
+  if(!parameter.column_labels.empty()) {
+    out["column_labels"] = parameter.column_labels;
+  }
+  if(!parameter.column_units.empty()) {
+    out["column_units"] = parameter.column_units;
   }
   if(parameter.advanced) {
     out["advanced"] = true;

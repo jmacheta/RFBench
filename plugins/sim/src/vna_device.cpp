@@ -3,6 +3,7 @@
 #include "sim_internal.hpp"
 
 #include "rfbench/device/helpers.hpp"
+#include "rfbench/device/segments.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -43,8 +44,24 @@ struct VnaSettings {
   std::int64_t points = 501;
   double if_bandwidth_hz = 1e3;
   double level_dbm = -40;
-  bool full = false; // s_parameters.select: full measures S12 and S22 too
+  bool full = false;      // s_parameters.select: full measures S12 and S22 too
+  bool segmented = false; // sweep.type
+  std::vector<SweepSegment> segments = {{.start_hz = 1e9, .stop_hz = 2.2e9, .points = 51, .if_bandwidth_hz = 10e3, .level_dbm = -10},
+                                        {.start_hz = 2.2e9, .stop_hz = 2.7e9, .points = 401, .if_bandwidth_hz = 1e3, .level_dbm = -10},
+                                        {.start_hz = 2.7e9, .stop_hz = 4e9, .points = 51, .if_bandwidth_hz = 10e3, .level_dbm = -10}};
+
+  /** An unsegmented sweep is one part. */
+  [[nodiscard]] std::vector<SweepSegment> parts() const {
+    return segmented ? segments
+                     : std::vector{SweepSegment{
+                           .start_hz = start_hz, .stop_hz = stop_hz, .points = points, .if_bandwidth_hz = if_bandwidth_hz, .level_dbm = level_dbm}};
+  }
 };
+
+SegmentLimits const segment_limits{.frequency = {.min = 0, .max = max_frequency_hz, .step = 0},
+                                   .points = {.min = vna_min_points, .max = vna_max_points, .step = 1},
+                                   .if_bandwidth = {.min = min_if_bandwidth_hz, .max = max_if_bandwidth_hz, .step = 0},
+                                   .level = {.min = min_level_dbm, .max = max_level_dbm, .step = 0}};
 
 // Every method runs on the runner's one thread; it answers during a sweep, so it never reports busy.
 class SimVna final : public Device {
@@ -55,8 +72,9 @@ public:
   Schema schema() override {
     Schema schema;
     schema.device_label = "Simulated network analyzer";
-    auto add = [&](Parameter parameter, Range range) {
+    auto add = [&](Parameter parameter, Range range) { // out of force in a segmented sweep
       parameter.ranges = {range};
+      parameter.applies_when = AppliesWhen{.id = "sweep.type", .values = {"frequency"}};
       schema.parameters.push_back(std::move(parameter));
     };
     Range const frequencies{.min = 0, .max = max_frequency_hz, .step = 0};
@@ -73,6 +91,13 @@ public:
     select.choices = {Choice{.id = "forward", .label = "S11, S21", .tag_value = "s11,s21"},
                       Choice{.id = "full", .label = "S11, S21, S12, S22", .tag_value = "s11,s21,s12,s22"}};
     schema.parameters.push_back(select);
+    Parameter type = param("sweep.type", "Sweep type", Type::choice, "", "", true);
+    type.choices = {Choice{.id = "frequency", .label = "Frequency", .tag_value = ""}, Choice{.id = "segments", .label = "Segments", .tag_value = ""}};
+    type.group = "sweep";
+    schema.parameters.push_back(type);
+    schema.parameters.push_back(segments_parameter());
+    schema.parameters.back().group = "sweep";
+    schema.groups.push_back(Group{.id = "sweep", .label = "Sweep", .parent = ""});
     Parameter calibrated = param("calibration.active", "Calibration", Type::text, "", "vna.calibration", true);
     calibrated.access = Access::read;
     schema.parameters.push_back(calibrated);
@@ -95,6 +120,8 @@ public:
                                      {"if_bandwidth", Value{fresh.if_bandwidth_hz}},
                                      {"generator.level", Value{fresh.level_dbm}},
                                      {"s_parameters.select", Value{std::string{"forward"}}},
+                                     {"sweep.type", Value{std::string{"frequency"}}},
+                                     {"sweep.segments", to_table(fresh.segments)},
                                      {"continuous", Value{true}}});
     return schema;
   }
@@ -159,7 +186,10 @@ public:
           return Result<void>{}; // stopped: the runner calls acquire again later
         }
         armed = false;
-        double const sweep_s = static_cast<double>(settings.points) / settings.if_bandwidth_hz / options.speed;
+        double sweep_s = 0;
+        for(auto const &part : settings.parts()) {
+          sweep_s += static_cast<double>(part.points) / part.if_bandwidth_hz / options.speed;
+        }
         pending = Pending{.settings = settings,
                           .sequence = settings_sequence,
                           .end = clock.now() + seconds_duration(std::max(sweep_s, min_sweep_s)),
@@ -218,6 +248,12 @@ private:
     if(id == "s_parameters.select") {
       return std::string{from.full ? "full" : "forward"};
     }
+    if(id == "sweep.type") {
+      return std::string{from.segmented ? "segments" : "frequency"};
+    }
+    if(id == "sweep.segments") {
+      return to_table(from.segments);
+    }
     if(id == "calibration.active") {
       return calibration;
     }
@@ -230,7 +266,7 @@ private:
   [[nodiscard]] Values snapshot() const {
     Values values;
     for(char const *id : {"sweep.start", "sweep.stop", "sweep.center", "sweep.span", "sweep.points", "if_bandwidth", "generator.level",
-                          "s_parameters.select", "calibration.active", "continuous"}) {
+                          "s_parameters.select", "sweep.type", "sweep.segments", "calibration.active", "continuous"}) {
       values.emplace_back(id, value_of(id));
     }
     return values;
@@ -255,6 +291,18 @@ private:
     if(id == "s_parameters.select") {
       settings.full = std::get<std::string>(value) == "full";
       return result(Outcome::applied);
+    }
+    if(id == "sweep.type") {
+      settings.segmented = std::get<std::string>(value) == "segments";
+      return result(Outcome::applied);
+    }
+    if(id == "sweep.segments") {
+      auto segments = segments_from(std::get<Table>(value), segment_limits);
+      if(!segments.has_value()) {
+        return result(Outcome::rejected, "sim: " + segments.error());
+      }
+      settings.segments = std::move(segments.value());
+      return result(same_value(value, value_of(id)) ? Outcome::applied : Outcome::coerced);
     }
     if(id == "sweep.points") {
       auto const wanted = std::get<std::int64_t>(value);
@@ -299,32 +347,38 @@ private:
     auto const offset = std::chrono::duration_cast<std::chrono::system_clock::duration>(std::chrono::duration<double>(options.clock_offset_s));
     frame.time_start = sweep.wall_start + offset;
     frame.time = std::chrono::system_clock::now() + offset;
-    auto const count = static_cast<std::uint32_t>(taken.points);
-    frame.x = Axis{.points = Grid{.start = taken.start_hz, .stop = taken.stop_hz, .count = count}, .unit = "Hz"};
+    auto const parts = taken.parts();
+    auto const frequencies = segment_frequencies(parts);
+    frame.x = Axis{.points = frequencies, .unit = "Hz"};
+    if(!taken.segmented) {
+      frame.x.points = Grid{.start = taken.start_hz, .stop = taken.stop_hz, .count = static_cast<std::uint32_t>(frequencies.size())};
+    }
     for(char const *id : {"sweep.start", "sweep.stop", "sweep.center", "sweep.span", "sweep.points", "if_bandwidth", "generator.level",
-                          "s_parameters.select", "calibration.active"}) {
+                          "s_parameters.select", "sweep.type", "sweep.segments", "calibration.active"}) {
       frame.provenance.emplace_back(id, value_in(taken, id));
     }
     frame.uncalibrated = calibration == "None";
     frame.complete = !options.incomplete;
-    double const sigma =
-        std::pow(10.0, (-noise_below_stimulus_db - (taken.level_dbm - min_level_dbm)) / 20.0) * std::sqrt(taken.if_bandwidth_hz / 1e3);
-    std::normal_distribution<double> noise(0.0, sigma / std::numbers::sqrt2); // the power splits between re and im
     std::vector<Id> const ids = channels(taken.full);
-    std::vector<std::vector<std::complex<float>>> data(ids.size(), std::vector<std::complex<float>>(count));
-    for(auto point : iota(std::uint32_t{0}, count)) {
-      double const frequency_hz =
-          count == 1 ? taken.start_hz : taken.start_hz + ((taken.stop_hz - taken.start_hz) * point / static_cast<double>(count - 1));
-      auto const truth =
-          options.ecal.empty()
-              ? band_pass_s_parameters(frequency_hz)
-              : through_error_box(ecal_presents({static_cast<std::size_t>(options.ecal[0] - '0'), static_cast<std::size_t>(options.ecal[1] - '0')},
-                                                sweep.switches, frequency_hz),
-                                  frequency_hz);
-      for(auto [channel, values] : enumerate(data)) {
-        std::complex<double> const measured = truth.at(static_cast<std::size_t>(channel)) + std::complex<double>{noise(rng), noise(rng)};
-        values[point] = std::complex<float>{measured};
+    std::vector<std::vector<std::complex<float>>> data(ids.size());
+    auto next = frequencies.begin();
+    for(auto const &part : parts) {
+      double const sigma =
+          std::pow(10.0, (-noise_below_stimulus_db - (part.level_dbm - min_level_dbm)) / 20.0) * std::sqrt(part.if_bandwidth_hz / 1e3);
+      std::normal_distribution<double> noise(0.0, sigma / std::numbers::sqrt2); // the power splits between re and im
+      for(double const frequency_hz : std::ranges::subrange(next, next + part.points)) {
+        auto const truth =
+            options.ecal.empty()
+                ? band_pass_s_parameters(frequency_hz)
+                : through_error_box(ecal_presents({static_cast<std::size_t>(options.ecal[0] - '0'), static_cast<std::size_t>(options.ecal[1] - '0')},
+                                                  sweep.switches, frequency_hz),
+                                    frequency_hz);
+        for(auto [channel, values] : enumerate(data)) {
+          std::complex<double> const measured = truth.at(static_cast<std::size_t>(channel)) + std::complex<double>{noise(rng), noise(rng)};
+          values.emplace_back(measured);
+        }
       }
+      next += part.points;
     }
     for(auto [channel, values] : enumerate(data)) {
       frame.channels.push_back(Channel{.id = ids.at(static_cast<std::size_t>(channel)), .unit = "", .data = std::move(values)});

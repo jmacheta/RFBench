@@ -17,10 +17,15 @@ namespace {
 
 bool same_real(double left, double right) { return left == right || (std::isnan(left) && std::isnan(right)); }
 
+std::optional<double> number_of(Scalar const &cell) {
+  return std::visit([](auto const &held) { return as_number(Value{held}); }, cell);
+}
+
+/** A table's cells have no type: 1 is 1.0. */
 bool same_scalar(Scalar const &left, Scalar const &right) {
-  auto const *first = std::get_if<double>(&left);
-  auto const *second = std::get_if<double>(&right);
-  return first != nullptr && second != nullptr ? same_real(*first, *second) : left == right;
+  auto const first = number_of(left);
+  auto const second = number_of(right);
+  return first.has_value() && second.has_value() ? same_real(*first, *second) : left == right;
 }
 
 // What a value of the type must be; nothing when it is.

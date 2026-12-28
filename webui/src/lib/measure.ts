@@ -1765,11 +1765,6 @@ export async function encodeFile(file: File): Promise<string> {
   return btoa(text);
 }
 
-/** undefined when the schema has none or it is read-only */
-export function writableParameter(schema: SchemaJson | null, tag: string): SchemaParameter | undefined {
-  return (schema?.parameters ?? []).find((parameter) => parameter.tag === tag && parameter.access !== "read");
-}
-
 /** The midpoint of start and stop where the device has no centre; 0 without either. */
 export function windowCentre(schema: SchemaJson, values: Record<string, JsonValue | undefined>): number {
   const number = (tag: string): number | null => {

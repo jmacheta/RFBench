@@ -5,7 +5,8 @@
   import { axisSetting, holdRange, withAxis, type Range } from "./lib/axis";
   import { axisValues, channelValues, frameToPlotData, isStale, levelAxis, plotProvenance, stableLevelAxis, defaultLevelAxis, type PlotData, type PlotMarker, type PlotSeries, type PlotUnit, frameStep } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
-  import { cornerRows, measureOfFrame, measurementArt, measurementHeadline, failingOf, placeMarker, plotLevel, plotX, readoutChannelIndex, sampleLimitLine, worstLimit, writableParameter, type LimitCorner, type LimitSetting, type MarkerSetting, type MeasurementArt, type Readout } from "./lib/measure";
+  import { cornerRows, measureOfFrame, measurementArt, measurementHeadline, failingOf, placeMarker, plotLevel, plotX, readoutChannelIndex, sampleLimitLine, worstLimit, type LimitCorner, type LimitSetting, type MarkerSetting, type MeasurementArt, type Readout } from "./lib/measure";
+  import { writableParameter } from "./lib/rendered";
   import { measureOf } from "./lib/measure.svelte";
   import type { KeyAction } from "./lib/keys";
   import { levelsOfChannel, type Levels } from "./lib/menu";
@@ -259,7 +260,7 @@
   }
 
   async function writeToCenter(x: number): Promise<void> {
-    const parameter = writableParameter(schema, "spectrum.center");
+    const parameter = writableParameter(schema, "spectrum.center", session.values);
     if (frame?.header.x.unit !== "Hz" || parameter === undefined) {
       return;
     }

@@ -132,6 +132,8 @@ struct Parameter {
   std::vector<double> allowed;                  // integer and real: the only values the device takes; empty = range
   std::vector<Choice> choices;                  // choice
   std::vector<std::string> columns;             // table: column ids
+  std::vector<std::string> column_labels = {};  // table: the UI label of each column; empty: by its id
+  std::vector<std::string> column_units = {};   // table: the unit of each column, "" for none; empty: none has one
   bool shapes_data = false;                     // a change alters measured data: frames carry it as provenance
   std::string tag;                              // semantic tag, "" when none
   std::string group;                            // id of the Group it is shown in, "" = top level

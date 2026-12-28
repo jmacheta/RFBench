@@ -37,6 +37,12 @@ export function inForce(parameter: SchemaParameter | undefined, values: Record<s
   return inForce(rest.find((other) => other.id === condition.id), values, rest);
 }
 
+/** Of a tag, while a write of it does something. */
+export function writableParameter(schema: SchemaJson | null, tag: string, values: Record<string, JsonValue>): SchemaParameter | undefined {
+  const parameters = schema?.parameters ?? [];
+  return parameters.find((parameter) => parameter.tag === tag && parameter.access !== "read" && inForce(parameter, values, parameters));
+}
+
 /** `channel` is `trace[n]`. */
 export function deviceTraceParameters(
   schema: SchemaJson | null,

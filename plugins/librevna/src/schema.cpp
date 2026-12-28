@@ -156,8 +156,8 @@ Schema LibreVnaDevice::build_schema(Mode target) const {
     if(setting.range != nullptr) {
       parameter.ranges = {setting.range(info)};
     }
-    if(!setting.only_in_sweep_type.empty()) {
-      parameter.applies_when = AppliesWhen{.id = "sweep.type", .values = {std::string{setting.only_in_sweep_type}}};
+    if(target == Mode::vna && !setting.only_in_sweep_types.empty()) {
+      parameter.applies_when = AppliesWhen{.id = "sweep.type", .values = setting.only_in_sweep_types | std::ranges::to<std::vector<std::string>>()};
     }
     if(!setting.only_in_trace_mode.empty()) {
       parameter.applies_when = AppliesWhen{.id = "trace[1].mode", .values = {std::string{setting.only_in_trace_mode}}};
@@ -165,6 +165,9 @@ Schema LibreVnaDevice::build_schema(Mode target) const {
     parameter.auto_of = setting.auto_of;
     parameter.log_scale = setting.log_scale;
     add_in(setting.group, std::move(parameter));
+    if(setting.id == "sweep.type") {
+      add_in("sweep", segments_parameter());
+    }
   }
   if(target == Mode::vna) {
     add_in("calibration", read_only(param("calibration.active", "Calibration", Type::text, "", "vna.calibration", true),
@@ -216,19 +219,26 @@ Schema LibreVnaDevice::build_schema(Mode target) const {
       defaults.emplace_back(setting.id, held_value(setting, start));
     }
   }
+  if(target == Mode::vna) {
+    defaults.emplace_back("sweep.segments", to_table(start.segments));
+  }
   set_defaults(schema.parameters, defaults);
   return schema;
 }
 
 bool LibreVnaDevice::known_in_any_mode(Id const &id) {
   return is_window_id(id) || std::ranges::contains(setting_table(), std::string_view{id}, &Setting::id) || id == "continuous" ||
-         id == "acquisition.limit" || id == "calibration.active";
+         id == "acquisition.limit" || id == "calibration.active" || id == "sweep.segments";
 }
 
 Value LibreVnaDevice::value_of(Id const &id) const {
+  auto const as_value = [](auto const &held) { return Value{held}; };
   ModeSettings const &held = active();
   if(Setting const *const setting = setting_of(id, mode); setting != nullptr) {
     return held_value(*setting, held);
+  }
+  if(id == "sweep.segments") {
+    return to_table(held.segments);
   }
   auto const span_hz = held.stop_hz - held.start_hz;
   if(id == "sweep.start") {
@@ -283,13 +293,13 @@ Value LibreVnaDevice::value_of(Id const &id) const {
     return reference_output;
   }
   if(id == "frequency.correction") {
-    return frequency_correction.has_value() ? Value{*frequency_correction} : Value{};
+    return frequency_correction.transform(as_value).value_or(Value{});
   }
   if(id == "calibration.source") {
-    return calibration_source.has_value() ? Value{*calibration_source} : Value{};
+    return calibration_source.transform(as_value).value_or(Value{});
   }
   if(id == "calibration.receiver") {
-    return calibration_receiver.has_value() ? Value{*calibration_receiver} : Value{};
+    return calibration_receiver.transform(as_value).value_or(Value{});
   }
   if(id == "calibration.active") {
     return std::string{"None"}; // the plugin applies no error correction

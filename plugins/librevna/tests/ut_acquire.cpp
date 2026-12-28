@@ -9,6 +9,7 @@
 
 #include <gtest/gtest.h>
 
+#include "rfbench/device/segments.hpp"
 #include "test_support.hpp"
 
 namespace {
@@ -394,6 +395,92 @@ TEST(LibreVna, APowerSweepFrameCarriesTheDbmAxis) {
   EXPECT_EQ(session.fake->f_stop, 1000000000U);
   EXPECT_EQ(session.fake->cdbm, -3000);
   EXPECT_EQ(session.fake->cdbm_stop, -2000);
+}
+
+TEST(LibreVna, ASegmentedSweepIsOneFrameOfItsPartsEachWithItsOwnSettings) {
+  Session session;
+  ASSERT_TRUE(session.open()) << session.error.message;
+  write_ok(session,
+           {{"sweep.type", text("segments")},
+            {"trace[1].average_count", std::int64_t{2}},
+            {"sweep.spacing", text("log")}, // of the window's sweep
+            {"sweep.segments",
+             to_table(std::vector<SweepSegment>{{.start_hz = 1e6, .stop_hz = 2e6, .points = 11, .if_bandwidth_hz = 50e3, .level_dbm = -30},
+                                                {.start_hz = 2e6, .stop_hz = 3e6, .points = 5, .if_bandwidth_hz = 10e3, .level_dbm = -10},
+                                                {.start_hz = 1e9, .stop_hz = 2e9, .points = 3, .if_bandwidth_hz = 100, .level_dbm = 0}})}},
+           "the segments");
+  session.sink.request_after_frames(1, StopReason::pause);
+  ASSERT_TRUE(session.device->acquire(session.sink).has_value());
+  auto const frames = session.sink.received_frames();
+  ASSERT_EQ(frames.size(), 1U);
+  EXPECT_TRUE(frames.front().complete);
+  EXPECT_EQ(std::get<std::vector<double>>(frames.front().x.points),
+            (std::vector<double>{1.0e6, 1.1e6, 1.2e6, 1.3e6, 1.4e6, 1.5e6, 1.6e6, 1.7e6, 1.8e6, 1.9e6, 2.0e6, 2000001, 2250000, 2500000, 2750000, 3e6,
+                                 1e9, 1.5e9, 2e9}));
+  for(auto const &channel : frames.front().channels) {
+    EXPECT_EQ(std::get<std::vector<std::complex<float>>>(channel.data).size(), 19U);
+  }
+  EXPECT_EQ(session.fake->generated_points(), 2 * 19);
+  auto const sent = sent_of_type(session, PacketType::SweepSettings);
+  ASSERT_EQ(sent.size(), 3U);
+  auto const field = [&](std::size_t packet, std::size_t offset) { return fake_detail::at<std::uint16_t>(sent.at(packet).payload, offset); };
+  for(auto const &[packet, points, if_bandwidth, cdbm] :
+      {std::tuple{0U, 11, 50000, -3000}, std::tuple{1U, 5, 10000, -1000}, std::tuple{2U, 3, 100, 0}}) {
+    EXPECT_EQ(field(packet, 16), points);
+    EXPECT_EQ(field(packet, 18), if_bandwidth);
+    EXPECT_EQ(static_cast<std::int16_t>(field(packet, 22)), cdbm);
+  }
+  EXPECT_FALSE(session.fake->log_sweep);
+}
+
+TEST(LibreVna, ASegmentedSweepGrowsOverItsWholeAxisAndGoesOnAfterAPause) {
+  Session session;
+  ASSERT_TRUE(session.open(test_options(30s))) << session.error.message;
+  write_ok(session,
+           {{"sweep.type", text("segments")},
+            {"sweep.segments",
+             to_table(std::vector<SweepSegment>{{.start_hz = 1e6, .stop_hz = 2e6, .points = 5, .if_bandwidth_hz = 1e3, .level_dbm = -30},
+                                                {.start_hz = 1e9, .stop_hz = 2e9, .points = 5, .if_bandwidth_hz = 1e3, .level_dbm = -30}})}},
+           "the segments");
+  auto const partial = [&] {
+    TestSink sink;
+    sink.request_after_frames(1, StopReason::pause);
+    EXPECT_TRUE(session.device->acquire(sink).has_value());
+    return sink.received_frames().at(0);
+  };
+  session.fake->budget = 3;
+  auto frame = partial();
+  EXPECT_EQ(std::get<std::vector<double>>(frame.x.points).size(), 10U);
+  EXPECT_EQ(std::get<std::vector<double>>(frame.x.points).back(), 2e9);
+  EXPECT_LE(frame.swept, 3U);
+  session.fake->budget = 7; // in the second segment
+  for(int attempt = 0; attempt < 20 && frame.swept < 7U; ++attempt) {
+    frame = partial();
+    EXPECT_FALSE(frame.complete);
+  }
+  EXPECT_EQ(frame.swept, 7U);
+  session.fake->budget = -1;
+  session.sink.count_complete_only = true;
+  session.sink.request_after_frames(1, StopReason::pause);
+  ASSERT_TRUE(session.device->acquire(session.sink).has_value());
+  EXPECT_TRUE(session.sink.received_frames().back().complete);
+  EXPECT_EQ(sent_of_type(session, PacketType::SweepSettings).size(), 2U);
+}
+
+TEST(LibreVna, ARefusedSegmentEndsAcquireAndTheSweepStartsAfresh) {
+  Session session;
+  ASSERT_TRUE(session.open(test_options(30s))) << session.error.message;
+  write_ok(session, {{"sweep.type", text("segments")}}, "the default segments");
+  session.fake->budget = 50;
+  TestSink paused;
+  pause_mid_cycle(session, 50, paused);
+  session.fake->budget = -1;
+  session.fake->refuse = PacketType::SweepSettings;
+  EXPECT_FALSE(session.device->acquire(session.sink).has_value());
+  session.fake->refuse.reset();
+  session.sink.count_complete_only = true;
+  session.sink.request_after_frames(1, StopReason::pause);
+  EXPECT_TRUE(session.device->acquire(session.sink).has_value());
 }
 
 TEST(LibreVna, ALogSweepFrameCarriesTheDeviceFrequencies) {
