@@ -1,0 +1,17 @@
+
+ch> version
+1.2.52
+ch> sweep
+50000 900000000 101
+ch> bandwidth
+ba¯ndwidth 7 (1000Hz)
+ch> power {0-3}|{255 
+power: 255
+ch> cal
+load rl'ed 
+ch> edelaÖy
+0.000al
+load open > p
+ch> bandwidth
+bandwidth 7 (1000Hz)
+ch> pow:/  0.widht1  7 +0

@@ -1,0 +1,16 @@
+
+ch> version
+1.2
+ch> sweep
+50000 900000000 101
+ch> bandwith
+bandwidth 7 (1040Hz)
+ch> powsŸ˜e 0.2 0.ÄòG0.1 0S~0.3
+ÿÿch> sca.2 0>3
+0.h>  mV
+ch> recall 1
+ch> sweep
+1Å00. 0.2 0
+0
+ch> scaþÿÿÿÿÿÿÿ6
+0.5 `Jch> 

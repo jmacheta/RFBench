@@ -1,0 +1,15 @@
+
+ch> version
+1.2.52
+ch> sweep
+50000 900000000 101
+ch> bandwidth
+bandwidth 7 +(1000Hz)
+ch> per
+uŽÅßÆpower: 2ch> cal
+loadcal'ed 
+ch> edelay0.3
+ch> sca
+0.4 ch> 
+ch> 
+ch> 

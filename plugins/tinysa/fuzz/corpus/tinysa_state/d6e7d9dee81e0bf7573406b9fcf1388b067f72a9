@@ -1,0 +1,12 @@
+ ?
+ch> sweep
+100000000 100000000 450
+ch> version
+tinySA4_v1.4-347-gb87432b
+HW Version:V0.5.4 max2871
+ch> info
+ ?
+ch> sweep
+100000Version:V0.5.4 max2871
+ch> info
+tinyS> scanraw 88l

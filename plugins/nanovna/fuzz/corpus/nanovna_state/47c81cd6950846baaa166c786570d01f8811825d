@@ -1,0 +1,55 @@
+
+ch> version
+1.2.52
+ch> sweep
+50000 900000000 101
+ch> bandwidth
+ba~dwidth 7 (1000Hz)
+ch> power
+usage: power {0-3}|…Ð55 - auto}
+power: 255
+ch> cAl
+load open short thru cal'ed 
+ch> edelay
+0.000
+ch> s21offset
+0.000
+ch> vbat0000000 10µµµµ1
+ch> bandwidth
+bandwidth 7 (1000Hz)
+ch> power
+usage}
+power: 0
+er: 255
+ch> cal
+load opeh> vbat
+4157 mV
+ch> ba
+4157 mV
+ch> bandwidth
+bandwi+dth 7 (1000Hz)
+ch> powersion
+1.2.52
+ch> sweep
+50000 900000000 101
+ch> bandwidth
+ba~dwidth 7 (1000Hz)
+ch> power
+usage: power {0-3}|…Ð55 - auto}
+power: 255
+ch> cal
+load o
+1call 1
+ch> sweep
+1000000 20000
+0.000
+ch> ser {0-3}|{25
+power: 255
+ch> cal
+load opeh> vbat
+4157 mV
+ch> bandwidth
+bandwidth 7 (1100Hz)
+ch> 
+ch> 
+ch> 

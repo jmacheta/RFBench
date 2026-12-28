@@ -1,0 +1,15 @@
+
+ch> version
+1.2.52
+ch> sw00 90eep
+50000 900000000 101
+ch> bandwidth
+banew6 (1000Hz)
+ch> pos00 101
+ch> bandwidth
+banew6 (1000Hz)
+ch> poswee
+usr {255
+ch> cal
+load dth
+bandwidth 7 (10

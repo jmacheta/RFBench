@@ -8,6 +8,8 @@
 #include <iterator>
 #include <vector>
 
+#include "../include/rfbench/test_support/fuzz_reach.hpp"
+
 extern "C" int LLVMFuzzerTestOneInput(std::uint8_t const *data, std::size_t size);
 
 int main(int argc, char **argv) {
@@ -30,5 +32,9 @@ int main(int argc, char **argv) {
   }
   LLVMFuzzerTestOneInput(nullptr, 0);
   std::cout << replayed << " inputs replayed\n";
+  if(auto const &reach = rfbench::test_support::fuzz_reach; reach.runs > 0 && reach.frames == 0) {
+    std::cout << "none of them brings the device to a frame\n";
+    return 1;
+  }
   return 0;
 }

@@ -19,7 +19,7 @@ namespace rfbench::test_support {
  * delimiters that are missing (the bytes stay), and a disconnect after that, so that no call waits for its own timeout.
  * Each discard_input drops the next line when the low bit of `drops` is set, and shifts `drops` right by one.
  * Gated: every write releases one reply (a device answers a command), and a read without a released reply times out,
- * so that the plugin's reads of stale input see nothing; the timeouts budget is not used then.
+ * so that the plugin's reads of stale input see nothing.
  */
 class FuzzStream final : public transport::Stream {
 public:
@@ -53,6 +53,10 @@ public:
     if(gated && released == 0) {
       return std::unexpected(transport::Error{.status = transport::Status::timeout, .message = "no reply released"});
     }
+    if(position < input.size() && input[position] == silence) {
+      ++position;
+      return std::unexpected(transport::Error{.status = transport::Status::timeout, .message = "no answer"});
+    }
     auto const end = input.find(delimiter, position);
     if(end != std::string::npos) {
       std::string reply = input.substr(position, end + delimiter.size() - position);
@@ -61,9 +65,6 @@ public:
         --released;
       }
       return reply;
-    }
-    if(gated) {
-      return std::unexpected(transport::Error{.status = transport::Status::timeout, .message = "no delimiter yet"});
     }
     if(timeouts > 0) {
       --timeouts;
@@ -84,6 +85,9 @@ public:
     }
     drops = static_cast<std::uint8_t>(drops >> 1U);
   }
+
+  /** In the place of a reply: the device does not answer this once. */
+  static constexpr char silence = '\x15';
 
 private:
   std::string input;

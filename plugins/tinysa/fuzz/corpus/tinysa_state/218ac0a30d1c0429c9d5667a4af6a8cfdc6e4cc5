@@ -1,0 +1,41 @@
+ ?
+ch> sweep
+100000000 100000000 450
+ch> version
+tinySA4_v1.4-347-gb87432b
+HW Version:V0.5.4 max2871
+ch> info
+tinySA ULTfog & DSP
+ch> rbw
+usage: rbw 0.2..850|auto
+10kHz
+ch> attenuate
+usage: attenuate 0..31|auto
+   0
+ch> sweeptime
+usage: 3..60
+45.6ms
+ch> trace
+1: dBm -20.000000000 10.000000000 
+2: dBm -20.000000000 10.000000000 
+4: dBm -20.000500000 10.000000000 
+ch> vbat
+4272 mV
+ch> status
+Resumed
+ch> rbw
+usage: rbw 0.2..850|auto
+30kHz
+ch> attenuate
+usage: attenuate 0..31|auto
+  10
+ch> sweeptime
+usage: sweeptime 0.003..60
+45.6ms
+ch> trace
+1: dBm -20.000000000 10.000000000 
+2: dBm -20.000000000 10.000000000 
+4: dBm -20.000000000 10.000000000 
+ch> calc 1
+us?ag}
+ch> 

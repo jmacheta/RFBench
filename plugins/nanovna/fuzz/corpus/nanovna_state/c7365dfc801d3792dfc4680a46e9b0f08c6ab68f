@@ -1,0 +1,24 @@
+
+ch> version
+1.2
+ch> sweep
+50000 900000000 101
+ch> ban 7 1(000Hz)
+ch> úÿÿÿrch>
+ch> sc3}|{252
+ch> s2šß„Ï-3}|{255 a ut-o}
+power: 255
+ch> cal
+load open short thr; 
+ch> sc3}|[25255.
+ch> ca
+ch> s21offset
+0.000
+ch> vb57 mV
+ched 
+ch> sc3}|{252
+ch> s21offset
+0.0002 0.3
+0.4 0.1 h> 
+ch> 
+> 

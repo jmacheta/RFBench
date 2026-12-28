@@ -16,7 +16,7 @@ using namespace rfbench::device;
 
 namespace {
 
-constexpr auto budget = std::chrono::milliseconds(900); // two drains of 300 ms and the calls after them
+constexpr auto budget = std::chrono::milliseconds(60);
 constexpr double start_hz = 88e6;
 constexpr double stop_hz = 108e6;
 
@@ -32,7 +32,10 @@ extern "C" int LLVMFuzzerTestOneInput(std::uint8_t const *data, std::size_t size
   std::string const input(text.data() + 1, size - 1);
   test_support::FuzzHost host;
   test_support::FuzzSink sink{budget};
-  auto opened = plugins::tinysa::open_tinysa(std::make_unique<test_support::FuzzStream>(input, timeouts, drops, true), host, sink);
+  constexpr auto at_once = std::chrono::milliseconds(0);
+  plugins::tinysa::TinySaOptions const options{
+      .command_timeout = std::chrono::milliseconds(5), .drain_gap = at_once, .vbat_every = at_once, .scan_limit = at_once};
+  auto opened = plugins::tinysa::open_tinysa(std::make_unique<test_support::FuzzStream>(input, timeouts, drops, true), host, sink, options);
   if(!opened.has_value()) {
     return 0;
   }

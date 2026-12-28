@@ -1,0 +1,35 @@
+óüch> version
+1.2.52
+ch> sweep
+50000 900000 000011
+ch> bandwidth
+bandwidth 7 (100000H†Ó
+ch> pow›ÿÿÿer
+ucontinuousr}|{ch6 000Hz)
+ch> powersa5
+ch> cal
+load op%n short thru cal'ed 
+ch> edelayÿÿÿÿÿÿÿÿ
+ch> s21offset
+‘0.000
+ch> vbat
+4157 mV
+ch> r
+1call 1
+ch> sweep
+1000000 2000000 51
+ch> bandwidth
+b'andwidth 7 (
+4157 m
+ch> recall0Hz)
+0.3
+ch>  2 2 6
+0.5 0.1 0 hort thru cal'ed 
+ch> edelay
+0.000
+ch> s21offset
+0.000
+ch> vbat
+4157 mV
+ch> epr
+5.

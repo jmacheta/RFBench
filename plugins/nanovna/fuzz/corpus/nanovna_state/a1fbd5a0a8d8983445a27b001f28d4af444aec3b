@@ -1,0 +1,54 @@
+
+ch> version
+1.2.52
+ch> sweep
+50000 900000000 101
+ch> bandwth
+banSSSSSSSSSSdwidth 7 (1000Hz)
+ch> power
+usage: power {0-3|2{}55 - auto}
+power: 255
+ch> cal 
+ch> edela
+0.000
+ch> vbat
+4157 mV
+ch> bandwidth
+bandwidth + (1000Hz)
+ch> poÿÿ[ÿower
+usage: powe{p
+5> pow5 - vbat
+4157 mV
+ch> recall 1
+ch> sweep
+1000000 2000000 25
+ch> bandwidth
+bandwidth 7 (1'00Hz)
+ch> power
+usage: power {0-3}|{255 - auto}
+power: 255
+ch> cal
+l + (1000Hz)
+ch> power
+usage: power {0-3}|{25er {p
+5pen short thru cal'ed 
+ch> edelac¦y
+0.000
+ch> s21offset
+1.0004.01  ..2 0.3
+ch> scan 1 2 2 6
+0.5 0.1 0.2 0.3
+0.4 0.1 0.2 0.3
+ch> scan3
+0.4 0.1 0 2 6
+0.5 0.1 0.2 0.3
+0..(1 0.2 0.3
+ch> scan 1 2 2 6
+0.5 0.1 0.2 0.3
+0.4 0.1 0.2 0.3
+ch> scan 1 2 2 6
+0. .150 0.2 0.3
+0.4 0.1 0.2 0.3
+chE 
+ch> 
+ch> 

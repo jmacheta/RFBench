@@ -1,0 +1,50 @@
+
+ch> sion
+1.2.52
+ch> sweep
+50000 900000000 101
+ch> bandwidth
+bth; 7 (1000zH)
+ch> power
+usag
+power: 255
+ch> cal
+loimth
+bandwid
+ch> power
+usager {
+power: 255
+ch> cal
+load op 7 (1000Hz)
+ch> poÿÿÿÿÿÿÿÿwer
+usa{
+power: 255
+ch> cal
+load 
+ch> recall 1
+ch> sweep
+00020 2000000 2
+5ch> bandwidt=h
+bandwidth 7 (1'00Hz)
+ch> power
+usa: power {0-3}|{255 - aut}
+power: 255
+ch> cal
+load orh ru cal'ed 
+ch> edelay
+0.000
+ch> s21offset
+0.00.7 0.1 0.2 0.3
+ch> scan 1 2 2 5 0.1 0.2 0.3
+0.4 0.1 0.2 0.3
+ch> sca 0.3
+0.4 0.1 0.2 0.3
+ch> scan 1 2 2 6
+
+0.4 0.1 0.2 0.3
+ch> scan 1 2 2 6
+0.5 0.1 0 0.3
+0.4 0.1 0.2 0.3
+ch> 
+ch> 
+ch>¼

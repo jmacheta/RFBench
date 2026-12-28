@@ -1,0 +1,17 @@
+
+ch> version
+1.2.52
+ch> sweep
+50000 900000000 101
+ch> bandwidth
+bandwidth 7 (1000Hz)
+ch> power
+usage: p5{ 5- auto}
+power: 255
+ch> c shbandwidth
+bandcccccccccccccccccc^cccccccccccccccc5ыр v vt
+4157 mV
+ch> recall 1
+ch> sweep
+1c00000
+ch> 

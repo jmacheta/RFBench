@@ -1,0 +1,32 @@
+
+ch> version
+1.2.52
+ch> sweep
+50000 900000000 101
+ch> bandwidth
+bandwidth 7 (1000Hz)
+ch> power
+usa- auto}
+power: 255
+ch> cal
+lo
+ch> edelay
+0.000
+ch> s21offset
+0.000
+ch> vbat
+4157 mV
+ch> bandwidth
+bandwidth 7 (1000Hz)
+ch> pot
+0.00.4 0.1 0.2 0.3
+ch> scanM 1 2 24 0.1 0.2 0.3
+ch> scan 1 2 2 6
+2 0.3
+0.4 0.1 0.2
+ch> scan 1 2 2 61
+0.5 01. 0.2 0.3
+0.4 0.1 0.2 0.3
+ch> 
+ch> 
+ch> 

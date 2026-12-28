@@ -1,0 +1,32 @@
+
+ch> version
+0.5.0
+ch> sweep
+50000 900000000 101
+ch> bandwidth
+bandwidth?
+ch> power
+power?
+ch> cal
+load open short thru 
+ch> edelay
+i21offset?
+ch> vbat
+vbat?
+ch> scan
+0.5 0.1 0.2 0.3
+0.4 0.1 0.[ 0.3
+ch> sc.1шоямъоял
+0.3
+ch> scan
+0.5 0.1 0.2 00.2 0.3
+ch> scan
+0 0.2 0.3
+ch> scan
+0.5 0.1 0.2 0.3
+0.4 0.1 0.2 0.3
+ch> scan
+0.5 0.1 0.2 0.3
+0.4 0.1 0.2 0.3
+ch> scan
+0.5 

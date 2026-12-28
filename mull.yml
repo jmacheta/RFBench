@@ -12,3 +12,4 @@ includePaths:
   - .*/sdk/transport/src/.*
   - .*/sdk/host/src/.*
   - .*/server/src/.*
+  - .*/plugins/.*/src/.*

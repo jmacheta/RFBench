@@ -93,7 +93,7 @@ The HTML report lands in `build/coverage/index.html`; the web UI is measured by 
 A run changes the code (a comparison, a boundary, an arithmetic operator, a removed call) and reports the changes no test
 notices. It takes minutes, so it is run by hand when the tests of a covered file change, or before a release, not on each push.
 
-C++ (`measure/src`, `sdk/device/src`, `sdk/transport/src`, `sdk/host/src`, `server/src`; `mull.yml`) uses [Mull](https://github.com/mull-project/mull/releases) for LLVM 21: the
+C++ (`measure/src`, `sdk/device/src`, `sdk/transport/src`, `sdk/host/src`, `server/src`, `plugins/*/src`; `mull.yml`) uses [Mull](https://github.com/mull-project/mull/releases) for LLVM 21: the
 packages `Mull-21-*` and `Mull-*` of one release, installed or unpacked (`dpkg-deb -x`) with `MULL` naming the `usr` directory.
 All mutants are built into the binary once:
 
@@ -160,6 +160,9 @@ The first directory receives the grown corpus (under `build/`, not in git); the 
 Seeds are `<dir>/fuzz/corpus/<name>/`, small files minimised with `-merge=1`. Every finding is stored as
 `<dir>/fuzz/regressions/<name>/<short-name>`. Every preset builds `rfbench_fuzz_replay_<name>`, which runs both
 directories through the target without libFuzzer; the ctest label `fuzz_replay` runs them in `ctest --preset native-linux`.
+The replay of a device target (`fuzz_<plugin>_state`) fails when none of its inputs brings the device to a frame: after a change of
+what a plugin asks, or in which order, the seed `every_call` needs the replies in the new order. The byte `0x15` in the place of a
+reply is a query the device does not answer.
 
 A finding becomes a test: minimise it (`-minimize_crash=1 -exact_artifact_path=<file>`), store it in regressions, add a
 gtest in the unit tests of the library that feeds exactly those bytes and asserts the documented result, check that it

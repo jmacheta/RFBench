@@ -3,6 +3,7 @@
 #define RFBENCH_TEST_SUPPORT_FUZZ_DEVICE_HPP
 
 #include "rfbench/device/device.hpp"
+#include "rfbench/test_support/fuzz_reach.hpp"
 
 #include <chrono>
 #include <cstdint>
@@ -32,7 +33,7 @@ public:
   /**
    * @param budget how long the sequence may run before every call is told to close
    */
-  explicit FuzzSink(std::chrono::steady_clock::duration budget) : deadline{std::chrono::steady_clock::now() + budget} {}
+  explicit FuzzSink(std::chrono::steady_clock::duration budget) : deadline{std::chrono::steady_clock::now() + budget} { ++fuzz_reach.runs; }
 
   void report(double, std::string_view) override {}
   void busy_until(std::chrono::steady_clock::time_point, std::string_view) override {}
@@ -48,7 +49,10 @@ public:
     return std::chrono::steady_clock::now() >= deadline ? device::StopReason::close : device::StopReason::none;
   }
 
-  void frame(device::Frame) override { ++frames; }
+  void frame(device::Frame) override {
+    ++frames;
+    ++fuzz_reach.frames;
+  }
   void changed(device::Values, std::uint64_t) override {}
   void schema_changed() override {}
 

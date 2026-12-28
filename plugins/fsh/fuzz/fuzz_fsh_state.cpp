@@ -39,9 +39,11 @@ extern "C" int LLVMFuzzerTestOneInput(std::uint8_t const *data, std::size_t size
   std::ignore = device.schema();
   std::ignore = device.read({}, sink);
   std::ignore = device.write({{Id{"sweep.center"}, Value{center_hz}}, {Id{"rbw.auto"}, Value{false}}, {Id{"rbw"}, Value{step_hz}}}, sink);
-  std::ignore = device.run(Id{"noise_marker"}, {}, sink);
-  std::ignore = device.run(Id{"frequency_counter"}, {}, sink);
-  std::ignore = device.run(Id{"ndb_down"}, {}, sink);
+  constexpr double down_db = 3;
+  Values const marker = {{Id{"frequency"}, Value{center_hz}}};
+  std::ignore = device.run(Id{"noise_marker"}, marker, sink);
+  std::ignore = device.run(Id{"frequency_counter"}, marker, sink);
+  std::ignore = device.run(Id{"ndb_down"}, {marker.front(), {Id{"db"}, Value{down_db}}}, sink);
   std::ignore = device.acquire(sink);
   return 0;
 }

@@ -1,0 +1,29 @@
+
+ch> version
+1.2.52
+ch> sweep
+81461 900000000 101
+ch> bandwidth
+bandwidth 7 (1000Hz)
+ch> powuto}
+power: 255
+ch> cal
+load opŸn short thru cal'ed 
+ch> edelay
+0.000
+ch> s22offset
+0.000
+ch> vbat
+4157 mV
+ch> bandwi
+ch> version
+1.2.52
+ch> sweep
+50000 900000000 101
+ci> 'andwidth
+bandwidth 7 (1000Hz)
+ch> power
+usage: r, 255
+ch> cah
+poz)
+en

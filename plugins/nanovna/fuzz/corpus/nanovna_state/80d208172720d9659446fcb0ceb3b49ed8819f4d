@@ -1,0 +1,10 @@
+
+ch> version
+152
+ch> sweep
+50000 900000000 101
+ch> bdth 7 can 1 ~)
+(10
+ch> p}
+power: 255
+ch> n

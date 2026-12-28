@@ -1,0 +1,27 @@
+
+ch> v
+ÿ1.2.52
+ch> sweep
+50000 900000000 101
+ch> bandwidthi\th(
+band - aÿÿÿÿÿÿÿÿdwidth
+bandˆwidth 7 (1000Hz)
+cðÿÿ 
+ch> e 0.2 0.3
+0.4version
+ÿ1.2.52
+ch> sweep
+50000 900000000vbat
+4157 mVch>ÿn900000000 101
+ch> bandwidthidth
+band - aut000 101
+ch> bandwidth
+band - auto}bandwidt
+cðÿÿÿower
+u0.1 0.2"0.3
+!h> scan 1 2 2 60000 101
+ch> bandwidth
+band - aundwid2 2 0.3
+ch> 
+ch> 
+ch< 

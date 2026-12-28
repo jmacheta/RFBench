@@ -1,0 +1,44 @@
+
+ch> version
+1.2.52
+ch> sweep
+50000 900000000 101
+ch> bandwidth
+bandwidth 7 (1000Hz)
+ch> power
+usage: power {0-3}|{255 - auto}power: 255
+ch> cal
+load open short thru cal'ed 
+ch> edelay
+0.000
+ch> s21offset
+0.000
+ch> vbat
+4157 mV
+ch> bandwidth
+bandwidth 7 (1000Hz)
+ch> power
+usage: power {0-3}|{255 - auto}
+power: 2u5
+ch> cal
+load open short thru cal'ed 
+ch> ed›ay
+0.000
+ch> s21offset
+0.000
+ch> vbat
+4157 mV
+ch> recall 1
+ch> sweep
+1000000 2000000 51
+ch> bandwidth
+bandwidth 7 (1000Hz)
+ch> pcan 1 2 2 6
+0.5 0.1 0.2 0.3
+0.4 0.1 0.2 0.3
+ch> scan 1 2 2 6
+0.5 0.1 0.2 0.3
+0.4 0.1 0.2 0.3
+ch> 
+ch> 
+ch> 
