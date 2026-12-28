@@ -237,6 +237,8 @@ struct Fake {
     iio_attrs.clear();
     setting_writes.clear();
     tx_channels = 2;
+    tx_setup_channels.clear();
+    tx_gain_channels.clear();
     tx_gain_elements = {"PAD", "IAMP"};
     tx_gain_ranges = {{"PAD", {0, 52, 1}}, {"IAMP", {-12, 12, 1}}};
     tx_antennas = {"NONE", "BAND1", "BAND2"};
@@ -293,6 +295,9 @@ struct Fake {
     antenna_answers.clear();
     stream_time_ns = 1000000000;
   }
+
+  std::vector<std::size_t> tx_setup_channels; // of the latest TX setup_stream
+  std::set<std::size_t> tx_gain_channels;     // the TX channels whose gain was written
 
   // The bench LibreSDR. Call after reset().
   void set_pluto() {
@@ -676,6 +681,7 @@ public:
     if(direction == s::soapysdr_tx) {
       auto const done = fake().tx_call("set_gain_element");
       if(done.has_value()) {
+        fake().tx_gain_channels.insert(channel);
         fake().tx_gains[element] = gain_db;
       }
       return done;
@@ -711,6 +717,7 @@ public:
         return std::unexpected(done.error());
       }
       fake().tx_setup_kwargs = kwargs;
+      fake().tx_setup_channels = channels;
       fake().tx_stream_open = true;
       fake().tx_setups_while_receiving += fake().rx_active ? 1 : 0;
       return static_cast<void *>(&tx_handle);

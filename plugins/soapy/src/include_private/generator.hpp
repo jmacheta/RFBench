@@ -128,6 +128,9 @@ public:
   // Nothing when it can.
   [[nodiscard]] std::optional<std::string> refusal(double sample_rate) const { return refusal(modulation, sample_rate); }
 
+  /** The chip measures its LO leakage and image at the present settings and cancels them; only while the output is on. */
+  [[nodiscard]] device::Result<void> calibrate(double bandwidth_hz);
+
   // Around a change of the receive rate or a TX setting: the thread stops writing, the stream stays.
   void pause();
   // Writes the sample rate to the TX side again; switches off when that fails.
@@ -152,7 +155,12 @@ private:
   void fail(std::string message);
   [[nodiscard]] double lo_hz() const { return tracking ? tracked_lo_hz + comb.lo_offset_hz(rate) : frequency_hz - modulation.offset_hz; }
 
+  // The output is switched off first.
+  [[nodiscard]] device::WriteResult select_channel(std::string const &wanted);
+
   Soapy &sdr;
+  std::size_t num_channels = 0;
+  std::size_t channel = 0;
 
   std::vector<SoapyRange> frequency_range;
   std::vector<SoapyRange> bandwidth_range;

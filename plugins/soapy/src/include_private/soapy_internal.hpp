@@ -186,6 +186,9 @@ struct WindowEntry {
 
 constexpr std::string_view second_receiver_prefix = "rx[2].";
 
+// The AD9361's receiver of a channel, as libiio names it.
+[[nodiscard]] inline std::string phy_channel(std::size_t channel) { return "voltage" + std::to_string(channel); }
+
 struct Receiver {
   double gain = 0;
   std::map<std::string, double> element_gains; // by device element name
@@ -193,7 +196,9 @@ struct Receiver {
   bool dc_offset_mode_auto = false; // true = automatic
   std::complex<double> dc_offset{};
   std::complex<double> iq_balance{};
-  bool gain_mode_auto = false; // AGC
+  bool gain_mode_auto = false;     // AGC
+  std::string agc_mode = "manual"; // ad9361-phy gain_control_mode
+  std::optional<double> rssi;      // ad9361-phy
 };
 
 // `base` is the first receiver's id of the same control, `slot` the receiver's place in the stream.
@@ -462,10 +467,8 @@ private:
   std::optional<bool> iq_tracking;      // quadrature_tracking_en
   bool freq_correction_present = false; // xo_correction
   double freq_correction_value = 0;     // in the attribute's own unit
-  bool rssi_present = false;            // ad9361-phy voltage0
-  std::optional<double> rssi;
+  bool rssi_present = false;
   bool agc_libiio = false; // gain_control_mode, all four choices
-  std::string agc_mode = "manual";
   // With an auto off, the fixed value is the setting.
   bool sample_rate_auto = true;
   bool bandwidth_auto = true;

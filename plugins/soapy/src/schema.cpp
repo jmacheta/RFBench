@@ -75,8 +75,7 @@ std::optional<double> SoapyDevice::max_input_level_dbm() const {
   return std::nullopt;
 }
 
-// The LibreSDR reports one channel.
-bool SoapyDevice::offers_mimo() const { return driver == "lime" && num_channels >= 2; }
+bool SoapyDevice::offers_mimo() const { return (driver == "lime" || driver == "plutosdr") && num_channels >= 2; }
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity): a flat table of the schema's parameters and rows, one block per id; splitting it would scatter the table
 void SoapyDevice::build_schema() {
@@ -285,9 +284,10 @@ void SoapyDevice::build_schema() {
       list.push_back(std::move(param));
     }
     if(rssi_present) {
-      auto param = make("rf.rssi", "RSSI", "the chip's received signal strength indication.", Type::real, "", false, "");
-      param.access = Access::read;
-      list.push_back(std::move(param));
+      per_receiver("rf.rssi", "RSSI", "the chip's received signal strength indication.", Type::real, "", [](Parameter &param) {
+        param.access = Access::read;
+        param.shapes_data = false;
+      });
     }
   }
   if(num_channels >= 2) {
@@ -395,6 +395,14 @@ void SoapyDevice::build_schema() {
     action.description = "runs the chip's RX calibration at the current bandwidth.";
     action.long_running = false;
     action.cancellable = false;
+    schema.actions.push_back(std::move(action));
+  }
+  if(has_calibrate_rx && generator != nullptr) {
+    Action action;
+    action.id = "calibrate_tx";
+    action.label = "Calibrate TX";
+    action.description = "cancels the transmitter's LO leakage and image at its present settings; the output must be on.";
+    action.group = "generator";
     schema.actions.push_back(std::move(action));
   }
 
@@ -588,9 +596,6 @@ Value SoapyDevice::value_of_reported(Id const &id) const {
   if(id == "rf.freq_correction") {
     return freq_correction_present ? Value{freq_correction_value} : Value{};
   }
-  if(id == "rf.rssi") {
-    return rssi.has_value() ? Value{*rssi} : Value{};
-  }
   if(id == "status.receiver_fault") {
     return Value{receiver_fault};
   }
@@ -658,9 +663,12 @@ Value SoapyDevice::value_of_receiver(Receiver const &receiver, Id const &base) c
   }
   if(base == "agc.mode") {
     if(agc_libiio) {
-      return Value{agc_mode};
+      return Value{receiver.agc_mode};
     }
     return has_gain_mode ? Value{receiver.gain_mode_auto ? "slow_attack" : "manual"} : Value{};
+  }
+  if(base == "rf.rssi") {
+    return receiver.rssi.has_value() ? Value{*receiver.rssi} : Value{};
   }
   if(base == "gain") {
     return Value{receiver.gain};

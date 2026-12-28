@@ -1101,7 +1101,7 @@
       "choices": [],
       "columns": [],
       "default_value": false,
-      "description": "the transmitter on TX1; off at every open.",
+      "description": "the transmitter; off at every open.",
       "group": "generator",
       "id": "generator.output",
       "label": "Output",

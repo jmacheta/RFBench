@@ -284,15 +284,15 @@ void SoapyDevice::read_receive_controls() {
   if(xo_correction.has_value()) {
     freq_correction_value = parse_number(*xo_correction).value_or(0);
   }
-  auto const rssi_value = sdr->iio_channel_attr_read("ad9361-phy", "voltage0", "rssi");
-  rssi_present = rssi_value.has_value();
-  if(rssi_present) {
-    rssi = parse_number(*rssi_value);
-  }
-  auto const agc_setting = sdr->iio_channel_attr_read("ad9361-phy", "voltage0", "gain_control_mode");
-  agc_libiio = agc_setting.has_value();
-  if(agc_libiio) {
-    agc_mode = *agc_setting;
+  rssi_present = agc_libiio = true;
+  for(auto const &[entry_index, receiver_channel] : enumerate(stream_channels())) {
+    Receiver &receiver = receivers.at(static_cast<std::size_t>(entry_index));
+    auto const rssi = sdr->iio_channel_attr_read("ad9361-phy", phy_channel(receiver_channel), "rssi");
+    rssi_present = rssi_present && rssi.has_value();
+    receiver.rssi = rssi.has_value() ? parse_number(*rssi) : std::nullopt;
+    auto const agc = sdr->iio_channel_attr_read("ad9361-phy", phy_channel(receiver_channel), "gain_control_mode");
+    agc_libiio = agc_libiio && agc.has_value();
+    receiver.agc_mode = agc.value_or("manual");
   }
 }
 

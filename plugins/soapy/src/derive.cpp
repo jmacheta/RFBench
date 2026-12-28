@@ -105,11 +105,10 @@ Derivation SoapyDevice::derive_window(double center, double span, double rbw) co
 }
 
 // The sample rate the window needs: the device's highest rate when the window is wider than one capture — swept in LO
-// steps — except the plutosdr (driver key "PlutoSDR"), whose 8 MS/s link cannot drain a 61.44 MS/s capture (measured
-// 2026-12-12); else the smallest achievable rate at or above f_min, which holds the window and lets the smallest FFT
-// resolve the RBW, so a rate inside a range gap moves to the next range above it. With the rate's auto off, the fixed
-// rate is written whatever the span and the window never steps: a span wider than the usable band holds is coerced to
-// one capture around the same center. False with the rejection when no range holds the window.
+// steps — except the plutosdr (driver key "PlutoSDR"), whose 8 MS/s link cannot drain a 61.44 MS/s capture (measured); else the smallest achievable
+// rate at or above f_min, which holds the window and lets the smallest FFT resolve the RBW, so a rate inside a range gap moves to the next range
+// above it. With the rate's auto off, the fixed rate is written whatever the span and the window never steps: a span wider than the usable band holds
+// is coerced to one capture around the same center. False with the rejection when no range holds the window.
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the guard and the RBW rate are named at the one call
 bool SoapyDevice::derive_rate(Derivation &derived, double guard, double rbw_rate) const {
   auto const narrow_to_reach = [&](double one_capture) {
@@ -126,23 +125,20 @@ bool SoapyDevice::derive_rate(Derivation &derived, double guard, double rbw_rate
       derived.rejection = "the fixed sample rate is not usable";
       return false;
     }
-    double const max_span = std::max(0.0, (derived.rate * usable_band_fraction / 2) - guard);
     derived.stepped = tracking(); // a tracking sweep steps at any rate
-    if(!derived.stepped && derived.span > max_span) {
-      derived.span = max_span;
-      derived.span_coerced = true;
-    }
     if(derived.stepped) {
       narrow_to_reach(step_width());
-      if(double const widest = max_sweep_steps * std::max(0.0, step_width()); derived.span > widest) {
-        derived.span = widest;
-        derived.span_coerced = true;
-      }
+    }
+    double const widest =
+        derived.stepped ? max_sweep_steps * std::max(0.0, step_width()) : std::max(0.0, (derived.rate * usable_band_fraction / 2) - guard);
+    if(derived.span > widest) {
+      derived.span = widest;
+      derived.span_coerced = true;
     }
     return true;
   }
-  if(mimo && rate_bounds.has_value() && driver == "lime") {
-    rate_bounds->max = std::min(rate_bounds->max, lime_mimo_rate_hz);
+  if(mimo && rate_bounds.has_value()) {
+    rate_bounds->max = std::min(rate_bounds->max, driver == "lime" ? lime_mimo_rate_hz : plutosdr_step_rate_hz);
   }
   if(tracking() && rate_bounds.has_value()) {
     derived.stepped = true;

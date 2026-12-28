@@ -423,8 +423,9 @@ TEST_F(Soapy, ASoapyBuildsTheSchemaFromTheFakeRanges) {
   EXPECT_EQ(find_param(schema, "rf.rssi"), nullptr);
   EXPECT_EQ(find_param(schema, "rf.iq_tracking"), nullptr);
   EXPECT_EQ(find_param(schema, "agc.mode"), nullptr);
-  ASSERT_EQ(schema.actions.size(), 1U);
+  ASSERT_EQ(schema.actions.size(), 2U);
   EXPECT_EQ(schema.actions[0].id, "calibrate_rx");
+  EXPECT_EQ(schema.actions[1].id, "calibrate_tx");
   EXPECT_FALSE(schema.actions[0].cancellable);
 
   ASSERT_EQ(schema.streams.size(), 2U);
@@ -2062,12 +2063,43 @@ TEST_F(Soapy, ASoapyCalibrateRxAction) {
   // The real Lime module's getDriverKey answers its connection module's name (e.g. "FX3"), not "lime".
   fake::fake().driver_key = "FX3";
   open();
-  EXPECT_EQ(dev().schema().actions.size(), 1U);
+  EXPECT_EQ(dev().schema().actions.size(), 2U);
   fake::fake().set_pluto();
   open();
   EXPECT_TRUE(dev().schema().actions.empty());
   auto const pluto_run = dev().run("calibrate_rx", {}, probe);
   EXPECT_FALSE(pluto_run.has_value());
+}
+
+TEST_F(Soapy, ALimeTransmitsOnTheChosenChannelAndCalibratesIt) {
+  fake::fake().tx_channels = 2;
+  open("lime");
+  EXPECT_EQ(find_param(dev().schema(), "generator.channel")->choices.size(), 2U);
+  auto const early = dev().run("calibrate_tx", {}, probe);
+  ASSERT_FALSE(early.has_value());
+  EXPECT_EQ(early.error().code, Code::busy);
+  EXPECT_TRUE(fake::fake().setting_writes.empty());
+
+  auto const chosen = written({{Id{"generator.channel"}, Value{std::string{"tx2"}}}, {Id{"generator.output"}, Value{true}}});
+  EXPECT_EQ(chosen.results[1].outcome, Outcome::applied) << chosen.results[1].message;
+  EXPECT_EQ(fake::fake().tx_setup_channels, (std::vector<std::size_t>{1}));
+  EXPECT_EQ(fake::fake().tx_gain_channels, (std::set<std::size_t>{1}));
+  auto const run = dev().run("calibrate_tx", {}, probe);
+  ASSERT_TRUE(run.has_value()) << run.error().message;
+  EXPECT_EQ(fake::fake().setting_writes.back().first, "CALIBRATE_TX");
+  EXPECT_TRUE(std::get<bool>(*find(values(), "generator.output")));
+
+  // A running output does not jump to the other connector.
+  auto const back = written({{Id{"generator.channel"}, Value{std::string{"tx1"}}}});
+  EXPECT_EQ(std::get<std::string>(*find(back.changed, "generator.channel")), "tx1");
+  EXPECT_FALSE(std::get<bool>(*find(back.changed, "generator.output")));
+}
+
+TEST_F(Soapy, APlutoOpensWithEveryTransmitterAtItsLowestGain) {
+  fake::fake().set_pluto();
+  fake::fake().tx_channels = 2;
+  open("plutosdr");
+  EXPECT_EQ(fake::fake().tx_gain_channels, (std::set<std::size_t>{0, 1}));
 }
 
 // +10 dBm for the lime, +2.5 dBm for the plutosdr.
@@ -2143,6 +2175,34 @@ TEST_F(Soapy, ASoapyOffersTheReceiverChoiceItsDeviceHas) {
     }
     EXPECT_EQ(choices, expected) << driver << " " << num_channels;
   }
+}
+
+// The LibreSDR over ip:, whose second channels libiio reaches.
+TEST_F(Soapy, APlutoWithTwoReceiversControlsEachOnItsOwn) {
+  fake::fake().set_pluto();
+  fake::fake().num_channels = 2;
+  fake::fake().other_gain_elements = { "PGA" };
+  fake::fake().other_antennas = { "A_BALANCED" };
+  fake::fake().iio_present = true;
+  auto &attrs = fake::fake().iio_attrs;
+  for(std::string const channel : {"voltage0", "voltage1"}) {
+    attrs["ad9361-phy." + channel + ".gain_control_mode"] = "manual";
+    attrs["ad9361-phy." + channel + ".rssi"] = channel == "voltage0" ? "91.75 dB" : "126.00 dB";
+  }
+  open("plutosdr");
+  EXPECT_EQ(find_param(dev().schema(), "receiver")->choices.size(), 3U);
+  (void)written({{Id{"receiver"}, Value{std::string{"both"}}}});
+  EXPECT_EQ(fake::fake().setup_calls().back().channels, (std::vector<std::size_t>{0, 1}));
+  EXPECT_DOUBLE_EQ(real(values(), "rf.rssi"), 91.75);
+  EXPECT_DOUBLE_EQ(real(values(), "rx[2].rf.rssi"), 126.0);
+  auto const agc = written({{Id{"rx[2].agc.mode"}, Value{std::string{"fast_attack"}}}});
+  EXPECT_EQ(agc.results[0].outcome, Outcome::applied) << agc.results[0].message;
+  EXPECT_EQ(attrs["ad9361-phy.voltage1.gain_control_mode"], "fast_attack");
+  EXPECT_EQ(attrs["ad9361-phy.voltage0.gain_control_mode"], "manual");
+  EXPECT_EQ(std::get<std::string>(*find(values(), "agc.mode")), "manual");
+  // Both share the link.
+  (void)written({{Id{"sweep.start"}, Value{100e6}}, {Id{"sweep.stop"}, Value{200e6}}});
+  EXPECT_DOUBLE_EQ(real(values(), "rf.sample_rate"), 8e6);
 }
 
 TEST_F(Soapy, ASoapyNamesTheStreamChannelsByReceiverAndAntenna) {

@@ -107,7 +107,7 @@ public:
           iq_sum += std::complex<double>(static_cast<double>(sample.real()), static_cast<double>(sample.imag()));
         }
       }
-    } else if(frame.stream == "trace") {
+    } else if(frame.stream == "trace" && !frame.swept.has_value()) { // not a part of a stepped sweep
       ++trace_frame_count;
       if(hold_first_trace && !kept_first_trace.has_value()) {
         kept_first_trace = frame; // a copy: the frame may still be kept as the last one
@@ -1591,6 +1591,99 @@ TEST_P(PlutoHardware, APlutoSdrFindsTheHighestSustainableSampleRate) {
   }
 }
 
+// libiio reaches the second receiver over ip: only.
+TEST_P(PlutoHardware, APlutoSdrReceivesOnBothChannels) {
+  auto const schema = dev().schema();
+  if(find_param(schema, "receiver") == nullptr) {
+    EXPECT_EQ(GetParam(), "usb") << "no second receiver over ip:";
+    GTEST_SKIP() << "one receiver on this transport";
+  }
+  StartState const guard{dev(), progress, {Id{"receiver"}, Id{"agc.mode"}, Id{"gain"}, Id{"sweep.center"}, Id{"sweep.span"}}};
+  (void)written({{Id{"receiver"}, Value{std::string{"both"}}},
+                 {Id{"agc.mode"}, Value{std::string{"manual"}}},
+                 {Id{"rx[2].agc.mode"}, Value{std::string{"manual"}}},
+                 {Id{"sweep.center"}, Value{1.7e9}}});
+  for(double const rate : {1e6, 2.5e6, 5e6, 8e6}) {
+    (void)written({{Id{"rf.sample_rate"}, Value{rate}}});
+    CountingSink sink;
+    sink.expect_iq_channels(2);
+    sink.skip_first(200ms);
+    sink.deadline(std::chrono::steady_clock::now() + 9s);
+    auto const result = dev().acquire(sink);
+    EXPECT_TRUE(result.has_value()) << (result.has_value() ? "" : result.error().message);
+    double const measured = static_cast<double>(sink.iq_samples()) / sink.counted_seconds();
+    std::println("[pluto both] {:.2f} MS/s: received {:.3f} MS/s per channel, {} gaps", rate / 1e6, measured / 1e6, sink.gaps());
+    EXPECT_EQ(sink.iq_channel_violations(), 0U);
+    EXPECT_GE(measured, 0.98 * rate);
+    EXPECT_EQ(sink.gaps(), 0U);
+  }
+  (void)written({{Id{"rf.sample_rate.auto"}, Value{true}}, {Id{"sweep.span"}, Value{2e6}}});
+  auto const floors = [this](double first_db, double second_db) {
+    (void)written({{Id{"gain"}, Value{first_db}}, {Id{"rx[2].gain"}, Value{second_db}}});
+    auto const frame = one_trace(dev());
+    EXPECT_TRUE(frame.has_value() && frame->channels.size() == 2);
+    return frame.has_value() && frame->channels.size() == 2 ? std::pair{floor_of(*frame, 0), floor_of(*frame, 1)} : std::pair{0.0, 0.0};
+  };
+  auto const low = floors(30, 30);
+  auto const second_up = floors(30, 60);
+  auto const first_up = floors(60, 30);
+  std::println("[pluto both] floors 30/30 dB {:.1f}/{:.1f}, 30/60 dB {:.1f}/{:.1f}, 60/30 dB {:.1f}/{:.1f} dBFS", low.first, low.second,
+               second_up.first, second_up.second, first_up.first, first_up.second);
+  EXPECT_GT(second_up.second, low.second + 6);
+  EXPECT_NEAR(second_up.first, low.first, 3);
+  EXPECT_GT(first_up.first, low.first + 6);
+  EXPECT_NEAR(first_up.second, low.second, 3);
+
+  (void)written({{Id{"sweep.start"}, Value{1.7e9}}, {Id{"sweep.stop"}, Value{1.75e9}}, {Id{"rbw"}, Value{100e3}}});
+  auto const begin = std::chrono::steady_clock::now();
+  auto const swept = one_trace(dev());
+  ASSERT_TRUE(swept.has_value() && swept->channels.size() == 2);
+  std::println("[pluto both] a 50 MHz sweep in {:.2f} s", std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count());
+  (void)written({{Id{"receiver"}, Value{std::string{"rx2"}}}});
+  EXPECT_DOUBLE_EQ(real(*dev().read(std::vector<Id>{"gain"}, progress), "gain"), 30);
+  EXPECT_TRUE(one_trace(dev()).has_value());
+  (void)written({{Id{"receiver"}, Value{std::string{"rx1"}}}});
+  EXPECT_DOUBLE_EQ(real(*dev().read(std::vector<Id>{"gain"}, progress), "gain"), 60);
+  EXPECT_TRUE(one_trace(dev()).has_value());
+}
+
+// Heard by the second receiver inside the chip: nothing is connected.
+TEST_P(PlutoHardware, APlutoSdrTransmitsOnItsSecondChannel) {
+  if(find_param(dev().schema(), "generator.channel") == nullptr) {
+    EXPECT_EQ(GetParam(), "usb") << "no second transmitter over ip:";
+    GTEST_SKIP() << "one transmitter on this transport";
+  }
+  StartState const guard{dev(), progress, {Id{"receiver"}, Id{"agc.mode"}, Id{"gain"}, Id{"sweep.center"}, Id{"sweep.span"}}};
+  (void)written({{Id{"receiver"}, Value{std::string{"rx2"}}},
+                 {Id{"agc.mode"}, Value{std::string{"manual"}}},
+                 {Id{"gain"}, Value{50.0}},
+                 {Id{"sweep.center"}, Value{1.7e9}},
+                 {Id{"sweep.span"}, Value{span_for_rate(2e6)}},
+                 {Id{"generator.channel"}, Value{std::string{"tx2"}}},
+                 {Id{"generator.frequency"}, Value{1.7e9}},
+                 {Id{"generator.gain.pga"}, Value{60.0}}});
+  auto const level = [this] {
+    CountingSink sink;
+    sink.stop_after_trace_frames(20);
+    sink.deadline(std::chrono::steady_clock::now() + 20s);
+    EXPECT_TRUE(dev().acquire(sink).has_value());
+    return sink.last_trace().has_value() ? peak_of(*sink.last_trace(), 0) : Peak{};
+  };
+  auto const before = level();
+  EXPECT_EQ(written({{Id{"generator.output"}, Value{true}}}).results[0].outcome, Outcome::applied);
+  auto const during = level();
+  auto const values = dev().read(std::vector<Id>{"generator.fault", "generator.underruns"}, progress);
+  EXPECT_EQ(std::get<std::string>(values->at(0).second), "");
+  auto const count = std::get<std::int64_t>(values->at(1).second);
+  EXPECT_NE(written({{Id{"generator.output"}, Value{false}}}).results[0].outcome, Outcome::rejected);
+  auto const after = level();
+  std::println("[pluto tx2] {:.1f} dBFS off, {:.1f} dBFS at {:.4f} MHz on, {:.1f} dBFS off again, {} underruns", before.level, during.level,
+               during.hz / 1e6, after.level, count);
+  EXPECT_GT(during.level, before.level + 15);
+  EXPECT_NEAR(during.hz, 1.7e9, 10e3); // one point
+  EXPECT_LT(after.level, during.level - 15);
+}
+
 TEST_P(PlutoHardware, APlutoSdrTraceFrameAtOneHundredMHz) {
   written({{Id{"sweep.center"}, Value{100e6}}, {Id{"sweep.span"}, Value{2e6}}});
   CountingSink sink;
@@ -1844,15 +1937,15 @@ protected:
       (void)dev().write({{Id{"generator.output"}, Value{false}}}, progress); // NOLINT(bugprone-unused-return-value): the reads below say what holds
       EXPECT_FALSE(output_is_on());
       if(switched_on) {
-        expect_tx_muted(*chip);
+        expect_tx_muted(*chip, transmitter);
       }
     }
     SoapyHardware::TearDown();
   }
   // The PAD at its lowest, the IAMP at the lowest the TX filter's calibration leaves it.
-  static void expect_tx_muted(Soapy &sdr) {
-    EXPECT_NEAR(sdr.get_gain(soapysdr_tx, 0, "PAD"), 0.0, 0.1);
-    EXPECT_LE(sdr.get_gain(soapysdr_tx, 0, "IAMP"), -6.0);
+  static void expect_tx_muted(Soapy &sdr, std::size_t channel = 0) {
+    EXPECT_NEAR(sdr.get_gain(soapysdr_tx, channel, "PAD"), 0.0, 0.1);
+    EXPECT_LE(sdr.get_gain(soapysdr_tx, channel, "IAMP"), -6.0);
   }
   Value one(std::string_view id) {
     auto const back = dev().read(std::vector<Id>{Id{id}}, progress);
@@ -1923,6 +2016,7 @@ protected:
   void window_at(double center_hz) { write_all({{Id{"sweep.center"}, Value{center_hz}}, {Id{"sweep.span"}, Value{span_for_rate(2e6)}}}); }
 
   bool switched_on = false;
+  std::size_t transmitter = 0; // the channel switched on last
 };
 
 TEST_F(LimeTransmit, TheOutputSwitchesOnAndOffAndTheChipFollows) {
@@ -1988,6 +2082,35 @@ TEST_F(LimeTransmit, EveryControlReadsBackWhileTheOutputIsOn) {
   Frame const frame = trace(); // the receiver still delivers
   EXPECT_FALSE(frame.channels.empty());
   expect_no_fault();
+}
+
+// Heard by the second receiver inside the box: nothing is connected.
+TEST_F(LimeTransmit, TheSecondTransmitterSendsAndIsCalibrated) {
+  write_all({{Id{"receiver"}, Value{std::string{"rx2"}}}, {Id{"antenna"}, Value{std::string{"lnaw"}}}, {Id{"gain"}, Value{50.0}}});
+  window_at(1.7e9);
+  write_all({{Id{"rbw"}, Value{1e3}}});
+  double const carrier = 1.7e9;
+  transmitter = 1;
+  write_all({{Id{"generator.channel"}, Value{std::string{"tx2"}}},
+             {Id{"generator.antenna"}, Value{std::string{"band1"}}},
+             {Id{"generator.offset"}, Value{100e3}},
+             {Id{"generator.frequency"}, Value{carrier}},
+             {Id{"generator.gain.pad"}, Value{52.0}}});
+  double const before = level_at(trace(), carrier);
+  switch_on();
+  Frame const plain = trace();
+  auto const run = dev().run("calibrate_tx", {}, progress);
+  EXPECT_TRUE(run.has_value()) << (run.has_value() ? "" : run.error().message);
+  expect_no_fault();
+  Frame const calibrated = trace();
+  std::println("[lime tx2] {:.1f} dBFS off, {:.1f} on; carrier/LO/image {:.1f}/{:.1f}/{:.1f} dBFS, calibrated {:.1f}/{:.1f}/{:.1f}", before,
+               level_at(plain, carrier), level_at(plain, carrier), level_at(plain, carrier - 100e3), level_at(plain, carrier - 200e3),
+               level_at(calibrated, carrier), level_at(calibrated, carrier - 100e3), level_at(calibrated, carrier - 200e3));
+  EXPECT_GT(level_at(plain, carrier), before + 15);
+  EXPECT_NEAR(level_at(calibrated, carrier), level_at(plain, carrier), 6);
+  write_all({{Id{"generator.channel"}, Value{std::string{"tx1"}}}});
+  EXPECT_FALSE(output_is_on()) << "a running output changed its connector";
+  EXPECT_NEAR(chip->get_gain(soapysdr_tx, 1, "PAD"), 0.0, 0.1);
 }
 
 // The chip's receiver takes the transmitter's synthesizer while both LOs are equal.

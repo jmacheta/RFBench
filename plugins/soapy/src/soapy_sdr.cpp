@@ -1,10 +1,16 @@
 #include <SoapySDR/Constants.h>
 #include <SoapySDR/Device.hpp>
 #include <SoapySDR/Errors.h>
+#include <SoapySDR/Modules.hpp>
+#include <SoapySDR/Registry.hpp>
 #include <SoapySDR/Types.hpp>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
+#include <cerrno>
+#include <charconv>
 #include <cmath>
 #include <complex>
 #include <exception>
@@ -12,6 +18,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -25,6 +32,18 @@ namespace {
 using namespace rfbench::device;
 
 constexpr double lime_dead_hz = 1200e6;
+
+constexpr char const *phy = "ad9361-phy";
+constexpr double transmit_attenuation_db = 89; // the largest; the module counts its TX gain up from it
+
+// "73.000000 dB"
+std::optional<double> leading_number(std::optional<std::string> const &text) {
+  double number = 0;
+  if(!text.has_value() || std::from_chars(text->data(), text->data() + text->size(), number).ec != std::errc{}) {
+    return std::nullopt;
+  }
+  return number;
+}
 
 // The plutosdr module holds its libiio context in a file-static that the first make creates and the first destructor
 // destroys, so a second open plutosdr would dangle: it is refused.
@@ -75,12 +94,22 @@ public:
     // Not over USB: a second context there resets the pipes of the module's own.
     if(plutosdr && uri.has_value() && uri->starts_with("ip:")) {
       iio = IioAccess::open(*uri);
+      if(iio.has_value()) {
+        second_receiver = iio->stream(false, {1}) != nullptr && iio->has_channel(phy, "voltage1", false);
+        second_transmitter = iio->stream(true, {1}) != nullptr && iio->has_channel(phy, "voltage1", true);
+      }
     }
   }
   ~SoapySdr() override {
+    own_receive.reset();
+    own_transmit.reset();
     if(device != nullptr) {
       try {
-        SoapySDR::Device::unmake(device);
+        if(plutosdr) {
+          delete device; // NOLINT(cppcoreguidelines-owning-memory): make_plutosdr() passed SoapySDR's own table by
+        } else {
+          SoapySDR::Device::unmake(device);
+        }
       } catch(...) { // NOLINT(bugprone-empty-catch): no exception crosses the plugin boundary; the device is gone anyway
       }
       device = nullptr;
@@ -97,7 +126,11 @@ public:
   std::string driver_key() override { return device->getDriverKey(); }
   std::string hardware_key() override { return device->getHardwareKey(); }
   std::map<std::string, std::string> hardware_info() override { return device->getHardwareInfo(); }
-  std::size_t num_channels(int direction) override { return device->getNumChannels(direction); }
+  // The plutosdr module knows one channel of each direction, whatever the unit's firmware has.
+  std::size_t num_channels(int direction) override {
+    bool const second = direction == SOAPY_SDR_RX ? second_receiver : second_transmitter;
+    return second ? 2 : device->getNumChannels(direction);
+  }
 
   SoapyRangeList frequency_range(int direction, std::size_t channel) override {
     return to_soapy_ranges(device->getFrequencyRange(direction, channel));
@@ -155,19 +188,30 @@ public:
   }
   double get_sample_rate(int direction, std::size_t channel) override { return device->getSampleRate(direction, channel); }
   device::Result<void> set_sample_rate(int direction, std::size_t channel, double rate_hz) override {
-    return call([&] { device->setSampleRate(direction, channel, rate_hz); }, "setSampleRate");
+    // Every write on the plutosdr takes 1 to 4 s, and one sets both directions and channels.
+    if(plutosdr && rate_hz == written_rate_hz && std::abs(device->getSampleRate(direction, 0) - rate_hz) < 1) {
+      return {};
+    }
+    auto const set = call([&] { device->setSampleRate(direction, channel, rate_hz); }, "setSampleRate");
+    written_rate_hz = set.has_value() ? rate_hz : 0;
+    if(set.has_value() && direction == SOAPY_SDR_RX && own_receive && own_receive->running() && own_length == 0) {
+      return start_own_receive(); // its buffers last as long at the new rate
+    }
+    return set;
   }
   double get_bandwidth(int direction, std::size_t channel) override { return device->getBandwidth(direction, channel); }
   device::Result<void> set_bandwidth(int direction, std::size_t channel, double bandwidth_hz) override {
     return call([&] { device->setBandwidth(direction, channel, bandwidth_hz); }, "setBandwidth");
   }
-  double get_gain(int direction, std::size_t channel) override { return device->getGain(direction, channel); }
+  double get_gain(int direction, std::size_t channel) override { return is_own(channel) ? own_gain(direction) : device->getGain(direction, channel); }
   device::Result<void> set_gain(int direction, std::size_t channel, double gain_db) override {
-    return call([&] { device->setGain(direction, channel, gain_db); }, "setGain");
+    return is_own(channel) ? set_own_gain(direction, gain_db) : call([&] { device->setGain(direction, channel, gain_db); }, "setGain");
   }
-  double get_gain(int direction, std::size_t channel, std::string const &element) override { return device->getGain(direction, channel, element); }
+  double get_gain(int direction, std::size_t channel, std::string const &element) override {
+    return is_own(channel) ? own_gain(direction) : device->getGain(direction, channel, element);
+  }
   device::Result<void> set_gain(int direction, std::size_t channel, std::string const &element, double gain_db) override {
-    return call([&] { device->setGain(direction, channel, element, gain_db); }, "setGain");
+    return is_own(channel) ? set_own_gain(direction, gain_db) : call([&] { device->setGain(direction, channel, element, gain_db); }, "setGain");
   }
   std::string get_antenna(int direction, std::size_t channel) override { return device->getAntenna(direction, channel); }
   device::Result<void> set_antenna(int direction, std::size_t channel, std::string const &name) override {
@@ -326,6 +370,9 @@ public:
   // skipCal: SoapyLMS7 otherwise calibrates in activateStream, over the chip's internal TX loopback.
   device::Result<void *> setup_stream(int direction, std::string const &format, std::vector<std::size_t> const &channels,
                                       std::map<std::string, std::string> const &kwargs) override {
+    if(plutosdr && channels != std::vector<std::size_t>{0}) {
+      return setup_own_stream(direction, format, channels, kwargs);
+    }
     try {
       SoapySDR::Kwargs args;
       for(auto const &[key, value] : kwargs) {
@@ -344,6 +391,12 @@ public:
   }
   // A throw in the destructor, which deactivates too, would end the process.
   device::Result<void> activate_stream(void *stream) override {
+    if(stream == own_receive.get() && stream != nullptr) {
+      return start_own_receive();
+    }
+    if(stream == own_transmit.get() && stream != nullptr) {
+      return start_own_transmit();
+    }
     try {
       int const result = device->activateStream(static_cast<SoapySDR::Stream *>(stream), 0, 0, 0);
       if(result != 0) {
@@ -356,6 +409,10 @@ public:
     }
   }
   device::Result<void> deactivate_stream(void *stream) override {
+    if(IioStream *const own = own_of(stream); own != nullptr) {
+      own->stop();
+      return {};
+    }
     try {
       int const result = device->deactivateStream(static_cast<SoapySDR::Stream *>(stream), 0, 0);
       if(result != 0) {
@@ -370,12 +427,18 @@ public:
   }
   // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the two pointer parameters are the stream handle and the buffer list; the interface of soapy_api.hpp fixes them and every call names them
   StreamRead read_stream(void *stream, void *const *buffs, std::size_t num_elems, long timeout_us) override {
+    if(IioStream *const own = own_of(stream); own != nullptr) {
+      return StreamRead{.result = stream_code(own->read(buffs, num_elems, own_cs16)), .flags = 0, .time_ns = 0};
+    }
     int flags = 0;
     long long time_ns = 0;
     int const result = device->readStream(static_cast<SoapySDR::Stream *>(stream), buffs, num_elems, flags, time_ns, timeout_us);
     return StreamRead{.result = static_cast<long>(result), .flags = flags, .time_ns = time_ns};
   }
   long write_stream(void *stream, void const *const *buffs, std::size_t num_elems, long timeout_us) override {
+    if(IioStream *const own = own_of(stream); own != nullptr) {
+      return stream_code(own->write(buffs, num_elems));
+    }
     try {
       int flags = 0;
       return device->writeStream(static_cast<SoapySDR::Stream *>(stream), buffs, num_elems, flags, 0, timeout_us);
@@ -392,12 +455,98 @@ public:
     }
   }
   void close_stream(void *stream) override {
+    if(stream != nullptr && stream == own_receive.get()) {
+      own_receive.reset();
+      power_lo(receive_lo, false);
+      return;
+    }
+    if(stream != nullptr && stream == own_transmit.get()) {
+      own_transmit.reset();
+      power_lo(transmit_lo, false);
+      return;
+    }
     // closeStream throws in a driver that lost the stream, and the device destructor calls this; nothing escapes.
     // NOLINTNEXTLINE(bugprone-unused-return-value): a failed close has no caller to report to; the device is unmake'd right after
     (void)call([&] { device->closeStream(static_cast<SoapySDR::Stream *>(stream)); }, "closeStream");
   }
 
 private:
+  static constexpr char const *receive_lo = "altvoltage0";
+  static constexpr char const *transmit_lo = "altvoltage1";
+  // As the module does around a stream.
+  bool power_lo(char const *channel, bool powered) {
+    return iio.has_value() && iio->channel_attr_write(phy, channel, "powerdown", powered ? "0" : "1", true);
+  }
+
+  // The second channel of a plutosdr, which only libiio reaches; frequency, rate and bandwidth are common to both.
+  [[nodiscard]] bool is_own(std::size_t channel) const { return plutosdr && channel == 1; }
+  [[nodiscard]] double own_gain(int direction) const {
+    bool const output = direction == SOAPY_SDR_TX;
+    if(!iio.has_value()) {
+      return 0;
+    }
+    double const read = leading_number(iio->channel_attr_read(phy, "voltage1", "hardwaregain", output)).value_or(0);
+    return output ? read + transmit_attenuation_db : read; // the module counts the attenuation from its largest
+  }
+  device::Result<void> set_own_gain(int direction, double gain_db) {
+    bool const output = direction == SOAPY_SDR_TX;
+    std::string const text = std::to_string(output ? gain_db - transmit_attenuation_db : gain_db);
+    if(!iio.has_value() || !iio->channel_attr_write(phy, "voltage1", "hardwaregain", text, output)) {
+      return failed("the AD9361 refuses the gain " + text + " dB of its second channel");
+    }
+    return {};
+  }
+
+  [[nodiscard]] IioStream *own_of(void const *stream) const {
+    for(auto const *own : {&own_receive, &own_transmit}) {
+      if(stream != nullptr && stream == own->get()) {
+        return own->get();
+      }
+    }
+    return nullptr;
+  }
+  static long stream_code(long result) {
+    if(result >= 0) {
+      return result;
+    }
+    return result == -ETIMEDOUT || result == -EAGAIN ? SOAPY_SDR_TIMEOUT : SOAPY_SDR_STREAM_ERROR;
+  }
+  static std::unexpected<Error> failed(std::string const &message) {
+    return std::unexpected{Error{.code = Code::device_error, .message = "soapy: " + message, .id = ""}};
+  }
+
+  device::Result<void *> setup_own_stream(int direction, std::string const &format, std::vector<std::size_t> const &channels,
+                                          std::map<std::string, std::string> const &kwargs) {
+    bool const output = direction == SOAPY_SDR_TX;
+    auto made = iio.has_value() ? iio->stream(output, channels) : nullptr;
+    if(made == nullptr) {
+      return failed("the PlutoSDR has no second channel over this connection");
+    }
+    auto &slot = output ? own_transmit : own_receive;
+    slot = std::move(made);
+    if(!output) {
+      auto const length = kwargs.find("bufflen");
+      own_length = length == kwargs.end() ? 0 : std::stoul(length->second);
+      own_cs16 = format == "CS16";
+    }
+    return static_cast<void *>(slot.get());
+  }
+  device::Result<void> start_own_receive() {
+    constexpr double buffers_per_second = 100;
+    constexpr std::size_t shortest = 4096;
+    double const rate = device->getSampleRate(SOAPY_SDR_RX, 0);
+    std::size_t const usual = std::bit_ceil(std::max(shortest, static_cast<std::size_t>(rate / buffers_per_second)));
+    return power_lo(receive_lo, true) && own_receive->start(own_length == 0 ? usual : own_length) ? device::Result<void>{}
+                                                                                                  : failed("cannot start the second receiver");
+  }
+  device::Result<void> start_own_transmit() {
+    constexpr std::size_t length = 16384;
+    if(!power_lo(transmit_lo, true) || !own_transmit->start(length)) {
+      return failed("cannot start the second transmitter");
+    }
+    return {};
+  }
+
   // Ends the digital shift LimeSuite left on in a receive channel of the LimeSDR.
   void clear_shift(std::size_t channel) {
     if(device->getFrequency(SOAPY_SDR_RX, channel, "BB") != 0) {
@@ -412,7 +561,23 @@ private:
   double pair_hz = 0;                               // the frequency channel 1 was given with channel 0
   std::array<bool, 2> holds_frequency{true, false}; // whether LimeSuite holds one for the receive channel; it tunes the first at make
   std::optional<IioAccess> iio;                     // empty over USB and for the LimeSDR
+  double written_rate_hz = 0;
+  bool second_receiver = false; // of a plutosdr
+  bool second_transmitter = false;
+  std::unique_ptr<IioStream> own_receive; // both end before `iio`
+  std::unique_ptr<IioStream> own_transmit;
+  std::size_t own_length = 0; // of the receive buffers in samples; 0: by the rate
+  bool own_cs16 = false;
 };
+
+// SoapySDR's own make replaces the URI with that of the first unit the module ever found, whose list it keeps: a LibreSDR on
+// both transports was opened over USB whichever was asked for.
+SoapySDR::Device *make_plutosdr(SoapySDR::Kwargs const &args) {
+  SoapySDR::loadModules();
+  auto const makers = SoapySDR::Registry::listMakeFunctions();
+  auto const maker = makers.find("plutosdr");
+  return maker == makers.end() ? nullptr : maker->second(args);
+}
 
 } // namespace
 
@@ -437,7 +602,7 @@ device::Result<std::unique_ptr<Soapy>> make_soapy_sdr(std::string const &driver,
   SoapySDR::Device *device = nullptr;
   try {
     std::scoped_lock const lock{enumeration_mutex()}; // make enumerates too
-    device = SoapySDR::Device::make(args);
+    device = pluto ? make_plutosdr(args) : SoapySDR::Device::make(args);
   } catch(std::exception const &failure) {
     if(pluto) {
       --plutosdr_sessions();

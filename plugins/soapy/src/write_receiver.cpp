@@ -258,13 +258,14 @@ WriteResult SoapyDevice::write_iq_tracking(Value const &value, WriteState &state
 // Over ip: libiio's gain_control_mode has all four choices, over usb the module has two.
 WriteResult SoapyDevice::write_agc_mode(Control const &control, Value const &value) {
   auto const &wanted = std::get<std::string>(value);
+  std::size_t const channel_index = stream_channels()[control.slot];
   if(agc_libiio) {
-    if(auto const written = sdr->iio_channel_attr_write("ad9361-phy", "voltage0", "gain_control_mode", wanted); !written.has_value()) {
+    if(auto const written = sdr->iio_channel_attr_write("ad9361-phy", phy_channel(channel_index), "gain_control_mode", wanted);
+       !written.has_value()) {
       return rejected(control.id, written.error().message);
     }
-    agc_mode = sdr->iio_channel_attr_read("ad9361-phy", "voltage0", "gain_control_mode").value_or(wanted);
+    receivers.at(control.slot).agc_mode = sdr->iio_channel_attr_read("ad9361-phy", phy_channel(channel_index), "gain_control_mode").value_or(wanted);
   } else {
-    std::size_t const channel_index = stream_channels()[control.slot];
     if(auto const set = sdr->set_gain_mode(soapysdr_rx, channel_index, wanted == "slow_attack"); !set.has_value()) {
       return rejected(control.id, set.error().message);
     }

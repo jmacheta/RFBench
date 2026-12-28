@@ -11,6 +11,18 @@
       "prompt": "",
       "results": [],
       "tag": ""
+    },
+    {
+      "arguments": [],
+      "cancellable": false,
+      "description": "cancels the transmitter's LO leakage and image at its present settings; the output must be on.",
+      "group": "generator",
+      "id": "calibrate_tx",
+      "label": "Calibrate TX",
+      "long_running": false,
+      "prompt": "",
+      "results": [],
+      "tag": ""
     }
   ],
   "device_label": "LimeSDR-USB 0009070602503135",
@@ -1309,7 +1321,7 @@
       "choices": [],
       "columns": [],
       "default_value": false,
-      "description": "the transmitter on TX1; off at every open.",
+      "description": "the transmitter; off at every open.",
       "group": "generator",
       "id": "generator.output",
       "label": "Output",
@@ -1336,6 +1348,34 @@
       "shapes_data": true,
       "tag": "",
       "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "tx1",
+          "label": "TX1",
+          "tag_value": ""
+        },
+        {
+          "id": "tx2",
+          "label": "TX2",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "description": "the TX channel the output uses.",
+      "group": "generator",
+      "id": "generator.channel",
+      "label": "Transmitter",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "",
+      "type": "choice",
       "unit": ""
     },
     {

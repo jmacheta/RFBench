@@ -1,6 +1,6 @@
 # Plugin `soapy`: SDRs over SoapySDR: a receiver and a generator
 
-An SDR receiver analyzer with a generator on TX channel 0 over the SoapySDR 0.8.1 C++ API. Supported drivers: `lime`
+An SDR receiver analyzer with a generator on one TX channel over the SoapySDR 0.8.1 C++ API. Supported drivers: `lime`
 (LimeSDR-USB, LimeSuite 23.11) and `plutosdr` (SoapyPlutoSDR 0.2.2, libiio 0.26; LibreSDR with an AD9363 and
 Pluto-compatible firmware, §6). The plugin is built only where CMake finds SoapySDR.
 The release archives bring SoapySDR and both modules. On Windows their LimeSuite reaches the LimeSDR-USB through libusb and WinUSB, as Cypress does not
@@ -73,7 +73,8 @@ A fixed `rf.sample_rate` above is written as asked.
 and runs it in `activateStream` unless the stream was set up with `skipCal=true`, which the plugin always does; the cost
 is no automatic DC/IQ correction (a DC spike at center). `calibrate_rx` (Lime only) runs `CALIBRATE_RX` on the stream's
 channels with the bandwidth clamped to 2.5–120 MHz; it runs over the chip's internal loopback (nothing emitted,
-unverified on the bench, which never runs it). It is refused while the output is on. The LibreSDR's `calib_mode` is not
+unverified on the bench, which never runs it). It is refused while the output is on. `calibrate_tx` (Lime only) does the
+same for the transmitter's LO leakage and image at its present frequency and gain, so it needs the output on. The LibreSDR's `calib_mode` is not
 offered (unverified); the module has no calibration code.
 
 ### 2c. Open and close
@@ -95,7 +96,7 @@ One RX stream is delivered as two:
   window `Grid{start, stop, P}`; zero span delivers the envelope against time (§3b step 7). At most 30 frames/s of
   stream time.
 
-**Two receivers** (LimeSDR `receiver` = `both`): the stream carries `rx[1]`/`rx[2]` and `trace[1]`/`trace[2]` on one
+**Two receivers** (`receiver` = `both`; the LibreSDR over `ip:` only, §6f): the stream carries `rx[1]`/`rx[2]` and `trace[1]`/`trace[2]` on one
 grid, sharing LO, rate, bandwidth and `detector`/`trace` settings (`trace[2].*` read-only). Gain, gain elements, antenna,
 AGC, DC offset and IQ balance are per channel (`rx[2].` ids, labels `RX1`/`RX2`); values written are remembered per
 channel and rewritten when the stream returns to it. Channels are labelled by receiver and antenna (`RX2 · LNAL`). A
@@ -142,7 +143,7 @@ bandwidth result while their autos are on. One derivation per write:
 4. **Rate and bandwidth.** `f_min = max(2(span + guard)/0.8, 256·rbw/ENBW)` (plutosdr: the RBW term stops at 8 MS/s);
    the smallest achievable rate ≥ min(f_min, max). Bandwidth: smallest achievable ≥ rate (plutosdr's discrete list);
    a filter that will not tune is retried 1.2× wider. **With `rf.sample_rate.auto` off** the fixed rate is used, the span
-   is coerced to `0.4·rate − guard` and there is no stepped sweep; a plutosdr rate above 8 MS/s corrupts the stream.
+   is coerced to `0.4·rate − guard` and there is no stepped sweep; a plutosdr rate the link cannot carry loses samples (section 5).
    With `rf.bandwidth.auto` off the fixed filter is used, not constraining window or rate. Writing a rate or bandwidth
    turns its auto off.
 5. **FFT size** N = power of two nearest `ENBW·rate/rbw` (256–16384); the resolved RBW = ENBW·rate/N is read back. ENBW:
@@ -190,19 +191,19 @@ tags. `shapes_data`: window, trace settings, gain, antenna, receive chain, `rece
 | `rf.freq_correction` | real | libiio `xo_correction`, not ppm: reads 4e7, accepts only ±2 around it; runtime only | | plutosdr `ip:` |
 | `rf.rssi` | read only | the device's own unit, uncalibrated | | plutosdr `ip:` |
 | `gain`, `gain.<element>`, `antenna` | dB, dB, choice | per device; element ids lowercased, clashes suffixed | | both |
-| `rx[2].*`, `trace[2].*` | | only with both receivers | | Lime |
+| `rx[2].*`, `trace[2].*` | | only with both receivers | | Lime, plutosdr `ip:` |
 | `trace.fft_size`, `trace.window` | int read only, choice | `rectangle` (default), `hann`, `blackman_harris` | | both |
 | `max_input_level` | dBm, read only | 10 (LimeSDR data sheet), 2.5 (AD9361 absolute maximum) | `device.max_input_level` | both |
 | `status.*`, `info.*` | read only | sensors the device lists (`temperature`, `clock_locked`, `lo_locked`, xadc voltages, `receiver_fault`), driver/hardware/serial/name, `info.hw_serial`, `.fw_version` | | per device |
 | streams `iq`, `trace` | | | | both |
-| action `calibrate_rx` | not cancellable, no result | §2b | | Lime |
+| actions `calibrate_rx`, `calibrate_tx` | not cancellable, no result | §2b | | Lime |
 
 Groups: `input` (`receiver`, `antenna`), `frequency`, `bandwidth` (rate, bandwidth, oversampling, gfir, trace),
 `amplitude` (gain, AGC), `status` (shown in Setup), `generator`. On the LimeSDR-USB `info.serial` is the
 `boardSerialNumber`. `rf.sample_rate` writes need no stream rebuild.
 
 **Not offered:** LimeSDR test signals, chip config files, register access, GPIO, hardware time; LibreSDR FIR
-decimation, other antenna ports, loopback/BIST, external clock, the second RX channel (the module reports one).
+decimation, other antenna ports, loopback/BIST, external clock, its second channels over `usb:`.
 
 ## 4a. Generator
 
@@ -212,6 +213,7 @@ once. No level in dBm (no absolute calibration).
 | Parameter | Meaning |
 | --- | --- |
 | `generator.output` | off at every open; applied last in a write |
+| `generator.channel` | `tx1`, `tx2`; writing another one switches the output off |
 | `generator.tracking` | follows the receiver's sweep; frequency, offset and waveform do not apply |
 | `generator.frequency`, `.offset` | carrier = TX LO + offset (default 100 kHz, so LO leakage stands apart) |
 | `generator.digital_level` | peak against full scale, −90…0 dBFS, default −6 |
@@ -249,8 +251,9 @@ stops. Levels are dBFS; a device's gain is the difference to a stored through ([
   `RF` component (not below 30 MHz), with one it takes the other's away and clears the shifts. Filters of 30–34 MHz sometimes fail to tune (CGEN).
 - LimeSuite does not tune the receive LO to exactly 1200 MHz, its own start value: no error, no lock, the old frequency. The
   wrapper asks for 1 Hz more, also at open. No other such value on a 5 MHz grid from 30 MHz to 3.8 GHz; the TX has none.
-- LibreSDR: 8 MS/s asked delivers 7.4–7.9 (device-limited, same over USB and Ethernet, CF32 = CS16); stepped sweeps keep
-  8 MS/s as each step reads one block. TX drop-outs: ~0–1 % at 3 MS/s over USB, much worse above; 2.5 MS/s nearly clean.
+- LibreSDR, one receiver, CF32 = CS16: 6 MS/s without a gap over USB (8 asked delivers 7.4), 20 MS/s over Ethernet (25
+  asked delivers 23.4–24); both receivers over Ethernet 8 MS/s each. Stepped sweeps take 8 MS/s as each step reads
+  one block. TX drop-outs: ~0–1 % at 3 MS/s over USB, much worse above; 2.5 MS/s nearly clean.
   Tracking through 25 dB: per-point deviation ~0.02–0.08 dB over 5 min.
 
 ## 6. The `plutosdr` driver (LibreSDR)
@@ -263,6 +266,10 @@ Everything above holds; only the differences follow.
   Discovery lists the unit once per transport (label names it; no serial, no `name`).
 - The first enumeration takes ~1.6 s (USB scan after a 500 ms sleep, network scan); the module caches results for the
   process, so an unplugged unit stays listed until restart. Enumeration never calls `make`.
+- SoapySDR's own `make` would replace the URI with that of the first unit the module ever found, so a unit on both transports
+  opened over USB whichever was asked for: the plugin calls the module's factory itself.
+- A write of the sample rate takes 0.8 to 4.4 s, also of the one it has: the plugin leaves out a repeated one. It sets both
+  directions and both channels.
 - **One plutosdr device per process**: the module keeps one static libiio context; a second open is `busy`.
 
 ### 6b. Schema from the device's ranges
@@ -284,6 +291,12 @@ The module reads CS16 (12-bit, full scale 2048) and converts; the plugin convert
 keeps `CF32`. The module never reports overflow and sets no stream time, so losses are found by the host clock only.
 
 ### 6f. libiio attribute access
+
+**Second channels.** The module knows one receiver and one transmitter, but the LibreSDR's firmware runs the AD9361 with
+two of each (four converter channels on `cf-ad9361-lpc` and `cf-ad9361-dds-core-lpc`). Over `ip:` the plugin streams RX2,
+both receivers and TX2 itself through its own libiio context, and sets gain, AGC and RSSI on `voltage1`; LO, rate and
+bandwidth are common to both channels. TX2 keeps its gain from the unit's start (−10 dB) until something lowers it: the
+open sets both transmitters to their lowest.
 
 The module's settings calls are empty, so `agc.mode` (all four), `xo_correction`, RSSI and `ensm_mode` use the plugin's
 own libiio context, resolved by `dlopen` (no libiio development package needed; a missing symbol or context only removes
