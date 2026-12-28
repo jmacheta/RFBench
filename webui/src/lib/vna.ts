@@ -53,7 +53,7 @@ export function shownChannels(settings: Record<string, JsonValue>, channels: str
 export function viewFits(view: string, channel: string): boolean {
   const reflection = view === "vna_smith" || view === "vna_vswr" || view === "vna_returnloss";
   const single = reflection || view === "vna_magphase" || view === "vna_polar";
-  return channel === all_channels ? !single : !(reflection && isTransmission(channel));
+  return channel === all_channels ? !single && view !== "vna_trend" : !(reflection && isTransmission(channel));
 }
 
 /** The `channel` setting, else what the view is made for. */

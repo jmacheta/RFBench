@@ -132,7 +132,9 @@
     }
   }
 
-  const csvTile = $derived(tile.view === "trace" || tile.view.startsWith("iq_") || isVna);
+  // A fresh view sets it before the old one takes its own back.
+  let viewTools = $state.raw<TileTools | null>(null);
+  const csvTile = $derived(viewTools?.csv !== undefined || tile.view === "trace" || tile.view.startsWith("iq_") || isVna);
   const touchstone = $derived<TouchstonePlan>(frame === null ? { kind: null, reason: null, reflection: "", leftOut: [] } : touchstonePlan(frame));
   const touchstoneReason = $derived(frame === null ? "no frame yet" : touchstone.kind === null ? (touchstone.reason ?? "the frame fits no kind") : "");
   const touchstoneTitle = $derived(
@@ -172,7 +174,8 @@
     if (frame === null) {
       return;
     }
-    downloadBlob(new Blob([tileCsvText(csvInput(frame))], { type: "text/csv" }), exportFileName(session.deviceName, tile.stream, frame.header.time, "csv"));
+    const own = viewTools?.csv?.();
+    downloadBlob(new Blob([own ?? tileCsvText(csvInput(frame))], { type: "text/csv" }), exportFileName(session.deviceName, tile.stream, frame.header.time, "csv"));
   }
 
   function exportTouchstone(): void {
@@ -200,9 +203,6 @@
   // The views key their held axis ranges by their tile, so a remount (a group, another workspace tab) keeps them.
   // svelte-ignore state_referenced_locally
   setContext("tileId", tile.id);
-
-  // A fresh view sets it before the old one takes its own back.
-  let viewTools = $state.raw<TileTools | null>(null);
 
   setContext<TileExports>("exports", {
     tools: (tools) => {

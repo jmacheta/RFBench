@@ -56,6 +56,8 @@ export interface TileTools {
   menu: () => MenuItem[];
   /** null while the view has no data */
   picture: () => ViewPicture | null;
+  /** In place of the frame's table; null while there is nothing. */
+  csv?: () => string | null;
 }
 
 export interface TileExports {

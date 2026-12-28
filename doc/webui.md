@@ -246,6 +246,15 @@ has a button in the tile's tool row (Autoscale, export, moves) is not in it.
 
 Menu entries act on the S-parameter or IQ channel of the tile.
 
+## Marker trend
+
+`src/TrendView.svelte` draws what the markers of its stream read over time: the level, the phase of an S-parameter, the
+change of the frequency, or the value of the measurement. Under the plot stand the present value, the drift from the first
+sample and the spread. A sample is taken from every complete sweep the tile receives, so none while it is out of sight or
+its tab is closed; past 8192 every second one is dropped (`lib/trend.ts`), so a run of hours keeps its beginning. The
+samples stay with the page until **Restart**. CSV holds all quantities, with the time in UTC. A view that has a table of
+its own gives it through `TileTools.csv`.
+
 ## VNA views
 
 For streams with complex channels (tag `vna.parameters`): log magnitude, phase (wrapped or unwrapped), group delay,

@@ -54,6 +54,8 @@ export const views: ViewDef[] = [
   { id: "vna_delay", label: "Group delay", accepts: isSParameterStream },
   { id: "vna_time", label: "Time domain", accepts: isSParameterStream },
   { id: "phase_noise", label: "Phase noise", accepts: isSpectrum },
+  { id: "trend", label: "Marker trend", accepts: isSpectrum },
+  { id: "vna_trend", label: "Marker trend", accepts: isSParameterStream },
 ];
 
 /** What a tile shows, before how: a spectrum device in its IQ mode has both. */
