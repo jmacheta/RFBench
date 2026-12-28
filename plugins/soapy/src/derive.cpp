@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <string>
 #include <vector>
@@ -39,6 +40,31 @@ std::optional<Bounds> bounds_of(SoapyRangeList const &list) {
     bounds.max = std::max(bounds.max, range.max);
   }
   return bounds;
+}
+
+bool permits(SoapyRangeList const &ranges, double value) {
+  return std::ranges::any_of(ranges, [value](SoapyRange const &range) { return value >= range.min && value <= range.max; });
+}
+
+double nearest_permitted(SoapyRangeList const &ranges, double value) {
+  double nearest = value;
+  double distance = std::numeric_limits<double>::infinity();
+  for(SoapyRange const &range : ranges) {
+    double const candidate = std::clamp(value, range.min, range.max);
+    if(std::abs(candidate - value) < distance) {
+      nearest = candidate;
+      distance = std::abs(candidate - value);
+    }
+  }
+  return nearest;
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the window's edges and the distance; every call names them
+std::optional<double> lo_beside(SoapyRangeList const &tuning, double start, double stop, double distance) {
+  if(tuning.empty() || permits(tuning, start - distance)) {
+    return start - distance;
+  }
+  return permits(tuning, stop + distance) ? std::optional{stop + distance} : std::nullopt;
 }
 
 namespace {
@@ -85,7 +111,7 @@ Derivation SoapyDevice::derive_window(double center, double span, double rbw) co
     rbw = std::min(rbw, enbw * rates->max / smallest_fft);
   }
   derived.rbw = rbw;
-  double const guard = lo_guard_hz + (lo_guard_bins * rbw / enbw);
+  double const guard = profile.lo_guard_hz + (lo_guard_bins * rbw / enbw);
   // The smallest FFT must still resolve the RBW, so a narrow window with a wide RBW raises the rate.
   double const rbw_rate = smallest_fft * rbw / enbw;
   if(!derive_rate(derived, guard, rbw_rate)) {
@@ -120,7 +146,7 @@ bool SoapyDevice::derive_rate(Derivation &derived, double guard, double rbw_rate
     rate_bounds->max = std::min(rate_bounds->max, plutosdr_tx_rate_hz);
   }
   if(!sample_rate_auto) {
-    derived.rate = rate_bounds.has_value() ? std::clamp(fixed_sample_rate, rate_bounds->min, rate_bounds->max) : fixed_sample_rate;
+    derived.rate = nearest_permitted(sample_rate_range, rate_bounds.has_value() ? std::min(fixed_sample_rate, rate_bounds->max) : fixed_sample_rate);
     if(derived.rate <= 0) {
       derived.rejection = "the fixed sample rate is not usable";
       return false;
@@ -137,12 +163,15 @@ bool SoapyDevice::derive_rate(Derivation &derived, double guard, double rbw_rate
     }
     return true;
   }
+  if(rate_bounds.has_value() && profile.auto_rate_hz < rate_bounds->max) {
+    rate_bounds->max = nearest_permitted(sample_rate_range, profile.auto_rate_hz);
+  }
   if(mimo && rate_bounds.has_value()) {
     rate_bounds->max = std::min(rate_bounds->max, driver == "lime" ? lime_mimo_rate_hz : plutosdr_step_rate_hz);
   }
   if(tracking() && rate_bounds.has_value()) {
     derived.stepped = true;
-    derived.rate = driver == "lime" ? std::min(rate_bounds->max, lime_tracking_rate_hz) : rate_bounds->max;
+    derived.rate = nearest_permitted(sample_rate_range, std::min(rate_bounds->max, tracking_rate_hz));
     narrow_to_reach(step_width());
     return true;
   }
@@ -200,23 +229,22 @@ void SoapyDevice::derive_bandwidth(Derivation &derived) const {
 // False when the LO fits the range neither below nor above the window. A stepped window gives the first step's LO.
 bool SoapyDevice::derive_lo(Derivation &derived, double guard) const {
   double const start = derived.center - (derived.span / 2);
-  double const stop = derived.center + (derived.span / 2);
   double const lo_dist = derived.stepped ? lo_distance(derived.rate, guard) : guard;
-  auto const freq_bounds = bounds_of(frequency_range);
-  if(!freq_bounds.has_value()) {
-    derived.lo = start - lo_dist;
-    return true;
+  double const step_width = (derived.rate * usable_band_fraction / 2) - lo_dist;
+  auto const steps = derived.stepped && step_width > 0 ? static_cast<std::size_t>(std::ceil(derived.span / step_width)) : std::size_t{1};
+  for(std::size_t const step : iota(std::size_t{0}, std::max(steps, std::size_t{1}))) {
+    double const width = derived.span / static_cast<double>(std::max(steps, std::size_t{1}));
+    double const step_start = start + (width * static_cast<double>(step));
+    auto const beside = lo_beside(frequency_range, step_start, step_start + width, lo_dist);
+    if(!beside.has_value()) {
+      derived.rejection = "the SDR cannot place its LO around the window";
+      return false;
+    }
+    if(step == 0) {
+      derived.lo = *beside;
+    }
   }
-  if(start - lo_dist >= freq_bounds->min) {
-    derived.lo = start - lo_dist;
-    return true;
-  }
-  if(stop + lo_dist <= freq_bounds->max) {
-    derived.lo = stop + lo_dist;
-    return true;
-  }
-  derived.rejection = "the SDR cannot place its LO around the window";
-  return false;
+  return true;
 }
 
 // The power of two closest to ENBW * rate / rbw on a log scale; an RBW that would give more than max_trace_points is coerced up.

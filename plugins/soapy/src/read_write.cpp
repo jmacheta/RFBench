@@ -170,6 +170,13 @@ Result<WriteResult> SoapyDevice::apply_change(std::size_t index, Id const &id, V
   if(id == "rf.freq_correction") {
     return write_freq_correction(value, state);
   }
+  if(id == "rf.ppm") {
+    return write_ppm(value, state);
+  }
+  if(auto const found = std::ranges::find(switches, id, &Switch::id); found != switches.end()) {
+    state.settings_moved = true;
+    return write_switch(*found, value);
+  }
   if(id == "clock.source") {
     return write_clock_source(value);
   }

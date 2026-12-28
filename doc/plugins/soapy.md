@@ -1,19 +1,20 @@
 # Plugin `soapy`: SDRs over SoapySDR: a receiver and a generator
 
-An SDR receiver analyzer with a generator on one TX channel over the SoapySDR 0.8.1 C++ API. Supported drivers: `lime`
+An SDR receiver analyzer with a generator on one TX channel over the SoapySDR 0.8.1 C++ API. Tried on hardware: `lime`
 (LimeSDR-USB, LimeSuite 23.11) and `plutosdr` (SoapyPlutoSDR 0.2.2, libiio 0.26; LibreSDR with an AD9363 and
-Pluto-compatible firmware, §6). The plugin is built only where CMake finds SoapySDR.
-The release archives bring SoapySDR and both modules. On Windows their LimeSuite reaches the LimeSDR-USB through libusb and WinUSB, as Cypress does not
+Pluto-compatible firmware, §6). Written from the sources of their modules, **not tried on a device**: `rtlsdr`, `hackrf`, `airspy`,
+`airspyhf`, `bladerf`, `uhd` (§7). The plugin is built only where CMake finds SoapySDR.
+The release archives bring SoapySDR and the modules of the first two; the others come from the system (§7). On Windows their LimeSuite reaches the LimeSDR-USB through libusb and WinUSB, as Cypress does not
 let others pass on the library behind Lime's own driver. It transmits only while the user holds the generator output on.
 
 ## 1. Identity and connection
 
-- Address: `soapy:driver=<driver>[,serial=<serial>][,uri=<uri>]`, e.g. `soapy:driver=lime`; `uri` is the plutosdr libiio
-  context URI (§6a). No other option; an unknown `?…` option is refused.
+- Address: `soapy:driver=<driver>[,serial=<serial>][,uri=<uri>][,addr=<addr>]`, e.g. `soapy:driver=lime`; `uri` is the plutosdr libiio
+  context URI (§6a), `addr` the address of a USRP on the network. No other option; an unknown `?…` option is refused.
 - **Only listed drivers are ever enumerated or opened** (one `enumerate("driver=<name>")` each, never unfiltered), so no
   other module opens a serial port or a device. A driver not in the list is `invalid_argument` before `Device::make`.
-- Discovery returns `soapy:driver=…` plus `serial=` and `uri=` when the enumeration carries them; the label is the
-  enumeration's `name` plus serial, or its `label`. Devices without serial and uri collapse into one entry.
+- Discovery returns `soapy:driver=…` plus `serial=`, `uri=` and, for `uhd`, `addr=` when the enumeration carries them; the label is the
+  enumeration's `name` or `label`, plus the serial if it is not in it. Devices without serial and uri collapse into one entry.
 - One `SoapySDR::Device` per open device.
 
 ## 2. The SoapySDR seam and safety
@@ -111,8 +112,10 @@ dBFS, not calibrated to the input, so the layer-2 input warning does not apply; 
 frames and restart on a settings change.
 
 **Stale samples.** After a frequency, gain, antenna or receive-chain write, and after each sweep step's retune, the
-plugin takes the stream time and drops blocks before it + 1 ms (`getHardwareTime`; a driver without stream time drops
-nothing). A rate write restarts the LimeSDR's stream clock at 0 while its filter is still being tuned, so 0 is a time like any other.
+plugin takes the stream time and drops blocks before it + 1 ms (`getHardwareTime`). Without a stream time, it empties the module's
+queue and drops the samples that were on their way (§7). A rate write restarts the LimeSDR's stream clock at 0 while its filter is still being tuned, so 0 is a time like any other.
+
+A read shorter than a block is joined with the next ones.
 
 **Gaps** set `gap` on the next frame and advance `x` by the lost time: `SOAPY_SDR_OVERFLOW`; a jump of `time_ns`
 (SoapyLMS7 drops old packets silently, the timestamp is the only sign); without `time_ns` (plutosdr), delivered time
@@ -137,9 +140,10 @@ bandwidth result while their autos are on. One derivation per write:
 
 1. **Coupling.** Entries act in order on (center, span); out-of-range values are `coerced`; a start above stop
    collapses the window onto the written edge (all entries `coerced`); a negative span is rejected.
-2. **Guard and usable band.** `guard = 150 kHz + 8·rbw/ENBW` keeps the LO leakage (above the floor out to ~100 kHz) out
+2. **Guard and usable band.** `guard = 150 kHz + 8·rbw/ENBW` (10 kHz instead of 150 for `rtlsdr`, `airspy`, `airspyhf`) keeps the LO leakage (above the floor out to ~100 kHz) out
    of the window. Usable band of a capture: 0.8 × rate; `span + guard ≤ 0.4·rate`.
-3. **LO outside the window**: `start − guard`, else `stop + guard`, else the entries are rejected.
+3. **LO outside the window**: `start − guard`, else `stop + guard`, else the entries are rejected. It never goes into a gap of the tuning
+   range, in no step of a sweep either.
 4. **Rate and bandwidth.** `f_min = max(2(span + guard)/0.8, 256·rbw/ENBW)` (plutosdr: the RBW term stops at 8 MS/s);
    the smallest achievable rate ≥ min(f_min, max). Bandwidth: smallest achievable ≥ rate (plutosdr's discrete list);
    a filter that will not tune is retried 1.2× wider. **With `rf.sample_rate.auto` off** the fixed rate is used, the span
@@ -156,7 +160,7 @@ bandwidth result while their autos are on. One derivation per write:
 8. **Wide windows** (`span > 0.4·rate_max − guard`) are swept in LO steps and stitched into one frame (≤ 32768 points,
    else the RBW is coerced up); `iq` delivers nothing; progress is reported and the stop checked per step. Every 100 ms the
    steps done so far are delivered (`swept`). Step rate:
-   the device's highest, 8 MS/s on plutosdr, 30.72 MS/s on two LimeSDR channels. Each step's LO sits at least 6 MHz
+   the device's highest, 8 MS/s on plutosdr, 30.72 MS/s on two LimeSDR channels, the limits of §7. Each step's LO sits at least 6 MHz
    below its sub-window when the rate allows (the LimeSDR's noise floor within a few MHz of the LO is biased and shows as
    seams), else `guard`; every step reads one block per channel. Every write and step drops 1 ms of stale samples (a
    LimeSDR step carried the retune up to 0.3 ms after `setFrequency`). A plutosdr step also drops 5 buffers of 2 ms
@@ -186,14 +190,17 @@ tags. `shapes_data`: window, trace settings, gain, antenna, receive chain, `rece
 | `rf.dc_offset_mode` | bool | | | Lime (absent on LibreSDR firmware) |
 | `rf.dc_offset.re/.im`, `rf.iq_balance.re/.im` | real | chip units (DC quantised) | | Lime |
 | `rf.iq_tracking` | bool | absent on LibreSDR firmware | | plutosdr `ip:` |
-| `agc.mode` | choice | `manual`, `slow_attack`; over `ip:` also `fast_attack`, `hybrid` | | plutosdr |
+| `agc.mode` | choice | plutosdr: `manual`, `slow_attack`; over `ip:` also `fast_attack`, `hybrid`. Others: `manual`, `automatic`, and the gains apply to `manual` | | where the module has one |
 | `clock.source`, `.reference_rate`, `.master_rate` | choice, Hz, Hz | master rate read only; reference rate reads 0 on `internal` | | Lime |
 | `rf.freq_correction` | real | libiio `xo_correction`, not ppm: reads 4e7, accepts only ±2 around it; runtime only | | plutosdr `ip:` |
+| `rf.ppm` | ppm | −1000…1000, correction of the reference; the module takes whole ones | | rtlsdr |
+| `rf.bias_tee` | bool | supply voltage on the antenna port; `preset` switches it off | | §7 |
+| `rf.digital_agc` | bool | the RTL2832's gain control after the converter | | rtlsdr |
 | `rf.rssi` | read only | the device's own unit, uncalibrated | | plutosdr `ip:` |
 | `gain`, `gain.<element>`, `antenna` | dB, dB, choice | per device; element ids lowercased, clashes suffixed | | both |
 | `rx[2].*`, `trace[2].*` | | only with both receivers | | Lime, plutosdr `ip:` |
 | `trace.fft_size`, `trace.window` | int read only, choice | `rectangle` (default), `hann`, `blackman_harris` | | both |
-| `max_input_level` | dBm, read only | 10 (LimeSDR data sheet), 2.5 (AD9361 absolute maximum) | `device.max_input_level` | both |
+| `max_input_level` | dBm, read only | 10 (LimeSDR data sheet), 2.5 (AD9361 absolute maximum), §7 | `device.max_input_level` | both |
 | `status.*`, `info.*` | read only | sensors the device lists (`temperature`, `clock_locked`, `lo_locked`, xadc voltages, `receiver_fault`), driver/hardware/serial/name, `info.hw_serial`, `.fw_version` | | per device |
 | streams `iq`, `trace` | | | | both |
 | actions `calibrate_rx`, `calibrate_tx` | not cancellable, no result | §2b | | Lime |
@@ -314,3 +321,36 @@ The LibreSDR firmware lacks `bb_dc_offset_tracking_en`, `rf_dc_offset_tracking_e
 attribute that reads as nothing makes its parameter absent. An AD9361 outside `fdd` delivers constant data without any
 error (two programs using the unit over `ip:` and `usb:` leave it in `alert`): the open over `ip:` writes `fdd` back with
 a warning; otherwise `status.receiver_fault` reports it, and opening over `ip:` restores it.
+
+## 7. The other drivers
+
+Taken from the sources of the modules and libraries. Nothing here was tried on a device.
+
+| Driver | Highest rate by itself | Max input | Bias tee | Peculiarities |
+| --- | --- | --- | --- | --- |
+| `rtlsdr` | 2.4 MS/s, above it the USB link loses samples | not known | `biastee` | no rates between 300 and 900 kS/s; transfers of 8192 samples, so that a retune passes quickly |
+| `hackrf` | 20 MS/s | −5 dBm | `bias_tx` | receives only: the generator is not offered, as it would stop the receiver; gains on their steps of 8, 14 and 2 dB |
+| `airspy` | the device's | +10 dBm | `biastee` | gains are steps 0–15 without a unit; a few fixed rates |
+| `airspyhf` | the device's | +10 dBm | | tunes to 31 MHz and from 60 to 260 MHz; no bandwidth; gains only with a library that has them |
+| `bladerf` | 30.72 MS/s | not known | `biastee_rx` (2.0) | generator; two receivers one at a time |
+| `uhd` | 25 MS/s | −15 dBm | | generator; two receivers one at a time |
+
+A higher fixed `rf.sample_rate` is written as asked. A rate or bandwidth between those the device has goes to the nearest.
+
+- **Settings that are only remembered.** The modules of `rtlsdr`, `hackrf`, `airspy` and `airspyhf` answer with what they were last
+  told, and after opening with start values the device never got. The open writes nothing; the first run sends the frequency, the
+  gain mode and the gains that are shown. Gains go out on the element's own steps, so that what reads back is what the device took.
+  The R820T of an RTL-SDR takes the nearest of its 29 gains, up to 1.5 dB beside the number.
+- **After a retune** the `rtlsdr` drops two transfers by its stream time, which counts the samples that reached the computer. `hackrf`,
+  `airspy` and `airspyhf` have no stream time: their queue is emptied, then 131072 samples (`airspyhf` 8192) are dropped, 6.5 ms a step at
+  20 MS/s.
+- **Not offered:** direct sampling, offset tuning and test mode of the RTL-SDR, sample packing of the Airspy, loopbacks and triggers of
+  the bladeRF, two channels in one stream, the time and clock inputs of a USRP beyond `clock.source`.
+- **Never send** (bladeRF settings): `reset`, `erase_stored_fpga`, `flash_firmware`, `flash_fpga`, `jump_to_bootloader`, `load_fpga`,
+  `trim_dac`. They erase or replace what the unit starts from, or its factory calibration.
+- Discovery of `uhd` asks the network, and loads the firmware of a USRP B2xx into its memory.
+
+**Where the modules come from.** With the SoapySDR of the system, from its directory. The `rfb` of a release archive brings its own
+SoapySDR and looks for the modules of these six where Linux distributions install them (`/usr/lib/<architecture>/SoapySDR/modules0.8`,
+`/usr/lib64`, `/usr/lib`, `/usr/local/lib`). Other places go into `SOAPY_SDR_PLUGIN_PATH`. The archives do not hold them: librtlsdr and UHD
+are under the GPL.

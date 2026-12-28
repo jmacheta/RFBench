@@ -3,7 +3,6 @@
 
 #include <map>
 #include <memory>
-#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -23,17 +22,16 @@ namespace rfbench::plugins::soapy {
 using EnumerateFn = std::vector<std::map<std::string, std::string>> (*)(std::string const &);
 
 /**
- * Builds the real SoapySDR-backed Soapy for a driver, an optional serial and an optional uri.
+ * Builds the real SoapySDR-backed Soapy for one unit of a driver.
  *
  * @param driver the SoapySDR driver, e.g. "lime" or "plutosdr"
- * @param serial the unit's serial, when the address names one
- * @param uri the unit's libiio context URI, when the address names one (the plutosdr locator)
+ * @param unit what names the unit: `serial`, `uri` (a libiio context, for the plutosdr) or `addr` (a USRP on the network); empty for
+ * the first one found
  *
  * @return the interface, or why the device could not be made; a second plutosdr device while one is open is `busy`, the
  * module holds one libiio context per process
  */
-[[nodiscard]] device::Result<std::unique_ptr<Soapy>> make_soapy_sdr(std::string const &driver, std::optional<std::string> const &serial,
-                                                                    std::optional<std::string> const &uri = std::nullopt);
+[[nodiscard]] device::Result<std::unique_ptr<Soapy>> make_soapy_sdr(std::string const &driver, std::map<std::string, std::string> const &unit = {});
 
 /**
  * Lists the SoapySDR devices of one driver with `SoapySDR::Device::enumerate("driver=<driver>")`, never an unfiltered
@@ -54,8 +52,8 @@ using EnumerateFn = std::vector<std::map<std::string, std::string>> (*)(std::str
  * @param clock the time source of every interval of the plugin
  * @param stream_format the wire format of the RX stream the driver uses; "CF32" — the measurements found no format that
  * beats it on either driver
- * @param driver the SoapySDR driver the device was made with ("lime", "plutosdr"); it selects the maximum safe input
- * level, and a driver without a documented one carries none
+ * @param driver the SoapySDR driver the device was made with, e.g. "lime"; it selects what the module does not say about
+ * its devices, such as the maximum safe input level
  *
  * @return the open device, or why it could not be opened
  */
@@ -63,9 +61,9 @@ using EnumerateFn = std::vector<std::map<std::string, std::string>> (*)(std::str
                                                                          device::Clock const &clock, std::string const &stream_format = "CF32",
                                                                          std::string const &driver = "");
 
-// The driver of the soapy plugin: name "soapy"; discover enumerates only the drivers in its list ("lime", "plutosdr") with
+// The driver of the soapy plugin: name "soapy"; discover enumerates only the drivers it knows with
 // SoapySDR::Device::enumerate("driver=<name>"), never an unfiltered enumerate; open parses
-// soapy:driver=<driver>[,serial=<serial>][,uri=<uri>].
+// soapy:driver=<driver>[,serial=<serial>][,uri=<uri>][,addr=<addr>].
 class SoapyDriver final : public device::Driver {
 public:
   /**
@@ -79,10 +77,6 @@ public:
                                                                      device::Progress &progress) override;
 
 private:
-  // The drivers discovery enumerates and opens; LimeSDR first, the LibreSDR (plutosdr) after it.
-  std::vector<std::string> drivers = {"lime", "plutosdr"};
-  // The RX wire format each driver keeps, decided by the measurements.
-  std::map<std::string, std::string> stream_formats = {{"lime", "CF32"}, {"plutosdr", "CF32"}};
   EnumerateFn enumeration;
   device::SteadyClock clock; // the driver outlives its devices
 };

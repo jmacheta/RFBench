@@ -45,6 +45,9 @@ std::vector<rfbench::conformance::ReadOnlyCommand> read_only_commands() {
                           "has_iq_balance",
                           "get_iq_balance",
                           "has_gain_mode",
+                          "has_frequency_correction",
+                          "get_frequency_correction",
+                          "get_gain_mode",
                           "list_clock_sources",
                           "get_clock_source",
                           "get_reference_clock_rate",
@@ -114,7 +117,19 @@ std::vector<Fixture> fixtures() {
     }
     return opened;
   };
-  return {fixture, pluto, both};
+  std::vector<Fixture> all{fixture, pluto, both};
+  for(std::string const driver : {"rtlsdr", "hackrf", "airspy", "airspyhf"}) {
+    Fixture receiver = fixture;
+    receiver.label = receiver.golden = "soapy_" + driver;
+    receiver.opt_outs = {{Check::stop, "cancel", "it has no action"}};
+    receiver.open = [driver](Check, rfbench::device::Host &host, rfbench::device::Progress &progress) {
+      fake().reset();
+      fake().set_receiver(driver);
+      return rfbench::plugins::soapy::open_soapy(rfbench::plugins::soapy::fake::make(), host, progress, clock, "CF32", driver);
+    };
+    all.push_back(std::move(receiver));
+  }
+  return all;
 }
 
 } // namespace

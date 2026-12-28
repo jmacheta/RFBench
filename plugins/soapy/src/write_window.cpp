@@ -107,10 +107,8 @@ WriteResult SoapyDevice::write_sample_rate(std::size_t index, Value const &value
   WriteResult result{};
   result.id = "rf.sample_rate";
   double const number = as_number(value).value_or(0);
-  auto const rate_bounds = bounds_of(sample_rate_range);
-  double const clamped = rate_bounds.has_value() ? std::clamp(number, rate_bounds->min, rate_bounds->max) : number;
   sample_rate_auto = false;
-  fixed_sample_rate = clamped;
+  fixed_sample_rate = nearest_permitted(sample_rate_range, number);
   state.rate_entries.emplace_back(index, number);
   return result;
 }
@@ -119,10 +117,8 @@ WriteResult SoapyDevice::write_bandwidth(std::size_t index, Value const &value, 
   WriteResult result{};
   result.id = "rf.bandwidth";
   double const number = as_number(value).value_or(0);
-  auto const bw_bounds = bounds_of(bandwidth_range);
-  double const clamped = bw_bounds.has_value() ? std::clamp(number, bw_bounds->min, bw_bounds->max) : number;
   bandwidth_auto = false;
-  fixed_bandwidth = clamped;
+  fixed_bandwidth = nearest_permitted(bandwidth_range, number);
   state.bandwidth_entries.emplace_back(index, number);
   return result;
 }

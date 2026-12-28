@@ -59,9 +59,58 @@ WriteResult SoapyDevice::write_gain(Control const &control, Value const &value) 
   if(auto const set = sdr->set_gain(soapysdr_rx, channel_index, std::clamp(number, gain_range.min, gain_range.max)); !set.has_value()) {
     return rejected(control.id, set.error().message);
   }
+  if(auto const set = profile.cached ? snap_gains(channel_index) : Result<void>{}; !set.has_value()) {
+    return rejected(control.id, set.error().message);
+  }
   read_gains(control.slot);
   double const back = receivers.at(control.slot).gain;
   return read_back_result(control.id, std::abs(back - number) <= value_tolerance_abs, Value{back});
+}
+
+double SoapyDevice::gain_step_of(double wanted, SoapyRange const &range) const {
+  double const clamped = std::clamp(wanted, range.min, range.max);
+  if(!profile.cached) {
+    return clamped;
+  }
+  double const step = range.step > 0 ? range.step : 1; // SoapyRTLSDR cuts the fraction off
+  double const nearest = range.min + (std::round((clamped - range.min) / step) * step);
+  return nearest > range.max ? nearest - step : nearest;
+}
+
+Result<void> SoapyDevice::snap_gains(std::size_t channel_index) {
+  for(std::size_t index = 0; index < gain_elements.size(); ++index) {
+    double const held = sdr->get_gain(soapysdr_rx, channel_index, gain_elements[index]);
+    if(auto const set = sdr->set_gain(soapysdr_rx, channel_index, gain_elements[index], gain_step_of(held, gain_element_ranges[index]));
+       !set.has_value()) {
+      return set;
+    }
+  }
+  return keep_gain_mode(channel_index);
+}
+
+// A gain write ends the automatic gain of the tuner, and the module goes on reading it as on.
+Result<void> SoapyDevice::keep_gain_mode(std::size_t channel_index) {
+  bool const automatic = profile.cached && has_gain_mode && sdr->get_gain_mode(soapysdr_rx, channel_index);
+  return automatic ? sdr->set_gain_mode(soapysdr_rx, channel_index, true) : Result<void>{};
+}
+
+WriteResult SoapyDevice::write_switch(Switch &entry, Value const &value) {
+  bool const wanted = std::get<bool>(value);
+  if(auto const set = sdr->write_device_setting(entry.setting, wanted ? "true" : "false"); !set.has_value()) {
+    return rejected(entry.id, set.error().message);
+  }
+  entry.on = attribute_on(sdr->read_device_setting(entry.setting).value_or(""));
+  return read_back_result(entry.id, entry.on == wanted, Value{entry.on});
+}
+
+WriteResult SoapyDevice::write_ppm(Value const &value, WriteState &state) {
+  double const number = as_number(value).value_or(0);
+  if(auto const set = sdr->set_frequency_correction(soapysdr_rx, channel, std::clamp(number, -max_ppm, max_ppm)); !set.has_value()) {
+    return rejected("rf.ppm", set.error().message);
+  }
+  ppm = sdr->get_frequency_correction(soapysdr_rx, channel);
+  state.settings_moved = true;
+  return read_back_result("rf.ppm", values_equal(ppm, number), Value{ppm});
 }
 
 WriteResult SoapyDevice::write_element_gain(Control const &control, Value const &value) {
@@ -69,8 +118,11 @@ WriteResult SoapyDevice::write_element_gain(Control const &control, Value const 
   std::string const &element = gain_id_to_name.at(control.base);
   SoapyRange const &bounds = gain_element_ranges[static_cast<std::size_t>(std::ranges::find(gain_elements, element) - gain_elements.begin())];
   std::size_t const channel_index = stream_channels()[control.slot];
-  if(auto const set = sdr->set_gain(soapysdr_rx, channel_index, element, std::clamp(number, bounds.min, bounds.max)); !set.has_value()) {
+  if(auto const set = sdr->set_gain(soapysdr_rx, channel_index, element, gain_step_of(number, bounds)); !set.has_value()) {
     return rejected(control.id, set.error().message);
+  }
+  if(auto const kept = keep_gain_mode(channel_index); !kept.has_value()) {
+    return rejected(control.id, kept.error().message);
   }
   read_gains(control.slot);
   double const back = receivers.at(control.slot).element_gains[element];
@@ -266,7 +318,7 @@ WriteResult SoapyDevice::write_agc_mode(Control const &control, Value const &val
     }
     receivers.at(control.slot).agc_mode = sdr->iio_channel_attr_read("ad9361-phy", phy_channel(channel_index), "gain_control_mode").value_or(wanted);
   } else {
-    if(auto const set = sdr->set_gain_mode(soapysdr_rx, channel_index, wanted == "slow_attack"); !set.has_value()) {
+    if(auto const set = sdr->set_gain_mode(soapysdr_rx, channel_index, wanted != "manual"); !set.has_value()) {
       return rejected(control.id, set.error().message);
     }
     receivers.at(control.slot).gain_mode_auto = sdr->get_gain_mode(soapysdr_rx, channel_index);

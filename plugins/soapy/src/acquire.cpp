@@ -100,6 +100,7 @@ void append_group_levels(std::span<float const> magnitude, std::vector<float> &l
 } // namespace
 
 void SoapyDevice::prepare_trace() {
+  block_fill = 0;
   read_buffer.assign(read_block, std::complex<float>{});
   read_buffer2.assign(mimo ? read_block : 0, std::complex<float>{});
   if(cs16) {
@@ -369,7 +370,7 @@ Result<void> SoapyDevice::finish_run(StopReason stop) {
 // each side's tones cover the bins of all steps, so the waveform stays the same from step to step.
 SweepPlan SoapyDevice::sweep_plan() const {
   double const enbw = enbw_of(effective_window());
-  double const guard = lo_guard_hz + (lo_guard_bins * rbw_target_hz / enbw);
+  double const guard = profile.lo_guard_hz + (lo_guard_bins * rbw_target_hz / enbw);
   double const lo_dist = lo_distance(sample_rate, guard);
   double const sub_width = sample_rate > 0 ? ((sample_rate * usable_band_fraction / 2) - lo_dist) : 0;
   std::size_t const n_steps = sub_width > 0 && span_hz > 0 ? static_cast<std::size_t>(std::ceil(span_hz / sub_width)) : 1;
@@ -392,8 +393,7 @@ SweepPlan SoapyDevice::sweep_plan() const {
 SweepStep SoapyDevice::step_of(SweepPlan const &plan, std::size_t step) const {
   double const start = plan.start + (plan.span * static_cast<double>(step) / static_cast<double>(plan.n_steps));
   double const stop = plan.start + (plan.span * static_cast<double>(step + 1) / static_cast<double>(plan.n_steps));
-  auto const freq_bounds = bounds_of(frequency_range);
-  double const lo_hz = freq_bounds.has_value() && start - plan.lo_dist >= freq_bounds->min ? start - plan.lo_dist : stop + plan.lo_dist;
+  double const lo_hz = lo_beside(frequency_range, start, stop, plan.lo_dist).value_or(stop + plan.lo_dist);
   return SweepStep{.start = start, .stop = stop, .lo = lo_hz};
 }
 
@@ -430,7 +430,6 @@ Result<void> SoapyDevice::sweep_step(std::size_t step, SweepPlan const &plan, Si
   std::vector<float> levels;
   for(bool again = false;; again = true) {
     mark_stale(); // the previous LO and the retune; on the second capture, the blocks queued while the signal was lost
-    stale_samples = stale_before_ns == 0 ? plutosdr_stale_buffers * stream_buffer : 0;
     bool dropped_read = false;
     auto const block = read_step_block(sink, dropped_read);
     if(dropped_read) {
@@ -592,11 +591,39 @@ void SoapyDevice::watch_for_constant(Sink &sink, std::size_t count) {
   sink.changed({{Id{"status.receiver_fault"}, Value{fault}}}, settings_sequence);
 }
 
-void SoapyDevice::deliver_block(Sink &sink, StreamRead const &read) {
+bool SoapyDevice::accept_samples(StreamRead const &read) {
   auto const count = static_cast<std::size_t>(read.result);
-  if(count == 0) {
-    return;
+  double const read_s = sample_rate > 0 ? static_cast<double>(count) / sample_rate : 0;
+  long long const half_sample_ns = sample_rate > 0 ? static_cast<long long>(0.5e9 / sample_rate) : 0;
+  // A jump of more than half a sample means dropped samples; readStream never says so.
+  if(have_stream_time && read.has_time() && expected_time_ns > 0 && read.time_ns - expected_time_ns > half_sample_ns) {
+    gap_pending = true;
+    iq_time_s += static_cast<double>(read.time_ns - expected_time_ns) / 1e9;
   }
+  if(read.has_time()) {
+    expected_time_ns = read.time_ns + static_cast<long long>(read_s * 1e9);
+    have_stream_time = true;
+  } else {
+    count_by_host_clock(read_s);
+  }
+  if(read.has_time() && read.time_ns < stale_before_ns) {
+    return false;
+  }
+  stale_before_ns = 0;
+  if(stale_samples > 0) {
+    stale_samples -= std::min(stale_samples, count);
+    return false;
+  }
+  block_fill += count;
+  if(block_fill < read_block) {
+    return false;
+  }
+  block_fill = 0;
+  return true;
+}
+
+void SoapyDevice::deliver_block(Sink &sink) {
+  std::size_t const count = read_block;
   if(cs16) {
     convert_cs16(count);
   }
@@ -606,37 +633,17 @@ void SoapyDevice::deliver_block(Sink &sink, StreamRead const &read) {
     block_clipped = block_clipped || block_clips({read_buffer2.data(), count});
   }
   double const block_s = sample_rate > 0 ? static_cast<double>(count) / sample_rate : 0;
-  long long const half_sample_ns = sample_rate > 0 ? static_cast<long long>(0.5e9 / sample_rate) : 0;
-  bool const stale = read.has_time() && read.time_ns < stale_before_ns;
-  // A jump of more than half a sample means dropped samples; readStream never says so.
-  if(have_stream_time && read.has_time() && expected_time_ns > 0 && read.time_ns - expected_time_ns > half_sample_ns) {
-    gap_pending = true;
-    iq_time_s += static_cast<double>(read.time_ns - expected_time_ns) / 1e9;
-  }
-  if(read.has_time()) {
-    expected_time_ns = read.time_ns + static_cast<long long>(block_s * 1e9);
-    have_stream_time = true;
-  } else {
-    count_by_host_clock(block_s);
-  }
-  if(stale) {
-    return; // this block still carries the settings before the write
-  }
-  stale_before_ns = 0;
   bool const gap = gap_pending;
   gap_pending = false;
   if(span_hz == 0) {
-    // A partial block cannot be transformed: it only moves the stream time on.
     zero_span_clipped = zero_span_clipped || block_clipped;
-    if(std::cmp_equal(count, fft_size)) {
-      accumulate_zero_span(sink, count, gap);
-    }
+    accumulate_zero_span(sink, count, gap);
     iq_time_s += block_s;
     return;
   }
   sink.frame(make_iq_frame(count, gap));
   // At most one trace frame per 1/30 s of stream time.
-  if(std::cmp_equal(count, static_cast<std::size_t>(fft_size)) && iq_time_s - last_trace_s >= trace_min_interval_s) {
+  if(iq_time_s - last_trace_s >= trace_min_interval_s) {
     last_trace_s = iq_time_s;
     sink.frame(make_trace_frame(count, gap));
   }
@@ -683,6 +690,22 @@ Result<void> SoapyDevice::start_stream() {
   return {};
 }
 
+void SoapyDevice::restart_run() {
+  stream_sequence = settings_sequence;
+  block_fill = 0;
+  iq_time_s = 0;
+  gap_pending = false;
+  last_trace_s = -trace_min_interval_s;
+  have_stream_time = false; // the restarted run has a clock of its own
+  host_origin.reset();
+  provenance_valid = false;
+  for(std::vector<float> &levels : zero_span_levels) {
+    levels.clear();
+  }
+  zero_span_gap = false;
+  zero_span_clipped = false;
+}
+
 Result<void> SoapyDevice::acquire_run(Sink &sink) {
   if(stream == nullptr || !stream_active) {
     Values const before = reported_values();
@@ -709,24 +732,14 @@ Result<void> SoapyDevice::acquire_run(Sink &sink) {
     }
     poll_sensors(sink);
     if(settings_sequence != stream_sequence) {
-      stream_sequence = settings_sequence;
-      iq_time_s = 0;
-      gap_pending = false;
-      last_trace_s = -trace_min_interval_s;
-      have_stream_time = false; // the restarted run has a clock of its own
-      host_origin.reset();
-      provenance_valid = false;
-      for(std::vector<float> &levels : zero_span_levels) {
-        levels.clear();
-      }
-      zero_span_gap = false;
-      zero_span_clipped = false;
+      restart_run();
     }
-    std::array const buffs = read_buffers();
-    StreamRead const read = sdr->read_stream(stream, buffs.data(), read_block, read_timeout_us);
+    std::array const buffs = read_buffers(block_fill);
+    StreamRead const read = sdr->read_stream(stream, buffs.data(), read_block - block_fill, read_timeout_us);
     if(read.result == soapysdr_overflow) {
       // The stream clock starts anew, so the jump check does not count the same loss twice.
       gap_pending = true;
+      block_fill = 0;
       have_stream_time = false;
       iq_time_s += sample_rate > 0 ? static_cast<double>(read_block) / sample_rate : 0;
     }
@@ -742,7 +755,9 @@ Result<void> SoapyDevice::acquire_run(Sink &sink) {
       return std::unexpected{
           Error{.code = error_code_of(read.result), .message = "soapy: readStream failed with code " + std::to_string(read.result), .id = ""}};
     }
-    deliver_block(sink, read);
+    if(accept_samples(read)) {
+      deliver_block(sink);
+    }
     progressed = std::chrono::steady_clock::now(); // after the delivery: a slow sink is no stall of the stream
     stream_died = false;
     dead_runs = 0;

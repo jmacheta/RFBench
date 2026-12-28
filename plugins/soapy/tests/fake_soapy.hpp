@@ -77,6 +77,14 @@ struct Fake {
   std::complex<double> iq_balance{1.0, 0.0};
   bool has_gain_mode = false;
   bool gain_mode_auto = false;
+  bool has_ppm = false;
+  double ppm = 0;
+  // After every retune this many samples of the old frequency, a strong tone, come first: those of the module's queue are there at
+  // once, those in flight are not.
+  std::size_t stale_queue = 0;
+  std::size_t stale_flight = 0;
+  std::size_t queued = 0;
+  std::size_t in_flight = 0;
   std::vector<std::string> clock_sources{"internal", "external"};
   std::string clock_source = "internal";
   double reference_clock_rate = 0;
@@ -220,6 +228,9 @@ struct Fake {
     iq_balance = {1.0, 0.0};
     has_gain_mode = false;
     gain_mode_auto = false;
+    has_ppm = false;
+    ppm = 0;
+    stale_queue = stale_flight = queued = in_flight = 0;
     clock_sources = {"internal", "external"};
     clock_source = "internal";
     reference_clock_rate = 0;
@@ -356,6 +367,77 @@ struct Fake {
     iio_attrs.clear();
   }
 
+  // What the modules of the receive-only units answer after make, by their sources. Call after reset().
+  void set_receiver(std::string const &driver) {
+    std::scoped_lock const lock{mutex};
+    num_channels = 1;
+    hardware_info.clear();
+    antennas = {"RX"};
+    antenna = "RX";
+    has_dc_offset_mode = has_dc_offset = has_iq_balance = false;
+    has_gain_mode = true;
+    gain_mode_auto = false;
+    clock_sources.clear();
+    device_settings.clear();
+    channel_settings.clear();
+    sensors.clear();
+    channel_sensors.clear();
+    tx_channels = 0;
+    bandwidth_range.clear();
+    bandwidth = 0;
+    gain = 0;
+    no_stream_time = driver != "rtlsdr";
+    if(driver == "rtlsdr") {
+      driver_key = "RTLSDR";
+      hardware_key = "R820T";
+      sample_rate = 2048000;
+      hardware_info = {{"serial", "00000001"}};
+      frequency_range = {{24e6, 1764e6, 0}};
+      sample_rate_range = {{225001, 300000, 0}, {900001, 3200000, 0}};
+      bandwidth_range = {{0, 8e6, 0}};
+      gain_range = {0, 49.6, 0};
+      gain_elements = {"TUNER"};
+      gain_element_ranges = {{"TUNER", {0, 49.6, 0}}};
+      device_settings = {{"biastee", "false"}, {"digital_agc", "false"}};
+      has_ppm = true;
+    } else if(driver == "hackrf") {
+      driver_key = "HackRF";
+      hardware_key = "HackRF One";
+      frequency_range = {{0, 7.25e9, 0}};
+      frequency = 0;
+      sample_rate = 0;
+      sample_rate_range = {{2e6, 20e6, 0}};
+      bandwidth_range = {{1.75e6, 1.75e6, 0}, {2.5e6, 2.5e6, 0}, {5e6, 5e6, 0}, {10e6, 10e6, 0}, {20e6, 20e6, 0}, {28e6, 28e6, 0}};
+      gain_range = {0, 116, 0};
+      gain_elements = {"LNA", "AMP", "VGA"};
+      gain_element_ranges = {{"LNA", {0, 40, 8}}, {"AMP", {0, 14, 14}}, {"VGA", {0, 62, 2}}};
+      has_gain_mode = false;
+      device_settings = {{"bias_tx", "false"}};
+      tx_channels = 1;
+    } else if(driver == "airspy") {
+      driver_key = hardware_key = "Airspy";
+      sample_rate = 3e6; // none of an Airspy R2's
+      frequency_range = {{24e6, 1800e6, 0}};
+      sample_rate_range = {{2.5e6, 2.5e6, 0}, {10e6, 10e6, 0}};
+      gain_range = {0, 45, 0};
+      gain_elements = {"LNA", "MIX", "VGA"};
+      gain_element_ranges = {{"LNA", {0, 15, 0}}, {"MIX", {0, 15, 0}}, {"VGA", {0, 15, 0}}};
+      device_settings = {{"biastee", "false"}, {"bitpack", "false"}};
+    } else {
+      driver_key = hardware_key = "AirspyHF";
+      sample_rate = 768e3;
+      frequency_range = {{9e3, 31e6, 0}, {60e6, 260e6, 0}};
+      sample_rate_range = {{192e3, 192e3, 0}, {384e3, 384e3, 0}, {768e3, 768e3, 0}, {912e3, 912e3, 0}};
+      gain_range = {0, 0, 0};
+      gain_elements.clear();
+      has_gain_mode = false;
+    }
+    element_gains.clear();
+    for(std::string const &element : gain_elements) {
+      element_gains[element] = 0;
+    }
+  }
+
   void log(std::string method, int direction, std::size_t channel = no_channel) {
     std::scoped_lock const lock{mutex};
     call_log.push_back(Call{.method = std::move(method), .direction = direction, .channel = channel});
@@ -466,6 +548,13 @@ struct Fake {
     if(overflow_nth != 0 && count == overflow_nth) {
       return s::StreamRead{.result = -4}; // SOAPY_SDR_OVERFLOW
     }
+    if(timeout_us == 0 && queued == 0) {
+      return s::StreamRead{.result = -1}; // SOAPY_SDR_TIMEOUT
+    }
+    std::size_t &old = queued != 0 ? queued : in_flight;
+    if(old != 0) {
+      num_elems = std::min(num_elems, old);
+    }
     if(max_read != 0) {
       num_elems = std::min(num_elems, max_read);
     }
@@ -473,6 +562,8 @@ struct Fake {
     constexpr double two_pi = 6.283185307179586;
     // The debug assertions refuse a sigma of 0.
     std::normal_distribution<double> noise(0.0, noise_sigma > 0 ? noise_sigma : 1.0);
+    double const stale_cycles = old != 0 ? 0.35 : 0; // per sample
+    old -= std::min(old, num_elems);
     double const block_start_s = static_cast<double>(stream_time_ns) / 1e9;
     double const rate = sample_rate > 0 ? sample_rate : 1.0;
     bool const burst_on = (burst_reads == 0 || count <= static_cast<int>(burst_reads)) && !silent_reads.contains(count);
@@ -498,8 +589,12 @@ struct Fake {
         double const steady = channel == 0 ? steady_amplitude : 0.0;
         double const steady_phase =
             two_pi * static_cast<double>(steady_bin) * static_cast<double>(tone_position + sample) / static_cast<double>(period);
-        double const re = amplitude * std::cos(phase) + steady * std::cos(steady_phase) + dc_amplitude + ni;
-        double const im = amplitude * std::sin(phase) + steady * std::sin(steady_phase) + nq;
+        double re = amplitude * std::cos(phase) + steady * std::cos(steady_phase) + dc_amplitude + ni;
+        double im = amplitude * std::sin(phase) + steady * std::sin(steady_phase) + nq;
+        if(stale_cycles != 0) {
+          re = std::cos(two_pi * stale_cycles * static_cast<double>(sample));
+          im = std::sin(two_pi * stale_cycles * static_cast<double>(sample));
+        }
         if(cs16_stream) {
           // The module's CS16 read fills int16 I/Q pairs at the device's full scale (PlutoSDR_Streaming.cpp:401-404).
           auto *out16 = static_cast<std::int16_t *>(buffs[channel]);
@@ -616,6 +711,8 @@ public:
     }
     fake().frequency = frequency_hz;
     fake().frequency_writes.push_back(frequency_hz);
+    fake().queued = fake().stale_queue;
+    fake().in_flight = fake().stale_flight;
     return {};
   }
   double get_sample_rate(int direction, std::size_t channel) override {
@@ -822,6 +919,19 @@ public:
       return std::unexpected{device::Error{.code = device::Code::device_error, .message = "correction refused", .id = ""}};
     }
     fake().held(channel).iq_balance = balance;
+    return {};
+  }
+  bool has_frequency_correction(int direction, std::size_t channel) override {
+    fake().log("has_frequency_correction", direction, channel);
+    return fake().has_ppm;
+  }
+  double get_frequency_correction(int direction, std::size_t channel) override {
+    fake().log("get_frequency_correction", direction, channel);
+    return fake().ppm;
+  }
+  device::Result<void> set_frequency_correction(int direction, std::size_t channel, double ppm) override {
+    fake().log("set_frequency_correction", direction, channel);
+    fake().ppm = std::trunc(ppm); // librtlsdr takes whole ones
     return {};
   }
   bool has_gain_mode(int direction, std::size_t channel) override {

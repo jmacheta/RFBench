@@ -405,7 +405,7 @@ protected:
   }
 
   void open() {
-    auto sdr = make_soapy_sdr("lime", serial.empty() ? std::nullopt : std::optional<std::string>{serial});
+    auto sdr = make_soapy_sdr("lime", serial.empty() ? std::map<std::string, std::string>{} : std::map<std::string, std::string>{{"serial", serial}});
     ASSERT_TRUE(sdr.has_value()) << sdr.error().message;
     chip = sdr->get();
     // The driver name selects the maximum safe input level and the offer of both receivers.
@@ -1358,7 +1358,7 @@ protected:
 
   // False and open_error on failure: an ASSERT here would only leave device null.
   [[nodiscard]] bool open_on_format(std::string const &format) {
-    auto sdr = make_soapy_sdr("plutosdr", std::nullopt, std::optional<std::string>{uri});
+    auto sdr = make_soapy_sdr("plutosdr", {{"uri", uri}});
     if(!sdr.has_value()) {
       open_error = sdr.error().message;
       return false;
@@ -2202,7 +2202,7 @@ TEST_F(LimeTransmit, AnOversamplingWriteKeepsTheReceiversRate) {
 
 // A second handle keeps the driver open over the close, so the chip's TX state is read as the close left it.
 TEST_F(LimeTransmit, TheOutputIsOffAfterCloseWhileReceiving) {
-  auto held = make_soapy_sdr("lime", serial.empty() ? std::nullopt : std::optional<std::string>{serial});
+  auto held = make_soapy_sdr("lime", serial.empty() ? std::map<std::string, std::string>{} : std::map<std::string, std::string>{{"serial", serial}});
   ASSERT_TRUE(held.has_value()) << held.error().message;
   window_at(100e6);
   write_all({{Id{"receiver"}, Value{std::string{"both"}}}});
@@ -2246,7 +2246,7 @@ protected:
   void reopen() {
     device.reset();
     chip = nullptr;
-    auto sdr = make_soapy_sdr("plutosdr", std::nullopt, std::optional<std::string>{uri});
+    auto sdr = make_soapy_sdr("plutosdr", {{"uri", uri}});
     ASSERT_TRUE(sdr.has_value()) << sdr.error().message;
     Soapy *const held = sdr->get();
     auto opened = open_soapy(std::move(*sdr), host, progress, clock, "CF32", "plutosdr");

@@ -4,6 +4,7 @@
 #include <SoapySDR/Modules.hpp>
 #include <SoapySDR/Registry.hpp>
 #include <SoapySDR/Types.hpp>
+#include <SoapySDR/Version.hpp>
 
 #include <algorithm>
 #include <array>
@@ -13,10 +14,14 @@
 #include <charconv>
 #include <cmath>
 #include <complex>
+#include <cstdio>
 #include <exception>
+#include <filesystem>
+#include <format>
 #include <map>
 #include <mutex>
 #include <optional>
+#include <print>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -87,13 +92,41 @@ std::mutex &enumeration_mutex() {
   return mutex;
 }
 
+// The release archive brings the modules of the LimeSDR and the PlutoSDR alone. Those of the other drivers, some under the GPL, are
+// taken from where the distribution installs them.
+void load_modules() {
+  static std::once_flag once;
+  std::call_once(once, [] {
+    SoapySDR::loadModules();
+#ifndef _WIN32
+    constexpr std::array<std::pair<char const *, char const *>, 6> modules{
+        {{"rtlsdr", "rtlsdr"}, {"hackrf", "HackRF"}, {"airspy", "airspy"}, {"airspyhf", "airspyhf"}, {"bladerf", "bladeRF"}, {"uhd", "uhd"}}};
+    for(auto const &[driver, name] : modules) {
+      for(std::string const directory : {"/usr/lib/x86_64-linux-gnu", "/usr/lib/aarch64-linux-gnu", "/usr/lib64", "/usr/lib", "/usr/local/lib"}) {
+        std::string const file = std::format("{}/SoapySDR/modules{}/lib{}Support.so", directory, SoapySDR::getABIVersion(), name);
+        std::error_code ignored;
+        if(!SoapySDR::Registry::listFindFunctions().contains(driver) && std::filesystem::exists(file, ignored)) {
+          if(std::string const failure = SoapySDR::loadModule(file); !failure.empty()) {
+            std::println(stderr, "{}: {}", file, failure);
+          }
+        }
+      }
+    }
+#endif
+  });
+}
+
 class SoapySdr final : public Soapy {
 public:
-  SoapySdr(SoapySDR::Device *device, std::string const &driver, std::optional<std::string> const &uri)
+  SoapySdr(SoapySDR::Device *device, std::string const &driver, std::map<std::string, std::string> const &unit)
       : device(device), plutosdr(driver == "plutosdr"), lime(driver == "lime") {
+    if(auto const serial = unit.find("serial"); serial != unit.end() && !plutosdr && !lime) {
+      named_serial = serial->second;
+    }
+    auto const uri = unit.find("uri");
     // Not over USB: a second context there resets the pipes of the module's own.
-    if(plutosdr && uri.has_value() && uri->starts_with("ip:")) {
-      iio = IioAccess::open(*uri);
+    if(plutosdr && uri != unit.end() && uri->second.starts_with("ip:")) {
+      iio = IioAccess::open(uri->second);
       if(iio.has_value()) {
         second_receiver = iio->stream(false, {1}) != nullptr && iio->has_channel(phy, "voltage1", false);
         second_transmitter = iio->stream(true, {1}) != nullptr && iio->has_channel(phy, "voltage1", true);
@@ -125,7 +158,13 @@ public:
 
   std::string driver_key() override { return device->getDriverKey(); }
   std::string hardware_key() override { return device->getHardwareKey(); }
-  std::map<std::string, std::string> hardware_info() override { return device->getHardwareInfo(); }
+  std::map<std::string, std::string> hardware_info() override {
+    auto info = device->getHardwareInfo();
+    if(!named_serial.empty()) {
+      info.try_emplace("serial", named_serial); // SoapyRTLSDR tells it only in the enumeration
+    }
+    return info;
+  }
   // The plutosdr module knows one channel of each direction, whatever the unit's firmware has.
   std::size_t num_channels(int direction) override {
     bool const second = direction == SOAPY_SDR_RX ? second_receiver : second_transmitter;
@@ -244,6 +283,15 @@ public:
   }
   device::Result<void> set_iq_balance(int direction, std::size_t channel, std::complex<double> balance) override {
     return call([&] { device->setIQBalance(direction, channel, balance); }, "setIQBalance");
+  }
+  bool has_frequency_correction(int direction, std::size_t channel) override {
+    return guarded([&] { return device->hasFrequencyCorrection(direction, channel); }, false);
+  }
+  double get_frequency_correction(int direction, std::size_t channel) override {
+    return guarded([&] { return device->getFrequencyCorrection(direction, channel); }, 0.0);
+  }
+  device::Result<void> set_frequency_correction(int direction, std::size_t channel, double ppm) override {
+    return call([&] { device->setFrequencyCorrection(direction, channel, ppm); }, "setFrequencyCorrection");
   }
   bool has_gain_mode(int direction, std::size_t channel) override {
     return guarded([&] { return device->hasGainMode(direction, channel); }, false);
@@ -557,6 +605,7 @@ private:
   SoapySDR::Device *device;
   bool plutosdr;
   bool lime;
+  std::string named_serial;
   bool rx_pair = false;                             // the receive stream runs on both of the LimeSDR's channels
   double pair_hz = 0;                               // the frequency channel 1 was given with channel 0
   std::array<bool, 2> holds_frequency{true, false}; // whether LimeSuite holds one for the receive channel; it tunes the first at make
@@ -573,7 +622,6 @@ private:
 // SoapySDR's own make replaces the URI with that of the first unit the module ever found, whose list it keeps: a LibreSDR on
 // both transports was opened over USB whichever was asked for.
 SoapySDR::Device *make_plutosdr(SoapySDR::Kwargs const &args) {
-  SoapySDR::loadModules();
   auto const makers = SoapySDR::Registry::listMakeFunctions();
   auto const maker = makers.find("plutosdr");
   return maker == makers.end() ? nullptr : maker->second(args);
@@ -581,8 +629,7 @@ SoapySDR::Device *make_plutosdr(SoapySDR::Kwargs const &args) {
 
 } // namespace
 
-device::Result<std::unique_ptr<Soapy>> make_soapy_sdr(std::string const &driver, std::optional<std::string> const &serial,
-                                                      std::optional<std::string> const &uri) {
+device::Result<std::unique_ptr<Soapy>> make_soapy_sdr(std::string const &driver, std::map<std::string, std::string> const &unit) {
   bool const pluto = driver == "plutosdr";
   // Taken before the make, so that two concurrent opens cannot both pass the check.
   if(pluto && plutosdr_sessions().fetch_add(1) > 0) {
@@ -590,18 +637,13 @@ device::Result<std::unique_ptr<Soapy>> make_soapy_sdr(std::string const &driver,
     return std::unexpected{
         Error{.code = Code::busy, .message = "soapy: a plutosdr device is already open; the module holds one libiio context per process", .id = ""}};
   }
-  SoapySDR::Kwargs args;
+  SoapySDR::Kwargs args{unit};
   args["driver"] = driver;
-  if(serial.has_value()) {
-    args["serial"] = *serial;
-  }
-  if(uri.has_value()) {
-    args["uri"] = *uri;
-  }
   // NOLINTNEXTLINE(misc-const-correctness): the device is handed to SoapySdr, which configures and unmake's it through the non-const pointer
   SoapySDR::Device *device = nullptr;
   try {
     std::scoped_lock const lock{enumeration_mutex()}; // make enumerates too
+    load_modules();
     device = pluto ? make_plutosdr(args) : SoapySDR::Device::make(args);
   } catch(std::exception const &failure) {
     if(pluto) {
@@ -615,7 +657,7 @@ device::Result<std::unique_ptr<Soapy>> make_soapy_sdr(std::string const &driver,
     }
     return std::unexpected{Error{.code = Code::invalid_argument, .message = "soapy: no device for driver " + driver, .id = ""}};
   }
-  auto sdr = std::make_unique<SoapySdr>(device, driver, uri);
+  auto sdr = std::make_unique<SoapySdr>(device, driver, unit);
   if(driver == "lime" && sdr->get_frequency(SOAPY_SDR_RX, 0) == lime_dead_hz) { // where LimeSuite starts
     if(auto const tuned = sdr->set_frequency(SOAPY_SDR_RX, 0, lime_dead_hz); !tuned.has_value()) {
       return std::unexpected{tuned.error()};
@@ -628,6 +670,7 @@ std::vector<std::map<std::string, std::string>> enumerate_soapy(std::string cons
   std::vector<std::map<std::string, std::string>> out;
   try {
     std::scoped_lock const lock{enumeration_mutex()};
+    load_modules();
     // Only this driver is enumerated, so no other module's device is opened.
     SoapySDR::KwargsList const list = SoapySDR::Device::enumerate("driver=" + driver);
     for(SoapySDR::Kwargs const &kwargs : list) {

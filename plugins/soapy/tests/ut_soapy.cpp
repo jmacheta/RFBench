@@ -100,6 +100,12 @@ public:
       return std::cmp_greater_equal(static_cast<std::size_t>(fake::fake().read_count), wanted) ? reason : StopReason::none;
     };
   }
+  void clear() {
+    std::scoped_lock const lock{mutex};
+    recorded_frames.clear();
+    running.clear();
+    stop_script = nullptr;
+  }
   void clear_stop() {
     std::scoped_lock const lock{mutex};
     stop_script = nullptr;
@@ -1750,10 +1756,10 @@ TEST_F(Soapy, ASoapyDriverRejectsABadAddress) {
   EXPECT_EQ(driver.open("soapy:driver=lime?extra=1", host, probe).error().code, Code::invalid_argument);
   EXPECT_EQ(driver.open("soapy:", host, probe).error().code, Code::invalid_argument);
   // A driver the plugin does not list is rejected before any device is made.
-  auto const unlisted = driver.open("soapy:driver=rtlsdr", host, probe);
+  auto const unlisted = driver.open("soapy:driver=audio", host, probe);
   ASSERT_FALSE(unlisted.has_value());
   EXPECT_EQ(unlisted.error().code, Code::invalid_argument);
-  EXPECT_NE(unlisted.error().message.find("rtlsdr"), std::string::npos) << unlisted.error().message;
+  EXPECT_NE(unlisted.error().message.find("audio"), std::string::npos) << unlisted.error().message;
 }
 
 TEST_F(Soapy, ASoapyCloseDuringAReadStreamReturnsWithin200Ms) {
@@ -2609,9 +2615,182 @@ TEST_F(Soapy, ASoapyPlutoDiscoveryMakesNoDevice) {
   auto const found = driver.discover(context);
   ASSERT_EQ(found.size(), 2U);
   // Discovery never makes a device.
-  EXPECT_EQ(fake::pluto_enumerated(), (std::vector<std::string>{"lime", "plutosdr"})) << "discovery did not walk the list";
+  EXPECT_EQ(fake::pluto_enumerated(), (std::vector<std::string>{"lime", "plutosdr", "rtlsdr", "hackrf", "airspy", "airspyhf", "bladerf", "uhd"}))
+      << "discovery did not walk the list";
   EXPECT_TRUE(fake::fake().calls().empty()) << "discovery touched a device";
   EXPECT_EQ(fake::fake().setup_count, 0);
+}
+
+std::vector<std::map<std::string, std::string>> enumerate_others(std::string const &driver) {
+  if(driver == "lime") {
+    return {{{"addr", "1d50:6108"}, {"name", "LimeSDR-USB"}, {"serial", "0009070602503135"}}};
+  }
+  if(driver == "rtlsdr") {
+    return {{{"label", "Generic RTL2832U OEM :: 00000001"}, {"serial", "00000001"}, {"tuner", "Rafael Micro R820T"}}};
+  }
+  if(driver == "uhd") {
+    return {{{"addr", "192.168.10.2"}, {"label", "x300 F5CE88"}, {"name", ""}, {"serial", "F5CE88"}, {"type", "x300"}}};
+  }
+  return {};
+}
+
+TEST_F(Soapy, ASoapyNamesTheUnitsOfOtherDrivers) {
+  SoapyDriver driver(enumerate_others);
+  DiscoveryContext context;
+  context.deadline = std::chrono::steady_clock::now() + 10s;
+  auto const found = driver.discover(context);
+  ASSERT_EQ(found.size(), 3U);
+  EXPECT_EQ(found[0].address, "soapy:driver=lime,serial=0009070602503135");
+  EXPECT_EQ(found[1].address, "soapy:driver=rtlsdr,serial=00000001");
+  EXPECT_EQ(found[1].label, "Generic RTL2832U OEM :: 00000001") << "the serial once";
+  EXPECT_EQ(found[2].address, "soapy:driver=uhd,serial=F5CE88,addr=192.168.10.2");
+  EXPECT_EQ(found[2].label, "x300 F5CE88") << "an empty name is none";
+}
+
+// SoapyRTLSDR and the others read gains and a frequency that the device was never given.
+TEST_F(Soapy, ASoapyReceiverThatRemembersIsToldItsSettingsOnceBeforeTheFirstStream) {
+  fake::fake().set_receiver("hackrf");
+  Device &unit = open("hackrf");
+  auto const writes = [] {
+    std::map<std::string, int> count;
+    for(auto const &call : fake::fake().calls()) {
+      ++count[call.method];
+    }
+    return std::pair{count["set_frequency"], count["set_gain_element"]};
+  };
+  EXPECT_EQ(writes(), (std::pair{0, 0})) << "the open wrote something";
+  auto const promised = values({Id{"rf.frequency"}, Id{"rf.sample_rate"}, Id{"rbw"}});
+  EXPECT_GT(real(promised, "rbw"), 0) << "the module starts without a rate";
+  acquire_trace_until(1);
+  EXPECT_EQ(writes(), (std::pair{1, 3}));
+  EXPECT_DOUBLE_EQ(real(promised, "rf.frequency"), fake::fake().frequency);
+  EXPECT_DOUBLE_EQ(real(promised, "rf.sample_rate"), fake::fake().sample_rate);
+  acquire_until_idle(probe.frames().size() + 1);
+  acquire_trace_until(probe.trace_frames() + 1);
+  EXPECT_EQ(writes(), (std::pair{1, 3})) << "told again";
+  EXPECT_EQ(find_param(unit.schema(), "generator.output"), nullptr) << "a transmitter that would stop the receiver";
+}
+
+// The module reads back what it was asked, whatever step the device took.
+TEST_F(Soapy, ASoapyGainThatIsOnlyRememberedGoesOutOnTheStepsOfTheElement) {
+  fake::fake().set_receiver("hackrf");
+  open("hackrf");
+  auto const lna = written({{Id{"gain.lna"}, Value{21.0}}}).results.front();
+  EXPECT_EQ(lna.outcome, Outcome::coerced);
+  EXPECT_DOUBLE_EQ(as_number(lna.value).value_or(-1), 24);
+  EXPECT_DOUBLE_EQ(as_number(written({{Id{"gain.amp"}, Value{6.0}}}).results.front().value).value_or(-1), 0);
+  fake::fake().reset();
+  fake::fake().set_receiver("rtlsdr");
+  open("rtlsdr");
+  EXPECT_DOUBLE_EQ(as_number(written({{Id{"gain.tuner"}, Value{49.6}}}).results.front().value).value_or(-1), 49);
+}
+
+TEST_F(Soapy, ASoapyGainWriteLeavesTheAutomaticGainOn) {
+  fake::fake().set_receiver("rtlsdr");
+  open("rtlsdr");
+  EXPECT_EQ(written({{Id{"agc.mode"}, Value{std::string{"automatic"}}}}).results.front().outcome, Outcome::applied);
+  fake::fake().clear_calls();
+  (void)written({{Id{"gain.tuner"}, Value{20.0}}});
+  auto const calls = fake::fake().calls();
+  auto const sent = [&](char const *method) { return std::ranges::count(calls, std::string{method}, &fake::Call::method); };
+  EXPECT_EQ(sent("set_gain_mode"), 1) << "librtlsdr went over to manual gain";
+}
+
+// Nothing marks the samples that a module without a stream time took before a retune.
+TEST_F(Soapy, ASoapySweepDropsWhatWasReceivedBeforeTheRetune) {
+  struct Case {
+    char const *driver = nullptr;
+    std::size_t queue = 0;
+    std::size_t flight = 0;
+  };
+  for(Case const &one : {Case{.driver = "rtlsdr", .flight = 8192}, Case{.driver = "hackrf", .queue = 400000, .flight = 131072},
+                         Case{.driver = "airspy", .queue = 100000, .flight = 131072}, Case{.driver = "airspyhf", .queue = 20000, .flight = 8192}}) {
+    SCOPED_TRACE(one.driver);
+    fake::fake().reset();
+    fake::fake().set_receiver(one.driver);
+    fake::fake().tone_amplitude = 0;
+    fake::fake().noise_sigma = 1e-4;
+    fake::fake().stale_queue = one.queue;
+    fake::fake().stale_flight = one.flight;
+    fake::fake().max_read = 1000; // in pieces too
+    probe.clear();
+    open(one.driver);
+    double const rate = one.driver == std::string_view{"rtlsdr"} ? 2.4e6 : fake::fake().sample_rate_range.back().max;
+    (void)written({{Id{"sweep.start"}, Value{100e6}}, {Id{"sweep.stop"}, Value{100e6 + (1.5 * rate)}}, {Id{"rbw"}, Value{rate / 2048}}});
+    acquire_trace_until(1);
+    EXPECT_DOUBLE_EQ(real(values(), "rf.sample_rate"), rate);
+    auto const swept = probe.last_trace_points();
+    ASSERT_FALSE(swept.empty());
+    EXPECT_LT(*std::ranges::max_element(swept), -60.0F) << "a step kept samples of the one before";
+    // and a retune while one capture holds the window
+    (void)written({{Id{"sweep.span"}, Value{rate / 8}}});
+    acquire_trace_until(probe.trace_frames() + 1);
+    (void)written({{Id{"sweep.center"}, Value{110e6}}});
+    acquire_trace_until(probe.trace_frames() + 1);
+    auto const moved = probe.last_trace_points();
+    EXPECT_LT(*std::ranges::max_element(moved), -60.0F) << "the first frame after a retune";
+  }
+}
+
+TEST_F(Soapy, ASoapyReadInPiecesMakesWholeBlocks) {
+  open();
+  fake::fake().tone_period = 512;
+  fake::fake().max_read = 200;
+  acquire_trace_until(1);
+  EXPECT_LE(probe.iq_frames() * 512, static_cast<std::size_t>(fake::fake().read_count) * 200) << "more samples than came in";
+  for(Frame const &frame : probe.frames()) {
+    if(frame.stream == "iq") {
+      EXPECT_EQ(std::get<Grid>(frame.x.points).count, 512U);
+      EXPECT_FALSE(frame.gap);
+    }
+  }
+}
+
+// The Airspy HF+ tunes to 31 MHz and from 60 MHz on.
+TEST_F(Soapy, ASoapyDoesNotTuneIntoAGapOfItsRange) {
+  fake::fake().set_receiver("airspyhf");
+  open("airspyhf");
+  auto const window = [&](double start, double stop) {
+    return written({{Id{"sweep.start"}, Value{start}}, {Id{"sweep.stop"}, Value{stop}}}).results.back().outcome;
+  };
+  EXPECT_EQ(window(20e6, 21e6), Outcome::applied);
+  EXPECT_EQ(window(40e6, 41e6), Outcome::rejected);
+  EXPECT_EQ(window(25e6, 70e6), Outcome::rejected) << "some steps of the sweep lie in the gap";
+  EXPECT_EQ(window(60e6, 61e6), Outcome::applied);
+  EXPECT_EQ(std::ranges::count_if(fake::fake().frequency_writes, [](double tuned) { return tuned > 31e6 && tuned < 60e6; }), 0);
+}
+
+TEST_F(Soapy, ASoapyRateAndBandwidthLandOnWhatTheDeviceHas) {
+  fake::fake().set_receiver("rtlsdr");
+  open("rtlsdr");
+  auto const rate_of = [&](double asked) { return as_number(written({{Id{"rf.sample_rate"}, Value{asked}}}).results.front().value).value_or(0); };
+  EXPECT_DOUBLE_EQ(rate_of(400e3), 300000);
+  EXPECT_DOUBLE_EQ(rate_of(800e3), 900001);
+  EXPECT_DOUBLE_EQ(rate_of(3.2e6), 3.2e6) << "above what the plugin takes by itself, but the user asked";
+  fake::fake().reset();
+  fake::fake().set_receiver("hackrf");
+  open("hackrf");
+  auto const bandwidth = written({{Id{"rf.bandwidth"}, Value{3e6}}}).results.front();
+  EXPECT_DOUBLE_EQ(as_number(bandwidth.value).value_or(0), 2.5e6);
+}
+
+TEST_F(Soapy, ASoapyOffersOnlyWhatTheReceiverHas) {
+  fake::fake().set_receiver("airspyhf");
+  open("airspyhf");
+  for(char const *const absent : {"gain", "agc.mode", "rf.bandwidth", "rf.bandwidth.auto", "rf.ppm", "rf.bias_tee", "generator.output"}) {
+    EXPECT_EQ(find_param(dev().schema(), absent), nullptr) << absent;
+  }
+  fake::fake().reset();
+  fake::fake().set_receiver("rtlsdr");
+  open("rtlsdr");
+  EXPECT_EQ(dev().schema().device_label, "RTL-SDR R820T 00000001");
+  auto const report = written({{Id{"rf.ppm"}, Value{12.0}}, {Id{"rf.bias_tee"}, Value{true}}, {Id{"rf.digital_agc"}, Value{true}}});
+  for(WriteResult const &result : report.results) {
+    EXPECT_EQ(result.outcome, Outcome::applied) << result.id;
+  }
+  EXPECT_DOUBLE_EQ(fake::fake().ppm, 12);
+  EXPECT_EQ(fake::fake().device_settings["biastee"], "true");
+  EXPECT_EQ(fake::fake().device_settings["digital_agc"], "true");
 }
 
 TEST_F(Soapy, ASoapyPlutoBuildsTheSchemaFromItsRanges) {

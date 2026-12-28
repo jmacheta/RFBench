@@ -4,6 +4,7 @@ add_library(
   rfbench_soapy STATIC
   src/acquire.cpp
   src/derive.cpp
+  src/drivers.cpp
   src/fft.cpp
   src/generator.cpp
   src/iio_access.cpp

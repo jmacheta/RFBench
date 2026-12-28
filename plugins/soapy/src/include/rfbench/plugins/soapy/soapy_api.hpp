@@ -103,6 +103,11 @@ public:
   virtual std::complex<double> get_iq_balance(int direction, std::size_t channel) = 0;
   virtual device::Result<void> set_iq_balance(int direction, std::size_t channel, std::complex<double> balance) = 0;
 
+  // In ppm, of the device's reference.
+  virtual bool has_frequency_correction(int direction, std::size_t channel) = 0;
+  virtual double get_frequency_correction(int direction, std::size_t channel) = 0;
+  virtual device::Result<void> set_frequency_correction(int direction, std::size_t channel, double ppm) = 0;
+
   // Gain mode: the AGC on/off the module maps onto gain_control_mode.
   virtual bool has_gain_mode(int direction, std::size_t channel) = 0;
   virtual bool get_gain_mode(int direction, std::size_t channel) = 0;

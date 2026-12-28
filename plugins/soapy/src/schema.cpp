@@ -25,10 +25,6 @@ Value component_of(bool offered, std::complex<double> correction, Id const &id) 
 
 constexpr std::array<std::int64_t, 7> fft_sizes = {256, 512, 1024, 2048, 4096, 8192, 16384};
 
-// The LimeSDR-USB's, and the AD9361 data sheet's peak rating, which the AD9363 shares.
-constexpr double lime_max_input_dbm = 10.0;
-constexpr double plutosdr_max_input_dbm = 2.5;
-
 // "RX1 gain", "RX2 LNA gain"
 std::string receiver_prefixed(std::string const &receiver, std::string label) {
   if(receiver.empty()) {
@@ -45,16 +41,16 @@ std::string group_of(std::string_view id) {
   if(id.starts_with(second_receiver_prefix)) {
     id.remove_prefix(second_receiver_prefix.size());
   }
-  if(id == "rf.frequency") {
+  if(id == "rf.frequency" || id == "rf.ppm") {
     return "frequency";
   }
   if(id.starts_with("rf.sample_rate") || id.starts_with("rf.bandwidth") || id.starts_with("trace.") || id == "rf.oversampling" || id == "rf.gfir") {
     return "bandwidth";
   }
-  if(id == "receiver" || id == "antenna") {
+  if(id == "receiver" || id == "antenna" || id == "rf.bias_tee") {
     return "input";
   }
-  if(id == "gain" || id.starts_with("gain.") || id == "agc.mode") {
+  if(id == "gain" || id.starts_with("gain.") || id == "agc.mode" || id == "rf.digital_agc") {
     return "amplitude";
   }
   if(id.starts_with("status.") || id.starts_with("info.") || id == "rf.rssi" || id == "clock.master_rate" || id == "max_input_level") {
@@ -64,18 +60,6 @@ std::string group_of(std::string_view id) {
 }
 
 } // namespace
-
-std::optional<double> SoapyDevice::max_input_level_dbm() const {
-  if(driver == "lime") {
-    return lime_max_input_dbm;
-  }
-  if(driver == "plutosdr") {
-    return plutosdr_max_input_dbm;
-  }
-  return std::nullopt;
-}
-
-bool SoapyDevice::offers_mimo() const { return (driver == "lime" || driver == "plutosdr") && num_channels >= 2; }
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity): a flat table of the schema's parameters and rows, one block per id; splitting it would scatter the table
 void SoapyDevice::build_schema() {
@@ -210,7 +194,7 @@ void SoapyDevice::build_schema() {
     param.auto_of = "rf.sample_rate";
     list.push_back(std::move(param));
   }
-  {
+  if(!bandwidth_range.empty()) {
     auto param =
         make("rf.bandwidth", "Bandwidth",
              "the analogue bandwidth of the receive filter: the rate-following value while the auto is on, the fixed setting while it is off.",
@@ -220,11 +204,21 @@ void SoapyDevice::build_schema() {
     }
     list.push_back(std::move(param));
   }
-  {
+  if(!bandwidth_range.empty()) {
     auto param = make("rf.bandwidth.auto", "Bandwidth auto", "on: the bandwidth follows the rate; a rf.bandwidth write turns it off.", Type::boolean,
                       "", false, "");
     param.auto_of = "rf.bandwidth";
     list.push_back(std::move(param));
+  }
+  if(has_ppm) {
+    auto param = make("rf.ppm", "Frequency correction", "of the device's reference.", Type::real, "ppm", true, "");
+    param.ranges = {Range{.min = -max_ppm, .max = max_ppm, .step = 0}};
+    list.push_back(std::move(param));
+  }
+  for(Switch const &entry : switches) {
+    list.push_back(make(entry.id, entry.label,
+                        entry.id == "rf.bias_tee" ? "supply voltage on the antenna port." : "the gain control after the converter.", Type::boolean,
+                        "", true, ""));
   }
   if(has_oversampling) {
     auto param = make("rf.oversampling", "Oversampling", "the chip's oversampling ratio; 0 is the auto choice.", Type::integer, "", true, "");
@@ -258,7 +252,7 @@ void SoapyDevice::build_schema() {
     if(agc_libiio || has_gain_mode) {
       per_receiver("agc.mode", "AGC mode", "the receive chain's automatic gain control.", Type::choice, "", [this](Parameter &param) {
         param.choices = {Choice{.id = "manual", .label = "Manual", .tag_value = ""},
-                         Choice{.id = "slow_attack", .label = "Slow attack", .tag_value = ""}};
+                         Choice{.id = automatic_mode(), .label = automatic_mode() == "automatic" ? "Automatic" : "Slow attack", .tag_value = ""}};
         if(agc_libiio) {
           param.choices.push_back(Choice{.id = "fast_attack", .label = "Fast attack", .tag_value = ""});
           param.choices.push_back(Choice{.id = "hybrid", .label = "Hybrid", .tag_value = ""});
@@ -271,8 +265,9 @@ void SoapyDevice::build_schema() {
         source.choices.push_back(Choice{.id = source_name, .label = source_name, .tag_value = ""});
       }
       list.push_back(std::move(source));
-      auto reference = make("clock.reference_rate", "Reference rate", "the reference clock rate the device takes.", Type::real, "Hz", false, "");
-      list.push_back(std::move(reference));
+      if(profile.reference_rate) {
+        list.push_back(make("clock.reference_rate", "Reference rate", "the reference clock rate the device takes.", Type::real, "Hz", false, ""));
+      }
       auto master = make("clock.master_rate", "Master rate", "the rate the device's master clock runs at.", Type::real, "Hz", false, "");
       master.access = Access::read;
       list.push_back(std::move(master));
@@ -308,14 +303,25 @@ void SoapyDevice::build_schema() {
       param.choices.push_back(Choice{.id = antenna_ids[index], .label = antenna_name, .tag_value = ""});
     }
   });
-  per_receiver("gain", "Gain", "the overall receive gain, distributed across the elements.", Type::real, "dB",
-               [this](Parameter &param) { param.ranges = {Range{.min = gain_range.min, .max = gain_range.max, .step = gain_range.step}}; });
+  std::string const gain_unit{profile.gain_unit};
+  auto const manual_only = [this](Parameter &param) {
+    if(has_gain_mode && automatic_mode() == "automatic") {
+      param.applies_when = AppliesWhen{.id = "agc.mode", .values = {"manual"}};
+    }
+  };
+  if(gain_range.min < gain_range.max) {
+    per_receiver("gain", "Gain", "the overall receive gain, distributed across the elements.", Type::real, gain_unit, [&](Parameter &param) {
+      param.ranges = {Range{.min = gain_range.min, .max = gain_range.max, .step = gain_range.step}};
+      manual_only(param);
+    });
+  }
   for(auto const &[entry_index, element] : enumerate(gain_elements)) {
     auto const index = static_cast<std::size_t>(entry_index);
-    per_receiver("gain." + gain_ids[index], element + " gain", "the gain of the " + element + " element.", Type::real, "dB",
-                 [this, index](Parameter &param) {
+    per_receiver("gain." + gain_ids[index], element + " gain", "the gain of the " + element + " element.", Type::real, gain_unit,
+                 [&, index](Parameter &param) {
                    SoapyRange const &range = gain_element_ranges[index];
                    param.ranges = {Range{.min = range.min, .max = range.max, .step = range.step}};
+                   manual_only(param);
                  });
   }
   {
@@ -336,7 +342,7 @@ void SoapyDevice::build_schema() {
     }
     list.push_back(std::move(param));
   }
-  if(max_input_level_dbm().has_value()) {
+  if(profile.max_input_dbm.has_value()) {
     auto param = make("max_input_level", "Max input level", "the maximum safe input level of the driver's SDR, its data sheet's limit.", Type::real,
                       "dBm", false, "device.max_input_level");
     param.access = Access::read;
@@ -450,6 +456,8 @@ void SoapyDevice::build_schema() {
                   {"rf.oversampling", Value{std::int64_t{0}}},
                   {"rf.gfir", Value{false}},
                   {"rf.iq_tracking", Value{true}},
+                  {"rf.bias_tee", Value{false}},
+                  {"rf.digital_agc", Value{false}},
                   {"generator.output", Value{false}},
                   {"generator.tracking", Value{false}},
                   {"generator.waveform", Value{std::string{"cw"}}},
@@ -461,7 +469,7 @@ void SoapyDevice::build_schema() {
   for(Parameter const &parameter : schema.parameters) {
     std::string_view const base = std::string_view{parameter.id}.substr(parameter.id.starts_with("rx[2].") ? 6 : 0);
     if(base == "gain") {
-      defaults.emplace_back(parameter.id, Value{default_gain_db});
+      defaults.emplace_back(parameter.id, Value{std::clamp(default_gain_db, gain_range.min, gain_range.max)});
     } else if(base == "agc.mode") {
       defaults.emplace_back(parameter.id, Value{std::string{"manual"}});
     } else if(base == "rf.dc_offset_mode") {
@@ -575,6 +583,12 @@ Value SoapyDevice::value_of_reported(Id const &id) const {
   if(id == "rf.bandwidth.auto") {
     return Value{bandwidth_auto};
   }
+  if(id == "rf.ppm") {
+    return has_ppm ? Value{ppm} : Value{};
+  }
+  if(auto const found = std::ranges::find(switches, id, &Switch::id); found != switches.end()) {
+    return Value{found->on};
+  }
   if(id == "rf.oversampling") {
     return has_oversampling ? Value{oversampling} : Value{};
   }
@@ -624,7 +638,7 @@ Value SoapyDevice::value_of_reported(Id const &id) const {
     return Value{};
   }
   if(id == "max_input_level") {
-    return max_input_level_dbm().has_value() ? Value{*max_input_level_dbm()} : Value{};
+    return profile.max_input_dbm.has_value() ? Value{*profile.max_input_dbm} : Value{};
   }
   if(id == "info.driver") {
     return Value{driver_key};
@@ -665,7 +679,7 @@ Value SoapyDevice::value_of_receiver(Receiver const &receiver, Id const &base) c
     if(agc_libiio) {
       return Value{receiver.agc_mode};
     }
-    return has_gain_mode ? Value{receiver.gain_mode_auto ? "slow_attack" : "manual"} : Value{};
+    return has_gain_mode ? Value{receiver.gain_mode_auto ? automatic_mode() : std::string{"manual"}} : Value{};
   }
   if(base == "rf.rssi") {
     return receiver.rssi.has_value() ? Value{*receiver.rssi} : Value{};
