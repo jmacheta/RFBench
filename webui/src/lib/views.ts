@@ -18,7 +18,7 @@ function isTrace(_schema: SchemaJson, stream: SchemaStream): boolean {
 }
 
 /** By the end of the computed streams' ids. */
-const iq_kinds = ["time", "constellation", "demod", "audio"] as const;
+const iq_kinds = ["time", "constellation", "demod", "audio", "ccdf"] as const;
 
 /** "" for any other stream */
 export function iqKind(stream: SchemaStream): (typeof iq_kinds)[number] | "" {
@@ -44,6 +44,7 @@ export const views: ViewDef[] = [
   { id: "iq_constellation", label: "Constellation", accepts: (_schema, stream) => iqKind(stream) === "constellation" },
   { id: "iq_demod", label: "Demodulated", accepts: (_schema, stream) => iqKind(stream) === "demod" },
   { id: "iq_audio", label: "Audio spectrum", accepts: (_schema, stream) => iqKind(stream) === "audio" },
+  { id: "iq_ccdf", label: "CCDF", accepts: (_schema, stream) => iqKind(stream) === "ccdf" },
   { id: "vna_logmag", label: "Log mag", accepts: isSParameterStream },
   { id: "vna_smith", label: "Smith", accepts: isSParameterStream },
   { id: "vna_magphase", label: "Mag + phase", accepts: isSParameterStream },

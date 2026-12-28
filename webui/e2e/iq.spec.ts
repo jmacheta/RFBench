@@ -168,3 +168,18 @@ test("a PSK tone at the filter's offset has four constellation points on a squar
     )
     .toBe(4);
 });
+
+test("the CCDF tells a constant envelope from noise, which lies on the Gaussian curve", async ({ page }) => {
+  await open(page, "fm");
+  await show(page, "rx.ccdf|iq_ccdf");
+  const read = async (label: string): Promise<number> => parseFloat(await tile(page).locator(`[data-result="${label}"] .num`).innerText());
+  await expect(plot(page)).toHaveAttribute("data-series", "2");
+  await expect.poll(() => read("Peak / average")).toBeLessThan(2);
+  //SHOT ccdf_fm
+  await offset(page, "-300 kHz");
+  const box = page.getByRole("group", { name: "Traces" }).getByLabel("Filter bandwidth");
+  await box.fill("100 kHz");
+  await box.press("Enter");
+  await expect.poll(() => read("10 %")).toBeCloseTo(3.6, 0);
+  //SHOT ccdf_noise
+});

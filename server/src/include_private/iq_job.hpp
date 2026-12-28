@@ -24,7 +24,7 @@ namespace rfbench::server {
 struct IqBlock {
   std::shared_ptr<device::Frame const> frame;
   std::shared_ptr<device::Schema const> schema;
-  bool demodulate = false; // somebody takes the demodulated streams of the job's settings
+  measure::IqView::Wanted views; // what somebody takes of the job's settings
 };
 
 // A push never waits: past the bound the waiting blocks are dropped and the next pop says so.

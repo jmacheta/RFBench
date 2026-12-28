@@ -68,12 +68,14 @@ words:
 - caloutput
 - cardcontrols
 - cardhead
+- ccdf
 - cdbm
 - cdir
 - cfgmgr
 - clsx
 - friis
 - iphlpapi
+- papr
 - rfba
 - rfbq
 - cgen

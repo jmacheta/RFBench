@@ -297,15 +297,15 @@ TEST(IqDemod, TheSpectrumEndsAtFourTimesTheLowPassAndTheDeemphasisIsFmsAlone) {
 TEST(IqDemod, AnUnwatchedDemodulationIsLeftOutAndTheNextWatchedCaptureHasIt) {
   IqView view{spec_of(Demod::am)};
   Source source;
-  EXPECT_EQ(view.add(source.block(make({.am = 0.3}, 12000)), iq_schema(), false).size(), 2U);
-  EXPECT_EQ(view.add(source.block(make({.am = 0.3}, 40000)), iq_schema(), true).size(), 4U);
+  EXPECT_EQ(view.add(source.block(make({.am = 0.3}, 12000)), iq_schema(), {.demod = false, .ccdf = false}).size(), 2U);
+  EXPECT_EQ(view.add(source.block(make({.am = 0.3}, 40000)), iq_schema(), {.demod = true, .ccdf = false}).size(), 4U);
 }
 
 TEST(IqDemod, OffSendsNoDemodulatedFrames) {
   IqView view{{.span = 10e-3}};
   Source source;
   auto const frames = view.add(source.block(make({}, 12000)), iq_schema());
-  ASSERT_EQ(frames.size(), 2U);
+  ASSERT_EQ(frames.size(), 3U);
 }
 
 } // namespace

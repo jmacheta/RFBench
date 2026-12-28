@@ -38,8 +38,8 @@ struct IqViewSpec {
 
 /**
  * Appends, for every `iq` stream of a schema whose device tags `iq.center` and `iq.sample_rate`, the trace streams
- * `<id>.time`, `<id>.constellation`, `<id>.demod` (the demodulated signal over time) and `<id>.audio` (its spectrum) with
- * that stream as their `source`.
+ * `<id>.time`, `<id>.constellation`, `<id>.demod` (the demodulated signal over time), `<id>.audio` (its spectrum) and
+ * `<id>.ccdf` (how often the power is how far above its average) with that stream as their `source`.
  *
  * @param schema the device's schema, with no computed views yet
  */
@@ -48,6 +48,12 @@ void add_iq_view_streams(device::Schema &schema);
 // Computes the time and constellation frames of one channel of one IQ stream with one set of settings; not thread safe.
 class IqView {
 public:
+  // The streams that cost extra and are computed only while somebody takes them.
+  struct Wanted {
+    bool demod = true; // `<stream>.demod` and `<stream>.audio`
+    bool ccdf = true;
+  };
+
   explicit IqView(IqViewSpec spec);
   IqView(IqView &&) noexcept;
   IqView &operator=(IqView &&) noexcept;
@@ -59,13 +65,14 @@ public:
    *
    * @param block a frame of the IQ stream
    * @param schema the device's schema, for the tags of the provenance
-   * @param demodulate false while nobody takes `<stream>.demod` and `<stream>.audio`: a capture then completes without them
+   * @param wanted a capture completes without the streams that are not
    *
    * @return for every capture the block completed, at most 30 per second of stream time: the frame of `<stream>.time`,
-   *         then the one of `<stream>.constellation` and, with a demodulation, `<stream>.demod` and `<stream>.audio`
+   *         then the one of `<stream>.constellation`, with a demodulation `<stream>.demod` and `<stream>.audio`, and
+   *         `<stream>.ccdf`
    */
-  [[nodiscard]] std::vector<std::shared_ptr<device::Frame const>> add(device::Frame const &block, device::Schema const &schema,
-                                                                      bool demodulate = true);
+  [[nodiscard]] std::vector<std::shared_ptr<device::Frame const>> add(device::Frame const &block, device::Schema const &schema, Wanted wanted);
+  [[nodiscard]] std::vector<std::shared_ptr<device::Frame const>> add(device::Frame const &block, device::Schema const &schema);
 
   /** Says that blocks were dropped before the next one: the capture restarts and the next frame carries `gap`. */
   void drop();

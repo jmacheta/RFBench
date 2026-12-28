@@ -481,6 +481,8 @@ applies to `S.spectrum` and `S.time` as to a device's trace stream):
 - `S.time` (channels `i`, `q`, `amplitude`, `level`, `frequency`, `phase`; `x` in s from the start of a capture) and
   `S.constellation` (complex channel `iq`) ([views](measurement.md#views-of-iq-over-time)): the capture's settings are
   `iqv.*` in `provenance`, the sample rate's limits in `info`.
+- `S.ccdf` (channel `ccdf` in %, `x` in dB above the average): `info` carries `ccdf.average`, `ccdf.peak`,
+  `ccdf.power_unit` and `ccdf.papr`.
 - `S.demod` (channel `demod`, `x` in s) and `S.audio` (its spectrum, `x` in Hz) send frames only with a demodulation
   set; `info` carries its numbers and warnings as `demod.*` ([demodulation](measurement.md#demodulation-of-iq)).
 
@@ -509,7 +511,7 @@ domain `off`, default delay aperture) end the processing: the client gets the de
 | `transducers` | [transducer chain](#transducers-port-extension-fixtures), up to 8; not on an S-parameter stream |
 | `port_extension`, `fixtures` | [port extension and fixtures](#transducers-port-extension-fixtures); only on an S-parameter stream |
 | `spectrum` | only on `S.spectrum`; absent or `null`: defaults ([Computed stream settings](#computed-stream-settings)) |
-| `iq_view` | only on `S.time`, `S.constellation`, `S.demod`, `S.audio`; absent or `null`: defaults |
+| `iq_view` | only on `S.time`, `S.constellation`, `S.ccdf`, `S.demod`, `S.audio`; absent or `null`: defaults |
 
 #### Traces
 

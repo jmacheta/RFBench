@@ -318,8 +318,8 @@ device's trace.
 
 ## Views of IQ over time
 
-For an `iq` stream layer 2 also computes `<stream>.time` and `<stream>.constellation` (`measure::IqView`), and with a
-[demodulation](#demodulation-of-iq) `<stream>.demod` and `<stream>.audio`. Clients with equal settings share it.
+For an `iq` stream layer 2 also computes `<stream>.time`, `<stream>.constellation` and `<stream>.ccdf` (`measure::IqView`), and
+with a [demodulation](#demodulation-of-iq) `<stream>.demod` and `<stream>.audio`. Clients with equal settings share it.
 
 - **Settings** (`iq_view`): `source` (channel; default the first), `span` (one capture; 0: 5 ms; at least 16 output
   samples, at most 10 s), `offset` of the channel filter from the center (±rate/2), `bandwidth` (0: none; else 1/1000 to
@@ -331,6 +331,9 @@ For an `iq` stream layer 2 also computes `<stream>.time` and `<stream>.constella
 - **Envelope**: up to 2000 output samples are sent sample by sample; longer captures as 1000 buckets of the smallest and
   largest value per channel, `x` being bucket positions.
 - **Constellation**: complex channel `iq` with at most 4096 samples spread evenly.
+- **CCDF**: `x` 0 to 20 dB above the average power in steps of 0.1 dB, channel `ccdf` the % of the capture's samples
+  above it; `info` `ccdf.average` and `ccdf.peak` in `ccdf.power_unit`, `ccdf.papr` in dB. Counted from all output
+  samples, only while a client watches it. A capture of N samples says nothing below 100/N %.
 - **Timing**: at most 30 captures per second; a longer capture is delivered when full. A capture never spans a gap or a
   change of settings, rate or center.
 - **Provenance** adds `iqv.span`, `iqv.offset`, `iqv.bandwidth`, `iqv.rate`, `iqv.samples`; `info` carries the limits

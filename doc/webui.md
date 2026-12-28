@@ -188,6 +188,7 @@ of silence the page asks `devices.list`; 15 s later the connection counts as los
 
 A device with an `iq` stream has, beside the spectrum and waterfall of the computed `S.spectrum`, the views of the
 capture: I/Q, amplitude (linear or dB), frequency and phase against time (`src/IqTimeView.svelte`), the constellation,
+the CCDF beside that of Gaussian noise on a log axis with the levels at 10, 1, 0.1 and 0.01 % (`src/CcdfView.svelte`),
 and the demodulated signal and its spectrum. The **IQ views** part of the Traces section sets capture span, filter offset
 and bandwidth, demodulation (AM, FM, PM) with post filters and de-emphasis, and the input channel
 ([measurement](measurement.md#demodulation-of-iq)); an empty box shows what is in force.

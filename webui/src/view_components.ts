@@ -7,6 +7,7 @@ import PersistenceView from "./PersistenceView.svelte";
 import SpectrogramView from "./SpectrogramView.svelte";
 import IqTimeView from "./IqTimeView.svelte";
 import ConstellationView from "./ConstellationView.svelte";
+import CcdfView from "./CcdfView.svelte";
 import TrendView from "./TrendView.svelte";
 import PhaseNoiseView from "./PhaseNoiseView.svelte";
 
@@ -23,6 +24,7 @@ export const viewComponents: Record<string, Component<any>> = {
   iq_constellation: ConstellationView,
   iq_demod: IqTimeView,
   iq_audio: IqTimeView,
+  iq_ccdf: CcdfView,
   vna_logmag: VnaPlot,
   vna_magphase: VnaPlot,
   vna_vswr: VnaPlot,

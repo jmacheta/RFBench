@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <complex>
@@ -40,6 +41,9 @@ constexpr std::string_view time_suffix = ".time";
 constexpr std::string_view constellation_suffix = ".constellation";
 constexpr std::string_view demod_suffix = ".demod";
 constexpr std::string_view audio_suffix = ".audio";
+constexpr std::string_view ccdf_suffix = ".ccdf";
+constexpr double ccdf_span_db = 20; // above the average
+constexpr std::size_t ccdf_points = 201;
 constexpr std::array<std::string_view, demod_ids.size()> demod_units = {"", "%", "Hz", "rad"}; // of the demodulated signal
 // ponytail: the demodulation holds the whole capture and fits it in one pass, so a demodulated capture is bounded
 constexpr std::size_t max_demod_outputs = 1U << 21U;
@@ -195,6 +199,69 @@ struct Envelope {
   }
 };
 
+/** The powers of a capture counted by the upper bits of their float: 128 steps an octave, 0.034 dB at most. */
+class PowerCounts {
+public:
+  void add(float const *magnitudes, std::size_t count) {
+    counts.resize(bins);
+    for(std::size_t at = 0; at < count; ++at) {
+      float const power = magnitudes[at] * magnitudes[at];
+      ++counts[std::min(bin_of(power), bins - 1)];
+      sum += static_cast<double>(power);
+      peak = std::max(peak, power);
+    }
+    total += count;
+  }
+
+  void clear() {
+    counts.assign(counts.size(), 0);
+    total = 0;
+    sum = 0;
+    peak = 0;
+  }
+
+  [[nodiscard]] double average() const RFBENCH_PRE(total > 0) { return sum / static_cast<double>(total); }
+  [[nodiscard]] double highest() const { return static_cast<double>(peak); }
+
+  /** % of the samples above each level, given in dB above the average */
+  [[nodiscard]] std::vector<float> above(std::size_t points, double span_db) const RFBENCH_PRE(total > 0 && points > 1) {
+    std::vector<float> out;
+    out.reserve(points);
+    std::size_t bin = bins;
+    std::uint64_t higher = 0; // from `bin` up
+    for(std::size_t const from_top : iota(std::size_t{0}, points)) {
+      double const level_db = span_db * static_cast<double>(points - 1 - from_top) / static_cast<double>(points - 1);
+      double const level = average() * std::pow(10, level_db / 10);
+      if(level >= highest()) {
+        out.push_back(0);
+        continue;
+      }
+      std::size_t const holds = std::min(bin_of(static_cast<float>(level)), bins - 1);
+      while(bin > holds + 1) {
+        higher += counts[--bin];
+      }
+      double const low = lowest_of(holds);
+      double const share = std::clamp((lowest_of(holds + 1) - level) / (lowest_of(holds + 1) - low), 0.0, 1.0);
+      double const count = static_cast<double>(higher) + (share * static_cast<double>(counts[holds]));
+      out.push_back(static_cast<float>(100 * count / static_cast<double>(total)));
+    }
+    std::ranges::reverse(out);
+    return out;
+  }
+
+private:
+  static constexpr unsigned dropped_bits = 16;
+  static constexpr std::size_t bins = 0x7F80; // up to infinity
+
+  static std::size_t bin_of(float power) { return std::bit_cast<std::uint32_t>(power) >> dropped_bits; }
+  static double lowest_of(std::size_t bin) { return static_cast<double>(std::bit_cast<float>(static_cast<std::uint32_t>(bin) << dropped_bits)); }
+
+  std::vector<std::uint32_t> counts;
+  std::size_t total = 0;
+  double sum = 0;
+  float peak = 0;
+};
+
 } // namespace
 
 void add_iq_view_streams(device::Schema &schema) {
@@ -229,6 +296,14 @@ void add_iq_view_streams(device::Schema &schema) {
     computed.push_back(std::move(constellation));
     computed.push_back(std::move(demod));
     computed.push_back(std::move(audio));
+    device::Stream ccdf = stream;
+    ccdf.id += ccdf_suffix;
+    ccdf.label = label + " CCDF";
+    ccdf.kind = device::StreamKind::trace;
+    ccdf.source = stream.id;
+    ccdf.channels = {"ccdf"};
+    ccdf.channel_labels.clear();
+    computed.push_back(std::move(ccdf));
   }
   std::ranges::move(computed, std::back_inserter(schema.streams));
 }
@@ -236,7 +311,7 @@ void add_iq_view_streams(device::Schema &schema) {
 struct IqView::State {
   IqViewSpec spec;
   IqRun input;
-  bool with_demod = true; // the last add's `demodulate`
+  Wanted wanted; // the last add's
 
   // The capture plan of the sample rate.
   double bandwidth = 0;       // the effective one; the rate without a filter
@@ -263,6 +338,8 @@ struct IqView::State {
   std::array<Envelope, quantity_count> envelopes;
   std::vector<std::complex<float>> constellation;
   std::vector<std::complex<float>> demod_samples; // the whole capture, only with a demodulation
+  PowerCounts powers;
+  bool counted = false; // every sample of the capture is in `powers`
   bool overload = false;
   bool uncalibrated = false;
   bool lost = false; // the next frame says gap
@@ -286,6 +363,8 @@ struct IqView::State {
     }
     constellation.clear();
     demod_samples.clear();
+    powers.clear();
+    counted = wanted.ccdf;
     overload = false;
     uncalibrated = false;
   }
@@ -440,6 +519,9 @@ struct IqView::State {
     std::size_t const first_point = made + skip - 1;
     made += count;
     count -= skip;
+    if(counted) {
+      powers.add(magnitude + skip, std::min(count, outputs - std::min(first_point, outputs)));
+    }
     for(std::size_t done = 0; done < count;) {
       std::size_t const point = first_point + done;
       std::size_t const bucket = point * buckets / outputs;
@@ -529,10 +611,29 @@ struct IqView::State {
                           span * static_cast<double>(constellation_count - 1) / static_cast<double>(constellation_count));
     cloud->channels.push_back(device::Channel{.id = "iq", .unit = linear, .data = constellation});
     out.push_back(std::move(cloud));
-    if(spec.demod != Demod::off && with_demod) {
+    if(spec.demod != Demod::off && wanted.demod) {
       finish_demod(block, schema, out, volts, span);
     }
+    if(counted && wanted.ccdf) {
+      finish_ccdf(block, schema, out, volts);
+    }
     lost = false;
+  }
+
+  void finish_ccdf(device::Frame const &block, device::Schema const &schema, std::vector<std::shared_ptr<device::Frame const>> &out,
+                   bool volts) const {
+    auto frame = frame_of(block, schema, ccdf_suffix, ccdf_points, ccdf_span_db);
+    frame->x.unit = "dB";
+    frame->channels.push_back(device::Channel{.id = "ccdf", .unit = "%", .data = powers.above(ccdf_points, ccdf_span_db)});
+    double const floor = static_cast<double>(amplitude_floor) * static_cast<double>(amplitude_floor);
+    double const unit = volts ? volts_to_dbm_offset : 0;
+    double const average = (10 * std::log10(std::max(powers.average(), floor))) + unit;
+    double const peak = (10 * std::log10(std::max(powers.highest(), floor))) + unit;
+    frame->info.emplace_back("ccdf.average", average);
+    frame->info.emplace_back("ccdf.peak", peak);
+    frame->info.emplace_back("ccdf.papr", peak - average);
+    frame->info.emplace_back("ccdf.power_unit", std::string{volts ? "dBm" : "dBFS"});
+    out.push_back(std::move(frame));
   }
 
   void finish_demod(device::Frame const &block, device::Schema const &schema, std::vector<std::shared_ptr<device::Frame const>> &out, bool volts,
@@ -601,9 +702,13 @@ void IqView::drop() {
   state->clear();
 }
 
-std::vector<std::shared_ptr<device::Frame const>> IqView::add(device::Frame const &block, device::Schema const &schema, bool demodulate) {
+std::vector<std::shared_ptr<device::Frame const>> IqView::add(device::Frame const &block, device::Schema const &schema) {
+  return add(block, schema, Wanted{});
+}
+
+std::vector<std::shared_ptr<device::Frame const>> IqView::add(device::Frame const &block, device::Schema const &schema, Wanted wanted) {
   auto &run = *state;
-  run.with_demod = demodulate;
+  run.wanted = wanted;
   auto const step = run.input.take(block, schema);
   if(step == IqRun::Step::unusable) {
     return {};

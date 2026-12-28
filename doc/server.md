@@ -265,7 +265,7 @@ the server.
   created by the first frame delivered or the first `measure.load`. Both drop on unwatch or disconnect. The `frame`
   event runs the processors on the runner thread and encodes a frame per processed client; the raw frame is encoded
   once, only when needed. The entry keeps the last raw frame per stream for the `measure.load` checks.
-- **Computed streams.** `on_schema` adds `S.spectrum`, `S.time`, `S.constellation`, `S.demod`, `S.audio` and keeps two
+- **Computed streams.** `on_schema` adds `S.spectrum`, `S.time`, `S.constellation`, `S.ccdf`, `S.demod`, `S.audio` and keeps two
   more schemas: the one computing threads read IQ with, and the one layer 2 reads results with (tagging RBW, ENBW ratio,
   detector). The fan-out only queues the shared IQ frame per (stream, settings) wanted, starting and ending threads;
   views and demodulation with equal settings share one. The queue holds at most 4 Mi samples; past that blocks drop and

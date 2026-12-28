@@ -12,9 +12,9 @@ import { offTraceSwitches } from "./traces";
 export const layer_chips: string[] = ["measure", "traces", "markers"];
 
 export function traceStreams(schema: SchemaJson | null): SchemaStream[] {
-  // a constellation has no axis the cards' settings could act on
+  // a constellation and a CCDF have no axis the cards' settings could act on
   return (schema?.streams ?? []).filter(
-    (stream) => (stream.kind ?? "trace") === "trace" && (stream.channels?.length ?? 1) > 0 && !isImage(stream) && iqKind(stream) !== "constellation",
+    (stream) => (stream.kind ?? "trace") === "trace" && (stream.channels?.length ?? 1) > 0 && !isImage(stream) && !["constellation", "ccdf"].includes(iqKind(stream)),
   );
 }
 

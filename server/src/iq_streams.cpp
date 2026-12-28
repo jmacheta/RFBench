@@ -34,8 +34,7 @@ IqSpec spec_of(std::map<std::pair<ClientId, device::Id>, measure::Processor> con
 // would never end.
 void DeviceManager::Impl::feed_computed(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &frame,
                                         std::vector<std::shared_ptr<IqJob>> &retired) {
-  std::vector<IqSpec> wanted;
-  std::vector<IqSpec> demodulated; // those whose demodulated streams are watched
+  std::vector<std::pair<IqSpec, measure::IqView::Wanted>> wanted;
   for(auto const &computed : entry.cache.schema.streams) {
     if(computed.source != frame->stream) {
       continue;
@@ -44,24 +43,25 @@ void DeviceManager::Impl::feed_computed(DeviceEntry &entry, std::shared_ptr<devi
       auto const client = clients.find(watcher);
       if(client != clients.end() && client->second->queue->wants(entry.id, computed.id)) {
         auto const spec = spec_of(entry.measures, watcher, computed.id);
-        if(computed.id.ends_with(".demod") || computed.id.ends_with(".audio")) {
-          demodulated.push_back(spec);
+        auto held = std::ranges::find(wanted, spec, &std::pair<IqSpec, measure::IqView::Wanted>::first);
+        if(held == wanted.end()) {
+          held = wanted.insert(held, {spec, {.demod = false, .ccdf = false}});
         }
-        if(!std::ranges::contains(wanted, spec)) {
-          wanted.push_back(spec);
-        }
+        auto &views = held->second;
+        views.demod = views.demod || computed.id.ends_with(".demod") || computed.id.ends_with(".audio");
+        views.ccdf = views.ccdf || computed.id.ends_with(".ccdf");
       }
     }
   }
   std::erase_if(entry.jobs, [&](std::shared_ptr<IqJob> &job) {
-    if(job->source != frame->stream || std::ranges::contains(wanted, job->spec)) {
+    if(job->source != frame->stream || std::ranges::contains(wanted, job->spec, &std::pair<IqSpec, measure::IqView::Wanted>::first)) {
       return false;
     }
     job->thread.request_stop();
     retired.push_back(std::move(job));
     return true;
   });
-  for(auto const &spec : wanted) {
+  for(auto const &[spec, views] : wanted) {
     auto found = std::ranges::find_if(entry.jobs, [&](auto const &job) { return job->source == frame->stream && job->spec == spec; });
     if(found == entry.jobs.end()) {
       auto job = std::make_shared<IqJob>();
@@ -71,7 +71,7 @@ void DeviceManager::Impl::feed_computed(DeviceEntry &entry, std::shared_ptr<devi
       entry.jobs.push_back(std::move(job));
       found = std::prev(entry.jobs.end());
     }
-    (*found)->queue.push(IqBlock{.frame = frame, .schema = entry.cache.schema_of_iq, .demodulate = std::ranges::contains(demodulated, spec)});
+    (*found)->queue.push(IqBlock{.frame = frame, .schema = entry.cache.schema_of_iq, .views = views});
   }
 }
 
@@ -83,7 +83,7 @@ void DeviceManager::Impl::run_job(std::stop_token const &stop, DeviceEntry &entr
       }
       std::vector<std::shared_ptr<device::Frame const>> computed;
       if constexpr(std::is_same_v<decltype(computation), measure::IqView>) {
-        computed = computation.add(*popped->block.frame, *popped->block.schema, popped->block.demodulate);
+        computed = computation.add(*popped->block.frame, *popped->block.schema, popped->block.views);
       } else {
         computed = computation.add(*popped->block.frame, *popped->block.schema);
       }

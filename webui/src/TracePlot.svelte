@@ -179,6 +179,8 @@
     }
   });
 
+  const valueText = (value: number, of: string): string => (unit.logY === true ? `${+value.toPrecision(2)} ${of}` : levelText(value, of));
+
   function plotOptions(current: PlotUnit, width: number, height: number): uPlot.Options {
     const data = current.data;
     const scales: uPlot.Scales = { x: { time: false } };
@@ -195,7 +197,7 @@
       };
     }
     if (current.axis !== null) {
-      scales.y = { range: (_u, min, max) => (fixed === null ? [min, max] : [fixed.min, fixed.max]) };
+      scales.y = { ...(current.logY === true ? { distr: 3 } : {}), range: (_u, min, max) => (fixed === null ? [min, max] : [fixed.min, fixed.max]) };
     }
     const grid = cssColor("--uplot-grid", "#c9ccd2");
     const axis_color = cssColor("--uplot-axis", "#5a6068");
@@ -211,6 +213,7 @@
         const shown = formatSI(value, data.xUnit);
         return `${shown.mantissa} ${shown.unit}`;
       });
+    const powers = (_u: uPlot, splits: number[]): string[] => splits.map((value) => (value === null || Math.abs(Math.log10(value) % 1) > 1e-9 ? "" : String(+value.toPrecision(1))));
     const ticks = (_u: uPlot, splits: number[], _axis: number, _space: number, step: number): string[] => tickTexts(splits, step);
     const hooks: uPlot.Hooks.Arrays = {
       drawAxes: [(u) => underlay?.draw(u, plotXUnit)],
@@ -237,7 +240,7 @@
       plugins: [
         cursorTags((u, left, top) => ({
           x: readoutText(frameX(u.posToVal(left, "x"), plotXUnit), frameXUnit, Math.abs(frameX(u.posToVal(left + 1, "x"), plotXUnit) - frameX(u.posToVal(left, "x"), plotXUnit))),
-          y: levelText(u.posToVal(top, "y"), unit.data.series[0]?.unit ?? ""),
+          y: valueText(u.posToVal(top, "y"), unit.data.series[0]?.unit ?? ""),
         }), {
           highest: true,
           text: (_u, index, value) => {
@@ -246,7 +249,7 @@
               return null;
             }
             const several = unit.data.series.filter((one) => !one.id.startsWith("line:")).length > 1;
-            return `${several ? `${seriesName(series)} ` : ""}${levelText(value, series.unit)}`;
+            return `${several ? `${seriesName(series)} ` : ""}${valueText(value, series.unit)}`;
           },
         }),
       ],
@@ -265,7 +268,7 @@
       ],
       axes: [
         { ...axisStyle("x", grid, axis_color), label: current.xName ?? axisTitle(time.unit), values: current.logX === true ? decades : x_ticks },
-        { ...axisStyle("y", grid, axis_color), label: axisTitle(data.series[0]?.unit ?? "", current.yName), values: ticks },
+        { ...axisStyle("y", grid, axis_color), label: axisTitle(data.series[0]?.unit ?? "", current.yName), values: current.logY === true ? powers : ticks },
       ],
     };
   }
@@ -450,7 +453,7 @@
   /** The sides stand in `data-clip`. */
   function drawClip(u: uPlot): void {
     if (container !== null) {
-      container.dataset.clip = drawClipSigns(u, cssColor("--text", "#1b1f24"));
+      container.dataset.clip = unit.logY === true ? "" : drawClipSigns(u, cssColor("--text", "#1b1f24"));
       container.dataset.yMin = String(u.scales.y.min ?? "");
       container.dataset.yMax = String(u.scales.y.max ?? "");
     }
@@ -587,15 +590,17 @@
     onkeydown={onKeyDown}
     oncontextmenu={onContextMenu}
   ></div>
-  <AxisControl
-    name={unit.trace === undefined ? "Level" : `T${unit.trace} level`}
-    unit={unit.data.series[0]?.unit ?? ""}
-    read={shownRange}
-    onSet={onRange}
-    {onFit}
-    onAuto={onAutoRange}
-    onReset={onResetRange}
-  />
+  {#if unit.logY !== true}
+    <AxisControl
+      name={unit.trace === undefined ? "Level" : `T${unit.trace} level`}
+      unit={unit.data.series[0]?.unit ?? ""}
+      read={shownRange}
+      onSet={onRange}
+      {onFit}
+      onAuto={onAutoRange}
+      onReset={onResetRange}
+    />
+  {/if}
   <PlotBadges {session} streamId={streamId} left="84px" onVisible={(visible) => (badgesShown = visible)} />
   {#if zoom !== null}
     <ZoomButtons {session} window={zoom} canSweep={sweeps && frameXUnit === "Hz"} left={zoom.left} low={badgesShown} onReset={resetZoom} />

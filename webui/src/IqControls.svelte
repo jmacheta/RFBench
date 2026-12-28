@@ -11,7 +11,7 @@
 
   const measure = $derived(measureOf(session));
   const sources = $derived((session.schema?.streams ?? []).filter((stream) => iqKind(stream) === "time").map((stream) => stream.source!));
-  const views = ["time", "constellation", "demod", "audio"];
+  const views = ["time", "constellation", "demod", "audio", "ccdf"];
   let chosen = $state("");
   const source = $derived(sources.includes(chosen) ? chosen : (sources[0] ?? ""));
   const setting = $derived(measure.of(`${source}.time`).iq_view ?? {});
