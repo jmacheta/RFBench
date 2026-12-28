@@ -772,7 +772,7 @@
       "columns": [],
       "description": "",
       "group": "generator",
-      "id": "generator.offset",
+      "id": "generator.level_offset",
       "label": "Level offset",
       "log_scale": false,
       "ranges": [

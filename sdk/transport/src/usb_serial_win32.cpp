@@ -131,6 +131,8 @@ std::vector<UsbSerialPort> list_usb_serial_ports(std::filesystem::path const & /
   return ports;
 }
 
+std::string usb_serial_path(std::string const &locator) { return locator; }
+
 std::vector<UsbDevice> list_usb_devices(std::filesystem::path const & /*devices*/) {
   std::vector<std::pair<std::string, UsbDevice>> found;
   for_each_device(nullptr, L"USB", DIGCF_ALLCLASSES, [&](HDEVINFO, SP_DEVINFO_DATA &info) {

@@ -29,19 +29,6 @@ constexpr std::uint16_t tinysa_org_pid = 0x0a44;
 
 constexpr unsigned baud_rate = 115200; // ignored by USB CDC
 
-// Symlinks resolved; "" when the path cannot be.
-std::string canonical_port_path(std::string_view locator) {
-  std::error_code ec;
-  std::filesystem::path path{locator};
-  // weakly_canonical leaves a link whose target is missing unresolved.
-  if(std::filesystem::is_symlink(path, ec)) {
-    auto const target = std::filesystem::read_symlink(path, ec);
-    path = target.is_absolute() ? target : path.parent_path() / target;
-  }
-  auto const resolved = std::filesystem::weakly_canonical(path, ec);
-  return ec ? std::string{} : resolved.string();
-}
-
 bool is_tinysa(transport::UsbSerialPort const &port) {
   return port.matches(stm32_vid, stm32_pid, "tinySA") || port.matches(tinysa_org_vid, tinysa_org_pid, "tinySA");
 }
@@ -161,7 +148,7 @@ std::vector<Found> TinySaDriver::discover(DiscoveryContext const &context) {
   auto const in_use = [&](std::string const &port_path) {
     return std::ranges::any_of(context.open, [&](std::string const &address) {
       auto const parsed = parse_address(address);
-      return parsed.has_value() && parsed->plugin == "tinysa" && canonical_port_path(parsed->locator) == port_path;
+      return parsed.has_value() && parsed->plugin == "tinysa" && transport::usb_serial_path(parsed->locator) == port_path;
     });
   };
   std::vector<bool> listed(ports.size(), false);
@@ -171,7 +158,7 @@ std::vector<Found> TinySaDriver::discover(DiscoveryContext const &context) {
     if(!parsed.has_value() || parsed->plugin != "tinysa") {
       continue;
     }
-    auto const path = canonical_port_path(parsed->locator);
+    auto const path = transport::usb_serial_path(parsed->locator);
     for(auto const &[entry_index, port] : enumerate(ports)) {
       auto const index = static_cast<std::size_t>(entry_index);
       if(!listed[index] && port.path == path) {
@@ -203,8 +190,8 @@ Result<std::unique_ptr<Device>> TinySaDriver::open(std::string_view address, Hos
     record_path = value.empty() ? (host.data_directory() / "session.jsonl").string() : value;
   }
 
-  auto ports = transport::list_usb_serial_ports();        // the tty is checked against the known USB identities before anything is opened
-  auto const path = canonical_port_path(parsed->locator); // the locator may be a symlink to the port
+  auto ports = transport::list_usb_serial_ports();               // the tty is checked against the known USB identities before anything is opened
+  auto const path = transport::usb_serial_path(parsed->locator); // the locator may be a symlink to the port
   auto const port = std::ranges::find(ports, path, &transport::UsbSerialPort::path);
   if(port == ports.end()) {
     return std::unexpected(Error{.code = Code::unsupported, .message = "tinysa: " + parsed->locator + " is no USB serial port", .id = ""});

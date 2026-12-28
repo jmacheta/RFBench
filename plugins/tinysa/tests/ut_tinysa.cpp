@@ -422,6 +422,18 @@ TEST(TinySa, TheTinySaModuleLoads) {
   EXPECT_TRUE(found.empty());
 }
 
+TEST(TinySa, AConfiguredAndAnOpenPortAreFoundOnce) {
+  std::string const path = "/dev/rfbench_a";
+  DiscoveryContext context;
+  context.serial_ports = {{.path = path, .vendor_id = 0x0483, .product_id = 0x5740, .serial = "400", .product = "tinySA4", .manufacturer = ""}};
+  context.configured = {"tinysa:" + path + "?record=a.jsonl"};
+  context.open = {"tinysa:" + path};
+  auto const found = TinySaDriver{}.discover(context);
+  ASSERT_EQ(found.size(), 1U);
+  EXPECT_EQ(found[0].address, context.configured.front());
+  EXPECT_TRUE(found[0].in_use);
+}
+
 TEST(TinySa, ATinySaIsDiscoveredByUsbIdAndProduct) {
 #ifdef _WIN32
   GTEST_SKIP() << "the ports come from a made-up sysfs tree; Windows asks SetupAPI";

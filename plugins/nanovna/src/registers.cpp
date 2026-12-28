@@ -123,7 +123,7 @@ public:
     frequencies = Range{.min = min_frequency_hz, .max = options.max_frequency_hz.value_or(top_frequency(options.product, hardware)), .step = 1};
     loaded = Window{.start_hz = 1e6, .stop_hz = std::min(v2_top_hz, frequencies.max), .points = default_points};
 
-    Parameter averages = param("average", "Average", Type::integer, "", "", true);
+    Parameter averages = param("average.count", "Average count", Type::integer, "", "", true);
     averages.description = "The measurements taken and averaged at each frequency.";
     averages.ranges = {Range{.min = 1, .max = most_averages, .step = 1}};
     averages.default_value = Value{std::int64_t{1}};
@@ -143,7 +143,7 @@ public:
   Result<void> set(Id const &id, Value const &value, Progress &progress) override {
     auto const held = std::ranges::find(values, id, &std::pair<Id, Value>::first);
     RFBENCH_ASSERT(held != values.end());
-    if(id == "average") {
+    if(id == "average.count") {
       held->second = Value{std::clamp(std::get<std::int64_t>(value), std::int64_t{1}, static_cast<std::int64_t>(most_averages))};
       return {}; // a sweep sends it with its window
     }
@@ -194,7 +194,7 @@ public:
   }
 
 private:
-  [[nodiscard]] std::int64_t averages() const { return std::get<std::int64_t>(*find_value(values, "average")); }
+  [[nodiscard]] std::int64_t averages() const { return std::get<std::int64_t>(*find_value(values, "average.count")); }
 
   /** `size` bytes of answer; the mark behind them may also stand among them. */
   Result<std::string> ask(std::string const &command, std::size_t size, milliseconds timeout, Progress const &progress) {

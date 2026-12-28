@@ -348,8 +348,8 @@ void SoapyDevice::build_schema() {
     param.access = Access::read;
     list.push_back(std::move(param));
   }
-  for(auto const &[id, label] : {std::pair{"info.driver", "Driver"}, std::pair{"info.hardware", "Hardware"}, std::pair{"info.serial", "Serial"},
-                                 std::pair{"info.name", "Name"}}) {
+  for(auto const &[id, label] : {std::pair{"info.driver", "Driver"}, std::pair{"info.hardware", "Hardware"},
+                                 std::pair{"info.serial", "Serial number"}, std::pair{"info.name", "Name"}}) {
     auto param = make(id, label, "the " + std::string{label} + " the device reports at open.", Type::text, "", false, "");
     param.access = Access::read;
     list.push_back(std::move(param));

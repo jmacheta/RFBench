@@ -159,8 +159,8 @@
       "default_value": 1,
       "description": "The measurements taken and averaged at each frequency.",
       "group": "bandwidth",
-      "id": "average",
-      "label": "Average",
+      "id": "average.count",
+      "label": "Average count",
       "log_scale": false,
       "ranges": [
         {

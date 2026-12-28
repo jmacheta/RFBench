@@ -294,7 +294,7 @@ TEST(NanoVna, RegistersDeliverTheRatioToTheReference) {
 TEST(NanoVna, RegistersAverageAtEachFrequency) {
   Registers session;
   session.window(1e6, 3e9, 21);
-  EXPECT_EQ(session.write("average", Value{std::int64_t{5}}).outcome, Outcome::applied);
+  EXPECT_EQ(session.write("average.count", Value{std::int64_t{5}}).outcome, Outcome::applied);
   expect_truth(session.sweep(2).back());
   EXPECT_EQ(session.state->registers[0x22], 5U);
 }

@@ -43,6 +43,15 @@ inline bool UsbSerialPort::matches(std::uint16_t wanted_vendor, std::uint16_t wa
  */
 [[nodiscard]] std::vector<UsbSerialPort> list_usb_serial_ports(std::filesystem::path const &tty_class = "/sys/class/tty");
 
+/**
+ * Gives the path under which list_usb_serial_ports lists a port.
+ *
+ * @param locator the port as a user names it, also a link to it such as /dev/serial/by-id/...
+ *
+ * @return the path with the links resolved; on Windows the name as it is, which is no file
+ */
+[[nodiscard]] std::string usb_serial_path(std::string const &locator);
+
 // A USB device as the system describes it; no device is opened to find it.
 struct UsbDevice {
   std::uint16_t vendor_id;

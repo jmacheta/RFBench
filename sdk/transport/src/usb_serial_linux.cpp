@@ -64,6 +64,18 @@ std::vector<UsbSerialPort> list_usb_serial_ports(std::filesystem::path const &tt
   return ports;
 }
 
+std::string usb_serial_path(std::string const &locator) {
+  std::error_code failed;
+  std::filesystem::path path{locator};
+  // weakly_canonical leaves a link whose target is missing unresolved.
+  if(std::filesystem::is_symlink(path, failed)) {
+    auto const target = std::filesystem::read_symlink(path, failed);
+    path = target.is_absolute() ? target : path.parent_path() / target;
+  }
+  auto const resolved = std::filesystem::weakly_canonical(path, failed);
+  return failed ? std::string{} : resolved.string();
+}
+
 std::vector<UsbDevice> list_usb_devices(std::filesystem::path const &devices) {
   namespace fs = std::filesystem;
   std::vector<std::pair<std::string, UsbDevice>> found;

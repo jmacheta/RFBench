@@ -8,7 +8,6 @@
 #include <charconv>
 #include <cmath>
 #include <cstdint>
-#include <filesystem>
 #include <optional>
 #include <string>
 #include <utility>
@@ -37,16 +36,10 @@ std::optional<Dialect> dialect_of(transport::UsbSerialPort const &port) {
 
 std::string label_of(transport::UsbSerialPort const &port) { return port.product.empty() ? "NanoVNA V2" : port.product; }
 
-/** The port a locator names, which may be a link to it. */
-std::string port_path(std::string const &locator) {
-  std::error_code ignored;
-  return std::filesystem::weakly_canonical(locator, ignored).string();
-}
-
 /** The locator of a nanovna address; "" for any other. */
 std::string locator_of(std::string const &address) {
   auto const parsed = parse_address(address);
-  return parsed.has_value() && parsed->plugin == plugin_name ? port_path(parsed->locator) : std::string{};
+  return parsed.has_value() && parsed->plugin == plugin_name ? transport::usb_serial_path(parsed->locator) : std::string{};
 }
 
 } // namespace
@@ -90,7 +83,7 @@ Result<std::unique_ptr<Device>> NanoVnaDriver::open(std::string_view address, Ho
     }
   }
   auto const ports = transport::list_usb_serial_ports();
-  auto const port = std::ranges::find(ports, port_path(parsed->locator), &transport::UsbSerialPort::path);
+  auto const port = std::ranges::find(ports, transport::usb_serial_path(parsed->locator), &transport::UsbSerialPort::path);
   auto const dialect = port == ports.end() ? std::nullopt : dialect_of(*port);
   if(!dialect.has_value()) {
     return failure(Code::unsupported, parsed->locator + " is no port of a NanoVNA");

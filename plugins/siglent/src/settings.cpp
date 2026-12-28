@@ -237,7 +237,7 @@ std::vector<Setting> analyzer_settings(double max_frequency_hz) {
        .group = "generator",
        .shapes = true,
        .range = Range{.min = -20, .max = 0, .step = 0}},
-      {.id = "generator.offset",
+      {.id = "generator.level_offset",
        .command = "SOUR:CORR:OFFS",
        .label = "Level offset",
        .unit = "dB",

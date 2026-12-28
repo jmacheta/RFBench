@@ -98,7 +98,7 @@ S11 and S21 are the ratios to the reference.
 | `s11.delay` | real, s | | rw | yes | | shell |
 | `s21.offset` | real, dB | | rw | yes | | shell |
 | `calibration.slot` | choice | slot 0…6; writing one loads its window and calibration; no value until then and after an empty slot | rw | yes | | shell |
-| `average` | integer | 1…255 measurements per frequency | rw | yes | | registers |
+| `average.count` | integer | 1…255 measurements per frequency | rw | yes | | registers |
 | `battery.voltage` | real, V | | r | no | | shell |
 | `calibration.active` | text | `Device`, `None` | r | yes | `vna.calibration` | both |
 | `continuous` | boolean | | rw | no | `spectrum.continuous` | both |

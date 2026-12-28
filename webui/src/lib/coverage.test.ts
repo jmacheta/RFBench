@@ -151,3 +151,22 @@ it.each(schemas)("$name has no section of only a More key", ({ schema }) => {
     expect(chip.actionIds.length > 0 || drawn.length === 0 || underMore(schema, chip, drawn).length < drawn.length, chip.id).toBe(true);
   }
 });
+
+/** An id two plugins share means the same on both; a client may then write it without knowing the device. */
+it("a shared id has one type and one unit", () => {
+  const differ = new Set(["receiver.attenuation", "receiver.preamp", "ref_level", "trigger.level"]); // each says its own unit or choices
+  const seen = new Map<string, { of: string; kind: string }>();
+  const clashes: string[] = [];
+  for (const { name, schema } of schemas) {
+    const plugin = name.split("_")[0];
+    for (const { id, type, unit } of schema.parameters ?? []) {
+      const kind = `${type} ${unit ?? ""}`;
+      const first = seen.get(id) ?? { of: plugin, kind };
+      seen.set(id, first);
+      if (first.kind !== kind && first.of !== plugin && !differ.has(id)) {
+        clashes.push(`${id}: ${first.of} ${first.kind}, ${plugin} ${kind}`);
+      }
+    }
+  }
+  expect(clashes).toEqual([]);
+});

@@ -44,7 +44,7 @@ std::vector<Fixture> fixtures() {
   registers.read_only = {
       {"nop", "ends a half-sent command"}, {"indicate", "a query"}, {"read f2", "a query"}, {"read f3", "a query"}, {"read f4", "a query"}};
   registers.safe_writes.push_back(
-      {.id = "average", .value = Value{std::int64_t{4}}, .out_of_range = Value{std::int64_t{1000}}, .doc = "nanovna.md §4"});
+      {.id = "average.count", .value = Value{std::int64_t{4}}, .out_of_range = Value{std::int64_t{1000}}, .doc = "nanovna.md §4"});
   return {shell, registers};
 }
 
