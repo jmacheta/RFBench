@@ -20,7 +20,7 @@
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
   import { drawnMemories, drawnTraces, holds, memoryDash, traceOfMarker, type DrawnMemory } from "./lib/traces";
-  import { gammaOf, impedance, markersOnChannel, nearestPoint, reactanceCircle, reference_impedance, resistanceCircle, smith_grid, tileChannels } from "./lib/vna";
+  import { gammaOf, impedance, markersOnChannel, nearestPoint, reactanceCircle, referenceOhm, resistanceCircle, smith_grid, tileChannels } from "./lib/vna";
 
   let {
     session,
@@ -88,7 +88,7 @@
   const readouts = $derived(
     markersOnChannel(measureOfFrame(frame)?.markers ?? [], channel, (id) => measure.of(streamId).markers.find((marker) => marker.id === id)?.reference, (readout) => {
       const index = readout.memory !== undefined ? -1 : (frame?.channels.findIndex((candidate) => candidate.id === channel && candidate.complex) ?? -1);
-      return frame === null || index < 0 ? null : { xs: axisValues(frame.header.x), values: frame.channels[index].values, delay: measureOfFrame(frame)?.delay?.[index] };
+      return frame === null || index < 0 ? null : { xs: axisValues(frame.header.x), values: frame.channels[index].values, delay: measureOfFrame(frame)?.delay?.[index], z0: referenceOhm(frame.header) };
     }),
   );
   const corner = $derived(cornerRows(readouts, frame?.header.x.unit ?? "", measure.active(streamId), frameStep(frame), smith ? smithReadout : "polar"));
@@ -105,6 +105,8 @@
   };
   const full = $derived(radiusSetting === null ? 1 : radiusSetting === "auto" ? fitted(values) : radiusSetting.max);
   const setRadius = (range: Range | "auto" | null): void => onSettings({ ranges: withAxis(settings, "radius", range) });
+
+  const z0 = $derived(referenceOhm(frame?.header));
 
   // CSS pixels, for the labels at the rim
   const label_margin = 26;
@@ -140,7 +142,7 @@
       return [{ id: readout.id, re: y.re, im: y.im }];
     });
     if (canvas !== null) {
-      draw(canvas, lines, size, scheme, smith, cursor, full);
+      draw(canvas, lines, size, `${scheme} ${z0}`, smith, cursor, full);
     }
   });
 
@@ -166,7 +168,7 @@
       ],
       traces: lines.map(({ id, name, stored }) => (stored !== null ? memoryTrace(name, stored, `--uplot-trace-${id}`) : { key: name, name, color: `--uplot-trace-${id}`, ...channelText(current, schema, channel, id) })),
       markers: cornerRows(readouts, current.header.x.unit ?? "", "", frameStep(current), smith ? smithReadout : "polar").map((row) => ({ row, on: channel.toUpperCase() })),
-      facts: smith ? [{ label: "Reference impedance", value: `${reference_impedance} Ω` }] : [],
+      facts: smith ? [{ label: "Reference impedance", value: `${numberText(z0)} Ω` }] : [],
     };
   }
 
@@ -240,13 +242,13 @@
       ctx.textBaseline = "bottom";
       for (const r of [0, ...smith_grid]) {
         const g = gammaOf(r, 0);
-        ctx.fillText(String(r * reference_impedance), cx + g.re * radius + (r === 0 ? 8 : 0), cy - 2);
+        ctx.fillText(numberText(Number((r * z0).toPrecision(4))), cx + g.re * radius + (r === 0 ? 8 : 0), cy - 2);
       }
       ctx.textBaseline = "middle";
       for (const x of smith_grid.flatMap((entry) => [entry, -entry])) {
         const g = gammaOf(0, x);
         ctx.textAlign = g.re > 0.1 ? "left" : g.re < -0.1 ? "right" : "center";
-        ctx.fillText(`${x > 0 ? "+" : "−"}j${Math.abs(x) * reference_impedance}`, cx + g.re * (radius + 6), cy - g.im * (radius + 8));
+        ctx.fillText(`${x > 0 ? "+" : "−"}j${numberText(Number((Math.abs(x) * z0).toPrecision(4)))}`, cx + g.re * (radius + 6), cy - g.im * (radius + 8));
       }
     } else {
       ctx.textAlign = "center";
@@ -480,7 +482,7 @@
     const im = values[2 * index + 1];
     const frequency = frequencies[index] === undefined ? "" : readoutText(frequencies[index], frame?.header.x.unit ?? "", pointSpacing(frequencies));
     if (smith) {
-      const z = impedance(re, im);
+      const z = impedance(re, im, z0);
       return `${frequency}  Z ${numberText(z.r.toFixed(2))} ${z.x < 0 ? "−" : "+"} j${numberText(Math.abs(z.x).toFixed(2))} Ω`;
     }
     return `${frequency}  |${channel.toUpperCase()}| ${numberText(Math.hypot(re, im).toFixed(4))} ∠ ${numberText(((Math.atan2(im, re) * 180) / Math.PI).toFixed(1))}°`;
@@ -498,7 +500,7 @@
 
 {#snippet smithControls()}
     {#if smith}
-      <span class="note">Z0 {reference_impedance} Ω</span>
+      <span class="note">Z0 {numberText(z0)} Ω</span>
       <select aria-label="Marker readout" title="What a marker reads on this chart" value={smithReadout} onchange={(event) => onSettings({ readout: event.currentTarget.value })}>
         {#each Object.entries(smith_readouts) as [id, label] (id)}
           <option value={id}>{label}</option>

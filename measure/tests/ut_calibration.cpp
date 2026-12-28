@@ -29,9 +29,11 @@ using rfbench::measure::Corrected;
 using rfbench::measure::detect_ports;
 using rfbench::measure::find_throughs;
 using rfbench::measure::PortStandards;
+using rfbench::measure::solve_trl;
 using rfbench::measure::standard_coefficient;
 using rfbench::measure::StandardKind;
 using rfbench::measure::ThroughStandard;
+using rfbench::measure::TrlInput;
 namespace device = rfbench::device;
 using std::views::iota;
 
@@ -324,6 +326,73 @@ TEST(UnknownThrough, WhatCannotBeFoundIsReported) {
               }
             }),
             "no sweep point lies inside the frequency range of the standards");
+}
+
+constexpr double trl_line_s = 60e-12; // 20° at 0.93 GHz, 160° at 7.4 GHz
+
+TrlInput record_trl(Box const &box, std::vector<double> const &freq, double line_s) {
+  TrlInput input;
+  input.frequencies_hz = freq;
+  input.line_delay_s = line_s;
+  auto const two_port = [&](double delay_s) {
+    ThroughStandard out;
+    for(double const frequency : freq) {
+      Complex const passed = std::polar(delay_s == 0 ? 1.0 : 0.97, -2 * std::numbers::pi * frequency * delay_s);
+      Matrix const raw = box.measure({0.0, passed, passed, 0.0}, frequency);
+      out.raw_s11.push_back(raw[0]);
+      out.raw_s12.push_back(raw[1]);
+      out.raw_s21.push_back(raw[2]);
+      out.raw_s22.push_back(raw[3]);
+    }
+    return out;
+  };
+  input.through = two_port(0);
+  input.line = two_port(line_s);
+  input.reflect = standard_coefficient({}, StandardKind::shorted, freq);
+  for(double const frequency : freq) {
+    Complex const gamma = std::polar(0.9, 3.0 - (frequency / 9e9)); // not known to the calibration
+    input.raw_first.push_back(box.measure(0, gamma, frequency));
+    input.raw_second.push_back(box.measure(1, gamma, frequency));
+  }
+  return input;
+}
+
+TEST(Trl, AThroughAnUnknownReflectionAndALineGiveTheActualMatrix) {
+  Box const box{.same_match = true};
+  std::vector<double> const freq = even_sweep(1e6, 61);
+  for(double const line_s : {trl_line_s, 200e-12}) { // the second is a half wave long at 2.5 and 5 GHz
+    auto const input = solve_trl(record_trl(box, freq, line_s));
+    ASSERT_TRUE(input.has_value()) << input.error();
+    auto const calibration = Calibration::solve(*input);
+    ASSERT_TRUE(calibration.has_value()) << calibration.error();
+    double const quarter_turn = line_s * calibration->start_hz() * 360;
+    EXPECT_GE(quarter_turn, 20);
+    EXPECT_LE((line_s * calibration->stop_hz() * 360) - (180 * std::floor(quarter_turn / 180)), 160);
+    EXPECT_GT(calibration->stop_hz() / calibration->start_hz(), 1.5);
+    for(double const frequency : input->frequencies_hz) {
+      Matrix const actual = dut(2, frequency);
+      auto const corrected = calibration->correct_at(frequency, box.measure(actual, frequency));
+      ASSERT_TRUE(corrected.has_value());
+      for(auto index : iota(std::size_t{0}, actual.size())) {
+        EXPECT_LT(std::abs((*corrected)[index] - actual[index]), 1e-9) << frequency << " Hz, entry " << index;
+      }
+    }
+  }
+}
+
+TEST(Trl, WhatHasNoSolutionIsReported) {
+  TrlInput const good = record_trl({.same_match = true}, even_sweep(1e6, 11), trl_line_s);
+  auto const error_of = [&](auto const &change) {
+    TrlInput input = good;
+    change(input);
+    auto const solved = solve_trl(input);
+    return solved.has_value() ? std::string{} : solved.error();
+  };
+  EXPECT_EQ(error_of([](TrlInput & /*input*/) {}), "");
+  EXPECT_EQ(error_of([](TrlInput &input) { input.line = input.through; }), "the line is nowhere 20° to 160° longer than the through");
+  EXPECT_EQ(error_of([](TrlInput &input) { input.raw_second.pop_back(); }),
+            "the sweeps of the through, the reflection and the line differ in their points");
+  EXPECT_TRUE(error_of([](TrlInput &input) { input.through.raw_s21.assign(input.frequencies_hz.size(), 0.0); }).starts_with("the line is nowhere"));
 }
 
 Frame frame(std::vector<std::string> const &ids, std::vector<std::vector<Complex>> const &data, double start, double stop) {

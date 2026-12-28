@@ -25,7 +25,7 @@
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
   import { drawnMemories, drawnTraces, holds, markerTraceNo, memoryDash, memoryName, nameOf, traceOfMarker } from "./lib/traces";
-  import { buildLines, delayRange, isTransmission, magnitudeDb, memoryLines as linesOfMemory, roundedRange, markersOnChannel, tileChannels, timeAxis, timeResponse, type Format, type Line } from "./lib/vna";
+  import { buildLines, delayRange, isTransmission, magnitudeDb, memoryLines as linesOfMemory, roundedRange, markersOnChannel, tileChannels, timeAxis, timeResponse, type Format, type Line, referenceOhm } from "./lib/vna";
 
   let {
     session,
@@ -97,7 +97,7 @@
     }
     return markersOnChannel(held, only, (id) => measure.of(streamId).markers.find((marker) => marker.id === id)?.reference, (readout) => {
       const index = readout.memory !== undefined ? -1 : (frame?.channels.findIndex((candidate) => candidate.id === only && candidate.complex) ?? -1);
-      return frame === null || index < 0 ? null : { xs: axisValues(frame.header.x), values: frame.channels[index].values, delay: measureOfFrame(frame)?.delay?.[index] };
+      return frame === null || index < 0 ? null : { xs: axisValues(frame.header.x), values: frame.channels[index].values, delay: measureOfFrame(frame)?.delay?.[index], z0: referenceOhm(frame.header) };
     });
   });
   const corner = $derived(format === "time" ? [] : cornerRows(readouts, frame?.header.x.unit ?? "", measure.active(streamId), frameStep(frame), format).map((row, at) => (shown.length > 1 ? { ...row, extra: `${readouts[at].channel.toUpperCase()} ${row.extra}` } : row)));

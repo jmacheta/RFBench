@@ -538,6 +538,10 @@ MeasurementResult evaluate_measurement(device::Frame const &frame, device::Schem
     run_cable_loss(out, frame, channel, spec);
     return out;
   }
+  if(spec.id == "filter") {
+    run_filter(out, frame, spec);
+    return out;
+  }
   if(spec.id == "compression") {
     run_compression(out, frame, spec);
     return out;

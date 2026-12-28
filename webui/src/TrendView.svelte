@@ -25,7 +25,7 @@
   import type { JsonValue, SchemaStream } from "./lib/panel";
   import type { DecodedFrame } from "./lib/protocol";
   import { trendCsv, trendData, trendFacts, type Quantity } from "./lib/trend";
-  import { markersOnChannel, tileChannels } from "./lib/vna";
+  import { markersOnChannel, referenceOhm, tileChannels } from "./lib/vna";
   import { channelLabel } from "./lib/views";
   import type { TileExports } from "./tile_ops";
   import TracePlot from "./TracePlot.svelte";
@@ -75,7 +75,7 @@
     const held = header?.markers ?? [];
     const markers = !vna ? held : markersOnChannel(held, only, () => undefined, (readout) => {
       const index = readout.memory !== undefined ? -1 : next.channels.findIndex((candidate) => candidate.id === only && candidate.complex);
-      return index < 0 ? null : { xs: axisValues(next.header.x), values: next.channels[index].values, delay: header?.delay?.[index] };
+      return index < 0 ? null : { xs: axisValues(next.header.x), values: next.channels[index].values, delay: header?.delay?.[index], z0: referenceOhm(next.header) };
     });
     if (markers.length > 0 || header?.measurement != null) {
       trend.add(Date.parse(next.header.time), next.header.x.unit ?? "", markers, header?.measurement ?? null);

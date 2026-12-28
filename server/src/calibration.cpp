@@ -242,8 +242,10 @@ Answer DeviceManager::Impl::calibration_load(DeviceEntry &entry, nlohmann::json 
   if(!correction) {
     return refused("bad_request", correction.error());
   }
-  entry.calibration = std::make_unique<ActiveCalibration>(
-      ActiveCalibration{.correction = std::move(*correction), .level_dbm = level->get<double>(), .file = std::move(text)});
+  entry.calibration = std::make_unique<ActiveCalibration>(ActiveCalibration{.correction = std::move(*correction),
+                                                                            .level_dbm = level->get<double>(),
+                                                                            .trl = json.value("method", nlohmann::json()) == "trl",
+                                                                            .file = std::move(text)});
   publish_calibration(entry);
   return nlohmann::json{{"calibration", label_of(*entry.calibration, std::nullopt)}};
 }

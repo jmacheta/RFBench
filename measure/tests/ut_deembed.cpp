@@ -175,6 +175,54 @@ TEST(Deembed, AKnownLineIsRemovedByThePortExtension) {
   EXPECT_EQ(out.frame->provenance[0].first, "port_extension");
 }
 
+TEST(Deembed, AnotherReferenceImpedanceKeepsTheNetwork) {
+  // 100 ohm in series between the ports: S11 = 100 / (100 + 2 Z0), S21 = 2 Z0 / (100 + 2 Z0).
+  auto const series = [](double ohm) {
+    Complex const reflected = 100 / (100 + (2 * ohm));
+    return Four{reflected, 1.0 - reflected, 1.0 - reflected, reflected};
+  };
+  auto const out = apply_deembed(s_frame(series(50)), {}, {}, {}, 75);
+  for(std::size_t index = 0; index < 4; ++index) {
+    expect_near(at(*out.frame, index), series(75)[index]);
+  }
+  EXPECT_EQ(out.frame->provenance.at(0).first, "reference_ohm");
+  // An asymmetric network, there and back.
+  auto there = apply_deembed(s_frame(dut), {}, {}, {}, 20);
+  Four moved{};
+  for(std::size_t index = 0; index < 4; ++index) {
+    moved[index] = at(*there.frame, index);
+  }
+  auto const back = apply_deembed(s_frame(moved), {}, {}, {}, 125); // as 50 is to 20
+  for(std::size_t index = 0; index < 4; ++index) {
+    expect_near(at(*back.frame, index), dut[index]);
+  }
+  Four const load{0.0, 0.0, 0.0, 0.2}; // 75 ohm
+  // Port 2 alone, on a power sweep as well.
+  auto alone = std::make_shared<Frame>(*s_frame(load, {3}));
+  alone->x.unit = "dBm";
+  auto const matched = apply_deembed(alone, {}, {}, {}, 75);
+  expect_near(at(*matched.frame, 0), 0);
+  EXPECT_TRUE(matched.warnings.empty());
+  auto const some = apply_deembed(s_frame(dut, {0, 1}), {}, {}, {}, 75);
+  expect_near(at(*some.frame, 0), dut[0]);
+  EXPECT_EQ(some.warnings, std::vector<std::string>{"reference impedance not changed: it needs all four S-parameters, or s11 or s22 alone"});
+  EXPECT_TRUE(some.frame->provenance.empty());
+
+  Settings settings;
+  settings.reference_ohm = 0;
+  EXPECT_EQ(rfbench::measure::check(settings, {"s11"}), "reference_ohm is not above 0");
+  settings.reference_ohm = 75;
+  auto &marker = settings.markers.emplace_back();
+  marker.id = "M1";
+  marker.kind = rfbench::measure::MarkerKind::x;
+  marker.x = 2e9;
+  settings.traces = rfbench::measure::default_traces({"s22"});
+  Processor processor{std::move(settings)};
+  auto const read = processor.process(s_frame(load, {3}), {}, 1);
+  ASSERT_TRUE(read.has_value() && read->markers.front().formats.has_value());
+  EXPECT_NEAR(read->markers.front().formats->z_r, 75, 1e-4);
+}
+
 // An open (+1) or short (-1) behind a line of the given delay and losses, 0.1-3 GHz.
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the line is described by its numbers, in one helper of one test
 std::shared_ptr<Frame const> terminated(double gamma, double delay, double dc_db, double root_db, std::uint32_t count) {

@@ -24,6 +24,7 @@ the `ecal` option is listed with that VNA's serial. Address options:
 | `rx_channels` | `sim:analyzer` only: 2 makes the IQ stream `rx` carry `rx[1]` and `rx[2]` (`RX1`, `RX2`), the second the first 6 dB weaker | 1 |
 | `clock_offset` | `sim:vna` only: seconds added to the frame times, as of a machine whose clock is off | 0 |
 | `unstable` | `sim:ecal` only, 1: `temperature.stable` is false | 0 |
+| `line` | `sim:ecal` only, 1: the ports also take `zero<p>`, a through of no length, and `line<p>`, a line of 100 ps | 0 |
 | `fail_write` | `sim:ecal` only: this write (from 1) answers `io_error` | 0 (never) |
 | `reject_write` | `sim:analyzer` only: every entry of this write (from 1) is rejected | 0 (never) |
 

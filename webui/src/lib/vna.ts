@@ -159,8 +159,11 @@ export function reactanceCircle(x: number): { cx: number; cy: number; radius: nu
   return { cx: 1, cy: 1 / x, radius: 1 / Math.abs(x) };
 }
 
-/** Ω */
-export const reference_impedance = 50;
+/** Ω; what the server normalised the frame to. */
+export function referenceOhm(header: { provenance?: Record<string, unknown> } | undefined): number {
+  const ohm = header?.provenance?.reference_ohm;
+  return typeof ohm === "number" ? ohm : z0_ohm;
+}
 
 export const smith_grid = [0.2, 0.5, 1, 2, 5];
 
@@ -312,12 +315,13 @@ export interface MarkerTrace {
   xs: ArrayLike<number>;
   values: ArrayLike<number>;
   delay?: ArrayLike<number | string> | null;
+  z0?: number; // Ω
 }
 
 /** Under the server's names; `delay` in s, NaN for none. */
-function pointFormats(re: number, im: number, delay: number): PointFormats {
+function pointFormats(re: number, im: number, delay: number, z0?: number): PointFormats {
   const mag = Math.hypot(re, im);
-  const z = impedance(re, im);
+  const z = impedance(re, im, z0);
   const square = z.r * z.r + z.x * z.x;
   const [g, b] = [z.r / square, -z.x / square];
   const phase = (Math.atan2(im, re) * 180) / Math.PI;
@@ -347,7 +351,7 @@ export function markersOnChannel(readouts: Readout[], channel: string, reference
       return { ...rest, channel, found: false, warnings: [`no ${channel.toUpperCase()}`] };
     }
     const delay = trace.delay?.[point.index];
-    const read: Readout = { ...rest, channel, y: { re: point.re, im: point.im }, formats: pointFormats(point.re, point.im, typeof delay === "number" ? delay : NaN) };
+    const read: Readout = { ...rest, channel, y: { re: point.re, im: point.im }, formats: pointFormats(point.re, point.im, typeof delay === "number" ? delay : NaN, trace.z0) };
     const reference = readouts.find((candidate) => candidate.id === referenceOf(readout.id));
     const base = reference?.x === undefined || !reference.found ? null : at(trace, reference.x);
     if (reference?.x !== undefined && base !== null) {

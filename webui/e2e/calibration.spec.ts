@@ -228,7 +228,7 @@ test("a manual calibration with an own kit: every step, a reload in the middle, 
   await expect(dialog(page).getByLabel("Kit on port 1", { exact: true })).toHaveValue("bench");
 
   await dialog(page).getByLabel("Kit on port 2", { exact: true }).selectOption("Ideal kit");
-  await dialog(page).getByRole("checkbox", { name: "Unknown through" }).check();
+  await dialog(page).getByLabel("Method").selectOption("SOLT, unknown through");
   await dialog(page).getByRole("button", { name: "Start manual calibration" }).click();
   await expect(dialog(page)).toContainText("Port 1: bench, Port 2: ideal kit, unknown through");
   const steps = dialog(page).getByRole("list", { name: "Calibration steps" }).getByRole("listitem");
@@ -257,6 +257,31 @@ test("a manual calibration with an own kit: every step, a reload in the middle, 
   await solve.click();
   await expect(dialog(page).locator(".current")).toHaveText("SOLT 1,2 · 1.5 GHz–3.5 GHz");
   await expect(dialog(page).getByRole("button", { name: "Start manual calibration" })).toBeVisible();
+});
+
+test("a TRL calibration asks for the line's delay and its own steps", async ({ page }) => {
+  const { chip } = await openDialog(page, "sim:vna?ecal=12&speed=20", "sim:ecal?line=1");
+  await dialog(page).getByRole("radio", { name: "Manual kit" }).check();
+  await dialog(page).getByLabel("Method").selectOption("TRL");
+  const begin = dialog(page).getByRole("button", { name: "Start manual calibration" });
+  await expect(begin).toBeDisabled();
+  await dialog(page).getByLabel("Line delay").fill("-100");
+  await expect(begin).toBeDisabled();
+  await dialog(page).getByLabel("Line delay").fill("100");
+  //SHOT trl_start
+  await begin.click();
+  await expect(dialog(page)).toContainText("Port 1: ideal kit, Port 2: ideal kit, TRL, line 100 ps");
+  const module = (await server.rpc("devices.list")).devices.find((entry: { address: string }) => entry.address.startsWith("sim:ecal")).device;
+  for (const [step, port, standard] of [["Short on port 1", 1, "short"], ["Short on port 2", 2, "short"], ["Through between ports 1 and 2", 1, "zero2"], ["Line between ports 1 and 2", 1, "line2"]] as const) {
+    await writeSettings(server, module, [[`port[${port}].standard`, standard]]);
+    await dialog(page).getByRole("button", { name: `Measure ${step}` }).click();
+    await expect(dialog(page).getByRole("button", { name: `Repeat ${step}` })).toBeEnabled();
+  }
+  //SHOT trl_steps
+  await dialog(page).getByRole("button", { name: "Solve" }).click();
+  await expect(dialog(page).locator(".current")).toHaveText("TRL 1,2 · 1.5 GHz–3.5 GHz");
+  await page.keyboard.press("Escape");
+  await expect(chip).toHaveText("TRL 1,2");
 });
 
 test("a held setting that changes ends a manual calibration and the dialog says why; Cancel ends one too", async ({ page }) => {

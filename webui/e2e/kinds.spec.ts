@@ -51,7 +51,7 @@ test("an S-parameter stream offers no spectrum measurement, noise marker or tran
   await open(page, "sim:vna?speed=5");
   await openGroup(page, "Measure");
   const measure = page.getByRole("group", { name: "Measure" });
-  await expect.poll(() => options(measure.getByLabel("Measurement"))).toEqual(["None", "Cable loss"]);
+  await expect.poll(() => options(measure.getByLabel("Measurement"))).toEqual(["None", "Filter", "Cable loss"]);
   await expect(measure.getByTestId("deembed")).toBeVisible();
   await expect(measure.getByTestId("transducers")).toHaveCount(0);
   await openGroup(page, "Markers");

@@ -6,6 +6,7 @@ add_library(
   src/calibration.cpp
   src/compression.cpp
   src/deembed.cpp
+  src/filter.cpp
   src/formats.cpp
   src/input_warning.cpp
   src/iq_demod.cpp
@@ -24,6 +25,7 @@ add_library(
   src/time_domain.cpp
   src/touchstone.cpp
   src/transducers.cpp
+  src/trl.cpp
 )
 target_include_directories(
   rfbench_measure PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include>

@@ -55,9 +55,9 @@ struct SpurRange {
 };
 
 // The measurement ids of the protocol.
-inline constexpr std::array<std::string_view, 16> measurement_ids{
-    "channel_power", "aclr", "obw",        "cnr",         "harmonics", "toi",      "peak_table",  "burst",
-    "gate",          "am",   "cable_loss", "phase_noise", "sem",       "spurious", "compression", "noise_figure"};
+inline constexpr std::array<std::string_view, 17> measurement_ids{
+    "channel_power", "aclr",        "obw", "cnr",      "harmonics",   "toi",          "peak_table", "burst", "gate", "am",
+    "cable_loss",    "phase_noise", "sem", "spurious", "compression", "noise_figure", "filter"};
 
 // The measurement of one client and stream; each kind reads the fields its id names.
 struct MeasurementSpec {
@@ -69,7 +69,7 @@ struct MeasurementSpec {
   std::vector<AclrBandSpec> adjacent = {};          // aclr: the adjacent channels, up to 4 pairs
   std::string mode = "percent";                     // obw: "percent" or "db_down"
   double percent = 99;                              // obw: the x % power mode's share, within 0-100
-  double db_down = 3;                               // obw: the x dB down mode's drop below the peak, dB
+  double db_down = 3;                               // obw: the x dB down mode's drop below the peak, dB; filter
   double db = 3;                                    // burst: the on/off threshold's drop below the peak, dB
   double noise_offset = 0;                          // cnr: the noise band's centre offset from the carrier's centre, x unit
   double noise_bandwidth = 0;                       // cnr: the noise band's width, x unit
@@ -301,6 +301,9 @@ struct MeasurementResult {
   std::optional<double> worst_offset = std::nullopt; // phase_noise: the offset it is at
   std::optional<double> gain = std::nullopt;         // compression: the small-signal gain, dB
   std::optional<double> level_out = std::nullopt;    // compression: the output level at the point, dBm
+  std::string shape = {};                            // filter: "lowpass", "highpass", "bandpass" or, without an edge, ""
+  std::optional<double> loss = std::nullopt;         // filter: at its strongest point, dB
+  std::optional<double> quality = std::nullopt;      // filter: centre over bandwidth of a bandpass
 
   /**
    * Whether two results are the same.

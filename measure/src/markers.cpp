@@ -315,7 +315,8 @@ std::vector<Readout> evaluate_markers(device::Frame const &frame, device::Schema
   std::vector<std::optional<Trace>> traces(frame.channels.size());                // prepared on first use
   std::vector<std::optional<std::vector<double>>> delays(frame.channels.size());  // the group delay, on first use
   std::vector<std::optional<std::vector<double>>> unwraps(frame.channels.size()); // the unwrapped phase, on first use
-  double const reference_ohm = 50.0;                                              // the S-parameters of every device are normalised to 50 Ω
+  auto const *const normalised = device::find_value(frame.provenance, "reference_ohm");
+  double const reference_ohm = normalised == nullptr ? device_ohm : device::as_number(*normalised).value_or(device_ohm);
   readouts.reserve(markers.size());
   placed.reserve(markers.size());
   // The point spacing compares to the RBW only on a frequency axis.

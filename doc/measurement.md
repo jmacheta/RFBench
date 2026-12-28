@@ -118,7 +118,11 @@ first entry is the one nearest the VNA.
   comments, one line per frequency (S11 S21 S12 S22 pairs), ascending; noise data ignored. Refused: another parameter
   kind or impedance, Touchstone 2, a malformed line. 2–2001 points.
 
-A change restarts averages and holds. The provenance carries `port_extension` and `fixtures` when they went into the data.
+**Reference impedance** (`reference_ohm`, default 50 Ω), last: both ports' parameters as they are in a system of that
+impedance, S' = (S − ρ)(1 − ρS)⁻¹ with ρ = (Z − 50)/(Z + 50). It needs the same channels as the fixtures. Markers, the Smith
+chart and a Touchstone export then count with it.
+
+A change restarts averages and holds. The provenance carries `port_extension`, `fixtures` and `reference_ohm` when they went into the data.
 
 ## Trace processing
 
@@ -380,8 +384,8 @@ all output samples (at most 2^21 per capture), computed only while a client watc
 ## Measurements
 
 One measurement per stream (`id` with settings, [protocol](protocol.md#layer-2)). Each reads the processed frame's first
-channel (the lowest non-blank trace) before the math, needs a dB, `W` or `V` unit, and, except `cable_loss` and
-`compression`, the provenance's `spectrum.rbw`. `burst`, `gate` and `am` need a zero span (x in s); the others need a spectrum. Their
+channel (the lowest non-blank trace) before the math, needs a dB, `W` or `V` unit, and, except `cable_loss`, `filter`
+and `compression`, the provenance's `spectrum.rbw`. `burst`, `gate` and `am` need a zero span (x in s); the others need a spectrum. Their
 envelope is filtered by the RBW and read by the detector, so edges faster than about 1/RBW are not resolved.
 
 | `id` | Computes |
@@ -398,6 +402,7 @@ envelope is filtered by the RBW and read by the detector, so edges faster than a
 | `gate` | mean linear power, `peak` and `min` inside `gate_start`…`gate_stop` (default: the window) |
 | `am` | m = (Vmax − Vmin)/(Vmax + Vmin) of the voltage envelope; `frequency` from rising mid-level crossings (hysteresis of a tenth of the span) |
 | `compression` | `s21`/`s12` over the power: the input level where the gain is `drop` (1 dB) lower; see [below](#compression) |
+| `filter` | the first of `s21`, `s12` over the frequency: from the highest point outward to the edges `db_down` (3) lower, interpolated; both edges make a bandpass (`value` its bandwidth, `centre`, `quality` = centre / bandwidth), one a lowpass or highpass (`value` the edge); `loss` at the highest point |
 | `cable_loss` | reflection `s11`/`s22` only: one-way loss = −10·log10\|S11\| dB over `start`…`stop` (both 0: all), `start_loss`, `stop_loss`, `per_metre` with `length` |
 
 CNR's noise level is the power average of the noise band. A window that holds no point gives no result and says so.
@@ -547,6 +552,12 @@ range.
   0 Hz. A step above 60° is refused: more points, or the approximate delay in the kit. The VNA's load match is then
   computed from the found through as from a known one. On a LibreVNA from 10 MHz to 6 GHz the corrected
   S21 stays within 0.2 dB and 2° and S11 and S22 within 0.03, as its load and source match differ by up to 0.05.
+- **Through, reflect, line** (`solve_trl`, manual calibration of two ports): M_line M_through⁻¹ as cascade matrices has the
+  eigenvectors of a port's error box, which give D and S/R; the reflection, the same unknown one on both ports, and the
+  through's S21 S12 = R1 R2 /(1 − S1 S2)² give R up to a sign, the one nearest the kit's short. The through has no length:
+  its middle is the reference plane, and the line's impedance the reference impedance. A point counts where the line is 20°
+  to 160° longer than the through, modulo 180°, and the widest run of such points is calibrated. The matches are taken as for the unknown
+  through, so the same limits hold on a LibreVNA.
 - A singular system (equal standards, nothing connected, no transmission) gives no calibration and names the port and
   frequency.
 - **Correction**, for each driven port i: b_ii = (M_ii − D_i)/R_i, a_ii = 1 + S_i b_ii; for j ≠ i b_ji = M_ji/Tr_ij,

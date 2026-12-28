@@ -290,7 +290,7 @@ bool corrects_differently(Settings const &held, Settings const &next) {
   };
   auto const extension = [](ExtensionSpec const &spec) { return spec.on ? spec : ExtensionSpec{}; };
   return factors(held.transducers) != factors(next.transducers) || fixtures(held.fixtures) != fixtures(next.fixtures) ||
-         extension(held.extension) != extension(next.extension);
+         extension(held.extension) != extension(next.extension) || held.reference_ohm != next.reference_ohm;
 }
 
 } // namespace

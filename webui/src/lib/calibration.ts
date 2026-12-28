@@ -87,7 +87,7 @@ export function isModule(found: { role?: string }): boolean {
 
 export interface ManualStep {
   step: string;
-  standard: "open" | "short" | "load" | "through";
+  standard: "open" | "short" | "load" | "through" | "line";
   ports: number[];
   done: boolean;
 }
@@ -97,6 +97,8 @@ export interface ManualSession {
   /** Per port; "" is the ideal kit. */
   kits: string[];
   unknown_through: boolean;
+  /** Of a TRL calibration, else null. */
+  line_delay_ps: number | null;
   steps: ManualStep[];
 }
 
@@ -106,5 +108,5 @@ export function stepTitle({ standard, ports }: ManualStep): string {
 }
 
 export function stepInstruction({ standard, ports }: ManualStep): string {
-  return ports.length === 1 ? `Connect the ${standard} standard to VNA port ${ports[0]}.` : `Connect the through between VNA ports ${ports.join(" and ")}.`;
+  return ports.length === 1 ? `Connect the ${standard} standard to VNA port ${ports[0]}.` : `Connect the ${standard} between VNA ports ${ports.join(" and ")}.`;
 }

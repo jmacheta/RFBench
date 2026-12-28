@@ -13,9 +13,11 @@
 #include "rfbench/device/device.hpp"
 #include "rfbench/measure/transducers.hpp"
 
-// The port extension, the fixtures and their Touchstone files.
+// The port extension, the fixtures and their Touchstone files, and the reference impedance.
 
 namespace rfbench::measure {
+
+inline constexpr double device_ohm = 50; // every device's S-parameters are normalised to it
 
 // What the port extension removes from one port: a delay and a loss of the one-way path, so a reflection gets both twice.
 struct PortExtension {
@@ -97,18 +99,21 @@ struct AutoExtension {
  * frame. The extension applies to each channel by itself. The fixtures need all four channels, or s11 or s22 alone (a
  * one-port at that port); with any other set the channels keep the extension only and a warning says why. A point
  * outside a fixture file's frequencies, or with a singular matrix, has no value (NaN). On a zero-span frame the
- * frequency is the provenance's center frequency. The provenance names what applied in `port_extension` and
- * `fixtures`.
+ * frequency is the provenance's center frequency. Last the parameters are normalised to `reference_ohm`, which needs
+ * the same channels as the fixtures. The provenance names what applied in `port_extension`, `fixtures` and
+ * `reference_ohm`.
  *
  * @param frame the device's frame
  * @param schema the device's schema, for the tag of the center frequency
  * @param extension the port extension
  * @param fixtures the fixtures of both ports, each port's in the order they apply
+ * @param reference_ohm the new reference impedance of both ports, above 0
  *
  * @return the corrected frame, or the input itself when nothing is on or the frame has no S-parameter channel
  */
 [[nodiscard]] CorrectedFrame apply_deembed(std::shared_ptr<device::Frame const> const &frame, device::Schema const &schema,
-                                           ExtensionSpec const &extension, std::vector<FixtureSpec> const &fixtures);
+                                           ExtensionSpec const &extension, std::vector<FixtureSpec> const &fixtures,
+                                           double reference_ohm = device_ohm);
 
 /**
  * Fits the delay and the loss of a port's extension to a reflection measured with an open or a short at the port's end:

@@ -228,6 +228,13 @@ nlohmann::json measurement_json(measure::MeasurementResult const &measurement) {
     number("start_loss", measurement.start_loss);
     number("stop_loss", measurement.stop_loss);
     number("per_metre", measurement.per_metre);
+  } else if(measurement.id == "filter") {
+    out["shape"] = measurement.shape;
+    number("lower", measurement.lower);
+    number("upper", measurement.upper);
+    number("centre", measurement.centre);
+    number("quality", measurement.quality);
+    number("loss", measurement.loss);
   } else if(measurement.id == "compression") {
     number("gain", measurement.gain);
     number("level_out", measurement.level_out);
@@ -403,9 +410,9 @@ nlohmann::json channel_arrays(std::vector<std::vector<double>> const &channels) 
   return out;
 }
 
-/** `transducers` of a chain, `deembed` of the port extension and the fixtures. */
+/** `transducers` of a chain, `deembed` of the port extension, the fixtures and the reference impedance. */
 void add_correction(measure::Settings const &settings, std::vector<std::string> const &warnings, nlohmann::json &measure) {
-  if(!settings.extension.on && settings.fixtures.empty()) {
+  if(!settings.extension.on && settings.fixtures.empty() && settings.reference_ohm == measure::device_ohm) {
     measure["transducers"] = transducers_json(settings.transducers, warnings);
     return;
   }

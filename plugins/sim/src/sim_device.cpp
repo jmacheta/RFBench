@@ -82,7 +82,7 @@ Result<std::unique_ptr<Device>> SimDriver::open( // NOLINT(readability-function-
   SimOptions options{};
   for(auto const &[key, value] : parsed->options) { // an unknown option is a typo, not something to open a device with
     if(key != "speed" && key != "seed" && key != "disconnect_after" && key != "reject_write" && key != "fail_open" && key != "calibrated" &&
-       key != "ecal" && key != "incomplete" && key != "unstable" && key != "fail_write" && key != "clock_offset" && key != "cable" &&
+       key != "ecal" && key != "incomplete" && key != "unstable" && key != "fail_write" && key != "clock_offset" && key != "cable" && key != "line" &&
        key != "rx_channels") {
       return std::unexpected(Error{.code = Code::invalid_argument, .message = "sim: unknown option " + key, .id = ""});
     }
@@ -141,6 +141,7 @@ Result<std::unique_ptr<Device>> SimDriver::open( // NOLINT(readability-function-
     options.clock_offset_s = *parsed_value;
   }
   options.cable = find("cable") == "1";
+  options.line = find("line") == "1";
   if(auto const value = find("rx_channels"); value.has_value()) {
     if(*value != "1" && *value != "2") {
       return std::unexpected(Error{.code = Code::invalid_argument, .message = "sim: rx_channels must be 1 or 2", .id = ""});

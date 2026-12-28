@@ -1,4 +1,4 @@
-import { display_digits, formatQuantity, formatValue, windowText } from "./format";
+import { display_digits, formatQuantity, formatValue, numberText, windowText } from "./format";
 import { chip_order, type Chip } from "./groups";
 import { measurements, zero_span_measurements, type StreamSettings, type TraceSetting } from "./measure";
 import { isBase, isS, traceName } from "./traces";
@@ -127,6 +127,7 @@ export function measureSummary(settings: StreamSettings): string[] {
     counted(settings.transducers, "transducer"),
     counted(settings.fixtures, "fixture"),
     settings.port_extension?.on ? "port extension" : "",
+    (settings.reference_ohm ?? 50) === 50 ? "" : `Z0 ${numberText(settings.reference_ohm!)} Ω`,
   ].filter((text) => text !== "");
   return said.length > 0 ? said : ["off"];
 }

@@ -57,7 +57,10 @@ std::string frequency_text(double hertz) {
 // `SOLT 1,2 · 100 kHz–6 GHz`, with a note when the stimulus level is not the calibration's.
 std::string label_of(ActiveCalibration const &calibration, std::optional<double> level_dbm) {
   auto const &ports = calibration.correction.ports();
-  std::string out = ports.size() == 1 ? "SOL " : "SOLT ";
+  std::string out = calibration.trl ? "TRL " : "SOLT ";
+  if(ports.size() == 1) {
+    out = "SOL ";
+  }
   for(auto [index, port] : enumerate(ports)) {
     out += (index == 0 ? "" : ",") + std::to_string(port);
   }
@@ -200,7 +203,8 @@ std::expected<std::unique_ptr<ActiveCalibration>, std::string> make_calibration(
   file.update(about);
   file.update(
       {{"format", file_format}, {"version", 1}, {"level_dbm", level_dbm}, {"time", device::format_iso_utc(std::chrono::system_clock::now())}});
-  return std::make_unique<ActiveCalibration>(ActiveCalibration{.correction = std::move(*correction), .level_dbm = level_dbm, .file = file.dump()});
+  return std::make_unique<ActiveCalibration>(ActiveCalibration{
+      .correction = std::move(*correction), .level_dbm = level_dbm, .trl = file.value("method", nlohmann::json()) == "trl", .file = file.dump()});
 }
 
 std::optional<std::string> unseen_port(measure::CalibrationInput const &input) {

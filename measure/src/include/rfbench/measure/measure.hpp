@@ -48,6 +48,7 @@ struct Settings {
   std::optional<IqViewSpec> iq_view = std::nullopt;          // a computed IQ view stream's settings; nullopt: the defaults
   ExtensionSpec extension = {};                              // the port extension of an S-parameter stream
   std::vector<FixtureSpec> fixtures = {};                    // the fixtures of an S-parameter stream, up to 8
+  double reference_ohm = device_ohm;                         // what an S-parameter stream is normalised to
 
   /**
    * Whether two settings are the same rule.
@@ -215,7 +216,7 @@ public:
 
   /**
    * Applies the stream's corrections to a frame, as process() does before anything else: the transducer chain, or the
-   * port extension and the fixtures.
+   * port extension, the fixtures and the reference impedance.
    *
    * @param raw the device's frame
    * @param schema the device's schema
@@ -223,8 +224,8 @@ public:
    * @return the corrected frame
    */
   [[nodiscard]] CorrectedFrame correct(std::shared_ptr<device::Frame const> const &raw, device::Schema const &schema) {
-    if(current.extension.on || !current.fixtures.empty()) {
-      return apply_deembed(raw, schema, current.extension, current.fixtures);
+    if(current.extension.on || !current.fixtures.empty() || current.reference_ohm != device_ohm) {
+      return apply_deembed(raw, schema, current.extension, current.fixtures, current.reference_ohm);
     }
     return apply_transducers(raw, schema, current.transducers, &transducer_sum);
   }

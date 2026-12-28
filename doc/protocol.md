@@ -237,7 +237,7 @@ then has `"restore_problem": "<what was not taken>"` beside its `result` or `err
 **The active calibration** belongs to the VNA, for every client, until `calibration.clear`, a new run or load, or the
 device's close. The server corrects the S-parameter frames before layer 2, and the VNA's parameter tagged
 `vna.calibration` — in `device.values` and in each frame's provenance — reads the label: type, ports and calibrated
-span, `SOLT 1,2 · 100 kHz–6 GHz`, followed by ` · level differs from -20 dBm` when the stimulus is not the
+span, `SOLT 1,2 · 100 kHz–6 GHz` (`SOL`, `TRL`), followed by ` · level differs from -20 dBm` when the stimulus is not the
 calibration's, and in provenance by ` · not applied` when the sweep lacks a parameter of the calibrated ports. Without a
 calibration it reads what the device says (`None`). Points outside the span stay raw and the frame is `uncalibrated`.
 
@@ -249,7 +249,10 @@ directory; a device without a serial has no copy. `calibration.load` without `fi
 
 `calibration.manual.start` opens a calibration of the VNA over the given ports, each with its kit: the standards for a
 male and a female port differ. A through is the one of its lower port's kit; with `unknown_through: true` it is any
-reciprocal two-port, found from its own sweep ([measurement](measurement.md#terms-and-correction)). Its steps are `open:<p>`, `short:<p>` and
+reciprocal two-port, found from its own sweep ([measurement](measurement.md#terms-and-correction)). With `line_delay_ps` (above 0, two
+ports) it is a through, reflect, line calibration instead: the steps are `short:<p>` for both ports, `through:<a>-<b>` and
+`line:<a>-<b>`, the line that much longer than the through within 20° of phase; of the kits only the short of the lower port counts, for its sign.
+Otherwise its steps are `open:<p>`, `short:<p>` and
 `load:<p>` for every port and `through:<a>-<b>` for every pair (one port gives SOL, more give SOLT). The user connects a
 standard and sends `calibration.manual.measure` with its step, in any order and as often as wanted: the server stops the
 continuous run, selects the S-parameters of all the ports, takes one sweep with the VNA's averaging, puts both settings
@@ -469,7 +472,7 @@ The server computes markers and trace processing per client ([measurement](measu
 methods; the settings belong to the client and the device's trace stream, and are dropped when it unwatches the device
 or disconnects. A frame layer 2 does not use is sent as the device's frame, without a `measure` header. Exceptions: with
 a transducer chain it is sent corrected, its header holding empty `traces` and `markers` and the `transducers` entry;
-with a port extension or fixtures on, likewise with `deembed`; an S-parameter stream is processed with the default
+with a port extension, fixtures or another reference impedance, likewise with `deembed`; an S-parameter stream is processed with the default
 settings, so its frames carry `measure` even for a client that set nothing ([group delay](measurement.md#group-delay)).
 
 **Computed streams.** For a device with an `iq` stream `S` the server's schema also has, each with `source` `S`,
@@ -510,7 +513,7 @@ domain `off`, default delay aperture) end the processing: the client gets the de
 | `delay_aperture_unit` | `pts` (default: points either side; an integer ≥ 1) or `hz` (a span centered on each point, clamped to ±1 point when narrower, refused when wider than the last frame's span) |
 | `stop_on_fail` | boolean, default false: a failing frame writes `spectrum.continuous` `false` (as Stop does), when the parameter is writable and true |
 | `transducers` | [transducer chain](#transducers-port-extension-fixtures), up to 8; not on an S-parameter stream |
-| `port_extension`, `fixtures` | [port extension and fixtures](#transducers-port-extension-fixtures); only on an S-parameter stream |
+| `port_extension`, `fixtures`, `reference_ohm` | [port extension, fixtures and reference impedance](#transducers-port-extension-fixtures); only on an S-parameter stream |
 | `spectrum` | only on `S.spectrum`; absent or `null`: defaults ([Computed stream settings](#computed-stream-settings)) |
 | `iq_view` | only on `S.time`, `S.constellation`, `S.ccdf`, `S.demod`, `S.audio`; absent or `null`: defaults |
 
@@ -573,6 +576,7 @@ unknown id or a value outside its rule is refused.
 | `am` | none |
 | `noise_figure` | `start`, `stop`, `gain` in dB before the receiver (0), `receiver_nf` in dB, ≥ 0 (absent: no correction) |
 | `compression` | `drop` in dB, > 0 (1) |
+| `filter` | `db_down` in dB, > 0 (3) |
 | `cable_loss` | `start`, `stop`, `length` in m, > 0 (absent: no per-metre result) |
 | `phase_noise` | `carrier` (x, absent: highest point), `offsets` up to 16 above 0 (1k, 10k, 100k, 1M), `offset_limits` (dBc/Hz or null, one per entry of `offsets`; absent: none), `sides` `both` (default) or `better`, `int_start`, `int_stop` (stop above start) |
 | `sem` | `reference` `channel_power` (default) or `peak`; `segments` 1–16 `{"start", "stop", "side", "dbc", "dbm", "ibw"}`: offsets from the window's middle, 0 ≤ start < stop, `side` `both`, `lower`, `upper`, at least one of `dbc`/`dbm`, `ibw` ≥ 0 |
@@ -629,10 +633,11 @@ A frame the transform cannot carry is not a refusal: the result's `reason` says 
 - `fixtures`: up to 8, each port's in the order applied: `{"name", "port" 1 or 2, "mode" "deembed" (default) or "embed",
   "vna_side" 1 (default) or 2 (the file port facing the VNA), "enabled" (true), "points"}`, `name` unique per port,
   `points` 2–2001 rows `[Hz, re S11, im S11, re S21, im S21, re S12, im S12, re S22, im S22]`, ascending from 0 Hz.
+- `reference_ohm`: Ω, above 0, default 50.
 - While the chain applies, `measure` has `transducers`: `{"factors": [{"name", "kind"}], "revision", "warnings"}`
-  (`revision` changes when kinds or points do, not on a rename; `warnings`: why points have no value). With an extension
-  or fixture on, an S-parameter frame's `measure` has `deembed`: `{"warnings"}`, and `provenance` names what applied
-  (`port_extension`, `fixtures`).
+  (`revision` changes when kinds or points do, not on a rename; `warnings`: why points have no value). With an extension,
+  a fixture or another reference impedance, an S-parameter frame's `measure` has `deembed`: `{"warnings"}`, and `provenance` names what applied
+  (`port_extension`, `fixtures`, `reference_ohm`).
 
 #### Computed stream settings
 
@@ -751,4 +756,5 @@ unwatch or disconnect. Refusals are `bad_request` with the reason.
 | `am` | `frequency` (Hz), `vmax`, `vmin` |
 | `noise_figure` (`value` in dB) | `density` (dBm per Hz) |
 | `compression` (`value` in dBm at the input) | `gain` (small signal, dB), `level_out` (dBm) |
+| `filter` (`value` in Hz: the bandwidth, or the edge of a lowpass or highpass) | `shape` `bandpass`, `lowpass`, `highpass` or empty, `lower`, `upper`, `centre`, `quality`, `loss` (dB) |
 | `cable_loss` | `start_loss`, `stop_loss` (one-way, dB), `per_metre` (dB/m, only with `length`) |

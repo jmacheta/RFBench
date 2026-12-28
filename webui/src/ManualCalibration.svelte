@@ -1,6 +1,6 @@
 <script lang="ts">
   import { stepInstruction, stepTitle, vnaPorts } from "./lib/calibration";
-  import { errorMessage } from "./lib/format";
+  import { errorMessage, numberText, parseQuantity } from "./lib/format";
   import type { Kit } from "./lib/kit";
   import type { DeviceSession } from "./lib/session.svelte";
   import KitEditor from "./KitEditor.svelte";
@@ -10,12 +10,18 @@
   let kits = $state<Kit[]>([]);
   let picked = $state<Record<number, string>>({}); // by port; "" is the ideal kit
   let unused = $state<number[]>([]);
-  let unknownThrough = $state(false);
+  let method = $state<"known" | "unknown" | "trl">("known");
+  let lineDelay = $state("");
   let editing = $state(false);
   let error = $state<string | null>(null);
 
   const ports = $derived(Array.from({ length: vnaPorts(session.schema) }, (_, index) => index + 1));
   const chosen = $derived(ports.filter((port) => !unused.includes(port)));
+  const trl = $derived(method === "trl" && chosen.length === 2);
+  const linePs = $derived.by(() => {
+    const parsed = parseQuantity(lineDelay, "s", "ps");
+    return parsed.ok ? Number((parsed.value * 1e12).toPrecision(12)) : 0;
+  });
   const manual = $derived(session.manual);
   const measuring = $derived(session.manualStep !== null && session.manualStep.done === null ? session.manualStep : null);
   const running = $derived(measuring?.operation == null ? null : (session.running[measuring.operation] ?? null));
@@ -63,7 +69,21 @@
     {/each}
   </fieldset>
   {#if chosen.length > 1}
-    <label title="Any passive cable or adapter; a kit's through delay helps with a long one"><input type="checkbox" bind:checked={unknownThrough} /> Unknown through</label>
+    <div class="row">
+      <label>
+        Method
+        <select bind:value={method}>
+          <option value="known">SOLT</option>
+          <option value="unknown" title="Any passive cable or adapter; a kit's through delay helps with a long one">SOLT, unknown through</option>
+          {#if chosen.length === 2}
+            <option value="trl" title="Through, reflect, line">TRL</option>
+          {/if}
+        </select>
+      </label>
+      {#if trl}
+        <label title="Beyond the through; it calibrates where the line is 20° to 160° longer">Line delay <input bind:value={lineDelay} inputmode="decimal" aria-invalid={lineDelay !== "" && !(linePs > 0)} /> ps</label>
+      {/if}
+    </div>
   {/if}
   <div class="row">
     <button aria-expanded={editing} onclick={() => (editing = !editing)}>Edit kits…</button>
@@ -72,10 +92,10 @@
     <KitEditor {session} {kits} start={picked[chosen[0]] ?? ""} {saved} />
   {/if}
   <div class="row">
-    <button class="primary" disabled={session.calibrating || chosen.length === 0} onclick={() => void attempt(() => request("calibration.manual.start", { ports: chosen, kits: chosen.map((port) => picked[port] ?? ""), unknown_through: unknownThrough && chosen.length > 1 }))}>Start manual calibration</button>
+    <button class="primary" disabled={session.calibrating || chosen.length === 0 || (trl && !(linePs > 0))} onclick={() => void attempt(() => request("calibration.manual.start", { ports: chosen, kits: chosen.map((port) => picked[port] ?? ""), unknown_through: method === "unknown" && chosen.length > 1, ...(trl ? { line_delay_ps: linePs } : {}) }))}>Start manual calibration</button>
   </div>
 {:else}
-  <p>{manual.ports.map((port, index) => `Port ${port}: ${manual.kits[index] || "ideal kit"}`).join(", ")}{manual.unknown_through ? ", unknown through" : ""}</p>
+  <p>{manual.ports.map((port, index) => `Port ${port}: ${manual.kits[index] || "ideal kit"}`).join(", ")}{manual.unknown_through ? ", unknown through" : ""}{manual.line_delay_ps === null ? "" : `, TRL, line ${numberText(Number(manual.line_delay_ps.toPrecision(6)))} ps`}</p>
   <ol aria-label="Calibration steps">
     {#each manual.steps as step (step.step)}
       <li>
@@ -124,6 +144,9 @@
     display: flex;
     gap: 0.4rem;
     align-items: center;
+  }
+  .row input {
+    width: 6rem;
   }
   .row {
     display: flex;

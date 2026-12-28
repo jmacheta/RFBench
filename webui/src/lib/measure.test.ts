@@ -709,6 +709,7 @@ describe("measure header", () => {
       "sem",
       "spurious",
       "noise_figure",
+      "filter",
       "compression",
       "cable_loss",
     ]);
@@ -731,7 +732,7 @@ describe("measure header", () => {
       "length",
     ]);
     expect(measurementsFor("spectrum").map((descriptor) => descriptor.id)).not.toContain("cable_loss");
-    expect(measurementsFor("sparam").map((descriptor) => descriptor.id)).toEqual(["cable_loss"]);
+    expect(measurementsFor("sparam").map((descriptor) => descriptor.id)).toEqual(["filter", "cable_loss"]);
     expect(measurementsFor("sparam_power").map((descriptor) => descriptor.id)).toEqual(["compression"]);
   });
 });
@@ -1352,6 +1353,10 @@ describe("the result table, field by field", () => {
     expect(one({ id: "am", frequency: 1000 })).toEqual([["Modulation frequency", "1 kHz"]]);
     expect(one({ id: "am", vmax: 0.5 })).toEqual([["Vmax", "500 mV"]]);
     expect(one({ id: "am", vmin: 0.25 })).toEqual([["Vmin", "250 mV"]]);
+    expect(rows({ id: "filter", shape: "bandpass", lower: 1e6, upper: 2e6, centre: 1.5e6, quality: 1.5, loss: 0.5 })).toEqual([
+      ["Type", "Bandpass"], ["Lower", "1 MHz"], ["Upper", "2 MHz"], ["Center", "1.5 MHz"], ["Q", "1.5"], ["Insertion loss", "0.50 dB"],
+    ]);
+    expect(rows({ id: "filter", shape: "lowpass", upper: 2e6, loss: 0.5 })).toEqual([["Type", "Lowpass"], ["Insertion loss", "0.50 dB"]]);
     expect(one({ id: "cable_loss", start_loss: 1 })).toEqual([["Loss at start", "1.00 dB"]]);
     expect(one({ id: "cable_loss", stop_loss: 2 })).toEqual([["Loss at stop", "2.00 dB"]]);
     expect(one({ id: "cable_loss", per_metre: 0.5 })).toEqual([["Loss per metre", "0.50 dB/m"]]);
@@ -1369,6 +1374,9 @@ describe("the result table, field by field", () => {
     expect(measurementHeadline(null)).toBeNull();
     expect(measurementHeadline(readout({ warnings: ["a", "b"] }))).toEqual({ label: "Channel power", value: "", unit: "", warnings: "a; b" });
     expect(measurementHeadline(readout({ id: "obw", value: 2000, unit: "Hz" }))).toMatchObject({ value: "2", unit: "kHz" });
+    expect(measurementHeadline(readout({ id: "filter", shape: "bandpass" }))?.label).toBe("Bandwidth");
+    expect(measurementHeadline(readout({ id: "filter", shape: "highpass" }))?.label).toBe("Cutoff");
+    expect(measurementHeadline(readout({ id: "filter", shape: "" }))?.label).toBe("Filter");
   });
 });
 

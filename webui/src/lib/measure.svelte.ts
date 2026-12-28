@@ -129,15 +129,15 @@ export class MeasureState {
     this.error = null;
   }
 
-  /** Corrections of the setup (transducers, port extension, fixtures) stay. */
+  /** Corrections of the setup (transducers, port extension, fixtures, reference impedance) stay. */
   private async preset(): Promise<void> {
     for (const stream of new Set([...Object.keys(this.streams), ...Object.keys(this.memories)])) {
       await this.clear(stream, this.memoriesOf(stream));
-      const { transducers, port_extension, fixtures } = this.of(stream);
+      const { transducers, port_extension, fixtures, reference_ohm } = this.of(stream);
       for (const held of [this.hidden, this.hiddenLines, this.picked]) {
         delete held[stream];
       }
-      this.streams[stream] = { ...emptySettings(), transducers, port_extension, fixtures };
+      this.streams[stream] = { ...emptySettings(), transducers, port_extension, fixtures, reference_ohm };
       await this.update(stream, {});
     }
   }

@@ -82,8 +82,12 @@ public:
       }
       for(auto const other : iota(std::size_t{1}, ecal_port_count + 1)) {
         if(other != port) {
-          std::string const id = "through" + std::to_string(other);
-          standard->choices.push_back({.id = id, .label = id, .tag_value = ""});
+          for(std::string const kind : {"through", "zero", "line"}) {
+            if(kind == "through" || options.line) {
+              std::string const id = kind + std::to_string(other);
+              standard->choices.push_back({.id = id, .label = id, .tag_value = ""});
+            }
+          }
         }
       }
     }
@@ -133,12 +137,12 @@ public:
         // A through sets both ends; either end leaving it frees the other.
         auto const &wanted = std::get<std::string>(value);
         std::string &held = switches.at(port - 1);
-        if(held.starts_with("through")) {
+        if(two_ended(held)) {
           switches.at(static_cast<std::size_t>(held.back() - '1')) = "none";
         }
         held = wanted;
-        if(wanted.starts_with("through")) {
-          switches.at(static_cast<std::size_t>(wanted.back() - '1')) = "through" + std::to_string(port);
+        if(two_ended(wanted)) {
+          switches.at(static_cast<std::size_t>(wanted.back() - '1')) = wanted.substr(0, wanted.size() - 1) + std::to_string(port);
         }
       }
       report.results.push_back(std::move(result));
@@ -177,6 +181,8 @@ private:
     }
     return names;
   }
+
+  static bool two_ended(std::string const &standard) { return standard.back() >= '1' && standard.back() <= '4'; } // names the other port
 
   static std::size_t port_of(Id const &id) {
     for(auto const port : iota(std::size_t{1}, ecal_port_count + 1)) {
@@ -245,6 +251,12 @@ std::array<Complex, 4> ecal_presents(std::array<std::size_t, 2> const &cabled, s
   if(first != 0 && second != 0 && switches.at(first - 1) == "through" + std::to_string(second)) {
     auto const thru = through(frequency_hz);
     return first < second ? thru : std::array{thru[3], thru[2], thru[1], thru[0]};
+  }
+  for(auto const &[kind, delay_s] : {std::pair{"zero", 0.0}, std::pair{"line", 100e-12}}) {
+    if(first != 0 && second != 0 && switches.at(first - 1) == kind + std::to_string(second)) {
+      Complex const passed = delayed(1.0, delay_s, frequency_hz);
+      return {0.0, passed, passed, 0.0};
+    }
   }
   return {at_end(first), 0.0, 0.0, at_end(second)};
 }

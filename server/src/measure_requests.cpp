@@ -160,6 +160,9 @@ DeviceManager::Impl::MeasureRequest::Reply DeviceManager::Impl::MeasureRequest::
   if((settings->extension.on || !settings->fixtures.empty()) && !s_parameters) {
     return std::unexpected("port extension and fixtures apply only to an S-parameter stream");
   }
+  if(settings->reference_ohm != measure::device_ohm && !s_parameters) {
+    return std::unexpected("reference_ohm applies only to an S-parameter stream");
+  }
   // The answer carries the effective marker list, the chain rule applied.
   nlohmann::json markers = nlohmann::json::array();
   for(auto const &marker : settings->markers) {

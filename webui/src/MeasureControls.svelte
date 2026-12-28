@@ -789,11 +789,28 @@
       <div class="shead">
         <button class="shexpand" aria-expanded={openDeembed} onclick={() => (openDeembed = !openDeembed)}>
           <span class="nm">De-embedding</span>
-          <span class="st">{extension.on ? "extension on" : "extension off"} · {fixtures.filter((fixture) => fixture.enabled !== false).length} fixtures on</span>
+          <span class="st">{(settings.reference_ohm ?? 50) === 50 ? "" : `Z0 ${numberText(settings.reference_ohm!)} Ω · `}{extension.on ? "extension on" : "extension off"} · {fixtures.filter((fixture) => fixture.enabled !== false).length} fixtures on</span>
         </button>
       </div>
       {#if openDeembed}
         <div class="sbody">
+          <div class="pgrid">
+            <div class="lab"><label for={`${session.deviceId}-reference-ohm`}>Ref. impedance</label></div>
+            <input
+              class="box wide"
+              type="text"
+              inputmode="decimal"
+              id={`${session.deviceId}-reference-ohm`}
+              value={`${numberText(settings.reference_ohm ?? 50)} Ω`}
+              onchange={(event) => {
+                const parsed = parseQuantity(event.currentTarget.value, "Ω");
+                if (parsed.ok && parsed.value > 0) {
+                  void measure.update(stream, { reference_ohm: parsed.value });
+                }
+                event.currentTarget.value = `${numberText(settings.reference_ohm ?? 50)} Ω`;
+              }}
+            />
+          </div>
           <label class="opt">
             <input type="checkbox" class="switch" checked={extension.on} onchange={(event) => void measure.update(stream, { port_extension: { ...extension, on: event.currentTarget.checked } })} />
             Port extension

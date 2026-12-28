@@ -72,6 +72,7 @@ describe("what the calibration dialog words", () => {
     const open = { step: "a", standard: "open" as const, ports: [2], done: false };
     const through = { step: "b", standard: "through" as const, ports: [1, 2], done: false };
     expect([stepTitle(open), stepInstruction(open)]).toEqual(["Open on port 2", "Connect the open standard to VNA port 2."]);
+    expect(stepInstruction({ ...through, standard: "line" })).toBe("Connect the line between VNA ports 1 and 2.");
     expect([stepTitle(through), stepInstruction(through)]).toEqual(["Through between ports 1 and 2", "Connect the through between VNA ports 1 and 2."]);
   });
 

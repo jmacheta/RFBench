@@ -237,6 +237,58 @@ bool embed(SChannels const &channels, std::vector<double> const &coords, std::ve
   return true;
 }
 
+/** S' = (S − ρ)(1 − ρS)⁻¹ with ρ the new impedance's reflection in the old one. */
+bool renormalize(SChannels const &channels, double reference_ohm, std::vector<std::string> &warnings) {
+  double const rho = (reference_ohm - device_ohm) / (reference_ohm + device_ohm);
+  auto const present = std::ranges::count_if(channels, [](auto const *values) { return values != nullptr; });
+  if(present == 4) {
+    for(auto const index : iota(std::size_t{0}, channels[0]->size())) {
+      Complex const s11{(*channels[0])[index]};
+      Complex const s21{(*channels[1])[index]};
+      Complex const s12{(*channels[2])[index]};
+      Complex const s22{(*channels[3])[index]};
+      Complex const det = ((1.0 - (rho * s11)) * (1.0 - (rho * s22))) - (rho * rho * s12 * s21);
+      double const passed = 1 - (rho * rho);
+      (*channels[0])[index] = std::complex<float>((((s11 - rho) * (1.0 - (rho * s22))) + (rho * s12 * s21)) / det);
+      (*channels[1])[index] = std::complex<float>(s21 * passed / det);
+      (*channels[2])[index] = std::complex<float>(s12 * passed / det);
+      (*channels[3])[index] = std::complex<float>((((s22 - rho) * (1.0 - (rho * s11))) + (rho * s12 * s21)) / det);
+    }
+    return true;
+  }
+  if(present == 1 && (channels[0] != nullptr || channels[3] != nullptr)) {
+    for(auto &value : *(channels[0] != nullptr ? channels[0] : channels[3])) {
+      Complex const gamma{value};
+      value = std::complex<float>((gamma - rho) / (1.0 - (rho * gamma)));
+    }
+    return true;
+  }
+  warnings.emplace_back("reference impedance not changed: it needs all four S-parameters, or s11 or s22 alone");
+  return false;
+}
+
+std::string fixtures_text(std::vector<FixtureSpec> const &fixtures) {
+  std::string text;
+  for(auto const &fixture : fixtures) {
+    if(fixture.enabled) {
+      text += std::format("{}port {}: {} {}", text.empty() ? "" : "; ", fixture.port, fixture.mode == FixtureMode::deembed ? "de-embed" : "embed",
+                          fixture.name);
+    }
+  }
+  return text;
+}
+
+/** The frequency of every point; nothing on an axis that says none. */
+std::optional<std::vector<double>> frequencies_of(device::Frame const &frame, device::Schema const &schema) {
+  if(frame.x.unit == "Hz") {
+    return x_values(frame.x, axis_points(frame.x));
+  }
+  if(auto const centre = number_of(frame, schema, "spectrum.center"); frame.x.unit == "s" && centre.has_value()) {
+    return std::vector<double>(axis_points(frame.x), *centre);
+  }
+  return std::nullopt;
+}
+
 } // namespace
 
 std::optional<std::string> check_deembed(ExtensionSpec const &extension, std::vector<FixtureSpec> const &fixtures) {
@@ -272,10 +324,12 @@ std::optional<std::string> check_deembed(ExtensionSpec const &extension, std::ve
 }
 
 CorrectedFrame apply_deembed(std::shared_ptr<device::Frame const> const &frame, device::Schema const &schema, ExtensionSpec const &extension,
-                             std::vector<FixtureSpec> const &fixtures) {
+                             std::vector<FixtureSpec> const &fixtures, double reference_ohm) {
+  RFBENCH_ASSERT(reference_ohm > 0); // not a precondition: GCC 16 fails on one here
   CorrectedFrame out{.frame = frame, .applied = false, .warnings = {}};
   bool const embedding = std::ranges::any_of(fixtures, &FixtureSpec::enabled);
-  if((!extension.on && !embedding) || frame->y.has_value()) {
+  bool const renormalizing = reference_ohm != device_ohm;
+  if((!extension.on && !embedding && !renormalizing) || frame->y.has_value()) {
     return out;
   }
   auto corrected = std::make_shared<device::Frame>(*frame);
@@ -285,17 +339,12 @@ CorrectedFrame apply_deembed(std::shared_ptr<device::Frame const> const &frame, 
     return out;
   }
   out.applied = true;
-  std::vector<double> coords;
-  if(frame->x.unit == "Hz") {
-    coords = x_values(frame->x, axis_points(frame->x));
-  } else if(auto const centre = number_of(*frame, schema, "spectrum.center"); frame->x.unit == "s" && centre.has_value()) {
-    coords.assign(axis_points(frame->x), centre.value());
-  } else {
+  auto const coords = frequencies_of(*frame, schema);
+  if(!coords.has_value() && (extension.on || embedding)) {
     out.warnings.emplace_back("port extension and fixtures not applied: the frame has no frequency");
-    return out;
   }
-  if(extension.on) {
-    extend(channels, coords, extension);
+  if(extension.on && coords.has_value()) {
+    extend(channels, *coords, extension);
     std::string text;
     for(auto [index, port] : enumerate(extension.ports)) {
       text += std::format("{}port {}: {} s, {} dB at {} Hz, DC {} dB", text.empty() ? "" : "; ", index + 1, port.delay, port.loss, port.loss_hz,
@@ -303,15 +352,11 @@ CorrectedFrame apply_deembed(std::shared_ptr<device::Frame const> const &frame, 
     }
     corrected->provenance.emplace_back("port_extension", device::Value{std::move(text)});
   }
-  if(embedding && embed(channels, coords, fixtures, out.warnings)) {
-    std::string text;
-    for(auto const &fixture : fixtures) {
-      if(fixture.enabled) {
-        text += std::format("{}port {}: {} {}", text.empty() ? "" : "; ", fixture.port, fixture.mode == FixtureMode::deembed ? "de-embed" : "embed",
-                            fixture.name);
-      }
-    }
-    corrected->provenance.emplace_back("fixtures", device::Value{std::move(text)});
+  if(embedding && coords.has_value() && embed(channels, *coords, fixtures, out.warnings)) {
+    corrected->provenance.emplace_back("fixtures", device::Value{fixtures_text(fixtures)});
+  }
+  if(renormalizing && renormalize(channels, reference_ohm, out.warnings)) {
+    corrected->provenance.emplace_back("reference_ohm", device::Value{reference_ohm});
   }
   out.frame = std::move(corrected);
   return out;

@@ -4,7 +4,7 @@ import { axisValues, channelValues, frameToPlotData } from "./plot";
 import type { DecodedFrame } from "./protocol";
 import type { JsonValue } from "./panel";
 import { drawnMemories, drawnTraces, isBase, mathLabel, type DrawnMemory, type StoredMemory } from "./traces";
-import { buildLines, memoryLines, tileChannels, timeAxis, timeResponse, type Format } from "./vna";
+import { buildLines, memoryLines, referenceOhm, tileChannels, timeAxis, timeResponse, type Format } from "./vna";
 
 export interface ExportColumn {
   header: string;
@@ -177,7 +177,7 @@ export function touchstoneText(frame: DecodedFrame, plan: TouchstonePlan, device
   const ids: string[] = plan.kind === "s2p" ? [...s_parameter_ids] : [plan.reflection];
   const channels = ids.map((id) => frame.channels.find((channel) => channel.id === id && channel.complex) ?? null);
   const frequencies = axisValues(frame.header.x);
-  const lines = [`! RFBench export, ${ids.map((id) => id.toUpperCase()).join(" ")}, device ${oneLine(device)}, time ${oneLine(frame.header.time)}`, ...(frame.header.uncalibrated ? ["! uncalibrated"] : []), ...processing, "# Hz S RI R 50"];
+  const lines = [`! RFBench export, ${ids.map((id) => id.toUpperCase()).join(" ")}, device ${oneLine(device)}, time ${oneLine(frame.header.time)}`, ...(frame.header.uncalibrated ? ["! uncalibrated"] : []), ...processing, `# Hz S RI R ${referenceOhm(frame.header)}`];
   for (let index = 0; index < frequencies.length; ++index) {
     const cells = [numberText(frequencies[index])];
     for (const channel of channels) {

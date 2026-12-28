@@ -39,7 +39,7 @@ export interface MeasurementSetting {
   adjacent?: { offset: number; bandwidth: number }[]; // aclr: the adjacent channels, up to 4 pairs
   mode?: "percent" | "db_down"; // obw: the x % power mode (the default) or the x dB down mode
   percent?: number; // obw: the share of the power, 0–100
-  db_down?: number; // obw: the drop below the peak, dB
+  db_down?: number; // obw, filter: the drop below the peak, dB
   noise_offset?: number; // cnr: the noise band's centre offset from the carrier's centre, x unit
   noise_bandwidth?: number; // cnr: the noise band's width, x unit
   fundamental?: number; // harmonics: the given fundamental, x unit; unset: the highest point
@@ -202,6 +202,7 @@ export const measurements: MeasurementDescriptor[] = [
       { id: "receiver_nf", label: "Receiver's own", unit: "db", optional: true },
     ],
   },
+  { id: "filter", label: "Filter", data: ["sparam"], fields: [{ id: "db_down", label: "Edges at", unit: "db" }] },
   { id: "compression", label: "Compression", data: ["sparam_power"], fields: [{ id: "drop", label: "Gain drop", unit: "db" }] },
   {
     id: "cable_loss",
@@ -308,6 +309,8 @@ export function defaultMeasurement(id: string, start: number, stop: number): Mea
     }
     case "spurious":
       return { id, ranges: [{ start, stop, limit: -40 }], exclude: width / 20, margin: 6, peaks: 10 };
+    case "filter":
+      return { id, db_down: 3 };
     case "compression":
       return { id, drop: 1 };
     case "noise_figure":
@@ -434,6 +437,7 @@ export interface StreamSettings {
   transducers?: TransducerSetting[];
   port_extension?: ExtensionSetting; // the port extension of an S-parameter stream; off when unset
   fixtures?: FixtureSetting[];
+  reference_ohm?: number; // of an S-parameter stream; 50 when unset
   spectrum?: SpectrumSetting; // a computed spectrum stream's FFT settings; unset: the defaults
   iq_view?: IqViewSetting; // a computed IQ view stream's capture settings; unset: the defaults
 }
@@ -641,6 +645,9 @@ export interface MeasurementReadout {
   stop_loss?: number; // cable_loss: the one-way loss at the window's last point, dB
   per_metre?: number; // cable_loss: the mean loss per metre, dB/m; absent without a length
   gain?: number; // compression: the small-signal gain, dB
+  shape?: "bandpass" | "lowpass" | "highpass" | ""; // filter
+  quality?: number;
+  loss?: number; // filter: dB
   level_out?: number; // compression: the output level at the point, dBm
   noise_points?: { offset: number; level?: number; at_most: boolean; reason: string; limit?: number; margin?: number; passed?: boolean }[]; // phase_noise: dBc/Hz per offset
   worst_margin?: number; // phase_noise: the smallest margin along the limit line, dB
@@ -888,6 +895,21 @@ export function measurementRows(readout: MeasurementReadout | null, xUnit: strin
       }
       break;
     }
+    case "filter": {
+      if (readout.shape) {
+        rows.push({ label: "Type", value: { bandpass: "Bandpass", lowpass: "Lowpass", highpass: "Highpass" }[readout.shape] });
+      }
+      if (readout.shape === "bandpass") {
+        for (const [label, value] of [["Lower", readout.lower], ["Upper", readout.upper], ["Center", readout.centre]] as const) {
+          rows.push({ label, value: siText(value!, xUnit, step) });
+        }
+        rows.push({ label: "Q", value: numberText(Number(readout.quality!.toPrecision(4))) });
+      }
+      if (readout.loss !== undefined) {
+        rows.push({ label: "Insertion loss", value: quantity(readout.loss, "dB") });
+      }
+      break;
+    }
     case "compression": {
       if (readout.gain !== undefined && readout.level_out !== undefined) {
         rows.push({ label: "Gain", value: quantity(readout.gain, "dB") }, { label: "Output", value: quantity(readout.level_out, "dBm") });
@@ -1022,6 +1044,7 @@ const headline_labels: Record<string, string> = {
   am: "AM depth",
   cable_loss: "Cable loss",
   compression: "Compression",
+  filter: "Filter",
   noise_figure: "Noise figure",
   phase_noise: "Phase noise",
   sem: "Mask margin",
@@ -1038,7 +1061,7 @@ export function measurementHeadline(readout: MeasurementReadout | null, step = 0
   }
   const parts = readout.value !== undefined && (readout.unit === "Hz" || readout.unit === "s") ? readoutParts(readout.value, readout.unit, step) : null;
   return {
-    label: headline_labels[readout.id] ?? readout.id,
+    label: readout.id === "filter" && readout.shape ? (readout.shape === "bandpass" ? "Bandwidth" : "Cutoff") : (headline_labels[readout.id] ?? readout.id),
     value: readout.value === undefined ? (readout.id === "spurious" && readout.passed === true ? "no spurs" : "") : parts === null ? levelNumber(readout.value, readout.unit) : parts.mantissa,
     unit: readout.value === undefined ? "" : parts === null ? readout.unit : parts.unit,
     warnings: readout.warnings.join("; "),
@@ -1111,6 +1134,7 @@ export function measurementArt(
       }
       break;
     }
+    case "filter":
     case "obw": {
       if (readout.lower !== undefined) {
         art.lines.push({ x: readout.lower });

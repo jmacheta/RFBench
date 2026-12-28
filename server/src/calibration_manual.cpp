@@ -18,20 +18,28 @@ namespace {
 using measure::StandardKind;
 using nlohmann::json;
 
-constexpr std::array<std::string_view, 4> kind_names{"open", "short", "load", "through"}; // by StandardKind
+constexpr std::array<std::string_view, 5> kind_names{"open", "short", "load", "through", "line"}; // by StandardKind
+
+constexpr double ps_per_s = 1e12;
 
 std::string name_of(StandardKind kind) { return std::string{kind_names.at(std::to_underlying(kind))}; }
 
-std::vector<ManualStep> steps_of(std::vector<unsigned> const &ports) {
+std::vector<ManualStep> steps_of(std::vector<unsigned> const &ports, bool trl) {
   std::vector<ManualStep> steps;
   for(unsigned const port : ports) {
     for(auto const kind : {StandardKind::open, StandardKind::shorted, StandardKind::load}) {
+      if(trl && kind != StandardKind::shorted) {
+        continue;
+      }
       steps.push_back({.id = name_of(kind) + ":" + std::to_string(port), .kind = kind, .first = port});
     }
   }
   for(auto [index, first] : enumerate(ports)) {
     for(unsigned const second : ports | std::views::drop(index + 1)) {
       steps.push_back({.id = std::format("through:{}-{}", first, second), .kind = StandardKind::through, .first = first, .second = second});
+      if(trl) {
+        steps.push_back({.id = std::format("line:{}-{}", first, second), .kind = StandardKind::line, .first = first, .second = second});
+      }
     }
   }
   return steps;
@@ -53,12 +61,35 @@ Values held_settings(Values const &cached, Vna const &vna) {
   return held;
 }
 
-std::expected<measure::CalibrationInput, std::string> input_of(ManualCalibration const &session) {
+measure::ThroughStandard two_port(ManualStep const &step, std::vector<std::vector<Complex>> const &sweeps, measure::Coefficient table) {
+  return {.first = step.first,
+          .second = step.second,
+          .through = std::move(table),
+          .raw_s11 = sweeps.at(0),
+          .raw_s21 = sweeps.at(1),
+          .raw_s12 = sweeps.at(2),
+          .raw_s22 = sweeps.at(3)};
+}
+
+std::expected<measure::CalibrationInput, std::string> trl_input_of(ManualCalibration const &session) {
+  measure::TrlInput input;
+  input.frequencies_hz = session.frequencies;
+  input.reflect = measure::standard_coefficient(session.kits.front().shorted, StandardKind::shorted, session.frequencies);
+  input.line_delay_s = session.line_delay_s.value_or(0);
   for(auto const &step : session.steps) {
-    if(!session.measured.contains(step.id)) {
-      return std::unexpected(step.id + " is not measured");
+    auto const &sweeps = session.measured.at(step.id);
+    if(step.kind == StandardKind::through) {
+      input.through = two_port(step, sweeps, {});
+    } else if(step.kind == StandardKind::line) {
+      input.line = two_port(step, sweeps, {});
+    } else {
+      (step.first == session.ports.front() ? input.raw_first : input.raw_second) = sweeps.front();
     }
   }
+  return measure::solve_trl(input);
+}
+
+measure::CalibrationInput input_of(ManualCalibration const &session) {
   auto const standard = [&](measure::KitStandard const &model, StandardKind kind) {
     return measure::standard_coefficient(model, kind, session.frequencies);
   };
@@ -81,13 +112,7 @@ std::expected<measure::CalibrationInput, std::string> input_of(ManualCalibration
     if(step.kind == StandardKind::through) {
       auto const &sweeps = session.measured.at(step.id);
       auto const place = std::ranges::find(session.ports, step.first) - session.ports.begin();
-      input.throughs.push_back({.first = step.first,
-                                .second = step.second,
-                                .through = standard(session.kits.at(static_cast<std::size_t>(place)).through, StandardKind::through),
-                                .raw_s11 = sweeps.at(0),
-                                .raw_s21 = sweeps.at(1),
-                                .raw_s12 = sweeps.at(2),
-                                .raw_s22 = sweeps.at(3)});
+      input.throughs.push_back(two_port(step, sweeps, standard(session.kits.at(static_cast<std::size_t>(place)).through, StandardKind::through)));
     }
   }
   return input;
@@ -110,6 +135,7 @@ json DeviceManager::Impl::manual_event(DeviceEntry const &entry, std::string con
     session = {{"ports", entry.manual->ports},
                {"kits", entry.manual->kit_names},
                {"unknown_through", entry.manual->unknown_through},
+               {"line_delay_ps", entry.manual->line_delay_s.has_value() ? json(*entry.manual->line_delay_s * ps_per_s) : json()},
                {"steps", std::move(steps)}};
   }
   json params{{"device", entry.id}, {"session", std::move(session)}};
@@ -169,6 +195,10 @@ Answer DeviceManager::Impl::manual_start(DeviceEntry &entry, Vna const &vna, jso
   for(auto const [index, port] : enumerate(ports)) {
     names[port] = kits.empty() ? "" : kits[static_cast<std::size_t>(index)].get<std::string>();
   }
+  auto const line = params.value("line_delay_ps", json());
+  if(!line.is_null() && (!line.is_number() || !(line.get<double>() > 0) || ports.size() != 2)) {
+    return refused("bad_request", "line_delay_ps is not the delay of a line between two ports");
+  }
   std::ranges::sort(ports);
   if(ports.empty() || std::ranges::adjacent_find(ports) != ports.end()) {
     return refused("bad_request", "ports is not a list of different VNA ports");
@@ -184,14 +214,16 @@ Answer DeviceManager::Impl::manual_start(DeviceEntry &entry, Vna const &vna, jso
     }
     held_kits.push_back(std::move(*kit));
   }
-  entry.manual = std::make_shared<ManualCalibration>(ManualCalibration{.ports = ports,
-                                                                       .kit_names = names | std::views::values | std::ranges::to<std::vector>(),
-                                                                       .kits = std::move(held_kits),
-                                                                       .unknown_through = unknown.get<bool>(),
-                                                                       .steps = steps_of(ports),
-                                                                       .held = held_settings(entry.cache.values, vna),
-                                                                       .frequencies = {},
-                                                                       .measured = {}});
+  entry.manual = std::make_shared<ManualCalibration>(
+      ManualCalibration{.ports = ports,
+                        .kit_names = names | std::views::values | std::ranges::to<std::vector>(),
+                        .kits = std::move(held_kits),
+                        .unknown_through = unknown.get<bool>(),
+                        .line_delay_s = line.is_null() ? std::nullopt : std::optional{line.get<double>() / ps_per_s},
+                        .steps = steps_of(ports, !line.is_null()),
+                        .held = held_settings(entry.cache.values, vna),
+                        .frequencies = {},
+                        .measured = {}});
   publish_manual(entry);
   return json::object();
 }
@@ -212,15 +244,21 @@ Answer DeviceManager::Impl::manual_measure(ClientId const &client, std::shared_p
 }
 
 Answer DeviceManager::Impl::manual_solve(DeviceEntry &entry) {
-  auto input = input_of(*entry.manual);
+  for(auto const &step : entry.manual->steps) {
+    if(!entry.manual->measured.contains(step.id)) {
+      return refused("bad_request", step.id + " is not measured");
+    }
+  }
+  bool const trl = entry.manual->line_delay_s.has_value();
+  auto input = trl ? trl_input_of(*entry.manual) : input_of(*entry.manual);
   if(!input.has_value()) {
-    return refused("bad_request", input.error());
+    return refused("device_error", input.error());
   }
   RFBENCH_ASSERT(input->ports.size() == entry.manual->ports.size());
   if(auto const problem = unseen_port(*input); problem.has_value()) {
     return refused("device_error", *problem);
   }
-  if(entry.manual->unknown_through) {
+  if(entry.manual->unknown_through && !trl) {
     if(auto const found = measure::find_throughs(*input); !found.has_value()) {
       return refused("device_error", found.error());
     }
@@ -229,7 +267,9 @@ Answer DeviceManager::Impl::manual_solve(DeviceEntry &entry) {
   if(auto const *const parameter = device::find_tagged(entry.cache.schema.parameters, "generator.level"); parameter != nullptr) {
     level = number_in(entry.manual->held, parameter->id).value_or(0);
   }
-  auto active = make_calibration(*input, level, {{"vna_serial", entry.serial}, {"ecal_serial", ""}, {"set", ""}, {"kits", entry.manual->kit_names}});
+  json const about{
+      {"vna_serial", entry.serial}, {"ecal_serial", ""}, {"set", ""}, {"kits", entry.manual->kit_names}, {"method", trl ? "trl" : "solt"}};
+  auto active = make_calibration(*input, level, about);
   if(!active.has_value()) {
     return refused("device_error", active.error());
   }

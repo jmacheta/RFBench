@@ -15,7 +15,7 @@
 
 namespace rfbench::measure {
 
-enum class StandardKind : std::uint8_t { open, shorted, load, through };
+enum class StandardKind : std::uint8_t { open, shorted, load, through, line }; // a line is in no kit
 
 // One standard of a kit, in SI units. The defaults are the ideal standard of its kind.
 struct KitStandard {

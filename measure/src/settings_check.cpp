@@ -134,6 +134,9 @@ std::optional<std::string> check_vna(Settings const &settings, std::optional<std
   if(auto why = check_deembed(settings.extension, settings.fixtures); why.has_value()) {
     return why;
   }
+  if(!(settings.reference_ohm > 0) || !std::isfinite(settings.reference_ohm)) {
+    return "reference_ohm is not above 0";
+  }
   return check_ripple(settings.ripple, window);
 }
 
@@ -332,11 +335,9 @@ std::optional<std::string> check(Settings const &settings, std::vector<device::I
   return check_vna(settings, window);
 }
 
-std::optional<std::string> check_measurement(MeasurementSpec const &spec) {
-  if(std::ranges::find(measurement_ids, std::string_view{spec.id}) == measurement_ids.end()) {
-    return "measurement is not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate, am, cable_loss, phase_noise, sem, "
-           "spurious, compression or noise_figure";
-  }
+namespace {
+
+std::optional<std::string> check_places(MeasurementSpec const &spec) {
   if(!std::isfinite(spec.start)) {
     return "measurement: start is not a number";
   }
@@ -351,6 +352,19 @@ std::optional<std::string> check_measurement(MeasurementSpec const &spec) {
   }
   if(spec.gate_stop.has_value() && !std::isfinite(spec.gate_stop.value())) {
     return "measurement: gate_stop is not a number";
+  }
+  return std::nullopt;
+}
+
+} // namespace
+
+std::optional<std::string> check_measurement(MeasurementSpec const &spec) {
+  if(std::ranges::find(measurement_ids, std::string_view{spec.id}) == measurement_ids.end()) {
+    return "measurement is not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate, am, cable_loss, phase_noise, sem, "
+           "spurious, compression, noise_figure or filter";
+  }
+  if(auto const why = check_places(spec); why.has_value()) {
+    return why;
   }
   if(spec.id == "aclr") {
     return check_aclr(spec);
@@ -394,6 +408,9 @@ std::optional<std::string> check_measurement(MeasurementSpec const &spec) {
   if(spec.id == "compression" && (spec.drop <= 0 || !std::isfinite(spec.drop))) {
     return "measurement: drop is not above 0";
   }
+  if(spec.id == "filter" && (spec.db_down <= 0 || !std::isfinite(spec.db_down))) {
+    return "measurement: db_down is not above 0";
+  }
   if(spec.id == "noise_figure" && (!std::isfinite(spec.gain) || spec.receiver_nf.value_or(0) < 0 || !std::isfinite(spec.receiver_nf.value_or(0)))) {
     return "measurement: gain is not a number or receiver_nf is below 0";
   }
@@ -425,7 +442,7 @@ bool active(Settings const &settings) {
   bool const time_domain_on = settings.time_domain.has_value() && settings.time_domain->mode != "off";
   return processing || !settings.markers.empty() || settings.measurement.has_value() || !settings.limits.empty() || !settings.ripple.empty() ||
          settings.delay_aperture != DelayAperture{} || time_domain_on || !settings.transducers.empty() || settings.spectrum.has_value() ||
-         settings.iq_view.has_value() || settings.extension.on || !settings.fixtures.empty();
+         settings.iq_view.has_value() || settings.extension.on || !settings.fixtures.empty() || settings.reference_ohm != device_ohm;
 }
 
 } // namespace rfbench::measure

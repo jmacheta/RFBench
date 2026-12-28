@@ -691,10 +691,12 @@ protected:
     return first;
   }
 
+  std::string through = "through2";
+
   void connect_standard(std::string const &step) {
     std::string const standard = step.substr(0, step.find(':'));
-    if(standard == "through") {
-      write(ecal, "port[1].standard", "through2");
+    if(standard == "through" || standard == "line") {
+      write(ecal, "port[1].standard", standard == "line" ? "line2" : through);
       return;
     }
     write(ecal, "port[" + step.substr(step.find(':') + 1) + "].standard", standard);
@@ -803,6 +805,36 @@ TEST_F(ManualCalibrationTest, AnUnknownThroughNeedsNoTableOfItsOwn) {
   json request = start();
   request["unknown_through"] = 1;
   EXPECT_EQ(code_of(call("calibration.manual.start", request)), "bad_request");
+}
+
+TEST_F(ManualCalibrationTest, AThroughAReflectionAndALineNeedNoKit) {
+  bench("speed=20&ecal=12", "line=1");
+  through = "zero2";
+  json request{{"device", vna}, {"ports", {2, 1}}, {"line_delay_ps", 90}}; // 100 in truth
+  ok("calibration.manual.start", request);
+  json const session = session_event()["session"];
+  EXPECT_EQ(session["line_delay_ps"], 90);
+  json steps = json::array();
+  for(auto const &step : session["steps"]) {
+    steps.push_back(step["step"]);
+    connect_standard(step["step"]);
+    measure(step["step"]);
+  }
+  EXPECT_EQ(steps, (json{"short:1", "short:2", "through:1-2", "line:1-2"}));
+  EXPECT_EQ(ok("calibration.manual.solve", {{"device", vna}})["calibration"], "TRL 1,2 · 1.5 GHz–3.5 GHz");
+  write(ecal, "port[1].standard", "none");
+  write(ecal, "port[2].standard", "none");
+  expect_calibrated();
+  json const saved = ok("calibration.save", {{"device", vna}});
+  ok("calibration.clear", {{"device", vna}});
+  EXPECT_EQ(ok("calibration.load", {{"device", vna}, {"file", saved["file"]}})["calibration"], "TRL 1,2 · 1.5 GHz–3.5 GHz");
+  expect_calibrated();
+
+  for(json const &wrong : {json(0), json(-5), json("90"), json(true)}) {
+    request["line_delay_ps"] = wrong;
+    EXPECT_EQ(code_of(call("calibration.manual.start", request)), "bad_request") << wrong.dump();
+  }
+  EXPECT_EQ(code_of(call("calibration.manual.start", {{"device", vna}, {"ports", {1}}, {"line_delay_ps", 90}})), "bad_request");
 }
 
 TEST_F(ManualCalibrationTest, EveryPortHasItsOwnKit) {

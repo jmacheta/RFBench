@@ -1718,7 +1718,7 @@ TEST(Measure, TheMathAndMeasurementFieldsAreChecked) {
   settings.measurement = rfbench::measure::MeasurementSpec{.id = "noise_temperature", .start = 0, .stop = 1};
   EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}).value_or(""),
             "measurement is not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate, am, cable_loss, phase_noise, sem, "
-            "spurious, compression or noise_figure");
+            "spurious, compression, noise_figure or filter");
   settings.measurement = rfbench::measure::MeasurementSpec{.id = "channel_power", .start = 2, .stop = 1};
   EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}).value_or(""), "measurement: the channel's start is above its stop");
   settings.measurement = rfbench::measure::MeasurementSpec{.id = "channel_power", .start = 0, .stop = 1};
@@ -1961,6 +1961,54 @@ TEST(Measure, TheCompressionPointIsWhereTheGainStaysBelow) {
   EXPECT_NEAR(result->measurement->level_out.value_or(0), 1, 1e-3);
   sweep->x.unit = "Hz";
   EXPECT_EQ(processor.process(sweep, schema(), 1)->measurement->warnings.front(), "not a power sweep");
+}
+
+TEST(Measure, AFilterReadsItsShapeItsEdgesAndItsLoss) {
+  // 2 dB lost between `lower` and `upper`, 1 dB per MHz more outside.
+  auto const swept = [](double lower, double upper) {
+    auto sweep = std::make_shared<Frame>(*frame({0}));
+    std::vector<std::complex<float>> gain;
+    for(int megahertz = 0; megahertz <= 100; ++megahertz) {
+      double const outside = std::max({lower - megahertz, megahertz - upper, 0.0});
+      gain.emplace_back(0.0F, static_cast<float>(std::pow(10, -(2 + outside) / 20)));
+    }
+    sweep->x = {.points = device::Grid{.start = 0, .stop = 100e6, .count = 101}, .unit = "Hz"};
+    sweep->channels.front() = {.id = "s21", .unit = "", .data = std::move(gain)};
+    return sweep;
+  };
+  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "filter", .db_down = 2.5})};
+  auto const measured = [&](std::shared_ptr<Frame> const &sweep) {
+    auto const result = processor.process(sweep, schema(), 1);
+    return result->measurement.value();
+  };
+  auto const band = measured(swept(40, 60));
+  EXPECT_EQ(band.shape, "bandpass");
+  EXPECT_NEAR(band.lower.value_or(0), 37.5e6, 10);
+  EXPECT_NEAR(band.upper.value_or(0), 62.5e6, 10);
+  EXPECT_NEAR(band.value.value_or(0), 25e6, 10);
+  EXPECT_NEAR(band.centre.value_or(0), 50e6, 10);
+  EXPECT_NEAR(band.quality.value_or(0), 2, 1e-6);
+  EXPECT_NEAR(band.loss.value_or(0), 2, 1e-5);
+  auto const low = measured(swept(0, 60));
+  EXPECT_EQ(low.shape, "lowpass");
+  EXPECT_NEAR(low.value.value_or(0), 62.5e6, 10);
+  EXPECT_FALSE(low.lower.has_value() || low.quality.has_value());
+  auto const high = measured(swept(40, 100));
+  EXPECT_EQ(high.shape, "highpass");
+  EXPECT_NEAR(high.value.value_or(0), 37.5e6, 10);
+  auto const flat = measured(swept(0, 100));
+  EXPECT_EQ(flat.shape, "");
+  EXPECT_EQ(flat.warnings, std::vector<std::string>{"the level does not fall 2.5 dB in the span"});
+
+  auto reflection = swept(40, 60);
+  reflection->channels.front().id = "s11";
+  EXPECT_EQ(measured(reflection).warnings.front(), "no trace of S21 or S12");
+  auto power = swept(40, 60);
+  power->x.unit = "dBm";
+  EXPECT_EQ(measured(power).warnings.front(), "not a frequency sweep");
+  auto dead = swept(40, 60);
+  std::ranges::fill(std::get<std::vector<std::complex<float>>>(dead->channels.front().data), std::complex<float>{});
+  EXPECT_EQ(measured(dead).warnings.front(), "nothing passes");
 }
 
 TEST(Measure, ACnrOnAHeldDetectorCarriesThePowersAndNoDensity) {

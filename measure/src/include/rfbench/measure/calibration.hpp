@@ -68,6 +68,29 @@ struct CalibrationInput {
  */
 [[nodiscard]] std::expected<void, std::string> find_throughs(CalibrationInput &input);
 
+// The sweeps of a through, reflect, line calibration of two ports.
+struct TrlInput {
+  std::vector<double> frequencies_hz; // strictly ascending
+  Coefficient reflect;                // near enough to tell its sign: within 90°
+  std::vector<Complex> raw_first;     // the same reflection on both ports
+  std::vector<Complex> raw_second;
+  ThroughStandard through; // of no length; its table is not used
+  ThroughStandard line;    // its table is not used
+  double line_delay_s = 0; // beyond the through, within 20°
+};
+
+/**
+ * The error terms of two ports from a through, an unknown reflection and a line, as the sweeps of ideal standards. The
+ * line's impedance becomes the reference impedance and the middle of the through the reference plane. Every VNA port is
+ * taken as having the same match driving and receiving.
+ *
+ * @param input the raw sweeps
+ *
+ * @return the input of Calibration::solve() over the widest span where the line is 20° to 160° (or 200° to 340°, …)
+ *         longer than the through; or why there is none: inconsistent sizes, no such point, or a point without a solution
+ */
+[[nodiscard]] std::expected<CalibrationInput, std::string> solve_trl(TrlInput const &input);
+
 // What the correction did to a frame.
 enum class Corrected : std::uint8_t {
   all,               // every point of every calibrated parameter

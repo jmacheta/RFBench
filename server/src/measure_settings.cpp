@@ -118,7 +118,7 @@ Parsed<measure::MeasurementSpec> parse_measurement(Fields const &json) {
   measure::MeasurementSpec spec;
   constexpr char const *no_measurement =
       "measurement is not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate, am, cable_loss, phase_noise, sem, "
-      "spurious, compression or noise_figure";
+      "spurious, compression, noise_figure or filter";
   if(!json.is_object() || !read_string(json, "id", spec.id) || !read_string(json, "mode", spec.mode) || !read_number(json, "start", spec.start) ||
      !read_number(json, "stop", spec.stop) || !read_number(json, "percent", spec.percent) || !read_number(json, "db_down", spec.db_down) ||
      !read_number(json, "db", spec.db) || !read_number(json, "noise_offset", spec.noise_offset) ||
@@ -512,6 +512,9 @@ Parsed<measure::Settings> parse_settings(Fields const &params, std::vector<devic
                         .and_then([&]() -> Parsed<void> {
                           if(!read_bool(params, "stop_on_fail", settings.stop_on_fail)) {
                             return std::unexpected("stop_on_fail is not a boolean");
+                          }
+                          if(!read_number(params, "reference_ohm", settings.reference_ohm)) {
+                            return std::unexpected("reference_ohm is not a number");
                           }
                           return {};
                         })

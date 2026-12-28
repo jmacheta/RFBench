@@ -175,6 +175,7 @@
     "measurement.jitter_deg",
     "measurement.jitter_s",
     "measurement.level_out",
+    "measurement.loss",
     "measurement.lower",
     "measurement.min",
     "measurement.noise",
@@ -198,6 +199,7 @@
     "measurement.peaks.y",
     "measurement.per_metre",
     "measurement.period",
+    "measurement.quality",
     "measurement.rise_points",
     "measurement.rise_points.level",
     "measurement.rise_points.x",
@@ -209,6 +211,7 @@
     "measurement.segments.passed",
     "measurement.segments.reason",
     "measurement.segments.x",
+    "measurement.shape",
     "measurement.spurs",
     "measurement.spurs.harmonic",
     "measurement.spurs.level",
@@ -381,6 +384,7 @@
     "port_extension.ports.delay",
     "port_extension.ports.loss",
     "port_extension.ports.loss_hz",
+    "reference_ohm",
     "ripple",
     "ripple.bands",
     "ripple.bands.f1",
@@ -441,7 +445,8 @@
     "sem",
     "spurious",
     "compression",
-    "noise_figure"
+    "noise_figure",
+    "filter"
   ],
   "methods": [
     "calibration.clear",

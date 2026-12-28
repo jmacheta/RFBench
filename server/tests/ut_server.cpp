@@ -3230,13 +3230,13 @@ TEST_F(Server, MeasureSetRefusesMeasurementErrors) {
   auto const with = [](nlohmann::json measurement) { return nlohmann::json{{"measurement", std::move(measurement)}}; };
   std::vector<std::pair<nlohmann::json, std::string>> const refused{
       {with(5), "measurement is not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate, am, cable_loss, phase_noise, sem, "
-                "spurious, compression or noise_figure"},
+                "spurious, compression, noise_figure or filter"},
       {with(nlohmann::json{{"id", "noise_temperature"}, {"start", 0}, {"stop", 1}}),
        "measurement is not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate, am, cable_loss, phase_noise, sem, spurious, "
-       "compression or noise_figure"},
+       "compression, noise_figure or filter"},
       {with(nlohmann::json{{"id", "channel_power"}, {"start", "x"}, {"stop", 1}}),
        "measurement is not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate, am, cable_loss, phase_noise, sem, spurious, "
-       "compression or noise_figure"},
+       "compression, noise_figure or filter"},
       {with(nlohmann::json{{"id", "channel_power"}, {"start", 2}, {"stop", 1}}), "measurement: the channel's start is above its stop"},
       {with(nlohmann::json{{"id", "channel_power"}, {"start", std::numeric_limits<double>::infinity()}, {"stop", 0}}),
        "measurement: start is not a number"},
@@ -3721,6 +3721,7 @@ TEST_F(EvTest, EveryMeasurementKindReachesTheHeaderUnderItsKeys) {
       {"reflection",
        R"({"id":"cable_loss","start":100,"stop":900,"length":10})",
        {{"/start_loss", 3.01}, {"/stop_loss", 3.01}, {"/per_metre", 0.301}}},
+      {"reflection", R"({"id":"filter"})", {}},
   };
   int id = 200;
   for(auto const &one : cases) {
@@ -4084,6 +4085,7 @@ nlohmann::json full_settings() {
     "time_domain": {"mode": "bandpass", "window": "hann", "kaiser_beta": 6, "velocity_factor": 1, "dtf_threshold": -30, "start": 0,
                     "stop": 1, "points": 101, "gate": {"on": true, "start": 0, "stop": 1, "shape": "rect", "type": "bandpass"}},
     "transducers": [{"name": "t", "kind": "loss", "enabled": true, "points": [[1, 1], [2, 1]]}],
+    "reference_ohm": 75,
     "port_extension": {"on": true, "ports": [{"delay": 0, "loss": 0, "loss_hz": 1, "dc_loss": 0},
                                             {"delay": 0, "loss": 0, "loss_hz": 1, "dc_loss": 0}]},
     "fixtures": [{"name": "f", "mode": "deembed", "port": 1, "vna_side": 1, "enabled": true,
@@ -4105,9 +4107,10 @@ std::set<std::string> result_keys() {
          &one.cn0,       &one.fundamental_x, &one.thd_percent, &one.thd_db,    &one.tone1_x,    &one.tone1_power, &one.tone2_x,   &one.tone2_power,
          &one.off_level, &one.threshold,     &one.rise_time,   &one.fall_time, &one.width,      &one.period,      &one.frequency, &one.duty_cycle,
          &one.peak,      &one.min,           &one.vmax,        &one.vmin,      &one.start_loss, &one.stop_loss,   &one.per_metre, &one.int_start,
-         &one.int_stop,  &one.jitter_deg,    &one.jitter_s,    &one.gain,      &one.level_out}) {
+         &one.int_stop,  &one.jitter_deg,    &one.jitter_s,    &one.gain,      &one.level_out,  &one.loss,        &one.quality}) {
       *field = 1.0;
     }
+    one.shape = "bandpass";
     one.adjacent = {{.offset = 1, .bandwidth = 1, .lower_power = 1, .lower_ratio = 1, .upper_power = 1, .upper_ratio = 1}};
     one.harmonics = {{.n = 2, .x = 1, .level = 1}};
     one.im3_lower = {.x = 1, .power = 1, .toi = 1};

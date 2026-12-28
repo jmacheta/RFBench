@@ -1,5 +1,5 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
-import { card, openGroup, OwnServer, showRail } from "./helpers";
+import { card, openGroup, OwnServer, showRail, writeSettings } from "./helpers";
 
 const server = new OwnServer(19120);
 const address = "sim:vna?speed=5";
@@ -34,8 +34,11 @@ test.afterEach(async ({ page }) => {
 
 const tile = (page: Page, index: number): Locator => page.locator("section.tile").nth(index - 1);
 
-async function openVna(page: Page): Promise<void> {
+async function openVna(page: Page, select?: string): Promise<void> {
   const [id] = await server.open(address);
+  if (select !== undefined) {
+    await writeSettings(server, id, [["s_parameters.select", select]]);
+  }
   await page.goto(`/#/device/${id}`);
   await expect(page.locator("section.tile")).toHaveCount(4);
   await showRail(page);
@@ -202,4 +205,25 @@ test("the cable loss of the sim's S11 shows a value", async ({ page }) => {
   await expect(chip).toContainText("Loss at start");
   await expect(chip).toContainText("Loss at stop");
   await expect(chip.locator('[data-testid="measurement-row"]')).toHaveCount(2);
+});
+
+test("the filter of the sim is a bandpass, and another reference impedance moves the Smith chart", async ({ page }) => {
+  await openVna(page, "full");
+  await showRail(page);
+  const vna = card(page, address);
+  await vna.getByRole("button", { name: "Measure", exact: true }).click();
+  const chip = page.getByRole("group", { name: "Measure" });
+  await chip.getByLabel("Measurement").selectOption("filter");
+  await expect(chip.locator('[data-testid="measurement-row"]')).toHaveCount(6);
+  await expect(chip).toContainText("Bandpass");
+  await chip.getByRole("button", { name: /^De-embedding/ }).click();
+  const reference = chip.getByLabel("Ref. impedance");
+  await reference.fill("-3");
+  await reference.press("Enter");
+  await expect(reference).toHaveValue("50 Ω");
+  await reference.fill("75");
+  await reference.press("Enter");
+  await expect(chip).toContainText("Z0 75 Ω");
+  await expect(page.getByText("Z0 75 Ω", { exact: true }).first()).toBeAttached();
+  //SHOT filter
 });

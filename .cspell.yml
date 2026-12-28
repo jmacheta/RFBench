@@ -46,6 +46,7 @@ words:
 - adap
 - addadj
 - advapi
+- altvoltage
 - ampt
 - aoff
 - appr
@@ -79,10 +80,13 @@ words:
 - dbpw
 - dbua
 - eaut
+- Engen
 - esci
 - espi
 - esrp
 - friis
+- hardwaregain
+- highpass
 - iphlpapi
 - papr
 - pexc
