@@ -286,6 +286,11 @@ TEST(Measure, ARunningSweepAddsItsPointsToAnAverageWithoutBeingCounted) {
     ASSERT_TRUE(shown.has_value());
     EXPECT_EQ(values_of(*shown), (std::vector<float>{2.0F, 1.0F}));
   }
+  Processor decibels{mode(TraceMode::average)};
+  auto partial = std::make_shared<Frame>(*frame({-20.0F, -50.0F}, "dBm", 2));
+  partial->swept = 1;
+  std::ignore = decibels.process(frame({-20.0F, -30.0F}, "dBm", 1), tags, 1);
+  EXPECT_FLOAT_EQ(values_of(decibels.process(partial, tags, 1).value()).back(), -30.0F);
   auto const whole = processor.process(frame({3.0F, 3.0F}, "W", 2), tags, 1);
   ASSERT_TRUE(whole.has_value());
   EXPECT_EQ(values_of(*whole), (std::vector<float>{2.0F, 2.0F}));
@@ -1964,13 +1969,13 @@ TEST(Measure, TheCompressionPointIsWhereTheGainStaysBelow) {
 }
 
 TEST(Measure, AFilterReadsItsShapeItsEdgesAndItsLoss) {
-  // 2 dB lost between `lower` and `upper`, 1 dB per MHz more outside.
+  // 2 dB lost between `lower` and `upper`, 2 dB per MHz more outside.
   auto const swept = [](double lower, double upper) {
     auto sweep = std::make_shared<Frame>(*frame({0}));
     std::vector<std::complex<float>> gain;
     for(int megahertz = 0; megahertz <= 100; ++megahertz) {
       double const outside = std::max({lower - megahertz, megahertz - upper, 0.0});
-      gain.emplace_back(0.0F, static_cast<float>(std::pow(10, -(2 + outside) / 20)));
+      gain.emplace_back(0.0F, static_cast<float>(std::pow(10, -(2 + (2 * outside)) / 20)));
     }
     sweep->x = {.points = device::Grid{.start = 0, .stop = 100e6, .count = 101}, .unit = "Hz"};
     sweep->channels.front() = {.id = "s21", .unit = "", .data = std::move(gain)};
@@ -1983,19 +1988,19 @@ TEST(Measure, AFilterReadsItsShapeItsEdgesAndItsLoss) {
   };
   auto const band = measured(swept(40, 60));
   EXPECT_EQ(band.shape, "bandpass");
-  EXPECT_NEAR(band.lower.value_or(0), 37.5e6, 10);
-  EXPECT_NEAR(band.upper.value_or(0), 62.5e6, 10);
-  EXPECT_NEAR(band.value.value_or(0), 25e6, 10);
+  EXPECT_NEAR(band.lower.value_or(0), 38.75e6, 10);
+  EXPECT_NEAR(band.upper.value_or(0), 61.25e6, 10);
+  EXPECT_NEAR(band.value.value_or(0), 22.5e6, 10);
   EXPECT_NEAR(band.centre.value_or(0), 50e6, 10);
-  EXPECT_NEAR(band.quality.value_or(0), 2, 1e-6);
+  EXPECT_NEAR(band.quality.value_or(0), 50 / 22.5, 1e-6);
   EXPECT_NEAR(band.loss.value_or(0), 2, 1e-5);
   auto const low = measured(swept(0, 60));
   EXPECT_EQ(low.shape, "lowpass");
-  EXPECT_NEAR(low.value.value_or(0), 62.5e6, 10);
+  EXPECT_NEAR(low.value.value_or(0), 61.25e6, 10);
   EXPECT_FALSE(low.lower.has_value() || low.quality.has_value());
   auto const high = measured(swept(40, 100));
   EXPECT_EQ(high.shape, "highpass");
-  EXPECT_NEAR(high.value.value_or(0), 37.5e6, 10);
+  EXPECT_NEAR(high.value.value_or(0), 38.75e6, 10);
   auto const flat = measured(swept(0, 100));
   EXPECT_EQ(flat.shape, "");
   EXPECT_EQ(flat.warnings, std::vector<std::string>{"the level does not fall 2.5 dB in the span"});

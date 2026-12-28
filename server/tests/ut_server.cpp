@@ -2193,7 +2193,9 @@ TEST_F(Server, MeasureMathReplacesTheChannelsAndAMarkerCanSitOnAMemory) {
       request(
           91, "measure.set",
           {{"device", device}, {"stream", "spectrum"}, {"traces", nlohmann::json::array({{{"id", 1}, {"math", "-T1M1"}}})}, {"markers", markers}}));
-  ASSERT_TRUE(wait_answer(*manager, client, 91).has_value());
+  auto const answer = wait_answer(*manager, client, 91);
+  ASSERT_TRUE(answer.has_value());
+  EXPECT_EQ((*answer)["result"]["markers"][0]["memory"], 1) << answer->dump();
   auto const header =
       wait_frame(*manager, client, [](nlohmann::json const &head) { return head.contains("measure") && !head["measure"]["markers"].empty(); });
   ASSERT_TRUE(header.has_value());

@@ -943,6 +943,13 @@ TEST(TinySa, ATinySaChannelPowerIsReadAfterOneSweepOfTheDevice) {
   answers.erase("channel");
   EXPECT_FALSE(session.device->read(std::vector<Id>{"measurement.channel_power"}, session.progress).has_value());
   EXPECT_EQ(session.sent("resume"), 2U);
+  // The wait for the sweep is made from the sweep time, which may be no sane number.
+  for(auto const *time : {"inf", "1e300", "-5s"}) {
+    answers["sweeptime"] = "sweeptime\r\n" + std::string{time} + "\r\n";
+    std::ignore = session.device->read(std::vector<Id>{"sweep_time"}, session.progress);
+    double const held = std::get<double>(session.value("sweep_time"));
+    EXPECT_TRUE(held >= 0 && held <= 3600) << time << " is held as " << held;
+  }
   // `measure off` leaves the measurement's window.
   EXPECT_EQ(session.set("measurement", Value{std::string{"off"}}).outcome, Outcome::applied);
   EXPECT_EQ(session.sent("sweep start 88000000"), 1U);

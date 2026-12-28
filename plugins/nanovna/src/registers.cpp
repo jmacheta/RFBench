@@ -154,7 +154,12 @@ public:
     if(!reply.has_value()) {
       return std::unexpected(reply.error());
     }
-    held->second = std::to_string(byte_at(*reply, 0));
+    auto const *const drive = find_parameter(parameters, id);
+    auto told = std::to_string(byte_at(*reply, 0));
+    if(drive == nullptr || !std::ranges::contains(drive->choices, told, &Choice::id)) {
+      return failure(Code::device_error, "the device answered the level " + told, id);
+    }
+    held->second = std::move(told);
     return {};
   }
 

@@ -41,9 +41,7 @@ Result<void> TinySaDevice::refresh_sweep_time(Progress &progress) {
   if(!body.has_value()) {
     return std::unexpected(body.error());
   }
-  if(auto const seconds = parse_with_unit(value_line(*body)); seconds.has_value()) {
-    sweep_time_s = *seconds;
-  }
+  sweep_time_s = parse_sweep_time(value_line(*body));
   return Result<void>{};
 }
 

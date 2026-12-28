@@ -71,6 +71,7 @@ TEST(ScanRanges, NumbersAreClampedTheBandwidthRoundedAndTheRowsSorted) {
   EXPECT_EQ(read->back().stop_hz, 7e9);
   EXPECT_EQ(read->back().rbw_hz, 120e3);
   EXPECT_EQ(read->back().time_s, 1e-5);
+  EXPECT_EQ(read_back({range(1e6, 3e6, 1e9)}).value().front().step_hz, 2e6);
 }
 
 TEST(ScanRanges, ARangeThatOverlapsStartsWhereTheOneBeforeItEnds) {

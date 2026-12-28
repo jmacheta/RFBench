@@ -21,7 +21,6 @@ namespace {
 
 constexpr auto first_reply_timeout = std::chrono::milliseconds(10000); // the first reply after a discarded trigger wait
 constexpr auto sync_deaf_after = std::chrono::milliseconds(2000);      // open: no prompt this long means a scan runs
-constexpr auto drain_gap = std::chrono::milliseconds(300);             // the drain ends when this long passes without input
 constexpr auto drain_cap = std::chrono::seconds(3);
 
 constexpr std::string_view spaces = " \t\r\n";
@@ -77,7 +76,7 @@ std::optional<double> parse_with_unit(std::string_view text) {
   text = trim(text);
   double value = 0;
   auto const [ptr, ec] = std::from_chars(text.data(), text.data() + text.size(), value);
-  if(ec != std::errc{} || ptr == text.data()) {
+  if(ec != std::errc{} || !std::isfinite(value)) {
     return std::nullopt;
   }
   std::string unit{trim(std::string_view{ptr, static_cast<std::size_t>(text.data() + text.size() - ptr)})};
@@ -98,6 +97,12 @@ std::optional<double> parse_with_unit(std::string_view text) {
     return value / 1e3;
   }
   return std::nullopt;
+}
+
+// 0 for a text that is no time; the device sweeps for minutes at most, so a longer time is limited.
+double parse_sweep_time(std::string_view text) {
+  constexpr double most_s = 3600;
+  return std::clamp(parse_with_unit(text).value_or(0), 0.0, most_s);
 }
 
 // The value line stands below the usage line.
@@ -255,7 +260,7 @@ Result<std::string> TinySaDevice::ask(std::string_view command, Progress &progre
   return std::string{body};
 }
 
-// Until drain_gap passes without input, at most drain_cap.
+// Until the gap passes without input, at most drain_cap.
 Result<void> TinySaDevice::drain_stale_input(Progress &progress) {
   auto const start = std::chrono::steady_clock::now();
   auto last = start;
@@ -264,7 +269,7 @@ Result<void> TinySaDevice::drain_stale_input(Progress &progress) {
       return std::unexpected(Error{.code = Code::cancelled, .message = "tinysa: the open was ended during the drain", .id = ""});
     }
     auto const now = std::chrono::steady_clock::now();
-    if(now - last >= drain_gap || now - start >= drain_cap) {
+    if(now - last >= options.drain_gap || now - start >= drain_cap) {
       return {};
     }
     auto const got = stream->read_until(prompt, slice);

@@ -434,12 +434,13 @@ TEST_F(LevelTest, AResponseReadsASweptReceiverAndRefusesWhatIsNone) {
   bench();
   std::string const analyzer = open("sim:analyzer?speed=20&seed=2");
   json const params{{"device", analyzer}, {"generator", generator}, {"settle_ms", 0}, {"start", 2e8}, {"stop", 3e8},
-                    {"points", 2},        {"level_dbm", -30}};
+                    {"points", 3},        {"level_dbm", -30}};
   json const before = value(analyzer, "sweep.start");
   json const end = done(ok("response.run", params).value("operation", std::string{}));
   ASSERT_TRUE(end.contains("result")) << end.dump();
   EXPECT_EQ(end["result"]["unit"], "dBm");
-  EXPECT_EQ(end["result"]["points"].size(), 2U);
+  ASSERT_EQ(end["result"]["points"].size(), 3U);
+  EXPECT_EQ(end["result"]["points"][1]["x"], 2.5e8);
   EXPECT_EQ(value(analyzer, "sweep.start"), before);
   auto const refused = [&](json const &more) {
     json changed = params;
@@ -461,6 +462,7 @@ TEST_F(LevelTest, AResponseReadsASweptReceiverAndRefusesWhatIsNone) {
                             .value("operation", std::string{}));
   ASSERT_TRUE(far.contains("error")) << far.dump();
   EXPECT_EQ(far["error"]["code"], "invalid_argument") << far.dump();
+  EXPECT_EQ(far["error"]["message"], "the devices share 0 to 6000 MHz") << far.dump();
 }
 
 TEST_F(LevelTest, ALostReceiverEndsTheRunWithTheOutputOff) {

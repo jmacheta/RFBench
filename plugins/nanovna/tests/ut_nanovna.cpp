@@ -4,6 +4,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -220,6 +221,33 @@ TEST(NanoVna, ARefusedScanIsAnError) {
   EXPECT_TRUE(ended.error().message.contains("frequency range is invalid")) << ended.error().message;
 }
 
+TEST(NanoVna, ASweepThatFailedStartsFromItsFirstPoint) {
+  Shell session;
+  session.window(10e6, 20e6, 202);
+  session.state->scans_to_failure = 2;
+  EXPECT_FALSE(session.device->acquire(session.sink).has_value());
+  session.state->sent.clear();
+  expect_truth(session.sweep().back());
+  EXPECT_TRUE(session.state->sent.front().starts_with("scan 10000000 ")) << session.state->sent.front();
+}
+
+TEST(NanoVna, RegistersAreWrittenAgainAfterAFailureOrAPause) {
+  Registers session;
+  auto const starts = [&] { return std::ranges::count(session.state->sent, std::string{"write 30=0"}); };
+  session.window(1e6, 3e9, 20);
+  session.sweep();
+  auto const first = starts();
+  session.sink.stop = StopReason::none;
+  session.state->deaf = true;
+  EXPECT_FALSE(session.device->acquire(session.sink).has_value());
+  session.state->deaf = false;
+  expect_truth(session.sweep().back());
+  EXPECT_EQ(starts(), first + 1);
+  std::this_thread::sleep_for(std::chrono::milliseconds(550));
+  session.sweep();
+  EXPECT_EQ(starts(), first + 2);
+}
+
 TEST(NanoVna, AShellThatKnowsNoVersionIsRefused) {
   Shell const session{[](ShellState &state) { state.version = "version?"; }};
   EXPECT_EQ(session.device, nullptr);
@@ -253,6 +281,13 @@ TEST(NanoVna, TheWindowHoldsWholeHertzAndItsEdgesPushEachOther) {
   EXPECT_EQ(fraction.outcome, Outcome::coerced);
   EXPECT_PRED2(same_value, fraction.value, Value{2000.0});
   EXPECT_EQ(session.write("sweep.span", Value{-1.0}).outcome, Outcome::rejected);
+  session.window(100e6, 200e6, 11);
+  session.write("sweep.span", Value{20e6});
+  EXPECT_PRED2(same_value, session.read("sweep.start"), Value{140e6});
+  EXPECT_PRED2(same_value, session.read("sweep.stop"), Value{160e6});
+  session.write("sweep.center", Value{300e6});
+  EXPECT_PRED2(same_value, session.read("sweep.span"), Value{20e6});
+  EXPECT_PRED2(same_value, session.read("sweep.stop"), Value{310e6});
   EXPECT_PRED2(same_value, session.write("sweep.stop", Value{9e9}).value, Value{2e9});
 }
 
@@ -310,6 +345,13 @@ TEST(NanoVna, ASweepWithAHoleStartsAgain) {
   EXPECT_EQ(stuck.device->acquire(stuck.sink).error().code, Code::device_error);
 }
 
+TEST(NanoVna, ASweepAndABandwidthOutsideAnyRangeAreLimited) {
+  Shell session{[](ShellState &state) { state.sweep = "50000 900000000 1e29"; }};
+  EXPECT_EQ(std::get<std::int64_t>(session.read("sweep.points")), 10001);
+  Shell filter{[](ShellState &state) { state.bandwidth_reply = "bandwidth 0 (99999999999999999999999Hz)\r\n"; }};
+  EXPECT_EQ(find_parameter(filter.device->schema().parameters, "if_bandwidth"), nullptr);
+}
+
 TEST(NanoVna, TheLevelIsKnownOnceItWasSet) {
   Registers session;
   EXPECT_TRUE(std::holds_alternative<std::monostate>(session.read("generator.drive")));
@@ -350,8 +392,11 @@ TEST(NanoVna, AnAddressIsCheckedBeforeAnythingIsOpened) {
   QuietHost host;
   TestSink sink;
   NanoVnaDriver driver;
-  for(char const *address : {"nanovna:/dev/rfbench_none", "nanovna:/dev/rfbench_none?speed=1", "nanovna:/dev/rfbench_none?max_frequency=fast"}) {
-    EXPECT_FALSE(driver.open(address, host, sink).has_value()) << address;
+  auto const refusal = [&](std::string const &options) { return driver.open("nanovna:/dev/rfbench_none" + options, host, sink).error().code; };
+  EXPECT_EQ(refusal(""), Code::unsupported);
+  EXPECT_EQ(refusal("?max_frequency=6e9"), Code::unsupported);
+  for(char const *options : {"?speed=1", "?max_frequency=fast", "?max_frequency=6e9x", "?max_frequency=1", "?max_frequency=inf"}) {
+    EXPECT_EQ(refusal(options), Code::invalid_argument) << options;
   }
 }
 

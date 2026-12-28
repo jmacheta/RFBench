@@ -102,7 +102,7 @@ Result<std::unique_ptr<Device>> TinySaDevice::open_device(std::unique_ptr<Stream
   if(!sweeptime.has_value()) {
     return std::unexpected(sweeptime.error());
   }
-  device->sweep_time_s = parse_with_unit(value_line(*sweeptime)).value_or(0);
+  device->sweep_time_s = parse_sweep_time(value_line(*sweeptime));
 
   auto const trace = device->ask("trace", progress);
   if(!trace.has_value()) {

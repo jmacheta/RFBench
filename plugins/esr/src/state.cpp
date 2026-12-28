@@ -307,6 +307,9 @@ Result<ScanRange> EsrDevice::range_of_receiver() {
     return std::unexpected(window.error());
   }
   auto const ends = split(*window, ';');
+  if(ends.size() != 2) {
+    return fail(Code::device_error, std::format("it answers '{}' to FREQ:STAR? and FREQ:STOP?", *window), "scan.ranges");
+  }
   auto const flag = [this](std::string_view id) { return held.contains(id) && same_value(held.find(id)->second, Value{true}); };
   double const width = held_number("receiver.rbw", 0);
   return ScanRange{.start_hz = parse_number(ends.front()).value_or(0),

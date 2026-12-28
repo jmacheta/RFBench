@@ -34,10 +34,14 @@ public:
   std::vector<Frame> frames;
   Values told;
   std::string note;
+  double part = 0;
   StopReason reason = StopReason::pause;
   std::function<bool(TestSink const &)> done = [](TestSink const &) { return false; };
 
-  void report([[maybe_unused]] double fraction, std::string_view text) override { note = text; }
+  void report(double fraction, std::string_view text) override {
+    part = fraction;
+    note = text;
+  }
   void busy_until([[maybe_unused]] SteadyTime expected_end, [[maybe_unused]] std::string_view text) override {}
   void not_busy() override {}
   [[nodiscard]] StopReason stop_requested() const override {
@@ -199,6 +203,16 @@ TEST_F(Siglent, ASpectrumCarriesEveryTraceThatIsOn) {
   EXPECT_FALSE(offers("trace[3].average_count"));
 }
 
+TEST_F(Siglent, ATraceCanBeSetUpInOneWrite) {
+  open();
+  auto const report = device->write({{"trace[3].enabled", true}, {"trace[3].mode", "average"s}, {"trace[3].average_count", std::int64_t{7}}}, sink);
+  ASSERT_TRUE(report.has_value());
+  for(auto const &result : report->results) {
+    EXPECT_EQ(result.outcome, Outcome::applied) << result.id << ": " << result.message;
+  }
+  EXPECT_EQ(instrument->of("AVER:TRAC3:COUN"), "7");
+}
+
 TEST_F(Siglent, ZeroSpanIsTime) {
   open();
   write("sweep.span", 0.0);
@@ -256,6 +270,42 @@ TEST_F(Siglent, AReadDuringASweepAnswersFromWhatIsHeld) {
   leave_in_a_sweep();
   EXPECT_EQ(std::get<double>(read("sweep.center")), 1.6e9);
   EXPECT_EQ(instrument->count_of("ABOR"), 0U);
+}
+
+TEST_F(Siglent, TheProgressFollowsTheTimeOfAllSweeps) {
+  open();
+  write("sweep.count", std::int64_t{10});
+  instrument->sweep = 1h;
+  ASSERT_TRUE(device->run("single_sweep", {}, sink).has_value());
+  auto const start = std::chrono::steady_clock::now();
+  auto const elapsed_s = [start] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(); };
+  sink.done = [&](TestSink const &seen) { return seen.part > 0 && elapsed_s() > 0.1; };
+  ASSERT_TRUE(device->acquire(sink).has_value());
+  EXPECT_GT(sink.part, 0);
+  EXPECT_LE(sink.part, elapsed_s() / 3.12416);
+}
+
+TEST_F(Siglent, TheUnitIsWrittenBeforeALevel) {
+  open();
+  ASSERT_TRUE(device->write({{"ref_level", 87.0}, {"unit.power", "dBµV"s}}, sink).has_value());
+  auto const place = [this](std::string_view command) {
+    return std::ranges::find_if(instrument->sent, [=](auto const &line) { return line.starts_with(command); });
+  };
+  EXPECT_LT(place("UNIT:POW D"), place("DISP:WIND:TRAC:Y:RLEV 87"));
+  EXPECT_NE(place("DISP:WIND:TRAC:Y:RLEV 87"), instrument->sent.end());
+}
+
+TEST_F(Siglent, ASettingOfTheTriggerFoundOnIsRead) {
+  instrument->of("TRIG:SOUR") = "VID";
+  open();
+  EXPECT_TRUE(offers("trigger.level"));
+}
+
+TEST_F(Siglent, ACloseEndsTheRunningSweep) {
+  open();
+  leave_in_a_sweep();
+  device.reset();
+  EXPECT_EQ(instrument->count_of("ABOR"), 1U);
 }
 
 TEST_F(Siglent, IsLeftSweepingAsItWasFound) {
@@ -321,6 +371,35 @@ TEST_F(Siglent, MeasuresBothParametersAndPutsTheScreenBack) {
   device.reset();
   EXPECT_EQ(instrument->shown.at(1), before);
   EXPECT_EQ(instrument->network.at("CALC:PAR:COUN"), "1");
+}
+
+TEST_F(Siglent, AChangeOfTheModePutsBothTracesBackFirst) {
+  instrument->mode = "VNA";
+  instrument->of("CALC:PAR:COUN") = "2";
+  instrument->shown = {{1, {"S21", "SMIT"}}, {2, {"S11", "MLOG"}}};
+  auto const before = instrument->shown;
+  open();
+  measure();
+  EXPECT_NE(instrument->shown, before);
+  EXPECT_EQ(write("mode", "analyzer"s).outcome, Outcome::applied);
+  EXPECT_EQ(instrument->shown, before);
+}
+
+TEST_F(Siglent, NothingIsPutBackAfterAPresetOrAModeSetOnTheFrontPanel) {
+  for(bool const presets : {true, false}) {
+    instrument->mode = "VNA";
+    open();
+    measure();
+    if(presets) {
+      ASSERT_TRUE(device->run("preset", {}, sink).has_value());
+    } else {
+      instrument->mode = "SA";
+      ASSERT_TRUE(device->read({}, sink).has_value());
+    }
+    instrument->sent.clear();
+    device.reset();
+    EXPECT_TRUE(std::ranges::none_of(instrument->sent, [](auto const &line) { return line.starts_with("CALC:"); })) << presets;
+  }
 }
 
 TEST_F(Siglent, OneParameterLeavesTheSecondTraceAlone) {

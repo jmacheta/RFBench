@@ -115,7 +115,7 @@ std::optional<std::string> SiglentDevice::apply(Id const &id, Value const &value
     selected = std::get<std::string>(value);
     return std::nullopt;
   }
-  auto const &table = tables.at(mode);
+  auto &table = tables.at(mode);
   auto const setting = std::ranges::find_if(table, [&](Setting const &one) { return one.id == id && available(one); });
   if(setting == table.end() || setting->read_only) {
     return "read-only";
@@ -132,6 +132,13 @@ std::optional<std::string> SiglentDevice::apply(Id const &id, Value const &value
   }
   if(setting->form == Form::flag || setting->form == Form::choice) {
     held.insert_or_assign(id, value); // decides which others are in force for the rest of this write
+    for(auto &one : table) {
+      if(one.when.has_value() && one.when->id == id && !one.answers.has_value() && in_force(one)) {
+        if(auto const done = read_setting(one); !done.has_value()) {
+          return done.error().message;
+        }
+      }
+    }
   }
   return std::nullopt;
 }

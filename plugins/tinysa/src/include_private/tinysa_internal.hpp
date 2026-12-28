@@ -147,6 +147,7 @@ inline ModelInfo model_info(Model model) {
 // nullopt for another command's reply. The echo of a discarded trigger scan and the flushed `{}` may stand ahead of it.
 [[nodiscard]] std::optional<std::string_view> after_echo(std::string_view reply, std::string_view command);
 [[nodiscard]] std::optional<double> parse_with_unit(std::string_view text);
+[[nodiscard]] double parse_sweep_time(std::string_view text);
 [[nodiscard]] std::string_view value_line(std::string_view body);
 [[nodiscard]] std::optional<std::array<double, 3>> parse_window(std::string_view text);
 // As in `usage: level -76..-6`.

@@ -37,6 +37,18 @@ if (RFBENCH_TESTS)
   # The module-load test runs a real discovery, whose first plutosdr enumeration scans USB and the network (~1.6 s).
   gtest_discover_tests(rfbench_ut_soapy PROPERTIES TIMEOUT 60)
 
+  if (UNIX)
+    add_library(rfbench_fake_iio MODULE tests/fake_iio.cpp)
+    target_compile_features(rfbench_fake_iio PRIVATE cxx_std_26)
+    target_link_options(rfbench_fake_iio PRIVATE -Wl,-soname,libiio.so.0)
+    add_executable(rfbench_ut_soapy_iio tests/ut_soapy_iio.cpp)
+    target_include_directories(rfbench_ut_soapy_iio PRIVATE src/include_private)
+    target_link_libraries(rfbench_ut_soapy_iio PRIVATE rfbench_soapy GTest::gtest_main)
+    target_compile_definitions(rfbench_ut_soapy_iio PRIVATE RFBENCH_UT_FAKE_IIO="$<TARGET_FILE:rfbench_fake_iio>")
+    add_dependencies(rfbench_ut_soapy_iio rfbench_fake_iio)
+    gtest_discover_tests(rfbench_ut_soapy_iio)
+  endif ()
+
   add_executable(rfbench_conformance_soapy tests/conformance.cpp)
   target_link_libraries(rfbench_conformance_soapy PRIVATE rfbench_soapy rfbench_conformance GTest::gtest_main)
   target_compile_definitions(rfbench_conformance_soapy PRIVATE RFBENCH_UT_MODULE_SOAPY="$<TARGET_FILE:rfbench_plugin_soapy>")

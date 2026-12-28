@@ -75,11 +75,11 @@ std::vector<std::string> lines_of(std::string_view text) {
   return lines;
 }
 
-/** `bandwidth 3 (1000Hz)` */
+/** `bandwidth 3 (1000Hz)`; no filter is outside 1 Hz to 1 MHz */
 Value bandwidth_of(std::string_view reply) {
   auto const open = reply.find('(');
   auto const bandwidth = open == std::string_view::npos ? std::nullopt : number_in(reply.substr(open));
-  return bandwidth.has_value() ? Value{*bandwidth} : Value{};
+  return bandwidth.has_value() && *bandwidth >= 1 && *bandwidth <= 1e6 ? Value{*bandwidth} : Value{};
 }
 
 /** `power: 255` below a usage line */
@@ -144,7 +144,7 @@ std::string command_for(Id const &id, Value const &value) {
 
 /** The highest bandwidth, from the one held now: the highest is a power of two in kHz and the others are parts of it. */
 double highest_bandwidth(std::string_view reply, double held_hz) {
-  double const index = number_in(reply).value_or(0);
+  double const index = std::clamp(number_in(reply).value_or(0), 0.0, bandwidth_steps - 1);
   return 1e3 * std::exp2(std::round(std::log2(held_hz * (index + 1) / 1e3)));
 }
 
@@ -341,10 +341,11 @@ private:
       return failure(Code::device_error, "'sweep' answered '" + *reply + "'");
     }
     own_sweep = lines.front();
+    constexpr double fewest_points = 2;
     Window window;
     window.start_hz = std::clamp(fields[0], frequencies.min, frequencies.max);
     window.stop_hz = std::clamp(fields[1], window.start_hz, frequencies.max);
-    window.points = std::clamp(static_cast<std::int64_t>(fields[2]), std::int64_t{2}, max_points);
+    window.points = static_cast<std::int64_t>(std::clamp(fields[2], fewest_points, static_cast<double>(max_points)));
     loaded = window;
     return {};
   }

@@ -41,6 +41,7 @@ namespace rfbench::plugins::tinysa {
 // Tuning of the waits of an open device; the defaults are the product's, tests shorten them.
 struct TinySaOptions {
   std::chrono::milliseconds command_timeout{2000};                           // the prompt wait after a command
+  std::chrono::milliseconds drain_gap{300};                                  // the drain ends when this long passes without input
   std::chrono::milliseconds vbat_every{10000};                               // the battery and display poll while stopped
   std::chrono::steady_clock::duration scan_limit = std::chrono::minutes(10); // the least wait for a scan's output
 };

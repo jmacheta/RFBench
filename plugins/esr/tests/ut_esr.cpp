@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <functional>
@@ -33,10 +34,11 @@ public:
   std::vector<Frame> frames;
   Values told;
   int schemas = 0;
+  double part = 0;
   StopReason reason = StopReason::pause;
   std::function<bool(TestSink const &)> done = [](TestSink const &) { return false; };
 
-  void report([[maybe_unused]] double fraction, [[maybe_unused]] std::string_view note) override {}
+  void report(double fraction, [[maybe_unused]] std::string_view note) override { part = fraction; }
   void busy_until([[maybe_unused]] SteadyTime expected_end, [[maybe_unused]] std::string_view note) override {}
   void not_busy() override {}
   [[nodiscard]] StopReason stop_requested() const override {
@@ -102,6 +104,19 @@ protected:
     return watch(stream);
   }
 
+  /** The progress of a measurement that does not end, and the seconds since its start. */
+  std::pair<double, double> progress(Id const &action) {
+    auto const start = std::chrono::steady_clock::now();
+    auto const elapsed_s = [start] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(); };
+    sink.part = 0;
+    sink.done = [elapsed_s](TestSink const &seen) { return seen.part > 0 && elapsed_s() > 0.1; };
+    auto const run = device->run(action, {}, sink);
+    if(run.has_value()) {
+      EXPECT_TRUE(device->acquire(sink).has_value());
+    }
+    return {sink.part, elapsed_s()};
+  }
+
   Frame watch(std::string_view stream) {
     sink.frames.clear();
     sink.done = [stream](TestSink const &seen) { return seen.last_of(stream) != nullptr; };
@@ -143,6 +158,13 @@ TEST_F(Esr, AReplyMayHoldAnyBytes) {
   instrument->receiver["CALC:UNIT:POW"] = "DB\xB5V";
   open();
   EXPECT_NE(find_parameter(device->schema().parameters, "unit.power"), nullptr);
+}
+
+TEST_F(Esr, AnEmptyReplyToTheEndsOfTheScanIsAnError) {
+  instrument->receiver["FREQ:STAR"] = instrument->receiver["FREQ:STOP"] = "";
+  auto const opened = open_esr(std::make_unique<rfbench::esr_fake::Stream>(instrument), host, sink, {});
+  ASSERT_FALSE(opened.has_value());
+  EXPECT_EQ(opened.error().code, Code::device_error);
 }
 
 TEST_F(Esr, RefusesAnInstrumentInAnotherMode) {
@@ -201,6 +223,7 @@ TEST_F(Esr, WithoutRangesTheScanGoesFromStartToStop) {
   ASSERT_EQ(points.size(), 1001U);
   EXPECT_DOUBLE_EQ(points.front(), 150e3);
   EXPECT_DOUBLE_EQ(points.back(), 30e6);
+  EXPECT_EQ(std::get<Table>(read("scan.ranges")).rows.at(0).at(2), Scalar{3000.0});
 }
 
 TEST_F(Esr, ReadingsAreNamedInTheOrderTheInstrumentSendsThem) {
@@ -374,6 +397,61 @@ TEST_F(Esr, ASettingChangedOnTheFrontPanelIsTold) {
   sink.done = [](TestSink const &seen) { return seen.schemas > 0; };
   EXPECT_TRUE(device->acquire(sink).has_value());
   EXPECT_EQ(sink.schemas, 1);
+}
+
+TEST_F(Esr, TheProgressFollowsTheExpectedTime) {
+  two_ranges();
+  instrument->receiver["SCAN1:TIME"] = "2"; // at 4 points
+  instrument->measurement = 1h;
+  open();
+  auto const [scanned, scan_s] = progress("single_sweep");
+  EXPECT_GT(scanned, 0);
+  EXPECT_LE(scanned, scan_s / 8);
+  ASSERT_TRUE(device->run("peak_search", {}, sink).has_value());
+  write("final.time", 4.0);
+  sink.reason = StopReason::cancel;
+  auto const [finished, final_s] = progress("final_measurement"); // of two peaks
+  EXPECT_GT(finished, 0);
+  EXPECT_LE(finished, final_s / 8);
+}
+
+TEST_F(Esr, ASpectrumThatTakesLongerThanItsSweepTimeIsAlmostDone) {
+  instrument->mode = "SAN";
+  instrument->measurement = 1h;
+  open();
+  EXPECT_EQ(progress("single_sweep").first, 0.99);
+}
+
+TEST_F(Esr, ACloseOrAPresetEndsTheRunningScan) {
+  instrument->measurement = 1h;
+  open();
+  progress("single_sweep");
+  ASSERT_TRUE(device->run("preset", {}, sink).has_value());
+  EXPECT_EQ(instrument->count_of("ABOR"), 1U);
+  progress("single_sweep");
+  device.reset();
+  EXPECT_EQ(instrument->count_of("ABOR"), 2U);
+}
+
+TEST_F(Esr, AReferenceLevelMovesTheBottomOfTheScreen) {
+  open();
+  EXPECT_EQ(write("ref_level", 120.0).outcome, Outcome::applied);
+  EXPECT_EQ(instrument->receiver["DISP:TRAC:Y:BOTT"], "20");
+}
+
+TEST_F(Esr, ALineEndAsTheLastByteOfATraceDoesNotCutIt) {
+  instrument->level = [](int, std::size_t) { return static_cast<double>(std::bit_cast<float>(0x0a0a0a0aU)); };
+  open();
+  EXPECT_EQ(levels_of(measure("scan"), 0).size(), 1001U);
+  EXPECT_EQ(std::get<double>(read("ref_level")), 100);
+}
+
+TEST_F(Esr, ATriggerAndItsLevelCanBeWrittenAtOnce) {
+  instrument->mode = "SAN";
+  open();
+  auto const report = device->write({{"trigger.source", "external"s}, {"trigger.level", 2.0}}, sink);
+  ASSERT_TRUE(report.has_value());
+  EXPECT_EQ(report->results.at(1).outcome, Outcome::applied) << report->results.at(1).message;
 }
 
 TEST_F(Esr, ASettingWrittenDuringASingleScanStartsItAgain) {

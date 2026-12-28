@@ -64,9 +64,11 @@ struct ShellState : Common {
   std::map<std::string, std::string> settings{{"bandwidth", "7"}, {"power", "255"}, {"edelay", "0"}, {"s21offset", "0"}, {"cal", "on"}};
   std::string sweep = "50000 900000000 101";
   std::string version = "1.2.52";
+  std::string bandwidth_reply; // instead of the usual one
   bool paused = false;
   bool old_firmware = false; // knows version, sweep, scan and cal alone
   bool scan_fails = false;
+  int scans_to_failure = 0; // that many scans on, one fails
   bool empty_slot = false;
   std::size_t longest_line = 0;
 };
@@ -139,6 +141,9 @@ private:
       return state->empty_slot ? "Err, default load\r\n" : "";
     }
     if(name == "bandwidth") {
+      if(!state->bandwidth_reply.empty()) {
+        return state->bandwidth_reply;
+      }
       if(words.size() == 3) {
         state->settings[name] = std::to_string(std::clamp(8000 / std::max(1, std::stoi(words[1])), 1, 512) - 1);
       }
@@ -161,13 +166,15 @@ private:
     double const start = std::stod(words.at(1));
     double const stop = std::stod(words.at(2));
     int const points = std::stoi(words.at(3));
-    if(state->scan_fails || start > stop || start < 1) {
+    bool const fails = state->scan_fails || (state->scans_to_failure > 0 && --state->scans_to_failure == 0);
+    if(fails || start > stop || start < 1) {
       return "frequency range is invalid\r\n";
     }
     if(points < 2 || points > 101) {
       return "sweep points exceeds range 101\r\n";
     }
     state->paused = true;
+    state->sweep = std::format("{} {} {}", words[1], words[2], words[3]);
     std::string reply;
     for(int index = 0; index < points; ++index) {
       auto const [s11, s21] = truth(std::lerp(start, stop, static_cast<double>(index) / (points - 1)));
