@@ -18,7 +18,12 @@ Where the SDR libraries of this archive come from. The sources of libusb, libiio
 are also in rfbench-<version>-<system>-library-sources.tar.gz beside this archive, with the script that builds them.
 SoapyPlutoSDR is changed: it does not look for a local device.
 TEXT
-[ "$windows" ] && echo "LimeSuite is changed: it reaches the LimeSDR-USB through libusb." >>"$list"
+if [ "$windows" ]; then
+  cat >>"$list" <<'TEXT'
+LimeSuite is changed: it reaches the LimeSDR-USB through libusb.
+plugins/rfbench_plugin_librevna.dll holds libusb itself; to change it there, build RFBench from its source with the changed libusb.
+TEXT
+fi
 
 # <repository> <name> <commit>
 fetch() {
@@ -60,6 +65,8 @@ if [ "$windows" ]; then
   # Cypress lets only the makers of a device pass on its CyAPI, so the libusb code of Linux is built
   sed -i 's/\b__unix__\b/_WIN32/; s/LOG_LEVEL, 3/LOG_LEVEL, 1/' "$work"/LimeSuite/src/ConnectionFX3/*.{cpp,h} # level 3 names every device without WinUSB
   sed -i 's/^if(WIN32)/if(FALSE)/; s/^elseif(UNIX)/else()/' "$work/LimeSuite/src/ConnectionFX3/CMakeLists.txt"
+  sed -i '1i // Changed for RFBench, 2026-12: libusb on Windows' "$work"/LimeSuite/src/ConnectionFX3/*.{cpp,h}
+  sed -i '1i # Changed for RFBench, 2026-12: libusb on Windows' "$work/LimeSuite/src/ConnectionFX3/CMakeLists.txt"
   sed -n '3,/WHQL/p; /RE-CERTIFICATION/p' "$work/LimeSuite/src/ConnectionFTDI/FTD3XXLibrary/FTD3XX.h" | iconv -f latin1 -t utf-8 >"$prefix/licenses/FTD3XX.txt"
 fi
 build myriadrf/LimeSuite c2d9e87754586304577beff4dc5b16fb9b72c826 LimeSuite COPYING "${usb[@]}" -DENABLE_GUI=OFF -DENABLE_DESKTOP=OFF -DENABLE_OCTAVE=OFF \
@@ -74,6 +81,7 @@ build analogdevicesinc/libiio a0eca0d2bf10326506fb762f0eec14255b27bef5 libiio CO
 build analogdevicesinc/libad9361-iio 7cc4cdbf575571d3b8581b183bea4591861e99fb libad9361 LICENSE -DWITH_DOC=OFF
 fetch pothosware/SoapyPlutoSDR SoapyPlutoSDR 422a9b306f765499dd3e9a4c3400fa39816dcfdb
 sed -i 's/{"local", /{/' "$work/SoapyPlutoSDR/PlutoSDR_Registration.cpp" # this computer is no PlutoSDR: a warning at every start
+sed -i '1i // Changed for RFBench, 2026-12: no local device' "$work/SoapyPlutoSDR/PlutoSDR_Registration.cpp" # the LGPL asks for it
 build pothosware/SoapyPlutoSDR 422a9b306f765499dd3e9a4c3400fa39816dcfdb SoapyPlutoSDR LICENSE
 [ "$windows" ] && exit
 echo "libstdc++, libgcc_s: https://launchpad.net/~ubuntu-toolchain-r/+archive/ubuntu/test, source package $(dpkg-query -W -f '${source:Package} ${source:Version}' libstdc++6)" >>"$list"

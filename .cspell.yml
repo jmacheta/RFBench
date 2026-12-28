@@ -412,6 +412,7 @@ words:
 - libgcc
 - toplevel
 - libsoapysdr
+- librtlsdr
 - plugdev
 - uaccess
 - udevadm

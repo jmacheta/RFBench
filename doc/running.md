@@ -95,3 +95,8 @@ Tektronix does not allow its library to be passed on, so download it from tek.co
 On Linux, unpack it and follow its `README_Install.txt` (library, USB rule and `/etc/cyusb.conf`). On Windows, run the installer.
 RFBench looks in the system's library path and in `/usr/local/lib` or `C:\Tektronix\RSA_API\lib\x64`. Without the library the analyzer is
 listed, and opening it says that the library is missing. Use a USB 3.0 port.
+
+## Licenses
+
+RFBench is under the Boost Software License 1.0 (`LICENSE.txt`). The archives also hold libraries under their own licenses, among them libusb,
+libiio, libad9361, SoapyPlutoSDR and Avahi under the LGPL 2.1: `licenses/` has the texts, `licenses/SOURCES.txt` says where the sources are.

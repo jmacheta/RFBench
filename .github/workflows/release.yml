@@ -68,6 +68,18 @@ jobs:
           path: release-assets
           merge-multiple: true
 
+      # The archives bring GCC's runtime, and its PPA keeps no old versions
+      - name: ⬇️ Download the source of GCC's runtime
+        working-directory: release-assets
+        run: |
+          version=$(tar -xzOf rfbench-*-linux-x86_64.tar.gz --wildcards '*/licenses/SOURCES.txt' | sed -n 's/^libstdc++.* gcc-16 //p')
+          mkdir gcc
+          for file in "gcc-16_${version%-*}.orig.tar.gz" "gcc-16_$version.debian.tar.xz" "gcc-16_$version.dsc"; do
+            curl -fsSL --retry 3 -o "gcc/$file" \
+              "https://launchpad.net/~ubuntu-toolchain-r/+archive/ubuntu/test/+sourcefiles/gcc-16/$version/$file"
+          done
+          tar -cf rfbench-linux-gcc-runtime-source.tar gcc && rm -r gcc
+
       - name: 🔒 Generate checksums
         working-directory: release-assets
         run: sha256sum rfbench-* | tee checksums.sha256
