@@ -9,7 +9,7 @@
   import { cornerRows, frameX, type LimitCorner, type MarkerSetting, type MeasurementHeadline } from "./lib/measure";
   import { formatSI, levelText, pointSpacing, readoutText } from "./lib/format";
   import { keyAction, key_help, type KeyAction, type KeyContext } from "./lib/keys";
-  import { axisScale, axisStyle, axisTitle, cssColor, drawFailing, failingPoints, isLeftOut, pixelRatio, plot_font, seriesColor, seriesName, tickTexts, type PlotUnit } from "./lib/plot";
+  import { axisScale, axisStyle, axisTitle, cssColor, drawFailing, failingPoints, isLeftOut, logSplits, pixelRatio, plot_font, seriesColor, seriesName, tickTexts, type PlotUnit } from "./lib/plot";
   import { aspectOf, plotPicture } from "./lib/picture_plot";
   import type { DeviceSession } from "./lib/session.svelte";
   import AxisControl from "./AxisControl.svelte";
@@ -129,6 +129,7 @@
       axisScale(current.data.x, current.data.xUnit).unit,
       ...current.data.series.map((series) => `${series.id}:${series.unit}:${series.color ?? ""}:${series.stroke ?? ""}`),
       current.axis === null ? "auto" : "fixed",
+      current.logX ?? "",
       scheme,
     ].join("|");
     fixed = current.axis;
@@ -167,6 +168,8 @@
     const drawn = plot;
     el.dataset.markerPos = unit.markers.map((marker) => `${marker.id}:${Math.round(drawn.valToPos(marker.x, "x", true))},${Math.round(drawn.valToPos(marker.y, "y", true))}`).join(";");
     el.dataset.memory = current.memoryNames.map((memory) => memory.name).join(",");
+    el.dataset.points = (unit.points ?? []).map((point) => (point.final ? "final" : "peak")).join(",");
+    el.dataset.logX = current.logX ?? "";
     el.dataset.series = String(current.data.series.length);
     el.dataset.xUnit = axisScale(current.data.x, current.data.xUnit).unit;
     el.dataset.yUnit = current.data.series[0]?.unit ?? "";
@@ -184,7 +187,9 @@
   function plotOptions(current: PlotUnit, width: number, height: number): uPlot.Options {
     const data = current.data;
     const scales: uPlot.Scales = { x: { time: false } };
-    if (current.logX === true) {
+    if (current.logX === "window") {
+      scales.x = { time: false, distr: 3, range: (_u, min, max) => [min, max] };
+    } else if (current.logX === "decades") {
       // Whole decades, so the axis holds while the ends move.
       scales.x = {
         time: false,
@@ -213,11 +218,24 @@
         const shown = formatSI(value, data.xUnit);
         return `${shown.mantissa} ${shown.unit}`;
       });
+    const window_ticks = {
+      splits: (u: uPlot, _axis: number, min: number, max: number): number[] => {
+        const most = u.bbox.width / window.devicePixelRatio / 60;
+        const splits = logSplits(min, max, most);
+        return splits.length > 2 ? splits : Array.from({ length: 5 }, (_, at) => Number((min + (at / 4) * (max - min)).toPrecision(4)));
+      },
+      filter: (_u: uPlot, splits: number[]): number[] => splits,
+      values: (_u: uPlot, splits: number[]): string[] =>
+        splits.map((value) => {
+          const shown = formatSI(Number(frameX(value, data.xUnit).toPrecision(6)), frameXUnit);
+          return `${shown.mantissa} ${shown.unit}`;
+        }),
+    };
     const powers = (_u: uPlot, splits: number[]): string[] => splits.map((value) => (value === null || Math.abs(Math.log10(value) % 1) > 1e-9 ? "" : String(+value.toPrecision(1))));
     const ticks = (_u: uPlot, splits: number[], _axis: number, _space: number, step: number): string[] => tickTexts(splits, step);
     const hooks: uPlot.Hooks.Arrays = {
       drawAxes: [(u) => underlay?.draw(u, plotXUnit)],
-      draw: [drawArt, drawLimits, drawMarkers, drawClip],
+      draw: [drawArt, drawLimits, drawPoints, drawMarkers, drawClip],
       // The split plots share the x scale.
       setScale: [(u, key) => {
         if (key === "x") {
@@ -254,7 +272,7 @@
         }),
       ],
       // Fixed sizes, so a waterfall tile above or below lines up with the plot area.
-      padding: [8, current.logX === true ? 2 * plot_padding_right : plot_padding_right, 0, 0], // room for the last decade's label
+      padding: [8, current.logX !== undefined ? 2 * plot_padding_right : plot_padding_right, 0, 0], // room for the last decade's label
       legend: { show: false },
       hooks,
       series: [
@@ -267,7 +285,7 @@
         })),
       ],
       axes: [
-        { ...axisStyle("x", grid, axis_color), label: current.xName ?? axisTitle(time.unit), values: current.logX === true ? decades : x_ticks },
+        { ...axisStyle("x", grid, axis_color), label: current.xName ?? (current.logX === "window" ? "Frequency" : axisTitle(time.unit)), ...(current.logX === "window" ? window_ticks : { values: current.logX === "decades" ? decades : x_ticks }) },
         { ...axisStyle("y", grid, axis_color), label: axisTitle(data.series[0]?.unit ?? "", current.yName), values: current.logY === true ? powers : ticks },
       ],
     };
@@ -402,6 +420,41 @@
       ctx.strokeText(mark.label, x, y - 6 * ratio - size);
       ctx.fillStyle = cssColor("--text", "#1b1f24");
       ctx.fillText(mark.label, x, y - 6 * ratio - size);
+    }
+    ctx.restore();
+  }
+
+  function drawPoints(u: uPlot): void {
+    const ctx = u.ctx;
+    const ratio = pixelRatio();
+    const size = 5 * ratio;
+    ctx.save();
+    ctx.lineWidth = 2 * ratio;
+    for (const point of unit.points ?? []) {
+      const x = u.valToPos(point.x, "x", true);
+      const y = u.valToPos(point.y, "y", true);
+      if (x < u.bbox.left || x > u.bbox.left + u.bbox.width || y < u.bbox.top || y > u.bbox.top + u.bbox.height) {
+        continue;
+      }
+      ctx.beginPath();
+      if (point.final) {
+        ctx.moveTo(x, y - size);
+        ctx.lineTo(x + size, y);
+        ctx.lineTo(x, y + size);
+        ctx.lineTo(x - size, y);
+        ctx.closePath();
+        ctx.fillStyle = cssColor(`--uplot-trace-${point.color}`, "#0057b8");
+        ctx.fill();
+        ctx.lineWidth = ratio;
+      } else {
+        ctx.moveTo(x - size, y - size);
+        ctx.lineTo(x + size, y + size);
+        ctx.moveTo(x - size, y + size);
+        ctx.lineTo(x + size, y - size);
+        ctx.lineWidth = 2 * ratio;
+      }
+      ctx.strokeStyle = cssColor("--text", "#1b1f24");
+      ctx.stroke();
     }
     ctx.restore();
   }
@@ -580,9 +633,9 @@
     data-stream={streamId}
     data-stale={stale ? "true" : "false"}
     role="application"
-    aria-label={unit.logX === true ? `${label} plot` : `${label} plot; the arrow keys move the marker`}
+    aria-label={unit.logX === "decades" ? `${label} plot` : `${label} plot; the arrow keys move the marker`}
     tabindex="0"
-    title={unit.logX === true ? undefined : key_help}
+    title={unit.logX === "decades" ? undefined : key_help}
     onpointerdown={onPointerDown}
     onpointermove={onPointerMove}
     onpointerup={onPointerUp}

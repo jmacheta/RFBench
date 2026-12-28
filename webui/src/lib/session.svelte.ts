@@ -328,7 +328,7 @@ export class DeviceSession {
     const streams: Record<string, string> = {};
     for (const stream of this.schema.streams ?? []) {
       const wanted = this.viewers > 0 && (stream.source === undefined || (this.shownComputed.get(stream.id) ?? 0) > 0);
-      streams[stream.id] = (stream.kind ?? "trace") === "trace" && wanted ? "latest" : "none";
+      streams[stream.id] = stream.kind !== "iq" && wanted ? "latest" : "none";
     }
     this.client.request("device.watch", { device: this.deviceId, streams }).catch((reason: unknown) => {
       console.error("device.watch failed", reason);

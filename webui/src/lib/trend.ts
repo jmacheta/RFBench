@@ -28,20 +28,30 @@ export class Trend {
   }
 
   add(time: number, xUnit: string, markers: Readout[], measurement: MeasurementReadout | null): void {
+    this.sample(time, () => {
+      for (const marker of markers.filter((one) => one.found)) {
+        this.put("level", marker.id, marker.unit === "" ? "dB" : marker.unit, plotLevel(marker.y));
+        if (typeof marker.formats?.phase === "number") {
+          this.put("phase", marker.id, "°", marker.formats.phase);
+        }
+        this.put("x", marker.id, xUnit, marker.x);
+      }
+      if (measurement !== null) {
+        this.put("measurement", measurement.id, measurement.unit, measurement.value);
+      }
+    });
+  }
+
+  addLevels(time: number, levels: { name: string; unit: string; value: number }[]): void {
+    this.sample(time, () => levels.forEach((level) => this.put("level", level.name, level.unit, level.value)));
+  }
+
+  private sample(time: number, fill: () => void): void {
     if (this.seen++ % this.skip !== 0) {
       return;
     }
     this.times.push(time);
-    for (const marker of markers.filter((one) => one.found)) {
-      this.put("level", marker.id, marker.unit === "" ? "dB" : marker.unit, plotLevel(marker.y));
-      if (typeof marker.formats?.phase === "number") {
-        this.put("phase", marker.id, "°", marker.formats.phase);
-      }
-      this.put("x", marker.id, xUnit, marker.x);
-    }
-    if (measurement !== null) {
-      this.put("measurement", measurement.id, measurement.unit, measurement.value);
-    }
+    fill();
     for (const one of this.series) {
       while (one.values.length < this.times.length) {
         one.values.push(Number.NaN);

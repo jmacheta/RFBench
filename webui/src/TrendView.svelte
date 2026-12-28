@@ -26,6 +26,7 @@
   import type { DecodedFrame } from "./lib/protocol";
   import { trendCsv, trendData, trendFacts, type Quantity } from "./lib/trend";
   import { markersOnChannel, tileChannels } from "./lib/vna";
+  import { channelLabel } from "./lib/views";
   import type { TileExports } from "./tile_ops";
   import TracePlot from "./TracePlot.svelte";
   import type { ViewPicture } from "./lib/picture";
@@ -47,6 +48,7 @@
   } = $props();
 
   const vna = $derived(view === "vna_trend");
+  const levels = $derived(view === "level_trend");
   const quantities = $derived<{ id: Quantity; label: string }[]>([
     { id: "level", label: "Level" },
     ...(vna ? [{ id: "phase" as const, label: "Phase" }] : []),
@@ -63,6 +65,10 @@
   /** A marker of a VNA tile is read on the tile's S-parameter. */
   function sample(next: DecodedFrame): void {
     if (next.header.swept !== undefined) {
+      return;
+    }
+    if (levels) {
+      trend.addLevels(Date.parse(next.header.time), next.channels.map((channel) => ({ name: channelLabel(stream, channel.id), unit: channel.unit, value: channel.values[0] })));
       return;
     }
     const header = measureOfFrame(next);
@@ -137,14 +143,16 @@
 </script>
 
 {#snippet viewControls()}
-  <select aria-label="Trend of" value={quantity} onchange={(event) => onSettings({ trend: event.currentTarget.value })}>
-    {#each quantities as entry (entry.id)}<option value={entry.id}>{entry.label}</option>{/each}
-  </select>
+  {#if !levels}
+    <select aria-label="Trend of" value={quantity} onchange={(event) => onSettings({ trend: event.currentTarget.value })}>
+      {#each quantities as entry (entry.id)}<option value={entry.id}>{entry.label}</option>{/each}
+    </select>
+  {/if}
   <button title="Forget the samples and start over" onclick={() => { trend.clear(); frame = null; }}>Restart</button>
 {/snippet}
 
 {#if unit === null}
-  <p class="note">{quantity === "measurement" ? "No measurement" : measure.of(stream.id).markers.length === 0 ? "No markers" : "Waiting for a sweep…"}</p>
+  <p class="note">{quantity === "measurement" ? "No measurement" : !levels && measure.of(stream.id).markers.length === 0 ? "No markers" : levels ? "Waiting for a reading…" : "Waiting for a sweep…"}</p>
 {:else}
   <TracePlot
     bind:this={plot}

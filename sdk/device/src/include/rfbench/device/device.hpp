@@ -127,21 +127,22 @@ struct Parameter {
   std::string description; // one sentence: what the device does with it
   Type type = Type::real;
   Access access = Access::read_write;
-  std::string unit;                             // SI symbol: "Hz", "s", "dB", "dBm", "V", "%", "" for none
-  std::vector<Range> ranges;                    // integer and real: the values lie in one of these; empty = unbounded
-  std::vector<double> allowed;                  // integer and real: the only values the device takes; empty = range
-  std::vector<Choice> choices;                  // choice
-  std::vector<std::string> columns;             // table: column ids
-  std::vector<std::string> column_labels = {};  // table: the UI label of each column; empty: by its id
-  std::vector<std::string> column_units = {};   // table: the unit of each column, "" for none; empty: none has one
-  bool shapes_data = false;                     // a change alters measured data: frames carry it as provenance
-  std::string tag;                              // semantic tag, "" when none
-  std::string group;                            // id of the Group it is shown in, "" = top level
-  std::string auto_of;                          // for a boolean "auto" switch: the id of the value it automates (rbw.auto -> rbw)
-  bool log_scale = false;                       // UI hint for sliders and axes
-  std::optional<AppliesWhen> applies_when = {}; // unset: always in force; else the UI shows it only while this holds
-  bool advanced = false;                        // an expert setting: the UI shows it under "More"
-  std::optional<Value> default_value = {};      // what a preset sets; unset: a preset leaves it
+  std::string unit;                                     // SI symbol: "Hz", "s", "dB", "dBm", "V", "%", "" for none
+  std::vector<Range> ranges;                            // integer and real: the values lie in one of these; empty = unbounded
+  std::vector<double> allowed;                          // integer and real: the only values the device takes; empty = range
+  std::vector<Choice> choices;                          // choice
+  std::vector<std::string> columns;                     // table: column ids
+  std::vector<std::string> column_labels = {};          // table: the UI label of each column; empty: by its id
+  std::vector<std::string> column_units = {};           // table: the unit of each column, "" for none; empty: none has one
+  std::vector<std::vector<Choice>> column_choices = {}; // table: the options of each column, none for a number; empty: no column has any
+  bool shapes_data = false;                             // a change alters measured data: frames carry it as provenance
+  std::string tag;                                      // semantic tag, "" when none
+  std::string group;                                    // id of the Group it is shown in, "" = top level
+  std::string auto_of;                                  // for a boolean "auto" switch: the id of the value it automates (rbw.auto -> rbw)
+  bool log_scale = false;                               // UI hint for sliders and axes
+  std::optional<AppliesWhen> applies_when = {};         // unset: always in force; else the UI shows it only while this holds
+  bool advanced = false;                                // an expert setting: the UI shows it under "More"
+  std::optional<Value> default_value = {};              // what a preset sets; unset: a preset leaves it
 };
 
 // An operation the device runs; argument and result ids are local to the action.
@@ -158,8 +159,8 @@ struct Action {
   std::string group;
 };
 
-// trace: one frame per sweep; iq: consecutive blocks of samples.
-enum class StreamKind { trace, iq };
+// trace: one frame per sweep; iq: consecutive blocks of samples; reading: one value per channel and frame, x its time.
+enum class StreamKind { trace, iq, reading };
 
 // A series of frames the device measures.
 struct Stream {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { axisScale, failingPoints, axisValues, scaleFrequency, defaultLevelAxis, drawFailing, tickTexts, frameToPlotData, isStale, levelAxis, plotProvenance, stableLevelAxis, type PlotData } from "./plot";
+import { axisScale, failingPoints, axisValues, scaleFrequency, defaultLevelAxis, drawFailing, tickTexts, frameToPlotData, isStale, levelAxis, logSplits, tablePoints, plotProvenance, stableLevelAxis, type PlotData } from "./plot";
 import type { DecodedFrame } from "./protocol";
 import type { SchemaJson } from "./panel";
 
@@ -291,5 +291,28 @@ describe("the edges of the plot's numbers", () => {
       "fill ",
       "restore ",
     ]);
+  });
+});
+
+describe("logSplits", () => {
+  it("thins out the ticks of a decade until they fit", () => {
+    expect(logSplits(0.15, 30, 100)).toHaveLength(8 + 9 + 3);
+    expect(logSplits(0.15, 30, 10)).toEqual([0.2, 0.5, 1, 2, 5, 10, 20]);
+    expect(logSplits(0.15, 30, 4)).toEqual([1, 10]);
+    expect(logSplits(1.1, 1.9, 10)).toEqual([]);
+  });
+});
+
+describe("tablePoints", () => {
+  it("takes the rows of the traces on the plot in the colours of their slots", () => {
+    const peaks = { final: false, columns: ["frequency", "trace", "level"], rows: [[1e6, 1, 50], [2e6, 2, 40], [3e6, 1, null]] };
+    const finals = { final: true, columns: ["frequency", "trace", "detector", "level"], rows: [[1e6, 1, "Quasi-peak", 44]] };
+    const channels = ["trace[1]", "trace[2]"];
+    expect(tablePoints([peaks, finals], channels, channels)).toEqual([
+      { x: 1e6, y: 50, final: false, color: 1 },
+      { x: 2e6, y: 40, final: false, color: 2 },
+      { x: 1e6, y: 44, final: true, color: 1 },
+    ]);
+    expect(tablePoints([peaks], channels, ["trace[2]"])).toHaveLength(1);
   });
 });

@@ -51,7 +51,8 @@ std::vector<Found> SimDriver::discover(DiscoveryContext const &context) {
     });
   };
   std::vector<Found> found{Found{.address = "sim:analyzer", .label = "Simulated analyzer", .serial = "sim-1", .in_use = in_use("analyzer")},
-                           Found{.address = "sim:vna", .label = "Simulated network analyzer", .serial = "sim-vna-1", .in_use = in_use("vna")}};
+                           Found{.address = "sim:vna", .label = "Simulated network analyzer", .serial = "sim-vna-1", .in_use = in_use("vna")},
+                           Found{.address = "sim:receiver", .label = "Simulated receiver", .serial = "sim-receiver-1", .in_use = in_use("receiver")}};
   // The calibration module is listed only where it is asked for.
   if(in_use("ecal") || std::ranges::any_of(context.configured, [](auto const &address) { return address.starts_with("sim:ecal"); })) {
     found.push_back(Found{.address = "sim:ecal",
@@ -75,7 +76,7 @@ Result<std::unique_ptr<Device>> SimDriver::open( // NOLINT(readability-function-
   if(!parsed.has_value()) {
     return std::unexpected(parsed.error());
   }
-  if(parsed->locator != "analyzer" && parsed->locator != "vna" && parsed->locator != "ecal") {
+  if(parsed->locator != "analyzer" && parsed->locator != "vna" && parsed->locator != "receiver" && parsed->locator != "ecal") {
     return std::unexpected(Error{.code = Code::invalid_argument, .message = "sim: unknown device " + parsed->locator, .id = ""});
   }
   SimOptions options{};
@@ -164,6 +165,9 @@ Result<std::unique_ptr<Device>> SimDriver::open( // NOLINT(readability-function-
   }
   if(parsed->locator == "ecal") {
     return make_sim_ecal(options);
+  }
+  if(parsed->locator == "receiver") {
+    return make_sim_receiver(clock, options);
   }
   return parsed->locator == "vna" ? make_sim_vna(clock, options) : make_sim_analyzer(clock, options);
 }

@@ -6,6 +6,7 @@ add_library(
   src/cable.cpp
   src/ecal_device.cpp
   src/read_write.cpp
+  src/receiver_device.cpp
   src/schema.cpp
   src/sim_device.cpp
   src/values.cpp
@@ -29,6 +30,10 @@ if (RFBENCH_TESTS)
   target_link_libraries(rfbench_ut_sim PRIVATE rfbench_sim rfbench_test_support GTest::gtest_main)
   target_compile_definitions(rfbench_ut_sim PRIVATE RFBENCH_UT_MODULE_SIM="$<TARGET_FILE:rfbench_plugin_sim>")
   gtest_discover_tests(rfbench_ut_sim)
+
+  add_executable(rfbench_ut_sim_receiver tests/ut_receiver.cpp)
+  target_link_libraries(rfbench_ut_sim_receiver PRIVATE rfbench_sim rfbench_test_support GTest::gtest_main)
+  gtest_discover_tests(rfbench_ut_sim_receiver)
 
   add_executable(rfbench_conformance_sim tests/conformance.cpp)
   target_link_libraries(rfbench_conformance_sim PRIVATE rfbench_sim rfbench_conformance GTest::gtest_main)

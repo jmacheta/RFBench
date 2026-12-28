@@ -15,7 +15,7 @@ export function dataKind(schema: SchemaJson | null, stream: SchemaStream | undef
   if (stream.kind === "iq") {
     return "iq";
   }
-  if (stream.channels !== undefined && stream.channels.length === 0) {
+  if (stream.kind === "reading" || stream.channels?.length === 0) {
     return "none";
   }
   // a demodulated signal is no power level

@@ -59,8 +59,8 @@ and Run/Stop. From top to bottom:
 - The status strip while there is something to say: busy countdown, writes waiting over 300 ms, running operations with
   Cancel, the outcome of the last one. A `bytes` result downloads as a file.
 - **Sections**, one list in a fixed order, each with its current values in the header: Calibration (opens the
-  [dialog](#calibration)), Frequency, Input, Bandwidth, Amplitude, Sweep, Trigger, Position, Setup, Traces, Markers,
-  Measure, Generator, Record. **Traces of** above Traces, on a device with several trace streams, picks the one these
+  [dialog](#calibration)), Receiver, Frequency, Input, Bandwidth, Amplitude, Sweep, Trigger, Position, Setup, Traces, Markers,
+  Peaks, Measure, Generator, Record. **Traces of** above Traces, on a device with several trace streams, picks the one these
   three work on; it follows the focused tile. A section appears only for a schema that fills it. Any number stay open; Escape closes
   the one opened last.
 - The device log, when the device wrote one.
@@ -101,7 +101,7 @@ decimal point and the minus U+2212 everywhere, whatever the locale (`lib/format.
 
 - `boolean` switch; `integer` and `real` text field, with a slider where the unit is `dB`, `dBm` or `dBFS` and the
   parameter is writable (not the display range); `choice` select; `text` field; `table` cells (a write sends
-  the whole table; **+ Add** copies the last row; **Read** while it has none; a cell reads with its column's unit); read-only values as text.
+  the whole table; **+ Add** copies the last row; **Read** while it has none; a cell reads with its column's unit, one with options is a `select`; a writable table of more than five columns stands on its side); read-only values as text.
 - Input takes an SI prefix, a decimal comma or point and the parameter's unit: `100M`, `1.1g`, `433.92 M`, `1e6`. `M`
   is mega; `m` is mega in a `Hz` field and milli elsewhere; `dB` units take no prefix. A bare number is in the unit
   shown. Text that is no quantity says why, sends nothing and gives way to the value on leaving the field. `Hz` and `s`
@@ -165,6 +165,9 @@ of silence the page asks `devices.list`; 15 s later the connection counts as los
   the level axis; every other one is fitted to the first complete sweep of what it shows and held. A click on an axis
   opens Min, Max, Set, Fit once, Auto and Reset; a right click lists Set, Fit once and Reset; wheel and drag zoom and move; a tile's **Autoscale** fits every sweep.
   Data outside is marked with a triangle. The level unit is the schema's.
+- **Frequency axis**: linear, or logarithmic from the first to the last point, by the tile's ⋯ menu; a stream scanned by a
+  `log_scale` range table starts logarithmic. A peak list (`receiver.peaks`) is drawn as crosses, the final results as
+  diamonds in the colour of their trace; the plot's menu adds a peak and tunes the receiver.
 - **Waterfall** (`src/WaterfallView.svelte`): one per channel, newest row on top; levels follow the level axis or a
   floor and ceiling, palette and row count in **Display**; the colour bar zooms and moves the scale (a right click lists
   its range entries); a readout names
@@ -246,6 +249,12 @@ has a button in the tile's tool row (Autoscale, export, moves) is not in it.
   markers, Reset zoom (while zoomed). A view without markers or a frequency axis lists what is left.
 
 Menu entries act on the S-parameter or IQ channel of the tile.
+
+## Level view
+
+A `reading` stream offers **Level** (`src/LevelView.svelte`): the value of each channel with a bar on the device's level
+axis and the highest value since **Reset max**, a change of the frequency or of the unit; and **Level trend**, the same
+values over time in the view below.
 
 ## Marker trend
 

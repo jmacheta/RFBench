@@ -264,10 +264,11 @@ TEST_F(Remote, DiscoveryListsTheDevicesOfTheServersNamedAndNoRelayedOnes) {
   ::setenv("RFBENCH_REMOTES", server.name.c_str(), 1); // NOLINT(concurrency-mt-unsafe): no thread reads it now
   auto const found = discovered(driver);
   ::unsetenv("RFBENCH_REMOTES"); // NOLINT(concurrency-mt-unsafe): the discovery has ended
-  ASSERT_EQ(found.size(), 2U);
+  ASSERT_EQ(found.size(), 3U);
   EXPECT_EQ(found[0].address, "remote:" + server.name + "?inner=sim:analyzer");
   EXPECT_EQ(found[0].serial, server.name + "-sim-1");
   EXPECT_EQ(found[1].address, "remote:" + server.name + "?inner=sim:vna");
+  EXPECT_EQ(found[2].address, "remote:" + server.name + "?inner=sim:receiver");
 }
 
 TEST_F(Remote, ALocalDiscoveryLeavesTheDevicesOfOtherServersOut) {
@@ -282,7 +283,7 @@ TEST_F(Remote, ALocalDiscoveryLeavesTheDevicesOfOtherServersOut) {
     return std::ranges::count_if(answer["result"]["devices"],
                                  [](json const &entry) { return entry["address"].get<std::string>().starts_with("remote:"); });
   };
-  EXPECT_EQ(relayed(all), 2);
+  EXPECT_EQ(relayed(all), 3);
   EXPECT_EQ(relayed(local), 0);
 }
 
@@ -322,11 +323,11 @@ TEST_F(Remote, DiscoveryFindsAnAnnouncedServerAndNotItself) {
   }();
   ::unsetenv("RFBENCH_DISCOVERY"); // NOLINT(concurrency-mt-unsafe): as above
   ::unsetenv("RFBENCH_INSTANCE");  // NOLINT(concurrency-mt-unsafe): as above
-  ASSERT_EQ(found.size(), 2U);
+  ASSERT_EQ(found.size(), 3U);
   EXPECT_EQ(found[0].address, server.address("sim:analyzer"));
   EXPECT_TRUE(found[0].label.ends_with(" on lab-pc")) << found[0].label;
   EXPECT_TRUE(own.empty());
-  ASSERT_EQ(configured.size(), 2U) << "a server both configured and found is listed once";
+  ASSERT_EQ(configured.size(), 3U) << "a server both configured and found is listed once";
   EXPECT_EQ(configured[1].address, server.address("sim:vna"));
 }
 

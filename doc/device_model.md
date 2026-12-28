@@ -70,6 +70,7 @@ struct Parameter {
   std::vector<std::string> columns;  // table: column ids
   std::vector<std::string> column_labels;  // table: the UI label of each column; empty: by its id
   std::vector<std::string> column_units;   // table: the unit of each column, "" for none; empty: none has one
+  std::vector<std::vector<Choice>> column_choices;  // table: the options of each column, none for numbers and text; empty: none has any
   bool shapes_data = false;          // a change alters measured data: frames carry it as provenance (§6)
   std::string tag;                   // semantic tag (§5), "" when none
   std::string group;                 // id of the Group it is shown in, "" = top level
@@ -98,7 +99,7 @@ struct Action {
   std::string group;
 };
 
-enum class StreamKind { trace, iq };   // trace: one frame per sweep; iq: consecutive blocks of samples (§6.3)
+enum class StreamKind { trace, iq, reading };   // trace: one frame per sweep; iq: blocks of samples (§6.3); reading: §6.4
 
 struct Stream {
   Id id;                             // e.g. "spectrum", "s_parameters", "rx"
@@ -340,7 +341,7 @@ tagged ids, units and `shapes_data` against this table.
 | `device.position` | `position.latitude`, `.longitude`, `.altitude`, `.fix`, `.satellites` (Latitude, Longitude, Altitude, Fix, Satellites) | °, °, m, choice, integer | no | GPS position, read-only (Position below) |
 | `device.fault` | `status.` + `pll_unlocked`, `level_error`, `adc_overload`, `adc_overrange`, `receiver_fault`, `over_temperature`, `battery_over_temperature`, `battery_error`, `ref_osc_unlock`, `low_supply`, `data_lost` | boolean or text, read-only | no | a fault: the flag is set, or the text says why. The web UI shows it on the device card; a status section without one sums up as `ok` |
 | `device.max_input_level` | `max_input_level` (Max input level) | real, dBm, read-only | no | maximum safe input, the data sheet's damage level ([input warning](measurement.md#input-warning)) |
-| `device.mode` | `mode` (Mode) | choice | yes | a change changes the schema; option ids `analyzer`, `network_analyzer`, `generator`, `iq`, `other` |
+| `device.mode` | `mode` (Mode) | choice | yes | a change changes the schema; option ids `analyzer`, `receiver`, `network_analyzer`, `generator`, `iq`, `other` |
 | `generator.frequency` | `generator.frequency` (Frequency) | real, Hz | yes | |
 | `generator.level` | `generator.level` (Level) | real, dBm | yes | in a network analyzer mode the stimulus level of the sweep |
 | `generator.output` | `generator.output` (Output) | boolean | yes | none in network analyzer mode: the stimulus is on while it sweeps |
@@ -350,13 +351,17 @@ tagged ids, units and `shapes_data` against this table.
 | `vna.segments` | `sweep.segments` (Segments) | table | yes | the parts of a segmented sweep: `start`, `stop` (Hz), `points`, `if_bandwidth` (Hz), `level` (dBm); in force while `sweep.type` is `segments` ([segments](#segmented-sweep)) |
 | `vna.parameters` | `s_parameters.select` (S-parameters) | choice | yes | what a sweep measures, so also which ports transmit; `tag_value` the channel ids joined by `,` (`s11,s21`) |
 | `vna.calibration` | `calibration.active` (Calibration) | text | yes | the active error correction as the device names it, `None` without |
+| `receiver.frequency` | `receiver.frequency` (Frequency) | real, Hz | no | where a receiver measures while it does not scan |
+| `receiver.detector` | `level[n].detector` (Detector n), n ≥ 1 | choice | no | what channel `level[n]` of the readings holds; options carry a detector's `tag_value`, `off` leaves the channel out |
+| `receiver.scan` | `scan.ranges` (Ranges) | table | yes | the parts of a scan: `start`, `stop`, `step`, `rbw` (Hz), `time` (s) and, as the device has them, `attenuation`, `preamp`, `input` ([scan ranges](#scan-ranges)); `log_scale`: its plot starts with a log axis |
+| `receiver.peaks` | `scan.peaks` (Peak list), `scan.final` (Final results, read-only) | table | no | points on the plot of the scan: `frequency` (Hz), `trace` (n of `trace[n]`), `level`; the final results also `detector` |
 | `ecal.port_standard` | `port[n].standard` (Port n) | choice | no | standard the calibration module switches to port n: `none`, `open`, `short`, `load`, `through<m>` (port m switches too) |
 | `ecal.stable` | `temperature.stable` (Temperature stable) | boolean | no | the stored coefficients are valid |
 | `ecal.coefficient_set` | `coefficients.set` (Coefficient set) | choice | no | set of stored coefficients the tables are read from |
 | `ecal.coefficients` | `coefficients.p<n>_open`, `_short`, `_load`; `coefficients.p<n><m>_through`, n < m (Port n open, …; Through n-m) | table | no | S-parameters of one standard: columns `frequency` (Hz), `s11_re`, `s11_im`, a through also `s21_…`, `s12_…`, `s22_…` |
 
 Detector `tag_value`s say **what the trace data contains**, not the vendor's name: `peak`, `neg_peak`, `sample`, `rms`,
-`average_voltage`, `normal` (alternating max/min, Rosenfell), `auto_peak` (positive and negative peak as two channels of
+`average_voltage`, `quasi_peak`, `cispr_average`, `cispr_rms` (weighted as CISPR 16-1-1 says), `normal` (alternating max/min, Rosenfell), `auto_peak` (positive and negative peak as two channels of
 one frame). The FSH "Auto Peak" trace holds positive peaks only, so it is `peak`. A detector or trace mode option
 outside the list has `tag_value` `vendor:<name>`. An SDR's gain, antenna and bandwidth carry no tag: no layer-2 function
 reads them. New tags are added as needed.
@@ -467,6 +472,13 @@ device's limits; a segment that overlaps the one before it starts where that end
 it with its width, so a copied row becomes the next segment. A list with a stop below its start, more than 32 segments or
 10001 points is rejected. The frame's axis lists every point; where two segments meet, the upper one starts 1 Hz higher.
 
+### Scan ranges
+
+`rfbench/device/scan_ranges.hpp` holds the table a measuring receiver scans. A write is sorted by start, clamped to the
+device's limits and its RBW rounded to the nearest the receiver has; a range that overlaps the one before it starts where
+that ends, and one that lies inside it moves above it with its width. A table with a stop below its start, more ranges than
+the device takes or more than 200000 points is rejected. The frame's axis lists every point.
+
 ## 6. Frames
 
 ```cpp
@@ -539,6 +551,12 @@ stream (`x` from 0). Clients receive IQ only when they ask (`device.watch`).
 For every `iq` stream `S` with both tags the server adds the trace stream `S.spectrum` (`source` `S`, same channels) to
 the schema it gives clients ([spectrum from IQ](measurement.md#spectrum-from-iq)). A plugin declares no such stream; the
 relay drops the other server's.
+
+### 6.4 Readings
+
+A stream of kind `reading` is a level meter: every frame holds one value per channel, and `x` is a `Grid` of one point,
+the time in `s` since `open`. A receiver delivers it at `receiver.frequency` while it does not scan, at most every 100 ms;
+that frequency and the bandwidth travel in the provenance. Layer 2 leaves it alone.
 
 ## 7. Schema changes
 
@@ -639,7 +657,7 @@ Plugins are shared libraries (`rfbench_plugin_<name>.so`) loaded into the server
 or with the same toolchain family as the server.
 
 ```cpp
-inline constexpr std::uint32_t abi_version = 3;
+inline constexpr std::uint32_t abi_version = 4;
 
 struct PluginRecord {                 // returned by rfbench_plugin_entry(); fields only appended, abi_version first
   std::uint32_t abi_version;          // rfbench::device::abi_version

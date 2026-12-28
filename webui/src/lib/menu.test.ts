@@ -43,6 +43,14 @@ describe("plotMenu on empty plot", () => {
     run(held, "Reset zoom");
     expect(reset).toBe(true);
   });
+  it("tunes a receiver and takes a frequency into its peak list", () => {
+    const added: number[] = [];
+    const held = context({ receiver: { id: "receiver.frequency" }, addPeak: (x) => added.push(x) });
+    run(held, "Tune receiver here");
+    run(held, "Add to peak list");
+    expect(held.written).toEqual([["receiver.frequency", 100]]);
+    expect(added).toEqual([100]);
+  });
 
   it("writes only on a frequency axis and only what the schema has", () => {
     expect(labels(context({ xUnit: "s" }))).toEqual(["Add marker here", "Add peak marker"]);

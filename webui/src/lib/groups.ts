@@ -11,6 +11,7 @@ export interface Chip {
 /** The id doubles as the schema group that places a parameter there. */
 export const chip_order: { id: string; label: string; tags: string[] }[] = [
   { id: "mode", label: "Mode", tags: ["device.mode"] }, // decides what the others are: the card shows it without a header
+  { id: "receiver", label: "Receiver", tags: ["receiver.frequency", "receiver.detector"] },
   { id: "frequency", label: "Frequency", tags: ["spectrum.start", "spectrum.stop", "spectrum.center", "spectrum.span", "spectrum.points", "iq.center", "iq.sample_rate"] },
   { id: "input", label: "Input", tags: [] }, // placed by the schema group
   { id: "bandwidth", label: "Bandwidth", tags: ["spectrum.rbw", "spectrum.vbw", "vna.if_bandwidth", "spectrum.enbw_ratio"] },
@@ -19,12 +20,13 @@ export const chip_order: { id: string; label: string; tags: string[] }[] = [
     label: "Amplitude",
     tags: ["spectrum.level_unit", "spectrum.ref_level", "spectrum.display_range", "spectrum.attenuation", "spectrum.preamp", "correction.transducer"],
   },
-  { id: "sweep", label: "Sweep", tags: ["spectrum.sweep_time", "spectrum.continuous", "spectrum.single_sweep"] },
+  { id: "sweep", label: "Sweep", tags: ["spectrum.sweep_time", "spectrum.continuous", "spectrum.single_sweep", "receiver.scan"] },
   { id: "trigger", label: "Trigger", tags: ["spectrum.trigger"] },
   { id: "position", label: "Position", tags: ["device.position"] },
   { id: "setup", label: "Setup", tags: [] },
   { id: "traces", label: "Traces", tags: ["spectrum.detector", "spectrum.trace_mode", "spectrum.average_count", "spectrum.trace_enabled"] },
   { id: "markers", label: "Markers", tags: [] },
+  { id: "peaks", label: "Peaks", tags: ["receiver.peaks"] },
   { id: "measure", label: "Measure", tags: [] },
   { id: "generator", label: "Generator", tags: ["generator.frequency", "generator.level", "generator.output"] },
 ];

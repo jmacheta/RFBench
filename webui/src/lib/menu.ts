@@ -37,6 +37,8 @@ export interface MenuContext {
   start?: SchemaParameter;
   stop?: SchemaParameter;
   refLevel?: SchemaParameter;
+  receiver?: SchemaParameter; // the frequency a receiver measures at between its scans
+  addPeak?: (x: number) => void; // to the list a final measurement takes
   setMarkers: (markers: MarkerSetting[]) => void;
   write: (parameter: SchemaParameter, value: number) => void;
   resetZoom?: () => void;    // only while zoomed
@@ -111,6 +113,7 @@ export function plotMenu(context: MenuContext): MenuItem[] {
     next();
     write("Marker → center", context.center, hit.x);
     write("Marker → reference level", context.refLevel, hit.level, false);
+    write("Marker → receiver frequency", context.receiver, hit.x);
     next();
     for (const [label, left] of [["Next peak left", true], ["Next peak right", false]] as const) {
       const to = hit.x === null || hit.trace === null ? null : nextPeakX(hit.trace, hit.x, context.excursion, left);
@@ -149,6 +152,10 @@ export function plotMenu(context: MenuContext): MenuItem[] {
     write("Center here", context.center, x);
     write("Set start here", context.start, x);
     write("Set stop here", context.stop, x);
+    write("Tune receiver here", context.receiver, x);
+    if (context.addPeak !== undefined && x !== null && context.xUnit === "Hz") {
+      add("Add to peak list", () => context.addPeak!(x));
+    }
     next();
     if (markers !== null && markers.length > 0) {
       add("Remove all markers", () => setMarkers([]));

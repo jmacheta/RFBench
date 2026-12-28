@@ -616,7 +616,7 @@ TEST_F(Sim, ADriverDiscoversTheAnalyzerWithItsIdentityAndInUseFlag) {
   EXPECT_EQ(driver.name(), "sim");
   DiscoveryContext context;
   auto const found = driver.discover(context);
-  ASSERT_EQ(found.size(), 2U);
+  ASSERT_EQ(found.size(), 3U);
   EXPECT_EQ(found[0].address, "sim:analyzer");
   EXPECT_EQ(found[0].label, "Simulated analyzer");
   EXPECT_EQ(found[0].serial, "sim-1");
@@ -625,9 +625,10 @@ TEST_F(Sim, ADriverDiscoversTheAnalyzerWithItsIdentityAndInUseFlag) {
   EXPECT_EQ(found[1].label, "Simulated network analyzer");
   EXPECT_EQ(found[1].serial, "sim-vna-1");
   EXPECT_FALSE(found[1].in_use);
+  EXPECT_EQ(found[2].address, "sim:receiver");
   context.open = {std::string{"sim:analyzer?speed=5"}}; // the address is open with options: still the same device
   auto const again = driver.discover(context);
-  ASSERT_EQ(again.size(), 2U);
+  ASSERT_EQ(again.size(), 3U);
   EXPECT_TRUE(again[0].in_use);
   EXPECT_FALSE(again[1].in_use);
 }
@@ -1292,7 +1293,7 @@ TEST_F(Sim, TheSimModuleLoads) {
   auto library = PluginLibrary::load(RFBENCH_UT_MODULE_SIM);
   ASSERT_TRUE(library.has_value()) << library.error().message;
   auto const found = (*library)->driver().discover(DiscoveryContext{});
-  ASSERT_EQ(found.size(), 2U);
+  ASSERT_EQ(found.size(), 3U);
   EXPECT_EQ(found[0].address, "sim:analyzer");
 }
 

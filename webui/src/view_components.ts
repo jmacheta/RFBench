@@ -1,5 +1,6 @@
 import type { Component } from "svelte";
 import TraceView from "./TraceView.svelte";
+import LevelView from "./LevelView.svelte";
 import WaterfallView from "./WaterfallView.svelte";
 import VnaPlot from "./VnaPlot.svelte";
 import VnaChart from "./VnaChart.svelte";
@@ -14,6 +15,8 @@ import PhaseNoiseView from "./PhaseNoiseView.svelte";
 /** Every view takes `session`, `stream`, `settings`, `onSettings`, `scheme` and `view`, its own id. */
 export const viewComponents: Record<string, Component<any>> = {
   trace: TraceView,
+  level: LevelView,
+  level_trend: TrendView,
   waterfall: WaterfallView,
   persistence: PersistenceView,
   spectrogram: SpectrogramView,

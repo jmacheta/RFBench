@@ -61,7 +61,7 @@
       const offset = formatParts(point.offset, "Hz");
       return [{ x: point.offset, y: point.level, label: `${offset.mantissa} ${offset.unit}: ${point.at_most ? "≤ " : ""}${numberText(point.level.toFixed(1))}${point.passed === false ? " FAIL" : ""}` }];
     });
-    return { key: "phase_noise", data, axis, markers: [], art: { bands: [], lines: [], segments: limits, marks }, memoryNames: [], xs: [], readouts: [], logX: true, xName: "Offset from the carrier" };
+    return { key: "phase_noise", data, axis, markers: [], art: { bands: [], lines: [], segments: limits, marks }, memoryNames: [], xs: [], readouts: [], logX: "decades", xName: "Offset from the carrier" };
   });
 
   function setRange(range: Range | null): void {

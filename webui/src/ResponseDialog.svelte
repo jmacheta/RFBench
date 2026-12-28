@@ -92,7 +92,7 @@
       memoryNames: [],
       xs: measured.map((point) => point.x),
       readouts: [],
-      logX: log,
+      logX: log ? "decades" : undefined,
       yName: data.series[0].unit === "dB" ? "Gain" : undefined,
       xName: log ? "Frequency" : run.sweep === "level" ? "Generator level (dBm)" : undefined,
     };

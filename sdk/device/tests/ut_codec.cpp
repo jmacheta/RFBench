@@ -220,6 +220,7 @@ TEST(Codec, ASchemaWithEveryFieldRoundTrips) {
   choice_param.columns = {"a", "b"};
   choice_param.column_labels = {"A", "B"};
   choice_param.column_units = {"Hz", ""};
+  choice_param.column_choices = {{}, {Choice{.id = "auto", .label = "Auto", .tag_value = ""}}};
   choice_param.shapes_data = true;
   choice_param.tag = "spectrum.rbw";
   choice_param.group = "settings";
@@ -287,14 +288,18 @@ TEST(Codec, ASchemaWithEveryFieldRoundTrips) {
   schema.groups = {Group{.id = "settings", .label = "Settings", .parent = "root"}, Group{.id = "plots", .label = "Plots", .parent = "root"}};
   schema.parameters = {choice_param, int_param};
   schema.actions = {action};
-  schema.streams = {stream};
+  Stream level;
+  level.id = "level";
+  level.kind = StreamKind::reading;
+  schema.streams = {stream, level};
 
   auto const encoded = to_json(schema);
   auto const parsed = json::parse(encoded.dump());
   EXPECT_EQ(parsed["parameters"][0]["type"], "choice");
   EXPECT_EQ(parsed["parameters"][0]["access"], "write");
   EXPECT_EQ(parsed["streams"][0]["kind"], "iq");
-  EXPECT_EQ(parsed["parameters"][0].size(), 20);
+  EXPECT_EQ(parsed["streams"][1]["kind"], "reading");
+  EXPECT_EQ(parsed["parameters"][0].size(), 21);
   EXPECT_EQ(parsed["actions"][0].size(), 10);
   EXPECT_EQ(parsed["streams"][0].size(), 5);
   EXPECT_EQ(parsed["groups"][0].size(), 3);

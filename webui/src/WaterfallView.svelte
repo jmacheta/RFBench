@@ -2,7 +2,7 @@
   import { channelLabel } from "./lib/views";
   import { getContext, onMount } from "svelte";
   import { holdRange, outside, shiftRange, zoomRange, type Range } from "./lib/axis";
-  import { measureOfFrame } from "./lib/measure";
+  import { frameX, measureOfFrame } from "./lib/measure";
   import { axisValues, frameToPlotData, isStale, levelAxis, defaultLevelAxis, stableLevelAxis, type PlotSeries } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
   import PlotBadges from "./PlotBadges.svelte";
@@ -166,7 +166,7 @@
       const series = data.series.find((candidate) => candidate.id === id);
       const state = states[index];
       if (series !== undefined && state !== undefined) {
-        drawChannel(state, series, current, shown, scale, key);
+        drawChannel(state, series, data.x, current, shown, scale, key);
       }
     }
     clipped = nowClipped;
@@ -199,7 +199,7 @@
     }
   }
 
-  function drawChannel(state: CanvasState, series: PlotSeries, current: DecodedFrame, shown: ReturnType<typeof waterfallSettings>, scale: { min: number; max: number }, key: string): void {
+  function drawChannel(state: CanvasState, series: PlotSeries, x: Float64Array, current: DecodedFrame, shown: ReturnType<typeof waterfallSettings>, scale: { min: number; max: number }, key: string): void {
     const el = state.el;
     const ctx = state.ctx;
     if (el === null || ctx === null || state.rowImage === null || state.lastDrawn === current.header.time) {
@@ -214,7 +214,7 @@
       state.history = [];
       el.dataset.clears = String(++state.clears);
     }
-    resampleMax(series.values, state.levels);
+    resampleMax(series.values, state.levels, current.header.x.points === undefined ? undefined : x);
     colorRow(state.levels, state.rowPixels, scale.min, scale.max, palettes[shown.palette]);
     ctx.drawImage(el, 0, 0, el.width, el.height - 1, 0, 1, el.width, el.height - 1);
     ctx.putImageData(state.rowImage, 0, 0);
@@ -346,14 +346,14 @@
       hover = null;
       return;
     }
-    const freq = cursorFrequency(cell.col, el.width, series.values.length, data.x, series.values);
+    const freq = cursorFrequency(cell.col, el.width, series.values.length, data.x, series.values, frame?.header.x.points !== undefined);
     hover = {
       index: pointer.index,
       x: px,
       y: py,
       flipX: px * 2 > rect.width,
       flipY: py * 2 > rect.height,
-      text: cursorText(channelLabel(stream, channels[pointer.index]), freq, data.xUnit, pointSpacing(data.x), row.time, level, row.unit),
+      text: cursorText(channelLabel(stream, channels[pointer.index]), frameX(freq, data.xUnit), frame?.header.x.unit ?? "", frameX(pointSpacing(data.x), data.xUnit), row.time, level, row.unit),
     };
   }
 

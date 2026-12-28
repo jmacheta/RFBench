@@ -36,12 +36,14 @@ constexpr std::string_view enum_name(StreamKind kind) {
     return "trace";
   case StreamKind::iq:
     return "iq";
+  case StreamKind::reading:
+    return "reading";
   }
   return "trace"; // unreachable: every StreamKind is listed
 }
 
 Result<StreamKind> stream_kind_from_name(std::string_view name) {
-  for(auto kind : {StreamKind::trace, StreamKind::iq}) {
+  for(auto kind : {StreamKind::trace, StreamKind::iq, StreamKind::reading}) {
     if(enum_name(kind) == name) {
       return kind;
     }
@@ -87,6 +89,18 @@ Result<Choice> choice_from_json(nlohmann::json const &json) {
   choice.label = *label;
   choice.tag_value = *tag_value;
   return choice;
+}
+
+Result<std::vector<Choice>> choices_from_json(nlohmann::json const &json) {
+  return field_array_of<Choice>(nlohmann::json{{"options", json}}, "options", choice_from_json);
+}
+
+nlohmann::json choices_to_json(std::vector<Choice> const &choices) {
+  nlohmann::json out = nlohmann::json::array();
+  for(auto const &choice : choices) {
+    out.push_back(nlohmann::json{{"id", choice.id}, {"label", choice.label}, {"tag_value", choice.tag_value}});
+  }
+  return out;
 }
 
 Result<Type> field_type(nlohmann::json const &object, std::string_view name) {
@@ -186,6 +200,10 @@ Result<Parameter> parameter_from_json(nlohmann::json const &json) {
   if(!column_units.has_value()) {
     return std::unexpected(column_units.error());
   }
+  auto column_choices = field_array_of<std::vector<Choice>>(json, "column_choices", choices_from_json);
+  if(!column_choices.has_value()) {
+    return std::unexpected(column_choices.error());
+  }
   auto const shapes_data = field_bool(json, "shapes_data");
   if(!shapes_data.has_value()) {
     return std::unexpected(shapes_data.error());
@@ -250,6 +268,7 @@ Result<Parameter> parameter_from_json(nlohmann::json const &json) {
   parameter.columns = std::move(*columns);
   parameter.column_labels = std::move(*column_labels);
   parameter.column_units = std::move(*column_units);
+  parameter.column_choices = std::move(*column_choices);
   parameter.shapes_data = *shapes_data;
   parameter.tag = *tag;
   parameter.group = *group;
@@ -386,10 +405,6 @@ nlohmann::json parameter_to_json(Parameter const &parameter) {
   for(auto const &range : parameter.ranges) {
     ranges.push_back(nlohmann::json{{"min", range.min}, {"max", range.max}, {"step", range.step}});
   }
-  nlohmann::json choices = nlohmann::json::array();
-  for(auto const &choice : parameter.choices) {
-    choices.push_back(nlohmann::json{{"id", choice.id}, {"label", choice.label}, {"tag_value", choice.tag_value}});
-  }
   nlohmann::json out{
       {"id", parameter.id},
       {"label", parameter.label},
@@ -399,7 +414,7 @@ nlohmann::json parameter_to_json(Parameter const &parameter) {
       {"unit", parameter.unit},
       {"ranges", std::move(ranges)},
       {"allowed", parameter.allowed},
-      {"choices", std::move(choices)},
+      {"choices", choices_to_json(parameter.choices)},
       {"columns", parameter.columns},
       {"shapes_data", parameter.shapes_data},
       {"tag", parameter.tag},
@@ -415,6 +430,12 @@ nlohmann::json parameter_to_json(Parameter const &parameter) {
   }
   if(!parameter.column_units.empty()) {
     out["column_units"] = parameter.column_units;
+  }
+  if(!parameter.column_choices.empty()) {
+    out["column_choices"] = nlohmann::json::array();
+    for(auto const &options : parameter.column_choices) {
+      out["column_choices"].push_back(choices_to_json(options));
+    }
   }
   if(parameter.advanced) {
     out["advanced"] = true;

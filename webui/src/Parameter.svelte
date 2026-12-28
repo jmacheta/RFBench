@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, untrack } from "svelte";
-  import { convertText, siUnit, sliderInput, sliderPosition, sliderValue, type JsonValue, type ParameterModel, type TableValue } from "./lib/panel";
+  import { convertText, siUnit, sliderInput, sliderPosition, sliderValue, type JsonValue, type ParameterModel, type SchemaChoice, type TableValue } from "./lib/panel";
   import { display_digits, errorMessage, fieldParts, formatReadonly, isQuantityText, outcomeText, parseQuantity, readAlike } from "./lib/format";
   import type { ProtocolClient } from "./lib/protocol";
 
@@ -233,15 +233,25 @@
   const columnOf = (table: TableValue, column: number): string => parameter.columnLabels[column] ?? table.columns[column];
   const unitOf = (table: TableValue, column: number): string => parameter.columnUnits[column] ?? (table.columns[column] === "frequency" ? "Hz" : "");
 
+  const choicesOf = (column: number): SchemaChoice[] => parameter.columnChoices[column] ?? [];
+
+  const headOf = (table: TableValue, column: number): string =>
+    `${columnOf(table, column)}${unitOf(table, column) === "" || siUnit(unitOf(table, column)) ? "" : ` (${unitOf(table, column)})`}`;
+  /** Too many columns for the panel's width: they become the lines. */
+  const turned = (table: TableValue): boolean => !parameter.readOnly && table.columns.length > 5;
+
   function cellText(table: TableValue, cell: number | string | boolean | null, column: number): string {
     if (typeof cell !== "number") {
-      return String(cell ?? "");
+      return choicesOf(column).find((choice) => choice.id === cell)?.label ?? String(cell ?? "");
     }
-    const { mantissa, unit } = fieldParts(cell, unitOf(table, column), digits);
+    const { mantissa, unit } = fieldParts(unitOf(table, column).startsWith("dB") ? +cell.toFixed(2) : cell, unitOf(table, column), digits);
     return siUnit(unitOf(table, column)) ? `${mantissa} ${unit}` : mantissa; // any other unit stands in the header
   }
 
   const writeRows = (table: TableValue, rows: TableValue["rows"]): void => sendWrite(parameter.id, { columns: table.columns, rows } as unknown as JsonValue);
+
+  const writeAt = (table: TableValue, row: number, column: number, cell: TableValue["rows"][number][number]): void =>
+    writeRows(table, table.rows.map((cells, at) => (at === row ? cells.map((held, index) => (index === column ? cell : held)) : cells)));
 
   function writeCell(table: TableValue, row: number, column: number, box: HTMLInputElement): void {
     const old = table.rows[row][column];
@@ -253,7 +263,7 @@
       cell = parsed.ok ? parsed.value : old;
     }
     if (cell !== old) {
-      writeRows(table, table.rows.map((cells, at) => (at === row ? cells.map((held, index) => (index === column ? cell : held)) : cells)));
+      writeAt(table, row, column, cell);
     }
   }
 
@@ -273,6 +283,23 @@
   const choiceValue = $derived(String(mirror(parameter.id) ?? ""));
   const choiceKnown = $derived(parameter.options.some((option) => String(option.value) === choiceValue));
 </script>
+
+{#snippet cellBox(table: TableValue, cell: TableValue["rows"][number][number], row: number, column: number)}
+  {@const name = `${parameter.label} row ${row + 1} ${columnOf(table, column)}`}
+  {#if parameter.readOnly}
+    {cellText(table, cell, column)}
+  {:else if choicesOf(column).length > 0}
+    <select aria-label={name} value={cell} onchange={(event) => writeAt(table, row, column, event.currentTarget.value)}>
+      {#each choicesOf(column) as choice (choice.id)}<option value={choice.id}>{choice.label}</option>{/each}
+    </select>
+  {:else}
+    <input type="text" aria-label={name} title={cellText(table, cell, column)} value={cellText(table, cell, column)} onchange={(event) => writeCell(table, row, column, event.currentTarget)} />
+  {/if}
+{/snippet}
+
+{#snippet trash(table: TableValue, row: number)}
+  <button class="trash" aria-label={`Delete ${parameter.label} row ${row + 1}`} title="Delete" disabled={table.rows.length < 2} onclick={() => writeRows(table, table.rows.filter((_cells, at) => at !== row))}></button>
+{/snippet}
 
 <div class="pgrid prow">
   <div class="lab">
@@ -308,44 +335,51 @@
           <button onclick={() => readTable()}>Read from the device</button>
         {/if}
       {:else}
-        <table aria-label={parameter.label}>
-          <thead>
-            <tr>
+        {#if turned(table)}
+          <table class="turned" aria-label={parameter.label}>
+            <tbody>
               {#each table.columns as id, column (id)}
-                <th>{columnOf(table, column)}{unitOf(table, column) === "" || siUnit(unitOf(table, column)) ? "" : ` (${unitOf(table, column)})`}</th>
+                <tr>
+                  <th>{headOf(table, column)}</th>
+                  {#each table.rows as cells, row (row)}
+                    <td>{@render cellBox(table, cells[column], row, column)}</td>
+                  {/each}
+                </tr>
               {/each}
-              {#if !parameter.readOnly}
-                <th aria-label="Delete"></th>
-              {/if}
-            </tr>
-          </thead>
-          <tbody>
-            {#each table.rows as cells, row (row)}
               <tr>
-                {#each cells as cell, column (column)}
-                  <td>
-                    {#if parameter.readOnly}
-                      {cellText(table, cell, column)}
-                    {:else}
-                      <input
-                        type="text"
-                        aria-label={`${parameter.label} row ${row + 1} ${columnOf(table, column)}`}
-                        title={cellText(table, cell, column)}
-                        value={cellText(table, cell, column)}
-                        onchange={(event) => writeCell(table, row, column, event.currentTarget)}
-                      />
-                    {/if}
-                  </td>
+                <th aria-label="Delete"></th>
+                {#each table.rows as _cells, row (row)}
+                  <td>{@render trash(table, row)}</td>
+                {/each}
+              </tr>
+            </tbody>
+          </table>
+        {:else}
+          <table aria-label={parameter.label}>
+            <thead>
+              <tr>
+                {#each table.columns as id, column (id)}
+                  <th>{headOf(table, column)}</th>
                 {/each}
                 {#if !parameter.readOnly}
-                  <td>
-                    <button class="trash" aria-label={`Delete ${parameter.label} row ${row + 1}`} title="Delete" disabled={table.rows.length < 2} onclick={() => writeRows(table, table.rows.filter((_cells, at) => at !== row))}></button>
-                  </td>
+                  <th aria-label="Delete"></th>
                 {/if}
               </tr>
-            {/each}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {#each table.rows as cells, row (row)}
+                <tr>
+                  {#each cells as cell, column (column)}
+                    <td>{@render cellBox(table, cell, row, column)}</td>
+                  {/each}
+                  {#if !parameter.readOnly}
+                    <td>{@render trash(table, row)}</td>
+                  {/if}
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        {/if}
         {#if !parameter.readOnly && table.rows.length > 0}
           <button aria-label={`Add ${parameter.label} row`} onclick={() => writeRows(table, [...table.rows, table.rows[table.rows.length - 1]])}>+ Add</button>
         {/if}
@@ -518,8 +552,28 @@
     top: 0;
     background: var(--surface-2);
   }
-  .tablebox td:has(input) {
+  .tablebox:has(.turned) {
+    max-height: none;
+  }
+  .tablebox .turned {
+    width: auto;
+  }
+  .tablebox .turned th {
+    position: sticky;
+    left: 0;
+    text-align: left;
+  }
+  .tablebox .turned td {
+    min-width: 5rem;
+    text-align: center;
+  }
+  .tablebox td:has(input, select) {
     padding: 0;
+  }
+  .tablebox select {
+    width: 100%;
+    padding: 0;
+    font: inherit;
   }
   .tablebox input {
     width: 100%;

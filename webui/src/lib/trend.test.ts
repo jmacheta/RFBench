@@ -27,6 +27,13 @@ describe("marker trend", () => {
     ]);
   });
 
+  it("keeps the levels of a receiver under the names of their detectors", () => {
+    const trend = new Trend();
+    trend.addLevels(0, [{ name: "Peak", unit: "dBµV", value: 60 }, { name: "Quasi-peak", unit: "dBµV", value: 54 }]);
+    trend.addLevels(100, [{ name: "Peak", unit: "dBµV", value: 61 }]);
+    expect(trendData(trend, "level")!.series.map((one) => [one.id, [...one.values].slice(0, 2)])).toEqual([["Peak", [60, 61]], ["Quasi-peak", [54, NaN]]]);
+  });
+
   it("reads the level and the phase of an S-parameter", () => {
     const trend = new Trend();
     const read = { ...marker("M1", 1e8, 0), unit: "", y: { re: 0, im: 0.1 }, formats: { phase: 90 } } as Readout;

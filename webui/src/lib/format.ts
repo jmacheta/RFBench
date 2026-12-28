@@ -183,7 +183,8 @@ export function roundTo(value: number, step: number): number {
 
 /** 4 digits, or as many as tell a thousandth of the span apart. */
 export function windowText(value: number, unit: string, span: number): string {
-  return formatQuantity(roundTo(value, Math.min(span, Math.abs(value)) / 1000), unit, 15);
+  const factor = si_hz.find((entry) => entry.unit === unit)?.factor ?? 1; // a scaled axis: 0.00015 GHz reads 150 kHz
+  return formatQuantity(roundTo(value * factor, (Math.min(span, Math.abs(value)) * factor) / 1000), factor === 1 ? unit : "Hz", 15);
 }
 
 /** 0 when it has fewer than two */

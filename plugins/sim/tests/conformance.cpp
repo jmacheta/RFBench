@@ -13,6 +13,7 @@ using rfbench::conformance::Check;
 using rfbench::conformance::Fixture;
 using rfbench::plugins::sim::make_sim_analyzer;
 using rfbench::plugins::sim::make_sim_ecal;
+using rfbench::plugins::sim::make_sim_receiver;
 using rfbench::plugins::sim::make_sim_vna;
 using rfbench::plugins::sim::SimOptions;
 
@@ -95,7 +96,24 @@ std::vector<Fixture> fixtures() {
                    {Check::acquire, "", "the module measures nothing: it has no stream"},
                    {Check::stop, "", "the module measures nothing: it has no stream"}};
 
-  return {analyzer, vna, iq_mode, dpx_mode, ecal};
+  Fixture receiver;
+  receiver.label = "sim_receiver";
+  receiver.name = "sim";
+  receiver.golden = "sim_receiver";
+  receiver.module = RFBENCH_UT_MODULE_SIM;
+  receiver.open = [options](Check, rfbench::device::Host &, rfbench::device::Progress &) { return make_sim_receiver(clock(), options); };
+  receiver.x_units = {{"scan", "Hz"}, {"level", "s"}};
+  receiver.running = rfbench::conformance::Running{.values = {{"continuous", rfbench::device::Value{true}}}, .action = std::nullopt};
+  receiver.shapes_data_deviations = {{"ref_level", false, "ref_level is a display value, shapes_data no"}};
+  receiver.safe_writes = {
+      {"receiver.frequency", rfbench::device::Value{30.0e6}, rfbench::device::Value{1.0e12}, "the device accepts it and coerces out-of-range values"},
+      {"receiver.rbw", rfbench::device::Value{120.0e3}, std::nullopt, "an in-range write the device accepts"},
+      {"detector", rfbench::device::Value{std::string{"quasi_peak"}}, std::nullopt, "an in-range write the device accepts"},
+  };
+  receiver.opt_outs = {{Check::open_close, "", "no device sits behind the sim; open and close have nothing to change"},
+                       {Check::stop, "cancel", "covered by the unit test of the final measurement"}};
+
+  return {analyzer, vna, iq_mode, dpx_mode, ecal, receiver};
 }
 
 } // namespace

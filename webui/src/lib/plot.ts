@@ -120,6 +120,14 @@ export interface PlotMarker {
   unit?: string;
 }
 
+/** A cross for a peak, a diamond for its final measurement; `color` is the trace's slot. */
+export interface PlotPoint {
+  x: number;
+  y: number;
+  final: boolean;
+  color: number;
+}
+
 export interface PlotUnit {
   key: string; // its identity across frames and layouts
   trace?: number; // the layer-2 trace the split plot draws; unset in the overlay, where a new marker sits on trace 1
@@ -130,7 +138,8 @@ export interface PlotUnit {
   memoryNames: { name: string; x: number; y: number }[]; // the shown memories named at their line's last point
   xs: number[]; // the frame's x values, one per point, in its x unit
   readouts: Readout[]; // the drawn frame's marker readouts
-  logX?: boolean; // a log x axis in whole decades, its ticks in SI units: L(f) against the offset
+  logX?: "decades" | "window"; // a log x axis in whole decades, or from the first to the last point; its ticks are in SI units
+  points?: PlotPoint[]; // of a peak list, in the plot's x unit
   logY?: boolean; // whole decades of the fixed axis; no axis control
   xName?: string; // in place of the quantity and unit under the x axis
   yName?: string; // the quantity of the y axis where the unit does not tell it
@@ -394,4 +403,38 @@ export function tickTexts(splits: number[], step: number): string[] {
     ++decimals;
   }
   return splits.map((value) => numberText(value.toFixed(decimals)));
+}
+
+/** Ticks at 1, 2 and 5 in each decade, fewer where they do not fit; within less than half a decade, none of its own. */
+export function logSplits(min: number, max: number, most: number): number[] {
+  const from = Math.floor(Math.log10(min));
+  const to = Math.ceil(Math.log10(max));
+  for (const steps of [[1, 2, 3, 4, 5, 6, 7, 8, 9], [1, 2, 5], [1]]) {
+    const splits = Array.from({ length: to - from + 1 }, (_, at) => from + at)
+      .flatMap((decade) => steps.map((step) => Number(`${step}e${decade}`)))
+      .filter((value) => value >= min && value <= max);
+    if (splits.length <= most) {
+      return splits;
+    }
+  }
+  return [];
+}
+
+export interface PointTable {
+  final: boolean;
+  columns: string[];
+  rows: (number | string | boolean | null)[][];
+}
+
+/** The rows of the peak lists on the device's trace, in the frame's x unit; `color` of the first channel is 1. */
+export function tablePoints(tables: PointTable[], channels: string[], shown: string[]): PlotPoint[] {
+  return tables.flatMap(({ final, columns, rows }) => {
+    const at = (name: string): number => columns.indexOf(name);
+    return rows.flatMap((row) => {
+      const x = row[at("frequency")];
+      const y = row[at("level")];
+      const channel = `trace[${row[at("trace")] ?? 1}]`;
+      return typeof x === "number" && typeof y === "number" && shown.includes(channel) ? [{ x, y, final, color: channels.indexOf(channel) + 1 }] : [];
+    });
+  });
 }

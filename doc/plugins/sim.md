@@ -1,13 +1,13 @@
 # Plugin `sim`: simulated devices
 
 Stand-ins for hardware in unit tests of the server and the web UI and in CI. They behave like instruments in what the server
-and the UI must handle: long sweeps, busy periods, mode changes, coerced values. Tests construct them with `make_sim_analyzer`
-and `make_sim_vna` (`rfbench/plugins/sim/sim_device.hpp`) on an injected clock.
+and the UI must handle: long sweeps, busy periods, mode changes, coerced values. Tests construct them with `make_sim_analyzer`,
+`make_sim_vna` and `make_sim_receiver` (`rfbench/plugins/sim/sim_device.hpp`) on an injected clock.
 
 ## Discovery and address
 
-`discover` always lists `sim:analyzer` (label `Simulated analyzer`, serial `sim-1`) and `sim:vna` (label `Simulated
-network analyzer`, serial `sim-vna-1`), each `in_use` when its locator is in `DiscoveryContext::open`. `sim:ecal` (serial
+`discover` always lists `sim:analyzer` (label `Simulated analyzer`, serial `sim-1`), `sim:vna` (label `Simulated
+network analyzer`, serial `sim-vna-1`) and `sim:receiver` (label `Simulated receiver`, serial `sim-receiver-1`), each `in_use` when its locator is in `DiscoveryContext::open`. `sim:ecal` (serial
 `sim-ecal-1`) is listed only when it is open or among the configured addresses, and a configured `sim:vna?…` with
 the `ecal` option is listed with that VNA's serial. Address options:
 
@@ -116,6 +116,44 @@ Behaviour (coercion as above):
 - The device under test (`vna_model.cpp`) is a passive, reciprocal 5-pole Chebyshev band-pass at 2.45 GHz (fractional bandwidth
   12 %) between two 60 ps lines, so magnitude, phase, Smith chart, VSWR and group delay agree.
 - Noise: complex Gaussian 110 dB below full reflection at -40 dBm and 1 kHz, following stimulus and IF bandwidth.
+
+## Device `sim:receiver`
+
+A measuring receiver: it reads levels at one frequency, scans ranges and measures the peaks it found again. It has no
+mode parameter.
+
+| Id | Type, unit | Range / choices | Access | shapes_data | Tag |
+| --- | --- | --- | --- | --- | --- |
+| `receiver.frequency` | real, Hz | 9 kHz–7 GHz | rw | no | `receiver.frequency` |
+| `receiver.rbw` | real, Hz | 200 Hz, 1, 9, 10, 100, 120 kHz, 1 MHz | rw | no | |
+| `receiver.time` | real, s | 10 µs–100 s | rw | no | |
+| `receiver.attenuation`, `receiver.preamp` | choice | `auto`, `0`, `10`, `20`, `30`; `off`, `on` | rw | no | |
+| `level[1..3].detector` | choice | the detectors below; `off` from `level[2]` on | rw | no | `receiver.detector` |
+| `scan.ranges` | table | [scan ranges](../device_model.md#scan-ranges), up to 10 | rw | yes | `receiver.scan` |
+| `detector`, `trace[2].detector` | choice | `peak`, `quasi_peak`, `cispr_average`, `cispr_rms`, `average`, `rms` | rw | yes | `spectrum.detector` |
+| `trace[2].enabled` | boolean | default true | rw | yes | `spectrum.trace_enabled` |
+| `unit.power` | choice | `dBµV`, `dBm` | rw | yes | `spectrum.level_unit` |
+| `ref_level`, `display.range` | real, level unit; dB | | rw | no | `spectrum.ref_level`, `spectrum.display_range` |
+| `continuous`; action `single_sweep` | boolean, default false | | rw | no | `spectrum.continuous`, `spectrum.single_sweep` |
+| `peaks.count` | integer | 1–50 per trace | rw | no | |
+| `scan.peaks` | table | up to 100 rows; a written level is replaced by that of the last scan | rw | no | `receiver.peaks` |
+| `final[1..2].detector`, `final.time` | choice; real, s | the detectors; 10 µs–100 s | rw | no | |
+| `scan.final` | table | | r | no | `receiver.peaks` |
+| action `peak_search` | fills `scan.peaks` from the last whole scan | | | | |
+| action `final_measurement` | long running, cancellable, `final.time` at each peak | | | | |
+| stream `scan` | trace, `trace[1]` and `trace[2]` vs Hz | | | | |
+| stream `level` | reading, `level[1..3]` | | | | |
+
+Behaviour (coercion as above):
+
+- Defaults: 150 kHz–30 MHz in 4 kHz steps with 9 kHz and 1 ms, 30 MHz–1 GHz in 40 kHz steps with 120 kHz and 0.1 ms;
+  about 10 s in all.
+- A scan lasts the sum of its times / `speed` and grows on screen every 100 ms; the device answers meanwhile. Readings
+  come every `receiver.time`, at least 100 ms apart, while no scan runs.
+- The input holds the pulses of a switching supply at multiples of 130 kHz, falling 25 dB per decade, and the harmonics of
+  a 25 MHz clock. Of the pulses the quasi-peak detector reads 6 dB less than the peak, CISPR RMS 15 and CISPR average 20;
+  of the clock all read the same. The levels are made up, not weighted from pulses.
+- What an action puts in a table reaches the clients at the next `acquire`.
 
 ## The cable
 

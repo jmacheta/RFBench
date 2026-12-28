@@ -229,7 +229,7 @@ describe("the read-outs", () => {
     expect(readoutText(0, "Hz", 1e4)).toBe("0 Hz");
     expect(readoutText(1234567, "Hz", 0)).toBe("1.234567 MHz");
     expect(readoutText(9e3, "Hz", 2e6)).toBe("9.0 kHz");
-    expect([windowText(9e3, "Hz", 108e6), windowText(2.41234e9, "Hz", 10e3), windowText(0, "Hz", 1e6)]).toEqual(["9 kHz", "2.41234 GHz", "0 Hz"]);
+    expect([windowText(9e3, "Hz", 108e6), windowText(2.41234e9, "Hz", 10e3), windowText(0, "Hz", 1e6), windowText(0.00015, "GHz", 1)]).toEqual(["9 kHz", "2.41234 GHz", "0 Hz", "150 kHz"]);
   });
   it("round a level by its unit: a ratio to 0.01 dB, an absolute level to 0.1", () => {
     expect([levelText(-3.456, "dB"), levelText(-40.14, "dBm"), levelText(-80.06, "dBc/Hz"), levelText(1.514, "dB/m"), levelText(0.5, "V")]).toEqual(["−3.46 dB", "−40.1 dBm", "−80.1 dBc/Hz", "1.51 dB/m", "500 mV"]);

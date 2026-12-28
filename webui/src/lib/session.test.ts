@@ -56,13 +56,13 @@ describe("SessionPool", () => {
   it("asks for frames only while a tile draws the device", () => {
     const { client, requests, emit } = fakeClient();
     const session = new SessionPool(client).acquire("d1");
-    emit("device.schema", { device: "d1", schema: { parameters: [], streams: [{ id: "s" }] } });
+    emit("device.schema", { device: "d1", schema: { parameters: [], streams: [{ id: "s" }, { id: "level", kind: "reading" }, { id: "iq", kind: "iq" }] } });
     const streams = () => (requests.filter((request) => request.method === "device.watch").at(-1)?.params as { streams: unknown }).streams;
-    expect(streams()).toEqual({ s: "none" });
+    expect(streams()).toEqual({ s: "none", level: "none", iq: "none" });
     const off = session.showFrames();
-    expect(streams()).toEqual({ s: "latest" });
+    expect(streams()).toEqual({ s: "latest", level: "latest", iq: "none" });
     off();
-    expect(streams()).toEqual({ s: "none" });
+    expect(streams()).toEqual({ s: "none", level: "none", iq: "none" });
   });
   it("holds the schema and the values of the device and hands frames to the listeners of their stream only", () => {
     const { client, emit } = fakeClient();

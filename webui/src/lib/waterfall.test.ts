@@ -62,6 +62,14 @@ describe("resampleMax", () => {
     resampleMax([1, 2, 3], out);
     expect(Array.from(out)).toEqual([1, 1, 2, 2, 3, 3]);
   });
+  it("puts bins of uneven spacing where their x is, and the cursor reads them there", () => {
+    const x = [0, 1, 2, 3, 4, 100];
+    const out = new Float64Array(10);
+    resampleMax([1, 2, 3, 4, 5, 6], out, x);
+    expect(Array.from(out)).toEqual([5, 6, 6, 6, 6, 6, 6, 6, 6, 6]);
+    expect(cursorFrequency(0, 10, 6, x, [1, 9, 3, 4, 5, 6], true)).toBe(1);
+    expect(cursorFrequency(9, 10, 6, x, [1, 9, 3, 4, 5, 6], true)).toBe(100);
+  });
   it("skips NaN and gives -Infinity for a pixel without a number", () => {
     const out = new Float64Array(2);
     resampleMax([NaN, 5, NaN, NaN], out);

@@ -1,0 +1,933 @@
+{
+  "actions": [
+    {
+      "arguments": [],
+      "cancellable": false,
+      "description": "Starts one scan; its frames come from acquire.",
+      "group": "",
+      "id": "single_sweep",
+      "label": "Single sweep",
+      "long_running": false,
+      "prompt": "",
+      "results": [],
+      "tag": "spectrum.single_sweep"
+    },
+    {
+      "arguments": [],
+      "cancellable": false,
+      "description": "Fills the peak list from the last scan.",
+      "group": "peaks",
+      "id": "peak_search",
+      "label": "Search peaks",
+      "long_running": false,
+      "prompt": "",
+      "results": [],
+      "tag": ""
+    },
+    {
+      "arguments": [],
+      "cancellable": true,
+      "description": "Measures every frequency of the peak list with the final detectors.",
+      "group": "peaks",
+      "id": "final_measurement",
+      "label": "Final measurement",
+      "long_running": true,
+      "prompt": "",
+      "results": [],
+      "tag": ""
+    }
+  ],
+  "device_label": "Simulated receiver",
+  "groups": [
+    {
+      "id": "receiver",
+      "label": "Receiver",
+      "parent": ""
+    },
+    {
+      "id": "peaks",
+      "label": "Peaks",
+      "parent": ""
+    },
+    {
+      "id": "sweep",
+      "label": "Sweep",
+      "parent": ""
+    },
+    {
+      "id": "traces",
+      "label": "Traces",
+      "parent": ""
+    }
+  ],
+  "parameters": [
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "default_value": 1000000.0,
+      "description": "Where the receiver measures while it does not scan.",
+      "group": "receiver",
+      "id": "receiver.frequency",
+      "label": "Frequency",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 7000000000.0,
+          "min": 9000.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": false,
+      "tag": "receiver.frequency",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [
+        200.0,
+        1000.0,
+        9000.0,
+        10000.0,
+        100000.0,
+        120000.0,
+        1000000.0
+      ],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "default_value": 9000.0,
+      "description": "Its bandwidth at -6 dB.",
+      "group": "receiver",
+      "id": "receiver.rbw",
+      "label": "RBW",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "default_value": 0.1,
+      "description": "The time of one reading.",
+      "group": "receiver",
+      "id": "receiver.time",
+      "label": "Measurement time",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 100.0,
+          "min": 1e-05,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": false,
+      "tag": "",
+      "type": "real",
+      "unit": "s"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "peak",
+          "label": "Peak",
+          "tag_value": "peak"
+        },
+        {
+          "id": "quasi_peak",
+          "label": "Quasi-peak",
+          "tag_value": "quasi_peak"
+        },
+        {
+          "id": "cispr_average",
+          "label": "CISPR average",
+          "tag_value": "cispr_average"
+        },
+        {
+          "id": "cispr_rms",
+          "label": "CISPR RMS",
+          "tag_value": "cispr_rms"
+        },
+        {
+          "id": "average",
+          "label": "Average",
+          "tag_value": "average_voltage"
+        },
+        {
+          "id": "rms",
+          "label": "RMS",
+          "tag_value": "rms"
+        }
+      ],
+      "columns": [],
+      "default_value": "peak",
+      "description": "What a reading holds.",
+      "group": "receiver",
+      "id": "level[1].detector",
+      "label": "Detector 1",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "receiver.detector",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "off",
+          "label": "Off",
+          "tag_value": ""
+        },
+        {
+          "id": "peak",
+          "label": "Peak",
+          "tag_value": "peak"
+        },
+        {
+          "id": "quasi_peak",
+          "label": "Quasi-peak",
+          "tag_value": "quasi_peak"
+        },
+        {
+          "id": "cispr_average",
+          "label": "CISPR average",
+          "tag_value": "cispr_average"
+        },
+        {
+          "id": "cispr_rms",
+          "label": "CISPR RMS",
+          "tag_value": "cispr_rms"
+        },
+        {
+          "id": "average",
+          "label": "Average",
+          "tag_value": "average_voltage"
+        },
+        {
+          "id": "rms",
+          "label": "RMS",
+          "tag_value": "rms"
+        }
+      ],
+      "columns": [],
+      "default_value": "quasi_peak",
+      "description": "What a reading holds.",
+      "group": "receiver",
+      "id": "level[2].detector",
+      "label": "Detector 2",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "receiver.detector",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "off",
+          "label": "Off",
+          "tag_value": ""
+        },
+        {
+          "id": "peak",
+          "label": "Peak",
+          "tag_value": "peak"
+        },
+        {
+          "id": "quasi_peak",
+          "label": "Quasi-peak",
+          "tag_value": "quasi_peak"
+        },
+        {
+          "id": "cispr_average",
+          "label": "CISPR average",
+          "tag_value": "cispr_average"
+        },
+        {
+          "id": "cispr_rms",
+          "label": "CISPR RMS",
+          "tag_value": "cispr_rms"
+        },
+        {
+          "id": "average",
+          "label": "Average",
+          "tag_value": "average_voltage"
+        },
+        {
+          "id": "rms",
+          "label": "RMS",
+          "tag_value": "rms"
+        }
+      ],
+      "columns": [],
+      "default_value": "cispr_average",
+      "description": "What a reading holds.",
+      "group": "receiver",
+      "id": "level[3].detector",
+      "label": "Detector 3",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "receiver.detector",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "auto",
+          "label": "Auto",
+          "tag_value": ""
+        },
+        {
+          "id": "0",
+          "label": "0 dB",
+          "tag_value": ""
+        },
+        {
+          "id": "10",
+          "label": "10 dB",
+          "tag_value": ""
+        },
+        {
+          "id": "20",
+          "label": "20 dB",
+          "tag_value": ""
+        },
+        {
+          "id": "30",
+          "label": "30 dB",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "default_value": "auto",
+      "description": "Input attenuation of the readings.",
+      "group": "receiver",
+      "id": "receiver.attenuation",
+      "label": "Attenuation",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "off",
+          "label": "Off",
+          "tag_value": ""
+        },
+        {
+          "id": "on",
+          "label": "On",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "default_value": "off",
+      "description": "The preamplifier of the readings.",
+      "group": "receiver",
+      "id": "receiver.preamp",
+      "label": "Preamp",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "column_choices": [
+        [],
+        [],
+        [],
+        [],
+        [],
+        [
+          {
+            "id": "auto",
+            "label": "Auto",
+            "tag_value": ""
+          },
+          {
+            "id": "0",
+            "label": "0 dB",
+            "tag_value": ""
+          },
+          {
+            "id": "10",
+            "label": "10 dB",
+            "tag_value": ""
+          },
+          {
+            "id": "20",
+            "label": "20 dB",
+            "tag_value": ""
+          },
+          {
+            "id": "30",
+            "label": "30 dB",
+            "tag_value": ""
+          }
+        ],
+        [
+          {
+            "id": "off",
+            "label": "Off",
+            "tag_value": ""
+          },
+          {
+            "id": "on",
+            "label": "On",
+            "tag_value": ""
+          }
+        ]
+      ],
+      "column_labels": [
+        "Start",
+        "Stop",
+        "Step",
+        "RBW",
+        "Time",
+        "Attenuation",
+        "Preamp"
+      ],
+      "column_units": [
+        "Hz",
+        "Hz",
+        "Hz",
+        "Hz",
+        "s",
+        "",
+        ""
+      ],
+      "columns": [
+        "start",
+        "stop",
+        "step",
+        "rbw",
+        "time",
+        "attenuation",
+        "preamp"
+      ],
+      "default_value": {
+        "columns": [
+          "start",
+          "stop",
+          "step",
+          "rbw",
+          "time",
+          "attenuation",
+          "preamp"
+        ],
+        "rows": [
+          [
+            150000.0,
+            30000000.0,
+            4000.0,
+            9000.0,
+            0.001,
+            "auto",
+            "off"
+          ],
+          [
+            30000000.0,
+            1000000000.0,
+            40000.0,
+            120000.0,
+            0.0001,
+            "auto",
+            "off"
+          ]
+        ]
+      },
+      "description": "The parts of a scan, each with its own step, bandwidth and time per point.",
+      "group": "sweep",
+      "id": "scan.ranges",
+      "label": "Ranges",
+      "log_scale": true,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "receiver.scan",
+      "type": "table",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "peak",
+          "label": "Peak",
+          "tag_value": "peak"
+        },
+        {
+          "id": "quasi_peak",
+          "label": "Quasi-peak",
+          "tag_value": "quasi_peak"
+        },
+        {
+          "id": "cispr_average",
+          "label": "CISPR average",
+          "tag_value": "cispr_average"
+        },
+        {
+          "id": "cispr_rms",
+          "label": "CISPR RMS",
+          "tag_value": "cispr_rms"
+        },
+        {
+          "id": "average",
+          "label": "Average",
+          "tag_value": "average_voltage"
+        },
+        {
+          "id": "rms",
+          "label": "RMS",
+          "tag_value": "rms"
+        }
+      ],
+      "columns": [],
+      "default_value": "peak",
+      "description": "",
+      "group": "",
+      "id": "detector",
+      "label": "Detector",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "spectrum.detector",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "default_value": true,
+      "description": "",
+      "group": "",
+      "id": "trace[2].enabled",
+      "label": "Trace 2",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "spectrum.trace_enabled",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "peak",
+          "label": "Peak",
+          "tag_value": "peak"
+        },
+        {
+          "id": "quasi_peak",
+          "label": "Quasi-peak",
+          "tag_value": "quasi_peak"
+        },
+        {
+          "id": "cispr_average",
+          "label": "CISPR average",
+          "tag_value": "cispr_average"
+        },
+        {
+          "id": "cispr_rms",
+          "label": "CISPR RMS",
+          "tag_value": "cispr_rms"
+        },
+        {
+          "id": "average",
+          "label": "Average",
+          "tag_value": "average_voltage"
+        },
+        {
+          "id": "rms",
+          "label": "RMS",
+          "tag_value": "rms"
+        }
+      ],
+      "columns": [],
+      "default_value": "cispr_average",
+      "description": "",
+      "group": "",
+      "id": "trace[2].detector",
+      "label": "Trace 2 detector",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "spectrum.detector",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "dBµV",
+          "label": "dBµV",
+          "tag_value": "dBµV"
+        },
+        {
+          "id": "dBm",
+          "label": "dBm",
+          "tag_value": "dBm"
+        }
+      ],
+      "columns": [],
+      "default_value": "dBµV",
+      "description": "",
+      "group": "",
+      "id": "unit.power",
+      "label": "Unit",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "spectrum.level_unit",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "default_value": 90.0,
+      "description": "",
+      "group": "",
+      "id": "ref_level",
+      "label": "Reference level",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "spectrum.ref_level",
+      "type": "real",
+      "unit": "dBµV"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "default_value": 100.0,
+      "description": "",
+      "group": "",
+      "id": "display.range",
+      "label": "Display range",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 200.0,
+          "min": 10.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": false,
+      "tag": "spectrum.display_range",
+      "type": "real",
+      "unit": "dB"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "default_value": false,
+      "description": "",
+      "group": "",
+      "id": "continuous",
+      "label": "Continuous",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "spectrum.continuous",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "default_value": 10,
+      "description": "How many peaks a search takes from each trace.",
+      "group": "peaks",
+      "id": "peaks.count",
+      "label": "Peaks",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 50.0,
+          "min": 1.0,
+          "step": 1.0
+        }
+      ],
+      "shapes_data": false,
+      "tag": "",
+      "type": "integer",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "column_labels": [
+        "Frequency",
+        "Trace",
+        "Level"
+      ],
+      "column_units": [
+        "Hz",
+        "",
+        "dBµV"
+      ],
+      "columns": [
+        "frequency",
+        "trace",
+        "level"
+      ],
+      "description": "The frequencies a final measurement takes.",
+      "group": "peaks",
+      "id": "scan.peaks",
+      "label": "Peak list",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "receiver.peaks",
+      "type": "table",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "peak",
+          "label": "Peak",
+          "tag_value": "peak"
+        },
+        {
+          "id": "quasi_peak",
+          "label": "Quasi-peak",
+          "tag_value": "quasi_peak"
+        },
+        {
+          "id": "cispr_average",
+          "label": "CISPR average",
+          "tag_value": "cispr_average"
+        },
+        {
+          "id": "cispr_rms",
+          "label": "CISPR RMS",
+          "tag_value": "cispr_rms"
+        },
+        {
+          "id": "average",
+          "label": "Average",
+          "tag_value": "average_voltage"
+        },
+        {
+          "id": "rms",
+          "label": "RMS",
+          "tag_value": "rms"
+        }
+      ],
+      "columns": [],
+      "default_value": "quasi_peak",
+      "description": "What the final measurement takes the peaks of this trace with.",
+      "group": "peaks",
+      "id": "final[1].detector",
+      "label": "Final detector 1",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "peak",
+          "label": "Peak",
+          "tag_value": "peak"
+        },
+        {
+          "id": "quasi_peak",
+          "label": "Quasi-peak",
+          "tag_value": "quasi_peak"
+        },
+        {
+          "id": "cispr_average",
+          "label": "CISPR average",
+          "tag_value": "cispr_average"
+        },
+        {
+          "id": "cispr_rms",
+          "label": "CISPR RMS",
+          "tag_value": "cispr_rms"
+        },
+        {
+          "id": "average",
+          "label": "Average",
+          "tag_value": "average_voltage"
+        },
+        {
+          "id": "rms",
+          "label": "RMS",
+          "tag_value": "rms"
+        }
+      ],
+      "columns": [],
+      "default_value": "cispr_average",
+      "description": "What the final measurement takes the peaks of this trace with.",
+      "group": "peaks",
+      "id": "final[2].detector",
+      "label": "Final detector 2",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "default_value": 1.0,
+      "description": "The time of a final measurement at each peak.",
+      "group": "peaks",
+      "id": "final.time",
+      "label": "Final time",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 100.0,
+          "min": 1e-05,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": false,
+      "tag": "",
+      "type": "real",
+      "unit": "s"
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "column_labels": [
+        "Frequency",
+        "Trace",
+        "Detector",
+        "Level"
+      ],
+      "column_units": [
+        "Hz",
+        "",
+        "",
+        "dBµV"
+      ],
+      "columns": [
+        "frequency",
+        "trace",
+        "detector",
+        "level"
+      ],
+      "description": "The last final measurement.",
+      "group": "peaks",
+      "id": "scan.final",
+      "label": "Final results",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "receiver.peaks",
+      "type": "table",
+      "unit": ""
+    }
+  ],
+  "streams": [
+    {
+      "channels": [
+        "trace[1]",
+        "trace[2]"
+      ],
+      "group": "",
+      "id": "scan",
+      "kind": "trace",
+      "label": "Scan"
+    },
+    {
+      "channel_labels": [
+        "Peak",
+        "Quasi-peak",
+        "CISPR average"
+      ],
+      "channels": [
+        "level[1]",
+        "level[2]",
+        "level[3]"
+      ],
+      "group": "",
+      "id": "level",
+      "kind": "reading",
+      "label": "Receiver"
+    }
+  ]
+}

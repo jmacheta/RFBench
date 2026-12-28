@@ -31,11 +31,15 @@ const isSpectrum = (schema: SchemaJson, stream: SchemaStream): boolean =>
 
 const isIqTime = (_schema: SchemaJson, stream: SchemaStream): boolean => iqKind(stream) === "time";
 
+const isReading = (_schema: SchemaJson, stream: SchemaStream): boolean => stream.kind === "reading" && (stream.channels?.length ?? 0) > 0;
+
 /** In the order a preset fills its tiles with them. */
 export const views: ViewDef[] = [
   { id: "persistence", label: "Persistence", accepts: (schema, stream) => isTrace(schema, stream) && isImage(stream) && stream.y_unit !== "s" },
   { id: "spectrogram", label: "Spectrogram", accepts: (schema, stream) => isTrace(schema, stream) && stream.y_unit === "s" },
   { id: "trace", label: "Trace", accepts: isSpectrum },
+  { id: "level", label: "Level", accepts: isReading },
+  { id: "level_trend", label: "Level trend", accepts: isReading },
   { id: "waterfall", label: "Waterfall", accepts: isSpectrum },
   { id: "iq_iq", label: "I/Q", accepts: isIqTime },
   { id: "iq_amplitude", label: "Amplitude", accepts: isIqTime },
@@ -78,7 +82,7 @@ export function startPreset(schema: SchemaJson): string {
   if (streams.some((stream) => isSParameterStream(schema, stream))) {
     return "2x2";
   }
-  return streams.some((stream) => stream.y_unit === "s") ? "2v" : "1";
+  return streams.some((stream) => stream.y_unit === "s" || stream.kind === "reading") ? "2v" : "1";
 }
 
 /** `trace:correction+spectrum`: the stream kinds and the tag namespaces. Devices with equal signatures share a saved default. */

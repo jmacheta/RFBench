@@ -83,6 +83,10 @@ std::vector<TagRow> const &tag_table() {
         {"status.low_supply", ""},
         {"status.data_lost", ""}},
        0},
+      {"receiver.frequency", {{"receiver.frequency", "Hz"}}, 0},
+      {"receiver.detector", {{"level[n].detector", ""}}, 0},
+      {"receiver.scan", {{"scan.ranges", ""}}, 1},
+      {"receiver.peaks", {{"scan.peaks", ""}, {"scan.final", ""}}, 0},
       {"device.mode", {{"mode", ""}}, 1},
       {"generator.frequency", {{"generator.frequency", "Hz"}}, 1},
       {"generator.level", {{"generator.level", "dBm"}}, 1},
@@ -167,6 +171,8 @@ void check_fields_fit_type(Parameter const &parameter) {
   if(parameter.type != Type::table) {
     EXPECT_TRUE(parameter.columns.empty()) << parameter.id << ": columns on a non-table parameter";
   }
+  EXPECT_TRUE(parameter.column_choices.empty() || parameter.column_choices.size() == parameter.columns.size())
+      << parameter.id << ": not one list of options per column";
   for(auto const *const list : {&parameter.column_labels, &parameter.column_units}) {
     EXPECT_TRUE(list->empty() || list->size() == parameter.columns.size()) << parameter.id << ": not one label and one unit per column";
   }

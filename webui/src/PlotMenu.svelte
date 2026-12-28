@@ -5,6 +5,7 @@
   import { writableParameter } from "./lib/rendered";
   import { measureOf } from "./lib/measure.svelte";
   import { levelsOfChannel, plotMenu, type Hit, type Levels, type MenuItem } from "./lib/menu";
+  import type { JsonValue, TableValue } from "./lib/panel";
   import type { DecodedFrame } from "./lib/protocol";
   import type { DeviceSession } from "./lib/session.svelte";
 
@@ -26,7 +27,7 @@
     extra?: MenuItem[];
   }
 
-  async function write(id: string, value: number): Promise<void> {
+  async function write(id: string, value: JsonValue): Promise<void> {
     try {
       await session.write(id, value);
     } catch (reason) {
@@ -52,6 +53,8 @@
   export async function open(event: MouseEvent, press: Press): Promise<void> {
     const settings = measure.of(streamId);
     const schema = session.schema;
+    const peaks = writableParameter(schema, "receiver.peaks", session.values);
+    const peakTable = peaks === undefined ? null : (session.values[peaks.id] as unknown as TableValue | null | undefined);
     const next = plotMenu({
       x: press.x,
       hit: hitOf(press),
@@ -65,6 +68,8 @@
       start: writableParameter(schema, "spectrum.start", session.values),
       stop: writableParameter(schema, "spectrum.stop", session.values),
       refLevel: writableParameter(schema, "spectrum.ref_level", session.values),
+      receiver: writableParameter(schema, "receiver.frequency", session.values),
+      addPeak: peaks === undefined || peakTable == null ? undefined : (x) => void write(peaks.id, { ...peakTable, rows: [...peakTable.rows, peakTable.columns.map((column) => (column === "frequency" ? x : column === "trace" ? (press.traceNo ?? 1) : null))] } as unknown as JsonValue),
       setMarkers: (list) => void measure.update(streamId, { markers: list }),
       write: (parameter, value) => void write(parameter.id, value),
       resetZoom: press.resetZoom,

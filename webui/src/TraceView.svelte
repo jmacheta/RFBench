@@ -3,7 +3,7 @@
   import { getContext, onMount } from "svelte";
   import uPlot from "uplot";
   import { axisSetting, holdRange, withAxis, type Range } from "./lib/axis";
-  import { axisValues, channelValues, frameToPlotData, isStale, levelAxis, plotProvenance, stableLevelAxis, defaultLevelAxis, type PlotData, type PlotMarker, type PlotSeries, type PlotUnit, frameStep } from "./lib/plot";
+  import { axisValues, channelValues, frameToPlotData, isStale, levelAxis, plotProvenance, stableLevelAxis, defaultLevelAxis, type PlotData, type PlotMarker, type PlotPoint, type PlotSeries, type PlotUnit, frameStep, tablePoints } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
   import { cornerRows, measureOfFrame, measurementArt, measurementHeadline, failingOf, placeMarker, plotLevel, plotX, readoutChannelIndex, sampleLimitLine, worstLimit, type LimitCorner, type LimitSetting, type MarkerSetting, type MeasurementArt, type Readout } from "./lib/measure";
   import { writableParameter } from "./lib/rendered";
@@ -17,7 +17,7 @@
   import { partSizes } from "./lib/layout";
   import TraceReadout from "./TraceReadout.svelte";
   import { perf, perfDone, type DecodedFrame } from "./lib/protocol";
-  import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
+  import type { JsonValue, SchemaJson, SchemaStream, TableValue } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
   import { channelText, memoryTrace, type ViewPicture } from "./lib/picture";
   import { seriesColor, seriesName } from "./lib/plot";
@@ -62,6 +62,16 @@
   const streamLabel = $derived(stream.label === undefined || stream.label === "" ? stream.id : stream.label);
   const channels = $derived(stream.channels ?? []);
   const firstChannel = $derived(channels[0] ?? "");
+
+  const byTag = (tag: string) => (schema.parameters ?? []).filter((parameter) => parameter.tag === tag);
+  const logFrequency = $derived(typeof settings.log_x === "boolean" ? settings.log_x : byTag("receiver.scan").some((parameter) => parameter.log_scale === true));
+  const canLog = $derived(frameXUnit === "Hz" && (frame?.header.x.points?.[0] ?? frame?.header.x.start ?? 0) > 0);
+  const peakTables = $derived(
+    byTag("receiver.peaks").flatMap((parameter) => {
+      const table = values[parameter.id] as unknown as TableValue | null | undefined;
+      return table == null ? [] : [{ ...table, final: parameter.access === "read" }];
+    }),
+  );
 
   const tileId = getContext<string>("tileId");
   let units = $state.raw<PlotUnit[]>([]);
@@ -118,6 +128,10 @@
         marks: art.marks.map((mark) => ({ x: plotX(mark.x, data.xUnit), y: mark.y, label: mark.label })),
       };
     };
+
+    const logX = canLog && logFrequency ? ("window" as const) : undefined;
+    const peaksOn = (lines: typeof live): PlotPoint[] =>
+      frameXUnit !== "Hz" ? [] : tablePoints(peakTables, channels, lines.map((line) => line.source)).map((point) => ({ ...point, x: plotX(point.x, data.xUnit) }));
 
     const points = (keeps: (readout: Readout, setting: MarkerSetting | undefined, channelIndex: number | null) => boolean): PlotMarker[] =>
       readouts.flatMap((readout) => {
@@ -219,7 +233,7 @@
 
     const overlayUnit = (): PlotUnit => {
       const unitData: PlotData = { x: data.x, xUnit: data.xUnit, series: [...liveSeries(live), ...memorySeries(drawn), ...limitSeries(() => true)] };
-      return { key: "overlay", data: unitData, axis: axisFor("overlay", unitData, live), markers: points(memoryDrawn), art: plotArt(true), memoryNames: names(unitData), xs, readouts };
+      return { key: "overlay", data: unitData, axis: axisFor("overlay", unitData, live), markers: points(memoryDrawn), art: plotArt(true), memoryNames: names(unitData), xs, readouts, logX, points: peaksOn(live) };
     };
 
     if (layout === "overlay" || live.length === 0) {
@@ -240,6 +254,8 @@
           memoryNames: names(unitData),
           xs,
           readouts,
+          logX,
+          points: peaksOn([line]),
         };
       });
     }
@@ -353,6 +369,7 @@
       picture,
       menu: () => [
         { label: layout === "split" ? "Overlay the traces" : "One plot per trace", run: () => onSettings({ trace_layout: layout === "split" ? "overlay" : "split" }) },
+        ...(canLog ? [{ label: logFrequency ? "Linear frequency axis" : "Logarithmic frequency axis", run: () => onSettings({ log_x: !logFrequency }) }] : []),
         { label: showProvenance ? "Hide provenance" : "Show provenance", run: () => (showProvenance = !showProvenance) },
       ],
     }),

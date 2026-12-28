@@ -24,7 +24,7 @@ cmake --build --preset native-linux-debug
 ctest --preset native-linux -LE "hardware|hw_long" -j8   # everything that needs no instrument
 ctest --preset native-linux -R <Suite>                   # one component while you work
 cd webui && npx vitest run && npx svelte-check           # the UI without a browser
-./build/native-linux/Debug/rfb serve --port 8081             # look at it: sim:analyzer and sim:vna are always listed
+./build/native-linux/Debug/rfb serve --port 8081             # look at it: sim:analyzer, sim:vna and sim:receiver are always listed
 ```
 
 Formatters, clang-tidy, sanitizers, Windows and benchmarks: [building and testing](doc/development/building_and_testing.md).

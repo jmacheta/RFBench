@@ -84,15 +84,37 @@ export function colorIndex(value: number, min: number, max: number): number {
   return scaled >= palette_size - 1 ? palette_size - 1 : Math.round(scaled);
 }
 
+/** The bins of a column, the last one past the end. `uneven` holds the x of every bin where their spacing differs. */
+function binsOf(col: number, width: number, count: number, uneven?: ArrayLike<number>): [number, number] {
+  const edge = (at: number): number => {
+    if (uneven === undefined) {
+      return Math.floor((at * count) / width);
+    }
+    const x = uneven[0] + (at / width) * (uneven[count - 1] - uneven[0]);
+    let low = 0;
+    let high = count;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (uneven[middle] < x) {
+        low = middle + 1;
+      } else {
+        high = middle;
+      }
+    }
+    return low;
+  };
+  const first = Math.min(count - 1, Math.max(0, edge(col)));
+  return [first, Math.min(count, Math.max(first + 1, col + 1 === width ? count : edge(col + 1)))];
+}
+
 /** A pixel takes the maximum of its bins, so a narrow signal stays visible; one with no number is -Infinity. */
-export function resampleMax(values: ArrayLike<number>, out: Float64Array): void {
+export function resampleMax(values: ArrayLike<number>, out: Float64Array, uneven?: ArrayLike<number>): void {
   const count = values.length;
   const width = out.length;
   for (let pixel = 0; pixel < width; ++pixel) {
-    const first = Math.floor((pixel * count) / width);
-    const last = Math.max(first + 1, Math.floor(((pixel + 1) * count) / width));
+    const [first, last] = binsOf(pixel, width, count, uneven);
     let max = -Infinity;
-    for (let bin = first; bin < last && bin < count; ++bin) {
+    for (let bin = first; bin < last; ++bin) {
       const value = values[bin];
       if (value > max) {
         max = value;
@@ -153,12 +175,11 @@ export function cursorCell(
 }
 
 /** The x of the bin the column's maximum came from, by the bin math of `resampleMax`. */
-export function cursorFrequency(col: number, width: number, count: number, x: ArrayLike<number>, values: ArrayLike<number>): number {
+export function cursorFrequency(col: number, width: number, count: number, x: ArrayLike<number>, values: ArrayLike<number>, uneven = false): number {
   if (count <= 0 || width <= 0) {
     return Number.NaN;
   }
-  const first = Math.min(count - 1, Math.max(0, Math.floor((col * count) / width)));
-  const last = Math.min(count, Math.max(first + 1, Math.floor(((col + 1) * count) / width)));
+  const [first, last] = binsOf(col, width, count, uneven ? x : undefined);
   let best = first;
   let max = -Infinity;
   for (let bin = first; bin < last; ++bin) {

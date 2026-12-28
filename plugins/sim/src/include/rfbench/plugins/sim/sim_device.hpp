@@ -69,7 +69,17 @@ struct SimOptions {
  */
 [[nodiscard]] std::unique_ptr<device::Device> make_sim_vna(device::Clock const &clock, SimOptions const &options);
 
-// The driver of the sim plugin: name "sim", discover lists sim:analyzer and sim:vna, open parses the address options.
+/**
+ * Creates the simulated measuring receiver sim:receiver; speed and seed apply.
+ *
+ * @param clock the time source for scans and readings; must outlive the device
+ * @param options the address options of the simulated device
+ *
+ * @return the device
+ */
+[[nodiscard]] std::unique_ptr<device::Device> make_sim_receiver(device::Clock const &clock, SimOptions const &options);
+
+// The driver of the sim plugin: name "sim", discover lists sim:analyzer, sim:vna and sim:receiver, open parses the address options.
 class SimDriver final : public device::Driver {
 public:
   [[nodiscard]] std::string_view name() const override;
