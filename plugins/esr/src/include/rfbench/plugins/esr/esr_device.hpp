@@ -15,12 +15,6 @@
 
 namespace rfbench::plugins::esr {
 
-/** The host and port of an address `esr:<host>[:<port>]`. */
-struct EsrLocator {
-  std::string host;
-  std::uint16_t port = 5025;
-};
-
 /** What `*IDN?` says of a receiver this plugin drives. */
 struct EsrIdentity {
   std::string model; // ESR7, ESRP3, ...
@@ -38,15 +32,6 @@ struct EsrOptions {
   std::chrono::milliseconds refusal_wait{300}; // before it is asked for an error
   std::chrono::milliseconds mode_switch_limit{30000};
 };
-
-/**
- * Splits the locator of an address.
- *
- * @param locator `<host>[:<port>]`
- *
- * @return the host and port (default 5025), or Code::invalid_argument naming the faulty part
- */
-[[nodiscard]] device::Result<EsrLocator> parse_esr_locator(std::string_view locator);
 
 /**
  * Takes an `*IDN?` reply apart.

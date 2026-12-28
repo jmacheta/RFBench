@@ -33,7 +33,7 @@ Priority: optional
 Depends: libc6 (>= 2.35), libudev1, libsystemd0
 Recommends: xdg-utils
 Description: spectrum analyzers, network analyzers and SDRs in a browser
- Controls tinySA, NanoVNA, LibreVNA, LibreCAL, LimeSDR, PlutoSDR, R&S FSH and Tektronix RSA.
+ Controls tinySA, NanoVNA, LibreVNA, LibreCAL, LimeSDR, PlutoSDR, R&S FSH, Siglent SSA and Tektronix RSA.
 END
 cat >"$tree/DEBIAN/postinst" <<'END'
 #!/bin/sh

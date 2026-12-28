@@ -40,6 +40,7 @@ ignoreRegExpList:
 words:
 - abaa
 - abor
+- accu
 - aclr
 - acqinfo
 - adalm
@@ -69,6 +70,7 @@ words:
 - bist
 - bladerf
 - bugprone
+- bwid
 - calib
 - calibratable
 - caloutput
@@ -80,23 +82,31 @@ words:
 - cfgmgr
 - cfil
 - clsx
+- cset
 - dbpt
 - dbpw
 - dbua
+- dwel
 - eaut
 - Engen
 - esci
 - espi
 - esrp
+- fdat
+- fdef
 - friis
 - hackrf
 - hardwaregain
 - highpass
 - iphlpapi
+- lkey
 - mboard
+- outp
 - papr
 - pexc
 - poin
+- quas
+- respt
 - rfba
 - rfbq
 - cgen
@@ -308,6 +318,7 @@ words:
 - rfbench
 - rfex
 - rfic
+- rigol
 - rlev
 - rndis
 - rocorner
@@ -330,6 +341,7 @@ words:
 - scal
 - scanraw
 - schwarz
+- scom
 - scpi
 - sdr
 - sectrd
@@ -428,4 +440,6 @@ words:
 - uaccess
 - udevadm
 - usermod
+- xeax
+- xlbx
 - zadig

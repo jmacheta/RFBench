@@ -17,6 +17,7 @@
 #include "rfbench/device/device.hpp"
 #include "rfbench/device/helpers.hpp"
 #include "rfbench/device/scan_ranges.hpp"
+#include "rfbench/device/scpi_instrument.hpp"
 #include "rfbench/plugins/esr/esr_device.hpp"
 #include "rfbench/transport/contract.hpp"
 #include "rfbench/transport/scpi.hpp"
@@ -24,6 +25,7 @@
 
 namespace rfbench::plugins::esr {
 
+using namespace device::scpi;
 using std::views::enumerate;
 using std::views::iota;
 
@@ -37,56 +39,10 @@ inline constexpr std::size_t max_levels = 3; // detectors of the receiver's read
 inline constexpr std::size_t max_ranges = 10;
 inline constexpr std::string_view level_unit = "*"; // of a setting: whatever unit.power selects
 
-/** One option of a choice setting, in the short form of the manual. */
-struct Token {
-  std::string_view scpi;
-  std::string_view id;
-  std::string_view label;
-  std::string_view tag_value;
-};
-
-enum class Form : std::uint8_t { number, integer, flag, choice };
-
-/** Another setting that must hold a value for this one to exist. */
-struct When {
-  device::Id id;
-  std::string value; // a choice id, "true" or "false"
-};
-
-/** One setting that is one SCPI command. */
-struct Setting {
-  device::Id id = {};
-  std::string command = {};
-  std::string label = {};
-  Form form = Form::number;
-  std::string unit = {};
-  std::string tag = {};
-  std::string group = {};
-  bool shapes = false;
-  std::span<Token const> tokens = {};
-  std::optional<device::Range> range = {};
-  std::vector<double> allowed = {};
-  device::Id auto_of = {};
-  std::optional<When> when = {};
-  bool advanced = false;
-  bool from_bottom = false;         // the instrument holds the level at the bottom of its grid
-  std::optional<bool> answers = {}; // unset until the receiver was asked once; a refused one is left out of the schema
-};
-
 [[nodiscard]] std::vector<Setting> settings_of(std::string_view mode, double max_frequency_hz);
 [[nodiscard]] std::span<Token const> receiver_detectors();
 [[nodiscard]] std::optional<std::string_view> unit_symbol(std::string_view scpi);
 
-/** The value a reply holds. A choice the table does not have becomes its lowercase reply. */
-[[nodiscard]] device::Result<device::Value> value_of(Setting const &setting, std::string_view reply);
-[[nodiscard]] std::string id_of(std::span<Token const> tokens, std::string_view reply);
-[[nodiscard]] std::string scpi_of(std::span<Token const> tokens, std::string_view id);
-[[nodiscard]] std::string argument_of(Setting const &setting, device::Value const &value);
-
-[[nodiscard]] std::string_view trim(std::string_view text);
-[[nodiscard]] std::vector<std::string_view> split(std::string_view text, char separator);
-[[nodiscard]] std::optional<double> parse_number(std::string_view text);
-[[nodiscard]] std::string text_of(double number);
 /** `level[2].detector` is 2; nothing for another id. */
 [[nodiscard]] std::optional<std::size_t> index_in(std::string_view id, std::string_view name, std::string_view field);
 

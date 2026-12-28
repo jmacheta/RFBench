@@ -1,4 +1,5 @@
 // The first byte picks the parser, the rest is the reply.
+#include "rfbench/device/scpi_instrument.hpp"
 #include "rfbench/plugins/esr/esr_device.hpp"
 
 #include <cstddef>
@@ -17,7 +18,7 @@ extern "C" int LLVMFuzzerTestOneInput(std::uint8_t const *data, std::size_t size
   std::string_view const reply(text.data() + 1, size - 1);
   switch(data[0] % 4) {
   case 0:
-    std::ignore = parse_esr_locator(reply);
+    std::ignore = rfbench::device::scpi::parse_endpoint(reply);
     break;
   case 1:
     std::ignore = parse_esr_identity(reply);

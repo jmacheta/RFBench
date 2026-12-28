@@ -87,31 +87,6 @@ constexpr std::array<Token, 4> trigger_sources{{{"IMM", "free_run", "Free run", 
                                                 {"IFP", "if_power", "IF power", "vendor:if_power"}}};
 constexpr std::array<Token, 2> slopes{{{"POS", "rising", "Rising", "rising"}, {"NEG", "falling", "Falling", "falling"}}};
 
-/** A long form is its short form and more letters. */
-Token const *token_of(std::span<Token const> tokens, std::string_view reply) {
-  Token const *found = nullptr;
-  for(auto const &token : tokens) {
-    if(!reply.starts_with(token.scpi)) {
-      continue;
-    }
-    auto const rest = reply.substr(token.scpi.size());
-    if(rest.empty()) {
-      return &token;
-    }
-    bool const longer_word = std::ranges::all_of(rest, [](unsigned char letter) { return std::isalpha(letter) != 0; });
-    if(longer_word && (found == nullptr || found->scpi.size() < token.scpi.size())) {
-      found = &token;
-    }
-  }
-  return found;
-}
-
-std::string changed_case(std::string_view text, int (*convert)(int)) {
-  std::string out;
-  std::ranges::transform(text, std::back_inserter(out), [convert](unsigned char letter) { return static_cast<char>(convert(letter)); });
-  return out;
-}
-
 void add_common(std::vector<Setting> &list) {
   list.push_back({.id = "unit.power",
                   .command = "CALC:UNIT:POW",
@@ -405,92 +380,6 @@ std::optional<std::string_view> unit_symbol(std::string_view scpi) {
   auto const found = std::ranges::find(std::span{other_units}, scpi, &std::pair<std::string_view, std::string_view>::first);
   return found == std::span{other_units}.end() ? std::nullopt : std::optional{found->second};
 }
-
-std::string id_of(std::span<Token const> tokens, std::string_view reply) {
-  std::string const upper = changed_case(trim(reply), std::toupper);
-  Token const *const token = token_of(tokens, upper);
-  return token != nullptr ? std::string{token->id} : changed_case(upper, std::tolower);
-}
-
-std::string scpi_of(std::span<Token const> tokens, std::string_view id) {
-  auto const token = std::ranges::find(tokens, id, &Token::id);
-  return token != tokens.end() ? std::string{token->scpi} : changed_case(id, std::toupper);
-}
-
-Result<Value> value_of(Setting const &setting, std::string_view reply) {
-  reply = trim(reply);
-  auto const number = parse_number(reply);
-  switch(setting.form) {
-  case Form::flag:
-    if(reply == "ON" || reply == "OFF") {
-      return Value{reply == "ON"};
-    }
-    if(number == 0.0 || number == 1.0) {
-      return Value{number == 1.0};
-    }
-    break;
-  case Form::choice:
-    if(!reply.empty()) {
-      return Value{id_of(setting.tokens, number.has_value() ? text_of(*number) : std::string{reply})};
-    }
-    break;
-  case Form::integer:
-    if(number.has_value() && std::abs(*number) < 1e15) { // NOLINT(readability-magic-numbers) whole numbers of a double
-      return Value{static_cast<std::int64_t>(std::llround(*number))};
-    }
-    break;
-  case Form::number:
-    if(number.has_value()) {
-      return Value{*number};
-    }
-    break;
-  }
-  return fail(Code::device_error, std::format("it answers '{}' to {}?", reply, setting.command), setting.id);
-}
-
-std::string argument_of(Setting const &setting, Value const &value) {
-  if(auto const *const flag = std::get_if<bool>(&value); flag != nullptr) {
-    return *flag ? "ON" : "OFF";
-  }
-  if(auto const *const text = std::get_if<std::string>(&value); text != nullptr) {
-    return scpi_of(setting.tokens, *text);
-  }
-  double number = as_number(value).value_or(0);
-  if(setting.range.has_value()) {
-    number = std::clamp(number, setting.range->min, setting.range->max);
-  }
-  return text_of(setting.form == Form::integer ? std::round(number) : number);
-}
-
-std::string_view trim(std::string_view text) {
-  constexpr std::string_view blanks = " \t\r\n";
-  auto const first = text.find_first_not_of(blanks);
-  return first == std::string_view::npos ? std::string_view{} : text.substr(first, text.find_last_not_of(blanks) - first + 1);
-}
-
-std::vector<std::string_view> split(std::string_view text, char separator) {
-  std::vector<std::string_view> parts;
-  for(auto const part : std::views::split(text, separator)) {
-    parts.push_back(trim(std::string_view{part.begin(), part.end()}));
-  }
-  return parts;
-}
-
-/** Without a leading '+'; NaN and the infinities are no numbers here. */
-std::optional<double> parse_number(std::string_view text) {
-  text = trim(text);
-  if(text.starts_with('+')) {
-    text.remove_prefix(1);
-  }
-  double number = 0;
-  auto const [end, error] = std::from_chars(text.data(), text.data() + text.size(), number);
-  if(error != std::errc{} || end != text.data() + text.size() || !std::isfinite(number)) {
-    return std::nullopt;
-  }
-  return number;
-}
-
-std::string text_of(double number) { return std::format("{}", number); }
 
 std::optional<std::size_t> index_in(std::string_view id, std::string_view name, std::string_view field) {
   if(!id.starts_with(name) || !id.ends_with(field) || id.size() != name.size() + field.size() + 3) {

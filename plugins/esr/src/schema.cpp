@@ -34,26 +34,14 @@ Action action(std::string_view id, std::string_view label, std::string_view desc
 } // namespace
 
 Parameter EsrDevice::parameter_of(Setting const &setting) const {
-  constexpr std::array types = {Type::real, Type::integer, Type::boolean, Type::choice};
-  Parameter parameter = param(setting.id, setting.label, types.at(static_cast<std::size_t>(setting.form)),
-                              setting.unit == level_unit ? unit() : setting.unit, setting.tag, setting.shapes);
-  parameter.group = setting.group;
-  parameter.allowed = setting.allowed;
-  parameter.auto_of = setting.auto_of;
-  parameter.advanced = setting.advanced;
-  if(setting.range.has_value()) {
-    parameter.ranges = {*setting.range};
-  }
   std::string const now = held_text(setting.id);
-  for(auto const &token : setting.tokens) {
-    bool const lacking = token.id == "time_domain" && now != token.id && !installed.contains("K53");
-    if(!lacking) {
-      parameter.choices.push_back(choice_of(token));
-    }
+  Parameter parameter = scpi::parameter_of(setting, setting.unit == level_unit ? unit() : setting.unit, now);
+  if(!installed.contains("K53")) {
+    std::erase_if(parameter.choices, [&now](Choice const &choice) { return choice.id == "time_domain" && now != choice.id; });
   }
-  if(setting.form == Form::choice && !std::ranges::contains(parameter.choices, now, &Choice::id)) {
-    std::string const symbol = setting.tag == "spectrum.level_unit" ? unit() : scpi_of({}, now);
-    parameter.choices.push_back(Choice{.id = now, .label = symbol, .tag_value = setting.tag == "spectrum.level_unit" ? symbol : ""});
+  if(setting.tag == "spectrum.level_unit" && !std::ranges::contains(setting.tokens, now, &Token::id)) {
+    parameter.choices.back().label = unit();
+    parameter.choices.back().tag_value = unit();
   }
   return parameter;
 }

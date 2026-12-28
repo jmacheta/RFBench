@@ -479,6 +479,12 @@ device's limits and its RBW rounded to the nearest the receiver has; a range tha
 that ends, and one that lies inside it moves above it with its width. A table with a stop below its start, more ranges than
 the device takes or more than 200000 points is rejected. The frame's axis lists every point.
 
+### SCPI instruments
+
+`rfbench/device/scpi_instrument.hpp` holds what plugins of SCPI instruments on the network share: a table of settings that are one
+command each (`Setting`), their replies, arguments and parameters, the address `<plugin>:<host>[:<port>][?record=<file>]` and the
+discovery of configured addresses. `esr` and `siglent` use it.
+
 ## 6. Frames
 
 ```cpp

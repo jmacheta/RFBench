@@ -31,3 +31,7 @@ add_executable(rfbench_ut_runner ut_runner.cpp)
 target_compile_options(rfbench_ut_runner PRIVATE $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Wno-missing-field-initializers>)
 target_link_libraries(rfbench_ut_runner PRIVATE rfbench_device rfbench_test_support GTest::gtest_main)
 gtest_discover_tests(rfbench_ut_runner)
+
+add_executable(rfbench_ut_scpi_instrument ut_scpi_instrument.cpp)
+target_link_libraries(rfbench_ut_scpi_instrument PRIVATE rfbench_device GTest::gtest_main)
+gtest_discover_tests(rfbench_ut_scpi_instrument)

@@ -139,7 +139,7 @@ EsrDevice::News EsrDevice::take_news() {
       news.values.emplace_back(id, value);
     }
   }
-  std::string text = to_json(schema_now).dump();
+  std::string text = json_text(to_json(schema_now));
   news.schema = text != told_schema;
   told = std::move(now);
   told_schema = std::move(text);

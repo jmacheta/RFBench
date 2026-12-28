@@ -24,16 +24,20 @@ encryption**: do this on a trusted network only.
 
 ## What each instrument needs
 
+🧪 marks instruments RFBench was not tried on yet; the plugin was written from their documentation.
+
 | Instrument | Linux x86_64 | Raspberry Pi | Windows |
 | --- | --- | --- | --- |
-| tinySA, LibreCAL, NanoVNA | nothing | nothing | nothing |
+| tinySA, LibreCAL | nothing | nothing | nothing |
+| 🧪 NanoVNA, LiteVNA | nothing | nothing | nothing |
 | LibreVNA | nothing | nothing | [a driver](#drivers-on-windows) |
 | LimeSDR | nothing | nothing | [a driver](#drivers-on-windows) |
 | LibreSDR, PlutoSDR over USB | nothing | nothing | [a driver](#drivers-on-windows) |
 | LibreSDR, PlutoSDR over the network | nothing | nothing | nothing |
-| RTL-SDR, HackRF, Airspy, bladeRF, USRP | [their packages](#other-sdrs) | the same | [their modules](#other-sdrs) |
+| 🧪 RTL-SDR, HackRF, Airspy, bladeRF, USRP | [their packages](#other-sdrs) | the same | [their modules](#other-sdrs) |
 | R&S FSH | [its address](#rs-fsh) | the same | the same |
-| R&S ESR, ESRP | [its address](#rs-esr-and-esrp) | the same | the same |
+| 🧪 R&S ESR, ESRP | [its address](#rs-esr-and-esrp) | the same | the same |
+| 🧪 Siglent SSA3000X, SVA1000X | [its address](#siglent-ssa3000x-and-sva1000x) | the same | the same |
 | Tektronix RSA | [Tektronix's RSA API](#tektronix-rsa) | not possible: the library exists for x86_64 only | [Tektronix's RSA API](#tektronix-rsa) |
 
 An instrument on a computer it does not run on can still be used from another one: start RFBench on both, with `--bind`
@@ -94,6 +98,12 @@ No driver. The plugin was written from the manual and not yet tried on an instru
 
 ```sh
 rfb serve --address esr:192.168.1.60    # the address set in the instrument
+```
+
+### Siglent SSA3000X and SVA1000X
+
+```sh
+rfb serve --address siglent:192.168.1.70    # System > Interface > LAN on the instrument
 ```
 
 ### Tektronix RSA

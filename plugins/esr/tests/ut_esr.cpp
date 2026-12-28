@@ -113,14 +113,6 @@ protected:
   }
 };
 
-TEST(EsrReplies, AnAddressHasAHostAndPerhapsAPort) {
-  EXPECT_EQ(parse_esr_locator("10.0.0.7").value().port, 5025);
-  EXPECT_EQ(parse_esr_locator("esr.lab:5555").value().port, 5555);
-  for(auto const *const wrong : {"", ":5025", "host:", "host:0", "host:70000", "host:5025x"}) {
-    EXPECT_FALSE(parse_esr_locator(wrong).has_value()) << wrong;
-  }
-}
-
 TEST(EsrReplies, TheModelGivesTheHighestFrequency) {
   EXPECT_EQ(parse_esr_identity("Rohde&Schwarz,ESR-7,101234/007,2.28").value().max_frequency_hz, 7e9);
   EXPECT_EQ(parse_esr_identity("Rohde&Schwarz,ESRP3,101234/003,2.17").value().model, "ESRP3");
@@ -145,6 +137,12 @@ TEST_F(Esr, OpensWithoutChangingTheInstrument) {
   EXPECT_EQ(std::get<double>(read("receiver.frequency")), 1e6);
   EXPECT_EQ(std::get<std::string>(read("unit.power")), "dBµV");
   EXPECT_EQ(std::get<double>(read("ref_level")), 100);
+}
+
+TEST_F(Esr, AReplyMayHoldAnyBytes) {
+  instrument->receiver["CALC:UNIT:POW"] = "DB\xB5V";
+  open();
+  EXPECT_NE(find_parameter(device->schema().parameters, "unit.power"), nullptr);
 }
 
 TEST_F(Esr, RefusesAnInstrumentInAnotherMode) {
