@@ -5,6 +5,8 @@
   import MarkersControls from "./MarkersControls.svelte";
   import MeasureControls from "./MeasureControls.svelte";
   import Measurement from "./Measurement.svelte";
+  import { plannedRun } from "./lib/run";
+  import { isRunStream } from "./lib/views";
   import Panel from "./Panel.svelte";
   import ResponseDialog from "./ResponseDialog.svelte";
   import RecordControls from "./RecordControls.svelte";
@@ -89,7 +91,12 @@
   });
   // What the focused tile shows, until another is picked here.
   const measure = $derived(measureOf(session));
-  const streams = $derived(streamsWithData(session.schema, (source) => (measure.of(`${source}.time`).iq_view?.demod ?? "off") !== "off"));
+  // A result stream holds nothing before a run is chosen.
+  const streams = $derived(
+    streamsWithData(session.schema, (source) => (measure.of(`${source}.time`).iq_view?.demod ?? "off") !== "off").filter(
+      (candidate) => session.runStatus !== null || !isRunStream(session.schema, candidate.id),
+    ),
+  );
   const stream = $derived(streams.some((candidate) => candidate.id === measure.chosen) ? measure.chosen : (streams[0]?.id ?? ""));
   const hasStandards = $derived(measurementsFor(measure.methods, dataKind(session.schema, streams.find((candidate) => candidate.id === stream), "")).some((method) => method.group === "standards"));
   $effect(() => {
@@ -127,6 +134,9 @@
       const fft = chip.id !== "bandwidth" || chip.parameterIds.length > 0 ? [] : spectra.map((entry) => measure.of(entry.id).spectrum?.rbw ?? 0).map((rbw) => (rbw === 0 ? "RBW auto" : `RBW ${formatQuantity(rbw, "Hz", 4)}`));
       const offset = chip.id === "amplitude" && takesOffset ? (measure.of(stream).level_offset ?? 0) : 0;
       return [...(offset === 0 ? [] : [`offset ${numberText(offset)} dB`]), ...fft, ...chipSummary(session.shown!.schema, session.shown!.values, chip)];
+    }
+    if (chip.id === "standards" && session.runPlan !== null) {
+      return [plannedRun(session.runPlan).title];
     }
     const settings = measure.of(stream);
     return chip.id === "traces" ? traceSummary(settings, measure.hidden[stream] ?? [], measure.channels(stream), session.schema?.streams?.find((entry) => entry.id === stream)) : chip.id === "markers" ? markerSummary(settings) : measureSummary(measure.methods, settings, chip.id === "standards" ? "standards" : "measure");

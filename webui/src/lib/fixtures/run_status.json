@@ -1,0 +1,1824 @@
+[
+ {
+  "device": "sim_1",
+  "run": {
+   "state": "running",
+   "title": "Custom",
+   "profile": {
+    "id": "",
+    "standard": "",
+    "version": "",
+    "test": "Custom",
+    "inputs": [
+     {
+      "id": "carrier",
+      "label": "Carrier",
+      "kind": "number",
+      "unit": "Hz",
+      "default": 100000000.0
+     },
+     {
+      "id": "width",
+      "label": "Channel width",
+      "kind": "number",
+      "unit": "Hz",
+      "default": 200000.0
+     }
+    ],
+    "limits": [
+     {
+      "start": 30000000.0,
+      "stop": 1000000000.0,
+      "from": "zero",
+      "level": -36,
+      "unit": "dBm",
+      "bandwidth": 100000.0,
+      "source": "Table 5"
+     },
+     {
+      "start": {
+       "widths": 2.5,
+       "at_least": 100000
+      },
+      "stop": {
+       "widths": 10
+      },
+      "from": "carrier",
+      "level": -40,
+      "level_stop": -50,
+      "unit": "dBc",
+      "source": "Table 6"
+     }
+    ],
+    "steps": [
+     {
+      "id": "power",
+      "name": "Carrier",
+      "action": "power",
+      "start": 0,
+      "stop": {
+       "widths": 0.5
+      },
+      "from": "carrier",
+      "conditions": {
+       "rbw": 3000,
+       "vbw_ratio": null,
+       "detector": "rms",
+       "trace_mode": "average",
+       "sweeps": 2,
+       "sweep_time": null,
+       "attenuation": null,
+       "ref_level": null
+      }
+     },
+     {
+      "id": "near",
+      "name": "Near",
+      "action": "sweep",
+      "start": {
+       "widths": 2.5,
+       "at_least": 100000
+      },
+      "stop": {
+       "widths": 10
+      },
+      "from": "carrier",
+      "source": "Table 6",
+      "conditions": {
+       "rbw": 1000,
+       "vbw_ratio": 3,
+       "detector": "peak",
+       "trace_mode": "max_hold",
+       "sweeps": 3,
+       "sweep_time": null,
+       "attenuation": null,
+       "ref_level": null
+      }
+     },
+     {
+      "id": "low",
+      "name": "",
+      "action": "sweep",
+      "start": 30000000.0,
+      "stop": 80000000.0,
+      "from": "zero",
+      "source": "Table 22",
+      "conditions": {
+       "rbw": 100000.0,
+       "vbw_ratio": 3,
+       "detector": "peak",
+       "trace_mode": "max_hold",
+       "sweeps": 2,
+       "sweep_time": null,
+       "attenuation": null,
+       "ref_level": null
+      }
+     },
+     {
+      "id": "high",
+      "name": "",
+      "action": "sweep",
+      "start": 150000000.0,
+      "stop": 350000000.0,
+      "from": "zero",
+      "source": "Table 22",
+      "conditions": {
+       "rbw": 100000.0,
+       "vbw_ratio": 3,
+       "detector": "peak",
+       "trace_mode": "max_hold",
+       "sweeps": 10,
+       "sweep_time": null,
+       "attenuation": null,
+       "ref_level": null
+      }
+     },
+     {
+      "id": "final",
+      "name": "Final",
+      "action": "remeasure",
+      "within": 6,
+      "conditions": {
+       "detector": "rms",
+       "trace_mode": "clear_write",
+       "zero_span": true,
+       "sweep_time": 0.03
+      }
+     }
+    ]
+   },
+   "inputs": {
+    "carrier": 100000000.0,
+    "width": 200000.0
+   },
+   "passed": null,
+   "judged": 0,
+   "total": 3,
+   "seconds_left": null,
+   "problem": "",
+   "unit": "dBm",
+   "steps": [
+    {
+     "id": "power",
+     "name": "Carrier",
+     "windows": [
+      {
+       "start": 99900000.0,
+       "stop": 100100000.0
+      }
+     ],
+     "state": "running",
+     "sweep": 0,
+     "sweeps": 2,
+     "passed": null,
+     "margin": null,
+     "at": null,
+     "used": {},
+     "warnings": []
+    },
+    {
+     "id": "near",
+     "name": "Near",
+     "windows": [
+      {
+       "start": 98000000.0,
+       "stop": 99500000.0
+      },
+      {
+       "start": 100500000.0,
+       "stop": 102000000.0
+      }
+     ],
+     "state": "waiting",
+     "sweep": 0,
+     "sweeps": 3,
+     "passed": null,
+     "margin": null,
+     "at": null,
+     "used": {},
+     "warnings": []
+    },
+    {
+     "id": "low",
+     "name": "30–80 MHz",
+     "windows": [
+      {
+       "start": 30000000.0,
+       "stop": 80000000.0
+      }
+     ],
+     "state": "waiting",
+     "sweep": 0,
+     "sweeps": 2,
+     "passed": null,
+     "margin": null,
+     "at": null,
+     "used": {},
+     "warnings": []
+    },
+    {
+     "id": "high",
+     "name": "150–350 MHz",
+     "windows": [
+      {
+       "start": 150000000.0,
+       "stop": 350000000.0
+      }
+     ],
+     "state": "waiting",
+     "sweep": 0,
+     "sweeps": 10,
+     "passed": null,
+     "margin": null,
+     "at": null,
+     "used": {},
+     "warnings": []
+    },
+    {
+     "id": "final",
+     "name": "Final",
+     "windows": [],
+     "state": "waiting",
+     "sweep": 0,
+     "sweeps": 0,
+     "passed": null,
+     "margin": null,
+     "at": null,
+     "used": {},
+     "warnings": []
+    }
+   ],
+   "limits": [
+    {
+     "from": 30000000.0,
+     "to": 80000000.0,
+     "y": -36,
+     "y2": -36,
+     "step": "low"
+    },
+    {
+     "from": 150000000.0,
+     "to": 350000000.0,
+     "y": -36,
+     "y2": -36,
+     "step": "high"
+    }
+   ],
+   "emissions": [],
+   "warnings": []
+  }
+ },
+ {
+  "device": "sim_1",
+  "run": {
+   "state": "running",
+   "title": "Custom",
+   "profile": {
+    "id": "",
+    "standard": "",
+    "version": "",
+    "test": "Custom",
+    "inputs": [
+     {
+      "id": "carrier",
+      "label": "Carrier",
+      "kind": "number",
+      "unit": "Hz",
+      "default": 100000000.0
+     },
+     {
+      "id": "width",
+      "label": "Channel width",
+      "kind": "number",
+      "unit": "Hz",
+      "default": 200000.0
+     }
+    ],
+    "limits": [
+     {
+      "start": 30000000.0,
+      "stop": 1000000000.0,
+      "from": "zero",
+      "level": -36,
+      "unit": "dBm",
+      "bandwidth": 100000.0,
+      "source": "Table 5"
+     },
+     {
+      "start": {
+       "widths": 2.5,
+       "at_least": 100000
+      },
+      "stop": {
+       "widths": 10
+      },
+      "from": "carrier",
+      "level": -40,
+      "level_stop": -50,
+      "unit": "dBc",
+      "source": "Table 6"
+     }
+    ],
+    "steps": [
+     {
+      "id": "power",
+      "name": "Carrier",
+      "action": "power",
+      "start": 0,
+      "stop": {
+       "widths": 0.5
+      },
+      "from": "carrier",
+      "conditions": {
+       "rbw": 3000,
+       "vbw_ratio": null,
+       "detector": "rms",
+       "trace_mode": "average",
+       "sweeps": 2,
+       "sweep_time": null,
+       "attenuation": null,
+       "ref_level": null
+      }
+     },
+     {
+      "id": "near",
+      "name": "Near",
+      "action": "sweep",
+      "start": {
+       "widths": 2.5,
+       "at_least": 100000
+      },
+      "stop": {
+       "widths": 10
+      },
+      "from": "carrier",
+      "source": "Table 6",
+      "conditions": {
+       "rbw": 1000,
+       "vbw_ratio": 3,
+       "detector": "peak",
+       "trace_mode": "max_hold",
+       "sweeps": 3,
+       "sweep_time": null,
+       "attenuation": null,
+       "ref_level": null
+      }
+     },
+     {
+      "id": "low",
+      "name": "",
+      "action": "sweep",
+      "start": 30000000.0,
+      "stop": 80000000.0,
+      "from": "zero",
+      "source": "Table 22",
+      "conditions": {
+       "rbw": 100000.0,
+       "vbw_ratio": 3,
+       "detector": "peak",
+       "trace_mode": "max_hold",
+       "sweeps": 2,
+       "sweep_time": null,
+       "attenuation": null,
+       "ref_level": null
+      }
+     },
+     {
+      "id": "high",
+      "name": "",
+      "action": "sweep",
+      "start": 150000000.0,
+      "stop": 350000000.0,
+      "from": "zero",
+      "source": "Table 22",
+      "conditions": {
+       "rbw": 100000.0,
+       "vbw_ratio": 3,
+       "detector": "peak",
+       "trace_mode": "max_hold",
+       "sweeps": 10,
+       "sweep_time": null,
+       "attenuation": null,
+       "ref_level": null
+      }
+     },
+     {
+      "id": "final",
+      "name": "Final",
+      "action": "remeasure",
+      "within": 6,
+      "conditions": {
+       "detector": "rms",
+       "trace_mode": "clear_write",
+       "zero_span": true,
+       "sweep_time": 0.03
+      }
+     }
+    ]
+   },
+   "inputs": {
+    "carrier": 100000000.0,
+    "width": 200000.0
+   },
+   "passed": null,
+   "judged": 2,
+   "total": 3,
+   "seconds_left": 12,
+   "problem": "",
+   "unit": "dBm",
+   "steps": [
+    {
+     "id": "power",
+     "name": "Carrier",
+     "windows": [
+      {
+       "start": 99900000.0,
+       "stop": 100100000.0
+      }
+     ],
+     "state": "measured",
+     "sweep": 2,
+     "sweeps": 2,
+     "passed": null,
+     "margin": null,
+     "at": null,
+     "used": {
+      "rbw": 3000,
+      "vbw": 9000,
+      "detector": "rms",
+      "trace_mode": "average",
+      "ref_level": -20.0
+     },
+     "warnings": [],
+     "value": -40.0
+    },
+    {
+     "id": "near",
+     "name": "Near",
+     "windows": [
+      {
+       "start": 98000000.0,
+       "stop": 99500000.0
+      },
+      {
+       "start": 100500000.0,
+       "stop": 102000000.0
+      }
+     ],
+     "state": "measured",
+     "sweep": 3,
+     "sweeps": 3,
+     "passed": true,
+     "margin": 16.0,
+     "at": 99200000.0,
+     "used": {
+      "rbw": 1000,
+      "vbw": 3000,
+      "detector": "peak",
+      "trace_mode": "max_hold",
+      "ref_level": -20.0
+     },
+     "warnings": []
+    },
+    {
+     "id": "low",
+     "name": "30–80 MHz",
+     "windows": [
+      {
+       "start": 30000000.0,
+       "stop": 80000000.0
+      }
+     ],
+     "state": "measured",
+     "sweep": 2,
+     "sweeps": 2,
+     "passed": true,
+     "margin": 31.2,
+     "at": 55000000.0,
+     "used": {
+      "rbw": 100000,
+      "vbw": 300000,
+      "detector": "peak",
+      "trace_mode": "max_hold",
+      "ref_level": -20.0
+     },
+     "warnings": []
+    },
+    {
+     "id": "high",
+     "name": "150–350 MHz",
+     "windows": [
+      {
+       "start": 150000000.0,
+       "stop": 350000000.0
+      }
+     ],
+     "state": "running",
+     "sweep": 4,
+     "sweeps": 10,
+     "passed": null,
+     "margin": -8.0,
+     "at": 200000000.0,
+     "used": {
+      "rbw": 100000,
+      "vbw": 300000,
+      "detector": "peak",
+      "trace_mode": "max_hold",
+      "ref_level": -20.0
+     },
+     "warnings": [
+      "noise less than 12 dB below the limit"
+     ]
+    },
+    {
+     "id": "final",
+     "name": "Final",
+     "windows": [],
+     "state": "waiting",
+     "sweep": 0,
+     "sweeps": 0,
+     "passed": null,
+     "margin": null,
+     "at": null,
+     "used": {},
+     "warnings": []
+    }
+   ],
+   "limits": [
+    {
+     "from": 98000000.0,
+     "to": 99500000.0,
+     "y": -90,
+     "y2": -80,
+     "step": "near"
+    },
+    {
+     "from": 100500000.0,
+     "to": 102000000.0,
+     "y": -80,
+     "y2": -90,
+     "step": "near"
+    },
+    {
+     "from": 30000000.0,
+     "to": 80000000.0,
+     "y": -36,
+     "y2": -36,
+     "step": "low"
+    },
+    {
+     "from": 150000000.0,
+     "to": 350000000.0,
+     "y": -36,
+     "y2": -36,
+     "step": "high"
+    }
+   ],
+   "emissions": [
+    {
+     "id": 1,
+     "x": 200000000.0,
+     "level": -28.0,
+     "limit": -36,
+     "margin": -8.0,
+     "step": "high",
+     "stage": "prescan",
+     "harmonic": 2
+    },
+    {
+     "id": 2,
+     "x": 300000000.0,
+     "level": -38.5,
+     "limit": -36,
+     "margin": 2.5,
+     "step": "high",
+     "stage": "prescan",
+     "harmonic": 3
+    }
+   ],
+   "warnings": []
+  }
+ },
+ {
+  "device": "sim_1",
+  "run": {
+   "state": "stopped",
+   "title": "Custom",
+   "profile": {
+    "id": "",
+    "standard": "",
+    "version": "",
+    "test": "Custom",
+    "inputs": [
+     {
+      "id": "carrier",
+      "label": "Carrier",
+      "kind": "number",
+      "unit": "Hz",
+      "default": 100000000.0
+     },
+     {
+      "id": "width",
+      "label": "Channel width",
+      "kind": "number",
+      "unit": "Hz",
+      "default": 200000.0
+     }
+    ],
+    "limits": [
+     {
+      "start": 30000000.0,
+      "stop": 1000000000.0,
+      "from": "zero",
+      "level": -36,
+      "unit": "dBm",
+      "bandwidth": 100000.0,
+      "source": "Table 5"
+     },
+     {
+      "start": {
+       "widths": 2.5,
+       "at_least": 100000
+      },
+      "stop": {
+       "widths": 10
+      },
+      "from": "carrier",
+      "level": -40,
+      "level_stop": -50,
+      "unit": "dBc",
+      "source": "Table 6"
+     }
+    ],
+    "steps": [
+     {
+      "id": "power",
+      "name": "Carrier",
+      "action": "power",
+      "start": 0,
+      "stop": {
+       "widths": 0.5
+      },
+      "from": "carrier",
+      "conditions": {
+       "rbw": 3000,
+       "vbw_ratio": null,
+       "detector": "rms",
+       "trace_mode": "average",
+       "sweeps": 2,
+       "sweep_time": null,
+       "attenuation": null,
+       "ref_level": null
+      }
+     },
+     {
+      "id": "near",
+      "name": "Near",
+      "action": "sweep",
+      "start": {
+       "widths": 2.5,
+       "at_least": 100000
+      },
+      "stop": {
+       "widths": 10
+      },
+      "from": "carrier",
+      "source": "Table 6",
+      "conditions": {
+       "rbw": 1000,
+       "vbw_ratio": 3,
+       "detector": "peak",
+       "trace_mode": "max_hold",
+       "sweeps": 3,
+       "sweep_time": null,
+       "attenuation": null,
+       "ref_level": null
+      }
+     },
+     {
+      "id": "low",
+      "name": "",
+      "action": "sweep",
+      "start": 30000000.0,
+      "stop": 80000000.0,
+      "from": "zero",
+      "source": "Table 22",
+      "conditions": {
+       "rbw": 100000.0,
+       "vbw_ratio": 3,
+       "detector": "peak",
+       "trace_mode": "max_hold",
+       "sweeps": 2,
+       "sweep_time": null,
+       "attenuation": null,
+       "ref_level": null
+      }
+     },
+     {
+      "id": "high",
+      "name": "",
+      "action": "sweep",
+      "start": 150000000.0,
+      "stop": 350000000.0,
+      "from": "zero",
+      "source": "Table 22",
+      "conditions": {
+       "rbw": 100000.0,
+       "vbw_ratio": 3,
+       "detector": "peak",
+       "trace_mode": "max_hold",
+       "sweeps": 10,
+       "sweep_time": null,
+       "attenuation": null,
+       "ref_level": null
+      }
+     },
+     {
+      "id": "final",
+      "name": "Final",
+      "action": "remeasure",
+      "within": 6,
+      "conditions": {
+       "detector": "rms",
+       "trace_mode": "clear_write",
+       "zero_span": true,
+       "sweep_time": 0.03
+      }
+     }
+    ]
+   },
+   "inputs": {
+    "carrier": 100000000.0,
+    "width": 200000.0
+   },
+   "passed": null,
+   "judged": 2,
+   "total": 3,
+   "seconds_left": null,
+   "problem": "",
+   "unit": "dBm",
+   "steps": [
+    {
+     "id": "power",
+     "name": "Carrier",
+     "windows": [
+      {
+       "start": 99900000.0,
+       "stop": 100100000.0
+      }
+     ],
+     "state": "measured",
+     "sweep": 2,
+     "sweeps": 2,
+     "passed": null,
+     "margin": null,
+     "at": null,
+     "used": {
+      "rbw": 3000,
+      "vbw": 9000,
+      "detector": "rms",
+      "trace_mode": "average",
+      "ref_level": -20.0
+     },
+     "warnings": [],
+     "value": -40.0
+    },
+    {
+     "id": "near",
+     "name": "Near",
+     "windows": [
+      {
+       "start": 98000000.0,
+       "stop": 99500000.0
+      },
+      {
+       "start": 100500000.0,
+       "stop": 102000000.0
+      }
+     ],
+     "state": "measured",
+     "sweep": 3,
+     "sweeps": 3,
+     "passed": true,
+     "margin": 16.0,
+     "at": 99200000.0,
+     "used": {
+      "rbw": 1000,
+      "vbw": 3000,
+      "detector": "peak",
+      "trace_mode": "max_hold",
+      "ref_level": -20.0
+     },
+     "warnings": []
+    },
+    {
+     "id": "low",
+     "name": "30–80 MHz",
+     "windows": [
+      {
+       "start": 30000000.0,
+       "stop": 80000000.0
+      }
+     ],
+     "state": "measured",
+     "sweep": 2,
+     "sweeps": 2,
+     "passed": true,
+     "margin": 31.2,
+     "at": 55000000.0,
+     "used": {
+      "rbw": 100000,
+      "vbw": 300000,
+      "detector": "peak",
+      "trace_mode": "max_hold",
+      "ref_level": -20.0
+     },
+     "warnings": []
+    },
+    {
+     "id": "high",
+     "name": "150–350 MHz",
+     "windows": [
+      {
+       "start": 150000000.0,
+       "stop": 350000000.0
+      }
+     ],
+     "state": "waiting",
+     "sweep": 0,
+     "sweeps": 10,
+     "passed": null,
+     "margin": null,
+     "at": null,
+     "used": {},
+     "warnings": []
+    },
+    {
+     "id": "final",
+     "name": "Final",
+     "windows": [],
+     "state": "waiting",
+     "sweep": 0,
+     "sweeps": 0,
+     "passed": null,
+     "margin": null,
+     "at": null,
+     "used": {},
+     "warnings": []
+    }
+   ],
+   "limits": [
+    {
+     "from": 98000000.0,
+     "to": 99500000.0,
+     "y": -90,
+     "y2": -80,
+     "step": "near"
+    },
+    {
+     "from": 100500000.0,
+     "to": 102000000.0,
+     "y": -80,
+     "y2": -90,
+     "step": "near"
+    },
+    {
+     "from": 30000000.0,
+     "to": 80000000.0,
+     "y": -36,
+     "y2": -36,
+     "step": "low"
+    },
+    {
+     "from": 150000000.0,
+     "to": 350000000.0,
+     "y": -36,
+     "y2": -36,
+     "step": "high"
+    }
+   ],
+   "emissions": [],
+   "warnings": []
+  }
+ },
+ {
+  "device": "sim_1",
+  "run": {
+   "state": "done",
+   "title": "Custom",
+   "profile": {
+    "id": "",
+    "standard": "",
+    "version": "",
+    "test": "Custom",
+    "inputs": [
+     {
+      "id": "carrier",
+      "label": "Carrier",
+      "kind": "number",
+      "unit": "Hz",
+      "default": 100000000.0
+     },
+     {
+      "id": "width",
+      "label": "Channel width",
+      "kind": "number",
+      "unit": "Hz",
+      "default": 200000.0
+     }
+    ],
+    "limits": [
+     {
+      "start": 30000000.0,
+      "stop": 1000000000.0,
+      "from": "zero",
+      "level": -36,
+      "unit": "dBm",
+      "bandwidth": 100000.0,
+      "source": "Table 5"
+     },
+     {
+      "start": {
+       "widths": 2.5,
+       "at_least": 100000
+      },
+      "stop": {
+       "widths": 10
+      },
+      "from": "carrier",
+      "level": -40,
+      "level_stop": -50,
+      "unit": "dBc",
+      "source": "Table 6"
+     }
+    ],
+    "steps": [
+     {
+      "id": "power",
+      "name": "Carrier",
+      "action": "power",
+      "start": 0,
+      "stop": {
+       "widths": 0.5
+      },
+      "from": "carrier",
+      "conditions": {
+       "rbw": 3000,
+       "vbw_ratio": null,
+       "detector": "rms",
+       "trace_mode": "average",
+       "sweeps": 2,
+       "sweep_time": null,
+       "attenuation": null,
+       "ref_level": null
+      }
+     },
+     {
+      "id": "near",
+      "name": "Near",
+      "action": "sweep",
+      "start": {
+       "widths": 2.5,
+       "at_least": 100000
+      },
+      "stop": {
+       "widths": 10
+      },
+      "from": "carrier",
+      "source": "Table 6",
+      "conditions": {
+       "rbw": 1000,
+       "vbw_ratio": 3,
+       "detector": "peak",
+       "trace_mode": "max_hold",
+       "sweeps": 3,
+       "sweep_time": null,
+       "attenuation": null,
+       "ref_level": null
+      }
+     },
+     {
+      "id": "low",
+      "name": "",
+      "action": "sweep",
+      "start": 30000000.0,
+      "stop": 80000000.0,
+      "from": "zero",
+      "source": "Table 22",
+      "conditions": {
+       "rbw": 100000.0,
+       "vbw_ratio": 3,
+       "detector": "peak",
+       "trace_mode": "max_hold",
+       "sweeps": 2,
+       "sweep_time": null,
+       "attenuation": null,
+       "ref_level": null
+      }
+     },
+     {
+      "id": "high",
+      "name": "",
+      "action": "sweep",
+      "start": 150000000.0,
+      "stop": 350000000.0,
+      "from": "zero",
+      "source": "Table 22",
+      "conditions": {
+       "rbw": 100000.0,
+       "vbw_ratio": 3,
+       "detector": "peak",
+       "trace_mode": "max_hold",
+       "sweeps": 10,
+       "sweep_time": null,
+       "attenuation": null,
+       "ref_level": null
+      }
+     },
+     {
+      "id": "final",
+      "name": "Final",
+      "action": "remeasure",
+      "within": 6,
+      "conditions": {
+       "detector": "rms",
+       "trace_mode": "clear_write",
+       "zero_span": true,
+       "sweep_time": 0.03
+      }
+     }
+    ]
+   },
+   "inputs": {
+    "carrier": 100000000.0,
+    "width": 200000.0
+   },
+   "passed": false,
+   "judged": 3,
+   "total": 3,
+   "seconds_left": 0,
+   "problem": "",
+   "unit": "dBm",
+   "steps": [
+    {
+     "id": "power",
+     "name": "Carrier",
+     "windows": [
+      {
+       "start": 99900000.0,
+       "stop": 100100000.0
+      }
+     ],
+     "state": "measured",
+     "sweep": 2,
+     "sweeps": 2,
+     "passed": null,
+     "margin": null,
+     "at": null,
+     "used": {
+      "rbw": 3000,
+      "vbw": 9000,
+      "detector": "rms",
+      "trace_mode": "average",
+      "ref_level": -20.0
+     },
+     "warnings": [],
+     "value": -40.0
+    },
+    {
+     "id": "near",
+     "name": "Near",
+     "windows": [
+      {
+       "start": 98000000.0,
+       "stop": 99500000.0
+      },
+      {
+       "start": 100500000.0,
+       "stop": 102000000.0
+      }
+     ],
+     "state": "measured",
+     "sweep": 3,
+     "sweeps": 3,
+     "passed": true,
+     "margin": 16.0,
+     "at": 99200000.0,
+     "used": {
+      "rbw": 1000,
+      "vbw": 3000,
+      "detector": "peak",
+      "trace_mode": "max_hold",
+      "ref_level": -20.0
+     },
+     "warnings": []
+    },
+    {
+     "id": "low",
+     "name": "30–80 MHz",
+     "windows": [
+      {
+       "start": 30000000.0,
+       "stop": 80000000.0
+      }
+     ],
+     "state": "measured",
+     "sweep": 2,
+     "sweeps": 2,
+     "passed": true,
+     "margin": 31.2,
+     "at": 55000000.0,
+     "used": {
+      "rbw": 100000,
+      "vbw": 300000,
+      "detector": "peak",
+      "trace_mode": "max_hold",
+      "ref_level": -20.0
+     },
+     "warnings": []
+    },
+    {
+     "id": "high",
+     "name": "150–350 MHz",
+     "windows": [
+      {
+       "start": 150000000.0,
+       "stop": 350000000.0
+      }
+     ],
+     "state": "measured",
+     "sweep": 10,
+     "sweeps": 10,
+     "passed": false,
+     "margin": -7.98,
+     "at": 200000000.0,
+     "used": {
+      "rbw": 100000,
+      "vbw": 300000,
+      "detector": "peak",
+      "trace_mode": "max_hold",
+      "ref_level": -20.0
+     },
+     "warnings": []
+    },
+    {
+     "id": "final",
+     "name": "Final",
+     "windows": [],
+     "state": "measured",
+     "sweep": 2,
+     "sweeps": 2,
+     "passed": false,
+     "margin": -7.98,
+     "at": 200000000.0,
+     "used": {
+      "rbw": 100000,
+      "vbw": 300000,
+      "detector": "rms",
+      "trace_mode": "clear_write",
+      "ref_level": -20.0
+     },
+     "warnings": []
+    }
+   ],
+   "limits": [
+    {
+     "from": 98000000.0,
+     "to": 99500000.0,
+     "y": -90,
+     "y2": -80,
+     "step": "near"
+    },
+    {
+     "from": 100500000.0,
+     "to": 102000000.0,
+     "y": -80,
+     "y2": -90,
+     "step": "near"
+    },
+    {
+     "from": 30000000.0,
+     "to": 80000000.0,
+     "y": -36,
+     "y2": -36,
+     "step": "low"
+    },
+    {
+     "from": 150000000.0,
+     "to": 350000000.0,
+     "y": -36,
+     "y2": -36,
+     "step": "high"
+    }
+   ],
+   "emissions": [
+    {
+     "id": 1,
+     "x": 200000000.0,
+     "level": -28.02,
+     "limit": -36,
+     "margin": -7.98,
+     "step": "high",
+     "stage": "final",
+     "harmonic": 2
+    },
+    {
+     "id": 2,
+     "x": 300000000.0,
+     "level": -41.2,
+     "limit": -36,
+     "margin": 5.2,
+     "step": "high",
+     "stage": "final",
+     "harmonic": 3
+    }
+   ],
+   "warnings": []
+  }
+ },
+ {
+  "device": "sim_1",
+  "run": {
+   "state": "done",
+   "title": "Custom",
+   "profile": {
+    "id": "",
+    "standard": "",
+    "version": "",
+    "test": "Custom",
+    "inputs": [
+     {
+      "id": "carrier",
+      "label": "Carrier",
+      "kind": "number",
+      "unit": "Hz",
+      "default": 100000000.0
+     },
+     {
+      "id": "width",
+      "label": "Channel width",
+      "kind": "number",
+      "unit": "Hz",
+      "default": 200000.0
+     }
+    ],
+    "limits": [
+     {
+      "start": 30000000.0,
+      "stop": 1000000000.0,
+      "from": "zero",
+      "level": -36,
+      "unit": "dBm",
+      "bandwidth": 100000.0,
+      "source": "Table 5"
+     },
+     {
+      "start": {
+       "widths": 2.5,
+       "at_least": 100000
+      },
+      "stop": {
+       "widths": 10
+      },
+      "from": "carrier",
+      "level": -40,
+      "level_stop": -50,
+      "unit": "dBc",
+      "source": "Table 6"
+     }
+    ],
+    "steps": [
+     {
+      "id": "power",
+      "name": "Carrier",
+      "action": "power",
+      "start": 0,
+      "stop": {
+       "widths": 0.5
+      },
+      "from": "carrier",
+      "conditions": {
+       "rbw": 3000,
+       "vbw_ratio": null,
+       "detector": "rms",
+       "trace_mode": "average",
+       "sweeps": 2,
+       "sweep_time": null,
+       "attenuation": null,
+       "ref_level": null
+      }
+     },
+     {
+      "id": "near",
+      "name": "Near",
+      "action": "sweep",
+      "start": {
+       "widths": 2.5,
+       "at_least": 100000
+      },
+      "stop": {
+       "widths": 10
+      },
+      "from": "carrier",
+      "source": "Table 6",
+      "conditions": {
+       "rbw": 1000,
+       "vbw_ratio": 3,
+       "detector": "peak",
+       "trace_mode": "max_hold",
+       "sweeps": 3,
+       "sweep_time": null,
+       "attenuation": null,
+       "ref_level": null
+      }
+     },
+     {
+      "id": "low",
+      "name": "",
+      "action": "sweep",
+      "start": 30000000.0,
+      "stop": 80000000.0,
+      "from": "zero",
+      "source": "Table 22",
+      "conditions": {
+       "rbw": 100000.0,
+       "vbw_ratio": 3,
+       "detector": "peak",
+       "trace_mode": "max_hold",
+       "sweeps": 2,
+       "sweep_time": null,
+       "attenuation": null,
+       "ref_level": null
+      }
+     },
+     {
+      "id": "high",
+      "name": "",
+      "action": "sweep",
+      "start": 150000000.0,
+      "stop": 350000000.0,
+      "from": "zero",
+      "source": "Table 22",
+      "conditions": {
+       "rbw": 100000.0,
+       "vbw_ratio": 3,
+       "detector": "peak",
+       "trace_mode": "max_hold",
+       "sweeps": 10,
+       "sweep_time": null,
+       "attenuation": null,
+       "ref_level": null
+      }
+     },
+     {
+      "id": "final",
+      "name": "Final",
+      "action": "remeasure",
+      "within": 6,
+      "conditions": {
+       "detector": "rms",
+       "trace_mode": "clear_write",
+       "zero_span": true,
+       "sweep_time": 0.03
+      }
+     }
+    ]
+   },
+   "inputs": {
+    "carrier": 100000000.0,
+    "width": 200000.0
+   },
+   "passed": true,
+   "judged": 2,
+   "total": 3,
+   "seconds_left": 0,
+   "problem": "",
+   "unit": "dBm",
+   "steps": [
+    {
+     "id": "power",
+     "name": "Carrier",
+     "windows": [
+      {
+       "start": 99900000.0,
+       "stop": 100100000.0
+      }
+     ],
+     "state": "measured",
+     "sweep": 2,
+     "sweeps": 2,
+     "passed": null,
+     "margin": null,
+     "at": null,
+     "used": {
+      "rbw": 3000,
+      "vbw": 9000,
+      "detector": "rms",
+      "trace_mode": "average",
+      "ref_level": -20.0
+     },
+     "warnings": [],
+     "value": -40.0
+    },
+    {
+     "id": "near",
+     "name": "Near",
+     "windows": [
+      {
+       "start": 98000000.0,
+       "stop": 99500000.0
+      },
+      {
+       "start": 100500000.0,
+       "stop": 102000000.0
+      }
+     ],
+     "state": "measured",
+     "sweep": 3,
+     "sweeps": 3,
+     "passed": true,
+     "margin": 16.0,
+     "at": 99200000.0,
+     "used": {
+      "rbw": 1000,
+      "vbw": 3000,
+      "detector": "peak",
+      "trace_mode": "max_hold",
+      "ref_level": -20.0
+     },
+     "warnings": []
+    },
+    {
+     "id": "low",
+     "name": "30–80 MHz",
+     "windows": [
+      {
+       "start": 30000000.0,
+       "stop": 80000000.0
+      }
+     ],
+     "state": "measured",
+     "sweep": 2,
+     "sweeps": 2,
+     "passed": true,
+     "margin": 31.2,
+     "at": 55000000.0,
+     "used": {
+      "rbw": 100000,
+      "vbw": 300000,
+      "detector": "peak",
+      "trace_mode": "max_hold",
+      "ref_level": -20.0
+     },
+     "warnings": []
+    },
+    {
+     "id": "high",
+     "name": "150–350 MHz",
+     "windows": [
+      {
+       "start": 150000000.0,
+       "stop": 350000000.0
+      }
+     ],
+     "state": "off",
+     "sweep": 0,
+     "sweeps": 0,
+     "passed": null,
+     "margin": null,
+     "at": null,
+     "used": {},
+     "warnings": []
+    },
+    {
+     "id": "final",
+     "name": "Final",
+     "windows": [],
+     "state": "measured",
+     "sweep": 0,
+     "sweeps": 0,
+     "passed": null,
+     "margin": null,
+     "at": null,
+     "used": {},
+     "warnings": []
+    }
+   ],
+   "limits": [
+    {
+     "from": 98000000.0,
+     "to": 99500000.0,
+     "y": -90,
+     "y2": -80,
+     "step": "near"
+    },
+    {
+     "from": 100500000.0,
+     "to": 102000000.0,
+     "y": -80,
+     "y2": -90,
+     "step": "near"
+    },
+    {
+     "from": 30000000.0,
+     "to": 80000000.0,
+     "y": -36,
+     "y2": -36,
+     "step": "low"
+    }
+   ],
+   "emissions": [],
+   "warnings": []
+  }
+ },
+ {
+  "device": "sim_1",
+  "run": {
+   "state": "failed",
+   "title": "Custom",
+   "profile": {
+    "id": "",
+    "standard": "",
+    "version": "",
+    "test": "Custom",
+    "inputs": [
+     {
+      "id": "carrier",
+      "label": "Carrier",
+      "kind": "number",
+      "unit": "Hz",
+      "default": 100000000.0
+     },
+     {
+      "id": "width",
+      "label": "Channel width",
+      "kind": "number",
+      "unit": "Hz",
+      "default": 200000.0
+     }
+    ],
+    "limits": [
+     {
+      "start": 30000000.0,
+      "stop": 1000000000.0,
+      "from": "zero",
+      "level": -36,
+      "unit": "dBm",
+      "bandwidth": 100000.0,
+      "source": "Table 5"
+     },
+     {
+      "start": {
+       "widths": 2.5,
+       "at_least": 100000
+      },
+      "stop": {
+       "widths": 10
+      },
+      "from": "carrier",
+      "level": -40,
+      "level_stop": -50,
+      "unit": "dBc",
+      "source": "Table 6"
+     }
+    ],
+    "steps": [
+     {
+      "id": "power",
+      "name": "Carrier",
+      "action": "power",
+      "start": 0,
+      "stop": {
+       "widths": 0.5
+      },
+      "from": "carrier",
+      "conditions": {
+       "rbw": 3000,
+       "vbw_ratio": null,
+       "detector": "rms",
+       "trace_mode": "average",
+       "sweeps": 2,
+       "sweep_time": null,
+       "attenuation": null,
+       "ref_level": null
+      }
+     },
+     {
+      "id": "near",
+      "name": "Near",
+      "action": "sweep",
+      "start": {
+       "widths": 2.5,
+       "at_least": 100000
+      },
+      "stop": {
+       "widths": 10
+      },
+      "from": "carrier",
+      "source": "Table 6",
+      "conditions": {
+       "rbw": 1000,
+       "vbw_ratio": 3,
+       "detector": "peak",
+       "trace_mode": "max_hold",
+       "sweeps": 3,
+       "sweep_time": null,
+       "attenuation": null,
+       "ref_level": null
+      }
+     },
+     {
+      "id": "low",
+      "name": "",
+      "action": "sweep",
+      "start": 30000000.0,
+      "stop": 80000000.0,
+      "from": "zero",
+      "source": "Table 22",
+      "conditions": {
+       "rbw": 100000.0,
+       "vbw_ratio": 3,
+       "detector": "peak",
+       "trace_mode": "max_hold",
+       "sweeps": 2,
+       "sweep_time": null,
+       "attenuation": null,
+       "ref_level": null
+      }
+     },
+     {
+      "id": "high",
+      "name": "",
+      "action": "sweep",
+      "start": 150000000.0,
+      "stop": 350000000.0,
+      "from": "zero",
+      "source": "Table 22",
+      "conditions": {
+       "rbw": 100000.0,
+       "vbw_ratio": 3,
+       "detector": "peak",
+       "trace_mode": "max_hold",
+       "sweeps": 10,
+       "sweep_time": null,
+       "attenuation": null,
+       "ref_level": null
+      }
+     },
+     {
+      "id": "final",
+      "name": "Final",
+      "action": "remeasure",
+      "within": 6,
+      "conditions": {
+       "detector": "rms",
+       "trace_mode": "clear_write",
+       "zero_span": true,
+       "sweep_time": 0.03
+      }
+     }
+    ]
+   },
+   "inputs": {
+    "carrier": 100000000.0,
+    "width": 200000.0
+   },
+   "passed": null,
+   "judged": 0,
+   "total": 3,
+   "seconds_left": null,
+   "problem": "sim_1 did not take rbw: not writable now",
+   "unit": "dBm",
+   "steps": [
+    {
+     "id": "power",
+     "name": "Carrier",
+     "windows": [
+      {
+       "start": 99900000.0,
+       "stop": 100100000.0
+      }
+     ],
+     "state": "measured",
+     "sweep": 2,
+     "sweeps": 2,
+     "passed": null,
+     "margin": null,
+     "at": null,
+     "used": {
+      "rbw": 3000,
+      "vbw": 9000,
+      "detector": "rms",
+      "trace_mode": "average",
+      "ref_level": -20.0
+     },
+     "warnings": [],
+     "value": -40.0
+    },
+    {
+     "id": "near",
+     "name": "Near",
+     "windows": [
+      {
+       "start": 98000000.0,
+       "stop": 99500000.0
+      },
+      {
+       "start": 100500000.0,
+       "stop": 102000000.0
+      }
+     ],
+     "state": "waiting",
+     "sweep": 0,
+     "sweeps": 3,
+     "passed": null,
+     "margin": null,
+     "at": null,
+     "used": {},
+     "warnings": []
+    },
+    {
+     "id": "low",
+     "name": "30–80 MHz",
+     "windows": [
+      {
+       "start": 30000000.0,
+       "stop": 80000000.0
+      }
+     ],
+     "state": "waiting",
+     "sweep": 0,
+     "sweeps": 2,
+     "passed": null,
+     "margin": null,
+     "at": null,
+     "used": {},
+     "warnings": []
+    },
+    {
+     "id": "high",
+     "name": "150–350 MHz",
+     "windows": [
+      {
+       "start": 150000000.0,
+       "stop": 350000000.0
+      }
+     ],
+     "state": "waiting",
+     "sweep": 0,
+     "sweeps": 10,
+     "passed": null,
+     "margin": null,
+     "at": null,
+     "used": {},
+     "warnings": []
+    },
+    {
+     "id": "final",
+     "name": "Final",
+     "windows": [],
+     "state": "waiting",
+     "sweep": 0,
+     "sweeps": 0,
+     "passed": null,
+     "margin": null,
+     "at": null,
+     "used": {},
+     "warnings": []
+    }
+   ],
+   "limits": [
+    {
+     "from": 98000000.0,
+     "to": 99500000.0,
+     "y": -90,
+     "y2": -80,
+     "step": "near"
+    },
+    {
+     "from": 100500000.0,
+     "to": 102000000.0,
+     "y": -80,
+     "y2": -90,
+     "step": "near"
+    },
+    {
+     "from": 30000000.0,
+     "to": 80000000.0,
+     "y": -36,
+     "y2": -36,
+     "step": "low"
+    },
+    {
+     "from": 150000000.0,
+     "to": 350000000.0,
+     "y": -36,
+     "y2": -36,
+     "step": "high"
+    }
+   ],
+   "emissions": [],
+   "warnings": []
+  }
+ }
+]

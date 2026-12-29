@@ -14,6 +14,7 @@
   import { levelsOfChannel, type Levels, type MenuItem } from "./lib/menu";
   import PlotMenu from "./PlotMenu.svelte";
   import TracePlot from "./TracePlot.svelte";
+  import { resultFrame, resultRange, runArt, runPoints, runSpan, underWay } from "./lib/run";
   import type { Underlay } from "./lib/spectral2d";
   import Divider from "./Divider.svelte";
   import { partSizes } from "./lib/layout";
@@ -24,7 +25,7 @@
   import { channelText, memoryTrace, type ViewPicture } from "./lib/picture";
   import { seriesColor, seriesName } from "./lib/plot";
   import { drawnMemories, drawnTraces, holds, markerTraceNo, mathApplied, memoryDash, memoryName, nameOf, type DrawnMemory } from "./lib/traces";
-  import { channelLabel } from "./lib/views";
+  import { channelLabel, isRunStream } from "./lib/views";
 
   let {
     session,
@@ -47,8 +48,13 @@
   let showProvenance = $state(false);
 
   let frame = $state<DecodedFrame | null>(null);
-  const frameXUnit = $derived(frame?.header.x.unit ?? "");
-  const stale = $derived(isStale(frame?.header.settings_sequence ?? 0, lastWriteSequence));
+  // A stream's run, on its result stream alone.
+  const run = $derived(isRunStream(schema, stream.id) ? session.runStatus : null);
+  // Before the first sweep of a run the last frame is the run's before.
+  const shown = $derived(run === null ? frame : resultFrame(run.unit === "" ? null : frame, run, session.deviceId, stream.id, stream.channels?.[0] ?? "trace[1]"));
+  const frameXUnit = $derived(shown?.header.x.unit ?? "");
+  const stale = $derived(!isRunStream(schema, stream.id) && isStale(frame?.header.settings_sequence ?? 0, lastWriteSequence));
+  let heldLevels: { key: string; range: Range | null } = { key: "", range: null };
   const provenanceText = $derived(frame === null ? "" : plotProvenance(frame.header.provenance, schema));
   const limitCorner = $derived(worstLimit(measureOfFrame(frame)?.limits));
   const measurementCorner = $derived(headlineOf(measurementOf(measureOfFrame(frame)), frameStep(frame)));
@@ -66,8 +72,8 @@
   const firstChannel = $derived(channels[0] ?? "");
 
   const byTag = (tag: string) => (schema.parameters ?? []).filter((parameter) => parameter.tag === tag);
-  const logFrequency = $derived(typeof settings.log_x === "boolean" ? settings.log_x : byTag("receiver.scan").some((parameter) => parameter.log_scale === true));
-  const canLog = $derived(frameXUnit === "Hz" && (frame?.header.x.points?.[0] ?? frame?.header.x.start ?? 0) > 0);
+  const logFrequency = $derived(typeof settings.log_x === "boolean" ? settings.log_x : isRunStream(schema, stream.id) || byTag("receiver.scan").some((parameter) => parameter.log_scale === true));
+  const canLog = $derived(frameXUnit === "Hz" && (shown?.header.x.points?.[0] ?? shown?.header.x.start ?? 0) > 0);
   const peakTables = $derived(
     byTag("receiver.peaks").flatMap((parameter) => {
       const table = values[parameter.id] as unknown as TableValue | null | undefined;
@@ -91,7 +97,7 @@
   });
 
   $effect(() => {
-    const current = frame;
+    const current = shown;
     if (current === null) {
       units = [];
       memoryNotes = [];
@@ -113,7 +119,8 @@
     const markerSettings = traceSettings.markers;
     const xs = axisValues(current.header.x);
     // A split plot draws it only at the trace the measurement reads: the lowest-numbered one not blank.
-    const art = artOf(measurementOf(header));
+    const art = run === null ? artOf(measurementOf(header)) : runArt(run);
+    const marks = run === null ? null : runPoints(run);
     const firstTrace = header?.traces[0]?.id;
     const displayLine = applies.display_line.includes(dataKind(schema, stream, frameXUnit)) ? measure.displayLines[streamId] : undefined;
     const plotArt = (drawn: boolean): MeasurementArt | null => {
@@ -131,7 +138,7 @@
 
     const logX = canLog && logFrequency ? ("window" as const) : undefined;
     const peaksOn = (lines: typeof live): PlotPoint[] =>
-      frameXUnit !== "Hz" ? [] : tablePoints(peakTables, channels, lines.map((line) => line.source)).map((point) => ({ ...point, x: plotX(point.x, data.xUnit) }));
+      frameXUnit !== "Hz" ? [] : (marks ?? tablePoints(peakTables, channels, lines.map((line) => line.source))).map((point) => ({ ...point, x: plotX(point.x, data.xUnit) }));
 
     const points = (keeps: (readout: Readout, setting: MarkerSetting | undefined, channelIndex: number | null) => boolean): PlotMarker[] =>
       readouts.flatMap((readout) => {
@@ -216,6 +223,13 @@
       if (autoscale) {
         return null;
       }
+      if (run !== null) {
+        // A new run starts over.
+        const key = String(runSpan(run));
+        const held = heldLevels.key === key && run.unit !== "" ? heldLevels.range : null;
+        heldLevels = { key, range: resultRange(held, run, unitData.series.flatMap((series) => Array.from(series.values))) };
+        return heldLevels.range;
+      }
       if (underlay?.axis != null) {
         return underlay.axis;
       }
@@ -233,7 +247,7 @@
 
     const overlayUnit = (): PlotUnit => {
       const unitData: PlotData = { x: data.x, xUnit: data.xUnit, series: [...liveSeries(live), ...memorySeries(drawn), ...limitSeries(() => true)] };
-      return { key: "overlay", data: unitData, axis: axisFor("overlay", unitData, live), markers: points(memoryDrawn), displayLine, art: plotArt(true), memoryNames: names(unitData), xs, readouts, logX, points: peaksOn(live) };
+      return { key: "overlay", noDots: run !== null, data: unitData, axis: axisFor("overlay", unitData, live), markers: points(memoryDrawn), displayLine, art: plotArt(true), memoryNames: names(unitData), xs, readouts, logX, points: peaksOn(live) };
     };
 
     if (layout === "overlay" || live.length === 0) {
@@ -244,6 +258,7 @@
         const unitData: PlotData = { x: data.x, xUnit: data.xUnit, series: [...liveSeries([line]), ...memorySeries(drawn.filter((memory) => memory.id === line.id)), ...limits] };
         return {
           key: `split-${line.id}`,
+          noDots: run !== null,
           trace: line.id,
           data: unitData,
           axis: axisFor(`split-${line.id}`, unitData, [line]),
@@ -261,6 +276,22 @@
       });
     }
     perfDone(counter, begin);
+  });
+
+  // Asked by the step strip.
+  $effect(() => {
+    const window = session.runZoom;
+    if (window === null || run === null || units.length === 0) {
+      return;
+    }
+    const unit = frameToPlotData(shown!)?.xUnit ?? "Hz";
+    // After the plot has taken the units.
+    queueMicrotask(() => {
+      for (const part of Object.values(parts)) {
+        part?.zoomTo(plotX(window.start, unit), plotX(window.stop, unit));
+      }
+    });
+    session.runZoom = null;
   });
 
   /** Fit once keeps the range of the sweep on screen. */
@@ -328,7 +359,7 @@
   }
 
   function picture(): ViewPicture | null {
-    const current = frame;
+    const current = shown;
     if (current === null || units.length === 0) {
       return null;
     }
@@ -370,6 +401,7 @@
         return { row, on: all.find((trace) => trace.index === index)?.name ?? "" };
       }),
       facts: [],
+      run,
     };
   }
 
@@ -407,7 +439,7 @@
         {unit}
         {scheme}
         {underlay}
-        sweeps
+        sweeps={run === null || !underWay(run)}
         {stale}
         streamId={stream.id}
         label={unit.trace === undefined ? streamLabel : `${streamLabel} ${nameOf(unit.trace, traceSettings.traces, channels)}`}
@@ -431,7 +463,7 @@
     {/each}
   </div>
   <PlotMenu bind:this={menu} {session} streamId={stream.id} />
-  <TraceReadout {frame} {schema} memories={memoryNotes} name={(id) => nameOf(id, traceSettings.traces, channels)} />
+  <TraceReadout frame={shown} {schema} memories={memoryNotes} name={(id) => nameOf(id, traceSettings.traces, channels)} />
   {#if showProvenance}
     <p class="provenance">{provenanceText}</p>
   {/if}

@@ -20,7 +20,7 @@ export interface DefaultSpec {
 export interface Field extends DefaultSpec {
   id: string;
   label: string;
-  kind: "number" | "integer" | "choice" | "boolean" | "table";
+  kind: "number" | "integer" | "choice" | "boolean" | "table" | "text"; // "text": only in the tables of a run's profile
   unit?: FieldUnit;
   min?: number;
   max?: number;
