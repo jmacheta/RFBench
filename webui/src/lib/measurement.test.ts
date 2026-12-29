@@ -223,7 +223,7 @@ it("averages for the methods that say so", () => {
 /** The server describes the measurements; the web UI knows none by name. */
 it("names no measurement outside the tests", () => {
   const root = new URL("..", import.meta.url);
-  const sources = (readdirSync(root, { recursive: true }) as string[]).filter((file) => !file.includes("fixtures") && !file.endsWith(".test.ts") && statSync(new URL(file, root)).isFile() && /\.(ts|svelte)$/.test(file));
+  const sources = (readdirSync(root, { recursive: true }) as string[]).map((file) => file.replaceAll("\\", "/")).filter((file) => !file.includes("fixtures") && !file.endsWith(".test.ts") && statSync(new URL(file, root)).isFile() && /\.(ts|svelte)$/.test(file));
   expect(sources.length).toBeGreaterThan(50);
   const names = new RegExp(`["'\`](${methods.map((entry) => entry.id).filter((id) => !views.some((view) => view.id === id)).join("|")})["'\`]`, "g");
   // The demodulation of the same name.
