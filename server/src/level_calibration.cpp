@@ -168,9 +168,8 @@ std::optional<LevelReceiver> LevelReceiver::of(device::Schema const &schema) {
 std::string level_key(std::string const &serial, std::string const &address) { return serial.empty() ? address : serial; }
 
 LevelInput level_input(LevelReceiver const &receiver, device::Values const &values) {
-  LevelInput out{.receiver = receiver.select ? text_value(values, receiver.select->id) : "",
-                 .antenna = text_value(values, receiver.antenna),
-                 .gains = {}};
+  LevelInput out{
+      .receiver = receiver.select ? text_value(values, receiver.select->id) : "", .antenna = text_value(values, receiver.antenna), .gains = {}};
   if(receiver.select) {
     auto const &choices = receiver.select->choices;
     auto const chosen = std::ranges::find(choices, out.receiver, &device::Choice::id);

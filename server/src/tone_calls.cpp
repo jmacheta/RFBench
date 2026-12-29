@@ -31,6 +31,16 @@ Values known(Values const &held, std::vector<device::Id> const &ids) {
   return out;
 }
 
+// The id of a writable setting and of its choice with this meaning, "" without.
+std::pair<std::string, std::string> choice_of(device::Schema const &schema, std::string_view tag, std::string const &meaning) {
+  auto const *const found = device::find_tagged(schema.parameters, tag);
+  if(!writable(found)) {
+    return {};
+  }
+  auto const choice = std::ranges::find(found->choices, meaning, &device::Choice::tag_value);
+  return choice == found->choices.end() ? std::pair<std::string, std::string>{} : std::pair{found->id, choice->id};
+}
+
 } // namespace
 
 Result<double> DeviceManager::Impl::ToneCalls::read_number(Entry const &entry, std::string const &id) {
@@ -104,20 +114,13 @@ Result<void> DeviceManager::Impl::ToneCalls::prepare_receiver(std::optional<doub
   std::pair<std::string, std::string> trace_mode; // and its plain choice
   {
     device::Lock const lock{manager.mutex};
-    if(auto const *const found = device::find_tagged(sdr->cache.schema.parameters, "iq.agc"); found != nullptr) {
-      if(auto const manual = std::ranges::find(found->choices, std::string{"manual"}, &device::Choice::tag_value); manual != found->choices.end()) {
-        agc = std::pair{found->id, manual->id};
-      }
-    }
+    agc = choice_of(sdr->cache.schema, "iq.agc", "manual");
     if(auto const *const found = device::find_tagged(sdr->cache.schema.parameters, "spectrum.continuous"); found != nullptr) {
       continuous = found->id;
     }
     // a trace the device averages or holds does not follow the tone
-    if(auto const *const found = device::find_tagged(sdr->cache.schema.parameters, "spectrum.trace_mode"); receiver.sweeps() && writable(found)) {
-      if(auto const plain = std::ranges::find(found->choices, std::string{"clear_write"}, &device::Choice::tag_value);
-         plain != found->choices.end()) {
-        trace_mode = std::pair{found->id, plain->id};
-      }
+    if(receiver.sweeps()) {
+      trace_mode = choice_of(sdr->cache.schema, "spectrum.trace_mode", "clear_write");
     }
   }
   // the order they are written back in: the whole gain before its parts, the automatic gain last

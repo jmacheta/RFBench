@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <optional>
 #include <set>
 #include <string>
@@ -209,24 +210,33 @@ bool names(std::string_view row_id, std::string_view id) {
   return row_id.ends_with('*') ? id.starts_with(row_id.substr(0, row_id.size() - 1)) : id == row_id;
 }
 
-// The core finds an SDR's settings by these tags. A gain is a writable number whose id says "gain", the generator's apart.
-void check_iq_settings(Schema const &schema) {
+// A writable number whose id says "gain", the generator's apart.
+bool sets_gain(Parameter const &parameter) {
+  return (parameter.type == Type::integer || parameter.type == Type::real) && parameter.access != device::Access::read &&
+         parameter.id.contains("gain") && !parameter.id.starts_with("generator.");
+}
+
+// The core finds an SDR's settings by these tags.
+void check_one_per_receiver(Schema const &schema) {
   std::set<std::pair<std::string_view, std::string>> taken;
   for(auto const &parameter : schema.parameters) {
-    bool const number = parameter.type == Type::integer || parameter.type == Type::real;
-    if(number && parameter.access != device::Access::read && parameter.id.contains("gain") && !parameter.id.starts_with("generator.")) {
+    if(std::ranges::contains(std::array{"iq.gain", "iq.agc", "iq.receiver", "iq.antenna"}, parameter.tag)) {
+      EXPECT_TRUE(taken.emplace(device::receiver_prefix(parameter.id), parameter.tag).second)
+          << parameter.id << ": a second parameter tagged " << parameter.tag << " of one receiver";
+    }
+  }
+}
+
+void check_iq_settings(Schema const &schema) {
+  check_one_per_receiver(schema);
+  for(auto const &parameter : schema.parameters) {
+    if(sets_gain(parameter)) {
       EXPECT_TRUE(parameter.tag == "iq.gain" || parameter.tag == "iq.gain_element")
           << parameter.id << " sets a gain and is tagged neither iq.gain nor iq.gain_element";
     }
     if(parameter.tag == "iq.agc") {
       EXPECT_TRUE(std::ranges::contains(parameter.choices, std::string{"manual"}, &device::Choice::tag_value))
           << parameter.id << ": no choice with tag_value manual";
-    }
-    for(auto const *tag : {"iq.gain", "iq.agc", "iq.receiver", "iq.antenna"}) {
-      if(parameter.tag == tag) {
-        EXPECT_TRUE(taken.emplace(device::receiver_prefix(parameter.id), tag).second)
-            << parameter.id << ": a second parameter tagged " << tag << " of one receiver";
-      }
     }
   }
 }

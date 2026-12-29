@@ -310,10 +310,11 @@ void SoapyDevice::build_schema() {
     }
   };
   if(gain_range.min < gain_range.max) {
-    per_receiver("gain", "Gain", "the overall receive gain, distributed across the elements.", Type::real, gain_unit, "iq.gain", [&](Parameter &param) {
-      param.ranges = {Range{.min = gain_range.min, .max = gain_range.max, .step = gain_range.step}};
-      manual_only(param);
-    });
+    per_receiver("gain", "Gain", "the overall receive gain, distributed across the elements.", Type::real, gain_unit, "iq.gain",
+                 [&](Parameter &param) {
+                   param.ranges = {Range{.min = gain_range.min, .max = gain_range.max, .step = gain_range.step}};
+                   manual_only(param);
+                 });
   }
   for(auto const &[entry_index, element] : enumerate(gain_elements)) {
     auto const index = static_cast<std::size_t>(entry_index);

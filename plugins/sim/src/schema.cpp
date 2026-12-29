@@ -275,13 +275,14 @@ Schema SimDevice::schema_for(Mode mode) const {
       antennas.shapes_data = true;
       antennas.tag = "iq.antenna";
       add(antennas);
-      for(auto const &[id, label, max, step] :
-          {std::tuple{"gain", "Gain", 40.0, 0.0}, std::tuple{"gain.lna", "LNA gain", 30.0, 10.0}, std::tuple{"gain.pga", "PGA gain", 10.0, 5.0}}) {
+      for(auto const &[id, label, tag, max, step] :
+          {std::tuple{"gain", "Gain", "iq.gain", 40.0, 0.0}, std::tuple{"gain.lna", "LNA gain", "iq.gain_element", 30.0, 10.0},
+           std::tuple{"gain.pga", "PGA gain", "iq.gain_element", 10.0, 5.0}}) {
         Parameter gain = grouped(id, label, Type::real, "dB", "iq");
         gain.description = "Gain of the simulated receiver.";
         gain.ranges = {{0, max, step}};
         gain.shapes_data = true;
-        gain.tag = std::string_view{id} == "gain" ? "iq.gain" : "iq.gain_element";
+        gain.tag = tag;
         add(gain);
       }
     }

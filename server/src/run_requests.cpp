@@ -221,7 +221,7 @@ struct Readable {
 Readable readable_of(device::Schema const &schema, device::Id const &start, std::shared_ptr<device::Frame const> last,
                      measure::LevelCalibration const *level) {
   Readable out{.reach = reach_of(schema, start), .last = std::move(last)};
-  auto const range = out.last == nullptr || level == nullptr ? std::nullopt : measure::level_range(*out.last, *level);
+  auto const range = out.last == nullptr || level == nullptr ? std::nullopt : measure::level_range(*out.last, schema, *level);
   if(!range) {
     return out;
   }
