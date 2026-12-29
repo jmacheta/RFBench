@@ -808,16 +808,16 @@ bool prepare(MeasurementResult &out, Method const &method, MeasurementSpec const
   return true;
 }
 
-/** A verdict changes only once the margin is `hold` past the limit, so that a level at the limit does not flicker. */
+/** Less than `hold` inside the limit only what passed before passes, so that a level at the limit does not flicker. */
 void judge(Row &row, Row const *before) {
   if(!row.margin.has_value()) {
     return;
   }
-  double threshold = 0;
-  if(before != nullptr && before->passed.has_value()) {
-    threshold = *before->passed ? -row.hold : row.hold;
+  if(*row.margin >= 0 && *row.margin < row.hold && before != nullptr && before->margin.has_value() && before->passed != true) {
+    row.passed = before->passed;
+    return;
   }
-  bool const passed = *row.margin >= threshold;
+  bool const passed = *row.margin >= 0;
   // A bound, or a part that was not seen, decides one way only.
   bool const open = passed ? row.bound == Bound::min || row.partial : row.bound == Bound::max;
   row.passed = open ? std::nullopt : std::optional{passed};

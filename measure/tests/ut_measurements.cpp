@@ -888,7 +888,7 @@ TEST(Measurements, ASilentTraceKeepsEveryRowAndSaysWhy) {
   }
 }
 
-TEST(Verdict, ChangesOnlyOneDbPastTheLimit) {
+TEST(Verdict, FailsOverTheLimitAndPassesAgainOneDbUnderIt) {
   Settings settings;
   settings.measurement = of("channel_power", R"({"start":99.5,"stop":199.5,"limit":-80})");
   Processor processor{settings};
@@ -898,13 +898,13 @@ TEST(Verdict, ChangesOnlyOneDbPastTheLimit) {
     return processor.process(real_frame(Domain::spectrum, dbm, "dBm", ++sequence), tags(), 1)->measurement->passed;
   };
   EXPECT_EQ(passed(-2), true);
-  EXPECT_EQ(passed(0.5), true);
-  EXPECT_EQ(passed(1.5), false);
+  EXPECT_EQ(passed(-0.1), true);
+  EXPECT_EQ(passed(0.1), false);
   EXPECT_EQ(passed(-0.5), false);
   EXPECT_EQ(passed(-1.5), true);
 }
 
-TEST(Verdict, AnObwChangesOnlyOnePointPastItsLimit) {
+TEST(Verdict, AnObwPassesAgainOnePointUnderItsLimit) {
   Settings settings;
   settings.measurement = of("obw", R"({"mode":"db_down","limit":200})");
   Processor processor{settings};
@@ -915,8 +915,7 @@ TEST(Verdict, AnObwChangesOnlyOnePointPastItsLimit) {
   };
   // The 3 dB width of a block from 400 to `upto` is upto - 399.9.
   EXPECT_EQ(passed(598), true);
-  EXPECT_EQ(passed(600), true);  // 0.1 Hz over
-  EXPECT_EQ(passed(601), false); // 1.1 Hz over
+  EXPECT_EQ(passed(600), false); // 0.1 Hz over
   EXPECT_EQ(passed(599), false); // 0.9 Hz under
   EXPECT_EQ(passed(598), true);
 }
@@ -981,11 +980,12 @@ TEST(Verdict, HoldsStillForALevelAtTheLimitOfAnAveragedTrace) {
     spec.fields[pointer] = spec.fields[pointer].get<double>() - mean;
     std::size_t above = 0;
     std::size_t changes = 0;
-    std::optional<bool> last;
-    for(auto const &row : judged(spec)) {
+    auto const rows = judged(spec);
+    std::optional<bool> last = rows.front().passed;
+    for(auto const &row : rows) {
       above += value_of(row.margin) > 0 ? 1U : 0U;
-      ASSERT_TRUE(row.passed.has_value()) << row.reason;
-      changes += last.has_value() && last != row.passed ? 1U : 0U;
+      EXPECT_FALSE(value_of(row.margin) < 0 && row.passed == true);
+      changes += last != row.passed ? 1U : 0U;
       last = row.passed;
     }
     EXPECT_LE(changes, 1U) << "margins above 0: " << above;

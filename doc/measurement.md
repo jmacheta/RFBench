@@ -406,9 +406,9 @@ higher (phase noise bounds: 1 dB). Settings changes and `measure.reset` forget i
 **Rows.** A result has a headline and rows, the same rows in the same order for the same settings. A row without a value
 says why; the empty places of the peak table and of `spurious` are the only ones without a reason.
 
-**Verdicts.** A row with a limit has `margin` = limit − value in dB (`obw`: in x), negative fails. A verdict changes only
-once the margin is 1 dB (`obw`: one point spacing) past the limit the other way, so that a level at its limit on an
-averaged trace does not alternate. A bound, or a part that was not seen whole, decides one way only. The result's
+**Verdicts.** A row with a limit has `margin` = limit − value in dB (`obw`: in x), negative fails. A level over
+its limit fails at once; it passes again only 1 dB (`obw`: one point spacing) under the limit, so that a level at its limit
+on an averaged trace does not alternate. A bound, or a part that was not seen whole, decides one way only. The result's
 `passed` is false with any failure, true when every limit passes, else absent. `channel_power` and `obw` take one `limit`,
 `aclr` one per adjacent pair, in dBc or (`unit` `abs`) in the channel's unit.
 

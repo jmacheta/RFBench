@@ -101,7 +101,7 @@ struct Row {
   std::string reason = {};
   bool partial = false; // not all of it was seen: it can fail, not pass
   bool quiet = false;   // empty without a reason: a place for what is not there
-  double hold = 1;      // how far past the limit the margin goes before the verdict changes
+  double hold = 1;      // the margin that ends a failure
 };
 
 struct Interval {
