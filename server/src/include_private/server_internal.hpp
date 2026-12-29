@@ -71,10 +71,10 @@ inline std::string level_name(device::Level level) {
 }
 
 // event() takes no other name.
-inline constexpr std::array<std::string_view, 15> event_names{
+inline constexpr std::array<std::string_view, 16> event_names{
     "calibration.level", "calibration.level.prompt", "calibration.manual", "device.busy",   "device.closed",       "device.log",
     "device.opening",    "device.recording",         "device.progress",    "device.schema", "device.unresponsive", "device.values",
-    "operation.done",    "operation.progress",       "run.status"};
+    "monitor.status",    "operation.done",           "operation.progress", "run.status"};
 
 // Checked against the list at compile time.
 struct EventName {
@@ -125,6 +125,7 @@ struct FrameStats {
 };
 
 struct IqJob;
+struct DeviceMonitor; // monitor_internal.hpp
 
 // watch.cpp
 [[nodiscard]] nlohmann::json input_warning_json(measure::InputWarning const &warning);
@@ -188,6 +189,10 @@ inline std::vector<std::string> tag_values(std::string_view list) {
 struct Vna;            // calibration_internal.hpp
 struct MeasurementRun; // run_internal.hpp
 struct Job;            // job_internal.hpp
+
+// record.cpp: <serial or device id>_<yyyymmdd-hhmmss>, numbered when a file of one of the extensions has the name.
+[[nodiscard]] std::string unused_file_name(std::filesystem::path const &directory, std::string const &device,
+                                           std::initializer_list<std::string_view> extensions);
 
 // The computed stream that holds a run's result.
 constexpr std::string_view run_suffix = ".run";
@@ -313,6 +318,7 @@ public:
     std::optional<ClientId> closer;              // whose device.close it was
     std::shared_ptr<Job> job;                    // uses the device; nobody else writes to it
     std::shared_ptr<MeasurementRun> measurement; // the last run.start, until run.clear
+    std::shared_ptr<DeviceMonitor> monitor;      // the last monitor.start, until monitor.clear
     std::unique_ptr<ActiveCalibration> calibration;
     std::shared_ptr<ManualCalibration> manual; // it outlives its client
     // And per stream what it last said of the channels.
@@ -513,6 +519,13 @@ public:
   void on_values(DeviceEntry &entry, device::Values values, std::uint64_t sequence);
   void on_acquire_started(DeviceEntry &entry);
   void on_frame(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &raw);
+  // A whole sweep for a running monitor.
+  struct Judging {
+    std::shared_ptr<DeviceMonitor> monitor;
+    std::shared_ptr<device::Frame const> frame;
+    std::shared_ptr<device::Schema const> schema;
+  };
+  [[nodiscard]] std::optional<Judging> deliver_frame(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &raw);
   // One frame on its way to the watchers, encoded once for those without layer-2 settings.
   struct Outgoing {
     std::shared_ptr<device::Frame const> frame;
@@ -543,6 +556,18 @@ public:
   [[nodiscard]] static nlohmann::json recording_event(DeviceEntry const &entry, RecordStatus const &status);
   [[nodiscard]] bool being_recorded(std::string const &name) const RFBENCH_REQUIRES(mutex);
   void drop_recorder(DeviceEntry &entry);
+
+  // monitor.cpp
+  Answer monitor_start(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) RFBENCH_REQUIRES(mutex);
+  Answer monitor_stop(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) RFBENCH_REQUIRES(mutex);
+  Answer monitor_clear(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) RFBENCH_REQUIRES(mutex);
+  Answer monitor_events(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) RFBENCH_REQUIRES(mutex);
+  [[nodiscard]] static nlohmann::json monitor_event(DeviceEntry const &entry);
+  void judge(DeviceEntry &entry, Judging const &sweep);
+  void end_monitor(DeviceEntry &entry, bool lost);
+  [[nodiscard]] bool being_monitored(std::string const &name) const RFBENCH_REQUIRES(mutex);
+  void do_monitor_logs(std::weak_ptr<Client> const &who, nlohmann::json const &id, RequestLog const &log);
+  void do_monitor_delete(std::weak_ptr<Client> const &who, nlohmann::json const &id, nlohmann::json const &params, RequestLog const &log);
 
   // measure_requests.cpp, measure_memory.cpp
   struct MeasureRequest; // measure_requests_internal.hpp

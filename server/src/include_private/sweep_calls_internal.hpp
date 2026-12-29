@@ -284,6 +284,11 @@ protected:
   std::uint64_t sequence = 0;     // of the last write
 };
 
+// run_requests.cpp
+/** The device's trace stream a run or a monitor sweeps, or why it has none. */
+[[nodiscard]] std::expected<device::Stream const *, Refusal> swept_stream(device::Schema const &schema, device::Id const &id,
+                                                                          std::string const &device);
+
 } // namespace rfbench::server
 
 #endif

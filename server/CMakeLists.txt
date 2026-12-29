@@ -25,6 +25,7 @@ add_library(
   src/measure_memory.cpp
   src/measure_requests.cpp
   src/measure_settings.cpp
+  src/monitor.cpp
   src/open_close.cpp
   src/preset.cpp
   src/profiles.cpp
@@ -67,6 +68,7 @@ if (RFBENCH_TESTS)
     rfbench_ut_server
     tests/ut_jobs.cpp
     tests/ut_methods.cpp
+    tests/ut_monitor.cpp
     tests/ut_profiles.cpp
     tests/ut_record.cpp
     tests/ut_rfb.cpp

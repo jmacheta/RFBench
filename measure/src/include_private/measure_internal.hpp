@@ -502,6 +502,13 @@ std::vector<Readout> evaluate_on_traces(Result const &result, std::vector<Marker
                                         Memory const *memory, double excursion, std::vector<MarkerPlace> const &live_places,
                                         DelayAperture const &aperture);
 
+// limits.cpp
+/** nullopt outside the line's x range. */
+std::optional<double> line_level(LimitSpec const &line, double at_x);
+/** The reference level's value in y, or the marker's x and level; the marker must sit on the line's channel. */
+std::optional<std::pair<double, double>> reference_shifts(LimitSpec const &line, device::Frame const &frame, device::Schema const &schema,
+                                                          std::vector<Readout> const &markers, std::string const &channel_id, std::string &reason);
+
 } // namespace rfbench::measure
 
 #endif

@@ -20,6 +20,7 @@ add_library(
   src/measurements_burst.cpp
   src/measurements_rf.cpp
   src/methods.cpp
+  src/monitor.cpp
   src/processor.cpp
   src/ripple.cpp
   src/run_judge.cpp
@@ -61,6 +62,7 @@ if (RFBENCH_TESTS)
     tests/ut_levels.cpp
     tests/ut_measure.cpp
     tests/ut_measurements.cpp
+    tests/ut_monitor.cpp
     tests/ut_run.cpp
     tests/ut_spectrum.cpp
   )

@@ -84,15 +84,28 @@ int refuse_foreign_page(struct mg_connection const *conn, void * /*cbdata*/) {
 constexpr int http_ok = 200;
 constexpr int http_not_found = 404;
 
-/** GET /recordings/<name>.sigmf-data and .sigmf-meta; any other path under /recordings/ is 404. Returns the status sent. */
-int send_recording(struct mg_connection *conn, void * /*cbdata*/) {
+// A directory of the user's files that the server hands out by name.
+struct Download {
+  char const *prefix{};
+  char const *directory{};
+  std::array<std::string_view, 2> extensions{};
+};
+
+constexpr std::array<Download, 2> downloads{{
+    {.prefix = "/recordings/", .directory = "recordings", .extensions = {device::sigmf_data_extension, device::sigmf_meta_extension}},
+    {.prefix = "/monitors/", .directory = "monitors", .extensions = {".jsonl", ".jsonl"}},
+}};
+
+/** GET <prefix><name><extension> of a Download in `cbdata`; any other path under the prefix is 404. Returns the status sent. */
+int send_file(struct mg_connection *conn, void *cbdata) {
+  auto const &from = *static_cast<Download const *>(cbdata);
   std::string_view file{mg_get_request_info(conn)->local_uri};
-  file.remove_prefix(std::string_view{"/recordings/"}.size());
-  bool const known = file.ends_with(device::sigmf_data_extension) || file.ends_with(device::sigmf_meta_extension);
+  file.remove_prefix(std::string_view{from.prefix}.size());
+  bool const known = std::ranges::any_of(from.extensions, [&](std::string_view extension) { return file.ends_with(extension); });
   std::error_code failed;
   if(known && device::is_safe_file_name(file)) {
     // Canonical, because civetweb refuses a path with a short (8.3) name in it on Windows.
-    auto const path = std::filesystem::canonical(device::recording_path(device::user_data_directory("recordings"), file, ""), failed);
+    auto const path = std::filesystem::canonical(device::recording_path(device::user_data_directory(from.directory), file, ""), failed);
     if(std::filesystem::is_regular_file(path, failed)) {
       std::u8string const utf8 = path.u8string(); // as civetweb takes a path on every system
       mg_send_mime_file2(conn, std::string{utf8.begin(), utf8.end()}.c_str(), "application/octet-stream", "Content-Disposition: attachment\r\n");
@@ -292,7 +305,10 @@ device::Result<HttpServer> HttpServer::start(DeviceManager &manager, std::string
     return std::unexpected(device::Error{.code = device::Code::io_error, .message = "civetweb reports no listening port for " + listening, .id = {}});
   }
   auto impl = std::make_unique<Impl>(manager, ctx, static_cast<std::uint16_t>(bound[0].port));
-  mg_set_request_handler(ctx, "/recordings/", &send_recording, nullptr);
+  for(Download const &from : downloads) {
+    // civetweb's cbdata is not const; send_file only reads it
+    mg_set_request_handler(ctx, from.prefix, &send_file, const_cast<Download *>(&from)); // NOLINT(cppcoreguidelines-pro-type-const-cast)
+  }
   mg_set_websocket_handler(ctx, "/ws", &refuse_foreign_page, &Impl::ws_ready, &Impl::ws_data, &Impl::ws_close, impl.get());
   return HttpServer(std::move(impl));
 }

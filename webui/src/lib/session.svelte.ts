@@ -4,6 +4,7 @@ import { downloadBlob } from "./download";
 import { levelOffset, levelView, type LevelPoint, type LevelState } from "./level";
 import { decodeBytes } from "./measure";
 import { layer_chips } from "./rendered";
+import type { MonitorStatus } from "./monitor";
 import type { ResponsePoint, ResponseReference } from "./response";
 import type { Profile, RunPlan, RunStatus } from "./run";
 import { formatQuantity, levelNumber, display_digits, errorMessage, formatValue } from "./format";
@@ -15,6 +16,7 @@ import type { DecodedFrame, ProtocolClient } from "./protocol";
 
 const plan_key = "rfbench.run.";
 const run_methods = { start: "run.start", continue: "run.continue", stop: "run.stop", clear: "run.clear" } as const;
+const monitor_methods = { start: "monitor.start", stop: "monitor.stop", clear: "monitor.clear", events: "monitor.events" } as const;
 
 /** A missing or broken entry gives none. */
 function keptPlan(device: string): RunPlan | null {
@@ -195,7 +197,8 @@ export class DeviceSession {
   runPlan = $state.raw<RunPlan | null>(null);
   profiles = $state.raw<Profile[]>([]); // of the standards the server ships
   runStarts = $state(0); // starts and continues from this page: its tiles switch to the result
-  runZoom = $state.raw<{ start: number; stop: number } | null>(null); // asked by the strip, taken by the plot
+  runZoom = $state.raw<{ start: number; stop: number } | { stream: string; center: number } | null>(null); // asked by the strip or the monitor, taken by the plot
+  monitorStatus = $state.raw<MonitorStatus | null>(null);
   responseRun = $state<ResponseRun | null>(null);
   responseReference = $state.raw<ResponseReference | null>(null);
   readonly levelOffset = $derived(levelOffset(this.level));
@@ -472,6 +475,12 @@ export class DeviceSession {
         }
       }
     });
+    client.on("monitor.status", (params) => {
+      const event = params as { device: string; monitor: MonitorStatus | null };
+      if (event.device === deviceId) {
+        this.monitorStatus = event.monitor;
+      }
+    });
     client.on("operation.done", (params) => this.onDone(params as DoneEvent));
     client.on("calibration.level", (params) => {
       const event = params as LevelState & { device: string };
@@ -568,6 +577,7 @@ export class DeviceSession {
     this.lastFrames.clear();
     this.progress = null;
     this.recording = null;
+    this.monitorStatus = null;
     this.setBusy(null);
     for (const listener of this.reviveListeners) {
       listener();
@@ -733,6 +743,11 @@ export class DeviceSession {
     } catch {
       // without storage it goes with the page
     }
+  }
+
+  /** `monitor.start`, `monitor.stop`, `monitor.clear` or `monitor.events`; a refusal throws. */
+  monitor<T>(method: keyof typeof monitor_methods, params: Record<string, unknown> = {}): Promise<T> {
+    return this.client.request<T>(monitor_methods[method], { ...params, device: this.deviceId });
   }
 
   /** `run.start`, `run.continue`, `run.stop` or `run.clear`; a refusal throws. */

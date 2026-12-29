@@ -16,32 +16,6 @@
 #include "measure_internal.hpp"
 
 namespace rfbench::measure {
-namespace {
-
-constexpr std::size_t max_lines = 8;
-constexpr std::size_t max_limit_points = 256;
-constexpr std::size_t max_ranges = 32;
-
-/** The piece of the line `at_x` is in; `at_x` is within the line. */
-std::size_t piece_of(LimitSpec const &line, double at_x) {
-  auto const found = std::ranges::lower_bound(line.points, at_x, std::less<>{}, &LimitPoint::x);
-  return found == line.points.begin() ? 0 : static_cast<std::size_t>(found - line.points.begin()) - 1;
-}
-
-/** The states of the pieces, held against those of the frame before. */
-void colour_pieces(LimitResult &out, LimitsReport const *before) {
-  double const within = out.unit.starts_with("dB") ? line_close_db : 0;
-  LimitResult const *held = nullptr;
-  if(before != nullptr) {
-    auto const found = std::ranges::find(before->lines, out.id, &LimitResult::id);
-    held = found != before->lines.end() && found->segments.size() == out.segments.size() ? std::to_address(found) : nullptr;
-  }
-  for(auto [place, piece] : enumerate(out.segments)) {
-    auto const last = held != nullptr ? held->segments[static_cast<std::size_t>(place)].state : std::nullopt;
-    piece.state = line_state(piece.margin, within, last);
-  }
-}
-
 /** nullopt outside the line's x range. */
 std::optional<double> line_level(LimitSpec const &line, double at_x) {
   auto const found = std::ranges::lower_bound(line.points, at_x, std::less<>{}, &LimitPoint::x);
@@ -59,21 +33,6 @@ std::optional<double> line_level(LimitSpec const &line, double at_x) {
   double const span = line.interp == LimitInterp::log ? std::log(right.x) - std::log(left.x) : right.x - left.x;
   double const offset = line.interp == LimitInterp::log ? std::log(at_x) - std::log(left.x) : at_x - left.x;
   return left.y + ((right.y - left.y) * (offset / span));
-}
-
-/** A relative line is in dB, one on a complex channel in its format's unit, one on a real channel in the channel's. */
-std::optional<std::string> unit_reason(LimitSpec const &line, bool complex_channel, std::string const &unit) {
-  if(line.relative) {
-    return line.unit == "dB" ? std::nullopt : std::optional<std::string>{"a relative line's unit is dB"};
-  }
-  if(complex_channel) {
-    return std::string_view{line.unit} == s_format_unit(line.format) ? std::nullopt
-                                                                     : std::optional<std::string>{"the line's unit is not the format's unit"};
-  }
-  if(line.format != SFormat::logmag) {
-    return std::optional<std::string>{"the format needs a complex channel"};
-  }
-  return line.unit == unit ? std::nullopt : std::optional<std::string>{"the line's unit is not the trace's unit"};
 }
 
 /** The reference level's value in y, or the marker's x and level; the marker must sit on the line's channel. */
@@ -110,6 +69,47 @@ std::optional<std::pair<double, double>> reference_shifts(LimitSpec const &line,
   }
   reason = "the reference marker is not found";
   return std::nullopt;
+}
+
+namespace {
+
+constexpr std::size_t max_lines = 8;
+constexpr std::size_t max_limit_points = 256;
+constexpr std::size_t max_ranges = 32;
+
+/** The piece of the line `at_x` is in; `at_x` is within the line. */
+std::size_t piece_of(LimitSpec const &line, double at_x) {
+  auto const found = std::ranges::lower_bound(line.points, at_x, std::less<>{}, &LimitPoint::x);
+  return found == line.points.begin() ? 0 : static_cast<std::size_t>(found - line.points.begin()) - 1;
+}
+
+/** The states of the pieces, held against those of the frame before. */
+void colour_pieces(LimitResult &out, LimitsReport const *before) {
+  double const within = out.unit.starts_with("dB") ? line_close_db : 0;
+  LimitResult const *held = nullptr;
+  if(before != nullptr) {
+    auto const found = std::ranges::find(before->lines, out.id, &LimitResult::id);
+    held = found != before->lines.end() && found->segments.size() == out.segments.size() ? std::to_address(found) : nullptr;
+  }
+  for(auto [place, piece] : enumerate(out.segments)) {
+    auto const last = held != nullptr ? held->segments[static_cast<std::size_t>(place)].state : std::nullopt;
+    piece.state = line_state(piece.margin, within, last);
+  }
+}
+
+/** A relative line is in dB, one on a complex channel in its format's unit, one on a real channel in the channel's. */
+std::optional<std::string> unit_reason(LimitSpec const &line, bool complex_channel, std::string const &unit) {
+  if(line.relative) {
+    return line.unit == "dB" ? std::nullopt : std::optional<std::string>{"a relative line's unit is dB"};
+  }
+  if(complex_channel) {
+    return std::string_view{line.unit} == s_format_unit(line.format) ? std::nullopt
+                                                                     : std::optional<std::string>{"the line's unit is not the format's unit"};
+  }
+  if(line.format != SFormat::logmag) {
+    return std::optional<std::string>{"the format needs a complex channel"};
+  }
+  return line.unit == unit ? std::nullopt : std::optional<std::string>{"the line's unit is not the trace's unit"};
 }
 
 bool scan_points(LimitResult &out, LimitSpec const &line, device::Channel const &channel, SFormat format,

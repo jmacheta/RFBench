@@ -90,6 +90,16 @@ modes need a sweep that starts at its step (not possible on a LibreVNA from 0 Hz
 **Transducers** correct for cables, preamplifiers and antennas from a table of frequency and dB (an antenna factor gives
 dBµV/m). **Level offset** adds a fixed number of dB, for example 20 for an attenuator in front.
 
+## Monitoring
+
+**Monitor** (Measure section, on a swept spectrum) watches the trace for hours and lists every time it goes over a limit
+line, or over a level threshold when there is none: time, duration, frequency, level and margin. It goes on when the
+page is closed. It does not set the device: change a setting and it watches the new sweep.
+
+A signal stays one event until it has been below the limit for the hold time (2 s) by more than the hysteresis (1 dB);
+both are under **More**. The bar above the list shows the worst margin over time, green from 6 dB, amber below, red over
+the limit. A change of the frequency range, or missing sweeps, is noted in the list.
+
 ## Standards
 
 Standards run a whole test: several sweeps with the RBW and detector that the standard asks for, limits, and a result you

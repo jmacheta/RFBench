@@ -2,6 +2,7 @@
   import { traceStreams } from "./lib/rendered";
   import { baseNumber, nameOf, traceName } from "./lib/traces";
   import Measurement from "./Measurement.svelte";
+  import MonitorControls from "./MonitorControls.svelte";
   import { errorMessage, levelNumber, numberText, formatParts, formatSI, parseQuantity } from "./lib/format";
   import { addLimitPoint, distanceOfSeconds, moveFixtureUp, secondsOfDistance, type ExtensionSetting, type FixtureSetting, type PortExtensionSetting } from "./lib/measure";
   import {
@@ -283,6 +284,9 @@
 
 <div class="measure" role="group" aria-label="Measure">
   <Measurement {session} group="measure" />
+  {#if schema?.streams?.some((candidate) => candidate.id === `${stream}.run`)}
+    <MonitorControls {session} {stream} lines={limits.length} unit={frame?.header.channels[0]?.unit ?? "dBm"} />
+  {/if}
   <div class="sect" data-testid="limit-lines">
     <div class="shead">
       <button class="shexpand" aria-expanded={openLimits} onclick={() => (openLimits = !openLimits)}>

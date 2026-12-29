@@ -193,6 +193,12 @@ std::array const templates{
     Template{.method = "run.continue", .params = R"({"steps":["a"]})"},
     Template{.method = "run.stop", .params = R"({})"},
     Template{.method = "run.clear", .params = R"({})"},
+    Template{.method = "monitor.start", .params = R"({"threshold":-60,"hold_s":0})"},
+    Template{.method = "monitor.stop", .params = R"({})"},
+    Template{.method = "monitor.clear", .params = R"({})"},
+    Template{.method = "monitor.events", .params = R"({})"},
+    Template{.method = "monitor.logs", .params = R"({})"},
+    Template{.method = "monitor.delete", .params = R"({"name":"a"})"},
 };
 
 // What one client was told of one device.
@@ -432,7 +438,8 @@ private:
     std::vector<std::string> channels{"trace[1]"};
     if(auto const *const schema = schema_of(id); schema != nullptr && !schema->streams.empty()) {
       auto const &stream = source.pick(schema->streams);
-      if(std::string_view{chosen.method}.starts_with("measure.") || std::string_view{chosen.method} == "run.start") {
+      if(std::string_view{chosen.method}.starts_with("measure.") || std::string_view{chosen.method} == "run.start" ||
+         std::string_view{chosen.method} == "monitor.start") {
         params["stream"] = stream.id;
       }
       channels.insert(channels.end(), stream.channels.begin(), stream.channels.end());
