@@ -63,10 +63,6 @@ bool covers(Prepared const &prepared, double edge_low, double edge_high) {
   return edge_low >= prepared.x_min - slack && edge_high <= prepared.x_max + slack;
 }
 
-double spacing_of(Prepared const &prepared) {
-  return (prepared.x_max - prepared.x_min) / static_cast<double>(std::max<std::size_t>(prepared.x.size() - 1, 1));
-}
-
 // The channel window of the settings.
 Interval window_of(MeasurementSpec const &spec) { return {.from = number_of_field(spec, "start"), .to = number_of_field(spec, "stop")}; }
 

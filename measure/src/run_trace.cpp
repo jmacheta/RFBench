@@ -1,0 +1,81 @@
+// The result trace of a run, from the traces of its windows.
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
+#include "rfbench/measure/run.hpp"
+
+namespace rfbench::measure {
+namespace {
+
+/** Every `factor` points as their maximum, at the x of that point. */
+void add_part(ResultTrace &out, Trace const &trace, std::size_t first, std::size_t past, std::size_t factor) {
+  for(std::size_t from = first; from < past; from += factor) {
+    std::size_t best = from;
+    for(std::size_t point = from + 1; point < std::min(from + factor, past); ++point) {
+      if(std::isnan(trace.level[best]) || trace.level[point] > trace.level[best]) {
+        best = point;
+      }
+    }
+    out.x.push_back(trace.x[best]);
+    out.level.push_back(trace.level[best]);
+  }
+}
+
+// The points [first, past) of a trace, and how far apart they are.
+struct Part {
+  Trace const *trace;
+  std::size_t first;
+  std::size_t past;
+  double spacing;
+};
+
+} // namespace
+
+ResultTrace result_trace(std::vector<Trace const *> const &traces) {
+  std::vector<Part> parts;
+  std::vector<Interval> covered;
+  for(Trace const *const trace : traces) {
+    std::size_t const count = trace->x.size();
+    if(count == 0) {
+      continue;
+    }
+    double const spacing = count > 1 ? (trace->x.back() - trace->x.front()) / static_cast<double>(count - 1) : 0;
+    auto const is_covered = [&](double at_x) {
+      return std::ranges::any_of(covered, [at_x](Interval const &one) { return at_x >= one.from && at_x <= one.to; });
+    };
+    std::size_t first = 0;
+    for(std::size_t point = 0; point <= count; ++point) {
+      if(point == count || is_covered(trace->x[point])) {
+        if(point > first) {
+          parts.push_back({.trace = trace, .first = first, .past = point, .spacing = spacing});
+        }
+        first = point + 1;
+      }
+    }
+    covered.push_back({.from = trace->x.front(), .to = trace->x.back()});
+  }
+  std::ranges::sort(parts, {}, [](Part const &part) { return part.trace->x[part.first]; });
+  std::size_t total = 0;
+  for(Part const &part : parts) {
+    total += part.past - part.first;
+  }
+  // Room for the gap between two parts and for what each part rounds up.
+  std::size_t const room = max_result_points - std::min(max_result_points / 2, 2 * parts.size());
+  std::size_t const factor = std::max<std::size_t>(1, (total + room - 1) / room);
+  ResultTrace out;
+  double spacing = 0;
+  for(Part const &part : parts) {
+    double const start = part.trace->x[part.first];
+    if(!out.x.empty() && start - out.x.back() > 1.5 * std::max(spacing, part.spacing) * static_cast<double>(factor)) {
+      out.x.push_back((out.x.back() + start) / 2);
+      out.level.push_back(std::numeric_limits<double>::quiet_NaN());
+    }
+    add_part(out, *part.trace, part.first, part.past, factor);
+    spacing = part.spacing;
+  }
+  return out;
+}
+
+} // namespace rfbench::measure

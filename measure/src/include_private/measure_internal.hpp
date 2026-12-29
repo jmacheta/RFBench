@@ -24,6 +24,12 @@ namespace rfbench::measure {
 using std::views::enumerate;
 using std::views::iota;
 
+// dBµV across 50 Ω
+inline constexpr double dbuv_per_dbm = 106.99;
+
+/** dB to add to a level (as to_db reads it) for dBµV; nullopt for a unit that is no voltage or power. */
+[[nodiscard]] std::optional<double> to_dbuv(std::string_view unit);
+
 struct TraceMath {
   char op = '-';           // - + * /
   std::size_t trace = 0;   // its index
@@ -365,6 +371,49 @@ template <typename Entry, typename Key> void keep_order(std::vector<Entry> &rows
 
 /** From the median and how far the lower points scatter below it, which signals above do not change. */
 [[nodiscard]] Noise noise_of(std::vector<double> const &levels);
+
+// Hz: what the points of a span are apart.
+inline double spacing_of(Prepared const &prepared) {
+  return prepared.x.size() < 2 ? 0.0 : (prepared.x_max - prepared.x_min) / static_cast<double>(prepared.x.size() - 1);
+}
+
+struct Extent {
+  double low = 0;
+  double high = 0;
+};
+
+// Hz: the one asked for and the one a point's level is in.
+struct Bandwidths {
+  double integration = 0; // 0: the points as read
+  double noise = 0;
+};
+
+struct Integrated {
+  Prepared const *prepared = nullptr;
+  double half = 0;  // half the integration bandwidth, x unit
+  double scale = 0; // spacing over noise bandwidth
+  std::vector<double> running;
+
+  Integrated(Prepared const &trace, Bandwidths widths)
+      : prepared{&trace}, half{widths.integration / 2}, scale{spacing_of(trace) / widths.noise}, running(trace.x.size() + 1, 0.0) {
+    for(std::size_t point = 0; point < trace.x.size(); ++point) {
+      running[point + 1] = running[point] + trace.power[point];
+    }
+  }
+
+  /** dB scale of the unit */
+  [[nodiscard]] double between(Extent extent) const RFBENCH_PRE(extent.low <= extent.high) {
+    auto const from = std::ranges::lower_bound(prepared->x, extent.low) - prepared->x.begin();
+    auto const past = std::ranges::upper_bound(prepared->x, extent.high) - prepared->x.begin();
+    return 10.0 * std::log10((running[static_cast<std::size_t>(past)] - running[static_cast<std::size_t>(from)]) * scale);
+  }
+
+  /** As read with a bandwidth of 0, else the power in the bandwidth around it. */
+  [[nodiscard]] double at(std::size_t point) const RFBENCH_PRE(point < prepared->x.size()) {
+    double const x_value = prepared->x[point];
+    return half > 0 ? between({.low = x_value - half, .high = x_value + half}) : prepared->level[point];
+  }
+};
 
 // A frame as a method reads it; `prepared` and `prov` are empty for the methods that read the channels themselves.
 struct MeasurementInput {
