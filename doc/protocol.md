@@ -300,14 +300,15 @@ event:
  "limits": [], "hysteresis_db": 1, "hold_s": 2, "sweeps": 512, "problem": "", "total": 2, "dropped": 0,
  "events": [{"id": 1, "start": "...", "end": null, "x": 434e6, "level": -40, "limit": -50, "margin": -10, "count": 7},
             {"id": 2, "start": "...", "end": "...", "note": "settings changed"}],
- "timeline": {"start": "...", "bin_s": 1, "margins": [12.5, -10, null]}}
+ "timeline": {"start": "...", "bin_s": 1, "margins": [12.5, -10, null],
+              "states": ["pass", "fail", null]}}
 ```
 
 An event is a signal over the limit; it lasts while the signal stays within a few RBW and ends once it was `hold_s`
 below the limit less `hysteresis_db`. `x`, `level`, `limit` and `margin` (dB, negative over the limit) are of its worst
 sweep, `count` the sweeps over the limit, `end` the last sweep it was seen. An entry with a `note` (`settings changed`
 when the axis moved, `gap`, `device lost`, `device closed`) has no signal. `events` holds the newest 1000 of `total`,
-oldest first; `dropped` counts those beyond 10000 that are gone. `timeline` is the worst margin per bin, up to 720 bins;
+oldest first; `dropped` counts those beyond 10000 that are gone. `timeline` is the worst margin per bin and its state (`close` within 6 dB), up to 720 bins;
 `bin_s` doubles when they are full. `problem` says why nothing is judged.
 
 Every finished entry is appended to the log, a JSON object per line after a first line that describes the monitor. A

@@ -18,6 +18,7 @@
 #include "measure_requests_internal.hpp"
 #include "monitor_internal.hpp"
 #include "rfbench/device/sigmf.hpp"
+#include "rfbench/measure/measurements.hpp"
 #include "sweep_calls_internal.hpp"
 
 namespace rfbench::server {
@@ -152,8 +153,11 @@ nlohmann::json DeviceMonitor::status() {
   }
   auto const &bins = events.timeline();
   nlohmann::json margins = nlohmann::json::array();
+  nlohmann::json states = nlohmann::json::array();
   for(auto const &margin : bins.margins) {
     margins.push_back(margin ? nlohmann::json(*margin) : nlohmann::json{});
+    auto const state = measure::line_state(margin, measure::line_close_db);
+    states.push_back(state ? nlohmann::json(std::string{measure::line_state_name(*state)}) : nlohmann::json{});
   }
   nlohmann::json lines = nlohmann::json::array();
   for(auto const &line : limits) {
@@ -173,7 +177,8 @@ nlohmann::json DeviceMonitor::status() {
           {"events", std::move(listed)},
           {"total", held.size()},
           {"dropped", events.dropped()},
-          {"timeline", {{"start", device::format_iso_utc(bins.start)}, {"bin_s", bins.bin_s}, {"margins", std::move(margins)}}}};
+          {"timeline",
+           {{"start", device::format_iso_utc(bins.start)}, {"bin_s", bins.bin_s}, {"margins", std::move(margins)}, {"states", std::move(states)}}}};
 }
 
 nlohmann::json DeviceMonitor::all_events() {

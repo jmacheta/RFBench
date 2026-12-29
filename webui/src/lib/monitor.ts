@@ -30,15 +30,10 @@ export interface MonitorStatus {
   events: MonitorEvent[]; // the newest, oldest first
   total: number;
   dropped: number;
-  timeline: {start: string; bin_s : number; margins : (number | null)[]};
+  timeline: {start: string; bin_s : number; margins : (number | null)[]; states : (Tone | null)[]};
 }
 
 export type Tone = "pass"|"close"|"fail";
-
-/** As the limit lines: close within 6 dB. */
-const close_db = 6;
-
-export const tone = (margin: number): Tone => (margin < 0 ? "fail" : margin < close_db ? "close" : "pass");
 
 export function durationText(seconds: number): string {
   if(seconds < 100) {
@@ -98,22 +93,22 @@ export interface Mark {
 
 /** The axis holds 60 bins, doubled until the timeline fits, so that it does not move with every sweep. */
 export function timeline(status: MonitorStatus): {bars: Bar[]; marks : Mark[]} {
-  const {bin_s, margins} = status.timeline;
+  const {bin_s, states} = status.timeline;
   const start = Date.parse(status.timeline.start);
   let bins = 60;
-  while(bins < margins.length) {
+  while(bins < states.length) {
     bins *= 2;
   }
   const bars: Bar[] = [];
-  margins.forEach((margin, index) => {
-    if(margin === null) {
+  states.forEach((tone, index) => {
+    if(tone === null) {
       return;
     }
     const last = bars[bars.length - 1];
-    if(last !== undefined && last.tone === tone(margin) && Math.abs(last.to - index / bins) < 1e-9) {
+    if(last !== undefined && last.tone === tone && Math.abs(last.to - index / bins) < 1e-9) {
       last.to = (index + 1) / bins;
     } else {
-      bars.push({from : index / bins, to : (index + 1) / bins, tone : tone(margin)});
+      bars.push({from : index / bins, to : (index + 1) / bins, tone});
     }
   });
   const marks = status.events.filter((event) => event.note === undefined)

@@ -110,6 +110,7 @@ TEST_F(Monitoring, TheToneOverTheThresholdIsAnEvent) {
   EXPECT_NEAR(event["margin"].get<double>(), threshold_dbm - event["level"].get<double>(), 1e-9);
   EXPECT_TRUE(event["end"].is_null());
   EXPECT_NEAR(monitor["timeline"]["margins"][0].get<double>(), event["margin"].get<double>(), 1.5);
+  EXPECT_EQ(monitor["timeline"]["states"][0], "fail");
 }
 
 TEST_F(Monitoring, ItWatchesWithoutAClientAndANewWatcherGetsTheState) {

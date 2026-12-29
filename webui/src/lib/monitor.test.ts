@@ -1,6 +1,6 @@
 import {describe, expect, it} from "vitest";
 
-import {durationText, monitorCsv, type MonitorEvent, type MonitorStatus, rows, timeline} from "./monitor";
+import {durationText, monitorCsv, type MonitorEvent, type MonitorStatus, rows, timeline, type Tone} from "./monitor";
 
 const events: MonitorEvent[] = [
   {
@@ -17,7 +17,7 @@ const events: MonitorEvent[] = [
   {id : 3, start : "2026-12-29T10:02:00.000000Z", end : null, x : 433.92e6, level : -59.99, limit : -60, margin : -0.01, count : 1},
 ];
 
-const status = (margins: (number|null)[], bin_s = 1): MonitorStatus => ({
+const status = (states: (Tone|null)[], bin_s = 1): MonitorStatus => ({
   stream : "spectrum",
   state : "running",
   name : "a",
@@ -32,7 +32,7 @@ const status = (margins: (number|null)[], bin_s = 1): MonitorStatus => ({
   events,
   total : 3,
   dropped : 0,
-  timeline : {start : events[0].start, bin_s, margins},
+  timeline : {start : events[0].start, bin_s, margins : [], states},
 });
 
 describe("monitor", () => {
@@ -46,14 +46,14 @@ describe("monitor", () => {
   it("writes durations", () => { expect([ durationText(0), durationText(125), durationText(7200) ]).toEqual([ "0.0 s", "2:05", "2.0 h" ]); });
 
   it("joins the bins of one colour on an axis that doubles", () => {
-    expect(timeline(status([ 10, 8, 3, -1, null, -2 ])).bars).toEqual([
+    expect(timeline(status([ "pass", "pass", "close", "fail", null, "fail" ])).bars).toEqual([
       {from : 0, to : 2 / 60, tone : "pass"},
       {from : 2 / 60, to : 3 / 60, tone : "close"},
       {from : 3 / 60, to : 4 / 60, tone : "fail"},
       {from : 5 / 60, to : 6 / 60, tone : "fail"},
     ]);
-    expect(timeline(status(Array(61).fill(10))).bars[0].to).toBeCloseTo(61 / 120);
-    expect(timeline(status([ 1 ], 2)).marks).toEqual([
+    expect(timeline(status(Array(61).fill("pass"))).bars[0].to).toBeCloseTo(61 / 120);
+    expect(timeline(status([ "close" ], 2)).marks).toEqual([
       {id : 1, at : 0},
       {id : 3, at : 1},
     ]);
