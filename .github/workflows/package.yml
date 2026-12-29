@@ -19,7 +19,7 @@ jobs:
     name: 📦 Linux ${{ matrix.arch }}
     # The oldest runner: the archive needs its glibc (2.35) or a newer one.
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 90 # the package mirror can take 45 minutes
     strategy:
       fail-fast: false
       matrix:

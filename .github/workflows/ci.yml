@@ -41,7 +41,7 @@ jobs:
   clang-tidy:
     name: 🧹 clang-tidy (${{ matrix.part }} of 4)
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120 # the package mirror can take 45 minutes
     strategy:
       fail-fast: false
       matrix:
@@ -74,7 +74,7 @@ jobs:
   linux:
     name: 🔨 Linux tests (${{ matrix.preset }})
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120 # the package mirror can take 45 minutes
     env:
       CTEST_PARALLEL_LEVEL: 4 # the runner's cores; ctest runs one test at a time by default
     strategy:
