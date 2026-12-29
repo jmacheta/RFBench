@@ -64,6 +64,7 @@ constexpr std::array<Optional, 3> optional_settings{{
 }};
 
 /** From zero, at its ends: a sweep of a part judges a part of a sloped line. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 measure::Limit swept_limit(measure::Limit const &limit, double carrier, double width) {
   double const unit = limit.from == "width" ? width : 1;
   if(limit.from == "zero") {
@@ -436,7 +437,7 @@ private:
     std::vector<Spur> out;
     for(auto const &row : result.rows) {
       if(row.id.starts_with("spur") && row.x.has_value()) {
-        double const multiple = carrier.value_or(0) > 0 ? std::round(*row.x / *carrier) : 0;
+        double const multiple = carrier.has_value() && *carrier > 0 ? std::round(*row.x / *carrier) : 0;
         bool const harmonic = row.label.contains(" H");
         out.push_back({.x = *row.x,
                        .level = row.value.value_or(0),

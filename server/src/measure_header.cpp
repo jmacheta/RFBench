@@ -71,11 +71,11 @@ nlohmann::json art_json(measure::Art const &art) {
   for(auto const &band : art.bands) {
     out["bands"].push_back(nlohmann::json{{"from", band.from}, {"to", band.to}});
   }
-  for(double const x : art.lines) {
-    out["lines"].push_back(nlohmann::json{{"x", x}});
+  for(double const line : art.lines) {
+    out["lines"].push_back(nlohmann::json{{"x", line}});
   }
-  for(double const y : art.levels) {
-    out["levels"].push_back(nlohmann::json{{"y", y}});
+  for(double const level : art.levels) {
+    out["levels"].push_back(nlohmann::json{{"y", level}});
   }
   for(auto const &limit : art.limits) {
     out["limits"].push_back(nlohmann::json{{"from", limit.from}, {"to", limit.to}, {"y", json_number(limit.y)}, {"y2", json_number(limit.y2)}});
