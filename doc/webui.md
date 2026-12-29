@@ -252,8 +252,9 @@ them per device address for one server run, and a page that opens the device sen
 
 A stream that can run has a result stream `S.run`; its **Standards** section offers **Custom** (`src/RunControls.svelte`):
 the profile's inputs, an overall **From** and **To**, **Steps…** and **Limits…** (the table dialog, one column per step
-or limit; an edge in channel widths has a column of its own, and the plain one is then the least it may be), **Import** and
-**Export** of the profile as JSON, **Start**, **Stop**, **Continue**, **Clear**, and the table of steps and emissions with
+or limit; an edge in channel widths has a column of its own, and the plain one is then the least it may be; a value
+taken from the channel width or an input reads in words, and what a table does not show stays in the profile),
+**Import** and **Export** of the profile as JSON, **Start**, **Stop**, **Continue**, **Clear**, and the table of steps and emissions with
 its CSV export (`src/RunResult.svelte`). The pure parts are `lib/run.ts`; what is chosen for the next start is kept in
 `sessionStorage`, the run itself is the server's `run.status`.
 
