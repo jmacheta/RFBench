@@ -27,6 +27,11 @@ inline std::optional<device::Parameter> tagged(device::Schema const &schema, cha
 constexpr std::array<std::pair<char const *, char const *>, 3> sweep_settings{
     {{"rbw", "spectrum.rbw"}, {"ref_level", "spectrum.ref_level"}, {"attenuation", "spectrum.attenuation"}}};
 
+// Not every one lets its S-parameters be chosen.
+inline bool is_vna(device::Schema const &schema) {
+  return std::ranges::any_of(schema.parameters, [](device::Parameter const &one) { return one.tag.starts_with("vna."); });
+}
+
 // By tag. Not of a network analyzer.
 struct Sweeper {
   device::Id start;
