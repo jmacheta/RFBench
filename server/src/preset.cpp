@@ -3,6 +3,7 @@
 #include <utility>
 
 #include "job_internal.hpp"
+#include "jobs_internal.hpp"
 #include "rfbench/device/helpers.hpp"
 
 namespace rfbench::server {
@@ -74,7 +75,7 @@ Answer DeviceManager::Impl::preset_start(ClientId const &client, std::shared_ptr
     return std::unexpected(std::move(*why));
   }
   auto const &schema = entry->cache.schema;
-  if(device::preset_values(schema).empty() && !std::ranges::contains(schema.actions, std::string_view{"device.preset"}, &device::Action::tag)) {
+  if(!has_preset(schema)) {
     return refused("unsupported", entry->id + " has no preset");
   }
   auto run = new_job(client, entry);

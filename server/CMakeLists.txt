@@ -15,6 +15,7 @@ add_library(
   src/discovery.cpp
   src/http_server.cpp
   src/iq_streams.cpp
+  src/jobs.cpp
   src/level_calibration.cpp
   src/level_file.cpp
   src/level_sequence.cpp
@@ -64,6 +65,7 @@ if (RFBENCH_TESTS)
   rfbench_add_plugin(evtest SOURCES tests/evtest_plugin.cpp OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
   add_executable(
     rfbench_ut_server
+    tests/ut_jobs.cpp
     tests/ut_methods.cpp
     tests/ut_profiles.cpp
     tests/ut_record.cpp

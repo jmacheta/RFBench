@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hears, referenceGain, responseCsv, responseData, type ResponsePoint } from "./response";
+import { referenceGain, responseCsv, responseData, type ResponsePoint } from "./response";
 
 const at = (x: number, input: number, out: number, ...flags: string[]): ResponsePoint => ({ x, in: input, out, flags });
 
@@ -25,13 +25,5 @@ describe("response", () => {
   it("writes one line a point", () => {
     const text = responseCsv([at(1e8, -30, -45, "weak"), at(3e8, -30, -50)], "frequency", "dBFS", { sweep: "frequency", points: reference }, ["device=a\nb"]);
     expect(text).toBe("# device=a b\nfrequency_Hz,in_dBm,out_dBFS,against_reference_dB,flags\n100000000,-30,-45,-5.000,weak\n300000000,-30,-50,,\n");
-  });
-
-  it("is for a spectrum that can be tuned and not for a network analyzer", () => {
-    const parameters = ["spectrum.center", "spectrum.span"].map((tag) => ({ id: tag, tag, type: "number" as const }));
-    const streams = [{ id: "trace" }];
-    expect(hears({ parameters, streams } as never)).toBe(true);
-    expect(hears({ parameters: [...parameters, { id: "p", tag: "vna.parameters", type: "string" }], streams } as never)).toBe(false);
-    expect(hears({ parameters: parameters.slice(0, 1), streams } as never)).toBe(false);
   });
 });

@@ -9,7 +9,7 @@ import type { Profile, RunPlan, RunStatus } from "./run";
 import { formatQuantity, levelNumber, display_digits, errorMessage, formatValue } from "./format";
 import { chips, runParameterOf } from "./groups";
 import { displayName } from "./name";
-import { actionModel, type ActionModel, type JsonValue, type SchemaJson, type SchemaParameter } from "./panel";
+import { actionModel, type ActionModel, type Jobs, type JsonValue, type SchemaJson, type SchemaParameter } from "./panel";
 import type { ManualSession } from "./calibration";
 import type { DecodedFrame, ProtocolClient } from "./protocol";
 
@@ -29,6 +29,7 @@ function keptPlan(device: string): RunPlan | null {
 interface SchemaEvent {
   device: string;
   schema: SchemaJson;
+  jobs?: Jobs;
 }
 
 interface ValuesEvent {
@@ -160,6 +161,7 @@ export class DeviceSession {
 
   values = $state<Record<string, JsonValue>>({});
   schema = $state<SchemaJson | null>(null);
+  jobs = $state<Jobs>({});
   units = $state<Record<string, string>>({});
   error = $state<string | null>(null);
   refreshing = $state(false);
@@ -211,12 +213,6 @@ export class DeviceSession {
   readonly deviceName: string;
   readonly runParameter = $derived(runParameterOf(this.schema));
   readonly singleAction = $derived((this.schema?.actions ?? []).find((candidate) => candidate.tag === "spectrum.single_sweep") ?? null);
-  readonly hasPreset = $derived(
-    (this.schema?.actions ?? []).some((action) => action.tag === "device.preset") || (this.schema?.parameters ?? []).some((parameter) => (parameter.default_value ?? null) !== null),
-  );
-  readonly hasSweep = $derived(
-    ["spectrum.start", "spectrum.stop"].every((tag) => (this.schema?.parameters ?? []).some((parameter) => parameter.tag === tag && parameter.access !== "read")),
-  );
   readonly measuresNetwork = $derived((this.schema?.parameters ?? []).some((parameter) => parameter.tag === "vna.parameters"));
   freshStarts = $state(0); // the presets and auto sets that finished here
   private presetRun: string | null = null;
@@ -390,6 +386,7 @@ export class DeviceSession {
         this.openKeys = plots(event.schema) ? [] : chips(event.schema).map((chip) => chip.id);
       }
       this.schema = event.schema;
+      this.jobs = event.jobs ?? {};
       const next: Record<string, string> = {};
       for (const parameter of event.schema.parameters ?? []) {
         next[parameter.id] = parameter.unit ?? "";

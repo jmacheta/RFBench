@@ -11,7 +11,7 @@ import { demod_modes, demod_results } from "./iq";
 import methods from "./fixtures/methods.json";
 import { marker_kinds, trace_modes } from "./measure";
 import type { SchemaJson } from "./panel";
-import { frame_header_keys, measure_result_keys, measure_set_keys, protocol_events, protocol_methods } from "./protocol";
+import { frame_header_keys, measure_result_keys, job_keys, measure_set_keys, protocol_events, protocol_methods } from "./protocol";
 import { drawnWhileOff, markerArguments, renderedIn, traceStreams } from "./rendered";
 import { effectiveTraces } from "./traces";
 import { channelLabel } from "./views";
@@ -49,7 +49,7 @@ const lists = [
 ];
 
 const schemas = readdirSync(fixtures)
-  .filter((file) => file.endsWith(".json") && file !== "protocol.json")
+  .filter((file) => file.endsWith(".json") && file !== "protocol.json" && file !== "jobs.json")
   .map((file) => ({ name: file.replace(/\.json$/, ""), schema: read<SchemaJson>(file) }));
 
 /** Everything the core offers that no component takes up. */
@@ -94,6 +94,14 @@ describe("the web UI covers the core", () => {
 
   it("keeps no exception without a reason or without a gap", () => {
     expect(Object.entries(coverage_exceptions).filter(([name, reason]) => reason.trim() === "" || !gaps.has(name))).toEqual([]);
+  });
+
+  it("takes up every job the server offers", () => {
+    const offered = new Set(Object.values(read<Record<string, object>>("jobs.json")).flatMap((jobs) => Object.keys(jobs)));
+    expect([...offered].sort()).toEqual(Object.keys(job_keys).sort());
+    for (const [job, file] of Object.entries(job_keys)) {
+      expect(source(file), job).toMatch(new RegExp(`jobs\\.${job}\\b`));
+    }
   });
 
   it("names nothing the server does not speak", () => {

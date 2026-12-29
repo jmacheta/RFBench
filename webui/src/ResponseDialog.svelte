@@ -5,7 +5,7 @@
   import { downloadBlob } from "./lib/download";
   import { exportFileName } from "./lib/export";
   import { errorMessage, formatQuantity, levelText, parseQuantity } from "./lib/format";
-  import { generates, sharedRange, tuneParameter } from "./lib/level";
+  import { sharedRange, tuneParameter } from "./lib/level";
   import { displayName } from "./lib/name";
   import { scaleFrequency, type PlotUnit } from "./lib/plot";
   import { responseCsv, responseData, type ResponseResult } from "./lib/response";
@@ -30,7 +30,7 @@
   let scheme = $state<"light" | "dark">("light");
 
   const tag = (entry: DeviceSession | null, wanted: string) => entry?.schema?.parameters?.find((parameter) => parameter.tag === wanted);
-  const generators = $derived(others.filter((other) => generates(other.schema)));
+  const generators = $derived(others.filter((other) => other.jobs.generator === true));
   const generator = $derived(generators.find((other) => other.deviceId === source) ?? generators[0] ?? null);
   // Unknown while the generator is in another mode.
   const shared = $derived(tag(generator, "generator.frequency") === undefined ? null : sharedRange(tuneParameter(session.schema), tag(generator, "generator.frequency")));

@@ -1,4 +1,3 @@
-import { vnaPorts } from "./calibration";
 import type { SchemaJson, SchemaParameter } from "./panel";
 
 export interface Chip {
@@ -45,7 +44,7 @@ export function drawnByCard(schema: SchemaJson, id: string): boolean {
   return (
     runParameterOf(schema)?.id === id ||
     (schema.actions ?? []).some((action) => action.id === id && (action.tag === "spectrum.single_sweep" || action.tag === "device.preset")) ||
-    (vnaPorts(schema) > 0 && (schema.parameters ?? []).find((parameter) => parameter.tag === "vna.calibration")?.id === id)
+    (schema.parameters ?? []).find((parameter) => parameter.tag === "vna.calibration")?.id === id
   );
 }
 

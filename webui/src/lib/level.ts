@@ -1,5 +1,5 @@
 import { numberText, formatQuantity } from "./format";
-import type { JsonValue, SchemaJson, SchemaParameter } from "./panel";
+import type { Jobs, JsonValue, SchemaJson, SchemaParameter } from "./panel";
 
 export interface LevelCurve {
   receiver: string;
@@ -38,38 +38,16 @@ export interface LevelPoint {
   flags: string[];
 }
 
-/** The highest level a calibration lets into a receiver. */
-export const input_limit_dbm = -20;
-const damage_margin_db = 20;
-
 const tagged = (schema: SchemaJson | null, tag: string): SchemaParameter | undefined => schema?.parameters?.find((entry) => entry.tag === tag);
 
 const writable = (parameter: SchemaParameter | undefined): parameter is SchemaParameter => parameter !== undefined && parameter.access !== "read";
 
-/** undefined for a device that has no level calibration */
+/** The center a receiver tunes. */
 export function tuneParameter(schema: SchemaJson | null): SchemaParameter | undefined {
   const center = tagged(schema, "iq.center");
   const sweep = tagged(schema, "spectrum.center");
   const tune = writable(sweep) ? sweep : center;
   return writable(tune) ? tune : undefined;
-}
-
-/** Not when the level is already in dBm. */
-export function levelCalibratable(schema: SchemaJson | null): boolean {
-  const reference = tagged(schema, "spectrum.ref_level")?.unit;
-  return (
-    (schema?.streams ?? []).some((stream) => stream.kind === "iq" && stream.source === undefined) &&
-    tagged(schema, "iq.center") !== undefined &&
-    tagged(schema, "iq.sample_rate") !== undefined &&
-    tuneParameter(schema) !== undefined &&
-    (reference === undefined || reference === "dBFS")
-  );
-}
-
-/** In its present mode or in another. */
-export function generates(schema: SchemaJson | null): boolean {
-  const has = ["generator.frequency", "generator.level", "generator.output"].every((tag) => tagged(schema, tag) !== undefined);
-  return has || (tagged(schema, "device.mode")?.choices ?? []).some((choice) => choice.id === "generator");
 }
 
 /** The sweep's where there is one, else every stream's. */
@@ -153,9 +131,12 @@ export function levelView(
   };
 }
 
-/** -20 dBm, or less on an input that stands less. */
-export function inputLimit(maxInput: JsonValue | undefined): number {
-  return typeof maxInput === "number" ? Math.min(input_limit_dbm, maxInput - damage_margin_db) : input_limit_dbm;
+/** The calibration's limit, or less on an input that stands less; NaN for a device without one. */
+export function inputLimit(level: Jobs["level"], maxInput: JsonValue | undefined): number {
+  if (level === undefined) {
+    return Number.NaN;
+  }
+  return typeof maxInput === "number" ? Math.min(level.limit_dbm, maxInput - level.margin_db) : level.limit_dbm;
 }
 
 /** From 1 MHz; a side that does not say does not narrow. */

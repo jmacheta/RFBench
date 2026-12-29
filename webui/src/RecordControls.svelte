@@ -1,7 +1,7 @@
 <script lang="ts">
   import { deviceLink } from "./lib/devices";
   import { errorMessage, formatQuantity, parseQuantity } from "./lib/format";
-  import { recordable, recordedText } from "./lib/rendered";
+  import { recordedText } from "./lib/rendered";
   import type { Method } from "./lib/protocol";
   import type { DeviceSession } from "./lib/session.svelte";
 
@@ -47,7 +47,7 @@
   const stop = (): Promise<void> => ask("record.stop", { device: session.deviceId });
 </script>
 
-{#if recordable(session.schema, active)}
+{#if session.jobs.record === true || active}
   <div class="record" role="group" aria-label="IQ recording">
     <span class="what">{recordedText(session.schema, session.values)}</span>
     {#if active && status !== null}

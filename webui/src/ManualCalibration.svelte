@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { stepInstruction, stepTitle, vnaPorts } from "./lib/calibration";
+  import { stepInstruction, stepTitle } from "./lib/calibration";
   import { errorMessage, numberText, parseQuantity } from "./lib/format";
   import type { Kit } from "./lib/kit";
   import type { DeviceSession } from "./lib/session.svelte";
@@ -15,7 +15,7 @@
   let editing = $state(false);
   let error = $state<string | null>(null);
 
-  const ports = $derived(Array.from({ length: vnaPorts(session.schema) }, (_, index) => index + 1));
+  const ports = $derived(Array.from({ length: session.jobs.vna?.ports ?? 0 }, (_, index) => index + 1));
   const chosen = $derived(ports.filter((port) => !unused.includes(port)));
   const trl = $derived(method === "trl" && chosen.length === 2);
   const linePs = $derived.by(() => {

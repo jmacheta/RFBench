@@ -4,7 +4,6 @@
   import { numberText, formatQuantity, errorMessage, parseQuantity } from "./lib/format";
   import {
     flaggedLines,
-    generates,
     inputLimit,
     levelInput,
     rangeText,
@@ -45,7 +44,7 @@
 
   const run = $derived(session.levelRun);
   const step = $derived(run === null || run.check ? chosen : run.done === null ? 3 : 4);
-  const generators = $derived(others.filter((other) => generates(other.schema)));
+  const generators = $derived(others.filter((other) => other.jobs.generator === true));
   const generator = $derived(generators.find((other) => other.deviceId === source) ?? null);
   const nameOf = (entry: DeviceSession): string => (entry.listed === null ? entry.deviceName : displayName(entry.listed.label, entry.listed.serial, entry.listed.address));
   const sourceName = $derived(source === "manual" ? "Generator set by hand" : generator === null ? "Generator" : nameOf(generator));
@@ -54,7 +53,7 @@
   const input = $derived(levelInput(session.schema, session.values));
   const tag = (entry: DeviceSession | null, wanted: string) => entry?.schema?.parameters?.find((parameter) => parameter.tag === wanted);
   const shared = $derived(sharedRange(tuneParameter(session.schema), tag(generator, "generator.frequency")));
-  const limit = $derived(inputLimit(maxInput()));
+  const limit = $derived(inputLimit(session.jobs.level, maxInput()));
 
   const number = (text: string, unit: string): number | null => {
     const parsed = parseQuantity(text, unit);

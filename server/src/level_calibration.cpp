@@ -128,7 +128,9 @@ std::optional<LevelReceiver> LevelReceiver::of(device::Schema const &schema) {
   auto const *const rate = device::find_tagged(schema.parameters, "iq.sample_rate");
   auto const *const sweep = device::find_tagged(schema.parameters, "spectrum.center");
   auto const *const tune = writable(sweep) ? sweep : center;
-  if(stream == schema.streams.end() || rate == nullptr || center == nullptr || !writable(tune)) {
+  auto const *const reference = device::find_tagged(schema.parameters, "spectrum.ref_level");
+  bool const calibrated = reference != nullptr && reference->unit != "dBFS"; // the device already reads a level
+  if(stream == schema.streams.end() || rate == nullptr || center == nullptr || !writable(tune) || calibrated) {
     return std::nullopt;
   }
   out.stream = stream->id;

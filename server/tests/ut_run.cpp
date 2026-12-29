@@ -638,7 +638,7 @@ TEST_F(MeasurementRun, MalformedRequestsAreRefusedWithTheStepAndField) {
   EXPECT_EQ(call("run.start", {{"stream", "nothing"}, {"profile", good}}, client)["error"].value("message", ""),
             "stream names no trace stream of " + device);
   write(Json::array({Json::array({"mode", "iq"})}));
-  EXPECT_EQ(call("run.start", {{"stream", "rx"}, {"profile", good}}, client)["error"].value("code", ""), "bad_request");
+  EXPECT_EQ(call("run.start", {{"stream", "rx"}, {"profile", good}}, client)["error"].value("code", ""), "unsupported");
 }
 
 } // namespace

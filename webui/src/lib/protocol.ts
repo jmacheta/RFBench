@@ -25,6 +25,7 @@ import type {
   TraceSetting,
   TransducerSetting,
 } from "./measure";
+import type { Jobs } from "./panel";
 import type { Art, Measurement, MeasurementSetting, ResultRow } from "./measurement";
 
 // Each name with the source file that uses it; null: coverage_exceptions.ts says why the UI does not.
@@ -108,6 +109,18 @@ export const protocol_events = {
   "operation.progress": "lib/session.svelte.ts",
   "run.status": "lib/session.svelte.ts",
 } satisfies Record<string, string | null>;
+
+export const job_keys: Record<keyof Jobs, string> = {
+  autoset: "DeviceCard.svelte",
+  preset: "DeviceCard.svelte",
+  level: "DeviceCard.svelte",
+  response: "DeviceCard.svelte",
+  generator: "LevelDialog.svelte",
+  record: "RecordControls.svelte",
+  vna: "CalibrationDialog.svelte",
+  ecal: "CalibrationDialog.svelte",
+  run: "Measurement.svelte",
+};
 
 export type Method = keyof typeof protocol_methods;
 export type ServerEvent = keyof typeof protocol_events;
