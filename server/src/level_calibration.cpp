@@ -61,7 +61,7 @@ Answer import_level(std::string const &key, nlohmann::json const &params, LevelR
 }
 
 // The generator set by hand is ready.
-Answer continue_run(std::shared_ptr<CalibrationRun> const &run, ClientId const &client, nlohmann::json const &params) {
+Answer continue_run(std::shared_ptr<Job> const &run, ClientId const &client, nlohmann::json const &params) {
   auto const operation = params.find("operation");
   if(run == nullptr || run->client != client || operation == params.end() || *operation != run->operation) {
     return refused("bad_request", "there is no such calibration");
@@ -260,14 +260,14 @@ Answer DeviceManager::Impl::level_request(ClientId const &client, std::shared_pt
     return refused("unsupported", entry->id + " has no IQ stream with a center it can tune");
   }
   if(method == "calibration.level.continue") {
-    return continue_run(entry->calibrating, client, params);
+    return continue_run(entry->job, client, params);
   }
   std::string const key = level_key(entry->serial, entry->address);
   if(method == "calibration.level.list") {
     return nlohmann::json{{"calibrations", list_levels(key)},
                           {"active", entry->level == nullptr ? nlohmann::json() : nlohmann::json(entry->level->name)}};
   }
-  if(entry->calibrating != nullptr) {
+  if(entry->job != nullptr) {
     return refused("busy", entry->id + " is being calibrated");
   }
   if(method == "calibration.level.run") {
@@ -322,7 +322,7 @@ void DeviceManager::Impl::do_level(ClientId const &client, std::weak_ptr<Client>
   QueuedAnswer answered;
   {
     device::Lock const lock{mutex};
-    std::erase_if(calibrations, [](auto const &held) { return held.first->finished.load(); });
+    std::erase_if(jobs, [](auto const &held) { return held.first->finished.load(); });
     answered = answer(
         who, id,
         [&]() RFBENCH_REQUIRES(mutex) -> Answer {

@@ -180,8 +180,8 @@ std::vector<double> gain_values(device::Parameter const &gain) {
 
 class DeviceManager::Impl::LevelSequence : private DeviceManager::Impl::ToneCalls {
 public:
-  LevelSequence(DeviceManager::Impl &manager, std::shared_ptr<CalibrationRun> run, Entry sdr, Entry generator, LevelReceiver receiver,
-                LevelRequest request, double limit_dbm)
+  LevelSequence(DeviceManager::Impl &manager, std::shared_ptr<Job> run, Entry sdr, Entry generator, LevelReceiver receiver, LevelRequest request,
+                double limit_dbm)
       : ToneCalls(manager, std::move(run), std::move(sdr), std::move(generator), std::move(receiver)), request(std::move(request)),
         limit_dbm(limit_dbm) {
     settle = this->request.settle;
@@ -723,20 +723,20 @@ Answer DeviceManager::Impl::level_start(ClientId const &client, std::shared_ptr<
     if(generator == entry || (!Generator::of(generator->cache.schema).has_value() && Generator::mode_of(generator->cache.schema) == nullptr)) {
       return refused("unsupported", generator->id + " is not a generator");
     }
-    if(generator->calibrating != nullptr) {
+    if(generator->job != nullptr) {
       return refused("busy", generator->id + " is in use by a calibration");
     }
   }
-  auto run = new_run(client, entry);
+  auto run = new_job(client, entry);
   {
     device::Lock const lock{run->mutex};
     run->stream = receiver->stream;
   }
   if(generator != nullptr) {
-    generator->calibrating = run;
+    generator->job = run;
   }
   // The thread needs the mutex for its first event, so the answer is queued before that.
-  calibrations.emplace_back(run, std::jthread{LevelSequence{*this, run, entry, generator, std::move(*receiver), std::move(*request), limit}});
+  jobs.emplace_back(run, std::jthread{LevelSequence{*this, run, entry, generator, std::move(*receiver), std::move(*request), limit}});
   return nlohmann::json{{"operation", run->operation}};
 }
 

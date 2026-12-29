@@ -46,7 +46,7 @@ inline std::pair<double, double> limits_of(device::Parameter const &parameter, d
 }
 
 // A generator's tone and a receiver that reads its level. Both get their settings back, the generator ends switched off.
-class DeviceManager::Impl::ToneCalls : protected DeviceManager::Impl::RunCalls {
+class DeviceManager::Impl::ToneCalls : protected DeviceManager::Impl::JobCalls {
 protected:
   struct Reading {
     double peak = 0;
@@ -57,8 +57,8 @@ protected:
   };
 
   // `generator` null: the operator sets it
-  ToneCalls(DeviceManager::Impl &manager, std::shared_ptr<CalibrationRun> run, Entry sdr, Entry generator, LevelReceiver receiver)
-      : RunCalls(manager, std::move(run)), sdr(std::move(sdr)), generator(std::move(generator)), receiver(std::move(receiver)) {}
+  ToneCalls(DeviceManager::Impl &manager, std::shared_ptr<Job> run, Entry sdr, Entry generator, LevelReceiver receiver)
+      : JobCalls(manager, std::move(run)), sdr(std::move(sdr)), generator(std::move(generator)), receiver(std::move(receiver)) {}
 
   Result<double> read_number(Entry const &entry, std::string const &id);
   Result<void> sleep(std::chrono::milliseconds duration);

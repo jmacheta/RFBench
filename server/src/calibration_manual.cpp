@@ -159,8 +159,8 @@ void DeviceManager::Impl::check_manual(DeviceEntry &entry) {
     auto const *const parameter = device::find_parameter(entry.cache.schema.parameters, id);
     std::string const reason = (parameter == nullptr || parameter->label.empty() ? id : parameter->label) + " changed";
     entry.manual.reset();
-    if(entry.calibrating != nullptr) {
-      entry.calibrating->cancel(); // only a step of the session can be running
+    if(entry.job != nullptr) {
+      entry.job->cancel(); // only a step of the session can be running
     }
     logging::server_log(device::Level::info, "manual calibration of " + entry.id + " ended: " + reason);
     publish_manual(entry, reason);
@@ -234,12 +234,12 @@ Answer DeviceManager::Impl::manual_measure(ClientId const &client, std::shared_p
   if(!step.is_string() || !std::ranges::contains(entry->manual->steps, step.get<std::string>(), &ManualStep::id)) {
     return refused("bad_request", "step is no step of the calibration");
   }
-  auto run = new_run(client, entry);
+  auto run = new_job(client, entry);
   Request request;
   request.session = entry->manual;
   request.step = step.get<std::string>();
   // The thread needs the mutex for its first progress event, so the answer is queued before that.
-  calibrations.emplace_back(run, std::jthread{Sequence{*this, run, entry, nullptr, vna, Ecal{}, std::move(request)}});
+  jobs.emplace_back(run, std::jthread{Sequence{*this, run, entry, nullptr, vna, Ecal{}, std::move(request)}});
   return json{{"operation", run->operation}};
 }
 
@@ -283,7 +283,7 @@ Answer DeviceManager::Impl::manual_solve(DeviceEntry &entry) {
 Answer DeviceManager::Impl::calibration_manual(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, Vna const &vna,
                                                std::string const &method, json const &params) {
   bool const abandon = method == "calibration.manual.abandon";
-  if(entry->calibrating != nullptr && !(abandon && entry->manual != nullptr)) {
+  if(entry->job != nullptr && !(abandon && entry->manual != nullptr)) {
     return refused("busy", entry->id + " is being calibrated");
   }
   if(method == "calibration.manual.start") {
@@ -298,8 +298,8 @@ Answer DeviceManager::Impl::calibration_manual(ClientId const &client, std::shar
   if(method == "calibration.manual.solve") {
     return manual_solve(*entry);
   }
-  if(entry->calibrating != nullptr) {
-    entry->calibrating->cancel();
+  if(entry->job != nullptr) {
+    entry->job->cancel();
   }
   entry->manual.reset();
   publish_manual(*entry);

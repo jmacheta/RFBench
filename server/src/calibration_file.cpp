@@ -12,15 +12,6 @@
 
 namespace rfbench::server {
 
-std::unexpected<Error> failed(Code code, std::string message) {
-  return std::unexpected(Error{.code = code, .message = std::move(message), .id = ""});
-}
-
-std::optional<double> number_in(Values const &values, std::string_view id) {
-  Value const *const value = device::find_value(values, id);
-  return value == nullptr ? std::nullopt : device::as_number(*value);
-}
-
 // The choice that measures every S_ji of the given ports, or null.
 device::Choice const *choice_with(device::Parameter const &select, std::vector<unsigned> const &ports) {
   auto const found = std::ranges::find_if(select.choices, [&](device::Choice const &choice) {

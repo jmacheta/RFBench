@@ -2,16 +2,15 @@
 #include <string>
 #include <utility>
 
-#include "calibration_internal.hpp"
+#include "job_internal.hpp"
 #include "rfbench/device/helpers.hpp"
 
 namespace rfbench::server {
 
 // The device's own preset where it has one, then the values its schema names.
-class DeviceManager::Impl::PresetSequence : private DeviceManager::Impl::RunCalls {
+class DeviceManager::Impl::PresetSequence : private DeviceManager::Impl::JobCalls {
 public:
-  PresetSequence(DeviceManager::Impl &manager, std::shared_ptr<CalibrationRun> run, Entry entry)
-      : RunCalls(manager, std::move(run)), entry(std::move(entry)) {}
+  PresetSequence(DeviceManager::Impl &manager, std::shared_ptr<Job> run, Entry entry) : JobCalls(manager, std::move(run)), entry(std::move(entry)) {}
 
   void operator()() { finish(preset(), "", {entry}); }
 
@@ -78,9 +77,9 @@ Answer DeviceManager::Impl::preset_start(ClientId const &client, std::shared_ptr
   if(device::preset_values(schema).empty() && !std::ranges::contains(schema.actions, std::string_view{"device.preset"}, &device::Action::tag)) {
     return refused("unsupported", entry->id + " has no preset");
   }
-  auto run = new_run(client, entry);
+  auto run = new_job(client, entry);
   run->kind = "preset";
-  calibrations.emplace_back(run, std::jthread{PresetSequence{*this, run, entry}});
+  jobs.emplace_back(run, std::jthread{PresetSequence{*this, run, entry}});
   return nlohmann::json{{"operation", run->operation}};
 }
 

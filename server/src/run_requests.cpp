@@ -239,7 +239,7 @@ std::expected<device::Stream const *, Refusal> swept_stream(device::Schema const
   if(stream == schema.streams.end() || stream->kind != device::StreamKind::trace || !stream->source.empty()) {
     return refused("bad_request", "stream names no trace stream of " + device);
   }
-  if(!Sweeper::of(schema) || device::find_tagged(schema.parameters, "vna.parameters") != nullptr) {
+  if(!Sweeper::of(schema)) {
     return refused("unsupported", device + " has no swept spectrum with a start and a stop it can set");
   }
   return std::to_address(stream);
@@ -248,7 +248,7 @@ std::expected<device::Stream const *, Refusal> swept_stream(device::Schema const
 } // namespace
 
 void DeviceManager::Impl::add_run_streams(device::Schema &schema) {
-  if(!Sweeper::of(schema) || device::find_tagged(schema.parameters, "vna.parameters") != nullptr) {
+  if(!Sweeper::of(schema)) {
     return;
   }
   std::vector<device::Stream> added;
@@ -440,9 +440,9 @@ Answer DeviceManager::Impl::run_stop(ClientId const & /*client*/, std::shared_pt
   if(entry->measurement == nullptr || (entry->measurement->state != RunState::running && entry->measurement->state != RunState::stopping)) {
     return refused("bad_request", "no run is under way");
   }
-  RFBENCH_ASSERT(entry->calibrating != nullptr);
+  RFBENCH_ASSERT(entry->job != nullptr);
   entry->measurement->state = RunState::stopping;
-  entry->calibrating->cancel();
+  entry->job->cancel();
   publish_run(*entry, true);
   return nlohmann::json::object();
 }

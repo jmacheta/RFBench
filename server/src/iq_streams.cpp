@@ -53,7 +53,7 @@ void DeviceManager::Impl::feed_computed(DeviceEntry &entry, std::shared_ptr<devi
       }
     }
   }
-  std::erase_if(entry.jobs, [&](std::shared_ptr<IqJob> &job) {
+  std::erase_if(entry.iq_jobs, [&](std::shared_ptr<IqJob> &job) {
     if(job->source != frame->stream || std::ranges::contains(wanted, job->spec, &std::pair<IqSpec, measure::IqView::Wanted>::first)) {
       return false;
     }
@@ -62,14 +62,14 @@ void DeviceManager::Impl::feed_computed(DeviceEntry &entry, std::shared_ptr<devi
     return true;
   });
   for(auto const &[spec, views] : wanted) {
-    auto found = std::ranges::find_if(entry.jobs, [&](auto const &job) { return job->source == frame->stream && job->spec == spec; });
-    if(found == entry.jobs.end()) {
+    auto found = std::ranges::find_if(entry.iq_jobs, [&](auto const &job) { return job->source == frame->stream && job->spec == spec; });
+    if(found == entry.iq_jobs.end()) {
       auto job = std::make_shared<IqJob>();
       job->source = frame->stream;
       job->spec = spec;
       job->thread = std::jthread{[this, &entry, &self = *job](std::stop_token const &stop) { run_job(stop, entry, self); }};
-      entry.jobs.push_back(std::move(job));
-      found = std::prev(entry.jobs.end());
+      entry.iq_jobs.push_back(std::move(job));
+      found = std::prev(entry.iq_jobs.end());
     }
     (*found)->queue.push(IqBlock{.frame = frame, .schema = entry.cache.schema_of_iq, .views = views});
   }
