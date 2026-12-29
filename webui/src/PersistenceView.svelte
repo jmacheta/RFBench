@@ -5,6 +5,7 @@
   import { axisSetting, withAxis, type Range } from "./lib/axis";
   import { latestFrames } from "./lib/latest";
   import { plotX } from "./lib/measure";
+  import { measureOf } from "./lib/measure.svelte";
   import { axisValues } from "./lib/plot";
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
   import type { DecodedFrame } from "./lib/protocol";
@@ -44,7 +45,8 @@
       return null;
     }
     const xs = axisValues(current.header.x);
-    const ys = axisValues(current.header.y);
+    const offset = traces === undefined ? 0 : (measureOf(session).of(traces.id).level_offset ?? 0);
+    const ys = axisValues(current.header.y).map((level) => level + offset);
     const window = [xs[0], xs[xs.length - 1], xs.length, ys[0], ys[ys.length - 1], ys.length].join(":");
     held = { window, range: hitRange(hits, held?.window === window ? held.range : null) };
     return { hits, xs, ys, range: held.range };

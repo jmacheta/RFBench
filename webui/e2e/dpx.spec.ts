@@ -37,6 +37,15 @@ test("DPX mode shows the persistence with its traces and markers and the spectro
   const plot = first.locator("[data-y-min]");
   await expect(plot).toHaveAttribute("data-y-min", "-100");
   await expect(plot).toHaveAttribute("data-y-max", "0");
+  // The bitmap moves with the traces' level offset.
+  await openGroup(page, "Amplitude");
+  const offset = page.getByLabel("Level offset", { exact: true });
+  await offset.fill("20");
+  await offset.press("Enter");
+  await expect(plot).toHaveAttribute("data-y-max", "20");
+  await offset.fill("0");
+  await offset.press("Enter");
+  await expect(plot).toHaveAttribute("data-y-max", "0");
   await expect(page.locator("canvas[data-spectrogram]")).toHaveAttribute("data-rows", "20");
   await expect.poll(() => colours(page, "canvas[data-spectrogram]")).toBeGreaterThan(5);
 

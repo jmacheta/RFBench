@@ -72,7 +72,7 @@
       list.push({ id: "bandwidth", label: "Bandwidth", parameterIds: [], actionIds: [] });
     }
     // The level's unit and calibration are said in Amplitude, whatever else the device puts there.
-    if ((hasLevel || offsettable) && !list.some((chip) => chip.id === "amplitude")) {
+    if ((hasLevel || takesOffset) && !list.some((chip) => chip.id === "amplitude")) {
       list.push({ id: "amplitude", label: "Amplitude", parameterIds: [], actionIds: [] });
     }
     const rank = (id: string): number => {
@@ -95,7 +95,7 @@
     }
   });
   // Layer 2's level offset: a power level on screen, and no offset of the device's own.
-  const offsettable = $derived(
+  const takesOffset = $derived(
     applies.transducers.includes(dataKind(session.schema, streams.find((candidate) => candidate.id === stream), "")) &&
       !(session.schema?.parameters ?? []).some((parameter) => parameter.id === device_level_offset),
   );
@@ -122,7 +122,7 @@
     }
     if (chip.id !== "traces" && chip.id !== "markers" && chip.id !== "measure") {
       const fft = chip.id !== "bandwidth" || chip.parameterIds.length > 0 ? [] : spectra.map((entry) => measure.of(entry.id).spectrum?.rbw ?? 0).map((rbw) => (rbw === 0 ? "RBW auto" : `RBW ${formatQuantity(rbw, "Hz", 4)}`));
-      const offset = chip.id === "amplitude" && offsettable ? (measure.of(stream).level_offset ?? 0) : 0;
+      const offset = chip.id === "amplitude" && takesOffset ? (measure.of(stream).level_offset ?? 0) : 0;
       return [...(offset === 0 ? [] : [`offset ${numberText(offset)} dB`]), ...fft, ...chipSummary(session.shown!.schema, session.shown!.values, chip)];
     }
     const settings = measure.of(stream);
@@ -185,7 +185,7 @@
 
 {#snippet panel(id: string)}
   <Panel
-    footer={id === "amplitude" && offsettable ? levelOffsetRow : undefined}
+    footer={id === "amplitude" && takesOffset ? levelOffsetRow : undefined}
     client={session.client}
     deviceId={session.deviceId}
     values={session.shown?.values ?? session.values}
