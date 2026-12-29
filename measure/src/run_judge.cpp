@@ -129,12 +129,17 @@ void Hold::add(std::vector<double> const &levels, std::string_view trace_mode) {
 Judged judge_trace(Trace const &trace, JudgeRules const &rules) {
   RFBENCH_ASSERT(trace.x.size() == trace.level.size());
   std::size_t const count = trace.x.size();
-  Judged out{.x = trace.x, .level = trace.level, .limit = std::vector(count, none), .margin = std::vector(count, none)};
+  Judged out{.x = trace.x,
+             .level = trace.level,
+             .limit = std::vector(count, none),
+             .margin = std::vector(count, none),
+             .margins = std::vector<std::optional<double>>(rules.limits.size())};
   if(count < 2) {
     return out;
   }
   Prepared const prepared = prepare_trace(trace);
-  for(RunLimit const &limit : rules.limits) {
+  for(auto [place, limit] : enumerate(rules.limits)) {
+    auto &smallest = out.margins[static_cast<std::size_t>(place)];
     Referred const levels{prepared, limit, rules};
     for(std::size_t point = 0; point < count; ++point) {
       auto const level = level_of(limit, rules, trace.x[point]);
@@ -143,6 +148,7 @@ Judged judge_trace(Trace const &trace, JudgeRules const &rules) {
       }
       out.wide = out.wide || levels.wide();
       double const read = levels.at(point);
+      smallest = std::min(smallest.value_or(*level - read), *level - read);
       if(!(out.margin[point] <= *level - read)) { // NaN: the first limit of this point
         out.level[point] = read;
         out.limit[point] = *level;

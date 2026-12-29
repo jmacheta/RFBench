@@ -9,6 +9,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "rfbench/measure/measure.hpp"
 #include "rfbench/measure/run.hpp"
 
 namespace {
@@ -117,6 +118,13 @@ TEST(RunProfile, AnInputOutsideItsRangeIsRefused) {
   EXPECT_TRUE(parse_inputs(out, {{"width", 100}}).has_value());
   EXPECT_EQ(parse_inputs(out, {{"width", 99}}).error(), "inputs: width is below 100");
   EXPECT_EQ(parse_inputs(out, {{"width", 26e3}}).error(), "inputs: width is above 25000");
+}
+
+TEST(RunProfile, AnInputLeftOutTakesItsDefault) {
+  Json given = profile(Json::array({step(Json::object())}));
+  given["inputs"] = Json::array({{{"id", "carrier"}, {"default", 868e6}}, {{"id", "trace"}, {"default", "average"}}, {{"id", "width"}}});
+  EXPECT_EQ(inputs_with_defaults(given, {{"carrier", 1e6}}), (Json{{"carrier", 1e6}, {"trace", "average"}}));
+  EXPECT_EQ(inputs_with_defaults(given, Json::object()), (Json{{"carrier", 868e6}, {"trace", "average"}}));
 }
 
 TEST(RunProfile, TheFieldsOfTheActionsAreChecked) {
@@ -261,6 +269,40 @@ TEST(RunJudge, TheOccupiedWindowHoldsTheShareOfThePower) {
   ASSERT_TRUE(window.has_value());
   EXPECT_NEAR(window->from, 40.1e3, 100);
   EXPECT_NEAR(window->to, 59.9e3, 100);
+}
+
+TEST(LineColour, AMarginHasTheStateOfItsThreshold) {
+  EXPECT_EQ(line_state(6, 6), LineState::pass);
+  EXPECT_EQ(line_state(5.9, 6), LineState::close);
+  EXPECT_EQ(line_state(0, 6), LineState::close);
+  EXPECT_EQ(line_state(-0.1, 6), LineState::fail);
+  EXPECT_EQ(line_state(std::nullopt, 6, LineState::fail), std::nullopt);
+  EXPECT_EQ(line_state(0, 0), LineState::pass); // a unit that is no dB
+}
+
+TEST(LineColour, ABetterStateReturnsOnlyOneDbInsideItsThreshold) {
+  EXPECT_EQ(line_state(6.9, 6, LineState::close), LineState::close);
+  EXPECT_EQ(line_state(7, 6, LineState::close), LineState::pass);
+  EXPECT_EQ(line_state(0.9, 6, LineState::fail), LineState::fail);
+  EXPECT_EQ(line_state(1, 6, LineState::fail), LineState::close);
+  EXPECT_EQ(line_state(6.5, 6, LineState::fail), LineState::close);
+  EXPECT_EQ(line_state(5.9, 6, LineState::pass), LineState::close); // a worse one at once
+}
+
+TEST(LineColour, NoiseOnAThresholdDoesNotMakeItAlternate) {
+  std::mt19937 rng{1}; // NOLINT(cert-msc32-c,cert-msc51-cpp): the same noise in every run
+  std::uniform_real_distribution<double> noise{-0.45, 0.45};
+  for(double const threshold : {line_close_db, 0.0}) {
+    std::optional<LineState> state;
+    int changes = 0;
+    for(int frame = 0; frame < 200; ++frame) {
+      auto const next = line_state(threshold + noise(rng), line_close_db, state);
+      changes += state && next != state ? 1 : 0;
+      state = next;
+    }
+    EXPECT_LE(changes, 1) << threshold;
+    EXPECT_EQ(state, threshold > 0 ? LineState::close : LineState::fail);
+  }
 }
 
 TEST(RunTrace, TheFirstOfTwoOverlappingWindowsStaysAndAGapIsMarked) {

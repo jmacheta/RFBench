@@ -109,12 +109,28 @@ struct Interval {
   double to = 0;
 };
 
+/** How a level stands against a piece of a limit line, best first. */
+enum class LineState : std::uint8_t { pass, close, fail };
+
+inline constexpr double line_close_db = 6; // less margin than that is close
+
+/**
+ * @param margin limit - level of the piece; nullopt: nothing is judged there
+ * @param within a margin below it is close; 0: the unit is no dB, there is no close
+ * @param before the state on the frame before: a better one is taken only 1 dB inside its threshold
+ */
+[[nodiscard]] std::optional<LineState> line_state(std::optional<double> margin, double within, std::optional<LineState> before = std::nullopt);
+
+[[nodiscard]] std::string_view line_state_name(LineState state);
+
 // A piece of a limit line.
 struct LimitSegment {
   double from = 0;
   double to = 0;
   double y = 0; // in the channel's unit, at `from`
   double y2 = 0;
+  std::optional<double> margin = std::nullopt; // the worst of the piece
+  std::optional<LineState> state = std::nullopt;
 };
 
 struct Mark {

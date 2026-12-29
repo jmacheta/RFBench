@@ -468,6 +468,20 @@ std::optional<std::string> missing_input(Profile const &profile, RunInputs const
 
 } // namespace
 
+Json inputs_with_defaults(Json const &profile, Json inputs) {
+  auto const described = profile.is_object() ? profile.find("inputs") : profile.end();
+  if(!inputs.is_object() || described == profile.end() || !described->is_array()) {
+    return inputs;
+  }
+  for(Json const &one : *described) {
+    auto const id = one.is_object() ? one.find("id") : one.end();
+    if(one.is_object() && id != one.end() && id->is_string() && one.contains("default") && !inputs.contains(id->get<std::string>())) {
+      inputs[id->get<std::string>()] = one.at("default");
+    }
+  }
+  return inputs;
+}
+
 std::expected<RunInputs, std::string> parse_inputs(Profile const &profile, Json const &inputs) {
   RunInputs out;
   struct Input {

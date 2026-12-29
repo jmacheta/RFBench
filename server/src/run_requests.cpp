@@ -108,7 +108,8 @@ nlohmann::json limits_json(MeasurementRun const &run, measure::LevelUnit const &
       continue;
     }
     for(RunWindow const &window : run.steps[index].windows) {
-      for(auto const &[limit, or_dbc] : run.limits) {
+      for(auto [place, one] : enumerate(run.limits)) {
+        auto const &[limit, or_dbc] = one;
         double const low = std::max(window.span.from, limit.start);
         double const high = std::min(window.span.to, limit.stop);
         if(!(high > low) || (limit.unit == "dBc" && !reference)) {
@@ -116,9 +117,27 @@ nlohmann::json limits_json(MeasurementRun const &run, measure::LevelUnit const &
         }
         auto const level = [&](double at_x) {
           double const own = limit.level_at(at_x) + (limit.unit == "dBc" ? *reference : 0);
-          return unit.value(or_dbc && reference ? std::max(own, *reference + *or_dbc) : own);
+          return or_dbc && reference ? std::max(own, *reference + *or_dbc) : own;
         };
-        out.push_back({{"from", low}, {"to", high}, {"y", level(low)}, {"y2", level(high)}, {"step", run.profile.steps[index].id}});
+        // An emission stands for its piece, with the level measured last.
+        std::optional<double> margin;
+        for(RunEmission const &emission : run.emissions) {
+          if(emission.step == index && emission.found.x >= low && emission.found.x <= high) {
+            double const own = level(emission.found.x) - emission.found.level;
+            margin = std::min(margin.value_or(own), own);
+          }
+        }
+        if(!margin && static_cast<std::size_t>(place) < window.margins.size()) {
+          margin = window.margins[static_cast<std::size_t>(place)];
+        }
+        auto const state = measure::line_state(margin, run.within());
+        out.push_back({{"from", low},
+                       {"to", high},
+                       {"y", unit.value(level(low))},
+                       {"y2", unit.value(level(high))},
+                       {"step", run.profile.steps[index].id},
+                       {"margin", optional_json(margin)},
+                       {"state", state ? nlohmann::json(std::string{measure::line_state_name(*state)}) : nlohmann::json{}}});
       }
     }
   }
@@ -379,7 +398,7 @@ Answer DeviceManager::Impl::run_start(ClientId const &client, std::shared_ptr<De
   auto run = std::make_shared<MeasurementRun>();
   run->stream = (*stream)->id;
   run->profile_json = params.value("profile", nlohmann::json{});
-  run->inputs_json = params.value("inputs", nlohmann::json::object());
+  run->inputs_json = measure::inputs_with_defaults(run->profile_json, params.value("inputs", nlohmann::json::object()));
   auto profile = measure::parse_profile(run->profile_json, run->inputs_json);
   if(!profile) {
     return refused("bad_request", profile.error());

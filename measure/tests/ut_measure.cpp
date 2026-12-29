@@ -4005,6 +4005,27 @@ TEST(Measure, ARelativeLineFollowsAMarkerOnAComplexChannelByItsMagnitudeInDb) {
   EXPECT_DOUBLE_EQ(line->worst_x, 1.0);
 }
 
+TEST(Measure, EachPieceOfALimitLineHasItsStateHeldAgainstTheFrameBefore) {
+  using rfbench::measure::LineState;
+  // The line's pieces hold x 0, 1 and 2; a level of 0 dB stays 10 dB under, at 3 dB under and 2 dB over the middle one.
+  Processor processor{with_limits({limit_line("L1", {{-0.5, 10}, {0.5, 10}, {0.5, 3}, {1.5, 3}, {1.5, -2}, {2.5, -2}})})};
+  auto const pieces = [&](float middle) {
+    auto const result = processor.process(frame({0, middle, 0}), schema(), 1);
+    std::vector<std::optional<LineState>> out;
+    for(auto const &piece : only_line(*result)->segments) {
+      out.push_back(piece.state);
+    }
+    return out;
+  };
+  std::optional<LineState> const none;
+  EXPECT_EQ(pieces(0), (std::vector{std::optional{LineState::pass}, none, std::optional{LineState::close}, none, std::optional{LineState::fail}}));
+  EXPECT_EQ(pieces(4)[2], LineState::fail);
+  EXPECT_EQ(pieces(2.5)[2], LineState::fail); // 0.5 dB under again: not enough
+  EXPECT_EQ(pieces(1.5)[2], LineState::close);
+  processor.reset();
+  EXPECT_EQ(pieces(2.5)[2], LineState::close);
+}
+
 TEST(Measure, APhaseLimitLineFailsWhereThePhaseIsAboveIt) {
   // 0°, 90° and 180° against the upper 45° line: the worst margin is −135° at x 2.
   auto const input = complex_frame({{1, 0}, {0, 1}, {-1, 0}});

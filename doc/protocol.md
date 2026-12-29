@@ -430,7 +430,8 @@ ended, also after an error, `run.stop` or the server's exit. A run goes on when 
 
 At most 64 steps and 64 limits; step ids are unique. `inputs` of the request is `{"carrier"?, "width"?, "band_start"?,
 "band_stop"?}` in Hz, required where the profile counts from them, and whatever a condition names; `run.start` refuses
-a value outside the `min` and `max` of the profile's description of it. `steps` names the steps to do (absent: all), `start` and `stop` an
+a value outside the `min` and `max` of the profile's description of it, and applies its `default` where it is left out
+(`inputs` of `run.status` are the values used). `steps` names the steps to do (absent: all), `start` and `stop` an
 overall window that cuts every step. `run.continue` without `steps` measures the chosen steps not yet measured; with
 `steps` it measures those again and keeps the others.
 
@@ -444,7 +445,7 @@ overall window that cuts every step. `run.continue` without `steps` measures the
  "steps": [{"id": "s1", "name": "30 MHz–1 GHz", "windows": [{"start": 30e6, "stop": 1e9}], "state": "running",
             "sweep": 4, "sweeps": 10, "passed": null, "margin": 14.2, "at": 434e6,
             "used": {"rbw": 100e3, "detector": "peak"}, "warnings": []}],
- "limits": [{"from": 30e6, "to": 1e9, "y": -36, "y2": -36, "step": "s1"}],
+ "limits": [{"from": 30e6, "to": 1e9, "y": -36, "y2": -36, "step": "s1", "margin": 4, "state": "close"}],
  "emissions": [{"id": 1, "x": 434e6, "level": -40, "limit": -36, "margin": 4, "step": "s1", "stage": "prescan",
                 "harmonic": 0}],
  "warnings": []}
@@ -453,7 +454,9 @@ overall window that cuts every step. `run.continue` without `steps` measures the
 The run's `state` is `running`, `stopping`, `stopped`, `done` or `failed` (`problem` says why); a step's is `off`,
 `waiting`, `running`, `measured` or `failed`. `unit` is the stream's: every level and limit is in it, a margin in dB.
 `passed` of the run is false with any failure and true when every chosen step that judges passed; `judged` of `total` such
-steps (every `sweep`, an `obw` with `inside`) have a verdict. An emission keeps its `id` from `prescan` to `final`. A `power` step has `value`, the channel
+steps (every `sweep`, an `obw` with `inside`) have a verdict. `limits` are the pieces of the limit lines, one per limit and
+window of a sweep step, each with its `margin` and `state` ([limit lines](measurement.md#limit-lines)); where the piece
+holds emissions, theirs as measured last. An emission keeps its `id` from `prescan` to `final`. A `power` step has `value`, the channel
 power; an `obw` step `value` in Hz. `used` is what the device read back (`rbw`, `vbw`, `detector`, `trace_mode`, `attenuation`, `ref_level`,
 `sweep_time`, `points`). `seconds_left` follows from the sweeps done, `null` before the first.
 
@@ -766,7 +769,8 @@ unwatch or disconnect. Refusals are `bad_request` with the reason.
   `im`, `swr`, `rl` (dB), `z_r`, `z_x`, `z_mag` (Ω), `g`, `b`, `y_mag` (S), `delay` (s); NaN and infinities as the
   `"nan"`, `"inf"`, `"-inf"` strings.
 - `limits` (when set): `{"passed", "lines"}`, `passed` true when every evaluated line passes. Per line `id`, `name` and,
-  when evaluated, `passed`, `worst_margin`, `worst_x`, `ranges` (merged failing `[start, end]`, at most 32) and `unit`
+  when evaluated, `passed`, `worst_margin`, `worst_x`, `ranges` (merged failing `[start, end]`, at most 32), `segments`
+  (`{"state", "margin"}` for each pair of the line's points, [limit lines](measurement.md#limit-lines)) and `unit`
   of the margins (the line's for an absolute line on a real channel, the format's on a complex one; a relative line:
   `dB` on a complex channel, the channel's on a real one). A line skipped (unit or reference it does not hold, a format
   a real channel lacks, no point in its x range) has only `id`, `name`, `reason`.
@@ -791,5 +795,5 @@ unwatch or disconnect. Refusals are `bad_request` with the reason.
 | `passed` | the verdict ([verdicts](measurement.md#measurements)); absent: no limit or not decided |
 | `warnings` | texts |
 | `rows` | `id`, `label`, `x`, `x_unit`, `value`, `unit`, `bound`, `limit`, `margin`, `passed`, `reason`; absent keys have nothing |
-| `art` | what to draw over the trace: `bands` (`from`, `to`), `lines` (`x`), `levels` (`y`), `limits` (`from`, `to`, `y`, `y2`), `marks` (`x`, `y`, `label`) |
+| `art` | what to draw over the trace: `bands` (`from`, `to`), `lines` (`x`), `levels` (`y`), `limits` (`from`, `to`, `y`, `y2`, `margin`, `state` as of [limit lines](measurement.md#limit-lines)), `marks` (`x`, `y`, `label`) |
 | `curve` | `x`, `y`: L(f) of `phase_noise` |

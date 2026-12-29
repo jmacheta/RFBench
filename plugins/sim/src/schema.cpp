@@ -35,9 +35,8 @@ std::vector<Parameter> signal_parameters() {
   std::vector<Parameter> out;
   for(auto const &[id, label, extra_unit, min, max] :
       {std::tuple{"tone.harmonics", "Harmonics", "dBc", no_signal_db, 0.0},
-       std::tuple{"spur.frequency", "Spur frequency", "Hz", 0.0, max_frequency_hz},
-       std::tuple{"spur.level", "Spur level", "dBm", no_signal_db, 0.0}, std::tuple{"tone.pulse.duty", "Pulse duty", "%", 1.0, 100.0},
-       std::tuple{"tone.pulse.period", "Pulse period", "s", 1e-6, 10.0}}) {
+       std::tuple{"spur.frequency", "Spur frequency", "Hz", 0.0, max_frequency_hz}, std::tuple{"spur.level", "Spur level", "dBm", no_signal_db, 0.0},
+       std::tuple{"tone.pulse.duty", "Pulse duty", "%", 1.0, 100.0}, std::tuple{"tone.pulse.period", "Pulse period", "s", 1e-6, 10.0}}) {
     Parameter parameter = grouped(id, label, Type::real, extra_unit, "tone");
     parameter.description = "Signals beside the steady tone; -200 is none.";
     parameter.ranges = {{min, max, 0}};

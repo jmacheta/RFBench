@@ -65,6 +65,11 @@ nlohmann::json row_json(measure::Row const &row) {
   return out;
 }
 
+void put_state(nlohmann::json &piece, std::optional<measure::LineState> state, std::optional<double> margin) {
+  piece["state"] = state ? nlohmann::json(std::string{measure::line_state_name(*state)}) : nlohmann::json{};
+  piece["margin"] = margin ? json_number(*margin) : nlohmann::json{};
+}
+
 /** Only what there is to draw. */
 nlohmann::json art_json(measure::Art const &art) {
   nlohmann::json out = nlohmann::json::object();
@@ -78,7 +83,9 @@ nlohmann::json art_json(measure::Art const &art) {
     out["levels"].push_back(nlohmann::json{{"y", level}});
   }
   for(auto const &limit : art.limits) {
-    out["limits"].push_back(nlohmann::json{{"from", limit.from}, {"to", limit.to}, {"y", json_number(limit.y)}, {"y2", json_number(limit.y2)}});
+    nlohmann::json piece{{"from", limit.from}, {"to", limit.to}, {"y", json_number(limit.y)}, {"y2", json_number(limit.y2)}};
+    put_state(piece, limit.state, limit.margin);
+    out["limits"].push_back(std::move(piece));
   }
   for(auto const &mark : art.marks) {
     out["marks"].push_back(nlohmann::json{{"x", mark.x}, {"y", json_number(mark.y)}, {"label", mark.label}});
@@ -218,6 +225,11 @@ nlohmann::json limits_json(measure::LimitsReport const &report) {
       }
       entry["ranges"] = std::move(ranges);
       entry["unit"] = line.unit;
+      nlohmann::json segments = nlohmann::json::array();
+      for(auto const &segment : line.segments) {
+        put_state(segments.emplace_back(nlohmann::json::object()), segment.state, segment.margin);
+      }
+      entry["segments"] = std::move(segments);
     }
     lines.push_back(std::move(entry));
   }

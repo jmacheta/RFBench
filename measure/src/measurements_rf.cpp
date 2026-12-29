@@ -272,8 +272,23 @@ struct Anchor {
 /** The limit in the channel's unit at a distance. */
 double limit_of(Limit const &limit, double distance, double reference) { return limit.level_at(distance) + (limit.unit == "dBc" ? reference : 0); }
 
-/** The worst point of one limit of the mask into `row`. */
-void judge_segment(Row &row, Integrated const &levels, Limit const &segment, Anchor const &anchor) {
+/** A piece of the art, held against the one at its place on the frame before. */
+void add_piece(Art &art, Art const &before, LimitSegment piece) {
+  std::size_t const place = art.limits.size();
+  auto const last = place < before.limits.size() ? before.limits[place].state : std::nullopt;
+  piece.state = line_state(piece.margin, line_close_db, last);
+  art.limits.push_back(piece);
+}
+
+/** The limit's line over a window, with the worst margin of the points it holds there. */
+LimitSegment piece_of(Limit const &limit, Window const &window, Anchor const &anchor, std::optional<double> margin) {
+  double const near = limit_of(limit, distance_of(limit, window.low, anchor.centre, anchor.width), anchor.reference);
+  double const far = limit_of(limit, distance_of(limit, window.high, anchor.centre, anchor.width), anchor.reference);
+  return {.from = window.low, .to = window.high, .y = near, .y2 = far, .margin = margin};
+}
+
+/** The worst point of one limit of the mask into `row`, and its line into the art. */
+void judge_segment(MeasurementResult &out, Art const &before, Row &row, Integrated const &levels, Limit const &segment, Anchor const &anchor) {
   Prepared const &prepared = *levels.prepared;
   bool partly = false;
   bool narrow = false;
@@ -283,6 +298,7 @@ void judge_segment(Row &row, Integrated const &levels, Limit const &segment, Anc
     // The bandwidth's window stays inside the segment and the span.
     double const first = std::max(window.low, prepared.x_min) + levels.half;
     double const last = std::min(window.high, prepared.x_max) - levels.half;
+    std::optional<double> worst;
     for(std::size_t point = 0; point < prepared.x.size(); ++point) {
       double const at_x = prepared.x[point];
       if(at_x < first || at_x > last) {
@@ -290,6 +306,7 @@ void judge_segment(Row &row, Integrated const &levels, Limit const &segment, Anc
       }
       double const level = levels.at(point);
       double const limit = limit_of(segment, distance_of(segment, at_x, anchor.centre, anchor.width), anchor.reference);
+      worst = std::min(worst.value_or(limit - level), limit - level);
       if(!row.margin.has_value() || limit - level < *row.margin) {
         row.x = at_x;
         row.value = level;
@@ -297,6 +314,7 @@ void judge_segment(Row &row, Integrated const &levels, Limit const &segment, Anc
         row.margin = limit - level;
       }
     }
+    add_piece(out.art, before, piece_of(segment, window, anchor, worst));
   }
   if(!row.margin.has_value()) {
     row.limit = limit_of(segment, segment.start, anchor.reference);
@@ -305,15 +323,6 @@ void judge_segment(Row &row, Integrated const &levels, Limit const &segment, Anc
     // A part that was not seen can fail, so only a failure is a verdict there.
     row.partial = true;
     row.reason = "partly outside span";
-  }
-}
-
-/** The limit's line over each of its windows. */
-void draw_limit(Art &art, Limit const &limit, Anchor const &anchor) {
-  for(Window const &window : windows_of(limit, {.centre = anchor.centre, .width = anchor.width})) {
-    double const near = limit_of(limit, distance_of(limit, window.low, anchor.centre, anchor.width), anchor.reference);
-    double const far = limit_of(limit, distance_of(limit, window.high, anchor.centre, anchor.width), anchor.reference);
-    art.limits.push_back({.from = window.low, .to = window.high, .y = near, .y2 = far});
   }
 }
 
@@ -463,14 +472,24 @@ void report_range(MeasurementResult &out, Search const &search, std::size_t inde
   if(!unseen.empty()) {
     out.warnings.emplace_back(std::format("range {}{} {}", index + 1, unseen == "no carrier" ? ":" : " is", unseen));
   }
-  for(Window const &window : windows_of(search.ranges[index], {.centre = search.carrier_x, .width = search.width})) {
-    if(search.anchored(search.ranges[index])) {
-      double const low =
-          limit_of(search.ranges[index], distance_of(search.ranges[index], window.low, search.carrier_x, search.width), search.reference());
-      double const high =
-          limit_of(search.ranges[index], distance_of(search.ranges[index], window.high, search.carrier_x, search.width), search.reference());
-      out.art.limits.push_back({.from = window.low, .to = window.high, .y = low, .y2 = high});
+  Limit const &range = search.ranges[index];
+  if(!search.anchored(range)) {
+    return;
+  }
+  Anchor const anchor{.centre = search.carrier_x, .width = search.width, .reference = search.reference()};
+  Prepared const &prepared = search.input.prepared;
+  for(Window const &window : windows_of(range, {.centre = search.carrier_x, .width = search.width})) {
+    std::optional<double> worst;
+    for(std::size_t point = 0; point < prepared.x.size(); ++point) {
+      double const at_x = prepared.x[point];
+      if(at_x < window.low || at_x > window.high || std::isnan(prepared.level[point]) ||
+         (search.exclude > 0 && std::abs(at_x - search.carrier_x) <= search.exclude)) {
+        continue;
+      }
+      double const margin = limit_of(range, distance_of(range, at_x, anchor.centre, anchor.width), anchor.reference) - prepared.level[point];
+      worst = std::min(worst.value_or(margin), margin);
     }
+    add_piece(out.art, search.input.previous.art, piece_of(range, window, anchor, worst));
   }
 }
 
@@ -610,8 +629,7 @@ void run_sem(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInp
     Anchor const anchor{
         .centre = (window.from + window.to) / 2, .width = window.to - window.from, .reference = to_peak ? peak_reference(levels, window) : channel};
     Row &row = row_of(out, std::format("segment{}", ++place));
-    judge_segment(row, levels, segment, anchor);
-    draw_limit(out.art, segment, anchor);
+    judge_segment(out, input.previous.art, row, levels, segment, anchor);
     if(row.margin.has_value()) {
       out.value = std::min(out.value.value_or(*row.margin), *row.margin);
     }

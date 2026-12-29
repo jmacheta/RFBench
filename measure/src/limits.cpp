@@ -22,6 +22,26 @@ constexpr std::size_t max_lines = 8;
 constexpr std::size_t max_limit_points = 256;
 constexpr std::size_t max_ranges = 32;
 
+/** The piece of the line `at_x` is in; `at_x` is within the line. */
+std::size_t piece_of(LimitSpec const &line, double at_x) {
+  auto const found = std::ranges::lower_bound(line.points, at_x, std::less<>{}, &LimitPoint::x);
+  return found == line.points.begin() ? 0 : static_cast<std::size_t>(found - line.points.begin()) - 1;
+}
+
+/** The states of the pieces, held against those of the frame before. */
+void colour_pieces(LimitResult &out, LimitsReport const *before) {
+  double const within = out.unit.starts_with("dB") ? line_close_db : 0;
+  LimitResult const *held = nullptr;
+  if(before != nullptr) {
+    auto const found = std::ranges::find(before->lines, out.id, &LimitResult::id);
+    held = found != before->lines.end() && found->segments.size() == out.segments.size() ? std::to_address(found) : nullptr;
+  }
+  for(auto [place, piece] : enumerate(out.segments)) {
+    auto const last = held != nullptr ? held->segments[static_cast<std::size_t>(place)].state : std::nullopt;
+    piece.state = line_state(piece.margin, within, last);
+  }
+}
+
 /** nullopt outside the line's x range. */
 std::optional<double> line_level(LimitSpec const &line, double at_x) {
   auto const found = std::ranges::lower_bound(line.points, at_x, std::less<>{}, &LimitPoint::x);
@@ -120,6 +140,8 @@ bool scan_points(LimitResult &out, LimitSpec const &line, device::Channel const 
       out.worst_x = at_x;
     }
     evaluated = true;
+    auto &piece = out.segments[piece_of(line, at_x - shift_x)].margin;
+    piece = std::min(piece.value_or(margin), margin);
     if(margin >= 0) {
       continue;
     }
@@ -202,7 +224,7 @@ std::optional<std::string> check_limits(std::vector<LimitSpec> const &limits, st
 
 std::optional<LimitsReport> evaluate_limits(device::Frame const &frame, device::Schema const &schema, std::vector<LimitSpec> const &lines,
                                             std::vector<std::optional<std::size_t>> const &places, std::vector<Readout> const &markers,
-                                            DelayAperture const &aperture) {
+                                            DelayAperture const &aperture, LimitsReport const *before) {
   if(lines.empty()) {
     return std::nullopt;
   }
@@ -213,6 +235,7 @@ std::optional<LimitsReport> evaluate_limits(device::Frame const &frame, device::
     LimitResult result;
     result.id = line.id;
     result.name = line.name;
+    result.segments.resize(line.points.size() - 1);
     report.lines.push_back(std::move(result));
     LimitResult &out = report.lines.back();
     auto const place = places[static_cast<std::size_t>(index)];
@@ -252,6 +275,7 @@ std::optional<LimitsReport> evaluate_limits(device::Frame const &frame, device::
     }
     out.evaluated = true;
     out.unit = complex_channel ? std::string{s_format_unit(format)} : channel.unit;
+    colour_pieces(out, before);
     if(!out.passed) {
       report.passed = false;
     }
