@@ -406,6 +406,7 @@ ended, also after an error, `run.stop` or the server's exit. A run goes on when 
 
 ```json
 {"standard": "", "version": "", "test": "Custom",
+ "inputs": [{"id": "width", "label": "Channel width", "min": 100}],
  "limits": [{"start": 30e6, "stop": 1e9, "level": -36, "unit": "dBm", "bandwidth": 100e3, "from": "zero"}],
  "steps": [
   {"id": "s1", "action": "sweep", "start": 30e6, "stop": 1e9,
@@ -415,16 +416,21 @@ ended, also after an error, `run.stop` or the server's exit. A run goes on when 
 
 | field | meaning |
 | --- | --- |
-| `action` | `power` (channel power of the window, the reference of limits in dBc), `sweep`, `remeasure` (the emissions less than `within` dB, 6, under their limit or over it) |
+| `action` | `power` (channel power of the window, the reference of limits in dBc), `sweep`, `obw`, `remeasure` |
+| `within`, `on_above` | of `remeasure`: the emissions less than `within` dB (6) under their limit or over it; in zero span the mean of the part within `on_above` dB (≤ 0) of the maximum, absent: of all |
+| `percent`, `inside` | of `obw`: the share of the power (99); `width` or `band`: what the result must fit in, absent: no verdict |
+| `exclude` | `{"from": "carrier" \| "band", "widths", "at_least"}`: cut out of the step's windows, on both sides of the carrier or the band and this much beyond it |
 | `start`, `stop` | Hz, or `{"widths": 2.5, "at_least": 100000}`: channel widths, not less than that many Hz |
 | `from` | `zero` (default); `carrier`: both sides of it; `band`: outwards from the band |
 | `level`, `level_stop` | at `start` and at `stop`, mirrored below the carrier or the band |
 | `unit` | `dBm`, `dBµV`, `dBmV` (50 Ω) or `dBc` |
-| `bandwidth` | Hz the level is per; absent: the RBW |
-| `conditions` | `rbw`, `vbw_ratio`, `sweep_time`, `attenuation`, `ref_level` (dBm), `detector`, `trace_mode` (`clear_write`, `max_hold`, `average` over `sweeps`), `zero_span`; absent or `null`: as the device has it |
+| `or_dbc` | a second level against the carrier; the higher of the two counts |
+| `bandwidth` | Hz the level is per, or widths as above; absent: the RBW the step asks |
+| `conditions` | `rbw`, `vbw_ratio`, `sweep_time`, `attenuation`, `ref_level` (dBm), `detector`, `trace_mode` (`clear_write`, `max_hold`, `average` over `sweeps`), `zero_span`; absent or `null`: as the device has it. `rbw` may be widths; any value may be `{"input": "<id>"}` |
 
-At most 64 steps and 64 limits; step ids are unique. `inputs` is `{"carrier"?, "width"?, "band_start"?, "band_stop"?}`
-in Hz, required where the profile counts from them. `steps` names the steps to do (absent: all), `start` and `stop` an
+At most 64 steps and 64 limits; step ids are unique. `inputs` of the request is `{"carrier"?, "width"?, "band_start"?,
+"band_stop"?}` in Hz, required where the profile counts from them, and whatever a condition names; `run.start` refuses
+a value outside the `min` and `max` of the profile's description of it. `steps` names the steps to do (absent: all), `start` and `stop` an
 overall window that cuts every step. `run.continue` without `steps` measures the chosen steps not yet measured; with
 `steps` it measures those again and keeps the others.
 
@@ -446,9 +452,9 @@ overall window that cuts every step. `run.continue` without `steps` measures the
 
 The run's `state` is `running`, `stopping`, `stopped`, `done` or `failed` (`problem` says why); a step's is `off`,
 `waiting`, `running`, `measured` or `failed`. `unit` is the stream's: every level and limit is in it, a margin in dB.
-`passed` of the run is false with any failure and true when every chosen sweep step passed; `judged` of `total` sweep
-steps have a verdict. An emission keeps its `id` from `prescan` to `final`. A `power` step has `value`, the channel
-power. `used` is what the device read back (`rbw`, `vbw`, `detector`, `trace_mode`, `attenuation`, `ref_level`,
+`passed` of the run is false with any failure and true when every chosen step that judges passed; `judged` of `total` such
+steps (every `sweep`, an `obw` with `inside`) have a verdict. An emission keeps its `id` from `prescan` to `final`. A `power` step has `value`, the channel
+power; an `obw` step `value` in Hz. `used` is what the device read back (`rbw`, `vbw`, `detector`, `trace_mode`, `attenuation`, `ref_level`,
 `sweep_time`, `points`). `seconds_left` follows from the sweeps done, `null` before the first.
 
 ### Result stream

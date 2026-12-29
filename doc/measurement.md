@@ -488,11 +488,14 @@ point further down does not count. `compression` is for a network analyzer's pow
 A measurement run ([protocol](protocol.md#measurement-runs)) takes its steps in the profile's order. Judging is in dBm.
 
 **Windows.** A step's range counted from `carrier` or `band` gives one window on each side, one where they touch. A sweep
-takes the RBW of the step. Where its points are farther apart than the RBW the run asks for more points, and where the
-device has too few, sweeps the window in up to 1000 parts with the RBW held. An automatic VBW is set from `vbw_ratio`.
+takes the RBW of the step. Where its points are farther apart than half the RBW the run asks for more points, and where
+the device has too few, sweeps the window in up to 1000 parts with the RBW held. An automatic VBW is set from `vbw_ratio`.
 
-**Judging.** A point is held to every limit over it, the smallest margin counts; a limit with a `bandwidth` above
-RBW·ENBW judges the power in that bandwidth around the point. A limit in dBc is against the channel power of the `power`
+**Judging.** A point is held to every limit over it, the smallest margin counts. A limit is per its `bandwidth`, without
+one per the RBW the step asks. Above the RBW taken, the power in that bandwidth around the point is judged, the window
+staying inside the limit: a limit as wide as its bandwidth gives one value, as for adjacent channel power. Where the RBW
+taken is wider, a point less than 6 dB over the mean of the 10 RBW around it is noise and is corrected by
+10·log10(bandwidth / RBW); a discrete tone is not. A limit in dBc is against the channel power of the `power`
 step. The run combines the `sweeps` of a step (maximum, or mean of the power). A level passes at its limit and fails
 over it, without the hysteresis of a live result: a finished step is judged once.
 
@@ -500,6 +503,9 @@ over it, without the hysteresis of a live result: a finished step is judged once
 limit or over it, and the worst point where no peak stands for it; at most 32 a window, one within an RBW of a multiple
 of the carrier marked as its harmonic. A sweep step passes when its windows were swept whole and no point is over a
 limit; while its emissions wait for the remeasure step it has no verdict.
+
+**Occupied bandwidth.** An `obw` step takes the edges outside of which (100 − `percent`) / 2 of the power lie, as
+`obw` of the live measurements does.
 
 **Remeasure.** Each emission is measured again with the step's conditions: in zero span where asked and the device has
 it (the peak with a peak detector, else the mean power of the sweep), else a sweep ten RBW wide around it. The RBW is the
