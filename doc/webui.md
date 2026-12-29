@@ -48,7 +48,7 @@ Tiles share the screen; each shows one view of one device. Tabs hold sets of til
 
 | Data | Views |
 | --- | --- |
-| Spectrum | spectrum, waterfall, phase noise, marker trend |
+| Spectrum | trace, waterfall, phase noise, marker trend |
 | Persistence and spectrogram (devices with DPX) | persistence, spectrogram |
 | Zero span | level against time |
 | IQ | spectrum, waterfall, I/Q, amplitude, frequency and phase against time, constellation, CCDF, demodulation |

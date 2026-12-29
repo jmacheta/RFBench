@@ -12,8 +12,8 @@ A result is a headline and a table: name, position, value, limit, margin and PAS
 - A value that cannot be computed shows the reason instead of a number.
 - A level at its limit passes again only 1 dB inside it, so the verdict does not flicker on a noisy trace.
 
-Channel measurements need a spectrum with a known RBW (all but cable loss, filter and compression); burst, gated power and
-AM need zero span. A measurement that wants an averaged trace switches the trace to average and back.
+Channel measurements need a spectrum with a known RBW (all but cable loss, filter and compression); burst, gate and
+AM depth need zero span. A measurement that wants an averaged trace switches the trace to average and back.
 
 ## Traces and markers
 
@@ -42,13 +42,13 @@ A peak counts only if the trace falls by the *peak excursion* (6 dB) on both sid
 | Harmonics | level of harmonics 2 to 10 in dBc, THD | a harmonic in the noise is a bound and left out of THD |
 | TOI | third-order intercept from two tones | tones are the two highest peaks unless given |
 | Peak table | highest peaks above a threshold | without a threshold, above the noise |
-| Spurious | peaks over the limits of your ranges, worst first | the carrier is excluded |
-| Emission mask (SEM) | smallest margin in each segment | limits in dBm or dBc |
+| Spurious | peaks over the limits of your ranges, worst first | in the Standards section; the carrier is excluded |
+| Emission mask | smallest margin in each segment | in the Standards section; limits in dBm or dBc |
 | Phase noise | dBc/Hz at chosen offsets, curve, RMS jitter | within 3 dB of the noise floor the value is a bound |
 | Noise figure | noise figure of the receiver, or of a device in front | needs dBm; see below |
-| AM | modulation depth and frequency | zero span |
+| AM depth | modulation depth and frequency | zero span |
 | Burst power | power on and off, rise, fall, width, period, duty cycle | zero span; needs two whole bursts for period |
-| Gated power | mean, peak and minimum inside a time gate | zero span |
+| Gate | mean, peak and minimum inside a time gate | zero span |
 | Cable loss | one-way loss from the reflection of an open or short at the far end | S11 or S22 |
 | Filter | bandwidth, center, Q, insertion loss | S21 or S12 |
 | Compression | input level where the gain drops by 1 dB | a VNA power sweep |

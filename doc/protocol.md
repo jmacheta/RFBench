@@ -33,7 +33,7 @@ call was not carried out. A write the device refused is not an error: it is a re
 < {"event":"device.values","params":{...}}
 < {"id":3,"result":{}}
 > {"id":4,"method":"device.write","params":{"device":"sim_sim-1","changes":[["sweep.center",433.92e6],["sweep.span",2e6]]}}
-< {"id":4,"result":{"results":[{"id":"sweep.center","outcome":"applied","value":433920000.0,"message":""}, ...],"changed":{...},"settings_sequence":3}}
+< {"id":4,"result":{"results":[{"id":"sweep.center","outcome":"applied","value":433920000.0,"message":""}, ...],"changed":{...},"settings_sequence":2}}
 < (binary frames of the stream "spectrum")
 ```
 
