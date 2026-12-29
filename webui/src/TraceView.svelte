@@ -277,17 +277,29 @@
     perfDone(counter, begin);
   });
 
-  // Asked by the step strip.
+  // Asked by the step strip or the monitor's list.
   $effect(() => {
-    const window = session.runZoom;
-    if (window === null || run === null || units.length === 0) {
+    const asked = session.runZoom;
+    const mine = asked !== null && ("stream" in asked ? asked.stream === stream.id : run !== null);
+    if (asked === null || !mine || units.length === 0) {
       return;
     }
-    const unit = frameToPlotData(shown!)?.xUnit ?? "Hz";
+    const data = frameToPlotData(shown!);
+    const unit = data?.xUnit ?? "Hz";
+    let window: { start: number; stop: number };
+    if ("center" in asked) {
+      // a fiftieth of the sweep around it
+      const xs = data?.x ?? [];
+      const half = xs.length > 1 ? Math.abs(xs[xs.length - 1] - xs[0]) / 100 : 0;
+      const center = plotX(asked.center, unit);
+      window = { start: center - half, stop: center + half };
+    } else {
+      window = { start: plotX(asked.start, unit), stop: plotX(asked.stop, unit) };
+    }
     // After the plot has taken the units.
     queueMicrotask(() => {
       for (const part of Object.values(parts)) {
-        part?.zoomTo(plotX(window.start, unit), plotX(window.stop, unit));
+        part?.zoomTo(window.start, window.stop);
       }
     });
     session.runZoom = null;

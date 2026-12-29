@@ -22,12 +22,23 @@
     gaps?: number;
   }
 
+  interface Log {
+    name: string;
+    device?: string;
+    started?: string;
+    entries: number;
+    bytes: number;
+    active: boolean;
+  }
+
   let recordings = $state<Recording[] | null>(null);
+  let logs = $state<Log[]>([]);
   let failure = $state("");
   let readFailure = $state("");
 
   const load = async (): Promise<void> => {
     recordings = (await client.request<{ recordings: Recording[] }>("recordings.list")).recordings;
+    logs = (await client.request<{ logs?: Log[] }>("monitor.logs")).logs ?? [];
   };
 
   async function remove(name: string): Promise<void> {
@@ -37,6 +48,19 @@
     failure = "";
     try {
       await client.request("recordings.delete", { name });
+      await load();
+    } catch (reason) {
+      failure = errorMessage(reason);
+    }
+  }
+
+  async function removeLog(name: string): Promise<void> {
+    if (!window.confirm(`Delete the monitor log ${name}?`)) {
+      return;
+    }
+    failure = "";
+    try {
+      await client.request("monitor.delete", { name });
       await load();
     } catch (reason) {
       failure = errorMessage(reason);
@@ -110,6 +134,34 @@
               <a href={file(entry.name, "sigmf-data")} download aria-label={`Download the data of ${entry.name}`}>Data</a>
               <a href={file(entry.name, "sigmf-meta")} download aria-label={`Download the metadata of ${entry.name}`}>Meta</a>
               <button aria-label={`Delete ${entry.name}`} disabled={entry.recording} onclick={() => remove(entry.name)}>Delete</button>
+            </td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  </div>
+{/if}
+{#if logs.length > 0}
+  <h2>Monitor logs</h2>
+  <div class="scroll">
+    <table>
+      <caption class="sr-only">Monitor logs</caption>
+      <thead>
+        <tr><th>Log</th><th>Entries</th><th>Size</th><th>Actions</th></tr>
+      </thead>
+      <tbody>
+        {#each logs as entry (entry.name)}
+          <tr>
+            <td>
+              <span class="name">{entry.name}</span>
+              <span class="detail">{entry.device}</span>
+              <span class="detail">{date(entry.started)}{entry.active ? ", running" : ""}</span>
+            </td>
+            <td>{entry.entries}</td>
+            <td>{quantity(entry.bytes, "B")}</td>
+            <td class="actions">
+              <a href={`/monitors/${encodeURIComponent(entry.name)}.jsonl`} download aria-label={`Download the log ${entry.name}`}>Download</a>
+              <button aria-label={`Delete ${entry.name}`} disabled={entry.active} onclick={() => removeLog(entry.name)}>Delete</button>
             </td>
           </tr>
         {/each}
