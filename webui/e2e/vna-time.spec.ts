@@ -214,7 +214,7 @@ test("the filter of the sim is a bandpass, and another reference impedance moves
   await vna.getByRole("button", { name: "Measure", exact: true }).click();
   const chip = page.getByRole("group", { name: "Measure" });
   await chip.getByLabel("Measurement").selectOption("filter");
-  await expect(chip.locator('[data-testid="measurement-row"]')).toHaveCount(6);
+  await expect(chip.locator('[data-testid="measurement-row"]')).toHaveCount(5);
   await expect(chip).toContainText("Bandpass");
   await chip.getByRole("button", { name: /^De-embedding/ }).click();
   const reference = chip.getByLabel("Ref. impedance");

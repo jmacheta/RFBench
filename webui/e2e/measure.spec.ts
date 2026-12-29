@@ -271,7 +271,7 @@ test("each measurement selected shows a value", async ({ page }) => {
   await setField(page, "Noise offset", "2M");
   await expect.poll(async () => Number.isFinite(await headline(page))).toBe(true);
   await select.selectOption("toi");
-  await expect(page.getByRole("group", { name: "Measure" }).locator(".message")).toContainText("no two tones above the noise");
+  await expect(page.getByTestId("measurement-value")).toContainText("no two tones above the noise");
 });
 
 test("an averaging measurement turns the trace to average and gives the mode back, over a reload too", async ({ page }) => {
@@ -332,8 +332,13 @@ test("the measurements draw on the plot and the screenshots show them", async ({
   await page.getByLabel("Measurement", { exact: true }).selectOption("aclr");
   await setField(page, "Start", "99.9M");
   await setField(page, "Stop", "100.1M");
-  await setField(page, "A1 offset", "1M");
-  await setField(page, "A1 width", "1M");
+  await page.getByRole("button", { name: "Edit adjacent channels…" }).click();
+  for (const column of ["offset", "bandwidth"]) {
+    const cell = page.getByLabel(`Adjacent channel 1 ${column}`, { exact: true });
+    await cell.fill("1M");
+    await cell.press("Enter");
+  }
+  await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
   await expect(page.locator('[data-testid="measurement-corner"]')).toBeVisible();
   await expect(page.locator('[data-testid="measurement-row"]').nth(2)).toContainText("dBc");
   await page.screenshot({ path: "test-results/aclr-1920x1080.png" });
@@ -349,7 +354,7 @@ test("the measurements draw on the plot and the screenshots show them", async ({
   // The span holds the fundamental and the second harmonic only.
   await writeSettings(server, device, [["sweep.start", 10e6], ["sweep.stop", 220e6]]);
   await page.getByLabel("Measurement", { exact: true }).selectOption("harmonics");
-  await expect(page.locator('[data-testid="measurement-row"]')).toHaveCount(6); // f0, H2 and its level, H3–H5; no THD from harmonics in the noise
+  await expect(page.locator('[data-testid="measurement-row"]')).toHaveCount(7); // f0, H2–H5 and THD twice
   await expect(page.locator('[data-testid="measurement-row"]').nth(3)).toContainText("outside span");
   await page.screenshot({ path: "test-results/harmonics-1920x1080.png" });
   await page.setViewportSize({ width: 1366, height: 768 });

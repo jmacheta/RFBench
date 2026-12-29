@@ -66,7 +66,7 @@ const headline = async (page: Page): Promise<number> => {
 };
 
 const rowNumber = async (page: Page, label: string): Promise<number> => {
-  const text = (await page.locator(`div.lab:has-text("${label}") + [data-testid="measurement-row"]`).textContent()) ?? "";
+  const text = (await page.getByTestId("measurement-row").filter({ hasText: label }).getByTestId("row-value").textContent()) ?? "";
   return Number.parseFloat(text.replaceAll("−", "-"));
 };
 

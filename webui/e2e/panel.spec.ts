@@ -210,7 +210,7 @@ test("a measurement picked in the IQ mode starts on the received band", async ({
   await openGroup(page, "Measure");
   const measurement = page.getByLabel("Measurement", { exact: true });
   await measurement.selectOption("aclr");
-  await expect(page.getByLabel(/Adjacent channel 1/i).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Edit adjacent channels…" })).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);
   await measurement.selectOption("");
   await mode.selectOption("analyzer");
