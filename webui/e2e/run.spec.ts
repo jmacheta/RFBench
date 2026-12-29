@@ -319,6 +319,8 @@ const start = () => page.getByRole("button", { name: "Start", exact: true }).las
 test("a standard shows its tests, its steps and limits read-only, and copies to Custom", async () => {
   await page.setViewportSize({ width: 1920, height: 1000 });
   await openGroup(page, "Standards", card(page, address));
+  // A former run stays on the strip and the plot until the next start.
+  await page.getByRole("button", { name: "Clear", exact: true }).click();
   await pick("Standard", "EN 300 220-2");
   expect(await chosen("Version")).toBe("V3.3.1 (2025-03)");
   await pick("Test", "Spurious, receive");
@@ -326,7 +328,7 @@ test("a standard shows its tests, its steps and limits read-only, and copies to 
   await page.getByRole("button", { name: "Limits…" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByLabel("Limit 1 source")).toHaveValue("Table 5");
-  await expect(dialog.getByLabel("Limit 1 level")).not.toBeEditable();
+  await expect(dialog.getByLabel("Limit 1 level", { exact: true })).not.toBeEditable();
   await expect(dialog.getByRole("button", { name: /Add|Duplicate|Remove/ })).toHaveCount(0);
   await page.keyboard.press("Escape");
 
@@ -339,7 +341,7 @@ test("a standard shows its tests, its steps and limits read-only, and copies to 
   await expect(page.getByLabel("Version", { exact: true })).toHaveCount(0);
   await expect(headline()).toHaveText("Custom · 5 steps");
   await page.getByRole("button", { name: "Limits…" }).click();
-  await expect(page.getByRole("dialog").getByLabel("Limit 1 level")).toBeEditable();
+  await expect(page.getByRole("dialog").getByLabel("Limit 1 level", { exact: true })).toBeEditable();
   await page.keyboard.press("Escape");
 });
 
@@ -361,6 +363,7 @@ test("a profile of a standard runs over a short range, and the exports name it",
 
 test("the longest profile stays readable over its whole range", async () => {
   test.setTimeout(600_000);
+  await page.getByRole("button", { name: "Clear", exact: true }).click();
   await pick("Test", "Spurious, transmit");
   await type("Carrier", "100M");
   await type("Channel width", "200k");

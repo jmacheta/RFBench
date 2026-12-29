@@ -327,6 +327,7 @@ describe("logSplits", () => {
     expect(logSplits(0.15, 30, 10)).toEqual([0.2, 0.5, 1, 2, 5, 10, 20]);
     expect(logSplits(0.15, 30, 4)).toEqual([1, 10]);
     expect(logSplits(1.1, 1.9, 10)).toEqual([]);
+    expect(logSplits(9e3, 6e9, 5)).toEqual([1e4, 1e6, 1e8]);
   });
 });
 

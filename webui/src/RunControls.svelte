@@ -155,6 +155,7 @@
   /* a test's name takes the panel's width */
   .test {
     grid-column: 1 / -1;
+    text-align: left;
   }
   .buttons {
     display: flex;

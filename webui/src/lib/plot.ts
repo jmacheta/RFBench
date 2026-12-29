@@ -452,8 +452,9 @@ export function logSplits(min: number, max: number, most: number): number[] {
     const splits = Array.from({ length: to - from + 1 }, (_, at) => from + at)
       .flatMap((decade) => steps.map((step) => Number(`${step}e${decade}`)))
       .filter((value) => value >= min && value <= max);
-    if (splits.length <= most) {
-      return splits;
+    // still too many decades: every second, third, ...
+    if (splits.length <= most || steps.length === 1) {
+      return splits.filter((_, at) => at % Math.max(1, Math.ceil(splits.length / most)) === 0);
     }
   }
   return [];
