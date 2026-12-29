@@ -58,7 +58,7 @@ export const views: ViewDef[] = [
   { id: "vna_polar", label: "Polar", accepts: isSParameterStream },
   { id: "vna_delay", label: "Group delay", accepts: isSParameterStream },
   { id: "vna_time", label: "Time domain", accepts: isSParameterStream },
-  { id: "noise_curve", label: "Phase noise", accepts: isSpectrum },
+  { id: "phase_noise", label: "Phase noise", accepts: isSpectrum },
   { id: "trend", label: "Marker trend", accepts: isSpectrum },
   { id: "vna_trend", label: "Marker trend", accepts: isSParameterStream },
 ];

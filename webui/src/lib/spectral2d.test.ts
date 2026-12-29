@@ -17,7 +17,7 @@ describe("two-dimensional streams", () => {
       { stream: "spectrogram", view: "spectrogram" },
       { stream: "spectrum", view: "trace" },
       { stream: "spectrum", view: "waterfall" },
-      { stream: "spectrum", view: "noise_curve" },
+      { stream: "spectrum", view: "phase_noise" },
       { stream: "spectrum", view: "trend" },
     ]);
     expect(traceStreamFor(dpx, persistence)).toBe(spectrum);

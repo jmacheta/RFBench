@@ -152,12 +152,15 @@
     }
   }
 
+  const value_width = 16; // ch, the value's column
+
   const title = $derived(group === "measure" ? "Measurement" : "Standard");
   const prefix = $derived(`${session.deviceId}-${group}`);
 </script>
 
 {#snippet line(label: string, x: string, value: string, limit: string, margin: string, verdict: string, twoLines: boolean, id: string)}
-  <div class="mrow" data-testid={id === "" ? "measurement-headline" : "measurement-row"} data-row={id}>
+  {@const plain = x === "" && value.length <= value_width}
+  <div class="mrow" class:plain data-testid={id === "" ? "measurement-headline" : "measurement-row"} data-row={id}>
     <span class="what">{label}</span>
     <span class="x" class:none={x === ""}>{x}</span>
     <span class="val" class:wide={x === ""} data-testid={id === "" ? "measurement-value" : "row-value"}>{value}</span>
@@ -288,6 +291,13 @@
   }
   .val.wide {
     grid-column: 2 / 4;
+  }
+  /* Without an x the label has its room. */
+  .plain .what {
+    grid-column: 1 / 3;
+  }
+  .plain .val.wide {
+    grid-column: 3;
   }
   .lim {
     grid-column: 1 / 3;

@@ -37,7 +37,7 @@ test("phase noise, the emission mask and the spurious search show their results"
   const dialog = page.getByRole("dialog");
   const plot = page.locator('section[aria-label="Tile 1"] .plot-canvas');
 
-  await page.getByLabel("View of tile 1").selectOption("spectrum|noise_curve");
+  await page.getByLabel("View of tile 1").selectOption("spectrum|phase_noise");
   await expect(page.getByText("Choose Phase noise in the Measure section")).toBeVisible();
 
   await select.selectOption("phase_noise");
