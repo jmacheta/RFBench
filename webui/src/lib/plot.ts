@@ -263,6 +263,9 @@ export function frameStep(frame: DecodedFrame | null): number {
 
 /** No parameter carries them. */
 export const computed: Record<string, { label: string; unit?: string }> = {
+  "run.title": { label: "Run" },
+  "run.state": { label: "State" },
+  "run.time": { label: "Run time" },
   "fft.rbw": { label: "RBW", unit: "Hz" },
   "fft.enbw_ratio": { label: "ENBW ratio" },
   "fft.detector": { label: "FFT detector" },

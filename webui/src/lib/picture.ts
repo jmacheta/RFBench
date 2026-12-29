@@ -84,7 +84,8 @@ export function pictureFacts(frame: DecodedFrame, schema: SchemaJson, values: Re
     const parameter = parameters.find((candidate) => candidate.id === id);
     const tag = parameter?.tag ?? "";
     const known = parameter ?? computed[id];
-    if (untold.has(tag) || (parameter?.auto_of ?? "") !== "" || parameter?.advanced === true || value === null || typeof value === "object" || value === "" || !inForce(parameter, provenance, parameters)) {
+    // A run has a part of its own below.
+    if (id.startsWith("run.") || untold.has(tag) || (parameter?.auto_of ?? "") !== "" || parameter?.advanced === true || value === null || typeof value === "object" || value === "" || !inForce(parameter, provenance, parameters)) {
       continue;
     }
     const auto = parameters.some((candidate) => candidate.auto_of === id && provenance[candidate.id] === true);
@@ -582,7 +583,7 @@ function drawSection(sheet: Page, group: TilePicture[], time: string, several: b
     sheet.tables([limitTable(frame)]);
     const run = group.find((tile) => tile.run != null)?.run;
     if (run != null) {
-      sheet.facts([{ label: run.title, value: verdictText(run) || run.state, warn: run.passed === false }]);
+      sheet.facts([{ label: run.title, value: [verdictText(run), run.state === "done" ? "" : run.state].filter((part) => part !== "").join(", ") || run.state, warn: run.passed === false }]);
       sheet.y += 6;
       sheet.tables([runTable(run)]);
     }

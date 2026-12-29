@@ -78,7 +78,7 @@
 </script>
 
 {#if run !== null}
-  <section class="run" aria-label="Run" data-state={run.state}>
+  <section class="run-strip" aria-label="Run" data-state={run.state}>
     <div class="head">
       <span class="title" data-testid="run-headline" title={headline(run)}>{headline(run)}</span>
       <button class="action" class:primary={action === "Start"} class:gone={action === ""} disabled={run.state === "stopping" || action === ""} onclick={act}>{action || "Stop"}</button>
@@ -115,7 +115,7 @@
 {/if}
 
 <style>
-  .run {
+  .run-strip {
     display: flex;
     flex-direction: column;
     gap: var(--gap);
