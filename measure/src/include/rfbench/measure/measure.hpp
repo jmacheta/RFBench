@@ -253,13 +253,15 @@ private:
     std::uint64_t sweeps = 0;
     std::uint64_t last_sequence = 0;
     std::optional<std::uint64_t> last_sweep_count;
-    device::Axis held_x;     // what the result depends on, of the last used frame
-    std::string held_source; // its source channel's id, unit and complex flag
-    std::string held_provenance;
+    device::Axis held_x; // what the result depends on, of the last used frame
+    device::Id held_source;
+    std::string held_unit;
+    bool held_is_complex = false;
+    device::Values held_provenance;
     std::vector<double> held; // the power average or the hold of a real source channel
     std::vector<std::complex<double>> held_complex;
-    std::optional<device::Channel> last_delivered; // the last delivered channel, for a switch to view
-    std::optional<device::Channel> frozen;         // the view trace's frozen result
+    std::shared_ptr<device::Channel const> last_delivered; // the last delivered channel, for a switch to view
+    std::shared_ptr<device::Channel const> frozen;         // the view trace's frozen result
     std::uint64_t frozen_count = 0;
     std::uint64_t frozen_sweeps = 0;
   };
@@ -271,37 +273,35 @@ private:
    * @param state the trace's state
    * @param frame the frame
    * @param source the trace's source channel of the frame
-   * @param provenance the frame's provenance as one text
+   * @param provenance the device's provenance of the frame
    *
    * @return false when the trace already holds this frame
    */
-  static bool advance(TraceState &state, device::Frame const &frame, device::Channel const &source, std::string const &provenance);
+  static bool advance(TraceState &state, device::Frame const &frame, device::Channel const &source, device::Values const &provenance);
 
   /**
    * One non-blank trace on its source channel: the freeze, the average or the hold.
    *
    * @param spec the trace
    * @param state the trace's state
-   * @param frame the frame
-   * @param source the trace's source channel of the frame
-   * @param provenance the frame's provenance as one text
+   * @param frame the frame, for all but its channels
+   * @param channel the trace's source channel of the frame; out: the channel the trace delivers
+   * @param provenance the device's provenance of the frame
    * @param entry the trace's entry, which takes the counts
-   *
-   * @return the channel the trace delivers
    */
-  static device::Channel run_trace(TraceSpec const &spec, TraceState &state, device::Frame const &frame, device::Channel const &source,
-                                   std::string const &provenance, TraceResult &entry);
+  static void run_trace(TraceSpec const &spec, TraceState &state, device::Frame const &frame, device::Channel &channel,
+                        device::Values const &provenance, TraceResult &entry);
 
   /**
    * Runs the traces and assembles the processed frame from what they deliver and the channels no trace sources.
    *
    * @param result the result so far, its frame the processed frame
    * @param positions out: the delivered channel index of each trace
-   * @param provenance the frame's provenance as one text
+   * @param provenance the device's provenance of the frame
    *
    * @return whether a trace processes: average, hold or view
    */
-  [[nodiscard]] bool deliver_traces(Result &result, Positions &positions, std::string const &provenance);
+  [[nodiscard]] bool deliver_traces(Result &result, Positions &positions, device::Values const &provenance);
 
   /**
    * The time domain: the transform's result, and with the gate on the gated response in place of each complex channel.

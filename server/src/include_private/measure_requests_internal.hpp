@@ -170,25 +170,6 @@ inline Parsed<void> read_trace_no(Fields const &object, std::string const &what,
   return read_count(object, "trace_no", what, 1, last_trace, out);
 }
 
-inline device::Bytes to_bytes(std::string const &text) {
-  device::Bytes out(text.size());
-  for(auto [index, character] : enumerate(text)) {
-    out[static_cast<std::size_t>(index)] = static_cast<std::byte>(character);
-  }
-  return out;
-}
-
-inline std::string to_string(device::Bytes const &bytes) {
-  std::string out(bytes.size(), '\0');
-  for(auto [index, byte] : enumerate(bytes)) {
-    out[static_cast<std::size_t>(index)] = static_cast<char>(byte);
-  }
-  return out;
-}
-
-// {"file": {"base64": ...}}
-inline nlohmann::json file_reply(std::string const &file) { return nlohmann::json{{"file", device::to_json(device::Value{to_bytes(file)})}}; }
-
 // measure_requests.cpp
 [[nodiscard]] Parsed<device::Bytes> file_bytes(nlohmann::json const &params);
 

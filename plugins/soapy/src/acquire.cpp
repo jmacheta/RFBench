@@ -226,9 +226,9 @@ Frame SoapyDevice::make_trace_frame(std::size_t count, bool gap) {
     last = crop.last;
   }
   auto points_of = [&](std::span<std::complex<float> const> samples) {
-    std::vector<float> magnitude = trace_magnitude(count, samples);
+    std::vector<float> const magnitude = trace_magnitude(count, samples);
     std::size_t const crop_last = sample_rate > 0 && fft_size > 0 ? last : magnitude.size() - 1;
-    std::vector<float> cropped(magnitude.begin() + static_cast<long>(first), magnitude.begin() + static_cast<long>(crop_last) + 1);
+    auto const cropped = std::span<float const>{magnitude}.subspan(first, crop_last + 1 - first);
     std::size_t const point_count = std::min<std::size_t>(static_cast<std::size_t>(points), cropped.size());
     return detect_points(cropped, detector, point_count);
   };
@@ -511,9 +511,9 @@ Frame SoapyDevice::make_running_trace_frame(double start, double stop, std::vect
   for(auto &one : bins) {
     one.resize(total, unmeasured);
   }
-  auto const kept = std::tuple{max_hold, min_hold, power_ring};
+  auto kept = std::tuple{max_hold, min_hold, power_ring};
   Frame frame = make_stepped_trace_frame(start, stop, std::move(bins));
-  std::tie(max_hold, min_hold, power_ring) = kept;
+  std::tie(max_hold, min_hold, power_ring) = std::move(kept);
   frame.complete = false;
   auto const count = std::get<Grid>(frame.x.points).count;
   frame.swept = static_cast<std::uint32_t>(measured * count / total);

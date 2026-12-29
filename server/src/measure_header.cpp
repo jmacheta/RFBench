@@ -394,7 +394,8 @@ nlohmann::json vna_json(measure::Result const &result) {
 } // namespace
 
 nlohmann::json limited_array(std::vector<double> const &values) {
-  nlohmann::json array = nlohmann::json::array();
+  nlohmann::json::array_t array;
+  array.reserve(values.size());
   for(double const value : values) {
     array.push_back(limited_json(value));
   }

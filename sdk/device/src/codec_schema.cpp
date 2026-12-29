@@ -73,21 +73,21 @@ Result<Range> range_from_json(nlohmann::json const &json) {
 
 Result<Choice> choice_from_json(nlohmann::json const &json) {
   Choice choice;
-  auto const id = field_string(json, "id");
+  auto id = field_string(json, "id");
   if(!id.has_value()) {
     return std::unexpected(id.error());
   }
-  auto const label = field_string(json, "label");
+  auto label = field_string(json, "label");
   if(!label.has_value()) {
     return std::unexpected(label.error());
   }
-  auto const tag_value = field_string(json, "tag_value");
+  auto tag_value = field_string(json, "tag_value");
   if(!tag_value.has_value()) {
     return std::unexpected(tag_value.error());
   }
-  choice.id = *id;
-  choice.label = *label;
-  choice.tag_value = *tag_value;
+  choice.id = std::move(*id);
+  choice.label = std::move(*label);
+  choice.tag_value = std::move(*tag_value);
   return choice;
 }
 
@@ -150,15 +150,15 @@ Result<StreamKind> field_stream_kind(nlohmann::json const &object, std::string_v
 
 Result<Parameter> parameter_from_json(nlohmann::json const &json) {
   Parameter parameter;
-  auto const id = field_string(json, "id");
+  auto id = field_string(json, "id");
   if(!id.has_value()) {
     return std::unexpected(id.error());
   }
-  auto const label = field_string(json, "label");
+  auto label = field_string(json, "label");
   if(!label.has_value()) {
     return std::unexpected(label.error());
   }
-  auto const description = field_string(json, "description");
+  auto description = field_string(json, "description");
   if(!description.has_value()) {
     return std::unexpected(description.error());
   }
@@ -170,7 +170,7 @@ Result<Parameter> parameter_from_json(nlohmann::json const &json) {
   if(!access.has_value()) {
     return std::unexpected(access.error());
   }
-  auto const unit = field_string(json, "unit");
+  auto unit = field_string(json, "unit");
   if(!unit.has_value()) {
     return std::unexpected(unit.error());
   }
@@ -212,15 +212,15 @@ Result<Parameter> parameter_from_json(nlohmann::json const &json) {
   if(!shapes_data.has_value()) {
     return std::unexpected(shapes_data.error());
   }
-  auto const tag = field_string(json, "tag");
+  auto tag = field_string(json, "tag");
   if(!tag.has_value()) {
     return std::unexpected(tag.error());
   }
-  auto const group = field_string(json, "group");
+  auto group = field_string(json, "group");
   if(!group.has_value()) {
     return std::unexpected(group.error());
   }
-  auto const auto_of = field_string(json, "auto_of");
+  auto auto_of = field_string(json, "auto_of");
   if(!auto_of.has_value()) {
     return std::unexpected(auto_of.error());
   }
@@ -233,7 +233,7 @@ Result<Parameter> parameter_from_json(nlohmann::json const &json) {
     return std::unexpected(applies_when.error());
   }
   if(*applies_when != nullptr) {
-    auto const other = field_string(**applies_when, "id");
+    auto other = field_string(**applies_when, "id");
     if(!other.has_value()) {
       return std::unexpected(other.error());
     }
@@ -242,7 +242,7 @@ Result<Parameter> parameter_from_json(nlohmann::json const &json) {
     if(!values.has_value()) {
       return std::unexpected(values.error());
     }
-    parameter.applies_when = AppliesWhen{.id = *other, .values = std::move(*values)};
+    parameter.applies_when = AppliesWhen{.id = std::move(*other), .values = std::move(*values)};
   }
   auto const advanced = field_bool(json, "advanced");
   if(!advanced.has_value()) {
@@ -260,12 +260,12 @@ Result<Parameter> parameter_from_json(nlohmann::json const &json) {
     }
     parameter.default_value = std::move(*value);
   }
-  parameter.id = *id;
-  parameter.label = *label;
-  parameter.description = *description;
+  parameter.id = std::move(*id);
+  parameter.label = std::move(*label);
+  parameter.description = std::move(*description);
   parameter.type = *type;
   parameter.access = *access;
-  parameter.unit = *unit;
+  parameter.unit = std::move(*unit);
   parameter.ranges = std::move(*ranges);
   parameter.allowed = std::move(*allowed);
   parameter.choices = std::move(*choices);
@@ -275,24 +275,24 @@ Result<Parameter> parameter_from_json(nlohmann::json const &json) {
   parameter.column_choices = std::move(*column_choices);
   parameter.may_be_empty = *may_be_empty;
   parameter.shapes_data = *shapes_data;
-  parameter.tag = *tag;
-  parameter.group = *group;
-  parameter.auto_of = *auto_of;
+  parameter.tag = std::move(*tag);
+  parameter.group = std::move(*group);
+  parameter.auto_of = std::move(*auto_of);
   parameter.log_scale = *log_scale;
   return parameter;
 }
 
 Result<Action> action_from_json(nlohmann::json const &json) {
   Action action;
-  auto const id = field_string(json, "id");
+  auto id = field_string(json, "id");
   if(!id.has_value()) {
     return std::unexpected(id.error());
   }
-  auto const label = field_string(json, "label");
+  auto label = field_string(json, "label");
   if(!label.has_value()) {
     return std::unexpected(label.error());
   }
-  auto const description = field_string(json, "description");
+  auto description = field_string(json, "description");
   if(!description.has_value()) {
     return std::unexpected(description.error());
   }
@@ -304,7 +304,7 @@ Result<Action> action_from_json(nlohmann::json const &json) {
   if(!results.has_value()) {
     return std::unexpected(results.error());
   }
-  auto const prompt = field_string(json, "prompt");
+  auto prompt = field_string(json, "prompt");
   if(!prompt.has_value()) {
     return std::unexpected(prompt.error());
   }
@@ -316,34 +316,34 @@ Result<Action> action_from_json(nlohmann::json const &json) {
   if(!cancellable.has_value()) {
     return std::unexpected(cancellable.error());
   }
-  auto const tag = field_string(json, "tag");
+  auto tag = field_string(json, "tag");
   if(!tag.has_value()) {
     return std::unexpected(tag.error());
   }
-  auto const group = field_string(json, "group");
+  auto group = field_string(json, "group");
   if(!group.has_value()) {
     return std::unexpected(group.error());
   }
-  action.id = *id;
-  action.label = *label;
-  action.description = *description;
+  action.id = std::move(*id);
+  action.label = std::move(*label);
+  action.description = std::move(*description);
   action.arguments = std::move(*arguments);
   action.results = std::move(*results);
-  action.prompt = *prompt;
+  action.prompt = std::move(*prompt);
   action.long_running = *long_running;
   action.cancellable = *cancellable;
-  action.tag = *tag;
-  action.group = *group;
+  action.tag = std::move(*tag);
+  action.group = std::move(*group);
   return action;
 }
 
 Result<Stream> stream_from_json(nlohmann::json const &json) {
   Stream stream;
-  auto const id = field_string(json, "id");
+  auto id = field_string(json, "id");
   if(!id.has_value()) {
     return std::unexpected(id.error());
   }
-  auto const label = field_string(json, "label");
+  auto label = field_string(json, "label");
   if(!label.has_value()) {
     return std::unexpected(label.error());
   }
@@ -355,25 +355,25 @@ Result<Stream> stream_from_json(nlohmann::json const &json) {
   if(!channels.has_value()) {
     return std::unexpected(channels.error());
   }
-  auto const group = field_string(json, "group");
+  auto group = field_string(json, "group");
   if(!group.has_value()) {
     return std::unexpected(group.error());
   }
-  stream.id = *id;
-  stream.label = *label;
+  stream.id = std::move(*id);
+  stream.label = std::move(*label);
   stream.kind = *kind;
   stream.channels = std::move(*channels);
-  stream.group = *group;
-  auto const source = field_string(json, "source");
+  stream.group = std::move(*group);
+  auto source = field_string(json, "source");
   if(!source.has_value()) {
     return std::unexpected(source.error());
   }
-  stream.source = *source;
-  auto const y_unit = field_string(json, "y_unit");
+  stream.source = std::move(*source);
+  auto y_unit = field_string(json, "y_unit");
   if(!y_unit.has_value()) {
     return std::unexpected(y_unit.error());
   }
-  stream.y_unit = *y_unit;
+  stream.y_unit = std::move(*y_unit);
   if(json.contains("channel_labels")) {
     auto labels =
         field_array_of<std::string>(json, "channel_labels", [](nlohmann::json const &item) { return string_element(item, "a channel label"); });
@@ -387,21 +387,21 @@ Result<Stream> stream_from_json(nlohmann::json const &json) {
 
 Result<Group> group_from_json(nlohmann::json const &json) {
   Group group;
-  auto const id = field_string(json, "id");
+  auto id = field_string(json, "id");
   if(!id.has_value()) {
     return std::unexpected(id.error());
   }
-  auto const label = field_string(json, "label");
+  auto label = field_string(json, "label");
   if(!label.has_value()) {
     return std::unexpected(label.error());
   }
-  auto const parent = field_string(json, "parent");
+  auto parent = field_string(json, "parent");
   if(!parent.has_value()) {
     return std::unexpected(parent.error());
   }
-  group.id = *id;
-  group.label = *label;
-  group.parent = *parent;
+  group.id = std::move(*id);
+  group.label = std::move(*label);
+  group.parent = std::move(*parent);
   return group;
 }
 
@@ -516,7 +516,7 @@ Result<Schema> schema_from_json(nlohmann::json const &json) {
     return std::unexpected(invalid("a schema is a JSON object, found " + std::string(json.type_name())));
   }
   Schema schema;
-  auto const device_label = field_string(json, "device_label");
+  auto device_label = field_string(json, "device_label");
   if(!device_label.has_value()) {
     return std::unexpected(device_label.error());
   }
@@ -536,7 +536,7 @@ Result<Schema> schema_from_json(nlohmann::json const &json) {
   if(!streams.has_value()) {
     return std::unexpected(streams.error());
   }
-  schema.device_label = *device_label;
+  schema.device_label = std::move(*device_label);
   schema.groups = std::move(*groups);
   schema.parameters = std::move(*parameters);
   schema.actions = std::move(*actions);

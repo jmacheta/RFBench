@@ -208,6 +208,9 @@ inline std::size_t data_points(device::Channel const &channel) {
 /** °, continuous from the first finite value; a non-finite point is NaN there only. */
 [[nodiscard]] std::vector<double> unwrapped_phase(device::Channel const &channel);
 
+/** group_delay from a phase already unwrapped. */
+[[nodiscard]] std::vector<double> delay_of(std::vector<double> const &phase, std::vector<double> const &freqs, DelayAperture const &aperture);
+
 /** +∞ for an SWR at |Γ| ≥ 1; nullopt for a non-finite one and for delay and unwrap, whose arrays the callers hold. */
 [[nodiscard]] std::optional<double> format_level(std::complex<double> const &value, SFormat format);
 

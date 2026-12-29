@@ -168,11 +168,12 @@ std::vector<double> group_delay(device::Channel const &channel, std::vector<doub
   if(values == nullptr) {
     return {};
   }
-  std::size_t const count = values->size();
-  if(freqs.size() != count) {
-    return {};
-  }
-  std::vector<double> const phase = unwrapped_phase(channel);
+  return freqs.size() == values->size() ? delay_of(unwrapped_phase(channel), freqs, aperture) : std::vector<double>{};
+}
+
+std::vector<double> delay_of(std::vector<double> const &phase, std::vector<double> const &freqs, DelayAperture const &aperture) {
+  RFBENCH_ASSERT(phase.size() == freqs.size() && aperture.value > 0); // not a precondition: GCC 16 fails on one here
+  std::size_t const count = phase.size();
   std::vector<double> out(count);
   // An axis that does not ascend has no slope.
   if(std::ranges::adjacent_find(freqs, [](double const left, double const right) { return right < left; }) != freqs.end()) {

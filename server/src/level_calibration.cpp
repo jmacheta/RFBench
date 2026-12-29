@@ -306,10 +306,7 @@ Answer DeviceManager::Impl::level_request(ClientId const &client, std::shared_pt
     return summary;
   }
   if(method == "calibration.level.export") {
-    std::string const text = level_json(*read).dump();
-    device::Bytes bytes;
-    std::ranges::transform(text, std::back_inserter(bytes), [](char byte) { return static_cast<std::byte>(byte); });
-    return nlohmann::json{{"file", device::to_json(device::Value{std::move(bytes)})}};
+    return file_reply(level_json(*read).dump());
   }
   auto const renamed = rename_level(key, *read, params);
   if(renamed.has_value() && active) {

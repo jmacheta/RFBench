@@ -356,7 +356,7 @@ private:
   [[nodiscard]] device::Value value_of_receiver(Receiver const &receiver, device::Id const &base) const;
   [[nodiscard]] device::Value value_of(device::Id const &id) const;
   [[nodiscard]] device::Value value_of_reported(device::Id const &id) const;
-  [[nodiscard]] device::Values provenance_now();
+  [[nodiscard]] device::Values const &provenance_now();
   // An error only when the stream could not be rebuilt.
   [[nodiscard]] device::Result<device::WriteResult> apply_change(std::size_t index, device::Id const &id, device::Value const &value,
                                                                  WriteState &state);

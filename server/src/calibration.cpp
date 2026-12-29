@@ -120,9 +120,9 @@ void DeviceManager::Impl::label_calibration(DeviceEntry &entry, device::Values &
   bool const differs = cached == entry.cache.values.end() || device::to_json(cached->second) != device::to_json(value);
   merge_values(entry.cache, {{parameter->id, value}}, 0);
   if(outgoing != values.end()) {
-    outgoing->second = value;
+    outgoing->second = std::move(value);
   } else if(differs || announce) {
-    values.emplace_back(parameter->id, value);
+    values.emplace_back(parameter->id, std::move(value));
   }
 }
 
@@ -184,9 +184,7 @@ Answer DeviceManager::Impl::calibration_save(DeviceEntry const &entry) {
   if(!entry.serial.empty() && !write_file(saved_path(entry.serial), file)) {
     return refused("io_error", "the calibration could not be written to " + saved_path(entry.serial).string());
   }
-  device::Bytes bytes;
-  std::ranges::transform(file, std::back_inserter(bytes), [](char byte) { return static_cast<std::byte>(byte); });
-  return nlohmann::json{{"file", device::to_json(device::Value{std::move(bytes)})}};
+  return file_reply(file);
 }
 
 Answer DeviceManager::Impl::calibration_clear(DeviceEntry &entry) {
@@ -203,9 +201,7 @@ Answer DeviceManager::Impl::calibration_load(DeviceEntry &entry, nlohmann::json 
     if(!bytes.has_value()) {
       return refused("bad_request", bytes.error());
     }
-    for(std::byte const byte : *bytes) {
-      text += static_cast<char>(byte);
-    }
+    text = to_string(*bytes);
   } else {
     std::error_code missing;
     auto const path = saved_path(entry.serial);

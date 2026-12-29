@@ -708,7 +708,7 @@ Value SoapyDevice::value_of_receiver(Receiver const &receiver, Id const &base) c
 }
 
 // Built once per settings sequence.
-Values SoapyDevice::provenance_now() {
+Values const &SoapyDevice::provenance_now() {
   if(provenance_valid) {
     return provenance;
   }
@@ -718,7 +718,7 @@ Values SoapyDevice::provenance_now() {
       out.emplace_back(param.id, value_of(param.id));
     }
   }
-  provenance = out;
+  provenance = std::move(out);
   provenance_valid = true;
   return provenance;
 }

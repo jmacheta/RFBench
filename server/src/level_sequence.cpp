@@ -81,9 +81,7 @@ std::expected<Table, std::string> loss_of(nlohmann::json const &params) {
     if(!bytes.has_value() || bytes->size() > max_file_bytes) {
       return std::unexpected("loss_s2p is not a file");
     }
-    std::string text;
-    std::ranges::transform(*bytes, std::back_inserter(text), [](std::byte byte) { return static_cast<char>(byte); });
-    auto const points = measure::parse_s2p(text);
+    auto const points = measure::parse_s2p(to_string(*bytes));
     if(!points.has_value()) {
       return std::unexpected("loss_s2p: " + points.error());
     }

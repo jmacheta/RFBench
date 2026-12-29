@@ -743,6 +743,20 @@ TEST(Measure, TheNewMarkerKindsAreCheckedAndTheOldSettingsStillLoad) {
   EXPECT_TRUE(rfbench::measure::check(left_without_of, channels).has_value());
 }
 
+TEST(Measure, AFrameNoTraceProcessesIsNotCopied) {
+  Processor processor{mode(TraceMode::clear_write)};
+  auto const raw = frame({-10, -20, -30}, "dBm", 1);
+  auto const shown = processor.process(raw, schema(), 1);
+  ASSERT_TRUE(shown.has_value());
+  EXPECT_EQ(shown->frame, raw);
+  EXPECT_EQ(shown->traces.size(), 1);
+  // Its view keeps the values.
+  processor.configure(mode(TraceMode::view));
+  auto const frozen = processor.process(frame({-1, -2, -3}, "dBm", 2), schema(), 1);
+  ASSERT_TRUE(frozen.has_value());
+  EXPECT_EQ(std::get<std::vector<float>>(frozen->frame->channels.front().data), (std::vector<float>{-10, -20, -30}));
+}
+
 TEST(Measure, AProcessorKeepsUpWithALargeTraceAtFrameRate) {
   auto const tags = schema();
   Settings settings = mode(TraceMode::average);

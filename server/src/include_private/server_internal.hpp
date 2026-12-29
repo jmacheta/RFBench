@@ -154,6 +154,25 @@ inline std::expected<device::Bytes, std::string> file_of(nlohmann::json const &f
   return std::move(*bytes);
 }
 
+inline device::Bytes to_bytes(std::string const &text) {
+  device::Bytes out(text.size());
+  for(auto [index, character] : enumerate(text)) {
+    out[static_cast<std::size_t>(index)] = static_cast<std::byte>(character);
+  }
+  return out;
+}
+
+inline std::string to_string(device::Bytes const &bytes) {
+  std::string out(bytes.size(), '\0');
+  for(auto [index, byte] : enumerate(bytes)) {
+    out[static_cast<std::size_t>(index)] = static_cast<char>(byte);
+  }
+  return out;
+}
+
+// {"file": {"base64": ...}}
+inline nlohmann::json file_reply(std::string const &file) { return nlohmann::json{{"file", device::to_json(device::Value{to_bytes(file)})}}; }
+
 // Comma-separated, without blanks around them.
 inline std::vector<std::string> tag_values(std::string_view list) {
   std::vector<std::string> out;
@@ -213,9 +232,9 @@ public:
     DeviceEvents(Impl &manager, DeviceEntry &entry) : manager(manager), entry(entry) {}
 
     void schema(device::Schema schema, device::Values values, std::uint64_t settings_sequence) override {
-      manager.on_schema(entry, std::move(schema), values, settings_sequence);
+      manager.on_schema(entry, std::move(schema), std::move(values), settings_sequence);
     }
-    void values(device::Values values, std::uint64_t settings_sequence) override { manager.on_values(entry, values, settings_sequence); }
+    void values(device::Values values, std::uint64_t settings_sequence) override { manager.on_values(entry, std::move(values), settings_sequence); }
     void frame(std::shared_ptr<device::Frame const> frame) override { manager.on_frame(entry, std::move(frame)); }
     void acquire_started() override { manager.on_acquire_started(entry); }
     void busy(std::optional<steady_time> until, std::string note) override { manager.on_busy(entry, until, std::move(note)); }
@@ -480,8 +499,8 @@ public:
   static void merge_values(Cache &cache, device::Values const &values, std::uint64_t sequence);
   [[nodiscard]] static nlohmann::json fraction_json(double fraction);
   [[nodiscard]] nlohmann::json until_json(std::optional<steady_time> until) const;
-  void on_schema(DeviceEntry &entry, device::Schema schema, device::Values const &values, std::uint64_t sequence);
-  void on_values(DeviceEntry &entry, device::Values const &values, std::uint64_t sequence);
+  void on_schema(DeviceEntry &entry, device::Schema schema, device::Values values, std::uint64_t sequence);
+  void on_values(DeviceEntry &entry, device::Values values, std::uint64_t sequence);
   void on_acquire_started(DeviceEntry &entry);
   void on_frame(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &raw);
   // One frame on its way to the watchers, encoded once for those without layer-2 settings.

@@ -181,10 +181,9 @@ void DeviceManager::Impl::request(ClientId const &client, nlohmann::json const &
   std::string const method = method_it->get<std::string>();
   RequestLog const log{.method = method, .id = id.is_null() ? std::string{"null"} : id.dump(), .begin = clock.now()};
   logging::server_log(device::Level::debug, client + " " + log.method + " " + log.id);
-  nlohmann::json params = nlohmann::json::object();
-  if(auto const given = message.find("params"); given != message.end() && given->is_object()) {
-    params = *given;
-  }
+  nlohmann::json const none = nlohmann::json::object();
+  auto const given = message.find("params");
+  nlohmann::json const &params = given != message.end() && given->is_object() ? *given : none;
   QueuedAnswer refused;
   bool greet_first = false;
   {

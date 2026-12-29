@@ -204,6 +204,8 @@ std::optional<LimitsReport> evaluate_limits(device::Frame const &frame, device::
     return std::nullopt;
   }
   LimitsReport report;
+  report.lines.reserve(lines.size());
+  std::vector<double> const coords = x_values(frame.x, axis_points(frame.x));
   for(auto [index, line] : enumerate(lines)) {
     LimitResult result;
     result.id = line.id;
@@ -239,7 +241,6 @@ std::optional<LimitsReport> evaluate_limits(device::Frame const &frame, device::
       shift_x = shifts->first;
       shift_y = shifts->second;
     }
-    std::vector<double> const coords = x_values(frame.x, data_points(channel));
     // A relative line compares in log mag dB whatever its format field says.
     SFormat const format = line.relative ? SFormat::logmag : line.format;
     std::vector<double> const levels = format_levels(channel, format, coords, aperture);

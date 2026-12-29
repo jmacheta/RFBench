@@ -23,6 +23,7 @@
 #include "rfbench/device/runner.hpp"
 #include "rfbench/host/hosted.hpp"
 #include "rfbench/measure/iq_view.hpp"
+#include "rfbench/measure/measure.hpp"
 #include "rfbench/measure/spectrum.hpp"
 #include "rfbench/server/device_manager.hpp"
 #include "rfbench/server/http_server.hpp"
@@ -220,6 +221,32 @@ void local_stages(device::Frame const &frame, Options const &options) {
   };
   server::EncodedFrame encoded;
   stage("encode", [&] { encoded = std::make_shared<std::string const>(device::encode_frame(frame, "d")); });
+  stage("decode", [&] { std::ignore = device::decode_frame(*encoded); });
+  if(frame.stream == "spectrum") {
+    auto const traces = [&](char const *name, std::vector<measure::TraceMode> const &modes, bool running) {
+      measure::Settings settings{};
+      for(std::size_t index = 0; index < modes.size(); ++index) {
+        settings.traces[index].mode = modes[index];
+      }
+      measure::Processor processor{std::move(settings)};
+      device::Schema const schema{};
+      auto fed = std::make_shared<device::Frame>(frame);
+      std::ignore = processor.process(fed, schema, 0);
+      if(running) {
+        fed->complete = false;
+        fed->swept = static_cast<std::uint32_t>(values_of(frame) / 2);
+      }
+      stage(name, [&] {
+        ++fed->sequence;
+        std::ignore = processor.process(fed, schema, 0);
+      });
+    };
+    using enum measure::TraceMode;
+    traces("write", {clear_write}, false);
+    traces("average", {average}, false);
+    traces("3 traces", {clear_write, average, max_hold}, false);
+    traces("running", {clear_write, average, max_hold}, true);
+  }
   server::SendQueue queue;
   queue.set_streams("d", {{frame.stream, options.mode}});
   stage("queue", [&] {

@@ -21,7 +21,8 @@ namespace {
 
 constexpr std::uint32_t length_field_bytes = 4;
 constexpr std::uint32_t byte_bits = 8;
-constexpr std::uint32_t float32_bytes = 4;
+// The channels' data is copied whole: the wire is little-endian float32.
+static_assert(std::endian::native == std::endian::little && sizeof(float) == 4);
 // A length is padded up to a multiple of 4.
 constexpr std::uint32_t max_pad_bytes = 3;
 
@@ -209,11 +210,11 @@ Result<Axis> axis_from_json(nlohmann::json const &json) {
   } else {
     return std::unexpected(invalid("a frame axis holds start/stop/count or points"));
   }
-  auto const unit = field_string(json, "unit");
+  auto unit = field_string(json, "unit");
   if(!unit.has_value()) {
     return std::unexpected(unit.error());
   }
-  axis.unit = *unit;
+  axis.unit = std::move(*unit);
   return axis;
 }
 
@@ -229,14 +230,6 @@ std::uint64_t axis_count(Axis const &axis) {
       axis.points);
 }
 
-float read_float32_le(std::string_view bytes, std::size_t offset) RFBENCH_PRE(offset + float32_bytes <= bytes.size()) {
-  std::uint32_t bits = 0;
-  for(auto const byte : iota(0U, float32_bytes)) {
-    bits |= static_cast<std::uint32_t>(static_cast<unsigned char>(bytes[offset + byte])) << (byte * byte_bits);
-  }
-  return std::bit_cast<float>(bits);
-}
-
 Result<void> channels_from_header(nlohmann::json const &header, Frame &frame) {
   auto const channels_member = required_field(header, "channels");
   if(!channels_member.has_value()) {
@@ -249,11 +242,11 @@ Result<void> channels_from_header(nlohmann::json const &header, Frame &frame) {
     if(!channel.is_object()) {
       return std::unexpected(invalid("a frame channel is a JSON object with id, unit and complex, found " + std::string(channel.type_name())));
     }
-    auto const id = field_string(channel, "id");
+    auto id = field_string(channel, "id");
     if(!id.has_value()) {
       return std::unexpected(id.error());
     }
-    auto const unit = field_string(channel, "unit");
+    auto unit = field_string(channel, "unit");
     if(!unit.has_value()) {
       return std::unexpected(unit.error());
     }
@@ -261,17 +254,16 @@ Result<void> channels_from_header(nlohmann::json const &header, Frame &frame) {
     if(!is_complex.has_value()) {
       return std::unexpected(is_complex.error());
     }
+    Channel &added = frame.channels.emplace_back(Channel{.id = std::move(*id), .unit = std::move(*unit), .data = std::vector<float>{}});
     if(*is_complex) {
-      frame.channels.push_back(Channel{.id = *id, .unit = *unit, .data = std::vector<std::complex<float>>{}});
-    } else {
-      frame.channels.push_back(Channel{.id = *id, .unit = *unit, .data = std::vector<float>{}});
+      added.data = std::vector<std::complex<float>>{};
     }
   }
   return {};
 }
 
 Result<void> frame_fields_from_header(nlohmann::json const &header, Frame &frame) {
-  auto const stream = field_string(header, "stream");
+  auto stream = field_string(header, "stream");
   if(!stream.has_value()) {
     return std::unexpected(stream.error());
   }
@@ -378,7 +370,7 @@ Result<void> frame_fields_from_header(nlohmann::json const &header, Frame &frame
     }
     frame.device_sweep_count = *count;
   }
-  frame.stream = *stream;
+  frame.stream = std::move(*stream);
   frame.sequence = *sequence;
   frame.settings_sequence = *settings_sequence;
   frame.time_start = *time_start;
@@ -416,22 +408,14 @@ Result<void> channel_data_from_message(std::string_view bytes, Frame &frame, std
   }
   std::size_t offset = data_start;
   for(auto &channel : frame.channels) {
-    auto const count = x_count * y_count;
-    if(std::holds_alternative<std::vector<std::complex<float>>>(channel.data)) {
-      auto &data = std::get<std::vector<std::complex<float>>>(channel.data);
-      data.reserve(count);
-      for(std::uint64_t n = 0; n < count; ++n) {
-        data.emplace_back(read_float32_le(bytes, offset), read_float32_le(bytes, offset + 4));
-        offset += 8;
-      }
-    } else {
-      auto &data = std::get<std::vector<float>>(channel.data);
-      data.reserve(count);
-      for(std::uint64_t n = 0; n < count; ++n) {
-        data.push_back(read_float32_le(bytes, offset));
-        offset += 4;
-      }
-    }
+    std::visit(
+        [&](auto &data) {
+          data.resize(x_count * y_count);
+          auto const into = std::as_writable_bytes(std::span{data});
+          std::ranges::copy(std::as_bytes(std::span{bytes.substr(offset, into.size())}), into.begin());
+          offset += into.size();
+        },
+        channel.data);
   }
   return {};
 }
@@ -566,8 +550,6 @@ std::string encode_frame(Frame const &frame, std::string_view device, nlohmann::
   }
   auto const text = json_text(header);
 
-  // The data is copied whole: the wire is little-endian float32.
-  static_assert(std::endian::native == std::endian::little);
   auto const bytes_of = [](Channel const &channel) {
     return std::visit([](auto const &data) { return std::as_bytes(std::span{data}); }, channel.data);
   };
@@ -609,7 +591,7 @@ Result<std::pair<std::string, Frame>> decode_frame(std::string_view bytes) {
   }
 
   Frame frame;
-  auto const device = field_string(header, "device");
+  auto device = field_string(header, "device");
   if(!device.has_value()) {
     return std::unexpected(device.error());
   }
@@ -621,7 +603,7 @@ Result<std::pair<std::string, Frame>> decode_frame(std::string_view bytes) {
   if(auto const data = channel_data_from_message(bytes, frame, data_start); !data.has_value()) {
     return std::unexpected(data.error());
   }
-  return std::pair<std::string, Frame>{*device, std::move(frame)};
+  return std::pair<std::string, Frame>{std::move(*device), std::move(frame)};
 }
 
 } // namespace rfbench::device

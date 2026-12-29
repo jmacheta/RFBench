@@ -514,10 +514,8 @@ private:
     }
   }
 
-  [[nodiscard]] bool is_preset(Id const &action) {
-    auto const schema = call_schema();
-    return schema.has_value() && std::ranges::contains(schema->actions, std::pair{action, std::string{"device.preset"}},
-                                                       [](Action const &known) { return std::pair{known.id, known.tag}; });
+  [[nodiscard]] bool is_preset(Id const &action) const {
+    return std::ranges::any_of(held_schema.actions, [&action](Action const &known) { return known.id == action && known.tag == "device.preset"; });
   }
 
   // `failure` goes before the logged message.

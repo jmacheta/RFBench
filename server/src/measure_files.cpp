@@ -231,11 +231,14 @@ Parsed<std::vector<Spec>> parse_specs(std::string const &text, std::string_view 
     imported.push_back(std::move(*spec));
     return imported;
   }
-  auto const json = nlohmann::json::parse(text, nullptr, false);
+  auto json = nlohmann::json::parse(text, nullptr, false);
   if(json.is_discarded()) {
     return std::unexpected("the file is not JSON");
   }
-  for(auto const &entry : json.is_array() ? json : nlohmann::json::array({json})) {
+  if(!json.is_array()) {
+    json = nlohmann::json::array({std::move(json)});
+  }
+  for(auto const &entry : json) {
     auto spec = from_json({.json = entry, .scope = scope});
     if(!spec.has_value()) {
       return std::unexpected(std::move(spec.error()));

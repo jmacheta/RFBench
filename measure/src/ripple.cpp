@@ -106,6 +106,8 @@ std::optional<RippleReport> evaluate_ripple(device::Frame const &frame, std::vec
     return std::nullopt;
   }
   RippleReport report;
+  report.tables.reserve(tables.size());
+  std::vector<double> const coords = x_values(frame.x, axis_points(frame.x));
   for(auto [index, table] : enumerate(tables)) {
     RippleTableResult result;
     result.id = table.id;
@@ -124,7 +126,6 @@ std::optional<RippleReport> evaluate_ripple(device::Frame const &frame, std::vec
       continue;
     }
     out.unit = complex_channel ? std::string{s_format_unit(table.format)} : channel.unit;
-    std::vector<double> const coords = x_values(frame.x, data_points(channel));
     std::vector<double> const levels = format_levels(channel, table.format, coords, aperture);
     bool evaluated = false;
     bool failed = false;

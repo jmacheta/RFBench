@@ -188,7 +188,7 @@ void DeviceManager::Impl::do_unwatch(ClientId const &client, std::weak_ptr<Clien
 }
 
 // Everyone who asked to open is answered now.
-void DeviceManager::Impl::on_schema(DeviceEntry &entry, device::Schema schema, device::Values const &values, std::uint64_t sequence) {
+void DeviceManager::Impl::on_schema(DeviceEntry &entry, device::Schema schema, device::Values values, std::uint64_t sequence) {
   std::vector<OpenWaiter> waiters;
   std::string opened;
   {
@@ -205,8 +205,7 @@ void DeviceManager::Impl::on_schema(DeviceEntry &entry, device::Schema schema, d
       return std::ranges::none_of(entry.cache.schema.parameters, [&held](auto const &parameter) { return parameter.id == held.first; });
     });
     merge_values(entry.cache, values, sequence);
-    device::Values reported = values;
-    label_calibration(entry, reported);
+    label_calibration(entry, values);
     check_manual(entry);
     autoload_level(entry);
     if(entry.label.empty()) {
@@ -240,12 +239,11 @@ void DeviceManager::Impl::on_schema(DeviceEntry &entry, device::Schema schema, d
   }
 }
 
-void DeviceManager::Impl::on_values(DeviceEntry &entry, device::Values const &values, std::uint64_t sequence) {
+void DeviceManager::Impl::on_values(DeviceEntry &entry, device::Values values, std::uint64_t sequence) {
   device::Lock const lock{mutex};
   merge_values(entry.cache, values, sequence);
-  device::Values reported = values;
-  label_calibration(entry, reported);
-  push_to_watchers(entry, values_event(entry, reported, entry.cache.settings_sequence));
+  label_calibration(entry, values);
+  push_to_watchers(entry, values_event(entry, values, entry.cache.settings_sequence));
   check_manual(entry);
 }
 

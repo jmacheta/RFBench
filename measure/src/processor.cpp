@@ -14,6 +14,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -39,12 +40,9 @@ bool same_axis(device::Axis const &held, device::Axis const &other) {
   return std::get<std::vector<double>>(held.points) == std::get<std::vector<double>>(other.points);
 }
 
-std::string source_signature(device::Channel const &channel) {
-  return channel.id + '\x1f' + channel.unit +
-         (is_complex(channel) ? "\x1f"
-                                "c\x1e"
-                              : "\x1f"
-                                "r\x1e");
+bool same_values(device::Values const &left, device::Values const &right) {
+  return std::ranges::equal(
+      left, right, [](auto const &one, auto const &other) { return one.first == other.first && device::same_value(one.second, other.second); });
 }
 
 /** By `channel`, else the trace's delivered channel, else the first delivered one with the trace's source id. */
@@ -58,6 +56,26 @@ std::optional<std::size_t> read_channel(device::Frame const &frame, device::Id c
   }
   device::Id const origin = source.empty() && !frame.channels.empty() ? frame.channels.front().id : source;
   return origin.empty() ? std::nullopt : first_channel(frame, origin);
+}
+
+/** The source channel of each trace: none of a blank one or when the source left the stream. */
+Positions sources_of(Traces const &traces, device::Frame const &frame) {
+  Positions sources;
+  for(auto const &[spec, source] : std::views::zip(traces, sources)) {
+    if(spec.mode != TraceMode::blank) {
+      source = spec.source.empty() && !frame.channels.empty() ? 0 : first_channel(frame, spec.source);
+    }
+  }
+  return sources;
+}
+
+/** Moves the channels no trace sources behind the delivered ones. */
+void append_unsourced(std::vector<device::Channel> &delivered, Positions const &sources, std::vector<device::Channel> channels) {
+  for(auto [index, channel] : enumerate(channels)) {
+    if(!std::ranges::contains(sources, std::optional{static_cast<std::size_t>(index)})) {
+      delivered.push_back(std::move(channel));
+    }
+  }
 }
 
 /** By the device's sweep counter when both frames carry it, else by the sequence; at least 1. */
@@ -137,14 +155,9 @@ void math_channel(device::Channel &channel, device::Channel const &target, char 
   }
   bool const sum = operation == '+';
   Scale const scale = scale_of(channel.unit);
-  std::vector<float> result(values->size());
-  for(auto [point, value] : enumerate(*values)) {
-    auto const index = static_cast<std::size_t>(point);
-    double const target_level = to_db((*target_values)[index], scale);
-    result[index] = static_cast<float>(sum ? from_power(to_power(value, scale) + to_power((*target_values)[index], scale), scale)
-                                           : to_db(value, scale) - target_level);
+  for(auto const &[value, other] : std::views::zip(*values, *target_values)) {
+    value = static_cast<float>(sum ? from_power(to_power(value, scale) + to_power(other, scale), scale) : to_db(value, scale) - to_db(other, scale));
   }
-  channel.data = std::move(result);
   if(!sum && scale != Scale::plain) { // a sum of two levels is a level in the same unit
     channel.unit = "dB";
   }
@@ -181,8 +194,8 @@ bool reference_outdated(device::Values const &stored, device::Values const &live
 
 /** A file's points at the frame's frequencies, linear in real and imaginary part; NaN outside them. */
 std::expected<device::Channel, std::string> resampled(device::Frame const &file, device::Axis const &axis) {
-  device::Channel out = file.channels.front();
-  auto *const values = std::get_if<std::vector<std::complex<float>>>(&out.data);
+  device::Channel const &stored = file.channels.front();
+  auto const *const values = std::get_if<std::vector<std::complex<float>>>(&stored.data);
   if(values == nullptr || file.x.unit != axis.unit) {
     return std::unexpected("the memory's x axis does not match the frame's");
   }
@@ -201,8 +214,7 @@ std::expected<device::Channel, std::string> resampled(device::Frame const &file,
     double const share = right == left ? 0 : std::min((freq - from[left]) / (from[right] - from[left]), 1.0);
     value = (*values)[left] + (((*values)[right] - (*values)[left]) * static_cast<float>(share));
   }
-  *values = std::move(moved);
-  return out;
+  return device::Channel{.id = stored.id, .unit = stored.unit, .data = std::move(moved)};
 }
 
 /** `frame` is the one before the trace math; the target lives as long as it and the memory. */
@@ -340,6 +352,7 @@ void Processor::configure(Settings settings) {
       state.last_sweep_count.reset();
       state.held_x = device::Axis{};
       state.held_source.clear();
+      state.held_unit.clear();
       state.held_provenance.clear();
     } else if(old.mode != spec.mode || old.source != spec.source || old.count != spec.count) {
       state = TraceState{};
@@ -366,15 +379,17 @@ void Processor::configure(Settings settings) {
 
 void Processor::reset() { states = {}; }
 
-bool Processor::advance(TraceState &state, device::Frame const &frame, device::Channel const &source, std::string const &provenance) {
-  std::string signature = source_signature(source);
-  if(state.count == 0 || !same_axis(state.held_x, frame.x) || signature != state.held_source || provenance != state.held_provenance) {
+bool Processor::advance(TraceState &state, device::Frame const &frame, device::Channel const &source, device::Values const &provenance) {
+  if(state.count == 0 || !same_axis(state.held_x, frame.x) || source.id != state.held_source || source.unit != state.held_unit ||
+     is_complex(source) != state.held_is_complex || !same_values(provenance, state.held_provenance)) {
     state.count = 0;
     state.sweeps = 0;
     state.held.clear();
     state.held_complex.clear();
     state.held_x = frame.x;
-    state.held_source = std::move(signature);
+    state.held_source = source.id;
+    state.held_unit = source.unit;
+    state.held_is_complex = is_complex(source);
     state.held_provenance = provenance;
   }
   if(state.count > 0 && frame.sequence == state.last_sequence) {
@@ -398,23 +413,25 @@ std::optional<Result> Processor::process(std::shared_ptr<device::Frame const> co
     return std::nullopt;
   }
   if(raw->swept.has_value()) {
-    // On a copy: the averages and holds count only whole sweeps.
-    Processor running = *this;
-    return running.evaluate(raw, schema, memory);
+    // The averages and holds count only whole sweeps.
+    auto kept = std::tuple{states, pinned, processed, processed_places};
+    auto result = evaluate(raw, schema, memory);
+    std::tie(states, pinned, processed, processed_places) = std::move(kept);
+    return result;
   }
   return evaluate(raw, schema, memory);
 }
 
 Result Processor::evaluate(std::shared_ptr<device::Frame const> const &raw, device::Schema const &schema, Memory const *memory) {
   // The corrections apply to the device's trace before anything else reads it.
-  CorrectedFrame const corrected = correct(raw, schema);
+  CorrectedFrame corrected = correct(raw, schema);
   Result result;
   result.frame = corrected.frame;
   result.corrected = corrected.applied;
-  result.correction_warnings = corrected.warnings;
+  result.correction_warnings = std::move(corrected.warnings);
   // The device's own provenance restarts holds: the chain's entry carries factor names, and a rename changes no value.
   Positions positions;
-  bool const processing = deliver_traces(result, positions, device::to_json(raw->provenance).dump());
+  bool const processing = deliver_traces(result, positions, raw->provenance);
   // The gate and then the smoothing rewrite the complex channels before anything below reads them, as the ZNB's gate does.
   transform_time_domain(result);
   smooth(result, positions);
@@ -437,13 +454,12 @@ Result Processor::evaluate(std::shared_ptr<device::Frame const> const &raw, devi
   return result;
 }
 
-device::Channel Processor::run_trace(TraceSpec const &spec, TraceState &state, device::Frame const &frame, device::Channel const &source,
-                                     std::string const &provenance, TraceResult &entry) {
-  device::Channel channel = source;
+void Processor::run_trace(TraceSpec const &spec, TraceState &state, device::Frame const &frame, device::Channel &channel,
+                          device::Values const &provenance, TraceResult &entry) {
   switch(spec.mode) {
   case TraceMode::view:
-    if(!state.frozen.has_value()) {
-      state.frozen = channel;
+    if(state.frozen == nullptr) {
+      state.frozen = std::make_shared<device::Channel const>(std::move(channel));
       state.frozen_count = 1;
       state.frozen_sweeps = 1;
     }
@@ -454,7 +470,7 @@ device::Channel Processor::run_trace(TraceSpec const &spec, TraceState &state, d
   case TraceMode::average:
   case TraceMode::max_hold:
   case TraceMode::min_hold: {
-    std::size_t const fresh = advance(state, frame, source, provenance) ? frame.swept.value_or(std::numeric_limits<std::uint32_t>::max()) : 0;
+    std::size_t const fresh = advance(state, frame, channel, provenance) ? frame.swept.value_or(std::numeric_limits<std::uint32_t>::max()) : 0;
     if(auto *const points = std::get_if<std::vector<std::complex<float>>>(&channel.data); points != nullptr) {
       accumulate(spec, state.count, state.held_complex, *points, fresh, std::identity{}, std::identity{},
                  [](auto const &value) { return std::norm(value); });
@@ -472,59 +488,64 @@ device::Channel Processor::run_trace(TraceSpec const &spec, TraceState &state, d
   case TraceMode::blank:
     break;
   }
-  return channel;
 }
 
-bool Processor::deliver_traces(Result &result, Positions &positions, std::string const &provenance) {
-  device::Frame const &frame = *result.frame;
-  // One channel per non-blank trace, by trace number, then the raw channels no non-blank trace sources.
-  std::vector<device::Channel> delivered;
-  std::vector<bool> sourced(frame.channels.size(), false);
+bool Processor::deliver_traces(Result &result, Positions &positions, device::Values const &provenance) {
+  std::shared_ptr<device::Frame const> const frame = result.frame;
+  Positions const sources = sources_of(current.traces, *frame);
+  std::vector<std::size_t> uses(frame->channels.size());
   bool processing = false;
-  for(auto [index, spec] : enumerate(current.traces)) {
-    TraceState &state = states[static_cast<std::size_t>(index)];
-    if(spec.mode == TraceMode::blank) {
+  bool as_it_is = true; // every trace shows its channel unprocessed, in the frame's order
+  std::size_t next = 0;
+  for(auto const &[spec, state, source] : std::views::zip(current.traces, states, sources)) {
+    if(!source.has_value()) {
       state = TraceState{};
       continue;
     }
-    std::optional<std::size_t> found = first_channel(frame, spec.source);
-    if(spec.source.empty() && !frame.channels.empty()) {
-      found = 0; // the stream's first channel
-    }
-    if(!found.has_value()) {
-      state = TraceState{}; // the source left the stream
+    ++uses[*source];
+    processing = processing || spec.mode != TraceMode::clear_write;
+    as_it_is = as_it_is && spec.mode == TraceMode::clear_write && *source == next;
+    ++next;
+  }
+  // One channel per trace that delivers, by trace number.
+  std::vector<device::Channel> delivered;
+  auto assembled = as_it_is ? nullptr : std::make_shared<device::Frame>(*frame);
+  std::vector<device::Channel> channels = as_it_is ? std::vector<device::Channel>{} : std::move(assembled->channels);
+  for(auto [index, source] : enumerate(sources)) {
+    if(!source.has_value()) {
       continue;
     }
-    sourced[found.value()] = true;
-    device::Channel const &source = frame.channels[found.value()];
+    TraceSpec const &spec = current.traces[static_cast<std::size_t>(index)];
     TraceResult entry{.id = static_cast<std::uint32_t>(index + 1),
-                      .source = source.id,
+                      .source = frame->channels[*source].id,
                       .mode = spec.mode,
                       .average_count = spec.count,
                       .count = 1,
                       .sweeps = 1,
                       .math_reason = {}};
-    device::Channel channel = run_trace(spec, state, frame, source, provenance, entry);
-    processing = processing || spec.mode != TraceMode::clear_write;
-    if(spec.mode == TraceMode::view && data_points(channel) != axis_points(frame.x)) {
-      // A frozen result of another point count cannot ride this frame, whose channels each hold x.count values.
-      continue;
+    if(!as_it_is) {
+      bool const last_use = --uses[*source] == 0;
+      device::Channel channel = last_use ? std::move(channels[*source]) : channels[*source];
+      run_trace(spec, states[static_cast<std::size_t>(index)], *frame, channel, provenance, entry);
+      if(spec.mode == TraceMode::view && data_points(channel) != axis_points(frame->x)) {
+        // A frozen result of another point count cannot ride this frame, whose channels each hold x.count values.
+        continue;
+      }
+      delivered.push_back(std::move(channel));
     }
-    state.last_delivered = channel;
-    positions[static_cast<std::size_t>(index)] = delivered.size();
-    delivered.push_back(std::move(channel));
+    positions[static_cast<std::size_t>(index)] = result.traces.size();
     result.traces.push_back(std::move(entry));
   }
-  RFBENCH_ASSERT(delivered.size() == result.traces.size());
   if(!delivered.empty()) {
-    for(auto [index, channel] : enumerate(frame.channels)) {
-      if(!sourced[static_cast<std::size_t>(index)]) {
-        delivered.push_back(channel);
-      }
-    }
-    auto assembled = std::make_shared<device::Frame>(frame);
+    RFBENCH_ASSERT(delivered.size() == result.traces.size());
+    append_unsourced(delivered, sources, std::move(channels));
     assembled->channels = std::move(delivered);
     result.frame = std::move(assembled);
+  }
+  for(auto const &[state, position] : std::views::zip(states, positions)) {
+    if(position.has_value()) {
+      state.last_delivered = {result.frame, &result.frame->channels[*position]};
+    }
   }
   return processing;
 }
@@ -543,8 +564,8 @@ void Processor::transform_time_domain(Result &result) const {
         continue;
       }
       if(complex_index < gated.size()) {
-        if(auto const &response = gated[complex_index]; response.has_value()) {
-          channel.data = response.value();
+        if(auto &response = gated[complex_index]; response.has_value()) {
+          channel.data = std::move(response.value());
         }
       }
       ++complex_index;
@@ -673,14 +694,13 @@ void Processor::check_ripple_tables(Result &result, Positions const &positions) 
 }
 
 void Processor::add_delays(Result &result) const {
-  // group_delay refuses a channel whose size differs from the axis.
   if(!std::ranges::any_of(result.frame->channels, is_complex)) {
     return;
   }
   auto const coords = x_values(result.frame->x, axis_points(result.frame->x));
   for(auto const &channel : result.frame->channels) {
-    result.delay.push_back(is_complex(channel) ? group_delay(channel, coords, current.delay_aperture) : std::vector<double>{});
-    result.unwrap.push_back(is_complex(channel) ? unwrapped_phase(channel) : std::vector<double>{});
+    auto const &phase = result.unwrap.emplace_back(unwrapped_phase(channel)); // empty for a real channel
+    result.delay.push_back(phase.size() == coords.size() ? delay_of(phase, coords, current.delay_aperture) : std::vector<double>{});
   }
 }
 

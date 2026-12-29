@@ -312,9 +312,10 @@ std::vector<Readout> evaluate_markers(device::Frame const &frame, device::Schema
                                       std::vector<MarkerPlace> const &places, double excursion, DelayAperture const &aperture) {
   std::vector<Readout> readouts;
   std::vector<Placed> placed;
-  std::vector<std::optional<Trace>> traces(frame.channels.size());                // prepared on first use
-  std::vector<std::optional<std::vector<double>>> delays(frame.channels.size());  // the group delay, on first use
-  std::vector<std::optional<std::vector<double>>> unwraps(frame.channels.size()); // the unwrapped phase, on first use
+  // Of each channel, on first use.
+  std::vector<std::optional<Trace>> traces(frame.channels.size());
+  std::vector<std::vector<double>> unwraps(frame.channels.size());
+  std::vector<std::vector<double>> delays(frame.channels.size());
   auto const *const normalised = device::find_value(frame.provenance, "reference_ohm");
   double const reference_ohm = normalised == nullptr ? device_ohm : device::as_number(*normalised).value_or(device_ohm);
   readouts.reserve(markers.size());
@@ -387,17 +388,15 @@ std::vector<Readout> evaluate_markers(device::Frame const &frame, device::Schema
       readout.dy = where.level - reference->level;
     }
     if(where.found && readout.value.has_value()) {
-      auto &delayed = delays[static_cast<std::size_t>(channel_index)];
-      if(!delayed.has_value()) {
-        delayed = group_delay(channel, trace.x, aperture);
-      }
-      auto &unwrapped = unwraps[static_cast<std::size_t>(channel_index)];
-      if(!unwrapped.has_value()) {
+      auto &unwrapped = unwraps[channel_index];
+      auto &delayed = delays[channel_index];
+      if(unwrapped.empty()) {
         unwrapped = unwrapped_phase(channel);
+        delayed = delay_of(unwrapped, trace.x, aperture);
       }
-      auto const delay = where.index < delayed.value().size() ? std::optional<double>{delayed.value()[where.index]} : std::nullopt;
-      auto const phase = where.index < unwrapped.value().size() ? std::optional<double>{unwrapped.value()[where.index]} : std::nullopt;
-      readout.formats = point_formats(readout.value.value(), reference_ohm, delay.value_or(NAN), phase.value_or(NAN));
+      bool const inside = where.index < unwrapped.size();
+      readout.formats =
+          point_formats(readout.value.value(), reference_ohm, inside ? delayed[where.index] : NAN, inside ? unwrapped[where.index] : NAN);
     }
     readouts.push_back(std::move(readout));
     placed.push_back(where);
@@ -473,10 +472,10 @@ std::vector<Readout> evaluate_on_traces(Result const &result, std::vector<Marker
         subset.push_back(rules[index]);
       }
     }
-    auto const evaluated = evaluate_markers(*target, schema, subset, places, excursion, aperture);
+    auto evaluated = evaluate_markers(*target, schema, subset, places, excursion, aperture);
     for(auto [position, index] : enumerate(indices)) {
       if(rules[index].enabled) {
-        readouts[slot_of[static_cast<std::size_t>(index)]] = evaluated[static_cast<std::size_t>(position)];
+        readouts[slot_of[static_cast<std::size_t>(index)]] = std::move(evaluated[static_cast<std::size_t>(position)]);
       }
     }
   }

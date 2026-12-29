@@ -398,7 +398,7 @@ EncodedFrame DeviceManager::Impl::measured_frame(DeviceEntry &entry, ClientId co
   auto const stream = std::ranges::find(entry.cache.schema.streams, frame->stream, &device::Stream::id);
   bool const computed = stream != entry.cache.schema.streams.end() && !stream->source.empty();
   device::Schema const &schema = computed ? *entry.cache.spectrum_schema : entry.cache.schema;
-  auto const result = held->second.process(frame, schema, entry.cache.settings_sequence, &memory);
+  auto result = held->second.process(frame, schema, entry.cache.settings_sequence, &memory);
   if(!result.has_value()) {
     // A frame layer 2 does not process still goes out corrected: a partial sweep must not show the raw levels.
     auto const corrected = held->second.correct(frame, schema);
@@ -417,10 +417,11 @@ EncodedFrame DeviceManager::Impl::measured_frame(DeviceEntry &entry, ClientId co
   if(auto const &limits = result->limits; !running && limits.has_value() && !limits->passed && held->second.settings().stop_on_fail) {
     stop_continuous_run(entry, frame->stream, fail_reason(limits.value()));
   }
-  if(!running) {
-    memory.last = measure::Memory::Slot{.frame = held->second.last_processed(), .places = held->second.last_places(), .delay = result->delay};
-  }
   auto header = measure_header(result.value());
+  if(!running) {
+    memory.last =
+        measure::Memory::Slot{.frame = held->second.last_processed(), .places = held->second.last_places(), .delay = std::move(result->delay)};
+  }
   if(result->corrected) {
     add_correction(held->second.settings(), result->correction_warnings, header["measure"]);
   }
