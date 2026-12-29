@@ -183,7 +183,7 @@ private:
     set_or_back(changes, index, setting("attenuation"), number_value(conditions.attenuation), "attenuation");
     std::optional<double> ref_level;
     if(conditions.ref_level) {
-      ref_level = measure::LevelUnit::of(data->unit).value_or(*measure::LevelUnit::of("dBm")).value(*conditions.ref_level);
+      ref_level = level_unit(data->unit).value(*conditions.ref_level);
     }
     set_or_back(changes, index, setting("ref_level"), number_value(ref_level), "reference level");
     set_or_back(changes, index, sweep_time ? std::optional{sweep_time->id} : std::nullopt, number_value(conditions.sweep_time), "sweep time");
@@ -221,13 +221,14 @@ private:
     return id ? number(*id) : Result<std::optional<double>>{std::nullopt};
   }
 
-  // So many sweeps that the points are no farther apart than the RBW; the RBW is held then, as an automatic one follows the span.
+  // So many sweeps that the points are no farther apart than half the RBW; the RBW is held then, as an automatic one follows the span.
   Result<std::size_t> split(std::size_t index, measure::Interval window) {
     auto const rbw = read_setting("rbw");
     if(!rbw) {
       return std::unexpected(rbw.error());
     }
-    if(!*rbw || !sweeper.points) {
+    auto const rbw_id = setting("rbw");
+    if(!rbw_id || !*rbw || !sweeper.points) {
       return 1;
     }
     auto const points = number(sweeper.points->id);
@@ -241,7 +242,7 @@ private:
     if(!out.points && out.parts == 1) {
       return 1;
     }
-    Values changes{{*setting("rbw"), Value{**rbw}}};
+    Values changes{{*rbw_id, Value{**rbw}}};
     if(out.points) {
       changes.emplace_back(sweeper.points->id, Value{static_cast<std::int64_t>(*out.points)});
     }
@@ -258,6 +259,7 @@ private:
   // What the device read back.
   Result<void> report_used(std::size_t index) {
     std::vector<std::pair<std::string, device::Id>> wanted;
+    wanted.reserve(sweeper.settings.size() + 4); // vbw, sweep time, detector, points
     for(auto const &[field, id] : sweeper.settings) {
       wanted.emplace_back(field, id);
     }
@@ -270,6 +272,7 @@ private:
       wanted.emplace_back("points", sweeper.points->id);
     }
     std::vector<device::Id> ids;
+    ids.reserve(wanted.size());
     for(auto const &[field, id] : wanted) {
       ids.push_back(id);
     }
@@ -393,6 +396,7 @@ private:
     double noise_bandwidth = 0;
     measure::Trace done_parts;
     std::optional<measure::Finding> done_worst;
+    std::vector<std::optional<double>> done_margins;
     double const width = (window.to - window.from) / static_cast<double>(*parts);
     for(std::size_t part = 0; part < *parts; ++part) {
       bool const last = part + 1 == *parts;
@@ -406,6 +410,7 @@ private:
       measure::Hold hold;
       measure::Trace own;
       std::optional<measure::Finding> worst;
+      std::vector<std::optional<double>> margins;
       for(std::size_t turn = 0; turn < conditions.sweeps; ++turn) {
         auto const swept = sweep(index);
         if(!swept) {
@@ -422,7 +427,10 @@ private:
         joined.level.insert(joined.level.end(), own.level.begin(), own.level.end());
         // The window is judged whole at its end; meanwhile part by part.
         if(about(index).action == measure::StepAction::sweep) {
-          worst = measure::worst_of(measure::judge_trace(own, rules_of(index, swept->rbw, noise_bandwidth)));
+          auto const judged = measure::judge_trace(own, rules_of(index, swept->rbw, noise_bandwidth));
+          worst = measure::worst_of(judged);
+          margins = done_margins;
+          take_smallest(margins, judged.margins);
           if(done_worst && (!worst || done_worst->margin < worst->margin)) {
             worst = done_worst;
           }
@@ -432,12 +440,14 @@ private:
               RunWindow &held = data->steps[index].windows[place];
               held.trace = std::move(joined);
               held.worst = worst;
+              held.margins = margins;
               held.rbw = swept->rbw;
               count(index);
             },
             false);
       }
       done_worst = worst;
+      done_margins = margins;
       done_parts.x.insert(done_parts.x.end(), own.x.begin(), own.x.end());
       done_parts.level.insert(done_parts.level.end(), own.level.begin(), own.level.end());
     }
@@ -471,10 +481,13 @@ private:
     return out;
   }
 
-  // dB under the limit from which an emission is listed: what the profile's remeasure step takes.
-  [[nodiscard]] double within() const {
-    auto const found = std::ranges::find(data->profile.steps, measure::StepAction::remeasure, &measure::ProfileStep::action);
-    return found == data->profile.steps.end() ? measure::ProfileStep{}.within : found->within;
+  static void take_smallest(std::vector<std::optional<double>> &into, std::vector<std::optional<double>> const &more) {
+    into.resize(more.size());
+    for(std::size_t place = 0; place < more.size(); ++place) {
+      if(more[place]) {
+        into[place] = std::min(into[place].value_or(*more[place]), *more[place]);
+      }
+    }
   }
 
   Result<void> sweep_step(std::size_t index) {
@@ -498,14 +511,19 @@ private:
       }
       auto const rules = rules_of(index, window.rbw, *noise_bandwidth);
       auto const trace = measure::judge_trace(window.trace, rules);
-      update([&] { data->steps[index].windows[place].worst = measure::worst_of(trace); }, false);
+      update(
+          [&] {
+            data->steps[index].windows[place].worst = measure::worst_of(trace);
+            data->steps[index].windows[place].margins = trace.margins;
+          },
+          false);
       if(trace.wide) {
         warn(index, "the RBW is wider than the reference bandwidth, noise is corrected, tones are not");
       }
       if(auto const margin = measure::noise_margin(trace); margin && *margin < noise_under_limit_db) {
         warn(index, "noise less than 12 dB below the limit");
       }
-      std::ranges::copy(measure::emissions_of(trace, rules, within(), data->layer.excursion), std::back_inserter(found));
+      std::ranges::copy(measure::emissions_of(trace, rules, data->within(), data->layer.excursion), std::back_inserter(found));
     }
     if(about(index).action == measure::StepAction::obw) {
       measure_occupied(index);

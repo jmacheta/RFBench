@@ -368,7 +368,7 @@ private:
    * @param positions the delivered channel index of each trace
    * @param schema the device's schema, for the tags of the provenance
    */
-  void check_limit_lines(Result &result, Positions const &positions, device::Schema const &schema) const;
+  void check_limit_lines(Result &result, Positions const &positions, device::Schema const &schema);
 
   /**
    * The ripple tables, on the same delivered channels as the limit lines.
@@ -390,6 +390,7 @@ private:
   std::vector<std::optional<double>> pinned; // per marker: the x a marker that does not track stays at, once found
   std::array<TraceState, trace_limit> states;
   std::optional<MeasurementResult> measured;      // of the frame before
+  std::optional<LimitsReport> limits_before;      // of the frame before
   std::shared_ptr<device::Frame const> processed; // the last frame delivered for the client, before the math
   Positions processed_places;
 };

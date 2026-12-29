@@ -9,6 +9,8 @@
 namespace rfbench::measure {
 namespace {
 
+constexpr double gap_spacings = 1.5; // farther apart than that is a gap
+
 /** Every `factor` points as their maximum, at the x of that point. */
 void add_part(ResultTrace &out, Trace const &trace, std::size_t first, std::size_t past, std::size_t factor) {
   for(std::size_t from = first; from < past; from += factor) {
@@ -68,7 +70,7 @@ ResultTrace result_trace(std::vector<Trace const *> const &traces) {
   double spacing = 0;
   for(Part const &part : parts) {
     double const start = part.trace->x[part.first];
-    if(!out.x.empty() && start - out.x.back() > 1.5 * std::max(spacing, part.spacing) * static_cast<double>(factor)) {
+    if(!out.x.empty() && start - out.x.back() > gap_spacings * std::max(spacing, part.spacing) * static_cast<double>(factor)) {
       out.x.push_back((out.x.back() + start) / 2);
       out.level.push_back(std::numeric_limits<double>::quiet_NaN());
     }

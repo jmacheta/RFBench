@@ -10,6 +10,7 @@
 #include "rfbench/device/device.hpp"
 #include "rfbench/measure/formats.hpp"
 #include "rfbench/measure/markers.hpp"
+#include "rfbench/measure/measurements.hpp"
 #include "rfbench/transport/contract.hpp"
 
 // Limit lines: their rules and results.
@@ -76,6 +77,21 @@ struct LimitRange {
   bool operator==(LimitRange const &other) const = default;
 };
 
+// The part of a limit line between two of its points.
+struct LinePiece {
+  std::optional<double> margin; // the worst; nullopt: no trace point is judged by it
+  std::optional<LineState> state;
+
+  /**
+   * Whether two pieces are the same.
+   *
+   * @param other the other piece
+   *
+   * @return true when every field is equal
+   */
+  bool operator==(LinePiece const &other) const = default;
+};
+
 // One limit line's result on one frame.
 struct LimitResult {
   std::string id;
@@ -83,10 +99,11 @@ struct LimitResult {
   bool evaluated = false; // false: skipped, carries the reason and no verdict
   std::string reason;     // why the line was skipped or holds no trace point, "" when evaluated
   bool passed = true;
-  std::optional<double> worst_margin; // the smallest margin of the evaluated points
-  double worst_x = 0;                 // the x of the worst margin
-  std::vector<LimitRange> ranges;     // the failing x ranges, merged, capped
-  std::string unit;                   // the unit the margins are in
+  std::optional<double> worst_margin;   // the smallest margin of the evaluated points
+  double worst_x = 0;                   // the x of the worst margin
+  std::vector<LimitRange> ranges;       // the failing x ranges, merged, capped
+  std::vector<LinePiece> segments = {}; // one per pair of the line's points
+  std::string unit;                     // the unit the margins are in
 
   /**
    * Whether two results are the same.
@@ -123,12 +140,14 @@ struct LimitsReport {
  * @param markers the frame's marker readouts, for a line referenced to a marker
  * @param aperture the group delay aperture, for a line in the `delay` format
  *
+ * @param before the report of the frame before, to hold the states of the pieces
+ *
  * @return the report, or nullopt when there are no lines
  */
 [[nodiscard]] std::optional<LimitsReport> evaluate_limits(device::Frame const &frame, device::Schema const &schema,
                                                           std::vector<LimitSpec> const &lines, std::vector<std::optional<std::size_t>> const &places,
-                                                          std::vector<Readout> const &markers, DelayAperture const &aperture = {})
-    RFBENCH_PRE(places.size() == lines.size());
+                                                          std::vector<Readout> const &markers, DelayAperture const &aperture = {},
+                                                          LimitsReport const *before = nullptr) RFBENCH_PRE(places.size() == lines.size());
 
 } // namespace rfbench::measure
 

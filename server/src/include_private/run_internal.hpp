@@ -6,6 +6,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <nlohmann/json.hpp>
@@ -21,7 +22,8 @@ enum class RunState : std::uint8_t { running, stopping, stopped, done, failed };
 
 struct RunWindow {
   measure::Interval span;
-  measure::Trace trace; // as far as it was swept, dBm
+  measure::Trace trace;                            // as far as it was swept, dBm
+  std::vector<std::optional<double>> margins = {}; // per limit of the run
   std::optional<measure::Finding> worst;
   double rbw = 0;
 };
@@ -52,6 +54,7 @@ struct RunStep {
     for(RunWindow &window : windows) {
       window.trace = {};
       window.worst.reset();
+      window.margins.clear();
     }
   }
 };
@@ -64,6 +67,11 @@ struct RunEmission {
   bool final = false;        // measured again
   std::uint32_t harmonic = 0;
 };
+
+/** dBm for a unit that converts to no power: such a run has limits in dBc alone. */
+inline measure::LevelUnit level_unit(std::string_view unit) {
+  return *measure::LevelUnit::of(unit).or_else([] { return measure::LevelUnit::of("dBm"); }); // NOLINT(bugprone-unchecked-optional-access)
+}
 
 // One device's run and its result. The manager mutex guards what changes while its thread runs.
 struct MeasurementRun {
@@ -135,6 +143,12 @@ struct MeasurementRun {
       }
     }
     return out;
+  }
+
+  /** dB under a limit from which an emission is listed and measured again. */
+  [[nodiscard]] double within() const {
+    auto const found = std::ranges::find(profile.steps, measure::StepAction::remeasure, &measure::ProfileStep::action);
+    return found == profile.steps.end() ? measure::ProfileStep{}.within : found->within;
   }
 
   /** Whether the step gives a verdict. */

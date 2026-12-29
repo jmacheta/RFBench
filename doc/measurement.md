@@ -530,6 +530,10 @@ a marker id).
   values do not take part.
 - A relative line's y are dB offsets: from `ref_level` in the provenance (`spectrum.ref_level`), or from a marker's point
   (x and y both offset). It ignores `format`, compares log mag dB, and is skipped on linear units.
+- **State** of each piece of a limit line (between two points of a line; a segment's window of `sem` and `spurious`; a
+  limit in a window of a run), from the smallest margin of its points: `fail` below 0, `close` below 6 dB (in a run: the
+  remeasure step's `within`), else `pass`; none where nothing is judged. A live line holds it: a better state returns
+  only 1 dB inside its threshold, a worse one comes at once. A unit that is no dB has no `close`.
 - **`stop_on_fail`**: a failing verdict writes `false` to the `spectrum.continuous` parameter (when writable and true).
   It is layer 2's only write to a device.
 

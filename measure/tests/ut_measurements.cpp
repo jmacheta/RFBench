@@ -1065,6 +1065,10 @@ TEST(Limits, ASegmentInChannelWidthsWithASlope) {
   EXPECT_NEAR(result.art.limits[0].y2, -30, 1e-9);
   EXPECT_DOUBLE_EQ(result.art.limits[1].from, 700);
   EXPECT_DOUBLE_EQ(result.art.limits[1].to, 900);
+  // 3 dB under the first piece is close, the second is crossed.
+  EXPECT_NEAR(value_of(result.art.limits[0].margin), 3, 1e-4);
+  EXPECT_EQ(result.art.limits[0].state, rfbench::measure::LineState::close);
+  EXPECT_EQ(result.art.limits[1].state, rfbench::measure::LineState::fail);
 }
 
 TEST(Limits, ASpurRangeFromTheCarrierInWidthsInDbcAndPerBandwidth) {

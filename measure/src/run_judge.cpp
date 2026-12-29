@@ -34,7 +34,7 @@ std::optional<double> level_of(Limit const &limit, JudgeRules const &rules, doub
   if(at_x < limit.start || at_x > limit.stop || (limit.unit == "dBc" && !rules.reference)) {
     return std::nullopt;
   }
-  return limit.level_at(at_x) + (limit.unit == "dBc" ? *rules.reference : 0);
+  return limit.level_at(at_x) + (limit.unit == "dBc" ? rules.reference.value_or(0) : 0);
 }
 
 std::optional<double> level_of(RunLimit const &limit, JudgeRules const &rules, double at_x) {
@@ -53,8 +53,7 @@ class Referred {
 public:
   Referred(Prepared const &trace, RunLimit const &limit, JudgeRules const &rules) : trace(trace), per(per_of(limit, rules)), rbw(rules.rbw) {
     double const slack = limit.limit.bandwidth ? 1 : bandwidth_slack;
-    wider = per > 0 && rbw > per * bandwidth_slack;
-    if(wider) {
+    if(per > 0 && rbw > per * bandwidth_slack) {
       mean.emplace(trace, Bandwidths{.integration = around_rbws * rbw, .noise = around_rbws * rbw});
     } else if(per > rules.noise_bandwidth * slack) {
       power.emplace(trace, Bandwidths{.integration = per, .noise = rules.noise_bandwidth});
@@ -65,11 +64,11 @@ public:
     whole = {.low = limit.limit.start, .high = limit.limit.stop};
   }
 
-  [[nodiscard]] bool wide() const { return wider; }
+  [[nodiscard]] bool wide() const { return mean.has_value(); }
 
   [[nodiscard]] double at(std::size_t point) const {
     double const read = trace.level[point];
-    if(wider) {
+    if(mean) {
       return read - mean->at(point) < tone_db ? read + (10 * std::log10(per / rbw)) : read;
     }
     if(!power) {
@@ -86,7 +85,6 @@ private:
   Prepared const &trace; // NOLINT(cppcoreguidelines-avoid-const-or-ref-data-members): lives for one judgement
   double per;
   double rbw;
-  bool wider = false;
   double low = 0;
   double high = 0;
   Extent whole;
@@ -131,12 +129,17 @@ void Hold::add(std::vector<double> const &levels, std::string_view trace_mode) {
 Judged judge_trace(Trace const &trace, JudgeRules const &rules) {
   RFBENCH_ASSERT(trace.x.size() == trace.level.size());
   std::size_t const count = trace.x.size();
-  Judged out{.x = trace.x, .level = trace.level, .limit = std::vector(count, none), .margin = std::vector(count, none)};
+  Judged out{.x = trace.x,
+             .level = trace.level,
+             .limit = std::vector(count, none),
+             .margin = std::vector(count, none),
+             .margins = std::vector<std::optional<double>>(rules.limits.size())};
   if(count < 2) {
     return out;
   }
   Prepared const prepared = prepare_trace(trace);
-  for(RunLimit const &limit : rules.limits) {
+  for(auto [place, limit] : enumerate(rules.limits)) {
+    auto &smallest = out.margins[static_cast<std::size_t>(place)];
     Referred const levels{prepared, limit, rules};
     for(std::size_t point = 0; point < count; ++point) {
       auto const level = level_of(limit, rules, trace.x[point]);
@@ -145,6 +148,7 @@ Judged judge_trace(Trace const &trace, JudgeRules const &rules) {
       }
       out.wide = out.wide || levels.wide();
       double const read = levels.at(point);
+      smallest = std::min(smallest.value_or(*level - read), *level - read);
       if(!(out.margin[point] <= *level - read)) { // NaN: the first limit of this point
         out.level[point] = read;
         out.limit[point] = *level;
@@ -194,7 +198,7 @@ std::vector<Finding> emissions_of(Judged const &judged, JudgeRules const &rules,
     return std::ranges::any_of(out, [&](Finding const &one) { return std::abs(one.x - at_x) <= near(at_x); });
   };
   for(Peak const &peak : peaks_of(levels)) {
-    std::size_t point = (peak.first + peak.last) / 2;
+    std::size_t const point = (peak.first + peak.last) / 2;
     if(!(judged.margin[point] < within) || !stands_out(levels, peak, excursion) || listed(judged.x[point])) {
       continue;
     }

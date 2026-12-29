@@ -127,6 +127,9 @@ struct RunInputs {
 /** The windows of a step's span without what it excludes. */
 [[nodiscard]] std::vector<Interval> windows_of_step(ProfileStep const &step, RunInputs const &inputs);
 
+/** The inputs with the profile's default of each one left out. */
+[[nodiscard]] nlohmann::json inputs_with_defaults(nlohmann::json const &profile, nlohmann::json inputs);
+
 /** Hz */
 [[nodiscard]] double edge_hz(Edge const &edge, RunInputs const &inputs);
 
@@ -203,8 +206,9 @@ struct Judged {
   std::vector<double> x;
   std::vector<double> level;
   std::vector<double> limit;
-  std::vector<double> margin; // limit - level, dB; negative fails
-  bool wide = false;          // the RBW is wider than a limit's reference bandwidth
+  std::vector<double> margin;                 // limit - level, dB; negative fails
+  std::vector<std::optional<double>> margins; // per limit of the rules: its smallest
+  bool wide = false;                          // the RBW is wider than a limit's reference bandwidth
 };
 
 [[nodiscard]] Judged judge_trace(Trace const &trace, JudgeRules const &rules);

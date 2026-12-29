@@ -20,6 +20,30 @@
 #include "measure_internal.hpp"
 
 namespace rfbench::measure {
+
+std::optional<LineState> line_state(std::optional<double> margin, double within, std::optional<LineState> before) {
+  if(!margin) {
+    return std::nullopt;
+  }
+  auto const state_of = [within](double value) {
+    if(value < 0) {
+      return LineState::fail;
+    }
+    return value < within ? LineState::close : LineState::pass;
+  };
+  LineState const now = state_of(*margin);
+  if(!before || now >= *before) {
+    return now;
+  }
+  double const hold = within > 0 ? 1 : 0;
+  return std::min(state_of(*margin - hold), *before);
+}
+
+std::string_view line_state_name(LineState state) {
+  constexpr std::array<std::string_view, 3> names{"pass", "close", "fail"};
+  return names[static_cast<std::size_t>(state)];
+}
+
 namespace {
 
 struct Band {

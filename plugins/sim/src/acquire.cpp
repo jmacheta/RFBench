@@ -28,6 +28,7 @@ constexpr double peak_offset_db = 5.0;
 constexpr double peak_sigma_db = 1.0;
 constexpr double sample_offset_db = -2.51;
 constexpr double sample_sigma_db = 5.6;
+constexpr double half_power_db = 3.01; // the RBW filter at half its width
 constexpr double rms_offset_db = 0.0;
 constexpr double rms_sigma_db = 0.5;
 
@@ -70,6 +71,15 @@ std::vector<Signal> signals_of(double tone_hz, double tone_dbm, Extras const &ex
   return out;
 }
 
+// The moment and place of one point of a sweep.
+struct Heard {
+  double at_hz;
+  double rbw_hz;
+  double time_s;
+  bool zero_span;
+  bool pulse_on;
+};
+
 // What a sweeping detector reads of pulses: the peak their top, the RMS their mean, a sample one or nothing.
 double pulse_db(std::string_view detector, double duty, std::mt19937_64 &rng) {
   if(duty >= 1 || detector == "peak") {
@@ -79,6 +89,18 @@ double pulse_db(std::string_view detector, double duty, std::mt19937_64 &rng) {
     return 10 * std::log10(duty);
   }
   return std::bernoulli_distribution{duty}(rng) ? 0 : no_signal_db;
+}
+
+double signal_db(Signal const &signal, Heard const &heard, std::string_view detector, double duty, std::mt19937_64 &rng) {
+  double const detune = (heard.at_hz - signal.hz) / (heard.rbw_hz / 2);
+  double const level = signal.dbm - (half_power_db * detune * detune);
+  if(heard.zero_span && signal.pulsed && duty < 1) {
+    return heard.pulse_on ? level : no_signal_db;
+  }
+  if(heard.zero_span) {
+    return level + (20.0 * std::log10(1.0 + (zero_span_mod_depth * std::cos(two_pi * zero_span_mod_hz * heard.time_s))));
+  }
+  return signal.pulsed ? level + pulse_db(detector, duty, rng) : level;
 }
 
 } // namespace
@@ -243,20 +265,14 @@ Frame SimDevice::make_frame(Sweep const &sweep) {
       double const place = static_cast<double>(point) / static_cast<double>(point_count - 1);
       double const at_hz = zero_span ? center_hz : sweep.start_hz + ((sweep.stop_hz - sweep.start_hz) * place);
       double const time_s = sweep.sweep_time_s * place;
-      double const modulation = 1.0 + (zero_span_mod_depth * std::cos(two_pi * zero_span_mod_hz * time_s));
-      bool const on = std::fmod(time_s, sweep.extras.period_s) < duty * sweep.extras.period_s;
+      Heard const heard{.at_hz = at_hz,
+                        .rbw_hz = sweep.rbw_hz,
+                        .time_s = time_s,
+                        .zero_span = zero_span,
+                        .pulse_on = std::fmod(time_s, sweep.extras.period_s) < duty * sweep.extras.period_s};
       double power = std::pow(10.0, noise_db / 10.0);
       for(Signal const &signal : signals) {
-        double const detune = (at_hz - signal.hz) / (sweep.rbw_hz / 2);
-        double level_db = signal.dbm - (3.01 * detune * detune);
-        if(zero_span && signal.pulsed && duty < 1) {
-          level_db = on ? level_db : no_signal_db;
-        } else if(zero_span) {
-          level_db += 20.0 * std::log10(modulation);
-        } else if(signal.pulsed) {
-          level_db += pulse_db(detector_name, duty, rng);
-        }
-        power += std::pow(10.0, level_db / 10.0);
+        power += std::pow(10.0, signal_db(signal, heard, detector_name, duty, rng) / 10.0);
       }
       raw[point] = 10.0 * std::log10(power);
     }
@@ -407,7 +423,7 @@ Result<void> SimDevice::acquire_dpx(Sink &sink) {
     for(auto column : iota(std::uint32_t{0}, dpx_columns)) {
       double const frequency = start_hz + (span * column / (dpx_columns - 1));
       double const detune = (frequency - tone_hz) / std::max(span / (dpx_columns - 1), 1.0); // the tone is one column wide
-      double const power = std::pow(10.0, (floor_dbm + noise(rng)) / 10.0) + std::pow(10.0, (tone_dbm - (3.01 * detune * detune)) / 10.0);
+      double const power = std::pow(10.0, (floor_dbm + noise(rng)) / 10.0) + std::pow(10.0, (tone_dbm - (half_power_db * detune * detune)) / 10.0);
       line[column] = static_cast<float>(10.0 * std::log10(power));
     }
     for(float &hits : dpx_hits) {

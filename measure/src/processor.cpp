@@ -384,6 +384,7 @@ void Processor::configure(Settings settings) {
 void Processor::reset() {
   states = {};
   measured.reset();
+  limits_before.reset();
 }
 
 bool Processor::advance(TraceState &state, device::Frame const &frame, device::Channel const &source, device::Values const &provenance) {
@@ -678,7 +679,7 @@ void Processor::place_markers(Result &result, Positions const &positions, device
   }
 }
 
-void Processor::check_limit_lines(Result &result, Positions const &positions, device::Schema const &schema) const {
+void Processor::check_limit_lines(Result &result, Positions const &positions, device::Schema const &schema) {
   if(current.limits.empty()) {
     return;
   }
@@ -687,7 +688,9 @@ void Processor::check_limit_lines(Result &result, Positions const &positions, de
   for(auto const &line : current.limits) {
     places.push_back(place_of(*result.frame, line.channel, line.trace_no, positions));
   }
-  result.limits = evaluate_limits(*result.frame, schema, current.limits, places, result.markers, current.delay_aperture);
+  result.limits = evaluate_limits(*result.frame, schema, current.limits, places, result.markers, current.delay_aperture,
+                                  limits_before ? &*limits_before : nullptr);
+  limits_before = result.limits;
 }
 
 void Processor::check_ripple_tables(Result &result, Positions const &positions) const {

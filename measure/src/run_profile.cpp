@@ -160,6 +160,7 @@ std::expected<ProfileLimit, std::string> limit_in(Json const &object, std::strin
 }
 
 /** The conditions with each {"input": id} replaced by that input's value. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): told apart by their names
 std::expected<Json, std::string> with_inputs(Json conditions, Json const &inputs, std::string const &name) {
   for(auto const &[key, value] : conditions.items()) {
     if(!value.is_object() || !value.contains("input")) {
@@ -174,6 +175,7 @@ std::expected<Json, std::string> with_inputs(Json conditions, Json const &inputs
   return conditions;
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): as above
 std::expected<Conditions, std::string> conditions_in(Json const &step, Json const &inputs, std::string const &step_name) {
   Conditions out;
   auto const given = step.find("conditions");
@@ -267,7 +269,7 @@ std::expected<void, std::string> action_fields_in(Json const &object, ProfileSte
   out.on_above = *on_above;
   out.percent = percent->value_or(out.percent);
   out.inside = *inside;
-  if(!(out.percent > 0 && out.percent < 100)) {
+  if(out.percent <= 0 || out.percent >= 100) {
     return std::unexpected(name + "percent is not between 0 and 100");
   }
   return {};
@@ -353,6 +355,7 @@ std::expected<std::vector<InputRange>, std::string> ranges_in(Json const &profil
 
 } // namespace
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the profile and the values of its inputs
 std::expected<Profile, std::string> parse_profile(Json const &profile, Json const &inputs) {
   if(!profile.is_object()) {
     return std::unexpected("profile is not an object");
@@ -464,6 +467,20 @@ std::optional<std::string> missing_input(Profile const &profile, RunInputs const
 }
 
 } // namespace
+
+Json inputs_with_defaults(Json const &profile, Json inputs) {
+  auto const described = profile.is_object() ? profile.find("inputs") : profile.end();
+  if(!inputs.is_object() || described == profile.end() || !described->is_array()) {
+    return inputs;
+  }
+  for(Json const &one : *described) {
+    auto const id = one.is_object() ? one.find("id") : one.end();
+    if(one.is_object() && id != one.end() && id->is_string() && one.contains("default") && !inputs.contains(id->get<std::string>())) {
+      inputs[id->get<std::string>()] = one.at("default");
+    }
+  }
+  return inputs;
+}
 
 std::expected<RunInputs, std::string> parse_inputs(Profile const &profile, Json const &inputs) {
   RunInputs out;

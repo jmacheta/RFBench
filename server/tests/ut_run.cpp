@@ -22,14 +22,14 @@ constexpr double tone_hz = 100e6; // the sim's, at -40 dBm
 constexpr double tone_dbm = -40;
 constexpr double am_db = 0.5115; // 10 log10(1 + 0.5^2 / 2): the sim's envelope of a zero span
 
-Json conditions(Json more = Json::object()) {
+Json conditions(Json const &more = Json::object()) {
   Json out{{"rbw", 100e3}, {"detector", "peak"}, {"trace_mode", "max_hold"}, {"sweeps", 1}};
   out.update(more);
   return out;
 }
 
-Json sweep(std::string const &id, double start, double stop, Json more = Json::object()) {
-  return {{"id", id}, {"action", "sweep"}, {"start", start}, {"stop", stop}, {"conditions", conditions(std::move(more))}};
+Json sweep(std::string const &id, double start, double stop, Json const &more = Json::object()) {
+  return {{"id", id}, {"action", "sweep"}, {"start", start}, {"stop", stop}, {"conditions", conditions(more)}};
 }
 
 Json remeasure(Json more = Json::object()) {
@@ -140,9 +140,9 @@ protected:
       std::memcpy(&length, bytes.data(), sizeof(length));
       Result out{.header = frame_header(message->frame), .x = {}, .y = {}};
       out.x = out.header["x"]["points"].get<std::vector<double>>();
-      std::size_t const at = (sizeof(length) + length + 3) / 4 * 4;
-      out.y.resize((bytes.size() - at) / sizeof(float));
-      std::memcpy(out.y.data(), bytes.data() + at, out.y.size() * sizeof(float));
+      std::size_t const offset = (sizeof(length) + length + 3) / 4 * 4;
+      out.y.resize((bytes.size() - offset) / sizeof(float));
+      std::memcpy(out.y.data(), bytes.data() + offset, out.y.size() * sizeof(float));
       manager->disconnect(who);
       return out;
     }
@@ -177,7 +177,15 @@ TEST_F(MeasurementRun, AHarmonicOverItsLimitFailsWithItsLevelMarginAndNumber) {
   EXPECT_EQ(step["used"]["rbw"], 100e3);
   EXPECT_EQ(step["used"]["points"], 4001); // the points are half an RBW apart
   EXPECT_EQ(step["name"], "150–350 MHz");
-  EXPECT_EQ(run["limits"], Json::array({{{"from", 150e6}, {"to", 350e6}, {"y", -60.0}, {"y2", -60.0}, {"step", "high"}}}));
+  ASSERT_EQ(run["limits"].size(), 1U);
+  auto const &piece = run["limits"][0];
+  EXPECT_EQ(piece["from"], 150e6);
+  EXPECT_EQ(piece["to"], 350e6);
+  EXPECT_EQ(piece["y"], -60.0);
+  EXPECT_EQ(piece["y2"], -60.0);
+  EXPECT_EQ(piece["step"], "high");
+  EXPECT_EQ(piece["state"], "fail");
+  EXPECT_NEAR(piece["margin"].get<double>(), -10, 0.05);
 }
 
 TEST_F(MeasurementRun, APulsedEmissionFailsThePrescanAndPassesMeasuredAgain) {
@@ -199,6 +207,21 @@ TEST_F(MeasurementRun, APulsedEmissionFailsThePrescanAndPassesMeasuredAgain) {
   EXPECT_EQ(step_of(run, "final")["passed"], true);
   EXPECT_EQ(step_of(run, "final")["used"]["detector"], "rms");
   EXPECT_EQ(step_of(run, "final")["sweeps"], 2);
+}
+
+TEST_F(MeasurementRun, TheFinalLevelColoursThePieceAndEachPieceHasItsOwnState) {
+  open();
+  write(Json::array({Json::array({"tone.harmonics", -10.0}), Json::array({"tone.pulse.duty", 10.0})}));
+  // The second harmonic pulses 5 dB over the limit and is 5 dB under it measured again; 250 to 260 MHz holds noise alone.
+  auto const run = this->run(
+      profile(Json::array({sweep("high", 150e6, 260e6), remeasure()}), Json::array({flat_limit(150e6, 250e6, -55), flat_limit(250e6, 260e6, -40)})),
+      {{"inputs", Json::object()}});
+  ASSERT_EQ(run["state"], "done") << run.dump();
+  ASSERT_EQ(run["limits"].size(), 2U) << run.dump();
+  EXPECT_EQ(run["limits"][0]["state"], "close") << run.dump();
+  EXPECT_NEAR(run["limits"][0]["margin"].get<double>(), 5, 0.3);
+  EXPECT_EQ(run["limits"][1]["state"], "pass");
+  EXPECT_GT(run["limits"][1]["margin"].get<double>(), 30);
 }
 
 TEST_F(MeasurementRun, ASteadyEmissionIsMeasuredAgainInZeroSpan) {
