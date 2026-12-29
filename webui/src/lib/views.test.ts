@@ -21,10 +21,10 @@ const sdr: SchemaJson = {
 describe("view registry accepts", () => {
   it("offers the trace and the waterfall views for a trace stream, whatever the device", () => {
     const stream = analyzer.streams![0];
-    expect(viewsFor(analyzer, stream).map((view) => view.id)).toEqual(["trace", "waterfall", "phase_noise", "trend"]);
+    expect(viewsFor(analyzer, stream).map((view) => view.id)).toEqual(["trace", "waterfall", "noise_curve", "trend"]);
   });
   it("takes a stream with no kind as a trace and refuses an iq stream and an empty channel list", () => {
-    expect(viewsFor(sdr, sdr.streams![0]).map((view) => view.id)).toEqual(["trace", "waterfall", "phase_noise", "trend"]);
+    expect(viewsFor(sdr, sdr.streams![0]).map((view) => view.id)).toEqual(["trace", "waterfall", "noise_curve", "trend"]);
     expect(viewsFor(sdr, sdr.streams![1])).toEqual([]);
     expect(viewsFor(sdr, { id: "empty", kind: "trace", channels: [] })).toEqual([]);
   });
@@ -66,8 +66,8 @@ describe("offersOf", () => {
       { stream: "b", view: "trace" },
       { stream: "a", view: "waterfall" },
       { stream: "b", view: "waterfall" },
-      { stream: "a", view: "phase_noise" },
-      { stream: "b", view: "phase_noise" },
+      { stream: "a", view: "noise_curve" },
+      { stream: "b", view: "noise_curve" },
       { stream: "a", view: "trend" },
       { stream: "b", view: "trend" },
     ]);

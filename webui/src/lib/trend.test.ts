@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { MeasurementReadout, Readout } from "./measure";
+import type { Readout } from "./measure";
+import type { Measurement } from "./measurement";
 import { Trend, trendCsv, trendData, trendFacts, trendWindow } from "./trend";
 
 const marker = (id: string, x: number, y: number, found = true): Readout => ({ id, channel: "a", found, unit: "dBm", x, y, warnings: [] });
@@ -8,7 +9,7 @@ describe("marker trend", () => {
   it("keeps a sample a sweep, with a gap where a marker was not found", () => {
     const trend = new Trend();
     trend.add(1000, "Hz", [marker("M1", 1e8, -40)], null);
-    trend.add(2000, "Hz", [marker("M1", 1e8, -40, false), marker("M2", 2e8, -50)], { id: "obw", unit: "Hz", value: 5000, warnings: [] } as unknown as MeasurementReadout);
+    trend.add(2000, "Hz", [marker("M1", 1e8, -40, false), marker("M2", 2e8, -50)], { id: "obw", label: "OBW", unit: "Hz", value: 5000, warnings: [] } as unknown as Measurement);
     trend.add(3000, "Hz", [marker("M1", 1e8 + 30, -38), marker("M2", 2e8, -51)], null);
     const level = trendData(trend, "level")!;
     expect([...level.x]).toEqual([0, 1, 2, 10]);
@@ -21,7 +22,7 @@ describe("marker trend", () => {
     expect(trendFacts(trend, "level")[0]).toEqual({ name: "M1", unit: "dBm", now: -38, drift: 2, spread: 2 });
     expect(trendCsv(trend, ["device=x"]).split("\n").slice(0, 4)).toEqual([
       "# device=x",
-      "time,elapsed_s,M1_level_dBm,M1_x_Hz,M2_level_dBm,M2_x_Hz,obw_Hz",
+      "time,elapsed_s,M1_level_dBm,M1_x_Hz,M2_level_dBm,M2_x_Hz,OBW_Hz",
       "1970-01-01T00:00:01.000Z,0,-40,100000000,,,",
       "1970-01-01T00:00:02.000Z,1,,,-50,200000000,5000",
     ]);

@@ -126,7 +126,7 @@
 
   function dropUnsuited(id: string, next: DecodedFrame): void {
     const measure = measureOf(session);
-    const patch = unsuited(measure.of(id), dataKind(schema, stream, next.header.x.unit ?? ""));
+    const patch = unsuited(measure.methods, measure.of(id), dataKind(schema, stream, next.header.x.unit ?? ""));
     if (patch !== null) {
       void measure.update(id, patch);
     }

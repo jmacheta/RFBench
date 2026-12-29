@@ -28,6 +28,7 @@ export const chip_order: { id: string; label: string; tags: string[] }[] = [
   { id: "markers", label: "Markers", tags: [] },
   { id: "peaks", label: "Peaks", tags: ["receiver.peaks"] },
   { id: "measure", label: "Measure", tags: [] },
+  { id: "standards", label: "Standards", tags: [] },
   { id: "generator", label: "Generator", tags: ["generator.frequency", "generator.level", "generator.output"] },
 ];
 

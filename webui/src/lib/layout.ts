@@ -344,7 +344,7 @@ export const presets: Preset[] = [
 /** The offers repeat from the start when the preset has more tiles than the device has offers. */
 export function applyPreset(id: string, device: string, offered: Offer[]): LayoutNode {
   // They show nothing until a measurement or a marker is there: no preset puts them in a tile on its own.
-  const offers = offered.filter((offer) => !["phase_noise", "trend", "vna_trend"].includes(offer.view));
+  const offers = offered.filter((offer) => !["noise_curve", "trend", "vna_trend"].includes(offer.view));
   const pick = (index: number): Tile => {
     const offer = offers.length === 0 ? { stream: "", view: "" } : offers[index % offers.length];
     return makeTile(device, offer.stream, offer.view);

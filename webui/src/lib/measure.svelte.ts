@@ -6,7 +6,6 @@ import {
   activeMarker,
   addMarker,
   adoptMarkers,
-  averagedTrace,
   decodeBytes,
   decodeFile,
   encodeFile,
@@ -19,7 +18,8 @@ import {
   type TraceSetting,
   type TransducerSetting,
 } from "./measure";
-import type { Method } from "./protocol";
+import { averagedTrace, type MeasurementMethod } from "./measurement";
+import type { Method, ProtocolClient } from "./protocol";
 import type { DeviceSession, FoundSignal } from "./session.svelte";
 import { findsSignal, trackedCentre } from "./track";
 import { isStale } from "./plot";
@@ -33,11 +33,40 @@ function download(base64: string, name: string): void {
 
 const settings_key = (address: string): string => `${measure_prefix}${address}`;
 
+/** `measure.methods` is static, so asked once a connection; a failure asks again at the next session. */
+class MethodList {
+  list = $state.raw<MeasurementMethod[]>([]);
+}
+const method_lists = new WeakMap<ProtocolClient, MethodList>();
+
+function methodList(client: ProtocolClient): MethodList {
+  let held = method_lists.get(client);
+  if (held === undefined) {
+    const made = new MethodList();
+    method_lists.set(client, made);
+    client
+      .request<{ methods?: MeasurementMethod[] }>("measure.methods")
+      .then((answer) => (made.list = answer.methods ?? []))
+      .catch(() => method_lists.delete(client));
+    held = made;
+  }
+  return held;
+}
+
 /** A missing or broken entry gives none. */
 function keptSettings(address: string): Record<string, HeldSettings> {
   try {
     const kept: unknown = JSON.parse(sessionStorage.getItem(settings_key(address)) ?? "{}");
-    return typeof kept === "object" && kept !== null ? (kept as Record<string, HeldSettings>) : {};
+    if (typeof kept !== "object" || kept === null) {
+      return {};
+    }
+    // A measurement kept without `fields` is in a shape the server no longer takes.
+    for (const settings of Object.values(kept as Record<string, HeldSettings>)) {
+      if (settings.measurement !== undefined && settings.measurement.fields === undefined) {
+        delete settings.measurement;
+      }
+    }
+    return kept as Record<string, HeldSettings>;
   } catch {
     return {};
   }
@@ -84,11 +113,18 @@ export class MeasureState {
   tracked = $state(""); // the stream whose active marker the centre follows
   private stopTracking: () => void = () => undefined;
 
+  private readonly methodList: MethodList;
+
   constructor(session: DeviceSession) {
     this.session = session;
+    this.methodList = methodList(session.client);
     session.onRevive(() => this.forget());
     session.onPreset(() => void this.preset());
     session.onAutoset((found) => void this.autoset(found));
+  }
+
+  get methods(): MeasurementMethod[] {
+    return this.methodList.list;
   }
 
   private remember(stream: string): void {
@@ -236,7 +272,7 @@ export class MeasureState {
   /** The answer's marker list is the effective one after the chain rule. */
   async update(stream: string, patch: Partial<HeldSettings>): Promise<void> {
     const held = this.of(stream);
-    const next = { ...held, ...("measurement" in patch ? averagedTrace(held, patch.measurement?.id) : {}), ...patch };
+    const next = { ...held, ...("measurement" in patch ? averagedTrace(this.methods, held, patch.measurement?.id) : {}), ...patch };
     const sent = this.storedOf(stream, next);
     this.streams[stream] = sent;
     const mine = (this.updates[stream] ?? 0) + 1;

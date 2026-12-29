@@ -37,7 +37,7 @@ export const viewComponents: Record<string, Component<any>> = {
   vna_time: VnaPlot,
   vna_smith: VnaChart,
   vna_polar: VnaChart,
-  phase_noise: PhaseNoiseView,
+  noise_curve: PhaseNoiseView,
   trend: TrendView,
   vna_trend: TrendView,
 };

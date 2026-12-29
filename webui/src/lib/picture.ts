@@ -2,7 +2,8 @@
 
 import { formatQuantity, formatValue, levelText, numberText, readoutText } from "./format";
 import { chip_order } from "./groups";
-import { measureOfFrame, measurementHeadline, measurementRows, type CornerRow, type LimitEntry, type TraceEntry, trace_modes } from "./measure";
+import { measureOfFrame, type CornerRow, type LimitEntry, type TraceEntry, trace_modes } from "./measure";
+import { headlineOf, measurementOf, rowTexts } from "./measurement";
 import { aspects, justified, type ExportSettings } from "./export_settings";
 import { axisValues, computed, cssColor, frameStep, inPicture, isLeftOut, leavingOut, plot_font } from "./plot";
 import type { JsonValue, SchemaJson, SchemaStream } from "./panel";
@@ -239,16 +240,17 @@ function limitTable(frame: DecodedFrame): Table {
 }
 
 function resultFacts(frame: DecodedFrame): Fact[] {
-  const readout = measureOfFrame(frame)?.measurement ?? null;
+  const readout = measurementOf(measureOfFrame(frame));
   const step = frameStep(frame);
-  const headline = measurementHeadline(readout, step);
+  const headline = headlineOf(readout, step);
   if (headline === null) {
     return [];
   }
+  const verdict = headline.verdict?.text ?? "";
   return [
-    { label: headline.label, value: headline.value === "" ? headline.warnings || "no result" : `${headline.value} ${headline.unit}`.trim() },
-    ...measurementRows(readout, frame.header.x.unit ?? "", frame.channels[0]?.unit ?? "", step).map((row) => ({ ...row, warn: row.label === "Verdict" && row.value.startsWith("FAIL") })),
-    ...(headline.value !== "" && headline.warnings !== "" ? [{ label: "Warning", value: headline.warnings, warn: true }] : []),
+    { label: headline.label, value: headline.value === "" ? headline.note || "no result" : [headline.value, headline.unit, verdict].join(" ").trim(), warn: verdict === "FAIL" },
+    ...rowTexts(readout, frame.header.x.unit ?? "", step).map((row) => ({ label: row.label, value: [row.x, row.value, row.limit, row.margin, row.verdict].filter((part) => part !== "").join("  "), warn: row.verdict === "FAIL" })),
+    ...(headline.value !== "" && headline.note !== "" ? [{ label: "Warning", value: headline.note, warn: true }] : []),
   ];
 }
 

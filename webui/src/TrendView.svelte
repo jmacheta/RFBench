@@ -19,7 +19,8 @@
   import { axisSetting, niceRange, withAxis, type Range } from "./lib/axis";
   import { levelText, readoutText } from "./lib/format";
   import { latestFrames } from "./lib/latest";
-  import { measureOfFrame, measurements } from "./lib/measure";
+  import { measureOfFrame } from "./lib/measure";
+  import { measurementOf } from "./lib/measurement";
   import { measureOf } from "./lib/measure.svelte";
   import { axisValues, seriesColor, seriesName, type PlotUnit } from "./lib/plot";
   import type { JsonValue, SchemaStream } from "./lib/panel";
@@ -77,15 +78,14 @@
       const index = readout.memory !== undefined ? -1 : next.channels.findIndex((candidate) => candidate.id === only && candidate.complex);
       return index < 0 ? null : { xs: axisValues(next.header.x), values: next.channels[index].values, delay: header?.delay?.[index], z0: referenceOhm(next.header) };
     });
-    if (markers.length > 0 || header?.measurement != null) {
-      trend.add(Date.parse(next.header.time), next.header.x.unit ?? "", markers, header?.measurement ?? null);
+    if (markers.length > 0 || measurementOf(header) !== null) {
+      trend.add(Date.parse(next.header.time), next.header.x.unit ?? "", markers, measurementOf(header));
     }
   }
   // Every sweep counts, also while the page is hidden and nothing is drawn.
   $effect(() => session.onFrame(stream.id, sample));
   onMount(() => latestFrames(session, stream.id, (next) => (frame = next), true));
 
-  const nameOf = (id: string): string => measurements.find((entry) => entry.id === id)?.label ?? id;
   const unit = $derived.by<PlotUnit | null>(() => {
     const data = frame === null ? null : trendData(trend, quantity);
     if (data === null) {
@@ -98,7 +98,7 @@
     const room = Math.max((high - low) * 0.05, quantity === "x" ? 1 : 0.1);
     return {
       key: `trend:${quantity}`,
-      data: { ...data, series: data.series.map((series) => (quantity === "measurement" ? { ...series, name: nameOf(series.id) } : series)) },
+      data,
       axis: own !== null && own !== "auto" ? own : niceRange({ min: low - room, max: high + room }),
       markers: [],
       memoryNames: [],
@@ -114,7 +114,7 @@
     frame === null
       ? []
       : trendFacts(trend, quantity).map((one) => ({
-          label: quantity === "measurement" ? nameOf(one.name) : one.name,
+          label: one.name,
           value: `${text(one.now, one.unit)}, drift ${change(one.drift, one.unit)}, spread ${text(one.spread, one.unit.startsWith("dB") ? "dB" : one.unit)}`,
         })),
   );

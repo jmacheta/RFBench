@@ -1,6 +1,7 @@
 import { display_digits, formatQuantity, formatValue, numberText, windowText } from "./format";
 import { chip_order, type Chip } from "./groups";
-import { measurements, zero_span_measurements, type StreamSettings, type TraceSetting } from "./measure";
+import { type StreamSettings, type TraceSetting } from "./measure";
+import type { MeasurementMethod } from "./measurement";
 import { isBase, isS, traceName } from "./traces";
 import { channelLabel } from "./views";
 import type { JsonValue, SchemaJson, SchemaParameter, SchemaStream } from "./panel";
@@ -118,10 +119,15 @@ export function markerSummary(settings: StreamSettings): string[] {
   return on.length > 0 ? on : ["none"];
 }
 
-export function measureSummary(settings: StreamSettings): string[] {
+/** The Standards section says its measurement alone. */
+export function measureSummary(methods: MeasurementMethod[], settings: StreamSettings, group: MeasurementMethod["group"] = "measure"): string[] {
   const counted = (list: unknown[] | undefined, name: string): string => (list?.length ? `${list.length} ${name}${list.length > 1 ? "s" : ""}` : "");
+  const chosen = methods.find((method) => method.id === settings.measurement?.id && method.group === group)?.label ?? "";
+  if (group === "standards") {
+    return [chosen || "off"];
+  }
   const said = [
-    [...measurements, ...zero_span_measurements].find((entry) => entry.id === settings.measurement?.id)?.label ?? "",
+    chosen,
     counted(settings.limits, "limit line"),
     counted(settings.ripple, "ripple table"),
     counted(settings.transducers, "transducer"),

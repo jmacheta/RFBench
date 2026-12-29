@@ -6,7 +6,8 @@
   import ZoomButtons from "./ZoomButtons.svelte";
   import ReadoutCorner from "./ReadoutCorner.svelte";
   import { plot_padding_right } from "./lib/waterfall";
-  import { cornerRows, frameX, type LimitCorner, type MarkerSetting, type MeasurementHeadline } from "./lib/measure";
+  import { cornerRows, frameX, type LimitCorner, type MarkerSetting } from "./lib/measure";
+  import type { MeasurementHeadline } from "./lib/measurement";
   import { formatSI, levelText, pointSpacing, readoutText } from "./lib/format";
   import { keyAction, key_help, type KeyAction, type KeyContext } from "./lib/keys";
   import { axisScale, axisStyle, axisTitle, cssColor, drawFailing, failingPoints, isLeftOut, logSplits, pixelRatio, plot_font, seriesColor, seriesName, tickTexts, type PlotUnit } from "./lib/plot";

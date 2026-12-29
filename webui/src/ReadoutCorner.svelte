@@ -1,6 +1,7 @@
 <script lang="ts">
   import { cornerNumber } from "./lib/measure";
-  import type { CornerRow, LimitCorner, MeasurementHeadline } from "./lib/measure";
+  import type { CornerRow, LimitCorner } from "./lib/measure";
+  import type { MeasurementHeadline } from "./lib/measurement";
 
   let { rows, limits = null, measurement = null, warnings = [], results = [], onMenu }: {
     rows: CornerRow[];
@@ -45,7 +46,7 @@
           <span class="num">{measurement.value}</span>
           <span class="u">{measurement.unit}</span>
         {:else}
-          <span class="nf">{measurement.warnings === "" ? "no result" : measurement.warnings}</span>
+          <span class="nf">{measurement.note === "" ? "no result" : measurement.note}</span>
         {/if}
       </div>
       {#if measurement.verdict !== undefined}

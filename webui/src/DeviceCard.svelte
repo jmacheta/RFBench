@@ -4,6 +4,7 @@
   import LevelDialog from "./LevelDialog.svelte";
   import MarkersControls from "./MarkersControls.svelte";
   import MeasureControls from "./MeasureControls.svelte";
+  import Measurement from "./Measurement.svelte";
   import Panel from "./Panel.svelte";
   import ResponseDialog from "./ResponseDialog.svelte";
   import RecordControls from "./RecordControls.svelte";
@@ -17,6 +18,7 @@
   import { levelCalibratable, levelLine } from "./lib/level";
   import { hears } from "./lib/response";
   import { measureOf } from "./lib/measure.svelte";
+  import { measurementsFor } from "./lib/measurement";
   import { chipSummary, markerSummary, measureSummary, traceSummary } from "./lib/summary";
   import type { Tile } from "./lib/layout";
   import { outputOn, stateChips } from "./lib/rail";
@@ -63,8 +65,8 @@
     const parameters = session.schema?.parameters ?? [];
     const applies = (id: string): boolean => inForce(parameters.find((parameter) => parameter.id === id), session.values, parameters);
     const list: Chip[] = session.schema === null ? [] : chips(session.schema).filter((chip) => chip.actionIds.length > 0 || chip.parameterIds.some(applies));
-    for (const [id, label] of [["traces", "Traces"], ["markers", "Markers"], ["measure", "Measure"]] as const) {
-      if (hasTrace && !list.some((chip) => chip.id === id)) {
+    for (const [id, label] of [["traces", "Traces"], ["markers", "Markers"], ["measure", "Measure"], ["standards", "Standards"]] as const) {
+      if (hasTrace && (id !== "standards" || hasStandards) && !list.some((chip) => chip.id === id)) {
         list.push({ id, label, parameterIds: [], actionIds: [] });
       }
     }
@@ -89,6 +91,7 @@
   const measure = $derived(measureOf(session));
   const streams = $derived(streamsWithData(session.schema, (source) => (measure.of(`${source}.time`).iq_view?.demod ?? "off") !== "off"));
   const stream = $derived(streams.some((candidate) => candidate.id === measure.chosen) ? measure.chosen : (streams[0]?.id ?? ""));
+  const hasStandards = $derived(measurementsFor(measure.methods, dataKind(session.schema, streams.find((candidate) => candidate.id === stream), "")).some((method) => method.group === "standards"));
   $effect(() => {
     if (streams.some((candidate) => candidate.id === focusedStream)) {
       untrack(() => measure.pickStream(focusedStream));
@@ -120,13 +123,13 @@
       const status = session.recording;
       return status?.active === true ? [formatQuantity(status.seconds, "s", 3), formatQuantity(status.bytes, "B", 3)] : ["off"];
     }
-    if (chip.id !== "traces" && chip.id !== "markers" && chip.id !== "measure") {
+    if (chip.id !== "traces" && chip.id !== "markers" && chip.id !== "measure" && chip.id !== "standards") {
       const fft = chip.id !== "bandwidth" || chip.parameterIds.length > 0 ? [] : spectra.map((entry) => measure.of(entry.id).spectrum?.rbw ?? 0).map((rbw) => (rbw === 0 ? "RBW auto" : `RBW ${formatQuantity(rbw, "Hz", 4)}`));
       const offset = chip.id === "amplitude" && takesOffset ? (measure.of(stream).level_offset ?? 0) : 0;
       return [...(offset === 0 ? [] : [`offset ${numberText(offset)} dB`]), ...fft, ...chipSummary(session.shown!.schema, session.shown!.values, chip)];
     }
     const settings = measure.of(stream);
-    return chip.id === "traces" ? traceSummary(settings, measure.hidden[stream] ?? [], measure.channels(stream), session.schema?.streams?.find((entry) => entry.id === stream)) : chip.id === "markers" ? markerSummary(settings) : measureSummary(settings);
+    return chip.id === "traces" ? traceSummary(settings, measure.hidden[stream] ?? [], measure.channels(stream), session.schema?.streams?.find((entry) => entry.id === stream)) : chip.id === "markers" ? markerSummary(settings) : measureSummary(measure.methods, settings, chip.id === "standards" ? "standards" : "measure");
   }
   let uncalibrated = $state(false);
   $effect(() => {
@@ -335,6 +338,8 @@
               <RecordControls {session} />
             {:else if chip.id === "measure" && hasTrace}
               <MeasureControls {session} />
+            {:else if chip.id === "standards" && hasTrace}
+              <Measurement {session} group="standards" />
             {:else if chip.id === "traces" && hasTrace}
               <TracesControls {session} timeTile={timeTile} />
             {:else if chip.id === "markers" && hasTrace}

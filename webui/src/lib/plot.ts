@@ -1,6 +1,7 @@
 import { levelRange, niceRange, type Range } from "./axis";
 import { display_digits, formatQuantity, formatValue, numberText, pointSpacing } from "./format";
-import type { MeasureHeader, MeasurementArt, Readout } from "./measure";
+import type { MeasureHeader, Readout } from "./measure";
+import type { MeasurementArt } from "./measurement";
 import type { Axis, DecodedChannel, DecodedFrame } from "./protocol";
 import type { JsonValue, SchemaJson } from "./panel";
 import { plot_axis_size, plot_label_size } from "./waterfall";

@@ -170,7 +170,7 @@ describe("applyPreset", () => {
     expect(views(applyPreset("2x2", "d", offers))).toEqual(["trace", "waterfall", "trace", "waterfall"]);
     expect(views(applyPreset("2v", "d", offers))).toEqual(["trace", "waterfall"]);
     // L(f) and the trend are chosen by hand: no preset fills a tile with them
-    expect(views(applyPreset("2x2", "d", [...offers, { stream: "a", view: "phase_noise" }, { stream: "a", view: "trend" }]))).toEqual(["trace", "waterfall", "trace", "waterfall"]);
+    expect(views(applyPreset("2x2", "d", [...offers, { stream: "a", view: "noise_curve" }, { stream: "a", view: "trend" }]))).toEqual(["trace", "waterfall", "trace", "waterfall"]);
   });
   it("lays out the shapes", () => {
     expect((applyPreset("2h", "d", offers) as Split).dir).toBe("row");

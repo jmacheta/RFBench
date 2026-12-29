@@ -2,72 +2,47 @@
   import { downloadBlob } from "./lib/download";
   import { exportFileName } from "./lib/export";
   import { errorMessage, formatSI, levelNumber, numberText, parseQuantity } from "./lib/format";
-  import { maskText, nextRow, parseMask, spurCsv, tableRows, verdictText, withRows, type TableRow } from "./lib/mask";
-  import type { MeasurementSetting, SpurRunResult } from "./lib/measure";
+  import { nextRow, unitOf, type Field, type Fields, type Span, type TableRow } from "./lib/measurement";
   import type { DeviceSession } from "./lib/session.svelte";
+  import { parseTable, spurCsv, tableText, verdictText, type SpurRunResult } from "./lib/table";
 
   let {
-    setting,
-    edgeUnit,
+    table,
+    fields,
+    span,
+    xUnit,
     levelUnit,
     serverError,
     onchange,
     session,
     stream,
   }: {
-    setting: MeasurementSetting;
-    edgeUnit: string;
+    table: Field;
+    fields: Fields; // all of the measurement's: a run sends them
+    span: Span;
+    xUnit: string;
     levelUnit: string;
     serverError: string | null;
-    onchange: (next: MeasurementSetting) => void;
+    onchange: (rows: TableRow[]) => void;
     session: DeviceSession;
     stream: string;
   } = $props();
 
-  type Key = "offset" | "start" | "stop" | "dbc" | "dbm" | "ibw" | "limit" | "rbw" | "attenuation" | "ref_level";
-  type Column = { key: Key; label: string; name: string; kind: "hz" | "db" | "level"; optional?: boolean };
-
-  const what = $derived(setting.id === "sem" ? { title: "Emission mask", row: "segment" } : setting.id === "spurious" ? { title: "Spurious ranges", row: "range" } : { title: "Phase noise offsets", row: "offset" });
+  // Columns a run alone reads: shown where the device can be swept and has the setting.
+  const run_columns = ["rbw", "attenuation", "ref_level"];
   const settable = (tag: string): boolean => (session.schema?.parameters ?? []).some((parameter) => parameter.tag === tag && parameter.access !== "read");
   const swept = $derived(
-    setting.id === "spurious" &&
+    (table.columns ?? []).some((column) => run_columns.includes(column.id)) &&
       settable("spectrum.start") &&
       settable("spectrum.stop") &&
       !(session.schema?.parameters ?? []).some((parameter) => parameter.tag === "vna.parameters") &&
       (session.schema?.streams ?? []).some((candidate) => candidate.id === stream && candidate.source === undefined),
   );
-  const own = $derived<Column[]>(
-    !swept
-      ? []
-      : [
-          ...(settable("spectrum.rbw") ? [{ key: "rbw", label: "RBW", name: "RBW", kind: "hz", optional: true } as Column] : []),
-          ...(settable("spectrum.attenuation") ? [{ key: "attenuation", label: "Attenuation", name: "attenuation", kind: "db", optional: true } as Column] : []),
-          ...(settable("spectrum.ref_level") ? [{ key: "ref_level", label: "Ref level", name: "reference level", kind: "level", optional: true } as Column] : []),
-        ],
-  );
-  const columns = $derived<Column[]>(
-    setting.id === "sem"
-      ? [
-          { key: "start", label: "From", name: "from", kind: "hz" },
-          { key: "stop", label: "To", name: "to", kind: "hz" },
-          { key: "dbc", label: "Limit dBc", name: "limit dBc", kind: "db", optional: true },
-          { key: "dbm", label: `Limit ${levelUnit}`, name: "limit", kind: "level", optional: true },
-          { key: "ibw", label: "Bandwidth", name: "bandwidth", kind: "hz", optional: true },
-        ]
-      : setting.id === "spurious"
-        ? [
-            { key: "start", label: "From", name: "from", kind: "hz" },
-            { key: "stop", label: "To", name: "to", kind: "hz" },
-            { key: "limit", label: `Limit ${levelUnit}`, name: "limit", kind: "level" },
-            ...own,
-          ]
-        : [
-            { key: "offset", label: "Offset from the carrier", name: "", kind: "hz" },
-            { key: "limit", label: "Limit dBc/Hz", name: "limit", kind: "db", optional: true },
-          ],
-  );
-  const rows = $derived(tableRows(setting));
-  const full = $derived(rows.length >= 16);
+  const columns = $derived((table.columns ?? []).filter((column) => !run_columns.includes(column.id) || (swept && settable(`spectrum.${column.id}`))));
+  const own = $derived(columns.filter((column) => run_columns.includes(column.id)));
+  const rows = $derived((fields[table.id] ?? []) as TableRow[]);
+  const one = $derived(table.label.replace(/s$/, "").toLowerCase());
+  const full = $derived(rows.length >= (table.max_rows ?? Infinity));
   let dialog = $state<HTMLDialogElement | null>(null);
   let fileInput = $state<HTMLInputElement | undefined>(undefined);
   let error = $state("");
@@ -84,12 +59,8 @@
 
   async function start(): Promise<void> {
     error = "";
-    const ranges = (setting.ranges ?? []).map((range) =>
-      Object.fromEntries([["start", range.start], ["stop", range.stop], ["limit", range.limit], ...own.map((column) => [column.key, range[column.key as keyof typeof range]])]),
-    );
-    const { margin, exclude, carrier, peaks } = setting;
     try {
-      await session.startSpurious(stream, { ranges, margin, exclude, carrier, peaks });
+      await session.startSpurious(stream, fields);
     } catch (reason) {
       error = errorMessage(reason);
     }
@@ -99,59 +70,63 @@
     downloadBlob(new Blob([spurCsv(found, session.deviceName, ended)], { type: "text/csv" }), exportFileName(session.deviceName, `${stream}_spurious`, ended, "csv"));
   }
 
+  const download = (format: "json" | "csv"): void =>
+    downloadBlob(new Blob([tableText(table, rows, format)], { type: format === "json" ? "application/json" : "text/csv" }), `${table.id}.${format}`);
+
   export function open(): void {
     error = "";
     dialog?.showModal();
   }
 
-  const unitOf = (column: Column): string => (column.kind === "hz" ? edgeUnit : column.kind === "db" ? "dB" : levelUnit);
-  const rowName = (index: number): string => `${what.row[0].toUpperCase()}${what.row.slice(1)} ${index + 1}`;
-  const label = (index: number, column: Column): string => `${rowName(index)}${column.name === "" ? "" : ` ${column.name}`}`;
+  const baseUnit = (column: Field): string => unitOf(column, xUnit, levelUnit);
+  const prefixed = (column: Field): boolean => column.unit === "x" || column.unit === "hz" || column.unit === "s";
+  const rowName = (index: number): string => `${one[0].toUpperCase()}${one.slice(1)} ${index + 1}`;
+  const label = (index: number, column: Field): string => `${rowName(index)} ${column.label.toLowerCase()}`;
 
-  function text(row: TableRow, column: Column): string {
-    const value = row[column.key];
-    if (value === undefined) {
+  function text(row: TableRow, column: Field): string {
+    const value = row[column.id];
+    if (typeof value !== "number") {
       return "";
     }
-    if (column.kind !== "hz") {
+    if (!prefixed(column)) {
       return numberText(value);
     }
-    const shown = formatSI(value, edgeUnit);
+    const shown = formatSI(value, baseUnit(column));
     return `${shown.mantissa} ${shown.unit}`;
   }
 
   function put(next: TableRow[]): void {
     error = "";
-    onchange(withRows(setting, next));
+    onchange(next);
   }
 
   /** A bare number reads in the unit the cell showed. */
-  function commit(index: number, column: Column, input: HTMLInputElement): void {
+  function commit(index: number, column: Field, input: HTMLInputElement): void {
     error = "";
     const next: TableRow = { ...rows[index] };
-    const held = next[column.key];
+    const held = next[column.id];
     if (column.optional === true && input.value.trim() === "") {
-      delete next[column.key];
+      delete next[column.id];
     } else {
-      const shown = column.kind === "hz" && held !== undefined ? formatSI(held, edgeUnit).unit : unitOf(column);
-      const parsed = parseQuantity(input.value, unitOf(column), shown);
-      if (!parsed.ok || (column.key === "offset" && !(parsed.value > 0))) {
-        error = `${label(index, column)}: ${parsed.ok ? "an offset is above 0" : parsed.reason}`;
+      const shown = prefixed(column) && typeof held === "number" ? formatSI(held, baseUnit(column)).unit : baseUnit(column);
+      const parsed = parseQuantity(input.value, baseUnit(column), shown);
+      if (!parsed.ok) {
+        error = `${label(index, column)}: ${parsed.reason}`;
         return;
       }
-      next[column.key] = parsed.value;
+      next[column.id] = parsed.value;
       input.value = text(next, column);
     }
     put(rows.map((row, at) => (at === index ? next : row)));
   }
 
-  async function importMask(input: HTMLInputElement): Promise<void> {
+  async function importRows(input: HTMLInputElement): Promise<void> {
     const file = input.files?.[0];
     input.value = "";
     if (file === undefined) {
       return;
     }
-    const parsed = parseMask(await file.text());
+    const parsed = parseTable(table, await file.text());
     if (typeof parsed === "string") {
       error = parsed;
     } else {
@@ -160,14 +135,13 @@
   }
 </script>
 
-<dialog bind:this={dialog} class="calibration table" class:narrow={setting.id !== "sem" && !swept} aria-label={what.title}>
-  <h3>{what.title}</h3>
+<dialog bind:this={dialog} class="calibration table" class:narrow={columns.length <= 3} aria-label={table.label}>
+  <h3>{table.label}</h3>
   <table>
     <thead>
       <tr>
         <th scope="col">#</th>
-        {#if setting.id === "sem"}<th scope="col">Side</th>{/if}
-        {#each columns as column (column.key)}<th scope="col">{column.label}</th>{/each}
+        {#each columns as column (column.id)}<th scope="col">{column.label}{column.unit === "db" ? " dB" : ""}</th>{/each}
         <th scope="col"><span class="sr-only">Row</span></th>
       </tr>
     </thead>
@@ -175,34 +149,33 @@
       {#each rows as row, index (index)}
         <tr>
           <th scope="row">{index + 1}</th>
-          {#if setting.id === "sem"}
+          {#each columns as column (column.id)}
             <td>
-              <select
-                aria-label={`${rowName(index)} side`}
-                value={row.side ?? "both"}
-                onchange={(event) => put(rows.map((other, at) => (at === index ? { ...other, side: event.currentTarget.value as TableRow["side"] } : other)))}
-              >
-                <option value="both">Both</option>
-                <option value="lower">Lower</option>
-                <option value="upper">Upper</option>
-              </select>
-            </td>
-          {/if}
-          {#each columns as column (column.key)}
-            <td>
-              <input
-                type="text"
-                inputmode="decimal"
-                aria-label={label(index, column)}
-                placeholder={column.key === "ibw" ? "RBW" : column.optional === true && setting.id === "spurious" ? "device" : ""}
-                value={text(row, column)}
-                onchange={(event) => commit(index, column, event.currentTarget)}
-              />
+              {#if column.kind === "choice"}
+                <select
+                  aria-label={label(index, column)}
+                  value={row[column.id] ?? column.default}
+                  onchange={(event) => put(rows.map((other, at) => (at === index ? { ...other, [column.id]: event.currentTarget.value } : other)))}
+                >
+                  {#each column.options ?? [] as option (option.value)}
+                    <option value={option.value}>{option.label}</option>
+                  {/each}
+                </select>
+              {:else}
+                <input
+                  type="text"
+                  inputmode="decimal"
+                  aria-label={label(index, column)}
+                  placeholder={run_columns.includes(column.id) ? "device" : ""}
+                  value={text(row, column)}
+                  onchange={(event) => commit(index, column, event.currentTarget)}
+                />
+              {/if}
             </td>
           {/each}
           <td class="actions">
-            <button aria-label={`Duplicate ${what.row} ${index + 1}`} title="Duplicate the row" disabled={full} onclick={() => put([...rows.slice(0, index + 1), { ...row }, ...rows.slice(index + 1)])}>⧉</button>
-            <button aria-label={`Remove ${what.row} ${index + 1}`} title="Delete the row" disabled={rows.length <= 1} onclick={() => put(rows.filter((_row, at) => at !== index))}>✕</button>
+            <button aria-label={`Duplicate ${one} ${index + 1}`} title="Duplicate the row" disabled={full} onclick={() => put([...rows.slice(0, index + 1), { ...row }, ...rows.slice(index + 1)])}>⧉</button>
+            <button aria-label={`Remove ${one} ${index + 1}`} title="Delete the row" disabled={rows.length <= (table.min_rows ?? 0)} onclick={() => put(rows.filter((_row, at) => at !== index))}>✕</button>
           </td>
         </tr>
       {/each}
@@ -215,13 +188,11 @@
     <p class="note">{own.map((column) => column.label).join(", ")}: used by Run only. Empty = device setting.</p>
   {/if}
   <div class="bar">
-    <button disabled={full} onclick={() => put([...rows, nextRow(setting)])}>+ Add {what.row}</button>
-    {#if setting.id === "sem"}
-      <button onclick={() => fileInput?.click()}>Import mask</button>
-      <button onclick={() => downloadBlob(new Blob([maskText(setting.segments ?? [], "json")], { type: "application/json" }), "mask.json")}>Export mask JSON</button>
-      <button onclick={() => downloadBlob(new Blob([maskText(setting.segments ?? [], "csv")], { type: "text/csv" }), "mask.csv")}>Export mask CSV</button>
-      <input bind:this={fileInput} type="file" accept=".json,.csv" aria-label="Mask file" hidden onchange={(event) => void importMask(event.currentTarget)} />
-    {/if}
+    <button disabled={full} onclick={() => put([...rows, nextRow(table, rows, span)])}>+ Add {one}</button>
+    <button onclick={() => fileInput?.click()}>Import</button>
+    <button onclick={() => download("json")}>Export JSON</button>
+    <button onclick={() => download("csv")}>Export CSV</button>
+    <input bind:this={fileInput} type="file" accept=".json,.csv" aria-label="Table file" hidden onchange={(event) => void importRows(event.currentTarget)} />
     <span class="spacer"></span>
     {#if swept}
       <button class="primary" disabled={running} onclick={() => void start()}>Run over all ranges</button>
@@ -290,7 +261,7 @@
 
 <style>
   dialog.calibration.table {
-    width: min(800px, calc(100vw - 1rem));
+    width: min(960px, calc(100vw - 1rem));
   }
   dialog.calibration.table.narrow {
     width: min(32rem, calc(100vw - 1rem));

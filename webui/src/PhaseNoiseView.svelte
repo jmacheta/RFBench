@@ -3,7 +3,8 @@
   import { axisSetting, holdRange, levelRange, withAxis, type Range } from "./lib/axis";
   import { numberText, formatParts } from "./lib/format";
   import { latestFrames } from "./lib/latest";
-  import { measureOfFrame, measurementHeadline, noiseLimitLine } from "./lib/measure";
+  import { measureOfFrame } from "./lib/measure";
+  import { curveRows, headlineOf, limitCurve, measurementOf, verdictOf } from "./lib/measurement";
   import { isStale, stableLevelAxis, type PlotData, type PlotUnit } from "./lib/plot";
   import type { JsonValue, SchemaStream } from "./lib/panel";
   import type { DecodedFrame } from "./lib/protocol";
@@ -32,10 +33,11 @@
   onMount(() => latestFrames(session, stream.id, (next) => (frame = next)));
 
   const autoscale = $derived(settings.autoscale === true);
-  const result = $derived(measureOfFrame(frame)?.measurement ?? null);
-  const curve = $derived(result?.id === "phase_noise" ? (result.curve ?? []).filter((point) => Number.isFinite(point.y) && point.x > 0) : []);
+  // Only a phase noise result has a curve.
+  const result = $derived(measurementOf(measureOfFrame(frame)));
+  const curve = $derived((result?.curve ?? []).filter((point) => Number.isFinite(point.y) && point.x > 0));
   const note = $derived(
-    result?.id !== "phase_noise" ? "Choose Phase noise in the Measure section of the device panel." : result.warnings.join("; ") || "Waiting for a sweep…",
+    result?.curve === undefined ? "Choose Phase noise in the Measure section of the device panel." : result.warnings.join("; ") || "Waiting for a sweep…",
   );
 
   const unit = $derived.by<PlotUnit | null>(() => {
@@ -47,25 +49,23 @@
       xUnit: "Hz",
       series: [{ id: "L(f)", unit: unit_name, values: Float64Array.from(curve, (point) => point.y) }],
     };
-    const limits = noiseLimitLine(result?.noise_points);
-    const own = axisSetting(settings, "phase_noise", unit_name);
+    const limits = limitCurve(result?.rows ?? []);
+    const own = axisSetting(settings, "noise_curve", unit_name);
     // Held from the first complete sweep, so the axis does not move from sweep to sweep.
     const levels = [...data.series[0].values, ...limits.flatMap((piece) => [piece.y, piece.y2!])];
     const shown = `${frame.header.x.start}:${frame.header.x.stop}:${limits.map((piece) => `${piece.y},${piece.y2}`).join()}`;
     const complete = frame.header.complete !== false;
-    const axis = own !== null && own !== "auto" ? own : autoscale ? null : holdRange(`${tileId}:phase_noise`, shown, complete, () => levelRange(Math.min(...levels), Math.max(...levels), 40));
-    const marks = (result?.noise_points ?? []).flatMap((point) => {
-      if (point.level === undefined) {
-        return [];
-      }
-      const offset = formatParts(point.offset, "Hz");
-      return [{ x: point.offset, y: point.level, label: `${offset.mantissa} ${offset.unit}: ${point.at_most ? "≤ " : ""}${numberText(point.level.toFixed(1))}${point.passed === false ? " FAIL" : ""}` }];
+    const axis = own !== null && own !== "auto" ? own : autoscale ? null : holdRange(`${tileId}:noise_curve`, shown, complete, () => levelRange(Math.min(...levels), Math.max(...levels), 40));
+    const marks = (result === null ? [] : curveRows(result)).map((row) => {
+      const offset = formatParts(row.x, "Hz");
+      const label = `${offset.mantissa} ${offset.unit}: ${row.bound === "max" ? "≤ " : ""}${numberText(row.value.toFixed(1))}${verdictOf(row.passed) === "FAIL" ? " FAIL" : ""}`;
+      return { x: row.x, y: row.value, label };
     });
-    return { key: "phase_noise", data, axis, markers: [], art: { bands: [], lines: [], segments: limits, marks }, memoryNames: [], xs: [], readouts: [], logX: "decades", xName: "Offset from the carrier" };
+    return { key: "noise_curve", data, axis, markers: [], art: { bands: [], lines: [], segments: limits, marks }, memoryNames: [], xs: [], readouts: [], logX: "decades", xName: "Offset from the carrier" };
   });
 
   function setRange(range: Range | null): void {
-    onSettings({ autoscale: false, ranges: withAxis(settings, "phase_noise", range, unit_name) });
+    onSettings({ autoscale: false, ranges: withAxis(settings, "noise_curve", range, unit_name) });
   }
 
   const tile = getContext<TileExports | undefined>("exports");
@@ -91,7 +91,7 @@
     {session}
     {unit}
     {scheme}
-    measurement={measurementHeadline(result)}
+    measurement={headlineOf(result)}
     stale={isStale(frame?.header.settings_sequence ?? 0, session.lastWriteSequence)}
     streamId={stream.id}
     label="Phase noise"

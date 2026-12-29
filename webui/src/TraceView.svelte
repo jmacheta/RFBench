@@ -5,7 +5,8 @@
   import { axisSetting, holdRange, withAxis, type Range } from "./lib/axis";
   import { axisValues, channelValues, frameToPlotData, isStale, levelAxis, plotProvenance, stableLevelAxis, defaultLevelAxis, type PlotData, type PlotMarker, type PlotPoint, type PlotSeries, type PlotUnit, frameStep, tablePoints } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
-  import { cornerRows, measureOfFrame, measurementArt, measurementHeadline, failingOf, placeMarker, plotLevel, plotX, readoutChannelIndex, sampleLimitLine, worstLimit, type LimitCorner, type LimitSetting, type MarkerSetting, type MeasurementArt, type Readout } from "./lib/measure";
+  import { cornerRows, measureOfFrame, failingOf, placeMarker, plotLevel, plotX, readoutChannelIndex, sampleLimitLine, worstLimit, type LimitCorner, type LimitSetting, type MarkerSetting, type Readout } from "./lib/measure";
+  import { artOf, headlineOf, measurementOf, type MeasurementArt } from "./lib/measurement";
   import { writableParameter } from "./lib/rendered";
   import { measureOf } from "./lib/measure.svelte";
   import type { KeyAction } from "./lib/keys";
@@ -50,7 +51,7 @@
   const stale = $derived(isStale(frame?.header.settings_sequence ?? 0, lastWriteSequence));
   const provenanceText = $derived(frame === null ? "" : plotProvenance(frame.header.provenance, schema));
   const limitCorner = $derived(worstLimit(measureOfFrame(frame)?.limits));
-  const measurementCorner = $derived(measurementHeadline(measureOfFrame(frame)?.measurement ?? null, frameStep(frame)));
+  const measurementCorner = $derived(headlineOf(measurementOf(measureOfFrame(frame)), frameStep(frame)));
   const deviceLevel = $derived(levelAxis(values, schema));
   let memoryNotes = $state.raw<DrawnMemory[]>([]);
 
@@ -112,10 +113,7 @@
     const markerSettings = traceSettings.markers;
     const xs = axisValues(current.header.x);
     // A split plot draws it only at the trace the measurement reads: the lowest-numbered one not blank.
-    const frameX = current.header.x;
-    const frameStart = frameX.points?.[0] ?? frameX.start;
-    const frameStop = frameX.points?.[frameX.points.length - 1] ?? frameX.stop;
-    const art = measurementArt(header?.measurement ?? null, traceSettings.measurement, frameStart, frameStop);
+    const art = artOf(measurementOf(header));
     const firstTrace = header?.traces[0]?.id;
     const displayLine = applies.display_line.includes(dataKind(schema, stream, frameXUnit)) ? measure.displayLines[streamId] : undefined;
     const plotArt = (drawn: boolean): MeasurementArt | null => {
@@ -126,7 +124,7 @@
         bands: art.bands.map((band) => ({ from: plotX(band.from, data.xUnit), to: plotX(band.to, data.xUnit) })),
         lines: art.lines.map((line) => ({ x: plotX(line.x, data.xUnit) })),
         hlines: art.hlines?.map((hline) => ({ y: hline.y, dashed: hline.dashed })),
-        segments: art.segments?.map((segment) => ({ from: plotX(segment.from, data.xUnit), to: plotX(segment.to, data.xUnit), y: segment.y })),
+        segments: art.segments?.map((segment) => ({ ...segment, from: plotX(segment.from, data.xUnit), to: plotX(segment.to, data.xUnit) })),
         marks: art.marks.map((mark) => ({ x: plotX(mark.x, data.xUnit), y: mark.y, label: mark.label })),
       };
     };

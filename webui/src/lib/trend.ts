@@ -1,4 +1,5 @@
-import { plotLevel, type MeasurementReadout, type Readout } from "./measure";
+import { plotLevel, type Readout } from "./measure";
+import type { Measurement } from "./measurement";
 import type { PlotData } from "./plot";
 
 /** What is drawn; the CSV holds all of them. */
@@ -6,7 +7,7 @@ export type Quantity = "level" | "phase" | "x" | "measurement";
 
 export interface TrendSeries {
   quantity: Quantity;
-  name: string; // the marker's id, or the measurement's
+  name: string; // the marker's id, or the measurement's label
   unit: string;
   values: number[]; // NaN where it was not found
 }
@@ -27,7 +28,7 @@ export class Trend {
     this.seen = 0;
   }
 
-  add(time: number, xUnit: string, markers: Readout[], measurement: MeasurementReadout | null): void {
+  add(time: number, xUnit: string, markers: Readout[], measurement: Measurement | null): void {
     this.sample(time, () => {
       for (const marker of markers.filter((one) => one.found)) {
         this.put("level", marker.id, marker.unit === "" ? "dB" : marker.unit, plotLevel(marker.y));
@@ -37,7 +38,7 @@ export class Trend {
         this.put("x", marker.id, xUnit, marker.x);
       }
       if (measurement !== null) {
-        this.put("measurement", measurement.id, measurement.unit, measurement.value);
+        this.put("measurement", measurement.label, measurement.unit, measurement.value);
       }
     });
   }

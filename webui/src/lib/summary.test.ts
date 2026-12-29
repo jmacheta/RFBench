@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { chips } from "./groups";
 import type { JsonValue, SchemaJson } from "./panel";
+import fixture from "./fixtures/methods.json";
+import type { MeasurementMethod } from "./measurement";
 import { chipSummary, markerSummary, measureSummary, traceSummary } from "./summary";
+
+const methods = fixture.methods as MeasurementMethod[];
 
 const schema: SchemaJson = {
   parameters: [
@@ -41,8 +45,11 @@ describe("section summaries", () => {
     expect([s11(1, "max_hold"), s11(5, "max_hold"), s11(5, "average")].flatMap((held) => traceSummary(held, [], ["s11"]))).toEqual(["S11 max hold", "S11 max", "S11 avg 16"]);
     expect(markerSummary(settings)).toEqual(["M1"]);
     expect(markerSummary({ ...settings, markers: [] })).toEqual(["none"]);
-    expect(measureSummary(settings)).toEqual(["off"]);
-    expect(measureSummary({ ...settings, measurement: { id: "channel_power" }, limits: [{} as never] })).toEqual(["Channel power", "1 limit line"]);
+    expect(measureSummary(methods, settings)).toEqual(["off"]);
+    const power = { ...settings, measurement: { id: "channel_power", fields: {} }, limits: [{} as never] };
+    expect(measureSummary(methods, power)).toEqual(["Channel power", "1 limit line"]);
+    expect(measureSummary(methods, power, "standards")).toEqual(["off"]);
+    expect(measureSummary(methods, { ...settings, measurement: { id: "sem", fields: {} } }, "standards")).toEqual(["Emission mask"]);
   });
 
   it("leaves out what the name of the section says, the expert settings and repeats", () => {

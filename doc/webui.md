@@ -60,7 +60,7 @@ and Run/Stop. From top to bottom:
   Cancel, the outcome of the last one. A `bytes` result downloads as a file.
 - **Sections**, one list in a fixed order, each with its current values in the header: Calibration (opens the
   [dialog](#calibration)), Receiver, Frequency, Input, Bandwidth, Amplitude, Sweep, Trigger, Position, Setup, Traces, Markers,
-  Peaks, Measure, Generator, Record. **Traces of** above Traces, on a device with several trace streams, picks the one these
+  Peaks, Measure, Standards, Generator, Record. **Traces of** above Traces, on a device with several trace streams, picks the one these
   three work on; it follows the focused tile. A section appears only for a schema that fills it. Any number stay open; Escape closes
   the one opened last.
 - The device log, when the device wrote one.
@@ -182,14 +182,15 @@ of silence the page asks `devices.list`; 15 s later the connection counts as los
 
 ### What each kind of data offers
 
-`lib/data_kind.ts` reads the kind of a stream from the stream, the frame's x unit and the schema's tags:
+`lib/data_kind.ts` reads the kind of a stream from the stream, the frame's x unit and the schema's tags. The server's
+`measure.methods` names the kinds each measurement takes.
 
-| Kind | Measurements | Markers | Traces | Other |
-| --- | --- | --- | --- | --- |
-| spectrum (power against Hz) | channel power, ACLR, OBW, CNR, harmonics, TOI, peak table, phase noise, emission mask, spurious, noise figure | every kind, the schema's marker actions | every mode and math | transducers, limit lines, ripple |
-| zero span (power against s) | burst, gate, AM depth | every kind | every mode and math | transducers, limit lines, ripple |
-| S-parameters (complex) | filter, cable loss (against Hz) | every kind but noise | every mode and math | smoothing, delay, time domain, limit format, ripple, de-embedding |
-| demodulated IQ | none | every kind but noise | Clear/write and View | |
+| Kind | Markers | Traces | Other |
+| --- | --- | --- | --- |
+| spectrum (power against Hz) | every kind, the schema's marker actions | every mode and math | transducers, limit lines, ripple |
+| zero span (power against s) | every kind | every mode and math | transducers, limit lines, ripple |
+| S-parameters (complex) | every kind but noise | every mode and math | smoothing, delay, time domain, limit format, ripple, de-embedding |
+| demodulated IQ | every kind but noise | Clear/write and View | |
 
 ## IQ views
 
@@ -202,10 +203,10 @@ and bandwidth, demodulation (AM, FM, PM) with post filters and de-emphasis, and 
 
 ### Phase noise view
 
-A spectrum stream offers **Phase noise** (`src/PhaseNoiseView.svelte`): L(f) of the measurement in dBc/Hz against the
-offset from the carrier on a log axis in whole decades, the offsets marked. Offsets with a limit draw the dashed limit
-line, a failing one is marked `FAIL`, and the readout corner says PASS, FAIL or no verdict with the worst margin. Its
-level axis is held like any value axis.
+A spectrum stream offers **Phase noise** (`src/PhaseNoiseView.svelte`): the noise curve of the measurement's result
+against the offset from the carrier on a log axis in whole decades, its rows marked. Rows with a limit draw the dashed
+limit line, a failing one is marked `FAIL`, and the readout corner says PASS or FAIL. Its level
+axis is held like any value axis.
 Layout presets do not put it in a tile.
 
 ## Layer 2
@@ -234,17 +235,19 @@ them per device address for one server run, and a page that opens the device sen
     marker's signal stands more than 1 % of the span from the middle and 15 dB above the median. It works on one stream at a time, turns
     a marker that searches nothing into a peak marker, and ends with a preset or a refused write.
   - **Display line**: a level drawn across the stream's spectrum and zero span plots; also in the plot's context menu. Held by the page.
-- **Measure**: the measurement of the data's kind with its settings and result rows. A bound reads `≤` or `≥`; an empty
-    threshold shows the level in use. Harmonics, TOI and the peak table (`averaged`, `lib/measure.ts`) turn the measured
-    trace from clear/write to average and give the mode back on leaving, unless it was changed in between. The emission mask's segments, the
-  spurious ranges and the phase noise offsets are tables in a dialog (`src/MeasureTableDialog.svelte`; add, duplicate,
-  delete; the mask also imports and exports JSON and CSV). The spurious ranges of a swept analyzer add a column per
-  setting the device can write (RBW, attenuation, reference level; empty: the device's) and **Run over all ranges**
-  (`spurious.run`) with progress, Cancel, the verdict per range and overall, the spurs and a CSV export; the live
-  measurement ignores those columns. The section shows one line each: a segment or range with its limit, margin and
-  PASS/FAIL, worst first, and an offset with its L(f), `≤` where the noise floor is near, and, with a limit, its margin
-  and PASS/FAIL or `no verdict`;
-  **Limit lines** (add, at first ten dB above the trace; import, export, points, format, stop on fail), **Ripple**, **Transducers** and, for a VNA,
+- **Measure** and **Standards**: one block for both (`src/Measurement.svelte`), drawn from `measure.methods`: the
+  measurements of the data's kind, their fields and the result. The web UI names no measurement.
+  - A headline and one row each: name, x, value, limit, margin, PASS/FAIL. A bound reads `≤` or `≥`; a refusal is said
+    once, in the headline. The columns are fixed, so a new sweep moves nothing.
+  - An empty field shows what the server took, where a row says it. A measurement that asks for averaging turns the
+    measured trace from clear/write to average and gives the mode back on leaving, unless it was changed in between.
+  - A table field is edited in a dialog (`src/MeasureTableDialog.svelte`): add, duplicate, delete, import and export JSON
+    and CSV. A table with RBW, attenuation or reference level columns, on a swept analyzer that can write them, also has
+    **Run over all ranges** (`spurious.run`; empty cell: the device's) with progress, Cancel, the verdicts, the spurs and
+    a CSV export.
+  - Lines, bands and marks on the plot come from the result. A field's role keeps the window and the carrier when another
+    measurement is picked.
+- Measure also holds **Limit lines** (add, at first ten dB above the trace; import, export, points, format, stop on fail), **Ripple**, **Transducers** and, for a VNA,
   **De-embedding** with port extension. A measurement or noise marker the data no longer answers is dropped.
 
 Keys on a focused plot: arrows move the active marker (Shift: a tenth of the window), up and down to the next peak, `p`
@@ -317,8 +320,8 @@ moves with the arrows. Text contrast is the AA level in both schemes; a state is
 
 ## Tests
 
-- `lib/measure_table.test.ts` and `e2e/measurements.spec.ts` hold one row per measurement; a new one without its row
-  fails them.
+- `lib/measurement.test.ts` and `e2e/measurement_table.ts` (run by `e2e/measurements-*.spec.ts`) hold one row per
+  measurement of `measure.methods`; a new one without its row fails them.
 - Vitest, `webui/src/lib/*.test.ts`: the pure parts (formats and parsing, layout, sections and summaries, layer 2, VNA
   maths, sessions, protocol, exports). `coverage.test.ts` checks that everything in the golden schemas of `lib/fixtures/`
   has a control or a reason ([conventions](development/conventions.md#the-core-and-the-web-ui)) and that no section is

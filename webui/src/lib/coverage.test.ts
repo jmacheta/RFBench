@@ -8,7 +8,8 @@ import { describe, expect, it } from "vitest";
 import { coverage_exceptions } from "./coverage_exceptions";
 import { chips, underMore } from "./groups";
 import { demod_modes, demod_results } from "./iq";
-import { marker_kinds, measurements, trace_modes, zero_span_measurements } from "./measure";
+import methods from "./fixtures/methods.json";
+import { marker_kinds, trace_modes } from "./measure";
 import type { SchemaJson } from "./panel";
 import { frame_header_keys, measure_result_keys, measure_set_keys, protocol_events, protocol_methods } from "./protocol";
 import { drawnWhileOff, markerArguments, renderedIn, traceStreams } from "./rendered";
@@ -140,7 +141,8 @@ describe("the web UI covers the core", () => {
   it("offers the server's trace modes, marker kinds and measurements", () => {
     expect(trace_modes.map((mode) => mode.id).sort()).toEqual([...protocol.trace_modes].sort());
     expect([...marker_kinds].sort()).toEqual([...protocol.marker_kinds].sort());
-    expect([...new Set([...measurements, ...zero_span_measurements].map((entry) => entry.id))].sort()).toEqual([...protocol.measurement_modes].sort());
+    // methods.json is what the server sends; a server test keeps it so.
+    expect(methods.methods.map((method) => method.id).sort()).toEqual([...protocol.measurement_modes].sort());
   });
 });
 
