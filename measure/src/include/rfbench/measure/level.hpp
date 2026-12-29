@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "rfbench/device/device.hpp"
+#include "rfbench/measure/measurements.hpp"
 #include "rfbench/transport/contract.hpp"
 
 // The level calibration of a receiver that reads dB relative to full scale: dBm = dBFS + K(f, gains). Pure functions,
@@ -99,6 +100,16 @@ struct LevelChannel {
  * @return one entry per dBFS channel
  */
 std::vector<LevelChannel> apply_level(device::Frame &frame, device::Schema const &schema, LevelCalibration const &calibration);
+
+/**
+ * The frequencies at which a frame of this receiver and antenna can read dBm.
+ *
+ * @param frame a frame with a dBFS channel
+ * @param calibration the calibration
+ *
+ * @return nothing without a dBFS channel or a curve for it
+ */
+[[nodiscard]] std::optional<Interval> level_range(device::Frame const &frame, LevelCalibration const &calibration);
 
 /**
  * How far the gain steps measured at a frequency lie from the line between those at two others, one on each side at

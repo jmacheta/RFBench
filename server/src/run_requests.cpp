@@ -343,7 +343,14 @@ Answer DeviceManager::Impl::run_start(ClientId const &client, std::shared_ptr<De
   }
   auto const sweeper = Sweeper::of(entry->cache.schema);
   RFBENCH_ASSERT(sweeper.has_value());
-  plan_windows(*run, overall, reach_of(entry->cache.schema, sweeper->start));
+  auto const found_last = entry->last_raw.find(run->stream);
+  auto const last = found_last == entry->last_raw.end() ? nullptr : found_last->second;
+  auto const calibrated = last == nullptr || entry->level == nullptr ? std::nullopt : measure::level_range(*last, *entry->level);
+  auto reach = reach_of(entry->cache.schema, sweeper->start);
+  if(calibrated) {
+    reach = {.from = std::max(reach.from, calibrated->from), .to = std::min(reach.to, calibrated->to)};
+  }
+  plan_windows(*run, overall, reach);
   if(std::ranges::none_of(run->steps, [](RunStep const &step) { return step.chosen && !step.windows.empty(); })) {
     return refused("bad_request", "the overall window leaves nothing to measure");
   }
@@ -352,8 +359,13 @@ Answer DeviceManager::Impl::run_start(ClientId const &client, std::shared_ptr<De
   }
   auto const held = entry->measures.find(std::pair{client, run->stream});
   run->layer = held == entry->measures.end() ? measure::Settings{} : held->second.settings();
-  auto const last = entry->last_raw.find(run->stream);
-  run->unit = unit_of(entry->cache.schema, entry->cache.values, last == entry->last_raw.end() ? nullptr : last->second, run->layer);
+  auto levels = last;
+  if(calibrated) { // the last sweep may lie outside the calibrated range
+    auto shown = std::make_shared<device::Frame>(*last);
+    std::ranges::for_each(shown->channels, [](device::Channel &one) { one.unit = one.unit == "dBFS" ? "dBm" : one.unit; });
+    levels = std::move(shown);
+  }
+  run->unit = unit_of(entry->cache.schema, entry->cache.values, levels, run->layer);
   bool const absolute = std::ranges::any_of(run->limits, [](measure::RunLimit const &one) { return one.limit.unit != "dBc"; });
   if(!measure::LevelUnit::of(run->unit) && absolute) {
     return refused("bad_request", std::format("{} reads in {}, the limits need dBm", entry->id, run->unit));

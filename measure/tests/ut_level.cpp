@@ -107,6 +107,13 @@ TEST(Level, EachReceiverGetsItsOwnCurveAndAnUncoveredChannelStaysInDbfs) {
   wide.x.points = device::Grid{.start = 100e6, .stop = 500e6, .count = 2};
   EXPECT_FALSE(apply_level(wide, tagged(), calibration).front().covered) << "one point outside is enough";
   EXPECT_EQ(wide.channels[0].unit, "dBFS");
+
+  auto const range = level_range(wide, calibration);
+  ASSERT_TRUE(range.has_value());
+  EXPECT_EQ(range->from, 100e6);
+  EXPECT_EQ(range->to, 400e6);
+  EXPECT_FALSE(level_range(other, calibration).has_value()) << "no curve for this antenna";
+  EXPECT_FALSE(level_range(both, calibration).has_value()) << "reads dBm already";
 }
 
 TEST(Level, ALevelOverTimeIsCorrectedAtTheReceivedFrequency) {

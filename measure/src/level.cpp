@@ -40,16 +40,22 @@ std::string text_of(device::Frame const &frame, std::string const &id) {
 
 std::string hz_text(double at_hz) { return std::format("{:.4g} MHz", at_hz / 1e6); }
 
+LevelCurve const *curve_of(device::Frame const &frame, std::string_view channel, LevelCalibration const &calibration) {
+  auto const [receiver, prefix] = input_of(frame, channel);
+  std::string const antenna = text_of(frame, prefix + "antenna");
+  auto const curve =
+      std::ranges::find_if(calibration.curves, [&](LevelCurve const &one) { return one.receiver == receiver && one.antenna == antenna; });
+  return curve == calibration.curves.end() ? nullptr : &*curve;
+}
+
 // Or says why it stays in dBFS.
 LevelChannel correct_channel(device::Channel &channel, device::Frame const &frame, std::vector<double> const &coords,
                              LevelCalibration const &calibration) {
   LevelChannel out{.id = channel.id, .covered = false, .why = {}, .offset_db = 0};
   auto &values = std::get<std::vector<float>>(channel.data);
-  auto const [receiver, prefix] = input_of(frame, channel.id);
-  std::string const antenna = text_of(frame, prefix + "antenna");
-  auto const curve =
-      std::ranges::find_if(calibration.curves, [&](LevelCurve const &one) { return one.receiver == receiver && one.antenna == antenna; });
-  if(curve == calibration.curves.end()) {
+  std::string const prefix = input_of(frame, channel.id).second;
+  auto const *const curve = curve_of(frame, channel.id, calibration);
+  if(curve == nullptr) {
     out.why = "not calibrated for this receiver and antenna";
     return out;
   }
@@ -214,6 +220,20 @@ std::vector<LevelChannel> apply_level(device::Frame &frame, device::Schema const
     out.push_back(correct_channel(channel, frame, coords, calibration));
   }
   return out;
+}
+
+std::optional<Interval> level_range(device::Frame const &frame, LevelCalibration const &calibration) {
+  auto const channel = std::ranges::find_if(frame.channels, [](device::Channel const &one) { return one.unit == "dBFS"; });
+  auto const *const curve = channel == frame.channels.end() ? nullptr : curve_of(frame, channel->id, calibration);
+  if(curve == nullptr) {
+    return std::nullopt;
+  }
+  auto good = curve->points | std::views::filter([](LevelPoint const &point) { return point.flags.empty(); });
+  if(good.empty()) {
+    return std::nullopt;
+  }
+  auto const [low, high] = std::ranges::minmax(good, {}, &LevelPoint::hz);
+  return Interval{.from = low.hz, .to = high.hz};
 }
 
 std::optional<Tone> find_tone(device::Frame const &frame, std::size_t channel, double at_hz, double window_hz) {
