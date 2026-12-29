@@ -543,7 +543,7 @@ void run_harmonics(MeasurementResult &out, MeasurementSpec const &spec, Measurem
   fundamental_row.x = fundamental;
   double const fundamental_level = prepared.level[fundamental_at];
   Noise const noise = noise_of(prepared.level);
-  if(!(fundamental_level > noise.top - (held_value(input.previous, "f0") ? hold_db : 0))) {
+  if(!resolved(noise, fundamental_level, held_value(input.previous, "f0"))) {
     out.warnings.emplace_back("no signal above the noise");
     return;
   }
@@ -691,7 +691,7 @@ void run_toi(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInp
     return;
   }
   std::array<Tone, 2> const &tones = *found_tones;
-  if(!(std::min(tones[0].level, tones[1].level) > intermod.noise.top - (held_value(input.previous, "tone1") ? hold_db : 0))) {
+  if(!resolved(intermod.noise, std::min(tones[0].level, tones[1].level), held_value(input.previous, "tone1"))) {
     out.warnings.emplace_back("no two tones above the noise");
     return;
   }

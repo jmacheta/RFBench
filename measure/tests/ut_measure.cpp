@@ -2129,6 +2129,20 @@ TEST(Measure, TheLineAtZeroHertzIsNoSignal) {
   EXPECT_LT(above->markers.front().x, 7.0);
 }
 
+TEST(Measure, AnUnevenNoiseFloorHoldsNoTones) {
+  std::vector<float> levels;
+  for(int index = 0; index < 400; ++index) { // an averaged floor that rises towards its end, as on a tinySA
+    levels.push_back(-90.0F + (index % 3 == 0 ? 0.4F : 0.0F) + (index > 380 ? 4.0F : 0.0F) + (index == 390 || index == 395 ? 1.0F : 0.0F));
+  }
+  for(auto const &[id, why] : {std::pair{"harmonics", "no signal above the noise"}, std::pair{"toi", "no two tones above the noise"}}) {
+    Processor processor{measured_settings(spec_of(id))};
+    auto const result = processor.process(measured(levels, 100, 499), schema(), 1);
+    ASSERT_TRUE(result.has_value() && result->measurement.has_value());
+    EXPECT_FALSE(result->measurement->value.has_value()) << id;
+    EXPECT_EQ(result->measurement->reason, why);
+  }
+}
+
 TEST(Measure, AHarmonicOutsideTheSpanIsReportedAndNotGuessed) {
   // With the span to x = 25 the harmonics at 30, 40 and 50 lie outside it: the THD sums the one harmonic in the span.
   std::vector<float> levels(26, -100.0F);
