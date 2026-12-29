@@ -246,3 +246,33 @@ for (const width of [1920, 1280, 800]) {
     });
   }
 }
+
+// Widths, an input in a condition, exclude, or_dbc and obw: the tables show them, keep them, and the server takes them.
+const standard = {
+  inputs: [
+    { id: "carrier", label: "Carrier", kind: "number", unit: "Hz", default: 100e6 },
+    { id: "width", label: "Channel width", kind: "number", unit: "Hz", default: 200e3 },
+    { id: "trace", label: "Trace", kind: "choice", default: "max_hold", options: [{ value: "max_hold", label: "Max hold" }, { value: "average", label: "Average" }] },
+  ],
+  limits: [{ start: 150e6, stop: 250e6, from: "zero", level: -13, unit: "dBm", or_dbc: -70, bandwidth: { widths: 0.5 } }],
+  steps: [
+    { id: "power", action: "power", start: 0, stop: { widths: 0.5 }, from: "carrier", conditions: { rbw: 3000, detector: "rms", trace_mode: "average", sweeps: 2 } },
+    { id: "occupied", name: "OBW", action: "obw", start: 0, stop: { widths: 1 }, from: "carrier", inside: "width", conditions: { rbw: { widths: 0.01, at_least: 1000 }, detector: "rms", trace_mode: { input: "trace" }, sweeps: 2 } },
+    { id: "away", action: "sweep", start: 150e6, stop: 250e6, from: "zero", exclude: { from: "carrier", widths: 2.5 }, conditions: { rbw: 100e3, detector: "peak", trace_mode: { input: "trace" }, sweeps: 2 } },
+  ],
+};
+
+test("a profile with widths, inputs and an occupied bandwidth runs", async () => {
+  await openGroup(page, "Standards", card(page, address));
+  await page.getByLabel("Profile file").setInputFiles({ name: "profile.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(standard)) });
+  await page.getByLabel("Trace of the run").selectOption("average");
+  await page.getByRole("button", { name: "Steps…" }).click();
+  const cells = () => page.getByRole("dialog").locator("input").evaluateAll((inputs) => inputs.map((input) => (input as HTMLInputElement).value));
+  await expect.poll(cells).toContain("0.01 × width, ≥ 1 kHz");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Start", exact: true }).last().click();
+  await expect.poll(() => status?.steps.map((step) => step.id)).toEqual(["power", "occupied", "away"]);
+  await idle("done");
+  await expect(field("occupied")).toContainText(/PASS [\d.]+ kHz/);
+  await expect(field("away")).toContainText("PASS");
+});
