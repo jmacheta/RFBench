@@ -415,6 +415,9 @@ struct Integrated {
   }
 };
 
+/** The points at which (100 - percent) / 2 of the power has passed from either end; nullopt: the trace holds none. */
+[[nodiscard]] std::pair<std::optional<double>, std::optional<double>> occupied_edges(Prepared const &prepared, double percent);
+
 // A frame as a method reads it; `prepared` and `prov` are empty for the methods that read the channels themselves.
 struct MeasurementInput {
   device::Frame const &frame; // NOLINT(cppcoreguidelines-avoid-const-or-ref-data-members): a view for one call

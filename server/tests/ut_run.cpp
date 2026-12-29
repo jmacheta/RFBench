@@ -175,7 +175,7 @@ TEST_F(MeasurementRun, AHarmonicOverItsLimitFailsWithItsLevelMarginAndNumber) {
   EXPECT_EQ(step["passed"], false);
   EXPECT_NEAR(step["margin"].get<double>(), -10, 0.05);
   EXPECT_EQ(step["used"]["rbw"], 100e3);
-  EXPECT_EQ(step["used"]["points"], 2001); // the points are 100 kHz apart
+  EXPECT_EQ(step["used"]["points"], 4001); // the points are half an RBW apart
   EXPECT_EQ(step["name"], "150–350 MHz");
   EXPECT_EQ(run["limits"], Json::array({{{"from", 150e6}, {"to", 350e6}, {"y", -60.0}, {"y2", -60.0}, {"step", "high"}}}));
 }
@@ -265,8 +265,8 @@ TEST_F(MeasurementRun, ARangeWiderThanThePointsReachIsSweptInPartsAndTheToneOnTh
   auto const run = this->run(profile(Json::array({sweep("wide", 90e6, 110e6, {{"rbw", 1e3}})}), Json::array({flat_limit(30e6, 1e9, -60)})));
   ASSERT_EQ(run["state"], "done") << run.dump();
   auto const step = step_of(run, "wide");
-  EXPECT_EQ(step["sweeps"], 2);
-  EXPECT_EQ(step["sweep"], 2);
+  EXPECT_EQ(step["sweeps"], 4);
+  EXPECT_EQ(step["sweep"], 4);
   ASSERT_EQ(run["emissions"].size(), 1U) << run.dump();
   EXPECT_NEAR(run["emissions"][0]["x"].get<double>(), tone_hz, 1000);
   EXPECT_NEAR(run["emissions"][0]["level"].get<double>(), tone_dbm, 0.05);
@@ -429,7 +429,7 @@ TEST_F(MeasurementRun, ANewWatcherGetsTheStateOfARunUnderWay) {
 
 TEST_F(MeasurementRun, ARejectedSettingFailsTheRunAndTheDeviceIsRestored) {
   // The continuous run, then one write per window.
-  open("speed=1000&reject_write=3");
+  open("speed=1000&reject_write=4");
   auto const before = settings();
   auto const run = this->run(slow_profile());
   ASSERT_EQ(run["state"], "failed") << run.dump();
@@ -467,7 +467,7 @@ TEST_F(MeasurementRun, MalformedRequestsAreRefusedWithTheStepAndField) {
   EXPECT_EQ(refusal(with_step(bad)), "step near: start is not a number or widths");
   EXPECT_EQ(refusal(with_step(sweep("near", 2e6, 1e6))), "step near: start is not below stop");
   EXPECT_EQ(refusal(with_step(sweep("near", 1e6, 2e6, {{"sweeps", 0}}))), "step near: conditions.sweeps is not within 1-1000");
-  EXPECT_EQ(refusal(with_step(sweep("near", 1e6, 2e6, {{"rbw", -1}}))), "step near: conditions.rbw is not a number of 1 or more");
+  EXPECT_EQ(refusal(with_step(sweep("near", 1e6, 2e6, {{"rbw", -1}}))), "step near: conditions.rbw is not 1 Hz or more");
   bad = remeasure();
   bad["within"] = -1;
   EXPECT_EQ(refusal(with_step(bad)), "step final: within is not a number of 0 or more");

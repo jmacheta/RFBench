@@ -10,6 +10,7 @@ namespace rfbench::measure {
 namespace {
 
 constexpr double spacing_slack = 1 + 1e-6;
+constexpr double points_per_rbw = 2; // or an emission between two points is missed
 
 /** At least `wanted` where the device has that many, else its most. */
 double points_for(device::Parameter const &points, double wanted) {
@@ -34,16 +35,17 @@ double points_for(device::Parameter const &points, double wanted) {
 
 SweepSplit split_sweep(double span, double rbw, double have, device::Parameter const *points) {
   SweepSplit out;
-  if(!(rbw > 0) || !(have > 1) || span / (have - 1) <= rbw * spacing_slack) {
+  double const apart = rbw / points_per_rbw;
+  if(!(rbw > 0) || !(have > 1) || span / (have - 1) <= apart * spacing_slack) {
     return out;
   }
   if(points != nullptr) {
-    if(double const wanted = points_for(*points, std::ceil(span / rbw) + 1); wanted > have) {
+    if(double const wanted = points_for(*points, std::ceil(span / apart) + 1); wanted > have) {
       out.points = wanted;
       have = wanted;
     }
   }
-  double const parts = std::ceil(span / (rbw * (have - 1) * spacing_slack));
+  double const parts = std::ceil(span / (apart * (have - 1) * spacing_slack));
   if(parts > static_cast<double>(max_parts)) {
     out.too_wide = true;
   } else {

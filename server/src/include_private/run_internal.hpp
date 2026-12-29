@@ -35,6 +35,8 @@ struct RunStep {
   bool covered = true; // the device swept all of every window
   std::string clipped; // the plan's warning where the device cannot sweep a window whole
   std::optional<double> power; // dBm, of a power step
+  std::optional<double> occupied; // Hz, of an obw step
+  std::optional<bool> fits;       // the occupied bandwidth in what `inside` names
   nlohmann::json used = nlohmann::json::object();
   std::vector<std::string> warnings;
 
@@ -43,6 +45,8 @@ struct RunStep {
     state = StepState::waiting;
     sweep = 0;
     power.reset();
+    occupied.reset();
+    fits.reset();
     covered = clipped.empty();
     warnings = covered ? std::vector<std::string>{} : std::vector<std::string>{clipped};
     for(RunWindow &window : windows) {
@@ -68,7 +72,7 @@ struct MeasurementRun {
   nlohmann::json profile_json;
   nlohmann::json inputs_json;
   measure::RunInputs inputs;
-  std::vector<measure::Limit> limits;
+  std::vector<measure::RunLimit> limits;
   device::Id stream;
   std::string unit; // of the stream's levels
   measure::Settings layer; // of the client that started it, for the corrections
@@ -133,10 +137,19 @@ struct MeasurementRun {
     return out;
   }
 
+  /** Whether the step gives a verdict. */
+  [[nodiscard]] bool judges(std::size_t step) const {
+    auto const &one = profile.steps[step];
+    return one.action == measure::StepAction::sweep || (one.action == measure::StepAction::obw && !one.inside.empty());
+  }
+
   /** nullopt: not judged, or not yet. */
   [[nodiscard]] std::optional<bool> passed(std::size_t step) const {
-    if(profile.steps[step].action != measure::StepAction::sweep || steps[step].state != StepState::measured || awaits_again(step)) {
+    if(!judges(step) || steps[step].state != StepState::measured || awaits_again(step)) {
       return std::nullopt;
+    }
+    if(profile.steps[step].action == measure::StepAction::obw) {
+      return steps[step].fits;
     }
     auto const found = worst(step);
     if(found && found->margin < 0) {
