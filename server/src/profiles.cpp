@@ -20,8 +20,8 @@ nlohmann::json load_profiles(std::filesystem::path const &dir) {
   std::ranges::sort(files);
   std::vector<nlohmann::json> tests;
   for(auto const &file : files) {
-    std::ifstream in{file};
-    auto const read = nlohmann::json::parse(in, nullptr, false);
+    std::ifstream input{file};
+    auto const read = nlohmann::json::parse(input, nullptr, false);
     auto const text = [](nlohmann::json const &test, char const *key) { return test.contains(key) && test.at(key).is_string(); };
     if(!read.is_array() || !std::ranges::all_of(read, [&](auto const &test) { return text(test, "standard") && text(test, "version"); })) {
       logging::server_log(device::Level::warning, "not a list of profiles: " + file.filename().string());
