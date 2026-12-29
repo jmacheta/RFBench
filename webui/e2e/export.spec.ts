@@ -233,7 +233,12 @@ test("the export dialog saves the chosen plots of every tab and device at the ch
   await expect(tile(page, 1).locator("[data-vna-view]").first()).toHaveAttribute("data-channels", "S11");
   const dialog = page.getByRole("dialog", { name: "Export" });
   const size = dialog.getByTestId("export-size");
-  const heightOf = async (): Promise<number> => Number(/× (\d+)/.exec((await size.textContent()) ?? "")?.[1] ?? 0);
+  // The text is empty while the picture is drawn.
+  const heightOf = async (): Promise<number> => {
+    let height = 0;
+    await expect.poll(async () => (height = Number(/× (\d+)/.exec((await size.textContent()) ?? "")?.[1] ?? 0))).toBeGreaterThan(0);
+    return height;
+  };
   const save = async (): Promise<{ name: string; file: { path(): Promise<string | null> } }> => {
     const [file] = await Promise.all([page.waitForEvent("download"), dialog.getByRole("button", { name: "Save PNG" }).click()]);
     await expect(dialog).toBeHidden();
@@ -253,8 +258,7 @@ test("the export dialog saves the chosen plots of every tab and device at the ch
 
   // one tile: its plot alone, and the settings are kept
   await (await tileEntry(page, 1, /Export PNG/)).click();
-  await expect.poll(heightOf).toBeGreaterThan(0);
-  expect(await heightOf()).toBeLessThan(full.height / 2);
+  await expect.poll(heightOf).toBeLessThan(full.height / 2);
   const withMore = await heightOf();
   await dialog.getByRole("checkbox", { name: "Settings" }).uncheck();
   await dialog.getByRole("checkbox", { name: "Trace table" }).uncheck();
