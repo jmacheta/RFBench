@@ -393,8 +393,8 @@ TEST(RunFinal, ANarrowSweepReadsTheHighestPointNearTheEmission) {
 }
 
 TEST(RunFinal, TheOccupiedBandwidthFitsTheChannelOrTheBand) {
-  ProfileStep width{.inside = "width"};
-  ProfileStep band{.inside = "band"};
+  ProfileStep const width{.inside = "width"};
+  ProfileStep const band{.inside = "band"};
   Interval const narrow{.from = 867.96e6, .to = 868.04e6};
   EXPECT_EQ(fits_inside(width, narrow, radio), true);
   EXPECT_EQ(fits_inside(width, {.from = 867.9e6, .to = 868.1e6}, radio), false);

@@ -66,7 +66,7 @@ std::optional<Finding> worst_of_step(RunResult const &run, std::size_t step) {
 }
 
 /** The margin of one limit over one window; an emission stands for its piece, with the level measured last. */
-std::optional<double> margin_of(RunResult const &run, LimitPiece const &piece, std::size_t window, std::size_t limit) {
+std::optional<double> margin_of(RunResult const &run, LimitPiece const &piece, RunWindow const &window, std::size_t limit) {
   std::optional<double> out;
   for(RunEmission const &emission : run.emissions) {
     if(emission.step == piece.step && emission.found.x >= piece.from && emission.found.x <= piece.to) {
@@ -76,8 +76,7 @@ std::optional<double> margin_of(RunResult const &run, LimitPiece const &piece, s
       }
     }
   }
-  auto const &margins = run.steps[piece.step].windows[window].margins;
-  return out || limit >= margins.size() ? out : margins[limit];
+  return out || limit >= window.margins.size() ? out : window.margins[limit];
 }
 
 } // namespace
@@ -166,7 +165,7 @@ std::vector<LimitPiece> RunResult::limit_pieces() const {
         }
         piece.y = *low;
         piece.y2 = *high;
-        piece.margin = margin_of(*this, piece, window, limit);
+        piece.margin = margin_of(*this, piece, steps[piece.step].windows[window], limit);
         piece.state = line_state(piece.margin, within());
         out.push_back(piece);
       }
@@ -196,8 +195,8 @@ std::optional<std::size_t> RunResult::limit_without_reference() const {
 void take_smallest(std::vector<std::optional<double>> &into, std::vector<std::optional<double>> const &more) {
   into.resize(more.size());
   for(std::size_t place = 0; place < more.size(); ++place) {
-    if(more[place]) {
-      into[place] = std::min(into[place].value_or(*more[place]), *more[place]);
+    if(auto const &one = more[place]) {
+      into[place] = std::min(into[place].value_or(*one), *one);
     }
   }
 }

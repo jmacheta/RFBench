@@ -31,8 +31,11 @@ Parameter grouped(std::string_view id, std::string_view label, Type type, std::s
   return parameter;
 }
 
-std::vector<Parameter> signal_parameters() {
+std::vector<Parameter> signal_parameters(Mode mode) {
   std::vector<Parameter> out;
+  if(mode != Mode::analyzer) {
+    return out;
+  }
   for(auto const &[id, label, extra_unit, min, max] :
       {std::tuple{"tone.harmonics", "Harmonics", "dBc", no_signal_db, 0.0},
        std::tuple{"spur.frequency", "Spur frequency", "Hz", 0.0, max_frequency_hz}, std::tuple{"spur.level", "Spur level", "dBm", no_signal_db, 0.0},
@@ -294,9 +297,7 @@ Schema SimDevice::schema_for(Mode mode) const {
     noise.access = Access::read;
     add(noise);
   }
-  if(mode == Mode::analyzer) {
-    std::ranges::for_each(signal_parameters(), add);
-  }
+  std::ranges::for_each(signal_parameters(mode), add);
   Action self_test{};
   self_test.id = "self_test";
   self_test.label = "Self test";
