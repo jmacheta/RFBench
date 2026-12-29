@@ -89,7 +89,7 @@ inline std::optional<nlohmann::json> wait_answer(DeviceManager &manager, ClientI
 
 /** Skips everything else; nullopt when the event did not come. */
 inline std::optional<nlohmann::json> wait_event(DeviceManager &manager, ClientId const &client, std::string_view name,
-                                         std::chrono::milliseconds timeout = limit) {
+                                                std::chrono::milliseconds timeout = limit) {
   auto const end = std::chrono::steady_clock::now() + timeout;
   for(;;) {
     auto const left = end - std::chrono::steady_clock::now();
@@ -116,8 +116,8 @@ inline nlohmann::json frame_header(std::shared_ptr<std::string const> const &fra
 }
 
 inline std::optional<nlohmann::json> wait_frame_header(DeviceManager &manager, ClientId const &client,
-                                                std::function<bool(nlohmann::json const &)> const &wanted,
-                                                std::chrono::milliseconds timeout = limit) {
+                                                       std::function<bool(nlohmann::json const &)> const &wanted,
+                                                       std::chrono::milliseconds timeout = limit) {
   auto const end = std::chrono::steady_clock::now() + timeout;
   while(std::chrono::steady_clock::now() < end) {
     auto message = next_message(manager, client, std::chrono::milliseconds(100));

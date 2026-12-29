@@ -375,7 +375,8 @@ void DeviceManager::Impl::show_again(DeviceEntry &entry, ClientId const &client,
   if(last == entry.last_frames.end() || last->second->y.has_value() || last->second->settings_sequence < entry.cache.settings_sequence) {
     return;
   }
-  Outgoing outgoing{.frame = last->second, .schema = stream.source.empty() || stream.id.ends_with(run_suffix) ? entry.cache.schema : *entry.cache.spectrum_schema};
+  Outgoing outgoing{.frame = last->second,
+                    .schema = stream.source.empty() || stream.id.ends_with(run_suffix) ? entry.cache.schema : *entry.cache.spectrum_schema};
   send_frame(entry, client, outgoing);
 }
 

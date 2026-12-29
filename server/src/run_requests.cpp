@@ -118,11 +118,7 @@ nlohmann::json limits_json(MeasurementRun const &run, measure::LevelUnit const &
           double const own = limit.level_at(at_x) + (limit.unit == "dBc" ? *reference : 0);
           return unit.value(or_dbc && reference ? std::max(own, *reference + *or_dbc) : own);
         };
-        out.push_back({{"from", from},
-                       {"to", to},
-                       {"y", level(from)},
-                       {"y2", level(to)},
-                       {"step", run.profile.steps[index].id}});
+        out.push_back({{"from", from}, {"to", to}, {"y", level(from)}, {"y2", level(to)}, {"step", run.profile.steps[index].id}});
       }
     }
   }
@@ -319,8 +315,7 @@ void DeviceManager::Impl::add_run_streams(device::Schema &schema) {
 }
 
 nlohmann::json DeviceManager::Impl::run_event(DeviceEntry const &entry) {
-  return event("run.status",
-               {{"device", entry.id}, {"run", entry.measurement == nullptr ? nlohmann::json{} : run_json(*entry.measurement)}});
+  return event("run.status", {{"device", entry.id}, {"run", entry.measurement == nullptr ? nlohmann::json{} : run_json(*entry.measurement)}});
 }
 
 void DeviceManager::Impl::send_result(DeviceEntry &entry, std::optional<ClientId> const &only) {
@@ -375,8 +370,8 @@ Answer DeviceManager::Impl::run_start(ClientId const &client, std::shared_ptr<De
     return std::unexpected(std::move(*why));
   }
   auto const name = params.find("stream");
-  auto const stream = swept_stream(entry->cache.schema,
-                                   name != params.end() && name->is_string() ? name->get<std::string>() : std::string{}, entry->id);
+  auto const stream =
+      swept_stream(entry->cache.schema, name != params.end() && name->is_string() ? name->get<std::string>() : std::string{}, entry->id);
   if(!stream) {
     return std::unexpected(stream.error());
   }

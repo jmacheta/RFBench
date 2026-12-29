@@ -1044,7 +1044,7 @@ TEST_F(Sim, ASimToneHasHarmonicsAndASpurAndPulsesLowerTheRms) {
   runner->watch();
   ASSERT_TRUE(collect_frames(1));
   auto const &trace = real_channel(*frames()[0].frame, 0);
-  EXPECT_NEAR(trace[0], -50.0, 0.1); // the tone, a tenth of the time on
+  EXPECT_NEAR(trace[0], -50.0, 0.1);    // the tone, a tenth of the time on
   EXPECT_NEAR(trace[1000], -60.0, 0.1); // the second harmonic
   EXPECT_NEAR(trace[2000], -60.0, 0.1); // the third
   EXPECT_NEAR(trace[500], -60.0, 0.1);  // the spur is steady

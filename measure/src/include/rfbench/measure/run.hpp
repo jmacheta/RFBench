@@ -71,7 +71,7 @@ struct ProfileStep {
   std::string name = {};
   StepAction action = StepAction::sweep;
   Span span = {};
-  double within = 6; // remeasure: dB below the limit from which an emission is measured again
+  double within = 6;                             // remeasure: dB below the limit from which an emission is measured again
   std::optional<double> on_above = std::nullopt; // remeasure: dB from the maximum of the part of a zero span that counts
   double percent = 99;                           // obw: of the power
   std::string inside = {};                       // obw: "width" or "band" the result must fit in; "": no verdict

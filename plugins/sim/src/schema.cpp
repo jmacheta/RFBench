@@ -280,11 +280,11 @@ Schema SimDevice::schema_for(Mode mode) const {
     add(noise);
   }
   if(mode == Mode::analyzer) {
-    for(auto const &[id, label, extra_unit, min, max] : {std::tuple{"tone.harmonics", "Harmonics", "dBc", no_signal_db, 0.0},
-                                                         std::tuple{"spur.frequency", "Spur frequency", "Hz", 0.0, max_frequency_hz},
-                                                         std::tuple{"spur.level", "Spur level", "dBm", no_signal_db, 0.0},
-                                                         std::tuple{"tone.pulse.duty", "Pulse duty", "%", 1.0, 100.0},
-                                                         std::tuple{"tone.pulse.period", "Pulse period", "s", 1e-6, 10.0}}) {
+    for(auto const &[id, label, extra_unit, min, max] :
+        {std::tuple{"tone.harmonics", "Harmonics", "dBc", no_signal_db, 0.0},
+         std::tuple{"spur.frequency", "Spur frequency", "Hz", 0.0, max_frequency_hz},
+         std::tuple{"spur.level", "Spur level", "dBm", no_signal_db, 0.0}, std::tuple{"tone.pulse.duty", "Pulse duty", "%", 1.0, 100.0},
+         std::tuple{"tone.pulse.period", "Pulse period", "s", 1e-6, 10.0}}) {
       Parameter parameter = grouped(id, label, Type::real, extra_unit, "tone");
       parameter.description = "Signals beside the steady tone; -200 is none.";
       parameter.ranges = {{min, max, 0}};
@@ -299,9 +299,8 @@ Schema SimDevice::schema_for(Mode mode) const {
   self_test.cancellable = true;
   self_test.results.push_back(grouped("result", "Result", Type::text, "", ""));
   schema.actions.push_back(self_test);
-  mark_advanced(schema.parameters, std::array{Advanced{.id = "iq.overflow_every"}, Advanced{.id = "tone.harmonics"},
-                                              Advanced{.id = "spur.frequency"}, Advanced{.id = "spur.level"}, Advanced{.id = "tone.pulse.duty"},
-                                              Advanced{.id = "tone.pulse.period"}});
+  mark_advanced(schema.parameters, std::array{Advanced{.id = "iq.overflow_every"}, Advanced{.id = "tone.harmonics"}, Advanced{.id = "spur.frequency"},
+                                              Advanced{.id = "spur.level"}, Advanced{.id = "tone.pulse.duty"}, Advanced{.id = "tone.pulse.period"}});
   set_defaults(schema.parameters, {{"sweep.start", Value{start_frequency_hz}},
                                    {"sweep.stop", Value{stop_frequency_hz}},
                                    {"sweep.points", Value{start_points}},

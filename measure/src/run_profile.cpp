@@ -528,8 +528,8 @@ std::vector<Interval> windows_of_step(ProfileStep const &step, RunInputs const &
   double const high = (band ? inputs.band_stop : inputs.carrier).value_or(0) + beyond;
   std::vector<Interval> out;
   for(Interval const &window : windows) {
-    for(Interval const part : {Interval{.from = window.from, .to = std::min(window.to, low)},
-                               Interval{.from = std::max(window.from, high), .to = window.to}}) {
+    for(Interval const part :
+        {Interval{.from = window.from, .to = std::min(window.to, low)}, Interval{.from = std::max(window.from, high), .to = window.to}}) {
       if(part.to > part.from) {
         out.push_back(part);
       }
