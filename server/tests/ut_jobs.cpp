@@ -178,6 +178,7 @@ TEST_F(JobRequests, AJobIsOfferedExactlyWhenItsRequestIsNotUnsupported) {
       }
       json const has = watch_jobs(id);
       params_device = id;
+      // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): a job and its method
       auto const check = [&](std::string const &job, std::string const &method, json params) {
         bool const offer = has.contains(job);
         (offer ? offered : refused).insert(job);

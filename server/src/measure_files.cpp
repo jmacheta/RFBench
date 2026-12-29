@@ -2,6 +2,7 @@
 #include <array>
 #include <format>
 #include <sstream>
+#include <utility>
 
 #include "measure_requests_internal.hpp"
 
@@ -133,7 +134,7 @@ Parsed<measure::RippleTableSpec> parse_ripple_csv(std::string const &text) {
       auto const value = token.substr(separator + 1);
       if(key == "trace") {
         std::int64_t number = 0;
-        if(!parse_number(value, number) || number < 0 || number > std::numeric_limits<std::uint8_t>::max()) {
+        if(!parse_number(value, number) || !std::in_range<std::uint8_t>(number)) {
           return std::unexpected("the CSV header's trace is not a number");
         }
         table.trace_no = static_cast<std::uint8_t>(number);

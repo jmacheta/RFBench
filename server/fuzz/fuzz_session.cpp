@@ -275,7 +275,7 @@ public:
 private:
   void connect(Client &client) {
     client = Client{.id = manager.connect(), .pending = {}, .operations = {}, .seen = {}, .watched = {}};
-    send(client, "hello", {{"client", "fuzz"}, {"protocol", 2}});
+    send(client, "hello", {{"protocol", 2}});
   }
 
   void send(Client &client, std::string const &method, json params) {

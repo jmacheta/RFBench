@@ -64,18 +64,12 @@ protected:
 TEST_F(Http, AWebSocketClientCompletesHello) {
   WsClient client;
   ASSERT_TRUE(client.connect(server->port(), std::chrono::steady_clock::now() + limit));
-  client.send(request(1, "hello", {{"client", "test"}, {"protocol", 2}}));
+  client.send(request(1, "hello", {{"protocol", 2}}));
   auto const answer = client.wait_answer(1);
   ASSERT_TRUE(answer.has_value());
   ASSERT_TRUE(answer->contains("result")) << answer->dump();
-  EXPECT_FALSE((*answer)["result"]["client"].get<std::string>().empty());
   EXPECT_EQ((*answer)["result"]["protocol"], 2);
   EXPECT_EQ((*answer)["result"]["server"].get<std::string>().rfind("rfbench ", 0), 0U);
-  bool has_sim = false;
-  for(auto const &plugin : (*answer)["result"]["plugins"]) {
-    has_sim = has_sim || plugin == "sim";
-  }
-  EXPECT_TRUE(has_sim);
 }
 
 TEST_F(Http, OnlyThisServersPagesConnect) {
@@ -117,7 +111,7 @@ TEST_F(Http, ANonJsonMessageIsAnsweredWithBadRequest) {
 TEST_F(Http, AnErrorWithBytesThatAreNoTextIsSent) {
   WsClient client;
   ASSERT_TRUE(client.connect(server->port(), std::chrono::steady_clock::now() + limit));
-  client.send(request(1, "hello", {{"client", "test"}, {"protocol", 2}}));
+  client.send(request(1, "hello", {{"protocol", 2}}));
   client.send(request(2, "device.open", {{"address", "evtest:plain?throw=3"}}));
   auto const answer = client.wait_answer(2);
   ASSERT_TRUE(answer.has_value());
@@ -128,7 +122,7 @@ TEST_F(Http, AnErrorWithBytesThatAreNoTextIsSent) {
 TEST_F(Http, AMessageInTwoFramesIsOneRequest) {
   WsClient client;
   ASSERT_TRUE(client.connect(server->port(), std::chrono::steady_clock::now() + limit));
-  client.send_in_two(R"({"id":1,"method":"hello","params":{"client":"spec","protocol":2}})");
+  client.send_in_two(R"({"id":1,"method":"hello","params":{"protocol":2}})");
   auto const answer = client.wait_answer(1);
   ASSERT_TRUE(answer.has_value());
   EXPECT_TRUE((*answer)["result"].contains("server")) << answer->dump();
@@ -143,7 +137,7 @@ TEST_F(Http, AServerOnAPortInUseFailsToStart) {
 TEST_F(Http, StoppingTheServerWithAClientConnectedReturns) {
   WsClient client;
   ASSERT_TRUE(client.connect(server->port(), std::chrono::steady_clock::now() + limit));
-  client.send(request(1, "hello", {{"client", "test"}, {"protocol", 2}}));
+  client.send(request(1, "hello", {{"protocol", 2}}));
   ASSERT_TRUE(client.wait_answer(1).has_value());
   auto const begin = std::chrono::steady_clock::now();
   server.reset();
@@ -161,7 +155,7 @@ TEST_F(Http, AClientThatAnswersNoPingLosesItsControl) {
   silent.answers_pings = false;
   for(WsClient *const client : {&silent, &alive}) {
     ASSERT_TRUE(client->connect(server->port(), std::chrono::steady_clock::now() + limit));
-    client->send(request(1, "hello", {{"client", "test"}, {"protocol", 2}}));
+    client->send(request(1, "hello", {{"protocol", 2}}));
     ASSERT_TRUE(client->wait_answer(1).has_value());
   }
   silent.send(request(2, "device.open", {{"address", "sim:analyzer"}}));
@@ -184,7 +178,7 @@ TEST_F(Http, AClientThatStopsReadingAStreamIsDisconnected) {
   WsClient alive;
   for(WsClient *const client : {&silent, &alive}) {
     ASSERT_TRUE(client->connect(server->port(), std::chrono::steady_clock::now() + limit));
-    client->send(request(1, "hello", {{"client", "test"}, {"protocol", 2}}));
+    client->send(request(1, "hello", {{"protocol", 2}}));
     ASSERT_TRUE(client->wait_answer(1).has_value());
   }
   silent.send(request(2, "device.open", {{"address", "sim:analyzer?speed=1000"}}));
@@ -225,7 +219,7 @@ TEST_F(Http, AClientThatReadsAgainAfterAShortStallKeepsItsConnection) {
   server = std::make_unique<HttpServer>(std::move(*started));
   WsClient slow;
   ASSERT_TRUE(slow.connect(server->port(), std::chrono::steady_clock::now() + limit));
-  slow.send(request(1, "hello", {{"client", "test"}, {"protocol", 2}}));
+  slow.send(request(1, "hello", {{"protocol", 2}}));
   ASSERT_TRUE(slow.wait_answer(1).has_value());
   slow.send(request(2, "device.open", {{"address", "sim:analyzer?speed=1000"}}));
   auto const opened = slow.wait_answer(2);
@@ -266,7 +260,7 @@ TEST_F(Http, EveryMethodAnswersOverWebSocket) {
     return (*answer)["result"];
   };
 
-  auto const hello = has_result(ask("hello", {{"client", "test"}, {"protocol", 2}}), "hello");
+  auto const hello = has_result(ask("hello", {{"protocol", 2}}), "hello");
   ASSERT_FALSE(hello.is_null());
 
   // Other modules in the directory may find real devices.
@@ -315,7 +309,7 @@ TEST_F(Http, EveryMethodAnswersOverWebSocket) {
 TEST_F(Http, AFrameArrivesAsOneBinaryMessage) {
   WsClient client;
   ASSERT_TRUE(client.connect(server->port(), std::chrono::steady_clock::now() + limit));
-  client.send(request(1, "hello", {{"client", "test"}, {"protocol", 2}}));
+  client.send(request(1, "hello", {{"protocol", 2}}));
   ASSERT_TRUE(client.wait_answer(1).has_value());
   client.send(request(2, "device.open", {{"address", "sim:analyzer?speed=1000"}}));
   auto const opened = client.wait_answer(2);

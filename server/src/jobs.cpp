@@ -61,9 +61,9 @@ bool has_preset(device::Schema const &schema) {
 }
 
 bool recordable(device::Schema const &schema) {
-  bool const iq =
+  bool const captures =
       std::ranges::any_of(schema.streams, [](device::Stream const &one) { return one.kind == device::StreamKind::iq && !one.channels.empty(); });
-  return iq && !(fixed(schema, "iq.center") && fixed(schema, "iq.sample_rate"));
+  return captures && !(fixed(schema, "iq.center") && fixed(schema, "iq.sample_rate"));
 }
 
 nlohmann::json jobs_of(device::Schema const &schema) {

@@ -76,10 +76,9 @@ TEST_F(Server, HelloMustComeFirst) {
   EXPECT_TRUE(without_method->text["id"].is_null());
   EXPECT_EQ(without_method->text["error"]["code"], "bad_request");
 
-  manager->request(client, request(2, "hello", {{"client", "test"}, {"protocol", 2}}));
+  manager->request(client, request(2, "hello", {{"protocol", 2}}));
   auto const answer = wait_answer(*manager, client, 2);
   ASSERT_TRUE(answer.has_value());
-  EXPECT_EQ((*answer)["result"]["client"], client);
   EXPECT_NE((*answer)["result"]["run"], "");
   EXPECT_EQ((*answer)["result"]["protocol"], 2);
   EXPECT_EQ((*answer)["result"]["server"].get<std::string>().rfind("rfbench ", 0), 0U);
@@ -887,7 +886,7 @@ TEST_F(Server, AReopenAfterACloseKeepsTheIdAndFramesFlowAfterTheNewWatch) {
 
 TEST_F(Server, DestroyingTheManagerWithOpenDevicesReturns) {
   ClientId const client = manager->connect();
-  manager->request(client, request(1, "hello", {{"client", "test"}, {"protocol", 2}}));
+  manager->request(client, request(1, "hello", {{"protocol", 2}}));
   ASSERT_TRUE(wait_answer(*manager, client, 1).has_value());
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
@@ -1083,8 +1082,8 @@ bool counts_anew_after_a_reset(DeviceManager &manager, ClientId const &client, s
   // the frames may come before the answers: the sweep that ran at the stop, and this one
   ask("measure.reset", {{"stream", "spectrum"}});
   ask("device.run", {{"action", "single_sweep"}});
-  auto const anew =
-      wait_frame(manager, client, [](nlohmann::json const &head) { return head.contains("measure") && head["measure"]["count"].get<int>() < 3; });
+  auto const anew = wait_frame(
+      manager, client, [](nlohmann::json const &head) { return head.contains("measure") && head["measure"]["traces"][0]["count"].get<int>() < 3; });
   run(true);
   return answered() && anew.has_value();
 }
@@ -1125,11 +1124,12 @@ TEST_F(Server, MeasureSetSendsTheClientProcessedFramesWithItsMarkerReadouts) {
                                                         {{"id", "m2"}, {"kind", "next_peak"}, {"of", "m1"}, {"reference", "m1"}},
                                                         {{"id", "m3"}, {"kind", "ndb"}, {"of", "m1"}, {"db", 3.0}},
                                                         {{"id", "m4"}, {"kind", "peak"}, {"track", false}}});
-  manager->request(
-      client,
-      request(
-          50, "measure.set",
-          {{"device", device}, {"stream", "spectrum"}, {"traces", nlohmann::json::array({{{"id", 1}, {"mode", "average"}, {"count", 4}}})}, {"excursion", 0.0}, {"markers", markers}}));
+  manager->request(client, request(50, "measure.set",
+                                   {{"device", device},
+                                    {"stream", "spectrum"},
+                                    {"traces", nlohmann::json::array({{{"id", 1}, {"mode", "average"}, {"count", 4}}})},
+                                    {"excursion", 0.0},
+                                    {"markers", markers}}));
   auto const answer = wait_answer(*manager, client, 50);
   ASSERT_TRUE(answer.has_value());
   auto const &markers_answer = (*answer)["result"]["markers"];
@@ -1138,12 +1138,12 @@ TEST_F(Server, MeasureSetSendsTheClientProcessedFramesWithItsMarkerReadouts) {
   EXPECT_EQ(markers_answer[1]["kind"], "next_peak");
   EXPECT_EQ(markers_answer[1]["of"], "m1");
   EXPECT_EQ(markers_answer[3]["track"], false);
-  auto const header =
-      wait_frame(*manager, client, [](nlohmann::json const &head) { return head.contains("measure") && head["measure"]["count"].get<int>() >= 4; });
+  auto const header = wait_frame(
+      *manager, client, [](nlohmann::json const &head) { return head.contains("measure") && head["measure"]["traces"][0]["count"].get<int>() >= 4; });
   ASSERT_TRUE(header.has_value());
   auto const &measure = (*header)["measure"];
-  EXPECT_EQ(measure["trace_mode"], "average");
-  EXPECT_EQ(measure["average_count"], 4);
+  EXPECT_EQ(measure["traces"][0]["mode"], "average");
+  EXPECT_EQ(measure["traces"][0]["average_count"], 4);
   auto const &peak = measure["markers"][0];
   EXPECT_TRUE(peak["found"].get<bool>());
   EXPECT_NEAR(peak["x"].get<double>(), 100e6, 20e3); // the sim's tone
@@ -1991,13 +1991,17 @@ TEST_F(Server, TwoClientsKeepTheirOwnLayer2Settings) {
   for(ClientId const &client : {first, second, plain}) {
     watch(client, device);
   }
-  manager->request(first, request(70, "measure.set", {{"device", device}, {"stream", "spectrum"}, {"traces", nlohmann::json::array({{{"id", 1}, {"mode", "max_hold"}}})}}));
+  manager->request(first,
+                   request(70, "measure.set",
+                           {{"device", device}, {"stream", "spectrum"}, {"traces", nlohmann::json::array({{{"id", 1}, {"mode", "max_hold"}}})}}));
   ASSERT_TRUE(wait_answer(*manager, first, 70).has_value());
-  manager->request(second, request(71, "measure.set", {{"device", device}, {"stream", "spectrum"}, {"traces", nlohmann::json::array({{{"id", 1}, {"mode", "min_hold"}}})}}));
+  manager->request(second,
+                   request(71, "measure.set",
+                           {{"device", device}, {"stream", "spectrum"}, {"traces", nlohmann::json::array({{{"id", 1}, {"mode", "min_hold"}}})}}));
   ASSERT_TRUE(wait_answer(*manager, second, 71).has_value());
   auto const held = [](std::string const &mode) {
     return [mode](nlohmann::json const &head) {
-      return head.contains("measure") && head["measure"]["trace_mode"] == mode && head["measure"]["count"].get<int>() >= 3;
+      return head.contains("measure") && head["measure"]["traces"][0]["mode"] == mode && head["measure"]["traces"][0]["count"].get<int>() >= 3;
     };
   };
   EXPECT_TRUE(wait_frame(*manager, first, held("max_hold")).has_value());
@@ -2006,7 +2010,7 @@ TEST_F(Server, TwoClientsKeepTheirOwnLayer2Settings) {
   EXPECT_TRUE(counts_anew_after_a_reset(*manager, first, device));
   auto const kept = wait_frame(*manager, second, [](nlohmann::json const &head) { return head.contains("measure"); });
   ASSERT_TRUE(kept.has_value());
-  EXPECT_GE((*kept)["measure"]["count"].get<int>(), 3);
+  EXPECT_GE((*kept)["measure"]["traces"][0]["count"].get<int>(), 3);
 
   manager->request(second, request(73, "device.unwatch", {{"device", device}}));
   ASSERT_TRUE(wait_answer(*manager, second, 73).has_value());
@@ -2122,8 +2126,8 @@ TEST_F(Server, MeasureSetCarriesThePerTraceHeader) {
       nlohmann::json::array({{{"id", 1}, {"mode", "max_hold"}}, {{"id", 2}, {"source", "trace[1]"}, {"mode", "average"}, {"count", 4}}});
   manager->request(client, request(92, "measure.set", {{"device", device}, {"stream", "spectrum"}, {"traces", traces}}));
   ASSERT_TRUE(wait_answer(*manager, client, 92).has_value());
-  auto const header =
-      wait_frame(*manager, client, [](nlohmann::json const &head) { return head.contains("measure") && head["measure"]["count"].get<int>() >= 4; });
+  auto const header = wait_frame(
+      *manager, client, [](nlohmann::json const &head) { return head.contains("measure") && head["measure"]["traces"][0]["count"].get<int>() >= 4; });
   ASSERT_TRUE(header.has_value());
   auto const &measure = (*header)["measure"];
   ASSERT_TRUE(measure.contains("traces"));
@@ -2136,33 +2140,29 @@ TEST_F(Server, MeasureSetCarriesThePerTraceHeader) {
   EXPECT_EQ(measure["traces"][1]["source"], "trace[1]");
   EXPECT_EQ(measure["traces"][1]["mode"], "average");
   EXPECT_EQ(measure["traces"][1]["average_count"], 4);
-  // The top-level fields mirror the lowest-numbered entry.
-  EXPECT_EQ(measure["trace_mode"], "max_hold");
-  EXPECT_EQ(measure["average_count"], 10);
-  EXPECT_EQ(measure["count"], measure["traces"][0]["count"]);
-  EXPECT_EQ(measure["sweeps"], measure["traces"][0]["sweeps"]);
   ASSERT_EQ((*header)["channels"].size(), 2U);
   EXPECT_EQ((*header)["channels"][0]["id"], "trace[1]");
   EXPECT_EQ((*header)["channels"][1]["id"], "trace[1]");
 }
 
-TEST_F(Server, MeasureSetWithoutTracesTakesTraceOneFromTheLegacyFields) {
+TEST_F(Server, MeasureSetWithOneTraceLeavesTheOthersBlank) {
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
   watch(client, device);
-  manager->request(client, request(93, "measure.set", {{"device", device}, {"stream", "spectrum"}, {"traces", nlohmann::json::array({{{"id", 1}, {"mode", "average"}, {"count", 3}}})}}));
+  manager->request(
+      client,
+      request(93, "measure.set",
+              {{"device", device}, {"stream", "spectrum"}, {"traces", nlohmann::json::array({{{"id", 1}, {"mode", "average"}, {"count", 3}}})}}));
   ASSERT_TRUE(wait_answer(*manager, client, 93).has_value());
-  auto const header =
-      wait_frame(*manager, client, [](nlohmann::json const &head) { return head.contains("measure") && head["measure"]["count"].get<int>() >= 3; });
+  auto const header = wait_frame(
+      *manager, client, [](nlohmann::json const &head) { return head.contains("measure") && head["measure"]["traces"][0]["count"].get<int>() >= 3; });
   ASSERT_TRUE(header.has_value());
   auto const &measure = (*header)["measure"];
   ASSERT_EQ(measure["traces"].size(), 1U); // the other traces stay blank
   EXPECT_EQ(measure["traces"][0]["id"], 1);
   EXPECT_EQ(measure["traces"][0]["mode"], "average");
   EXPECT_EQ(measure["traces"][0]["average_count"], 3);
-  EXPECT_EQ(measure["trace_mode"], "average");
-  EXPECT_EQ(measure["average_count"], 3);
 }
 
 TEST_F(Server, MeasureSetRefusesTracesSettings) {
@@ -2214,7 +2214,7 @@ TEST_F(Server, MeasureStoreFromATraceRecordsItsMode) {
                            {{"device", device}, {"stream", "spectrum"}, {"traces", nlohmann::json::array({{{"id", 2}, {"mode", "max_hold"}}})}}));
   ASSERT_TRUE(wait_answer(*manager, client, 94).has_value());
   ASSERT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &head) {
-                return head.contains("measure") && head["measure"]["count"].get<int>() >= 3;
+                return head.contains("measure") && head["measure"]["traces"][0]["count"].get<int>() >= 3;
               }).has_value());
   std::vector<std::pair<std::uint32_t, std::string>> const refusals{
       {13, "trace is not within 1-12"}, {1, "trace 1 is blank"}, {3, "trace 3 is blank"}};
@@ -2380,7 +2380,7 @@ TEST_F(Server, MeasureLoadFitsAProcessedFrameByChannelId) {
   manager->request(client, request(120, "measure.set", {{"device", device}, {"stream", "spectrum"}, {"traces", traces}}));
   ASSERT_TRUE(wait_answer(*manager, client, 120).has_value());
   ASSERT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &head) {
-                return head.contains("measure") && head["measure"]["count"].get<int>() >= 3;
+                return head.contains("measure") && head["measure"]["traces"][0]["count"].get<int>() >= 3;
               }).has_value());
   manager->request(client, request(121, "measure.store", {{"device", device}, {"stream", "spectrum"}}));
   auto const stored = wait_answer(*manager, client, 121);
@@ -2728,11 +2728,13 @@ TEST_F(Server, MeasureHeaderNamesTheDeviceTraceModeOnceItIsNotClearWrite) {
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
   watch(client, device);
-  manager->request(client,
-                   request(120, "measure.set", {{"device", device}, {"stream", "spectrum"}, {"traces", nlohmann::json::array({{{"id", 1}, {"mode", "average"}, {"count", 4}}})}}));
+  manager->request(
+      client,
+      request(120, "measure.set",
+              {{"device", device}, {"stream", "spectrum"}, {"traces", nlohmann::json::array({{{"id", 1}, {"mode", "average"}, {"count", 4}}})}}));
   ASSERT_TRUE(wait_answer(*manager, client, 120).has_value());
-  auto const clear =
-      wait_frame(*manager, client, [](nlohmann::json const &head) { return head.contains("measure") && head["measure"]["count"].get<int>() >= 2; });
+  auto const clear = wait_frame(
+      *manager, client, [](nlohmann::json const &head) { return head.contains("measure") && head["measure"]["traces"][0]["count"].get<int>() >= 2; });
   ASSERT_TRUE(clear.has_value());
   EXPECT_FALSE((*clear)["measure"].contains("device_trace_mode"));
 
@@ -2750,18 +2752,22 @@ TEST_F(Server, ASecondMeasureSetReplacesTheSettingsOfTheSameStream) {
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
   watch(client, device);
-  manager->request(client,
-                   request(130, "measure.set", {{"device", device}, {"stream", "spectrum"}, {"traces", nlohmann::json::array({{{"id", 1}, {"mode", "average"}, {"count", 4}}})}}));
+  manager->request(
+      client,
+      request(130, "measure.set",
+              {{"device", device}, {"stream", "spectrum"}, {"traces", nlohmann::json::array({{{"id", 1}, {"mode", "average"}, {"count", 4}}})}}));
   ASSERT_TRUE(wait_answer(*manager, client, 130).has_value());
   ASSERT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &head) {
-                return head.contains("measure") && head["measure"]["average_count"] == 4;
+                return head.contains("measure") && head["measure"]["traces"][0]["average_count"] == 4;
               }).has_value());
 
-  manager->request(client,
-                   request(131, "measure.set", {{"device", device}, {"stream", "spectrum"}, {"traces", nlohmann::json::array({{{"id", 1}, {"mode", "average"}, {"count", 2}}})}}));
+  manager->request(
+      client,
+      request(131, "measure.set",
+              {{"device", device}, {"stream", "spectrum"}, {"traces", nlohmann::json::array({{{"id", 1}, {"mode", "average"}, {"count", 2}}})}}));
   ASSERT_TRUE(wait_answer(*manager, client, 131).has_value());
   EXPECT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &head) {
-                return head.contains("measure") && head["measure"]["average_count"] == 2;
+                return head.contains("measure") && head["measure"]["traces"][0]["average_count"] == 2;
               }).has_value());
 }
 
@@ -2821,7 +2827,7 @@ TEST(ServerLogging, FrameStatisticsAreLoggedForAWatchedDevice) {
   DeviceManager manager{
       std::vector<std::filesystem::path>{RFBENCH_UT_SERVER_PLUGINS}, std::vector<std::string>{}, {}, {}, std::chrono::milliseconds(200)};
   ClientId const client = manager.connect();
-  manager.request(client, {{"id", 1}, {"method", "hello"}, {"params", {{"client", "test"}, {"protocol", 2}}}});
+  manager.request(client, {{"id", 1}, {"method", "hello"}, {"params", {{"protocol", 2}}}});
   ASSERT_TRUE(wait_answer(manager, client, 1).has_value());
   manager.request(client, {{"id", 2}, {"method", "device.open"}, {"params", {{"address", "sim:analyzer?speed=1000"}}}});
   auto const opened = wait_answer(manager, client, 2);
@@ -4412,7 +4418,7 @@ protected:
     EXPECT_TRUE(answer.contains("result")) << answer.dump();
     auto const header = wait_frame_header(*manager, client, [&id](nlohmann::json const &head) {
       return head.contains("measure") && head["measure"].contains("measurement") && head["measure"]["measurement"]["id"] == id &&
-             head["measure"].value("count", 0) >= 10;
+             head["measure"]["traces"][0].value("count", 0) >= 10;
     });
     EXPECT_TRUE(header.has_value()) << id;
     seen.insert(id);

@@ -445,7 +445,7 @@ Answer DeviceManager::Impl::autoset_start(ClientId const &client, std::shared_pt
   auto const &schema = entry->cache.schema;
   auto sweeper = Sweeper::of(schema);
   auto const streams = swept_streams(schema);
-  if(streams.empty()) {
+  if(!sweeper || streams.empty()) {
     return refused("unsupported", entry->id + " has no swept spectrum with a start and a stop it can set");
   }
   auto run = new_job(client, entry);

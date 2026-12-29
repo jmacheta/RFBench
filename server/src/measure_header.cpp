@@ -65,8 +65,12 @@ nlohmann::json row_json(measure::Row const &row) {
   return out;
 }
 
+nlohmann::json state_json(std::optional<measure::LineState> state) {
+  return state ? nlohmann::json(std::string{measure::line_state_name(*state)}) : nlohmann::json{};
+}
+
 void put_state(nlohmann::json &piece, std::optional<measure::LineState> state, std::optional<double> margin) {
-  piece["state"] = state ? nlohmann::json(std::string{measure::line_state_name(*state)}) : nlohmann::json{};
+  piece["state"] = state_json(state);
   piece["margin"] = margin ? json_number(*margin) : nlohmann::json{};
 }
 
@@ -84,7 +88,7 @@ nlohmann::json art_json(measure::Art const &art) {
   }
   for(auto const &limit : art.limits) {
     nlohmann::json piece{{"from", limit.from}, {"to", limit.to}, {"y", json_number(limit.y)}, {"y2", json_number(limit.y2)}};
-    put_state(piece, limit.state, limit.margin);
+    piece["state"] = state_json(limit.state);
     out["limits"].push_back(std::move(piece));
   }
   for(auto const &mark : art.marks) {
@@ -349,7 +353,7 @@ void add_correction(measure::Settings const &settings, std::vector<std::string> 
   measure["deembed"] = nlohmann::json{{"warnings", warnings}};
 }
 
-/** {"measure": {...}}: one entry per non-blank trace; the top-level fields mirror the lowest-numbered one. */
+/** {"measure": {...}}: one entry per non-blank trace. */
 nlohmann::json measure_header(measure::Result const &result) {
   nlohmann::json markers = nlohmann::json::array();
   for(auto const &readout : result.markers) {
@@ -365,13 +369,6 @@ nlohmann::json measure_header(measure::Result const &result) {
     traces.push_back(std::move(trace));
   }
   nlohmann::json body{{"traces", std::move(traces)}, {"markers", std::move(markers)}};
-  if(!result.traces.empty()) {
-    auto const &first = result.traces.front();
-    body["trace_mode"] = mode_name(first.mode);
-    body["average_count"] = first.average_count;
-    body["count"] = first.count;
-    body["sweeps"] = first.sweeps;
-  }
   if(!result.device_trace_mode.empty()) {
     body["device_trace_mode"] = result.device_trace_mode;
   }

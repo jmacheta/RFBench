@@ -107,9 +107,9 @@ Parsed<measure::IqViewSpec> parse_iq_view(Fields const &json) {
     return std::unexpected("iq_view is not an object");
   }
   measure::IqViewSpec spec;
-  for(auto const &[key, out] : {std::pair{"span", &spec.span}, std::pair{"offset", &spec.offset}, std::pair{"bandwidth", &spec.bandwidth},
-                                std::pair{"low_pass", &spec.low_pass}, std::pair{"high_pass", &spec.high_pass},
-                                std::pair{"deemphasis", &spec.deemphasis}}) {
+  for(auto const &[key, out] :
+      {std::pair{"span", &spec.span}, std::pair{"offset", &spec.offset}, std::pair{"bandwidth", &spec.bandwidth},
+       std::pair{"low_pass", &spec.low_pass}, std::pair{"high_pass", &spec.high_pass}, std::pair{"deemphasis", &spec.deemphasis}}) {
     if(!read_number(json, key, *out)) {
       return std::unexpected(std::string{"iq_view."} + key + " is not a number");
     }

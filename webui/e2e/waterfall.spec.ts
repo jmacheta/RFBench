@@ -9,7 +9,7 @@ async function writeSettings(page: Page, device: string, changes: [string, unkno
       new Promise<void>((resolve, reject) => {
         const socket = new WebSocket(`ws://${location.host}/ws`);
         socket.onerror = () => reject(new Error("socket"));
-        socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: "hello", params: { client: "spec", protocol: 2 } }));
+        socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: "hello", params: { protocol: 2 } }));
         socket.onmessage = (event) => {
           const message = JSON.parse(String(event.data));
           if (message.id === 1) {

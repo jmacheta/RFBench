@@ -80,8 +80,6 @@
     "noise"
   ],
   "measure_result": [
-    "average_count",
-    "count",
     "deembed",
     "deembed.warnings",
     "delay",
@@ -141,7 +139,6 @@
     "measurement.art.levels.y",
     "measurement.art.limits",
     "measurement.art.limits.from",
-    "measurement.art.limits.margin",
     "measurement.art.limits.state",
     "measurement.art.limits.to",
     "measurement.art.limits.y",
@@ -190,7 +187,6 @@
     "ripple.tables.passed",
     "ripple.tables.reason",
     "ripple.tables.unit",
-    "sweeps",
     "time_domain",
     "time_domain.channels",
     "time_domain.distance",
@@ -205,7 +201,6 @@
     "time_gate",
     "time_gate.start",
     "time_gate.stop",
-    "trace_mode",
     "traces",
     "traces.average_count",
     "traces.count",

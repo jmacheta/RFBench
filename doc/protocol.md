@@ -24,8 +24,8 @@ call was not carried out. A write the device refused is not an error: it is a re
 ## A first session
 
 ```text
-> {"id":1,"method":"hello","params":{"client":"script","protocol":2}}
-< {"id":1,"result":{"server":"rfbench <version>","protocol":2,"client":"c1","run":"<id>","plugins":["sim", ...]}}
+> {"id":1,"method":"hello","params":{"protocol":2}}
+< {"id":1,"result":{"server":"rfbench <version>","protocol":2,"run":"<id>"}}
 > {"id":2,"method":"device.open","params":{"address":"sim:analyzer"}}
 < {"id":2,"result":{"device":"sim_sim-1"}}
 > {"id":3,"method":"device.watch","params":{"device":"sim_sim-1"}}
@@ -59,7 +59,7 @@ after closing and reopening.
 
 | Method | Params | Result |
 | --- | --- | --- |
-| `hello` | `{"client", "protocol": 2}` | `{"server", "protocol", "client", "run", "plugins"}`; `run` changes on every server start |
+| `hello` | `{"protocol": 2}` | `{"server", "protocol", "run"}`; `run` changes on every server start |
 | `devices.discover` | `{"local": bool}` optional | `{"devices": [{"address", "label", "serial", "in_use", "open", "role"?}]}`; `local`: without other servers' devices |
 | `devices.list` | | `{"devices": [{"device", "address", "label", "serial"}]}`: the open ones |
 | `device.open` | `{"address"}` | `{"device"}` |

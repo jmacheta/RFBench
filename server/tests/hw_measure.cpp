@@ -118,7 +118,7 @@ protected:
     }
     manager = std::make_unique<DeviceManager>(std::vector<std::filesystem::path>{RFBENCH_HW_MEASURE_PLUGINS}, std::vector<std::string>{});
     client = manager->connect();
-    manager->request(client, request(1, "hello", {{"client", "test"}, {"protocol", 2}}));
+    manager->request(client, request(1, "hello", {{"protocol", 2}}));
     ASSERT_TRUE(wait_answer(*manager, client, 1).has_value());
     manager->request(client, request(2, "devices.discover"));
     auto const found = wait_answer(*manager, client, 2);
@@ -228,7 +228,7 @@ protected:
     }
     manager = std::make_unique<DeviceManager>(std::vector<std::filesystem::path>{RFBENCH_HW_MEASURE_PLUGINS}, std::vector<std::string>{});
     client = manager->connect();
-    call("hello", {{"client", "test"}, {"protocol", 2}});
+    call("hello", {{"protocol", 2}});
     for(auto const &entry : call("devices.discover").value("devices", nlohmann::json::array())) {
       auto const address = entry.value("address", std::string{});
       if(address.starts_with("librevna:")) {
@@ -459,7 +459,7 @@ protected:
     manager = std::make_unique<DeviceManager>(std::vector<std::filesystem::path>{RFBENCH_HW_MEASURE_PLUGINS},
                                               std::vector<std::string>{"fsh:" + std::string{host}});
     client = manager->connect();
-    manager->request(client, request(1, "hello", {{"client", "test"}, {"protocol", 2}}));
+    manager->request(client, request(1, "hello", {{"protocol", 2}}));
     ASSERT_TRUE(wait_answer(*manager, client, 1).has_value());
     manager->request(client, request(2, "device.open", {{"address", "fsh:" + std::string{host}}}));
     auto const opened = wait_answer(*manager, client, 2);
@@ -644,7 +644,7 @@ protected:
     setenv("XDG_DATA_HOME", data.string().c_str(), 1); // NOLINT(concurrency-mt-unsafe): no other thread runs yet
     manager = std::make_unique<DeviceManager>(std::vector<std::filesystem::path>{RFBENCH_HW_MEASURE_PLUGINS}, std::vector<std::string>{});
     client = manager->connect();
-    call("hello", {{"client", "test"}, {"protocol", 2}});
+    call("hello", {{"protocol", 2}});
     std::string sdr_address;
     std::string generator_address;
     for(auto const &entry : call("devices.discover").value("devices", nlohmann::json::array())) {

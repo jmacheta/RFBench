@@ -74,7 +74,7 @@ function entry(patch: Partial<TraceEntry>): TraceEntry {
 }
 
 function header(patch: Partial<MeasureHeader>): MeasureHeader {
-  return { traces: [entry({})], trace_mode: "average", average_count: 10, count: 1, sweeps: 1, markers: [], ...patch };
+  return { traces: [entry({})], markers: [], ...patch };
 }
 
 function withChannels(session: DeviceSession, channels = ["trace[1]", "trace[2]"]): DeviceSession {

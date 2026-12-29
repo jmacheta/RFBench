@@ -392,10 +392,6 @@ export type ChannelArrays = ((number | string)[] | null)[];
 
 export interface MeasureHeader {
   traces: TraceEntry[]; // one per non-blank trace, in trace-number order — the frame's per-trace channels
-  trace_mode?: TraceMode; // the mirror of the lowest-numbered entry, absent when it has none
-  average_count?: number;
-  count?: number;
-  sweeps?: number;
   device_trace_mode?: string;
   markers: Readout[];
   measurement?: Measurement | null;

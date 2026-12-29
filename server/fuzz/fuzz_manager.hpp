@@ -35,7 +35,7 @@ inline std::unique_ptr<DeviceManager> make_manager() {
 
 inline ClientId hello(DeviceManager &manager) {
   ClientId client = manager.connect();
-  manager.request(client, nlohmann::json{{"id", 0}, {"method", "hello"}, {"params", {{"client", "fuzz"}, {"protocol", 2}}}});
+  manager.request(client, nlohmann::json{{"id", 0}, {"method", "hello"}, {"params", {{"protocol", 2}}}});
   return client;
 }
 

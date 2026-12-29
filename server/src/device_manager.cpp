@@ -399,7 +399,7 @@ std::expected<std::shared_ptr<DeviceManager::Impl::DeviceEntry>, Refusal> Device
   return found->second;
 }
 
-// hello: the first request of a connection; it answers with the client id, the protocol and the loaded plugins.
+// hello: the first request of a connection; it answers with the protocol and the server's run.
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): id and params are different protocol fields; a wrapper type adds noise
 void DeviceManager::Impl::do_hello(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, nlohmann::json const &params,
                                    RequestLog const &log) {
@@ -415,14 +415,7 @@ void DeviceManager::Impl::do_hello(ClientId const &client, std::weak_ptr<Client>
       found->second->greeted = true;
     }
   }
-  nlohmann::json names = nlohmann::json::array();
-  for(std::string const &name : plugin_order) {
-    names.push_back(name);
-  }
-  reply(who, id,
-        nlohmann::json{
-            {"server", std::string("rfbench ") + RFBENCH_VERSION}, {"protocol", 2}, {"client", client}, {"run", run}, {"plugins", std::move(names)}},
-        log);
+  reply(who, id, nlohmann::json{{"server", std::string("rfbench ") + RFBENCH_VERSION}, {"protocol", 2}, {"run", run}}, log);
 }
 
 void DeviceManager::Impl::disconnect(ClientId const &client) {

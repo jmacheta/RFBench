@@ -32,7 +32,7 @@ test.afterEach(async ({ page }) => {
 });
 
 interface Received {
-  header: { sequence: number; x: { start: number; stop: number; count: number }; measure?: { count: number } };
+  header: { sequence: number; x: { start: number; stop: number; count: number }; measure?: { traces: { count: number }[] } };
   values: number[];
 }
 
@@ -49,7 +49,7 @@ async function receive(page: Page, device: string, settings: Record<string, unkn
         socket.binaryType = "arraybuffer";
         const got: Received[] = [];
         socket.onerror = () => reject(new Error("socket"));
-        socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: "hello", params: { client: "spec", protocol: 2 } }));
+        socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: "hello", params: { protocol: 2 } }));
         socket.onmessage = (event) => {
           if (typeof event.data === "string") {
             const message = JSON.parse(event.data);
@@ -141,7 +141,7 @@ async function holdBesidePlain(page: Page, device: string, count: number): Promi
           const socket = new WebSocket(`ws://${location.host}/ws`);
           socket.binaryType = "arraybuffer";
           socket.onerror = () => reject(new Error("socket"));
-          socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: "hello", params: { client: "spec", protocol: 2 } }));
+          socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: "hello", params: { protocol: 2 } }));
           socket.onmessage = (event) => {
             if (typeof event.data !== "string") {
               onFrame(decode(event.data as ArrayBuffer));
@@ -162,10 +162,10 @@ async function holdBesidePlain(page: Page, device: string, count: number): Promi
           if (measure === undefined) {
             return;
           }
-          if (measure.count === 1) {
+          if (measure.traces[0].count === 1) {
             first = frame.header.sequence;
           }
-          if (first > 0 && measure.count >= count) {
+          if (first > 0 && measure.traces[0].count >= count) {
             plainSocket.close();
             holdSocket.close();
             resolve({ hold: frame, plain: plain.filter((candidate) => candidate.header.sequence >= first && candidate.header.sequence <= frame.header.sequence) });
@@ -181,7 +181,7 @@ const sweepOf = async (page: Page): Promise<number> => Number(/sweep (\d+)/.exec
 test("the average narrows the noise spread and max hold stays at or above every frame it held", async ({ page }) => {
   const device = await openMeasure(page);
   const [raw] = await receive(page, device, null, "h.measure === undefined", 1);
-  const [averaged] = await receive(page, device, { traces: [{ id: 1, mode: "average", count: 20 }] }, "h.measure !== undefined && h.measure.count >= 20", 1);
+  const [averaged] = await receive(page, device, { traces: [{ id: 1, mode: "average", count: 20 }] }, "h.measure !== undefined && h.measure.traces[0].count >= 20", 1);
   expect(noiseSpread(averaged)).toBeLessThan(noiseSpread(raw) / 2);
 
   const { hold, plain } = await holdBesidePlain(page, device, 10);
