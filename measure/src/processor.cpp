@@ -301,8 +301,9 @@ bool corrects_differently(Settings const &held, Settings const &next) {
     return out;
   };
   auto const extension = [](ExtensionSpec const &spec) { return spec.on ? spec : ExtensionSpec{}; };
-  return factors(held.transducers) != factors(next.transducers) || fixtures(held.fixtures) != fixtures(next.fixtures) ||
-         extension(held.extension) != extension(next.extension) || held.reference_ohm != next.reference_ohm;
+  return held.level_offset != next.level_offset || factors(held.transducers) != factors(next.transducers) ||
+         fixtures(held.fixtures) != fixtures(next.fixtures) || extension(held.extension) != extension(next.extension) ||
+         held.reference_ohm != next.reference_ohm;
 }
 
 } // namespace
@@ -367,6 +368,9 @@ void Processor::configure(Settings settings) {
       }
     }
   }
+  if(settings.measurement != current.measurement || settings.excursion != current.excursion || corrects_differently(current, settings)) {
+    measured.reset();
+  }
   std::vector<std::optional<double>> kept(settings.markers.size());
   for(auto [index, marker] : enumerate(settings.markers)) {
     if(auto const old = std::ranges::find(current.markers, marker); old != current.markers.end()) {
@@ -377,7 +381,10 @@ void Processor::configure(Settings settings) {
   pinned = std::move(kept);
 }
 
-void Processor::reset() { states = {}; }
+void Processor::reset() {
+  states = {};
+  measured.reset();
+}
 
 bool Processor::advance(TraceState &state, device::Frame const &frame, device::Channel const &source, device::Values const &provenance) {
   if(state.count == 0 || !same_axis(state.held_x, frame.x) || source.id != state.held_source || source.unit != state.held_unit ||
@@ -414,9 +421,9 @@ std::optional<Result> Processor::process(std::shared_ptr<device::Frame const> co
   }
   if(raw->swept.has_value()) {
     // The averages and holds count only whole sweeps.
-    auto kept = std::tuple{states, pinned, processed, processed_places};
+    auto kept = std::tuple{states, pinned, processed, processed_places, measured};
     auto result = evaluate(raw, schema, memory);
-    std::tie(states, pinned, processed, processed_places) = std::move(kept);
+    std::tie(states, pinned, processed, processed_places, measured) = std::move(kept);
     return result;
   }
   return evaluate(raw, schema, memory);
@@ -590,11 +597,13 @@ void Processor::smooth(Result &result, Positions const &positions) const {
   result.frame = std::move(smoothed);
 }
 
-void Processor::measure_frame(Result &result, device::Schema const &schema) const {
+void Processor::measure_frame(Result &result, device::Schema const &schema) {
   // The measurement reads the channels before the trace math.
   if(current.measurement.has_value()) {
     TraceMode const mode = result.traces.empty() ? TraceMode::clear_write : result.traces.front().mode;
-    result.measurement = evaluate_measurement(*result.frame, schema, *current.measurement, mode, current.excursion);
+    result.measurement =
+        evaluate_measurement(*result.frame, schema, *current.measurement, mode, current.excursion, measured.has_value() ? &*measured : nullptr);
+    measured = result.measurement;
   }
 }
 

@@ -44,6 +44,7 @@ struct Settings {
   bool stop_on_fail = false;                                 // a failing frame stops the device's continuous run
   std::optional<TimeDomainSpec> time_domain = std::nullopt;  // the time domain transform; nullopt: off
   std::vector<TransducerSpec> transducers = {};              // the transducer chain, up to 8 factors
+  double level_offset = 0;                                   // dB added to every level, with the chain
   std::optional<SpectrumSpec> spectrum = std::nullopt;       // a computed spectrum stream's settings; nullopt: the defaults
   std::optional<IqViewSpec> iq_view = std::nullopt;          // a computed IQ view stream's settings; nullopt: the defaults
   ExtensionSpec extension = {};                              // the port extension of an S-parameter stream
@@ -146,11 +147,13 @@ struct InputWarning {
  * @param spec the measurement, already checked
  * @param mode the layer-2 trace mode of the trace whose channel is the frame's first
  * @param excursion the stream's peak excursion, dB, for the peak table
+ * @param previous the same measurement's result on the frame before: what it showed stays until it is clearly gone;
+ * nullptr: none
  *
  * @return the result, carrying the warnings when the frame gives none
  */
 [[nodiscard]] MeasurementResult evaluate_measurement(device::Frame const &frame, device::Schema const &schema, MeasurementSpec const &spec,
-                                                     TraceMode mode, double excursion);
+                                                     TraceMode mode, double excursion, MeasurementResult const *previous = nullptr);
 
 [[nodiscard]] std::optional<std::string> check(Settings const &settings, std::vector<device::Id> const &channels,
                                                std::optional<std::pair<double, double>> const &window = std::nullopt);
@@ -215,8 +218,8 @@ public:
                                               std::uint64_t settings_sequence, Memory const *memory = nullptr);
 
   /**
-   * Applies the stream's corrections to a frame, as process() does before anything else: the transducer chain, or the
-   * port extension, the fixtures and the reference impedance.
+   * Applies the stream's corrections to a frame, as process() does before anything else: the transducer chain and the level
+   * offset, or the port extension, the fixtures and the reference impedance.
    *
    * @param raw the device's frame
    * @param schema the device's schema
@@ -227,7 +230,7 @@ public:
     if(current.extension.on || !current.fixtures.empty() || current.reference_ohm != device_ohm) {
       return apply_deembed(raw, schema, current.extension, current.fixtures, current.reference_ohm);
     }
-    return apply_transducers(raw, schema, current.transducers, &transducer_sum);
+    return apply_transducers(raw, schema, current.transducers, &transducer_sum, current.level_offset);
   }
 
   /**
@@ -324,7 +327,7 @@ private:
    * @param result the result so far, its frame the processed frame
    * @param schema the device's schema, for the tags of the provenance
    */
-  void measure_frame(Result &result, device::Schema const &schema) const;
+  void measure_frame(Result &result, device::Schema const &schema);
 
   /**
    * Each trace's math against another trace or a memory, then its offset.
@@ -386,6 +389,7 @@ private:
   TransducerSum transducer_sum;
   std::vector<std::optional<double>> pinned; // per marker: the x a marker that does not track stays at, once found
   std::array<TraceState, trace_limit> states;
+  std::optional<MeasurementResult> measured;      // of the frame before
   std::shared_ptr<device::Frame const> processed; // the last frame delivered for the client, before the math
   Positions processed_places;
 };

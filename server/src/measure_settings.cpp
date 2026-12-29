@@ -513,6 +513,9 @@ Parsed<measure::Settings> parse_settings(Fields const &params, std::vector<devic
                           if(!read_bool(params, "stop_on_fail", settings.stop_on_fail)) {
                             return std::unexpected("stop_on_fail is not a boolean");
                           }
+                          if(!read_number(params, "level_offset", settings.level_offset)) {
+                            return std::unexpected("level_offset is not a number");
+                          }
                           if(!read_number(params, "reference_ohm", settings.reference_ohm)) {
                             return std::unexpected("reference_ohm is not a number");
                           }

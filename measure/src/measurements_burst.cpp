@@ -217,6 +217,7 @@ void run_burst(MeasurementResult &out, Prepared const &prepared, Provenance cons
   double off_power = split.off_sum / static_cast<double>(split.off_points.size());
   std::size_t off_adj_count = 0;
   double width = 0;
+  MeasurementResult const before = out; // a refusal shows no edge of what is no burst
   if(!split.complete.empty()) {
     auto const [first, last] = split.complete.front();
     std::size_t const gap_start = split.complete_at.front() > 0 ? split.periods[split.complete_at.front() - 1].second + 1 : 0;
@@ -235,6 +236,7 @@ void run_burst(MeasurementResult &out, Prepared const &prepared, Provenance cons
   }
   // Less than `db` above the off level is a reason, never bursts of noise.
   if(split.on_sum / static_cast<double>(split.on_count) < off_power * std::pow(10.0, spec.db / 10.0)) {
+    out = before;
     out.warnings.emplace_back("no burst above the threshold");
     return;
   }

@@ -8,6 +8,7 @@
 #include <set>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "rfbench/measure/measure.hpp"
@@ -68,7 +69,9 @@ std::optional<std::pair<double, double>> reference_shifts(LimitSpec const &line,
       reason = "no reference level in the provenance";
       return std::nullopt;
     }
-    return std::pair{0.0, level.value()};
+    auto const *const stored = device::find_value(frame.provenance, "level_offset");
+    auto const *const offset = stored != nullptr ? std::get_if<double>(stored) : nullptr;
+    return std::pair{0.0, level.value() + (offset != nullptr ? *offset : 0.0)};
   }
   auto const found = std::ranges::find_if(markers, [&line](Readout const &readout) { return readout.id == line.reference; });
   if(found == markers.end() || !found->found) {

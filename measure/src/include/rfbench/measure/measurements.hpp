@@ -131,6 +131,7 @@ struct HarmonicResult {
   std::uint32_t n = 0;
   std::optional<double> x = std::nullopt;     // the point the level was read at; nullopt: outside the span
   std::optional<double> level = std::nullopt; // against the fundamental, dBc; nullopt: outside the span
+  bool at_most = false;                       // it does not stand out of the noise: an upper bound
   std::string reason = {};                    // "outside span" when it was not searched, "" otherwise
 
   /**
@@ -148,6 +149,7 @@ struct ToiSide {
   std::optional<double> x = std::nullopt;     // the point the product was read at; nullopt: outside the span
   std::optional<double> power = std::nullopt; // the product's level, in the channel's unit; nullopt: outside the span
   std::optional<double> toi = std::nullopt;   // the side's third-order intercept, in the channel's unit
+  bool at_least = false;                      // the product is in the noise: power is an upper, toi a lower bound
   std::string reason = {};                    // "outside span" when it was not searched, "" otherwise
 
   /**
@@ -265,6 +267,7 @@ struct MeasurementResult {
   std::optional<double> tone1_power = std::nullopt;   // toi: the first tone's level, in the channel's unit
   std::optional<double> tone2_x = std::nullopt;
   std::optional<double> tone2_power = std::nullopt;
+  bool at_least = false;                           // toi: value is a lower bound, both products are in the noise
   ToiSide im3_lower = {};                          // toi: the lower product 2·f_low − f_high and its TOI
   ToiSide im3_upper = {};                          // toi: the upper product 2·f_high − f_low and its TOI
   std::vector<PeakEntry> peaks = {};               // peak_table: the peaks, highest first

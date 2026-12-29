@@ -18,6 +18,7 @@
 
 #include <gtest/gtest.h>
 
+#include "rfbench/device/helpers.hpp"
 #include "rfbench/measure/measure.hpp"
 #include "rfbench/test_support/latency.hpp"
 
@@ -4575,6 +4576,87 @@ TEST(Transducers, AGapEndsAPeaksSideLikeTheEndOfTheTrace) {
   EXPECT_EQ(result->measurement->warnings.at(0), "points without a value are skipped");
 }
 
+TEST(LevelOffset, MovesEveryLevelInItsUnitAndNamesItself) {
+  Settings settings;
+  settings.level_offset = 20;
+  Processor processor{settings};
+  auto const dbm = processor.process(measured_frame({100, 200}, {-30, -70}), schema(), 1, nullptr);
+  ASSERT_TRUE(dbm.has_value());
+  EXPECT_TRUE(dbm->corrected);
+  EXPECT_FLOAT_EQ(values_of(*dbm)[0], -10);
+  ASSERT_NE(device::find_value(dbm->frame->provenance, "level_offset"), nullptr);
+  EXPECT_EQ(device::find_value(dbm->frame->provenance, "transducers"), nullptr);
+  // 20 dB is a factor of 100 in watts and of 10 in volts.
+  EXPECT_FLOAT_EQ(values_of(*processor.process(frame({1e-3F}, "W", 2), schema(), 1, nullptr))[0], 0.1F);
+  EXPECT_FLOAT_EQ(values_of(*processor.process(frame({1e-3F}, "V", 3), schema(), 1, nullptr))[0], 1e-2F);
+  // A value without a level stays.
+  auto const plain = frame({0.5F}, "%", 4);
+  auto const untouched = processor.process(plain, schema(), 1, nullptr);
+  EXPECT_FALSE(untouched->corrected);
+  EXPECT_EQ(untouched->frame, plain);
+}
+
+TEST(LevelOffset, NeedsNoCenterFrequencyAndAddsToTheChain) {
+  auto zero_span = std::make_shared<Frame>(*frame({-30, -40}));
+  zero_span->x.unit = "s";
+  Settings settings;
+  settings.level_offset = 3;
+  auto const alone = rfbench::measure::apply_transducers(zero_span, schema(), {}, nullptr, 3);
+  EXPECT_TRUE(alone.warnings.empty());
+  EXPECT_FLOAT_EQ(std::get<std::vector<float>>(alone.frame->channels[0].data)[0], -27);
+  settings.transducers = ends_at_1khz();
+  Processor plain{settings};
+  settings.level_offset = 0;
+  Processor without{settings};
+  auto const input = measured_frame({100, 200}, {-30, -70});
+  EXPECT_NEAR(values_of(*plain.process(input, schema(), 1))[0], values_of(*without.process(input, schema(), 1))[0] + 3, 1e-4);
+}
+
+TEST(LevelOffset, AChangeRestartsAHold) {
+  Settings settings = mode(TraceMode::max_hold);
+  Processor processor{settings};
+  std::ignore = processor.process(frame({-30}, "dBm", 1), schema(), 1);
+  settings.level_offset = -10;
+  processor.configure(settings);
+  auto const result = processor.process(frame({-30}, "dBm", 2), schema(), 1);
+  EXPECT_FLOAT_EQ(values_of(*result)[0], -40);
+  EXPECT_EQ(result->traces.at(0).count, 1U);
+}
+
+TEST(LevelOffset, IsWithin200Db) {
+  Settings settings;
+  for(double const inside : {-200.0, 200.0}) {
+    settings.level_offset = inside;
+    EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}), std::nullopt);
+  }
+  for(double const outside : {200.5, std::numeric_limits<double>::quiet_NaN()}) {
+    settings.level_offset = outside;
+    EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}), "level_offset is not within -200-200");
+  }
+}
+
+TEST(LevelOffset, ALineRelativeToTheReferenceLevelMovesWithIt) {
+  device::Schema tags;
+  device::Parameter ref;
+  ref.id = "ref_level";
+  ref.type = device::Type::real;
+  ref.tag = "spectrum.ref_level";
+  tags.parameters = {ref};
+  auto line = limit_line("L1", {{0, -10}, {2, -10}});
+  line.relative = true;
+  line.unit = "dB";
+  line.reference = "ref_level";
+  Settings settings = with_limits({line});
+  settings.level_offset = 20;
+  Processor processor{settings};
+  // The line stands at -30 - 10 + 20 = -20, the trace at -15 after the offset.
+  auto const result = processor.process(frame({-35, -45, -55}, "dBm", 1, 0, 2, {{"ref_level", device::Value{-30.0}}}), tags, 1);
+  auto const *const out = only_line(*result);
+  ASSERT_TRUE(out != nullptr);
+  EXPECT_TRUE(out->evaluated) << out->reason;
+  EXPECT_DOUBLE_EQ(out->worst_margin.value_or(0), -5);
+}
+
 TEST(Transducers, AMeasurementIsRefusedOnlyForAGapItReads) {
   Settings settings;
   settings.transducers = ends_at_1khz();
@@ -5133,6 +5215,8 @@ TEST(Transducers, AGapIsRefusedOnlyInsideTheBandsAMeasurementReads) {
   };
   std::string const refused = "the trace has points without a value";
   EXPECT_EQ(run({.id = "channel_power", .start = 2000, .stop = 2100}).warnings.at(0), refused);
+  auto const figure = run({.id = "noise_figure", .start = 100, .stop = 400}).warnings;
+  EXPECT_FALSE(std::ranges::contains(figure, refused));
   EXPECT_EQ(run({.id = "aclr", .start = 2200, .stop = 2300, .adjacent = {{.offset = 250, .bandwidth = 100}}}).warnings.at(0), refused);
   EXPECT_TRUE(run({.id = "aclr", .start = 200, .stop = 300, .adjacent = {{.offset = 1600, .bandwidth = 100}}}).value.has_value());
   EXPECT_TRUE(run({.id = "aclr", .start = 200, .stop = 300, .adjacent = {{.offset = 1900, .bandwidth = 100}}}).value.has_value());

@@ -497,7 +497,7 @@ After a `measure.*` request that changes what is shown, the last sweep is sent a
 that breaks a rule is refused with `bad_request` (the message says which) and the previous settings stay. Fields are
 optional unless said; ids are unique in their list; `trace_no` is an integer 1–12 (default 1). Older settings objects
 with fewer fields still load (a missing field is its default). Settings that process nothing (only `clear_write`/`blank`
-traces without math or smoothing, no markers, limits, ripple, transducer, port extension, fixture or measurement, time
+traces without math or smoothing, no markers, limits, ripple, transducer, level offset, port extension, fixture or measurement, time
 domain `off`, default delay aperture) end the processing: the client gets the device's frames again.
 
 | Field | Value |
@@ -514,6 +514,7 @@ domain `off`, default delay aperture) end the processing: the client gets the de
 | `delay_aperture_unit` | `pts` (default: points either side; an integer ≥ 1) or `hz` (a span centered on each point, clamped to ±1 point when narrower, refused when wider than the last frame's span) |
 | `stop_on_fail` | boolean, default false: a failing frame writes `spectrum.continuous` `false` (as Stop does), when the parameter is writable and true |
 | `transducers` | [transducer chain](#transducers-port-extension-fixtures), up to 8; not on an S-parameter stream |
+| `level_offset` | dB, -200–200, default 0: added to every level ([transducers](measurement.md#transducers)); not on an S-parameter stream |
 | `port_extension`, `fixtures`, `reference_ohm` | [port extension, fixtures and reference impedance](#transducers-port-extension-fixtures); only on an S-parameter stream |
 | `spectrum` | only on `S.spectrum`; absent or `null`: defaults ([Computed stream settings](#computed-stream-settings)) |
 | `iq_view` | only on `S.time`, `S.constellation`, `S.ccdf`, `S.demod`, `S.audio`; absent or `null`: defaults |
@@ -571,7 +572,7 @@ unknown id or a value outside its rule is refused.
 | `cnr` | `start`, `stop`, `noise_offset`, `noise_bandwidth` > 0 (noise band centre offset from the carrier's centre; must not overlap the carrier) |
 | `harmonics` | `fundamental` (absent: highest point), `count` 2–10 (5), `window` ≥ 0 (0: nearest point) |
 | `toi` | `tone1`, `tone2` (both or neither; absent: the two highest peaks), `window` |
-| `peak_table` | `peaks` 1–100 (10), `threshold` (absent: none) |
+| `peak_table` | `peaks` 1–100 (10), `threshold` (absent: the [noise gate](measurement.md#measurements)) |
 | `burst` | `threshold` (absolute on/off level), else `db` ≥ 0 (3) below the peak |
 | `gate` | `gate_start`, `gate_stop` in s (missing: the whole window) |
 | `am` | none |
@@ -635,6 +636,7 @@ A frame the transform cannot carry is not a refusal: the result's `reason` says 
   "vna_side" 1 (default) or 2 (the file port facing the VNA), "enabled" (true), "points"}`, `name` unique per port,
   `points` 2–2001 rows `[Hz, re S11, im S11, re S21, im S21, re S12, im S12, re S22, im S22]`, ascending from 0 Hz.
 - `reference_ohm`: Ω, above 0, default 50.
+- While a level offset applies, `measure` has `level_offset` and `provenance` names it.
 - While the chain applies, `measure` has `transducers`: `{"factors": [{"name", "kind"}], "revision", "warnings"}`
   (`revision` changes when kinds or points do, not on a rename; `warnings`: why points have no value). With an extension,
   a fixture or another reference impedance, an S-parameter frame's `measure` has `deembed`: `{"warnings"}`, and `provenance` names what applied
@@ -746,12 +748,12 @@ unwatch or disconnect. Refusals are `bad_request` with the reason.
 | `aclr` | `adjacent`: per pair `offset`, `bandwidth`, `lower_power`, `lower_ratio`, `upper_power`, `upper_ratio` (ratios dBc; absent for a side not wholly in the span) |
 | `obw` | `lower`, `upper`, `centre` (x unit), `offset` (of the centre from the span's centre) |
 | `cnr` | `carrier`, `noise`, `density` (per Hz), `cn0` (dB) |
-| `harmonics` | `fundamental_x`, `harmonics` (`n`, `x`, `level` dBc, `reason` `outside span` or `no value`), `thd_percent`, `thd_db` |
-| `toi` | `tone1_x`, `tone1_power`, `tone2_x`, `tone2_power`, `im3_lower`, `im3_upper` (each `x`, `power`, `toi`, `reason`) |
+| `harmonics` | `fundamental_x`, `harmonics` (`n`, `x`, `level` dBc, `at_most`, `reason` `outside span` or `no value`), `thd_percent`, `thd_db` |
+| `toi` | `tone1_x`, `tone1_power`, `tone2_x`, `tone2_power`, `at_least`, `im3_lower`, `im3_upper` (each `x`, `power`, `toi`, `at_least`, `reason`) |
 | `phase_noise` (`unit` `dBc/Hz`) | `fundamental_x`, `carrier`, `noise_points` (`offset`, `level`, `at_most`, `reason`, `limit`, `margin`, `passed`), `passed`, `worst_margin`, `worst_offset` ([verdict](measurement.md#measurements); `passed` absent: no verdict), `curve` (`x` offset, `y` dBc/Hz), `int_start`, `int_stop`, `jitter_deg`, `jitter_s`, `jitter_at_most` |
 | `sem` (`value` worst margin, dB) | `fundamental_x` (window's middle), `carrier` (reference level), `passed` (absent: no verdict), `segments` (`x`, `level`, `limit`, `margin`, `passed`, `reason`) |
 | `spurious` (`value` worst margin) | `fundamental_x`, `passed`, `found`, `spurs` (`x`, `level`, `limit`, `margin`, `range` from 1, `harmonic`) |
-| `peak_table` | `peaks` (`x`, `y`) |
+| `peak_table` | `peaks` (`x`, `y`), `threshold` |
 | `burst` | `threshold`, `off_level`, `rise_time`, `fall_time`, `width`, `period`, `frequency` (need two bursts), `duty_cycle` (%), `on_periods` (`start`, `end` in s), `rise_points`, `fall_points` (`x`, `level` at 10 % and 90 % of the first burst) |
 | `gate` | `peak`, `min` |
 | `am` | `frequency` (Hz), `vmax`, `vmin` |

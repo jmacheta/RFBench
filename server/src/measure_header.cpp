@@ -61,7 +61,7 @@ nlohmann::json aclr_adjacent_json(measure::MeasurementResult const &measurement)
 nlohmann::json harmonics_json(measure::MeasurementResult const &measurement) {
   nlohmann::json harmonics = nlohmann::json::array();
   for(auto const &harmonic : measurement.harmonics) {
-    nlohmann::json entry{{"n", harmonic.n}, {"reason", harmonic.reason}};
+    nlohmann::json entry{{"n", harmonic.n}, {"reason", harmonic.reason}, {"at_most", harmonic.at_most}};
     if(harmonic.x.has_value()) {
       entry["x"] = harmonic.x.value();
     }
@@ -75,7 +75,7 @@ nlohmann::json harmonics_json(measure::MeasurementResult const &measurement) {
 
 void toi_sides_json(nlohmann::json &out, measure::MeasurementResult const &measurement) {
   for(auto const &[key, side] : {std::pair{"im3_lower", measurement.im3_lower}, std::pair{"im3_upper", measurement.im3_upper}}) {
-    nlohmann::json entry{{"reason", side.reason}};
+    nlohmann::json entry{{"reason", side.reason}, {"at_least", side.at_least}};
     if(side.x.has_value()) {
       entry["x"] = side.x.value();
     }
@@ -194,6 +194,7 @@ nlohmann::json measurement_json(measure::MeasurementResult const &measurement) {
     number("tone1_power", measurement.tone1_power);
     number("tone2_x", measurement.tone2_x);
     number("tone2_power", measurement.tone2_power);
+    out["at_least"] = measurement.at_least;
     toi_sides_json(out, measurement);
   } else if(measurement.id == "peak_table") {
     nlohmann::json peaks = nlohmann::json::array();
@@ -201,6 +202,7 @@ nlohmann::json measurement_json(measure::MeasurementResult const &measurement) {
       peaks.push_back(nlohmann::json{{"x", peak.x}, {"y", peak.y}});
     }
     out["peaks"] = std::move(peaks);
+    number("threshold", measurement.threshold);
   } else if(measurement.id == "burst") {
     number("off_level", measurement.off_level);
     number("threshold", measurement.threshold);
@@ -411,10 +413,15 @@ nlohmann::json channel_arrays(std::vector<std::vector<double>> const &channels) 
   return out;
 }
 
-/** `transducers` of a chain, `deembed` of the port extension, the fixtures and the reference impedance. */
+/** `level_offset`, `transducers` of a chain, `deembed` of the port extension, the fixtures and the reference impedance. */
 void add_correction(measure::Settings const &settings, std::vector<std::string> const &warnings, nlohmann::json &measure) {
+  if(settings.level_offset != 0) {
+    measure["level_offset"] = settings.level_offset;
+  }
   if(!settings.extension.on && settings.fixtures.empty() && settings.reference_ohm == measure::device_ohm) {
-    measure["transducers"] = transducers_json(settings.transducers, warnings);
+    if(!settings.transducers.empty()) {
+      measure["transducers"] = transducers_json(settings.transducers, warnings);
+    }
     return;
   }
   measure["deembed"] = nlohmann::json{{"warnings", warnings}};
@@ -458,6 +465,7 @@ nlohmann::json measure_result_json(measure::Result const &result) {
   // The transducer chain, or with a port extension or a fixture, deembed.
   measure::Settings settings{};
   settings.transducers = {measure::TransducerSpec{}};
+  settings.level_offset = 1;
   add_correction(settings, result.correction_warnings, header["measure"]);
   settings.extension.on = true;
   add_correction(settings, result.correction_warnings, header["measure"]);

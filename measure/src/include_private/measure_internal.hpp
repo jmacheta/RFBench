@@ -333,6 +333,42 @@ struct Prepared {
   [[nodiscard]] bool consistent() const { return level.size() == x.size() && power.size() == x.size() && x_min <= x_max && noise_bandwidth > 0; }
 };
 
+// Levels in dB.
+struct Noise {
+  double floor = 0; // the median
+  double top = 0;   // what noise alone does not reach
+};
+
+// What was there on the frame before stays until it is this far past the threshold it came by, so that no result goes on and off.
+inline constexpr double hold_db = 3;
+
+/** Whether a row of the frame before is at `at`; each of them counts once, for the first that asks. */
+template <typename Row> bool take(std::vector<Row> const &previous, std::vector<bool> &taken, double at, double near) {
+  for(std::size_t index = 0; index < previous.size(); ++index) {
+    if(!taken[index] && std::abs(previous[index].x - at) <= near) {
+      taken[index] = true;
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Rows arrive highest key first; those of the frame before keep their places until one is exceeded by more than hold_db. */
+template <typename Row, typename Key> void keep_order(std::vector<Row> &rows, std::vector<Row> const &previous, double near, Key key) {
+  std::ranges::stable_sort(rows, {}, [&previous, near](Row const &row) {
+    auto const found = std::ranges::find_if(previous, [&row, near](Row const &one) { return std::abs(one.x - row.x) <= near; });
+    return found - previous.begin();
+  });
+  for(std::size_t next = 1; next < rows.size(); ++next) {
+    for(std::size_t place = next; place > 0 && key(rows[place]) > key(rows[place - 1]) + hold_db; --place) {
+      std::swap(rows[place], rows[place - 1]);
+    }
+  }
+}
+
+/** From the median and how far the lower points scatter below it, which signals above do not change. */
+[[nodiscard]] Noise noise_of(std::vector<double> const &levels);
+
 /** The period, repetition frequency and duty cycle need two bursts in the window. */
 void run_burst(MeasurementResult &out, Prepared const &prepared, Provenance const &prov, MeasurementSpec const &spec)
     RFBENCH_PRE(prepared.consistent());
@@ -349,12 +385,12 @@ void run_compression(MeasurementResult &out, device::Frame const &frame, Measure
 void run_cable_loss(MeasurementResult &out, device::Frame const &frame, device::Channel const &channel, MeasurementSpec const &spec);
 
 // They need the RBW; the caller checked that it is there.
-void run_phase_noise(MeasurementResult &out, Prepared const &prepared, Provenance const &prov, TraceMode mode, MeasurementSpec const &spec)
-    RFBENCH_PRE(prepared.consistent());
+void run_phase_noise(MeasurementResult &out, Prepared const &prepared, Provenance const &prov, TraceMode mode, MeasurementSpec const &spec,
+                     MeasurementResult const &previous) RFBENCH_PRE(prepared.consistent());
 void run_sem(MeasurementResult &out, Prepared const &prepared, Provenance const &prov, MeasurementSpec const &spec)
     RFBENCH_PRE(prepared.consistent());
-void run_spurious(MeasurementResult &out, Prepared const &prepared, Provenance const &prov, MeasurementSpec const &spec, double excursion)
-    RFBENCH_PRE(prepared.consistent());
+void run_spurious(MeasurementResult &out, Prepared const &prepared, Provenance const &prov, MeasurementSpec const &spec, double excursion,
+                  MeasurementResult const &previous) RFBENCH_PRE(prepared.consistent());
 
 /** A marker on a memory is evaluated on that slot's frame, the others on the result's. */
 std::vector<Readout> evaluate_on_traces(Result const &result, std::vector<MarkerSpec> const &rules, device::Schema const &schema,

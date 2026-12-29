@@ -11,6 +11,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <numbers>
 #include <optional>
 #include <random>
 #include <set>
@@ -1608,6 +1609,31 @@ TEST_F(Server, ARunningSweepShowsOverTheSweepBeforeIt) {
   EXPECT_NE(next.front(), whole.front());
 }
 
+TEST_F(Server, ALevelOffsetMovesTheTraceAndTheHeaderSaysByHowMuch) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  watch(client, device);
+  auto const set = [&](int id, std::string const &stream, nlohmann::json const &offset) {
+    manager->request(client, request(id, "measure.set", {{"device", device}, {"stream", stream}, {"level_offset", offset}}));
+    return wait_answer(*manager, client, id).value_or(nlohmann::json::object());
+  };
+  ASSERT_TRUE(set(60, "spectrum", 20).contains("result"));
+  auto const header = wait_frame_header(
+      *manager, client, [](nlohmann::json const &head) { return head.contains("measure") && head["measure"].contains("level_offset"); });
+  ASSERT_TRUE(header.has_value());
+  EXPECT_DOUBLE_EQ((*header)["measure"]["level_offset"].get<double>(), 20);
+  EXPECT_FALSE((*header)["measure"].contains("transducers"));
+  EXPECT_DOUBLE_EQ((*header)["provenance"]["level_offset"].get<double>(), 20);
+  EXPECT_EQ(set(61, "spectrum", "20")["error"]["message"], "level_offset is not a number");
+  EXPECT_EQ(set(62, "spectrum", 201)["error"]["message"], "level_offset is not within -200-200");
+  std::string const vna = open_device(client, "sim:vna?speed=1000");
+  manager->request(client, request(63, "measure.set", {{"device", vna}, {"stream", "s_parameters"}, {"level_offset", 3}}));
+  auto const refused = wait_answer(*manager, client, 63);
+  ASSERT_TRUE(refused.has_value());
+  EXPECT_EQ((*refused)["error"]["message"], "level_offset does not apply to an S-parameter stream");
+}
+
 TEST_F(Server, ATransducerCorrectsTheTraceAndTheHeaderNamesTheChain) {
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
@@ -2571,7 +2597,7 @@ TEST_F(Server, MeasureSetParsesTheMeasurementAndCarriesItInTheHeader) {
                                    {{"device", device},
                                     {"stream", "spectrum"},
                                     {"traces", nlohmann::json::array({{{"id", 1}, {"mode", "average"}, {"count", 4}}})},
-                                    {"measurement", nlohmann::json{{"id", "channel_power"}, {"start", 0}, {"stop", 1e9}}}}));
+                                    {"measurement", nlohmann::json{{"id", "channel_power"}, {"start", 99e6}, {"stop", 101e6}}}}));
   ASSERT_TRUE(wait_answer(*manager, client, 142).has_value());
   auto const header =
       wait_frame(*manager, client, [](nlohmann::json const &head) { return head.contains("measure") && head["measure"].contains("measurement"); });
@@ -4087,6 +4113,7 @@ nlohmann::json full_settings() {
     "time_domain": {"mode": "bandpass", "window": "hann", "kaiser_beta": 6, "velocity_factor": 1, "dtf_threshold": -30, "start": 0,
                     "stop": 1, "points": 101, "gate": {"on": true, "start": 0, "stop": 1, "shape": "rect", "type": "bandpass"}},
     "transducers": [{"name": "t", "kind": "loss", "enabled": true, "points": [[1, 1], [2, 1]]}],
+    "level_offset": 1,
     "reference_ohm": 75,
     "port_extension": {"on": true, "ports": [{"delay": 0, "loss": 0, "loss_hz": 1, "dc_loss": 0},
                                             {"delay": 0, "loss": 0, "loss_hz": 1, "dc_loss": 0}]},
@@ -4702,6 +4729,161 @@ TEST(BlockQueue, PastItsBoundTheWaitingBlocksAreDroppedAndTheNextPopSaysSo) {
   EXPECT_TRUE(next->lost);
   queue.push(block(5));
   EXPECT_FALSE(queue.pop(never)->lost);
+}
+
+// One row per measurement, from measure.set to the frame header; the values are what the sim generates.
+class SimMeasurements : public Server {
+protected:
+  void open(std::string const &address) {
+    client = hello();
+    device = open_device(client, address);
+    ASSERT_FALSE(device.empty());
+    watch(client, device);
+  }
+
+  nlohmann::json call(std::string const &method, nlohmann::json params) {
+    int const id = ++next_id;
+    params["device"] = device;
+    manager->request(client, request(id, method, std::move(params)));
+    return wait_answer(*manager, client, id).value_or(nlohmann::json::object());
+  }
+
+  void write(std::vector<std::pair<std::string, nlohmann::json>> const &values) {
+    nlohmann::json changes = nlohmann::json::array();
+    for(auto const &[id, value] : values) {
+      changes.push_back(nlohmann::json::array({id, value}));
+    }
+    auto const answer = call("device.write", {{"changes", std::move(changes)}});
+    ASSERT_TRUE(answer.contains("result")) << answer.dump();
+  }
+
+  double number(std::string const &id) {
+    return call("device.read", {{"ids", {id}}, {"refresh", true}})["result"]["values"].value(id, std::numeric_limits<double>::quiet_NaN());
+  }
+
+  /** The `measure.measurement` of an average of ten sweeps. */
+  nlohmann::json measured(std::string const &stream, nlohmann::json spec) {
+    std::string const id = spec["id"];
+    auto const answer = call("measure.set", {{"stream", stream}, {"traces", {{{"id", 1}, {"mode", "average"}}}}, {"measurement", std::move(spec)}});
+    EXPECT_TRUE(answer.contains("result")) << answer.dump();
+    auto const header = wait_frame_header(*manager, client, [&id](nlohmann::json const &head) {
+      return head.contains("measure") && head["measure"].contains("measurement") && head["measure"]["measurement"]["id"] == id &&
+             head["measure"].value("count", 0) >= 10;
+    });
+    EXPECT_TRUE(header.has_value()) << id;
+    seen.insert(id);
+    return header.has_value() ? (*header)["measure"]["measurement"] : nlohmann::json::object();
+  }
+
+  static double at(nlohmann::json const &object, std::string const &key) { return object.value(key, std::numeric_limits<double>::quiet_NaN()); }
+
+  ClientId client;
+  std::string device;
+  std::set<std::string> seen;
+};
+
+TEST_F(SimMeasurements, EveryMeasurementReadsWhatTheSimGenerates) {
+  // The tone: -40 dBm at 100 MHz, a Gaussian of the RBW's width, whose noise bandwidth is 1.065 RBW.
+  constexpr double tone_dbm = -40;
+  constexpr double enbw = 1.065;
+  open("sim:analyzer?speed=1000");
+
+  write({{"sweep.center", 100e6}, {"sweep.span", 200e3}, {"rbw", 10e3}, {"sweep.points", 1001}, {"detector", "rms"}});
+  double const floor = number("noise_floor"); // dBm in the RBW
+  double const density = floor - (10 * std::log10(10e3 * enbw));
+
+  // The window holds the whole tone.
+  auto power = measured("spectrum", {{"id", "channel_power"}, {"start", 99.95e6}, {"stop", 100.05e6}});
+  EXPECT_NEAR(at(power, "value"), tone_dbm, 0.3);
+  EXPECT_NEAR(at(power, "density"), tone_dbm - 50, 0.3); // over 100 kHz
+
+  // Beside the tone there is noise only: 20 kHz of it.
+  auto const aclr =
+      measured("spectrum", {{"id", "aclr"}, {"start", 99.97e6}, {"stop", 100.03e6}, {"adjacent", {{{"offset", 70e3}, {"bandwidth", 20e3}}}}});
+  EXPECT_NEAR(at(aclr["adjacent"][0], "upper_ratio"), density + (10 * std::log10(20e3)) - tone_dbm, 1);
+  EXPECT_NEAR(at(aclr["adjacent"][0], "lower_ratio"), density + (10 * std::log10(20e3)) - tone_dbm, 1);
+
+  // 99 % of a Gaussian whose -3 dB width is the RBW is 2.19 RBW wide.
+  auto const obw = measured("spectrum", {{"id", "obw"}});
+  EXPECT_NEAR(at(obw, "value"), 21.9e3, 1.5e3);
+  EXPECT_NEAR(at(obw, "centre"), 100e6, 500);
+
+  auto const cnr = measured("spectrum", {{"id", "cnr"}, {"start", 99.97e6}, {"stop", 100.03e6}, {"noise_offset", 70e3}, {"noise_bandwidth", 30e3}});
+  EXPECT_NEAR(at(cnr, "cn0"), tone_dbm - density, 1);
+  EXPECT_NEAR(at(cnr, "value"), tone_dbm - density - (10 * std::log10(60e3)), 1);
+
+  auto const figure = measured("spectrum", {{"id", "noise_figure"}, {"start", 100.04e6}, {"stop", 100.09e6}});
+  EXPECT_NEAR(at(figure, "value"), density + 173.975, 1);
+
+  auto const table = measured("spectrum", {{"id", "peak_table"}});
+  ASSERT_EQ(table["peaks"].size(), 1U) << table.dump(); // nothing but the tone stands out of the noise
+  EXPECT_NEAR(at(table["peaks"][0], "x"), 100e6, 200);
+  EXPECT_NEAR(at(table["peaks"][0], "y"), tone_dbm, 0.3);
+  EXPECT_GT(at(table, "threshold"), floor);
+  EXPECT_LT(at(table, "threshold"), tone_dbm);
+
+  auto const toi = measured("spectrum", {{"id", "toi"}});
+  EXPECT_FALSE(toi.contains("value"));
+  EXPECT_EQ(toi["warnings"].back(), "no two tones above the noise") << toi.dump();
+
+  auto const sem =
+      measured("spectrum", {{"id", "sem"}, {"start", 99.97e6}, {"stop", 100.03e6}, {"segments", {{{"start", 60e3}, {"stop", 90e3}, {"dbc", -30}}}}});
+  EXPECT_NEAR(at(sem["segments"][0], "limit"), tone_dbm - 30, 0.3);
+  EXPECT_NEAR(at(sem["segments"][0], "level"), floor, 2); // the highest of the noise points
+  EXPECT_TRUE(sem.value("passed", false));
+
+  auto const spurious = measured("spectrum", {{"id", "spurious"}, {"ranges", {{{"start", 99.9e6}, {"stop", 100.1e6}, {"limit", -50}}}}});
+  ASSERT_EQ(spurious["spurs"].size(), 1U) << spurious.dump();
+  EXPECT_NEAR(at(spurious["spurs"][0], "margin"), -50 - tone_dbm, 0.3);
+  EXPECT_FALSE(spurious.value("passed", true));
+
+  // No phase noise in the sim: what is read beside the carrier is the noise density.
+  write({{"sweep.span", 1e6}, {"rbw", 1e3}, {"sweep.points", 10001}});
+  auto const phase = measured("spectrum", {{"id", "phase_noise"}, {"offsets", {100e3}}});
+  EXPECT_NEAR(at(phase, "carrier"), tone_dbm, 0.3);
+  EXPECT_NEAR(at(phase["noise_points"][0], "level"), number("noise_floor") - (10 * std::log10(1e3 * enbw)) - tone_dbm, 1);
+  EXPECT_TRUE(phase["noise_points"][0].value("at_most", false));
+
+  write({{"sweep.start", 50e6}, {"sweep.stop", 450e6}, {"rbw", 100e3}});
+  auto const harmonics = measured("spectrum", {{"id", "harmonics"}, {"count", 4}});
+  EXPECT_NEAR(at(harmonics, "value"), tone_dbm, 0.3);
+  EXPECT_NEAR(at(harmonics, "fundamental_x"), 100e6, 40e3);
+  ASSERT_EQ(harmonics["harmonics"].size(), 3U) << harmonics.dump();
+  for(auto const &one : harmonics["harmonics"]) {
+    EXPECT_TRUE(one.value("at_most", false)) << harmonics.dump(); // the tone has none
+  }
+  EXPECT_FALSE(harmonics.contains("thd_percent"));
+
+  // Zero span: the tone's voltage is modulated by 1 + 0.5 cos at 100 Hz.
+  write({{"sweep.center", 100e6}, {"sweep.span", 0}, {"rbw", 100e3}, {"sweep.points", 1001}, {"sweep_time", 0.05}});
+  double const mean = tone_dbm + (10 * std::log10(1.125));
+  auto const gate = measured("spectrum", {{"id", "gate"}});
+  EXPECT_NEAR(at(gate, "value"), mean, 0.3);
+  EXPECT_NEAR(at(gate, "peak"), tone_dbm + (20 * std::log10(1.5)), 0.3);
+  EXPECT_NEAR(at(gate, "min"), tone_dbm + (20 * std::log10(0.5)), 0.3);
+  auto const envelope = measured("spectrum", {{"id", "am"}});
+  EXPECT_NEAR(at(envelope, "value"), 50, 1);
+  EXPECT_NEAR(at(envelope, "frequency"), 100, 1);
+  // Within 3 dB of the peak: 1 + 0.5 cos >= 1.5 / sqrt(2), 46 % of each period.
+  auto const burst = measured("spectrum", {{"id", "burst"}});
+  EXPECT_NEAR(at(burst, "period"), 0.01, 1e-4);
+  EXPECT_NEAR(at(burst, "duty_cycle"), 100 * std::acos((1.5 / std::sqrt(2.0) - 1) / 0.5) / std::numbers::pi, 1);
+
+  // The network analyzer's filter: 12 % wide around 2.45 GHz, nearly total reflection far below it.
+  open("sim:vna?speed=1000");
+  auto const filter = measured("s_parameters", {{"id", "filter"}});
+  EXPECT_EQ(filter.value("shape", ""), "bandpass") << filter.dump();
+  EXPECT_NEAR(at(filter, "centre"), 2.45e9, 30e6);
+  EXPECT_NEAR(at(filter, "value"), 0.135 * 2.45e9, 0.015 * 2.45e9); // 3 dB down is a little wider than the ripple's 12 %
+  EXPECT_LT(at(filter, "loss"), 3);
+  auto const cable = measured("s_parameters", {{"id", "cable_loss"}, {"start", 0.5e9}, {"stop", 1.5e9}});
+  EXPECT_NEAR(at(cable, "value"), 0, 0.1);
+  auto const compression = measured("s_parameters", {{"id", "compression"}});
+  EXPECT_FALSE(compression.contains("value"));
+  EXPECT_EQ(compression["warnings"].back(), "not a power sweep") << compression.dump();
+
+  std::set<std::string> const all{rfbench::measure::measurement_ids.begin(), rfbench::measure::measurement_ids.end()};
+  EXPECT_EQ(seen, all);
 }
 
 } // namespace

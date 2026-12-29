@@ -94,6 +94,22 @@ std::optional<std::pair<double, std::size_t>> mean_power(Prepared const &prepare
   return std::pair{prepared.power[static_cast<std::size_t>(nearest - prepared.x.begin())], std::size_t{1}};
 }
 
+/** nullopt: the offset had no value. */
+std::optional<bool> was_at_most(MeasurementResult const &previous, double offset) {
+  auto const found = std::ranges::find(previous.noise_points, offset, &PhaseNoisePoint::offset);
+  return found != previous.noise_points.end() && found->level.has_value() ? std::optional{found->at_most} : std::nullopt;
+}
+
+/** Within 3 dB of the floor: only an upper bound. `was` on the frame before moves the line 1 dB that way. */
+bool in_floor(double power, double floor, std::optional<bool> was) {
+  constexpr double one_db = 1.26;
+  double slack = 1;
+  if(was.has_value()) {
+    slack = *was ? one_db : 1 / one_db;
+  }
+  return power <= 2 * floor * slack;
+}
+
 struct PhaseNoise {
   Prepared const *prepared = nullptr;
   Carrier carrier;
@@ -133,7 +149,7 @@ double floor_of(Prepared const &prepared) {
 
 double spacing_of(Prepared const &prepared) { return (prepared.x_max - prepared.x_min) / static_cast<double>(prepared.x.size() - 1); }
 
-void integrate_jitter(MeasurementResult &out, PhaseNoise const &noise, MeasurementSpec const &spec, double rbw) {
+void integrate_jitter(MeasurementResult &out, PhaseNoise const &noise, MeasurementSpec const &spec, double rbw, std::optional<bool> was) {
   Prepared const &prepared = *noise.prepared;
   double const above = prepared.x_max - noise.carrier.x;
   double const below = noise.carrier.x - prepared.x_min;
@@ -179,7 +195,7 @@ void integrate_jitter(MeasurementResult &out, PhaseNoise const &noise, Measureme
   if(noise.carrier.x > 0) {
     out.jitter_s = radians / (2 * std::numbers::pi * noise.carrier.x);
   }
-  out.jitter_at_most = mean <= 2 * noise.floor;
+  out.jitter_at_most = in_floor(mean, noise.floor, was);
 }
 
 // The limited offsets, ascending, each once with its strictest limit.
@@ -382,7 +398,8 @@ std::uint32_t harmonic_of(double frequency, Carrier const &carrier, double toler
 
 } // namespace
 
-void run_phase_noise(MeasurementResult &out, Prepared const &prepared, Provenance const &prov, TraceMode mode, MeasurementSpec const &spec) {
+void run_phase_noise(MeasurementResult &out, Prepared const &prepared, Provenance const &prov, TraceMode mode, MeasurementSpec const &spec,
+                     MeasurementResult const &previous) {
   out.unit = "dBc/Hz";
   double const rbw = prov.rbw.value_or(0);
   if(prepared.x.size() < 2) {
@@ -424,7 +441,7 @@ void run_phase_noise(MeasurementResult &out, Prepared const &prepared, Provenanc
       point.reason = "outside span";
     } else {
       point.level = noise.dbc_per_hz(*mean);
-      point.at_most = mean->first <= 2 * noise.floor;
+      point.at_most = in_floor(mean->first, noise.floor, was_at_most(previous, offset));
       if(!out.value.has_value()) {
         out.value = point.level;
       }
@@ -457,7 +474,7 @@ void run_phase_noise(MeasurementResult &out, Prepared const &prepared, Provenanc
   if(!line.empty()) {
     out.passed = verdict.overall();
   }
-  integrate_jitter(out, noise, spec, rbw);
+  integrate_jitter(out, noise, spec, rbw, previous.jitter_deg.has_value() ? std::optional{previous.jitter_at_most} : std::nullopt);
 }
 
 void run_sem(MeasurementResult &out, Prepared const &prepared, Provenance const &prov, MeasurementSpec const &spec) {
@@ -490,7 +507,8 @@ void run_sem(MeasurementResult &out, Prepared const &prepared, Provenance const 
   out.passed = overall(out.segments);
 }
 
-void run_spurious(MeasurementResult &out, Prepared const &prepared, Provenance const &prov, MeasurementSpec const &spec, double excursion) {
+void run_spurious(MeasurementResult &out, Prepared const &prepared, Provenance const &prov, MeasurementSpec const &spec, double excursion,
+                  MeasurementResult const &previous) {
   if(!out.unit.starts_with("dB")) {
     out.warnings.emplace_back("the limits need a trace in a dB unit");
     return;
@@ -508,12 +526,16 @@ void run_spurious(MeasurementResult &out, Prepared const &prepared, Provenance c
       covered = false;
     }
   }
+  double const near = std::max(2 * spacing_of(prepared), rbw);
+  std::vector<bool> taken(previous.spurs.size());
   for(Peak const &peak : peaks_of(prepared.level)) {
     double const at_x = prepared.x[(peak.first + peak.last) / 2];
+    bool const held = take(previous.spurs, taken, at_x, near);
     auto const range =
         std::ranges::find_if(spec.ranges, [at_x](SpurRange const &candidate) { return at_x >= candidate.start && at_x <= candidate.stop; });
-    if(range == spec.ranges.end() || !(peak.level > range->limit - spec.margin) || (spec.exclude > 0 && std::abs(at_x - carrier_x) <= spec.exclude) ||
-       !stands_out(prepared.level, peak, excursion)) {
+    if(range == spec.ranges.end() || !(peak.level > range->limit - spec.margin - (held ? hold_db : 0)) ||
+       (spec.exclude > 0 && std::abs(at_x - carrier_x) <= spec.exclude) ||
+       !stands_out(prepared.level, peak, std::max(excursion - (held ? hold_db : 0), 0.0))) {
       continue;
     }
     out.spurs.push_back(Spur{.x = at_x,
@@ -528,6 +550,7 @@ void run_spurious(MeasurementResult &out, Prepared const &prepared, Provenance c
   if(!out.spurs.empty()) {
     out.value = out.spurs.front().margin;
   }
+  keep_order(out.spurs, previous.spurs, near, [](Spur const &spur) { return -spur.margin; });
   if(out.value.value_or(0) < 0) {
     out.passed = false;
   } else if(covered) {

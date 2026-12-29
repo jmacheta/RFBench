@@ -78,7 +78,7 @@ coerced, a negative span is rejected, a start above the stop moves the other edg
 - A sweep lasts `max(sweep_time / speed, 10 ms)` and calls `busy_until` when over 2 s. IQ blocks come at the real sample rate.
   A write of a `shapes_data` value drops the pending sweep; other writes, `read` and `run` wait for it and keep its frame.
 - Trace value: noise floor (-174 + 10 log10(RBW x 1.065) + 10 dB, also `noise_floor`) plus detector offset and Gaussian noise
-  (`peak` +5 dB, sigma 1; `sample` -2.51 dB, sigma 5.6; `rms` 0, sigma 0.5), power-summed with a Gaussian-filtered tone.
+  (`peak` +5 dB, sigma 1; `sample` exponential power, whose level is -2.51 dB, sigma 5.6; `rms` 0, sigma 0.5), power-summed with a Gaussian-filtered tone.
 - Zero span: `x` is `0..sweep_time` in s, the tone carries an AM envelope (depth 0.5 at 100 Hz).
 - `max_hold` and `average` (power, 10 sweeps) are held inside the simulator.
 - `unit.power` converts frames and `ref_level` and changes the schema.

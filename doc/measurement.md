@@ -86,6 +86,10 @@ of a Hz axis (zero span: at `spectrum.center`). An unprocessed frame is correcte
 - With `dBµV/m`, channel power, ACLR, CNR, TOI and the gated measurement are refused (no 50 Ω power).
 - The reference level stays the device's: a line relative to it is not evaluated while the chain applies, and the plots
   fit their level axis to the data.
+- **Level offset** (`level_offset`, -200–200 dB, positive raises: 20 for a 20 dB attenuator in front) is added with the
+  chain to every dB, `W` or `V` channel, also alone, on any x axis and without a center frequency. Changing it restarts
+  averages and holds; a line relative to the reference level counts the reference level plus the offset. S-parameter
+  streams take none. The corrected provenance carries `level_offset`.
 - Changing enabled kinds or points restarts averages and holds; `view` traces and memories keep their values.
 
 The corrected provenance carries `transducers` as `name (kind), …`; a device's own `correction.transducer` stays on
@@ -388,16 +392,25 @@ channel (the lowest non-blank trace) before the math, needs a dB, `W` or `V` uni
 and `compression`, the provenance's `spectrum.rbw`. `burst`, `gate` and `am` need a zero span (x in s); the others need a spectrum. Their
 envelope is filtered by the RBW and read by the detector, so edges faster than about 1/RBW are not resolved.
 
+**Noise gate** (`harmonics`, `toi`, `peak_table`): the gate is the median of the trace plus 5 times its scatter below the
+median, at most 15 dB; where signals fill most of the trace (the scatter is over 10 dB) it is 15 dB above the low points.
+A trace under 10 points has none. A harmonic or IM3 product is measured only above the gate and 10 dB above the floor,
+else it is a bound.
+
+**Steadiness.** What the frame before showed stays until it is 3 dB past the limit it came by: a bound, a harmonic's or
+tone's presence, a row of the peak table and of `spurious`, and a row's place, which it loses only to a row over 3 dB
+higher (phase noise bounds: 1 dB). Settings changes and `measure.reset` forget it.
+
 | `id` | Computes |
 | --- | --- |
-| `channel_power` | power over `start`…`stop`: Σp·spacing/(RBW·ENBW), as in every band power here; `density` = level − 10·log10(stop − start) per Hz |
+| `channel_power` | power over `start`…`stop`: Σp·spacing/(RBW·ENBW), as in every band power here; `density` = level − 10·log10(stop − start) per Hz; a window partly outside the span warns and has none (`aclr`, `cnr`: warn) |
 | `aclr` | main channel `start`…`stop`, up to 4 `adjacent` {`offset` from the main centre, `bandwidth`}; each side's power and ratio in dBc; one not wholly in the span has none and gives a warning; at least one adjacent channel required |
 | `obw` | `percent` (default 99): edges where the sum from each end holds (100 − percent)/2; `db_down` (default 3): edges that far below the peak, interpolated; returns `value`, `lower`, `upper`, `centre`, `offset` |
 | `cnr` | C = carrier power in `start`…`stop`; noise band at centre + `noise_offset`, `noise_bandwidth` wide, not overlapping; N0 by the noise rule; C/N = C − N0 − 10·log10(stop − start), C/N0 = C − N0 |
 | `noise_figure` | the noise density of `start`…`stop` (as for `cnr`) minus `gain` minus -173.975 dBm/Hz (290 K), needs dBm; see [below](#noise-figure) |
-| `harmonics` | fundamental given or the highest point; `count` 2–10 (default 5) searched at n·f0 ±`window`; levels in dBc; `outside span` where not covered; `thd_percent`, `thd_db` |
-| `toi` | tones `tone1`, `tone2` or the two highest peaks; IM3 at 2f_lo − f_hi and 2f_hi − f_lo, read ±`window`; per side P + (P − P_IM3)/2, `value` the mean |
-| `peak_table` | maxima above the excursion and `threshold`, by level, first `peaks` (1–100, default 10) |
+| `harmonics` | fundamental given or the highest point; `count` 2–10 (default 5) searched at n·f0 ±`window`; levels in dBc; `outside span` where not covered; `at_most`: in the noise, not counted in `thd_percent`, `thd_db`; no fundamental above the gate: `no signal above the noise` |
+| `toi` | tones `tone1`, `tone2` or the two highest peaks; IM3 at 2f_lo − f_hi and 2f_hi − f_lo, read ±`window`; per side P + (P − P_IM3)/2, `value` the mean of the measured sides; peaks are ordered by frequency. A product in the noise reads at least the floor and makes its side `at_least`; `value` is `at_least` when no side is measured; no two tones above the gate: `no two tones above the noise` |
+| `peak_table` | maxima above the excursion and `threshold` (absent: the noise gate), by level, first `peaks` (1–100, default 10); the result's `threshold` is the one in use |
 | `burst` | on/off threshold `db` (default 3) below peak or absolute `threshold`, 1 dB hysteresis; burst power (mean linear over on-periods), `off_level`, 10–90 % `rise_time`/`fall_time`, `width`, `period`, `frequency`, `duty_cycle` (need two complete bursts; a burst touching the window edge is excluded), `on_periods`; refused if the burst is not `db` above the off level |
 | `gate` | mean linear power, `peak` and `min` inside `gate_start`…`gate_stop` (default: the window) |
 | `am` | m = (Vmax − Vmin)/(Vmax + Vmin) of the voltage envelope; `frequency` from rising mid-level crossings (hysteresis of a tenth of the span) |

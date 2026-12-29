@@ -121,6 +121,55 @@ std::string names_of(std::vector<TransducerSpec> const &chain) {
   return names;
 }
 
+// What is added to the levels of one frame.
+struct Added {
+  std::vector<TransducerSpec> const *chain = nullptr;
+  bool chained = false; // the chain applies to the frame
+  bool antenna = false;
+  std::optional<double> centre; // of a zero span
+  bool zero_span = false;
+  double level_offset = 0;
+};
+
+struct Corrected {
+  bool outside = false;  // a point got no value
+  bool levelled = false; // a channel has a level
+};
+
+Corrected correct_channels(device::Frame &frame, Added const &added, TransducerSum &kept, std::vector<std::string> &warnings) {
+  Corrected out;
+  for(auto &channel : frame.channels) {
+    auto *const values = std::get_if<std::vector<float>>(&channel.data);
+    if(values == nullptr) {
+      continue;
+    }
+    auto const offset = offset_of(channel.unit, added.antenna);
+    out.levelled = out.levelled || offset.has_value();
+    if(!offset.has_value() && !added.chained) {
+      continue;
+    }
+    if(!offset.has_value()) {
+      warnings.push_back("the transducers do not apply to the unit " + channel.unit);
+      std::ranges::fill(*values, std::numeric_limits<float>::quiet_NaN());
+    } else {
+      if(added.chained) {
+        auto const coords = added.zero_span ? std::vector<double>(values->size(), added.centre.value_or(0)) : x_values(frame.x, values->size());
+        if(coords != kept.coords) {
+          kept = TransducerSum{.coords = coords, .db = summed(coords, *added.chain)};
+        }
+      }
+      auto const none = std::vector<double>(added.chained ? 0 : values->size(), 0.0);
+      // Without a center frequency every point is NaN and the warning above says why.
+      out.outside =
+          correct(*values, scale_of(channel.unit), added.chained ? kept.db : none, *offset + added.level_offset, added.antenna) || out.outside;
+    }
+    if(added.antenna) {
+      channel.unit = "dBµV/m";
+    }
+  }
+  return out;
+}
+
 } // namespace
 
 std::optional<std::string> check_transducers(std::vector<TransducerSpec> const &chain) {
@@ -152,47 +201,36 @@ std::optional<std::string> check_transducers(std::vector<TransducerSpec> const &
 }
 
 CorrectedFrame apply_transducers(std::shared_ptr<device::Frame const> const &frame, device::Schema const &schema,
-                                 std::vector<TransducerSpec> const &chain, TransducerSum *sum) {
+                                 std::vector<TransducerSpec> const &chain, TransducerSum *sum, double level_offset) {
   CorrectedFrame out{.frame = frame, .applied = false, .warnings = {}};
   bool const zero_span = frame->x.unit == "s";
-  if(std::ranges::none_of(chain, &TransducerSpec::enabled) || frame->y.has_value() || (frame->x.unit != "Hz" && !zero_span)) {
+  bool const chained = std::ranges::any_of(chain, &TransducerSpec::enabled) && (frame->x.unit == "Hz" || zero_span);
+  if((!chained && level_offset == 0) || frame->y.has_value()) {
     return out;
   }
   auto corrected = std::make_shared<device::Frame>(*frame);
   std::optional<double> const centre = zero_span ? number_of(*frame, schema, "spectrum.center") : std::nullopt;
-  if(zero_span && !centre.has_value()) {
+  if(chained && zero_span && !centre.has_value()) {
     out.warnings.emplace_back("no center frequency in the provenance");
   }
   bool const antenna =
-      std::ranges::any_of(chain, [](TransducerSpec const &factor) { return factor.enabled && factor.kind == TransducerKind::antenna; });
+      chained && std::ranges::any_of(chain, [](TransducerSpec const &factor) { return factor.enabled && factor.kind == TransducerKind::antenna; });
   TransducerSum local;
   TransducerSum &kept = sum != nullptr ? *sum : local;
-  bool outside = false;
-  for(auto &channel : corrected->channels) {
-    auto *const values = std::get_if<std::vector<float>>(&channel.data);
-    if(values == nullptr) {
-      continue;
-    }
-    auto const offset = offset_of(channel.unit, antenna);
-    if(!offset.has_value()) {
-      out.warnings.push_back("the transducers do not apply to the unit " + channel.unit);
-      std::ranges::fill(*values, std::numeric_limits<float>::quiet_NaN());
-    } else {
-      auto const coords = zero_span ? std::vector<double>(values->size(), centre.value_or(0)) : x_values(frame->x, values->size());
-      if(coords != kept.coords) {
-        kept = TransducerSum{.coords = coords, .db = summed(coords, chain)};
-      }
-      // Without a center frequency every point is NaN and the warning above says why.
-      outside = correct(*values, scale_of(channel.unit), kept.db, *offset, antenna) || outside;
-    }
-    if(antenna) {
-      channel.unit = "dBµV/m";
-    }
-  }
+  Added const added{.chain = &chain, .chained = chained, .antenna = antenna, .centre = centre, .zero_span = zero_span, .level_offset = level_offset};
+  auto const [outside, levelled] = correct_channels(*corrected, added, kept, out.warnings);
   if(outside && (!zero_span || centre.has_value())) {
     out.warnings.emplace_back("points outside the transducer tables have no value");
   }
-  corrected->provenance.emplace_back("transducers", device::Value{names_of(chain)});
+  if(!chained && !levelled) {
+    return out;
+  }
+  if(chained) {
+    corrected->provenance.emplace_back("transducers", device::Value{names_of(chain)});
+  }
+  if(level_offset != 0) {
+    corrected->provenance.emplace_back("level_offset", device::Value{level_offset});
+  }
   out.applied = true;
   out.frame = std::move(corrected);
   return out;

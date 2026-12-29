@@ -157,6 +157,9 @@ DeviceManager::Impl::MeasureRequest::Reply DeviceManager::Impl::MeasureRequest::
   if(!settings->transducers.empty() && s_parameters) {
     return std::unexpected("transducers do not apply to an S-parameter stream");
   }
+  if(settings->level_offset != 0 && s_parameters) {
+    return std::unexpected("level_offset does not apply to an S-parameter stream");
+  }
   if((settings->extension.on || !settings->fixtures.empty()) && !s_parameters) {
     return std::unexpected("port extension and fixtures apply only to an S-parameter stream");
   }

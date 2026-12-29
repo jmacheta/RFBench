@@ -193,11 +193,14 @@ Frame SimDevice::make_frame(Sweep const &sweep) {
   double const center_hz = (sweep.start_hz + sweep.stop_hz) / 2;
   double const detune_center = (center_hz - sweep.tone_hz) / (sweep.rbw_hz / 2);
   std::normal_distribution<double> unit_noise(0.0, 1.0);
+  std::exponential_distribution<double> sample_power(1.0);
   for(auto [index, detector_name] : enumerate(detectors)) {
     DetectorShape const shape = detector_shape(detector_name);
     std::vector<double> raw(point_count);
     for(auto point : iota(std::size_t{0}, point_count)) {
-      double const noise_db = floor_dbm + shape.offset_db + (shape.sigma_db * unit_noise(rng));
+      // The power of one sample is exponential: its level has the mean and scatter of sample_offset_db and sample_sigma_db.
+      double const noise_db = detector_name == "sample" ? floor_dbm + (10.0 * std::log10(sample_power(rng)))
+                                                        : floor_dbm + shape.offset_db + (shape.sigma_db * unit_noise(rng));
       double const detune =
           zero_span ? detune_center
                     : (sweep.start_hz + ((sweep.stop_hz - sweep.start_hz) * static_cast<double>(point) / static_cast<double>(point_count - 1)) -

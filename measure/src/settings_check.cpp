@@ -128,6 +128,9 @@ std::optional<std::string> check_vna(Settings const &settings, std::optional<std
       return why;
     }
   }
+  if(!(std::abs(settings.level_offset) <= max_offset)) {
+    return "level_offset is not within -200-200";
+  }
   if(auto why = check_transducers(settings.transducers); why.has_value()) {
     return why;
   }
@@ -441,8 +444,9 @@ bool active(Settings const &settings) {
   });
   bool const time_domain_on = settings.time_domain.has_value() && settings.time_domain->mode != "off";
   return processing || !settings.markers.empty() || settings.measurement.has_value() || !settings.limits.empty() || !settings.ripple.empty() ||
-         settings.delay_aperture != DelayAperture{} || time_domain_on || !settings.transducers.empty() || settings.spectrum.has_value() ||
-         settings.iq_view.has_value() || settings.extension.on || !settings.fixtures.empty() || settings.reference_ohm != device_ohm;
+         settings.delay_aperture != DelayAperture{} || time_domain_on || !settings.transducers.empty() || settings.level_offset != 0 ||
+         settings.spectrum.has_value() || settings.iq_view.has_value() || settings.extension.on || !settings.fixtures.empty() ||
+         settings.reference_ohm != device_ohm;
 }
 
 } // namespace rfbench::measure

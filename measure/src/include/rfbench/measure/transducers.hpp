@@ -71,11 +71,13 @@ struct TransducerSum {
  * @param schema the device's schema, for the tag of the center frequency
  * @param chain the factors
  * @param sum the chain's sum kept from the frame before, refreshed when the axis differs; nullptr: not kept
+ * @param level_offset dB added to every dB, W or V channel, with or without a chain and whatever the x axis; the corrected
+ * provenance carries it as `level_offset`
  *
- * @return the corrected frame, or the input itself when no factor is enabled or the frame has no frequency
+ * @return the corrected frame, or the input itself when nothing applies
  */
 [[nodiscard]] CorrectedFrame apply_transducers(std::shared_ptr<device::Frame const> const &frame, device::Schema const &schema,
-                                               std::vector<TransducerSpec> const &chain, TransducerSum *sum = nullptr);
+                                               std::vector<TransducerSpec> const &chain, TransducerSum *sum = nullptr, double level_offset = 0);
 
 } // namespace rfbench::measure
 
