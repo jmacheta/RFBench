@@ -78,8 +78,7 @@ nlohmann::json listed_recording(std::filesystem::path const &directory, std::str
 } // namespace
 
 // <serial or device id>_<yyyymmdd-hhmmss>, numbered when taken; safe as a file name on every system.
-std::string unused_file_name(std::filesystem::path const &directory, std::string const &device,
-                             std::initializer_list<std::string_view> extensions) {
+std::string unused_file_name(std::filesystem::path const &directory, std::string const &device, std::initializer_list<std::string_view> extensions) {
   std::string name;
   for(char const character : device.substr(0, 64)) {
     bool const plain = (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z') || (character >= '0' && character <= '9') ||

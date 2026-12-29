@@ -86,9 +86,9 @@ constexpr int http_not_found = 404;
 
 // A directory of the user's files that the server hands out by name.
 struct Download {
-  char const *prefix;
-  char const *directory;
-  std::array<std::string_view, 2> extensions;
+  char const *prefix{};
+  char const *directory{};
+  std::array<std::string_view, 2> extensions{};
 };
 
 constexpr std::array<Download, 2> downloads{{

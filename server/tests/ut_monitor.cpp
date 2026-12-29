@@ -26,9 +26,7 @@ constexpr double tone_dbm = -40;
 constexpr double threshold_dbm = -60; // 20 dB under the tone, far over the noise
 
 // -10 dBm around the tone
-Json flat_line() {
-  return Json::parse(R"({"id":"L1","kind":"upper","unit":"dBm","points":[{"x":99e6,"y":-10},{"x":101e6,"y":-10}]})");
-}
+Json flat_line() { return Json::parse(R"({"id":"L1","kind":"upper","unit":"dBm","points":[{"x":99e6,"y":-10},{"x":101e6,"y":-10}]})"); }
 
 class Monitoring : public SimAnalyzer {
 protected:

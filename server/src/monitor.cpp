@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <ios>
@@ -35,12 +36,13 @@ constexpr double max_hold_s = 3600;
 constexpr std::uintmax_t max_file_bytes = 64U << 20U;
 
 /** A number of 0 to `high`, `fallback` without it; nullopt otherwise. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the value without the key, and the largest
 std::optional<double> bounded(nlohmann::json const &params, char const *key, double fallback, double high) {
   auto const found = params.find(key);
   if(found == params.end() || found->is_null()) {
     return fallback;
   }
-  if(!found->is_number() || !(found->get<double>() >= 0 && found->get<double>() <= high)) {
+  if(!found->is_number() || std::isnan(found->get<double>()) || found->get<double>() < 0 || found->get<double>() > high) {
     return std::nullopt;
   }
   return found->get<double>();
@@ -53,9 +55,7 @@ void append(std::filesystem::path const &file, std::string const &text, bool &fa
   failed = out.fail();
 }
 
-std::filesystem::path monitor_file(std::string const &name) {
-  return device::recording_path(monitor_directory(), name, monitor_extension);
-}
+std::filesystem::path monitor_file(std::string const &name) { return device::recording_path(monitor_directory(), name, monitor_extension); }
 
 /** What the first line of a file says of it. */
 nlohmann::json listed_log(std::string const &name) {
@@ -76,6 +76,18 @@ nlohmann::json listed_log(std::string const &name) {
   std::error_code failed;
   auto const bytes = std::filesystem::file_size(monitor_file(name), failed);
   out.update({{"entries", entries}, {"bytes", failed ? 0 : bytes}});
+  return out;
+}
+
+nlohmann::json event_json(measure::MonitorEvent const &one) {
+  nlohmann::json out{{"id", one.id},
+                     {"start", device::format_iso_utc(one.start)},
+                     {"end", one.end ? nlohmann::json(device::format_iso_utc(*one.end)) : nlohmann::json{}}};
+  if(!one.note.empty()) {
+    out["note"] = one.note;
+    return out;
+  }
+  out.update({{"x", one.x}, {"level", one.level}, {"limit", one.limit}, {"margin", one.margin}, {"count", one.count}});
   return out;
 }
 
@@ -109,18 +121,6 @@ void DeviceMonitor::stop(std::string const &note) {
     return;
   }
   store(events.end(std::chrono::system_clock::now(), note));
-}
-
-nlohmann::json DeviceMonitor::event_json(measure::MonitorEvent const &one) const {
-  nlohmann::json out{{"id", one.id},
-                     {"start", device::format_iso_utc(one.start)},
-                     {"end", one.end ? nlohmann::json(device::format_iso_utc(*one.end)) : nlohmann::json{}}};
-  if(!one.note.empty()) {
-    out["note"] = one.note;
-    return out;
-  }
-  out.update({{"x", one.x}, {"level", one.level}, {"limit", one.limit}, {"margin", one.margin}, {"count", one.count}});
-  return out;
 }
 
 void DeviceMonitor::store(std::vector<measure::MonitorEvent> const &finished) {
@@ -283,7 +283,9 @@ Answer DeviceManager::Impl::monitor_clear(ClientId const & /*client*/, std::shar
   return nlohmann::json::object();
 }
 
-Answer DeviceManager::Impl::monitor_events(ClientId const & /*client*/, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const & /*params*/) {
+// NOLINTNEXTLINE(readability-convert-member-functions-to-static): a request as the others, for do_run_of
+Answer DeviceManager::Impl::monitor_events(ClientId const & /*client*/, std::shared_ptr<DeviceEntry> const &entry,
+                                           nlohmann::json const & /*params*/) {
   return nlohmann::json{{"events", entry->monitor == nullptr ? nlohmann::json::array() : entry->monitor->all_events()}};
 }
 
@@ -314,8 +316,8 @@ void DeviceManager::Impl::end_monitor(DeviceEntry &entry, bool lost) {
 }
 
 bool DeviceManager::Impl::being_monitored(std::string const &name) const {
-  return std::ranges::any_of(devices,
-                             [&](auto const &held) { return held.second->monitor && held.second->monitor->running && held.second->monitor->name == name; });
+  return std::ranges::any_of(
+      devices, [&](auto const &held) { return held.second->monitor && held.second->monitor->running && held.second->monitor->name == name; });
 }
 
 // Reads every file, so it runs on the worker pool.

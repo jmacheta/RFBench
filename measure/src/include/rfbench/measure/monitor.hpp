@@ -23,8 +23,8 @@ using MonitorTime = std::chrono::system_clock::time_point;
 struct MonitorSweep {
   MonitorTime time{};
   std::vector<double> x;
-  std::vector<double> level; // in `unit`
-  std::vector<double> limit; // in `unit`
+  std::vector<double> level;  // in `unit`
+  std::vector<double> limit;  // in `unit`
   std::vector<double> margin; // dB, negative over the limit; NaN: not judged
   std::string unit;
   double rbw = 0;      // 0: unknown
@@ -67,6 +67,13 @@ struct MonitorTimeline {
   void add(MonitorTime time, std::optional<double> margin);
 };
 
+// Points over the limit less the hysteresis that lie close together.
+struct MonitorGroup {
+  double low = 0;
+  double high = 0;
+  std::size_t worst = 0; // the point
+};
+
 /** The events of a stream of sweeps, in bounded memory. */
 class Monitor {
 public:
@@ -103,6 +110,9 @@ private:
     MonitorTime seen{};
   };
 
+  /** Ends the open events where the sweeps break off: a gap, or a moved axis. */
+  std::vector<MonitorEvent> break_off(MonitorSweep const &sweep);
+  static void follow(Open &one, MonitorSweep const &sweep, std::vector<MonitorGroup> const &groups, std::vector<bool> &claimed, double near);
   void keep(MonitorEvent event, std::vector<MonitorEvent> &out);
   void trim();
 

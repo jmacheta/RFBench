@@ -74,8 +74,7 @@ inline std::string level_name(device::Level level) {
 inline constexpr std::array<std::string_view, 16> event_names{
     "calibration.level", "calibration.level.prompt", "calibration.manual", "device.busy",   "device.closed",       "device.log",
     "device.opening",    "device.recording",         "device.progress",    "device.schema", "device.unresponsive", "device.values",
-    "monitor.status",
-    "operation.done",    "operation.progress",       "run.status"};
+    "monitor.status",    "operation.done",           "operation.progress", "run.status"};
 
 // Checked against the list at compile time.
 struct EventName {

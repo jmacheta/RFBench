@@ -24,13 +24,13 @@ constexpr std::size_t points = 1001; // 100 to 110 MHz, 10 kHz apart
 constexpr double start_hz = 100e6;
 constexpr double step_hz = 10e3;
 
-MonitorTime at(double seconds) { return MonitorTime{} + milliseconds{static_cast<long long>(std::llround(seconds * 1000))}; }
+MonitorTime at(double seconds) { return MonitorTime{} + milliseconds{std::llround(seconds * 1000)}; }
 
 /** A sweep against the threshold; `signals` are (point, level). */
 MonitorSweep sweep(double seconds, std::vector<std::pair<std::size_t, double>> const &signals = {}) {
   MonitorSweep out{.time = at(seconds), .x = {}, .level = {}, .limit = {}, .margin = {}, .unit = "dBm", .rbw = 10e3, .problem = {}};
   for(std::size_t point = 0; point < points; ++point) {
-    out.x.push_back(start_hz + static_cast<double>(point) * step_hz);
+    out.x.push_back(start_hz + (static_cast<double>(point) * step_hz));
     out.level.push_back(quiet);
   }
   for(auto const &[point, level] : signals) {
@@ -46,9 +46,9 @@ MonitorSweep sweep(double seconds, std::vector<std::pair<std::size_t, double>> c
 TEST(Monitor, ASignalOnAndOffIsOneEvent) {
   Monitor monitor{1, 2};
   for(int tick = 0; tick < 100; ++tick) { // 10 Hz; on from 1.0 s to 3.0 s, the worst at 2.0 s
-    bool const on = tick >= 10 && tick <= 30;
-    monitor.add(sweep(tick * 0.1, on ? std::vector<std::pair<std::size_t, double>>{{500, tick == 20 ? -20.0 : -40.0}}
-                                     : std::vector<std::pair<std::size_t, double>>{}));
+    bool const present = tick >= 10 && tick <= 30;
+    monitor.add(sweep(tick * 0.1, present ? std::vector<std::pair<std::size_t, double>>{{500, tick == 20 ? -20.0 : -40.0}}
+                                          : std::vector<std::pair<std::size_t, double>>{}));
   }
   auto const events = monitor.events();
   ASSERT_EQ(events.size(), 1U);
@@ -108,7 +108,7 @@ TEST(Monitor, TwoSignalsAreTwoEventsAndAHopIsAnother) {
   ASSERT_EQ(events.size(), 3U);
   EXPECT_FALSE(events[0].end.has_value());
   EXPECT_EQ(*events[1].end, at(0.1));
-  EXPECT_DOUBLE_EQ(events[2].x, start_hz + 900 * step_hz);
+  EXPECT_DOUBLE_EQ(events[2].x, start_hz + (900 * step_hz));
   EXPECT_FALSE(events[2].end.has_value());
 }
 
@@ -136,8 +136,8 @@ TEST(Monitor, AMovedAxisEndsTheEventsAndIsNoted) {
   Monitor monitor{1, 2};
   monitor.add(sweep(0, {{500, -40}}));
   auto moved = sweep(1, {{500, -40}});
-  for(double &x : moved.x) {
-    x += 1e6;
+  for(double &place : moved.x) {
+    place += 1e6;
   }
   auto const finished = monitor.add(moved);
   ASSERT_EQ(finished.size(), 2U);
@@ -148,7 +148,7 @@ TEST(Monitor, AMovedAxisEndsTheEventsAndIsNoted) {
 
 TEST(Monitor, ADayOfSweepsKeepsItsSize) {
   Monitor monitor{1, 2};
-  std::mt19937 random{1};
+  std::mt19937 random{1}; // NOLINT(cert-msc32-c,cert-msc51-cpp): the same day every run
   std::uniform_int_distribution<std::size_t> where{0, points - 1};
   auto base = sweep(0);
   constexpr int day = 86400;
@@ -183,8 +183,9 @@ TEST(Monitor, TheTimelineKeepsTheWorstWhenTheBinsDouble) {
 
 device::Frame frame_of(std::vector<float> data, std::string const &unit) {
   device::Frame frame;
-  frame.x = device::Axis{.points = device::Grid{.start = 100, .stop = 100 + static_cast<double>(data.size()) - 1, .count = static_cast<std::uint32_t>(data.size())},
-                         .unit = "Hz"};
+  frame.x = device::Axis{
+      .points = device::Grid{.start = 100, .stop = 100 + static_cast<double>(data.size()) - 1, .count = static_cast<std::uint32_t>(data.size())},
+      .unit = "Hz"};
   frame.channels.push_back(device::Channel{.id = "a", .unit = unit, .data = std::move(data)});
   return frame;
 }
@@ -197,7 +198,8 @@ TEST(Monitor, AThresholdAndLinesGiveMarginsInDb) {
   EXPECT_TRUE(std::isnan(by_threshold.margin[2]));
 
   // 2 mW over a line at 1 mW is 3.01 dB over
-  LimitSpec line{.id = "L1", .name = "L1", .unit = "W", .channel = {}, .reference = {}, .points = {{.x = 100, .y = 1e-3}, {.x = 101, .y = 1e-3}}};
+  LimitSpec const line{
+      .id = "L1", .name = "L1", .unit = "W", .channel = {}, .reference = {}, .points = {{.x = 100, .y = 1e-3}, {.x = 101, .y = 1e-3}}};
   auto const watts = judge_sweep(frame_of({2e-3F, 1e-4F, 1.0F}, "W"), schema, {line}, std::nullopt);
   EXPECT_NEAR(watts.margin[0], -3.0103, 1e-4);
   EXPECT_NEAR(watts.margin[1], 10, 1e-4);
@@ -205,7 +207,8 @@ TEST(Monitor, AThresholdAndLinesGiveMarginsInDb) {
   EXPECT_TRUE(watts.problem.empty());
 
   // the worst of an upper and a lower line
-  LimitSpec upper{.id = "U", .name = "U", .unit = "dBm", .channel = {}, .reference = {}, .points = {{.x = 100, .y = -30}, {.x = 101, .y = -30}}};
+  LimitSpec const upper{
+      .id = "U", .name = "U", .unit = "dBm", .channel = {}, .reference = {}, .points = {{.x = 100, .y = -30}, {.x = 101, .y = -30}}};
   LimitSpec lower = upper;
   lower.kind = LimitKind::lower;
   lower.points = {{.x = 100, .y = -45}, {.x = 101, .y = -45}};

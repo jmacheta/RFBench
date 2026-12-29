@@ -46,7 +46,6 @@ struct DeviceMonitor {
 
 private:
   void store(std::vector<measure::MonitorEvent> const &finished) RFBENCH_REQUIRES(mutex);
-  [[nodiscard]] nlohmann::json event_json(measure::MonitorEvent const &one) const RFBENCH_REQUIRES(mutex);
 
   device::Mutex mutex;
   measure::Processor corrections RFBENCH_GUARDED_BY(mutex); // the transducer chain and level offset of the client that started it

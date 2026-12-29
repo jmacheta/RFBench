@@ -438,7 +438,8 @@ private:
     std::vector<std::string> channels{"trace[1]"};
     if(auto const *const schema = schema_of(id); schema != nullptr && !schema->streams.empty()) {
       auto const &stream = source.pick(schema->streams);
-      if(std::string_view{chosen.method}.starts_with("measure.") || std::string_view{chosen.method} == "run.start" || std::string_view{chosen.method} == "monitor.start") {
+      if(std::string_view{chosen.method}.starts_with("measure.") || std::string_view{chosen.method} == "run.start" ||
+         std::string_view{chosen.method} == "monitor.start") {
         params["stream"] = stream.id;
       }
       channels.insert(channels.end(), stream.channels.begin(), stream.channels.end());

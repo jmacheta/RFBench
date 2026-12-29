@@ -24,10 +24,10 @@ add_library(
   src/measure_memory.cpp
   src/measure_requests.cpp
   src/measure_settings.cpp
+  src/monitor.cpp
   src/open_close.cpp
   src/preset.cpp
   src/profiles.cpp
-  src/monitor.cpp
   src/record.cpp
   src/recorder.cpp
   src/request_log.cpp
