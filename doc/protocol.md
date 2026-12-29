@@ -49,6 +49,7 @@ connection; any other before it gets `bad_request`.
 | `run.continue` | `{"device", "steps"?}` | `{}` |
 | `run.stop` | `{"device"}`; any client may stop a run | `{}` |
 | `run.clear` | `{"device"}` | `{}`; the run and its result are gone |
+| `run.profiles` | `{}` | `{"profiles": [...]}`: the [profiles](#profile) of the standards the server ships, by `standard`, the newest `version` first |
 | `response.run` | `{"device", "generator", "sweep", "start", "stop", "points", "log", "level_dbm" \| "frequency_hz", "settle_ms"}` ([Response](#response)) | `{"operation": "<id>"}` |
 | `calibration.detect` | `{"device", "ecal", "ports", "stimulus_dbm", "allow_unstable"}` (all but `device` and `ecal` optional; [Calibration](#calibration)) | `{"operation": "<id>"}` |
 | `calibration.run` | as `calibration.detect`, and `"set"` | `{"operation": "<id>"}` |
@@ -418,7 +419,7 @@ ended, also after an error, `run.stop` or the server's exit. A run goes on when 
 | --- | --- |
 | `action` | `power` (channel power of the window, the reference of limits in dBc), `sweep`, `obw`, `remeasure` |
 | `within`, `on_above` | of `remeasure`: the emissions less than `within` dB (6) under their limit or over it; in zero span the mean of the part within `on_above` dB (≤ 0) of the maximum, absent: of all |
-| `percent`, `inside` | of `obw`: the share of the power (99); `width` or `band`: what the result must fit in, absent: no verdict |
+| `percent`, `inside` | of `obw`: the share of the power (99); `width` (the channel width), `channel` (both edges within carrier ± width/2) or `band`: what the result must fit in, absent: no verdict |
 | `exclude` | `{"from": "carrier" \| "band", "widths", "at_least"}`: cut out of the step's windows, on both sides of the carrier or the band and this much beyond it |
 | `start`, `stop` | Hz, or `{"widths": 2.5, "at_least": 100000}`: channel widths, not less than that many Hz |
 | `from` | `zero` (default); `carrier`: both sides of it; `band`: outwards from the band |
@@ -430,10 +431,15 @@ ended, also after an error, `run.stop` or the server's exit. A run goes on when 
 
 At most 64 steps and 64 limits; step ids are unique. `inputs` of the request is `{"carrier"?, "width"?, "band_start"?,
 "band_stop"?}` in Hz, required where the profile counts from them, and whatever a condition names; `run.start` refuses
-a value outside the `min` and `max` of the profile's description of it, and applies its `default` where it is left out
-(`inputs` of `run.status` are the values used). `steps` names the steps to do (absent: all), `start` and `stop` an
+a value outside the `min` and `max` of the profile's description of it, or not above its `above`, not below its `below`,
+and applies its `default` where it is left out (`inputs` of `run.status` are the values used). `steps` names the steps to
+do (absent: all), `start` and `stop` an
 overall window that cuts every step. `run.continue` without `steps` measures the chosen steps not yet measured; with
 `steps` it measures those again and keeps the others.
+
+A profile of `run.profiles` also has `id` (unique), and `source` on its limits and steps: the table or clause the
+numbers come from. Its `inputs` are descriptions (`id`, `label`, `kind` `number` or `choice`, `unit`, `default`, `min`, `max`,
+`above`, `below`, `options`); `run.start` takes it as it is.
 
 ### State
 

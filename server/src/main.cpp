@@ -123,6 +123,7 @@ struct CommandLine {
   std::string bind = "127.0.0.1";
   std::vector<std::filesystem::path> plugin_dirs;
   std::filesystem::path webui;
+  std::filesystem::path profiles;
   std::vector<std::string> configured;
   Level log_level = Level::info;
   std::filesystem::path log_file;
@@ -305,7 +306,7 @@ int run_serve(CommandLine const &cmd) {
   }
 
   {
-    DeviceManager manager{cmd.plugin_dirs, cmd.configured, {}, cmd.hosting};
+    DeviceManager manager{cmd.plugin_dirs, cmd.configured, {}, cmd.hosting, std::chrono::seconds{10}, cmd.profiles};
     auto started = HttpServer::start(manager, cmd.bind, cmd.port, cmd.webui);
     if(!started.has_value()) {
       rfbench::server::logging::server_log(Level::error, "civetweb could not listen: " + started.error().message);
@@ -389,6 +390,7 @@ int main(int argc, char **argv) {
   if(options.webui.empty()) {
     options.webui = executable_dir(argv[0]) / "webui";
   }
+  options.profiles = executable_dir(argv[0]) / "profiles";
 #ifdef _WIN32
   options.hosting.program = executable_dir(argv[0]) / "rfb-plugin-host.exe";
 #else

@@ -52,6 +52,7 @@ for _ in $(seq 50); do
 done
 cat "$log"
 grep -q '<script' "$page"
+[ -s profiles/itu_r_sm.329-13.json ]
 if grep -E 'rfbench_plugin_|loadModule' "$log"; then
   echo "a plugin or a SoapySDR module did not load" && exit 1
 fi

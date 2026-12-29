@@ -130,9 +130,11 @@ public:
    * reports within milliseconds
    * @param hosting which plugins run in a host process of their own
    * @param stats_period how often the frame statistics of every watched device are logged
+   * @param profiles the directory of the standards' measurement profiles (run.profiles); empty: none
    */
   DeviceManager(std::vector<std::filesystem::path> plugin_dirs, std::vector<std::string> configured, device::WatchdogTiming watchdog = {},
-                PluginHosting const &hosting = {}, std::chrono::milliseconds stats_period = std::chrono::seconds{10});
+                PluginHosting const &hosting = {}, std::chrono::milliseconds stats_period = std::chrono::seconds{10},
+                std::filesystem::path const &profiles = {});
 
   /** Stops the worker pool, then closes and drops every device. */
   ~DeviceManager();

@@ -23,9 +23,9 @@ constexpr std::string_view module_suffix = ".so";
 } // namespace
 
 DeviceManager::Impl::Impl(std::vector<std::filesystem::path> plugin_dirs, std::vector<std::string> configured, device::WatchdogTiming watchdog,
-                          PluginHosting const &hosting, std::chrono::milliseconds stats_period_)
-    : steady_base(clock.now()), system_base(std::chrono::system_clock::now()), watchdog(watchdog), configured(std::move(configured)),
-      stats_period(stats_period_) {
+                          PluginHosting const &hosting, std::chrono::milliseconds stats_period_, std::filesystem::path const &profile_dir)
+    : profiles(load_profiles(profile_dir)), steady_base(clock.now()), system_base(std::chrono::system_clock::now()), watchdog(watchdog),
+      configured(std::move(configured)), stats_period(stats_period_) {
   std::vector<std::filesystem::path> dirs = std::move(plugin_dirs);
   std::ranges::sort(dirs);
   for(std::filesystem::path const &dir : dirs) {
@@ -347,6 +347,9 @@ std::span<DeviceManager::Impl::Method const> DeviceManager::Impl::methods() {
       Method{.name = "run.stop", .names_device = true, .handle = +[](Impl &impl, MethodCall const &call) { impl.do_run_of<&Impl::run_stop>(call); }},
       Method{
           .name = "run.clear", .names_device = true, .handle = +[](Impl &impl, MethodCall const &call) { impl.do_run_of<&Impl::run_clear>(call); }},
+      Method{.name = "run.profiles",
+             .names_device = false,
+             .handle = +[](Impl &impl, MethodCall const &call) { Impl::reply(call.who, call.id, {{"profiles", impl.profiles}}, call.log); }},
       Method{.name = "response.run",
              .names_device = true,
              .handle = +[](Impl &impl, MethodCall const &call) { impl.do_run_of<&Impl::response_start>(call); }},
@@ -447,8 +450,8 @@ void DeviceManager::Impl::disconnect(ClientId const &client) {
 }
 
 DeviceManager::DeviceManager(std::vector<std::filesystem::path> plugin_dirs, std::vector<std::string> configured, device::WatchdogTiming watchdog,
-                             PluginHosting const &hosting, std::chrono::milliseconds stats_period)
-    : impl(std::make_unique<Impl>(std::move(plugin_dirs), std::move(configured), watchdog, hosting, stats_period)) {}
+                             PluginHosting const &hosting, std::chrono::milliseconds stats_period, std::filesystem::path const &profiles)
+    : impl(std::make_unique<Impl>(std::move(plugin_dirs), std::move(configured), watchdog, hosting, stats_period, profiles)) {}
 
 DeviceManager::~DeviceManager() = default;
 

@@ -13,6 +13,7 @@ The server (`server/`, executable `rfb`) loads plugins, runs one `DeviceRunner` 
 | level calibrations `<serial or address>/<name>.json`, `last` | `$XDG_DATA_HOME/rfbench/level_calibration/` (Windows: `%LOCALAPPDATA%\rfbench\level_calibration\`) | `calibration.level.*`; `last` is loaded when the device opens |
 | calibration kits `kits.json` | `$XDG_DATA_HOME/rfbench/calibration_kits/` (Windows: `%LOCALAPPDATA%\rfbench\calibration_kits\`) | `calibration.kit.*` and `calibration.manual.start` |
 | IQ recordings `<name>.sigmf-data`, `.sigmf-meta` | `$XDG_DATA_HOME/rfbench/recordings/` (Windows: `%LOCALAPPDATA%\rfbench\recordings\`) | `record.start` writes them, the [file plugin](plugins/file.md) plays them, `GET /recordings/<file>` downloads them |
+| [profiles of the standards](measurement.md#profiles-of-the-standards) `*.json` | `build/<preset>/<Config>/profiles/`, from `server/profiles/` | `<directory of rfb>/profiles/`; `run.profiles` |
 | web UI files | `build/<preset>/<Config>/webui/` | `<directory of rfb>/webui/`, or `--webui <dir>` |
 
 - `rfbench_add_plugin(<name> SOURCES ... [OUTPUT_DIRECTORY <dir>])` (`cmake/rfbench_plugin.cmake`) makes a `MODULE`
