@@ -37,14 +37,8 @@ double *modulation_setting(ToneModulation &modulation, Id const &id) {
   return nullptr;
 }
 
-// write fills in the value the device holds.
-WriteResult rejected(Id const &id, std::string message) {
-  return WriteResult{.id = id, .outcome = Outcome::rejected, .value = Value{}, .message = std::move(message)};
-}
-
-} // namespace
-
-double *SimDevice::extra_setting(Id const &id) {
+// Null for another id.
+double *extra_setting(Extras &extras, Id const &id) {
   for(auto const &[name, value] : std::initializer_list<std::pair<std::string_view, double *>>{{"tone.harmonics", &extras.harmonics_dbc},
                                                                                                {"spur.frequency", &extras.spur_hz},
                                                                                                {"spur.level", &extras.spur_dbm},
@@ -56,6 +50,19 @@ double *SimDevice::extra_setting(Id const &id) {
   }
   return nullptr;
 }
+
+/** Writes the value of `ladder` nearest to `wanted` into `setting`. */
+WriteResult to_ladder(Id const &id, double wanted, auto const &ladder, double &setting) {
+  setting = nearest_on_log_scale(wanted, ladder);
+  return WriteResult{.id = id, .outcome = wanted == setting ? Outcome::applied : Outcome::coerced, .value = Value{setting}, .message = ""};
+}
+
+// write fills in the value the device holds.
+WriteResult rejected(Id const &id, std::string message) {
+  return WriteResult{.id = id, .outcome = Outcome::rejected, .value = Value{}, .message = std::move(message)};
+}
+
+} // namespace
 
 Result<Values> SimDevice::read(std::span<Id const> ids, Progress &progress) {
   if(!first_read_done) {
@@ -212,20 +219,16 @@ WriteResult SimDevice::write_real(Id const &id, Value const &value, WindowPlan c
   }
   double const wanted = as_number(value).value_or(0.0); // the entry check let only numbers through
   if(id == "rbw") {
-    double const coerced = nearest_on_log_scale(wanted, rbw_ladder());
-    rbw_hz = coerced;
     rbw_auto = false;
-    return WriteResult{.id = id, .outcome = wanted == coerced ? Outcome::applied : Outcome::coerced, .value = Value{coerced}, .message = ""};
+    return to_ladder(id, wanted, rbw_ladder(), rbw_hz);
   }
   if(id == "vbw") {
-    double const coerced = nearest_on_log_scale(wanted, rbw_ladder());
-    vbw_hz = coerced;
     vbw_auto = false;
-    return WriteResult{.id = id, .outcome = wanted == coerced ? Outcome::applied : Outcome::coerced, .value = Value{coerced}, .message = ""};
+    return to_ladder(id, wanted, rbw_ladder(), vbw_hz);
   }
   double *setting = modulation_setting(modulation, id);
   if(setting == nullptr) {
-    setting = extra_setting(id);
+    setting = extra_setting(extras, id);
   }
   if(setting != nullptr) {
     Schema const now = schema_for(mode);
@@ -235,9 +238,7 @@ WriteResult SimDevice::write_real(Id const &id, Value const &value, WindowPlan c
     return WriteResult{.id = id, .outcome = clamped == wanted ? Outcome::applied : Outcome::coerced, .value = Value{clamped}, .message = ""};
   }
   if(id == "iq.sample_rate") {
-    double const coerced = nearest_on_log_scale(wanted, iq_sample_rates);
-    iq_sample_rate_hz = coerced;
-    return WriteResult{.id = id, .outcome = wanted == coerced ? Outcome::applied : Outcome::coerced, .value = Value{coerced}, .message = ""};
+    return to_ladder(id, wanted, iq_sample_rates, iq_sample_rate_hz);
   }
   if(id == "gain" || id == "gain.lna" || id == "gain.pga") {
     return write_cable_gain(id, wanted);
@@ -459,15 +460,6 @@ Value SimDevice::value_of(Id const &id) const {
   if(id == "vbw.auto") {
     return Value{vbw_auto};
   }
-  for(auto const &[name, value] : std::initializer_list<std::pair<std::string_view, double>>{{"tone.harmonics", extras.harmonics_dbc},
-                                                                                             {"spur.frequency", extras.spur_hz},
-                                                                                             {"spur.level", extras.spur_dbm},
-                                                                                             {"tone.pulse.duty", extras.duty_percent},
-                                                                                             {"tone.pulse.period", extras.period_s}}) {
-    if(id == name) {
-      return Value{value};
-    }
-  }
   if(id == "detector") {
     return Value{detector};
   }
@@ -505,7 +497,12 @@ Value SimDevice::value_of(Id const &id) const {
     return Value{modulation.kind};
   }
   ToneModulation settings = modulation;
-  if(double const *const setting = modulation_setting(settings, id); setting != nullptr) {
+  Extras signals = extras;
+  double const *setting = modulation_setting(settings, id);
+  if(setting == nullptr) {
+    setting = extra_setting(signals, id);
+  }
+  if(setting != nullptr) {
     return Value{*setting};
   }
   if(id == "noise_floor") {

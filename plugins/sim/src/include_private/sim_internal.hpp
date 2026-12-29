@@ -308,7 +308,6 @@ private:
   [[nodiscard]] device::WriteResult apply_change(device::Id const &id, device::Value const &value, WindowPlan const &window);
 
   // Null for another id.
-  [[nodiscard]] double *extra_setting(device::Id const &id);
   [[nodiscard]] device::WriteResult write_mode(device::Id const &id, device::Value const &value);
   [[nodiscard]] device::WriteResult write_real(device::Id const &id, device::Value const &value, WindowPlan const &window);
   // Clamped to 0-6 GHz.

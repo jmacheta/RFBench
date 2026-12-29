@@ -109,16 +109,16 @@ nlohmann::json limits_json(MeasurementRun const &run, measure::LevelUnit const &
     }
     for(RunWindow const &window : run.steps[index].windows) {
       for(auto const &[limit, or_dbc] : run.limits) {
-        double const from = std::max(window.span.from, limit.start);
-        double const to = std::min(window.span.to, limit.stop);
-        if(!(to > from) || (limit.unit == "dBc" && !reference)) {
+        double const low = std::max(window.span.from, limit.start);
+        double const high = std::min(window.span.to, limit.stop);
+        if(!(high > low) || (limit.unit == "dBc" && !reference)) {
           continue;
         }
         auto const level = [&](double at_x) {
           double const own = limit.level_at(at_x) + (limit.unit == "dBc" ? *reference : 0);
           return unit.value(or_dbc && reference ? std::max(own, *reference + *or_dbc) : own);
         };
-        out.push_back({{"from", from}, {"to", to}, {"y", level(from)}, {"y2", level(to)}, {"step", run.profile.steps[index].id}});
+        out.push_back({{"from", low}, {"to", high}, {"y", level(low)}, {"y2", level(high)}, {"step", run.profile.steps[index].id}});
       }
     }
   }
@@ -126,7 +126,7 @@ nlohmann::json limits_json(MeasurementRun const &run, measure::LevelUnit const &
 }
 
 nlohmann::json run_json(MeasurementRun const &run) {
-  auto const unit = measure::LevelUnit::of(run.unit).value_or(*measure::LevelUnit::of("dBm"));
+  auto const unit = level_unit(run.unit);
   nlohmann::json steps = nlohmann::json::array();
   for(std::size_t index = 0; index < run.steps.size(); ++index) {
     steps.push_back(step_json(run, index, unit));
@@ -281,6 +281,7 @@ std::string unit_of(device::Schema const &schema, device::Values const &values, 
 }
 
 /** The device's trace stream a run sweeps, or why it has none. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): a stream's id and a device's
 std::expected<device::Stream const *, Refusal> swept_stream(device::Schema const &schema, device::Id const &id, std::string const &device) {
   auto const stream = std::ranges::find(schema.streams, id, &device::Stream::id);
   if(stream == schema.streams.end() || stream->kind != device::StreamKind::trace || !stream->source.empty()) {
@@ -411,7 +412,9 @@ Answer DeviceManager::Impl::run_start(ClientId const &client, std::shared_ptr<De
       *edge = found->get<double>();
     }
   }
-  plan_windows(*run, overall, reach_of(entry->cache.schema, Sweeper::of(entry->cache.schema)->start));
+  auto const sweeper = Sweeper::of(entry->cache.schema);
+  RFBENCH_ASSERT(sweeper.has_value());
+  plan_windows(*run, overall, reach_of(entry->cache.schema, sweeper->start));
   if(std::ranges::none_of(run->steps, [](RunStep const &step) { return step.chosen && !step.windows.empty(); })) {
     return refused("bad_request", "the overall window leaves nothing to measure");
   }

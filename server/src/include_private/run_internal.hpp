@@ -6,6 +6,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <nlohmann/json.hpp>
@@ -64,6 +65,11 @@ struct RunEmission {
   bool final = false;        // measured again
   std::uint32_t harmonic = 0;
 };
+
+/** dBm for a unit that converts to no power: such a run has limits in dBc alone. */
+inline measure::LevelUnit level_unit(std::string_view unit) {
+  return *measure::LevelUnit::of(unit).or_else([] { return measure::LevelUnit::of("dBm"); }); // NOLINT(bugprone-unchecked-optional-access)
+}
 
 // One device's run and its result. The manager mutex guards what changes while its thread runs.
 struct MeasurementRun {

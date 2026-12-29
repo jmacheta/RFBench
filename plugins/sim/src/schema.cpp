@@ -2,6 +2,7 @@
 
 #include "rfbench/device/helpers.hpp"
 
+#include <algorithm>
 #include <array>
 #include <string>
 #include <tuple>
@@ -28,6 +29,21 @@ Parameter grouped(std::string_view id, std::string_view label, Type type, std::s
   Parameter parameter = param(id, label, type, std::move(unit));
   parameter.group = std::move(group);
   return parameter;
+}
+
+std::vector<Parameter> signal_parameters() {
+  std::vector<Parameter> out;
+  for(auto const &[id, label, extra_unit, min, max] :
+      {std::tuple{"tone.harmonics", "Harmonics", "dBc", no_signal_db, 0.0},
+       std::tuple{"spur.frequency", "Spur frequency", "Hz", 0.0, max_frequency_hz},
+       std::tuple{"spur.level", "Spur level", "dBm", no_signal_db, 0.0}, std::tuple{"tone.pulse.duty", "Pulse duty", "%", 1.0, 100.0},
+       std::tuple{"tone.pulse.period", "Pulse period", "s", 1e-6, 10.0}}) {
+    Parameter parameter = grouped(id, label, Type::real, extra_unit, "tone");
+    parameter.description = "Signals beside the steady tone; -200 is none.";
+    parameter.ranges = {{min, max, 0}};
+    out.push_back(std::move(parameter));
+  }
+  return out;
 }
 
 } // namespace
@@ -280,16 +296,7 @@ Schema SimDevice::schema_for(Mode mode) const {
     add(noise);
   }
   if(mode == Mode::analyzer) {
-    for(auto const &[id, label, extra_unit, min, max] :
-        {std::tuple{"tone.harmonics", "Harmonics", "dBc", no_signal_db, 0.0},
-         std::tuple{"spur.frequency", "Spur frequency", "Hz", 0.0, max_frequency_hz},
-         std::tuple{"spur.level", "Spur level", "dBm", no_signal_db, 0.0}, std::tuple{"tone.pulse.duty", "Pulse duty", "%", 1.0, 100.0},
-         std::tuple{"tone.pulse.period", "Pulse period", "s", 1e-6, 10.0}}) {
-      Parameter parameter = grouped(id, label, Type::real, extra_unit, "tone");
-      parameter.description = "Signals beside the steady tone; -200 is none.";
-      parameter.ranges = {{min, max, 0}};
-      add(parameter);
-    }
+    std::ranges::for_each(signal_parameters(), add);
   }
   Action self_test{};
   self_test.id = "self_test";
@@ -307,10 +314,10 @@ Schema SimDevice::schema_for(Mode mode) const {
                                    {"rbw.auto", Value{true}},
                                    {"vbw.auto", Value{true}},
                                    {"tone.harmonics", Value{no_signal_db}},
-                                   {"spur.frequency", Value{150e6}},
+                                   {"spur.frequency", Value{Extras{}.spur_hz}},
                                    {"spur.level", Value{no_signal_db}},
-                                   {"tone.pulse.duty", Value{100.0}},
-                                   {"tone.pulse.period", Value{0.01}},
+                                   {"tone.pulse.duty", Value{Extras{}.duty_percent}},
+                                   {"tone.pulse.period", Value{Extras{}.period_s}},
                                    {"detector", Value{std::string{"peak"}}},
                                    {"trace[1].mode", Value{std::string{"clear_write"}}},
                                    {"sweep_time.auto", Value{true}},

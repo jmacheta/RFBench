@@ -36,6 +36,7 @@ RunInputs const radio{.carrier = 868e6, .width = 100e3, .band_start = 863e6, .ba
 
 std::vector<std::pair<double, double>> ends(std::vector<Interval> const &windows) {
   std::vector<std::pair<double, double>> out;
+  out.reserve(windows.size());
   for(auto const &window : windows) {
     out.emplace_back(window.from, window.to);
   }
@@ -119,7 +120,7 @@ TEST(RunProfile, AnInputOutsideItsRangeIsRefused) {
 }
 
 TEST(RunProfile, TheFieldsOfTheActionsAreChecked) {
-  auto const refusal = [](Json more) { return parse_profile(profile(Json::array({step(std::move(more))})), {}).error(); };
+  auto const refusal = [](Json const &more) { return parse_profile(profile(Json::array({step(more)})), {}).error(); };
   EXPECT_EQ(refusal({{"action", "scan"}}), "step s: action is not power, sweep, remeasure or obw");
   EXPECT_EQ(refusal({{"action", "obw"}, {"inside", "here"}}), "step s: inside is not width or band");
   EXPECT_EQ(refusal({{"action", "obw"}, {"percent", 100}}), "step s: percent is not between 0 and 100");
@@ -214,7 +215,7 @@ TEST(RunJudge, EmissionsArePeaksNearTheirLimitTheSmallestMarginFirst) {
 }
 
 TEST(RunJudge, NoiseChangesNeitherTheVerdictNorWhatIsListed) {
-  std::mt19937 rng{1};
+  std::mt19937 rng{1}; // NOLINT(cert-msc32-c,cert-msc51-cpp): the same noise in every run
   std::exponential_distribution<double> power{1.0};
   auto const judge = rules({.limit = flat(0, 100e3, -60)});
   for(int frame = 0; frame < 200; ++frame) {

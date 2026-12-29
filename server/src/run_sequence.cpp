@@ -183,7 +183,7 @@ private:
     set_or_back(changes, index, setting("attenuation"), number_value(conditions.attenuation), "attenuation");
     std::optional<double> ref_level;
     if(conditions.ref_level) {
-      ref_level = measure::LevelUnit::of(data->unit).value_or(*measure::LevelUnit::of("dBm")).value(*conditions.ref_level);
+      ref_level = level_unit(data->unit).value(*conditions.ref_level);
     }
     set_or_back(changes, index, setting("ref_level"), number_value(ref_level), "reference level");
     set_or_back(changes, index, sweep_time ? std::optional{sweep_time->id} : std::nullopt, number_value(conditions.sweep_time), "sweep time");
@@ -227,7 +227,8 @@ private:
     if(!rbw) {
       return std::unexpected(rbw.error());
     }
-    if(!*rbw || !sweeper.points) {
+    auto const rbw_id = setting("rbw");
+    if(!rbw_id || !*rbw || !sweeper.points) {
       return 1;
     }
     auto const points = number(sweeper.points->id);
@@ -241,7 +242,7 @@ private:
     if(!out.points && out.parts == 1) {
       return 1;
     }
-    Values changes{{*setting("rbw"), Value{**rbw}}};
+    Values changes{{*rbw_id, Value{**rbw}}};
     if(out.points) {
       changes.emplace_back(sweeper.points->id, Value{static_cast<std::int64_t>(*out.points)});
     }
@@ -258,6 +259,7 @@ private:
   // What the device read back.
   Result<void> report_used(std::size_t index) {
     std::vector<std::pair<std::string, device::Id>> wanted;
+    wanted.reserve(sweeper.settings.size() + 4); // vbw, sweep time, detector, points
     for(auto const &[field, id] : sweeper.settings) {
       wanted.emplace_back(field, id);
     }
@@ -270,6 +272,7 @@ private:
       wanted.emplace_back("points", sweeper.points->id);
     }
     std::vector<device::Id> ids;
+    ids.reserve(wanted.size());
     for(auto const &[field, id] : wanted) {
       ids.push_back(id);
     }

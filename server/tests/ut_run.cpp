@@ -22,14 +22,14 @@ constexpr double tone_hz = 100e6; // the sim's, at -40 dBm
 constexpr double tone_dbm = -40;
 constexpr double am_db = 0.5115; // 10 log10(1 + 0.5^2 / 2): the sim's envelope of a zero span
 
-Json conditions(Json more = Json::object()) {
+Json conditions(Json const &more = Json::object()) {
   Json out{{"rbw", 100e3}, {"detector", "peak"}, {"trace_mode", "max_hold"}, {"sweeps", 1}};
   out.update(more);
   return out;
 }
 
-Json sweep(std::string const &id, double start, double stop, Json more = Json::object()) {
-  return {{"id", id}, {"action", "sweep"}, {"start", start}, {"stop", stop}, {"conditions", conditions(std::move(more))}};
+Json sweep(std::string const &id, double start, double stop, Json const &more = Json::object()) {
+  return {{"id", id}, {"action", "sweep"}, {"start", start}, {"stop", stop}, {"conditions", conditions(more)}};
 }
 
 Json remeasure(Json more = Json::object()) {
@@ -140,9 +140,9 @@ protected:
       std::memcpy(&length, bytes.data(), sizeof(length));
       Result out{.header = frame_header(message->frame), .x = {}, .y = {}};
       out.x = out.header["x"]["points"].get<std::vector<double>>();
-      std::size_t const at = (sizeof(length) + length + 3) / 4 * 4;
-      out.y.resize((bytes.size() - at) / sizeof(float));
-      std::memcpy(out.y.data(), bytes.data() + at, out.y.size() * sizeof(float));
+      std::size_t const offset = (sizeof(length) + length + 3) / 4 * 4;
+      out.y.resize((bytes.size() - offset) / sizeof(float));
+      std::memcpy(out.y.data(), bytes.data() + offset, out.y.size() * sizeof(float));
       manager->disconnect(who);
       return out;
     }
