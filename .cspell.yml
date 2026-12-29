@@ -18,6 +18,7 @@ ignorePaths:
  - packaging/build_sdr.sh
  - .clangd
  - .clang-format
+ - doc/internal/**
  - .cmake-format
  - .cspell.yml
  - .git/**
@@ -38,6 +39,8 @@ ignoreRegExpList:
  - /ExtRefOuputFreq/g # the name in the LibreVNA firmware
 
 words:
+- MATCHALL
+- TOLOWER
 - abaa
 - abor
 - accu

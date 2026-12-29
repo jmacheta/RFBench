@@ -56,7 +56,7 @@ Open <http://127.0.0.1:8080>. Connected instruments are already on the list: cli
 
 **No instrument at hand?** A simulated spectrum analyzer and a simulated network analyzer are always on the list. Play with those.
 
-[What you need to build it →](doc/development/building_and_testing.md)
+[What you need to build it →](doc/building.md)
 
 ## Supported devices
 
@@ -64,25 +64,25 @@ Open <http://127.0.0.1:8080>. Connected instruments are already on the list: cli
 
 | Device | Tested with | Connection | What you get |
 | --- | --- | --- | --- |
-| [tinySA Basic / Ultra](doc/plugins/tinysa.md) | Ultra+ ZS407 | USB | spectrum, zero span, generator with modulation, screenshots |
-| [LibreVNA](doc/plugins/librevna.md) | LibreVNA | USB | network analyzer, spectrum analyzer, generator |
-| [LibreCAL](doc/plugins/librecal.md) | LibreCAL | USB | electronic calibration of a VNA without swapping standards |
-| [LimeSDR](doc/plugins/soapy.md) | LimeSDR-USB | USB | live spectrum, IQ, transmitter, tracking generator |
-| [LibreSDR / PlutoSDR](doc/plugins/soapy.md) | LibreSDR | USB, network | live spectrum, IQ, transmitter, tracking generator |
-| [Rohde & Schwarz FSH4 – FSH20](doc/plugins/fsh.md) | FSH20 | LAN, USB | spectrum and network analyzer, tracking generator |
-| [Tektronix RSA507A](doc/plugins/rsa.md) | RSA507A | USB | real-time spectrum with DPX, IQ, tracking generator |
-| [Another RFBench](doc/plugins/remote.md) | | network | the instruments of a remote bench, as if they were local |
+| [tinySA Basic / Ultra](doc/devices.md#tinysa) | Ultra+ ZS407 | USB | spectrum, zero span, generator with modulation, screenshots |
+| [LibreVNA](doc/devices.md#librevna) | LibreVNA | USB | network analyzer, spectrum analyzer, generator |
+| [LibreCAL](doc/devices.md#librecal) | LibreCAL | USB | electronic calibration of a VNA without swapping standards |
+| [LimeSDR](doc/devices.md#sdrs) | LimeSDR-USB | USB | live spectrum, IQ, transmitter, tracking generator |
+| [LibreSDR / PlutoSDR](doc/devices.md#sdrs) | LibreSDR | USB, network | live spectrum, IQ, transmitter, tracking generator |
+| [Rohde & Schwarz FSH4 – FSH20](doc/devices.md#rs-fsh) | FSH20 | LAN, USB | spectrum and network analyzer, tracking generator |
+| [Tektronix RSA507A](doc/devices.md#tektronix-rsa) | RSA507A | USB | real-time spectrum with DPX, IQ, tracking generator |
+| [Another RFBench](doc/devices.md#another-rfbench) | | network | the instruments of a remote bench, as if they were local |
 
 **🧪 Not tested yet**: written from the maker's documentation or source code and tested against a simulated instrument only. Expect
 surprises, and please [tell us](https://github.com/jmacheta/RFBench/issues) whether yours works.
 
 | Device | Connection | What you get |
 | --- | --- | --- |
-| [Siglent SSA3000X, SSA3000X Plus, SVA1000X](doc/plugins/siglent.md) | LAN | spectrum analyzer, tracking generator; SVA1000X: network analyzer |
-| [Rohde & Schwarz ESR, ESRP](doc/plugins/esr.md) | LAN | EMI receiver: scans, readings, peaks, final measurement; spectrum |
-| [NanoVNA-H / H4, NanoVNA V2, LiteVNA](doc/plugins/nanovna.md) | USB | network analyzer: S11 and S21 with any number of points |
-| [RTL-SDR, HackRF, Airspy](doc/plugins/soapy.md#7-the-other-drivers) | USB | live spectrum, IQ |
-| [bladeRF, USRP](doc/plugins/soapy.md#7-the-other-drivers) | USB, network | live spectrum, IQ, transmitter |
+| [Siglent SSA3000X, SSA3000X Plus, SVA1000X](doc/devices.md#siglent) | LAN | spectrum analyzer, tracking generator; SVA1000X: network analyzer |
+| [Rohde & Schwarz ESR, ESRP](doc/devices.md#rs-esr-and-esrp) | LAN | EMI receiver: scans, readings, peaks, final measurement; spectrum |
+| [NanoVNA-H / H4, NanoVNA V2, LiteVNA](doc/devices.md#nanovna-and-litevna) | USB | network analyzer: S11 and S21 with any number of points |
+| [RTL-SDR, HackRF, Airspy](doc/devices.md#sdrs) | USB | live spectrum, IQ |
+| [bladeRF, USRP](doc/devices.md#sdrs) | USB, network | live spectrum, IQ, transmitter |
 
 Yours is missing? [A plugin](doc/plugin_guide.md) describes the device; the user interface comes for free.
 
@@ -129,11 +129,13 @@ it unlisted, not protected). Web pages of other sites cannot connect. On Windows
 | I want to … | Read |
 | --- | --- |
 | run it, and know what my instrument needs | [Running RFBench](doc/running.md) |
-| build it, on Linux or Windows | [Building and testing](doc/development/building_and_testing.md) |
-| understand what a measurement does | [Measurements](doc/measurement.md) |
-| know what my instrument can do | [Device pages](doc/plugins) |
-| add my own instrument | [Plugin guide](doc/plugin_guide.md) |
-| see how it all fits together | [Architecture](doc/architecture.md) |
+| build it, on Linux or Windows | [Building from source](doc/building.md) |
+| use the web page | [Using the web UI](doc/webui.md) |
+| understand what a measurement does | [Measurements](doc/measurements.md) |
+| calibrate | [Calibration](doc/calibration.md) |
+| know what my instrument can do | [Devices](doc/devices.md) |
+| control it from a script | [Network protocol](doc/protocol.md) |
+| add my own instrument | [Writing a plugin](doc/plugin_guide.md) |
 
 Found a bug or own an instrument RFBench should speak to? [Open an issue](https://github.com/jmacheta/RFBench/issues).
 
