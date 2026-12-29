@@ -394,6 +394,7 @@
         "margin": 9.99999565706,
         "passed": true,
         "reason": "",
+        "state": "pass",
         "unit": "dBm",
         "value": -19.9999956571
       }
@@ -517,6 +518,7 @@
         "margin": 23.8066938623,
         "passed": true,
         "reason": "",
+        "state": "pass",
         "unit": "dBc",
         "value": -53.8066938623
       },
@@ -534,6 +536,7 @@
         "margin": -27.0000043224,
         "passed": false,
         "reason": "",
+        "state": "fail",
         "unit": "dBc",
         "value": -2.99999567764
       }
@@ -793,6 +796,7 @@
         "margin": 100000.0,
         "passed": true,
         "reason": "",
+        "state": "pass",
         "unit": "Hz",
         "value": 100000.0
       }
@@ -1122,6 +1126,7 @@
         "margin": 10.0,
         "passed": true,
         "reason": "",
+        "state": "pass",
         "unit": "dBc/Hz",
         "value": -110.0,
         "x": 10000.0,
@@ -1142,6 +1147,7 @@
         "margin": 10.0,
         "passed": true,
         "reason": "",
+        "state": "pass",
         "unit": "dB",
         "value": 10.0,
         "x": 10000.0,
@@ -1273,6 +1279,7 @@
         "margin": -26.9999956571,
         "passed": false,
         "reason": "",
+        "state": "fail",
         "unit": "dBm",
         "value": -23.0,
         "x": 100100000.0,
@@ -1285,6 +1292,7 @@
         "margin": 10.0,
         "passed": true,
         "reason": "",
+        "state": "pass",
         "unit": "dBm",
         "value": -100.0,
         "x": 99100000.0,
@@ -1334,6 +1342,7 @@
         "margin": -17.0,
         "passed": false,
         "reason": "",
+        "state": "fail",
         "unit": "dBm",
         "value": -23.0,
         "x": 100100000.0,
@@ -1353,6 +1362,7 @@
         "margin": -17.0,
         "passed": false,
         "reason": "",
+        "state": "fail",
         "unit": "dBm",
         "value": -23.0,
         "x": 100100000.0,
