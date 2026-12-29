@@ -119,13 +119,11 @@ Result<void> SoapyDevice::initialize(Progress &progress) {
   if(!profile.label.empty()) {
     name = std::string{profile.label} + " " + hardware_key;
   }
-  auto const info_hw_serial = info.find("hw_serial");
-  if(info_hw_serial != info.end() && !info_hw_serial->second.empty()) {
-    hw_serial = info_hw_serial->second;
+  if(auto const text = text_of(info, "hw_serial"); !text.empty()) {
+    hw_serial = text;
   }
-  auto const info_fw_version = info.find("fw_version");
-  if(info_fw_version != info.end()) {
-    fw_version = info_fw_version->second;
+  if(auto const text = text_of(info, "fw_version"); !text.empty()) {
+    fw_version = text;
   }
 
   num_channels = sdr->num_channels(soapysdr_rx);
