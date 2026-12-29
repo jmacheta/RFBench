@@ -356,6 +356,7 @@ void DeviceManager::Impl::push_closed(DeviceEntry const &entry, std::optional<de
 
 // The device closed itself: everyone who asked to open is answered with the error, and a worker closes the runner.
 void DeviceManager::Impl::on_closed(DeviceEntry &entry, std::optional<device::Error> reason) {
+  end_monitor(entry, reason.has_value());
   std::vector<OpenWaiter> waiters;
   std::shared_ptr<DeviceEntry> held;
   std::string closed;

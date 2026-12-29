@@ -388,6 +388,13 @@ TEST_F(Http, TheFilesOfARecordingAreDownloadedAndNothingElse) {
     EXPECT_EQ(http_get(server->port(), path, body), 404) << path;
     EXPECT_EQ(body.find("secret"), std::string::npos) << path;
   }
+  std::filesystem::create_directories(webui / "rfbench" / "monitors");
+  std::ofstream{webui / "rfbench" / "monitors" / "one.jsonl"} << "{}";
+  body.clear();
+  EXPECT_EQ(http_get(server->port(), "/monitors/one.jsonl", body), 200);
+  EXPECT_EQ(body, "{}");
+  EXPECT_EQ(http_get(server->port(), "/monitors/absent.jsonl", body), 404);
+  EXPECT_EQ(http_get(server->port(), "/monitors/..%2Fsecret.sigmf-data", body), 404);
 }
 
 } // namespace

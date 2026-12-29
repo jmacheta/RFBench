@@ -232,6 +232,8 @@ Readable readable_of(device::Schema const &schema, device::Id const &start, std:
   return out;
 }
 
+} // namespace
+
 /** The device's trace stream a run sweeps, or why it has none. */
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): a stream's id and a device's
 std::expected<device::Stream const *, Refusal> swept_stream(device::Schema const &schema, device::Id const &id, std::string const &device) {
@@ -244,8 +246,6 @@ std::expected<device::Stream const *, Refusal> swept_stream(device::Schema const
   }
   return std::to_address(stream);
 }
-
-} // namespace
 
 void DeviceManager::Impl::add_run_streams(device::Schema &schema) {
   if(!Sweeper::of(schema)) {

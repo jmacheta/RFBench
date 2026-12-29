@@ -7,4 +7,11 @@ export const coverage_exceptions: Record<string, string> = {
   "frame_header.info": "readings a plugin names itself, without a label or unit to show them with; the status parameters carry what a user reads",
   "frame_header.device_sweep_count": "layer 2 counts the sweeps and the traces show that count",
   "measure_result.measurement.art.limits.margin": "a piece is drawn in the colour of its state; the rows show the margins",
+  "monitor.start": "the UI follows",
+  "monitor.stop": "the UI follows",
+  "monitor.clear": "the UI follows",
+  "monitor.events": "the UI follows",
+  "monitor.logs": "the UI follows",
+  "monitor.delete": "the UI follows",
+  "monitor.status": "the UI follows",
 };

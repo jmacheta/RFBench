@@ -14,6 +14,7 @@
 #include <nlohmann/json.hpp>
 
 #include "job_internal.hpp"
+#include "monitor_internal.hpp"
 #include "rfbench/transport/contract.hpp"
 
 namespace rfbench::server {
@@ -153,6 +154,9 @@ void DeviceManager::Impl::do_watch(ClientId const &client, std::weak_ptr<Client>
           queue->push_text(values_event(entry, entry.cache.values, entry.cache.settings_sequence));
         }
         push_state(entry, *queue);
+        if(entry.monitor != nullptr) {
+          queue->push_text(monitor_event(entry));
+        }
         if(entry.level != nullptr) {
           queue->push_text(level_event(entry));
         }
@@ -293,6 +297,12 @@ std::shared_ptr<device::Frame const> over_last(std::shared_ptr<device::Frame con
 
 // Encoded once for every client without layer-2 settings on the stream; the others get their own processed frame.
 void DeviceManager::Impl::on_frame(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &raw) {
+  if(auto const sweep = deliver_frame(entry, raw); sweep.has_value()) {
+    judge(entry, *sweep);
+  }
+}
+
+std::optional<DeviceManager::Impl::Judging> DeviceManager::Impl::deliver_frame(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &raw) {
   std::vector<std::shared_ptr<IqJob>> retired; // destroyed, and so joined, after the lock is released
   device::Lock const lock{mutex};
   RFBENCH_ASSERT(entry.cache.has_schema); // the runner tells the schema before the first frame
@@ -308,8 +318,12 @@ void DeviceManager::Impl::on_frame(DeviceEntry &entry, std::shared_ptr<device::F
   if(entry.job != nullptr && entry.job->corrected && !running && frame->stream == entry.job->stream) {
     entry.job->queue(frame);
   }
+  std::optional<Judging> judging;
+  if(entry.monitor != nullptr && !running && entry.monitor->running && frame->stream == entry.monitor->stream) {
+    judging = Judging{.monitor = entry.monitor, .frame = frame, .schema = entry.cache.schema_of_iq};
+  }
   if(entry.watchers.empty()) {
-    return;
+    return judging;
   }
   if(!running) {
     count_frame(entry.stats, clock.now());
@@ -323,6 +337,7 @@ void DeviceManager::Impl::on_frame(DeviceEntry &entry, std::shared_ptr<device::F
     send_frame(entry, watcher, outgoing);
   }
   feed_computed(entry, frame, retired);
+  return judging;
 }
 
 void DeviceManager::Impl::send_frame(DeviceEntry &entry, ClientId const &watcher, Outgoing &outgoing) {

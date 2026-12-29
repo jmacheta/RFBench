@@ -46,30 +46,6 @@ std::optional<std::string> limit_of(nlohmann::json const &params, RecordLimit &l
   return std::nullopt;
 }
 
-// <serial or device id>_<yyyymmdd-hhmmss>, numbered when taken; safe as a file name on every system.
-std::string recording_name(std::filesystem::path const &directory, std::string const &device) {
-  std::string name;
-  for(char const character : device.substr(0, 64)) {
-    bool const plain = (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z') || (character >= '0' && character <= '9') ||
-                       character == '-' || character == '_';
-    name += plain ? character : '-';
-  }
-  name += '_';
-  for(char const character : device::format_iso_utc(std::chrono::system_clock::now()).substr(0, 19)) {
-    if(character != '-' && character != ':') {
-      name += character == 'T' ? '-' : character;
-    }
-  }
-  std::string unused = name;
-  std::error_code ignored;
-  for(int number = 2; std::filesystem::exists(directory / (unused + std::string{device::sigmf_meta_extension}), ignored) ||
-                      std::filesystem::exists(directory / (unused + std::string{device::sigmf_data_extension}), ignored);
-      ++number) {
-    unused = name + "_" + std::to_string(number);
-  }
-  return unused;
-}
-
 nlohmann::json listed_recording(std::filesystem::path const &directory, std::string const &name) {
   nlohmann::json listed{{"name", name}, {"address", device::recording_address(name)}};
   auto const recording = device::read_recording(directory, name);
@@ -100,6 +76,34 @@ nlohmann::json listed_recording(std::filesystem::path const &directory, std::str
 }
 
 } // namespace
+
+// <serial or device id>_<yyyymmdd-hhmmss>, numbered when taken; safe as a file name on every system.
+std::string unused_file_name(std::filesystem::path const &directory, std::string const &device,
+                             std::initializer_list<std::string_view> extensions) {
+  std::string name;
+  for(char const character : device.substr(0, 64)) {
+    bool const plain = (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z') || (character >= '0' && character <= '9') ||
+                       character == '-' || character == '_';
+    name += plain ? character : '-';
+  }
+  name += '_';
+  for(char const character : device::format_iso_utc(std::chrono::system_clock::now()).substr(0, 19)) {
+    if(character != '-' && character != ':') {
+      name += character == 'T' ? '-' : character;
+    }
+  }
+  auto const taken = [&](std::string const &candidate) {
+    std::error_code ignored;
+    return std::ranges::any_of(extensions, [&](std::string_view extension) {
+      return std::filesystem::exists(device::recording_path(directory, candidate, extension), ignored);
+    });
+  };
+  std::string unused = name;
+  for(int number = 2; taken(unused); ++number) {
+    unused = name + "_" + std::to_string(number);
+  }
+  return unused;
+}
 
 nlohmann::json DeviceManager::Impl::recording_event(DeviceEntry const &entry, RecordStatus const &status) {
   nlohmann::json params{{"device", entry.id},        {"name", status.name}, {"active", status.active}, {"bytes", status.bytes},
@@ -162,7 +166,8 @@ void DeviceManager::Impl::do_record_start(ClientId const &client, std::weak_ptr<
       auto const *const rate_parameter = device::find_tagged(entry.cache.schema.parameters, "iq.sample_rate");
       auto const *const rate = rate_parameter == nullptr ? nullptr : device::find_value(entry.cache.values, rate_parameter->id);
       Recorder::Setup setup{.directory = directory,
-                            .name = recording_name(directory, entry.serial.empty() ? entry.id : entry.serial),
+                            .name = unused_file_name(directory, entry.serial.empty() ? entry.id : entry.serial,
+                                                     {device::sigmf_meta_extension, device::sigmf_data_extension}),
                             .stream = stream->id,
                             .hardware = entry.label,
                             .software = std::string{"rfbench "} + RFBENCH_VERSION,

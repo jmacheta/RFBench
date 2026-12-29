@@ -8,7 +8,8 @@ ignored by both sides.
 - WebSocket `ws://<host>:<port>/ws`. Text messages are JSON; frames of measured data are binary messages.
 - There is no password. A request with an `Origin` other than the server's own is refused; one without `Origin` (a script)
   is accepted.
-- `GET /recordings/<name>.sigmf-data` and `.sigmf-meta` download a recording; `/` serves the web UI.
+- `GET /recordings/<name>.sigmf-data` and `.sigmf-meta` download a recording, `GET /monitors/<name>.jsonl` a monitor's
+  log; `/` serves the web UI.
 
 Request: `{"id": 7, "method": "device.write", "params": {...}}` with an integer `id` of your choice.
 Response: `{"id": 7, "result": {...}}` or `{"id": 7, "error": {"code": "busy", "message": "...", "target": "rbw"}}`.
@@ -118,6 +119,12 @@ after closing and reopening.
 | `record.stop` | `{"device"}` | `{}` |
 | `recordings.list` | | `{"recordings"}` with `name`, `address`, `center`, `sample_rate`, `seconds`, `bytes`, `gaps`, `recording` |
 | `recordings.delete` | `{"name"}` | `{}` |
+| `monitor.start` | `{"device", "stream", "limits"?, "threshold"?, "hysteresis_db"?, "hold_s"?}` | `{"name"}` of the log |
+| `monitor.stop` | `{"device"}` | `{}` |
+| `monitor.clear` | `{"device"}` | `{}`; refused while the monitor runs |
+| `monitor.events` | `{"device"}` | `{"events"}`: every one held |
+| `monitor.logs` | | `{"logs"}` with `name`, `device`, `stream`, `started`, `entries`, `bytes`, `active` |
+| `monitor.delete` | `{"name"}` | `{}` |
 
 ### Events
 
@@ -134,6 +141,7 @@ after closing and reopening.
 | `operation.progress` | `{"operation", "fraction" or null, "note"}` |
 | `device.progress` | `{"device", "fraction" or null, "note"}`: progress of a slow sweep |
 | `run.status` | `{"device", "run": <run> or null}` |
+| `monitor.status` | `{"device", "monitor": <monitor> or null}` |
 | `calibration.manual` | `{"device", "session": {"ports", "kits", "steps": [{"step", "standard", "ports", "done"}]} or null, "reason"?}` |
 | `calibration.level` | `{"device", "calibration", "streams"}` |
 | `calibration.level.prompt` | `{"operation", "frequency_hz", "level_dbm", "output"}`: a manual generator step |
@@ -273,6 +281,32 @@ end and both devices get their settings back.
 `state` is `running`, `stopping`, `stopped`, `done` or `failed` (`problem` says why); a step's is `off`, `waiting`,
 `running`, `measured` or `failed`. The result is the trace stream `<stream>.run`. A run goes on when its client leaves,
 and the device gets its settings back before the run ends.
+
+## Monitoring
+
+`monitor.start` watches every whole sweep of a swept spectrum `stream` and notes each time it goes over a limit; it
+configures nothing, and the device is not busy. `limits` as in `measure.set`; without them the caller's own limits of the
+stream. Without limit lines a `threshold` in the trace's unit. The caller's transducers and level offset apply, as in a
+run. `hysteresis_db` is 1 and `hold_s` 2 unless given. `monitor.status` comes at most once a second, and at once on a new
+event:
+
+```json
+{"stream": "spectrum", "state": "running", "name": "...", "started": "...", "unit": "dBm", "threshold": -50,
+ "limits": [], "hysteresis_db": 1, "hold_s": 2, "sweeps": 512, "problem": "", "total": 2, "dropped": 0,
+ "events": [{"id": 1, "start": "...", "end": null, "x": 434e6, "level": -40, "limit": -50, "margin": -10, "count": 7},
+            {"id": 2, "start": "...", "end": "...", "note": "settings changed"}],
+ "timeline": {"start": "...", "bin_s": 1, "margins": [12.5, -10, null]}}
+```
+
+An event is a signal over the limit; it lasts while the signal stays within a few RBW and ends once it was `hold_s`
+below the limit less `hysteresis_db`. `x`, `level`, `limit` and `margin` (dB, negative over the limit) are of its worst
+sweep, `count` the sweeps over the limit, `end` the last sweep it was seen. An entry with a `note` (`settings changed`
+when the axis moved, `gap`, `device lost`, `device closed`) has no signal. `events` holds the newest 1000 of `total`,
+oldest first; `dropped` counts those beyond 10000 that are gone. `timeline` is the worst margin per bin, up to 720 bins;
+`bin_s` doubles when they are full. `problem` says why nothing is judged.
+
+Every finished entry is appended to the log, a JSON object per line after a first line that describes the monitor. A
+monitor goes on when its client leaves; it ends on `monitor.stop` or with the device.
 
 ## Recordings
 

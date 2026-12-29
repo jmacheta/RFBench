@@ -27,6 +27,7 @@ add_library(
   src/open_close.cpp
   src/preset.cpp
   src/profiles.cpp
+  src/monitor.cpp
   src/record.cpp
   src/recorder.cpp
   src/request_log.cpp
@@ -65,6 +66,7 @@ if (RFBENCH_TESTS)
   add_executable(
     rfbench_ut_server
     tests/ut_methods.cpp
+    tests/ut_monitor.cpp
     tests/ut_profiles.cpp
     tests/ut_record.cpp
     tests/ut_rfb.cpp
