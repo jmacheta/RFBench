@@ -1129,7 +1129,7 @@ TEST_F(Server, MeasureSetSendsTheClientProcessedFramesWithItsMarkerReadouts) {
       client,
       request(
           50, "measure.set",
-          {{"device", device}, {"stream", "spectrum"}, {"trace_mode", "average"}, {"average_count", 4}, {"excursion", 0.0}, {"markers", markers}}));
+          {{"device", device}, {"stream", "spectrum"}, {"traces", nlohmann::json::array({{{"id", 1}, {"mode", "average"}, {"count", 4}}})}, {"excursion", 0.0}, {"markers", markers}}));
   auto const answer = wait_answer(*manager, client, 50);
   ASSERT_TRUE(answer.has_value());
   auto const &markers_answer = (*answer)["result"]["markers"];
@@ -1177,8 +1177,8 @@ TEST_F(Server, MeasureSetRefusesSettingsThatBreakARule) {
   nlohmann::json const bad_ripple = nlohmann::json{{"id", "R1"}, {"format", "sometimes"}, {"bands", bands}};
   std::vector<nlohmann::json> const refused{
       {{"device", device}, {"stream", "nope"}},
-      {{"device", device}, {"stream", "spectrum"}, {"trace_mode", "sometimes"}},
-      {{"device", device}, {"stream", "spectrum"}, {"trace_mode", "average"}, {"average_count", 1}},
+      {{"device", device}, {"stream", "spectrum"}, {"traces", nlohmann::json::array({{{"id", 1}, {"mode", "sometimes"}}})}},
+      {{"device", device}, {"stream", "spectrum"}, {"traces", nlohmann::json::array({{{"id", 1}, {"mode", "average"}, {"count", 1}}})}},
       {{"device", device}, {"stream", "spectrum"}, {"markers", nlohmann::json::array({{{"id", "m1"}, {"kind", "x"}}})}},
       {{"device", device}, {"stream", "spectrum"}, {"markers", nlohmann::json::array({{{"id", "m1"}, {"kind", "ndb"}, {"of", "m0"}}})}},
       {{"device", device}, {"stream", "spectrum"}, {"markers", nlohmann::json::array({{{"id", "m1"}, {"kind", "peak"}, {"track", "no"}}})}},
@@ -1991,9 +1991,9 @@ TEST_F(Server, TwoClientsKeepTheirOwnLayer2Settings) {
   for(ClientId const &client : {first, second, plain}) {
     watch(client, device);
   }
-  manager->request(first, request(70, "measure.set", {{"device", device}, {"stream", "spectrum"}, {"trace_mode", "max_hold"}}));
+  manager->request(first, request(70, "measure.set", {{"device", device}, {"stream", "spectrum"}, {"traces", nlohmann::json::array({{{"id", 1}, {"mode", "max_hold"}}})}}));
   ASSERT_TRUE(wait_answer(*manager, first, 70).has_value());
-  manager->request(second, request(71, "measure.set", {{"device", device}, {"stream", "spectrum"}, {"trace_mode", "min_hold"}}));
+  manager->request(second, request(71, "measure.set", {{"device", device}, {"stream", "spectrum"}, {"traces", nlohmann::json::array({{{"id", 1}, {"mode", "min_hold"}}})}}));
   ASSERT_TRUE(wait_answer(*manager, second, 71).has_value());
   auto const held = [](std::string const &mode) {
     return [mode](nlohmann::json const &head) {
@@ -2151,7 +2151,7 @@ TEST_F(Server, MeasureSetWithoutTracesTakesTraceOneFromTheLegacyFields) {
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
   watch(client, device);
-  manager->request(client, request(93, "measure.set", {{"device", device}, {"stream", "spectrum"}, {"trace_mode", "average"}, {"average_count", 3}}));
+  manager->request(client, request(93, "measure.set", {{"device", device}, {"stream", "spectrum"}, {"traces", nlohmann::json::array({{{"id", 1}, {"mode", "average"}, {"count", 3}}})}}));
   ASSERT_TRUE(wait_answer(*manager, client, 93).has_value());
   auto const header =
       wait_frame(*manager, client, [](nlohmann::json const &head) { return head.contains("measure") && head["measure"]["count"].get<int>() >= 3; });
@@ -2187,10 +2187,10 @@ TEST_F(Server, MeasureSetRefusesTracesSettings) {
       {traces(nlohmann::json::array({{{"id", 1}, {"mode", "sometimes"}}})),
        "trace 1: mode is not clear_write, average, max_hold, min_hold, view or blank"},
       {traces(nlohmann::json::array({{{"id", 1}, {"count", 1}}})), "trace 1: count is not within 2-10000"},
-      {traces(nlohmann::json::array({{{"id", 1}, {"count", 2.5}}})), "trace 1: count is not within 2-10000"},
+      {traces(nlohmann::json::array({{{"id", 1}, {"count", 2.5}}})), "trace 1: count is not a number"},
       {markers(nlohmann::json::array({nlohmann::json::array({1, 2})})), "a marker must be an object with the marker fields"},
       {markers(nlohmann::json::array({{{"id", "m1"}, {"kind", "peak"}, {"trace_no", 13}}})), "marker m1: trace_no is not within 1-12"},
-      {markers(nlohmann::json::array({{{"id", "m1"}, {"kind", "peak"}, {"trace_no", "x"}}})), "marker m1: trace_no is not within 1-12"},
+      {markers(nlohmann::json::array({{{"id", "m1"}, {"kind", "peak"}, {"trace_no", "x"}}})), "marker m1: trace_no is not a number"},
   };
   int id = 100;
   for(auto const &[params, message] : refused) {
@@ -2393,31 +2393,6 @@ TEST_F(Server, MeasureLoadFitsAProcessedFrameByChannelId) {
   ASSERT_TRUE(loaded.has_value());
   ASSERT_TRUE(loaded->contains("result")) << loaded->dump();
   EXPECT_EQ((*loaded)["result"]["file"], (*stored)["result"]["file"]);
-}
-
-TEST_F(Server, MeasureSetAppliesTheLegacyFieldsToTraceOneAfterTheTracesList) {
-  ClientId const client = hello();
-  std::string const device = open_device(client, "sim:analyzer?speed=1000");
-  ASSERT_FALSE(device.empty());
-  watch(client, device);
-  // The list names trace 2 only; the legacy fields set trace 1 after it.
-  manager->request(client, request(130, "measure.set",
-                                   {{"device", device},
-                                    {"stream", "spectrum"},
-                                    {"traces", nlohmann::json::array({{{"id", 2}, {"mode", "max_hold"}}})},
-                                    {"trace_mode", "average"},
-                                    {"average_count", 3}}));
-  ASSERT_TRUE(wait_answer(*manager, client, 130).has_value());
-  auto const header =
-      wait_frame(*manager, client, [](nlohmann::json const &head) { return head.contains("measure") && head["measure"]["count"].get<int>() >= 3; });
-  ASSERT_TRUE(header.has_value());
-  auto const &measure = (*header)["measure"];
-  ASSERT_EQ(measure["traces"].size(), 2U);
-  EXPECT_EQ(measure["traces"][0]["id"], 1);
-  EXPECT_EQ(measure["traces"][0]["mode"], "average");
-  EXPECT_EQ(measure["traces"][0]["average_count"], 3);
-  EXPECT_EQ(measure["traces"][1]["id"], 2);
-  EXPECT_EQ(measure["traces"][1]["mode"], "max_hold");
 }
 
 TEST_F(Server, MeasureSetParsesTraceMathAndAnswersTheEffectiveTraces) {
@@ -2745,7 +2720,7 @@ TEST_F(Server, MeasureSetRefusesAMarkersListAndAnExcursionOfTheWrongType) {
   auto const excursion = wait_answer(*manager, client, 4);
   ASSERT_TRUE(excursion.has_value());
   ASSERT_TRUE(excursion->contains("error")) << excursion->dump();
-  EXPECT_EQ((*excursion)["error"]["message"], "excursion is not a number of at least 0");
+  EXPECT_EQ((*excursion)["error"]["message"], "excursion is not a number");
 }
 
 TEST_F(Server, MeasureHeaderNamesTheDeviceTraceModeOnceItIsNotClearWrite) {
@@ -2754,7 +2729,7 @@ TEST_F(Server, MeasureHeaderNamesTheDeviceTraceModeOnceItIsNotClearWrite) {
   ASSERT_FALSE(device.empty());
   watch(client, device);
   manager->request(client,
-                   request(120, "measure.set", {{"device", device}, {"stream", "spectrum"}, {"trace_mode", "average"}, {"average_count", 4}}));
+                   request(120, "measure.set", {{"device", device}, {"stream", "spectrum"}, {"traces", nlohmann::json::array({{{"id", 1}, {"mode", "average"}, {"count", 4}}})}}));
   ASSERT_TRUE(wait_answer(*manager, client, 120).has_value());
   auto const clear =
       wait_frame(*manager, client, [](nlohmann::json const &head) { return head.contains("measure") && head["measure"]["count"].get<int>() >= 2; });
@@ -2776,14 +2751,14 @@ TEST_F(Server, ASecondMeasureSetReplacesTheSettingsOfTheSameStream) {
   ASSERT_FALSE(device.empty());
   watch(client, device);
   manager->request(client,
-                   request(130, "measure.set", {{"device", device}, {"stream", "spectrum"}, {"trace_mode", "average"}, {"average_count", 4}}));
+                   request(130, "measure.set", {{"device", device}, {"stream", "spectrum"}, {"traces", nlohmann::json::array({{{"id", 1}, {"mode", "average"}, {"count", 4}}})}}));
   ASSERT_TRUE(wait_answer(*manager, client, 130).has_value());
   ASSERT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &head) {
                 return head.contains("measure") && head["measure"]["average_count"] == 4;
               }).has_value());
 
   manager->request(client,
-                   request(131, "measure.set", {{"device", device}, {"stream", "spectrum"}, {"trace_mode", "average"}, {"average_count", 2}}));
+                   request(131, "measure.set", {{"device", device}, {"stream", "spectrum"}, {"traces", nlohmann::json::array({{{"id", 1}, {"mode", "average"}, {"count", 2}}})}}));
   ASSERT_TRUE(wait_answer(*manager, client, 131).has_value());
   EXPECT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &head) {
                 return head.contains("measure") && head["measure"]["average_count"] == 2;
@@ -3196,7 +3171,7 @@ TEST_F(Server, MeasureSetRefusesTimeDomainErrors) {
       {with(nlohmann::json{{"mode", "bandpass"}, {"velocity_factor", "x"}}),
        "time_domain kaiser_beta, velocity_factor or dtf_threshold is not a number"},
       {with(nlohmann::json{{"mode", "bandpass"}, {"start", "x"}}), "time_domain start or stop is not a number"},
-      {with(nlohmann::json{{"mode", "bandpass"}, {"points", 1.5}}), "time_domain points is not an integer"},
+      {with(nlohmann::json{{"mode", "bandpass"}, {"points", 1.5}}), "time_domain points is not a number"},
       {with(nlohmann::json{{"mode", "bandpass"}, {"points", 1}}), "time_domain points is not within 2-10001"},
       {with(nlohmann::json{{"mode", "bandpass"}, {"points", 10002}}), "time_domain points is not within 2-10001"},
       {with(nlohmann::json{{"mode", "bandpass"}, {"gate", 5}}), "time_domain gate is not an object"},
@@ -3315,12 +3290,12 @@ TEST_F(Server, AnUnreadableLimitRippleOrTransducerFileIsRefusedWithItsReason) {
       {"limit", "{", "the file is not JSON"},
       {"limit", "[1]", "a limit must be an object with the limit fields"},
       {"limit", R"({"id":"L1","kind":"upper","points":[{"x":1}]})", "limit L1: points are not {x, y} numbers"},
-      {"limit", R"({"id":"L1","kind":"upper","points":[],"trace_no":13})", "limit L1: trace_no is not within 1-12"},
+      {"limit", R"({"id":"L1","kind":"upper","points":[{"x":1,"y":2},{"x":2,"y":2}],"trace_no":13})", "limit L1: trace_no is not within 1-12"},
       {"limit", points, "limit L1: a line holds more than 256 points"},
       {"limit", std::string(65537, ' '), "the file is too large"},
       {"ripple", "f1,f2,max\n1,2,3\n", "the CSV needs a header row"},
       {"ripple", "# format=logmag\nf1,f2,max\n1,2,3\n", "the CSV needs a header row"},
-      {"ripple", "# trace=13\nf1,f2,max\n1,2,3\n", "the CSV header's trace is not within 1-12"},
+      {"ripple", "# trace=13\nf1,f2,max\n1,2,3\n", "ripple R1: trace_no is not within 1-12"},
       {"ripple", "# trace=1 format=loud\nf1,f2,max\n1,2,3\n", "the CSV header's format is not logmag, phase, delay, swr, mag, re, im or unwrap"},
       {"ripple", "# trace=1\nf1,f2\n1,2,3\n", "the CSV row is not f1,f2,max"},
       {"ripple", "# trace=1\nf1,f2,max\n1,2\n", "the CSV row is not f1,f2,max"},
@@ -3440,7 +3415,7 @@ TEST_F(Server, MeasureSetNamesTheRuleASettingBreaks) {
   }
   std::vector<std::pair<std::string, std::string>> const refused{
       {R"({"markers":[{"id":"m1","kind":"x"}]})", "marker m1: an x or noise marker needs x"},
-      {R"({"markers":[{"id":"m1","kind":"peak","memory":"yes"}]})", "marker m1: memory is not within 0-4"},
+      {R"({"markers":[{"id":"m1","kind":"peak","memory":"yes"}]})", "marker m1: memory is not a number"},
       {R"({"markers":[{"id":"m1","kind":"next_peak","of":"m0"}]})", "marker m1: of names no earlier marker"},
       {R"({"markers":[{"id":"m1","kind":"peak"},{"id":"m2","kind":"ndb","of":"m1","db":0}]})", "marker m2: db is not a number above 0"},
       {R"({"delay_aperture":2,"delay_aperture_unit":"MHz"})", "delay_aperture_unit is not pts or hz"},
@@ -3971,8 +3946,6 @@ void key_paths(nlohmann::json const &json, std::string const &prefix, std::set<s
 nlohmann::json full_settings() {
   return nlohmann::json::parse(R"json({
     "traces": [{"id": 1, "source": "s11", "mode": "average", "count": 4, "math": "/T1M1", "offset": 0.5, "smoothing": 1}],
-    "trace_mode": "average",
-    "average_count": 4,
     "excursion": 6,
     "delay_aperture": 2,
     "delay_aperture_unit": "pts",
@@ -4320,7 +4293,7 @@ TEST_F(IqServer, SpectrumSettingsThatBreakARuleAreRefusedWithAMessage) {
   };
   EXPECT_EQ(refused(3, "rx.spectrum"), "spectrum is not an object");
   EXPECT_EQ(refused({{"rbw", -1}}, "rx.spectrum"), "spectrum.rbw is not a number of at least 0");
-  EXPECT_EQ(refused({{"rbw", "1k"}}, "rx.spectrum"), "spectrum.rbw is not a number of at least 0");
+  EXPECT_EQ(refused({{"rbw", "1k"}}, "rx.spectrum"), "spectrum.rbw is not a number");
   EXPECT_EQ(refused({{"window", "kaiser"}}, "rx.spectrum"), "spectrum.window is not rectangle, hann, blackman_harris or flat_top");
   EXPECT_EQ(refused({{"detector", "rms"}}, "rx.spectrum"), "spectrum.detector is not average or peak");
   ASSERT_TRUE(ask(client, "device.write", {{"changes", nlohmann::json::array({nlohmann::json::array({"mode", "analyzer"})})}}).contains("result"));
@@ -4344,8 +4317,8 @@ TEST_F(Server, MeasureSetTakesTheValuesAtItsLimitsAndKeepsWhatAMarkerAndAFixture
       {{"measurement", {{"id", "harmonics"}, {"fields", {{"count", 10}}}}}},
       {{"measurement", {{"id", "peak_table"}, {"fields", {{"peaks", 1}}}}}},
       {{"measurement", {{"id", "peak_table"}, {"fields", {{"peaks", 100}}}}}},
-      {{"trace_mode", "average"}, {"average_count", 2}},
-      {{"trace_mode", "average"}, {"average_count", 10000}},
+      {{"traces", nlohmann::json::array({{{"id", 1}, {"mode", "average"}, {"count", 2}}})}},
+      {{"traces", nlohmann::json::array({{{"id", 1}, {"mode", "average"}, {"count", 10000}}})}},
       {{"traces", nlohmann::json::array({{{"id", 12}, {"mode", "max_hold"}}})}},
   };
   for(auto const &params : accepted) {
@@ -4374,7 +4347,7 @@ TEST_F(Server, MeasureSetTakesTheValuesAtItsLimitsAndKeepsWhatAMarkerAndAFixture
   for(char const *trace : {"0", "13"}) {
     auto const refused =
         ask("measure.ripple.import", {{"file", limit_file(std::string{"# trace="} + trace + " format=logmag\nf1,f2,max\n9e6,1.08e8,0.5\n")}});
-    EXPECT_EQ(refused["error"]["message"], "the CSV header's trace is not within 1-12") << trace;
+    EXPECT_EQ(refused["error"]["message"], "ripple R2: trace_no is not within 1-12") << trace;
   }
 }
 

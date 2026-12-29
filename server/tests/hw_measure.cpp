@@ -599,7 +599,7 @@ TEST_F(HwMeasureFsh, AFshNoiseMarkerAgreesWithTheLayerTwoNoiseMarker) {
       request(markers_id, "measure.set",
               {{"device", device},
                {"stream", "spectrum"},
-               {"trace_mode", "clear_write"},
+               {"traces", nlohmann::json::array({{{"id", 1}, {"mode", "clear_write"}}})},
                {"markers", nlohmann::json::array({nlohmann::json({{"id", "nm"}, {"kind", "noise"}, {"channel", "trace[1]"}, {"x", 433.92e6}})})}}));
   ASSERT_TRUE(wait_answer(*manager, client, markers_id).has_value());
 

@@ -439,6 +439,9 @@ export function nextMarkerId(markers: MarkerSetting[]): string {
   return `M${highest + 1}`;
 }
 
+/** Placed from an earlier marker, which `of` names. */
+export const isRelative = (kind: MarkerKind): boolean => kind === "next_peak" || kind === "peak_left" || kind === "peak_right" || kind === "ndb";
+
 /** A relative kind needs a marker (the newest by default) and inherits its trace and channel, so both resolve on the same one. */
 export function addMarker(markers: MarkerSetting[], kind: MarkerKind, value?: number, of = markers.at(-1)?.id): MarkerSetting[] {
   const id = nextMarkerId(markers);

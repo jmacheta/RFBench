@@ -178,7 +178,7 @@ export const measure_set_keys: Record<SettingKey, string | null> = {
   "limits.points.x": "MarkersControls.svelte",
   "limits.points.y": "MarkersControls.svelte",
   "limits.reference": "MarkersControls.svelte",
-  "limits.relative": "MarkersControls.svelte",
+  "limits.relative": "MeasureControls.svelte",
   "limits.trace_no": "MarkersControls.svelte",
   "limits.unit": "MarkersControls.svelte",
   level_offset: "DeviceCard.svelte",

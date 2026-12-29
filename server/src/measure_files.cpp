@@ -133,8 +133,8 @@ Parsed<measure::RippleTableSpec> parse_ripple_csv(std::string const &text) {
       auto const value = token.substr(separator + 1);
       if(key == "trace") {
         std::int64_t number = 0;
-        if(!parse_number(value, number) || number < 1 || number > last_trace) {
-          return std::unexpected("the CSV header's trace is not within 1-12");
+        if(!parse_number(value, number) || number < 0 || number > std::numeric_limits<std::uint8_t>::max()) {
+          return std::unexpected("the CSV header's trace is not a number");
         }
         table.trace_no = static_cast<std::uint8_t>(number);
         has_trace = true;
@@ -314,8 +314,8 @@ Parsed<measure::LimitSpec> parse_limit(Fields const &json) {
       line.points.push_back(measure::LimitPoint{.x = point_x, .y = point_y});
     }
   }
-  if(auto const read = read_trace_no(json, "limit " + line.id, line.trace_no); !read.has_value()) {
-    return std::unexpected(read.error());
+  if(!read_integer(json, "trace_no", line.trace_no)) {
+    return std::unexpected("limit " + line.id + ": trace_no is not a number");
   }
   return line;
 }
@@ -331,8 +331,8 @@ Parsed<measure::RippleTableSpec> parse_ripple(Fields const &json) {
     return std::unexpected("ripple " + table.id + ": format is not logmag, phase, delay, swr, mag, re, im or unwrap");
   }
   table.format = format_found.value();
-  if(auto const read = read_trace_no(json, "ripple " + table.id, table.trace_no); !read.has_value()) {
-    return std::unexpected(read.error());
+  if(!read_integer(json, "trace_no", table.trace_no)) {
+    return std::unexpected("ripple " + table.id + ": trace_no is not a number");
   }
   if(auto const bands = json.find("bands"); bands != json.end()) {
     if(!bands->is_array()) {

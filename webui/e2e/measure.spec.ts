@@ -157,7 +157,7 @@ async function holdBesidePlain(page: Page, device: string, count: number): Promi
           return socket;
         };
         const plainSocket = open(null, (frame) => plain.push(frame));
-        const holdSocket = open({ trace_mode: "max_hold" }, (frame) => {
+        const holdSocket = open({ traces: [{ id: 1, mode: "max_hold" }] }, (frame) => {
           const measure = frame.header.measure;
           if (measure === undefined) {
             return;
@@ -181,7 +181,7 @@ const sweepOf = async (page: Page): Promise<number> => Number(/sweep (\d+)/.exec
 test("the average narrows the noise spread and max hold stays at or above every frame it held", async ({ page }) => {
   const device = await openMeasure(page);
   const [raw] = await receive(page, device, null, "h.measure === undefined", 1);
-  const [averaged] = await receive(page, device, { trace_mode: "average", average_count: 20 }, "h.measure !== undefined && h.measure.count >= 20", 1);
+  const [averaged] = await receive(page, device, { traces: [{ id: 1, mode: "average", count: 20 }] }, "h.measure !== undefined && h.measure.count >= 20", 1);
   expect(noiseSpread(averaged)).toBeLessThan(noiseSpread(raw) / 2);
 
   const { hold, plain } = await holdBesidePlain(page, device, 10);

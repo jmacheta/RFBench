@@ -14,6 +14,7 @@
     type MarkerKind,
     type MarkerSetting,
     type MeasureHeader,
+    isRelative,
   } from "./lib/measure";
   import { deltaMarker } from "./lib/menu";
   import { markerTraceNo, memoryName, setMarkerTrace, traceName } from "./lib/traces";
@@ -148,9 +149,8 @@
     if (kind === "x" || kind === "noise") {
       patch.x = readoutX(marker) ?? windowCentre(schema ?? { parameters: [] }, session.values);
     }
-    const relative = kind === "next_peak" || kind === "peak_left" || kind === "peak_right" || kind === "ndb";
     const index = settings.markers.findIndex((candidate) => candidate.id === marker.id);
-    if (relative && marker.of === undefined && index > 0) {
+    if (isRelative(kind) && marker.of === undefined && index > 0) {
       patch.of = settings.markers[index - 1].id;
     }
     patchMarker(marker.id, patch);
@@ -302,7 +302,7 @@
               />
               <span class="unitcol">{at.unit}</span>
             {/if}
-            {#if marker.kind === "next_peak" || marker.kind === "peak_left" || marker.kind === "peak_right" || marker.kind === "ndb"}
+            {#if isRelative(marker.kind)}
               <div class="lab"><label for={`${session.deviceId}-marker-${marker.id}-of`}>Searches from</label></div>
               <select
                 class="box wide"

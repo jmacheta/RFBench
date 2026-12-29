@@ -223,7 +223,6 @@
     "unwrap"
   ],
   "measure_set": [
-    "average_count",
     "delay_aperture",
     "delay_aperture_unit",
     "excursion",
@@ -310,7 +309,6 @@
     "time_domain.stop",
     "time_domain.velocity_factor",
     "time_domain.window",
-    "trace_mode",
     "traces",
     "traces.count",
     "traces.id",
