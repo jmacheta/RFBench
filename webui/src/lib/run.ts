@@ -365,7 +365,7 @@ const field = (id: string, label: string, kind: Field["kind"], unit: Field["unit
 const options = (list: (string | [string, string])[]): { value: string; label: string }[] => list.map((entry) => (typeof entry === "string" ? { value: entry, label: entry.replaceAll("_", " ") } : { value: entry[0], label: entry[1] }));
 
 const none: [string, string] = ["", "—"];
-const origins = options([["zero", "0 Hz"], ["carrier", "Carrier"], ["band", "Band edges"]]);
+const origins = options([["zero", "0 Hz"], ["carrier", "Carrier"], ["channel", "Channel edges"], ["band", "Band edges"]]);
 const edges = [
   field("start", "Start", "number", "x"),
   field("start_widths", "Start in widths", "number"),
