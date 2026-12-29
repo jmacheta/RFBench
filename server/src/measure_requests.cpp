@@ -145,8 +145,13 @@ DeviceManager::Impl::MeasureRequest::Reply DeviceManager::Impl::MeasureRequest::
     return std::unexpected(settings.error());
   }
   measure::chain_markers(*settings); // the peak chain rule
+  bool const result_stream = stream.id.ends_with(run_suffix);
   bool const computed_spectrum = !stream.source.empty() && stream.id.ends_with(".spectrum");
-  bool const computed_view = !stream.source.empty() && !stream.id.ends_with(".spectrum");
+  bool const computed_view = !stream.source.empty() && !stream.id.ends_with(".spectrum") && !result_stream;
+  if(result_stream) { // the run's frames hold the source's corrections already
+    settings->transducers.clear();
+    settings->level_offset = 0;
+  }
   bool const s_parameters = s_parameter_stream(entry.cache.schema, stream.channels);
   if(settings->spectrum.has_value() && !computed_spectrum) {
     return std::unexpected("spectrum applies only to a computed spectrum stream");
@@ -370,7 +375,7 @@ void DeviceManager::Impl::show_again(DeviceEntry &entry, ClientId const &client,
   if(last == entry.last_frames.end() || last->second->y.has_value() || last->second->settings_sequence < entry.cache.settings_sequence) {
     return;
   }
-  Outgoing outgoing{.frame = last->second, .schema = stream.source.empty() ? entry.cache.schema : *entry.cache.spectrum_schema};
+  Outgoing outgoing{.frame = last->second, .schema = stream.source.empty() || stream.id.ends_with(run_suffix) ? entry.cache.schema : *entry.cache.spectrum_schema};
   send_frame(entry, client, outgoing);
 }
 
@@ -399,7 +404,7 @@ EncodedFrame DeviceManager::Impl::measured_frame(DeviceEntry &entry, ClientId co
   }
   // A computed stream's frames are read with the schema that has the tags only layer 2 knows.
   auto const stream = std::ranges::find(entry.cache.schema.streams, frame->stream, &device::Stream::id);
-  bool const computed = stream != entry.cache.schema.streams.end() && !stream->source.empty();
+  bool const computed = stream != entry.cache.schema.streams.end() && !stream->source.empty() && !stream->id.ends_with(run_suffix);
   device::Schema const &schema = computed ? *entry.cache.spectrum_schema : entry.cache.schema;
   auto result = held->second.process(frame, schema, entry.cache.settings_sequence, &memory);
   if(!result.has_value()) {

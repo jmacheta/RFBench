@@ -1,0 +1,493 @@
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstring>
+#include <optional>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include <nlohmann/json.hpp>
+
+#include "manager_test.hpp"
+
+namespace {
+
+using namespace server_test;
+using Json = nlohmann::json;
+
+constexpr double tone_hz = 100e6; // the sim's, at -40 dBm
+constexpr double tone_dbm = -40;
+constexpr double am_db = 0.5115; // 10 log10(1 + 0.5^2 / 2): the sim's envelope of a zero span
+
+Json conditions(Json more = Json::object()) {
+  Json out{{"rbw", 100e3}, {"detector", "peak"}, {"trace_mode", "max_hold"}, {"sweeps", 1}};
+  out.update(more);
+  return out;
+}
+
+Json sweep(std::string const &id, double start, double stop, Json more = Json::object()) {
+  return {{"id", id}, {"action", "sweep"}, {"start", start}, {"stop", stop}, {"conditions", conditions(std::move(more))}};
+}
+
+Json remeasure(Json more = Json::object()) {
+  Json set{{"detector", "rms"}, {"zero_span", true}, {"sweep_time", 0.03}};
+  set.update(more);
+  return {{"id", "final"}, {"action", "remeasure"}, {"within", 6}, {"conditions", set}};
+}
+
+Json power_step() {
+  return {{"id", "power"},
+          {"action", "power"},
+          {"from", "carrier"},
+          {"start", 0},
+          {"stop", {{"widths", 0.5}}},
+          {"conditions", conditions({{"rbw", 3e3}, {"detector", "rms"}, {"trace_mode", "average"}, {"sweeps", 2}})}};
+}
+
+Json flat_limit(double start, double stop, double level, char const *unit = "dBm") {
+  return {{"start", start}, {"stop", stop}, {"level", level}, {"unit", unit}};
+}
+
+Json profile(Json steps, Json limits) { return {{"test", "Custom"}, {"steps", std::move(steps)}, {"limits", std::move(limits)}}; }
+
+// 200 to 350 MHz holds the second and third harmonic.
+Json harmonic_profile(double level, bool again = true) {
+  Json steps = Json::array({sweep("high", 150e6, 350e6)});
+  if(again) {
+    steps.push_back(remeasure());
+  }
+  return profile(std::move(steps), Json::array({flat_limit(30e6, 1e9, level)}));
+}
+
+struct Result {
+  Json header;
+  std::vector<double> x;
+  std::vector<float> y;
+};
+
+class MeasurementRun : public SimAnalyzer {
+protected:
+  void write(Json changes) {
+    auto const answer = call("device.write", {{"changes", std::move(changes)}}, client);
+    EXPECT_TRUE(answer.contains("result")) << answer.dump();
+  }
+
+  // Every value the device has, read from it.
+  Json settings(ClientId const &who) { return call("device.read", {{"ids", Json::array()}, {"refresh", true}}, who)["result"]["values"]; }
+  Json settings() { return settings(client); }
+
+  Json start(Json const &a_profile, Json params = Json::object()) {
+    params["stream"] = "spectrum";
+    params["profile"] = a_profile;
+    if(!params.contains("inputs")) {
+      params["inputs"] = {{"carrier", tone_hz}, {"width", 200e3}};
+    }
+    return call("run.start", std::move(params), client);
+  }
+
+  /** The first run.status whose run satisfies `wanted`; null when none came. */
+  Json status(std::function<bool(Json const &)> const &wanted, ClientId const &who) {
+    auto const end = std::chrono::steady_clock::now() + run_limit;
+    while(std::chrono::steady_clock::now() < end) {
+      auto const event = wait_event(*manager, who, "run.status", run_limit);
+      if(!event) {
+        break;
+      }
+      if(auto const &run = event->at("run"); !run.is_null() && wanted(run)) {
+        return run;
+      }
+    }
+    return {};
+  }
+
+  Json ended(ClientId const &who) {
+    return status([](Json const &run) { return run["state"] != "running" && run["state"] != "stopping"; }, who);
+  }
+  Json ended() { return ended(client); }
+
+  Json run(Json const &a_profile, Json params = Json::object()) {
+    auto const answer = start(a_profile, std::move(params));
+    EXPECT_TRUE(answer.contains("result")) << answer.dump();
+    return ended();
+  }
+
+  static Json step_of(Json const &run, std::string const &id) {
+    for(auto const &step : run.value("steps", Json::array())) {
+      if(step["id"] == id) {
+        return step;
+      }
+    }
+    return {};
+  }
+
+  /** The result stream's frame that a new watcher gets. */
+  Result result_frame() {
+    ClientId const who = hello();
+    int const id = ++next_id;
+    Json const streams{{"spectrum", "none"}, {"spectrum.run", "latest"}};
+    manager->request(who, request(id, "device.watch", {{"device", device}, {"streams", streams}}));
+    auto const end = std::chrono::steady_clock::now() + run_limit;
+    while(std::chrono::steady_clock::now() < end) {
+      auto const message = next_message(*manager, who, std::chrono::milliseconds(100));
+      if(!message || message->frame == nullptr || frame_header(message->frame)["stream"] != "spectrum.run") {
+        continue;
+      }
+      std::string const &bytes = *message->frame;
+      std::uint32_t length = 0;
+      std::memcpy(&length, bytes.data(), sizeof(length));
+      Result out{.header = frame_header(message->frame), .x = {}, .y = {}};
+      out.x = out.header["x"]["points"].get<std::vector<double>>();
+      std::size_t const at = (sizeof(length) + length + 3) / 4 * 4;
+      out.y.resize((bytes.size() - at) / sizeof(float));
+      std::memcpy(out.y.data(), bytes.data() + at, out.y.size() * sizeof(float));
+      manager->disconnect(who);
+      return out;
+    }
+    ADD_FAILURE() << "no result frame";
+    return {};
+  }
+};
+
+TEST_F(MeasurementRun, AHarmonicOverItsLimitFailsWithItsLevelMarginAndNumber) {
+  open();
+  write(Json::array({Json::array({"tone.harmonics", -10.0})}));
+  auto const run = this->run(harmonic_profile(-60, false));
+  ASSERT_EQ(run["state"], "done") << run.dump();
+  EXPECT_EQ(run["passed"], false);
+  EXPECT_EQ(run["judged"], 1);
+  EXPECT_EQ(run["total"], 1);
+  EXPECT_EQ(run["unit"], "dBm");
+  ASSERT_EQ(run["emissions"].size(), 2U) << run.dump();
+  for(auto const &[index, harmonic] : {std::pair{0, 2}, std::pair{1, 3}}) {
+    auto const &one = run["emissions"][static_cast<std::size_t>(index)];
+    EXPECT_NEAR(one["x"].get<double>(), harmonic * tone_hz, 1); // a point of the sweep
+    EXPECT_NEAR(one["level"].get<double>(), tone_dbm - 10, 0.05) << one.dump();
+    EXPECT_EQ(one["limit"], -60.0);
+    EXPECT_NEAR(one["margin"].get<double>(), -10, 0.05);
+    EXPECT_EQ(one["harmonic"], harmonic);
+    EXPECT_EQ(one["stage"], "prescan");
+    EXPECT_EQ(one["step"], "high");
+  }
+  auto const step = step_of(run, "high");
+  EXPECT_EQ(step["passed"], false);
+  EXPECT_NEAR(step["margin"].get<double>(), -10, 0.05);
+  EXPECT_EQ(step["used"]["rbw"], 100e3);
+  EXPECT_EQ(step["used"]["points"], 2001); // the points are 100 kHz apart
+  EXPECT_EQ(step["name"], "150–350 MHz");
+  EXPECT_EQ(run["limits"], Json::array({{{"from", 150e6}, {"to", 350e6}, {"y", -60.0}, {"y2", -60.0}, {"step", "high"}}}));
+}
+
+TEST_F(MeasurementRun, APulsedEmissionFailsThePrescanAndPassesMeasuredAgain) {
+  open();
+  write(Json::array({Json::array({"tone.harmonics", -10.0}), Json::array({"tone.pulse.duty", 10.0})}));
+  auto const run = this->run(harmonic_profile(-55));
+  ASSERT_EQ(run["state"], "done") << run.dump();
+  ASSERT_EQ(run["emissions"].size(), 2U) << run.dump();
+  for(auto const &one : run["emissions"]) {
+    EXPECT_EQ(one["stage"], "final");
+    // A tenth of the time on: the mean is 10 dB under the pulse's top.
+    EXPECT_NEAR(one["level"].get<double>(), tone_dbm - 10 - 10, 0.3) << one.dump();
+  }
+  EXPECT_EQ(run["emissions"][0]["id"], 1);
+  EXPECT_EQ(run["emissions"][1]["id"], 2);
+  EXPECT_EQ(run["passed"], true);
+  EXPECT_EQ(step_of(run, "high")["passed"], true);
+  EXPECT_NEAR(step_of(run, "high")["margin"].get<double>(), 5, 0.3);
+  EXPECT_EQ(step_of(run, "final")["passed"], true);
+  EXPECT_EQ(step_of(run, "final")["used"]["detector"], "rms");
+  EXPECT_EQ(step_of(run, "final")["sweeps"], 2);
+}
+
+TEST_F(MeasurementRun, ASteadyEmissionIsMeasuredAgainInZeroSpan) {
+  open();
+  write(Json::array({Json::array({"tone.harmonics", -10.0})}));
+  auto const run = this->run(harmonic_profile(-60));
+  ASSERT_EQ(run["state"], "done") << run.dump();
+  ASSERT_EQ(run["emissions"].size(), 2U);
+  EXPECT_NEAR(run["emissions"][0]["level"].get<double>(), tone_dbm - 10 + am_db, 0.1) << run.dump();
+  EXPECT_EQ(run["passed"], false);
+}
+
+TEST_F(MeasurementRun, APowerStepGivesTheReferenceOfLimitsInDbc) {
+  open();
+  write(Json::array({Json::array({"tone.harmonics", -10.0})}));
+  auto const run = this->run(
+      profile(Json::array({power_step(), sweep("high", 150e6, 250e6)}), Json::array({flat_limit(30e6, 1e9, -20, "dBc")})));
+  ASSERT_EQ(run["state"], "done") << run.dump();
+  auto const power = step_of(run, "power");
+  // The whole Gaussian filter shape of the tone: 1.0645 RBW wide over the 1.065 RBW of the noise bandwidth.
+  EXPECT_NEAR(power["value"].get<double>(), tone_dbm, 0.05) << power.dump();
+  EXPECT_EQ(power["name"], "Carrier");
+  EXPECT_EQ(power["used"]["trace_mode"], "average");
+  // The harmonic is 10 dB under the carrier, 20 dB are asked.
+  EXPECT_EQ(run["passed"], false);
+  EXPECT_NEAR(step_of(run, "high")["margin"].get<double>(), -10, 0.05) << run.dump();
+}
+
+TEST_F(MeasurementRun, ALimitInDbcBelowTheCarrierIsJudged) {
+  open();
+  write(Json::array({Json::array({"tone.harmonics", -10.0})}));
+  auto const run = this->run(
+      profile(Json::array({power_step(), sweep("high", 150e6, 250e6)}), Json::array({flat_limit(30e6, 1e9, -5, "dBc")})));
+  ASSERT_EQ(run["state"], "done") << run.dump();
+  EXPECT_NEAR(run["limits"][0]["y"].get<double>(), tone_dbm - 5, 0.05);
+  EXPECT_NEAR(step_of(run, "high")["margin"].get<double>(), 5, 0.1) << run.dump();
+  EXPECT_EQ(run["passed"], true);
+}
+
+TEST_F(MeasurementRun, LimitsInDbmHoldOnAStreamInDbuv) {
+  open();
+  write(Json::array({Json::array({"tone.harmonics", -10.0}), Json::array({"unit.power", "dBµV"})}));
+  auto const run = this->run(harmonic_profile(-60, false));
+  ASSERT_EQ(run["state"], "done") << run.dump();
+  EXPECT_EQ(run["unit"], "dBµV");
+  EXPECT_NEAR(run["limits"][0]["y"].get<double>(), -60 + 106.99, 1e-6);
+  EXPECT_NEAR(run["emissions"][0]["level"].get<double>(), tone_dbm - 10 + 106.99, 0.05);
+  EXPECT_NEAR(run["emissions"][0]["margin"].get<double>(), -10, 0.05);
+}
+
+TEST_F(MeasurementRun, LimitsInDbuvHoldOnAStreamInDbmAndInWatt) {
+  open();
+  write(Json::array({Json::array({"tone.harmonics", -10.0}), Json::array({"unit.power", "W"})}));
+  auto const run = this->run(
+      profile(Json::array({sweep("high", 150e6, 250e6)}), Json::array({flat_limit(30e6, 1e9, -60 + 106.99, "dBµV")})));
+  ASSERT_EQ(run["state"], "done") << run.dump();
+  EXPECT_NEAR(run["limits"][0]["y"].get<double>(), 1e-9, 1e-12); // -60 dBm
+  EXPECT_NEAR(run["emissions"][0]["level"].get<double>(), 1e-8, 2e-10);
+  EXPECT_NEAR(run["emissions"][0]["margin"].get<double>(), -10, 0.05);
+}
+
+TEST_F(MeasurementRun, ARangeWiderThanThePointsReachIsSweptInPartsAndTheToneOnTheSeamCountsOnce) {
+  open();
+  auto const run = this->run(profile(Json::array({sweep("wide", 90e6, 110e6, {{"rbw", 1e3}})}), Json::array({flat_limit(30e6, 1e9, -60)})));
+  ASSERT_EQ(run["state"], "done") << run.dump();
+  auto const step = step_of(run, "wide");
+  EXPECT_EQ(step["sweeps"], 2);
+  EXPECT_EQ(step["sweep"], 2);
+  ASSERT_EQ(run["emissions"].size(), 1U) << run.dump();
+  EXPECT_NEAR(run["emissions"][0]["x"].get<double>(), tone_hz, 1000);
+  EXPECT_NEAR(run["emissions"][0]["level"].get<double>(), tone_dbm, 0.05);
+}
+
+TEST_F(MeasurementRun, TheResultHasAtMost32768PointsAscendingWithGapsBetweenWindows) {
+  open();
+  auto const run = this->run(
+      profile(Json::array({sweep("wide", 30e6, 230e6, {{"rbw", 3e3}}), sweep("apart", 400e6, 410e6)}), Json::array()));
+  ASSERT_EQ(run["state"], "done") << run.dump();
+  EXPECT_EQ(run["passed"], nullptr); // no limit
+  auto const result = result_frame();
+  EXPECT_LE(result.x.size(), 32768U);
+  EXPECT_GT(result.x.size(), 16000U);
+  ASSERT_EQ(result.x.size(), result.y.size());
+  EXPECT_TRUE(std::ranges::is_sorted(result.x));
+  EXPECT_EQ(std::ranges::count_if(result.y, [](float level) { return std::isnan(level); }), 1);
+  // The strongest point of the merged ones stands for them.
+  EXPECT_NEAR(*std::ranges::max_element(result.y, [](float one, float other) { return std::isnan(one) || one < other; }), tone_dbm, 0.2);
+  EXPECT_EQ(result.header["provenance"]["run.state"], "done");
+  EXPECT_EQ(result.header["provenance"]["run.title"], "Custom");
+}
+
+TEST_F(MeasurementRun, SweepsAreCombinedByTheServerWhileTheDeviceClearsAndWrites) {
+  open();
+  write(Json::array({Json::array({"trace[1].mode", "max_hold"}), Json::array({"detector", "sample"})}));
+  auto const noise = [](std::string const &mode, int sweeps) {
+    return sweep(mode, 300e6, 350e6, {{"detector", "sample"}, {"trace_mode", mode}, {"sweeps", sweeps}});
+  };
+  auto const run = this->run(
+      profile(Json::array({noise("clear_write", 1), noise("average", 40), noise("max_hold", 20)}), Json::array({flat_limit(30e6, 1e9, -60)})));
+  ASSERT_EQ(run["state"], "done") << run.dump();
+  // The floor at 100 kHz: -174 + 10 log10(100e3 * 1.065) + 10; the margin under the limit is what the highest point leaves.
+  double const floor = -174 + (10 * std::log10(100e3 * 1.065)) + 10;
+  double const single = step_of(run, "clear_write")["margin"].get<double>();
+  double const average = step_of(run, "average")["margin"].get<double>();
+  double const held = step_of(run, "max_hold")["margin"].get<double>();
+  EXPECT_NEAR(average, -60 - floor - 1.5, 1.2) << run.dump(); // the highest of 501 means of 40: about 1.5 dB over the floor
+  EXPECT_LT(single, average - 4);                             // one sweep reaches ln(501) times the mean: 8 dB
+  EXPECT_LT(held, single - 0.5);                              // 20 sweeps: ln(10020), 9.6 dB
+  EXPECT_EQ(step_of(run, "max_hold")["used"]["trace_mode"], "max_hold");
+  EXPECT_EQ(step_of(run, "average")["sweeps"], 40);
+}
+
+TEST_F(MeasurementRun, TheSettingsAreAsBeforeAfterAWholeRun) {
+  open();
+  write(Json::array({Json::array({"ref_level", -10.0}), Json::array({"trace[1].mode", "average"}), Json::array({"detector", "sample"}),
+                     Json::array({"tone.harmonics", -10.0})}));
+  auto const before = settings();
+  auto const run = this->run(harmonic_profile(-60));
+  ASSERT_EQ(run["state"], "done") << run.dump();
+  EXPECT_EQ(settings(), before);
+}
+
+// Each sweep lasts 0.2 s.
+Json slow_profile() {
+  return profile(Json::array({sweep("first", 150e6, 250e6), sweep("second", 250e6, 350e6, {{"sweeps", 10}, {"sweep_time", 0.2}})}),
+                 Json::array({flat_limit(30e6, 1e9, -60)}));
+}
+
+TEST_F(MeasurementRun, StopKeepsWhatWasMeasuredAndContinueMeasuresTheRest) {
+  open("speed=1");
+  write(Json::array({Json::array({"ref_level", -10.0}), Json::array({"sweep_time.auto", false}), Json::array({"sweep_time", 0.05})}));
+  auto const before = settings();
+  ASSERT_TRUE(start(slow_profile()).contains("result"));
+  ASSERT_FALSE(status([](Json const &run) { return run["steps"][1]["sweep"] >= 2; }, client).is_null());
+  ASSERT_TRUE(call("run.stop", Json::object(), client).contains("result"));
+  auto const stopped = ended();
+  ASSERT_EQ(stopped["state"], "stopped") << stopped.dump();
+  EXPECT_EQ(step_of(stopped, "first")["state"], "measured");
+  EXPECT_EQ(step_of(stopped, "second")["state"], "waiting");
+  EXPECT_EQ(step_of(stopped, "first")["passed"], true);
+  EXPECT_EQ(stopped["passed"], nullptr);
+  EXPECT_EQ(stopped["judged"], 1);
+  EXPECT_EQ(stopped["problem"], "");
+  EXPECT_EQ(settings(), before);
+  EXPECT_EQ(call("run.stop", Json::object(), client)["error"].value("message", ""), "no run is under way");
+
+  ASSERT_TRUE(call("run.continue", Json::object(), client).contains("result"));
+  auto const done = ended();
+  ASSERT_EQ(done["state"], "done") << done.dump();
+  EXPECT_EQ(step_of(done, "second")["state"], "measured");
+  EXPECT_EQ(step_of(done, "second")["sweep"], 10);
+  EXPECT_EQ(done["passed"], true);
+  EXPECT_EQ(done["judged"], 2);
+  EXPECT_EQ(settings(), before);
+  EXPECT_EQ(call("run.continue", Json::object(), client)["error"].value("message", ""), "every chosen step is measured");
+}
+
+TEST_F(MeasurementRun, AStepMeasuredAgainChangesItsResultAlone) {
+  open();
+  write(Json::array({Json::array({"tone.harmonics", -10.0})}));
+  auto const run = this->run(profile(Json::array({sweep("low", 150e6, 250e6), sweep("high", 250e6, 350e6), remeasure()}),
+                                     Json::array({flat_limit(30e6, 1e9, -60)})));
+  ASSERT_EQ(run["state"], "done") << run.dump();
+  ASSERT_EQ(run["emissions"].size(), 2U);
+  auto const kept = run["emissions"][1];
+  write(Json::array({Json::array({"tone.harmonics", -30.0})}));
+  ASSERT_TRUE(call("run.continue", {{"steps", {"low"}}}, client).contains("result"));
+  auto const again = ended();
+  ASSERT_EQ(again["state"], "done") << again.dump();
+  ASSERT_EQ(again["emissions"].size(), 1U) << again.dump(); // the second harmonic is 10 dB under its limit now
+  EXPECT_EQ(again["emissions"][0], kept);
+  EXPECT_EQ(step_of(again, "low")["passed"], true);
+  EXPECT_EQ(step_of(again, "high")["passed"], false);
+}
+
+TEST_F(MeasurementRun, AStepSwitchedOffIsLeftOutAndTheOverallWindowClips) {
+  open();
+  auto const run = this->run(profile(Json::array({sweep("first", 150e6, 250e6), sweep("second", 250e6, 350e6)}),
+                                     Json::array({flat_limit(30e6, 1e9, -60)})),
+                             {{"steps", {"first"}}, {"start", 180e6}, {"stop", 220e6}});
+  ASSERT_EQ(run["state"], "done") << run.dump();
+  EXPECT_EQ(step_of(run, "second")["state"], "off");
+  EXPECT_EQ(step_of(run, "first")["windows"], Json::array({{{"start", 180e6}, {"stop", 220e6}}}));
+  EXPECT_EQ(run["passed"], true);
+  EXPECT_EQ(run["judged"], 1);
+  EXPECT_EQ(run["total"], 2);
+}
+
+TEST_F(MeasurementRun, ARunGoesOnWhenItsClientLeavesAndAnotherSeesAndStopsIt) {
+  open("speed=1");
+  auto const before = settings();
+  ClientId const other = hello();
+  watch(other, device);
+  ASSERT_TRUE(start(slow_profile()).contains("result"));
+  auto const refused = call("run.start", {{"stream", "spectrum"}, {"profile", slow_profile()}}, other);
+  EXPECT_EQ(refused["error"].value("message", ""), device + " is in use by a measurement run") << refused.dump();
+  EXPECT_EQ(call("device.write", {{"changes", Json::array({Json::array({"ref_level", -5.0})})}}, other)["error"].value("code", ""), "busy");
+  EXPECT_EQ(call("run.clear", Json::object(), other)["error"].value("code", ""), "busy");
+  manager->disconnect(client);
+  client = other;
+  auto const done = ended(other);
+  ASSERT_EQ(done["state"], "done") << done.dump();
+  EXPECT_EQ(settings(), before);
+
+  int const id = ++next_id;
+  manager->request(other, request(id, "run.clear", {{"device", device}}));
+  auto const seen = texts_until(*manager, other, id);
+  EXPECT_TRUE(std::ranges::any_of(seen, [](Json const &message) {
+    return message.value("event", "") == "run.status" && message["params"]["run"].is_null();
+  })) << Json(seen).dump();
+  EXPECT_EQ(call("run.continue", Json::object(), other)["error"].value("message", ""), "there is no run");
+}
+
+TEST_F(MeasurementRun, ANewWatcherGetsTheStateOfARunUnderWay) {
+  open("speed=1");
+  ASSERT_TRUE(start(slow_profile()).contains("result"));
+  ASSERT_FALSE(status([](Json const &run) { return run["steps"][1]["sweep"] >= 1; }, client).is_null());
+  ClientId const later = hello();
+  int const id = ++next_id;
+  manager->request(later, request(id, "device.watch", {{"device", device}}));
+  auto const state = status([](Json const &) { return true; }, later);
+  EXPECT_EQ(state["state"], "running") << state.dump();
+  EXPECT_TRUE(state["seconds_left"].is_number()) << state.dump();
+  EXPECT_FALSE(result_frame().x.empty());
+  EXPECT_TRUE(call("run.stop", Json::object(), later).contains("result"));
+  EXPECT_EQ(ended(later)["state"], "stopped");
+}
+
+TEST_F(MeasurementRun, ARejectedSettingFailsTheRunAndTheDeviceIsRestored) {
+  // The continuous run, then one write per window.
+  open("speed=1000&reject_write=3");
+  auto const before = settings();
+  auto const run = this->run(slow_profile());
+  ASSERT_EQ(run["state"], "failed") << run.dump();
+  EXPECT_NE(run["problem"].get<std::string>().find("rejected on request"), std::string::npos) << run.dump();
+  EXPECT_EQ(step_of(run, "second")["state"], "failed");
+  EXPECT_EQ(step_of(run, "first")["state"], "measured");
+  EXPECT_EQ(settings(), before);
+}
+
+TEST_F(MeasurementRun, ALostDeviceEndsTheRun) {
+  open("speed=1000&disconnect_after=5");
+  ASSERT_TRUE(start(slow_profile()).contains("result"));
+  ASSERT_TRUE(wait_event(*manager, client, "device.closed", run_limit).has_value());
+}
+
+TEST_F(MeasurementRun, AShutdownEndsARunUnderWay) {
+  open("speed=1");
+  ASSERT_TRUE(start(slow_profile()).contains("result"));
+  ASSERT_FALSE(status([](Json const &run) { return run["steps"][1]["sweep"] >= 1; }, client).is_null());
+  auto const begun = std::chrono::steady_clock::now();
+  manager.reset();
+  EXPECT_LT(std::chrono::steady_clock::now() - begun, std::chrono::seconds(5));
+}
+
+TEST_F(MeasurementRun, MalformedRequestsAreRefusedWithTheStepAndField) {
+  open();
+  auto const refusal = [&](Json const &a_profile, Json params = Json::object()) {
+    auto const answer = start(a_profile, std::move(params));
+    return answer.contains("error") ? answer["error"].value("message", std::string{}) : answer.dump();
+  };
+  auto const limits = Json::array({flat_limit(30e6, 1e9, -60)});
+  auto const with_step = [&](Json step) { return profile(Json::array({std::move(step)}), limits); };
+  auto bad = sweep("near", 1e6, 2e6);
+  bad["start"] = "low";
+  EXPECT_EQ(refusal(with_step(bad)), "step near: start is not a number or widths");
+  EXPECT_EQ(refusal(with_step(sweep("near", 2e6, 1e6))), "step near: start is not below stop");
+  EXPECT_EQ(refusal(with_step(sweep("near", 1e6, 2e6, {{"sweeps", 0}}))), "step near: conditions.sweeps is not within 1-1000");
+  EXPECT_EQ(refusal(with_step(sweep("near", 1e6, 2e6, {{"rbw", -1}}))), "step near: conditions.rbw is not a number of 1 or more");
+  bad = remeasure();
+  bad["within"] = -1;
+  EXPECT_EQ(refusal(with_step(bad)), "step final: within is not a number of 0 or more");
+  EXPECT_EQ(refusal(profile(Json::array({sweep("a", 1e6, 2e6)}), Json::array({flat_limit(1, 2, 0), flat_limit(1, 2, 0, "W")}))),
+            "limit 2: unit is not dBm, dBµV, dBmV or dBc");
+  EXPECT_EQ(refusal(profile(Json::array({sweep("a", 1e6, 2e6)}), Json::array({flat_limit(1, 2, 0, "dBc")}))),
+            "limit 1: a limit in dBc needs a power step before the sweeps");
+  EXPECT_EQ(refusal(profile(Json::array(), limits)), "profile: there are no steps");
+  EXPECT_EQ(refusal(with_step(power_step()), {{"inputs", {{"width", 1e3}}}}), "inputs: carrier is required");
+  EXPECT_EQ(refusal(with_step(power_step()), {{"inputs", {{"carrier", 1e6}}}}), "inputs: width is required");
+  bad = sweep("near", 1e6, 2e6);
+  bad["from"] = "band";
+  EXPECT_EQ(refusal(with_step(bad)), "inputs: band_start and band_stop are required");
+  auto const good = with_step(sweep("near", 1e6, 2e6));
+  EXPECT_EQ(refusal(good, {{"steps", {"nothing"}}}), "there is no step nothing");
+  EXPECT_EQ(refusal(good, {{"start", 1e9}}), "the overall window leaves nothing to measure");
+  EXPECT_EQ(call("run.start", {{"stream", "nothing"}, {"profile", good}}, client)["error"].value("message", ""),
+            "stream names no trace stream of " + device);
+  write(Json::array({Json::array({"mode", "iq"})}));
+  EXPECT_EQ(call("run.start", {{"stream", "rx"}, {"profile", good}}, client)["error"].value("code", ""), "bad_request");
+}
+
+} // namespace

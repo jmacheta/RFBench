@@ -36,7 +36,7 @@ void DeviceManager::Impl::feed_computed(DeviceEntry &entry, std::shared_ptr<devi
                                         std::vector<std::shared_ptr<IqJob>> &retired) {
   std::vector<std::pair<IqSpec, measure::IqView::Wanted>> wanted;
   for(auto const &computed : entry.cache.schema.streams) {
-    if(computed.source != frame->stream) {
+    if(computed.source != frame->stream || computed.id.ends_with(run_suffix)) {
       continue;
     }
     for(ClientId const &watcher : entry.watchers) {
