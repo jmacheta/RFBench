@@ -1,0 +1,58 @@
+[
+ {"id": "EN 300 113 V3.1.1 (2020-06) Adjacent channel power, 12.5 kHz", "standard": "EN 300 113", "version": "V3.1.1 (2020-06)", "test": "Adjacent channel power, 12.5 kHz",
+  "inputs": [
+    {"id": "carrier", "label": "Carrier", "kind": "number", "unit": "Hz", "min": 9000}],
+  "limits": [
+    {"start": 8250, "stop": 16750, "from": "carrier", "level": -37, "unit": "dBm", "or_dbc": -60, "bandwidth": 8500, "source": "Clause 7.4.3"},
+    {"start": 20750, "stop": 29250, "from": "carrier", "level": -37, "unit": "dBm", "or_dbc": -60, "bandwidth": 8500, "source": "Clause 7.4.3"}],
+  "steps": [
+    {"id": "carrier", "name": "Carrier", "action": "power", "start": 0, "stop": 6250, "from": "carrier", "conditions": {"rbw": 500, "vbw_ratio": 10, "detector": "rms", "trace_mode": "average", "sweeps": 10}, "source": "Clause 7.4.2"},
+    {"id": "adjacent", "name": "Adjacent channel", "action": "sweep", "start": 8250, "stop": 16750, "from": "carrier", "conditions": {"rbw": 500, "vbw_ratio": 10, "detector": "rms", "trace_mode": "average", "sweeps": 10}, "source": "Table 3, clause 7.4.2"},
+    {"id": "alternate", "name": "Alternate channel", "action": "sweep", "start": 20750, "stop": 29250, "from": "carrier", "conditions": {"rbw": 500, "vbw_ratio": 10, "detector": "rms", "trace_mode": "average", "sweeps": 10}, "source": "Table 3, clause 7.4.2"}]},
+ {"id": "EN 300 113 V3.1.1 (2020-06) Adjacent channel power, 20 kHz", "standard": "EN 300 113", "version": "V3.1.1 (2020-06)", "test": "Adjacent channel power, 20 kHz",
+  "inputs": [
+    {"id": "carrier", "label": "Carrier", "kind": "number", "unit": "Hz", "min": 9000}],
+  "limits": [
+    {"start": 13000, "stop": 27000, "from": "carrier", "level": -37, "unit": "dBm", "or_dbc": -60, "bandwidth": 14000, "source": "Clause 7.4.3"},
+    {"start": 33000, "stop": 47000, "from": "carrier", "level": -37, "unit": "dBm", "or_dbc": -60, "bandwidth": 14000, "source": "Clause 7.4.3"}],
+  "steps": [
+    {"id": "carrier", "name": "Carrier", "action": "power", "start": 0, "stop": 10000, "from": "carrier", "conditions": {"rbw": 500, "vbw_ratio": 10, "detector": "rms", "trace_mode": "average", "sweeps": 10}, "source": "Clause 7.4.2"},
+    {"id": "adjacent", "name": "Adjacent channel", "action": "sweep", "start": 13000, "stop": 27000, "from": "carrier", "conditions": {"rbw": 500, "vbw_ratio": 10, "detector": "rms", "trace_mode": "average", "sweeps": 10}, "source": "Table 3, clause 7.4.2"},
+    {"id": "alternate", "name": "Alternate channel", "action": "sweep", "start": 33000, "stop": 47000, "from": "carrier", "conditions": {"rbw": 500, "vbw_ratio": 10, "detector": "rms", "trace_mode": "average", "sweeps": 10}, "source": "Table 3, clause 7.4.2"}]},
+ {"id": "EN 300 113 V3.1.1 (2020-06) Adjacent channel power, 25 kHz", "standard": "EN 300 113", "version": "V3.1.1 (2020-06)", "test": "Adjacent channel power, 25 kHz",
+  "inputs": [
+    {"id": "carrier", "label": "Carrier", "kind": "number", "unit": "Hz", "min": 9000}],
+  "limits": [
+    {"start": 17000, "stop": 33000, "from": "carrier", "level": -37, "unit": "dBm", "or_dbc": -60, "bandwidth": 16000, "source": "Clause 7.4.3"},
+    {"start": 42000, "stop": 58000, "from": "carrier", "level": -37, "unit": "dBm", "or_dbc": -60, "bandwidth": 16000, "source": "Clause 7.4.3"}],
+  "steps": [
+    {"id": "carrier", "name": "Carrier", "action": "power", "start": 0, "stop": 12500, "from": "carrier", "conditions": {"rbw": 500, "vbw_ratio": 10, "detector": "rms", "trace_mode": "average", "sweeps": 10}, "source": "Clause 7.4.2"},
+    {"id": "adjacent", "name": "Adjacent channel", "action": "sweep", "start": 17000, "stop": 33000, "from": "carrier", "conditions": {"rbw": 500, "vbw_ratio": 10, "detector": "rms", "trace_mode": "average", "sweeps": 10}, "source": "Table 3, clause 7.4.2"},
+    {"id": "alternate", "name": "Alternate channel", "action": "sweep", "start": 42000, "stop": 58000, "from": "carrier", "conditions": {"rbw": 500, "vbw_ratio": 10, "detector": "rms", "trace_mode": "average", "sweeps": 10}, "source": "Table 3, clause 7.4.2"}]},
+ {"id": "EN 300 113 V3.1.1 (2020-06) Spurious, transmit", "standard": "EN 300 113", "version": "V3.1.1 (2020-06)", "test": "Spurious, transmit",
+  "inputs": [
+    {"id": "carrier", "label": "Carrier", "kind": "number", "unit": "Hz", "min": 9000},
+    {"id": "width", "label": "Channel separation", "kind": "number", "unit": "Hz", "min": 12500, "max": 25000}],
+  "limits": [
+    {"start": 9000, "stop": 1000000000, "from": "zero", "level": -36, "unit": "dBm", "source": "Table 4"},
+    {"start": 1000000000, "stop": 12750000000, "from": "zero", "level": -30, "unit": "dBm", "source": "Table 4"}],
+  "steps": [
+    {"id": "9k", "action": "sweep", "start": 9000, "stop": 150000, "from": "zero", "exclude": {"from": "carrier", "widths": 0, "at_least": 500000}, "conditions": {"rbw": 1000, "vbw_ratio": 3, "detector": "rms", "trace_mode": "max_hold", "sweeps": 10}, "source": "Table 6a"},
+    {"id": "150k", "action": "sweep", "start": 150000, "stop": 30000000, "from": "zero", "exclude": {"from": "carrier", "widths": 0, "at_least": 500000}, "conditions": {"rbw": 10000, "vbw_ratio": 3, "detector": "rms", "trace_mode": "max_hold", "sweeps": 10}, "source": "Table 6a"},
+    {"id": "30M", "action": "sweep", "start": 30000000, "stop": 1000000000, "from": "zero", "exclude": {"from": "carrier", "widths": 0, "at_least": 500000}, "conditions": {"rbw": 100000, "vbw_ratio": 3, "detector": "rms", "trace_mode": "max_hold", "sweeps": 10}, "source": "Table 6a"},
+    {"id": "near10k", "name": "Near, RBW 10 kHz", "action": "sweep", "start": 100000, "stop": 500000, "from": "carrier", "conditions": {"rbw": 10000, "vbw_ratio": 3, "detector": "rms", "trace_mode": "max_hold", "sweeps": 10}, "source": "Table 6b"},
+    {"id": "near1k", "name": "Near, RBW 1 kHz", "action": "sweep", "start": {"widths": 2.5}, "stop": 100000, "from": "carrier", "conditions": {"rbw": 1000, "vbw_ratio": 3, "detector": "rms", "trace_mode": "max_hold", "sweeps": 10}, "source": "Table 6b"},
+    {"id": "1G", "action": "sweep", "start": 1000000000, "stop": 4000000000, "from": "zero", "exclude": {"from": "carrier", "widths": 0, "at_least": 500000}, "conditions": {"rbw": 1000000, "vbw_ratio": 3, "detector": "rms", "trace_mode": "max_hold", "sweeps": 10}, "source": "Table 6a"},
+    {"id": "4G", "name": "4–12.75 GHz", "action": "sweep", "start": 4000000000, "stop": 12750000000, "from": "zero", "exclude": {"from": "carrier", "widths": 0, "at_least": 500000}, "conditions": {"rbw": 1000000, "vbw_ratio": 3, "detector": "rms", "trace_mode": "max_hold", "sweeps": 10}, "source": "Table 6a"}]},
+ {"id": "EN 300 113 V3.1.1 (2020-06) Spurious, receive", "standard": "EN 300 113", "version": "V3.1.1 (2020-06)", "test": "Spurious, receive",
+  "inputs": [],
+  "limits": [
+    {"start": 9000, "stop": 1000000000, "from": "zero", "level": -57, "unit": "dBm", "source": "Table 13"},
+    {"start": 1000000000, "stop": 12750000000, "from": "zero", "level": -47, "unit": "dBm", "source": "Table 13"}],
+  "steps": [
+    {"id": "9k", "action": "sweep", "start": 9000, "stop": 150000, "from": "zero", "conditions": {"rbw": 1000, "vbw_ratio": 3, "detector": "rms", "trace_mode": "max_hold", "sweeps": 10}, "source": "Table 15"},
+    {"id": "150k", "action": "sweep", "start": 150000, "stop": 30000000, "from": "zero", "conditions": {"rbw": 10000, "vbw_ratio": 3, "detector": "rms", "trace_mode": "max_hold", "sweeps": 10}, "source": "Table 15"},
+    {"id": "30M", "action": "sweep", "start": 30000000, "stop": 1000000000, "from": "zero", "conditions": {"rbw": 100000, "vbw_ratio": 3, "detector": "rms", "trace_mode": "max_hold", "sweeps": 10}, "source": "Table 15"},
+    {"id": "1G", "action": "sweep", "start": 1000000000, "stop": 4000000000, "from": "zero", "conditions": {"rbw": 1000000, "vbw_ratio": 3, "detector": "rms", "trace_mode": "max_hold", "sweeps": 10}, "source": "Table 15"},
+    {"id": "4G", "name": "4–12.75 GHz", "action": "sweep", "start": 4000000000, "stop": 12750000000, "from": "zero", "conditions": {"rbw": 1000000, "vbw_ratio": 3, "detector": "rms", "trace_mode": "max_hold", "sweeps": 10}, "source": "Table 15"}]}
+]

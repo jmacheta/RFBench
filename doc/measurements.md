@@ -97,8 +97,12 @@ can export. Choose them in the Standards section of a swept analyzer.
 
 | Standard | Versions | Tests |
 | --- | --- | --- |
+| EN 300 113 | V3.1.1 | adjacent and alternate channel power (12.5, 20, 25 kHz), spurious transmit and receive |
 | EN 300 220-2 | V3.3.1, V3.2.1, V3.1.1 | spurious transmit and receive, out of band, band edge, adjacent channel power, occupied bandwidth |
 | EN 300 328 | V2.2.2, V2.1.1 | spurious transmit and receive, out of band, occupied bandwidth |
+| EN 300 440 | V2.2.1 | spurious transmit and receive, occupied bandwidth |
+| EN 301 893 | V2.2.1 | spurious transmit and receive, spectral mask (continuous, burst), occupied bandwidth (sub-band 1; sub-bands 2 and 3) |
+| FCC 15.247 | 85 FR 18149 | out of band, with peak power (20 dB) or RMS power (30 dB) |
 | ITU-R SM.329 | 13 | spurious: category A, category B short range, category B land mobile |
 
 Only what a spectrum analyzer can measure this way is included. Check the standard itself before you rely on a verdict.
@@ -142,14 +146,17 @@ it as JSON:
 | --- | --- |
 | `action` | `power` (the channel power that limits in dBc refer to), `sweep`, `obw`, `remeasure` |
 | `start`, `stop` | Hz, or `{"widths": 2.5, "at_least": 100000}` in channel widths |
-| `from` | `zero` (default), `carrier` (both sides of it) or `band` (outwards from the band) |
+| `from` | `zero` (default), `carrier` (both sides of it), `channel` or `band` (outwards from its edges) |
 | `level`, `level_stop` | the limit at `start` and at `stop` |
 | `unit` | `dBm`, `dBµV`, `dBmV` or `dBc` |
 | `or_dbc` | a second limit against the carrier; the higher one counts |
+| `or_dbm` | of a level in `dBc`: a second, absolute limit; the higher one counts |
 | `bandwidth` | what the level is per; default the RBW of the step |
 | `exclude` | `{"from": "carrier" or "band", "widths", "at_least"}`: a range to leave out |
 | `within`, `on_above` | of `remeasure`: how close to the limit (dB) an emission is measured again; in zero span, the part of the sweep that counts |
 | `percent`, `inside` | of `obw`: the power share (99), and `width`, `channel` or `band` it must fit in |
+| `min_width` | of `obw` with `inside`: the narrowest that passes, Hz or widths |
+| `highest` | of `power`: the reference is the highest point, not the channel power |
 | `conditions` | `rbw`, `vbw_ratio`, `sweep_time`, `attenuation`, `ref_level`, `detector`, `trace_mode`, `sweeps`, `zero_span`; absent means as the device has it |
 
 At most 64 steps and 64 limits. Any condition can be `{"input": "<id>"}` to be asked for before the start. The inputs

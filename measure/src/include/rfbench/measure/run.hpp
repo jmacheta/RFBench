@@ -25,7 +25,7 @@ struct Edge {
   std::optional<double> widths = std::nullopt;
 };
 
-/** start…stop counted `from` "zero", "carrier" (both sides of it) or "band" (outwards from it). */
+/** start…stop counted `from` "zero", "carrier" (both sides of it), "channel" or "band" (both outwards from its edges). */
 struct Span {
   std::string from = "zero";
   Edge start = {};
@@ -38,12 +38,14 @@ struct ProfileLimit {
   Limit limit = {};
   std::optional<Edge> bandwidth = std::nullopt; // what the level is per; nullopt: the RBW the step asks
   std::optional<double> or_dbc = std::nullopt;  // the level against the carrier counts where it is higher
+  std::optional<double> or_dbm = std::nullopt;  // of a level in dBc: the absolute one counts where it is higher
 };
 
 /** A limit counted from zero, in dBm or dBc. */
 struct RunLimit {
   Limit limit;
   std::optional<double> or_dbc = std::nullopt;
+  std::optional<double> or_dbm = std::nullopt;
 };
 
 enum class StepAction : std::uint8_t { power, sweep, remeasure, obw };
@@ -76,6 +78,8 @@ struct ProfileStep {
   std::optional<double> on_above = std::nullopt; // remeasure: dB from the maximum of the part of a zero span that counts
   double percent = 99;                           // obw: of the power
   std::string inside = {};                       // obw: "width", "channel" (about the carrier) or "band" the result must fit in; "": no verdict
+  std::optional<Edge> min_width = std::nullopt;  // obw: the narrowest that passes
+  bool highest = false;                          // power: the highest point, not the power of the window
   std::optional<Exclusion> exclude = std::nullopt;
   Conditions conditions = {};
 };
@@ -361,7 +365,10 @@ struct FinalLevel {
 
 [[nodiscard]] FinalLevel final_level(Trace const &trace, JudgeRules const &rules, double at_x, FinalRead const &read);
 
-/** Whether the occupied bandwidth fits what the step's `inside` names; nullopt: it names nothing. */
+/** dBm of the highest point; nullopt: there is none. */
+[[nodiscard]] std::optional<double> highest_level(Trace const &trace);
+
+/** Whether the occupied bandwidth fits what the step's `inside` names and `min_width`; nullopt: `inside` names nothing. */
 [[nodiscard]] std::optional<bool> fits_inside(ProfileStep const &step, Interval occupied, RunInputs const &inputs);
 
 /** Points of the result trace, x ascending, NaN between parts that do not touch. */

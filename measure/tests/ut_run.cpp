@@ -101,6 +101,23 @@ TEST(RunProfile, ASlopedLimitIsMirroredBelowTheCarrier) {
   EXPECT_EQ(limits[1].limit.bandwidth, 1000);
 }
 
+TEST(RunProfile, TheChannelIsCountedOutwardsFromItsEdges) {
+  Span const channel{.from = "channel", .start = {}, .stop = {.widths = 1}};
+  EXPECT_EQ(ends(windows_of_span(channel, radio)), (Ends{{867.85e6, 867.95e6}, {868.05e6, 868.15e6}}));
+  auto const out = parsed(profile(
+      Json::array({step({{"action", "obw"}})}),
+      Json::array({{{"from", "channel"}, {"start", 0}, {"stop", 1e6}, {"level", 0}, {"level_stop", -20}, {"unit", "dBc"}, {"or_dbm", -30}}})));
+  auto const limits = resolve_limits(out, radio);
+  ASSERT_EQ(limits.size(), 2U);
+  EXPECT_EQ(limits[0].limit.stop, 867.95e6);
+  EXPECT_EQ(limits[0].limit.level, -20);
+  EXPECT_EQ(limits[1].limit.start, 868.05e6);
+  EXPECT_EQ(limits[1].limit.level, 0);
+  EXPECT_EQ(limits[1].or_dbm, -30);
+  EXPECT_EQ(parse_inputs(out, {{"carrier", 868e6}}).error(), "inputs: width is required");
+  EXPECT_EQ(parse_inputs(out, {{"width", 1e5}}).error(), "inputs: carrier is required");
+}
+
 TEST(RunProfile, AConditionTakesItsValueFromAnInput) {
   auto const conditions = Json{{"trace_mode", {{"input", "trace"}}}, {"rbw", {{"widths", 0.02}, {"at_least", 100}}}};
   auto const out = parsed(profile(Json::array({step({{"conditions", conditions}})})), {{"trace", "average"}});
@@ -135,6 +152,20 @@ TEST(RunProfile, TheFieldsOfTheActionsAreChecked) {
   EXPECT_EQ(refusal({{"exclude", {{"from", "zero"}, {"widths", 1}}}}), "step s: exclude.from is not carrier or band");
   auto const needs = parsed(profile(Json::array({step({{"action", "obw"}, {"inside", "width"}})})));
   EXPECT_EQ(parse_inputs(needs, Json::object()).error(), "inputs: width is required");
+}
+
+TEST(RunProfile, TheSecondLevelAndTheFieldsOfPowerAndObwAreChecked) {
+  auto const limit = [](char const *unit, char const *key) {
+    Json const one{{"start", 0}, {"stop", 1e6}, {"level", -10}, {"unit", unit}, {key, -30}};
+    return parse_profile(profile(Json::array({step(Json::object())}), Json::array({one})), {}).error();
+  };
+  EXPECT_EQ(limit("dBm", "or_dbm"), "limit 1: or_dbm goes with dBc");
+  EXPECT_EQ(limit("dBc", "or_dbc"), "limit 1: or_dbc goes with an absolute unit");
+  auto const refusal = [](Json const &more) { return parse_profile(profile(Json::array({step(more)})), {}).error(); };
+  EXPECT_EQ(refusal({{"action", "power"}, {"highest", 1}}), "step s: highest is not true or false");
+  EXPECT_EQ(refusal({{"action", "obw"}, {"min_width", 0}}), "step s: min_width is not 1 Hz or more");
+  auto const least = parsed(profile(Json::array({step({{"action", "obw"}, {"min_width", {{"widths", 0.8}}}})})));
+  EXPECT_EQ(parse_inputs(least, Json::object()).error(), "inputs: width is required");
 }
 
 TEST(RunPlan, PointsAreNoFartherApartThanHalfTheRbw) {
@@ -188,6 +219,25 @@ TEST(RunJudge, TheLessStrictOfALevelAndALevelAgainstTheCarrierCounts) {
   EXPECT_EQ(limit_at(with, 0), -13);
   with.reference = 60;
   EXPECT_EQ(limit_at(with, 0), -10);
+}
+
+TEST(RunJudge, AnAbsoluteLevelHoldsALimitInDbcUp) {
+  Limit sloped = flat(0, 100e3, -20);
+  sloped.level_stop = -40;
+  sloped.unit = "dBc";
+  RunLimit const limit{.limit = sloped, .or_dbm = -30};
+  EXPECT_EQ(level_of(limit, 0, 25e3), -25);
+  EXPECT_EQ(level_of(limit, 0, 75e3), -30);
+  EXPECT_EQ(level_of(limit, 10, 75e3), -25);
+  EXPECT_EQ(level_of(limit, std::nullopt, 75e3), std::nullopt);
+}
+
+TEST(RunJudge, TheHighestLevelIsThatOfOnePoint) {
+  auto trace = noise(-80);
+  trace.level[10] = nan;
+  trace.level[500] = -12.5;
+  EXPECT_EQ(highest_level(trace), -12.5);
+  EXPECT_EQ(highest_level({.x = {1, 2}, .level = {nan, nan}}), std::nullopt);
 }
 
 TEST(RunJudge, TheSmallestMarginOfTheLimitsCounts) {
@@ -359,6 +409,22 @@ TEST(RunVerdict, APieceTakesTheMarginOfItsTraceOrOfItsEmission) {
   EXPECT_EQ(run.limit_pieces().size(), 1U); // nothing to count the dBc limit from
 }
 
+// -20 to -40 dB under a carrier of 0 dBm, not below -30 dBm: the line bends half way.
+TEST(RunVerdict, APieceBendsWhereTheAbsoluteLevelTakesOver) {
+  RunResult run = measured_run();
+  run.limits = {{.limit = {.start = 100e6, .stop = 200e6, .level = -20, .level_stop = -40, .unit = "dBc"}, .or_dbm = -30}};
+  auto const pieces = run.limit_pieces();
+  ASSERT_EQ(pieces.size(), 2U);
+  EXPECT_EQ(pieces[0].from, 100e6);
+  EXPECT_EQ(pieces[0].to, 150e6);
+  EXPECT_EQ(pieces[0].y, -20);
+  EXPECT_EQ(pieces[0].y2, -30);
+  EXPECT_EQ(pieces[1].from, 150e6);
+  EXPECT_EQ(pieces[1].to, 200e6);
+  EXPECT_EQ(pieces[1].y, -30);
+  EXPECT_EQ(pieces[1].y2, -30);
+}
+
 TEST(RunVerdict, ALimitInDbcNeedsAChosenPowerStepBeforeTheSweeps) {
   RunResult run = measured_run();
   run.steps[0].power.reset();
@@ -396,6 +462,12 @@ TEST(RunFinal, TheOccupiedBandwidthFitsTheChannelOrTheBand) {
   EXPECT_EQ(fits_inside(channel, narrow, radio), true);
   EXPECT_EQ(fits_inside(channel, {.from = 868e6, .to = 868.08e6}, radio), false); // narrow enough, off its place
   EXPECT_EQ(fits_inside({}, narrow, radio), std::nullopt);
+}
+
+TEST(RunFinal, AnOccupiedBandwidthCanBeTooNarrow) {
+  ProfileStep const least{.inside = "width", .min_width = Edge{.hz = 20e3, .widths = 0.8}};
+  EXPECT_EQ(fits_inside(least, {.from = 867.96e6, .to = 868.04e6}, radio), true);
+  EXPECT_EQ(fits_inside(least, {.from = 867.961e6, .to = 868.039e6}, radio), false);
 }
 
 TEST(RunTrace, TheFirstOfTwoOverlappingWindowsStaysAndAGapIsMarked) {

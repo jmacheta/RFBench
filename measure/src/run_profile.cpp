@@ -80,8 +80,8 @@ std::expected<Span, std::string> span_in(Json const &object, std::string const &
     return std::unexpected(from.error());
   }
   Span out{.from = from->empty() ? std::string{"zero"} : *from};
-  if(out.from != "zero" && out.from != "carrier" && out.from != "band") {
-    return std::unexpected(name + "from is not zero, carrier or band");
+  if(out.from != "zero" && out.from != "carrier" && out.from != "channel" && out.from != "band") {
+    return std::unexpected(name + "from is not zero, carrier, channel or band");
   }
   auto const start = edge_in(object, "start", name);
   auto const stop = edge_in(object, "stop", name);
@@ -148,14 +148,19 @@ std::expected<ProfileLimit, std::string> limit_in(Json const &object, std::strin
   }
   auto const bandwidth = bandwidth_in(object, "bandwidth", name);
   auto const or_dbc = number_in(object, "or_dbc", name, any);
-  if(!bandwidth || !or_dbc) {
-    return std::unexpected(!bandwidth ? bandwidth.error() : or_dbc.error());
+  auto const or_dbm = number_in(object, "or_dbm", name, any);
+  if(!bandwidth || !or_dbc || !or_dbm) {
+    return std::unexpected(first_error(bandwidth, or_dbc, or_dbm));
   }
   if(*or_dbc && out.limit.unit == "dBc") {
     return std::unexpected(name + "or_dbc goes with an absolute unit");
   }
+  if(*or_dbm && out.limit.unit != "dBc") {
+    return std::unexpected(name + "or_dbm goes with dBc");
+  }
   out.bandwidth = *bandwidth;
   out.or_dbc = *or_dbc;
+  out.or_dbm = *or_dbm;
   return out;
 }
 
@@ -253,7 +258,7 @@ std::expected<std::optional<Exclusion>, std::string> exclusion_in(Json const &st
   return std::optional{Exclusion{.from = *from, .beyond = *beyond}};
 }
 
-/** What only a remeasure or an obw step has. */
+/** What only a remeasure, an obw or a power step has. */
 std::expected<void, std::string> action_fields_in(Json const &object, ProfileStep &out, std::string const &name) {
   auto const within = number_in(object, "within", name, 0);
   auto const on_above = number_in(object, "on_above", name, any);
@@ -271,6 +276,17 @@ std::expected<void, std::string> action_fields_in(Json const &object, ProfileSte
   out.inside = *inside;
   if(out.percent <= 0 || out.percent >= 100) {
     return std::unexpected(name + "percent is not between 0 and 100");
+  }
+  auto const least = bandwidth_in(object, "min_width", name);
+  if(!least) {
+    return std::unexpected(least.error());
+  }
+  out.min_width = *least;
+  if(auto const highest = object.find("highest"); highest != object.end() && !highest->is_null()) {
+    if(!highest->is_boolean()) {
+      return std::unexpected(name + "highest is not true or false");
+    }
+    out.highest = highest->get<bool>();
   }
   return {};
 }
@@ -430,44 +446,57 @@ std::optional<std::string> outside_range(Profile const &profile, Json const &inp
   return std::nullopt;
 }
 
-/** What the profile counts from and the inputs do not give. */
-std::optional<std::string> missing_input(Profile const &profile, RunInputs const &inputs) {
+/** The origins a profile counts from, and whether it counts in widths. */
+struct Needs {
   std::set<std::string> from;
   bool widths = false;
-  auto const edge = [&widths](Edge const &one) { widths = widths || one.widths.has_value(); };
-  auto const span = [&](Span const &one) {
+
+  void edge(Edge const &one) { widths = widths || one.widths.has_value(); }
+  void span(Span const &one) {
     from.insert(one.from);
     edge(one.start);
     edge(one.stop);
-  };
+  }
+  void step(ProfileStep const &one) {
+    for(auto const &bandwidth : {one.conditions.rbw, one.min_width}) {
+      if(bandwidth) {
+        edge(*bandwidth);
+      }
+    }
+    if(one.action != StepAction::remeasure) {
+      span(one.span);
+    }
+    if(one.exclude) {
+      from.insert(one.exclude->from);
+      edge(one.exclude->beyond);
+    }
+    if(!one.inside.empty()) {
+      if(one.inside != "width") {
+        from.insert(one.inside == "band" ? "band" : "carrier");
+      }
+      widths = widths || one.inside != "band";
+    }
+  }
+};
+
+/** What the profile counts from and the inputs do not give. */
+std::optional<std::string> missing_input(Profile const &profile, RunInputs const &inputs) {
+  Needs needs;
   for(ProfileLimit const &limit : profile.limits) {
-    span(limit.span);
+    needs.span(limit.span);
     if(limit.bandwidth) {
-      edge(*limit.bandwidth);
+      needs.edge(*limit.bandwidth);
     }
   }
   for(ProfileStep const &step : profile.steps) {
-    if(step.conditions.rbw) {
-      edge(*step.conditions.rbw);
-    }
-    if(step.action != StepAction::remeasure) {
-      span(step.span);
-    }
-    if(step.exclude) {
-      from.insert(step.exclude->from);
-      edge(step.exclude->beyond);
-    }
-    if(!step.inside.empty()) {
-      if(step.inside != "width") {
-        from.insert(step.inside == "band" ? "band" : "carrier");
-      }
-      widths = widths || step.inside != "band";
-    }
+    needs.step(step);
   }
-  if(from.contains("carrier") && !inputs.carrier) {
+  auto const &[from, widths] = needs;
+  bool const channel = from.contains("channel");
+  if((channel || from.contains("carrier")) && !inputs.carrier) {
     return "inputs: carrier is required";
   }
-  if(widths && !(inputs.width.value_or(0) > 0)) {
+  if((channel || widths) && !(inputs.width.value_or(0) > 0)) {
     return "inputs: width is required";
   }
   if(from.contains("band") && (!inputs.band_start || !inputs.band_stop || !(*inputs.band_stop > *inputs.band_start))) {
@@ -518,6 +547,20 @@ std::expected<RunInputs, std::string> parse_inputs(Profile const &profile, Json 
   return out;
 }
 
+namespace {
+
+/** What a span counted from other than zero goes outwards from: below `from`, above `to`. */
+Interval anchor_of(std::string const &from, RunInputs const &inputs) {
+  if(from == "band") {
+    return {.from = inputs.band_start.value_or(0), .to = inputs.band_stop.value_or(0)};
+  }
+  double const carrier = inputs.carrier.value_or(0);
+  double const half = from == "channel" ? inputs.width.value_or(0) / 2 : 0;
+  return {.from = carrier - half, .to = carrier + half};
+}
+
+} // namespace
+
 double edge_hz(Edge const &edge, RunInputs const &inputs) {
   return edge.widths ? std::max(*edge.widths * inputs.width.value_or(0), edge.hz) : edge.hz;
 }
@@ -529,9 +572,7 @@ std::vector<Interval> windows_of_span(Span const &span, RunInputs const &inputs)
   if(span.from == "zero") {
     out = {{.from = start, .to = stop}};
   } else {
-    bool const band = span.from == "band";
-    double const low = band ? inputs.band_start.value_or(0) : inputs.carrier.value_or(0);
-    double const high = band ? inputs.band_stop.value_or(0) : inputs.carrier.value_or(0);
+    auto const [low, high] = anchor_of(span.from, inputs);
     out = {{.from = low - stop, .to = low - start}, {.from = high + start, .to = high + stop}};
     if(out[0].to >= out[1].from) {
       out = {{.from = out[0].from, .to = out[1].to}};
@@ -567,23 +608,22 @@ std::vector<Interval> windows_of_step(ProfileStep const &step, RunInputs const &
 
 std::vector<RunLimit> resolve_limits(Profile const &profile, RunInputs const &inputs) {
   std::vector<RunLimit> out;
-  for(auto const &[span, limit, per, or_dbc] : profile.limits) {
+  for(auto const &[span, limit, per, or_dbc, or_dbm] : profile.limits) {
     std::optional<double> const bandwidth = per ? std::optional{edge_hz(*per, inputs)} : std::nullopt;
     double const start = edge_hz(span.start, inputs);
     double const stop = edge_hz(span.stop, inputs);
     auto const add = [&](double low, double high, double level, std::optional<double> level_stop) {
       if(high > low) {
         out.push_back({.limit = {.start = low, .stop = high, .level = level, .level_stop = level_stop, .unit = limit.unit, .bandwidth = bandwidth},
-                       .or_dbc = or_dbc});
+                       .or_dbc = or_dbc,
+                       .or_dbm = or_dbm});
       }
     };
     if(span.from == "zero") {
       add(start, stop, limit.level, limit.level_stop);
       continue;
     }
-    bool const band = span.from == "band";
-    double const low = band ? inputs.band_start.value_or(0) : inputs.carrier.value_or(0);
-    double const high = band ? inputs.band_stop.value_or(0) : inputs.carrier.value_or(0);
+    auto const [low, high] = anchor_of(span.from, inputs);
     // Below, the far edge comes first.
     double const far = limit.level_stop.value_or(limit.level);
     add(low - stop, low - start, far, limit.level_stop ? std::optional{limit.level} : std::nullopt);
