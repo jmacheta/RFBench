@@ -22,5 +22,6 @@ add_subdirectory(bench EXCLUDE_FROM_ALL)
 
 if (BUILD_TESTING)
   add_test(NAME component_borders COMMAND "${CMAKE_COMMAND}" "-DROOT=${CMAKE_SOURCE_DIR}" -P "${CMAKE_SOURCE_DIR}/cmake/check_layers.cmake")
+  add_test(NAME document_links COMMAND "${CMAKE_COMMAND}" "-DROOT=${CMAKE_SOURCE_DIR}" -P "${CMAKE_SOURCE_DIR}/cmake/check_links.cmake")
 endif ()
 include(cmake/package.cmake)
