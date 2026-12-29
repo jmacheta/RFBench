@@ -1,7 +1,7 @@
 <script lang="ts">
   import { errorMessage } from "./lib/format";
   import type { MenuItem } from "./lib/menu";
-  import { continueSteps, headline, plannedRun, repeatSteps, startParams, stepProgress, stepSpan, stepText, underWay, type RunStep } from "./lib/run";
+  import { continueSteps, durationText, headline, plannedRun, rbwOf, repeatSteps, startParams, stepProgress, stepSpan, stepText, underWay, type RunStep } from "./lib/run";
   import type { DeviceSession } from "./lib/session.svelte";
   import { baseStream } from "./lib/views";
   import Menu from "./Menu.svelte";
@@ -12,6 +12,11 @@
   const planned = $derived(run?.state === "planned");
   const busy = $derived(run !== null && underWay(run));
   const off = $derived(session.runPlan?.off ?? []);
+  const time = (id: string): string => (busy ? "" : durationText(session.runEstimate?.steps.find((step) => step.id === id)?.seconds));
+  $effect(() => {
+    void [session.runPlan, busy];
+    session.askEstimate(baseStream(session.schema, stream));
+  });
   const source = (id: string): string => run?.profile.steps.find((step) => step.id === id)?.source ?? "";
   const remaining = $derived(run === null ? [] : (continueSteps(run, off) ?? run.steps.filter((step) => step.state !== "measured" && step.state !== "off").map((step) => step.id)));
   const action = $derived(planned ? "Start" : busy ? "Stop" : remaining.length > 0 ? "Continue" : "");
@@ -40,11 +45,11 @@
   function act(): void {
     const plan = session.runPlan;
     if (planned && plan !== null) {
-      void send(() => session.run("start", startParams(baseStream(session.schema, stream), plan)));
+      void send(() => session.run("start", startParams(baseStream(session.schema, stream), { ...plan, rbw: rbwOf(plan, session.runEstimate) })));
     } else if (busy) {
       void send(() => session.run("stop"));
     } else if (run !== null) {
-      void send(() => session.run("continue", { steps: continueSteps(run, off) }));
+      void send(() => session.run("continue", { steps: continueSteps(run, off), rbw: session.runPlan?.rbw }));
     }
   }
 
@@ -99,7 +104,7 @@
             aria-label={`${step.name}: ${said.text}${step.warnings.length > 0 ? ", warning" : ""}`}
             aria-pressed={planned ? !skipped : undefined}
             aria-current={step.state === "running" ? "step" : undefined}
-            title={[step.name, source(step.id), ...step.warnings].filter((line) => line !== "").join("\n")}
+            title={[step.name, time(step.id), source(step.id), ...step.warnings].filter((line) => line !== "").join("\n")}
             onclick={() => (planned ? toggle(step.id) : zoom(step))}
             oncontextmenu={(event) => open(event, step)}>
             <span class="name">{step.name}</span>
@@ -228,6 +233,10 @@
   }
   .fail .text {
     color: var(--danger);
+  }
+  /* a switch's pressed look would hide the field's words */
+  .step[aria-pressed]:hover:not(:disabled) {
+    background: var(--surface-2);
   }
   .step.running {
     border-color: var(--accent);
