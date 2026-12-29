@@ -1,15 +1,18 @@
 import { describe, expect, it } from "vitest";
 import frameFixture from "./fixtures/run_frame.json";
 import profileFixture from "./fixtures/run_profile.json";
+import profilesFixture from "./fixtures/run_profiles.json";
 import protocolFixture from "./fixtures/run_protocol.json";
 import statusFixture from "./fixtures/run_status.json";
 import type { DecodedFrame } from "./protocol";
 import {
   continueSteps,
+  customCopy,
   customProfile,
   headline,
   limitRows,
   parseProfile,
+  pickProfile,
   plannedRun,
   profileText,
   repeatSteps,
@@ -27,6 +30,7 @@ import {
   stepSpan,
   stepText,
   verdictText,
+  withProfile,
   type Profile,
   type ProfileStep,
   type RunPlan,
@@ -207,4 +211,39 @@ it("writes the run as CSV", () => {
   expect(lines).toContain("# warning=150–350 MHz: noise less than 12 dB below the limit");
   expect(lines).toContain("150–350 MHz,running,,-8,200000000,-28,-36,-8,prescan,2");
   expect(lines).toContain("Near,measured,PASS,16,,,,,,");
+});
+
+describe("the profiles of the standards", () => {
+  const profiles = profilesFixture.profiles as unknown as Profile[];
+
+  it("picks the newest version and keeps the test's name across versions", () => {
+    expect(pickProfile(profiles, "EN 300 220-2")).toMatchObject({ version: "V3.3.1 (2025-03)", test: "Spurious, transmit" });
+    expect(pickProfile(profiles, "EN 300 220-2", "V3.1.1 (2017-02)", "Band edge")).toMatchObject({ version: "V3.1.1 (2017-02)", test: "Band edge" });
+    // a test the version does not have
+    expect(pickProfile(profiles, "EN 300 220-2", "V3.3.1 (2025-03)", "Adjacent channel power, OCW below 20 kHz")?.test).toBe("Spurious, transmit");
+    expect(pickProfile(profiles, "none")).toBeUndefined();
+  });
+
+  it("keeps what was typed for the inputs the next profile asks for", () => {
+    const transmit = pickProfile(profiles, "EN 300 220-2")!;
+    const plan = { profile: transmit, inputs: { carrier: 1e8, width: 2e5 }, off: ["9k"], start: 1e6 };
+    const receive = pickProfile(profiles, "EN 300 220-2", undefined, "Spurious, receive")!;
+    expect(withProfile(plan, receive)).toEqual({ profile: receive, inputs: {}, off: [], start: 1e6, stop: undefined });
+    expect(withProfile(plan, transmit).inputs).toEqual({ carrier: 1e8, width: 2e5 });
+  });
+
+  it("copies to Custom with its steps, limits and sources", () => {
+    const copy = customCopy(pickProfile(profiles, "EN 300 220-2")!);
+    expect(plannedRun({ profile: copy, inputs: {}, off: [] }).title).toBe("Custom");
+    expect([copy.standard, copy.version, copy.limits[0].source, copy.steps[0].source]).toEqual(["", "", "Table 5", "Tables 27, 28"]);
+  });
+
+  // every shipped profile is shown by the strip and the tables, and its tables give it back unchanged
+  it.each(profiles)("$standard $version $test", (profile) => {
+    const planned = plannedRun({ profile, inputs: { carrier: 868e6, width: 25e3, band_start: 863e6, band_stop: 870e6 }, off: [] });
+    expect(planned.title).toBe(`${profile.standard} ${profile.version} ${profile.test}`);
+    expect(JSON.stringify([planned.steps.map((step) => step.name), planned.limits, stepRows(profile.steps), limitRows(profile.limits)])).not.toMatch(/NaN|undefined|\[object/);
+    expect(rowSteps(stepRows(profile.steps))).toEqual(profile.steps);
+    expect(rowLimits(limitRows(profile.limits))).toEqual(profile.limits);
+  });
 });

@@ -304,3 +304,88 @@ test("a profile with widths, inputs and an occupied bandwidth runs", async () =>
   await expect(field("occupied")).toContainText(/PASS [\d.]+ kHz/);
   await expect(field("away")).toContainText("PASS");
 });
+
+// The profiles the server ships: nothing here names one the UI would have to know.
+const pick = async (name: "Standard" | "Version" | "Test", value: string) => page.getByLabel(name, { exact: true }).selectOption(name === "Standard" ? `standard:${value}` : value);
+const chosen = (name: "Version" | "Test") => page.getByLabel(name, { exact: true }).inputValue();
+const type = async (label: string, text: string) => {
+  const box = page.getByLabel(`${label} of the run`);
+  await box.fill(text);
+  await box.press("Enter");
+};
+const title = "EN 300 220-2 V3.3.1 (2025-03)";
+const start = () => page.getByRole("button", { name: "Start", exact: true }).last().click();
+
+test("a standard shows its tests, its steps and limits read-only, and copies to Custom", async () => {
+  await page.setViewportSize({ width: 1920, height: 1000 });
+  await openGroup(page, "Standards", card(page, address));
+  await pick("Standard", "EN 300 220-2");
+  expect(await chosen("Version")).toBe("V3.3.1 (2025-03)");
+  await pick("Test", "Spurious, receive");
+  await expect(headline()).toHaveText(`${title} Spurious, receive · 5 steps`);
+  await page.getByRole("button", { name: "Limits…" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByLabel("Limit 1 source")).toHaveValue("Table 5");
+  await expect(dialog.getByLabel("Limit 1 level")).not.toBeEditable();
+  await expect(dialog.getByRole("button", { name: /Add|Duplicate|Remove/ })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  await page.reload();
+  await openGroup(page, "Standards", card(page, address));
+  await expect(page.getByLabel("Standard", { exact: true })).toHaveValue("standard:EN 300 220-2");
+  expect(await chosen("Test")).toBe("Spurious, receive");
+
+  await page.getByRole("button", { name: "Copy to Custom" }).click();
+  await expect(page.getByLabel("Version", { exact: true })).toHaveCount(0);
+  await expect(headline()).toHaveText("Custom · 5 steps");
+  await page.getByRole("button", { name: "Limits…" }).click();
+  await expect(page.getByRole("dialog").getByLabel("Limit 1 level")).toBeEditable();
+  await page.keyboard.press("Escape");
+});
+
+test("a profile of a standard runs over a short range, and the exports name it", async () => {
+  await pick("Standard", "EN 300 220-2");
+  await pick("Test", "Spurious, receive");
+  await type("From", "150M");
+  await type("To", "350M");
+  await start();
+  await idle("done");
+  await expect(headline()).toContainText(`${title} Spurious, receive · done`);
+  expect(status!.steps.filter((step) => step.state === "measured").length).toBeGreaterThan(0);
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export CSV", exact: true }).click();
+  expect(readFileSync(await (await download).path(), "utf8")).toContain(`# title=${title} Spurious, receive`);
+  await type("From", "");
+  await type("To", "");
+});
+
+test("the longest profile stays readable over its whole range", async () => {
+  test.setTimeout(600_000);
+  await pick("Test", "Spurious, transmit");
+  await type("Carrier", "100M");
+  await type("Channel width", "200k");
+  const steps = (await strip().locator("li").count());
+  expect(steps).toBe(7);
+  await start();
+  await expect.poll(() => status?.state).toBe("running");
+  await expect.poll(() => status?.state, { timeout: 500_000 }).toBe("done");
+  await expect(plot()).toHaveAttribute("data-log-x", "window");
+  await expect.poll(async () => Number(await data("x-max")) / Number(await data("x-min"))).toBeGreaterThan(1e5);
+  for (const width of [1920, 1280, 800]) {
+    for (const scheme of ["light", "dark"] as const) {
+      await page.setViewportSize({ width, height: width > 1000 ? 1000 : 900 });
+      await page.emulateMedia({ colorScheme: scheme });
+      await openGroup(page, "Standards", card(page, address));
+      await expect(page.getByLabel("Test", { exact: true })).toBeVisible();
+      const overflow = await page.evaluate(() => {
+        const tile = document.querySelector(".tile")!.getBoundingClientRect();
+        const where = document.querySelector(".run-strip .where")!.getBoundingClientRect();
+        return { page: document.documentElement.scrollWidth - window.innerWidth, strip: document.querySelector(".run-strip")!.getBoundingClientRect().right - tile.right, where: where.right - tile.right };
+      });
+      expect(overflow.page).toBeLessThanOrEqual(0);
+      expect(overflow.strip).toBeLessThanOrEqual(0);
+      expect(overflow.where).toBeLessThanOrEqual(0);
+      await page.screenshot({ path: `test-results/profile-${width}-${scheme}.png` });
+    }
+  }
+});

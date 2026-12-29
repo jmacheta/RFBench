@@ -2,12 +2,18 @@
   import { downloadBlob } from "./lib/download";
   import { errorMessage, formatSI, parseQuantity } from "./lib/format";
   import type { Span, TableRow } from "./lib/measurement";
-  import { continueSteps, hzText, limitRows, limit_table, parseProfile, profileText, rowLimits, rowSteps, startParams, stepRows, step_table, underWay, type RunPlan } from "./lib/run";
+  import { continueSteps, customCopy, hzText, limitRows, limit_table, parseProfile, pickProfile, profileText, rowLimits, rowSteps, startParams, stepRows, step_table, underWay, withProfile, type Profile, type RunPlan } from "./lib/run";
   import type { DeviceSession } from "./lib/session.svelte";
   import MeasureTableDialog from "./MeasureTableDialog.svelte";
   import RunResult from "./RunResult.svelte";
 
-  let { session, stream, plan, span, levelUnit }: { session: DeviceSession; stream: string; plan: RunPlan; span: Span; levelUnit: string } = $props();
+  let { session, stream, plan, profiles, span, levelUnit }: { session: DeviceSession; stream: string; plan: RunPlan; profiles: Profile[]; span: Span; levelUnit: string } = $props();
+
+  // A standard's steps and limits are read; a copy is edited.
+  const standard = $derived(plan.profile.standard);
+  const versions = $derived([...new Set(profiles.filter((profile) => profile.standard === standard).map((profile) => profile.version))]);
+  const tests = $derived(profiles.filter((profile) => profile.standard === standard && profile.version === plan.profile.version).map((profile) => profile.test));
+  const select = (version: string, test: string): void => session.setPlan(withProfile(plan, pickProfile(profiles, standard, version, test)!));
 
   const run = $derived(session.runStatus);
   const busy = $derived(run !== null && underWay(run));
@@ -88,7 +94,20 @@
 {/snippet}
 
 <div class="pgrid">
-  <!-- Step 5: the Standard, Version and Test selects go here. -->
+  {#if standard !== ""}
+    <div class="lab"><label for={`run-${session.deviceId}-version`}>Version</label></div>
+    <select class="box wide" id={`run-${session.deviceId}-version`} aria-label="Version" disabled={busy} value={plan.profile.version} onchange={(event) => select(event.currentTarget.value, plan.profile.test)}>
+      {#each versions as version (version)}
+        <option value={version}>{version}</option>
+      {/each}
+    </select>
+    <div class="lab"><label for={`run-${session.deviceId}-test`}>Test</label></div>
+    <select class="box test" id={`run-${session.deviceId}-test`} aria-label="Test" title={plan.profile.test} disabled={busy} value={plan.profile.test} onchange={(event) => select(plan.profile.version, event.currentTarget.value)}>
+      {#each tests as test (test)}
+        <option value={test}>{test}</option>
+      {/each}
+    </select>
+  {/if}
   {#each plan.profile.inputs as field (field.id)}
     {#if field.kind === "choice"}
       <div class="lab"><label for={`run-${session.deviceId}-${field.id}`}>{field.label}</label></div>
@@ -107,6 +126,9 @@
 <div class="buttons">
   <button disabled={busy} onclick={() => steps?.open()}>Steps…</button>
   <button disabled={busy} onclick={() => limits?.open()}>Limits…</button>
+  {#if standard !== ""}
+    <button class="copy" disabled={busy} onclick={() => set({ profile: customCopy(plan.profile) })}>Copy to Custom</button>
+  {/if}
   <button disabled={busy} onclick={() => fileInput?.click()}>Import</button>
   <button onclick={() => downloadBlob(new Blob([profileText(plan.profile)], { type: "application/json" }), "profile.json")}>Export</button>
   <input bind:this={fileInput} type="file" accept=".json" aria-label="Profile file" hidden onchange={(event) => void load(event.currentTarget)} />
@@ -126,10 +148,14 @@
 {#if run !== null}
   <RunResult {run} device={session.deviceName} />
 {/if}
-<MeasureTableDialog bind:this={steps} table={step_table} rows={stepRows(plan.profile.steps)} {span} xUnit="Hz" {levelUnit} transposed files={false} onchange={(rows: TableRow[]) => set({ profile: { ...plan.profile, steps: rowSteps(rows) } })} />
-<MeasureTableDialog bind:this={limits} table={limit_table} rows={limitRows(plan.profile.limits)} {span} xUnit="Hz" {levelUnit} transposed files={false} onchange={(rows: TableRow[]) => set({ profile: { ...plan.profile, limits: rowLimits(rows) } })} />
+<MeasureTableDialog bind:this={steps} table={step_table} rows={stepRows(plan.profile.steps)} {span} xUnit="Hz" {levelUnit} transposed files={false} readonly={standard !== ""} onchange={(rows: TableRow[]) => set({ profile: { ...plan.profile, steps: rowSteps(rows) } })} />
+<MeasureTableDialog bind:this={limits} table={limit_table} rows={limitRows(plan.profile.limits)} {span} xUnit="Hz" {levelUnit} transposed files={false} readonly={standard !== ""} onchange={(rows: TableRow[]) => set({ profile: { ...plan.profile, limits: rowLimits(rows) } })} />
 
 <style>
+  /* a test's name takes the panel's width */
+  .test {
+    grid-column: 1 / -1;
+  }
   .buttons {
     display: flex;
     flex-wrap: wrap;
@@ -137,6 +163,9 @@
   }
   .buttons button {
     flex: 1;
+  }
+  .buttons .copy {
+    flex-basis: 100%;
   }
   .message {
     margin: 0;

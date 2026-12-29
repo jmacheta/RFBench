@@ -12,6 +12,7 @@
   const planned = $derived(run?.state === "planned");
   const busy = $derived(run !== null && underWay(run));
   const off = $derived(session.runPlan?.off ?? []);
+  const source = (id: string): string => run?.profile.steps.find((step) => step.id === id)?.source ?? "";
   const remaining = $derived(run === null ? [] : (continueSteps(run, off) ?? run.steps.filter((step) => step.state !== "measured" && step.state !== "off").map((step) => step.id)));
   const action = $derived(planned ? "Start" : busy ? "Stop" : remaining.length > 0 ? "Continue" : "");
 
@@ -80,7 +81,8 @@
 {#if run !== null}
   <section class="run-strip" aria-label="Run" data-state={run.state}>
     <div class="head">
-      <span class="title" data-testid="run-headline" title={headline(run)}>{headline(run)}</span>
+      <!-- A long title is cut, where the run stands is not. -->
+      <span class="title" data-testid="run-headline" title={headline(run)}><span class="of">{run.title}</span><span class="where">{headline(run).slice(run.title.length)}</span></span>
       <button class="action" class:primary={action === "Start"} class:gone={action === ""} disabled={run.state === "stopping" || action === ""} onclick={act}>{action || "Stop"}</button>
     </div>
     <ol class="steps" bind:this={list}>
@@ -97,7 +99,7 @@
             aria-label={`${step.name}: ${said.text}${step.warnings.length > 0 ? ", warning" : ""}`}
             aria-pressed={planned ? !skipped : undefined}
             aria-current={step.state === "running" ? "step" : undefined}
-            title={[step.name, ...step.warnings].join("\n")}
+            title={[step.name, source(step.id), ...step.warnings].filter((line) => line !== "").join("\n")}
             onclick={() => (planned ? toggle(step.id) : zoom(step))}
             oncontextmenu={(event) => open(event, step)}>
             <span class="name">{step.name}</span>
@@ -131,12 +133,22 @@
     height: var(--control-h);
   }
   .title {
+    display: flex;
     flex: 1;
     min-width: 0;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
+    white-space: pre;
     font-weight: 600;
+  }
+  .of {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .where {
+    flex: none;
+    overflow: hidden;
+    max-width: 100%;
+    text-overflow: ellipsis;
   }
   .action {
     width: 6.5rem;

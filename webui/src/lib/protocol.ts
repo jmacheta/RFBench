@@ -86,6 +86,7 @@ export const protocol_methods = {
   "response.run": "lib/session.svelte.ts",
   "run.clear": "lib/session.svelte.ts",
   "run.continue": "lib/session.svelte.ts",
+  "run.profiles": "lib/session.svelte.ts",
   "run.start": "lib/session.svelte.ts",
   "run.stop": "lib/session.svelte.ts",
 } satisfies Record<string, string | null>;

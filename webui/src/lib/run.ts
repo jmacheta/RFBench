@@ -544,6 +544,22 @@ export function customProfile(span: Window): Profile {
   };
 }
 
+/** The profiles of a standard's version, the newest version without one; of those the test by name, else the first. */
+export function pickProfile(profiles: Profile[], standard: string, version?: string, test?: string): Profile | undefined {
+  const own = profiles.filter((profile) => profile.standard === standard);
+  const tests = own.filter((profile) => profile.version === (version ?? own[0]?.version));
+  return tests.find((profile) => profile.test === test) ?? tests[0];
+}
+
+/** The next start with another profile: what was typed stays where the new one asks for it, all steps are on. */
+export function withProfile(plan: RunPlan | null, profile: Profile): RunPlan {
+  const asked = new Set(profile.inputs.map((field) => field.id));
+  return { profile, inputs: Object.fromEntries(Object.entries(plan?.inputs ?? {}).filter(([id]) => asked.has(id))), start: plan?.start, stop: plan?.stop, off: [] };
+}
+
+/** To edit: it is no standard's any more; the sources stay. */
+export const customCopy = (profile: Profile): Profile => ({ ...profile, id: "", standard: "", version: "", test: "Custom" });
+
 export const profileText = (profile: Profile): string => `${JSON.stringify(profile, null, 2)}\n`;
 
 /** The server checks the rest; a string is why it is no profile. */
