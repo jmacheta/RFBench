@@ -154,7 +154,11 @@ private:
       return std::unexpected(ready.error());
     }
     looks.resize(std::max<std::size_t>(steps.size(), 1));
-    for(std::size_t step = 0; step < looks.size(); ++step) {
+    auto const first = first_step();
+    if(!first) {
+      return std::unexpected(first.error());
+    }
+    for(std::size_t step = *first; step < looks.size(); ++step) {
       auto const signals = signals_at(step);
       if(!signals) {
         return std::unexpected(signals.error());
@@ -310,6 +314,16 @@ private:
       held.emplace(std::move(*seen));
     }
     return &*held;
+  }
+
+  // An SDR takes 10 to 20 s for its whole range: the middle gain first, all of them only when it overloads.
+  Result<std::size_t> first_step() {
+    std::size_t const middle = attenuates ? 0 : looks.size() / 2;
+    auto const seen = look_with(middle);
+    if(!seen) {
+      return std::unexpected(seen.error());
+    }
+    return (*seen)->overload ? 0 : middle;
   }
 
   // What the receiver makes itself follows the attenuation or stays where the gain moves it: the step beside this one tells.

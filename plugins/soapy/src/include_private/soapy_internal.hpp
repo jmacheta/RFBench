@@ -308,6 +308,7 @@ private:
   [[nodiscard]] device::Result<void> switch_generator_on();
 
   [[nodiscard]] Derivation derive_window(double center, double span, double rbw) const;
+  [[nodiscard]] Derivation derive_with(double center, double span, double rbw, double guard_rbw) const;
   [[nodiscard]] bool derive_rate(Derivation &derived, double guard, double rbw_rate) const;
   void derive_bandwidth(Derivation &derived) const;
   [[nodiscard]] bool derive_lo(Derivation &derived, double guard) const;

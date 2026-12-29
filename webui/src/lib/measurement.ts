@@ -61,6 +61,7 @@ export interface ResultRow {
   limit?: number;
   margin?: number; // dB, or the row's unit where that is Hz or s
   passed?: boolean;
+  state?: LimitState; // with `passed`
 }
 
 export interface Art {
@@ -320,18 +321,18 @@ export const curveRows = (measurement: Measurement): (ResultRow & { x: number; v
 
 /** The limits of rows with an x, joined; no extrapolation, a single one is a short level piece around it. */
 export function limitCurve(rows: ResultRow[]): NonNullable<MeasurementArt["segments"]> {
-  const limits = new Map<number, { limit: number; passed?: boolean }>();
-  for (const { x, limit, passed } of rows) {
+  const limits = new Map<number, { limit: number; state?: LimitState }>();
+  for (const { x, limit, state } of rows) {
     if (x !== undefined && limit !== undefined && limit <= (limits.get(x)?.limit ?? Infinity)) {
-      limits.set(x, { limit, passed });
+      limits.set(x, { limit, state });
     }
   }
   const sorted = [...limits].sort((a, b) => a[0] - b[0]);
-  // Rows say pass or fail only: a piece is as bad as the worse of its ends.
-  const state = (ends: (boolean | undefined)[]): LimitState => (ends.includes(false) ? "fail" : ends.every((passed) => passed === true) ? "pass" : null);
+  // A piece is as bad as the worse of its ends.
+  const state = (ends: (LimitState | undefined)[]): LimitState => (ends.includes("fail") ? "fail" : ends.some((end) => end === undefined || end === null) ? null : ends.includes("close") ? "close" : "pass");
   const pieces =
     sorted.length === 1
-      ? [{ from: sorted[0][0] / 1.25, to: sorted[0][0] * 1.25, y: sorted[0][1].limit, y2: sorted[0][1].limit, state: state([sorted[0][1].passed]) }]
-      : sorted.slice(1).map(([to, end], at) => ({ from: sorted[at][0], to, y: sorted[at][1].limit, y2: end.limit, state: state([sorted[at][1].passed, end.passed]) }));
+      ? [{ from: sorted[0][0] / 1.25, to: sorted[0][0] * 1.25, y: sorted[0][1].limit, y2: sorted[0][1].limit, state: state([sorted[0][1].state]) }]
+      : sorted.slice(1).map(([to, end], at) => ({ from: sorted[at][0], to, y: sorted[at][1].limit, y2: end.limit, state: state([sorted[at][1].state, end.state]) }));
   return pieces.map((piece, at) => ({ ...piece, dashed: true, ...(at === pieces.length - 1 ? { label: "Limit" } : {}) }));
 }

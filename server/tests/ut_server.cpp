@@ -3564,6 +3564,8 @@ TEST_F(Autoset, AReceiverWithoutAnAttenuatorRaisesItsGain) {
   auto const result = run("evtest:search-gain");
   EXPECT_EQ(result["found"], true) << result.dump();
   EXPECT_NEAR(result["frequency"].get<double>(), 1.2345e9, 1e3);
+  EXPECT_EQ(values()["gain"], 30.0) << "the middle one, as it does not overload";
+  EXPECT_EQ(run("evtest:search-gain-hot")["found"], true);
   EXPECT_EQ(values()["gain"], 20.0);
   EXPECT_EQ(run("evtest:search-gain-empty")["found"], false);
   EXPECT_EQ(values()["gain"], 30.0);

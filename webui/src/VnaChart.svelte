@@ -173,7 +173,8 @@
   }
 
   function geometry(width: number, height: number): { cx: number; cy: number; radius: number } {
-    return { cx: width / 2, cy: height / 2, radius: Math.max(10, Math.min(width, height) / 2 - label_margin) };
+    // the labels at the sides are wider than high
+    return { cx: width / 2, cy: height / 2, radius: Math.max(10, Math.min(width / 2 - 2 * label_margin, height / 2 - label_margin)) };
   }
 
   /** One canvas pixel per device pixel, drawn in CSS pixels; `_scheme` only makes a colour change redraw. */

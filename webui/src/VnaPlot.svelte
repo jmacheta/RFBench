@@ -755,7 +755,7 @@
   function drawLimitArt(u: uPlot): void {
     const ctx = u.ctx;
     const ratio = pixelRatio();
-    const colorOf = (passed: boolean | null): string => (passed === true ? "#2f9e44" : passed === false ? "#e03131" : "#5a6068");
+    const colorOf = (passed: boolean | null): string => limitColor(passed === null ? null : passed ? "pass" : "fail");
     ctx.save();
     ctx.beginPath();
     ctx.rect(u.bbox.left, u.bbox.top, u.bbox.width, u.bbox.height);

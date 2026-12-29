@@ -249,7 +249,8 @@ private:
       wanted.emplace_back(field, id);
     }
     for(auto const &[field, parameter] : {std::pair{"vbw", &vbw}, std::pair{"sweep_time", &sweep_time}, std::pair{"detector", &detector}}) {
-      if(*parameter) {
+      bool const asked = parameter != &sweep_time || about(index).conditions.sweep_time; // else what a device states may not be the real one
+      if(*parameter && asked) {
         wanted.emplace_back(field, (*parameter)->id);
       }
     }

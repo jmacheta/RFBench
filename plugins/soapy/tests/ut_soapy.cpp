@@ -897,6 +897,18 @@ TEST_F(Soapy, ASoapyRbwSetsTheFftSizeAndReadsBackTheResolvedValue) {
   EXPECT_DOUBLE_EQ(real(back, "rbw"), 30e3);
 }
 
+TEST_F(Soapy, ASoapyTheRbwItReadsBackWrittenAgainChangesNothing) {
+  open();
+  for(double const asked : {10e3, 7e3, 25e3}) {
+    written({{Id{"rbw"}, Value{asked}}});
+    auto const before = values();
+    written({{Id{"rbw"}, Value{real(before, "rbw")}}});
+    auto const after = values();
+    EXPECT_NEAR(real(after, "rf.sample_rate"), real(before, "rf.sample_rate"), 1) << asked;
+    EXPECT_NEAR(real(after, "rbw"), real(before, "rbw"), 0.01) << asked;
+  }
+}
+
 // A driver that hands out what is left in its buffer returns a block in pieces.
 TEST_F(Soapy, ASoapySteppedSweepJoinsShortReadsIntoOneBlock) {
   fake::fake().tone_bin = 1000;

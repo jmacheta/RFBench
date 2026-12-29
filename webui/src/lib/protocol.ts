@@ -401,6 +401,7 @@ export const measure_result_keys: Record<ResultKey, string | null> = {
   "measurement.rows.margin": "lib/measurement.ts",
   "measurement.rows.passed": "lib/measurement.ts",
   "measurement.rows.reason": "lib/measurement.ts",
+  "measurement.rows.state": "lib/measurement.ts",
   "measurement.rows.unit": "lib/measurement.ts",
   "measurement.rows.value": "lib/measurement.ts",
   "measurement.rows.x": "lib/measurement.ts",

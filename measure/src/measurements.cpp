@@ -918,7 +918,16 @@ void finish(MeasurementResult &out, std::string const &channel_unit, std::string
     if(row.value.has_value() && !std::isfinite(*row.value)) {
       row.value.reset();
     }
-    judge(row, find_row(previous, row.id));
+    Row const *const before = find_row(previous, row.id);
+    judge(row, before);
+    if(row.passed.has_value()) {
+      auto const near = line_state(row.margin, row.unit.starts_with("dB") ? line_close_db : 0, before == nullptr ? std::nullopt : before->state);
+      if(!*row.passed) {
+        row.state = LineState::fail;
+      } else {
+        row.state = near == LineState::close ? LineState::close : LineState::pass;
+      }
+    }
     if(!row.value.has_value() && row.reason.empty() && !row.quiet) {
       row.reason = said.empty() ? "no value" : said;
     }

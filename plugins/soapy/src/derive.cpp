@@ -102,6 +102,22 @@ double lowest_rate(SoapyRangeList const &ranges, double wanted) {
 // point cap.
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the three doubles are the window's center, span and the requested RBW; every call names them
 Derivation SoapyDevice::derive_window(double center, double span, double rbw) const {
+  // The LO's distance counts in the RBW that comes out: with the requested one the read RBW, written back, gives another rate.
+  double const enbw = enbw_of(effective_window());
+  Derivation derived = derive_with(center, span, rbw, rbw);
+  constexpr int rounds = 6; // each leaves a few percent of the difference
+  for(int round = 0; round < rounds && derived.ok; ++round) {
+    Derivation const next = derive_with(center, span, rbw, enbw * derived.rate / static_cast<double>(derived.fft_size));
+    if(!next.ok) {
+      break;
+    }
+    derived = next;
+  }
+  return derived;
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): named at the calls in derive_window
+Derivation SoapyDevice::derive_with(double center, double span, double rbw, double guard_rbw) const {
   Derivation derived;
   derived.center = center;
   derived.span = span;
@@ -111,7 +127,7 @@ Derivation SoapyDevice::derive_window(double center, double span, double rbw) co
     rbw = std::min(rbw, enbw * rates->max / smallest_fft);
   }
   derived.rbw = rbw;
-  double const guard = profile.lo_guard_hz + (lo_guard_bins * rbw / enbw);
+  double const guard = profile.lo_guard_hz + (lo_guard_bins * guard_rbw / enbw);
   // The smallest FFT must still resolve the RBW, so a narrow window with a wide RBW raises the rate.
   double const rbw_rate = smallest_fft * rbw / enbw;
   if(!derive_rate(derived, guard, rbw_rate)) {

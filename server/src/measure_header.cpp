@@ -62,6 +62,9 @@ nlohmann::json row_json(measure::Row const &row) {
   if(row.passed.has_value()) {
     out["passed"] = *row.passed;
   }
+  if(row.state.has_value()) {
+    out["state"] = std::string{measure::line_state_name(*row.state)};
+  }
   return out;
 }
 

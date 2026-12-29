@@ -86,6 +86,9 @@ struct Limit {
 
 enum class Bound : std::uint8_t { none, min, max }; // the value is at least, at most
 
+/** How a level stands against a piece of a limit line, best first. */
+enum class LineState : std::uint8_t { pass, close, fail };
+
 // One line of a result. A method has the same rows for the same settings; one without a value says why.
 struct Row {
   std::string id;
@@ -98,6 +101,7 @@ struct Row {
   std::optional<double> limit = std::nullopt;
   std::optional<double> margin = std::nullopt; // limit - value in dB (x unit for a width); negative fails
   std::optional<bool> passed = std::nullopt;
+  std::optional<LineState> state = std::nullopt; // with `passed`: also close to the limit
   std::string reason = {};
   bool partial = false; // not all of it was seen: it can fail, not pass
   bool quiet = false;   // empty without a reason: a place for what is not there
@@ -108,9 +112,6 @@ struct Interval {
   double from = 0;
   double to = 0;
 };
-
-/** How a level stands against a piece of a limit line, best first. */
-enum class LineState : std::uint8_t { pass, close, fail };
 
 inline constexpr double line_close_db = 6; // less margin than that is close
 

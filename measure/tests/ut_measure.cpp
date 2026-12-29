@@ -5522,6 +5522,10 @@ TEST(Measure, PhaseNoiseUnderItsLimitLinePasses) {
   EXPECT_NEAR(row(result, "offset2").margin.value_or(0), -70 + 79.913, 0.02);
   EXPECT_EQ(row(result, "offset2").passed, std::optional{true});
   EXPECT_NEAR(row(result, "worst").value.value_or(0), 9.8, 0.1); // a curve step reads 1/f^2 a little high
+  EXPECT_EQ(row(result, "offset2").state, std::optional{rfbench::measure::LineState::pass});
+  auto const near = measurement_of(noisy_carrier(), limited_noise(R"([{"offset":10000,"limit":-75}])"));
+  EXPECT_EQ(row(near, "offset1").passed, std::optional{true});
+  EXPECT_EQ(row(near, "offset1").state, std::optional{rfbench::measure::LineState::close}) << "4.9 dB";
   auto const open = measurement_of(noisy_carrier(), limited_noise(R"([{"offset":10000}])"));
   EXPECT_FALSE(open.passed.has_value());
   EXPECT_EQ(std::ranges::count(open.rows, std::string{"worst"}, &rfbench::measure::Row::id), 0);

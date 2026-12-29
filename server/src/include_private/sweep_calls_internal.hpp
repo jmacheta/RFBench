@@ -41,7 +41,7 @@ struct Sweeper {
   static std::optional<Sweeper> of(device::Schema const &schema) {
     auto const start = tagged(schema, "spectrum.start");
     auto const stop = tagged(schema, "spectrum.stop");
-    if(!start || !stop || device::find_tagged(schema.parameters, "vna.parameters") != nullptr) {
+    if(!start || !stop || is_vna(schema)) {
       return std::nullopt;
     }
     Sweeper out{.start = start->id,

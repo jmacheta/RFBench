@@ -245,7 +245,7 @@ private:
  */
 class SearchDevice final : public Device {
 public:
-  SearchDevice(bool attenuator, bool signal, bool images) : attenuator(attenuator), signal(signal), images(images) {
+  SearchDevice(bool attenuator, bool signal, bool images, bool hot) : attenuator(attenuator), signal(signal), images(images), hot(hot) {
     values = {{"sweep.start", Value{1e9}}, {"sweep.stop", Value{2e9}}, {"continuous", Value{false}}, {"ref_level", Value{0.0}}};
     if(attenuator) {
       values.insert(values.end(), {{"attenuation", Value{0.0}}, {"attenuation.auto", images ? Value{} : Value{true}}});
@@ -358,6 +358,7 @@ private:
     }
     Frame frame;
     frame.stream = "spectrum";
+    frame.overload = hot && set >= 30;
     frame.settings_sequence = sequence;
     frame.x = Axis{.points = Grid{.start = start, .stop = start + (step * (count - 1)), .count = count}, .unit = "Hz"};
     frame.channels.push_back(Channel{.id = "trace[1]", .unit = attenuator ? "dBm" : "dBFS", .data = std::move(levels)});
@@ -369,6 +370,7 @@ private:
   bool attenuator;
   bool signal;
   bool images; // one at 2 GHz while they are not rejected, and a line at 0 Hz
+  bool hot;    // overloads from a gain of 30 dB
   Values values;
   double least_attenuation = 31;
   std::uint64_t sequence = 1;
@@ -447,8 +449,8 @@ public:
       host.log(Level::warning, "the device warns while it opens");
     }
     if(parsed->locator.starts_with("search")) { // search, search-gain, search-empty, search-gain-empty
-      return std::make_unique<SearchDevice>(!parsed->locator.contains("gain"), !parsed->locator.contains("empty"),
-                                            parsed->locator.contains("images"));
+      return std::make_unique<SearchDevice>(!parsed->locator.contains("gain"), !parsed->locator.contains("empty"), parsed->locator.contains("images"),
+                                            parsed->locator.contains("hot"));
     }
     return std::make_unique<TestDevice>(reports_sweep, parsed->locator == "drop", parsed->locator == "signals", parsed->locator == "lost");
   }
