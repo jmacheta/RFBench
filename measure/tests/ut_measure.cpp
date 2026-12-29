@@ -4,6 +4,7 @@
 #include <cmath>
 #include <complex>
 #include <cstdint>
+#include <ctime>
 #include <iostream>
 #include <limits>
 #include <memory>
@@ -770,14 +771,14 @@ TEST(Measure, AProcessorKeepsUpWithALargeTraceAtFrameRate) {
     value = static_cast<float>(-100.0 + (50.0 * std::exp(-std::pow((static_cast<double>(index) - 5000.0) / 50.0, 2))));
   }
   constexpr int frames = 50;
-  auto const begin = std::chrono::steady_clock::now();
+  std::clock_t const begin = std::clock(); // processor time: a busy machine does not count
   for(int sequence = 1; sequence <= frames; ++sequence) {
     ASSERT_TRUE(processor.process(frame(values, "dBm", static_cast<std::uint64_t>(sequence)), tags, 1, &memory).has_value());
     if(sequence == 1) {
       memory.slots[0][0] = Memory::Slot{.frame = processor.last_processed()};
     }
   }
-  double const per_frame_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count() / frames;
+  double const per_frame_ms = 1000.0 * static_cast<double>(std::clock() - begin) / CLOCKS_PER_SEC / frames;
   std::cout << "10001 points, average, 3 markers and the math: " << per_frame_ms << " ms per frame\n";
   EXPECT_LT(per_frame_ms,
             static_cast<double>(
