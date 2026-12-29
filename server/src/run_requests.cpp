@@ -553,7 +553,13 @@ Answer DeviceManager::Impl::run_estimate(ClientId const & /*client*/, std::share
     run.single = true;
     plan_parts(run, entry->cache.schema, entry->cache.values);
     // Not from a guess: a sweep at so narrow an RBW has to be timed first.
-    single = {{"seconds", entry->times.reaches(measure::single_rbw) ? total_seconds(run, entry->times) : nlohmann::json{}}};
+    bool timed = true;
+    for(std::size_t const index : iota(std::size_t{0}, run.steps.size())) {
+      timed = timed && (!allows(index) || std::ranges::all_of(run.steps[index].windows, [&entry](RunWindow const &window) {
+                return entry->times.reaches((window.span.to - window.span.from) / static_cast<double>(window.parts), measure::single_rbw);
+              }));
+    }
+    single = {{"seconds", timed ? total_seconds(run, entry->times) : nlohmann::json{}}};
     if(asked) {
       steps = per_step();
     }

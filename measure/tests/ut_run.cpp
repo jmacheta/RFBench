@@ -485,23 +485,38 @@ TEST(RunTrace, TheFirstOfTwoOverlappingWindowsStaysAndAGapIsMarked) {
 TEST(RunTimes, ASweepScalesWithItsSpanAndNeverGoesBelowTheQuickest) {
   SweepTimes times;
   EXPECT_EQ(times.seconds(1e6, 1e3), std::nullopt);
-  EXPECT_FALSE(times.reaches(1e3));
+  EXPECT_FALSE(times.reaches(1e6, 1e3));
   times.add(1e6, 1e3, 2);
   EXPECT_DOUBLE_EQ(*times.seconds(3e6, 1e3), 6);
   EXPECT_DOUBLE_EQ(*times.seconds(1e5, 1e3), 2);  // the quickest sweep seen
   EXPECT_DOUBLE_EQ(*times.seconds(3e6, 50e3), 6); // one RBW known: by the span alone
   EXPECT_DOUBLE_EQ(*times.seconds(0, 1e3), 2);    // zero span
-  EXPECT_TRUE(times.reaches(1e3));
-  EXPECT_FALSE(times.reaches(100));
+  EXPECT_TRUE(times.reaches(1e7, 1e3));
+  EXPECT_FALSE(times.reaches(2e7, 1e3));
+  EXPECT_FALSE(times.reaches(1e6, 100));
 }
 
 TEST(RunTimes, BetweenTwoRbwsTheLogarithmOfTheTimePerHzIsInterpolated) {
   SweepTimes times;
-  times.add(1e6, 1e4, 1);                          // 1 us per Hz
+  times.add(1e7, 1e4, 10);                         // 1 us per Hz
   times.add(1e8, 1e6, 1);                          // 10 ns per Hz
   EXPECT_NEAR(*times.seconds(1e8, 1e5), 10, 1e-9); // half way: 100 ns per Hz
   EXPECT_NEAR(*times.seconds(1e8, 1e3), 100, 1e-9);
   EXPECT_NEAR(*times.seconds(1e9, 1e7), 10, 1e-9);
+}
+
+// A LimeSDR: 0.6 s for 400 MHz, and 0.09 s for any narrow sweep.
+TEST(RunTimes, ANarrowSweepSaysNothingOfAWideOne) {
+  SweepTimes times;
+  times.add(2e5, 1e5, 0.09);
+  EXPECT_EQ(times.seconds(4e8, 1e5), std::nullopt);
+  EXPECT_DOUBLE_EQ(*times.seconds(1e5, 1e5), 0.09);
+  times.add(4e8, 1.2e5, 0.6);
+  times.add(4e5, 1e4, 0.09);
+  EXPECT_NEAR(*times.seconds(4e8, 1e5), 0.6, 1e-9);
+  times.add(4e8, 1e4, 0.8);
+  times.add(4e5, 1e4, 0.09); // no longer counts
+  EXPECT_NEAR(*times.seconds(4e8, 1e4), 0.8, 1e-9);
 }
 
 TEST(RunTimes, AStepTakesItsPartsTimesItsSweepsAndNotLessThanItsSweepTime) {

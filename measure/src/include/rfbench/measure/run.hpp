@@ -163,21 +163,25 @@ inline constexpr std::size_t max_parts = 1000;
  */
 [[nodiscard]] SweepSplit split_sweep(double span, double rbw, double have, device::Parameter const *points);
 
-/** How long a sweep takes on one device: span times the seconds per Hz known at its RBW, never less than the quickest sweep seen. */
+/**
+ * How long a sweep takes on one device: span times the seconds per Hz known at its RBW, never less than the quickest sweep seen. A
+ * sweep tells of spans up to ten times its own: most of a narrow one is not spent on its span.
+ */
 class SweepTimes {
 public:
   /** `seconds` from the sweep before, so with the writes and the settling; span 0: zero span. */
   void add(double span, double rbw, double seconds);
 
-  /** Between two known RBWs the logarithm of the seconds per Hz goes linearly over that of the RBW; nullopt: nothing is known. */
+  /** Between two known RBWs the logarithm of the seconds per Hz goes linearly over that of the RBW; nullopt: no sweep tells. */
   [[nodiscard]] std::optional<double> seconds(double span, double rbw) const;
 
-  /** Whether a sweep was timed at this RBW or a narrower one. */
-  [[nodiscard]] bool reaches(double rbw) const;
+  /** Whether a sweep at this RBW or a narrower one tells of `span`. */
+  [[nodiscard]] bool reaches(double span, double rbw) const;
 
 private:
   struct Known {
-    double span = 0; // Hz, summed
+    double widest = 0; // Hz
+    double span = 0;   // Hz, summed
     double seconds = 0;
     std::size_t count = 0;
   };

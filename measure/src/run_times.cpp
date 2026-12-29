@@ -2,7 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
-#include <iterator>
+#include <utility>
 
 #include "rfbench/measure/run.hpp"
 
@@ -11,6 +11,7 @@ namespace {
 
 constexpr double same_rbw = 1.01;
 constexpr std::size_t remembered = 16; // sweeps of one RBW, older ones count for half
+constexpr double spans_told = 10;      // a sweep tells the time of spans up to this many times its own
 constexpr double narrow_span = 20;     // RBWs a remeasure sweep spans without zero span
 
 /** Seconds of one sweep of a step, not less than the sweep time it asks. */
@@ -35,9 +36,15 @@ void SweepTimes::add(double span, double rbw, double seconds) {
     found = known.emplace(rbw, Known{}).first;
   }
   Known &held = found->second;
-  if(held.count >= remembered) {
-    held = {.span = held.span / 2, .seconds = held.seconds / 2, .count = held.count / 2};
+  if(span > spans_told * held.widest) {
+    held = {};
+  } else if(span < held.widest / spans_told) {
+    return;
   }
+  if(held.count >= remembered) {
+    held = {.widest = held.widest, .span = held.span / 2, .seconds = held.seconds / 2, .count = held.count / 2};
+  }
+  held.widest = std::max(held.widest, span);
   held.span += span;
   held.seconds += seconds;
   ++held.count;
@@ -45,25 +52,37 @@ void SweepTimes::add(double span, double rbw, double seconds) {
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): as add()
 std::optional<double> SweepTimes::seconds(double span, double rbw) const {
-  if(!(span > 0) || known.empty()) {
+  if(!(span > 0)) {
     return quickest;
   }
-  auto const per_hz = [](auto const &entry) { return entry.second.seconds / entry.second.span; };
-  auto const above = known.lower_bound(rbw);
-  double rate = 0;
-  if(above == known.begin()) {
-    rate = per_hz(*above);
-  } else if(above == known.end()) {
-    rate = per_hz(*std::prev(above));
-  } else {
-    auto const below = std::prev(above);
+  std::optional<std::pair<double, double>> below; // RBW and seconds per Hz
+  std::optional<std::pair<double, double>> above;
+  for(auto const &[known_rbw, held] : known) {
+    if(span > spans_told * held.widest) {
+      continue;
+    }
+    std::pair const here{known_rbw, held.seconds / held.span};
+    if(known_rbw < rbw) {
+      below = here;
+    } else if(!above) {
+      above = here;
+    }
+  }
+  if(!below && !above) {
+    return std::nullopt;
+  }
+  double rate = below ? below->second : above->second;
+  if(below && above) {
     double const place = std::log(rbw / below->first) / std::log(above->first / below->first);
-    rate = std::exp(std::lerp(std::log(per_hz(*below)), std::log(per_hz(*above)), place));
+    rate = std::exp(std::lerp(std::log(below->second), std::log(above->second), place));
   }
   return std::max(quickest.value_or(0), rate * span);
 }
 
-bool SweepTimes::reaches(double rbw) const { return !known.empty() && known.begin()->first <= rbw * same_rbw; }
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): as add()
+bool SweepTimes::reaches(double span, double rbw) const {
+  return std::ranges::any_of(known, [&](auto const &entry) { return entry.first <= rbw * same_rbw && span <= spans_told * entry.second.widest; });
+}
 
 std::vector<std::uint32_t> to_remeasure(RunResult const &run, std::size_t step) {
   std::vector<std::uint32_t> out;
