@@ -14,6 +14,7 @@ import type { ManualSession } from "./calibration";
 import type { DecodedFrame, ProtocolClient } from "./protocol";
 
 const plan_key = "rfbench.run.";
+const run_methods = { start: "run.start", continue: "run.continue", stop: "run.stop", clear: "run.clear" } as const;
 
 /** A missing or broken entry gives none. */
 function keptPlan(device: string): RunPlan | null {
@@ -733,8 +734,8 @@ export class DeviceSession {
   }
 
   /** `run.start`, `run.continue`, `run.stop` or `run.clear`; a refusal throws. */
-  async run(method: "start" | "continue" | "stop" | "clear", params: Record<string, unknown> = {}): Promise<void> {
-    await this.client.request(`run.${method}`, { ...params, device: this.deviceId });
+  async run(method: keyof typeof run_methods, params: Record<string, unknown> = {}): Promise<void> {
+    await this.client.request(run_methods[method], { ...params, device: this.deviceId });
     if (method === "start" || method === "continue") {
       this.runStarts += 1;
     }
