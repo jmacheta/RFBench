@@ -55,111 +55,22 @@ Parsed<measure::TraceSpec> parse_trace(Fields const &json, std::uint32_t number)
   return spec;
 }
 
-// Absent is empty. False when it is no array or an entry is not what parse_entry reads.
-template <typename Entry, typename Parse>
-bool read_entries(Fields const &json, char const *key, std::string const &scope, std::vector<Entry> &out, Parse parse_entry) {
-  auto const list = json.find(key);
-  if(list == json.end()) {
-    return true;
-  }
-  if(!list->is_array()) {
-    return false;
-  }
-  for(auto const &item : *list) {
-    Fields const nested{.json = item, .scope = scope};
-    Entry entry;
-    if(!nested.is_object() || !parse_entry(nested, entry)) {
-      return false;
-    }
-    out.push_back(std::move(entry));
-  }
-  return true;
-}
-
-// phase_noise, sem and spurious
-std::optional<std::string> parse_transmitter_fields(Fields const &json, measure::MeasurementSpec &spec) {
-  if(!read_optional(json, "carrier", spec.carrier) || !read_string(json, "sides", spec.sides) || !read_optional(json, "int_start", spec.int_start) ||
-     !read_optional(json, "int_stop", spec.int_stop) || !read_string(json, "reference", spec.reference) ||
-     !read_number(json, "margin", spec.margin) || !read_number(json, "exclude", spec.exclude)) {
-    return "measurement: a field of phase_noise, sem or spurious is of the wrong type";
-  }
-  if(auto const offsets = json.find("offsets"); offsets != json.end()) {
-    if(!offsets->is_array() || !std::ranges::all_of(*offsets, [](auto const &offset) { return offset.is_number(); })) {
-      return "measurement: offsets are not up to 16 numbers above 0";
-    }
-    spec.offsets = offsets->template get<std::vector<double>>();
-  }
-  if(auto const limits = json.find("offset_limits"); limits != json.end()) {
-    if(!limits->is_array() || !std::ranges::all_of(*limits, [](auto const &limit) { return limit.is_number() || limit.is_null(); })) {
-      return "measurement: offset_limits are not one number or null per offset";
-    }
-    for(auto const &limit : *limits) {
-      spec.offset_limits.push_back(limit.is_null() ? std::nullopt : std::optional{limit.template get<double>()});
-    }
-  }
-  bool const segments = read_entries(json, "segments", "measurement.segments.", spec.segments, [](Fields const &entry, measure::SemSegment &segment) {
-    return read_number(entry, "start", segment.start) && read_number(entry, "stop", segment.stop) && read_string(entry, "side", segment.side) &&
-           read_optional(entry, "dbc", segment.dbc) && read_optional(entry, "dbm", segment.dbm) && read_number(entry, "ibw", segment.ibw);
-  });
-  if(!segments) {
-    return "measurement: segments are not {start, stop, side, dbc, dbm, ibw} objects";
-  }
-  bool const ranges = read_entries(json, "ranges", "measurement.ranges.", spec.ranges, [](Fields const &entry, measure::SpurRange &range) {
-    return read_number(entry, "start", range.start) && read_number(entry, "stop", range.stop) && read_number(entry, "limit", range.limit);
-  });
-  if(!ranges) {
-    return "measurement: ranges are not {start, stop, limit} objects";
-  }
-  return std::nullopt;
-}
-
-/** Reads the fields and their types; the rules for the values are the check's. */
+/** The id and the fields; the rules for them are the check's. */
 Parsed<measure::MeasurementSpec> parse_measurement(Fields const &json) {
   measure::MeasurementSpec spec;
-  constexpr char const *no_measurement =
-      "measurement is not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate, am, cable_loss, phase_noise, sem, "
-      "spurious, compression, noise_figure or filter";
-  if(!json.is_object() || !read_string(json, "id", spec.id) || !read_string(json, "mode", spec.mode) || !read_number(json, "start", spec.start) ||
-     !read_number(json, "stop", spec.stop) || !read_number(json, "percent", spec.percent) || !read_number(json, "db_down", spec.db_down) ||
-     !read_number(json, "db", spec.db) || !read_number(json, "noise_offset", spec.noise_offset) ||
-     !read_number(json, "noise_bandwidth", spec.noise_bandwidth) || !read_number(json, "window", spec.window) ||
-     !read_number(json, "drop", spec.drop) || !read_number(json, "gain", spec.gain) || !read_optional(json, "receiver_nf", spec.receiver_nf)) {
-    return std::unexpected(no_measurement);
+  if(!json.is_object() || !read_string(json, "id", spec.id)) {
+    return std::unexpected("measurement is not {id, fields}");
   }
-  if(!read_optional(json, "gate_start", spec.gate_start) || !read_optional(json, "gate_stop", spec.gate_stop) ||
-     !read_optional(json, "fundamental", spec.fundamental) || !read_optional(json, "tone1", spec.tone1) ||
-     !read_optional(json, "tone2", spec.tone2) || !read_optional(json, "threshold", spec.threshold) || !read_optional(json, "length", spec.length)) {
-    return std::unexpected(no_measurement);
-  }
-  if(auto const count = json.find("count"); count != json.end()) {
-    std::int64_t const value = count->is_number_integer() ? count->get<std::int64_t>() : -1;
-    if(value < 2 || value > 10) {
-      return std::unexpected("measurement: count is not within 2-10");
-    }
-    spec.count = static_cast<std::uint32_t>(value);
-  }
-  if(auto const peaks = json.find("peaks"); peaks != json.end()) {
-    std::int64_t const value = peaks->is_number_integer() ? peaks->get<std::int64_t>() : -1;
-    if(value < 1 || value > 100) {
-      return std::unexpected("measurement: peaks is not within 1-100");
-    }
-    spec.peaks = static_cast<std::uint32_t>(value);
-  }
-  if(auto const adjacent = json.find("adjacent"); adjacent != json.end()) {
-    if(!adjacent->is_array()) {
-      return std::unexpected("measurement: adjacent is not an array");
-    }
-    for(auto const &entry : *adjacent) {
-      double offset = 0;
-      double bandwidth = 0;
-      Fields const nested{.json = entry, .scope = "measurement.adjacent."};
-      if(!nested.is_object() || !read_number(nested, "offset", offset) || !read_number(nested, "bandwidth", bandwidth)) {
-        return std::unexpected("measurement: an adjacent channel is not {offset, bandwidth} numbers");
-      }
-      spec.adjacent.push_back(measure::AclrBandSpec{.offset = offset, .bandwidth = bandwidth});
+  for(auto const &[key, value] : json.json.items()) {
+    if(key != "id" && key != "fields") {
+      return std::unexpected("measurement: unknown field " + key);
     }
   }
-  if(auto why = parse_transmitter_fields(json, spec); why.has_value()) {
+  if(auto const fields = json.find("fields"); fields != json.end()) {
+    spec.fields = *fields;
+  }
+  // Also here, so that an unknown id is named before anything else of the request.
+  if(auto why = measure::check_measurement(spec); why.has_value()) {
     return std::unexpected(std::move(*why));
   }
   return spec;

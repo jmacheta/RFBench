@@ -18,6 +18,12 @@ namespace {
 constexpr std::string_view zero_span_caveat = "the envelope is the level filtered by the RBW and read by the channel's detector;"
                                               " rise and fall faster than about 1/RBW are not resolved";
 
+// The first burst's 10 % and 90 % points.
+struct BurstEdges {
+  std::vector<Point> rise;
+  std::vector<Point> fall;
+};
+
 /** Linear between the two points. */
 double power_crossing(Prepared const &prepared, std::size_t i_below, std::size_t i_above, double target)
     RFBENCH_PRE(i_below < prepared.power.size() && i_above < prepared.power.size()) {
@@ -61,8 +67,8 @@ std::optional<double> rise_ninety_x(Prepared const &prepared, std::size_t first,
 
 /** The levels are of the linear power step from the off level to the mean on level. */
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): gap_start and fall_bound name different indices; a wrapper type adds noise
-void burst_edges(MeasurementResult &out, Prepared const &prepared, std::size_t first, std::size_t last, std::size_t gap_start, std::size_t fall_bound,
-                 double off_power) {
+void burst_edges(MeasurementResult &out, Prepared const &prepared, BurstEdges &edges, std::size_t first, std::size_t last, std::size_t gap_start,
+                 std::size_t fall_bound, double off_power) {
   double on_sum = 0;
   for(std::size_t i = first; i <= last; ++i) {
     on_sum += prepared.power[i];
@@ -76,13 +82,13 @@ void burst_edges(MeasurementResult &out, Prepared const &prepared, std::size_t f
   std::optional<double> const t10_x = rise_ten_x(prepared, first, gap_start, last, t10);
   std::optional<double> const t90_x = rise_ninety_x(prepared, first, last, t90);
   if(t10_x.has_value()) {
-    out.rise_points.push_back(BurstPoint{.x = t10_x.value(), .level = from_power(t10, prepared.scale)});
+    edges.rise.push_back(Point{.x = t10_x.value(), .y = from_power(t10, prepared.scale)});
   }
   if(t90_x.has_value()) {
-    out.rise_points.push_back(BurstPoint{.x = t90_x.value(), .level = from_power(t90, prepared.scale)});
+    edges.rise.push_back(Point{.x = t90_x.value(), .y = from_power(t90, prepared.scale)});
   }
   if(t10_x.has_value() && t90_x.has_value()) {
-    out.rise_time = t90_x.value() - t10_x.value();
+    row_of(out, "rise").value = t90_x.value() - t10_x.value();
   } else {
     out.warnings.emplace_back("the first burst's rise is not inside the window");
   }
@@ -108,17 +114,17 @@ void burst_edges(MeasurementResult &out, Prepared const &prepared, std::size_t f
     return;
   }
   double const f90_x = power_crossing(prepared, f90_at.value(), f90_at.value() - 1, t90);
-  out.fall_points.push_back(BurstPoint{.x = f90_x, .level = from_power(t90, prepared.scale)});
+  edges.fall.push_back(Point{.x = f90_x, .y = from_power(t90, prepared.scale)});
   std::optional<double> f10_x;
   for(std::size_t k = f90_at.value(); k <= fall_bound; ++k) {
     if(prepared.power[k] < t10) {
       f10_x = power_crossing(prepared, k, k - 1, t10);
-      out.fall_points.push_back(BurstPoint{.x = f10_x.value(), .level = from_power(t10, prepared.scale)});
+      edges.fall.push_back(Point{.x = f10_x.value(), .y = from_power(t10, prepared.scale)});
       break;
     }
   }
   if(f10_x.has_value()) {
-    out.fall_time = f10_x.value() - f90_x;
+    row_of(out, "fall").value = f10_x.value() - f90_x;
   } else {
     out.warnings.emplace_back("the first burst's fall is not inside the window");
   }
@@ -126,13 +132,13 @@ void burst_edges(MeasurementResult &out, Prepared const &prepared, std::size_t f
 
 /** The points between the 10 % and 90 % crossings of each edge are ramp, not off level. */
 std::optional<std::pair<double, std::size_t>> off_level_excluding_ramps(Prepared const &prepared, std::vector<std::size_t> const &off_points,
-                                                                        MeasurementResult const &out) {
+                                                                        BurstEdges const &edges) {
   double sum = 0;
   std::size_t count = 0;
   for(std::size_t const point : off_points) {
     double const time = prepared.x[point];
-    bool const in_rise = out.rise_points.size() == 2 && time > out.rise_points[0].x && time < out.rise_points[1].x;
-    bool const in_fall = out.fall_points.size() == 2 && time > out.fall_points[0].x && time < out.fall_points[1].x;
+    bool const in_rise = edges.rise.size() == 2 && time > edges.rise[0].x && time < edges.rise[1].x;
+    bool const in_fall = edges.fall.size() == 2 && time > edges.fall[0].x && time < edges.fall[1].x;
     if(!in_rise && !in_fall) {
       sum += prepared.power[point];
       ++count;
@@ -202,13 +208,17 @@ ThresholdSplit split_at_threshold(Prepared const &prepared, double threshold_pow
 
 } // namespace
 
-void run_burst(MeasurementResult &out, Prepared const &prepared, Provenance const &prov, MeasurementSpec const &spec) {
+void run_burst(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInput const &input) {
+  Prepared const &prepared = input.prepared;
+  double const down_db = number_of_field(spec, "db");
   std::size_t const point_count = prepared.power.size();
   // Linear power: the absolute level when given, else `db` dB below the peak.
   double const peak_power = *std::ranges::max_element(prepared.power);
-  double const threshold_power =
-      spec.threshold.has_value() ? to_power(spec.threshold.value(), prepared.scale) : peak_power * std::pow(10.0, -spec.db / 10.0);
-  out.threshold = from_power(threshold_power, prepared.scale);
+  auto const given = optional_field(spec, "threshold");
+  double const threshold_power = given.has_value() ? to_power(*given, prepared.scale) : peak_power * std::pow(10.0, -down_db / 10.0);
+  double const threshold = from_power(threshold_power, prepared.scale);
+  row_of(out, "threshold").value = threshold;
+  out.art.levels.push_back(threshold);
   ThresholdSplit const split = split_at_threshold(prepared, threshold_power);
   if(split.periods.empty() || split.off_points.empty()) {
     out.warnings.emplace_back("no burst above the threshold");
@@ -217,6 +227,7 @@ void run_burst(MeasurementResult &out, Prepared const &prepared, Provenance cons
   double off_power = split.off_sum / static_cast<double>(split.off_points.size());
   std::size_t off_adj_count = 0;
   double width = 0;
+  BurstEdges edges;
   MeasurementResult const before = out; // a refusal shows no edge of what is no burst
   if(!split.complete.empty()) {
     auto const [first, last] = split.complete.front();
@@ -228,30 +239,35 @@ void run_burst(MeasurementResult &out, Prepared const &prepared, Provenance cons
       --last_on;
     }
     width = power_crossing(prepared, last_on + 1, last_on, threshold_power) - power_crossing(prepared, first - 1, first, threshold_power);
-    burst_edges(out, prepared, first, last, gap_start, fall_bound, off_power);
-    if(auto const adjusted = off_level_excluding_ramps(prepared, split.off_points, out); adjusted.has_value()) {
+    burst_edges(out, prepared, edges, first, last, gap_start, fall_bound, off_power);
+    if(auto const adjusted = off_level_excluding_ramps(prepared, split.off_points, edges); adjusted.has_value()) {
       off_power = adjusted->first;
       off_adj_count = adjusted->second;
     }
   }
   // Less than `db` above the off level is a reason, never bursts of noise.
-  if(split.on_sum / static_cast<double>(split.on_count) < off_power * std::pow(10.0, spec.db / 10.0)) {
+  if(split.on_sum / static_cast<double>(split.on_count) < off_power * std::pow(10.0, down_db / 10.0)) {
     out = before;
     out.warnings.emplace_back("no burst above the threshold");
     return;
   }
   out.value = from_power(split.on_sum / static_cast<double>(split.on_count), prepared.scale);
   for(auto const &[start, end] : split.periods) {
-    out.on_periods.push_back(BurstPeriod{.start = prepared.x[start], .end = prepared.x[end]});
+    out.art.bands.push_back({.from = prepared.x[start], .to = prepared.x[end]});
+  }
+  for(auto const &points : {edges.rise, edges.fall}) {
+    for(Point const &point : points) {
+      out.art.marks.push_back({.x = point.x, .y = point.y});
+    }
   }
   if(off_adj_count > 0) {
-    out.off_level = from_power(off_power, prepared.scale);
+    row_of(out, "off_level").value = from_power(off_power, prepared.scale);
   }
   if(split.complete.empty()) {
     out.warnings.emplace_back("the bursts touch the window's edge");
     return;
   }
-  out.width = width;
+  row_of(out, "width").value = width;
   if(split.complete.size() < 2) {
     out.warnings.emplace_back("needs two bursts");
   } else {
@@ -260,22 +276,26 @@ void run_burst(MeasurementResult &out, Prepared const &prepared, Provenance cons
       period_sum += prepared.x[split.complete[k].first] - prepared.x[split.complete[k - 1].first];
     }
     double const period = period_sum / static_cast<double>(split.complete.size() - 1);
-    out.period = period;
-    out.frequency = 1.0 / period;
-    out.duty_cycle = 100.0 * width / period;
+    row_of(out, "period").value = period;
+    row_of(out, "frequency").value = 1.0 / period;
+    row_of(out, "duty_cycle").value = 100.0 * width / period;
   }
   // Only when a measured rise or fall is faster than about 1/RBW; the reasons come first.
-  if(prov.rbw.has_value()) {
-    double const one_over_rbw = 1.0 / prov.rbw.value();
-    if((out.rise_time.has_value() && out.rise_time.value() < one_over_rbw) || (out.fall_time.has_value() && out.fall_time.value() < one_over_rbw)) {
+  if(input.prov.rbw.has_value()) {
+    double const one_over_rbw = 1.0 / *input.prov.rbw;
+    auto const faster = [&out, one_over_rbw](char const *id) { return row_of(out, id).value.value_or(one_over_rbw) < one_over_rbw; };
+    if(faster("rise") || faster("fall")) {
       out.warnings.emplace_back(zero_span_caveat);
     }
   }
 }
 
-void run_gate(MeasurementResult &out, Prepared const &prepared, MeasurementSpec const &spec) {
-  double const start = spec.gate_start.value_or(prepared.x_min);
-  double const stop = spec.gate_stop.value_or(prepared.x_max);
+void run_gate(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInput const &input) {
+  Prepared const &prepared = input.prepared;
+  double const start = optional_field(spec, "gate_start").value_or(prepared.x_min);
+  double const stop = optional_field(spec, "gate_stop").value_or(prepared.x_max);
+  out.art.lines = {start, stop};
+  out.art.bands.push_back({.from = start, .to = stop});
   double gate_sum = 0;
   std::size_t gate_count = 0;
   std::optional<double> peak_level;
@@ -299,11 +319,13 @@ void run_gate(MeasurementResult &out, Prepared const &prepared, MeasurementSpec 
     return;
   }
   out.value = from_power(gate_sum / static_cast<double>(gate_count), prepared.scale);
-  out.peak = from_db(peak_level.value(), prepared.scale);
-  out.min = from_db(min_level.value(), prepared.scale);
+  row_of(out, "peak").value = from_db(peak_level.value(), prepared.scale);
+  row_of(out, "min").value = from_db(min_level.value(), prepared.scale);
 }
 
-void run_am(MeasurementResult &out, Prepared const &prepared) {
+void run_am(MeasurementResult &out, MeasurementSpec const & /*spec*/, MeasurementInput const &input) {
+  Prepared const &prepared = input.prepared;
+  out.unit = "%";
   std::vector<double> voltage;
   voltage.reserve(prepared.power.size());
   for(double const power : prepared.power) {
@@ -315,8 +337,9 @@ void run_am(MeasurementResult &out, Prepared const &prepared) {
     out.warnings.emplace_back("the envelope is zero");
     return;
   }
-  out.vmax = from_power(vmax * vmax, prepared.scale);
-  out.vmin = from_power(vmin * vmin, prepared.scale);
+  row_of(out, "vmax").value = from_power(vmax * vmax, prepared.scale);
+  row_of(out, "vmin").value = from_power(vmin * vmin, prepared.scale);
+  out.art.levels = {from_power(vmax * vmax, prepared.scale), from_power(vmin * vmin, prepared.scale)};
   out.value = 100.0 * (vmax - vmin) / total;
   // A crossing counts only after the envelope went below the mid level minus a tenth of its span.
   double const mid = total / 2;
@@ -338,7 +361,7 @@ void run_am(MeasurementResult &out, Prepared const &prepared) {
     return;
   }
   double const period = (crossings.back() - crossings.front()) / static_cast<double>(crossings.size() - 1);
-  out.frequency = 1.0 / period;
+  row_of(out, "frequency").value = 1.0 / period;
 }
 
 } // namespace rfbench::measure

@@ -8,6 +8,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "measure_json.hpp"
 #include "rfbench/host/hosted.hpp"
 #include "server_internal.hpp"
 
@@ -303,6 +304,9 @@ std::span<DeviceManager::Impl::Method const> DeviceManager::Impl::methods() {
       Method{.name = "recordings.delete",
              .names_device = false,
              .handle = +[](Impl &impl, MethodCall const &call) { impl.do_recordings_delete(call.who, call.id, call.params, call.log); }},
+      Method{.name = "measure.methods",
+             .names_device = false,
+             .handle = +[](Impl &, MethodCall const &call) { Impl::reply(call.who, call.id, methods_json(), call.log); }},
       Method{.name = "measure.set", .names_device = true, .handle = measure},
       Method{.name = "measure.reset", .names_device = true, .handle = measure},
       Method{.name = "measure.store", .names_device = true, .handle = measure},

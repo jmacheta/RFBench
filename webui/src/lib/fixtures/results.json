@@ -1,0 +1,1462 @@
+{
+  "aclr": {
+    "art": {
+      "bands": [
+        {
+          "from": 99950000.0,
+          "to": 100050000.0
+        },
+        {
+          "from": 99850000.0,
+          "to": 99950000.0
+        },
+        {
+          "from": 100050000.0,
+          "to": 100150000.0
+        }
+      ]
+    },
+    "id": "aclr",
+    "label": "ACLR",
+    "rows": [
+      {
+        "id": "channel_power",
+        "label": "Channel power",
+        "reason": "",
+        "unit": "dBm",
+        "value": -19.9999956571
+      },
+      {
+        "id": "a1_lower",
+        "label": "A1 lower",
+        "reason": "",
+        "unit": "dBm",
+        "value": -73.8066895193
+      },
+      {
+        "id": "a1_lower_rel",
+        "label": "A1 lower rel",
+        "reason": "",
+        "unit": "dBc",
+        "value": -53.8066938623
+      },
+      {
+        "id": "a1_upper",
+        "label": "A1 upper",
+        "reason": "",
+        "unit": "dBm",
+        "value": -22.9999913347
+      },
+      {
+        "id": "a1_upper_rel",
+        "label": "A1 upper rel",
+        "reason": "",
+        "unit": "dBc",
+        "value": -2.99999567764
+      }
+    ],
+    "unit": "dBc",
+    "value": -2.99999567764,
+    "warnings": []
+  },
+  "am": {
+    "art": {
+      "levels": [
+        {
+          "y": 3.52182507515
+        },
+        {
+          "y": -6.02059984207
+        }
+      ]
+    },
+    "id": "am",
+    "label": "AM depth",
+    "rows": [
+      {
+        "id": "frequency",
+        "label": "Modulation frequency",
+        "reason": "",
+        "unit": "Hz",
+        "value": 10.0
+      },
+      {
+        "id": "vmax",
+        "label": "Vmax",
+        "reason": "",
+        "unit": "dBm",
+        "value": 3.52182507515
+      },
+      {
+        "id": "vmin",
+        "label": "Vmin",
+        "reason": "",
+        "unit": "dBm",
+        "value": -6.02059984207
+      }
+    ],
+    "unit": "%",
+    "value": 49.9999992351,
+    "warnings": []
+  },
+  "bound": {
+    "art": {
+      "marks": [
+        {
+          "label": "f0",
+          "x": 100000000.0,
+          "y": -10.0
+        },
+        {
+          "label": "H2",
+          "x": 200000000.0,
+          "y": -40.0
+        },
+        {
+          "label": "H3",
+          "x": 300000000.0,
+          "y": -60.0
+        },
+        {
+          "label": "H4",
+          "x": 400000000.0,
+          "y": -100.0
+        },
+        {
+          "label": "H5",
+          "x": 500000000.0,
+          "y": -100.0
+        }
+      ]
+    },
+    "id": "harmonics",
+    "label": "Harmonics",
+    "rows": [
+      {
+        "id": "f0",
+        "label": "f0",
+        "reason": "",
+        "unit": "dBm",
+        "value": -10.0,
+        "x": 100000000.0,
+        "x_unit": "Hz"
+      },
+      {
+        "id": "h2",
+        "label": "H2",
+        "reason": "",
+        "unit": "dBc",
+        "value": -30.0,
+        "x": 200000000.0,
+        "x_unit": "Hz"
+      },
+      {
+        "id": "h3",
+        "label": "H3",
+        "reason": "",
+        "unit": "dBc",
+        "value": -50.0,
+        "x": 300000000.0,
+        "x_unit": "Hz"
+      },
+      {
+        "bound": "max",
+        "id": "h4",
+        "label": "H4",
+        "reason": "",
+        "unit": "dBc",
+        "value": -90.0,
+        "x": 400000000.0,
+        "x_unit": "Hz"
+      },
+      {
+        "bound": "max",
+        "id": "h5",
+        "label": "H5",
+        "reason": "",
+        "unit": "dBc",
+        "value": -90.0,
+        "x": 500000000.0,
+        "x_unit": "Hz"
+      },
+      {
+        "id": "thd_percent",
+        "label": "THD",
+        "reason": "",
+        "unit": "%",
+        "value": 3.17804971641
+      },
+      {
+        "id": "thd_db",
+        "label": "THD",
+        "reason": "",
+        "unit": "dB",
+        "value": -29.9567862622
+      }
+    ],
+    "unit": "dBm",
+    "value": -10.0,
+    "warnings": []
+  },
+  "burst": {
+    "art": {
+      "bands": [
+        {
+          "from": 0.04,
+          "to": 0.059
+        },
+        {
+          "from": 0.14,
+          "to": 0.159
+        },
+        {
+          "from": 0.24,
+          "to": 0.259
+        },
+        {
+          "from": 0.34,
+          "to": 0.359
+        },
+        {
+          "from": 0.44,
+          "to": 0.459
+        },
+        {
+          "from": 0.54,
+          "to": 0.559
+        },
+        {
+          "from": 0.64,
+          "to": 0.659
+        },
+        {
+          "from": 0.74,
+          "to": 0.759
+        },
+        {
+          "from": 0.84,
+          "to": 0.859
+        },
+        {
+          "from": 0.94,
+          "to": 0.959
+        }
+      ],
+      "levels": [
+        {
+          "y": -23.0
+        }
+      ],
+      "marks": [
+        {
+          "label": "",
+          "x": 0.0391,
+          "y": -29.9960931075
+        },
+        {
+          "label": "",
+          "x": 0.0399,
+          "y": -20.4575266509
+        },
+        {
+          "label": "",
+          "x": 0.0591,
+          "y": -20.4575266509
+        },
+        {
+          "label": "",
+          "x": 0.0599,
+          "y": -29.9960931075
+        }
+      ]
+    },
+    "id": "burst",
+    "label": "Burst",
+    "rows": [
+      {
+        "id": "threshold",
+        "label": "Threshold",
+        "reason": "",
+        "unit": "dBm",
+        "value": -23.0
+      },
+      {
+        "id": "off_level",
+        "label": "Off level",
+        "reason": "",
+        "unit": "dBm",
+        "value": -60.0
+      },
+      {
+        "id": "rise",
+        "label": "Rise",
+        "reason": "",
+        "unit": "s",
+        "value": 0.0008
+      },
+      {
+        "id": "fall",
+        "label": "Fall",
+        "reason": "",
+        "unit": "s",
+        "value": 0.0008
+      },
+      {
+        "id": "width",
+        "label": "Width",
+        "reason": "",
+        "unit": "s",
+        "value": 0.0199977253053
+      },
+      {
+        "id": "period",
+        "label": "Period",
+        "reason": "",
+        "unit": "s",
+        "value": 0.1
+      },
+      {
+        "id": "frequency",
+        "label": "Rep. frequency",
+        "reason": "",
+        "unit": "Hz",
+        "value": 10.0
+      },
+      {
+        "id": "duty_cycle",
+        "label": "Duty cycle",
+        "reason": "",
+        "unit": "%",
+        "value": 19.9977253053
+      }
+    ],
+    "unit": "dBm",
+    "value": -20.0,
+    "warnings": [
+      "the envelope is the level filtered by the RBW and read by the channel's detector; rise and fall faster than about 1/RBW are not resolved"
+    ]
+  },
+  "cable_loss": {
+    "art": {},
+    "id": "cable_loss",
+    "label": "Cable loss",
+    "rows": [
+      {
+        "id": "start_loss",
+        "label": "Loss at start",
+        "reason": "",
+        "unit": "dB",
+        "value": 0.500000145011
+      },
+      {
+        "id": "stop_loss",
+        "label": "Loss at stop",
+        "reason": "",
+        "unit": "dB",
+        "value": 1.50000012465
+      },
+      {
+        "id": "per_metre",
+        "label": "Loss per metre",
+        "reason": "",
+        "unit": "dB/m",
+        "value": 0.100000001073
+      }
+    ],
+    "unit": "dB",
+    "value": 1.00000001073,
+    "warnings": []
+  },
+  "channel_power": {
+    "art": {
+      "bands": [
+        {
+          "from": 99950000.0,
+          "to": 100050000.0
+        }
+      ]
+    },
+    "id": "channel_power",
+    "label": "Channel power",
+    "passed": true,
+    "rows": [
+      {
+        "id": "density",
+        "label": "Density",
+        "reason": "",
+        "unit": "dBm/Hz",
+        "value": -69.9999956571
+      },
+      {
+        "id": "limit",
+        "label": "Limit",
+        "limit": -10.0,
+        "margin": 9.99999565706,
+        "passed": true,
+        "reason": "",
+        "unit": "dBm",
+        "value": -19.9999956571
+      }
+    ],
+    "unit": "dBm",
+    "value": -19.9999956571,
+    "warnings": []
+  },
+  "cnr": {
+    "art": {
+      "bands": [
+        {
+          "from": 99950000.0,
+          "to": 100050000.0
+        },
+        {
+          "from": 100450000.0,
+          "to": 100550000.0
+        }
+      ]
+    },
+    "id": "cnr",
+    "label": "C/N",
+    "rows": [
+      {
+        "id": "carrier",
+        "label": "Carrier",
+        "reason": "",
+        "unit": "dBm",
+        "value": -19.9999956571
+      },
+      {
+        "id": "noise",
+        "label": "Noise power",
+        "reason": "",
+        "unit": "dBm",
+        "value": -79.9567862622
+      },
+      {
+        "id": "density",
+        "label": "Noise density",
+        "reason": "",
+        "unit": "dBm/Hz",
+        "value": -130.0
+      },
+      {
+        "id": "cn0",
+        "label": "C/N0",
+        "reason": "",
+        "unit": "dB",
+        "value": 110.000004343
+      }
+    ],
+    "unit": "dB",
+    "value": 60.0000043429,
+    "warnings": []
+  },
+  "compression": {
+    "art": {},
+    "id": "compression",
+    "label": "Compression",
+    "rows": [
+      {
+        "id": "gain",
+        "label": "Gain",
+        "reason": "",
+        "unit": "dB",
+        "value": 10.0000001053
+      },
+      {
+        "id": "level_out",
+        "label": "Output",
+        "reason": "",
+        "unit": "dBm",
+        "value": 4.0000003056
+      }
+    ],
+    "unit": "dBm",
+    "value": -4.99999979973,
+    "warnings": []
+  },
+  "failing": {
+    "art": {
+      "bands": [
+        {
+          "from": 99950000.0,
+          "to": 100050000.0
+        },
+        {
+          "from": 99850000.0,
+          "to": 99950000.0
+        },
+        {
+          "from": 100050000.0,
+          "to": 100150000.0
+        }
+      ]
+    },
+    "id": "aclr",
+    "label": "ACLR",
+    "passed": false,
+    "rows": [
+      {
+        "id": "channel_power",
+        "label": "Channel power",
+        "reason": "",
+        "unit": "dBm",
+        "value": -19.9999956571
+      },
+      {
+        "id": "a1_lower",
+        "label": "A1 lower",
+        "reason": "",
+        "unit": "dBm",
+        "value": -73.8066895193
+      },
+      {
+        "id": "a1_lower_rel",
+        "label": "A1 lower rel",
+        "limit": -30.0,
+        "margin": 23.8066938623,
+        "passed": true,
+        "reason": "",
+        "unit": "dBc",
+        "value": -53.8066938623
+      },
+      {
+        "id": "a1_upper",
+        "label": "A1 upper",
+        "reason": "",
+        "unit": "dBm",
+        "value": -22.9999913347
+      },
+      {
+        "id": "a1_upper_rel",
+        "label": "A1 upper rel",
+        "limit": -30.0,
+        "margin": -27.0000043224,
+        "passed": false,
+        "reason": "",
+        "unit": "dBc",
+        "value": -2.99999567764
+      }
+    ],
+    "unit": "dBc",
+    "value": -2.99999567764,
+    "warnings": []
+  },
+  "filter": {
+    "art": {
+      "lines": [
+        {
+          "x": 299230769.229
+        },
+        {
+          "x": 600769230.771
+        }
+      ]
+    },
+    "id": "filter",
+    "label": "Bandpass bandwidth",
+    "rows": [
+      {
+        "id": "lower",
+        "label": "Lower",
+        "reason": "",
+        "unit": "Hz",
+        "value": 299230769.229
+      },
+      {
+        "id": "upper",
+        "label": "Upper",
+        "reason": "",
+        "unit": "Hz",
+        "value": 600769230.771
+      },
+      {
+        "id": "centre",
+        "label": "Center",
+        "reason": "",
+        "unit": "Hz",
+        "value": 450000000.0
+      },
+      {
+        "id": "quality",
+        "label": "Q",
+        "reason": "",
+        "unit": "",
+        "value": 1.49234693876
+      },
+      {
+        "id": "loss",
+        "label": "Insertion loss",
+        "reason": "",
+        "unit": "dB",
+        "value": 1.00000029002
+      }
+    ],
+    "unit": "Hz",
+    "value": 301538461.542,
+    "warnings": []
+  },
+  "gate": {
+    "art": {
+      "bands": [
+        {
+          "from": 0.04,
+          "to": 0.059
+        }
+      ],
+      "lines": [
+        {
+          "x": 0.04
+        },
+        {
+          "x": 0.059
+        }
+      ]
+    },
+    "id": "gate",
+    "label": "Gate",
+    "rows": [
+      {
+        "id": "peak",
+        "label": "Peak",
+        "reason": "",
+        "unit": "dBm",
+        "value": -20.0
+      },
+      {
+        "id": "min",
+        "label": "Min",
+        "reason": "",
+        "unit": "dBm",
+        "value": -20.0
+      }
+    ],
+    "unit": "dBm",
+    "value": -20.0,
+    "warnings": []
+  },
+  "harmonics": {
+    "art": {
+      "marks": [
+        {
+          "label": "f0",
+          "x": 100000000.0,
+          "y": -10.0
+        },
+        {
+          "label": "H2",
+          "x": 200000000.0,
+          "y": -40.0
+        },
+        {
+          "label": "H3",
+          "x": 300000000.0,
+          "y": -60.0
+        },
+        {
+          "label": "H4",
+          "x": 400000000.0,
+          "y": -100.0
+        }
+      ]
+    },
+    "id": "harmonics",
+    "label": "Harmonics",
+    "rows": [
+      {
+        "id": "f0",
+        "label": "f0",
+        "reason": "",
+        "unit": "dBm",
+        "value": -10.0,
+        "x": 100000000.0,
+        "x_unit": "Hz"
+      },
+      {
+        "id": "h2",
+        "label": "H2",
+        "reason": "",
+        "unit": "dBc",
+        "value": -30.0,
+        "x": 200000000.0,
+        "x_unit": "Hz"
+      },
+      {
+        "id": "h3",
+        "label": "H3",
+        "reason": "",
+        "unit": "dBc",
+        "value": -50.0,
+        "x": 300000000.0,
+        "x_unit": "Hz"
+      },
+      {
+        "bound": "max",
+        "id": "h4",
+        "label": "H4",
+        "reason": "",
+        "unit": "dBc",
+        "value": -90.0,
+        "x": 400000000.0,
+        "x_unit": "Hz"
+      },
+      {
+        "id": "thd_percent",
+        "label": "THD",
+        "reason": "",
+        "unit": "%",
+        "value": 3.17804971641
+      },
+      {
+        "id": "thd_db",
+        "label": "THD",
+        "reason": "",
+        "unit": "dB",
+        "value": -29.9567862622
+      }
+    ],
+    "unit": "dBm",
+    "value": -10.0,
+    "warnings": []
+  },
+  "noise_figure": {
+    "art": {
+      "bands": [
+        {
+          "from": 99000000.0,
+          "to": 99500000.0
+        }
+      ]
+    },
+    "id": "noise_figure",
+    "label": "Noise figure",
+    "rows": [
+      {
+        "id": "density",
+        "label": "Noise",
+        "reason": "",
+        "unit": "dBm/Hz",
+        "value": -130.0
+      }
+    ],
+    "unit": "dB",
+    "value": 43.975,
+    "warnings": []
+  },
+  "obw": {
+    "art": {
+      "lines": [
+        {
+          "x": 100000000.0
+        },
+        {
+          "x": 100100000.0
+        }
+      ]
+    },
+    "id": "obw",
+    "label": "OBW",
+    "passed": true,
+    "rows": [
+      {
+        "id": "lower",
+        "label": "Lower",
+        "reason": "",
+        "unit": "Hz",
+        "value": 100000000.0
+      },
+      {
+        "id": "upper",
+        "label": "Upper",
+        "reason": "",
+        "unit": "Hz",
+        "value": 100100000.0
+      },
+      {
+        "id": "centre",
+        "label": "Center",
+        "reason": "",
+        "unit": "Hz",
+        "value": 100050000.0
+      },
+      {
+        "id": "offset",
+        "label": "Center offset",
+        "reason": "",
+        "unit": "Hz",
+        "value": 50000.0
+      },
+      {
+        "id": "limit",
+        "label": "Limit",
+        "limit": 200000.0,
+        "margin": 100000.0,
+        "passed": true,
+        "reason": "",
+        "unit": "Hz",
+        "value": 100000.0
+      }
+    ],
+    "unit": "Hz",
+    "value": 100000.0,
+    "warnings": []
+  },
+  "peak_table": {
+    "art": {
+      "marks": [
+        {
+          "label": "P1",
+          "x": 100000000.0,
+          "y": -20.0
+        },
+        {
+          "label": "P2",
+          "x": 100100000.0,
+          "y": -23.0
+        },
+        {
+          "label": "P3",
+          "x": 99900000.0,
+          "y": -75.0
+        },
+        {
+          "label": "P4",
+          "x": 100200000.0,
+          "y": -78.0
+        }
+      ]
+    },
+    "id": "peak_table",
+    "label": "Peaks",
+    "rows": [
+      {
+        "id": "threshold",
+        "label": "Threshold",
+        "reason": "",
+        "unit": "dBm",
+        "value": -100.0
+      },
+      {
+        "id": "p1",
+        "label": "P1",
+        "reason": "",
+        "unit": "dBm",
+        "value": -20.0,
+        "x": 100000000.0,
+        "x_unit": "Hz"
+      },
+      {
+        "id": "p2",
+        "label": "P2",
+        "reason": "",
+        "unit": "dBm",
+        "value": -23.0,
+        "x": 100100000.0,
+        "x_unit": "Hz"
+      },
+      {
+        "id": "p3",
+        "label": "P3",
+        "reason": "",
+        "unit": "dBm",
+        "value": -75.0,
+        "x": 99900000.0,
+        "x_unit": "Hz"
+      },
+      {
+        "id": "p4",
+        "label": "P4",
+        "reason": "",
+        "unit": "dBm",
+        "value": -78.0,
+        "x": 100200000.0,
+        "x_unit": "Hz"
+      },
+      {
+        "id": "p5",
+        "label": "P5",
+        "reason": "",
+        "unit": "dBm"
+      }
+    ],
+    "unit": "dBm",
+    "value": -20.0,
+    "warnings": []
+  },
+  "phase_noise": {
+    "art": {
+      "lines": [
+        {
+          "x": 100000000.0
+        },
+        {
+          "x": 99990000.0
+        },
+        {
+          "x": 100010000.0
+        },
+        {
+          "x": 99900000.0
+        },
+        {
+          "x": 100100000.0
+        }
+      ]
+    },
+    "bound": "max",
+    "curve": [
+      {
+        "x": 3177.76117553,
+        "y": -110.0
+      },
+      {
+        "x": 3565.50668231,
+        "y": -110.0
+      },
+      {
+        "x": 4000.56429649,
+        "y": -110.0
+      },
+      {
+        "x": 4488.70696828,
+        "y": -110.0
+      },
+      {
+        "x": 5036.41205437,
+        "y": -110.0
+      },
+      {
+        "x": 5650.94726847,
+        "y": -110.0
+      },
+      {
+        "x": 6340.46711951,
+        "y": -110.0
+      },
+      {
+        "x": 7114.12111698,
+        "y": -110.0
+      },
+      {
+        "x": 7982.1751794,
+        "y": -110.0
+      },
+      {
+        "x": 8956.14785675,
+        "y": -110.0
+      },
+      {
+        "x": 10048.9631747,
+        "y": -110.0
+      },
+      {
+        "x": 11275.1221287,
+        "y": -110.0
+      },
+      {
+        "x": 12650.8951029,
+        "y": -110.0
+      },
+      {
+        "x": 14194.5377688,
+        "y": -110.0
+      },
+      {
+        "x": 15926.5333269,
+        "y": -110.0
+      },
+      {
+        "x": 17869.8643059,
+        "y": -110.0
+      },
+      {
+        "x": 20050.3175271,
+        "y": -110.0
+      },
+      {
+        "x": 22496.82628,
+        "y": -110.0
+      },
+      {
+        "x": 25241.8542494,
+        "y": -110.0
+      },
+      {
+        "x": 28321.8262886,
+        "y": -110.0
+      },
+      {
+        "x": 31777.6117553,
+        "y": -110.0
+      },
+      {
+        "x": 35655.0668231,
+        "y": -110.0
+      },
+      {
+        "x": 40005.6429649,
+        "y": -110.0
+      },
+      {
+        "x": 44887.0696828,
+        "y": -110.0
+      },
+      {
+        "x": 50364.1205437,
+        "y": -110.0
+      },
+      {
+        "x": 56509.4726847,
+        "y": -110.0
+      },
+      {
+        "x": 63404.6711951,
+        "y": -110.0
+      },
+      {
+        "x": 71141.2111698,
+        "y": -110.0
+      },
+      {
+        "x": 79821.751794,
+        "y": -110.0
+      },
+      {
+        "x": 89561.4785675,
+        "y": -110.0
+      },
+      {
+        "x": 100489.631747,
+        "y": -46.8020831087
+      },
+      {
+        "x": 112751.221287,
+        "y": -110.0
+      },
+      {
+        "x": 126508.951029,
+        "y": -110.0
+      },
+      {
+        "x": 141945.377688,
+        "y": -110.0
+      },
+      {
+        "x": 159265.333269,
+        "y": -110.0
+      },
+      {
+        "x": 178698.643059,
+        "y": -110.0
+      },
+      {
+        "x": 200503.175271,
+        "y": -103.542162128
+      },
+      {
+        "x": 224968.2628,
+        "y": -110.0
+      },
+      {
+        "x": 252418.542494,
+        "y": -110.0
+      },
+      {
+        "x": 283218.262886,
+        "y": -110.0
+      },
+      {
+        "x": 317776.117553,
+        "y": -110.0
+      },
+      {
+        "x": 356550.668231,
+        "y": -110.0
+      },
+      {
+        "x": 400056.429649,
+        "y": -110.0
+      },
+      {
+        "x": 448870.696828,
+        "y": -110.0
+      },
+      {
+        "x": 503641.205437,
+        "y": -110.0
+      },
+      {
+        "x": 565094.726847,
+        "y": -110.0
+      },
+      {
+        "x": 634046.711951,
+        "y": -110.0
+      },
+      {
+        "x": 711412.111698,
+        "y": -110.0
+      },
+      {
+        "x": 798217.51794,
+        "y": -110.0
+      },
+      {
+        "x": 895614.785675,
+        "y": -110.0
+      },
+      {
+        "x": 974003.746425,
+        "y": -110.0
+      }
+    ],
+    "id": "phase_noise",
+    "label": "Phase noise",
+    "passed": true,
+    "rows": [
+      {
+        "bound": "max",
+        "id": "offset1",
+        "label": "L(f)",
+        "limit": -100.0,
+        "margin": 10.0,
+        "passed": true,
+        "reason": "",
+        "unit": "dBc/Hz",
+        "value": -110.0,
+        "x": 10000.0,
+        "x_unit": "Hz"
+      },
+      {
+        "id": "offset2",
+        "label": "L(f)",
+        "reason": "",
+        "unit": "dBc/Hz",
+        "value": -49.2324620358,
+        "x": 100000.0,
+        "x_unit": "Hz"
+      },
+      {
+        "id": "worst",
+        "label": "Worst margin",
+        "margin": 10.0,
+        "passed": true,
+        "reason": "",
+        "unit": "dB",
+        "value": 10.0,
+        "x": 10000.0,
+        "x_unit": "Hz"
+      },
+      {
+        "id": "carrier",
+        "label": "Carrier",
+        "reason": "",
+        "unit": "dBm",
+        "value": -20.0,
+        "x": 100000000.0,
+        "x_unit": "Hz"
+      },
+      {
+        "id": "jitter_deg",
+        "label": "RMS jitter",
+        "reason": "",
+        "unit": "°",
+        "value": 40.5429767588
+      },
+      {
+        "id": "jitter_s",
+        "label": "RMS jitter",
+        "reason": "",
+        "unit": "s",
+        "value": 1.12619379886e-09
+      },
+      {
+        "id": "int_start",
+        "label": "Integrated from",
+        "reason": "",
+        "unit": "Hz",
+        "value": 3000.0
+      },
+      {
+        "id": "int_stop",
+        "label": "Integrated to",
+        "reason": "",
+        "unit": "Hz",
+        "value": 1000000.0
+      }
+    ],
+    "unit": "dBc/Hz",
+    "value": -110.0,
+    "warnings": []
+  },
+  "refusal": {
+    "art": {
+      "bands": [
+        {
+          "from": 200000000.0,
+          "to": 201000000.0
+        }
+      ]
+    },
+    "id": "channel_power",
+    "label": "Channel power",
+    "reason": "no points in the window",
+    "rows": [
+      {
+        "id": "density",
+        "label": "Density",
+        "reason": "no points in the window",
+        "unit": "dBm/Hz"
+      }
+    ],
+    "unit": "dBm",
+    "warnings": [
+      "no points in the window"
+    ]
+  },
+  "sem": {
+    "art": {
+      "bands": [
+        {
+          "from": 99950000.0,
+          "to": 100050000.0
+        }
+      ],
+      "limits": [
+        {
+          "from": 99600000.0,
+          "to": 99940000.0,
+          "y": -49.9999956571,
+          "y2": -49.9999956571
+        },
+        {
+          "from": 100060000.0,
+          "to": 100400000.0,
+          "y": -49.9999956571,
+          "y2": -49.9999956571
+        },
+        {
+          "from": 99100000.0,
+          "to": 99600000.0,
+          "y": -90.0,
+          "y2": -70.0
+        },
+        {
+          "from": 100400000.0,
+          "to": 100900000.0,
+          "y": -70.0,
+          "y2": -90.0
+        }
+      ]
+    },
+    "id": "sem",
+    "label": "Mask margin",
+    "passed": false,
+    "rows": [
+      {
+        "id": "reference",
+        "label": "Reference",
+        "reason": "",
+        "unit": "dBm",
+        "value": -19.9999956571,
+        "x": 100000000.0,
+        "x_unit": "Hz"
+      },
+      {
+        "id": "segment1",
+        "label": "Segment 1",
+        "limit": -49.9999956571,
+        "margin": -26.9999956571,
+        "passed": false,
+        "reason": "",
+        "unit": "dBm",
+        "value": -23.0,
+        "x": 100100000.0,
+        "x_unit": "Hz"
+      },
+      {
+        "id": "segment2",
+        "label": "Segment 2",
+        "limit": -90.0,
+        "margin": 10.0,
+        "passed": true,
+        "reason": "",
+        "unit": "dBm",
+        "value": -100.0,
+        "x": 99100000.0,
+        "x_unit": "Hz"
+      }
+    ],
+    "unit": "dB",
+    "value": -26.9999956571,
+    "warnings": []
+  },
+  "spurious": {
+    "art": {
+      "limits": [
+        {
+          "from": 99000000.0,
+          "to": 101000000.0,
+          "y": -40.0,
+          "y2": -40.0
+        }
+      ],
+      "marks": [
+        {
+          "label": "1",
+          "x": 100100000.0,
+          "y": -23.0
+        }
+      ]
+    },
+    "id": "spurious",
+    "label": "Spur margin",
+    "passed": false,
+    "rows": [
+      {
+        "id": "carrier",
+        "label": "Carrier",
+        "reason": "",
+        "unit": "dBm",
+        "value": -20.0,
+        "x": 100000000.0,
+        "x_unit": "Hz"
+      },
+      {
+        "id": "range1",
+        "label": "Range 1",
+        "limit": -40.0,
+        "margin": -17.0,
+        "passed": false,
+        "reason": "",
+        "unit": "dBm",
+        "value": -23.0,
+        "x": 100100000.0,
+        "x_unit": "Hz"
+      },
+      {
+        "id": "found",
+        "label": "Found",
+        "reason": "",
+        "unit": "",
+        "value": 1.0
+      },
+      {
+        "id": "spur1",
+        "label": "Spur 1 R1",
+        "limit": -40.0,
+        "margin": -17.0,
+        "passed": false,
+        "reason": "",
+        "unit": "dBm",
+        "value": -23.0,
+        "x": 100100000.0,
+        "x_unit": "Hz"
+      },
+      {
+        "id": "spur2",
+        "label": "Spur 2",
+        "reason": "",
+        "unit": "dBm"
+      },
+      {
+        "id": "spur3",
+        "label": "Spur 3",
+        "reason": "",
+        "unit": "dBm"
+      },
+      {
+        "id": "spur4",
+        "label": "Spur 4",
+        "reason": "",
+        "unit": "dBm"
+      }
+    ],
+    "unit": "dB",
+    "value": -17.0,
+    "warnings": []
+  },
+  "toi": {
+    "art": {
+      "marks": [
+        {
+          "label": "f1",
+          "x": 100000000.0,
+          "y": -20.0
+        },
+        {
+          "label": "f2",
+          "x": 100100000.0,
+          "y": -23.0
+        },
+        {
+          "label": "IM3",
+          "x": 99900000.0,
+          "y": -75.0
+        },
+        {
+          "label": "IM3",
+          "x": 100200000.0,
+          "y": -78.0
+        }
+      ]
+    },
+    "id": "toi",
+    "label": "TOI",
+    "rows": [
+      {
+        "id": "tone1",
+        "label": "Tone 1",
+        "reason": "",
+        "unit": "dBm",
+        "value": -20.0,
+        "x": 100000000.0,
+        "x_unit": "Hz"
+      },
+      {
+        "id": "tone2",
+        "label": "Tone 2",
+        "reason": "",
+        "unit": "dBm",
+        "value": -23.0,
+        "x": 100100000.0,
+        "x_unit": "Hz"
+      },
+      {
+        "id": "im3_lower",
+        "label": "IM3 lower",
+        "reason": "",
+        "unit": "dBm",
+        "value": -75.0,
+        "x": 99900000.0,
+        "x_unit": "Hz"
+      },
+      {
+        "id": "im3_upper",
+        "label": "IM3 upper",
+        "reason": "",
+        "unit": "dBm",
+        "value": -78.0,
+        "x": 100200000.0,
+        "x_unit": "Hz"
+      },
+      {
+        "id": "toi_lower",
+        "label": "TOI lower",
+        "reason": "",
+        "unit": "dBm",
+        "value": 7.5
+      },
+      {
+        "id": "toi_upper",
+        "label": "TOI upper",
+        "reason": "",
+        "unit": "dBm",
+        "value": 4.5
+      }
+    ],
+    "unit": "dBm",
+    "value": 6.0,
+    "warnings": []
+  }
+}

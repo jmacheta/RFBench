@@ -1,0 +1,961 @@
+{
+  "methods": [
+    {
+      "average": false,
+      "data": [
+        "spectrum"
+      ],
+      "fields": [
+        {
+          "default_at": 0.4,
+          "id": "start",
+          "kind": "number",
+          "label": "Start",
+          "role": "window_start",
+          "unit": "x"
+        },
+        {
+          "default_at": 0.6,
+          "id": "stop",
+          "kind": "number",
+          "label": "Stop",
+          "role": "window_stop",
+          "unit": "x"
+        },
+        {
+          "id": "limit",
+          "kind": "number",
+          "label": "Limit",
+          "optional": true,
+          "unit": "level"
+        }
+      ],
+      "group": "measure",
+      "id": "channel_power",
+      "label": "Channel power"
+    },
+    {
+      "average": false,
+      "data": [
+        "spectrum"
+      ],
+      "fields": [
+        {
+          "default_at": 0.4,
+          "id": "start",
+          "kind": "number",
+          "label": "Start",
+          "role": "window_start",
+          "unit": "x"
+        },
+        {
+          "default_at": 0.6,
+          "id": "stop",
+          "kind": "number",
+          "label": "Stop",
+          "role": "window_stop",
+          "unit": "x"
+        },
+        {
+          "columns": [
+            {
+              "default_width": 0.2,
+              "id": "offset",
+              "kind": "number",
+              "label": "Offset",
+              "unit": "x"
+            },
+            {
+              "above": 0.0,
+              "default_width": 0.2,
+              "id": "bandwidth",
+              "kind": "number",
+              "label": "Bandwidth",
+              "unit": "x"
+            },
+            {
+              "id": "limit",
+              "kind": "number",
+              "label": "Limit",
+              "optional": true,
+              "unit": "level"
+            },
+            {
+              "default": "dBc",
+              "id": "unit",
+              "kind": "choice",
+              "label": "Unit",
+              "options": [
+                {
+                  "label": "dBc",
+                  "value": "dBc"
+                },
+                {
+                  "label": "Level",
+                  "value": "abs"
+                }
+              ]
+            }
+          ],
+          "default": [
+            {
+              "bandwidth": {
+                "default_width": 0.2
+              },
+              "offset": {
+                "default_width": 0.2
+              },
+              "unit": {
+                "default": "dBc"
+              }
+            }
+          ],
+          "id": "adjacent",
+          "kind": "table",
+          "label": "Adjacent channels",
+          "max_rows": 4,
+          "min_rows": 1
+        }
+      ],
+      "group": "measure",
+      "id": "aclr",
+      "label": "ACLR"
+    },
+    {
+      "average": false,
+      "data": [
+        "spectrum"
+      ],
+      "fields": [
+        {
+          "default": "percent",
+          "id": "mode",
+          "kind": "choice",
+          "label": "Mode",
+          "options": [
+            {
+              "label": "Percent",
+              "value": "percent"
+            },
+            {
+              "label": "dB down",
+              "value": "db_down"
+            }
+          ]
+        },
+        {
+          "default": 99.0,
+          "id": "percent",
+          "kind": "number",
+          "label": "Percent",
+          "max": 100.0,
+          "min": 0.0,
+          "unit": "percent",
+          "when": {
+            "field": "mode",
+            "value": "percent"
+          }
+        },
+        {
+          "above": 0.0,
+          "default": 3.0,
+          "id": "db_down",
+          "kind": "number",
+          "label": "dB down",
+          "unit": "db",
+          "when": {
+            "field": "mode",
+            "value": "db_down"
+          }
+        },
+        {
+          "above": 0.0,
+          "id": "limit",
+          "kind": "number",
+          "label": "Limit",
+          "optional": true,
+          "unit": "x"
+        }
+      ],
+      "group": "measure",
+      "id": "obw",
+      "label": "OBW"
+    },
+    {
+      "average": false,
+      "data": [
+        "spectrum"
+      ],
+      "fields": [
+        {
+          "default_at": 0.4,
+          "id": "start",
+          "kind": "number",
+          "label": "Start",
+          "role": "window_start",
+          "unit": "x"
+        },
+        {
+          "default_at": 0.6,
+          "id": "stop",
+          "kind": "number",
+          "label": "Stop",
+          "role": "window_stop",
+          "unit": "x"
+        },
+        {
+          "default_width": 0.2,
+          "id": "noise_offset",
+          "kind": "number",
+          "label": "Noise offset",
+          "unit": "x"
+        },
+        {
+          "above": 0.0,
+          "default_width": 0.2,
+          "id": "noise_bandwidth",
+          "kind": "number",
+          "label": "Noise bandwidth",
+          "unit": "x"
+        }
+      ],
+      "group": "measure",
+      "id": "cnr",
+      "label": "CNR"
+    },
+    {
+      "average": true,
+      "data": [
+        "spectrum"
+      ],
+      "fields": [
+        {
+          "id": "fundamental",
+          "kind": "number",
+          "label": "Fundamental",
+          "optional": true,
+          "role": "carrier",
+          "unit": "x"
+        },
+        {
+          "default": 5.0,
+          "id": "count",
+          "kind": "integer",
+          "label": "Count",
+          "max": 10.0,
+          "min": 2.0,
+          "unit": ""
+        },
+        {
+          "default": 0.0,
+          "id": "window",
+          "kind": "number",
+          "label": "Window",
+          "min": 0.0,
+          "unit": "x"
+        }
+      ],
+      "group": "measure",
+      "id": "harmonics",
+      "label": "Harmonics"
+    },
+    {
+      "average": true,
+      "data": [
+        "spectrum"
+      ],
+      "fields": [
+        {
+          "id": "tone1",
+          "kind": "number",
+          "label": "Tone 1",
+          "optional": true,
+          "unit": "x"
+        },
+        {
+          "id": "tone2",
+          "kind": "number",
+          "label": "Tone 2",
+          "optional": true,
+          "unit": "x"
+        },
+        {
+          "default": 0.0,
+          "id": "window",
+          "kind": "number",
+          "label": "Window",
+          "min": 0.0,
+          "unit": "x"
+        }
+      ],
+      "group": "measure",
+      "id": "toi",
+      "label": "TOI"
+    },
+    {
+      "average": true,
+      "data": [
+        "spectrum"
+      ],
+      "fields": [
+        {
+          "default": 10.0,
+          "id": "peaks",
+          "kind": "integer",
+          "label": "Peaks",
+          "max": 100.0,
+          "min": 1.0,
+          "unit": ""
+        },
+        {
+          "id": "threshold",
+          "kind": "number",
+          "label": "Threshold",
+          "optional": true,
+          "unit": "level"
+        }
+      ],
+      "group": "measure",
+      "id": "peak_table",
+      "label": "Peak table"
+    },
+    {
+      "average": false,
+      "data": [
+        "spectrum"
+      ],
+      "fields": [
+        {
+          "id": "carrier",
+          "kind": "number",
+          "label": "Carrier",
+          "optional": true,
+          "role": "carrier",
+          "unit": "x"
+        },
+        {
+          "columns": [
+            {
+              "above": 0.0,
+              "id": "offset",
+              "kind": "number",
+              "label": "Offset",
+              "unit": "hz"
+            },
+            {
+              "id": "limit",
+              "kind": "number",
+              "label": "Limit",
+              "optional": true,
+              "unit": "db"
+            }
+          ],
+          "default": [
+            {
+              "offset": {
+                "default": 1000
+              }
+            },
+            {
+              "offset": {
+                "default": 10000
+              }
+            },
+            {
+              "offset": {
+                "default": 100000
+              }
+            },
+            {
+              "offset": {
+                "default": 1000000
+              }
+            }
+          ],
+          "id": "offsets",
+          "kind": "table",
+          "label": "Offsets",
+          "max_rows": 16,
+          "min_rows": 0
+        },
+        {
+          "default": "both",
+          "id": "sides",
+          "kind": "choice",
+          "label": "Sidebands",
+          "options": [
+            {
+              "label": "Both",
+              "value": "both"
+            },
+            {
+              "label": "Better",
+              "value": "better"
+            }
+          ]
+        },
+        {
+          "id": "int_start",
+          "kind": "number",
+          "label": "Jitter from",
+          "min": 0.0,
+          "optional": true,
+          "unit": "x"
+        },
+        {
+          "id": "int_stop",
+          "kind": "number",
+          "label": "Jitter to",
+          "min": 0.0,
+          "optional": true,
+          "unit": "x"
+        }
+      ],
+      "group": "measure",
+      "id": "phase_noise",
+      "label": "Phase noise"
+    },
+    {
+      "average": false,
+      "data": [
+        "spectrum"
+      ],
+      "fields": [
+        {
+          "default_at": 0.1,
+          "id": "start",
+          "kind": "number",
+          "label": "Start",
+          "role": "window_start",
+          "unit": "x"
+        },
+        {
+          "default_at": 0.9,
+          "id": "stop",
+          "kind": "number",
+          "label": "Stop",
+          "role": "window_stop",
+          "unit": "x"
+        },
+        {
+          "default": 0.0,
+          "id": "gain",
+          "kind": "number",
+          "label": "Gain in front",
+          "unit": "db"
+        },
+        {
+          "id": "receiver_nf",
+          "kind": "number",
+          "label": "Receiver's own",
+          "min": 0.0,
+          "optional": true,
+          "unit": "db"
+        }
+      ],
+      "group": "measure",
+      "id": "noise_figure",
+      "label": "Noise figure"
+    },
+    {
+      "average": false,
+      "data": [
+        "spectrum"
+      ],
+      "fields": [
+        {
+          "default_at": 0.4,
+          "id": "start",
+          "kind": "number",
+          "label": "Start",
+          "role": "window_start",
+          "unit": "x"
+        },
+        {
+          "default_at": 0.6,
+          "id": "stop",
+          "kind": "number",
+          "label": "Stop",
+          "role": "window_stop",
+          "unit": "x"
+        },
+        {
+          "default": "channel_power",
+          "id": "reference",
+          "kind": "choice",
+          "label": "Reference",
+          "options": [
+            {
+              "label": "Channel power",
+              "value": "channel_power"
+            },
+            {
+              "label": "Peak",
+              "value": "peak"
+            }
+          ]
+        },
+        {
+          "columns": [
+            {
+              "default_width": 0.12,
+              "id": "start",
+              "kind": "number",
+              "label": "Start",
+              "unit": "x"
+            },
+            {
+              "default_width": 0.25,
+              "id": "stop",
+              "kind": "number",
+              "label": "Stop",
+              "unit": "x"
+            },
+            {
+              "default": "carrier",
+              "id": "from",
+              "kind": "choice",
+              "label": "From",
+              "options": [
+                {
+                  "label": "Carrier",
+                  "value": "carrier"
+                },
+                {
+                  "label": "Channel widths",
+                  "value": "width"
+                },
+                {
+                  "label": "Zero",
+                  "value": "zero"
+                }
+              ]
+            },
+            {
+              "default": "both",
+              "id": "side",
+              "kind": "choice",
+              "label": "Side",
+              "options": [
+                {
+                  "label": "Both",
+                  "value": "both"
+                },
+                {
+                  "label": "Lower",
+                  "value": "lower"
+                },
+                {
+                  "label": "Upper",
+                  "value": "upper"
+                }
+              ]
+            },
+            {
+              "id": "level",
+              "kind": "number",
+              "label": "Limit",
+              "unit": "level"
+            },
+            {
+              "id": "level_stop",
+              "kind": "number",
+              "label": "Limit at stop",
+              "optional": true,
+              "unit": "level"
+            },
+            {
+              "default": "dBc",
+              "id": "unit",
+              "kind": "choice",
+              "label": "Unit",
+              "options": [
+                {
+                  "label": "dBc",
+                  "value": "dBc"
+                },
+                {
+                  "label": "Level",
+                  "value": "abs"
+                }
+              ]
+            },
+            {
+              "above": 0.0,
+              "id": "bandwidth",
+              "kind": "number",
+              "label": "Bandwidth",
+              "optional": true,
+              "unit": "x"
+            }
+          ],
+          "default": [
+            {
+              "from": {
+                "default": "carrier"
+              },
+              "level": {
+                "default": -30
+              },
+              "start": {
+                "default_width": 0.12
+              },
+              "stop": {
+                "default_width": 0.25
+              },
+              "unit": {
+                "default": "dBc"
+              }
+            },
+            {
+              "from": {
+                "default": "carrier"
+              },
+              "level": {
+                "default": -40
+              },
+              "start": {
+                "default_width": 0.25
+              },
+              "stop": {
+                "default_width": 0.45
+              },
+              "unit": {
+                "default": "dBc"
+              }
+            }
+          ],
+          "id": "segments",
+          "kind": "table",
+          "label": "Segments",
+          "max_rows": 16,
+          "min_rows": 1
+        }
+      ],
+      "group": "standards",
+      "id": "sem",
+      "label": "Emission mask"
+    },
+    {
+      "average": false,
+      "data": [
+        "spectrum"
+      ],
+      "fields": [
+        {
+          "id": "carrier",
+          "kind": "number",
+          "label": "Carrier",
+          "optional": true,
+          "role": "carrier",
+          "unit": "x"
+        },
+        {
+          "id": "width",
+          "kind": "number",
+          "label": "Channel width",
+          "min": 0.0,
+          "optional": true,
+          "unit": "x"
+        },
+        {
+          "default_width": 0.05,
+          "id": "exclude",
+          "kind": "number",
+          "label": "Exclude ±",
+          "min": 0.0,
+          "optional": true,
+          "unit": "x"
+        },
+        {
+          "default": 6.0,
+          "id": "margin",
+          "kind": "number",
+          "label": "List within",
+          "min": 0.0,
+          "unit": "db"
+        },
+        {
+          "default": 10.0,
+          "id": "peaks",
+          "kind": "integer",
+          "label": "Count",
+          "max": 100.0,
+          "min": 1.0,
+          "unit": ""
+        },
+        {
+          "columns": [
+            {
+              "default_at": 0.0,
+              "id": "start",
+              "kind": "number",
+              "label": "Start",
+              "unit": "x"
+            },
+            {
+              "default_at": 1.0,
+              "id": "stop",
+              "kind": "number",
+              "label": "Stop",
+              "unit": "x"
+            },
+            {
+              "default": "zero",
+              "id": "from",
+              "kind": "choice",
+              "label": "From",
+              "options": [
+                {
+                  "label": "Zero",
+                  "value": "zero"
+                },
+                {
+                  "label": "Carrier",
+                  "value": "carrier"
+                },
+                {
+                  "label": "Channel widths",
+                  "value": "width"
+                }
+              ]
+            },
+            {
+              "default": "both",
+              "id": "side",
+              "kind": "choice",
+              "label": "Side",
+              "options": [
+                {
+                  "label": "Both",
+                  "value": "both"
+                },
+                {
+                  "label": "Lower",
+                  "value": "lower"
+                },
+                {
+                  "label": "Upper",
+                  "value": "upper"
+                }
+              ]
+            },
+            {
+              "id": "level",
+              "kind": "number",
+              "label": "Limit",
+              "unit": "level"
+            },
+            {
+              "id": "level_stop",
+              "kind": "number",
+              "label": "Limit at stop",
+              "optional": true,
+              "unit": "level"
+            },
+            {
+              "default": "abs",
+              "id": "unit",
+              "kind": "choice",
+              "label": "Unit",
+              "options": [
+                {
+                  "label": "Level",
+                  "value": "abs"
+                },
+                {
+                  "label": "dBc",
+                  "value": "dBc"
+                }
+              ]
+            },
+            {
+              "above": 0.0,
+              "id": "bandwidth",
+              "kind": "number",
+              "label": "Bandwidth",
+              "optional": true,
+              "unit": "x"
+            },
+            {
+              "id": "rbw",
+              "kind": "number",
+              "label": "RBW",
+              "optional": true,
+              "unit": "hz"
+            },
+            {
+              "id": "ref_level",
+              "kind": "number",
+              "label": "Reference level",
+              "optional": true,
+              "unit": "level"
+            },
+            {
+              "id": "attenuation",
+              "kind": "number",
+              "label": "Attenuation",
+              "optional": true,
+              "unit": "db"
+            }
+          ],
+          "default": [
+            {
+              "level": {
+                "default": -40
+              },
+              "start": {
+                "default_at": 0
+              },
+              "stop": {
+                "default_at": 1
+              }
+            }
+          ],
+          "id": "ranges",
+          "kind": "table",
+          "label": "Ranges",
+          "max_rows": 16,
+          "min_rows": 1
+        }
+      ],
+      "group": "standards",
+      "id": "spurious",
+      "label": "Spurious"
+    },
+    {
+      "average": false,
+      "data": [
+        "sparam"
+      ],
+      "fields": [
+        {
+          "above": 0.0,
+          "default": 3.0,
+          "id": "db_down",
+          "kind": "number",
+          "label": "Edges at",
+          "unit": "db"
+        }
+      ],
+      "group": "measure",
+      "id": "filter",
+      "label": "Filter"
+    },
+    {
+      "average": false,
+      "data": [
+        "sparam_power"
+      ],
+      "fields": [
+        {
+          "above": 0.0,
+          "default": 1.0,
+          "id": "drop",
+          "kind": "number",
+          "label": "Gain drop",
+          "unit": "db"
+        }
+      ],
+      "group": "measure",
+      "id": "compression",
+      "label": "Compression"
+    },
+    {
+      "average": false,
+      "data": [
+        "sparam"
+      ],
+      "fields": [
+        {
+          "default_at": 0.4,
+          "id": "start",
+          "kind": "number",
+          "label": "Start",
+          "role": "window_start",
+          "unit": "x"
+        },
+        {
+          "default_at": 0.6,
+          "id": "stop",
+          "kind": "number",
+          "label": "Stop",
+          "role": "window_stop",
+          "unit": "x"
+        },
+        {
+          "above": 0.0,
+          "id": "length",
+          "kind": "number",
+          "label": "Length",
+          "optional": true,
+          "unit": "m"
+        }
+      ],
+      "group": "measure",
+      "id": "cable_loss",
+      "label": "Cable loss"
+    },
+    {
+      "average": false,
+      "data": [
+        "zero_span"
+      ],
+      "fields": [
+        {
+          "default": 3.0,
+          "id": "db",
+          "kind": "number",
+          "label": "Threshold",
+          "min": 0.0,
+          "unit": "db"
+        },
+        {
+          "id": "threshold",
+          "kind": "number",
+          "label": "Level",
+          "optional": true,
+          "unit": "level"
+        }
+      ],
+      "group": "measure",
+      "id": "burst",
+      "label": "Burst"
+    },
+    {
+      "average": false,
+      "data": [
+        "zero_span"
+      ],
+      "fields": [
+        {
+          "id": "gate_start",
+          "kind": "number",
+          "label": "Start",
+          "optional": true,
+          "unit": "s"
+        },
+        {
+          "id": "gate_stop",
+          "kind": "number",
+          "label": "Stop",
+          "optional": true,
+          "unit": "s"
+        }
+      ],
+      "group": "measure",
+      "id": "gate",
+      "label": "Gate"
+    },
+    {
+      "average": false,
+      "data": [
+        "zero_span"
+      ],
+      "fields": [],
+      "group": "measure",
+      "id": "am",
+      "label": "AM depth"
+    }
+  ]
+}

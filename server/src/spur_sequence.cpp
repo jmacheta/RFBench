@@ -29,7 +29,7 @@ constexpr double spacing_slack = 1 + 1e-6;
 constexpr std::uint32_t most_peaks = 100;
 
 struct RunRange {
-  measure::SpurRange limits;
+  measure::Limit limits;
   std::optional<double> rbw;
   std::optional<double> attenuation;
   std::optional<double> ref_level;
@@ -37,7 +37,18 @@ struct RunRange {
 
 struct SpurRequest {
   measure::MeasurementSpec spec;
+  std::optional<double> carrier;
   std::vector<RunRange> ranges;
+};
+
+// One emission of the report.
+struct Spur {
+  double x = 0;
+  double level = 0;
+  double limit = 0;
+  double margin = 0;
+  std::uint32_t range = 0; // from 1
+  std::uint32_t harmonic = 0;
 };
 
 // The request's field and what a refusal calls it.
@@ -52,30 +63,52 @@ constexpr std::array<Optional, 3> optional_settings{{
     {.field = "attenuation", .name = "attenuation", .value = &RunRange::attenuation},
 }};
 
+/** From zero, at its ends: a sweep of a part judges a part of a sloped line. */
+measure::Limit swept_limit(measure::Limit const &limit, double carrier, double width) {
+  double const unit = limit.from == "width" ? width : 1;
+  if(limit.from == "zero") {
+    return limit;
+  }
+  bool const lower = limit.side == "lower";
+  return {.start = lower ? carrier - (limit.stop * unit) : carrier + (limit.start * unit),
+          .stop = lower ? carrier - (limit.start * unit) : carrier + (limit.stop * unit),
+          .level = lower ? limit.level_at(limit.stop) : limit.level,
+          .level_stop = lower ? std::optional{limit.level} : limit.level_stop,
+          .bandwidth = limit.bandwidth};
+}
+
 std::expected<SpurRequest, std::string> parse_spur_request(nlohmann::json const &params, std::vector<device::Id> const &channels) {
-  nlohmann::json measurement{{"id", "spurious"}};
-  for(char const *key : {"ranges", "margin", "carrier", "exclude", "peaks"}) {
+  nlohmann::json fields = nlohmann::json::object();
+  for(char const *key : {"ranges", "margin", "carrier", "width", "exclude", "peaks"}) {
     if(auto const found = params.find(key); found != params.end()) {
-      measurement[key] = *found;
+      fields[key] = *found;
     }
   }
-  nlohmann::json const wrapped{{"measurement", std::move(measurement)}};
+  nlohmann::json const wrapped{{"measurement", {{"id", "spurious"}, {"fields", std::move(fields)}}}};
   auto const settings = parse_settings({.json = wrapped, .scope = ""}, channels);
   if(!settings.has_value()) {
     return std::unexpected(settings.error());
   }
-  SpurRequest out{.spec = settings->measurement.value_or(measure::MeasurementSpec{}), .ranges = {}};
+  SpurRequest out{.spec = settings->measurement.value_or(measure::MeasurementSpec{}), .carrier = {}, .ranges = {}};
   if(auto why = measure::check(*settings, channels); why.has_value()) {
     return std::unexpected(std::move(*why));
   }
-  for(std::size_t index = 0; index < out.spec.ranges.size(); ++index) {
+  out.carrier = measure::optional_field(out.spec, "carrier");
+  double const width = measure::number_of_field(out.spec, "width");
+  std::size_t index = 0;
+  for(measure::Limit const &limit : measure::limits_of(out.spec, "ranges")) {
     nlohmann::json const &asked = params["ranges"][index];
-    RunRange range{.limits = out.spec.ranges[index], .rbw = {}, .attenuation = {}, .ref_level = {}};
+    ++index;
+    // ponytail: a run sweeps windows it knows beforehand; dBc needs the carrier's level first
+    if(limit.unit == "dBc") {
+      return std::unexpected(std::format("range {}: a run takes no limit in dBc", index));
+    }
+    if(limit.from != "zero" && (!out.carrier.has_value() || limit.side == "both")) {
+      return std::unexpected(std::format("range {}: a run needs the carrier and one side", index));
+    }
+    RunRange range{.limits = swept_limit(limit, out.carrier.value_or(0), width), .rbw = {}, .attenuation = {}, .ref_level = {}};
     for(auto const &setting : optional_settings) {
-      if(auto const found = asked.find(setting.field); found != asked.end() && !found->is_null()) {
-        if(!found->is_number()) {
-          return std::unexpected(std::format("range {}: {} is not a number", index + 1, setting.field));
-        }
+      if(auto const found = asked.find(setting.field); found != asked.end() && found->is_number()) {
         range.*setting.value = found->get<double>();
       }
     }
@@ -174,7 +207,7 @@ private:
   // So many sweeps that the points are no farther apart than the RBW: more points where the device has them, else the range in
   // parts, with the RBW held (an automatic one would follow the span).
   Result<std::size_t> plan(std::size_t index) RFBENCH_PRE(index < request.ranges.size()) {
-    measure::SpurRange const &limits = request.ranges[index].limits;
+    measure::Limit const &limits = request.ranges[index].limits;
     auto const rbw_id = setting("rbw");
     if(!rbw_id || !sweeper.points) {
       return 1;
@@ -339,8 +372,8 @@ private:
   }
 
   Result<nlohmann::json> judge() {
-    auto const carrier = request.spec.carrier.has_value() ? request.spec.carrier : highest_point();
-    std::vector<measure::Spur> spurs;
+    auto const carrier = request.carrier.has_value() ? request.carrier : highest_point();
+    std::vector<Spur> spurs;
     std::vector<bool> failing(request.ranges.size(), false);
     std::vector<std::uint32_t> found(request.ranges.size(), 0);
     std::string unit;
@@ -361,11 +394,8 @@ private:
           continue;
         }
       }
-      measure::MeasurementSpec spec = request.spec;
-      spec.ranges = {{.start = low, .stop = high, .limit = request.ranges[sweep.range].limits.limit}};
-      spec.carrier = carrier;
-      spec.peaks = most_peaks;
-      auto const result = measure::evaluate_measurement(*sweep.frame, *sweep.schema, spec, measure::TraceMode::clear_write, excursion);
+      auto const result = measure::evaluate_measurement(*sweep.frame, *sweep.schema, part_of(sweep.range, low, high, carrier),
+                                                        measure::TraceMode::clear_write, excursion);
       if(result.unit != "dB") {
         return failed(Code::invalid_argument, result.warnings.empty() ? "the sweep cannot be searched" : result.warnings.front());
       }
@@ -374,20 +404,58 @@ private:
       }
       unit = sweep.frame->channels.front().unit;
       failing[sweep.range] = failing[sweep.range] || result.value.value_or(0) < 0;
-      found[sweep.range] += result.found.value_or(0);
+      found[sweep.range] += count_of(result);
       double const same = swept.used.contains("rbw") ? swept.used.at("rbw") : spacing;
-      merge(spurs, found[sweep.range], result.spurs, sweep.range, swept.sweeps > 1 ? same : -1);
+      merge(spurs, found[sweep.range], spurs_of(result, carrier), sweep.range, swept.sweeps > 1 ? same : -1);
     }
     return report(std::move(spurs), failing, found, carrier, unit);
   }
 
+  // The spurious measurement over one swept part of a range.
+  [[nodiscard]] measure::MeasurementSpec part_of(std::size_t index, double low, double high, std::optional<double> carrier) const {
+    measure::Limit const &limit = request.ranges[index].limits;
+    nlohmann::json range{{"start", low}, {"stop", high}, {"level", limit.level_at(low)}, {"level_stop", limit.level_at(high)}};
+    if(limit.bandwidth.has_value()) {
+      range["bandwidth"] = *limit.bandwidth;
+    }
+    measure::MeasurementSpec spec = request.spec;
+    spec.fields["ranges"] = nlohmann::json::array({std::move(range)});
+    spec.fields["peaks"] = most_peaks;
+    if(carrier.has_value()) {
+      spec.fields["carrier"] = *carrier;
+    }
+    return spec;
+  }
+
+  static std::uint32_t count_of(measure::MeasurementResult const &result) {
+    auto const row = std::ranges::find(result.rows, std::string_view{"found"}, &measure::Row::id);
+    return row == result.rows.end() ? 0 : static_cast<std::uint32_t>(row->value.value_or(0));
+  }
+
+  static std::vector<Spur> spurs_of(measure::MeasurementResult const &result, std::optional<double> carrier) {
+    std::vector<Spur> out;
+    for(auto const &row : result.rows) {
+      if(row.id.starts_with("spur") && row.x.has_value()) {
+        double const multiple = carrier.value_or(0) > 0 ? std::round(*row.x / *carrier) : 0;
+        bool const harmonic = row.label.contains(" H");
+        out.push_back({.x = *row.x,
+                       .level = row.value.value_or(0),
+                       .limit = row.limit.value_or(0),
+                       .margin = row.margin.value_or(0),
+                       .range = 0,
+                       .harmonic = harmonic ? static_cast<std::uint32_t>(multiple) : 0});
+      }
+    }
+    return out;
+  }
+
   // A spur on the seam of two parts of a range is in both: within `same` of one listed already it counts once; below 0: the
   // range had one sweep.
-  static void merge(std::vector<measure::Spur> &spurs, std::uint32_t &found, std::vector<measure::Spur> const &more, std::size_t range, double same) {
+  static void merge(std::vector<Spur> &spurs, std::uint32_t &found, std::vector<Spur> const &more, std::size_t range, double same) {
     for(auto spur : more) {
       spur.range = static_cast<std::uint32_t>(range + 1);
       auto const twin =
-          std::ranges::find_if(spurs, [&](measure::Spur const &other) { return other.range == spur.range && std::abs(other.x - spur.x) <= same; });
+          std::ranges::find_if(spurs, [&](Spur const &other) { return other.range == spur.range && std::abs(other.x - spur.x) <= same; });
       if(twin == spurs.end()) {
         spurs.push_back(spur);
       } else {
@@ -399,7 +467,7 @@ private:
     }
   }
 
-  [[nodiscard]] nlohmann::json report(std::vector<measure::Spur> spurs, std::vector<bool> const &failing, std::vector<std::uint32_t> const &found,
+  [[nodiscard]] nlohmann::json report(std::vector<Spur> spurs, std::vector<bool> const &failing, std::vector<std::uint32_t> const &found,
                                       std::optional<double> carrier, std::string const &unit) const {
     nlohmann::json ranges = nlohmann::json::array();
     bool any_failed = false;
@@ -408,7 +476,7 @@ private:
     for(std::size_t index = 0; index < request.ranges.size(); ++index) {
       auto const &limits = request.ranges[index].limits;
       Swept const &swept = results[index];
-      nlohmann::json one{{"start", limits.start}, {"stop", limits.stop},   {"limit", limits.limit},
+      nlohmann::json one{{"start", limits.start}, {"stop", limits.stop},   {"limit", limits.level},
                          {"passed", nullptr},     {"found", found[index]}, {"sweeps", swept.sweeps}};
       for(auto const &[field, value] : swept.used) {
         one[field] = value;
@@ -423,8 +491,8 @@ private:
       total += found[index];
       ranges.push_back(std::move(one));
     }
-    std::ranges::stable_sort(spurs, {}, &measure::Spur::margin);
-    spurs.resize(std::min<std::size_t>(spurs.size(), request.spec.peaks));
+    std::ranges::stable_sort(spurs, {}, &Spur::margin);
+    spurs.resize(std::min(spurs.size(), static_cast<std::size_t>(measure::number_of_field(request.spec, "peaks"))));
     nlohmann::json list = nlohmann::json::array();
     for(auto const &spur : spurs) {
       list.push_back(

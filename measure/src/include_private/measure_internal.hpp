@@ -310,9 +310,6 @@ inline std::optional<double> noise_correction(Provenance const &prov, TraceMode 
 /** Returns why they are refused. */
 [[nodiscard]] std::optional<std::string> check_deembed(ExtensionSpec const &extension, std::vector<FixtureSpec> const &fixtures);
 
-/** Returns why it is refused. */
-[[nodiscard]] std::optional<std::string> check_measurement(MeasurementSpec const &spec);
-
 /**
  * The transform for the header's `time_domain`; with the gate on, also the gated S of each complex channel, which replaces its data
  * for every later step.
@@ -343,7 +340,7 @@ struct Noise {
 inline constexpr double hold_db = 3;
 
 /** Whether a row of the frame before is at `at`; each of them counts once, for the first that asks. */
-template <typename Row> bool take(std::vector<Row> const &previous, std::vector<bool> &taken, double at, double near) {
+template <typename Prior> bool take(std::vector<Prior> const &previous, std::vector<bool> &taken, double at, double near) {
   for(std::size_t index = 0; index < previous.size(); ++index) {
     if(!taken[index] && std::abs(previous[index].x - at) <= near) {
       taken[index] = true;
@@ -354,9 +351,9 @@ template <typename Row> bool take(std::vector<Row> const &previous, std::vector<
 }
 
 /** Rows arrive highest key first; those of the frame before keep their places until one is exceeded by more than hold_db. */
-template <typename Row, typename Key> void keep_order(std::vector<Row> &rows, std::vector<Row> const &previous, double near, Key key) {
-  std::ranges::stable_sort(rows, {}, [&previous, near](Row const &row) {
-    auto const found = std::ranges::find_if(previous, [&row, near](Row const &one) { return std::abs(one.x - row.x) <= near; });
+template <typename Entry, typename Key> void keep_order(std::vector<Entry> &rows, std::vector<Point> const &previous, double near, Key key) {
+  std::ranges::stable_sort(rows, {}, [&previous, near](Entry const &row) {
+    auto const found = std::ranges::find_if(previous, [&row, near](Point const &one) { return std::abs(one.x - row.x) <= near; });
     return found - previous.begin();
   });
   for(std::size_t next = 1; next < rows.size(); ++next) {
@@ -369,28 +366,81 @@ template <typename Row, typename Key> void keep_order(std::vector<Row> &rows, st
 /** From the median and how far the lower points scatter below it, which signals above do not change. */
 [[nodiscard]] Noise noise_of(std::vector<double> const &levels);
 
+// A frame as a method reads it; `prepared` and `prov` are empty for the methods that read the channels themselves.
+struct MeasurementInput {
+  device::Frame const &frame; // NOLINT(cppcoreguidelines-avoid-const-or-ref-data-members): a view for one call
+  Prepared prepared;
+  Provenance prov;
+  TraceMode mode = TraceMode::clear_write;
+  double excursion = 0;
+  MeasurementResult const &previous; // NOLINT(cppcoreguidelines-avoid-const-or-ref-data-members): as above
+};
+
+[[nodiscard]] Method const *method_of(std::string_view id);
+
+/** The row a method's skeleton holds. */
+[[nodiscard]] inline Row &row_of(MeasurementResult &out, std::string_view id) {
+  auto const found = std::ranges::find(out.rows, id, &Row::id);
+  RFBENCH_ASSERT(found != out.rows.end());
+  return *found;
+}
+
+/** nullptr when the frame before had none. */
+[[nodiscard]] inline Row const *find_row(MeasurementResult const &result, std::string_view id) {
+  auto const found = std::ranges::find(result.rows, id, &Row::id);
+  return found == result.rows.end() ? nullptr : std::to_address(found);
+}
+
+inline bool held_value(MeasurementResult const &previous, std::string_view id) {
+  Row const *const row = find_row(previous, id);
+  return row != nullptr && row->value.has_value();
+}
+
+/** The places of the frame before: the rows `<id>1`, `<id>2`, … that hold one. */
+[[nodiscard]] std::vector<Point> placed_before(MeasurementResult const &previous, std::string_view id);
+
+/** The parts of the x axis a limit covers: one, or one on each side of the carrier. */
+struct Window {
+  double low = 0;
+  double high = 0;
+};
+
+// Where a limit counts from: the carrier and the channel's width.
+struct Placement {
+  double centre = 0;
+  double width = 0;
+};
+[[nodiscard]] std::vector<Window> windows_of(Limit const &limit, Placement at_place);
+
+/** How far a point is from where the limit counts from. */
+[[nodiscard]] inline double distance_of(Limit const &limit, double x, double centre, double width) {
+  if(limit.from == "zero") {
+    return x;
+  }
+  return std::abs(x - centre) / (limit.from == "width" ? width : 1.0);
+}
+
+/** The phase noise offsets and their limits; 1k, 10k, 100k and 1M where the settings name none. */
+[[nodiscard]] std::vector<std::pair<double, std::optional<double>>> noise_offsets(MeasurementSpec const &spec);
+
+[[nodiscard]] std::vector<Interval> reads_window(MeasurementSpec const &spec, MeasurementInput const &input);
+[[nodiscard]] std::vector<Interval> reads_aclr(MeasurementSpec const &spec, MeasurementInput const &input);
+[[nodiscard]] std::vector<Interval> reads_cnr(MeasurementSpec const &spec, MeasurementInput const &input);
+[[nodiscard]] std::vector<Interval> reads_gate(MeasurementSpec const &spec, MeasurementInput const &input);
+
+// The methods' computations. Those that need the RBW may rely on it: the caller checked.
+using Run = void(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInput const &input);
+Run run_channel_power, run_aclr, run_obw, run_cnr, run_noise_figure, run_harmonics, run_toi, run_peak_table;
+Run run_phase_noise, run_sem, run_spurious;
 /** The period, repetition frequency and duty cycle need two bursts in the window. */
-void run_burst(MeasurementResult &out, Prepared const &prepared, Provenance const &prov, MeasurementSpec const &spec)
-    RFBENCH_PRE(prepared.consistent());
-
+Run run_burst;
 /** A missing gate edge reads as the window's. */
-void run_gate(MeasurementResult &out, Prepared const &prepared, MeasurementSpec const &spec) RFBENCH_PRE(prepared.consistent());
-
+Run run_gate;
 /** m = (Vmax − Vmin) / (Vmax + Vmin) of the voltage envelope. */
-void run_am(MeasurementResult &out, Prepared const &prepared) RFBENCH_PRE(prepared.consistent());
-
+Run run_am;
 /** A window of start and stop both 0 is the whole span. */
-void run_filter(MeasurementResult &out, device::Frame const &frame, MeasurementSpec const &spec);
-void run_compression(MeasurementResult &out, device::Frame const &frame, MeasurementSpec const &spec);
-void run_cable_loss(MeasurementResult &out, device::Frame const &frame, device::Channel const &channel, MeasurementSpec const &spec);
-
-// They need the RBW; the caller checked that it is there.
-void run_phase_noise(MeasurementResult &out, Prepared const &prepared, Provenance const &prov, TraceMode mode, MeasurementSpec const &spec,
-                     MeasurementResult const &previous) RFBENCH_PRE(prepared.consistent());
-void run_sem(MeasurementResult &out, Prepared const &prepared, Provenance const &prov, MeasurementSpec const &spec)
-    RFBENCH_PRE(prepared.consistent());
-void run_spurious(MeasurementResult &out, Prepared const &prepared, Provenance const &prov, MeasurementSpec const &spec, double excursion,
-                  MeasurementResult const &previous) RFBENCH_PRE(prepared.consistent());
+Run run_cable_loss;
+Run run_filter, run_compression;
 
 /** A marker on a memory is evaluated on that slot's frame, the others on the result's. */
 std::vector<Readout> evaluate_on_traces(Result const &result, std::vector<MarkerSpec> const &rules, device::Schema const &schema,

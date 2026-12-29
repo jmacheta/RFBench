@@ -96,8 +96,8 @@ std::optional<std::pair<double, std::size_t>> mean_power(Prepared const &prepare
 
 /** nullopt: the offset had no value. */
 std::optional<bool> was_at_most(MeasurementResult const &previous, double offset) {
-  auto const found = std::ranges::find(previous.noise_points, offset, &PhaseNoisePoint::offset);
-  return found != previous.noise_points.end() && found->level.has_value() ? std::optional{found->at_most} : std::nullopt;
+  auto const found = std::ranges::find(previous.rows, std::optional{offset}, &Row::x);
+  return found != previous.rows.end() && found->value.has_value() ? std::optional{found->bound == Bound::max} : std::nullopt;
 }
 
 /** Within 3 dB of the floor: only an upper bound. `was` on the frame before moves the line 1 dB that way. */
@@ -156,8 +156,8 @@ void integrate_jitter(MeasurementResult &out, PhaseNoise const &noise, Measureme
   double const nearest = nearest_rbws * rbw;
   // The farthest offset both sides cover; a carrier at the span's edge leaves one side.
   double const covered = std::min(above, below) > nearest ? std::min(above, below) : std::max(above, below);
-  double const from = spec.int_start.value_or(nearest);
-  double const upto = spec.int_stop.value_or(covered);
+  double const from = optional_field(spec, "int_start").value_or(nearest);
+  double const upto = optional_field(spec, "int_stop").value_or(covered);
   if(from < nearest || upto > std::max(above, below) || !(upto > from)) {
     out.warnings.emplace_back("no jitter: the offsets are not between 3 RBW and the span's edge");
     return;
@@ -189,23 +189,27 @@ void integrate_jitter(MeasurementResult &out, PhaseNoise const &noise, Measureme
   // Both sidebands: twice the integral of L(f).
   double const ratio = 2 * std::pow(10.0, noise.dbc_per_hz({mean, 2}) / 10.0) * (upto - from);
   double const radians = std::sqrt(ratio);
-  out.int_start = from;
-  out.int_stop = upto;
-  out.jitter_deg = radians * degrees_per_radian;
+  row_of(out, "int_start").value = from;
+  row_of(out, "int_stop").value = upto;
+  Bound const bound = in_floor(mean, noise.floor, was) ? Bound::max : Bound::none;
+  Row &degrees = row_of(out, "jitter_deg");
+  degrees.value = radians * degrees_per_radian;
+  degrees.bound = bound;
   if(noise.carrier.x > 0) {
-    out.jitter_s = radians / (2 * std::numbers::pi * noise.carrier.x);
+    Row &time = row_of(out, "jitter_s");
+    time.value = radians / (2 * std::numbers::pi * noise.carrier.x);
+    time.bound = bound;
   }
-  out.jitter_at_most = in_floor(mean, noise.floor, was);
 }
 
 // The limited offsets, ascending, each once with its strictest limit.
 using LimitLine = std::vector<std::pair<double, double>>;
 
-LimitLine limit_line(std::vector<PhaseNoisePoint> const &points) {
+LimitLine limit_line(std::vector<std::pair<double, std::optional<double>>> const &offsets) {
   LimitLine line;
-  for(PhaseNoisePoint const &point : points) {
-    if(point.limit.has_value()) {
-      line.emplace_back(point.offset, *point.limit);
+  for(auto const &[offset, limit] : offsets) {
+    if(limit.has_value()) {
+      line.emplace_back(offset, *limit);
     }
   }
   std::ranges::sort(line);
@@ -227,41 +231,20 @@ std::optional<double> limit_at(LimitLine const &line, double offset) {
   return std::lerp(below->second, above->second, std::log(offset / below->first) / std::log(above->first / below->first));
 }
 
-/** Above the limit it fails, unless the level is only an upper bound. */
-std::optional<bool> judged(double margin, bool at_most) {
-  if(margin >= 0) {
-    return true;
-  }
-  return at_most ? std::nullopt : std::optional{false};
-}
-
-struct Judged {
-  double offset = 0;
-  double margin = 0;                         // limit - level, dB
-  std::optional<bool> passed = std::nullopt; // nullopt: the level decides nothing
-};
-
+// The smallest margin along the limit line and whether a limit is left undecided.
 struct Verdict {
-  bool failed = false;
-  bool open = false; // a limit no value decides
+  std::optional<double> margin = std::nullopt;
+  double offset = 0;
+  bool open = false;
 
-  void take(MeasurementResult &out, Judged const &judged) {
-    if(!judged.passed.has_value()) {
+  /** Above the limit a level that is only an upper bound decides nothing. */
+  void take(Point judged, bool at_most) { // x: the offset, y: its margin
+    if(judged.y < 0 && at_most) {
       open = true;
-      return;
+    } else if(!margin.has_value() || judged.y < *margin) {
+      margin = judged.y;
+      offset = judged.x;
     }
-    failed = failed || !*judged.passed;
-    if(!out.worst_margin.has_value() || judged.margin < *out.worst_margin) {
-      out.worst_margin = judged.margin;
-      out.worst_offset = judged.offset;
-    }
-  }
-
-  [[nodiscard]] std::optional<bool> overall() const {
-    if(failed) {
-      return false;
-    }
-    return open ? std::nullopt : std::optional{true};
   }
 };
 
@@ -306,113 +289,277 @@ struct Integrated {
   }
 };
 
-/** The reference of "peak". */
-double peak_reference(Integrated const &levels, MeasurementSpec const &spec) {
+/** The highest level inside the channel window: the reference of "peak". */
+double peak_reference(Integrated const &levels, Interval window) {
   double best = -std::numeric_limits<double>::infinity();
   for(std::size_t point = 0; point < levels.prepared->x.size(); ++point) {
-    if(levels.prepared->x[point] >= spec.start && levels.prepared->x[point] <= spec.stop) {
+    if(levels.prepared->x[point] >= window.from && levels.prepared->x[point] <= window.to) {
       best = std::max(best, levels.at(point));
     }
   }
   return best;
 }
 
-// What a mask's offsets and dBc limits are against.
+// What a mask's limits count from and are against.
 struct Anchor {
   double centre = 0; // the carrier window's middle, x unit
+  double width = 0;  // the channel's
   double reference = 0;
 };
 
-SemSegmentResult segment_result(Integrated const &levels, SemSegment const &segment, Anchor anchor) {
-  double const centre = anchor.centre;
-  SemSegmentResult out;
-  double limit = std::numeric_limits<double>::infinity();
-  if(segment.dbm.has_value()) {
-    limit = *segment.dbm;
-  }
-  if(segment.dbc.has_value()) {
-    limit = std::min(limit, anchor.reference + *segment.dbc);
-  }
-  out.limit = limit;
+/** The limit in the channel's unit at a distance. */
+double limit_of(Limit const &limit, double distance, double reference) { return limit.level_at(distance) + (limit.unit == "dBc" ? reference : 0); }
+
+/** The worst point of one limit of the mask into `row`. */
+void judge_segment(Row &row, Integrated const &levels, Limit const &segment, Anchor const &anchor) {
   Prepared const &prepared = *levels.prepared;
   bool partly = false;
-  bool const narrow = segment.stop - segment.start < segment.ibw;
-  for(auto const &[name, sign] : {std::pair{"lower", -1.0}, std::pair{"upper", 1.0}}) {
-    if(segment.side != "both" && segment.side != name) {
-      continue;
-    }
-    double const low = sign > 0 ? centre + segment.start : centre - segment.stop;
-    double const high = sign > 0 ? centre + segment.stop : centre - segment.start;
-    partly = partly || low < prepared.x_min || high > prepared.x_max;
+  bool narrow = false;
+  for(Window const &window : windows_of(segment, {.centre = anchor.centre, .width = anchor.width})) {
+    partly = partly || window.low < prepared.x_min || window.high > prepared.x_max;
+    narrow = narrow || window.high - window.low < 2 * levels.half;
     // The bandwidth's window stays inside the segment and the span.
-    double const first = std::max(low, prepared.x_min) + levels.half;
-    double const last = std::min(high, prepared.x_max) - levels.half;
+    double const first = std::max(window.low, prepared.x_min) + levels.half;
+    double const last = std::min(window.high, prepared.x_max) - levels.half;
     for(std::size_t point = 0; point < prepared.x.size(); ++point) {
-      if(prepared.x[point] < first || prepared.x[point] > last) {
+      double const at_x = prepared.x[point];
+      if(at_x < first || at_x > last) {
         continue;
       }
       double const level = levels.at(point);
-      if(!out.margin.has_value() || limit - level < *out.margin) {
-        out.x = prepared.x[point];
-        out.level = level;
-        out.margin = limit - level;
+      double const limit = limit_of(segment, distance_of(segment, at_x, anchor.centre, anchor.width), anchor.reference);
+      if(!row.margin.has_value() || limit - level < *row.margin) {
+        row.x = at_x;
+        row.value = level;
+        row.limit = limit;
+        row.margin = limit - level;
       }
     }
   }
-  if(!out.margin.has_value()) {
-    out.reason = narrow ? "narrower than its bandwidth" : "outside span";
-    return out;
+  if(!row.margin.has_value()) {
+    row.limit = limit_of(segment, segment.start, anchor.reference);
+    row.reason = narrow ? "narrower than its bandwidth" : "outside span";
+  } else if(partly) {
+    // A part that was not seen can fail, so only a failure is a verdict there.
+    row.partial = true;
+    row.reason = "partly outside span";
   }
-  if(partly) {
-    out.reason = "partly outside span";
-  }
-  // A part that was not seen can fail, so only a failure is a verdict there.
-  if(*out.margin < 0) {
-    out.passed = false;
-  } else if(!partly) {
-    out.passed = true;
-  }
-  return out;
 }
 
-/** False with any failure, true when all passed, none otherwise. */
-std::optional<bool> overall(std::vector<SemSegmentResult> const &segments) {
-  if(std::ranges::any_of(segments, [](auto const &segment) { return segment.passed.has_value() && !*segment.passed; })) {
-    return false;
+/** The limit's line over each of its windows. */
+void draw_limit(Art &art, Limit const &limit, Anchor const &anchor) {
+  for(Window const &window : windows_of(limit, {.centre = anchor.centre, .width = anchor.width})) {
+    double const near = limit_of(limit, distance_of(limit, window.low, anchor.centre, anchor.width), anchor.reference);
+    double const far = limit_of(limit, distance_of(limit, window.high, anchor.centre, anchor.width), anchor.reference);
+    art.limits.push_back({.from = window.low, .to = window.high, .y = near, .y2 = far});
   }
-  if(std::ranges::all_of(segments, [](auto const &segment) { return segment.passed.value_or(false); })) {
-    return true;
-  }
-  return std::nullopt;
 }
 
 /** 0 for none. */
-std::uint32_t harmonic_of(double frequency, Carrier const &carrier, double tolerance) {
-  if(!(carrier.x > 0)) {
+std::uint32_t harmonic_of(double frequency, double carrier, double tolerance) {
+  if(!(carrier > 0)) {
     return 0;
   }
-  double const multiple = std::round(frequency / carrier.x);
-  bool const near = multiple >= min_harmonics && std::abs(frequency - (multiple * carrier.x)) <= tolerance;
+  double const multiple = std::round(frequency / carrier);
+  bool const near = multiple >= min_harmonics && std::abs(frequency - (multiple * carrier)) <= tolerance;
   return near ? static_cast<std::uint32_t>(multiple) : 0;
+}
+
+// One spurious emission.
+struct Spur {
+  double x = 0;
+  double level = 0;
+  double limit = 0;
+  double margin = 0; // limit - level, dB; negative fails
+  std::size_t range = 0;
+  std::uint32_t harmonic = 0; // the carrier's harmonic it sits on; 0: none
+};
+
+// What the ranges of a spurious search are judged with.
+struct Search {
+  MeasurementInput const &input; // NOLINT(cppcoreguidelines-avoid-const-or-ref-data-members): a view for one call
+  std::vector<Limit> ranges;
+  std::optional<Carrier> carrier = std::nullopt;
+  double carrier_x = 0; // the given one while none is found
+  double width = 0;     // the channel width
+  double bandwidth = 0; // RBW · ENBW ratio
+  double exclude = 0;
+  double margin = 0;
+
+  [[nodiscard]] bool anchored(Limit const &range) const { return range.from == "zero" || carrier.has_value(); }
+  [[nodiscard]] double reference() const { return carrier.has_value() ? carrier->level : 0; }
+
+  /** The first range that holds `at_x`; the number of ranges when none does. */
+  [[nodiscard]] std::size_t range_at(double at_x) const {
+    for(std::size_t index = 0; index < ranges.size(); ++index) {
+      for(Window const &window : windows_of(ranges[index], {.centre = carrier_x, .width = width})) {
+        if(anchored(ranges[index]) && at_x >= window.low && at_x <= window.high) {
+          return index;
+        }
+      }
+    }
+    return ranges.size();
+  }
+
+  /** Why the range has no whole verdict, "" when it has. */
+  [[nodiscard]] std::string unseen(Limit const &range) const {
+    if(!anchored(range) || (range.unit == "dBc" && !carrier.has_value())) {
+      return "no carrier";
+    }
+    Prepared const &prepared = input.prepared;
+    std::size_t outside = 0;
+    std::size_t partly = 0;
+    auto const windows = windows_of(range, {.centre = carrier_x, .width = width});
+    for(Window const &window : windows) {
+      outside += window.high < prepared.x_min || window.low > prepared.x_max ? 1U : 0U;
+      partly += window.low < prepared.x_min || window.high > prepared.x_max ? 1U : 0U;
+    }
+    if(outside == windows.size()) {
+      return "outside span";
+    }
+    return partly > 0 ? "partly outside span" : "";
+  }
+};
+
+/** The peaks of one range above its limit less the margin. */
+void search_range(std::vector<Spur> &spurs, Search const &search, std::size_t index, std::vector<Point> const &before) {
+  Limit const &range = search.ranges[index];
+  Prepared const &prepared = search.input.prepared;
+  if(!search.anchored(range) || (range.unit == "dBc" && !search.carrier.has_value())) {
+    return;
+  }
+  std::vector<double> levels = prepared.level;
+  double const wanted = range.bandwidth.value_or(0);
+  if(wanted > search.bandwidth) {
+    Integrated const sums{prepared, {.integration = wanted, .noise = search.bandwidth}};
+    for(std::size_t point = 0; point < levels.size(); ++point) {
+      double const level = sums.at(point);
+      levels[point] = std::isnan(level) ? -std::numeric_limits<double>::infinity() : level;
+    }
+  }
+  double const rbw = search.input.prov.rbw.value_or(0);
+  double const near = std::max(2 * spacing_of(prepared), rbw);
+  std::vector<bool> taken(before.size());
+  for(Peak const &peak : peaks_of(levels)) {
+    double const at_x = prepared.x[(peak.first + peak.last) / 2];
+    bool const held = take(before, taken, at_x, near);
+    double const limit = limit_of(range, distance_of(range, at_x, search.carrier_x, search.width), search.reference());
+    if(search.range_at(at_x) != index || !(peak.level > limit - search.margin - (held ? hold_db : 0)) ||
+       (search.exclude > 0 && std::abs(at_x - search.carrier_x) <= search.exclude) ||
+       !stands_out(levels, peak, std::max(search.input.excursion - (held ? hold_db : 0), 0.0))) {
+      continue;
+    }
+    spurs.push_back({.x = at_x,
+                     .level = peak.level,
+                     .limit = limit,
+                     .margin = limit - peak.level,
+                     .range = index,
+                     .harmonic = harmonic_of(at_x, search.carrier_x, rbw)});
+  }
+}
+
+/** The rows of the offsets, the headline and the limited offsets' verdicts. */
+void judge_offsets(MeasurementResult &out, PhaseNoise const &noise, MeasurementInput const &input,
+                   std::vector<std::pair<double, std::optional<double>>> const &offsets, Verdict &verdict) {
+  for(std::size_t place = 0; place < offsets.size(); ++place) {
+    double const offset = offsets[place].first;
+    Row &row = row_of(out, std::format("offset{}", place + 1));
+    auto const mean = noise.sidebands({.low = offset * (1 - offset_window), .high = offset * (1 + offset_window)});
+    if(offset < nearest_rbws * input.prov.rbw.value_or(0)) {
+      row.reason = "below 3 RBW";
+    } else if(!mean.has_value()) {
+      row.reason = "outside span";
+    } else {
+      bool const at_most = in_floor(mean->first, noise.floor, was_at_most(input.previous, offset));
+      row.value = noise.dbc_per_hz(*mean);
+      row.bound = at_most ? Bound::max : Bound::none;
+      out.art.lines.insert(out.art.lines.end(), {noise.carrier.x - offset, noise.carrier.x + offset});
+      if(!out.value.has_value()) {
+        out.value = row.value;
+        out.bound = row.bound;
+      }
+    }
+    if(row.limit.has_value() && row.value.has_value()) {
+      row.margin = *row.limit - *row.value;
+      verdict.take({.x = offset, .y = *row.margin}, row.bound == Bound::max);
+    } else if(row.limit.has_value()) {
+      verdict.open = true;
+    }
+  }
+}
+
+/** A range's row, warning and limit line. */
+void report_range(MeasurementResult &out, Search const &search, std::size_t index, std::vector<Spur> const &spurs) {
+  Row &row = row_of(out, std::format("range{}", index + 1));
+  std::string const unseen = search.unseen(search.ranges[index]);
+  for(Spur const &spur : spurs) {
+    if(spur.range == index && (!row.margin.has_value() || spur.margin < *row.margin)) {
+      row.x = spur.x;
+      row.value = spur.level;
+      row.limit = spur.limit;
+      row.margin = spur.margin;
+    }
+  }
+  row.partial = !unseen.empty();
+  row.reason = unseen;
+  if(!row.margin.has_value()) {
+    // Nothing above the limit less the margin: it passes where all of it was seen.
+    row.limit = limit_of(search.ranges[index], search.ranges[index].start, search.reference());
+    row.passed = unseen.empty() ? std::optional{true} : std::nullopt;
+    row.reason = unseen.empty() ? "no spur" : unseen;
+  }
+  if(!unseen.empty()) {
+    out.warnings.emplace_back(std::format("range {}{} {}", index + 1, unseen == "no carrier" ? ":" : " is", unseen));
+  }
+  for(Window const &window : windows_of(search.ranges[index], {.centre = search.carrier_x, .width = search.width})) {
+    if(search.anchored(search.ranges[index])) {
+      double const low =
+          limit_of(search.ranges[index], distance_of(search.ranges[index], window.low, search.carrier_x, search.width), search.reference());
+      double const high =
+          limit_of(search.ranges[index], distance_of(search.ranges[index], window.high, search.carrier_x, search.width), search.reference());
+      out.art.limits.push_back({.from = window.low, .to = window.high, .y = low, .y2 = high});
+    }
+  }
+}
+
+/** The number found and the first `most` of them. */
+void list_spurs(MeasurementResult &out, std::vector<Spur> const &spurs, std::size_t most) {
+  row_of(out, "found").value = static_cast<double>(spurs.size());
+  auto const places = std::min(spurs.size(), most);
+  for(std::size_t place = 0; place < places; ++place) {
+    Spur const &spur = spurs[place];
+    Row &row = row_of(out, std::format("spur{}", place + 1));
+    std::string const harmonic = spur.harmonic == 0 ? std::string{} : std::format(" H{}", spur.harmonic);
+    row.label = std::format("Spur {} R{}{}", place + 1, spur.range + 1, harmonic);
+    row.x = spur.x;
+    row.value = spur.level;
+    row.limit = spur.limit;
+    row.margin = spur.margin;
+    out.art.marks.push_back({.x = spur.x, .y = spur.level, .label = spur.harmonic == 0 ? std::to_string(place + 1) : harmonic.substr(1)});
+  }
 }
 
 } // namespace
 
-void run_phase_noise(MeasurementResult &out, Prepared const &prepared, Provenance const &prov, TraceMode mode, MeasurementSpec const &spec,
-                     MeasurementResult const &previous) {
+void run_phase_noise(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInput const &input) {
+  Prepared const &prepared = input.prepared;
+  Provenance const &prov = input.prov;
+  TraceMode const mode = input.mode;
   out.unit = "dBc/Hz";
   double const rbw = prov.rbw.value_or(0);
   if(prepared.x.size() < 2) {
     out.warnings.emplace_back("the channel holds too few points");
     return;
   }
-  auto const carrier = carrier_of(prepared, spec.carrier, rbw);
+  auto const carrier = carrier_of(prepared, optional_field(spec, "carrier"), rbw);
   if(!carrier.has_value()) {
     out.warnings.emplace_back("no carrier");
     return;
   }
-  out.fundamental_x = carrier->x;
-  out.carrier = from_db(carrier->level, prepared.scale);
+  Row &carrier_row = row_of(out, "carrier");
+  carrier_row.x = carrier->x;
+  carrier_row.value = from_db(carrier->level, prepared.scale);
+  out.art.lines.push_back(carrier->x);
   if(spacing_of(prepared) > spacing_slack * rbw) {
     out.warnings.emplace_back("point spacing above RBW: the carrier may read low");
   }
@@ -425,139 +572,133 @@ void run_phase_noise(MeasurementResult &out, Prepared const &prepared, Provenanc
                          .bandwidth = noise_bandwidth_of(out, prov),
                          .correction = *correction,
                          .single = prov.detector == "sample" && mode != TraceMode::average,
-                         .better = spec.sides == "better",
+                         .better = choice_of_field(spec, "sides") == "better",
                          .floor = floor_of(prepared)};
-  std::vector<double> const offsets = spec.offsets.empty() ? std::vector<double>{default_offsets.begin(), default_offsets.end()} : spec.offsets;
+  auto const offsets = noise_offsets(spec);
   Verdict verdict;
-  for(auto const [index, offset] : enumerate(offsets)) {
-    PhaseNoisePoint point{.offset = offset};
-    if(static_cast<std::size_t>(index) < spec.offset_limits.size()) {
-      point.limit = spec.offset_limits[static_cast<std::size_t>(index)];
-    }
-    auto const mean = noise.sidebands({.low = offset * (1 - offset_window), .high = offset * (1 + offset_window)});
-    if(offset < nearest_rbws * rbw) {
-      point.reason = "below 3 RBW";
-    } else if(!mean.has_value()) {
-      point.reason = "outside span";
-    } else {
-      point.level = noise.dbc_per_hz(*mean);
-      point.at_most = in_floor(mean->first, noise.floor, was_at_most(previous, offset));
-      if(!out.value.has_value()) {
-        out.value = point.level;
-      }
-    }
-    if(point.limit.has_value() && point.level.has_value()) {
-      point.margin = *point.limit - *point.level;
-      point.passed = judged(*point.margin, point.at_most);
-      verdict.take(out, {.offset = offset, .margin = *point.margin, .passed = point.passed});
-    } else if(point.limit.has_value()) {
-      verdict.open = true;
-    }
-    out.noise_points.push_back(std::move(point));
-  }
+  judge_offsets(out, noise, input, offsets, verdict);
   double const farthest = std::max(prepared.x_max - carrier->x, carrier->x - prepared.x_min);
   double const nearest = nearest_rbws * rbw;
   auto const steps = farthest > nearest ? static_cast<int>(std::ceil(std::log10(farthest / nearest) * curve_per_decade)) : 0;
-  LimitLine const line = limit_line(out.noise_points);
+  LimitLine const line = limit_line(offsets);
   for(int step = 0; step < steps; ++step) {
     Extent const bin{.low = nearest * std::pow(10.0, step / curve_per_decade),
                      .high = std::min(nearest * std::pow(10.0, (step + 1) / curve_per_decade), farthest)};
     if(auto const mean = noise.sidebands(bin); mean.has_value()) {
-      PeakEntry const step_point{.x = std::sqrt(bin.low * bin.high), .y = noise.dbc_per_hz(*mean)};
+      Point const step_point{.x = std::sqrt(bin.low * bin.high), .y = noise.dbc_per_hz(*mean)};
       out.curve.push_back(step_point);
       if(auto const limit = limit_at(line, step_point.x); limit.has_value()) {
-        double const margin = *limit - step_point.y;
-        verdict.take(out, {.offset = step_point.x, .margin = margin, .passed = judged(margin, mean->first <= 2 * noise.floor)});
+        verdict.take({.x = step_point.x, .y = *limit - step_point.y}, mean->first <= 2 * noise.floor);
       }
     }
   }
   if(!line.empty()) {
-    out.passed = verdict.overall();
+    Row &worst = row_of(out, "worst");
+    worst.value = verdict.margin;
+    worst.margin = verdict.margin;
+    worst.partial = verdict.open;
+    if(verdict.margin.has_value()) {
+      worst.x = verdict.offset;
+      worst.x_unit = "Hz";
+    } else {
+      worst.reason = "no verdict";
+    }
   }
-  integrate_jitter(out, noise, spec, rbw, previous.jitter_deg.has_value() ? std::optional{previous.jitter_at_most} : std::nullopt);
+  auto const *const jitter = find_row(input.previous, "jitter_deg");
+  integrate_jitter(out, noise, spec, rbw, jitter != nullptr && jitter->value.has_value() ? std::optional{jitter->bound == Bound::max} : std::nullopt);
 }
 
-void run_sem(MeasurementResult &out, Prepared const &prepared, Provenance const &prov, MeasurementSpec const &spec) {
+std::vector<std::pair<double, std::optional<double>>> noise_offsets(MeasurementSpec const &spec) {
+  std::vector<std::pair<double, std::optional<double>>> out;
+  for(auto const &entry : spec.fields.value("offsets", nlohmann::json::array())) {
+    auto const limit = entry.find("limit");
+    out.emplace_back(entry.value("offset", 0.0), limit != entry.end() && limit->is_number() ? std::optional{limit->get<double>()} : std::nullopt);
+  }
+  if(out.empty()) {
+    for(double const offset : default_offsets) {
+      out.emplace_back(offset, std::nullopt);
+    }
+  }
+  return out;
+}
+
+void run_sem(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInput const &input) {
+  Prepared const &prepared = input.prepared;
   if(!out.unit.starts_with("dB") || prepared.x.size() < 2) {
     out.warnings.emplace_back("the mask needs a trace in a dB unit");
     return;
   }
   out.unit = "dB";
-  double const bandwidth = noise_bandwidth_of(out, prov);
-  double const centre = (spec.start + spec.stop) / 2;
-  bool const to_peak = spec.reference == "peak";
+  double const bandwidth = noise_bandwidth_of(out, input.prov);
+  Interval const window{.from = number_of_field(spec, "start"), .to = number_of_field(spec, "stop")};
+  bool const to_peak = choice_of_field(spec, "reference") == "peak";
   Integrated const trace{prepared, {.integration = 0, .noise = bandwidth}};
-  double const channel = trace.between({.low = spec.start, .high = spec.stop});
+  double const channel = trace.between({.low = window.from, .high = window.to});
+  out.art.bands.push_back(window);
   if(!std::isfinite(channel)) {
     out.warnings.emplace_back("no points in the window");
     return;
   }
-  out.fundamental_x = centre;
-  out.carrier = to_peak ? peak_reference(trace, spec) : channel;
-  for(SemSegment const &segment : spec.segments) {
+  row_of(out, "reference").x = (window.from + window.to) / 2;
+  row_of(out, "reference").value = to_peak ? peak_reference(trace, window) : channel;
+  std::size_t place = 0;
+  for(Limit const &segment : limits_of(spec, "segments")) {
     // At or below the noise bandwidth a point is read as it is.
-    Integrated const levels{prepared, {.integration = segment.ibw > bandwidth ? segment.ibw : 0, .noise = bandwidth}};
-    double const reference = to_peak ? peak_reference(levels, spec) : channel;
-    out.segments.push_back(segment_result(levels, segment, {.centre = centre, .reference = reference}));
-    auto const &margin = out.segments.back().margin;
-    if(margin.has_value() && (!out.value.has_value() || *margin < out.value.value_or(0))) {
-      out.value = margin;
+    double const wanted = segment.bandwidth.value_or(0);
+    Integrated const levels{prepared, {.integration = wanted > bandwidth ? wanted : 0, .noise = bandwidth}};
+    Anchor const anchor{
+        .centre = (window.from + window.to) / 2, .width = window.to - window.from, .reference = to_peak ? peak_reference(levels, window) : channel};
+    Row &row = row_of(out, std::format("segment{}", ++place));
+    judge_segment(row, levels, segment, anchor);
+    draw_limit(out.art, segment, anchor);
+    if(row.margin.has_value()) {
+      out.value = std::min(out.value.value_or(*row.margin), *row.margin);
     }
   }
-  out.passed = overall(out.segments);
 }
 
-void run_spurious(MeasurementResult &out, Prepared const &prepared, Provenance const &prov, MeasurementSpec const &spec, double excursion,
-                  MeasurementResult const &previous) {
+void run_spurious(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInput const &input) {
+  Prepared const &prepared = input.prepared;
   if(!out.unit.starts_with("dB")) {
     out.warnings.emplace_back("the limits need a trace in a dB unit");
     return;
   }
   out.unit = "dB";
-  double const rbw = prov.rbw.value_or(0);
-  auto const carrier = carrier_of(prepared, spec.carrier, rbw);
-  double const carrier_x = carrier.has_value() ? carrier->x : spec.carrier.value_or(0);
-  out.fundamental_x = carrier_x;
-  bool covered = true;
-  for(auto [index, range] : enumerate(spec.ranges)) {
-    bool const outside = range.stop < prepared.x_min || range.start > prepared.x_max;
-    if(outside || range.start < prepared.x_min || range.stop > prepared.x_max) {
-      out.warnings.emplace_back(std::format("range {} is {}outside span", index + 1, outside ? "" : "partly "));
-      covered = false;
-    }
+  double const rbw = input.prov.rbw.value_or(0);
+  auto const given = optional_field(spec, "carrier");
+  Search search{.input = input,
+                .ranges = limits_of(spec, "ranges"),
+                .carrier = carrier_of(prepared, given, rbw),
+                .width = number_of_field(spec, "width"),
+                .margin = number_of_field(spec, "margin")};
+  if(std::ranges::any_of(search.ranges, [](Limit const &range) { return range.bandwidth.has_value(); })) {
+    search.bandwidth = noise_bandwidth_of(out, input.prov);
   }
-  double const near = std::max(2 * spacing_of(prepared), rbw);
-  std::vector<bool> taken(previous.spurs.size());
-  for(Peak const &peak : peaks_of(prepared.level)) {
-    double const at_x = prepared.x[(peak.first + peak.last) / 2];
-    bool const held = take(previous.spurs, taken, at_x, near);
-    auto const range =
-        std::ranges::find_if(spec.ranges, [at_x](SpurRange const &candidate) { return at_x >= candidate.start && at_x <= candidate.stop; });
-    if(range == spec.ranges.end() || !(peak.level > range->limit - spec.margin - (held ? hold_db : 0)) ||
-       (spec.exclude > 0 && std::abs(at_x - carrier_x) <= spec.exclude) ||
-       !stands_out(prepared.level, peak, std::max(excursion - (held ? hold_db : 0), 0.0))) {
-      continue;
-    }
-    out.spurs.push_back(Spur{.x = at_x,
-                             .level = peak.level,
-                             .limit = range->limit,
-                             .margin = range->limit - peak.level,
-                             .range = static_cast<std::uint32_t>(range - spec.ranges.begin()) + 1,
-                             .harmonic = harmonic_of(at_x, {.x = carrier_x}, std::max(spec.window, rbw))});
+  search.carrier_x = search.carrier.has_value() ? search.carrier->x : given.value_or(0);
+  constexpr double excluded_widths = 2.5; // ITU-R SM.329: where the spurious domain begins
+  search.exclude = optional_field(spec, "exclude").value_or(excluded_widths * search.width);
+  if(search.carrier.has_value()) {
+    row_of(out, "carrier").x = search.carrier->x;
+    row_of(out, "carrier").value = search.carrier->level;
+  } else {
+    row_of(out, "carrier").reason = "no carrier";
   }
-  std::ranges::sort(out.spurs, {}, &Spur::margin);
-  out.found = static_cast<std::uint32_t>(out.spurs.size());
-  if(!out.spurs.empty()) {
-    out.value = out.spurs.front().margin;
+  std::vector<Point> const before = placed_before(input.previous, "spur");
+  std::vector<Spur> spurs;
+  for(std::size_t index = 0; index < search.ranges.size(); ++index) {
+    search_range(spurs, search, index, before);
   }
-  keep_order(out.spurs, previous.spurs, near, [](Spur const &spur) { return -spur.margin; });
-  if(out.value.value_or(0) < 0) {
-    out.passed = false;
-  } else if(covered) {
-    out.passed = true;
+  std::ranges::sort(spurs, {}, &Spur::margin);
+  if(!spurs.empty()) {
+    out.value = spurs.front().margin;
   }
-  if(out.spurs.size() > spec.peaks) {
-    out.spurs.resize(spec.peaks);
+  keep_order(spurs, before, std::max(2 * spacing_of(prepared), rbw), [](Spur const &spur) { return -spur.margin; });
+  for(std::size_t index = 0; index < search.ranges.size(); ++index) {
+    report_range(out, search, index, spurs);
+  }
+  list_spurs(out, spurs, static_cast<std::size_t>(number_of_field(spec, "peaks")));
+  if(!out.value.has_value()) {
+    out.reason = "no spurs";
   }
 }
 

@@ -63,10 +63,19 @@ bool covers(Prepared const &prepared, double edge_low, double edge_high) {
   return edge_low >= prepared.x_min - slack && edge_high <= prepared.x_max + slack;
 }
 
-bool window_covered(MeasurementResult &out, Prepared const &prepared, MeasurementSpec const &spec) {
+double spacing_of(Prepared const &prepared) {
+  return (prepared.x_max - prepared.x_min) / static_cast<double>(std::max<std::size_t>(prepared.x.size() - 1, 1));
+}
+
+// The channel window of the settings.
+Interval window_of(MeasurementSpec const &spec) { return {.from = number_of_field(spec, "start"), .to = number_of_field(spec, "stop")}; }
+
+Interval around(double centre, double width) { return {.from = centre - (width / 2), .to = centre + (width / 2)}; }
+
+bool window_covered(MeasurementResult &out, Prepared const &prepared, Interval window) {
   // An end point stands for a whole spacing.
-  double const spacing = (prepared.x_max - prepared.x_min) / static_cast<double>(std::max<std::size_t>(prepared.x.size() - 1, 1));
-  bool const whole = spec.start >= prepared.x_min - spacing && spec.stop <= prepared.x_max + spacing;
+  double const spacing = spacing_of(prepared);
+  bool const whole = window.from >= prepared.x_min - spacing && window.to <= prepared.x_max + spacing;
   if(!whole) {
     out.warnings.emplace_back("the window is partly outside the span");
   }
@@ -82,40 +91,7 @@ bool resolved(Noise const &noise, double level, bool held) {
 }
 
 /** How far a peak's place wanders between frames: two points or the RBW. */
-double near_of(Prepared const &prepared, Provenance const &prov) {
-  double const spacing = (prepared.x_max - prepared.x_min) / static_cast<double>(std::max<std::size_t>(prepared.x.size() - 1, 1));
-  return std::max(2 * spacing, prov.rbw.value_or(0));
-}
-
-// ponytail: one level for the whole trace; a floor that changes across the span (antenna factor) needs one per part
-Noise noise_of(std::vector<double> const &levels) {
-  constexpr std::size_t most = 8192; // enough for a median
-  constexpr double low_share = 0.16; // one sigma below
-  constexpr double sigmas = 5;
-  constexpr double most_above_db = 15;   // the power of a single noise sample is that far above its median once in 3e9
-  constexpr double most_scatter_db = 10; // noise has about 6 dB at most
-  constexpr std::size_t fewest = 10;     // too few points to tell noise from signals: no gate
-  std::size_t const step = (levels.size() / most) + 1;
-  std::vector<double> held;
-  held.reserve((levels.size() / step) + 1);
-  for(std::size_t point = 0; point < levels.size(); point += step) {
-    if(std::isfinite(levels[point])) {
-      held.push_back(levels[point]);
-    }
-  }
-  if(held.size() < fewest) {
-    double const none = -std::numeric_limits<double>::infinity();
-    return {.floor = none, .top = none};
-  }
-  std::ranges::sort(held);
-  double const median = held[held.size() / 2];
-  double const low = held[static_cast<std::size_t>(low_share * static_cast<double>(held.size()))];
-  // Signals fill more than half of the trace: the noise is what lies below them.
-  if(median - low > most_scatter_db) {
-    return {.floor = low, .top = low + most_above_db};
-  }
-  return {.floor = median, .top = median + std::min(sigmas * (median - low), most_above_db)};
-}
+double near_of(MeasurementInput const &input) { return std::max(2 * spacing_of(input.prepared), input.prov.rbw.value_or(0)); }
 
 /** The first of a plateau. */
 std::size_t highest_of(Prepared const &prepared) RFBENCH_PRE(!prepared.level.empty()) {
@@ -158,106 +134,185 @@ double crossing(Prepared const &prepared, std::size_t above, std::size_t below, 
   return prepared.x[above] + ((high - threshold) / (high - low) * (prepared.x[below] - prepared.x[above]));
 }
 
-/** Harmonics, TOI and the peak table pass over such points. */
-bool reads_gap(Prepared const &prepared, MeasurementSpec const &spec) {
-  if(spec.id == "harmonics" || spec.id == "toi" || spec.id == "peak_table" || spec.id == "spurious") {
-    return false;
+} // namespace
+
+// ponytail: one level for the whole trace; a floor that changes across the span (antenna factor) needs one per part
+Noise noise_of(std::vector<double> const &levels) {
+  constexpr std::size_t most = 8192; // enough for a median
+  constexpr double low_share = 0.16; // one sigma below
+  constexpr double sigmas = 5;
+  constexpr double most_above_db = 15;   // the power of a single noise sample is that far above its median once in 3e9
+  constexpr double most_scatter_db = 10; // noise has about 6 dB at most
+  constexpr std::size_t fewest = 10;     // too few points to tell noise from signals: no gate
+  std::size_t const step = (levels.size() / most) + 1;
+  std::vector<double> held;
+  held.reserve((levels.size() / step) + 1);
+  for(std::size_t point = 0; point < levels.size(); point += step) {
+    if(std::isfinite(levels[point])) {
+      held.push_back(levels[point]);
+    }
   }
-  auto const within = [&prepared](double low, double high) {
-    return std::ranges::any_of(iota(std::size_t{0}, prepared.x.size()),
-                               [&](std::size_t point) { return prepared.x[point] >= low && prepared.x[point] <= high && gap_at(prepared, point); });
-  };
-  auto const around = [&within](double centre, double width) { return within(centre - (width / 2), centre + (width / 2)); };
-  double const centre = (spec.start + spec.stop) / 2;
-  if(spec.id == "channel_power" || spec.id == "noise_figure") {
-    return within(spec.start, spec.stop);
+  if(held.size() < fewest) {
+    double const none = -std::numeric_limits<double>::infinity();
+    return {.floor = none, .top = none};
   }
-  if(spec.id == "aclr") {
-    return within(spec.start, spec.stop) || std::ranges::any_of(spec.adjacent, [&](auto const &band) {
-             return around(centre - band.offset, band.bandwidth) || around(centre + band.offset, band.bandwidth);
-           });
+  std::ranges::sort(held);
+  double const median = held[held.size() / 2];
+  double const low = held[static_cast<std::size_t>(low_share * static_cast<double>(held.size()))];
+  // Signals fill more than half of the trace: the noise is what lies below them.
+  if(median - low > most_scatter_db) {
+    return {.floor = low, .top = low + most_above_db};
   }
-  if(spec.id == "cnr") {
-    return within(spec.start, spec.stop) || around(centre + spec.noise_offset, spec.noise_bandwidth);
-  }
-  if(spec.id == "gate") {
-    return within(spec.gate_start.value_or(prepared.x_min), spec.gate_stop.value_or(prepared.x_max));
-  }
-  return within(prepared.x_min, prepared.x_max); // OBW, burst and AM read the whole frame
+  return {.floor = median, .top = median + std::min(sigmas * (median - low), most_above_db)};
 }
 
-/** A power in 50 ohm of a field strength, or a window holding a point without a value. */
-bool refused_for_chain(MeasurementResult &out, std::string const &unit, Prepared const &prepared, MeasurementSpec const &spec) {
-  if(unit == "dBµV/m" &&
-     (spec.id == "channel_power" || spec.id == "aclr" || spec.id == "cnr" || spec.id == "toi" || spec.id == "gate" || spec.id == "sem")) {
-    out.warnings.emplace_back("a power in 50 ohm is not defined for a field strength in dBµV/m");
-    return true;
+std::vector<Point> placed_before(MeasurementResult const &previous, std::string_view id) {
+  std::vector<Point> out;
+  for(std::size_t place = 1;; ++place) {
+    Row const *const row = find_row(previous, std::format("{}{}", id, place));
+    if(row == nullptr) {
+      return out;
+    }
+    if(row->x.has_value()) {
+      out.push_back({.x = *row->x, .y = row->value.value_or(0)});
+    }
   }
-  if(reads_gap(prepared, spec)) {
-    out.warnings.emplace_back("the trace has points without a value");
-    return true;
-  }
-  if((spec.id == "harmonics" || spec.id == "toi" || spec.id == "peak_table" || spec.id == "spurious") &&
-     std::ranges::any_of(prepared.power, [](double power) { return std::isnan(power); })) {
-    out.warnings.emplace_back("points without a value are skipped");
-  }
-  return false;
 }
 
-void run_channel_power(MeasurementResult &out, Prepared const &prepared, MeasurementSpec const &spec) {
-  Band const band = band_of(prepared, spec.start, spec.stop);
+std::vector<Window> windows_of(Limit const &limit, Placement at_place) {
+  auto const [centre, width] = at_place;
+  if(limit.from == "zero") {
+    return {{.low = limit.start, .high = limit.stop}};
+  }
+  double const unit = limit.from == "width" ? width : 1;
+  std::vector<Window> out;
+  if(limit.side != "upper") {
+    out.push_back({.low = centre - (limit.stop * unit), .high = centre - (limit.start * unit)});
+  }
+  if(limit.side != "lower") {
+    out.push_back({.low = centre + (limit.start * unit), .high = centre + (limit.stop * unit)});
+  }
+  // From the carrier itself both sides are one window.
+  if(out.size() == 2 && limit.start == 0) {
+    return {{.low = out[0].low, .high = out[1].high}};
+  }
+  return out;
+}
+
+std::vector<Interval> reads_window(MeasurementSpec const &spec, MeasurementInput const & /*input*/) { return {window_of(spec)}; }
+
+std::vector<Interval> reads_aclr(MeasurementSpec const &spec, MeasurementInput const & /*input*/) {
+  Interval const main = window_of(spec);
+  std::vector<Interval> out{main};
+  double const centre = (main.from + main.to) / 2;
+  for(auto const &band : spec.fields.value("adjacent", nlohmann::json::array())) {
+    double const offset = band.value("offset", 0.0);
+    double const bandwidth = band.value("bandwidth", 0.0);
+    out.push_back(around(centre - offset, bandwidth));
+    out.push_back(around(centre + offset, bandwidth));
+  }
+  return out;
+}
+
+std::vector<Interval> reads_cnr(MeasurementSpec const &spec, MeasurementInput const & /*input*/) {
+  Interval const main = window_of(spec);
+  return {main, around(((main.from + main.to) / 2) + number_of_field(spec, "noise_offset"), number_of_field(spec, "noise_bandwidth"))};
+}
+
+std::vector<Interval> reads_gate(MeasurementSpec const &spec, MeasurementInput const &input) {
+  return {{.from = optional_field(spec, "gate_start").value_or(input.prepared.x_min),
+           .to = optional_field(spec, "gate_stop").value_or(input.prepared.x_max)}};
+}
+
+void run_channel_power(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInput const &input) {
+  Prepared const &prepared = input.prepared;
+  Interval const window = window_of(spec);
+  out.art.bands.push_back(window);
+  Band const band = band_of(prepared, window.from, window.to);
   if(band.count == 0) {
     out.warnings.emplace_back("no points in the window");
     return;
   }
   out.value = from_power(band.power, prepared.scale);
   // A density over the whole window would count what was not swept as silent.
-  if(window_covered(out, prepared, spec) && spec.stop > spec.start) {
-    out.density = (10.0 * std::log10(band.power)) - (10.0 * std::log10(spec.stop - spec.start));
+  bool const whole = window_covered(out, prepared, window);
+  if(whole && window.to > window.from) {
+    row_of(out, "density").value = (10.0 * std::log10(band.power)) - (10.0 * std::log10(window.to - window.from));
+  }
+  if(auto const limit = optional_field(spec, "limit"); limit.has_value()) {
+    Row &row = row_of(out, "limit");
+    row.value = out.value;
+    row.limit = limit;
+    row.margin = to_db(*limit, prepared.scale) - to_db(*out.value, prepared.scale);
+    row.partial = !whole;
   }
 }
 
-void run_aclr(MeasurementResult &out, Prepared const &prepared, MeasurementSpec const &spec) {
-  Band const main = band_of(prepared, spec.start, spec.stop);
+void run_aclr(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInput const &input) {
+  Prepared const &prepared = input.prepared;
+  Interval const window = window_of(spec);
+  nlohmann::json const bands = spec.fields.value("adjacent", nlohmann::json::array());
+  out.unit = "dBc";
+  out.art.bands.push_back(window);
+  double const centre = (window.from + window.to) / 2;
+  for(auto const &band_spec : bands) {
+    double const offset = band_spec.value("offset", 0.0);
+    double const bandwidth = band_spec.value("bandwidth", 0.0);
+    out.art.bands.push_back(around(centre - offset, bandwidth));
+    out.art.bands.push_back(around(centre + offset, bandwidth));
+  }
+  Band const main = band_of(prepared, window.from, window.to);
   if(main.count == 0) {
     out.warnings.emplace_back("no points in the window");
     return;
   }
-  out.value = from_power(main.power, prepared.scale);
-  window_covered(out, prepared, spec);
-  double const centre = (spec.start + spec.stop) / 2;
+  row_of(out, "channel_power").value = from_power(main.power, prepared.scale);
+  window_covered(out, prepared, window);
   // A band the sweep does not hold as a whole counts as empty.
-  auto const side = [&prepared](double middle, double bandwidth) {
-    double const low = middle - (bandwidth / 2);
-    double const high = middle + (bandwidth / 2);
-    return covers(prepared, low, high) ? band_of(prepared, low, high) : Band{};
-  };
-  for(auto const &[index, band_spec] : enumerate(spec.adjacent)) {
-    AclrBandResult entry{.offset = band_spec.offset, .bandwidth = band_spec.bandwidth};
-    Band const lower = side(centre - band_spec.offset, band_spec.bandwidth);
-    Band const upper = side(centre + band_spec.offset, band_spec.bandwidth);
-    if(lower.count == 0 || upper.count == 0) {
-      out.warnings.emplace_back(std::format("adjacent channel A{} is outside the span", index + 1));
+  auto const side = [&prepared](Interval part) { return covers(prepared, part.from, part.to) ? band_of(prepared, part.from, part.to) : Band{}; };
+  for(std::size_t place = 0; place < bands.size(); ++place) {
+    nlohmann::json const &band_spec = bands[place];
+    double const offset = band_spec.value("offset", 0.0);
+    double const bandwidth = band_spec.value("bandwidth", 0.0);
+    bool const relative = band_spec.value("unit", std::string{"dBc"}) == "dBc";
+    bool outside = false;
+    for(auto const &[name, sign] : {std::pair{"lower", -1.0}, std::pair{"upper", 1.0}}) {
+      Band const part = side(around(centre + (sign * offset), bandwidth));
+      Row &power = row_of(out, std::format("a{}_{}", place + 1, name));
+      Row &ratio = row_of(out, std::format("a{}_{}_rel", place + 1, name));
+      Row &limited = relative ? ratio : power;
+      if(auto const found = band_spec.find("limit"); found != band_spec.end() && found->is_number()) {
+        limited.limit = found->get<double>();
+      }
+      if(part.count == 0) {
+        outside = true;
+        power.reason = "outside the span";
+        ratio.reason = "outside the span";
+        continue;
+      }
+      power.value = from_power(part.power, prepared.scale);
+      ratio.value = 10.0 * std::log10(part.power / main.power);
+      out.value = std::max(out.value.value_or(*ratio.value), *ratio.value);
+      if(limited.limit.has_value()) {
+        limited.margin = relative ? *limited.limit - *ratio.value : to_db(*limited.limit, prepared.scale) - to_db(*power.value, prepared.scale);
+      }
     }
-    if(lower.count > 0) {
-      entry.lower_power = from_power(lower.power, prepared.scale);
-      entry.lower_ratio = 10.0 * std::log10(lower.power / main.power);
+    if(outside) {
+      out.warnings.emplace_back(std::format("adjacent channel A{} is outside the span", place + 1));
     }
-    if(upper.count > 0) {
-      entry.upper_power = from_power(upper.power, prepared.scale);
-      entry.upper_ratio = 10.0 * std::log10(upper.power / main.power);
-    }
-    out.adjacent.push_back(entry); // trivially copyable, no move
   }
 }
 
 /** From two running sums, or interpolated from the highest point. */
-void run_obw(MeasurementResult &out, Prepared const &prepared, MeasurementSpec const &spec) {
+void run_obw(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInput const &input) {
+  Prepared const &prepared = input.prepared;
+  out.unit = input.frame.x.unit;
   std::optional<double> lower;
   std::optional<double> upper;
-  if(spec.mode == "db_down") {
+  if(choice_of_field(spec, "mode") == "db_down") {
+    double const down = number_of_field(spec, "db_down");
     std::size_t const peak = highest_of(prepared);
-    double const threshold = prepared.level[peak] - spec.db_down;
+    double const threshold = prepared.level[peak] - down;
     for(std::size_t index = peak; index-- > 0;) {
       if(prepared.level[index] <= threshold) {
         lower = crossing(prepared, index + 1, index, threshold);
@@ -271,14 +326,14 @@ void run_obw(MeasurementResult &out, Prepared const &prepared, MeasurementSpec c
       }
     }
     if(!lower.has_value()) {
-      out.warnings.emplace_back(std::format("the level does not fall {} dB on the lower side", spec.db_down));
+      out.warnings.emplace_back(std::format("the level does not fall {} dB on the lower side", down));
     }
     if(!upper.has_value()) {
-      out.warnings.emplace_back(std::format("the level does not fall {} dB on the upper side", spec.db_down));
+      out.warnings.emplace_back(std::format("the level does not fall {} dB on the upper side", down));
     }
   } else {
     double const total = std::ranges::fold_left(prepared.power, 0.0, std::plus<>());
-    double const share = (100.0 - spec.percent) / 200.0 * total;
+    double const share = (100.0 - number_of_field(spec, "percent")) / 200.0 * total;
     double running = 0;
     for(auto [index, power] : enumerate(prepared.power)) {
       running += power;
@@ -299,32 +354,45 @@ void run_obw(MeasurementResult &out, Prepared const &prepared, MeasurementSpec c
   if(!lower.has_value() || !upper.has_value()) {
     return;
   }
-  out.value = upper.value() - lower.value();
-  out.lower = lower;
-  out.upper = upper;
-  out.centre = (lower.value() + upper.value()) / 2;
-  out.offset = out.centre.value() - ((prepared.x_min + prepared.x_max) / 2);
+  double const width = upper.value() - lower.value();
+  double const centre = (lower.value() + upper.value()) / 2;
+  out.value = width;
+  row_of(out, "lower").value = lower;
+  row_of(out, "upper").value = upper;
+  row_of(out, "centre").value = centre;
+  row_of(out, "offset").value = centre - ((prepared.x_min + prepared.x_max) / 2);
+  out.art.lines = {*lower, *upper};
+  if(auto const limit = optional_field(spec, "limit"); limit.has_value()) {
+    Row &row = row_of(out, "limit");
+    row.value = width;
+    row.limit = limit;
+    row.margin = *limit - width;
+    row.hold = spacing_of(prepared);
+  }
 }
 
-void run_cnr(MeasurementResult &out, Prepared const &prepared, Provenance const &prov, TraceMode mode, MeasurementSpec const &spec) {
+void run_cnr(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInput const &input) {
+  Prepared const &prepared = input.prepared;
+  Provenance const &prov = input.prov;
   out.unit = "dB";
-  Band const carrier = band_of(prepared, spec.start, spec.stop);
+  Interval const window = window_of(spec);
+  Interval const noise_window =
+      around(((window.from + window.to) / 2) + number_of_field(spec, "noise_offset"), number_of_field(spec, "noise_bandwidth"));
+  out.art.bands = {window, noise_window};
+  Band const carrier = band_of(prepared, window.from, window.to);
   if(carrier.count == 0) {
     out.warnings.emplace_back("no points in the window");
     return;
   }
-  double const noise_centre = ((spec.start + spec.stop) / 2) + spec.noise_offset;
-  double const noise_low = noise_centre - (spec.noise_bandwidth / 2);
-  double const noise_high = noise_centre + (spec.noise_bandwidth / 2);
-  Band const noise = band_of(prepared, noise_low, noise_high);
-  if(noise.count == 0 || !covers(prepared, noise_low, noise_high)) {
+  Band const noise = band_of(prepared, noise_window.from, noise_window.to);
+  if(noise.count == 0 || !covers(prepared, noise_window.from, noise_window.to)) {
     out.warnings.emplace_back("the noise band is outside the span");
     return;
   }
-  window_covered(out, prepared, spec);
-  out.carrier = from_power(carrier.power, prepared.scale);
-  out.noise = from_power(noise.power, prepared.scale);
-  auto const correction = noise_correction(prov, mode, out.warnings);
+  window_covered(out, prepared, window);
+  row_of(out, "carrier").value = from_power(carrier.power, prepared.scale);
+  row_of(out, "noise").value = from_power(noise.power, prepared.scale);
+  auto const correction = noise_correction(prov, input.mode, out.warnings);
   if(!correction.has_value()) {
     return;
   }
@@ -332,42 +400,48 @@ void run_cnr(MeasurementResult &out, Prepared const &prepared, Provenance const 
   bool const mean_of_samples = prov.detector == "sample" && noise.count > 1;
   double const density =
       (10.0 * std::log10(noise.sum / static_cast<double>(noise.count) / prepared.noise_bandwidth)) + (mean_of_samples ? 0.0 : correction.value());
-  out.density = density;
-  if(spec.stop <= spec.start) {
+  row_of(out, "density").value = density;
+  if(window.to <= window.from) {
     out.warnings.emplace_back("the carrier window holds no bandwidth");
     return;
   }
-  out.cn0 = (10.0 * std::log10(carrier.power)) - density;
-  out.value = out.cn0.value() - (10.0 * std::log10(spec.stop - spec.start));
+  double const cn0 = (10.0 * std::log10(carrier.power)) - density;
+  row_of(out, "cn0").value = cn0;
+  out.value = cn0 - (10.0 * std::log10(window.to - window.from));
 }
 
 /** The receiver's input ends in 50 ohm at room temperature, or what stands before it does. */
-void run_noise_figure(MeasurementResult &out, Prepared const &prepared, Provenance const &prov, TraceMode mode, MeasurementSpec const &spec) {
+void run_noise_figure(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInput const &input) {
   constexpr double thermal_density = -173.975; // kT at 290 K, dBm/Hz
-  if(out.unit != "dBm") {
-    out.unit = "dB";
+  Prepared const &prepared = input.prepared;
+  Provenance const &prov = input.prov;
+  Interval const window = window_of(spec);
+  out.art.bands.push_back(window);
+  bool const in_dbm = out.unit == "dBm";
+  out.unit = "dB";
+  if(!in_dbm) {
     out.warnings.emplace_back("needs a level in dBm");
     return;
   }
-  out.unit = "dB";
-  Band const noise = band_of(prepared, spec.start, spec.stop);
+  Band const noise = band_of(prepared, window.from, window.to);
   if(noise.count == 0) {
     out.warnings.emplace_back("no points in the window");
     return;
   }
-  auto const correction = noise_correction(prov, mode, out.warnings);
+  auto const correction = noise_correction(prov, input.mode, out.warnings);
   if(!correction.has_value()) {
     return;
   }
   bool const mean_of_samples = prov.detector == "sample" && noise.count > 1;
   double const density =
       (10.0 * std::log10(noise.sum / static_cast<double>(noise.count) / prepared.noise_bandwidth)) + (mean_of_samples ? 0.0 : correction.value());
-  out.density = density;
-  double const whole = density - spec.gain - thermal_density;
-  if(!spec.receiver_nf.has_value()) {
+  row_of(out, "density").value = density;
+  double const gain = number_of_field(spec, "gain");
+  double const whole = density - gain - thermal_density;
+  if(auto const receiver = optional_field(spec, "receiver_nf"); !receiver.has_value()) {
     out.value = whole;
   } else {
-    double const factor = std::pow(10, whole / 10) - ((std::pow(10, *spec.receiver_nf / 10) - 1) / std::pow(10, spec.gain / 10));
+    double const factor = std::pow(10, whole / 10) - ((std::pow(10, *receiver / 10) - 1) / std::pow(10, gain / 10));
     if(factor > 0) {
       out.value = 10 * std::log10(factor);
     }
@@ -377,77 +451,86 @@ void run_noise_figure(MeasurementResult &out, Prepared const &prepared, Provenan
   }
 }
 
+namespace {
+
 /** The highest point; the one of the frame before while it is about as high. */
 std::size_t fundamental_of(Prepared const &prepared, MeasurementResult const &previous, double near) {
   std::size_t const highest = highest_of(prepared);
-  if(!previous.value.has_value() || !previous.fundamental_x.has_value()) {
+  Row const *const before = find_row(previous, "f0");
+  if(before == nullptr || !before->value.has_value() || !before->x.has_value()) {
     return highest;
   }
-  auto const held = search_at(prepared, *previous.fundamental_x, near);
+  auto const held = search_at(prepared, *before->x, near);
   return held.has_value() && prepared.level[*held] >= prepared.level[highest] - hold_db ? *held : highest;
 }
 
-void run_harmonics(MeasurementResult &out, Prepared const &prepared, MeasurementSpec const &spec, MeasurementResult const &previous, double near) {
+} // namespace
+
+void run_harmonics(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInput const &input) {
+  Prepared const &prepared = input.prepared;
+  double const window = number_of_field(spec, "window");
+  Row &fundamental_row = row_of(out, "f0");
   std::size_t fundamental_at = 0;
   double fundamental = 0;
-  if(spec.fundamental.has_value()) {
-    fundamental = spec.fundamental.value();
+  if(auto const given = optional_field(spec, "fundamental"); given.has_value()) {
+    fundamental = *given;
+    fundamental_row.x = fundamental;
     if(!in_span(prepared, fundamental)) {
-      out.fundamental_x = fundamental;
       out.warnings.emplace_back("the fundamental is outside span");
       return;
     }
-    auto const found = search_at(prepared, fundamental, spec.window);
+    auto const found = search_at(prepared, fundamental, window);
     if(!found.has_value()) {
-      out.fundamental_x = fundamental;
       out.warnings.emplace_back("the trace has no value at the fundamental");
       return;
     }
     fundamental_at = found.value();
   } else {
-    fundamental_at = fundamental_of(prepared, previous, near);
+    fundamental_at = fundamental_of(prepared, input.previous, near_of(input));
     if(gap_at(prepared, fundamental_at)) {
       out.warnings.emplace_back("the trace has no value at the fundamental");
       return;
     }
     fundamental = prepared.x[fundamental_at];
   }
-  out.fundamental_x = fundamental;
-  out.value = from_db(prepared.level[fundamental_at], prepared.scale);
+  fundamental_row.x = fundamental;
   double const fundamental_level = prepared.level[fundamental_at];
   Noise const noise = noise_of(prepared.level);
-  if(!(fundamental_level > noise.top - (previous.value.has_value() ? hold_db : 0))) {
-    out.value.reset();
+  if(!(fundamental_level > noise.top - (held_value(input.previous, "f0") ? hold_db : 0))) {
     out.warnings.emplace_back("no signal above the noise");
     return;
   }
+  out.value = from_db(fundamental_level, prepared.scale);
+  fundamental_row.value = out.value;
+  out.art.marks.push_back({.x = fundamental, .y = *out.value, .label = "f0"});
   double thd_power = 0;
   bool any = false;
-  for(std::uint32_t n = min_harmonics; n <= spec.count; ++n) {
+  auto const harmonics = static_cast<std::uint32_t>(number_of_field(spec, "count"));
+  for(std::uint32_t n = min_harmonics; n <= harmonics; ++n) {
     double const expected = static_cast<double>(n) * fundamental;
-    HarmonicResult entry{.n = n};
+    std::string const id = std::format("h{}", n);
+    Row &row = row_of(out, id);
     if(!in_span(prepared, expected)) {
-      entry.reason = "outside span";
-      out.harmonics.push_back(std::move(entry));
+      row.reason = "outside span";
       continue;
     }
-    auto const found = search_at(prepared, expected, spec.window);
+    auto const found = search_at(prepared, expected, window);
     if(!found.has_value()) {
-      entry.reason = "no value";
-      out.harmonics.push_back(std::move(entry));
+      row.reason = "no value";
       continue;
     }
     std::size_t const point = found.value();
-    entry.x = prepared.x[point];
-    entry.level = prepared.level[point] - fundamental_level;
-    bool const held =
-        std::ranges::any_of(previous.harmonics, [n](HarmonicResult const &one) { return one.n == n && one.level.has_value() && !one.at_most; });
-    entry.at_most = !resolved(noise, prepared.level[point], held);
-    if(!entry.at_most) {
-      thd_power += std::pow(10.0, entry.level.value() / 10.0);
+    row.x = prepared.x[point];
+    row.value = prepared.level[point] - fundamental_level;
+    Row const *const before = find_row(input.previous, id);
+    bool const held = before != nullptr && before->value.has_value() && before->bound == Bound::none;
+    if(resolved(noise, prepared.level[point], held)) {
+      thd_power += std::pow(10.0, *row.value / 10.0);
+    } else {
+      row.bound = Bound::max;
     }
     any = true;
-    out.harmonics.push_back(std::move(entry));
+    out.art.marks.push_back({.x = *row.x, .y = from_db(prepared.level[point], prepared.scale), .label = std::format("H{}", n)});
   }
   if(!any) {
     out.warnings.emplace_back("no harmonics in the span");
@@ -457,9 +540,11 @@ void run_harmonics(MeasurementResult &out, Prepared const &prepared, Measurement
     out.warnings.emplace_back("the harmonics are in the noise");
     return;
   }
-  out.thd_percent = 100.0 * std::sqrt(thd_power);
-  out.thd_db = 10.0 * std::log10(thd_power);
+  row_of(out, "thd_percent").value = 100.0 * std::sqrt(thd_power);
+  row_of(out, "thd_db").value = 10.0 * std::log10(thd_power);
 }
+
+namespace {
 
 // The level is in the unit's dB scale.
 struct Tone {
@@ -467,43 +552,68 @@ struct Tone {
   double level = 0;
 };
 
-/** `tone_level` is the tone's on that side. */
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the two doubles read in that order at both call sites
-void run_toi_side(ToiSide &side, Prepared const &prepared, MeasurementSpec const &spec, Noise const &noise, double expected, double tone_level,
-                  ToiSide const &previous) {
+// What both IM3 sides are read against.
+struct Intermod {
+  MeasurementInput const &input; // NOLINT(cppcoreguidelines-avoid-const-or-ref-data-members): a view for one call
+  Noise noise;
+  double window = 0;
+};
+
+// One IM3 product: "lower" or "upper", where it is expected, and the tone's level on that side.
+struct Side {
+  std::string name;
+  double expected = 0;
+  double tone_level = 0;
+};
+
+void run_toi_side(MeasurementResult &out, Intermod const &intermod, Side const &side) {
+  auto const &[name, expected, tone_level] = side;
+  Prepared const &prepared = intermod.input.prepared;
+  Row &product = row_of(out, "im3_" + name);
+  Row &intercept = row_of(out, "toi_" + name);
+  auto const refuse = [&](char const *why) {
+    product.reason = why;
+    intercept.reason = why;
+  };
   if(!in_span(prepared, expected)) {
-    side.reason = "outside span";
+    refuse("outside span");
     return;
   }
-  auto const found = search_at(prepared, expected, spec.window);
+  auto const found = search_at(prepared, expected, intermod.window);
   if(!found.has_value()) {
-    side.reason = "no value";
+    refuse("no value");
     return;
   }
   std::size_t const point = found.value();
-  side.x = prepared.x[point];
-  side.at_least = !resolved(noise, prepared.level[point], previous.toi.has_value() && !previous.at_least);
+  product.x = prepared.x[point];
+  Row const *const before = find_row(intermod.input.previous, intercept.id);
+  bool const held = before != nullptr && before->value.has_value() && before->bound == Bound::none;
+  bool const bound = !resolved(intermod.noise, prepared.level[point], held);
   // A dip of the noise is no product that low.
-  double const level = side.at_least ? std::max(prepared.level[point], noise.floor) : prepared.level[point];
-  side.power = from_db(level, prepared.scale);
-  side.toi = from_db(tone_level + ((tone_level - level) / 2), prepared.scale);
+  double const level = bound ? std::max(prepared.level[point], intermod.noise.floor) : prepared.level[point];
+  product.value = from_db(level, prepared.scale);
+  product.bound = bound ? Bound::max : Bound::none;
+  intercept.value = from_db(tone_level + ((tone_level - level) / 2), prepared.scale);
+  intercept.bound = bound ? Bound::min : Bound::none;
+  out.art.marks.push_back({.x = *product.x, .y = *product.value, .label = "IM3"});
 }
 
-/** IM3 products at 2f1 − f2 and 2f2 − f1. */
-void run_toi(MeasurementResult &out, Prepared const &prepared, MeasurementSpec const &spec, MeasurementResult const &previous) {
-  Noise const noise = noise_of(prepared.level);
+/** The two tones given, or the two highest peaks; nullopt with the reason in `out`. */
+std::optional<std::array<Tone, 2>> tones_of(MeasurementResult &out, MeasurementSpec const &spec, Prepared const &prepared, double window) {
   std::array<Tone, 2> tones;
-  if(spec.tone1.has_value() && spec.tone2.has_value()) {
-    std::array<double, 2> const given{spec.tone1.value(), spec.tone2.value()};
+  auto const first = optional_field(spec, "tone1");
+  auto const second = optional_field(spec, "tone2");
+  if(first.has_value() && second.has_value()) {
+    std::array<double, 2> const given{*first, *second};
     for(auto [position, frequency] : enumerate(given)) {
       if(!in_span(prepared, frequency)) {
         out.warnings.emplace_back(std::format("the tone at {} is outside span", frequency));
-        return;
+        return std::nullopt;
       }
-      auto const found = search_at(prepared, frequency, spec.window);
+      auto const found = search_at(prepared, frequency, window);
       if(!found.has_value()) {
         out.warnings.emplace_back(std::format("the trace has no value at the tone at {}", frequency));
-        return;
+        return std::nullopt;
       }
       std::size_t const point = found.value();
       tones[static_cast<std::size_t>(position)] = Tone{.x = prepared.x[point], .level = prepared.level[point]};
@@ -512,7 +622,7 @@ void run_toi(MeasurementResult &out, Prepared const &prepared, MeasurementSpec c
     auto const found = peaks_of(prepared.level);
     if(found.size() < 2) {
       out.warnings.emplace_back("fewer than two peaks");
-      return;
+      return std::nullopt;
     }
     std::array<Peak, 2> const top{found[0], found[1]};
     for(auto [position, peak] : enumerate(top)) {
@@ -520,66 +630,95 @@ void run_toi(MeasurementResult &out, Prepared const &prepared, MeasurementSpec c
     }
     std::ranges::sort(tones, {}, &Tone::x); // two equal tones must not swap from frame to frame
   }
-  if(!(std::min(tones[0].level, tones[1].level) > noise.top - (previous.tone1_power.has_value() ? hold_db : 0))) {
+  return tones;
+}
+
+} // namespace
+
+/** IM3 products at 2f1 − f2 and 2f2 − f1. */
+void run_toi(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInput const &input) {
+  Prepared const &prepared = input.prepared;
+  Intermod const intermod{.input = input, .noise = noise_of(prepared.level), .window = number_of_field(spec, "window")};
+  auto const found_tones = tones_of(out, spec, prepared, intermod.window);
+  if(!found_tones.has_value()) {
+    return;
+  }
+  std::array<Tone, 2> const &tones = *found_tones;
+  if(!(std::min(tones[0].level, tones[1].level) > intermod.noise.top - (held_value(input.previous, "tone1") ? hold_db : 0))) {
     out.warnings.emplace_back("no two tones above the noise");
     return;
   }
-  out.tone1_x = tones[0].x;
-  out.tone1_power = from_db(tones[0].level, prepared.scale);
-  out.tone2_x = tones[1].x;
-  out.tone2_power = from_db(tones[1].level, prepared.scale);
+  for(auto const &[position, tone] : enumerate(tones)) {
+    Row &row = row_of(out, std::format("tone{}", position + 1));
+    row.x = tone.x;
+    row.value = from_db(tone.level, prepared.scale);
+    out.art.marks.push_back({.x = tone.x, .y = *row.value, .label = std::format("f{}", position + 1)});
+  }
   Tone const &low = tones[0].x <= tones[1].x ? tones[0] : tones[1];
   Tone const &high = tones[0].x <= tones[1].x ? tones[1] : tones[0];
-  run_toi_side(out.im3_lower, prepared, spec, noise, (2 * low.x) - high.x, low.level, previous.im3_lower);
-  run_toi_side(out.im3_upper, prepared, spec, noise, (2 * high.x) - low.x, high.level, previous.im3_upper);
-  auto const sides_of = [&out](bool bounds) {
+  run_toi_side(out, intermod, {.name = "lower", .expected = (2 * low.x) - high.x, .tone_level = low.level});
+  run_toi_side(out, intermod, {.name = "upper", .expected = (2 * high.x) - low.x, .tone_level = high.level});
+  auto const sides_of = [&out](Bound bound) {
     std::vector<double> found;
-    for(ToiSide const *side : {&out.im3_lower, &out.im3_upper}) {
-      if(side->toi.has_value() && side->at_least == bounds) {
-        found.push_back(side->toi.value());
+    for(auto const *id : {"toi_lower", "toi_upper"}) {
+      Row const &side = row_of(out, id);
+      if(side.value.has_value() && side.bound == bound) {
+        found.push_back(*side.value);
       }
     }
     return found;
   };
-  std::vector<double> sides = sides_of(false);
+  std::vector<double> sides = sides_of(Bound::none);
   if(sides.empty()) {
-    sides = sides_of(true);
-    out.at_least = !sides.empty();
+    sides = sides_of(Bound::min);
+    out.bound = sides.empty() ? Bound::none : Bound::min;
   }
   if(sides.empty()) {
-    bool const outside = out.im3_lower.reason == "outside span" && out.im3_upper.reason == "outside span";
+    bool const outside = row_of(out, "toi_lower").reason == "outside span" && row_of(out, "toi_upper").reason == "outside span";
     out.warnings.emplace_back(outside ? "both IM3 products are outside span" : "both IM3 products have no value");
     return;
   }
   out.value = std::ranges::fold_left(sides, 0.0, std::plus<>()) / static_cast<double>(sides.size());
 }
 
-void run_peak_table(MeasurementResult &out, Prepared const &prepared, MeasurementSpec const &spec, double excursion,
-                    MeasurementResult const &previous, double near) {
-  double const threshold_db = spec.threshold.has_value() ? to_db(spec.threshold.value(), prepared.scale) : noise_of(prepared.level).top;
+void run_peak_table(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInput const &input) {
+  Prepared const &prepared = input.prepared;
+  double const near = near_of(input);
+  auto const given = optional_field(spec, "threshold");
+  double const threshold_db = given.has_value() ? to_db(*given, prepared.scale) : noise_of(prepared.level).top;
   if(std::isfinite(threshold_db)) {
-    out.threshold = from_db(threshold_db, prepared.scale);
+    row_of(out, "threshold").value = from_db(threshold_db, prepared.scale);
+  } else {
+    row_of(out, "threshold").reason = "too few points";
   }
-  std::vector<bool> taken(previous.peaks.size());
+  std::vector<Point> const before = placed_before(input.previous, "p");
+  std::vector<bool> taken(before.size());
+  std::vector<Point> found;
   for(Peak const &peak : peaks_of(prepared.level)) {
     double const at_x = prepared.x[(peak.first + peak.last) / 2];
-    bool const held = take(previous.peaks, taken, at_x, near);
+    bool const held = take(before, taken, at_x, near);
     // A threshold the user gave is kept to; the noise gate and the excursion hold what they let in.
-    double const gate = threshold_db - (held && !spec.threshold.has_value() ? hold_db : 0);
-    if(peak.level >= gate && stands_out(prepared.level, peak, std::max(excursion - (held ? hold_db : 0), 0.0))) {
-      out.peaks.push_back(PeakEntry{.x = at_x, .y = from_db(peak.level, prepared.scale)});
+    double const gate = threshold_db - (held && !given.has_value() ? hold_db : 0);
+    if(peak.level >= gate && stands_out(prepared.level, peak, std::max(input.excursion - (held ? hold_db : 0), 0.0))) {
+      found.push_back({.x = at_x, .y = from_db(peak.level, prepared.scale)});
     }
   }
-  if(out.peaks.empty()) {
+  if(found.empty()) {
     out.warnings.emplace_back("no peaks above the threshold");
     return;
   }
-  out.value = out.peaks.front().y;
-  keep_order(out.peaks, previous.peaks, near, [&prepared](PeakEntry const &entry) { return to_db(entry.y, prepared.scale); });
-  if(out.peaks.size() > spec.peaks) {
-    out.peaks.resize(spec.peaks);
+  out.value = found.front().y;
+  keep_order(found, before, near, [&prepared](Point const &entry) { return to_db(entry.y, prepared.scale); });
+  auto const places = std::min(found.size(), static_cast<std::size_t>(number_of_field(spec, "peaks")));
+  for(std::size_t place = 0; place < places; ++place) {
+    Row &row = row_of(out, std::format("p{}", place + 1));
+    row.x = found[place].x;
+    row.value = found[place].y;
+    out.art.marks.push_back({.x = found[place].x, .y = found[place].y, .label = std::format("P{}", place + 1)});
   }
 }
+
+namespace {
 
 /** With a warning where it is a guess or the points miss signals. */
 void set_noise_bandwidth(MeasurementResult &out, Prepared &prepared, double rbw, std::optional<double> enbw_ratio) {
@@ -593,82 +732,45 @@ void set_noise_bandwidth(MeasurementResult &out, Prepared &prepared, double rbw,
   }
 }
 
-struct Run {
-  TraceMode mode;
-  double excursion;
-  std::string x_unit;
-  MeasurementResult const *previous = nullptr;
-};
-
-void run_measurement(MeasurementResult &out, Prepared const &prepared, Provenance const &prov, MeasurementSpec const &spec, Run const &how) {
-  if(spec.id == "channel_power") {
-    run_channel_power(out, prepared, spec);
-  } else if(spec.id == "aclr") {
-    run_aclr(out, prepared, spec);
-  } else if(spec.id == "obw") {
-    out.unit = how.x_unit;
-    run_obw(out, prepared, spec);
-  } else if(spec.id == "cnr") {
-    run_cnr(out, prepared, prov, how.mode, spec);
-  } else if(spec.id == "noise_figure") {
-    run_noise_figure(out, prepared, prov, how.mode, spec);
-  } else if(spec.id == "harmonics") {
-    run_harmonics(out, prepared, spec, *how.previous, near_of(prepared, prov));
-  } else if(spec.id == "toi") {
-    run_toi(out, prepared, spec, *how.previous);
-  } else if(spec.id == "peak_table") {
-    run_peak_table(out, prepared, spec, how.excursion, *how.previous, near_of(prepared, prov));
-  } else if(spec.id == "burst") {
-    run_burst(out, prepared, prov, spec);
-  } else if(spec.id == "gate") {
-    run_gate(out, prepared, spec);
-  } else if(spec.id == "phase_noise") {
-    run_phase_noise(out, prepared, prov, how.mode, spec, *how.previous);
-  } else if(spec.id == "sem") {
-    run_sem(out, prepared, prov, spec);
-  } else if(spec.id == "spurious") {
-    run_spurious(out, prepared, prov, spec, how.excursion, *how.previous);
-  } else { // am; check() refuses any other id
-    out.unit = "%";
-    run_am(out, prepared);
+/** A power in 50 ohm of a field strength, or a window holding a point without a value. */
+bool refused_for_chain(MeasurementResult &out, Method const &method, MeasurementSpec const &spec, MeasurementInput const &input) {
+  Prepared const &prepared = input.prepared;
+  if(out.unit == "dBµV/m" && method.power_50ohm) {
+    out.warnings.emplace_back("a power in 50 ohm is not defined for a field strength in dBµV/m");
+    return true;
   }
+  if(method.skips_gaps) {
+    if(std::ranges::any_of(prepared.power, [](double power) { return std::isnan(power); })) {
+      out.warnings.emplace_back("points without a value are skipped");
+    }
+    return false;
+  }
+  std::vector<Interval> const read =
+      method.reads == nullptr ? std::vector<Interval>{{.from = prepared.x_min, .to = prepared.x_max}} : method.reads(spec, input);
+  for(std::size_t point = 0; point < prepared.x.size(); ++point) {
+    double const at_x = prepared.x[point];
+    if(gap_at(prepared, point) && std::ranges::any_of(read, [at_x](Interval const &part) { return at_x >= part.from && at_x <= part.to; })) {
+      out.warnings.emplace_back("the trace has points without a value");
+      return true;
+    }
+  }
+  return false;
 }
 
-} // namespace
-
-MeasurementResult evaluate_measurement(device::Frame const &frame, device::Schema const &schema, MeasurementSpec const &spec, TraceMode mode,
-                                       double excursion, MeasurementResult const *previous) {
-  MeasurementResult const none{};
-  MeasurementResult out{.id = spec.id, .value = std::nullopt, .unit = {}, .warnings = {}};
-  if(frame.channels.empty()) {
-    out.warnings.emplace_back("the stream has no channel");
-    return out;
-  }
+/** The first channel as levels and powers, and what the method needs of the frame; false with the reason in `out`. */
+bool prepare(MeasurementResult &out, Method const &method, MeasurementSpec const &spec, device::Schema const &schema, MeasurementInput &input) {
+  device::Frame const &frame = input.frame;
   device::Channel const &channel = frame.channels.front();
-  if(spec.id == "cable_loss") {
-    // The cable loss reads a complex reflection channel, so it runs before the real-channel and power-unit guards.
-    run_cable_loss(out, frame, channel, spec);
-    return out;
-  }
-  if(spec.id == "filter") {
-    run_filter(out, frame, spec);
-    return out;
-  }
-  if(spec.id == "compression") {
-    run_compression(out, frame, spec);
-    return out;
-  }
-  out.unit = channel.unit;
+  Prepared &prepared = input.prepared;
   auto const *values = std::get_if<std::vector<float>>(&channel.data);
   if(values == nullptr) {
     out.warnings.emplace_back("not a real channel");
-    return out;
+    return false;
   }
-  Prepared prepared;
   prepared.scale = scale_of(channel.unit);
   if(prepared.scale == Scale::plain) {
     out.warnings.emplace_back("not a power unit");
-    return out;
+    return false;
   }
   prepared.x = x_values(frame.x, values->size());
   prepared.level.reserve(values->size());
@@ -680,35 +782,124 @@ MeasurementResult evaluate_measurement(device::Frame const &frame, device::Schem
   }
   if(prepared.x.empty()) {
     out.warnings.emplace_back("the channel holds no points");
-    return out;
+    return false;
   }
   auto const [low, high] = std::ranges::minmax(prepared.x);
   prepared.x_min = low;
   prepared.x_max = high;
-  if(refused_for_chain(out, channel.unit, prepared, spec)) {
-    return out;
+  if(refused_for_chain(out, method, spec, input)) {
+    return false;
   }
-  Provenance prov = provenance_inputs(frame, schema);
-  prov.detector = detector_of(frame, schema, channel.id);
-  if(!prov.rbw.has_value()) {
+  input.prov = provenance_inputs(frame, schema);
+  input.prov.detector = detector_of(frame, schema, channel.id);
+  if(!input.prov.rbw.has_value()) {
     out.warnings.emplace_back("no RBW in the provenance");
-    return out;
+    return false;
   }
   // The zero-span measurements read a zero-span frame (x in s), every other one a spectrum.
-  if(spec.id == "burst" || spec.id == "gate" || spec.id == "am") {
-    if(frame.x.unit != "s") {
-      out.warnings.emplace_back("not a zero span");
-      return out;
+  bool const zero_span = method.data == "zero_span";
+  if(zero_span != (frame.x.unit == "s")) {
+    out.warnings.emplace_back(zero_span ? "not a zero span" : "not a spectrum");
+    return false;
+  }
+  if(method.noise_bandwidth) {
+    set_noise_bandwidth(out, prepared, *input.prov.rbw, input.prov.enbw_ratio);
+  }
+  return true;
+}
+
+/** A verdict changes only once the margin is `hold` past the limit, so that a level at the limit does not flicker. */
+void judge(Row &row, Row const *before) {
+  if(!row.margin.has_value()) {
+    return;
+  }
+  double threshold = 0;
+  if(before != nullptr && before->passed.has_value()) {
+    threshold = *before->passed ? -row.hold : row.hold;
+  }
+  bool const passed = *row.margin >= threshold;
+  // A bound, or a part that was not seen, decides one way only.
+  bool const open = passed ? row.bound == Bound::min || row.partial : row.bound == Bound::max;
+  row.passed = open ? std::nullopt : std::optional{passed};
+}
+
+/** False with any failure, true when everything judged passes, none otherwise. */
+std::optional<bool> overall(std::vector<Row> const &rows) {
+  bool judged = false;
+  bool open = false;
+  for(Row const &row : rows) {
+    if(!row.limit.has_value() && !row.margin.has_value() && !row.passed.has_value()) {
+      continue;
     }
-  } else if(frame.x.unit == "s") {
-    out.warnings.emplace_back("not a spectrum");
+    if(row.passed == false) {
+      return false;
+    }
+    judged = true;
+    open = open || !row.passed.has_value();
+  }
+  return judged && !open ? std::optional{true} : std::nullopt;
+}
+
+/** Units filled in, verdicts judged, and a reason wherever there is no value. */
+void finish(MeasurementResult &out, std::string const &channel_unit, std::string const &x_unit, MeasurementResult const &previous) {
+  std::string said;
+  for(auto const &warning : out.warnings) {
+    said += (said.empty() ? "" : "; ") + warning;
+  }
+  if(out.value.has_value() && !std::isfinite(*out.value)) {
+    out.value.reset();
+  }
+  if(!out.value.has_value() && out.reason.empty()) {
+    out.reason = said.empty() ? "no value" : said;
+  }
+  for(Row &row : out.rows) {
+    if(row.unit == "level") {
+      row.unit = channel_unit;
+    } else if(row.unit == "x") {
+      row.unit = x_unit;
+    } else if(row.unit == "density") {
+      row.unit = channel_unit + "/Hz";
+    }
+    if(row.x.has_value() && row.x_unit.empty()) {
+      row.x_unit = x_unit;
+    }
+    if(row.value.has_value() && !std::isfinite(*row.value)) {
+      row.value.reset();
+    }
+    judge(row, find_row(previous, row.id));
+    if(!row.value.has_value() && row.reason.empty() && !row.quiet) {
+      row.reason = said.empty() ? "no value" : said;
+    }
+  }
+  out.passed = overall(out.rows);
+}
+
+} // namespace
+
+MeasurementResult evaluate_measurement(device::Frame const &frame, device::Schema const &schema, MeasurementSpec const &spec, TraceMode mode,
+                                       double excursion, MeasurementResult const *previous) {
+  MeasurementResult const none{};
+  MeasurementResult out{.id = spec.id};
+  Method const *const method = method_of(spec.id);
+  if(method == nullptr) {
+    out.reason = "no such measurement";
     return out;
   }
-  if(spec.id == "channel_power" || spec.id == "aclr" || spec.id == "cnr" || spec.id == "noise_figure") {
-    set_noise_bandwidth(out, prepared, *prov.rbw, prov.enbw_ratio);
+  out.label = method->headline;
+  out.rows = method->rows(spec);
+  MeasurementInput input{
+      .frame = frame, .prepared = {}, .prov = {}, .mode = mode, .excursion = excursion, .previous = previous != nullptr ? *previous : none};
+  std::string channel_unit;
+  if(frame.channels.empty()) {
+    out.warnings.emplace_back("the stream has no channel");
+  } else {
+    channel_unit = frame.channels.front().unit;
+    out.unit = channel_unit;
+    if(method->channels || prepare(out, *method, spec, schema, input)) {
+      method->run(out, spec, input);
+    }
   }
-  run_measurement(out, prepared, prov, spec,
-                  {.mode = mode, .excursion = excursion, .x_unit = frame.x.unit, .previous = previous != nullptr ? previous : &none});
+  finish(out, channel_unit, frame.x.unit, input.previous);
   return out;
 }
 

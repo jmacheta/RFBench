@@ -19,4 +19,7 @@ namespace rfbench::server {
 /** Trace modes, marker kinds and measurements. */
 [[nodiscard]] nlohmann::json protocol_names();
 
+/** The answer to `measure.methods`. */
+[[nodiscard]] nlohmann::json methods_json();
+
 } // namespace rfbench::server

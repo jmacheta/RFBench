@@ -12,7 +12,9 @@
 namespace rfbench::measure {
 
 /** −10·log10|S11| dB, half the return loss: the round trip through a cable ended in a short or open loses twice. */
-void run_cable_loss(MeasurementResult &out, device::Frame const &frame, device::Channel const &channel, MeasurementSpec const &spec) {
+void run_cable_loss(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInput const &input) {
+  device::Frame const &frame = input.frame;
+  device::Channel const &channel = frame.channels.front();
   out.unit = "dB";
   auto const *values = std::get_if<std::vector<std::complex<float>>>(&channel.data);
   if(values == nullptr || !is_reflection_id(channel.id)) {
@@ -26,9 +28,14 @@ void run_cable_loss(MeasurementResult &out, device::Frame const &frame, device::
   }
   double const x_min = freqs.front();
   double const x_max = freqs.back();
-  bool const whole_span = spec.start == 0 && spec.stop == 0;
-  double const low = whole_span ? x_min : spec.start;
-  double const high = whole_span ? x_max : spec.stop;
+  double const start = number_of_field(spec, "start");
+  double const stop = number_of_field(spec, "stop");
+  bool const whole_span = start == 0 && stop == 0;
+  double const low = whole_span ? x_min : start;
+  double const high = whole_span ? x_max : stop;
+  if(!whole_span) {
+    out.art.bands.push_back({.from = low, .to = high});
+  }
   if(high < x_min || low > x_max) {
     out.warnings.emplace_back("the window is outside the span");
     return;
@@ -57,10 +64,10 @@ void run_cable_loss(MeasurementResult &out, device::Frame const &frame, device::
   }
   double const mean = sum / static_cast<double>(losses.size());
   out.value = mean;
-  out.start_loss = losses.front();
-  out.stop_loss = losses.back();
-  if(spec.length.has_value() && spec.length.value() > 0) {
-    out.per_metre = mean / spec.length.value();
+  row_of(out, "start_loss").value = losses.front();
+  row_of(out, "stop_loss").value = losses.back();
+  if(auto const length = optional_field(spec, "length"); length.has_value()) {
+    row_of(out, "per_metre").value = mean / *length;
   }
 }
 

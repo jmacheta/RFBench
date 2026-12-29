@@ -16,18 +16,22 @@
 #include <vector>
 
 #include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
 
 #include "rfbench/measure/measure.hpp"
 
 namespace {
 
 using rfbench::device::Frame;
+using rfbench::measure::Bound;
 using rfbench::measure::MeasurementResult;
 using rfbench::measure::MeasurementSpec;
+using rfbench::measure::Method;
 using rfbench::measure::Processor;
 using rfbench::measure::Settings;
 using rfbench::measure::TraceMode;
 namespace device = rfbench::device;
+namespace measure = rfbench::measure;
 
 enum class Domain : std::uint8_t { spectrum, zero_span, s21, s11, power_sweep };
 
@@ -157,24 +161,46 @@ MeasurementResult run(MeasurementSpec const &spec, std::shared_ptr<Frame const> 
 
 double value_of(std::optional<double> const &field) { return field.value_or(std::numeric_limits<double>::quiet_NaN()); }
 
+MeasurementSpec of(std::string const &id, char const *fields = "{}") { return {.id = id, .fields = nlohmann::json::parse(fields)}; }
+
+/** The row of that id; a test fails without one. */
+measure::Row row_of(MeasurementResult const &result, std::string const &id) {
+  auto const found = std::ranges::find(result.rows, id, &measure::Row::id);
+  if(found == result.rows.end()) {
+    ADD_FAILURE() << "no row " << id << " in " << result.id;
+    return {};
+  }
+  return *found;
+}
+
+/** A row's value; "" is the result's own. */
+double number(MeasurementResult const &result, std::string const &id = "") { return value_of(id.empty() ? result.value : row_of(result, id).value); }
+
+std::vector<double> numbers(MeasurementResult const &result, std::vector<std::string> const &ids) {
+  std::vector<double> out(ids.size());
+  std::ranges::transform(ids, out.begin(), [&result](std::string const &id) { return number(result, id); });
+  return out;
+}
+
 // GCC wants an initializer on every member a designated initialization leaves out.
 // NOLINTBEGIN(readability-redundant-member-init)
-struct Row {
+struct Case {
   std::string id;
   Domain domain = Domain::spectrum;
   MeasurementSpec spec = {};
-  Levels levels = {};                                                               // the signal put in: dBm, or |S| in dB
-  std::function<void(MeasurementResult const &)> truth = {};                        // against what follows from `levels`
-  std::function<std::vector<double>(MeasurementResult const &)> levels_out = {};    // levels in the trace's unit
-  std::function<std::vector<double>(MeasurementResult const &)> densities_out = {}; // dB of the unit
-  std::function<std::vector<double>(MeasurementResult const &)> ratios_out = {};    // independent of unit and offset
-  bool linear_units = true;                                                         // works on W and V traces
-  double gap_at = 500;                                                              // a NaN point, x
-  std::string gap_warning = "the trace has points without a value";                 // "" when the point is just skipped
-  std::optional<MeasurementSpec> outside = std::nullopt;                            // a window the sweep does not hold
-  std::string outside_warning = {};                                                 // in a warning or a reason
-  double scatter = 1.5;                                                             // of the value over frames of averaged noise
-  std::vector<double> gates = {};                                                   // strengths that put a signal of the row at a gate
+  Levels levels = {};                                        // the signal put in: dBm, or |S| in dB
+  std::function<void(MeasurementResult const &)> truth = {}; // against what follows from `levels`
+  // Row ids, "" the result's value.
+  std::vector<std::string> levels_out = {};                         // levels in the trace's unit
+  std::vector<std::string> densities_out = {};                      // dB of the unit
+  std::vector<std::string> ratios_out = {};                         // independent of unit and offset
+  bool linear_units = true;                                         // works on W and V traces
+  double gap_at = 500;                                              // a NaN point, x
+  std::string gap_warning = "the trace has points without a value"; // "" when the point is just skipped
+  std::optional<MeasurementSpec> outside = std::nullopt;            // a window the sweep does not hold
+  std::string outside_warning = {};                                 // in a warning or a reason
+  double scatter = 1.5;                                             // of the value over frames of averaged noise
+  std::vector<double> gates = {};                                   // strengths that put a signal of the case at a gate
 };
 // NOLINTEND(readability-redundant-member-init)
 
@@ -203,343 +229,313 @@ double burst_levels(double at_x) {
   return millisecond < 1000 && in_period >= 40 && in_period < 60 ? -20 : -60;
 }
 
-std::vector<Row> rows() {
-  std::vector<Row> out;
-  auto const none = [](MeasurementResult const &) { return std::vector<double>{}; };
-  auto const value = [](MeasurementResult const &result) { return std::vector<double>{value_of(result.value)}; };
-
+std::vector<Case> cases() {
+  std::vector<Case> out;
   // 100 points of -100 dBm in 100 Hz: -100 + 20 dB.
   out.push_back({.id = "channel_power",
-                 .spec = {.id = "channel_power", .start = 99.5, .stop = 199.5},
+                 .spec = of("channel_power", R"({"start":99.5,"stop":199.5})"),
                  .levels = flat(),
                  .truth =
                      [](MeasurementResult const &result) {
-                       EXPECT_NEAR(value_of(result.value), -80, 1e-4); // float levels
-                       EXPECT_NEAR(value_of(result.density), -100, 1e-4);
+                       EXPECT_NEAR(number(result), -80, 1e-4); // float levels
+                       EXPECT_NEAR(number(result, "density"), -100, 1e-4);
                      },
-                 .levels_out = value,
-                 .densities_out = [](MeasurementResult const &result) { return std::vector<double>{value_of(result.density)}; },
-                 .ratios_out = none,
+                 .levels_out = {""},
+                 .densities_out = {"density"},
                  .gap_at = 150,
-                 .outside = MeasurementSpec{.id = "channel_power", .start = -200, .stop = 100},
+                 .outside = of("channel_power", R"({"start":-200,"stop":100})"),
                  .outside_warning = "the window is partly outside the span"});
 
   // The main channel 40 dB above the adjacent ones, 100 Hz each.
   out.push_back({.id = "aclr",
-                 .spec = {.id = "aclr", .start = 399.5, .stop = 499.5, .adjacent = {{.offset = 200, .bandwidth = 100}}},
+                 .spec = of("aclr", R"({"start":399.5,"stop":499.5,"adjacent":[{"offset":200,"bandwidth":100}]})"),
                  .levels = block(399.6, 499.4, -60, floor_dbm),
                  .truth =
                      [](MeasurementResult const &result) {
-                       EXPECT_NEAR(value_of(result.value), -40, 1e-4);
-                       ASSERT_EQ(result.adjacent.size(), 1U);
-                       EXPECT_NEAR(value_of(result.adjacent[0].lower_power), -80, 1e-4);
-                       EXPECT_NEAR(value_of(result.adjacent[0].upper_power), -80, 1e-4);
-                       EXPECT_NEAR(value_of(result.adjacent[0].lower_ratio), -40, 1e-4);
-                       EXPECT_NEAR(value_of(result.adjacent[0].upper_ratio), -40, 1e-4);
+                       EXPECT_NEAR(number(result), -40, 1e-4);
+                       EXPECT_NEAR(number(result, "channel_power"), -40, 1e-4);
+                       for(std::string const side : {"a1_lower", "a1_upper"}) {
+                         EXPECT_NEAR(number(result, side), -80, 1e-4);
+                         EXPECT_NEAR(number(result, side + "_rel"), -40, 1e-4);
+                       }
                      },
-                 .levels_out =
-                     [](MeasurementResult const &result) {
-                       return std::vector<double>{value_of(result.value), value_of(result.adjacent.at(0).lower_power),
-                                                  value_of(result.adjacent.at(0).upper_power)};
-                     },
-                 .densities_out = none,
-                 .ratios_out =
-                     [](MeasurementResult const &result) {
-                       return std::vector<double>{value_of(result.adjacent.at(0).lower_ratio), value_of(result.adjacent.at(0).upper_ratio)};
-                     },
+                 .levels_out = {"channel_power", "a1_lower", "a1_upper"},
+                 .ratios_out = {"", "a1_lower_rel", "a1_upper_rel"},
                  .gap_at = 250,
-                 .outside = MeasurementSpec{.id = "aclr", .start = 399.5, .stop = 499.5, .adjacent = {{.offset = 600, .bandwidth = 100}}},
+                 .outside = of("aclr", R"({"start":399.5,"stop":499.5,"adjacent":[{"offset":600,"bandwidth":100}]})"),
                  .outside_warning = "adjacent channel A1 is outside the span"});
 
   // 200 points alike, 400-599 Hz: 1.05 % of the power on each side is 2.1 points.
   out.push_back({.id = "obw",
-                 .spec = {.id = "obw", .percent = 97.9},
+                 .spec = of("obw", R"({"percent":97.9})"),
                  .levels = block(400, 599, -20, -200),
                  .truth =
                      [](MeasurementResult const &result) {
-                       EXPECT_DOUBLE_EQ(value_of(result.lower), 402);
-                       EXPECT_DOUBLE_EQ(value_of(result.upper), 597);
-                       EXPECT_DOUBLE_EQ(value_of(result.value), 195);
-                       EXPECT_DOUBLE_EQ(value_of(result.centre), 499.5);
-                       EXPECT_DOUBLE_EQ(value_of(result.offset), -0.5);
+                       EXPECT_DOUBLE_EQ(number(result, "lower"), 402);
+                       EXPECT_DOUBLE_EQ(number(result, "upper"), 597);
+                       EXPECT_DOUBLE_EQ(number(result), 195);
+                       EXPECT_DOUBLE_EQ(number(result, "centre"), 499.5);
+                       EXPECT_DOUBLE_EQ(number(result, "offset"), -0.5);
                      },
-                 .levels_out = none,
-                 .densities_out = none,
-                 .ratios_out =
-                     [](MeasurementResult const &result) {
-                       return std::vector<double>{value_of(result.value), value_of(result.lower), value_of(result.upper)};
-                     },
+                 .ratios_out = {"", "lower", "upper"},
                  .scatter = 5}); // Hz, noise only: the edges of 98 % of the noise
 
   // A -30 dBm carrier in 1 Hz over -100 dBm/Hz: C/N0 = C/N = 70 dB.
   out.push_back({.id = "cnr",
-                 .spec = {.id = "cnr", .start = 499.5, .stop = 500.5, .noise_offset = 200, .noise_bandwidth = 100},
+                 .spec = of("cnr", R"({"start":499.5,"stop":500.5,"noise_offset":200,"noise_bandwidth":100})"),
                  .levels = tones({{500, -30}}),
                  .truth =
                      [](MeasurementResult const &result) {
-                       EXPECT_NEAR(value_of(result.value), 70, 1e-4);
-                       EXPECT_NEAR(value_of(result.cn0), 70, 1e-4);
-                       EXPECT_NEAR(value_of(result.carrier), -30, 1e-4);
-                       EXPECT_NEAR(value_of(result.density), -100, 1e-4);
+                       EXPECT_NEAR(number(result), 70, 1e-4);
+                       EXPECT_NEAR(number(result, "cn0"), 70, 1e-4);
+                       EXPECT_NEAR(number(result, "carrier"), -30, 1e-4);
+                       EXPECT_NEAR(number(result, "density"), -100, 1e-4);
+                       EXPECT_NEAR(number(result, "noise"), -100 + (10 * std::log10(101.0)), 1e-4); // 101 points of -100 dBm
                      },
-                 .levels_out = [](MeasurementResult const &result) { return std::vector<double>{value_of(result.carrier), value_of(result.noise)}; },
-                 .densities_out = [](MeasurementResult const &result) { return std::vector<double>{value_of(result.density)}; },
-                 .ratios_out = [](MeasurementResult const &result) { return std::vector<double>{value_of(result.value), value_of(result.cn0)}; },
+                 .levels_out = {"carrier", "noise"},
+                 .densities_out = {"density"},
+                 .ratios_out = {"", "cn0"},
                  .gap_at = 700,
-                 .outside = MeasurementSpec{.id = "cnr", .start = 499.5, .stop = 500.5, .noise_offset = 600, .noise_bandwidth = 100},
+                 .outside = of("cnr", R"({"start":499.5,"stop":500.5,"noise_offset":600,"noise_bandwidth":100})"),
                  .outside_warning = "the noise band is outside the span"});
 
   // -153.975 dBm/Hz is 20 dB above 290 K; with 15 dB of gain in front 5 dB are the receiver's.
-  out.push_back(
-      {.id = "noise_figure",
-       .spec = {.id = "noise_figure", .start = 100, .stop = 200, .gain = 15},
-       .levels = [](double) { return -153.975; },
-       .truth =
-           [](MeasurementResult const &result) {
-             EXPECT_NEAR(value_of(result.value), 5, 1e-4);
-             EXPECT_NEAR(value_of(result.density), -153.975, 1e-4);
-           },
-       .levels_out = none,
-       .densities_out = [](MeasurementResult const &result) { return std::vector<double>{value_of(result.density), value_of(result.value)}; },
-       .ratios_out = none,
-       .linear_units = false,
-       .gap_at = 150,
-       .outside = MeasurementSpec{.id = "noise_figure", .start = 2000, .stop = 3000},
-       .outside_warning = "no points in the window"});
+  out.push_back({.id = "noise_figure",
+                 .spec = of("noise_figure", R"({"start":100,"stop":200,"gain":15})"),
+                 .levels = [](double) { return -153.975; },
+                 .truth =
+                     [](MeasurementResult const &result) {
+                       EXPECT_NEAR(number(result), 5, 1e-4);
+                       EXPECT_NEAR(number(result, "density"), -153.975, 1e-4);
+                     },
+                 .densities_out = {"density", ""},
+                 .linear_units = false,
+                 .gap_at = 150,
+                 .outside = of("noise_figure", R"({"start":2000,"stop":3000})"),
+                 .outside_warning = "no points in the window"});
 
   out.push_back({.id = "harmonics",
-                 .spec = {.id = "harmonics", .count = 3},
+                 .spec = of("harmonics", R"({"count":3})"),
                  .levels = tones({{100, -10}, {200, -40}, {300, -50}}),
                  .truth =
                      [](MeasurementResult const &result) {
-                       EXPECT_NEAR(value_of(result.value), -10, 1e-4);
-                       EXPECT_DOUBLE_EQ(value_of(result.fundamental_x), 100);
-                       ASSERT_EQ(result.harmonics.size(), 2U);
-                       EXPECT_NEAR(value_of(result.harmonics[0].level), -30, 1e-4);
-                       EXPECT_NEAR(value_of(result.harmonics[1].level), -40, 1e-4);
-                       EXPECT_FALSE(result.harmonics[0].at_most);
-                       EXPECT_NEAR(value_of(result.thd_percent), 100 * std::sqrt(1.1e-3), 1e-4);
-                       EXPECT_NEAR(value_of(result.thd_db), 10 * std::log10(1.1e-3), 1e-4);
+                       EXPECT_NEAR(number(result), -10, 1e-4);
+                       EXPECT_DOUBLE_EQ(value_of(row_of(result, "f0").x), 100);
+                       EXPECT_DOUBLE_EQ(value_of(row_of(result, "h2").x), 200);
+                       EXPECT_DOUBLE_EQ(value_of(row_of(result, "h3").x), 300);
+                       EXPECT_NEAR(number(result, "h2"), -30, 1e-4);
+                       EXPECT_NEAR(number(result, "h3"), -40, 1e-4);
+                       EXPECT_EQ(row_of(result, "h2").bound, Bound::none);
+                       EXPECT_NEAR(number(result, "thd_percent"), 100 * std::sqrt(1.1e-3), 1e-4);
+                       EXPECT_NEAR(number(result, "thd_db"), 10 * std::log10(1.1e-3), 1e-4);
                      },
-                 .levels_out = value,
-                 .densities_out = none,
-                 .ratios_out =
-                     [](MeasurementResult const &result) {
-                       return std::vector<double>{value_of(result.harmonics.at(0).level), value_of(result.harmonics.at(1).level),
-                                                  value_of(result.thd_db)};
-                     },
+                 .levels_out = {""},
+                 .ratios_out = {"h2", "h3", "thd_db"},
                  .gap_at = 700,
                  .gap_warning = "points without a value are skipped",
-                 .outside = MeasurementSpec{.id = "harmonics", .fundamental = 2000, .count = 3},
+                 .outside = of("harmonics", R"({"fundamental":2000,"count":3})"),
                  .outside_warning = "the fundamental is outside span",
                  .gates = {4, 40, 50}}); // the fundamental, then the harmonics 30 and 40 dB below it
 
   // Tones of -20 dBm, products of -80 dBm: TOI = -20 + 60 / 2.
   out.push_back({.id = "toi",
-                 .spec = {.id = "toi"},
+                 .spec = of("toi"),
                  .levels = tones({{400, -20}, {500, -20}, {300, -80}, {600, -80}}),
                  .truth =
                      [](MeasurementResult const &result) {
-                       EXPECT_NEAR(value_of(result.value), 10, 1e-4);
-                       EXPECT_FALSE(result.at_least);
-                       EXPECT_DOUBLE_EQ(value_of(result.tone1_x), 400);
-                       EXPECT_DOUBLE_EQ(value_of(result.tone2_x), 500);
-                       EXPECT_NEAR(value_of(result.tone1_power), -20, 1e-4);
-                       EXPECT_NEAR(value_of(result.im3_lower.power), -80, 1e-4);
-                       EXPECT_NEAR(value_of(result.im3_lower.toi), 10, 1e-4);
-                       EXPECT_NEAR(value_of(result.im3_upper.toi), 10, 1e-4);
+                       EXPECT_NEAR(number(result), 10, 1e-4);
+                       EXPECT_EQ(result.bound, Bound::none);
+                       EXPECT_DOUBLE_EQ(value_of(row_of(result, "tone1").x), 400);
+                       EXPECT_DOUBLE_EQ(value_of(row_of(result, "tone2").x), 500);
+                       EXPECT_DOUBLE_EQ(value_of(row_of(result, "im3_lower").x), 300);
+                       EXPECT_DOUBLE_EQ(value_of(row_of(result, "im3_upper").x), 600);
+                       EXPECT_NEAR(number(result, "tone1"), -20, 1e-4);
+                       EXPECT_NEAR(number(result, "tone2"), -20, 1e-4);
+                       EXPECT_NEAR(number(result, "im3_lower"), -80, 1e-4);
+                       EXPECT_NEAR(number(result, "toi_lower"), 10, 1e-4);
+                       EXPECT_NEAR(number(result, "toi_upper"), 10, 1e-4);
                      },
-                 .levels_out =
-                     [](MeasurementResult const &result) {
-                       return std::vector<double>{value_of(result.value), value_of(result.tone1_power), value_of(result.tone2_power),
-                                                  value_of(result.im3_lower.power), value_of(result.im3_lower.toi)};
-                     },
-                 .densities_out = none,
-                 .ratios_out = none,
+                 .levels_out = {"", "tone1", "tone2", "im3_lower", "toi_lower"},
                  .gap_at = 700,
                  .gap_warning = "points without a value are skipped",
-                 .outside = MeasurementSpec{.id = "toi", .tone1 = 400, .tone2 = 2000},
+                 .outside = of("toi", R"({"tone1":400,"tone2":2000})"),
                  .outside_warning = "the tone at 2000 is outside span",
                  .gates = {4, 70}}); // the tones, then the products 60 dB below them
 
   out.push_back({.id = "peak_table",
-                 .spec = {.id = "peak_table"},
+                 .spec = of("peak_table"),
                  .levels = tones({{100, -20}, {300, -40}, {500, -30}}),
                  .truth =
                      [](MeasurementResult const &result) {
-                       ASSERT_EQ(result.peaks.size(), 3U);
-                       EXPECT_DOUBLE_EQ(result.peaks[0].x, 100);
-                       EXPECT_DOUBLE_EQ(result.peaks[1].x, 500);
-                       EXPECT_DOUBLE_EQ(result.peaks[2].x, 300);
-                       EXPECT_NEAR(result.peaks[1].y, -30, 1e-4);
-                       EXPECT_NEAR(value_of(result.value), -20, 1e-4);
-                       EXPECT_NEAR(value_of(result.threshold), -100, 1e-4); // a floor without scatter
+                       EXPECT_DOUBLE_EQ(value_of(row_of(result, "p1").x), 100);
+                       EXPECT_DOUBLE_EQ(value_of(row_of(result, "p2").x), 500);
+                       EXPECT_DOUBLE_EQ(value_of(row_of(result, "p3").x), 300);
+                       EXPECT_FALSE(row_of(result, "p4").value.has_value());
+                       EXPECT_NEAR(number(result, "p2"), -30, 1e-4);
+                       EXPECT_NEAR(number(result), -20, 1e-4);
+                       EXPECT_NEAR(number(result, "threshold"), -100, 1e-4); // a floor without scatter
                      },
-                 .levels_out =
-                     [](MeasurementResult const &result) {
-                       return std::vector<double>{value_of(result.value), result.peaks.at(0).y, result.peaks.at(2).y, value_of(result.threshold)};
-                     },
-                 .densities_out = none,
-                 .ratios_out = none,
+                 .levels_out = {"", "p1", "p3", "threshold"},
                  .gap_at = 700,
                  .gap_warning = "points without a value are skipped",
                  .gates = {4, 14, 24}});
 
   // 20 ms on every 100 ms; the threshold 3 dB below the peak is half its power, halfway between two samples.
-  out.push_back(
-      {.id = "burst",
-       .domain = Domain::zero_span,
-       .spec = {.id = "burst"},
-       .levels = burst_levels,
-       .truth =
-           [](MeasurementResult const &result) {
-             EXPECT_NEAR(value_of(result.value), -20, 1e-4);
-             EXPECT_NEAR(value_of(result.off_level), -60, 0.05); // the edges' samples
-             EXPECT_NEAR(value_of(result.period), 0.1, 1e-9);
-             EXPECT_NEAR(value_of(result.width), 0.02, 1e-5);
-             EXPECT_NEAR(value_of(result.duty_cycle), 20, 0.01);
-             EXPECT_NEAR(value_of(result.rise_time), 0.0008, 1e-6); // 10-90 % of one sample's step
-             EXPECT_NEAR(value_of(result.fall_time), 0.0008, 1e-6);
-             EXPECT_EQ(result.on_periods.size(), 10U);
-           },
-       .levels_out = [](MeasurementResult const &result) { return std::vector<double>{value_of(result.value), value_of(result.off_level)}; },
-       .densities_out = none,
-       .ratios_out =
-           [](MeasurementResult const &result) {
-             return std::vector<double>{value_of(result.width), value_of(result.period), value_of(result.duty_cycle)};
-           },
-       .gap_at = 0.5});
+  out.push_back({.id = "burst",
+                 .domain = Domain::zero_span,
+                 .spec = of("burst"),
+                 .levels = burst_levels,
+                 .truth =
+                     [](MeasurementResult const &result) {
+                       EXPECT_NEAR(number(result), -20, 1e-4);
+                       EXPECT_NEAR(number(result, "threshold"), -23, 1e-4);
+                       EXPECT_NEAR(number(result, "off_level"), -60, 0.05); // the edges' samples
+                       EXPECT_NEAR(number(result, "period"), 0.1, 1e-9);
+                       EXPECT_NEAR(number(result, "frequency"), 10, 1e-6);
+                       EXPECT_NEAR(number(result, "width"), 0.02, 1e-5);
+                       EXPECT_NEAR(number(result, "duty_cycle"), 20, 0.01);
+                       EXPECT_NEAR(number(result, "rise"), 0.0008, 1e-6); // 10-90 % of one sample's step
+                       EXPECT_NEAR(number(result, "fall"), 0.0008, 1e-6);
+                       EXPECT_EQ(result.art.bands.size(), 10U); // the on periods
+                     },
+                 .levels_out = {"", "off_level", "threshold"},
+                 .ratios_out = {"width", "period", "duty_cycle", "rise", "fall", "frequency"},
+                 .gap_at = 0.5});
 
-  out.push_back(
-      {.id = "gate",
-       .domain = Domain::zero_span,
-       .spec = {.id = "gate", .gate_start = 0.0395, .gate_stop = 0.0595},
-       .levels = burst_levels,
-       .truth =
-           [](MeasurementResult const &result) {
-             EXPECT_NEAR(value_of(result.value), -20, 1e-4);
-             EXPECT_NEAR(value_of(result.peak), -20, 1e-4);
-             EXPECT_NEAR(value_of(result.min), -20, 1e-4);
-           },
-       .levels_out =
-           [](MeasurementResult const &result) { return std::vector<double>{value_of(result.value), value_of(result.peak), value_of(result.min)}; },
-       .densities_out = none,
-       .ratios_out = none,
-       .gap_at = 0.05,
-       .outside = MeasurementSpec{.id = "gate", .gate_start = 2, .gate_stop = 3},
-       .outside_warning = "no points in the gate"});
+  out.push_back({.id = "gate",
+                 .domain = Domain::zero_span,
+                 .spec = of("gate", R"({"gate_start":0.0395,"gate_stop":0.0595})"),
+                 .levels = burst_levels,
+                 .truth =
+                     [](MeasurementResult const &result) {
+                       EXPECT_NEAR(number(result), -20, 1e-4);
+                       EXPECT_NEAR(number(result, "peak"), -20, 1e-4);
+                       EXPECT_NEAR(number(result, "min"), -20, 1e-4);
+                     },
+                 .levels_out = {"", "peak", "min"},
+                 .gap_at = 0.05,
+                 .outside = of("gate", R"({"gate_start":2,"gate_stop":3})"),
+                 .outside_warning = "no points in the gate"});
 
   // The voltage envelope 1 + 0.5 cos at 10 Hz: m = 50 %.
-  out.push_back(
-      {.id = "am",
-       .domain = Domain::zero_span,
-       .spec = {.id = "am"},
-       .levels = [](double at_x) { return -20 + (20 * std::log10(1 + (0.5 * std::cos(2 * std::numbers::pi * 10 * at_x)))); },
-       .truth =
-           [](MeasurementResult const &result) {
-             EXPECT_NEAR(value_of(result.value), 50, 1e-3);
-             EXPECT_NEAR(value_of(result.frequency), 10, 1e-3);
-             EXPECT_NEAR(value_of(result.vmax), -20 + (20 * std::log10(1.5)), 1e-4);
-             EXPECT_NEAR(value_of(result.vmin), -20 + (20 * std::log10(0.5)), 1e-4);
-           },
-       .levels_out = [](MeasurementResult const &result) { return std::vector<double>{value_of(result.vmax), value_of(result.vmin)}; },
-       .densities_out = none,
-       .ratios_out = [](MeasurementResult const &result) { return std::vector<double>{value_of(result.value), value_of(result.frequency)}; },
-       .gap_at = 0.5,
-       .scatter = 5}); // %, the extremes of the noise
+  out.push_back({.id = "am",
+                 .domain = Domain::zero_span,
+                 .spec = of("am"),
+                 .levels = [](double at_x) { return -20 + (20 * std::log10(1 + (0.5 * std::cos(2 * std::numbers::pi * 10 * at_x)))); },
+                 .truth =
+                     [](MeasurementResult const &result) {
+                       EXPECT_NEAR(number(result), 50, 1e-3);
+                       EXPECT_NEAR(number(result, "frequency"), 10, 1e-3);
+                       EXPECT_NEAR(number(result, "vmax"), -20 + (20 * std::log10(1.5)), 1e-4);
+                       EXPECT_NEAR(number(result, "vmin"), -20 + (20 * std::log10(0.5)), 1e-4);
+                     },
+                 .levels_out = {"vmax", "vmin"},
+                 .ratios_out = {"", "frequency"},
+                 .gap_at = 0.5,
+                 .scatter = 5}); // %, the extremes of the noise
 
   // A -10 dBm carrier over a -90 dBm/Hz pedestal 200 Hz each side: L = -80 dBc/Hz.
-  out.push_back(
-      {.id = "phase_noise",
-       .spec = {.id = "phase_noise", .offsets = {10, 100}},
-       .levels =
-           [](double at_x) {
-             double const offset = std::abs(at_x - 500);
-             if(offset < 0.5) {
-               return -10;
-             }
-             return offset <= 200 ? -90 : -110;
-           },
-       .truth =
-           [](MeasurementResult const &result) {
-             EXPECT_DOUBLE_EQ(value_of(result.fundamental_x), 500);
-             EXPECT_NEAR(value_of(result.carrier), -10, 1e-4);
-             ASSERT_EQ(result.noise_points.size(), 2U);
-             EXPECT_NEAR(value_of(result.noise_points[0].level), -80, 1e-4);
-             EXPECT_NEAR(value_of(result.noise_points[1].level), -80, 1e-4);
-             EXPECT_FALSE(result.noise_points[0].at_most);
-             EXPECT_NEAR(value_of(result.value), -80, 1e-4);
-           },
-       .levels_out = [](MeasurementResult const &result) { return std::vector<double>{value_of(result.carrier)}; },
-       .densities_out = none,
-       .ratios_out = [](MeasurementResult const &result) { return std::vector<double>{value_of(result.value), value_of(result.jitter_deg)}; },
-       .gap_at = 700,
-       .outside = MeasurementSpec{.id = "phase_noise", .offsets = {2000}},
-       .outside_warning = "outside span",
-       .scatter = 2});
+  out.push_back({.id = "phase_noise",
+                 .spec = of("phase_noise", R"({"offsets":[{"offset":10},{"offset":100}]})"),
+                 .levels =
+                     [](double at_x) {
+                       double const offset = std::abs(at_x - 500);
+                       if(offset < 0.5) {
+                         return -10;
+                       }
+                       return offset <= 200 ? -90 : -110;
+                     },
+                 .truth =
+                     [](MeasurementResult const &result) {
+                       EXPECT_DOUBLE_EQ(value_of(row_of(result, "carrier").x), 500);
+                       EXPECT_NEAR(number(result, "carrier"), -10, 1e-4);
+                       EXPECT_DOUBLE_EQ(value_of(row_of(result, "offset2").x), 100);
+                       EXPECT_NEAR(number(result, "offset1"), -80, 1e-4);
+                       EXPECT_NEAR(number(result, "offset2"), -80, 1e-4);
+                       EXPECT_EQ(row_of(result, "offset1").bound, Bound::none);
+                       EXPECT_NEAR(number(result), -80, 1e-4);
+                       // Twice the integral of L(f), -80 dBc/Hz to 200 Hz and -100 above, from 3 Hz to the span's edge.
+                       double const radians = std::sqrt(2 * ((197 * 1e-8) + (300 * 1e-10)));
+                       EXPECT_DOUBLE_EQ(number(result, "int_start"), 3);
+                       EXPECT_DOUBLE_EQ(number(result, "int_stop"), 500);
+                       EXPECT_NEAR(number(result, "jitter_deg"), radians * 180 / std::numbers::pi, 2e-3);
+                       EXPECT_NEAR(number(result, "jitter_s"), radians / (2 * std::numbers::pi * 500), 1e-8);
+                       ASSERT_FALSE(result.curve.empty());
+                       for(auto const &point : result.curve) {
+                         if(point.x < 150) {
+                           EXPECT_NEAR(point.y, -80, 1e-4) << point.x;
+                         }
+                       }
+                     },
+                 .levels_out = {"carrier"},
+                 .ratios_out = {"", "jitter_deg"},
+                 .gap_at = 700,
+                 .outside = of("phase_noise", R"({"offsets":[{"offset":2000}]})"),
+                 .outside_warning = "outside span",
+                 .scatter = 2});
 
   // A carrier of 101 points at -30 dBm; the mask at -50 dBc over -100 dBm leaves 100 - 80 + 10 log10(101) dB.
   double const channel = -30 + (10 * std::log10(101.0));
   out.push_back(
       {.id = "sem",
-       .spec = {.id = "sem", .start = 449.5, .stop = 550.5, .segments = {{.start = 100, .stop = 200, .dbc = -50}}},
+       .spec = of("sem", R"({"start":449.5,"stop":550.5,"segments":[{"from":"carrier","start":100,"stop":200,"level":-50,"unit":"dBc"}]})"),
        .levels = block(450, 550, -30, floor_dbm),
        .truth =
            [channel](MeasurementResult const &result) {
-             EXPECT_NEAR(value_of(result.carrier), channel, 1e-4);
-             ASSERT_EQ(result.segments.size(), 1U);
-             EXPECT_NEAR(value_of(result.segments[0].limit), channel - 50, 1e-4);
-             EXPECT_NEAR(value_of(result.segments[0].level), floor_dbm, 1e-4);
-             EXPECT_NEAR(value_of(result.value), channel - 50 - floor_dbm, 1e-4);
+             EXPECT_NEAR(number(result, "reference"), channel, 1e-4);
+             EXPECT_NEAR(value_of(row_of(result, "segment1").limit), channel - 50, 1e-4);
+             EXPECT_NEAR(number(result, "segment1"), floor_dbm, 1e-4);
+             // Both sides alike: the first point from the lower side.
+             EXPECT_DOUBLE_EQ(value_of(row_of(result, "segment1").x), 300);
+             EXPECT_DOUBLE_EQ(value_of(row_of(result, "reference").x), 500);
+             EXPECT_NEAR(number(result), channel - 50 - floor_dbm, 1e-4);
              EXPECT_TRUE(result.passed.value_or(false));
            },
-       .levels_out =
-           [](MeasurementResult const &result) { return std::vector<double>{value_of(result.carrier), value_of(result.segments.at(0).level)}; },
-       .densities_out = none,
-       .ratios_out = [](MeasurementResult const &result) { return std::vector<double>{value_of(result.value)}; },
+       .levels_out = {"reference", "segment1"},
+       .ratios_out = {""},
        .linear_units = false,
        .gap_at = 700,
-       .outside = MeasurementSpec{.id = "sem", .start = 449.5, .stop = 550.5, .segments = {{.start = 600, .stop = 700, .dbc = -50}}},
+       .outside = of("sem", R"({"start":449.5,"stop":550.5,"segments":[{"from":"carrier","start":600,"stop":700,"level":-50,"unit":"dBc"}]})"),
        .outside_warning = "outside span",
        .scatter = 2});
 
   // A -30 dBm spur at the third harmonic over a -40 dBm limit.
   out.push_back({.id = "spurious",
-                 .spec = {.id = "spurious", .ranges = {{.start = 200, .stop = 400, .limit = -40}}},
+                 .spec = of("spurious", R"({"ranges":[{"start":200,"stop":400,"level":-40}]})"),
                  .levels = tones({{100, -10}, {300, -30}}),
                  .truth =
                      [](MeasurementResult const &result) {
-                       ASSERT_EQ(result.spurs.size(), 1U);
-                       EXPECT_DOUBLE_EQ(result.spurs[0].x, 300);
-                       EXPECT_NEAR(result.spurs[0].level, -30, 1e-4);
-                       EXPECT_NEAR(result.spurs[0].margin, -10, 1e-4);
-                       EXPECT_EQ(result.spurs[0].harmonic, 3U);
+                       EXPECT_DOUBLE_EQ(value_of(row_of(result, "spur1").x), 300);
+                       EXPECT_DOUBLE_EQ(value_of(row_of(result, "carrier").x), 100);
+                       EXPECT_NEAR(number(result, "carrier"), -10, 1e-4);
+                       EXPECT_NEAR(number(result, "spur1"), -30, 1e-4);
+                       EXPECT_NEAR(value_of(row_of(result, "spur1").margin), -10, 1e-4);
+                       EXPECT_NE(row_of(result, "spur1").label.find("H3"), std::string::npos) << row_of(result, "spur1").label;
+                       EXPECT_DOUBLE_EQ(number(result, "found"), 1);
+                       EXPECT_FALSE(row_of(result, "spur2").value.has_value());
+                       EXPECT_NEAR(number(result), -10, 1e-4);
                        EXPECT_FALSE(result.passed.value_or(true));
                      },
-                 .levels_out = [](MeasurementResult const &result) { return std::vector<double>{result.spurs.at(0).level}; },
-                 .densities_out = none,
-                 .ratios_out = none,
+                 .levels_out = {"spur1"},
                  .linear_units = false,
                  .gap_at = 700,
                  .gap_warning = "points without a value are skipped",
-                 .outside = MeasurementSpec{.id = "spurious", .ranges = {{.start = 200, .stop = 4000, .limit = -40}}},
+                 .outside = of("spurious", R"({"ranges":[{"start":200,"stop":4000,"level":-40}]})"),
                  .outside_warning = "range 1 is partly outside span",
                  .gates = {74}}); // the spur at its limit less the margin
 
   // 10 dB of gain up to -10 dBm, then half a dB less per dB: 1 dB down at -8 dBm.
   out.push_back({.id = "compression",
                  .domain = Domain::power_sweep,
-                 .spec = {.id = "compression"},
+                 .spec = of("compression"),
                  .levels = [](double at_x) { return at_x <= -10 ? 10 : 10 - (0.5 * (at_x + 10)); },
                  .truth =
                      [](MeasurementResult const &result) {
-                       EXPECT_NEAR(value_of(result.value), -8, 1e-4);
-                       EXPECT_NEAR(value_of(result.gain), 10, 1e-4);
-                       EXPECT_NEAR(value_of(result.level_out), 1, 1e-4);
+                       EXPECT_NEAR(number(result), -8, 1e-4);
+                       EXPECT_NEAR(number(result, "gain"), 10, 1e-4);
+                       EXPECT_NEAR(number(result, "level_out"), 1, 1e-4);
                      },
-                 .levels_out = none,
-                 .densities_out = none,
-                 .ratios_out = [](MeasurementResult const &result) { return std::vector<double>{value_of(result.value), value_of(result.gain)}; },
+                 .ratios_out = {"", "gain"},
                  .gap_at = -20,
                  .gap_warning = "",
                  .scatter = 0.5});
@@ -547,53 +543,66 @@ std::vector<Row> rows() {
   // 2 dB of loss at 500 Hz, 0.1 dB/Hz down both sides: 3 dB down at 470 and 530 Hz.
   out.push_back({.id = "filter",
                  .domain = Domain::s21,
-                 .spec = {.id = "filter"},
+                 .spec = of("filter"),
                  .levels = [](double at_x) { return -2 - (0.1 * std::abs(at_x - 500)); },
                  .truth =
                      [](MeasurementResult const &result) {
-                       EXPECT_EQ(result.shape, "bandpass");
-                       EXPECT_NEAR(value_of(result.lower), 470, 1e-3);
-                       EXPECT_NEAR(value_of(result.upper), 530, 1e-3);
-                       EXPECT_NEAR(value_of(result.value), 60, 1e-3);
-                       EXPECT_NEAR(value_of(result.centre), 500, 1e-3);
-                       EXPECT_NEAR(value_of(result.loss), 2, 1e-4);
+                       EXPECT_EQ(result.label, "Bandpass bandwidth");
+                       EXPECT_NEAR(number(result, "lower"), 470, 1e-3);
+                       EXPECT_NEAR(number(result, "upper"), 530, 1e-3);
+                       EXPECT_NEAR(number(result), 60, 1e-3);
+                       EXPECT_NEAR(number(result, "centre"), 500, 1e-3);
+                       EXPECT_NEAR(number(result, "quality"), 500.0 / 60, 1e-3);
+                       EXPECT_NEAR(number(result, "loss"), 2, 1e-4);
                      },
-                 .levels_out = none,
-                 .densities_out = none,
-                 .ratios_out = [](MeasurementResult const &result) { return std::vector<double>{value_of(result.value), value_of(result.loss)}; },
+                 .ratios_out = {"", "loss", "quality"},
                  .gap_at = 100,
                  .gap_warning = "",
                  .scatter = 1}); // Hz
 
   // |S11| = -6 dB: 3 dB one way, over 2 m.
-  out.push_back(
-      {.id = "cable_loss",
-       .domain = Domain::s11,
-       .spec = {.id = "cable_loss", .length = 2.0},
-       .levels = [](double) { return -6.0; },
-       .truth =
-           [](MeasurementResult const &result) {
-             EXPECT_NEAR(value_of(result.value), 3, 1e-4);
-             EXPECT_NEAR(value_of(result.start_loss), 3, 1e-4);
-             EXPECT_NEAR(value_of(result.stop_loss), 3, 1e-4);
-             EXPECT_NEAR(value_of(result.per_metre), 1.5, 1e-4);
-           },
-       .levels_out = none,
-       .densities_out = none,
-       .ratios_out = [](MeasurementResult const &result) { return std::vector<double>{value_of(result.value), value_of(result.per_metre)}; },
-       .gap_at = 100,
-       .gap_warning = "",
-       .outside = MeasurementSpec{.id = "cable_loss", .start = 2000, .stop = 3000},
-       .outside_warning = "the window is outside the span",
-       .scatter = 0.5});
+  out.push_back({.id = "cable_loss",
+                 .domain = Domain::s11,
+                 .spec = of("cable_loss", R"({"length":2})"),
+                 .levels = [](double) { return -6.0; },
+                 .truth =
+                     [](MeasurementResult const &result) {
+                       EXPECT_NEAR(number(result), 3, 1e-4);
+                       EXPECT_NEAR(number(result, "start_loss"), 3, 1e-4);
+                       EXPECT_NEAR(number(result, "stop_loss"), 3, 1e-4);
+                       EXPECT_NEAR(number(result, "per_metre"), 1.5, 1e-4);
+                     },
+                 .ratios_out = {"", "per_metre"},
+                 .gap_at = 100,
+                 .gap_warning = "",
+                 .outside = of("cable_loss", R"({"start":2000,"stop":3000})"),
+                 .outside_warning = "the window is outside the span",
+                 .scatter = 0.5});
   return out;
 } // NOLINT(clang-analyzer-cplusplus.NewDeleteLeaks): inside std::function
 
 bool mentions(MeasurementResult const &result, std::string const &text) {
   auto const holds = [&text](std::string const &one) { return one.find(text) != std::string::npos; };
-  return std::ranges::any_of(result.warnings, holds) ||
-         std::ranges::any_of(result.noise_points, [&](auto const &one) { return holds(one.reason); }) ||
-         std::ranges::any_of(result.segments, [&](auto const &one) { return holds(one.reason); });
+  return std::ranges::any_of(result.warnings, holds) || std::ranges::any_of(result.rows, [&](auto const &row) { return holds(row.reason); });
+}
+
+/** Every row the method has for these settings, each with a value, a reason, or a place that may stay empty. */
+void expect_whole(MeasurementResult const &result, MeasurementSpec const &spec) {
+  auto const methods = measure::measurement_methods();
+  auto const method = std::ranges::find(methods, std::string_view{spec.id}, &Method::id);
+  ASSERT_NE(method, methods.end()) << spec.id;
+  std::vector<std::string> wanted;
+  for(auto const &row : method->rows(spec)) {
+    wanted.push_back(row.id);
+  }
+  std::vector<std::string> got;
+  for(auto const &row : result.rows) {
+    got.push_back(row.id);
+    EXPECT_TRUE(row.value.has_value() || !row.reason.empty() || row.quiet) << row.id;
+    EXPECT_TRUE(!row.value.has_value() || std::isfinite(*row.value)) << row.id;
+  }
+  EXPECT_EQ(got, wanted);
+  EXPECT_EQ(result.value.has_value(), result.reason.empty()) << result.reason;
 }
 
 void expect_near(std::vector<double> const &got, std::vector<double> const &wanted, std::function<double(double)> const &convert, char const *what) {
@@ -605,22 +614,27 @@ void expect_near(std::vector<double> const &got, std::vector<double> const &want
 
 TEST(Measurements, EveryMeasurementHasItsRow) {
   std::set<std::string> held;
-  for(Row const &row : rows()) {
-    held.insert(row.id);
+  for(Case const &one : cases()) {
+    held.insert(one.id);
   }
-  std::set<std::string> const all{rfbench::measure::measurement_ids.begin(), rfbench::measure::measurement_ids.end()};
+  std::set<std::string> all;
+  for(Method const &method : measure::measurement_methods()) {
+    all.insert(std::string{method.id});
+  }
   EXPECT_EQ(held, all);
 }
 
 TEST(Measurements, ReadTheSignalThatWasPutIn) {
-  for(Row const &row : rows()) {
+  for(Case const &row : cases()) {
     SCOPED_TRACE(row.id);
-    row.truth(run(row.spec, clean_frame(row.domain, row.levels)));
+    auto const result = run(row.spec, clean_frame(row.domain, row.levels));
+    expect_whole(result, row.spec);
+    row.truth(result);
   }
 }
 
 TEST(Measurements, ReadTheSameInWattsAndVolts) {
-  for(Row const &row : rows()) {
+  for(Case const &row : cases()) {
     if(is_vna(row.domain)) {
       continue;
     }
@@ -634,15 +648,16 @@ TEST(Measurements, ReadTheSameInWattsAndVolts) {
         EXPECT_FALSE(other.warnings.empty());
         continue;
       }
-      expect_near(row.levels_out(other), row.levels_out(dbm), [&unit](double number) { return as_dbm(number, unit); }, "level");
-      expect_near(row.densities_out(other), row.densities_out(dbm), [&unit](double number) { return number + db_shift(unit); }, "density");
-      expect_near(row.ratios_out(other), row.ratios_out(dbm), [](double number) { return number; }, "ratio");
+      expect_near(numbers(other, row.levels_out), numbers(dbm, row.levels_out), [&unit](double number) { return as_dbm(number, unit); }, "level");
+      expect_near(
+          numbers(other, row.densities_out), numbers(dbm, row.densities_out), [&unit](double number) { return number + db_shift(unit); }, "density");
+      expect_near(numbers(other, row.ratios_out), numbers(dbm, row.ratios_out), [](double number) { return number; }, "ratio");
     }
   }
 }
 
 TEST(Measurements, ALevelOffsetMovesTheLevelsAndNoRatio) {
-  for(Row const &row : rows()) {
+  for(Case const &row : cases()) {
     if(is_vna(row.domain)) {
       continue; // refused on S-parameter streams
     }
@@ -652,14 +667,14 @@ TEST(Measurements, ALevelOffsetMovesTheLevelsAndNoRatio) {
     // A mask relative to the carrier moves with it; a spur's limit does not.
     auto const moved = run(row.spec, input, 20);
     auto const less = [](double number) { return number - 20; };
-    expect_near(row.levels_out(moved), row.levels_out(plain), less, "level");
-    expect_near(row.densities_out(moved), row.densities_out(plain), less, "density");
-    expect_near(row.ratios_out(moved), row.ratios_out(plain), [](double number) { return number; }, "ratio");
+    expect_near(numbers(moved, row.levels_out), numbers(plain, row.levels_out), less, "level");
+    expect_near(numbers(moved, row.densities_out), numbers(plain, row.densities_out), less, "density");
+    expect_near(numbers(moved, row.ratios_out), numbers(plain, row.ratios_out), [](double number) { return number; }, "ratio");
   }
 }
 
 TEST(Measurements, SayWhatAGapDoes) {
-  for(Row const &row : rows()) {
+  for(Case const &row : cases()) {
     SCOPED_TRACE(row.id);
     auto const gapped = [&row](double at_x) {
       auto const [low, high] = axis_of(row.domain);
@@ -667,6 +682,7 @@ TEST(Measurements, SayWhatAGapDoes) {
       return std::abs(at_x - row.gap_at) < step / 2 ? std::numeric_limits<double>::quiet_NaN() : row.levels(at_x);
     };
     auto const result = run(row.spec, clean_frame(row.domain, gapped));
+    expect_whole(result, row.spec);
     if(row.gap_warning.empty()) { // the point is passed over
       EXPECT_TRUE(result.value.has_value());
     } else {
@@ -676,51 +692,38 @@ TEST(Measurements, SayWhatAGapDoes) {
 }
 
 TEST(Measurements, SayWhatLiesOutsideTheSpan) {
-  for(Row const &row : rows()) {
+  for(Case const &row : cases()) {
     if(!row.outside.has_value()) {
       continue;
     }
     SCOPED_TRACE(row.id);
-    EXPECT_TRUE(mentions(run(*row.outside, clean_frame(row.domain, row.levels)), row.outside_warning));
+    auto const result = run(*row.outside, clean_frame(row.domain, row.levels));
+    expect_whole(result, *row.outside);
+    EXPECT_TRUE(mentions(result, row.outside_warning));
   }
 }
 
 // What a user sees appear, vanish or move; no numbers.
 std::string shape_of(MeasurementResult const &result) {
   std::string out = result.value.has_value() ? "value" : "none";
+  auto const flag = [&out](std::optional<bool> const &held) { out += held.has_value() ? std::to_string(static_cast<int>(*held)) : "-"; };
+  out += " " + result.label + std::to_string(static_cast<int>(result.bound));
+  flag(result.passed);
   for(auto const &warning : result.warnings) {
     out += "|" + warning;
   }
-  auto const flag = [&out](char const *name, std::optional<bool> const &held) {
-    out += std::string{" "} + name + "=" + (held.has_value() ? std::to_string(static_cast<int>(*held)) : "-");
-  };
-  flag("at_least", result.at_least);
-  flag("passed", result.passed);
-  flag("jitter_at_most", result.jitter_at_most);
-  flag("thd", result.thd_db.has_value());
-  for(auto const &harmonic : result.harmonics) {
-    flag(("h" + std::to_string(harmonic.n)).c_str(), harmonic.at_most);
-    out += harmonic.reason;
+  for(auto const &row : result.rows) {
+    // In noise alone the highest point, the carrier, may sit at 0 Hz of this axis, where there is no jitter in seconds.
+    if(row.id == "jitter_s") {
+      continue;
+    }
+    out += " " + row.id + (row.value.has_value() ? "+" : "-") + std::to_string(static_cast<int>(row.bound)) + row.reason;
+    flag(row.passed);
+    // Which peak or spur holds the place.
+    if((row.id.starts_with("p") || row.id.starts_with("spur")) && row.x.has_value()) {
+      out += std::to_string(std::lround(*row.x / 4));
+    }
   }
-  for(auto const *side : {&result.im3_lower, &result.im3_upper}) {
-    flag("side", side->at_least);
-    out += side->reason + (side->toi.has_value() ? "+" : "-");
-  }
-  for(auto const &peak : result.peaks) {
-    out += " p" + std::to_string(std::lround(peak.x / 4));
-  }
-  for(auto const &spur : result.spurs) {
-    out += " s" + std::to_string(std::lround(spur.x / 4));
-  }
-  for(auto const &point : result.noise_points) {
-    flag("noise", point.at_most);
-    out += point.reason;
-  }
-  for(auto const &segment : result.segments) {
-    flag("segment", segment.passed);
-    out += segment.reason;
-  }
-  out += result.shape + " bursts=" + std::to_string(result.on_periods.size());
   return out;
 }
 
@@ -728,7 +731,7 @@ std::string shape_of(MeasurementResult const &result) {
  * The row's signal in noise: its strongest point `above` dB over the floor, nullopt: no signal. A VNA row: noise of `above`
  * dB below the response.
  */
-std::shared_ptr<Frame const> noisy(Row const &row, std::vector<double> const &clean, std::optional<double> above, std::mt19937 &rng,
+std::shared_ptr<Frame const> noisy(Case const &row, std::vector<double> const &clean, std::optional<double> above, std::mt19937 &rng,
                                    std::uint64_t sequence) {
   if(is_vna(row.domain)) {
     std::normal_distribution<double> noise(0.0, std::pow(10.0, -above.value_or(60) / 20));
@@ -754,7 +757,7 @@ std::shared_ptr<Frame const> noisy(Row const &row, std::vector<double> const &cl
 TEST(Measurements, HoldStillOnAveragedNoise) {
   constexpr std::uint64_t warmup = 40;
   constexpr std::uint64_t frames = 200;
-  for(Row const &row : rows()) {
+  for(Case const &row : cases()) {
     std::vector<double> const clean = sampled(row.domain, row.levels);
     // No signal, one near the noise gate, one well above it.
     std::vector<std::optional<double>> scenarios =
@@ -814,28 +817,29 @@ TEST(Measurements, HoldStillOnAveragedNoise) {
 
 // Single sweeps of the sample detector, the roughest noise there is, and averaged ones.
 TEST(NoiseGate, NoiseAloneHoldsNoToneHarmonicOrPeak) {
-  Row const silent{.id = "noise", .levels = flat()};
+  Case const silent{.id = "noise", .levels = flat()};
   std::vector<double> const clean = sampled(Domain::spectrum, flat());
   for(std::uint32_t seed = 0; seed < 100; ++seed) {
     std::mt19937 rng(seed);
     auto const input = noisy(silent, clean, std::nullopt, rng, 1);
     SCOPED_TRACE(seed);
-    EXPECT_FALSE(run({.id = "toi"}, input).value.has_value());
-    EXPECT_FALSE(run({.id = "harmonics"}, input).value.has_value());
-    EXPECT_TRUE(run({.id = "peak_table"}, input).peaks.empty());
+    EXPECT_FALSE(run(of("toi"), input).value.has_value());
+    EXPECT_FALSE(run(of("harmonics"), input).value.has_value());
+    EXPECT_FALSE(run(of("peak_table"), input).value.has_value());
   }
 }
 
 TEST(NoiseGate, ProductsInTheNoiseGiveALowerBound) {
-  Row const two{.id = "toi", .levels = tones({{400, -20}, {500, -20}})};
+  Case const two{.id = "toi", .levels = tones({{400, -20}, {500, -20}})};
   std::mt19937 rng(3); // NOLINT(cert-msc32-c,cert-msc51-cpp): a seeded test
-  auto const result = run({.id = "toi"}, noisy(two, sampled(Domain::spectrum, two.levels), 80, rng, 1));
+  auto const result = run(of("toi"), noisy(two, sampled(Domain::spectrum, two.levels), 80, rng, 1));
   ASSERT_TRUE(result.value.has_value());
-  EXPECT_TRUE(result.at_least);
-  EXPECT_TRUE(result.im3_lower.at_least);
-  EXPECT_TRUE(result.im3_upper.at_least);
+  EXPECT_EQ(result.bound, Bound::min);
+  EXPECT_EQ(row_of(result, "im3_lower").bound, Bound::max);
+  EXPECT_EQ(row_of(result, "im3_upper").bound, Bound::max);
+  EXPECT_EQ(row_of(result, "toi_lower").bound, Bound::min);
   // The product reads no lower than the noise floor, -100 - 1.6 dB (the median of the sample detector).
-  EXPECT_GE(value_of(result.im3_lower.power), -102.5);
+  EXPECT_GE(number(result, "im3_lower"), -102.5);
 }
 
 // The median lies on the signal then; the noise is what lies below.
@@ -846,21 +850,21 @@ TEST(NoiseGate, ASignalOverMostOfTheSpanKeepsItsPeaks) {
     }
     return at_x < 600 ? -40.0 : floor_dbm;
   };
-  auto const result = run({.id = "peak_table"}, clean_frame(Domain::spectrum, wide));
-  ASSERT_EQ(result.peaks.size(), 1U);
-  EXPECT_DOUBLE_EQ(result.peaks[0].x, 300);
-  EXPECT_NEAR(value_of(result.threshold), -85, 1e-4);
+  auto const result = run(of("peak_table"), clean_frame(Domain::spectrum, wide));
+  EXPECT_DOUBLE_EQ(value_of(row_of(result, "p1").x), 300);
+  EXPECT_FALSE(row_of(result, "p2").value.has_value());
+  EXPECT_NEAR(number(result, "threshold"), -85, 1e-4);
 }
 
 TEST(NoiseGate, ARowKeepsItsPlaceUntilAnotherIsClearlyHigher) {
   Settings settings;
-  settings.measurement = MeasurementSpec{.id = "peak_table"};
+  settings.measurement = of("peak_table");
   Processor processor{settings};
   std::uint64_t sequence = 0;
   auto const order = [&](double first, double second) {
     std::vector<double> const dbm = sampled(Domain::spectrum, tones({{100, first}, {300, second}}));
     auto const result = processor.process(real_frame(Domain::spectrum, dbm, "dBm", ++sequence), tags(), 1);
-    return std::vector<double>{result->measurement->peaks.at(0).x, result->measurement->peaks.at(1).x};
+    return std::vector<double>{value_of(row_of(*result->measurement, "p1").x), value_of(row_of(*result->measurement, "p2").x)};
   };
   EXPECT_EQ(order(-20, -21), (std::vector<double>{100, 300}));
   EXPECT_EQ(order(-22, -20), (std::vector<double>{100, 300}));
@@ -871,9 +875,211 @@ TEST(NoiseGate, AFewPointsAreNotGated) {
   std::vector<double> const few{-100, -10, -100, -20, -100};
   auto frame = std::make_shared<Frame>(*real_frame(Domain::spectrum, few));
   frame->x.points = device::Grid{.start = 0, .stop = 4, .count = 5};
-  auto const result = run({.id = "peak_table"}, frame);
-  EXPECT_EQ(result.peaks.size(), 2U);
-  EXPECT_FALSE(result.threshold.has_value());
+  auto const result = run(of("peak_table"), frame);
+  EXPECT_TRUE(row_of(result, "p2").value.has_value());
+  EXPECT_FALSE(row_of(result, "p3").value.has_value());
+  EXPECT_EQ(row_of(result, "threshold").reason, "too few points");
+}
+
+TEST(Measurements, ASilentTraceKeepsEveryRowAndSaysWhy) {
+  for(Case const &row : cases()) {
+    SCOPED_TRACE(row.id);
+    expect_whole(run(row.spec, clean_frame(row.domain, flat())), row.spec);
+  }
+}
+
+TEST(Verdict, ChangesOnlyOneDbPastTheLimit) {
+  Settings settings;
+  settings.measurement = of("channel_power", R"({"start":99.5,"stop":199.5,"limit":-80})");
+  Processor processor{settings};
+  std::uint64_t sequence = 0;
+  auto const passed = [&](double above_limit) {
+    auto const dbm = sampled(Domain::spectrum, [above_limit](double) { return floor_dbm + above_limit; });
+    return processor.process(real_frame(Domain::spectrum, dbm, "dBm", ++sequence), tags(), 1)->measurement->passed;
+  };
+  EXPECT_EQ(passed(-2), true);
+  EXPECT_EQ(passed(0.5), true);
+  EXPECT_EQ(passed(1.5), false);
+  EXPECT_EQ(passed(-0.5), false);
+  EXPECT_EQ(passed(-1.5), true);
+}
+
+TEST(Verdict, AnObwChangesOnlyOnePointPastItsLimit) {
+  Settings settings;
+  settings.measurement = of("obw", R"({"mode":"db_down","limit":200})");
+  Processor processor{settings};
+  std::uint64_t sequence = 0;
+  auto const passed = [&](double upto) {
+    auto const dbm = sampled(Domain::spectrum, block(400, upto, -20, -100));
+    return processor.process(real_frame(Domain::spectrum, dbm, "dBm", ++sequence), tags(), 1)->measurement->passed;
+  };
+  // The 3 dB width of a block from 400 to `upto` is upto - 399.9.
+  EXPECT_EQ(passed(598), true);
+  EXPECT_EQ(passed(600), true);  // 0.1 Hz over
+  EXPECT_EQ(passed(601), false); // 1.1 Hz over
+  EXPECT_EQ(passed(599), false); // 0.9 Hz under
+  EXPECT_EQ(passed(598), true);
+}
+
+// A level that sits at its limit on an averaged trace: each frame's margin is on either side of 0.
+TEST(Verdict, HoldsStillForALevelAtTheLimitOfAnAveragedTrace) {
+  struct AtLimit {
+    std::string id;
+    std::string row;   // whose verdict
+    std::string limit; // the settings' pointer to its limit
+    MeasurementSpec spec;
+    Levels levels;
+    Domain domain = Domain::spectrum;
+  };
+  auto const carrier_and_tone = [](double at_x) {
+    if(at_x >= 450 && at_x <= 550) {
+      return -30.0;
+    }
+    return std::abs(at_x - 700) < 0.5 ? -60.0 : floor_dbm;
+  };
+  std::vector<AtLimit> const tried{
+      {"channel_power", "limit", "/limit", of("channel_power", R"({"start":449.5,"stop":550.5,"limit":0})"), block(450, 550, -60, floor_dbm)},
+      {"aclr", "a1_upper_rel", "/adjacent/0/limit",
+       of("aclr", R"({"start":399.5,"stop":499.5,"adjacent":[{"offset":200,"bandwidth":100,"limit":0}]})"), block(399.6, 699.4, -60, floor_dbm)},
+      {"obw", "limit", "/limit", of("obw", R"({"limit":100})"), block(400, 599, -40, -200)},
+      {"sem", "segment1", "/segments/0/level",
+       of("sem", R"({"start":449.5,"stop":550.5,"segments":[{"from":"carrier","start":150,"stop":250,"level":0,"unit":"abs"}]})"), carrier_and_tone},
+      {"spurious", "range1", "/ranges/0/level", of("spurious", R"({"ranges":[{"start":650,"stop":750,"level":-60}]})"),
+       tones({{500, -30}, {700, -60}})},
+      {"phase_noise", "offset1", "/offsets/0/limit", of("phase_noise", R"({"offsets":[{"offset":100,"limit":0}]})"),
+       [](double at_x) { return std::abs(at_x - 500) < 0.5 ? -10.0 : -80.0; }},
+  };
+  for(AtLimit const &one : tried) {
+    SCOPED_TRACE(one.id);
+    Case const signal{.id = one.id, .domain = one.domain, .levels = one.levels};
+    std::vector<double> const clean = sampled(one.domain, one.levels);
+    // The margins and verdicts of 200 averaged frames after 40 to settle.
+    auto const judged = [&](MeasurementSpec const &spec) {
+      std::mt19937 rng(5); // NOLINT(cert-msc32-c,cert-msc51-cpp): a seeded test
+      Settings settings;
+      settings.measurement = spec;
+      settings.traces[0].mode = TraceMode::average;
+      settings.traces[0].count = 10;
+      Processor processor{settings};
+      std::vector<measure::Row> out;
+      for(std::uint64_t sequence = 1; sequence <= 240; ++sequence) {
+        auto const result = processor.process(noisy(signal, clean, 60, rng, sequence), tags(), 1);
+        if(sequence > 40) {
+          out.push_back(row_of(*result->measurement, one.row));
+        }
+      }
+      return out;
+    };
+    // The limit moved to where the mean margin is 0.
+    MeasurementSpec spec = one.spec;
+    auto const pointer = nlohmann::json::json_pointer{one.limit};
+    double mean = 0;
+    auto const first = judged(spec);
+    for(auto const &row : first) {
+      mean += value_of(row.margin) / static_cast<double>(first.size());
+    }
+    spec.fields[pointer] = spec.fields[pointer].get<double>() - mean;
+    std::size_t above = 0;
+    std::size_t changes = 0;
+    std::optional<bool> last;
+    for(auto const &row : judged(spec)) {
+      above += value_of(row.margin) > 0 ? 1U : 0U;
+      ASSERT_TRUE(row.passed.has_value()) << row.reason;
+      changes += last.has_value() && last != row.passed ? 1U : 0U;
+      last = row.passed;
+    }
+    EXPECT_LE(changes, 1U) << "margins above 0: " << above;
+  }
+}
+
+TEST(Limits, AChannelPowerPassesOrFailsByItsLimitInTheTracesUnit) {
+  for(std::string const unit : {"dBm", "W"}) {
+    SCOPED_TRACE(unit);
+    auto const judged = [&unit](double limit_dbm) {
+      auto spec = of("channel_power", R"({"start":99.5,"stop":199.5})");
+      spec.fields["limit"] = in_unit(limit_dbm, unit);
+      return run(spec, clean_frame(Domain::spectrum, flat(), unit));
+    };
+    auto const under = judged(-78);
+    EXPECT_NEAR(value_of(row_of(under, "limit").margin), 2, 1e-4);
+    EXPECT_EQ(under.passed, true);
+    auto const over = judged(-83);
+    EXPECT_NEAR(value_of(row_of(over, "limit").margin), -3, 1e-4);
+    EXPECT_EQ(over.passed, false);
+  }
+  EXPECT_FALSE(run(of("channel_power", R"({"start":99.5,"stop":199.5})"), clean_frame(Domain::spectrum, flat())).passed.has_value());
+  // A window the sweep holds in part can fail, not pass.
+  EXPECT_FALSE(run(of("channel_power", R"({"start":-200,"stop":100,"limit":0})"), clean_frame(Domain::spectrum, flat())).passed.has_value());
+  EXPECT_EQ(run(of("channel_power", R"({"start":-200,"stop":100,"limit":-99})"), clean_frame(Domain::spectrum, flat())).passed, false);
+}
+
+TEST(Limits, AnAdjacentPairHasItsOwnInDbcOrInTheChannelsUnit) {
+  // Both sides 40 dB below the channel, at -80 dBm.
+  auto const judged = [](char const *adjacent) {
+    auto spec = of("aclr", R"({"start":399.5,"stop":499.5})");
+    spec.fields["adjacent"] = nlohmann::json::parse(adjacent);
+    return run(spec, clean_frame(Domain::spectrum, block(399.6, 499.4, -60, floor_dbm)));
+  };
+  auto const relative = judged(R"([{"offset":200,"bandwidth":100,"limit":-30}])");
+  EXPECT_NEAR(value_of(row_of(relative, "a1_lower_rel").margin), 10, 1e-4);
+  EXPECT_FALSE(row_of(relative, "a1_lower").limit.has_value());
+  EXPECT_EQ(relative.passed, true);
+  auto const absolute = judged(R"([{"offset":200,"bandwidth":100,"limit":-90,"unit":"abs"}])");
+  EXPECT_NEAR(value_of(row_of(absolute, "a1_upper").margin), -10, 1e-4);
+  EXPECT_FALSE(row_of(absolute, "a1_upper_rel").limit.has_value());
+  EXPECT_EQ(absolute.passed, false);
+  EXPECT_FALSE(judged(R"([{"offset":200,"bandwidth":100}])").passed.has_value());
+  // The upper channel lies outside the span: the passing lower one decides nothing, a failing one does.
+  EXPECT_FALSE(judged(R"([{"offset":400,"bandwidth":100},{"offset":600,"bandwidth":100,"limit":-30}])").passed.has_value());
+  auto spec = of("aclr", R"({"start":599.5,"stop":699.5,"adjacent":[{"offset":400,"bandwidth":100,"limit":-30}]})");
+  auto const input = clean_frame(Domain::spectrum, block(599.6, 699.4, -60, floor_dbm));
+  EXPECT_FALSE(run(spec, input).passed.has_value());
+  spec.fields["adjacent"][0]["limit"] = -50;
+  EXPECT_EQ(run(spec, input).passed, false);
+}
+
+TEST(Limits, AnObwHasItsOwnInHz) {
+  auto const input = clean_frame(Domain::spectrum, block(400, 599, -20, -200));
+  auto const under = run(of("obw", R"({"percent":97.9,"limit":200})"), input);
+  EXPECT_DOUBLE_EQ(value_of(row_of(under, "limit").margin), 5);
+  EXPECT_EQ(under.passed, true);
+  EXPECT_EQ(run(of("obw", R"({"percent":97.9,"limit":190})"), input).passed, false);
+  EXPECT_FALSE(run(of("obw", R"({"percent":97.9})"), input).passed.has_value());
+}
+
+TEST(Limits, ASegmentInChannelWidthsWithASlope) {
+  // The channel is 200 Hz wide around 500: one to two widths below it are 100...300 Hz, the limit -30 near and -40 far.
+  auto const result = run(of("sem", R"({"start":400,"stop":600,"segments":[
+                               {"from":"width","side":"lower","start":1,"stop":2,"level":-30,"level_stop":-40,"unit":"abs"},
+                               {"from":"zero","start":700,"stop":900,"level":-50,"unit":"abs"}]})"),
+                          clean_frame(Domain::spectrum, tones({{200, -38}, {800, -45}})));
+  EXPECT_DOUBLE_EQ(value_of(row_of(result, "segment1").x), 200);
+  EXPECT_NEAR(value_of(row_of(result, "segment1").limit), -35, 1e-4);
+  EXPECT_NEAR(value_of(row_of(result, "segment1").margin), 3, 1e-4);
+  EXPECT_NEAR(value_of(row_of(result, "segment2").margin), -5, 1e-4);
+  EXPECT_EQ(result.passed, false);
+  ASSERT_EQ(result.art.limits.size(), 2U);
+  EXPECT_DOUBLE_EQ(result.art.limits[0].from, 100);
+  EXPECT_DOUBLE_EQ(result.art.limits[0].to, 300);
+  EXPECT_NEAR(result.art.limits[0].y, -40, 1e-9);
+  EXPECT_NEAR(result.art.limits[0].y2, -30, 1e-9);
+  EXPECT_DOUBLE_EQ(result.art.limits[1].from, 700);
+  EXPECT_DOUBLE_EQ(result.art.limits[1].to, 900);
+}
+
+TEST(Limits, ASpurRangeFromTheCarrierInWidthsInDbcAndPerBandwidth) {
+  // The carrier 0 dBm at 500 Hz. 550...750 Hz at -30 dBc, one to three widths of 100 Hz below it at -20 dBm.
+  auto const result = run(of("spurious", R"({"width":100,"exclude":0,"ranges":[
+                               {"from":"carrier","side":"upper","start":50,"stop":250,"level":-30,"unit":"dBc"},
+                               {"from":"width","side":"lower","start":1,"stop":3,"level":-20},
+                               {"start":850,"stop":950,"level":-50,"bandwidth":3}]})"),
+                          clean_frame(Domain::spectrum, tones({{300, -25}, {500, 0}, {700, -25}, {899, -55}, {900, -55}, {901, -55}})));
+  EXPECT_NEAR(value_of(row_of(result, "range1").margin), -5, 1e-4);
+  EXPECT_DOUBLE_EQ(value_of(row_of(result, "range1").x), 700);
+  EXPECT_NEAR(value_of(row_of(result, "range2").margin), 5, 1e-4);
+  EXPECT_DOUBLE_EQ(value_of(row_of(result, "range2").x), 300);
+  EXPECT_NEAR(value_of(row_of(result, "range3").value), -55 + (10 * std::log10(3.0)), 1e-3);
+  EXPECT_EQ(result.passed, false);
 }
 
 } // namespace

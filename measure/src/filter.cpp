@@ -17,7 +17,9 @@
 
 namespace rfbench::measure {
 
-void run_filter(MeasurementResult &out, device::Frame const &frame, MeasurementSpec const &spec) {
+void run_filter(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInput const &input) {
+  device::Frame const &frame = input.frame;
+  double const down = number_of_field(spec, "db_down");
   out.unit = "Hz";
   constexpr std::array<std::string_view, 2> transmissions{"s21", "s12"};
   auto const channel = std::ranges::find_if(frame.channels, [&](auto const &one) { return std::ranges::contains(transmissions, one.id); });
@@ -46,33 +48,50 @@ void run_filter(MeasurementResult &out, device::Frame const &frame, MeasurementS
     out.warnings.emplace_back("nothing passes");
     return;
   }
-  double const wanted = top->second - spec.db_down;
+  double const wanted = top->second - down;
   auto const low = [&](auto const &point) { return point.second <= wanted; };
   auto const edge = [&](auto const &inside, auto const &outside) {
     double const fall = inside.second - outside.second;
     double const share = std::isfinite(fall) ? (inside.second - wanted) / fall : 0;
     return inside.first + ((outside.first - inside.first) * share);
   };
+  std::optional<double> lower;
+  std::optional<double> upper;
   if(auto const after = std::find_if(top, points.end(), low); after != points.end()) {
-    out.upper = edge(*(after - 1), *after);
+    upper = edge(*(after - 1), *after);
   }
   if(auto const before = std::find_if(std::reverse_iterator{top}, points.rend(), low); before != points.rend()) {
-    out.lower = edge(*(before - 1), *before);
+    lower = edge(*(before - 1), *before);
   }
-  out.loss = -top->second;
-  if(out.lower.has_value() && out.upper.has_value()) {
-    out.shape = "bandpass";
-    out.value = *out.upper - *out.lower;
-    out.centre = (*out.lower + *out.upper) / 2;
-    out.quality = *out.centre / *out.value;
-  } else if(out.upper.has_value()) {
-    out.shape = "lowpass";
-    out.value = out.upper;
-  } else if(out.lower.has_value()) {
-    out.shape = "highpass";
-    out.value = out.lower;
+  row_of(out, "loss").value = -top->second;
+  row_of(out, "lower").value = lower;
+  row_of(out, "upper").value = upper;
+  for(auto const &found : {lower, upper}) {
+    if(found.has_value()) {
+      out.art.lines.push_back(*found);
+    }
+  }
+  if(lower.has_value() && upper.has_value()) {
+    out.label = "Bandpass bandwidth";
+    out.value = *upper - *lower;
+    row_of(out, "centre").value = (*lower + *upper) / 2;
+    row_of(out, "quality").value = (*lower + *upper) / 2 / *out.value;
+    return;
+  }
+  for(auto const *id : {"lower", "upper", "centre", "quality"}) {
+    Row &row = row_of(out, id);
+    if(!row.value.has_value()) {
+      row.reason = "no edge";
+    }
+  }
+  if(upper.has_value()) {
+    out.label = "Lowpass cutoff";
+    out.value = upper;
+  } else if(lower.has_value()) {
+    out.label = "Highpass cutoff";
+    out.value = lower;
   } else {
-    out.warnings.emplace_back(std::format("the level does not fall {:g} dB in the span", spec.db_down));
+    out.warnings.emplace_back(std::format("the level does not fall {:g} dB in the span", down));
   }
 }
 

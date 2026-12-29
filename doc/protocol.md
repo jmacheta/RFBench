@@ -45,7 +45,7 @@ connection; any other before it gets `bad_request`.
 | `device.autoset` | `{"device"}` ([Auto set](#auto-set)) | `{"operation": "<id>"}` |
 | `device.preset` | `{"device"}` ([Preset](#preset)) | `{"operation": "<id>"}` |
 | `operation.cancel` | `{"operation"}` | `{}`; any client may cancel an operation |
-| `spurious.run` | `{"device", "stream", "ranges", "margin", "carrier", "exclude", "peaks"}` ([Spurious runs](#spurious-runs)) | `{"operation": "<id>"}` |
+| `spurious.run` | `{"device", "stream", "ranges", "margin", "carrier", "width", "exclude", "peaks"}` ([Spurious runs](#spurious-runs)) | `{"operation": "<id>"}` |
 | `response.run` | `{"device", "generator", "sweep", "start", "stop", "points", "log", "level_dbm" \| "frequency_hz", "settle_ms"}` ([Response](#response)) | `{"operation": "<id>"}` |
 | `calibration.detect` | `{"device", "ecal", "ports", "stimulus_dbm", "allow_unstable"}` (all but `device` and `ecal` optional; [Calibration](#calibration)) | `{"operation": "<id>"}` |
 | `calibration.run` | as `calibration.detect`, and `"set"` | `{"operation": "<id>"}` |
@@ -68,6 +68,7 @@ connection; any other before it gets `bad_request`.
 | `calibration.kit.list` | `{}` | `{"kits": [<kit>]}` ([Kits](#kits)) |
 | `calibration.kit.save` | `{"kit": <kit>}` | `{}`; a kit of the same name is replaced |
 | `calibration.kit.delete` | `{"name"}` | `{}` |
+| `measure.methods` | `{}` | `{"methods": [...]}`: every measurement and its fields ([Measurements](#measurements)) |
 | `measure.set` | `{"device", "stream", ...settings}` ([Layer 2](#layer-2)) | `{"markers": [...]}`, the effective marker list |
 | `measure.reset` | `{"device", "stream"}` | `{}`; restarts every trace's average or hold |
 | `measure.store` | `{"device", "stream", "trace", "memory"}` | `{"file": <Bytes>}` of the memory ([Memories](#memories)) |
@@ -390,9 +391,10 @@ where the receiver is calibrated. `compression` of a level sweep is `{"db": 1, "
 ## Spurious runs
 
 `spurious.run` searches a swept analyzer for spurs over several ranges, each with its own settings
-([measurement](measurement.md#spurious)). `ranges` holds 1–16 `{"start", "stop", "limit", "rbw"?, "attenuation"?,
-"ref_level"?}`; `margin`, `carrier`, `exclude` and `peaks` are those of the [`spurious`](#measurements) measurement, whose
-`measure.set` ignores the three settings. They are found by the tags `spectrum.rbw`, `spectrum.attenuation` and
+([measurement](measurement.md#spurious)). `ranges` holds 1–16 rows of the
+[`spurious`](measurement.md#measurements) measurement (`{"start", "stop", "level", ..., "rbw"?, "attenuation"?,
+"ref_level"?}`); `margin`, `carrier`, `width`, `exclude` and `peaks` are its fields. `measure.set` ignores the last three
+settings of a range. They are found by the tags `spectrum.rbw`, `spectrum.attenuation` and
 `spectrum.ref_level`. The run sweeps continuously, the device takes no write, action or close (`busy`), and it has its
 former settings back before `operation.done`, also after an error, `operation.cancel` or the client's disconnect (that
 of a lost device excepted; `restore_problem` as for a calibration). An analyzer that answers nothing during a sweep
@@ -400,8 +402,8 @@ ends the one it is in first, so a cancel can take that long.
 
 ```json
 {"method": "spurious.run", "params": {"device": "sim_1", "stream": "spectrum", "margin": 6, "ranges": [
-  {"start": 90e6, "stop": 110e6, "limit": -60, "rbw": 1000},
-  {"start": 150e6, "stop": 250e6, "limit": -40}]}}
+  {"start": 90e6, "stop": 110e6, "level": -60, "rbw": 1000},
+  {"start": 150e6, "stop": 250e6, "level": -40}]}}
 {"event": "operation.done", "params": {"operation": "o1", "result": {
   "passed": false, "unit": "dBm", "carrier": 100e6, "found": 1,
   "ranges": [
@@ -560,29 +562,25 @@ The **chain rule**: on one trace the first marker of the tracking peak chain sta
 
 #### Measurements
 
-`measurement` is `{"id": ..., ...}`; the server computes one ([measurements](measurement.md#measurements)). `start`,
-`stop` are the window's edges in the frame's x unit (missing reads 0; start ≤ stop). A field of the wrong type, an
-unknown id or a value outside its rule is refused.
+`measurement` is `{"id": ..., "fields": {...}}`; the server computes one ([measurements](measurement.md#measurements)).
+An unknown id or field, or a value outside the field's description, is refused by name.
 
-| `id` | Fields |
+`measure.methods` describes them, in the order a UI lists them: `{"methods": [{"id", "label", "group", "data",
+"average", "fields"}]}`. `group` is `measure` or `standards`; `data` lists the streams it works on (`spectrum`,
+`zero_span`, `sparam`, `sparam_power`); `average`: it wants an averaged trace. A field:
+
+| Key | Meaning |
 | --- | --- |
-| `channel_power` | `start`, `stop` |
-| `aclr` | `start`, `stop`, `adjacent`: 1–4 `{"offset", "bandwidth"}` (offset from the main channel's centre to the adjacent's centre, bandwidth > 0) |
-| `obw` | `mode` `percent` (default) or `db_down`; `percent` 0–100 (99); `db_down` > 0 (3) |
-| `cnr` | `start`, `stop`, `noise_offset`, `noise_bandwidth` > 0 (noise band centre offset from the carrier's centre; must not overlap the carrier) |
-| `harmonics` | `fundamental` (absent: highest point), `count` 2–10 (5), `window` ≥ 0 (0: nearest point) |
-| `toi` | `tone1`, `tone2` (both or neither; absent: the two highest peaks), `window` |
-| `peak_table` | `peaks` 1–100 (10), `threshold` (absent: the [noise gate](measurement.md#measurements)) |
-| `burst` | `threshold` (absolute on/off level), else `db` ≥ 0 (3) below the peak |
-| `gate` | `gate_start`, `gate_stop` in s (missing: the whole window) |
-| `am` | none |
-| `noise_figure` | `start`, `stop`, `gain` in dB before the receiver (0), `receiver_nf` in dB, ≥ 0 (absent: no correction) |
-| `compression` | `drop` in dB, > 0 (1) |
-| `filter` | `db_down` in dB, > 0 (3) |
-| `cable_loss` | `start`, `stop`, `length` in m, > 0 (absent: no per-metre result) |
-| `phase_noise` | `carrier` (x, absent: highest point), `offsets` up to 16 above 0 (1k, 10k, 100k, 1M), `offset_limits` (dBc/Hz or null, one per entry of `offsets`; absent: none), `sides` `both` (default) or `better`, `int_start`, `int_stop` (stop above start) |
-| `sem` | `reference` `channel_power` (default) or `peak`; `segments` 1–16 `{"start", "stop", "side", "dbc", "dbm", "ibw"}`: offsets from the window's middle, 0 ≤ start < stop, `side` `both`, `lower`, `upper`, at least one of `dbc`/`dbm`, `ibw` ≥ 0 |
-| `spurious` | `carrier`, `ranges` 1–16 `{"start", "stop", "limit"}` (start < stop), `margin` ≥ 0 dB (6), `exclude` ≥ 0 x each side of the carrier (0), `peaks`, `window` |
+| `id`, `label`, `kind` | `kind`: `number`, `integer`, `choice` or `table` |
+| `unit` | `x` (the frame's x unit), `hz`, `s`, `m`, `percent`, `db`, `level` (the channel's unit) or `""` |
+| `min`, `max`, `above` | the range; `above` is an exclusive minimum |
+| `optional` | may be absent or `null` |
+| `default` | the value used when absent |
+| `default_at`, `default_width` | where a UI starts it: a place in the span (0..1), a share of the span |
+| `when` | `{"field", "value"}`: shown only then |
+| `role` | `window_start`, `window_stop` (the channel window) or `carrier` |
+| `options` | of a `choice`: `[{"value", "label"}]` |
+| `columns`, `min_rows`, `max_rows`, `default` | of a `table`: its fields, its size and its starting rows |
 
 #### Limit lines
 
@@ -739,25 +737,14 @@ unwatch or disconnect. Refusals are `bad_request` with the reason.
   channel, `{"distance", "level_db"}` in dB re full reflection, empty for a transmission); six significant digits.
 - `time_gate` (only when the gate was applied): `{"start", "stop"}` in s; the provenance carries it too, as a
   `time_gate` table with columns `start`, `stop`.
-- `measurement` (when set): `id`, `value` (the headline, absent when the frame gives none), `unit` of it (channel's for
-  a power, the x unit for `obw`, `dB` for `cnr`, `%` for `am`), `warnings` (why no result), and per kind:
+- `measurement` (when set), the same shape for every one:
 
-| Kind | Extra fields (levels in the channel's unit) |
+| Key | Meaning |
 | --- | --- |
-| `channel_power` | `density` (per Hz) |
-| `aclr` | `adjacent`: per pair `offset`, `bandwidth`, `lower_power`, `lower_ratio`, `upper_power`, `upper_ratio` (ratios dBc; absent for a side not wholly in the span) |
-| `obw` | `lower`, `upper`, `centre` (x unit), `offset` (of the centre from the span's centre) |
-| `cnr` | `carrier`, `noise`, `density` (per Hz), `cn0` (dB) |
-| `harmonics` | `fundamental_x`, `harmonics` (`n`, `x`, `level` dBc, `at_most`, `reason` `outside span` or `no value`), `thd_percent`, `thd_db` |
-| `toi` | `tone1_x`, `tone1_power`, `tone2_x`, `tone2_power`, `at_least`, `im3_lower`, `im3_upper` (each `x`, `power`, `toi`, `at_least`, `reason`) |
-| `phase_noise` (`unit` `dBc/Hz`) | `fundamental_x`, `carrier`, `noise_points` (`offset`, `level`, `at_most`, `reason`, `limit`, `margin`, `passed`), `passed`, `worst_margin`, `worst_offset` ([verdict](measurement.md#measurements); `passed` absent: no verdict), `curve` (`x` offset, `y` dBc/Hz), `int_start`, `int_stop`, `jitter_deg`, `jitter_s`, `jitter_at_most` |
-| `sem` (`value` worst margin, dB) | `fundamental_x` (window's middle), `carrier` (reference level), `passed` (absent: no verdict), `segments` (`x`, `level`, `limit`, `margin`, `passed`, `reason`) |
-| `spurious` (`value` worst margin) | `fundamental_x`, `passed`, `found`, `spurs` (`x`, `level`, `limit`, `margin`, `range` from 1, `harmonic`) |
-| `peak_table` | `peaks` (`x`, `y`), `threshold` |
-| `burst` | `threshold`, `off_level`, `rise_time`, `fall_time`, `width`, `period`, `frequency` (need two bursts), `duty_cycle` (%), `on_periods` (`start`, `end` in s), `rise_points`, `fall_points` (`x`, `level` at 10 % and 90 % of the first burst) |
-| `gate` | `peak`, `min` |
-| `am` | `frequency` (Hz), `vmax`, `vmin` |
-| `noise_figure` (`value` in dB) | `density` (dBm per Hz) |
-| `compression` (`value` in dBm at the input) | `gain` (small signal, dB), `level_out` (dBm) |
-| `filter` (`value` in Hz: the bandwidth, or the edge of a lowpass or highpass) | `shape` `bandpass`, `lowpass`, `highpass` or empty, `lower`, `upper`, `centre`, `quality`, `loss` (dB) |
-| `cable_loss` | `start_loss`, `stop_loss` (one-way, dB), `per_metre` (dB/m, only with `length`) |
+| `id`, `label` | the measurement and what the headline is |
+| `value`, `unit`, `bound` | the headline; `bound` `min` (at least) or `max` (at most), else absent; without `value`, `reason` says why |
+| `passed` | the verdict ([verdicts](measurement.md#measurements)); absent: no limit or not decided |
+| `warnings` | texts |
+| `rows` | `id`, `label`, `x`, `x_unit`, `value`, `unit`, `bound`, `limit`, `margin`, `passed`, `reason`; absent keys have nothing |
+| `art` | what to draw over the trace: `bands` (`from`, `to`), `lines` (`x`), `levels` (`y`), `limits` (`from`, `to`, `y`, `y2`), `marks` (`x`, `y`, `label`) |
+| `curve` | `x`, `y`: L(f) of `phase_noise` |

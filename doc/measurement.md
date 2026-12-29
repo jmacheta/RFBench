@@ -387,7 +387,9 @@ all output samples (at most 2^21 per capture), computed only while a client watc
 
 ## Measurements
 
-One measurement per stream (`id` with settings, [protocol](protocol.md#layer-2)). Each reads the processed frame's first
+One measurement per stream (`id` with its fields, [protocol](protocol.md#measurements)). `measure/src/methods.cpp` holds one
+table of them: what each takes (fields with their ranges and defaults), shows (its rows), needs and computes. The settings
+check, `measure.methods` and the web UI's forms read that table; only rules across fields are code. Each reads the processed frame's first
 channel (the lowest non-blank trace) before the math, needs a dB, `W` or `V` unit, and, except `cable_loss`, `filter`
 and `compression`, the provenance's `spectrum.rbw`. `burst`, `gate` and `am` need a zero span (x in s); the others need a spectrum. Their
 envelope is filtered by the RBW and read by the detector, so edges faster than about 1/RBW are not resolved.
@@ -401,22 +403,35 @@ else it is a bound.
 tone's presence, a row of the peak table and of `spurious`, and a row's place, which it loses only to a row over 3 dB
 higher (phase noise bounds: 1 dB). Settings changes and `measure.reset` forget it.
 
+**Rows.** A result has a headline and rows, the same rows in the same order for the same settings. A row without a value
+says why; the empty places of the peak table and of `spurious` are the only ones without a reason.
+
+**Verdicts.** A row with a limit has `margin` = limit − value in dB (`obw`: in x), negative fails. A verdict changes only
+once the margin is 1 dB (`obw`: one point spacing) past the limit the other way, so that a level at its limit on an
+averaged trace does not alternate. A bound, or a part that was not seen whole, decides one way only. The result's
+`passed` is false with any failure, true when every limit passes, else absent. `channel_power` and `obw` take one `limit`,
+`aclr` one per adjacent pair, in dBc or (`unit` `abs`) in the channel's unit.
+
+**Limit** (the segments of `sem`, the ranges of `spurious`): `start`…`stop` counted `from` x itself (`zero`), from the
+`carrier`, or from the carrier in channel widths (`width`); `side` `both`, `lower` or `upper`; `level`, sloped linearly to
+`level_stop`; `unit` `abs` or `dBc`; `bandwidth`, what the level is per (absent: the RBW).
+
 | `id` | Computes |
 | --- | --- |
 | `channel_power` | power over `start`…`stop`: Σp·spacing/(RBW·ENBW), as in every band power here; `density` = level − 10·log10(stop − start) per Hz; a window partly outside the span warns and has none (`aclr`, `cnr`: warn) |
-| `aclr` | main channel `start`…`stop`, up to 4 `adjacent` {`offset` from the main centre, `bandwidth`}; each side's power and ratio in dBc; one not wholly in the span has none and gives a warning; at least one adjacent channel required |
-| `obw` | `percent` (default 99): edges where the sum from each end holds (100 − percent)/2; `db_down` (default 3): edges that far below the peak, interpolated; returns `value`, `lower`, `upper`, `centre`, `offset` |
+| `aclr` | main channel `start`…`stop`, 1–4 `adjacent` {`offset` from the main centre, `bandwidth`}; each side's power and ratio in dBc, the headline the worst ratio; a side not wholly in the span has none and gives a warning |
+| `obw` | `percent` (default 99): edges where the sum from each end holds (100 − percent)/2; `db_down` (default 3): edges that far below the peak, interpolated; headline the width, rows the edges, the centre and its offset from the span's middle |
 | `cnr` | C = carrier power in `start`…`stop`; noise band at centre + `noise_offset`, `noise_bandwidth` wide, not overlapping; N0 by the noise rule; C/N = C − N0 − 10·log10(stop − start), C/N0 = C − N0 |
 | `noise_figure` | the noise density of `start`…`stop` (as for `cnr`) minus `gain` minus -173.975 dBm/Hz (290 K), needs dBm; see [below](#noise-figure) |
-| `harmonics` | fundamental given or the highest point; `count` 2–10 (default 5) searched at n·f0 ±`window`; levels in dBc; `outside span` where not covered; `at_most`: in the noise, not counted in `thd_percent`, `thd_db`; no fundamental above the gate: `no signal above the noise` |
-| `toi` | tones `tone1`, `tone2` or the two highest peaks; IM3 at 2f_lo − f_hi and 2f_hi − f_lo, read ±`window`; per side P + (P − P_IM3)/2, `value` the mean of the measured sides; peaks are ordered by frequency. A product in the noise reads at least the floor and makes its side `at_least`; `value` is `at_least` when no side is measured; no two tones above the gate: `no two tones above the noise` |
-| `peak_table` | maxima above the excursion and `threshold` (absent: the noise gate), by level, first `peaks` (1–100, default 10); the result's `threshold` is the one in use |
-| `burst` | on/off threshold `db` (default 3) below peak or absolute `threshold`, 1 dB hysteresis; burst power (mean linear over on-periods), `off_level`, 10–90 % `rise_time`/`fall_time`, `width`, `period`, `frequency`, `duty_cycle` (need two complete bursts; a burst touching the window edge is excluded), `on_periods`; refused if the burst is not `db` above the off level |
-| `gate` | mean linear power, `peak` and `min` inside `gate_start`…`gate_stop` (default: the window) |
-| `am` | m = (Vmax − Vmin)/(Vmax + Vmin) of the voltage envelope; `frequency` from rising mid-level crossings (hysteresis of a tenth of the span) |
+| `harmonics` | fundamental given or the highest point; `count` 2–10 (default 5) searched at n·f0 ±`window`; levels in dBc; `outside span` where not covered; bound `max`: in the noise, not counted in THD; no fundamental above the gate: `no signal above the noise` |
+| `toi` | tones `tone1`, `tone2` or the two highest peaks; IM3 at 2f_lo − f_hi and 2f_hi − f_lo, read ±`window`; per side P + (P − P_IM3)/2, `value` the mean of the measured sides; peaks are ordered by frequency. A product in the noise reads at least the floor and makes its side a lower bound; the headline is one when no side is measured; no two tones above the gate: `no two tones above the noise` |
+| `peak_table` | maxima above the excursion and `threshold` (absent: the noise gate), by level, first `peaks` (1–100, default 10); the row `threshold` is the one in use |
+| `burst` | on/off threshold `db` (default 3) below peak or absolute `threshold`, 1 dB hysteresis; burst power (mean linear over on-periods), off level, 10–90 % rise and fall, width, period, repetition frequency, duty cycle (the last three need two complete bursts; a burst touching the window edge is excluded); refused if the burst is not `db` above the off level |
+| `gate` | mean linear power, peak and minimum inside `gate_start`…`gate_stop` (default: the window) |
+| `am` | m = (Vmax − Vmin)/(Vmax + Vmin) of the voltage envelope; the frequency from rising mid-level crossings (hysteresis of a tenth of the span) |
 | `compression` | `s21`/`s12` over the power: the input level where the gain is `drop` (1 dB) lower; see [below](#compression) |
-| `filter` | the first of `s21`, `s12` over the frequency: from the highest point outward to the edges `db_down` (3) lower, interpolated; both edges make a bandpass (`value` its bandwidth, `centre`, `quality` = centre / bandwidth), one a lowpass or highpass (`value` the edge); `loss` at the highest point |
-| `cable_loss` | reflection `s11`/`s22` only: one-way loss = −10·log10\|S11\| dB over `start`…`stop` (both 0: all), `start_loss`, `stop_loss`, `per_metre` with `length` |
+| `filter` | the first of `s21`, `s12` over the frequency: from the highest point outward to the edges `db_down` (3) lower, interpolated; both edges make a bandpass (headline its bandwidth, rows centre and Q = centre / bandwidth), one a lowpass or highpass (headline the edge); insertion loss at the highest point |
+| `cable_loss` | reflection `s11`/`s22` only: one-way loss = −10·log10\|S11\| dB over `start`…`stop` (both 0: all), the loss at both ends, per metre with `length` |
 
 CNR's noise level is the power average of the noise band. A window that holds no point gives no result and says so.
 
@@ -426,36 +441,36 @@ Three more work on a spectrum in a dB unit (phase noise: any level unit):
 | --- | --- |
 | `phase_noise` | L(f) in dBc/Hz around `carrier` (or the highest point), refined by a parabola |
 | `sem` | emission mask: per segment the smallest margin (limit − level) and its frequency |
-| `spurious` | peaks above `limit − margin` in the ranges, smallest margin first |
+| `spurious` | peaks above the limit less `margin` in the ranges, smallest margin first |
 
 **Phase noise.** L = the [noise density](#rules-that-are-fixed) of the mean power within ±10 % of the offset (at least the
 nearest point) minus the carrier level; a mean over several single samples needs no correction. `sides` `both` averages the
 two sidebands (one, where the span holds only one), `better` takes the lower. No value below 3 RBW or outside the span.
-The floor is the lower mean of the span's two outer tenths: a value within 3 dB of it is marked `at most` (an upper
-bound), since the analyzer's own noise cannot be told apart. The **RMS jitter** is √(2·∫L df) between `int_start`
+The floor is the lower mean of the span's two outer tenths: a value within 3 dB of it is an upper
+bound, since the analyzer's own noise cannot be told apart. The **RMS jitter** is √(2·∫L df) between `int_start`
 (default 3 RBW) and `int_stop` (default: the farthest offset both sides cover), in degrees and as time at the carrier;
-`at most` when the mean there is within 3 dB of the floor. The integral takes in AM noise and spurs. `curve` is L(f) in
+a bound when the mean there is within 3 dB of the floor. The integral takes in AM noise and spurs. `curve` is L(f) in
 20 steps a decade. Points farther apart than the RBW draw a warning: the carrier may read low.
 
-**Phase noise limits.** `offset_limits` gives an offset a limit in dBc/Hz. The limits form a line, linear in dB over
+**Phase noise limits.** A row of `offsets` may have a `limit` in dBc/Hz. The limits form a line, linear in dB over
 log f between neighbouring limited offsets (the strictest of a repeated one) and not extrapolated. Judged are the limited
 offsets and the `curve` points between them: margin = limit − level. A level under its limit passes; above it fails,
-except an `at most` value, which decides nothing. A limited offset without a value decides nothing either. `passed` is
-false with any failure, true when everything is judged and passes, else absent; `worst_margin` at `worst_offset` is the
-smallest margin among the judged ones.
+except an upper bound, which decides nothing. A limited offset without a value decides nothing either. The row `worst` is
+the smallest margin among the judged ones.
 
-**Mask.** Offsets are distances from the middle of the carrier window `start`…`stop`. A level is the point as read (per
-RBW), or with `ibw` above RBW·ENBW the power in `ibw` around it, the window staying inside the segment. Powers are
-integrated as Σp·spacing/(RBW·ENBW). `dbc` is against the channel power of the carrier window (as `channel_power`) or, with `reference` `peak`,
-against the window's highest level in the segment's bandwidth; with `dbm` too the stricter limit applies. A segment that
-is only partly in the span can fail but not pass. The mask passes when every segment passes. No noise correction applies.
+**Mask.** Each segment is a limit; its row is its worst point. A level is the point as read (per RBW), or with a
+`bandwidth` above RBW·ENBW the power in that bandwidth around it, the window staying inside the segment. Powers are
+integrated as Σp·spacing/(RBW·ENBW). `dBc` is against the channel power of the carrier window (as `channel_power`) or, with
+`reference` `peak`, against the window's highest level in the segment's bandwidth. A limit given in dBc and in dBm is two
+segments over the same range; the smaller margin counts. No noise correction applies.
 
 **Spurious.** A peak must stand out by the stream's excursion, lie in a range (the first that holds it) and farther than
-`exclude` from the carrier. `harmonic` is n when it is within max(`window`, RBW) of n times the carrier. `found` counts
-all; the first `peaks` are listed. A range not fully in the span leaves no `pass`.
+`exclude` from the carrier (absent: 2.5 times the channel `width`). A spur's label names its range and, within the RBW of
+a multiple of the carrier, its harmonic. The row `found` counts all; the first `peaks` are listed.
 
 **Spurious over several ranges** (`spurious.run`, [protocol](protocol.md#spurious-runs)). The ranges are swept one after
-another and each is searched by the rule above. A range takes the RBW, attenuation and reference level it names, else
+another and each is searched by the rule above; a run takes no limit in dBc, and one counted from the carrier needs
+`carrier` and one side. A range takes the RBW, attenuation and reference level it names, else
 what the device had before the run (an automatic RBW follows the range). Where the points are farther apart than the RBW
 the run asks for more points, and where the device has too few, sweeps the range in parts with the RBW held (up to 1000);
 a spur on a seam is listed once. Without `carrier` the carrier is the highest point of all ranges. Transducers and the

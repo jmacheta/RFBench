@@ -46,7 +46,8 @@ std::optional<Compression> compression_point(std::span<std::pair<double, double>
   return Compression{.gain_db = gain, .in = level, .out = level + wanted};
 }
 
-void run_compression(MeasurementResult &out, device::Frame const &frame, MeasurementSpec const &spec) {
+void run_compression(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInput const &input) {
+  device::Frame const &frame = input.frame;
   out.unit = "dBm";
   constexpr std::array<std::string_view, 2> transmissions{"s21", "s12"};
   auto const channel = std::ranges::find_if(frame.channels, [&](auto const &one) { return std::ranges::contains(transmissions, one.id); });
@@ -66,14 +67,14 @@ void run_compression(MeasurementResult &out, device::Frame const &frame, Measure
       points.emplace_back(level, level + gain);
     }
   }
-  auto const found = compression_point(points, spec.drop);
+  auto const found = compression_point(points, number_of_field(spec, "drop"));
   if(!found.has_value()) {
     out.warnings.emplace_back("the gain does not drop that far");
     return;
   }
   out.value = found->in;
-  out.gain = found->gain_db;
-  out.level_out = found->out;
+  row_of(out, "gain").value = found->gain_db;
+  row_of(out, "level_out").value = found->out;
 }
 
 } // namespace rfbench::measure

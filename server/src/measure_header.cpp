@@ -37,209 +37,119 @@ nlohmann::json transducers_json(std::vector<measure::TransducerSpec> const &chai
   return nlohmann::json{{"factors", std::move(factors)}, {"revision", static_cast<std::uint32_t>(revision)}, {"warnings", warnings}};
 }
 
-nlohmann::json aclr_adjacent_json(measure::MeasurementResult const &measurement) {
-  nlohmann::json adjacent = nlohmann::json::array();
-  for(auto const &band : measurement.adjacent) {
-    nlohmann::json entry{{"offset", band.offset}, {"bandwidth", band.bandwidth}};
-    if(band.lower_power.has_value()) {
-      entry["lower_power"] = band.lower_power.value();
-    }
-    if(band.lower_ratio.has_value()) {
-      entry["lower_ratio"] = band.lower_ratio.value();
-    }
-    if(band.upper_power.has_value()) {
-      entry["upper_power"] = band.upper_power.value();
-    }
-    if(band.upper_ratio.has_value()) {
-      entry["upper_ratio"] = band.upper_ratio.value();
-    }
-    adjacent.push_back(std::move(entry));
-  }
-  return adjacent;
-}
-
-nlohmann::json harmonics_json(measure::MeasurementResult const &measurement) {
-  nlohmann::json harmonics = nlohmann::json::array();
-  for(auto const &harmonic : measurement.harmonics) {
-    nlohmann::json entry{{"n", harmonic.n}, {"reason", harmonic.reason}, {"at_most", harmonic.at_most}};
-    if(harmonic.x.has_value()) {
-      entry["x"] = harmonic.x.value();
-    }
-    if(harmonic.level.has_value()) {
-      entry["level"] = harmonic.level.value();
-    }
-    harmonics.push_back(std::move(entry));
-  }
-  return harmonics;
-}
-
-void toi_sides_json(nlohmann::json &out, measure::MeasurementResult const &measurement) {
-  for(auto const &[key, side] : {std::pair{"im3_lower", measurement.im3_lower}, std::pair{"im3_upper", measurement.im3_upper}}) {
-    nlohmann::json entry{{"reason", side.reason}, {"at_least", side.at_least}};
-    if(side.x.has_value()) {
-      entry["x"] = side.x.value();
-    }
-    if(side.power.has_value()) {
-      entry["power"] = side.power.value();
-    }
-    if(side.toi.has_value()) {
-      entry["toi"] = side.toi.value();
-    }
-    out[key] = std::move(entry);
+void put(nlohmann::json &out, char const *key, std::optional<double> const &value) {
+  if(value.has_value()) {
+    out[key] = *value;
   }
 }
 
-/** The 10 % and 90 % points. */
-nlohmann::json burst_points_json(std::vector<measure::BurstPoint> const &points) {
-  nlohmann::json out = nlohmann::json::array();
-  for(auto const &point : points) {
-    out.push_back(nlohmann::json{{"x", point.x}, {"level", point.level}});
+void put(nlohmann::json &out, char const *key, measure::Bound bound) {
+  if(bound != measure::Bound::none) {
+    out[key] = bound == measure::Bound::min ? "min" : "max";
+  }
+}
+
+nlohmann::json row_json(measure::Row const &row) {
+  nlohmann::json out{{"id", row.id}, {"label", row.label}, {"unit", row.unit}, {"reason", row.reason}};
+  put(out, "x", row.x);
+  if(row.x.has_value()) {
+    out["x_unit"] = row.x_unit;
+  }
+  put(out, "value", row.value);
+  put(out, "bound", row.bound);
+  put(out, "limit", row.limit);
+  put(out, "margin", row.margin);
+  if(row.passed.has_value()) {
+    out["passed"] = *row.passed;
   }
   return out;
 }
 
-// phase_noise, sem and spurious
-void transmitter_json(nlohmann::json &out, measure::MeasurementResult const &measurement) {
-  auto const number = [](nlohmann::json &into, char const *key, std::optional<double> const &value) {
-    if(value.has_value()) {
-      into[key] = value.value();
-    }
-  };
-  number(out, "fundamental_x", measurement.fundamental_x);
-  number(out, "carrier", measurement.carrier);
-  if(measurement.passed.has_value()) {
-    out["passed"] = *measurement.passed;
+/** Only what there is to draw. */
+nlohmann::json art_json(measure::Art const &art) {
+  nlohmann::json out = nlohmann::json::object();
+  for(auto const &band : art.bands) {
+    out["bands"].push_back(nlohmann::json{{"from", band.from}, {"to", band.to}});
   }
-  if(measurement.id == "phase_noise") {
-    auto &points = out["noise_points"] = nlohmann::json::array();
-    for(auto const &point : measurement.noise_points) {
-      nlohmann::json entry{{"offset", point.offset}, {"at_most", point.at_most}, {"reason", point.reason}};
-      number(entry, "level", point.level);
-      number(entry, "limit", point.limit);
-      number(entry, "margin", point.margin);
-      if(point.passed.has_value()) {
-        entry["passed"] = *point.passed;
-      }
-      points.push_back(std::move(entry));
-    }
-    auto &curve = out["curve"] = nlohmann::json::array();
-    for(auto const &point : measurement.curve) {
-      curve.push_back({{"x", point.x}, {"y", point.y}});
-    }
-    number(out, "worst_margin", measurement.worst_margin);
-    number(out, "worst_offset", measurement.worst_offset);
-    number(out, "int_start", measurement.int_start);
-    number(out, "int_stop", measurement.int_stop);
-    number(out, "jitter_deg", measurement.jitter_deg);
-    number(out, "jitter_s", measurement.jitter_s);
-    out["jitter_at_most"] = measurement.jitter_at_most;
-  } else if(measurement.id == "sem") {
-    auto &segments = out["segments"] = nlohmann::json::array();
-    for(auto const &segment : measurement.segments) {
-      nlohmann::json entry{{"reason", segment.reason}};
-      number(entry, "x", segment.x);
-      number(entry, "level", segment.level);
-      number(entry, "limit", segment.limit);
-      number(entry, "margin", segment.margin);
-      if(segment.passed.has_value()) {
-        entry["passed"] = *segment.passed;
-      }
-      segments.push_back(std::move(entry));
-    }
-  } else {
-    auto &spurs = out["spurs"] = nlohmann::json::array();
-    for(auto const &spur : measurement.spurs) {
-      spurs.push_back(
-          {{"x", spur.x}, {"level", spur.level}, {"limit", spur.limit}, {"margin", spur.margin}, {"range", spur.range}, {"harmonic", spur.harmonic}});
-    }
-    if(measurement.found.has_value()) {
-      out["found"] = *measurement.found;
-    }
+  for(double const x : art.lines) {
+    out["lines"].push_back(nlohmann::json{{"x", x}});
   }
+  for(double const y : art.levels) {
+    out["levels"].push_back(nlohmann::json{{"y", y}});
+  }
+  for(auto const &limit : art.limits) {
+    out["limits"].push_back(nlohmann::json{{"from", limit.from}, {"to", limit.to}, {"y", json_number(limit.y)}, {"y2", json_number(limit.y2)}});
+  }
+  for(auto const &mark : art.marks) {
+    out["marks"].push_back(nlohmann::json{{"x", mark.x}, {"y", json_number(mark.y)}, {"label", mark.label}});
+  }
+  return out;
 }
 
 nlohmann::json measurement_json(measure::MeasurementResult const &measurement) {
-  nlohmann::json out{{"id", measurement.id}, {"unit", measurement.unit}, {"warnings", measurement.warnings}};
-  if(measurement.value.has_value()) {
-    out["value"] = measurement.value.value();
+  nlohmann::json rows = nlohmann::json::array();
+  for(auto const &row : measurement.rows) {
+    rows.push_back(row_json(row));
   }
-  if(measurement.density.has_value()) {
-    out["density"] = measurement.density.value();
+  nlohmann::json out{{"id", measurement.id},    {"label", measurement.label},      {"unit", measurement.unit}, {"warnings", measurement.warnings},
+                     {"rows", std::move(rows)}, {"art", art_json(measurement.art)}};
+  put(out, "value", measurement.value);
+  put(out, "bound", measurement.bound);
+  if(!measurement.value.has_value()) {
+    out["reason"] = measurement.reason;
   }
-  auto const number = [&out](char const *key, std::optional<double> const &value) {
-    if(value.has_value()) {
-      out[key] = value.value();
-    }
-  };
-  if(measurement.id == "phase_noise" || measurement.id == "sem" || measurement.id == "spurious") {
-    transmitter_json(out, measurement);
-  } else if(measurement.id == "aclr") {
-    out["adjacent"] = aclr_adjacent_json(measurement);
-  } else if(measurement.id == "obw") {
-    number("lower", measurement.lower);
-    number("upper", measurement.upper);
-    number("centre", measurement.centre);
-    number("offset", measurement.offset);
-  } else if(measurement.id == "cnr") {
-    number("carrier", measurement.carrier);
-    number("noise", measurement.noise);
-    number("cn0", measurement.cn0);
-  } else if(measurement.id == "harmonics") {
-    number("fundamental_x", measurement.fundamental_x);
-    out["harmonics"] = harmonics_json(measurement);
-    number("thd_percent", measurement.thd_percent);
-    number("thd_db", measurement.thd_db);
-  } else if(measurement.id == "toi") {
-    number("tone1_x", measurement.tone1_x);
-    number("tone1_power", measurement.tone1_power);
-    number("tone2_x", measurement.tone2_x);
-    number("tone2_power", measurement.tone2_power);
-    out["at_least"] = measurement.at_least;
-    toi_sides_json(out, measurement);
-  } else if(measurement.id == "peak_table") {
-    nlohmann::json peaks = nlohmann::json::array();
-    for(auto const &peak : measurement.peaks) {
-      peaks.push_back(nlohmann::json{{"x", peak.x}, {"y", peak.y}});
-    }
-    out["peaks"] = std::move(peaks);
-    number("threshold", measurement.threshold);
-  } else if(measurement.id == "burst") {
-    number("off_level", measurement.off_level);
-    number("threshold", measurement.threshold);
-    number("rise_time", measurement.rise_time);
-    number("fall_time", measurement.fall_time);
-    number("width", measurement.width);
-    number("period", measurement.period);
-    number("frequency", measurement.frequency);
-    number("duty_cycle", measurement.duty_cycle);
-    nlohmann::json on_periods = nlohmann::json::array();
-    for(auto const &period : measurement.on_periods) {
-      on_periods.push_back(nlohmann::json{{"start", period.start}, {"end", period.end}});
-    }
-    out["on_periods"] = std::move(on_periods);
-    out["rise_points"] = burst_points_json(measurement.rise_points);
-    out["fall_points"] = burst_points_json(measurement.fall_points);
-  } else if(measurement.id == "gate") {
-    number("peak", measurement.peak);
-    number("min", measurement.min);
-  } else if(measurement.id == "am") {
-    number("frequency", measurement.frequency);
-    number("vmax", measurement.vmax);
-    number("vmin", measurement.vmin);
-  } else if(measurement.id == "cable_loss") {
-    number("start_loss", measurement.start_loss);
-    number("stop_loss", measurement.stop_loss);
-    number("per_metre", measurement.per_metre);
-  } else if(measurement.id == "filter") {
-    out["shape"] = measurement.shape;
-    number("lower", measurement.lower);
-    number("upper", measurement.upper);
-    number("centre", measurement.centre);
-    number("quality", measurement.quality);
-    number("loss", measurement.loss);
-  } else if(measurement.id == "compression") {
-    number("gain", measurement.gain);
-    number("level_out", measurement.level_out);
+  if(measurement.passed.has_value()) {
+    out["passed"] = *measurement.passed;
+  }
+  for(auto const &point : measurement.curve) {
+    out["curve"].push_back(nlohmann::json{{"x", point.x}, {"y", point.y}});
+  }
+  return out;
+}
+
+/** A field without its columns. */
+nlohmann::json column_json(measure::Field const &field) {
+  constexpr std::array kinds{"number", "integer", "choice", "table"};
+  nlohmann::json out{{"id", field.id}, {"label", field.label}, {"kind", kinds.at(static_cast<std::size_t>(field.kind))}};
+  if(field.kind == measure::FieldKind::number || field.kind == measure::FieldKind::integer) {
+    out["unit"] = field.unit;
+  }
+  if(field.optional) {
+    out["optional"] = true;
+  }
+  put(out, "min", field.min);
+  put(out, "max", field.max);
+  put(out, "above", field.above);
+  put(out, "default", field.value);
+  put(out, "default_at", field.default_at);
+  put(out, "default_width", field.default_width);
+  if(!field.choice.empty()) {
+    out["default"] = field.choice;
+  }
+  for(auto const &option : std::span{field.options, field.option_count}) {
+    out["options"].push_back(nlohmann::json{{"value", option.value}, {"label", option.label}});
+  }
+  if(!field.when_field.empty()) {
+    out["when"] = nlohmann::json{{"field", field.when_field}, {"value", field.when_value}};
+  }
+  if(!field.role.empty()) {
+    out["role"] = field.role;
+  }
+  return out;
+}
+
+nlohmann::json field_json(measure::Field const &field) {
+  nlohmann::json out = column_json(field);
+  if(field.kind != measure::FieldKind::table) {
+    return out;
+  }
+  for(auto const &column : std::span{field.columns, field.column_count}) {
+    out["columns"].push_back(column_json(column));
+  }
+  out["min_rows"] = field.min_rows;
+  out["max_rows"] = field.max_rows;
+  if(!field.default_rows.empty()) {
+    out["default"] = nlohmann::json::parse(field.default_rows);
   }
   return out;
 }
@@ -472,6 +382,23 @@ nlohmann::json measure_result_json(measure::Result const &result) {
   return header;
 }
 
+nlohmann::json methods_json() {
+  nlohmann::json methods = nlohmann::json::array();
+  for(auto const &method : measure::measurement_methods()) {
+    nlohmann::json fields = nlohmann::json::array();
+    for(auto const &field : method.described()) {
+      fields.push_back(field_json(field));
+    }
+    methods.push_back(nlohmann::json{{"id", method.id},
+                                     {"label", method.label},
+                                     {"group", method.group},
+                                     {"data", nlohmann::json::array({method.data})},
+                                     {"average", method.average},
+                                     {"fields", std::move(fields)}});
+  }
+  return nlohmann::json{{"methods", std::move(methods)}};
+}
+
 nlohmann::json protocol_names() {
   nlohmann::json out;
   for(auto const &[name, mode] : trace_modes) {
@@ -480,7 +407,9 @@ nlohmann::json protocol_names() {
   for(auto const &[name, kind] : marker_kinds) {
     out["marker_kinds"].push_back(name);
   }
-  out["measurement_modes"] = measure::measurement_ids;
+  for(auto const &method : measure::measurement_methods()) {
+    out["measurement_modes"].push_back(method.id);
+  }
   out["demod_modes"] = measure::demod_ids;
   out["demod_results"] = measure::demod_result_ids;
   return out;

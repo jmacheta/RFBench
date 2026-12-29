@@ -1647,6 +1647,21 @@ std::shared_ptr<Frame const> measured(std::vector<float> values, double start = 
   return frame(std::move(values), "dBm", 1, start, stop, {{"rbw", 1.0}});
 }
 
+rfbench::measure::MeasurementSpec spec_of(std::string const &id, char const *fields = "{}") {
+  return {.id = id, .fields = nlohmann::json::parse(fields)};
+}
+
+/** The row of that id; a test fails without one. */
+rfbench::measure::Row const &row(rfbench::measure::MeasurementResult const &result, std::string_view id) {
+  static rfbench::measure::Row const none{};
+  auto const found = std::ranges::find(result.rows, id, &rfbench::measure::Row::id);
+  if(found == result.rows.end()) {
+    ADD_FAILURE() << "no row " << id << " in " << result.id;
+    return none;
+  }
+  return *found;
+}
+
 Settings measured_settings(rfbench::measure::MeasurementSpec spec) {
   Settings settings = mode(TraceMode::clear_write);
   settings.measurement = std::move(spec);
@@ -1676,7 +1691,7 @@ float dbm_of(double power) { return static_cast<float>(10.0 * std::log10(power))
 TEST(Measure, AChannelPowerSumsThePointsInItsWindow) {
   // −10 dBm and −20 dBm sum to 10·log10(0.1 + 0.01) = −9.59 dBm; a narrower window reads one point and has no density; a window
   // without a point has no value and says so.
-  Settings settings = measured_settings(rfbench::measure::MeasurementSpec{.id = "channel_power", .start = 0, .stop = 2});
+  Settings settings = measured_settings(spec_of("channel_power", R"({"start":0,"stop":2})"));
   Processor processor{settings};
   auto const result = processor.process(measured({-10.0F, -20.0F}), schema(), 1);
   ASSERT_TRUE(result.has_value());
@@ -1685,19 +1700,19 @@ TEST(Measure, AChannelPowerSumsThePointsInItsWindow) {
   EXPECT_EQ(result->measurement->unit, "dBm");
   ASSERT_TRUE(result->measurement->value.has_value());
   EXPECT_NEAR(*result->measurement->value, -9.5861, 1e-3);
-  ASSERT_TRUE(result->measurement->density.has_value());
-  EXPECT_NEAR(*result->measurement->density, -9.5861 - (10.0 * std::log10(2.0)), 1e-3);
+  ASSERT_TRUE(row(*result->measurement, "density").value.has_value());
+  EXPECT_NEAR(*row(*result->measurement, "density").value, -9.5861 - (10.0 * std::log10(2.0)), 1e-3);
   EXPECT_EQ(result->measurement->warnings, std::vector<std::string>{"no ENBW ratio, using 1"});
-  settings.measurement->start = 1;
-  settings.measurement->stop = 1;
+  settings.measurement->fields["start"] = 1;
+  settings.measurement->fields["stop"] = 1;
   processor.configure(settings);
   auto const one = processor.process(measured({-10.0F, -20.0F}), schema(), 1);
   ASSERT_TRUE(one.has_value());
   ASSERT_TRUE(one->measurement->value.has_value());
   EXPECT_NEAR(*one->measurement->value, -20.0, 1e-5);
-  EXPECT_FALSE(one->measurement->density.has_value()); // a window of no width has no density per Hz
-  settings.measurement->start = 5;
-  settings.measurement->stop = 9;
+  EXPECT_FALSE(row(*one->measurement, "density").value.has_value()); // a window of no width has no density per Hz
+  settings.measurement->fields["start"] = 5;
+  settings.measurement->fields["stop"] = 9;
   processor.configure(settings);
   auto const empty = processor.process(measured({-10.0F, -20.0F}), schema(), 1);
   ASSERT_TRUE(empty.has_value());
@@ -1708,7 +1723,7 @@ TEST(Measure, AChannelPowerSumsThePointsInItsWindow) {
 
 TEST(Measure, AChannelPowerOnAComplexChannelCarriesNoValue) {
   Settings settings = mode(TraceMode::clear_write);
-  settings.measurement = rfbench::measure::MeasurementSpec{.id = "channel_power", .start = 0, .stop = 1};
+  settings.measurement = spec_of("channel_power", R"({"start":0,"stop":1})");
   Processor processor{settings};
   auto const result = processor.process(complex_frame({{1, 1}, {2, 0}}), schema(), 1);
   ASSERT_TRUE(result.has_value());
@@ -1735,62 +1750,73 @@ TEST(Measure, TheMathAndMeasurementFieldsAreChecked) {
         << outside;
   }
   settings.traces[0].math = "";
-  settings.measurement = rfbench::measure::MeasurementSpec{.id = "noise_temperature", .start = 0, .stop = 1};
+  settings.measurement = spec_of("noise_temperature", R"({"start":0,"stop":1})");
   EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}).value_or(""),
-            "measurement is not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate, am, cable_loss, phase_noise, sem, "
-            "spurious, compression, noise_figure or filter");
-  settings.measurement = rfbench::measure::MeasurementSpec{.id = "channel_power", .start = 2, .stop = 1};
+            "measurement is not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, phase_noise, noise_figure, sem, spurious, filter, "
+            "compression, cable_loss, burst, gate or am");
+  settings.measurement = spec_of("channel_power", R"({"start":2,"stop":1})");
   EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}).value_or(""), "measurement: the channel's start is above its stop");
-  settings.measurement = rfbench::measure::MeasurementSpec{.id = "channel_power", .start = 0, .stop = 1};
+  settings.measurement = spec_of("channel_power", R"({"start":0,"stop":1})");
   EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}), std::nullopt);
-  settings.measurement = rfbench::measure::MeasurementSpec{.id = "obw", .start = 0, .stop = 1};
-  EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}), std::nullopt); // every kind checks its own fields
+  settings.measurement = spec_of("obw", R"({"start":0,"stop":1})");
+  EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}).value_or(""), "measurement: unknown field start");
 }
 
 TEST(Measure, TheMeasurementSettingsOfEveryKindAreChecked) {
   Settings settings = mode(TraceMode::clear_write);
-  auto const refused = [&settings](rfbench::measure::MeasurementSpec spec) {
-    settings.measurement = std::move(spec);
+  auto const refused = [&settings](std::string const &id, char const *fields = "{}") {
+    settings.measurement = spec_of(id, fields);
     return rfbench::measure::check(settings, {"trace[1]"}).value_or("");
   };
-  EXPECT_EQ(refused(rfbench::measure::MeasurementSpec{.id = "aclr"}), "measurement: aclr needs an adjacent channel");
-  EXPECT_EQ(
-      refused(rfbench::measure::MeasurementSpec{.id = "aclr",
-                                                .adjacent = {rfbench::measure::AclrBandSpec{.offset = 1}, rfbench::measure::AclrBandSpec{.offset = 2},
-                                                             rfbench::measure::AclrBandSpec{.offset = 3}, rfbench::measure::AclrBandSpec{.offset = 4},
-                                                             rfbench::measure::AclrBandSpec{.offset = 5}}}),
-      "measurement: more than 4 adjacent channels");
-  EXPECT_EQ(refused(rfbench::measure::MeasurementSpec{.id = "aclr", .adjacent = {rfbench::measure::AclrBandSpec{.offset = 1, .bandwidth = 0}}}),
-            "measurement: an adjacent bandwidth is not above 0");
-  EXPECT_EQ(refused(rfbench::measure::MeasurementSpec{.id = "obw", .mode = "x"}), "measurement: mode is not percent or db_down");
-  EXPECT_EQ(refused(rfbench::measure::MeasurementSpec{.id = "obw", .percent = 101}), "measurement: percent is not within 0-100");
-  EXPECT_EQ(refused(rfbench::measure::MeasurementSpec{.id = "obw", .db_down = 0}), "measurement: db_down is not above 0");
-  EXPECT_EQ(refused(rfbench::measure::MeasurementSpec{.id = "cnr", .noise_bandwidth = 0}), "measurement: the noise bandwidth is not above 0");
-  EXPECT_EQ(refused(rfbench::measure::MeasurementSpec{.id = "cnr", .stop = 10, .noise_offset = 0, .noise_bandwidth = 4}),
-            "measurement: the noise band overlaps the carrier");
-  EXPECT_EQ(refused(rfbench::measure::MeasurementSpec{.id = "harmonics", .count = 1}), "measurement: count is not within 2-10");
-  EXPECT_EQ(refused(rfbench::measure::MeasurementSpec{.id = "harmonics", .count = 11}), "measurement: count is not within 2-10");
-  EXPECT_EQ(refused(rfbench::measure::MeasurementSpec{.id = "harmonics", .window = -1}), "measurement: window is not a number of at least 0");
-  EXPECT_EQ(refused(rfbench::measure::MeasurementSpec{.id = "toi", .tone1 = 100}), "measurement: toi needs both tones or none");
-  EXPECT_EQ(refused(rfbench::measure::MeasurementSpec{.id = "peak_table", .peaks = 0}), "measurement: peaks is not within 1-100");
-  EXPECT_EQ(refused(rfbench::measure::MeasurementSpec{.id = "peak_table", .peaks = 101}), "measurement: peaks is not within 1-100");
-  EXPECT_EQ(refused(rfbench::measure::MeasurementSpec{.id = "aclr", .adjacent = {rfbench::measure::AclrBandSpec{.offset = 1, .bandwidth = 2}}}), "");
-  EXPECT_EQ(refused(rfbench::measure::MeasurementSpec{.id = "obw", .mode = "db_down", .db_down = 3}), "");
-  EXPECT_EQ(refused(rfbench::measure::MeasurementSpec{.id = "cnr", .stop = 10, .noise_offset = 20, .noise_bandwidth = 4}), "");
-  EXPECT_EQ(refused(rfbench::measure::MeasurementSpec{.id = "harmonics", .count = 10}), "");
-  EXPECT_EQ(refused(rfbench::measure::MeasurementSpec{.id = "toi", .tone1 = 100, .tone2 = 200}), "");
-  EXPECT_EQ(refused(rfbench::measure::MeasurementSpec{.id = "peak_table", .peaks = 100}), "");
-  EXPECT_EQ(refused({.id = "phase_noise", .sides = "upper"}), "measurement: sides is not both or better");
-  EXPECT_EQ(refused({.id = "phase_noise", .offsets = {0}}), "measurement: offsets are not up to 16 numbers above 0");
-  EXPECT_EQ(refused({.id = "phase_noise", .int_start = 10, .int_stop = 5}), "measurement: int_stop is not above int_start");
-  EXPECT_EQ(refused({.id = "phase_noise", .offsets = {1e3, 1e4}, .offset_limits = {-80}}),
-            "measurement: offset_limits are not one number or null per offset");
-  EXPECT_EQ(refused({.id = "phase_noise", .offsets = {1e3}, .offset_limits = {std::numeric_limits<double>::infinity()}}),
-            "measurement: offset_limits are not one number or null per offset");
-  EXPECT_EQ(refused({.id = "sem"}), "measurement: sem needs 1 to 16 segments");
-  EXPECT_EQ(refused({.id = "sem", .segments = {{.start = 1, .stop = 2}}}), "measurement: a segment has no limit");
-  EXPECT_EQ(refused({.id = "spurious"}), "measurement: spurious needs 1 to 16 ranges");
-  EXPECT_EQ(refused({.id = "spurious", .ranges = {{.start = 2, .stop = 1}}}), "measurement: a range is not start < stop with a limit");
+  EXPECT_EQ(refused("aclr"), "measurement: adjacent needs 1 to 4 rows");
+  EXPECT_EQ(refused("aclr", R"({"adjacent":[{"offset":1,"bandwidth":1},{"offset":2,"bandwidth":1},{"offset":3,"bandwidth":1},
+                                           {"offset":4,"bandwidth":1},{"offset":5,"bandwidth":1}]})"),
+            "measurement: adjacent needs 1 to 4 rows");
+  EXPECT_EQ(refused("aclr", R"({"adjacent":[{"offset":1,"bandwidth":0}]})"), "measurement: adjacent 1: bandwidth is not above 0");
+  EXPECT_EQ(refused("aclr", R"({"adjacent":[{"offset":1}]})"), "measurement: adjacent 1: bandwidth is missing");
+  EXPECT_EQ(refused("aclr", R"({"adjacent":[{"offset":1,"bandwidth":1,"unit":"W"}]})"), "measurement: adjacent 1: unit is not dBc or abs");
+  EXPECT_EQ(refused("aclr", R"({"adjacent":[{"offset":1,"bandwidth":1,"width":1}]})"), "measurement: adjacent 1: unknown field width");
+  EXPECT_EQ(refused("aclr", R"({"adjacent":[1]})"), "measurement: adjacent 1: is not an object");
+  EXPECT_EQ(refused("aclr", R"({"adjacent":1})"), "measurement: adjacent is not an array");
+  EXPECT_EQ(refused("obw", R"({"mode":"x"})"), "measurement: mode is not percent or db_down");
+  EXPECT_EQ(refused("obw", R"({"percent":101})"), "measurement: percent is not within 0-100");
+  EXPECT_EQ(refused("obw", R"({"db_down":0})"), "measurement: db_down is not above 0");
+  EXPECT_EQ(refused("obw", R"({"limit":0})"), "measurement: limit is not above 0");
+  EXPECT_EQ(refused("obw", R"({"limit":"1"})"), "measurement: limit is not a number");
+  EXPECT_EQ(refused("obw", R"({"offset":1})"), "measurement: unknown field offset");
+  EXPECT_EQ(refused("cnr", R"({"noise_bandwidth":0})"), "measurement: noise_bandwidth is not above 0");
+  EXPECT_EQ(refused("cnr", R"({"stop":10,"noise_offset":0,"noise_bandwidth":4})"), "measurement: the noise band overlaps the carrier");
+  EXPECT_EQ(refused("harmonics", R"({"count":1})"), "measurement: count is not within 2-10");
+  EXPECT_EQ(refused("harmonics", R"({"count":11})"), "measurement: count is not within 2-10");
+  EXPECT_EQ(refused("harmonics", R"({"count":2.5})"), "measurement: count is not within 2-10");
+  EXPECT_EQ(refused("harmonics", R"({"window":-1})"), "measurement: window is not a number of at least 0");
+  EXPECT_EQ(refused("toi", R"({"tone1":100})"), "measurement: toi needs both tones or none");
+  EXPECT_EQ(refused("peak_table", R"({"peaks":0})"), "measurement: peaks is not within 1-100");
+  EXPECT_EQ(refused("peak_table", R"({"peaks":101})"), "measurement: peaks is not within 1-100");
+  EXPECT_EQ(refused("aclr", R"({"adjacent":[{"offset":1,"bandwidth":2}]})"), "");
+  EXPECT_EQ(refused("obw", R"({"mode":"db_down","db_down":3,"limit":null})"), "");
+  EXPECT_EQ(refused("cnr", R"({"stop":10,"noise_offset":20,"noise_bandwidth":4})"), "");
+  EXPECT_EQ(refused("harmonics", R"({"count":10})"), "");
+  EXPECT_EQ(refused("toi", R"({"tone1":100,"tone2":200})"), "");
+  EXPECT_EQ(refused("peak_table", R"({"peaks":100})"), "");
+  EXPECT_EQ(refused("phase_noise", R"({"sides":"upper"})"), "measurement: sides is not both or better");
+  EXPECT_EQ(refused("phase_noise", R"({"offsets":[{"offset":0}]})"), "measurement: offsets 1: offset is not above 0");
+  EXPECT_EQ(refused("phase_noise", R"({"offsets":[{"offset":1,"limit":"a"}]})"), "measurement: offsets 1: limit is not a number");
+  EXPECT_EQ(refused("phase_noise", R"({"int_start":10,"int_stop":5})"), "measurement: int_stop is not above int_start");
+  EXPECT_EQ(refused("sem"), "measurement: segments needs 1 to 16 rows");
+  EXPECT_EQ(refused("sem", R"({"segments":[{"start":1,"stop":2}]})"), "measurement: segments 1: level is missing");
+  EXPECT_EQ(refused("sem", R"({"segments":[{"start":2,"stop":2,"level":0}]})"), "measurement: segments 1: start is not below stop");
+  EXPECT_EQ(refused("sem", R"({"segments":[{"start":-1,"stop":2,"level":0}]})"), "measurement: segments 1: a distance from the carrier is below 0");
+  EXPECT_EQ(refused("sem", R"({"segments":[{"from":"zero","side":"lower","start":1,"stop":2,"level":0}]})"),
+            "measurement: segments 1: a side needs a distance from the carrier");
+  EXPECT_EQ(refused("sem", R"({"segments":[{"from":"width","start":1,"stop":2,"level":0}]})"),
+            "measurement: segments 1: channel widths need the channel width");
+  EXPECT_EQ(refused("sem", R"({"stop":1,"segments":[{"from":"width","start":1,"stop":2,"level":0}]})"), "");
+  EXPECT_EQ(refused("spurious"), "measurement: ranges needs 1 to 16 rows");
+  EXPECT_EQ(refused("spurious", R"({"ranges":[{"start":2,"stop":1,"level":0}]})"), "measurement: ranges 1: start is not below stop");
+  EXPECT_EQ(refused("spurious", R"({"ranges":[{"from":"width","start":1,"stop":2,"level":0}]})"),
+            "measurement: ranges 1: channel widths need the channel width");
+  EXPECT_EQ(refused("spurious", R"({"width":5,"ranges":[{"from":"width","start":1,"stop":2,"level":0}]})"), "");
 }
 
 // The RBW and one detector in the provenance, on a dBm channel.
@@ -1807,13 +1833,13 @@ std::pair<device::Schema, std::shared_ptr<Frame const>> cnr_case(std::vector<flo
 
 TEST(Measure, AFlatNoiseFloorGivesTheChannelPowerAndItsDensity) {
   // Ten points of −100 dBm over 0…9 sum to −90 dBm; the density is over the 9 Hz wide window.
-  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "channel_power", .start = 0, .stop = 9})};
+  Processor processor{measured_settings(spec_of("channel_power", R"({"start":0,"stop":9})"))};
   auto const result = processor.process(measured(std::vector<float>(10, -100.0F), 0, 9), schema(), 1);
   ASSERT_TRUE(result.has_value());
   ASSERT_TRUE(result->measurement->value.has_value());
   EXPECT_NEAR(*result->measurement->value, -90.0, 1e-9);
-  ASSERT_TRUE(result->measurement->density.has_value());
-  EXPECT_NEAR(*result->measurement->density, -90.0 - (10.0 * std::log10(9.0)), 1e-9);
+  ASSERT_TRUE(row(*result->measurement, "density").value.has_value());
+  EXPECT_NEAR(*row(*result->measurement, "density").value, -90.0 - (10.0 * std::log10(9.0)), 1e-9);
   EXPECT_EQ(result->measurement->warnings, std::vector<std::string>{"no ENBW ratio, using 1"});
 }
 
@@ -1826,48 +1852,39 @@ TEST(Measure, AnAclrReadsTheMainChannelAndBothAdjacentSides) {
   for(std::size_t const index : {9U, 10U, 11U}) {
     levels[index] = -20.0F;
   }
-  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{
-      .id = "aclr", .start = 9, .stop = 11, .adjacent = {rfbench::measure::AclrBandSpec{.offset = 4, .bandwidth = 2}}})};
+  Processor processor{measured_settings(spec_of("aclr", R"({"adjacent":[{"offset":4,"bandwidth":2}],"start":9,"stop":11})"))};
   auto const result = processor.process(measured(levels), schema(), 1);
   ASSERT_TRUE(result.has_value());
   ASSERT_TRUE(result->measurement->value.has_value());
-  EXPECT_NEAR(*result->measurement->value, 10.0 * std::log10(3 * 1e-2), 1e-3);
-  ASSERT_EQ(result->measurement->adjacent.size(), 1U);
-  auto const &band = result->measurement->adjacent[0];
-  EXPECT_EQ(band.offset, 4.0);
-  EXPECT_EQ(band.bandwidth, 2.0);
-  ASSERT_TRUE(band.lower_power.has_value());
-  EXPECT_NEAR(*band.lower_power, 10.0 * std::log10(3e-4), 1e-3);
-  ASSERT_TRUE(band.lower_ratio.has_value());
-  EXPECT_NEAR(*band.lower_ratio, -20.0, 1e-9);
-  ASSERT_TRUE(band.upper_power.has_value());
-  ASSERT_TRUE(band.upper_ratio.has_value());
-  EXPECT_NEAR(*band.upper_ratio, -20.0, 1e-9);
+  EXPECT_NEAR(*result->measurement->value, -20.0, 1e-9); // the worst ratio
+  auto const &measurement = *result->measurement;
+  EXPECT_NEAR(row(measurement, "channel_power").value.value_or(0), 10.0 * std::log10(3 * 1e-2), 1e-3);
+  for(auto const *const side : {"a1_lower", "a1_upper"}) {
+    EXPECT_NEAR(row(measurement, side).value.value_or(0), 10.0 * std::log10(3e-4), 1e-3) << side;
+    EXPECT_NEAR(row(measurement, std::string{side} + "_rel").value.value_or(0), -20.0, 1e-9) << side;
+  }
   EXPECT_EQ(result->measurement->warnings, std::vector<std::string>{"no ENBW ratio, using 1"});
 }
 
 TEST(Measure, AnAclrBandWithoutPointsCarriesNoPowerAndAWarning) {
   // An adjacent channel outside the frame's x range carries no power or ratio, and the warning names its offset.
-  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{
-      .id = "aclr", .start = 4, .stop = 6, .adjacent = {rfbench::measure::AclrBandSpec{.offset = 20, .bandwidth = 2}}})};
+  Processor processor{measured_settings(spec_of("aclr", R"({"adjacent":[{"offset":20,"bandwidth":2}],"start":4,"stop":6})"))};
   auto const result = processor.process(measured(std::vector<float>(11, -20.0F), 0, 10), schema(), 1);
   ASSERT_TRUE(result.has_value());
-  ASSERT_TRUE(result->measurement->value.has_value());
-  ASSERT_EQ(result->measurement->adjacent.size(), 1U);
-  EXPECT_FALSE(result->measurement->adjacent[0].lower_power.has_value());
-  EXPECT_FALSE(result->measurement->adjacent[0].upper_ratio.has_value());
+  EXPECT_FALSE(result->measurement->value.has_value());
+  EXPECT_TRUE(row(*result->measurement, "channel_power").value.has_value());
+  EXPECT_EQ(row(*result->measurement, "a1_lower").reason, "outside the span");
+  EXPECT_FALSE(row(*result->measurement, "a1_upper_rel").value.has_value());
   EXPECT_EQ(result->measurement->warnings, (std::vector<std::string>{"no ENBW ratio, using 1", "adjacent channel A1 is outside the span"}));
 }
 
 TEST(Measure, AnAclrBandCutByTheSpanCarriesNoPower) {
   // The upper band 8…10 ends with the sweep and is measured, the lower one, −1…1, is only half in it.
-  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{
-      .id = "aclr", .start = 3, .stop = 6, .adjacent = {rfbench::measure::AclrBandSpec{.offset = 4.5, .bandwidth = 2}}})};
+  Processor processor{measured_settings(spec_of("aclr", R"({"adjacent":[{"offset":4.5,"bandwidth":2}],"start":3,"stop":6})"))};
   auto const result = processor.process(measured(std::vector<float>(11, -20.0F), 0, 10), schema(), 1);
   ASSERT_TRUE(result.has_value());
-  ASSERT_EQ(result->measurement->adjacent.size(), 1U);
-  EXPECT_FALSE(result->measurement->adjacent[0].lower_power.has_value());
-  EXPECT_TRUE(result->measurement->adjacent[0].upper_power.has_value());
+  EXPECT_FALSE(row(*result->measurement, "a1_lower").value.has_value());
+  EXPECT_TRUE(row(*result->measurement, "a1_upper").value.has_value());
   EXPECT_EQ(result->measurement->warnings, (std::vector<std::string>{"no ENBW ratio, using 1", "adjacent channel A1 is outside the span"}));
 }
 
@@ -1875,16 +1892,16 @@ TEST(Measure, AnObwInPercentModeFindsTheRectanglesEdges) {
   // The rectangle 4…6 at −10 dBm over a −100 dBm floor: 99 % of the power lies between its first and last point.
   std::vector<float> levels(11, -100.0F);
   levels[4] = levels[5] = levels[6] = -10.0F;
-  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "obw"})};
+  Processor processor{measured_settings(spec_of("obw"))};
   auto const result = processor.process(measured(levels, 0, 10), schema(), 1);
   ASSERT_TRUE(result.has_value());
   ASSERT_TRUE(result->measurement->value.has_value());
   EXPECT_EQ(result->measurement->unit, "Hz");
   EXPECT_NEAR(*result->measurement->value, 2.0, 1e-9);
-  EXPECT_NEAR(*result->measurement->lower, 4.0, 1e-9);
-  EXPECT_NEAR(*result->measurement->upper, 6.0, 1e-9);
-  EXPECT_NEAR(*result->measurement->centre, 5.0, 1e-9);
-  EXPECT_NEAR(*result->measurement->offset, 0.0, 1e-9);
+  EXPECT_NEAR(*row(*result->measurement, "lower").value, 4.0, 1e-9);
+  EXPECT_NEAR(*row(*result->measurement, "upper").value, 6.0, 1e-9);
+  EXPECT_NEAR(*row(*result->measurement, "centre").value, 5.0, 1e-9);
+  EXPECT_NEAR(*row(*result->measurement, "offset").value, 0.0, 1e-9);
 }
 
 TEST(Measure, AnObwInDbDownModeFindsTheRectanglesEdges) {
@@ -1892,15 +1909,15 @@ TEST(Measure, AnObwInDbDownModeFindsTheRectanglesEdges) {
   std::vector<float> levels(11, -100.0F);
   levels[3] = levels[7] = -13.0F;
   levels[4] = levels[5] = levels[6] = -10.0F;
-  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "obw", .mode = "db_down", .db_down = 3})};
+  Processor processor{measured_settings(spec_of("obw", R"({"mode":"db_down","db_down":3})"))};
   auto const result = processor.process(measured(levels, 0, 10), schema(), 1);
   ASSERT_TRUE(result.has_value());
   ASSERT_TRUE(result->measurement->value.has_value());
   EXPECT_NEAR(*result->measurement->value, 4.0, 1e-9);
-  EXPECT_NEAR(*result->measurement->lower, 3.0, 1e-9);
-  EXPECT_NEAR(*result->measurement->upper, 7.0, 1e-9);
-  EXPECT_NEAR(*result->measurement->centre, 5.0, 1e-9);
-  EXPECT_NEAR(*result->measurement->offset, 0.0, 1e-9);
+  EXPECT_NEAR(*row(*result->measurement, "lower").value, 3.0, 1e-9);
+  EXPECT_NEAR(*row(*result->measurement, "upper").value, 7.0, 1e-9);
+  EXPECT_NEAR(*row(*result->measurement, "centre").value, 5.0, 1e-9);
+  EXPECT_NEAR(*row(*result->measurement, "offset").value, 0.0, 1e-9);
 }
 
 TEST(Measure, AnObwWhosePeakSitsAtTheTraceEdgeCarriesNoValue) {
@@ -1910,7 +1927,7 @@ TEST(Measure, AnObwWhosePeakSitsAtTheTraceEdgeCarriesNoValue) {
   for(std::size_t index = 0; index < 10; ++index) {
     levels.push_back(static_cast<float>(-10 - (static_cast<int>(index) * 10)));
   }
-  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "obw", .mode = "db_down", .db_down = 3})};
+  Processor processor{measured_settings(spec_of("obw", R"({"mode":"db_down","db_down":3})"))};
   auto const result = processor.process(measured(levels, 0, 9), schema(), 1);
   ASSERT_TRUE(result.has_value());
   EXPECT_FALSE(result->measurement->value.has_value());
@@ -1921,19 +1938,18 @@ TEST(Measure, AFlatFloorGivesTheCnrAndItsNoiseDensity) {
   // The carrier 0…4 sums to 5·10⁻⁵ = −43.01 dBm, the density is −50 dBm/Hz: C/N0 = −43.01 + 50, and C/N drops the 4 Hz carrier
   // bandwidth.
   auto const [tags, input] = cnr_case(std::vector<float>(15, -50.0F), "rms");
-  Processor processor{
-      measured_settings(rfbench::measure::MeasurementSpec{.id = "cnr", .start = 0, .stop = 4, .noise_offset = 10, .noise_bandwidth = 4})};
+  Processor processor{measured_settings(spec_of("cnr", R"({"start":0,"stop":4,"noise_offset":10,"noise_bandwidth":4})"))};
   auto const result = processor.process(input, tags, 1);
   ASSERT_TRUE(result.has_value());
   EXPECT_EQ(result->measurement->unit, "dB");
-  ASSERT_TRUE(result->measurement->carrier.has_value());
-  EXPECT_NEAR(*result->measurement->carrier, 10.0 * std::log10(5e-5), 1e-3);
-  ASSERT_TRUE(result->measurement->noise.has_value());
-  EXPECT_NEAR(*result->measurement->noise, 10.0 * std::log10(5e-5), 1e-3);
-  ASSERT_TRUE(result->measurement->density.has_value());
-  EXPECT_NEAR(*result->measurement->density, -50.0, 1e-9);
-  ASSERT_TRUE(result->measurement->cn0.has_value());
-  EXPECT_NEAR(*result->measurement->cn0, (10.0 * std::log10(5e-5)) + 50.0, 1e-3);
+  ASSERT_TRUE(row(*result->measurement, "carrier").value.has_value());
+  EXPECT_NEAR(*row(*result->measurement, "carrier").value, 10.0 * std::log10(5e-5), 1e-3);
+  ASSERT_TRUE(row(*result->measurement, "noise").value.has_value());
+  EXPECT_NEAR(*row(*result->measurement, "noise").value, 10.0 * std::log10(5e-5), 1e-3);
+  ASSERT_TRUE(row(*result->measurement, "density").value.has_value());
+  EXPECT_NEAR(*row(*result->measurement, "density").value, -50.0, 1e-9);
+  ASSERT_TRUE(row(*result->measurement, "cn0").value.has_value());
+  EXPECT_NEAR(*row(*result->measurement, "cn0").value, (10.0 * std::log10(5e-5)) + 50.0, 1e-3);
   ASSERT_TRUE(result->measurement->value.has_value());
   EXPECT_NEAR(*result->measurement->value, (10.0 * std::log10(5e-5)) + 50.0 - (10.0 * std::log10(4.0)), 1e-3);
   EXPECT_EQ(result->measurement->warnings, std::vector<std::string>{"no ENBW ratio, using 1"});
@@ -1942,8 +1958,11 @@ TEST(Measure, AFlatFloorGivesTheCnrAndItsNoiseDensity) {
 TEST(Measure, TheNoiseFigureIsTheNoiseAboveThatOf50Ohm) {
   auto const figure = [](float level, double gain, std::optional<double> receiver) {
     auto const [tags, input] = cnr_case(std::vector<float>(15, level), "rms");
-    Processor processor{
-        measured_settings(rfbench::measure::MeasurementSpec{.id = "noise_figure", .start = 0, .stop = 14, .gain = gain, .receiver_nf = receiver})};
+    nlohmann::json fields{{"start", 0}, {"stop", 14}, {"gain", gain}};
+    if(receiver.has_value()) {
+      fields["receiver_nf"] = *receiver;
+    }
+    Processor processor{measured_settings({.id = "noise_figure", .fields = fields})};
     return processor.process(input, tags, 1)->measurement.value();
   };
   EXPECT_NEAR(figure(-153.975F, 0, std::nullopt).value.value_or(0), 20, 1e-3);
@@ -1975,10 +1994,10 @@ TEST(Measure, TheCompressionPointIsWhereTheGainStaysBelow) {
   }
   sweep->x = {.points = device::Grid{.start = -30, .stop = 0, .count = 31}, .unit = "dBm"};
   sweep->channels.front() = {.id = "s21", .unit = "", .data = std::move(gain)};
-  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "compression"})};
+  Processor processor{measured_settings(spec_of("compression"))};
   auto const result = processor.process(sweep, schema(), 1);
   EXPECT_NEAR(result->measurement->value.value_or(0), -8, 1e-3);
-  EXPECT_NEAR(result->measurement->level_out.value_or(0), 1, 1e-3);
+  EXPECT_NEAR(row(*result->measurement, "level_out").value.value_or(0), 1, 1e-3);
   sweep->x.unit = "Hz";
   EXPECT_EQ(processor.process(sweep, schema(), 1)->measurement->warnings.front(), "not a power sweep");
 }
@@ -1996,28 +2015,28 @@ TEST(Measure, AFilterReadsItsShapeItsEdgesAndItsLoss) {
     sweep->channels.front() = {.id = "s21", .unit = "", .data = std::move(gain)};
     return sweep;
   };
-  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "filter", .db_down = 2.5})};
+  Processor processor{measured_settings(spec_of("filter", R"({"db_down":2.5})"))};
   auto const measured = [&](std::shared_ptr<Frame> const &sweep) {
     auto const result = processor.process(sweep, schema(), 1);
     return result->measurement.value();
   };
   auto const band = measured(swept(40, 60));
-  EXPECT_EQ(band.shape, "bandpass");
-  EXPECT_NEAR(band.lower.value_or(0), 38.75e6, 10);
-  EXPECT_NEAR(band.upper.value_or(0), 61.25e6, 10);
+  EXPECT_EQ(band.label, "Bandpass bandwidth");
+  EXPECT_NEAR(row(band, "lower").value.value_or(0), 38.75e6, 10);
+  EXPECT_NEAR(row(band, "upper").value.value_or(0), 61.25e6, 10);
   EXPECT_NEAR(band.value.value_or(0), 22.5e6, 10);
-  EXPECT_NEAR(band.centre.value_or(0), 50e6, 10);
-  EXPECT_NEAR(band.quality.value_or(0), 50 / 22.5, 1e-6);
-  EXPECT_NEAR(band.loss.value_or(0), 2, 1e-5);
+  EXPECT_NEAR(row(band, "centre").value.value_or(0), 50e6, 10);
+  EXPECT_NEAR(row(band, "quality").value.value_or(0), 50 / 22.5, 1e-6);
+  EXPECT_NEAR(row(band, "loss").value.value_or(0), 2, 1e-5);
   auto const low = measured(swept(0, 60));
-  EXPECT_EQ(low.shape, "lowpass");
+  EXPECT_EQ(low.label, "Lowpass cutoff");
   EXPECT_NEAR(low.value.value_or(0), 61.25e6, 10);
-  EXPECT_FALSE(low.lower.has_value() || low.quality.has_value());
+  EXPECT_FALSE(row(low, "lower").value.has_value() || row(low, "quality").value.has_value());
   auto const high = measured(swept(40, 100));
-  EXPECT_EQ(high.shape, "highpass");
+  EXPECT_EQ(high.label, "Highpass cutoff");
   EXPECT_NEAR(high.value.value_or(0), 38.75e6, 10);
   auto const flat = measured(swept(0, 100));
-  EXPECT_EQ(flat.shape, "");
+  EXPECT_EQ(flat.reason, "the level does not fall 2.5 dB in the span");
   EXPECT_EQ(flat.warnings, std::vector<std::string>{"the level does not fall 2.5 dB in the span"});
 
   auto reflection = swept(40, 60);
@@ -2034,14 +2053,13 @@ TEST(Measure, AFilterReadsItsShapeItsEdgesAndItsLoss) {
 TEST(Measure, ACnrOnAHeldDetectorCarriesThePowersAndNoDensity) {
   // The peak detector has no noise correction: the density, C/N and C/N0 are left out and the warning names the detector.
   auto const [tags, input] = cnr_case(std::vector<float>(15, -50.0F), "peak");
-  Processor processor{
-      measured_settings(rfbench::measure::MeasurementSpec{.id = "cnr", .start = 0, .stop = 4, .noise_offset = 10, .noise_bandwidth = 4})};
+  Processor processor{measured_settings(spec_of("cnr", R"({"start":0,"stop":4,"noise_offset":10,"noise_bandwidth":4})"))};
   auto const result = processor.process(input, tags, 1);
   ASSERT_TRUE(result.has_value());
-  ASSERT_TRUE(result->measurement->carrier.has_value());
-  ASSERT_TRUE(result->measurement->noise.has_value());
-  EXPECT_FALSE(result->measurement->density.has_value());
-  EXPECT_FALSE(result->measurement->cn0.has_value());
+  ASSERT_TRUE(row(*result->measurement, "carrier").value.has_value());
+  ASSERT_TRUE(row(*result->measurement, "noise").value.has_value());
+  EXPECT_FALSE(row(*result->measurement, "density").value.has_value());
+  EXPECT_FALSE(row(*result->measurement, "cn0").value.has_value());
   EXPECT_FALSE(result->measurement->value.has_value());
   EXPECT_EQ(result->measurement->warnings,
             (std::vector<std::string>{"no ENBW ratio, using 1", "a noise density needs the RMS or sample detector, not peak"}));
@@ -2050,13 +2068,12 @@ TEST(Measure, ACnrOnAHeldDetectorCarriesThePowersAndNoDensity) {
 TEST(Measure, ACnrWhoseNoiseBandHoldsNoPointsCarriesTheWarning) {
   // The noise band centred at x = 102 over the 0…14 span holds no point.
   auto const [tags, input] = cnr_case(std::vector<float>(15, -50.0F), "rms");
-  Processor processor{
-      measured_settings(rfbench::measure::MeasurementSpec{.id = "cnr", .start = 0, .stop = 4, .noise_offset = 100, .noise_bandwidth = 4})};
+  Processor processor{measured_settings(spec_of("cnr", R"({"start":0,"stop":4,"noise_offset":100,"noise_bandwidth":4})"))};
   auto const result = processor.process(input, tags, 1);
   ASSERT_TRUE(result.has_value());
-  EXPECT_FALSE(result->measurement->carrier.has_value());
-  EXPECT_FALSE(result->measurement->noise.has_value());
-  EXPECT_FALSE(result->measurement->density.has_value());
+  EXPECT_FALSE(row(*result->measurement, "carrier").value.has_value());
+  EXPECT_FALSE(row(*result->measurement, "noise").value.has_value());
+  EXPECT_FALSE(row(*result->measurement, "density").value.has_value());
   EXPECT_FALSE(result->measurement->value.has_value());
   EXPECT_EQ(result->measurement->warnings, (std::vector<std::string>{"no ENBW ratio, using 1", "the noise band is outside the span"}));
 }
@@ -2068,25 +2085,23 @@ TEST(Measure, TheHarmonicsReadThePeaksAndGiveTheThd) {
   levels[10] = -20.0F;
   levels[20] = -30.0F;
   levels[30] = -40.0F;
-  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "harmonics"})};
+  Processor processor{measured_settings(spec_of("harmonics"))};
   auto const result = processor.process(measured(levels, 0, 50), schema(), 1);
   ASSERT_TRUE(result.has_value());
-  ASSERT_TRUE(result->measurement->fundamental_x.has_value());
-  EXPECT_NEAR(*result->measurement->fundamental_x, 10.0, 1e-9);
-  ASSERT_TRUE(result->measurement->value.has_value());
-  EXPECT_NEAR(*result->measurement->value, -20.0, 1e-5);
-  ASSERT_EQ(result->measurement->harmonics.size(), 4U);
-  EXPECT_EQ(result->measurement->harmonics[0].n, 2U);
-  EXPECT_NEAR(*result->measurement->harmonics[0].x, 20.0, 1e-9);
-  EXPECT_NEAR(*result->measurement->harmonics[0].level, -10.0, 1e-9);
-  EXPECT_NEAR(*result->measurement->harmonics[1].level, -20.0, 1e-9);
-  EXPECT_NEAR(*result->measurement->harmonics[2].level, -80.0, 1e-9);
-  EXPECT_NEAR(*result->measurement->harmonics[3].level, -80.0, 1e-9);
-  EXPECT_TRUE(result->measurement->harmonics[0].reason.empty());
-  ASSERT_TRUE(result->measurement->thd_percent.has_value());
-  EXPECT_NEAR(*result->measurement->thd_percent, 100.0 * std::sqrt(0.1 + 0.01 + 2e-8), 1e-2);
-  ASSERT_TRUE(result->measurement->thd_db.has_value());
-  EXPECT_NEAR(*result->measurement->thd_db, 10.0 * std::log10(0.1 + 0.01 + 2e-8), 1e-3);
+  auto const &measurement = *result->measurement;
+  EXPECT_NEAR(row(measurement, "f0").x.value_or(0), 10.0, 1e-9);
+  ASSERT_TRUE(measurement.value.has_value());
+  EXPECT_NEAR(*measurement.value, -20.0, 1e-5);
+  EXPECT_NEAR(row(measurement, "h2").x.value_or(0), 20.0, 1e-9);
+  EXPECT_NEAR(row(measurement, "h2").value.value_or(0), -10.0, 1e-9);
+  EXPECT_NEAR(row(measurement, "h3").value.value_or(0), -20.0, 1e-9);
+  EXPECT_NEAR(row(measurement, "h4").value.value_or(0), -80.0, 1e-9);
+  EXPECT_NEAR(row(measurement, "h5").value.value_or(0), -80.0, 1e-9);
+  EXPECT_TRUE(row(measurement, "h2").reason.empty());
+  ASSERT_TRUE(row(*result->measurement, "thd_percent").value.has_value());
+  EXPECT_NEAR(*row(*result->measurement, "thd_percent").value, 100.0 * std::sqrt(0.1 + 0.01 + 2e-8), 1e-2);
+  ASSERT_TRUE(row(*result->measurement, "thd_db").value.has_value());
+  EXPECT_NEAR(*row(*result->measurement, "thd_db").value, 10.0 * std::log10(0.1 + 0.01 + 2e-8), 1e-3);
 }
 
 TEST(Measure, AHarmonicOutsideTheSpanIsReportedAndNotGuessed) {
@@ -2094,43 +2109,40 @@ TEST(Measure, AHarmonicOutsideTheSpanIsReportedAndNotGuessed) {
   std::vector<float> levels(26, -100.0F);
   levels[10] = -20.0F;
   levels[20] = -30.0F;
-  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "harmonics"})};
+  Processor processor{measured_settings(spec_of("harmonics"))};
   auto const result = processor.process(measured(levels, 0, 25), schema(), 1);
   ASSERT_TRUE(result.has_value());
-  ASSERT_EQ(result->measurement->harmonics.size(), 4U);
-  EXPECT_EQ(result->measurement->harmonics[1].reason, "outside span");
-  EXPECT_FALSE(result->measurement->harmonics[1].x.has_value());
-  EXPECT_FALSE(result->measurement->harmonics[1].level.has_value());
-  ASSERT_TRUE(result->measurement->thd_percent.has_value());
-  EXPECT_NEAR(*result->measurement->thd_percent, 100.0 * std::sqrt(0.1), 1e-3);
+  EXPECT_EQ(row(*result->measurement, "h3").reason, "outside span");
+  EXPECT_FALSE(row(*result->measurement, "h3").x.has_value());
+  EXPECT_FALSE(row(*result->measurement, "h3").value.has_value());
+  ASSERT_TRUE(row(*result->measurement, "thd_percent").value.has_value());
+  EXPECT_NEAR(*row(*result->measurement, "thd_percent").value, 100.0 * std::sqrt(0.1), 1e-3);
 }
 
 TEST(Measure, NoHarmonicInTheSpanCarriesTheWarning) {
   // The fundamental at x = 40 over the span to 50: the harmonics 2…5 sit at 80…200, all outside it.
   std::vector<float> levels(51, -100.0F);
   levels[40] = -20.0F;
-  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "harmonics", .fundamental = 40, .count = 5})};
+  Processor processor{measured_settings(spec_of("harmonics", R"({"fundamental":40,"count":5})"))};
   auto const result = processor.process(measured(levels, 0, 50), schema(), 1);
   ASSERT_TRUE(result.has_value());
   ASSERT_TRUE(result->measurement->value.has_value());
   EXPECT_NEAR(*result->measurement->value, -20.0, 1e-5);
-  ASSERT_EQ(result->measurement->harmonics.size(), 4U);
-  for(auto const &harmonic : result->measurement->harmonics) {
-    EXPECT_EQ(harmonic.reason, "outside span");
+  for(auto const *const id : {"h2", "h3", "h4", "h5"}) {
+    EXPECT_EQ(row(*result->measurement, id).reason, "outside span") << id;
   }
-  EXPECT_FALSE(result->measurement->thd_percent.has_value());
+  EXPECT_FALSE(row(*result->measurement, "thd_percent").value.has_value());
   EXPECT_EQ(result->measurement->warnings, std::vector<std::string>{"no harmonics in the span"});
 }
 
 TEST(Measure, AGivenFundamentalOutsideTheSpanCarriesNoValue) {
   // The fundamental at x = 40 lies outside the span to 25.
-  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "harmonics", .fundamental = 40})};
+  Processor processor{measured_settings(spec_of("harmonics", R"({"fundamental":40})"))};
   auto const result = processor.process(measured(std::vector<float>(26, -100.0F), 0, 25), schema(), 1);
   ASSERT_TRUE(result.has_value());
   EXPECT_FALSE(result->measurement->value.has_value());
-  ASSERT_TRUE(result->measurement->fundamental_x.has_value());
-  EXPECT_NEAR(*result->measurement->fundamental_x, 40.0, 1e-9);
-  EXPECT_TRUE(result->measurement->harmonics.empty());
+  EXPECT_NEAR(row(*result->measurement, "f0").x.value_or(0), 40.0, 1e-9);
+  EXPECT_EQ(row(*result->measurement, "h2").reason, "the fundamental is outside span");
   EXPECT_EQ(result->measurement->warnings, std::vector<std::string>{"the fundamental is outside span"});
 }
 
@@ -2142,21 +2154,21 @@ TEST(Measure, AtOiFindsTheTwoHighestTonesAndTheProducts) {
   levels[10] = -20.0F;
   levels[20] = -25.0F;
   levels[30] = -45.0F;
-  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "toi"})};
+  Processor processor{measured_settings(spec_of("toi"))};
   auto const result = processor.process(measured(levels, 0, 30), schema(), 1);
   ASSERT_TRUE(result.has_value());
-  ASSERT_TRUE(result->measurement->tone1_x.has_value());
-  EXPECT_NEAR(*result->measurement->tone1_x, 10.0, 1e-9);
-  EXPECT_NEAR(*result->measurement->tone1_power, -20.0, 1e-5);
-  EXPECT_NEAR(*result->measurement->tone2_x, 20.0, 1e-9);
-  EXPECT_NEAR(*result->measurement->tone2_power, -25.0, 1e-5);
-  ASSERT_TRUE(result->measurement->im3_lower.x.has_value());
-  EXPECT_NEAR(*result->measurement->im3_lower.x, 0.0, 1e-9);
-  EXPECT_NEAR(*result->measurement->im3_lower.power, -50.0, 1e-5);
-  ASSERT_TRUE(result->measurement->im3_lower.toi.has_value());
-  EXPECT_NEAR(*result->measurement->im3_lower.toi, -5.0, 1e-3);
-  ASSERT_TRUE(result->measurement->im3_upper.toi.has_value());
-  EXPECT_NEAR(*result->measurement->im3_upper.toi, -15.0, 1e-3);
+  ASSERT_TRUE(row(*result->measurement, "tone1").value.has_value());
+  EXPECT_NEAR(*row(*result->measurement, "tone1").x, 10.0, 1e-9);
+  EXPECT_NEAR(*row(*result->measurement, "tone1").value, -20.0, 1e-5);
+  EXPECT_NEAR(*row(*result->measurement, "tone2").x, 20.0, 1e-9);
+  EXPECT_NEAR(*row(*result->measurement, "tone2").value, -25.0, 1e-5);
+  ASSERT_TRUE(row(*result->measurement, "im3_lower").x.has_value());
+  EXPECT_NEAR(*row(*result->measurement, "im3_lower").x, 0.0, 1e-9);
+  EXPECT_NEAR(*row(*result->measurement, "im3_lower").value, -50.0, 1e-5);
+  ASSERT_TRUE(row(*result->measurement, "toi_lower").value.has_value());
+  EXPECT_NEAR(*row(*result->measurement, "toi_lower").value, -5.0, 1e-3);
+  ASSERT_TRUE(row(*result->measurement, "toi_upper").value.has_value());
+  EXPECT_NEAR(*row(*result->measurement, "toi_upper").value, -15.0, 1e-3);
   ASSERT_TRUE(result->measurement->value.has_value());
   EXPECT_NEAR(*result->measurement->value, -10.0, 1e-3);
 }
@@ -2168,16 +2180,16 @@ TEST(Measure, AGivenTonesReadTheProductsAtTwiceMinusThemselves) {
   levels[20] = -20.0F;
   levels[40] = -25.0F;
   levels[60] = -45.0F;
-  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "toi", .tone1 = 20, .tone2 = 40})};
+  Processor processor{measured_settings(spec_of("toi", R"({"tone1":20,"tone2":40})"))};
   auto const result = processor.process(measured(levels, 0, 100), schema(), 1);
   ASSERT_TRUE(result.has_value());
-  ASSERT_TRUE(result->measurement->tone1_x.has_value());
-  EXPECT_NEAR(*result->measurement->tone1_x, 20.0, 1e-9);
-  EXPECT_NEAR(*result->measurement->tone2_x, 40.0, 1e-9);
-  EXPECT_NEAR(*result->measurement->im3_lower.x, 0.0, 1e-9);
-  EXPECT_NEAR(*result->measurement->im3_lower.toi, -5.0, 1e-3);
-  EXPECT_NEAR(*result->measurement->im3_upper.x, 60.0, 1e-9);
-  EXPECT_NEAR(*result->measurement->im3_upper.toi, -15.0, 1e-3);
+  ASSERT_TRUE(row(*result->measurement, "tone1").value.has_value());
+  EXPECT_NEAR(*row(*result->measurement, "tone1").x, 20.0, 1e-9);
+  EXPECT_NEAR(*row(*result->measurement, "tone2").x, 40.0, 1e-9);
+  EXPECT_NEAR(*row(*result->measurement, "im3_lower").x, 0.0, 1e-9);
+  EXPECT_NEAR(*row(*result->measurement, "toi_lower").value, -5.0, 1e-3);
+  EXPECT_NEAR(*row(*result->measurement, "im3_upper").x, 60.0, 1e-9);
+  EXPECT_NEAR(*row(*result->measurement, "toi_upper").value, -15.0, 1e-3);
   EXPECT_NEAR(*result->measurement->value, -10.0, 1e-3);
 }
 
@@ -2186,18 +2198,18 @@ TEST(Measure, AtOiWithBothProductsOutsideTheSpanCarriesNoValue) {
   std::vector<float> levels(101, -100.0F);
   levels[10] = -20.0F;
   levels[90] = -25.0F;
-  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "toi", .tone1 = 10, .tone2 = 90})};
+  Processor processor{measured_settings(spec_of("toi", R"({"tone1":10,"tone2":90})"))};
   auto const result = processor.process(measured(levels, 0, 100), schema(), 1);
   ASSERT_TRUE(result.has_value());
-  EXPECT_EQ(result->measurement->im3_lower.reason, "outside span");
-  EXPECT_EQ(result->measurement->im3_upper.reason, "outside span");
+  EXPECT_EQ(row(*result->measurement, "im3_lower").reason, "outside span");
+  EXPECT_EQ(row(*result->measurement, "im3_upper").reason, "outside span");
   EXPECT_FALSE(result->measurement->value.has_value());
   EXPECT_EQ(result->measurement->warnings, std::vector<std::string>{"both IM3 products are outside span"});
 }
 
 TEST(Measure, AToneOutsideTheSpanCarriesNoValue) {
   // The tone at 150 lies outside the span to 100.
-  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "toi", .tone1 = 150, .tone2 = 20})};
+  Processor processor{measured_settings(spec_of("toi", R"({"tone1":150,"tone2":20})"))};
   auto const result = processor.process(measured(std::vector<float>(101, -20.0F), 0, 100), schema(), 1);
   ASSERT_TRUE(result.has_value());
   EXPECT_FALSE(result->measurement->value.has_value());
@@ -2207,7 +2219,7 @@ TEST(Measure, AToneOutsideTheSpanCarriesNoValue) {
 TEST(Measure, AtOiOnAChannelWithFewerThanTwoPeaksCarriesNoValue) {
   std::vector<float> levels(5, -100.0F);
   levels[1] = -10.0F;
-  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "toi"})};
+  Processor processor{measured_settings(spec_of("toi"))};
   auto const result = processor.process(measured(levels, 0, 4), schema(), 1);
   ASSERT_TRUE(result.has_value());
   EXPECT_FALSE(result->measurement->value.has_value());
@@ -2216,40 +2228,40 @@ TEST(Measure, AtOiOnAChannelWithFewerThanTwoPeaksCarriesNoValue) {
 
 TEST(Measure, APeakTableListsTheHighestPeaksByTheExcursion) {
   // Three peaks at −10, −20 and −30 dBm; the table keeps the two highest, at the runs' middles.
-  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "peak_table", .peaks = 2})};
+  Processor processor{measured_settings(spec_of("peak_table", R"({"peaks":2})"))};
   auto const result = processor.process(measured({-100.0F, -10.0F, -10.0F, -100.0F, -20.0F, -20.0F, -100.0F, -30.0F, -100.0F}), schema(), 1);
   ASSERT_TRUE(result.has_value());
-  ASSERT_EQ(result->measurement->peaks.size(), 2U);
-  EXPECT_NEAR(result->measurement->peaks[0].x, 1.0, 1e-9);
-  EXPECT_NEAR(result->measurement->peaks[0].y, -10.0, 1e-5);
-  EXPECT_NEAR(result->measurement->peaks[1].x, 4.0, 1e-9);
-  EXPECT_NEAR(result->measurement->peaks[1].y, -20.0, 1e-5);
+  EXPECT_NEAR(row(*result->measurement, "p1").x.value_or(0), 1.0, 1e-9);
+  EXPECT_NEAR(row(*result->measurement, "p1").value.value_or(0), -10.0, 1e-5);
+  EXPECT_NEAR(row(*result->measurement, "p2").x.value_or(0), 4.0, 1e-9);
+  EXPECT_NEAR(row(*result->measurement, "p2").value.value_or(0), -20.0, 1e-5);
+  EXPECT_EQ(result->measurement->art.marks.size(), 2U);
   ASSERT_TRUE(result->measurement->value.has_value());
   EXPECT_NEAR(*result->measurement->value, -10.0, 1e-5);
 }
 
 TEST(Measure, APeakTableThresholdLeavesThePeaksAtOrAboveIt) {
   // The −15 dBm threshold leaves the −10 dBm peak alone.
-  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "peak_table", .threshold = -15})};
+  Processor processor{measured_settings(spec_of("peak_table", R"({"threshold":-15})"))};
   auto const result = processor.process(measured({-100.0F, -10.0F, -10.0F, -100.0F, -20.0F, -20.0F, -100.0F, -30.0F, -100.0F}), schema(), 1);
   ASSERT_TRUE(result.has_value());
-  ASSERT_EQ(result->measurement->peaks.size(), 1U);
-  EXPECT_NEAR(result->measurement->peaks[0].x, 1.0, 1e-9);
-  EXPECT_NEAR(result->measurement->peaks[0].y, -10.0, 1e-5);
+  EXPECT_EQ(result->measurement->art.marks.size(), 1U);
+  EXPECT_NEAR(row(*result->measurement, "p1").x.value_or(0), 1.0, 1e-9);
+  EXPECT_NEAR(row(*result->measurement, "p1").value.value_or(0), -10.0, 1e-5);
 }
 
 TEST(Measure, AThresholdAboveEveryPeakCarriesTheWarning) {
   // Nothing reaches the 0 dBm threshold.
-  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "peak_table", .peaks = 2, .threshold = 0.0})};
+  Processor processor{measured_settings(spec_of("peak_table", R"({"peaks":2,"threshold":0.0})"))};
   auto const result = processor.process(measured({-100.0F, -10.0F, -10.0F, -100.0F, -20.0F, -20.0F, -100.0F, -30.0F, -100.0F}), schema(), 1);
   ASSERT_TRUE(result.has_value());
   EXPECT_FALSE(result->measurement->value.has_value());
-  EXPECT_TRUE(result->measurement->peaks.empty());
+  EXPECT_TRUE(result->measurement->art.marks.empty());
   EXPECT_EQ(result->measurement->warnings, std::vector<std::string>{"no peaks above the threshold"});
 }
 
 TEST(Measure, APlainUnitCarriesNotAPowerUnit) {
-  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "channel_power", .start = 0, .stop = 1})};
+  Processor processor{measured_settings(spec_of("channel_power", R"({"start":0,"stop":1})"))};
   auto const result = processor.process(frame({-1.0F, -2.0F}, "A", 1, 0, 1, {{"rbw", 1000.0}}), schema(), 1);
   ASSERT_TRUE(result.has_value());
   EXPECT_FALSE(result->measurement->value.has_value());
@@ -2258,9 +2270,9 @@ TEST(Measure, APlainUnitCarriesNotAPowerUnit) {
 
 TEST(Measure, WithoutRbwTheMeasurementsCarryNoResult) {
   for(char const *const id : {"channel_power", "aclr", "obw", "harmonics", "toi", "peak_table"}) {
-    rfbench::measure::MeasurementSpec spec{.id = id};
+    auto spec = spec_of(id);
     if(std::string_view{id} == "aclr") {
-      spec.adjacent = {rfbench::measure::AclrBandSpec{.offset = 1, .bandwidth = 2}};
+      spec = spec_of(id, R"({"adjacent":[{"offset":1,"bandwidth":2}]})");
     }
     Processor processor{measured_settings(std::move(spec))};
     auto const result = processor.process(frame({-10.0F, -5.0F, -10.0F}), schema(), 1);
@@ -2279,7 +2291,7 @@ TEST(Measure, ARectangularBurstTrainGivesItsBurstPowerOffLevelWidthPeriodAndDuty
     levels.insert(levels.end(), 10, dbm_of(1e-2));
     levels.insert(levels.end(), 10, dbm_of(1e-6));
   }
-  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "burst"})};
+  Processor processor{measured_settings(spec_of("burst"))};
   auto const result = processor.process(zero_span(levels, 59), schema(), 1);
   ASSERT_TRUE(result.has_value());
   ASSERT_TRUE(result->measurement.has_value());
@@ -2288,23 +2300,23 @@ TEST(Measure, ARectangularBurstTrainGivesItsBurstPowerOffLevelWidthPeriodAndDuty
   EXPECT_EQ(measurement.unit, "dBm");
   ASSERT_TRUE(measurement.value.has_value());
   EXPECT_NEAR(measurement.value.value(), -20.0, 1e-6);
-  ASSERT_TRUE(measurement.off_level.has_value());
-  EXPECT_NEAR(measurement.off_level.value(), -60.0, 1e-6);
-  ASSERT_TRUE(measurement.threshold.has_value());
-  EXPECT_NEAR(measurement.threshold.value(), -23.0, 1e-6); // the peak − 3 dB
-  ASSERT_TRUE(measurement.width.has_value());
+  ASSERT_TRUE(row(measurement, "off_level").value.has_value());
+  EXPECT_NEAR(row(measurement, "off_level").value.value(), -60.0, 1e-6);
+  ASSERT_TRUE(row(measurement, "threshold").value.has_value());
+  EXPECT_NEAR(row(measurement, "threshold").value.value(), -23.0, 1e-6); // the peak − 3 dB
+  ASSERT_TRUE(row(measurement, "width").value.has_value());
   // Between the threshold crossings, interpolated at both edges: a 10-point burst reads its full 10 points, not the 9 between
   // the on-points.
-  EXPECT_NEAR(measurement.width.value(), 10.0, 1e-2);
-  ASSERT_TRUE(measurement.period.has_value());
-  EXPECT_NEAR(measurement.period.value(), 20.0, 1e-9);
-  ASSERT_TRUE(measurement.frequency.has_value());
-  EXPECT_NEAR(measurement.frequency.value(), 0.05, 1e-9);
-  ASSERT_TRUE(measurement.duty_cycle.has_value());
-  EXPECT_NEAR(measurement.duty_cycle.value(), 50.0, 1e-1); // 100·10/20
-  ASSERT_EQ(measurement.on_periods.size(), 3U);
-  EXPECT_EQ(measurement.on_periods[0].start, 0.0);
-  EXPECT_EQ(measurement.on_periods[0].end, 9.0);
+  EXPECT_NEAR(row(measurement, "width").value.value(), 10.0, 1e-2);
+  ASSERT_TRUE(row(measurement, "period").value.has_value());
+  EXPECT_NEAR(row(measurement, "period").value.value(), 20.0, 1e-9);
+  ASSERT_TRUE(row(measurement, "frequency").value.has_value());
+  EXPECT_NEAR(row(measurement, "frequency").value.value(), 0.05, 1e-9);
+  ASSERT_TRUE(row(measurement, "duty_cycle").value.has_value());
+  EXPECT_NEAR(row(measurement, "duty_cycle").value.value(), 50.0, 1e-1); // 100·10/20
+  ASSERT_EQ(measurement.art.bands.size(), 3U);
+  EXPECT_EQ(measurement.art.bands[0].from, 0.0);
+  EXPECT_EQ(measurement.art.bands[0].to, 9.0);
   EXPECT_TRUE(measurement.warnings.empty());
 }
 
@@ -2321,22 +2333,21 @@ TEST(Measure, ABurstWithLinearRampsGivesItsRiseAndFallTime) {
     levels.push_back(dbm_of(off_power + ((static_cast<double>(r) / 10.0) * (on_power - off_power))));
   }
   levels.insert(levels.end(), 50, dbm_of(off_power));
-  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "burst"})};
+  Processor processor{measured_settings(spec_of("burst"))};
   auto const result = processor.process(zero_span(levels, static_cast<double>(levels.size() - 1)), schema(), 1);
   ASSERT_TRUE(result.has_value());
   ASSERT_TRUE(result->measurement.has_value());
   auto const &measurement = *result->measurement;
-  ASSERT_TRUE(measurement.rise_time.has_value());
+  ASSERT_TRUE(row(measurement, "rise").value.has_value());
   // The 100 % level is the burst's mean on-level power, which the ramps pull below the flat top: 6.39 intervals, not the 8 of
   // the ramp alone.
-  EXPECT_NEAR(measurement.rise_time.value(), 6.38845, 1e-4);
-  ASSERT_TRUE(measurement.fall_time.has_value());
-  EXPECT_NEAR(measurement.fall_time.value(), 6.38845, 1e-4);
-  ASSERT_EQ(measurement.rise_points.size(), 2U); // the 10 % and 90 % points of the rise
-  ASSERT_EQ(measurement.fall_points.size(), 2U);
+  EXPECT_NEAR(row(measurement, "rise").value.value(), 6.38845, 1e-4);
+  ASSERT_TRUE(row(measurement, "fall").value.has_value());
+  EXPECT_NEAR(row(measurement, "fall").value.value(), 6.38845, 1e-4);
+  ASSERT_EQ(measurement.art.marks.size(), 4U); // the 10 % and 90 % points of the rise and of the fall
   // The ramp points between the 10 % and 90 % crossings are no off level: only the flat regions are.
-  ASSERT_TRUE(measurement.off_level.has_value());
-  EXPECT_NEAR(measurement.off_level.value(), -60.0, 1e-6);
+  ASSERT_TRUE(row(measurement, "off_level").value.has_value());
+  EXPECT_NEAR(row(measurement, "off_level").value.value(), -60.0, 1e-6);
 }
 
 TEST(Measure, ASingleBurstAnswersNeedsTwoBurstsForPeriodAndDutyCycle) {
@@ -2344,18 +2355,18 @@ TEST(Measure, ASingleBurstAnswersNeedsTwoBurstsForPeriodAndDutyCycle) {
   std::vector<float> levels(10, dbm_of(1e-6));
   levels.insert(levels.end(), 10, dbm_of(1e-2));
   levels.insert(levels.end(), 10, dbm_of(1e-6));
-  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "burst"})};
+  Processor processor{measured_settings(spec_of("burst"))};
   auto const result = processor.process(zero_span(levels, 29), schema(), 1);
   ASSERT_TRUE(result.has_value());
   ASSERT_TRUE(result->measurement.has_value());
   auto const &measurement = *result->measurement;
   ASSERT_TRUE(measurement.value.has_value());
   EXPECT_NEAR(measurement.value.value(), -20.0, 1e-6);
-  ASSERT_TRUE(measurement.width.has_value());
-  EXPECT_NEAR(measurement.width.value(), 10.0, 1e-2); // the threshold crossings, interpolated at both edges
-  EXPECT_FALSE(measurement.period.has_value());
-  EXPECT_FALSE(measurement.frequency.has_value());
-  EXPECT_FALSE(measurement.duty_cycle.has_value());
+  ASSERT_TRUE(row(measurement, "width").value.has_value());
+  EXPECT_NEAR(row(measurement, "width").value.value(), 10.0, 1e-2); // the threshold crossings, interpolated at both edges
+  EXPECT_FALSE(row(measurement, "period").value.has_value());
+  EXPECT_FALSE(row(measurement, "frequency").value.has_value());
+  EXPECT_FALSE(row(measurement, "duty_cycle").value.has_value());
   EXPECT_EQ(measurement.warnings, (std::vector<std::string>{"needs two bursts"}));
 }
 
@@ -2368,19 +2379,19 @@ TEST(Measure, ABurstCutByTheWindowEdgeLeavesTheWidthAndPeriodToTheCompleteOnes) 
   levels.insert(levels.end(), 5, dbm_of(1e-6));
   levels.insert(levels.end(), 10, dbm_of(1e-2));
   levels.insert(levels.end(), 5, dbm_of(1e-6));
-  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "burst"})};
+  Processor processor{measured_settings(spec_of("burst"))};
   auto const result = processor.process(zero_span(levels, static_cast<double>(levels.size() - 1)), schema(), 1);
   ASSERT_TRUE(result.has_value());
   ASSERT_TRUE(result->measurement.has_value());
   auto const &measurement = *result->measurement;
   ASSERT_TRUE(measurement.value.has_value());
   EXPECT_NEAR(measurement.value.value(), -20.0, 1e-6); // every on-point, the cut burst included
-  ASSERT_TRUE(measurement.width.has_value());
-  EXPECT_NEAR(measurement.width.value(), 10.0, 1e-2); // the complete burst's crossings, not the cut one's
-  ASSERT_TRUE(measurement.period.has_value());
-  EXPECT_NEAR(measurement.period.value(), 15.0, 1e-9); // x 10 to x 25
-  ASSERT_TRUE(measurement.duty_cycle.has_value());
-  EXPECT_NEAR(measurement.duty_cycle.value(), 66.65, 1e-2); // 100·width/15
+  ASSERT_TRUE(row(measurement, "width").value.has_value());
+  EXPECT_NEAR(row(measurement, "width").value.value(), 10.0, 1e-2); // the complete burst's crossings, not the cut one's
+  ASSERT_TRUE(row(measurement, "period").value.has_value());
+  EXPECT_NEAR(row(measurement, "period").value.value(), 15.0, 1e-9); // x 10 to x 25
+  ASSERT_TRUE(row(measurement, "duty_cycle").value.has_value());
+  EXPECT_NEAR(row(measurement, "duty_cycle").value.value(), 66.65, 1e-2); // 100·width/15
   EXPECT_TRUE(measurement.warnings.empty());
 }
 
@@ -2389,22 +2400,22 @@ TEST(Measure, AWindowWhoseBurstsTouchTheEdgesCarriesNoWidth) {
   std::vector<float> levels(10, dbm_of(1e-2));
   levels.insert(levels.end(), 5, dbm_of(1e-6));
   levels.insert(levels.end(), 10, dbm_of(1e-2));
-  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "burst"})};
+  Processor processor{measured_settings(spec_of("burst"))};
   auto const result = processor.process(zero_span(levels, 24), schema(), 1);
   ASSERT_TRUE(result.has_value());
   ASSERT_TRUE(result->measurement.has_value());
   auto const &measurement = *result->measurement;
   ASSERT_TRUE(measurement.value.has_value());
   EXPECT_NEAR(measurement.value.value(), -20.0, 1e-6);
-  EXPECT_FALSE(measurement.width.has_value());
-  EXPECT_FALSE(measurement.period.has_value());
+  EXPECT_FALSE(row(measurement, "width").value.has_value());
+  EXPECT_FALSE(row(measurement, "period").value.has_value());
   EXPECT_EQ(measurement.warnings, (std::vector<std::string>{"the bursts touch the window's edge"}));
 }
 
 TEST(Measure, AGateOverAKnownIntervalGivesItsMeanPeakAndMinimum) {
   // −40, −20 and 0 dBm at x = 0…1, 2…3 and 4…5: the gate 2.5…4.5 holds the points x = 3 (−20) and x = 4 (0).
   std::vector<float> const levels{-40.0F, -40.0F, -20.0F, -20.0F, 0.0F, 0.0F};
-  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "gate", .gate_start = 2.5, .gate_stop = 4.5})};
+  Processor processor{measured_settings(spec_of("gate", R"({"gate_start":2.5,"gate_stop":4.5})"))};
   auto const result = processor.process(zero_span(levels, 5), schema(), 1);
   ASSERT_TRUE(result.has_value());
   ASSERT_TRUE(result->measurement.has_value());
@@ -2414,16 +2425,16 @@ TEST(Measure, AGateOverAKnownIntervalGivesItsMeanPeakAndMinimum) {
   ASSERT_TRUE(measurement.value.has_value());
   // The mean of 10^(−2) and 10^0 = 0.505, as 10·log10(0.505) = −2.967 dB.
   EXPECT_NEAR(measurement.value.value(), 10.0 * std::log10(0.505), 1e-6);
-  ASSERT_TRUE(measurement.peak.has_value());
-  EXPECT_NEAR(measurement.peak.value(), 0.0, 1e-9);
-  ASSERT_TRUE(measurement.min.has_value());
-  EXPECT_NEAR(measurement.min.value(), -20.0, 1e-9);
+  ASSERT_TRUE(row(measurement, "peak").value.has_value());
+  EXPECT_NEAR(row(measurement, "peak").value.value(), 0.0, 1e-9);
+  ASSERT_TRUE(row(measurement, "min").value.has_value());
+  EXPECT_NEAR(row(measurement, "min").value.value(), -20.0, 1e-9);
   EXPECT_TRUE(measurement.warnings.empty());
 }
 
 TEST(Measure, AGateOutsideTheWindowCarriesNoResult) {
   std::vector<float> const levels{-40.0F, -20.0F, 0.0F};
-  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "gate", .gate_start = 10, .gate_stop = 20})};
+  Processor processor{measured_settings(spec_of("gate", R"({"gate_start":10,"gate_stop":20})"))};
   auto const result = processor.process(zero_span(levels, 2), schema(), 1);
   ASSERT_TRUE(result.has_value());
   ASSERT_TRUE(result->measurement.has_value());
@@ -2441,7 +2452,7 @@ TEST(Measure, AnAMEnvelopeOfKnownDepthGivesItsModulationDepthAndFrequency) {
       double const envelope = 1.0 + (depth * std::cos(2.0 * std::numbers::pi_v<double> * 100.0 * time_s));
       levels.push_back(static_cast<float>(20.0 * std::log10(envelope)));
     }
-    Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "am"})};
+    Processor processor{measured_settings(spec_of("am"))};
     auto const result = processor.process(zero_span(levels, 0.1), schema(), 1);
     ASSERT_TRUE(result.has_value());
     ASSERT_TRUE(result->measurement.has_value());
@@ -2450,11 +2461,11 @@ TEST(Measure, AnAMEnvelopeOfKnownDepthGivesItsModulationDepthAndFrequency) {
     EXPECT_EQ(measurement.unit, "%");
     ASSERT_TRUE(measurement.value.has_value()) << depth;
     EXPECT_NEAR(measurement.value.value(), expected_percent, 0.5) << depth;
-    ASSERT_TRUE(measurement.frequency.has_value()) << depth;
-    EXPECT_NEAR(measurement.frequency.value(), 100.0, 2.0) << depth;
-    ASSERT_TRUE(measurement.vmax.has_value()) << depth;
-    ASSERT_TRUE(measurement.vmin.has_value()) << depth;
-    EXPECT_TRUE(measurement.vmax.value() > measurement.vmin.value()) << depth;
+    ASSERT_TRUE(row(measurement, "frequency").value.has_value()) << depth;
+    EXPECT_NEAR(row(measurement, "frequency").value.value(), 100.0, 2.0) << depth;
+    ASSERT_TRUE(row(measurement, "vmax").value.has_value()) << depth;
+    ASSERT_TRUE(row(measurement, "vmin").value.has_value()) << depth;
+    EXPECT_TRUE(row(measurement, "vmax").value.value() > row(measurement, "vmin").value.value()) << depth;
     EXPECT_TRUE(measurement.warnings.empty()) << depth;
   };
   check(0.3, 30.0);
@@ -2464,21 +2475,21 @@ TEST(Measure, AnAMEnvelopeOfKnownDepthGivesItsModulationDepthAndFrequency) {
 TEST(Measure, AnAMEnvelopeWithFewerThanTwoPeaksCarriesNoFrequency) {
   // A flat envelope has no two peaks, so the modulation frequency is not reported.
   std::vector<float> const levels(50, -40.0F);
-  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "am"})};
+  Processor processor{measured_settings(spec_of("am"))};
   auto const result = processor.process(zero_span(levels, 0.1), schema(), 1);
   ASSERT_TRUE(result.has_value());
   ASSERT_TRUE(result->measurement.has_value());
   auto const &measurement = *result->measurement;
   ASSERT_TRUE(measurement.value.has_value());
   EXPECT_NEAR(measurement.value.value(), 0.0, 1e-9); // Vmax = Vmin: no modulation
-  EXPECT_FALSE(measurement.frequency.has_value());
+  EXPECT_FALSE(row(measurement, "frequency").value.has_value());
   EXPECT_EQ(measurement.warnings, (std::vector<std::string>{"the envelope holds no two peaks"}));
 }
 
 TEST(Measure, AnAMEnvelopeOfNoLevelCarriesNoDepth) {
   // A channel of −inf dBm has no level, so the depth is not computed.
   std::vector<float> const levels(50, -std::numeric_limits<float>::infinity());
-  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "am"})};
+  Processor processor{measured_settings(spec_of("am"))};
   auto const result = processor.process(zero_span(levels, 0.1), schema(), 1);
   ASSERT_TRUE(result.has_value());
   ASSERT_TRUE(result->measurement.has_value());
@@ -2500,14 +2511,14 @@ TEST(Measure, ANoisyAMEnvelopeOfKnownDepthGivesItsModulationFrequency) {
       double const level_db = (20.0 * std::log10(envelope)) + noise(gen);
       levels.push_back(static_cast<float>(std::round(level_db * 100.0) / 100.0)); // 0.01 dB quantisation
     }
-    Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "am"})};
+    Processor processor{measured_settings(spec_of("am"))};
     auto const result = processor.process(zero_span(levels, 0.1), schema(), 1);
     ASSERT_TRUE(result.has_value());
     ASSERT_TRUE(result->measurement.has_value());
     auto const &measurement = *result->measurement;
     ASSERT_TRUE(measurement.value.has_value()) << depth;
-    ASSERT_TRUE(measurement.frequency.has_value()) << depth;
-    EXPECT_NEAR(measurement.frequency.value(), 100.0, 1.0) << depth;
+    ASSERT_TRUE(row(measurement, "frequency").value.has_value()) << depth;
+    EXPECT_NEAR(row(measurement, "frequency").value.value(), 100.0, 1.0) << depth;
     EXPECT_TRUE(measurement.warnings.empty()) << depth;
   };
   check(0.3);
@@ -2526,23 +2537,23 @@ TEST(Measure, APulseTrainWithRippleOnItsTopGivesTheWidthAndDutyCycleOfEveryPulse
     }
     levels.insert(levels.end(), 10, dbm_of(1e-6));
   }
-  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "burst"})};
+  Processor processor{measured_settings(spec_of("burst"))};
   auto const result = processor.process(zero_span(levels, static_cast<double>(levels.size() - 1)), schema(), 1);
   ASSERT_TRUE(result.has_value());
   ASSERT_TRUE(result->measurement.has_value());
   auto const &measurement = *result->measurement;
-  ASSERT_EQ(measurement.on_periods.size(), 3U); // one burst per pulse
-  ASSERT_TRUE(measurement.width.has_value());
-  EXPECT_NEAR(measurement.width.value(), 10.0, 0.2); // the threshold crossings at both edges
-  ASSERT_TRUE(measurement.duty_cycle.has_value());
-  EXPECT_NEAR(measurement.duty_cycle.value(), 50.0, 1.0);
-  ASSERT_TRUE(measurement.rise_time.has_value());
-  EXPECT_NEAR(measurement.rise_time.value(), 0.8, 0.2);
-  ASSERT_TRUE(measurement.fall_time.has_value());
-  EXPECT_NEAR(measurement.fall_time.value(), 0.8, 0.2);
-  ASSERT_EQ(measurement.rise_points.size(), 2U);
-  EXPECT_GT(measurement.rise_points[0].x, 9.0); // the 10 % point sits in the gap before the pulse
-  EXPECT_LT(measurement.rise_points[0].x, 10.0);
+  ASSERT_EQ(measurement.art.bands.size(), 3U); // one burst per pulse
+  ASSERT_TRUE(row(measurement, "width").value.has_value());
+  EXPECT_NEAR(row(measurement, "width").value.value(), 10.0, 0.2); // the threshold crossings at both edges
+  ASSERT_TRUE(row(measurement, "duty_cycle").value.has_value());
+  EXPECT_NEAR(row(measurement, "duty_cycle").value.value(), 50.0, 1.0);
+  ASSERT_TRUE(row(measurement, "rise").value.has_value());
+  EXPECT_NEAR(row(measurement, "rise").value.value(), 0.8, 0.2);
+  ASSERT_TRUE(row(measurement, "fall").value.has_value());
+  EXPECT_NEAR(row(measurement, "fall").value.value(), 0.8, 0.2);
+  ASSERT_EQ(measurement.art.marks.size(), 4U);
+  EXPECT_GT(measurement.art.marks[0].x, 9.0); // the 10 % point sits in the gap before the pulse
+  EXPECT_LT(measurement.art.marks[0].x, 10.0);
 }
 
 // A point leaves the on state only below threshold minus 1 dB.
@@ -2558,19 +2569,19 @@ TEST(Measure, ARippleNearTheThresholdDoesNotSplitOneBurst) {
     }
     levels.insert(levels.end(), 10, dbm_of(1e-6));
   }
-  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "burst", .db = 1.0})};
+  Processor processor{measured_settings(spec_of("burst", R"({"db":1.0})"))};
   auto const result = processor.process(zero_span(levels, static_cast<double>(levels.size() - 1)), schema(), 1);
   ASSERT_TRUE(result.has_value());
   ASSERT_TRUE(result->measurement.has_value());
   auto const &measurement = *result->measurement;
-  EXPECT_EQ(measurement.on_periods.size(), 3U); // the dips below the threshold stay inside their pulse
+  EXPECT_EQ(measurement.art.bands.size(), 3U); // the dips below the threshold stay inside their pulse
   EXPECT_TRUE(measurement.value.has_value());
 }
 
 // With every point on there is no off-point, and a flat window has no burst above the threshold.
 TEST(Measure, ANoiseOrACWWindowCarriesNoBurst) {
   auto const check = [](std::vector<float> const &levels) {
-    Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "burst"})};
+    Processor processor{measured_settings(spec_of("burst"))};
     auto const result = processor.process(zero_span(levels, static_cast<double>(levels.size() - 1)), schema(), 1);
     ASSERT_TRUE(result.has_value());
     ASSERT_TRUE(result->measurement.has_value());
@@ -2594,12 +2605,12 @@ TEST(Measure, ABurstWithAFastRiseCarriesTheCaveatAfterTheReasons) {
   std::vector<float> levels(10, dbm_of(1e-6));
   levels.insert(levels.end(), 10, dbm_of(1e-2));
   levels.insert(levels.end(), 10, dbm_of(1e-6));
-  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "burst"})};
+  Processor processor{measured_settings(spec_of("burst"))};
   auto const result = processor.process(zero_span(levels, 0.029), schema(), 1);
   ASSERT_TRUE(result.has_value());
   ASSERT_TRUE(result->measurement.has_value());
   auto const &measurement = *result->measurement;
-  ASSERT_TRUE(measurement.rise_time.has_value());
+  ASSERT_TRUE(row(measurement, "rise").value.has_value());
   EXPECT_EQ(measurement.warnings, (std::vector<std::string>{"needs two bursts", zero_span_caveat}));
 }
 
@@ -2611,22 +2622,22 @@ TEST(Measure, ABurstWhoseLastOnPointSitsBelowTheNinetyPercentPointSearchesTheFal
                                dbm_of(1e-2), dbm_of(1e-2)}); // the flat top
   levels.push_back(dbm_of(1e-2 * 0.5));                      // the ramp down's last interval, the burst's last on-point
   levels.insert(levels.end(), 10, dbm_of(1e-3));             // the gap after the burst, below the 10 % point
-  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "burst"})};
+  Processor processor{measured_settings(spec_of("burst"))};
   auto const result = processor.process(zero_span(levels, static_cast<double>(levels.size() - 1)), schema(), 1);
   ASSERT_TRUE(result.has_value());
   ASSERT_TRUE(result->measurement.has_value());
   auto const &measurement = *result->measurement;
-  ASSERT_TRUE(measurement.rise_time.has_value());
-  EXPECT_NEAR(measurement.rise_time.value(), 1.4130, 1e-3);
-  ASSERT_TRUE(measurement.fall_time.has_value());
-  EXPECT_NEAR(measurement.fall_time.value(), 1.5830, 1e-3);
-  ASSERT_EQ(measurement.fall_points.size(), 2U);
-  EXPECT_LT(measurement.fall_points[0].x, measurement.on_periods[0].end); // the 90 % point inside the burst
-  EXPECT_GT(measurement.fall_points[1].x, measurement.on_periods[0].end); // the 10 % point in the gap after it
+  ASSERT_TRUE(row(measurement, "rise").value.has_value());
+  EXPECT_NEAR(row(measurement, "rise").value.value(), 1.4130, 1e-3);
+  ASSERT_TRUE(row(measurement, "fall").value.has_value());
+  EXPECT_NEAR(row(measurement, "fall").value.value(), 1.5830, 1e-3);
+  ASSERT_EQ(measurement.art.marks.size(), 4U);                        // rise, then fall
+  EXPECT_LT(measurement.art.marks[2].x, measurement.art.bands[0].to); // the 90 % point inside the burst
+  EXPECT_GT(measurement.art.marks[3].x, measurement.art.bands[0].to); // the 10 % point in the gap after it
 }
 
 TEST(Measure, ASpectrumMeasurementOnAZeroSpanFrameCarriesNotASpectrum) {
-  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "channel_power", .start = 0.0, .stop = 1.0})};
+  Processor processor{measured_settings(spec_of("channel_power", R"({"start":0.0,"stop":1.0})"))};
   auto const result = processor.process(zero_span({-10.0F, -20.0F, -30.0F}, 2.0), schema(), 1);
   ASSERT_TRUE(result.has_value());
   ASSERT_TRUE(result->measurement.has_value());
@@ -2636,7 +2647,7 @@ TEST(Measure, ASpectrumMeasurementOnAZeroSpanFrameCarriesNotASpectrum) {
 
 TEST(Measure, AZeroSpanMeasurementOnASpectrumFrameCarriesNotAZeroSpan) {
   // The burst measurement needs a zero-span frame.
-  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "burst"})};
+  Processor processor{measured_settings(spec_of("burst"))};
   auto const result = processor.process(measured({-10.0F, -20.0F, -30.0F}), schema(), 1);
   ASSERT_TRUE(result.has_value());
   ASSERT_TRUE(result->measurement.has_value());
@@ -2646,7 +2657,7 @@ TEST(Measure, AZeroSpanMeasurementOnASpectrumFrameCarriesNotAZeroSpan) {
 
 TEST(Measure, AZeroSpanMeasurementOnAPlainUnitCarriesNotAPowerUnit) {
   // The AM measurement needs a power unit.
-  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "am"})};
+  Processor processor{measured_settings(spec_of("am"))};
   auto const result = processor.process(zero_span({-10.0F, -20.0F, -30.0F}, 2, ""), schema(), 1);
   ASSERT_TRUE(result.has_value());
   ASSERT_TRUE(result->measurement.has_value());
@@ -2656,8 +2667,8 @@ TEST(Measure, AZeroSpanMeasurementOnAPlainUnitCarriesNotAPowerUnit) {
 
 TEST(Measure, ABurstWithNoPointAboveTheThresholdCarriesNoValue) {
   // An absolute threshold above every point leaves no on-period.
-  std::vector<float> const levels(20, dbm_of(1e-6));                                                                   // −60 dBm flat
-  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "burst", .threshold = dbm_of(1e-2)})}; // −20 dBm absolute
+  std::vector<float> const levels(20, dbm_of(1e-6));                                                // −60 dBm flat
+  Processor processor{measured_settings({.id = "burst", .fields = {{"threshold", dbm_of(1e-2)}}})}; // −20 dBm absolute
   auto const result = processor.process(zero_span(levels, 19), schema(), 1);
   ASSERT_TRUE(result.has_value());
   ASSERT_TRUE(result->measurement.has_value());
@@ -2671,26 +2682,25 @@ TEST(Measure, TheBurstSettingsAreChecked) {
     settings.measurement = std::move(spec);
     return rfbench::measure::check(settings, {"trace[1]"}).value_or("");
   };
-  EXPECT_EQ(refused(rfbench::measure::MeasurementSpec{.id = "burst", .db = -1}), "measurement: db is not a number of at least 0");
-  EXPECT_EQ(refused(rfbench::measure::MeasurementSpec{.id = "burst", .db = std::numeric_limits<double>::infinity()}),
-            "measurement: db is not a number of at least 0");
-  EXPECT_EQ(refused(rfbench::measure::MeasurementSpec{.id = "burst", .db = 3}), "");
-  EXPECT_EQ(refused(rfbench::measure::MeasurementSpec{.id = "gate"}), "");
+  EXPECT_EQ(refused(spec_of("burst", R"({"db":-1})")), "measurement: db is not a number of at least 0");
+  EXPECT_EQ(refused({.id = "burst", .fields = {{"db", std::numeric_limits<double>::infinity()}}}), "measurement: db is not a number");
+  EXPECT_EQ(refused(spec_of("burst", R"({"db":3})")), "");
+  EXPECT_EQ(refused(spec_of("gate")), "");
   // The missing stop reads as the window's end.
-  EXPECT_EQ(refused(rfbench::measure::MeasurementSpec{.id = "gate", .gate_start = 2}), "");
-  EXPECT_EQ(refused(rfbench::measure::MeasurementSpec{.id = "am"}), "");
+  EXPECT_EQ(refused(spec_of("gate", R"({"gate_start":2})")), "");
+  EXPECT_EQ(refused(spec_of("am")), "");
 }
 
 TEST(Measure, AChannelWindowWithOnlyAStartIsRefused) {
   // A missing edge reads as 0 for the channel kinds, so a start without a stop inverts the window.
   Settings settings = mode(TraceMode::clear_write);
-  settings.measurement = rfbench::measure::MeasurementSpec{.id = "channel_power", .start = 2};
+  settings.measurement = spec_of("channel_power", R"({"start":2})");
   EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}).value_or(""), "measurement: the channel's start is above its stop");
 }
 
 TEST(Measure, AGateWithOnlyAStartCoversTheRestOfTheWindow) {
   // From 2 s to the end: the three last points of the 0…4 s frame.
-  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "gate", .gate_start = 2})};
+  Processor processor{measured_settings(spec_of("gate", R"({"gate_start":2})"))};
   auto const result = processor.process(zero_span({dbm_of(1e-6), dbm_of(1e-6), dbm_of(1e-5), dbm_of(1e-4), dbm_of(1e-3)}, 4), schema(), 1);
   ASSERT_TRUE(result.has_value());
   ASSERT_TRUE(result->measurement.has_value());
@@ -2705,13 +2715,13 @@ TEST(Measure, ABurstWhoseFirstOnPointSitsBelowTheTenPercentPointReadsTheLaterCro
                                   dbm_of(1.2e-3), dbm_of(1e-2), dbm_of(1e-2), dbm_of(1e-2), dbm_of(1e-2), dbm_of(1e-2), dbm_of(1e-2),
                                   dbm_of(1e-2),   dbm_of(1e-2), dbm_of(1e-2), dbm_of(1e-2), dbm_of(1e-2), dbm_of(1e-2), dbm_of(1e-6),
                                   dbm_of(1e-6),   dbm_of(1e-6), dbm_of(1e-6), dbm_of(1e-6)};
-  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "burst", .db = 20})};
+  Processor processor{measured_settings(spec_of("burst", R"({"db":20})"))};
   auto const result = processor.process(zero_span(levels, 24), schema(), 1);
   ASSERT_TRUE(result.has_value());
   ASSERT_TRUE(result->measurement.has_value());
   auto const &measurement = *result->measurement;
-  ASSERT_EQ(measurement.rise_points.size(), 2U);
-  EXPECT_NEAR(measurement.rise_points[0].x, 6.0456, 1e-3);
+  ASSERT_EQ(measurement.art.marks.size(), 4U);
+  EXPECT_NEAR(measurement.art.marks[0].x, 6.0456, 1e-3);
 }
 
 TEST(Measure, AnAMEnvelopeWithOneInteriorPeakCarriesNoFrequency) {
@@ -2722,11 +2732,11 @@ TEST(Measure, AnAMEnvelopeWithOneInteriorPeakCarriesNoFrequency) {
     double const voltage = 1.0 + (0.3 * std::cos(2.0 * std::numbers::pi_v<double> * 100.0 * (time - 0.005)));
     levels.push_back(dbm_of(voltage * voltage));
   }
-  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "am"})};
+  Processor processor{measured_settings(spec_of("am"))};
   auto const result = processor.process(zero_span(levels, 0.012), schema(), 1);
   ASSERT_TRUE(result.has_value());
   ASSERT_TRUE(result->measurement.has_value());
-  EXPECT_FALSE(result->measurement->frequency.has_value());
+  EXPECT_FALSE(row(*result->measurement, "frequency").value.has_value());
   EXPECT_EQ(result->measurement->warnings, (std::vector<std::string>{"the envelope holds no two peaks"}));
 }
 
@@ -2738,12 +2748,12 @@ TEST(Measure, AnAMFrequencyIgnoresAMonotonicWindowEdge) {
     double const voltage = 1.0 + (0.3 * std::cos(2.0 * std::numbers::pi_v<double> * 100.0 * (time + 0.002)));
     levels.push_back(dbm_of(voltage * voltage));
   }
-  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "am"})};
+  Processor processor{measured_settings(spec_of("am"))};
   auto const result = processor.process(zero_span(levels, 0.03), schema(), 1);
   ASSERT_TRUE(result.has_value());
   ASSERT_TRUE(result->measurement.has_value());
-  ASSERT_TRUE(result->measurement->frequency.has_value());
-  EXPECT_NEAR(result->measurement->frequency.value(), 100.0, 1.0);
+  ASSERT_TRUE(row(*result->measurement, "frequency").value.has_value());
+  EXPECT_NEAR(row(*result->measurement, "frequency").value.value_or(0), 100.0, 1.0);
 }
 
 // With `max_input_level`.
@@ -3588,22 +3598,22 @@ TEST(Measure, ACableLossOfAHalfReflectionIsThreeDbAndPerMetreWithALength) {
   auto const delta_f = 1e7;
   auto const values = delay_line(delta_f, 1.0, 10e-9, 0.5, 2000);
   Settings settings;
-  settings.measurement = rfbench::measure::MeasurementSpec{.id = "cable_loss", .start = 0, .stop = 0};
+  settings.measurement = spec_of("cable_loss", R"({"start":0,"stop":0})");
   Processor processor{std::move(settings)};
   auto result = processor.process(harmonic_frame(values, delta_f, "s11"), schema(), 1);
   ASSERT_TRUE(result.has_value() && result->measurement.has_value());
   ASSERT_TRUE(result->measurement->value.has_value());
   EXPECT_NEAR(*result->measurement->value, 3.0103, 1e-3);
-  EXPECT_NEAR(*result->measurement->start_loss, 3.0103, 1e-3);
-  EXPECT_NEAR(*result->measurement->stop_loss, 3.0103, 1e-3);
-  EXPECT_FALSE(result->measurement->per_metre.has_value());
+  EXPECT_NEAR(*row(*result->measurement, "start_loss").value, 3.0103, 1e-3);
+  EXPECT_NEAR(*row(*result->measurement, "stop_loss").value, 3.0103, 1e-3);
+  EXPECT_EQ(std::ranges::count(result->measurement->rows, std::string{"per_metre"}, &rfbench::measure::Row::id), 0);
   Settings with_length;
-  with_length.measurement = rfbench::measure::MeasurementSpec{.id = "cable_loss", .start = 0, .stop = 0, .length = 2.0};
+  with_length.measurement = spec_of("cable_loss", R"({"start":0,"stop":0,"length":2.0})");
   Processor lengthened{std::move(with_length)};
   auto per = lengthened.process(harmonic_frame(delay_line(delta_f, 1.0, 10e-9, 0.5, 2000), delta_f, "s11"), schema(), 1);
   ASSERT_TRUE(per.has_value() && per->measurement.has_value());
-  ASSERT_TRUE(per->measurement->per_metre.has_value());
-  EXPECT_NEAR(*per->measurement->per_metre, 1.50515, 1e-3);
+  ASSERT_TRUE(row(*per->measurement, "per_metre").value.has_value());
+  EXPECT_NEAR(*row(*per->measurement, "per_metre").value, 1.50515, 1e-3);
 }
 
 TEST(Measure, ACableLossOnATransmissionOrOutsideWindowCarriesAReason) {
@@ -3611,7 +3621,7 @@ TEST(Measure, ACableLossOnATransmissionOrOutsideWindowCarriesAReason) {
   auto const delta_f = 1e7;
   auto const values = delay_line(delta_f, 1.0, 10e-9, 0.5, 2000);
   Settings settings;
-  settings.measurement = rfbench::measure::MeasurementSpec{.id = "cable_loss", .start = 0, .stop = 0};
+  settings.measurement = spec_of("cable_loss", R"({"start":0,"stop":0})");
   Processor processor{std::move(settings)};
   auto result = processor.process(harmonic_frame(values, delta_f, "s21"), schema(), 1);
   ASSERT_TRUE(result.has_value() && result->measurement.has_value());
@@ -3619,7 +3629,7 @@ TEST(Measure, ACableLossOnATransmissionOrOutsideWindowCarriesAReason) {
   ASSERT_FALSE(result->measurement->warnings.empty());
   EXPECT_EQ(result->measurement->warnings.front(), "not a reflection");
   Settings outside;
-  outside.measurement = rfbench::measure::MeasurementSpec{.id = "cable_loss", .start = 1e12, .stop = 2e12};
+  outside.measurement = spec_of("cable_loss", R"({"start":1000000000000.0,"stop":2000000000000.0})");
   Processor outside_proc{std::move(outside)};
   auto out = outside_proc.process(harmonic_frame(values, delta_f, "s11"), schema(), 1);
   ASSERT_TRUE(out.has_value() && out->measurement.has_value());
@@ -3630,7 +3640,7 @@ TEST(Measure, ACableLossOnATransmissionOrOutsideWindowCarriesAReason) {
 
 TEST(Measure, ACableLossLengthIsRefusedWhenNotAboveZero) {
   Settings settings;
-  settings.measurement = rfbench::measure::MeasurementSpec{.id = "cable_loss", .start = 0, .stop = 0, .length = 0};
+  settings.measurement = spec_of("cable_loss", R"({"start":0,"stop":0,"length":0})");
   auto const why = rfbench::measure::check(settings, {"s11"});
   ASSERT_TRUE(why.has_value());
   EXPECT_EQ(*why, "measurement: length is not above 0");
@@ -4453,7 +4463,7 @@ TEST(Transducers, AChangedChainRestartsAHoldAndAFactorThatIsOffDoesNot) {
 TEST(Transducers, APowerMeasurementIsRefusedForAFieldStrength) {
   Settings settings;
   settings.transducers = {factor("horn", TransducerKind::antenna, {{1, 10}, {10000, 10}})};
-  settings.measurement = rfbench::measure::MeasurementSpec{.id = "channel_power", .start = 100, .stop = 1000};
+  settings.measurement = spec_of("channel_power", R"({"start":100,"stop":1000})");
   Processor processor{settings};
   auto const result = processor.process(points_frame({100, 1000}, {0, 0}), schema(), 1, nullptr);
   ASSERT_TRUE(result->measurement.has_value());
@@ -4567,12 +4577,12 @@ TEST(Transducers, AGapEndsAPeaksSideLikeTheEndOfTheTrace) {
   settings.transducers = ends_at_1khz();
   settings.markers = {marker("M1", MarkerKind::peak), marker("M2", MarkerKind::next_peak)};
   settings.markers[1].of = "M1";
-  settings.measurement = rfbench::measure::MeasurementSpec{.id = "peak_table"};
+  settings.measurement = spec_of("peak_table");
   Processor processor{settings};
   auto const result = processor.process(measured_frame({100, 200, 300, 400, 2000}, {-30, -70, -58, -59, 0}), schema(), 1, nullptr);
   EXPECT_FALSE(result->markers[1].found);
   ASSERT_TRUE(result->measurement.has_value());
-  ASSERT_EQ(result->measurement->peaks.size(), 1U);
+  ASSERT_EQ(result->measurement->art.marks.size(), 1U);
   EXPECT_EQ(result->measurement->warnings.at(0), "points without a value are skipped");
 }
 
@@ -4660,22 +4670,22 @@ TEST(LevelOffset, ALineRelativeToTheReferenceLevelMovesWithIt) {
 TEST(Transducers, AMeasurementIsRefusedOnlyForAGapItReads) {
   Settings settings;
   settings.transducers = ends_at_1khz();
-  auto const run = [&settings](rfbench::measure::MeasurementSpec spec) {
-    settings.measurement = std::move(spec);
+  auto const run = [&settings](std::string const &id, char const *fields = "{}") {
+    settings.measurement = spec_of(id, fields);
     Processor processor{settings};
     auto const result = processor.process(measured_frame({100, 200, 300, 400, 2000}, {-30, -70, -58, -59, 0}), schema(), 1, nullptr);
     return result->measurement.value();
   };
   std::string const refused = "the trace has points without a value";
-  EXPECT_TRUE(run({.id = "channel_power", .start = 100, .stop = 400}).value.has_value());
-  EXPECT_EQ(run({.id = "channel_power", .start = 100, .stop = 2000}).warnings.at(0), refused);
-  EXPECT_TRUE(run({.id = "aclr", .start = 200, .stop = 300, .adjacent = {{.offset = 100, .bandwidth = 100}}}).value.has_value());
-  EXPECT_EQ(run({.id = "aclr", .start = 200, .stop = 300, .adjacent = {{.offset = 1750, .bandwidth = 100}}}).warnings.at(0), refused);
-  EXPECT_EQ(run({.id = "cnr", .start = 100, .stop = 200, .noise_offset = 1850, .noise_bandwidth = 100}).warnings.at(0), refused);
-  EXPECT_EQ(run({.id = "obw"}).warnings.at(0), refused);
-  auto const harmonics = run({.id = "harmonics", .fundamental = 1000, .count = 2, .window = 1});
-  EXPECT_EQ(harmonics.harmonics.at(0).reason, "no value");
-  auto const toi = run({.id = "toi", .window = 1, .tone1 = 100, .tone2 = 2000});
+  EXPECT_TRUE(run("channel_power", R"({"start":100,"stop":400})").value.has_value());
+  EXPECT_EQ(run("channel_power", R"({"start":100,"stop":2000})").warnings.at(0), refused);
+  EXPECT_TRUE(run("aclr", R"({"adjacent":[{"offset":100,"bandwidth":100}],"start":200,"stop":300})").value.has_value());
+  EXPECT_EQ(run("aclr", R"({"adjacent":[{"offset":1750,"bandwidth":100}],"start":200,"stop":300})").warnings.at(0), refused);
+  EXPECT_EQ(run("cnr", R"({"start":100,"stop":200,"noise_offset":1850,"noise_bandwidth":100})").warnings.at(0), refused);
+  EXPECT_EQ(run("obw").warnings.at(0), refused);
+  auto const harmonics = run("harmonics", R"({"fundamental":1000,"count":2,"window":1})");
+  EXPECT_EQ(row(harmonics, "h2").reason, "no value");
+  auto const toi = run("toi", R"({"window":1,"tone1":100,"tone2":2000})");
   EXPECT_FALSE(toi.value.has_value());
   EXPECT_EQ(toi.warnings.at(1), "the trace has no value at the tone at 2000");
 }
@@ -4683,18 +4693,18 @@ TEST(Transducers, AMeasurementIsRefusedOnlyForAGapItReads) {
 
 // Every documented count and range is inclusive.
 TEST(Measure, SettingsAtTheDocumentedLimitsAreAccepted) {
-  using rfbench::measure::MeasurementSpec;
   std::vector<device::Id> const channels{"s21"};
   auto const refusal = [&channels](Settings const &settings) { return rfbench::measure::check(settings, channels).value_or(""); };
   for(auto const &spec : {
-          MeasurementSpec{.id = "aclr", .adjacent = std::vector<rfbench::measure::AclrBandSpec>(4, {.offset = 1, .bandwidth = 1})},
-          MeasurementSpec{.id = "obw", .percent = 0},
-          MeasurementSpec{.id = "obw", .percent = 100},
-          MeasurementSpec{.id = "cnr", .stop = 10, .noise_offset = 7, .noise_bandwidth = 4},  // the noise band starts where the carrier ends
-          MeasurementSpec{.id = "cnr", .stop = 10, .noise_offset = -7, .noise_bandwidth = 4}, // and ends where it starts
-          MeasurementSpec{.id = "harmonics", .count = 2},
-          MeasurementSpec{.id = "peak_table", .peaks = 1},
-          MeasurementSpec{.id = "burst", .db = 0},
+          spec_of("aclr",
+                  R"({"adjacent":[{"offset":1,"bandwidth":1},{"offset":2,"bandwidth":1},{"offset":3,"bandwidth":1},{"offset":4,"bandwidth":1}]})"),
+          spec_of("obw", R"({"percent":0})"),
+          spec_of("obw", R"({"percent":100})"),
+          spec_of("cnr", R"({"stop":10,"noise_offset":7,"noise_bandwidth":4})"),  // the noise band starts where the carrier ends
+          spec_of("cnr", R"({"stop":10,"noise_offset":-7,"noise_bandwidth":4})"), // and ends where it starts
+          spec_of("harmonics", R"({"count":2})"),
+          spec_of("peak_table", R"({"peaks":1})"),
+          spec_of("burst", R"({"db":0})"),
       }) {
     Settings settings;
     settings.measurement = spec;
@@ -4750,7 +4760,7 @@ TEST(Measure, SettingsAtTheDocumentedLimitsAreAccepted) {
 namespace {
 
 // One point per second.
-rfbench::measure::MeasurementResult burst_of(std::vector<float> const &levels, rfbench::measure::MeasurementSpec const &spec = {.id = "burst"}) {
+rfbench::measure::MeasurementResult burst_of(std::vector<float> const &levels, rfbench::measure::MeasurementSpec const &spec = spec_of("burst")) {
   Processor processor{measured_settings(spec)};
   auto const result = processor.process(zero_span(levels, static_cast<double>(levels.size() - 1)), schema(), 1);
   return result.value().measurement.value();
@@ -4766,10 +4776,10 @@ TEST(Measure, ABurstOneOffPointFromEitherEdgeReadsItsEdges) {
   then(levels, 10, -20.0F);
   then(levels, 1, -60.0F);
   auto const burst = burst_of(levels);
-  EXPECT_NEAR(burst.rise_time.value(), 0.8, 1e-6);
-  EXPECT_NEAR(burst.fall_time.value(), 0.8, 1e-6);
-  EXPECT_NEAR(burst.rise_points.at(0).x, 0.1, 1e-6);
-  EXPECT_NEAR(burst.fall_points.at(1).x, 10.9, 1e-6);
+  EXPECT_NEAR(row(burst, "rise").value.value_or(0), 0.8, 1e-6);
+  EXPECT_NEAR(row(burst, "fall").value.value_or(0), 0.8, 1e-6);
+  EXPECT_NEAR(burst.art.marks.at(0).x, 0.1, 1e-6);
+  EXPECT_NEAR(burst.art.marks.at(3).x, 10.9, 1e-6);
 }
 
 TEST(Measure, ADipOnABurstsTopBeforeItsEndIsNotTheFall) {
@@ -4779,9 +4789,9 @@ TEST(Measure, ADipOnABurstsTopBeforeItsEndIsNotTheFall) {
   then(levels, 1, -20.0F);
   then(levels, 5, -60.0F);
   auto const burst = burst_of(levels);
-  ASSERT_EQ(burst.on_periods.size(), 1U);
-  EXPECT_GT(burst.fall_points.at(0).x, burst.on_periods[0].end);
-  EXPECT_LT(burst.fall_time.value(), 1.0);
+  ASSERT_EQ(burst.art.bands.size(), 1U);
+  EXPECT_GT(burst.art.marks.at(2).x, burst.art.bands[0].to);
+  EXPECT_LT(row(burst, "fall").value.value_or(0), 1.0);
 }
 
 TEST(Measure, AnEdgeThatNeverReachesItsTenPercentPointIsNotInsideTheWindow) {
@@ -4791,14 +4801,14 @@ TEST(Measure, AnEdgeThatNeverReachesItsTenPercentPointIsNotInsideTheWindow) {
   then(slow_rise, 10, -20.0F);
   then(slow_rise, 50, -60.0F);
   auto const rise = burst_of(slow_rise);
-  EXPECT_FALSE(rise.rise_time.has_value());
-  EXPECT_TRUE(rise.fall_time.has_value());
+  EXPECT_FALSE(row(rise, "rise").value.has_value());
+  EXPECT_TRUE(row(rise, "fall").value.has_value());
   EXPECT_EQ(rise.warnings.at(0), "the first burst's rise is not inside the window");
 
   std::vector<float> const slow_fall(slow_rise.rbegin(), slow_rise.rend());
   auto const fall = burst_of(slow_fall);
-  EXPECT_TRUE(fall.rise_time.has_value());
-  EXPECT_FALSE(fall.fall_time.has_value());
+  EXPECT_TRUE(row(fall, "rise").value.has_value());
+  EXPECT_FALSE(row(fall, "fall").value.has_value());
   EXPECT_EQ(fall.warnings.at(0), "the first burst's fall is not inside the window");
 }
 
@@ -4806,21 +4816,21 @@ TEST(Measure, APointAtTheAbsoluteThresholdIsOn) {
   std::vector<float> levels(5, -60.0F);
   then(levels, 10, -20.0F);
   then(levels, 5, -60.0F);
-  auto const burst = burst_of(levels, {.id = "burst", .threshold = -20.0});
-  ASSERT_EQ(burst.on_periods.size(), 1U);
-  EXPECT_EQ(burst.on_periods[0].start, 5.0);
-  EXPECT_EQ(burst.on_periods[0].end, 14.0);
-  EXPECT_NEAR(burst.width.value(), 9.0, 1e-6); // the threshold crosses at the first and the last on-point
+  auto const burst = burst_of(levels, {.id = "burst", .fields = {{"threshold", -20.0}}});
+  ASSERT_EQ(burst.art.bands.size(), 1U);
+  EXPECT_EQ(burst.art.bands[0].from, 5.0);
+  EXPECT_EQ(burst.art.bands[0].to, 14.0);
+  EXPECT_NEAR(row(burst, "width").value.value_or(0), 9.0, 1e-6); // the threshold crosses at the first and the last on-point
 }
 
 TEST(Measure, ABurstMustStandItsDbAboveTheOffLevel) {
   std::vector<float> levels(10, -31.5F);
   then(levels, 10, -29.5F);
   then(levels, 10, -31.5F);
-  auto const weak = burst_of(levels, {.id = "burst", .db = 3, .threshold = -30.0});
+  auto const weak = burst_of(levels, {.id = "burst", .fields = {{"db", 3}, {"threshold", -30.0}}});
   EXPECT_FALSE(weak.value.has_value());
   EXPECT_EQ(weak.warnings, std::vector<std::string>{"no burst above the threshold"});
-  auto const enough = burst_of(levels, {.id = "burst", .db = 1.5, .threshold = -30.0});
+  auto const enough = burst_of(levels, {.id = "burst", .fields = {{"db", 1.5}, {"threshold", -30.0}}});
   EXPECT_NEAR(enough.value.value(), -29.5, 1e-6);
 }
 
@@ -4834,10 +4844,10 @@ TEST(Measure, TheAMFrequencyInterpolatesCrossingsThatFallBetweenThePoints) {
     double const voltage = 0.8 + (0.8 * (turn < 0.5 ? turn : 1.0 - turn));
     levels.push_back(static_cast<float>(20.0 * std::log10(voltage)));
   }
-  auto const out = burst_of(levels, {.id = "am"});
-  EXPECT_NEAR(out.frequency.value(), 1.0 / period, 1e-6 / period);
-  EXPECT_NEAR(out.vmax.value(), 20.0 * std::log10(1.2), 0.1);
-  EXPECT_NEAR(out.vmin.value(), 20.0 * std::log10(0.8), 0.1);
+  auto const out = burst_of(levels, spec_of("am"));
+  EXPECT_NEAR(row(out, "frequency").value.value_or(0), 1.0 / period, 1e-6 / period);
+  EXPECT_NEAR(row(out, "vmax").value.value_or(0), 20.0 * std::log10(1.2), 0.1);
+  EXPECT_NEAR(row(out, "vmin").value.value_or(0), 20.0 * std::log10(0.8), 0.1);
   EXPECT_NEAR(out.value.value(), 20.0, 0.5);
 }
 
@@ -5093,12 +5103,14 @@ TEST(Measure, AMarkerOnAPointWithoutAValueCarriesNoLevel) {
 
 TEST(Measure, APeakCountsWhenItFallsByExactlyTheExcursionAndAnEqualPeakDoesNotEndItsSide) {
   auto const peaks = [](std::vector<float> const &levels) {
-    Settings settings = measured_settings({.id = "peak_table", .threshold = 0.0}); // a peak at the threshold counts
+    Settings settings = measured_settings({.id = "peak_table", .fields = {{"threshold", 0.0}}}); // a peak at the threshold counts
     settings.excursion = 6;
     Processor processor{std::move(settings)};
     std::vector<double> places;
-    for(auto const &peak : processor.process(measured(levels), schema(), 1).value().measurement.value().peaks) {
-      places.push_back(peak.x);
+    for(auto const &one : processor.process(measured(levels), schema(), 1).value().measurement.value().rows) {
+      if(one.id != "threshold" && one.x.has_value()) {
+        places.push_back(*one.x);
+      }
     }
     return places;
   };
@@ -5107,9 +5119,9 @@ TEST(Measure, APeakCountsWhenItFallsByExactlyTheExcursionAndAnEqualPeakDoesNotEn
 }
 
 TEST(Measure, AChannelPowersDensityIsOverItsWidthWhereverItSits) {
-  Processor processor{measured_settings({.id = "channel_power", .start = 100, .stop = 102})};
+  Processor processor{measured_settings({.id = "channel_power", .fields = {{"start", 100}, {"stop", 102}}})};
   auto const out = processor.process(measured({-10, -20, -10}, 100, 102), schema(), 1).value().measurement.value();
-  EXPECT_NEAR(out.density.value(), out.value.value() - (10.0 * std::log10(2.0)), 1e-6);
+  EXPECT_NEAR(row(out, "density").value.value_or(0), out.value.value() - (10.0 * std::log10(2.0)), 1e-6);
 }
 
 TEST(Measure, ACnrCorrectsTheNoiseByTheDetectorAndTheNoiseBandwidth) {
@@ -5120,12 +5132,12 @@ TEST(Measure, ACnrCorrectsTheNoiseByTheDetectorAndTheNoiseBandwidth) {
   std::ranges::fill(levels.begin() + 10, levels.begin() + 15, -60.0F);
   auto const [tags, input] =
       with_prov(frame(levels, "dBm", 1, 1000, 1017), {.rbw = 1000.0, .enbw_ratio = 1.5, .detector = "sample", .device_trace_mode = ""});
-  Processor processor{measured_settings({.id = "cnr", .start = 1000, .stop = 1004, .noise_offset = 10, .noise_bandwidth = 4})};
+  Processor processor{measured_settings({.id = "cnr", .fields = {{"start", 1000}, {"stop", 1004}, {"noise_offset", 10}, {"noise_bandwidth", 4}}})};
   auto const out = processor.process(input, tags, 1).value().measurement.value();
   double const density = -60.0 - (10.0 * std::log10(1500.0));
   double const cn0 = (-30.0 + (10.0 * std::log10(5.0 / 1500.0))) - density;
-  EXPECT_NEAR(out.density.value(), density, 1e-2);
-  EXPECT_NEAR(out.cn0.value(), cn0, 1e-2);
+  EXPECT_NEAR(row(out, "density").value.value_or(0), density, 1e-2);
+  EXPECT_NEAR(row(out, "cn0").value.value_or(0), cn0, 1e-2);
   EXPECT_NEAR(out.value.value(), cn0 - (10.0 * std::log10(4.0)), 1e-2);
 }
 
@@ -5135,7 +5147,7 @@ TEST(Measure, ABandsPowerDoesNotDependOnHowCloseThePointsAre) {
     auto const count = static_cast<std::size_t>(300e3 / spacing) + 1;
     auto const [tags, input] = with_prov(frame(std::vector<float>(count, -100.0F), "dBm", 1, 0, 300e3),
                                          {.rbw = 1000.0, .enbw_ratio = 1.5, .detector = "rms", .device_trace_mode = ""});
-    Processor processor{measured_settings({.id = "channel_power", .start = 100e3 + (spacing / 2), .stop = 200e3 + (spacing / 2)})};
+    Processor processor{measured_settings({.id = "channel_power", .fields = {{"start", 100e3 + (spacing / 2)}, {"stop", 200e3 + (spacing / 2)}}})};
     auto const out = processor.process(input, tags, 1).value().measurement.value();
     EXPECT_NEAR(out.value.value(), -100.0 + (10.0 * std::log10(100.0 / 1.5)), 1e-4) << spacing;
     EXPECT_TRUE(out.warnings.empty()) << spacing;
@@ -5145,35 +5157,36 @@ TEST(Measure, ABandsPowerDoesNotDependOnHowCloseThePointsAre) {
 TEST(Measure, ABandPowerSaysThatPointsWiderThanTheRbwMissSignals) {
   auto const [tags, input] = with_prov(frame(std::vector<float>(11, -100.0F), "dBm", 1, 0, 100e3),
                                        {.rbw = 1000.0, .enbw_ratio = 1.0, .detector = "rms", .device_trace_mode = ""});
-  Processor processor{measured_settings({.id = "channel_power", .start = 0, .stop = 50e3})};
+  Processor processor{measured_settings({.id = "channel_power", .fields = {{"start", 0}, {"stop", 50e3}}})};
   auto const out = processor.process(input, tags, 1).value().measurement.value();
   EXPECT_EQ(out.warnings, std::vector<std::string>{"point spacing above RBW: a narrow signal between the points is missed"});
 }
 
 TEST(Measure, ACnrNoiseBandIsPlacedFromTheCarriersCentre) {
   Settings settings;
-  settings.measurement = {.id = "cnr", .start = 100, .stop = 200, .noise_offset = 100, .noise_bandwidth = 50};
+  settings.measurement =
+      rfbench::measure::MeasurementSpec{.id = "cnr", .fields = {{"start", 100}, {"stop", 200}, {"noise_offset", 100}, {"noise_bandwidth", 50}}};
   EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}).value_or(""), "");
   for(double const offset : {60.0, -60.0}) {
-    settings.measurement->noise_offset = offset;
+    settings.measurement->fields["noise_offset"] = offset;
     EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}).value_or(""), "measurement: the noise band overlaps the carrier") << offset;
   }
 }
 
 TEST(Measure, AHarmonicIsSearchedUpToTheWindowsEdge) {
-  Processor processor{measured_settings({.id = "harmonics", .fundamental = 100, .count = 2, .window = 10})};
+  Processor processor{measured_settings({.id = "harmonics", .fields = {{"fundamental", 100}, {"count", 2}, {"window", 10}}})};
   auto const input = std::make_shared<Frame>(*points_frame({100, 190, 200, 210, 300}, {0, -60, -50, -20, -60}));
   input->provenance = {{"rbw", 1000.0}};
   auto const out = processor.process(input, schema(), 1).value().measurement.value();
-  EXPECT_DOUBLE_EQ(out.harmonics.at(0).x.value(), 210.0);
-  EXPECT_NEAR(out.harmonics.at(0).level.value(), -20.0, 1e-6);
+  EXPECT_DOUBLE_EQ(row(out, "h2").x.value_or(0), 210.0);
+  EXPECT_NEAR(row(out, "h2").value.value_or(0), -20.0, 1e-6);
 }
 
 TEST(Measure, ATraceWithExactlyTwoPeaksGivesBothTones) {
-  Processor processor{measured_settings({.id = "toi"})};
+  Processor processor{measured_settings(spec_of("toi"))};
   auto const out = processor.process(measured({-60, -10, -60, -10, -60}), schema(), 1).value().measurement.value();
-  EXPECT_DOUBLE_EQ(out.tone1_x.value(), 1.0);
-  EXPECT_DOUBLE_EQ(out.tone2_x.value(), 3.0);
+  EXPECT_DOUBLE_EQ(row(out, "tone1").x.value_or(0), 1.0);
+  EXPECT_DOUBLE_EQ(row(out, "tone2").x.value_or(0), 3.0);
 }
 
 TEST(Measure, AnObwEdgeIsTheFirstPointAtTheDbDownLevel) {
@@ -5181,22 +5194,22 @@ TEST(Measure, AnObwEdgeIsTheFirstPointAtTheDbDownLevel) {
     Processor processor{measured_settings(spec)};
     return processor.process(measured(levels), schema(), 1).value().measurement.value();
   };
-  auto const edges = obw({-30, -1, -3, 0, -3, -1, -30}, {.id = "obw", .mode = "db_down"});
-  EXPECT_DOUBLE_EQ(edges.lower.value(), 2.0);
-  EXPECT_DOUBLE_EQ(edges.upper.value(), 4.0);
-  auto const open = obw({-30, 0, -1}, {.id = "obw", .mode = "db_down"});
+  auto const edges = obw({-30, -1, -3, 0, -3, -1, -30}, {.id = "obw", .fields = {{"mode", "db_down"}}});
+  EXPECT_DOUBLE_EQ(row(edges, "lower").value.value_or(0), 2.0);
+  EXPECT_DOUBLE_EQ(row(edges, "upper").value.value_or(0), 4.0);
+  auto const open = obw({-30, 0, -1}, {.id = "obw", .fields = {{"mode", "db_down"}}});
   EXPECT_FALSE(open.value.has_value());
   EXPECT_EQ(open.warnings.size(), 1U);
   // A share of the total, whatever the total is.
-  auto const faint = obw({-100, -50, -50, -50, -100}, {.id = "obw"});
-  EXPECT_DOUBLE_EQ(faint.lower.value(), 1.0);
-  EXPECT_DOUBLE_EQ(faint.upper.value(), 3.0);
+  auto const faint = obw({-100, -50, -50, -50, -100}, spec_of("obw"));
+  EXPECT_DOUBLE_EQ(row(faint, "lower").value.value_or(0), 1.0);
+  EXPECT_DOUBLE_EQ(row(faint, "upper").value.value_or(0), 3.0);
 }
 
 TEST(Measure, ACableLossReadsItsWindowToTheSpansEndsAndSkipsAPointWithoutReflection) {
   auto const input = harmonic_frame({{0.5F, 0}, {0, 0}, {0.25F, 0}}, 1e6, "s11");
   auto const loss = [&input](double start, double stop) {
-    Processor processor{measured_settings({.id = "cable_loss", .start = start, .stop = stop})};
+    Processor processor{measured_settings({.id = "cable_loss", .fields = {{"start", start}, {"stop", stop}}})};
     return processor.process(input, schema(), 1).value().measurement.value();
   };
   double const half = -10.0 * std::log10(0.5);
@@ -5208,18 +5221,18 @@ TEST(Measure, ACableLossReadsItsWindowToTheSpansEndsAndSkipsAPointWithoutReflect
 TEST(Transducers, AGapIsRefusedOnlyInsideTheBandsAMeasurementReads) {
   Settings settings;
   settings.transducers = ends_at_1khz(); // the point at 2000 Hz has no value
-  auto const run = [&settings](rfbench::measure::MeasurementSpec spec) {
-    settings.measurement = std::move(spec);
+  auto const run = [&settings](std::string const &id, char const *fields = "{}") {
+    settings.measurement = spec_of(id, fields);
     Processor processor{settings};
     return processor.process(measured_frame({100, 200, 300, 400, 2000}, {-30, -70, -58, -59, 0}), schema(), 1, nullptr)->measurement.value();
   };
   std::string const refused = "the trace has points without a value";
-  EXPECT_EQ(run({.id = "channel_power", .start = 2000, .stop = 2100}).warnings.at(0), refused);
-  auto const figure = run({.id = "noise_figure", .start = 100, .stop = 400}).warnings;
+  EXPECT_EQ(run("channel_power", R"({"start":2000,"stop":2100})").warnings.at(0), refused);
+  auto const figure = run("noise_figure", R"({"start":100,"stop":400})").warnings;
   EXPECT_FALSE(std::ranges::contains(figure, refused));
-  EXPECT_EQ(run({.id = "aclr", .start = 2200, .stop = 2300, .adjacent = {{.offset = 250, .bandwidth = 100}}}).warnings.at(0), refused);
-  EXPECT_TRUE(run({.id = "aclr", .start = 200, .stop = 300, .adjacent = {{.offset = 1600, .bandwidth = 100}}}).value.has_value());
-  EXPECT_TRUE(run({.id = "aclr", .start = 200, .stop = 300, .adjacent = {{.offset = 1900, .bandwidth = 100}}}).value.has_value());
+  EXPECT_EQ(run("aclr", R"({"adjacent":[{"offset":250,"bandwidth":100}],"start":2200,"stop":2300})").warnings.at(0), refused);
+  EXPECT_TRUE(row(run("aclr", R"({"adjacent":[{"offset":1600,"bandwidth":100}],"start":200,"stop":300})"), "channel_power").value.has_value());
+  EXPECT_TRUE(row(run("aclr", R"({"adjacent":[{"offset":1900,"bandwidth":100}],"start":200,"stop":300})"), "channel_power").value.has_value());
 }
 
 TEST(Measure, ASweepCounterThatStandsStillCountsFramesBySequence) {
@@ -5346,9 +5359,9 @@ TEST(Measure, ALogLineIsLinearInTheLogOfXAndARelativeLinesGapMovesWithItsMarker)
 
 TEST(Measure, ACnrOverACarrierWindowOfNoWidthHasADensityAndNoRatio) {
   auto const [tags, input] = cnr_case(std::vector<float>(15, -50.0F), "rms");
-  Processor processor{measured_settings({.id = "cnr", .start = 2, .stop = 2, .noise_offset = 8, .noise_bandwidth = 4})};
+  Processor processor{measured_settings({.id = "cnr", .fields = {{"start", 2}, {"stop", 2}, {"noise_offset", 8}, {"noise_bandwidth", 4}}})};
   auto const out = processor.process(input, tags, 1).value().measurement.value();
-  EXPECT_TRUE(out.density.has_value());
+  EXPECT_TRUE(row(out, "density").value.has_value());
   EXPECT_FALSE(out.value.has_value());
 }
 
@@ -5396,97 +5409,102 @@ std::shared_ptr<Frame const> mask_trace(std::vector<std::pair<std::size_t, float
 } // namespace
 
 TEST(Measure, PhaseNoiseReadsAKnownSlopeAndItsJitter) {
-  auto const result = measurement_of(noisy_carrier(), {.id = "phase_noise", .int_start = 1e4, .int_stop = 1e5});
-  EXPECT_NEAR(result.fundamental_x.value_or(0), 1e9, 1e-3);
-  EXPECT_NEAR(result.carrier.value_or(-99), 0.0, 1e-5);
-  ASSERT_EQ(result.noise_points.size(), 4U);
-  EXPECT_EQ(result.noise_points[0].reason, "below 3 RBW");
+  auto const result = measurement_of(noisy_carrier(), spec_of("phase_noise", R"({"int_start":10000,"int_stop":100000})"));
+  EXPECT_NEAR(row(result, "carrier").x.value_or(0), 1e9, 1e-3);
+  EXPECT_NEAR(row(result, "carrier").value.value_or(-99), 0.0, 1e-5);
+  EXPECT_EQ(row(result, "offset1").reason, "below 3 RBW");
   // The window of +-10 % averages 1/f^2 a little high: over 9, 10 and 11 kHz by 0.087 dB, over 90...110 kHz by 0.04 dB.
-  EXPECT_NEAR(result.noise_points[1].level.value_or(0), -79.913, 0.02);
-  EXPECT_NEAR(result.noise_points[2].level.value_or(0), -99.956, 0.02);
-  EXPECT_NEAR(result.noise_points[3].level.value_or(0), -119.956, 0.02);
+  EXPECT_NEAR(row(result, "offset2").value.value_or(0), -79.913, 0.02);
+  EXPECT_NEAR(row(result, "offset3").value.value_or(0), -99.956, 0.02);
+  EXPECT_NEAR(row(result, "offset4").value.value_or(0), -119.956, 0.02);
   EXPECT_NEAR(result.value.value_or(0), -79.913, 0.02);
   EXPECT_EQ(result.warnings, std::vector<std::string>{"no ENBW ratio, using 1"}); // 1 kHz points, 1 kHz RBW
   auto const coarse =
-      measurement_of(frame({-90, -90, 0, -90, -90}, "dBm", 1, 0, 8000, {{"rbw", 1000.0}, {"detector", "rms"}}), {.id = "phase_noise"});
+      measurement_of(frame({-90, -90, 0, -90, -90}, "dBm", 1, 0, 8000, {{"rbw", 1000.0}, {"detector", "rms"}}), spec_of("phase_noise"));
   EXPECT_EQ(coarse.warnings.front(), "point spacing above RBW: the carrier may read low");
   // 2 * (mean of 1/f^2 over the points 10...100 kHz) * 90 kHz = 1.883e-4 rad^2.
-  EXPECT_NEAR(result.jitter_deg.value_or(0), 0.7863, 0.001);
-  EXPECT_NEAR(result.jitter_s.value_or(0), 2.184e-12, 0.005e-12);
-  EXPECT_FALSE(result.jitter_at_most);
+  EXPECT_NEAR(row(result, "jitter_deg").value.value_or(0), 0.7863, 0.001);
+  EXPECT_NEAR(row(result, "jitter_s").value.value_or(0), 2.184e-12, 0.005e-12);
+  EXPECT_EQ(row(result, "jitter_deg").bound, rfbench::measure::Bound::none);
   ASSERT_FALSE(result.curve.empty());
   EXPECT_GE(result.curve.front().x, 3000.0);
   EXPECT_LE(result.curve.back().x, 2e6);
 }
 
 TEST(Measure, PhaseNoiseNearTheFloorIsAnUpperBound) {
-  auto const result = measurement_of(noisy_carrier(-89), {.id = "phase_noise"});
-  ASSERT_EQ(result.noise_points.size(), 4U);
-  EXPECT_FALSE(result.noise_points[1].at_most);
-  EXPECT_TRUE(result.noise_points[3].at_most);
+  auto const result = measurement_of(noisy_carrier(-89), spec_of("phase_noise"));
+  EXPECT_EQ(row(result, "offset2").bound, rfbench::measure::Bound::none);
+  EXPECT_EQ(row(result, "offset4").bound, rfbench::measure::Bound::max);
 }
 
 TEST(Measure, PhaseNoiseTakesBothSidebandsOrTheBetterOne) {
-  auto const both = measurement_of(noisy_carrier(-300, 10), {.id = "phase_noise", .offsets = {1e4, 3e6}});
-  auto const better = measurement_of(noisy_carrier(-300, 10), {.id = "phase_noise", .offsets = {1e4}, .sides = "better"});
-  ASSERT_EQ(both.noise_points.size(), 2U);
-  ASSERT_EQ(better.noise_points.size(), 1U);
-  EXPECT_NEAR(both.noise_points[0].level.value_or(0), -79.913 + 7.404, 0.02); // the mean of 1 and 10
-  EXPECT_NEAR(better.noise_points[0].level.value_or(0), -79.913, 0.02);
-  EXPECT_EQ(both.noise_points[1].reason, "outside span");
+  auto const both = measurement_of(noisy_carrier(-300, 10), spec_of("phase_noise", R"({"offsets":[{"offset":10000},{"offset":3000000}]})"));
+  auto const better = measurement_of(noisy_carrier(-300, 10), spec_of("phase_noise", R"({"offsets":[{"offset":10000}],"sides":"better"})"));
+  EXPECT_NEAR(row(both, "offset1").value.value_or(0), -79.913 + 7.404, 0.02); // the mean of 1 and 10
+  EXPECT_NEAR(row(better, "offset1").value.value_or(0), -79.913, 0.02);
+  EXPECT_EQ(row(both, "offset2").reason, "outside span");
 }
 
+namespace {
+
+/** The offsets and their limits, as the settings' rows. */
+rfbench::measure::MeasurementSpec limited_noise(char const *rows) {
+  return {.id = "phase_noise", .fields = {{"offsets", nlohmann::json::parse(rows)}}};
+}
+
+} // namespace
+
 TEST(Measure, PhaseNoiseUnderItsLimitLinePasses) {
-  auto const result = measurement_of(noisy_carrier(), {.id = "phase_noise", .offsets = {1e6, 1e4}, .offset_limits = {-110, -70}});
+  auto const result = measurement_of(noisy_carrier(), limited_noise(R"([{"offset":1000000,"limit":-110},{"offset":10000,"limit":-70}])"));
   EXPECT_EQ(result.passed, std::optional{true});
-  EXPECT_NEAR(result.noise_points[1].margin.value_or(0), -70 + 79.913, 0.02);
-  EXPECT_EQ(result.noise_points[1].passed, std::optional{true});
-  EXPECT_NEAR(result.worst_margin.value_or(0), 9.8, 0.1); // a curve step reads 1/f^2 a little high
-  auto const open = measurement_of(noisy_carrier(), {.id = "phase_noise", .offsets = {1e4}});
+  EXPECT_NEAR(row(result, "offset2").margin.value_or(0), -70 + 79.913, 0.02);
+  EXPECT_EQ(row(result, "offset2").passed, std::optional{true});
+  EXPECT_NEAR(row(result, "worst").value.value_or(0), 9.8, 0.1); // a curve step reads 1/f^2 a little high
+  auto const open = measurement_of(noisy_carrier(), limited_noise(R"([{"offset":10000}])"));
   EXPECT_FALSE(open.passed.has_value());
-  EXPECT_FALSE(open.worst_margin.has_value());
-  EXPECT_FALSE(open.noise_points[0].limit.has_value());
+  EXPECT_EQ(std::ranges::count(open.rows, std::string{"worst"}, &rfbench::measure::Row::id), 0);
+  EXPECT_FALSE(row(open, "offset1").limit.has_value());
 }
 
 TEST(Measure, PhaseNoiseAboveALimitAtAnOffsetFails) {
-  auto const result = measurement_of(noisy_carrier(), {.id = "phase_noise", .offsets = {1e5}, .offset_limits = {-105}});
+  auto const result = measurement_of(noisy_carrier(), limited_noise(R"([{"offset":100000,"limit":-105}])"));
   EXPECT_EQ(result.passed, std::optional{false});
-  EXPECT_EQ(result.noise_points[0].passed, std::optional{false});
-  EXPECT_NEAR(result.worst_margin.value_or(0), -105 + 99.956, 0.02);
-  EXPECT_EQ(result.worst_offset, std::optional{1e5});
+  EXPECT_EQ(row(result, "offset1").passed, std::optional{false});
+  EXPECT_NEAR(row(result, "worst").value.value_or(0), -105 + 99.956, 0.02);
+  EXPECT_EQ(row(result, "worst").x, std::optional{1e5});
 }
 
 TEST(Measure, PhaseNoiseSpurBetweenTheOffsetsFails) {
-  auto const result = measurement_of(noisy_carrier(-300, 1, 200), {.id = "phase_noise", .offsets = {1e4, 1e6}, .offset_limits = {-70, -110}});
-  EXPECT_EQ(result.noise_points[0].passed, std::optional{true});
-  EXPECT_EQ(result.noise_points[1].passed, std::optional{true});
+  auto const result = measurement_of(noisy_carrier(-300, 1, 200), limited_noise(R"([{"offset":10000,"limit":-70},{"offset":1000000,"limit":-110}])"));
+  EXPECT_EQ(row(result, "offset1").passed, std::optional{true});
+  EXPECT_EQ(row(result, "offset2").passed, std::optional{true});
   EXPECT_EQ(result.passed, std::optional{false});
-  EXPECT_LT(result.worst_margin.value_or(0), -5);
-  EXPECT_NEAR(result.worst_offset.value_or(0), 2e5, 2e4);
+  EXPECT_LT(row(result, "worst").value.value_or(0), -5);
+  EXPECT_NEAR(row(result, "worst").x.value_or(0), 2e5, 2e4);
   // Outside the limited offsets the line does not go on: the spur does not count.
-  auto const beside = measurement_of(noisy_carrier(-300, 1, 200), {.id = "phase_noise", .offsets = {1e4, 1e5}, .offset_limits = {-70, -90}});
+  auto const beside = measurement_of(noisy_carrier(-300, 1, 200), limited_noise(R"([{"offset":10000,"limit":-70},{"offset":100000,"limit":-90}])"));
   EXPECT_EQ(beside.passed, std::optional{true});
 }
 
 TEST(Measure, PhaseNoiseUpperBoundPassesUnderItsLimitAndDecidesNothingAbove) {
-  auto const under = measurement_of(noisy_carrier(-89), {.id = "phase_noise", .offsets = {1e6}, .offset_limits = {-100}});
-  ASSERT_TRUE(under.noise_points[0].at_most);
+  auto const under = measurement_of(noisy_carrier(-89), limited_noise(R"([{"offset":1000000,"limit":-100}])"));
+  ASSERT_EQ(row(under, "offset1").bound, rfbench::measure::Bound::max);
   EXPECT_EQ(under.passed, std::optional{true});
-  auto const above = measurement_of(noisy_carrier(-89), {.id = "phase_noise", .offsets = {1e6}, .offset_limits = {-130}});
+  auto const above = measurement_of(noisy_carrier(-89), limited_noise(R"([{"offset":1000000,"limit":-130}])"));
   EXPECT_FALSE(above.passed.has_value());
-  EXPECT_FALSE(above.noise_points[0].passed.has_value());
-  EXPECT_LT(above.noise_points[0].margin.value_or(0), 0);
+  EXPECT_FALSE(row(above, "offset1").passed.has_value());
+  EXPECT_LT(row(above, "offset1").margin.value_or(0), 0);
   // A failure elsewhere beats the undecided offset.
-  auto const failing = measurement_of(noisy_carrier(-89), {.id = "phase_noise", .offsets = {1e4, 1e6}, .offset_limits = {-90, -130}});
+  auto const failing = measurement_of(noisy_carrier(-89), limited_noise(R"([{"offset":10000,"limit":-90},{"offset":1000000,"limit":-130}])"));
   EXPECT_EQ(failing.passed, std::optional{false});
 }
 
 TEST(Measure, PhaseNoiseLimitWithoutAValueLeavesNoPass) {
-  auto const near = measurement_of(noisy_carrier(), {.id = "phase_noise", .offsets = {1e3, 1e4}, .offset_limits = {-50, -50}});
-  EXPECT_EQ(near.noise_points[1].passed, std::optional{true});
+  auto const near = measurement_of(noisy_carrier(), limited_noise(R"([{"offset":1000,"limit":-50},{"offset":10000,"limit":-50}])"));
+  EXPECT_EQ(row(near, "offset2").passed, std::optional{true});
   EXPECT_FALSE(near.passed.has_value());
-  EXPECT_EQ(near.noise_points[0].limit, std::optional{-50.0});
-  auto const far = measurement_of(noisy_carrier(), {.id = "phase_noise", .offsets = {1e4, 3e6}, .offset_limits = {std::nullopt, -100}});
+  EXPECT_EQ(row(near, "offset1").limit, std::optional{-50.0});
+  auto const far = measurement_of(noisy_carrier(), limited_noise(R"([{"offset":10000},{"offset":3000000,"limit":-100}])"));
   EXPECT_FALSE(far.passed.has_value());
 }
 
@@ -5496,58 +5514,54 @@ TEST(Measure, AMaskGivesEverySegmentItsWorstMargin) {
   for(std::size_t at = 40; at <= 60; ++at) {
     points.emplace_back(at, -20.0F);
   }
-  rfbench::measure::MeasurementSpec spec{.id = "sem", .start = 40, .stop = 60};
-  spec.segments = {
-      {.start = 15, .stop = 25, .dbc = -30}, {.start = 30, .stop = 45, .side = "upper", .dbm = -50, .ibw = 3}, {.start = 60, .stop = 70, .dbm = 0}};
+  auto spec = spec_of("sem", R"({"start":40,"stop":60,"segments":[
+    {"start":15,"stop":25,"from":"carrier","level":-30,"unit":"dBc"},
+    {"start":30,"stop":45,"from":"carrier","side":"upper","level":-50,"unit":"abs","bandwidth":3},
+    {"start":60,"stop":70,"from":"carrier","level":0,"unit":"abs"}]})");
   auto const result = measurement_of(mask_trace(points), spec);
-  ASSERT_EQ(result.segments.size(), 3U);
-  EXPECT_NEAR(result.carrier.value_or(0), -6.778, 0.001);
-  EXPECT_NEAR(result.segments[0].limit.value_or(0), -36.778, 0.001);
-  EXPECT_NEAR(result.segments[0].x.value_or(0), 30.0, 1e-9);
-  EXPECT_NEAR(result.segments[0].margin.value_or(0), -6.778, 0.001);
-  EXPECT_EQ(result.segments[0].passed, false);
+  EXPECT_NEAR(row(result, "reference").value.value_or(0), -6.778, 0.001);
+  EXPECT_NEAR(row(result, "segment1").limit.value_or(0), -36.778, 0.001);
+  EXPECT_NEAR(row(result, "segment1").x.value_or(0), 30.0, 1e-9);
+  EXPECT_NEAR(row(result, "segment1").margin.value_or(0), -6.778, 0.001);
+  EXPECT_EQ(row(result, "segment1").passed, false);
   // Three points of -55 dBm in 3 Hz: -50.229 dBm.
-  EXPECT_NEAR(result.segments[1].x.value_or(0), 86.0, 1e-9);
-  EXPECT_NEAR(result.segments[1].margin.value_or(0), 0.229, 0.001);
-  EXPECT_EQ(result.segments[1].passed, true);
-  EXPECT_EQ(result.segments[2].reason, "outside span");
-  EXPECT_FALSE(result.segments[2].margin.has_value());
+  EXPECT_NEAR(row(result, "segment2").x.value_or(0), 86.0, 1e-9);
+  EXPECT_NEAR(row(result, "segment2").margin.value_or(0), 0.229, 0.001);
+  EXPECT_EQ(row(result, "segment2").passed, true);
+  EXPECT_EQ(row(result, "segment3").reason, "outside span");
+  EXPECT_FALSE(row(result, "segment3").margin.has_value());
   EXPECT_EQ(result.passed, false);
   EXPECT_NEAR(result.value.value_or(0), -6.778, 0.001);
 
   // Against the peak (-20 dBm) the first limit is -50 dBm; without the failing segment the unseen one leaves no verdict.
-  spec.reference = "peak";
-  EXPECT_NEAR(measurement_of(mask_trace(points), spec).segments[0].limit.value_or(0), -50.0, 0.001);
-  spec.segments.erase(spec.segments.begin());
+  spec.fields["reference"] = "peak";
+  EXPECT_NEAR(row(measurement_of(mask_trace(points), spec), "segment1").limit.value_or(0), -50.0, 0.001);
+  spec.fields["segments"].erase(0);
   EXPECT_FALSE(measurement_of(mask_trace(points), spec).passed.has_value());
-  spec.segments.pop_back();
+  spec.fields["segments"].erase(1);
   EXPECT_EQ(measurement_of(mask_trace(points), spec).passed, true);
 }
 
 TEST(Measure, ASpuriousSearchListsThePeaksByMargin) {
   auto const input = mask_trace({{20, 0.0F}, {40, -40.0F}, {55, -62.0F}, {70, -45.0F}});
-  rfbench::measure::MeasurementSpec spec{.id = "spurious"};
-  spec.ranges = {{.start = 0, .stop = 60, .limit = -50}, {.start = 60, .stop = 100, .limit = -40}};
-  spec.margin = 10;
-  spec.exclude = 2;
+  auto spec = spec_of("spurious", R"({"ranges":[{"start":0,"stop":60,"level":-50},{"start":60,"stop":100,"level":-40}],
+                                     "margin":10,"exclude":2})");
   auto const result = measurement_of(input, spec);
-  ASSERT_EQ(result.spurs.size(), 2U);
-  EXPECT_NEAR(result.spurs[0].x, 40.0, 1e-9);
-  EXPECT_NEAR(result.spurs[0].margin, -10.0, 1e-5);
-  EXPECT_EQ(result.spurs[0].harmonic, 2U);
-  EXPECT_EQ(result.spurs[0].range, 1U);
-  EXPECT_NEAR(result.spurs[1].x, 70.0, 1e-9);
-  EXPECT_NEAR(result.spurs[1].margin, 5.0, 1e-5);
-  EXPECT_EQ(result.spurs[1].harmonic, 0U);
-  EXPECT_EQ(result.spurs[1].range, 2U);
+  EXPECT_NEAR(row(result, "spur1").x.value_or(0), 40.0, 1e-9);
+  EXPECT_NEAR(row(result, "spur1").margin.value_or(0), -10.0, 1e-5);
+  EXPECT_EQ(row(result, "spur1").label, "Spur 1 R1 H2");
+  EXPECT_NEAR(row(result, "spur2").x.value_or(0), 70.0, 1e-9);
+  EXPECT_NEAR(row(result, "spur2").margin.value_or(0), 5.0, 1e-5);
+  EXPECT_EQ(row(result, "spur2").label, "Spur 2 R2");
+  EXPECT_FALSE(row(result, "spur3").value.has_value());
   EXPECT_EQ(result.passed, false);
   EXPECT_NEAR(result.value.value_or(0), -10.0, 1e-5);
-  spec.peaks = 1;
+  spec.fields["peaks"] = 1;
   auto const first = measurement_of(input, spec);
-  EXPECT_EQ(first.spurs.size(), 1U);
-  EXPECT_EQ(first.found, 2U);
+  EXPECT_EQ(first.art.marks.size(), 1U);
+  EXPECT_EQ(row(first, "found").value, std::optional{2.0});
   // A range the span does not cover leaves no pass.
-  spec.ranges = {{.start = 60, .stop = 200, .limit = -40}};
+  spec.fields["ranges"] = nlohmann::json::parse(R"([{"start":60,"stop":200,"level":-40}])");
   auto const partly = measurement_of(input, spec);
   EXPECT_FALSE(partly.passed.has_value());
   EXPECT_EQ(partly.warnings, std::vector<std::string>{"range 1 is partly outside span"});
