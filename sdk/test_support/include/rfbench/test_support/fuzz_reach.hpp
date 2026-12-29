@@ -9,6 +9,7 @@ namespace rfbench::test_support {
 struct FuzzReach {
   std::atomic<int> runs = 0;
   std::atomic<int> frames = 0;
+  std::atomic<int> patience = 1; // times the budget of an input: a replay on a busy machine needs more than fuzzing
 };
 
 inline FuzzReach fuzz_reach; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables): the target and the replay share it

@@ -347,7 +347,7 @@ Json slow_profile() {
 }
 
 TEST_F(MeasurementRun, EverySweepOfTheDeviceCounts) {
-  open();
+  open("speed=2"); // 0.1 s a sweep
   ClientId const who = hello();
   manager->request(who, request(++next_id, "device.watch", {{"device", device}, {"streams", {{"spectrum", "all"}, {"spectrum.run", "none"}}}}));
   auto const run = this->run(slow_profile());
@@ -365,7 +365,7 @@ TEST_F(MeasurementRun, EverySweepOfTheDeviceCounts) {
     restored = swept > 0 && !second;
   }
   EXPECT_GE(swept, 10);
-  EXPECT_LE(swept, 14); // twice as many when each sweep is followed by a lost one
+  EXPECT_LE(swept, 11); // a read between the sweeps costs one each
 }
 
 TEST_F(MeasurementRun, StopKeepsWhatWasMeasuredAndContinueMeasuresTheRest) {

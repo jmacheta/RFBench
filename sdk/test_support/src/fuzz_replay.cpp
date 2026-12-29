@@ -13,6 +13,8 @@
 extern "C" int LLVMFuzzerTestOneInput(std::uint8_t const *data, std::size_t size);
 
 int main(int argc, char **argv) {
+  constexpr int patience = 5;
+  rfbench::test_support::fuzz_reach.patience = patience;
   std::size_t replayed = 0;
   for(int i = 1; i < argc; ++i) {
     std::filesystem::path const directory(argv[i]);
