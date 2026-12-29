@@ -242,13 +242,30 @@ them per device address for one server run, and a page that opens the device sen
   - An empty field shows what the server took, where a row says it. A measurement that asks for averaging turns the
     measured trace from clear/write to average and gives the mode back on leaving, unless it was changed in between.
   - A table field is edited in a dialog (`src/MeasureTableDialog.svelte`): add, duplicate, delete, import and export JSON
-    and CSV. A table with RBW, attenuation or reference level columns, on a swept analyzer that can write them, also has
-    **Run over all ranges** (`spurious.run`; empty cell: the device's) with progress, Cancel, the verdicts, the spurs and
-    a CSV export.
+    and CSV.
   - Lines, bands and marks on the plot come from the result. A field's role keeps the window and the carrier when another
     measurement is picked.
 - Measure also holds **Limit lines** (add, at first ten dB above the trace; import, export, points, format, stop on fail), **Ripple**, **Transducers** and, for a VNA,
   **De-embedding** with port extension. A measurement or noise marker the data no longer answers is dropped.
+
+### Runs over several steps
+
+A stream that can run has a result stream `S.run`; its **Standards** section offers **Custom** (`src/RunControls.svelte`):
+the profile's inputs, an overall **From** and **To**, **Steps…** and **Limits…** (the table dialog, one column per step
+or limit; an edge in channel widths has a column of its own, and the plain one is then the least it may be), **Import** and
+**Export** of the profile as JSON, **Start**, **Stop**, **Continue**, **Clear**, and the table of steps and emissions with
+its CSV export (`src/RunResult.svelte`). The pure parts are `lib/run.ts`; what is chosen for the next start is kept in
+`sessionStorage`, the run itself is the server's `run.status`.
+
+- **Step strip** (`src/RunStrip.svelte`), above the views of `S` and `S.run`: a headline (title, step, time left or
+  verdict) with **Start**, **Stop** or **Continue**, and one field of equal width per step with its name and state in
+  words; the running one has a progress bar. Before a start a click switches a step on or off, afterwards it zooms the
+  result to it. The field's menu (right click or the context-menu key): **Zoom**, **Measure again**, **Switch off** for
+  the next start. A narrow tile scrolls the fields.
+- **Live | Result** in the tile header switches between `S` and `S.run`; a start from the page switches to the result.
+- **Result plot**: an ordinary spectrum (markers, zoom, exports, PNG with the run's table) whose frequency axis holds
+  every limit and window from the start, logarithmic unless switched, and whose level axis only grows. The limit line,
+  the running step's windows tinted, emissions as diamonds, hollow until measured finally, red over the limit.
 
 Keys on a focused plot: arrows move the active marker (Shift: a tenth of the window), up and down to the next peak, `p`
 peak, `n` next peak, `c` to centre, Delete removes it.
