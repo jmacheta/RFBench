@@ -468,16 +468,6 @@ segments over the same range; the smaller margin counts. No noise correction app
 `exclude` from the carrier (absent: 2.5 times the channel `width`). A spur's label names its range and, within the RBW of
 a multiple of the carrier, its harmonic. The row `found` counts all; the first `peaks` are listed.
 
-**Spurious over several ranges** (`spurious.run`, [protocol](protocol.md#spurious-runs)). The ranges are swept one after
-another and each is searched by the rule above; a run takes no limit in dBc, and one counted from the carrier needs
-`carrier` and one side. A range takes the RBW, attenuation and reference level it names, else
-what the device had before the run (an automatic RBW follows the range). Where the points are farther apart than the RBW
-the run asks for more points, and where the device has too few, sweeps the range in parts with the RBW held (up to 1000);
-a spur on a seam is listed once. Without `carrier` the carrier is the highest point of all ranges. Transducers and the
-excursion are those of the client's stream settings; trace modes, averaging and markers of layer 2 do not apply.
-`passed` is false with any spur over its limit, true when every range passed, else absent: a range passes when it was
-swept completely without one.
-
 ### Noise figure
 
 Whatever is before the input ends in 50 Ω at room temperature, and the reading is in dBm: a spectrum analyzer's own, or a
@@ -492,6 +482,31 @@ The small-signal gain is the median gain of the lowest quarter of the levels, at
 level down, the point is where the gain comes back above that minus the drop, linear between two points; a single low
 point further down does not count. `compression` is for a network analyzer's power sweep and offered there alone, a `response.run` over the level
 ([protocol](protocol.md#response)) applies the same rule to a generator and a receiver.
+
+## Runs
+
+A measurement run ([protocol](protocol.md#measurement-runs)) takes its steps in the profile's order. Judging is in dBm.
+
+**Windows.** A step's range counted from `carrier` or `band` gives one window on each side, one where they touch. A sweep
+takes the RBW of the step. Where its points are farther apart than the RBW the run asks for more points, and where the
+device has too few, sweeps the window in up to 1000 parts with the RBW held. An automatic VBW is set from `vbw_ratio`.
+
+**Judging.** A point is held to every limit over it, the smallest margin counts; a limit with a `bandwidth` above
+RBW·ENBW judges the power in that bandwidth around the point. A limit in dBc is against the channel power of the `power`
+step. The run combines the `sweeps` of a step (maximum, or mean of the power). A level passes at its limit and fails
+over it, without the hysteresis of a live result: a finished step is judged once.
+
+**Emissions.** Peaks that stand out by the stream's excursion and lie less than the remeasure step's `within` under their
+limit or over it, and the worst point where no peak stands for it; at most 32 a window, one within an RBW of a multiple
+of the carrier marked as its harmonic. A sweep step passes when its windows were swept whole and no point is over a
+limit; while its emissions wait for the remeasure step it has no verdict.
+
+**Remeasure.** Each emission is measured again with the step's conditions: in zero span where asked and the device has
+it (the peak with a peak detector, else the mean power of the sweep), else a sweep ten RBW wide around it. The RBW is the
+step's, else the limit's `bandwidth`, else the prescan's. The final level replaces the prescan's in the verdict.
+
+**Warnings.** A step tells an input near or above its maximum, an overload, an uncalibrated sweep, a window not swept
+whole, a detector or setting the device lacks, and noise less than 12 dB below the limit.
 
 ## Limit lines
 

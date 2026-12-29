@@ -23,8 +23,6 @@ constexpr std::size_t max_factors = 8;
 constexpr std::size_t max_factor_points = 1024;
 // The rounding a grid's computed x may carry past a table's edge.
 constexpr double edge_tolerance = 1e-9;
-// dBµV across 50 Ω
-constexpr double dbuv_per_dbm = 106.99;
 constexpr double dbuv_per_dbmv = 60;
 constexpr double dbuv_per_dbv = 120;
 constexpr double dbuv_per_dbw = dbuv_per_dbm + 30;
@@ -41,26 +39,6 @@ double factor_at(std::vector<TransducerPoint> const &points, double freq) RFBENC
   }
   TransducerPoint const &left = *(found - 1);
   return left.db + ((found->db - left.db) * (std::log(inside / left.f) / std::log(found->f / left.f)));
-}
-
-/** dB; nullopt for a unit that is no voltage or power. */
-std::optional<double> to_dbuv(std::string const &unit) {
-  if(unit == "dBm") {
-    return dbuv_per_dbm;
-  }
-  if(unit == "dBµV") {
-    return 0;
-  }
-  if(unit == "dBmV") {
-    return dbuv_per_dbmv;
-  }
-  if(unit == "dBV" || unit == "V") {
-    return dbuv_per_dbv;
-  }
-  if(unit == "W") {
-    return dbuv_per_dbw;
-  }
-  return std::nullopt;
 }
 
 /** The conversion to dBµV under an antenna factor, else nothing; nullopt when the chain does not apply to the unit. */
@@ -171,6 +149,25 @@ Corrected correct_channels(device::Frame &frame, Added const &added, TransducerS
 }
 
 } // namespace
+
+std::optional<double> to_dbuv(std::string_view unit) {
+  if(unit == "dBm") {
+    return dbuv_per_dbm;
+  }
+  if(unit == "dBµV") {
+    return 0;
+  }
+  if(unit == "dBmV") {
+    return dbuv_per_dbmv;
+  }
+  if(unit == "dBV" || unit == "V") {
+    return dbuv_per_dbv;
+  }
+  if(unit == "W") {
+    return dbuv_per_dbw;
+  }
+  return std::nullopt;
+}
 
 std::optional<std::string> check_transducers(std::vector<TransducerSpec> const &chain) {
   if(chain.size() > max_factors) {

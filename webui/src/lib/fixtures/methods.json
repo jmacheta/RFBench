@@ -776,27 +776,6 @@
               "label": "Bandwidth",
               "optional": true,
               "unit": "x"
-            },
-            {
-              "id": "rbw",
-              "kind": "number",
-              "label": "RBW",
-              "optional": true,
-              "unit": "hz"
-            },
-            {
-              "id": "ref_level",
-              "kind": "number",
-              "label": "Reference level",
-              "optional": true,
-              "unit": "level"
-            },
-            {
-              "id": "attenuation",
-              "kind": "number",
-              "label": "Attenuation",
-              "optional": true,
-              "unit": "db"
             }
           ],
           "default": [

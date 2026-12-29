@@ -71,10 +71,10 @@ inline std::string level_name(device::Level level) {
 }
 
 // event() takes no other name.
-inline constexpr std::array<std::string_view, 14> event_names{
+inline constexpr std::array<std::string_view, 15> event_names{
     "calibration.level", "calibration.level.prompt", "calibration.manual", "device.busy",   "device.closed",       "device.log",
     "device.opening",    "device.recording",         "device.progress",    "device.schema", "device.unresponsive", "device.values",
-    "operation.done",    "operation.progress"};
+    "operation.done",    "operation.progress", "run.status"};
 
 // Checked against the list at compile time.
 struct EventName {
@@ -185,7 +185,11 @@ inline std::vector<std::string> tag_values(std::string_view list) {
   return out;
 }
 
-struct Vna; // calibration_internal.hpp
+struct Vna;            // calibration_internal.hpp
+struct MeasurementRun; // run_internal.hpp
+
+// The computed stream that holds a run's result.
+constexpr std::string_view run_suffix = ".run";
 
 class DeviceManager::Impl {
 public:
@@ -304,6 +308,7 @@ public:
     bool closing = false;                        // device.close took it; it keeps its id and address until the runner has closed
     std::optional<ClientId> closer;              // whose device.close it was
     std::shared_ptr<CalibrationRun> calibrating; // the calibration that uses the device; nobody else writes to it
+    std::shared_ptr<MeasurementRun> measurement; // the last run.start, until run.clear
     std::unique_ptr<ActiveCalibration> calibration;
     std::shared_ptr<ManualCalibration> manual; // it outlives its client
     // And per stream what it last said of the channels.
@@ -619,9 +624,17 @@ public:
   Answer preset_start(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) RFBENCH_REQUIRES(mutex);
   class PresetSequence;
 
-  // spur_sequence.cpp
-  Answer spurious_start(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) RFBENCH_REQUIRES(mutex);
-  class SpurSequence;
+  // run_requests.cpp, run_sequence.cpp
+  Answer run_start(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) RFBENCH_REQUIRES(mutex);
+  Answer run_continue(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) RFBENCH_REQUIRES(mutex);
+  Answer run_stop(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) RFBENCH_REQUIRES(mutex);
+  Answer run_clear(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) RFBENCH_REQUIRES(mutex);
+  void launch_run(std::shared_ptr<DeviceEntry> const &entry) RFBENCH_REQUIRES(mutex);
+  static void add_run_streams(device::Schema &schema);
+  [[nodiscard]] static nlohmann::json run_event(DeviceEntry const &entry);
+  void publish_run(DeviceEntry &entry, bool force) RFBENCH_REQUIRES(mutex);
+  void send_result(DeviceEntry &entry, std::optional<ClientId> const &only = std::nullopt) RFBENCH_REQUIRES(mutex);
+  class RunSequence;
 
   // stop() lets the threads end once the queue is empty.
   void post(std::function<void()> task);

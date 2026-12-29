@@ -44,6 +44,19 @@ WriteResult rejected(Id const &id, std::string message) {
 
 } // namespace
 
+double *SimDevice::extra_setting(Id const &id) {
+  for(auto const &[name, value] : std::initializer_list<std::pair<std::string_view, double *>>{{"tone.harmonics", &extras.harmonics_dbc},
+                                                                                               {"spur.frequency", &extras.spur_hz},
+                                                                                               {"spur.level", &extras.spur_dbm},
+                                                                                               {"tone.pulse.duty", &extras.duty_percent},
+                                                                                               {"tone.pulse.period", &extras.period_s}}) {
+    if(id == name) {
+      return value;
+    }
+  }
+  return nullptr;
+}
+
 Result<Values> SimDevice::read(std::span<Id const> ids, Progress &progress) {
   if(!first_read_done) {
     first_read_done = true;
@@ -90,8 +103,8 @@ Result<WriteReport> SimDevice::write(Values const &changes, Progress &progress) 
       touched.emplace_back(id, value_of(id));
     }
   };
-  for(Id const &id : {Id{"sweep.start"}, Id{"sweep.stop"}, Id{"sweep.center"}, Id{"sweep.span"}, Id{"rbw"}, Id{"rbw.auto"}, Id{"sweep_time"},
-                      Id{"sweep_time.auto"}, Id{"ref_level"}, Id{"noise_floor"}}) {
+  for(Id const &id : {Id{"sweep.start"}, Id{"sweep.stop"}, Id{"sweep.center"}, Id{"sweep.span"}, Id{"rbw"}, Id{"rbw.auto"}, Id{"vbw"}, Id{"vbw.auto"},
+                      Id{"sweep_time"}, Id{"sweep_time.auto"}, Id{"ref_level"}, Id{"noise_floor"}}) {
     touch(id); // the side effects of a change land on these: the autos follow the span and RBW, the noise floor
                // the RBW, a unit write converts ref_level
   }
@@ -204,7 +217,17 @@ WriteResult SimDevice::write_real(Id const &id, Value const &value, WindowPlan c
     rbw_auto = false;
     return WriteResult{.id = id, .outcome = wanted == coerced ? Outcome::applied : Outcome::coerced, .value = Value{coerced}, .message = ""};
   }
-  if(double *const setting = modulation_setting(modulation, id); setting != nullptr) {
+  if(id == "vbw") {
+    double const coerced = nearest_on_log_scale(wanted, rbw_ladder());
+    vbw_hz = coerced;
+    vbw_auto = false;
+    return WriteResult{.id = id, .outcome = wanted == coerced ? Outcome::applied : Outcome::coerced, .value = Value{coerced}, .message = ""};
+  }
+  double *setting = modulation_setting(modulation, id);
+  if(setting == nullptr) {
+    setting = extra_setting(id);
+  }
+  if(setting != nullptr) {
     Schema const now = schema_for(mode);
     Range const range = find_parameter(now.parameters, id)->ranges.front();
     double const clamped = std::clamp(wanted, range.min, range.max);
@@ -344,6 +367,8 @@ WriteResult SimDevice::write_integer(Id const &id, std::int64_t wanted) {
 WriteResult SimDevice::write_boolean(Id const &id, bool wanted) {
   if(id == "rbw.auto") {
     rbw_auto = wanted;
+  } else if(id == "vbw.auto") {
+    vbw_auto = wanted;
   } else if(id == "sweep_time.auto") {
     sweep_time_auto = wanted;
   } else if(id == "trace[2].enabled") {
@@ -428,6 +453,21 @@ Value SimDevice::value_of(Id const &id) const {
   if(id == "rbw.auto") {
     return Value{rbw_auto};
   }
+  if(id == "vbw") {
+    return Value{vbw_hz};
+  }
+  if(id == "vbw.auto") {
+    return Value{vbw_auto};
+  }
+  for(auto const &[name, value] : std::initializer_list<std::pair<std::string_view, double>>{{"tone.harmonics", extras.harmonics_dbc},
+                                                                                             {"spur.frequency", extras.spur_hz},
+                                                                                             {"spur.level", extras.spur_dbm},
+                                                                                             {"tone.pulse.duty", extras.duty_percent},
+                                                                                             {"tone.pulse.period", extras.period_s}}) {
+    if(id == name) {
+      return Value{value};
+    }
+  }
   if(id == "detector") {
     return Value{detector};
   }
@@ -502,6 +542,9 @@ void SimDevice::recompute_derived() {
   double const span = stop_hz - start_hz;
   if(rbw_auto) {
     rbw_hz = nearest_on_log_scale(span / auto_rbw_divisor, rbw_ladder());
+  }
+  if(vbw_auto) {
+    vbw_hz = rbw_hz;
   }
   if(sweep_time_auto) {
     double const auto_sweep_time_s = span <= 0 ? min_sweep_s : 2.0 * span / (rbw_hz * rbw_hz);

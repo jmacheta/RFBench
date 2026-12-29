@@ -160,22 +160,13 @@ constexpr std::array sem_fields{
 
 constexpr auto range_limits = limit_columns(spur_from, placed(number("start", "Start", "x"), 0), placed(number("stop", "Stop", "x"), 1),
                                             number("level", "Limit", "level"), choice("unit", "Unit", limit_units));
-// The last three are read by spurious.run alone.
-constexpr auto range_columns = [] {
-  std::array<Field, range_limits.size() + 3> out{};
-  std::ranges::copy(range_limits, out.begin());
-  out[range_limits.size()] = optional(number("rbw", "RBW", "hz"));
-  out[range_limits.size() + 1] = optional(number("ref_level", "Reference level", "level"));
-  out[range_limits.size() + 2] = optional(number("attenuation", "Attenuation", "db"));
-  return out;
-}();
 constexpr std::array spurious_fields{
     role(optional(number("carrier", "Carrier", "x")), "carrier"),
     optional(at_least(number("width", "Channel width", "x"), 0)),
     optional(wide(at_least(number("exclude", "Exclude ±", "x"), 0), 0.05)),
     with_default(at_least(number("margin", "List within", "db"), 0), 6),
     count("peaks", "Count", 1, 100, 10),
-    table("ranges", "Ranges", range_columns,
+    table("ranges", "Ranges", range_limits,
           {.min = 1, .max = 16, .defaults = R"([{"start":{"default_at":0},"stop":{"default_at":1},"level":{"default":-40}}])"})};
 
 constexpr std::array burst_fields{with_default(at_least(number("db", "Threshold", "db"), 0), 3), optional(number("threshold", "Level", "level"))};

@@ -216,6 +216,7 @@ the server.
 | one for discovery answers | server | `Announcer`, only while announced |
 | one per level calibration | server | generator and receiver, restore (`level_sequence.cpp`) |
 | one per response run | server | generator and receiver, restore (`response_sequence.cpp`) |
+| one per measurement run | server | the steps of a run, their judging, restore (`run_sequence.cpp`); no client owns it |
 | one per recording | server | writes IQ frames and metadata (`recorder.cpp`) |
 | one per computation on IQ | server | spectrum or views of one `iq` stream with one set of settings, then its clients' layer 2 (`iq_streams.cpp`) |
 

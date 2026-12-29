@@ -41,6 +41,7 @@ An option that is not in the table, a `speed` that is not above 0, an `rx_channe
 | `sweep.points` | integer | 11–10001 | rw | yes | `spectrum.points` |
 | `enbw_ratio` | real | 1.065, `analyzer` mode only | r | yes | `spectrum.enbw_ratio` |
 | `rbw`, `rbw.auto` | real, Hz (allowed 1-3-10 steps 10 Hz–3 MHz); boolean | | rw | yes | `spectrum.rbw` |
+| `vbw`, `vbw.auto` | real, Hz (steps as `rbw`); boolean | auto: the RBW | rw | yes | `spectrum.vbw` |
 | `detector` | choice | `peak`, `sample`, `rms` (labels Peak, Sample, RMS; tag_value the id) | rw | yes | `spectrum.detector` |
 | `trace[1].mode` | choice | `clear_write`, `max_hold`, `average` (labels Clear/write, Max hold, Average; tag_value the id) | rw | yes | `spectrum.trace_mode` |
 | `sweep_time`, `sweep_time.auto` | real, s; boolean | 0.01–600 | rw | yes | `spectrum.sweep_time` |
@@ -48,6 +49,9 @@ An option that is not in the table, a `speed` that is not above 0, an `rx_channe
 | `ref_level` | real, the level unit | | rw | no | `spectrum.ref_level` |
 | `display.range` | real, dB | 10–200 | rw | no | `spectrum.display_range` |
 | `tone.frequency`, `tone.level` | real, Hz; real, dBm | frequency 0–6 GHz | rw | no | |
+| `tone.harmonics` | real, dBc of the 2nd, each further one 10 dB lower, to the 5th | −200 (off) – 0 | rw | no | |
+| `spur.frequency`, `spur.level` | real, Hz; real, dBm | level −200 (off) – 0 | rw | no | |
+| `tone.pulse.duty`, `tone.pulse.period` | real, % and s | 1–100 %, 100 is unmodulated; 1 µs–10 s | rw | no | |
 | `noise_floor` | real, dBm | | r | no | |
 | `max_input_level` | real, dBm | | r | no | `device.max_input_level` |
 | `generator.frequency`, `generator.level`, `generator.output` | real Hz; real dBm; boolean | frequency 0–6 GHz; generator mode only | rw | yes | `generator.*` |
@@ -78,8 +82,10 @@ coerced, a negative span is rejected, a start above the stop moves the other edg
 - A sweep lasts `max(sweep_time / speed, 10 ms)` and calls `busy_until` when over 2 s. IQ blocks come at the real sample rate.
   A write of a `shapes_data` value drops the pending sweep; other writes, `read` and `run` wait for it and keep its frame.
 - Trace value: noise floor (-174 + 10 log10(RBW x 1.065) + 10 dB, also `noise_floor`) plus detector offset and Gaussian noise
-  (`peak` +5 dB, sigma 1; `sample` exponential power, whose level is -2.51 dB, sigma 5.6; `rms` 0, sigma 0.5), power-summed with a Gaussian-filtered tone.
-- Zero span: `x` is `0..sweep_time` in s, the tone carries an AM envelope (depth 0.5 at 100 Hz).
+  (`peak` +5 dB, sigma 1; `sample` exponential power, whose level is -2.51 dB, sigma 5.6; `rms` 0, sigma 0.5), power-summed with a Gaussian-filtered tone,
+  its harmonics and the spur. A VBW below the RBW narrows the noise's scatter by the square root of their ratio.
+- A pulsed tone and its harmonics: `peak` reads the full level, `rms` 10 log10(duty) less, `sample` hits a pulse or not.
+- Zero span: `x` is `0..sweep_time` in s, the tone carries an AM envelope (depth 0.5 at 100 Hz); a pulsed one is on or off.
 - `max_hold` and `average` (power, 10 sweeps) are held inside the simulator.
 - `unit.power` converts frames and `ref_level` and changes the schema.
 - `tone.*` change the signal and are not `shapes_data`; `generator.*` are. `max_input_level` is +20 dBm; a frame carries

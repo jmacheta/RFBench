@@ -30,7 +30,8 @@
     "device.unresponsive",
     "device.values",
     "operation.done",
-    "operation.progress"
+    "operation.progress",
+    "run.status"
   ],
   "frame_header": [
     "channels",
@@ -395,7 +396,10 @@
     "recordings.delete",
     "recordings.list",
     "response.run",
-    "spurious.run"
+    "run.clear",
+    "run.continue",
+    "run.start",
+    "run.stop"
   ],
   "trace_modes": [
     "clear_write",

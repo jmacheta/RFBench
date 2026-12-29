@@ -21,6 +21,10 @@ add_library(
   src/methods.cpp
   src/processor.cpp
   src/ripple.cpp
+  src/run_judge.cpp
+  src/run_plan.cpp
+  src/run_profile.cpp
+  src/run_trace.cpp
   src/settings_check.cpp
   src/spectrum.cpp
   src/time_domain.cpp

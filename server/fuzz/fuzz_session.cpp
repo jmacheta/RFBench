@@ -186,8 +186,13 @@ std::array const templates{
     Template{.method = "calibration.kit.list", .params = R"({})"},
     Template{.method = "calibration.kit.save", .params = R"({"kit":{"name":"k"}})"},
     Template{.method = "calibration.kit.delete", .params = R"({"name":"k"})"},
-    Template{.method = "spurious.run",
-             .params = R"({"margin":6,"ranges":[{"start":9e7,"stop":1.1e8,"limit":-60,"rbw":1e5},{"start":1.5e8,"stop":2.5e8,"limit":-40}]})"},
+    Template{.method = "run.start",
+             .params = R"({"profile":{"id":"p","limits":[{"start":-2e6,"stop":2e6,"level":-60,"unit":"dBm","from":"zero"}],)"
+                       R"("steps":[{"id":"a","action":"sweep","start":9e7,"stop":1.1e8,"conditions":{"rbw":1e5}},{"id":"b","action":"remeasure"}]},)"
+                       R"("inputs":{}})"},
+    Template{.method = "run.continue", .params = R"({"steps":["a"]})"},
+    Template{.method = "run.stop", .params = R"({})"},
+    Template{.method = "run.clear", .params = R"({})"},
 };
 
 // What one client was told of one device.
@@ -427,7 +432,7 @@ private:
     std::vector<std::string> channels{"trace[1]"};
     if(auto const *const schema = schema_of(id); schema != nullptr && !schema->streams.empty()) {
       auto const &stream = source.pick(schema->streams);
-      if(std::string_view{chosen.method}.starts_with("measure.") || std::string_view{chosen.method} == "spurious.run") {
+      if(std::string_view{chosen.method}.starts_with("measure.") || std::string_view{chosen.method} == "run.start") {
         params["stream"] = stream.id;
       }
       channels.insert(channels.end(), stream.channels.begin(), stream.channels.end());

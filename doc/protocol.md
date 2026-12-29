@@ -45,7 +45,10 @@ connection; any other before it gets `bad_request`.
 | `device.autoset` | `{"device"}` ([Auto set](#auto-set)) | `{"operation": "<id>"}` |
 | `device.preset` | `{"device"}` ([Preset](#preset)) | `{"operation": "<id>"}` |
 | `operation.cancel` | `{"operation"}` | `{}`; any client may cancel an operation |
-| `spurious.run` | `{"device", "stream", "ranges", "margin", "carrier", "width", "exclude", "peaks"}` ([Spurious runs](#spurious-runs)) | `{"operation": "<id>"}` |
+| `run.start` | `{"device", "stream", "profile", "inputs", "steps"?, "start"?, "stop"?}` ([Measurement runs](#measurement-runs)) | `{}` |
+| `run.continue` | `{"device", "steps"?}` | `{}` |
+| `run.stop` | `{"device"}`; any client may stop a run | `{}` |
+| `run.clear` | `{"device"}` | `{}`; the run and its result are gone |
 | `response.run` | `{"device", "generator", "sweep", "start", "stop", "points", "log", "level_dbm" \| "frequency_hz", "settle_ms"}` ([Response](#response)) | `{"operation": "<id>"}` |
 | `calibration.detect` | `{"device", "ecal", "ports", "stimulus_dbm", "allow_unstable"}` (all but `device` and `ecal` optional; [Calibration](#calibration)) | `{"operation": "<id>"}` |
 | `calibration.run` | as `calibration.detect`, and `"set"` | `{"operation": "<id>"}` |
@@ -105,7 +108,7 @@ s ends the connection too. A client that reads slowly stays connected while it t
   by or after its last user (or with `force`), a `disconnected` error or server exit: a disconnect alone never closes it.
 - There is no owner: every client may write, run, record, calibrate and close (`force`) an open device. Writes run one after
   another, the last one wins, and every watcher gets the changes. One operation or calibration runs at a time (`busy`).
-- A `calibration.level.run` and a `response.run` make both devices `busy` for everyone, a `spurious.run`, a `device.autoset` and a `device.preset` their
+- A `calibration.level.run` and a `response.run` make both devices `busy` for everyone, a measurement run, a `device.autoset` and a `device.preset` their
   device.
 - `operation.progress` and `operation.done` go to the client that started the operation. Operation ids (`o1`, `o2`, ...)
   are unique per server.
@@ -136,8 +139,11 @@ opening) is `no_such_device`.
 | `calibration.kit.save`, `delete` | `bad_request` for a kit that is malformed or (delete) unknown; `io_error` when the kits file is damaged or cannot be written |
 | `device.write` | `busy` for a setting a manual calibration holds |
 | `calibration.level.*` | `unsupported` when `device` is no such receiver or `generator` no generator; `busy` while a calibration uses a device; `bad_request` for a malformed field, no loss, a level above the limit, an unknown or damaged file, a `continue` nothing waits for |
-| `spurious.run` | `unsupported` when the device has no swept spectrum stream with a settable start and stop; `busy` while it is in use by a calibration or run, or records; `bad_request` for a `stream` that is no trace stream, a malformed field, or a range naming a setting the device cannot write |
-| `response.run` | `unsupported` when `device` has no spectrum whose center can be set or `generator` is no generator; `busy` as for `spurious.run`, for either device; `bad_request` for a malformed field or `start` not below `stop` |
+| `run.start` | `bad_request` "stream names no trace stream of X", for a malformed profile or input (the message names the step or limit and the field), an unknown step id, a `start` or `stop` that is no number, a limit in dBc without a power step before the sweeps, an overall window that leaves nothing, or a stream in a unit that converts to no power; `unsupported` when the device has no swept spectrum with a settable start and stop, or is a network analyzer; `busy` while it is in use by a calibration or run, or records |
+| `run.continue` | `bad_request` "there is no run", "every chosen step is measured" or an unknown step id; `busy` and `unsupported` as for `run.start` |
+| `run.stop` | `bad_request` "no run is under way" |
+| `run.clear` | `busy` while the run is under way |
+| `response.run` | `unsupported` when `device` has no spectrum whose center can be set or `generator` is no generator; `busy` as for `run.start`, for either device; `bad_request` for a malformed field or `start` not below `stop` |
 | `device.autoset` | `unsupported` when the device has no swept spectrum stream with a settable start and stop, or is a network analyzer; `busy` as for `device.preset` |
 | `device.preset` | `unsupported` when the schema has neither a `default_value` nor an action tagged `device.preset`; `busy` while the device is in use by a calibration or run, or records |
 | `calibration.save` | `bad_request` without a calibration; `io_error` when the server cannot keep its copy |
@@ -166,6 +172,7 @@ opening) is `no_such_device`.
 | `device.log` | `{"device", "level", "message"}` — levels `debug` and above; `trace` stays in the server log |
 | `operation.progress` | `{"operation", "fraction" (null when unknown), "note"}` |
 | `device.progress` | `{"device", "fraction" (null when unknown), "note"}` — sweep progress reported by `acquire` |
+| `run.status` | `{"device", "run": <run> \| null}` ([Measurement runs](#measurement-runs)) |
 | `calibration.manual` | `{"device", "session": {"ports", "kits", "steps": [{"step", "standard", "ports", "done"}]} \| null, "reason"?}` ([Manual calibration](#manual-calibration)) |
 | `calibration.level` | `{"device", "calibration", "streams"}` ([Level calibration](#level-calibration)) |
 | `calibration.level.prompt` | `{"operation", "frequency_hz", "level_dbm", "output"}` ([Level calibration](#level-calibration)) |
@@ -388,36 +395,68 @@ output off. The result is `{"sweep", "unit", "floor", "points", "compression"}`:
 where the receiver is calibrated. `compression` of a level sweep is `{"db": 1, "gain_db", "in", "out"}`
 ([measurement](measurement.md#compression)), or `null` where the gain does not fall by 1 dB.
 
-## Spurious runs
+## Measurement runs
 
-`spurious.run` searches a swept analyzer for spurs over several ranges, each with its own settings
-([measurement](measurement.md#spurious)). `ranges` holds 1–16 rows of the
-[`spurious`](measurement.md#measurements) measurement (`{"start", "stop", "level", ..., "rbw"?, "attenuation"?,
-"ref_level"?}`); `margin`, `carrier`, `width`, `exclude` and `peaks` are its fields. `measure.set` ignores the last three
-settings of a range. They are found by the tags `spectrum.rbw`, `spectrum.attenuation` and
-`spectrum.ref_level`. The run sweeps continuously, the device takes no write, action or close (`busy`), and it has its
-former settings back before `operation.done`, also after an error, `operation.cancel` or the client's disconnect (that
-of a lost device excepted; `restore_problem` as for a calibration). An analyzer that answers nothing during a sweep
-ends the one it is in first, so a cancel can take that long.
+A run takes a swept analyzer through the steps of a profile, judges every sweep against the profile's limits and keeps
+the result as a spectrum ([measurement](measurement.md#runs)). One device holds at most one run. The device takes no
+write, action or close (`busy`) while the run is under way, and has its former settings back before the run is told as
+ended, also after an error, `run.stop` or the server's exit. A run goes on when the client that started it leaves.
+
+### Profile
 
 ```json
-{"method": "spurious.run", "params": {"device": "sim_1", "stream": "spectrum", "margin": 6, "ranges": [
-  {"start": 90e6, "stop": 110e6, "level": -60, "rbw": 1000},
-  {"start": 150e6, "stop": 250e6, "level": -40}]}}
-{"event": "operation.done", "params": {"operation": "o1", "result": {
-  "passed": false, "unit": "dBm", "carrier": 100e6, "found": 1,
-  "ranges": [
-    {"start": 90e6, "stop": 110e6, "limit": -60, "rbw": 1000, "ref_level": -20, "passed": false, "found": 1, "sweeps": 3},
-    {"start": 150e6, "stop": 250e6, "limit": -40, "rbw": 300000, "ref_level": -20, "passed": true, "found": 0, "sweeps": 1}],
-  "spurs": [{"x": 100e6, "level": -40, "limit": -60, "margin": -20, "range": 1, "harmonic": 0}],
-  "warnings": []}}}
+{"standard": "", "version": "", "test": "Custom",
+ "limits": [{"start": 30e6, "stop": 1e9, "level": -36, "unit": "dBm", "bandwidth": 100e3, "from": "zero"}],
+ "steps": [
+  {"id": "s1", "action": "sweep", "start": 30e6, "stop": 1e9,
+   "conditions": {"rbw": 100e3, "vbw_ratio": 3, "detector": "peak", "trace_mode": "max_hold", "sweeps": 10}},
+  {"id": "final", "action": "remeasure", "within": 6, "conditions": {"detector": "rms", "zero_span": true, "sweep_time": 0.03}}]}
 ```
 
-A range's `rbw`, `attenuation` and `ref_level` are what the device read back (absent where it has none), `sweeps` the
-parts it was swept in. `spurs` holds the smallest margins first, `found` counts all. `passed` is `null` without a
-verdict. `warnings` are texts that begin with `range <n>:` (input overload or level near the maximum, an uncalibrated
-sweep, a range not swept completely, points farther apart than the RBW). `operation.progress` carries the range and
-sweep as `note`. A rejected setting, a sweep in no dB unit or no sweep in time ends the run with `error`.
+| field | meaning |
+| --- | --- |
+| `action` | `power` (channel power of the window, the reference of limits in dBc), `sweep`, `remeasure` (the emissions less than `within` dB, 6, under their limit or over it) |
+| `start`, `stop` | Hz, or `{"widths": 2.5, "at_least": 100000}`: channel widths, not less than that many Hz |
+| `from` | `zero` (default); `carrier`: both sides of it; `band`: outwards from the band |
+| `level`, `level_stop` | at `start` and at `stop`, mirrored below the carrier or the band |
+| `unit` | `dBm`, `dBµV`, `dBmV` (50 Ω) or `dBc` |
+| `bandwidth` | Hz the level is per; absent: the RBW |
+| `conditions` | `rbw`, `vbw_ratio`, `sweep_time`, `attenuation`, `ref_level` (dBm), `detector`, `trace_mode` (`clear_write`, `max_hold`, `average` over `sweeps`), `zero_span`; absent or `null`: as the device has it |
+
+At most 64 steps and 64 limits; step ids are unique. `inputs` is `{"carrier"?, "width"?, "band_start"?, "band_stop"?}`
+in Hz, required where the profile counts from them. `steps` names the steps to do (absent: all), `start` and `stop` an
+overall window that cuts every step. `run.continue` without `steps` measures the chosen steps not yet measured; with
+`steps` it measures those again and keeps the others.
+
+### State
+
+`run.status` goes to every watcher of the device after `device.schema` and on each change, at most 5 a second.
+
+```json
+{"state": "running", "title": "EN 300 220-2 V3.3.1 Spurious TX", "profile": {}, "inputs": {}, "unit": "dBm",
+ "passed": null, "judged": 2, "total": 6, "seconds_left": 42, "problem": "",
+ "steps": [{"id": "s1", "name": "30 MHz–1 GHz", "windows": [{"start": 30e6, "stop": 1e9}], "state": "running",
+            "sweep": 4, "sweeps": 10, "passed": null, "margin": 14.2, "at": 434e6,
+            "used": {"rbw": 100e3, "detector": "peak"}, "warnings": []}],
+ "limits": [{"from": 30e6, "to": 1e9, "y": -36, "y2": -36, "step": "s1"}],
+ "emissions": [{"id": 1, "x": 434e6, "level": -40, "limit": -36, "margin": 4, "step": "s1", "stage": "prescan",
+                "harmonic": 0}],
+ "warnings": []}
+```
+
+The run's `state` is `running`, `stopping`, `stopped`, `done` or `failed` (`problem` says why); a step's is `off`,
+`waiting`, `running`, `measured` or `failed`. `unit` is the stream's: every level and limit is in it, a margin in dB.
+`passed` of the run is false with any failure and true when every chosen sweep step passed; `judged` of `total` sweep
+steps have a verdict. An emission keeps its `id` from `prescan` to `final`. A `power` step has `value`, the channel
+power. `used` is what the device read back (`rbw`, `vbw`, `detector`, `trace_mode`, `attenuation`, `ref_level`,
+`sweep_time`, `points`). `seconds_left` follows from the sweeps done, `null` before the first.
+
+### Result stream
+
+A trace stream `S` that can run has a computed stream `S.run` ("Result") with its first channel: explicit x points
+ascending, NaN between windows that do not touch, in `unit`, with the transducers and level offset of the client that
+started the run already applied. It holds at most 32768 points, the maximum of those one stands for. A frame follows each
+sweep, at most 5 a second, and one a new watcher. Its provenance is `run.title`, `run.state` and `run.time`.
 
 ## JSON encoding of model types
 

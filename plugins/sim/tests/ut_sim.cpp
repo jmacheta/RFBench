@@ -666,7 +666,7 @@ TEST_F(Sim, ADriverFailOpenMakesOnlyTheFirstReadFail) {
   EXPECT_EQ(first.error().code, Code::io_error);
   auto const second = (*device)->read({}, progress);
   EXPECT_TRUE(second.has_value()); // only the first read fails
-  EXPECT_EQ(second->size(), 22U);  // the analyzer's readable values
+  EXPECT_EQ(second->size(), 29U);  // the analyzer's readable values
 }
 
 // Asks for idle as its frame is delivered: a stop between one sweep's delivery and the next one's arm.

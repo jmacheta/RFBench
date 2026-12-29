@@ -149,6 +149,7 @@ void DeviceManager::Impl::do_watch(ClientId const &client, std::weak_ptr<Client>
         entry.stats.new_window(clock.now()); // the frame statistics start with the first watcher
         if(entry.cache.has_schema) {
           queue->push_text(event("device.schema", {{"device", device_id}, {"schema", device::to_json(entry.cache.schema)}}));
+          queue->push_text(run_event(entry));
           queue->push_text(values_event(entry, entry.cache.values, entry.cache.settings_sequence));
         }
         push_state(entry, *queue);
@@ -160,6 +161,7 @@ void DeviceManager::Impl::do_watch(ClientId const &client, std::weak_ptr<Client>
         }
         entry.runner->watch(); // the runner reads every value and starts the acquire loop
       }
+      send_result(entry, client); // for a new watcher of the result
       return queued;
     }();
   }
@@ -196,6 +198,7 @@ void DeviceManager::Impl::on_schema(DeviceEntry &entry, device::Schema schema, d
     bool const first_schema = !entry.cache.has_schema;
     measure::add_spectrum_streams(schema);
     measure::add_iq_view_streams(schema);
+    add_run_streams(schema);
     entry.cache.schema_of_iq = std::make_shared<device::Schema const>(schema);
     entry.cache.spectrum_schema = std::make_shared<device::Schema const>(measure::spectrum_schema(schema));
     entry.cache.schema = std::move(schema);
@@ -229,6 +232,7 @@ void DeviceManager::Impl::on_schema(DeviceEntry &entry, device::Schema schema, d
       }
     }
     push_to_watchers(entry, event("device.schema", {{"device", entry.id}, {"schema", device::to_json(entry.cache.schema)}}));
+    push_to_watchers(entry, run_event(entry));
     push_to_watchers(entry, values_event(entry, entry.cache.values, entry.cache.settings_sequence));
   }
   if(!opened.empty()) {

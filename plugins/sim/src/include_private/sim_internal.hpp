@@ -61,6 +61,19 @@ constexpr double max_input_level_dbm = 20.0;
 // A frame carries overload while the tone stands more than this above the reference level.
 constexpr double overload_margin_db = 10.0;
 
+// A harmonic or spur at this level or below is not there.
+constexpr double no_signal_db = -200;
+constexpr int highest_harmonic = 5;
+
+// What the analyzer hears beside the tone; the tone and its harmonics come in pulses.
+struct Extras {
+  double harmonics_dbc = no_signal_db; // every harmonic from the second
+  double spur_hz = 150e6;
+  double spur_dbm = no_signal_db;
+  double duty_percent = 100;
+  double period_s = 0.01;
+};
+
 // The defaults are within reach of the lowest sample rate.
 struct ToneModulation {
   std::string kind = "none"; // none, am, fm, pm or psk
@@ -247,6 +260,9 @@ private:
     bool trace2 = false;
     double tone_hz = 0;
     double tone_dbm = 0;
+    Extras extras;
+    double vbw_hz = 0;
+    bool vbw_auto = true;
     double ref_dbm = 0; // dBm at the sweep's start, for the overload rule
     double sweep_time_s = 0;
     bool sweep_time_auto = true;
@@ -291,6 +307,8 @@ private:
 
   [[nodiscard]] device::WriteResult apply_change(device::Id const &id, device::Value const &value, WindowPlan const &window);
 
+  // Null for another id.
+  [[nodiscard]] double *extra_setting(device::Id const &id);
   [[nodiscard]] device::WriteResult write_mode(device::Id const &id, device::Value const &value);
   [[nodiscard]] device::WriteResult write_real(device::Id const &id, device::Value const &value, WindowPlan const &window);
   // Clamped to 0-6 GHz.
@@ -314,6 +332,9 @@ private:
   std::int64_t points = start_points;
   double rbw_hz = 0; // resolved by recompute_derived() from span/500 when rbw_auto
   bool rbw_auto = true;
+  double vbw_hz = 0; // the RBW while vbw_auto
+  bool vbw_auto = true;
+  Extras extras;
   std::string detector = "peak";
   std::string trace_mode = "clear_write";
   double sweep_time_s = 0; // resolved by recompute_derived() from span and RBW when sweep_time_auto
