@@ -1,0 +1,33 @@
+[
+ {"id": "EN 300 440 V2.2.1 (2018-07) Spurious, transmit", "standard": "EN 300 440", "version": "V2.2.1 (2018-07)", "test": "Spurious, transmit",
+  "inputs": [
+    {"id": "carrier", "label": "Carrier", "kind": "number", "unit": "Hz", "min": 9000},
+    {"id": "width", "label": "Occupied bandwidth", "kind": "number", "unit": "Hz", "min": 100}],
+  "limits": [
+    {"start": 25000000, "stop": 1000000000, "from": "zero", "level": -36, "unit": "dBm", "bandwidth": 100000, "source": "Table 3"},
+    {"start": 47000000, "stop": 74000000, "from": "zero", "level": -54, "unit": "dBm", "bandwidth": 100000, "source": "Table 3"},
+    {"start": 87500000, "stop": 108000000, "from": "zero", "level": -54, "unit": "dBm", "bandwidth": 100000, "source": "Table 3"},
+    {"start": 174000000, "stop": 230000000, "from": "zero", "level": -54, "unit": "dBm", "bandwidth": 100000, "source": "Table 3"},
+    {"start": 470000000, "stop": 862000000, "from": "zero", "level": -54, "unit": "dBm", "bandwidth": 100000, "source": "Table 3"},
+    {"start": 1000000000, "stop": 40000000000, "from": "zero", "level": -30, "unit": "dBm", "bandwidth": 1000000, "source": "Table 3"}],
+  "steps": [
+    {"id": "25M", "action": "sweep", "start": 25000000, "stop": 1000000000, "from": "zero", "exclude": {"from": "carrier", "widths": 2.5}, "conditions": {"rbw": 100000, "vbw_ratio": 3, "detector": "peak", "trace_mode": "max_hold", "sweeps": 10}, "source": "Clause 4.2.4.3, Table 8"},
+    {"id": "1G", "action": "sweep", "start": 1000000000, "stop": 40000000000, "from": "zero", "exclude": {"from": "carrier", "widths": 2.5}, "conditions": {"rbw": 1000000, "vbw_ratio": 3, "detector": "peak", "trace_mode": "max_hold", "sweeps": 10}, "source": "Clause 4.2.4.3, Table 8"}]},
+ {"id": "EN 300 440 V2.2.1 (2018-07) Spurious, receive", "standard": "EN 300 440", "version": "V2.2.1 (2018-07)", "test": "Spurious, receive",
+  "inputs": [],
+  "limits": [
+    {"start": 25000000, "stop": 1000000000, "from": "zero", "level": -57, "unit": "dBm", "bandwidth": 100000, "source": "Clause 4.3.5.4"},
+    {"start": 1000000000, "stop": 40000000000, "from": "zero", "level": -47, "unit": "dBm", "bandwidth": 1000000, "source": "Clause 4.3.5.4"}],
+  "steps": [
+    {"id": "25M", "action": "sweep", "start": 25000000, "stop": 1000000000, "from": "zero", "conditions": {"rbw": 100000, "vbw_ratio": 3, "detector": "peak", "trace_mode": "max_hold", "sweeps": 10}, "source": "Clause 4.3.5.3, Table 8"},
+    {"id": "1G", "action": "sweep", "start": 1000000000, "stop": 40000000000, "from": "zero", "conditions": {"rbw": 1000000, "vbw_ratio": 3, "detector": "peak", "trace_mode": "max_hold", "sweeps": 10}, "source": "Clause 4.3.5.3, Table 8"}]},
+ {"id": "EN 300 440 V2.2.1 (2018-07) Occupied bandwidth", "standard": "EN 300 440", "version": "V2.2.1 (2018-07)", "test": "Occupied bandwidth",
+  "inputs": [
+    {"id": "band_start", "label": "Band start", "kind": "number", "unit": "Hz"},
+    {"id": "band_stop", "label": "Band stop", "kind": "number", "unit": "Hz"},
+    {"id": "carrier", "label": "Carrier", "kind": "number", "unit": "Hz", "min": 9000},
+    {"id": "width", "label": "Occupied bandwidth", "kind": "number", "unit": "Hz", "min": 100}],
+  "limits": [],
+  "steps": [
+    {"id": "obw", "action": "obw", "start": 0, "stop": {"widths": 1}, "from": "carrier", "percent": 99, "inside": "band", "conditions": {"rbw": {"widths": 0.02, "at_least": 100}, "vbw_ratio": 3, "detector": "rms", "trace_mode": "average", "sweeps": 50}, "source": "Clause 4.2.3.5"}]}
+]

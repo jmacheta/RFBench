@@ -79,6 +79,19 @@ std::optional<double> margin_of(RunResult const &run, LimitPiece const &piece, R
   return out || limit >= window.margins.size() ? out : window.margins[limit];
 }
 
+/** Where a sloped limit in dBc crosses its absolute one within from…to: the drawn line bends there. */
+std::optional<double> bend_of(RunLimit const &limit, std::optional<double> reference, Interval within) {
+  if(!limit.or_dbm || !reference) {
+    return std::nullopt;
+  }
+  double const low = limit.limit.level_at(within.from) + *reference - *limit.or_dbm;
+  double const high = limit.limit.level_at(within.to) + *reference - *limit.or_dbm;
+  if(!(low * high < 0)) {
+    return std::nullopt;
+  }
+  return std::lerp(within.from, within.to, low / (low - high));
+}
+
 } // namespace
 
 std::optional<double> RunResult::reference() const {
@@ -153,20 +166,25 @@ std::vector<LimitPiece> RunResult::limit_pieces() const {
     for(std::size_t window = 0; window < steps[index].windows.size(); ++window) {
       Interval const span = steps[index].windows[window].span;
       for(std::size_t limit = 0; limit < limits.size(); ++limit) {
-        LimitPiece piece{.step = index,
-                         .from = std::max(span.from, limits[limit].limit.start),
-                         .to = std::min(span.to, limits[limit].limit.stop),
-                         .margin = {},
-                         .state = {}};
+        Interval const held{.from = std::max(span.from, limits[limit].limit.start), .to = std::min(span.to, limits[limit].limit.stop)};
+        LimitPiece piece{.step = index, .from = held.from, .to = held.to, .margin = {}, .state = {}};
         auto const low = level_of(limits[limit], carrier, piece.from);
         auto const high = level_of(limits[limit], carrier, piece.to);
         if(!(piece.to > piece.from) || !low || !high) {
           continue;
         }
-        piece.y = *low;
-        piece.y2 = *high;
         piece.margin = margin_of(*this, piece, steps[piece.step].windows[window], limit);
         piece.state = line_state(piece.margin, within());
+        piece.y = *low;
+        piece.y2 = *high;
+        if(auto const bend = bend_of(limits[limit], carrier, held)) {
+          LimitPiece first = piece;
+          first.to = *bend;
+          first.y2 = level_of(limits[limit], carrier, *bend).value_or(*low);
+          out.push_back(first);
+          piece.from = *bend;
+          piece.y = first.y2;
+        }
         out.push_back(piece);
       }
     }
@@ -238,6 +256,9 @@ FinalLevel final_level(Trace const &trace, JudgeRules const &rules, double at_x,
 }
 
 std::optional<bool> fits_inside(ProfileStep const &step, Interval occupied, RunInputs const &inputs) {
+  if(step.min_width && occupied.to - occupied.from < edge_hz(*step.min_width, inputs) && !step.inside.empty()) {
+    return false;
+  }
   if(step.inside == "width") {
     return occupied.to - occupied.from <= inputs.width.value_or(0);
   }

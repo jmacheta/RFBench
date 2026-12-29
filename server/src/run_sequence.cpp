@@ -476,7 +476,8 @@ private:
       }
       RunWindow const &window = data->steps[index].windows[place];
       if(about(index).action == measure::StepAction::power) {
-        auto const power = measure::window_power(window.trace, window.span, *noise_bandwidth);
+        auto const power =
+            about(index).highest ? measure::highest_level(window.trace) : measure::window_power(window.trace, window.span, *noise_bandwidth);
         if(!power) {
           warn(index, "no power in the window");
         }

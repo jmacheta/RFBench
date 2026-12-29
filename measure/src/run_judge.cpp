@@ -84,7 +84,10 @@ std::optional<double> level_of(RunLimit const &limit, std::optional<double> refe
   if(at_x < own.start || at_x > own.stop || (relative && !reference)) {
     return std::nullopt;
   }
-  double const out = own.level_at(at_x) + (relative ? reference.value_or(0) : 0);
+  double out = own.level_at(at_x) + (relative ? reference.value_or(0) : 0);
+  if(limit.or_dbm) {
+    out = std::max(out, *limit.or_dbm);
+  }
   return limit.or_dbc && reference ? std::max(out, *reference + *limit.or_dbc) : out;
 }
 
@@ -211,6 +214,16 @@ std::optional<Interval> occupied_window(Trace const &trace, double percent) {
   }
   auto const [lower, upper] = occupied_edges(prepare_trace(trace), percent);
   return lower && upper ? std::optional{Interval{.from = *lower, .to = *upper}} : std::nullopt;
+}
+
+std::optional<double> highest_level(Trace const &trace) {
+  std::optional<double> out;
+  for(double const level : trace.level) {
+    if(!std::isnan(level)) {
+      out = std::max(out.value_or(level), level);
+    }
+  }
+  return out;
 }
 
 std::optional<double> window_power(Trace const &trace, Interval window, double noise_bandwidth) {

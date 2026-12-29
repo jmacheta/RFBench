@@ -1,0 +1,69 @@
+[
+ {"id": "EN 301 893 V2.2.1 (2024-11) Spurious, transmit", "standard": "EN 301 893", "version": "V2.2.1 (2024-11)", "test": "Spurious, transmit",
+  "inputs": [],
+  "limits": [
+    {"start": 30000000, "stop": 1000000000, "from": "zero", "level": -36, "unit": "dBm", "bandwidth": 100000, "source": "Table 3"},
+    {"start": 87500000, "stop": 118000000, "from": "zero", "level": -54, "unit": "dBm", "bandwidth": 100000, "source": "Table 3"},
+    {"start": 174000000, "stop": 230000000, "from": "zero", "level": -54, "unit": "dBm", "bandwidth": 100000, "source": "Table 3"},
+    {"start": 470000000, "stop": 694000000, "from": "zero", "level": -54, "unit": "dBm", "bandwidth": 100000, "source": "Table 3"},
+    {"start": 1000000000, "stop": 26000000000, "from": "zero", "level": -30, "unit": "dBm", "bandwidth": 1000000, "source": "Table 3"}],
+  "steps": [
+    {"id": "30M", "action": "sweep", "start": 30000000, "stop": 1000000000, "from": "zero", "conditions": {"rbw": 100000, "vbw_ratio": 3, "detector": "peak", "trace_mode": "max_hold", "sweeps": 10}, "source": "Clause 5.4.5.2.1.1"},
+    {"id": "1G", "action": "sweep", "start": 1000000000, "stop": 5150000000, "from": "zero", "conditions": {"rbw": 1000000, "vbw_ratio": 3, "detector": "peak", "trace_mode": "max_hold", "sweeps": 10}, "source": "Clause 5.4.5.2.1.1"},
+    {"id": "5350M", "action": "sweep", "start": 5350000000, "stop": 5470000000, "from": "zero", "conditions": {"rbw": 1000000, "vbw_ratio": 3, "detector": "peak", "trace_mode": "max_hold", "sweeps": 10}, "source": "Clause 5.4.5.2.1.1"},
+    {"id": "5725M", "action": "sweep", "start": 5725000000, "stop": 26000000000, "from": "zero", "conditions": {"rbw": 1000000, "vbw_ratio": 3, "detector": "peak", "trace_mode": "max_hold", "sweeps": 10}, "source": "Clause 5.4.5.2.1.1"},
+    {"id": "final", "name": "Final", "action": "remeasure", "within": 6, "on_above": -26, "conditions": {"vbw_ratio": 3, "detector": "rms", "trace_mode": "clear_write", "zero_span": true, "sweep_time": 0.03}, "source": "Clause 5.4.5.2.1.2"}]},
+ {"id": "EN 301 893 V2.2.1 (2024-11) Spurious, receive", "standard": "EN 301 893", "version": "V2.2.1 (2024-11)", "test": "Spurious, receive",
+  "inputs": [],
+  "limits": [
+    {"start": 30000000, "stop": 1000000000, "from": "zero", "level": -57, "unit": "dBm", "bandwidth": 100000, "source": "Table 4"},
+    {"start": 1000000000, "stop": 26000000000, "from": "zero", "level": -47, "unit": "dBm", "bandwidth": 1000000, "source": "Table 4"}],
+  "steps": [
+    {"id": "30M", "action": "sweep", "start": 30000000, "stop": 1000000000, "from": "zero", "conditions": {"rbw": 100000, "vbw_ratio": 3, "detector": "peak", "trace_mode": "max_hold", "sweeps": 10}, "source": "Clause 5.4.7.2.1.1"},
+    {"id": "1G", "action": "sweep", "start": 1000000000, "stop": 26000000000, "from": "zero", "conditions": {"rbw": 1000000, "vbw_ratio": 3, "detector": "peak", "trace_mode": "max_hold", "sweeps": 10}, "source": "Clause 5.4.7.2.1.1"},
+    {"id": "final", "name": "Final", "action": "remeasure", "within": 6, "on_above": -26, "conditions": {"vbw_ratio": 3, "detector": "rms", "trace_mode": "clear_write", "zero_span": true, "sweep_time": 0.03}, "source": "Clause 5.4.7.2.1.2"}]},
+ {"id": "EN 301 893 V2.2.1 (2024-11) Spectral mask, continuous", "standard": "EN 301 893", "version": "V2.2.1 (2024-11)", "test": "Spectral mask, continuous",
+  "inputs": [
+    {"id": "carrier", "label": "Carrier", "kind": "number", "unit": "Hz", "min": 9000},
+    {"id": "width", "label": "Channel width", "kind": "number", "unit": "Hz", "min": 5000000, "default": 20000000}],
+  "limits": [
+    {"start": 0, "stop": 1000000, "from": "channel", "level": 0, "unit": "dBc", "level_stop": -20, "or_dbm": -30, "bandwidth": 1000000, "source": "Figure 1"},
+    {"start": 1000000, "stop": {"widths": 0.5}, "from": "channel", "level": -20, "unit": "dBc", "level_stop": -28, "or_dbm": -30, "bandwidth": 1000000, "source": "Figure 1"},
+    {"start": {"widths": 0.5}, "stop": {"widths": 1}, "from": "channel", "level": -28, "unit": "dBc", "level_stop": -40, "or_dbm": -30, "bandwidth": 1000000, "source": "Figure 1"},
+    {"start": {"widths": 1}, "stop": {"widths": 8.5}, "from": "channel", "level": -40, "unit": "dBc", "or_dbm": -30, "bandwidth": 1000000, "source": "Figure 1"},
+    {"start": {"widths": 8.5}, "stop": {"widths": 10.3}, "from": "channel", "level": -42, "unit": "dBc", "or_dbm": -30, "bandwidth": 1000000, "source": "Figure 1"},
+    {"start": {"widths": 10.3}, "stop": 600000000, "from": "channel", "level": -47, "unit": "dBc", "or_dbm": -30, "bandwidth": 1000000, "source": "Figure 1"}],
+  "steps": [
+    {"id": "reference", "name": "Reference level", "action": "power", "start": 0, "stop": {"widths": 1}, "from": "carrier", "highest": true, "conditions": {"rbw": 1000000, "vbw_ratio": 0.03, "detector": "rms", "trace_mode": "average", "sweeps": 10}, "source": "Clause 5.4.6.2.1.1"},
+    {"id": "low", "action": "sweep", "start": 5150000000, "stop": 5350000000, "from": "zero", "conditions": {"rbw": 1000000, "vbw_ratio": 0.03, "detector": "rms", "trace_mode": "average", "sweeps": 10}, "source": "Clause 5.4.6.2.1.1"},
+    {"id": "high", "action": "sweep", "start": 5470000000, "stop": 5725000000, "from": "zero", "conditions": {"rbw": 1000000, "vbw_ratio": 0.03, "detector": "rms", "trace_mode": "average", "sweeps": 10}, "source": "Clause 5.4.6.2.1.1"}]},
+ {"id": "EN 301 893 V2.2.1 (2024-11) Spectral mask, burst", "standard": "EN 301 893", "version": "V2.2.1 (2024-11)", "test": "Spectral mask, burst",
+  "inputs": [
+    {"id": "carrier", "label": "Carrier", "kind": "number", "unit": "Hz", "min": 9000},
+    {"id": "width", "label": "Channel width", "kind": "number", "unit": "Hz", "min": 5000000, "default": 20000000}],
+  "limits": [
+    {"start": 0, "stop": 1000000, "from": "channel", "level": 0, "unit": "dBc", "level_stop": -20, "or_dbm": -30, "bandwidth": 1000000, "source": "Figure 1"},
+    {"start": 1000000, "stop": {"widths": 0.5}, "from": "channel", "level": -20, "unit": "dBc", "level_stop": -28, "or_dbm": -30, "bandwidth": 1000000, "source": "Figure 1"},
+    {"start": {"widths": 0.5}, "stop": {"widths": 1}, "from": "channel", "level": -28, "unit": "dBc", "level_stop": -40, "or_dbm": -30, "bandwidth": 1000000, "source": "Figure 1"},
+    {"start": {"widths": 1}, "stop": {"widths": 8.5}, "from": "channel", "level": -40, "unit": "dBc", "or_dbm": -30, "bandwidth": 1000000, "source": "Figure 1"},
+    {"start": {"widths": 8.5}, "stop": {"widths": 10.3}, "from": "channel", "level": -42, "unit": "dBc", "or_dbm": -30, "bandwidth": 1000000, "source": "Figure 1"},
+    {"start": {"widths": 10.3}, "stop": 600000000, "from": "channel", "level": -47, "unit": "dBc", "or_dbm": -30, "bandwidth": 1000000, "source": "Figure 1"}],
+  "steps": [
+    {"id": "reference", "name": "Reference level", "action": "power", "start": 0, "stop": {"widths": 1}, "from": "carrier", "highest": true, "conditions": {"rbw": 1000000, "vbw_ratio": 0.03, "detector": "rms", "trace_mode": "max_hold", "sweeps": 1, "sweep_time": 60}, "source": "Clause 5.4.6.2.1.2"},
+    {"id": "low", "action": "sweep", "start": 5150000000, "stop": 5350000000, "from": "zero", "conditions": {"rbw": 1000000, "vbw_ratio": 0.03, "detector": "rms", "trace_mode": "max_hold", "sweeps": 1, "sweep_time": 60}, "source": "Clause 5.4.6.2.1.2"},
+    {"id": "high", "action": "sweep", "start": 5470000000, "stop": 5725000000, "from": "zero", "conditions": {"rbw": 1000000, "vbw_ratio": 0.03, "detector": "rms", "trace_mode": "max_hold", "sweeps": 1, "sweep_time": 60}, "source": "Clause 5.4.6.2.1.2"}]},
+ {"id": "EN 301 893 V2.2.1 (2024-11) Occupied bandwidth, sub-band 1", "standard": "EN 301 893", "version": "V2.2.1 (2024-11)", "test": "Occupied bandwidth, sub-band 1",
+  "inputs": [
+    {"id": "carrier", "label": "Carrier", "kind": "number", "unit": "Hz", "min": 9000},
+    {"id": "width", "label": "Channel width", "kind": "number", "unit": "Hz", "min": 5000000, "default": 20000000}],
+  "limits": [],
+  "steps": [
+    {"id": "obw", "action": "obw", "start": 0, "stop": {"widths": 1}, "from": "carrier", "percent": 99, "inside": "width", "conditions": {"rbw": 100000, "vbw_ratio": 3, "detector": "rms", "trace_mode": "max_hold", "sweeps": 10, "sweep_time": 1}, "source": "Clause 5.4.3.2.1"}]},
+ {"id": "EN 301 893 V2.2.1 (2024-11) Occupied bandwidth, sub-bands 2 and 3", "standard": "EN 301 893", "version": "V2.2.1 (2024-11)", "test": "Occupied bandwidth, sub-bands 2 and 3",
+  "inputs": [
+    {"id": "carrier", "label": "Carrier", "kind": "number", "unit": "Hz", "min": 9000},
+    {"id": "width", "label": "Channel width", "kind": "number", "unit": "Hz", "min": 5000000, "default": 20000000}],
+  "limits": [],
+  "steps": [
+    {"id": "obw", "action": "obw", "start": 0, "stop": {"widths": 1}, "from": "carrier", "percent": 99, "inside": "width", "min_width": {"widths": 0.8, "at_least": 2000000}, "conditions": {"rbw": 100000, "vbw_ratio": 3, "detector": "rms", "trace_mode": "max_hold", "sweeps": 10, "sweep_time": 1}, "source": "Clause 5.4.3.2.1"}]}
+]
