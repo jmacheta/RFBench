@@ -33,7 +33,9 @@ public:
   /**
    * @param budget how long the sequence may run before every call is told to close
    */
-  explicit FuzzSink(std::chrono::steady_clock::duration budget) : deadline{std::chrono::steady_clock::now() + (budget * fuzz_reach.patience.load())} { ++fuzz_reach.runs; }
+  explicit FuzzSink(std::chrono::steady_clock::duration budget) : deadline{std::chrono::steady_clock::now() + (budget * fuzz_reach.patience.load())} {
+    ++fuzz_reach.runs;
+  }
 
   void report(double, std::string_view) override {}
   void busy_until(std::chrono::steady_clock::time_point, std::string_view) override {}
