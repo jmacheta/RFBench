@@ -117,12 +117,12 @@ TEST(MethodsGolden, AResultOfEveryMeasurementHasTheShapeTheWebUiReads) {
                      .x_unit = "s",
                      .level = [](double at_x) { return std::lround(at_x * 1000) % 100 >= 40 && std::lround(at_x * 1000) % 100 < 60 ? -20 : -60; },
                      .rbw = 1e3};
-  Sweep const am{.start = 0,
-                 .stop = 1,
-                 .points = 1001,
-                 .x_unit = "s",
-                 .level = [](double at_x) { return 20 * std::log10(1 + (0.5 * std::sin(2 * std::numbers::pi * 10 * at_x))); },
-                 .rbw = 1e3};
+  Sweep const modulated{.start = 0,
+                        .stop = 1,
+                        .points = 1001,
+                        .x_unit = "s",
+                        .level = [](double at_x) { return 20 * std::log10(1 + (0.5 * std::sin(2 * std::numbers::pi * 10 * at_x))); },
+                        .rbw = 1e3};
   Sweep const passband{.start = 0,
                        .stop = 1e9,
                        .points = 101,
@@ -135,7 +135,7 @@ TEST(MethodsGolden, AResultOfEveryMeasurementHasTheShapeTheWebUiReads) {
                     .stop = 0,
                     .points = 31,
                     .x_unit = "dBm",
-                    .level = [](double in) { return in < -10 ? 10 : 10 - ((in + 10) / 5); },
+                    .level = [](double at_x) { return at_x < -10 ? 10 : 10 - ((at_x + 10) / 5); },
                     .channel = "s21"};
   json const window{{"start", 99.95e6}, {"stop", 100.05e6}};
   auto const with = [&window](json more) {
@@ -167,7 +167,7 @@ TEST(MethodsGolden, AResultOfEveryMeasurementHasTheShapeTheWebUiReads) {
       {"cable_loss", result_of("cable_loss", {{"length", 10}}, cable)},
       {"burst", result_of("burst", json::object(), bursts)},
       {"gate", result_of("gate", {{"gate_start", 0.04}, {"gate_stop", 0.059}}, bursts)},
-      {"am", result_of("am", json::object(), am)},
+      {"am", result_of("am", json::object(), modulated)},
   };
   results["refusal"] = result_of("channel_power", {{"start", 200e6}, {"stop", 201e6}}, two);
   results["bound"] = result_of("harmonics", {{"count", 5}, {"fundamental", 100e6}}, wide);
