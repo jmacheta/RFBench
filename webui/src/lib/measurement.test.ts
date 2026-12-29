@@ -142,8 +142,8 @@ it("joins the limits of rows with an x", () => {
   expect(limitCurve([])).toEqual([]);
   const failing = rows.map((row) => (row.id === "offset1" ? { ...row, passed: false } : row));
   expect(limitCurve(failing)[0].state).toBe("fail");
-  const unjudged = rows.map((row) => (row.id === "offset1" ? { ...row, passed: undefined } : row));
-  expect(limitCurve(unjudged)[0].state).toBeNull();
+  const open = rows.map((row) => (row.id === "offset1" ? { ...row, passed: undefined } : row));
+  expect(limitCurve(open)[0].state).toBeNull();
   // The worst margin and the carrier have an x too, in other units.
   expect(curveRows(read(results.phase_noise)).map((row) => row.id)).toEqual(["offset1", "offset2"]);
 });

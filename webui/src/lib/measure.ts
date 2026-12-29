@@ -531,7 +531,7 @@ export function limitSummary(line: LimitSetting, trace = `T${line.trace_no ?? 1}
   return parts.join(" · ");
 }
 
-/** One per pair of the line's points; x and shiftX as in `sampleLimitLine`. All unjudged without a verdict. */
+/** One per pair of the line's points; x and shiftX as in `sampleLimitLine`. All open without a verdict. */
 export function limitPieces(line: LimitSetting, entry: LimitEntry | undefined, unit: string, shiftX = 0): LimitPiece[] {
   const shift = plotX(shiftX, unit);
   return line.points.slice(1).map((point, at) => ({ from: plotX(line.points[at].x, unit) + shift, to: plotX(point.x, unit) + shift, state: entry?.segments?.[at]?.state ?? null }));

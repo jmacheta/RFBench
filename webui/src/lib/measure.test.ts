@@ -994,7 +994,7 @@ describe("limitPieces", () => {
     expect(limitPieces(line, entry, "MHz", 1e6)).toEqual([{ from: 2, to: 3, state: "close" }, { from: 3, to: 4, state: "fail" }]);
   });
 
-  it("is unjudged without a verdict", () => {
+  it("is open without a verdict", () => {
     expect(limitPieces(line, undefined, "MHz").map((piece) => piece.state)).toEqual([null, null]);
     expect(limitPieces(line, { id: "l1", name: "", reason: "no point in range" }, "MHz").map((piece) => piece.state)).toEqual([null, null]);
   });

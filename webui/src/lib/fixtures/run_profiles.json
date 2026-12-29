@@ -126,7 +126,7 @@
     },
     {
      "id": "near10k",
-     "name": "Carrier, n to m",
+     "name": "Near, RBW 10 kHz",
      "action": "sweep",
      "start": {
       "widths": 4,
@@ -148,7 +148,7 @@
     },
     {
      "id": "near1k",
-     "name": "Carrier, p to n",
+     "name": "Near, RBW 1 kHz",
      "action": "sweep",
      "start": {
       "widths": 2.5
@@ -738,7 +738,7 @@
     },
     {
      "id": "near10k",
-     "name": "Carrier, n to m",
+     "name": "Near, RBW 10 kHz",
      "action": "sweep",
      "start": {
       "widths": 4,
@@ -760,7 +760,7 @@
     },
     {
      "id": "near1k",
-     "name": "Carrier, p to n",
+     "name": "Near, RBW 1 kHz",
      "action": "sweep",
      "start": {
       "widths": 2.5
@@ -1513,7 +1513,7 @@
     },
     {
      "id": "near10k",
-     "name": "Carrier, n to m",
+     "name": "Near, RBW 10 kHz",
      "action": "sweep",
      "start": {
       "widths": 4,
@@ -1535,7 +1535,7 @@
     },
     {
      "id": "near1k",
-     "name": "Carrier, p to n",
+     "name": "Near, RBW 1 kHz",
      "action": "sweep",
      "start": {
       "widths": 2.5

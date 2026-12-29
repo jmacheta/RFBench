@@ -15,3 +15,5 @@ webui/reports/
 .claude/
 .vscode/
 attic/
+# Notes on the implementation and for agents: local only
+doc/internal

@@ -365,7 +365,7 @@ const field = (id: string, label: string, kind: Field["kind"], unit: Field["unit
 const options = (list: (string | [string, string])[]): { value: string; label: string }[] => list.map((entry) => (typeof entry === "string" ? { value: entry, label: entry.replaceAll("_", " ") } : { value: entry[0], label: entry[1] }));
 
 const none: [string, string] = ["", "—"];
-const froms = options([["zero", "0 Hz"], ["carrier", "Carrier"], ["band", "Band edges"]]);
+const origins = options([["zero", "0 Hz"], ["carrier", "Carrier"], ["band", "Band edges"]]);
 const edges = [
   field("start", "Start", "number", "x"),
   field("start_widths", "Start in widths", "number"),
@@ -378,7 +378,7 @@ export const step_table: Field = field("steps", "Steps", "table", "", {
   columns: [
     field("name", "Name", "text"),
     field("action", "Action", "choice", "", { default: "sweep", options: Object.entries(action_labels).map(([value, label]) => ({ value, label })) }),
-    field("from", "Count from", "choice", "", { default: "zero", options: [{ value: "", label: "—" }, ...froms] }),
+    field("from", "Count from", "choice", "", { default: "zero", options: [{ value: "", label: "—" }, ...origins] }),
     ...edges,
     field("rbw", "RBW", "number", "hz"),
     field("vbw_ratio", "VBW / RBW", "number"),
@@ -397,7 +397,7 @@ export const step_table: Field = field("steps", "Steps", "table", "", {
 export const limit_table: Field = field("limits", "Limits", "table", "", {
   min_rows: 1,
   columns: [
-    field("from", "Count from", "choice", "", { default: "zero", options: froms }),
+    field("from", "Count from", "choice", "", { default: "zero", options: origins }),
     ...edges,
     field("level", "Level", "number", "level", { optional: false }),
     field("level_stop", "Level at stop", "number", "level"),
