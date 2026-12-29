@@ -2130,8 +2130,10 @@ TEST(Measure, TheLineAtZeroHertzIsNoSignal) {
 }
 
 TEST(Measure, AnUnevenNoiseFloorHoldsNoTones) {
+  constexpr int points = 400;
   std::vector<float> levels;
-  for(int index = 0; index < 400; ++index) { // an averaged floor that rises towards its end, as on a tinySA
+  levels.reserve(points);
+  for(int index = 0; index < points; ++index) { // an averaged floor that rises towards its end, as on a tinySA
     levels.push_back(-90.0F + (index % 3 == 0 ? 0.4F : 0.0F) + (index > 380 ? 4.0F : 0.0F) + (index == 390 || index == 395 ? 1.0F : 0.0F));
   }
   for(auto const &[id, why] : {std::pair{"harmonics", "no signal above the noise"}, std::pair{"toi", "no two tones above the noise"}}) {
