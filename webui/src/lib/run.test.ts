@@ -77,7 +77,7 @@ describe("the strip", () => {
     const planned = plannedRun(plan);
     expect(headline(planned)).toBe("Custom · 4 steps");
     expect(planned.steps.map((step) => [step.name, step.state])).toEqual([["Carrier", "waiting"], ["Near", "waiting"], ["30–80 MHz", "off"], ["150–350 MHz", "waiting"], ["Final", "waiting"]]);
-    expect(startParams("spectrum", plan)).toEqual({ stream: "spectrum", profile, inputs: { carrier: 1e8, width: 2e5 }, steps: ["power", "near", "high", "final"], start: undefined, stop: undefined });
+    expect(startParams("spectrum", plan)).toEqual({ stream: "spectrum", profile, inputs: { carrier: 1e8 }, steps: ["power", "near", "high", "final"], start: undefined, stop: undefined });
     expect(startParams("spectrum", { ...plan, off: [] }).steps).toBeUndefined();
     expect(continueSteps(stopped, [])).toBeUndefined();
     expect(continueSteps(stopped, ["high"])).toEqual(["final"]);
@@ -85,14 +85,10 @@ describe("the strip", () => {
   });
 });
 
-it("sends an input's default when the field is empty", () => {
-  const inputs: Profile["inputs"] = [
-    { id: "carrier", label: "Carrier", kind: "number", default: 1e8 },
-    { id: "width", label: "Width", kind: "number", default: 2e5 },
-    { id: "band_start", label: "Band start", kind: "number" },
-  ];
-  const plan: RunPlan = { profile: { ...customProfile({ start: 0, stop: 1 }), inputs }, inputs: { width: 5e4 }, off: [] };
-  expect(startParams("spectrum", plan).inputs).toEqual({ carrier: 1e8, width: 5e4 });
+it("sends only what was typed: the server has the defaults", () => {
+  const inputs: Profile["inputs"] = [{ id: "width", label: "Width", kind: "number", default: 2e5 }];
+  const plan: RunPlan = { profile: { ...customProfile({ start: 0, stop: 1 }), inputs }, inputs: {}, off: [] };
+  expect(startParams("spectrum", plan).inputs).toEqual({});
 });
 
 it("draws the planned limit line grey from what the plan alone says", () => {

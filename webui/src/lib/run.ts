@@ -340,11 +340,11 @@ export function chosenSteps(plan: RunPlan): string[] | undefined {
   return plan.off.length === 0 ? undefined : plan.profile.steps.map((step) => step.id).filter((id) => !plan.off.includes(id));
 }
 
-/** `run.start`'s params; an empty input takes its default, one without and an empty window end are not sent. */
+/** `run.start`'s params; an empty input or window end is not sent. */
 export const startParams = (stream: string, plan: RunPlan): Record<string, unknown> => ({
   stream,
   profile: plan.profile,
-  inputs: { ...Object.fromEntries(plan.profile.inputs.filter((field) => field.default !== undefined).map((field) => [field.id, field.default])), ...plan.inputs },
+  inputs: plan.inputs,
   steps: chosenSteps(plan),
   start: plan.start,
   stop: plan.stop,
