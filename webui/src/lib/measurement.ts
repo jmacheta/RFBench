@@ -31,6 +31,7 @@ export interface Field extends DefaultSpec {
   when?: { field: string; value: string };
   options?: { value: string; label: string }[];
   columns?: Field[];
+  more?: boolean; // a column a table shows only on demand
   min_rows?: number;
   max_rows?: number;
 }
@@ -108,6 +109,12 @@ function defaultValue(spec: DefaultSpec, span: Span): FieldValue | undefined {
 }
 
 /** `specs` override the columns' own defaults. */
+/** Whether a column says something in this row: `when` names another column and its value. */
+export function applies(table: Field, row: TableRow, column: Field): boolean {
+  const { when } = column;
+  return when === undefined || (row[when.field] ?? table.columns?.find((other) => other.id === when.field)?.default) === when.value;
+}
+
 function newRow(table: Field, span: Span, specs: Record<string, DefaultSpec> = {}): TableRow {
   return Object.fromEntries(
     (table.columns ?? []).flatMap((column) => {

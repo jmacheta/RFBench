@@ -5,11 +5,14 @@
 #include <cmath>
 #include <format>
 #include <set>
+#include <span>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "rfbench/measure/run.hpp"
 
+#include "field_builders.hpp"
 #include "measure_internal.hpp"
 
 namespace rfbench::measure {
@@ -54,6 +57,159 @@ std::expected<std::string, std::string> text_in(Json const &object, char const *
   return found->get<std::string>();
 }
 
+/** "a, b or c" of the values that are not "". */
+std::string list_of(std::span<Option const> options) {
+  std::vector<std::string_view> values;
+  for(Option const &one : options) {
+    if(!one.value.empty()) {
+      values.push_back(one.value);
+    }
+  }
+  std::string out;
+  for(std::size_t index = 0; index < values.size(); ++index) {
+    if(index > 0) {
+      out += index + 1 == values.size() ? " or " : ", ";
+    }
+    out += values[index];
+  }
+  return out;
+}
+
+// The form of a profile. A column's id is the path of its key; "x.widths" makes x an edge: a number or {widths, at_least}.
+constexpr std::array<Option, 4> actions{{{.value = "power", .label = "Channel power"},
+                                         {.value = "sweep", .label = "Sweep"},
+                                         {.value = "remeasure", .label = "Remeasure"},
+                                         {.value = "obw", .label = "Occupied bandwidth"}}}; // in the order of StepAction
+constexpr std::array<Option, 4> origins{{{.value = "zero", .label = "0 Hz"},
+                                         {.value = "carrier", .label = "Carrier"},
+                                         {.value = "channel", .label = "Channel edges"},
+                                         {.value = "band", .label = "Band edges"}}};
+constexpr Option none{.value = "", .label = "—"};
+constexpr std::array<Option, 5> step_origins{{none, origins[0], origins[1], origins[2], origins[3]}};
+constexpr std::array<Option, 3> exclude_origins{{none, origins[1], origins[3]}};
+constexpr std::array<Option, 4> fit_targets{
+    {none, {.value = "width", .label = "Channel width"}, {.value = "channel", .label = "Channel"}, {.value = "band", .label = "Band"}}};
+constexpr std::array<Option, 11> detectors{{none,
+                                            {.value = "peak", .label = "Peak"},
+                                            {.value = "neg_peak", .label = "Negative peak"},
+                                            {.value = "sample", .label = "Sample"},
+                                            {.value = "rms", .label = "RMS"},
+                                            {.value = "average_voltage", .label = "Average voltage"},
+                                            {.value = "quasi_peak", .label = "Quasi-peak"},
+                                            {.value = "cispr_average", .label = "CISPR average"},
+                                            {.value = "cispr_rms", .label = "CISPR RMS"},
+                                            {.value = "normal", .label = "Normal"},
+                                            {.value = "auto_peak", .label = "Auto peak"}}};
+constexpr std::array<Option, 4> trace_modes{
+    {none, {.value = "clear_write", .label = "Clear/write"}, {.value = "max_hold", .label = "Max hold"}, {.value = "average", .label = "Average"}}};
+constexpr std::array<Option, 4> units{
+    {{.value = "dBm", .label = "dBm"}, {.value = "dBµV", .label = "dBµV"}, {.value = "dBmV", .label = "dBmV"}, {.value = "dBc", .label = "dBc"}}};
+constexpr std::array<Option, 2> flag{{none, {.value = "true", .label = "yes"}}}; // true or false in the profile
+
+constexpr Field text(std::string_view id, std::string_view label) { return {.id = id, .label = label, .kind = FieldKind::text, .optional = true}; }
+
+constexpr Field amount(std::string_view id, std::string_view label, std::string_view unit = {}) { return optional(number(id, label, unit)); }
+
+template <std::size_t N> constexpr Field pick(std::string_view id, std::string_view label, std::array<Option, N> const &options) {
+  return optional(choice(id, label, options));
+}
+
+constexpr Field more(Field field) {
+  field.more = true;
+  return field;
+}
+
+constexpr Field of_action(Field field, std::string_view action) { return when(field, "action", action); }
+
+constexpr Field starting_at(Field field, std::string_view value) {
+  field.choice = value;
+  return field;
+}
+
+constexpr std::array step_columns{
+    text("name", "Name"),
+    starting_at(choice("action", "Action", actions), "sweep"),
+    starting_at(pick("from", "Count from", step_origins), "zero"),
+    amount("start", "Start", "hz"),
+    amount("start.widths", "Start in widths"),
+    amount("stop", "Stop", "hz"),
+    amount("stop.widths", "Stop in widths"),
+    amount("conditions.rbw", "RBW", "hz"),
+    amount("conditions.vbw_ratio", "VBW / RBW"),
+    pick("conditions.detector", "Detector", detectors),
+    pick("conditions.trace_mode", "Trace", trace_modes),
+    optional(Field{.id = "conditions.sweeps", .label = "Sweeps", .kind = FieldKind::integer}),
+    more(amount("conditions.rbw.widths", "RBW in widths")),
+    more(amount("conditions.sweep_time", "Sweep time", "s")),
+    more(amount("conditions.attenuation", "Attenuation", "db")),
+    more(amount("conditions.ref_level", "Ref level", "level")),
+    more(pick("conditions.zero_span", "Zero span", flag)),
+    more(of_action(amount("percent", "Power share", "percent"), "obw")),
+    more(of_action(pick("inside", "Must fit in", fit_targets), "obw")),
+    more(of_action(amount("min_width", "Min width", "hz"), "obw")),
+    more(of_action(amount("min_width.widths", "Min width in widths"), "obw")),
+    more(of_action(pick("highest", "Highest point", flag), "power")),
+    more(of_action(amount("within", "Within", "db"), "remeasure")),
+    more(of_action(amount("on_above", "On above", "db"), "remeasure")),
+    more(pick("exclude.from", "Leave out from", exclude_origins)),
+    more(amount("exclude.widths", "Leave out widths")),
+    more(amount("exclude.at_least", "Leave out at least", "hz")),
+    more(text("source", "Source")),
+};
+
+constexpr std::array limit_columns{
+    starting_at(pick("from", "Count from", origins), "zero"),
+    amount("start", "Start", "hz"),
+    amount("start.widths", "Start in widths"),
+    amount("stop", "Stop", "hz"),
+    amount("stop.widths", "Stop in widths"),
+    number("level", "Level", "level"),
+    amount("level_stop", "Level at stop", "level"),
+    starting_at(choice("unit", "Unit", units), "dBm"),
+    amount("bandwidth", "Bandwidth", "hz"),
+    more(amount("bandwidth.widths", "Bandwidth in widths")),
+    more(amount("or_dbc", "Or dBc")),
+    more(amount("or_dbm", "Or dBm")),
+    more(text("source", "Source")),
+};
+
+constexpr std::array run_tables{table("steps", "Steps", step_columns, {.min = 1, .max = max_rows, .defaults = {}}),
+                                table("limits", "Limits", limit_columns, {.min = 1, .max = max_rows, .defaults = {}})};
+
+/** The path of a key of `row` that no column shows; `id` names a step and is no column. */
+std::optional<std::string> unknown_key(Json const &row, std::span<Field const> columns) {
+  auto const shown = [columns](std::string const &path) { return std::ranges::any_of(columns, [&](Field const &one) { return one.id == path; }); };
+  auto const holds = [columns](std::string_view path) {
+    return std::ranges::any_of(
+        columns, [&](Field const &one) { return one.id.size() > path.size() && one.id.starts_with(path) && one.id[path.size()] == '.'; });
+  };
+  for(auto const &[key, value] : row.items()) {
+    if(shown(key) || (key == "id" && columns.data() == step_columns.data())) {
+      continue;
+    }
+    if(!holds(key)) {
+      return key;
+    }
+    if(value.is_object()) {
+      for(auto const &[inner, ignored] : value.items()) {
+        if(auto path = std::format("{}.{}", key, inner); !shown(path)) {
+          return path;
+        }
+      }
+    }
+  }
+  return std::nullopt;
+}
+
+/** The field as one of the column's values; "" when absent or null. */
+std::expected<std::string, std::string> option_in(Json const &object, char const *key, std::string const &name, std::span<Option const> options) {
+  auto const given = text_in(object, key, name);
+  if(given && (given->empty() || std::ranges::any_of(options, [&](Option const &one) { return one.value == *given; }))) {
+    return *given;
+  }
+  return std::unexpected(name + key + " is not " + list_of(options));
+}
+
 std::expected<Edge, std::string> edge_in(Json const &object, char const *key, std::string const &name) {
   auto const wrong = std::unexpected(name + key + " is not a number or widths");
   auto const found = object.find(key);
@@ -75,14 +231,11 @@ std::expected<Edge, std::string> edge_in(Json const &object, char const *key, st
 }
 
 std::expected<Span, std::string> span_in(Json const &object, std::string const &name) {
-  auto from = text_in(object, "from", name);
+  auto from = option_in(object, "from", name, origins);
   if(!from) {
     return std::unexpected(from.error());
   }
   Span out{.from = from->empty() ? std::string{"zero"} : *from};
-  if(out.from != "zero" && out.from != "carrier" && out.from != "channel" && out.from != "band") {
-    return std::unexpected(name + "from is not zero, carrier, channel or band");
-  }
   auto const start = edge_in(object, "start", name);
   auto const stop = edge_in(object, "stop", name);
   if(!start) {
@@ -120,6 +273,12 @@ std::expected<ProfileLimit, std::string> limit_in(Json const &object, std::strin
   if(!object.is_object()) {
     return std::unexpected(name + "is not an object");
   }
+  if(auto const key = unknown_key(object, limit_columns)) {
+    return std::unexpected(name + *key + " is not a field");
+  }
+  if(auto const source = text_in(object, "source", name); !source) {
+    return std::unexpected(source.error());
+  }
   auto span = span_in(object, name);
   if(!span) {
     return std::unexpected(span.error());
@@ -133,14 +292,15 @@ std::expected<ProfileLimit, std::string> limit_in(Json const &object, std::strin
   if(level_stop != object.end() && !level_stop->is_null() && !level_stop->is_number()) {
     return std::unexpected(name + "level_stop is not a number");
   }
-  auto const unit = text_in(object, "unit", name);
+  auto const unit = option_in(object, "unit", name, units);
+  if(!unit || unit->empty()) {
+    return std::unexpected(name + "unit is not " + list_of(units));
+  }
   double offset = 0;
-  if(unit && *unit == "dBc") {
+  if(*unit == "dBc") {
     out.limit.unit = "dBc";
-  } else if(auto const dbuv = unit ? to_dbuv(*unit) : std::nullopt; dbuv && unit->starts_with("dB")) {
-    offset = *dbuv - dbuv_per_dbm;
   } else {
-    return std::unexpected(name + "unit is not dBm, dBµV, dBmV or dBc");
+    offset = to_dbuv(*unit).value_or(dbuv_per_dbm) - dbuv_per_dbm;
   }
   out.limit.level = level->get<double>() + offset;
   if(level_stop != object.end() && level_stop->is_number()) {
@@ -216,16 +376,13 @@ std::expected<Conditions, std::string> conditions_in(Json const &step, Json cons
     }
     out.*one.value = *value;
   }
-  auto const detector = text_in(*found, "detector", name);
-  auto const trace_mode = text_in(*found, "trace_mode", name);
+  auto const detector = option_in(*found, "detector", name, detectors);
+  auto const trace_mode = option_in(*found, "trace_mode", name, trace_modes);
   if(!detector || !trace_mode) {
     return std::unexpected(!detector ? detector.error() : trace_mode.error());
   }
   out.detector = *detector;
   out.trace_mode = *trace_mode;
-  if(!out.trace_mode.empty() && out.trace_mode != "clear_write" && out.trace_mode != "max_hold" && out.trace_mode != "average") {
-    return std::unexpected(name + "trace_mode is not clear_write, max_hold or average");
-  }
   if(auto const sweeps = found->find("sweeps"); sweeps != found->end() && !sweeps->is_null()) {
     if(!sweeps->is_number_integer() || sweeps->get<std::int64_t>() < 1 || sweeps->get<std::int64_t>() > std::int64_t{max_sweeps}) {
       return std::unexpected(name + "sweeps is not within 1-1000");
@@ -246,9 +403,9 @@ std::expected<std::optional<Exclusion>, std::string> exclusion_in(Json const &st
   if(found == step.end() || found->is_null()) {
     return std::optional<Exclusion>{};
   }
-  auto const from = found->is_object() ? text_in(*found, "from", name + "exclude.") : std::expected<std::string, std::string>{};
-  if(!from || (*from != "carrier" && *from != "band")) {
-    return std::unexpected(name + "exclude.from is not carrier or band");
+  auto const from = found->is_object() ? option_in(*found, "from", name + "exclude.", exclude_origins) : std::expected<std::string, std::string>{};
+  if(!from || from->empty()) {
+    return std::unexpected(name + "exclude.from is not " + list_of(exclude_origins));
   }
   Json const whole{{"exclude", *found}};
   auto const beyond = edge_in(whole, "exclude", name);
@@ -263,12 +420,12 @@ std::expected<void, std::string> action_fields_in(Json const &object, ProfileSte
   auto const within = number_in(object, "within", name, 0);
   auto const on_above = number_in(object, "on_above", name, any);
   auto const percent = number_in(object, "percent", name, 0);
-  auto const inside = text_in(object, "inside", name);
+  auto const inside = option_in(object, "inside", name, fit_targets);
   if(!within || !on_above || !percent) {
     return std::unexpected(first_error(within, on_above, percent));
   }
-  if(!inside || (!inside->empty() && *inside != "width" && *inside != "channel" && *inside != "band")) {
-    return std::unexpected(name + "inside is not width, channel or band");
+  if(!inside) {
+    return std::unexpected(inside.error());
   }
   out.within = within->value_or(out.within);
   out.on_above = *on_above;
@@ -298,8 +455,14 @@ std::expected<ProfileStep, std::string> step_in(Json const &object, Json const &
   }
   ProfileStep out{.id = id->get<std::string>()};
   std::string const name = "step " + out.id + ": ";
+  if(auto const key = unknown_key(object, step_columns)) {
+    return std::unexpected(name + *key + " is not a field");
+  }
+  if(auto const source = text_in(object, "source", name); !source) {
+    return std::unexpected(source.error());
+  }
   auto const label = text_in(object, "name", name);
-  auto const action = text_in(object, "action", name);
+  auto const action = option_in(object, "action", name, actions);
   if(!label || !action) {
     return std::unexpected(!label ? label.error() : action.error());
   }
@@ -317,16 +480,14 @@ std::expected<ProfileStep, std::string> step_in(Json const &object, Json const &
     return std::unexpected(exclude.error());
   }
   out.exclude = std::move(*exclude);
-  if(*action == "remeasure") {
-    out.action = StepAction::remeasure;
+  auto const chosen = std::ranges::distance(actions.begin(), std::ranges::find(actions, *action, &Option::value));
+  if(chosen == std::ranges::ssize(actions)) {
+    return std::unexpected(name + "action is not " + list_of(actions));
+  }
+  out.action = static_cast<StepAction>(chosen);
+  if(out.action == StepAction::remeasure) {
     return out;
   }
-  if(*action != "sweep" && *action != "power" && *action != "obw") {
-    return std::unexpected(name + "action is not power, sweep, remeasure or obw");
-  }
-  constexpr std::array<std::pair<std::string_view, StepAction>, 3> actions{
-      {{"power", StepAction::power}, {"sweep", StepAction::sweep}, {"obw", StepAction::obw}}};
-  out.action = std::ranges::find(actions, *action, &std::pair<std::string_view, StepAction>::first)->second;
   auto span = span_in(object, name);
   if(!span) {
     return std::unexpected(span.error());
@@ -372,6 +533,8 @@ std::expected<std::vector<InputRange>, std::string> ranges_in(Json const &profil
 }
 
 } // namespace
+
+std::span<Field const> run_fields() { return run_tables; }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the profile and the values of its inputs
 std::expected<Profile, std::string> parse_profile(Json const &profile, Json const &inputs) {

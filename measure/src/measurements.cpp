@@ -892,6 +892,19 @@ std::optional<bool> overall(std::vector<Row> const &rows) {
   return judged && !open ? std::optional{true} : std::nullopt;
 }
 
+/** Of a row with a verdict; one close to its limit says so. */
+void set_state(Row &row, Row const *before) {
+  if(!row.passed.has_value()) {
+    return;
+  }
+  auto const near = line_state(row.margin, row.unit.starts_with("dB") ? line_close_db : 0, before == nullptr ? std::nullopt : before->state);
+  if(!*row.passed) {
+    row.state = LineState::fail;
+  } else {
+    row.state = near == LineState::close ? LineState::close : LineState::pass;
+  }
+}
+
 /** Units filled in, verdicts judged, and a reason wherever there is no value. */
 void finish(MeasurementResult &out, std::string const &channel_unit, std::string const &x_unit, MeasurementResult const &previous) {
   std::string said;
@@ -920,14 +933,7 @@ void finish(MeasurementResult &out, std::string const &channel_unit, std::string
     }
     Row const *const before = find_row(previous, row.id);
     judge(row, before);
-    if(row.passed.has_value()) {
-      auto const near = line_state(row.margin, row.unit.starts_with("dB") ? line_close_db : 0, before == nullptr ? std::nullopt : before->state);
-      if(!*row.passed) {
-        row.state = LineState::fail;
-      } else {
-        row.state = near == LineState::close ? LineState::close : LineState::pass;
-      }
-    }
+    set_state(row, before);
     if(!row.value.has_value() && row.reason.empty() && !row.quiet) {
       row.reason = said.empty() ? "no value" : said;
     }

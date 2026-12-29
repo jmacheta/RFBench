@@ -33,6 +33,7 @@ import {
   withProfile,
   type Profile,
   type ProfileStep,
+  type RunFields,
   type RunPlan,
   type RunStatus,
 } from "./run";
@@ -40,6 +41,7 @@ import {
 const runs = statusFixture.map((event) => event.run as unknown as RunStatus);
 const [starting, running, stopped, failing, partial, broken] = runs;
 const profile = profileFixture as unknown as Profile;
+const form = profilesFixture.fields as unknown as RunFields; // as `run.profiles` sends it
 
 /** What is empty is not sent. */
 const bare = (value: unknown): unknown => JSON.parse(JSON.stringify(value, (_key, part: unknown) => (part === null || part === "" ? undefined : part)));
@@ -157,30 +159,38 @@ describe("the result plot", () => {
 
 describe("the profile", () => {
   it("comes back from the rows of its tables", () => {
-    expect(bare(rowSteps(stepRows(profile.steps)))).toEqual(bare(profile.steps));
-    expect(bare(rowLimits(limitRows(profile.limits)))).toEqual(bare(profile.limits));
+    expect(bare(rowSteps(stepRows(profile.steps, form.steps), form.steps))).toEqual(bare(profile.steps));
+    expect(bare(rowLimits(limitRows(profile.limits, form.limits), form.limits))).toEqual(bare(profile.limits));
   });
 
   const steps: ProfileStep[] = [
-    { id: "low", action: "sweep", start: { input: "band_start" }, stop: { widths: 10, at_least: 500e3 }, from: "carrier", exclude: { from: "carrier", widths: 2.5 }, conditions: { rbw: { widths: 0.02, at_least: 100 }, trace_mode: { input: "trace" }, on_above: -26 } } as ProfileStep,
-    { id: "obw", action: "obw", start: 0, stop: { widths: 1 }, from: "carrier", percent: 99, inside: "width", conditions: {} } as ProfileStep,
-    { id: "final", action: "remeasure", within: 6, conditions: { zero_span: true, on_above: -26 } },
+    { id: "low", action: "sweep", start: { input: "band_start" }, stop: { widths: 10, at_least: 500e3 }, from: "carrier", exclude: { from: "carrier", widths: 2.5 }, conditions: { rbw: { widths: 0.02, at_least: 100 }, trace_mode: { input: "trace" } } } as ProfileStep,
+    { id: "obw", action: "obw", start: 0, stop: { widths: 1 }, from: "carrier", percent: 99, inside: "width", min_width: { widths: 0.8 } } as ProfileStep,
+    { id: "final", action: "remeasure", within: 6, on_above: -26, conditions: { zero_span: true } } as ProfileStep,
   ];
   const limits = [{ start: 0, stop: { widths: 1 }, level: -13, unit: "dBm", bandwidth: { widths: 0.7 }, or_dbc: -70 } as unknown as Profile["limits"][number]];
 
-  it("keeps what a table does not show, and says in words what is no number", () => {
-    const rows = stepRows(steps);
-    expect([rows[0].start, rows[0].stop_widths, rows[0].stop, rows[0].rbw, rows[0].trace_mode]).toEqual(["input band_start", 10, 500e3, "0.02 × width, ≥ 100 Hz", "input trace"]);
-    expect(limitRows(limits)[0].bandwidth).toBe("0.7 × width");
-    expect(bare(rowSteps(rows))).toEqual(bare(steps));
-    expect(rowLimits(limitRows(limits))).toEqual(limits);
+  it("has a column for each key, and says in words only what is an input", () => {
+    const rows = stepRows(steps, form.steps);
+    expect([rows[0].start, rows[0]["stop.widths"], rows[0].stop, rows[0]["conditions.rbw.widths"], rows[0]["conditions.rbw"], rows[0]["exclude.widths"], rows[0]["conditions.trace_mode"]]).toEqual(["input band_start", 10, 500e3, 0.02, 100, 2.5, "input trace"]);
+    expect(rows.map((row) => Object.keys(JSON.parse(String(row.kept)) as { words: object }).sort())).toEqual(rows.map(() => ["id", "words"]));
+    expect(Object.keys((JSON.parse(String(rows[0].kept)) as { words: object }).words)).toEqual(["start", "conditions.trace_mode"]);
+    const limit = limitRows(limits, form.limits)[0];
+    expect([limit["bandwidth.widths"], limit.or_dbc, limit.kept]).toEqual([0.7, -70, undefined]);
+    expect(rowSteps(rows, form.steps)).toEqual(steps);
+    expect(rowLimits(limitRows(limits, form.limits), form.limits)).toEqual(limits);
     // An edit changes its own field alone.
-    expect(rowSteps([{ ...rows[0], rbw: 1000 }])[0]).toEqual({ ...steps[0], conditions: { ...steps[0].conditions, rbw: 1000 } });
-    expect(rowLimits([{ ...limitRows(limits)[0], level: -36 }])[0]).toEqual({ ...limits[0], level: -36 });
+    expect(rowSteps([{ ...rows[0], "conditions.rbw": 1000 }], form.steps)[0]).toEqual({ ...steps[0], conditions: { ...steps[0].conditions, rbw: { widths: 0.02, at_least: 1000 } } });
+    expect(rowLimits([{ ...limit, level: -36 }], form.limits)[0]).toEqual({ ...limits[0], level: -36 });
+  });
+
+  it("leaves out what belongs to another action", () => {
+    const [row] = stepRows(steps.slice(1, 2), form.steps);
+    expect(rowSteps([{ ...row, action: "sweep" }], form.steps)[0]).toEqual({ id: "obw", action: "sweep", start: 0, stop: { widths: 1 }, from: "carrier" });
   });
 
   it("names a planned step from any edge, and an occupied bandwidth by its width", () => {
-    const planned = plannedRun({ profile: { ...profile, steps }, inputs: {}, off: [] });
+    const planned = plannedRun({ profile: { ...profile, steps }, inputs: {}, off: [] }, form.steps);
     expect(planned.steps.map((step) => step.name)).toEqual(["input band_start–10 × width, ≥ 500 kHz", "Occupied bandwidth", "Remeasure"]);
     const measured = { ...planned.steps[1], state: "measured" as const, value: 12.5e3 };
     expect(stepText(planned, measured).text).toBe("12.5 kHz");
@@ -188,8 +198,8 @@ describe("the profile", () => {
   });
 
   it("gives a copied step an id of its own", () => {
-    const rows = stepRows(profile.steps.slice(0, 1));
-    expect(rowSteps([...rows, ...rows]).map((step) => step.id)).toEqual(["power", "s1"]);
+    const rows = stepRows(profile.steps.slice(0, 1), form.steps);
+    expect(rowSteps([...rows, ...rows], form.steps).map((step) => step.id)).toEqual(["power", "s1"]);
   });
 
   it("reads its own export and says why a file is none", () => {
@@ -242,8 +252,8 @@ describe("the profiles of the standards", () => {
   it.each(profiles)("$standard $version $test", (profile) => {
     const planned = plannedRun({ profile, inputs: { carrier: 868e6, width: 25e3, band_start: 863e6, band_stop: 870e6 }, off: [] });
     expect(planned.title).toBe(`${profile.standard} ${profile.version} ${profile.test}`);
-    expect(JSON.stringify([planned.steps.map((step) => step.name), planned.limits, stepRows(profile.steps), limitRows(profile.limits)])).not.toMatch(/NaN|undefined|\[object/);
-    expect(rowSteps(stepRows(profile.steps))).toEqual(profile.steps);
-    expect(rowLimits(limitRows(profile.limits))).toEqual(profile.limits);
+    expect(JSON.stringify([planned.steps.map((step) => step.name), planned.limits, stepRows(profile.steps, form.steps), limitRows(profile.limits, form.limits)])).not.toMatch(/NaN|undefined|\[object/);
+    expect(rowSteps(stepRows(profile.steps, form.steps), form.steps)).toEqual(profile.steps);
+    expect(rowLimits(limitRows(profile.limits, form.limits), form.limits)).toEqual(profile.limits);
   });
 });

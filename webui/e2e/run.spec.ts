@@ -295,8 +295,17 @@ test("a profile with widths, inputs and an occupied bandwidth runs", async () =>
   await page.getByLabel("Profile file").setInputFiles({ name: "profile.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(standard)) });
   await page.getByLabel("Trace of the run").selectOption("average");
   await page.getByRole("button", { name: "Steps…" }).click();
-  const cells = () => page.getByRole("dialog").locator("input").evaluateAll((inputs) => inputs.map((input) => (input as HTMLInputElement).value));
-  await expect.poll(cells).toContain("0.01 × width, ≥ 1 kHz");
+  const steps = page.getByRole("dialog");
+  await expect(steps.getByLabel("Step 2 rbw in widths")).toHaveValue("0.01");
+  await expect(steps.getByLabel("Step 2 rbw", { exact: true })).toHaveValue("1 kHz");
+  // A rare column shows where a row uses it, the others on demand; one of another action is greyed.
+  await expect(steps.getByLabel("Step 3 leave out widths")).toHaveValue("2.5");
+  await expect(steps.getByLabel("Step 2 on above")).toHaveCount(0);
+  await steps.getByLabel("More columns").check();
+  await expect(steps.getByLabel("Step 2 on above")).toBeDisabled();
+  await expect(steps.getByLabel("Step 2 power share")).toBeEnabled();
+  await expect(steps.getByLabel("Step 1 power share")).toBeDisabled();
+  await steps.getByLabel("More columns").uncheck();
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Start", exact: true }).last().click();
   await expect.poll(() => status?.steps.map((step) => step.id)).toEqual(["power", "occupied", "away"]);

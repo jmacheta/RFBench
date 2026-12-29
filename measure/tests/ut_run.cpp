@@ -4,6 +4,7 @@
 #include <cmath>
 #include <limits>
 #include <random>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -166,6 +167,76 @@ TEST(RunProfile, TheSecondLevelAndTheFieldsOfPowerAndObwAreChecked) {
   EXPECT_EQ(refusal({{"action", "obw"}, {"min_width", 0}}), "step s: min_width is not 1 Hz or more");
   auto const least = parsed(profile(Json::array({step({{"action", "obw"}, {"min_width", {{"widths", 0.8}}}})})));
   EXPECT_EQ(parse_inputs(least, Json::object()).error(), "inputs: width is required");
+}
+
+// ---- the form and the parser
+
+/** A profile with one step or one limit that holds `column` = `value`. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the table, then its column
+std::expected<Profile, std::string> with_column(std::string_view table, std::string_view column, Json const &value) {
+  Json row = table == "steps" ? step(Json::object()) : Json{{"start", 0}, {"stop", 1e6}, {"level", -10}, {"unit", "dBm"}};
+  std::string const id{column};
+  if(id == "or_dbm") {
+    row["unit"] = "dBc";
+  }
+  if(id.ends_with(".widths") && id != "exclude.widths") {
+    std::string const base = id.substr(0, id.size() - 7);
+    row[Json::json_pointer{"/" + std::string{base == "conditions.rbw" ? "conditions/rbw" : base}}] = {{"widths", value}};
+  } else {
+    std::string path = "/" + id;
+    std::ranges::replace(path, '.', '/');
+    if(id.starts_with("exclude.")) {
+      row["exclude"] = {{"from", "carrier"}, {"widths", 1}};
+    }
+    row[Json::json_pointer{path}] = value;
+  }
+  return table == "steps" ? parse_profile(profile(Json::array({row})), Json::object())
+                          : parse_profile(profile(Json::array({step(Json::object())}), Json::array({row})), Json::object());
+}
+
+/** A value the column takes and one it does not. */
+std::pair<std::vector<Json>, Json> values_of(Field const &column) {
+  if(column.kind == FieldKind::text) {
+    return {{"word"}, 5};
+  }
+  if(column.kind == FieldKind::choice) {
+    std::vector<Json> good;
+    for(Option const &one : std::span{column.options, column.option_count}) {
+      if(!one.value.empty()) {
+        good.emplace_back(one.value == "true" ? Json(true) : Json(one.value));
+      }
+    }
+    return {good, "zzz"};
+  }
+  if(column.id == "conditions.sweeps" || column.id == "percent") {
+    return {{10}, "x"};
+  }
+  return {{column.id == "stop" ? Json(3e6) : Json(2000)}, "x"}; // above the start of the row
+}
+
+TEST(RunForm, TheParserTakesEachColumnAndRefusesAWrongValue) {
+  ASSERT_EQ(run_fields().size(), 2U);
+  for(Field const &table : run_fields()) {
+    for(Field const &column : std::span{table.columns, table.column_count}) {
+      auto const [good, wrong] = values_of(column);
+      SCOPED_TRACE(std::string{table.id} + ' ' + std::string{column.id});
+      EXPECT_FALSE(good.empty());
+      for(Json const &value : good) {
+        auto const taken = with_column(table.id, column.id, value);
+        EXPECT_TRUE(taken.has_value()) << value.dump() << ' ' << (taken ? "" : taken.error());
+      }
+      EXPECT_FALSE(with_column(table.id, column.id, wrong).has_value());
+    }
+  }
+}
+
+TEST(RunForm, AKeyWithoutAColumnIsRefused) {
+  auto const refusal = [](Json const &more) { return parse_profile(profile(Json::array({step(more)})), {}).error(); };
+  EXPECT_EQ(refusal({{"swp", 1}}), "step s: swp is not a field");
+  EXPECT_EQ(refusal({{"conditions", {{"vbw", 1}}}}), "step s: conditions.vbw is not a field");
+  EXPECT_EQ(refusal({{"exclude", {{"from", "band"}, {"width", 1}}}}), "step s: exclude.width is not a field");
+  auto const limit = Json{{"start", 0}, {"stop", 1e6}, {"level", -10}, {"unit", "dBm"}, {"id", "x"}};
+  EXPECT_EQ(parse_profile(profile(Json::array({step(Json::object())}), Json::array({limit})), {}).error(), "limit 1: id is not a field");
 }
 
 TEST(RunPlan, PointsAreNoFartherApartThanHalfTheRbw) {

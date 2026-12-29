@@ -134,7 +134,7 @@
       return [...(offset === 0 ? [] : [`offset ${numberText(offset)} dB`]), ...fft, ...chipSummary(session.shown!.schema, session.shown!.values, chip)];
     }
     if (chip.id === "standards" && session.runPlan !== null) {
-      return [plannedRun(session.runPlan).title];
+      return [plannedRun(session.runPlan, session.runFields?.steps).title];
     }
     const settings = measure.of(stream);
     return chip.id === "traces" ? traceSummary(settings, measure.hidden[stream] ?? [], measure.channels(stream), session.schema?.streams?.find((entry) => entry.id === stream)) : chip.id === "markers" ? markerSummary(settings) : measureSummary(measure.methods, settings, chip.id === "standards" ? "standards" : "measure");

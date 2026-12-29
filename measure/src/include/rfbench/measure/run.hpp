@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <expected>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -106,6 +107,9 @@ struct RunInputs {
   std::optional<double> band_start = std::nullopt;
   std::optional<double> band_stop = std::nullopt;
 };
+
+/** The tables of a profile's form: "steps" and "limits". A key without a column is refused. */
+[[nodiscard]] std::span<Field const> run_fields();
 
 /**
  * @param profile the profile as a client sends it

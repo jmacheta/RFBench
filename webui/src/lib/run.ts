@@ -3,8 +3,7 @@
 import type { Range } from "./axis";
 import { fileStamp } from "./export";
 import { formatSI, levelNumber, levelText, numberText } from "./format";
-import type { Field, MeasurementArt, TableRow } from "./measurement";
-import { trace_modes } from "./measure";
+import { applies, type Field, type MeasurementArt, type TableRow } from "./measurement";
 import type { LimitState, PlotPoint } from "./plot";
 import type { DecodedFrame } from "./protocol";
 
@@ -295,8 +294,9 @@ export function plannedLimits(plan: RunPlan): RunStatus["limits"] {
   });
 }
 
-/** What the strip shows before a start: the plan's steps, waiting or off. */
-export function plannedRun(plan: RunPlan): RunStatus {
+/** What the strip shows before a start: the plan's steps, waiting or off; `table` is the form of a step. */
+export function plannedRun(plan: RunPlan, table?: Field): RunStatus {
+  const action = (value: string): string => table?.columns?.find((column) => column.id === "action")?.options?.find((option) => option.value === value)?.label ?? value;
   const edge = (value: Edge | undefined): string => (value === undefined ? "" : typeof value === "number" ? hzText(value) : valueWords(value));
   /** "88–108 MHz": a unit both ends share is said once. */
   const range = (from: string, to: string): string => {
@@ -316,7 +316,7 @@ export function plannedRun(plan: RunPlan): RunStatus {
     unit: "",
     steps: plan.profile.steps.map((step) => ({
       id: step.id,
-      name: step.name || (step.action === "sweep" ? range(edge(step.start), edge(step.stop)) : action_labels[step.action]),
+      name: step.name || (step.action === "sweep" ? range(edge(step.start), edge(step.stop)) : action(step.action)),
       windows: [],
       state: plan.off.includes(step.id) ? "off" : "waiting",
       sweep: 0,
@@ -332,8 +332,6 @@ export function plannedRun(plan: RunPlan): RunStatus {
     warnings: [],
   };
 }
-
-export const action_labels = { power: "Channel power", sweep: "Sweep", remeasure: "Remeasure", obw: "Occupied bandwidth" };
 
 /** The next start's steps; undefined for all. */
 export function chosenSteps(plan: RunPlan): string[] | undefined {
@@ -360,56 +358,11 @@ export function repeatSteps(run: RunStatus, id: string): string[] {
   return [id, ...run.profile.steps.filter((step) => step.action === "remeasure" && step.id !== id && run.steps.find((own) => own.id === step.id)?.state !== "off").map((step) => step.id)];
 }
 
-const field = (id: string, label: string, kind: Field["kind"], unit: Field["unit"] = "", more: Partial<Field> = {}): Field => ({ id, label, kind, unit, optional: true, ...more });
-
-const options = (list: (string | [string, string])[]): { value: string; label: string }[] => list.map((entry) => (typeof entry === "string" ? { value: entry, label: entry.replaceAll("_", " ") } : { value: entry[0], label: entry[1] }));
-
-const none: [string, string] = ["", "—"];
-const origins = options([["zero", "0 Hz"], ["carrier", "Carrier"], ["channel", "Channel edges"], ["band", "Band edges"]]);
-const edges = [
-  field("start", "Start", "number", "x"),
-  field("start_widths", "Start in widths", "number"),
-  field("stop", "Stop", "number", "x"),
-  field("stop_widths", "Stop in widths", "number"),
-];
-
-export const step_table: Field = field("steps", "Steps", "table", "", {
-  min_rows: 1,
-  columns: [
-    field("name", "Name", "text"),
-    field("action", "Action", "choice", "", { default: "sweep", options: Object.entries(action_labels).map(([value, label]) => ({ value, label })) }),
-    field("from", "Count from", "choice", "", { default: "zero", options: [{ value: "", label: "—" }, ...origins] }),
-    ...edges,
-    field("rbw", "RBW", "number", "hz"),
-    field("vbw_ratio", "VBW / RBW", "number"),
-    field("detector", "Detector", "choice", "", { default: "", options: options([none, "peak", "neg_peak", "sample", "rms", "average_voltage", "quasi_peak", "cispr_average", "cispr_rms"]) }),
-    field("trace_mode", "Trace", "choice", "", { default: "", options: [{ value: "", label: "—" }, ...trace_modes.filter(({ id }) => id !== "view" && id !== "blank").map(({ id, label }) => ({ value: id, label }))] }),
-    field("sweeps", "Sweeps", "integer"),
-    field("sweep_time", "Sweep time", "number", "s"),
-    field("attenuation", "Attenuation", "number", "db"),
-    field("ref_level", "Ref level", "number", "level"),
-    field("zero_span", "Zero span", "choice", "", { default: "", options: options([none, ["yes", "yes"]]) }),
-    field("within", "Within", "number", "db"),
-    field("source", "Source", "text"),
-  ],
-});
-
-export const limit_table: Field = field("limits", "Limits", "table", "", {
-  min_rows: 1,
-  columns: [
-    field("from", "Count from", "choice", "", { default: "zero", options: origins }),
-    ...edges,
-    field("level", "Level", "number", "level", { optional: false }),
-    field("level_stop", "Level at stop", "number", "level"),
-    field("unit", "Unit", "choice", "", { default: "dBm", options: options(["dBm", "dBµV", "dBmV", "dBc"]) }),
-    field("bandwidth", "Bandwidth", "number", "hz"),
-    field("source", "Source", "text"),
-  ],
-});
-
-const condition_ids = ["rbw", "vbw_ratio", "detector", "trace_mode", "sweeps", "sweep_time", "attenuation", "ref_level", "zero_span"];
-const step_keys = ["id", "name", "action", "from", "start", "stop", "within", "source", "conditions"];
-const limit_keys = ["from", "start", "stop", "level", "level_stop", "unit", "bandwidth", "source"];
+/** The server's form of a profile, of `run.profiles`. A column's id is the path of its key. */
+export interface RunFields {
+  steps: Field;
+  limits: Field;
+}
 
 /** A value that is not plain, as a cell or a name shows it. */
 export function valueWords(value: unknown): string {
@@ -423,39 +376,57 @@ export function valueWords(value: unknown): string {
   return JSON.stringify(value);
 }
 
-/** What a row does not show, or shows in words only: it goes back into the profile as it was. */
+/** What a row does not show in a column: a step's id and, by column, what is only said in words. */
 interface Kept {
-  other: Record<string, unknown>;
-  conditions: Record<string, unknown>;
-  words: Record<string, unknown>; // by column
+  id?: string;
+  words: Record<string, unknown>;
 }
 
-const keptOf = (row: TableRow): Kept => (row.kept === undefined ? { other: {}, conditions: {}, words: {} } : (JSON.parse(String(row.kept)) as Kept));
+const keptOf = (row: TableRow): Kept => (row.kept === undefined ? { words: {} } : (JSON.parse(String(row.kept)) as Kept));
 
-/** Without what is empty. */
-const given = (entries: [string, unknown][]): Record<string, unknown> => Object.fromEntries(entries.filter(([, value]) => value !== undefined && value !== null && value !== ""));
+const at = (source: unknown, path: string): unknown => path.split(".").reduce<unknown>((held, key) => (held as Record<string, unknown> | undefined)?.[key], source);
 
-const without = (object: object, keys: string[]): Record<string, unknown> => Object.fromEntries(Object.entries(object).filter(([key]) => !keys.includes(key)));
-
-/** `{widths, at_least}` of an edge stands in two columns, `at_least` in that of the edge itself. */
-function edgeCells(side: "start" | "stop", edge: Edge | undefined): Record<string, unknown> {
-  if (typeof edge !== "object" || !("widths" in edge)) {
-    return { [side]: edge };
+function put(target: Record<string, unknown>, path: string, value: unknown): void {
+  const keys = path.split(".");
+  let held = target;
+  for (const key of keys.slice(0, -1)) {
+    held = (held[key] ??= {}) as Record<string, unknown>;
   }
-  return { [`${side}_widths`]: edge.widths, [side]: edge.at_least };
+  held[keys[keys.length - 1]] = value;
 }
 
-/** The cells of `flat`; a value that is no number or text is kept and shown in words. */
-function toRow(flat: Record<string, unknown>, other: Record<string, unknown>, conditions: Record<string, unknown> = {}): TableRow {
-  const kept: Kept = { other, conditions, words: {} };
-  const cells = Object.entries(given(Object.entries(flat))).map(([key, value]) => {
-    if (typeof value !== "object") {
-      return [key, value as number | string];
+/** Of a column "x.widths" beside a column "x": "x", which then is a number, or `{widths, at_least}` with the number as `at_least`. */
+const edgeOf = (columns: Field[], id: string): string | undefined => {
+  const base = id.replace(/\.widths$/, "");
+  return base !== id && columns.some((column) => column.id === base) ? base : undefined;
+};
+
+const hasWidths = (columns: Field[], id: string): boolean => columns.some((column) => column.id === `${id}.widths`);
+
+function toRow(table: Field, source: unknown, id?: string): TableRow {
+  const columns = table.columns ?? [];
+  const kept: Kept = { id, words: {} };
+  const row: TableRow = {};
+  for (const column of columns) {
+    const base = edgeOf(columns, column.id);
+    let value = at(source, base ?? column.id);
+    const widths = typeof value === "object" && value !== null && "widths" in value;
+    if (base !== undefined) {
+      value = widths ? (value as { widths: number }).widths : undefined;
+    } else if (widths && hasWidths(columns, column.id)) {
+      value = (value as { at_least?: number }).at_least;
     }
-    kept.words[key] = value;
-    return [key, valueWords(value)];
-  });
-  return { ...(Object.fromEntries(cells) as TableRow), kept: JSON.stringify(kept) };
+    if (value === undefined || value === null || value === "" || value === false) {
+      continue;
+    }
+    if (typeof value === "object") {
+      kept.words[column.id] = value;
+      row[column.id] = valueWords(value);
+    } else {
+      row[column.id] = value === true ? "true" : (value as number | string);
+    }
+  }
+  return kept.id === undefined && Object.keys(kept.words).length === 0 ? row : { ...row, kept: JSON.stringify(kept) };
 }
 
 /** The value of a cell; the kept one while the cell still shows its words. */
@@ -464,70 +435,46 @@ function cellValue(row: TableRow, key: string): unknown {
   return original !== undefined && row[key] === valueWords(original) ? original : row[key];
 }
 
-function cellEdge(side: "start" | "stop", row: TableRow): { [key: string]: unknown } {
-  const value = cellValue(row, side);
-  const widths = row[`${side}_widths`] as number | undefined;
-  if (widths !== undefined) {
-    return { [side]: { widths, ...(value === undefined ? {} : { at_least: value }) } };
+function fromRow(table: Field, row: TableRow): Record<string, unknown> {
+  const columns = table.columns ?? [];
+  const out: Record<string, unknown> = {};
+  for (const column of columns) {
+    if (edgeOf(columns, column.id) !== undefined || !applies(table, row, column)) {
+      continue;
+    }
+    let value = cellValue(row, column.id) ?? (column.kind === "choice" && !column.optional ? column.default : undefined);
+    if (column.kind === "choice" && value === "true") {
+      value = true;
+    }
+    const widths = hasWidths(columns, column.id) ? row[`${column.id}.widths`] : undefined;
+    if (widths !== undefined && widths !== "") {
+      value = { widths, ...(value === undefined || value === "" ? {} : { at_least: value }) };
+    }
+    if (value !== undefined && value !== "") {
+      put(out, column.id, value);
+    }
   }
-  return value === undefined ? {} : { [side]: value };
+  return out;
 }
 
-export function stepRows(steps: ProfileStep[]): TableRow[] {
-  return steps.map((step) => {
-    const conditions = given(Object.entries(step.conditions ?? {}));
-    const shown = Object.fromEntries(condition_ids.map((key) => [key, conditions[key]]));
-    if (typeof shown.zero_span === "boolean") {
-      shown.zero_span = shown.zero_span ? "yes" : "";
-    }
-    return toRow(
-      { id: step.id, name: step.name, action: step.action, from: step.from, within: step.within, source: step.source, ...edgeCells("start", step.start), ...edgeCells("stop", step.stop), ...shown },
-      without(step, step_keys),
-      without(conditions, condition_ids),
-    );
-  });
-}
+export const stepRows = (steps: ProfileStep[], table: Field): TableRow[] => steps.map((step) => toRow(table, step, step.id));
 
 /** Ids stay where they are unique; a copied or new row gets one of its own. */
-export function rowSteps(rows: TableRow[]): ProfileStep[] {
+export function rowSteps(rows: TableRow[], table: Field): ProfileStep[] {
   const used = new Set<string>();
   return rows.map((row) => {
-    let id = String(row.id ?? "");
+    let id = keptOf(row).id ?? "";
     for (let number = 1; id === "" || used.has(id); ++number) {
       id = `s${number}`;
     }
     used.add(id);
-    const action = (row.action ?? "sweep") as ProfileStep["action"];
-    const kept = keptOf(row);
-    const conditions = given(condition_ids.map((key) => [key, key === "zero_span" && row[key] === "yes" ? true : cellValue(row, key)]));
-    return {
-      ...kept.other,
-      ...(given([["id", id], ["name", row.name], ["source", row.source], ["from", row.from]]) as { id: string }),
-      action,
-      ...(action === "remeasure" ? { within: (row.within ?? 0) as number } : { ...cellEdge("start", row), ...cellEdge("stop", row) }),
-      conditions: { ...kept.conditions, ...conditions },
-    };
+    return { id, ...fromRow(table, row) } as ProfileStep;
   });
 }
 
-export function limitRows(limits: ProfileLimit[]): TableRow[] {
-  return limits.map((limit) =>
-    toRow(
-      { from: limit.from, level: limit.level, level_stop: limit.level_stop, unit: limit.unit, bandwidth: limit.bandwidth, source: limit.source, ...edgeCells("start", limit.start), ...edgeCells("stop", limit.stop) },
-      without(limit, limit_keys),
-    ),
-  );
-}
+export const limitRows = (limits: ProfileLimit[], table: Field): TableRow[] => limits.map((limit) => toRow(table, limit));
 
-export function rowLimits(rows: TableRow[]): ProfileLimit[] {
-  return rows.map((row) => ({
-    ...keptOf(row).other,
-    ...given(["from", "level", "level_stop", "bandwidth", "source"].map((key) => [key, cellValue(row, key)])),
-    unit: String(row.unit ?? "dBm"),
-    ...cellEdge("start", row),
-    ...cellEdge("stop", row),
-  }) as unknown as ProfileLimit);
-}
+export const rowLimits = (rows: TableRow[], table: Field): ProfileLimit[] => rows.map((row) => fromRow(table, row) as unknown as ProfileLimit);
 
 const input = (id: string, label: string): Field => ({ id, label, kind: "number", unit: "hz", optional: true });
 

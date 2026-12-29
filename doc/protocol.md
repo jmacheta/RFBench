@@ -76,7 +76,7 @@ after closing and reopening.
 | `run.continue` | `{"device", "steps"?}` | `{}`; without `steps`: the chosen ones not yet measured |
 | `run.stop` | `{"device"}` | `{}` |
 | `run.clear` | `{"device"}` | `{}`; refused while the run is under way |
-| `run.profiles` | | `{"profiles"}`: the standards' profiles |
+| `run.profiles` | | `{"profiles", "fields"}`: the standards' profiles; `fields` are the tables `steps` and `limits` of their form |
 | `response.run` | `{"device", "generator", "sweep", "start", "stop", "points", "log", "level_dbm" \| "frequency_hz", "settle_ms"}` | `{"operation"}` |
 | `calibration.detect` | `{"device", "ecal", "ports"?, "stimulus_dbm"?, "allow_unstable"?}` | `{"operation"}` |
 | `calibration.run` | as detect, and `"set"?` | `{"operation"}` |

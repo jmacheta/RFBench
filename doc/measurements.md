@@ -159,5 +159,5 @@ it as JSON:
 | `highest` | of `power`: the reference is the highest point, not the channel power |
 | `conditions` | `rbw`, `vbw_ratio`, `sweep_time`, `attenuation`, `ref_level`, `detector`, `trace_mode`, `sweeps`, `zero_span`; absent means as the device has it |
 
-At most 64 steps and 64 limits. Any condition can be `{"input": "<id>"}` to be asked for before the start. The inputs
+At most 64 steps and 64 limits. Any other key is refused. Any condition can be `{"input": "<id>"}` to be asked for before the start. The inputs
 `carrier`, `width`, `band_start` and `band_stop` are asked for where the profile uses them.
