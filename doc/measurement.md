@@ -514,6 +514,21 @@ step's, else the limit's `bandwidth`, else the prescan's. The final level replac
 **Warnings.** A step tells an input near or above its maximum, an overload, an uncalibrated sweep, a window not swept
 whole, a detector or setting the device lacks, and noise less than 12 dB below the limit.
 
+## Profiles of the standards
+
+`server/profiles/*.json`, one file per standard and version, each a list of [profiles](protocol.md#profile).
+
+| Standard | Versions | Tests |
+| --- | --- | --- |
+| EN 300 220-2 | V3.3.1, V3.2.1, V3.1.1 (the latter two with the limits of EN 300 220-1 V3.1.1) | spurious transmit and receive, out of band (OCW above 25 kHz), band edge, adjacent channel power (OCW up to 25 kHz), occupied bandwidth |
+| EN 300 328 | V2.2.2, V2.1.1 | spurious transmit and receive, out of band, occupied bandwidth |
+| ITU-R SM.329 | SM.329-13 | spurious: category A, category B short range and land mobile |
+
+They check the limits conducted, as pre-compliance: the operator puts the device under test into its mode and channel
+(highest power, test signal), enters carrier, width and band, and corrects cable and antenna with the level offset. Not
+done: radiated measurement and substitution, extreme conditions, several channels, hopping, sums over antenna chains, the
+standards' measurement uncertainty.
+
 ## Limit lines
 
 Up to 8 per stream, evaluated on every used frame: `id` (unique), `name`, `kind` `upper`/`lower`, at least 2 `(x, y)`
