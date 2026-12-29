@@ -250,12 +250,14 @@ them per device address for one server run, and a page that opens the device sen
 
 ### Runs over several steps
 
-A stream that can run has a result stream `S.run`; its **Standards** section offers **Custom** (`src/RunControls.svelte`):
-the profile's inputs, an overall **From** and **To**, **Steps…** and **Limits…** (the table dialog, one column per step
-or limit; an edge in channel widths has a column of its own, and the plain one is then the least it may be; a value
-taken from the channel width or an input reads in words, and what a table does not show stays in the profile),
-**Import** and **Export** of the profile as JSON, **Start**, **Stop**, **Continue**, **Clear**, and the table of steps and emissions with
-its CSV export (`src/RunResult.svelte`). The pure parts are `lib/run.ts`; what is chosen for the next start is kept in
+A stream that can run has a result stream `S.run`; its **Standards** section offers, beside the live methods, **Custom**
+and the standards of `run.profiles` (`src/RunControls.svelte`). A standard has a **Version** (newest first) and a **Test**;
+its **Steps…** and **Limits…** are read-only with each entry's source, and **Copy to Custom** makes them editable. Then
+the profile's inputs, an overall **From** and **To**, **Import** and **Export** of the profile as JSON, **Start**,
+**Stop**, **Continue**, **Clear**, and the table of steps and emissions with its CSV export (`src/RunResult.svelte`). The
+table dialog shows one column per step or limit; an edge in channel widths has a column of its own, and the plain one is
+then the least it may be; a value taken from the channel width or an input reads in words, and what a table does not show
+stays in the profile. The pure parts are `lib/run.ts`; what is chosen for the next start, the profile with it, is kept in
 `sessionStorage`, the run itself is the server's `run.status`.
 
 - **Step strip** (`src/RunStrip.svelte`), above the views of `S` and `S.run`: a headline (title, step, time left or
@@ -266,7 +268,12 @@ its CSV export (`src/RunResult.svelte`). The pure parts are `lib/run.ts`; what i
 - **Live | Result** in the tile header switches between `S` and `S.run`; a start from the page switches to the result.
 - **Result plot**: an ordinary spectrum (markers, zoom, exports, PNG with the run's table) whose frequency axis holds
   every limit and window from the start, logarithmic unless switched, and whose level axis only grows. The limit line,
-  the running step's windows tinted, emissions as diamonds, hollow until measured finally, red over the limit.
+  the running step's windows tinted, emissions as diamonds, hollow until measured finally, red over the limit. Before a start
+  it shows the limits the plan alone gives (absolute, edges and inputs known), grey.
+- **Limit lines** are coloured piece by piece by the server's `state`, on every plot and in the PNG: `--limit-pass`,
+  `--limit-close`, `--limit-fail`, `--limit-none` (grey: not judged; `limitColor` in `lib/plot.ts`). A failing piece of a
+  run or mask is thicker, a limit line marks where the trace fails it; the words PASS and FAIL stay. The rows of phase
+  noise say only pass or fail, so its line has no amber.
 
 Keys on a focused plot: arrows move the active marker (Shift: a tenth of the window), up and down to the next peak, `p`
 peak, `n` next peak, `c` to centre, Delete removes it.

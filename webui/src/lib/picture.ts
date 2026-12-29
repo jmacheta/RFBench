@@ -33,6 +33,7 @@ export interface Fact {
   label: string;
   value: string;
   warn?: boolean;
+  fail?: boolean;
 }
 
 export interface PictureTrace {
@@ -359,7 +360,7 @@ class Page {
       const x = margin + columns.slice(0, at % count).reduce((sum, width) => sum + width + spare, 0);
       const y = this.y + Math.floor(at / count) * 38;
       this.text(fact.label, x, y + 11, 10.5, { color: "--text-dim" });
-      this.text(fact.value, x, y + 27, 12.5, { bold: true, color: fact.warn === true ? "--warn" : "--text", room: this.inner });
+      this.text(fact.value, x, y + 27, 12.5, { bold: true, color: fact.fail === true ? "--danger" : fact.warn === true ? "--warn" : "--text", room: this.inner });
     });
     this.y += Math.ceil(facts.length / count) * 38;
   }
@@ -583,7 +584,7 @@ function drawSection(sheet: Page, group: TilePicture[], time: string, several: b
     sheet.tables([limitTable(frame)]);
     const run = group.find((tile) => tile.run != null)?.run;
     if (run != null) {
-      sheet.facts([{ label: run.title, value: [verdictText(run), run.state === "done" ? "" : run.state].filter((part) => part !== "").join(", ") || run.state, warn: run.passed === false }]);
+      sheet.facts([{ label: run.title, value: [verdictText(run), run.state === "done" ? "" : run.state].filter((part) => part !== "").join(", ") || run.state, fail: run.passed === false }]);
       sheet.y += 6;
       sheet.tables([runTable(run)]);
     }

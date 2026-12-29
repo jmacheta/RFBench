@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
-import { card, openGroup, openSim, OwnServer, writeSettings } from "./helpers";
+import { card, limitColorsAt, openGroup, openSim, OwnServer, writeSettings } from "./helpers";
 
 // A run over several steps on the sim: the tone at 100 MHz, −40 dBm, its harmonics 20 dB below. The step strip, Live and
 // Result, the limit line and the marks, the panel's table, stop, continue, repeat and reload.
@@ -25,6 +25,7 @@ interface Status {
   state: string;
   unit: string;
   steps: { id: string; name: string; state: string; passed: boolean | null; margin: number | null }[];
+  limits: { from: number; to: number; state: string | null }[];
   emissions: { x: number; level: number; margin: number; stage: string }[];
 }
 
@@ -112,6 +113,18 @@ test("before the start a click switches a step off and on, also by keyboard", as
   await expect(field("high")).toContainText("waiting");
 });
 
+/** The canvas pixel of the middle of each drawn piece of the limit line. */
+const middles = async (): Promise<{ x: number; y: number }[]> => (await points("segments")).map(([x1, y1, x2, y2]) => ({ x: (x1 + x2) / 2, y: (y1 + y2) / 2 }));
+
+test("the planned limit line is grey before the start", async () => {
+  await page.getByRole("button", { name: "Result", exact: true }).click();
+  await expect(plot()).toHaveAttribute("data-limit-states", "none,none");
+  for (const at of await middles()) {
+    await expect.poll(() => limitColorsAt(plot(), at)).toEqual(["none"]);
+  }
+  await page.getByRole("button", { name: "Live", exact: true }).click();
+});
+
 test("the strip keeps its geometry through a whole run and the tile shows the result", async () => {
   await load(20);
   await action().click();
@@ -155,6 +168,21 @@ test("the limit line spans the result and each mark stands on its side of it", a
     const line = lines.find(([from, , to]) => x >= from && x <= to)!;
     expect(y < line[1]).toBe(status!.emissions[index].margin < 0);
   }
+});
+
+test("each piece of the limit line has the colour of its state", async () => {
+  const states = status!.limits.map((limit) => limit.state ?? "none");
+  expect(states).toContain("fail");
+  expect(states).toContain("pass");
+  await expect(plot()).toHaveAttribute("data-limit-states", states.join());
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    for (const [index, at] of (await middles()).entries()) {
+      await expect.poll(() => limitColorsAt(plot(), at), `${scheme}, piece ${index}`).toContain(states[index]);
+    }
+    await page.screenshot({ path: `test-results/run-done-${scheme}.png` });
+  }
+  await page.emulateMedia({ colorScheme: "light" });
 });
 
 test("a field zooms to its step, Live and Result switch, and the CSV holds the run", async () => {
@@ -275,4 +303,92 @@ test("a profile with widths, inputs and an occupied bandwidth runs", async () =>
   await idle("done");
   await expect(field("occupied")).toContainText(/PASS [\d.]+ kHz/);
   await expect(field("away")).toContainText("PASS");
+});
+
+// The profiles the server ships: nothing here names one the UI would have to know.
+const pick = async (name: "Standard" | "Version" | "Test", value: string) => page.getByLabel(name, { exact: true }).selectOption(name === "Standard" ? `standard:${value}` : value);
+const chosen = (name: "Version" | "Test") => page.getByLabel(name, { exact: true }).inputValue();
+const type = async (label: string, text: string) => {
+  const box = page.getByLabel(`${label} of the run`);
+  await box.fill(text);
+  await box.press("Enter");
+};
+const title = "EN 300 220-2 V3.3.1 (2025-03)";
+const start = () => page.getByRole("button", { name: "Start", exact: true }).last().click();
+
+test("a standard shows its tests, its steps and limits read-only, and copies to Custom", async () => {
+  await page.setViewportSize({ width: 1920, height: 1000 });
+  await openGroup(page, "Standards", card(page, address));
+  // A former run stays on the strip and the plot until the next start.
+  await page.getByRole("button", { name: "Clear", exact: true }).click();
+  await pick("Standard", "EN 300 220-2");
+  expect(await chosen("Version")).toBe("V3.3.1 (2025-03)");
+  await pick("Test", "Spurious, receive");
+  await expect(headline()).toHaveText(`${title} Spurious, receive · 5 steps`);
+  await page.getByRole("button", { name: "Limits…" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByLabel("Limit 1 source")).toHaveValue("Table 5");
+  await expect(dialog.getByLabel("Limit 1 level", { exact: true })).not.toBeEditable();
+  await expect(dialog.getByRole("button", { name: /Add|Duplicate|Remove/ })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  await page.reload();
+  await openGroup(page, "Standards", card(page, address));
+  await expect(page.getByLabel("Standard", { exact: true })).toHaveValue("standard:EN 300 220-2");
+  expect(await chosen("Test")).toBe("Spurious, receive");
+
+  await page.getByRole("button", { name: "Copy to Custom" }).click();
+  await expect(page.getByLabel("Version", { exact: true })).toHaveCount(0);
+  await expect(headline()).toHaveText("Custom · 5 steps");
+  await page.getByRole("button", { name: "Limits…" }).click();
+  await expect(page.getByRole("dialog").getByLabel("Limit 1 level", { exact: true })).toBeEditable();
+  await page.keyboard.press("Escape");
+});
+
+test("a profile of a standard runs over a short range, and the exports name it", async () => {
+  await pick("Standard", "EN 300 220-2");
+  await pick("Test", "Spurious, receive");
+  await type("From", "150M");
+  await type("To", "350M");
+  await start();
+  await idle("done");
+  await expect(headline()).toContainText(`${title} Spurious, receive · done`);
+  expect(status!.steps.filter((step) => step.state === "measured").length).toBeGreaterThan(0);
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export CSV", exact: true }).click();
+  expect(readFileSync(await (await download).path(), "utf8")).toContain(`# title=${title} Spurious, receive`);
+  await type("From", "");
+  await type("To", "");
+});
+
+test("the longest profile stays readable over its whole range", async () => {
+  test.setTimeout(600_000);
+  await page.getByRole("button", { name: "Clear", exact: true }).click();
+  await pick("Test", "Spurious, transmit");
+  await type("Carrier", "100M");
+  await type("Channel width", "200k");
+  const steps = (await strip().locator("li").count());
+  expect(steps).toBe(7);
+  await start();
+  await expect.poll(() => status?.state).toBe("running");
+  await expect.poll(() => status?.state, { timeout: 500_000 }).toBe("done");
+  await expect(plot()).toHaveAttribute("data-log-x", "window");
+  await expect.poll(async () => Number(await data("x-max")) / Number(await data("x-min"))).toBeGreaterThan(1e5);
+  for (const width of [1920, 1280, 800]) {
+    for (const scheme of ["light", "dark"] as const) {
+      await page.setViewportSize({ width, height: width > 1000 ? 1000 : 900 });
+      await page.emulateMedia({ colorScheme: scheme });
+      await openGroup(page, "Standards", card(page, address));
+      await expect(page.getByLabel("Test", { exact: true })).toBeVisible();
+      const overflow = await page.evaluate(() => {
+        const tile = document.querySelector(".tile")!.getBoundingClientRect();
+        const where = document.querySelector(".run-strip .where")!.getBoundingClientRect();
+        return { page: document.documentElement.scrollWidth - window.innerWidth, strip: document.querySelector(".run-strip")!.getBoundingClientRect().right - tile.right, where: where.right - tile.right };
+      });
+      expect(overflow.page).toBeLessThanOrEqual(0);
+      expect(overflow.strip).toBeLessThanOrEqual(0);
+      expect(overflow.where).toBeLessThanOrEqual(0);
+      await page.screenshot({ path: `test-results/profile-${width}-${scheme}.png` });
+    }
+  }
 });

@@ -5,7 +5,7 @@
   import { axisSetting, holdRange, withAxis, type Range } from "./lib/axis";
   import { axisValues, channelValues, frameToPlotData, isStale, levelAxis, plotProvenance, stableLevelAxis, defaultLevelAxis, type PlotData, type PlotMarker, type PlotPoint, type PlotSeries, type PlotUnit, frameStep, tablePoints } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
-  import { cornerRows, measureOfFrame, failingOf, placeMarker, plotLevel, plotX, readoutChannelIndex, sampleLimitLine, worstLimit, type LimitCorner, type LimitSetting, type MarkerSetting, type Readout } from "./lib/measure";
+  import { cornerRows, measureOfFrame, failingOf, limitPieces, placeMarker, plotLevel, plotX, readoutChannelIndex, sampleLimitLine, worstLimit, type LimitCorner, type LimitSetting, type MarkerSetting, type Readout } from "./lib/measure";
   import { artOf, headlineOf, measurementOf, type MeasurementArt } from "./lib/measurement";
   import { writableParameter } from "./lib/rendered";
   import { measureOf } from "./lib/measure.svelte";
@@ -14,7 +14,7 @@
   import { levelsOfChannel, type Levels, type MenuItem } from "./lib/menu";
   import PlotMenu from "./PlotMenu.svelte";
   import TracePlot from "./TracePlot.svelte";
-  import { resultFrame, resultRange, runArt, runPoints, runSpan, underWay } from "./lib/run";
+  import { plannedRun, resultFrame, resultRange, runArt, runPoints, runSpan, underWay } from "./lib/run";
   import type { Underlay } from "./lib/spectral2d";
   import Divider from "./Divider.svelte";
   import { partSizes } from "./lib/layout";
@@ -49,7 +49,7 @@
 
   let frame = $state<DecodedFrame | null>(null);
   // A stream's run, on its result stream alone.
-  const run = $derived(isRunStream(schema, stream.id) ? session.runStatus : null);
+  const run = $derived(isRunStream(schema, stream.id) ? (session.runStatus ?? (session.runPlan === null ? null : plannedRun(session.runPlan))) : null);
   // Before the first sweep of a run the last frame is the run's before.
   const shown = $derived(run === null ? frame : resultFrame(run.unit === "" ? null : frame, run, session.deviceId, stream.id, stream.channels?.[0] ?? "trace[1]"));
   const frameXUnit = $derived(shown?.header.x.unit ?? "");
@@ -198,9 +198,8 @@
           return [];
         }
         const entry = header?.limits?.lines.find((candidate) => candidate.id === line.id);
-        const stroke = entry?.passed === true ? "#2f9e44" : entry?.passed === false ? "#e03131" : "#5a6068";
         const failing = failingOf(entry, data.xUnit);
-        return [{ id: `line:${line.id}`, unit: data.series[0]?.unit ?? "", values: Float64Array.from(sampleLimitLine(line, data.x, data.xUnit, shift.x, shift.y)), dash: [4, 4], stroke, failing }];
+        return [{ id: `line:${line.id}`, unit: data.series[0]?.unit ?? "", values: Float64Array.from(sampleLimitLine(line, data.x, data.xUnit, shift.x, shift.y)), dash: [6, 4], pieces: limitPieces(line, entry, data.xUnit, shift.x), failing }];
       });
 
     const names = (unitData: PlotData): { name: string; x: number; y: number }[] =>
@@ -401,7 +400,7 @@
         return { row, on: all.find((trace) => trace.index === index)?.name ?? "" };
       }),
       facts: [],
-      run,
+      run: session.runStatus !== null ? run : null,
     };
   }
 

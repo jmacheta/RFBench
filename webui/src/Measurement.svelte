@@ -8,7 +8,7 @@
   import type { DecodedFrame } from "./lib/protocol";
   import { traceStreams } from "./lib/rendered";
   import type { DeviceSession } from "./lib/session.svelte";
-  import { customProfile } from "./lib/run";
+  import { customProfile, pickProfile, withProfile } from "./lib/run";
   import { baseStream, runStream } from "./lib/views";
   import MeasureTableDialog from "./MeasureTableDialog.svelte";
   import RunControls from "./RunControls.svelte";
@@ -88,11 +88,20 @@
   const runnable = $derived(group === "standards" && runStream(schema, stream) !== "");
   const plan = $derived(runnable ? session.runPlan : null);
   const custom = "run"; // no method has this id
+  const standard_prefix = "standard:";
+  // A profile from a file may name a standard the server does not have.
+  const profiles = $derived(plan === null || plan.profile.standard === "" || session.profiles.some((profile) => profile.standard === plan.profile.standard) ? session.profiles : [...session.profiles, plan.profile]);
+  const standards = $derived(runnable ? [...new Set(profiles.map((profile) => profile.standard))] : []);
+  const selected = $derived(plan === null ? (chosen?.id ?? "") : plan.profile.standard === "" ? custom : `${standard_prefix}${plan.profile.standard}`);
 
   function pick(id: string): void {
     fieldError = "";
     if (id === custom) {
-      session.setPlan(session.runStatus === null ? { profile: customProfile(span()), inputs: {}, off: [] } : { profile: session.runStatus.profile, inputs: session.runStatus.inputs, off: [] });
+      const run = session.runStatus;
+      session.setPlan(run === null || run.profile.standard !== "" ? { profile: customProfile(span()), inputs: {}, off: [] } : { profile: run.profile, inputs: run.inputs, off: [] });
+    } else if (id.startsWith(standard_prefix)) {
+      const profile = pickProfile(profiles, id.slice(standard_prefix.length));
+      session.setPlan(withProfile(session.runPlan, profile!));
     } else if (session.runPlan !== null && group === "standards") {
       session.setPlan(null);
     }
@@ -187,9 +196,12 @@
 <div class="measurement" role={group === "standards" ? "group" : undefined} aria-label={group === "standards" ? "Standards" : undefined}>
 <div class="pgrid">
   <div class="lab"><label for={`${prefix}-select`}>{title}</label></div>
-  <select class="box wide" id={`${prefix}-select`} aria-label={title} value={plan !== null ? custom : (chosen?.id ?? "")} disabled={!windowKnown} onchange={(event) => pick(event.currentTarget.value)}>
+  <select class="box wide" id={`${prefix}-select`} aria-label={title} value={selected} disabled={!windowKnown} onchange={(event) => pick(event.currentTarget.value)}>
     <option value="">None</option>
     {#if runnable}<option value={custom}>Custom</option>{/if}
+    {#each standards as name (name)}
+      <option value={`${standard_prefix}${name}`}>{name}</option>
+    {/each}
     {#each list as method (method.id)}
       <option value={method.id}>{method.label}</option>
     {/each}
@@ -226,7 +238,7 @@
   {/if}
 </div>
 {#if plan !== null}
-  <RunControls {session} stream={baseStream(schema, stream)} {plan} span={span()} {levelUnit} />
+  <RunControls {session} stream={baseStream(schema, stream)} {plan} {profiles} span={span()} {levelUnit} />
 {:else if chosen !== null}
   {#each chosen.fields.filter((field) => field.kind === "table") as field (field.id)}
     <MeasureTableDialog

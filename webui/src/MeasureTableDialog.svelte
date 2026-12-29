@@ -13,6 +13,7 @@
     serverError = null,
     transposed = false,
     files = true,
+    readonly = false,
     onchange,
   }: {
     table: Field;
@@ -23,6 +24,7 @@
     serverError?: string | null;
     transposed?: boolean; // a row stands as a column: for tables with many columns
     files?: boolean; // import and export of the rows
+    readonly?: boolean;
     onchange: (rows: TableRow[]) => void;
   } = $props();
 
@@ -109,7 +111,7 @@
 
 {#snippet input(row: TableRow, index: number, column: Field)}
   {#if column.kind === "choice"}
-    <select aria-label={label(index, column)} value={row[column.id] ?? column.default} onchange={(event) => set(index, { ...row, [column.id]: event.currentTarget.value })}>
+    <select aria-label={label(index, column)} disabled={readonly} value={row[column.id] ?? column.default} onchange={(event) => set(index, { ...row, [column.id]: event.currentTarget.value })}>
       {#each column.options ?? [] as option (option.value)}
         <option value={option.value}>{option.label}</option>
       {/each}
@@ -118,13 +120,15 @@
       {/if}
     </select>
   {:else}
-    <input type="text" inputmode={column.kind === "text" ? "text" : "decimal"} aria-label={label(index, column)} value={text(row, column)} onchange={(event) => commit(index, column, event.currentTarget)} />
+    <input type="text" {readonly} inputmode={column.kind === "text" ? "text" : "decimal"} aria-label={label(index, column)} value={text(row, column)} onchange={(event) => commit(index, column, event.currentTarget)} />
   {/if}
 {/snippet}
 
 {#snippet actions(row: TableRow, index: number)}
+  {#if !readonly}
   <button aria-label={`Duplicate ${one} ${index + 1}`} title="Duplicate" disabled={full} onclick={() => put([...rows.slice(0, index + 1), { ...row }, ...rows.slice(index + 1)])}>⧉</button>
   <button aria-label={`Remove ${one} ${index + 1}`} title="Delete" disabled={rows.length <= (table.min_rows ?? 0)} onclick={() => put(rows.filter((_row, at) => at !== index))}>✕</button>
+  {/if}
 {/snippet}
 
 <dialog bind:this={dialog} class="calibration table" class:narrow={transposed ? rows.length <= 2 : columns.length <= 3} aria-label={table.label}>
@@ -174,7 +178,9 @@
     <p role="alert">{error !== "" ? error : serverError}</p>
   {/if}
   <div class="bar">
-    <button disabled={full} onclick={() => put([...rows, nextRow(table, rows, span)])}>+ Add {one}</button>
+    {#if !readonly}
+      <button disabled={full} onclick={() => put([...rows, nextRow(table, rows, span)])}>+ Add {one}</button>
+    {/if}
     {#if files}
       <button onclick={() => fileInput?.click()}>Import</button>
       <button onclick={() => download("json")}>Export JSON</button>

@@ -5,7 +5,7 @@ import { levelOffset, levelView, type LevelPoint, type LevelState } from "./leve
 import { decodeBytes } from "./measure";
 import { layer_chips } from "./rendered";
 import type { ResponsePoint, ResponseReference } from "./response";
-import type { RunPlan, RunStatus } from "./run";
+import type { Profile, RunPlan, RunStatus } from "./run";
 import { formatQuantity, levelNumber, display_digits, errorMessage, formatValue } from "./format";
 import { chips, runParameterOf } from "./groups";
 import { displayName } from "./name";
@@ -191,6 +191,7 @@ export class DeviceSession {
   levelRun = $state<LevelRun | null>(null);
   runStatus = $state.raw<RunStatus | null>(null);
   runPlan = $state.raw<RunPlan | null>(null);
+  profiles = $state.raw<Profile[]>([]); // of the standards the server ships
   runStarts = $state(0); // starts and continues from this page: its tiles switch to the result
   runZoom = $state.raw<{ start: number; stop: number } | null>(null); // asked by the strip, taken by the plot
   responseRun = $state<ResponseRun | null>(null);
@@ -459,6 +460,10 @@ export class DeviceSession {
       }
     });
     this.runPlan = keptPlan(deviceId);
+    client
+      .request<{ profiles?: Profile[] }>("run.profiles")
+      .then((answer) => (this.profiles = answer.profiles ?? []))
+      .catch(() => {});
     client.on("run.status", (params) => {
       const event = params as { device: string; run: RunStatus | null };
       if (event.device === deviceId) {

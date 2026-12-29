@@ -5,7 +5,7 @@ import { fileStamp } from "./export";
 import { formatSI, levelNumber, levelText, numberText } from "./format";
 import type { Field, MeasurementArt, TableRow } from "./measurement";
 import { trace_modes } from "./measure";
-import type { PlotPoint } from "./plot";
+import type { LimitState, PlotPoint } from "./plot";
 import type { DecodedFrame } from "./protocol";
 
 /** A number in Hz, channel widths not less than `at_least` Hz, or the value of an input. */
@@ -89,7 +89,7 @@ export interface RunStatus {
   problem: string;
   unit: string; // of every level, "" before the first sweep
   steps: RunStep[];
-  limits: { from: number; to: number; y: number; y2?: number; step: string }[];
+  limits: { from: number; to: number; y: number; y2?: number; step: string; state?: LimitState }[];
   emissions: Emission[];
   warnings: string[];
 }
@@ -182,7 +182,7 @@ export function runSpan(run: RunStatus): [number, number] | null {
 
 /** The limit line, and the running step's windows tinted. */
 export function runArt(run: RunStatus): MeasurementArt {
-  const segments = run.limits.map((limit, at) => ({ from: limit.from, to: limit.to, y: limit.y, y2: limit.y2, ...(at === run.limits.length - 1 ? { label: "Limit" } : {}) }));
+  const segments = run.limits.map((limit, at) => ({ from: limit.from, to: limit.to, y: limit.y, y2: limit.y2, state: limit.state, ...(at === run.limits.length - 1 ? { label: "Limit" } : {}) }));
   const bands = run.steps.filter((step) => step.state === "running").flatMap((step) => step.windows.map((window) => ({ from: window.start, to: window.stop })));
   return { bands, lines: [], marks: [], segments };
 }
@@ -271,6 +271,30 @@ export const emissionText = (emission: Emission, unit: string): { x: string; lev
   note: emission.harmonic === 0 ? "" : `${numberText(emission.harmonic)}×`,
 });
 
+/** The limit line as far as the plan alone says it: absolute limits whose edges and inputs are known. */
+export function plannedLimits(plan: RunPlan): RunStatus["limits"] {
+  const inputs: Record<string, unknown> = { ...Object.fromEntries(plan.profile.inputs.map((field) => [field.id, field.default])), ...plan.inputs };
+  const number = (value: unknown): number => (typeof value === "number" ? value : NaN);
+  const edge = (value: Edge): number =>
+    typeof value === "number" ? value : "input" in value ? number(inputs[value.input]) : Math.max(value.widths * number(inputs.width), value.at_least ?? 0);
+  return plan.profile.limits.flatMap((limit) => {
+    if (limit.unit === "dBc") {
+      return [];
+    }
+    const [from, to, level, last] = [edge(limit.start), edge(limit.stop), limit.level, limit.level_stop ?? limit.level];
+    const [low, high] = limit.from === "carrier" ? [number(inputs.carrier), number(inputs.carrier)] : limit.from === "band" ? [number(inputs.band_start), number(inputs.band_stop)] : [0, 0];
+    const above = { from: high + from, to: high + to, y: level, y2: last };
+    // `carrier` and `band` count both ways, mirrored
+    const pieces = limit.from === "carrier" || limit.from === "band" ? [{ from: low - to, to: low - from, y: last, y2: level }, above] : [above];
+    return pieces.flatMap((piece) => {
+      const start = Math.max(piece.from, plan.start ?? 0);
+      const stop = Math.min(piece.to, plan.stop ?? Infinity);
+      const at = (x: number): number => piece.y + ((piece.y2 - piece.y) * (x - piece.from)) / (piece.to - piece.from);
+      return stop > start ? [{ from: start, to: stop, y: at(start), y2: at(stop), step: "", state: null }] : [];
+    });
+  });
+}
+
 /** What the strip shows before a start: the plan's steps, waiting or off. */
 export function plannedRun(plan: RunPlan): RunStatus {
   const edge = (value: Edge | undefined): string => (value === undefined ? "" : typeof value === "number" ? hzText(value) : valueWords(value));
@@ -303,7 +327,7 @@ export function plannedRun(plan: RunPlan): RunStatus {
       used: {},
       warnings: [],
     })),
-    limits: [],
+    limits: plannedLimits(plan),
     emissions: [],
     warnings: [],
   };
@@ -316,11 +340,11 @@ export function chosenSteps(plan: RunPlan): string[] | undefined {
   return plan.off.length === 0 ? undefined : plan.profile.steps.map((step) => step.id).filter((id) => !plan.off.includes(id));
 }
 
-/** `run.start`'s params; an empty input takes its default, one without and an empty window end are not sent. */
+/** `run.start`'s params; an empty input or window end is not sent. */
 export const startParams = (stream: string, plan: RunPlan): Record<string, unknown> => ({
   stream,
   profile: plan.profile,
-  inputs: { ...Object.fromEntries(plan.profile.inputs.filter((field) => field.default !== undefined).map((field) => [field.id, field.default])), ...plan.inputs },
+  inputs: plan.inputs,
   steps: chosenSteps(plan),
   start: plan.start,
   stop: plan.stop,
@@ -519,6 +543,22 @@ export function customProfile(span: Window): Profile {
     steps: [{ id: "s1", action: "sweep", start: span.start, stop: span.stop, from: "zero", conditions: { detector: "peak", trace_mode: "max_hold", sweeps: 10 } }],
   };
 }
+
+/** The profiles of a standard's version, the newest version without one; of those the test by name, else the first. */
+export function pickProfile(profiles: Profile[], standard: string, version?: string, test?: string): Profile | undefined {
+  const own = profiles.filter((profile) => profile.standard === standard);
+  const tests = own.filter((profile) => profile.version === (version ?? own[0]?.version));
+  return tests.find((profile) => profile.test === test) ?? tests[0];
+}
+
+/** The next start with another profile: what was typed stays where the new one asks for it, all steps are on. */
+export function withProfile(plan: RunPlan | null, profile: Profile): RunPlan {
+  const asked = new Set(profile.inputs.map((field) => field.id));
+  return { profile, inputs: Object.fromEntries(Object.entries(plan?.inputs ?? {}).filter(([id]) => asked.has(id))), start: plan?.start, stop: plan?.stop, off: [] };
+}
+
+/** To edit: it is no standard's any more; the sources stay. */
+export const customCopy = (profile: Profile): Profile => ({ ...profile, id: "", standard: "", version: "", test: "Custom" });
 
 export const profileText = (profile: Profile): string => `${JSON.stringify(profile, null, 2)}\n`;
 

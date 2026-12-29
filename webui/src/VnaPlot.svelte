@@ -5,7 +5,7 @@
   import { axisSetting, drawClipSigns, holdRange, levelRange, niceRange, withAxis, type Range } from "./lib/axis";
   import uPlot from "uplot";
   import "uplot/dist/uPlot.min.css";
-  import { axisScale, axisStyle, axisTitle, axisValues, cssColor, drawFailing, drawingPicture, failingPoints, isLeftOut, isStale, pixelRatio, plot_font, plotProvenance, scaleFrequency, tickTexts, type Failing, frameStep } from "./lib/plot";
+  import { axisScale, axisStyle, axisTitle, axisValues, cssColor, drawFailing, drawingPicture, failingPoints, isLeftOut, isStale, limitColor, limitStroke, pixelRatio, plot_font, plotProvenance, scaleFrequency, tickTexts, type Failing, type LimitPiece, frameStep } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
   import { channelText, memoryTrace, type ViewPicture } from "./lib/picture";
   import { aspectOf, plotPicture, type EdgeName } from "./lib/picture_plot";
@@ -13,7 +13,7 @@
   import PlotMenu from "./PlotMenu.svelte";
   import ReadoutCorner from "./ReadoutCorner.svelte";
   import ZoomButtons from "./ZoomButtons.svelte";
-  import { cornerRows, failingOf, frameX, measureOfFrame, placeMarker, plotX, sampleLimitLine, speed_of_light, timeDomainNotice, worstLimit, type MeasureHeader, type Readout, type TimeDomainReadout } from "./lib/measure";
+  import { cornerRows, failingOf, frameX, limitPieces, measureOfFrame, placeMarker, plotX, sampleLimitLine, speed_of_light, timeDomainNotice, worstLimit, type MeasureHeader, type Readout, type TimeDomainReadout } from "./lib/measure";
   import { writableParameter } from "./lib/rendered";
   import { measureOf } from "./lib/measure.svelte";
   import { levelsOfChannel } from "./lib/menu";
@@ -105,7 +105,7 @@
   const timeNotice = $derived(format === "time" ? timeDomainNotice(measureOfFrame(frame)) : { reason: "", warnings: [] });
   let showProvenance = $state(false);
   let markerPoints: { id: string; x: number }[] = [];
-  let limitArt: { id: string; values: number[]; color: string; failing?: Failing }[] = [];
+  let limitArt: { id: string; values: number[]; pieces: LimitPiece[]; failing?: Failing }[] = [];
   let rippleArt: { id: string; label: string; bands: { from: number; to: number; passed: boolean | null }[] }[] = [];
   let gateArt: GateArt | null = null;
   let faultArt: FaultArt[] = [];
@@ -437,7 +437,7 @@
         ? []
         : [
             ...drawn.map((line) => ({ name: line.name, color: cssColor(colorOf(line), "#0057b8"), values: line.values })),
-            ...limitArt.map((line) => ({ name: line.id, color: line.color, values: line.values })),
+            ...limitArt.map((line) => ({ name: line.id, color: limitColor(null), values: line.values })),
           ];
     const names = shown.map((id) => id.toUpperCase()).join(", ");
     const traces = measure.of(streamId).traces;
@@ -662,7 +662,7 @@
         id: line.id,
         failing: failingOf(entry, xUnit),
         values: format === "delay" ? values.map((value) => value * 1e9) : values,
-        color: entry?.passed === true ? "#2f9e44" : entry?.passed === false ? "#e03131" : "#5a6068",
+        pieces: limitPieces(line, entry, xUnit),
       });
     }
     return out;
@@ -786,9 +786,9 @@
       }
     }
     ctx.setLineDash([4 * ratio, 4 * ratio]);
-    ctx.lineWidth = drawingPicture() ? ratio : 1;
+    ctx.lineWidth = 2 * ratio;
     for (const line of limitArt) {
-      ctx.strokeStyle = line.color;
+      ctx.strokeStyle = limitStroke(u, line.pieces);
       ctx.beginPath();
       let open = false;
       for (let index = 0; index < line.values.length && index < xValues.length; ++index) {

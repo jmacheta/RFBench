@@ -6,7 +6,7 @@
 
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { measurementOf, rowTexts, valueText, type Measurement, type MeasurementMethod, type ResultRow } from "../src/lib/measurement";
-import { card, openGroup, OwnServer, writeSettings } from "./helpers";
+import { card, openGroup, OwnServer, writeSettings, limitColorsAt } from "./helpers";
 
 const analyzer = "sim:analyzer";
 const vna = "sim:vna?speed=5";
@@ -324,6 +324,16 @@ export function measurementSpec(part: Row["part"], port: number): void {
         await page.waitForTimeout(1500); // the last written field has reached the frames
 
         expect.soft(await watched(page, watch_ms), `${id} holds still`).toEqual([]);
+
+        const pieces = held.last!.measure!.measurement!.art.limits ?? [];
+        if (pieces.length > 0) {
+          const plot = page.locator("section.tile .plot-canvas").first();
+          await expect.soft(plot, `${id}: the pieces' colours`).toHaveAttribute("data-limit-states", pieces.map((piece) => piece.state ?? "none").join());
+          const drawn = ((await plot.getAttribute("data-segments")) ?? "").split(";").map((part) => part.split(",").map(Number));
+          for (const [index, [x1, y1, x2, y2]] of drawn.entries()) {
+            expect.soft(await limitColorsAt(plot, { x: (x1 + x2) / 2, y: (y1 + y2) / 2 }), `${id}, piece ${index}`).toContain(pieces[index].state ?? "none");
+          }
+        }
 
         for (const [at, width] of widths.entries()) {
           await page.setViewportSize({ width, height: 1080 });

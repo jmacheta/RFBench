@@ -1,15 +1,18 @@
 import { describe, expect, it } from "vitest";
 import frameFixture from "./fixtures/run_frame.json";
 import profileFixture from "./fixtures/run_profile.json";
+import profilesFixture from "./fixtures/run_profiles.json";
 import protocolFixture from "./fixtures/run_protocol.json";
 import statusFixture from "./fixtures/run_status.json";
 import type { DecodedFrame } from "./protocol";
 import {
   continueSteps,
+  customCopy,
   customProfile,
   headline,
   limitRows,
   parseProfile,
+  pickProfile,
   plannedRun,
   profileText,
   repeatSteps,
@@ -27,6 +30,7 @@ import {
   stepSpan,
   stepText,
   verdictText,
+  withProfile,
   type Profile,
   type ProfileStep,
   type RunPlan,
@@ -77,7 +81,7 @@ describe("the strip", () => {
     const planned = plannedRun(plan);
     expect(headline(planned)).toBe("Custom · 4 steps");
     expect(planned.steps.map((step) => [step.name, step.state])).toEqual([["Carrier", "waiting"], ["Near", "waiting"], ["30–80 MHz", "off"], ["150–350 MHz", "waiting"], ["Final", "waiting"]]);
-    expect(startParams("spectrum", plan)).toEqual({ stream: "spectrum", profile, inputs: { carrier: 1e8, width: 2e5 }, steps: ["power", "near", "high", "final"], start: undefined, stop: undefined });
+    expect(startParams("spectrum", plan)).toEqual({ stream: "spectrum", profile, inputs: { carrier: 1e8 }, steps: ["power", "near", "high", "final"], start: undefined, stop: undefined });
     expect(startParams("spectrum", { ...plan, off: [] }).steps).toBeUndefined();
     expect(continueSteps(stopped, [])).toBeUndefined();
     expect(continueSteps(stopped, ["high"])).toEqual(["final"]);
@@ -85,21 +89,40 @@ describe("the strip", () => {
   });
 });
 
-it("sends an input's default when the field is empty", () => {
+it("sends only what was typed: the server has the defaults", () => {
+  const inputs: Profile["inputs"] = [{ id: "width", label: "Width", kind: "number", default: 2e5 }];
+  const plan: RunPlan = { profile: { ...customProfile({ start: 0, stop: 1 }), inputs }, inputs: {}, off: [] };
+  expect(startParams("spectrum", plan).inputs).toEqual({});
+});
+
+it("draws the planned limit line grey from what the plan alone says", () => {
   const inputs: Profile["inputs"] = [
-    { id: "carrier", label: "Carrier", kind: "number", default: 1e8 },
-    { id: "width", label: "Width", kind: "number", default: 2e5 },
-    { id: "band_start", label: "Band start", kind: "number" },
+    { id: "carrier", label: "Carrier", kind: "number" },
+    { id: "width", label: "Width", kind: "number", default: 1e5 },
   ];
-  const plan: RunPlan = { profile: { ...customProfile({ start: 0, stop: 1 }), inputs }, inputs: { width: 5e4 }, off: [] };
-  expect(startParams("spectrum", plan).inputs).toEqual({ carrier: 1e8, width: 5e4 });
+  const limits: Profile["limits"] = [
+    { start: 1e6, stop: 3e6, from: "zero", level: -36, unit: "dBm" },
+    { start: { widths: 1, at_least: 2e5 }, stop: { widths: 5 }, from: "carrier", level: -20, level_stop: -30, unit: "dBm" },
+    { start: 0, stop: 1e6, level: -40, unit: "dBc" },
+  ];
+  const profile: Profile = { ...customProfile({ start: 0, stop: 1 }), inputs, limits };
+  const piece = (from: number, to: number, y: number, y2: number) => ({ from, to, y, y2, step: "", state: null });
+  expect(plannedRun({ profile, inputs: { carrier: 1e7 }, off: [] }).limits).toEqual([
+    piece(1e6, 3e6, -36, -36),
+    piece(9.5e6, 9.8e6, -30, -20),
+    piece(10.2e6, 10.5e6, -20, -30),
+  ]);
+  // clipped to the overall range, the level follows the slope; no carrier, no windows around it
+  expect(plannedRun({ profile, inputs: { carrier: 1e7 }, off: [], start: 2e6, stop: 9.65e6 }).limits).toEqual([piece(2e6, 3e6, -36, -36), piece(9.5e6, 9.65e6, -30, -25)]);
+  expect(plannedRun({ profile, inputs: {}, off: [] }).limits).toEqual([piece(1e6, 3e6, -36, -36)]);
 });
 
 describe("the result plot", () => {
   it("holds the limit line, the running window and the emissions", () => {
     const art = runArt(running);
     expect(art.segments).toHaveLength(4);
-    expect(art.segments![0]).toEqual({ from: 98e6, to: 99.5e6, y: -90, y2: -80 });
+    expect(art.segments![0]).toEqual({ from: 98e6, to: 99.5e6, y: -90, y2: -80, state: "close" });
+    expect(art.segments!.map((segment) => segment.state)).toEqual(["close", "close", "pass", "fail"]);
     expect(art.segments![3].label).toBe("Limit");
     expect(art.bands).toEqual([{ from: 150e6, to: 350e6 }]);
     expect(runArt(stopped).bands).toEqual([]);
@@ -188,4 +211,39 @@ it("writes the run as CSV", () => {
   expect(lines).toContain("# warning=150–350 MHz: noise less than 12 dB below the limit");
   expect(lines).toContain("150–350 MHz,running,,-8,200000000,-28,-36,-8,prescan,2");
   expect(lines).toContain("Near,measured,PASS,16,,,,,,");
+});
+
+describe("the profiles of the standards", () => {
+  const profiles = profilesFixture.profiles as unknown as Profile[];
+
+  it("picks the newest version and keeps the test's name across versions", () => {
+    expect(pickProfile(profiles, "EN 300 220-2")).toMatchObject({ version: "V3.3.1 (2025-03)", test: "Spurious, transmit" });
+    expect(pickProfile(profiles, "EN 300 220-2", "V3.1.1 (2017-02)", "Band edge")).toMatchObject({ version: "V3.1.1 (2017-02)", test: "Band edge" });
+    // a test the version does not have
+    expect(pickProfile(profiles, "EN 300 220-2", "V3.3.1 (2025-03)", "Adjacent channel power, OCW below 20 kHz")?.test).toBe("Spurious, transmit");
+    expect(pickProfile(profiles, "none")).toBeUndefined();
+  });
+
+  it("keeps what was typed for the inputs the next profile asks for", () => {
+    const transmit = pickProfile(profiles, "EN 300 220-2")!;
+    const plan = { profile: transmit, inputs: { carrier: 1e8, width: 2e5 }, off: ["9k"], start: 1e6 };
+    const receive = pickProfile(profiles, "EN 300 220-2", undefined, "Spurious, receive")!;
+    expect(withProfile(plan, receive)).toEqual({ profile: receive, inputs: {}, off: [], start: 1e6, stop: undefined });
+    expect(withProfile(plan, transmit).inputs).toEqual({ carrier: 1e8, width: 2e5 });
+  });
+
+  it("copies to Custom with its steps, limits and sources", () => {
+    const copy = customCopy(pickProfile(profiles, "EN 300 220-2")!);
+    expect(plannedRun({ profile: copy, inputs: {}, off: [] }).title).toBe("Custom");
+    expect([copy.standard, copy.version, copy.limits[0].source, copy.steps[0].source]).toEqual(["", "", "Table 5", "Tables 27, 28"]);
+  });
+
+  // every shipped profile is shown by the strip and the tables, and its tables give it back unchanged
+  it.each(profiles)("$standard $version $test", (profile) => {
+    const planned = plannedRun({ profile, inputs: { carrier: 868e6, width: 25e3, band_start: 863e6, band_stop: 870e6 }, off: [] });
+    expect(planned.title).toBe(`${profile.standard} ${profile.version} ${profile.test}`);
+    expect(JSON.stringify([planned.steps.map((step) => step.name), planned.limits, stepRows(profile.steps), limitRows(profile.limits)])).not.toMatch(/NaN|undefined|\[object/);
+    expect(rowSteps(stepRows(profile.steps))).toEqual(profile.steps);
+    expect(rowLimits(limitRows(profile.limits))).toEqual(profile.limits);
+  });
 });

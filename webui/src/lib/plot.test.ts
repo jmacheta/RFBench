@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { axisScale, failingPoints, axisValues, scaleFrequency, defaultLevelAxis, drawFailing, tickTexts, frameToPlotData, isStale, levelAxis, logSplits, tablePoints, plotProvenance, stableLevelAxis, type PlotData } from "./plot";
+import type uPlot from "uplot";
+import { describe, expect, it, vi } from "vitest";
+import { axisScale, failingPoints, axisValues, scaleFrequency, defaultLevelAxis, drawFailing, limitColor, limitStroke, tickTexts, frameToPlotData, isStale, levelAxis, logSplits, tablePoints, plotProvenance, stableLevelAxis, type PlotData } from "./plot";
 import type { DecodedFrame } from "./protocol";
 import type { SchemaJson } from "./panel";
 
@@ -267,6 +268,29 @@ describe("the edges of the plot's numbers", () => {
     expect(defaultLevelAxis(data("V", 2, 2))).not.toBeNull(); // one value is a range too
   });
 
+  it("strokes a limit line in pieces of their state, only those in view", () => {
+    vi.stubGlobal("document", { documentElement: {} });
+    vi.stubGlobal("getComputedStyle", () => ({ getPropertyValue: (name: string) => name }));
+    const stops: [number, string][] = [];
+    const u = {
+      scales: { x: { min: 100, max: 200 } },
+      bbox: { left: 10, width: 1000 },
+      valToPos: (x: number) => 10 + (x - 100) * 10,
+      ctx: { createLinearGradient: () => ({ addColorStop: (at: number, color: string) => stops.push([at, color]) }) },
+    } as unknown as uPlot;
+    limitStroke(u, [
+      { from: 0, to: 50, state: "fail" },
+      { from: 50, to: 150, state: "pass" },
+      { from: 150, to: 150, state: "fail" },
+      { from: 150, to: 300, state: "close" },
+      { from: 300, to: 400 },
+    ]);
+    expect(stops).toEqual([[0, "--limit-pass"], [0.5, "--limit-pass"], [0.5, "--limit-close"], [1, "--limit-close"]]);
+    expect(limitStroke(u, [])).toBe("--limit-none");
+    expect([limitColor("fail"), limitColor(null), limitColor(undefined)]).toEqual(["--limit-fail", "--limit-none", "--limit-none"]);
+    vi.unstubAllGlobals();
+  });
+
   it("takes the failing run nearest to a range between two points, and paints the runs and the worst point", () => {
     const failing = failingPoints([0, 10, 20], [1, 1, 1], { ranges: [[11, 13]], worst: null });
     expect(failing).toEqual({ runs: [[1]], worst: null });
@@ -274,6 +298,8 @@ describe("the edges of the plot's numbers", () => {
     const ctx = new Proxy({} as Record<string, unknown>, {
       get: (target, name: string) => target[name] ?? ((...args: unknown[]) => drawn.push(`${name} ${args.join(" ")}`)),
     }) as unknown as CanvasRenderingContext2D;
+    vi.stubGlobal("document", { documentElement: {} });
+    vi.stubGlobal("getComputedStyle", () => ({ getPropertyValue: () => "" }));
     drawFailing(ctx, (index) => [index * 100, 50], { runs: [[], [0, 1]], worst: 2 }, 2);
     expect(drawn).toEqual([
       "save ",
@@ -291,6 +317,7 @@ describe("the edges of the plot's numbers", () => {
       "fill ",
       "restore ",
     ]);
+    vi.unstubAllGlobals();
   });
 });
 
@@ -300,6 +327,7 @@ describe("logSplits", () => {
     expect(logSplits(0.15, 30, 10)).toEqual([0.2, 0.5, 1, 2, 5, 10, 20]);
     expect(logSplits(0.15, 30, 4)).toEqual([1, 10]);
     expect(logSplits(1.1, 1.9, 10)).toEqual([]);
+    expect(logSplits(9e3, 6e9, 5)).toEqual([1e4, 1e6, 1e8]);
   });
 });
 

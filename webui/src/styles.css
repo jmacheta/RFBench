@@ -29,6 +29,11 @@
   --danger: #b3261e;
   --warn: #8a5a00;
   --ok: #1d7a34;
+  /* limit lines by state: apart from the trace colours, 3:1 on the plot */
+  --limit-pass: #00875a;
+  --limit-close: #b37400;
+  --limit-fail: #e0201b;
+  --limit-none: #767d89;
   --key-active-bg: var(--accent);
   --key-active-text: var(--on-accent);
 
@@ -80,6 +85,10 @@
   --danger: #ff8a80;
   --warn: #e8b84b;
   --ok: #6fd08c;
+  --limit-pass: #2fbf71;
+  --limit-close: #ffc400;
+  --limit-fail: #ff3b30;
+  --limit-none: #8a919c;
   --shadow: 0 4px 16px rgb(0 0 0 / 0.6);
   --uplot-grid: #282c33;
   --uplot-axis: #a4abb5;
