@@ -17,13 +17,13 @@ namespace rfbench::server {
 
 // A device with an IQ stream, a center it can tune and its rate.
 struct LevelReceiver {
-  std::string stream;                   // the IQ stream
-  std::string tune;                     // the writable center frequency
-  std::string span;                     // the writable span, "" without one
-  std::string center;                   // tagged iq.center
-  std::string rate;                     // tagged iq.sample_rate; "" when the level is read off a swept trace
-  std::vector<device::Parameter> gains; // the writable gain elements, or the one gain
-  std::string overall;                  // the whole gain beside elements, else ""
+  std::string stream;                      // the IQ stream
+  std::string tune;                        // the writable center frequency
+  std::string span;                        // the writable span, "" without one
+  std::string center;                      // tagged iq.center
+  std::string rate;                        // tagged iq.sample_rate; "" when the level is read off a swept trace
+  std::vector<device::Parameter> gains;    // the writable gain elements, or the one gain
+  std::string overall;                     // the whole gain beside elements, else ""
   std::optional<device::Parameter> select; // which receiver is in use, of a device with several
   std::string antenna;                     // "" without
 

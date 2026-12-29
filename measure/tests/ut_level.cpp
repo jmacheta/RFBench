@@ -77,7 +77,8 @@ device::Schema tagged() {
   device::Parameter select;
   select.id = "receiver";
   select.tag = "iq.receiver";
-  select.choices = {{.id = "rx1", .label = "", .tag_value = ""}, {.id = "rx2", .label = "", .tag_value = ""}, {.id = "both", .label = "", .tag_value = "both"}};
+  select.choices = {
+      {.id = "rx1", .label = "", .tag_value = ""}, {.id = "rx2", .label = "", .tag_value = ""}, {.id = "both", .label = "", .tag_value = "both"}};
   schema.parameters.push_back(select);
   for(auto const *id : {"antenna", "rx[2].antenna"}) {
     device::Parameter antenna;

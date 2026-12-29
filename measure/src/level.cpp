@@ -52,9 +52,8 @@ std::string hz_text(double at_hz) { return std::format("{:.4g} MHz", at_hz / 1e6
 
 LevelCurve const *curve_of(device::Frame const &frame, device::Schema const &schema, std::string_view channel, LevelCalibration const &calibration) {
   auto const [receiver, prefix] = input_of(frame, schema, channel);
-  auto const port = std::ranges::find_if(schema.parameters, [&](device::Parameter const &one) {
-    return one.tag == "iq.antenna" && device::receiver_prefix(one.id) == prefix;
-  });
+  auto const port = std::ranges::find_if(
+      schema.parameters, [&](device::Parameter const &one) { return one.tag == "iq.antenna" && device::receiver_prefix(one.id) == prefix; });
   std::string const antenna = port == schema.parameters.end() ? std::string{} : text_of(frame, port->id);
   auto const curve =
       std::ranges::find_if(calibration.curves, [&](LevelCurve const &one) { return one.receiver == receiver && one.antenna == antenna; });
@@ -62,8 +61,8 @@ LevelCurve const *curve_of(device::Frame const &frame, device::Schema const &sch
 }
 
 // Or says why it stays in dBFS.
-LevelChannel correct_channel(device::Channel &channel, device::Frame const &frame, device::Schema const &schema,
-                             std::vector<double> const &coords, LevelCalibration const &calibration) {
+LevelChannel correct_channel(device::Channel &channel, device::Frame const &frame, device::Schema const &schema, std::vector<double> const &coords,
+                             LevelCalibration const &calibration) {
   LevelChannel out{.id = channel.id, .covered = false, .why = {}, .offset_db = 0};
   auto &values = std::get<std::vector<float>>(channel.data);
   std::string const prefix = input_of(frame, schema, channel.id).second;
