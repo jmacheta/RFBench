@@ -49,7 +49,7 @@ An option that is not in the table, a `speed` that is not above 0, an `rx_channe
 | `ref_level` | real, the level unit | | rw | no | `spectrum.ref_level` |
 | `display.range` | real, dB | 10–200 | rw | no | `spectrum.display_range` |
 | `tone.frequency`, `tone.level` | real, Hz; real, dBm | frequency 0–6 GHz | rw | no | |
-| `tone.harmonics` | real, dBc of the 2nd, each further one 10 dB lower, to the 5th | −200 (off) – 0 | rw | no | |
+| `tone.harmonics` | real, dBc: the 2nd to the 5th harmonic | −200 (off) – 0 | rw | no | |
 | `spur.frequency`, `spur.level` | real, Hz; real, dBm | level −200 (off) – 0 | rw | no | |
 | `tone.pulse.duty`, `tone.pulse.period` | real, % and s | 1–100 %, 100 is unmodulated; 1 µs–10 s | rw | no | |
 | `noise_floor` | real, dBm | | r | no | |
