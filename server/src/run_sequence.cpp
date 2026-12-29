@@ -541,6 +541,9 @@ private:
     std::optional<bool> fits;
     if(step.inside == "width") {
       fits = found->to - found->from <= inputs.width.value_or(0);
+    } else if(step.inside == "channel") {
+      double const half = inputs.width.value_or(0) / 2;
+      fits = found->from >= inputs.carrier.value_or(0) - half && found->to <= inputs.carrier.value_or(0) + half;
     } else if(step.inside == "band") {
       fits = found->from >= inputs.band_start.value_or(0) && found->to <= inputs.band_stop.value_or(0);
     }

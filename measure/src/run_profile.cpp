@@ -260,8 +260,8 @@ std::expected<void, std::string> action_fields_in(Json const &object, ProfileSte
   if(!within || !on_above || !percent) {
     return std::unexpected(first_error(within, on_above, percent));
   }
-  if(!inside || (!inside->empty() && *inside != "width" && *inside != "band")) {
-    return std::unexpected(name + "inside is not width or band");
+  if(!inside || (!inside->empty() && *inside != "width" && *inside != "channel" && *inside != "band")) {
+    return std::unexpected(name + "inside is not width, channel or band");
   }
   out.within = within->value_or(out.within);
   out.on_above = *on_above;
@@ -343,10 +343,12 @@ std::expected<std::vector<InputRange>, std::string> ranges_in(Json const &profil
     }
     auto const least = number_in(one, "min", "input " + *id + ": ", any);
     auto const most = number_in(one, "max", "input " + *id + ": ", any);
-    if(!least || !most) {
-      return std::unexpected(first_error(least, most));
+    auto const above = number_in(one, "above", "input " + *id + ": ", any);
+    auto const below = number_in(one, "below", "input " + *id + ": ", any);
+    if(!least || !most || !above || !below) {
+      return std::unexpected(first_error(least, most, above, below));
     }
-    out.push_back({.id = *id, .min = *least, .max = *most});
+    out.push_back({.id = *id, .min = *least, .max = *most, .above = *above, .below = *below});
   }
   return out;
 }
@@ -415,6 +417,12 @@ std::optional<std::string> outside_range(Profile const &profile, Json const &inp
     if(range.max && value->get<double>() > *range.max) {
       return std::format("inputs: {} is above {:g}", range.id, *range.max);
     }
+    if(range.above && value->get<double>() <= *range.above) {
+      return std::format("inputs: {} is not above {:g}", range.id, *range.above);
+    }
+    if(range.below && value->get<double>() >= *range.below) {
+      return std::format("inputs: {} is not below {:g}", range.id, *range.below);
+    }
   }
   return std::nullopt;
 }
@@ -447,8 +455,10 @@ std::optional<std::string> missing_input(Profile const &profile, RunInputs const
       edge(step.exclude->beyond);
     }
     if(!step.inside.empty()) {
-      from.insert(step.inside == "band" ? "band" : "zero");
-      widths = widths || step.inside == "width";
+      if(step.inside != "width") {
+        from.insert(step.inside == "band" ? "band" : "carrier");
+      }
+      widths = widths || step.inside != "band";
     }
   }
   if(from.contains("carrier") && !inputs.carrier) {

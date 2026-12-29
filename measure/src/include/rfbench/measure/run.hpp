@@ -74,7 +74,7 @@ struct ProfileStep {
   double within = 6;                             // remeasure: dB below the limit from which an emission is measured again
   std::optional<double> on_above = std::nullopt; // remeasure: dB from the maximum of the part of a zero span that counts
   double percent = 99;                           // obw: of the power
-  std::string inside = {};                       // obw: "width" or "band" the result must fit in; "": no verdict
+  std::string inside = {};                       // obw: "width", "channel" (about the carrier) or "band" the result must fit in; "": no verdict
   std::optional<Exclusion> exclude = std::nullopt;
   Conditions conditions = {};
 };
@@ -84,6 +84,8 @@ struct InputRange {
   std::string id;
   std::optional<double> min = std::nullopt;
   std::optional<double> max = std::nullopt;
+  std::optional<double> above = std::nullopt; // exclusive bounds
+  std::optional<double> below = std::nullopt;
 };
 
 struct Profile {
