@@ -346,6 +346,28 @@ Json slow_profile() {
                  Json::array({flat_limit(30e6, 1e9, -60)}));
 }
 
+TEST_F(MeasurementRun, EverySweepOfTheDeviceCounts) {
+  open();
+  ClientId const who = hello();
+  manager->request(who, request(++next_id, "device.watch", {{"device", device}, {"streams", {{"spectrum", "all"}, {"spectrum.run", "none"}}}}));
+  auto const run = this->run(slow_profile());
+  ASSERT_EQ(run["state"], "done") << run.dump();
+  int swept = 0;
+  for(bool restored = false; !restored;) {
+    auto const message = next_message(*manager, who, std::chrono::seconds(5));
+    ASSERT_TRUE(message.has_value());
+    if(message->frame == nullptr) {
+      continue;
+    }
+    auto const header = frame_header(message->frame);
+    bool const second = header["x"]["start"] == 250e6 && header["x"]["stop"] == 350e6;
+    swept += static_cast<int>(second);
+    restored = swept > 0 && !second;
+  }
+  EXPECT_GE(swept, 10);
+  EXPECT_LE(swept, 14); // twice as many when each sweep is followed by a lost one
+}
+
 TEST_F(MeasurementRun, StopKeepsWhatWasMeasuredAndContinueMeasuresTheRest) {
   open("speed=1");
   write(Json::array({Json::array({"ref_level", -10.0}), Json::array({"sweep_time.auto", false}), Json::array({"sweep_time", 0.05})}));

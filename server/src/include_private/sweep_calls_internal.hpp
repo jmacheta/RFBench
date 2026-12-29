@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
@@ -167,8 +168,33 @@ protected:
     return set({{sweeper.stop, Value{stop}}, {sweeper.start, Value{start}}}, restoring);
   }
 
+  // As the device last told them; a read would wait for the sweep under way.
+  Result<Values> last_told(std::vector<device::Id> const &ids) {
+    Values out;
+    std::vector<device::Id> unknown;
+    {
+      device::Lock const lock{manager.mutex};
+      for(auto const &id : ids) {
+        if(auto const *const value = device::find_value(entry->cache.values, id); value != nullptr) {
+          out.emplace_back(id, *value);
+        } else {
+          unknown.push_back(id);
+        }
+      }
+    }
+    if(unknown.empty()) {
+      return out;
+    }
+    auto more = read(entry, std::move(unknown));
+    if(more) {
+      std::ranges::move(*more, std::back_inserter(out));
+      return out;
+    }
+    return more;
+  }
+
   Result<std::optional<double>> number(device::Id const &id) {
-    auto const values = read(entry, {id});
+    auto const values = last_told({id});
     if(!values) {
       return std::unexpected(values.error());
     }
@@ -182,6 +208,7 @@ protected:
 
   // With the settings written last.
   Result<std::shared_ptr<device::Frame const>> take_sweep() {
+    double seconds = 0;
     device::Id sweep_time;
     {
       device::Lock const lock{manager.mutex};
@@ -189,17 +216,12 @@ protected:
         sweep_time = found->id;
       }
     }
-    double seconds = 0;
     if(!sweep_time.empty()) {
       auto const value = number(sweep_time);
       if(!value) {
         return std::unexpected(value.error());
       }
       seconds = value->value_or(0);
-    }
-    {
-      device::Lock const lock{run->mutex};
-      run->frames.clear();
     }
     // A device averages or holds over several sweeps: four times one, and the time a call may take.
     auto const patience = call_timeout + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(4 * seconds));

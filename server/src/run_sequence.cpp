@@ -260,7 +260,7 @@ private:
     for(auto const &[field, id] : wanted) {
       ids.push_back(id);
     }
-    auto const values = read(entry, ids);
+    auto const values = last_told(ids);
     if(!values) {
       return std::unexpected(values.error());
     }
