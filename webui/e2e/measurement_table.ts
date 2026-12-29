@@ -155,7 +155,7 @@ function watched(page: Page, ms: number): Promise<string[]> {
   return page.evaluate(
     ([selector, ms]) =>
       new Promise<string[]>((resolve) => {
-        const inside = [".pgrid > *", ".mrow", ".mrow > *", ".mrow .end > *"];
+        const inside = [".pgrid > *", ".measured", ".measured > *", ".measured .end > *"];
         const all = [...(selector as string).split(", ").flatMap((root) => inside.map((part) => `${root} ${part}`)), '[data-testid="readout-corner"] .r > *'].join();
         const cells = (): { key: string; kind: string; box: string }[] =>
           [...document.querySelectorAll(all)].map((el) => {
@@ -217,7 +217,7 @@ function layoutFaults(page: Page): Promise<string[]> {
         }
       }
     }
-    const grids: [string, string][] = [[".pgrid", ":scope > *"], [".results", ".mrow > span:not(.end), .mrow .end > *"], [".rocorner", ".r > *"]];
+    const grids: [string, string][] = [[".pgrid", ":scope > *"], [".results", ".measured > span:not(.end), .measured .end > *"], [".rocorner", ".r > *"]];
     for (const [grid, cell] of grids) {
       for (const container of document.querySelectorAll(`${grid}`)) {
         const cells = [...container.querySelectorAll(cell)].map((el) => [el, el.getBoundingClientRect()] as const).filter(([, box]) => box.width > 0);

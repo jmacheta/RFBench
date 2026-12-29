@@ -160,7 +160,7 @@
 
 {#snippet line(label: string, x: string, value: string, limit: string, margin: string, verdict: string, twoLines: boolean, id: string)}
   {@const plain = x === "" && value.length <= value_width}
-  <div class="mrow" class:plain data-testid={id === "" ? "measurement-headline" : "measurement-row"} data-row={id}>
+  <div class="measured" class:plain data-testid={id === "" ? "measurement-headline" : "measurement-row"} data-row={id}>
     <span class="what">{label}</span>
     <span class="x" class:none={x === ""}>{x}</span>
     <span class="val" class:wide={x === ""} data-testid={id === "" ? "measurement-value" : "row-value"}>{value}</span>
@@ -266,7 +266,7 @@
     font-variant-numeric: tabular-nums;
   }
   /* Fixed tracks: digits change and nothing moves. */
-  .mrow {
+  .measured {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 13ch 16ch;
     column-gap: 0.4rem;
