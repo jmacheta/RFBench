@@ -1,11 +1,12 @@
 # The release archive: `cpack -C Release` in the build directory, or `cmake --install <build> --config Release --component rfbench`.
-# rfb finds plugins/, webui/ and rfb-plugin-host beside itself, so the archive runs from any directory.
+# rfb finds plugins/, webui/, profiles/ and rfb-plugin-host beside itself, so the archive runs from any directory.
 if (NOT PROJECT_IS_TOP_LEVEL)
   return()
 endif ()
 
 install(TARGETS rfb rfb-plugin-host RUNTIME DESTINATION . COMPONENT rfbench)
 install(DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIG>/webui/" DESTINATION webui COMPONENT rfbench)
+install(DIRECTORY server/profiles DESTINATION . COMPONENT rfbench)
 install(FILES doc/running.md DESTINATION . COMPONENT rfbench RENAME README.md)
 install(FILES LICENSE.txt DESTINATION . COMPONENT rfbench)
 

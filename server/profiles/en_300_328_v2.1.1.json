@@ -1,0 +1,46 @@
+[
+ {"id": "EN 300 328 V2.1.1 (2016-11) Spurious, transmit", "standard": "EN 300 328", "version": "V2.1.1 (2016-11)", "test": "Spurious, transmit",
+  "inputs": [
+    {"id": "band_start", "label": "Band start", "kind": "number", "unit": "Hz", "default": 2400000000},
+    {"id": "band_stop", "label": "Band stop", "kind": "number", "unit": "Hz", "default": 2483500000},
+    {"id": "width", "label": "Channel width", "kind": "number", "unit": "Hz", "min": 100}],
+  "limits": [
+    {"start": 30000000, "stop": 1000000000, "from": "zero", "level": -36, "unit": "dBm", "bandwidth": 100000, "source": "Tables 4, 12"},
+    {"start": 47000000, "stop": 74000000, "from": "zero", "level": -54, "unit": "dBm", "bandwidth": 100000, "source": "Tables 4, 12"},
+    {"start": 87500000, "stop": 118000000, "from": "zero", "level": -54, "unit": "dBm", "bandwidth": 100000, "source": "Tables 4, 12"},
+    {"start": 174000000, "stop": 230000000, "from": "zero", "level": -54, "unit": "dBm", "bandwidth": 100000, "source": "Tables 4, 12"},
+    {"start": 470000000, "stop": 862000000, "from": "zero", "level": -54, "unit": "dBm", "bandwidth": 100000, "source": "Tables 4, 12"},
+    {"start": 1000000000, "stop": 12750000000, "from": "zero", "level": -30, "unit": "dBm", "bandwidth": 1000000, "source": "Tables 4, 12"}],
+  "steps": [
+    {"id": "30M", "action": "sweep", "start": 30000000, "stop": 1000000000, "from": "zero", "exclude": {"from": "band", "widths": 2, "at_least": 2000000}, "conditions": {"rbw": 100000, "vbw_ratio": 3, "detector": "peak", "trace_mode": "max_hold", "sweeps": 10}, "source": "§5.4.9.2.1.2"},
+    {"id": "1G", "action": "sweep", "start": 1000000000, "stop": 12750000000, "from": "zero", "exclude": {"from": "band", "widths": 2, "at_least": 2000000}, "conditions": {"rbw": 1000000, "vbw_ratio": 3, "detector": "peak", "trace_mode": "max_hold", "sweeps": 10}, "source": "§5.4.9.2.1.2"},
+    {"id": "final", "name": "Final", "action": "remeasure", "within": 6, "on_above": -26, "conditions": {"vbw_ratio": 3, "detector": "rms", "trace_mode": "clear_write", "zero_span": true, "sweep_time": 0.03}, "source": "§5.4.9.2.1.3"}]},
+ {"id": "EN 300 328 V2.1.1 (2016-11) Spurious, receive", "standard": "EN 300 328", "version": "V2.1.1 (2016-11)", "test": "Spurious, receive",
+  "inputs": [],
+  "limits": [
+    {"start": 30000000, "stop": 1000000000, "from": "zero", "level": -57, "unit": "dBm", "bandwidth": 100000, "source": "Tables 5, 13"},
+    {"start": 1000000000, "stop": 12750000000, "from": "zero", "level": -47, "unit": "dBm", "bandwidth": 1000000, "source": "Tables 5, 13"}],
+  "steps": [
+    {"id": "30M", "action": "sweep", "start": 30000000, "stop": 1000000000, "from": "zero", "conditions": {"rbw": 100000, "vbw_ratio": 3, "detector": "peak", "trace_mode": "max_hold", "sweeps": 10}, "source": "§5.4.10.2.1.2"},
+    {"id": "1G", "action": "sweep", "start": 1000000000, "stop": 12750000000, "from": "zero", "conditions": {"rbw": 1000000, "vbw_ratio": 3, "detector": "peak", "trace_mode": "max_hold", "sweeps": 10}, "source": "§5.4.10.2.1.2"},
+    {"id": "final", "name": "Final", "action": "remeasure", "within": 6, "on_above": -26, "conditions": {"vbw_ratio": 3, "detector": "rms", "trace_mode": "clear_write", "zero_span": true, "sweep_time": 0.03}, "source": "§5.4.10.2.1.3"}]},
+ {"id": "EN 300 328 V2.1.1 (2016-11) Out of band", "standard": "EN 300 328", "version": "V2.1.1 (2016-11)", "test": "Out of band",
+  "inputs": [
+    {"id": "band_start", "label": "Band start", "kind": "number", "unit": "Hz", "default": 2400000000},
+    {"id": "band_stop", "label": "Band stop", "kind": "number", "unit": "Hz", "default": 2483500000},
+    {"id": "width", "label": "Channel width", "kind": "number", "unit": "Hz", "min": 100}],
+  "limits": [
+    {"start": 0, "stop": {"widths": 1, "at_least": 1000000}, "from": "band", "level": -10, "unit": "dBm", "bandwidth": 1000000, "source": "Figures 1, 3"},
+    {"start": {"widths": 1, "at_least": 1000000}, "stop": {"widths": 2, "at_least": 2000000}, "from": "band", "level": -20, "unit": "dBm", "bandwidth": 1000000, "source": "Figures 1, 3"}],
+  "steps": [
+    {"id": "oob", "name": "Out of band", "action": "sweep", "start": 0, "stop": {"widths": 2, "at_least": 2000000}, "from": "band", "conditions": {"rbw": 100000, "vbw_ratio": 3, "detector": "rms", "trace_mode": "max_hold", "sweeps": 10}, "source": "Figures 1, 3, swept: §5.4.8.2.1"}]},
+ {"id": "EN 300 328 V2.1.1 (2016-11) Occupied bandwidth", "standard": "EN 300 328", "version": "V2.1.1 (2016-11)", "test": "Occupied bandwidth",
+  "inputs": [
+    {"id": "band_start", "label": "Band start", "kind": "number", "unit": "Hz", "default": 2400000000},
+    {"id": "band_stop", "label": "Band stop", "kind": "number", "unit": "Hz", "default": 2483500000},
+    {"id": "carrier", "label": "Carrier", "kind": "number", "unit": "Hz", "min": 9000},
+    {"id": "width", "label": "Channel width", "kind": "number", "unit": "Hz", "min": 100}],
+  "limits": [],
+  "steps": [
+    {"id": "obw", "action": "obw", "start": 0, "stop": {"widths": 1}, "from": "carrier", "percent": 99, "inside": "band", "conditions": {"rbw": {"widths": 0.02, "at_least": 100}, "vbw_ratio": 3, "detector": "rms", "trace_mode": "max_hold", "sweeps": 10, "sweep_time": 1}, "source": "§5.4.7.2.1"}]}
+]

@@ -398,6 +398,7 @@
     "response.run",
     "run.clear",
     "run.continue",
+    "run.profiles",
     "run.start",
     "run.stop"
   ],
