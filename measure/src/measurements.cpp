@@ -186,10 +186,10 @@ Noise noise_of(std::vector<double> const &levels) {
   return {.floor = median, .top = median + std::min(sigmas * (median - low), most_above_db)};
 }
 
-std::size_t zero_line(std::vector<double> const &x, std::vector<double> const &levels) {
+std::size_t zero_line(std::vector<double> const &freqs, std::vector<double> const &levels) {
   constexpr double near_db = 3; // of the noise: the line ends there, or in the valley before a signal
   constexpr double rise_db = 6;
-  if(x.size() < 2 || x[0] < 0 || x[0] > x[1] - x[0]) {
+  if(freqs.size() < 2 || freqs[0] < 0 || freqs[0] > freqs[1] - freqs[0]) {
     return 0;
   }
   double const floor = noise_of(levels).floor;

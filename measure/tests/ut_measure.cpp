@@ -2112,7 +2112,7 @@ TEST(Measure, TheLineAtZeroHertzIsNoSignal) {
   levels[10] = -50.0F;
   levels[20] = -60.0F;
   auto settings = measured_settings(spec_of("harmonics"));
-  settings.markers = {MarkerSpec{.id = "peak", .kind = MarkerKind::peak}};
+  settings.markers = {marker("m1", MarkerKind::peak)};
   Processor harmonics{settings};
   auto const found = harmonics.process(measured(levels, 0, 50), schema(), 1);
   ASSERT_TRUE(found.has_value() && found->measurement.has_value() && found->markers.size() == 1);
