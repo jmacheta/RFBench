@@ -18,6 +18,7 @@ CPMAddPackage(
   NAME civetweb GITHUB_REPOSITORY civetweb/civetweb GIT_TAG v1.16 SYSTEM YES
   OPTIONS "CIVETWEB_ENABLE_WEBSOCKETS ON" "CIVETWEB_ENABLE_SSL OFF" "CIVETWEB_BUILD_TESTING OFF" "CIVETWEB_ENABLE_SERVER_EXECUTABLE OFF"
           "CIVETWEB_ENABLE_ASAN OFF" "BUILD_SHARED_LIBS OFF"
+          "CIVETWEB_THREAD_STACK_SIZE 0" # the system's; 100 kB by default
 )
 unset(CMAKE_POLICY_VERSION_MINIMUM)
 # civetweb looks at its stop flag only between poll waits of this length (2000 ms by default): with it a close would outlast 2 s
