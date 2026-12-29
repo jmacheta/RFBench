@@ -163,7 +163,10 @@ Result<void> SoapyDevice::initialize(Progress &progress) {
   center_hz = frequency + open_guard + (default_span_hz / 2);
   span_hz = default_span_hz;
   rbw_target_hz = default_rbw_hz;
-  Derivation const derived = derive_window(center_hz, span_hz, rbw_target_hz);
+  Derivation derived = derive_window(center_hz, span_hz, rbw_target_hz);
+  if(derived.ok) {
+    derived = derive_window(center_hz + frequency - derived.lo, span_hz, rbw_target_hz);
+  }
   if(!derived.ok) {
     return std::unexpected{Error{.code = Code::device_error, .message = "soapy: " + derived.rejection, .id = ""}};
   }

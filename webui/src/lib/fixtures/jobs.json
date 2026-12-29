@@ -49,20 +49,10 @@
     }
   },
   "nanovna_h4": {
-    "autoset": true,
-    "preset": true,
-    "response": true,
-    "run": [
-      "s_parameters"
-    ]
+    "preset": true
   },
   "nanovna_v2": {
-    "autoset": true,
-    "preset": true,
-    "response": true,
-    "run": [
-      "s_parameters"
-    ]
+    "preset": true
   },
   "rsa_analyzer": {
     "autoset": true,

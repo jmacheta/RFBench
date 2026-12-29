@@ -461,10 +461,11 @@ TEST_F(Soapy, ASoapyOpenWritesNothingAndReadsTheDevicesValues) {
   auto const *antenna = find(back, "antenna");
   ASSERT_NE(antenna, nullptr);
   EXPECT_EQ(std::get<std::string>(*antenna), "lnap");
-  EXPECT_DOUBLE_EQ(real(back, "sweep.center"), 101.23e6); // the window starts at the LO + the guard
-  EXPECT_DOUBLE_EQ(real(back, "rf.frequency"), 100e6);    // the LO the device holds, unwritten
-  EXPECT_DOUBLE_EQ(real(back, "rf.sample_rate"), 2e6);    // the rate the device holds, unwritten
-  EXPECT_DOUBLE_EQ(real(back, "rf.bandwidth"), 1e6);      // the bandwidth the device holds, unwritten
+  // the window starts at the LO + the guard: 150 kHz and 8 bins of rate / 512, with rate = 2 · (2 MHz + guard) / 0.8
+  EXPECT_NEAR(real(back, "sweep.center"), 101e6 + (228125 / (1 - (2.5 / 64))), 1);
+  EXPECT_DOUBLE_EQ(real(back, "rf.frequency"), 100e6); // the LO the device holds, unwritten
+  EXPECT_DOUBLE_EQ(real(back, "rf.sample_rate"), 2e6); // the rate the device holds, unwritten
+  EXPECT_DOUBLE_EQ(real(back, "rf.bandwidth"), 1e6);   // the bandwidth the device holds, unwritten
 }
 
 TEST_F(Soapy, ASoapyFiveOpenCloseCyclesLeaveTheFrequencyUnwritten) {
@@ -1621,14 +1622,14 @@ TEST_F(Soapy, ASoapyCenterAndSpanKeepEachOther) {
   ASSERT_EQ(rejected->results.size(), 1U);
   EXPECT_EQ(rejected->results[0].outcome, Outcome::rejected);
   EXPECT_NE(rejected->results[0].message.find("window must end above its start"), std::string::npos) << rejected->results[0].message;
-  EXPECT_DOUBLE_EQ(fake::fake().frequency, 209.77e6) << "the rejected write touched the device";
+  EXPECT_NEAR(fake::fake().frequency, 210e6 - 150e3 - (8 * real(reopened, "rbw")), 1e-3) << "the rejected write touched the device";
 }
 
 TEST_F(Soapy, ASoapyDerivesTheRateAboveARangeGap) {
   open();
-  // The range has a gap between 20 MHz and 20 MHz + 1. Span 7770000.2 Hz at RBW 10 kHz needs 2 · (7770000.2 + 230000) / 0.8 =
+  // The range has a gap between 20 MHz and 20 MHz + 1. Span 7771875.2 Hz with 2048 points needs 2 · (7771875.2 + 228125) / 0.8 =
   // 20000000.5 Hz, inside the gap: the next range above serves.
-  (void)written({{Id{"sweep.span"}, Value{7770000.2}}});
+  (void)written({{Id{"sweep.span"}, Value{7771875.2}}});
   auto const back = values();
   EXPECT_DOUBLE_EQ(real(back, "rf.sample_rate"), 20e6 + 1);
 }
@@ -1801,11 +1802,12 @@ TEST_F(Soapy, ASoapyFixedSampleRateConstrainsTheSpan) {
   open();
   (void)written({{Id{"rf.sample_rate.auto"}, Value{false}}, {Id{"rf.sample_rate"}, Value{10e6}}});
   ASSERT_DOUBLE_EQ(real(values(), "rf.sample_rate"), 10e6);
-  // clamped, never stepped: 0.4 · rate − guard around the same center; the guard is 230 kHz at RBW 10 kHz
+  // clamped, never stepped: 0.4 · rate − guard around the same center; the guard is 150 kHz and 8 bins of 10 MHz / 1024
   auto const report = written({{Id{"sweep.center"}, Value{200e6}}, {Id{"sweep.span"}, Value{30e6}}});
   ASSERT_EQ(report.results.size(), 2U);
   EXPECT_EQ(report.results[1].outcome, Outcome::coerced) << report.results[1].message;
-  EXPECT_DOUBLE_EQ(real(values(), "sweep.span"), (0.4 * 10e6) - 230e3);
+  constexpr double widest = (0.4 * 10e6) - 228125;
+  EXPECT_DOUBLE_EQ(real(values(), "sweep.span"), widest);
   EXPECT_DOUBLE_EQ(real(values(), "sweep.center"), 200e6);  // the center stays
   EXPECT_DOUBLE_EQ(real(values(), "rf.sample_rate"), 10e6); // the fixed rate, not a derived one
   // two setFrequency calls, not a sweep's steps
@@ -1816,8 +1818,8 @@ TEST_F(Soapy, ASoapyFixedSampleRateConstrainsTheSpan) {
   ASSERT_NE(trace, nullptr);
   auto const *grid = std::get_if<Grid>(&trace->x.points);
   ASSERT_NE(grid, nullptr);
-  EXPECT_DOUBLE_EQ(grid->start, 200e6 - ((0.4 * 10e6 - 230e3) / 2)); // the clamped window
-  EXPECT_DOUBLE_EQ(grid->stop, 200e6 + ((0.4 * 10e6 - 230e3) / 2));
+  EXPECT_DOUBLE_EQ(grid->start, 200e6 - (widest / 2)); // the clamped window
+  EXPECT_DOUBLE_EQ(grid->stop, 200e6 + (widest / 2));
 }
 
 TEST_F(Soapy, ASoapySampleRateWriteTurnsTheAutoOffAndApplies) {

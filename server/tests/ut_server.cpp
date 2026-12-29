@@ -3991,6 +3991,7 @@ std::set<std::string> result_keys() {
     row.x = row.value = row.limit = row.margin = 1.0;
     row.bound = measure::Bound::max;
     row.passed = true;
+    row.state = measure::LineState::pass;
     one.rows = {row};
     one.art = {.bands = {{.from = 0, .to = 1}},
                .lines = {1},

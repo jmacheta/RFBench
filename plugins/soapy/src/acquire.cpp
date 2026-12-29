@@ -369,9 +369,7 @@ Result<void> SoapyDevice::finish_run(StopReason stop) {
 // The LO stays the near-LO strip below its sub-window when the step rate holds that, else the ordinary guard. While tracking,
 // each side's tones cover the bins of all steps, so the waveform stays the same from step to step.
 SweepPlan SoapyDevice::sweep_plan() const {
-  double const enbw = enbw_of(effective_window());
-  double const guard = profile.lo_guard_hz + (lo_guard_bins * rbw_target_hz / enbw);
-  double const lo_dist = lo_distance(sample_rate, guard);
+  double const lo_dist = lo_distance(sample_rate, profile.lo_guard_hz + (lo_guard_bins * sample_rate / static_cast<double>(fft_size)));
   double const sub_width = sample_rate > 0 ? ((sample_rate * usable_band_fraction / 2) - lo_dist) : 0;
   std::size_t const n_steps = sub_width > 0 && span_hz > 0 ? static_cast<std::size_t>(std::ceil(span_hz / sub_width)) : 1;
   SweepPlan plan{.start = center_hz - (span_hz / 2), .stop = center_hz + (span_hz / 2), .span = span_hz, .n_steps = n_steps, .lo_dist = lo_dist};
