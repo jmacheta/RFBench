@@ -94,7 +94,7 @@ struct LevelChannel {
  * covers for the receiver, antenna and gains of the frame's provenance. The other channels are left as they are.
  *
  * @param frame the frame, changed in place
- * @param schema the device's schema, for the tags of the center frequency
+ * @param schema the device's schema, for the tags of the center frequency, the receiver and the antenna
  * @param calibration the calibration
  *
  * @return one entry per dBFS channel
@@ -105,11 +105,12 @@ std::vector<LevelChannel> apply_level(device::Frame &frame, device::Schema const
  * The frequencies at which a frame of this receiver and antenna can read dBm.
  *
  * @param frame a frame with a dBFS channel
+ * @param schema the device's schema
  * @param calibration the calibration
  *
  * @return nothing without a dBFS channel or a curve for it
  */
-[[nodiscard]] std::optional<Interval> level_range(device::Frame const &frame, LevelCalibration const &calibration);
+[[nodiscard]] std::optional<Interval> level_range(device::Frame const &frame, device::Schema const &schema, LevelCalibration const &calibration);
 
 /**
  * How far the gain steps measured at a frequency lie from the line between those at two others, one on each side at

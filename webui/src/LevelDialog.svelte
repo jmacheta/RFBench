@@ -6,6 +6,7 @@
     flaggedLines,
     generates,
     inputLimit,
+    levelInput,
     rangeText,
     sharedRange,
     timeLeft,
@@ -48,8 +49,9 @@
   const generator = $derived(generators.find((other) => other.deviceId === source) ?? null);
   const nameOf = (entry: DeviceSession): string => (entry.listed === null ? entry.deviceName : displayName(entry.listed.label, entry.listed.serial, entry.listed.address));
   const sourceName = $derived(source === "manual" ? "Generator set by hand" : generator === null ? "Generator" : nameOf(generator));
-  const antenna = $derived(textOf("antenna"));
-  const receiver = $derived(textOf("receiver"));
+  const antenna = $derived(textOf("iq.antenna"));
+  const receiver = $derived(textOf("iq.receiver"));
+  const input = $derived(levelInput(session.schema, session.values));
   const tag = (entry: DeviceSession | null, wanted: string) => entry?.schema?.parameters?.find((parameter) => parameter.tag === wanted);
   const shared = $derived(sharedRange(tuneParameter(session.schema), tag(generator, "generator.frequency")));
   const limit = $derived(inputLimit(maxInput()));
@@ -64,7 +66,7 @@
   const stopHz = $derived(stop.trim() === "" ? null : number(stop, "Hz"));
   const atInput = $derived(levelDbm !== null && lossFile === null && lossDb !== null ? levelDbm - lossDb : null);
   const problem = $derived.by(() => {
-    if (session.values.receiver === "both") {
+    if (input.both) {
       return "Set the receiver to one channel first (Input section).";
     }
     if (lossFile === null && (lossDb === null || lossDb < 0)) {
@@ -108,9 +110,10 @@
     return { marks, line: line.map((point) => `${x(point.hz)},${y(point.k_db!)}`).join(" "), first, last, low, high };
   });
 
-  function textOf(id: string): string {
-    const value = session.values[id];
-    const choice = session.schema?.parameters?.find((entry) => entry.id === id)?.choices?.find((entry) => entry.id === value);
+  function textOf(wanted: string): string {
+    const parameter = tag(session, wanted);
+    const value = parameter === undefined ? undefined : session.values[parameter.id];
+    const choice = parameter?.choices?.find((entry) => entry.id === value);
     return choice?.label || (typeof value === "string" ? value : "");
   }
 
@@ -284,7 +287,7 @@
             <li>
               <div>
                 <strong>{entry.name}</strong>{entry.name === active ? " (in use)" : ""}
-                <span class="dim">{entry.problem ?? [entry.time?.slice(0, 10), entry.source, rangeText(entry, session.values.receiver, session.values.antenna)].filter((part) => part).join(", ")}</span>
+                <span class="dim">{entry.problem ?? [entry.time?.slice(0, 10), entry.source, rangeText(entry, input)].filter((part) => part).join(", ")}</span>
               </div>
               <div class="bar">
                 {#if editing?.name === entry.name}
@@ -377,7 +380,7 @@
       {:else if failure !== undefined}
         <p role="alert">{failure.code === "cancelled" ? "Cancelled, nothing saved." : `${failure.message || failure.code}. Nothing saved.`}</p>
       {:else if summary !== undefined}
-        <p role="status">Calibrated {rangeText(summary, session.values.receiver, session.values.antenna)}. Saved and in use.</p>
+        <p role="status">Calibrated {rangeText(summary, input)}. Saved and in use.</p>
         {#each flaggedLines(run!.points, summary.skipped) as line (line)}
           <p class="dim">{line}</p>
         {/each}

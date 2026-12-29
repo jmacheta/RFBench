@@ -23,7 +23,9 @@ struct LevelReceiver {
   std::string center;                   // tagged iq.center
   std::string rate;                     // tagged iq.sample_rate; "" when the level is read off a swept trace
   std::vector<device::Parameter> gains; // the writable gain elements, or the one gain
-  std::string overall;                  // "gain" beside elements, else ""
+  std::string overall;                  // the whole gain beside elements, else ""
+  std::optional<device::Parameter> select; // which receiver is in use, of a device with several
+  std::string antenna;                     // "" without
 
   [[nodiscard]] bool sweeps() const { return rate.empty(); }
 
@@ -34,6 +36,7 @@ struct LevelInput {
   std::string receiver;
   std::string antenna;
   std::map<std::string, double> gains;
+  bool both = false; // the receiver is set to all of them
 };
 
 LevelInput level_input(LevelReceiver const &receiver, device::Values const &values);

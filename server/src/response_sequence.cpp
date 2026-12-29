@@ -104,7 +104,9 @@ std::optional<LevelReceiver> receiver_of(device::Schema const &schema) {
                        .center = sweeper->center->id,
                        .rate = "",
                        .gains = {},
-                       .overall = ""};
+                       .overall = "",
+                       .select = std::nullopt,
+                       .antenna = ""};
 }
 
 } // namespace
@@ -257,7 +259,7 @@ Answer DeviceManager::Impl::response_start(ClientId const &client, std::shared_p
   if(!receiver.has_value()) {
     return refused("unsupported", entry->id + " has no spectrum whose center it can set");
   }
-  if(!receiver->sweeps() && level_input(*receiver, entry->cache.values).receiver == "both") {
+  if(!receiver->sweeps() && level_input(*receiver, entry->cache.values).both) {
     return refused("bad_request", "set the receiver to one channel first");
   }
   auto const request = parse_response_request(params);

@@ -42,7 +42,7 @@ Answer import_level(std::string const &key, nlohmann::json const &params, LevelR
     }
     // A table holds for the receiver, antenna and gains the device is set to now.
     auto input = level_input(receiver, values);
-    if(input.receiver == "both") {
+    if(input.both) {
       return refused("bad_request", "set the receiver to one channel first");
     }
     calibration.source = "imported table";
@@ -138,20 +138,29 @@ std::optional<LevelReceiver> LevelReceiver::of(device::Schema const &schema) {
   if(auto const *const span = device::find_tagged(schema.parameters, "spectrum.span"); writable(span)) {
     out.span = span->id;
   }
-  // Gains carry no tag: `gain` is the whole chain, `gain.<element>` its parts.
-  auto const *const whole = device::find_parameter(schema.parameters, "gain");
+  device::Parameter const *whole = nullptr;
   for(auto const &parameter : schema.parameters) {
-    if(parameter.id.starts_with("gain.") && writable(&parameter) &&
-       (parameter.type == device::Type::real || parameter.type == device::Type::integer)) {
+    if(!device::receiver_prefix(parameter.id).empty()) {
+      continue;
+    }
+    if(parameter.tag == "iq.antenna") {
+      out.antenna = parameter.id;
+    } else if(parameter.tag == "iq.gain" && writable(&parameter)) {
+      whole = &parameter;
+    } else if(parameter.tag == "iq.gain_element" && writable(&parameter) &&
+              (parameter.type == device::Type::real || parameter.type == device::Type::integer)) {
       out.gains.push_back(parameter);
     }
   }
-  if(writable(whole)) {
+  if(whole != nullptr) {
     if(out.gains.empty()) {
       out.gains.push_back(*whole);
     } else {
       out.overall = whole->id;
     }
+  }
+  if(auto const *const select = device::find_tagged(schema.parameters, "iq.receiver"); select != nullptr) {
+    out.select = *select;
   }
   return out;
 }
@@ -159,7 +168,14 @@ std::optional<LevelReceiver> LevelReceiver::of(device::Schema const &schema) {
 std::string level_key(std::string const &serial, std::string const &address) { return serial.empty() ? address : serial; }
 
 LevelInput level_input(LevelReceiver const &receiver, device::Values const &values) {
-  LevelInput out{.receiver = text_value(values, "receiver"), .antenna = text_value(values, "antenna"), .gains = {}};
+  LevelInput out{.receiver = receiver.select ? text_value(values, receiver.select->id) : "",
+                 .antenna = text_value(values, receiver.antenna),
+                 .gains = {}};
+  if(receiver.select) {
+    auto const &choices = receiver.select->choices;
+    auto const chosen = std::ranges::find(choices, out.receiver, &device::Choice::id);
+    out.both = chosen != choices.end() && chosen->tag_value == "both";
+  }
   for(auto const &gain : receiver.gains) {
     auto const *const value = device::find_value(values, gain.id);
     if(auto const number = value == nullptr ? std::nullopt : device::as_number(*value); number.has_value()) {

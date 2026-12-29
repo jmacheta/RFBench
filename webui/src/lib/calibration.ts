@@ -23,8 +23,7 @@ export function moduleOf(schema: SchemaJson | null): ModuleSchema | null {
   if (ports === 0 || set === undefined || tagged(schema, "ecal.coefficients") === undefined) {
     return null;
   }
-  const temperature = (schema.parameters ?? []).find((parameter) => parameter.id === "temperature" && parameter.unit === "°C");
-  return { ports, set, stable: tagged(schema, "ecal.stable") ?? null, temperature: temperature ?? null };
+  return { ports, set, stable: tagged(schema, "ecal.stable") ?? null, temperature: tagged(schema, "ecal.temperature") ?? null };
 }
 
 /** The highest port its S-parameter selections name; 0 when it is no VNA the server can calibrate. */

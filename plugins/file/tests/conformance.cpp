@@ -45,7 +45,17 @@ std::vector<Fixture> fixtures() {
   };
   player.opt_outs = {{Check::open_close, "", "no device sits behind a recording; open and close only read the files"},
                      {Check::stop, "cancel", "the device has no cancellable action"}};
-  return {player};
+  std::string const two = R"({"global":{"core:datatype":"cf32_le","core:sample_rate":1e6,"core:num_channels":2},
+    "captures":[{"core:sample_start":0,"core:frequency":1e8}]})";
+  recordings().write("channels", two, bytes_of(std::vector<std::complex<float>>(2 * samples)));
+  Fixture channels = player; // with the choice of the channel
+  channels.label = "file_channels";
+  channels.golden = "";
+  channels.open = [](Check, device::Host &host, device::Progress &progress) {
+    rfbench::plugins::file::FileDriver driver{recordings().path};
+    return driver.open("file:channels", host, progress);
+  };
+  return {player, channels};
 }
 
 } // namespace

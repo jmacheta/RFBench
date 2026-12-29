@@ -579,7 +579,7 @@
         {
           "id": "manual",
           "label": "Manual",
-          "tag_value": ""
+          "tag_value": "manual"
         },
         {
           "id": "slow_attack",
@@ -596,7 +596,7 @@
       "log_scale": false,
       "ranges": [],
       "shapes_data": true,
-      "tag": "",
+      "tag": "iq.agc",
       "type": "choice",
       "unit": ""
     },
@@ -619,7 +619,7 @@
       "log_scale": false,
       "ranges": [],
       "shapes_data": true,
-      "tag": "",
+      "tag": "iq.antenna",
       "type": "choice",
       "unit": ""
     },
@@ -643,7 +643,7 @@
         }
       ],
       "shapes_data": true,
-      "tag": "",
+      "tag": "iq.gain",
       "type": "real",
       "unit": "dB"
     },
@@ -667,7 +667,7 @@
         }
       ],
       "shapes_data": true,
-      "tag": "",
+      "tag": "iq.gain_element",
       "type": "real",
       "unit": "dB"
     },

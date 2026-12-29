@@ -699,7 +699,7 @@ Answer DeviceManager::Impl::level_start(ClientId const &client, std::shared_ptr<
   if(!request.has_value()) {
     return refused("bad_request", request.error());
   }
-  if(level_input(*receiver, entry->cache.values).receiver == "both") {
+  if(level_input(*receiver, entry->cache.values).both) {
     return refused("bad_request", "set the receiver to one channel first");
   }
   double limit = input_limit_dbm;

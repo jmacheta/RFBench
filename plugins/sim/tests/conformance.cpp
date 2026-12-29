@@ -76,6 +76,16 @@ std::vector<Fixture> fixtures() {
   iq_mode.opt_outs = {{Check::open_close, "", "no device sits behind the sim; open and close have nothing to change"},
                       {Check::stop, "cancel", "covered by sim_analyzer"}};
 
+  Fixture cabled = iq_mode; // the receiver with gains and an antenna choice
+  cabled.label = "sim_iq_cable";
+  cabled.open = [options](Check, rfbench::device::Host &, rfbench::device::Progress &progress) {
+    SimOptions with = options;
+    with.cable = true;
+    auto device = make_sim_analyzer(clock(), with);
+    EXPECT_TRUE(device->write({{"mode", rfbench::device::Value{std::string{"iq"}}}}, progress).has_value());
+    return rfbench::device::Result<std::unique_ptr<rfbench::device::Device>>{std::move(device)};
+  };
+
   Fixture dpx_mode = iq_mode;
   dpx_mode.label = "sim_dpx";
   dpx_mode.open = [options](Check, rfbench::device::Host &, rfbench::device::Progress &progress) {
@@ -113,7 +123,7 @@ std::vector<Fixture> fixtures() {
   receiver.opt_outs = {{Check::open_close, "", "no device sits behind the sim; open and close have nothing to change"},
                        {Check::stop, "cancel", "covered by the unit test of the final measurement"}};
 
-  return {analyzer, vna, iq_mode, dpx_mode, ecal, receiver};
+  return {analyzer, vna, iq_mode, cabled, dpx_mode, ecal, receiver};
 }
 
 } // namespace

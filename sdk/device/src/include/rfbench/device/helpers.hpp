@@ -34,6 +34,11 @@ namespace rfbench::device {
  */
 [[nodiscard]] Parameter const *find_tagged(std::span<Parameter const> parameters, std::string_view tag);
 
+/** "rx[2]." of a setting of a further receiver, "" of the first one's. */
+[[nodiscard]] constexpr std::string_view receiver_prefix(std::string_view id) {
+  return id.starts_with("rx[") ? id.substr(0, id.find('.') + 1) : std::string_view{};
+}
+
 /**
  * Finds the value of an id.
  *

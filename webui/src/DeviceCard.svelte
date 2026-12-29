@@ -340,7 +340,7 @@
           <div class="section-body">
             {#if chip.id === "amplitude" && hasLevel}
               <div class="level">
-                <span>Level: {levelLine(session.level, session.values)}</span>
+                <span>Level: {levelLine(session.level, session.schema, session.values)}</span>
                 <button onclick={() => levelDialog?.open()}>Calibrate…</button>
               </div>
             {/if}

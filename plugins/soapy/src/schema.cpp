@@ -71,11 +71,11 @@ void SoapyDevice::build_schema() {
   };
   // The first receiver's under its id, the second's beside it.
   auto per_receiver = [&](Id const &id, std::string const &label, std::string const &description, Type type, std::string const &unit,
-                          auto const &shape) {
+                          std::string const &tag, auto const &shape) {
     for(auto const &[entry_index, channel_index] : enumerate(stream_channels())) {
       auto const receiver = mimo ? "RX" + std::to_string(channel_index + 1) : std::string{};
       auto param = make((entry_index == 0 ? "" : std::string{second_receiver_prefix}) + id, receiver_prefixed(receiver, label), description, type,
-                        unit, true, "");
+                        unit, true, tag);
       shape(param);
       list.push_back(std::move(param));
     }
@@ -233,15 +233,15 @@ void SoapyDevice::build_schema() {
   }
   if(has_dc_offset_mode || pluto_dc_offset_mode) {
     per_receiver("rf.dc_offset_mode", "DC offset mode", "automatic DC offset tracking (Lime) or the chip's DC offset tracking (LibreSDR).",
-                 Type::boolean, "", plain);
+                 Type::boolean, "", "", plain);
   }
   if(has_dc_offset) {
-    per_receiver("rf.dc_offset.re", "DC offset I", "the real part of the chip's manual DC offset (Lime).", Type::real, "", plain);
-    per_receiver("rf.dc_offset.im", "DC offset Q", "the imaginary part of the chip's manual DC offset (Lime).", Type::real, "", plain);
+    per_receiver("rf.dc_offset.re", "DC offset I", "the real part of the chip's manual DC offset (Lime).", Type::real, "", "", plain);
+    per_receiver("rf.dc_offset.im", "DC offset Q", "the imaginary part of the chip's manual DC offset (Lime).", Type::real, "", "", plain);
   }
   if(has_iq_balance) {
-    per_receiver("rf.iq_balance.re", "IQ balance I", "the real part of the chip's IQ balance (Lime).", Type::real, "", plain);
-    per_receiver("rf.iq_balance.im", "IQ balance Q", "the imaginary part of the chip's IQ balance (Lime).", Type::real, "", plain);
+    per_receiver("rf.iq_balance.re", "IQ balance I", "the real part of the chip's IQ balance (Lime).", Type::real, "", "", plain);
+    per_receiver("rf.iq_balance.im", "IQ balance Q", "the imaginary part of the chip's IQ balance (Lime).", Type::real, "", "", plain);
   }
   {
     // The Pluto's libiio attributes (ip: only).
@@ -250,8 +250,8 @@ void SoapyDevice::build_schema() {
       list.push_back(std::move(param));
     }
     if(agc_libiio || has_gain_mode) {
-      per_receiver("agc.mode", "AGC mode", "the receive chain's automatic gain control.", Type::choice, "", [this](Parameter &param) {
-        param.choices = {Choice{.id = "manual", .label = "Manual", .tag_value = ""},
+      per_receiver("agc.mode", "AGC mode", "the receive chain's automatic gain control.", Type::choice, "", "iq.agc", [this](Parameter &param) {
+        param.choices = {Choice{.id = "manual", .label = "Manual", .tag_value = "manual"},
                          Choice{.id = automatic_mode(), .label = automatic_mode() == "automatic" ? "Automatic" : "Slow attack", .tag_value = ""}};
         if(agc_libiio) {
           param.choices.push_back(Choice{.id = "fast_attack", .label = "Fast attack", .tag_value = ""});
@@ -279,7 +279,7 @@ void SoapyDevice::build_schema() {
       list.push_back(std::move(param));
     }
     if(rssi_present) {
-      per_receiver("rf.rssi", "RSSI", "the chip's received signal strength indication.", Type::real, "", [](Parameter &param) {
+      per_receiver("rf.rssi", "RSSI", "the chip's received signal strength indication.", Type::real, "", "", [](Parameter &param) {
         param.access = Access::read;
         param.shapes_data = false;
       });
@@ -287,17 +287,17 @@ void SoapyDevice::build_schema() {
   }
   if(num_channels >= 2) {
     auto param = make("receiver", "Receiver", "the RX channel the stream is received on, or both sharing the LO, the rate and the bandwidth.",
-                      Type::choice, "", true, "");
+                      Type::choice, "", true, "iq.receiver");
     for(std::size_t const index : iota(std::size_t{0}, num_channels)) {
       auto const number = std::to_string(index + 1);
       param.choices.push_back(Choice{.id = "rx" + number, .label = "RX" + number, .tag_value = ""});
     }
     if(offers_mimo()) {
-      param.choices.push_back(Choice{.id = "both", .label = "RX1 + RX2 (MIMO)", .tag_value = ""});
+      param.choices.push_back(Choice{.id = "both", .label = "RX1 + RX2 (MIMO)", .tag_value = "both"});
     }
     list.push_back(std::move(param));
   }
-  per_receiver("antenna", "Antenna", "the receive antenna port.", Type::choice, "", [this](Parameter &param) {
+  per_receiver("antenna", "Antenna", "the receive antenna port.", Type::choice, "", "iq.antenna", [this](Parameter &param) {
     for(auto const &[entry_index, antenna_name] : enumerate(antennas)) {
       auto const index = static_cast<std::size_t>(entry_index);
       param.choices.push_back(Choice{.id = antenna_ids[index], .label = antenna_name, .tag_value = ""});
@@ -310,14 +310,14 @@ void SoapyDevice::build_schema() {
     }
   };
   if(gain_range.min < gain_range.max) {
-    per_receiver("gain", "Gain", "the overall receive gain, distributed across the elements.", Type::real, gain_unit, [&](Parameter &param) {
+    per_receiver("gain", "Gain", "the overall receive gain, distributed across the elements.", Type::real, gain_unit, "iq.gain", [&](Parameter &param) {
       param.ranges = {Range{.min = gain_range.min, .max = gain_range.max, .step = gain_range.step}};
       manual_only(param);
     });
   }
   for(auto const &[entry_index, element] : enumerate(gain_elements)) {
     auto const index = static_cast<std::size_t>(entry_index);
-    per_receiver("gain." + gain_ids[index], element + " gain", "the gain of the " + element + " element.", Type::real, gain_unit,
+    per_receiver("gain." + gain_ids[index], element + " gain", "the gain of the " + element + " element.", Type::real, gain_unit, "iq.gain_element",
                  [&, index](Parameter &param) {
                    SoapyRange const &range = gain_element_ranges[index];
                    param.ranges = {Range{.min = range.min, .max = range.max, .step = range.step}};

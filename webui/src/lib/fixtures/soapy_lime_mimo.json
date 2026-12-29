@@ -887,7 +887,7 @@
         {
           "id": "both",
           "label": "RX1 + RX2 (MIMO)",
-          "tag_value": ""
+          "tag_value": "both"
         }
       ],
       "columns": [],
@@ -898,7 +898,7 @@
       "log_scale": false,
       "ranges": [],
       "shapes_data": true,
-      "tag": "",
+      "tag": "iq.receiver",
       "type": "choice",
       "unit": ""
     },
@@ -931,7 +931,7 @@
       "log_scale": false,
       "ranges": [],
       "shapes_data": true,
-      "tag": "",
+      "tag": "iq.antenna",
       "type": "choice",
       "unit": ""
     },
@@ -964,7 +964,7 @@
       "log_scale": false,
       "ranges": [],
       "shapes_data": true,
-      "tag": "",
+      "tag": "iq.antenna",
       "type": "choice",
       "unit": ""
     },
@@ -988,7 +988,7 @@
         }
       ],
       "shapes_data": true,
-      "tag": "",
+      "tag": "iq.gain",
       "type": "real",
       "unit": "dB"
     },
@@ -1012,7 +1012,7 @@
         }
       ],
       "shapes_data": true,
-      "tag": "",
+      "tag": "iq.gain",
       "type": "real",
       "unit": "dB"
     },
@@ -1036,7 +1036,7 @@
         }
       ],
       "shapes_data": true,
-      "tag": "",
+      "tag": "iq.gain_element",
       "type": "real",
       "unit": "dB"
     },
@@ -1060,7 +1060,7 @@
         }
       ],
       "shapes_data": true,
-      "tag": "",
+      "tag": "iq.gain_element",
       "type": "real",
       "unit": "dB"
     },
@@ -1084,7 +1084,7 @@
         }
       ],
       "shapes_data": true,
-      "tag": "",
+      "tag": "iq.gain_element",
       "type": "real",
       "unit": "dB"
     },
@@ -1108,7 +1108,7 @@
         }
       ],
       "shapes_data": true,
-      "tag": "",
+      "tag": "iq.gain_element",
       "type": "real",
       "unit": "dB"
     },

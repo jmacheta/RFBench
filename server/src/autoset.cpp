@@ -205,8 +205,8 @@ private:
       for(int count = 0; high - (count * step_db) > std::max(low, 0.0); ++count) {
         steps.push_back(high - (count * step_db));
       }
-    } else if(device::find_parameter(schema.parameters, "gain") != nullptr) {
-      stepped = "gain";
+    } else if(auto const *const gain = device::find_tagged(schema.parameters, "iq.gain"); gain != nullptr) {
+      stepped = gain->id;
       attenuates = false;
       auto const [low, high] = ends_of(schema, stepped);
       for(int count = 0; low + (count * step_db) < high; ++count) {

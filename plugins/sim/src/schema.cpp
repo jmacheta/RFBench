@@ -273,6 +273,7 @@ Schema SimDevice::schema_for(Mode mode) const {
       antennas.description = "The input the simulated receiver listens on.";
       antennas.choices = {option("a", "A"), option("b", "B")};
       antennas.shapes_data = true;
+      antennas.tag = "iq.antenna";
       add(antennas);
       for(auto const &[id, label, max, step] :
           {std::tuple{"gain", "Gain", 40.0, 0.0}, std::tuple{"gain.lna", "LNA gain", 30.0, 10.0}, std::tuple{"gain.pga", "PGA gain", 10.0, 5.0}}) {
@@ -280,6 +281,7 @@ Schema SimDevice::schema_for(Mode mode) const {
         gain.description = "Gain of the simulated receiver.";
         gain.ranges = {{0, max, step}};
         gain.shapes_data = true;
+        gain.tag = std::string_view{id} == "gain" ? "iq.gain" : "iq.gain_element";
         add(gain);
       }
     }

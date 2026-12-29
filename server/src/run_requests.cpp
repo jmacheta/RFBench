@@ -345,7 +345,7 @@ Answer DeviceManager::Impl::run_start(ClientId const &client, std::shared_ptr<De
   RFBENCH_ASSERT(sweeper.has_value());
   auto const found_last = entry->last_raw.find(run->stream);
   auto const last = found_last == entry->last_raw.end() ? nullptr : found_last->second;
-  auto const calibrated = last == nullptr || entry->level == nullptr ? std::nullopt : measure::level_range(*last, *entry->level);
+  auto const calibrated = last == nullptr || entry->level == nullptr ? std::nullopt : measure::level_range(*last, entry->cache.schema, *entry->level);
   auto reach = reach_of(entry->cache.schema, sweeper->start);
   if(calibrated) {
     reach = {.from = std::max(reach.from, calibrated->from), .to = std::min(reach.to, calibrated->to)};

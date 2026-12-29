@@ -112,13 +112,14 @@ Schema FileDevice::schema() {
   if(recording.info.channels > 1) {
     Parameter choice = playback(param("receiver", "Receiver", Type::choice), "The recorded channel that is played, or all of them.");
     choice.shapes_data = true;
+    choice.tag = "iq.receiver";
     std::string all;
     for(std::size_t channel = 0; channel < recording.info.channels; ++channel) {
       std::string const number = std::to_string(channel + 1);
       choice.choices.push_back(Choice{.id = "rx" + number, .label = "RX" + number, .tag_value = ""});
       all += (channel == 0 ? "RX" : " + RX") + number;
     }
-    choice.choices.push_back(Choice{.id = "both", .label = all, .tag_value = ""});
+    choice.choices.push_back(Choice{.id = "both", .label = all, .tag_value = "both"});
     schema.parameters.insert(schema.parameters.begin() + 2, std::move(choice));
 
     Stream &stream = samples;

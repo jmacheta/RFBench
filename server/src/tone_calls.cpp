@@ -99,13 +99,15 @@ Result<void> DeviceManager::Impl::ToneCalls::prepare_generator() {
 // A narrow span, a manual gain and the reference gain, once the receiver's settings are remembered.
 Result<void> DeviceManager::Impl::ToneCalls::prepare_receiver(std::optional<double> gain) {
   std::vector<device::Id> ids{receiver.tune};
-  std::string agc;
+  std::pair<std::string, std::string> agc; // and its manual choice
   std::string continuous;
   std::pair<std::string, std::string> trace_mode; // and its plain choice
   {
     device::Lock const lock{manager.mutex};
-    if(auto const *const found = device::find_parameter(sdr->cache.schema.parameters, "agc.mode"); found != nullptr) {
-      agc = found->id;
+    if(auto const *const found = device::find_tagged(sdr->cache.schema.parameters, "iq.agc"); found != nullptr) {
+      if(auto const manual = std::ranges::find(found->choices, std::string{"manual"}, &device::Choice::tag_value); manual != found->choices.end()) {
+        agc = std::pair{found->id, manual->id};
+      }
     }
     if(auto const *const found = device::find_tagged(sdr->cache.schema.parameters, "spectrum.continuous"); found != nullptr) {
       continuous = found->id;
@@ -127,7 +129,7 @@ Result<void> DeviceManager::Impl::ToneCalls::prepare_receiver(std::optional<doub
   for(auto const &gain : receiver.gains) {
     ids.push_back(gain.id);
   }
-  for(std::string const &id : {trace_mode.first, agc, continuous}) {
+  for(std::string const &id : {trace_mode.first, agc.first, continuous}) {
     if(!id.empty()) {
       ids.push_back(id);
     }
@@ -138,8 +140,8 @@ Result<void> DeviceManager::Impl::ToneCalls::prepare_receiver(std::optional<doub
   }
   sdr_before = known(*held, ids);
   Values settings;
-  if(!agc.empty()) {
-    settings.emplace_back(agc, Value{std::string{"manual"}});
+  if(!agc.first.empty()) {
+    settings.emplace_back(agc.first, Value{agc.second});
   }
   if(!continuous.empty()) {
     settings.emplace_back(continuous, Value{true});
@@ -156,13 +158,14 @@ Result<void> DeviceManager::Impl::ToneCalls::prepare_receiver(std::optional<doub
   if(auto const written = apply(sdr, std::move(settings)); !written) {
     return written;
   }
-  std::vector<device::Id> named{"receiver", "antenna"};
+  std::vector<device::Id> named;
+  for(std::string const &id : {receiver.select ? receiver.select->id : "", receiver.antenna}) {
+    if(!id.empty()) {
+      named.push_back(id);
+    }
+  }
   for(auto const &gain : receiver.gains) {
     named.push_back(gain.id);
-  }
-  {
-    device::Lock const lock{manager.mutex};
-    std::erase_if(named, [&](auto const &id) { return device::find_parameter(sdr->cache.schema.parameters, id) == nullptr; });
   }
   auto const set = read(sdr, named);
   if(!set) {

@@ -285,7 +285,7 @@ public:
       add("least_attenuation", Type::real, "dB", "", 31);
       schema.parameters.back().access = Access::read;
     } else {
-      add("gain", Type::real, "dB", "", 60);
+      add("gain", Type::real, "dB", "iq.gain", 60);
     }
     if(images) {
       add("signal_id", Type::boolean, "", "spectrum.image_rejection", 0);

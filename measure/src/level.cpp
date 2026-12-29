@@ -20,41 +20,54 @@ namespace {
 constexpr double edge_tolerance = 1e-9;
 constexpr double gain_tolerance_db = 1e-6;
 
-// And the prefix of its parameters' ids.
-std::pair<std::string, std::string> input_of(device::Frame const &frame, std::string_view channel) {
-  auto const *const held = device::find_value(frame.provenance, "receiver");
-  auto const *const name = held == nullptr ? nullptr : std::get_if<std::string>(held);
-  std::string const receiver = name == nullptr ? std::string{} : *name;
-  if(receiver != "both") {
-    return {receiver, ""};
-  }
-  bool const second = channel.ends_with("[2]");
-  return {second ? "rx2" : "rx1", second ? "rx[2]." : ""};
-}
-
 std::string text_of(device::Frame const &frame, std::string const &id) {
   auto const *const held = device::find_value(frame.provenance, id);
   auto const *const text = held == nullptr ? nullptr : std::get_if<std::string>(held);
   return text == nullptr ? std::string{} : *text;
 }
 
+// And the prefix of its parameters' ids.
+std::pair<std::string, std::string> input_of(device::Frame const &frame, device::Schema const &schema, std::string_view channel) {
+  auto const *const select = device::find_tagged(schema.parameters, "iq.receiver");
+  if(select == nullptr) {
+    return {};
+  }
+  std::string receiver = text_of(frame, select->id);
+  auto const chosen = std::ranges::find(select->choices, receiver, &device::Choice::id);
+  if(chosen == select->choices.end() || chosen->tag_value != "both") {
+    return {std::move(receiver), ""};
+  }
+  // the other choices are the receivers, in the order of the channels
+  bool const second = channel.ends_with("[2]");
+  std::size_t skip = second ? 1 : 0;
+  for(auto const &choice : select->choices) {
+    if(choice.tag_value != "both" && skip-- == 0) {
+      return {choice.id, second ? "rx[2]." : ""};
+    }
+  }
+  return {};
+}
+
 std::string hz_text(double at_hz) { return std::format("{:.4g} MHz", at_hz / 1e6); }
 
-LevelCurve const *curve_of(device::Frame const &frame, std::string_view channel, LevelCalibration const &calibration) {
-  auto const [receiver, prefix] = input_of(frame, channel);
-  std::string const antenna = text_of(frame, prefix + "antenna");
+LevelCurve const *curve_of(device::Frame const &frame, device::Schema const &schema, std::string_view channel, LevelCalibration const &calibration) {
+  auto const [receiver, prefix] = input_of(frame, schema, channel);
+  auto const port = std::ranges::find_if(schema.parameters, [&](device::Parameter const &one) {
+    return one.tag == "iq.antenna" && device::receiver_prefix(one.id) == prefix;
+  });
+  std::string const antenna = port == schema.parameters.end() ? std::string{} : text_of(frame, port->id);
   auto const curve =
       std::ranges::find_if(calibration.curves, [&](LevelCurve const &one) { return one.receiver == receiver && one.antenna == antenna; });
   return curve == calibration.curves.end() ? nullptr : &*curve;
 }
 
 // Or says why it stays in dBFS.
-LevelChannel correct_channel(device::Channel &channel, device::Frame const &frame, std::vector<double> const &coords,
-                             LevelCalibration const &calibration) {
+LevelChannel correct_channel(device::Channel &channel, device::Frame const &frame, device::Schema const &schema,
+                             std::vector<double> const &coords, LevelCalibration const &calibration) {
   LevelChannel out{.id = channel.id, .covered = false, .why = {}, .offset_db = 0};
   auto &values = std::get<std::vector<float>>(channel.data);
-  std::string const prefix = input_of(frame, channel.id).second;
-  auto const *const curve = curve_of(frame, channel.id, calibration);
+  std::string const prefix = input_of(frame, schema, channel.id).second;
+  auto const *const curve = curve_of(frame, schema, channel.id, calibration);
   if(curve == nullptr) {
     out.why = "not calibrated for this receiver and antenna";
     return out;
@@ -217,14 +230,14 @@ std::vector<LevelChannel> apply_level(device::Frame &frame, device::Schema const
       auto const shift = offset == nullptr ? std::nullopt : device::as_number(*offset);
       coords.assign(values->size(), *center + shift.value_or(0));
     }
-    out.push_back(correct_channel(channel, frame, coords, calibration));
+    out.push_back(correct_channel(channel, frame, schema, coords, calibration));
   }
   return out;
 }
 
-std::optional<Interval> level_range(device::Frame const &frame, LevelCalibration const &calibration) {
+std::optional<Interval> level_range(device::Frame const &frame, device::Schema const &schema, LevelCalibration const &calibration) {
   auto const channel = std::ranges::find_if(frame.channels, [](device::Channel const &one) { return one.unit == "dBFS"; });
-  auto const *const curve = channel == frame.channels.end() ? nullptr : curve_of(frame, channel->id, calibration);
+  auto const *const curve = channel == frame.channels.end() ? nullptr : curve_of(frame, schema, channel->id, calibration);
   if(curve == nullptr) {
     return std::nullopt;
   }

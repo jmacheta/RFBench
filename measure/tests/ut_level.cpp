@@ -74,6 +74,17 @@ device::Schema tagged() {
   center.id = "rf.frequency";
   center.tag = "iq.center";
   schema.parameters.push_back(center);
+  device::Parameter select;
+  select.id = "receiver";
+  select.tag = "iq.receiver";
+  select.choices = {{.id = "rx1", .label = "", .tag_value = ""}, {.id = "rx2", .label = "", .tag_value = ""}, {.id = "both", .label = "", .tag_value = "both"}};
+  schema.parameters.push_back(select);
+  for(auto const *id : {"antenna", "rx[2].antenna"}) {
+    device::Parameter antenna;
+    antenna.id = id;
+    antenna.tag = "iq.antenna";
+    schema.parameters.push_back(antenna);
+  }
   return schema;
 }
 
@@ -108,12 +119,12 @@ TEST(Level, EachReceiverGetsItsOwnCurveAndAnUncoveredChannelStaysInDbfs) {
   EXPECT_FALSE(apply_level(wide, tagged(), calibration).front().covered) << "one point outside is enough";
   EXPECT_EQ(wide.channels[0].unit, "dBFS");
 
-  auto const range = level_range(wide, calibration);
+  auto const range = level_range(wide, tagged(), calibration);
   ASSERT_TRUE(range.has_value());
   EXPECT_EQ(range->from, 100e6);
   EXPECT_EQ(range->to, 400e6);
-  EXPECT_FALSE(level_range(other, calibration).has_value()) << "no curve for this antenna";
-  EXPECT_FALSE(level_range(both, calibration).has_value()) << "reads dBm already";
+  EXPECT_FALSE(level_range(other, tagged(), calibration).has_value()) << "no curve for this antenna";
+  EXPECT_FALSE(level_range(both, tagged(), calibration).has_value()) << "reads dBm already";
 }
 
 TEST(Level, ALevelOverTimeIsCorrectedAtTheReceivedFrequency) {

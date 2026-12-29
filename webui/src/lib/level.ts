@@ -93,8 +93,20 @@ export function levelBadge(state: LevelState | null, stream: string): "calibrate
   return list.length === 0 ? null : list.every((channel) => channel.covered) ? "calibrated" : "outside";
 }
 
+/** The receiver choice and antenna a device is set to. */
+export function levelInput(schema: SchemaJson | null, values: Record<string, JsonValue>): { receiver?: JsonValue; antenna?: JsonValue; both: boolean } {
+  const select = schema === null ? undefined : tagged(schema, "iq.receiver");
+  const port = schema === null ? undefined : tagged(schema, "iq.antenna");
+  const receiver = select === undefined ? undefined : values[select.id];
+  return {
+    receiver,
+    antenna: port === undefined ? undefined : values[port.id],
+    both: select?.choices?.find((choice) => choice.id === receiver)?.tag_value === "both",
+  };
+}
+
 /** Of the receiver and antenna in use, else of all; "" without curves. */
-export function rangeText(summary: LevelSummary, receiver?: JsonValue, antenna?: JsonValue): string {
+export function rangeText(summary: LevelSummary, { receiver, antenna }: { receiver?: JsonValue; antenna?: JsonValue }): string {
   const curves = summary.curves ?? [];
   const used = curves.filter((curve) => curve.receiver === (receiver ?? "") && curve.antenna === (antenna ?? ""));
   const list = used.length > 0 ? used : curves;
@@ -104,7 +116,7 @@ export function rangeText(summary: LevelSummary, receiver?: JsonValue, antenna?:
   return `${formatQuantity(Math.min(...list.map((curve) => curve.start_hz)), "Hz", 4)} – ${formatQuantity(Math.max(...list.map((curve) => curve.stop_hz)), "Hz", 4)}`;
 }
 
-export function levelLine(state: LevelState | null, values: Record<string, JsonValue>): string {
+export function levelLine(state: LevelState | null, schema: SchemaJson | null, values: Record<string, JsonValue>): string {
   if (state === null || state.calibration === null) {
     return "dBFS, not calibrated";
   }
@@ -112,7 +124,7 @@ export function levelLine(state: LevelState | null, values: Record<string, JsonV
   if (uncovered !== undefined) {
     return `dBFS: ${uncovered.why ?? "not calibrated here"}`;
   }
-  const range = rangeText(state.calibration, values.receiver, values.antenna);
+  const range = rangeText(state.calibration, levelInput(schema, values));
   return `dBm, calibration ${state.calibration.name}${range === "" ? "" : ` (${range})`}`;
 }
 

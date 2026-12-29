@@ -76,10 +76,10 @@ describe("what the calibration dialog words", () => {
     expect([stepTitle(through), stepInstruction(through)]).toEqual(["Through between ports 1 and 2", "Connect the through between VNA ports 1 and 2."]);
   });
 
-  it("takes a module's temperature only from a °C parameter of that name", () => {
-    const withTemperature = (unit: string) => moduleOf({ parameters: [...module.parameters!, parameter("temperature", "", { unit })] } as SchemaJson);
-    expect(withTemperature("°C")?.temperature?.id).toBe("temperature");
-    expect(withTemperature("V")?.temperature).toBeNull();
+  it("takes a module's temperature by its tag", () => {
+    const withTemperature = (tag: string) => moduleOf({ parameters: [...module.parameters!, parameter("heat", tag, { unit: "°C" })] } as SchemaJson);
+    expect(withTemperature("ecal.temperature")?.temperature?.id).toBe("heat");
+    expect(withTemperature("")?.temperature).toBeNull();
     expect(moduleOf({ parameters: module.parameters!.filter((entry) => entry.tag !== "ecal.coefficients") } as SchemaJson)).toBeNull();
   });
 });

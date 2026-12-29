@@ -724,7 +724,7 @@
       "log_scale": false,
       "ranges": [],
       "shapes_data": false,
-      "tag": "",
+      "tag": "ecal.temperature",
       "type": "real",
       "unit": "°C"
     },

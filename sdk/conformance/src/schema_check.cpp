@@ -38,6 +38,11 @@ std::vector<TagRow> const &tag_table() {
   static std::vector<TagRow> const table{
       {"iq.center", {{"iq.center", "Hz"}, {"rf.frequency", "Hz"}}, 1},
       {"iq.sample_rate", {{"iq.sample_rate", "Hz"}, {"rf.sample_rate", "Hz"}}, 1},
+      {"iq.gain", {{"gain", "*"}, {"rx[n].gain", "*"}}, 1},
+      {"iq.gain_element", {{"gain.*", "*"}, {"rx[n].gain.*", "*"}}, 1},
+      {"iq.agc", {{"agc.mode", ""}, {"rx[n].agc.mode", ""}}, 1},
+      {"iq.receiver", {{"receiver", ""}}, 1},
+      {"iq.antenna", {{"antenna", ""}, {"rx[n].antenna", ""}}, 1},
       {"spectrum.start", {{"sweep.start", "Hz"}}, 1},
       {"spectrum.stop", {{"sweep.stop", "Hz"}}, 1},
       {"spectrum.center", {{"sweep.center", "Hz"}}, 1},
@@ -97,6 +102,7 @@ std::vector<TagRow> const &tag_table() {
       {"vna.calibration", {{"calibration.active", ""}}, 1},
       {"ecal.port_standard", {{"port[n].standard", ""}}, 0},
       {"ecal.stable", {{"temperature.stable", ""}}, 0},
+      {"ecal.temperature", {{"temperature", "°C"}}, 0},
       {"ecal.coefficient_set", {{"coefficients.set", ""}}, 0},
       {"ecal.coefficients",
        {{"coefficients.p1_open", ""},
@@ -198,6 +204,33 @@ void check_applies_when(Parameter const &parameter, std::vector<Parameter> const
   }
 }
 
+// "gain.*" stands for every id that begins with "gain.".
+bool names(std::string_view row_id, std::string_view id) {
+  return row_id.ends_with('*') ? id.starts_with(row_id.substr(0, row_id.size() - 1)) : id == row_id;
+}
+
+// The core finds an SDR's settings by these tags. A gain is a writable number whose id says "gain", the generator's apart.
+void check_iq_settings(Schema const &schema) {
+  std::set<std::pair<std::string_view, std::string>> taken;
+  for(auto const &parameter : schema.parameters) {
+    bool const number = parameter.type == Type::integer || parameter.type == Type::real;
+    if(number && parameter.access != device::Access::read && parameter.id.contains("gain") && !parameter.id.starts_with("generator.")) {
+      EXPECT_TRUE(parameter.tag == "iq.gain" || parameter.tag == "iq.gain_element")
+          << parameter.id << " sets a gain and is tagged neither iq.gain nor iq.gain_element";
+    }
+    if(parameter.tag == "iq.agc") {
+      EXPECT_TRUE(std::ranges::contains(parameter.choices, std::string{"manual"}, &device::Choice::tag_value))
+          << parameter.id << ": no choice with tag_value manual";
+    }
+    for(auto const *tag : {"iq.gain", "iq.agc", "iq.receiver", "iq.antenna"}) {
+      if(parameter.tag == tag) {
+        EXPECT_TRUE(taken.emplace(device::receiver_prefix(parameter.id), tag).second)
+            << parameter.id << ": a second parameter tagged " << tag << " of one receiver";
+      }
+    }
+  }
+}
+
 /** Nothing when the device did not enter the mode, which is a failure. */
 std::optional<Schema> schema_in_mode(Fixture const &fixture, std::string const &mode) {
   Session session{fixture, Check::schema, mode};
@@ -296,6 +329,7 @@ void check_schema(Fixture const &fixture) {
     for(auto const *tag : {"iq.center", "iq.sample_rate"}) {
       EXPECT_TRUE(device::find_tagged(schema.parameters, tag) != nullptr) << "a schema with an iq stream has no parameter tagged " << tag;
     }
+    check_iq_settings(schema);
   }
 
   auto const &table = tag_table();
@@ -310,7 +344,7 @@ void check_schema(Fixture const &fixture) {
       continue;
     }
     auto const id = normalized(parameter.id);
-    auto const entry = std::ranges::find(row->ids, id, &IdRow::id);
+    auto const entry = std::ranges::find_if(row->ids, [&](IdRow const &one) { return names(one.id, id); });
     if(entry == row->ids.end()) {
       ADD_FAILURE() << parameter.id << " carries tag " << parameter.tag << " but its id is not one the tag table names";
       continue;

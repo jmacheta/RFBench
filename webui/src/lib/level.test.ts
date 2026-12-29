@@ -1,7 +1,7 @@
 // Hand-computed values.
 
 import { describe, expect, it } from "vitest";
-import { flaggedLines, inputLimit, levelBadge, levelCalibratable, levelLine, levelOffset, levelView, sharedRange, timeLeft, type LevelState } from "./level";
+import { flaggedLines, inputLimit, levelBadge, levelCalibratable, levelInput, levelLine, levelOffset, levelView, sharedRange, timeLeft, type LevelState } from "./level";
 import type { SchemaJson } from "./panel";
 
 const schema: SchemaJson = {
@@ -20,6 +20,13 @@ const state = (covered: boolean, why?: string): LevelState => ({
 });
 
 describe("level calibration", () => {
+  it("finds the receiver choice and the antenna by their tags", () => {
+    const schema = { parameters: [{ id: "path", tag: "iq.receiver", choices: [{ id: "all", tag_value: "both" }, { id: "one" }] }, { id: "port", tag: "iq.antenna" }] } as SchemaJson;
+    expect(levelInput(schema, { path: "all", port: "a" })).toEqual({ receiver: "all", antenna: "a", both: true });
+    expect(levelInput(schema, { path: "one" }).both).toBe(false);
+    expect(levelInput(null, {}).both).toBe(false);
+  });
+
   it("is offered to a receiver that reads dBFS and tunes its IQ stream", () => {
     expect(levelCalibratable(schema)).toBe(true);
     expect(levelCalibratable({ ...schema, parameters: schema.parameters!.map((entry) => (entry.id === "ref" ? { ...entry, unit: "dBm" } : entry)) })).toBe(false);
@@ -27,9 +34,9 @@ describe("level calibration", () => {
   });
 
   it("says the unit, the calibration and why not", () => {
-    expect(levelLine(null, {})).toBe("dBFS, not calibrated");
-    expect(levelLine(state(true), { receiver: "rx1", antenna: "lnaw" })).toBe("dBm, calibration bench (12 MHz – 800 MHz)");
-    expect(levelLine(state(false, "5 MHz is below the calibrated range (12.26 MHz to 800 MHz)"), {})).toBe("dBFS: 5 MHz is below the calibrated range (12.26 MHz to 800 MHz)");
+    expect(levelLine(null, null, {})).toBe("dBFS, not calibrated");
+    expect(levelLine(state(true), { parameters: [{ id: "path", tag: "iq.receiver" }, { id: "port", tag: "iq.antenna" }] } as SchemaJson, { path: "rx1", port: "lnaw" })).toBe("dBm, calibration bench (12 MHz – 800 MHz)");
+    expect(levelLine(state(false, "5 MHz is below the calibrated range (12.26 MHz to 800 MHz)"), null, {})).toBe("dBFS: 5 MHz is below the calibrated range (12.26 MHz to 800 MHz)");
     expect([levelBadge(state(true), "trace"), levelBadge(state(false, "x"), "trace"), levelBadge(null, "trace")]).toEqual(["calibrated", "outside", null]);
     expect([levelOffset(state(true)), levelOffset(state(false, "x"))]).toEqual([-30.5, null]);
   });

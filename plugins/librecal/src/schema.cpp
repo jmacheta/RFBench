@@ -79,7 +79,7 @@ Schema build_schema(std::string label, std::size_t ports, std::vector<std::strin
             {"frequency", "s11_re", "s11_im", "s21_re", "s21_im", "s12_re", "s12_im", "s22_re", "s22_im"});
     }
   }
-  add_read(grouped("temperature", "Temperature", "The temperature of the standards.", Type::real, "", "temperature", "°C"));
+  add_read(grouped("temperature", "Temperature", "The temperature of the standards.", Type::real, "ecal.temperature", "temperature", "°C"));
   add_read(grouped("temperature.stable", "Temperature stable", "The temperature has held its target for a minute; the coefficients are valid then.",
                    Type::boolean, "ecal.stable", "temperature"));
   add_read(grouped("heater.power", "Heater power", "The power of the heater.", Type::real, "", "temperature", "W"));
