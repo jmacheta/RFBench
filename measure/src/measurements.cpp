@@ -186,6 +186,26 @@ Noise noise_of(std::vector<double> const &levels) {
   return {.floor = median, .top = median + std::min(sigmas * (median - low), most_above_db)};
 }
 
+std::size_t zero_line(std::vector<double> const &x, std::vector<double> const &levels) {
+  constexpr double near_db = 3; // of the noise: the line ends there, or in the valley before a signal
+  constexpr double rise_db = 6;
+  if(x.size() < 2 || x[0] < 0 || x[0] > x[1] - x[0]) {
+    return 0;
+  }
+  double const floor = noise_of(levels).floor;
+  if(!std::isfinite(floor)) {
+    return 0;
+  }
+  std::size_t lowest = 0;
+  for(std::size_t point = 0; point < levels.size() && levels[lowest] > floor + near_db; ++point) {
+    if(levels[point] >= levels[lowest] + rise_db) {
+      break;
+    }
+    lowest = levels[point] < levels[lowest] ? point : lowest;
+  }
+  return lowest;
+}
+
 std::vector<Point> placed_before(MeasurementResult const &previous, std::string_view id) {
   std::vector<Point> out;
   for(std::size_t place = 1;; ++place) {
@@ -828,6 +848,11 @@ bool prepare(MeasurementResult &out, Method const &method, MeasurementSpec const
   if(zero_span != (frame.x.unit == "s")) {
     out.warnings.emplace_back(zero_span ? "not a zero span" : "not a spectrum");
     return false;
+  }
+  if(!zero_span) {
+    auto const line = static_cast<std::ptrdiff_t>(zero_line(prepared.x, prepared.level));
+    std::fill_n(prepared.level.begin(), line, -std::numeric_limits<double>::infinity());
+    std::fill_n(prepared.power.begin(), line, 0.0);
   }
   if(method.noise_bandwidth) {
     set_noise_bandwidth(out, prepared, *input.prov.rbw, input.prov.enbw_ratio);

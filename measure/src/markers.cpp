@@ -9,6 +9,7 @@
 #include <variant>
 #include <vector>
 
+#include "rfbench/measure/levels.hpp"
 #include "rfbench/measure/measure.hpp"
 #include "rfbench/transport/contract.hpp"
 
@@ -27,6 +28,7 @@ struct Trace {
   Scale scale = Scale::plain;
   std::vector<double> x;
   std::vector<double> level;
+  std::size_t line = 0; // the points of the line at 0 Hz
 };
 
 struct Placed {
@@ -38,7 +40,7 @@ struct Placed {
 };
 
 Trace prepare(device::Frame const &frame, device::Channel const &channel) {
-  Trace trace{.channel = &channel, .scale = scale_of(channel.unit), .x = {}, .level = {}};
+  Trace trace{.channel = &channel, .scale = scale_of(channel.unit), .x = {}, .level = {}, .line = 0};
   if(auto const *values = std::get_if<std::vector<float>>(&channel.data); values != nullptr) {
     trace.level.reserve(values->size());
     for(float const value : *values) {
@@ -55,7 +57,17 @@ Trace prepare(device::Frame const &frame, device::Channel const &channel) {
   }
   trace.x = x_values(frame.x, trace.level.size());
   RFBENCH_ASSERT(trace.x.size() == trace.level.size());
+  if(LevelUnit::of(channel.unit) && frame.x.unit == "Hz") {
+    trace.line = zero_line(trace.x, trace.level);
+  }
   return trace;
+}
+
+/** The peaks a search may find: not the line at 0 Hz of a spectrum. */
+std::vector<Peak> peaks_of(Trace const &trace) {
+  auto peaks = measure::peaks_of(trace.level);
+  std::erase_if(peaks, [&trace](Peak const &peak) { return peak.first < trace.line; });
+  return peaks;
 }
 
 /** The larger distance to a neighbour, 0 for a single point. */
@@ -121,7 +133,7 @@ Placed place_directional(Trace const &trace, Placed const &relative, double excu
     double x;
   };
   std::vector<Side> on_side;
-  for(Peak const &peak : peaks_of(trace.level)) {
+  for(Peak const &peak : peaks_of(trace)) {
     double const peak_x = trace.x[(peak.first + peak.last) / 2];
     if((to_left ? peak_x < relative.x : peak_x > relative.x)) {
       on_side.push_back(Side{.peak = peak, .x = peak_x});
@@ -205,7 +217,7 @@ Placed place_at_x(Trace const &trace, double at_x, Readout &readout) RFBENCH_PRE
 
 /** The first peak beyond the run that holds the marker (or below its level) that stands out by the excursion. */
 std::optional<Placed> next_peak_place(Trace const &trace, Placed const &relative, double excursion) {
-  auto const peaks = peaks_of(trace.level);
+  auto const peaks = peaks_of(trace);
   auto const holder =
       std::ranges::find_if(peaks, [relative](Peak const &peak) { return peak.first <= relative.index && relative.index <= peak.last; });
   // The peaks below: after the run that holds `of`, or those below its level.
@@ -233,7 +245,7 @@ Placed place(MarkerSpec const &spec, Trace const &trace, Placed const *relative,
   case MarkerKind::x:
     return place_at_x(trace, spec.x, readout);
   case MarkerKind::peak: {
-    auto const peaks = peaks_of(trace.level);
+    auto const peaks = peaks_of(trace);
     if(peaks.empty()) {
       return {};
     }

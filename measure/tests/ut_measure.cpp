@@ -1929,7 +1929,7 @@ TEST(Measure, AnObwWhosePeakSitsAtTheTraceEdgeCarriesNoValue) {
     levels.push_back(static_cast<float>(-10 - (static_cast<int>(index) * 10)));
   }
   Processor processor{measured_settings(spec_of("obw", R"({"mode":"db_down","db_down":3})"))};
-  auto const result = processor.process(measured(levels, 0, 9), schema(), 1);
+  auto const result = processor.process(measured(levels, 100, 109), schema(), 1);
   ASSERT_TRUE(result.has_value());
   EXPECT_FALSE(result->measurement->value.has_value());
   EXPECT_EQ(result->measurement->warnings, std::vector<std::string>{"the level does not fall 3 dB on the lower side"});
@@ -2105,6 +2105,31 @@ TEST(Measure, TheHarmonicsReadThePeaksAndGiveTheThd) {
   EXPECT_NEAR(*row(*result->measurement, "thd_db").value, 10.0 * std::log10(0.1 + 0.01 + 2e-8), 1e-3);
 }
 
+TEST(Measure, TheLineAtZeroHertzIsNoSignal) {
+  std::vector<float> levels(51, -100.0F);
+  levels[0] = 12.7F;
+  levels[1] = 12.8F; // noise on its top
+  levels[2] = -40.0F;
+  levels[10] = -50.0F;
+  levels[20] = -60.0F;
+  auto settings = measured_settings(spec_of("harmonics"));
+  settings.markers = {MarkerSpec{.id = "peak", .kind = MarkerKind::peak}};
+  Processor harmonics{settings};
+  auto const found = harmonics.process(measured(levels, 0, 50), schema(), 1);
+  ASSERT_TRUE(found.has_value() && found->measurement.has_value() && found->markers.size() == 1);
+  EXPECT_EQ(row(*found->measurement, "f0").x, 10.0);
+  EXPECT_EQ(found->markers.front().x, 10.0);
+  Processor table{measured_settings(spec_of("peak_table"))};
+  auto const peaks = table.process(measured(levels, 0, 50), schema(), 1);
+  ASSERT_TRUE(peaks.has_value() && peaks->measurement.has_value());
+  EXPECT_EQ(row(*peaks->measurement, "p1").x, 10.0);
+  EXPECT_EQ(row(*peaks->measurement, "p2").x, 20.0);
+
+  auto const above = harmonics.process(measured(levels, 5, 55), schema(), 1); // the sweep does not start at 0 Hz
+  ASSERT_TRUE(above.has_value() && above->markers.size() == 1);
+  EXPECT_EQ(above->markers.front().x, 6.0);
+}
+
 TEST(Measure, AHarmonicOutsideTheSpanIsReportedAndNotGuessed) {
   // With the span to x = 25 the harmonics at 30, 40 and 50 lie outside it: the THD sums the one harmonic in the span.
   std::vector<float> levels(26, -100.0F);
@@ -2148,7 +2173,7 @@ TEST(Measure, AGivenFundamentalOutsideTheSpanCarriesNoValue) {
 }
 
 TEST(Measure, AtOiFindsTheTwoHighestTonesAndTheProducts) {
-  // Tones at x = 10 (−20 dBm) and 20 (−25 dBm), products at 0 (−50) and 30 (−45): the lower TOI is −20 + (−20 + 50)/2 = −5 dBm,
+  // Tones at x = 110 (−20 dBm) and 120 (−25 dBm), products at 100 (−50) and 130 (−45): the lower TOI is −20 + (−20 + 50)/2 = −5 dBm,
   // the upper −25 + (−25 + 45)/2 = −15 dBm, the value their mean.
   std::vector<float> levels(31, -100.0F);
   levels[0] = -50.0F;
@@ -2156,15 +2181,15 @@ TEST(Measure, AtOiFindsTheTwoHighestTonesAndTheProducts) {
   levels[20] = -25.0F;
   levels[30] = -45.0F;
   Processor processor{measured_settings(spec_of("toi"))};
-  auto const result = processor.process(measured(levels, 0, 30), schema(), 1);
+  auto const result = processor.process(measured(levels, 100, 130), schema(), 1);
   ASSERT_TRUE(result.has_value());
   ASSERT_TRUE(row(*result->measurement, "tone1").value.has_value());
-  EXPECT_NEAR(*row(*result->measurement, "tone1").x, 10.0, 1e-9);
+  EXPECT_NEAR(*row(*result->measurement, "tone1").x, 110.0, 1e-9);
   EXPECT_NEAR(*row(*result->measurement, "tone1").value, -20.0, 1e-5);
-  EXPECT_NEAR(*row(*result->measurement, "tone2").x, 20.0, 1e-9);
+  EXPECT_NEAR(*row(*result->measurement, "tone2").x, 120.0, 1e-9);
   EXPECT_NEAR(*row(*result->measurement, "tone2").value, -25.0, 1e-5);
   ASSERT_TRUE(row(*result->measurement, "im3_lower").x.has_value());
-  EXPECT_NEAR(*row(*result->measurement, "im3_lower").x, 0.0, 1e-9);
+  EXPECT_NEAR(*row(*result->measurement, "im3_lower").x, 100.0, 1e-9);
   EXPECT_NEAR(*row(*result->measurement, "im3_lower").value, -50.0, 1e-5);
   ASSERT_TRUE(row(*result->measurement, "toi_lower").value.has_value());
   EXPECT_NEAR(*row(*result->measurement, "toi_lower").value, -5.0, 1e-3);
@@ -2175,21 +2200,21 @@ TEST(Measure, AtOiFindsTheTwoHighestTonesAndTheProducts) {
 }
 
 TEST(Measure, AGivenTonesReadTheProductsAtTwiceMinusThemselves) {
-  // Tones at 20 and 40: the products are searched at 0 and 60, and the sides follow the tone on their own frequency.
+  // Tones at 120 and 140: the products are searched at 100 and 160, and the sides follow the tone on their own frequency.
   std::vector<float> levels(101, -100.0F);
   levels[0] = -50.0F;
   levels[20] = -20.0F;
   levels[40] = -25.0F;
   levels[60] = -45.0F;
-  Processor processor{measured_settings(spec_of("toi", R"({"tone1":20,"tone2":40})"))};
-  auto const result = processor.process(measured(levels, 0, 100), schema(), 1);
+  Processor processor{measured_settings(spec_of("toi", R"({"tone1":120,"tone2":140})"))};
+  auto const result = processor.process(measured(levels, 100, 200), schema(), 1);
   ASSERT_TRUE(result.has_value());
   ASSERT_TRUE(row(*result->measurement, "tone1").value.has_value());
-  EXPECT_NEAR(*row(*result->measurement, "tone1").x, 20.0, 1e-9);
-  EXPECT_NEAR(*row(*result->measurement, "tone2").x, 40.0, 1e-9);
-  EXPECT_NEAR(*row(*result->measurement, "im3_lower").x, 0.0, 1e-9);
+  EXPECT_NEAR(*row(*result->measurement, "tone1").x, 120.0, 1e-9);
+  EXPECT_NEAR(*row(*result->measurement, "tone2").x, 140.0, 1e-9);
+  EXPECT_NEAR(*row(*result->measurement, "im3_lower").x, 100.0, 1e-9);
   EXPECT_NEAR(*row(*result->measurement, "toi_lower").value, -5.0, 1e-3);
-  EXPECT_NEAR(*row(*result->measurement, "im3_upper").x, 60.0, 1e-9);
+  EXPECT_NEAR(*row(*result->measurement, "im3_upper").x, 160.0, 1e-9);
   EXPECT_NEAR(*row(*result->measurement, "toi_upper").value, -15.0, 1e-3);
   EXPECT_NEAR(*result->measurement->value, -10.0, 1e-3);
 }
