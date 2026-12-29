@@ -187,6 +187,7 @@ inline std::vector<std::string> tag_values(std::string_view list) {
 
 struct Vna;            // calibration_internal.hpp
 struct MeasurementRun; // run_internal.hpp
+struct Job;            // job_internal.hpp
 
 // The computed stream that holds a run's result.
 constexpr std::string_view run_suffix = ".run";
@@ -231,7 +232,7 @@ public:
     std::string device;
     std::weak_ptr<DeviceEntry> entry;
     ClientId client;
-    std::shared_ptr<CalibrationRun> calibration; // set for an operation the server runs itself
+    std::shared_ptr<Job> job; // set for an operation the server runs itself
   };
 
   class DeviceEvents final : public device::RunnerEvents {
@@ -310,7 +311,7 @@ public:
     bool dead = false;                           // the device closed itself; no request joins it any more
     bool closing = false;                        // device.close took it; it keeps its id and address until the runner has closed
     std::optional<ClientId> closer;              // whose device.close it was
-    std::shared_ptr<CalibrationRun> calibrating; // the calibration that uses the device; nobody else writes to it
+    std::shared_ptr<Job> job;                    // uses the device; nobody else writes to it
     std::shared_ptr<MeasurementRun> measurement; // the last run.start, until run.clear
     std::unique_ptr<ActiveCalibration> calibration;
     std::shared_ptr<ManualCalibration> manual; // it outlives its client
@@ -322,7 +323,7 @@ public:
     // Per client and trace stream that has settings.
     std::map<std::pair<ClientId, device::Id>, measure::Processor> measures;
     // Cleared without the mutex once the runner is closed.
-    std::vector<std::shared_ptr<IqJob>> jobs;
+    std::vector<std::shared_ptr<IqJob>> iq_jobs;
     // Per client and trace stream.
     std::map<std::pair<ClientId, device::Id>, measure::Memory> memories;
     std::map<device::Id, std::shared_ptr<device::Frame const>> last_raw; // the last whole sweep before any correction
@@ -389,7 +390,7 @@ public:
   std::atomic<bool> shutting_down{false}; // read without the mutex by the Progress of a running open
 
   // A finished one is dropped at the next calibration request.
-  std::vector<std::pair<std::shared_ptr<CalibrationRun>, std::jthread>> calibrations RFBENCH_GUARDED_BY(mutex);
+  std::vector<std::pair<std::shared_ptr<Job>, std::jthread>> jobs RFBENCH_GUARDED_BY(mutex);
 
   std::vector<std::jthread> workers;
   std::deque<std::function<void()>> tasks RFBENCH_GUARDED_BY(pool_mutex);
@@ -573,7 +574,7 @@ public:
   Answer calibration_load(DeviceEntry &entry, nlohmann::json const &params) RFBENCH_REQUIRES(mutex);
   Answer calibration_start(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, Vna const &vna, std::string const &method,
                            nlohmann::json const &params) RFBENCH_REQUIRES(mutex);
-  std::shared_ptr<CalibrationRun> new_run(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry) RFBENCH_REQUIRES(mutex);
+  std::shared_ptr<Job> new_job(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry) RFBENCH_REQUIRES(mutex);
   Answer calibration_manual(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, Vna const &vna, std::string const &method,
                             nlohmann::json const &params) RFBENCH_REQUIRES(mutex);
   Answer manual_start(DeviceEntry &entry, Vna const &vna, nlohmann::json const &params) RFBENCH_REQUIRES(mutex);
@@ -589,10 +590,10 @@ public:
   static void label_calibration(DeviceEntry &entry, device::Values &values, bool announce = false);
   void publish_calibration(DeviceEntry &entry) RFBENCH_REQUIRES(mutex);
   [[nodiscard]] static std::shared_ptr<device::Frame const> calibrate_frame(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &raw);
-  void stop_calibrations();
+  void stop_jobs();
 
-  class Sequence; // the thread of one calibration or port detection
-  class RunCalls; // the calls such a thread makes on a device and waits for
+  class Sequence; // the thread of one VNA calibration or port detection
+  class JobCalls; // the calls a job's thread makes on a device and waits for
 
   // level_calibration.cpp, level_sequence.cpp
   void do_level(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &method,

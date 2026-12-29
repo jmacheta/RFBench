@@ -12,6 +12,7 @@
 #include <variant>
 #include <vector>
 
+#include "calibration_internal.hpp"
 #include "run_internal.hpp"
 #include "sweep_calls_internal.hpp"
 
@@ -50,7 +51,7 @@ struct Swept {
 
 class DeviceManager::Impl::RunSequence : private DeviceManager::Impl::SweepCalls {
 public:
-  RunSequence(DeviceManager::Impl &manager, std::shared_ptr<CalibrationRun> calls, Entry entry, Sweeper sweeper, device::Schema const &schema,
+  RunSequence(DeviceManager::Impl &manager, std::shared_ptr<Job> calls, Entry entry, Sweeper sweeper, device::Schema const &schema,
               std::shared_ptr<MeasurementRun> data)
       : SweepCalls(manager, std::move(calls), std::move(entry), std::move(sweeper)), data(std::move(data)), corrections(this->data->layer),
         detector(tagged(schema, "spectrum.detector")), trace_mode(tagged(schema, "spectrum.trace_mode")), vbw(tagged(schema, "spectrum.vbw")),
@@ -140,7 +141,7 @@ private:
   void set_or_back(Values &changes, std::size_t index, std::optional<device::Id> const &id, std::optional<Value> wanted, char const *name) {
     if(!id) {
       if(wanted) {
-        warn(index, std::format("{} has no {} to set", entry->id, name));
+        warn(index, std::format("no {} to set", name));
       }
     } else if(wanted) {
       changes.emplace_back(*id, std::move(*wanted));
@@ -153,7 +154,7 @@ private:
                   char const *name) {
     auto const choice = wanted.empty() ? std::nullopt : choice_for(parameter, wanted);
     if(!wanted.empty() && !choice) {
-      warn(index, std::format("{} has no {} {}, its own is used", entry->id, wanted, name));
+      warn(index, std::format("no {} {}, the device's own is used", wanted, name));
     }
     set_or_back(changes, index, parameter ? std::optional{parameter->id} : std::nullopt, choice ? std::optional{Value{*choice}} : std::nullopt, name);
   }
@@ -569,7 +570,7 @@ private:
     double const rbw = asked_rbw(index).value_or(bandwidth.value_or(prescan_rbw));
     bool const zero_span = conditions.zero_span && has_zero_span();
     if(conditions.zero_span && !zero_span) {
-      warn(index, entry->id + " has no zero span, a narrow sweep is used");
+      warn(index, "no zero span, a narrow sweep is used");
     }
     double const half = zero_span ? 0 : std::max(narrow_rbws * rbw, 2 * bandwidth.value_or(0)) / 2;
     if(auto const done = configure(index, rbw, {.from = std::max(at_x - half, 0.0), .to = at_x + half}); !done) {
@@ -628,8 +629,8 @@ private:
     }
     logging::server_log(result || stopped ? device::Level::info : device::Level::warning,
                         "run of " + entry->id + ": " + (result ? std::string{"done"} : result.error().message));
-    if(entry->calibrating == run) {
-      entry->calibrating.reset();
+    if(entry->job == run) {
+      entry->job.reset();
     }
     if(entry->runner != nullptr && !entry->dead) {
       entry->runner->unwatch();
@@ -650,14 +651,14 @@ private:
 };
 
 void DeviceManager::Impl::launch_run(std::shared_ptr<DeviceEntry> const &entry) {
-  RFBENCH_ASSERT(entry->measurement != nullptr && entry->calibrating == nullptr);
+  RFBENCH_ASSERT(entry->measurement != nullptr && entry->job == nullptr);
   MeasurementRun &data = *entry->measurement;
   data.state = RunState::running;
   data.problem.clear();
   data.warnings.clear();
   data.seconds_left.reset();
-  auto calls = std::make_shared<CalibrationRun>(); // no client: a run goes on when its starter leaves
-  calls->vna = entry->id;
+  auto calls = std::make_shared<Job>(); // no client: a run goes on when its starter leaves
+  calls->device = entry->id;
   calls->operation = "of " + entry->id;
   calls->kind = "measurement run";
   calls->corrected = true;
@@ -665,13 +666,13 @@ void DeviceManager::Impl::launch_run(std::shared_ptr<DeviceEntry> const &entry) 
     device::Lock const lock{calls->mutex};
     calls->stream = data.stream;
   }
-  entry->calibrating = calls;
+  entry->job = calls;
   entry->runner->watch(); // the sweeps run while the device is watched
   publish_run(*entry, true);
   auto sweeper = Sweeper::of(entry->cache.schema);
   RFBENCH_ASSERT(sweeper.has_value());
   // The thread needs the mutex for its first event, so the answer is queued before that.
-  calibrations.emplace_back(calls, std::jthread{RunSequence{*this, calls, entry, std::move(*sweeper), entry->cache.schema, entry->measurement}});
+  jobs.emplace_back(calls, std::jthread{RunSequence{*this, calls, entry, std::move(*sweeper), entry->cache.schema, entry->measurement}});
 }
 
 } // namespace rfbench::server

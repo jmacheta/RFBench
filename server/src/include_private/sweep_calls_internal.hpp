@@ -13,7 +13,7 @@
 #include <variant>
 #include <vector>
 
-#include "calibration_internal.hpp"
+#include "job_internal.hpp"
 #include "rfbench/transport/contract.hpp"
 
 namespace rfbench::server {
@@ -27,7 +27,7 @@ inline std::optional<device::Parameter> tagged(device::Schema const &schema, cha
 constexpr std::array<std::pair<char const *, char const *>, 3> sweep_settings{
     {{"rbw", "spectrum.rbw"}, {"ref_level", "spectrum.ref_level"}, {"attenuation", "spectrum.attenuation"}}};
 
-// By tag.
+// By tag. Not of a network analyzer.
 struct Sweeper {
   device::Id start;
   device::Id stop;
@@ -41,7 +41,7 @@ struct Sweeper {
   static std::optional<Sweeper> of(device::Schema const &schema) {
     auto const start = tagged(schema, "spectrum.start");
     auto const stop = tagged(schema, "spectrum.stop");
-    if(!start || !stop) {
+    if(!start || !stop || device::find_tagged(schema.parameters, "vna.parameters") != nullptr) {
       return std::nullopt;
     }
     Sweeper out{.start = start->id,
@@ -70,11 +70,11 @@ inline std::size_t length_of(device::Channel const &channel) {
   return std::visit([](auto const &data) { return data.size(); }, channel.data);
 }
 
-// A run that sweeps an analyzer with settings of its own.
-class DeviceManager::Impl::SweepCalls : protected DeviceManager::Impl::RunCalls {
+// A job that sweeps an analyzer with settings of its own.
+class DeviceManager::Impl::SweepCalls : protected DeviceManager::Impl::JobCalls {
 protected:
-  SweepCalls(DeviceManager::Impl &manager, std::shared_ptr<CalibrationRun> run, Entry entry, Sweeper sweeper)
-      : RunCalls(manager, std::move(run)), entry(std::move(entry)), sweeper(std::move(sweeper)) {}
+  SweepCalls(DeviceManager::Impl &manager, std::shared_ptr<Job> run, Entry entry, Sweeper sweeper)
+      : JobCalls(manager, std::move(run)), entry(std::move(entry)), sweeper(std::move(sweeper)) {}
 
   // The continuous run goes on: without it no sweep comes.
   Result<void> remember(std::vector<device::Id> more = {}) {
@@ -244,43 +244,32 @@ protected:
     }
   }
 
-  // A lost device is skipped. Returns what could not be restored.
+  // Returns what could not be restored.
   std::string restore() {
-    std::string problem;
-    auto const report_problem = [&](Result<void> const &done) {
-      if(!done && done.error().code != Code::disconnected) {
-        logging::server_log(device::Level::warning, run->kind + " " + run->operation + ": restoring: " + done.error().message);
-        problem += (problem.empty() ? "" : "; ") + done.error().message;
-      }
-    };
-    // The restoring calls must run although the run was cancelled.
-    {
-      device::Lock const lock{run->mutex};
-      run->cancelled = false;
-    }
     if(before.empty()) {
-      return problem;
+      return {};
     }
-    tell_client("operation.progress",
-                {{"operation", run->operation}, {"fraction", nullptr}, {"note", "putting the settings back once the sweep has ended"}});
-    Values changes;
-    for(auto const &id : others) {
-      put_back(changes, id);
-    }
-    for(auto const &[field, id] : sweeper.settings) {
-      put_back(changes, id);
-    }
-    for(auto const &parameter : {sweeper.points, sweeper.continuous}) {
-      if(parameter) {
-        put_back(changes, parameter->id);
+    return restore_with([&](auto const &report) {
+      tell_client("operation.progress",
+                  {{"operation", run->operation}, {"fraction", nullptr}, {"note", "putting the settings back once the sweep has ended"}});
+      Values changes;
+      for(auto const &id : others) {
+        put_back(changes, id);
       }
-    }
-    auto const start = number_in(before, sweeper.start);
-    auto const stop = number_in(before, sweeper.stop);
-    if(start && stop) {
-      report_problem(set_window(*start, *stop, std::move(changes), true));
-    }
-    return problem;
+      for(auto const &[field, id] : sweeper.settings) {
+        put_back(changes, id);
+      }
+      for(auto const &parameter : {sweeper.points, sweeper.continuous}) {
+        if(parameter) {
+          put_back(changes, parameter->id);
+        }
+      }
+      auto const start = number_in(before, sweeper.start);
+      auto const stop = number_in(before, sweeper.stop);
+      if(start && stop) {
+        report(set_window(*start, *stop, std::move(changes), true));
+      }
+    });
   }
 
   Entry entry;

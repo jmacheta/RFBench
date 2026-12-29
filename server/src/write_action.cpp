@@ -11,7 +11,7 @@
 
 #include <nlohmann/json.hpp>
 
-#include "server_internal.hpp"
+#include "job_internal.hpp"
 
 #include "rfbench/device/helpers.hpp"
 #include "rfbench/device/json.hpp"
@@ -319,8 +319,8 @@ void DeviceManager::Impl::do_cancel(std::weak_ptr<Client> const &who, nlohmann::
         return refuse(who, id, "bad_request", "there is no operation " + wanted, log);
       }
       auto const operation = listed->second;
-      if(operation->calibration != nullptr) { // the server's own
-        operation->calibration->cancel();
+      if(operation->job != nullptr) { // the server's own
+        operation->job->cancel();
         return answer(who, id, nlohmann::json::object(), log);
       }
       // Another entry of the same id is a reopened device, which does not run the operation.

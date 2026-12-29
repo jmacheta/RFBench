@@ -8,9 +8,9 @@
 
 #include <nlohmann/json.hpp>
 
+#include "job_internal.hpp"
 #include "measure_json.hpp"
 #include "rfbench/host/hosted.hpp"
-#include "server_internal.hpp"
 
 namespace rfbench::server {
 
@@ -72,7 +72,7 @@ DeviceManager::Impl::~Impl() {
     device::Lock const lock{mutex};
     shutting_down = true;
   }
-  stop_calibrations(); // they restore their devices while the runners still run
+  stop_jobs(); // they restore their devices while the runners still run
   stop_stats();
   stop_workers();
   std::vector<std::shared_ptr<DeviceEntry>> entries;
@@ -88,7 +88,7 @@ DeviceManager::Impl::~Impl() {
     if(entry->runner != nullptr) {
       entry->runner->close(); // the destructor took the entry out of the table, so it closes the runner
     }
-    entry->jobs.clear();
+    entry->iq_jobs.clear();
     drop_recorder(*entry);
   }
   device::Lock const lock{mutex};
@@ -202,8 +202,8 @@ void DeviceManager::Impl::request(ClientId const &client, nlohmann::json const &
 }
 
 std::optional<Refusal> DeviceManager::Impl::occupied(DeviceEntry const &entry) {
-  if(entry.calibrating != nullptr) {
-    return Refusal{.code = "busy", .message = entry.id + " is in use by a " + entry.calibrating->kind};
+  if(entry.job != nullptr) {
+    return Refusal{.code = "busy", .message = entry.id + " is in use by a " + entry.job->kind};
   }
   if(entry.manual != nullptr) {
     return Refusal{.code = "busy", .message = "a manual calibration of " + entry.id + " is under way; finish or cancel it"};
@@ -218,7 +218,7 @@ template <DeviceManager::Impl::StartRun Start> void DeviceManager::Impl::do_run_
   QueuedAnswer answered;
   {
     device::Lock const lock{mutex};
-    std::erase_if(calibrations, [](auto const &held) { return held.first->finished.load(); });
+    std::erase_if(jobs, [](auto const &held) { return held.first->finished.load(); });
     answered = answer(
         call.who, call.id,
         [&]() RFBENCH_REQUIRES(mutex) -> Answer {
@@ -393,8 +393,8 @@ std::expected<std::shared_ptr<DeviceManager::Impl::DeviceEntry>, Refusal> Device
   if(found == devices.end() || !found->second->ready()) {
     return refused("no_such_device", "there is no device " + device_id);
   }
-  if(need == Need::use && found->second->calibrating != nullptr) {
-    return refused("busy", device_id + " is in use by a " + found->second->calibrating->kind);
+  if(need == Need::use && found->second->job != nullptr) {
+    return refused("busy", device_id + " is in use by a " + found->second->job->kind);
   }
   return found->second;
 }
@@ -441,8 +441,8 @@ void DeviceManager::Impl::disconnect(ClientId const &client) {
       }
       drop_measures(*entry, client);
       entry->users.erase(client);
-      if(entry->calibrating != nullptr && entry->calibrating->client == client) {
-        entry->calibrating->cancel();
+      if(entry->job != nullptr && entry->job->client == client) {
+        entry->job->cancel();
       }
     }
   }

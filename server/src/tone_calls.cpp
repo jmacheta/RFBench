@@ -308,34 +308,22 @@ Result<DeviceManager::Impl::ToneCalls::Reading> DeviceManager::Impl::ToneCalls::
   return Reading{.peak = peak, .floor = floors[floors.size() / 2], .clipped = clipped, .level = peak + offset, .unit = unit};
 }
 
-// A lost device is skipped. Returns what could not be restored.
+// Returns what could not be restored.
 std::string DeviceManager::Impl::ToneCalls::restore() {
-  std::string problem;
-  auto const report = [&](Result<void> const &done) {
-    if(!done && done.error().code != Code::disconnected) {
-      logging::server_log(device::Level::warning, run->kind + " " + run->operation + ": restoring: " + done.error().message);
-      problem += (problem.empty() ? "" : "; ") + done.error().message;
+  return restore_with([&](auto const &report) {
+    if(generator_touched) {
+      report(write(generator, {{source.output, Value{false}}}, true));
+      if(!generator_before.empty()) {
+        report(apply(generator, generator_before, true));
+      }
     }
-  };
-  // The restoring calls must run although the run was cancelled or the other device is gone.
-  {
-    device::Lock const lock{run->mutex};
-    run->cancelled = false;
-    run->lost.clear();
-  }
-  if(generator_touched) {
-    report(write(generator, {{source.output, Value{false}}}, true));
-    if(!generator_before.empty()) {
-      report(apply(generator, generator_before, true));
+    if(mode_before.has_value()) {
+      report(apply(generator, {*mode_before}, true));
     }
-  }
-  if(mode_before.has_value()) {
-    report(apply(generator, {*mode_before}, true));
-  }
-  if(!sdr_before.empty()) {
-    report(apply(sdr, sdr_before, true));
-  }
-  return problem;
+    if(!sdr_before.empty()) {
+      report(apply(sdr, sdr_before, true));
+    }
+  });
 }
 
 } // namespace rfbench::server

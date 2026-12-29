@@ -7,7 +7,7 @@
 
 #include <nlohmann/json.hpp>
 
-#include "server_internal.hpp"
+#include "job_internal.hpp"
 
 namespace rfbench::server {
 
@@ -314,7 +314,7 @@ void DeviceManager::Impl::do_close(ClientId const &client, std::weak_ptr<Client>
     post([this, entry] {
       if(entry->runner != nullptr) {
         entry->runner->close(); // sends device.closed to the watchers
-        entry->jobs.clear();    // no frame comes any more; joined without the mutex
+        entry->iq_jobs.clear(); // no frame comes any more; joined without the mutex
         drop_recorder(*entry);
       }
       finish_close(entry);
@@ -370,8 +370,8 @@ void DeviceManager::Impl::on_closed(DeviceEntry &entry, std::optional<device::Er
     if(entry.recording) {
       entry.recorder->stop("the device closed");
     }
-    if(entry.calibrating != nullptr) {
-      entry.calibrating->lose(entry.id);
+    if(entry.job != nullptr) {
+      entry.job->lose(entry.id);
     }
     closing = entry.closing;
     push_closed(entry, reason);
@@ -404,7 +404,7 @@ void DeviceManager::Impl::on_closed(DeviceEntry &entry, std::optional<device::Er
       // The task holds the entry until close() has returned.
       if(held->runner != nullptr) {
         held->runner->close();
-        held->jobs.clear();
+        held->iq_jobs.clear();
         drop_recorder(*held);
       }
     });

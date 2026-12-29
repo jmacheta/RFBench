@@ -94,8 +94,7 @@ std::optional<LevelReceiver> receiver_of(device::Schema const &schema) {
   auto const sweeper = Sweeper::of(schema);
   auto const stream =
       std::ranges::find_if(schema.streams, [](device::Stream const &one) { return one.kind == device::StreamKind::trace && one.source.empty(); });
-  if(!sweeper || !sweeper->center || !sweeper->span || stream == schema.streams.end() ||
-     device::find_tagged(schema.parameters, "vna.parameters") != nullptr) {
+  if(!sweeper || !sweeper->center || !sweeper->span || stream == schema.streams.end()) {
     return std::nullopt;
   }
   return LevelReceiver{.stream = stream->id,
@@ -113,7 +112,7 @@ std::optional<LevelReceiver> receiver_of(device::Schema const &schema) {
 
 class DeviceManager::Impl::ResponseSequence : private DeviceManager::Impl::ToneCalls {
 public:
-  ResponseSequence(DeviceManager::Impl &manager, std::shared_ptr<CalibrationRun> run, Entry receiving, Entry generating, LevelReceiver with,
+  ResponseSequence(DeviceManager::Impl &manager, std::shared_ptr<Job> run, Entry receiving, Entry generating, LevelReceiver with,
                    ResponseRequest request)
       : ToneCalls(manager, std::move(run), std::move(receiving), std::move(generating), std::move(with)), request(request) {
     settle = request.settle;
@@ -281,16 +280,16 @@ Answer DeviceManager::Impl::response_start(ClientId const &client, std::shared_p
   if(auto why = occupied(*generator); why.has_value()) {
     return std::unexpected(std::move(*why));
   }
-  auto run = new_run(client, entry);
+  auto run = new_job(client, entry);
   run->kind = "response";
   run->corrected = receiver->sweeps();
   {
     device::Lock const lock{run->mutex};
     run->stream = receiver->stream;
   }
-  generator->calibrating = run;
+  generator->job = run;
   // The thread needs the mutex for its first event, so the answer is queued before that.
-  calibrations.emplace_back(run, std::jthread{ResponseSequence{*this, run, entry, generator, std::move(*receiver), *request}});
+  jobs.emplace_back(run, std::jthread{ResponseSequence{*this, run, entry, generator, std::move(*receiver), *request}});
   return nlohmann::json{{"operation", run->operation}};
 }
 

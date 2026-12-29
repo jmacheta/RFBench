@@ -262,7 +262,7 @@ inline std::vector<Peak> peaks_of(std::vector<double> const &levels) {
 }
 
 /** The points of the line a sweep from 0 Hz starts on: the analyzer's own oscillator, not a signal. */
-[[nodiscard]] std::size_t zero_line(std::vector<double> const &x, std::vector<double> const &levels) RFBENCH_PRE(x.size() == levels.size());
+[[nodiscard]] std::size_t zero_line(std::vector<double> const &freqs, std::vector<double> const &levels) RFBENCH_PRE(freqs.size() == levels.size());
 
 /**
  * On each side the level falls `excursion` dB below it before it rises above it again or the trace ends; a side without points

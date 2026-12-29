@@ -212,6 +212,26 @@ std::string unit_of(device::Schema const &schema, device::Values const &values, 
   return reference == nullptr ? std::string{"dBm"} : reference->unit;
 }
 
+struct Readable {
+  measure::Interval reach;
+  std::shared_ptr<device::Frame const> last; // as a sweep within reach reads
+};
+
+/** Where a sweep has levels: with a level calibration, its range. */
+Readable readable_of(device::Schema const &schema, device::Id const &start, std::shared_ptr<device::Frame const> last,
+                     measure::LevelCalibration const *level) {
+  Readable out{.reach = reach_of(schema, start), .last = std::move(last)};
+  auto const range = out.last == nullptr || level == nullptr ? std::nullopt : measure::level_range(*out.last, *level);
+  if(!range) {
+    return out;
+  }
+  out.reach = {.from = std::max(out.reach.from, range->from), .to = std::min(out.reach.to, range->to)};
+  auto shown = std::make_shared<device::Frame>(*out.last);
+  std::ranges::for_each(shown->channels, [](device::Channel &one) { one.unit = one.unit == "dBFS" ? "dBm" : one.unit; });
+  out.last = std::move(shown);
+  return out;
+}
+
 /** The device's trace stream a run sweeps, or why it has none. */
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): a stream's id and a device's
 std::expected<device::Stream const *, Refusal> swept_stream(device::Schema const &schema, device::Id const &id, std::string const &device) {
@@ -219,7 +239,7 @@ std::expected<device::Stream const *, Refusal> swept_stream(device::Schema const
   if(stream == schema.streams.end() || stream->kind != device::StreamKind::trace || !stream->source.empty()) {
     return refused("bad_request", "stream names no trace stream of " + device);
   }
-  if(!Sweeper::of(schema) || device::find_tagged(schema.parameters, "vna.parameters") != nullptr) {
+  if(!Sweeper::of(schema)) {
     return refused("unsupported", device + " has no swept spectrum with a start and a stop it can set");
   }
   return std::to_address(stream);
@@ -228,7 +248,7 @@ std::expected<device::Stream const *, Refusal> swept_stream(device::Schema const
 } // namespace
 
 void DeviceManager::Impl::add_run_streams(device::Schema &schema) {
-  if(!Sweeper::of(schema) || device::find_tagged(schema.parameters, "vna.parameters") != nullptr) {
+  if(!Sweeper::of(schema)) {
     return;
   }
   std::vector<device::Stream> added;
@@ -344,13 +364,9 @@ Answer DeviceManager::Impl::run_start(ClientId const &client, std::shared_ptr<De
   auto const sweeper = Sweeper::of(entry->cache.schema);
   RFBENCH_ASSERT(sweeper.has_value());
   auto const found_last = entry->last_raw.find(run->stream);
-  auto const last = found_last == entry->last_raw.end() ? nullptr : found_last->second;
-  auto const calibrated = last == nullptr || entry->level == nullptr ? std::nullopt : measure::level_range(*last, entry->cache.schema, *entry->level);
-  auto reach = reach_of(entry->cache.schema, sweeper->start);
-  if(calibrated) {
-    reach = {.from = std::max(reach.from, calibrated->from), .to = std::min(reach.to, calibrated->to)};
-  }
-  plan_windows(*run, overall, reach);
+  auto const readable =
+      readable_of(entry->cache.schema, sweeper->start, found_last == entry->last_raw.end() ? nullptr : found_last->second, entry->level.get());
+  plan_windows(*run, overall, readable.reach);
   if(std::ranges::none_of(run->steps, [](RunStep const &step) { return step.chosen && !step.windows.empty(); })) {
     return refused("bad_request", "the overall window leaves nothing to measure");
   }
@@ -359,13 +375,7 @@ Answer DeviceManager::Impl::run_start(ClientId const &client, std::shared_ptr<De
   }
   auto const held = entry->measures.find(std::pair{client, run->stream});
   run->layer = held == entry->measures.end() ? measure::Settings{} : held->second.settings();
-  auto levels = last;
-  if(calibrated) { // the last sweep may lie outside the calibrated range
-    auto shown = std::make_shared<device::Frame>(*last);
-    std::ranges::for_each(shown->channels, [](device::Channel &one) { one.unit = one.unit == "dBFS" ? "dBm" : one.unit; });
-    levels = std::move(shown);
-  }
-  run->unit = unit_of(entry->cache.schema, entry->cache.values, levels, run->layer);
+  run->unit = unit_of(entry->cache.schema, entry->cache.values, readable.last, run->layer);
   bool const absolute = std::ranges::any_of(run->limits, [](measure::RunLimit const &one) { return one.limit.unit != "dBc"; });
   if(!measure::LevelUnit::of(run->unit) && absolute) {
     return refused("bad_request", std::format("{} reads in {}, the limits need dBm", entry->id, run->unit));
@@ -430,9 +440,9 @@ Answer DeviceManager::Impl::run_stop(ClientId const & /*client*/, std::shared_pt
   if(entry->measurement == nullptr || (entry->measurement->state != RunState::running && entry->measurement->state != RunState::stopping)) {
     return refused("bad_request", "no run is under way");
   }
-  RFBENCH_ASSERT(entry->calibrating != nullptr);
+  RFBENCH_ASSERT(entry->job != nullptr);
   entry->measurement->state = RunState::stopping;
-  entry->calibrating->cancel();
+  entry->job->cancel();
   publish_run(*entry, true);
   return nlohmann::json::object();
 }

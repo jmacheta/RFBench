@@ -422,67 +422,32 @@ Result<nlohmann::json> DeviceManager::Impl::Sequence::measure_step() {
   return nlohmann::json{{"step", step_of->id}};
 }
 
-// Every port of the module `none`, the VNA's settings back; a lost device is skipped. Returns what could not be restored.
+// Every port of the module `none`, the VNA's settings back. Returns what could not be restored.
 std::string DeviceManager::Impl::Sequence::restore() {
-  std::string problem;
-  auto const report = [&](Result<void> const &done) {
-    if(!done && done.error().code != Code::disconnected) {
-      logging::server_log(device::Level::warning, "calibration " + run->operation + ": restoring: " + done.error().message);
-      problem += (problem.empty() ? "" : "; ") + done.error().message;
+  return restore_with([&](auto const &report) {
+    if(switched) {
+      Values changes;
+      for(auto const &id : ecal.ports) {
+        changes.emplace_back(id, Value{std::string{"none"}});
+      }
+      report(write(ecal_entry, std::move(changes), true));
     }
-  };
-  // The restoring calls must run although the run was cancelled or the other device is gone.
-  {
-    device::Lock const lock{run->mutex};
-    run->cancelled = false;
-    run->lost.clear();
-  }
-  if(switched) {
-    Values changes;
-    for(auto const &id : ecal.ports) {
-      changes.emplace_back(id, Value{std::string{"none"}});
+    if(!before.empty()) {
+      report(write(vna_entry, before, true));
     }
-    report(write(ecal_entry, std::move(changes), true));
-  }
-  if(!before.empty()) {
-    report(write(vna_entry, before, true));
-  }
-  return problem;
+  });
 }
 
 void DeviceManager::Impl::Sequence::operator()() {
   auto result = request.session == nullptr ? calibrate() : measure_step();
   std::string const problem = restore();
-  nlohmann::json done{{"operation", run->operation}};
-  if(result) {
-    done["result"] = std::move(*result);
-  } else {
-    done["error"] = device::to_json(result.error());
-  }
-  if(!problem.empty()) {
-    done["restore_problem"] = problem;
-  }
-  logging::server_log(result ? device::Level::info : device::Level::warning,
-                      "calibration " + run->operation + ": " + (result ? "done" : result.error().message));
   {
     device::Lock const lock{manager.mutex};
-    for(auto const &entry : {vna_entry, ecal_entry}) {
-      if(entry != nullptr && entry->calibrating == run) {
-        entry->calibrating.reset();
-      }
-    }
-    if(vna_entry->runner != nullptr && !vna_entry->dead) {
-      vna_entry->runner->unwatch();
-    }
-    manager.operations.erase(run->operation);
     if(vna_entry->manual != nullptr && vna_entry->manual == request.session) {
-      manager.publish_manual(*vna_entry); // the step's done mark
-    }
-    if(auto const client = manager.clients.find(run->client); client != manager.clients.end()) {
-      client->second->queue->push_text(event("operation.done", std::move(done)));
+      manager.publish_manual(*vna_entry); // the step's done mark, before `operation.done`
     }
   }
-  run->finished = true;
+  finish(std::move(result), problem, {vna_entry, ecal_entry});
 }
 
 } // namespace rfbench::server
