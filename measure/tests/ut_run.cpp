@@ -482,4 +482,71 @@ TEST(RunTrace, TheFirstOfTwoOverlappingWindowsStaysAndAGapIsMarked) {
   EXPECT_TRUE(std::isnan(out.level[4]));
 }
 
+TEST(RunTimes, ASweepScalesWithItsSpanAndNeverGoesBelowTheQuickest) {
+  SweepTimes times;
+  EXPECT_EQ(times.seconds(1e6, 1e3), std::nullopt);
+  EXPECT_FALSE(times.reaches(1e3));
+  times.add(1e6, 1e3, 2);
+  EXPECT_DOUBLE_EQ(*times.seconds(3e6, 1e3), 6);
+  EXPECT_DOUBLE_EQ(*times.seconds(1e5, 1e3), 2);  // the quickest sweep seen
+  EXPECT_DOUBLE_EQ(*times.seconds(3e6, 50e3), 6); // one RBW known: by the span alone
+  EXPECT_DOUBLE_EQ(*times.seconds(0, 1e3), 2);    // zero span
+  EXPECT_TRUE(times.reaches(1e3));
+  EXPECT_FALSE(times.reaches(100));
+}
+
+TEST(RunTimes, BetweenTwoRbwsTheLogarithmOfTheTimePerHzIsInterpolated) {
+  SweepTimes times;
+  times.add(1e6, 1e4, 1);                          // 1 us per Hz
+  times.add(1e8, 1e6, 1);                          // 10 ns per Hz
+  EXPECT_NEAR(*times.seconds(1e8, 1e5), 10, 1e-9); // half way: 100 ns per Hz
+  EXPECT_NEAR(*times.seconds(1e8, 1e3), 100, 1e-9);
+  EXPECT_NEAR(*times.seconds(1e9, 1e7), 10, 1e-9);
+}
+
+TEST(RunTimes, AStepTakesItsPartsTimesItsSweepsAndNotLessThanItsSweepTime) {
+  RunResult run;
+  run.profile = parsed(profile({step({{"conditions", {{"sweeps", 3}}}}), step({{"id", "t"}, {"conditions", {{"sweep_time", 5}}}})}));
+  run.steps.resize(2);
+  for(auto &one : run.steps) {
+    one.windows.push_back({.span = {.from = 0, .to = 4e6}, .trace = {}, .worst = {}});
+    one.windows.front().parts = 4;
+    one.windows.front().rbw = 1e3;
+  }
+  SweepTimes times;
+  EXPECT_EQ(step_seconds(run, 0, times), std::nullopt);
+  times.add(1e6, 1e3, 2);
+  EXPECT_DOUBLE_EQ(*step_seconds(run, 0, times), 24);
+  EXPECT_DOUBLE_EQ(*step_seconds(run, 1, times), 20);
+}
+
+TEST(RunSingle, AnRmsSweepWiderThan10KHzWithLimitsNoNarrowerTakesIt) {
+  auto const takes = [](Json const &conditions, double bandwidth) {
+    RunResult run;
+    run.profile = parsed(profile({step({{"conditions", conditions}})}));
+    run.limits = {{.limit = flat(1e6, 2e6, 0, bandwidth > 0 ? std::optional{bandwidth} : std::nullopt)}};
+    run.steps.resize(1);
+    run.steps[0].windows.push_back({.span = {.from = 1e6, .to = 2e6}, .trace = {}, .worst = {}});
+    EXPECT_FALSE(run.sweeps_single(0));
+    run.single = true;
+    EXPECT_EQ(run.written_rbw(0), run.takes_single_rbw(0) ? std::optional{10e3} : run.asked_rbw(0));
+    return run.takes_single_rbw(0);
+  };
+  Json const rms{{"detector", "rms"}, {"rbw", 100e3}};
+  EXPECT_TRUE(takes(rms, 0));
+  EXPECT_TRUE(takes(rms, 10e3));
+  EXPECT_FALSE(takes(rms, 1e3));
+  EXPECT_FALSE(takes({{"detector", "peak"}, {"rbw", 100e3}}, 0));
+  EXPECT_FALSE(takes({{"detector", "rms"}, {"rbw", 10e3}}, 0));
+  EXPECT_FALSE(takes({{"detector", "rms"}}, 100e3));
+}
+
+TEST(RunSingle, TheFrequencyOfASumIsThatOfTheHighestPointRead) {
+  auto trace = noise(-90);
+  trace.level[500] = -30;
+  trace.level[900] = -10;
+  EXPECT_EQ(peak_near(trace, 45e3, 10e3), 50e3);
+  EXPECT_EQ(peak_near(trace, 200e3, 10e3), 200e3);
+}
+
 } // namespace

@@ -108,6 +108,24 @@ double RunResult::within() const {
   return found == profile.steps.end() ? ProfileStep{}.within : found->within;
 }
 
+std::optional<double> RunResult::asked_rbw(std::size_t step) const {
+  auto const &rbw = profile.steps[step].conditions.rbw;
+  return rbw ? std::optional{edge_hz(*rbw, inputs)} : std::nullopt;
+}
+
+bool RunResult::takes_single_rbw(std::size_t step) const {
+  auto const &about = profile.steps[step];
+  auto const asked = asked_rbw(step);
+  if(about.action != StepAction::sweep || about.conditions.detector != "rms" || !asked || !(*asked > single_rbw)) {
+    return false;
+  }
+  return std::ranges::all_of(limits, [&](RunLimit const &one) {
+    bool const held = std::ranges::any_of(
+        steps[step].windows, [&one](RunWindow const &window) { return one.limit.start < window.span.to && one.limit.stop > window.span.from; });
+    return !held || one.limit.bandwidth.value_or(*asked) >= single_rbw;
+  });
+}
+
 bool RunResult::judges(std::size_t step) const {
   auto const &one = profile.steps[step];
   return one.action == StepAction::sweep || (one.action == StepAction::obw && !one.inside.empty());

@@ -226,6 +226,16 @@ std::optional<double> highest_level(Trace const &trace) {
   return out;
 }
 
+double peak_near(Trace const &trace, double at_x, double half) {
+  std::optional<std::size_t> best;
+  for(std::size_t point = 0; point < trace.x.size(); ++point) {
+    if(std::abs(trace.x[point] - at_x) <= half && !std::isnan(trace.level[point]) && (!best || trace.level[point] > trace.level[*best])) {
+      best = point;
+    }
+  }
+  return best ? trace.x[*best] : at_x;
+}
+
 std::optional<double> window_power(Trace const &trace, Interval window, double noise_bandwidth) {
   if(trace.x.size() < 2) {
     return std::nullopt;
