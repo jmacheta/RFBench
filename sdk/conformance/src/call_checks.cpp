@@ -270,6 +270,7 @@ void check_write(Fixture const &fixture) {
   }
   Schema const schema = session.schema();
   for(auto const &safe : fixture.safe_writes) {
+    SCOPED_TRACE(safe.doc); // the fixture's reason, shown with a failure
     Parameter const *const parameter = device::find_parameter(schema.parameters, safe.id);
     if(parameter == nullptr) {
       ADD_FAILURE() << "the safe write names " << safe.id << ", which the schema does not have";

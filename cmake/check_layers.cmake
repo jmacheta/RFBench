@@ -1,4 +1,4 @@
-# The borders between the components (doc/architecture.md). Run by ctest: cmake -DROOT=<repository> -P check_layers.cmake
+# The borders between the components. Run by ctest: cmake -DROOT=<repository> -P check_layers.cmake
 
 set(problems "")
 

@@ -195,8 +195,8 @@ public:
   device::Result<void> set_frequency(int direction, std::size_t channel, double wanted_hz) override {
     // LimeSuite leaves the receive LO unlocked at exactly 1200 MHz and reports no error; 1 Hz beside it locks.
     double const frequency_hz = lime && direction == SOAPY_SDR_RX && std::abs(wanted_hz - lime_dead_hz) < 1 ? lime_dead_hz + 1 : wanted_hz;
-    // LimeSuite stalls the stream for 0.3 s and shifts digitally while it holds different frequencies for the two receivers
-    // (doc/plugins/soapy.md): the other one is given the same frequency first, or has its own taken away (0: none).
+    // LimeSuite stalls the stream for 0.3 s and shifts digitally while it holds different frequencies for the two receivers:
+    // the other one is given the same frequency first, or has its own taken away (0: none).
     constexpr double lime_lo_min_hz = 30e6; // below it LimeSuite mixes digitally
     bool const shared = lime && direction == SOAPY_SDR_RX;
     bool const pair = shared && rx_pair && frequency_hz >= lime_lo_min_hz;
