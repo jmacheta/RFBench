@@ -57,7 +57,7 @@
     measurement?: MeasurementHeadline | null;
     onDown: (id: string) => void;
     onMove: (id: string, x: number) => void;
-    onKey: (action: NonNullable<KeyAction>) => void;
+    onKey?: (action: NonNullable<KeyAction>) => void; // unset: a plot without markers of its own
     onMenu: (event: MouseEvent, x: number | null, hit: string, resetZoom: (() => void) | undefined, level?: number | null) => void;
     onRange: (range: Range) => void;
     onFit: () => void;
@@ -633,6 +633,9 @@
   }
 
   function onKeyDown(event: KeyboardEvent): void {
+    if (onKey === undefined) {
+      return;
+    }
     if (unit.xs.length === 0) {
       return;
     }
@@ -662,9 +665,9 @@
     data-stream={streamId}
     data-stale={stale ? "true" : "false"}
     role="application"
-    aria-label={unit.logX === "decades" ? `${label} plot` : `${label} plot; the arrow keys move the marker`}
+    aria-label={onKey === undefined ? `${label} plot` : `${label} plot; the arrow keys move the marker`}
     tabindex="0"
-    title={unit.logX === "decades" ? undefined : key_help}
+    title={onKey === undefined ? undefined : key_help}
     onpointerdown={onPointerDown}
     onpointermove={onPointerMove}
     onpointerup={onPointerUp}

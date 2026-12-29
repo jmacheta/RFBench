@@ -107,7 +107,6 @@
       frameXUnit="dB"
       onDown={nothing}
       onMove={nothing}
-      onKey={nothing}
       onMenu={nothing}
       onRange={nothing}
       onFit={nothing}

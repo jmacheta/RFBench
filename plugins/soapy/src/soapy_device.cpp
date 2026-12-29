@@ -120,7 +120,7 @@ Result<void> SoapyDevice::initialize(Progress &progress) {
     name = std::string{profile.label} + " " + hardware_key;
   }
   auto const info_hw_serial = info.find("hw_serial");
-  if(info_hw_serial != info.end()) {
+  if(info_hw_serial != info.end() && !info_hw_serial->second.empty()) {
     hw_serial = info_hw_serial->second;
   }
   auto const info_fw_version = info.find("fw_version");

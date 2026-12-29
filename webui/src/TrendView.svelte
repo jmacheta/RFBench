@@ -167,7 +167,6 @@
     frameXUnit="s"
     onDown={nothing}
     onMove={nothing}
-    onKey={nothing}
     onMenu={nothing}
     onRange={setRange}
     onFit={() => setRange(null)}

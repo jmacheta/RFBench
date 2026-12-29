@@ -19,7 +19,7 @@
   import { chipSummary, markerSummary, measureSummary, traceSummary } from "./lib/summary";
   import type { Tile } from "./lib/layout";
   import { outputOn, stateChips } from "./lib/rail";
-  import { computedSpectra, recordable, traceStreams, inForce } from "./lib/rendered";
+  import { computedSpectra, recordable, streamsWithData, inForce } from "./lib/rendered";
   import type { SessionPool } from "./lib/session.svelte";
 
   let {
@@ -86,7 +86,7 @@
   });
   // What the focused tile shows, until another is picked here.
   const measure = $derived(measureOf(session));
-  const streams = $derived(traceStreams(session.schema));
+  const streams = $derived(streamsWithData(session.schema, (source) => (measure.of(`${source}.time`).iq_view?.demod ?? "off") !== "off"));
   const stream = $derived(streams.some((candidate) => candidate.id === measure.chosen) ? measure.chosen : (streams[0]?.id ?? ""));
   $effect(() => {
     if (streams.some((candidate) => candidate.id === focusedStream)) {

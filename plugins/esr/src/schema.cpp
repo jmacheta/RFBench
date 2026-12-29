@@ -126,6 +126,7 @@ void EsrDevice::add_peaks(Schema &schema) const {
   list.columns = {"frequency", "trace", "level"};
   list.column_labels = {"Frequency", "Trace", "Level"};
   list.column_units = {"Hz", "", unit()};
+  list.may_be_empty = true;
   list.group = "peaks";
   schema.parameters.push_back(std::move(list));
   Parameter final = read_only(param("scan.final", "Final results", Type::table, "", "receiver.peaks"), "The last final measurement.");

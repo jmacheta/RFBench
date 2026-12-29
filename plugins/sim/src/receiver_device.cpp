@@ -349,6 +349,7 @@ private:
     peaks.columns = {"frequency", "trace", "level"};
     peaks.column_labels = {"Frequency", "Trace", "Level"};
     peaks.column_units = {"Hz", "", settings.unit};
+    peaks.may_be_empty = true;
     add(std::move(peaks), "The frequencies a final measurement takes.");
     for(auto const trace : iota(std::size_t{0}, settings.trace2 ? std::size_t{2} : std::size_t{1})) {
       Parameter detector = param(std::format("final[{}].detector", trace + 1), std::format("Final detector {}", trace + 1), Type::choice);

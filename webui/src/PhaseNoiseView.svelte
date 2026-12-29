@@ -100,7 +100,6 @@
     frameXUnit="Hz"
     onDown={nothing}
     onMove={nothing}
-    onKey={nothing}
     onMenu={nothing}
     onRange={setRange}
     onFit={() => unit !== null && setRange(stableLevelAxis(unit.data))}

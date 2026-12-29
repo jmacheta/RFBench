@@ -57,6 +57,10 @@
     return { parameters, actions };
   });
 
+  const frequency = $derived.by(() => {
+    const tuned = (schema?.parameters ?? []).find((parameter) => parameter.tag === "receiver.frequency");
+    return Number(values[tuned?.id ?? ""] ?? 0);
+  });
   const schemaParams = $derived(new Map((schema?.parameters ?? []).map((parameter) => [parameter.id, parameter])));
   // An auto switch is drawn by its target.
   const drawn = $derived(
@@ -117,6 +121,7 @@
     onSettingsSequence={onSettingsSequence}
     onWrite={onWrite}
     {readAtOnce}
+    {frequency}
   />
 {/snippet}
 

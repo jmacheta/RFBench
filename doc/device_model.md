@@ -71,6 +71,7 @@ struct Parameter {
   std::vector<std::string> column_labels;  // table: the UI label of each column; empty: by its id
   std::vector<std::string> column_units;   // table: the unit of each column, "" for none; empty: none has one
   std::vector<std::vector<Choice>> column_choices;  // table: the options of each column, none for numbers and text; empty: none has any
+  bool may_be_empty = false;         // table: the device takes one without rows
   bool shapes_data = false;          // a change alters measured data: frames carry it as provenance (§6)
   std::string tag;                   // semantic tag (§5), "" when none
   std::string group;                 // id of the Group it is shown in, "" = top level

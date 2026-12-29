@@ -325,6 +325,14 @@ TEST_F(Soapy, TheSoapyModuleLoads) {
   }
 }
 
+TEST_F(Soapy, ASoapyShowsNoNameLikeItsHardwareAndNoEmptySerial) {
+  fake::fake().hardware_info.clear();
+  Schema const schema = open().schema();
+  EXPECT_NE(find_param(schema, "info.hardware"), nullptr);
+  EXPECT_EQ(find_param(schema, "info.name"), nullptr);
+  EXPECT_EQ(find_param(schema, "info.serial"), nullptr);
+}
+
 TEST_F(Soapy, ASoapyBuildsTheSchemaFromTheFakeRanges) {
   open();
   Schema const schema = dev().schema();

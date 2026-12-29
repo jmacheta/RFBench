@@ -30,6 +30,7 @@ export interface SchemaParameter {
   column_labels?: string[]; // unset: by their ids
   column_units?: string[];
   column_choices?: SchemaChoice[][]; // empty for a column of numbers
+  may_be_empty?: boolean; // the device takes the table without rows
   shapes_data?: boolean;
   tag?: string;
   group?: string;
@@ -146,6 +147,7 @@ export interface ParameterModel {
   columnLabels: string[];
   columnUnits: string[];
   columnChoices: SchemaChoice[][];
+  mayBeEmpty: boolean;
   range: string; // what the parameter permits, "" when the schema does not say
 }
 
@@ -238,6 +240,7 @@ function parameterModel(parameter: SchemaParameter): ParameterModel {
     columnLabels: parameter.column_labels ?? [],
     columnUnits: parameter.column_units ?? [],
     columnChoices: parameter.column_choices ?? [],
+    mayBeEmpty: parameter.may_be_empty === true,
     range: rangeText(parameter),
   };
   if (kind === "number") {

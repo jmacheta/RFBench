@@ -38,11 +38,11 @@
     { id: "high_pass", label: "Post high-pass", unit: "Hz", title: "High-pass of the demodulated signal; empty or 0: off" },
   ];
 
-  function text(value: unknown, unit: string): string {
+  function text(value: unknown, unit: string, digits = 4): string {
     if (typeof value !== "number" || value === 0) {
       return "";
     }
-    const parts = formatSI(value, unit, 4);
+    const parts = formatSI(value, unit, digits);
     return `${parts.mantissa} ${parts.unit}`;
   }
 
@@ -88,7 +88,7 @@
     id={`${session.deviceId}-iq-${field.id}`}
     aria-label={field.label}
     title={field.title + limits(field.id, field.unit)}
-    placeholder={field.id === "offset" ? "0 Hz" : field.id.endsWith("_pass") ? "Off" : text(frame?.header.provenance?.[`iqv.${field.id}`], field.unit) || "Auto"}
+    placeholder={field.id === "offset" ? "0 Hz" : field.id.endsWith("_pass") ? "Off" : text(frame?.header.provenance?.[`iqv.${field.id}`], field.unit, 3) || "Auto"}
     value={text(setting[field.id], field.unit)}
     onchange={(event) => commit(field.id, field.unit, event.currentTarget)}
   />

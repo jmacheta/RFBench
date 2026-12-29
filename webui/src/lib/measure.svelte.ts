@@ -57,6 +57,7 @@ function without({ traces, markers }: StreamSettings, gone: (place: Omit<TraceMa
   };
 }
 
+const slotKey = (stream: string, trace: number, slot: number): string => `${stream}/${trace}/${slot}`;
 const through = "Through"; // the memory a trace is normalised to
 
 function emptySettings(): StreamSettings {
@@ -70,6 +71,7 @@ export class MeasureState {
   private readonly updates: Record<string, number> = {}; // the changes sent per stream
   private readonly accepted: Record<string, StreamSettings> = {}; // the settings the server last took, per stream
   private readonly sentFor: Record<string, string> = {}; // the channels the settings were last sent for
+  private readonly filling = new Set<string>(); // the memory slots asked for and not yet answered
   private readonly restored = new Set<string>(); // the streams whose kept settings were sent
   error = $state<string | null>(null);
   memories = $state.raw<Record<string, StoredMemory[]>>({}); // per stream, by trace and number
@@ -288,7 +290,7 @@ export class MeasureState {
   /** 0 when all are taken */
   freeSlot(stream: string, trace: number): number {
     const taken = this.memoriesOf(stream, trace).map((memory) => memory.slot);
-    return Array.from({ length: memory_limit }, (_, at) => at + 1).find((slot) => !taken.includes(slot)) ?? 0;
+    return Array.from({ length: memory_limit }, (_, at) => at + 1).find((slot) => !taken.includes(slot) && !this.filling.has(slotKey(stream, trace, slot))) ?? 0;
   }
 
   patchMemory(stream: string, { trace, slot }: StoredMemory, patch: Partial<Pick<StoredMemory, "name" | "shown">>): void {
@@ -461,11 +463,11 @@ export class MeasureState {
     return math?.op === "-" && math.trace === 1 && math.slot > 0;
   }
 
-  async store(stream: string, id: number, slot = this.freeSlot(stream, id), name = ""): Promise<void> {
+  async store(stream: string, id: number, slot?: number, name = ""): Promise<void> {
     if (this.accepted[stream] === undefined) {
       await this.update(stream, {}); // the server has no traces before the first settings
     }
-    await this.fetchMemory(stream, id, slot, name, "measure.store");
+    await this.fetchMemory(stream, id, slot ?? this.freeSlot(stream, id), name, "measure.store");
   }
 
   /** Also the math and the markers on them. */
@@ -491,7 +493,8 @@ export class MeasureState {
   }
 
   async load(stream: string, id: number, file: File): Promise<void> {
-    await this.fetchMemory(stream, id, this.freeSlot(stream, id), file.name.replace(/\.rfb$/i, ""), "measure.load", { file: { base64: await encodeFile(file) } });
+    const base64 = await encodeFile(file);
+    await this.fetchMemory(stream, id, this.freeSlot(stream, id), file.name.replace(/\.rfb$/i, ""), "measure.load", { file: { base64 } });
   }
 
   private async fetchMemory(stream: string, trace: number, slot: number, name: string, method: Method, params: Record<string, unknown> = {}): Promise<void> {
@@ -499,7 +502,10 @@ export class MeasureState {
       this.error = `All ${memory_limit} memories of the trace are taken`;
       return;
     }
+    const key = slotKey(stream, trace, slot);
+    this.filling.add(key);
     const answer = await this.ask<{ file?: { base64: string } }>(method, { stream, trace, memory: slot, ...params });
+    this.filling.delete(key);
     if (answer?.file !== undefined) {
       const others = this.memoriesOf(stream).filter((memory) => memory.trace !== trace || memory.slot !== slot);
       this.setMemories(stream, [...others, { trace, slot, name: this.freeName(stream, { trace, slot }, name), frame: decodeFile(answer.file.base64), shown: true }]);

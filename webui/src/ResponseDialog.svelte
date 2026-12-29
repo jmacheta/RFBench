@@ -208,7 +208,6 @@
           frameXUnit={run!.sweep === "frequency" ? "Hz" : "dBm"}
           onDown={nothing}
           onMove={nothing}
-          onKey={nothing}
           onMenu={nothing}
           onRange={(range) => (axis = range)}
           onFit={() => (axis = null)}

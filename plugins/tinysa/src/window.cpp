@@ -27,6 +27,24 @@ void reject_window_entries(Values const &changes, WindowPlan const &window, std:
   }
 }
 
+// The generator mode has a window of its own, and the device has its analyzer window back with `mode low input`.
+Result<void> TinySaDevice::confirm_window(Progress &progress) {
+  if(!window_unsure) {
+    return {};
+  }
+  auto const body = ask("sweep", progress);
+  if(!body.has_value()) {
+    return std::unexpected(body.error());
+  }
+  if(auto const window = parse_window(value_line(*body)); window.has_value()) {
+    window_replaced = start_hz != (*window)[0] || stop_hz != (*window)[1];
+    start_hz = (*window)[0];
+    stop_hz = (*window)[1];
+  }
+  window_unsure = false;
+  return {};
+}
+
 // Reordered so that no intermediate window is invalid.
 Result<void> TinySaDevice::send_window(WindowPlan const &window, Progress &progress) {
   auto const send_edge = [&](bool stop_first) -> Result<void> {
@@ -53,6 +71,7 @@ Result<void> TinySaDevice::send_window(WindowPlan const &window, Progress &progr
   }
   start_hz = window.start_hz;
   stop_hz = window.stop_hz;
+  window_unsure = false;
   return Result<void>{};
 }
 

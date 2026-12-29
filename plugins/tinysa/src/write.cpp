@@ -115,6 +115,11 @@ Result<WriteResult> TinySaDevice::write_mode(std::string const &wanted, WriteSta
   state.read_back_attenuation = true;
   state.read_back_sweep_time = true;
   measurement.reset();
+  if(!in_generator_mode()) {
+    if(auto const window = confirm_window(state.progress); !window.has_value()) {
+      return std::unexpected(window.error());
+    }
+  }
   if(in_generator_mode()) {
     // A device that prints no range keeps the model's.
     if(auto const usage = ask("level", state.progress); usage.has_value()) {

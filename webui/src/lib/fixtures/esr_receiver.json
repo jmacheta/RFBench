@@ -1401,6 +1401,7 @@
       "id": "scan.peaks",
       "label": "Peak list",
       "log_scale": false,
+      "may_be_empty": true,
       "ranges": [],
       "shapes_data": false,
       "tag": "receiver.peaks",

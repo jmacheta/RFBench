@@ -549,6 +549,12 @@ describe("MeasureState", () => {
     expect(state.freeSlot("spectrum", 2)).toBe(2);
     expect(state.freeSlot("spectrum", 1)).toBe(1);
   });
+  it("gives two quick clicks a memory each", async () => {
+    const { state, sent } = recorded();
+    await Promise.all([state.store("spectrum", 2), state.store("spectrum", 2)]);
+    expect(sent.filter(({ method }) => method === "measure.store").map(({ params }) => params.memory)).toEqual([1, 2]);
+    expect(state.memoriesOf("spectrum", 2).map(({ slot }) => slot).sort()).toEqual([1, 2]);
+  });
   it("clears a memory with the math and the markers on it, of any trace", async () => {
     const { state, sent } = recorded();
     await state.store("spectrum", 2);

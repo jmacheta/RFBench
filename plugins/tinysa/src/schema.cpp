@@ -430,8 +430,10 @@ Schema TinySaDevice::build_schema() const {
   capture.group = "setup";
   capture.results = {param("screen.png", "Screen", Type::bytes, "")};
 
-  add(read_only(param("max_input_level", "Max input level", Type::real, "dBm", "device.max_input_level"),
-                "the maximum safe input level of the model, its data sheet's absolute maximum."));
+  if(!generator) {
+    add(read_only(param("max_input_level", "Max input level", Type::real, "dBm", "device.max_input_level"),
+                  "the maximum safe input level of the model, its data sheet's absolute maximum."));
+  }
   add(grouped(read_only(param("battery", "Battery", Type::real, "V"), "the battery voltage."), "setup"));
   add(grouped(read_only(param("status", "Status", Type::text), "the device's status line."), "setup"));
   if(generator) {

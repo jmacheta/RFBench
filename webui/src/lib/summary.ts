@@ -40,7 +40,7 @@ function entry(parameter: SchemaParameter, values: Record<string, JsonValue>, au
     return typeof value === "number" ? `${name} ${quantity(value, parameter)} auto` : `${name} auto`;
   }
   if (typeof value === "boolean") {
-    return `${name} ${value ? "on" : "off"}`;
+    return value || short !== undefined || (parameter.tag ?? "") !== "" ? `${name} ${value ? "on" : "off"}` : "";
   }
   if (typeof value === "number") {
     // The received band's centre and rate say what they are by their unit.

@@ -61,6 +61,7 @@ Result<std::unique_ptr<Device>> TinySaDevice::open_device(std::unique_ptr<Stream
   }
   device->start_hz = (*window)[0];
   device->stop_hz = (*window)[1];
+  device->window_unsure = device->start_hz == device->stop_hz;
   device->points = static_cast<std::int64_t>((*window)[2]);
 
   auto const version = device->ask("version", progress);

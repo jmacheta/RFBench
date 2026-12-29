@@ -706,40 +706,6 @@
       "tag": "",
       "type": "text",
       "unit": ""
-    },
-    {
-      "access": "read",
-      "allowed": [],
-      "auto_of": "",
-      "choices": [],
-      "columns": [],
-      "description": "the Serial number the device reports at open.",
-      "group": "status",
-      "id": "info.serial",
-      "label": "Serial number",
-      "log_scale": false,
-      "ranges": [],
-      "shapes_data": false,
-      "tag": "",
-      "type": "text",
-      "unit": ""
-    },
-    {
-      "access": "read",
-      "allowed": [],
-      "auto_of": "",
-      "choices": [],
-      "columns": [],
-      "description": "the Name the device reports at open.",
-      "group": "status",
-      "id": "info.name",
-      "label": "Name",
-      "log_scale": false,
-      "ranges": [],
-      "shapes_data": false,
-      "tag": "",
-      "type": "text",
-      "unit": ""
     }
   ],
   "streams": [

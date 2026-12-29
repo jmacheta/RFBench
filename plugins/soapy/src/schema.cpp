@@ -350,6 +350,9 @@ void SoapyDevice::build_schema() {
   }
   for(auto const &[id, label] : {std::pair{"info.driver", "Driver"}, std::pair{"info.hardware", "Hardware"},
                                  std::pair{"info.serial", "Serial number"}, std::pair{"info.name", "Name"}}) {
+    if((std::string_view{id} == "info.name" && name == hardware_key) || (std::string_view{id} == "info.serial" && serial.empty())) {
+      continue;
+    }
     auto param = make(id, label, "the " + std::string{label} + " the device reports at open.", Type::text, "", false, "");
     param.access = Access::read;
     list.push_back(std::move(param));

@@ -14,6 +14,7 @@
     onWrite,
     offset = 0,
     readAtOnce = false,
+    frequency = 0,
   }: {
     client: ProtocolClient;
     deviceId: string;
@@ -24,6 +25,7 @@
     onWrite?: (label: string) => (refused?: string) => void; // the returned function ends it
     offset?: number; // for a level shown in another unit than the device holds
     readAtOnce?: boolean; // a table without a value, which only a read by id fetches
+    frequency?: number; // of the first row added to an empty table
   } = $props();
 
   interface Outcome {
@@ -250,6 +252,8 @@
 
   const writeRows = (table: TableValue, rows: TableValue["rows"]): void => sendWrite(parameter.id, { columns: table.columns, rows } as unknown as JsonValue);
 
+  const firstRow = (table: TableValue): TableValue["rows"][number] => table.columns.map((id, column) => (id === "frequency" ? frequency : (choicesOf(column)[0]?.id ?? 0)));
+
   const writeAt = (table: TableValue, row: number, column: number, cell: TableValue["rows"][number][number]): void =>
     writeRows(table, table.rows.map((cells, at) => (at === row ? cells.map((held, index) => (index === column ? cell : held)) : cells)));
 
@@ -298,7 +302,7 @@
 {/snippet}
 
 {#snippet trash(table: TableValue, row: number)}
-  <button class="trash" aria-label={`Delete ${parameter.label} row ${row + 1}`} title="Delete" disabled={table.rows.length < 2} onclick={() => writeRows(table, table.rows.filter((_cells, at) => at !== row))}></button>
+  <button class="trash" aria-label={`Delete ${parameter.label} row ${row + 1}`} title="Delete" disabled={table.rows.length < (parameter.mayBeEmpty ? 1 : 2)} onclick={() => writeRows(table, table.rows.filter((_cells, at) => at !== row))}></button>
 {/snippet}
 
 <div class="pgrid prow">
@@ -380,8 +384,8 @@
             </tbody>
           </table>
         {/if}
-        {#if !parameter.readOnly && table.rows.length > 0}
-          <button aria-label={`Add ${parameter.label} row`} onclick={() => writeRows(table, [...table.rows, table.rows[table.rows.length - 1]])}>+ Add</button>
+        {#if !parameter.readOnly}
+          <button aria-label={`Add ${parameter.label} row`} onclick={() => writeRows(table, [...table.rows, table.rows.at(-1) ?? firstRow(table)])}>+ Add</button>
         {/if}
       {/if}
     </div>

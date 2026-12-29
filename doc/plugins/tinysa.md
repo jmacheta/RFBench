@@ -98,7 +98,7 @@ re-queries `rbw`, `attenuation`, `sweep_time`, `ref_level`, `display.range`, `ex
 The reply is `{`, `points` groups of three bytes (one unused, then uint16 LE; dBm = value / 32 - 174), `}`, `ch> `. The block is
 located by length from the last `}`, so anything before it (a flushed `{}`) is ignored; a missing block is `device_error`.
 Before the first scan the plugin sends `mode low input` once and re-reads `rbw`, `attenuate`, `sweeptime` (leaving the generator
-mode resets them). The estimate is the last scan's duration plus 20 %, else `sweeptime` x 1.2 + 0.5 s; over 2 s it announces
+mode resets them), and `sweep` if the open read a zero span: in generator mode it answers 10 MHz to 10 MHz, not the analyzer's window. The estimate is the last scan's duration plus 20 %, else `sweeptime` x 1.2 + 0.5 s; over 2 s it announces
 `busy_until` and extends by 50 % each time. The read waits 10 min or three estimates, whichever is longer, then `timeout`.
 The points of a running scan arrive 20 at a time (one USB packet), and each lot is delivered (`swept`), at most every 100 ms.
 With `continuous` false or in generator mode, `acquire` only polls `vbat` (and `trace` in analyzer mode) every 10 s.
@@ -146,7 +146,7 @@ Presets and SD card files are not offered: they write into the instrument.
 
 ## 4. Schema
 
-`mode`, `calibration.output`, `max_input_level`, `battery`, `status` and `screen.capture` exist in both modes; the
+`mode`, `calibration.output`, `battery`, `status` and `screen.capture` exist in both modes; the
 `generator.*` rows in generator mode only; everything else (stream `spectrum`, `single_sweep`) in analyzer mode only. A mode not
 yet known reads as analyzer. The groups `sweep`, `amplitude`, `setup`, `generator` place ids without a tag in the web UI. The
 order of the parameters is fixed: the replay recordings encode the order of the `read` commands.

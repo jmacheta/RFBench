@@ -341,6 +341,9 @@ Result<bool> TinySaDevice::ensure_low_input(Progress &progress) {
     return std::unexpected(body.error());
   }
   mode = "analyzer";
+  if(auto const window = confirm_window(progress); !window.has_value()) {
+    return std::unexpected(window.error());
+  }
   return true;
 }
 
@@ -349,6 +352,7 @@ Result<void> TinySaDevice::refresh_after_mode(Sink &sink) {
   double const rbw_before = rbw_hz;
   double const attenuation_before = attenuation_db;
   double const sweep_time_before = sweep_time_s;
+  bool const window_moved = std::exchange(window_replaced, false);
   auto const refreshed = refresh_rbw(sink).and_then([&] { return refresh_attenuation(sink); }).and_then([&] { return refresh_sweep_time(sink); });
   if(!refreshed.has_value()) {
     mode.reset(); // the next acquisition sends the mode and reads them again
@@ -365,6 +369,11 @@ Result<void> TinySaDevice::refresh_after_mode(Sink &sink) {
   }
   if(sweep_time_s != sweep_time_before) {
     changed.emplace_back(Id{"sweep_time"}, Value{sweep_time_s});
+  }
+  if(window_moved) {
+    for(char const *const id : {"sweep.start", "sweep.stop", "sweep.center", "sweep.span"}) {
+      changed.emplace_back(Id{id}, value_of(id));
+    }
   }
   if(!changed.empty()) {
     ++settings_sequence;

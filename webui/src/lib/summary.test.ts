@@ -57,4 +57,9 @@ describe("section summaries", () => {
     const chip = chips(input)[0];
     expect(chipSummary(input, { receiver: "rx1", antenna: "a", antenna2: "a", dc: 1 }, chip)).toEqual(["RX1", "LNAP"]);
   });
+
+  it("says an option without a tag only while it is on", () => {
+    const input: SchemaJson = { parameters: [{ id: "tone", label: "Tone", type: "boolean", group: "input" }] };
+    expect([true, false].map((tone) => chipSummary(input, { tone }, chips(input)[0]))).toEqual([["Tone on"], []]);
+  });
 });

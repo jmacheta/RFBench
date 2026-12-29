@@ -221,6 +221,7 @@ TEST(Codec, ASchemaWithEveryFieldRoundTrips) {
   choice_param.column_labels = {"A", "B"};
   choice_param.column_units = {"Hz", ""};
   choice_param.column_choices = {{}, {Choice{.id = "auto", .label = "Auto", .tag_value = ""}}};
+  choice_param.may_be_empty = true;
   choice_param.shapes_data = true;
   choice_param.tag = "spectrum.rbw";
   choice_param.group = "settings";
@@ -299,7 +300,7 @@ TEST(Codec, ASchemaWithEveryFieldRoundTrips) {
   EXPECT_EQ(parsed["parameters"][0]["access"], "write");
   EXPECT_EQ(parsed["streams"][0]["kind"], "iq");
   EXPECT_EQ(parsed["streams"][1]["kind"], "reading");
-  EXPECT_EQ(parsed["parameters"][0].size(), 21);
+  EXPECT_EQ(parsed["parameters"][0].size(), 22);
   EXPECT_EQ(parsed["actions"][0].size(), 10);
   EXPECT_EQ(parsed["streams"][0].size(), 5);
   EXPECT_EQ(parsed["groups"][0].size(), 3);
@@ -354,7 +355,7 @@ TEST(Codec, ASchemaWithAnyFieldOfAnotherKindIsRefused) {
     "groups": [{"id": "g", "label": "G", "parent": ""}],
     "parameters": [{"id": "p", "label": "P", "description": "", "type": "choice", "access": "read", "unit": "Hz",
       "ranges": [{"min": 0, "max": 1, "step": 0}], "allowed": [1], "choices": [{"id": "a", "label": "A", "tag_value": ""}],
-      "columns": ["x"], "column_labels": ["X"], "column_units": ["Hz"], "shapes_data": true, "tag": "", "group": "g", "auto_of": "", "log_scale": false,
+      "columns": ["x"], "column_labels": ["X"], "column_units": ["Hz"], "may_be_empty": true, "shapes_data": true, "tag": "", "group": "g", "auto_of": "", "log_scale": false,
       "advanced": true, "default_value": "a",
       "applies_when": {"id": "x", "values": ["a"]}}],
     "actions": [{"id": "a", "label": "A", "description": "", "arguments": [{"id": "x"}], "results": [{"id": "y"}],

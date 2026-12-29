@@ -325,6 +325,7 @@ private:
   device::Result<void> keep_pending_scan(device::Progress &progress);
   [[nodiscard]] bool in_generator_mode() const { return mode.has_value() && *mode == "generator"; }
 
+  device::Result<void> confirm_window(device::Progress &progress);
   device::Result<void> send_window(WindowPlan const &window, device::Progress &progress);
   // The device's answer is the value.
   device::Result<void> read_back_entries(WriteState &state, device::Progress &progress);
@@ -416,7 +417,9 @@ private:
   }
   TinySaOptions options;
   bool continuous = true;
-  bool armed = false; // the single_sweep action armed one scan
+  bool window_unsure = false;   // zero span at open: perhaps the generator mode's one frequency
+  bool window_replaced = false; // by the one the analyzer mode came back with
+  bool armed = false;           // the single_sweep action armed one scan
   double battery_v = 0;
   std::string status;
   std::uint64_t settings_sequence = 1;

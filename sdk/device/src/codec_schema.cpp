@@ -204,6 +204,10 @@ Result<Parameter> parameter_from_json(nlohmann::json const &json) {
   if(!column_choices.has_value()) {
     return std::unexpected(column_choices.error());
   }
+  auto const may_be_empty = field_bool(json, "may_be_empty");
+  if(!may_be_empty.has_value()) {
+    return std::unexpected(may_be_empty.error());
+  }
   auto const shapes_data = field_bool(json, "shapes_data");
   if(!shapes_data.has_value()) {
     return std::unexpected(shapes_data.error());
@@ -269,6 +273,7 @@ Result<Parameter> parameter_from_json(nlohmann::json const &json) {
   parameter.column_labels = std::move(*column_labels);
   parameter.column_units = std::move(*column_units);
   parameter.column_choices = std::move(*column_choices);
+  parameter.may_be_empty = *may_be_empty;
   parameter.shapes_data = *shapes_data;
   parameter.tag = *tag;
   parameter.group = *group;
@@ -436,6 +441,9 @@ nlohmann::json parameter_to_json(Parameter const &parameter) {
     for(auto const &options : parameter.column_choices) {
       out["column_choices"].push_back(choices_to_json(options));
     }
+  }
+  if(parameter.may_be_empty) {
+    out["may_be_empty"] = true;
   }
   if(parameter.advanced) {
     out["advanced"] = true;

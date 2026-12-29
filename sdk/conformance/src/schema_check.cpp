@@ -170,6 +170,7 @@ void check_fields_fit_type(Parameter const &parameter) {
   }
   if(parameter.type != Type::table) {
     EXPECT_TRUE(parameter.columns.empty()) << parameter.id << ": columns on a non-table parameter";
+    EXPECT_FALSE(parameter.may_be_empty) << parameter.id << ": an empty table of a non-table parameter";
   }
   EXPECT_TRUE(parameter.column_choices.empty() || parameter.column_choices.size() == parameter.columns.size())
       << parameter.id << ": not one list of options per column";

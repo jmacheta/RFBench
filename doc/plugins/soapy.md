@@ -201,7 +201,7 @@ tags. `shapes_data`: window, trace settings, gain, antenna, receive chain, `rece
 | `rx[2].*`, `trace[2].*` | | only with both receivers | | Lime, plutosdr `ip:` |
 | `trace.fft_size`, `trace.window` | int read only, choice | `rectangle` (default), `hann`, `blackman_harris` | | both |
 | `max_input_level` | dBm, read only | 10 (LimeSDR data sheet), 2.5 (AD9361 absolute maximum), §7 | `device.max_input_level` | both |
-| `status.*`, `info.*` | read only | sensors the device lists (`temperature`, `clock_locked`, `lo_locked`, xadc voltages, `receiver_fault`), driver/hardware/serial/name, `info.hw_serial`, `.fw_version` | | per device |
+| `status.*`, `info.*` | read only | sensors the device lists (`temperature`, `clock_locked`, `lo_locked`, xadc voltages, `receiver_fault`), driver/hardware, serial and name where the device has its own, `info.hw_serial`, `.fw_version` | | per device |
 | streams `iq`, `trace` | | | | both |
 | actions `calibrate_rx`, `calibrate_tx` | not cancellable, no result | §2b | | Lime |
 
@@ -283,7 +283,7 @@ Everything above holds; only the differences follow.
 
 LO 70 MHz–6 GHz; rate 521 kS/s–61.44 MHz (below 25/48 MS/s the module asks for ×8 decimation the LibreSDR does not do,
 so it would run 8 times faster than read back); bandwidth list 0.2, 1…10 MHz; gain 0–73 dB, element `PGA`; one antenna
-`A_BALANCED`; one channel; `info.serial` empty (`info.hw_serial` over `ip:`).
+`A_BALANCED`; one channel; no `info.serial` (`info.hw_serial` over `ip:`).
 
 ### 6c. Calibration and safety
 

@@ -287,9 +287,12 @@ struct ScriptedSession {
   ScriptedStream *stream = nullptr;
   std::unique_ptr<Device> device;
 
-  explicit ScriptedSession(TinySaOptions options = quick) {
+  explicit ScriptedSession(TinySaOptions options = quick, std::string const &window = "") {
     auto owned = std::make_unique<ScriptedStream>();
     owned->answers = open_answers();
+    if(!window.empty()) {
+      owned->answers["sweep"] = "sweep\r\n" + window + "\r\n";
+    }
     stream = owned.get();
     auto opened = open_tinysa(std::move(owned), host, progress, options);
     EXPECT_TRUE(opened.has_value()) << (opened.has_value() ? "" : opened.error().message);
@@ -2198,6 +2201,31 @@ TEST(TinySa, ATinySaFirstScanReportsTheModeItSet) {
   EXPECT_EQ(mode, "analyzer");
 }
 
+// The generator mode answers `sweep` with its own window, 10 MHz to 10 MHz; the analyzer's comes back with its mode.
+TEST(TinySa, ATinySaOpenedInItsGeneratorModeTakesTheAnalyzersWindow) {
+  for(bool const written : {true, false}) {
+    ScriptedSession session{quick, "10000000 10000000 450"};
+    ASSERT_NE(session.device, nullptr);
+    session.stream->answers["mode low input"] = "mode low input\r\n";
+    session.stream->answers["sweep"] = "sweep\r\n100000000 200000000 450\r\n";
+    if(written) {
+      ASSERT_TRUE(session.device->write({{Id{"mode"}, Value{std::string{"analyzer"}}}}, session.progress).has_value());
+    } else {
+      session.stream->answers["scanraw 100000000 200000000 450"] =
+          "scanraw 100000000 200000000 450\r\n" + scan_reply().substr(scan_reply().find('{'));
+      session.progress.pause_after_frames(1);
+      auto const acquired = session.device->acquire(session.progress);
+      ASSERT_TRUE(acquired.has_value()) << acquired.error().message;
+      auto const reported = session.progress.changes();
+      EXPECT_TRUE(std::ranges::any_of(reported | std::views::join, [](auto const &change) { return change.first == "sweep.start"; }));
+    }
+    auto const read = session.device->read({Id{"sweep.start"}, Id{"sweep.stop"}}, session.progress);
+    ASSERT_TRUE(read.has_value()) << read.error().message;
+    EXPECT_DOUBLE_EQ(std::get<double>(read->at(0).second), 100e6);
+    EXPECT_DOUBLE_EQ(std::get<double>(read->at(1).second), 200e6);
+  }
+}
+
 TEST(TinySa, ATinySaScanSkipsTheLateReplyOfAnEarlierCommand) {
   ScriptedSession session;
   ASSERT_NE(session.device, nullptr);
@@ -2367,7 +2395,6 @@ TEST(TinySa, ATinySaSchemaHoldsOnlyWhatItsModeHas) {
                                                              "generator.sweep.time",
                                                              "generator.level_change",
                                                              "calibration.output",
-                                                             "max_input_level",
                                                              "battery",
                                                              "status"}));
   ASSERT_EQ(session.device->schema().actions.size(), 1U);

@@ -18,6 +18,11 @@ export function traceStreams(schema: SchemaJson | null): SchemaStream[] {
   );
 }
 
+/** Demodulated signals only of the sources that demodulate now. */
+export function streamsWithData(schema: SchemaJson | null, demodulates: (source: string) => boolean): SchemaStream[] {
+  return traceStreams(schema).filter((stream) => !["demod", "audio"].includes(iqKind(stream)) || demodulates(stream.source!));
+}
+
 export function computedSpectra(schema: SchemaJson | null): SchemaStream[] {
   return traceStreams(schema).filter((stream) => stream.id.endsWith(".spectrum") && stream.source !== undefined);
 }

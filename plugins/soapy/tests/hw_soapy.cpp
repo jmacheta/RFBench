@@ -1412,7 +1412,7 @@ TEST_P(PlutoHardware, APlutoSdrOpens) {
   auto const all = dev().read({}, progress);
   ASSERT_TRUE(all.has_value()) << all.error().message;
   EXPECT_EQ(std::get<std::string>(*find(*all, "info.hardware")), "ADALM-PLUTO") << "info.hardware";
-  EXPECT_TRUE(std::get<std::string>(*find(*all, "info.serial")).empty()) << "the module reports no serial key";
+  EXPECT_EQ(find(*all, "info.serial"), nullptr) << "the module reports no serial key";
   auto const schema = dev().schema();
   std::println("[open] {} at {}", schema.device_label, uri);
   for(Parameter const &param : schema.parameters) {

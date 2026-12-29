@@ -104,8 +104,6 @@ Schema LibreVnaDevice::build_schema(Mode target) const {
                              "The LibreVNA cannot reach the output level."));
   add_in("status",
          read_only(param("status.adc_overload", "ADC overload", Type::boolean, "", "device.fault"), "An input of the LibreVNA is overloaded."));
-  add_in("amplitude", read_only(param("max_input_level", "Max input level", Type::real, "dBm", "device.max_input_level"),
-                                "The maximum safe input level of every port, the user manual's limit; the ports have no input protection."));
 
   add_in("status", read_only(param("temperature.source", "Source temperature", Type::real, "°C"), "The temperature of the source PLL."));
   add_in("status", read_only(param("temperature.lo", "LO temperature", Type::real, "°C"), "The temperature of LO1."));
@@ -131,6 +129,8 @@ Schema LibreVnaDevice::build_schema(Mode target) const {
   }
 
   if(target != Mode::gen) {
+    add_in("amplitude", read_only(param("max_input_level", "Max input level", Type::real, "dBm", "device.max_input_level"),
+                                  "The maximum safe input level of every port, the user manual's limit; the ports have no input protection."));
     // A power sweep holds one frequency, so the window is out of force in it.
     auto const window_condition = window_applies(target == Mode::vna);
     for(auto const &[id, label, tag] : {std::tuple{"sweep.start", "Start", "spectrum.start"}, std::tuple{"sweep.stop", "Stop", "spectrum.stop"},

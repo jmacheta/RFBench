@@ -79,6 +79,13 @@ test("the plot's menu tunes the receiver and adds a peak; the levels have a tren
   await plot.click({ button: "right", position: { x: 400, y: 200 } });
   await page.getByRole("menuitem", { name: "Add to peak list" }).click();
   await expect(plot).toHaveAttribute("data-points", "peak");
+  const receiver = card(page, address);
+  await openGroup(page, "Peaks", receiver);
+  await receiver.getByRole("button", { name: "Delete Peak list row 1" }).click();
+  await expect(receiver.getByRole("button", { name: "Delete Peak list row 1" })).toHaveCount(0);
+  await receiver.getByRole("button", { name: "Add Peak list row" }).click();
+  await expect(receiver.getByLabel("Peak list row 1 Frequency")).toBeVisible();
+  await expect(receiver.getByLabel("Peak list row 1 Frequency")).not.toHaveValue("9 kHz");
   await page.getByLabel("View of tile 2").selectOption({ label: "Level trend · Receiver" });
   await expect(page.getByTestId("trend-facts")).toContainText(/Peak.*drift/);
   //SHOT receiver-trend

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { dataKind } from "./data_kind";
 import { ccdfLevel, demodReadout, gaussianCcdf, iqRange, iqViewChannels, largest } from "./iq";
-import { traceStreams } from "./rendered";
+import { streamsWithData, traceStreams } from "./rendered";
 import { iqKind, viewsFor } from "./views";
 import type { SchemaJson } from "./panel";
 
@@ -32,6 +32,8 @@ describe("the views of IQ", () => {
 
   it("keep the constellation and the CCDF out of the cards' stream lists", () => {
     expect(traceStreams(schema).map((stream) => stream.id)).toEqual(["rx.spectrum", "rx.time", "rx.demod", "rx.audio"]);
+    expect(streamsWithData(schema, () => false).map((stream) => stream.id)).toEqual(["rx.spectrum", "rx.time"]);
+    expect(streamsWithData(schema, (source) => source === "rx")).toHaveLength(4);
   });
 
   it("draw their channels", () => {
