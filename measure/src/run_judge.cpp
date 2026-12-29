@@ -12,10 +12,13 @@ namespace rfbench::measure {
 namespace {
 
 constexpr double none = std::numeric_limits<double>::quiet_NaN();
+constexpr double bandwidth_slack = 1.01;
+constexpr double tone_db = 6;      // a point so far above the mean around it is a discrete tone
+constexpr double around_rbws = 10; // what that mean is taken over
 
 /** A point without a value counts as no power, so that a sum over it holds. */
 Prepared prepare_trace(Trace const &trace) {
-  Prepared out{.scale = Scale::db, .x = trace.x, .level = trace.level};
+  Prepared out{.scale = Scale::db, .x = trace.x, .level = trace.level, .power = {}};
   for(double const level : trace.level) {
     out.power.push_back(std::isnan(level) ? 0 : to_power(level, Scale::db));
   }
@@ -33,6 +36,65 @@ std::optional<double> level_of(Limit const &limit, JudgeRules const &rules, doub
   }
   return limit.level_at(at_x) + (limit.unit == "dBc" ? *rules.reference : 0);
 }
+
+std::optional<double> level_of(RunLimit const &limit, JudgeRules const &rules, double at_x) {
+  auto out = level_of(limit.limit, rules, at_x);
+  if(out && limit.or_dbc && rules.reference) {
+    out = std::max(*out, *rules.reference + *limit.or_dbc);
+  }
+  return out;
+}
+
+/** Hz the limit's level is per; 0: the sweep's RBW. */
+double per_of(RunLimit const &limit, JudgeRules const &rules) {
+  return limit.limit.bandwidth.value_or(rules.asked_rbw);
+}
+
+// The levels of a trace in the reference bandwidth of one limit.
+class Referred {
+public:
+  Referred(Prepared const &trace, RunLimit const &limit, JudgeRules const &rules) : trace(trace), per(per_of(limit, rules)), rbw(rules.rbw) {
+    double const slack = limit.limit.bandwidth ? 1 : bandwidth_slack;
+    wider = per > 0 && rbw > per * bandwidth_slack;
+    if(wider) {
+      mean.emplace(trace, Bandwidths{.integration = around_rbws * rbw, .noise = around_rbws * rbw});
+    } else if(per > rules.noise_bandwidth * slack) {
+      power.emplace(trace, Bandwidths{.integration = per, .noise = rules.noise_bandwidth});
+    }
+    // A window as wide as the limit's own bandwidth stays inside the limit: one value.
+    low = limit.limit.start + (per / 2);
+    high = limit.limit.stop - (per / 2);
+    whole = {.low = limit.limit.start, .high = limit.limit.stop};
+  }
+
+  [[nodiscard]] bool wide() const { return wider; }
+
+  [[nodiscard]] double at(std::size_t point) const {
+    double const read = trace.level[point];
+    if(wider) {
+      return read - mean->at(point) < tone_db ? read + (10 * std::log10(per / rbw)) : read;
+    }
+    if(!power) {
+      return read;
+    }
+    if(high < low) {
+      return power->between(whole);
+    }
+    double const centre = std::clamp(trace.x[point], low, high);
+    return power->between({.low = centre - (per / 2), .high = centre + (per / 2)});
+  }
+
+private:
+  Prepared const &trace; // NOLINT(cppcoreguidelines-avoid-const-or-ref-data-members): lives for one judgement
+  double per;
+  double rbw;
+  bool wider = false;
+  double low = 0;
+  double high = 0;
+  Extent whole;
+  std::optional<Integrated> power;
+  std::optional<Integrated> mean;
+};
 
 } // namespace
 
@@ -80,15 +142,14 @@ Judged judge_trace(Trace const &trace, JudgeRules const &rules) {
     return out;
   }
   Prepared const prepared = prepare_trace(trace);
-  for(Limit const &limit : rules.limits) {
-    // At or below the noise bandwidth a point is read as it is.
-    double const wanted = limit.bandwidth.value_or(0);
-    Integrated const levels{prepared, {.integration = wanted > rules.noise_bandwidth ? wanted : 0, .noise = rules.noise_bandwidth}};
+  for(RunLimit const &limit : rules.limits) {
+    Referred const levels{prepared, limit, rules};
     for(std::size_t point = 0; point < count; ++point) {
       auto const level = level_of(limit, rules, trace.x[point]);
       if(!level || std::isnan(trace.level[point])) {
         continue;
       }
+      out.wide = out.wide || levels.wide();
       double const read = levels.at(point);
       if(!(out.margin[point] <= *level - read)) { // NaN: the first limit of this point
         out.level[point] = read;
@@ -102,7 +163,7 @@ Judged judge_trace(Trace const &trace, JudgeRules const &rules) {
 
 std::optional<double> limit_at(JudgeRules const &rules, double at_x) {
   std::optional<double> out;
-  for(Limit const &limit : rules.limits) {
+  for(RunLimit const &limit : rules.limits) {
     if(auto const level = level_of(limit, rules, at_x)) {
       out = std::min(out.value_or(*level), *level);
     }
@@ -112,9 +173,9 @@ std::optional<double> limit_at(JudgeRules const &rules, double at_x) {
 
 std::optional<double> bandwidth_at(JudgeRules const &rules, double at_x) {
   std::optional<double> out;
-  for(Limit const &limit : rules.limits) {
-    if(limit.bandwidth && level_of(limit, rules, at_x)) {
-      out = std::max(out.value_or(*limit.bandwidth), *limit.bandwidth);
+  for(RunLimit const &limit : rules.limits) {
+    if(double const per = per_of(limit, rules); per > 0 && level_of(limit, rules, at_x)) {
+      out = std::max(out.value_or(per), per);
     }
   }
   return out;
@@ -162,6 +223,14 @@ std::optional<double> noise_margin(Judged const &judged) {
   auto const middle = margins.begin() + static_cast<std::ptrdiff_t>(margins.size() / 2);
   std::ranges::nth_element(margins, middle);
   return *middle;
+}
+
+std::optional<Interval> occupied_window(Trace const &trace, double percent) {
+  if(trace.x.size() < 2) {
+    return std::nullopt;
+  }
+  auto const [lower, upper] = occupied_edges(prepare_trace(trace), percent);
+  return lower && upper ? std::optional{Interval{.from = *lower, .to = *upper}} : std::nullopt;
 }
 
 std::optional<double> window_power(Trace const &trace, Interval window, double noise_bandwidth) {

@@ -58,6 +58,7 @@ if (RFBENCH_TESTS)
     tests/ut_level.cpp
     tests/ut_measure.cpp
     tests/ut_measurements.cpp
+    tests/ut_run.cpp
     tests/ut_spectrum.cpp
   )
   target_link_libraries(rfbench_ut_measure PRIVATE rfbench_measure rfbench_test_support GTest::gtest_main)

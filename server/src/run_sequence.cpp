@@ -22,13 +22,14 @@ constexpr double noise_under_limit_db = 12;
 constexpr double point_slack = 1e-3;  // of the spacing: what a point may miss an edge of a part by
 constexpr double narrow_rbws = 10;    // the span of a sweep around an emission, where the device has no zero span
 constexpr double bandwidth_slack = 1.01;
+constexpr double unbounded_db = std::numeric_limits<double>::infinity();
 
-/** The mean power of the levels, dB. */
-double mean_of(std::vector<double> const &levels) {
+/** The mean power of the levels at or above `least`, dB. */
+double mean_of(std::vector<double> const &levels, double least) {
   double sum = 0;
   std::size_t count = 0;
   for(double const level : levels) {
-    if(!std::isnan(level)) {
+    if(level >= least) {
       sum += std::pow(10.0, level / 10.0);
       ++count;
     }
@@ -143,7 +144,7 @@ private:
           continue;
         }
         for(RunWindow const &window : step.windows) {
-          auto const split = measure::split_sweep(window.span.to - window.span.from, about(index).conditions.rbw.value_or(0), points,
+          auto const split = measure::split_sweep(window.span.to - window.span.from, asked_rbw(index).value_or(0), points,
                                                   sweeper.points ? &*sweeper.points : nullptr);
           step.sweeps += split.parts * about(index).conditions.sweeps;
         }
@@ -347,8 +348,18 @@ private:
     return out;
   }
 
-  [[nodiscard]] measure::JudgeRules rules_of(double rbw, double noise_bandwidth) const {
-    return {.limits = data->limits, .reference = data->reference(), .rbw = rbw, .noise_bandwidth = noise_bandwidth};
+  [[nodiscard]] std::optional<double> asked_rbw(std::size_t index) const {
+    auto const &rbw = about(index).conditions.rbw;
+    return rbw ? std::optional{measure::edge_hz(*rbw, data->inputs)} : std::nullopt;
+  }
+
+  // The limits as the step `index` reads them.
+  [[nodiscard]] measure::JudgeRules rules_of(std::size_t index, double rbw, double noise_bandwidth) const {
+    return {.limits = data->limits,
+            .reference = data->reference(),
+            .asked_rbw = asked_rbw(index).value_or(0),
+            .rbw = rbw,
+            .noise_bandwidth = noise_bandwidth};
   }
 
   // One sweep answered: counted, and the time left from those before.
@@ -370,7 +381,7 @@ private:
   Result<double> sweep_window(std::size_t index, std::size_t place) {
     measure::Interval const window = data->steps[index].windows[place].span;
     measure::Conditions const &conditions = about(index).conditions;
-    if(auto const done = configure(index, conditions.rbw, window); !done) {
+    if(auto const done = configure(index, asked_rbw(index), window); !done) {
       return std::unexpected(done.error());
     }
     auto const parts = split(index, window);
@@ -382,6 +393,7 @@ private:
     }
     double noise_bandwidth = 0;
     measure::Trace done_parts;
+    std::optional<measure::Finding> done_worst;
     double const width = (window.to - window.from) / static_cast<double>(*parts);
     for(std::size_t part = 0; part < *parts; ++part) {
       bool const last = part + 1 == *parts;
@@ -394,6 +406,7 @@ private:
       }
       measure::Hold hold;
       measure::Trace own;
+      std::optional<measure::Finding> worst;
       for(std::size_t turn = 0; turn < conditions.sweeps; ++turn) {
         auto const swept = sweep(index);
         if(!swept) {
@@ -408,9 +421,12 @@ private:
         measure::Trace joined = done_parts;
         joined.x.insert(joined.x.end(), own.x.begin(), own.x.end());
         joined.level.insert(joined.level.end(), own.level.begin(), own.level.end());
-        std::optional<measure::Finding> worst;
+        // The window is judged whole at its end; meanwhile part by part.
         if(about(index).action == measure::StepAction::sweep) {
-          worst = measure::worst_of(measure::judge_trace(joined, rules_of(swept->rbw, noise_bandwidth)));
+          worst = measure::worst_of(measure::judge_trace(own, rules_of(index, swept->rbw, noise_bandwidth)));
+          if(done_worst && (!worst || done_worst->margin < worst->margin)) {
+            worst = done_worst;
+          }
         }
         update(
             [&] {
@@ -422,6 +438,7 @@ private:
             },
             false);
       }
+      done_worst = worst;
       done_parts.x.insert(done_parts.x.end(), own.x.begin(), own.x.end());
       done_parts.level.insert(done_parts.level.end(), own.level.begin(), own.level.end());
     }
@@ -470,20 +487,29 @@ private:
         return std::unexpected(noise_bandwidth.error());
       }
       RunWindow const &window = data->steps[index].windows[place];
-      if(!judged) {
+      if(about(index).action == measure::StepAction::power) {
         auto const power = measure::window_power(window.trace, window.span, *noise_bandwidth);
         if(!power) {
           warn(index, "no power in the window");
         }
         update([&] { data->steps[index].power = power; }, false);
+      }
+      if(!judged) {
         continue;
       }
-      auto const rules = rules_of(window.rbw, *noise_bandwidth);
+      auto const rules = rules_of(index, window.rbw, *noise_bandwidth);
       auto const trace = measure::judge_trace(window.trace, rules);
+      update([&] { data->steps[index].windows[place].worst = measure::worst_of(trace); }, false);
+      if(trace.wide) {
+        warn(index, "the RBW is wider than the reference bandwidth, noise is corrected, tones are not");
+      }
       if(auto const margin = measure::noise_margin(trace); margin && *margin < noise_under_limit_db) {
         warn(index, "noise less than 12 dB below the limit");
       }
       std::ranges::copy(measure::emissions_of(trace, rules, within(), data->layer.excursion), std::back_inserter(found));
+    }
+    if(about(index).action == measure::StepAction::obw) {
+      measure_occupied(index);
     }
     std::ranges::stable_sort(found, {}, &measure::Finding::x);
     update([&] {
@@ -497,6 +523,32 @@ private:
       }
     });
     return {};
+  }
+
+  // The occupied bandwidth over the step's windows, and whether it lies in what `inside` names.
+  void measure_occupied(std::size_t index) {
+    measure::ProfileStep const &step = about(index);
+    measure::Trace joined;
+    for(RunWindow const &window : data->steps[index].windows) {
+      joined.x.insert(joined.x.end(), window.trace.x.begin(), window.trace.x.end());
+      joined.level.insert(joined.level.end(), window.trace.level.begin(), window.trace.level.end());
+    }
+    auto const found = measure::occupied_window(joined, step.percent);
+    if(!found) {
+      warn(index, "no power in the window");
+      return;
+    }
+    measure::RunInputs const &inputs = data->inputs;
+    std::optional<bool> fits;
+    if(step.inside == "width") {
+      fits = found->to - found->from <= inputs.width.value_or(0);
+    } else if(step.inside == "band") {
+      fits = found->from >= inputs.band_start.value_or(0) && found->to <= inputs.band_stop.value_or(0);
+    }
+    update([&] {
+      data->steps[index].occupied = found->to - found->from;
+      data->steps[index].fits = fits;
+    });
   }
 
   [[nodiscard]] bool has_zero_span() const {
@@ -524,11 +576,11 @@ private:
     measure::Conditions const &conditions = about(index).conditions;
     auto const emission = std::ranges::find(data->emissions, id, &RunEmission::id);
     double const at_x = emission->found.x;
-    auto rules = rules_of(0, 0);
+    auto rules = rules_of(emission->step, 0, 0);
     auto const bandwidth = measure::bandwidth_at(rules, at_x);
     // What the step asks, else the limit's reference bandwidth, else what the prescan used.
     double const prescan_rbw = data->steps[emission->step].windows.front().rbw;
-    double const rbw = conditions.rbw.value_or(bandwidth.value_or(prescan_rbw));
+    double const rbw = asked_rbw(index).value_or(bandwidth.value_or(prescan_rbw));
     bool const zero_span = conditions.zero_span && has_zero_span();
     if(conditions.zero_span && !zero_span) {
       warn(index, entry->id + " has no zero span, a narrow sweep is used");
@@ -551,15 +603,19 @@ private:
       hold.add(last.trace.level, conditions.trace_mode);
       update([&] { count(index); }, false);
     }
-    rules = rules_of(last.rbw, last.noise_bandwidth);
+    rules = rules_of(emission->step, last.rbw, last.noise_bandwidth);
     last.trace.level = hold.levels();
     double level = -std::numeric_limits<double>::infinity();
     if(zero_span) {
       if(bandwidth && last.rbw * bandwidth_slack < *bandwidth) {
         warn(index, "the RBW is below the reference bandwidth, final levels read low");
       }
+      if(bandwidth && last.rbw > *bandwidth * bandwidth_slack) {
+        warn(index, "the RBW is wider than the reference bandwidth, final levels of noise read high");
+      }
       auto const &used = data->steps[index].used;
-      level = used.value("detector", std::string{}) == "peak" ? std::ranges::max(last.trace.level) : mean_of(last.trace.level);
+      double const top = std::ranges::max(last.trace.level);
+      level = used.value("detector", std::string{}) == "peak" ? top : mean_of(last.trace.level, top + about(index).on_above.value_or(-unbounded_db));
     } else {
       auto const judged = measure::judge_trace(last.trace, rules);
       double const near = std::max(last.rbw, bandwidth.value_or(0) / 2);

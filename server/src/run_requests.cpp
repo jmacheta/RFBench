@@ -38,7 +38,7 @@ Verdict verdict_of(MeasurementRun const &run) {
   std::size_t chosen = 0;
   std::size_t passing = 0;
   for(std::size_t index = 0; index < run.steps.size(); ++index) {
-    if(run.profile.steps[index].action != measure::StepAction::sweep) {
+    if(!run.judges(index)) {
       continue;
     }
     ++out.total;
@@ -67,7 +67,7 @@ nlohmann::json step_json(MeasurementRun const &run, std::size_t index, measure::
   }
   std::optional<measure::Finding> worst;
   std::optional<bool> passed = run.passed(index);
-  if(about.action == measure::StepAction::sweep) {
+  if(run.judges(index)) {
     worst = run.worst(index);
   } else if(about.action == measure::StepAction::remeasure) {
     for(RunEmission const &emission : run.emissions) {
@@ -93,6 +93,9 @@ nlohmann::json step_json(MeasurementRun const &run, std::size_t index, measure::
   if(step.power) {
     out["value"] = unit.value(*step.power);
   }
+  if(step.occupied) {
+    out["value"] = *step.occupied;
+  }
   return out;
 }
 
@@ -105,17 +108,20 @@ nlohmann::json limits_json(MeasurementRun const &run, measure::LevelUnit const &
       continue;
     }
     for(RunWindow const &window : run.steps[index].windows) {
-      for(measure::Limit const &limit : run.limits) {
+      for(auto const &[limit, or_dbc] : run.limits) {
         double const from = std::max(window.span.from, limit.start);
         double const to = std::min(window.span.to, limit.stop);
         if(!(to > from) || (limit.unit == "dBc" && !reference)) {
           continue;
         }
-        double const base = limit.unit == "dBc" ? *reference : 0;
+        auto const level = [&](double at_x) {
+          double const own = limit.level_at(at_x) + (limit.unit == "dBc" ? *reference : 0);
+          return unit.value(or_dbc && reference ? std::max(own, *reference + *or_dbc) : own);
+        };
         out.push_back({{"from", from},
                        {"to", to},
-                       {"y", unit.value(limit.level_at(from) + base)},
-                       {"y2", unit.value(limit.level_at(to) + base)},
+                       {"y", level(from)},
+                       {"y2", level(to)},
                        {"step", run.profile.steps[index].id}});
       }
     }
@@ -204,8 +210,8 @@ std::expected<std::optional<std::vector<bool>>, std::string> chosen_steps(nlohma
 
 /** Why a limit in dBc would judge nothing: no chosen power step before the chosen sweeps. */
 std::optional<std::string> check_reference(MeasurementRun const &run) {
-  auto const relative = std::ranges::find(run.limits, std::string{"dBc"}, &measure::Limit::unit);
-  if(relative == run.limits.end() || run.reference()) {
+  auto const relative = [](auto const &one) { return one.limit.unit == "dBc" || one.or_dbc.has_value(); };
+  if(std::ranges::none_of(run.limits, relative) || run.reference()) {
     return std::nullopt;
   }
   for(std::size_t index = 0; index < run.steps.size(); ++index) {
@@ -217,7 +223,7 @@ std::optional<std::string> check_reference(MeasurementRun const &run) {
       break;
     }
   }
-  auto const place = std::ranges::find_if(run.profile.limits, [](auto const &one) { return one.limit.unit == "dBc"; });
+  auto const place = std::ranges::find_if(run.profile.limits, relative);
   return std::format("limit {}: a limit in dBc needs a power step before the sweeps", place - run.profile.limits.begin() + 1);
 }
 
@@ -228,7 +234,7 @@ void plan_windows(MeasurementRun &run, measure::Interval overall, measure::Inter
     if(about.action == measure::StepAction::remeasure) {
       continue;
     }
-    for(measure::Interval window : measure::windows_of_span(about.span, run.inputs)) {
+    for(measure::Interval window : measure::windows_of_step(about, run.inputs)) {
       window = {.from = std::max(window.from, overall.from), .to = std::min(window.to, overall.to)};
       if(!(window.to > window.from)) {
         continue;
@@ -378,7 +384,7 @@ Answer DeviceManager::Impl::run_start(ClientId const &client, std::shared_ptr<De
   run->stream = (*stream)->id;
   run->profile_json = params.value("profile", nlohmann::json{});
   run->inputs_json = params.value("inputs", nlohmann::json::object());
-  auto profile = measure::parse_profile(run->profile_json);
+  auto profile = measure::parse_profile(run->profile_json, run->inputs_json);
   if(!profile) {
     return refused("bad_request", profile.error());
   }
@@ -418,7 +424,7 @@ Answer DeviceManager::Impl::run_start(ClientId const &client, std::shared_ptr<De
   run->layer = held == entry->measures.end() ? measure::Settings{} : held->second.settings();
   auto const last = entry->last_raw.find(run->stream);
   run->unit = unit_of(entry->cache.schema, entry->cache.values, last == entry->last_raw.end() ? nullptr : last->second, run->layer);
-  bool const absolute = std::ranges::any_of(run->limits, [](measure::Limit const &limit) { return limit.unit != "dBc"; });
+  bool const absolute = std::ranges::any_of(run->limits, [](measure::RunLimit const &one) { return one.limit.unit != "dBc"; });
   if(!measure::LevelUnit::of(run->unit) && absolute) {
     return refused("bad_request", std::format("{} reads in {}, the limits need dBm", entry->id, run->unit));
   }

@@ -31,17 +31,25 @@ struct Span {
   Edge stop = {};
 };
 
-/** A limit of a profile; `limit` holds level, level_stop, unit ("abs" dBm, "dBc") and bandwidth. */
+/** A limit of a profile; `limit` holds level, level_stop and unit ("abs" dBm, "dBc"). */
 struct ProfileLimit {
   Span span = {};
   Limit limit = {};
+  std::optional<Edge> bandwidth = std::nullopt; // what the level is per; nullopt: the RBW the step asks
+  std::optional<double> or_dbc = std::nullopt;  // the level against the carrier counts where it is higher
 };
 
-enum class StepAction : std::uint8_t { power, sweep, remeasure };
+/** A limit counted from zero, in dBm or dBc. */
+struct RunLimit {
+  Limit limit;
+  std::optional<double> or_dbc = std::nullopt;
+};
+
+enum class StepAction : std::uint8_t { power, sweep, remeasure, obw };
 
 /** What a step asks of the device; nullopt or "": as the device has it. */
 struct Conditions {
-  std::optional<double> rbw = std::nullopt;
+  std::optional<Edge> rbw = std::nullopt;
   std::optional<double> vbw_ratio = std::nullopt; // VBW over RBW
   std::optional<double> sweep_time = std::nullopt;
   std::optional<double> attenuation = std::nullopt;
@@ -52,19 +60,37 @@ struct Conditions {
   bool zero_span = false;
 };
 
+/** What a step leaves out: `beyond` on both sides of the "carrier", or the "band" and this much beyond it. */
+struct Exclusion {
+  std::string from;
+  Edge beyond = {};
+};
+
 struct ProfileStep {
-  std::string id;
-  std::string name;
+  std::string id = {};
+  std::string name = {};
   StepAction action = StepAction::sweep;
   Span span = {};
   double within = 6; // remeasure: dB below the limit from which an emission is measured again
+  std::optional<double> on_above = std::nullopt; // remeasure: dB from the maximum of the part of a zero span that counts
+  double percent = 99;                           // obw: of the power
+  std::string inside = {};                       // obw: "width" or "band" the result must fit in; "": no verdict
+  std::optional<Exclusion> exclude = std::nullopt;
   Conditions conditions = {};
+};
+
+/** The values an input of a profile may take. */
+struct InputRange {
+  std::string id;
+  std::optional<double> min = std::nullopt;
+  std::optional<double> max = std::nullopt;
 };
 
 struct Profile {
   std::string title; // standard, version and test
   std::vector<ProfileLimit> limits;
   std::vector<ProfileStep> steps;
+  std::vector<InputRange> inputs = {};
 };
 
 struct RunInputs {
@@ -76,10 +102,11 @@ struct RunInputs {
 
 /**
  * @param profile the profile as a client sends it
+ * @param inputs {id: value}, for the conditions that are {"input": id}
  *
  * @return the profile, or a refusal that names the step or limit and the field
  */
-[[nodiscard]] std::expected<Profile, std::string> parse_profile(nlohmann::json const &profile);
+[[nodiscard]] std::expected<Profile, std::string> parse_profile(nlohmann::json const &profile, nlohmann::json const &inputs);
 
 /**
  * @param profile the parsed profile
@@ -97,17 +124,23 @@ struct RunInputs {
  */
 [[nodiscard]] std::vector<Interval> windows_of_span(Span const &span, RunInputs const &inputs);
 
+/** The windows of a step's span without what it excludes. */
+[[nodiscard]] std::vector<Interval> windows_of_step(ProfileStep const &step, RunInputs const &inputs);
+
+/** Hz */
+[[nodiscard]] double edge_hz(Edge const &edge, RunInputs const &inputs);
+
 /** The limits of a profile as limits from zero, a sloped one mirrored below the carrier or the band. */
-[[nodiscard]] std::vector<Limit> resolve_limits(Profile const &profile, RunInputs const &inputs);
+[[nodiscard]] std::vector<RunLimit> resolve_limits(Profile const &profile, RunInputs const &inputs);
 
 /** The step's name, or its kind or range where it has none. */
 [[nodiscard]] std::string step_name(ProfileStep const &step, std::vector<Interval> const &windows);
 
-/** The sweeps one window takes so that the points are no farther apart than the RBW. */
+/** The sweeps one window takes so that the points are no farther apart than half the RBW. */
 struct SweepSplit {
   std::optional<double> points = std::nullopt; // to set; nullopt: as they are
   std::size_t parts = 1;
-  bool too_wide = false; // more than max_parts would be needed: one sweep, points farther apart than the RBW
+  bool too_wide = false; // more than max_parts would be needed: one sweep, points farther apart
 };
 inline constexpr std::size_t max_parts = 1000;
 
@@ -158,8 +191,9 @@ private:
 
 /** What a trace is judged with. */
 struct JudgeRules {
-  std::vector<Limit> limits;       // from zero, "abs" in dBm
+  std::vector<RunLimit> limits;
   std::optional<double> reference; // dBm, of the limits in dBc; nullopt: they judge nothing
+  double asked_rbw = 0;            // of the limits without a bandwidth; 0: per the RBW of the sweep
   double rbw = 0;
   double noise_bandwidth = 0; // RBW · ENBW ratio
 };
@@ -170,6 +204,7 @@ struct Judged {
   std::vector<double> level;
   std::vector<double> limit;
   std::vector<double> margin; // limit - level, dB; negative fails
+  bool wide = false;          // the RBW is wider than a limit's reference bandwidth
 };
 
 [[nodiscard]] Judged judge_trace(Trace const &trace, JudgeRules const &rules);
@@ -177,7 +212,7 @@ struct Judged {
 /** The smallest of the limits that hold `at_x`; nullopt: none. */
 [[nodiscard]] std::optional<double> limit_at(JudgeRules const &rules, double at_x);
 
-/** Hz: the widest reference bandwidth of the limits that hold `at_x`; nullopt: each is per RBW. */
+/** Hz: the widest reference bandwidth of the limits that hold `at_x`; nullopt: each is per the RBW of the sweep. */
 [[nodiscard]] std::optional<double> bandwidth_at(JudgeRules const &rules, double at_x);
 
 /** One point of a judged trace. */
@@ -202,6 +237,9 @@ inline constexpr std::size_t max_emissions = 32;
 
 /** dB the noise (the median margin) is under the limit; nullopt: no point is judged. */
 [[nodiscard]] std::optional<double> noise_margin(Judged const &judged);
+
+/** The window that holds `percent` of the trace's power; nullopt: there is none. */
+[[nodiscard]] std::optional<Interval> occupied_window(Trace const &trace, double percent);
 
 /** dBm in the window; nullopt: it holds no point. */
 [[nodiscard]] std::optional<double> window_power(Trace const &trace, Interval window, double noise_bandwidth);

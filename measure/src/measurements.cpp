@@ -299,6 +299,32 @@ void run_aclr(MeasurementResult &out, MeasurementSpec const &spec, MeasurementIn
   }
 }
 
+
+std::pair<std::optional<double>, std::optional<double>> occupied_edges(Prepared const &prepared, double percent) {
+  std::optional<double> lower;
+  std::optional<double> upper;
+  double const total = std::ranges::fold_left(prepared.power, 0.0, std::plus<>());
+  double const share = (100.0 - percent) / 200.0 * total;
+  double running = 0;
+  for(auto [index, power] : enumerate(prepared.power)) {
+    running += power;
+    if(running >= share) {
+      lower = prepared.x[static_cast<std::size_t>(index)];
+      break;
+    }
+  }
+  running = 0;
+  for(auto [index, power] : enumerate(prepared.power | std::views::reverse)) {
+    running += power;
+    if(running >= share) {
+      upper = prepared.x[prepared.power.size() - 1 - static_cast<std::size_t>(index)];
+      break;
+    }
+  }
+  return {lower, upper};
+}
+
+
 /** From two running sums, or interpolated from the highest point. */
 void run_obw(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInput const &input) {
   Prepared const &prepared = input.prepared;
@@ -328,24 +354,7 @@ void run_obw(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInp
       out.warnings.emplace_back(std::format("the level does not fall {} dB on the upper side", down));
     }
   } else {
-    double const total = std::ranges::fold_left(prepared.power, 0.0, std::plus<>());
-    double const share = (100.0 - number_of_field(spec, "percent")) / 200.0 * total;
-    double running = 0;
-    for(auto [index, power] : enumerate(prepared.power)) {
-      running += power;
-      if(running >= share) {
-        lower = prepared.x[static_cast<std::size_t>(index)];
-        break;
-      }
-    }
-    running = 0;
-    for(auto [index, power] : enumerate(prepared.power | std::views::reverse)) {
-      running += power;
-      if(running >= share) {
-        upper = prepared.x[prepared.power.size() - 1 - static_cast<std::size_t>(index)];
-        break;
-      }
-    }
+    std::tie(lower, upper) = occupied_edges(prepared, number_of_field(spec, "percent"));
   }
   if(!lower.has_value() || !upper.has_value()) {
     return;

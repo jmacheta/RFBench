@@ -175,7 +175,7 @@ TEST_F(MeasurementRun, AHarmonicOverItsLimitFailsWithItsLevelMarginAndNumber) {
   EXPECT_EQ(step["passed"], false);
   EXPECT_NEAR(step["margin"].get<double>(), -10, 0.05);
   EXPECT_EQ(step["used"]["rbw"], 100e3);
-  EXPECT_EQ(step["used"]["points"], 2001); // the points are 100 kHz apart
+  EXPECT_EQ(step["used"]["points"], 4001); // the points are half an RBW apart
   EXPECT_EQ(step["name"], "150–350 MHz");
   EXPECT_EQ(run["limits"], Json::array({{{"from", 150e6}, {"to", 350e6}, {"y", -60.0}, {"y2", -60.0}, {"step", "high"}}}));
 }
@@ -265,8 +265,8 @@ TEST_F(MeasurementRun, ARangeWiderThanThePointsReachIsSweptInPartsAndTheToneOnTh
   auto const run = this->run(profile(Json::array({sweep("wide", 90e6, 110e6, {{"rbw", 1e3}})}), Json::array({flat_limit(30e6, 1e9, -60)})));
   ASSERT_EQ(run["state"], "done") << run.dump();
   auto const step = step_of(run, "wide");
-  EXPECT_EQ(step["sweeps"], 2);
-  EXPECT_EQ(step["sweep"], 2);
+  EXPECT_EQ(step["sweeps"], 4);
+  EXPECT_EQ(step["sweep"], 4);
   ASSERT_EQ(run["emissions"].size(), 1U) << run.dump();
   EXPECT_NEAR(run["emissions"][0]["x"].get<double>(), tone_hz, 1000);
   EXPECT_NEAR(run["emissions"][0]["level"].get<double>(), tone_dbm, 0.05);
@@ -429,7 +429,7 @@ TEST_F(MeasurementRun, ANewWatcherGetsTheStateOfARunUnderWay) {
 
 TEST_F(MeasurementRun, ARejectedSettingFailsTheRunAndTheDeviceIsRestored) {
   // The continuous run, then one write per window.
-  open("speed=1000&reject_write=3");
+  open("speed=1000&reject_write=4");
   auto const before = settings();
   auto const run = this->run(slow_profile());
   ASSERT_EQ(run["state"], "failed") << run.dump();
@@ -454,6 +454,97 @@ TEST_F(MeasurementRun, AShutdownEndsARunUnderWay) {
   EXPECT_LT(std::chrono::steady_clock::now() - begun, std::chrono::seconds(5));
 }
 
+TEST_F(MeasurementRun, TheStartersLevelOffsetIsInTheLevelsAndTheResultOnce) {
+  open();
+  write(Json::array({Json::array({"tone.harmonics", -10.0})}));
+  ASSERT_TRUE(call("measure.set", {{"stream", "spectrum"}, {"level_offset", -20.0}}, client).contains("result"));
+  auto const run = this->run(harmonic_profile(-66, false));
+  ASSERT_EQ(run["state"], "done") << run.dump();
+  EXPECT_NEAR(run["emissions"][0]["level"].get<double>(), tone_dbm - 10 - 20, 0.05) << run.dump();
+  EXPECT_EQ(run["passed"], true);
+  auto const result = result_frame();
+  EXPECT_NEAR(*std::ranges::max_element(result.y), tone_dbm - 10 - 20, 0.05);
+  EXPECT_FALSE(result.header.contains("input_warning"));
+}
+
+Json obw(Json const &more) {
+  Json out{{"id", "obw"},  {"action", "obw"}, {"from", "carrier"}, {"start", 0}, {"stop", {{"widths", 1}}},
+           {"conditions", conditions({{"rbw", 3e3}, {"detector", "rms"}})}};
+  out.update(more);
+  return out;
+}
+
+TEST_F(MeasurementRun, TheOccupiedBandwidthFitsTheChannelAndNotTheBand) {
+  open();
+  auto in_band = obw({{"inside", "band"}});
+  in_band["id"] = "band";
+  Json const inputs{{"carrier", tone_hz}, {"width", 200e3}, {"band_start", 99.999e6}, {"band_stop", 101e6}};
+  auto const run = this->run(profile(Json::array({obw({{"inside", "width"}}), in_band}), Json::array()), {{"inputs", inputs}});
+  ASSERT_EQ(run["state"], "done") << run.dump();
+  // A tone reads as the RBW filter: 99 % of a Gaussian 3 kHz wide at -3 dB are 2.19 times that.
+  EXPECT_NEAR(step_of(run, "obw")["value"].get<double>(), 6.56e3, 800) << run.dump();
+  EXPECT_EQ(step_of(run, "obw")["passed"], true);
+  EXPECT_EQ(step_of(run, "band")["passed"], false);
+  EXPECT_EQ(run["passed"], false);
+  EXPECT_EQ(run["total"], 2);
+}
+
+TEST_F(MeasurementRun, OnAboveTakesTheMeanOverTheBurstAlone) {
+  open();
+  write(Json::array({Json::array({"tone.harmonics", -10.0}), Json::array({"tone.pulse.duty", 10.0})}));
+  auto again = remeasure();
+  again["on_above"] = -26;
+  auto const run = this->run(profile(Json::array({sweep("high", 150e6, 250e6), again}), Json::array({flat_limit(30e6, 1e9, -55)})));
+  ASSERT_EQ(run["state"], "done") << run.dump();
+  ASSERT_EQ(run["emissions"].size(), 1U);
+  EXPECT_NEAR(run["emissions"][0]["level"].get<double>(), tone_dbm - 10, 0.3) << run.dump();
+  EXPECT_EQ(run["passed"], false);
+}
+
+TEST_F(MeasurementRun, ExcludedRangesAreNotSweptAndAnInputSetsACondition) {
+  open();
+  auto step = sweep("near", 90e6, 110e6, {{"trace_mode", {{"input", "trace"}}}, {"sweeps", 2}});
+  step["exclude"] = {{"from", "carrier"}, {"widths", 1}};
+  auto const run = this->run(profile(Json::array({step}), Json::array({flat_limit(30e6, 1e9, -60)})),
+                             {{"inputs", {{"carrier", tone_hz}, {"width", 200e3}, {"trace", "average"}}}});
+  ASSERT_EQ(run["state"], "done") << run.dump();
+  ASSERT_EQ(step_of(run, "near")["windows"].size(), 2U);
+  EXPECT_EQ(step_of(run, "near")["windows"][0]["stop"], 99.8e6);
+  EXPECT_EQ(step_of(run, "near")["windows"][1]["start"], 100.2e6);
+  EXPECT_EQ(step_of(run, "near")["used"]["trace_mode"], "average");
+  EXPECT_EQ(run["emissions"].size(), 0U) << run.dump(); // the tone is left out
+  EXPECT_EQ(run["passed"], true);
+}
+
+TEST_F(MeasurementRun, AStepWarnsOfAWideRbwAndOfNoiseNearTheLimit) {
+  open();
+  auto narrow = flat_limit(150e6, 160e6, -60);
+  narrow["bandwidth"] = 1e3;
+  auto const run = this->run(profile(Json::array({sweep("wide", 150e6, 160e6), sweep("near", 200e6, 210e6), sweep("far", 300e6, 310e6)}),
+                                     Json::array({narrow, flat_limit(200e6, 210e6, -105), flat_limit(300e6, 310e6, -60)})));
+  ASSERT_EQ(run["state"], "done") << run.dump();
+  EXPECT_EQ(step_of(run, "wide")["warnings"], Json::array({"the RBW is wider than the reference bandwidth, noise is corrected, tones are not"}));
+  EXPECT_EQ(step_of(run, "near")["warnings"], Json::array({"noise less than 12 dB below the limit"}));
+  EXPECT_EQ(step_of(run, "far")["warnings"], Json::array());
+}
+
+TEST_F(MeasurementRun, AStepMeasuredAgainDropsItsWarningsButNotWhatTheDeviceCannotSweep) {
+  open();
+  write(Json::array({Json::array({"tone.level", -5.0})}));
+  auto const run = this->run(profile(Json::array({sweep("tone", 90e6, 110e6), sweep("top", 5.9e9, 6.1e9)}),
+                                     Json::array({flat_limit(30e6, 7e9, 0)})));
+  ASSERT_EQ(run["state"], "done") << run.dump();
+  EXPECT_FALSE(step_of(run, "tone")["warnings"].empty()) << run.dump();
+  write(Json::array({Json::array({"tone.level", -40.0})}));
+  ASSERT_TRUE(call("run.continue", {{"steps", {"tone", "top"}}}, client).contains("result"));
+  auto const again = ended();
+  EXPECT_EQ(step_of(again, "tone")["warnings"], Json::array()) << again.dump();
+  EXPECT_EQ(step_of(again, "tone")["passed"], true);
+  EXPECT_EQ(step_of(again, "top")["warnings"], Json::array({"the device sweeps 0 to 6e+09 Hz only"}));
+  EXPECT_EQ(step_of(again, "top")["passed"], nullptr);
+  EXPECT_EQ(again["passed"], nullptr);
+}
+
 TEST_F(MeasurementRun, MalformedRequestsAreRefusedWithTheStepAndField) {
   open();
   auto const refusal = [&](Json const &a_profile, Json params = Json::object()) {
@@ -467,7 +558,7 @@ TEST_F(MeasurementRun, MalformedRequestsAreRefusedWithTheStepAndField) {
   EXPECT_EQ(refusal(with_step(bad)), "step near: start is not a number or widths");
   EXPECT_EQ(refusal(with_step(sweep("near", 2e6, 1e6))), "step near: start is not below stop");
   EXPECT_EQ(refusal(with_step(sweep("near", 1e6, 2e6, {{"sweeps", 0}}))), "step near: conditions.sweeps is not within 1-1000");
-  EXPECT_EQ(refusal(with_step(sweep("near", 1e6, 2e6, {{"rbw", -1}}))), "step near: conditions.rbw is not a number of 1 or more");
+  EXPECT_EQ(refusal(with_step(sweep("near", 1e6, 2e6, {{"rbw", -1}}))), "step near: conditions.rbw is not 1 Hz or more");
   bad = remeasure();
   bad["within"] = -1;
   EXPECT_EQ(refusal(with_step(bad)), "step final: within is not a number of 0 or more");
