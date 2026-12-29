@@ -266,14 +266,6 @@ TEST(RunJudge, TheSweepsOfAStepAreHeldOrAveraged) {
   EXPECT_NEAR(mean.levels().front(), 10 * std::log10((1e-2 + 1e-3) / 2), 1e-9);
 }
 
-TEST(RunJudge, UnitsGoToDbmAndBack) {
-  EXPECT_NEAR(LevelUnit::of("dBµV")->dbm(106.99), 0, 1e-9);
-  EXPECT_NEAR(LevelUnit::of("dBmV")->value(0), 46.99, 1e-9);
-  EXPECT_NEAR(LevelUnit::of("W")->dbm(1), 30, 1e-9);
-  EXPECT_NEAR(LevelUnit::of("V")->value(30), std::sqrt(50.0), 1e-3);
-  EXPECT_FALSE(LevelUnit::of("dBFS").has_value());
-}
-
 TEST(RunJudge, TheOccupiedWindowHoldsTheShareOfThePower) {
   auto trace = noise(-200);
   std::ranges::fill(trace.level.begin() + 400, trace.level.begin() + 601, -30);

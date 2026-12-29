@@ -13,6 +13,7 @@ add_library(
   src/iq_view.cpp
   src/kit.cpp
   src/level.cpp
+  src/levels.cpp
   src/limits.cpp
   src/markers.cpp
   src/measurements.cpp
@@ -57,6 +58,7 @@ if (RFBENCH_TESTS)
     tests/ut_iq_demod.cpp
     tests/ut_iq_view.cpp
     tests/ut_level.cpp
+    tests/ut_levels.cpp
     tests/ut_measure.cpp
     tests/ut_measurements.cpp
     tests/ut_run.cpp

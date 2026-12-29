@@ -88,18 +88,6 @@ std::optional<double> level_of(RunLimit const &limit, std::optional<double> refe
   return limit.or_dbc && reference ? std::max(out, *reference + *limit.or_dbc) : out;
 }
 
-std::optional<LevelUnit> LevelUnit::of(std::string_view unit) {
-  auto const dbuv = to_dbuv(unit);
-  if(!dbuv) {
-    return std::nullopt;
-  }
-  return LevelUnit{unit, *dbuv - dbuv_per_dbm};
-}
-
-double LevelUnit::dbm(double value) const { return to_db(value, scale_of(unit)) + offset; }
-
-double LevelUnit::value(double dbm) const { return from_db(dbm - offset, scale_of(unit)); }
-
 void Hold::add(std::vector<double> const &levels, std::string_view trace_mode) {
   if(levels.size() != held.size()) {
     count = 0;

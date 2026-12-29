@@ -12,6 +12,7 @@
 #include <nlohmann/json.hpp>
 
 #include "rfbench/device/device.hpp"
+#include "rfbench/measure/levels.hpp"
 #include "rfbench/measure/measurements.hpp"
 
 // A run over several steps: its profile, the planning of the sweeps, the judging and the result trace. Levels are in dBm.
@@ -154,21 +155,6 @@ inline constexpr std::size_t max_parts = 1000;
  * @param points the device's points parameter; nullptr: it has none
  */
 [[nodiscard]] SweepSplit split_sweep(double span, double rbw, double have, device::Parameter const *points);
-
-/** A unit the levels of a stream come in, against dBm. */
-class LevelUnit {
-public:
-  /** nullopt: the unit is no power or voltage, e.g. a field strength or full scale. */
-  [[nodiscard]] static std::optional<LevelUnit> of(std::string_view unit);
-
-  [[nodiscard]] double dbm(double value) const;
-  [[nodiscard]] double value(double dbm) const;
-
-private:
-  LevelUnit(std::string_view unit, double offset) : unit(unit), offset(offset) {}
-  std::string unit;
-  double offset; // dB from the unit's dB scale to dBm
-};
 
 /** The carrier's harmonic `frequency` sits on, within `tolerance`; 0: none. */
 [[nodiscard]] std::uint32_t harmonic_of(double frequency, double carrier, double tolerance);

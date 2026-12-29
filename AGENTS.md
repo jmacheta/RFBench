@@ -36,6 +36,7 @@ Formatters, clang-tidy, sanitizers, Windows and benchmarks: [building and testin
 - **What the core can do, the UI offers, and nothing else.** Golden files and `coverage.test.ts` hold this. After a deliberate change of a
   schema or the protocol: `RFBENCH_UPDATE_GOLDEN=1 ctest --test-dir build/native-linux -C Debug -R 'ConformanceSchema|ProtocolGolden'`,
   then look at the diff.
+- **The server orders and writes, `measure` calculates and judges**: no level, limit, unit or verdict is computed in `server/` or `webui/`.
 - **A write reports what the device read back**, not what was asked: `applied`, `coerced` or `rejected`.
 - **Comments and UI texts are short and plain**, only where the code or a label does not say it already.
 - **Opening a device changes nothing on it**, and an output never comes on by itself.

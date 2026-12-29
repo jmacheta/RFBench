@@ -1,7 +1,6 @@
 // The strongest signal at the input, from the lowest sensitivity up. Without one the device gets its settings back.
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstddef>
 #include <format>
@@ -17,6 +16,7 @@
 
 #include "measure_requests_internal.hpp"
 #include "rfbench/device/helpers.hpp"
+#include "rfbench/measure/levels.hpp"
 #include "rfbench/transport/contract.hpp"
 #include "sweep_calls_internal.hpp"
 
@@ -96,20 +96,11 @@ std::optional<Look> look_at(device::Frame const &frame) {
     return std::nullopt;
   }
   std::ranges::replace_if(out.levels, [](double level) { return !std::isfinite(level); }, -std::numeric_limits<double>::infinity());
-  auto sorted = out.levels;
-  auto const middle = sorted.begin() + static_cast<std::ptrdiff_t>(sorted.size() / 2);
-  std::ranges::nth_element(sorted, middle);
-  out.floor = *middle;
-  for(std::size_t point = 0; point < out.levels.size(); ++point) {
-    double const level = out.levels[point];
-    bool const rises = point == 0 || level > out.levels[point - 1];
-    bool const falls = point + 1 == out.levels.size() || level >= out.levels[point + 1];
-    if(rises && falls && level >= out.floor + clear_db) {
-      out.peaks.push_back({.x = out.axis[point], .level = level});
-    }
+  auto const found = measure::signals_in(out.levels, clear_db);
+  out.floor = found.floor;
+  for(std::size_t const point : found.points | std::views::take(most_candidates)) {
+    out.peaks.push_back({.x = out.axis[point], .level = out.levels[point]});
   }
-  std::ranges::stable_sort(out.peaks, std::ranges::greater{}, &Peak::level);
-  out.peaks.resize(std::min(out.peaks.size(), most_candidates));
   return out;
 }
 
@@ -124,14 +115,6 @@ std::pair<double, double> ends_of(device::Schema const &schema, device::Id const
     }
   }
   return out;
-}
-
-// dBm as a level in `unit`, in 50 ohm; none for a relative or linear one.
-std::optional<double> from_dbm(double level, std::string const &unit) {
-  constexpr std::array<std::pair<char const *, double>, 4> offsets{{{"dBm", 0}, {"dBµV", 107}, {"dBuV", 107}, {"dBmV", 47}}};
-  // NOLINTNEXTLINE(readability-qualified-auto): an iterator, a class with MSVC
-  auto const found = std::ranges::find(offsets, unit, &std::pair<char const *, double>::first);
-  return found == offsets.end() ? std::nullopt : std::optional{level + found->second};
 }
 
 // The start settings, without the window, the outputs and what an expert set.
@@ -244,9 +227,9 @@ private:
     auto const reference = setting("ref_level");
     auto const *const parameter = reference ? device::find_parameter(schema.parameters, *reference) : nullptr;
     if(attenuates && parameter != nullptr && parameter->shapes_data) { // it sets the input range too
-      if(auto const level = from_dbm(std::min(steps[step] - step_db, top_reference), parameter->unit)) {
+      if(auto const unit = measure::LevelUnit::of(parameter->unit); unit && parameter->unit.starts_with("dB")) {
         std::erase_if(changes, [&](auto const &change) { return change.first == parameter->id; });
-        changes.emplace_back(parameter->id, Value{*level});
+        changes.emplace_back(parameter->id, Value{std::round(unit->value(std::min(steps[step] - step_db, top_reference)))});
       }
     }
   }

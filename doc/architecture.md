@@ -34,12 +34,12 @@ network. It has two layers:
 | `sdk/device` | device model types, `Device`/`Driver` interfaces, `DeviceRunner`, plugin loader | `sdk/transport` (USB enumeration) | [device model](device_model.md) |
 | `sdk/host` | a plugin module in a process of its own: `HostedDriver` and the program `rfb-plugin-host` | `sdk/device`, `sdk/transport` | [server internals](server.md#process-host) |
 | `plugins/<name>` | one device family | `sdk/device`, `sdk/transport` | `doc/plugins/<name>.md` |
-| `server` | device manager, protocol, layer 2 per client, `rfb` command line | `sdk/device`, `sdk/host`, `measure`, civetweb | [protocol](protocol.md), [server internals](server.md) |
+| `server` | device manager, protocol, layer 2 per client, `rfb` command line | `sdk/device`, `sdk/transport`, `sdk/host`, `measure`, civetweb | [protocol](protocol.md), [server internals](server.md) |
 | `webui` | browser application | the protocol only | [web UI](webui.md) |
-| `measure` | layer 2: trace processing, markers, measurements; runs in the server | `sdk/device` | [measurement](measurement.md) |
+| `measure` | layer 2: trace processing, markers, measurements; runs in the server | `sdk/device`, contract macros of `sdk/transport` | [measurement](measurement.md) |
 
-Components meet only at the interfaces in these documents. A plugin never includes server code; the web UI never sees a
-plugin. An agent working on one plugin reads the device model, the plugin guide and that plugin's document.
+Components meet only at the interfaces in these documents (`cmake/check_layers.cmake` tests it). A plugin never includes server code; the web UI never sees a
+plugin. The server orders sweeps and writes settings; `measure` calculates and judges: no level, limit or verdict is computed in the server or the web UI. An agent working on one plugin reads the device model, the plugin guide and that plugin's document.
 
 ## Project layout
 
@@ -104,7 +104,8 @@ and resolution, given their provenance. Everything that shapes the data inside t
   when sweeps were missed; the user can switch the hold to the device instead. Layer 2 never holds or averages on top of
   a device hold or average unless asked, and then labels it.
 - A measurement is a function from frames and its parameters to a result and warnings. It never changes device settings
-  by itself; it may suggest settings that the user applies.
+  by itself; it may suggest settings that the user applies. What needs several sweeps with settings of their own (a
+  measurement run, a calibration, a response, Auto set) is a job of the server, which puts the settings back.
 
 ## Discovery and addresses
 

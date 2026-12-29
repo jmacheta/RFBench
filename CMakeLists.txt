@@ -19,4 +19,8 @@ add_subdirectory(measure)
 add_subdirectory(server)
 add_subdirectory(webui)
 add_subdirectory(bench EXCLUDE_FROM_ALL)
+
+if (BUILD_TESTING)
+  add_test(NAME component_borders COMMAND "${CMAKE_COMMAND}" "-DROOT=${CMAKE_SOURCE_DIR}" -P "${CMAKE_SOURCE_DIR}/cmake/check_layers.cmake")
+endif ()
 include(cmake/package.cmake)

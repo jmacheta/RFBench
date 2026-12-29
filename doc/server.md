@@ -1,7 +1,8 @@
 # Server internals
 
 The server (`server/`, executable `rfb`) loads plugins, runs one `DeviceRunner` per open device, and speaks
-[the protocol](protocol.md) to clients. It depends on `sdk/device` and civetweb.
+[the protocol](protocol.md) to clients. It depends on `sdk/device`,
+`sdk/transport`, `sdk/host`, `measure` and civetweb.
 
 ## Files at run time
 
@@ -116,7 +117,10 @@ and the executable `rfb` (`server/src/main.cpp`). Sources in `server/src/`:
 | `device_manager.cpp`, `open_close.cpp`, `watch.cpp`, `write_action.cpp`, `discovery.cpp` | the core API and requests |
 | `http_server.cpp`, `send_queue.cpp` | HTTP, WebSocket, per-client queue |
 | `measure_*.cpp` | layer-2 requests, settings, files, frame header, memories |
-| `calibration*.cpp`, `level_*.cpp` | VNA and level calibration |
+| `calibration*.cpp`, `level_*.cpp`, `response_sequence.cpp` | VNA and level calibration, response of a device under test |
+| `tone_calls.cpp` | what level calibration and response share: a generator and a receiver |
+| `run_*.cpp` | measurement runs: requests, order of the sweeps |
+| `autoset.cpp`, `preset.cpp` | Auto set and Preset |
 | `record.cpp`, `recorder.cpp` | IQ recording requests and writer |
 | `iq_streams.cpp` | computed streams |
 | `logging.cpp`, `request_log.cpp` | log |
