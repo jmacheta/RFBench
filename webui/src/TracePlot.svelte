@@ -98,6 +98,14 @@
   }
 
   export const aspect = (): number => aspectOf(container);
+  const label_room = 60; // CSS px between the labels of a logarithmic axis
+
+  /** Within the data's window, as a drag would. */
+  export function zoomTo(from: number, to: number): void {
+    const xs = unit.data.x;
+    const margin = 0.02 * (to - from);
+    plot?.setScale("x", { min: Math.max(xs[0], from - margin), max: Math.min(xs[xs.length - 1], to + margin) });
+  }
 
   onMount(() => {
     observer = new ResizeObserver(() => {
@@ -170,6 +178,10 @@
     el.dataset.markerPos = unit.markers.map((marker) => `${marker.id}:${Math.round(drawn.valToPos(marker.x, "x", true))},${Math.round(drawn.valToPos(marker.y, "y", true))}`).join(";");
     el.dataset.memory = current.memoryNames.map((memory) => memory.name).join(",");
     el.dataset.points = (unit.points ?? []).map((point) => (point.final ? "final" : "peak")).join(",");
+    // for the specs: where the marks and the lines stand, in canvas pixels
+    const spot = (x: number, y: number): string => `${Math.round(drawn.valToPos(x, "x", true))},${Math.round(drawn.valToPos(y, "y", true))}`;
+    el.dataset.pointPos = (unit.points ?? []).map((point) => spot(point.x, point.y)).join(";");
+    el.dataset.segments = (unit.art?.segments ?? []).map((segment) => `${spot(segment.from, segment.y)},${spot(segment.to, segment.y2 ?? segment.y)}`).join(";");
     el.dataset.logX = current.logX ?? "";
     el.dataset.series = String(current.data.series.length);
     el.dataset.xUnit = axisScale(current.data.x, current.data.xUnit).unit;
@@ -226,11 +238,20 @@
         return splits.length > 2 ? splits : Array.from({ length: 5 }, (_, at) => Number((min + (at / 4) * (max - min)).toPrecision(4)));
       },
       filter: (_u: uPlot, splits: number[]): number[] => splits,
-      values: (_u: uPlot, splits: number[]): string[] =>
-        splits.map((value) => {
-          const shown = formatSI(Number(frameX(value, data.xUnit).toPrecision(6)), frameXUnit);
-          return `${shown.mantissa} ${shown.unit}`;
-        }),
+      // From the top of the range down, so the round upper value of a decade keeps its label.
+      values: (u: uPlot, splits: number[]): string[] => {
+        const labels = splits.map(() => "");
+        let taken = Infinity;
+        for (let at = splits.length - 1; at >= 0; --at) {
+          const position = u.valToPos(splits[at], "x");
+          if (taken - position >= label_room) {
+            const shown = formatSI(Number(frameX(splits[at], data.xUnit).toPrecision(6)), frameXUnit);
+            labels[at] = `${shown.mantissa} ${shown.unit}`;
+            taken = position;
+          }
+        }
+        return labels;
+      },
     };
     const powers = (_u: uPlot, splits: number[]): string[] => splits.map((value) => (value === null || Math.abs(Math.log10(value) % 1) > 1e-9 ? "" : String(+value.toPrecision(1))));
     const ticks = (_u: uPlot, splits: number[], _axis: number, _space: number, step: number): string[] => tickTexts(splits, step);
@@ -282,6 +303,7 @@
           label: series.id,
           stroke: seriesColor(series, index),
           width: 1,
+          ...(current.noDots === true ? { points: { show: false } } : {}),
           ...(series.dash === undefined ? {} : { dash: series.dash }),
         })),
       ],
@@ -464,16 +486,21 @@
       if (x < u.bbox.left || x > u.bbox.left + u.bbox.width || y < u.bbox.top || y > u.bbox.top + u.bbox.height) {
         continue;
       }
+      const fail = point.fail === true ? cssColor("--danger", "#b3261e") : null;
       ctx.beginPath();
-      if (point.final) {
+      if (point.final || point.shape === "diamond") {
         ctx.moveTo(x, y - size);
         ctx.lineTo(x + size, y);
         ctx.lineTo(x, y + size);
         ctx.lineTo(x - size, y);
         ctx.closePath();
-        ctx.fillStyle = cssColor(`--uplot-trace-${point.color}`, "#0057b8");
-        ctx.fill();
-        ctx.lineWidth = ratio;
+        if (point.final) {
+          ctx.fillStyle = fail ?? cssColor(`--uplot-trace-${point.color}`, "#0057b8");
+          ctx.fill();
+          ctx.lineWidth = ratio;
+        } else {
+          ctx.lineWidth = 2 * ratio;
+        }
       } else {
         ctx.moveTo(x - size, y - size);
         ctx.lineTo(x + size, y + size);
@@ -481,7 +508,7 @@
         ctx.lineTo(x + size, y - size);
         ctx.lineWidth = 2 * ratio;
       }
-      ctx.strokeStyle = cssColor("--text", "#1b1f24");
+      ctx.strokeStyle = fail ?? cssColor("--text", "#1b1f24");
       ctx.stroke();
     }
     ctx.restore();

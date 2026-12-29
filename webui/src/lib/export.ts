@@ -198,7 +198,7 @@ function safePart(text: string): string {
 }
 
 /** An unparseable time reads as zeros. */
-function fileStamp(time: string): string {
+export function fileStamp(time: string): string {
   const date = new Date(time);
   if (Number.isNaN(date.getTime())) {
     return "00000000-000000";

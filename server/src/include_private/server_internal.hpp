@@ -191,6 +191,9 @@ struct MeasurementRun; // run_internal.hpp
 // The computed stream that holds a run's result.
 constexpr std::string_view run_suffix = ".run";
 
+/** The tests of every *.json of the directory, a list each, in the order of run.profiles. */
+nlohmann::json load_profiles(std::filesystem::path const &dir);
+
 class DeviceManager::Impl {
 public:
   struct Client {
@@ -368,6 +371,7 @@ public:
   std::vector<std::string> configured;
   std::map<std::string, std::shared_ptr<device::PluginLibrary>> loaded_plugins; // by plugin name
   std::vector<std::string> plugin_order;
+  nlohmann::json profiles;                                                                             // the reply of run.profiles
   std::string const run = std::to_string(std::chrono::system_clock::now().time_since_epoch().count()); // in `hello`
 
   device::Mutex mutex;
@@ -407,7 +411,7 @@ public:
   Impl &operator=(Impl const &) = delete;
 
   Impl(std::vector<std::filesystem::path> plugin_dirs, std::vector<std::string> configured, device::WatchdogTiming watchdog,
-       PluginHosting const &hosting, std::chrono::milliseconds stats_period);
+       PluginHosting const &hosting, std::chrono::milliseconds stats_period, std::filesystem::path const &profile_dir);
   ~Impl();
 
   // device_manager.cpp

@@ -66,3 +66,9 @@ describe("ageTicks", () => {
     expect(ageTicks([0, 0.1, 0.2, 10, 10.1], 1)).toEqual([{ row: 0, age: 0 }, { row: 3, age: 5 }]);
   });
 });
+
+it("leaves a run's provenance to the run's own part", () => {
+  const frame = { header: { x: { unit: "Hz", points: [1, 2] }, provenance: { "run.title": "Custom", "run.state": "done", points: 3 } }, channels: [] } as unknown as Parameters<typeof pictureFacts>[0];
+  expect(pictureFacts(frame, {}, {}).map((fact) => fact.value)).toContain("3");
+  expect(JSON.stringify(pictureFacts(frame, {}, {}))).not.toContain("Custom");
+});

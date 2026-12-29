@@ -8,11 +8,12 @@
   import Popup from "./Popup.svelte";
   import { outputOn } from "./lib/rail";
   import type { DeviceSession, SessionPool } from "./lib/session.svelte";
-  import { dataOf, noDataText, offersOf, views, viewsFor } from "./lib/views";
+  import { baseStream, dataOf, isRunStream, noDataText, offersOf, runStream, views, viewsFor } from "./lib/views";
   import { isStale } from "./lib/plot";
   import { viewComponents } from "./view_components";
   import type { DecodedFrame } from "./lib/protocol";
   import { measureOf } from "./lib/measure.svelte";
+    import RunStrip from "./RunStrip.svelte";
   import { time_defaults, unsuited } from "./lib/measure";
   import { dataKind } from "./lib/data_kind";
   import { all_channels, tileChannels, viewFits } from "./lib/vna";
@@ -57,7 +58,10 @@
   const fitting = $derived(isVna ? offers.filter((offer) => viewFits(offer.view, channel)) : offers.filter((offer) => dataOf(offer.view) === dataOf(tile.view)));
   const both = $derived(!isVna && new Set(offers.map((offer) => dataOf(offer.view))).size > 1);
   const plotless = $derived(schema !== null && offers.length === 0);
-  const streamCount = $derived(schema?.streams?.length ?? 0);
+  const streamCount = $derived((schema?.streams ?? []).filter((candidate) => !isRunStream(schema, candidate.id)).length);
+  const result = $derived(runStream(schema, tile.stream));
+  const onResult = $derived(isRunStream(schema, tile.stream));
+  const hasRun = $derived(result !== "" && (session.runStatus !== null || session.runPlan !== null));
   const computed = $derived(stream?.source === undefined ? "" : stream.id);
 
   // The server computes the streams of IQ only for who asks.
@@ -108,7 +112,29 @@
     return streamCount > 1 ? `${view} · ${named?.label || offer.stream}` : view;
   }
 
-  const current = $derived(offers.some((offer) => offer.stream === tile.stream && offer.view === tile.view));
+  /** The result stands in the view list as its base. */
+  const listed = $derived(onResult ? baseStream(schema, tile.stream) : tile.stream);
+  const current = $derived(offers.some((offer) => offer.stream === listed && offer.view === tile.view));
+
+  function showStream(stream: string): void {
+    if (stream !== tile.stream) {
+      ops.onPatch({ stream, view: "trace", settings: {} });
+    }
+  }
+
+  // A start from this page shows its result where the live trace was.
+  // svelte-ignore state_referenced_locally
+  let runsSeen = session.runStarts;
+  $effect(() => {
+    if (session.runStarts !== runsSeen) {
+      runsSeen = session.runStarts;
+      untrack(() => {
+        if (result !== "" && tile.view === "trace") {
+          showStream(result);
+        }
+      });
+    }
+  });
 
   const level = $derived(levelBadge(session.level, tile.stream));
   let uncalibrated = $state(false);
@@ -198,7 +224,8 @@
   onDestroy(ops.onPicture(picture));
 
   // Nothing yet, or only what was swept before the last write.
-  const outdated = $derived(frame === null || isStale(frame.header.settings_sequence, session.lastWriteSequence));
+  // A result is never outdated by a write, and it stands before its first sweep.
+  const outdated = $derived(onResult ? frame === null && session.runStatus === null : frame === null || isStale(frame.header.settings_sequence, session.lastWriteSequence));
 
   // The views key their held axis ranges by their tile, so a remount (a group, another workspace tab) keeps them.
   // svelte-ignore state_referenced_locally
@@ -386,19 +413,25 @@
     {#if !plotless}
     <select
       aria-label="View of tile {ops.index}"
-      value={`${tile.stream}|${tile.view}`}
+      value={`${listed}|${tile.view}`}
       onchange={(event) => {
         const [streamId, viewId] = event.currentTarget.value.split("|");
         pickView(streamId, viewId);
       }}
     >
       {#if !current}
-        <option value={`${tile.stream}|${tile.view}`}>{tile.view === "" ? "No view" : tile.view}</option>
+        <option value={`${listed}|${tile.view}`}>{tile.view === "" ? "No view" : tile.view}</option>
       {/if}
       {#each fitting as offer (`${offer.stream}|${offer.view}`)}
         <option value={`${offer.stream}|${offer.view}`}>{offerLabel(offer)}</option>
       {/each}
     </select>
+    {/if}
+    {#if !plotless && result !== "" && (hasRun || onResult)}
+      <span class="segmented" role="group" aria-label="Data of tile {ops.index}">
+        <button aria-pressed={!onResult} onclick={() => showStream(baseStream(schema, tile.stream))}>Live</button>
+        <button aria-pressed={onResult} onclick={() => showStream(result)}>Result</button>
+      </span>
     {/if}
     {#if level === "calibrated"}
       <span class="uncal calibrated" title="Levels in dBm">calibrated</span>
@@ -445,6 +478,9 @@
     </Popup>
     </span>
   </header>
+  {#if hasRun && !plotless}
+    <RunStrip {session} stream={tile.stream} onResult={() => showStream(result)} />
+  {/if}
   <div class="tile-body">
     {#if session.error !== null}
       <p role="alert">{session.error}</p>
@@ -475,6 +511,24 @@
 </section>
 
 <style>
+  .segmented {
+    display: inline-flex;
+  }
+  .segmented button {
+    border-radius: 0;
+  }
+  .segmented button:first-child {
+    border-radius: var(--radius) 0 0 var(--radius);
+  }
+  .segmented button:last-child {
+    border-radius: 0 var(--radius) var(--radius) 0;
+    margin-left: -1px;
+  }
+  .segmented button[aria-pressed="true"] {
+    background: var(--key-active-bg);
+    color: var(--key-active-text);
+    border-color: var(--key-active-bg);
+  }
   .tile {
     container-type: inline-size;
     flex: 1;

@@ -547,20 +547,40 @@ TEST_F(MeasurementRun, AStepWarnsOfAWideRbwAndOfNoiseNearTheLimit) {
   EXPECT_EQ(step_of(run, "far")["warnings"], Json::array());
 }
 
-TEST_F(MeasurementRun, AStepMeasuredAgainDropsItsWarningsButNotWhatTheDeviceCannotSweep) {
+TEST_F(MeasurementRun, AStepMeasuredAgainDropsItsWarnings) {
   open();
   write(Json::array({Json::array({"tone.level", -5.0})}));
-  auto const run = this->run(profile(Json::array({sweep("tone", 90e6, 110e6), sweep("top", 5.9e9, 6.1e9)}), Json::array({flat_limit(30e6, 7e9, 0)})));
+  auto const run = this->run(profile(Json::array({sweep("tone", 90e6, 110e6)}), Json::array({flat_limit(30e6, 7e9, 0)})));
   ASSERT_EQ(run["state"], "done") << run.dump();
   EXPECT_FALSE(step_of(run, "tone")["warnings"].empty()) << run.dump();
   write(Json::array({Json::array({"tone.level", -40.0})}));
-  ASSERT_TRUE(call("run.continue", {{"steps", {"tone", "top"}}}, client).contains("result"));
+  ASSERT_TRUE(call("run.continue", {{"steps", {"tone"}}}, client).contains("result"));
   auto const again = ended();
   EXPECT_EQ(step_of(again, "tone")["warnings"], Json::array()) << again.dump();
   EXPECT_EQ(step_of(again, "tone")["passed"], true);
-  EXPECT_EQ(step_of(again, "top")["warnings"], Json::array({"the device sweeps 0 to 6e+09 Hz only"}));
-  EXPECT_EQ(step_of(again, "top")["passed"], nullptr);
-  EXPECT_EQ(again["passed"], nullptr);
+}
+
+TEST_F(MeasurementRun, TheOverallWindowLeavesTheReferenceIn) {
+  open();
+  auto const run = this->run(profile(Json::array({power_step(), sweep("high", 150e6, 350e6)}), Json::array({flat_limit(30e6, 1e9, -30, "dBc")})),
+                             {{"inputs", {{"carrier", tone_hz}, {"width", 200e3}}}, {"start", 180e6}, {"stop", 220e6}});
+  ASSERT_EQ(run["state"], "done") << run.dump();
+  EXPECT_NEAR(step_of(run, "power")["value"].get<double>(), tone_dbm, 0.5);
+  EXPECT_EQ(run["passed"], true);
+}
+
+TEST_F(MeasurementRun, WhatTheDeviceReachesIsMeasuredAndJudged) {
+  open(); // to 6 GHz
+  auto const steps = Json::array({sweep("inside", 90e6, 110e6), sweep("top", 5.98e9, 18e9), sweep("beyond", 7e9, 18e9)});
+  auto const run = this->run(profile(steps, Json::array({flat_limit(30e6, 18e9, 0)})));
+  ASSERT_EQ(run["state"], "done") << run.dump();
+  EXPECT_EQ(step_of(run, "top")["windows"], Json::array({{{"start", 5.98e9}, {"stop", 6e9}}}));
+  EXPECT_EQ(step_of(run, "top")["passed"], true);
+  EXPECT_EQ(step_of(run, "beyond")["state"], "off");
+  EXPECT_EQ(run["passed"], true);
+  EXPECT_EQ(run["judged"], 2);
+  EXPECT_EQ(run["total"], 3);
+  EXPECT_EQ(call("run.continue", {{"steps", {"beyond"}}}, client)["error"]["message"], "every chosen step is measured");
 }
 
 TEST_F(MeasurementRun, MalformedRequestsAreRefusedWithTheStepAndField) {

@@ -158,25 +158,24 @@ std::optional<std::string> check_reference(MeasurementRun const &run) {
 
 /** The windows of every step within the overall one and what the device sweeps. */
 void plan_windows(MeasurementRun &run, measure::Interval overall, measure::Interval reach) {
+  measure::Interval const judged{.from = std::max(overall.from, reach.from), .to = std::min(overall.to, reach.to)};
   for(std::size_t index = 0; index < run.steps.size(); ++index) {
     auto const &about = run.profile.steps[index];
+    RunStep &step = run.steps[index];
     if(about.action == measure::StepAction::remeasure) {
       continue;
     }
-    for(measure::Interval window : measure::windows_of_step(about, run.inputs)) {
-      window = {.from = std::max(window.from, overall.from), .to = std::min(window.to, overall.to)};
-      if(!(window.to > window.from)) {
-        continue;
+    // The carrier's power is the reference wherever the overall window lies.
+    measure::Interval const within = about.action == measure::StepAction::power ? reach : judged;
+    for(measure::Interval const window : measure::windows_of_step(about, run.inputs)) {
+      measure::Interval const span{.from = std::max(window.from, within.from), .to = std::min(window.to, within.to)};
+      if(span.to > span.from) {
+        step.windows.push_back({.span = span, .trace = {}, .worst = {}});
       }
-      measure::Interval const within{.from = std::max(window.from, reach.from), .to = std::min(window.to, reach.to)};
-      if(within.from != window.from || within.to != window.to) {
-        run.steps[index].clipped = std::format("the device sweeps {:g} to {:g} Hz only", reach.from, reach.to);
-        run.steps[index].warnings = {run.steps[index].clipped};
-        run.steps[index].covered = false;
-      }
-      if(within.to > within.from) {
-        run.steps[index].windows.push_back({.span = within, .trace = {}, .worst = {}});
-      }
+    }
+    if(step.windows.empty()) {
+      step.chosen = false;
+      step.state = StepState::off;
     }
   }
 }
@@ -333,9 +332,6 @@ Answer DeviceManager::Impl::run_start(ClientId const &client, std::shared_ptr<De
     run->steps[index].chosen = (**chosen)[index];
     run->steps[index].state = (**chosen)[index] ? StepState::waiting : StepState::off;
   }
-  if(auto why = check_reference(*run); why.has_value()) {
-    return refused("bad_request", std::move(*why));
-  }
   measure::Interval overall{.from = 0, .to = no_top_hz};
   for(auto const &[key, edge] : {std::pair{"start", &overall.from}, std::pair{"stop", &overall.to}}) {
     if(auto const found = params.find(key); found != params.end() && !found->is_null()) {
@@ -350,6 +346,9 @@ Answer DeviceManager::Impl::run_start(ClientId const &client, std::shared_ptr<De
   plan_windows(*run, overall, reach_of(entry->cache.schema, sweeper->start));
   if(std::ranges::none_of(run->steps, [](RunStep const &step) { return step.chosen && !step.windows.empty(); })) {
     return refused("bad_request", "the overall window leaves nothing to measure");
+  }
+  if(auto why = check_reference(*run); why.has_value()) {
+    return refused("bad_request", std::move(*why));
   }
   auto const held = entry->measures.find(std::pair{client, run->stream});
   run->layer = held == entry->measures.end() ? measure::Settings{} : held->second.settings();
@@ -380,6 +379,9 @@ Answer DeviceManager::Impl::run_continue(ClientId const & /*client*/, std::share
     return refused("bad_request", named.error());
   }
   auto const again = [&](std::size_t index) {
+    if(run.steps[index].windows.empty() && run.profile.steps[index].action != measure::StepAction::remeasure) {
+      return false; // out of the device's range or the overall window
+    }
     return *named ? static_cast<bool>((**named)[index]) : run.steps[index].chosen && run.steps[index].state != StepState::measured;
   };
   if(std::ranges::none_of(iota(std::size_t{0}, run.steps.size()), again)) {

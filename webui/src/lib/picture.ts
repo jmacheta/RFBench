@@ -1,9 +1,10 @@
 /** A page that says by itself what was measured. */
 
-import { formatQuantity, formatValue, levelText, numberText, readoutText } from "./format";
+import { formatQuantity, formatValue, levelNumber, levelText, numberText, readoutText } from "./format";
 import { chip_order } from "./groups";
 import { measureOfFrame, type CornerRow, type LimitEntry, type TraceEntry, trace_modes } from "./measure";
 import { headlineOf, measurementOf, rowTexts } from "./measurement";
+import { emissionText, stepText, verdictText, type RunStatus } from "./run";
 import { aspects, justified, type ExportSettings } from "./export_settings";
 import { axisValues, computed, cssColor, frameStep, inPicture, isLeftOut, leavingOut, plot_font } from "./plot";
 import type { JsonValue, SchemaJson, SchemaStream } from "./panel";
@@ -51,6 +52,7 @@ export interface ViewPicture {
   parts: PicturePart[];
   traces: PictureTrace[];
   markers: { row: CornerRow; on: string }[];
+  run?: RunStatus | null; // of a result's plot
   /** What the frame's provenance does not say. */
   facts: Fact[];
 }
@@ -82,7 +84,8 @@ export function pictureFacts(frame: DecodedFrame, schema: SchemaJson, values: Re
     const parameter = parameters.find((candidate) => candidate.id === id);
     const tag = parameter?.tag ?? "";
     const known = parameter ?? computed[id];
-    if (untold.has(tag) || (parameter?.auto_of ?? "") !== "" || parameter?.advanced === true || value === null || typeof value === "object" || value === "" || !inForce(parameter, provenance, parameters)) {
+    // A run has a part of its own below.
+    if (id.startsWith("run.") || untold.has(tag) || (parameter?.auto_of ?? "") !== "" || parameter?.advanced === true || value === null || typeof value === "object" || value === "" || !inForce(parameter, provenance, parameters)) {
       continue;
     }
     const auto = parameters.some((candidate) => candidate.auto_of === id && provenance[candidate.id] === true);
@@ -236,6 +239,22 @@ function limitTable(frame: DecodedFrame): Table {
         ]),
       ),
     ],
+  };
+}
+
+function runTable(run: RunStatus): Table {
+  return {
+    head: ["Step / frequency", run.unit, "Margin dB", "State"],
+    right: [false, true, true, false],
+    rows: run.steps.flatMap((step) => [
+      [cell(step.name, true), cell(""), cell(step.margin === null ? "" : levelNumber(step.margin, "dB")), step.passed === null ? cell(stepText(run, step).text) : verdictCell(step.passed)],
+      ...run.emissions
+        .filter((emission) => emission.step === step.id)
+        .map((emission) => {
+          const shown = emissionText(emission, run.unit);
+          return [cell(`  ${shown.x} ${shown.note}`.trimEnd()), cell(shown.level), cell(shown.margin), cell(emission.stage)];
+        }),
+    ]),
   };
 }
 
@@ -562,6 +581,12 @@ function drawSection(sheet: Page, group: TilePicture[], time: string, several: b
       sheet.y += 6;
     }
     sheet.tables([limitTable(frame)]);
+    const run = group.find((tile) => tile.run != null)?.run;
+    if (run != null) {
+      sheet.facts([{ label: run.title, value: [verdictText(run), run.state === "done" ? "" : run.state].filter((part) => part !== "").join(", ") || run.state, warn: run.passed === false }]);
+      sheet.y += 6;
+      sheet.tables([runTable(run)]);
+    }
   }
   sheet.y += several ? 10 : 0;
 }

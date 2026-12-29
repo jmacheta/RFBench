@@ -1,4 +1,4 @@
-/** Import and export of a measurement's table, and the CSV of a spurious run. */
+/** Import and export of a measurement's table. */
 
 import type { Field, TableRow } from "./measurement";
 
@@ -53,35 +53,4 @@ export function parseTable(table: Field, text: string): TableRow[] | string {
   }
   const [least, most] = [table.min_rows ?? 0, table.max_rows ?? Infinity];
   return entries.length >= least && entries.length <= most ? (entries as TableRow[]) : `the table has ${least} to ${most} rows`;
-}
-
-/** The result of `spurious.run`. */
-export interface SpurRunResult {
-  unit: string;
-  passed: boolean | null; // null: no verdict
-  found: number; // how many there are; `spurs` holds the listed ones
-  spurs: { x: number; level: number; limit: number; margin: number; range: number; harmonic: number }[];
-  ranges: { start: number; stop: number; limit: number; rbw?: number; attenuation?: number; ref_level?: number; sweeps: number; found: number; passed: boolean | null }[];
-  warnings: string[];
-}
-
-export const verdictText = (passed: boolean | null): string => (passed === null ? "no verdict" : passed ? "PASS" : "FAIL");
-
-/** One row per listed spur with its range's settings, and one for a range without any. */
-export function spurCsv(result: SpurRunResult, device: string, time: string): string {
-  const line = (text: string): string => text.replace(/[\r\n]+/g, " ");
-  const lines = [`# device=${line(device)}`, `# time=${time}`, `# unit=${result.unit}`, `# verdict=${verdictText(result.passed)}`];
-  lines.push(...result.warnings.map((warning) => `# warning=${line(warning)}`));
-  lines.push("range,start_Hz,stop_Hz,limit,rbw_Hz,attenuation_dB,ref_level,verdict,spur_Hz,level,margin_dB,harmonic");
-  for (const [index, range] of result.ranges.entries()) {
-    const head = [index + 1, range.start, range.stop, range.limit, range.rbw ?? "", range.attenuation ?? "", range.ref_level ?? "", verdictText(range.passed)];
-    const spurs = result.spurs.filter((spur) => spur.range === index + 1);
-    for (const spur of spurs) {
-      lines.push([...head, spur.x, spur.level, spur.margin, spur.harmonic || ""].join(","));
-    }
-    if (spurs.length === 0) {
-      lines.push([...head, "", "", "", ""].join(","));
-    }
-  }
-  return lines.join("\n") + "\n";
 }

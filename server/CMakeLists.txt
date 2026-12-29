@@ -26,6 +26,7 @@ add_library(
   src/measure_settings.cpp
   src/open_close.cpp
   src/preset.cpp
+  src/profiles.cpp
   src/record.cpp
   src/recorder.cpp
   src/request_log.cpp
@@ -51,6 +52,12 @@ target_sources(rfb PRIVATE "${RFBench_SOURCE_DIR}/cmake/utf8.manifest")
 target_link_libraries(rfb PRIVATE rfbench_server argparse::argparse)
 target_compile_definitions(rfb PRIVATE RFBENCH_VERSION="${RFBench_VERSION}")
 add_dependencies(rfb rfb-plugin-host)
+# the standards' measurement profiles, beside the executable
+add_custom_target(
+  rfbench_profiles COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/profiles" "${CMAKE_BINARY_DIR}/$<CONFIG>/profiles"
+  VERBATIM
+)
+add_dependencies(rfb rfbench_profiles)
 
 if (RFBENCH_TESTS)
   # it stays in this directory, so that rfb never loads it
@@ -58,6 +65,7 @@ if (RFBENCH_TESTS)
   add_executable(
     rfbench_ut_server
     tests/ut_methods.cpp
+    tests/ut_profiles.cpp
     tests/ut_record.cpp
     tests/ut_rfb.cpp
     tests/ut_run.cpp
@@ -81,9 +89,13 @@ if (RFBENCH_TESTS)
   )
   target_compile_definitions(
     rfbench_ut_server
-    PRIVATE RFBENCH_UT_SERVER_PLUGINS="$<TARGET_FILE_DIR:rfbench_plugin_sim>" RFBENCH_UT_EVTEST="$<TARGET_FILE_DIR:rfbench_plugin_evtest>"
-            RFBENCH_UT_SERVER_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data" RFBENCH_RFB="$<TARGET_FILE:rfb>" RFBENCH_VERSION="${RFBench_VERSION}"
+    PRIVATE RFBENCH_UT_SERVER_PLUGINS="$<TARGET_FILE_DIR:rfbench_plugin_sim>"
+            RFBENCH_UT_EVTEST="$<TARGET_FILE_DIR:rfbench_plugin_evtest>"
+            RFBENCH_UT_SERVER_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data"
+            RFBENCH_RFB="$<TARGET_FILE:rfb>"
+            RFBENCH_VERSION="${RFBench_VERSION}"
             RFBENCH_PROJECT_DOC="${CMAKE_CURRENT_SOURCE_DIR}/../doc"
+            RFBENCH_UT_SERVER_PROFILES="${CMAKE_CURRENT_SOURCE_DIR}/profiles"
   )
   add_dependencies(rfbench_ut_server rfbench_plugin_sim rfbench_plugin_file rfbench_plugin_evtest rfb)
   gtest_discover_tests(rfbench_ut_server)

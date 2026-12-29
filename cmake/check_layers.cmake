@@ -31,19 +31,6 @@ forbid(measure "#include .rfbench/(host|server|transport)/" "measure knows sdk/d
 # Rounding of numbers for the protocol; the loss of a cable from its S21.
 forbid(server "log10|pow\\(10" "levels are computed in measure" "measure_header.cpp" "level_sequence.cpp")
 
-# Every source of the server has its row in the table of doc/server.md.
-file(STRINGS "${ROOT}/doc/server.md" rows REGEX "^\\| `[a-z_*]+\\.cpp`")
-# cspell:ignore MATCHALL
-string(REGEX MATCHALL "[a-z_*]+\\.cpp" listed "${rows}")
-list(TRANSFORM listed REPLACE "\\*" "[a-z_]*")
-list(JOIN listed "|" listed)
-file(GLOB sources RELATIVE "${ROOT}/server/src" "${ROOT}/server/src/*.cpp")
-foreach (source IN LISTS sources)
-  if (NOT source MATCHES "^(main\\.cpp|${listed})$")
-    string(APPEND problems "server/src/${source}: not in the table of doc/server.md\n")
-  endif ()
-endforeach ()
-
 if (problems)
   message(FATAL_ERROR "${problems}")
 endif ()

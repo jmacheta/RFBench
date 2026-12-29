@@ -84,7 +84,10 @@ export const protocol_methods = {
   "recordings.delete": "Recordings.svelte",
   "recordings.list": "Recordings.svelte",
   "response.run": "lib/session.svelte.ts",
-  "spurious.run": "lib/session.svelte.ts",
+  "run.clear": "lib/session.svelte.ts",
+  "run.continue": "lib/session.svelte.ts",
+  "run.start": "lib/session.svelte.ts",
+  "run.stop": "lib/session.svelte.ts",
 } satisfies Record<string, string | null>;
 
 export const protocol_events = {
@@ -102,6 +105,7 @@ export const protocol_events = {
   "device.values": "lib/session.svelte.ts",
   "operation.done": "lib/session.svelte.ts",
   "operation.progress": "lib/session.svelte.ts",
+  "run.status": "lib/session.svelte.ts",
 } satisfies Record<string, string | null>;
 
 export type Method = keyof typeof protocol_methods;

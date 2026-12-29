@@ -12,6 +12,22 @@ export interface ViewDef {
   accepts: (schema: SchemaJson, stream: SchemaStream) => boolean;
 }
 
+const suffix = ".run";
+
+/** The stream a result stream belongs to; `id` itself for any other. */
+export function baseStream(schema: SchemaJson | null, id: string): string {
+  const base = id.slice(0, -suffix.length);
+  return id.endsWith(suffix) && (schema?.streams ?? []).some((stream) => stream.id === base) ? base : id;
+}
+
+export const isRunStream = (schema: SchemaJson | null, id: string): boolean => baseStream(schema, id) !== id;
+
+/** The result stream of `id` or of its base, "" where it cannot run. */
+export function runStream(schema: SchemaJson | null, id: string): string {
+  const result = `${baseStream(schema, id)}${suffix}`;
+  return (schema?.streams ?? []).some((stream) => stream.id === result) ? result : "";
+}
+
 /** A channel list that is empty has nothing to draw; the frames may be two-dimensional. */
 function isTrace(_schema: SchemaJson, stream: SchemaStream): boolean {
   return (stream.kind ?? "trace") === "trace" && (stream.channels === undefined || stream.channels.length > 0);
@@ -67,12 +83,15 @@ export const views: ViewDef[] = [
 export const dataOf = (view: string): "spectrum" | "iq" => (view.startsWith("iq_") ? "iq" : "spectrum");
 
 export function viewsFor(schema: SchemaJson, stream: SchemaStream): ViewDef[] {
-  return views.filter((view) => view.accepts(schema, stream));
+  // A run's result is a plain trace; it has no other view.
+  const result = isRunStream(schema, stream.id);
+  return views.filter((view) => view.accepts(schema, stream) && (!result || view.id === "trace"));
 }
 
 /** Every stream through the first view, then through the next one, so four tiles show four different things. */
 export function offersOf(schema: SchemaJson): Offer[] {
-  const streams = schema.streams ?? [];
+  // A result is reached by the tile's Live | Result.
+  const streams = (schema.streams ?? []).filter((stream) => !isRunStream(schema, stream.id));
   return views.flatMap((view) => streams.filter((stream) => view.accepts(schema, stream)).map((stream) => ({ stream: stream.id, view: view.id })));
 }
 

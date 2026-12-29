@@ -1,0 +1,146 @@
+<script lang="ts">
+  import { downloadBlob } from "./lib/download";
+  import { errorMessage, formatSI, parseQuantity } from "./lib/format";
+  import type { Span, TableRow } from "./lib/measurement";
+  import { continueSteps, hzText, limitRows, limit_table, parseProfile, profileText, rowLimits, rowSteps, startParams, stepRows, step_table, underWay, type RunPlan } from "./lib/run";
+  import type { DeviceSession } from "./lib/session.svelte";
+  import MeasureTableDialog from "./MeasureTableDialog.svelte";
+  import RunResult from "./RunResult.svelte";
+
+  let { session, stream, plan, span, levelUnit }: { session: DeviceSession; stream: string; plan: RunPlan; span: Span; levelUnit: string } = $props();
+
+  const run = $derived(session.runStatus);
+  const busy = $derived(run !== null && underWay(run));
+  const canContinue = $derived(run !== null && !busy && (continueSteps(run, plan.off) ?? run.steps.filter((step) => step.state !== "measured" && step.state !== "off")).length > 0);
+
+  let message = $state("");
+  let steps = $state<MeasureTableDialog>();
+  let limits = $state<MeasureTableDialog>();
+  let fileInput = $state<HTMLInputElement>();
+
+  async function send(method: "start" | "continue" | "stop" | "clear", params: Record<string, unknown> = {}): Promise<void> {
+    message = "";
+    try {
+      await session.run(method, params);
+    } catch (reason) {
+      message = errorMessage(reason);
+    }
+  }
+
+  const set = (patch: Partial<RunPlan>): void => session.setPlan({ ...plan, ...patch });
+
+  function shown(value: number | undefined): { text: string; unit: string } {
+    if (value === undefined) {
+      return { text: "", unit: "Hz" };
+    }
+    const parts = formatSI(value, "Hz");
+    return { text: parts.mantissa, unit: parts.unit };
+  }
+
+  /** An empty box is no value; anything else has to read as a frequency. */
+  function commit(input: HTMLInputElement, label: string, held: number | undefined, store: (value: number | undefined) => void): void {
+    message = "";
+    if (input.value.trim() === "") {
+      store(undefined);
+      return;
+    }
+    const parsed = parseQuantity(input.value, "Hz", shown(held).unit);
+    if (!parsed.ok) {
+      message = `${label}: ${parsed.reason}`;
+      return;
+    }
+    store(parsed.value);
+    const parts = formatSI(parsed.value, "Hz");
+    input.value = parts.mantissa;
+  }
+
+  function setInput(id: string, value: number | string | undefined): void {
+    const inputs = { ...plan.inputs };
+    if (value === undefined) {
+      delete inputs[id];
+    } else {
+      inputs[id] = value;
+    }
+    set({ inputs });
+  }
+
+  const numberOf = (value: number | string | undefined): number | undefined => (typeof value === "number" ? value : undefined);
+  const hint = (value: unknown): string => (typeof value === "number" ? hzText(value) : "");
+
+  async function load(input: HTMLInputElement): Promise<void> {
+    const file = input.files?.[0];
+    input.value = "";
+    if (file === undefined) {
+      return;
+    }
+    const profile = parseProfile(await file.text());
+    message = typeof profile === "string" ? profile : "";
+    if (typeof profile !== "string") {
+      set({ profile, off: [] });
+    }
+  }
+</script>
+
+{#snippet box(id: string, label: string, value: number | undefined, hint: string, store: (value: number | undefined) => void)}
+  <div class="lab"><label for={`run-${session.deviceId}-${id}`}>{label}</label></div>
+  <input class="box" type="text" inputmode="decimal" id={`run-${session.deviceId}-${id}`} aria-label={`${label} of the run`} disabled={busy} value={shown(value).text} placeholder={hint} onchange={(event) => commit(event.currentTarget, label, value, store)} />
+  <span class="unitcol">{shown(value).unit}</span>
+{/snippet}
+
+<div class="pgrid">
+  <!-- Step 5: the Standard, Version and Test selects go here. -->
+  {#each plan.profile.inputs as field (field.id)}
+    {#if field.kind === "choice"}
+      <div class="lab"><label for={`run-${session.deviceId}-${field.id}`}>{field.label}</label></div>
+      <select class="box wide" id={`run-${session.deviceId}-${field.id}`} aria-label={`${field.label} of the run`} disabled={busy} value={plan.inputs[field.id] ?? field.default} onchange={(event) => setInput(field.id, event.currentTarget.value)}>
+        {#each field.options ?? [] as option (option.value)}
+          <option value={option.value}>{option.label}</option>
+        {/each}
+      </select>
+    {:else}
+      {@render box(field.id, field.label, numberOf(plan.inputs[field.id]), hint(field.default), (value) => setInput(field.id, value))}
+    {/if}
+  {/each}
+  {@render box("from", "From", plan.start, "all", (value) => set({ start: value }))}
+  {@render box("to", "To", plan.stop, "all", (value) => set({ stop: value }))}
+</div>
+<div class="buttons">
+  <button disabled={busy} onclick={() => steps?.open()}>Steps…</button>
+  <button disabled={busy} onclick={() => limits?.open()}>Limits…</button>
+  <button disabled={busy} onclick={() => fileInput?.click()}>Import</button>
+  <button onclick={() => downloadBlob(new Blob([profileText(plan.profile)], { type: "application/json" }), "profile.json")}>Export</button>
+  <input bind:this={fileInput} type="file" accept=".json" aria-label="Profile file" hidden onchange={(event) => void load(event.currentTarget)} />
+</div>
+<div class="buttons">
+  {#if busy}
+    <button disabled={run?.state === "stopping"} onclick={() => void send("stop")}>Stop</button>
+  {:else}
+    <button class="primary" onclick={() => void send("start", startParams(stream, plan))}>Start</button>
+    <button disabled={!canContinue} onclick={() => void send("continue", { steps: continueSteps(run!, plan.off) })}>Continue</button>
+    <button disabled={run === null} onclick={() => void send("clear")}>Clear</button>
+  {/if}
+</div>
+{#if message !== ""}
+  <p class="message" role="alert">{message}</p>
+{/if}
+{#if run !== null}
+  <RunResult {run} device={session.deviceName} />
+{/if}
+<MeasureTableDialog bind:this={steps} table={step_table} rows={stepRows(plan.profile.steps)} {span} xUnit="Hz" {levelUnit} transposed files={false} onchange={(rows: TableRow[]) => set({ profile: { ...plan.profile, steps: rowSteps(rows) } })} />
+<MeasureTableDialog bind:this={limits} table={limit_table} rows={limitRows(plan.profile.limits)} {span} xUnit="Hz" {levelUnit} transposed files={false} onchange={(rows: TableRow[]) => set({ profile: { ...plan.profile, limits: rowLimits(rows) } })} />
+
+<style>
+  .buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--gap);
+  }
+  .buttons button {
+    flex: 1;
+  }
+  .message {
+    margin: 0;
+    color: var(--danger);
+    font-size: var(--t-s);
+  }
+</style>

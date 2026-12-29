@@ -127,10 +127,13 @@ export interface PlotPoint {
   y: number;
   final: boolean;
   color: number;
+  shape?: "diamond"; // hollow until final; else a peak is a cross
+  fail?: boolean;
 }
 
 export interface PlotUnit {
   key: string; // its identity across frames and layouts
+  noDots?: boolean; // sparse points are not marked: a run's result
   trace?: number; // the layer-2 trace the split plot draws; unset in the overlay, where a new marker sits on trace 1
   data: PlotData;
   axis: { min: number; max: number } | null; // the fixed level range, null to scale to the data
@@ -260,6 +263,9 @@ export function frameStep(frame: DecodedFrame | null): number {
 
 /** No parameter carries them. */
 export const computed: Record<string, { label: string; unit?: string }> = {
+  "run.title": { label: "Run" },
+  "run.state": { label: "State" },
+  "run.time": { label: "Run time" },
   "fft.rbw": { label: "RBW", unit: "Hz" },
   "fft.enbw_ratio": { label: "ENBW ratio" },
   "fft.detector": { label: "FFT detector" },

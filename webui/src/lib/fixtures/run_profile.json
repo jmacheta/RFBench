@@ -1,0 +1,143 @@
+{
+ "id": "",
+ "standard": "",
+ "version": "",
+ "test": "Custom",
+ "inputs": [
+  {
+   "id": "carrier",
+   "label": "Carrier",
+   "kind": "number",
+   "unit": "Hz",
+   "default": 100000000.0
+  },
+  {
+   "id": "width",
+   "label": "Channel width",
+   "kind": "number",
+   "unit": "Hz",
+   "default": 200000.0
+  }
+ ],
+ "limits": [
+  {
+   "start": 30000000.0,
+   "stop": 1000000000.0,
+   "from": "zero",
+   "level": -36,
+   "unit": "dBm",
+   "bandwidth": 100000.0,
+   "source": "Table 5"
+  },
+  {
+   "start": {
+    "widths": 2.5,
+    "at_least": 100000
+   },
+   "stop": {
+    "widths": 10
+   },
+   "from": "carrier",
+   "level": -40,
+   "level_stop": -50,
+   "unit": "dBc",
+   "source": "Table 6"
+  }
+ ],
+ "steps": [
+  {
+   "id": "power",
+   "name": "Carrier",
+   "action": "power",
+   "start": 0,
+   "stop": {
+    "widths": 0.5
+   },
+   "from": "carrier",
+   "conditions": {
+    "rbw": 3000,
+    "vbw_ratio": null,
+    "detector": "rms",
+    "trace_mode": "average",
+    "sweeps": 2,
+    "sweep_time": null,
+    "attenuation": null,
+    "ref_level": null
+   }
+  },
+  {
+   "id": "near",
+   "name": "Near",
+   "action": "sweep",
+   "start": {
+    "widths": 2.5,
+    "at_least": 100000
+   },
+   "stop": {
+    "widths": 10
+   },
+   "from": "carrier",
+   "source": "Table 6",
+   "conditions": {
+    "rbw": 1000,
+    "vbw_ratio": 3,
+    "detector": "peak",
+    "trace_mode": "max_hold",
+    "sweeps": 3,
+    "sweep_time": null,
+    "attenuation": null,
+    "ref_level": null
+   }
+  },
+  {
+   "id": "low",
+   "name": "",
+   "action": "sweep",
+   "start": 30000000.0,
+   "stop": 80000000.0,
+   "from": "zero",
+   "source": "Table 22",
+   "conditions": {
+    "rbw": 100000.0,
+    "vbw_ratio": 3,
+    "detector": "peak",
+    "trace_mode": "max_hold",
+    "sweeps": 2,
+    "sweep_time": null,
+    "attenuation": null,
+    "ref_level": null
+   }
+  },
+  {
+   "id": "high",
+   "name": "",
+   "action": "sweep",
+   "start": 150000000.0,
+   "stop": 350000000.0,
+   "from": "zero",
+   "source": "Table 22",
+   "conditions": {
+    "rbw": 100000.0,
+    "vbw_ratio": 3,
+    "detector": "peak",
+    "trace_mode": "max_hold",
+    "sweeps": 10,
+    "sweep_time": null,
+    "attenuation": null,
+    "ref_level": null
+   }
+  },
+  {
+   "id": "final",
+   "name": "Final",
+   "action": "remeasure",
+   "within": 6,
+   "conditions": {
+    "detector": "rms",
+    "trace_mode": "clear_write",
+    "zero_span": true,
+    "sweep_time": 0.03
+   }
+  }
+ ]
+}

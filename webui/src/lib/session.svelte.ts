@@ -5,12 +5,26 @@ import { levelOffset, levelView, type LevelPoint, type LevelState } from "./leve
 import { decodeBytes } from "./measure";
 import { layer_chips } from "./rendered";
 import type { ResponsePoint, ResponseReference } from "./response";
+import type { RunPlan, RunStatus } from "./run";
 import { formatQuantity, levelNumber, display_digits, errorMessage, formatValue } from "./format";
 import { chips, runParameterOf } from "./groups";
 import { displayName } from "./name";
 import { actionModel, type ActionModel, type JsonValue, type SchemaJson, type SchemaParameter } from "./panel";
 import type { ManualSession } from "./calibration";
 import type { DecodedFrame, ProtocolClient } from "./protocol";
+
+const plan_key = "rfbench.run.";
+const run_methods = { start: "run.start", continue: "run.continue", stop: "run.stop", clear: "run.clear" } as const;
+
+/** A missing or broken entry gives none. */
+function keptPlan(device: string): RunPlan | null {
+  try {
+    const kept = JSON.parse(sessionStorage.getItem(plan_key + device) ?? "null") as RunPlan | null;
+    return kept !== null && Array.isArray(kept.profile?.steps) && Array.isArray(kept.off) ? kept : null;
+  } catch {
+    return null;
+  }
+}
 
 interface SchemaEvent {
   device: string;
@@ -87,13 +101,6 @@ export interface DoneEvent {
   error?: { code: string; message: string; target?: string };
   // Set when the devices could not be put back, whatever the outcome.
   restore_problem?: string;
-}
-
-export interface SpurRun {
-  operation: string | null;
-  stream: string;
-  done: DoneEvent | null;
-  ended: string; // ISO 8601, "" while it runs
 }
 
 export interface ResponseRun {
@@ -182,7 +189,10 @@ export class DeviceSession {
   operationStatus = $state<{ label: string; text: string; error: boolean } | null>(null);
   level = $state<LevelState | null>(null);
   levelRun = $state<LevelRun | null>(null);
-  spurRun = $state<SpurRun | null>(null);
+  runStatus = $state.raw<RunStatus | null>(null);
+  runPlan = $state.raw<RunPlan | null>(null);
+  runStarts = $state(0); // starts and continues from this page: its tiles switch to the result
+  runZoom = $state.raw<{ start: number; stop: number } | null>(null); // asked by the strip, taken by the plot
   responseRun = $state<ResponseRun | null>(null);
   responseReference = $state.raw<ResponseReference | null>(null);
   readonly levelOffset = $derived(levelOffset(this.level));
@@ -448,6 +458,18 @@ export class DeviceSession {
         this.recording = event;
       }
     });
+    this.runPlan = keptPlan(deviceId);
+    client.on("run.status", (params) => {
+      const event = params as { device: string; run: RunStatus | null };
+      if (event.device === deviceId) {
+        this.runStatus = event.run;
+        // A page that did not start it takes the run's profile for the next start.
+        if (event.run !== null && this.runPlan === null) {
+          const off = event.run.steps.filter((step) => step.state === "off").map((step) => step.id);
+          this.setPlan({ profile: event.run.profile, inputs: event.run.inputs, off });
+        }
+      }
+    });
     client.on("operation.done", (params) => this.onDone(params as DoneEvent));
     client.on("calibration.level", (params) => {
       const event = params as LevelState & { device: string };
@@ -605,12 +627,6 @@ export class DeviceSession {
       this.operationStatus = { label: held.label, text: event.error === undefined ? "done" : text, error: event.error !== undefined };
       return;
     }
-    if (this.spurRun?.operation === event.operation) {
-      this.spurRun.done = event;
-      this.spurRun.ended = new Date().toISOString();
-      this.operationStatus = { label: held.label, text: event.error === undefined ? "done" : text, error: event.error !== undefined };
-      return;
-    }
     if (this.responseRun?.operation === event.operation) {
       this.responseRun.done = event;
       this.responseRun.ended = new Date().toISOString();
@@ -704,16 +720,24 @@ export class DeviceSession {
     }
   }
 
-  async startSpurious(stream: string, params: Record<string, unknown>): Promise<void> {
-    this.spurRun = { operation: null, stream, done: null, ended: "" };
-    this.operationStatus = null;
+  setPlan(plan: RunPlan | null): void {
+    this.runPlan = plan;
     try {
-      const { operation } = await this.client.request<RunResult>("spurious.run", { ...params, device: this.deviceId, stream });
-      this.spurRun.operation = operation;
-      this.running[operation] = { label: "Spurious search", fraction: null, note: "", cancellable: true };
-    } catch (reason) {
-      this.spurRun = null;
-      throw reason;
+      if (plan === null) {
+        sessionStorage.removeItem(plan_key + this.deviceId);
+      } else {
+        sessionStorage.setItem(plan_key + this.deviceId, JSON.stringify(plan));
+      }
+    } catch {
+      // without storage it goes with the page
+    }
+  }
+
+  /** `run.start`, `run.continue`, `run.stop` or `run.clear`; a refusal throws. */
+  async run(method: keyof typeof run_methods, params: Record<string, unknown> = {}): Promise<void> {
+    await this.client.request(run_methods[method], { ...params, device: this.deviceId });
+    if (method === "start" || method === "continue") {
+      this.runStarts += 1;
     }
   }
 

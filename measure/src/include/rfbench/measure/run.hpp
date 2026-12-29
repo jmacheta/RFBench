@@ -75,7 +75,7 @@ struct ProfileStep {
   double within = 6;                             // remeasure: dB below the limit from which an emission is measured again
   std::optional<double> on_above = std::nullopt; // remeasure: dB from the maximum of the part of a zero span that counts
   double percent = 99;                           // obw: of the power
-  std::string inside = {};                       // obw: "width" or "band" the result must fit in; "": no verdict
+  std::string inside = {};                       // obw: "width", "channel" (about the carrier) or "band" the result must fit in; "": no verdict
   std::optional<Exclusion> exclude = std::nullopt;
   Conditions conditions = {};
 };
@@ -85,6 +85,8 @@ struct InputRange {
   std::string id;
   std::optional<double> min = std::nullopt;
   std::optional<double> max = std::nullopt;
+  std::optional<double> above = std::nullopt; // exclusive bounds
+  std::optional<double> below = std::nullopt;
 };
 
 struct Profile {
@@ -254,7 +256,6 @@ struct RunStep {
   std::size_t sweep = 0;
   std::size_t sweeps = 0;
   bool covered = true;            // the device swept all of every window
-  std::string clipped;            // the plan's warning where the device cannot sweep a window whole
   std::optional<double> power;    // dBm, of a power step
   std::optional<double> occupied; // Hz, of an obw step
   std::optional<bool> fits;       // the occupied bandwidth in what `inside` names
@@ -268,8 +269,8 @@ struct RunStep {
     power.reset();
     occupied.reset();
     fits.reset();
-    covered = clipped.empty();
-    warnings = covered ? std::vector<std::string>{} : std::vector<std::string>{clipped};
+    covered = true;
+    warnings.clear();
     for(RunWindow &window : windows) {
       window.trace = {};
       window.worst.reset();

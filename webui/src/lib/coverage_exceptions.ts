@@ -1,5 +1,6 @@
 /** What the core offers and the UI deliberately does not, with the reason; coverage.test.ts reads it. */
 export const coverage_exceptions: Record<string, string> = {
+  "run.profiles": "the selects of the standards are not drawn yet",
   "device.unwatch": "a session lives as long as the page: a device out of sight has its streams off through device.watch, and the connection's end unwatches",
   "measure_set.trace_mode": "the older form of traces[0].mode",
   "measure_set.average_count": "the older form of traces[0].count",

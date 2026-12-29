@@ -130,7 +130,7 @@ TEST(RunProfile, AnInputLeftOutTakesItsDefault) {
 TEST(RunProfile, TheFieldsOfTheActionsAreChecked) {
   auto const refusal = [](Json const &more) { return parse_profile(profile(Json::array({step(more)})), {}).error(); };
   EXPECT_EQ(refusal({{"action", "scan"}}), "step s: action is not power, sweep, remeasure or obw");
-  EXPECT_EQ(refusal({{"action", "obw"}, {"inside", "here"}}), "step s: inside is not width or band");
+  EXPECT_EQ(refusal({{"action", "obw"}, {"inside", "here"}}), "step s: inside is not width, channel or band");
   EXPECT_EQ(refusal({{"action", "obw"}, {"percent", 100}}), "step s: percent is not between 0 and 100");
   EXPECT_EQ(refusal({{"exclude", {{"from", "zero"}, {"widths", 1}}}}), "step s: exclude.from is not carrier or band");
   auto const needs = parsed(profile(Json::array({step({{"action", "obw"}, {"inside", "width"}})})));
@@ -392,6 +392,9 @@ TEST(RunFinal, TheOccupiedBandwidthFitsTheChannelOrTheBand) {
   EXPECT_EQ(fits_inside(width, {.from = 867.9e6, .to = 868.1e6}, radio), false);
   EXPECT_EQ(fits_inside(band, narrow, radio), true);
   EXPECT_EQ(fits_inside(band, {.from = 862e6, .to = 868e6}, radio), false);
+  ProfileStep const channel{.inside = "channel"};
+  EXPECT_EQ(fits_inside(channel, narrow, radio), true);
+  EXPECT_EQ(fits_inside(channel, {.from = 868e6, .to = 868.08e6}, radio), false); // narrow enough, off its place
   EXPECT_EQ(fits_inside({}, narrow, radio), std::nullopt);
 }
 

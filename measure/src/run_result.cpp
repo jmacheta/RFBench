@@ -242,6 +242,10 @@ std::optional<bool> fits_inside(ProfileStep const &step, Interval occupied, RunI
   if(step.inside == "width") {
     return occupied.to - occupied.from <= inputs.width.value_or(0);
   }
+  if(step.inside == "channel") {
+    double const half = inputs.width.value_or(0) / 2;
+    return occupied.from >= inputs.carrier.value_or(0) - half && occupied.to <= inputs.carrier.value_or(0) + half;
+  }
   if(step.inside == "band") {
     return occupied.from >= inputs.band_start.value_or(0) && occupied.to <= inputs.band_stop.value_or(0);
   }

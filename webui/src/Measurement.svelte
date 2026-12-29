@@ -8,7 +8,10 @@
   import type { DecodedFrame } from "./lib/protocol";
   import { traceStreams } from "./lib/rendered";
   import type { DeviceSession } from "./lib/session.svelte";
+  import { customProfile } from "./lib/run";
+  import { baseStream, runStream } from "./lib/views";
   import MeasureTableDialog from "./MeasureTableDialog.svelte";
+  import RunControls from "./RunControls.svelte";
   import NoiseCurve from "./NoiseCurve.svelte";
 
   let { session, group }: { session: DeviceSession; group: MeasurementMethod["group"] } = $props();
@@ -81,8 +84,18 @@
   /** A received band is known from its first frame only. */
   const windowKnown = $derived(frame !== null || (schema?.parameters ?? []).some((parameter) => parameter.tag === "spectrum.start"));
 
+  // A stream that can run offers the profile run beside the live methods.
+  const runnable = $derived(group === "standards" && runStream(schema, stream) !== "");
+  const plan = $derived(runnable ? session.runPlan : null);
+  const custom = "run"; // no method has this id
+
   function pick(id: string): void {
     fieldError = "";
+    if (id === custom) {
+      session.setPlan(session.runStatus === null ? { profile: customProfile(span()), inputs: {}, off: [] } : { profile: session.runStatus.profile, inputs: session.runStatus.inputs, off: [] });
+    } else if (session.runPlan !== null && group === "standards") {
+      session.setPlan(null);
+    }
     const method = list.find((candidate) => candidate.id === id);
     const held = settings.measurement;
     const next = method === undefined ? undefined : newSetting(method, span(), held, measure.methods.find((candidate) => candidate.id === held?.id));
@@ -174,13 +187,14 @@
 <div class="measurement" role={group === "standards" ? "group" : undefined} aria-label={group === "standards" ? "Standards" : undefined}>
 <div class="pgrid">
   <div class="lab"><label for={`${prefix}-select`}>{title}</label></div>
-  <select class="box wide" id={`${prefix}-select`} aria-label={title} value={chosen?.id ?? ""} disabled={!windowKnown} onchange={(event) => pick(event.currentTarget.value)}>
+  <select class="box wide" id={`${prefix}-select`} aria-label={title} value={plan !== null ? custom : (chosen?.id ?? "")} disabled={!windowKnown} onchange={(event) => pick(event.currentTarget.value)}>
     <option value="">None</option>
+    {#if runnable}<option value={custom}>Custom</option>{/if}
     {#each list as method (method.id)}
       <option value={method.id}>{method.label}</option>
     {/each}
   </select>
-  {#if chosen !== null}
+  {#if chosen !== null && plan === null}
     {#each chosen.fields.filter((field) => fieldShown(chosen, field, values)) as field (field.id)}
       {#if field.kind === "table"}
         <button class="table" onclick={() => dialogs[field.id]?.open()}>Edit {field.label.toLowerCase()}…</button>
@@ -211,19 +225,19 @@
     {/each}
   {/if}
 </div>
-{#if chosen !== null}
+{#if plan !== null}
+  <RunControls {session} stream={baseStream(schema, stream)} {plan} span={span()} {levelUnit} />
+{:else if chosen !== null}
   {#each chosen.fields.filter((field) => field.kind === "table") as field (field.id)}
     <MeasureTableDialog
       bind:this={dialogs[field.id]}
       table={field}
-      fields={values}
+      rows={(values[field.id] ?? []) as TableRow[]}
       span={span()}
       {xUnit}
       {levelUnit}
       serverError={measure.error}
       onchange={(next: TableRow[]) => set(field.id, next)}
-      {session}
-      {stream}
     />
   {/each}
   <div class="results">
