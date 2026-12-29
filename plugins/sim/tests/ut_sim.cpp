@@ -1029,6 +1029,44 @@ TEST_F(Sim, ASimTraceHoldsTheToneAboveTheNoiseFloor) {
   EXPECT_NEAR(far[far.size() / 2], floor_dbm + 5.0, 3.0); // median of the peak-detector noise ≈ floor + offset (σ = 1 dB)
 }
 
+// 100 to 400 MHz in 100 kHz steps: the point of f MHz is 10 f - 1000.
+TEST_F(Sim, ASimToneHasHarmonicsAndASpurAndPulsesLowerTheRms) {
+  auto write = post_write(*runner, {{Id{"sweep.start"}, Value{100e6}},
+                                    {Id{"sweep.stop"}, Value{400e6}},
+                                    {Id{"sweep.points"}, Value{std::int64_t{3001}}},
+                                    {Id{"rbw"}, Value{100e3}},
+                                    {Id{"detector"}, Value{std::string{"rms"}}},
+                                    {Id{"tone.harmonics"}, Value{-10.0}},
+                                    {Id{"spur.frequency"}, Value{150e6}},
+                                    {Id{"spur.level"}, Value{-60.0}},
+                                    {Id{"tone.pulse.duty"}, Value{10.0}}});
+  ASSERT_TRUE(post_ok(write.finish(), "set the signals"));
+  runner->watch();
+  ASSERT_TRUE(collect_frames(1));
+  auto const &trace = real_channel(*frames()[0].frame, 0);
+  EXPECT_NEAR(trace[0], -50.0, 0.1);    // the tone, a tenth of the time on
+  EXPECT_NEAR(trace[1000], -60.0, 0.1); // the second harmonic
+  EXPECT_NEAR(trace[2000], -60.0, 0.1); // the third
+  EXPECT_NEAR(trace[500], -60.0, 0.1);  // the spur is steady
+}
+
+TEST_F(Sim, ASimVbwBelowTheRbwNarrowsTheNoise) {
+  auto const scatter = [&](double vbw, std::size_t frame) {
+    auto write = post_write(*runner, {{Id{"rbw"}, Value{100e3}}, {Id{"vbw"}, Value{vbw}}});
+    EXPECT_TRUE(post_ok(write.finish(), "set the VBW"));
+    runner->watch();
+    EXPECT_TRUE(collect_frames(frame));
+    auto const all = frames();
+    EXPECT_DOUBLE_EQ(real_value(value_of(all.back().frame->provenance, "vbw").value()), vbw);
+    auto const &trace = real_channel(*all.back().frame, 0);
+    auto const [low, high] = std::ranges::minmax(std::vector<float>(trace.begin(), trace.begin() + 400));
+    runner->unwatch();
+    return high - low;
+  };
+  double const wide = scatter(100e3, 1);
+  EXPECT_LT(scatter(1e3, 2), wide / 4);
+}
+
 TEST_F(Sim, ASimSelfTestCanBeCancelled) {
   auto promise = std::make_shared<std::promise<Result<Values>>>();
   auto future = promise->get_future();

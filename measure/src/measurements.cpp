@@ -299,7 +299,6 @@ void run_aclr(MeasurementResult &out, MeasurementSpec const &spec, MeasurementIn
   }
 }
 
-
 std::pair<std::optional<double>, std::optional<double>> occupied_edges(Prepared const &prepared, double percent) {
   std::optional<double> lower;
   std::optional<double> upper;
@@ -323,7 +322,6 @@ std::pair<std::optional<double>, std::optional<double>> occupied_edges(Prepared 
   }
   return {lower, upper};
 }
-
 
 /** From two running sums, or interpolated from the highest point. */
 void run_obw(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInput const &input) {

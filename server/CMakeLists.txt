@@ -56,8 +56,14 @@ if (RFBENCH_TESTS)
   # it stays in this directory, so that rfb never loads it
   rfbench_add_plugin(evtest SOURCES tests/evtest_plugin.cpp OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
   add_executable(
-    rfbench_ut_server tests/ut_methods.cpp tests/ut_record.cpp tests/ut_rfb.cpp tests/ut_run.cpp tests/ut_server.cpp tests/ut_server_calibration.cpp
-                      tests/ut_server_level.cpp
+    rfbench_ut_server
+    tests/ut_methods.cpp
+    tests/ut_record.cpp
+    tests/ut_rfb.cpp
+    tests/ut_run.cpp
+    tests/ut_server.cpp
+    tests/ut_server_calibration.cpp
+    tests/ut_server_level.cpp
   )
   target_link_libraries(
     rfbench_ut_server

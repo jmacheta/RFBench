@@ -32,9 +32,9 @@ struct RunStep {
   std::vector<RunWindow> windows;
   std::size_t sweep = 0;
   std::size_t sweeps = 0;
-  bool covered = true; // the device swept all of every window
-  std::string clipped; // the plan's warning where the device cannot sweep a window whole
-  std::optional<double> power; // dBm, of a power step
+  bool covered = true;            // the device swept all of every window
+  std::string clipped;            // the plan's warning where the device cannot sweep a window whole
+  std::optional<double> power;    // dBm, of a power step
   std::optional<double> occupied; // Hz, of an obw step
   std::optional<bool> fits;       // the occupied bandwidth in what `inside` names
   nlohmann::json used = nlohmann::json::object();
@@ -74,7 +74,7 @@ struct MeasurementRun {
   measure::RunInputs inputs;
   std::vector<measure::RunLimit> limits;
   device::Id stream;
-  std::string unit; // of the stream's levels
+  std::string unit;        // of the stream's levels
   measure::Settings layer; // of the client that started it, for the corrections
 
   RunState state = RunState::running;

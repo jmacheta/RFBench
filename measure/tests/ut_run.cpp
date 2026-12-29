@@ -72,17 +72,21 @@ TEST(RunProfile, WindowsCountFromZeroTheCarrierAndTheBandWithEdgesInWidths) {
 }
 
 TEST(RunProfile, WhatAStepExcludesIsCutOutOfItsWindows) {
-  auto const out = parsed(profile(Json::array({step({{"start", 800e6}, {"stop", 900e6},
-                                                     {"exclude", {{"from", "carrier"}, {"widths", 10}, {"at_least", 500e3}}}})})));
+  auto const out = parsed(
+      profile(Json::array({step({{"start", 800e6}, {"stop", 900e6}, {"exclude", {{"from", "carrier"}, {"widths", 10}, {"at_least", 500e3}}}})})));
   EXPECT_EQ(ends(windows_of_step(out.steps.front(), radio)), (Ends{{800e6, 867e6}, {869e6, 900e6}}));
   auto const band = parsed(profile(Json::array({step({{"start", 800e6}, {"stop", 900e6}, {"exclude", {{"from", "band"}, {"widths", 2}}}})})));
   EXPECT_EQ(ends(windows_of_step(band.steps.front(), radio)), (Ends{{800e6, 862.8e6}, {870.2e6, 900e6}}));
 }
 
 TEST(RunProfile, ASlopedLimitIsMirroredBelowTheCarrier) {
-  auto const out = parsed(profile(Json::array({step(Json::object())}), Json::array({{{"from", "carrier"}, {"start", {{"widths", 0.5}}}, {"stop", 200e3},
-                                                                         {"level", -10}, {"level_stop", -30}, {"unit", "dBm"},
-                                                                         {"bandwidth", {{"widths", 0.01}, {"at_least", 100}}}}})));
+  auto const out = parsed(profile(Json::array({step(Json::object())}), Json::array({{{"from", "carrier"},
+                                                                                     {"start", {{"widths", 0.5}}},
+                                                                                     {"stop", 200e3},
+                                                                                     {"level", -10},
+                                                                                     {"level_stop", -30},
+                                                                                     {"unit", "dBm"},
+                                                                                     {"bandwidth", {{"widths", 0.01}, {"at_least", 100}}}}})));
   auto const limits = resolve_limits(out, radio);
   ASSERT_EQ(limits.size(), 2U);
   EXPECT_EQ(limits[0].limit.start, 867.8e6);
@@ -178,7 +182,8 @@ TEST(RunJudge, TheLessStrictOfALevelAndALevelAgainstTheCarrierCounts) {
 }
 
 TEST(RunJudge, TheSmallestMarginOfTheLimitsCounts) {
-  JudgeRules const two{.limits = {{.limit = flat(0, 100e3, -60)}, {.limit = flat(50e3, 60e3, -90)}}, .reference = {}, .rbw = 1000, .noise_bandwidth = 1000};
+  JudgeRules const two{
+      .limits = {{.limit = flat(0, 100e3, -60)}, {.limit = flat(50e3, 60e3, -90)}}, .reference = {}, .rbw = 1000, .noise_bandwidth = 1000};
   auto const judged = judge_trace(noise(-80), two);
   EXPECT_EQ(judged.margin[400], 20);
   EXPECT_EQ(judged.margin[550], -10);

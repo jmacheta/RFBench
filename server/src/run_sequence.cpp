@@ -19,8 +19,8 @@ namespace rfbench::server {
 namespace {
 
 constexpr double noise_under_limit_db = 12;
-constexpr double point_slack = 1e-3;  // of the spacing: what a point may miss an edge of a part by
-constexpr double narrow_rbws = 10;    // the span of a sweep around an emission, where the device has no zero span
+constexpr double point_slack = 1e-3; // of the spacing: what a point may miss an edge of a part by
+constexpr double narrow_rbws = 10;   // the span of a sweep around an emission, where the device has no zero span
 constexpr double bandwidth_slack = 1.01;
 constexpr double unbounded_db = std::numeric_limits<double>::infinity();
 
@@ -171,8 +171,7 @@ private:
     if(!wanted.empty() && !choice) {
       warn(index, std::format("{} has no {} {}, its own is used", entry->id, wanted, name));
     }
-    set_or_back(changes, index, parameter ? std::optional{parameter->id} : std::nullopt,
-                choice ? std::optional{Value{*choice}} : std::nullopt, name);
+    set_or_back(changes, index, parameter ? std::optional{parameter->id} : std::nullopt, choice ? std::optional{Value{*choice}} : std::nullopt, name);
   }
 
   // The window and the step's conditions in one write; `rbw` overrides theirs.
@@ -452,8 +451,8 @@ private:
   void check_reach(std::size_t index, measure::Trace const &trace, measure::Interval part) {
     double const spacing = spacing_of(trace);
     if(trace.x.empty() || trace.x.front() - part.from > spacing || part.to - trace.x.back() > spacing) {
-      warn(index, trace.x.empty() ? std::string{"a sweep has no points"}
-                                  : std::format("only {:g} to {:g} Hz was swept", trace.x.front(), trace.x.back()));
+      warn(index,
+           trace.x.empty() ? std::string{"a sweep has no points"} : std::format("only {:g} to {:g} Hz was swept", trace.x.front(), trace.x.back()));
       update([&] { data->steps[index].covered = false; }, false);
     }
   }
@@ -699,8 +698,7 @@ void DeviceManager::Impl::launch_run(std::shared_ptr<DeviceEntry> const &entry) 
   auto sweeper = Sweeper::of(entry->cache.schema);
   RFBENCH_ASSERT(sweeper.has_value());
   // The thread needs the mutex for its first event, so the answer is queued before that.
-  calibrations.emplace_back(calls,
-                            std::jthread{RunSequence{*this, calls, entry, std::move(*sweeper), entry->cache.schema, entry->measurement}});
+  calibrations.emplace_back(calls, std::jthread{RunSequence{*this, calls, entry, std::move(*sweeper), entry->cache.schema, entry->measurement}});
 }
 
 } // namespace rfbench::server

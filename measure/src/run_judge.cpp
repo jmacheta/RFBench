@@ -46,9 +46,7 @@ std::optional<double> level_of(RunLimit const &limit, JudgeRules const &rules, d
 }
 
 /** Hz the limit's level is per; 0: the sweep's RBW. */
-double per_of(RunLimit const &limit, JudgeRules const &rules) {
-  return limit.limit.bandwidth.value_or(rules.asked_rbw);
-}
+double per_of(RunLimit const &limit, JudgeRules const &rules) { return limit.limit.bandwidth.value_or(rules.asked_rbw); }
 
 // The levels of a trace in the reference bandwidth of one limit.
 class Referred {
@@ -106,13 +104,9 @@ std::optional<LevelUnit> LevelUnit::of(std::string_view unit) {
   return LevelUnit{unit, *dbuv - dbuv_per_dbm};
 }
 
-double LevelUnit::dbm(double value) const {
-  return to_db(value, scale_of(unit)) + offset;
-}
+double LevelUnit::dbm(double value) const { return to_db(value, scale_of(unit)) + offset; }
 
-double LevelUnit::value(double dbm) const {
-  return from_db(dbm - offset, scale_of(unit));
-}
+double LevelUnit::value(double dbm) const { return from_db(dbm - offset, scale_of(unit)); }
 
 void Hold::add(std::vector<double> const &levels, std::string_view trace_mode) {
   if(levels.size() != held.size()) {
@@ -127,8 +121,8 @@ void Hold::add(std::vector<double> const &levels, std::string_view trace_mode) {
     if(trace_mode == "max_hold") {
       held[point] = std::fmax(held[point], levels[point]);
     } else {
-      double const mean = to_power(held[point], Scale::db) +
-                          ((to_power(levels[point], Scale::db) - to_power(held[point], Scale::db)) / static_cast<double>(count));
+      double const mean =
+          to_power(held[point], Scale::db) + ((to_power(levels[point], Scale::db) - to_power(held[point], Scale::db)) / static_cast<double>(count));
       held[point] = from_power(mean, Scale::db);
     }
   }
