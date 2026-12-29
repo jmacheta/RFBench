@@ -430,6 +430,13 @@ Result<Values> SimDevice::run(Id const &action, Values const &arguments, Progres
 }
 
 Value SimDevice::value_of(Id const &id) const {
+  for(auto const &[name, flag] :
+      {std::pair{"rbw.auto", rbw_auto}, std::pair{"vbw.auto", vbw_auto}, std::pair{"sweep_time.auto", sweep_time_auto},
+       std::pair{"trace[2].enabled", trace2}, std::pair{"continuous", continuous}, std::pair{"generator.output", generator_output}}) {
+    if(id == name) {
+      return Value{flag};
+    }
+  }
   if(id == "mode") {
     return Value{mode_name(mode)};
   }
@@ -451,14 +458,8 @@ Value SimDevice::value_of(Id const &id) const {
   if(id == "rbw") {
     return Value{rbw_hz};
   }
-  if(id == "rbw.auto") {
-    return Value{rbw_auto};
-  }
   if(id == "vbw") {
     return Value{vbw_hz};
-  }
-  if(id == "vbw.auto") {
-    return Value{vbw_auto};
   }
   if(id == "detector") {
     return Value{detector};
@@ -469,9 +470,6 @@ Value SimDevice::value_of(Id const &id) const {
   if(id == "sweep_time") {
     return Value{sweep_time_s};
   }
-  if(id == "sweep_time.auto") {
-    return Value{sweep_time_auto};
-  }
   if(id == "unit.power") {
     return Value{unit};
   }
@@ -480,12 +478,6 @@ Value SimDevice::value_of(Id const &id) const {
   }
   if(id == "display.range") {
     return Value{display_range_db};
-  }
-  if(id == "trace[2].enabled") {
-    return Value{trace2};
-  }
-  if(id == "continuous") {
-    return Value{continuous};
   }
   if(id == "tone.frequency") {
     return Value{tone_hz};
@@ -519,9 +511,6 @@ Value SimDevice::value_of(Id const &id) const {
   }
   if(id == "generator.level") {
     return Value{generator_dbm};
-  }
-  if(id == "generator.output") {
-    return Value{generator_output};
   }
   if(id == "iq.center") {
     return Value{iq_center_hz};

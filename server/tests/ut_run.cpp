@@ -32,7 +32,7 @@ Json sweep(std::string const &id, double start, double stop, Json const &more = 
   return {{"id", id}, {"action", "sweep"}, {"start", start}, {"stop", stop}, {"conditions", conditions(more)}};
 }
 
-Json remeasure(Json more = Json::object()) {
+Json remeasure(Json const &more = Json::object()) {
   Json set{{"detector", "rms"}, {"zero_span", true}, {"sweep_time", 0.03}};
   set.update(more);
   return {{"id", "final"}, {"action", "remeasure"}, {"within", 6}, {"conditions", set}};
