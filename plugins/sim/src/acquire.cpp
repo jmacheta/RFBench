@@ -50,6 +50,37 @@ DetectorShape detector_shape(std::string_view detector) {
   return DetectorShape{.offset_db = rms_offset_db, .sigma_db = rms_sigma_db};
 }
 
+// A signal the analyzer hears.
+struct Signal {
+  double hz;
+  double dbm;
+  bool pulsed; // the tone and its harmonics
+};
+
+std::vector<Signal> signals_of(double tone_hz, double tone_dbm, Extras const &extras) {
+  std::vector<Signal> out{{.hz = tone_hz, .dbm = tone_dbm, .pulsed = true}};
+  if(extras.harmonics_dbc > no_signal_db) {
+    for(auto const harmonic : iota(2, highest_harmonic + 1)) {
+      out.push_back({.hz = tone_hz * harmonic, .dbm = tone_dbm + extras.harmonics_dbc, .pulsed = true});
+    }
+  }
+  if(extras.spur_dbm > no_signal_db) {
+    out.push_back({.hz = extras.spur_hz, .dbm = extras.spur_dbm, .pulsed = false});
+  }
+  return out;
+}
+
+// What a sweeping detector reads of pulses: the peak their top, the RMS their mean, a sample one or nothing.
+double pulse_db(std::string_view detector, double duty, std::mt19937_64 &rng) {
+  if(duty >= 1 || detector == "peak") {
+    return 0;
+  }
+  if(detector == "rms") {
+    return 10 * std::log10(duty);
+  }
+  return std::bernoulli_distribution{duty}(rng) ? 0 : no_signal_db;
+}
+
 } // namespace
 
 std::complex<double> modulated_tone(ToneModulation const &modulation, double offset_hz, double time_s) {
@@ -140,6 +171,9 @@ void SimDevice::arm_sweep() {
   pending.trace2 = trace2;
   pending.tone_hz = tone_hz;
   pending.tone_dbm = tone_dbm;
+  pending.extras = extras;
+  pending.vbw_hz = vbw_hz;
+  pending.vbw_auto = vbw_auto;
   pending.ref_dbm = to_dbm(unit, ref_level); // the overload rule compares the tone against the reference in dBm
   pending.sweep_time_s = sweep_time_s;
   pending.sweep_time_auto = sweep_time_auto;
@@ -171,6 +205,8 @@ Frame SimDevice::make_frame(Sweep const &sweep) {
       {Id{"sweep.points"}, Value{sweep.points}},
       {Id{"rbw"}, Value{sweep.rbw_hz}},
       {Id{"rbw.auto"}, Value{sweep.rbw_auto}},
+      {Id{"vbw"}, Value{sweep.vbw_hz}},
+      {Id{"vbw.auto"}, Value{sweep.vbw_auto}},
       {Id{"enbw_ratio"}, Value{enbw_ratio}},
       {Id{"detector"}, Value{sweep.detector}},
       {Id{"trace[1].mode"}, Value{sweep.trace_mode}},
@@ -191,7 +227,9 @@ Frame SimDevice::make_frame(Sweep const &sweep) {
   }
   double const floor_dbm = noise_floor_dbm(sweep.rbw_hz);
   double const center_hz = (sweep.start_hz + sweep.stop_hz) / 2;
-  double const detune_center = (center_hz - sweep.tone_hz) / (sweep.rbw_hz / 2);
+  auto const signals = signals_of(sweep.tone_hz, sweep.tone_dbm, sweep.extras);
+  double const duty = sweep.extras.duty_percent / 100;
+  double const smoothing = std::sqrt(std::min(1.0, sweep.vbw_hz / sweep.rbw_hz)); // of the noise, by the video filter
   std::normal_distribution<double> unit_noise(0.0, 1.0);
   std::exponential_distribution<double> sample_power(1.0);
   for(auto [index, detector_name] : enumerate(detectors)) {
@@ -199,18 +237,27 @@ Frame SimDevice::make_frame(Sweep const &sweep) {
     std::vector<double> raw(point_count);
     for(auto point : iota(std::size_t{0}, point_count)) {
       // The power of one sample is exponential: its level has the mean and scatter of sample_offset_db and sample_sigma_db.
-      double const noise_db = detector_name == "sample" ? floor_dbm + (10.0 * std::log10(sample_power(rng)))
-                                                        : floor_dbm + shape.offset_db + (shape.sigma_db * unit_noise(rng));
-      double const detune =
-          zero_span ? detune_center
-                    : (sweep.start_hz + ((sweep.stop_hz - sweep.start_hz) * static_cast<double>(point) / static_cast<double>(point_count - 1)) -
-                       sweep.tone_hz) /
-                          (sweep.rbw_hz / 2);
-      double const tone_shape_db = sweep.tone_dbm - (3.01 * detune * detune);
-      double const time_s = sweep.sweep_time_s * static_cast<double>(point) / static_cast<double>(point_count - 1);
+      double const noise_db = detector_name == "sample" && smoothing >= 1
+                                  ? floor_dbm + (10.0 * std::log10(sample_power(rng)))
+                                  : floor_dbm + shape.offset_db + (shape.sigma_db * smoothing * unit_noise(rng));
+      double const place = static_cast<double>(point) / static_cast<double>(point_count - 1);
+      double const at_hz = zero_span ? center_hz : sweep.start_hz + ((sweep.stop_hz - sweep.start_hz) * place);
+      double const time_s = sweep.sweep_time_s * place;
       double const modulation = 1.0 + (zero_span_mod_depth * std::cos(two_pi * zero_span_mod_hz * time_s));
-      double const level_db = zero_span ? tone_shape_db + (20.0 * std::log10(modulation)) : tone_shape_db;
-      double const power = std::pow(10.0, noise_db / 10.0) + std::pow(10.0, level_db / 10.0);
+      bool const on = std::fmod(time_s, sweep.extras.period_s) < duty * sweep.extras.period_s;
+      double power = std::pow(10.0, noise_db / 10.0);
+      for(Signal const &signal : signals) {
+        double const detune = (at_hz - signal.hz) / (sweep.rbw_hz / 2);
+        double level_db = signal.dbm - (3.01 * detune * detune);
+        if(zero_span && signal.pulsed && duty < 1) {
+          level_db = on ? level_db : no_signal_db;
+        } else if(zero_span) {
+          level_db += 20.0 * std::log10(modulation);
+        } else if(signal.pulsed) {
+          level_db += pulse_db(detector_name, duty, rng);
+        }
+        power += std::pow(10.0, level_db / 10.0);
+      }
       raw[point] = 10.0 * std::log10(power);
     }
     std::vector<double> const trace = processed_trace(sweep, static_cast<std::size_t>(index), detectors.size(), std::move(raw));

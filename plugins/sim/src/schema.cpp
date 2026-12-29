@@ -81,6 +81,17 @@ Schema SimDevice::schema_for(Mode mode) const {
     rbw_auto.auto_of = "rbw";
     rbw_auto.shapes_data = true;
     add(rbw_auto);
+    Parameter vbw = grouped("vbw", "VBW", Type::real, "Hz", "spectrum");
+    vbw.description = "Video bandwidth; below the RBW it smooths the noise.";
+    vbw.allowed = rbw_ladder();
+    vbw.tag = "spectrum.vbw";
+    vbw.shapes_data = true;
+    add(vbw);
+    Parameter vbw_auto = grouped("vbw.auto", "VBW auto", Type::boolean, "", "spectrum");
+    vbw_auto.description = "VBW = RBW.";
+    vbw_auto.auto_of = "vbw";
+    vbw_auto.shapes_data = true;
+    add(vbw_auto);
     Parameter enbw = grouped("enbw_ratio", "ENBW ratio", Type::real, "", "spectrum");
     enbw.description = "Equivalent noise bandwidth divided by RBW.";
     enbw.access = Access::read;
@@ -268,6 +279,18 @@ Schema SimDevice::schema_for(Mode mode) const {
     noise.access = Access::read;
     add(noise);
   }
+  if(mode == Mode::analyzer) {
+    for(auto const &[id, label, extra_unit, min, max] : {std::tuple{"tone.harmonics", "Harmonics", "dBc", no_signal_db, 0.0},
+                                                         std::tuple{"spur.frequency", "Spur frequency", "Hz", 0.0, max_frequency_hz},
+                                                         std::tuple{"spur.level", "Spur level", "dBm", no_signal_db, 0.0},
+                                                         std::tuple{"tone.pulse.duty", "Pulse duty", "%", 1.0, 100.0},
+                                                         std::tuple{"tone.pulse.period", "Pulse period", "s", 1e-6, 10.0}}) {
+      Parameter parameter = grouped(id, label, Type::real, extra_unit, "tone");
+      parameter.description = "Signals beside the steady tone; -200 is none.";
+      parameter.ranges = {{min, max, 0}};
+      add(parameter);
+    }
+  }
   Action self_test{};
   self_test.id = "self_test";
   self_test.label = "Self test";
@@ -276,11 +299,19 @@ Schema SimDevice::schema_for(Mode mode) const {
   self_test.cancellable = true;
   self_test.results.push_back(grouped("result", "Result", Type::text, "", ""));
   schema.actions.push_back(self_test);
-  mark_advanced(schema.parameters, std::array{Advanced{.id = "iq.overflow_every"}});
+  mark_advanced(schema.parameters, std::array{Advanced{.id = "iq.overflow_every"}, Advanced{.id = "tone.harmonics"},
+                                              Advanced{.id = "spur.frequency"}, Advanced{.id = "spur.level"}, Advanced{.id = "tone.pulse.duty"},
+                                              Advanced{.id = "tone.pulse.period"}});
   set_defaults(schema.parameters, {{"sweep.start", Value{start_frequency_hz}},
                                    {"sweep.stop", Value{stop_frequency_hz}},
                                    {"sweep.points", Value{start_points}},
                                    {"rbw.auto", Value{true}},
+                                   {"vbw.auto", Value{true}},
+                                   {"tone.harmonics", Value{no_signal_db}},
+                                   {"spur.frequency", Value{150e6}},
+                                   {"spur.level", Value{no_signal_db}},
+                                   {"tone.pulse.duty", Value{100.0}},
+                                   {"tone.pulse.period", Value{0.01}},
                                    {"detector", Value{std::string{"peak"}}},
                                    {"trace[1].mode", Value{std::string{"clear_write"}}},
                                    {"sweep_time.auto", Value{true}},
