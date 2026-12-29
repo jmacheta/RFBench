@@ -77,7 +77,18 @@ export interface Emission {
   harmonic: number;
 }
 
+export type Rbw = "profile" | "single"; // "single": 10 kHz where the steps allow it
+
+/** `run.estimate`. */
+export interface RunEstimate {
+  steps: { id: string; sweeps: number; seconds: number | null }[];
+  seconds: number | null; // the profile's way
+  single: number | null; // null where no step allows 10 kHz, or while nothing is known
+  suggested: Rbw;
+}
+
 export interface RunStatus {
+  rbw?: Rbw;
   state: "planned" | "running" | "stopping" | "stopped" | "done" | "failed"; // "planned": chosen on this page, not started
   title: string;
   profile: Profile;
@@ -101,6 +112,7 @@ export interface RunPlan {
   start?: number;
   stop?: number;
   off: string[]; // ids of the steps not to measure
+  rbw?: Rbw; // unset: as suggested
 }
 
 export const underWay = (run: RunStatus): boolean => run.state === "running" || run.state === "stopping";
@@ -340,6 +352,19 @@ export function chosenSteps(plan: RunPlan): string[] | undefined {
   return plan.off.length === 0 ? undefined : plan.profile.steps.map((step) => step.id).filter((id) => !plan.off.includes(id));
 }
 
+export const rbwOf = (plan: RunPlan, estimate: RunEstimate | null): Rbw => plan.rbw ?? estimate?.suggested ?? "profile";
+
+export function durationText(seconds: number | null | undefined): string {
+  if (seconds === null || seconds === undefined) {
+    return "";
+  }
+  if (seconds < 59.5) {
+    return `≈ ${Math.max(1, Math.round(seconds))} s`;
+  }
+  const minutes = Math.round(seconds / 60);
+  return minutes < 60 ? `≈ ${minutes} min` : `≈ ${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+}
+
 /** `run.start`'s params; an empty input or window end is not sent. */
 export const startParams = (stream: string, plan: RunPlan): Record<string, unknown> => ({
   stream,
@@ -348,6 +373,7 @@ export const startParams = (stream: string, plan: RunPlan): Record<string, unkno
   steps: chosenSteps(plan),
   start: plan.start,
   stop: plan.stop,
+  rbw: plan.rbw,
 });
 
 /** What Continue measures: the chosen steps without a result; undefined: the server knows which. */
@@ -554,7 +580,7 @@ export function pickProfile(profiles: Profile[], standard: string, version?: str
 /** The next start with another profile: what was typed stays where the new one asks for it, all steps are on. */
 export function withProfile(plan: RunPlan | null, profile: Profile): RunPlan {
   const asked = new Set(profile.inputs.map((field) => field.id));
-  return { profile, inputs: Object.fromEntries(Object.entries(plan?.inputs ?? {}).filter(([id]) => asked.has(id))), start: plan?.start, stop: plan?.stop, off: [] };
+  return { profile, inputs: Object.fromEntries(Object.entries(plan?.inputs ?? {}).filter(([id]) => asked.has(id))), start: plan?.start, stop: plan?.stop, off: [], rbw: plan?.rbw };
 }
 
 /** To edit: it is no standard's any more; the sources stay. */

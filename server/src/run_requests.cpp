@@ -91,6 +91,7 @@ nlohmann::json run_json(MeasurementRun const &run) {
   auto const verdict = run.verdict();
   return {{"state", run_states[static_cast<std::size_t>(run.state)]},
           {"title", run.profile.title},
+          {"rbw", run.single ? "single" : "profile"},
           {"profile", run.profile_json},
           {"inputs", run.inputs_json},
           {"passed", optional_json(verdict.passed)},
@@ -148,6 +149,22 @@ std::expected<std::optional<std::vector<bool>>, std::string> chosen_steps(nlohma
     out[static_cast<std::size_t>(found - profile.steps.begin())] = true;
   }
   return std::optional{std::move(out)};
+}
+
+/** Takes `params.rbw` into the run; why it cannot. Without it the run keeps what it had. */
+std::optional<std::string> choose_rbw(MeasurementRun &run, nlohmann::json const &params, auto const &swept) {
+  auto const found = params.find("rbw");
+  if(found != params.end() && !found->is_null()) {
+    if(*found != "profile" && *found != "single") {
+      return R"(rbw is "profile" or "single")";
+    }
+    run.single = *found == "single";
+  }
+  auto const allows = [&](std::size_t index) { return swept(index) && run.takes_single_rbw(index); };
+  if(run.single && std::ranges::none_of(iota(std::size_t{0}, run.steps.size()), allows)) {
+    return "no chosen step can be swept with a single RBW";
+  }
+  return std::nullopt;
 }
 
 /** Why a limit in dBc would judge nothing: no chosen power step before the chosen sweeps. */
@@ -245,6 +262,100 @@ std::expected<device::Stream const *, Refusal> swept_stream(device::Schema const
   return std::to_address(stream);
 }
 
+/** The run `params` ask for, with its windows, or why there is none. It changes nothing. */
+std::expected<std::shared_ptr<MeasurementRun>, Refusal> planned_run(device::Schema const &schema, std::shared_ptr<device::Frame const> last,
+                                                                    measure::LevelCalibration const *level, device::Id const &stream,
+                                                                    nlohmann::json const &params) {
+  auto run = std::make_shared<MeasurementRun>();
+  run->stream = stream;
+  run->profile_json = params.value("profile", nlohmann::json{});
+  run->inputs_json = measure::inputs_with_defaults(run->profile_json, params.value("inputs", nlohmann::json::object()));
+  auto profile = measure::parse_profile(run->profile_json, run->inputs_json);
+  if(!profile) {
+    return refused("bad_request", profile.error());
+  }
+  run->profile = std::move(*profile);
+  auto const inputs = measure::parse_inputs(run->profile, run->inputs_json);
+  if(!inputs) {
+    return refused("bad_request", inputs.error());
+  }
+  run->inputs = *inputs;
+  run->limits = measure::resolve_limits(run->profile, run->inputs);
+  auto const chosen = chosen_steps(params, run->profile);
+  if(!chosen) {
+    return refused("bad_request", chosen.error());
+  }
+  run->steps.resize(run->profile.steps.size());
+  for(std::size_t index = 0; *chosen && index < run->steps.size(); ++index) {
+    run->steps[index].chosen = (**chosen)[index];
+    run->steps[index].state = (**chosen)[index] ? StepState::waiting : StepState::off;
+  }
+  measure::Interval overall{.from = 0, .to = no_top_hz};
+  for(auto const &[key, edge] : {std::pair{"start", &overall.from}, std::pair{"stop", &overall.to}}) {
+    if(auto const found = params.find(key); found != params.end() && !found->is_null()) {
+      if(!found->is_number()) {
+        return refused("bad_request", std::string{key} + " is not a number");
+      }
+      *edge = found->get<double>();
+    }
+  }
+  auto const sweeper = Sweeper::of(schema);
+  RFBENCH_ASSERT(sweeper.has_value());
+  auto const readable = readable_of(schema, sweeper->start, std::move(last), level);
+  plan_windows(*run, overall, readable.reach);
+  if(std::ranges::none_of(run->steps, [](RunStep const &step) { return step.chosen && !step.windows.empty(); })) {
+    return refused("bad_request", "the overall window leaves nothing to measure");
+  }
+  if(auto why = check_reference(*run); why.has_value()) {
+    return refused("bad_request", std::move(*why));
+  }
+  auto const chosen_one = [&run](std::size_t index) { return run->steps[index].chosen; };
+  if(auto why = choose_rbw(*run, params, chosen_one); why.has_value()) {
+    return refused("bad_request", std::move(*why));
+  }
+  return run;
+}
+
+/** The windows' parts and RBW as far as the device's settings tell, without writing them. */
+void plan_parts(MeasurementRun &run, device::Schema const &schema, device::Values const &values) {
+  auto const value_of = [&](char const *tag) -> double {
+    auto const *const parameter = device::find_tagged(schema.parameters, tag);
+    auto const *const value = parameter == nullptr ? nullptr : device::find_value(values, parameter->id);
+    return value == nullptr ? 0 : device::as_number(*value).value_or(0);
+  };
+  auto const sweeper = Sweeper::of(schema);
+  RFBENCH_ASSERT(sweeper.has_value());
+  double const points = value_of("spectrum.points");
+  for(std::size_t index = 0; index < run.steps.size(); ++index) {
+    RunStep &step = run.steps[index];
+    step.sweeps = 0;
+    for(RunWindow &window : step.windows) {
+      auto const rbw = run.written_rbw(index);
+      window.rbw = rbw.value_or(value_of("spectrum.rbw"));
+      window.parts = measure::split_sweep(window.span.to - window.span.from, window.rbw, points, sweeper->points ? &*sweeper->points : nullptr).parts;
+      if(step.chosen) {
+        step.sweeps += window.parts * run.profile.steps[index].conditions.sweeps;
+      }
+    }
+  }
+}
+
+/** Of all chosen steps; null while nothing is known. */
+nlohmann::json total_seconds(MeasurementRun const &run, measure::SweepTimes const &times) {
+  double out = 0;
+  for(std::size_t index = 0; index < run.steps.size(); ++index) {
+    if(!run.steps[index].chosen) {
+      continue;
+    }
+    auto const seconds = measure::step_seconds(run, index, times);
+    if(!seconds) {
+      return nullptr;
+    }
+    out += *seconds;
+  }
+  return out;
+}
+
 } // namespace
 
 void DeviceManager::Impl::add_run_streams(device::Schema &schema) {
@@ -328,51 +439,16 @@ Answer DeviceManager::Impl::run_start(ClientId const &client, std::shared_ptr<De
   if(!stream) {
     return std::unexpected(stream.error());
   }
-  auto run = std::make_shared<MeasurementRun>();
-  run->stream = (*stream)->id;
-  run->profile_json = params.value("profile", nlohmann::json{});
-  run->inputs_json = measure::inputs_with_defaults(run->profile_json, params.value("inputs", nlohmann::json::object()));
-  auto profile = measure::parse_profile(run->profile_json, run->inputs_json);
-  if(!profile) {
-    return refused("bad_request", profile.error());
+  auto const found_raw = entry->last_raw.find((*stream)->id);
+  auto const last_raw = found_raw == entry->last_raw.end() ? nullptr : found_raw->second;
+  auto planned = planned_run(entry->cache.schema, last_raw, entry->level.get(), (*stream)->id, params);
+  if(!planned) {
+    return std::unexpected(planned.error());
   }
-  run->profile = std::move(*profile);
-  auto const inputs = measure::parse_inputs(run->profile, run->inputs_json);
-  if(!inputs) {
-    return refused("bad_request", inputs.error());
-  }
-  run->inputs = *inputs;
-  run->limits = measure::resolve_limits(run->profile, run->inputs);
-  auto const chosen = chosen_steps(params, run->profile);
-  if(!chosen) {
-    return refused("bad_request", chosen.error());
-  }
-  run->steps.resize(run->profile.steps.size());
-  for(std::size_t index = 0; *chosen && index < run->steps.size(); ++index) {
-    run->steps[index].chosen = (**chosen)[index];
-    run->steps[index].state = (**chosen)[index] ? StepState::waiting : StepState::off;
-  }
-  measure::Interval overall{.from = 0, .to = no_top_hz};
-  for(auto const &[key, edge] : {std::pair{"start", &overall.from}, std::pair{"stop", &overall.to}}) {
-    if(auto const found = params.find(key); found != params.end() && !found->is_null()) {
-      if(!found->is_number()) {
-        return refused("bad_request", std::string{key} + " is not a number");
-      }
-      *edge = found->get<double>();
-    }
-  }
+  auto run = std::move(*planned);
   auto const sweeper = Sweeper::of(entry->cache.schema);
   RFBENCH_ASSERT(sweeper.has_value());
-  auto const found_last = entry->last_raw.find(run->stream);
-  auto const readable =
-      readable_of(entry->cache.schema, sweeper->start, found_last == entry->last_raw.end() ? nullptr : found_last->second, entry->level.get());
-  plan_windows(*run, overall, readable.reach);
-  if(std::ranges::none_of(run->steps, [](RunStep const &step) { return step.chosen && !step.windows.empty(); })) {
-    return refused("bad_request", "the overall window leaves nothing to measure");
-  }
-  if(auto why = check_reference(*run); why.has_value()) {
-    return refused("bad_request", std::move(*why));
-  }
+  auto const readable = readable_of(entry->cache.schema, sweeper->start, last_raw, entry->level.get());
   auto const held = entry->measures.find(std::pair{client, run->stream});
   run->layer = held == entry->measures.end() ? measure::Settings{} : held->second.settings();
   run->unit = unit_of(entry->cache.schema, entry->cache.values, readable.last, run->layer);
@@ -409,6 +485,10 @@ Answer DeviceManager::Impl::run_continue(ClientId const & /*client*/, std::share
   if(std::ranges::none_of(iota(std::size_t{0}, run.steps.size()), again)) {
     return refused("bad_request", "every chosen step is measured");
   }
+  auto const kept = [&](std::size_t index) { return run.steps[index].chosen || again(index); };
+  if(auto why = choose_rbw(run, params, kept); why.has_value()) {
+    return refused("bad_request", std::move(*why));
+  }
   for(std::size_t index = 0; index < run.steps.size(); ++index) {
     if(!again(index)) {
       continue;
@@ -434,6 +514,53 @@ Answer DeviceManager::Impl::run_continue(ClientId const & /*client*/, std::share
   }
   launch_run(entry);
   return nlohmann::json::object();
+}
+
+// NOLINTNEXTLINE(readability-convert-member-functions-to-static): a handler like the others
+Answer DeviceManager::Impl::run_estimate(ClientId const & /*client*/, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) {
+  auto const name = params.find("stream");
+  auto const stream =
+      swept_stream(entry->cache.schema, name != params.end() && name->is_string() ? name->get<std::string>() : std::string{}, entry->id);
+  if(!stream) {
+    return std::unexpected(stream.error());
+  }
+  auto const found_raw = entry->last_raw.find((*stream)->id);
+  auto const planned =
+      planned_run(entry->cache.schema, found_raw == entry->last_raw.end() ? nullptr : found_raw->second, entry->level.get(), (*stream)->id, params);
+  if(!planned) {
+    return std::unexpected(planned.error());
+  }
+  MeasurementRun &run = **planned;
+  bool const asked = run.single;
+  auto const per_step = [&] {
+    nlohmann::json out = nlohmann::json::array();
+    for(std::size_t index = 0; index < run.steps.size(); ++index) {
+      if(!run.steps[index].chosen) {
+        continue;
+      }
+      auto const seconds = measure::step_seconds(run, index, entry->times);
+      out.push_back({{"id", run.profile.steps[index].id}, {"sweeps", run.steps[index].sweeps}, {"seconds", optional_json(seconds)}});
+    }
+    return out;
+  };
+  run.single = false;
+  plan_parts(run, entry->cache.schema, entry->cache.values);
+  auto steps = per_step();
+  auto const seconds = total_seconds(run, entry->times);
+  nlohmann::json single;
+  auto const allows = [&run](std::size_t index) { return run.steps[index].chosen && run.takes_single_rbw(index); };
+  if(std::ranges::any_of(iota(std::size_t{0}, run.steps.size()), allows)) {
+    run.single = true;
+    plan_parts(run, entry->cache.schema, entry->cache.values);
+    single = total_seconds(run, entry->times);
+    if(asked) {
+      steps = per_step();
+    }
+  }
+  // Not from a guess: a sweep at so narrow an RBW has to be timed first.
+  bool const better = entry->times.reaches(measure::single_rbw) && single.is_number() && seconds.is_number() && single <= seconds;
+  return nlohmann::json{
+      {"steps", std::move(steps)}, {"seconds", seconds}, {"single", std::move(single)}, {"suggested", better ? "single" : "profile"}};
 }
 
 Answer DeviceManager::Impl::run_stop(ClientId const & /*client*/, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const & /*params*/) {

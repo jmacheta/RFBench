@@ -37,6 +37,7 @@
 #include "rfbench/device/runner.hpp"
 #include "rfbench/measure/level.hpp"
 #include "rfbench/measure/measure.hpp"
+#include "rfbench/measure/run.hpp"
 #include "rfbench/server/device_manager.hpp"
 #include "rfbench/server/logging.hpp"
 #include "rfbench/transport/usb_serial.hpp"
@@ -313,6 +314,9 @@ public:
     std::optional<ClientId> closer;              // whose device.close it was
     std::shared_ptr<Job> job;                    // uses the device; nobody else writes to it
     std::shared_ptr<MeasurementRun> measurement; // the last run.start, until run.clear
+    measure::SweepTimes times;
+    std::optional<std::pair<std::uint64_t, steady_time>> sweep_before; // its settings sequence and when it came
+    std::uint64_t timed_sequence = 0;                                  // the settings already timed outside a run
     std::unique_ptr<ActiveCalibration> calibration;
     std::shared_ptr<ManualCalibration> manual; // it outlives its client
     // And per stream what it last said of the channels.
@@ -634,6 +638,8 @@ public:
   Answer run_continue(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) RFBENCH_REQUIRES(mutex);
   Answer run_stop(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) RFBENCH_REQUIRES(mutex);
   Answer run_clear(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) RFBENCH_REQUIRES(mutex);
+  Answer run_estimate(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) RFBENCH_REQUIRES(mutex);
+  void time_sweep(DeviceEntry &entry, device::Frame const &frame) const RFBENCH_REQUIRES(mutex);
   void launch_run(std::shared_ptr<DeviceEntry> const &entry) RFBENCH_REQUIRES(mutex);
   static void add_run_streams(device::Schema &schema);
   [[nodiscard]] static nlohmann::json run_event(DeviceEntry const &entry);

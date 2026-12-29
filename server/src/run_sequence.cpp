@@ -21,6 +21,7 @@ namespace {
 
 constexpr double point_slack = 1e-3; // of the spacing: what a point may miss an edge of a part by
 constexpr double narrow_rbws = 10;   // the span of a sweep around an emission, where the device has no zero span
+constexpr double most_rise = 1.2;    // of the time left from one sweep to the next
 
 /** The choice of a parameter that stands for `tag_value`. */
 std::optional<std::string> choice_for(std::optional<device::Parameter> const &parameter, std::string const &tag_value) {
@@ -73,8 +74,10 @@ private:
     if(auto const done = remember(std::move(ids)); !done) {
       return done;
     }
-    estimate();
-    started = std::chrono::steady_clock::now();
+    if(auto const done = plan(); !done) {
+      return done;
+    }
+    swept_at = std::chrono::steady_clock::now();
     for(std::size_t index = 0; index < data->steps.size(); ++index) {
       if(!data->steps[index].chosen || data->steps[index].state == StepState::measured) {
         continue;
@@ -84,6 +87,7 @@ private:
         data->steps[index].sweep = 0;
         current = index;
       });
+      step_started = swept_at;
       auto const done = about(index).action == measure::StepAction::remeasure ? remeasure(index) : sweep_step(index);
       if(!done) {
         return done;
@@ -109,32 +113,53 @@ private:
     }
   }
 
-  // The sweeps each waiting step is expected to take.
-  void estimate() {
-    double points = 0;
-    if(sweeper.points) {
-      device::Lock const lock{manager.mutex};
-      auto const *const value = device::find_value(entry->cache.values, sweeper.points->id);
-      points = value == nullptr ? 0 : device::as_number(*value).value_or(0);
+  // Writes one window's settings and reads in how many parts it is then swept.
+  Result<std::size_t> take_parts(std::size_t index, std::size_t place) {
+    measure::Interval const window = data->steps[index].windows[place].span;
+    if(auto const done = configure(index, data->written_rbw(index), window); !done) {
+      return std::unexpected(done.error());
     }
-    update([&] {
-      for(std::size_t index = 0; index < data->steps.size(); ++index) {
-        RunStep &step = data->steps[index];
-        if(!step.chosen || step.state == StepState::measured) {
-          continue;
-        }
-        step.sweep = 0;
-        step.sweeps = 0;
-        if(about(index).action == measure::StepAction::remeasure) {
-          continue;
-        }
-        for(RunWindow const &window : step.windows) {
-          auto const split = measure::split_sweep(window.span.to - window.span.from, asked_rbw(index).value_or(0), points,
-                                                  sweeper.points ? &*sweeper.points : nullptr);
-          step.sweeps += split.parts * about(index).conditions.sweeps;
-        }
+    auto const parts = split(index, window);
+    if(!parts) {
+      return parts;
+    }
+    auto const rbw = read_setting("rbw");
+    if(!rbw) {
+      return std::unexpected(rbw.error());
+    }
+    update(
+        [&] {
+          data->steps[index].windows[place].parts = *parts;
+          data->steps[index].windows[place].rbw = rbw->value_or(0);
+        },
+        false);
+    return parts;
+  }
+
+  // Every window's parts as the device takes them, so that the number of sweeps holds through the run.
+  Result<void> plan() {
+    for(std::size_t index = 0; index < data->steps.size(); ++index) {
+      RunStep const &step = data->steps[index];
+      if(!step.chosen || step.state == StepState::measured) {
+        continue;
       }
-    });
+      std::size_t sweeps = 0;
+      for(std::size_t place = 0; place < step.windows.size() && about(index).action != measure::StepAction::remeasure; ++place) {
+        auto const taken = take_parts(index, place);
+        // What the device refuses now fails the step in its turn.
+        if(!taken && taken.error().code == Code::cancelled) {
+          return std::unexpected(taken.error());
+        }
+        sweeps += taken.value_or(1) * about(index).conditions.sweeps;
+      }
+      update(
+          [&] {
+            data->steps[index].sweep = 0;
+            data->steps[index].sweeps = sweeps;
+          },
+          false);
+    }
+    return {};
   }
 
   // A write of `wanted`, else the setting as it was before the run.
@@ -335,40 +360,42 @@ private:
     return out;
   }
 
-  [[nodiscard]] std::optional<double> asked_rbw(std::size_t index) const {
-    auto const &rbw = about(index).conditions.rbw;
-    return rbw ? std::optional{measure::edge_hz(*rbw, data->inputs)} : std::nullopt;
-  }
-
   // The limits as the step `index` reads them.
   [[nodiscard]] measure::JudgeRules rules_of(std::size_t index, double rbw, double noise_bandwidth) const {
     return {.limits = data->limits,
             .reference = data->reference(),
-            .asked_rbw = asked_rbw(index).value_or(0),
+            .asked_rbw = data->asked_rbw(index).value_or(0),
             .rbw = rbw,
             .noise_bandwidth = noise_bandwidth};
   }
 
-  // One sweep answered: counted, and the time left from those before.
-  void count(std::size_t index) {
+  // One sweep answered: timed, counted, and the time left.
+  void count(std::size_t index, double span, double rbw) {
+    auto const now = std::chrono::steady_clock::now();
+    entry->times.add(span, rbw, std::chrono::duration<double>(now - swept_at).count());
+    swept_at = now;
     ++data->steps[index].sweep;
     data->steps[index].sweeps = std::max(data->steps[index].sweeps, data->steps[index].sweep);
-    ++taken;
+    double const mean = std::chrono::duration<double>(now - step_started).count() / static_cast<double>(data->steps[index].sweep);
     double left = 0;
-    for(RunStep const &step : data->steps) {
-      if(step.chosen && step.state != StepState::measured) {
-        left += static_cast<double>(step.sweeps - std::min(step.sweep, step.sweeps));
+    for(std::size_t other = 0; other < data->steps.size(); ++other) {
+      RunStep const &step = data->steps[other];
+      if(!step.chosen || step.state == StepState::measured) {
+        continue;
       }
+      auto const sweeps = static_cast<double>(step.sweeps - std::min(step.sweep, step.sweeps));
+      left += other == index ? mean * sweeps : measure::step_seconds(*data, other, entry->times).value_or(mean * sweeps);
     }
-    double const spent = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
-    data->seconds_left = std::round(spent / static_cast<double>(taken) * left);
+    // ponytail: a longer estimate is taken over at most 20 % per sweep, so that the time left does not jump
+    auto const before = data->seconds_left.value_or(0);
+    data->seconds_left = before > 0 ? std::min(left, before * most_rise) : left;
   }
 
   // The parts of one window, each combined over the step's sweeps; the window's trace grows with each sweep.
   Result<double> sweep_window(std::size_t index, std::size_t place) {
     measure::Interval const window = data->steps[index].windows[place].span;
     measure::Conditions const &conditions = about(index).conditions;
-    if(auto const done = configure(index, asked_rbw(index), window); !done) {
+    if(auto const done = configure(index, data->written_rbw(index), window); !done) {
       return std::unexpected(done.error());
     }
     auto const parts = split(index, window);
@@ -427,7 +454,7 @@ private:
               held.worst = worst;
               held.margins = margins;
               held.rbw = swept->rbw;
-              count(index);
+              count(index, high - low, swept->rbw);
             },
             false);
       }
@@ -468,6 +495,10 @@ private:
 
   Result<void> sweep_step(std::size_t index) {
     bool const judged = about(index).action == measure::StepAction::sweep;
+    bool const single = data->sweeps_single(index);
+    if(single && about(index).conditions.trace_mode == "max_hold") {
+      warn(index, "summed from 10 kHz, a pulsed signal may read high");
+    }
     std::vector<measure::Finding> found;
     for(std::size_t place = 0; place < data->steps[index].windows.size(); ++place) {
       auto const noise_bandwidth = sweep_window(index, place);
@@ -500,7 +531,12 @@ private:
       if(measure::noise_near_limit(trace)) {
         warn(index, "noise less than 12 dB below the limit");
       }
-      std::ranges::copy(measure::emissions_of(trace, rules, data->within(), data->layer.excursion), std::back_inserter(found));
+      for(measure::Finding one : measure::emissions_of(trace, rules, data->within(), data->layer.excursion)) {
+        if(single) { // the sum over the bandwidth is flat around a tone: its frequency is that of the highest point read
+          one.x = measure::peak_near(window.trace, one.x, rules.asked_rbw / 2);
+        }
+        found.push_back(one);
+      }
     }
     if(about(index).action == measure::StepAction::obw) {
       measure_occupied(index);
@@ -545,12 +581,7 @@ private:
 
   Result<void> remeasure(std::size_t index) {
     measure::ProfileStep const &step = about(index);
-    std::vector<std::uint32_t> pending;
-    for(RunEmission const &one : data->emissions) {
-      if(!one.final && one.prescan_margin < step.within) {
-        pending.push_back(one.id);
-      }
-    }
+    auto const pending = measure::to_remeasure(*data, index);
     update([&] { data->steps[index].sweeps = pending.size() * step.conditions.sweeps; });
     for(auto const id : pending) {
       if(auto const done = measure_again(index, id); !done) {
@@ -566,9 +597,10 @@ private:
     double const at_x = emission->found.x;
     auto rules = rules_of(emission->step, 0, 0);
     auto const bandwidth = measure::bandwidth_at(rules, at_x);
-    // What the step asks, else the limit's reference bandwidth, else what the prescan used.
-    double const prescan_rbw = data->steps[emission->step].windows.front().rbw;
-    double const rbw = asked_rbw(index).value_or(bandwidth.value_or(prescan_rbw));
+    // What the step asks, else the limit's reference bandwidth, else what the prescan counted in.
+    double const prescan_rbw =
+        data->sweeps_single(emission->step) ? data->asked_rbw(emission->step).value_or(0) : data->steps[emission->step].windows.front().rbw;
+    double const rbw = data->asked_rbw(index).value_or(bandwidth.value_or(prescan_rbw));
     bool const zero_span = conditions.zero_span && has_zero_span();
     if(conditions.zero_span && !zero_span) {
       warn(index, "no zero span, a narrow sweep is used");
@@ -589,7 +621,7 @@ private:
       }
       last = std::move(*swept);
       hold.add(last.trace.level, conditions.trace_mode);
-      update([&] { count(index); }, false);
+      update([&] { count(index, 2 * half, last.rbw); }, false);
     }
     rules = rules_of(emission->step, last.rbw, last.noise_bandwidth);
     last.trace.level = hold.levels();
@@ -646,9 +678,9 @@ private:
   std::optional<device::Parameter> trace_mode;
   std::optional<device::Parameter> vbw;
   std::optional<device::Parameter> sweep_time;
-  std::optional<std::size_t> current; // the step that runs
-  std::chrono::steady_clock::time_point started;
-  std::size_t taken = 0; // sweeps since `started`
+  std::optional<std::size_t> current;             // the step that runs
+  std::chrono::steady_clock::time_point swept_at; // the last sweep
+  std::chrono::steady_clock::time_point step_started;
 };
 
 void DeviceManager::Impl::launch_run(std::shared_ptr<DeviceEntry> const &entry) {

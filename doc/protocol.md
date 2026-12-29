@@ -72,8 +72,9 @@ after closing and reopening.
 | `device.autoset` | `{"device"}` | `{"operation"}`; the result is `{"found", "frequency", "level", "unit", "stream", "channel"}` |
 | `device.preset` | `{"device"}` | `{"operation"}`; the result is `{"refused": [{"id", "message"}]}` |
 | `operation.cancel` | `{"operation"}` | `{}`; any client may cancel |
-| `run.start` | `{"device", "stream", "profile", "inputs", "steps"?, "start"?, "stop"?}` | `{}` |
-| `run.continue` | `{"device", "steps"?}` | `{}`; without `steps`: the chosen ones not yet measured |
+| `run.start` | `{"device", "stream", "profile", "inputs", "steps"?, "start"?, "stop"?, "rbw"?}` | `{}` |
+| `run.continue` | `{"device", "steps"?, "rbw"?}` | `{}`; without `steps`: the chosen ones not yet measured |
+| `run.estimate` | as `run.start` | `{"steps": [{"id", "sweeps", "seconds"}], "seconds", "single", "suggested"}` |
 | `run.stop` | `{"device"}` | `{}` |
 | `run.clear` | `{"device"}` | `{}`; refused while the run is under way |
 | `run.profiles` | | `{"profiles"}`: the standards' profiles |
@@ -269,6 +270,16 @@ end and both devices get their settings back.
  "limits": [{"from": 30e6, "to": 1e9, "y": -36, "y2": -36, "step": "s1", "margin": 4, "state": "close"}],
  "emissions": [{"id": 1, "x": 434e6, "level": -40, "limit": -36, "margin": 4, "stage": "prescan"}]}
 ```
+
+`rbw` is `"profile"` (default) or `"single"`: with `single` the sweep steps that ask an RMS detector and an RBW above
+10 kHz, under limits that count in 10 kHz or wider, are swept with 10 kHz; the limits still count in the step's RBW or their
+own bandwidth, and a max hold of such sums reads a pulsed signal high (the step says so). Without such a chosen step
+`single` is refused. `run.continue` without `rbw` keeps the run's, and `run.status` reports it.
+
+`run.estimate` changes nothing and is answered while the device sweeps or is busy. `seconds` is the profile's way,
+`single` the other (null where no step allows it), `steps` are those of the `rbw` asked; a time is null while the server
+has timed no sweep of the device. `suggested` is `single` only when a sweep of 10 kHz or narrower was timed and it is not
+slower. A remeasure step counts the emissions found so far.
 
 `state` is `running`, `stopping`, `stopped`, `done` or `failed` (`problem` says why); a step's is `off`, `waiting`,
 `running`, `measured` or `failed`. The result is the trace stream `<stream>.run`. A run goes on when its client leaves,
