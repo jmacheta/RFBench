@@ -62,7 +62,7 @@ protected:
 
   ClientId hello() {
     ClientId const who = manager->connect();
-    call("hello", {{"client", "test"}, {"protocol", 2}}, who);
+    call("hello", {{"protocol", 2}}, who);
     return who;
   }
 

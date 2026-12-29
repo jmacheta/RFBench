@@ -48,7 +48,7 @@ public:
                                                         device::WatchdogTiming{.heartbeat_span = 200ms, .unresponsive_after = 100ms},
                                                         server::PluginHosting{.program = program, .overrides = std::move(overrides)})),
         client(manager->connect()), queue(manager->queue(client)) {
-    std::ignore = call("hello", {{"client", "test"}, {"protocol", 2}});
+    std::ignore = call("hello", {{"protocol", 2}});
   }
 
   // Earlier messages are dropped.

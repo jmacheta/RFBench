@@ -95,7 +95,7 @@ export async function rpc(page: Page, method: string, params: Record<string, unk
       new Promise<any>((resolve, reject) => {
         const socket = new WebSocket(`ws://${location.host}/ws`);
         socket.onerror = () => reject(new Error("socket"));
-        socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: "hello", params: { client: "spec", protocol: 2 } }));
+        socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: "hello", params: { protocol: 2 } }));
         socket.onmessage = (event) => {
           const message = JSON.parse(String(event.data));
           if (message.id === 1) {
@@ -168,7 +168,7 @@ export class OwnServer {
     return new Promise((resolve, reject) => {
       const socket = new WebSocket(`ws://127.0.0.1:${this.port}/ws`);
       socket.onerror = () => reject(new Error("socket"));
-      socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: "hello", params: { client: "spec", protocol: 2 } }));
+      socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: "hello", params: { protocol: 2 } }));
       socket.onmessage = (event) => {
         const message = JSON.parse(String(event.data));
         if (message.id === 1) {

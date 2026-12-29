@@ -16,7 +16,7 @@ async function openSecondDevice(page: Page): Promise<string> {
       new Promise<string>((resolve, reject) => {
         const socket = new WebSocket(`ws://${location.host}/ws`);
         socket.onerror = () => reject(new Error("socket"));
-        socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: "hello", params: { client: "spec", protocol: 2 } }));
+        socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: "hello", params: { protocol: 2 } }));
         socket.onmessage = (event) => {
           const message = JSON.parse(String(event.data));
           if (message.id === 1) {
@@ -35,7 +35,7 @@ async function closeDevice(page: Page, device: string): Promise<void> {
     (id) =>
       new Promise<void>((resolve) => {
         const socket = new WebSocket(`ws://${location.host}/ws`);
-        socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: "hello", params: { client: "spec", protocol: 2 } }));
+        socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: "hello", params: { protocol: 2 } }));
         socket.onmessage = (event) => {
           const message = JSON.parse(String(event.data));
           if (message.id === 1) {

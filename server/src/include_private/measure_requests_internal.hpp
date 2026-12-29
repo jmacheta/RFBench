@@ -4,10 +4,12 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <format>
+#include <limits>
 #include <map>
 #include <optional>
 #include <set>
@@ -152,22 +154,18 @@ inline bool read_optional(Fields const &object, char const *key, std::optional<d
   return true;
 }
 
-// `what` names the object in the refusal.
-inline Parsed<void> read_count(Fields const &object, char const *key, std::string const &what, int low, int high, std::uint8_t &out) {
+// False when it is there but no whole number that fits `out`; the range is measure::check's.
+template <std::unsigned_integral Integer> bool read_integer(Fields const &object, char const *key, Integer &out) {
   auto const found = object.find(key);
   if(found == object.end()) {
-    return {};
+    return true;
   }
-  std::int64_t const number = found->is_number_integer() ? found->get<std::int64_t>() : -1;
-  if(number < low || number > high) {
-    return std::unexpected(std::format("{}: {} is not within {}-{}", what, key, low, high));
+  std::int64_t const number = found->is_number_integer() ? found->template get<std::int64_t>() : -1;
+  if(number < 0 || std::cmp_greater(number, std::numeric_limits<Integer>::max())) {
+    return false;
   }
-  out = static_cast<std::uint8_t>(number);
-  return {};
-}
-
-inline Parsed<void> read_trace_no(Fields const &object, std::string const &what, std::uint8_t &out) {
-  return read_count(object, "trace_no", what, 1, last_trace, out);
+  out = static_cast<Integer>(number);
+  return true;
 }
 
 // measure_requests.cpp

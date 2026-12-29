@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "calibration_internal.hpp"
+#include "jobs_internal.hpp"
 #include "measure_requests_internal.hpp"
 #include "rfbench/device/helpers.hpp"
 #include "rfbench/measure/levels.hpp"
@@ -457,18 +458,17 @@ Answer DeviceManager::Impl::autoset_start(ClientId const &client, std::shared_pt
   }
   auto const &schema = entry->cache.schema;
   auto sweeper = Sweeper::of(schema);
-  auto const stream =
-      std::ranges::find_if(schema.streams, [](device::Stream const &one) { return one.kind == device::StreamKind::trace && one.source.empty(); });
-  if(!sweeper || stream == schema.streams.end()) {
+  auto const streams = swept_streams(schema);
+  if(!sweeper || streams.empty()) {
     return refused("unsupported", entry->id + " has no swept spectrum with a start and a stop it can set");
   }
   auto run = new_job(client, entry);
   run->kind = "auto set";
   {
     device::Lock const lock{run->mutex};
-    run->stream = stream->id;
+    run->stream = streams.front();
   }
-  jobs.emplace_back(run, std::jthread{AutosetSequence{*this, run, entry, std::move(*sweeper), schema, stream->id}});
+  jobs.emplace_back(run, std::jthread{AutosetSequence{*this, run, entry, std::move(*sweeper), schema, streams.front()}});
   return nlohmann::json{{"operation", run->operation}};
 }
 

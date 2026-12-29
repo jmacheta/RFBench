@@ -12,6 +12,7 @@
 #include <utility>
 #include <variant>
 
+#include "jobs_internal.hpp"
 #include "rfbench/device/json.hpp"
 #include "rfbench/measure/deembed.hpp"
 #include "rfbench/transport/contract.hpp"
@@ -21,9 +22,7 @@ namespace rfbench::server {
 namespace {
 
 constexpr double default_settle_ms = 300;
-constexpr double no_level = 200; // dBm, beyond any generator
-constexpr double input_limit_dbm = -20;
-constexpr double damage_margin_db = 20;
+constexpr double no_level = 200;            // dBm, beyond any generator
 constexpr double start_input_dbm = -50;     // where the automatic level begins
 constexpr double level_step_db = 10;        // of the automatic level and of the linearity check
 constexpr double required_snr_db = 20;      // a tone below this above the noise is too weak
@@ -720,7 +719,7 @@ Answer DeviceManager::Impl::level_start(ClientId const &client, std::shared_ptr<
       return std::unexpected(found.error());
     }
     generator = *found;
-    if(generator == entry || (!Generator::of(generator->cache.schema).has_value() && Generator::mode_of(generator->cache.schema) == nullptr)) {
+    if(generator == entry || !generates(generator->cache.schema)) {
       return refused("unsupported", generator->id + " is not a generator");
     }
     if(generator->job != nullptr) {

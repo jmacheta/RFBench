@@ -72,6 +72,21 @@ export interface SchemaStream {
   y_unit?: string; // two-dimensional frames: the unit of their y axis, "s" when the rows are time
 }
 
+/** `jobs` of `device.schema`: the server decides what the device can do; a job it cannot is absent. */
+export interface Jobs {
+  autoset?: true;
+  preset?: true;
+  /** A level calibration puts at most `limit_dbm` into the input, and `margin_db` below what the input stands. */
+  level?: { limit_dbm: number; margin_db: number };
+  response?: true;
+  generator?: true;
+  record?: true;
+  vna?: { ports: number };
+  ecal?: { ports: number };
+  /** The streams a measurement run takes. */
+  run?: string[];
+}
+
 export interface SchemaJson {
   device_label?: string;
   groups?: SchemaGroup[];

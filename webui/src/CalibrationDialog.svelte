@@ -1,6 +1,6 @@
 <script lang="ts">
   import { getContext } from "svelte";
-  import { assignmentProblem, detectedPorts, deviationLines, isModule, moduleOf, requestPorts, temperatureText, vnaPorts } from "./lib/calibration";
+  import { assignmentProblem, detectedPorts, deviationLines, isModule, moduleOf, requestPorts, temperatureText } from "./lib/calibration";
   import { downloadBlob } from "./lib/download";
   import { errorMessage, formatQuantity } from "./lib/format";
   import { decodeBytes, encodeFile } from "./lib/measure";
@@ -31,11 +31,11 @@
   let mismatch = $state<Record<string, unknown> | null>(null);
   let fileInput = $state<HTMLInputElement | null>(null);
 
-  const modules = $derived(others.filter((other) => moduleOf(other.schema) !== null));
+  const modules = $derived(others.filter((other) => other.jobs.ecal !== undefined));
   const searching = $derived(!listed || !discovered || others.some((other) => other.schema === null));
   const module = $derived(modules.find((entry) => entry.deviceId === (picked ?? session.calibration?.ecal)) ?? modules[0] ?? null);
-  const ecal = $derived(module === null ? null : moduleOf(module.schema));
-  const choices = $derived(Array.from({ length: vnaPorts(session.schema) }, (_, index) => portChoices[index] ?? "auto"));
+  const ecal = $derived(module === null ? null : moduleOf(module.schema, module.jobs));
+  const choices = $derived(Array.from({ length: session.jobs.vna?.ports ?? 0 }, (_, index) => portChoices[index] ?? "auto"));
   const problem = $derived(assignmentProblem(choices));
   const stable = $derived(module === null || ecal?.stable == null ? undefined : module.values[ecal.stable.id]);
   const unstable = $derived(ecal?.stable != null && stable !== true);

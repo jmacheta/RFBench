@@ -8,6 +8,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "jobs_internal.hpp"
 #include "rfbench/device/sigmf.hpp"
 #include "rfbench/transport/contract.hpp"
 #include "server_internal.hpp"
@@ -157,6 +158,9 @@ void DeviceManager::Impl::do_record_start(ClientId const &client, std::weak_ptr<
       }
       if(stream->channels.empty()) {
         return refuse(who, id, "unsupported", "the IQ stream carries no channel", log);
+      }
+      if(!recordable(entry.cache.schema)) {
+        return refuse(who, id, "unsupported", "the device replays a recording", log);
       }
       auto const directory = recordings_directory();
       auto const *const rate_parameter = device::find_tagged(entry.cache.schema.parameters, "iq.sample_rate");

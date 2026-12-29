@@ -12,19 +12,17 @@
   import RecordControls from "./RecordControls.svelte";
   import SpectrumControls from "./SpectrumControls.svelte";
   import TracesControls from "./TracesControls.svelte";
-  import { vnaPorts } from "./lib/calibration";
   import { formatQuantity, numberText, parseQuantity } from "./lib/format";
   import { nameParts } from "./lib/name";
   import { chip_order, chips, device_level_offset, type Chip } from "./lib/groups";
   import { applies, dataKind } from "./lib/data_kind";
-  import { levelCalibratable, levelLine } from "./lib/level";
-  import { hears } from "./lib/response";
+  import { levelLine } from "./lib/level";
   import { measureOf } from "./lib/measure.svelte";
   import { measurementsFor } from "./lib/measurement";
   import { chipSummary, markerSummary, measureSummary, traceSummary } from "./lib/summary";
   import type { Tile } from "./lib/layout";
   import { outputOn, stateChips } from "./lib/rail";
-  import { computedSpectra, recordable, streamsWithData, inForce } from "./lib/rendered";
+  import { computedSpectra, streamsWithData, inForce } from "./lib/rendered";
   import type { SessionPool } from "./lib/session.svelte";
 
   let {
@@ -56,12 +54,12 @@
   let cardEl = $state<HTMLElement | null>(null);
   const hasTrace = $derived((session.schema?.streams ?? []).some((stream) => (stream.kind ?? "trace") === "trace"));
 
-  const canAutoset = $derived(hasTrace && (session.measuresNetwork || session.hasSweep));
+  const canAutoset = $derived(hasTrace && (session.measuresNetwork || session.jobs.autoset === true));
   const spectra = $derived(computedSpectra(session.schema));
 
-  const hasLevel = $derived(levelCalibratable(session.schema));
+  const hasLevel = $derived(session.jobs.level !== undefined);
   let levelDialog = $state<LevelDialog | null>(null);
-  const hasResponse = $derived(hears(session.schema));
+  const hasResponse = $derived(session.jobs.response === true);
   let responseDialog = $state<ResponseDialog | null>(null);
   const chipRow = $derived.by(() => {
     const parameters = session.schema?.parameters ?? [];
@@ -84,7 +82,7 @@
       return at < 0 ? chip_order.length : at;
     };
     list.sort((a, b) => rank(a.id) - rank(b.id));
-    if (session.schema !== null && recordable(session.schema, session.recording?.active === true)) {
+    if (session.jobs.record === true || session.recording?.active === true) {
       list.push({ id: "record", label: "Record", parameterIds: [], actionIds: [] });
     }
     return list.filter((chip) => chip.id !== "mode");
@@ -149,7 +147,7 @@
     return () => unsubscribe.forEach((stop) => stop());
   });
   const status = $derived(stateChips(session.schema, session.values, uncalibrated));
-  const calibratable = $derived(vnaPorts(session.schema) > 0);
+  const calibratable = $derived(session.jobs.vna !== undefined);
   const correction = $derived(status.find((chip) => chip.id === "correction"));
   const runState = $derived(session.unresponsive !== null ? "not responding" : (status.find((chip) => chip.id === "state")?.label ?? ""));
   const others = $derived(status.filter((chip) => chip.id !== "state" && (chip.id !== "correction" || !calibratable) && (chip.id !== "output" || !collapsed)));
@@ -244,13 +242,13 @@
     {/if}
   </header>
   {#if !collapsed}
-  {#if session.runParameter !== null || session.singleAction !== null || session.hasPreset || canAutoset}
+  {#if session.runParameter !== null || session.singleAction !== null || session.jobs.preset || canAutoset}
     <div class="cardcontrols">
       {@render run()}
       {#if session.singleAction !== null}
         <button class="single" title="One sweep of {session.deviceName} (Alt+S)" onclick={() => session.runSingle()}>Single</button>
       {/if}
-      {#if session.hasPreset}
+      {#if session.jobs.preset}
         <button class="single" title="Start settings of {session.deviceName}" disabled={Object.keys(session.running).length > 0} onclick={askPreset}>Preset</button>
       {/if}
       {#if canAutoset}

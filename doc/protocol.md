@@ -24,12 +24,12 @@ call was not carried out. A write the device refused is not an error: it is a re
 ## A first session
 
 ```text
-> {"id":1,"method":"hello","params":{"client":"script","protocol":2}}
-< {"id":1,"result":{"server":"rfbench <version>","protocol":2,"client":"c1","run":"<id>","plugins":["sim", ...]}}
+> {"id":1,"method":"hello","params":{"protocol":2}}
+< {"id":1,"result":{"server":"rfbench <version>","protocol":2,"run":"<id>"}}
 > {"id":2,"method":"device.open","params":{"address":"sim:analyzer"}}
 < {"id":2,"result":{"device":"sim_sim-1"}}
 > {"id":3,"method":"device.watch","params":{"device":"sim_sim-1"}}
-< {"event":"device.schema","params":{"device":"sim_sim-1","schema":{...}}}
+< {"event":"device.schema","params":{"device":"sim_sim-1","schema":{...},"jobs":{"autoset":true,...}}}
 < {"event":"device.values","params":{...}}
 < {"id":3,"result":{}}
 > {"id":4,"method":"device.write","params":{"device":"sim_sim-1","changes":[["sweep.center",433.92e6],["sweep.span",2e6]]}}
@@ -59,7 +59,7 @@ after closing and reopening.
 
 | Method | Params | Result |
 | --- | --- | --- |
-| `hello` | `{"client", "protocol": 2}` | `{"server", "protocol", "client", "run", "plugins"}`; `run` changes on every server start |
+| `hello` | `{"protocol": 2}` | `{"server", "protocol", "run"}`; `run` changes on every server start |
 | `devices.discover` | `{"local": bool}` optional | `{"devices": [{"address", "label", "serial", "in_use", "open", "role"?}]}`; `local`: without other servers' devices |
 | `devices.list` | | `{"devices": [{"device", "address", "label", "serial"}]}`: the open ones |
 | `device.open` | `{"address"}` | `{"device"}` |
@@ -123,7 +123,7 @@ after closing and reopening.
 
 | Event | Params |
 | --- | --- |
-| `device.schema` | `{"device", "schema"}`: the whole schema, after watch and on every change |
+| `device.schema` | `{"device", "schema", "jobs"}`: the whole schema and what the device can do, after watch and on every change |
 | `device.values` | `{"device", "values": {id: value}, "settings_sequence"}`: changed values; all of them after a schema or a failed write |
 | `device.busy` | `{"device", "busy", "until": time or null, "note"}` |
 | `device.opening` | `{"address", "until", "fraction", "note"}`: to those who asked to open |
@@ -225,6 +225,11 @@ fixtures a Touchstone 1.1 `.s2p` up to 512 KiB.
 | ripple | `# trace=1 format=logmag`, then `f1,f2,max` |
 | transducer | `# kind=loss name=cable`, then `f,db` |
 | memory | one binary frame message, as sent |
+
+`jobs` has a key per job the device can do in its present mode: `autoset`, `preset`, `run` (the streams), `level`
+(`{"limit_dbm", "margin_db"}`: the input gets at most `limit_dbm`, and `margin_db` less than its maximum), `response`,
+`generator`, `record`, `vna` and `ecal` (`{"ports"}`). A request for a job that is not there is refused as
+`unsupported`.
 
 ## Calibration
 

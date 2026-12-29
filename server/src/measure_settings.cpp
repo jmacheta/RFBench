@@ -9,17 +9,6 @@ namespace rfbench::server {
 namespace {
 
 constexpr double default_excursion = 6;
-constexpr std::int64_t max_average_count = 10000;
-// the protocol's uint32 count field
-constexpr std::int64_t max_count_field = 4294967295;
-// The four modes the legacy trace_mode field takes.
-constexpr std::array<std::pair<std::string_view, measure::TraceMode>, 4> legacy_trace_modes{{
-    {"clear_write", measure::TraceMode::clear_write},
-    {"average", measure::TraceMode::average},
-    {"max_hold", measure::TraceMode::max_hold},
-    {"min_hold", measure::TraceMode::min_hold},
-}};
-
 Parsed<measure::TraceSpec> parse_trace(Fields const &json, std::uint32_t number) {
   measure::TraceSpec spec;
   std::string const prefix = "trace " + std::to_string(number);
@@ -36,21 +25,17 @@ Parsed<measure::TraceSpec> parse_trace(Fields const &json, std::uint32_t number)
     }
     spec.mode = found.value();
   }
-  if(auto const count = json.find("count"); count != json.end()) {
-    std::int64_t const value = count->is_number_integer() ? count->get<std::int64_t>() : -1;
-    if(value < 0 || value > max_count_field) {
-      return std::unexpected(prefix + ": count is not within 2-10000");
-    }
-    spec.count = static_cast<std::uint32_t>(value);
+  if(!read_integer(json, "count", spec.count)) {
+    return std::unexpected(prefix + ": count is not a number");
   }
   if(!read_string(json, "math", spec.math)) {
     return std::unexpected(prefix + ": math is not a text");
   }
   if(!read_number(json, "offset", spec.offset)) {
-    return std::unexpected(prefix + ": offset is not within -200-200");
+    return std::unexpected(prefix + ": offset is not a number");
   }
   if(!read_number(json, "smoothing", spec.smoothing)) {
-    return std::unexpected(prefix + ": smoothing is not within 0-100");
+    return std::unexpected(prefix + ": smoothing is not a number");
   }
   return spec;
 }
@@ -92,8 +77,8 @@ Parsed<measure::SpectrumSpec> parse_spectrum(Fields const &json) {
     return std::unexpected("spectrum is not an object");
   }
   measure::SpectrumSpec spec;
-  if(!read_number(json, "rbw", spec.rbw) || !(spec.rbw >= 0)) {
-    return std::unexpected("spectrum.rbw is not a number of at least 0");
+  if(!read_number(json, "rbw", spec.rbw)) {
+    return std::unexpected("spectrum.rbw is not a number");
   }
   std::string window = "blackman_harris";
   std::string detector = "average";
@@ -122,14 +107,12 @@ Parsed<measure::IqViewSpec> parse_iq_view(Fields const &json) {
     return std::unexpected("iq_view is not an object");
   }
   measure::IqViewSpec spec;
-  if(!read_number(json, "span", spec.span) || !(spec.span >= 0)) {
-    return std::unexpected("iq_view.span is not a number of at least 0");
-  }
-  if(!read_number(json, "offset", spec.offset) || !std::isfinite(spec.offset)) {
-    return std::unexpected("iq_view.offset is not a number");
-  }
-  if(!read_number(json, "bandwidth", spec.bandwidth) || !(spec.bandwidth >= 0)) {
-    return std::unexpected("iq_view.bandwidth is not a number of at least 0");
+  for(auto const &[key, out] :
+      {std::pair{"span", &spec.span}, std::pair{"offset", &spec.offset}, std::pair{"bandwidth", &spec.bandwidth},
+       std::pair{"low_pass", &spec.low_pass}, std::pair{"high_pass", &spec.high_pass}, std::pair{"deemphasis", &spec.deemphasis}}) {
+    if(!read_number(json, key, *out)) {
+      return std::unexpected(std::string{"iq_view."} + key + " is not a number");
+    }
   }
   std::string demod{measure::demod_ids.front()};
   bool const named = read_string(json, "demod", demod);
@@ -138,18 +121,8 @@ Parsed<measure::IqViewSpec> parse_iq_view(Fields const &json) {
     return std::unexpected("iq_view.demod is not off, am, fm or pm");
   }
   spec.demod = static_cast<measure::Demod>(place);
-  if(!read_number(json, "low_pass", spec.low_pass) || !(spec.low_pass >= 0)) {
-    return std::unexpected("iq_view.low_pass is not a number of at least 0");
-  }
-  if(!read_number(json, "high_pass", spec.high_pass) || !(spec.high_pass >= 0)) {
-    return std::unexpected("iq_view.high_pass is not a number of at least 0");
-  }
   if(!read_string(json, "source", spec.source)) {
     return std::unexpected("iq_view.source is not a string");
-  }
-  static constexpr std::array<double, 3> time_constants = {0, 50e-6, 75e-6};
-  if(!read_number(json, "deemphasis", spec.deemphasis) || !std::ranges::contains(time_constants, spec.deemphasis)) {
-    return std::unexpected("iq_view.deemphasis is not 0, 50e-6 or 75e-6");
   }
   return spec;
 }
@@ -170,15 +143,8 @@ Parsed<measure::TimeDomainSpec> parse_time_domain(Fields const &json) {
   if(!read_optional(json, "start", spec.start) || !read_optional(json, "stop", spec.stop)) {
     return std::unexpected("time_domain start or stop is not a number");
   }
-  if(auto const points = json.find("points"); points != json.end()) {
-    if(!points->is_number_integer()) {
-      return std::unexpected("time_domain points is not an integer");
-    }
-    std::int64_t const value = points->get<std::int64_t>();
-    if(value < 2 || std::cmp_greater(value, measure::max_time_domain_points)) {
-      return std::unexpected("time_domain points is not within 2-10001");
-    }
-    spec.points = static_cast<std::uint32_t>(value);
+  if(!read_integer(json, "points", spec.points)) {
+    return std::unexpected("time_domain points is not a number");
   }
   if(auto const gate = json.find("gate"); gate != json.end() && !gate->is_null()) {
     if(!gate->is_object()) {
@@ -235,11 +201,11 @@ Parsed<measure::MarkerSpec> parse_marker(Fields const &json) {
   if((marker.kind == measure::MarkerKind::x || marker.kind == measure::MarkerKind::noise) && !json.contains("x")) {
     return std::unexpected("marker " + marker.id + ": an x or noise marker needs x");
   }
-  auto const read = read_trace_no(json, "marker " + marker.id, marker.trace_no).and_then([&] {
-    return read_count(json, "memory", "marker " + marker.id, 0, measure::memory_limit, marker.memory);
-  });
-  if(!read.has_value()) {
-    return std::unexpected(read.error());
+  if(!read_integer(json, "trace_no", marker.trace_no)) {
+    return std::unexpected("marker " + marker.id + ": trace_no is not a number");
+  }
+  if(!read_integer(json, "memory", marker.memory)) {
+    return std::unexpected("marker " + marker.id + ": memory is not a number");
   }
   return marker;
 }
@@ -247,16 +213,11 @@ Parsed<measure::MarkerSpec> parse_marker(Fields const &json) {
 Parsed<measure::FixtureSpec> parse_fixture(Fields const &json) {
   measure::FixtureSpec fixture;
   std::string mode = "deembed";
-  double port = 1;
-  double vna_side = 1;
-  if(!json.is_object() || !read_string(json, "name", fixture.name) || !read_string(json, "mode", mode) || !read_number(json, "port", port) ||
-     !read_number(json, "vna_side", vna_side) || !read_bool(json, "enabled", fixture.enabled) || (mode != "deembed" && mode != "embed") ||
-     (port != 1 && port != 2) || (vna_side != 1 && vna_side != 2)) {
+  if(!json.is_object() || !read_string(json, "name", fixture.name) || !read_string(json, "mode", mode) || !read_integer(json, "port", fixture.port) ||
+     !read_integer(json, "vna_side", fixture.vna_side) || !read_bool(json, "enabled", fixture.enabled) || (mode != "deembed" && mode != "embed")) {
     return std::unexpected("a fixture must be an object with the fixture fields");
   }
   fixture.mode = mode == "embed" ? measure::FixtureMode::embed : measure::FixtureMode::deembed;
-  fixture.port = static_cast<std::uint8_t>(port);
-  fixture.vna_side = static_cast<std::uint8_t>(vna_side);
   auto const no_rows = std::unexpected("fixture " + fixture.name + ": points are not [Hz, 8 numbers] rows");
   auto const points = json.find("points");
   if(points == json.end() || !points->is_array()) {
@@ -276,32 +237,6 @@ Parsed<measure::FixtureSpec> parse_fixture(Fields const &json) {
     fixture.points.push_back(point);
   }
   return fixture;
-}
-
-// The legacy fields set trace 1 after the list, when the request carries them.
-Parsed<void> parse_trace_fields(Fields const &params, measure::Settings &settings) {
-  if(auto const field = params.find("trace_mode"); field != params.end()) {
-    std::string mode = "clear_write";
-    std::optional<measure::TraceMode> trace_mode;
-    if(read_string(params, "trace_mode", mode)) {
-      trace_mode = lookup(legacy_trace_modes, mode);
-    }
-    if(!trace_mode.has_value()) {
-      return std::unexpected("trace_mode is not clear_write, average, max_hold or min_hold");
-    }
-    settings.traces[0].mode = trace_mode.value();
-  }
-  if(auto const count = params.find("average_count"); count != params.end()) {
-    std::int64_t const value = count->is_number_integer() ? count->get<std::int64_t>() : -1;
-    if(value < 2 || value > max_average_count) {
-      return std::unexpected("average_count is not within 2-10000");
-    }
-    settings.traces[0].count = static_cast<std::uint32_t>(value);
-  }
-  if(!read_number(params, "excursion", settings.excursion)) {
-    return std::unexpected("excursion is not a number of at least 0");
-  }
-  return {};
 }
 
 // A trace the list does not name is blank.
@@ -336,7 +271,7 @@ Parsed<void> parse_traces(Fields const &params, measure::Settings &settings) {
 
 Parsed<void> parse_delay_aperture(Fields const &params, measure::Settings &settings) {
   if(!read_number(params, "delay_aperture", settings.delay_aperture.value)) {
-    return std::unexpected("delay_aperture is not above 0");
+    return std::unexpected("delay_aperture is not a number");
   }
   std::string unit = "pts";
   if(!read_string(params, "delay_aperture_unit", unit) || (unit != "pts" && unit != "hz")) {
@@ -409,7 +344,12 @@ Parsed<measure::Settings> parse_settings(Fields const &params, std::vector<devic
                              .ripple = {},
                              .stop_on_fail = false};
   auto const read = parse_traces(params, settings)
-                        .and_then([&] { return parse_trace_fields(params, settings); })
+                        .and_then([&]() -> Parsed<void> {
+                          if(!read_number(params, "excursion", settings.excursion)) {
+                            return std::unexpected("excursion is not a number");
+                          }
+                          return {};
+                        })
                         .and_then([&] { return parse_object(params, "measurement", "measurement.", parse_measurement, settings.measurement); })
                         .and_then([&] { return parse_list(params, "limits", "limits.", parse_limit, settings.limits); })
                         .and_then([&] { return parse_delay_aperture(params, settings); })

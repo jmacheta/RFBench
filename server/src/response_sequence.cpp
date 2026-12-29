@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "jobs_internal.hpp"
 #include "rfbench/measure/measurements.hpp"
 #include "rfbench/transport/contract.hpp"
 #include "sweep_calls_internal.hpp"
@@ -83,29 +84,6 @@ std::vector<double> steps_of(ResponseRequest const &request) RFBENCH_PRE(request
     out.push_back(request.start + ((request.stop - request.start) * static_cast<double>(index) / static_cast<double>(request.points - 1)));
   }
   return out;
-}
-
-// The IQ stream where the level is read in full scale, else the swept trace.
-std::optional<LevelReceiver> receiver_of(device::Schema const &schema) {
-  auto const *const reference = device::find_tagged(schema.parameters, "spectrum.ref_level");
-  if(auto receiver = LevelReceiver::of(schema); receiver.has_value() && (reference == nullptr || reference->unit == "dBFS")) {
-    return receiver;
-  }
-  auto const sweeper = Sweeper::of(schema);
-  auto const stream =
-      std::ranges::find_if(schema.streams, [](device::Stream const &one) { return one.kind == device::StreamKind::trace && one.source.empty(); });
-  if(!sweeper || !sweeper->center || !sweeper->span || stream == schema.streams.end()) {
-    return std::nullopt;
-  }
-  return LevelReceiver{.stream = stream->id,
-                       .tune = sweeper->center->id,
-                       .span = sweeper->span->id,
-                       .center = sweeper->center->id,
-                       .rate = "",
-                       .gains = {},
-                       .overall = "",
-                       .select = std::nullopt,
-                       .antenna = ""};
 }
 
 } // namespace
@@ -254,7 +232,7 @@ Answer DeviceManager::Impl::response_start(ClientId const &client, std::shared_p
   if(auto why = occupied(*entry); why.has_value()) {
     return std::unexpected(std::move(*why));
   }
-  auto receiver = receiver_of(entry->cache.schema);
+  auto receiver = response_receiver(entry->cache.schema);
   if(!receiver.has_value()) {
     return refused("unsupported", entry->id + " has no spectrum whose center it can set");
   }
@@ -274,7 +252,7 @@ Answer DeviceManager::Impl::response_start(ClientId const &client, std::shared_p
     return std::unexpected(found.error());
   }
   auto const &generator = *found;
-  if(generator == entry || (!Generator::of(generator->cache.schema).has_value() && Generator::mode_of(generator->cache.schema) == nullptr)) {
+  if(generator == entry || !generates(generator->cache.schema)) {
     return refused("unsupported", generator->id + " is not a generator");
   }
   if(auto why = occupied(*generator); why.has_value()) {

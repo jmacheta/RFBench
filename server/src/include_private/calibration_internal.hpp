@@ -40,7 +40,7 @@ unsigned port_count(device::Parameter const &select);
 
 // By tag.
 struct Vna {
-  device::Parameter select, start, stop, points, bandwidth, level, continuous;
+  device::Parameter select, start, stop, points, bandwidth, level, continuous, label;
   std::optional<device::Parameter> average;
   std::string single_sweep;
   unsigned ports = 0;
@@ -50,7 +50,7 @@ struct Vna {
     for(auto const &[slot, tag] :
         {std::pair{&out.select, "vna.parameters"}, std::pair{&out.start, "spectrum.start"}, std::pair{&out.stop, "spectrum.stop"},
          std::pair{&out.points, "spectrum.points"}, std::pair{&out.bandwidth, "vna.if_bandwidth"}, std::pair{&out.level, "generator.level"},
-         std::pair{&out.continuous, "spectrum.continuous"}}) {
+         std::pair{&out.continuous, "spectrum.continuous"}, std::pair{&out.label, "vna.calibration"}}) {
       auto const *const found = device::find_tagged(schema.parameters, tag);
       if(found == nullptr) {
         return std::nullopt;

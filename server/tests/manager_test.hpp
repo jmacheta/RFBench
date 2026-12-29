@@ -143,7 +143,7 @@ protected:
   ClientId hello() {
     ClientId const client = manager->connect();
     int const id = ++next_id;
-    manager->request(client, request(id, "hello", {{"client", "test"}, {"protocol", 2}}));
+    manager->request(client, request(id, "hello", {{"protocol", 2}}));
     EXPECT_TRUE(wait_answer(*manager, client, id).has_value());
     return client;
   }

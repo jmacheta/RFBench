@@ -1,0 +1,241 @@
+{
+  "esr_analyzer": {
+    "autoset": true,
+    "preset": true,
+    "response": true,
+    "run": [
+      "spectrum"
+    ]
+  },
+  "esr_receiver": {
+    "preset": true
+  },
+  "file": {},
+  "fsh_analyzer": {
+    "autoset": true,
+    "preset": true,
+    "response": true,
+    "run": [
+      "spectrum"
+    ]
+  },
+  "fsh_network_analyzer": {
+    "preset": true
+  },
+  "librecal": {
+    "ecal": {
+      "ports": 4
+    },
+    "preset": true
+  },
+  "librevna_analyzer": {
+    "autoset": true,
+    "generator": true,
+    "preset": true,
+    "response": true,
+    "run": [
+      "spectrum"
+    ]
+  },
+  "librevna_generator": {
+    "generator": true,
+    "preset": true
+  },
+  "librevna_network_analyzer": {
+    "generator": true,
+    "preset": true,
+    "vna": {
+      "ports": 2
+    }
+  },
+  "nanovna_h4": {
+    "autoset": true,
+    "preset": true,
+    "response": true,
+    "run": [
+      "s_parameters"
+    ]
+  },
+  "nanovna_v2": {
+    "autoset": true,
+    "preset": true,
+    "response": true,
+    "run": [
+      "s_parameters"
+    ]
+  },
+  "rsa_analyzer": {
+    "autoset": true,
+    "generator": true,
+    "preset": true,
+    "response": true,
+    "run": [
+      "spectrum"
+    ]
+  },
+  "rsa_dpx": {
+    "generator": true,
+    "preset": true
+  },
+  "rsa_iq": {
+    "generator": true,
+    "preset": true,
+    "record": true
+  },
+  "siglent_analyzer": {
+    "autoset": true,
+    "preset": true,
+    "response": true,
+    "run": [
+      "spectrum"
+    ]
+  },
+  "siglent_network_analyzer": {
+    "preset": true
+  },
+  "sim_analyzer": {
+    "autoset": true,
+    "generator": true,
+    "preset": true,
+    "response": true,
+    "run": [
+      "spectrum"
+    ]
+  },
+  "sim_dpx": {
+    "generator": true
+  },
+  "sim_ecal": {
+    "ecal": {
+      "ports": 4
+    },
+    "preset": true
+  },
+  "sim_generator": {
+    "generator": true,
+    "preset": true
+  },
+  "sim_iq": {
+    "generator": true,
+    "level": {
+      "limit_dbm": -20.0,
+      "margin_db": 20.0
+    },
+    "preset": true,
+    "record": true,
+    "response": true
+  },
+  "sim_receiver": {
+    "preset": true
+  },
+  "sim_vna": {
+    "preset": true,
+    "vna": {
+      "ports": 2
+    }
+  },
+  "soapy_airspy": {
+    "autoset": true,
+    "level": {
+      "limit_dbm": -20.0,
+      "margin_db": 20.0
+    },
+    "preset": true,
+    "record": true,
+    "response": true,
+    "run": [
+      "trace"
+    ]
+  },
+  "soapy_airspyhf": {
+    "autoset": true,
+    "level": {
+      "limit_dbm": -20.0,
+      "margin_db": 20.0
+    },
+    "preset": true,
+    "record": true,
+    "response": true,
+    "run": [
+      "trace"
+    ]
+  },
+  "soapy_hackrf": {
+    "autoset": true,
+    "level": {
+      "limit_dbm": -20.0,
+      "margin_db": 20.0
+    },
+    "preset": true,
+    "record": true,
+    "response": true,
+    "run": [
+      "trace"
+    ]
+  },
+  "soapy_lime": {
+    "autoset": true,
+    "level": {
+      "limit_dbm": -20.0,
+      "margin_db": 20.0
+    },
+    "preset": true,
+    "record": true,
+    "response": true,
+    "run": [
+      "trace"
+    ]
+  },
+  "soapy_lime_mimo": {
+    "autoset": true,
+    "level": {
+      "limit_dbm": -20.0,
+      "margin_db": 20.0
+    },
+    "preset": true,
+    "record": true,
+    "response": true,
+    "run": [
+      "trace"
+    ]
+  },
+  "soapy_pluto": {
+    "autoset": true,
+    "level": {
+      "limit_dbm": -20.0,
+      "margin_db": 20.0
+    },
+    "preset": true,
+    "record": true,
+    "response": true,
+    "run": [
+      "trace"
+    ]
+  },
+  "soapy_rtlsdr": {
+    "autoset": true,
+    "level": {
+      "limit_dbm": -20.0,
+      "margin_db": 20.0
+    },
+    "preset": true,
+    "record": true,
+    "response": true,
+    "run": [
+      "trace"
+    ]
+  },
+  "tinysa_analyzer": {
+    "autoset": true,
+    "generator": true,
+    "preset": true,
+    "response": true,
+    "run": [
+      "spectrum"
+    ]
+  },
+  "tinysa_generator": {
+    "generator": true,
+    "preset": true
+  }
+}

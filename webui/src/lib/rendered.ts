@@ -119,13 +119,6 @@ export function drawnWhileOff(schema: SchemaJson, id: string): boolean {
   return traceStreams(schema).some((stream) => offTraceSwitches(schema, (stream.channels ?? []).filter((entry) => entry !== channel)).some((parameter) => parameter.id === id));
 }
 
-/** IQ whose center and rate cannot be set is a playback. */
-export function recordable(schema: SchemaJson | null, active: boolean): boolean {
-  const iq = (schema?.streams ?? []).some((stream) => stream.kind === "iq");
-  const fixed = ["iq.center", "iq.sample_rate"].every((tag) => (schema?.parameters ?? []).some((parameter) => parameter.tag === tag && parameter.access === "read"));
-  return active || (iq && !fixed);
-}
-
 const recorded_sample_bytes = 8;
 
 export function recordedText(schema: SchemaJson | null, values: Record<string, JsonValue>): string {

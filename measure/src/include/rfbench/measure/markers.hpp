@@ -20,6 +20,11 @@ namespace rfbench::measure {
 // Where a marker is placed.
 enum class MarkerKind : std::uint8_t { x, peak, min, next_peak, peak_left, peak_right, ndb, noise };
 
+/** Placed from an earlier marker, which `of` names. */
+constexpr bool is_relative(MarkerKind kind) {
+  return kind == MarkerKind::next_peak || kind == MarkerKind::peak_left || kind == MarkerKind::peak_right || kind == MarkerKind::ndb;
+}
+
 // One marker rule; it refers only to markers before it in the list.
 struct MarkerSpec {
   std::string id;

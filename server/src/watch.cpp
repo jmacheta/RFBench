@@ -14,6 +14,7 @@
 #include <nlohmann/json.hpp>
 
 #include "job_internal.hpp"
+#include "jobs_internal.hpp"
 #include "rfbench/transport/contract.hpp"
 
 namespace rfbench::server {
@@ -107,6 +108,14 @@ std::map<device::Id, std::string> DeviceManager::Impl::watch_modes(DeviceEntry c
   return modes;
 }
 
+namespace {
+
+template <typename Entry> nlohmann::json schema_event(Entry const &entry) {
+  return event("device.schema", {{"device", entry.id}, {"schema", device::to_json(entry.cache.schema)}, {"jobs", jobs_of(entry.cache.schema)}});
+}
+
+} // namespace
+
 void DeviceManager::Impl::push_state(DeviceEntry const &entry, SendQueue &queue) const {
   if(entry.cache.busy_until.has_value()) {
     queue.push_text(
@@ -148,7 +157,7 @@ void DeviceManager::Impl::do_watch(ClientId const &client, std::weak_ptr<Client>
       if(first) {                            // a client that watches again only changes its stream choices
         entry.stats.new_window(clock.now()); // the frame statistics start with the first watcher
         if(entry.cache.has_schema) {
-          queue->push_text(event("device.schema", {{"device", device_id}, {"schema", device::to_json(entry.cache.schema)}}));
+          queue->push_text(schema_event(entry));
           queue->push_text(run_event(entry));
           queue->push_text(values_event(entry, entry.cache.values, entry.cache.settings_sequence));
         }
@@ -231,7 +240,7 @@ void DeviceManager::Impl::on_schema(DeviceEntry &entry, device::Schema schema, d
         held->second->queue->set_streams(entry.id, defaults, true);
       }
     }
-    push_to_watchers(entry, event("device.schema", {{"device", entry.id}, {"schema", device::to_json(entry.cache.schema)}}));
+    push_to_watchers(entry, schema_event(entry));
     push_to_watchers(entry, run_event(entry));
     push_to_watchers(entry, values_event(entry, entry.cache.values, entry.cache.settings_sequence));
   }

@@ -392,10 +392,6 @@ export type ChannelArrays = ((number | string)[] | null)[];
 
 export interface MeasureHeader {
   traces: TraceEntry[]; // one per non-blank trace, in trace-number order — the frame's per-trace channels
-  trace_mode?: TraceMode; // the mirror of the lowest-numbered entry, absent when it has none
-  average_count?: number;
-  count?: number;
-  sweeps?: number;
   device_trace_mode?: string;
   markers: Readout[];
   measurement?: Measurement | null;
@@ -438,6 +434,9 @@ export function nextMarkerId(markers: MarkerSetting[]): string {
   }
   return `M${highest + 1}`;
 }
+
+/** Placed from an earlier marker, which `of` names. */
+export const isRelative = (kind: MarkerKind): boolean => kind === "next_peak" || kind === "peak_left" || kind === "peak_right" || kind === "ndb";
 
 /** A relative kind needs a marker (the newest by default) and inherits its trace and channel, so both resolve on the same one. */
 export function addMarker(markers: MarkerSetting[], kind: MarkerKind, value?: number, of = markers.at(-1)?.id): MarkerSetting[] {

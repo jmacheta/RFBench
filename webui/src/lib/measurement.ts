@@ -68,7 +68,7 @@ export interface Art {
   bands?: { from: number; to: number }[];
   lines?: { x: number }[];
   levels?: { y: number }[];
-  limits?: { from: number; to: number; y: number; y2?: number; margin?: number | null; state?: LimitState }[];
+  limits?: { from: number; to: number; y: number; y2?: number; state?: LimitState }[];
   marks?: { x: number; y: number; label: string }[];
 }
 

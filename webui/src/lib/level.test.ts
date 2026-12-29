@@ -1,7 +1,7 @@
 // Hand-computed values.
 
 import { describe, expect, it } from "vitest";
-import { flaggedLines, inputLimit, levelBadge, levelCalibratable, levelInput, levelLine, levelOffset, levelView, sharedRange, timeLeft, type LevelState } from "./level";
+import { flaggedLines, inputLimit, levelBadge, levelInput, levelLine, levelOffset, levelView, sharedRange, timeLeft, type LevelState } from "./level";
 import type { SchemaJson } from "./panel";
 
 const schema: SchemaJson = {
@@ -27,12 +27,6 @@ describe("level calibration", () => {
     expect(levelInput(null, {}).both).toBe(false);
   });
 
-  it("is offered to a receiver that reads dBFS and tunes its IQ stream", () => {
-    expect(levelCalibratable(schema)).toBe(true);
-    expect(levelCalibratable({ ...schema, parameters: schema.parameters!.map((entry) => (entry.id === "ref" ? { ...entry, unit: "dBm" } : entry)) })).toBe(false);
-    expect(levelCalibratable({ ...schema, streams: [] })).toBe(false);
-  });
-
   it("says the unit, the calibration and why not", () => {
     expect(levelLine(null, null, {})).toBe("dBFS, not calibrated");
     expect(levelLine(state(true), { parameters: [{ id: "path", tag: "iq.receiver" }, { id: "port", tag: "iq.antenna" }] } as SchemaJson, { path: "rx1", port: "lnaw" })).toBe("dBm, calibration bench (12 MHz – 800 MHz)");
@@ -49,7 +43,8 @@ describe("level calibration", () => {
   });
 
   it("limits the input, shares the range and words the flags", () => {
-    expect([inputLimit(undefined), inputLimit(-10), inputLimit(10)]).toEqual([-20, -30, -20]);
+    const job = { limit_dbm: -20, margin_db: 20 };
+    expect([inputLimit(job, undefined), inputLimit(job, -10), inputLimit(job, 10)]).toEqual([-20, -30, -20]);
     expect(sharedRange({ id: "a", ranges: [{ min: 1e5, max: 3.8e9 }] } as never, { id: "b", ranges: [{ min: 1e5, max: 8e8 }] } as never)).toEqual({ start: 1e6, stop: 8e8 });
     expect(flaggedLines([{ hz: 5e6, k_db: 1, flags: ["nonlinear"] }], [{ hz: 1e6, why: "weak" }, { hz: 2e6, why: "weak" }])).toEqual([
       "Not used at 1 MHz, 2 MHz: the tone was too weak at this input.",

@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "jobs_internal.hpp"
 #include "measure_requests_internal.hpp"
 #include "run_internal.hpp"
 #include "sweep_calls_internal.hpp"
@@ -235,32 +236,27 @@ Readable readable_of(device::Schema const &schema, device::Id const &start, std:
 /** The device's trace stream a run sweeps, or why it has none. */
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): a stream's id and a device's
 std::expected<device::Stream const *, Refusal> swept_stream(device::Schema const &schema, device::Id const &id, std::string const &device) {
-  auto const stream = std::ranges::find(schema.streams, id, &device::Stream::id);
-  if(stream == schema.streams.end() || stream->kind != device::StreamKind::trace || !stream->source.empty()) {
-    return refused("bad_request", "stream names no trace stream of " + device);
-  }
-  if(!Sweeper::of(schema)) {
+  auto const swept = swept_streams(schema);
+  if(swept.empty()) {
     return refused("unsupported", device + " has no swept spectrum with a start and a stop it can set");
   }
+  if(!std::ranges::contains(swept, id)) {
+    return refused("bad_request", "stream names no trace stream of " + device);
+  }
+  auto const stream = std::ranges::find(schema.streams, id, &device::Stream::id);
   return std::to_address(stream);
 }
 
 } // namespace
 
 void DeviceManager::Impl::add_run_streams(device::Schema &schema) {
-  if(!Sweeper::of(schema)) {
-    return;
-  }
   std::vector<device::Stream> added;
-  for(auto const &stream : schema.streams) {
-    if(stream.kind != device::StreamKind::trace || !stream.source.empty() || stream.channels.empty()) {
-      continue;
-    }
-    device::Stream result = stream;
+  for(auto const &id : swept_streams(schema)) {
+    device::Stream result = *std::ranges::find(schema.streams, id, &device::Stream::id);
     result.id += run_suffix;
     result.label = "Result";
-    result.source = stream.id;
-    result.channels = {stream.channels.front()};
+    result.source = id;
+    result.channels = {result.channels.front()};
     result.channel_labels.clear();
     added.push_back(std::move(result));
   }

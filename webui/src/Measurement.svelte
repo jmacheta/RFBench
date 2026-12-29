@@ -9,7 +9,7 @@
   import { traceStreams } from "./lib/rendered";
   import type { DeviceSession } from "./lib/session.svelte";
   import { customProfile, pickProfile, withProfile } from "./lib/run";
-  import { baseStream, runStream } from "./lib/views";
+  import { baseStream } from "./lib/views";
   import MeasureTableDialog from "./MeasureTableDialog.svelte";
   import RunControls from "./RunControls.svelte";
   import NoiseCurve from "./NoiseCurve.svelte";
@@ -85,7 +85,7 @@
   const windowKnown = $derived(frame !== null || (schema?.parameters ?? []).some((parameter) => parameter.tag === "spectrum.start"));
 
   // A stream that can run offers the profile run beside the live methods.
-  const runnable = $derived(group === "standards" && runStream(schema, stream) !== "");
+  const runnable = $derived(group === "standards" && session.jobs.run?.includes(baseStream(schema, stream)) === true);
   const plan = $derived(runnable ? session.runPlan : null);
   const custom = "run"; // no method has this id
   const standard_prefix = "standard:";

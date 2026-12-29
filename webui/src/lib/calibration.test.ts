@@ -1,14 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { assignmentProblem, calibrationChipText, detectedPorts, deviationLines, stepInstruction, stepTitle, isModule, moduleOf, requestPorts, temperatureText, vnaPorts } from "./calibration";
+import { assignmentProblem, calibrationChipText, detectedPorts, deviationLines, stepInstruction, stepTitle, isModule, moduleOf, requestPorts, temperatureText } from "./calibration";
 import type { SchemaJson } from "./panel";
 
 const parameter = (id: string, tag: string, extra = {}) => ({ id, tag, ...extra });
-const vna: SchemaJson = {
-  parameters: [
-    ...["vna.calibration", "spectrum.start", "spectrum.stop", "spectrum.points", "vna.if_bandwidth", "generator.level"].map((tag) => parameter(tag, tag)),
-    parameter("select", "vna.parameters", { choices: [{ id: "f", tag_value: "s11,s21" }, { id: "full", tag_value: "s11,s21,s12,s22" }] }),
-  ],
-} as SchemaJson;
 const module: SchemaJson = {
   parameters: [
     parameter("port[1].standard", "ecal.port_standard"),
@@ -20,14 +14,11 @@ const module: SchemaJson = {
 } as SchemaJson;
 
 describe("calibration", () => {
-  it("tells a VNA and a module by their tags", () => {
-    expect(vnaPorts(vna)).toBe(2);
-    expect(vnaPorts(module)).toBe(0);
-    expect(vnaPorts({ parameters: vna.parameters!.filter((entry) => entry.tag !== "vna.if_bandwidth") })).toBe(0);
-    expect(moduleOf(module)?.ports).toBe(2);
-    expect(moduleOf(module)?.stable?.id).toBe("temperature.stable");
-    expect(moduleOf(vna)).toBeNull();
-    expect(moduleOf(null)).toBeNull();
+  it("shows a module's parameters where the server offers one", () => {
+    expect(moduleOf(module, { ecal: { ports: 2 } })?.ports).toBe(2);
+    expect(moduleOf(module, { ecal: { ports: 2 } })?.stable?.id).toBe("temperature.stable");
+    expect(moduleOf(module, {})).toBeNull();
+    expect(moduleOf(null, { ecal: { ports: 2 } })).toBeNull();
   });
 
   it("refuses a port assigned twice and nothing assigned", () => {
@@ -77,9 +68,8 @@ describe("what the calibration dialog words", () => {
   });
 
   it("takes a module's temperature by its tag", () => {
-    const withTemperature = (tag: string) => moduleOf({ parameters: [...module.parameters!, parameter("heat", tag, { unit: "°C" })] } as SchemaJson);
+    const withTemperature = (tag: string) => moduleOf({ parameters: [...module.parameters!, parameter("heat", tag, { unit: "°C" })] } as SchemaJson, { ecal: { ports: 2 } });
     expect(withTemperature("ecal.temperature")?.temperature?.id).toBe("heat");
     expect(withTemperature("")?.temperature).toBeNull();
-    expect(moduleOf({ parameters: module.parameters!.filter((entry) => entry.tag !== "ecal.coefficients") } as SchemaJson)).toBeNull();
   });
 });

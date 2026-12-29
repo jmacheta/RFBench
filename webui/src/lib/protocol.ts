@@ -25,6 +25,7 @@ import type {
   TraceSetting,
   TransducerSetting,
 } from "./measure";
+import type { Jobs } from "./panel";
 import type { Art, Measurement, MeasurementSetting, ResultRow } from "./measurement";
 
 // Each name with the source file that uses it; null: coverage_exceptions.ts says why the UI does not.
@@ -109,6 +110,18 @@ export const protocol_events = {
   "run.status": "lib/session.svelte.ts",
 } satisfies Record<string, string | null>;
 
+export const job_keys: Record<keyof Jobs, string> = {
+  autoset: "DeviceCard.svelte",
+  preset: "DeviceCard.svelte",
+  level: "DeviceCard.svelte",
+  response: "DeviceCard.svelte",
+  generator: "LevelDialog.svelte",
+  record: "RecordControls.svelte",
+  vna: "CalibrationDialog.svelte",
+  ecal: "CalibrationDialog.svelte",
+  run: "Measurement.svelte",
+};
+
 export type Method = keyof typeof protocol_methods;
 export type ServerEvent = keyof typeof protocol_events;
 
@@ -165,7 +178,7 @@ export const measure_set_keys: Record<SettingKey, string | null> = {
   "limits.points.x": "MarkersControls.svelte",
   "limits.points.y": "MarkersControls.svelte",
   "limits.reference": "MarkersControls.svelte",
-  "limits.relative": "MarkersControls.svelte",
+  "limits.relative": "MeasureControls.svelte",
   "limits.trace_no": "MarkersControls.svelte",
   "limits.unit": "MarkersControls.svelte",
   level_offset: "DeviceCard.svelte",
@@ -269,8 +282,6 @@ type ResultKey =
 
 export const measure_result_keys: Record<ResultKey, string | null> = {
   level_offset: "lib/measure.ts",
-  average_count: "lib/measure.ts",
-  count: "TracesControls.svelte",
   deembed: "MeasureControls.svelte",
   "deembed.warnings": "MeasureControls.svelte",
   delay: "MeasureControls.svelte",
@@ -335,7 +346,6 @@ export const measure_result_keys: Record<ResultKey, string | null> = {
   "ripple.tables.passed": "MeasureControls.svelte",
   "ripple.tables.reason": "MarkersControls.svelte",
   "ripple.tables.unit": "MarkersControls.svelte",
-  sweeps: "lib/measure.ts",
   time_domain: "TimeDomainControls.svelte",
   "time_domain.channels": "TimeDomainControls.svelte",
   "time_domain.distance": "TimeDomainControls.svelte",
@@ -349,7 +359,6 @@ export const measure_result_keys: Record<ResultKey, string | null> = {
   time_gate: "VnaPlot.svelte",
   "time_gate.start": "lib/measure.ts",
   "time_gate.stop": "MeasureControls.svelte",
-  trace_mode: "lib/measure.ts",
   traces: "TracesControls.svelte",
   "traces.average_count": "lib/measure.ts",
   "traces.count": "TracesControls.svelte",
@@ -374,7 +383,6 @@ export const measure_result_keys: Record<ResultKey, string | null> = {
   "measurement.art.levels.y": "lib/measurement.ts",
   "measurement.art.limits": "lib/measurement.ts",
   "measurement.art.limits.from": "lib/measurement.ts",
-  "measurement.art.limits.margin": null,
   "measurement.art.limits.state": "lib/measurement.ts",
   "measurement.art.limits.to": "lib/measurement.ts",
   "measurement.art.limits.y": "lib/measurement.ts",
@@ -414,9 +422,7 @@ export const measure_result_keys: Record<ResultKey, string | null> = {
 export interface HelloResult {
   server: string;
   protocol: number;
-  client: string;
   run: string; // differs after every start of the server
-  plugins: string[];
 }
 
 export interface ErrorBody {
@@ -662,7 +668,7 @@ export class ProtocolClient {
       };
       this.#pending.set(id, { resolve: answered, reject });
       socket.onopen = () => {
-        socket.send(JSON.stringify({ id, method: "hello", params: { client: "webui", protocol: 2 } }));
+        socket.send(JSON.stringify({ id, method: "hello", params: { protocol: 2 } }));
       };
       // A message still queued on a socket the client has let go of changes nothing.
       socket.onmessage = (event) => {

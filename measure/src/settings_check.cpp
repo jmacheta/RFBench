@@ -37,9 +37,7 @@ std::optional<std::string> check_marker(std::vector<MarkerSpec> const &markers, 
   if((marker.kind == MarkerKind::x || marker.kind == MarkerKind::noise) && !std::isfinite(marker.x)) {
     return "marker " + marker.id + ": x is not a finite number";
   }
-  bool const relative = marker.kind == MarkerKind::next_peak || marker.kind == MarkerKind::peak_left || marker.kind == MarkerKind::peak_right ||
-                        marker.kind == MarkerKind::ndb;
-  if(relative && !earlier(markers, index, marker.of)) {
+  if(is_relative(marker.kind) && !earlier(markers, index, marker.of)) {
     return "marker " + marker.id + ": of names no earlier marker";
   }
   if(marker.kind == MarkerKind::ndb && (!std::isfinite(marker.db) || marker.db <= 0)) {
@@ -104,6 +102,31 @@ std::optional<std::string> check_time_domain(TimeDomainSpec const &spec) {
     if(!std::isfinite(gate.start) || !std::isfinite(gate.stop)) {
       return "time_domain gate start or stop is not a number";
     }
+  }
+  return std::nullopt;
+}
+
+/** The settings of the streams computed from IQ. */
+std::optional<std::string> check_computed(Settings const &settings) {
+  if(settings.spectrum.has_value() && !(settings.spectrum->rbw >= 0)) {
+    return "spectrum.rbw is not a number of at least 0";
+  }
+  if(!settings.iq_view.has_value()) {
+    return std::nullopt;
+  }
+  IqViewSpec const &view = *settings.iq_view;
+  for(auto const &[name, value] : {std::pair{"span", view.span}, std::pair{"bandwidth", view.bandwidth}, std::pair{"low_pass", view.low_pass},
+                                   std::pair{"high_pass", view.high_pass}}) {
+    if(!(value >= 0)) {
+      return std::string{"iq_view."} + name + " is not a number of at least 0";
+    }
+  }
+  if(!std::isfinite(view.offset)) {
+    return "iq_view.offset is not a number";
+  }
+  constexpr std::array<double, 3> time_constants = {0, 50e-6, 75e-6};
+  if(!std::ranges::contains(time_constants, view.deemphasis)) {
+    return "iq_view.deemphasis is not 0, 50e-6 or 75e-6";
   }
   return std::nullopt;
 }
@@ -191,6 +214,9 @@ std::optional<std::string> check(Settings const &settings, std::vector<device::I
     }
   }
   if(auto why = check_limits(settings.limits, settings.markers, channels); why.has_value()) {
+    return why;
+  }
+  if(auto why = check_computed(settings); why.has_value()) {
     return why;
   }
   return check_vna(settings, window);

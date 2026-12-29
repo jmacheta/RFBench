@@ -22,7 +22,7 @@ device::Result<std::unique_ptr<Session>> Session::connect(ServerAddress const &s
     return std::unexpected(link.error());
   }
   std::unique_ptr<Session> session{new Session(std::move(*link), server.spec, host)};
-  auto const hello = session->request("hello", {{"client", "relay"}, {"protocol", 2}}, progress, silence_limit);
+  auto const hello = session->request("hello", {{"protocol", 2}}, progress, silence_limit);
   if(!hello.has_value()) {
     return std::unexpected(hello.error());
   }

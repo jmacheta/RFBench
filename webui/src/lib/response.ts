@@ -1,7 +1,5 @@
 import { xHeader } from "./export";
-import type { SchemaJson } from "./panel";
 import type { PlotData } from "./plot";
-import { levelCalibratable } from "./level";
 
 /** `x` in Hz or dBm, `in` what the generator gave in dBm. */
 export interface ResponsePoint {
@@ -22,17 +20,6 @@ export interface ResponseResult {
 export interface ResponseReference {
   sweep: "frequency" | "level";
   points: ResponsePoint[];
-}
-
-/** A spectrum whose center can be set; a network analyzer has its own source. */
-export function hears(schema: SchemaJson | null): boolean {
-  const settable = (tag: string): boolean => (schema?.parameters ?? []).some((parameter) => parameter.tag === tag && parameter.access !== "read");
-  const swept =
-    settable("spectrum.center") &&
-    settable("spectrum.span") &&
-    (schema?.streams ?? []).some((stream) => (stream.kind ?? "trace") === "trace" && stream.source === undefined) &&
-    !(schema?.parameters ?? []).some((parameter) => parameter.tag === "vna.parameters");
-  return swept || levelCalibratable(schema);
 }
 
 const gain = (point: ResponsePoint): number => point.out - point.in;

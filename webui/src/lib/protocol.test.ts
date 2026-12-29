@@ -100,7 +100,7 @@ async function connectedClient(): Promise<{ client: ProtocolClient; socket: Fake
   const client = new ProtocolClient("ws://test/ws", () => socket);
   const hello = client.connect();
   socket.open();
-  socket.answer(1, { server: "rfbench 0.0.1", protocol: 2, client: "c1", plugins: ["sim"] });
+  socket.answer(1, { server: "rfbench 0.0.1", protocol: 2, run: "r1" });
   await hello;
   return { client, socket };
 }
@@ -157,9 +157,9 @@ describe("ProtocolClient", () => {
     const hello = client.connect();
     socket.open();
     expect(socket.sent).toHaveLength(1);
-    expect(JSON.parse(socket.sent[0])).toEqual({ id: 1, method: "hello", params: { client: "webui", protocol: 2 } });
-    socket.answer(1, { server: "rfbench 0.0.1", protocol: 2, client: "c1", plugins: ["sim"] });
-    expect(await hello).toEqual({ server: "rfbench 0.0.1", protocol: 2, client: "c1", plugins: ["sim"] });
+    expect(JSON.parse(socket.sent[0])).toEqual({ id: 1, method: "hello", params: { protocol: 2 } });
+    socket.answer(1, { server: "rfbench 0.0.1", protocol: 2, run: "r1" });
+    expect(await hello).toEqual({ server: "rfbench 0.0.1", protocol: 2, run: "r1" });
     client.close();
   });
 

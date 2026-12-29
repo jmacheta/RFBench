@@ -1,5 +1,5 @@
 import { numberText, formatQuantity } from "./format";
-import type { SchemaJson, SchemaParameter } from "./panel";
+import type { Jobs, SchemaJson, SchemaParameter } from "./panel";
 import type { JsonValue } from "./panel";
 
 /** `auto`, `unused` or a module port number */
@@ -14,30 +14,13 @@ export interface ModuleSchema {
 
 const tagged = (schema: SchemaJson, tag: string): SchemaParameter | undefined => (schema.parameters ?? []).find((parameter) => parameter.tag === tag);
 
-export function moduleOf(schema: SchemaJson | null): ModuleSchema | null {
-  if (schema === null) {
+/** The parameters the dialog shows of a module; null for a device that is none. */
+export function moduleOf(schema: SchemaJson | null, jobs: Jobs): ModuleSchema | null {
+  const set = schema === null ? undefined : tagged(schema, "ecal.coefficient_set");
+  if (schema === null || jobs.ecal === undefined || set === undefined) {
     return null;
   }
-  const ports = (schema.parameters ?? []).filter((parameter) => parameter.tag === "ecal.port_standard").length;
-  const set = tagged(schema, "ecal.coefficient_set");
-  if (ports === 0 || set === undefined || tagged(schema, "ecal.coefficients") === undefined) {
-    return null;
-  }
-  return { ports, set, stable: tagged(schema, "ecal.stable") ?? null, temperature: tagged(schema, "ecal.temperature") ?? null };
-}
-
-/** The highest port its S-parameter selections name; 0 when it is no VNA the server can calibrate. */
-export function vnaPorts(schema: SchemaJson | null): number {
-  if (schema === null || ["vna.calibration", "spectrum.start", "spectrum.stop", "spectrum.points", "vna.if_bandwidth", "generator.level"].some((tag) => tagged(schema, tag) === undefined)) {
-    return 0;
-  }
-  let ports = 0;
-  for (const choice of tagged(schema, "vna.parameters")?.choices ?? []) {
-    for (const [, receiving, driven] of (choice.tag_value ?? "").matchAll(/s(\d)(\d)/g)) {
-      ports = Math.max(ports, Number(receiving), Number(driven));
-    }
-  }
-  return ports;
+  return { ports: jobs.ecal.ports, set, stable: tagged(schema, "ecal.stable") ?? null, temperature: tagged(schema, "ecal.temperature") ?? null };
 }
 
 export function assignmentProblem(choices: PortChoice[]): string | null {
