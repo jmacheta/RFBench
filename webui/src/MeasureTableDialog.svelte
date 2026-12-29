@@ -12,6 +12,7 @@
     levelUnit,
     serverError = null,
     transposed = false,
+    files = true,
     onchange,
   }: {
     table: Field;
@@ -21,6 +22,7 @@
     levelUnit: string;
     serverError?: string | null;
     transposed?: boolean; // a row stands as a column: for tables with many columns
+    files?: boolean; // import and export of the rows
     onchange: (rows: TableRow[]) => void;
   } = $props();
 
@@ -47,8 +49,9 @@
 
   function text(row: TableRow, column: Field): string {
     const value = row[column.id];
-    if (column.kind === "text") {
-      return String(value ?? "");
+    // Words in a number's place: a value the profile takes from the channel width or an input.
+    if (typeof value === "string") {
+      return value;
     }
     if (typeof value !== "number") {
       return "";
@@ -110,6 +113,9 @@
       {#each column.options ?? [] as option (option.value)}
         <option value={option.value}>{option.label}</option>
       {/each}
+      {#if row[column.id] !== undefined && !column.options?.some((option) => option.value === row[column.id])}
+        <option value={row[column.id]}>{row[column.id]}</option>
+      {/if}
     </select>
   {:else}
     <input type="text" inputmode={column.kind === "text" ? "text" : "decimal"} aria-label={label(index, column)} value={text(row, column)} onchange={(event) => commit(index, column, event.currentTarget)} />
@@ -169,10 +175,12 @@
   {/if}
   <div class="bar">
     <button disabled={full} onclick={() => put([...rows, nextRow(table, rows, span)])}>+ Add {one}</button>
-    <button onclick={() => fileInput?.click()}>Import</button>
-    <button onclick={() => download("json")}>Export JSON</button>
-    <button onclick={() => download("csv")}>Export CSV</button>
-    <input bind:this={fileInput} type="file" accept=".json,.csv" aria-label="Table file" hidden onchange={(event) => void importRows(event.currentTarget)} />
+    {#if files}
+      <button onclick={() => fileInput?.click()}>Import</button>
+      <button onclick={() => download("json")}>Export JSON</button>
+      <button onclick={() => download("csv")}>Export CSV</button>
+      <input bind:this={fileInput} type="file" accept=".json,.csv" aria-label="Table file" hidden onchange={(event) => void importRows(event.currentTarget)} />
+    {/if}
     <span class="spacer"></span>
     <button onclick={() => dialog?.close()}>Close</button>
   </div>

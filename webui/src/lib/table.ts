@@ -1,4 +1,4 @@
-/** Import and export of a table dialog's rows. */
+/** Import and export of a measurement's table. */
 
 import type { Field, TableRow } from "./measurement";
 
@@ -6,8 +6,7 @@ const ids = (table: Field): string[] => (table.columns ?? []).map((column) => co
 
 export function tableText(table: Field, rows: TableRow[], format: "json" | "csv"): string {
   if (format === "json") {
-    // A row may hold more than its columns, e.g. the id of a profile's step.
-    return JSON.stringify(rows, [...ids(table)], 2) + "\n";
+    return JSON.stringify(rows, null, 2) + "\n";
   }
   return [ids(table).join(","), ...rows.map((row) => ids(table).map((id) => row[id] ?? "").join(","))].join("\n") + "\n";
 }
@@ -44,9 +43,6 @@ export function parseTable(table: Field, text: string): TableRow[] | string {
         const value = row[column.id];
         if (value === undefined) {
           return column.optional !== true && column.kind !== "choice" && column.default === undefined;
-        }
-        if (column.kind === "text") {
-          return typeof value !== "string";
         }
         return column.kind === "choice" ? !column.options?.some((option) => option.value === value) : !Number.isFinite(value);
       })

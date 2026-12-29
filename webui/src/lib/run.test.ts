@@ -8,7 +8,6 @@ import {
   continueSteps,
   headline,
   limitRows,
-  limit_table,
   parseProfile,
   plannedRun,
   profileText,
@@ -26,13 +25,12 @@ import {
   stepRows,
   stepSpan,
   stepText,
-  step_table,
   verdictText,
   type Profile,
+  type ProfileStep,
   type RunPlan,
   type RunStatus,
 } from "./run";
-import { parseTable, tableText } from "./table";
 
 const runs = statusFixture.map((event) => event.run as unknown as RunStatus);
 const [starting, running, stopped, failing, partial, broken] = runs;
@@ -54,22 +52,22 @@ describe("the strip", () => {
   });
 
   it("says a step's state by word, with its margin", () => {
-    expect(running.steps.map((step) => stepText(step, running.unit))).toEqual([
+    expect(running.steps.map((step) => stepText(running, step))).toEqual([
       { text: "−40.0 dBm", tone: "done" },
       { text: "PASS 16.00 dB", tone: "pass" },
       { text: "PASS 31.20 dB", tone: "pass" },
       { text: "sweep 4/10", tone: "run" },
       { text: "waiting", tone: "wait" },
     ]);
-    expect(stepText(failing.steps[3], "dBm")).toEqual({ text: "FAIL −7.98 dB", tone: "fail" });
-    expect(stepText(partial.steps[3], "dBm")).toEqual({ text: "off", tone: "wait" });
-    expect(stepText(partial.steps[4], "dBm")).toEqual({ text: "measured", tone: "done" });
+    expect(stepText(failing, failing.steps[3])).toEqual({ text: "FAIL −7.98 dB", tone: "fail" });
+    expect(stepText(partial, partial.steps[3])).toEqual({ text: "off", tone: "wait" });
+    expect(stepText(partial, partial.steps[4])).toEqual({ text: "measured", tone: "done" });
     expect(stepProgress(running.steps[3])).toBe(0.4);
     expect(stepProgress(running.steps[1])).toBe(0);
   });
 
   it("never writes NaN, undefined or a negative zero", () => {
-    const said = JSON.stringify(runs.map((run) => [headline(run), verdictText(run), run.steps.map((step) => stepText({ ...step, margin: -0.001 }, run.unit)), runCsv(run, "sim", "now")]));
+    const said = JSON.stringify(runs.map((run) => [headline(run), verdictText(run), run.steps.map((step) => stepText(run, { ...step, margin: -0.001 })), runCsv(run, "sim", "now")]));
     expect(said).not.toMatch(/NaN|undefined|−0\.00|null/);
   });
 
@@ -124,16 +122,35 @@ describe("the result plot", () => {
 });
 
 describe("the profile", () => {
-  it("comes back from the rows of its tables, also through a file", () => {
+  it("comes back from the rows of its tables", () => {
     expect(bare(rowSteps(stepRows(profile.steps)))).toEqual(bare(profile.steps));
     expect(bare(rowLimits(limitRows(profile.limits)))).toEqual(bare(profile.limits));
-    for (const format of ["json", "csv"] as const) {
-      const steps = parseTable(step_table, tableText(step_table, stepRows(profile.steps), format));
-      const limits = parseTable(limit_table, tableText(limit_table, limitRows(profile.limits), format));
-      // The file has no ids: they are given again.
-      expect(bare(rowSteps(steps as never).map(({ id: _id, ...step }) => step))).toEqual(bare(profile.steps.map(({ id: _id, ...step }) => step)));
-      expect(bare(rowLimits(limits as never))).toEqual(bare(profile.limits));
-    }
+  });
+
+  const steps: ProfileStep[] = [
+    { id: "low", action: "sweep", start: { input: "band_start" }, stop: { widths: 10, at_least: 500e3 }, from: "carrier", exclude: { from: "carrier", widths: 2.5 }, conditions: { rbw: { widths: 0.02, at_least: 100 }, trace_mode: { input: "trace" }, on_above: -26 } } as ProfileStep,
+    { id: "obw", action: "obw", start: 0, stop: { widths: 1 }, from: "carrier", percent: 99, inside: "width", conditions: {} } as ProfileStep,
+    { id: "final", action: "remeasure", within: 6, conditions: { zero_span: true, on_above: -26 } },
+  ];
+  const limits = [{ start: 0, stop: { widths: 1 }, level: -13, unit: "dBm", bandwidth: { widths: 0.7 }, or_dbc: -70 } as unknown as Profile["limits"][number]];
+
+  it("keeps what a table does not show, and says in words what is no number", () => {
+    const rows = stepRows(steps);
+    expect([rows[0].start, rows[0].stop_widths, rows[0].stop, rows[0].rbw, rows[0].trace_mode]).toEqual(["input band_start", 10, 500e3, "0.02 × width, ≥ 100 Hz", "input trace"]);
+    expect(limitRows(limits)[0].bandwidth).toBe("0.7 × width");
+    expect(bare(rowSteps(rows))).toEqual(bare(steps));
+    expect(rowLimits(limitRows(limits))).toEqual(limits);
+    // An edit changes its own field alone.
+    expect(rowSteps([{ ...rows[0], rbw: 1000 }])[0]).toEqual({ ...steps[0], conditions: { ...steps[0].conditions, rbw: 1000 } });
+    expect(rowLimits([{ ...limitRows(limits)[0], level: -36 }])[0]).toEqual({ ...limits[0], level: -36 });
+  });
+
+  it("names a planned step from any edge, and an occupied bandwidth by its width", () => {
+    const planned = plannedRun({ profile: { ...profile, steps }, inputs: {}, off: [] });
+    expect(planned.steps.map((step) => step.name)).toEqual(["input band_start–10 × width, ≥ 500 kHz", "Occupied bandwidth", "Remeasure"]);
+    const measured = { ...planned.steps[1], state: "measured" as const, value: 12.5e3 };
+    expect(stepText(planned, measured).text).toBe("12.5 kHz");
+    expect(stepText(planned, { ...measured, passed: false, margin: -3 }).text).toBe("FAIL 12.5 kHz");
   });
 
   it("gives a copied step an id of its own", () => {

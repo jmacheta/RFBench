@@ -1,8 +1,8 @@
 <script lang="ts">
   import { downloadBlob } from "./lib/download";
-  import { errorMessage, formatSI, numberText, parseQuantity } from "./lib/format";
+  import { errorMessage, formatSI, parseQuantity } from "./lib/format";
   import type { Span, TableRow } from "./lib/measurement";
-  import { continueSteps, limitRows, limit_table, parseProfile, profileText, rowLimits, rowSteps, startParams, stepRows, step_table, underWay, type RunPlan } from "./lib/run";
+  import { continueSteps, hzText, limitRows, limit_table, parseProfile, profileText, rowLimits, rowSteps, startParams, stepRows, step_table, underWay, type RunPlan } from "./lib/run";
   import type { DeviceSession } from "./lib/session.svelte";
   import MeasureTableDialog from "./MeasureTableDialog.svelte";
   import RunResult from "./RunResult.svelte";
@@ -54,7 +54,7 @@
     input.value = parts.mantissa;
   }
 
-  function setInput(id: string, value: number | undefined): void {
+  function setInput(id: string, value: number | string | undefined): void {
     const inputs = { ...plan.inputs };
     if (value === undefined) {
       delete inputs[id];
@@ -64,7 +64,8 @@
     set({ inputs });
   }
 
-  const placeholder = (value: unknown): string => (typeof value === "number" ? numberText(value) : "");
+  const numberOf = (value: number | string | undefined): number | undefined => (typeof value === "number" ? value : undefined);
+  const hint = (value: unknown): string => (typeof value === "number" ? hzText(value) : "");
 
   async function load(input: HTMLInputElement): Promise<void> {
     const file = input.files?.[0];
@@ -87,8 +88,18 @@
 {/snippet}
 
 <div class="pgrid">
+  <!-- Step 5: the Standard, Version and Test selects go here. -->
   {#each plan.profile.inputs as field (field.id)}
-    {@render box(field.id, field.label, plan.inputs[field.id], placeholder(field.default), (value) => setInput(field.id, value))}
+    {#if field.kind === "choice"}
+      <div class="lab"><label for={`run-${session.deviceId}-${field.id}`}>{field.label}</label></div>
+      <select class="box wide" id={`run-${session.deviceId}-${field.id}`} aria-label={`${field.label} of the run`} disabled={busy} value={plan.inputs[field.id] ?? field.default} onchange={(event) => setInput(field.id, event.currentTarget.value)}>
+        {#each field.options ?? [] as option (option.value)}
+          <option value={option.value}>{option.label}</option>
+        {/each}
+      </select>
+    {:else}
+      {@render box(field.id, field.label, numberOf(plan.inputs[field.id]), hint(field.default), (value) => setInput(field.id, value))}
+    {/if}
   {/each}
   {@render box("from", "From", plan.start, "all", (value) => set({ start: value }))}
   {@render box("to", "To", plan.stop, "all", (value) => set({ stop: value }))}
@@ -115,8 +126,8 @@
 {#if run !== null}
   <RunResult {run} device={session.deviceName} />
 {/if}
-<MeasureTableDialog bind:this={steps} table={step_table} rows={stepRows(plan.profile.steps)} {span} xUnit="Hz" {levelUnit} transposed onchange={(rows: TableRow[]) => set({ profile: { ...plan.profile, steps: rowSteps(rows) } })} />
-<MeasureTableDialog bind:this={limits} table={limit_table} rows={limitRows(plan.profile.limits)} {span} xUnit="Hz" {levelUnit} transposed onchange={(rows: TableRow[]) => set({ profile: { ...plan.profile, limits: rowLimits(rows) } })} />
+<MeasureTableDialog bind:this={steps} table={step_table} rows={stepRows(plan.profile.steps)} {span} xUnit="Hz" {levelUnit} transposed files={false} onchange={(rows: TableRow[]) => set({ profile: { ...plan.profile, steps: rowSteps(rows) } })} />
+<MeasureTableDialog bind:this={limits} table={limit_table} rows={limitRows(plan.profile.limits)} {span} xUnit="Hz" {levelUnit} transposed files={false} onchange={(rows: TableRow[]) => set({ profile: { ...plan.profile, limits: rowLimits(rows) } })} />
 
 <style>
   .buttons {

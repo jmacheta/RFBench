@@ -21,7 +21,7 @@
       <tr><th scope="col">Frequency</th><th scope="col">{run.unit}</th><th scope="col">Margin dB</th><th scope="col"><span class="sr-only">Stage</span></th></tr>
     </thead>
     {#each run.steps as step (step.id)}
-      {@const said = stepText(step, run.unit)}
+      {@const said = stepText(run, step)}
       <tbody>
         <tr class="step" data-testid="run-step">
           <th scope="rowgroup" title={step.name}>{step.name}</th>

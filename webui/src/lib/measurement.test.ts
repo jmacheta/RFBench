@@ -221,7 +221,8 @@ it("names no measurement outside the tests", () => {
   expect(sources.length).toBeGreaterThan(50);
   const names = new RegExp(`["'\`](${methods.map((entry) => entry.id).filter((id) => !views.some((view) => view.id === id)).join("|")})["'\`]`, "g");
   // The demodulation of the same name.
-  const other = ["lib/iq.ts: am", "lib/measure.ts: am"];
+  // lib/run.ts: the action of a profile step of the same name.
+  const other = ["lib/iq.ts: am", "lib/measure.ts: am", "lib/run.ts: obw"];
   const found = sources.flatMap((file) => [...readFileSync(new URL(file, root), "utf8").matchAll(names)].map((match) => `${file}: ${match[1]}`).filter((hit) => !other.includes(hit)));
   expect(found).toEqual([]);
 });

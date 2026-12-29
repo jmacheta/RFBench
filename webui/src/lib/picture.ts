@@ -247,7 +247,7 @@ function runTable(run: RunStatus): Table {
     head: ["Step / frequency", run.unit, "Margin dB", "State"],
     right: [false, true, true, false],
     rows: run.steps.flatMap((step) => [
-      [cell(step.name, true), cell(""), cell(step.margin === null ? "" : levelNumber(step.margin, "dB")), step.passed === null ? cell(stepText(step, run.unit).text) : verdictCell(step.passed)],
+      [cell(step.name, true), cell(""), cell(step.margin === null ? "" : levelNumber(step.margin, "dB")), step.passed === null ? cell(stepText(run, step).text) : verdictCell(step.passed)],
       ...run.emissions
         .filter((emission) => emission.step === step.id)
         .map((emission) => {

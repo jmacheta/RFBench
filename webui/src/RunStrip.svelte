@@ -86,7 +86,7 @@
     <ol class="steps" bind:this={list}>
       {#each run.steps as step (step.id)}
         {@const skipped = off.includes(step.id) && !busy}
-        {@const said = skipped && step.state !== "measured" ? { text: "off", tone: "wait" } : stepText(step, run.unit)}
+        {@const said = skipped && step.state !== "measured" ? { text: "off", tone: "wait" } : stepText(run, step)}
         <li>
           <button
             class="step {said.tone}"

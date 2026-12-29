@@ -8,13 +8,13 @@ import { trace_modes } from "./measure";
 import type { PlotPoint } from "./plot";
 import type { DecodedFrame } from "./protocol";
 
-/** A number in Hz, or channel widths not less than `at_least` Hz. */
-export type Edge = number | { widths: number; at_least?: number };
+/** A number in Hz, channel widths not less than `at_least` Hz, or the value of an input. */
+export type Edge = number | { widths: number; at_least?: number } | { input: string };
 
 export interface ProfileStep {
   id: string;
   name?: string;
-  action: "power" | "sweep" | "remeasure";
+  action: "power" | "sweep" | "remeasure" | "obw";
   start?: Edge;
   stop?: Edge;
   from?: string;
@@ -30,7 +30,7 @@ export interface ProfileLimit {
   level: number;
   level_stop?: number;
   unit: string;
-  bandwidth?: number;
+  bandwidth?: Edge;
   source?: string;
 }
 
@@ -81,7 +81,7 @@ export interface RunStatus {
   state: "planned" | "running" | "stopping" | "stopped" | "done" | "failed"; // "planned": chosen on this page, not started
   title: string;
   profile: Profile;
-  inputs: Record<string, number>;
+  inputs: Record<string, number | string>;
   passed: boolean | null;
   judged: number;
   total: number;
@@ -97,7 +97,7 @@ export interface RunStatus {
 /** What this page has chosen for the next start. */
 export interface RunPlan {
   profile: Profile;
-  inputs: Record<string, number>;
+  inputs: Record<string, number | string>;
   start?: number;
   stop?: number;
   off: string[]; // ids of the steps not to measure
@@ -138,7 +138,7 @@ export function headline(run: RunStatus): string {
 
 export type Tone = "pass" | "fail" | "run" | "wait" | "done";
 
-export function stepText(step: RunStep, unit: string): { text: string; tone: Tone } {
+export function stepText(run: RunStatus, step: RunStep): { text: string; tone: Tone } {
   if (step.state === "off" || step.state === "waiting") {
     return { text: step.state, tone: "wait" };
   }
@@ -148,11 +148,14 @@ export function stepText(step: RunStep, unit: string): { text: string; tone: Ton
   if (step.state === "running") {
     return { text: step.sweeps > 0 ? `sweep ${step.sweep}/${step.sweeps}` : "running", tone: "run" };
   }
+  // An occupied bandwidth says its width, not a margin.
+  const obw = run.profile.steps.find((own) => own.id === step.id)?.action === "obw";
+  const value = step.value === undefined ? "" : obw ? hzText(step.value) : levelText(step.value, run.unit);
   if (step.passed !== null) {
-    const margin = step.margin === null ? "" : ` ${levelText(step.margin, "dB")}`;
-    return { text: `${step.passed ? "PASS" : "FAIL"}${margin}`, tone: step.passed ? "pass" : "fail" };
+    const said = obw ? value : step.margin === null ? "" : levelText(step.margin, "dB");
+    return { text: [step.passed ? "PASS" : "FAIL", said].filter((part) => part !== "").join(" "), tone: step.passed ? "pass" : "fail" };
   }
-  return { text: step.value === undefined ? "measured" : levelText(step.value, unit), tone: "done" };
+  return { text: value || "measured", tone: "done" };
 }
 
 export const stepProgress = (step: RunStep): number => (step.state === "running" && step.sweeps > 0 ? step.sweep / step.sweeps : 0);
@@ -270,7 +273,7 @@ export const emissionText = (emission: Emission, unit: string): { x: string; lev
 
 /** What the strip shows before a start: the plan's steps, waiting or off. */
 export function plannedRun(plan: RunPlan): RunStatus {
-  const edge = (value: Edge | undefined): string => (value === undefined ? "" : typeof value === "number" ? hzText(value) : `${value.widths} widths`);
+  const edge = (value: Edge | undefined): string => (value === undefined ? "" : typeof value === "number" ? hzText(value) : valueWords(value));
   /** "88–108 MHz": a unit both ends share is said once. */
   const range = (from: string, to: string): string => {
     const [number, unit] = from.split(" ");
@@ -306,7 +309,7 @@ export function plannedRun(plan: RunPlan): RunStatus {
   };
 }
 
-export const action_labels = { power: "Channel power", sweep: "Sweep", remeasure: "Remeasure" };
+export const action_labels = { power: "Channel power", sweep: "Sweep", remeasure: "Remeasure", obw: "Occupied bandwidth" };
 
 /** The next start's steps; undefined for all. */
 export function chosenSteps(plan: RunPlan): string[] | undefined {
@@ -381,20 +384,64 @@ export const limit_table: Field = field("limits", "Limits", "table", "", {
 });
 
 const condition_ids = ["rbw", "vbw_ratio", "detector", "trace_mode", "sweeps", "sweep_time", "attenuation", "ref_level", "zero_span"];
+const step_keys = ["id", "name", "action", "from", "start", "stop", "within", "source", "conditions"];
+const limit_keys = ["from", "start", "stop", "level", "level_stop", "unit", "bandwidth", "source"];
 
-/** `{widths, at_least}` as two columns; `at_least` stands in the column of the edge itself. */
-function edgeCells(side: "start" | "stop", edge: Edge | undefined): TableRow {
-  if (edge === undefined) {
-    return {};
+/** A value that is not plain, as a cell or a name shows it. */
+export function valueWords(value: unknown): string {
+  const held = value as { widths?: number; at_least?: number; input?: string };
+  if (held.input !== undefined) {
+    return `input ${held.input}`;
   }
-  if (typeof edge === "number") {
-    return { [side]: edge };
+  if (held.widths !== undefined) {
+    return `${numberText(held.widths)} × width${held.at_least === undefined ? "" : `, ≥ ${hzText(held.at_least)}`}`;
   }
-  return { [`${side}_widths`]: edge.widths, ...(edge.at_least === undefined ? {} : { [side]: edge.at_least }) };
+  return JSON.stringify(value);
 }
 
-function cellEdge(side: "start" | "stop", row: TableRow): { [key: string]: Edge } {
-  const value = row[side] as number | undefined;
+/** What a row does not show, or shows in words only: it goes back into the profile as it was. */
+interface Kept {
+  other: Record<string, unknown>;
+  conditions: Record<string, unknown>;
+  words: Record<string, unknown>; // by column
+}
+
+const keptOf = (row: TableRow): Kept => (row.kept === undefined ? { other: {}, conditions: {}, words: {} } : (JSON.parse(String(row.kept)) as Kept));
+
+/** Without what is empty. */
+const given = (entries: [string, unknown][]): Record<string, unknown> => Object.fromEntries(entries.filter(([, value]) => value !== undefined && value !== null && value !== ""));
+
+const without = (object: object, keys: string[]): Record<string, unknown> => Object.fromEntries(Object.entries(object).filter(([key]) => !keys.includes(key)));
+
+/** `{widths, at_least}` of an edge stands in two columns, `at_least` in that of the edge itself. */
+function edgeCells(side: "start" | "stop", edge: Edge | undefined): Record<string, unknown> {
+  if (typeof edge !== "object" || !("widths" in edge)) {
+    return { [side]: edge };
+  }
+  return { [`${side}_widths`]: edge.widths, [side]: edge.at_least };
+}
+
+/** The cells of `flat`; a value that is no number or text is kept and shown in words. */
+function toRow(flat: Record<string, unknown>, other: Record<string, unknown>, conditions: Record<string, unknown> = {}): TableRow {
+  const kept: Kept = { other, conditions, words: {} };
+  const cells = Object.entries(given(Object.entries(flat))).map(([key, value]) => {
+    if (typeof value !== "object") {
+      return [key, value as number | string];
+    }
+    kept.words[key] = value;
+    return [key, valueWords(value)];
+  });
+  return { ...(Object.fromEntries(cells) as TableRow), kept: JSON.stringify(kept) };
+}
+
+/** The value of a cell; the kept one while the cell still shows its words. */
+function cellValue(row: TableRow, key: string): unknown {
+  const original = keptOf(row).words[key];
+  return original !== undefined && row[key] === valueWords(original) ? original : row[key];
+}
+
+function cellEdge(side: "start" | "stop", row: TableRow): { [key: string]: unknown } {
+  const value = cellValue(row, side);
   const widths = row[`${side}_widths`] as number | undefined;
   if (widths !== undefined) {
     return { [side]: { widths, ...(value === undefined ? {} : { at_least: value }) } };
@@ -402,23 +449,18 @@ function cellEdge(side: "start" | "stop", row: TableRow): { [key: string]: Edge 
   return value === undefined ? {} : { [side]: value };
 }
 
-/** Without what is empty. */
-const given = (entries: [string, unknown][]): Record<string, unknown> => Object.fromEntries(entries.filter(([, value]) => value !== undefined && value !== null && value !== ""));
-
 export function stepRows(steps: ProfileStep[]): TableRow[] {
   return steps.map((step) => {
     const conditions = given(Object.entries(step.conditions ?? {}));
-    if (conditions.zero_span !== undefined) {
-      conditions.zero_span = conditions.zero_span === true ? "yes" : "";
+    const shown = Object.fromEntries(condition_ids.map((key) => [key, conditions[key]]));
+    if (typeof shown.zero_span === "boolean") {
+      shown.zero_span = shown.zero_span ? "yes" : "";
     }
-    return {
-      ...(given([["id", step.id], ["name", step.name], ["within", step.within], ["source", step.source]]) as TableRow),
-      action: step.action,
-      from: step.from ?? "",
-      ...edgeCells("start", step.start),
-      ...edgeCells("stop", step.stop),
-      ...(conditions as TableRow),
-    };
+    return toRow(
+      { id: step.id, name: step.name, action: step.action, from: step.from, within: step.within, source: step.source, ...edgeCells("start", step.start), ...edgeCells("stop", step.stop), ...shown },
+      without(step, step_keys),
+      without(conditions, condition_ids),
+    );
   });
 }
 
@@ -432,27 +474,35 @@ export function rowSteps(rows: TableRow[]): ProfileStep[] {
     }
     used.add(id);
     const action = (row.action ?? "sweep") as ProfileStep["action"];
-    const conditions = given(condition_ids.map((key) => [key, key === "zero_span" ? (row[key] === "yes" ? true : undefined) : row[key]]));
+    const kept = keptOf(row);
+    const conditions = given(condition_ids.map((key) => [key, key === "zero_span" && row[key] === "yes" ? true : cellValue(row, key)]));
     return {
-      ...(given([["id", id], ["name", row.name], ["source", row.source]]) as { id: string }),
+      ...kept.other,
+      ...(given([["id", id], ["name", row.name], ["source", row.source], ["from", row.from]]) as { id: string }),
       action,
-      ...(action === "remeasure" ? { within: (row.within ?? 0) as number } : { ...cellEdge("start", row), ...cellEdge("stop", row), from: String(row.from || "zero") }),
-      conditions,
+      ...(action === "remeasure" ? { within: (row.within ?? 0) as number } : { ...cellEdge("start", row), ...cellEdge("stop", row) }),
+      conditions: { ...kept.conditions, ...conditions },
     };
   });
 }
 
 export function limitRows(limits: ProfileLimit[]): TableRow[] {
-  return limits.map(({ start, stop, ...rest }) => ({ ...(given(Object.entries(rest)) as TableRow), ...edgeCells("start", start), ...edgeCells("stop", stop) }));
+  return limits.map((limit) =>
+    toRow(
+      { from: limit.from, level: limit.level, level_stop: limit.level_stop, unit: limit.unit, bandwidth: limit.bandwidth, source: limit.source, ...edgeCells("start", limit.start), ...edgeCells("stop", limit.stop) },
+      without(limit, limit_keys),
+    ),
+  );
 }
 
 export function rowLimits(rows: TableRow[]): ProfileLimit[] {
   return rows.map((row) => ({
-    ...(given(["from", "level", "level_stop", "unit", "bandwidth", "source"].map((key) => [key, row[key]])) as unknown as ProfileLimit),
+    ...keptOf(row).other,
+    ...given(["from", "level", "level_stop", "bandwidth", "source"].map((key) => [key, cellValue(row, key)])),
     unit: String(row.unit ?? "dBm"),
     ...cellEdge("start", row),
     ...cellEdge("stop", row),
-  }) as ProfileLimit);
+  }) as unknown as ProfileLimit);
 }
 
 const input = (id: string, label: string): Field => ({ id, label, kind: "number", unit: "hz", optional: true });
