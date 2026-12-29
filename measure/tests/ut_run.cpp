@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -205,6 +206,24 @@ TEST(RunJudge, EmissionsArePeaksNearTheirLimitTheSmallestMarginFirst) {
   EXPECT_EQ(found[0].margin, -10);
   EXPECT_EQ(found[1].x, 20e3);
   EXPECT_EQ(noise_margin(judge_trace(trace, judge)), 30);
+}
+
+TEST(RunJudge, NoiseChangesNeitherTheVerdictNorWhatIsListed) {
+  std::mt19937 rng{1};
+  std::exponential_distribution<double> power{1.0};
+  auto const judge = rules({.limit = flat(0, 100e3, -60)});
+  for(int frame = 0; frame < 200; ++frame) {
+    auto trace = noise(-90);
+    for(double &level : trace.level) {
+      level += 10 * std::log10(power(rng)); // at most some 9 dB over the mean
+    }
+    trace.level[200] = -63;
+    auto const judged = judge_trace(trace, judge);
+    auto const found = emissions_of(judged, judge, 6, 6);
+    ASSERT_EQ(found.size(), 1U) << frame;
+    ASSERT_EQ(found.front().x, 20e3) << frame;
+    ASSERT_EQ(found.front().margin, 3) << frame;
+  }
 }
 
 TEST(RunJudge, TheSweepsOfAStepAreHeldOrAveraged) {
