@@ -14,6 +14,7 @@
 #include <variant>
 #include <vector>
 
+#include "calibration_internal.hpp"
 #include "measure_requests_internal.hpp"
 #include "rfbench/device/helpers.hpp"
 #include "rfbench/measure/levels.hpp"
@@ -133,8 +134,7 @@ Values start_values(device::Schema const &schema, Sweeper const &sweeper) {
 
 class DeviceManager::Impl::AutosetSequence : private DeviceManager::Impl::SweepCalls {
 public:
-  AutosetSequence(DeviceManager::Impl &manager, std::shared_ptr<CalibrationRun> run, Entry entry, Sweeper sweeper, device::Schema schema,
-                  std::string stream)
+  AutosetSequence(DeviceManager::Impl &manager, std::shared_ptr<Job> run, Entry entry, Sweeper sweeper, device::Schema schema, std::string stream)
       : SweepCalls(manager, std::move(run), std::move(entry), std::move(sweeper)), schema(std::move(schema)), stream_id(std::move(stream)) {}
 
   void operator()() {
@@ -445,16 +445,16 @@ Answer DeviceManager::Impl::autoset_start(ClientId const &client, std::shared_pt
   auto sweeper = Sweeper::of(schema);
   auto const stream =
       std::ranges::find_if(schema.streams, [](device::Stream const &one) { return one.kind == device::StreamKind::trace && one.source.empty(); });
-  if(!sweeper || stream == schema.streams.end() || device::find_tagged(schema.parameters, "vna.parameters") != nullptr) {
+  if(!sweeper || stream == schema.streams.end()) {
     return refused("unsupported", entry->id + " has no swept spectrum with a start and a stop it can set");
   }
-  auto run = new_run(client, entry);
+  auto run = new_job(client, entry);
   run->kind = "auto set";
   {
     device::Lock const lock{run->mutex};
     run->stream = stream->id;
   }
-  calibrations.emplace_back(run, std::jthread{AutosetSequence{*this, run, entry, std::move(*sweeper), schema, stream->id}});
+  jobs.emplace_back(run, std::jthread{AutosetSequence{*this, run, entry, std::move(*sweeper), schema, stream->id}});
   return nlohmann::json{{"operation", run->operation}};
 }
 

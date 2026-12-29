@@ -442,7 +442,7 @@ EncodedFrame DeviceManager::Impl::measured_frame(DeviceEntry &entry, ClientId co
 
 // Writes `false` to the parameter tagged `spectrum.continuous`, when the device has a writable one that is on.
 void DeviceManager::Impl::stop_continuous_run(DeviceEntry &entry, std::string const &stream, std::string const &reason) {
-  if(entry.calibrating != nullptr) {
+  if(entry.job != nullptr) {
     return; // the frames are the calibration's standards
   }
   auto const parameter =

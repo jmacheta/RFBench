@@ -12,6 +12,7 @@
 #include <variant>
 #include <vector>
 
+#include "calibration_internal.hpp"
 #include "run_internal.hpp"
 #include "sweep_calls_internal.hpp"
 
@@ -50,7 +51,7 @@ struct Swept {
 
 class DeviceManager::Impl::RunSequence : private DeviceManager::Impl::SweepCalls {
 public:
-  RunSequence(DeviceManager::Impl &manager, std::shared_ptr<CalibrationRun> calls, Entry entry, Sweeper sweeper, device::Schema const &schema,
+  RunSequence(DeviceManager::Impl &manager, std::shared_ptr<Job> calls, Entry entry, Sweeper sweeper, device::Schema const &schema,
               std::shared_ptr<MeasurementRun> data)
       : SweepCalls(manager, std::move(calls), std::move(entry), std::move(sweeper)), data(std::move(data)), corrections(this->data->layer),
         detector(tagged(schema, "spectrum.detector")), trace_mode(tagged(schema, "spectrum.trace_mode")), vbw(tagged(schema, "spectrum.vbw")),
@@ -628,8 +629,8 @@ private:
     }
     logging::server_log(result || stopped ? device::Level::info : device::Level::warning,
                         "run of " + entry->id + ": " + (result ? std::string{"done"} : result.error().message));
-    if(entry->calibrating == run) {
-      entry->calibrating.reset();
+    if(entry->job == run) {
+      entry->job.reset();
     }
     if(entry->runner != nullptr && !entry->dead) {
       entry->runner->unwatch();
@@ -650,14 +651,14 @@ private:
 };
 
 void DeviceManager::Impl::launch_run(std::shared_ptr<DeviceEntry> const &entry) {
-  RFBENCH_ASSERT(entry->measurement != nullptr && entry->calibrating == nullptr);
+  RFBENCH_ASSERT(entry->measurement != nullptr && entry->job == nullptr);
   MeasurementRun &data = *entry->measurement;
   data.state = RunState::running;
   data.problem.clear();
   data.warnings.clear();
   data.seconds_left.reset();
-  auto calls = std::make_shared<CalibrationRun>(); // no client: a run goes on when its starter leaves
-  calls->vna = entry->id;
+  auto calls = std::make_shared<Job>(); // no client: a run goes on when its starter leaves
+  calls->device = entry->id;
   calls->operation = "of " + entry->id;
   calls->kind = "measurement run";
   calls->corrected = true;
@@ -665,13 +666,13 @@ void DeviceManager::Impl::launch_run(std::shared_ptr<DeviceEntry> const &entry) 
     device::Lock const lock{calls->mutex};
     calls->stream = data.stream;
   }
-  entry->calibrating = calls;
+  entry->job = calls;
   entry->runner->watch(); // the sweeps run while the device is watched
   publish_run(*entry, true);
   auto sweeper = Sweeper::of(entry->cache.schema);
   RFBENCH_ASSERT(sweeper.has_value());
   // The thread needs the mutex for its first event, so the answer is queued before that.
-  calibrations.emplace_back(calls, std::jthread{RunSequence{*this, calls, entry, std::move(*sweeper), entry->cache.schema, entry->measurement}});
+  jobs.emplace_back(calls, std::jthread{RunSequence{*this, calls, entry, std::move(*sweeper), entry->cache.schema, entry->measurement}});
 }
 
 } // namespace rfbench::server

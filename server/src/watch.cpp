@@ -13,8 +13,8 @@
 
 #include <nlohmann/json.hpp>
 
+#include "job_internal.hpp"
 #include "rfbench/transport/contract.hpp"
-#include "server_internal.hpp"
 
 namespace rfbench::server {
 namespace {
@@ -305,8 +305,8 @@ void DeviceManager::Impl::on_frame(DeviceEntry &entry, std::shared_ptr<device::F
     RFBENCH_ASSERT(entry.recorder != nullptr);
     entry.recorder->push(frame, entry.cache.schema_of_iq); // the recording takes the stream whatever the clients watch
   }
-  if(entry.calibrating != nullptr && entry.calibrating->corrected && !running && frame->stream == entry.calibrating->stream) {
-    entry.calibrating->queue(frame);
+  if(entry.job != nullptr && entry.job->corrected && !running && frame->stream == entry.job->stream) {
+    entry.job->queue(frame);
   }
   if(entry.watchers.empty()) {
     return;

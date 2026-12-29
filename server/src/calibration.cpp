@@ -134,20 +134,20 @@ void DeviceManager::Impl::publish_calibration(DeviceEntry &entry) {
   }
 }
 
-// A running calibration collects the raw frame; an active one corrects it.
+// A job collects the raw frame; an active calibration corrects it.
 std::shared_ptr<device::Frame const> DeviceManager::Impl::calibrate_frame(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &raw) {
-  if(raw->swept.has_value() && entry.calibrating != nullptr && raw->stream == entry.calibrating->stream) {
-    device::Lock const lock{entry.calibrating->mutex};
-    entry.calibrating->arrived = std::chrono::steady_clock::now();
+  if(raw->swept.has_value() && entry.job != nullptr && raw->stream == entry.job->stream) {
+    device::Lock const lock{entry.job->mutex};
+    entry.job->arrived = std::chrono::steady_clock::now();
   }
-  if(!raw->swept.has_value() && entry.calibrating != nullptr && entry.calibrating->vna == entry.id && !entry.calibrating->corrected) {
-    if(entry.calibrating->stream.empty()) {
-      device::Lock const lock{entry.calibrating->mutex};
-      entry.calibrating->frame = raw;
-      entry.calibrating->arrived = std::chrono::steady_clock::now();
-      entry.calibrating->changed.notify_all();
-    } else if(raw->stream == entry.calibrating->stream) {
-      entry.calibrating->queue(raw);
+  if(!raw->swept.has_value() && entry.job != nullptr && entry.job->device == entry.id && !entry.job->corrected) {
+    if(entry.job->stream.empty()) {
+      device::Lock const lock{entry.job->mutex};
+      entry.job->frame = raw;
+      entry.job->arrived = std::chrono::steady_clock::now();
+      entry.job->changed.notify_all();
+    } else if(raw->stream == entry.job->stream) {
+      entry.job->queue(raw);
     }
   }
   if(entry.calibration == nullptr || raw->channels.empty() || !std::holds_alternative<std::vector<std::complex<float>>>(raw->channels.front().data)) {
@@ -261,7 +261,7 @@ Answer DeviceManager::Impl::calibration_start(ClientId const &client, std::share
   if(!ecal.has_value()) {
     return refused("unsupported", module->id + " is not a calibration module");
   }
-  if(module->calibrating != nullptr) {
+  if(module->job != nullptr) {
     return refused("busy", module->id + " is in use by a calibration");
   }
   std::string why;
@@ -271,26 +271,26 @@ Answer DeviceManager::Impl::calibration_start(ClientId const &client, std::share
   }
   request->detect_only = method == "calibration.detect";
 
-  auto run = new_run(client, entry);
-  module->calibrating = run;
+  auto run = new_job(client, entry);
+  module->job = run;
   // The thread needs the mutex for its first progress event, so the answer is queued before that.
-  calibrations.emplace_back(run, std::jthread{Sequence{*this, run, entry, module, vna, *ecal, std::move(*request)}});
+  jobs.emplace_back(run, std::jthread{Sequence{*this, run, entry, module, vna, *ecal, std::move(*request)}});
   return nlohmann::json{{"operation", run->operation}};
 }
 
 // Listed for cancel; the VNA is watched for its sweeps.
-std::shared_ptr<CalibrationRun> DeviceManager::Impl::new_run(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry) {
-  auto run = std::make_shared<CalibrationRun>();
+std::shared_ptr<Job> DeviceManager::Impl::new_job(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry) {
+  auto run = std::make_shared<Job>();
   run->client = client;
-  run->vna = entry->id;
+  run->device = entry->id;
   run->operation = "o" + std::to_string(next_operation++);
   auto operation = std::make_shared<Operation>();
   operation->id = run->operation;
   operation->client = client;
   operation->device = entry->id;
-  operation->calibration = run;
+  operation->job = run;
   operations.emplace(operation->id, std::move(operation));
-  entry->calibrating = run;
+  entry->job = run;
   entry->runner->watch(); // the sweeps run while the device is watched
   return run;
 }
@@ -303,7 +303,7 @@ void DeviceManager::Impl::do_calibration(ClientId const &client, std::weak_ptr<C
   QueuedAnswer answered;
   {
     device::Lock const lock{mutex};
-    std::erase_if(calibrations, [](auto const &held) { return held.first->finished.load(); });
+    std::erase_if(jobs, [](auto const &held) { return held.first->finished.load(); });
     answered = answer(
         who, id,
         [&]() RFBENCH_REQUIRES(mutex) -> Answer {
@@ -322,7 +322,7 @@ void DeviceManager::Impl::do_calibration(ClientId const &client, std::weak_ptr<C
           if(method.starts_with("calibration.manual.")) {
             return calibration_manual(client, entry, *vna, method, params);
           }
-          if(entry->calibrating != nullptr) {
+          if(entry->job != nullptr) {
             return refused("busy", device_id + " is being calibrated");
           }
           if(method == "calibration.clear") {
@@ -342,11 +342,11 @@ void DeviceManager::Impl::do_calibration(ClientId const &client, std::weak_ptr<C
 }
 
 // Waits for the threads, which restore the devices.
-void DeviceManager::Impl::stop_calibrations() {
-  decltype(calibrations) running;
+void DeviceManager::Impl::stop_jobs() {
+  decltype(jobs) running;
   {
     device::Lock const lock{mutex};
-    running.swap(calibrations);
+    running.swap(jobs);
   }
   for(auto const &[run, thread] : running) {
     run->cancel();
