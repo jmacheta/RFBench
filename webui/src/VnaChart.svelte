@@ -9,7 +9,9 @@
   import PlotBadges from "./PlotBadges.svelte";
   import PlotMenu from "./PlotMenu.svelte";
   import ReadoutCorner from "./ReadoutCorner.svelte";
-  import { cornerRows, measureOfFrame, placeMarker } from "./lib/measure";
+  import { cornerRows } from "./lib/readout";
+  import { measureOfFrame } from "./lib/measure";
+  import { placeMarker } from "./lib/markers";
   import { writableParameter } from "./lib/rendered";
   import { measureOf } from "./lib/measure.svelte";
   import { levelsOfChannel } from "./lib/menu";

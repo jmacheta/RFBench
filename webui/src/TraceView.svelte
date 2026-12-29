@@ -5,7 +5,10 @@
   import { axisSetting, holdRange, withAxis, type Range } from "./lib/axis";
   import { axisValues, channelValues, frameToPlotData, isStale, levelAxis, plotProvenance, stableLevelAxis, defaultLevelAxis, type PlotData, type PlotMarker, type PlotPoint, type PlotSeries, type PlotUnit, frameStep, tablePoints } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
-  import { cornerRows, measureOfFrame, failingOf, limitPieces, placeMarker, plotLevel, plotX, readoutChannelIndex, sampleLimitLine, worstLimit, type LimitCorner, type LimitSetting, type MarkerSetting, type Readout } from "./lib/measure";
+  import { cornerRows, plotLevel, plotX, readoutChannelIndex } from "./lib/readout";
+  import { measureOfFrame, type LimitCorner, type LimitSetting, type MarkerSetting, type Readout } from "./lib/measure";
+  import { failingOf, limitPieces, sampleLimitLine, worstLimit } from "./lib/limits";
+  import { placeMarker } from "./lib/markers";
   import { artOf, headlineOf, measurementOf, type MeasurementArt } from "./lib/measurement";
   import { writableParameter } from "./lib/rendered";
   import { measureOf } from "./lib/measure.svelte";

@@ -1,7 +1,8 @@
 <script lang="ts">
   import { dataKind } from "./lib/data_kind";
   import { errorMessage, formatSI, numberText, parseQuantity } from "./lib/format";
-  import { measureOfFrame, noiseDetector, type MeasureHeader } from "./lib/measure";
+  import { measureOfFrame, type MeasureHeader } from "./lib/measure";
+  import { noiseDetector } from "./lib/markers";
   import { measureOf } from "./lib/measure.svelte";
   import { fieldShown, measurementOf, measurementsFor, newSetting, rowTexts, takenText, unitOf, valueText, verdictOf, type Field, type FieldValue, type MeasurementMethod, type TableRow } from "./lib/measurement";
   import { axisValues, frameStep } from "./lib/plot";

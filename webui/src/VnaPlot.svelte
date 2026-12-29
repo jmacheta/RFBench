@@ -13,7 +13,10 @@
   import PlotMenu from "./PlotMenu.svelte";
   import ReadoutCorner from "./ReadoutCorner.svelte";
   import ZoomButtons from "./ZoomButtons.svelte";
-  import { cornerRows, failingOf, frameX, limitPieces, measureOfFrame, placeMarker, plotX, sampleLimitLine, speed_of_light, timeDomainNotice, worstLimit, type MeasureHeader, type Readout, type TimeDomainReadout } from "./lib/measure";
+  import { cornerRows, frameX, plotX } from "./lib/readout";
+  import { failingOf, limitPieces, sampleLimitLine, worstLimit } from "./lib/limits";
+  import { measureOfFrame, speed_of_light, timeDomainNotice, type MeasureHeader, type Readout, type TimeDomainReadout } from "./lib/measure";
+  import { placeMarker } from "./lib/markers";
   import { writableParameter } from "./lib/rendered";
   import { measureOf } from "./lib/measure.svelte";
   import { levelsOfChannel } from "./lib/menu";

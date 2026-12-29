@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import { BadgeHold, no_badges, type BadgeState } from "./lib/badges";
   import { formatQuantity } from "./lib/format";
-  import { limitTooltip, rippleTooltip } from "./lib/measure";
+  import { limitTooltip, rippleTooltip } from "./lib/limits";
   import { measureOf } from "./lib/measure.svelte";
   import type { DeviceSession } from "./lib/session.svelte";
 

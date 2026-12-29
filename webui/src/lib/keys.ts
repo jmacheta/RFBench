@@ -1,4 +1,5 @@
-import { addMarker, deleteMarker, nextMarkerId, placeMarker, type MarkerSetting } from "./measure";
+import { addMarker, deleteMarker, nextMarkerId, placeMarker } from "./markers";
+import type { MarkerSetting } from "./measure";
 
 export type KeyAction = { type: "markers"; markers: MarkerSetting[] } | { type: "center"; x: number } | null;
 

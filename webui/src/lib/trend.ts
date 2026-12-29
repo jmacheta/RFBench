@@ -1,4 +1,5 @@
-import { plotLevel, type Readout } from "./measure";
+import { plotLevel } from "./readout";
+import type { Readout } from "./measure";
 import type { Measurement } from "./measurement";
 import type { PlotData } from "./plot";
 

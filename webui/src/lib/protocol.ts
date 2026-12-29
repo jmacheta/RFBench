@@ -1,30 +1,4 @@
-import type {
-  ExtensionSetting,
-  FixtureSetting,
-  LimitEntry,
-  LimitPoint,
-  LimitSetting,
-  LimitsReport,
-  MarkerSetting,
-  MeasureHeader,
-  PointFormats,
-  PortExtensionSetting,
-  Readout,
-  RippleBandResult,
-  RippleBandSetting,
-  RippleReport,
-  RippleTableResult,
-  RippleTableSetting,
-  SpectrumSetting, IqViewSetting,
-  StreamSettings,
-  TimeDomainFault,
-  TimeDomainReadout,
-  TimeDomainSetting,
-  TimeGateSetting,
-  TraceEntry,
-  TraceSetting,
-  TransducerSetting,
-} from "./measure";
+import type { ExtensionSetting, FixtureSetting, LimitEntry, LimitPoint, LimitSetting, LimitsReport, MarkerSetting, MeasureHeader, PointFormats, PortExtensionSetting, Readout, RippleBandResult, RippleBandSetting, RippleReport, RippleTableResult, RippleTableSetting, SpectrumSetting, IqViewSetting, StreamSettings, TimeDomainFault, TimeDomainReadout, TimeDomainSetting, TimeGateSetting, TraceEntry, TraceSetting, TransducerSetting } from "./measure";
 import type { Jobs } from "./panel";
 import type { Art, Measurement, MeasurementSetting, ResultRow } from "./measurement";
 
@@ -498,7 +472,7 @@ type HeaderKey = keyof FrameHeader | Below<"x", Axis> | Below<"y", Axis> | Below
 
 export const frame_header_keys: Record<HeaderKey, string | null> = {
   channels: "TraceView.svelte",
-  "channels.complex": "lib/measure.ts",
+  "channels.complex": "lib/readout.ts",
   "channels.id": "lib/badges.ts",
   "channels.unit": "lib/badges.ts",
   complete: "lib/badges.ts",
