@@ -102,7 +102,9 @@ below with the LibreVNA's tags, a subset of its parameters. Its device label is 
 | `if_bandwidth` | real, Hz, log scale | 10 Hz–50 kHz | rw | yes | `vna.if_bandwidth` |
 | `generator.level` | real, dBm | −40–0, the stimulus level | rw | yes | `generator.level` |
 | `s_parameters.select` | choice | `forward` (`tag_value` `s11,s21`), `full` (`s11,s21,s12,s22`) | rw | yes | `vna.parameters` |
-| `sweep.type` | choice | `frequency`, `segments` | rw | yes | |
+| `sweep.type` | choice | `frequency`, `power`, `segments` | rw | yes | |
+| `sweep.stimulus_frequency` | real, Hz | 0–6 GHz, the power sweep's | rw | yes | |
+| `sweep.power_start`, `sweep.power_stop` | real, dBm | −40–0, the power sweep's | rw | yes | |
 | `sweep.segments` | table | [segments](../device_model.md#segmented-sweep) | rw | yes | `vna.segments` |
 | `calibration.active` | text | `None`, or `SOLT` with `calibrated=1` | r | yes | `vna.calibration` |
 | `continuous`; action `single_sweep` | boolean, default true | | rw | no | `spectrum.continuous`, `spectrum.single_sweep` |
@@ -110,9 +112,11 @@ below with the LibreVNA's tags, a subset of its parameters. Its device label is 
 
 Behaviour (coercion as above):
 
-- Defaults: 1.5-3.5 GHz, 501 points, IF bandwidth 1 kHz, -40 dBm, `forward`, continuous.
+- Defaults: 1.5-3.5 GHz, 501 points, IF bandwidth 1 kHz, -40 dBm, `forward`, continuous; power sweep -30 to -10 dBm at 2.45 GHz.
 - A sweep lasts `max(points / if_bandwidth / speed, 10 ms)`; the device answers reads and writes meanwhile and never reports
   busy. A change of `s_parameters.select` changes the stream's channels.
+- A power sweep runs over `sweep.power_start`…`stop` (x in dBm) at `sweep.stimulus_frequency`; S21 is the filter's behind
+  an amplifier that loses 0.2 dB per dB above -20 dBm, so its 1 dB compression point is at -15 dBm.
 - Frames carry every `shapes_data` value and `uncalibrated` while `calibration.active` is `None`.
 - The device under test (`vna_model.cpp`) is a passive, reciprocal 5-pole Chebyshev band-pass at 2.45 GHz (fractional bandwidth
   12 %) between two 60 ps lines, so magnitude, phase, Smith chart, VSWR and group delay agree.

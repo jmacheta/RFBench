@@ -1507,6 +1507,27 @@ TEST_F(SimVna, ASimVnaSweepsItsSegmentsEachWithItsOwnNoise) {
   EXPECT_NEAR(largest(201, 101), -142, 6);
 }
 
+TEST_F(SimVna, ASimVnaPowerSweepCompressesTheGain) {
+  runner->watch();
+  ASSERT_TRUE(collect_frames(1));
+  auto write = post_write(*runner, {{Id{"sweep.type"}, Value{std::string{"power"}}}, {Id{"sweep.points"}, Value{std::int64_t{201}}}});
+  ASSERT_TRUE(post_ok(write.finish(), "write the power sweep"));
+  auto const frame = frame_of(2);
+  ASSERT_TRUE(frame.has_value());
+  EXPECT_EQ(frame->x.unit, "dBm");
+  EXPECT_DOUBLE_EQ(grid_of(frame.value()).start, -30);
+  EXPECT_DOUBLE_EQ(grid_of(frame.value()).stop, -10);
+  auto const &through = complex_channel(*frame, 1);
+  ASSERT_EQ(through.size(), 201U);
+  EXPECT_NEAR(db_of(through[0]) - db_of(through[100]), 0, 0.05);   // flat up to -20 dBm
+  EXPECT_NEAR(db_of(through[100]) - db_of(through[150]), 1, 0.05); // 1 dB down at -15 dBm
+  EXPECT_NEAR(db_of(through[100]) - db_of(through[200]), 2, 0.05);
+  auto window = post_write(*runner, {{Id{"sweep.power_start"}, Value{-5.0}}});
+  auto const moved = window.finish();
+  ASSERT_TRUE(post_ok(moved, "write during a power sweep"));
+  EXPECT_DOUBLE_EQ(real_value(value_of((*moved)->changed, "sweep.power_stop").value()), -5); // dragged along
+}
+
 TEST_F(SimVna, ASimVnaCoercesNumbersOutsideTheirRanges) {
   auto write =
       post_write(*runner, {{Id{"if_bandwidth"}, Value{1e6}}, {Id{"generator.level"}, Value{10.0}}, {Id{"sweep.points"}, Value{std::int64_t{1}}}});
