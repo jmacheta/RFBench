@@ -349,7 +349,7 @@ test("the measurements draw on the plot and the screenshots show them", async ({
   // The span holds the fundamental and the second harmonic only.
   await writeSettings(server, device, [["sweep.start", 10e6], ["sweep.stop", 220e6]]);
   await page.getByLabel("Measurement", { exact: true }).selectOption("harmonics");
-  await expect(page.locator('[data-testid="measurement-row"]')).toHaveCount(8); // f0, H2 and its level, H3–H5, the two THD rows
+  await expect(page.locator('[data-testid="measurement-row"]')).toHaveCount(6); // f0, H2 and its level, H3–H5; no THD from harmonics in the noise
   await expect(page.locator('[data-testid="measurement-row"]').nth(3)).toContainText("outside span");
   await page.screenshot({ path: "test-results/harmonics-1920x1080.png" });
   await page.setViewportSize({ width: 1366, height: 768 });
