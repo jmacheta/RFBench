@@ -211,9 +211,6 @@ inline std::size_t data_points(device::Channel const &channel) {
   return std::get<std::vector<std::complex<float>>>(channel.data).size();
 }
 
-/** °, continuous from the first finite value; a non-finite point is NaN there only. */
-[[nodiscard]] std::vector<double> unwrapped_phase(device::Channel const &channel);
-
 /** group_delay from a phase already unwrapped. */
 [[nodiscard]] std::vector<double> delay_of(std::vector<double> const &phase, std::vector<double> const &freqs, DelayAperture const &aperture);
 

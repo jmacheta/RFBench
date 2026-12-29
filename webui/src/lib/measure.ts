@@ -1002,7 +1002,7 @@ function lumped(num: (key: keyof PointFormats) => number, series: boolean, omega
   return { y: `${cornerNumber(resistance)} Ω ${series ? "+" : "∥"} ${part.mantissa}`, yu: part.unit };
 }
 
-/** The server's `formats` of the point: the browser computes no format. */
+/** The server's `formats` of the point, or those `markersOnChannel` derives for another channel. */
 function complexCorner(formats: PointFormats | null | undefined, format: string | undefined, frequency: number): { y: string; yu: string } {
   if (formats === null || formats === undefined) {
     return { y: "—", yu: "" };

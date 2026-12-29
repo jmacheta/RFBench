@@ -24,8 +24,8 @@
   import type { DecodedFrame } from "./lib/protocol";
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
-  import { drawnMemories, drawnTraces, holds, markerTraceNo, memoryDash, memoryName, nameOf, traceOfMarker } from "./lib/traces";
-  import { buildLines, delayRange, isTransmission, magnitudeDb, memoryLines as linesOfMemory, roundedRange, markersOnChannel, tileChannels, timeAxis, timeResponse, type Format, type Line, referenceOhm } from "./lib/vna";
+  import { drawnMemories, drawnTraces, holds, markerTraceNo, memoryDash, memoryName, nameOf, traceOfMarker, type DrawnMemory } from "./lib/traces";
+  import { buildLines, curveNotice, delayRange, isTransmission, magnitudeDb, memoryLines as linesOfMemory, roundedRange, markersOnChannel, tileChannels, timeAxis, timeResponse, type Format, type Line, referenceOhm } from "./lib/vna";
 
   let {
     session,
@@ -97,11 +97,23 @@
     }
     return markersOnChannel(held, only, (id) => measure.of(streamId).markers.find((marker) => marker.id === id)?.reference, (readout) => {
       const index = readout.memory !== undefined ? -1 : (frame?.channels.findIndex((candidate) => candidate.id === only && candidate.complex) ?? -1);
-      return frame === null || index < 0 ? null : { xs: axisValues(frame.header.x), values: frame.channels[index].values, delay: measureOfFrame(frame)?.delay?.[index], z0: referenceOhm(frame.header) };
+      return frame === null || index < 0 ? null : { xs: axisValues(frame.header.x), values: frame.channels[index].values, delay: measureOfFrame(frame)?.delay?.[index], unwrap: measureOfFrame(frame)?.unwrap?.[index], z0: referenceOhm(frame.header) };
     });
   });
   const corner = $derived(format === "time" ? [] : cornerRows(readouts, frame?.header.x.unit ?? "", measure.active(streamId), frameStep(frame), format).map((row, at) => (shown.length > 1 ? { ...row, extra: `${readouts[at].channel.toUpperCase()} ${row.extra}` } : row)));
   const limitCorner = $derived(worstLimit(measureOfFrame(frame)?.limits));
+  let missing = $state("");
+
+  function curveNoticeOf(header: MeasureHeader | null | undefined, live: { name: string; index: number }[], drawn: DrawnMemory[]): string {
+    const delay = format === "delay";
+    if (!delay && !(unwrap && (format === "phase" || format === "magphase"))) {
+      return "";
+    }
+    const key = delay ? "delay" : "unwrap";
+    const traces = [...live.map(({ name, index }) => ({ name, values: header?.[key]?.[index] })), ...drawn.map((memory) => ({ name: memory.name, values: measureOfFrame(memory.frame)?.[key]?.[0] }))];
+    return curveNotice(traces, delay);
+  }
+
   const timeNotice = $derived(format === "time" ? timeDomainNotice(measureOfFrame(frame)) : { reason: "", warnings: [] });
   let showProvenance = $state(false);
   let markerPoints: { id: string; x: number }[] = [];
@@ -321,6 +333,7 @@
       );
       memoryLines = [];
       memoryNames = [];
+      missing = "";
       markerPoints = [];
       limitArt = [];
       rippleArt = [];
@@ -345,8 +358,9 @@
         }
         return [{ id: readout.id, x: plotX(readout.x, xUnit) }];
       });
-      lines = buildLines(current, hz, format, live, unwrap, header?.delay ?? null, header?.unwrap ?? null);
-      memoryLines = drawn.flatMap((memory) => linesOfMemory(memory, hz, format, unwrap));
+      lines = buildLines(current, format, live, unwrap, header?.delay ?? null, header?.unwrap ?? null);
+      memoryLines = drawn.flatMap((memory) => linesOfMemory(memory, format, unwrap));
+      missing = curveNoticeOf(header, live, drawn);
       memoryNames = drawn.flatMap((memory) => {
         const line = memoryLines.find((candidate) => candidate.memory === memory);
         return line === undefined ? [] : [{ name: memory.name, x: xValues[line.values.length - 1] ?? 0, y: line.values[line.values.length - 1] ?? 0 }];
@@ -980,6 +994,8 @@
     <p class="message">Time domain is off: Traces › Time domain</p>
   {:else if timeNotice.reason !== ""}
     <p class="message" data-time-reason>{timeNotice.reason}</p>
+  {:else if missing !== ""}
+    <p class="message" data-curve-reason>{missing}</p>
   {/if}
   {#if showProvenance}
     <p class="provenance">{provenanceText}</p>

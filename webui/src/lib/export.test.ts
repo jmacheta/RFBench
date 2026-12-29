@@ -290,12 +290,9 @@ describe("tileCsvText on a VNA tile", () => {
     expect(Number(rows[2][1])).toBeCloseTo(2.5, 9);
   });
 
-  it("writes the group delay view in ns from the browser's −dφ/dω when the frame carries no delay", () => {
+  it("writes no group delay column when the frame carries no delay", () => {
     const text = tileCsvText(vnaInput(makeFrame({ start: 1e9, stop: 2e9, count: 2, unit: "Hz" }, [complexChannel("s11", [1, 0, 1, 1])]), { view: "vna_delay", channels: ["s11"] }));
-    const rows = allRows(text);
-    // The phase steps 0° → 45° over 1 GHz: −45 / (360 · 1e9) s = −0.125 ns at both points.
-    expect(Number(rows[1][1])).toBeCloseTo(-0.125, 9);
-    expect(Number(rows[2][1])).toBeCloseTo(-0.125, 9);
+    expect(text).not.toContain("S11_ns");
   });
 
   it("writes the traces and the memory of the Γ-plane chart's S-parameter", () => {

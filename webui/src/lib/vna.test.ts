@@ -5,11 +5,12 @@ import {
   all_channels,
   markersOnChannel,
   buildLines,
+  curveNotice,
+  memoryLines,
   delayRange,
   isTransmission,
   type Format,
   gammaOf,
-  groupDelay,
   impedance,
   isSParameterStream,
   magnitudeDb,
@@ -24,7 +25,6 @@ import {
   timeAxis,
   timeBoxRule,
   timeResponse,
-  unwrapDeg,
   viewFits,
   vswr,
 } from "./vna";
@@ -81,20 +81,6 @@ describe("formats", () => {
   it("gives magnitude in dB and the wrapped phase in degrees", () => {
     expect(Array.from(magnitudeDb([0.1, 0, 0, 1, 0.5, 0.5]))).toEqual([-20, 0, expect.closeTo(-3.0103, 4)]);
     expect(Array.from(phaseDeg([0, 1, -1, 0, 1, -1]))).toEqual([90, 180, -45]);
-  });
-  it("unwraps a phase that crosses ±180° either way", () => {
-    expect(Array.from(unwrapDeg([170, -170, -150]))).toEqual([170, 190, 210]);
-    expect(Array.from(unwrapDeg([-170, 170, 150]))).toEqual([-170, -190, -210]);
-    expect(Array.from(unwrapDeg([10, 20, 30]))).toEqual([10, 20, 30]);
-  });
-  it("gives the group delay of a linear phase from its unwrapped slope", () => {
-    const frequencies = Array.from({ length: 11 }, (_, index) => 1e9 + index * 1e7);
-    const phase = frequencies.map((frequency) => -360 * frequency * 1e-9); // a 1 ns delay
-    const wrapped = phase.map((value) => ((((value + 180) % 360) + 360) % 360) - 180);
-    for (const delay of groupDelay(unwrapDeg(wrapped), frequencies)) {
-      expect(delay).toBeCloseTo(1e-9, 15);
-    }
-    expect(Number.isNaN(groupDelay([0], [1e9])[0])).toBe(true);
   });
   it("gives the VSWR of |Γ|", () => {
     expect(Array.from(vswr([0, 0, 0.5, 0, 0, -0.5, 1, 0]))).toEqual([1, 3, 3, Infinity]);
@@ -203,9 +189,8 @@ describe("the lines of a format", () => {
       { id: "power", unit: "dB", complex: false, values: Float32Array.from([1, 2, 3]) },
     ],
   };
-  const hz = [1e6, 2e6, 3e6];
   const lines = (format: Format, unwrapped = false, delays: ChannelArrays | null = null, unwraps: ChannelArrays | null = null) =>
-    buildLines(current, hz, format, [{ id: 1, name: "S11", index: 0 }, { id: 2, name: "P", index: 1 }, { id: 3, name: "S21", index: 2 }], unwrapped, delays, unwraps);
+    buildLines(current, format, [{ id: 1, name: "S11", index: 0 }, { id: 2, name: "P", index: 1 }, { id: 3, name: "S21", index: 2 }], unwrapped, delays, unwraps);
   const heads = (format: Format) => lines(format).map((line) => [line.name, line.label, line.scale, line.unit]);
 
   it("names each line with its scale and unit, and skips a channel that is missing or not complex", () => {
@@ -217,21 +202,28 @@ describe("the lines of a format", () => {
     ]);
     expect(heads("vswr")).toEqual([["S11", "S11", "y", ""]]);
     expect(heads("returnloss")).toEqual([["S11", "S11", "y", "dB"]]);
-    expect(heads("delay")).toEqual([["S11", "S11", "y", "ns"]]);
+    expect(lines("delay", false, [[1e-9, 2e-9, 3e-9], null]).map((line) => [line.name, line.scale, line.unit])).toEqual([["S11", "y", "ns"]]);
     expect(lines("vswr")[0].values[0]).toBe(3);
     expect(lines("returnloss")[0].values[0]).toBeCloseTo(6.02, 2);
     expect(lines("logmag")[0].values[0]).toBeCloseTo(-6.02, 2);
   });
 
-  it("draws the frame's own unwrapped phase and group delay when it carries them, else its own", () => {
+  it("draws only the frame's own unwrapped phase and group delay", () => {
     expect([...lines("phase")[0].values]).toEqual([0, 90, 180]);
     expect([...lines("phase", false, null, [[360, "nan", 540], null])[0].values]).toEqual([0, 90, 180]); // a wrapped tile
     expect([...lines("phase", true, null, [[360, "nan", 540], null])[0].values]).toEqual([360, Number.NaN, 540]);
     expect([...lines("delay", false, [[1e-9, "nan", 3e-9], null])[0].values]).toEqual([1, Number.NaN, 3]);
-    // 180° over 2 MHz falling behind: a delay of -250 ns at every point
-    for (const value of lines("delay")[0].values) {
-      expect(value).toBeCloseTo(-250, 6);
-    }
+    expect(lines("delay")).toEqual([]);
+    expect(lines("phase", true)).toEqual([]);
+    expect(lines("magphase", true).map((line) => line.label)).toEqual(["S11 mag"]);
+  });
+
+  it("says which traces have no curve, as a memory of an old file without delay", () => {
+    const memory = { id: 1, slot: 1, source: "s11", name: "M1", frame: current };
+    expect(memoryLines(memory, "delay", false)).toEqual([]);
+    expect(curveNotice([{ name: "S11", values: [1] }, { name: "M1", values: undefined }], true)).toBe("M1: no group delay");
+    expect(curveNotice([{ name: "S11", values: null }, { name: "M1", values: undefined }], false)).toBe("S11, M1: no unwrapped phase");
+    expect(curveNotice([{ name: "S11", values: [1] }], true)).toBe("");
   });
 
   it("holds its edges: no channels, a |Γ| of 1, no frequency step, a flat range", () => {
@@ -240,7 +232,6 @@ describe("the lines of a format", () => {
     expect(isSParameterStream(vna, { id: "a", channels: ["s11"] })).toBe(true); // a stream is a trace unless it says else
     expect(isTransmission("s211")).toBe(false);
     expect(vswr([1, 0])[0]).toBe(Infinity);
-    expect([...groupDelay([0, 90], [1e6, 1e6])]).toEqual([Number.NaN, Number.NaN]);
     expect(roundedRange([[5, 5]], 5)).toEqual({ min: 5, max: 10 });
     // of 100 points the two highest are left out of the range, a third one sets it
     const delays = (high: number) => Array.from({ length: 100 }, (_, index) => (index < 100 - high ? 10 : 1000));
@@ -254,12 +245,13 @@ describe("markers on a tile of one S-parameter", () => {
     { id: "M1", channel: "s11", found: true, unit: "", x: 1, y: { re: 1, im: 0 }, warnings: [] },
     { id: "M2", channel: "s11", found: true, unit: "", x: 2, y: { re: 1, im: 0 }, dx: 1, dy: 0, left: 1, right: 2, warnings: [] },
   ];
-  const trace = { xs: [1, 2], values: [0.1, 0, 0, 0.01], delay: [1e-9, 2e-9] };
+  const trace = { xs: [1, 2], values: [0.1, 0, 0, 0.01], delay: [1e-9, 2e-9], unwrap: [360, "nan"] };
 
   it("reads each marker and its delta on the tile's channel", () => {
     const read = markersOnChannel(readouts, "s21", (id) => (id === "M2" ? "M1" : undefined), () => trace);
     expect(read[0]).toMatchObject({ channel: "s21", y: { re: 0.1, im: 0 } });
     expect(read[0].formats?.logmag).toBeCloseTo(-20);
+    expect([read[0].formats?.unwrap, read[1].formats?.unwrap]).toEqual([360, Number.NaN]); // the header's
     expect(read[1]).toMatchObject({ dx: 1, formats: { delay: 2e-9 } });
     expect(read[1].dy).toBeCloseTo(-20);
     expect(read[1].left).toBeUndefined();
