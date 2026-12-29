@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -162,6 +163,28 @@ inline constexpr std::size_t max_parts = 1000;
  */
 [[nodiscard]] SweepSplit split_sweep(double span, double rbw, double have, device::Parameter const *points);
 
+/** How long a sweep takes on one device: span times the seconds per Hz known at its RBW, never less than the quickest sweep seen. */
+class SweepTimes {
+public:
+  /** `seconds` from the sweep before, so with the writes and the settling; span 0: zero span. */
+  void add(double span, double rbw, double seconds);
+
+  /** Between two known RBWs the logarithm of the seconds per Hz goes linearly over that of the RBW; nullopt: nothing is known. */
+  [[nodiscard]] std::optional<double> seconds(double span, double rbw) const;
+
+  /** Whether a sweep was timed at this RBW or a narrower one. */
+  [[nodiscard]] bool reaches(double rbw) const;
+
+private:
+  struct Known {
+    double span = 0; // Hz, summed
+    double seconds = 0;
+    std::size_t count = 0;
+  };
+  std::map<double, Known> known; // by RBW
+  std::optional<double> quickest;
+};
+
 /** The carrier's harmonic `frequency` sits on, within `tolerance`; 0: none. */
 [[nodiscard]] std::uint32_t harmonic_of(double frequency, double carrier, double tolerance);
 
@@ -250,7 +273,8 @@ struct RunWindow {
   measure::Trace trace;                            // as far as it was swept, dBm
   std::vector<std::optional<double>> margins = {}; // per limit of the run
   std::optional<measure::Finding> worst;
-  double rbw = 0;
+  double rbw = 0;        // planned, then of its last sweep
+  std::size_t parts = 1; // sweeps it takes to cover the span
 };
 
 struct RunStep {
@@ -316,6 +340,9 @@ struct LimitPiece {
   std::optional<LineState> state;
 };
 
+/** Hz a step is swept with where the run takes one RBW throughout. */
+inline constexpr double single_rbw = 10e3;
+
 /** What a run was asked and what it has measured so far. */
 struct RunResult {
   Profile profile;
@@ -323,6 +350,21 @@ struct RunResult {
   std::vector<RunLimit> limits;
   std::vector<RunStep> steps; // as many as the profile's
   std::vector<RunEmission> emissions;
+  bool single = false; // the steps that allow it are swept with `single_rbw`
+
+  /** Hz of the step's conditions; nullopt: as the device has it. */
+  [[nodiscard]] std::optional<double> asked_rbw(std::size_t step) const;
+
+  /** An RMS sweep wider than `single_rbw` whose limits all count in a bandwidth that wide or wider. */
+  [[nodiscard]] bool takes_single_rbw(std::size_t step) const;
+
+  /** Whether the step is swept with `single_rbw`. */
+  [[nodiscard]] bool sweeps_single(std::size_t step) const { return single && takes_single_rbw(step); }
+
+  /** What is written to the device; the limits still count in `asked_rbw`. */
+  [[nodiscard]] std::optional<double> written_rbw(std::size_t step) const {
+    return sweeps_single(step) ? std::optional{single_rbw} : asked_rbw(step);
+  }
 
   /** The dBm the limits in dBc count from. */
   [[nodiscard]] std::optional<double> reference() const;
@@ -343,6 +385,15 @@ struct RunResult {
   /** The profile's limit that counts from a carrier level no chosen power step gives before the sweeps. */
   [[nodiscard]] std::optional<std::size_t> limit_without_reference() const;
 };
+
+/** The emissions a remeasure step has still to measure. */
+[[nodiscard]] std::vector<std::uint32_t> to_remeasure(RunResult const &run, std::size_t step);
+
+/** Seconds the whole step takes; nullopt: nothing is known yet. A remeasure step counts the emissions found so far. */
+[[nodiscard]] std::optional<double> step_seconds(RunResult const &run, std::size_t step, SweepTimes const &times);
+
+/** The highest point of the trace within `half` of `at_x`; `at_x` where there is none. */
+[[nodiscard]] double peak_near(Trace const &trace, double at_x, double half);
 
 /** The smaller of two margins per limit. */
 void take_smallest(std::vector<std::optional<double>> &into, std::vector<std::optional<double>> const &more);

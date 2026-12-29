@@ -122,7 +122,10 @@ Only what a spectrum analyzer can measure this way is included. Check the standa
 1. Pick the standard, version and test. Enter the carrier, channel width or band it asks for. Set the cable loss as
    level offset (antennas and cables as transducers).
 2. Choose the steps, and if you like an overall *From* and *To*.
-3. *Start*. The strip above the plot shows each step, the time left and the verdict. *Stop* and *Continue* work at any
+3. The time the test will take is shown once the server has timed a sweep. *RBW* **10 kHz throughout** sweeps the RMS
+   steps with 10 kHz and sums each limit's bandwidth from it: one even trace, on some receivers about as fast. Steady
+   signals read the same; with max hold a pulsed one may read high.
+4. *Start*. The strip above the plot shows each step, the time left and the verdict. *Stop* and *Continue* work at any
    time, and a step's menu lets you measure it again.
 
 The result is a spectrum with the limit lines drawn over it, emissions as diamonds (hollow until measured again, red over

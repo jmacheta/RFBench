@@ -6,7 +6,7 @@ import { decodeBytes } from "./measure";
 import { layer_chips } from "./rendered";
 import type { MonitorStatus } from "./monitor";
 import type { ResponsePoint, ResponseReference } from "./response";
-import type { Profile, RunPlan, RunStatus } from "./run";
+import { rbwOf, startParams, underWay, type Profile, type RunEstimate, type RunPlan, type RunStatus } from "./run";
 import { formatQuantity, levelNumber, display_digits, errorMessage, formatValue } from "./format";
 import { chips, runParameterOf } from "./groups";
 import { displayName } from "./name";
@@ -196,6 +196,9 @@ export class DeviceSession {
   runStatus = $state.raw<RunStatus | null>(null);
   runPlan = $state.raw<RunPlan | null>(null);
   profiles = $state.raw<Profile[]>([]); // of the standards the server ships
+  runEstimate = $state.raw<RunEstimate | null>(null); // of the next start
+  private estimateTimer: ReturnType<typeof setTimeout> | undefined;
+  private estimates = 0;
   runStarts = $state(0); // starts and continues from this page: its tiles switch to the result
   runZoom = $state.raw<{ start: number; stop: number } | { stream: string; center: number } | null>(null); // asked by the strip or the monitor, taken by the plot
   monitorStatus = $state.raw<MonitorStatus | null>(null);
@@ -471,7 +474,7 @@ export class DeviceSession {
         // A page that did not start it takes the run's profile for the next start.
         if (event.run !== null && this.runPlan === null) {
           const off = event.run.steps.filter((step) => step.state === "off").map((step) => step.id);
-          this.setPlan({ profile: event.run.profile, inputs: event.run.inputs, off });
+          this.setPlan({ profile: event.run.profile, inputs: event.run.inputs, off, rbw: event.run.rbw });
         }
       }
     });
@@ -748,6 +751,25 @@ export class DeviceSession {
   /** `monitor.start`, `monitor.stop`, `monitor.clear` or `monitor.events`; a refusal throws. */
   monitor<T>(method: keyof typeof monitor_methods, params: Record<string, unknown> = {}): Promise<T> {
     return this.client.request<T>(monitor_methods[method], { ...params, device: this.deviceId });
+  }
+
+  /** The time of the next start, asked 300 ms after the last change. */
+  askEstimate(stream: string): void {
+    clearTimeout(this.estimateTimer);
+    this.estimateTimer = setTimeout(() => void this.estimate(stream), 300);
+  }
+
+  private async estimate(stream: string): Promise<void> {
+    const plan = this.runPlan;
+    if (plan === null || (this.runStatus !== null && underWay(this.runStatus))) {
+      return;
+    }
+    const asked = ++this.estimates;
+    // A refusal is Start's to say: there is just no time then.
+    const answer = await this.client.request<RunEstimate>("run.estimate", { ...startParams(stream, plan), device: this.deviceId }).catch(() => null);
+    if (asked === this.estimates) {
+      this.runEstimate = answer;
+    }
   }
 
   /** `run.start`, `run.continue`, `run.stop` or `run.clear`; a refusal throws. */

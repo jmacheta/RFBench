@@ -365,6 +365,9 @@ std::span<DeviceManager::Impl::Method const> DeviceManager::Impl::methods() {
       Method{.name = "run.stop", .names_device = true, .handle = +[](Impl &impl, MethodCall const &call) { impl.do_run_of<&Impl::run_stop>(call); }},
       Method{
           .name = "run.clear", .names_device = true, .handle = +[](Impl &impl, MethodCall const &call) { impl.do_run_of<&Impl::run_clear>(call); }},
+      Method{.name = "run.estimate",
+             .names_device = true,
+             .handle = +[](Impl &impl, MethodCall const &call) { impl.do_run_of<&Impl::run_estimate>(call); }},
       Method{.name = "run.profiles",
              .names_device = false,
              .handle = +[](Impl &impl, MethodCall const &call) { Impl::reply(call.who, call.id, {{"profiles", impl.profiles}}, call.log); }},

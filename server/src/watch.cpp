@@ -13,6 +13,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "calibration_internal.hpp"
 #include "job_internal.hpp"
 #include "jobs_internal.hpp"
 #include "monitor_internal.hpp"
@@ -304,6 +305,38 @@ std::shared_ptr<device::Frame const> over_last(std::shared_ptr<device::Frame con
 
 } // namespace
 
+// Outside a run one sweep per settings is timed, against the one before it; a run times its own.
+void DeviceManager::Impl::time_sweep(DeviceEntry &entry, device::Frame const &frame) const {
+  auto const setting = [&entry](char const *tag, device::Values const &values) -> std::optional<device::Value> {
+    auto const *const parameter = device::find_tagged(entry.cache.schema.parameters, tag);
+    auto const *const value = parameter == nullptr ? nullptr : device::find_value(values, parameter->id);
+    return value == nullptr ? std::nullopt : std::optional{*value};
+  };
+  auto const continuous = setting("spectrum.continuous", entry.cache.values);
+  bool const *const running = continuous ? std::get_if<bool>(&*continuous) : nullptr;
+  // Single sweeps are apart by whoever asks for them.
+  if(entry.job != nullptr || !frame.complete || frame.x.unit != "Hz" || running == nullptr || !*running) {
+    entry.sweep_before.reset();
+    return;
+  }
+  auto const now = clock.now();
+  auto const before = std::exchange(entry.sweep_before, std::pair{frame.settings_sequence, now});
+  if(!before || before->first != frame.settings_sequence || entry.timed_sequence == frame.settings_sequence) {
+    return;
+  }
+  auto const rbw = setting("spectrum.rbw", frame.provenance);
+  if(frame.channels.empty()) {
+    return;
+  }
+  auto const count = std::visit([](auto const &data) { return data.size(); }, frame.channels.front().data);
+  auto const points = frequencies_of(frame, count);
+  if(!rbw || points.size() < 2) {
+    return;
+  }
+  entry.timed_sequence = frame.settings_sequence;
+  entry.times.add(points.back() - points.front(), device::as_number(*rbw).value_or(0), std::chrono::duration<double>(now - before->second).count());
+}
+
 // Encoded once for every client without layer-2 settings on the stream; the others get their own processed frame.
 void DeviceManager::Impl::on_frame(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &raw) {
   if(auto const sweep = deliver_frame(entry, raw); sweep.has_value()) {
@@ -319,6 +352,7 @@ std::optional<DeviceManager::Impl::Judging> DeviceManager::Impl::deliver_frame(D
   auto const frame = level_frame(entry, calibrate_frame(entry, running ? over_last(raw, entry.last_raw[raw->stream]) : raw));
   if(!running) {
     entry.last_raw[raw->stream] = raw;
+    time_sweep(entry, *raw);
   }
   if(entry.recording && frame->stream == entry.recorder->stream()) {
     RFBENCH_ASSERT(entry.recorder != nullptr);

@@ -402,6 +402,7 @@
     "response.run",
     "run.clear",
     "run.continue",
+    "run.estimate",
     "run.profiles",
     "run.start",
     "run.stop"

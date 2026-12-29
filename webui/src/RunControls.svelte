@@ -2,7 +2,7 @@
   import { downloadBlob } from "./lib/download";
   import { errorMessage, formatSI, parseQuantity } from "./lib/format";
   import type { Span, TableRow } from "./lib/measurement";
-  import { continueSteps, customCopy, hzText, limitRows, limit_table, parseProfile, pickProfile, profileText, rowLimits, rowSteps, startParams, stepRows, step_table, underWay, withProfile, type Profile, type RunPlan } from "./lib/run";
+  import { continueSteps, customCopy, durationText, hzText, limitRows, limit_table, parseProfile, pickProfile, profileText, rbwOf, rowLimits, rowSteps, startParams, stepRows, step_table, underWay, withProfile, type Profile, type Rbw, type RunPlan } from "./lib/run";
   import type { DeviceSession } from "./lib/session.svelte";
   import MeasureTableDialog from "./MeasureTableDialog.svelte";
   import RunResult from "./RunResult.svelte";
@@ -18,6 +18,13 @@
   const run = $derived(session.runStatus);
   const busy = $derived(run !== null && underWay(run));
   const canContinue = $derived(run !== null && !busy && (continueSteps(run, plan.off) ?? run.steps.filter((step) => step.state !== "measured" && step.state !== "off")).length > 0);
+
+  const estimate = $derived(session.runEstimate);
+  const rbw = $derived(rbwOf(plan, estimate));
+  $effect(() => {
+    void [plan, busy];
+    session.askEstimate(stream);
+  });
 
   let message = $state("");
   let steps = $state<MeasureTableDialog>();
@@ -122,6 +129,15 @@
   {/each}
   {@render box("from", "From", plan.start, "all", (value) => set({ start: value }))}
   {@render box("to", "To", plan.stop, "all", (value) => set({ stop: value }))}
+  <div class="lab">Time</div>
+  <span class="time" data-testid="run-time">{busy ? "" : durationText(rbw === "single" ? estimate?.single?.seconds : estimate?.seconds)}</span>
+  {#if estimate !== null && estimate.single !== null}
+    <div class="lab"><label for={`run-${session.deviceId}-rbw`}>RBW</label></div>
+    <select class="box wide" id={`run-${session.deviceId}-rbw`} aria-label="RBW of the run" disabled={busy} value={rbw} onchange={(event) => set({ rbw: event.currentTarget.value as Rbw })}>
+      <option value="profile">Per standard</option>
+      <option value="single">10 kHz throughout</option>
+    </select>
+  {/if}
 </div>
 <div class="buttons">
   <button disabled={busy} onclick={() => steps?.open()}>Steps…</button>
@@ -137,8 +153,8 @@
   {#if busy}
     <button disabled={run?.state === "stopping"} onclick={() => void send("stop")}>Stop</button>
   {:else}
-    <button class="primary" onclick={() => void send("start", startParams(stream, plan))}>Start</button>
-    <button disabled={!canContinue} onclick={() => void send("continue", { steps: continueSteps(run!, plan.off) })}>Continue</button>
+    <button class="primary" onclick={() => void send("start", startParams(stream, { ...plan, rbw }))}>Start</button>
+    <button disabled={!canContinue} onclick={() => void send("continue", { steps: continueSteps(run!, plan.off), rbw: plan.rbw })}>Continue</button>
     <button disabled={run === null} onclick={() => void send("clear")}>Clear</button>
   {/if}
 </div>
@@ -156,6 +172,12 @@
   select.box.test {
     grid-column: 1 / -1;
     text-align: left;
+  }
+  .time {
+    grid-column: span 2;
+    min-height: 1lh;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
   }
   .buttons {
     display: flex;
