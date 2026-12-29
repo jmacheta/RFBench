@@ -75,6 +75,9 @@ read-only tables of one group share a selector; picking one reads it from the de
   `auto_of` switch goes with its target; a generator level without an output switch (a VNA's stimulus) is in Amplitude;
   the rest is Setup. What the card's own buttons and rows do (Run/Stop, Single, Preset, Calibration) is not repeated. Actions are buttons in their section; a `prompt` is confirmed
   first.
+- **Level offset**, in Amplitude, on a spectrum or zero span stream: the device's `ref_level.offset` where its schema
+  has it, else layer 2's `level_offset` (−200 to 200 dB). Layer 2's moves the level axis with the levels, → Ref level
+  writes the level without it, and the header, the trace line under the plot and the PNG name it.
 - A header says the values alone, the most important first ("88 – 108 MHz", "RX1, LNAP", "ref −20 dBm, att 10 dB");
   a value that does not fit is left out whole (`lib/summary.ts`). Read-only values do not fill a header, except the IQ
   centre and rate of a playback.
@@ -92,7 +95,8 @@ read-only tables of one group share a selector; picking one reads it from the de
 #### Fields
 
 Rows of every section share one grid, label, value box, unit column (`src/Parameter.svelte`), and numbers read with a
-decimal point and the minus U+2212 everywhere, whatever the locale (`lib/format.ts`):
+decimal point and the minus U+2212 everywhere, whatever the locale; a number that rounds to zero has no minus
+(`lib/format.ts`):
 
 - a field shows its whole value: 6 digits, and every hertz of a frequency;
 - a measured frequency or time has the decimals its point spacing carries, always as many (`100.68 MHz`), the ends of a
@@ -230,7 +234,9 @@ them per device address for one server run, and a page that opens the device sen
     marker's signal stands more than 1 % of the span from the middle and 15 dB above the median. It works on one stream at a time, turns
     a marker that searches nothing into a peak marker, and ends with a preset or a refused write.
   - **Display line**: a level drawn across the stream's spectrum and zero span plots; also in the plot's context menu. Held by the page.
-- **Measure**: the measurement of the data's kind with its settings and result rows. The emission mask's segments, the
+- **Measure**: the measurement of the data's kind with its settings and result rows. A bound reads `≤` or `≥`; an empty
+    threshold shows the level in use. Harmonics, TOI and the peak table (`averaged`, `lib/measure.ts`) turn the measured
+    trace from clear/write to average and give the mode back on leaving, unless it was changed in between. The emission mask's segments, the
   spurious ranges and the phase noise offsets are tables in a dialog (`src/MeasureTableDialog.svelte`; add, duplicate,
   delete; the mask also imports and exports JSON and CSV). The spurious ranges of a swept analyzer add a column per
   setting the device can write (RBW, attenuation, reference level; empty: the device's) and **Run over all ranges**
@@ -311,6 +317,8 @@ moves with the arrows. Text contrast is the AA level in both schemes; a state is
 
 ## Tests
 
+- `lib/measure_table.test.ts` and `e2e/measurements.spec.ts` hold one row per measurement; a new one without its row
+  fails them.
 - Vitest, `webui/src/lib/*.test.ts`: the pure parts (formats and parsing, layout, sections and summaries, layer 2, VNA
   maths, sessions, protocol, exports). `coverage.test.ts` checks that everything in the golden schemas of `lib/fixtures/`
   has a control or a reason ([conventions](development/conventions.md#the-core-and-the-web-ui)) and that no section is

@@ -111,6 +111,10 @@ export function pictureFacts(frame: DecodedFrame, schema: SchemaJson, values: Re
   if (factors.length > 0) {
     result.push({ label: "Corrections", value: factors.map((factor) => factor.name).join(", ") });
   }
+  const offset = measureOfFrame(frame)?.level_offset;
+  if (offset !== undefined) {
+    result.push({ label: "Level offset", value: `${numberText(offset)} dB` });
+  }
   if (frame.header.uncalibrated && !calibrated) {
     result.push({ label: "Calibration", value: "Uncalibrated", warn: true });
   }

@@ -131,9 +131,9 @@ export interface ValueParts {
   unit: string;
 }
 
-/** U+2212 for a leading minus sign. */
+/** U+2212 for a leading minus sign; what rounded to zero has none. */
 export function numberText(value: number | string): string {
-  return String(value).replace(/^-/, "−");
+  return String(value).replace(/^-(?=0(\.0*)?(?![\d.]))/, "").replace(/^-/, "−");
 }
 
 /** 2 for a ratio in dB, 1 for an absolute level such as dBm. */

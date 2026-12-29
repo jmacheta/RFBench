@@ -194,7 +194,7 @@
       <button
         aria-label="Write the marker to the reference level"
         title="Reference level = active marker"
-        onclick={() => void writeTo(refLevelParameter, typeof activeReadout?.y === "number" ? activeReadout.y - (session.levelOffset ?? 0) : undefined)}
+        onclick={() => void writeTo(refLevelParameter, typeof activeReadout?.y === "number" ? activeReadout.y - (session.levelOffset ?? 0) - (header?.level_offset ?? 0) : undefined)}
       >
         → Ref level
       </button>

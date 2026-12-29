@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { chip_order, chipSections, chips } from "./groups";
+import { chip_order, chipSections, chips, underMore } from "./groups";
 import type { SchemaJson } from "./panel";
 
 /** The sim's analyzer mode, a few untagged parameters and the FSH's transducers. */
@@ -258,4 +258,10 @@ describe("a chip's sections", () => {
     // two tables are drawn each for itself
     expect(chipSections(schema, "sweep", ["a", "b"])).toEqual([{ label: "Maps", ids: ["a", "b"], tables: false }]);
   });
+});
+
+it("shows a device's own level offset without opening More", () => {
+  const schema = { parameters: [{ id: "ref_level.offset", advanced: true }, { id: "other", advanced: true }, { id: "plain" }] } as unknown as SchemaJson;
+  const chip = { id: "amplitude", label: "Amplitude", parameterIds: [], actionIds: [] };
+  expect(underMore(schema, chip, ["ref_level.offset", "other", "plain"])).toEqual(["other"]);
 });

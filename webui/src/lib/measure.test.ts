@@ -347,6 +347,45 @@ describe("MeasureState", () => {
     expect(sent.at(-2)!.params).toMatchObject({ trace: 1, memory: 1 }); // the same memory again
     expect(state.memoriesOf("spectrum").map(({ slot, name }) => [slot, name])).toEqual([[1, "Through"], [2, ""]]);
   });
+  it("averages the measured trace for a measurement that wants it, and gives the mode back unless it was changed", async () => {
+    const sent: Record<string, unknown>[] = [];
+    const client = {
+      on: () => () => undefined,
+      request: (method: string, params: Record<string, unknown>) => {
+        if (method === "measure.set") {
+          sent.push(params);
+        }
+        return Promise.resolve({ devices: [] });
+      },
+    } as unknown as ProtocolClient;
+    const state = measureOf(withChannels(new SessionPool(client).acquire("d1")));
+    const mode = (): string => state.of("spectrum").traces[0].mode;
+    const measure = (id?: string): Promise<void> => state.update("spectrum", { measurement: id === undefined ? undefined : { id } });
+
+    await measure("toi");
+    expect(mode()).toBe("average");
+    expect(sent.at(-1)).not.toHaveProperty("raised", 1); // the server never hears of it
+    expect(JSON.stringify(sent.at(-1))).not.toContain("raised");
+    await measure("harmonics");
+    await measure("peak_table");
+    expect(mode()).toBe("average");
+    await measure("obw");
+    expect(mode()).toBe("clear_write");
+
+    await measure("toi");
+    await state.updateTrace("spectrum", 1, { mode: "max_hold" });
+    await measure(undefined);
+    expect(mode()).toBe("max_hold");
+
+    await measure("toi");
+    expect(mode()).toBe("max_hold"); // only a clear/write trace is turned
+    await state.updateTrace("spectrum", 1, { mode: "clear_write" });
+    await measure(undefined);
+    await measure("toi");
+    await state.updateTrace("spectrum", 1, { mode: "average" }); // picked by the user
+    await measure(undefined);
+    expect(mode()).toBe("average");
+  });
   it("takes a refused value back, so later changes are not refused for it", async () => {
     const sent: Record<string, unknown>[] = [];
     const client = {
@@ -1566,4 +1605,9 @@ describe("frame texts", () => {
     expect(limitSummary(limit({ relative: true }))).toContain("rel. ");
     expect(limitSummary(limit({ kind: "lower", trace_no: 3, relative: true, reference: "ref_level" }))).toBe("Lower · T3 · dBm · 2 points · rel. ref level");
   });
+});
+
+it("says the level offset in the trace line", () => {
+  expect(measureSegments({ traces: [], markers: [], level_offset: -20 })).toEqual(["level offset −20 dB"]);
+  expect(measureSegments({ traces: [], markers: [] })).toEqual([]);
 });

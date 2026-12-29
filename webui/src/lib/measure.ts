@@ -111,6 +111,7 @@ export interface MeasurementDescriptor {
   label: string;
   fields: MeasurementField[];
   data: DataKind[]; // the select lists it for these kinds only
+  averaged?: boolean; // picking it turns a clear/write trace to average
 }
 
 const window_fields: MeasurementField[] = [
@@ -145,6 +146,7 @@ export const measurements: MeasurementDescriptor[] = [
     id: "harmonics",
     label: "Harmonics",
     data: ["spectrum"],
+    averaged: true,
     fields: [
       { id: "fundamental", label: "Fundamental", unit: "hz", optional: true },
       { id: "count", label: "Count", unit: "" },
@@ -155,6 +157,7 @@ export const measurements: MeasurementDescriptor[] = [
     id: "toi",
     label: "TOI",
     data: ["spectrum"],
+    averaged: true,
     fields: [
       { id: "tone1", label: "Tone 1", unit: "hz", optional: true },
       { id: "tone2", label: "Tone 2", unit: "hz", optional: true },
@@ -165,6 +168,7 @@ export const measurements: MeasurementDescriptor[] = [
     id: "peak_table",
     label: "Peak table",
     data: ["spectrum"],
+    averaged: true,
     fields: [
       { id: "peaks", label: "Peaks", unit: "" },
       { id: "threshold", label: "Threshold", unit: "level", optional: true },
@@ -236,6 +240,24 @@ export const zero_span_measurements: MeasurementDescriptor[] = [
   },
   { id: "am", label: "AM depth", data: ["zero_span"], fields: [] },
 ];
+
+/**
+ * The trace mode that goes with a change of the measurement to `id`: the measured trace goes to average for one that wants it,
+ * and back to clear/write after it, unless its mode was changed in between.
+ */
+export function averagedTrace(settings: HeldSettings, id: string | undefined): Partial<HeldSettings> {
+  const wants = (other: string | undefined): boolean => measurements.some((entry) => entry.id === other && entry.averaged === true);
+  const set = (number: number, mode: TraceMode): TraceSetting[] => settings.traces.map((trace) => (trace.id === number ? { ...trace, mode } : trace));
+  if (wants(id) === wants(settings.measurement?.id)) {
+    return {};
+  }
+  if (wants(id)) {
+    const measured = settings.traces.find((trace) => trace.mode !== "blank");
+    return measured?.mode === "clear_write" ? { traces: set(measured.id, "average"), raised: measured.id } : {};
+  }
+  const raised = settings.traces.find((trace) => trace.id === settings.raised);
+  return raised?.mode === "average" ? { traces: set(raised.id, "clear_write"), raised: undefined } : { raised: undefined };
+}
 
 export function measurementsFor(kind: DataKind): MeasurementDescriptor[] {
   return [...measurements, ...zero_span_measurements].filter((descriptor) => descriptor.data.includes(kind));
@@ -423,6 +445,9 @@ export const time_defaults: TimeDomainSetting = {
   dtf_threshold: -30,
 };
 
+/** What the browser holds: the settings sent and the number of the trace a measurement turned to average. */
+export type HeldSettings = StreamSettings & { raised?: number };
+
 export interface StreamSettings {
   traces: TraceSetting[];
   excursion: number;
@@ -435,6 +460,7 @@ export interface StreamSettings {
   delay_aperture_unit?: "pts" | "hz"; // points either side or a frequency span; `pts` by default
   stop_on_fail?: boolean; // a failing frame stops the device's continuous run
   transducers?: TransducerSetting[];
+  level_offset?: number; // dB added to every level; 0 or unset: none
   port_extension?: ExtensionSetting; // the port extension of an S-parameter stream; off when unset
   fixtures?: FixtureSetting[];
   reference_ohm?: number; // of an S-parameter stream; 50 when unset
@@ -567,6 +593,7 @@ export interface ToiSide {
   x?: number; // the point the product was read at; absent: outside the span
   power?: number; // the product's level, in the channel's unit
   toi?: number; // the side's third-order intercept, in the channel's unit
+  at_least?: boolean; // the product is in the noise: the intercept is a lower bound
   reason: string; // "outside span" when it was not searched, "" otherwise
 }
 
@@ -583,6 +610,7 @@ export interface HarmonicEntry {
   n: number;
   x?: number; // the point the level was read at; absent: outside the span
   level?: number; // against the fundamental, dBc
+  at_most?: boolean; // the harmonic is in the noise: the level is an upper bound
   reason: string; // "outside span" when it was not searched, "" otherwise
 }
 
@@ -604,6 +632,7 @@ export interface BurstPoint {
 export interface MeasurementReadout {
   id: string;
   value?: number; // the headline result; absent when the frame gives none
+  at_least?: boolean; // the value is a lower bound
   unit: string; // the unit of value: the channel's unit, the frame's x unit (obw), dB (cnr)
   warnings: string[];
   density?: number; // channel_power: the power per Hz; cnr: the noise density, in the unit per Hz
@@ -669,6 +698,8 @@ export interface MeasurementRow {
   value: string;
 }
 
+const atLeast = (bound: boolean | undefined): string => (bound === true ? "≥ " : "");
+
 function quantity(value: number, unit: string): string {
   return unit === "%" ? `${numberText(Number(value.toPrecision(3)))} %` : unit.toLowerCase().includes("db") ? levelText(value, unit) : siText(value, unit);
 }
@@ -692,7 +723,7 @@ export function measurementValue(readout: MeasurementReadout | null, step = 0): 
   if (readout === null || readout.value === undefined) {
     return "—";
   }
-  return readout.unit === "Hz" || readout.unit === "s" ? siText(readout.value, readout.unit, step) : quantity(readout.value, readout.unit);
+  return atLeast(readout.at_least) + (readout.unit === "Hz" || readout.unit === "s" ? siText(readout.value, readout.unit, step) : quantity(readout.value, readout.unit));
 }
 
 export function measurementRows(readout: MeasurementReadout | null, xUnit: string, levelUnit: string, step = 0): MeasurementRow[] {
@@ -759,7 +790,7 @@ export function measurementRows(readout: MeasurementReadout | null, xUnit: strin
       }
       for (const harmonic of readout.harmonics ?? []) {
         if (harmonic.x !== undefined && harmonic.level !== undefined) {
-          rows.push({ label: `H${harmonic.n}`, value: siText(harmonic.x, xUnit, step) }, { label: `H${harmonic.n} level`, value: quantity(harmonic.level, "dBc") });
+          rows.push({ label: `H${harmonic.n}`, value: siText(harmonic.x, xUnit, step) }, { label: `H${harmonic.n} level`, value: `${harmonic.at_most === true ? "≤ " : ""}${quantity(harmonic.level, "dBc")}` });
         } else {
           rows.push({ label: `H${harmonic.n}`, value: harmonic.reason });
         }
@@ -794,7 +825,7 @@ export function measurementRows(readout: MeasurementReadout | null, xUnit: strin
           rows.push({ label: `IM3 ${label}`, value: side.reason });
         }
         if (side.toi !== undefined) {
-          rows.push({ label: `TOI ${label}`, value: quantity(side.toi, readout.unit) });
+          rows.push({ label: `TOI ${label}`, value: atLeast(side.at_least) + quantity(side.toi, readout.unit) });
         }
       }
       break;
@@ -1062,7 +1093,7 @@ export function measurementHeadline(readout: MeasurementReadout | null, step = 0
   const parts = readout.value !== undefined && (readout.unit === "Hz" || readout.unit === "s") ? readoutParts(readout.value, readout.unit, step) : null;
   return {
     label: readout.id === "filter" && readout.shape ? (readout.shape === "bandpass" ? "Bandwidth" : "Cutoff") : (headline_labels[readout.id] ?? readout.id),
-    value: readout.value === undefined ? (readout.id === "spurious" && readout.passed === true ? "no spurs" : "") : parts === null ? levelNumber(readout.value, readout.unit) : parts.mantissa,
+    value: readout.value === undefined ? (readout.id === "spurious" && readout.passed === true ? "no spurs" : "") : atLeast(readout.at_least) + (parts === null ? levelNumber(readout.value, readout.unit) : parts.mantissa),
     unit: readout.value === undefined ? "" : parts === null ? readout.unit : parts.unit,
     warnings: readout.warnings.join("; "),
     ...(limited(readout) ? { verdict: verdictLine(readout) } : {}),
@@ -1362,6 +1393,7 @@ export interface MeasureHeader {
   unwrap?: ChannelArrays | null; // the unwrapped phase likewise, in °
   time_domain?: TimeDomainReadout | null; // the time domain's result, present only when the mode is other than `off`
   time_gate?: { start: number; stop: number } | null; // the gate's interval in s, present only when the gate is on
+  level_offset?: number; // dB added to the levels; absent when 0
   transducers?: { factors: { name: string; kind: TransducerKind }[]; revision?: number; warnings: string[] } | null; // present while the chain applies
   deembed?: { warnings: string[] } | null; // present while the port extension or a fixture is on
 }
@@ -1840,6 +1872,9 @@ export function measureSegments(measure: MeasureHeader | null, name = (id: numbe
   }
   if (measure.device_trace_mode !== undefined) {
     segments.push(`on device ${measure.device_trace_mode.replace("_", " ")}`);
+  }
+  if (measure.level_offset !== undefined) {
+    segments.push(`level offset ${numberText(measure.level_offset)} dB`);
   }
   const chain = measure.transducers;
   if (chain !== null && chain !== undefined) {

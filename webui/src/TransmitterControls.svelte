@@ -114,7 +114,7 @@
     {/each}
     {#each plot.decades as decade (decade.label)}
       <line x1={decade.x} x2={decade.x} y1="4" y2={size.height - size.bottom} />
-      <text x={decade.x} y={size.height - 4} text-anchor="middle">{decade.label}</text>
+      <text x={decade.x} y={size.height - 4} text-anchor={decade.x > size.width - 24 ? "end" : "middle"}>{decade.label}</text>
     {/each}
     <polyline points={plot.points} />
   </svg>

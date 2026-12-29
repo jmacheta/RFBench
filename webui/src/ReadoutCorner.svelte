@@ -123,6 +123,10 @@
     color: #b28600;
     white-space: nowrap;
   }
+  /* reserved, so digits that come and go move nothing */
+  [data-testid="measurement-corner"] .num {
+    min-width: 7ch;
+  }
   .num.fail {
     color: #e03131;
     font-weight: 700;

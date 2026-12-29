@@ -175,6 +175,7 @@ export const measure_set_keys: Record<SettingKey, string | null> = {
   "limits.relative": "MarkersControls.svelte",
   "limits.trace_no": "MarkersControls.svelte",
   "limits.unit": "MarkersControls.svelte",
+  level_offset: "DeviceCard.svelte",
   markers: "MarkersControls.svelte",
   "markers.channel": "PlotMenu.svelte",
   "markers.db": "MarkersControls.svelte",
@@ -321,6 +322,11 @@ type ResultKey =
   | "deembed.warnings";
 
 export const measure_result_keys: Record<ResultKey, string | null> = {
+  level_offset: "lib/measure.ts",
+  "measurement.at_least": "lib/measure.ts",
+  "measurement.harmonics.at_most": "lib/measure.ts",
+  "measurement.im3_lower.at_least": "lib/measure.ts",
+  "measurement.im3_upper.at_least": "lib/measure.ts",
   average_count: "lib/measure.ts",
   count: "TracesControls.svelte",
   deembed: "MeasureControls.svelte",

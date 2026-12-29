@@ -173,7 +173,7 @@
         }
         const parameter = (schema.parameters ?? []).find((candidate) => candidate.tag === "spectrum.ref_level");
         const value = parameter === undefined ? undefined : values[parameter.id];
-        return typeof value === "number" ? { x: 0, y: value + (session.levelOffset ?? 0) } : null;
+        return typeof value === "number" ? { x: 0, y: value + (session.levelOffset ?? 0) + (header?.level_offset ?? 0) } : null;
       }
       // The server skips a marker on another channel than the line's target.
       const target = line.channel ?? entries.find((entry) => entry.id === (line.trace_no ?? 1))?.source ?? "";
@@ -226,10 +226,10 @@
       const chain = header?.transducers ?? null;
       if (deviceLevel !== null && chain === null && maths.length === 0) {
         // the reference level is in dBFS: a calibrated trace stands `levelOffset` above it
-        const moved = unit === "dBm" ? (session.levelOffset ?? 0) : 0;
+        const moved = (unit === "dBm" ? (session.levelOffset ?? 0) : 0) + (header?.level_offset ?? 0);
         return { min: deviceLevel.min + moved, max: deviceLevel.max + moved };
       }
-      const shownWindow = [unit, unitData.xUnit, unitData.x[0], unitData.x[unitData.x.length - 1], chain?.revision, ...maths].join(":");
+      const shownWindow = [unit, unitData.xUnit, unitData.x[0], unitData.x[unitData.x.length - 1], chain?.revision, header?.level_offset, ...maths].join(":");
       return holdRange(`${tileId}:${key}`, shownWindow, current.header.complete !== false, () => defaultLevelAxis(unitData));
     };
 

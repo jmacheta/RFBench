@@ -270,10 +270,51 @@ test("each measurement selected shows a value", async ({ page }) => {
   await setField(page, "Noise bandwidth", "1M");
   await setField(page, "Noise offset", "2M");
   await expect.poll(async () => Number.isFinite(await headline(page))).toBe(true);
-  // The TOI's product on the tone's side must be inside the span.
-  await writeSettings(server, device, [["sweep.start", 95e6], ["sweep.stop", 105e6]]);
   await select.selectOption("toi");
-  await expect.poll(async () => Number.isFinite(await headline(page))).toBe(true);
+  await expect(page.getByRole("group", { name: "Measure" }).locator(".message")).toContainText("no two tones above the noise");
+});
+
+test("an averaging measurement turns the trace to average and gives the mode back, over a reload too", async ({ page }) => {
+  await openMeasure(page);
+  const select = page.getByLabel("Measurement", { exact: true });
+  await select.selectOption("peak_table");
+  await expect(line(page)).toContainText("T1 average");
+  await page.reload();
+  await openGroup(page, "Measure", card(page, address));
+  await expect(select).toHaveValue("peak_table");
+  await expect(line(page)).toContainText("T1 average");
+  await select.selectOption("harmonics");
+  await expect(line(page)).toContainText("T1 average");
+  await expect(page.getByLabel("Threshold of the measurement")).toHaveCount(0);
+  await select.selectOption("channel_power");
+  await expect(line(page)).not.toContainText("average");
+});
+
+test("the peak table shows the threshold in use in its empty field", async ({ page }) => {
+  await openMeasure(page);
+  await page.getByLabel("Measurement", { exact: true }).selectOption("peak_table");
+  const field = page.getByLabel("Threshold of the measurement");
+  await expect(field).toHaveValue("");
+  await expect(field).toHaveAttribute("placeholder", /^−\d+\.\d$/);
+});
+
+test("the level offset moves the levels, the level axis and the settings line, and the reference level write takes it off", async ({ page }) => {
+  const device = await openMeasure(page);
+  await openGroup(page, "Markers", card(page, address));
+  await page.getByRole("button", { name: "Add marker" }).click();
+  await expect.poll(() => numberIn(page, "M1", ".y")).toBeLessThan(-39);
+  const plot = page.locator('[data-stream="spectrum"]');
+  const top = Number(await plot.getAttribute("data-y-max"));
+  await openGroup(page, "Amplitude", card(page, address));
+  const offset = page.getByLabel("Level offset", { exact: true });
+  await offset.fill("20");
+  await offset.press("Enter");
+  await expect.poll(() => numberIn(page, "M1", ".y")).toBeGreaterThan(-20.5);
+  await expect.poll(async () => Number(await plot.getAttribute("data-y-max"))).toBe(top + 20);
+  await expect(line(page)).toContainText("level offset 20 dB");
+  await page.getByRole("button", { name: "Write the marker to the reference level" }).click();
+  // the device's reference level is the marker's level without the offset
+  await expect.poll(async () => (await server.rpc("device.read", { device, ids: ["ref_level"] })).values.ref_level).toBeLessThan(-39);
 });
 
 test("the channel power around the tone reads the sim's tone level", async ({ page }) => {

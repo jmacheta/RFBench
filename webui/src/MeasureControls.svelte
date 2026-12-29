@@ -2,7 +2,7 @@
   import { traceStreams } from "./lib/rendered";
   import { baseNumber, nameOf, traceName } from "./lib/traces";
   import TransmitterControls from "./TransmitterControls.svelte";
-  import { errorMessage, numberText, formatParts, formatSI, parseQuantity } from "./lib/format";
+  import { errorMessage, levelNumber, numberText, formatParts, formatSI, parseQuantity } from "./lib/format";
   import { addLimitPoint, distanceOfSeconds, moveFixtureUp, secondsOfDistance, type ExtensionSetting, type FixtureSetting, type PortExtensionSetting } from "./lib/measure";
   import {
     channelWindow,
@@ -138,6 +138,13 @@
       return "";
     }
     return field.unit === "hz" || field.unit === "s" ? formatSI(value, fieldSiUnit(field)).mantissa : numberText(value);
+  }
+
+  function placeholder(field: MeasurementField): string {
+    if (field.id === "threshold" && result?.id === chosen?.id && result?.threshold !== undefined) {
+      return levelNumber(result.threshold, levelUnit);
+    }
+    return field.optional === true && (field.unit === "hz" || field.unit === "s") ? "auto" : "";
   }
 
   function fieldUnit(field: MeasurementField): string {
@@ -482,8 +489,15 @@
             aria-label={`${field.label} of the measurement`}
             value={fieldText(field)}
             disabled={chosen.id === "burst" && field.id === "db" && (settings.measurement?.threshold ?? null) !== null}
-            placeholder={field.optional === true && (field.unit === "hz" || field.unit === "s") ? "auto" : ""}
-            onchange={(event) => commitField(field, event.currentTarget.value)}
+            placeholder={placeholder(field)}
+            onchange={(event) => {
+              const input = event.currentTarget;
+              commitField(field, input.value);
+              // an unchanged value does not redraw the box, which would keep "90M" beside its unit
+              if (fieldError === "") {
+                input.value = fieldText(field);
+              }
+            }}
           />
           <span class="unitcol">{fieldUnit(field)}</span>
         {/if}
@@ -508,9 +522,7 @@
               aria-label={`Remove adjacent channel ${index + 1}`}
               title="Remove the adjacent channel"
               onclick={() => removeAdjacent(index)}
-            >
-              ✕
-            </button>
+            ></button>
           </div>
           <input
             class="box"
@@ -729,9 +741,7 @@
                         aria-label={`Remove point ${index + 1} of ${line.id}`}
                         disabled={line.points.length <= 2}
                         onclick={() => measure.patchLimitLine(stream, line.id, { points: line.points.filter((_point, at) => at !== index) })}
-                      >
-                        ✕
-                      </button>
+                      ></button>
                     </div>
                     <input
                       class="box"
@@ -873,7 +883,7 @@
                     <span class="nm">P{port} {fixture.name}</span>
                     <span class="sp">
                       <input type="checkbox" class="switch" aria-label={`Apply ${fixture.name} on port ${port}`} checked={fixture.enabled !== false} onchange={(event) => patchFixture(index, { enabled: event.currentTarget.checked })} />
-                      <button class="trash" aria-label={`Move ${fixture.name} on port ${port} earlier`} title="Apply earlier" onclick={() => setFixtures(moveFixtureUp(fixtures, index))}>↑</button>
+                      <button class="quiet" aria-label={`Move ${fixture.name} on port ${port} earlier`} title="Apply earlier" onclick={() => setFixtures(moveFixtureUp(fixtures, index))}>↑</button>
                       <button class="trash" aria-label={`Delete ${fixture.name} on port ${port}`} title="Delete the fixture" onclick={() => setFixtures(fixtures.filter((_fixture, at) => at !== index))}></button>
                     </span>
                   </div>
@@ -993,9 +1003,7 @@
                           aria-label={`Remove point ${at + 1} of ${factor.name}`}
                           disabled={factor.points.length <= 2}
                           onclick={() => patchTransducer(index, { points: factor.points.filter((_point, other) => other !== at) })}
-                        >
-                          ✕
-                        </button>
+                        ></button>
                       </div>
                       <input
                         class="box"
@@ -1146,9 +1154,7 @@
                         aria-label={`Remove band ${index + 1} of ${table.id}`}
                         disabled={table.bands.length <= 1}
                         onclick={() => patchTable(table.id, { bands: table.bands.filter((_band, at) => at !== index) })}
-                      >
-                        ✕
-                      </button>
+                      ></button>
                     </div>
                     <input
                       class="box"

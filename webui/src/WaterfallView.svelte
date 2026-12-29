@@ -135,7 +135,8 @@
   $effect(() => {
     const current = frame;
     const shown = display;
-    const chain = current === null ? null : (measureOfFrame(current)?.transducers ?? null);
+    const header = measureOfFrame(current);
+    const chain = header?.transducers ?? null;
     const data = plot;
     const list = channels;
     if (current === null || data === null || data.series.length === 0 || list.length === 0) {
@@ -144,7 +145,8 @@
     }
     layoutAll();
     // the device's level axis is in dBFS: a calibrated trace stands `levelOffset` above it
-    const moved = data.series[0].unit === "dBm" ? (session.levelOffset ?? 0) : 0;
+    const offset = header?.level_offset ?? 0;
+    const moved = (data.series[0].unit === "dBm" ? (session.levelOffset ?? 0) : 0) + offset;
     const level = chain === null && deviceLevel !== null ? { min: deviceLevel.min + moved, max: deviceLevel.max + moved } : null;
     const key = windowKey(data.xUnit, data.x);
     if (key !== windowId) {
@@ -154,7 +156,7 @@
     }
     // Following takes the device's level axis, else the range of the first complete sweep of this window.
     const fallback =
-      level !== null ? null : holdRange(`${tileId}:colour`, `${key}:${chain?.revision}:${data.series[0].unit}`, current.header.complete !== false, () => defaultLevelAxis(data));
+      level !== null ? null : holdRange(`${tileId}:colour`, `${key}:${chain?.revision}:${offset}:${data.series[0].unit}`, current.header.complete !== false, () => defaultLevelAxis(data));
     const scale = shown.follow ? (level ?? fallback ?? { min: shown.floor, max: shown.ceiling }) : { min: shown.floor, max: shown.ceiling };
     const hits = data.series.map((series) => outside(series.values, scale));
     const nowClipped = { above: hits.some((hit) => hit.above), below: hits.some((hit) => hit.below) };

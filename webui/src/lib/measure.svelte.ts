@@ -6,11 +6,13 @@ import {
   activeMarker,
   addMarker,
   adoptMarkers,
+  averagedTrace,
   decodeBytes,
   decodeFile,
   encodeFile,
   newLimit,
   type AnswerMarker,
+  type HeldSettings,
   type LimitSetting,
   type RippleTableSetting,
   type StreamSettings,
@@ -32,10 +34,10 @@ function download(base64: string, name: string): void {
 const settings_key = (address: string): string => `${measure_prefix}${address}`;
 
 /** A missing or broken entry gives none. */
-function keptSettings(address: string): Record<string, StreamSettings> {
+function keptSettings(address: string): Record<string, HeldSettings> {
   try {
     const kept: unknown = JSON.parse(sessionStorage.getItem(settings_key(address)) ?? "{}");
-    return typeof kept === "object" && kept !== null ? (kept as Record<string, StreamSettings>) : {};
+    return typeof kept === "object" && kept !== null ? (kept as Record<string, HeldSettings>) : {};
   } catch {
     return {};
   }
@@ -66,10 +68,10 @@ function emptySettings(): StreamSettings {
 
 export class MeasureState {
   readonly session: DeviceSession;
-  streams = $state<Record<string, StreamSettings>>({});
+  streams = $state<Record<string, HeldSettings>>({});
   picked = $state<Record<string, string>>({});
   private readonly updates: Record<string, number> = {}; // the changes sent per stream
-  private readonly accepted: Record<string, StreamSettings> = {}; // the settings the server last took, per stream
+  private readonly accepted: Record<string, HeldSettings> = {}; // the settings the server last took, per stream
   private readonly sentFor: Record<string, string> = {}; // the channels the settings were last sent for
   private readonly filling = new Set<string>(); // the memory slots asked for and not yet answered
   private readonly restored = new Set<string>(); // the streams whose kept settings were sent
@@ -170,7 +172,7 @@ export class MeasureState {
     return (this.session.schema?.streams ?? []).find((candidate) => candidate.id === stream)?.channels ?? [];
   }
 
-  of(stream: string): StreamSettings {
+  of(stream: string): HeldSettings {
     const kept = this.streams[stream] ?? emptySettings();
     return { ...kept, traces: effectiveTraces(kept.traces, this.channels(stream)) };
   }
@@ -216,7 +218,10 @@ export class MeasureState {
     if (patch.source !== undefined) {
       await this.clear(stream, this.memoriesOf(stream, id));
     }
-    await this.update(stream, { traces: this.of(stream).traces.map((trace) => (trace.id === id ? { ...trace, ...patch } : trace)) });
+    const settings = this.of(stream);
+    // A mode the user picks stays when the measurement is left.
+    const raised = patch.mode !== undefined && settings.raised === id ? undefined : settings.raised;
+    await this.update(stream, { raised, traces: settings.traces.map((trace) => (trace.id === id ? { ...trace, ...patch } : trace)) });
   }
 
   /** The one picked while it exists, otherwise the newest; "" without markers. */
@@ -229,14 +234,15 @@ export class MeasureState {
   }
 
   /** The answer's marker list is the effective one after the chain rule. */
-  async update(stream: string, patch: Partial<StreamSettings>): Promise<void> {
-    const next = { ...this.of(stream), ...patch };
+  async update(stream: string, patch: Partial<HeldSettings>): Promise<void> {
+    const held = this.of(stream);
+    const next = { ...held, ...("measurement" in patch ? averagedTrace(held, patch.measurement?.id) : {}), ...patch };
     const sent = this.storedOf(stream, next);
     this.streams[stream] = sent;
     const mine = (this.updates[stream] ?? 0) + 1;
     this.updates[stream] = mine;
     this.sentFor[stream] = this.channels(stream).join();
-    const answer = await this.ask<{ markers?: AnswerMarker[] }>("measure.set", { stream, ...next });
+    const answer = await this.ask<{ markers?: AnswerMarker[] }>("measure.set", { stream, ...next, raised: undefined });
     if (answer !== null) {
       this.accepted[stream] = sent;
     } else if (this.updates[stream] === mine) {
@@ -247,7 +253,7 @@ export class MeasureState {
     if (answer !== null && answer.markers !== undefined && this.updates[stream] === mine) {
       const held = this.streams[stream] ?? emptySettings();
       this.streams[stream] = { ...held, markers: adoptMarkers(answer.markers) };
-      this.accepted[stream] = $state.snapshot(this.streams[stream]) as StreamSettings;
+      this.accepted[stream] = $state.snapshot(this.streams[stream]) as HeldSettings;
     }
     if (answer !== null) {
       this.remember(stream);
@@ -271,7 +277,7 @@ export class MeasureState {
   }
 
   /** Also the traces whose channel is not there now. */
-  private storedOf(stream: string, settings: StreamSettings): StreamSettings {
+  private storedOf(stream: string, settings: HeldSettings): HeldSettings {
     const channels = this.channels(stream);
     const changed = settings.traces.filter((trace) => !isBase(trace, channels) || trace.mode !== "clear_write" || (trace.math ?? "") !== "" || (trace.offset ?? 0) !== 0 || (trace.smoothing ?? 0) > 0);
     const away = (this.streams[stream]?.traces ?? []).filter((trace) => !channels.includes(trace.source) && !settings.traces.some((other) => other.id === trace.id));

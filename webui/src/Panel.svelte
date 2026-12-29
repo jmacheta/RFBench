@@ -1,6 +1,7 @@
 <script lang="ts">
+  import type { Snippet } from "svelte";
   import Parameter from "./Parameter.svelte";
-  import { chips, chipSections, underMore, type Section } from "./lib/groups";
+  import { chips, chipSections, device_level_offset, underMore, type Section } from "./lib/groups";
   import { inForce } from "./lib/rendered";
   import { isFault } from "./lib/rail";
   import { statusOf } from "./lib/summary";
@@ -14,6 +15,7 @@
     values,
     schema,
     levelOffset = null,
+    footer = undefined,
     openGroup,
     onSettingsSequence,
     onRun,
@@ -24,6 +26,7 @@
     values: Record<string, JsonValue>;
     schema: SchemaJson | null;
     openGroup: string | null;
+    footer?: Snippet; // after the everyday rows, before More
     levelOffset?: number | null; // dBm − dBFS of a calibrated receiver
     onSettingsSequence?: (sequence: number) => void;
     onRun: (action: ActionModel) => void;
@@ -67,7 +70,8 @@
     (open?.parameterIds ?? []).filter((id) => models.parameters.has(id) && inForce(schemaParams.get(id), values, schema?.parameters ?? [])),
   );
   const expert = $derived(schema === null || open === null ? [] : underMore(schema, open, drawn));
-  const everyday = $derived(drawn.filter((id) => !expert.includes(id)));
+  // The device's level offset stands where layer 2's would.
+  const everyday = $derived(drawn.filter((id) => !expert.includes(id)).sort((a, b) => Number(a === device_level_offset) - Number(b === device_level_offset)));
   const sectionsOf = (ids: string[]) => (schema === null || openGroup === null ? [] : chipSections(schema, openGroup, ids));
   const sections = $derived(sectionsOf(everyday));
   const moreSections = $derived(sectionsOf(expert));
@@ -168,10 +172,11 @@
   {/each}
 {/snippet}
 
-{#if open !== null}
+{#if open !== null || footer !== undefined}
   <div class="chip-panel">
     {@render list(sections, headed)}
-    {#each open.actionIds as id (id)}
+    {@render footer?.()}
+    {#each open?.actionIds ?? [] as id (id)}
       {@const action = models.actions.get(id)}
       {#if action !== undefined}
         <button class="action-key" title={action.description} onclick={() => startAction(action)}>

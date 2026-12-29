@@ -10,9 +10,10 @@
   import SpectrumControls from "./SpectrumControls.svelte";
   import TracesControls from "./TracesControls.svelte";
   import { vnaPorts } from "./lib/calibration";
-  import { formatQuantity } from "./lib/format";
+  import { formatQuantity, numberText, parseQuantity } from "./lib/format";
   import { nameParts } from "./lib/name";
-  import { chip_order, chips, type Chip } from "./lib/groups";
+  import { chip_order, chips, device_level_offset, type Chip } from "./lib/groups";
+  import { applies, dataKind } from "./lib/data_kind";
   import { levelCalibratable, levelLine } from "./lib/level";
   import { hears } from "./lib/response";
   import { measureOf } from "./lib/measure.svelte";
@@ -71,7 +72,7 @@
       list.push({ id: "bandwidth", label: "Bandwidth", parameterIds: [], actionIds: [] });
     }
     // The level's unit and calibration are said in Amplitude, whatever else the device puts there.
-    if (hasLevel && !list.some((chip) => chip.id === "amplitude")) {
+    if ((hasLevel || offsettable) && !list.some((chip) => chip.id === "amplitude")) {
       list.push({ id: "amplitude", label: "Amplitude", parameterIds: [], actionIds: [] });
     }
     const rank = (id: string): number => {
@@ -93,6 +94,22 @@
       untrack(() => measure.pickStream(focusedStream));
     }
   });
+  // Layer 2's level offset: a power level on screen, and no offset of the device's own.
+  const offsettable = $derived(
+    applies.transducers.includes(dataKind(session.schema, streams.find((candidate) => candidate.id === stream), "")) &&
+      !(session.schema?.parameters ?? []).some((parameter) => parameter.id === device_level_offset),
+  );
+  const offset_limit_db = 200;
+  let offsetError = $state("");
+  function commitOffset(input: HTMLInputElement): void {
+    const text = input.value.trim();
+    const parsed = text === "" ? { ok: true as const, value: 0 } : parseQuantity(text, "dB");
+    offsetError = !parsed.ok ? parsed.reason : Math.abs(parsed.value) > offset_limit_db ? `−${offset_limit_db} to ${offset_limit_db} dB` : "";
+    if (parsed.ok && offsetError === "") {
+      void measure.update(stream, { level_offset: parsed.value });
+    }
+    input.value = numberText(measure.of(stream).level_offset ?? 0);
+  }
   const hasMode = $derived(session.schema !== null && chips(session.schema).some((chip) => chip.id === "mode"));
   function summaryOf(chip: Chip): string[] {
     const schema = session.schema;
@@ -105,7 +122,8 @@
     }
     if (chip.id !== "traces" && chip.id !== "markers" && chip.id !== "measure") {
       const fft = chip.id !== "bandwidth" || chip.parameterIds.length > 0 ? [] : spectra.map((entry) => measure.of(entry.id).spectrum?.rbw ?? 0).map((rbw) => (rbw === 0 ? "RBW auto" : `RBW ${formatQuantity(rbw, "Hz", 4)}`));
-      return [...fft, ...chipSummary(session.shown!.schema, session.shown!.values, chip)];
+      const offset = chip.id === "amplitude" && offsettable ? (measure.of(stream).level_offset ?? 0) : 0;
+      return [...(offset === 0 ? [] : [`offset ${numberText(offset)} dB`]), ...fft, ...chipSummary(session.shown!.schema, session.shown!.values, chip)];
     }
     const settings = measure.of(stream);
     return chip.id === "traces" ? traceSummary(settings, measure.hidden[stream] ?? [], measure.channels(stream), session.schema?.streams?.find((entry) => entry.id === stream)) : chip.id === "markers" ? markerSummary(settings) : measureSummary(settings);
@@ -156,8 +174,18 @@
   {/if}
 {/snippet}
 
+{#snippet levelOffsetRow()}
+  <div class="pgrid prow">
+    <div class="lab"><label for="{session.deviceId}-level-offset">Level offset</label></div>
+    <input class="box" type="text" inputmode="decimal" id="{session.deviceId}-level-offset" value={numberText(measure.of(stream).level_offset ?? 0)} onchange={(event) => commitOffset(event.currentTarget)} />
+    <span class="unitcol">dB</span>
+    {#if offsetError !== ""}<span class="offset-error">{offsetError}</span>{/if}
+  </div>
+{/snippet}
+
 {#snippet panel(id: string)}
   <Panel
+    footer={id === "amplitude" && offsettable ? levelOffsetRow : undefined}
     client={session.client}
     deviceId={session.deviceId}
     values={session.shown?.values ?? session.values}
@@ -539,6 +567,11 @@
     max-height: 10rem;
     overflow: auto;
     overflow-wrap: anywhere;
+  }
+  .offset-error {
+    grid-column: 2 / 4;
+    color: var(--danger);
+    font-size: var(--t-s);
   }
   p[role="alert"] {
     margin: 0;

@@ -197,6 +197,12 @@ describe("the SI input rule", () => {
   it("writes the decimal point and the minus sign of the readouts", () => {
     expect(numberText(-24.04)).toBe("−24.04");
     expect(numberText("23.31")).toBe("23.31");
+    for (const text of ["-0", "-0.0", "-0.00 dBc"]) {
+      expect(numberText(text)).toBe(text.slice(1));
+    }
+    expect(numberText("-0.01")).toBe("−0.01");
+    expect(numberText("-0.5e-3")).toBe("−0.5e-3");
+    expect(levelText(-0.04, "dBc")).toBe("0.0 dBc");
   });
 });
 

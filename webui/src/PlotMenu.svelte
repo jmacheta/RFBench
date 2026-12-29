@@ -45,7 +45,7 @@
       id: press.hit,
       x: readout.found ? (readout.x ?? null) : null,
       // The reference level is in dBFS: a calibrated reading stands `levelOffset` above it.
-      level: typeof readout.y === "number" && readout.unit !== "dB" ? readout.y - (session.levelOffset ?? 0) : null,
+      level: typeof readout.y === "number" && readout.unit !== "dB" ? readout.y - (session.levelOffset ?? 0) - (measureOfFrame(press.frame)?.level_offset ?? 0) : null,
       trace: press.levels?.(press.hit) ?? (channel === undefined ? null : { xs: axisValues(press.frame.header.x), levels: levelsOfChannel(channel) }),
     };
   }

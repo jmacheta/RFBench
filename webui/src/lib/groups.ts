@@ -31,6 +31,9 @@ export const chip_order: { id: string; label: string; tags: string[] }[] = [
   { id: "generator", label: "Generator", tags: ["generator.frequency", "generator.level", "generator.output"] },
 ];
 
+/** A device's own level offset; the card offers layer 2's where there is none. */
+export const device_level_offset = "ref_level.offset";
+
 /** null without one */
 export function runParameterOf(schema: SchemaJson | null): SchemaParameter | null {
   return (schema?.parameters ?? []).find((entry) => entry.tag === "spectrum.continuous" && entry.type === "boolean" && entry.access !== "read") ?? null;
@@ -105,7 +108,7 @@ export function chips(schema: SchemaJson): Chip[] {
 
 /** None where the section holds nothing else: it would show only that key. */
 export function underMore(schema: SchemaJson, chip: Chip, drawn: string[]): string[] {
-  const expert = drawn.filter((id) => (schema.parameters ?? []).find((parameter) => parameter.id === id)?.advanced === true);
+  const expert = drawn.filter((id) => id !== device_level_offset && (schema.parameters ?? []).find((parameter) => parameter.id === id)?.advanced === true);
   return expert.length === drawn.length && chip.actionIds.length === 0 ? [] : expert;
 }
 
