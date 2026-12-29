@@ -1,3 +1,4 @@
+import type uPlot from "uplot";
 import { levelRange, niceRange, type Range } from "./axis";
 import { display_digits, formatQuantity, formatValue, numberText, pointSpacing } from "./format";
 import type { MeasureHeader, Readout } from "./measure";
@@ -53,7 +54,37 @@ export function cssColor(name: string, fallback: string): string {
   return value === "" ? fallback : value;
 }
 
-export const seriesColor = (series: PlotSeries, index: number): string => series.stroke ?? cssColor(`--uplot-trace-${series.color ?? (index % 12) + 1}`, "#0057b8");
+export const seriesColor = (series: PlotSeries, index: number): string => (series.pieces !== undefined ? limitColor(null) : cssColor(`--uplot-trace-${series.color ?? (index % 12) + 1}`, "#0057b8"));
+
+/** The server's judgement of a piece of a limit line; null or absent: nothing judged there. */
+export type LimitState = "pass" | "close" | "fail" | null;
+
+/** In the plot's x unit. */
+export interface LimitPiece {
+  from: number;
+  to: number;
+  state?: LimitState;
+}
+
+export const limitColor = (state: LimitState | undefined): string => cssColor(`--limit-${state ?? "none"}`, "#767d89");
+
+/** One stroke for a line whose pieces differ in colour: no joints, so no gaps, and a dash runs through. */
+export function limitStroke(u: uPlot, pieces: LimitPiece[]): CanvasGradient | string {
+  const { min, max } = u.scales.x;
+  const { left, width } = u.bbox;
+  const shown = pieces.filter((piece) => piece.to > piece.from && piece.to > (min ?? Infinity) && piece.from < (max ?? -Infinity));
+  if (shown.length === 0 || !(width > 0)) {
+    return limitColor(null);
+  }
+  const gradient = u.ctx.createLinearGradient(left, 0, left + width, 0);
+  const offset = (x: number): number => Math.min(1, Math.max(0, (u.valToPos(Math.min(max!, Math.max(min!, x)), "x", true) - left) / width));
+  for (const piece of shown) {
+    const color = limitColor(piece.state);
+    gradient.addColorStop(offset(piece.from), color);
+    gradient.addColorStop(offset(piece.to), color);
+  }
+  return gradient;
+}
 
 export const seriesName = (series: PlotSeries): string => series.name ?? series.id.replace(/^line:/, "");
 
@@ -94,7 +125,7 @@ export interface PlotSeries {
   dash?: number[];
   color?: number; // the trace colour slot, 1–12; unset cycles the colours by position
   name?: string; // what the plot calls the line where that is not its id
-  stroke?: string; // an explicit stroke colour, for the limit lines whose colour is their verdict
+  pieces?: LimitPiece[]; // of a limit line, coloured by their state
   failing?: Failing; // where the trace fails a limit line
 }
 
@@ -378,7 +409,7 @@ export function failingPoints(xs: ArrayLike<number>, values: ArrayLike<number>, 
 export function drawFailing(ctx: CanvasRenderingContext2D, at: (index: number) => [number, number], points: { runs: number[][]; worst: number | null }, ratio: number): void {
   ctx.save();
   ctx.setLineDash([]);
-  ctx.strokeStyle = ctx.fillStyle = "#e03131";
+  ctx.strokeStyle = ctx.fillStyle = limitColor("fail");
   ctx.lineWidth = 4 * ratio;
   ctx.lineCap = "round";
   for (const run of points.runs) {

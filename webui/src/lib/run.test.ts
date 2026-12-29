@@ -95,11 +95,34 @@ it("sends an input's default when the field is empty", () => {
   expect(startParams("spectrum", plan).inputs).toEqual({ carrier: 1e8, width: 5e4 });
 });
 
+it("draws the planned limit line grey from what the plan alone says", () => {
+  const inputs: Profile["inputs"] = [
+    { id: "carrier", label: "Carrier", kind: "number" },
+    { id: "width", label: "Width", kind: "number", default: 1e5 },
+  ];
+  const limits: Profile["limits"] = [
+    { start: 1e6, stop: 3e6, from: "zero", level: -36, unit: "dBm" },
+    { start: { widths: 1, at_least: 2e5 }, stop: { widths: 5 }, from: "carrier", level: -20, level_stop: -30, unit: "dBm" },
+    { start: 0, stop: 1e6, level: -40, unit: "dBc" },
+  ];
+  const profile: Profile = { ...customProfile({ start: 0, stop: 1 }), inputs, limits };
+  const piece = (from: number, to: number, y: number, y2: number) => ({ from, to, y, y2, step: "", state: null });
+  expect(plannedRun({ profile, inputs: { carrier: 1e7 }, off: [] }).limits).toEqual([
+    piece(1e6, 3e6, -36, -36),
+    piece(9.5e6, 9.8e6, -30, -20),
+    piece(10.2e6, 10.5e6, -20, -30),
+  ]);
+  // clipped to the overall range, the level follows the slope; no carrier, no windows around it
+  expect(plannedRun({ profile, inputs: { carrier: 1e7 }, off: [], start: 2e6, stop: 9.65e6 }).limits).toEqual([piece(2e6, 3e6, -36, -36), piece(9.5e6, 9.65e6, -30, -25)]);
+  expect(plannedRun({ profile, inputs: {}, off: [] }).limits).toEqual([piece(1e6, 3e6, -36, -36)]);
+});
+
 describe("the result plot", () => {
   it("holds the limit line, the running window and the emissions", () => {
     const art = runArt(running);
     expect(art.segments).toHaveLength(4);
-    expect(art.segments![0]).toEqual({ from: 98e6, to: 99.5e6, y: -90, y2: -80 });
+    expect(art.segments![0]).toEqual({ from: 98e6, to: 99.5e6, y: -90, y2: -80, state: "close" });
+    expect(art.segments!.map((segment) => segment.state)).toEqual(["close", "close", "pass", "fail"]);
     expect(art.segments![3].label).toBe("Limit");
     expect(art.bands).toEqual([{ from: 150e6, to: 350e6 }]);
     expect(runArt(stopped).bands).toEqual([]);

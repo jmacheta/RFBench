@@ -266,7 +266,12 @@ its CSV export (`src/RunResult.svelte`). The pure parts are `lib/run.ts`; what i
 - **Live | Result** in the tile header switches between `S` and `S.run`; a start from the page switches to the result.
 - **Result plot**: an ordinary spectrum (markers, zoom, exports, PNG with the run's table) whose frequency axis holds
   every limit and window from the start, logarithmic unless switched, and whose level axis only grows. The limit line,
-  the running step's windows tinted, emissions as diamonds, hollow until measured finally, red over the limit.
+  the running step's windows tinted, emissions as diamonds, hollow until measured finally, red over the limit. Before a start
+  it shows the limits the plan alone gives (absolute, edges and inputs known), grey.
+- **Limit lines** are coloured piece by piece by the server's `state`, on every plot and in the PNG: `--limit-pass`,
+  `--limit-close`, `--limit-fail`, `--limit-none` (grey: not judged; `limitColor` in `lib/plot.ts`). A failing piece of a
+  run or mask is thicker, a limit line marks where the trace fails it; the words PASS and FAIL stay. The rows of phase
+  noise say only pass or fail, so its line has no amber.
 
 Keys on a focused plot: arrows move the active marker (Shift: a tenth of the window), up and down to the next peak, `p`
 peak, `n` next peak, `c` to centre, Delete removes it.

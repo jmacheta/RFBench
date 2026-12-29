@@ -1,5 +1,5 @@
 import { expect, test as base, type Page } from "@playwright/test";
-import { card, OwnServer, showRail } from "./helpers";
+import { card, limitColorsAt, OwnServer, showRail } from "./helpers";
 
 const server = new OwnServer(18970);
 const address = "sim:analyzer";
@@ -94,6 +94,47 @@ test("a CSV file imported through the chip becomes a drawn line with the server'
   await expect(sect(page, "L1").locator(".st")).toContainText("Upper · T1 · dBm · 2 points");
   await expect(badge(page)).toHaveText("FAIL"); // the tone is above the −60 dBm line
   await expect(page.getByTestId("limits-corner").first()).toBeVisible();
+});
+
+/** The canvas pixel of a point of the plot; x in the plot's unit. */
+async function pixelOf(page: Page, x: number, y: number): Promise<{ x: number; y: number }> {
+  const plot = page.locator(".plot-canvas").first();
+  const range = async (name: string): Promise<number> => Number(await plot.getAttribute(`data-${name}`));
+  const [left, right, bottom, top] = [await range("x-min"), await range("x-max"), await range("y-min"), await range("y-max")];
+  const over = await plot.locator(".u-over").evaluate((el: HTMLElement) => ({ x: el.offsetLeft, y: el.offsetTop, width: el.clientWidth, height: el.clientHeight }));
+  return { x: over.x + (over.width * (x - left)) / (right - left), y: over.y + (over.height * (top - y)) / (top - bottom) };
+}
+
+test("each piece of a line has the colour of its state, which holds still in the noise", async ({ page }) => {
+  await openLimits(page);
+  // Far above the noise, 4 dB above the −40 dBm tone, and far below the noise.
+  await page.getByTestId("import-limits").setInputFiles({
+    name: "mask.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from("# unit=dBm interp=lin kind=upper\nx,y\n88000000,-30\n98000000,-30\n98000000,-36\n102000000,-36\n102000000,-120\n108000000,-120\n"),
+  });
+  const plot = page.locator(".plot-canvas").first();
+  await expect.poll(async () => (await plot.getAttribute("data-limit-states"))?.split(",").filter((_, at) => at % 2 === 0)).toEqual(["pass", "close", "fail"]);
+  const states = await plot.evaluate(
+    (element) =>
+      new Promise<string[]>((resolve) => {
+        const seen = new Set([element.getAttribute("data-limit-states")!]);
+        const observer = new MutationObserver(() => seen.add(element.getAttribute("data-limit-states")!));
+        observer.observe(element, { attributeFilter: ["data-limit-states"] });
+        setTimeout(() => {
+          observer.disconnect();
+          resolve([...seen]);
+        }, 3000);
+      }),
+  );
+  expect(states).toHaveLength(1);
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    for (const [x, y, state] of [[93, -30, "pass"], [101, -36, "close"], [105, -120, "fail"]] as const) {
+      await expect.poll(async () => limitColorsAt(plot, await pixelOf(page, x, y)), `${scheme} at ${x} MHz`).toContain(state);
+    }
+    await page.screenshot({ path: `test-results/limit-colours-${scheme}.png` });
+  }
 });
 
 test("stop on fail stops the continuous run when a frame fails", async ({ page }) => {

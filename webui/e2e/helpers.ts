@@ -195,3 +195,19 @@ export class OwnServer {
 export async function writeSettings(server: OwnServer, device: string, changes: [string, unknown][]): Promise<void> {
   await server.rpc("device.write", { device, changes });
 }
+
+/** The limit states whose colour shows around a canvas pixel of a plot (`.plot-canvas`). */
+export const limitColorsAt = (plot: Locator, at: { x: number; y: number }): Promise<string[]> =>
+  plot.locator("canvas").first().evaluate((canvas: HTMLCanvasElement, { x, y }) => {
+    const data = canvas.getContext("2d")!.getImageData(Math.round(x) - 10, Math.round(y) - 3, 21, 7).data;
+    const style = getComputedStyle(document.documentElement);
+    return ["pass", "close", "fail", "none"].filter((state) => {
+      const hex = style.getPropertyValue(`--limit-${state}`).trim();
+      const want = [1, 3, 5].map((from) => parseInt(hex.slice(from, from + 2), 16));
+      let count = 0;
+      for (let pixel = 0; pixel < data.length; pixel += 4) {
+        count += want.every((value, channel) => Math.abs(data[pixel + channel] - value) < 24) ? 1 : 0;
+      }
+      return count >= 6;
+    });
+  }, at);

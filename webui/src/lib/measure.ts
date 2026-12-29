@@ -1,4 +1,5 @@
 import { applies, type DataKind } from "./data_kind";
+import type { LimitPiece, LimitState } from "./plot";
 import { measurementsFor, type Measurement, type MeasurementMethod, type MeasurementSetting } from "./measurement";
 import { formatParts, formatSI, formatValue, levelNumber, levelText, numberText, readoutParts, readoutText } from "./format";
 import { type JsonValue, type SchemaJson, type SchemaParameter } from "./panel";
@@ -303,6 +304,7 @@ export interface LimitEntry {
   worst_margin?: number | string; // the smallest margin; `inf`, `-inf` and `nan` for the values no number holds
   worst_x?: number;
   ranges?: [number, number][];
+  segments?: { state: LimitState; margin: number | null }[]; // one per pair of the line's points
   unit?: string; // the unit the margins are in
   reason: string; // why the line was skipped, "" when it was evaluated
 }
@@ -527,6 +529,12 @@ export function limitSummary(line: LimitSetting, trace = `T${line.trace_no ?? 1}
     parts.push(line.reference === "ref_level" ? "rel. ref level" : `rel. ${line.reference ?? ""}`);
   }
   return parts.join(" · ");
+}
+
+/** One per pair of the line's points; x and shiftX as in `sampleLimitLine`. All unjudged without a verdict. */
+export function limitPieces(line: LimitSetting, entry: LimitEntry | undefined, unit: string, shiftX = 0): LimitPiece[] {
+  const shift = plotX(shiftX, unit);
+  return line.points.slice(1).map((point, at) => ({ from: plotX(line.points[at].x, unit) + shift, to: plotX(point.x, unit) + shift, state: entry?.segments?.[at]?.state ?? null }));
 }
 
 /** NaN where the line does not reach; shiftX is in the frame's x unit. */

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
-import { card, openGroup, openSim, OwnServer, writeSettings } from "./helpers";
+import { card, limitColorsAt, openGroup, openSim, OwnServer, writeSettings } from "./helpers";
 
 // A run over several steps on the sim: the tone at 100 MHz, −40 dBm, its harmonics 20 dB below. The step strip, Live and
 // Result, the limit line and the marks, the panel's table, stop, continue, repeat and reload.
@@ -25,6 +25,7 @@ interface Status {
   state: string;
   unit: string;
   steps: { id: string; name: string; state: string; passed: boolean | null; margin: number | null }[];
+  limits: { from: number; to: number; state: string | null }[];
   emissions: { x: number; level: number; margin: number; stage: string }[];
 }
 
@@ -112,6 +113,18 @@ test("before the start a click switches a step off and on, also by keyboard", as
   await expect(field("high")).toContainText("waiting");
 });
 
+/** The canvas pixel of the middle of each drawn piece of the limit line. */
+const middles = async (): Promise<{ x: number; y: number }[]> => (await points("segments")).map(([x1, y1, x2, y2]) => ({ x: (x1 + x2) / 2, y: (y1 + y2) / 2 }));
+
+test("the planned limit line is grey before the start", async () => {
+  await page.getByRole("button", { name: "Result", exact: true }).click();
+  await expect(plot()).toHaveAttribute("data-limit-states", "none,none");
+  for (const at of await middles()) {
+    await expect.poll(() => limitColorsAt(plot(), at)).toEqual(["none"]);
+  }
+  await page.getByRole("button", { name: "Live", exact: true }).click();
+});
+
 test("the strip keeps its geometry through a whole run and the tile shows the result", async () => {
   await load(20);
   await action().click();
@@ -155,6 +168,21 @@ test("the limit line spans the result and each mark stands on its side of it", a
     const line = lines.find(([from, , to]) => x >= from && x <= to)!;
     expect(y < line[1]).toBe(status!.emissions[index].margin < 0);
   }
+});
+
+test("each piece of the limit line has the colour of its state", async () => {
+  const states = status!.limits.map((limit) => limit.state ?? "none");
+  expect(states).toContain("fail");
+  expect(states).toContain("pass");
+  await expect(plot()).toHaveAttribute("data-limit-states", states.join());
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    for (const [index, at] of (await middles()).entries()) {
+      await expect.poll(() => limitColorsAt(plot(), at), `${scheme}, piece ${index}`).toContain(states[index]);
+    }
+    await page.screenshot({ path: `test-results/run-done-${scheme}.png` });
+  }
+  await page.emulateMedia({ colorScheme: "light" });
 });
 
 test("a field zooms to its step, Live and Result switch, and the CSV holds the run", async () => {

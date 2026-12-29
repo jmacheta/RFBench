@@ -1,6 +1,7 @@
 /** Measurements as `measure.methods` describes them and the `measure` header reports them. */
 
 import type { DataKind } from "./data_kind";
+import type { LimitState } from "./plot";
 import { formatSI, levelNumber, levelText, numberText, readoutParts, readoutText } from "./format";
 import type { HeldSettings, MeasureHeader, TraceMode, TraceSetting } from "./measure";
 
@@ -66,7 +67,7 @@ export interface Art {
   bands?: { from: number; to: number }[];
   lines?: { x: number }[];
   levels?: { y: number }[];
-  limits?: { from: number; to: number; y: number; y2?: number }[];
+  limits?: { from: number; to: number; y: number; y2?: number; margin?: number | null; state?: LimitState }[];
   marks?: { x: number; y: number; label: string }[];
 }
 
@@ -283,7 +284,7 @@ export interface MeasurementArt {
   bands: { from: number; to: number }[];
   lines: { x: number }[];
   hlines?: { y: number; dashed?: boolean }[];
-  segments?: { from: number; to: number; y: number; y2?: number; dashed?: boolean; label?: string }[]; // limits; y2: the level at `to` of a sloped one
+  segments?: { from: number; to: number; y: number; y2?: number; dashed?: boolean; label?: string; state?: LimitState }[]; // limits; y2: the level at `to` of a sloped one
   marks: { x: number; y: number; label: string }[];
 }
 
@@ -319,16 +320,18 @@ export const curveRows = (measurement: Measurement): (ResultRow & { x: number; v
 
 /** The limits of rows with an x, joined; no extrapolation, a single one is a short level piece around it. */
 export function limitCurve(rows: ResultRow[]): NonNullable<MeasurementArt["segments"]> {
-  const limits = new Map<number, number>();
-  for (const { x, limit } of rows) {
-    if (x !== undefined && limit !== undefined) {
-      limits.set(x, Math.min(limit, limits.get(x) ?? Infinity));
+  const limits = new Map<number, { limit: number; passed?: boolean }>();
+  for (const { x, limit, passed } of rows) {
+    if (x !== undefined && limit !== undefined && limit <= (limits.get(x)?.limit ?? Infinity)) {
+      limits.set(x, { limit, passed });
     }
   }
   const sorted = [...limits].sort((a, b) => a[0] - b[0]);
+  // Rows say pass or fail only: a piece is as bad as the worse of its ends.
+  const state = (ends: (boolean | undefined)[]): LimitState => (ends.includes(false) ? "fail" : ends.every((passed) => passed === true) ? "pass" : null);
   const pieces =
     sorted.length === 1
-      ? [{ from: sorted[0][0] / 1.25, to: sorted[0][0] * 1.25, y: sorted[0][1], y2: sorted[0][1] }]
-      : sorted.slice(1).map(([to, y2], at) => ({ from: sorted[at][0], to, y: sorted[at][1], y2 }));
+      ? [{ from: sorted[0][0] / 1.25, to: sorted[0][0] * 1.25, y: sorted[0][1].limit, y2: sorted[0][1].limit, state: state([sorted[0][1].passed]) }]
+      : sorted.slice(1).map(([to, end], at) => ({ from: sorted[at][0], to, y: sorted[at][1].limit, y2: end.limit, state: state([sorted[at][1].passed, end.passed]) }));
   return pieces.map((piece, at) => ({ ...piece, dashed: true, ...(at === pieces.length - 1 ? { label: "Limit" } : {}) }));
 }

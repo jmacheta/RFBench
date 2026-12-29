@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { activeMarker, addMarker, adoptMarkers, calibrationText, cornerRows, failingOf, limitLevel, addLimitPoint, deleteMarker, detectorParameter, distanceOfSeconds, limitSummary, limitTooltip, markerKindLabel, markerSummary, measureOfFrame, measureSegments, newLimit, newTransducer, noiseDetector, sFormatUnit, frameX, nextLimitId, nextMarkerId, nextRippleId, placeMarker, plotLevel, plotX, provenanceLine, readoutChannelIndex, rippleSummary, rippleTooltip, sameAxis, sampleLimitLine, moveFixtureUp, secondsOfDistance, setReference, setTrack, speed_of_light, timeDomainNotice, windowCentre, worstLimit, type FixtureSetting, type LimitSetting, type MeasureHeader, type PointFormats, type RippleBandSetting, type RippleTableSetting, type TimeDomainReadout, type TraceEntry, type TraceSetting } from "./measure";
+import { activeMarker, addMarker, adoptMarkers, calibrationText, cornerRows, failingOf, limitLevel, addLimitPoint, deleteMarker, detectorParameter, distanceOfSeconds, limitSummary, limitTooltip, markerKindLabel, markerSummary, measureOfFrame, measureSegments, newLimit, newTransducer, noiseDetector, sFormatUnit, frameX, nextLimitId, nextMarkerId, nextRippleId, placeMarker, plotLevel, plotX, provenanceLine, readoutChannelIndex, rippleSummary, rippleTooltip, sameAxis, sampleLimitLine, limitPieces, moveFixtureUp, secondsOfDistance, setReference, setTrack, speed_of_light, timeDomainNotice, windowCentre, worstLimit, type FixtureSetting, type LimitSetting, type MeasureHeader, type PointFormats, type RippleBandSetting, type RippleTableSetting, type TimeDomainReadout, type TraceEntry, type TraceSetting } from "./measure";
 import methods from "./fixtures/methods.json";
 import { measureOf } from "./measure.svelte";
 import type { SchemaJson } from "./panel";
@@ -983,6 +983,20 @@ describe("the Smith chart's marker readouts", () => {
     Object.assign(formats, { z_x: -40, b: 0.016 });
     expect(corner("smith_series")).toBe("30.00 Ω + 3.979 pF");
     expect(corner("smith_parallel")).toBe("83.33 Ω ∥ 2.546 pF");
+  });
+});
+
+describe("limitPieces", () => {
+  const line = { id: "l1", name: "", kind: "upper", unit: "dBm", points: [{ x: 1e6, y: -40 }, { x: 2e6, y: -20 }, { x: 3e6, y: -20 }] } as LimitSetting;
+  const entry = { id: "l1", name: "", reason: "", passed: false, segments: [{ state: "close" as const, margin: 2 }, { state: "fail" as const, margin: -1 }] };
+
+  it("has one piece per pair of points, moved with a relative line", () => {
+    expect(limitPieces(line, entry, "MHz", 1e6)).toEqual([{ from: 2, to: 3, state: "close" }, { from: 3, to: 4, state: "fail" }]);
+  });
+
+  it("is unjudged without a verdict", () => {
+    expect(limitPieces(line, undefined, "MHz").map((piece) => piece.state)).toEqual([null, null]);
+    expect(limitPieces(line, { id: "l1", name: "", reason: "no point in range" }, "MHz").map((piece) => piece.state)).toEqual([null, null]);
   });
 });
 

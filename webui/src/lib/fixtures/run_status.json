@@ -254,14 +254,18 @@
      "to": 80000000.0,
      "y": -36,
      "y2": -36,
-     "step": "low"
+     "step": "low",
+     "margin": null,
+     "state": null
     },
     {
      "from": 150000000.0,
      "to": 350000000.0,
      "y": -36,
      "y2": -36,
-     "step": "high"
+     "step": "high",
+     "margin": null,
+     "state": null
     }
    ],
    "emissions": [],
@@ -550,28 +554,36 @@
      "to": 99500000.0,
      "y": -90,
      "y2": -80,
-     "step": "near"
+     "step": "near",
+     "margin": 3.5,
+     "state": "close"
     },
     {
      "from": 100500000.0,
      "to": 102000000.0,
      "y": -80,
      "y2": -90,
-     "step": "near"
+     "step": "near",
+     "margin": 3.5,
+     "state": "close"
     },
     {
      "from": 30000000.0,
      "to": 80000000.0,
      "y": -36,
      "y2": -36,
-     "step": "low"
+     "step": "low",
+     "margin": 18.0,
+     "state": "pass"
     },
     {
      "from": 150000000.0,
      "to": 350000000.0,
      "y": -36,
      "y2": -36,
-     "step": "high"
+     "step": "high",
+     "margin": -8.0,
+     "state": "fail"
     }
    ],
    "emissions": [
@@ -873,28 +885,36 @@
      "to": 99500000.0,
      "y": -90,
      "y2": -80,
-     "step": "near"
+     "step": "near",
+     "margin": 3.5,
+     "state": "close"
     },
     {
      "from": 100500000.0,
      "to": 102000000.0,
      "y": -80,
      "y2": -90,
-     "step": "near"
+     "step": "near",
+     "margin": 3.5,
+     "state": "close"
     },
     {
      "from": 30000000.0,
      "to": 80000000.0,
      "y": -36,
      "y2": -36,
-     "step": "low"
+     "step": "low",
+     "margin": 18.0,
+     "state": "pass"
     },
     {
      "from": 150000000.0,
      "to": 350000000.0,
      "y": -36,
      "y2": -36,
-     "step": "high"
+     "step": "high",
+     "margin": null,
+     "state": null
     }
    ],
    "emissions": [],
@@ -1187,28 +1207,36 @@
      "to": 99500000.0,
      "y": -90,
      "y2": -80,
-     "step": "near"
+     "step": "near",
+     "margin": 3.5,
+     "state": "close"
     },
     {
      "from": 100500000.0,
      "to": 102000000.0,
      "y": -80,
      "y2": -90,
-     "step": "near"
+     "step": "near",
+     "margin": 3.5,
+     "state": "close"
     },
     {
      "from": 30000000.0,
      "to": 80000000.0,
      "y": -36,
      "y2": -36,
-     "step": "low"
+     "step": "low",
+     "margin": 18.0,
+     "state": "pass"
     },
     {
      "from": 150000000.0,
      "to": 350000000.0,
      "y": -36,
      "y2": -36,
-     "step": "high"
+     "step": "high",
+     "margin": -7.98,
+     "state": "fail"
     }
    ],
    "emissions": [
@@ -1510,21 +1538,27 @@
      "to": 99500000.0,
      "y": -90,
      "y2": -80,
-     "step": "near"
+     "step": "near",
+     "margin": 3.5,
+     "state": "close"
     },
     {
      "from": 100500000.0,
      "to": 102000000.0,
      "y": -80,
      "y2": -90,
-     "step": "near"
+     "step": "near",
+     "margin": 3.5,
+     "state": "close"
     },
     {
      "from": 30000000.0,
      "to": 80000000.0,
      "y": -36,
      "y2": -36,
-     "step": "low"
+     "step": "low",
+     "margin": 18.0,
+     "state": "pass"
     }
    ],
    "emissions": [],
@@ -1793,28 +1827,36 @@
      "to": 99500000.0,
      "y": -90,
      "y2": -80,
-     "step": "near"
+     "step": "near",
+     "margin": null,
+     "state": null
     },
     {
      "from": 100500000.0,
      "to": 102000000.0,
      "y": -80,
      "y2": -90,
-     "step": "near"
+     "step": "near",
+     "margin": null,
+     "state": null
     },
     {
      "from": 30000000.0,
      "to": 80000000.0,
      "y": -36,
      "y2": -36,
-     "step": "low"
+     "step": "low",
+     "margin": null,
+     "state": null
     },
     {
      "from": 150000000.0,
      "to": 350000000.0,
      "y": -36,
      "y2": -36,
-     "step": "high"
+     "step": "high",
+     "margin": null,
+     "state": null
     }
    ],
    "emissions": [],

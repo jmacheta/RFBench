@@ -225,7 +225,7 @@
 
   // Nothing yet, or only what was swept before the last write.
   // A result is never outdated by a write, and it stands before its first sweep.
-  const outdated = $derived(onResult ? frame === null && session.runStatus === null : frame === null || isStale(frame.header.settings_sequence, session.lastWriteSequence));
+  const outdated = $derived(onResult ? frame === null && !hasRun : frame === null || isStale(frame.header.settings_sequence, session.lastWriteSequence));
 
   // The views key their held axis ranges by their tile, so a remount (a group, another workspace tab) keeps them.
   // svelte-ignore state_referenced_locally

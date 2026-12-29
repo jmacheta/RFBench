@@ -6,4 +6,5 @@ export const coverage_exceptions: Record<string, string> = {
   "frame_header.time_start": "the UI shows frames as they come and needs no start time; `time` stamps the exports",
   "frame_header.info": "readings a plugin names itself, without a label or unit to show them with; the status parameters carry what a user reads",
   "frame_header.device_sweep_count": "layer 2 counts the sweeps and the traces show that count",
+  "measure_result.measurement.art.limits.margin": "a piece is drawn in the colour of its state; the rows show the margins",
 };

@@ -10,7 +10,7 @@
   import type { MeasurementHeadline } from "./lib/measurement";
   import { formatSI, levelText, pointSpacing, readoutText } from "./lib/format";
   import { keyAction, key_help, type KeyAction, type KeyContext } from "./lib/keys";
-  import { axisScale, axisStyle, axisTitle, cssColor, drawFailing, failingPoints, isLeftOut, logSplits, pixelRatio, plot_font, seriesColor, seriesName, tickTexts, type PlotUnit } from "./lib/plot";
+  import { axisScale, axisStyle, axisTitle, cssColor, drawFailing, failingPoints, isLeftOut, limitColor, limitStroke, logSplits, pixelRatio, plot_font, seriesColor, seriesName, tickTexts, type PlotUnit } from "./lib/plot";
   import { aspectOf, plotPicture } from "./lib/picture_plot";
   import type { DeviceSession } from "./lib/session.svelte";
   import AxisControl from "./AxisControl.svelte";
@@ -136,7 +136,7 @@
     const key = [
       current.key,
       axisScale(current.data.x, current.data.xUnit).unit,
-      ...current.data.series.map((series) => `${series.id}:${series.unit}:${series.color ?? ""}:${series.stroke ?? ""}`),
+      ...current.data.series.map((series) => `${series.id}:${series.unit}:${series.color ?? ""}`),
       current.axis === null ? "auto" : "fixed",
       current.logX ?? "",
       scheme,
@@ -181,7 +181,8 @@
     // for the specs: where the marks and the lines stand, in canvas pixels
     const spot = (x: number, y: number): string => `${Math.round(drawn.valToPos(x, "x", true))},${Math.round(drawn.valToPos(y, "y", true))}`;
     el.dataset.pointPos = (unit.points ?? []).map((point) => spot(point.x, point.y)).join(";");
-    el.dataset.segments = (unit.art?.segments ?? []).map((segment) => `${spot(segment.from, segment.y)},${spot(segment.to, segment.y2 ?? segment.y)}`).join(";");
+    // the states of the limit lines' pieces: the art's, then each line's
+    el.dataset.limitStates = [(unit.art?.segments ?? []).map((segment) => segment.state ?? "none"), ...current.data.series.map((series) => (series.pieces ?? []).map((piece) => piece.state ?? "none"))].filter((states) => states.length > 0).map((states) => states.join()).join("|");
     el.dataset.logX = current.logX ?? "";
     el.dataset.series = String(current.data.series.length);
     el.dataset.xUnit = axisScale(current.data.x, current.data.xUnit).unit;
@@ -301,8 +302,9 @@
         {},
         ...data.series.map((series, index) => ({
           label: series.id,
-          stroke: seriesColor(series, index),
-          width: 1,
+          // read at every draw: a state changes without a new plot
+          stroke: series.pieces === undefined ? seriesColor(series, index) : (u: uPlot) => limitStroke(u, unit.data.series[index]?.pieces ?? []),
+          width: series.pieces === undefined ? 1 : 2,
           ...(current.noDots === true ? { points: { show: false } } : {}),
           ...(series.dash === undefined ? {} : { dash: series.dash }),
         })),
@@ -348,6 +350,11 @@
 
   function drawArt(u: uPlot): void {
     const art = unit.art;
+    // for the specs: where the pieces stand, in canvas pixels
+    if (container !== null) {
+      const spot = (x: number, y: number): string => `${Math.round(u.valToPos(x, "x", true))},${Math.round(u.valToPos(y, "y", true))}`;
+      container.dataset.segments = (art?.segments ?? []).map((segment) => `${spot(segment.from, segment.y)},${spot(segment.to, segment.y2 ?? segment.y)}`).join(";");
+    }
     if (art === undefined || art === null) {
       return;
     }
@@ -392,8 +399,6 @@
       ctx.stroke();
       ctx.setLineDash([]);
     }
-    ctx.strokeStyle = cssColor("--uplot-trace-2", "#c2410c");
-    ctx.lineWidth = 2 * ratio;
     ctx.save();
     ctx.beginPath();
     ctx.rect(u.bbox.left, u.bbox.top, u.bbox.width, u.bbox.height);
@@ -406,6 +411,9 @@
       if (![from, to, y, end].every(Number.isFinite)) {
         continue;
       }
+      ctx.strokeStyle = limitColor(segment.state);
+      // thicker where over: not by colour alone
+      ctx.lineWidth = (segment.state === "fail" ? 3.5 : 2) * ratio;
       ctx.beginPath();
       ctx.setLineDash(segment.dashed === true ? [6 * ratio, 4 * ratio] : []);
       ctx.moveTo(from, y);
