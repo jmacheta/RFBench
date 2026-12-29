@@ -140,7 +140,7 @@ private:
   void set_or_back(Values &changes, std::size_t index, std::optional<device::Id> const &id, std::optional<Value> wanted, char const *name) {
     if(!id) {
       if(wanted) {
-        warn(index, std::format("{} has no {} to set", entry->id, name));
+        warn(index, std::format("no {} to set", name));
       }
     } else if(wanted) {
       changes.emplace_back(*id, std::move(*wanted));
@@ -153,7 +153,7 @@ private:
                   char const *name) {
     auto const choice = wanted.empty() ? std::nullopt : choice_for(parameter, wanted);
     if(!wanted.empty() && !choice) {
-      warn(index, std::format("{} has no {} {}, its own is used", entry->id, wanted, name));
+      warn(index, std::format("no {} {}, the device's own is used", wanted, name));
     }
     set_or_back(changes, index, parameter ? std::optional{parameter->id} : std::nullopt, choice ? std::optional{Value{*choice}} : std::nullopt, name);
   }
@@ -569,7 +569,7 @@ private:
     double const rbw = asked_rbw(index).value_or(bandwidth.value_or(prescan_rbw));
     bool const zero_span = conditions.zero_span && has_zero_span();
     if(conditions.zero_span && !zero_span) {
-      warn(index, entry->id + " has no zero span, a narrow sweep is used");
+      warn(index, "no zero span, a narrow sweep is used");
     }
     double const half = zero_span ? 0 : std::max(narrow_rbws * rbw, 2 * bandwidth.value_or(0)) / 2;
     if(auto const done = configure(index, rbw, {.from = std::max(at_x - half, 0.0), .to = at_x + half}); !done) {
