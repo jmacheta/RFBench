@@ -222,6 +222,18 @@ TEST(RunJudge, EmissionsArePeaksNearTheirLimitTheSmallestMarginFirst) {
   EXPECT_EQ(noise_margin(judge_trace(trace, judge)), 30);
 }
 
+TEST(RunJudge, AnEmissionUnderAStricterLimitComesBeforeAHigherOne) {
+  auto trace = noise(-90);
+  trace.level[200] = -63;
+  trace.level[500] = -50;
+  JudgeRules const two{
+      .limits = {{.limit = flat(0, 100e3, -60)}, {.limit = flat(15e3, 25e3, -75)}}, .reference = {}, .rbw = 1000, .noise_bandwidth = 1000};
+  auto const found = emissions_of(judge_trace(trace, two), two, 6, 6);
+  ASSERT_EQ(found.size(), 2U);
+  EXPECT_EQ(found[0].x, 20e3);
+  EXPECT_EQ(found[1].x, 50e3);
+}
+
 TEST(RunJudge, NoiseChangesNeitherTheVerdictNorWhatIsListed) {
   std::mt19937 rng{1}; // NOLINT(cert-msc32-c,cert-msc51-cpp): the same noise in every run
   std::exponential_distribution<double> power{1.0};
@@ -303,6 +315,92 @@ TEST(LineColour, NoiseOnAThresholdDoesNotMakeItAlternate) {
     EXPECT_LE(changes, 1) << threshold;
     EXPECT_EQ(state, threshold > 0 ? LineState::close : LineState::fail);
   }
+}
+
+// A power step, a sweep of 100 to 200 MHz with a limit of -40 dBm, and a remeasure step.
+RunResult measured_run() {
+  RunResult out;
+  out.profile = parsed(
+      profile(Json::array({step({{"id", "power"}, {"action", "power"}}), step({{"id", "sweep"}}), step({{"id", "final"}, {"action", "remeasure"}})}),
+              Json::array({{{"start", 100e6}, {"stop", 200e6}, {"level", -40}, {"unit", "dBm"}},
+                           {{"start", 100e6}, {"stop", 200e6}, {"level", -50}, {"unit", "dBc"}}})));
+  out.limits = resolve_limits(out.profile, {});
+  out.steps.resize(3);
+  for(RunStep &one : out.steps) {
+    one.state = StepState::measured;
+  }
+  out.steps[0].power = 0;
+  out.steps[1].windows = {{.span = {.from = 100e6, .to = 200e6}, .trace = {}, .margins = {20, 3}, .worst = {}}};
+  return out;
+}
+
+TEST(RunVerdict, AnEmissionDecidesItsStepOnceItIsMeasuredAgain) {
+  RunResult run = measured_run();
+  run.emissions = {{.id = 1, .step = 1, .found = {.x = 150e6, .level = -30, .limit = -50, .margin = -20}, .prescan_margin = -20}};
+  EXPECT_EQ(run.step_verdict(1).passed, std::nullopt);
+  EXPECT_EQ(run.verdict().judged, 0U);
+  run.emissions[0].final = true;
+  EXPECT_EQ(run.step_verdict(1).passed, false);
+  EXPECT_EQ(run.step_verdict(2).passed, false);
+  EXPECT_EQ(run.verdict().passed, false);
+  run.emissions[0].found = {.x = 150e6, .level = -60, .limit = -50, .margin = 10};
+  EXPECT_EQ(run.verdict().passed, true);
+  EXPECT_EQ(run.verdict().total, 1U);
+  run.steps[1].covered = false;
+  EXPECT_EQ(run.verdict().passed, std::nullopt);
+}
+
+TEST(RunVerdict, APieceTakesTheMarginOfItsTraceOrOfItsEmission) {
+  RunResult run = measured_run();
+  auto pieces = run.limit_pieces();
+  ASSERT_EQ(pieces.size(), 2U);
+  EXPECT_EQ(pieces[0].margin, 20);
+  EXPECT_EQ(pieces[0].state, LineState::pass);
+  EXPECT_EQ(pieces[1].y, -50); // 50 dB under a carrier of 0 dBm
+  EXPECT_EQ(pieces[1].state, LineState::close);
+  run.emissions = {{.id = 1, .step = 1, .found = {.x = 150e6, .level = -45, .limit = -50, .margin = -5}, .prescan_margin = -5}};
+  pieces = run.limit_pieces();
+  EXPECT_EQ(pieces[0].margin, 5);
+  EXPECT_EQ(pieces[1].margin, -5);
+  EXPECT_EQ(pieces[1].state, LineState::fail);
+  run.steps[0].power.reset();
+  EXPECT_EQ(run.limit_pieces().size(), 1U); // nothing to count the dBc limit from
+}
+
+TEST(RunVerdict, ALimitInDbcNeedsAChosenPowerStepBeforeTheSweeps) {
+  RunResult run = measured_run();
+  run.steps[0].power.reset();
+  EXPECT_EQ(run.limit_without_reference(), std::nullopt);
+  run.steps[0].chosen = false;
+  EXPECT_EQ(run.limit_without_reference(), 1U);
+}
+
+TEST(RunFinal, AZeroSpanReadsThePeakOrTheMeanOfTheBurst) {
+  Trace const burst{.x = {0, 1, 2, 3}, .level = {-20, -90, -90, -90}};
+  auto const judge = rules({.limit = flat(0, 100e3, -60)});
+  EXPECT_EQ(final_level(burst, judge, 0, {.zero_span = true, .detector = "peak"}).level, -20);
+  EXPECT_NEAR(*final_level(burst, judge, 0, {.zero_span = true, .detector = "rms"}).level, -26.02, 0.01);
+  EXPECT_EQ(final_level(burst, judge, 0, {.zero_span = true, .detector = "rms", .on_above = -26}).level, -20);
+  auto const narrow = rules({.limit = flat(0, 100e3, -60, 10e3)});
+  EXPECT_EQ(final_level(burst, narrow, 0, {.zero_span = true, .detector = "rms"}).warnings.size(), 1U);
+}
+
+TEST(RunFinal, ANarrowSweepReadsTheHighestPointNearTheEmission) {
+  auto trace = noise(-90);
+  trace.level[500] = -30;
+  trace.level[900] = -10;
+  EXPECT_EQ(final_level(trace, rules({.limit = flat(0, 100e3, -60)}), 50e3, {}).level, -30);
+}
+
+TEST(RunFinal, TheOccupiedBandwidthFitsTheChannelOrTheBand) {
+  ProfileStep width{.inside = "width"};
+  ProfileStep band{.inside = "band"};
+  Interval const narrow{.from = 867.96e6, .to = 868.04e6};
+  EXPECT_EQ(fits_inside(width, narrow, radio), true);
+  EXPECT_EQ(fits_inside(width, {.from = 867.9e6, .to = 868.1e6}, radio), false);
+  EXPECT_EQ(fits_inside(band, narrow, radio), true);
+  EXPECT_EQ(fits_inside(band, {.from = 862e6, .to = 868e6}, radio), false);
+  EXPECT_EQ(fits_inside({}, narrow, radio), std::nullopt);
 }
 
 TEST(RunTrace, TheFirstOfTwoOverlappingWindowsStaysAndAGapIsMarked) {

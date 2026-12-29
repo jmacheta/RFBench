@@ -24,6 +24,7 @@ add_library(
   src/run_judge.cpp
   src/run_plan.cpp
   src/run_profile.cpp
+  src/run_result.cpp
   src/run_trace.cpp
   src/settings_check.cpp
   src/spectrum.cpp

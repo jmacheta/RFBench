@@ -18,24 +18,8 @@
 namespace rfbench::server {
 namespace {
 
-constexpr double noise_under_limit_db = 12;
 constexpr double point_slack = 1e-3; // of the spacing: what a point may miss an edge of a part by
 constexpr double narrow_rbws = 10;   // the span of a sweep around an emission, where the device has no zero span
-constexpr double bandwidth_slack = 1.01;
-constexpr double unbounded_db = std::numeric_limits<double>::infinity();
-
-/** The mean power of the levels at or above `least`, dB. */
-double mean_of(std::vector<double> const &levels, double least) {
-  double sum = 0;
-  std::size_t count = 0;
-  for(double const level : levels) {
-    if(level >= least) {
-      sum += std::pow(10.0, level / 10.0);
-      ++count;
-    }
-  }
-  return count == 0 ? std::numeric_limits<double>::quiet_NaN() : 10 * std::log10(sum / static_cast<double>(count));
-}
 
 /** The choice of a parameter that stands for `tag_value`. */
 std::optional<std::string> choice_for(std::optional<device::Parameter> const &parameter, std::string const &tag_value) {
@@ -430,7 +414,7 @@ private:
           auto const judged = measure::judge_trace(own, rules_of(index, swept->rbw, noise_bandwidth));
           worst = measure::worst_of(judged);
           margins = done_margins;
-          take_smallest(margins, judged.margins);
+          measure::take_smallest(margins, judged.margins);
           if(done_worst && (!worst || done_worst->margin < worst->margin)) {
             worst = done_worst;
           }
@@ -481,15 +465,6 @@ private:
     return out;
   }
 
-  static void take_smallest(std::vector<std::optional<double>> &into, std::vector<std::optional<double>> const &more) {
-    into.resize(more.size());
-    for(std::size_t place = 0; place < more.size(); ++place) {
-      if(more[place]) {
-        into[place] = std::min(into[place].value_or(*more[place]), *more[place]);
-      }
-    }
-  }
-
   Result<void> sweep_step(std::size_t index) {
     bool const judged = about(index).action == measure::StepAction::sweep;
     std::vector<measure::Finding> found;
@@ -520,7 +495,7 @@ private:
       if(trace.wide) {
         warn(index, "the RBW is wider than the reference bandwidth, noise is corrected, tones are not");
       }
-      if(auto const margin = measure::noise_margin(trace); margin && *margin < noise_under_limit_db) {
+      if(measure::noise_near_limit(trace)) {
         warn(index, "noise less than 12 dB below the limit");
       }
       std::ranges::copy(measure::emissions_of(trace, rules, data->within(), data->layer.excursion), std::back_inserter(found));
@@ -555,13 +530,7 @@ private:
       warn(index, "no power in the window");
       return;
     }
-    measure::RunInputs const &inputs = data->inputs;
-    std::optional<bool> fits;
-    if(step.inside == "width") {
-      fits = found->to - found->from <= inputs.width.value_or(0);
-    } else if(step.inside == "band") {
-      fits = found->from >= inputs.band_start.value_or(0) && found->to <= inputs.band_stop.value_or(0);
-    }
+    auto const fits = measure::fits_inside(step, *found, data->inputs);
     update([&] {
       data->steps[index].occupied = found->to - found->from;
       data->steps[index].fits = fits;
@@ -622,33 +591,19 @@ private:
     }
     rules = rules_of(emission->step, last.rbw, last.noise_bandwidth);
     last.trace.level = hold.levels();
-    double level = -std::numeric_limits<double>::infinity();
-    if(zero_span) {
-      if(bandwidth && last.rbw * bandwidth_slack < *bandwidth) {
-        warn(index, "the RBW is below the reference bandwidth, final levels read low");
-      }
-      if(bandwidth && last.rbw > *bandwidth * bandwidth_slack) {
-        warn(index, "the RBW is wider than the reference bandwidth, final levels of noise read high");
-      }
-      auto const &used = data->steps[index].used;
-      double const top = std::ranges::max(last.trace.level);
-      level = used.value("detector", std::string{}) == "peak" ? top : mean_of(last.trace.level, top + about(index).on_above.value_or(-unbounded_db));
-    } else {
-      auto const judged = measure::judge_trace(last.trace, rules);
-      double const near = std::max(last.rbw, bandwidth.value_or(0) / 2);
-      for(std::size_t point = 0; point < judged.x.size(); ++point) {
-        if(std::abs(judged.x[point] - at_x) <= near && judged.level[point] > level) {
-          level = judged.level[point];
-        }
-      }
+    auto const final = measure::final_level(
+        last.trace, rules, at_x,
+        {.zero_span = zero_span, .detector = data->steps[index].used.value("detector", std::string{}), .on_above = about(index).on_above});
+    for(auto const &warning : final.warnings) {
+      warn(index, warning);
     }
     auto const limit = measure::limit_at(rules, at_x);
-    if(!limit || !std::isfinite(level)) {
+    if(!limit || !final.level) {
       warn(index, std::format("no final level at {:g} Hz", at_x));
       return {};
     }
     update([&] {
-      emission->found = {.x = at_x, .level = level, .limit = *limit, .margin = *limit - level};
+      emission->found = {.x = at_x, .level = *final.level, .limit = *limit, .margin = *limit - *final.level};
       emission->final = true;
     });
     return {};

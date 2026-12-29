@@ -26,36 +26,6 @@ constexpr std::array<char const *, 5> run_states{"running", "stopping", "stopped
 nlohmann::json optional_json(std::optional<double> value) { return value ? nlohmann::json(*value) : nlohmann::json{}; }
 nlohmann::json optional_json(std::optional<bool> value) { return value ? nlohmann::json(*value) : nlohmann::json{}; }
 
-// The verdicts of the run: false with any failure, true when every chosen sweep step passed.
-struct Verdict {
-  std::optional<bool> passed;
-  std::size_t judged = 0;
-  std::size_t total = 0;
-};
-
-Verdict verdict_of(MeasurementRun const &run) {
-  Verdict out;
-  std::size_t chosen = 0;
-  std::size_t passing = 0;
-  for(std::size_t index = 0; index < run.steps.size(); ++index) {
-    if(!run.judges(index)) {
-      continue;
-    }
-    ++out.total;
-    chosen += run.steps[index].chosen ? 1U : 0U;
-    auto const passed = run.passed(index);
-    out.judged += passed ? 1U : 0U;
-    passing += passed == true ? 1U : 0U;
-    if(passed == false) {
-      out.passed = false;
-    }
-  }
-  if(!out.passed && chosen > 0 && passing == chosen) {
-    out.passed = true;
-  }
-  return out;
-}
-
 nlohmann::json step_json(MeasurementRun const &run, std::size_t index, measure::LevelUnit const &unit) {
   RunStep const &step = run.steps[index];
   auto const &about = run.profile.steps[index];
@@ -65,20 +35,7 @@ nlohmann::json step_json(MeasurementRun const &run, std::size_t index, measure::
     spans.push_back(window.span);
     windows.push_back({{"start", window.span.from}, {"stop", window.span.to}});
   }
-  std::optional<measure::Finding> worst;
-  std::optional<bool> passed = run.passed(index);
-  if(run.judges(index)) {
-    worst = run.worst(index);
-  } else if(about.action == measure::StepAction::remeasure) {
-    for(RunEmission const &emission : run.emissions) {
-      if(emission.final && (!worst || emission.found.margin < worst->margin)) {
-        worst = emission.found;
-      }
-    }
-    if(worst && step.state == StepState::measured) {
-      passed = worst->margin >= 0;
-    }
-  }
+  auto const [worst, passed] = run.step_verdict(index);
   nlohmann::json out{{"id", about.id},
                      {"name", measure::step_name(about, spans)},
                      {"windows", std::move(windows)},
@@ -102,44 +59,14 @@ nlohmann::json step_json(MeasurementRun const &run, std::size_t index, measure::
 // The limit lines over each sweep step's windows, in the stream's unit.
 nlohmann::json limits_json(MeasurementRun const &run, measure::LevelUnit const &unit) {
   nlohmann::json out = nlohmann::json::array();
-  auto const reference = run.reference();
-  for(std::size_t index = 0; index < run.steps.size(); ++index) {
-    if(run.profile.steps[index].action != measure::StepAction::sweep || !run.steps[index].chosen) {
-      continue;
-    }
-    for(RunWindow const &window : run.steps[index].windows) {
-      for(auto [place, one] : enumerate(run.limits)) {
-        auto const &[limit, or_dbc] = one;
-        double const low = std::max(window.span.from, limit.start);
-        double const high = std::min(window.span.to, limit.stop);
-        if(!(high > low) || (limit.unit == "dBc" && !reference)) {
-          continue;
-        }
-        auto const level = [&](double at_x) {
-          double const own = limit.level_at(at_x) + (limit.unit == "dBc" ? *reference : 0);
-          return or_dbc && reference ? std::max(own, *reference + *or_dbc) : own;
-        };
-        // An emission stands for its piece, with the level measured last.
-        std::optional<double> margin;
-        for(RunEmission const &emission : run.emissions) {
-          if(emission.step == index && emission.found.x >= low && emission.found.x <= high) {
-            double const own = level(emission.found.x) - emission.found.level;
-            margin = std::min(margin.value_or(own), own);
-          }
-        }
-        if(!margin && static_cast<std::size_t>(place) < window.margins.size()) {
-          margin = window.margins[static_cast<std::size_t>(place)];
-        }
-        auto const state = measure::line_state(margin, run.within());
-        out.push_back({{"from", low},
-                       {"to", high},
-                       {"y", unit.value(level(low))},
-                       {"y2", unit.value(level(high))},
-                       {"step", run.profile.steps[index].id},
-                       {"margin", optional_json(margin)},
-                       {"state", state ? nlohmann::json(std::string{measure::line_state_name(*state)}) : nlohmann::json{}}});
-      }
-    }
+  for(measure::LimitPiece const &piece : run.limit_pieces()) {
+    out.push_back({{"from", piece.from},
+                   {"to", piece.to},
+                   {"y", unit.value(piece.y)},
+                   {"y2", unit.value(piece.y2)},
+                   {"step", run.profile.steps[piece.step].id},
+                   {"margin", optional_json(piece.margin)},
+                   {"state", piece.state ? nlohmann::json(std::string{measure::line_state_name(*piece.state)}) : nlohmann::json{}}});
   }
   return out;
 }
@@ -161,7 +88,7 @@ nlohmann::json run_json(MeasurementRun const &run) {
                          {"stage", one.final ? "final" : "prescan"},
                          {"harmonic", one.harmonic}});
   }
-  auto const verdict = verdict_of(run);
+  auto const verdict = run.verdict();
   return {{"state", run_states[static_cast<std::size_t>(run.state)]},
           {"title", run.profile.title},
           {"profile", run.profile_json},
@@ -225,21 +152,8 @@ std::expected<std::optional<std::vector<bool>>, std::string> chosen_steps(nlohma
 
 /** Why a limit in dBc would judge nothing: no chosen power step before the chosen sweeps. */
 std::optional<std::string> check_reference(MeasurementRun const &run) {
-  auto const relative = [](auto const &one) { return one.limit.unit == "dBc" || one.or_dbc.has_value(); };
-  if(std::ranges::none_of(run.limits, relative) || run.reference()) {
-    return std::nullopt;
-  }
-  for(std::size_t index = 0; index < run.steps.size(); ++index) {
-    auto const action = run.profile.steps[index].action;
-    if(run.steps[index].chosen && action == measure::StepAction::power) {
-      return std::nullopt;
-    }
-    if(run.steps[index].chosen && action == measure::StepAction::sweep) {
-      break;
-    }
-  }
-  auto const place = std::ranges::find_if(run.profile.limits, relative);
-  return std::format("limit {}: a limit in dBc needs a power step before the sweeps", place - run.profile.limits.begin() + 1);
+  auto const place = run.limit_without_reference();
+  return place ? std::optional{std::format("limit {}: a limit in dBc needs a power step before the sweeps", *place + 1)} : std::nullopt;
 }
 
 /** The windows of every step within the overall one and what the device sweeps. */

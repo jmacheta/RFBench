@@ -213,6 +213,9 @@ struct Judged {
 
 [[nodiscard]] Judged judge_trace(Trace const &trace, JudgeRules const &rules);
 
+/** dBm of the limit at `at_x`; nullopt: it does not judge there, as one in dBc without a reference. */
+[[nodiscard]] std::optional<double> level_of(RunLimit const &limit, std::optional<double> reference, double at_x);
+
 /** The smallest of the limits that hold `at_x`; nullopt: none. */
 [[nodiscard]] std::optional<double> limit_at(JudgeRules const &rules, double at_x);
 
@@ -247,6 +250,132 @@ inline constexpr std::size_t max_emissions = 32;
 
 /** dBm in the window; nullopt: it holds no point. */
 [[nodiscard]] std::optional<double> window_power(Trace const &trace, Interval window, double noise_bandwidth);
+
+enum class StepState : std::uint8_t { off, waiting, running, measured, failed };
+
+struct RunWindow {
+  measure::Interval span;
+  measure::Trace trace;                            // as far as it was swept, dBm
+  std::vector<std::optional<double>> margins = {}; // per limit of the run
+  std::optional<measure::Finding> worst;
+  double rbw = 0;
+};
+
+struct RunStep {
+  bool chosen = true;
+  StepState state = StepState::waiting;
+  std::vector<RunWindow> windows;
+  std::size_t sweep = 0;
+  std::size_t sweeps = 0;
+  bool covered = true;            // the device swept all of every window
+  std::string clipped;            // the plan's warning where the device cannot sweep a window whole
+  std::optional<double> power;    // dBm, of a power step
+  std::optional<double> occupied; // Hz, of an obw step
+  std::optional<bool> fits;       // the occupied bandwidth in what `inside` names
+  nlohmann::json used = nlohmann::json::object();
+  std::vector<std::string> warnings;
+
+  /** Drops what was measured, for a repeat. */
+  void reset() {
+    state = StepState::waiting;
+    sweep = 0;
+    power.reset();
+    occupied.reset();
+    fits.reset();
+    covered = clipped.empty();
+    warnings = covered ? std::vector<std::string>{} : std::vector<std::string>{clipped};
+    for(RunWindow &window : windows) {
+      window.trace = {};
+      window.worst.reset();
+      window.margins.clear();
+    }
+  }
+};
+
+struct RunEmission {
+  std::uint32_t id = 0;
+  std::size_t step = 0; // the sweep step that found it
+  measure::Finding found;
+  double prescan_margin = 0; // what a remeasure step selects by
+  bool final = false;        // measured again
+  std::uint32_t harmonic = 0;
+};
+
+/** The verdict of a run: false with any failure, true when every chosen step that judges passed. */
+struct RunVerdict {
+  std::optional<bool> passed;
+  std::size_t judged = 0; // of `total` steps that judge
+  std::size_t total = 0;
+};
+
+/** The smallest margin of a step and whether it passed; nullopt: not judged, or not yet. */
+struct StepVerdict {
+  std::optional<Finding> worst;
+  std::optional<bool> passed;
+};
+
+/** One limit over one window of a sweep step, levels in dBm. */
+struct LimitPiece {
+  std::size_t step = 0;
+  double from = 0;
+  double to = 0;
+  double y = 0; // at `from`
+  double y2 = 0;
+  std::optional<double> margin;
+  std::optional<LineState> state;
+};
+
+/** What a run was asked and what it has measured so far. */
+struct RunResult {
+  Profile profile;
+  RunInputs inputs;
+  std::vector<RunLimit> limits;
+  std::vector<RunStep> steps; // as many as the profile's
+  std::vector<RunEmission> emissions;
+
+  /** The dBm the limits in dBc count from. */
+  [[nodiscard]] std::optional<double> reference() const;
+
+  /** dB under a limit from which an emission is listed and measured again. */
+  [[nodiscard]] double within() const;
+
+  /** Whether the step gives a verdict. */
+  [[nodiscard]] bool judges(std::size_t step) const;
+
+  /** A remeasure step's verdict is over the final levels. */
+  [[nodiscard]] StepVerdict step_verdict(std::size_t step) const;
+
+  [[nodiscard]] RunVerdict verdict() const;
+
+  [[nodiscard]] std::vector<LimitPiece> limit_pieces() const;
+
+  /** The profile's limit that counts from a carrier level no chosen power step gives before the sweeps. */
+  [[nodiscard]] std::optional<std::size_t> limit_without_reference() const;
+};
+
+/** The smaller of two margins per limit. */
+void take_smallest(std::vector<std::optional<double>> &into, std::vector<std::optional<double>> const &more);
+
+/** Whether the noise is so close under the limit that it decides. */
+[[nodiscard]] bool noise_near_limit(Judged const &judged);
+
+/** How the sweep around an emission was taken. */
+struct FinalRead {
+  bool zero_span = false;
+  std::string detector;                          // of the sweep, a tag value
+  std::optional<double> on_above = std::nullopt; // zero span: dB from the maximum of the part that counts
+};
+
+/** The level of an emission measured again; nullopt: the sweep holds none. */
+struct FinalLevel {
+  std::optional<double> level;
+  std::vector<std::string> warnings;
+};
+
+[[nodiscard]] FinalLevel final_level(Trace const &trace, JudgeRules const &rules, double at_x, FinalRead const &read);
+
+/** Whether the occupied bandwidth fits what the step's `inside` names; nullopt: it names nothing. */
+[[nodiscard]] std::optional<bool> fits_inside(ProfileStep const &step, Interval occupied, RunInputs const &inputs);
 
 /** Points of the result trace, x ascending, NaN between parts that do not touch. */
 struct ResultTrace {

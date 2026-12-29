@@ -29,22 +29,6 @@ Prepared prepare_trace(Trace const &trace) {
   return out;
 }
 
-/** nullopt: the limit does not judge `at_x`. */
-std::optional<double> level_of(Limit const &limit, JudgeRules const &rules, double at_x) {
-  if(at_x < limit.start || at_x > limit.stop || (limit.unit == "dBc" && !rules.reference)) {
-    return std::nullopt;
-  }
-  return limit.level_at(at_x) + (limit.unit == "dBc" ? rules.reference.value_or(0) : 0);
-}
-
-std::optional<double> level_of(RunLimit const &limit, JudgeRules const &rules, double at_x) {
-  auto out = level_of(limit.limit, rules, at_x);
-  if(out && limit.or_dbc && rules.reference) {
-    out = std::max(*out, *rules.reference + *limit.or_dbc);
-  }
-  return out;
-}
-
 /** Hz the limit's level is per; 0: the sweep's RBW. */
 double per_of(RunLimit const &limit, JudgeRules const &rules) { return limit.limit.bandwidth.value_or(rules.asked_rbw); }
 
@@ -94,6 +78,16 @@ private:
 
 } // namespace
 
+std::optional<double> level_of(RunLimit const &limit, std::optional<double> reference, double at_x) {
+  Limit const &own = limit.limit;
+  bool const relative = own.unit == "dBc";
+  if(at_x < own.start || at_x > own.stop || (relative && !reference)) {
+    return std::nullopt;
+  }
+  double const out = own.level_at(at_x) + (relative ? reference.value_or(0) : 0);
+  return limit.or_dbc && reference ? std::max(out, *reference + *limit.or_dbc) : out;
+}
+
 std::optional<LevelUnit> LevelUnit::of(std::string_view unit) {
   auto const dbuv = to_dbuv(unit);
   if(!dbuv) {
@@ -142,7 +136,7 @@ Judged judge_trace(Trace const &trace, JudgeRules const &rules) {
     auto &smallest = out.margins[static_cast<std::size_t>(place)];
     Referred const levels{prepared, limit, rules};
     for(std::size_t point = 0; point < count; ++point) {
-      auto const level = level_of(limit, rules, trace.x[point]);
+      auto const level = level_of(limit, rules.reference, trace.x[point]);
       if(!level || std::isnan(trace.level[point])) {
         continue;
       }
@@ -162,7 +156,7 @@ Judged judge_trace(Trace const &trace, JudgeRules const &rules) {
 std::optional<double> limit_at(JudgeRules const &rules, double at_x) {
   std::optional<double> out;
   for(RunLimit const &limit : rules.limits) {
-    if(auto const level = level_of(limit, rules, at_x)) {
+    if(auto const level = level_of(limit, rules.reference, at_x)) {
       out = std::min(out.value_or(*level), *level);
     }
   }
@@ -172,7 +166,7 @@ std::optional<double> limit_at(JudgeRules const &rules, double at_x) {
 std::optional<double> bandwidth_at(JudgeRules const &rules, double at_x) {
   std::optional<double> out;
   for(RunLimit const &limit : rules.limits) {
-    if(double const per = per_of(limit, rules); per > 0 && level_of(limit, rules, at_x)) {
+    if(double const per = per_of(limit, rules); per > 0 && level_of(limit, rules.reference, at_x)) {
       out = std::max(out.value_or(per), per);
     }
   }
