@@ -78,6 +78,7 @@ struct ProfileStep {
   double within = 6;                             // remeasure: dB below the limit from which an emission is measured again
   std::optional<double> on_above = std::nullopt; // remeasure: dB from the maximum of the part of a zero span that counts
   double percent = 99;                           // obw: of the power
+  std::optional<double> down_db = std::nullopt;  // obw: between the outermost points this far below the peak, not a share of the power
   std::string inside = {};                       // obw: "width", "channel" (about the carrier) or "band" the result must fit in; "": no verdict
   std::optional<Edge> min_width = std::nullopt;  // obw: the narrowest that passes
   bool highest = false;                          // power: the highest point, not the power of the window
@@ -244,6 +245,9 @@ inline constexpr std::size_t max_emissions = 32;
 /** The window that holds `percent` of the trace's power; nullopt: there is none. */
 [[nodiscard]] std::optional<Interval> occupied_window(Trace const &trace, double percent);
 
+/** The window between the outermost points at least `down_db` under the peak; nullopt: the trace does not fall there on both sides. */
+[[nodiscard]] std::optional<Interval> window_below_peak(Trace const &trace, double down_db);
+
 /** dBm in the window; nullopt: it holds no point. */
 [[nodiscard]] std::optional<double> window_power(Trace const &trace, Interval window, double noise_bandwidth);
 
@@ -372,7 +376,7 @@ struct FinalLevel {
 /** dBm of the highest point; nullopt: there is none. */
 [[nodiscard]] std::optional<double> highest_level(Trace const &trace);
 
-/** Whether the occupied bandwidth fits what the step's `inside` names and `min_width`; nullopt: `inside` names nothing. */
+/** Whether the occupied bandwidth fits what the step's `inside` names and `min_width`; nullopt: it asks neither. */
 [[nodiscard]] std::optional<bool> fits_inside(ProfileStep const &step, Interval occupied, RunInputs const &inputs);
 
 /** Points of the result trace, x ascending, NaN between parts that do not touch. */

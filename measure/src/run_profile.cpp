@@ -145,6 +145,7 @@ constexpr std::array step_columns{
     more(amount("conditions.ref_level", "Ref level", "level")),
     more(pick("conditions.zero_span", "Zero span", flag)),
     more(of_action(amount("percent", "Power share", "percent"), "obw")),
+    more(of_action(amount("down_db", "Below peak", "db"), "obw")),
     more(of_action(pick("inside", "Must fit in", fit_targets), "obw")),
     more(of_action(amount("min_width", "Min width", "hz"), "obw")),
     more(of_action(amount("min_width.widths", "Min width in widths"), "obw")),
@@ -420,15 +421,23 @@ std::expected<void, std::string> action_fields_in(Json const &object, ProfileSte
   auto const within = number_in(object, "within", name, 0);
   auto const on_above = number_in(object, "on_above", name, any);
   auto const percent = number_in(object, "percent", name, 0);
+  auto const down_db = number_in(object, "down_db", name, 0);
   auto const inside = option_in(object, "inside", name, fit_targets);
-  if(!within || !on_above || !percent) {
-    return std::unexpected(first_error(within, on_above, percent));
+  if(!within || !on_above || !percent || !down_db) {
+    return std::unexpected(first_error(within, on_above, percent, down_db));
   }
   if(!inside) {
     return std::unexpected(inside.error());
   }
+  if(*down_db && **down_db <= 0) {
+    return std::unexpected(name + "down_db is not above 0");
+  }
+  if(*down_db && *percent) {
+    return std::unexpected(name + "percent and down_db exclude each other");
+  }
   out.within = within->value_or(out.within);
   out.on_above = *on_above;
+  out.down_db = *down_db;
   out.percent = percent->value_or(out.percent);
   out.inside = *inside;
   if(out.percent <= 0 || out.percent >= 100) {

@@ -385,6 +385,18 @@
      }
     },
     {
+     "id": "down_db",
+     "kind": "number",
+     "label": "Below peak",
+     "more": true,
+     "optional": true,
+     "unit": "db",
+     "when": {
+      "field": "action",
+      "value": "obw"
+     }
+    },
+    {
      "id": "inside",
      "kind": "choice",
      "label": "Must fit in",
@@ -4957,6 +4969,50 @@
     }
    ],
    "test": "Out of band, RMS power",
+   "version": "85 FR 18149 (2020-04)"
+  },
+  {
+   "id": "FCC 15.247 85 FR 18149 (2020-04) 6 dB bandwidth",
+   "inputs": [
+    {
+     "id": "carrier",
+     "kind": "number",
+     "label": "Carrier",
+     "min": 9000,
+     "unit": "Hz"
+    },
+    {
+     "id": "width",
+     "kind": "number",
+     "label": "Signal width",
+     "min": 100,
+     "unit": "Hz"
+    }
+   ],
+   "limits": [],
+   "standard": "FCC 15.247",
+   "steps": [
+    {
+     "action": "obw",
+     "conditions": {
+      "detector": "peak",
+      "rbw": 100000,
+      "sweeps": 10,
+      "trace_mode": "max_hold"
+     },
+     "down_db": 6,
+     "from": "carrier",
+     "id": "obw",
+     "min_width": 500000,
+     "name": "6 dB bandwidth",
+     "source": "15.247(a)(2)",
+     "start": 0,
+     "stop": {
+      "widths": 1
+     }
+    }
+   ],
+   "test": "6 dB bandwidth",
    "version": "85 FR 18149 (2020-04)"
   },
   {

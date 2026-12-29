@@ -216,6 +216,14 @@ std::optional<Interval> occupied_window(Trace const &trace, double percent) {
   return lower && upper ? std::optional{Interval{.from = *lower, .to = *upper}} : std::nullopt;
 }
 
+std::optional<Interval> window_below_peak(Trace const &trace, double down_db) {
+  if(trace.x.size() < 2) {
+    return std::nullopt;
+  }
+  auto const [lower, upper] = edges_below_peak(prepare_trace(trace), down_db);
+  return lower && upper ? std::optional{Interval{.from = *lower, .to = *upper}} : std::nullopt;
+}
+
 std::optional<double> highest_level(Trace const &trace) {
   std::optional<double> out;
   for(double const level : trace.level) {

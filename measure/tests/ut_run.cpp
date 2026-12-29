@@ -239,6 +239,37 @@ TEST(RunForm, AKeyWithoutAColumnIsRefused) {
   EXPECT_EQ(parse_profile(profile(Json::array({step(Json::object())}), Json::array({limit})), {}).error(), "limit 1: id is not a field");
 }
 
+/** 0 to 100 kHz in steps of 1 kHz: -80 dBm, 0 dBm at 30 and 70 kHz. */
+Trace two_tones() {
+  Trace out;
+  for(int point = 0; point <= 100; ++point) {
+    out.x.push_back(1000.0 * point);
+    out.level.push_back(point == 30 || point == 70 ? 0.0 : -80.0);
+  }
+  return out;
+}
+
+TEST(RunJudge, TheWindowBelowThePeakIsBetweenTheOutermostPointsThere) {
+  // From 0 to -80 dB within 1 kHz, linear in dB: -6 dB is 75 Hz off a tone.
+  auto const window = window_below_peak(two_tones(), 6);
+  ASSERT_TRUE(window.has_value());
+  EXPECT_NEAR(window->from, 29925, 1e-6);
+  EXPECT_NEAR(window->to, 70075, 1e-6);
+  EXPECT_FALSE(window_below_peak(two_tones(), 90).has_value()); // no fall of 90 dB
+}
+
+TEST(RunProfile, ABandwidthBelowThePeakHasItsOwnRefusalsAndVerdict) {
+  auto const refusal = [](Json const &more) { return parse_profile(profile(Json::array({step(more)})), {}).error(); };
+  EXPECT_EQ(refusal({{"action", "obw"}, {"down_db", 0}}), "step s: down_db is not above 0");
+  EXPECT_EQ(refusal({{"action", "obw"}, {"down_db", 6}, {"percent", 99}}), "step s: percent and down_db exclude each other");
+  ProfileStep const least{.action = StepAction::obw, .down_db = 6, .min_width = Edge{.hz = 500e3}};
+  EXPECT_EQ(fits_inside(least, {.from = 0, .to = 499e3}, {}), false);
+  EXPECT_EQ(fits_inside(least, {.from = 0, .to = 500e3}, {}), true);
+  RunResult run;
+  run.profile.steps = {least};
+  EXPECT_TRUE(run.judges(0));
+}
+
 TEST(RunPlan, PointsAreNoFartherApartThanHalfTheRbw) {
   rfbench::device::Parameter points;
   points.ranges = {{.min = 11, .max = 10001}};

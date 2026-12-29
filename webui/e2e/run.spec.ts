@@ -303,8 +303,8 @@ test("a profile with widths, inputs and an occupied bandwidth runs", async () =>
   await expect(steps.getByLabel("Step 2 on above")).toHaveCount(0);
   await steps.getByLabel("More columns").check();
   await expect(steps.getByLabel("Step 2 on above")).toBeDisabled();
-  await expect(steps.getByLabel("Step 2 power share")).toBeEnabled();
-  await expect(steps.getByLabel("Step 1 power share")).toBeDisabled();
+  await expect(steps.getByLabel("Step 2 below peak")).toBeEnabled();
+  await expect(steps.getByLabel("Step 1 below peak")).toBeDisabled();
   await steps.getByLabel("More columns").uncheck();
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Start", exact: true }).last().click();

@@ -110,7 +110,7 @@ double RunResult::within() const {
 
 bool RunResult::judges(std::size_t step) const {
   auto const &one = profile.steps[step];
-  return one.action == StepAction::sweep || (one.action == StepAction::obw && !one.inside.empty());
+  return one.action == StepAction::sweep || (one.action == StepAction::obw && (!one.inside.empty() || one.min_width));
 }
 
 StepVerdict RunResult::step_verdict(std::size_t step) const {
@@ -256,7 +256,7 @@ FinalLevel final_level(Trace const &trace, JudgeRules const &rules, double at_x,
 }
 
 std::optional<bool> fits_inside(ProfileStep const &step, Interval occupied, RunInputs const &inputs) {
-  if(step.min_width && occupied.to - occupied.from < edge_hz(*step.min_width, inputs) && !step.inside.empty()) {
+  if(step.min_width && occupied.to - occupied.from < edge_hz(*step.min_width, inputs)) {
     return false;
   }
   if(step.inside == "width") {
@@ -269,7 +269,7 @@ std::optional<bool> fits_inside(ProfileStep const &step, Interval occupied, RunI
   if(step.inside == "band") {
     return occupied.from >= inputs.band_start.value_or(0) && occupied.to <= inputs.band_stop.value_or(0);
   }
-  return std::nullopt;
+  return step.min_width ? std::optional{true} : std::nullopt;
 }
 
 } // namespace rfbench::measure

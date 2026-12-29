@@ -166,6 +166,7 @@ describe("the profile", () => {
   const steps: ProfileStep[] = [
     { id: "low", action: "sweep", start: { input: "band_start" }, stop: { widths: 10, at_least: 500e3 }, from: "carrier", exclude: { from: "carrier", widths: 2.5 }, conditions: { rbw: { widths: 0.02, at_least: 100 }, trace_mode: { input: "trace" } } } as ProfileStep,
     { id: "obw", action: "obw", start: 0, stop: { widths: 1 }, from: "carrier", percent: 99, inside: "width", min_width: { widths: 0.8 } } as ProfileStep,
+    { id: "six", action: "obw", start: 0, stop: { widths: 1 }, from: "carrier", down_db: 6, min_width: 500e3 } as ProfileStep,
     { id: "final", action: "remeasure", within: 6, on_above: -26, conditions: { zero_span: true } } as ProfileStep,
   ];
   const limits = [{ start: 0, stop: { widths: 1 }, level: -13, unit: "dBm", bandwidth: { widths: 0.7 }, or_dbc: -70 } as unknown as Profile["limits"][number]];
@@ -191,7 +192,7 @@ describe("the profile", () => {
 
   it("names a planned step from any edge, and an occupied bandwidth by its width", () => {
     const planned = plannedRun({ profile: { ...profile, steps }, inputs: {}, off: [] }, form.steps);
-    expect(planned.steps.map((step) => step.name)).toEqual(["input band_start–10 × width, ≥ 500 kHz", "Occupied bandwidth", "Remeasure"]);
+    expect(planned.steps.map((step) => step.name)).toEqual(["input band_start–10 × width, ≥ 500 kHz", "Occupied bandwidth", "Occupied bandwidth", "Remeasure"]);
     const measured = { ...planned.steps[1], state: "measured" as const, value: 12.5e3 };
     expect(stepText(planned, measured).text).toBe("12.5 kHz");
     expect(stepText(planned, { ...measured, passed: false, margin: -3 }).text).toBe("FAIL 12.5 kHz");
