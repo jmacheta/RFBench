@@ -89,7 +89,8 @@ async function markerPixel(page: Page, where: Locator, id: string): Promise<{ x:
   await expect(where).toHaveAttribute("data-marker-pos", new RegExp(`${id}:-?\\d`));
   const box = (await where.boundingBox()) ?? { x: 0, y: 0, width: 0, height: 0 };
   const entry = ((await where.getAttribute("data-marker-pos")) ?? "").split(";").find((part) => part.startsWith(`${id}:`)) ?? "";
-  const [x, y] = entry.slice(id.length + 1).split(",").map(Number);
+  const ratio = await page.evaluate(() => window.devicePixelRatio); // data-marker-pos is in canvas pixels
+  const [x, y] = entry.slice(id.length + 1).split(",").map((part) => Number(part) / ratio);
   return { x: box.x + x, y: box.y + (Number.isFinite(y) ? y : box.height / 2) };
 }
 
@@ -200,6 +201,23 @@ test("a drag grabs a tracking marker at any height and turns its tracking off", 
   await showRail(page);
   await expect(sect(page, "M1").locator(".st")).toHaveText("Fixed"); // the dragged tracking marker turned fixed
   await expect.poll(() => numberIn(page, "M1", ".x")).toBeGreaterThan(markerX + 0.5e6);
+});
+
+test.describe("on a screen of two pixels per CSS pixel", () => {
+  test.use({ deviceScaleFactor: 2 });
+
+  test("a drag grabs the marker under the pointer and leaves it there", async ({ page }) => {
+    await openMarkers(page);
+    await markers(page).getByRole("button", { name: "Add marker" }).click();
+    await expect(row(page, "M1").locator(".x")).toBeVisible();
+    const point = await markerPixel(page, plot(page), "M1");
+    await page.mouse.move(point.x, point.y + 60);
+    await expect(plot(page)).toHaveCSS("cursor", "grab");
+    await page.mouse.down();
+    await page.mouse.move(point.x + 60, point.y + 60, { steps: 5 });
+    await page.mouse.up();
+    await expect.poll(async () => Math.abs((await markerPixel(page, plot(page), "M1")).x - point.x - 60)).toBeLessThan(5);
+  });
 });
 
 test("the corner lists every marker, one aligned line each, and shows nothing without one", async ({ page }) => {

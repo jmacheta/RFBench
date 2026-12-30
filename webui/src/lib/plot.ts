@@ -478,3 +478,26 @@ export function tablePoints(tables: PointTable[], channels: string[], shown: str
     });
   });
 }
+
+/** The pointer in the units `posToVal` and `valToPos` take: CSS pixels from the plot area's corner (`bbox` is in canvas pixels). */
+export function plotPoint(plot: uPlot, event: { clientX: number; clientY: number }): { px: number; py: number } {
+  const area = plot.over.getBoundingClientRect();
+  return { px: event.clientX - area.left, py: event.clientY - area.top };
+}
+
+/** Within 8 px in x at any height: on a noisy trace the point jumps with every sweep. */
+export function nearestMarker(markers: { id: string; px: number; py?: number }[], px: number, py = 0): string {
+  let best = "";
+  let bestDx = 8;
+  let bestDy = Infinity;
+  for (const marker of markers) {
+    const dx = Math.abs(marker.px - px);
+    const dy = Math.abs((marker.py ?? py) - py);
+    if (dx < bestDx || (dx === bestDx && dy < bestDy)) {
+      bestDx = dx;
+      bestDy = dy;
+      best = marker.id;
+    }
+  }
+  return best;
+}

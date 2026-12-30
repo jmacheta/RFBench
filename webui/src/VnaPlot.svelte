@@ -5,7 +5,7 @@
   import { axisSetting, drawClipSigns, holdRange, levelRange, niceRange, withAxis, type Range } from "./lib/axis";
   import uPlot from "uplot";
   import "uplot/dist/uPlot.min.css";
-  import { axisScale, axisStyle, axisTitle, axisValues, cssColor, drawFailing, drawingPicture, failingPoints, isLeftOut, isStale, limitColor, limitStroke, pixelRatio, plot_font, plotProvenance, scaleFrequency, tickTexts, type Failing, type LimitPiece, frameStep } from "./lib/plot";
+  import { nearestMarker, plotPoint, axisScale, axisStyle, axisTitle, axisValues, cssColor, drawFailing, drawingPicture, failingPoints, isLeftOut, isStale, limitColor, limitStroke, pixelRatio, plot_font, plotProvenance, scaleFrequency, tickTexts, type Failing, type LimitPiece, frameStep } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
   import { channelText, memoryTrace, type ViewPicture } from "./lib/picture";
   import { aspectOf, plotPicture, type EdgeName } from "./lib/picture_plot";
@@ -156,8 +156,7 @@
     if (plot === null) {
       return null;
     }
-    const rect = plot.root.getBoundingClientRect();
-    const value = plot.posToVal(event.clientX - rect.left - plot.bbox.left, "x");
+    const value = plot.posToVal(plotPoint(plot, event).px, "x");
     return Number.isFinite(value) ? frameX(value, xUnit) : null;
   }
 
@@ -166,32 +165,14 @@
   }
 
   function markerAt(event: MouseEvent): string {
+    const canvas = plot;
     // The x of a time domain view is no frequency.
-    if (format === "time") {
+    if (format === "time" || canvas === null) {
       return "";
     }
-    const xs = frameXs();
     const readouts = measureOfFrame(frame)?.markers ?? []; // the lines stand at every marker's x
-    const x = frameXAt(event);
-    if (x === null || xs.length < 2 || readouts.length === 0 || plot === null) {
-      return "";
-    }
-    const spacing = (xs[xs.length - 1] - xs[0]) / (xs.length - 1);
-    // A marker is a vertical line, so only x matters.
-    const hit = Math.max((8 * (xs[xs.length - 1] - xs[0])) / plot.bbox.width, spacing);
-    let best = "";
-    let bestDistance = hit;
-    for (const readout of readouts) {
-      if (!readout.found || readout.x === undefined) {
-        continue;
-      }
-      const distance = Math.abs(readout.x - x);
-      if (distance <= bestDistance) {
-        bestDistance = distance;
-        best = readout.id;
-      }
-    }
-    return best;
+    const at = readouts.flatMap((readout) => (readout.found && readout.x !== undefined ? [{ id: readout.id, px: canvas.valToPos(plotX(readout.x, xUnit), "x") }] : []));
+    return nearestMarker(at, plotPoint(canvas, event).px);
   }
 
   function onContextMenu(event: MouseEvent, row = ""): void {

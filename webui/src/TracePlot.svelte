@@ -11,7 +11,7 @@
   import type { MeasurementHeadline } from "./lib/measurement";
   import { formatSI, levelText, pointSpacing, readoutText } from "./lib/format";
   import { keyAction, key_help, type KeyAction, type KeyContext } from "./lib/keys";
-  import { axisScale, axisStyle, axisTitle, cssColor, drawFailing, failingPoints, isLeftOut, limitColor, limitStroke, logSplits, pixelRatio, plot_font, seriesColor, seriesName, tickTexts, type PlotUnit } from "./lib/plot";
+  import { nearestMarker, plotPoint, axisScale, axisStyle, axisTitle, cssColor, drawFailing, failingPoints, isLeftOut, limitColor, limitStroke, logSplits, pixelRatio, plot_font, seriesColor, seriesName, tickTexts, type PlotUnit } from "./lib/plot";
   import { aspectOf, plotPicture } from "./lib/picture_plot";
   import type { DeviceSession } from "./lib/session.svelte";
   import AxisControl from "./AxisControl.svelte";
@@ -585,38 +585,18 @@
     if (plot === null) {
       return null;
     }
-    const rect = plot.root.getBoundingClientRect();
-    const value = plot.posToVal(event.clientX - rect.left - plot.bbox.left, "x");
+    const value = plot.posToVal(plotPoint(plot, event).px, "x");
     return Number.isFinite(value) ? frameX(value, plotXUnit) : null;
   }
 
-  /** Within 8 px in x at any height: on a noisy trace the point jumps with every sweep. */
   function markerAt(event: MouseEvent): string {
-    if (plot === null || unit.markers.length === 0) {
+    const canvas = plot;
+    if (canvas === null) {
       return "";
     }
-    const rect = plot.root.getBoundingClientRect();
-    // valToPos includes no offset of the plot area.
-    const px = event.clientX - rect.left - plot.bbox.left;
-    const py = event.clientY - rect.top - plot.bbox.top;
-    let best = "";
-    let bestDx = 8;
-    let bestDy = Infinity;
-    for (const marker of unit.markers) {
-      const mx = plot.valToPos(marker.x, "x", false);
-      const my = plot.valToPos(marker.y, "y", false);
-      if (!Number.isFinite(mx) || !Number.isFinite(my)) {
-        continue;
-      }
-      const dx = Math.abs(mx - px);
-      const dy = Math.abs(my - py);
-      if (dx < bestDx || (dx === bestDx && dy < bestDy)) {
-        bestDx = dx;
-        bestDy = dy;
-        best = marker.id;
-      }
-    }
-    return best;
+    const { px, py } = plotPoint(canvas, event);
+    const at = unit.markers.map((marker) => ({ id: marker.id, px: canvas.valToPos(marker.x, "x", false), py: canvas.valToPos(marker.y, "y", false) }));
+    return nearestMarker(at.filter((marker) => Number.isFinite(marker.py)), px, py);
   }
 
   function onContextMenu(event: MouseEvent): void {
