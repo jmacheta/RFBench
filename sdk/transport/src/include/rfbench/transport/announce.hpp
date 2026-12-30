@@ -26,24 +26,42 @@ struct Announcement {
   std::string name;           // its host name: 1 to max_announced_name printable ASCII characters without blanks
 };
 
-// The name of this machine as an announcement carries it: printable without blanks, cut at max_announced_name; "rfbench" when there is none.
+/** @return this machine's name as an announcement carries it: printable without blanks, cut at max_announced_name; "rfbench" when there is none */
 [[nodiscard]] std::string announced_name();
+/** @return the query packet */
 [[nodiscard]] std::string discovery_query();
+/**
+ * @param packet what arrived
+ *
+ * @return whether it is a query
+ */
 [[nodiscard]] bool is_discovery_query(std::string_view packet);
-// The answer packet of an announcement whose fields are within their limits.
+/**
+ * @param announcement its fields within their limits
+ *
+ * @return the answer packet
+ */
 [[nodiscard]] std::string encode_announcement(Announcement const &announcement)
     RFBENCH_PRE(announcement.port != 0 && !announcement.name.empty() && announcement.name.size() <= max_announced_name);
-// The announcement of an answer packet; nullopt for anything that is not exactly one.
+/**
+ * @param packet what arrived
+ *
+ * @return the announcement of an answer packet; nullopt for anything that is not exactly one
+ */
 [[nodiscard]] std::optional<Announcement> parse_announcement(std::string_view packet);
 
-// Where discovery goes: the local network, or one loopback port (tests).
+/** Where discovery goes: the local network, or one loopback port (tests). */
 struct DiscoveryTarget {
   bool lan = true;
   std::uint32_t address = 0; // host byte order; loopback only
   std::uint16_t port = discovery_port;
 };
 
-// The value of RFBENCH_DISCOVERY: "lan", or "127.x.x.x:<port>"; nullopt (no discovery) for anything else, "off" and unset.
+/**
+ * @param value of RFBENCH_DISCOVERY, or null when unset
+ *
+ * @return the target of "lan" or "127.x.x.x:<port>"; nullopt (no discovery) for anything else, "off" and null
+ */
 [[nodiscard]] std::optional<DiscoveryTarget> discovery_target(char const *value);
 
 } // namespace rfbench::transport

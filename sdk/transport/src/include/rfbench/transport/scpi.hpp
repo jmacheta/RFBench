@@ -12,18 +12,22 @@
 
 namespace rfbench::transport {
 
-// How an instrument reports errors: the SCPI error queue (SYST:ERR?, `<code>,"<text>"` until code 0), or only the IEEE 488.2 event status
-// register (*ESR?, whose query, device, execution and command error bits are errors).
+/**
+ * How an instrument reports errors: the SCPI error queue (SYST:ERR?, `<code>,"<text>"` until code 0), or only the IEEE 488.2
+ * event status register (*ESR?, whose query, device, execution and command error bits are errors).
+ */
 enum class ScpiErrors { queue, event_status };
 
-// What differs between instruments' SCPI; a SCPI profile describes it.
+/** What differs between instruments' SCPI; a SCPI profile describes it. */
 struct ScpiDialect {
   ScpiErrors errors = ScpiErrors::queue;
   std::chrono::milliseconds timeout{5000}; // for a reply
 };
 
-// SCPI over a stream: commands, queries and the instrument's errors. Every wait reads in slices of 10 ms and ends
-// with Status::aborted as soon as the abort function says so, so that a driver's abort ends a call at once.
+/**
+ * SCPI over a stream: commands, queries and the instrument's errors. Every wait reads in slices of 10 ms and ends
+ * with Status::aborted as soon as the abort function says so, so that a driver's abort ends a call at once.
+ */
 class Scpi {
 public:
   /**
