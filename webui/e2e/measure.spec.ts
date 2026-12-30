@@ -162,10 +162,8 @@ async function holdBesidePlain(page: Page, device: string, count: number): Promi
           if (measure === undefined) {
             return;
           }
-          if (measure.traces[0].count === 1) {
-            first = frame.header.sequence;
-          }
-          if (first > 0 && measure.traces[0].count >= count) {
+          first ||= frame.header.sequence; // a busy page may never get the hold's first frame
+          if (measure.traces[0].count >= count) {
             plainSocket.close();
             holdSocket.close();
             resolve({ hold: frame, plain: plain.filter((candidate) => candidate.header.sequence >= first && candidate.header.sequence <= frame.header.sequence) });
