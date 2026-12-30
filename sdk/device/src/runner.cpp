@@ -14,6 +14,7 @@
 #include <utility>
 #include <variant>
 
+#include "acquire_schedule.hpp"
 #include "call_watchdog.hpp"
 #include "rfbench/device/helpers.hpp"
 #include "rfbench/device/mutex.hpp"
@@ -25,9 +26,6 @@ namespace {
 
 // Real time, so that a command or close wakes every wait.
 constexpr auto wait_pass = std::chrono::milliseconds(10);
-// An acquire that returned without a stop is called again after this, doubling on repeated errors.
-constexpr auto retry_first = std::chrono::seconds(1);
-constexpr auto retry_max = std::chrono::seconds(10);
 
 using SteadyTime = std::chrono::steady_clock::time_point;
 
@@ -148,8 +146,8 @@ public:
       if(++watch_count == 1) {
         queue.push_back(Command{.operation = next_operation_id++, .cancelled = false, .call = WatchRead{}});
         // A request-stop acquire may be finishing right now and would re-arm a 1 s deadline over ours.
-        acquire_now = true;
-        pending_idle_acquire = false;
+        schedule.now();
+        schedule.idle_owed = false;
       }
     }
     condition.notify_all();
@@ -275,7 +273,7 @@ private:
         reason = StopReason::pause;
       }
       if(reason != StopReason::none) {
-        acquire_last_stop = reason; // the runner learns what the plugin last returned on
+        schedule.last_stop = reason;
       }
       return reason;
     }
@@ -556,9 +554,7 @@ private:
   void acquire_once() {
     {
       Lock const lock{mutex};
-      pending_idle_acquire = false;
-      acquire_now = false;
-      acquire_last_stop = std::nullopt;
+      schedule.started();
     }
     RFBENCH_ASSERT(device != nullptr);
     CallSink sink{*this, 0, CallSink::Call::acquiring};
@@ -574,22 +570,13 @@ private:
       Lock const lock{mutex};
       schema_pending_now = schema_pending;
       schema_pending = false;
-      bool const returned_on_pause = acquire_last_stop == StopReason::pause || schema_pending_now;
-      if(result.has_value() && returned_on_pause) {
-        // The plugin must see idle once: when the watch count reaches 0 before the next acquire, it is called once more with the idle
-        // request already in place.
-        pending_idle_acquire = true;
-      }
       if(result.has_value()) {
-        acquire_backoff = retry_first;
-        // A call that ran into a pause is taken up again at once; one that returned without a stop after 1 s.
-        acquire_deadline = clock.now() + (returned_on_pause ? std::chrono::nanoseconds::zero() : retry_first);
+        schedule.returned(clock.now(), schema_pending_now);
       } else if(result.error().code == Code::disconnected) {
         gone = result.error();
       } else if(!closing) { // the error of an acquire that close() stopped is no failure
         error_log = "acquire failed: " + result.error().message;
-        acquire_deadline = clock.now() + acquire_backoff;
-        acquire_backoff = std::min(acquire_backoff * 2, std::chrono::nanoseconds{retry_max});
+        schedule.failed(clock.now());
       }
     }
     if(error_log.has_value()) {
@@ -637,22 +624,18 @@ private:
         queue.pop_front();
         running_op = command.operation; // a cancel arriving before the call starts must already find it running
         // A write or an action may start the device or arm a sweep: acquire follows at once.
-        acquire_now = acquire_now || std::holds_alternative<Write>(command.call) || std::holds_alternative<Run>(command.call);
+        if(std::holds_alternative<Write>(command.call) || std::holds_alternative<Run>(command.call)) {
+          schedule.now();
+        }
         lock.unlock();
         if(auto gone = execute(command)) {
           fail(std::move(*gone));
         }
         continue;
       }
-      if(watch_count == 0 && pending_idle_acquire) {
+      if(schedule.due(clock.now(), watch_count > 0)) {
         lock.unlock();
-        acquire_once(); // stop_requested() is already idle; the plugin cleans up and returns
-        continue;
-      }
-      if(watch_count > 0 && (acquire_now || clock.now() >= acquire_deadline)) {
-        lock.unlock();
-        acquire_once();
-        continue;
+        acquire_once(); // unwatched: stop_requested() is already idle, the plugin cleans up and returns
       }
     }
     device.reset();
@@ -667,9 +650,7 @@ private:
     }
   }
 
-  [[nodiscard]] bool has_work_locked() RFBENCH_REQUIRES(mutex) {
-    return !queue.empty() || pending_idle_acquire || (watch_count > 0 && (acquire_now || clock.now() >= acquire_deadline));
-  }
+  [[nodiscard]] bool has_work_locked() RFBENCH_REQUIRES(mutex) { return !queue.empty() || schedule.due(clock.now(), watch_count > 0); }
 
   std::shared_ptr<PluginLibrary> library;
   std::unique_ptr<Device> device;
@@ -687,12 +668,8 @@ private:
   std::atomic<bool> close_returned = false;
   bool fatal RFBENCH_GUARDED_BY(mutex) = false; // closed(error) was emitted; commands wait for close()
   int watch_count RFBENCH_GUARDED_BY(mutex) = 0;
-  bool pending_idle_acquire RFBENCH_GUARDED_BY(mutex) = false;
-  bool acquire_now RFBENCH_GUARDED_BY(mutex) = false; // watch() took the count 0→1: start acquire as soon as the queued read is done
+  AcquireSchedule schedule RFBENCH_GUARDED_BY(mutex);
   bool schema_pending RFBENCH_GUARDED_BY(mutex) = false;
-  std::optional<StopReason> acquire_last_stop RFBENCH_GUARDED_BY(mutex); // the stop the acquire's plugin saw last
-  SteadyTime acquire_deadline RFBENCH_GUARDED_BY(mutex);
-  std::chrono::nanoseconds acquire_backoff RFBENCH_GUARDED_BY(mutex) = retry_first;
   std::optional<OperationId> running_op RFBENCH_GUARDED_BY(mutex);
   std::optional<OperationId> cancel_op RFBENCH_GUARDED_BY(mutex);
   std::uint64_t next_operation_id RFBENCH_GUARDED_BY(mutex) = 1;
