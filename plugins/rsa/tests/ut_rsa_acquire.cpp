@@ -147,4 +147,45 @@ TEST_F(Rsa, TheFlagsOnlyASpectrumReportsDoNotStayInIqMode) {
   EXPECT_FALSE(std::get<bool>(*find(now, "status.low_supply")));
 }
 
+TEST_F(Rsa, ARecordLengthTheLibraryRefusesChangesNothingAndRejectsEveryEntryOfTheConfiguration) {
+  open();
+  written({{Id{"sweep.span"}, Value{0.0}}});
+  double const before = real(values({"sweep_time"}), "sweep_time");
+  fake().fail("IQBLK_SetIQRecordLength", 302);
+  auto const report = written({{Id{"rbw"}, Value{1e5}}, {Id{"sweep_time"}, Value{0.5}}});
+  EXPECT_EQ(result_for(report, "rbw").outcome, Outcome::rejected);
+  EXPECT_EQ(result_for(report, "sweep_time").outcome, Outcome::rejected);
+  EXPECT_DOUBLE_EQ(real(values({"sweep_time"}), "sweep_time"), before);
+  EXPECT_TRUE(acquire_until(1).has_value());
+}
+
+TEST_F(Rsa, APositionIsFiniteOrNotReported) {
+  open();
+  written({{Id{"gps.receiver"}, Value{true}}});
+  fake().nav_bytes = "$GPGGA,1,nan,N,00000.0,E,1,-5,1,inf,M,0,M,,\n";
+  auto const now = values({"position.fix", "position.latitude", "position.altitude", "position.satellites"});
+  EXPECT_EQ(*find(now, "position.latitude"), Value{});
+  EXPECT_EQ(*find(now, "position.altitude"), Value{});
+  EXPECT_EQ(*find(now, "position.satellites"), Value{});
+}
+
+TEST_F(Rsa, TheTriggerSlopeIsOfferedWithTheTriggerOnly) {
+  open();
+  Schema const schema = dev().schema();
+  Parameter const *const slope = parameter_of(schema, "trigger.slope");
+  ASSERT_NE(slope, nullptr);
+  ASSERT_TRUE(slope->applies_when.has_value());
+  EXPECT_EQ(slope->applies_when->id, "trigger.mode");
+}
+
+TEST_F(Rsa, AWriteThatEndsInATimeoutRaisesTheSettingsSequence) {
+  open();
+  ASSERT_TRUE(acquire_until(1).has_value());
+  auto const before = probe.frames().back().settings_sequence;
+  fake().fail("SPECTRUM_SetSettings", 3001);
+  EXPECT_FALSE(write({{Id{"rbw"}, Value{1e4}}}).has_value());
+  ASSERT_TRUE(acquire_until(2).has_value());
+  EXPECT_GT(probe.frames().back().settings_sequence, before);
+}
+
 } // namespace

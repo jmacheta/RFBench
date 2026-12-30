@@ -61,12 +61,13 @@ int RsaDevice::configure_iq(WriteState const &state, char const *&function) {
     spectrum_set = true;
   }
   function = "IQBLK_SetIQBandwidth";
-  read_back.iq_bandwidth_hz = std::clamp(state.rbw_hz, read_back.iq_min_bandwidth_hz, read_back.iq_max_bandwidth_hz);
-  if(int const status = api.IQBLK_SetIQBandwidth(read_back.iq_bandwidth_hz); status != v::noError) {
+  double const bandwidth = std::clamp(state.rbw_hz, read_back.iq_min_bandwidth_hz, read_back.iq_max_bandwidth_hz);
+  if(int const status = api.IQBLK_SetIQBandwidth(bandwidth); status != v::noError) {
     return status;
   }
   function = "IQBLK_GetIQSampleRate";
-  if(int const status = api.IQBLK_GetIQSampleRate(&read_back.iq_rate_hz); status != v::noError) {
+  double rate = 0; // held once the library took the record
+  if(int const status = api.IQBLK_GetIQSampleRate(&rate); status != v::noError) {
     return status;
   }
   function = "IQBLK_GetMaxIQRecordLength";
@@ -75,11 +76,16 @@ int RsaDevice::configure_iq(WriteState const &state, char const *&function) {
     return status;
   }
   // whole samples that stay inside the range of sweep_time
-  auto const fewest = std::max<std::int64_t>(min_iq_length, std::llround(std::ceil(min_sweep_time_s * read_back.iq_rate_hz)));
-  auto const most = std::max(fewest, std::min<std::int64_t>(longest, std::llround(std::floor(max_sweep_time_s * read_back.iq_rate_hz))));
-  read_back.iq_length = static_cast<int>(std::clamp<std::int64_t>(std::llround(state.sweep_time_s * read_back.iq_rate_hz), fewest, most));
+  auto const fewest = std::max<std::int64_t>(min_iq_length, std::llround(std::ceil(min_sweep_time_s * rate)));
+  auto const most = std::max(fewest, std::min<std::int64_t>(longest, std::llround(std::floor(max_sweep_time_s * rate))));
+  auto const length = static_cast<int>(std::clamp<std::int64_t>(std::llround(state.sweep_time_s * rate), fewest, most));
   function = "IQBLK_SetIQRecordLength";
-  return api.IQBLK_SetIQRecordLength(read_back.iq_length);
+  if(int const status = api.IQBLK_SetIQRecordLength(length); status != v::noError) {
+    return status;
+  }
+  read_back.iq_rate_hz = rate;
+  read_back.iq_length = length;
+  return v::noError;
 }
 
 // In request order. The device stops before the first call that needs it; a lost connection, a timeout or a failed transfer ends the
@@ -200,13 +206,17 @@ void RsaDevice::add_iq_config_call(Values const &changes, WriteState &state) {
   if(!state.zero_span) {
     return;
   }
+  std::vector<std::size_t> entries;
   for(auto const [position, entry] : enumerate(changes)) {
     auto const index = static_cast<std::size_t>(position);
     if((is_window_id(entry.first) || entry.first == "rbw" || entry.first == "sweep_time") && !state.rejected[index].has_value()) {
-      state.calls.push_back(WriteCall{
-          .kind = CallKind::iq_config, .send = [this, &state](char const *&function) { return configure_iq(state, function); }, .entries = {index}});
-      return;
+      entries.push_back(index);
     }
+  }
+  if(!entries.empty()) {
+    state.calls.push_back(WriteCall{.kind = CallKind::iq_config,
+                                    .send = [this, &state](char const *&function) { return configure_iq(state, function); },
+                                    .entries = std::move(entries)});
   }
 }
 
@@ -322,6 +332,8 @@ Result<WriteReport> RsaDevice::write(Values const &changes, [[maybe_unused]] Pro
   }
 
   if(auto const sent = send_calls(changes, state); !sent.has_value()) {
+    ++settings_sequence; // the device may have taken a part: the next frame is not of the settings before
+    held_frame.reset();
     return std::unexpected{sent.error()};
   }
   if(state.generator_failed) {

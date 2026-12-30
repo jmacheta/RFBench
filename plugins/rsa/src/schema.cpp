@@ -28,6 +28,30 @@ void add_choices(Parameter &parameter, std::span<Named const> table) {
 }
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity): a flat id-to-value table, the branches are the schema's parameters; splitting it would only scatter the table
+namespace {
+
+// No value while no fix is valid.
+Value position_value(Id const &id, std::optional<Gga> const &position) {
+  if(id == "position.fix") {
+    return Value{name_of(position_fixes, position.has_value() ? position->quality : 0)};
+  }
+  if(!position.has_value()) {
+    return Value{};
+  }
+  if(id == "position.latitude") {
+    return Value{position->latitude_deg};
+  }
+  if(id == "position.longitude") {
+    return Value{position->longitude_deg};
+  }
+  if(id == "position.altitude") {
+    return Value{position->altitude_m};
+  }
+  return Value{static_cast<std::int64_t>(position->satellites)};
+}
+
+} // namespace
+
 Value RsaDevice::value_of(Id const &id) const {
   v::Spectrum_Settings const &settings = read_back.settings;
   if(id == "mode") {
@@ -198,21 +222,8 @@ Value RsaDevice::reference_value_of(Id const &id) const {
   if(id == "gnss.system") {
     return read_back.gnss_system.has_value() ? Value{name_of(satellite_systems, read_back.gnss_system.value())} : Value{};
   }
-  Position const &position = read_back.position;
-  if(id == "position.fix") {
-    return Value{name_of(position_fixes, position.fix)};
-  }
-  if(id == "position.latitude") {
-    return position.latitude_deg.has_value() ? Value{position.latitude_deg.value()} : Value{};
-  }
-  if(id == "position.longitude") {
-    return position.longitude_deg.has_value() ? Value{position.longitude_deg.value()} : Value{};
-  }
-  if(id == "position.altitude") {
-    return position.altitude_m.has_value() ? Value{position.altitude_m.value()} : Value{};
-  }
-  if(id == "position.satellites") {
-    return position.satellites.has_value() ? Value{position.satellites.value()} : Value{};
+  if(id.starts_with("position.")) {
+    return position_value(id, read_back.position);
   }
   if(id == "gnss.freq_correction") {
     return Value{name_of(correction_modes, read_back.correction_mode)};
@@ -525,7 +536,6 @@ Schema RsaDevice::build_schema() const {
     add_choices(trace_detector, detectors);
     list.push_back(std::move(trace_detector));
   }
-  // Not verified on the bench.
   auto trigger_mode = make("trigger.mode", "Trigger mode", "free-running acquisition or one that waits for its trigger.", Type::choice,
                            Access::read_write, "", true, "spectrum.trigger");
   auto trigger_source = make("trigger.source", "Trigger source", "what the trigger waits for: the external input or the IF power level.",
@@ -536,7 +546,7 @@ Schema RsaDevice::build_schema() const {
   add_choices(trigger_source, trigger_sources);
   add_choices(trigger_slope, trigger_transitions);
   trigger_source.applies_when = AppliesWhen{.id = "trigger.mode", .values = {"normal"}};
-  trigger_slope.applies_when = AppliesWhen{.id = "trigger.source", .values = {"external", "video"}};
+  trigger_slope.applies_when = AppliesWhen{.id = "trigger.mode", .values = {"normal"}};
   list.push_back(std::move(trigger_mode));
   list.push_back(std::move(trigger_source));
   list.push_back(std::move(trigger_slope));

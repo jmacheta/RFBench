@@ -229,7 +229,7 @@ Result<std::unique_ptr<Device>> open_rsa(Api api, std::string_view serial, Host 
     }
   }
   if(!device_id.has_value()) {
-    return std::unexpected{Error{.code = Code::invalid_argument, .message = "no RSA with the serial number " + std::string{serial}, .id = {}}};
+    return std::unexpected{Error{.code = Code::disconnected, .message = "no RSA with the serial number " + std::string{serial}, .id = {}}};
   }
 
   progress.busy_until(clock.now() + connect_busy, "connecting to the analyzer");
@@ -299,7 +299,7 @@ Result<std::unique_ptr<Device>> RsaDriver::open(std::string_view address, Host &
   std::string const &unit_serial = parsed->locator;
   auto const usb_devices = list_usb();
   if(!std::ranges::any_of(usb_devices, [&](transport::UsbDevice const &device) { return is_rsa(device) && device.serial == unit_serial; })) {
-    return std::unexpected{Error{.code = Code::invalid_argument, .message = "no RSA with the serial number " + unit_serial, .id = {}}};
+    return std::unexpected{Error{.code = Code::disconnected, .message = "no RSA with the serial number " + unit_serial, .id = {}}};
   }
   if(!api.has_value()) {
     auto loaded = loader();

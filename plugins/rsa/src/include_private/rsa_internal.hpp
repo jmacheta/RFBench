@@ -361,15 +361,6 @@ struct Gga {
 // Without the line end; no value for another sentence or a malformed one.
 [[nodiscard]] std::optional<Gga> parse_gga(std::string_view line);
 
-// No value while no fix is valid.
-struct Position {
-  int fix = 0; // the NMEA quality; 0 = none
-  std::optional<double> latitude_deg;
-  std::optional<double> longitude_deg;
-  std::optional<double> altitude_m;
-  std::optional<std::int64_t> satellites;
-};
-
 struct StreamOrigin {
   std::uint64_t ticks = 0;
   std::uint64_t sequence = 0;
@@ -400,7 +391,7 @@ struct ReadBack {
   std::optional<double> ref_rate_hz; // no value while the library says the external reference is not enabled
   bool gnss_enabled = false;
   std::optional<v::GNSS_SATSYS> gnss_system; // no value while the receiver is off
-  Position position;
+  std::optional<Gga> position;               // no value while no fix is valid
   v::GFR_MODE correction_mode = v::GFRM_OFF;
   v::GFR_STATE correction_state = v::GFRS_OFF;
   v::GFR_QUALITY correction_quality = v::GFRQ_INVALID;
@@ -411,7 +402,6 @@ struct ReadBack {
   // The bandwidth range is read at open, the others are what the last zero-span write set.
   double iq_min_bandwidth_hz = 0;
   double iq_max_bandwidth_hz = 0;
-  double iq_bandwidth_hz = 0;
   double iq_rate_hz = 0;
   int iq_length = 0;
   // The bandwidth range is read at open.

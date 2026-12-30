@@ -237,7 +237,7 @@ TEST_F(Rsa, ARsaSecondOpenIsBusyAndNamesTheOpenSerial) {
 TEST_F(Rsa, ARsaFailedOpenReleasesTheClaimAndDisconnectsWhenItCameAfterTheConnect) {
   auto unknown = open_device("NOSUCH");
   ASSERT_FALSE(unknown.has_value());
-  EXPECT_EQ(unknown.error().code, Code::invalid_argument);
+  EXPECT_EQ(unknown.error().code, Code::disconnected);
   EXPECT_NE(unknown.error().message.find("no RSA with the serial number NOSUCH"), std::string::npos);
   EXPECT_FALSE(claimed_serial().has_value());
   EXPECT_EQ(fake().count_of("DEVICE_Connect"), 0);
@@ -265,7 +265,7 @@ TEST_F(Rsa, ARsaFailedOpenReleasesTheClaimAndDisconnectsWhenItCameAfterTheConnec
   EXPECT_EQ(option.error().code, Code::invalid_argument);
   EXPECT_NE(option.error().message.find("speed"), std::string::npos);
   auto absent = driver.open("rsa:ZZZ", host, probe);
-  EXPECT_EQ(absent.error().code, Code::invalid_argument) << "sysfs shows no such RSA";
+  EXPECT_EQ(absent.error().code, Code::disconnected) << "sysfs shows no such RSA";
 }
 
 bool busy_noted(Probe const &probe, std::string_view note) {
@@ -583,7 +583,6 @@ TEST_F(Rsa, ARsaGeneratorFrequencyFollowsTheCenterAndIsAbsentWithoutAGenerator) 
   EXPECT_EQ(parameter_of(dev().schema(), "generator.frequency"), nullptr);
 }
 
-// Not verified on hardware.
 TEST_F(Rsa, ARsaWritesAndReadsBackTheTrigger) {
   open();
   struct Row {
