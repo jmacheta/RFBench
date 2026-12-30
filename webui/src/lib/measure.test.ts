@@ -632,6 +632,16 @@ describe("MeasureState", () => {
     expect(state.of("spectrum").traces.map((trace) => [trace.id, trace.math ?? ""])).toEqual([[1, ""], [2, ""]]);
     expect(state.of("spectrum").markers).toEqual([{ id: "M1", kind: "peak", trace_no: 2 }]);
   });
+  it("moves a removed trace's limit lines and ripple tables to its channel's plain trace", async () => {
+    const { state, sent } = recorded();
+    const id = state.addTrace("spectrum");
+    await state.updateTrace("spectrum", id, { source: "trace[2]" });
+    await state.update("spectrum", { limits: [{ id: "L1", trace_no: id }] as never, ripple: [{ id: "R1", trace_no: id }] as never });
+    await state.removeTrace("spectrum", id);
+    const last = sent.at(-1)!.params;
+    expect(last.limits).toEqual([{ id: "L1", trace_no: 2 }]);
+    expect(last.ripple).toEqual([{ id: "R1", trace_no: 2 }]);
+  });
   it("drops the memory of a trace that reads another channel", async () => {
     const { state } = recorded();
     const id = state.addTrace("spectrum");
