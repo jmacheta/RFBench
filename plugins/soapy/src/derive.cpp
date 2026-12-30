@@ -152,7 +152,7 @@ std::expected<Derivation, std::string> SoapyDevice::derive_with(double center, d
 // steps — except the plutosdr (driver key "PlutoSDR"), whose 8 MS/s link cannot drain a 61.44 MS/s capture (measured); else the smallest achievable
 // rate at or above f_min, which holds the window and lets the smallest FFT resolve the RBW, so a rate inside a range gap moves to the next range
 // above it. With the rate's auto off, the fixed rate is written whatever the span and the window never steps: a span wider than the usable band holds
-// is coerced to one capture around the same center. False with the rejection when no range holds the window.
+// is coerced to one capture around the same center. An error when no range holds the window.
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the guard and the RBW rate are named at the one call
 std::expected<void, std::string> SoapyDevice::derive_rate(Derivation &derived, double guard, double rbw_rate) const {
   auto const narrow_to_reach = [&](double one_capture) {
@@ -242,7 +242,7 @@ void SoapyDevice::derive_bandwidth(Derivation &derived) const {
   }
 }
 
-// False when the LO fits the range neither below nor above the window. A stepped window gives the first step's LO.
+// An error when the LO fits the range neither below nor above the window. A stepped window gives the first step's LO.
 std::expected<void, std::string> SoapyDevice::derive_lo(Derivation &derived, double guard) const {
   double const start = derived.center - (derived.span / 2);
   double const lo_dist = derived.stepped ? lo_distance(derived.rate, guard) : guard;

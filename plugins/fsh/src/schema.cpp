@@ -48,7 +48,6 @@ constexpr double nan_max_if_bandwidth_hz = 3e6;
 constexpr double nan_min_level_dbm = -40;
 constexpr double nan_max_level_dbm = 0;
 
-
 Parameter real_parameter(std::string_view id, std::string_view label, std::string unit, std::string tag, bool shapes) {
   return param(id, label, Type::real, std::move(unit), std::move(tag), shapes);
 }

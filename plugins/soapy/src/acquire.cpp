@@ -202,7 +202,7 @@ void SoapyDevice::accumulate_zero_span(Sink &sink, bool gap) {
   zero_span_clipped = false;
 }
 
-// Drops the blocks that still carry the previous LO. `dropped`: a stop ended the read.
+// Drops the blocks that still carry the previous LO. False: a stop ended the read.
 Result<bool> SoapyDevice::read_step_block(Sink &sink) {
   std::size_t filled = 0;
   long long expected_ns = 0; // of the next read

@@ -5,9 +5,9 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "rfbench/transport/contract.hpp"
-#include <vector>
 
 namespace rfbench::plugins::soapy {
 
