@@ -1,8 +1,9 @@
 /** Limit lines and ripple tables: editing, drawing and their verdicts. */
 
 import type { LimitPiece } from "./plot";
+import type { DecodedChannel } from "./protocol";
 import { numberText } from "./format";
-import { s_formats, type LimitPoint, type LimitSetting, type RippleTableSetting, type LimitEntry, type LimitsReport, type RippleReport, type LimitCorner } from "./measure";
+import { s_formats, sFormatUnit, type LimitPoint, type LimitSetting, type RippleTableSetting, type LimitEntry, type LimitsReport, type RippleReport, type LimitCorner } from "./measure";
 import { plotX, formatNumber, cornerNumber } from "./readout";
 
 export function nextRippleId(tables: RippleTableSetting[]): string {
@@ -73,6 +74,33 @@ export function limitLevel(values: Iterable<number>, unit: string, reference?: n
     return top;
   }
   return Math.min(Math.floor(top / 10) * 10 + 10, (reference ?? Infinity) - 5);
+}
+
+type LineChannel = Pick<DecodedChannel, "unit" | "complex" | "values">;
+
+/** `reference` "" takes the reference away. */
+export type LimitChange = Partial<Pick<LimitSetting, "format" | "trace_no" | "channel">> & { reference?: string };
+
+/** The line's unit follows its reference, format and trace; offsets and levels are not the same numbers, so a switch starts anew. */
+export function referLimit(line: LimitSetting, change: LimitChange, channel: LineChannel | undefined): Partial<LimitSetting> {
+  const { reference, ...rest } = change;
+  const relative = reference === undefined ? line.relative === true : reference !== "";
+  let unit = line.unit;
+  if (relative) {
+    unit = "dB";
+  } else if (channel !== undefined) {
+    unit = channel.complex ? sFormatUnit(change.format ?? line.format ?? "logmag") : channel.unit || "dBm";
+  }
+  const patch: Partial<LimitSetting> = { ...rest, unit };
+  if (reference !== undefined) {
+    patch.relative = relative || undefined;
+    patch.reference = reference || undefined;
+    if (relative !== (line.relative === true)) {
+      const level = relative || channel === undefined || channel.complex ? 0 : limitLevel(channel.values, unit);
+      patch.points = line.points.map((point) => ({ x: point.x, y: level }));
+    }
+  }
+  return patch;
 }
 
 /** `Upper · T1 · dBm · 2 points` */

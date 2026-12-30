@@ -6,7 +6,7 @@
   import { errorMessage, levelNumber, numberText, formatParts, formatSI, parseQuantity } from "./lib/format";
   import { addLimitPoint } from "./lib/limits";
   import { distanceOfSeconds, moveFixtureUp, secondsOfDistance, type ExtensionSetting, type FixtureSetting, type PortExtensionSetting } from "./lib/measure";
-  import { limitLevel, limitSummary, nextRippleId, rippleSummary } from "./lib/limits";
+  import { limitLevel, referLimit, type LimitChange, limitSummary, nextRippleId, rippleSummary } from "./lib/limits";
   import { measureOfFrame, s_formats, sFormatUnit, type LimitSetting, newTransducer, type TransducerKind, type TransducerSetting, type MeasureHeader, type RippleTableSetting, type SFormat } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
   import { axisValues, frameStep } from "./lib/plot";
@@ -71,6 +71,12 @@
     const top = reference === undefined || reference.unit !== unit ? undefined : session.shown?.values[reference.id];
     const level = channel === undefined || channel.complex ? 0 : limitLevel(channel.values, unit, typeof top === "number" ? top : undefined);
     measure.addLimitLine(stream, from, to, unit, level);
+  }
+
+  function refer(line: LimitSetting, change: LimitChange): void {
+    const traceNo = change.trace_no ?? lineTrace(line);
+    const source = settings.traces.find((trace) => trace.id === traceNo)?.source;
+    measure.patchLimitLine(stream, line.id, referLimit(line, change, frame?.channels.find((channel) => channel.id === source)));
   }
 
   function rippleUnit(table: RippleTableSetting): string {
@@ -345,7 +351,7 @@
                     id={`${session.deviceId}-limit-${line.id}-trace`}
                     aria-label={`Trace of ${line.id}`}
                     value={String(lineTrace(line))}
-                    onchange={(event) => measure.patchLimitLine(stream, line.id, { trace_no: Number(event.currentTarget.value), channel: undefined })}
+                    onchange={(event) => refer(line, { trace_no: Number(event.currentTarget.value), channel: undefined })}
                   >
                     {#each settings.traces as trace (trace.id)}
                       <option value={String(trace.id)}>{traceName(trace, channels)}</option>
@@ -371,38 +377,20 @@
                     value={line.format ?? "logmag"}
                     disabled={line.relative === true}
                     title={line.relative === true ? "Relative lines are in dB" : "Format to compare"}
-                    onchange={(event) => {
-                      const format = event.currentTarget.value as SFormat;
-                      measure.patchLimitLine(stream, line.id, { format, unit: sFormatUnit(format) });
-                    }}
+                    onchange={(event) => refer(line, { format: event.currentTarget.value as SFormat })}
                   >
                     {#each s_formats as candidate (candidate.id)}
                       <option value={candidate.id}>{candidate.label}{candidate.unit === "" ? "" : ` (${candidate.unit})`}</option>
                     {/each}
                   </select>
                   {/if}
-                  <div class="lab"><label for={`${session.deviceId}-limit-${line.id}-unit`}>Unit</label></div>
-                  <input
-                    class="box"
-                    type="text"
-                    id={`${session.deviceId}-limit-${line.id}-unit`}
-                    aria-label={`Unit of ${line.id}`}
-                    value={line.unit}
-                    onchange={(event) => measure.patchLimitLine(stream, line.id, { unit: event.currentTarget.value })}
-                  />
-                  <span class="unitcol"></span>
                   <div class="lab"><label for={`${session.deviceId}-limit-${line.id}-ref`}>Reference</label></div>
                   <select
                     class="box wide"
                     id={`${session.deviceId}-limit-${line.id}-ref`}
                     aria-label={`Reference of ${line.id}`}
                     value={line.relative === true ? (line.reference ?? "ref_level") : ""}
-                    onchange={(event) =>
-                      measure.patchLimitLine(
-                        stream,
-                        line.id,
-                        event.currentTarget.value === "" ? { relative: undefined, reference: undefined } : { relative: true, reference: event.currentTarget.value },
-                      )}
+                    onchange={(event) => refer(line, { reference: event.currentTarget.value })}
                   >
                     <option value="">None</option>
                     <option value="ref_level">Reference level</option>

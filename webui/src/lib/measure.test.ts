@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { activeMarker, addMarker, adoptMarkers, deleteMarker, detectorParameter, markerKindLabel, markerSummary, noiseDetector, nextMarkerId, placeMarker, setReference, setTrack } from "./markers";
 import { calibrationText, cornerRows, measureSegments, frameX, plotLevel, plotX, provenanceLine, readoutChannelIndex } from "./readout";
-import { failingOf, limitLevel, addLimitPoint, limitSummary, limitTooltip, newLimit, nextLimitId, nextRippleId, rippleSummary, rippleTooltip, sampleLimitLine, limitPieces, worstLimits } from "./limits";
+import { failingOf, limitLevel, addLimitPoint, limitSummary, limitTooltip, newLimit, nextLimitId, nextRippleId, rippleSummary, rippleTooltip, sampleLimitLine, limitPieces, worstLimits, referLimit } from "./limits";
 import { distanceOfSeconds, measureOfFrame, newTransducer, sFormatUnit, sameAxis, moveFixtureUp, secondsOfDistance, speed_of_light, timeDomainNotice, windowCentre, type FixtureSetting, type LimitSetting, type MeasureHeader, type PointFormats, type RippleBandSetting, type RippleTableSetting, type TimeDomainReadout, type TraceEntry, type TraceSetting } from "./measure";
 import methods from "./fixtures/methods.json";
 import { measureOf } from "./measure.svelte";
@@ -1076,6 +1076,20 @@ describe("marker edits", () => {
 });
 
 describe("limit line sampling and verdict texts", () => {
+  it("takes a line's unit from its reference and the trace, and starts its values anew", () => {
+    const line = limit({ points: [{ x: 1, y: -50 }, { x: 2, y: -40 }], unit: "dBm" });
+    const real = { unit: "dBm", complex: false, values: new Float32Array([-63]) };
+    const relative = { ...line, ...referLimit(line, { reference: "ref_level" }, real) };
+    expect(relative).toMatchObject({ relative: true, reference: "ref_level", unit: "dB", points: [{ x: 1, y: 0 }, { x: 2, y: 0 }] });
+    const offset = { ...relative, points: [{ x: 1, y: -10 }, { x: 2, y: -10 }] };
+    expect(referLimit(offset, { reference: "M1" }, real)).toEqual({ relative: true, reference: "M1", unit: "dB" });
+    expect(referLimit(offset, { reference: "" }, real)).toMatchObject({ relative: undefined, reference: undefined, unit: "dBm", points: [{ x: 1, y: -60 }, { x: 2, y: -60 }] });
+    const complex = { unit: "", complex: true, values: new Float32Array([0, 1]) };
+    expect(referLimit(line, { format: "swr" }, complex)).toEqual({ format: "swr", unit: "" });
+    expect(referLimit(offset, { reference: "" }, complex)).toMatchObject({ unit: "dB", points: [{ x: 1, y: 0 }, { x: 2, y: 0 }] });
+    // Without a frame the unit stays.
+    expect(referLimit(line, { trace_no: 2 }, undefined)).toEqual({ trace_no: 2, unit: "dBm" });
+  });
   it("follows the middle segments, linearly or on a log axis, shifted", () => {
     const line = limit({ points: [{ x: 1, y: 0 }, { x: 10, y: 10 }, { x: 100, y: 30 }, { x: 1000, y: 0 }] });
     expect(sampleLimitLine(line, [0, 1, 5.5, 10, 55, 100, 550, 1000, 1001], "Hz")).toEqual([NaN, 0, 5, 10, 20, 30, 15, 0, NaN]);
