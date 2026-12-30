@@ -29,7 +29,7 @@
 #include "rfbench/device/json.hpp"
 #include "rfbench/server/device_manager.hpp"
 
-#include "rfbench/test_support/posix.hpp"
+#include "rfbench/test_support/data_directory.hpp"
 #include "sim_internal.hpp"
 
 #include "calibration.hpp"
@@ -47,17 +47,12 @@ constexpr auto limit = std::chrono::seconds(30);
 class CalibrationTest : public ::testing::Test {
 protected:
   void SetUp() override {
-    data = std::filesystem::temp_directory_path() /
-           ("rfbench_cal_" + std::to_string(getpid()) + "_" + ::testing::UnitTest::GetInstance()->current_test_info()->name());
-    std::filesystem::remove_all(data);
-    setenv("XDG_DATA_HOME", data.string().c_str(), 1); // NOLINT(concurrency-mt-unsafe): no other thread runs yet
     manager = std::make_unique<DeviceManager>(std::vector<std::filesystem::path>{RFBENCH_UT_SERVER_PLUGINS}, std::vector<std::string>{"sim:ecal"});
     client = hello();
   }
 
   void TearDown() override {
     manager.reset();
-    std::filesystem::remove_all(data);
   }
 
   ClientId hello() {
@@ -221,7 +216,7 @@ protected:
     }
   }
 
-  std::filesystem::path data;
+  rfbench::test_support::DataDirectory data; // before the manager, which reads it
   std::unique_ptr<DeviceManager> manager;
   ClientId client;
   std::string vna;
@@ -463,7 +458,7 @@ TEST_F(CalibrationTest, ACopyThatCannotBeKeptOrReadAndASharedModuleAreReported) 
 
   ok("calibration.save", {{"device", vna}});
   std::filesystem::path copy;
-  for(auto const &item : std::filesystem::recursive_directory_iterator{data}) {
+  for(auto const &item : std::filesystem::recursive_directory_iterator{data.path}) {
     if(item.path().extension() == ".json") {
       copy = item.path();
     }
@@ -1000,7 +995,7 @@ TEST_F(ManualCalibrationTest, KitsAreKeptReplacedAndDeleted) {
   EXPECT_EQ(ok("calibration.kit.list")["kits"], json::array({second}));
   EXPECT_EQ(code_of(call("calibration.kit.delete", {{"name", "85033"}})), "bad_request");
 
-  std::ofstream{data / "rfbench" / "calibration_kits" / "kits.json"} << "{broken";
+  std::ofstream{data.path / "rfbench" / "calibration_kits" / "kits.json"} << "{broken";
   EXPECT_EQ(code_of(call("calibration.kit.save", {{"kit", second}})), "io_error") << "a damaged file is not written over";
 }
 

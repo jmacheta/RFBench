@@ -20,6 +20,7 @@
 #include <nlohmann/json.hpp>
 
 #include "rfbench/device/json.hpp"
+#include "rfbench/test_support/data_directory.hpp"
 #include "rfbench/server/device_manager.hpp"
 #include "rfbench/server/http_server.hpp"
 #include "rfbench/server/logging.hpp"
@@ -56,6 +57,7 @@ protected:
     return nlohmann::json{{"id", id}, {"method", method}, {"params", std::move(params)}};
   }
 
+  rfbench::test_support::DataDirectory data; // before the manager, which reads it
   std::unique_ptr<DeviceManager> manager;
   std::unique_ptr<HttpServer> server;
   std::filesystem::path webui;
@@ -363,16 +365,10 @@ TEST_F(Http, StaticFilesAreServed) {
 }
 
 TEST_F(Http, TheFilesOfARecordingAreDownloadedAndNothingElse) {
-  std::string const data = webui.string();
-#ifdef _WIN32
-  _putenv_s("XDG_DATA_HOME", data.c_str());
-#else
-  setenv("XDG_DATA_HOME", data.c_str(), 1); // NOLINT(concurrency-mt-unsafe): the server has no request yet
-#endif
-  std::filesystem::create_directories(webui / "rfbench" / "recordings");
-  std::ofstream{webui / "rfbench" / "recordings" / "a b.sigmf-data"} << "samples";
-  std::ofstream{webui / "rfbench" / "recordings" / "other.txt"} << "secret";
-  std::ofstream{webui / "rfbench" / "secret.sigmf-data"} << "secret";
+  std::filesystem::create_directories(data.path / "rfbench" / "recordings");
+  std::ofstream{data.path / "rfbench" / "recordings" / "a b.sigmf-data"} << "samples";
+  std::ofstream{data.path / "rfbench" / "recordings" / "other.txt"} << "secret";
+  std::ofstream{data.path / "rfbench" / "secret.sigmf-data"} << "secret";
 
   std::string body;
   EXPECT_EQ(http_get(server->port(), "/recordings/a%20b.sigmf-data", body), 200);
@@ -382,8 +378,8 @@ TEST_F(Http, TheFilesOfARecordingAreDownloadedAndNothingElse) {
     EXPECT_EQ(http_get(server->port(), path, body), 404) << path;
     EXPECT_EQ(body.find("secret"), std::string::npos) << path;
   }
-  std::filesystem::create_directories(webui / "rfbench" / "monitors");
-  std::ofstream{webui / "rfbench" / "monitors" / "one.jsonl"} << "{}";
+  std::filesystem::create_directories(data.path / "rfbench" / "monitors");
+  std::ofstream{data.path / "rfbench" / "monitors" / "one.jsonl"} << "{}";
   body.clear();
   EXPECT_EQ(http_get(server->port(), "/monitors/one.jsonl", body), 200);
   EXPECT_EQ(body, "{}");

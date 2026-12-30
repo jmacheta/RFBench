@@ -24,6 +24,7 @@
 #include "rfbench/device/json.hpp"
 #include "rfbench/device/sigmf.hpp"
 #include "rfbench/server/device_manager.hpp"
+#include "rfbench/test_support/data_directory.hpp"
 #include "write_file.hpp"
 
 namespace {
@@ -391,12 +392,6 @@ TEST(Recorder, TheDiskNeededCountsEveryChannel) {
 class RecordServer : public testing::Test {
 protected:
   void SetUp() override {
-    std::string const data = directory.path.string();
-#ifdef _WIN32
-    _putenv_s("XDG_DATA_HOME", data.c_str());
-#else
-    setenv("XDG_DATA_HOME", data.c_str(), 1); // NOLINT(concurrency-mt-unsafe): no other thread runs yet
-#endif
     manager = std::make_unique<DeviceManager>(std::vector<std::filesystem::path>{RFBENCH_UT_SERVER_PLUGINS}, std::vector<std::string>{});
     client = connect();
   }
@@ -466,7 +461,7 @@ protected:
     return sim;
   }
 
-  Directory directory;
+  rfbench::test_support::DataDirectory directory;
   std::unique_ptr<DeviceManager> manager;
   ClientId client;
   std::vector<device::Frame> frames;

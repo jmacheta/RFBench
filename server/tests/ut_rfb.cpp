@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include "rfbench/test_support/data_directory.hpp"
 #include "rfbench/test_support/posix.hpp"
 #ifdef _WIN32
 #include <windows.h>
@@ -155,6 +156,7 @@ protected:
     return std::nullopt;
   }
 
+  rfbench::test_support::DataDirectory data; // the child inherits it
   Child child;
   std::filesystem::path webui;
 };

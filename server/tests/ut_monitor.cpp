@@ -14,7 +14,6 @@
 #include <nlohmann/json.hpp>
 
 #include "manager_test.hpp"
-#include "rfbench/test_support/posix.hpp"
 
 namespace {
 
@@ -30,23 +29,6 @@ Json flat_line() { return Json::parse(R"({"id":"L1","kind":"upper","unit":"dBm",
 
 class Monitoring : public SimAnalyzer {
 protected:
-  void SetUp() override {
-    data = std::filesystem::temp_directory_path() / ("rfbench_ut_monitor_" + std::to_string(static_cast<long>(getpid())));
-    std::filesystem::remove_all(data);
-#ifdef _WIN32
-    _putenv_s("XDG_DATA_HOME", data.string().c_str());
-#else
-    setenv("XDG_DATA_HOME", data.c_str(), 1); // NOLINT(concurrency-mt-unsafe): no other thread runs yet
-#endif
-    SimAnalyzer::SetUp();
-  }
-
-  void TearDown() override {
-    SimAnalyzer::TearDown();
-    std::error_code ignored;
-    std::filesystem::remove_all(data, ignored);
-  }
-
   void write(Json changes) {
     auto const answer = call("device.write", {{"changes", std::move(changes)}}, client);
     ASSERT_TRUE(answer.contains("result")) << answer.dump();
@@ -83,7 +65,7 @@ protected:
   static bool has_signal(Json const &monitor) { return !monitor["events"].empty() && !monitor["events"][0].contains("note"); }
 
   [[nodiscard]] std::vector<Json> log_lines(std::string const &name) const {
-    std::ifstream file{data / "rfbench" / "monitors" / (name + ".jsonl")};
+    std::ifstream file{data.path / "rfbench" / "monitors" / (name + ".jsonl")};
     std::vector<Json> out;
     for(std::string line; std::getline(file, line);) {
       out.push_back(Json::parse(line));
@@ -91,7 +73,6 @@ protected:
     return out;
   }
 
-  std::filesystem::path data;
 };
 
 TEST_F(Monitoring, TheToneOverTheThresholdIsAnEvent) {

@@ -22,7 +22,7 @@
 
 #include "rfbench/device/json.hpp"
 #include "rfbench/server/device_manager.hpp"
-#include "rfbench/test_support/posix.hpp"
+#include "rfbench/test_support/data_directory.hpp"
 
 namespace {
 
@@ -40,16 +40,11 @@ double k_of(double freq_hz) { return -10 + (10 * std::log10(freq_hz / 1e8)); }
 class LevelTest : public ::testing::Test {
 protected:
   void SetUp() override {
-    data = std::filesystem::temp_directory_path() /
-           ("rfbench_level_" + std::to_string(getpid()) + "_" + ::testing::UnitTest::GetInstance()->current_test_info()->name());
-    std::filesystem::remove_all(data);
-    setenv("XDG_DATA_HOME", data.string().c_str(), 1); // NOLINT(concurrency-mt-unsafe): no other thread runs yet
     start();
   }
 
   void TearDown() override {
     manager.reset();
-    std::filesystem::remove_all(data);
   }
 
   void start() {
@@ -218,7 +213,7 @@ protected:
     write(sdr, json::array({json::array({"iq.center", freq_hz - 2.5e5})}));
   }
 
-  std::filesystem::path data;
+  rfbench::test_support::DataDirectory data; // before the manager, which reads it
   std::unique_ptr<DeviceManager> manager;
   ClientId client;
   std::vector<json> events;
@@ -513,7 +508,7 @@ TEST_F(LevelTest, FilesAreKeptListedRenamedImportedAndLoadedAgain) {
       wait([](json const &message) { return message.value("event", "") == "device.recording" && message["params"]["active"] == false; }, client)
           .has_value());
   json meta;
-  for(auto const &entry : std::filesystem::recursive_directory_iterator{data}) {
+  for(auto const &entry : std::filesystem::recursive_directory_iterator{data.path}) {
     if(entry.path().extension() == ".sigmf-meta") {
       std::ifstream file{entry.path()};
       meta = json::parse(file);
@@ -536,7 +531,7 @@ TEST_F(LevelTest, FilesAreKeptListedRenamedImportedAndLoadedAgain) {
   EXPECT_EQ(ok("calibration.level.list", named(json::object()))["active"], "cable");
 
   std::filesystem::path file;
-  for(auto const &entry : std::filesystem::recursive_directory_iterator{data}) {
+  for(auto const &entry : std::filesystem::recursive_directory_iterator{data.path}) {
     if(entry.path().filename() == "cable.json") {
       file = entry.path();
     }

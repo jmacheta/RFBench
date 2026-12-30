@@ -19,6 +19,7 @@
 #include <nlohmann/json.hpp>
 
 #include "rfbench/server/device_manager.hpp"
+#include "rfbench/test_support/data_directory.hpp"
 
 namespace server_test {
 
@@ -167,6 +168,7 @@ protected:
     EXPECT_TRUE(wait_answer(*manager, client, id).has_value());
   }
 
+  rfbench::test_support::DataDirectory data; // before the manager, which reads it
   std::unique_ptr<DeviceManager> manager;
   int next_id = 0;
 };

@@ -560,6 +560,12 @@ TEST_F(Server, AClientClosingADeviceAnotherUsesTellsTheOtherWhy) {
   EXPECT_EQ((*answer)["error"]["code"], "no_such_device") << answer->dump();
 }
 
+TEST_F(Server, KeepsItsFilesOutOfTheUsersDataDirectory) {
+  char const *const home = std::getenv("XDG_DATA_HOME"); // NOLINT(concurrency-mt-unsafe): nothing sets it now
+  ASSERT_NE(home, nullptr);
+  EXPECT_EQ(std::filesystem::path{home}.parent_path(), std::filesystem::temp_directory_path());
+}
+
 TEST(SendQueue, QueuedValuesAreMergedPerId) {
   SendQueue queue;
   auto const values = [](std::string const &device, nlohmann::json params) {
