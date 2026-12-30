@@ -54,7 +54,7 @@
       {#if open}
         {#each offered as device (device.id)}
           <button
-            class="devitem"
+            class="device-row"
             data-address={device.address}
             aria-current={device.address === address}
             title={device.name}
@@ -67,7 +67,7 @@
         {/each}
         {#each ops.found as device (device.address)}
           <button
-            class="devitem"
+            class="device-row"
             data-address={device.address}
             title="Opens {device.name} and shows it here"
             onclick={() => {
@@ -79,7 +79,7 @@
         {/each}
         {#if !ops.devices.some((device) => device.address === address)}
           <!-- The list may not name it yet. -->
-          <button class="devitem" aria-current="true" title={session.deviceName} onclick={close}>
+          <button class="device-row" aria-current="true" title={session.deviceName} onclick={close}>
             {session.deviceName}
           </button>
         {/if}
@@ -121,13 +121,13 @@
     font-size: 0.8em;
     color: var(--text-dim);
   }
-  .devitem {
+  .device-row {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
     flex: none;
   }
-  .devlist :global(.devitem[aria-current="true"]) {
+  .devlist :global(.device-row[aria-current="true"]) {
     background: var(--key-active-bg);
     color: var(--key-active-text);
   }
