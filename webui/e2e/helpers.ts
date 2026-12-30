@@ -52,7 +52,7 @@ export async function boxOf(page: Page, name: string, scope?: Locator): Promise<
 export async function pickTileDevice(page: Page, index: number, address: string): Promise<void> {
   await page.keyboard.press("Escape"); // an open rail would cover the left tiles' buttons
   await page.getByRole("button", { name: `Device of tile ${index}`, exact: true }).click();
-  await page.locator(`.devpop [role="option"][data-address="${address}"]`).click();
+  await page.locator(`.devlist .popup button[data-address="${address}"]`).click();
 }
 
 export const card = (page: Page, address: string): Locator => page.locator(`.card[data-address="${address}"]`);

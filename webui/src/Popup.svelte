@@ -1,19 +1,28 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
+  import type { HTMLButtonAttributes } from "svelte/elements";
 
   let {
     label,
-    text,
+    text = "",
     name = undefined,
     primary = false,
     offline = false,
+    face,
+    attributes,
+    fromLeft = false,
+    onopen,
     children,
   }: {
     label: string;
-    text: string;
+    text?: string;
     name?: string; // where the button's text is only a sign
     primary?: boolean;
     offline?: boolean; // usable without the server (lib/offline.ts)
+    face?: Snippet; // the button's content in place of the text
+    attributes?: HTMLButtonAttributes;
+    fromLeft?: boolean; // lines up with the button's left edge
+    onopen?: (open: boolean) => void;
     children: Snippet<[close: () => void]>;
   } = $props();
 
@@ -25,14 +34,18 @@
     if (event.newState === "open" && button !== null && panel !== null) {
       const box = button.getBoundingClientRect();
       panel.style.top = `${box.bottom + 4}px`;
-      panel.style.right = `${Math.max(4, document.documentElement.clientWidth - box.right)}px`;
+      if (fromLeft) {
+        panel.style.left = `${box.left}px`;
+      } else {
+        panel.style.right = `${Math.max(4, document.documentElement.clientWidth - box.right)}px`;
+      }
       panel.style.maxHeight = `${window.innerHeight - box.bottom - 12}px`;
     }
   }
 </script>
 
-<button bind:this={button} type="button" class={primary ? "primary" : "quiet"} popovertarget={id} data-offline={offline ? "" : undefined} aria-label={name} title={label}>{text}</button>
-<div bind:this={panel} {id} popover="auto" class="popup" role="group" aria-label={label} onbeforetoggle={place}>
+<button bind:this={button} type="button" class={primary ? "primary" : "quiet"} popovertarget={id} data-offline={offline ? "" : undefined} aria-label={name} title={label} {...attributes}>{#if face !== undefined}{@render face()}{:else}{text}{/if}</button>
+<div bind:this={panel} {id} popover="auto" class="popup" role="group" aria-label={label} onbeforetoggle={place} ontoggle={(event) => onopen?.(event.newState === "open")}>
   {@render children(() => panel?.hidePopover())}
 </div>
 

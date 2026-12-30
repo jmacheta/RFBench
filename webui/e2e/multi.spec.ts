@@ -112,11 +112,11 @@ test("the device popup closes on Escape and returns the focus to the list button
   await page.goto(`/#/device/${id}`);
   const button = deviceButton(page, 1);
   await button.click();
-  await expect(page.locator(".devpop")).toHaveCount(1);
+  await expect(page.locator(".devlist .popup:popover-open")).toHaveCount(1);
   await page.keyboard.press("Tab"); // into the popup's options
-  await expect(page.locator('.devpop [role="option"]').first()).toBeFocused();
+  await expect(page.locator(".devlist .popup button").first()).toBeFocused();
   await page.keyboard.press("Escape");
-  await expect(page.locator(".devpop")).toHaveCount(0);
+  await expect(page.locator(".devlist .popup:popover-open")).toHaveCount(0);
   await expect(button).toBeFocused();
   await expect(alerts(page)).toHaveCount(0);
 });
