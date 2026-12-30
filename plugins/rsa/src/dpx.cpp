@@ -342,7 +342,7 @@ Result<DpxImage> RsaDevice::copy_dpx_buffer(bool images) {
   if(auto const checked = check("DPX_GetFrameBuffer", api.DPX_GetFrameBuffer(&buffer)); !checked.has_value()) {
     return std::unexpected{checked.error()};
   }
-  auto const points = static_cast<std::size_t>(dpx.width * dpx.points_per_pixel);
+  auto const points = static_cast<std::size_t>(dpx.width) * static_cast<std::size_t>(dpx.points_per_pixel);
   auto const width = static_cast<std::size_t>(dpx.width);
   bool const bad = std::cmp_not_equal(buffer.numSpectrumTraces, dpx_trace_count) || buffer.spectrumTraces == nullptr ||
                    buffer.spectrumBitmap == nullptr || std::cmp_not_equal(buffer.spectrumTraceLength, points) ||
@@ -399,10 +399,10 @@ Result<void> RsaDevice::take_dpx_frame(Sink &sink, Values const &provenance) {
   take_status(image->status);
   auto const flag = [&](Frame &frame) {
     flag_frame(frame, image->status);
-    frame.info.emplace_back("fft_count", Value{static_cast<std::int64_t>(image->fft_count)});
+    frame.info.emplace_back("fft_count", Value{image->fft_count});
     frame.info.emplace_back("fft_per_frame", Value{static_cast<std::int64_t>(image->fft_per_frame)});
   };
-  auto const points = static_cast<std::size_t>(dpx.width * dpx.points_per_pixel);
+  auto const points = static_cast<std::size_t>(dpx.width) * static_cast<std::size_t>(dpx.points_per_pixel);
   auto const width = static_cast<std::size_t>(dpx.width);
   double const low = read_back.center_hz - (dpx.span_hz / 2);
   double const high = read_back.center_hz + (dpx.span_hz / 2);

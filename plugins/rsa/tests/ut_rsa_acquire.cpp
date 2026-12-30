@@ -8,7 +8,6 @@ using namespace rfbench::device;
 using namespace std::chrono_literals;
 using fake::fake;
 using namespace rfbench::plugins::rsa;
-using std::views::enumerate;
 namespace v = rfbench::plugins::rsa::vendor;
 
 bool reported(Probe const &probe, std::string_view id) {

@@ -74,15 +74,17 @@ public:
 
 #ifndef _WIN32
 TEST(Udp, ASocketThatFailsIsNotTheSameAsSilence) {
-  int const unused = ::open("/dev/null", O_RDWR); // NOLINT(cppcoreguidelines-pro-type-vararg)
+  int const unused = ::open("/dev/null", O_RDWR); // NOLINT(cppcoreguidelines-pro-type-vararg,hicpp-vararg)
+  ASSERT_GE(unused, 0);
   ::close(unused);
   auto socket = rfbench::transport::UdpSocket::open(0x7F000001, 0); // takes the number just freed
   ASSERT_TRUE(socket.has_value());
   auto const silent = socket->receive(1ms);
   ASSERT_TRUE(silent.has_value());
   EXPECT_FALSE(silent->has_value());
-  int const other = ::open("/dev/null", O_RDWR); // NOLINT(cppcoreguidelines-pro-type-vararg)
-  ASSERT_EQ(::dup2(other, unused), unused);      // no socket any more: it polls as readable and recvfrom fails
+  int const other = ::open("/dev/null", O_RDWR); // NOLINT(cppcoreguidelines-pro-type-vararg,hicpp-vararg)
+  ASSERT_GE(other, 0);
+  ASSERT_EQ(::dup2(other, unused), unused); // no socket any more: it polls as readable and recvfrom fails
   ::close(other);
   EXPECT_FALSE(socket->receive(1s).has_value());
 }
