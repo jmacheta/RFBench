@@ -6,7 +6,7 @@
 </script>
 
 <script lang="ts">
-    import { onMount } from "svelte";
+  import { onMount } from "svelte";
   import { discoverDevices, isRecording, listDevices, type ListedDevice } from "./lib/devices";
   import { scheduleDiscovery } from "./lib/discovery";
   import { errorMessage } from "./lib/format";
