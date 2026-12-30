@@ -283,6 +283,33 @@ TEST_F(LevelTest, TheInputNeverGetsMoreThanTheLimit) {
   EXPECT_NE(refused["error"]["message"].get<std::string>().find("above the input limit"), std::string::npos);
 }
 
+TEST_F(LevelTest, ALossTableFromZeroHertzKeepsTheInputLimit) {
+  bench();
+  // 20 dB of loss, the first row at 0 Hz
+  auto const rows = server_test::file_json("# Hz S DB R 50\n"
+                                           "0 -40 0 -20 0 -20 0 -40 0\n"
+                                           "1e8 -40 0 -20 0 -20 0 -40 0\n"
+                                           "1e9 -40 0 -20 0 -20 0 -40 0\n");
+  json const table{{"loss_db", nullptr}, {"loss_s2p", rows}, {"gain_points", 0}, {"points", 2}, {"max_points", 2}};
+  json const below = run(request(table));
+  ASSERT_TRUE(below.contains("error")) << below.dump();
+  EXPECT_NE(below["error"]["message"].get<std::string>().find("does not cover"), std::string::npos) << below.dump();
+  json covered = table;
+  covered["start_hz"] = 1e8;
+  json const above = run(request(covered));
+  ASSERT_TRUE(above.contains("result")) << above.dump();
+  for(auto const &point : exported_curve("bench")["points"]) {
+    EXPECT_NEAR(point["k_db"].get<double>(), k_of(point["hz"].get<double>()), 0.2) << point.dump();
+  }
+
+  auto const refused = [&](json const &loss) {
+    return code_of(call("calibration.level.run", request({{"loss_db", nullptr}, {"loss", loss}})));
+  };
+  EXPECT_EQ(refused({{0, 1}, {1e8, 20}, {1e9, 30}}), "bad_request");
+  EXPECT_EQ(refused({{-1e6, 1}, {1e9, 30}}), "bad_request");
+  EXPECT_EQ(refused({{1e8, 1}, {1e8, 20}, {1e9, 30}}), "bad_request");
+}
+
 TEST_F(LevelTest, AMissingToneEndsTheRunWithTheGeneratorOffAndBothDevicesAsBefore) {
   bench("speed=10"); // no cable
   json const end = run(request());

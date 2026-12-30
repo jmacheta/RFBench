@@ -263,7 +263,7 @@ with `delay_ps`, `loss_gohm_s`, `z0_ohm`, `c0` to `c3` (open), `l0` to `l3` (sho
 | Field | Meaning |
 | --- | --- |
 | `generator` | the id of an open generator, or `"manual"` |
-| `loss_db`, `loss`, `loss_s2p` | the loss in between, one required: dB, `[[Hz, dB], ...]` or a base64 `.s2p` |
+| `loss_db`, `loss`, `loss_s2p` | the loss in between, one required: dB, `[[Hz, dB], ...]` (ascending, above 0 Hz) or a base64 `.s2p` (its 0 Hz row is left out) |
 | `start_hz`, `stop_hz` | the range; required with `"manual"` |
 | `points`, `max_points`, `gain`, `gain_points`, `max_gain_points` | how densely frequency and gain are measured |
 | `level_dbm`, `settle_ms` | first generator level, wait before each reading (300 ms) |
