@@ -60,32 +60,13 @@ device::WriteResult SimDevice::write_cable_gain(device::Id const &id, double wan
     lna_db = stepped(wanted / 2, lna_step, lna_most);
     pga_db = stepped(wanted - lna_db, pga_step, pga_most);
   }
-  auto const held = std::get<double>(cable_value(id).value_or(device::Value{wanted}));
+  auto const held = std::get<double>(value_of(id));
   auto const outcome = held == wanted ? device::Outcome::applied : device::Outcome::coerced;
   return device::WriteResult{.id = id, .outcome = outcome, .value = device::Value{held}, .message = ""};
 }
 
-std::optional<device::Value> SimDevice::cable_value(device::Id const &id) const {
-  if(id == "antenna") {
-    return device::Value{antenna};
-  }
-  if(id == "gain") {
-    return device::Value{lna_db + pga_db};
-  }
-  if(id == "gain.lna") {
-    return device::Value{lna_db};
-  }
-  if(id == "gain.pga") {
-    return device::Value{pga_db};
-  }
-  return std::nullopt;
-}
-
-std::pair<double, double> SimDevice::hear_cable(device::Frame &frame) {
+std::pair<double, double> SimDevice::hear_cable(device::Frame &frame) const {
   CableSignal const heard = cable_signal();
-  for(auto const &id : {"antenna", "gain", "gain.lna", "gain.pga"}) {
-    frame.provenance.insert(frame.provenance.end(), {device::Id{id}, cable_value(id).value_or(device::Value{})});
-  }
   if(!heard.on) {
     return {heard.hz, 0.0};
   }

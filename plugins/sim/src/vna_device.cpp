@@ -40,7 +40,6 @@ constexpr double compression_per_db = 0.2;
 // A center or span write whose window lands this close to the request applied it.
 constexpr double frequency_tolerance_hz = 1e-6;
 
-// A frame reports them as provenance.
 struct VnaSettings {
   double start_hz = 1.5e9;
   double stop_hz = 3.5e9;
@@ -188,7 +187,10 @@ public:
         for(auto const &part : settings.parts()) {
           sweep_s += static_cast<double>(part.points) / part.if_bandwidth_hz / options.speed;
         }
+        Values provenance = snapshot();
+        std::erase_if(provenance, [](auto const &entry) { return entry.first == "continuous"; });
         pending = Pending{.settings = settings,
+                          .provenance = std::move(provenance),
                           .sequence = settings_sequence,
                           .end = clock.now() + seconds_duration(std::max(sweep_s, min_sweep_s)),
                           .wall_start = std::chrono::system_clock::now(),
@@ -209,6 +211,7 @@ public:
 private:
   struct Pending {
     VnaSettings settings;
+    Values provenance;
     std::uint64_t sequence = 0;
     SteadyTime end;
     std::chrono::system_clock::time_point wall_start;
@@ -217,49 +220,45 @@ private:
 
   static std::vector<Id> channels(bool full) { return full ? std::vector<Id>{"s11", "s21", "s12", "s22"} : std::vector<Id>{"s11", "s21"}; }
 
-  /** monostate for an id the VNA does not have */
-  [[nodiscard]] Value value_of(Id const &id) const { return value_in(settings, id); }
-
-  /** monostate for an id the VNA does not have */
-  [[nodiscard]] Value value_in(VnaSettings const &from, Id const &id) const {
+  [[nodiscard]] Value value_of(Id const &id) const {
     if(id == "sweep.start") {
-      return from.start_hz;
+      return settings.start_hz;
     }
     if(id == "sweep.stop") {
-      return from.stop_hz;
+      return settings.stop_hz;
     }
     if(id == "sweep.center") {
-      return (from.start_hz + from.stop_hz) / 2;
+      return (settings.start_hz + settings.stop_hz) / 2;
     }
     if(id == "sweep.span") {
-      return from.stop_hz - from.start_hz;
+      return settings.stop_hz - settings.start_hz;
     }
     if(id == "sweep.points") {
-      return from.points;
+      return settings.points;
     }
     if(id == "if_bandwidth") {
-      return from.if_bandwidth_hz;
+      return settings.if_bandwidth_hz;
     }
     if(id == "generator.level") {
-      return from.level_dbm;
+      return settings.level_dbm;
     }
     if(id == "s_parameters.select") {
-      return std::string{from.full ? "full" : "forward"};
+      return std::string{settings.full ? "full" : "forward"};
     }
     if(id == "sweep.type") {
-      return from.type;
+      return settings.type;
     }
     if(id == "sweep.stimulus_frequency") {
-      return from.stimulus_hz;
+      return settings.stimulus_hz;
     }
     if(id == "sweep.power_start") {
-      return from.power_start_dbm;
+      return settings.power_start_dbm;
     }
     if(id == "sweep.power_stop") {
-      return from.power_stop_dbm;
+      return settings.power_stop_dbm;
     }
     if(id == "sweep.segments") {
-      return to_table(from.segments);
+      return to_table(settings.segments);
     }
     if(id == "calibration.active") {
       return calibration;
@@ -270,12 +269,10 @@ private:
     return std::monostate{};
   }
 
-  [[nodiscard]] Values snapshot() const {
+  [[nodiscard]] Values snapshot() {
     Values values;
-    for(char const *id :
-        {"sweep.start", "sweep.stop", "sweep.center", "sweep.span", "sweep.points", "if_bandwidth", "generator.level", "s_parameters.select",
-         "sweep.type", "sweep.stimulus_frequency", "sweep.power_start", "sweep.power_stop", "sweep.segments", "calibration.active", "continuous"}) {
-      values.emplace_back(id, value_of(id));
+    for(Parameter const &parameter : schema().parameters) {
+      values.emplace_back(parameter.id, value_of(parameter.id));
     }
     return values;
   }
@@ -386,11 +383,7 @@ private:
     } else if(taken.type != "segments") {
       frame.x.points = Grid{.start = taken.start_hz, .stop = taken.stop_hz, .count = count};
     }
-    for(char const *id :
-        {"sweep.start", "sweep.stop", "sweep.center", "sweep.span", "sweep.points", "if_bandwidth", "generator.level", "s_parameters.select",
-         "sweep.type", "sweep.stimulus_frequency", "sweep.power_start", "sweep.power_stop", "sweep.segments", "calibration.active"}) {
-      frame.provenance.emplace_back(id, value_in(taken, id));
-    }
+    frame.provenance = sweep.provenance;
     frame.uncalibrated = calibration == "None";
     frame.complete = !options.incomplete;
     std::vector<Id> const ids = channels(taken.full);

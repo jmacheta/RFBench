@@ -15,6 +15,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "rfbench/device/clock.hpp"
@@ -228,6 +229,29 @@ void set_ecal_switches(std::array<std::string, ecal_port_count> const &switches)
 /** The raw S-parameters a VNA with the simulated error box reads. */
 [[nodiscard]] std::array<std::complex<double>, 4> through_error_box(std::array<std::complex<double>, 4> const &actual, double frequency_hz);
 
+struct SweepSettings {
+  double start_hz = start_frequency_hz;
+  double stop_hz = stop_frequency_hz;
+  std::int64_t points = start_points;
+  double rbw_hz = 0; // from the span while rbw_auto
+  bool rbw_auto = true;
+  double vbw_hz = 0; // the RBW while vbw_auto
+  bool vbw_auto = true;
+  std::string detector = "peak";
+  std::string trace_mode = "clear_write";
+  double sweep_time_s = 0; // from span and RBW while sweep_time_auto
+  bool sweep_time_auto = true;
+  std::string unit = "dBm"; // a write of it is a schema change
+  double ref_level = -20;   // in unit; plugin-side, shapes no data
+  bool trace2 = false;
+  double tone_hz = start_tone_hz;
+  double tone_dbm = -40;
+  Extras extras;
+
+  [[nodiscard]] double center_hz() const { return (start_hz + stop_hz) / 2; }
+  [[nodiscard]] double span_hz() const { return stop_hz - start_hz; }
+};
+
 // Every method runs on the runner's one thread.
 class SimDevice final : public device::Device {
 public:
@@ -243,44 +267,32 @@ public:
   device::Result<void> acquire(device::Sink &sink) override;
 
 private:
-  // Its frame reports them as provenance.
   struct Sweep {
     bool running = false;
     SteadyTime end{};
     double clock_duration_s = 0; // the sweep's length on the clock; over 2 s reports busy
     std::chrono::system_clock::time_point wall_start{};
-    double start_hz = 0;
-    double stop_hz = 0;
-    std::int64_t points = 0;
-    double rbw_hz = 0;
-    bool rbw_auto = true;
-    std::string detector;
-    std::string trace_mode;
-    std::string unit; // the level symbol the frame's numbers come in
-    bool trace2 = false;
-    double tone_hz = 0;
-    double tone_dbm = 0;
-    Extras extras;
-    double vbw_hz = 0;
-    bool vbw_auto = true;
-    double ref_dbm = 0; // dBm at the sweep's start, for the overload rule
-    double sweep_time_s = 0;
-    bool sweep_time_auto = true;
+    SweepSettings settings;
+    device::Values provenance;
     std::uint64_t sequence = 1;
     std::optional<device::Frame> frame; // made when the first part of the sweep shows
   };
 
   [[nodiscard]] device::Schema schema_for(Mode mode) const;
-  [[nodiscard]] bool known_in_any_mode(device::Id const &id) const;
-  [[nodiscard]] device::Value value_of(device::Id const &id) const;
-  void recompute_derived(); // auto RBW and auto sweep time from span and RBW
+
+  // The member behind an id; none where the value is calculated.
+  using Setting = std::variant<std::monostate, double *, std::int64_t *, bool *, std::string *>;
+  [[nodiscard]] Setting setting(std::string_view id);
+  [[nodiscard]] device::Value value_of(device::Id const &id);
+  [[nodiscard]] device::Values provenance(); // the values that shape the data
+  void recompute_derived();                  // auto RBW and auto sweep time from span and RBW
 
   void arm_sweep();
 
   /** One channel per enabled trace, with the trace-mode hold applied. */
   void show_running_sweep(device::Sink &sink);
   device::StopReason run_sweep(device::Sink &sink);
-  [[nodiscard]] device::Frame make_frame(Sweep const &sweep) RFBENCH_PRE(sweep.points > 1 && sweep.rbw_hz > 0 && sweep.start_hz <= sweep.stop_hz);
+  [[nodiscard]] device::Frame make_frame(Sweep const &sweep) RFBENCH_PRE(sweep.settings.points > 1 && sweep.settings.rbw_hz > 0);
 
   /** False when disconnect_after was reached and acquire returns disconnected. */
   bool deliver_sweep(device::Sink &sink);
@@ -305,46 +317,20 @@ private:
   /** Real time, not scaled by speed; false when a stop came first. */
   static bool sleep_real(std::chrono::nanoseconds span, device::Progress &progress) RFBENCH_PRE(span.count() >= 0);
 
-  [[nodiscard]] device::WriteResult apply_change(device::Id const &id, device::Value const &value, WindowPlan const &window);
-
-  // Null for another id.
-  [[nodiscard]] device::WriteResult write_mode(device::Id const &id, device::Value const &value);
-  [[nodiscard]] device::WriteResult write_real(device::Id const &id, device::Value const &value, WindowPlan const &window);
-  // Clamped to 0-6 GHz.
+  [[nodiscard]] device::WriteResult apply_change(device::Schema const &schema, device::Id const &id, device::Value const &value,
+                                                 WindowPlan const &window);
   [[nodiscard]] device::WriteResult write_cable_gain(device::Id const &id, double wanted);
-  [[nodiscard]] std::optional<device::Value> cable_value(device::Id const &id) const; // of the cabled receiver's controls
-  // Fills the provenance and the overload flag; returns the tone's frequency and amplitude, 0 when off.
-  [[nodiscard]] std::pair<double, double> hear_cable(device::Frame &frame);
-  [[nodiscard]] device::WriteResult write_frequency(device::Id const &id, device::Value const &value, double wanted);
-  [[nodiscard]] device::WriteResult write_window(device::Id const &id, double wanted, WindowPlan const &window);
-  [[nodiscard]] device::WriteResult write_integer(device::Id const &id, std::int64_t wanted);
-  [[nodiscard]] device::WriteResult write_boolean(device::Id const &id, bool wanted);
-  [[nodiscard]] device::WriteResult write_choice(device::Id const &id, std::string const &wanted);
+  // Sets the overload flag; returns the tone's frequency and amplitude, 0 when off.
+  [[nodiscard]] std::pair<double, double> hear_cable(device::Frame &frame) const;
 
   device::Clock const &clock;
   SimOptions options;
   std::mt19937_64 rng;
 
   Mode mode = Mode::analyzer;
-  double start_hz = start_frequency_hz;
-  double stop_hz = stop_frequency_hz;
-  std::int64_t points = start_points;
-  double rbw_hz = 0; // resolved by recompute_derived() from span/500 when rbw_auto
-  bool rbw_auto = true;
-  double vbw_hz = 0; // the RBW while vbw_auto
-  bool vbw_auto = true;
-  Extras extras;
-  std::string detector = "peak";
-  std::string trace_mode = "clear_write";
-  double sweep_time_s = 0; // resolved by recompute_derived() from span and RBW when sweep_time_auto
-  bool sweep_time_auto = true;
-  double ref_level = -20;        // in unit; plugin-side, shapes no data
-  std::string unit = "dBm";      // a write of it is a schema change
+  SweepSettings settings;
   double display_range_db = 100; // plugin-side
-  bool trace2 = false;
   bool continuous = true;
-  double tone_hz = start_tone_hz;
-  double tone_dbm = -40;
   double generator_hz = start_tone_hz;
   double generator_dbm = start_generator_dbm;
   bool generator_output = false;
