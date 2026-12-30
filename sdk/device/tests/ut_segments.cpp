@@ -80,6 +80,8 @@ TEST(Segments, WhatIsNoSweepIsRefusedWithTheReason) {
   EXPECT_EQ(refusal(Table{}), "a sweep has 1 to 32 segments");
   EXPECT_EQ(refusal(Table{.columns = {"start"}, .rows = {{1e6}}}), "no column stop");
   EXPECT_EQ(refusal(table_of({{1e6}})), "segment 1: a number is required in every column");
+  EXPECT_EQ(refusal(Table{.columns = {"x", "start", "stop", "points", "if_bandwidth", "level"}, .rows = {row(1e6, 2e6)}}),
+            "segment 1: a number is required in every column");
   EXPECT_EQ(refusal(table_of({{1e6, 2e6, std::string{"x"}, 1e3, 0.0}})), "segment 1: a number is required in every column");
   EXPECT_EQ(refusal(table_of({{1e6, NAN, 11.0, 1e3, 0.0}})), "segment 1: a number is required in every column");
   EXPECT_EQ(refusal(table_of({row(1e6, 2e6), row(4e6, 3e6)})), "segment 2: the stop is not above the start");

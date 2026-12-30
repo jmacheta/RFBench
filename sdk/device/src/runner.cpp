@@ -99,15 +99,7 @@ public:
     }
     condition.notify_all();
     if(runner.joinable()) {
-      runner.join();
-    }
-    {
-      Lock const lock{mutex};
-      watchdog_stop = true;
-    }
-    condition.notify_all();
-    if(watchdog.joinable()) {
-      watchdog.join();
+      runner.join(); // it has joined the watchdog
     }
   }
 
@@ -456,18 +448,26 @@ private:
     return result;
   }
 
-  void execute(Command &command) {
+  // The error of a device that is gone.
+  [[nodiscard]] std::optional<Error> execute(Command &command) {
     RFBENCH_ASSERT(device != nullptr);
     if(command.cancelled) {
       complete_cancelled(command, "the runner cancelled");
-      return;
+      return std::nullopt;
     }
+    std::optional<Error> gone;
+    auto const note = [&gone](auto const &result) {
+      if(!result.has_value() && result.error().code == Code::disconnected) {
+        gone = result.error();
+      }
+    };
     switch(command.kind) {
     case Command::Kind::internal_read:
-      emit_all_values("the watch read failed: ");
+      gone = emit_all_values("the watch read failed: ");
       break;
     case Command::Kind::read: {
       auto result = call_read(command.ids);
+      note(result);
       if(command.done_values) {
         command.done_values(std::move(result));
       }
@@ -476,9 +476,10 @@ private:
     case Command::Kind::write: {
       auto result = call_write(command);
       if(!result.has_value()) {
+        note(result);
         // The device may have taken a part of it, a mode switch too: the owner gets what the plugin holds now.
-        if(result.error().code != Code::disconnected && !is_closing()) {
-          reread_schema();
+        if(!gone.has_value() && !is_closing()) {
+          gone = reread_schema();
         }
         if(command.done_write) {
           command.done_write(std::move(result));
@@ -492,7 +493,7 @@ private:
         current_settings_sequence = sequence;
       }
       if(result->schema_changed) {
-        reread_schema();
+        gone = reread_schema();
       }
       drop_unknown(result->changed);
       events.values(result->changed, sequence);
@@ -503,8 +504,9 @@ private:
     }
     case Command::Kind::run: {
       auto result = call_run(command);
-      if(result.has_value() && is_preset(command.action)) { // it moves any setting, the mode too
-        reread_schema();
+      note(result);
+      if(!gone.has_value() && !is_closing() && is_preset(command.action)) { // it moves any setting, the mode too, also when it fails halfway
+        gone = reread_schema();
       }
       if(command.done_values) {
         command.done_values(std::move(result));
@@ -512,20 +514,37 @@ private:
       break;
     }
     }
+    return gone;
   }
 
   [[nodiscard]] bool is_preset(Id const &action) const {
     return std::ranges::any_of(held_schema.actions, [&action](Action const &known) { return known.id == action && known.tag == "device.preset"; });
   }
 
-  // `failure` goes before the logged message.
-  void emit_all_values(std::string const &failure) {
+  // `failure` goes before the logged message. Returns the error of a device that is gone.
+  [[nodiscard]] std::optional<Error> emit_all_values(std::string const &failure) {
     auto result = call_read({});
     if(result.has_value()) {
       events.values(std::move(*result), settings_sequence());
-    } else {
-      log(Level::error, failure + result.error().message);
+      return std::nullopt;
     }
+    return failed_read(failure, std::move(result).error());
+  }
+
+  [[nodiscard]] std::optional<Error> failed_read(std::string const &failure, Error error) {
+    log(Level::error, failure + error.message);
+    return error.code == Code::disconnected ? std::optional{std::move(error)} : std::nullopt;
+  }
+
+  // Closes the device; `closed` is the last event. The Host stays until close().
+  void fail(Error reason) {
+    {
+      Lock const lock{mutex};
+      fatal = true;
+    }
+    device.reset();
+    halt_watchdog();
+    events.closed(std::move(reason));
   }
 
   [[nodiscard]] bool is_closing() {
@@ -579,18 +598,8 @@ private:
       start_error = schema.error();
     }
     if(start_error.has_value()) {
-      bool emit_closed = false;
-      {
-        Lock const lock{mutex};
-        fatal = true;
-        if(!closing && !closed_emitted) {
-          closed_emitted = true;
-          emit_closed = true;
-        }
-      }
-      if(emit_closed) {
-        halt_watchdog(); // closed is the last event
-        events.closed(start_error);
+      if(!is_closing()) {
+        fail(std::move(*start_error));
       }
     } else {
       events.schema(std::move(*schema), std::move(values), settings_sequence());
@@ -604,15 +613,14 @@ private:
       acquire_now = false;
       acquire_last_stop = std::nullopt;
     }
-    RFBENCH_ASSERT(device != nullptr && !closed_emitted);
+    RFBENCH_ASSERT(device != nullptr);
     AcquireSink sink{*this};
     begin_call(0);
     events.acquire_started();
     auto const result = guard_call<void>("", [&] { return device->acquire(sink); });
     end_call();
 
-    bool disconnected = false;
-    Error disconnect_error{.code = Code::disconnected, .message = "", .id = ""};
+    std::optional<Error> gone;
     bool schema_pending_now = false;
     std::optional<std::string> error_log;
     {
@@ -630,9 +638,7 @@ private:
         // A call that ran into a pause is taken up again at once; one that returned without a stop after 1 s.
         acquire_deadline = clock.now() + (returned_on_pause ? std::chrono::nanoseconds::zero() : retry_first);
       } else if(result.error().code == Code::disconnected) {
-        disconnected = true;
-        disconnect_error = result.error();
-        fatal = true;
+        gone = result.error();
       } else if(!closing) { // the error of an acquire that close() stopped is no failure
         error_log = "acquire failed: " + result.error().message;
         acquire_deadline = clock.now() + acquire_backoff;
@@ -642,26 +648,24 @@ private:
     if(error_log.has_value()) {
       log(Level::error, std::move(*error_log)); // never under the runner's lock
     }
-    if(disconnected) {
-      device.reset(); // the runner closes the device; the Host stays until close()
-      closed_emitted = true;
-      halt_watchdog(); // closed is the last event
-      events.closed(disconnect_error);
-      return;
+    if(!gone.has_value() && schema_pending_now) {
+      gone = reread_schema();
     }
-    if(schema_pending_now) {
-      reread_schema();
+    if(gone.has_value()) {
+      fail(std::move(*gone));
     }
   }
 
-  void reread_schema() {
+  // Returns the error of a device that is gone.
+  [[nodiscard]] std::optional<Error> reread_schema() {
     auto schema = call_schema();
-    auto values = call_read({});
-    if(schema.has_value() && values.has_value()) {
-      events.schema(std::move(*schema), std::move(*values), settings_sequence());
-    } else {
-      log(Level::error, "the re-read of the schema and values failed");
+    if(!schema.has_value()) {
+      return failed_read("the re-read of the schema failed: ", std::move(schema).error());
     }
+    auto values = call_read({});
+    // the new schema holds for the coming frames also when the values cannot be read
+    events.schema(std::move(*schema), values.value_or(Values{}), settings_sequence());
+    return values.has_value() ? std::nullopt : failed_read("the re-read of the values failed: ", std::move(values).error());
   }
 
   void run() {
@@ -688,7 +692,9 @@ private:
         // A write or an action may start the device or arm a sweep: acquire follows at once.
         acquire_now = acquire_now || command.kind == Command::Kind::write || command.kind == Command::Kind::run;
         lock.unlock();
-        execute(command);
+        if(auto gone = execute(command)) {
+          fail(std::move(*gone));
+        }
         continue;
       }
       if(watch_count == 0 && pending_idle_acquire) {
@@ -704,6 +710,10 @@ private:
     }
     device.reset();
     host.reset();
+    bool const closed_emitted = [this] {
+      Lock const lock{mutex};
+      return fatal;
+    }();
     if(!closed_emitted) {
       halt_watchdog(); // closed is the last event
       events.closed(std::nullopt);
@@ -759,7 +769,6 @@ private:
   std::deque<Command> queue RFBENCH_GUARDED_BY(mutex);
   bool closing RFBENCH_GUARDED_BY(mutex) = false;
   bool fatal RFBENCH_GUARDED_BY(mutex) = false; // closed(error) was emitted; commands wait for close()
-  bool closed_emitted = false;                  // the runner thread alone uses it
   bool watchdog_stop RFBENCH_GUARDED_BY(mutex) = false;
   int watch_count RFBENCH_GUARDED_BY(mutex) = 0;
   bool pending_idle_acquire RFBENCH_GUARDED_BY(mutex) = false;

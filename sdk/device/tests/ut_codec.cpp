@@ -184,7 +184,7 @@ TEST(Codec, EveryValueAlternativeRoundTrips) {
       {Value{Bytes{std::byte{0x01U}, std::byte{0x02U}, std::byte{0x03U}}}, Type::bytes},
       {Value{Bytes{std::byte{0x01U}, std::byte{0x02U}, std::byte{0x03U}, std::byte{0x04U}}}, Type::bytes},
       {Value{
-           Table{.columns = {"frequency", "level"},
+           Table{.columns = {"none", "on", "count", "level", "name"},
                  .rows = {{Scalar{std::monostate{}}, Scalar{true}, Scalar{static_cast<std::int64_t>(42)}, Scalar{3.5}, Scalar{std::string{"txt"}}}}}},
        Type::table},
   };
@@ -203,6 +203,12 @@ TEST(Codec, EveryValueAlternativeRoundTrips) {
       EXPECT_TRUE(parsed.is_number_integer());
     }
   }
+}
+
+TEST(Codec, ATableRowNeedsACellForEveryColumn) {
+  auto const refused = value_from_json(json::parse(R"({"columns":["x","start"],"rows":[[1,2],[1]]})"), Type::table);
+  ASSERT_FALSE(refused.has_value());
+  EXPECT_EQ(refused.error().message, "a table row has another number of cells than columns");
 }
 
 TEST(Codec, ASchemaWithEveryFieldRoundTrips) {

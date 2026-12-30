@@ -198,6 +198,9 @@ Result<Table> table_from_json(nlohmann::json const &json) {
     if(!row.is_array()) {
       return std::unexpected(invalid("a table row is a JSON array, found " + std::string(row.type_name())));
     }
+    if(row.size() != table.columns.size()) {
+      return std::unexpected(invalid("a table row has another number of cells than columns"));
+    }
     std::vector<Scalar> cells;
     cells.reserve(row.size());
     for(auto const &cell : row) {

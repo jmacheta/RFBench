@@ -36,6 +36,7 @@ TEST(Helpers, AWrittenCenterNeverLeavesAnEmptyWindow) {
   EXPECT_EQ(window_around(100, 20, 0, 100), Window(80, 100)) << "nothing fits around the end itself";
   EXPECT_EQ(window_around(-5, 20, 0, 100), Window(0, 20));
   EXPECT_EQ(window_around(0, 500, 0, 100), Window(0, 100));
+  EXPECT_EQ(window_around(99995, 955872.7500752482, 1e5, 6e9).first, 1e5) << "no rounding below the range";
 }
 
 TEST(Helpers, LookupsFindByIdAndTagAndAnswerNullWhenAbsent) {

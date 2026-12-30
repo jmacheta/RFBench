@@ -114,8 +114,27 @@ TEST(DeviceRunner, AFailedWriteEmitsWhatThePluginHoldsNowBeforeDone) {
 
   code = Code::disconnected; // a device that is gone is not asked
   write();
-  ASSERT_TRUE(harness.rec->wait_for([&] { return harness.rec->count("done_write") >= 2; }));
+  ASSERT_TRUE(harness.rec->wait_for([&] { return harness.rec->count("closed") >= 1; }));
+  EXPECT_EQ(harness.rec->count("done_write"), 2U);
   EXPECT_EQ(harness.rec->count("schema"), 2U);
+}
+
+TEST(DeviceRunner, ASchemaIsSentWithoutValuesWhenTheirReadFails) {
+  Harness harness;
+  std::atomic<int> reads{0};
+  harness.dev->read_fn = [&reads](std::span<Id const>, Progress &) -> Result<Values> {
+    if(++reads == 2) {
+      return std::unexpected(Error{.code = Code::timeout, .message = "settling", .id = ""});
+    }
+    return Values{};
+  };
+  harness.dev->schema_fn = [&reads] { return labeled(reads == 0 ? "before" : "after"); };
+  harness.dev->write_fn = [](Values const &, Progress &) -> Result<WriteReport> { return WriteReport{.schema_changed = true}; };
+  harness.start();
+  harness.runner->write({}, [&harness](auto const &) { harness.rec->add(Entry{.kind = "done_write"}); });
+  ASSERT_TRUE(harness.rec->wait_for([&] { return harness.rec->count("done_write") >= 1; }));
+  ASSERT_EQ(harness.rec->count("schema"), 2U);
+  EXPECT_EQ(harness.rec->last("schema")->text, "after");
 }
 
 TEST(DeviceRunner, CommandsQueueWhileBusyAndBusyCarriesTheExpectedEnd) {
@@ -328,17 +347,20 @@ TEST(DeviceRunner, APresetActionRereadsSchemaAndValues) {
     return schema;
   };
   harness.dev->run_fn = [&version](Id const &, Values const &, Progress &) -> Result<Values> {
-    ++version;
+    if(++version == 3) {
+      return std::unexpected(Error{.code = Code::timeout, .message = "halfway", .id = ""});
+    }
     return Values{};
   };
   harness.start();
-  for(char const *action : {"other", "start_over"}) {
+  for(char const *action : {"other", "start_over", "start_over"}) {
     harness.runner->run(action, {}, [&harness](auto const &) { harness.rec->add(Entry{.kind = "ran"}); });
   }
-  ASSERT_TRUE(harness.rec->wait_for([&] { return harness.rec->count("ran") == 2; }));
+  ASSERT_TRUE(harness.rec->wait_for([&] { return harness.rec->count("ran") == 3; }));
   auto const schemas = harness.rec->of("schema");
-  ASSERT_EQ(schemas.size(), 2U) << "the start's and the preset's";
+  ASSERT_EQ(schemas.size(), 3U) << "the start's, the preset's and that of the preset that failed";
   EXPECT_EQ(schemas[1].text, "v2");
+  EXPECT_EQ(schemas[2].text, "v3");
 }
 
 TEST(DeviceRunner, TheLastUnwatchRequestsIdle) {

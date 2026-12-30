@@ -207,7 +207,9 @@ Result<SigmfMeta> parse_sigmf_meta(std::string_view text) {
     }
     meta.captures.push_back(SigmfSegment{.rate = rate});
   }
-  meta.captures.front().sample_start = 0; // samples before the first capture belong to it
+  auto &first = meta.captures.front(); // samples before it belong to it
+  first.global_index -= std::min(first.global_index, first.sample_start);
+  first.sample_start = 0;
   return meta;
 }
 

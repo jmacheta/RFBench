@@ -24,7 +24,7 @@ constexpr std::array<std::string_view, 5> units = {"Hz", "Hz", "", "Hz", "dBm"};
 using Order = std::array<std::size_t, column_ids.size()>; // where each of our columns stands in the written table
 
 std::optional<SweepSegment> segment_of(std::vector<Scalar> const &row, Order const &order, SegmentLimits const &limits) {
-  if(row.size() != column_ids.size()) {
+  if(std::ranges::any_of(order, [&row](std::size_t column) { return column >= row.size(); })) {
     return std::nullopt;
   }
   auto const clamped = [](double value, Range const &range) { return std::clamp(value, range.min, range.max); };

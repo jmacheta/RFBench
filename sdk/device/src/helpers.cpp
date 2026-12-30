@@ -121,7 +121,7 @@ std::pair<double, double> window_around(double center, double span, double const
   } else {
     half = std::min({half, center - low, high - center});
   }
-  return {center - half, center + half};
+  return {std::max(low, center - half), std::min(high, center + half)};
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): id/label and unit/tag are literals at every call
