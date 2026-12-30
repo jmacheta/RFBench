@@ -64,7 +64,6 @@ protected:
     }
     return out;
   }
-
 };
 
 TEST_F(Monitoring, TheToneOverTheThresholdIsAnEvent) {

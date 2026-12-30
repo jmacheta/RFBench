@@ -4,8 +4,8 @@
 #include <system_error>
 #include <variant>
 
-#include "rfbench/device/json.hpp"
 #include "level_internal.hpp"
+#include "rfbench/device/json.hpp"
 
 namespace rfbench::server {
 namespace {

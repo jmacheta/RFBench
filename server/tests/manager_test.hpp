@@ -208,8 +208,8 @@ protected:
 
   // The params of the first such event; null when none came.
   nlohmann::json until(std::string_view event, std::function<bool(nlohmann::json const &)> const &wanted, ClientId const &who) {
-    auto const found = wait(
-        [&](nlohmann::json const &message) { return message.value("event", std::string{}) == event && wanted(message.at("params")); }, who);
+    auto const found =
+        wait([&](nlohmann::json const &message) { return message.value("event", std::string{}) == event && wanted(message.at("params")); }, who);
     return found.has_value() ? found->at("params") : nlohmann::json();
   }
 
@@ -222,9 +222,7 @@ protected:
     return answer.value_or(nlohmann::json::object());
   }
 
-  nlohmann::json call(std::string const &method, nlohmann::json params = nlohmann::json::object()) {
-    return call(method, std::move(params), client);
-  }
+  nlohmann::json call(std::string const &method, nlohmann::json params = nlohmann::json::object()) { return call(method, std::move(params), client); }
 
   // The result; fails the test on an error.
   nlohmann::json ok(std::string const &method, nlohmann::json params = nlohmann::json::object()) {

@@ -13,7 +13,9 @@ class DeviceManager::Impl::PresetSequence : private DeviceManager::Impl::JobCall
 public:
   PresetSequence(DeviceManager::Impl &manager, std::shared_ptr<Job> run, Entry entry) : JobCalls(manager, std::move(run)), entry(std::move(entry)) {}
 
-  void operator()() { finish(guarded([this] { return preset(); }), "", {entry}); }
+  void operator()() {
+    finish(guarded([this] { return preset(); }), "", {entry});
+  }
 
 private:
   [[nodiscard]] device::Schema schema() const {

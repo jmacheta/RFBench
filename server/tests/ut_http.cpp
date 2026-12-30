@@ -20,10 +20,10 @@
 #include <nlohmann/json.hpp>
 
 #include "rfbench/device/json.hpp"
-#include "rfbench/test_support/data_directory.hpp"
 #include "rfbench/server/device_manager.hpp"
 #include "rfbench/server/http_server.hpp"
 #include "rfbench/server/logging.hpp"
+#include "rfbench/test_support/data_directory.hpp"
 #include "rfbench/test_support/posix.hpp"
 #include "ws_client.hpp"
 

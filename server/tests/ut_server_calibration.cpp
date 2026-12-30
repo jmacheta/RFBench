@@ -32,8 +32,8 @@
 #include "sim_internal.hpp"
 
 #include "calibration.hpp"
-#include "manager_test.hpp"
 #include "calibration_internal.hpp"
+#include "manager_test.hpp"
 
 namespace {
 
