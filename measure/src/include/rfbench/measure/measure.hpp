@@ -238,14 +238,14 @@ public:
    *
    * @return the frame; a null frame: none delivered yet
    */
-  [[nodiscard]] std::shared_ptr<device::Frame const> const &last_processed() const { return processed; }
+  [[nodiscard]] std::shared_ptr<device::Frame const> const &last_processed() const { return history.processed; }
 
   /**
    * Where each trace's channel stands on the last processed frame.
    *
    * @return the channel index of each trace
    */
-  [[nodiscard]] Positions const &last_places() const { return processed_places; }
+  [[nodiscard]] Positions const &last_places() const { return history.processed_places; }
 
 private:
   [[nodiscard]] Result evaluate(std::shared_ptr<device::Frame const> const &raw, device::Schema const &schema, Memory const *memory);
@@ -385,14 +385,19 @@ private:
    */
   void add_delays(Result &result) const;
 
+  // What one frame leaves for the next; a sweep under way changes none of it.
+  struct History {
+    std::vector<std::optional<double>> pinned; // per marker: the x a marker that does not track stays at, once found
+    std::array<TraceState, trace_limit> states{};
+    std::optional<MeasurementResult> measured{};
+    std::optional<LimitsReport> limits_before{};
+    std::shared_ptr<device::Frame const> processed{}; // the last frame delivered for the client, before the math
+    Positions processed_places{};
+  };
+
   Settings current;
   TransducerSum transducer_sum;
-  std::vector<std::optional<double>> pinned; // per marker: the x a marker that does not track stays at, once found
-  std::array<TraceState, trace_limit> states;
-  std::optional<MeasurementResult> measured;      // of the frame before
-  std::optional<LimitsReport> limits_before;      // of the frame before
-  std::shared_ptr<device::Frame const> processed; // the last frame delivered for the client, before the math
-  Positions processed_places;
+  History history;
 };
 
 } // namespace rfbench::measure

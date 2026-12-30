@@ -5758,3 +5758,21 @@ TEST(Measure, AHarmonicInNoiseOfOneLevelIsReadAtItsOwnFrequency) {
   auto const result = measurement_of(frame(levels, "dBm", 1, 0, 1000, {{"rbw", 10.0}}), spec_of("harmonics", R"({"count":3})"));
   EXPECT_NEAR(row(result, "h3").x.value_or(0), 600.0, 1e-9);
 }
+
+TEST(Measure, ASweepUnderWayAndANewLineLeaveNoStateOnTheLimitLines) {
+  Settings settings = mode(TraceMode::clear_write);
+  settings.limits = {{.id = "l1", .name = "top", .unit = "dBm", .points = {{0, -10}, {10, -10}}}};
+  Processor processor{settings};
+  auto const state_of = [&processor](std::shared_ptr<Frame const> const &input) {
+    return processor.process(input, schema(), 1).value().limits.value().lines[0].segments[0].state;
+  };
+  EXPECT_EQ(state_of(frame({-9, -9}, "dBm", 1, 0, 10)), rfbench::measure::LineState::fail);
+  auto partial = std::make_shared<Frame>(*frame({-40, -40}, "dBm", 2, 0, 10));
+  partial->swept = 1;
+  EXPECT_EQ(state_of(partial), rfbench::measure::LineState::pass);
+  // 0.5 dB under the line: within the hysteresis of the failing sweep.
+  EXPECT_EQ(state_of(frame({-10.5F, -10.5F}, "dBm", 3, 0, 10)), rfbench::measure::LineState::fail);
+  settings.limits[0].points = {{0, -10.25}, {10, -10.25}};
+  processor.configure(settings);
+  EXPECT_EQ(state_of(frame({-10.5F, -10.5F}, "dBm", 4, 0, 10)), rfbench::measure::LineState::close);
+}
