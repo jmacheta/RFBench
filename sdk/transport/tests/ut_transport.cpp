@@ -374,10 +374,10 @@ TEST(UsbSerial, ListsOnlyUsbSerialPortsWithTheirIds) {
   auto const ports = rfbench::transport::list_usb_serial_ports(root / "class" / "tty");
   ASSERT_EQ(ports.size(), 1U);
   EXPECT_EQ(ports[0].path, "/dev/ttyACM1");
-  EXPECT_EQ(ports[0].vendor_id, 0x0483);
-  EXPECT_EQ(ports[0].product_id, 0x5740);
-  EXPECT_EQ(ports[0].serial, "400");
-  EXPECT_EQ(ports[0].product, "tinySA4");
+  EXPECT_EQ(ports[0].usb.vendor_id, 0x0483);
+  EXPECT_EQ(ports[0].usb.product_id, 0x5740);
+  EXPECT_EQ(ports[0].usb.serial, "400");
+  EXPECT_EQ(ports[0].usb.product, "tinySA4");
   EXPECT_TRUE(rfbench::transport::list_usb_serial_ports(root / "nothing").empty());
 }
 

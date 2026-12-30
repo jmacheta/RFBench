@@ -318,7 +318,7 @@ TEST(Host, APluginAndItsDataDirectoryMayLieBehindNamesOutsideAscii) {
 
 TEST(HostMessages, EveryPairReadsWhatItWrote) {
   device::DiscoveryContext context;
-  context.serial_ports = {{.path = "/dev/x", .vendor_id = 1, .product_id = 2, .serial = "s", .product = "p", .manufacturer = "m"}};
+  context.serial_ports = {{.path = "/dev/x", .usb = {.vendor_id = 1, .product_id = 2, .serial = "s", .product = "p", .manufacturer = "m"}}};
   context.usb = {{.vendor_id = 3, .product_id = 4, .serial = "t", .product = "q", .manufacturer = "n"}};
   context.configured = {"a:b"};
   context.open = {"c:d"};

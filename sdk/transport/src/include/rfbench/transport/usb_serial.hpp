@@ -9,14 +9,19 @@
 
 namespace rfbench::transport {
 
-// A serial port that is a USB device, as the system describes it; no port is opened to find it.
-struct UsbSerialPort {
-  std::string path; // the device file, e.g. /dev/ttyACM1 (Windows: COM3)
+// A USB device as the system describes it; no device is opened to find it.
+struct UsbDevice {
   std::uint16_t vendor_id;
   std::uint16_t product_id;
   std::string serial;
   std::string product;
   std::string manufacturer;
+};
+
+// A serial port that is a USB device, as the system describes it; no port is opened to find it.
+struct UsbSerialPort {
+  std::string path; // the device file, e.g. /dev/ttyACM1 (Windows: COM3)
+  UsbDevice usb;
 
   /**
    * Tells whether the port is a device of a model: some vendors share one USB ID pair, so the product name tells them apart.
@@ -31,7 +36,7 @@ struct UsbSerialPort {
 };
 
 inline bool UsbSerialPort::matches(std::uint16_t wanted_vendor, std::uint16_t wanted_product, std::string_view product_prefix) const {
-  return vendor_id == wanted_vendor && product_id == wanted_product && product.starts_with(product_prefix);
+  return usb.vendor_id == wanted_vendor && usb.product_id == wanted_product && usb.product.starts_with(product_prefix);
 }
 
 /**
@@ -51,15 +56,6 @@ inline bool UsbSerialPort::matches(std::uint16_t wanted_vendor, std::uint16_t wa
  * @return the path with the links resolved; on Windows the name as it is, which is no file
  */
 [[nodiscard]] std::string usb_serial_path(std::string const &locator);
-
-// A USB device as the system describes it; no device is opened to find it.
-struct UsbDevice {
-  std::uint16_t vendor_id;
-  std::uint16_t product_id;
-  std::string serial;
-  std::string product;
-  std::string manufacturer;
-};
 
 /**
  * Lists the USB devices from sysfs, on Windows from SetupAPI.

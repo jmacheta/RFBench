@@ -33,6 +33,15 @@ constexpr int hex_base = 16;
   return value;
 }
 
+/** The attributes of a USB device's directory. */
+[[nodiscard]] UsbDevice read_usb(std::filesystem::path const &device) {
+  return {.vendor_id = read_id(device / "idVendor"),
+          .product_id = read_id(device / "idProduct"),
+          .serial = read_attribute(device / "serial"),
+          .product = read_attribute(device / "product"),
+          .manufacturer = read_attribute(device / "manufacturer")};
+}
+
 } // namespace
 
 std::vector<UsbSerialPort> list_usb_serial_ports(std::filesystem::path const &tty_class) {
@@ -53,12 +62,7 @@ std::vector<UsbSerialPort> list_usb_serial_ports(std::filesystem::path const &tt
     if(!fs::exists(device / "idVendor", ignored)) {
       continue; // not a USB device
     }
-    ports.push_back({.path = "/dev/" + name,
-                     .vendor_id = read_id(device / "idVendor"),
-                     .product_id = read_id(device / "idProduct"),
-                     .serial = read_attribute(device / "serial"),
-                     .product = read_attribute(device / "product"),
-                     .manufacturer = read_attribute(device / "manufacturer")});
+    ports.push_back({.path = "/dev/" + name, .usb = read_usb(device)});
   }
   std::ranges::sort(ports, {}, &UsbSerialPort::path);
   return ports;
@@ -86,11 +90,7 @@ std::vector<UsbDevice> list_usb_devices(std::filesystem::path const &devices) {
     if(!fs::exists(device / "idVendor", ignored)) {
       continue; // an interface, or a hub's port
     }
-    found.emplace_back(device.filename().string(), UsbDevice{.vendor_id = read_id(device / "idVendor"),
-                                                             .product_id = read_id(device / "idProduct"),
-                                                             .serial = read_attribute(device / "serial"),
-                                                             .product = read_attribute(device / "product"),
-                                                             .manufacturer = read_attribute(device / "manufacturer")});
+    found.emplace_back(device.filename().string(), read_usb(device));
   }
   std::ranges::sort(found, {}, &std::pair<std::string, UsbDevice>::first);
   std::vector<UsbDevice> list;

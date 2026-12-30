@@ -451,7 +451,8 @@ TEST(NanoVna, RegistersLeaveTheUsbModeTheyEntered) {
 
 TEST(NanoVna, ThePortsOfBothDialectsAreFoundAndNotTheTinySaS) {
   auto const port = [](char const *path, std::uint16_t vendor, std::uint16_t product, char const *name) {
-    return transport::UsbSerialPort{.path = path, .vendor_id = vendor, .product_id = product, .serial = "400", .product = name, .manufacturer = ""};
+    return transport::UsbSerialPort{.path = path,
+                                    .usb = {.vendor_id = vendor, .product_id = product, .serial = "400", .product = name, .manufacturer = ""}};
   };
   DiscoveryContext context;
   context.serial_ports = {port("/dev/rfbench_a", 0x0483, 0x5740, "NanoVNA-H4"), port("/dev/rfbench_b", 0x0483, 0x5740, "tinySA4"),

@@ -32,7 +32,7 @@ bool is_tinysa(transport::UsbSerialPort const &port) {
 }
 
 /** Empty under the STM32 ID: there it is 400 on every unit. */
-std::string tinysa_serial(transport::UsbSerialPort const &port) { return port.vendor_id == tinysa_org_vid ? port.serial : ""; }
+std::string tinysa_serial(transport::UsbSerialPort const &port) { return port.usb.vendor_id == tinysa_org_vid ? port.usb.serial : ""; }
 
 } // namespace
 
@@ -145,7 +145,7 @@ std::vector<Found> TinySaDriver::discover(DiscoveryContext const &context) {
       auto const index = static_cast<std::size_t>(entry_index);
       if(!listed[index] && port.path == path) {
         listed[index] = true;
-        found.push_back(Found{.address = address, .label = port.product, .serial = tinysa_serial(port), .in_use = in_use(port.path)});
+        found.push_back(Found{.address = address, .label = port.usb.product, .serial = tinysa_serial(port), .in_use = in_use(port.path)});
         break;
       }
     }
@@ -153,7 +153,7 @@ std::vector<Found> TinySaDriver::discover(DiscoveryContext const &context) {
   for(auto const &[entry_index, port] : enumerate(ports)) {
     auto const index = static_cast<std::size_t>(entry_index);
     if(!listed[index]) {
-      found.push_back(Found{.address = "tinysa:" + port.path, .label = port.product, .serial = tinysa_serial(port), .in_use = in_use(port.path)});
+      found.push_back(Found{.address = "tinysa:" + port.path, .label = port.usb.product, .serial = tinysa_serial(port), .in_use = in_use(port.path)});
     }
   }
   return found;
@@ -180,7 +180,7 @@ Result<std::unique_ptr<Device>> TinySaDriver::open(std::string_view address, Hos
   }
   if(!is_tinysa(*port)) {
     return std::unexpected(
-        Error{.code = Code::unsupported, .message = "tinysa: " + parsed->locator + " answers '" + port->product + "', no tinySA", .id = ""});
+        Error{.code = Code::unsupported, .message = "tinysa: " + parsed->locator + " answers '" + port->usb.product + "', no tinySA", .id = ""});
   }
 
   auto serial = transport::SerialPort::open(port->path);

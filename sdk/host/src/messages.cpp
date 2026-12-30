@@ -9,7 +9,7 @@ namespace {
 
 using nlohmann::json;
 
-template <class Port> json usb_fields(Port const &port) {
+json usb_fields(transport::UsbDevice const &port) {
   return {{"vendor", port.vendor_id},
           {"product_id", port.product_id},
           {"serial", port.serial},
@@ -17,8 +17,8 @@ template <class Port> json usb_fields(Port const &port) {
           {"manufacturer", port.manufacturer}};
 }
 
-template <class Port> Port usb_from(json const &object) {
-  Port port;
+transport::UsbDevice usb_from(json const &object) {
+  transport::UsbDevice port;
   port.vendor_id = object.at("vendor").get<std::uint16_t>();
   port.product_id = object.at("product_id").get<std::uint16_t>();
   port.serial = object.at("serial").get<std::string>();
@@ -46,7 +46,7 @@ device::Error error_from_json(json const &object) {
 json context_to_json(device::DiscoveryContext const &context) {
   json serial_ports = json::array();
   for(auto const &port : context.serial_ports) {
-    json entry = usb_fields(port);
+    json entry = usb_fields(port.usb);
     entry["path"] = port.path;
     serial_ports.push_back(std::move(entry));
   }
@@ -65,12 +65,10 @@ json context_to_json(device::DiscoveryContext const &context) {
 device::DiscoveryContext context_from_json(json const &object) {
   device::DiscoveryContext context;
   for(auto const &entry : object.at("serial_ports")) {
-    auto port = usb_from<transport::UsbSerialPort>(entry);
-    port.path = entry.at("path").get<std::string>();
-    context.serial_ports.push_back(std::move(port));
+    context.serial_ports.push_back({.path = entry.at("path").get<std::string>(), .usb = usb_from(entry)});
   }
   for(auto const &entry : object.at("usb")) {
-    context.usb.push_back(usb_from<transport::UsbDevice>(entry));
+    context.usb.push_back(usb_from(entry));
   }
   context.configured = object.at("configured").get<std::vector<std::string>>();
   context.open = object.at("open").get<std::vector<std::string>>();

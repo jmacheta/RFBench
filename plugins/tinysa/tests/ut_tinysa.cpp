@@ -424,7 +424,8 @@ TEST(TinySa, TheTinySaModuleLoads) {
 TEST(TinySa, AConfiguredAndAnOpenPortAreFoundOnce) {
   std::string const path = "/dev/rfbench_a";
   DiscoveryContext context;
-  context.serial_ports = {{.path = path, .vendor_id = 0x0483, .product_id = 0x5740, .serial = "400", .product = "tinySA4", .manufacturer = ""}};
+  context.serial_ports = {
+      {.path = path, .usb = {.vendor_id = 0x0483, .product_id = 0x5740, .serial = "400", .product = "tinySA4", .manufacturer = ""}}};
   context.configured = {"tinysa:" + path + "?record=a.jsonl"};
   context.open = {"tinysa:" + path};
   auto const found = TinySaDriver{}.discover(context);
