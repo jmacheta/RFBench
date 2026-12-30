@@ -178,6 +178,7 @@ void merge_values(Cache &cache, device::Values const &values);
 [[nodiscard]] nlohmann::json level_event(DeviceEntry const &entry);
 nlohmann::json manual_event(DeviceEntry const &entry, std::string const &ended = {});
 void drop_measures(DeviceEntry &entry, ClientId const &client);
+[[nodiscard]] std::optional<Refusal> recording(DeviceEntry const &entry);
 // Why no such run can start now.
 [[nodiscard]] std::optional<Refusal> occupied(DeviceEntry const &entry);
 void add_run_streams(device::Schema &schema);

@@ -174,6 +174,13 @@ void DeviceManager::Impl::request(ClientId const &client, nlohmann::json const &
   dispatch(client, caller, method, given != message.end() ? *given : none);
 }
 
+std::optional<Refusal> recording(DeviceEntry const &entry) {
+  if(entry.recording) {
+    return Refusal{.code = "busy", .message = entry.id + " is recording"};
+  }
+  return std::nullopt;
+}
+
 std::optional<Refusal> occupied(DeviceEntry const &entry) {
   if(entry.job != nullptr) {
     return Refusal{.code = "busy", .message = entry.id + " is in use by a " + entry.job->kind};
@@ -181,10 +188,7 @@ std::optional<Refusal> occupied(DeviceEntry const &entry) {
   if(entry.manual != nullptr) {
     return Refusal{.code = "busy", .message = "a manual calibration of " + entry.id + " is under way; finish or cancel it"};
   }
-  if(entry.recording) {
-    return Refusal{.code = "busy", .message = entry.id + " is recording"};
-  }
-  return std::nullopt;
+  return recording(entry);
 }
 
 std::expected<std::shared_ptr<DeviceEntry>, Refusal> DeviceManager::Impl::find_entry(std::string const &device_id, Need need) const {
@@ -262,7 +266,7 @@ std::span<DeviceManager::Impl::Method const> DeviceManager::Impl::methods() {
       Method{.name = "device.write", .names_device = true, .handle = on_device<&Impl::do_write, Need::use>},
       Method{.name = "device.run", .names_device = true, .handle = on_device<&Impl::do_run, Need::use>},
       Method{.name = "operation.cancel", .names_device = false, .handle = call<&Impl::do_cancel>},
-      Method{.name = "record.start", .names_device = true, .handle = on_device<&Impl::do_record_start>},
+      Method{.name = "record.start", .names_device = true, .handle = on_device<&Impl::do_record_start, Need::use>},
       Method{.name = "record.stop", .names_device = true, .handle = on_device<&Impl::do_record_stop>},
       Method{.name = "recordings.list", .names_device = false, .handle = call<&Impl::do_recordings_list>},
       Method{.name = "recordings.delete", .names_device = false, .handle = call<&Impl::do_recordings_delete>},
@@ -291,22 +295,22 @@ std::span<DeviceManager::Impl::Method const> DeviceManager::Impl::methods() {
       Method{.name = "measure.extension.auto", .names_device = true, .handle = on_device<&Impl::measured<&MeasureRequest::extension_auto>>},
       Method{.name = "calibration.detect", .names_device = true, .handle = on_device<&Impl::of_vna<&Impl::calibration_detect>>},
       Method{.name = "calibration.run", .names_device = true, .handle = on_device<&Impl::of_vna<&Impl::calibration_run>>},
-      Method{.name = "calibration.clear", .names_device = true, .handle = on_device<&Impl::of_vna<&Impl::calibration_clear>>},
+      Method{.name = "calibration.clear", .names_device = true, .handle = on_device<&Impl::of_vna<&Impl::calibration_clear>, Need::use>},
       Method{.name = "calibration.save", .names_device = true, .handle = on_device<&Impl::of_vna<&Impl::calibration_save>>},
-      Method{.name = "calibration.load", .names_device = true, .handle = on_device<&Impl::of_vna<&Impl::calibration_load>>},
-      Method{.name = "calibration.manual.start", .names_device = true, .handle = on_device<&Impl::of_vna<&Impl::manual_start>>},
-      Method{.name = "calibration.manual.measure", .names_device = true, .handle = on_device<&Impl::of_vna<&Impl::manual_measure>>},
-      Method{.name = "calibration.manual.solve", .names_device = true, .handle = on_device<&Impl::of_vna<&Impl::manual_solve>>},
+      Method{.name = "calibration.load", .names_device = true, .handle = on_device<&Impl::of_vna<&Impl::calibration_load>, Need::use>},
+      Method{.name = "calibration.manual.start", .names_device = true, .handle = on_device<&Impl::of_vna<&Impl::manual_start>, Need::use>},
+      Method{.name = "calibration.manual.measure", .names_device = true, .handle = on_device<&Impl::of_vna<&Impl::manual_measure>, Need::use>},
+      Method{.name = "calibration.manual.solve", .names_device = true, .handle = on_device<&Impl::of_vna<&Impl::manual_solve>, Need::use>},
       Method{.name = "calibration.manual.abandon", .names_device = true, .handle = on_device<&Impl::of_vna<&Impl::manual_abandon>>},
       Method{.name = "calibration.level.run", .names_device = true, .handle = on_device<&Impl::of_receiver<&Impl::level_run>>},
       Method{.name = "calibration.level.continue", .names_device = true, .handle = on_device<&Impl::of_receiver<&Impl::level_continue>>},
       Method{.name = "calibration.level.list", .names_device = true, .handle = on_device<&Impl::of_receiver<&Impl::level_list>>},
-      Method{.name = "calibration.level.load", .names_device = true, .handle = on_device<&Impl::of_receiver<&Impl::level_load>>},
-      Method{.name = "calibration.level.clear", .names_device = true, .handle = on_device<&Impl::of_receiver<&Impl::level_clear>>},
-      Method{.name = "calibration.level.rename", .names_device = true, .handle = on_device<&Impl::of_receiver<&Impl::level_rename>>},
-      Method{.name = "calibration.level.delete", .names_device = true, .handle = on_device<&Impl::of_receiver<&Impl::level_delete>>},
-      Method{.name = "calibration.level.export", .names_device = true, .handle = on_device<&Impl::of_receiver<&Impl::level_export>>},
-      Method{.name = "calibration.level.import", .names_device = true, .handle = on_device<&Impl::of_receiver<&Impl::level_import>>},
+      Method{.name = "calibration.level.load", .names_device = true, .handle = on_device<&Impl::of_receiver<&Impl::level_load>, Need::use>},
+      Method{.name = "calibration.level.clear", .names_device = true, .handle = on_device<&Impl::of_receiver<&Impl::level_clear>, Need::use>},
+      Method{.name = "calibration.level.rename", .names_device = true, .handle = on_device<&Impl::of_receiver<&Impl::level_rename>, Need::use>},
+      Method{.name = "calibration.level.delete", .names_device = true, .handle = on_device<&Impl::of_receiver<&Impl::level_delete>, Need::use>},
+      Method{.name = "calibration.level.export", .names_device = true, .handle = on_device<&Impl::of_receiver<&Impl::level_export>, Need::use>},
+      Method{.name = "calibration.level.import", .names_device = true, .handle = on_device<&Impl::of_receiver<&Impl::level_import>, Need::use>},
       Method{.name = "run.start", .names_device = true, .handle = on_device<&Impl::run_start>},
       Method{.name = "run.continue", .names_device = true, .handle = on_device<&Impl::run_continue>},
       Method{.name = "run.stop", .names_device = true, .handle = on_device<&Impl::run_stop>},

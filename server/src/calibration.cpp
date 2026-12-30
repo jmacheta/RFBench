@@ -172,9 +172,6 @@ Answer DeviceManager::Impl::calibration_save(ClientId const & /*client*/, std::s
 Answer DeviceManager::Impl::calibration_clear(ClientId const & /*client*/, std::shared_ptr<DeviceEntry> const &held, Vna const & /*vna*/,
                                               nlohmann::json const & /*params*/) {
   DeviceEntry &entry = *held;
-  if(entry.job != nullptr) {
-    return refused("busy", entry.id + " is in use by a " + entry.job->kind);
-  }
   entry.calibration.reset();
   publish_calibration(entry);
   return nlohmann::json::object();
@@ -184,9 +181,6 @@ Answer DeviceManager::Impl::calibration_clear(ClientId const & /*client*/, std::
 Answer DeviceManager::Impl::calibration_load(ClientId const & /*client*/, std::shared_ptr<DeviceEntry> const &held, Vna const & /*vna*/,
                                              nlohmann::json const &params) {
   DeviceEntry &entry = *held;
-  if(entry.job != nullptr) {
-    return refused("busy", entry.id + " is in use by a " + entry.job->kind);
-  }
   char const *const too_large = "the calibration file is too large";
   std::string text;
   if(auto const file = params.find("file"); file != params.end()) {

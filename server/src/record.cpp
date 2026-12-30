@@ -134,11 +134,8 @@ void DeviceManager::Impl::on_recording(DeviceEntry &entry, RecordStatus const &s
 
 QueuedAnswer DeviceManager::Impl::do_record_start(MethodCall const &call, std::shared_ptr<DeviceEntry> const &found) {
   DeviceEntry &entry = *found;
-  if(entry.recording) {
-    return queue_reply(call.caller, refused("busy", entry.id + " is recording"));
-  }
-  if(entry.job != nullptr) {
-    return queue_reply(call.caller, refused("busy", entry.id + " is in use by a " + entry.job->kind));
+  if(auto why = recording(entry); why.has_value()) {
+    return queue_reply(call.caller, std::unexpected(std::move(*why)));
   }
   auto const limit = record_limit_of(call.params);
   if(!limit.has_value()) {

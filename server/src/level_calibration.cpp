@@ -297,17 +297,11 @@ Answer DeviceManager::Impl::level_list(ClientId const & /*client*/, std::shared_
 }
 
 Answer DeviceManager::Impl::level_clear(ClientId const & /*client*/, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const & /*params*/) {
-  if(entry->job != nullptr) {
-    return refused("busy", entry->id + " is in use by a " + entry->job->kind);
-  }
   activate_level(*entry, nullptr);
   return nlohmann::json::object();
 }
 
 Answer DeviceManager::Impl::level_import(ClientId const & /*client*/, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) {
-  if(entry->job != nullptr) {
-    return refused("busy", entry->id + " is in use by a " + entry->job->kind);
-  }
   auto const name = level_name_of(params);
   if(!name.has_value()) {
     return std::unexpected(name.error());
@@ -318,9 +312,6 @@ Answer DeviceManager::Impl::level_import(ClientId const & /*client*/, std::share
 }
 
 Answer DeviceManager::Impl::level_delete(ClientId const & /*client*/, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) {
-  if(entry->job != nullptr) {
-    return refused("busy", entry->id + " is in use by a " + entry->job->kind);
-  }
   auto const name = level_name_of(params);
   if(!name.has_value()) {
     return std::unexpected(name.error());
@@ -336,9 +327,6 @@ Answer DeviceManager::Impl::level_delete(ClientId const & /*client*/, std::share
 }
 
 Answer DeviceManager::Impl::level_load(ClientId const & /*client*/, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) {
-  if(entry->job != nullptr) {
-    return refused("busy", entry->id + " is in use by a " + entry->job->kind);
-  }
   auto const name = level_name_of(params);
   if(!name.has_value()) {
     return std::unexpected(name.error());
@@ -354,9 +342,6 @@ Answer DeviceManager::Impl::level_load(ClientId const & /*client*/, std::shared_
 }
 
 Answer DeviceManager::Impl::level_export(ClientId const & /*client*/, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) {
-  if(entry->job != nullptr) {
-    return refused("busy", entry->id + " is in use by a " + entry->job->kind);
-  }
   auto const name = level_name_of(params);
   if(!name.has_value()) {
     return std::unexpected(name.error());
@@ -370,9 +355,6 @@ Answer DeviceManager::Impl::level_export(ClientId const & /*client*/, std::share
 }
 
 Answer DeviceManager::Impl::level_rename(ClientId const & /*client*/, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) {
-  if(entry->job != nullptr) {
-    return refused("busy", entry->id + " is in use by a " + entry->job->kind);
-  }
   auto const name = level_name_of(params);
   if(!name.has_value()) {
     return std::unexpected(name.error());

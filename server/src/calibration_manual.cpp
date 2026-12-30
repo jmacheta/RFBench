@@ -169,16 +169,10 @@ void DeviceManager::Impl::check_manual(DeviceEntry &entry) {
 }
 
 Answer DeviceManager::Impl::manual_start(ClientId const & /*client*/, std::shared_ptr<DeviceEntry> const &held, Vna const &vna, json const &params) {
-  if(held->job != nullptr) {
-    return refused("busy", held->id + " is in use by a " + held->job->kind);
-  }
-  if(held->recording) {
-    return refused("busy", held->id + " is recording");
+  if(auto why = occupied(*held); why.has_value()) {
+    return std::unexpected(std::move(*why));
   }
   DeviceEntry &entry = *held;
-  if(entry.manual != nullptr) {
-    return refused("busy", "a manual calibration of " + entry.id + " is under way; finish or cancel it");
-  }
   auto const asked = params.find("ports");
   std::vector<unsigned> ports;
   if(asked != params.end() && asked->is_array()) {
@@ -236,11 +230,8 @@ Answer DeviceManager::Impl::manual_start(ClientId const & /*client*/, std::share
 }
 
 Answer DeviceManager::Impl::manual_measure(ClientId const &client, std::shared_ptr<DeviceEntry> const &held, Vna const &vna, json const &params) {
-  if(held->job != nullptr) {
-    return refused("busy", held->id + " is in use by a " + held->job->kind);
-  }
-  if(held->recording) {
-    return refused("busy", held->id + " is recording");
+  if(auto why = recording(*held); why.has_value()) {
+    return std::unexpected(std::move(*why));
   }
   if(held->manual == nullptr) {
     return refused("bad_request", "there is no manual calibration of " + held->id);
@@ -258,9 +249,6 @@ Answer DeviceManager::Impl::manual_measure(ClientId const &client, std::shared_p
 
 Answer DeviceManager::Impl::manual_solve(ClientId const & /*client*/, std::shared_ptr<DeviceEntry> const &held, Vna const & /*vna*/,
                                          json const & /*params*/) {
-  if(held->job != nullptr) {
-    return refused("busy", held->id + " is in use by a " + held->job->kind);
-  }
   if(held->manual == nullptr) {
     return refused("bad_request", "there is no manual calibration of " + held->id);
   }
