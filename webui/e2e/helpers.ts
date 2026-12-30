@@ -214,9 +214,19 @@ export const limitColorsAt = (plot: Locator, at: { x: number; y: number }): Prom
 
 /** The canvas pixel of a point of the plot; x in the plot's unit. */
 export async function pixelOf(plot: Locator, x: number, y: number): Promise<{ x: number; y: number }> {
-  await expect(plot).toHaveAttribute("data-y-max", /\d/); // a plot just built has no range yet
-  const range = async (name: string): Promise<number> => Number(await plot.getAttribute(`data-${name}`));
-  const [left, right, bottom, top] = [await range("x-min"), await range("x-max"), await range("y-min"), await range("y-max")];
-  const over = await plot.locator(".u-over").evaluate((el: HTMLElement) => ({ x: el.offsetLeft, y: el.offsetTop, width: el.clientWidth, height: el.clientHeight }));
-  return { x: over.x + (over.width * (x - left)) / (right - left), y: over.y + (over.height * (top - y)) / (top - bottom) };
+  let at = { x: NaN, y: NaN };
+  // Read at once, and again while a plot just built has no range yet.
+  await expect
+    .poll(async () => {
+      at = await plot.evaluate((element, [px, py]) => {
+        const [left, right, bottom, top] = ["x-min", "x-max", "y-min", "y-max"].map((name) => parseFloat(element.getAttribute(`data-${name}`) ?? ""));
+        const over = element.querySelector<HTMLElement>(".u-over");
+        return over === null
+          ? { x: NaN, y: NaN }
+          : { x: over.offsetLeft + (over.clientWidth * (px - left)) / (right - left), y: over.offsetTop + (over.clientHeight * (top - py)) / (top - bottom) };
+      }, [x, y]);
+      return Number.isFinite(at.x) && Number.isFinite(at.y);
+    })
+    .toBe(true);
+  return at;
 }

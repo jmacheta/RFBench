@@ -241,7 +241,7 @@ protected:
     for(auto const &[id, value] : changes) {
       list.push_back(nlohmann::json::array({id, value}));
     }
-    ok("device.write", {{"device", device_id}, {"changes", std::move(list)}});
+    written = ok("device.write", {{"device", device_id}, {"changes", std::move(list)}}).value("settings_sequence", written);
   }
 
   // Read from the device.
@@ -267,6 +267,7 @@ protected:
   rfbench::test_support::DataDirectory data; // before the manager, which reads it
   std::unique_ptr<DeviceManager> manager;
   ClientId client;
+  std::uint64_t written = 0; // the settings sequence of the last write()
   std::vector<nlohmann::json> events;
   std::optional<device::Frame> frame;
   int next_id = 0;

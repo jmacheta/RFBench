@@ -123,6 +123,7 @@ protected:
     client = hello();
     device = open_device(client, address);
     ASSERT_FALSE(device.empty());
+    written = 0;
     watch(client, device);
   }
 
@@ -138,9 +139,9 @@ protected:
     EXPECT_TRUE(answer.contains("result")) << answer.dump();
     // one frame of before the answer may still wait, and it could carry the same measurement
     EXPECT_TRUE(wait_frame_header(*manager, client, [](nlohmann::json const &) { return true; }).has_value());
-    auto const header = wait_frame_header(*manager, client, [&id](nlohmann::json const &head) {
-      return head.contains("measure") && head["measure"].contains("measurement") && head["measure"]["measurement"]["id"] == id &&
-             head["measure"]["traces"][0].value("count", 0) >= 10;
+    auto const header = wait_frame_header(*manager, client, [&](nlohmann::json const &head) {
+      return head["settings_sequence"] >= written && head.contains("measure") && head["measure"].contains("measurement") &&
+             head["measure"]["measurement"]["id"] == id && head["measure"]["traces"][0].value("count", 0) >= 10;
     });
     EXPECT_TRUE(header.has_value()) << id;
     seen.insert(id);
