@@ -35,6 +35,10 @@ constexpr long read_timeout_us = 50000;
 // The CF32 path is normalised to 1.0 and the CS16 path divides by the module's full scale, so one threshold covers both.
 constexpr float clip_threshold = 0.99F;
 
+std::chrono::system_clock::duration system_duration(double seconds) {
+  return std::chrono::duration_cast<std::chrono::system_clock::duration>(std::chrono::duration<double>(seconds));
+}
+
 bool block_clips(std::span<std::complex<float> const> samples) {
   return std::ranges::any_of(
       samples, [](auto const &sample) { return std::abs(sample.real()) >= clip_threshold || std::abs(sample.imag()) >= clip_threshold; });
@@ -158,6 +162,7 @@ Frame SoapyDevice::make_block_trace_frame(bool gap) {
         .add(bins_of(samples, frequency), center_hz - (span_hz / 2), center_hz + (span_hz / 2));
   }
   Frame frame = make_trace_frame(traces, "Hz", std::nullopt);
+  frame.time_start = frame.time - system_duration(static_cast<double>(read_block) / sample_rate);
   frame.gap = gap;
   frame.overload = block_clipped;
   return frame;
@@ -189,7 +194,7 @@ void SoapyDevice::accumulate_zero_span(Sink &sink, bool gap) {
     power.clear();
   }
   Frame frame = make_trace_frame(traces, "s", std::nullopt);
-  frame.time_start = frame.time - std::chrono::duration_cast<std::chrono::system_clock::duration>(std::chrono::duration<double>(sweep_time_s));
+  frame.time_start = frame.time - system_duration(sweep_time_s);
   frame.gap = zero_span_gap;
   frame.overload = zero_span_clipped;
   sink.frame(std::move(frame));
@@ -200,6 +205,7 @@ void SoapyDevice::accumulate_zero_span(Sink &sink, bool gap) {
 // Drops the blocks that still carry the previous LO. `dropped`: a stop ended the read.
 Result<std::size_t> SoapyDevice::read_step_block(Sink &sink, bool &dropped) {
   std::size_t filled = 0;
+  long long expected_ns = 0; // of the next read
   auto progressed = std::chrono::steady_clock::now();
   while(filled < read_block) {
     StopReason const read_stop = sink.stop_requested();
@@ -235,6 +241,12 @@ Result<std::size_t> SoapyDevice::read_step_block(Sink &sink, bool &dropped) {
     if(stale_samples > 0) {
       stale_samples -= std::min(stale_samples, static_cast<std::size_t>(read.result));
       filled = 0;
+      continue;
+    }
+    bool const jumped = filled > 0 && read.has_time() && static_cast<double>(read.time_ns - expected_ns) > 0.5e9 / sample_rate;
+    expected_ns = read.time_ns + std::llround(static_cast<double>(read.result) / sample_rate * 1e9);
+    if(jumped) {
+      filled = 0; // the driver says nothing of lost samples: the block starts again
       continue;
     }
     filled += static_cast<std::size_t>(read.result);
@@ -384,6 +396,7 @@ Result<void> SoapyDevice::acquire_stepped(Sink &sink) {
     std::vector<PointAccumulator> traces(stream_channels().size(), PointAccumulator{frequency_grid(), detector_of(detector)});
     bool dropped = false;
     step_clipped = false;
+    sweep_started = std::chrono::system_clock::now();
     auto shown = clock != nullptr ? clock->now() : std::chrono::steady_clock::now();
     for(std::size_t const step : iota(std::size_t{0}, plan.n_steps)) {
       auto const stepped = sweep_step(step, plan, sink, traces, dropped);
@@ -409,6 +422,7 @@ Result<void> SoapyDevice::acquire_stepped(Sink &sink) {
 // `until`: the sweep is under way and has come this far. The holds and averages count only whole sweeps.
 Frame SoapyDevice::make_stepped_trace_frame(std::span<PointAccumulator const> traces, std::optional<double> until) {
   Frame frame = make_trace_frame(traces, "Hz", until);
+  frame.time_start = sweep_started;
   frame.overload = step_clipped;
   return frame;
 }
@@ -463,7 +477,8 @@ bool SoapyDevice::accept_samples(StreamRead const &read) {
   double const read_s = sample_rate > 0 ? static_cast<double>(count) / sample_rate : 0;
   long long const half_sample_ns = sample_rate > 0 ? static_cast<long long>(0.5e9 / sample_rate) : 0;
   // A jump of more than half a sample means dropped samples; readStream never says so.
-  if(have_stream_time && read.has_time() && expected_time_ns > 0 && read.time_ns - expected_time_ns > half_sample_ns) {
+  bool const jumped = have_stream_time && read.has_time() && expected_time_ns > 0 && read.time_ns - expected_time_ns > half_sample_ns;
+  if(jumped) {
     gap_pending = true;
     iq_time_s += static_cast<double>(read.time_ns - expected_time_ns) / 1e9;
   }
@@ -473,12 +488,15 @@ bool SoapyDevice::accept_samples(StreamRead const &read) {
   } else {
     count_by_host_clock(read_s);
   }
-  if(read.has_time() && read.time_ns < stale_before_ns) {
+  if((read.has_time() && read.time_ns < stale_before_ns) || stale_samples > 0) {
+    stale_samples -= std::min(stale_samples, count);
+    iq_time_s += gap_pending ? read_s : 0; // a new run starts after them
     return false;
   }
   stale_before_ns = 0;
-  if(stale_samples > 0) {
-    stale_samples -= std::min(stale_samples, count);
+  if(jumped && block_fill > 0) { // no block holds the jump
+    iq_time_s += (static_cast<double>(block_fill) / sample_rate) + read_s;
+    block_fill = 0;
     return false;
   }
   block_fill += count;

@@ -31,9 +31,10 @@ constexpr long soapysdr_underflow = -7;
 // ponytail: underruns are estimated from the host clock where the driver reports none; a shorter gap is within the jitter of
 // the writes and the samples the driver holds.
 constexpr auto underrun_slack = std::chrono::milliseconds(10);
-// The device's own rounding stays below it: the LMS7002M's PAD has steps of 2 dB, and its IAMP cannot go below -6 dB after
-// some TX filter calibrations.
+// The device's own rounding stays below it: the LMS7002M's PAD has steps of 2 dB.
 constexpr double gain_tolerance_db = 2.0;
+// After some TX filter calibrations the LMS7002M's IAMP goes no lower.
+constexpr double iamp_floor_db = -6.0;
 // Above the synthesizer steps of the AD9363 (a few Hz) and the LMS7002M (under 30 Hz).
 constexpr double lo_tolerance_hz = 1e3;
 
@@ -112,6 +113,7 @@ double Modulation::reach_hz() const {
 void WaveformSource::set(Modulation const &wanted, double sample_rate) {
   modulation = wanted;
   carrier_step = phase_step(wanted.offset_hz, sample_rate);
+  deviation_step = wanted.deviation_hz / sample_rate * phase_turn;
   modulator_step = phase_step(wanted.waveform == Waveform::two_tone ? wanted.spacing_hz / 2 : wanted.rate_hz, sample_rate);
 }
 
@@ -156,10 +158,6 @@ void WaveformSource::fill(std::span<std::complex<float>> block) {
   }
   auto const amplitude = static_cast<float>(modulation.amplitude);
   auto const depth = static_cast<float>(modulation.depth);
-  // in turns of the phase
-  double const index = modulation.waveform == Waveform::fm && modulation.rate_hz > 0
-                           ? modulation.deviation_hz / modulation.rate_hz / (2 * std::numbers::pi) * phase_turn
-                           : 0;
   for(std::complex<float> &sample : block) {
     switch(modulation.waveform) {
     case Waveform::cw:
@@ -168,11 +166,10 @@ void WaveformSource::fill(std::span<std::complex<float>> block) {
     case Waveform::am: // the amplitude is the envelope's peak
       sample = amplitude * (1 + (depth * phasor(modulator).real())) / (1 + depth) * phasor(carrier);
       break;
-    case Waveform::fm: {
-      auto const swing = static_cast<std::int64_t>(index * static_cast<double>(phasor(modulator).imag()));
-      sample = amplitude * phasor(carrier + static_cast<std::uint32_t>(swing));
+    case Waveform::fm: // the frequency swings, so that a high index makes no phase steps
+      sample = amplitude * phasor(carrier);
+      carrier += static_cast<std::uint32_t>(static_cast<std::int64_t>(deviation_step * static_cast<double>(phasor(modulator).real())));
       break;
-    }
     case Waveform::two_tone: // e(c+m) + e(c-m), the amplitude being the peak of the sum
       sample = amplitude * phasor(modulator).real() * phasor(carrier);
       break;
@@ -631,7 +628,8 @@ Result<void> Generator::set_gain(std::size_t element) {
     return set;
   }
   double const back = sdr.get_gain(soapysdr_tx, channel, elements[element]);
-  if(!(back <= std::max(wanted, 0.0) + gain_tolerance_db)) {
+  double const reachable = elements[element] == "IAMP" ? std::max(wanted, iamp_floor_db) : wanted;
+  if(!(back <= reachable + gain_tolerance_db)) {
     return std::unexpected{Error{.code = Code::device_error,
                                  .message = "soapy: the TX gain " + elements[element] + " reads " + std::to_string(back) + " dB after " +
                                             std::to_string(wanted) + " dB was set",
