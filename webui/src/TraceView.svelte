@@ -158,7 +158,7 @@
           return [];
         }
         const ends = readout.left !== undefined && readout.right !== undefined ? { left: plotX(readout.left, data.xUnit), right: plotX(readout.right, data.xUnit) } : {};
-        return [{ id: readout.id, x: plotX(readout.x, data.xUnit), y, noise: readout.noise, unit: readout.unit, ...ends }];
+        return [{ id: readout.id, x: plotX(readout.x, data.xUnit), y, noise: readout.noise, noise_unit: readout.noise_unit, ...ends }];
       });
 
     const memoryDrawn = (readout: Readout, setting: MarkerSetting | undefined): boolean =>

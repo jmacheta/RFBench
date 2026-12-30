@@ -561,7 +561,7 @@
       ctx.fill();
       ctx.fillText(marker.id, cx, cy - 7 * ratio - 1.6 * size);
       if (marker.noise !== undefined) {
-        ctx.fillText(levelText(marker.noise, `${marker.unit ?? ""}/Hz`), cx, cy + 12 * ratio);
+        ctx.fillText(levelText(marker.noise, marker.noise_unit ?? ""), cx, cy + 12 * ratio);
       }
     }
     ctx.restore();

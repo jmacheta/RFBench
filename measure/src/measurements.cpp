@@ -122,7 +122,12 @@ std::optional<std::size_t> search_at(Prepared const &prepared, double expected, 
     if(std::abs(frequency - expected) > window || gap_at(prepared, point)) {
       continue;
     }
-    if(!best.has_value() || prepared.level[point] > prepared.level[best.value()]) {
+    // Of equal levels the nearest.
+    auto const better = [&](std::size_t other) {
+      return prepared.level[point] > prepared.level[other] ||
+             (prepared.level[point] == prepared.level[other] && std::abs(frequency - expected) < std::abs(prepared.x[other] - expected));
+    };
+    if(!best.has_value() || better(best.value())) {
       best = point;
     }
   }
@@ -926,7 +931,7 @@ void finish(MeasurementResult &out, std::string const &channel_unit, std::string
     } else if(row.unit == "x") {
       row.unit = x_unit;
     } else if(row.unit == "density") {
-      row.unit = channel_unit + "/Hz";
+      row.unit = density_unit(channel_unit);
     }
     if(row.x.has_value() && row.x_unit.empty()) {
       row.x_unit = x_unit;

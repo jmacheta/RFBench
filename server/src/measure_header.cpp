@@ -212,6 +212,9 @@ nlohmann::json readout_json(measure::Readout const &readout) {
       out[key] = field->value();
     }
   }
+  if(readout.noise.has_value()) {
+    out["noise_unit"] = readout.noise_unit;
+  }
   if(readout.left.has_value() && readout.right.has_value()) {
     out["bandwidth"] = readout.right.value() - readout.left.value();
   }

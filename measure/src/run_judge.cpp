@@ -53,7 +53,11 @@ public:
   [[nodiscard]] double at(std::size_t point) const {
     double const read = trace.level[point];
     if(mean) {
-      return read - mean->at(point) < tone_db ? read + (10 * std::log10(per / rbw)) : read;
+      // The mean is over the part of the window inside the trace.
+      double const at_x = trace.x[point];
+      double const inside = std::min(at_x + mean->half, trace.x_max) - std::max(at_x - mean->half, trace.x_min);
+      double const around = mean->at(point) + (10 * std::log10(2 * mean->half / inside));
+      return read - around < tone_db ? read + (10 * std::log10(per / rbw)) : read;
     }
     if(!power) {
       return read;
@@ -120,7 +124,9 @@ void Hold::add(std::vector<double> const &levels, std::string_view trace_mode) {
   for(std::size_t point = 0; point < held.size(); ++point) {
     if(trace_mode == "max_hold") {
       held[point] = std::fmax(held[point], levels[point]);
-    } else {
+    } else if(std::isnan(held[point])) {
+      held[point] = levels[point];
+    } else if(!std::isnan(levels[point])) {
       double const mean =
           to_power(held[point], Scale::db) + ((to_power(levels[point], Scale::db) - to_power(held[point], Scale::db)) / static_cast<double>(count));
       held[point] = from_power(mean, Scale::db);

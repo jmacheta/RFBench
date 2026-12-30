@@ -21,6 +21,7 @@
 
 #include "rfbench/device/helpers.hpp"
 #include "rfbench/measure/measure.hpp"
+#include "rfbench/measure/run.hpp"
 #include "rfbench/test_support/latency.hpp"
 
 namespace {
@@ -5809,4 +5810,56 @@ TEST(Measure, AtAStepOfALimitTheStricterSideCounts) {
   ASSERT_TRUE(result.has_value() && result->limits.has_value());
   EXPECT_NEAR(result->limits->lines[0].worst_margin.value_or(0), -14.0, 1e-5);
   EXPECT_NEAR(result->limits->lines[1].worst_margin.value_or(0), -10.0, 1e-5);
+}
+
+TEST(Measure, ADensityOfATraceInWattsOrVoltsIsADecibelUnit) {
+  for(auto const &[unit, density] : {std::pair{"W", "dBW/Hz"}, std::pair{"V", "dBV/Hz"}, std::pair{"dBm", "dBm/Hz"}}) {
+    Processor processor{measured_settings(spec_of("channel_power", R"({"start":0,"stop":1})"))};
+    auto const result = processor.process(frame({1e-3F, 1e-3F}, unit, 1, 0, 1, {{"rbw", 1.0}}), schema(), 1);
+    ASSERT_TRUE(result.has_value() && result->measurement.has_value());
+    EXPECT_EQ(row(*result->measurement, "density").unit, density);
+  }
+}
+
+TEST(Measure, AHarmonicInNoiseOfOneLevelIsReadAtItsOwnFrequency) {
+  // 10 Hz points, the fundamental at 200 Hz: H3 is searched 15 Hz around 600 Hz, where every point reads -100 dBm.
+  std::vector<float> levels(101, -100.0F);
+  levels[20] = -50.0F;
+  auto const result = measurement_of(frame(levels, "dBm", 1, 0, 1000, {{"rbw", 10.0}}), spec_of("harmonics", R"({"count":3})"));
+  EXPECT_NEAR(row(result, "h3").x.value_or(0), 600.0, 1e-9);
+}
+
+TEST(Measure, ASweepUnderWayAndANewLineLeaveNoStateOnTheLimitLines) {
+  Settings settings = mode(TraceMode::clear_write);
+  settings.limits = {{.id = "l1", .name = "top", .unit = "dBm", .points = {{0, -10}, {10, -10}}}};
+  Processor processor{settings};
+  auto const state_of = [&processor](std::shared_ptr<Frame const> const &input) {
+    return processor.process(input, schema(), 1).value().limits.value().lines[0].segments[0].state;
+  };
+  EXPECT_EQ(state_of(frame({-9, -9}, "dBm", 1, 0, 10)), rfbench::measure::LineState::fail);
+  auto partial = std::make_shared<Frame>(*frame({-40, -40}, "dBm", 2, 0, 10));
+  partial->swept = 1;
+  EXPECT_EQ(state_of(partial), rfbench::measure::LineState::pass);
+  // 0.5 dB under the line: within the hysteresis of the failing sweep.
+  EXPECT_EQ(state_of(frame({-10.5F, -10.5F}, "dBm", 3, 0, 10)), rfbench::measure::LineState::fail);
+  settings.limits[0].points = {{0, -10.25}, {10, -10.25}};
+  processor.configure(settings);
+  EXPECT_EQ(state_of(frame({-10.5F, -10.5F}, "dBm", 4, 0, 10)), rfbench::measure::LineState::close);
+}
+
+TEST(Measure, APointWithoutAValueStaysInNoAverageAndNoHold) {
+  float const gap = std::numeric_limits<float>::quiet_NaN();
+  for(auto const trace_mode : {TraceMode::average, TraceMode::max_hold, TraceMode::min_hold}) {
+    Processor processor{mode(trace_mode, 10)};
+    static_cast<void>(processor.process(frame({gap, -20}, "dBm", 1), schema(), 1));
+    static_cast<void>(processor.process(frame({-30, gap}, "dBm", 2), schema(), 1));
+    auto const values = values_of(processor.process(frame({-30, -20}, "dBm", 3), schema(), 1).value());
+    EXPECT_NEAR(values[0], -30.0F, 1e-4);
+    EXPECT_NEAR(values[1], -20.0F, 1e-4);
+  }
+  rfbench::measure::Hold held;
+  held.add({std::numeric_limits<double>::quiet_NaN(), -20}, "average");
+  held.add({-30, std::numeric_limits<double>::quiet_NaN()}, "average");
+  EXPECT_NEAR(held.levels()[0], -30.0, 1e-9);
+  EXPECT_NEAR(held.levels()[1], -20.0, 1e-9);
 }
