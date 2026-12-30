@@ -528,4 +528,12 @@ TEST_F(Esr, AReceiverSettingWrittenDuringAScanWithoutRangesStartsItAgain) {
   EXPECT_EQ(watch("scan").provenance.empty(), false);
 }
 
+TEST_F(Esr, AWindowTurnedAtThePanelIsNotPutOnTheOldAxis) {
+  instrument->mode = "SAN";
+  open();
+  instrument->analyzer["FREQ:STAR"] = "1000000000";
+  auto const frame = measure("spectrum");
+  EXPECT_EQ(std::get<Grid>(frame.x.points).start, 1e9);
+}
+
 } // namespace

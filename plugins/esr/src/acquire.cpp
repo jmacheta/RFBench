@@ -160,7 +160,9 @@ Result<void> EsrDevice::step_measurement(Sink &sink, Pending const measurement) 
     if(!frame.has_value()) {
       return std::unexpected(frame.error());
     }
-    sink.frame(*std::move(frame));
+    if(frame->has_value()) {
+      sink.frame(**std::move(frame));
+    }
     return {};
   }
   double const elapsed_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - measurement.start).count();
@@ -204,12 +206,30 @@ Frame EsrDevice::frame_of(std::string_view stream_id, WallTime start) const {
   return frame;
 }
 
-Result<Frame> EsrDevice::measured_frame(Pending const &measurement) {
-  auto const status = ask("STAT:QUES?;:STAT:QUES:POW?");
+/** FREQ:STAR and FREQ:STOP as held; nothing for a scan of ranges. */
+std::optional<std::pair<double, double>> EsrDevice::held_window() const {
+  if(receiving()) {
+    return ranges_in_use || ranges.empty() ? std::nullopt : std::optional{std::pair{ranges.front().start_hz, ranges.front().stop_hz}};
+  }
+  if(!held.contains("sweep.start") || !held.contains("sweep.stop")) {
+    return std::nullopt;
+  }
+  return std::pair{held_number("sweep.start", 0), held_number("sweep.stop", 0)};
+}
+
+/** Nothing when the window was turned at the panel: the trace is not of the held axis. */
+Result<std::optional<Frame>> EsrDevice::measured_frame(Pending const &measurement) {
+  auto const window = held_window();
+  auto const status = ask(window.has_value() ? "STAT:QUES?;:STAT:QUES:POW?;:FREQ:STAR?;:FREQ:STOP?" : "STAT:QUES?;:STAT:QUES:POW?");
   if(!status.has_value()) {
     return std::unexpected(status.error());
   }
   auto const registers = split(*status, ';');
+  if(window.has_value() && (registers.size() != 4 || parse_number(registers[2]) != window->first || parse_number(registers[3]) != window->second)) {
+    look_due = true;
+    armed = armed || measurement.single;
+    return std::nullopt;
+  }
   auto const bits = [&registers](std::size_t which) {
     constexpr double all_bits = 0xFFFF;
     return static_cast<unsigned>(std::clamp(which < registers.size() ? parse_number(registers[which]).value_or(0) : 0.0, 0.0, all_bits));

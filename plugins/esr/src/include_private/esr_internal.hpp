@@ -161,7 +161,8 @@ private:
   void release();
   [[nodiscard]] double expected_seconds() const;
   [[nodiscard]] device::Frame frame_of(std::string_view stream, WallTime start) const;
-  device::Result<device::Frame> measured_frame(Pending const &measurement);
+  [[nodiscard]] std::optional<std::pair<double, double>> held_window() const;
+  device::Result<std::optional<device::Frame>> measured_frame(Pending const &measurement);
   device::Result<std::vector<double>> scan_axis(std::size_t points);
   device::Result<void> read_level_frame(device::Sink &sink);
 
