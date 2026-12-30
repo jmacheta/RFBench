@@ -20,7 +20,6 @@ namespace {
 
 constexpr std::string_view spacing_warning = "point spacing above RBW / 2";
 constexpr std::string_view window_warning = "out of window";
-// The vertex of the parabola through three points lies at middle − (left − right) · offset / 4.
 
 struct Trace {
   device::Channel const *channel = nullptr;
@@ -299,7 +298,8 @@ std::vector<Readout> evaluate_markers(device::Frame const &frame, device::Schema
   std::vector<std::vector<double>> unwraps(frame.channels.size());
   std::vector<std::vector<double>> delays(frame.channels.size());
   auto const *const normalised = device::find_value(frame.provenance, "reference_ohm");
-  double const reference_ohm = normalised == nullptr ? device_ohm : device::as_number(*normalised).value_or(device_ohm);
+  double const stated = normalised == nullptr ? device_ohm : device::as_number(*normalised).value_or(device_ohm);
+  double const reference_ohm = stated > 0 ? stated : device_ohm;
   readouts.reserve(markers.size());
   placed.reserve(markers.size());
   // The point spacing compares to the RBW only on a frequency axis.

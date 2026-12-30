@@ -3362,6 +3362,18 @@ TEST(Measure, AFormatOfAGammaIsTheTextbookValue) {
   EXPECT_DOUBLE_EQ(rfbench::measure::point_formats({0, 0}, 50, 1.2e-9).delay, 1.2e-9);
 }
 
+TEST(Measure, AReferenceImpedanceOfZeroInAFrameCountsAsNone) {
+  auto input = *complex_frame({{0, 0.5F}, {0, 0.5F}});
+  input.provenance.emplace_back("reference_ohm", rfbench::device::Value{0.0});
+  auto spec = marker("m1", MarkerKind::x);
+  spec.x = 1;
+  std::vector<MarkerSpec> const specs{spec};
+  auto const readouts = rfbench::measure::evaluate_markers(input, {}, specs, places_of(specs, input, TraceMode::clear_write), 0);
+  ASSERT_EQ(readouts.size(), 1U);
+  ASSERT_TRUE(readouts[0].formats.has_value());
+  EXPECT_NEAR(readouts[0].formats->z_r, 30.0, 1e-3);
+}
+
 TEST(Measure, AComplexReadoutCarriesTheFormatsOfItsPoint) {
   // Γ = 0.5j: log mag −6.02 dB, SWR 3, Z 30 + j40 Ω; the constant phase has a delay of 0 s.
   auto const input = complex_frame({{0, 0.5F}, {0, 0.5F}});
