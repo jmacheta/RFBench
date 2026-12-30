@@ -287,6 +287,14 @@ TEST(LibreCal, ALibreCalAcquireReportsAStandardSwitchedAtTheFrontPanel) {
   EXPECT_EQ(session.sink.changes[0][3].first, "ports.standard");
 }
 
+TEST(LibreCal, ALibreCalPollThatFailsMidwayStillTellsWhatItTook) {
+  Session session{scripted({{":PORT? 1", "OPEN"}, {":PORT? 2", "NONE"}, {":PORT? 3", "NONE"}, {":PORT? 4", "NONE"}, {":TEMP?", "cold"}})};
+  ASSERT_NE(session.device, nullptr) << session.error;
+  EXPECT_FALSE(session.device->acquire(session.sink).has_value());
+  ASSERT_EQ(session.sink.changes.size(), 1U);
+  EXPECT_EQ(session.sink.changes[0].front().first, "port[1].standard");
+}
+
 TEST(LibreCal, ALibreCalAcquireAskedToStopSendsNothing) {
   Session session{scripted({})};
   ASSERT_NE(session.device, nullptr) << session.error;

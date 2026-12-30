@@ -401,34 +401,38 @@ Result<Values> LibreCalDevice::run(Id const &action, Values const & /*arguments*
 
 // The front buttons switch standards and the temperature moves. There are no frames.
 Result<void> LibreCalDevice::acquire(Sink &sink) {
-  Values changed;
-  Value const all_before = value_of(Id{all_ports});
+  std::vector<Id> polled;
   for(Parameter const &entry : current_schema.parameters) {
+    if(entry.type != Type::table && entry.id != "coefficients.set" && entry.id != all_ports) {
+      polled.push_back(entry.id);
+    }
+  }
+  auto const held = [&] {
+    Values values;
+    for(Id const &id : polled) {
+      values.emplace_back(id, value_of(id));
+    }
+    values.emplace_back(all_ports, value_of(Id{all_ports}));
+    return values;
+  };
+  Values const before = held();
+  Result<void> ended;
+  for(Id const &id : polled) {
     if(sink.stop_requested() != StopReason::none) {
       break;
     }
-    if(entry.type == Type::table || entry.id == "coefficients.set" || entry.id == all_ports) {
-      continue;
-    }
-    Value const before = value_of(entry.id);
-    if(auto const ok = refresh(entry.id, sink); !ok.has_value()) {
-      if(ok.error().code == Code::cancelled) {
-        break;
+    if(auto const ok = refresh(id, sink); !ok.has_value()) {
+      if(ok.error().code != Code::cancelled) {
+        ended = ok;
       }
-      return std::unexpected(ok.error());
-    }
-    Value const now = value_of(entry.id);
-    if(!same_value(before, now)) {
-      changed.emplace_back(entry.id, now);
+      break;
     }
   }
-  if(Value const now = value_of(Id{all_ports}); !same_value(all_before, now)) {
-    changed.emplace_back(Id{all_ports}, now);
-  }
-  if(!changed.empty()) {
+  // What was read before a failure is told: the next poll compares with it.
+  if(Values changed = changed_since(before, held()); !changed.empty()) {
     sink.changed(std::move(changed), 1);
   }
-  return {};
+  return ended;
 }
 
 } // namespace rfbench::plugins::librecal
