@@ -1,8 +1,5 @@
 /** One session a device for the page, so a device is watched once however many panels show it. */
 
-
-
-
 import { tick } from "svelte";
 import { downloadBlob, base64Blob } from "./download";
 import { levelOffset, levelView, type LevelPoint, type LevelState } from "./level";

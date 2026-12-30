@@ -12,7 +12,7 @@
     tuneParameter,
     type LevelSummary,
   } from "./lib/level";
-    import { displayName } from "./lib/name";
+  import { displayName } from "./lib/name";
   import type { DeviceSession, SessionPool } from "./lib/session.svelte";
 
   let { session }: { session: DeviceSession } = $props();

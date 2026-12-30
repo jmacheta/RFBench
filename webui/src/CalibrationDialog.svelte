@@ -3,7 +3,7 @@
   import { assignmentProblem, detectedPorts, deviationLines, isModule, moduleOf, requestPorts, temperatureText } from "./lib/calibration";
   import { downloadBlob, base64Blob, encodeFile } from "./lib/download";
   import { parseQuantity, errorMessage, formatQuantity } from "./lib/format";
-    import { displayName } from "./lib/name";
+  import { displayName } from "./lib/name";
   import type { DeviceSession, SessionPool } from "./lib/session.svelte";
   import type { JsonValue } from "./lib/panel";
   import ManualCalibration from "./ManualCalibration.svelte";

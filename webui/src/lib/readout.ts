@@ -1,6 +1,5 @@
 /** What the plot's corner and provenance line say. */
 
-
 import type { CornerForm } from "./vna";
 import { formatParts, formatSI, formatValue, levelNumber, levelText, numberText, readoutParts, readoutText, clockText } from "./format";
 import type { SchemaJson } from "./panel";
