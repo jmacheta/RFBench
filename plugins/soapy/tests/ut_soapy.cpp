@@ -3684,6 +3684,17 @@ TEST_F(Soapy, ALimeHoldsARateThatTunesBelow30MHz) {
   EXPECT_DOUBLE_EQ(fake::fake().sample_rate, 1e6);
 }
 
+TEST_F(Generator, ALimeOutputBringsTheRateThatTunesBelow30MHz) {
+  open("lime");
+  (void)written({{Id{"sweep.center"}, Value{100e6}}, {Id{"sweep.span"}, Value{100e3}}});
+  EXPECT_LT(fake::fake().sample_rate, 2e6);
+  ASSERT_EQ(output(true).outcome, Outcome::applied);
+  EXPECT_DOUBLE_EQ(fake::fake().sample_rate, 2e6);
+  EXPECT_DOUBLE_EQ(fake::fake().tx_sample_rate, 2e6);
+  ASSERT_EQ(output(false).outcome, Outcome::applied);
+  EXPECT_LT(fake::fake().sample_rate, 2e6);
+}
+
 // LimeSuite tunes the receive filter for the TIA gain in force and keeps it there when the gain changes.
 TEST_F(Soapy, ALimeTunesItsReceiveFilterWithTheTiaAtItsTop) {
   fake::fake().frequency_range = { {100e3, 3.8e9, 0} };

@@ -229,8 +229,8 @@ WriteResult SoapyDevice::write_generator(std::size_t index, Id const &id, Value 
     return result;
   }
   state.output_on_entry.reset();
-  // The receiver gets back the rate the output held down.
-  state.rbw_touched = state.rbw_touched || (driver_key == "PlutoSDR" && generator->is_on() && !generator->is_tracking());
+  // The receiver gets back the rate it has without the output.
+  state.rbw_touched = state.rbw_touched || (generator->is_on() && !generator->is_tracking());
   if(auto const stopped = generator->off(); !stopped.has_value()) {
     result.outcome = Outcome::rejected;
     result.message = stopped.error().message;
@@ -251,8 +251,7 @@ void SoapyDevice::switch_output_on(WriteState &state, std::vector<WriteResult> &
   if(!generator->is_on()) {
     switching_on = true;
     auto const derived = derive_window(center_hz, span_hz, rbw_target_hz);
-    if(rate_limited_by_output() && derived.has_value() &&
-       (derived->rate != sample_rate || derived->stepped != stepped || derived->fft_size != fft_size)) {
+    if(derived.has_value() && (std::abs(derived->rate - sample_rate) > 1 || derived->stepped != stepped || derived->fft_size != fft_size)) {
       done = derive_again(); // the window on a rate the transmitter holds
     } else if(stream == nullptr || !stream_active) {
       done = apply_stream_settings();

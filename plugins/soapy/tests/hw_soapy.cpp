@@ -1994,10 +1994,11 @@ TEST_F(LimeTransmit, TheSecondTransmitterSendsAndIsCalibrated) {
 
 // The chip's receiver takes the transmitter's synthesizer while both LOs are equal.
 TEST_F(LimeTransmit, TheReceiverKeepsItsLoWhileTheTransmitterMoves) {
+  switch_on(); // the rate, and the LO with it, is another one without the output
   window_at(900e6);
-  (void)trace();
   // only to the hertz does the chip take one synthesizer for both
   double const shared_lo = number("rf.frequency");
+  write_all({{Id{"generator.output"}, Value{false}}});
   window_at(600e6);
   (void)trace();
   switch_on({{Id{"generator.frequency"}, Value{shared_lo + 100e3}}});
