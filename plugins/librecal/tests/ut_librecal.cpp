@@ -225,6 +225,17 @@ TEST(LibreCal, ALibreCalSwitchUndoneByALaterEntryIsCoerced) {
   EXPECT_EQ(report->results[1].outcome, Outcome::applied);
 }
 
+TEST(LibreCal, ALibreCalPortWrittenTwiceAnswersEachEntry) {
+  Session session{scripted(
+      {{":PORT 1 OPEN", ""}, {":PORT 1 SHORT", ""}, {":PORT? 1", "SHORT"}, {":PORT? 2", "NONE"}, {":PORT? 3", "NONE"}, {":PORT? 4", "NONE"}})};
+  ASSERT_NE(session.device, nullptr) << session.error;
+  auto const report =
+      session.device->write({{"port[1].standard", Value{std::string{"open"}}}, {"port[1].standard", Value{std::string{"short"}}}}, session.sink);
+  ASSERT_TRUE(report.has_value()) << report.error().message;
+  EXPECT_EQ(report->results[0].outcome, Outcome::coerced);
+  EXPECT_EQ(report->results[1].outcome, Outcome::applied);
+}
+
 TEST(LibreCal, AllPortsSwitchTogether) {
   Session session{scripted({{":PORT 1 LOAD", ""},
                             {":PORT 2 LOAD", ""},

@@ -387,7 +387,7 @@ Result<WriteReport> LibreCalDevice::write(Values const &changes, Progress &progr
   for(auto const index : sent) {
     auto &result = report.results.at(index);
     Value const now = value_of(result.id);
-    auto const &requested = std::ranges::find(changes, result.id, &std::pair<Id, Value>::first)->second;
+    auto const &requested = changes.at(index).second; // the results stand in the order of the changes
     result.value = now;
     if(result.outcome == Outcome::applied && !same_value(now, requested)) {
       result.outcome = Outcome::coerced;
