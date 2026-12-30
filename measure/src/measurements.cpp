@@ -53,7 +53,7 @@ struct Band {
 };
 
 /** The power as the integral over the cells; the sum and the count of the points in the window for a density. */
-Band band_of(Prepared const &prepared, double edge_low, double edge_high) {
+Band band_of(Prepared const &prepared, double edge_low, double edge_high) RFBENCH_PRE(edge_low <= edge_high && prepared.noise_bandwidth > 0) {
   Band band;
   for(auto [position, frequency] : enumerate(prepared.x)) {
     if(frequency < edge_low || frequency > edge_high) {
@@ -767,10 +767,11 @@ void run_peak_table(MeasurementResult &out, MeasurementSpec const &spec, Measure
 namespace {
 
 /** With a warning where it is a guess or the points miss signals. */
-void set_noise_bandwidth(MeasurementResult &out, Prepared &prepared, double rbw, std::optional<double> enbw_ratio) {
+void set_noise_bandwidth(MeasurementResult &out, Prepared &prepared, double rbw, std::optional<double> enbw_ratio) RFBENCH_PRE(rbw > 0) {
   constexpr double rounding = 1.01; // a spacing of one RBW is fine, whatever the grid's rounding
-  prepared.noise_bandwidth = rbw * enbw_ratio.value_or(1.0);
-  if(!enbw_ratio.has_value()) {
+  bool const known = enbw_ratio.has_value() && *enbw_ratio > 0;
+  prepared.noise_bandwidth = rbw * (known ? *enbw_ratio : 1.0);
+  if(!known) {
     out.warnings.emplace_back("no ENBW ratio, using 1");
   }
   if((prepared.x_max - prepared.x_min) > rounding * rbw * static_cast<double>(prepared.x.size() - 1)) {
@@ -838,7 +839,7 @@ bool prepare(MeasurementResult &out, Method const &method, MeasurementSpec const
   }
   input.prov = provenance_inputs(frame, schema);
   input.prov.detector = detector_of(frame, schema, channel.id);
-  if(!input.prov.rbw.has_value()) {
+  if(!input.prov.rbw.has_value() || !(*input.prov.rbw > 0)) {
     out.warnings.emplace_back("no RBW in the provenance");
     return false;
   }

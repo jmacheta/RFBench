@@ -12,7 +12,7 @@ namespace {
 constexpr double gap_spacings = 1.5; // farther apart than that is a gap
 
 /** Every `factor` points as their maximum, at the x of that point. */
-void add_part(Trace &out, Trace const &trace, std::size_t first, std::size_t past, std::size_t factor) {
+void add_part(Trace &out, Trace const &trace, std::size_t first, std::size_t past, std::size_t factor) RFBENCH_PRE(factor > 0 && first < past) {
   for(std::size_t from = first; from < past; from += factor) {
     std::size_t best = from;
     for(std::size_t point = from + 1; point < std::min(from + factor, past); ++point) {

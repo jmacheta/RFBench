@@ -244,6 +244,7 @@ void Monitor::follow(Open &one, MonitorSweep const &sweep, std::vector<MonitorGr
 }
 
 std::vector<MonitorEvent> Monitor::add(MonitorSweep const &sweep) {
+  RFBENCH_ASSERT(sweep.level.size() == sweep.x.size() && sweep.limit.size() == sweep.x.size() && sweep.margin.size() == sweep.x.size());
   if(sweep.x.size() < 2) {
     return {};
   }

@@ -259,7 +259,8 @@ void add_piece(Art &art, Art const &before, LimitSegment piece) {
 }
 
 /** The limit's line over a window, with the worst margin of the points it holds there. */
-LimitSegment piece_of(Limit const &limit, Interval const &window, Anchor const &anchor, std::optional<double> margin) {
+LimitSegment piece_of(Limit const &limit, Interval const &window, Anchor const &anchor, std::optional<double> margin)
+    RFBENCH_PRE(window.from <= window.to) {
   double const near = limit_of(limit, distance_of(limit, window.from, anchor.centre, anchor.width), anchor.reference);
   double const far = limit_of(limit, distance_of(limit, window.to, anchor.centre, anchor.width), anchor.reference);
   return {.from = window.from, .to = window.to, .y = near, .y2 = far, .margin = margin};
@@ -550,6 +551,7 @@ void list_spurs(MeasurementResult &out, std::vector<Spur> const &spurs, std::siz
 } // namespace
 
 std::uint32_t harmonic_of(double frequency, double carrier, double tolerance) {
+  RFBENCH_ASSERT(tolerance >= 0);
   if(!(carrier > 0)) {
     return 0;
   }

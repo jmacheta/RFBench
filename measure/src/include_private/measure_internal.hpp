@@ -485,6 +485,7 @@ struct Integrated {
   std::vector<double> running; // the power below each edge
 
   Integrated(Prepared const &trace, Bandwidths widths)
+      RFBENCH_PRE(widths.noise > 0 && widths.integration >= 0 && trace.x.size() == trace.power.size())
       : prepared{&trace}, half{widths.integration / 2}, noise{widths.noise}, edges(trace.x.size() + 1, 0.0), running(trace.x.size() + 1, 0.0) {
     std::size_t const count = trace.x.size();
     if(count == 0) {
@@ -545,10 +546,11 @@ struct Integrated {
 };
 
 /** The points at which (100 - percent) / 2 of the power has passed from either end; nullopt: the trace holds none. */
-[[nodiscard]] std::pair<std::optional<double>, std::optional<double>> occupied_edges(Prepared const &prepared, double percent);
+[[nodiscard]] std::pair<std::optional<double>, std::optional<double>> occupied_edges(Prepared const &prepared, double percent)
+    RFBENCH_PRE(percent >= 0 && percent <= 100);
 
 /** Where the outermost points `down` dB under the peak cross that level; nullopt: the trace ends or has a gap there. */
-[[nodiscard]] std::pair<std::optional<double>, std::optional<double>> edges_below_peak(Prepared const &prepared, double down);
+[[nodiscard]] std::pair<std::optional<double>, std::optional<double>> edges_below_peak(Prepared const &prepared, double down) RFBENCH_PRE(down > 0);
 
 // A frame as a method reads it; `prepared` and `prov` are empty for the methods that read the channels themselves.
 struct MeasurementInput {

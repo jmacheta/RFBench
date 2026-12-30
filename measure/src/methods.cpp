@@ -590,6 +590,7 @@ Method const *method_of(std::string_view id) {
 }
 
 double Limit::level_at(double distance) const {
+  RFBENCH_ASSERT(!level_stop.has_value() || stop > start);
   if(!level_stop.has_value()) {
     return level;
   }

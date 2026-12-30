@@ -47,7 +47,8 @@ struct Kit {
  *         S11, S21, S12, S22 of a through
  */
 [[nodiscard]] Coefficient standard_coefficient(KitStandard const &standard, StandardKind kind, std::vector<double> const &frequencies)
-    RFBENCH_PRE(std::ranges::all_of(frequencies, [](double hertz) { return hertz >= 0; }));
+    RFBENCH_PRE(std::ranges::all_of(frequencies, [](double hertz) { return hertz >= 0; }))
+        RFBENCH_PRE(standard.measured.has_value() || (kind != StandardKind::line && standard.z0_ohm > 0));
 
 } // namespace rfbench::measure
 

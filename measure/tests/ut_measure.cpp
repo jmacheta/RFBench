@@ -5556,6 +5556,14 @@ std::shared_ptr<Frame const> mask_trace(std::vector<std::pair<std::size_t, float
 
 } // namespace
 
+TEST(Measure, AnRbwOfZeroIsNoRbwAndAnEnbwRatioOfZeroIsNone) {
+  auto const none = measurement_of(frame({-10, -20}, "dBm", 1, 0, 1, {{"rbw", 0.0}}), spec_of("channel_power", R"({"start":0,"stop":1})"));
+  EXPECT_EQ(none.warnings, std::vector<std::string>{"no RBW in the provenance"});
+  auto const ratio =
+      measurement_of(frame({-10, -20}, "dBm", 1, 0, 1, {{"rbw", 1.0}, {"enbw_ratio", 0.0}}), spec_of("channel_power", R"({"start":0,"stop":1})"));
+  EXPECT_EQ(ratio.warnings, std::vector<std::string>{"no ENBW ratio, using 1"});
+}
+
 TEST(Measure, PhaseNoiseReadsAKnownSlopeAndItsJitter) {
   auto const result = measurement_of(noisy_carrier(), spec_of("phase_noise", R"({"int_start":10000,"int_stop":100000})"));
   EXPECT_NEAR(row(result, "carrier").x.value_or(0), 1e9, 1e-3);

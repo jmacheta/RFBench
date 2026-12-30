@@ -39,7 +39,7 @@ public:
     double const slack = limit.limit.bandwidth ? 1 : bandwidth_slack;
     if(per > 0 && rbw > per * bandwidth_slack) {
       mean.emplace(trace, Bandwidths{.integration = around_rbws * rbw, .noise = around_rbws * rbw});
-    } else if(per > rules.noise_bandwidth * slack) {
+    } else if(rules.noise_bandwidth > 0 && per > rules.noise_bandwidth * slack) {
       power.emplace(trace, Bandwidths{.integration = per, .noise = rules.noise_bandwidth});
     }
     // A window as wide as the limit's own bandwidth stays inside the limit: one value.
@@ -135,7 +135,7 @@ void Hold::add(std::vector<double> const &levels, std::string_view trace_mode) {
 }
 
 Judged judge_trace(Trace const &trace, JudgeRules const &rules) {
-  RFBENCH_ASSERT(trace.x.size() == trace.level.size());
+  RFBENCH_ASSERT(trace.x.size() == trace.level.size()); // not a precondition: GCC 16 fails on one here
   std::size_t const count = trace.x.size();
   Judged out{.x = trace.x,
              .level = trace.level,
@@ -283,6 +283,9 @@ double peak_near(Trace const &trace, double at_x, double half) {
 }
 
 std::optional<double> window_power(Trace const &trace, Interval window, double noise_bandwidth) {
+  if(!(noise_bandwidth > 0)) {
+    return std::nullopt;
+  }
   if(trace.x.size() < 2) {
     return std::nullopt;
   }

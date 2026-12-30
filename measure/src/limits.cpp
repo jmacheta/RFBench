@@ -263,6 +263,7 @@ std::optional<LimitsReport> evaluate_limits(device::Frame const &frame, device::
     LimitResult result;
     result.id = line.id;
     result.name = line.name;
+    RFBENCH_ASSERT(line.points.size() >= 2);
     result.segments.resize(line.points.size() - 1);
     report.lines.push_back(std::move(result));
     LimitResult &out = report.lines.back();
