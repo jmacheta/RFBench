@@ -12,7 +12,7 @@ namespace {
 constexpr double gap_spacings = 1.5; // farther apart than that is a gap
 
 /** Every `factor` points as their maximum, at the x of that point. */
-void add_part(ResultTrace &out, Trace const &trace, std::size_t first, std::size_t past, std::size_t factor) {
+void add_part(Trace &out, Trace const &trace, std::size_t first, std::size_t past, std::size_t factor) {
   for(std::size_t from = first; from < past; from += factor) {
     std::size_t best = from;
     for(std::size_t point = from + 1; point < std::min(from + factor, past); ++point) {
@@ -35,7 +35,7 @@ struct Part {
 
 } // namespace
 
-ResultTrace result_trace(std::vector<Trace const *> const &traces) {
+Trace result_trace(std::vector<Trace const *> const &traces) {
   std::vector<Part> parts;
   std::vector<Interval> covered;
   for(Trace const *const trace : traces) {
@@ -66,7 +66,7 @@ ResultTrace result_trace(std::vector<Trace const *> const &traces) {
   // Room for the gap between two parts and for what each part rounds up.
   std::size_t const room = max_result_points - std::min(max_result_points / 2, 2 * parts.size());
   std::size_t const factor = std::max<std::size_t>(1, (total + room - 1) / room);
-  ResultTrace out;
+  Trace out;
   double spacing = 0;
   for(Part const &part : parts) {
     double const start = part.trace->x[part.first];

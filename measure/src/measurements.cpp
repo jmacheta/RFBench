@@ -70,7 +70,7 @@ Band band_of(Prepared const &prepared, double edge_low, double edge_high) {
 
 /** A part of a band has no power to compare. */
 bool covers(Prepared const &prepared, double edge_low, double edge_high) {
-  double const slack = (prepared.x_max - prepared.x_min) / static_cast<double>(std::max<std::size_t>(prepared.x.size() - 1, 1)) / 2;
+  double const slack = spacing_of(prepared) / 2;
   return edge_low >= prepared.x_min - slack && edge_high <= prepared.x_max + slack;
 }
 

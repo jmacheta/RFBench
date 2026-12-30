@@ -255,8 +255,7 @@ std::array<Complex, 3> reciprocal(OnePort const &first, OnePort const &second, T
   Complex const a22 = 1.0 + (second.source_match * b22);
   Complex const both = thru.raw_s21[index] * thru.raw_s12[index] / (first.tracking * second.tracking);
   Complex const determinant = (a11 * a22) - (first.source_match * second.source_match * both);
-  return {((b11 * a22) - (both * second.source_match)) / determinant,
-          both * (a22 - (b22 * second.source_match)) * (a11 - (b11 * first.source_match)) / (determinant * determinant),
+  return {((b11 * a22) - (both * second.source_match)) / determinant, both / (determinant * determinant),
           ((b22 * a11) - (both * first.source_match)) / determinant};
 }
 

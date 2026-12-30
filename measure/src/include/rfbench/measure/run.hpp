@@ -453,15 +453,11 @@ struct FinalLevel {
 /** Whether the occupied bandwidth fits what the step's `inside` names and `min_width`; nullopt: it asks neither. */
 [[nodiscard]] std::optional<bool> fits_inside(ProfileStep const &step, Interval occupied, RunInputs const &inputs);
 
-/** Points of the result trace, x ascending, NaN between parts that do not touch. */
-struct ResultTrace {
-  std::vector<double> x;
-  std::vector<double> level;
-};
 inline constexpr std::size_t max_result_points = 32768;
 
-/** The traces of all windows as one, at most `max_result_points`; where they overlap the earlier one stays. */
-[[nodiscard]] ResultTrace result_trace(std::vector<Trace const *> const &traces);
+/** The traces of all windows as one, x ascending, NaN between parts that do not touch, at most `max_result_points`; where they overlap the
+    earlier one stays. */
+[[nodiscard]] Trace result_trace(std::vector<Trace const *> const &traces);
 
 } // namespace rfbench::measure
 
