@@ -318,9 +318,6 @@ Result<void> RsaDevice::start_dpx() {
   if(auto const stopped = stop_run(); !stopped.has_value()) { // enabled, but the run failed
     return stopped;
   }
-  if(auto const stopped = stop_run(); !stopped.has_value()) {
-    return std::unexpected{stopped.error()};
-  }
   char const *function = "";
   if(int const status = configure_dpx(dpx, function); status != v::noError) {
     return std::unexpected{status_error(api, function, status)};
