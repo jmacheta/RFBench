@@ -316,24 +316,6 @@ TEST_F(Server, ATextMessageThatIsNoObjectIsRefusedWithANullId) {
   EXPECT_TRUE(answer->text["id"].is_null());
 }
 
-TEST_F(Server, ARunOnAnUnknownDeviceIsRefused) {
-  ClientId const client = hello();
-  manager->request(client, request(4, "device.run", {{"device", "d99"}, {"action", "any"}}));
-  auto const missing = wait_answer(*manager, client, 4);
-  ASSERT_TRUE(missing.has_value());
-  ASSERT_TRUE(missing->contains("error")) << missing->dump();
-  EXPECT_EQ((*missing)["error"]["code"], "no_such_device");
-}
-
-TEST_F(Server, AWriteToAnUnknownDeviceIsRefusedWithNoSuchDevice) {
-  ClientId const client = hello();
-  manager->request(client, request(3, "device.write", {{"device", "d99"}, {"changes", nlohmann::json::array()}}));
-  auto const answer = wait_answer(*manager, client, 3);
-  ASSERT_TRUE(answer.has_value());
-  ASSERT_TRUE(answer->contains("error")) << answer->dump();
-  EXPECT_EQ((*answer)["error"]["code"], "no_such_device");
-}
-
 TEST_F(Server, HelloWithAnUnsupportedProtocolIsRefused) {
   ClientId const client = manager->connect();
   std::vector<nlohmann::json> const params{nlohmann::json{{"protocol", 1}}, nlohmann::json{{"protocol", "2"}},
@@ -393,16 +375,22 @@ TEST_F(Server, DeviceOpenRefusesAMissingBadOrUnknownAddress) {
 
 TEST_F(Server, EveryDeviceMethodOnAnUnknownDeviceIsRefusedWithNoSuchDevice) {
   ClientId const client = hello();
-  // write, run and measure.set have their own tests.
-  int id = 1;
-  for(char const *const method : {"device.close", "device.watch", "device.unwatch", "device.read"}) {
-    manager->request(client, request(++id, method, {{"device", "d99"}}));
-    auto const answer = wait_answer(*manager, client, id);
-    ASSERT_TRUE(answer.has_value());
-    ASSERT_TRUE(answer->contains("error")) << method;
-    EXPECT_EQ((*answer)["error"]["code"], "no_such_device") << method;
-    EXPECT_EQ((*answer)["error"]["message"], "there is no device d99") << method;
+  std::set<std::string> const names_none{
+      "hello",           "devices.discover",     "devices.list",         "device.open",           "operation.cancel",
+      "monitor.logs",    "monitor.delete",       "recordings.list",      "recordings.delete",     "run.profiles",
+      "measure.methods", "calibration.kit.list", "calibration.kit.save", "calibration.kit.delete"};
+  int asked = 0;
+  for(std::string const &method : DeviceManager::methods()) {
+    if(names_none.contains(method)) {
+      continue;
+    }
+    ++asked;
+    auto const answer = call(method, {{"device", "d99"}, {"stream", "spectrum"}, {"changes", nlohmann::json::array()}, {"action", "any"}}, client);
+    ASSERT_TRUE(answer.contains("error")) << method << answer.dump();
+    EXPECT_EQ(answer["error"]["code"], "no_such_device") << method;
+    EXPECT_EQ(answer["error"]["message"], "there is no device d99") << method;
   }
+  EXPECT_GT(asked, 20);
 }
 
 TEST_F(Server, DeviceWatchRefusesBadStreams) {
@@ -546,20 +534,6 @@ TEST_F(Server, OperationCancelRefusesAMissingOrUnknownOperation) {
     ASSERT_TRUE(answer->contains("error")) << params.dump();
     EXPECT_EQ((*answer)["error"]["code"], "bad_request") << params.dump();
     EXPECT_EQ((*answer)["error"]["message"], message) << params.dump();
-  }
-}
-
-TEST_F(Server, EveryMeasureMethodOnAnUnknownDeviceIsRefusedWithNoSuchDevice) {
-  ClientId const client = hello();
-  // measure.set: see MeasureSetRefusesSettingsThatBreakARule.
-  int id = 1;
-  for(char const *const method : {"measure.reset", "measure.store", "measure.clear", "measure.save", "measure.load"}) {
-    manager->request(client, request(++id, method, {{"device", "d99"}, {"stream", "spectrum"}}));
-    auto const answer = wait_answer(*manager, client, id);
-    ASSERT_TRUE(answer.has_value());
-    ASSERT_TRUE(answer->contains("error")) << method;
-    EXPECT_EQ((*answer)["error"]["code"], "no_such_device") << method;
-    EXPECT_EQ((*answer)["error"]["message"], "there is no device d99") << method;
   }
 }
 

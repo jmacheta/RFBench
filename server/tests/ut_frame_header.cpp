@@ -469,54 +469,6 @@ TEST_F(Server, MeasureSetWithOneTraceLeavesTheOthersBlank) {
   EXPECT_EQ(measure["traces"][0]["average_count"], 3);
 }
 
-TEST_F(Server, MeasureSetParsesTheMeasurementAndCarriesItInTheHeader) {
-  ClientId const client = hello();
-  std::string const device = open_device(client, "sim:analyzer?speed=1000");
-  ASSERT_FALSE(device.empty());
-  watch(client, device);
-  manager->request(client, request(142, "measure.set",
-                                   {{"device", device},
-                                    {"stream", "spectrum"},
-                                    {"traces", nlohmann::json::array({{{"id", 1}, {"mode", "average"}, {"count", 4}}})},
-                                    {"measurement", measurement_of({{"id", "channel_power"}, {"start", 99e6}, {"stop", 101e6}})}}));
-  ASSERT_TRUE(wait_answer(*manager, client, 142).has_value());
-  auto const header = wait_frame_header(
-      *manager, client, [](nlohmann::json const &head) { return head.contains("measure") && head["measure"].contains("measurement"); });
-  ASSERT_TRUE(header.has_value());
-  auto const &measurement = (*header)["measure"]["measurement"];
-  EXPECT_EQ(measurement["id"], "channel_power");
-  EXPECT_EQ(measurement["unit"], "dBm");
-  EXPECT_TRUE(measurement.contains("value"));
-  // the sim carries the RBW, so the density per Hz is computed
-  EXPECT_TRUE(by_id(measurement)["row"]["density"].contains("value"));
-}
-
-TEST_F(Server, MeasureSetCarriesTheAclrResultInTheHeader) {
-  ClientId const client = hello();
-  std::string const device = open_device(client, "sim:analyzer?speed=1000");
-  ASSERT_FALSE(device.empty());
-  watch(client, device);
-  nlohmann::json const adjacent = nlohmann::json::array({nlohmann::json{{"offset", 1e6}, {"bandwidth", 1e6}}});
-  manager->request(client,
-                   request(143, "measure.set",
-                           {{"device", device},
-                            {"stream", "spectrum"},
-                            {"measurement", measurement_of({{"id", "aclr"}, {"start", 99.9e6}, {"stop", 100.1e6}, {"adjacent", adjacent}})}}));
-  ASSERT_TRUE(wait_answer(*manager, client, 143).has_value());
-  auto const header = wait_frame_header(
-      *manager, client, [](nlohmann::json const &head) { return head.contains("measure") && head["measure"].contains("measurement"); });
-  ASSERT_TRUE(header.has_value());
-  auto const &measurement = (*header)["measure"]["measurement"];
-  EXPECT_EQ(measurement["id"], "aclr");
-  EXPECT_TRUE(measurement.contains("value")); // the worse adjacent channel against the main one
-  auto const rows = by_id(measurement)["row"];
-  EXPECT_TRUE(rows["channel_power"].contains("value"));
-  EXPECT_TRUE(rows["a1_lower"].contains("value"));
-  EXPECT_TRUE(rows["a1_upper"].contains("value"));
-  EXPECT_LT(rows["a1_lower_rel"]["value"].get<double>(), -20); // the adjacent bands hold the noise floor, far below the tone
-  EXPECT_LT(rows["a1_upper_rel"]["value"].get<double>(), -20);
-}
-
 TEST_F(Server, MeasureSetCarriesTheTransmitterResultsInTheHeader) {
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");

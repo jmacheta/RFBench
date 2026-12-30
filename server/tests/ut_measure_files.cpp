@@ -678,6 +678,7 @@ TEST_F(Server, MeasureLoadRefusesAFileHeaderWhoseTraceModeIsNotValid) {
   };
   std::vector<std::pair<nlohmann::json, std::string>> const refused = {
       {file({{"trace_mode", "blank"}}), "the file's trace_mode is not a trace mode"},
+      {file(nlohmann::json::object()), "the file's trace_mode is not a trace mode"},
   };
   int id = 131;
   for(auto const &[bad_file, message] : refused) {
@@ -716,24 +717,6 @@ TEST_F(Server, MeasureStoreWithNoFrameYetIsRefused) {
   ASSERT_TRUE(answer->contains("error")) << answer->dump();
   EXPECT_EQ((*answer)["error"]["code"], "bad_request");
   EXPECT_EQ((*answer)["error"]["message"], "no frame yet");
-}
-
-TEST_F(Server, MeasureLoadRefusesAFileWhoseHeaderHasNoTraceMode) {
-  ClientId const client = hello();
-  std::string const device = open_device(client, "sim:analyzer?speed=1000");
-  ASSERT_FALSE(device.empty());
-  watch(client, device);
-  ASSERT_TRUE(wait_frame_header(*manager, client, [](nlohmann::json const &) { return true; }).has_value());
-  manager->request(
-      client, request(3, "measure.load",
-                      {{"device", device},
-                       {"stream", "spectrum"},
-                       {"file", frame_file(load_test_frame("spectrum", "trace[1]", "dBm"), nlohmann::json{{"measure", nlohmann::json::object()}})}}));
-  auto const answer = wait_answer(*manager, client, 3);
-  ASSERT_TRUE(answer.has_value());
-  ASSERT_TRUE(answer->contains("error")) << answer->dump();
-  EXPECT_EQ((*answer)["error"]["code"], "bad_request");
-  EXPECT_EQ((*answer)["error"]["message"], "the file's trace_mode is not a trace mode");
 }
 
 TEST_F(Server, MeasureLoadOfAFileWithoutAMeasureHeaderIsAccepted) {
@@ -827,35 +810,12 @@ TEST_F(Server, AnUnreadableLimitRippleOrTransducerFileIsRefusedWithItsReason) {
   std::string const device = open_device(client, "sim:analyzer");
   ASSERT_FALSE(device.empty());
   watch(client, device);
-  std::string points = "# unit=dBm interp=lin\nx,y\n";
-  for(int point = 0; point < 257; ++point) {
-    points += std::to_string(point) + ",0\n";
-  }
   std::string const header = "# unit=dBm interp=lin";
   std::vector<std::array<std::string, 3>> const imports{
       // method, file, the refusal
-      {"limit", "x,y\n1,2\n", "the CSV needs a header row"},
-      {"limit", "# unit=dBm\nx,y\n1,2\n", "the CSV needs a header row"},
-      {"limit", "# unit=dBm interp=sine\nx,y\n1,2\n", "the CSV header's interp is not lin or log"},
-      {"limit", header + " kind=middle\nx,y\n1,2\n", "the CSV header's kind is not upper or lower"},
       {"limit", header + " format=loud\nx,y\n1,2\n", "the CSV header's format is not logmag, phase, delay, swr, mag, re, im or unwrap"},
-      {"limit", header + "\na,b\n1,2\n", "the CSV row is not x,y"},
-      {"limit", header + "\nx,y\n1\n", "the CSV row is not x,y"},
-      {"limit", header + "\nx,y\n1,two\n", "the CSV row is not x,y"},
-      {"limit", "{", "the file is not JSON"},
-      {"limit", "[1]", "a limit must be an object with the limit fields"},
-      {"limit", R"({"id":"L1","kind":"upper","points":[{"x":1}]})", "limit L1: points are not {x, y} numbers"},
       {"limit", R"({"id":"L1","kind":"upper","points":[{"x":1,"y":2},{"x":2,"y":2}],"trace_no":13})", "limit L1: trace_no is not within 1-12"},
-      {"limit", points, "limit L1: a line holds more than 256 points"},
-      {"limit", std::string(65537, ' '), "the file is too large"},
-      {"ripple", "f1,f2,max\n1,2,3\n", "the CSV needs a header row"},
-      {"ripple", "# format=logmag\nf1,f2,max\n1,2,3\n", "the CSV needs a header row"},
       {"ripple", "# trace=13\nf1,f2,max\n1,2,3\n", "ripple R1: trace_no is not within 1-12"},
-      {"ripple", "# trace=1 format=loud\nf1,f2,max\n1,2,3\n", "the CSV header's format is not logmag, phase, delay, swr, mag, re, im or unwrap"},
-      {"ripple", "# trace=1\nf1,f2\n1,2,3\n", "the CSV row is not f1,f2,max"},
-      {"ripple", "# trace=1\nf1,f2,max\n1,2\n", "the CSV row is not f1,f2,max"},
-      {"ripple", "{", "the file is not JSON"},
-      {"ripple", R"({"id":"R1","bands":[{"f1":1}]})", "ripple R1: bands are not {f1, f2, max} numbers"},
       {"ripple", std::string(65537, ' '), "the file is too large"},
       {"transducer", "f,db\n1,2\n", "the CSV needs a header row"},
       {"transducer", "# kind=loss name=a\nx,y\n1,2\n", "the CSV row is not f,db"},

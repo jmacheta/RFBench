@@ -136,6 +136,8 @@ protected:
     auto const answer =
         call("measure.set", {{"stream", stream}, {"traces", {{{"id", 1}, {"mode", "average"}}}}, {"measurement", measurement_of(std::move(spec))}});
     EXPECT_TRUE(answer.contains("result")) << answer.dump();
+    // one frame of before the answer may still wait, and it could carry the same measurement
+    EXPECT_TRUE(wait_frame_header(*manager, client, [](nlohmann::json const &) { return true; }).has_value());
     auto const header = wait_frame_header(*manager, client, [&id](nlohmann::json const &head) {
       return head.contains("measure") && head["measure"].contains("measurement") && head["measure"]["measurement"]["id"] == id &&
              head["measure"]["traces"][0].value("count", 0) >= 10;
