@@ -45,6 +45,7 @@ std::optional<std::size_t> column_of(Table const &table, std::string_view name) 
 
 Result<Values> EsrDevice::read(std::span<Id const> ids, Progress &progress) {
   Current const running{*this, progress};
+  lists_due = lists_due || ids.empty() || std::ranges::any_of(ids, [](Id const &id) { return id == "scan.peaks" || id == "scan.final"; });
   if(auto const done = reread(); !done.has_value()) {
     return std::unexpected(done.error());
   }
@@ -75,6 +76,7 @@ Result<WriteReport> EsrDevice::write(Values const &changes, Progress &progress) 
     auto reason = check_change(now, id, value);
     if(!reason.has_value()) {
       sent = true;
+      lists_due = lists_due || id == "unit.power"; // their levels are in the old unit
       // without ranges the scan follows the receiver
       if(pending.has_value() && (find_parameter(now, id)->shapes_data || (receiving() && !ranges_in_use && id.starts_with("receiver.")))) {
         abort_measurement();

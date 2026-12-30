@@ -561,4 +561,21 @@ TEST_F(Esr, AWindowTurnedAtThePanelEndsARunningSweep) {
   EXPECT_EQ(instrument->count_of("ABOR"), 1U);
 }
 
+TEST_F(Esr, ARefreshReadsAPeakListMadeAtThePanel) {
+  open();
+  instrument->peak_list = {2e6};
+  auto const values = device->read({}, sink);
+  ASSERT_TRUE(values.has_value());
+  EXPECT_EQ(std::get<Table>(*find_value(*values, "scan.peaks")).rows.size(), 1U);
+  EXPECT_EQ(std::get<Table>(read("scan.peaks")).rows.size(), 1U);
+}
+
+TEST_F(Esr, AnotherLevelUnitReadsThePeakListAgain) {
+  open();
+  instrument->peak_list = {2e6};
+  auto const before = instrument->count_of("FORM ASC;:TRAC? PLIST1");
+  write("unit.power", "dBm"s);
+  EXPECT_EQ(instrument->count_of("FORM ASC;:TRAC? PLIST1"), before + 1);
+}
+
 } // namespace
