@@ -282,10 +282,14 @@ struct WindowPlan {
   std::vector<std::size_t> entries; // the indices of the window entries the write accepted
 };
 
+// What the write asks for after a command went.
+enum class ReadBack : std::uint8_t { settings, transducer, gps };
+
 struct WriteCommand {
   std::string text;
   std::vector<std::size_t> entries;
-  int transducer = -1;    // 0 or 1: the command belongs to this transducer
+  ReadBack read_back = ReadBack::settings;
+  std::size_t slot = 0;   // of a transducer command
   bool is_select = false; // a SELect command rather than a state one
 };
 

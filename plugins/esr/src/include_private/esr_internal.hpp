@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <map>
 #include <optional>
 #include <ranges>
@@ -146,10 +147,10 @@ private:
   [[nodiscard]] static device::Table list_table(std::vector<Peak> const &list, bool final);
 
   // write.cpp
-  std::optional<std::string> apply(device::Id const &id, device::Value const &value);
-  std::optional<std::string> write_level(std::size_t index, std::string const &detector);
-  std::optional<std::string> write_ranges(device::Table const &table);
-  std::optional<std::string> write_peaks(device::Table const &table);
+  std::expected<void, std::string> apply(device::Id const &id, device::Value const &value);
+  std::expected<void, std::string> write_level(std::size_t index, std::string const &detector);
+  std::expected<void, std::string> write_ranges(device::Table const &table);
+  std::expected<void, std::string> write_peaks(device::Table const &table);
   device::Result<void> switch_mode(std::string_view target, device::Progress &progress);
   device::Result<device::Values> preset(device::Progress &progress);
   device::Result<device::Values> measure_peaks(device::Progress &progress);

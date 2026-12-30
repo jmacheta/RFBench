@@ -190,13 +190,9 @@ Result<void> FshDevice::send_commands(Values const &changes, std::vector<WriteCo
   for(WriteCommand const &command : commands) {
     auto const done = scpi.command(command.text);
     // A write whose only entries are gps.receiver ends without the settings query.
-    if(!command.text.starts_with("SYST:POS:GPS ")) {
-      state.sent = true;
-    }
+    state.sent = state.sent || command.read_back != ReadBack::gps;
     state.shapes_sent = state.shapes_sent || std::ranges::any_of(command.entries, [&](std::size_t index) { return shapes_id(changes[index].first); });
-    if(done.has_value() && command.text.starts_with("SYST:POS:GPS ")) {
-      state.gps_sent = true; // the write reads the state line back
-    }
+    state.gps_sent = state.gps_sent || (done.has_value() && command.read_back == ReadBack::gps);
     if(!done.has_value()) {
       if(done.error().status != transport::Status::device) {
         return std::unexpected(lift(done.error()));
@@ -205,13 +201,8 @@ Result<void> FshDevice::send_commands(Values const &changes, std::vector<WriteCo
         state.results[index] =
             WriteResult{.id = changes[index].first, .outcome = Outcome::rejected, .value = Value{}, .message = lift(done.error()).message};
       }
-    } else if(command.transducer >= 0) {
-      auto const slot = static_cast<std::size_t>(command.transducer);
-      if(command.is_select) {
-        state.select_sent[slot] = true;
-      } else {
-        state.state_sent[slot] = true;
-      }
+    } else if(command.read_back == ReadBack::transducer) {
+      (command.is_select ? state.select_sent : state.state_sent)[command.slot] = true;
     }
   }
   return {};

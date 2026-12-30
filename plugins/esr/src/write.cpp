@@ -81,12 +81,9 @@ Result<WriteReport> EsrDevice::write(Values const &changes, Progress &progress) 
       if(pending.has_value() && (find_parameter(now, id)->shapes_data || (receiving() && !ranges_in_use && id.starts_with("receiver.")))) {
         abort_measurement();
       }
-      reason =
-          id == "mode"
-              ? switch_mode(std::get<std::string>(value), progress).transform_error([](Error const &error) { return error.message; }).error_or("")
-              : apply(id, value).value_or("");
-      if(reason->empty()) {
-        reason.reset();
+      auto const done = id == "mode" ? switch_mode(std::get<std::string>(value), progress).transform_error([](Error const &error) { return error.message; }) : apply(id, value);
+      if(!done.has_value()) {
+        reason = done.error();
       }
     }
     if(reason.has_value()) {
@@ -116,7 +113,7 @@ Result<WriteReport> EsrDevice::write(Values const &changes, Progress &progress) 
 }
 
 /** Why the instrument did not take it. */
-std::optional<std::string> EsrDevice::apply(Id const &id, Value const &value) {
+std::expected<void, std::string> EsrDevice::apply(Id const &id, Value const &value) {
   if(auto const level = index_in(id, "level", ".detector"); level.has_value()) {
     return write_level(*level - 1, std::get<std::string>(value));
   }
@@ -129,28 +126,28 @@ std::optional<std::string> EsrDevice::apply(Id const &id, Value const &value) {
   auto const &table = tables.at(mode);
   auto const setting = std::ranges::find_if(table, [&](Setting const &one) { return one.id == id && one.answers == true && in_force(one); });
   if(setting == table.end()) {
-    return "read-only";
+    return std::unexpected{"read-only"};
   }
   Value const wanted = setting->from_bottom ? Value{as_number(value).value_or(0) - grid_height(*setting)} : value;
   auto const sent = send(std::format("{} {}", setting->command, argument_of(*setting, wanted)));
   if(!sent.has_value()) {
-    return sent.error().message;
+    return std::unexpected{sent.error().message};
   }
   held.insert_or_assign(id, wanted); // later entries are computed from it
   if(!setting->tokens.empty() || setting->type == Type::boolean) {
     bool const brings_new = std::ranges::any_of(
         table, [&](Setting const &one) { return one.when.has_value() && one.when->id == id && !one.answers.has_value() && in_force(one); });
     if(auto const done = brings_new ? read_settings(true) : Result<void>{}; !done.has_value()) {
-      return done.error().message;
+      return std::unexpected{done.error().message};
     }
   }
-  return std::nullopt;
+  return {};
 }
 
-std::optional<std::string> EsrDevice::write_level(std::size_t index, std::string const &detector) {
+std::expected<void, std::string> EsrDevice::write_level(std::size_t index, std::string const &detector) {
   auto wanted = levels;
   if(detector != "off" && std::ranges::contains(wanted, detector) && wanted.at(index) != detector) {
-    return "another reading has this detector";
+    return std::unexpected{"another reading has this detector"};
   }
   wanted.at(index) = detector;
   std::string list;
@@ -160,17 +157,17 @@ std::optional<std::string> EsrDevice::write_level(std::size_t index, std::string
     }
   }
   if(auto const sent = send("DET:REC " + list); !sent.has_value()) {
-    return sent.error().message;
+    return std::unexpected{sent.error().message};
   }
   levels = std::move(wanted);
-  return std::nullopt;
+  return {};
 }
 
-std::optional<std::string> EsrDevice::write_ranges(Table const &table) {
+std::expected<void, std::string> EsrDevice::write_ranges(Table const &table) {
   auto const limits = scan_limits();
   auto const wanted = scan_ranges_from(table, limits);
   if(!wanted.has_value()) {
-    return wanted.error();
+    return std::unexpected{wanted.error()};
   }
   auto const automatic = [](std::vector<Choice> const &choices) { return std::ranges::contains(choices, std::string{"auto"}, &Choice::id); };
   std::vector<std::string> commands = {std::format("SCAN:RANG:COUN {}", wanted->size())};
@@ -206,40 +203,39 @@ std::optional<std::string> EsrDevice::write_ranges(Table const &table) {
   }
   for(auto const &command : commands) {
     if(auto const sent = send(command); !sent.has_value()) {
-      return sent.error().message;
+      return std::unexpected{sent.error().message};
     }
   }
-  return std::nullopt;
+  return {};
 }
 
 /** The instrument puts each frequency on its traces and reads their levels itself. */
-std::optional<std::string> EsrDevice::write_peaks(Table const &table) {
+std::expected<void, std::string> EsrDevice::write_peaks(Table const &table) {
   auto const column = column_of(table, "frequency");
   if(!column.has_value() || table.rows.size() > max_peaks) {
-    return std::format("a peak list has a frequency column and up to {} rows", max_peaks);
+    return std::unexpected{std::format("a peak list has a frequency column and up to {} rows", max_peaks)};
   }
   std::vector<double> wanted;
   for(auto const &row : table.rows) {
     auto const frequency = *column < row.size() ? std::visit([](auto const &cell) { return as_number(Value{cell}); }, row[*column]) : std::nullopt;
     if(!frequency.has_value() || !std::isfinite(*frequency)) {
-      return "a peak needs a frequency";
+      return std::unexpected{"a peak needs a frequency"};
     }
     if(!std::ranges::contains(wanted, *frequency)) {
       wanted.push_back(*frequency);
     }
   }
-  std::optional<std::string> refused;
   auto sent = send("CALC:PSE:CLE");
   for(auto const frequency : wanted) {
     if(sent.has_value()) {
       sent = send("CALC:PSE:ADD " + text_of(frequency));
     }
   }
+  auto const listed = read_lists(); // also after a refused frequency
   if(!sent.has_value()) {
-    refused = sent.error().message;
+    return std::unexpected{sent.error().message};
   }
-  auto const listed = read_lists();
-  return refused.has_value() || listed.has_value() ? refused : std::optional{listed.error().message};
+  return listed.transform_error([](Error const &error) { return error.message; });
 }
 
 Result<void> EsrDevice::switch_mode(std::string_view target, Progress &progress) {
