@@ -1006,10 +1006,12 @@ TEST(TinySa, ATinySaWritesAndReadsBackTheMatrix) {
   };
   // sweep.center derives from start and stop; rbw and attenuation are the device's answers
   for(auto const &[id, value, may_coerce] :
-      {Expected{"sweep.start", Value{88e6}}, Expected{"sweep.stop", Value{108e6}}, Expected{"sweep.center", Value{98e6}},
-       Expected{"sweep.span", Value{20e6}}, Expected{"sweep.points", Value{std::int64_t{450}}}, Expected{"rbw", Value{10e3}, true},
-       Expected{"rbw.auto", Value{false}}, Expected{"attenuation", Value{0.0}, true}, Expected{"attenuation.auto", Value{false}},
-       Expected{"preamp", Value{false}}, Expected{"spur_removal", Value{std::string{"auto"}}}, Expected{"continuous", Value{true}}}) {
+      {Expected{.id = "sweep.start", .value = Value{88e6}}, Expected{.id = "sweep.stop", .value = Value{108e6}},
+       Expected{.id = "sweep.center", .value = Value{98e6}}, Expected{.id = "sweep.span", .value = Value{20e6}},
+       Expected{.id = "sweep.points", .value = Value{std::int64_t{450}}}, Expected{.id = "rbw", .value = Value{10e3}, .may_coerce = true},
+       Expected{.id = "rbw.auto", .value = Value{false}}, Expected{.id = "attenuation", .value = Value{0.0}, .may_coerce = true},
+       Expected{.id = "attenuation.auto", .value = Value{false}}, Expected{.id = "preamp", .value = Value{false}},
+       Expected{.id = "spur_removal", .value = Value{std::string{"auto"}}}, Expected{.id = "continuous", .value = Value{true}}}) {
     SCOPED_TRACE(id);
     auto const *result = result_for(*matrix.report, id);
     ASSERT_TRUE(result != nullptr);
