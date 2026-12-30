@@ -120,6 +120,35 @@ TEST(RunProfile, TheChannelIsCountedOutwardsFromItsEdges) {
   EXPECT_EQ(parse_inputs(out, {{"width", 1e5}}).error(), "inputs: carrier is required");
 }
 
+TEST(RunProfile, WhatAWidthLeavesEmptyIsRefused) {
+  auto const limit = [](Json const &more) {
+    Json out{{"from", "carrier"}, {"start", {{"widths", 2}}}, {"stop", 300e3}, {"level", -36}, {"unit", "dBm"}};
+    out.update(more);
+    return out;
+  };
+  auto const refusal = [](Json const &steps, Json const &limits, double width) {
+    auto const out = parse_inputs(parsed(profile(steps, limits)), {{"carrier", 868e6}, {"width", width}});
+    return out ? std::string{} : out.error();
+  };
+  Json const plain = Json::array({step(Json::object())});
+  // Two widths of 200 kHz are 400 kHz, past the stop.
+  EXPECT_EQ(refusal(plain, Json::array({limit(Json::object())}), 200e3), "limit 1: start is not below stop at this width");
+  EXPECT_EQ(refusal(plain, Json::array({limit(Json::object())}), 100e3), "");
+  EXPECT_EQ(refusal(Json::array({step({{"start", {{"widths", 2}}}, {"stop", 300e3}, {"from", "carrier"}})}), Json::array(), 200e3),
+            "step s: start is not below stop at this width");
+  // A tail may be empty where the other limits reach its stop.
+  Json const near = limit({{"start", {{"widths", 1}}}, {"stop", {{"widths", 2}}}});
+  EXPECT_EQ(refusal(plain, Json::array({near, limit(Json::object())}), 200e3), "");
+  Json const short_of_it = limit({{"start", {{"widths", 1}}}, {"stop", {{"widths", 1.2}}}});
+  EXPECT_EQ(refusal(plain, Json::array({short_of_it, limit(Json::object())}), 200e3), "limit 2: start is not below stop at this width");
+  EXPECT_EQ(refusal(plain, Json::array({limit({{"start", 0}, {"bandwidth", {{"widths", 0}}}})}), 200e3),
+            "limit 1: bandwidth is below 1 Hz at this width");
+  EXPECT_EQ(refusal(Json::array({step({{"conditions", {{"rbw", {{"widths", -1}}}}}})}), Json::array(), 200e3),
+            "step s: rbw is below 1 Hz at this width");
+  EXPECT_EQ(refusal(Json::array({step({{"action", "obw"}, {"min_width", {{"widths", 0}}}})}), Json::array(), 200e3),
+            "step s: min_width is below 1 Hz at this width");
+}
+
 TEST(RunProfile, AConditionTakesItsValueFromAnInput) {
   auto const conditions = Json{{"trace_mode", {{"input", "trace"}}}, {"rbw", {{"widths", 0.02}, {"at_least", 100}}}};
   auto const out = parsed(profile(Json::array({step({{"conditions", conditions}})})), {{"trace", "average"}});

@@ -677,6 +677,46 @@ std::optional<std::string> missing_input(Profile const &profile, RunInputs const
   return std::nullopt;
 }
 
+bool empty_at(Span const &span, RunInputs const &inputs) { return !(edge_hz(span.stop, inputs) > edge_hz(span.start, inputs)); }
+
+/** An empty limit is left out only where others of its origin hold everything up to its stop. */
+bool covered(Profile const &profile, Span const &span, RunInputs const &inputs) {
+  double const stop = edge_hz(span.stop, inputs);
+  return std::ranges::any_of(profile.limits, [&](ProfileLimit const &other) {
+    return other.span.from == span.from && !empty_at(other.span, inputs) && edge_hz(other.span.start, inputs) <= stop &&
+           edge_hz(other.span.stop, inputs) >= stop;
+  });
+}
+
+/** What the width leaves empty or without a bandwidth. */
+std::optional<std::string> empty_at_width(Profile const &profile, RunInputs const &inputs) {
+  auto const narrow = [&inputs](std::optional<Edge> const &bandwidth) { return bandwidth.has_value() && !(edge_hz(*bandwidth, inputs) >= 1); };
+  constexpr char const *no_span = ": start is not below stop at this width";
+  constexpr char const *no_bandwidth = " is below 1 Hz at this width";
+  for(auto const [index, limit] : std::views::enumerate(profile.limits)) {
+    std::string const name = std::format("limit {}", index + 1);
+    if(empty_at(limit.span, inputs) && !covered(profile, limit.span, inputs)) {
+      return name + no_span;
+    }
+    if(narrow(limit.bandwidth)) {
+      return name + ": bandwidth" + no_bandwidth;
+    }
+  }
+  for(ProfileStep const &step : profile.steps) {
+    std::string const name = "step " + step.id + ": ";
+    if(step.action != StepAction::remeasure && empty_at(step.span, inputs)) {
+      return "step " + step.id + no_span;
+    }
+    if(narrow(step.conditions.rbw)) {
+      return name + "rbw" + no_bandwidth;
+    }
+    if(narrow(step.min_width)) {
+      return name + "min_width" + no_bandwidth;
+    }
+  }
+  return std::nullopt;
+}
+
 } // namespace
 
 Json inputs_with_defaults(Json const &profile, Json inputs) {
@@ -714,6 +754,9 @@ std::expected<RunInputs, std::string> parse_inputs(Profile const &profile, Json 
     return std::unexpected(*why);
   }
   if(auto const why = missing_input(profile, out); why) {
+    return std::unexpected(*why);
+  }
+  if(auto const why = empty_at_width(profile, out); why) {
     return std::unexpected(*why);
   }
   return out;

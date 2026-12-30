@@ -644,4 +644,34 @@ TEST(ProfileFiles, EveryTestSweepsItsRangeWithoutAHoleAndLeavesOutTheExcludedPar
   }
 }
 
+/** The widths a profile's input allows, its ends and steps of a tenth between; {0} without one. */
+std::vector<double> widths_of(Json const &profile) {
+  for(Json const &one : profile["inputs"]) {
+    if(one["id"] != "width") {
+      continue;
+    }
+    double const least = one.contains("above") ? one["above"].get<double>() + 1 : one.value("min", 1.0);
+    double const most = one.contains("below") ? one["below"].get<double>() - 1 : one.value("max", 2e9);
+    std::vector<double> out{most};
+    for(double width = least; width < most; width *= 1.1) {
+      out.push_back(width);
+    }
+    return out;
+  }
+  return {0};
+}
+
+TEST(ProfileFiles, EveryProfileResolvesOverItsInputs) {
+  for(Json const &profile : shipped()) {
+    for(double const width : widths_of(profile)) {
+      SCOPED_TRACE(profile["id"].get<std::string>() + " width " + std::to_string(width));
+      Json const inputs = filled(profile, {{"carrier", centre_hz}, {"width", width}, {"band_start", fbl}, {"band_stop", fbh}, {"trace", "average"}});
+      auto const parsed = measure::parse_profile(profile, inputs);
+      ASSERT_TRUE(parsed.has_value()) << parsed.error();
+      auto const values = measure::parse_inputs(*parsed, inputs);
+      ASSERT_TRUE(values.has_value()) << values.error();
+    }
+  }
+}
+
 } // namespace
