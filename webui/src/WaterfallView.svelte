@@ -266,18 +266,40 @@
     setScale(zoomRange({ min: barMin, max: barMax }, event.deltaY > 0 ? 1.25 : 0.8, Math.min(1, Math.max(0, (event.clientX - box.left) / box.width))));
   }
 
-  let barDrag: { x: number; range: Range; width: number } | null = null;
+  let barDrag: { x: number; range: Range; width: number; moved: boolean; held: boolean } | null = null;
 
   function onBarDown(event: PointerEvent): void {
+    if (event.button !== 0) {
+      return;
+    }
     const bar = event.currentTarget as HTMLElement;
     bar.setPointerCapture(event.pointerId);
-    barDrag = { x: event.clientX, range: { min: barMin, max: barMax }, width: bar.getBoundingClientRect().width };
+    barDrag = { x: event.clientX, range: { min: barMin, max: barMax }, width: bar.getBoundingClientRect().width, moved: false, held: true };
   }
 
   function onBarMove(event: PointerEvent): void {
-    if (barDrag !== null && Math.abs(event.clientX - barDrag.x) > 3) {
+    if (barDrag === null || !barDrag.held) {
+      return;
+    }
+    barDrag.moved ||= Math.abs(event.clientX - barDrag.x) > 3;
+    if (barDrag.moved) {
       setScale(shiftRange(barDrag.range, (barDrag.x - event.clientX) / barDrag.width));
     }
+  }
+
+  // The click follows the pointerup, so the drag is kept until the next press.
+  function onBarUp(): void {
+    if (barDrag !== null) {
+      barDrag.held = false;
+    }
+  }
+
+  function onBarClick(event: MouseEvent): void {
+    // A drag ends in a click too; detail 0 is the keyboard.
+    if (event.detail === 0 || barDrag === null || !barDrag.moved) {
+      open = true;
+    }
+    barDrag = null;
   }
 
   function onBarMenu(event: MouseEvent): void {
@@ -452,7 +474,7 @@
   <div class="bar" data-clip={[clipped.above ? "above" : "", clipped.below ? "below" : ""].join(" ").trim()}>
     <span title={clipped.below ? "Data below the scale" : ""}>{clipped.below ? "◂ " : ""}{numberText(+barMin.toFixed(1))}</span>
     <button type="button" class="ramp" aria-label="Colour scale" title="Click: set scale, wheel: zoom, drag: move" style:background={paletteCss(display.palette)}
-      onclick={() => (open = true)} oncontextmenu={onBarMenu} onwheel={onBarWheel} onpointerdown={onBarDown} onpointermove={onBarMove} onpointerup={() => (barDrag = null)}></button>
+      onclick={onBarClick} oncontextmenu={onBarMenu} onwheel={onBarWheel} onpointerdown={onBarDown} onpointermove={onBarMove} onpointerup={onBarUp} onpointercancel={onBarUp}></button>
     <span title={clipped.above ? "Data above the scale" : ""}>{numberText(+barMax.toFixed(1))} {frame?.channels[0]?.unit ?? ""}{clipped.above ? " ▸" : ""}</span>
   </div>
 </div>
