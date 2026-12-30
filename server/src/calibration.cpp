@@ -196,6 +196,7 @@ Answer DeviceManager::Impl::calibration_clear(DeviceEntry &entry) {
 
 // The request's file, or the server's copy for the VNA.
 Answer DeviceManager::Impl::calibration_load(DeviceEntry &entry, nlohmann::json const &params) {
+  char const *const too_large = "the calibration file is too large";
   std::string text;
   if(auto const file = params.find("file"); file != params.end()) {
     auto const bytes = file_of(*file);
@@ -210,15 +211,14 @@ Answer DeviceManager::Impl::calibration_load(DeviceEntry &entry, nlohmann::json 
     if(entry.serial.empty() || missing) {
       return refused("bad_request", "there is no saved calibration of " + entry.id);
     }
-    if(size <= max_file_bytes) {
-      std::ifstream saved{path, std::ios::binary};
-      text.assign(std::istreambuf_iterator<char>{saved}, {});
-    } else {
-      text.resize(size);
+    if(size > max_file_bytes) {
+      return refused("bad_request", too_large);
     }
+    std::ifstream saved{path, std::ios::binary};
+    text.assign(std::istreambuf_iterator<char>{saved}, {});
   }
   if(text.size() > max_file_bytes) {
-    return refused("bad_request", "the calibration file is too large");
+    return refused("bad_request", too_large);
   }
   if(device::nested_too_deep(text)) {
     return refused("bad_request", "the file is not a calibration");
