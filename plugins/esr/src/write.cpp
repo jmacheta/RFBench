@@ -145,7 +145,7 @@ std::optional<std::string> EsrDevice::apply(Id const &id, Value const &value) {
   if(!sent.has_value()) {
     return sent.error().message;
   }
-  if(!setting->tokens.empty() || setting->form == Form::flag) {
+  if(!setting->tokens.empty() || setting->type == Type::boolean) {
     held.insert_or_assign(id, value); // decides which others are in force for the rest of this write
     bool const brings_new = std::ranges::any_of(
         table, [&](Setting const &one) { return one.when.has_value() && one.when->id == id && !one.answers.has_value() && in_force(one); });

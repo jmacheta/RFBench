@@ -17,11 +17,11 @@ constexpr std::array<Token, 3> words{{{.scpi = "POS", .id = "peak", .label = "Pe
                                       {.scpi = "QUAS", .id = "quasi_peak", .label = "Quasi-peak", .tag_value = "quasi_peak"},
                                       {.scpi = "OHM50", .id = "50", .label = "50 Ω", .tag_value = ""}}};
 
-Setting setting(Form form) {
+Setting setting(Type type) {
   Setting made;
   made.id = "it";
   made.command = "IT";
-  made.form = form;
+  made.type = type;
   made.tokens = words;
   made.range = Range{.min = 0, .max = 10, .step = 0};
   return made;
@@ -45,27 +45,27 @@ TEST(ScpiInstrument, AChoiceIsReadInItsShortAndLongForm) {
 }
 
 TEST(ScpiInstrument, AReplyIsReadInTheFormOfItsSetting) {
-  EXPECT_TRUE(same_value(value_of(setting(Form::flag), "ON").value(), Value{true}));
-  EXPECT_TRUE(same_value(value_of(setting(Form::flag), "0").value(), Value{false}));
-  EXPECT_TRUE(same_value(value_of(setting(Form::integer), "+12.0").value(), Value{std::int64_t{12}}));
-  EXPECT_TRUE(same_value(value_of(setting(Form::number), " 1.5E3 ").value(), Value{1500.0}));
-  EXPECT_TRUE(same_value(value_of(setting(Form::text), "\" SOLT1\"").value(), Value{std::string{"SOLT1"}}));
-  EXPECT_FALSE(value_of(setting(Form::flag), "2").has_value());
-  EXPECT_FALSE(value_of(setting(Form::number), "1.5 dBm").has_value());
-  EXPECT_FALSE(value_of(setting(Form::number), "nan").has_value());
-  EXPECT_FALSE(value_of(setting(Form::choice), "").has_value());
+  EXPECT_TRUE(same_value(value_of(setting(Type::boolean), "ON").value(), Value{true}));
+  EXPECT_TRUE(same_value(value_of(setting(Type::boolean), "0").value(), Value{false}));
+  EXPECT_TRUE(same_value(value_of(setting(Type::integer), "+12.0").value(), Value{std::int64_t{12}}));
+  EXPECT_TRUE(same_value(value_of(setting(Type::real), " 1.5E3 ").value(), Value{1500.0}));
+  EXPECT_TRUE(same_value(value_of(setting(Type::text), "\" SOLT1\"").value(), Value{std::string{"SOLT1"}}));
+  EXPECT_FALSE(value_of(setting(Type::boolean), "2").has_value());
+  EXPECT_FALSE(value_of(setting(Type::real), "1.5 dBm").has_value());
+  EXPECT_FALSE(value_of(setting(Type::real), "nan").has_value());
+  EXPECT_FALSE(value_of(setting(Type::choice), "").has_value());
 }
 
 TEST(ScpiInstrument, AnArgumentStaysInItsRange) {
-  EXPECT_EQ(argument_of(setting(Form::number), Value{99.0}), "10");
-  EXPECT_EQ(argument_of(setting(Form::integer), Value{2.6}), "3");
-  EXPECT_EQ(argument_of(setting(Form::flag), Value{true}), "ON");
-  EXPECT_EQ(argument_of(setting(Form::choice), Value{std::string{"quasi_peak"}}), "QUAS");
+  EXPECT_EQ(argument_of(setting(Type::real), Value{99.0}), "10");
+  EXPECT_EQ(argument_of(setting(Type::integer), Value{2.6}), "3");
+  EXPECT_EQ(argument_of(setting(Type::boolean), Value{true}), "ON");
+  EXPECT_EQ(argument_of(setting(Type::choice), Value{std::string{"quasi_peak"}}), "QUAS");
 }
 
 TEST(ScpiInstrument, AHeldChoiceIsAlwaysOffered) {
-  EXPECT_EQ(parameter_of(setting(Form::choice), "", "peak").choices.size(), 3U);
-  auto const parameter = parameter_of(setting(Form::choice), "", "rms");
+  EXPECT_EQ(parameter_of(setting(Type::choice), "", "peak").choices.size(), 3U);
+  auto const parameter = parameter_of(setting(Type::choice), "", "rms");
   ASSERT_EQ(parameter.choices.size(), 4U);
   EXPECT_EQ(parameter.choices.back().label, "RMS");
 }

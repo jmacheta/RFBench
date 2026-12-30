@@ -83,7 +83,7 @@ Values SiglentDevice::values() const {
   }
   for(auto const &setting : tables.at(mode)) {
     if(available(setting)) {
-      all.emplace_back(setting.id, setting.form == Form::text ? Value{calibration_name(held_text(setting.id))} : held.at(setting.id));
+      all.emplace_back(setting.id, setting.type == Type::text ? Value{calibration_name(held_text(setting.id))} : held.at(setting.id));
     }
   }
   return all;
@@ -167,7 +167,7 @@ Result<void> SiglentDevice::read_setting(Setting &setting) {
     host.log(Level::info, std::format("siglent: {} is left out: no reply to '{}?'", setting.id, setting.command));
     return {};
   }
-  bool const switches_trace = setting.form == Form::flag && setting.command.ends_with(":MODE");
+  bool const switches_trace = setting.type == Type::boolean && setting.command.ends_with(":MODE");
   auto value = switches_trace ? Result<Value>{Value{!trim(**reply).starts_with("BLAN")}} : value_of(setting, **reply);
   if(!value.has_value()) {
     return std::unexpected(value.error());

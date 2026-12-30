@@ -98,13 +98,13 @@ std::string scpi_of(std::span<Token const> tokens, std::string_view id) {
 Result<Value> value_of(Setting const &setting, std::string_view reply) {
   reply = trim(reply);
   auto const number = parse_number(reply);
-  switch(setting.form) {
-  case Form::text: {
+  switch(setting.type) {
+  case Type::text: {
     std::string text{reply};
     std::erase(text, '"');
     return Value{std::string{trim(text)}};
   }
-  case Form::flag:
+  case Type::boolean:
     if(reply == "ON" || reply == "OFF") {
       return Value{reply == "ON"};
     }
@@ -112,20 +112,22 @@ Result<Value> value_of(Setting const &setting, std::string_view reply) {
       return Value{number == 1.0};
     }
     break;
-  case Form::choice:
+  case Type::choice:
     if(!reply.empty()) {
       return Value{id_of(setting.tokens, number.has_value() ? text_of(*number) : std::string{reply})};
     }
     break;
-  case Form::integer:
+  case Type::integer:
     if(number.has_value() && std::abs(*number) < 1e15) { // NOLINT(readability-magic-numbers) whole numbers of a double
       return Value{static_cast<std::int64_t>(std::llround(*number))};
     }
     break;
-  case Form::number:
+  case Type::real:
     if(number.has_value()) {
       return Value{*number};
     }
+    break;
+  default:
     break;
   }
   return refuse(Code::device_error, std::format("it answers '{}' to {}?", reply, setting.command), setting.id);
@@ -142,15 +144,13 @@ std::string argument_of(Setting const &setting, Value const &value) {
   if(setting.range.has_value()) {
     number = std::clamp(number, setting.range->min, setting.range->max);
   }
-  return text_of(setting.form == Form::integer ? std::round(number) : number);
+  return text_of(setting.type == Type::integer ? std::round(number) : number);
 }
 
 std::string text_of(double number) { return std::format("{}", number); }
 
 Parameter parameter_of(Setting const &setting, std::string unit, std::string_view held) {
-  constexpr std::array types = {Type::real, Type::integer, Type::boolean, Type::choice, Type::text};
-  Parameter parameter =
-      param(setting.id, setting.label, types.at(static_cast<std::size_t>(setting.form)), std::move(unit), setting.tag, setting.shapes);
+  Parameter parameter = param(setting.id, setting.label, setting.type, std::move(unit), setting.tag, setting.shapes);
   parameter.access = setting.read_only ? Access::read : Access::read_write;
   parameter.group = setting.group;
   parameter.allowed = setting.allowed;
@@ -162,7 +162,7 @@ Parameter parameter_of(Setting const &setting, std::string unit, std::string_vie
   for(auto const &token : setting.tokens) {
     parameter.choices.push_back({.id = std::string{token.id}, .label = std::string{token.label}, .tag_value = std::string{token.tag_value}});
   }
-  if(setting.form == Form::choice && !std::ranges::contains(parameter.choices, held, &Choice::id)) {
+  if(setting.type == Type::choice && !std::ranges::contains(parameter.choices, held, &Choice::id)) {
     parameter.choices.push_back({.id = std::string{held}, .label = scpi_of({}, held), .tag_value = ""});
   }
   return parameter;

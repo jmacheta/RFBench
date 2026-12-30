@@ -26,8 +26,6 @@ struct Token {
   std::string_view tag_value;
 };
 
-enum class Form : std::uint8_t { number, integer, flag, choice, text };
-
 /** Another setting that must hold a value for this one to exist. */
 struct When {
   Id id;
@@ -39,7 +37,7 @@ struct Setting {
   Id id = {};
   std::string command = {};
   std::string label = {};
-  Form form = Form::number;
+  Type type = Type::real; // real, integer, boolean, choice or text
   std::string unit = {};
   std::string tag = {};
   std::string group = {};
