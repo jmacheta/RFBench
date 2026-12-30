@@ -86,9 +86,11 @@ Result<std::optional<Frame>> FshDevice::finish_trace(std::function<Result<Step>(
     return std::unexpected{std::move(error)};
   };
   for(;;) {
-    if(auto const ended = stop(); !ended.has_value()) {
+    auto const ended = stop();
+    if(!ended.has_value()) {
       return std::unexpected(ended.error());
-    } else if(*ended != Step::go_on) {
+    }
+    if(*ended != Step::go_on) {
       return std::nullopt;
     }
     bool const complete = trace_bytes_complete(trace->bytes);

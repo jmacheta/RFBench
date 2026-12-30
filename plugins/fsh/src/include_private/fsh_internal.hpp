@@ -273,7 +273,7 @@ enum class ReadBack : std::uint8_t { settings, transducer, gps };
 
 struct WriteCommand {
   std::string text;
-  std::vector<std::size_t> entries;
+  std::vector<std::size_t> entries{};
   ReadBack read_back = ReadBack::settings;
   std::size_t slot = 0;   // of a transducer command
   bool is_select = false; // a SELect command rather than a state one
@@ -420,18 +420,18 @@ private:
   [[nodiscard]] device::Values snapshot() const;
   [[nodiscard]] device::Values shapes_now() const;
   [[nodiscard]] device::Values provenance_now() const;
-  [[nodiscard]] device::Schema schema_of(Mode of) const;
+  [[nodiscard]] device::Schema schema_of(Mode in_mode) const;
   [[nodiscard]] device::Schema analyzer_schema() const;
   [[nodiscard]] device::Schema nan_schema() const;
 
   // write.cpp, commands.cpp
-  [[nodiscard]] std::string check_entry(device::Schema const &target, device::Schema const &other, Mode of, device::Id const &id,
+  [[nodiscard]] std::string check_entry(device::Schema const &target, device::Schema const &other, Mode in_mode, device::Id const &id,
                                         device::Value const &value, bool write_selects, bool state_write) const;
-  void validate_entries(device::Values const &changes, WriteState &state, bool state_write, Mode of) const;
-  [[nodiscard]] WindowPlan plan_window(device::Values const &changes, WriteState const &state, Mode of) const;
+  void validate_entries(device::Values const &changes, WriteState &state, bool state_write, Mode in_mode) const;
+  [[nodiscard]] WindowPlan plan_window(device::Values const &changes, WriteState const &state, Mode in_mode) const;
   static void add_transducer_commands(device::Values const &changes, WriteState const &state, std::vector<WriteCommand> &commands);
   [[nodiscard]] std::vector<WriteCommand> plan_commands(device::Values const &changes, WriteState const &state, WindowPlan const &window,
-                                                        Mode of) const;
+                                                        Mode in_mode) const;
   void add_nan_window_commands(WriteState const &state, WindowPlan const &window, std::vector<WriteCommand> &commands) const;
   [[nodiscard]] bool shapes_id(std::string_view id) const;
   device::Result<void> drop_pending_measurement(WriteState const &state);

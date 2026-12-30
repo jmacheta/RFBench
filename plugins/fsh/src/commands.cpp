@@ -113,10 +113,10 @@ void add_rows(std::vector<WriteCommand> &commands, std::span<Row const> rows, Va
 
 // The entries act in request order. An edge that would leave the span negative collapses the window onto the written edge;
 // a negative sweep.span rejects every window entry.
-WindowPlan FshDevice::plan_window(Values const &changes, WriteState const &state, Mode of) const {
+WindowPlan FshDevice::plan_window(Values const &changes, WriteState const &state, Mode in_mode) const {
   WindowPlan plan{};
-  plan.center = of == Mode::network ? nan_settings.center_hz : settings.center_hz; // the window the device holds now seeds the candidate
-  plan.span = of == Mode::network ? nan_settings.span_hz : settings.span_hz;
+  plan.center = in_mode == Mode::network ? nan_settings.center_hz : settings.center_hz; // the window the device holds now seeds the candidate
+  plan.span = in_mode == Mode::network ? nan_settings.span_hz : settings.span_hz;
   for(auto const &[entry_index, entry] : enumerate(changes)) {
     auto const index = static_cast<std::size_t>(entry_index);
     auto const &id = entry.first;
@@ -212,10 +212,10 @@ void FshDevice::add_nan_window_commands(WriteState const &state, WindowPlan cons
   }
 }
 
-std::vector<WriteCommand> FshDevice::plan_commands(Values const &changes, WriteState const &state, WindowPlan const &window, Mode of) const {
+std::vector<WriteCommand> FshDevice::plan_commands(Values const &changes, WriteState const &state, WindowPlan const &window, Mode in_mode) const {
   std::vector<WriteCommand> commands;
   bool const windowed = !window.rejected && !window.entries.empty();
-  if(of == Mode::network) {
+  if(in_mode == Mode::network) {
     add_rows(commands, nan_before_window, changes, state);
     if(windowed) {
       add_nan_window_commands(state, window, commands);

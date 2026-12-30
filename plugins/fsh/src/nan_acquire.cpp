@@ -56,9 +56,11 @@ Result<std::optional<std::pair<std::string, std::string>>> FshDevice::ask_nan_tr
   auto const start = std::chrono::steady_clock::now();
   std::optional<std::string> magnitudes;
   for(;;) {
-    if(auto const stop = continuous_stop(sink); !stop.has_value()) {
+    auto const stop = continuous_stop(sink);
+    if(!stop.has_value()) {
       return std::unexpected(stop.error());
-    } else if(*stop != Step::go_on) {
+    }
+    if(*stop != Step::go_on) {
       return std::nullopt; // the call ends with Ok
     }
     if(!magnitudes.has_value()) {

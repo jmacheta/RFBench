@@ -41,6 +41,66 @@ std::optional<std::size_t> column_of(Table const &table, std::string_view name) 
   return place < table.columns.size() ? std::optional{place} : std::nullopt;
 }
 
+std::vector<std::size_t> write_order(std::vector<Parameter> const &parameters, Values const &changes) {
+  std::vector<std::size_t> order = iota(std::size_t{0}, changes.size()) | std::ranges::to<std::vector>();
+  std::ranges::stable_sort(order, {}, [&](std::size_t index) {
+    Id const &id = changes[index].first;
+    return write_rank(find_parameter(parameters, id), id);
+  });
+  return order;
+}
+
+/** What the write became: the value held now, and applied or coerced. */
+void judge(WriteResult &result, Value const &wanted, Values const &now) {
+  Value const *const held_value = find_value(now, result.id);
+  result.value = held_value == nullptr ? Value{} : *held_value;
+  if(result.outcome != Outcome::rejected) {
+    result.outcome = took(wanted, result.value) ? Outcome::applied : Outcome::coerced;
+  }
+}
+
+/** The attenuation, preamplifier and input of one range, as far as the receiver has them. */
+void add_front_end(std::vector<std::string> &commands, std::string_view name, ScanRange const &range, ScanLimits const &limits) {
+  auto const add = [&](std::string_view command, std::string_view argument) { commands.push_back(std::format("{}{} {}", name, command, argument)); };
+  auto const automatic = [](std::vector<Choice> const &choices) { return std::ranges::contains(choices, std::string{"auto"}, &Choice::id); };
+  if(!limits.attenuation.empty()) {
+    if(automatic(limits.attenuation)) {
+      add("INP:ATT:AUTO", range.attenuation == "auto" ? "ON" : "OFF");
+    }
+    if(range.attenuation != "auto") {
+      add("INP:ATT", range.attenuation);
+    }
+  }
+  if(!limits.preamp.empty()) {
+    if(automatic(limits.preamp)) {
+      add("INP:GAIN:AUTO", range.preamp == "auto" ? "ON" : "OFF");
+    }
+    if(range.preamp != "auto") {
+      add("INP:GAIN", range.preamp == "on" ? "ON" : "OFF");
+    }
+  }
+  if(!limits.input.empty()) {
+    add("INP:TYPE", "INPUT" + range.input);
+  }
+}
+
+std::vector<std::string> range_commands(std::vector<ScanRange> const &wanted, ScanLimits const &limits) {
+  std::vector<std::string> commands = {std::format("SCAN:RANG:COUN {}", wanted.size())};
+  for(auto const &[index, range] : enumerate(wanted)) {
+    std::string const name = std::format("SCAN{}:", index + 1);
+    auto const add = [&](std::string_view command, std::string_view argument) {
+      commands.push_back(std::format("{}{} {}", name, command, argument));
+    };
+    add("STAR", text_of(range.start_hz));
+    add("STOP", text_of(range.stop_hz));
+    add("STEP", text_of(range.step_hz));
+    add("BAND:RES", text_of(range.rbw_hz));
+    add("TIME", text_of(range.time_s));
+    add_front_end(commands, name, range, limits);
+  }
+  return commands;
+}
+
 } // namespace
 
 Result<Values> EsrDevice::read(std::span<Id const> ids, Progress &progress) {
@@ -56,11 +116,7 @@ Result<Values> EsrDevice::read(std::span<Id const> ids, Progress &progress) {
 Result<WriteReport> EsrDevice::write(Values const &changes, Progress &progress) {
   Current const running{*this, progress};
   auto const parameters = schema().parameters;
-  std::vector<std::size_t> order = iota(std::size_t{0}, changes.size()) | std::ranges::to<std::vector>();
-  std::ranges::stable_sort(order, {}, [&](std::size_t index) {
-    Id const &id = changes[index].first;
-    return write_rank(find_parameter(parameters, id), id);
-  });
+  auto const order = write_order(parameters, changes);
   WriteReport report;
   report.results.resize(changes.size());
   bool sent = false;
@@ -101,11 +157,7 @@ Result<WriteReport> EsrDevice::write(Values const &changes, Progress &progress) 
   }
   Values const now = values();
   for(auto const &[index, result] : enumerate(report.results)) {
-    Value const *const held_value = find_value(now, result.id);
-    result.value = held_value == nullptr ? Value{} : *held_value;
-    if(result.outcome != Outcome::rejected) {
-      result.outcome = took(changes[static_cast<std::size_t>(index)].second, result.value) ? Outcome::applied : Outcome::coerced;
-    }
+    judge(result, changes[static_cast<std::size_t>(index)].second, now);
   }
   News news = take_news();
   report.changed = std::move(news.values);
@@ -173,38 +225,7 @@ std::expected<void, std::string> EsrDevice::write_ranges(Table const &table) {
   if(!wanted.has_value()) {
     return std::unexpected{wanted.error()};
   }
-  auto const automatic = [](std::vector<Choice> const &choices) { return std::ranges::contains(choices, std::string{"auto"}, &Choice::id); };
-  std::vector<std::string> commands = {std::format("SCAN:RANG:COUN {}", wanted->size())};
-  for(auto const &[index, range] : enumerate(*wanted)) {
-    std::string const name = std::format("SCAN{}:", index + 1);
-    auto const add = [&](std::string_view command, std::string_view argument) {
-      commands.push_back(std::format("{}{} {}", name, command, argument));
-    };
-    add("STAR", text_of(range.start_hz));
-    add("STOP", text_of(range.stop_hz));
-    add("STEP", text_of(range.step_hz));
-    add("BAND:RES", text_of(range.rbw_hz));
-    add("TIME", text_of(range.time_s));
-    if(!limits.attenuation.empty()) {
-      if(automatic(limits.attenuation)) {
-        add("INP:ATT:AUTO", range.attenuation == "auto" ? "ON" : "OFF");
-      }
-      if(range.attenuation != "auto") {
-        add("INP:ATT", range.attenuation);
-      }
-    }
-    if(!limits.preamp.empty()) {
-      if(automatic(limits.preamp)) {
-        add("INP:GAIN:AUTO", range.preamp == "auto" ? "ON" : "OFF");
-      }
-      if(range.preamp != "auto") {
-        add("INP:GAIN", range.preamp == "on" ? "ON" : "OFF");
-      }
-    }
-    if(!limits.input.empty()) {
-      add("INP:TYPE", "INPUT" + range.input);
-    }
-  }
+  auto const commands = range_commands(*wanted, limits);
   for(auto const &command : commands) {
     if(auto const sent = send(command); !sent.has_value()) {
       return std::unexpected{sent.error().message};

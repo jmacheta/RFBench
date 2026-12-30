@@ -36,12 +36,12 @@ Mode target_mode_of(Values const &changes, Mode held) {
 
 // "" when it passes. `target` is the schema of the mode the write ends in, `other` the other mode's. With `state_write` the axis
 // may move, so a unit.power goes against the manual's list.
-std::string FshDevice::check_entry(Schema const &target, Schema const &other, Mode of, Id const &id, Value const &value, bool write_selects,
+std::string FshDevice::check_entry(Schema const &target, Schema const &other, Mode in_mode, Id const &id, Value const &value, bool write_selects,
                                    bool state_write) const {
   auto const *text = std::get_if<std::string>(&value);
   if(auto const why = check_change(target.parameters, id, value); why.has_value()) {
     if(find_parameter(target.parameters, id) == nullptr && find_parameter(other.parameters, id) != nullptr) {
-      return std::string{"the "} + (of == Mode::network ? "network analyzer" : "analyzer") + " mode does not offer it";
+      return std::string{"the "} + (in_mode == Mode::network ? "network analyzer" : "analyzer") + " mode does not offer it";
     }
     if(id == "unit.power" && state_write && text != nullptr && find_name(units, *text).has_value()) {
       return "";
@@ -61,12 +61,12 @@ std::string FshDevice::check_entry(Schema const &target, Schema const &other, Mo
 
 // A `.state` entry is validated after the selections it may need. Another point count than the FSH's is accepted without a command:
 // the report carries the count it sweeps.
-void FshDevice::validate_entries(Values const &changes, WriteState &state, bool state_write, Mode of) const {
-  Schema const target = schema_of(of);
-  Schema const other = schema_of(of == Mode::network ? Mode::analyzer : Mode::network);
+void FshDevice::validate_entries(Values const &changes, WriteState &state, bool state_write, Mode in_mode) const {
+  Schema const target = schema_of(in_mode);
+  Schema const other = schema_of(in_mode == Mode::network ? Mode::analyzer : Mode::network);
   auto const check = [&](std::size_t index, bool write_selects) {
     auto const &[id, value] = changes[index];
-    auto const problem = check_entry(target, other, of, id, value, write_selects, state_write);
+    auto const problem = check_entry(target, other, in_mode, id, value, write_selects, state_write);
     state.results[index] =
         WriteResult{.id = id, .outcome = problem.empty() ? Outcome::applied : Outcome::rejected, .value = Value{}, .message = problem};
     if(problem.empty()) {
