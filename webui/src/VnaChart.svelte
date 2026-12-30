@@ -443,10 +443,7 @@
     if (parameter === undefined) {
       return;
     }
-    try {
-      await session.client.request("device.write", { device: session.deviceId, changes: [[parameter.id, x]] });
-    } catch {
-    }
+    await session.command([[parameter.id, x]]);
   }
 
   function onKeyDown(event: KeyboardEvent): void {

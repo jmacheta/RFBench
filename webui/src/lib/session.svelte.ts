@@ -866,6 +866,18 @@ export class DeviceSession {
     await this.writeAll([[id, value]]);
   }
 
+  /** `writeAll` for a button or a key: a refusal stands in `commandError`. */
+  async command(changes: [string, unknown][]): Promise<boolean> {
+    this.commandError = null;
+    try {
+      await this.writeAll(changes);
+      return true;
+    } catch (reason) {
+      this.commandError = errorMessage(reason);
+      return false;
+    }
+  }
+
   /** In order; the first `rejected` outcome throws as `write` does. */
   async writeAll(changes: [string, unknown][]): Promise<void> {
     const response = await this.client.request<{ results?: { outcome: string; message?: string }[] }>("device.write", {

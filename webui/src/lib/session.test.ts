@@ -149,6 +149,17 @@ describe("SessionPool", () => {
     await session.setContinuous(false);
     expect(session.commandError).toBe("no sweep in this mode");
   });
+  it("keeps a refused command's reason and drops it with the next that goes through", async () => {
+    const { client } = fakeClient();
+    let results: { outcome: string; message?: string }[] = [{ outcome: "rejected", message: "outside the range" }];
+    client.request = (() => Promise.resolve({ results })) as typeof client.request;
+    const session = new SessionPool(client).acquire("d1");
+    expect(await session.command([["center", 1]])).toBe(false);
+    expect(session.commandError).toBe("outside the range");
+    results = [{ outcome: "applied" }];
+    expect(await session.command([["center", 2]])).toBe(true);
+    expect(session.commandError).toBeNull();
+  });
   it("tells a refused write of a closed field in the status strip", () => {
     const { client } = fakeClient();
     const session = new SessionPool(client).acquire("d1");

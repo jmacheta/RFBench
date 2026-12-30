@@ -326,10 +326,7 @@
     if (frame?.header.x.unit !== "Hz" || parameter === undefined) {
       return;
     }
-    try {
-      await session.client.request("device.write", { device: session.deviceId, changes: [[parameter.id, x]] });
-    } catch {
-    }
+    await session.command([[parameter.id, x]]);
   }
 
   function levelsUnder(id: string): Levels | null {
