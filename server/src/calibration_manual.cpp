@@ -120,7 +120,7 @@ measure::CalibrationInput input_of(ManualCalibration const &session) {
 
 } // namespace
 
-json DeviceManager::Impl::manual_event(DeviceEntry const &entry, std::string const &ended) {
+json manual_event(DeviceEntry const &entry, std::string const &ended) {
   json session; // null without one
   if(entry.manual != nullptr) {
     json steps = json::array();

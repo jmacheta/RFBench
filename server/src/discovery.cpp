@@ -23,7 +23,7 @@ void log_failed(std::string_view plugin, std::string_view what) {
 // so that servers which find each other do not ask each other round and round.
 void DeviceManager::Impl::do_discover(MethodCall const &call) {
   auto const local = call.params.find("local");
-  post([this, caller = call.caller, local_only = local != call.params.end() && *local == true] { discover_round(caller, local_only); });
+  pool.post([this, caller = call.caller, local_only = local != call.params.end() && *local == true] { discover_round(caller, local_only); });
 }
 
 device::DiscoveryContext DeviceManager::Impl::discovery_context(std::vector<std::string> configured_addresses) {
@@ -80,7 +80,7 @@ void DeviceManager::Impl::discover_round(Caller const &caller, bool local) {
     return;
   }
   for(auto const &[name, library] : libraries) {
-    post([this, caller, context, library, found, found_mutex, remaining] {
+    pool.post([this, caller, context, library, found, found_mutex, remaining] {
       try {
         auto const result = library->driver().discover(context);
         device::Lock const lock{*found_mutex};

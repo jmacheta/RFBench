@@ -367,7 +367,7 @@ nlohmann::json total_seconds(MeasurementRun const &run, measure::SweepTimes cons
 
 } // namespace
 
-void DeviceManager::Impl::add_run_streams(device::Schema &schema) {
+void add_run_streams(device::Schema &schema) {
   std::vector<device::Stream> added;
   for(auto const &id : swept_streams(schema)) {
     device::Stream result = *std::ranges::find(schema.streams, id, &device::Stream::id);
@@ -381,7 +381,7 @@ void DeviceManager::Impl::add_run_streams(device::Schema &schema) {
   std::ranges::move(added, std::back_inserter(schema.streams));
 }
 
-nlohmann::json DeviceManager::Impl::run_event(DeviceEntry const &entry) {
+nlohmann::json run_event(DeviceEntry const &entry) {
   return event("run.status", {{"device", entry.id}, {"run", entry.measurement == nullptr ? nlohmann::json{} : run_json(*entry.measurement)}});
 }
 
@@ -407,7 +407,7 @@ void DeviceManager::Impl::send_result(DeviceEntry &entry, std::optional<ClientId
                        {device::Id{"run.time"}, device::Value{device::format_iso_utc(frame->time)}}};
   entry.last_frames[frame->stream] = frame;
   // A null "extra": the result gets no input warning.
-  Outgoing outgoing{.frame = frame, .schema = entry.cache.schema, .extra = std::optional<nlohmann::json>{std::in_place}};
+  FrameToSend outgoing{.frame = frame, .schema = entry.cache.schema, .extra = std::optional<nlohmann::json>{std::in_place}};
   for(ClientId const &watcher : entry.watchers) {
     if(!only || watcher == *only) {
       send_frame(entry, watcher, outgoing);

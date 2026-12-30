@@ -326,20 +326,20 @@ void DeviceManager::Impl::show_again(DeviceEntry &entry, ClientId const &client,
   if(last == entry.last_frames.end() || last->second->y.has_value() || last->second->settings_sequence < entry.cache.settings_sequence) {
     return;
   }
-  Outgoing outgoing{.frame = last->second,
-                    .schema = stream.source.empty() || stream.id.ends_with(run_suffix) ? entry.cache.schema : *entry.cache.spectrum_schema};
+  FrameToSend outgoing{.frame = last->second,
+                       .schema = stream.source.empty() || stream.id.ends_with(run_suffix) ? entry.cache.schema : *entry.cache.spectrum_schema};
   send_frame(entry, client, outgoing);
 }
 
-void DeviceManager::Impl::drop_measures(DeviceEntry &entry, ClientId const &client) {
+void drop_measures(DeviceEntry &entry, ClientId const &client) {
   std::erase_if(entry.measures, [&client](auto const &held) { return held.first.first == client; });
   std::erase_if(entry.memories, [&client](auto const &held) { return held.first.first == client; });
 }
 
 // Null when the client gets the frame as it is. `input_extra` is merged into the `measure` header.
 // ponytail: processing and encoding per client under the manager mutex; share results of equal settings if many clients
-EncodedFrame DeviceManager::Impl::measured_frame(DeviceEntry &entry, ClientId const &client, std::shared_ptr<device::Frame const> const &frame,
-                                                 measure::Memory &memory, nlohmann::json const &input_extra) {
+EncodedFrame measured_frame(DeviceEntry &entry, ClientId const &client, std::shared_ptr<device::Frame const> const &frame, measure::Memory &memory,
+                            nlohmann::json const &input_extra) {
   auto held = entry.measures.find(std::pair{client, frame->stream});
   if(held == entry.measures.end()) {
     // With the default settings too, so that its frames carry the header's group delay before the client changes a setting.
@@ -392,7 +392,7 @@ EncodedFrame DeviceManager::Impl::measured_frame(DeviceEntry &entry, ClientId co
 }
 
 // Writes `false` to the parameter tagged `spectrum.continuous`, when the device has a writable one that is on.
-void DeviceManager::Impl::stop_continuous_run(DeviceEntry &entry, std::string const &stream, std::string const &reason) {
+void stop_continuous_run(DeviceEntry &entry, std::string const &stream, std::string const &reason) {
   if(entry.job != nullptr) {
     return; // the frames are the calibration's standards
   }

@@ -107,7 +107,7 @@ inline Result<void> taken(Result<device::WriteReport> const &report) {
 // Blocking calls on the devices' runners; a cancel or a lost device ends the wait.
 class DeviceManager::Impl::JobCalls {
 public:
-  using Entry = std::shared_ptr<DeviceManager::Impl::DeviceEntry>;
+  using Entry = std::shared_ptr<DeviceEntry>;
 
   JobCalls(DeviceManager::Impl &manager, std::shared_ptr<Job> run) : manager(manager), run(std::move(run)) {}
 

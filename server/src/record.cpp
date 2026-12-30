@@ -105,7 +105,7 @@ std::string unused_file_name(std::filesystem::path const &directory, std::string
   return unused;
 }
 
-nlohmann::json DeviceManager::Impl::recording_event(DeviceEntry const &entry, RecordStatus const &status) {
+nlohmann::json recording_event(DeviceEntry const &entry, RecordStatus const &status) {
   nlohmann::json params{{"device", entry.id},        {"name", status.name}, {"active", status.active}, {"bytes", status.bytes},
                         {"seconds", status.seconds}, {"gaps", status.gaps}, {"reason", status.reason}};
   if(status.limit.bytes > 0) {
@@ -209,7 +209,7 @@ void DeviceManager::Impl::drop_recorder(DeviceEntry &entry) {
 
 // Reads every metadata file, so it runs on the worker pool.
 void DeviceManager::Impl::do_recordings_list(MethodCall const &call) {
-  post([this, caller = call.caller] {
+  pool.post([this, caller = call.caller] {
     auto const directory = recordings_directory();
     nlohmann::json listed = nlohmann::json::array();
     for(auto const &name : device::list_recordings(directory)) {

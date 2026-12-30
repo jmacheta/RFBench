@@ -196,7 +196,7 @@ LevelInput level_input(LevelReceiver const &receiver, device::Values const &valu
   return out;
 }
 
-nlohmann::json DeviceManager::Impl::level_event(DeviceEntry const &entry) {
+nlohmann::json level_event(DeviceEntry const &entry) {
   nlohmann::json streams = nlohmann::json::object();
   for(auto const &[stream, channels] : entry.level_status) {
     nlohmann::json list = nlohmann::json::array();
@@ -247,7 +247,7 @@ void DeviceManager::Impl::autoload_level(DeviceEntry &entry) {
 }
 
 // The samples stay as they are: K of each channel is given for the center and gains set now.
-nlohmann::json DeviceManager::Impl::level_of_recording(DeviceEntry const &entry, device::Stream const &stream) {
+nlohmann::json level_of_recording(DeviceEntry const &entry, device::Stream const &stream) {
   if(entry.level == nullptr) {
     return nullptr;
   }

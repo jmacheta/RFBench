@@ -11,6 +11,88 @@
 
 namespace rfbench::server {
 
+class DeviceManager::Impl::DeviceEvents final : public device::RunnerEvents {
+public:
+  DeviceEvents(Impl &manager, DeviceEntry &entry) : manager(manager), entry(entry) {}
+
+  void schema(device::Schema schema, device::Values values, std::uint64_t settings_sequence) override {
+    manager.on_schema(entry, std::move(schema), std::move(values), settings_sequence);
+  }
+  void values(device::Values values, std::uint64_t settings_sequence) override { manager.on_values(entry, std::move(values), settings_sequence); }
+  void frame(std::shared_ptr<device::Frame const> frame) override { manager.on_frame(entry, std::move(frame)); }
+  void acquire_started() override { manager.on_acquire_started(entry); }
+  void busy(std::optional<steady_time> until, std::string note) override { manager.on_busy(entry, until, std::move(note)); }
+  void unresponsive(std::optional<steady_time> since) override { manager.on_unresponsive(entry, since); }
+  void progress(device::OperationId operation, double fraction, std::string note) override {
+    manager.on_progress(entry, operation, fraction, std::move(note));
+  }
+  void closed(std::optional<device::Error> reason) override { manager.on_closed(entry, std::move(reason)); }
+
+private:
+  Impl &manager;
+  DeviceEntry &entry;
+};
+
+// Logs to the device's watchers and, while the open runs, to the client that asked.
+class DeviceManager::Impl::PluginHost final : public device::Host {
+public:
+  PluginHost(Impl &manager, std::weak_ptr<DeviceEntry> entry, std::string plugin, std::weak_ptr<Client> client)
+      : manager(manager), entry(std::move(entry)), plugin(std::move(plugin)), opening(std::move(client)) {}
+
+  void log(device::Level level, std::string message) override {
+    logging::plugin_log(plugin, level, message); // the logger writes outside the manager mutex
+    if(level == device::Level::trace) {
+      return; // device traffic stays in the server log
+    }
+    manager.send_log(entry.lock(), level_name(level), std::move(message), opening);
+  }
+
+  [[nodiscard]] device::Level log_level() const override { return logging::level(); }
+
+  [[nodiscard]] std::filesystem::path data_directory() const override {
+    std::call_once(data_once, [this] { directory = user_data_directory(plugin); });
+    return directory;
+  }
+
+  // Under the manager mutex: send_log reads `opening` under it, and a plugin thread may still be logging.
+  void open_finished() {
+    device::Lock const lock{manager.mutex};
+    opening.reset();
+  }
+
+private:
+  Impl &manager;
+  std::weak_ptr<DeviceEntry> entry;
+  std::string plugin;
+  std::optional<std::weak_ptr<Client>> opening;
+  mutable std::once_flag data_once;
+  mutable std::filesystem::path directory;
+};
+
+// Reports to the clients that asked, and returns close once the server shuts down.
+class DeviceManager::Impl::OpenProgress final : public device::Progress {
+public:
+  OpenProgress(Impl &manager, std::shared_ptr<DeviceEntry> entry) : manager(manager), entry(std::move(entry)) {}
+
+  void report(double fraction, std::string_view note) override {
+    manager.send_opening(entry, {{"fraction", fraction_json(fraction)}, {"until", nlohmann::json{}}}, std::string{note});
+  }
+
+  void busy_until(steady_time expected_end, std::string_view note) override {
+    manager.send_opening(entry, {{"fraction", nlohmann::json{}}, {"until", manager.until_json(expected_end)}}, std::string{note});
+  }
+
+  void not_busy() override {}
+
+  [[nodiscard]] device::StopReason stop_requested() const override {
+    return manager.shutting_down ? device::StopReason::close : device::StopReason::none;
+  }
+
+private:
+  Impl &manager;
+  std::shared_ptr<DeviceEntry> entry;
+};
+
 // To the watchers of the entry and, while its open runs, to the client that asked.
 void DeviceManager::Impl::send_log(std::shared_ptr<DeviceEntry> const &entry, std::string level, std::string message,
                                    std::optional<std::weak_ptr<Client>> const &opening) {
@@ -119,9 +201,8 @@ std::string DeviceManager::Impl::next_device_id(std::string const &plugin, std::
 }
 
 // The table takes the entry, and the request waits for its result.
-std::shared_ptr<DeviceManager::Impl::DeviceEntry> DeviceManager::Impl::start_open(Caller const &caller, std::string const &address,
-                                                                                  std::shared_ptr<device::PluginLibrary> const &library,
-                                                                                  std::string const &plugin) {
+std::shared_ptr<DeviceEntry> DeviceManager::Impl::start_open(Caller const &caller, std::string const &address,
+                                                             std::shared_ptr<device::PluginLibrary> const &library, std::string const &plugin) {
   auto entry = std::make_shared<DeviceEntry>();
   entry->address = address;
   entry->plugin = plugin;
@@ -212,13 +293,13 @@ void DeviceManager::Impl::do_open(Caller const &caller, std::string const &addre
   }
   write_answer(answered);
   if(probe != nullptr) {
-    post([this, address, probe, retry] {
+    pool.post([this, address, probe, retry] {
       probe_serial(address, probe);
       retry();
     });
   }
   if(entry != nullptr) {
-    post([this, entry] { run_open(entry); });
+    pool.post([this, entry] { run_open(entry); });
   }
 }
 
@@ -297,7 +378,7 @@ QueuedAnswer DeviceManager::Impl::do_close(MethodCall const &call, std::shared_p
   QueuedAnswer answered = queue_reply(call.caller, nlohmann::json{{"closed", true}});
   answered.note = "closed " + entry->id + " " + entry->address + " " + entry->label;
   // The task holds the entry until close() has returned, so the runner cannot outlive it.
-  post([this, entry] {
+  pool.post([this, entry] {
     if(entry->runner != nullptr) {
       entry->runner->close(); // sends device.closed to the watchers
       entry->iq_jobs.clear(); // no frame comes any more; joined without the mutex
@@ -378,7 +459,7 @@ void DeviceManager::Impl::on_closed(DeviceEntry &entry, std::optional<device::Er
     }
   }
   if(reason.has_value() && held != nullptr && !closing) {
-    post([this, held] {
+    pool.post([this, held] {
       {
         device::Lock const lock{mutex};
         // A reopen may have taken the id and the address over already; only this entry's own rows go.

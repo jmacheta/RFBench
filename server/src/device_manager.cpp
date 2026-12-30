@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <utility>
@@ -23,13 +24,13 @@ constexpr std::string_view module_suffix = ".dll";
 #else
 constexpr std::string_view module_suffix = ".so";
 #endif
-} // namespace
 
-DeviceManager::Impl::Impl(std::vector<std::filesystem::path> plugin_dirs, std::vector<std::string> configured, device::WatchdogTiming watchdog,
-                          PluginHosting const &hosting, std::chrono::milliseconds stats_period_, std::filesystem::path const &profile_dir)
-    : steady_base(clock.now()), system_base(std::chrono::system_clock::now()), watchdog(watchdog), configured(std::move(configured)),
-      profiles(load_profiles(profile_dir)), stats_period(stats_period_) {
-  std::vector<std::filesystem::path> dirs = std::move(plugin_dirs);
+using Libraries = std::map<std::string, std::shared_ptr<device::PluginLibrary>>;
+
+// The plugins of the directories by name, and the order they were found in.
+std::pair<Libraries, std::vector<std::string>> load_plugins(std::vector<std::filesystem::path> dirs, PluginHosting const &hosting) {
+  Libraries libraries;
+  std::vector<std::string> order;
   std::ranges::sort(dirs);
   for(std::filesystem::path const &dir : dirs) {
     std::vector<std::filesystem::path> modules;
@@ -49,8 +50,8 @@ DeviceManager::Impl::Impl(std::vector<std::filesystem::path> plugin_dirs, std::v
                               ? override_of->second
                               : std::filesystem::exists(std::filesystem::path{module}.replace_extension(".host"), missing);
       if(hosted && !hosting.program.empty()) {
-        loaded_plugins.emplace(hosted_name, device::PluginLibrary::adopt(std::make_unique<host::HostedDriver>(hosted_name, module, hosting.program)));
-        plugin_order.push_back(hosted_name);
+        libraries.emplace(hosted_name, device::PluginLibrary::adopt(std::make_unique<host::HostedDriver>(hosted_name, module, hosting.program)));
+        order.push_back(hosted_name);
         continue;
       }
       auto library = device::PluginLibrary::load(module);
@@ -59,14 +60,21 @@ DeviceManager::Impl::Impl(std::vector<std::filesystem::path> plugin_dirs, std::v
         continue;
       }
       std::string const name{(*library)->driver().name()};
-      loaded_plugins.emplace(name, std::move(*library));
-      plugin_order.push_back(name);
+      libraries.emplace(name, std::move(*library));
+      order.push_back(name);
     }
   }
-  // Not iota: it would bind an index the compiler warns is unused.
-  for(std::size_t i = 0; i < worker_count; ++i) {
-    workers.emplace_back([this] { worker_loop(); });
-  }
+  return {std::move(libraries), std::move(order)};
+}
+} // namespace
+
+DeviceManager::Impl::Impl(std::vector<std::filesystem::path> plugin_dirs, std::vector<std::string> configured, device::WatchdogTiming watchdog,
+                          PluginHosting const &hosting, std::chrono::milliseconds stats_period_, std::filesystem::path const &profile_dir)
+    : steady_base(clock.now()), system_base(std::chrono::system_clock::now()), watchdog(watchdog), configured(std::move(configured)),
+      profiles(load_profiles(profile_dir)), stats_period(stats_period_) {
+  auto loaded = load_plugins(std::move(plugin_dirs), hosting);
+  loaded_plugins = std::move(loaded.first);
+  plugin_order = std::move(loaded.second);
   stats = std::jthread([this] { stats_loop(); });
 }
 
@@ -77,7 +85,7 @@ DeviceManager::Impl::~Impl() {
   }
   stop_jobs(); // they restore their devices while the runners still run
   stop_stats();
-  stop_workers();
+  pool.stop();
   std::vector<std::shared_ptr<DeviceEntry>> entries;
   {
     device::Lock const lock{mutex};
@@ -114,52 +122,6 @@ std::shared_ptr<SendQueue> DeviceManager::Impl::queue(ClientId const &client) {
   device::Lock const lock{mutex};
   auto const found = clients.find(client);
   return found == clients.end() ? nullptr : found->second->queue;
-}
-
-// stop() lets the threads end once the queue is empty.
-void DeviceManager::Impl::post(std::function<void()> task) {
-  {
-    device::Lock const lock{pool_mutex};
-    if(pool_stopping) {
-      return;
-    }
-    tasks.push_back(std::move(task));
-  }
-  pool_cv.notify_one();
-}
-
-void DeviceManager::Impl::worker_loop() {
-  for(;;) {
-    std::function<void()> task;
-    {
-      device::Lock lock{pool_mutex};
-      pool_cv.wait(lock, [this]() RFBENCH_REQUIRES(pool_mutex) { return pool_stopping || !tasks.empty(); });
-      if(tasks.empty()) {
-        return;
-      }
-      task = std::move(tasks.front());
-      tasks.pop_front();
-    }
-    try {
-      task();
-    } catch(std::exception const &error) { // out of the thread it would end the server
-      logging::server_log(device::Level::error, std::string{"a task failed: "} + error.what());
-    }
-  }
-}
-
-void DeviceManager::Impl::stop_workers() {
-  {
-    device::Lock const lock{pool_mutex};
-    pool_stopping = true;
-  }
-  pool_cv.notify_all();
-  for(auto &worker : workers) {
-    if(worker.joinable()) {
-      worker.join();
-    }
-  }
-  workers.clear();
 }
 
 void DeviceManager::Impl::request(ClientId const &client, nlohmann::json const &message) {
@@ -212,7 +174,7 @@ void DeviceManager::Impl::request(ClientId const &client, nlohmann::json const &
   dispatch(client, caller, method, given != message.end() ? *given : none);
 }
 
-std::optional<Refusal> DeviceManager::Impl::occupied(DeviceEntry const &entry) {
+std::optional<Refusal> occupied(DeviceEntry const &entry) {
   if(entry.job != nullptr) {
     return Refusal{.code = "busy", .message = entry.id + " is in use by a " + entry.job->kind};
   }
@@ -225,8 +187,7 @@ std::optional<Refusal> DeviceManager::Impl::occupied(DeviceEntry const &entry) {
   return std::nullopt;
 }
 
-std::expected<std::shared_ptr<DeviceManager::Impl::DeviceEntry>, Refusal> DeviceManager::Impl::find_entry(std::string const &device_id,
-                                                                                                          Need need) const {
+std::expected<std::shared_ptr<DeviceEntry>, Refusal> DeviceManager::Impl::find_entry(std::string const &device_id, Need need) const {
   auto const found = devices.find(device_id);
   if(found == devices.end() || !found->second->ready()) {
     return refused("no_such_device", "there is no device " + device_id);

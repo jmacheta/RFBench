@@ -94,7 +94,7 @@ std::optional<double> fixed_frequency(device::Frame const &raw, device::Schema c
 }
 
 // The cache takes the label; `values`, about to go out, get it when they hold the parameter or `announce` asks.
-void DeviceManager::Impl::label_calibration(DeviceEntry &entry, device::Values &values, bool announce) {
+void label_calibration(DeviceEntry &entry, device::Values &values, bool announce) {
   auto const *const parameter = device::find_tagged(entry.cache.schema.parameters, "vna.calibration");
   if(parameter == nullptr) {
     return;
@@ -129,7 +129,7 @@ void DeviceManager::Impl::publish_calibration(DeviceEntry &entry) {
   }
 }
 
-std::shared_ptr<device::Frame const> DeviceManager::Impl::calibrate_frame(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &raw) {
+std::shared_ptr<device::Frame const> calibrate_frame(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &raw) {
   if(entry.calibration == nullptr || raw->channels.empty() || !std::holds_alternative<std::vector<std::complex<float>>>(raw->channels.front().data)) {
     return raw;
   }

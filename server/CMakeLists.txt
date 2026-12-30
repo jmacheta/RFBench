@@ -41,6 +41,7 @@ add_library(
   src/sweep_calls.cpp
   src/tone_calls.cpp
   src/watch.cpp
+  src/worker_pool.cpp
   src/write_action.cpp
 )
 target_include_directories(

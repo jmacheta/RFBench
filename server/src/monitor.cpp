@@ -191,7 +191,7 @@ nlohmann::json DeviceMonitor::all_events() {
   return out;
 }
 
-nlohmann::json DeviceManager::Impl::monitor_event(DeviceEntry const &entry) {
+nlohmann::json monitor_event(DeviceEntry const &entry) {
   return event("monitor.status", {{"device", entry.id}, {"monitor", entry.monitor == nullptr ? nlohmann::json{} : entry.monitor->status()}});
 }
 
@@ -324,7 +324,7 @@ bool DeviceManager::Impl::being_monitored(std::string const &name) const {
 
 // Reads every file, so it runs on the worker pool.
 void DeviceManager::Impl::do_monitor_logs(MethodCall const &call) {
-  post([this, caller = call.caller] {
+  pool.post([this, caller = call.caller] {
     nlohmann::json listed = nlohmann::json::array();
     std::error_code failed;
     std::vector<std::string> names;
