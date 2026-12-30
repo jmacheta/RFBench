@@ -4,7 +4,7 @@ import { actionModel } from "./panel";
 import { downloadBlob } from "./download";
 import { SessionPool } from "./session.svelte";
 
-vi.mock("./download", () => ({ downloadBlob: vi.fn() }));
+vi.mock("./download", async (original) => ({ ...(await original<object>()), downloadBlob: vi.fn() }));
 
 /** Records its requests and lets a test send events. */
 function fakeClient(open: string[] = []) {

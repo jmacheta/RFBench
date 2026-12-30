@@ -12,6 +12,9 @@ export function csvCell(text: string): string {
   return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }
 
+/** `M3` after `M1` and `M2`: one above the highest number behind a one-letter prefix. */
+export const nextId = (prefix: string, items: { id: string }[]): string => `${prefix}${Math.max(0, ...items.map((item) => Number.parseInt(item.id.slice(1), 10)).filter(Number.isFinite)) + 1}`;
+
 /** A part of a file name. */
 export function safePart(text: string): string {
   return text.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^_+/, "").replace(/_+$/, "");

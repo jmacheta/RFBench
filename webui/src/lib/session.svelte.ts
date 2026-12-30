@@ -4,9 +4,8 @@
 
 
 import { tick } from "svelte";
-import { downloadBlob } from "./download";
+import { downloadBlob, base64Blob } from "./download";
 import { levelOffset, levelView, type LevelPoint, type LevelState } from "./level";
-import { decodeBytes } from "./measure";
 import type { MonitorStatus } from "./monitor";
 import type { ResponsePoint, ResponseReference } from "./response";
 import { Profiles, RunState } from "./run.svelte";
@@ -117,7 +116,7 @@ function formatResult(result: Record<string, JsonValue>, declared: SchemaParamet
 function saveFiles(event: DoneEvent, declared: SchemaParameter[] = []): void {
   for (const [id, value] of Object.entries(event.result ?? {})) {
     if (declared.find((entry) => entry.id === id)?.type === "bytes") {
-      downloadBlob(new Blob([decodeBytes((value as { base64: string }).base64).buffer as ArrayBuffer]), id);
+      downloadBlob(base64Blob((value as { base64: string }).base64), id);
     }
   }
 }

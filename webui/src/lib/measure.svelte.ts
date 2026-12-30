@@ -1,9 +1,9 @@
 /** Held in the browser and sent whole with `measure.set` on every change. */
 
-import { downloadBlob } from "./download";
+import { downloadBlob, base64Blob, decodeFile, encodeFile } from "./download";
 import { errorMessage } from "./format";
 import { activeMarker, addMarker } from "./markers";
-import { decodeBytes, decodeFile, encodeFile, type HeldSettings, type MarkerSetting, type LimitSetting, type StreamSettings, type TraceSetting } from "./measure";
+import { type HeldSettings, type MarkerSetting, type LimitSetting, type StreamSettings, type TraceSetting } from "./measure";
 import { newLimit } from "./limits";
 import { averagedTrace, type MeasurementMethod } from "./measurement";
 import type { Method, ProtocolClient } from "./protocol";
@@ -15,7 +15,7 @@ import { writableParameter } from "./rendered";
 import { measure_prefix } from "./workspace_store";
 
 function download(base64: string, name: string): void {
-  downloadBlob(new Blob([decodeBytes(base64).buffer as ArrayBuffer]), name);
+  downloadBlob(base64Blob(base64), name);
 }
 
 const settings_key = (address: string): string => `${measure_prefix}${address}`;

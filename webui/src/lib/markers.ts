@@ -1,5 +1,7 @@
 /** Editing and naming the markers. */
 
+import { nextId } from "./format";
+
 import type { JsonValue, SchemaJson, SchemaParameter } from "./panel";
 import type { MarkerKind, MarkerSetting, DetectorChange } from "./measure";
 
@@ -8,16 +10,7 @@ export function activeMarker(markers: MarkerSetting[], picked: string): string {
   return markers.some((marker) => marker.id === picked) ? picked : (markers.at(-1)?.id ?? "");
 }
 
-export function nextMarkerId(markers: MarkerSetting[]): string {
-  let highest = 0;
-  for (const marker of markers) {
-    const number = Number.parseInt(marker.id.slice(1), 10);
-    if (Number.isFinite(number)) {
-      highest = Math.max(highest, number);
-    }
-  }
-  return `M${highest + 1}`;
-}
+export const nextMarkerId = (markers: MarkerSetting[]): string => nextId("M", markers);
 
 /** Placed from an earlier marker, which `of` names. */
 export const isRelative = (kind: MarkerKind): boolean => kind === "next_peak" || kind === "peak_left" || kind === "peak_right" || kind === "ndb";

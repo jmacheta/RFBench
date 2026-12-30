@@ -2,20 +2,11 @@
 
 import type { LimitPiece } from "./plot";
 import type { DecodedChannel } from "./protocol";
-import { numberText } from "./format";
+import { numberText, nextId } from "./format";
 import { s_formats, sFormatUnit, type LimitPoint, type LimitSetting, type RippleTableSetting, type LimitEntry, type LimitsReport, type RippleReport, type LimitCorner } from "./measure";
 import { plotX, formatNumber, cornerNumber } from "./readout";
 
-export function nextRippleId(tables: RippleTableSetting[]): string {
-  let highest = 0;
-  for (const table of tables) {
-    const number = Number.parseInt(table.id.slice(1), 10);
-    if (Number.isFinite(number)) {
-      highest = Math.max(highest, number);
-    }
-  }
-  return `R${highest + 1}`;
-}
+export const nextRippleId = (tables: RippleTableSetting[]): string => nextId("R", tables);
 
 /** `T1 · Log mag · 2 bands` */
 export function rippleSummary(table: RippleTableSetting, trace = `T${table.trace_no ?? 1}`): string {
@@ -45,16 +36,7 @@ export function addLimitPoint(points: LimitPoint[], from: number, to: number): L
   return [...points.slice(0, -1), { x: (before.x + last.x) / 2, y: (before.y + last.y) / 2 }, last];
 }
 
-export function nextLimitId(lines: LimitSetting[]): string {
-  let highest = 0;
-  for (const line of lines) {
-    const number = Number.parseInt(line.id.slice(1), 10);
-    if (Number.isFinite(number)) {
-      highest = Math.max(highest, number);
-    }
-  }
-  return `L${highest + 1}`;
-}
+export const nextLimitId = (lines: LimitSetting[]): string => nextId("L", lines);
 
 /** `from`…`to` in the frame's x unit. */
 export function newLimit(lines: LimitSetting[], from: number, to: number, unit: string, level = 0): LimitSetting {
