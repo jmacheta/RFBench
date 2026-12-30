@@ -27,17 +27,17 @@ using device::Type;
 using device::Value;
 using device::Values;
 
-bool inside_limits(Parameter const &parameter, double value, Tolerance const &tolerance) {
+bool inside_limits(Parameter const &parameter, double value) {
   if(!parameter.ranges.empty()) {
     bool const in_range = std::ranges::any_of(parameter.ranges, [&](device::Range const &range) {
-      return (value >= range.min || close_enough(value, range.min, tolerance)) && (value <= range.max || close_enough(value, range.max, tolerance));
+      return (value >= range.min || close_enough(value, range.min)) && (value <= range.max || close_enough(value, range.max));
     });
     if(!in_range) {
       return false;
     }
   }
   if(!parameter.allowed.empty()) {
-    return std::ranges::any_of(parameter.allowed, [&](double allowed) { return close_enough(value, allowed, tolerance); });
+    return std::ranges::any_of(parameter.allowed, [&](double allowed) { return close_enough(value, allowed); });
   }
   return true;
 }
@@ -50,11 +50,9 @@ std::vector<std::string> grown(std::vector<std::string> const &before, std::vect
   return {after.begin() + static_cast<std::ptrdiff_t>(before.size()), after.end()};
 }
 
-/** `cited`: the command the fixture allows for a rejected write. */
-void expect_allowed(Fixture const &fixture, std::vector<std::string> const &commands, std::string const &cited, char const *what) {
+void expect_allowed(Fixture const &fixture, std::vector<std::string> const &commands, char const *what) {
   for(auto const &command : commands) {
-    bool const read_only = std::ranges::any_of(fixture.read_only, [&](ReadOnlyCommand const &entry) { return entry.command == command; });
-    EXPECT_TRUE(read_only || command == cited) << what << " sent " << command << ", which is not read-only";
+    EXPECT_TRUE(std::ranges::contains(fixture.read_only, command)) << what << " sent " << command << ", which is not read-only";
   }
 }
 
@@ -77,8 +75,7 @@ void check_out_of_range(Session &session, Fixture const &fixture, Parameter cons
     EXPECT_TRUE(limit.has_value()) << parameter.id << " is coerced, but it has no range or allowed values";
     auto const read_back = as_number(result.value);
     if(limit.has_value() && read_back.has_value()) {
-      EXPECT_TRUE(close_enough(*read_back, *limit, session.fixture().tolerance))
-          << parameter.id << " is coerced to " << *read_back << ", not to its nearest limit " << *limit;
+      EXPECT_TRUE(close_enough(*read_back, *limit)) << parameter.id << " is coerced to " << *read_back << ", not to its nearest limit " << *limit;
     }
     return;
   }
@@ -86,16 +83,9 @@ void check_out_of_range(Session &session, Fixture const &fixture, Parameter cons
     ADD_FAILURE() << parameter.id << ": an out-of-range value is applied, the device does not limit it";
     return;
   }
-  if(!session.has_log()) {
-    return;
+  if(session.has_log()) {
+    expect_allowed(fixture, grown(before, session.sent()), parameter.id.c_str());
   }
-  std::string cited;
-  for(auto const &entry : fixture.rejected_after_send) {
-    if(entry.id == parameter.id) {
-      cited = entry.command;
-    }
-  }
-  expect_allowed(fixture, grown(before, session.sent()), cited, parameter.id.c_str());
 }
 
 /** The write must be rejected and send no command. */
@@ -117,7 +107,7 @@ void check_refused(Session &session, device::Id const &id, Value const &value) {
 
 } // namespace
 
-void check_value(Parameter const &parameter, Value const &value, Tolerance const &tolerance) {
+void check_value(Parameter const &parameter, Value const &value) {
   bool type_ok = false;
   switch(parameter.type) {
   case Type::boolean:
@@ -160,15 +150,15 @@ void check_value(Parameter const &parameter, Value const &value, Tolerance const
     return;
   }
   if(auto const number = as_number(value); number.has_value() && (parameter.type == Type::real || parameter.type == Type::integer)) {
-    EXPECT_TRUE(inside_limits(parameter, *number, tolerance)) << parameter.id << " reads " << *number << ", outside its range or allowed values";
+    EXPECT_TRUE(inside_limits(parameter, *number)) << parameter.id << " reads " << *number << ", outside its range or allowed values";
   }
 }
 
-bool value_equal(Value const &left, Value const &right, Tolerance const &tolerance) {
+bool value_equal(Value const &left, Value const &right) {
   auto const left_number = as_number(left);
   auto const right_number = as_number(right);
   if(left_number.has_value() && right_number.has_value()) {
-    return close_enough(*left_number, *right_number, tolerance);
+    return close_enough(*left_number, *right_number);
   }
   if(left.index() != right.index()) {
     return false;
@@ -178,8 +168,7 @@ bool value_equal(Value const &left, Value const &right, Tolerance const &toleran
         using T = std::remove_cvref_t<decltype(held)>;
         if constexpr(std::is_same_v<T, std::vector<double>>) {
           auto const &other = std::get<T>(right);
-          return held.size() == other.size() &&
-                 std::ranges::equal(held, other, [&](double lhs, double rhs) { return close_enough(lhs, rhs, tolerance); });
+          return held.size() == other.size() && std::ranges::equal(held, other, [&](double lhs, double rhs) { return close_enough(lhs, rhs); });
         } else {
           return device::same_value(left, right);
         }
@@ -216,10 +205,7 @@ void check_open_close(Fixture const &fixture) {
     }
     session.close();
   }
-  for(auto const &command : fixture.sent()) {
-    bool const read_only = std::ranges::any_of(fixture.read_only, [&](ReadOnlyCommand const &entry) { return entry.command == command; });
-    EXPECT_TRUE(read_only) << "open or close sent " << command << ", which changes the device";
-  }
+  expect_allowed(fixture, fixture.sent(), "open or close");
 }
 
 void check_read(Fixture const &fixture) {
@@ -246,7 +232,7 @@ void check_read(Fixture const &fixture) {
       ADD_FAILURE() << parameter.id << " is readable, but read of every value returns no entry for it";
       continue;
     }
-    check_value(parameter, *value, fixture.tolerance);
+    check_value(parameter, *value);
   }
   if(!first_readable.has_value()) {
     return;
@@ -282,7 +268,7 @@ void check_write(Fixture const &fixture) {
       continue;
     }
     Value const *held = device::find_value(*before_value, safe.id);
-    if(held != nullptr && value_equal(*held, safe.value, fixture.tolerance)) {
+    if(held != nullptr && value_equal(*held, safe.value)) {
       ADD_FAILURE() << safe.id << ": the safe value is the one the device holds, so the write changes nothing";
       continue;
     }
@@ -302,7 +288,7 @@ void check_write(Fixture const &fixture) {
     if(changed == nullptr) {
       ADD_FAILURE() << safe.id << " is not in changed";
     } else {
-      EXPECT_TRUE(value_equal(*changed, result.value, fixture.tolerance)) << safe.id << ": changed differs from the read-back";
+      EXPECT_TRUE(value_equal(*changed, result.value)) << safe.id << ": changed differs from the read-back";
     }
     bool shapes_changed = false;
     for(auto const &entry : report->changed) {
@@ -314,7 +300,6 @@ void check_write(Fixture const &fixture) {
     } else {
       EXPECT_EQ(report->settings_sequence, sequence_before) << safe.id << " changed no shapes_data value, the settings sequence moved";
     }
-    session.latest_sequence = report->settings_sequence;
     if(auto const &out_of_range = safe.out_of_range; out_of_range.has_value()) {
       check_out_of_range(session, fixture, *parameter, out_of_range.value());
     }

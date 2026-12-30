@@ -68,7 +68,7 @@ std::vector<Fixture> fixtures() {
       {"unit.power", rfbench::device::Value{std::string{"dBmV"}}, std::nullopt, "a write that changes the schema"},
       {"ref_level", rfbench::device::Value{-30.0}, std::nullopt, "an in-range write"},
   };
-  analyzer.shapes_data_deviations = {{"ref_level", false, "ref_level is a display value, shapes_data no"}};
+  analyzer.shapes_data_deviations = {{"ref_level", false}};
   analyzer.cancel_action = rfbench::conformance::CancelAction{.id = "self_test", .arguments = {}};
   analyzer.opt_outs = {{Check::open_close, "", "the relay has no call log"}};
 

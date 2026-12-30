@@ -38,12 +38,8 @@ std::vector<Fixture> fixtures() {
     return rfbench::plugins::librecal::open_librecal(std::move(spy), host, progress);
   };
   fixture.sent = [sent] { return *sent; };
-  fixture.read_only = {
-      {"*IDN?", "identity query"},        {":PORTS?", "port count query"},  {":COEFF:LIST?", "set list query"},
-      {":PORT? 1", "port state query"},   {":PORT? 2", "port state query"}, {":PORT? 3", "port state query"},
-      {":PORT? 4", "port state query"},   {":TEMP?", "temperature query"},  {":TEMPerature:STABLE?", "stability query"},
-      {":HEATer:POWer?", "heater query"},
-  };
+  fixture.read_only = {"*IDN?",    ":PORTS?", ":COEFF:LIST?",         ":PORT? 1",      ":PORT? 2", ":PORT? 3",
+                       ":PORT? 4", ":TEMP?",  ":TEMPerature:STABLE?", ":HEATer:POWer?"};
   fixture.safe_writes = {{.id = "port[1].standard",
                           .value = Value{std::string{"open"}},
                           .out_of_range = std::nullopt,

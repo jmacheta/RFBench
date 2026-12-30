@@ -40,13 +40,12 @@ template <class State, class Stream> Fixture fixture_of(std::string const &label
 
 std::vector<Fixture> fixtures() {
   auto shell = fixture_of<fake_nanovna::ShellState, fake_nanovna::ShellStream>("nanovna_h4", Dialect::shell, "NanoVNA-H4");
-  shell.read_only = {{"", "syncs the shell"}, {"version", "a query"}, {"sweep", "a query"},     {"bandwidth", "a query"}, {"power", "a query"},
-                     {"cal", "a query"},      {"edelay", "a query"},  {"s21offset", "a query"}, {"vbat", "a query"}};
+  // the empty command syncs the shell, "nop" ends a half-sent one; the rest are queries
+  shell.read_only = {"", "version", "sweep", "bandwidth", "power", "cal", "edelay", "s21offset", "vbat"};
   shell.safe_writes.push_back(
       {.id = "if_bandwidth", .value = Value{4e3}, .out_of_range = Value{1e6}, .doc = "a divider of the build's highest IF bandwidth"});
   auto registers = fixture_of<fake_nanovna::RegisterState, fake_nanovna::RegisterStream>("nanovna_v2", Dialect::registers, "NanoVNA V2");
-  registers.read_only = {
-      {"nop", "ends a half-sent command"}, {"indicate", "a query"}, {"read f2", "a query"}, {"read f3", "a query"}, {"read f4", "a query"}};
+  registers.read_only = {"nop", "indicate", "read f2", "read f3", "read f4"};
   registers.safe_writes.push_back({.id = "average.count",
                                    .value = Value{std::int64_t{4}},
                                    .out_of_range = Value{std::int64_t{1000}},
