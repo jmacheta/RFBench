@@ -44,7 +44,7 @@ std::pair<std::string, std::string> choice_of(device::Schema const &schema, std:
 } // namespace
 
 Result<double> DeviceManager::Impl::ToneCalls::read_number(Entry const &entry, std::string const &id) {
-  auto const values = read(entry, {id});
+  auto const values = calls.read(entry, {id});
   if(!values) {
     return std::unexpected(values.error());
   }
@@ -56,9 +56,9 @@ Result<double> DeviceManager::Impl::ToneCalls::read_number(Entry const &entry, s
 }
 
 Result<void> DeviceManager::Impl::ToneCalls::sleep(std::chrono::milliseconds duration) {
-  device::Lock lock{run->mutex};
-  run->changed.wait_for(lock, duration, [&]() RFBENCH_REQUIRES(run->mutex) { return stopped_locked().has_value(); });
-  if(auto error = stopped_locked(); error.has_value()) {
+  device::Lock lock{calls.run->mutex};
+  calls.run->changed.wait_for(lock, duration, [&]() RFBENCH_REQUIRES(calls.run->mutex) { return calls.stopped_locked().has_value(); });
+  if(auto error = calls.stopped_locked(); error.has_value()) {
     return std::unexpected(std::move(*error));
   }
   return {};
@@ -68,14 +68,14 @@ Result<void> DeviceManager::Impl::ToneCalls::sleep(std::chrono::milliseconds dur
 Result<void> DeviceManager::Impl::ToneCalls::prepare_generator() {
   device::Parameter mode;
   {
-    device::Lock const lock{manager.mutex};
+    device::Lock const lock{calls.manager.mutex};
     source = Generator::of(generator->cache.schema).value_or(Generator{});
     if(auto const *const found = Generator::mode_of(generator->cache.schema); source.output.empty() && found != nullptr) {
       mode = *found;
     }
   }
   if(source.output.empty()) {
-    auto const held = read(generator, {mode.id});
+    auto const held = calls.read(generator, {mode.id});
     if(!held) {
       return std::unexpected(held.error());
     }
@@ -83,20 +83,20 @@ Result<void> DeviceManager::Impl::ToneCalls::prepare_generator() {
     Value const *const before = device::find_value(*held, mode.id);
     bool const known = before != nullptr && !std::holds_alternative<std::monostate>(*before);
     mode_before = std::pair{mode.id, known ? *before : Value{mode.choices.front().id}};
-    if(auto const written = write(generator, {{mode.id, Value{std::string{"generator"}}}}); !written) {
-      return written;
+    if(auto const written = calls.write(generator, {{mode.id, Value{std::string{"generator"}}}}, Accept::exact); !written) {
+      return taken(written);
     }
-    device::Lock const lock{manager.mutex};
+    device::Lock const lock{calls.manager.mutex};
     source = Generator::of(generator->cache.schema).value_or(Generator{});
   }
   if(source.output.empty()) {
     return failed(Code::unsupported, generator->id + " has no generator");
   }
   generator_touched = true;
-  if(auto const off = write(generator, {{source.output, Value{false}}}); !off) {
-    return off;
+  if(auto const off = calls.write(generator, {{source.output, Value{false}}}, Accept::exact); !off) {
+    return taken(off);
   }
-  auto held = read(generator, {source.level.id, source.frequency.id});
+  auto held = calls.read(generator, {source.level.id, source.frequency.id});
   if(!held) {
     return std::unexpected(held.error());
   }
@@ -113,7 +113,7 @@ Result<void> DeviceManager::Impl::ToneCalls::prepare_receiver(std::optional<doub
   std::string continuous;
   std::pair<std::string, std::string> trace_mode; // and its plain choice
   {
-    device::Lock const lock{manager.mutex};
+    device::Lock const lock{calls.manager.mutex};
     agc = choice_of(sdr->cache.schema, "iq.agc", "manual");
     if(auto const *const found = device::find_tagged(sdr->cache.schema.parameters, "spectrum.continuous"); found != nullptr) {
       continuous = found->id;
@@ -137,7 +137,7 @@ Result<void> DeviceManager::Impl::ToneCalls::prepare_receiver(std::optional<doub
       ids.push_back(id);
     }
   }
-  auto held = read(sdr, ids);
+  auto held = calls.read(sdr, ids);
   if(!held) {
     return std::unexpected(held.error());
   }
@@ -158,8 +158,8 @@ Result<void> DeviceManager::Impl::ToneCalls::prepare_receiver(std::optional<doub
   if(gain.has_value() && !receiver.gains.empty()) {
     settings.emplace_back(receiver.overall.empty() ? receiver.gains.front().id : receiver.overall, Value{*gain});
   }
-  if(auto const written = apply(sdr, std::move(settings)); !written) {
-    return written;
+  if(auto const written = calls.write(sdr, std::move(settings), Accept::coerced); !written) {
+    return taken(written);
   }
   std::vector<device::Id> named;
   for(std::string const &id : {receiver.select ? receiver.select->id : "", receiver.antenna}) {
@@ -170,7 +170,7 @@ Result<void> DeviceManager::Impl::ToneCalls::prepare_receiver(std::optional<doub
   for(auto const &gain : receiver.gains) {
     named.push_back(gain.id);
   }
-  auto const set = read(sdr, named);
+  auto const set = calls.read(sdr, named);
   if(!set) {
     return std::unexpected(set.error());
   }
@@ -181,7 +181,7 @@ Result<void> DeviceManager::Impl::ToneCalls::prepare_receiver(std::optional<doub
 // The center goes a quarter of the rate away from the tone, clear of the offset spike.
 Result<void> DeviceManager::Impl::ToneCalls::tune(double freq_hz) {
   if(receiver.sweeps()) {
-    return apply(sdr, {{receiver.tune, Value{std::max(freq_hz, sweep_span_hz / 2)}}});
+    return taken(calls.write(sdr, {{receiver.tune, Value{std::max(freq_hz, sweep_span_hz / 2)}}}, Accept::coerced));
   }
   constexpr double quarter = 4;
   if(rate == 0) {
@@ -194,7 +194,7 @@ Result<void> DeviceManager::Impl::ToneCalls::tune(double freq_hz) {
   double const offset = std::min(rate, span_hz) / quarter;
   double low = 0;
   {
-    device::Lock const lock{manager.mutex};
+    device::Lock const lock{calls.manager.mutex};
     if(auto const *const parameter = device::find_parameter(sdr->cache.schema.parameters, receiver.tune); parameter != nullptr) {
       low = limits_of(*parameter, 0, 0).first;
     }
@@ -202,7 +202,7 @@ Result<void> DeviceManager::Impl::ToneCalls::tune(double freq_hz) {
   // A receiver's filter tuning fails now and then: the write is tried again.
   Result<void> written;
   for(int attempt = 0; attempt < tune_tries; ++attempt) {
-    written = apply(sdr, {{receiver.tune, Value{freq_hz - offset >= low ? freq_hz - offset : freq_hz + offset}}});
+    written = taken(calls.write(sdr, {{receiver.tune, Value{freq_hz - offset >= low ? freq_hz - offset : freq_hz + offset}}}, Accept::coerced));
     if(written || written.error().code != Code::device_error) {
       break;
     }
@@ -223,13 +223,13 @@ Result<DeviceManager::Impl::ToneCalls::Reading> DeviceManager::Impl::ToneCalls::
   std::uint64_t sequence = 0;
   auto deadline = std::chrono::steady_clock::now() + call_timeout;
   {
-    device::Lock const lock{manager.mutex};
+    device::Lock const lock{calls.manager.mutex};
     sequence = sdr->cache.settings_sequence;
-    deadline += 2 * running_sweep(*sdr);
+    deadline += 2 * calls.running_sweep(*sdr);
   }
   bool dropped = false;
   for(;;) {
-    auto const frames = take_frames(deadline, sdr->id + " delivered no sweep");
+    auto const frames = calls.take_frames(deadline, sdr->id + " delivered no sweep");
     if(!frames) {
       return std::unexpected(frames.error());
     }
@@ -260,13 +260,13 @@ Result<DeviceManager::Impl::ToneCalls::Reading> DeviceManager::Impl::ToneCalls::
   std::shared_ptr<device::Schema const> schema;
   std::uint64_t sequence = 0;
   {
-    device::Lock const lock{manager.mutex};
+    device::Lock const lock{calls.manager.mutex};
     schema = sdr->cache.schema_of_iq;
     sequence = sdr->cache.settings_sequence;
   }
   {
-    device::Lock const lock{run->mutex};
-    run->frames.clear();
+    device::Lock const lock{calls.run->mutex};
+    calls.run->frames.clear();
   }
   if(receiver.sweeps()) {
     return sweep_reading(freq_hz);
@@ -281,7 +281,7 @@ Result<DeviceManager::Impl::ToneCalls::Reading> DeviceManager::Impl::ToneCalls::
   auto const deadline = std::chrono::steady_clock::now() + reading_timeout;
   constexpr double window_part = 32;
   while(peaks.size() < spectra) {
-    auto const blocks = take_frames(deadline, sdr->id + " delivered no IQ samples without gaps");
+    auto const blocks = calls.take_frames(deadline, sdr->id + " delivered no IQ samples without gaps");
     if(!blocks) {
       return std::unexpected(blocks.error());
     }
@@ -297,8 +297,8 @@ Result<DeviceManager::Impl::ToneCalls::Reading> DeviceManager::Impl::ToneCalls::
         if(auto const tone = measure::find_tone(*frame, 0, freq_hz, rate / window_part); tone.has_value()) {
           peaks.push_back(tone->peak_db);
           floors.push_back(tone->floor_db);
-          device::Lock const lock{manager.mutex};
-          auto const calibrated = manager.level_frame(*sdr, frame);
+          device::Lock const lock{calls.manager.mutex};
+          auto const calibrated = calls.manager.level_frame(*sdr, frame);
           offset = measure::find_tone(*calibrated, 0, freq_hz, rate / window_part).value_or(*tone).peak_db - tone->peak_db;
           unit = calibrated->channels.front().unit;
         } else {
@@ -315,18 +315,18 @@ Result<DeviceManager::Impl::ToneCalls::Reading> DeviceManager::Impl::ToneCalls::
 
 // Returns what could not be restored.
 std::string DeviceManager::Impl::ToneCalls::restore() {
-  return restore_with([&](auto const &report) {
+  return calls.restore_with([&](auto const &report) {
     if(generator_touched) {
-      report(write(generator, {{source.output, Value{false}}}, true));
+      report(calls.write(generator, {{source.output, Value{false}}}, Accept::exact, When::restoring));
       if(!generator_before.empty()) {
-        report(apply(generator, generator_before, true));
+        report(calls.write(generator, generator_before, Accept::coerced, When::restoring));
       }
     }
     if(mode_before.has_value()) {
-      report(apply(generator, {*mode_before}, true));
+      report(calls.write(generator, {*mode_before}, Accept::coerced, When::restoring));
     }
     if(!sdr_before.empty()) {
-      report(apply(sdr, sdr_before, true));
+      report(calls.write(sdr, sdr_before, Accept::coerced, When::restoring));
     }
   });
 }

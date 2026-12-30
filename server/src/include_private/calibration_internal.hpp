@@ -137,10 +137,12 @@ struct Request {
 
 using Frame = std::shared_ptr<device::Frame const>;
 
-class DeviceManager::Impl::Sequence : private DeviceManager::Impl::JobCalls {
+class DeviceManager::Impl::Sequence {
 public:
+  using Entry = JobCalls::Entry;
+
   Sequence(DeviceManager::Impl &manager, std::shared_ptr<Job> run, Entry vna_entry, Entry ecal_entry, Vna vna, Ecal ecal, Request request)
-      : JobCalls(manager, std::move(run)), vna_entry(std::move(vna_entry)), ecal_entry(std::move(ecal_entry)), vna(std::move(vna)),
+      : calls(manager, std::move(run)), vna_entry(std::move(vna_entry)), ecal_entry(std::move(ecal_entry)), vna(std::move(vna)),
         ecal(std::move(ecal)), request(std::move(request)) {}
 
   void operator()();
@@ -153,13 +155,13 @@ private:
       RFBENCH_ASSERT(port >= 1 && port <= ecal.ports.size());
       changes.emplace_back(ecal.ports[port - 1], Value{standard});
     }
-    return write(ecal_entry, std::move(changes));
+    return taken(calls.write(ecal_entry, std::move(changes), Accept::exact));
   }
 
   // The temperature, then the progress event of the step that starts.
   Result<void> step(std::string const &note) {
     if(ecal.stable.has_value() && !request.allow_unstable) {
-      auto const values = read(ecal_entry, {*ecal.stable});
+      auto const values = calls.read(ecal_entry, {*ecal.stable});
       if(!values) {
         return std::unexpected(values.error());
       }
@@ -169,19 +171,16 @@ private:
         return failed(Code::busy, "the calibration module's temperature is not stable");
       }
     }
-    device::Lock const lock{manager.mutex};
-    if(auto const client = manager.clients.find(run->client); client != manager.clients.end()) {
-      client->second->queue->push_text(
-          event("operation.progress",
-                {{"operation", run->operation}, {"fraction", static_cast<double>(steps_done) / static_cast<double>(steps)}, {"note", note}}));
-    }
+    calls.tell_client(
+        "operation.progress",
+        {{"operation", calls.run->operation}, {"fraction", static_cast<double>(steps_done) / static_cast<double>(steps)}, {"note", note}});
     ++steps_done;
     return {};
   }
 
   // A sweep that was under way is discarded and armed again.
   Result<Frame> sweep() {
-    auto const settings = read(vna_entry, {vna.points.id, vna.bandwidth.id});
+    auto const settings = calls.read(vna_entry, {vna.points.id, vna.bandwidth.id});
     if(!settings) {
       return std::unexpected(settings.error());
     }
@@ -194,26 +193,27 @@ private:
     auto const deadline = std::chrono::steady_clock::now() + limit;
     for(;;) {
       {
-        device::Lock const lock{run->mutex};
-        run->frame.reset();
+        device::Lock const lock{calls.run->mutex};
+        calls.run->frame.reset();
       }
-      auto const armed =
-          call<Values>(vna_entry, false, [&](device::DeviceRunner &runner, auto done) { runner.run(vna.single_sweep, {}, std::move(done)); });
+      auto const armed = calls.call<Values>(vna_entry, When::running,
+                                            [&](device::DeviceRunner &runner, auto done) { runner.run(vna.single_sweep, {}, std::move(done)); });
       if(!armed) {
         return std::unexpected(armed.error());
       }
-      device::Lock lock{run->mutex};
-      if(!run->changed.wait_until(lock, deadline,
-                                  [&]() RFBENCH_REQUIRES(run->mutex) { return run->frame != nullptr || stopped_locked().has_value(); })) {
+      device::Lock lock{calls.run->mutex};
+      if(!calls.run->changed.wait_until(lock, deadline, [&]() RFBENCH_REQUIRES(calls.run->mutex) {
+           return calls.run->frame != nullptr || calls.stopped_locked().has_value();
+         })) {
         return failed(Code::timeout, "the VNA delivered no sweep");
       }
-      if(auto error = stopped_locked(); error.has_value()) {
+      if(auto error = calls.stopped_locked(); error.has_value()) {
         return std::unexpected(std::move(*error));
       }
-      Frame frame = std::exchange(run->frame, nullptr);
+      Frame frame = std::exchange(calls.run->frame, nullptr);
       // The frame's times may be another machine's clock, so only their difference counts.
       auto const lasted = std::max(frame->time - frame->time_start, std::chrono::system_clock::duration::zero());
-      if(run->arrived - lasted < answered) {
+      if(calls.run->arrived - lasted < answered) {
         continue;
       }
       if(!frame->complete) {
@@ -234,6 +234,7 @@ private:
   Result<nlohmann::json> calibrate();
   [[nodiscard]] std::string restore();
 
+  JobCalls calls;
   Entry vna_entry;
   Entry ecal_entry;
   Vna vna;

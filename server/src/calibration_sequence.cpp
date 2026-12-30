@@ -37,8 +37,8 @@ Result<void> DeviceManager::Impl::Sequence::detect() {
     settings.emplace_back(vna.average->id, Value{std::int64_t{1}});
   }
   double const user_average = std::exchange(average, 1.0);
-  if(auto const written = write(vna_entry, std::move(settings)); !written) {
-    return written;
+  if(auto const written = calls.write(vna_entry, std::move(settings), Accept::exact); !written) {
+    return taken(written);
   }
 
   std::vector<std::vector<std::optional<Complex>>> measurements;
@@ -89,7 +89,7 @@ Result<void> DeviceManager::Impl::Sequence::detect() {
       deviations[std::to_string(index + 1)] = port.deviations;
     }
   }
-  logging::server_log(device::Level::info, "calibration " + run->operation + ": port deviations " + deviations.dump());
+  logging::server_log(device::Level::info, "calibration " + calls.run->operation + ": port deviations " + deviations.dump());
   average = user_average;
   return {};
 }
@@ -99,7 +99,7 @@ Result<measure::Coefficient> DeviceManager::Impl::Sequence::coefficient(std::str
   if(!id.has_value()) {
     return failed(Code::unsupported, "the calibration module has no coefficient " + name);
   }
-  auto const values = read(ecal_entry, {*id});
+  auto const values = calls.read(ecal_entry, {*id});
   if(!values) {
     return std::unexpected(values.error());
   }
@@ -133,8 +133,8 @@ Result<void> DeviceManager::Impl::Sequence::read_coefficients(measure::Calibrati
     return ready;
   }
   if(request.set.has_value()) {
-    if(auto const done = write(ecal_entry, {{ecal.set, Value{*request.set}}}); !done) {
-      return done;
+    if(auto const done = calls.write(ecal_entry, {{ecal.set, Value{*request.set}}}, Accept::exact); !done) {
+      return taken(done);
     }
   }
   for(auto &port : input.ports) {
@@ -279,7 +279,7 @@ Result<nlohmann::json> DeviceManager::Impl::Sequence::calibrate() {
   if(vna.average.has_value()) {
     ids.push_back(vna.average->id);
   }
-  auto held = read(vna_entry, ids);
+  auto held = calls.read(vna_entry, ids);
   if(!held) {
     return std::unexpected(held.error());
   }
@@ -293,7 +293,7 @@ Result<nlohmann::json> DeviceManager::Impl::Sequence::calibrate() {
       iota(std::size_t{0}, request.ports.size()), [&](std::size_t port) { return request.automatic[port] || request.ports[port].has_value(); }));
   std::size_t const measuring = request.detect_only ? 0 : 4 + (assigned * (assigned - (assigned > 0 ? 1 : 0)) / 2);
   steps = std::max<std::size_t>((automatic ? ecal.ports.size() + 1 : 0) + measuring, 1);
-  if(auto const written = write(vna_entry, {{vna.continuous.id, Value{false}}}); !written) {
+  if(auto const written = calls.write(vna_entry, {{vna.continuous.id, Value{false}}}, Accept::exact); !written) {
     return std::unexpected(written.error());
   }
   if(automatic) {
@@ -333,7 +333,7 @@ Result<nlohmann::json> DeviceManager::Impl::Sequence::calibrate() {
       settings.emplace_back(id, id == vna.select.id ? Value{choice->id} : value);
     }
   }
-  if(auto const written = write(vna_entry, std::move(settings)); !written) {
+  if(auto const written = calls.write(vna_entry, std::move(settings), Accept::exact); !written) {
     return std::unexpected(written.error());
   }
 
@@ -344,7 +344,7 @@ Result<nlohmann::json> DeviceManager::Impl::Sequence::calibrate() {
   double const level = number_in(before, vna.level.id).value_or(0);
   nlohmann::json about{{"set", request.set.value_or("")}};
   {
-    device::Lock const lock{manager.mutex};
+    device::Lock const lock{calls.manager.mutex};
     about.update({{"vna_serial", vna_entry->serial}, {"ecal_serial", ecal_entry->serial}});
   }
   auto active = make_calibration(*input, level, about);
@@ -353,12 +353,12 @@ Result<nlohmann::json> DeviceManager::Impl::Sequence::calibrate() {
   }
   result["calibration"] = label_of(**active, std::nullopt);
   {
-    device::Lock const lock{manager.mutex};
+    device::Lock const lock{calls.manager.mutex};
     if(!vna_entry->ready()) {
       return failed(Code::disconnected, vna_entry->id + " was lost");
     }
     vna_entry->calibration = std::move(*active);
-    manager.publish_calibration(*vna_entry);
+    calls.manager.publish_calibration(*vna_entry);
   }
   return result;
 }
@@ -369,7 +369,7 @@ Result<nlohmann::json> DeviceManager::Impl::Sequence::measure_step() {
   if(vna.average.has_value()) {
     ids.push_back(vna.average->id);
   }
-  auto held = read(vna_entry, ids);
+  auto held = calls.read(vna_entry, ids);
   if(!held) {
     return std::unexpected(held.error());
   }
@@ -388,7 +388,7 @@ Result<nlohmann::json> DeviceManager::Impl::Sequence::measure_step() {
   if(choice == nullptr) {
     return failed(Code::unsupported, "the VNA measures no set of S-parameters of these ports");
   }
-  if(auto const written = write(vna_entry, {{vna.continuous.id, Value{false}}, {vna.select.id, Value{choice->id}}}); !written) {
+  if(auto const written = calls.write(vna_entry, {{vna.continuous.id, Value{false}}, {vna.select.id, Value{choice->id}}}, Accept::exact); !written) {
     return std::unexpected(written.error());
   }
   if(auto const ready = step("measuring " + step_of->id); !ready) {
@@ -413,7 +413,7 @@ Result<nlohmann::json> DeviceManager::Impl::Sequence::measure_step() {
   if(std::ranges::any_of(raw, [](auto const &one) { return one.empty(); })) {
     return failed(Code::device_error, "the VNA's sweep lacks an S-parameter of " + step_of->id);
   }
-  device::Lock const lock{manager.mutex};
+  device::Lock const lock{calls.manager.mutex};
   if(vna_entry->manual != request.session) {
     return failed(Code::cancelled, "the manual calibration was ended");
   }
@@ -424,30 +424,30 @@ Result<nlohmann::json> DeviceManager::Impl::Sequence::measure_step() {
 
 // Every port of the module `none`, the VNA's settings back. Returns what could not be restored.
 std::string DeviceManager::Impl::Sequence::restore() {
-  return restore_with([&](auto const &report) {
+  return calls.restore_with([&](auto const &report) {
     if(switched) {
       Values changes;
       for(auto const &id : ecal.ports) {
         changes.emplace_back(id, Value{std::string{"none"}});
       }
-      report(write(ecal_entry, std::move(changes), true));
+      report(calls.write(ecal_entry, std::move(changes), Accept::exact, When::restoring));
     }
     if(!before.empty()) {
-      report(write(vna_entry, before, true));
+      report(calls.write(vna_entry, before, Accept::exact, When::restoring));
     }
   });
 }
 
 void DeviceManager::Impl::Sequence::operator()() {
-  auto result = guarded([this] { return request.session == nullptr ? calibrate() : measure_step(); });
+  auto result = JobCalls::guarded([this] { return request.session == nullptr ? calibrate() : measure_step(); });
   std::string const problem = restore();
   {
-    device::Lock const lock{manager.mutex};
+    device::Lock const lock{calls.manager.mutex};
     if(vna_entry->manual != nullptr && vna_entry->manual == request.session) {
-      manager.publish_manual(*vna_entry); // the step's done mark, before `operation.done`
+      calls.manager.publish_manual(*vna_entry); // the step's done mark, before `operation.done`
     }
   }
-  finish(std::move(result), problem, {vna_entry, ecal_entry});
+  calls.finish(std::move(result), problem, {vna_entry, ecal_entry});
 }
 
 } // namespace rfbench::server

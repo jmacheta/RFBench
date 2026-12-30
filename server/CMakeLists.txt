@@ -15,6 +15,7 @@ add_library(
   src/discovery.cpp
   src/http_server.cpp
   src/iq_streams.cpp
+  src/job_calls.cpp
   src/jobs.cpp
   src/level_calibration.cpp
   src/level_file.cpp
@@ -36,6 +37,7 @@ add_library(
   src/run_requests.cpp
   src/run_sequence.cpp
   src/send_queue.cpp
+  src/sweep_calls.cpp
   src/tone_calls.cpp
   src/watch.cpp
   src/write_action.cpp

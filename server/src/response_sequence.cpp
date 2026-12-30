@@ -88,26 +88,24 @@ std::vector<double> steps_of(ResponseRequest const &request) RFBENCH_PRE(request
 
 } // namespace
 
-class DeviceManager::Impl::ResponseSequence : private DeviceManager::Impl::ToneCalls {
+class DeviceManager::Impl::ResponseSequence {
 public:
-  ResponseSequence(DeviceManager::Impl &manager, std::shared_ptr<Job> run, Entry receiving, Entry generating, LevelReceiver with,
+  ResponseSequence(DeviceManager::Impl &manager, std::shared_ptr<Job> run, JobCalls::Entry receiving, JobCalls::Entry generating, LevelReceiver with,
                    ResponseRequest request)
-      : ToneCalls(manager, std::move(run), std::move(receiving), std::move(generating), std::move(with)), request(request) {
-    settle = request.settle;
-  }
+      : tone(manager, std::move(run), std::move(receiving), std::move(generating), std::move(with), request.settle), request(request) {}
 
   void operator()() {
-    auto result = guarded([this] { return sweep(); });
-    std::string const problem = restore();
-    finish(std::move(result), problem, {sdr, generator});
+    auto result = JobCalls::guarded([this] { return sweep(); });
+    std::string const problem = tone.restore();
+    tone.calls.finish(std::move(result), problem, {tone.sdr, tone.generator});
   }
 
 private:
   Result<nlohmann::json> sweep() {
-    if(auto const done = prepare_generator(); !done) {
+    if(auto const done = tone.prepare_generator(); !done) {
       return std::unexpected(done.error());
     }
-    if(auto const done = prepare_receiver(); !done) {
+    if(auto const done = tone.prepare_receiver(); !done) {
       return std::unexpected(done.error());
     }
     if(auto const done = check_ranges(); !done) {
@@ -131,14 +129,14 @@ private:
   }
 
   Result<void> check_ranges() {
-    device::Lock const lock{manager.mutex};
+    device::Lock const lock{tone.calls.manager.mutex};
     constexpr double unbounded = 1e12;
     auto hears = std::pair{0.0, unbounded};
-    if(auto const *const tune = device::find_parameter(sdr->cache.schema.parameters, receiver.tune); tune != nullptr) {
+    if(auto const *const tune = device::find_parameter(tone.sdr->cache.schema.parameters, tone.receiver.tune); tune != nullptr) {
       hears = limits_of(*tune, hears.first, hears.second);
     }
-    auto const sends = limits_of(source.frequency, 0, unbounded);
-    auto const gives = limits_of(source.level, -unbounded, unbounded);
+    auto const sends = limits_of(tone.source.frequency, 0, unbounded);
+    auto const gives = limits_of(tone.source.level, -unbounded, unbounded);
     std::pair const frequencies{std::max(hears.first, sends.first), std::min(hears.second, sends.second)};
     auto const within = [](std::pair<double, double> const &range, double low, double high) { return low >= range.first && high <= range.second; };
     std::pair const steps{request.start, request.stop};
@@ -157,7 +155,8 @@ private:
   Result<void> set_tone(double step) {
     double const freq_hz = request.levels ? request.fixed : step;
     double const level = request.levels ? step : request.fixed;
-    return apply(generator, {{source.level.id, Value{level}}, {source.frequency.id, Value{freq_hz}}});
+    return taken(
+        tone.calls.write(tone.generator, {{tone.source.level.id, Value{level}}, {tone.source.frequency.id, Value{freq_hz}}}, Accept::coerced));
   }
 
   // What the receiver reads without the tone, then the output goes on.
@@ -166,27 +165,27 @@ private:
       return done;
     }
     double const freq_hz = request.levels ? request.fixed : step;
-    if(auto const done = tune(freq_hz); !done) {
+    if(auto const done = tone.tune(freq_hz); !done) {
       return done;
     }
-    auto const quiet = reading(freq_hz);
+    auto const quiet = tone.reading(freq_hz);
     if(!quiet) {
       return std::unexpected(quiet.error());
     }
     floor = quiet->level;
     unit = quiet->unit;
-    return write(generator, {{source.output, Value{true}}});
+    return taken(tone.calls.write(tone.generator, {{tone.source.output, Value{true}}}, Accept::exact));
   }
 
   Result<void> measure(double step, std::size_t number) {
     if(auto const done = set_tone(step); !done) {
       return done;
     }
-    auto const freq_hz = read_number(generator, source.frequency.id);
+    auto const freq_hz = tone.read_number(tone.generator, tone.source.frequency.id);
     if(!freq_hz) {
       return std::unexpected(freq_hz.error());
     }
-    auto const level = read_number(generator, source.level.id);
+    auto const level = tone.read_number(tone.generator, tone.source.level.id);
     if(!level) {
       return std::unexpected(level.error());
     }
@@ -194,11 +193,11 @@ private:
       if(std::abs(*freq_hz - step) > step * frequency_tolerance) {
         return failed(Code::device_error, std::format("the generator set {:g} Hz instead of {:g} Hz", *freq_hz, step));
       }
-      if(auto const done = tune(*freq_hz); !done) {
+      if(auto const done = tone.tune(*freq_hz); !done) {
         return done;
       }
     }
-    auto const heard = reading(*freq_hz);
+    auto const heard = tone.reading(*freq_hz);
     if(!heard) {
       return std::unexpected(heard.error());
     }
@@ -214,13 +213,14 @@ private:
     nlohmann::json point{{"x", request.levels ? *level : *freq_hz}, {"in", *level}, {"out", heard->level}, {"flags", std::move(flags)}};
     points.push_back(point);
     std::string const note = request.levels ? std::format("{:g} dBm", *level) : std::format("{:g} MHz", *freq_hz / 1e6);
-    tell_client("operation.progress", {{"operation", run->operation},
-                                       {"fraction", static_cast<double>(number) / static_cast<double>(request.points)},
-                                       {"note", note},
-                                       {"point", std::move(point)}});
+    tone.calls.tell_client("operation.progress", {{"operation", tone.calls.run->operation},
+                                                  {"fraction", static_cast<double>(number) / static_cast<double>(request.points)},
+                                                  {"note", note},
+                                                  {"point", std::move(point)}});
     return {};
   }
 
+  ToneCalls tone;
   ResponseRequest request;
   double floor = 0;
   std::string unit;

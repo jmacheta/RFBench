@@ -82,39 +82,27 @@ struct Job {
   }
 };
 
+enum class Accept { exact, coerced, any }; // what a write accepts from the device; `any` leaves rejected entries to the caller
+enum class When { running, restoring };    // neither a cancel nor a lost device ends a restoring call
+
+inline Result<void> taken(Result<device::WriteReport> const &report) {
+  return report.transform([](auto const &) {});
+}
+
 // Blocking calls on the devices' runners; a cancel or a lost device ends the wait.
 class DeviceManager::Impl::JobCalls {
 public:
   using Entry = std::shared_ptr<DeviceManager::Impl::DeviceEntry>;
 
-protected:
   JobCalls(DeviceManager::Impl &manager, std::shared_ptr<Job> run) : manager(manager), run(std::move(run)) {}
 
-  // Neither ends a restoring call.
-  [[nodiscard]] std::optional<Error> stopped_locked() const RFBENCH_REQUIRES(run->mutex) {
-    if(!run->lost.empty()) {
-      return Error{.code = Code::disconnected, .message = run->lost + " was lost", .id = ""};
-    }
-    if(run->cancelled) {
-      return Error{.code = Code::cancelled, .message = "the " + run->kind + " was cancelled", .id = ""};
-    }
-    return std::nullopt;
-  }
-
-  [[nodiscard]] std::optional<Error> stopped() const {
-    device::Lock const lock{run->mutex};
-    return stopped_locked();
-  }
-
+  [[nodiscard]] std::optional<Error> stopped_locked() const RFBENCH_REQUIRES(run->mutex);
+  [[nodiscard]] std::optional<Error> stopped() const;
   // Some analyzers answer nothing until their sweep has ended, and the time they state for one is too short.
-  static std::chrono::steady_clock::duration running_sweep(DeviceEntry const &entry) {
-    auto const *const sweep_time = device::find_tagged(entry.cache.schema.parameters, "spectrum.sweep_time");
-    auto const *const value = sweep_time == nullptr ? nullptr : device::find_value(entry.cache.values, sweep_time->id);
-    double const seconds = value == nullptr ? 0 : device::as_number(*value).value_or(0);
-    return std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(2 * seconds));
-  }
+  [[nodiscard]] static std::chrono::steady_clock::duration running_sweep(DeviceEntry const &entry);
 
-  template <class T, class Enqueue> Result<T> call(Entry const &entry, bool restoring, Enqueue enqueue) {
+  template <class T, class Enqueue> Result<T> call(Entry const &entry, When when, Enqueue enqueue) {
+    bool const restoring = when == When::restoring;
     if(!restoring) {
       if(auto error = stopped(); error.has_value()) {
         return std::unexpected(std::move(*error));
@@ -147,64 +135,11 @@ protected:
     return failed(Code::timeout, entry->id + " did not answer");
   }
 
-  Result<Values> read(Entry const &entry, std::vector<device::Id> ids, bool restoring = false) {
-    return call<Values>(entry, restoring, [&](device::DeviceRunner &runner, auto done) { runner.read(std::move(ids), std::move(done)); });
-  }
-
-  // The device must take every entry.
-  Result<void> write(Entry const &entry, Values changes, bool restoring = false) {
-    auto report = call<device::WriteReport>(entry, restoring,
-                                            [&](device::DeviceRunner &runner, auto done) { runner.write(std::move(changes), std::move(done)); });
-    if(!report) {
-      return std::unexpected(report.error());
-    }
-    for(auto const &result : report->results) {
-      if(result.outcome != device::Outcome::applied) {
-        return failed(Code::device_error, entry->id + " did not take " + result.id + ": " + result.message);
-      }
-    }
-    return {};
-  }
-
-  // The device may coerce, but must not reject; `report` takes what it answered.
-  Result<void> apply(Entry const &entry, Values changes, bool restoring = false, device::WriteReport *report = nullptr) {
-    auto answered = call<device::WriteReport>(entry, restoring,
-                                              [&](device::DeviceRunner &runner, auto done) { runner.write(std::move(changes), std::move(done)); });
-    if(!answered) {
-      return std::unexpected(answered.error());
-    }
-    for(auto const &result : answered->results) {
-      if(result.outcome == device::Outcome::rejected) {
-        return failed(Code::device_error, entry->id + " did not take " + result.id + ": " + result.message);
-      }
-    }
-    if(report != nullptr) {
-      *report = std::move(*answered);
-    }
-    return {};
-  }
-
+  Result<Values> read(Entry const &entry, std::vector<device::Id> ids, When when = When::running);
+  Result<device::WriteReport> write(Entry const &entry, Values changes, Accept accept, When when = When::running);
   // At least one: waits until the deadline. `what` names what did not come.
-  Result<std::deque<std::shared_ptr<device::Frame const>>> take_frames(std::chrono::steady_clock::time_point deadline, std::string const &what) {
-    device::Lock lock{run->mutex};
-    // frames that keep coming do not move the deadline
-    if(std::chrono::steady_clock::now() > deadline || !run->changed.wait_until(lock, deadline, [&]() RFBENCH_REQUIRES(run->mutex) {
-         return !run->frames.empty() || stopped_locked().has_value();
-       })) {
-      return failed(Code::timeout, what);
-    }
-    if(auto error = stopped_locked(); error.has_value()) {
-      return std::unexpected(std::move(*error));
-    }
-    return std::exchange(run->frames, {});
-  }
-
-  void tell_client(EventName name, nlohmann::json params) {
-    device::Lock const lock{manager.mutex};
-    if(auto const client = manager.clients.find(run->client); client != manager.clients.end()) {
-      client->second->queue->push_text(event(name, std::move(params)));
-    }
-  }
+  Result<std::deque<std::shared_ptr<device::Frame const>>> take_frames(std::chrono::steady_clock::time_point deadline, std::string const &what);
+  void tell_client(EventName name, nlohmann::json params);
 
   // What `work` throws fails the job: out of its thread it would end the server, with a generator's output still on.
   static auto guarded(auto const &work) -> decltype(work()) {
@@ -218,7 +153,7 @@ protected:
   // `writes` makes restoring calls and hands each result to `report`; a lost device is skipped. Returns what could not be put back.
   std::string restore_with(auto const &writes) {
     std::string problem;
-    writes([&](Result<void> const &done) {
+    writes([&](auto const &done) {
       if(!done && done.error().code != Code::disconnected) {
         logging::server_log(device::Level::warning, run->kind + " " + run->operation + ": restoring: " + done.error().message);
         problem += (problem.empty() ? "" : "; ") + done.error().message;
@@ -229,38 +164,10 @@ protected:
 
   // The devices are free again and `operation.done` goes out.
   void finish(Result<nlohmann::json> result, std::string const &restore_problem, std::initializer_list<Entry> entries)
-      RFBENCH_PRE(entries.size() > 0 && *entries.begin() != nullptr) {
-    nlohmann::json done{{"operation", run->operation}};
-    logging::server_log(result ? device::Level::info : device::Level::warning,
-                        run->kind + " " + run->operation + ": " + (result ? "done" : result.error().message));
-    if(result) {
-      done["result"] = std::move(*result);
-    } else {
-      done["error"] = device::to_json(result.error());
-    }
-    if(!restore_problem.empty()) {
-      done["restore_problem"] = restore_problem;
-    }
-    {
-      device::Lock const lock{manager.mutex};
-      for(auto const &entry : entries) {
-        if(entry != nullptr && entry->job == run) {
-          entry->job.reset();
-        }
-      }
-      if(auto const &first = *entries.begin(); first->runner != nullptr && !first->dead) {
-        first->runner->unwatch();
-      }
-      manager.operations.erase(run->operation);
-      if(auto const client = manager.clients.find(run->client); client != manager.clients.end()) {
-        client->second->queue->push_text(event("operation.done", std::move(done)));
-      }
-    }
-    run->finished = true;
-  }
+      RFBENCH_PRE(entries.size() > 0 && *entries.begin() != nullptr);
 
   DeviceManager::Impl &manager; // NOLINT(cppcoreguidelines-avoid-const-or-ref-data-members): it joins the threads
-  std::shared_ptr<Job> run;
+  std::shared_ptr<Job> const run;
 };
 
 } // namespace rfbench::server

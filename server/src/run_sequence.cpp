@@ -50,17 +50,17 @@ struct Swept {
 
 } // namespace
 
-class DeviceManager::Impl::RunSequence : private DeviceManager::Impl::SweepCalls {
+class DeviceManager::Impl::RunSequence {
 public:
-  RunSequence(DeviceManager::Impl &manager, std::shared_ptr<Job> calls, Entry entry, Sweeper sweeper, device::Schema const &schema,
+  RunSequence(DeviceManager::Impl &manager, std::shared_ptr<Job> calls, JobCalls::Entry entry, Sweeper sweeper, device::Schema const &schema,
               std::shared_ptr<MeasurementRun> data)
-      : SweepCalls(manager, std::move(calls), std::move(entry), std::move(sweeper)), data(std::move(data)), corrections(this->data->layer),
+      : sweeps(manager, std::move(calls), std::move(entry), std::move(sweeper)), data(std::move(data)), corrections(this->data->layer),
         detector(tagged(schema, "spectrum.detector")), trace_mode(tagged(schema, "spectrum.trace_mode")), vbw(tagged(schema, "spectrum.vbw")),
         sweep_time(tagged(schema, "spectrum.sweep_time")), fft_window(tagged(schema, "spectrum.window")) {}
 
   void operator()() {
-    auto const result = guarded([this] { return execute(); });
-    finish_run(result, restore());
+    auto const result = JobCalls::guarded([this] { return execute(); });
+    finish_run(result, sweeps.restore());
   }
 
 private:
@@ -71,7 +71,7 @@ private:
         ids.push_back(parameter->id);
       }
     }
-    if(auto const done = remember(std::move(ids)); !done) {
+    if(auto const done = sweeps.remember(std::move(ids)); !done) {
       return done;
     }
     if(auto const done = plan(); !done) {
@@ -101,13 +101,13 @@ private:
 
   // A change of what clients see.
   template <class Change> void update(Change change, bool force = true) {
-    device::Lock const lock{manager.mutex};
+    device::Lock const lock{sweeps.calls.manager.mutex};
     change();
-    manager.publish_run(*entry, force);
+    sweeps.calls.manager.publish_run(*sweeps.entry, force);
   }
 
   void warn(std::size_t index, std::string const &what) {
-    device::Lock const lock{manager.mutex};
+    device::Lock const lock{sweeps.calls.manager.mutex};
     if(auto &warnings = data->steps[index].warnings; !std::ranges::contains(warnings, what)) {
       warnings.push_back(what);
     }
@@ -143,21 +143,21 @@ private:
       if(!step.chosen || step.state == StepState::measured) {
         continue;
       }
-      std::size_t sweeps = 0;
+      std::size_t total = 0;
       for(std::size_t place = 0; place < step.windows.size() && about(index).action != measure::StepAction::remeasure; ++place) {
         auto const begun = std::chrono::steady_clock::now();
         auto const taken = take_parts(index, place);
-        update([&] { entry->times.add_plan(std::chrono::duration<double>(std::chrono::steady_clock::now() - begun).count()); }, false);
+        update([&] { sweeps.entry->times.add_plan(std::chrono::duration<double>(std::chrono::steady_clock::now() - begun).count()); }, false);
         // What the device refuses now fails the step in its turn.
         if(!taken && taken.error().code == Code::cancelled) {
           return std::unexpected(taken.error());
         }
-        sweeps += taken.value_or(1) * about(index).conditions.sweeps;
+        total += taken.value_or(1) * about(index).conditions.sweeps;
       }
       update(
           [&] {
             data->steps[index].sweep = 0;
-            data->steps[index].sweeps = sweeps;
+            data->steps[index].sweeps = total;
           },
           false);
     }
@@ -173,7 +173,7 @@ private:
     } else if(wanted) {
       changes.emplace_back(*id, std::move(*wanted));
     } else {
-      put_back(changes, *id);
+      sweeps.put_back(changes, *id);
     }
   }
 
@@ -188,24 +188,24 @@ private:
 
   // The window and the step's conditions in one write; `rbw` overrides theirs.
   Result<void> configure(std::size_t index, std::optional<double> rbw, measure::Interval window) {
-    if(auto const done = set_sweeping(false); !done) {
+    if(auto const done = sweeps.set_sweeping(false); !done) {
       return done;
     }
     measure::Conditions const &conditions = about(index).conditions;
     auto const number_value = [](std::optional<double> value) { return value ? std::optional{Value{*value}} : std::nullopt; };
     Values changes;
-    set_or_back(changes, index, setting("rbw"), number_value(rbw), "RBW");
-    set_or_back(changes, index, setting("attenuation"), number_value(conditions.attenuation), "attenuation");
+    set_or_back(changes, index, sweeps.setting("rbw"), number_value(rbw), "RBW");
+    set_or_back(changes, index, sweeps.setting("attenuation"), number_value(conditions.attenuation), "attenuation");
     std::optional<double> ref_level;
     if(conditions.ref_level) {
       ref_level = level_unit(data->unit).value(*conditions.ref_level);
     }
-    set_or_back(changes, index, setting("ref_level"), number_value(ref_level), "reference level");
+    set_or_back(changes, index, sweeps.setting("ref_level"), number_value(ref_level), "reference level");
     set_or_back(changes, index, sweep_time ? std::optional{sweep_time->id} : std::nullopt, number_value(conditions.sweep_time), "sweep time");
     set_choice(changes, index, detector, conditions.detector, "detector");
     set_choice(changes, index, trace_mode, choice_for(trace_mode, "clear_write") ? "clear_write" : "", "trace mode");
     // With another window a tone between two points of an FFT reads low, by up to 4 dB.
-    if(auto const flat = choice_for(fft_window, "flat_top"); fft_window && flat && held_value(fft_window->id)) {
+    if(auto const flat = choice_for(fft_window, "flat_top"); fft_window && flat && sweeps.held_value(fft_window->id)) {
       changes.emplace_back(fft_window->id, Value{*flat});
     }
     auto const video = conditions.vbw_ratio;
@@ -216,10 +216,10 @@ private:
     if(!video || rbw) {
       set_or_back(changes, index, vbw ? std::optional{vbw->id} : std::nullopt, number_value(video_hz), "VBW");
     }
-    if(sweeper.points) {
-      put_back(changes, sweeper.points->id);
+    if(sweeps.sweeper.points) {
+      sweeps.put_back(changes, sweeps.sweeper.points->id);
     }
-    if(auto const done = set_window(window.from, window.to, std::move(changes)); !done) {
+    if(auto const done = sweeps.set_window(window.from, window.to, std::move(changes)); !done) {
       return done;
     }
     if(!video || rbw) {
@@ -232,12 +232,12 @@ private:
     Values late;
     set_or_back(late, index, vbw ? std::optional{vbw->id} : std::nullopt,
                 number_value(*read_back ? std::optional{**read_back * *video} : std::nullopt), "VBW");
-    return late.empty() ? Result<void>{} : set(std::move(late));
+    return late.empty() ? Result<void>{} : taken(sweeps.set(std::move(late)));
   }
 
   Result<std::optional<double>> read_setting(char const *field) {
-    auto const id = setting(field);
-    return id ? number(*id) : Result<std::optional<double>>{std::nullopt};
+    auto const id = sweeps.setting(field);
+    return id ? sweeps.number(*id) : Result<std::optional<double>>{std::nullopt};
   }
 
   // So many sweeps that the points are no farther apart than half the RBW; the RBW is held then, as an automatic one follows the span.
@@ -246,15 +246,15 @@ private:
     if(!rbw) {
       return std::unexpected(rbw.error());
     }
-    auto const rbw_id = setting("rbw");
-    if(!rbw_id || !*rbw || !sweeper.points) {
+    auto const rbw_id = sweeps.setting("rbw");
+    if(!rbw_id || !*rbw || !sweeps.sweeper.points) {
       return 1;
     }
-    auto const points = number(sweeper.points->id);
+    auto const points = sweeps.number(sweeps.sweeper.points->id);
     if(!points) {
       return std::unexpected(points.error());
     }
-    auto out = measure::split_sweep(window.to - window.from, **rbw, points->value_or(0), &*sweeper.points);
+    auto out = measure::split_sweep(window.to - window.from, **rbw, points->value_or(0), &*sweeps.sweeper.points);
     if(out.too_wide) {
       warn(index, "the points are farther apart than the RBW, a narrow signal may read low or be missed");
     }
@@ -266,12 +266,12 @@ private:
     }
     Values changes{{*rbw_id, Value{**rbw}}};
     if(out.points) {
-      changes.emplace_back(sweeper.points->id, Value{static_cast<std::int64_t>(*out.points)});
+      changes.emplace_back(sweeps.sweeper.points->id, Value{static_cast<std::int64_t>(*out.points)});
     }
-    if(auto const done = set(std::move(changes)); !done) {
+    if(auto const done = sweeps.set(std::move(changes)); !done) {
       return std::unexpected(done.error());
     }
-    auto const taken = number(sweeper.points->id);
+    auto const taken = sweeps.number(sweeps.sweeper.points->id);
     if(!taken) {
       return std::unexpected(taken.error());
     }
@@ -287,8 +287,8 @@ private:
     };
     std::vector<Wanted> wanted;
     constexpr std::size_t own = 5; // vbw, sweep time, detector, window, points
-    wanted.reserve(sweeper.settings.size() + own);
-    for(auto const &[field, id] : sweeper.settings) {
+    wanted.reserve(sweeps.sweeper.settings.size() + own);
+    for(auto const &[field, id] : sweeps.sweeper.settings) {
       wanted.push_back({.field = field, .id = id});
     }
     for(auto const &[field, parameter] :
@@ -298,15 +298,15 @@ private:
         wanted.push_back({.field = field, .id = (*parameter)->id, .parameter = &**parameter});
       }
     }
-    if(sweeper.points) {
-      wanted.push_back({.field = "points", .id = sweeper.points->id, .parameter = &*sweeper.points});
+    if(sweeps.sweeper.points) {
+      wanted.push_back({.field = "points", .id = sweeps.sweeper.points->id, .parameter = &*sweeps.sweeper.points});
     }
     std::vector<device::Id> ids;
     ids.reserve(wanted.size());
     for(auto const &one : wanted) {
       ids.push_back(one.id);
     }
-    auto const values = last_told(ids);
+    auto const values = sweeps.last_told(ids);
     if(!values) {
       return std::unexpected(values.error());
     }
@@ -329,7 +329,7 @@ private:
 
   // One sweep with the client's corrections, in dBm.
   Result<Swept> sweep(std::size_t index) {
-    auto const taken = take_sweep();
+    auto const taken = sweeps.take_sweep();
     if(!taken) {
       return std::unexpected(taken.error());
     }
@@ -337,9 +337,9 @@ private:
     std::shared_ptr<device::Schema const> schema;
     std::optional<measure::InputWarning> near;
     {
-      device::Lock const lock{manager.mutex};
-      schema = std::make_shared<device::Schema const>(entry->cache.schema);
-      near = measure::input_warning(*frame, *schema, entry->cache.values);
+      device::Lock const lock{sweeps.calls.manager.mutex};
+      schema = std::make_shared<device::Schema const>(sweeps.entry->cache.schema);
+      near = measure::input_warning(*frame, *schema, sweeps.entry->cache.values);
     }
     if(near) {
       warn(index, near->state == measure::InputState::over ? "the input level is above the maximum safe input"
@@ -397,10 +397,10 @@ private:
     if(turn == 0 && about(index).conditions.sweeps > 1) {
       first_took = took;
     } else {
-      entry->times.add(span, rbw, took);
+      sweeps.entry->times.add(span, rbw, took);
     }
     if(turn == 1) {
-      entry->times.add_change(std::max(0.0, first_took - took));
+      sweeps.entry->times.add_change(std::max(0.0, first_took - took));
     }
     ++data->steps[index].sweep;
     data->steps[index].sweeps = std::max(data->steps[index].sweeps, data->steps[index].sweep);
@@ -411,10 +411,10 @@ private:
       if(!step.chosen || step.state == StepState::measured) {
         continue;
       }
-      auto const sweeps = static_cast<double>(step.sweeps - std::min(step.sweep, step.sweeps));
-      auto const whole = measure::step_seconds(*data, other, entry->times);
+      auto const unswept = static_cast<double>(step.sweeps - std::min(step.sweep, step.sweeps));
+      auto const whole = measure::step_seconds(*data, other, sweeps.entry->times);
       bool const part = about(other).action != measure::StepAction::remeasure && step.sweeps > 0; // else what is left to remeasure
-      left += whole ? *whole * (part ? sweeps / static_cast<double>(step.sweeps) : 1) : mean * sweeps;
+      left += whole ? *whole * (part ? unswept / static_cast<double>(step.sweeps) : 1) : mean * unswept;
     }
     // ponytail: a longer estimate is taken over at most 20 % per sweep, so that the time left does not jump
     auto const before = data->seconds_left.value_or(0);
@@ -445,11 +445,11 @@ private:
       double const low = window.from + (width * static_cast<double>(part));
       double const high = last ? window.to : low + width;
       if(*parts > 1) {
-        if(auto const done = set_window(low, high); !done) {
+        if(auto const done = sweeps.set_window(low, high); !done) {
           return std::unexpected(done.error());
         }
       }
-      if(auto const done = set_sweeping(true); !done) {
+      if(auto const done = sweeps.set_sweeping(true); !done) {
         return std::unexpected(done.error());
       }
       measure::Hold hold;
@@ -618,7 +618,8 @@ private:
   }
 
   [[nodiscard]] bool has_zero_span() const {
-    return sweeper.center && sweeper.span && std::ranges::any_of(sweeper.span->ranges, [](device::Range const &one) { return one.min <= 0; });
+    return sweeps.sweeper.center && sweeps.sweeper.span &&
+           std::ranges::any_of(sweeps.sweeper.span->ranges, [](device::Range const &one) { return one.min <= 0; });
   }
 
   Result<void> remeasure(std::size_t index) {
@@ -651,7 +652,7 @@ private:
     if(auto const done = configure(index, rbw, {.from = std::max(at_x - half, 0.0), .to = at_x + half}); !done) {
       return done;
     }
-    if(auto const done = report_used(index).and_then([this] { return set_sweeping(true); }); !done) {
+    if(auto const done = report_used(index).and_then([this] { return sweeps.set_sweeping(true); }); !done) {
       return done;
     }
     measure::Hold hold;
@@ -686,7 +687,7 @@ private:
 
   // The device is free again, and the last state goes out.
   void finish_run(Result<void> const &result, std::string const &restore_problem) {
-    device::Lock const lock{manager.mutex};
+    device::Lock const lock{sweeps.calls.manager.mutex};
     bool const stopped = !result && result.error().code == Code::cancelled;
     data->state = result ? RunState::done : stopped ? RunState::stopped : RunState::failed; // NOLINT(readability-avoid-nested-conditional-operator)
     if(!result && !stopped) {
@@ -702,17 +703,18 @@ private:
       }
     }
     logging::server_log(result || stopped ? device::Level::info : device::Level::warning,
-                        "run of " + entry->id + ": " + (result ? std::string{"done"} : result.error().message));
-    if(entry->job == run) {
-      entry->job.reset();
+                        "run of " + sweeps.entry->id + ": " + (result ? std::string{"done"} : result.error().message));
+    if(sweeps.entry->job == sweeps.calls.run) {
+      sweeps.entry->job.reset();
     }
-    if(entry->runner != nullptr && !entry->dead) {
-      entry->runner->unwatch();
+    if(sweeps.entry->runner != nullptr && !sweeps.entry->dead) {
+      sweeps.entry->runner->unwatch();
     }
-    manager.publish_run(*entry, true);
-    run->finished = true;
+    sweeps.calls.manager.publish_run(*sweeps.entry, true);
+    sweeps.calls.run->finished = true;
   }
 
+  SweepCalls sweeps;
   std::shared_ptr<MeasurementRun> data;
   measure::Processor corrections; // the transducer chain and level offset of the client that started the run
   std::optional<device::Parameter> detector;
