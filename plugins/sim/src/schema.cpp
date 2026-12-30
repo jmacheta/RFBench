@@ -169,11 +169,7 @@ Schema SimDevice::schema_for(Mode mode) const {
     continuous.description = "The device sweeps on its own; when off it sweeps only when armed.";
     continuous.tag = "spectrum.continuous";
     add(continuous);
-    Action single{};
-    single.id = "single_sweep";
-    single.label = "Single sweep";
-    single.description = "Arms one sweep; its frame comes from acquire.";
-    single.tag = "spectrum.single_sweep";
+    Action single = single_sweep_action("Arms one sweep; its frame comes from acquire.");
     single.group = "spectrum";
     schema.actions.push_back(single);
     Stream spectrum{};

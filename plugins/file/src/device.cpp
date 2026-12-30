@@ -96,11 +96,7 @@ Schema FileDevice::schema() {
                        value_of_file("recording.date", "Recorded at", Type::text, "", "When the recording began, UTC."),
                        value_of_file("recording.datatype", "Sample format", Type::text, "", "The SigMF datatype of the data file.")};
 
-  Action single{};
-  single.id = "single_sweep";
-  single.label = "Single sweep";
-  single.description = "Plays the next tenth of a second.";
-  single.tag = "spectrum.single_sweep";
+  Action single = single_sweep_action("Plays the next tenth of a second.");
   single.group = "playback";
   schema.actions = {single};
 

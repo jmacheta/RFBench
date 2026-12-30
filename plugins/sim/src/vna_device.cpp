@@ -121,12 +121,7 @@ public:
     calibrated.access = Access::read;
     schema.parameters.push_back(calibrated);
     schema.parameters.push_back(param("continuous", "Continuous", Type::boolean, "", "spectrum.continuous", false));
-    Action single;
-    single.id = "single_sweep";
-    single.label = "Single sweep";
-    single.description = "Arms one sweep; its frame comes from acquire.";
-    single.tag = "spectrum.single_sweep";
-    schema.actions.push_back(single);
+    schema.actions.push_back(single_sweep_action("Arms one sweep; its frame comes from acquire."));
     Stream stream;
     stream.id = "s_parameters";
     stream.label = "S-parameters";

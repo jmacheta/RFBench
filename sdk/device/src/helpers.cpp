@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <iterator>
 #include <limits>
 #include <system_error>
 #include <type_traits>
@@ -223,6 +224,20 @@ void set_defaults(std::span<Parameter> parameters, Values const &defaults) {
       parameter.default_value = std::move(value);
     }
   }
+}
+
+Action single_sweep_action(std::string description) {
+  Action single;
+  single.id = "single_sweep";
+  single.label = "Single sweep";
+  single.description = std::move(description);
+  single.tag = "spectrum.single_sweep";
+  return single;
+}
+
+void add_used_groups(Schema &schema, std::span<Group const> groups) {
+  std::ranges::copy_if(groups, std::back_inserter(schema.groups),
+                       [&](Group const &group) { return std::ranges::contains(schema.parameters, group.id, &Parameter::group); });
 }
 
 Values preset_values(Schema const &schema) {

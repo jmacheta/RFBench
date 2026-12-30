@@ -106,18 +106,10 @@ public:
     correction.group = "calibration";
     schema.parameters.push_back(correction);
     schema.parameters.push_back(param("continuous", "Continuous", Type::boolean, "", "spectrum.continuous"));
-    Action single;
-    single.id = "single_sweep";
-    single.label = "Single sweep";
-    single.description = "Arms one sweep; its frame comes from acquire.";
-    single.tag = "spectrum.single_sweep";
-    schema.actions.push_back(single);
-    for(auto const &[id, name] : {std::pair{"bandwidth", "Bandwidth"}, std::pair{"generator", "Generator"}, std::pair{"calibration", "Calibration"},
-                                  std::pair{"status", "Status"}}) {
-      if(std::ranges::contains(schema.parameters, std::string_view{id}, &Parameter::group)) {
-        schema.groups.push_back(Group{.id = id, .label = name, .parent = ""});
-      }
-    }
+    schema.actions.push_back(single_sweep_action("Arms one sweep; its frame comes from acquire."));
+    add_used_groups(
+        schema, std::array{Group{.id = "bandwidth", .label = "Bandwidth", .parent = ""}, Group{.id = "generator", .label = "Generator", .parent = ""},
+                           Group{.id = "calibration", .label = "Calibration", .parent = ""}, Group{.id = "status", .label = "Status", .parent = ""}});
     Stream stream;
     stream.id = "s_parameters";
     stream.label = "S-parameters";

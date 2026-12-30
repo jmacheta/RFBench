@@ -304,12 +304,7 @@ private:
     display.ranges = {{.min = min_display_range_db, .max = max_display_range_db, .step = 0}};
     schema.parameters.push_back(std::move(display));
     schema.parameters.push_back(param("continuous", "Continuous", Type::boolean, "", "spectrum.continuous", false));
-    Action single;
-    single.id = "single_sweep";
-    single.label = "Single sweep";
-    single.description = "Starts one scan; its frames come from acquire.";
-    single.tag = "spectrum.single_sweep";
-    schema.actions.push_back(std::move(single));
+    schema.actions.push_back(single_sweep_action("Starts one scan; its frames come from acquire."));
     Stream stream;
     stream.id = "scan";
     stream.label = "Scan";

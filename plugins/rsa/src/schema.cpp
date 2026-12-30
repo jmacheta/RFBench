@@ -583,12 +583,8 @@ Schema RsaDevice::build_schema() const {
   schema.groups = {Group{.id = "bandwidth", .label = "Bandwidth", .parent = ""}, Group{.id = "amplitude", .label = "Amplitude", .parent = ""},
                    Group{.id = "position", .label = "Position", .parent = ""}, Group{.id = "setup", .label = "Setup", .parent = ""}};
 
-  Action single;
-  single.id = "single_sweep";
-  single.label = "Single sweep";
-  single.description = "arms one acquisition.";
+  Action single = single_sweep_action("arms one acquisition.");
   single.cancellable = true;
-  single.tag = "spectrum.single_sweep";
   schema.actions.push_back(std::move(single));
 
   Action align;

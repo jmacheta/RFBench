@@ -171,6 +171,19 @@ TEST(Helpers, ClampedMovesANumberIntoTheNearestRangeAndLeavesTheRest) {
   EXPECT_TRUE(same_value(clamped(Value{5.0}, param("free", "Free", Type::real)), Value{5.0}));
 }
 
+TEST(Helpers, OnlyTheGroupsAParameterNamesAreAddedInTheGivenOrder) {
+  Schema schema;
+  schema.parameters = {param("a", "A", Type::real), param("b", "B", Type::real)};
+  schema.parameters[0].group = "second";
+  schema.parameters[1].group = "first";
+  add_used_groups(schema, std::array{Group{.id = "first", .label = "1", .parent = ""}, Group{.id = "unused", .label = "-", .parent = ""},
+                                     Group{.id = "second", .label = "2", .parent = ""}});
+  ASSERT_EQ(schema.groups.size(), 2U);
+  EXPECT_EQ(schema.groups[0].id, "first");
+  EXPECT_EQ(schema.groups[1].id, "second");
+  EXPECT_EQ(single_sweep_action("x").tag, "spectrum.single_sweep");
+}
+
 TEST(Helpers, APresetWritesOutputsFirstAndLeavesWhatAnAutoSwitchSets) {
   Schema schema;
   Parameter automatic = param("rbw.auto", "RBW auto", Type::boolean);

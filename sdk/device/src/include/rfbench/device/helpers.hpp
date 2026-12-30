@@ -218,6 +218,17 @@ void set_defaults(std::span<Parameter> parameters, Values const &defaults);
  */
 [[nodiscard]] std::optional<std::string> check_change(std::span<Parameter const> parameters, std::string_view id, Value const &value);
 
+/** The `single_sweep` action of a swept device, with its label and tag. */
+[[nodiscard]] Action single_sweep_action(std::string description);
+
+/**
+ * Appends the groups that a parameter of the schema names, in the order given.
+ *
+ * @param schema the schema
+ * @param groups the groups a parameter may name
+ */
+void add_used_groups(Schema &schema, std::span<Group const> groups);
+
 /**
  * The writable per-user directory $XDG_DATA_HOME/rfbench/<name> (~/.local/share/rfbench/<name>, on Windows
  * %LOCALAPPDATA%\rfbench\<name>), created when missing.
