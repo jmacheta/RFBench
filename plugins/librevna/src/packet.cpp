@@ -223,6 +223,7 @@ std::optional<Packet> PacketDecoder::next_packet() {
   }
 }
 
+// NOLINTBEGIN(readability-magic-numbers): the offsets of the fields in the firmware structs
 Result<DeviceInfo> parse_device_info(std::span<std::uint8_t const> payload) {
   if(auto const sized = check_size(payload, device_info_len, "DeviceInfo"); !sized.has_value()) {
     return std::unexpected{sized.error()};
@@ -302,6 +303,8 @@ Result<SpectrumAnalyzerPoint> parse_spectrum_analyzer_result(std::span<std::uint
   return point;
 }
 
+// NOLINTEND(readability-magic-numbers)
+
 std::optional<std::complex<double>> receiver_value(VnaDatapoint const &point, std::uint8_t stage, std::uint8_t mask) {
   for(std::size_t index = 0; index < point.descr.size(); ++index) {
     auto const descr = static_cast<unsigned>(point.descr.at(index));
@@ -359,6 +362,7 @@ std::vector<std::uint8_t> build_reference(ReferenceSettings const &settings) {
   return out;
 }
 
+// NOLINTBEGIN(readability-magic-numbers): the offsets of the fields in the firmware structs
 Result<CalPoint> parse_cal_point(std::span<std::uint8_t const> payload) {
   // 14 bytes: the trailing port 3 and port 4 corrections are left unfilled by the firmware.
   if(auto const sized = check_size(payload, cal_point_len, "calibration point"); !sized.has_value()) {
@@ -370,6 +374,8 @@ Result<CalPoint> parse_cal_point(std::span<std::uint8_t const> payload) {
                   .port1_dbm100 = load<std::int16_t>(payload, 6),
                   .port2_dbm100 = load<std::int16_t>(payload, 8)};
 }
+
+// NOLINTEND(readability-magic-numbers)
 
 Result<float> parse_frequency_correction(std::span<std::uint8_t const> payload) {
   if(auto const sized = check_size(payload, frequency_correction_len, "FrequencyCorrection"); !sized.has_value()) {

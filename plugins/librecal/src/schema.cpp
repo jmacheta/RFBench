@@ -2,6 +2,7 @@
 
 #include "rfbench/device/helpers.hpp"
 
+#include <format>
 #include <string>
 #include <utility>
 
@@ -70,7 +71,7 @@ Schema build_schema(std::string label, std::size_t ports, std::vector<std::strin
   for(auto const port : iota(std::size_t{1}, ports + 1)) {
     std::string const number = std::to_string(port);
     for(std::string const name : {"open", "short", "load"}) {
-      table("p" + number + "_" + name, "Port " + number + " " + name, coefficient_columns(1));
+      table(std::format("p{}_{}", number, name), std::format("Port {} {}", number, name), coefficient_columns(1));
     }
   }
   for(auto const first : iota(std::size_t{1}, ports + 1)) {
