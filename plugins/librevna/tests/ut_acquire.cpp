@@ -3,6 +3,7 @@
 #include <complex>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -374,6 +375,44 @@ TEST(LibreVna, ARefusedSweepEndsAcquireAndTheNextOneStartsAfresh) {
   auto const acquired = session.device->acquire(session.sink);
   ASSERT_TRUE(acquired.has_value()) << acquired.error().message;
   EXPECT_EQ(session.sink.received_frames().size(), 1U);
+}
+
+TEST(LibreVna, ACancelInMidSweepEndsAcquireAndDropsTheCycle) {
+  Session session;
+  ASSERT_TRUE(session.open(test_options(60s))) << session.error.message;
+  write_ok(session, {{"sweep.points", std::int64_t{11}}}, "the sweep");
+  session.fake->budget = 5;
+  std::optional<Result<void>> outcome;
+  std::thread acquiring{[&] { outcome = session.device->acquire(session.sink); }};
+  for(int attempt = 0; attempt < 6000 && session.fake->generated_points() < 5; ++attempt) {
+    std::this_thread::sleep_for(std::chrono::milliseconds{5});
+  }
+  EXPECT_EQ(session.fake->generated_points(), 5);
+  session.sink.request(StopReason::cancel);
+  acquiring.join();
+  ASSERT_TRUE(outcome.has_value());
+  ASSERT_FALSE(outcome->has_value());
+  EXPECT_EQ(outcome->error().code, Code::cancelled);
+  session.fake->budget = -1;
+  session.sink.request(StopReason::none);
+  session.sink.request_after_frames(1, StopReason::idle);
+  ASSERT_TRUE(session.device->acquire(session.sink).has_value());
+  ASSERT_EQ(session.sink.received_frames().size(), 1U);
+  EXPECT_TRUE(session.sink.received_frames().front().complete);
+}
+
+TEST(LibreVna, ARefusedSetIdleAfterTheSweepEndsAcquireWithoutAFrame) {
+  Session session;
+  ASSERT_TRUE(session.open()) << session.error.message;
+  write_ok(session, {{"sweep.points", std::int64_t{11}}}, "the sweep");
+  session.fake->refuse = PacketType::SetIdle;
+  auto const refused = session.device->acquire(session.sink);
+  ASSERT_FALSE(refused.has_value());
+  EXPECT_EQ(refused.error().code, Code::device_error);
+  EXPECT_TRUE(std::ranges::none_of(session.sink.received_frames(), &Frame::complete));
+  session.fake->refuse.reset();
+  session.sink.request_after_frames(1, StopReason::idle);
+  EXPECT_TRUE(session.device->acquire(session.sink).has_value());
 }
 
 TEST(LibreVna, ALibreVnaDatapointsDuringAReadJoinThePendingCycle) {

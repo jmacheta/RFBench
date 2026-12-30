@@ -53,8 +53,7 @@ std::vector<Fixture> fixtures() {
     return log;
   };
   // the device answers them and changes nothing
-  fixture.read_only = {"RequestDeviceInfo", "RequestDeviceStatus", "RequestDeviceConfiguration",
-                       "RequestSourceCal",  "RequestReceiverCal",  "RequestFrequencyCorrection"};
+  fixture.read_only = {"RequestDeviceInfo", "RequestDeviceStatus", "RequestSourceCal", "RequestReceiverCal", "RequestFrequencyCorrection"};
   fixture.x_units = {{"s_parameters", "Hz"}, {"spectrum", "Hz"}};
   fixture.safe_writes = {
       {"sweep.points", Value{std::int64_t{51}}, Value{std::int64_t{0}}, "the device accepts it and coerces out-of-range values"},
