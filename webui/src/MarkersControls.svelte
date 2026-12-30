@@ -9,7 +9,7 @@
   import { applies, dataKind } from "./lib/data_kind";
   import { measureOf } from "./lib/measure.svelte";
   import { markerActions as actionsOf, markerArguments, traceStreams, writableParameter } from "./lib/rendered";
-  import { actionModel, type JsonValue, type SchemaAction, type SchemaParameter } from "./lib/panel";
+  import { actionModel, type SchemaAction, type SchemaParameter } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
 
   let { session }: { session: DeviceSession } = $props();

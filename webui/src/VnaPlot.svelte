@@ -73,8 +73,6 @@
   let fittedX: [number, number] | null = null;
   let observer: ResizeObserver | null = null;
   const tileId = getContext<string>("tileId");
-  let control = $state<AxisControl | null>(null);
-  let control2 = $state<AxisControl | null>(null);
   let units = $state({ y: "", y2: "" });
   let ranges: { y: { min: number; max: number } | null; y2: { min: number; max: number } | null } = { y: null, y2: null };
   let lines: Line[] = [];
@@ -970,10 +968,10 @@
       onkeydown={onKeyDown}
       oncontextmenu={(event) => onContextMenu(event)}
     ></div>
-    <AxisControl bind:this={control} name={format === "magphase" ? "Magnitude" : "Y"} unit={units.y} read={() => shownRange("y")}
+    <AxisControl name={format === "magphase" ? "Magnitude" : "Y"} unit={units.y} read={() => shownRange("y")}
       onSet={(range) => setRange("y", range)} onFit={() => fitOnce("y")} onAuto={() => setRange("y", "auto")} onReset={() => setRange("y", null)} />
     {#if format === "magphase"}
-      <AxisControl bind:this={control2} name="Phase" side="right" unit={units.y2} read={() => shownRange("y2")}
+      <AxisControl name="Phase" side="right" unit={units.y2} read={() => shownRange("y2")}
         onSet={(range) => setRange("y2", range)} onFit={() => fitOnce("y2")} onAuto={() => setRange("y2", "auto")} onReset={() => setRange("y2", null)} />
     {/if}
     <PlotBadges {session} streamId={stream.id} left="84px" onVisible={onBadgesVisible} />

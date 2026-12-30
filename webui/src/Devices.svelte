@@ -13,7 +13,7 @@
 
 <script lang="ts">
   import { onMount } from "svelte";
-  import { discover_interval_ms, scheduleDiscovery } from "./lib/discovery";
+  import { scheduleDiscovery } from "./lib/discovery";
   import { errorMessage } from "./lib/format";
   import { displayName } from "./lib/name";
   import type { ProtocolClient } from "./lib/protocol";

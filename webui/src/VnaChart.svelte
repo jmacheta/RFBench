@@ -3,7 +3,7 @@
   import type { TileExports } from "./tile_ops";
   import { onMount, getContext } from "svelte";
   import AxisControl from "./AxisControl.svelte";
-  import { axisSetting, outside, withAxis, type Range } from "./lib/axis";
+  import { axisSetting, withAxis, type Range } from "./lib/axis";
   import { axisValues, cssColor, isStale, plot_font, plotProvenance, frameStep, levelsOfChannel } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
   import { channelText, memoryTrace, type ViewPicture } from "./lib/picture";
@@ -49,7 +49,6 @@
   let menu = $state<PlotMenu | null>(null);
   let canvas = $state<HTMLCanvasElement | null>(null);
   let box = $state<HTMLDivElement | null>(null);
-  let control = $state<AxisControl | null>(null);
   let cursor = $state(-1); // −1 when none
   let observer: ResizeObserver | null = null;
   let size = $state({ width: 0, height: 0 });
@@ -536,7 +535,7 @@
       oncontextmenu={(event) => onContextMenu(event)}
     ></canvas>
     {#if !smith}
-      <AxisControl bind:this={control} name="Radius" unit="" width={36} fromZero
+      <AxisControl name="Radius" unit="" width={36} fromZero
         read={() => ({ min: 0, max: full, top: 0, height: size.height })}
         onSet={setRadius} onFit={() => setRadius({ min: 0, max: fitted(values) })} onAuto={() => setRadius("auto")} onReset={() => setRadius(null)} />
     {/if}

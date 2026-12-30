@@ -50,9 +50,9 @@ export function sFormatUnit(format: SFormat): string {
   return s_formats.find((candidate) => candidate.id === format)?.unit ?? "";
 }
 
-export type LimitKind = "upper" | "lower";
+type LimitKind = "upper" | "lower";
 
-export type LimitInterp = "lin" | "log";
+type LimitInterp = "lin" | "log";
 
 /** x in the frame's x unit, y in the line's unit */
 export interface LimitPoint {

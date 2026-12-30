@@ -6,7 +6,7 @@ import { levelOffset, levelView, type LevelPoint, type LevelState } from "./leve
 import { decodeBytes } from "./measure";
 import type { MonitorStatus } from "./monitor";
 import type { ResponsePoint, ResponseReference } from "./response";
-import { rbwOf, startParams, underWay, type Profile, type RunEstimate, type RunFields, type RunPlan, type RunStatus } from "./run";
+import { startParams, underWay, type Profile, type RunEstimate, type RunFields, type RunPlan, type RunStatus } from "./run";
 import { formatQuantity, levelNumber, display_digits, errorMessage, formatValue, clockText } from "./format";
 import { chips, runParameterOf } from "./groups";
 import { displayName } from "./name";

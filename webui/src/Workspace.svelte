@@ -20,8 +20,7 @@
   import { displayName, nameParts } from "./lib/name";
   import { chipSummary } from "./lib/summary";
   import { downloadBlob } from "./lib/download";
-  import { exportFileName } from "./lib/export";
-  import type { TilePicture } from "./lib/picture";
+    import type { TilePicture } from "./lib/picture";
   import ExportDialog from "./ExportDialog.svelte";
   import {
     addTab,

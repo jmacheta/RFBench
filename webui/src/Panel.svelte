@@ -5,7 +5,7 @@
   import { inForce } from "./lib/rendered";
   import { isFault } from "./lib/rail";
   import { statusOf } from "./lib/summary";
-  import { panelModels, type ActionModel, type JsonValue, type ParameterModel, type SchemaJson } from "./lib/panel";
+  import { panelModels, type ActionModel, type JsonValue, type SchemaJson } from "./lib/panel";
   import { loadMore, saveMore } from "./lib/panel_prefs";
   import type { ProtocolClient } from "./lib/protocol";
 

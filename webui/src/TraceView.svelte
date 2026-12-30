@@ -6,7 +6,7 @@
   import { axisValues, channelValues, frameToPlotData, isStale, levelAxis, plotProvenance, stableLevelAxis, defaultLevelAxis, type PlotData, type PlotMarker, type PlotPoint, type PlotSeries, type PlotUnit, frameStep, tablePoints, levelsOfChannel } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
   import { cornerRows, plotLevel, plotX, readoutChannelIndex } from "./lib/readout";
-  import { measureOfFrame, type LimitCorner, type LimitSetting, type MarkerSetting, type Readout } from "./lib/measure";
+  import { measureOfFrame, type LimitSetting, type MarkerSetting, type Readout } from "./lib/measure";
   import { failingOf, limitPieces, sampleLimitLine, worstLimits } from "./lib/limits";
   import { placeMarker } from "./lib/markers";
   import { artOf, headlineOf, measurementOf, type MeasurementArt } from "./lib/measurement";

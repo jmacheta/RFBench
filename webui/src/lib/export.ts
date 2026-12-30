@@ -7,7 +7,7 @@ import type { JsonValue } from "./panel";
 import { drawnMemories, drawnTraces, isBase, mathLabel, type DrawnMemory, type StoredMemory } from "./traces";
 import { buildLines, memoryLines, referenceOhm, tileChannels, timeAxis, timeResponse, type Format } from "./vna";
 
-export interface ExportColumn {
+interface ExportColumn {
   header: string;
   values: ArrayLike<number>;
 }
@@ -58,7 +58,7 @@ export function tileCsvText(input: CsvInput): string {
   return `${lines.join("\n")}\n`;
 }
 
-export function factLines(frame: DecodedFrame): string[] {
+function factLines(frame: DecodedFrame): string[] {
   const header = measureOfFrame(frame);
   const point = (value: unknown): string => (typeof value === "object" && value !== null ? JSON.stringify(value) : String(value));
   return [
@@ -139,7 +139,7 @@ export function touchstonePlan(frame: DecodedFrame): TouchstonePlan {
   return { kind: null, reason: `Touchstone needs one reflection channel or all four S-parameters; the frame lacks ${missing.join(", ")}`, reflection: "", leftOut: [] };
 }
 
-export interface ProcessingSettings {
+interface ProcessingSettings {
   time_domain?: { gate?: { on?: boolean; start?: number; stop?: number } };
   traces?: TraceSetting[];
 }

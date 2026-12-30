@@ -1,7 +1,7 @@
 import { numberText, formatQuantity } from "./format";
 import type { Jobs, JsonValue, SchemaJson, SchemaParameter } from "./panel";
 
-export interface LevelCurve {
+interface LevelCurve {
   receiver: string;
   antenna: string;
   start_hz: number;
@@ -19,7 +19,7 @@ export interface LevelSummary {
   problem?: string;
 }
 
-export interface LevelChannel {
+interface LevelChannel {
   channel: string;
   covered: boolean;
   offset_db?: number;

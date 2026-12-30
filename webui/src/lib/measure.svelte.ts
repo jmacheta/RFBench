@@ -3,7 +3,7 @@
 import { downloadBlob } from "./download";
 import { errorMessage } from "./format";
 import { activeMarker, addMarker, adoptMarkers } from "./markers";
-import { decodeBytes, decodeFile, encodeFile, type AnswerMarker, type HeldSettings, type LimitSetting, type RippleTableSetting, type StreamSettings, type TraceSetting, type TransducerSetting } from "./measure";
+import { decodeBytes, decodeFile, encodeFile, type AnswerMarker, type HeldSettings, type LimitSetting, type StreamSettings, type TraceSetting } from "./measure";
 import { newLimit } from "./limits";
 import { averagedTrace, type MeasurementMethod } from "./measurement";
 import type { Method, ProtocolClient } from "./protocol";
@@ -312,8 +312,8 @@ export class MeasureState {
     return { ...settings, traces: [...changed, ...away] };
   }
 
-  reset(stream: string): Promise<void> {
-    return this.send("measure.reset", { stream });
+  async reset(stream: string): Promise<void> {
+    await this.ask("measure.reset", { stream });
   }
 
   memoriesOf(stream: string, trace?: number): StoredMemory[] {
@@ -555,10 +555,6 @@ export class MeasureState {
       this.error = errorMessage(reason);
       return null;
     }
-  }
-
-  private async send(method: Method, params: Record<string, unknown>): Promise<void> {
-    await this.ask(method, params);
   }
 }
 

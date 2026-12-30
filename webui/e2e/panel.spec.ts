@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { boxOf, openSim, openGroup, rpc, showRail } from "./helpers";
+import { boxOf, openSim, openGroup, rpc } from "./helpers";
 
 // Discovery may list real devices too: only the sim rows are asserted.
 
