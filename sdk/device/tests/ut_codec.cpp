@@ -410,10 +410,7 @@ TEST(Codec, ATwoChannelFrameEncodesByteForByte) {
 
   auto const message = encode_frame(frame, "d1");
 
-  std::uint32_t header_length = 0;
-  for(std::size_t i = 0; i < 4; ++i) {
-    header_length |= static_cast<std::uint32_t>(static_cast<unsigned char>(message[i])) << (8 * i);
-  }
+  auto const header_length = message_header_length(message);
   auto const header = json::parse(message.substr(4, header_length));
   json const expected_header = {
       {"device", "d1"},
@@ -774,10 +771,7 @@ TEST(Codec, AFrameWithoutDeviceSweepCountEncodesNull) {
   frame.x = Axis{.points = Grid{.start = 0.0, .stop = 1.0, .count = 1}, .unit = "Hz"};
   frame.channels = {Channel{.id = "trace[1]", .unit = "dBm", .data = std::vector<float>{1.0F}}};
   auto const message = encode_frame(frame, "d1");
-  std::uint32_t header_length = 0;
-  for(std::size_t i = 0; i < 4; ++i) {
-    header_length |= static_cast<std::uint32_t>(static_cast<unsigned char>(message[i])) << (8 * i);
-  }
+  auto const header_length = message_header_length(message);
   auto const header = json::parse(message.substr(4, header_length));
   EXPECT_TRUE(header["device_sweep_count"].is_null());
   auto const decoded = decode_frame(message);

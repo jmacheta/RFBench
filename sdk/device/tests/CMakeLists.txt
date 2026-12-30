@@ -6,8 +6,21 @@ add_executable(rfbench_ut_device ut_device.cpp)
 target_link_libraries(rfbench_ut_device PRIVATE rfbench_device GTest::gtest_main)
 target_compile_definitions(
   rfbench_ut_device PRIVATE RFBENCH_UT_MODULE_OK="$<TARGET_FILE:rfbench_plugin_abi_ok>"
-                            RFBENCH_UT_MODULE_WRONG="$<TARGET_FILE:rfbench_plugin_abi_wrong>"
 )
+
+set(wrong_debug WRONG_DEBUG=1)
+set(wrong_cplusplus WRONG_CPLUSPLUS=1)
+set(wrong_create WRONG_NO_CREATE)
+set(wrong_entry rfbench_plugin_entry=rfbench_other_entry)
+target_compile_definitions(rfbench_plugin_abi_wrong PRIVATE WRONG_ABI=1)
+target_compile_definitions(rfbench_ut_device PRIVATE RFBENCH_UT_MODULE_WRONG_ABI="$<TARGET_FILE:rfbench_plugin_abi_wrong>")
+foreach (field IN ITEMS debug cplusplus create entry)
+  rfbench_add_plugin(wrong_${field} SOURCES module_abi_wrong.cpp OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+  target_compile_definitions(rfbench_plugin_wrong_${field} PRIVATE ${wrong_${field}})
+  add_dependencies(rfbench_ut_device rfbench_plugin_wrong_${field})
+  string(TOUPPER ${field} name)
+  target_compile_definitions(rfbench_ut_device PRIVATE RFBENCH_UT_MODULE_WRONG_${name}="$<TARGET_FILE:rfbench_plugin_wrong_${field}>")
+endforeach ()
 gtest_discover_tests(rfbench_ut_device)
 
 add_executable(rfbench_ut_codec ut_codec.cpp)

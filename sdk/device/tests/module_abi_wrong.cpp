@@ -1,10 +1,20 @@
-// Names another abi_version than the host.
+// A module the host refuses: its build sets which field of the record is wrong.
 #include <cstdint>
 #include <memory>
 #include <string_view>
 #include <vector>
 
 #include "rfbench/device/plugin.hpp"
+
+#ifndef WRONG_ABI
+#define WRONG_ABI 0
+#endif
+#ifndef WRONG_DEBUG
+#define WRONG_DEBUG 0
+#endif
+#ifndef WRONG_CPLUSPLUS
+#define WRONG_CPLUSPLUS 0
+#endif
 
 namespace {
 
@@ -30,12 +40,16 @@ void destroy(rfbench::device::Driver *driver) { delete driver; }
 } // namespace
 
 extern "C" RFBENCH_PLUGIN_EXPORT rfbench::device::PluginRecord const *rfbench_plugin_entry() {
-  static rfbench::device::PluginRecord const record{.abi_version = rfbench::device::abi_version + 1,
+  static rfbench::device::PluginRecord const record{.abi_version = rfbench::device::abi_version + WRONG_ABI,
                                                     .glibcxx_release = static_cast<std::uint32_t>(RFBENCH_PLUGIN_GLIBCXX_RELEASE),
                                                     .glibcxx_cxx11_abi = static_cast<std::uint32_t>(RFBENCH_PLUGIN_GLIBCXX_CXX11_ABI),
-                                                    .glibcxx_debug = RFBENCH_PLUGIN_GLIBCXX_DEBUG,
-                                                    .cplusplus = static_cast<std::uint64_t>(__cplusplus),
+                                                    .glibcxx_debug = RFBENCH_PLUGIN_GLIBCXX_DEBUG + WRONG_DEBUG,
+                                                    .cplusplus = static_cast<std::uint64_t>(__cplusplus) + WRONG_CPLUSPLUS,
+#ifdef WRONG_NO_CREATE
+                                                    .create = nullptr,
+#else
                                                     .create = &create,
+#endif
                                                     .destroy = &destroy};
   return &record;
 }

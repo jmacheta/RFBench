@@ -479,6 +479,70 @@ TEST(DeviceRunner, ACompleteFrameThatStillClaimsARunningSweepIsDropped) {
   EXPECT_EQ(harness.rec->count("frame"), 1);
 }
 
+TEST(DeviceRunner, ARunningSweepHasTheSequenceItsCompleteFrameTakes) {
+  Harness harness;
+  std::atomic<bool> sent{false};
+  harness.dev->schema_fn = [] {
+    Schema schema;
+    schema.streams.push_back(Stream{.id = "a", .channels = {}});
+    return schema;
+  };
+  harness.dev->acquire_fn = [&sent](Sink &sink) -> Result<void> {
+    if(!sent.exchange(true)) {
+      Frame frame;
+      frame.stream = "a";
+      frame.x = Axis{.points = Grid{.start = 0, .stop = 1, .count = 2}, .unit = "Hz"};
+      for(int sweep = 0; sweep < 2; ++sweep) {
+        frame.complete = false;
+        frame.swept = 1;
+        sink.frame(frame);
+        frame.complete = true;
+        frame.swept.reset();
+        sink.frame(frame);
+      }
+    }
+    return {};
+  };
+  harness.start();
+  harness.runner->watch();
+  ASSERT_TRUE(harness.rec->wait_for([&] { return harness.rec->of("frame").size() >= 4; }));
+  std::vector<std::uint64_t> numbers;
+  for(auto const &entry : harness.rec->of("frame")) {
+    numbers.push_back(entry.number);
+  }
+  EXPECT_EQ(numbers, (std::vector<std::uint64_t>{1, 1, 2, 2}));
+}
+
+TEST(DeviceRunner, ADeviceWatchedTwiceIsAcquiredUntilTheSecondUnwatch) {
+  Harness harness;
+  std::atomic<int> idles{0};
+  std::atomic<int> passes{0};
+  harness.dev->acquire_fn = [&](Sink &sink) -> Result<void> {
+    while(sink.stop_requested() == StopReason::none) {
+      ++passes;
+      std::this_thread::sleep_for(1ms);
+    }
+    if(sink.stop_requested() == StopReason::idle) {
+      ++idles;
+    }
+    return {};
+  };
+  harness.start();
+  harness.runner->watch();
+  harness.runner->watch();
+  harness.runner->unwatch();
+  int const seen = passes.load();
+  ASSERT_TRUE(harness.rec->wait_for([&] { return harness.rec->count("acquire") >= 1; }));
+  while(passes.load() < seen + 20 && idles.load() == 0) {
+    std::this_thread::sleep_for(1ms);
+  }
+  EXPECT_EQ(idles.load(), 0);
+  harness.runner->unwatch();
+  while(idles.load() == 0) {
+    std::this_thread::sleep_for(1ms);
+  }
+}
+
 TEST(DeviceRunner, ProgressEveryTenSecondsIsNeverUnresponsive) {
   Harness harness;
   harness.dev->run_fn = [&clock = harness.clock](Id const &, Values const &, Progress &progress) -> Result<Values> {
@@ -684,7 +748,7 @@ TEST(DeviceRunner, ADisconnectedAcquireClosesTheRunner) {
   harness.runner->watch();
   ASSERT_TRUE(harness.rec->wait_for([&] { return harness.rec->count("closed") >= 1; }));
   EXPECT_EQ(harness.rec->last("closed")->text, "disconnected");
-  EXPECT_LE(harness.rec->count("acquire"), 2); // it is not called again after the close
+  EXPECT_EQ(harness.rec->count("acquire"), 1); // it is not called again after the close
 }
 
 TEST(DeviceRunner, AnAcquireCancelledByCloseIsNotLogged) {
