@@ -1,6 +1,7 @@
 // The packets are as the firmware v1.6.5 lays them out.
 
 #include "librevna_internal.hpp"
+#include "rfbench/transport/contract.hpp"
 
 #include <algorithm>
 #include <array>
@@ -362,6 +363,7 @@ std::optional<std::complex<double>> receiver_value(VnaDatapoint const &point, st
 }
 
 std::vector<std::uint8_t> build_sweep_settings(SweepSettings const &settings) {
+  RFBENCH_ASSERT(settings.points >= 2);
   std::vector<std::uint8_t> out;
   out.reserve(sweep_settings_len);
   put<std::uint64_t>(out, settings.f_start);
@@ -375,6 +377,7 @@ std::vector<std::uint8_t> build_sweep_settings(SweepSettings const &settings) {
   put<std::uint16_t>(out, settings.stages_word);
   put<std::int16_t>(out, settings.cdbm_excitation_stop);
   put<std::uint16_t>(out, settings.dwell_time_us);
+  RFBENCH_ASSERT(out.size() == sweep_settings_len);
   return out;
 }
 
@@ -445,6 +448,7 @@ Result<float> parse_frequency_correction(std::span<std::uint8_t const> payload) 
 }
 
 std::vector<std::uint8_t> build_generator(GeneratorSettings const &settings) {
+  RFBENCH_ASSERT(settings.active_port <= 2);
   std::vector<std::uint8_t> out;
   out.reserve(generator_len);
   put<std::uint64_t>(out, settings.frequency);
@@ -452,6 +456,7 @@ std::vector<std::uint8_t> build_generator(GeneratorSettings const &settings) {
   // FW Protocol.hpp:195: the active port, 0 for off, and the amplitude correction.
   put<std::uint8_t>(out, static_cast<std::uint8_t>((static_cast<unsigned>(settings.active_port) & active_port_mask) |
                                                    (settings.apply_amplitude_correction ? 0x08U : 0U)));
+  RFBENCH_ASSERT(out.size() == generator_len);
   return out;
 }
 

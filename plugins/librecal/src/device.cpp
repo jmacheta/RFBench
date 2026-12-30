@@ -2,6 +2,7 @@
 // storage or the firmware have no code here.
 
 #include "librecal_internal.hpp"
+#include "rfbench/transport/contract.hpp"
 
 #include "rfbench/device/helpers.hpp"
 
@@ -75,7 +76,7 @@ std::optional<std::string> standard_of(std::string_view reply) {
   return std::nullopt;
 }
 
-std::string argument_of(std::string_view standard) {
+std::string argument_of(std::string_view standard) RFBENCH_PRE(!standard.empty()) {
   constexpr std::string_view through = "through";
   if(standard.starts_with(through)) {
     return "THROUGH " + std::string{standard.substr(through.size())};
@@ -86,7 +87,7 @@ std::string argument_of(std::string_view standard) {
 }
 
 // `coefficients.p12_through` -> `P12_THROUGH`
-std::string file_of(std::string_view id) {
+std::string file_of(std::string_view id) RFBENCH_PRE(id.starts_with("coefficients.")) {
   std::string name{id.substr(id.find('.') + 1)};
   std::ranges::transform(name, name.begin(), [](char byte) { return byte >= 'a' && byte <= 'z' ? static_cast<char>(byte - 'a' + 'A') : byte; });
   return name;

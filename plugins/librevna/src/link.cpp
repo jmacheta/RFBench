@@ -1,5 +1,6 @@
 #include "link.hpp"
 #include "librevna_internal.hpp"
+#include "rfbench/transport/contract.hpp"
 
 #include <algorithm>
 #include <array>
@@ -80,7 +81,8 @@ constexpr std::string_view hex_digits = "0123456789abcdef";
 // The destructor sends nothing.
 class UsbLink final : public PacketLink {
 public:
-  UsbLink(libusb_context *context, libusb_device_handle *handle) : context{context}, handle{handle} {}
+  UsbLink(libusb_context *context, libusb_device_handle *handle) RFBENCH_PRE(context != nullptr && handle != nullptr)
+      : context{context}, handle{handle} {}
   UsbLink(UsbLink const &) = delete;
   UsbLink &operator=(UsbLink const &) = delete;
   UsbLink(UsbLink &&) = delete;
@@ -131,7 +133,8 @@ private:
 // Flushed line by line, so a crash loses nothing.
 class PacketRecorder final : public PacketLink {
 public:
-  PacketRecorder(std::unique_ptr<PacketLink> inner, std::ofstream file) : inner{std::move(inner)}, file{std::move(file)} {}
+  PacketRecorder(std::unique_ptr<PacketLink> inner, std::ofstream file) RFBENCH_PRE(inner != nullptr)
+      : inner{std::move(inner)}, file{std::move(file)} {}
 
   [[nodiscard]] Result<void> send(Packet const &packet) override {
     auto const result = inner->send(packet);
@@ -279,7 +282,8 @@ private:
 
 class TracedLink final : public PacketLink {
 public:
-  TracedLink(std::unique_ptr<PacketLink> inner, std::function<void(std::string)> sink) : inner{std::move(inner)}, sink{std::move(sink)} {}
+  TracedLink(std::unique_ptr<PacketLink> inner, std::function<void(std::string)> sink) RFBENCH_PRE(inner != nullptr && sink != nullptr)
+      : inner{std::move(inner)}, sink{std::move(sink)} {}
 
   [[nodiscard]] Result<void> send(Packet const &packet) override {
     auto const result = inner->send(packet);
