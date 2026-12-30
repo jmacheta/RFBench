@@ -160,3 +160,23 @@ test("the logs are listed with a download and are deleted", async () => {
   await table.getByRole("button", {name : /^Delete/}).click();
   await expect(table).toHaveCount(0);
 });
+
+test("a running monitor shows the settings it runs with, also after a reload", async () => {
+  await server.rpc("monitor.stop", {device});
+  await server.rpc("monitor.start", {device, stream : "spectrum", threshold : -60, hysteresis_db : 3, hold_s : 10});
+  await page.reload();
+  await page.goto(`/#/device/${device}`);
+  await openGroup(page, "Measure", card(page, address));
+  const expand = section().locator(".shexpand");
+  if ((await expand.getAttribute("aria-expanded")) !== "true") {
+    await expand.click();
+  }
+  const more = section().getByRole("button", {name : "More"});
+  if ((await more.getAttribute("aria-expanded")) !== "true") {
+    await more.click();
+  }
+  await expect(page.getByLabel("Threshold")).toHaveValue("−60");
+  await expect(page.getByLabel("Hysteresis")).toHaveValue("3");
+  await expect(page.getByLabel("Hold", {exact : true})).toHaveValue("10");
+  await server.rpc("monitor.stop", {device});
+});
