@@ -7,6 +7,7 @@
     index,
     mins,
     label = "Resize",
+    resetText = "equal parts",
     total = undefined,
     onSizes,
     onReset = () => onSizes(sizes.map(() => sizes.reduce((sum, size) => sum + size, 0) / sizes.length)),
@@ -16,6 +17,7 @@
     index: number;
     mins: [number, number]; // of the part before and after, in CSS pixels
     label?: string;
+    resetText?: string; // what a double click sets
     total?: () => number; // the parent's without its dividers by default
     onSizes: (sizes: number[]) => void;
     onReset?: () => void;
@@ -91,7 +93,10 @@
   tabindex="0"
   aria-orientation={row ? "vertical" : "horizontal"}
   aria-label={label}
-  title="Drag to resize, double click for equal parts"
+  aria-valuenow={Math.round((100 * sizes[index]) / (sizes[index] + sizes[index + 1]))}
+  aria-valuemin={0}
+  aria-valuemax={100}
+  title="Drag to resize, double click for {resetText}"
   onpointerdown={startDrag}
   ondblclick={() => onReset()}
   onkeydown={onKeydown}
