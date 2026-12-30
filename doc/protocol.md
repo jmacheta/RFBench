@@ -215,7 +215,7 @@ stream `S` the schema also has computed streams `S.spectrum`, `S.time`, `S.const
 | `port_extension` | `{"on", "ports": [{"delay", "loss", "loss_hz", "dc_loss"}, ...]}` |
 | `fixtures` | up to 8: `name`, `port`, `mode` (`deembed`, `embed`), `vna_side`, `enabled`, `points` |
 | `reference_ohm` | reference impedance (50) |
-| `spectrum` | on `S.spectrum`: `rbw`, `window`, `detector` (`average`, `peak`) |
+| `spectrum` | on `S.spectrum`: `rbw`, `window` (`flat_top`), `detector` (`average`, `peak`) |
 | `iq_view` | on the other computed streams: `source`, `span`, `offset`, `bandwidth`, `demod` (`am`, `fm`, `pm`), `low_pass`, `high_pass`, `deemphasis` |
 
 A processed frame's `measure` header holds `traces`, `markers` (`id`, `found`, `x`, `y`, `dx`, `dy`, ...), `limits` and
