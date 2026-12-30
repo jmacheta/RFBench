@@ -23,7 +23,6 @@ namespace {
 namespace device = rfbench::device;
 using nlohmann::json;
 using rfbench::server::jobs_of;
-using server_test::wait_answer;
 using server_test::wait_event;
 
 json jobs(json const &schema) {
@@ -116,12 +115,6 @@ protected:
                                                            std::vector<std::string>{"sim:ecal"});
   }
 
-  json call(std::string const &method, json params) {
-    int const id = ++next_id;
-    manager->request(client, request(id, method, std::move(params)));
-    return wait_answer(*manager, client, id).value_or(json::object());
-  }
-
   // Refused as unsupported or not; an operation it started is ended.
   bool accepted(std::string const &method, json params) {
     auto const answer = call(method, std::move(params));
@@ -139,7 +132,9 @@ protected:
       auto const name = answer["result"]["name"];
       call("record.stop", {{"device", params_device}});
       // the writer ends on its own time; one that got no samples leaves no file
-      while(call("recordings.delete", {{"name", name}}).value(json::json_pointer("/error/code"), "") == "busy") {
+      auto const end = std::chrono::steady_clock::now() + server_test::limit;
+      while(call("recordings.delete", {{"name", name}}).value(json::json_pointer("/error/code"), "") == "busy" &&
+            std::chrono::steady_clock::now() < end) {
       }
     }
     return true;
@@ -156,7 +151,6 @@ protected:
 
   std::string params_device;
   std::string last; // the answer to the last request of a job
-  server_test::ClientId client;
 };
 
 TEST_F(JobRequests, AJobIsOfferedExactlyWhenItsRequestIsNotUnsupported) {

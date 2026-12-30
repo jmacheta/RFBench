@@ -139,7 +139,7 @@ public:
       : SweepCalls(manager, std::move(run), std::move(entry), std::move(sweeper)), schema(std::move(schema)), stream_id(std::move(stream)) {}
 
   void operator()() {
-    auto result = search();
+    auto result = guarded([this] { return search(); });
     bool const found = result.has_value() && (*result)["found"] == true;
     std::string const problem = found ? std::string{} : restore();
     finish(std::move(result), problem, {entry});

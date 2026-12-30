@@ -5,6 +5,7 @@
 #include <variant>
 
 #include "level_internal.hpp"
+#include "rfbench/device/json.hpp"
 
 namespace rfbench::server {
 namespace {
@@ -285,9 +286,12 @@ Answer DeviceManager::Impl::level_request(ClientId const &client, std::shared_pt
                           {"active", entry->level == nullptr ? nlohmann::json() : nlohmann::json(entry->level->name)}};
   }
   if(entry->job != nullptr) {
-    return refused("busy", entry->id + " is being calibrated");
+    return refused("busy", entry->id + " is in use by a " + entry->job->kind);
   }
   if(method == "calibration.level.run") {
+    if(auto why = occupied(*entry); why.has_value()) {
+      return std::unexpected(std::move(*why));
+    }
     return level_start(client, entry, params);
   }
   if(method == "calibration.level.clear") {
@@ -323,7 +327,7 @@ Answer DeviceManager::Impl::level_request(ClientId const &client, std::shared_pt
     return summary;
   }
   if(method == "calibration.level.export") {
-    return file_reply(level_json(*read).dump());
+    return file_reply(device::json_text(level_json(*read)));
   }
   auto const renamed = rename_level(key, *read, params);
   if(renamed.has_value() && active) {

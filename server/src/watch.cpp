@@ -195,6 +195,7 @@ void DeviceManager::Impl::do_unwatch(ClientId const &client, std::weak_ptr<Clien
       DeviceEntry &entry = **found;
       if(entry.watchers.erase(client) > 0) {
         entry.runner->unwatch(); // the runner's watch count follows the watcher set, one per client
+        queue_of(who)->forget(device_id);
       }
       drop_measures(entry, client);
       return queue_answer(queue_of(who), client, id, nlohmann::json::object(), log);

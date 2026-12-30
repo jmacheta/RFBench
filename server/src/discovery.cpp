@@ -11,6 +11,13 @@
 #include "server_internal.hpp"
 
 namespace rfbench::server {
+namespace {
+
+void log_failed(std::string_view plugin, std::string_view what) {
+  logging::server_log(device::Level::warning, std::string{plugin} + ": discovery failed: " + std::string{what});
+}
+
+} // namespace
 
 // One task per driver on the worker pool, one shared deadline. `local`: without the plugin that lists other servers' devices,
 // so that servers which find each other do not ask each other round and round.
@@ -45,7 +52,10 @@ void DeviceManager::Impl::probe_serial(std::string const &address, std::shared_p
   std::vector<device::Found> result;
   try {
     result = library->driver().discover(context);
-  } catch(...) { // NOLINT(bugprone-empty-catch): a driver that throws leaves the address without serial
+  } catch(std::exception const &error) { // the address stays without serial
+    log_failed(library->driver().name(), error.what());
+  } catch(...) {
+    log_failed(library->driver().name(), "an exception without a text");
   }
   device::Lock const lock{mutex};
   for(auto &item : result) {
@@ -74,7 +84,10 @@ void DeviceManager::Impl::discover_round(std::weak_ptr<Client> const &who, nlohm
         auto const result = library->driver().discover(context);
         device::Lock const lock{*found_mutex};
         found->insert(found->end(), result.begin(), result.end());
-      } catch(...) { // NOLINT(bugprone-empty-catch): a driver that throws leaves its devices unlisted; the round still answers
+      } catch(std::exception const &error) { // its devices are unlisted; the round still answers
+        log_failed(library->driver().name(), error.what());
+      } catch(...) {
+        log_failed(library->driver().name(), "an exception without a text");
       }
       if(--*remaining == 0) {
         finish_discover(who, id, found, log);

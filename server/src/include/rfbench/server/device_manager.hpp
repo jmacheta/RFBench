@@ -59,7 +59,7 @@ public:
    * @param device the device id in the frame's header
    * @param stream the stream the frame belongs to
    * @param frame the encoded frame
-   * @param running whether it shows a sweep not at its end; in "latest" mode it then replaces no waiting frame
+   * @param running whether it shows a sweep not at its end; in "latest" mode it then replaces no whole sweep that waits
    */
   void push_frame(std::string const &device, device::Id const &stream, EncodedFrame frame, bool running = false);
 
@@ -83,6 +83,13 @@ public:
   [[nodiscard]] bool wants(std::string const &device, device::Id const &stream) const;
 
   /**
+   * Drops the waiting frames of a device and its delivery modes: no frame of it is queued until the modes are set again.
+   *
+   * @param device the device id
+   */
+  void forget(std::string const &device);
+
+  /**
    * Waits for the next message: the queued text first in order, then the frames, one stream after another.
    *
    * @param timeout at most this long
@@ -100,6 +107,7 @@ private:
     device::Id stream;
     std::deque<EncodedFrame> frames;
     std::size_t bytes = 0; // of the frames held
+    bool whole = false;    // the newest of them is a whole sweep
   };
 
   mutable device::Mutex mutex;

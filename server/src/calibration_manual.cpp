@@ -284,7 +284,10 @@ Answer DeviceManager::Impl::calibration_manual(ClientId const &client, std::shar
                                                std::string const &method, json const &params) {
   bool const abandon = method == "calibration.manual.abandon";
   if(entry->job != nullptr && !(abandon && entry->manual != nullptr)) {
-    return refused("busy", entry->id + " is being calibrated");
+    return refused("busy", entry->id + " is in use by a " + entry->job->kind);
+  }
+  if(entry->recording && (method == "calibration.manual.start" || method == "calibration.manual.measure")) {
+    return refused("busy", entry->id + " is recording");
   }
   if(method == "calibration.manual.start") {
     return manual_start(*entry, vna, params);

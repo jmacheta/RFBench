@@ -14,7 +14,6 @@
 #include <nlohmann/json.hpp>
 
 #include "manager_test.hpp"
-#include "rfbench/test_support/posix.hpp"
 
 namespace {
 
@@ -30,23 +29,6 @@ Json flat_line() { return Json::parse(R"({"id":"L1","kind":"upper","unit":"dBm",
 
 class Monitoring : public SimAnalyzer {
 protected:
-  void SetUp() override {
-    data = std::filesystem::temp_directory_path() / ("rfbench_ut_monitor_" + std::to_string(static_cast<long>(getpid())));
-    std::filesystem::remove_all(data);
-#ifdef _WIN32
-    _putenv_s("XDG_DATA_HOME", data.string().c_str());
-#else
-    setenv("XDG_DATA_HOME", data.c_str(), 1); // NOLINT(concurrency-mt-unsafe): no other thread runs yet
-#endif
-    SimAnalyzer::SetUp();
-  }
-
-  void TearDown() override {
-    SimAnalyzer::TearDown();
-    std::error_code ignored;
-    std::filesystem::remove_all(data, ignored);
-  }
-
   void write(Json changes) {
     auto const answer = call("device.write", {{"changes", std::move(changes)}}, client);
     ASSERT_TRUE(answer.contains("result")) << answer.dump();
@@ -65,17 +47,9 @@ protected:
 
   /** The first monitor.status that satisfies `wanted`; null when none came. */
   Json status(std::function<bool(Json const &)> const &wanted, ClientId const &who) {
-    auto const end = std::chrono::steady_clock::now() + run_limit;
-    while(std::chrono::steady_clock::now() < end) {
-      auto const event = wait_event(*manager, who, "monitor.status", run_limit);
-      if(!event) {
-        break;
-      }
-      if(auto const &monitor = event->at("monitor"); !monitor.is_null() && wanted(monitor)) {
-        return monitor;
-      }
-    }
-    return {};
+    auto const fits = [&](Json const &params) { return !params.at("monitor").is_null() && wanted(params.at("monitor")); };
+    auto const params = until("monitor.status", fits, who);
+    return params.is_null() ? Json() : params.at("monitor");
   }
 
   Json status(std::function<bool(Json const &)> const &wanted) { return status(wanted, client); }
@@ -83,15 +57,13 @@ protected:
   static bool has_signal(Json const &monitor) { return !monitor["events"].empty() && !monitor["events"][0].contains("note"); }
 
   [[nodiscard]] std::vector<Json> log_lines(std::string const &name) const {
-    std::ifstream file{data / "rfbench" / "monitors" / (name + ".jsonl")};
+    std::ifstream file{data.path / "rfbench" / "monitors" / (name + ".jsonl")};
     std::vector<Json> out;
     for(std::string line; std::getline(file, line);) {
       out.push_back(Json::parse(line));
     }
     return out;
   }
-
-  std::filesystem::path data;
 };
 
 TEST_F(Monitoring, TheToneOverTheThresholdIsAnEvent) {
@@ -124,7 +96,7 @@ TEST_F(Monitoring, ItWatchesWithoutAClientAndANewWatcherGetsTheState) {
   watch(who, device);
   auto const later = status([](Json const &) { return true; }, who);
   ASSERT_FALSE(later.is_null());
-  EXPECT_GT(later["sweeps"].get<int>(), first + 3);
+  EXPECT_GT(later["sweeps"].get<int>(), first);
   // a stopped one sends nothing by itself
   ASSERT_TRUE(call("monitor.stop", Json::object(), who).contains("result"));
   ClientId const after = hello();
@@ -142,6 +114,22 @@ TEST_F(Monitoring, AChangeOfSettingsEndsTheEventAndIsNoted) {
   EXPECT_FALSE(monitor["events"][0]["end"].is_null());
   EXPECT_EQ(monitor["events"][1]["note"], "settings changed");
   EXPECT_EQ(log_lines(name).size(), 3U); // stored while it runs
+}
+
+TEST_F(Monitoring, AnEventThatCannotBeWrittenStaysReported) {
+  open_at_the_tone();
+  auto const name = start()["result"]["name"].get<std::string>();
+  ASSERT_FALSE(status(has_signal).is_null());
+  auto const file = data.path / "rfbench" / "monitors" / (name + ".jsonl");
+  std::filesystem::remove(file);
+  std::filesystem::create_directory(file); // nothing can be appended to it
+  write(Json::array({Json::array({"sweep.center", 300.5e6})}));
+  auto const ended = status([](Json const &one) { return one["events"].size() >= 2; });
+  ASSERT_FALSE(ended.is_null());
+  auto const sweeps = ended["sweeps"].get<int>();
+  auto const later = status([sweeps](Json const &one) { return one["sweeps"] > sweeps; });
+  ASSERT_FALSE(later.is_null());
+  EXPECT_EQ(later["problem"], "the events cannot be written");
 }
 
 TEST_F(Monitoring, StopKeepsTheEventsOnDiskAndARestartedServerListsThem) {

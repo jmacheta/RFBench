@@ -52,6 +52,7 @@ private:
   measure::Monitor events RFBENCH_GUARDED_BY(mutex);
   std::string unit RFBENCH_GUARDED_BY(mutex);
   std::string problem RFBENCH_GUARDED_BY(mutex);
+  std::string log_problem RFBENCH_GUARDED_BY(mutex); // stays: the file misses events from then on
   std::uint64_t sweeps RFBENCH_GUARDED_BY(mutex) = 0;
   // Of the last status due: when, and the newest entry it held.
   std::chrono::steady_clock::time_point sent RFBENCH_GUARDED_BY(mutex){};

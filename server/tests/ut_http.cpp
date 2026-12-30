@@ -23,6 +23,7 @@
 #include "rfbench/server/device_manager.hpp"
 #include "rfbench/server/http_server.hpp"
 #include "rfbench/server/logging.hpp"
+#include "rfbench/test_support/data_directory.hpp"
 #include "rfbench/test_support/posix.hpp"
 #include "ws_client.hpp"
 
@@ -56,6 +57,7 @@ protected:
     return nlohmann::json{{"id", id}, {"method", method}, {"params", std::move(params)}};
   }
 
+  rfbench::test_support::DataDirectory data; // before the manager, which reads it
   std::unique_ptr<DeviceManager> manager;
   std::unique_ptr<HttpServer> server;
   std::filesystem::path webui;
@@ -108,6 +110,22 @@ TEST_F(Http, ANonJsonMessageIsAnsweredWithBadRequest) {
   EXPECT_EQ((*answer)["error"]["message"], "the message is not valid JSON") << answer->dump();
 }
 
+TEST_F(Http, AMessageNestedTooDeepIsRefusedAndTheConnectionStays) {
+  WsClient client;
+  ASSERT_TRUE(client.connect(server->port(), std::chrono::steady_clock::now() + limit));
+  constexpr std::size_t levels = 100'000; // a recursive walk of this overflows the stack
+  client.send_raw(R"({"id":)" + std::string(levels, '[') + std::string(levels, ']') + R"(,"method":"hello"})");
+  auto const deep = client.wait_answer(nullptr);
+  ASSERT_TRUE(deep.has_value());
+  EXPECT_EQ((*deep)["error"]["code"], "bad_request") << deep->dump();
+  client.send(nlohmann::json{{"id", 1.5}, {"method", "hello"}, {"params", {{"protocol", 2}}}});
+  auto const fraction = client.wait_answer(nullptr);
+  ASSERT_TRUE(fraction.has_value());
+  EXPECT_EQ((*fraction)["error"]["message"], "the id is not an integer or a string") << fraction->dump();
+  client.send(request(1, "hello", {{"protocol", 2}}));
+  EXPECT_TRUE(client.wait_answer(1).has_value());
+}
+
 TEST_F(Http, AnErrorWithBytesThatAreNoTextIsSent) {
   WsClient client;
   ASSERT_TRUE(client.connect(server->port(), std::chrono::steady_clock::now() + limit));
@@ -145,7 +163,7 @@ TEST_F(Http, StoppingTheServerWithAClientConnectedReturns) {
 }
 
 // A pulled cable closes nothing: the server's pings find it out.
-TEST_F(Http, AClientThatAnswersNoPingLosesItsControl) {
+TEST_F(Http, AClientThatAnswersNoPingIsDisconnected) {
   server.reset();
   auto started = HttpServer::start(*manager, "127.0.0.1", 0, webui, std::chrono::milliseconds(50));
   ASSERT_TRUE(started.has_value()) << started.error().message;
@@ -158,10 +176,6 @@ TEST_F(Http, AClientThatAnswersNoPingLosesItsControl) {
     client->send(request(1, "hello", {{"protocol", 2}}));
     ASSERT_TRUE(client->wait_answer(1).has_value());
   }
-  silent.send(request(2, "device.open", {{"address", "sim:analyzer"}}));
-  auto const opened = silent.wait_answer(2);
-  ASSERT_TRUE(opened.has_value() && opened->contains("result"));
-  auto const device = (*opened)["result"]["device"];
   EXPECT_TRUE(silent.wait_closed(limit));
   EXPECT_FALSE(alive.wait_closed(std::chrono::milliseconds(700))); // twice what the silent one was given
 }
@@ -363,16 +377,10 @@ TEST_F(Http, StaticFilesAreServed) {
 }
 
 TEST_F(Http, TheFilesOfARecordingAreDownloadedAndNothingElse) {
-  std::string const data = webui.string();
-#ifdef _WIN32
-  _putenv_s("XDG_DATA_HOME", data.c_str());
-#else
-  setenv("XDG_DATA_HOME", data.c_str(), 1); // NOLINT(concurrency-mt-unsafe): the server has no request yet
-#endif
-  std::filesystem::create_directories(webui / "rfbench" / "recordings");
-  std::ofstream{webui / "rfbench" / "recordings" / "a b.sigmf-data"} << "samples";
-  std::ofstream{webui / "rfbench" / "recordings" / "other.txt"} << "secret";
-  std::ofstream{webui / "rfbench" / "secret.sigmf-data"} << "secret";
+  std::filesystem::create_directories(data.path / "rfbench" / "recordings");
+  std::ofstream{data.path / "rfbench" / "recordings" / "a b.sigmf-data"} << "samples";
+  std::ofstream{data.path / "rfbench" / "recordings" / "other.txt"} << "secret";
+  std::ofstream{data.path / "rfbench" / "secret.sigmf-data"} << "secret";
 
   std::string body;
   EXPECT_EQ(http_get(server->port(), "/recordings/a%20b.sigmf-data", body), 200);
@@ -382,8 +390,8 @@ TEST_F(Http, TheFilesOfARecordingAreDownloadedAndNothingElse) {
     EXPECT_EQ(http_get(server->port(), path, body), 404) << path;
     EXPECT_EQ(body.find("secret"), std::string::npos) << path;
   }
-  std::filesystem::create_directories(webui / "rfbench" / "monitors");
-  std::ofstream{webui / "rfbench" / "monitors" / "one.jsonl"} << "{}";
+  std::filesystem::create_directories(data.path / "rfbench" / "monitors");
+  std::ofstream{data.path / "rfbench" / "monitors" / "one.jsonl"} << "{}";
   body.clear();
   EXPECT_EQ(http_get(server->port(), "/monitors/one.jsonl", body), 200);
   EXPECT_EQ(body, "{}");

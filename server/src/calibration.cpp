@@ -27,6 +27,7 @@
 #include "write_file.hpp"
 
 #include "rfbench/device/helpers.hpp"
+#include "rfbench/device/json.hpp"
 
 namespace rfbench::server {
 namespace {
@@ -195,6 +196,7 @@ Answer DeviceManager::Impl::calibration_clear(DeviceEntry &entry) {
 
 // The request's file, or the server's copy for the VNA.
 Answer DeviceManager::Impl::calibration_load(DeviceEntry &entry, nlohmann::json const &params) {
+  char const *const too_large = "the calibration file is too large";
   std::string text;
   if(auto const file = params.find("file"); file != params.end()) {
     auto const bytes = file_of(*file);
@@ -209,15 +211,17 @@ Answer DeviceManager::Impl::calibration_load(DeviceEntry &entry, nlohmann::json 
     if(entry.serial.empty() || missing) {
       return refused("bad_request", "there is no saved calibration of " + entry.id);
     }
-    if(size <= max_file_bytes) {
-      std::ifstream saved{path, std::ios::binary};
-      text.assign(std::istreambuf_iterator<char>{saved}, {});
-    } else {
-      text.resize(size);
+    if(size > max_file_bytes) {
+      return refused("bad_request", too_large);
     }
+    std::ifstream saved{path, std::ios::binary};
+    text.assign(std::istreambuf_iterator<char>{saved}, {});
   }
   if(text.size() > max_file_bytes) {
-    return refused("bad_request", "the calibration file is too large");
+    return refused("bad_request", too_large);
+  }
+  if(device::nested_too_deep(text)) {
+    return refused("bad_request", "the file is not a calibration");
   }
   auto const json = nlohmann::json::parse(text, nullptr, false);
   auto const level = json.is_object() ? json.find("level_dbm") : json.end();
@@ -261,8 +265,8 @@ Answer DeviceManager::Impl::calibration_start(ClientId const &client, std::share
   if(!ecal.has_value()) {
     return refused("unsupported", module->id + " is not a calibration module");
   }
-  if(module->job != nullptr) {
-    return refused("busy", module->id + " is in use by a calibration");
+  if(auto why = occupied(*module); why.has_value()) {
+    return std::unexpected(std::move(*why));
   }
   std::string why;
   auto request = parse_request(params, vna.ports, ecal->ports.size(), why);
@@ -323,7 +327,7 @@ void DeviceManager::Impl::do_calibration(ClientId const &client, std::weak_ptr<C
             return calibration_manual(client, entry, *vna, method, params);
           }
           if(entry->job != nullptr) {
-            return refused("busy", device_id + " is being calibrated");
+            return refused("busy", device_id + " is in use by a " + entry->job->kind);
           }
           if(method == "calibration.clear") {
             return calibration_clear(*entry);
@@ -331,8 +335,8 @@ void DeviceManager::Impl::do_calibration(ClientId const &client, std::weak_ptr<C
           if(method == "calibration.load") {
             return calibration_load(*entry, params);
           }
-          if(entry->manual != nullptr) {
-            return refused("busy", "a manual calibration of " + device_id + " is under way; finish or cancel it");
+          if(auto why = occupied(*entry); why.has_value()) {
+            return std::unexpected(std::move(*why));
           }
           return calibration_start(client, entry, *vna, method, params);
         }(),

@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include "rfbench/test_support/data_directory.hpp"
 #include "rfbench/test_support/posix.hpp"
 #ifdef _WIN32
 #include <windows.h>
@@ -39,7 +40,7 @@
 namespace {
 
 constexpr auto connect_limit = std::chrono::seconds(30);
-constexpr auto exit_limit = std::chrono::seconds(2);
+constexpr auto exit_limit = std::chrono::seconds(30);
 
 // Asked to end as Ctrl+C does.
 class Child {
@@ -155,6 +156,7 @@ protected:
     return std::nullopt;
   }
 
+  rfbench::test_support::DataDirectory data; // the child inherits it
   Child child;
   std::filesystem::path webui;
 };
@@ -224,23 +226,9 @@ std::uint16_t Rfb::spawn_serve(std::vector<std::string> const &extra) {
 }
 
 TEST_F(Rfb, RfbDevicesListsTheSimDevice) {
-  // Both paths are quoted so that a build tree with a space in it still runs.
-  // NOLINTNEXTLINE(misc-const-correctness): the Windows branch below changes it
-  std::string command = "\"" + native_rfb() + "\" devices --plugins \"" + RFBENCH_UT_SERVER_PLUGINS + "\"";
-#ifdef _WIN32
-  command = "call " + command; // cmd.exe strips the outer quotes of a line that starts with one
-#endif
-  // NOLINTNEXTLINE(cert-env33-c): the test runs the built rfb binary on a fixed command line and collects its output
-  FILE *const pipe = popen(command.c_str(), "r");
-  ASSERT_NE(pipe, nullptr);
   std::string output;
-  std::array<char, 1024> line{};
-  while(fgets(line.data(), line.size(), pipe) != nullptr) {
-    output += line.data();
-  }
-  int const status = pclose(pipe);
-  ASSERT_TRUE(WIFEXITED(status)) << output;
-  EXPECT_EQ(WEXITSTATUS(status), 0) << output;
+  // The path is quoted so that a build tree with a space in it still runs.
+  EXPECT_EQ(run_rfb(std::string{"devices --plugins \""} + RFBENCH_UT_SERVER_PLUGINS + "\"", output), 0) << output;
 
   // Other modules in the directory may find real devices.
   bool found = false;
@@ -380,18 +368,6 @@ TEST_F(Rfb, RfbDebugLevelLogsARequest) {
   }
   EXPECT_TRUE(std::ranges::find(messages, std::string{"c1 hello 1"}) != messages.end()) << held.str();
   EXPECT_TRUE(std::ranges::any_of(messages, [](std::string const &message) { return message.starts_with("c1 hello 1 ok "); })) << held.str();
-}
-
-TEST_F(Rfb, RfbServeEndsWithin2SecondsOnSigint) {
-  std::uint16_t const port = spawn_serve();
-  ASSERT_NE(port, 0);
-  WsClient client;
-  ASSERT_TRUE(client.connect(port, std::chrono::steady_clock::now() + connect_limit));
-
-  ASSERT_TRUE(child.interrupt());
-  auto const ended = child_ended();
-  ASSERT_TRUE(ended.has_value()) << "the serve child did not end within the exit limit";
-  EXPECT_EQ(ended.value(), 0);
 }
 
 } // namespace

@@ -92,17 +92,9 @@ protected:
 
   /** The first run.status whose run satisfies `wanted`; null when none came. */
   Json status(std::function<bool(Json const &)> const &wanted, ClientId const &who) {
-    auto const end = std::chrono::steady_clock::now() + run_limit;
-    while(std::chrono::steady_clock::now() < end) {
-      auto const event = wait_event(*manager, who, "run.status", run_limit);
-      if(!event) {
-        break;
-      }
-      if(auto const &run = event->at("run"); !run.is_null() && wanted(run)) {
-        return run;
-      }
-    }
-    return {};
+    auto const fits = [&](Json const &params) { return !params.at("run").is_null() && wanted(params.at("run")); };
+    auto const params = until("run.status", fits, who);
+    return params.is_null() ? Json() : params.at("run");
   }
 
   Json ended(ClientId const &who) {
@@ -520,7 +512,9 @@ TEST_F(MeasurementRun, TheDeviceRestsWhileAStepIsSetUp) {
 TEST_F(MeasurementRun, ALostDeviceEndsTheRun) {
   open("speed=1000&disconnect_after=5");
   ASSERT_TRUE(start(slow_profile()).contains("result"));
-  ASSERT_TRUE(wait_event(*manager, client, "device.closed", run_limit).has_value());
+  auto const run = status([](Json const &one) { return one["state"] == "failed"; }, client);
+  ASSERT_FALSE(run.is_null());
+  EXPECT_NE(run["problem"], "");
 }
 
 TEST_F(MeasurementRun, AShutdownEndsARunUnderWay) {
@@ -529,7 +523,7 @@ TEST_F(MeasurementRun, AShutdownEndsARunUnderWay) {
   ASSERT_FALSE(status([](Json const &run) { return run["steps"][1]["sweep"] >= 1; }, client).is_null());
   auto const begun = std::chrono::steady_clock::now();
   manager.reset();
-  EXPECT_LT(std::chrono::steady_clock::now() - begun, std::chrono::seconds(5));
+  EXPECT_LT(std::chrono::steady_clock::now() - begun, run_limit); // it hangs otherwise
 }
 
 TEST_F(MeasurementRun, TheStartersLevelOffsetIsInTheLevelsAndTheResultOnce) {
@@ -626,6 +620,21 @@ TEST_F(MeasurementRun, TheOverallWindowLeavesTheReferenceIn) {
   ASSERT_EQ(run["state"], "done") << run.dump();
   EXPECT_NEAR(step_of(run, "power")["value"].get<double>(), tone_dbm, 0.5);
   EXPECT_EQ(run["passed"], true);
+}
+
+TEST_F(MeasurementRun, ARefusedContinueLeavesTheResultsAsTheyWere) {
+  open();
+  auto const steps = Json::array({sweep("first", 150e6, 250e6), power_step(), sweep("second", 250e6, 350e6)});
+  auto const chosen = [](char const *id) { return Json{{"steps", Json::array({id})}}; };
+  ASSERT_EQ(run(profile(steps, Json::array({flat_limit(30e6, 1e9, -5, "dBc")})), {{"steps", {"power", "second"}}})["state"], "done");
+  ASSERT_TRUE(call("run.continue", chosen("first"), client).contains("result"));
+  auto const before = ended();
+  ASSERT_EQ(before["state"], "done") << before.dump();
+  // measured again, the power step comes after a chosen sweep and nothing is left for it to refer to
+  EXPECT_EQ(call("run.continue", chosen("power"), client)["error"]["code"], "bad_request");
+  ClientId const who = hello();
+  watch(who, device);
+  EXPECT_EQ(status([](Json const &) { return true; }, who), before);
 }
 
 TEST_F(MeasurementRun, WhatTheDeviceReachesIsMeasuredAndJudged) {

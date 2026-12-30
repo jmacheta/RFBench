@@ -289,6 +289,7 @@ void DeviceManager::Impl::do_close(ClientId const &client, std::weak_ptr<Client>
       if(!entry->users.empty() && (force == params.end() || !force->get<bool>())) {
         if(entry->watchers.erase(client) > 0) {
           entry->runner->unwatch();
+          queue_of(who)->forget(device_id);
         }
         drop_measures(*entry, client);
         return answer(who, id, nlohmann::json{{"closed", false}, {"users", entry->users.size()}}, log);
@@ -349,6 +350,7 @@ void DeviceManager::Impl::push_closed(DeviceEntry const &entry, std::optional<de
           : asked;
   for(ClientId const &watcher : entry.watchers) {
     if(auto const found = clients.find(watcher); found != clients.end()) {
+      found->second->queue->forget(entry.id);
       found->second->queue->push_text(event("device.closed", {{"device", entry.id}, {"reason", watcher == entry.closer ? asked : other}}));
     }
   }

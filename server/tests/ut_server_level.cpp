@@ -12,6 +12,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <utility>
@@ -22,14 +23,14 @@
 
 #include "rfbench/device/json.hpp"
 #include "rfbench/server/device_manager.hpp"
-#include "rfbench/test_support/posix.hpp"
+
+#include "manager_test.hpp"
 
 namespace {
 
+using nlohmann::json;
 using rfbench::server::ClientId;
 using rfbench::server::DeviceManager;
-namespace device = rfbench::device;
-using nlohmann::json;
 
 constexpr auto limit = std::chrono::seconds(60);
 constexpr double cable_loss_db = 20; // of the simulated cable
@@ -37,19 +38,11 @@ constexpr double cable_loss_db = 20; // of the simulated cable
 // With the gains at 10 dB each, on antenna a.
 double k_of(double freq_hz) { return -10 + (10 * std::log10(freq_hz / 1e8)); }
 
-class LevelTest : public ::testing::Test {
+class LevelTest : public server_test::ManagerTest {
 protected:
   void SetUp() override {
-    data = std::filesystem::temp_directory_path() /
-           ("rfbench_level_" + std::to_string(getpid()) + "_" + ::testing::UnitTest::GetInstance()->current_test_info()->name());
-    std::filesystem::remove_all(data);
-    setenv("XDG_DATA_HOME", data.string().c_str(), 1); // NOLINT(concurrency-mt-unsafe): no other thread runs yet
+    patience = limit;
     start();
-  }
-
-  void TearDown() override {
-    manager.reset();
-    std::filesystem::remove_all(data);
   }
 
   void start() {
@@ -58,70 +51,10 @@ protected:
     client = hello();
   }
 
-  ClientId hello() {
-    ClientId const who = manager->connect();
-    call("hello", {{"protocol", 2}}, who);
-    return who;
-  }
+  std::string open(std::string const &address) { return ok("device.open", {{"address", address}}).value("device", std::string{}); }
 
-  // Events of the main client are kept, its frames too.
-  std::optional<json> next(ClientId const &who, std::chrono::milliseconds timeout) {
-    auto const outgoing = manager->queue(who)->pop(timeout);
-    if(!outgoing) {
-      return std::nullopt;
-    }
-    if(auto const *text = std::get_if<json>(&*outgoing); text != nullptr) {
-      if(who == client && text->contains("event")) {
-        events.push_back(*text);
-      }
-      return std::optional<json>{std::in_place, *text};
-    }
-    auto decoded = device::decode_frame(*std::get<rfbench::server::EncodedFrame>(*outgoing));
-    if(decoded.has_value() && who == client) {
-      frame = std::move(decoded->second);
-    }
-    return std::optional<json>{std::in_place, json::object()};
-  }
-
-  std::optional<json> wait(std::function<bool(json const &)> const &wanted, ClientId const &who) {
-    auto const end = std::chrono::steady_clock::now() + limit;
-    while(std::chrono::steady_clock::now() < end) {
-      if(auto const message = next(who, std::chrono::milliseconds(50)); message && wanted(*message)) {
-        return std::optional<json>{std::in_place, *message};
-      }
-    }
-    return std::nullopt;
-  }
-
-  json call(std::string const &method, json params, ClientId const &who) {
-    int const id = ++next_id;
-    manager->request(who, {{"id", id}, {"method", method}, {"params", std::move(params)}});
-    auto const answer = wait([id](json const &message) { return message.value("id", 0) == id; }, who);
-    EXPECT_TRUE(answer.has_value()) << method;
-    return answer.value_or(json::object());
-  }
-
-  json call(std::string const &method, json params = json::object()) { return call(method, std::move(params), client); }
-
-  json ok(std::string const &method, json params = json::object()) {
-    json const answer = call(method, std::move(params));
-    EXPECT_TRUE(answer.contains("result")) << method << " " << answer.dump();
-    return answer.value("result", json::object());
-  }
-
-  static std::string code_of(json const &answer) { return answer.contains("error") ? answer["error"].value("code", std::string{}) : std::string{}; }
-
-  std::string open(std::string const &address) {
-    std::string const id = ok("device.open", {{"address", address}}).value("device", std::string{});
-    return id;
-  }
-
+  using ManagerTest::write;
   void write(std::string const &id, json changes) { ok("device.write", {{"device", id}, {"changes", std::move(changes)}}); }
-
-  json value(std::string const &id, std::string const &parameter) {
-    json const result = ok("device.read", {{"device", id}, {"ids", json::array({parameter})}, {"refresh", true}});
-    return result.value("values", json::object()).value(parameter, json{});
-  }
 
   // The generator is left in its analyzer mode: the calibration switches it.
   void bench(std::string const &sdr_options = "cable=1") {
@@ -165,12 +98,7 @@ protected:
 
   json exported_curve(std::string const &name) {
     auto const file = ok("calibration.level.export", {{"device", sdr}, {"name", name}})["file"];
-    auto const bytes = std::get<device::Bytes>(device::value_from_json(file, device::Type::bytes).value());
-    std::string text;
-    for(std::byte const byte : bytes) {
-      text += static_cast<char>(byte);
-    }
-    return json::parse(text)["curves"][0];
+    return json::parse(server_test::file_text(file))["curves"][0];
   }
 
   std::string running(json params) {
@@ -218,14 +146,8 @@ protected:
     write(sdr, json::array({json::array({"iq.center", freq_hz - 2.5e5})}));
   }
 
-  std::filesystem::path data;
-  std::unique_ptr<DeviceManager> manager;
-  ClientId client;
-  std::vector<json> events;
-  std::optional<device::Frame> frame;
   std::string sdr;
   std::string generator;
-  int next_id = 0;
 };
 
 TEST_F(LevelTest, ACalibrationMeasuresKAndTheFramesReadTheGeneratorsLevel) {
@@ -299,6 +221,17 @@ TEST_F(LevelTest, CompressionAndALeakDoNotSpoilTheOtherPoints) {
       EXPECT_EQ(point.at("flags"), json::array({"nonlinear"}));
     }
   }
+}
+
+TEST_F(LevelTest, TheGainStepsStartAtNoMoreFrequenciesThanTheirLimit) {
+  bench();
+  json const done_run = run(request({{"gain_points", 5}, {"max_gain_points", 2}}));
+  ASSERT_TRUE(done_run.contains("result")) << done_run.dump();
+  std::set<double> stepped;
+  for(auto const &table : exported_curve("bench")["gains"]) {
+    stepped.insert(table["hz"].get<double>());
+  }
+  EXPECT_EQ(stepped.size(), 2U);
 }
 
 TEST_F(LevelTest, AGeneratorSetByHandIsAskedForEveryLevel) {
@@ -465,6 +398,37 @@ TEST_F(LevelTest, AResponseReadsASweptReceiverAndRefusesWhatIsNone) {
   EXPECT_EQ(far["error"]["message"], "the devices share 0 to 6000 MHz") << far.dump();
 }
 
+TEST_F(LevelTest, AResponseOfASweptReceiverReadsTheToneNotAStrongerLineBeside) {
+  bench();
+  std::string const analyzer = open("sim:analyzer?speed=20&seed=2"); // its own -40 dBm line at 100 MHz, inside the sweep
+  json const end = done(
+      ok("response.run",
+         {{"device", analyzer}, {"generator", generator}, {"settle_ms", 0}, {"start", 100.3e6}, {"stop", 100.4e6}, {"points", 2}, {"level_dbm", -30}})
+          .value("operation", std::string{}));
+  ASSERT_TRUE(end.contains("result")) << end.dump();
+  for(json const &point : end["result"]["points"]) {
+    EXPECT_LT(point["out"].get<double>(), -60) << point.dump();
+  }
+}
+
+TEST_F(LevelTest, ARecordingAndACalibrationRefuseEachOther) {
+  bench();
+  ok("device.watch", {{"device", sdr}});
+  ok("record.start", {{"device", sdr}, {"seconds", 60}});
+  json const refused = call("calibration.level.run", request());
+  EXPECT_EQ(code_of(refused), "busy") << refused.dump();
+  EXPECT_EQ(refused["error"]["message"], sdr + " is recording") << refused.dump();
+  ok("record.stop", {{"device", sdr}});
+  ASSERT_TRUE(
+      wait([](json const &message) { return message.value("event", "") == "device.recording" && message["params"]["active"] == false; }, client)
+          .has_value());
+
+  running(request({{"points", 40}, {"max_points", 40}}));
+  json const recording = call("record.start", {{"device", sdr}, {"seconds", 60}});
+  EXPECT_EQ(code_of(recording), "busy") << recording.dump();
+  EXPECT_EQ(recording["error"]["message"], sdr + " is in use by a calibration") << recording.dump();
+}
+
 TEST_F(LevelTest, ALostReceiverEndsTheRunWithTheOutputOff) {
   bench("cable=1&disconnect_after=60");
   json const end = run(request({{"points", 40}, {"max_points", 40}}));
@@ -486,22 +450,17 @@ TEST_F(LevelTest, ShuttingDownRestoresTheGenerator) {
 
 TEST_F(LevelTest, FilesAreKeptListedRenamedImportedAndLoadedAgain) {
   bench("cable=1&rx_channels=2");
-  auto const bytes_of = [](std::string const &text) {
-    device::Bytes bytes;
-    for(char const byte : text) {
-      bytes.push_back(static_cast<std::byte>(byte));
-    }
-    return device::to_json(device::Value{std::move(bytes)});
-  };
   auto const named = [&](json more) {
     more["device"] = sdr;
     return more;
   };
-  json const imported = ok("calibration.level.import", named({{"name", "table"}, {"file", bytes_of("Hz,dB\n1e7,-20\n1e9,0\n")}}));
+  json const imported = ok("calibration.level.import", named({{"name", "table"}, {"file", server_test::file_json("Hz,dB\n1e7,-20\n1e9,0\n")}}));
   EXPECT_EQ(imported["curves"][0]["points"], 2);
-  EXPECT_EQ(code_of(call("calibration.level.import", named({{"name", "../x"}, {"file", bytes_of("1e7,0\n1e9,0\n")}}))), "bad_request");
-  EXPECT_EQ(code_of(call("calibration.level.import", named({{"name", "bad"}, {"file", bytes_of("1e9,0\n1e7,zero\n")}}))), "bad_request");
-  EXPECT_EQ(code_of(call("calibration.level.import", named({{"name", "bad"}, {"file", bytes_of("{\"format\":\"else\"}")}}))), "bad_request");
+  EXPECT_EQ(code_of(call("calibration.level.import", named({{"name", "../x"}, {"file", server_test::file_json("1e7,0\n1e9,0\n")}}))), "bad_request");
+  EXPECT_EQ(code_of(call("calibration.level.import", named({{"name", "bad"}, {"file", server_test::file_json("1e9,0\n1e7,zero\n")}}))),
+            "bad_request");
+  EXPECT_EQ(code_of(call("calibration.level.import", named({{"name", "bad"}, {"file", server_test::file_json("{\"format\":\"else\"}")}}))),
+            "bad_request");
   EXPECT_EQ(code_of(call("calibration.level.import", named({{"name", "bad"}, {"file", nullptr}}))), "bad_request");
   EXPECT_EQ(code_of(call("calibration.level.import", named({{"name", "bad"}}))), "bad_request");
 
@@ -513,7 +472,7 @@ TEST_F(LevelTest, FilesAreKeptListedRenamedImportedAndLoadedAgain) {
       wait([](json const &message) { return message.value("event", "") == "device.recording" && message["params"]["active"] == false; }, client)
           .has_value());
   json meta;
-  for(auto const &entry : std::filesystem::recursive_directory_iterator{data}) {
+  for(auto const &entry : std::filesystem::recursive_directory_iterator{data.path}) {
     if(entry.path().extension() == ".sigmf-meta") {
       std::ifstream file{entry.path()};
       meta = json::parse(file);
@@ -536,7 +495,7 @@ TEST_F(LevelTest, FilesAreKeptListedRenamedImportedAndLoadedAgain) {
   EXPECT_EQ(ok("calibration.level.list", named(json::object()))["active"], "cable");
 
   std::filesystem::path file;
-  for(auto const &entry : std::filesystem::recursive_directory_iterator{data}) {
+  for(auto const &entry : std::filesystem::recursive_directory_iterator{data.path}) {
     if(entry.path().filename() == "cable.json") {
       file = entry.path();
     }

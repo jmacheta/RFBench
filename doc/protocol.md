@@ -11,12 +11,12 @@ ignored by both sides.
 - `GET /recordings/<name>.sigmf-data` and `.sigmf-meta` download a recording, `GET /monitors/<name>.jsonl` a monitor's
   log; `/` serves the web UI.
 
-Request: `{"id": 7, "method": "device.write", "params": {...}}` with an integer `id` of your choice.
+Request: `{"id": 7, "method": "device.write", "params": {...}}` with an integer or string `id` of your choice; `params` is an object.
 Response: `{"id": 7, "result": {...}}` or `{"id": 7, "error": {"code": "busy", "message": "...", "target": "rbw"}}`.
 Event: `{"event": "device.values", "params": {...}}`.
 
-`hello` must be the first request. A message that is no JSON object, or lacks `id` or `method`, or names an unknown
-method gets `bad_request`. Times are ISO 8601 UTC with microseconds.
+`hello` must be the first request. A message that is no JSON object, is nested more than 32 levels deep, lacks `id` or
+`method`, or names an unknown method gets `bad_request`. Times are ISO 8601 UTC with microseconds.
 
 Error codes: `invalid_argument`, `unsupported`, `busy`, `timeout`, `cancelled`, `device_error`, `disconnected`,
 `io_error`, `no_such_device`, `bad_request`. `target` names the parameter or action, when there is one. An error means the
@@ -46,7 +46,7 @@ after closing and reopening.
 - Opening does not watch. A device stays open until a `device.close` by its last user (or with `force`), until it is lost,
   or until the server exits. A disconnect alone never closes it.
 - There is no owner. Every client may write, run, record, calibrate and close an open device. Writes are applied one after
-  another; every watcher sees them. One operation or calibration runs at a time (`busy`).
+  another; every watcher sees them. One operation, calibration or recording runs at a time (`busy`).
 - A run, auto set, preset and response or level calibration make their devices `busy`; the run and the calibrations hold
   them until done. `operation.progress` and `operation.done` go to the client that started the operation.
 - The server drops a client that answers no ping for about 35 s. That ends its watches and cancels its calibration.
@@ -180,6 +180,8 @@ Delivery, per stream in `device.watch`:
 - `latest` (default for traces): at most one frame waits; a newer one replaces it.
 - `all`: up to 1024 frames or 64 MiB wait; the oldest are dropped. A jump of `sequence` shows it.
 - `none` (default for IQ streams and streams computed from them).
+
+No frame of a device follows the answer to its `device.unwatch` or its `device.closed`.
 
 Text messages are never dropped and go before frames. A `device.values` caused by a write arrives before the write's
 response; compare `settings_sequence` to know which settings a frame was measured with.

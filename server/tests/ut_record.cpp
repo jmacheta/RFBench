@@ -13,6 +13,7 @@
 #include <mutex>
 #include <optional>
 #include <regex>
+#include <semaphore>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -20,6 +21,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "manager_test.hpp"
 #include "recorder.hpp"
 #include "rfbench/device/json.hpp"
 #include "rfbench/device/sigmf.hpp"
@@ -250,30 +252,25 @@ TEST(Recorder, TheMetadataIsAlreadyValidWhileItRuns) {
 
 TEST(Recorder, AFullQueueLosesFramesAsAGapWithoutWaiting) {
   Recording run;
-  std::atomic<bool> stalled{false};
-  std::atomic<bool> disk_free{true};
+  std::binary_semaphore stalled{0};
+  std::binary_semaphore disk_free{0};
   std::atomic<int> calls{0};
   RecorderOptions options;
   options.queue_bytes = std::size_t{3} * 8000; // three blocks
   options.disk_reserve = 1;
   options.free_space = [&](std::filesystem::path const &) -> std::uint64_t {
     if(++calls == 2) { // the first is the start's: the writer's first check hangs, a disk that does not keep up
-      stalled = true;
-      while(!disk_free) {
-        std::this_thread::sleep_for(1ms);
-      }
+      stalled.release();
+      static_cast<void>(disk_free.try_acquire_for(limit));
     }
     return std::uint64_t{1} << 40U;
   };
-  disk_free = false;
   ASSERT_TRUE(run.start(options, 10).has_value());
-  while(!stalled) {
-    std::this_thread::sleep_for(1ms);
-  }
+  ASSERT_TRUE(stalled.try_acquire_for(limit));
   for(std::uint64_t index = 1; index <= 10; ++index) {
     run.recorder->push(block(index), iq_schema());
   }
-  disk_free = true;
+  disk_free.release();
   ASSERT_TRUE(run.wait([](RecordStatus const &status) { return status.bytes == std::uint64_t{3} * 8000; }).has_value());
   run.recorder->push(block(11), iq_schema());
   run.recorder->stop("stopped");
@@ -388,64 +385,38 @@ TEST(Recorder, TheDiskNeededCountsEveryChannel) {
   EXPECT_TRUE(run.start(options, 1).has_value());
 }
 
-class RecordServer : public testing::Test {
+class RecordServer : public server_test::ManagerTest {
 protected:
   void SetUp() override {
-    std::string const data = directory.path.string();
-#ifdef _WIN32
-    _putenv_s("XDG_DATA_HOME", data.c_str());
-#else
-    setenv("XDG_DATA_HOME", data.c_str(), 1); // NOLINT(concurrency-mt-unsafe): no other thread runs yet
-#endif
     manager = std::make_unique<DeviceManager>(std::vector<std::filesystem::path>{RFBENCH_UT_SERVER_PLUGINS}, std::vector<std::string>{});
     client = connect();
   }
 
-  ClientId connect() {
-    ClientId const id = manager->connect();
-    static_cast<void>(ask(id, "hello", {{"protocol", 2}}));
-    return id;
-  }
+  ClientId connect() { return hello(); }
 
   // Frames are kept, events are handed to `seen`.
-  nlohmann::json next(ClientId const &who) {
-    auto const message = manager->queue(who)->pop(100ms);
-    if(!message.has_value()) {
-      return {};
-    }
-    if(auto const *const bytes = std::get_if<rfbench::server::EncodedFrame>(&*message); bytes != nullptr) {
-      auto decoded = device::decode_frame(**bytes);
-      EXPECT_TRUE(decoded.has_value());
-      if(only.empty() || decoded->first == only) {
-        frames.push_back(std::move(decoded->second));
-      }
-      return {};
-    }
-    auto text = std::get<nlohmann::json>(*message);
+  void heard([[maybe_unused]] ClientId const &who, nlohmann::json const &text) override {
     if(text.value("event", "") == "device.recording") {
       recordings.push_back(text["params"]);
     }
-    return text;
+  }
+
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+  void heard([[maybe_unused]] ClientId const &who, std::string const &from, device::Frame decoded) override {
+    if(only.empty() || from == only) {
+      frames.push_back(std::move(decoded));
+    }
   }
 
   nlohmann::json ask(ClientId const &who, std::string const &method, nlohmann::json const &params) {
-    int const id = ++requests;
-    manager->request(who, {{"id", id}, {"method", method}, {"params", params}});
-    auto const end = std::chrono::steady_clock::now() + limit;
-    while(std::chrono::steady_clock::now() < end) {
-      auto message = next(who);
-      if(message.is_object() && message.value("id", 0) == id) {
-        return message.contains("result") ? message["result"] : message["error"];
-      }
-    }
-    ADD_FAILURE() << "no answer to " << method;
-    return {};
+    auto const answer = call(method, params, who);
+    return answer.value(answer.contains("result") ? "result" : "error", nlohmann::json());
   }
 
   bool until(std::function<bool()> const &wanted) {
     auto const end = std::chrono::steady_clock::now() + limit;
     while(!wanted() && std::chrono::steady_clock::now() < end) {
-      static_cast<void>(next(client));
+      static_cast<void>(next(client, 100ms));
     }
     return wanted();
   }
@@ -466,13 +437,9 @@ protected:
     return sim;
   }
 
-  Directory directory;
-  std::unique_ptr<DeviceManager> manager;
-  ClientId client;
   std::vector<device::Frame> frames;
   std::string only;                       // when set, the frames of this device alone are kept
   std::vector<nlohmann::json> recordings; // the params of every device.recording
-  int requests = 0;
 };
 
 Samples const &samples_in(device::Frame const &frame) { return std::get<Samples>(frame.channels.at(0).data); }
@@ -491,7 +458,7 @@ TEST_F(RecordServer, WhatTheSimSendsIsRecordedAndPlayedBackSampleForSampleWithIt
   ASSERT_TRUE(until([&] { return recording_ended(); }));
   EXPECT_EQ(recordings.back().at("reason"), "the limit was reached");
   EXPECT_EQ(recordings.back().at("bytes"), wanted * 8);
-  auto const files = directory.path / "rfbench" / "recordings";
+  auto const files = data.path / "rfbench" / "recordings";
   Samples const written = samples_of(files / (name + ".sigmf-data"));
   ASSERT_EQ(written.size(), wanted);
 
@@ -579,7 +546,7 @@ TEST_F(RecordServer, BothReceiversAreRecordedAlignedAndPlayedBackWithTheReceiver
   ASSERT_TRUE(started.contains("name")) << started;
   std::string const name = started["name"];
   ASSERT_TRUE(until([&] { return recording_ended(); }));
-  auto const files = directory.path / "rfbench" / "recordings";
+  auto const files = data.path / "rfbench" / "recordings";
   Samples const written = samples_of(files / (name + ".sigmf-data"));
   ASSERT_EQ(written.size(), 2 * wanted);
   Samples first;
@@ -660,7 +627,7 @@ TEST_F(RecordServer, AManagerThatShutsDownFinishesItsRecording) {
   auto const started = ask(client, "record.start", {{"device", sim}});
   ASSERT_TRUE(started.contains("name")) << started;
   manager.reset();
-  auto const meta = json_of(directory.path / "rfbench" / "recordings" / (started["name"].get<std::string>() + ".sigmf-meta"));
+  auto const meta = json_of(data.path / "rfbench" / "recordings" / (started["name"].get<std::string>() + ".sigmf-meta"));
   EXPECT_EQ(meta["global"]["rfbench:complete"], true);
 }
 

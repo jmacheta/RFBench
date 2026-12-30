@@ -219,7 +219,7 @@ Result<void> DeviceManager::Impl::ToneCalls::tune(double freq_hz) {
 }
 
 // The second sweep after the settling: the first may have begun before it.
-Result<DeviceManager::Impl::ToneCalls::Reading> DeviceManager::Impl::ToneCalls::sweep_reading() {
+Result<DeviceManager::Impl::ToneCalls::Reading> DeviceManager::Impl::ToneCalls::sweep_reading(double freq_hz) {
   std::uint64_t sequence = 0;
   auto deadline = std::chrono::steady_clock::now() + call_timeout;
   {
@@ -242,10 +242,12 @@ Result<DeviceManager::Impl::ToneCalls::Reading> DeviceManager::Impl::ToneCalls::
       if(levels == nullptr || levels->empty() || !channel.unit.starts_with("dB")) {
         return failed(Code::invalid_argument, sdr->id + " delivers no spectrum in dB");
       }
-      auto sorted = *levels;
-      std::ranges::sort(sorted);
-      return Reading{
-          .peak = sorted.back(), .floor = sorted[sorted.size() / 2], .clipped = frame->overload, .level = sorted.back(), .unit = channel.unit};
+      // only around the tone: the span also holds the line at 0 Hz and whatever else is received
+      auto const tone = measure::find_tone(*frame, 0, freq_hz, std::min(sweep_span_hz / 8, freq_hz / 2));
+      if(!tone.has_value()) {
+        return failed(Code::device_error, "the received band does not hold the tone's frequency");
+      }
+      return Reading{.peak = tone->peak_db, .floor = tone->floor_db, .clipped = frame->overload, .level = tone->peak_db, .unit = channel.unit};
     }
   }
 }
@@ -267,7 +269,7 @@ Result<DeviceManager::Impl::ToneCalls::Reading> DeviceManager::Impl::ToneCalls::
     run->frames.clear();
   }
   if(receiver.sweeps()) {
-    return sweep_reading();
+    return sweep_reading(freq_hz);
   }
   measure::IqSpectrum spectrum{{.rbw = 0, .window = measure::SpectrumWindow::flat_top, .detector = measure::SpectrumDetector::average}};
   std::vector<double> peaks;

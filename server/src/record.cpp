@@ -148,6 +148,9 @@ void DeviceManager::Impl::do_record_start(ClientId const &client, std::weak_ptr<
       if(entry.recording) {
         return refuse(who, id, "busy", device_id + " is recording", log);
       }
+      if(entry.job != nullptr) {
+        return refuse(who, id, "busy", device_id + " is in use by a " + entry.job->kind, log);
+      }
       RecordLimit limit;
       if(auto const why = limit_of(params, limit); why.has_value()) {
         return refuse(who, id, "bad_request", *why, log);
@@ -167,14 +170,18 @@ void DeviceManager::Impl::do_record_start(ClientId const &client, std::weak_ptr<
       }
       auto const directory = recordings_directory();
       auto const *const rate_parameter = device::find_tagged(entry.cache.schema.parameters, "iq.sample_rate");
-      auto const *const rate = rate_parameter == nullptr ? nullptr : device::find_value(entry.cache.values, rate_parameter->id);
+      auto const *const value = rate_parameter == nullptr ? nullptr : device::find_value(entry.cache.values, rate_parameter->id);
+      double const rate = value == nullptr ? 0 : device::as_number(*value).value_or(0);
+      if(!std::isfinite(rate) || rate <= 0) {
+        return refuse(who, id, "unsupported", "the device states no sample rate", log);
+      }
       Recorder::Setup setup{.directory = directory,
                             .name = unused_file_name(directory, entry.serial.empty() ? entry.id : entry.serial,
                                                      {device::sigmf_meta_extension, device::sigmf_data_extension}),
                             .stream = stream->id,
                             .hardware = entry.label,
                             .software = std::string{"rfbench "} + RFBENCH_VERSION,
-                            .rate = rate == nullptr ? 0 : device::as_number(*rate).value_or(0),
+                            .rate = rate,
                             .level = level_of_recording(entry, *stream),
                             .limit = limit,
                             .channels = stream->channels.size(),

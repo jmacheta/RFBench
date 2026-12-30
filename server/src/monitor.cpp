@@ -49,11 +49,11 @@ std::optional<double> bounded(nlohmann::json const &params, char const *key, dou
   return found->get<double>();
 }
 
-void append(std::filesystem::path const &file, std::string const &text, bool &failed) {
+[[nodiscard]] bool append(std::filesystem::path const &file, std::string const &text) {
   std::ofstream out{file, std::ios::binary | std::ios::app};
   out << text;
   out.close();
-  failed = out.fail();
+  return !out.fail();
 }
 
 std::filesystem::path monitor_file(std::string const &name) { return device::recording_path(monitor_directory(), name, monitor_extension); }
@@ -125,10 +125,13 @@ void DeviceMonitor::stop(std::string const &note) {
 }
 
 void DeviceMonitor::store(std::vector<measure::MonitorEvent> const &finished) {
+  if(finished.empty()) {
+    return;
+  }
   std::error_code failed;
   auto const file = monitor_file(name);
-  auto const size = std::filesystem::file_size(file, failed);
-  if(finished.empty() || (!failed && size > max_file_bytes)) {
+  if(auto const size = std::filesystem::file_size(file, failed); !failed && size > max_file_bytes) {
+    log_problem = "the log is full, events are no longer written";
     return;
   }
   std::string text;
@@ -137,10 +140,8 @@ void DeviceMonitor::store(std::vector<measure::MonitorEvent> const &finished) {
     line["unit"] = unit;
     text += device::json_text(line) + "\n";
   }
-  bool lost = false;
-  append(file, text, lost);
-  if(lost) {
-    problem = "the events cannot be written";
+  if(!append(file, text)) {
+    log_problem = "the events cannot be written";
   }
 }
 
@@ -173,7 +174,7 @@ nlohmann::json DeviceMonitor::status() {
           {"hysteresis_db", hysteresis_db},
           {"hold_s", hold_s},
           {"sweeps", sweeps},
-          {"problem", problem},
+          {"problem", log_problem.empty() ? problem : log_problem},
           {"events", std::move(listed)},
           {"total", held.size()},
           {"dropped", events.dropped()},
@@ -255,9 +256,7 @@ Answer DeviceManager::Impl::monitor_start(ClientId const &client, std::shared_pt
                               {"threshold", threshold ? nlohmann::json(*threshold) : nlohmann::json{}},
                               {"hysteresis_db", *hysteresis},
                               {"hold_s", *hold}};
-  bool failed = false;
-  append(monitor_file(monitor->name), device::json_text(header) + "\n", failed);
-  if(failed) {
+  if(!append(monitor_file(monitor->name), device::json_text(header) + "\n")) {
     return refused("io_error", "the events cannot be written");
   }
   std::string const name = monitor->name;
