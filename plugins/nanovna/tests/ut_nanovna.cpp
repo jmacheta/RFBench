@@ -37,7 +37,7 @@ public:
   void report(double /*fraction*/, std::string_view /*note*/) override {}
   void busy_until(std::chrono::steady_clock::time_point /*expected_end*/, std::string_view /*note*/) override {}
   void not_busy() override {}
-  [[nodiscard]] StopReason stop_requested() const override { return stop; }
+  [[nodiscard]] StopReason stop_requested() const override { return paused && paused() ? StopReason::pause : stop; }
   void frame(Frame frame) override {
     whole += frame.complete ? 1 : 0;
     frames.push_back(std::move(frame));
@@ -49,6 +49,7 @@ public:
   void schema_changed() override {}
 
   StopReason stop = StopReason::none;
+  std::function<bool()> paused;
   int wanted = 1;
   int whole = 0;
   std::vector<Frame> frames;
@@ -89,6 +90,20 @@ template <class State, class Stream, Dialect Speaks> struct Session {
 
   void window(double start, double stop, std::int64_t points) {
     EXPECT_TRUE(device->write({{"sweep.start", Value{start}}, {"sweep.stop", Value{stop}}, {"sweep.points", Value{points}}}, sink).has_value());
+  }
+
+  [[nodiscard]] long scans() const {
+    return std::ranges::count_if(state->sent, [](std::string const &command) { return command.starts_with("scan"); });
+  }
+
+  /** Leaves a sweep pending after its first scan. */
+  void begin_sweep() {
+    sink.stop = StopReason::none;
+    sink.paused = [this] { return scans() > 0; };
+    state->sent.clear();
+    EXPECT_TRUE(device->acquire(sink).has_value());
+    sink.paused = {};
+    state->sent.clear();
   }
 
   /** The frames up to the wanted number of whole sweeps. */
@@ -219,6 +234,30 @@ TEST(NanoVna, ARefusedScanIsAnError) {
   ASSERT_FALSE(ended.has_value());
   EXPECT_EQ(ended.error().code, Code::device_error);
   EXPECT_TRUE(ended.error().message.contains("frequency range is invalid")) << ended.error().message;
+}
+
+TEST(NanoVna, ASettingThatAReadOrAFailedWriteChangedEndsTheSweep) {
+  Shell session;
+  session.window(10e6, 20e6, 202);
+  auto const again = [&](char const *what) {
+    session.sink.frames.clear();
+    expect_truth(session.sweep().back());
+    EXPECT_TRUE(session.state->sent.front().starts_with("scan 10000000 ")) << what << ": " << session.state->sent.front();
+    return session.sink.frames.back().settings_sequence;
+  };
+  auto const first = session.sweep().back().settings_sequence;
+  session.begin_sweep();
+  session.state->settings["bandwidth"] = "3"; // at the device's keys
+  session.read("if_bandwidth");
+  session.state->sent.clear();
+  auto const second = again("a read");
+  EXPECT_GT(second, first);
+  session.begin_sweep();
+  session.state->unanswered = "edelay";
+  EXPECT_FALSE(session.device->write({{"if_bandwidth", Value{1000.0}}, {"s11.delay", Value{15e-12}}}, session.sink).has_value());
+  session.state->unanswered.clear();
+  session.state->sent.clear();
+  EXPECT_GT(again("a failed write"), second);
 }
 
 TEST(NanoVna, ASweepThatFailedStartsFromItsFirstPoint) {

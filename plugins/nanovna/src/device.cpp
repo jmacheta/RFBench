@@ -124,6 +124,25 @@ public:
 
   using Device::read;
   Result<Values> read(std::span<Id const> ids, Progress &progress) override {
+    Values const before = snapshot();
+    auto values = read_fresh(ids, progress);
+    std::ignore = changes_since(before);
+    return values;
+  }
+
+  Result<WriteReport> write(Values const &changes, Progress &progress) override {
+    Values const before = snapshot();
+    auto report = apply_all(changes, progress);
+    // Also after a failure: what the device took until then is in force.
+    Values changed = changes_since(before);
+    if(report.has_value()) {
+      report->changed = std::move(changed);
+      report->settings_sequence = settings_sequence;
+    }
+    return report;
+  }
+
+  Result<Values> read_fresh(std::span<Id const> ids, Progress &progress) {
     Values const known = snapshot();
     std::vector<Id> wanted{ids.begin(), ids.end()};
     if(wanted.empty()) {
@@ -142,8 +161,7 @@ public:
     return values;
   }
 
-  Result<WriteReport> write(Values const &changes, Progress &progress) override {
-    Values const before = snapshot();
+  Result<WriteReport> apply_all(Values const &changes, Progress &progress) {
     WriteReport report;
     for(auto const &[id, value] : changes) {
       auto written = apply(id, value, progress);
@@ -152,8 +170,6 @@ public:
       }
       report.results.push_back(std::move(*written));
     }
-    report.changed = changes_since(before);
-    report.settings_sequence = settings_sequence;
     return report;
   }
 
