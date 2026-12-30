@@ -132,6 +132,11 @@ test("a generator set by hand is asked for, and a run can be cancelled from the 
   await asked.getByRole("textbox").fill("");
   await asked.getByRole("button", { name: "Continue" }).press("Enter");
   await expect(asked).toContainText("output on");
+  // A folded card forgets nothing the running calibration needs.
+  await page.keyboard.press("Escape");
+  await receiver.getByRole("button", { name: /^Collapse/ }).click();
+  await receiver.getByRole("button", { name: /^Expand/ }).click();
+  await receiver.getByRole("button", { name: "Calibrate…" }).press("Enter");
   await box.getByRole("button", { name: "Cancel" }).press("Enter");
   await expect(box.getByRole("alert")).toHaveText("Cancelled, nothing saved.");
   await expect(box.getByText("Switch the output of your generator off.")).toBeVisible();

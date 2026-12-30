@@ -241,6 +241,16 @@
       <button class="quiet refresh" aria-label="Refresh" title="Read the device's values again" onclick={() => session.refresh()} disabled={session.refreshing}>↻</button>
     {/if}
   </header>
+  <!-- A folded card keeps what its dialogs hold. -->
+  {#if calibratable}
+    <CalibrationDialog bind:this={calibrationDialog} {session} />
+  {/if}
+  {#if hasLevel}
+    <LevelDialog bind:this={levelDialog} {session} />
+  {/if}
+  {#if hasResponse}
+    <ResponseDialog bind:this={responseDialog} {session} />
+  {/if}
   {#if !collapsed}
   {#if session.runParameter !== null || session.singleAction !== null || session.jobs.preset || canAutoset}
     <div class="cardcontrols">
@@ -265,15 +275,6 @@
         <span class="chip" class:cal={chip.cal} class:warn={chip.warn} title={chip.title}>{chip.label}</span>
       {/each}
     </div>
-  {/if}
-  {#if calibratable}
-    <CalibrationDialog bind:this={calibrationDialog} {session} />
-  {/if}
-  {#if hasLevel}
-    <LevelDialog bind:this={levelDialog} {session} />
-  {/if}
-  {#if hasResponse}
-    <ResponseDialog bind:this={responseDialog} {session} />
   {/if}
   {#if session.error !== null}
     <p role="alert">{session.error}</p>

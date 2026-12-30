@@ -36,7 +36,7 @@
   let stop = $state("");
   let level = $state("");
   let name = $state("bench");
-  let renamed = $state("");
+  let renamed = $state<string | null>(null); // null until edited
   let setLevel = $state("");
   let editing = $state<{ name: string; to: string } | null>(null);
   let deleting = $state<string | null>(null);
@@ -185,7 +185,7 @@
   }
 
   function begin(check: boolean): void {
-    renamed = name;
+    renamed = null;
     void attempt(() =>
       session.startLevel({
         name,
@@ -225,7 +225,7 @@
 
   function save(): void {
     void attempt(async () => {
-      if (summary !== undefined && renamed !== summary.name) {
+      if (summary !== undefined && renamed !== null && renamed !== summary.name) {
         await session.client.request("calibration.level.rename", { device: session.deviceId, name: summary.name, to: renamed });
       }
       session.levelRun = null;
@@ -391,7 +391,7 @@
           <p class="dim">{line}</p>
         {/each}
       {/if}
-      {#if run!.done !== null && source === "manual"}
+      {#if run!.done !== null && run!.manual}
         <p role="status">Switch the output of your generator off.</p>
       {/if}
       {#if run!.done?.restore_problem !== undefined}
@@ -426,7 +426,7 @@
       {:else if summary !== undefined}
         <div class="grid">
           <label for="level-saved">Name</label>
-          <input id="level-saved" type="text" bind:value={renamed} />
+          <input id="level-saved" type="text" value={renamed ?? run!.name} oninput={(event) => (renamed = event.currentTarget.value)} />
         </div>
         <div class="bar"><button class="primary" onclick={save}>Save</button></div>
       {:else}

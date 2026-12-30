@@ -91,6 +91,7 @@ export interface LevelPrompt {
 export interface LevelRun {
   operation: string | null;
   name: string;
+  manual: boolean; // the generator is set by hand
   started: number;
   check: boolean; // only whether the tone arrives
   points: LevelPoint[];
@@ -730,7 +731,7 @@ export class DeviceSession {
   }
 
   async startLevel(params: Record<string, unknown> & { name: string; check?: boolean }): Promise<void> {
-    this.levelRun = { operation: null, name: params.name, started: Date.now(), check: params.check === true, points: [], prompt: null, done: null };
+    this.levelRun = { operation: null, name: params.name, manual: params.generator === "manual", started: Date.now(), check: params.check === true, points: [], prompt: null, done: null };
     this.operationStatus = null;
     try {
       const { operation } = await this.client.request<RunResult>("calibration.level.run", { ...params, device: this.deviceId });
