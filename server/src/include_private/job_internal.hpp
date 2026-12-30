@@ -37,13 +37,30 @@ inline std::optional<double> number_in(Values const &values, std::string_view id
 }
 inline bool writable(device::Parameter const *parameter) { return parameter != nullptr && parameter->access != device::Access::read; }
 
+struct JobNames {
+  std::string client;    // who started it
+  std::string device;    // the device id whose frames it collects
+  std::string operation; // oN
+};
+
+struct JobKind {
+  std::string kind;       // as the messages name it
+  std::string stream{};   // whose blocks are queued in `frames` instead of `frame`
+  bool corrected = false; // the job takes the frames as the clients get them, not the raw ones
+};
+
 // The manager's mutex may be held while `mutex` is taken, never the other way.
 struct Job {
-  std::string client;               // who started it
-  std::string device;               // the device id whose frames it collects
-  std::string operation;            // oN
-  std::string kind = "calibration"; // as the messages name it
-  bool corrected = false;           // the job takes the frames as the clients get them, not the raw ones
+  Job(JobNames names, JobKind what)
+      : client(std::move(names.client)), device(std::move(names.device)), operation(std::move(names.operation)), kind(std::move(what.kind)),
+        stream(std::move(what.stream)), corrected(what.corrected) {}
+
+  std::string const client;
+  std::string const device;
+  std::string const operation;
+  std::string const kind;
+  std::string const stream;
+  bool const corrected;
 
   device::Mutex mutex;
   std::condition_variable changed; // a call of the job finished, a frame came, or one of the flags below was set
@@ -52,8 +69,6 @@ struct Job {
   std::shared_ptr<device::Frame const> frame RFBENCH_GUARDED_BY(mutex);    // the last raw one that has not been looked at
   std::chrono::steady_clock::time_point arrived RFBENCH_GUARDED_BY(mutex); // when `frame`, or a part of a sweep, came
   std::atomic<bool> finished{false};                                       // its thread has left the manager alone
-  // The stream whose blocks are queued in `frames` instead of `frame`.
-  std::string stream;
   std::deque<std::shared_ptr<device::Frame const>> frames RFBENCH_GUARDED_BY(mutex);
   bool prompting RFBENCH_GUARDED_BY(mutex) = false;
   std::optional<double> answered_level_dbm RFBENCH_GUARDED_BY(mutex); // what the operator set, when it is not the level asked for

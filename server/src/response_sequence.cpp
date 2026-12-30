@@ -258,14 +258,7 @@ Answer DeviceManager::Impl::response_start(ClientId const &client, std::shared_p
   if(auto why = occupied(*generator); why.has_value()) {
     return std::unexpected(std::move(*why));
   }
-  auto run = new_job(client, entry);
-  run->kind = "response";
-  run->corrected = receiver->sweeps();
-  {
-    device::Lock const lock{run->mutex};
-    run->stream = receiver->stream;
-  }
-  generator->job = run;
+  auto run = new_job(client, entry, {.kind = "response", .stream = receiver->stream, .corrected = receiver->sweeps()}, generator);
   // The thread needs the mutex for its first event, so the answer is queued before that.
   jobs.emplace_back(run, std::jthread{ResponseSequence{*this, run, entry, generator, std::move(*receiver), *request}});
   return nlohmann::json{{"operation", run->operation}};

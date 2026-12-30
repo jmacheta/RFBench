@@ -732,14 +732,7 @@ Answer DeviceManager::Impl::level_start(ClientId const &client, std::shared_ptr<
       return std::unexpected(std::move(*why));
     }
   }
-  auto run = new_job(client, entry);
-  {
-    device::Lock const lock{run->mutex};
-    run->stream = receiver->stream;
-  }
-  if(generator != nullptr) {
-    generator->job = run;
-  }
+  auto run = new_job(client, entry, {.kind = "calibration", .stream = receiver->stream}, generator);
   // The thread needs the mutex for its first event, so the answer is queued before that.
   jobs.emplace_back(run, std::jthread{LevelSequence{*this, run, entry, generator, std::move(*receiver), std::move(*request), limit}});
   return nlohmann::json{{"operation", run->operation}};

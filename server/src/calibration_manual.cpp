@@ -234,7 +234,7 @@ Answer DeviceManager::Impl::manual_measure(ClientId const &client, std::shared_p
   if(!step.is_string() || !std::ranges::contains(entry->manual->steps, step.get<std::string>(), &ManualStep::id)) {
     return refused("bad_request", "step is no step of the calibration");
   }
-  auto run = new_job(client, entry);
+  auto run = new_job(client, entry, {.kind = "calibration"});
   Request request;
   request.session = entry->manual;
   request.step = step.get<std::string>();

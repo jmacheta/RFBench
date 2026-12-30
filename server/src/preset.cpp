@@ -81,8 +81,7 @@ Answer DeviceManager::Impl::preset_start(ClientId const &client, std::shared_ptr
   if(!has_preset(schema)) {
     return refused("unsupported", entry->id + " has no preset");
   }
-  auto run = new_job(client, entry);
-  run->kind = "preset";
+  auto run = new_job(client, entry, {.kind = "preset"});
   jobs.emplace_back(run, std::jthread{PresetSequence{*this, run, entry}});
   return nlohmann::json{{"operation", run->operation}};
 }

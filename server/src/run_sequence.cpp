@@ -735,15 +735,10 @@ void DeviceManager::Impl::launch_run(std::shared_ptr<DeviceEntry> const &entry) 
   data.problem.clear();
   data.warnings.clear();
   data.seconds_left.reset();
-  auto calls = std::make_shared<Job>(); // no client: a run goes on when its starter leaves
-  calls->device = entry->id;
-  calls->operation = "of " + entry->id;
-  calls->kind = "measurement run";
-  calls->corrected = true;
-  {
-    device::Lock const lock{calls->mutex};
-    calls->stream = data.stream;
-  }
+  prune_jobs();
+  // no client: a run goes on when its starter leaves
+  auto calls = std::make_shared<Job>(JobNames{.client = "", .device = entry->id, .operation = "of " + entry->id},
+                                     JobKind{.kind = "measurement run", .stream = data.stream, .corrected = true});
   entry->job = calls;
   entry->runner->watch(); // the sweeps run while the device is watched
   publish_run(*entry, true);

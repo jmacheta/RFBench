@@ -275,19 +275,22 @@ Answer DeviceManager::Impl::calibration_start(ClientId const &client, std::share
   }
   request->detect_only = method == "calibration.detect";
 
-  auto run = new_job(client, entry);
-  module->job = run;
+  auto run = new_job(client, entry, {.kind = "calibration"}, module);
   // The thread needs the mutex for its first progress event, so the answer is queued before that.
   jobs.emplace_back(run, std::jthread{Sequence{*this, run, entry, module, vna, *ecal, std::move(*request)}});
   return nlohmann::json{{"operation", run->operation}};
 }
 
-// Listed for cancel; the VNA is watched for its sweeps.
-std::shared_ptr<Job> DeviceManager::Impl::new_job(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry) {
-  auto run = std::make_shared<Job>();
-  run->client = client;
-  run->device = entry->id;
-  run->operation = "o" + std::to_string(next_operation++);
+void DeviceManager::Impl::prune_jobs() {
+  std::erase_if(jobs, [](auto const &held) { return held.first->finished.load(); });
+}
+
+// Listed for cancel; the device is watched for its sweeps. `other` is busy with the job too.
+std::shared_ptr<Job> DeviceManager::Impl::new_job(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, JobKind what,
+                                                  std::shared_ptr<DeviceEntry> const &other) {
+  prune_jobs();
+  auto run =
+      std::make_shared<Job>(JobNames{.client = client, .device = entry->id, .operation = "o" + std::to_string(next_operation++)}, std::move(what));
   auto operation = std::make_shared<Operation>();
   operation->id = run->operation;
   operation->client = client;
@@ -295,6 +298,9 @@ std::shared_ptr<Job> DeviceManager::Impl::new_job(ClientId const &client, std::s
   operation->job = run;
   operations.emplace(operation->id, std::move(operation));
   entry->job = run;
+  if(other != nullptr) {
+    other->job = run;
+  }
   entry->runner->watch(); // the sweeps run while the device is watched
   return run;
 }
@@ -307,7 +313,6 @@ void DeviceManager::Impl::do_calibration(ClientId const &client, std::weak_ptr<C
   QueuedAnswer answered;
   {
     device::Lock const lock{mutex};
-    std::erase_if(jobs, [](auto const &held) { return held.first->finished.load(); });
     answered = answer(
         who, id,
         [&]() RFBENCH_REQUIRES(mutex) -> Answer {

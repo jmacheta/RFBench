@@ -464,12 +464,7 @@ Answer DeviceManager::Impl::autoset_start(ClientId const &client, std::shared_pt
   if(!sweeper || streams.empty()) {
     return refused("unsupported", entry->id + " has no swept spectrum with a start and a stop it can set");
   }
-  auto run = new_job(client, entry);
-  run->kind = "auto set";
-  {
-    device::Lock const lock{run->mutex};
-    run->stream = streams.front();
-  }
+  auto run = new_job(client, entry, {.kind = "auto set", .stream = streams.front()});
   jobs.emplace_back(run, std::jthread{AutosetSequence{*this, run, entry, std::move(*sweeper), schema, streams.front()}});
   return nlohmann::json{{"operation", run->operation}};
 }

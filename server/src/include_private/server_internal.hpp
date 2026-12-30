@@ -190,6 +190,7 @@ inline std::vector<std::string> tag_values(std::string_view list) {
 struct Vna;            // calibration_internal.hpp
 struct MeasurementRun; // run_internal.hpp
 struct Job;            // job_internal.hpp
+struct JobKind;        // job_internal.hpp
 
 // record.cpp: <serial or device id>_<yyyymmdd-hhmmss>, numbered when a file of one of the extensions has the name.
 [[nodiscard]] std::string unused_file_name(std::filesystem::path const &directory, std::string const &device,
@@ -603,7 +604,9 @@ public:
   Answer calibration_load(DeviceEntry &entry, nlohmann::json const &params) RFBENCH_REQUIRES(mutex);
   Answer calibration_start(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, Vna const &vna, std::string const &method,
                            nlohmann::json const &params) RFBENCH_REQUIRES(mutex);
-  std::shared_ptr<Job> new_job(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry) RFBENCH_REQUIRES(mutex);
+  std::shared_ptr<Job> new_job(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, JobKind what,
+                               std::shared_ptr<DeviceEntry> const &other = nullptr) RFBENCH_REQUIRES(mutex);
+  void prune_jobs() RFBENCH_REQUIRES(mutex);
   Answer calibration_manual(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, Vna const &vna, std::string const &method,
                             nlohmann::json const &params) RFBENCH_REQUIRES(mutex);
   Answer manual_start(DeviceEntry &entry, Vna const &vna, nlohmann::json const &params) RFBENCH_REQUIRES(mutex);
