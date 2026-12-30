@@ -132,11 +132,18 @@ export function levelView(
 }
 
 /** The calibration's limit, or less on an input that stands less; NaN for a device without one. */
-export function inputLimit(level: Jobs["level"], maxInput: JsonValue | undefined): number {
+export function inputLimit(level: Jobs["level"], maxInput: number | undefined): number {
   if (level === undefined) {
     return Number.NaN;
   }
-  return typeof maxInput === "number" ? Math.min(level.limit_dbm, maxInput - level.margin_db) : level.limit_dbm;
+  return maxInput !== undefined ? Math.min(level.limit_dbm, maxInput - level.margin_db) : level.limit_dbm;
+}
+
+/** `device.max_input_level` in dBm; undefined where the device does not say. */
+export function maxInputLevel(schema: SchemaJson | null, values: Readonly<Record<string, JsonValue>>): number | undefined {
+  const id = tagged(schema, "device.max_input_level")?.id;
+  const value = id === undefined ? undefined : values[id];
+  return typeof value === "number" ? value : undefined;
 }
 
 /** From 1 MHz; a side that does not say does not narrow. */
