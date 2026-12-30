@@ -476,6 +476,24 @@ TEST_F(Server, MeasureLoadRefusesAMalformedOrMismatchedFile) {
   }
 }
 
+TEST_F(Server, MeasureLoadRefusesAMemoryWithoutPoints) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:vna?speed=1000");
+  ASSERT_FALSE(device.empty());
+  watch(client, device);
+  ASSERT_TRUE(wait_frame_header(*manager, client, [](nlohmann::json const &) { return true; }).has_value());
+  device::Frame frame;
+  frame.stream = "s_parameters";
+  frame.x = device::Axis{.points = std::vector<double>{}, .unit = "Hz"};
+  frame.channels.push_back(device::Channel{.id = "s11", .unit = "", .data = std::vector<std::complex<float>>{}});
+  frame.provenance.emplace_back(device::Id{"touchstone"}, device::Value{true});
+  auto const loaded = call("measure.load", {{"device", device}, {"stream", "s_parameters"}, {"trace", 1}, {"file", frame_file(frame)}}, client);
+  EXPECT_NE(loaded.dump().find("the file's frame has no points"), std::string::npos) << loaded.dump();
+  call("measure.set",
+       {{"device", device}, {"stream", "s_parameters"}, {"traces", nlohmann::json::array({{{"id", 1}, {"math", "/T1M1"}}})}}, client);
+  EXPECT_TRUE(wait_frame_header(*manager, client, [](nlohmann::json const &head) { return head.contains("measure"); }).has_value());
+}
+
 nlohmann::json file_measure(nlohmann::json const &file) { return frame_header(file_text(file)).at("measure"); }
 
 TEST_F(Server, MeasureStoreFromATraceRecordsItsMode) {
