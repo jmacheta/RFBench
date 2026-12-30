@@ -23,6 +23,7 @@
 #include <unistd.h>
 #endif
 
+#include "messages.hpp"
 #include "rfbench/device/json.hpp"
 #include "rfbench/host/hosted.hpp"
 #include "rfbench/server/device_manager.hpp"
@@ -312,6 +313,40 @@ TEST(Host, APluginAndItsDataDirectoryMayLieBehindNamesOutsideAscii) {
   }
   EXPECT_TRUE(std::filesystem::exists(directory / "opened"));
   std::filesystem::remove_all(directory);
+}
+
+TEST(HostMessages, EveryPairReadsWhatItWrote) {
+  device::DiscoveryContext context;
+  context.serial_ports = {{.path = "/dev/x", .vendor_id = 1, .product_id = 2, .serial = "s", .product = "p", .manufacturer = "m"}};
+  context.usb = {{.vendor_id = 3, .product_id = 4, .serial = "t", .product = "q", .manufacturer = "n"}};
+  context.configured = {"a:b"};
+  context.open = {"c:d"};
+  context.deadline = steady_clock::now() + 1s;
+  json const written = host::context_to_json(context);
+  json again = host::context_to_json(host::context_from_json(written));
+  again["ms"] = written["ms"];
+  EXPECT_EQ(again, written);
+
+  std::vector<device::Found> const found{{.address = "a:b", .label = "l", .serial = "s", .in_use = true, .role = "r"}};
+  EXPECT_EQ(host::found_to_json(host::found_from_json(host::found_to_json(found))), host::found_to_json(found));
+
+  device::WriteReport report;
+  report.results = {{.id = "level", .outcome = device::Outcome::coerced, .value = 2.0, .message = "why"}};
+  report.changed = {{"level", 2.0}};
+  report.settings_sequence = 7;
+  report.schema_changed = true;
+  std::vector<device::Parameter> const types{{.id = "level", .label = "Level", .type = device::Type::real}};
+  bool asked_after_a_change = false;
+  auto const read = host::report_from_json(host::report_to_json(report), [&](bool schema_changed) {
+    asked_after_a_change = schema_changed;
+    return std::span{types};
+  });
+  EXPECT_TRUE(asked_after_a_change);
+  EXPECT_EQ(host::report_to_json(read), host::report_to_json(report));
+
+  json unknown = host::report_to_json(report);
+  unknown["results"][0]["outcome"] = 3;
+  EXPECT_THROW(std::ignore = host::report_from_json(unknown, [&](bool) { return std::span{types}; }), host::Malformed);
 }
 
 TEST(Host, ACrashedHostClosesItsDeviceAndTheDeviceOpensAgain) {

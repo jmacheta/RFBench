@@ -26,8 +26,10 @@ constexpr std::size_t header_bytes = 5; // the length and the kind
 // The host's wait for the sessions its driver closed; the server's patience follows from it.
 constexpr std::chrono::milliseconds release_patience{30000};
 
+enum class Kind : char { json = 'J', frame = 'F' };
+
 struct Message {
-  bool is_frame = false;
+  Kind kind = Kind::json;
   std::string payload;
 };
 
@@ -36,13 +38,13 @@ public:
   explicit Wire(transport::Channel channel) : channel(std::move(channel)) {}
 
   // From any thread; false when the other end is gone or does not read.
-  bool send(char kind, std::string_view payload, std::chrono::milliseconds timeout);
+  bool send(Kind kind, std::string_view payload, std::chrono::milliseconds timeout);
   bool send_json(nlohmann::json const &message, std::chrono::milliseconds timeout = std::chrono::milliseconds::max()) {
-    return send('J', rfbench::device::json_text(message), timeout);
+    return send(Kind::json, rfbench::device::json_text(message), timeout);
   }
 
   // nullopt when no message is complete yet; an error when the other end is gone or broke the format. One thread only.
-  std::expected<std::optional<Message>, std::string> receive(std::chrono::milliseconds timeout);
+  [[nodiscard]] std::expected<std::optional<Message>, std::string> receive(std::chrono::milliseconds timeout);
 
 private:
   transport::Channel channel;
@@ -54,7 +56,7 @@ private:
 };
 
 // An error for anything but a JSON object, or one nested too deep to walk.
-std::expected<nlohmann::json, std::string> parse(std::string const &payload);
+[[nodiscard]] std::expected<nlohmann::json, std::string> parse(std::string const &payload);
 
 } // namespace rfbench::host
 
