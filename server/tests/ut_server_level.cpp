@@ -28,10 +28,9 @@
 
 namespace {
 
+using nlohmann::json;
 using rfbench::server::ClientId;
 using rfbench::server::DeviceManager;
-namespace device = rfbench::device;
-using nlohmann::json;
 
 constexpr auto limit = std::chrono::seconds(60);
 constexpr double cable_loss_db = 20; // of the simulated cable

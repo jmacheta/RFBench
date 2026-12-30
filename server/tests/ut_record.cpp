@@ -401,6 +401,7 @@ protected:
     }
   }
 
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
   void heard([[maybe_unused]] ClientId const &who, std::string const &from, device::Frame decoded) override {
     if(only.empty() || from == only) {
       frames.push_back(std::move(decoded));

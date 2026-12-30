@@ -23,7 +23,6 @@ namespace {
 namespace device = rfbench::device;
 using nlohmann::json;
 using rfbench::server::jobs_of;
-using server_test::wait_answer;
 using server_test::wait_event;
 
 json jobs(json const &schema) {
