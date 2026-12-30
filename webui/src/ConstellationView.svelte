@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { pixelRatio } from "./lib/picture_mode";
   import type { TileExports } from "./tile_ops";
   import { getContext, onMount } from "svelte";
   import AxisControl from "./AxisControl.svelte";
@@ -10,7 +9,7 @@
   import { largest } from "./lib/iq";
   import { latestFrames } from "./lib/latest";
   import type { ViewPicture } from "./lib/picture";
-  import { cssColor, isStale, plot_font, plotProvenance } from "./lib/plot";
+  import { cssColor, isStale, plot_font, plotProvenance, prepareCanvas } from "./lib/plot";
   import type { DecodedFrame } from "./lib/protocol";
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
@@ -33,8 +32,9 @@
   let frame = $state.raw<DecodedFrame | null>(null);
   let menu = $state<PlotMenu | null>(null);
   let canvas = $state<HTMLCanvasElement | null>(null);
-  let box = $state<HTMLDivElement | null>(null);
-  let size = $state({ width: 0, height: 0 });
+  let width = $state(0);
+  let height = $state(0);
+  const size = $derived({ width, height });
   let showProvenance = $state(false);
 
   const channel = $derived(frame?.channels.find((entry) => entry.complex));
@@ -65,17 +65,8 @@
 
   onMount(() => {
     const off = latestFrames(session, stream.id, (next) => (frame = next));
-    const observer = new ResizeObserver(() => {
-      if (box !== null) {
-        size = { width: box.clientWidth, height: box.clientHeight };
-      }
-    });
-    if (box !== null) {
-      observer.observe(box);
-    }
     return () => {
       off();
-      observer.disconnect();
     };
   });
 
@@ -87,20 +78,10 @@
   });
 
   function draw(el: HTMLCanvasElement, area: { width: number; height: number }, radius: number, current: ArrayLike<number> | null): void {
-    if (area.width === 0 || area.height === 0) {
-      return;
-    }
-    const ratio = pixelRatio();
-    el.width = Math.round(area.width * ratio);
-    el.height = Math.round(area.height * ratio);
-    el.style.width = `${area.width}px`;
-    el.style.height = `${area.height}px`;
-    const ctx = el.getContext("2d");
+    const ctx = prepareCanvas(el, area);
     if (ctx === null) {
       return;
     }
-    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-    ctx.clearRect(0, 0, area.width, area.height);
     const margin = 26;
     const half = Math.max(10, Math.min(area.width, area.height) / 2 - margin);
     const cx = area.width / 2;
@@ -177,7 +158,7 @@
 
 
 <figure class="chart">
-  <div bind:this={box} class="chart-box" data-stale={stale ? "true" : "false"}>
+  <div bind:clientWidth={width} bind:clientHeight={height} class="chart-box" data-stale={stale ? "true" : "false"}>
     {#if frame === null}
       <p>Waiting for samples…</p>
     {/if}

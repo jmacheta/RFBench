@@ -1,4 +1,4 @@
-import { pictureScale } from "./picture_mode";
+import { pictureScale, pixelRatio } from "./picture_mode";
 import type uPlot from "uplot";
 import { levelRange, niceRange, type Range } from "./axis";
 import { display_digits, formatQuantity, formatValue, numberText, pointSpacing } from "./format";
@@ -521,4 +521,20 @@ export function fitToBox(box: HTMLElement | null, plot: () => uPlot | null): () 
 export function shownRange(plot: uPlot | null, scale: string): (Range & { top: number; height: number }) | null {
   const { min, max } = plot?.scales[scale] ?? {};
   return plot === null || min === undefined || max === undefined ? null : { min, max, top: plot.over.offsetTop, height: plot.over.clientHeight };
+}
+
+/** Sizes a canvas to `width` x `height` CSS pixels at the screen's ratio, cleared; null while it has no size. */
+export function prepareCanvas(element: HTMLCanvasElement, area: { width: number; height: number }): CanvasRenderingContext2D | null {
+  if (area.width === 0 || area.height === 0) {
+    return null;
+  }
+  const ratio = pixelRatio();
+  element.width = Math.round(area.width * ratio);
+  element.height = Math.round(area.height * ratio);
+  element.style.width = `${area.width}px`;
+  element.style.height = `${area.height}px`;
+  const context = element.getContext("2d");
+  context?.setTransform(ratio, 0, 0, ratio, 0, 0);
+  context?.clearRect(0, 0, area.width, area.height);
+  return context;
 }
