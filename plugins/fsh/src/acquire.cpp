@@ -368,6 +368,7 @@ void FshDevice::report_changes(Sink &sink, Values const &before) {
   Values changed;
   bool shapes = false;
   auto const after = snapshot();
+  RFBENCH_ASSERT(before.size() == after.size()); // compared by place
   for(auto const &[entry_index, value] : enumerate(after)) {
     auto const index = static_cast<std::size_t>(entry_index);
     if(!same_value(before[index].second, value.second)) {
@@ -385,6 +386,7 @@ void FshDevice::report_changes(Sink &sink, Values const &before) {
 
 // The setup is written unchecked: an instrument that refuses one keeps its state, and the *CLS clears the queue entry.
 Result<void> FshDevice::start_measurement(Sink &sink) {
+  RFBENCH_ASSERT(!pending.has_value());
   bool const nan = mode == Mode::network;
   if(nan) {
     if(auto const ok = set_up_nan(sink); !ok.has_value()) {
@@ -430,9 +432,7 @@ Result<void> FshDevice::start_measurement(Sink &sink) {
 
 // *ESR? polls the end, the flags open the trace read; the network analyzer adds CAL:STAT? and the second trace.
 Result<void> FshDevice::process_reply(Sink &sink) {
-  if(!reply.has_value() || !pending.has_value()) {
-    return {}; // the callers hand it the reply of a running measurement
-  }
+  RFBENCH_ASSERT(reply.has_value() && pending.has_value());
   std::string const reply_text = *reply;
   reply.reset();
   auto const kind = std::exchange(awaiting, Await::none);
@@ -596,9 +596,7 @@ Result<void> FshDevice::step_measurement(Sink &sink) {
 }
 
 void FshDevice::report_progress(Progress &progress) {
-  if(!pending.has_value()) {
-    return; // the callers report the progress of a running measurement
-  }
+  RFBENCH_ASSERT(pending.has_value());
   auto const now = std::chrono::steady_clock::now();
   if(now - pending->last_report >= progress_interval) {
     pending->last_report = now;
@@ -619,6 +617,9 @@ double FshDevice::limit_of(double estimate_s) const {
   return std::max(std::chrono::duration<double>(options.sweep_limit_floor).count(), 2 * estimate_s);
 }
 
-double FshDevice::limit_s() const { return limit_of(pending.has_value() ? pending->estimate_s : 0); }
+double FshDevice::limit_s() const {
+  RFBENCH_ASSERT(pending.has_value());
+  return limit_of(pending->estimate_s);
+}
 
 } // namespace rfbench::plugins::fsh

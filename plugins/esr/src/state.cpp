@@ -311,6 +311,7 @@ Result<void> EsrDevice::probe_range_columns() {
 }
 
 Result<ScanRange> EsrDevice::read_range(int number) {
+  RFBENCH_ASSERT(range_columns.size() == range_queries.size());
   std::string line;
   for(auto const &[column, query] : enumerate(range_queries)) {
     if(range_columns[static_cast<std::size_t>(column)]) {

@@ -131,7 +131,8 @@ private:
   device::Result<void> read_line(bool conditional);
   device::Result<void> read_levels();
   device::Result<void> probe_range_columns();
-  device::Result<device::ScanRange> read_range(int number);
+  device::Result<device::ScanRange> read_range(int number)
+      RFBENCH_PRE(number >= 1 && std::cmp_less_equal(number, max_ranges));
   device::Result<device::ScanRange> range_of_receiver();
   device::Result<void> read_ranges();
   device::Result<void> read_lists();
@@ -145,7 +146,7 @@ private:
 
   // write.cpp
   std::expected<void, std::string> apply(device::Id const &id, device::Value const &value);
-  std::expected<void, std::string> write_level(std::size_t index, std::string const &detector);
+  std::expected<void, std::string> write_level(std::size_t index, std::string const &detector) RFBENCH_PRE(index < max_levels);
   std::expected<void, std::string> write_ranges(device::Table const &table);
   std::expected<void, std::string> write_peaks(device::Table const &table);
   device::Result<void> switch_mode(std::string_view target, device::Progress &progress);

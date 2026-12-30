@@ -39,6 +39,9 @@ std::vector<double> joined_axis(std::vector<ScanRange> const &ranges) {
 
 /** Where two ranges meet the frequency stands twice; the second one goes. */
 void drop_repeated(std::vector<double> &axis, std::span<std::vector<float>> traces) {
+  for([[maybe_unused]] auto const &trace : traces) {
+    RFBENCH_ASSERT(trace.size() == axis.size());
+  }
   std::size_t kept = 0;
   for(auto const point : iota(std::size_t{0}, axis.size())) {
     if(kept > 0 && axis[point] <= axis[kept - 1]) {
@@ -56,7 +59,7 @@ void drop_repeated(std::vector<double> &axis, std::span<std::vector<float>> trac
   }
 }
 
-std::vector<double> between(double start, double stop, std::size_t points) {
+std::vector<double> between(double start, double stop, std::size_t points) RFBENCH_PRE(points >= 1) {
   double const step = points > 1 ? (stop - start) / static_cast<double>(points - 1) : 0;
   return iota(std::size_t{0}, points) | std::views::transform([=](std::size_t point) { return start + (static_cast<double>(point) * step); }) |
          std::ranges::to<std::vector>();
@@ -132,6 +135,7 @@ double EsrDevice::expected_seconds() const {
 }
 
 Result<void> EsrDevice::start_measurement() {
+  RFBENCH_ASSERT(!pending.has_value());
   bool const single = std::exchange(armed, false);
   if(receiving() && held_text("scan.method") == "cw") {
     return fail(Code::unsupported, "it scans at a fixed frequency; choose a scan method", "scan.method");

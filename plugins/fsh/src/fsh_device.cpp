@@ -81,6 +81,7 @@ Result<std::unique_ptr<Device>> FshDevice::open_device(std::unique_ptr<transport
 }
 
 Result<std::unique_ptr<Device>> open_fsh(std::unique_ptr<transport::Stream> stream, Host &host, Progress &progress, FshOptions options) {
+  RFBENCH_ASSERT(stream != nullptr);
   return FshDevice::open_device(std::move(stream), host, progress, options);
 }
 

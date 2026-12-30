@@ -81,6 +81,7 @@ Result<void> EsrDevice::open(Progress &progress) {
 }
 
 Result<std::unique_ptr<Device>> open_esr(std::unique_ptr<transport::Stream> stream, Host &host, Progress &progress, EsrOptions options) {
+  RFBENCH_ASSERT(stream != nullptr);
   if(host.log_level() == Level::trace) {
     stream = transport::traced(std::move(stream), [&host](std::string line) { host.log(Level::trace, std::move(line)); });
   }

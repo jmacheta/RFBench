@@ -424,7 +424,7 @@ private:
   device::Result<void> query_values(ReadPlan const &plan, bool full);
 
   // schema.cpp
-  [[nodiscard]] std::string match_selection(std::string_view label, std::size_t slot) const;
+  [[nodiscard]] std::string match_selection(std::string_view label, std::size_t slot) const RFBENCH_PRE(slot < transducer_count);
   [[nodiscard]] std::vector<device::Choice> factor_choices(std::size_t slot) const RFBENCH_PRE(slot < 2);
   [[nodiscard]] std::vector<std::string_view> unit_names() const;
   [[nodiscard]] std::vector<device::Id> readable_ids() const;
@@ -432,7 +432,7 @@ private:
   [[nodiscard]] device::Value value_of_nan(device::Id const &id) const;
   [[nodiscard]] device::Value value_of_transducer(device::Id const &id) const;
   [[nodiscard]] device::Value value_of_gps(device::Id const &id) const;
-  [[nodiscard]] device::Value value_of_window(device::Id const &id) const;
+  [[nodiscard]] device::Value value_of_window(device::Id const &id) const RFBENCH_PRE(device::is_window_id(id));
   [[nodiscard]] device::Value value_of_minor(device::Id const &id) const;
   [[nodiscard]] device::Value value_of_spectrum(device::Id const &id) const;
   [[nodiscard]] device::Value value_of_state(device::Id const &id) const;

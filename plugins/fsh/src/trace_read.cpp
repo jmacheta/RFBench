@@ -39,6 +39,7 @@ bool trace_bytes_complete(std::string_view bytes) {
 
 // The format is written only when the instrument is not already in REAL,32.
 Result<void> FshDevice::start_trace() {
+  RFBENCH_ASSERT(!trace.has_value());
   if(!real32) {
     if(auto const sent = scpi.write("FORM REAL,32"); !sent.has_value()) {
       return std::unexpected(lift(sent.error()));
@@ -76,9 +77,7 @@ Frame FshDevice::frame_of_trace(TraceRead const &trace_read, std::vector<float> 
 
 // Nothing when stop() ends the read without an error. A reply invalid until the limit is a device error; an abandoned read leaves ASC.
 Result<std::optional<Frame>> FshDevice::finish_trace(std::function<Result<Step>()> const &stop) {
-  if(!trace.has_value()) {
-    return std::nullopt; // the callers finish a read they started
-  }
+  RFBENCH_ASSERT(trace.has_value());
   auto const give_up = [this](Error error) -> Result<std::optional<Frame>> {
     raw_stream->discard_input();
     trace.reset();
