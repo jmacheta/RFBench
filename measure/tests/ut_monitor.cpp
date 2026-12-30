@@ -226,4 +226,16 @@ TEST(Monitor, AThresholdAndLinesGiveMarginsInDb) {
   EXPECT_TRUE(std::isnan(wrong.margin[0]));
 }
 
+TEST(Monitor, ALineThatCannotJudgeIsNamedBesideTheOthers) {
+  device::Schema const schema;
+  auto two = frame_of({-44, -31}, "dBm");
+  two.channels.push_back(device::Channel{.id = "b", .unit = "W", .data = std::vector<float>{2e-3F, 0}});
+  LimitSpec const volts{.id = "V", .name = "volts", .unit = "V", .channel = {}, .reference = {}, .points = {{.x = 100, .y = 1}, {.x = 101, .y = 1}}};
+  LimitSpec const watts{.id = "W", .name = "watts", .unit = "W", .channel = "b", .reference = {}, .points = {{.x = 100, .y = 1e-3}, {.x = 101, .y = 1e-3}}};
+  auto const judged = judge_sweep(two, schema, {volts, watts}, std::nullopt);
+  // 2 mW of the second channel over its own line at 1 mW.
+  EXPECT_NEAR(judged.margin[0], -3.0103, 1e-4);
+  EXPECT_EQ(judged.problem, "line volts: the line's unit is not the trace's unit");
+}
+
 } // namespace

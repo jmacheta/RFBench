@@ -321,7 +321,7 @@ below the limit less `hysteresis_db`. `x`, `level`, `limit` and `margin` (dB, ne
 sweep, `count` the sweeps over the limit, `end` the last sweep it was seen. An entry with a `note` (`settings changed`
 when the axis moved, `gap`, `device lost`, `device closed`) has no signal. `events` holds the newest 1000 of `total`,
 oldest first; `dropped` counts those beyond 10000 that are gone. `timeline` is the worst margin per bin and its state (`close` within 6 dB), up to 720 bins;
-`bin_s` doubles when they are full. `problem` says why nothing is judged.
+`bin_s` doubles when they are full. `problem` says why nothing is judged, or which line is not.
 
 Every finished entry is appended to the log, a JSON object per line after a first line that describes the monitor. A
 monitor goes on when its client leaves; it ends on `monitor.stop` or with the device.
