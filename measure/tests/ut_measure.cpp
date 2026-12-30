@@ -509,7 +509,8 @@ TEST(Measure, ADeltaMarkerReportsItsDistanceAndLevelDifference) {
   EXPECT_NEAR(readouts[1].dy.value(), -10.0, 1e-9);
   EXPECT_EQ(readouts[1].dy_unit, "dB");
   // A unit without a power scale: the plain difference, in that unit.
-  auto const plain = markers(frame({0, 5000, 0, 8000, 0}, "Hz"), {marker("m1", MarkerKind::peak), marker("m2", MarkerKind::next_peak, "m1", 3, "m1")});
+  auto const plain =
+      markers(frame({0, 5000, 0, 8000, 0}, "Hz"), {marker("m1", MarkerKind::peak), marker("m2", MarkerKind::next_peak, "m1", 3, "m1")});
   EXPECT_NEAR(plain[1].dy.value(), -3000.0, 1e-9);
   EXPECT_EQ(plain[1].dy_unit, "Hz");
 }

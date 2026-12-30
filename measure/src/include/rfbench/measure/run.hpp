@@ -382,9 +382,9 @@ inline constexpr double single_rbw = 10e3;
 
 /** How an emission is measured again. */
 struct Remeasure {
-  double rbw = 0;       // Hz
+  double rbw = 0;         // Hz
   measure::Interval span; // Hz, a single frequency with zero span
-  double width = 0;     // Hz swept, 0 with zero span
+  double width = 0;       // Hz swept, 0 with zero span
 };
 
 /** What a run was asked and what it has measured so far. */

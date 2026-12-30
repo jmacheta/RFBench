@@ -160,8 +160,13 @@ std::set<std::string> result_keys() {
     marker.y.reset();
     marker.value = std::complex<double>{1, 1};
     result.markers.push_back(marker);
-    result.limits = measure::LimitsReport{
-        .passed = true, .lines = {{.id = "L1", .name = {}, .evaluated = true, .worst_margin = 1, .ranges = {{.start = 0, .end = 1}}, .shift = measure::LimitPoint{.x = 1, .y = 1}}}};
+    result.limits = measure::LimitsReport{.passed = true,
+                                          .lines = {{.id = "L1",
+                                                     .name = {},
+                                                     .evaluated = true,
+                                                     .worst_margin = 1,
+                                                     .ranges = {{.start = 0, .end = 1}},
+                                                     .shift = measure::LimitPoint{.x = 1, .y = 1}}}};
     result.ripple = measure::RippleReport{.passed = true, .tables = {{.id = "R1", .name = {}, .evaluated = true, .bands = {{.measured = 1}}}}};
     // NOLINTEND(clang-diagnostic-missing-designated-field-initializers)
     result.delay = {{1}};
