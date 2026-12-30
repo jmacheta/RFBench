@@ -66,4 +66,19 @@ TEST(FshState, ACenterTurnedAtThePanelDuringAWatchMovesTheAxisOfTheNextFrame) {
   EXPECT_DOUBLE_EQ((grid.start + grid.stop) / 2, 200e6);
 }
 
+TEST(FshState, AUnitTurnedAtThePanelAndReadIsStillToldAsASchemaChange) {
+  auto state = fake_state();
+  keep_settings(*state);
+  Session session{std::make_unique<FakeFsh>(state)};
+  ASSERT_TRUE(session.ok()) << session.message();
+  state->held["SAN"]["SWE:TIME"] = "0.001";
+  state->held["SAN"]["UNIT:POW"] = "DBUV";
+  session.read();
+  auto sink = session.fresh_sink();
+  sink.idle_after_frames(2);
+  auto const done = session.device().acquire(sink);
+  ASSERT_TRUE(done.has_value()) << done.error().message;
+  EXPECT_EQ(sink.schema_changes(), 1U);
+}
+
 } // namespace

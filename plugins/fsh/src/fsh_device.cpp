@@ -110,9 +110,9 @@ Result<std::unique_ptr<Device>> FshDevice::open_device(std::unique_ptr<transport
       return std::unexpected(ok.error());
     }
   }
-  opened->built_schema = opened->build_schema();
+  opened->told_schema = opened->schema();
   opened->last_status = std::chrono::steady_clock::now();
-  host.log(Level::info, "fsh: opened " + opened->built_schema.device_label);
+  host.log(Level::info, "fsh: opened " + opened->told_schema.device_label);
   return opened;
 }
 

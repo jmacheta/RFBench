@@ -243,8 +243,9 @@ Value FshDevice::value_of(Id const &id) const {
 }
 
 std::vector<Id> FshDevice::readable_ids() const {
+  Schema const current_schema = schema_of(mode == "network_analyzer");
   std::vector<Id> ids;
-  for(Parameter const &parameter : built_schema.parameters) {
+  for(Parameter const &parameter : current_schema.parameters) {
     if(parameter.access != Access::write) {
       ids.push_back(parameter.id);
     }
@@ -262,8 +263,9 @@ Values FshDevice::snapshot() const {
 
 // Without the position ones: the sequence rises for a shaping change only.
 Values FshDevice::shapes_now() const {
+  Schema const current_schema = schema_of(mode == "network_analyzer");
   Values out;
-  for(Parameter const &parameter : built_schema.parameters) {
+  for(Parameter const &parameter : current_schema.parameters) {
     if(parameter.shapes_data && parameter.access != Access::write) {
       out.emplace_back(parameter.id, value_of(parameter.id));
     }
@@ -273,8 +275,9 @@ Values FshDevice::shapes_now() const {
 
 // With the five `device.position` values; one without a value carries `std::monostate`.
 Values FshDevice::provenance_now() const {
+  Schema const current_schema = schema_of(mode == "network_analyzer");
   Values out;
-  for(Parameter const &parameter : built_schema.parameters) {
+  for(Parameter const &parameter : current_schema.parameters) {
     if(parameter.access != Access::write && (parameter.shapes_data || parameter.tag == "device.position")) {
       out.emplace_back(parameter.id, value_of(parameter.id));
     }

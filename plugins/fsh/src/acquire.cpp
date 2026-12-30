@@ -260,11 +260,12 @@ Result<bool> FshDevice::start_next_measurement(Sink &sink, bool mode_checked) {
 // One round trip; no settings or power query.
 Result<void> FshDevice::poll_continuous(Sink &sink) {
   Values const before = snapshot();
-  std::string const selected = schema_selection();
   if(auto const ok = mode == "network_analyzer" ? read_nan_poll() : read_poll(); !ok.has_value()) {
     return ok;
   }
-  finish_poll(sink, before, selected);
+  last_status = std::chrono::steady_clock::now();
+  report_changes(sink, before);
+  tell_changes(sink);
   return {};
 }
 
@@ -317,14 +318,10 @@ Result<void> FshDevice::read_nan_poll() {
   return {};
 }
 
-// The level unit, or the network analyzer's selection.
-std::string FshDevice::schema_selection() const { return mode == "network_analyzer" ? nan_settings.s_parameter : settings.unit; }
-
-void FshDevice::finish_poll(Sink &sink, Values const &before, std::string const &selected) {
-  last_status = std::chrono::steady_clock::now();
-  report_changes(sink, before);
-  if(schema_selection() != selected) {
-    built_schema = build_schema();
+// Also a change a read has synced, as the schema told is kept apart.
+void FshDevice::tell_changes(Sink &sink) {
+  if(auto now = schema(); now != told_schema) {
+    told_schema = std::move(now);
     sink.schema_changed();
   }
 }
@@ -332,7 +329,6 @@ void FshDevice::finish_poll(Sink &sink, Values const &before, std::string const 
 // The GPS only in the spectrum analyzer mode.
 Result<void> FshDevice::poll_status(Sink &sink) {
   Values const before = snapshot();
-  std::string const selected = schema_selection();
   bool const nan = mode == "network_analyzer";
   if(auto const ok = nan ? read_nan_settings() : read_settings(); !ok.has_value()) {
     return ok;
@@ -345,7 +341,9 @@ Result<void> FshDevice::poll_status(Sink &sink) {
       return ok;
     }
   }
-  finish_poll(sink, before, selected);
+  last_status = std::chrono::steady_clock::now();
+  report_changes(sink, before);
+  tell_changes(sink);
   return {};
 }
 
@@ -372,7 +370,7 @@ Result<void> FshDevice::check_mode(Sink &sink) {
     sweeping = false; // the sweep state belongs to the mode; the next watch sends INIT:CONT ON again
     ++sequence;       // the mode is shapes_data
     auto const read = read_mode_values();
-    built_schema = build_schema();
+    told_schema = schema();
     sink.changed({{Id{"mode"}, Value{mode}}}, sequence);
     sink.schema_changed();
     mode_changed = true;

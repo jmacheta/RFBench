@@ -112,7 +112,8 @@ void FshDevice::validate_entries(Values const &changes, WriteState &state, bool 
   }
 }
 bool FshDevice::shapes_id(std::string_view id) const {
-  Parameter const *const parameter = find_parameter(built_schema.parameters, id);
+  Schema const current_schema = schema_of(mode == "network_analyzer");
+  Parameter const *const parameter = find_parameter(current_schema.parameters, id);
   return parameter != nullptr && parameter->shapes_data;
 }
 
@@ -153,7 +154,6 @@ Result<bool> FshDevice::apply_mode_write(Progress &progress, std::string_view ta
   if(auto const ok = read_mode_values(); !ok.has_value()) {
     return std::unexpected(ok.error());
   }
-  built_schema = build_schema();
   return true;
 }
 
@@ -177,7 +177,7 @@ Result<Values> FshDevice::preset(Progress &progress) {
     return std::unexpected(ok.error());
   }
   ++sequence;
-  built_schema = build_schema();
+  last_status = SteadyTime{}; // the next acquire tells what the preset changed
   return Values{};
 }
 
@@ -269,25 +269,9 @@ void FshDevice::apply_continuous(Values const &changes, WriteState const &state)
   }
 }
 
-Result<void> FshDevice::reread_settings_after_write(WriteReport &report) {
-  if(mode == "network_analyzer") {
-    std::string const select_before = nan_settings.s_parameter;
-    if(auto const ok = read_nan_settings(); !ok.has_value()) {
-      return ok;
-    }
-    if(nan_settings.s_parameter != select_before) {
-      built_schema = build_schema(); // the stream's channels follow the selection
-      report.schema_changed = true;
-    }
-  } else {
-    std::string const unit_before = settings.unit;
-    if(auto const ok = read_settings(); !ok.has_value()) {
-      return ok;
-    }
-    if(settings.unit != unit_before) {
-      built_schema = build_schema(); // a unit change is a schema change: the ref_level unit string follows
-      report.schema_changed = true;
-    }
+Result<void> FshDevice::reread_settings_after_write() {
+  if(auto const ok = mode == "network_analyzer" ? read_nan_settings() : read_settings(); !ok.has_value()) {
+    return ok;
   }
   if(sweeping) {
     sweep_started = std::chrono::steady_clock::now(); // the first frame after this write waits one sweep time + 100 ms
@@ -297,10 +281,11 @@ Result<void> FshDevice::reread_settings_after_write(WriteReport &report) {
 
 // Every entry reports the value the settings hold now, a rejected one too; those of a coerced window the window the FSH holds.
 void FshDevice::finalize_results(Values const &changes, WriteState &state, WindowPlan const &window) const {
+  Schema const current_schema = schema_of(mode == "network_analyzer");
   for(std::size_t const index : iota(std::size_t{0}, changes.size())) {
     auto const &[id, value] = changes[index];
     WriteResult &result = state.results[index];
-    if(find_parameter(built_schema.parameters, id) != nullptr) {
+    if(find_parameter(current_schema.parameters, id) != nullptr) {
       result.value = value_of(id);
     }
     if(result.outcome != Outcome::rejected &&
@@ -357,7 +342,6 @@ Result<WriteReport> FshDevice::write(Values const &changes, Progress &progress) 
     }
     if(*switched) {
       state.shapes_sent = true;
-      report.schema_changed = true;
     }
   }
   WindowPlan const window = plan_window(changes, state, nan);
@@ -384,12 +368,15 @@ Result<WriteReport> FshDevice::write(Values const &changes, Progress &progress) 
   }
   apply_continuous(changes, state);
   if(state.sent) {
-    if(auto const ok = reread_settings_after_write(report); !ok.has_value()) {
+    if(auto const ok = reread_settings_after_write(); !ok.has_value()) {
       return std::unexpected(ok.error());
     }
   }
   finalize_results(changes, state, window);
   report_write_changes(report, before, state.shapes_sent);
+  Schema now = schema();
+  report.schema_changed = now != told_schema;
+  told_schema = std::move(now);
   report.results = std::move(state.results);
   report.settings_sequence = sequence;
   return report;

@@ -44,8 +44,9 @@ bool is_spectrum_id(std::string_view id) {
 // An id the mode's schema does not carry ends the read.
 Result<ReadPlan> FshDevice::plan_read(std::vector<Id> const &wanted) const {
   ReadPlan plan;
+  Schema const current_schema = schema_of(mode == "network_analyzer");
   for(Id const &id : wanted) {
-    Parameter const *const parameter = find_parameter(built_schema.parameters, id);
+    Parameter const *const parameter = find_parameter(current_schema.parameters, id);
     if(parameter == nullptr || parameter->access == Access::write) {
       return std::unexpected(Error{.code = Code::invalid_argument, .message = "fsh: not a readable parameter", .id = id});
     }
@@ -78,7 +79,6 @@ Result<bool> FshDevice::sync_mode(std::vector<Id> &wanted, ReadPlan &plan) {
   }
   mode = *found;
   mode_unreported = true;
-  built_schema = build_schema(); // rebuilt again once its values are read
   wanted = readable_ids();
   auto replanned = plan_read(wanted);
   if(!replanned.has_value()) {
@@ -150,12 +150,12 @@ Result<Values> FshDevice::read(std::span<Id const> ids, Progress &progress) {
      !ok.has_value()) { // a synced read is the read of every id: the full transducer path
     return std::unexpected(ok.error());
   }
-  if(synced) {
-    built_schema = build_schema(); // the schema follows the values of the new mode
-  }
   if(!synced &&
      !std::ranges::equal(before, shapes_now(), [](auto const &first, auto const &second) { return same_value(first.second, second.second); })) {
     ++sequence; // the position values are no shapes_data
+  }
+  if(schema() != told_schema) {
+    last_status = SteadyTime{}; // the next acquire polls and tells
   }
   Values out;
   for(Id const &id : wanted) {

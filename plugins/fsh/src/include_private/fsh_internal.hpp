@@ -332,7 +332,7 @@ public:
   [[nodiscard]] static device::Result<std::unique_ptr<device::Device>> open_device(std::unique_ptr<transport::Stream> stream, device::Host &host,
                                                                                    device::Progress &progress, FshOptions options);
 
-  device::Schema schema() override { return built_schema; }
+  device::Schema schema() override { return schema_of(mode == "network_analyzer"); }
   using device::Device::read;
   device::Result<device::Values> read(std::span<device::Id const> ids, device::Progress &progress) override;
   device::Result<device::WriteReport> write(device::Values const &changes, device::Progress &progress) override;
@@ -408,7 +408,6 @@ private:
   [[nodiscard]] device::Values snapshot() const;
   [[nodiscard]] device::Values shapes_now() const;
   [[nodiscard]] device::Values provenance_now() const;
-  [[nodiscard]] device::Schema build_schema() const { return schema_of(mode == "network_analyzer"); }
   [[nodiscard]] device::Schema schema_of(bool nan) const;
   [[nodiscard]] device::Schema analyzer_schema() const;
   [[nodiscard]] device::Schema nan_schema() const;
@@ -428,7 +427,7 @@ private:
   device::Result<void> send_commands(device::Values const &changes, std::vector<WriteCommand> const &commands, WriteState &state);
   device::Result<void> read_back_transducers(device::Values const &changes, WriteState const &state);
   void apply_continuous(device::Values const &changes, WriteState const &state);
-  device::Result<void> reread_settings_after_write(device::WriteReport &report);
+  device::Result<void> reread_settings_after_write();
   void finalize_results(device::Values const &changes, WriteState &state, WindowPlan const &window) const;
   void report_write_changes(device::WriteReport &report, device::Values const &before, bool shapes_sent);
 
@@ -456,8 +455,7 @@ private:
   device::Result<void> poll_continuous(device::Sink &sink);
   device::Result<void> read_poll();
   device::Result<void> read_nan_poll();
-  [[nodiscard]] std::string schema_selection() const;
-  void finish_poll(device::Sink &sink, device::Values const &before, std::string const &selected);
+  void tell_changes(device::Sink &sink);
   device::Result<void> start_trace();
   device::Result<void> read_trace(device::Sink &sink);
   device::Result<void> hold_trace(device::Progress &progress);
@@ -477,7 +475,7 @@ private:
   transport::Stream *raw_stream; // the stream scpi owns, for the block reads; declared before scpi so it is set first
   transport::Scpi scpi;
   device::Progress *current = nullptr;
-  device::Schema built_schema;
+  device::Schema told_schema;
   std::string model;
   std::string firmware;
   std::string options_text;
