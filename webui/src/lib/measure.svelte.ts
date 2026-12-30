@@ -231,13 +231,13 @@ export class MeasureState {
     const { traces, markers } = without(settings, (math) => math.trace === id);
     const source = traces.find((trace) => trace.id === id)?.source ?? "";
     this.hidden[stream] = (this.hidden[stream] ?? []).filter((other) => other !== id);
-    const rehome = <T extends { trace_no?: number }>(items: T[]): T[] =>
+    const moved = <T extends { trace_no?: number }>(items: T[]): T[] =>
       items.map((item) => (item.trace_no === id ? { ...item, trace_no: baseNumber(source, this.channels(stream)) } : item));
     await this.update(stream, {
       traces: traces.filter((trace) => trace.id !== id),
-      markers: rehome(markers),
-      limits: settings.limits && rehome(settings.limits),
-      ripple: settings.ripple && rehome(settings.ripple),
+      markers: moved(markers),
+      limits: settings.limits && moved(settings.limits),
+      ripple: settings.ripple && moved(settings.ripple),
     });
   }
 

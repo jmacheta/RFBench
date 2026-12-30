@@ -37,7 +37,7 @@ describe("displayName of a serial cut inside a separator", () => {
 
 describe("deviceOf", () => {
   it("reads the device of a link and nothing of a broken one", () => {
-    expect(deviceOf("#/device/sim%3Aanalyzer")).toBe("sim:analyzer");
+    expect(deviceOf("#/device/sim%3A1")).toBe("sim:1");
     expect(deviceOf("#/device/%")).toBeNull();
     expect(deviceOf("#/")).toBeNull();
   });

@@ -526,10 +526,43 @@ private:
     return out;
   }
 
+  /** Its emissions. */
+  std::vector<measure::Finding> judge_window(std::size_t index, std::size_t place, double noise_bandwidth) {
+    RunWindow const &window = data->steps[index].windows[place];
+    auto const rules = rules_of(index, window.rbw, noise_bandwidth);
+    auto const trace = measure::judge_trace(window.trace, rules);
+    auto emissions = measure::emissions_of(trace, rules, data->within(), data->layer.excursion);
+    update(
+        [&] {
+          data->steps[index].windows[place].worst = measure::worst_of(trace);
+          data->steps[index].windows[place].margins = trace.margins;
+          data->steps[index].windows[place].beyond = emissions.beyond;
+          data->steps[index].covered = data->steps[index].covered && !trace.gaps;
+        },
+        false);
+    if(trace.gaps) {
+      warn(index, "no level at points of a limit");
+    }
+    if(emissions.beyond) {
+      warn(index, std::format("more than {} emissions, the rest is judged as swept", measure::max_emissions));
+    }
+    if(trace.wide) {
+      warn(index, "the RBW is wider than the reference bandwidth, noise is corrected, tones are not");
+    }
+    if(measure::noise_near_limit(trace)) {
+      warn(index, "noise less than 12 dB below the limit");
+    }
+    if(data->sweeps_single(index)) { // the sum over the bandwidth is flat around a tone: its frequency is that of the highest point read
+      for(measure::Finding &one : emissions.found) {
+        one.x = measure::peak_near(window.trace, one.x, rules.asked_rbw / 2);
+      }
+    }
+    return std::move(emissions.found);
+  }
+
   Result<void> sweep_step(std::size_t index) {
     bool const judged = about(index).action == measure::StepAction::sweep;
-    bool const single = data->sweeps_single(index);
-    if(single && about(index).conditions.trace_mode == "max_hold") {
+    if(data->sweeps_single(index) && about(index).conditions.trace_mode == "max_hold") {
       warn(index, "summed from 10 kHz, a pulsed signal may read high");
     }
     std::vector<measure::Finding> found;
@@ -550,35 +583,7 @@ private:
       if(!judged) {
         continue;
       }
-      auto const rules = rules_of(index, window.rbw, *noise_bandwidth);
-      auto const trace = measure::judge_trace(window.trace, rules);
-      auto const emissions = measure::emissions_of(trace, rules, data->within(), data->layer.excursion);
-      update(
-          [&] {
-            data->steps[index].windows[place].worst = measure::worst_of(trace);
-            data->steps[index].windows[place].margins = trace.margins;
-            data->steps[index].windows[place].beyond = emissions.beyond;
-            data->steps[index].covered = data->steps[index].covered && !trace.gaps;
-          },
-          false);
-      if(trace.gaps) {
-        warn(index, "no level at points of a limit");
-      }
-      if(emissions.beyond) {
-        warn(index, std::format("more than {} emissions, the rest is judged as swept", measure::max_emissions));
-      }
-      if(trace.wide) {
-        warn(index, "the RBW is wider than the reference bandwidth, noise is corrected, tones are not");
-      }
-      if(measure::noise_near_limit(trace)) {
-        warn(index, "noise less than 12 dB below the limit");
-      }
-      for(measure::Finding one : emissions.found) {
-        if(single) { // the sum over the bandwidth is flat around a tone: its frequency is that of the highest point read
-          one.x = measure::peak_near(window.trace, one.x, rules.asked_rbw / 2);
-        }
-        found.push_back(one);
-      }
+      std::ranges::copy(judge_window(index, place, *noise_bandwidth), std::back_inserter(found));
     }
     if(about(index).action == measure::StepAction::obw) {
       measure_occupied(index);
