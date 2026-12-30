@@ -134,7 +134,7 @@ public:
   double stream_bandwidth = 40e6;
   bool streaming = false;
   std::uint64_t stream_ticks = 1000; // the timestamp of the next block
-  bool upside_down = false; // the window read back ends below its start
+  bool upside_down = false;          // the window read back ends below its start
   int stream_blocks = 0;
   bool gnss_power = false;
   v::FREQREF_SOURCE ref_source = v::FRS_INTERNAL;
