@@ -8,7 +8,8 @@
 
 namespace rfbench::transport {
 
-// A serial port in raw mode, 8 data bits, no parity, one stop bit, 115200 baud (a USB CDC device ignores it), opened exclusively so that no other program can open it meanwhile.
+// A serial port in raw mode, 8 data bits, no parity, one stop bit, 115200 baud (a USB CDC device ignores it), opened exclusively so that no other
+// program can open it meanwhile.
 class SerialPort final : public Stream {
 public:
   /**

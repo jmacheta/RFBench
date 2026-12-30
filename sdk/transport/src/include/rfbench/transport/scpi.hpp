@@ -18,7 +18,7 @@ enum class ScpiErrors { queue, event_status };
 // What differs between instruments' SCPI; a SCPI profile describes it.
 struct ScpiDialect {
   ScpiErrors errors = ScpiErrors::queue;
-  std::chrono::milliseconds timeout{5000};  // for a reply
+  std::chrono::milliseconds timeout{5000}; // for a reply
 };
 
 // SCPI over a stream: commands, queries and the instrument's errors. Every wait reads in slices of 10 ms and ends

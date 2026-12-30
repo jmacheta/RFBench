@@ -4,7 +4,6 @@ add_library(
   rfbench_device STATIC
   src/clock.cpp
   src/codec_frame.cpp
-  src/time_text.cpp
   src/codec_schema.cpp
   src/codec_value.cpp
   src/device.cpp
@@ -15,6 +14,7 @@ add_library(
   src/scpi_instrument.cpp
   src/segments.cpp
   src/sigmf.cpp
+  src/time_text.cpp
 )
 target_include_directories(
   rfbench_device PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include>

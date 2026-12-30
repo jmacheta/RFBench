@@ -62,7 +62,8 @@ struct Started {
 };
 
 // inherit: the handles the program gets, all inheritable.
-Result<Started> spawn(std::filesystem::path const &program, std::vector<std::string> const &arguments, std::vector<HANDLE> inherit, HANDLE input, HANDLE output, HANDLE error) {
+Result<Started> spawn(std::filesystem::path const &program, std::vector<std::string> const &arguments, std::vector<HANDLE> inherit, HANDLE input,
+                      HANDLE output, HANDLE error) {
   std::wstring line;
   append_argument(line, program.native());
   for(std::string const &argument : arguments) {
@@ -89,9 +90,9 @@ Result<Started> spawn(std::filesystem::path const &program, std::vector<std::str
   startup.lpAttributeList = attributes;
   PROCESS_INFORMATION started{};
   // suspended until it is in the job; its own process group is what CTRL_BREAK_EVENT addresses
-  BOOL const created = CreateProcessW(program.c_str(), line.data(), nullptr, nullptr, TRUE,
-                                      CREATE_SUSPENDED | CREATE_NEW_PROCESS_GROUP | EXTENDED_STARTUPINFO_PRESENT,
-                                      nullptr, nullptr, &startup.StartupInfo, &started);
+  BOOL const created =
+      CreateProcessW(program.c_str(), line.data(), nullptr, nullptr, TRUE, CREATE_SUSPENDED | CREATE_NEW_PROCESS_GROUP | EXTENDED_STARTUPINFO_PRESENT,
+                     nullptr, nullptr, &startup.StartupInfo, &started);
   DWORD const failure = GetLastError();
   DeleteProcThreadAttributeList(attributes);
   if(created == FALSE) {
