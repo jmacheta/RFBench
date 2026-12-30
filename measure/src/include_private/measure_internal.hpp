@@ -5,6 +5,7 @@
 #include <cmath>
 #include <complex>
 #include <cstdint>
+#include <expected>
 #include <functional>
 #include <limits>
 #include <optional>
@@ -18,6 +19,7 @@
 
 #include "rfbench/device/device.hpp"
 #include "rfbench/device/helpers.hpp"
+#include "rfbench/measure/levels.hpp"
 #include "rfbench/measure/measure.hpp"
 #include "rfbench/transport/contract.hpp"
 
@@ -627,12 +629,30 @@ std::vector<Readout> evaluate_on_traces(Result const &result, std::vector<Marker
                                         Memory const *memory, double excursion, std::vector<MarkerPlace> const &live_places,
                                         DelayAperture const &aperture);
 
-// limits.cpp
+// limits.cpp: what the live limit lines and the monitor judge alike.
 /** nullopt outside the line's x range. */
 std::optional<double> line_level(LimitSpec const &line, double at_x);
-/** The reference level's value in y, or the marker's x and level; the marker must sit on the line's channel. */
-std::optional<std::pair<double, double>> reference_shifts(LimitSpec const &line, device::Frame const &frame, device::Schema const &schema,
-                                                          std::vector<Readout> const &markers, std::string const &channel_id, std::string &reason);
+
+// What a relative line's points are offsets from.
+struct Shift {
+  double x = 0;
+  double y = 0;
+};
+
+/** The reference level's value in y, or the marker's x and level; why there is none. The marker must sit on the line's channel. */
+std::expected<Shift, std::string> reference_shifts(LimitSpec const &line, device::Frame const &frame, device::Schema const &schema,
+                                                   std::vector<Readout> const &markers, std::string const &channel_id);
+
+/** Why the line cannot judge a channel in `unit`; nullopt when it can. */
+std::optional<std::string> line_refusal(LimitSpec const &line, bool complex_channel, std::string const &unit);
+
+struct Margin {
+  double limit = 0;  // in the unit of the levels
+  double margin = 0; // negative over the limit
+};
+
+/** `point` is x and level; with `unit` the margin is in dB, else in the levels' unit. nullopt outside the line's x range. */
+std::optional<Margin> margin_at(LimitSpec const &line, Point point, Shift shift = {}, LevelUnit const *unit = nullptr);
 
 } // namespace rfbench::measure
 

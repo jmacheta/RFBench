@@ -62,34 +62,6 @@ void take(MonitorEvent &event, MonitorSweep const &sweep, std::size_t point) {
   event.margin = sweep.margin[point];
 }
 
-/** The margin in dB and the limit of one line at one point; nullopt where the line does not judge. */
-struct Point {
-  double limit = 0;
-  double margin = 0;
-};
-
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): a frequency and a level
-std::optional<Point> judge_point(LimitSpec const &line, double at_x, double level, std::pair<double, double> shift, LevelUnit const *unit) {
-  auto const on_line = line_level(line, at_x - shift.first);
-  if(!on_line) {
-    return std::nullopt;
-  }
-  double const limit = *on_line + shift.second;
-  double const above = unit != nullptr ? unit->dbm(level) - unit->dbm(limit) : level - limit;
-  return Point{.limit = limit, .margin = line.kind == LimitKind::upper ? -above : above};
-}
-
-/** Why a line cannot judge a channel in `unit`, "" when it can. */
-std::string refusal(LimitSpec const &line, std::string const &unit) {
-  if(line.format != SFormat::logmag) {
-    return "the format needs a complex channel";
-  }
-  if(line.relative) {
-    return unit.starts_with("dB") ? std::string{} : "a relative line needs a dB-scale channel";
-  }
-  return line.unit == unit ? std::string{} : "the line's unit is not the trace's unit";
-}
-
 /** Takes into `out` the points where `line` is worse than what is there; why it cannot judge, "" when it can. */
 std::string judge_line(LimitSpec const &line, device::Frame const &frame, device::Schema const &schema, MonitorSweep &out) {
   auto const channel = line.channel.empty() ? frame.channels.begin() : std::ranges::find(frame.channels, line.channel, &device::Channel::id);
@@ -97,23 +69,22 @@ std::string judge_line(LimitSpec const &line, device::Frame const &frame, device
   if(values == nullptr || values->size() != out.x.size()) {
     return "the line's trace delivers no channel";
   }
-  if(auto why = refusal(line, channel->unit); !why.empty()) {
-    return why;
+  if(auto why = line_refusal(line, false, channel->unit); why.has_value()) {
+    return std::move(*why);
   }
-  std::pair<double, double> shift{0, 0};
+  Shift shift;
   if(line.relative) {
-    std::string why;
-    auto const shifts = reference_shifts(line, frame, schema, {}, channel->id, why);
-    if(!shifts) {
-      return why;
+    auto const found = reference_shifts(line, frame, schema, {}, channel->id);
+    if(!found.has_value()) {
+      return found.error();
     }
-    shift = *shifts;
+    shift = *found;
   }
   auto const unit = LevelUnit::of(channel->unit);
   LevelUnit const *const scale = unit ? &*unit : nullptr;
   for(std::size_t point = 0; point < out.x.size(); ++point) {
     auto const value = static_cast<double>((*values)[point]);
-    auto const judged = judge_point(line, out.x[point], value, shift, scale);
+    auto const judged = margin_at(line, {.x = out.x[point], .y = value}, shift, scale);
     if(judged && !std::isnan(judged->margin) && !(out.margin[point] <= judged->margin)) {
       out.level[point] = value;
       out.limit[point] = judged->limit;
