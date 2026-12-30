@@ -192,7 +192,11 @@ void DeviceManager::Impl::request(ClientId const &client, nlohmann::json const &
   logging::server_log(device::Level::debug, client + " " + log.method + " " + log.id);
   nlohmann::json const none = nlohmann::json::object();
   auto const given = message.find("params");
-  nlohmann::json const &params = given != message.end() && given->is_object() ? *given : none;
+  if(given != message.end() && !given->is_object()) {
+    reply_error(who, id, "bad_request", "params is not an object", "", log);
+    return;
+  }
+  nlohmann::json const &params = given != message.end() ? *given : none;
   QueuedAnswer refused;
   bool greet_first = false;
   {
