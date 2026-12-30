@@ -471,7 +471,7 @@ nlohmann::json to_json(Values const &values) {
   return out;
 }
 
-Result<Values> values_from_json(nlohmann::json const &json, std::vector<Parameter> const &parameters) {
+Result<Values> values_from_json(nlohmann::json const &json, std::span<Parameter const> parameters) {
   if(!json.is_object()) {
     return std::unexpected(invalid("values are a JSON object {id: value}, found " + std::string(json.type_name())));
   }
@@ -507,21 +507,6 @@ bool nested_too_deep(std::string_view text) {
     }
   }
   return false;
-}
-
-Result<Values> values_from_json(nlohmann::json const &json) {
-  if(!json.is_object()) {
-    return std::unexpected(invalid("values are a JSON object {id: value}, found " + std::string(json.type_name())));
-  }
-  Values values;
-  for(auto const &[id, value] : json.items()) {
-    auto decoded = value_from_json(value);
-    if(!decoded.has_value()) {
-      return std::unexpected(decoded.error());
-    }
-    values.emplace_back(id, std::move(*decoded));
-  }
-  return values;
 }
 
 } // namespace rfbench::device
