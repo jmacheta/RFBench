@@ -1,3 +1,5 @@
+import { plainNumber } from "./format";
+
 /** The model's numbers, or a Touchstone file's text; a missing one is ideal. */
 export type Standard = Record<string, number | string>;
 
@@ -61,7 +63,7 @@ export function kitOf(form: KitForm): { kit: Kit } | { problem: string } {
       if (text === "") {
         continue;
       }
-      const number = Number(text.replace(",", "."));
+      const number = Number(plainNumber(text));
       if (!Number.isFinite(number)) {
         return { problem: `${standard}: ${label} is not a number.` };
       }

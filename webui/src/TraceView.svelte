@@ -7,7 +7,7 @@
   import { latestFrames } from "./lib/latest";
   import { cornerRows, plotLevel, plotX, readoutChannelIndex } from "./lib/readout";
   import { measureOfFrame, type LimitCorner, type LimitSetting, type MarkerSetting, type Readout } from "./lib/measure";
-  import { failingOf, limitPieces, sampleLimitLine, worstLimit } from "./lib/limits";
+  import { failingOf, limitPieces, sampleLimitLine, worstLimits } from "./lib/limits";
   import { placeMarker } from "./lib/markers";
   import { artOf, headlineOf, measurementOf, type MeasurementArt } from "./lib/measurement";
   import { writableParameter } from "./lib/rendered";
@@ -59,7 +59,7 @@
   const stale = $derived(!isRunStream(schema, stream.id) && isStale(frame?.header.settings_sequence ?? 0, lastWriteSequence));
   let heldLevels: { key: string; range: Range | null } = { key: "", range: null };
   const provenanceText = $derived(frame === null ? "" : plotProvenance(frame.header.provenance, schema));
-  const limitCorner = $derived(worstLimit(measureOfFrame(frame)?.limits));
+  const limitCorner = $derived(worstLimits(measureOfFrame(frame)?.limits));
   const measurementCorner = $derived(headlineOf(measurementOf(measureOfFrame(frame)), frameStep(frame)));
   const deviceLevel = $derived(levelAxis(values, schema));
   let memoryNotes = $state.raw<DrawnMemory[]>([]);

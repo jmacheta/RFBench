@@ -14,7 +14,7 @@
   import ReadoutCorner from "./ReadoutCorner.svelte";
   import ZoomButtons from "./ZoomButtons.svelte";
   import { cornerRows, frameX, plotX } from "./lib/readout";
-  import { failingOf, limitPieces, sampleLimitLine, worstLimit } from "./lib/limits";
+  import { failingOf, limitPieces, sampleLimitLine, worstLimits } from "./lib/limits";
   import { measureOfFrame, speed_of_light, timeDomainNotice, type MeasureHeader, type Readout, type TimeDomainReadout } from "./lib/measure";
   import { placeMarker } from "./lib/markers";
   import { writableParameter } from "./lib/rendered";
@@ -104,7 +104,7 @@
     });
   });
   const corner = $derived(format === "time" ? [] : cornerRows(readouts, frame?.header.x.unit ?? "", measure.active(streamId), frameStep(frame), format).map((row, at) => (shown.length > 1 ? { ...row, extra: `${readouts[at].channel.toUpperCase()} ${row.extra}` } : row)));
-  const limitCorner = $derived(worstLimit(measureOfFrame(frame)?.limits));
+  const limitCorner = $derived(worstLimits(measureOfFrame(frame)?.limits));
   let missing = $state("");
 
   function curveNoticeOf(header: MeasureHeader | null | undefined, live: { name: string; index: number }[], drawn: DrawnMemory[]): string {

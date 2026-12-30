@@ -55,7 +55,7 @@
     markers: MarkerSetting[];
     activeId: string;
     frameXUnit: string;
-    limits?: LimitCorner | null;
+    limits?: LimitCorner[];
     measurement?: MeasurementHeadline | null;
     onDown: (id: string) => void;
     onMove: (id: string, x: number) => void;

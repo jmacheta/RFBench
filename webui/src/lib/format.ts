@@ -43,10 +43,12 @@ const quantity_number = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?/;
 
 export type QuantityResult = { ok: true; value: number } | { ok: false; reason: string };
 
+/** A decimal comma and U+2212, which `numberText` writes, read as `Number` wants them. */
+export const plainNumber = (text: string): string => text.trim().replaceAll(",", ".").replaceAll("−", "-");
+
 /** A decimal comma or point, an SI prefix and the parameter's own unit are accepted. */
 export function parseQuantity(text: string, unit: string, shown = unit): QuantityResult {
-  // U+2212 as well: numberText writes it, so a shown value can be entered again.
-  const trimmed = text.trim().replaceAll(",", ".").replaceAll("−", "-");
+  const trimmed = plainNumber(text);
   const match = quantity_number.exec(trimmed);
   if (match === null) {
     return { ok: false, reason: "not a number" };
@@ -209,6 +211,9 @@ const si_s: { unit: string; factor: number }[] = [
 
 /** The unit with the shortest exact text, the larger one on a tie: 868 Hz, 8.68 kHz, 1.1 GHz, 120 ms. */
 export function formatSI(exact: number, unit: string, digits = fieldDigits(exact)): ValueParts {
+  if (unit !== "Hz" && unit !== "s") {
+    return formatParts(exact, unit, digits);
+  }
   const value = Number.isFinite(exact) ? Number(exact.toPrecision(digits)) : exact;
   const table = unit === "s" ? si_s : si_hz;
   if (!Number.isFinite(value) || value === 0) {
@@ -245,7 +250,7 @@ export function formatParts(value: number, unit: string, digits = fieldDigits(va
 }
 
 export function fieldParts(value: number, unit: string, digits = fieldDigits(value)): ValueParts {
-  return unit === "Hz" || unit === "s" ? formatSI(value, unit, digits) : formatParts(value, unit, digits);
+  return formatSI(value, unit, digits);
 }
 
 export function readAlike(a: number, b: number, unit: string, digits = fieldDigits(a)): boolean {

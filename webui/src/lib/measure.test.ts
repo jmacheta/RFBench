@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { activeMarker, addMarker, adoptMarkers, deleteMarker, detectorParameter, markerKindLabel, markerSummary, noiseDetector, nextMarkerId, placeMarker, setReference, setTrack } from "./markers";
 import { calibrationText, cornerRows, measureSegments, frameX, plotLevel, plotX, provenanceLine, readoutChannelIndex } from "./readout";
-import { failingOf, limitLevel, addLimitPoint, limitSummary, limitTooltip, newLimit, nextLimitId, nextRippleId, rippleSummary, rippleTooltip, sampleLimitLine, limitPieces, worstLimit } from "./limits";
+import { failingOf, limitLevel, addLimitPoint, limitSummary, limitTooltip, newLimit, nextLimitId, nextRippleId, rippleSummary, rippleTooltip, sampleLimitLine, limitPieces, worstLimits } from "./limits";
 import { distanceOfSeconds, measureOfFrame, newTransducer, sFormatUnit, sameAxis, moveFixtureUp, secondsOfDistance, speed_of_light, timeDomainNotice, windowCentre, type FixtureSetting, type LimitSetting, type MeasureHeader, type PointFormats, type RippleBandSetting, type RippleTableSetting, type TimeDomainReadout, type TraceEntry, type TraceSetting } from "./measure";
 import methods from "./fixtures/methods.json";
 import { measureOf } from "./measure.svelte";
@@ -796,7 +796,7 @@ describe("limit lines", () => {
     expect(sampleLimitLine(line, [1, 2, 0.5], "MHz", 1e6, -10)).toEqual([-10, -10, NaN]);
   });
   it("takes the readout corner's worst margin from the evaluated lines", () => {
-    expect(worstLimit(null)).toBe(null);
+    expect(worstLimits(null)).toEqual([]);
     const report = {
       passed: false,
       lines: [
@@ -805,10 +805,13 @@ describe("limit lines", () => {
         { id: "L3", name: "", reason: "", passed: false, worst_margin: -10, worst_x: 2e6, ranges: [[2e6, 2e6] as [number, number]], unit: "dBm" },
       ],
     };
-    expect(worstLimit(report)).toEqual({ passed: false, worst: -10, unit: "dB" });
-    expect(worstLimit({ passed: true, lines: [{ id: "L1", name: "", reason: "skipped" }] })).toBe(null);
+    expect(worstLimits(report)).toEqual([{ passed: false, worst: -10, unit: "dB" }]);
+    expect(worstLimits({ passed: true, lines: [{ id: "L1", name: "", reason: "skipped" }] })).toEqual([]);
+    // Margins of different units are not compared.
+    const swr = { id: "L4", name: "", reason: "", passed: true, worst_margin: 0.5, worst_x: 0, ranges: [], unit: "" };
+    expect(worstLimits({ passed: false, lines: [report.lines[2], swr] })).toEqual([{ passed: false, worst: -10, unit: "dB" }, { passed: true, worst: 0.5, unit: "" }]);
     // An SWR of +∞ against an upper line.
-    expect(worstLimit({ passed: false, lines: [{ id: "L1", name: "", reason: "", passed: false, worst_margin: "-inf", worst_x: 0, ranges: [], unit: "" }] })).toEqual({ passed: false, worst: -Infinity, unit: "" });
+    expect(worstLimits({ passed: false, lines: [{ id: "L1", name: "", reason: "", passed: false, worst_margin: "-inf", worst_x: 0, ranges: [], unit: "" }] })).toEqual([{ passed: false, worst: -Infinity, unit: "" }]);
   });
   it("names the failing lines in the badge's tooltip", () => {
     expect(limitTooltip({ passed: true, lines: [] })).toBe("limit lines pass");
@@ -1077,11 +1080,11 @@ describe("limit line sampling and verdict texts", () => {
   });
   it("takes the smallest evaluated margin", () => {
     const line = (worst_margin: number | string | undefined, unit?: string) => ({ id: "L", name: "", reason: "", passed: false, worst_margin, unit, ranges: [] });
-    expect(worstLimit(null)).toBeNull();
-    expect(worstLimit(undefined)).toBeNull();
-    expect(worstLimit({ passed: false, lines: [line("nan"), line(undefined)] })).toBeNull();
-    expect(worstLimit({ passed: false, lines: [line(2, "dB"), line("-inf", "dBm"), line(-5)] })).toEqual({ passed: false, worst: -Infinity, unit: "dB" });
-    expect(worstLimit({ passed: true, lines: [line(2), line(3, "V")] })).toEqual({ passed: true, worst: 2, unit: "" });
+    expect(worstLimits(null)).toEqual([]);
+    expect(worstLimits(undefined)).toEqual([]);
+    expect(worstLimits({ passed: false, lines: [line("nan"), line(undefined)] })).toEqual([]);
+    expect(worstLimits({ passed: false, lines: [line(2, "dB"), line("-inf", "dBm"), line(-5)] })).toEqual([{ passed: false, worst: -Infinity, unit: "dB" }, { passed: false, worst: -5, unit: "" }]);
+    expect(worstLimits({ passed: true, lines: [line(2), line(3, "V")] })).toEqual([{ passed: false, worst: 2, unit: "" }, { passed: false, worst: 3, unit: "V" }]);
   });
   it("words failing lines and bands with what they measured", () => {
     const line = { id: "L1", name: "", reason: "", passed: false, worst_margin: "nan", ranges: [] };

@@ -127,21 +127,20 @@ function marginNumber(value: number | string | undefined): number | undefined {
   return typeof value === "number" ? value : formatNumber(value);
 }
 
-export function worstLimit(report: LimitsReport | null | undefined): LimitCorner | null {
-  if (report === null || report === undefined) {
-    return null;
-  }
-  let worst: LimitCorner | null = null;
-  for (const line of report.lines) {
+/** The worst margin of each unit: margins of different units are not compared. */
+export function worstLimits(report: LimitsReport | null | undefined): LimitCorner[] {
+  const worst = new Map<string, LimitCorner>();
+  for (const line of report?.lines ?? []) {
     const margin = marginNumber(line.worst_margin);
     if (margin === undefined || Number.isNaN(margin)) {
       continue;
     }
-    if (worst === null || margin < worst.worst) {
-      worst = { passed: report.passed !== false, worst: margin, unit: marginUnit(line.unit ?? "") };
+    const unit = marginUnit(line.unit ?? "");
+    if (margin < (worst.get(unit)?.worst ?? Infinity) || !worst.has(unit)) {
+      worst.set(unit, { passed: line.passed !== false, worst: margin, unit });
     }
   }
-  return worst;
+  return [...worst.values()];
 }
 
 /** dB between two levels */
