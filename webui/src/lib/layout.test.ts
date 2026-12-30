@@ -213,7 +213,7 @@ describe("followMode", () => {
   it("shows one spectrum plot for four VNA plots, leaves another device and brings each mode's layout back", () => {
     const other = makeTile("b", "rx", "trace");
     const four = applyPreset("2x2", "a", vna);
-    const start = { name: "", root: replaceTile(four, tilesOf(four)[3].id, other) };
+    const start = { root: replaceTile(four, tilesOf(four)[3].id, other) };
     const first = followMode(start, "a", vna, one)!;
     expect(first.root).toBe(start.root);
     expect(followMode(first, "a", vna, one)).toBeNull();
@@ -227,18 +227,17 @@ describe("followMode", () => {
   });
 
   it("replaces a stored tree of another mode that has no record, and records a fitting one", () => {
-    const stored = { name: "", root: applyPreset("2x2", "a", vna) };
+    const stored = { root: applyPreset("2x2", "a", vna) };
     expect(tilesOf(followMode(stored, "a", spectrum, one)!.root)).toHaveLength(1);
     expect(followMode(stored, "c", spectrum, one)).toBeNull();
   });
 });
 
 describe("tabs", () => {
-  it("names a tab by its own name or by its devices", () => {
+  it("names a tab by its devices", () => {
     const names = (device: string): string => `name of ${device}`;
     const root = makeSplit("row", [makeTile("a", "s", "trace"), makeTile("b", "s", "trace"), makeTile("a", "s", "waterfall")]);
-    expect(tabTitle({ name: "", root }, names)).toBe("name of a + name of b");
-    expect(tabTitle({ name: "Bench", root }, names)).toBe("Bench");
+    expect(tabTitle(root, names)).toBe("name of a + name of b");
   });
   it("adds a tab and finds the tab that shows a device", () => {
     let ws = addTab(emptyWorkspace(), makeTile("a", "s", "trace"));
@@ -254,7 +253,6 @@ describe("serialisation", () => {
   const sample = () => {
     let ws = addTab(emptyWorkspace(), applyPreset("1+2", "a", offers));
     ws = addTab(ws, makeTile("b", "s", "waterfall", { rows: 100, palette: "gray" }));
-    ws.tabs[1].name = "Second";
     ws.defaults["trace:spectrum"] = applyPreset("2h", "a", offers);
     return ws;
   };
@@ -268,16 +266,15 @@ describe("serialisation", () => {
     const back = parseWorkspace(text);
     expect(back).not.toBeNull();
     expect(back!.active).toBe(1);
-    expect(back!.tabs.map((tab) => tab.name)).toEqual(["", "Second"]);
     expect(back!.tabs.map((tab) => bare(tab.root))).toEqual(ws.tabs.map((tab) => bare(tab.root)));
     expect(bare(back!.defaults["trace:spectrum"])).toEqual(bare(ws.defaults["trace:spectrum"]));
   });
-  it("refuses text that is not a workspace, has no version or comes from a newer version", () => {
+  it("refuses text that is not a workspace, has no version or another one", () => {
     expect(parseWorkspace("not json")).toBeNull();
     expect(parseWorkspace("[]")).toBeNull();
     expect(parseWorkspace(JSON.stringify({ tabs: [] }))).toBeNull();
     expect(parseWorkspace(JSON.stringify({ version: layout_version + 1, tabs: [] }))).toBeNull();
-    expect(parseWorkspace(JSON.stringify({ version: 0, tabs: [] }))).toBeNull();
+    expect(parseWorkspace(JSON.stringify({ version: layout_version - 1, tabs: [] }))).toBeNull();
   });
   it("refuses a version that is no whole number instead of throwing, and repairs a size that is no finite number", () => {
     expect(parseWorkspace(JSON.stringify({ version: 1.5, tabs: [] }))).toBeNull();
@@ -294,20 +291,13 @@ describe("serialisation", () => {
       defaults: { k: { t: "nope" }, j: good },
     });
     const ws = parseWorkspace(text)!;
-    expect(ws.tabs.map((tab) => tab.name)).toEqual(["y"]);
+    expect(ws.tabs.map((tab) => tilesOf(tab.root)[0].device)).toEqual(["a"]);
     expect(ws.active).toBe(0);
     expect(Object.keys(ws.defaults)).toEqual(["j"]);
   });
-  it("migrates a version 1 file: its tabs named session ids and go, the saved defaults stay", () => {
-    const tile = { t: "tile", device: "d1", stream: "s", view: "trace", settings: {} };
-    const ws = parseWorkspace(JSON.stringify({ version: 1, active: 1, tabs: [{ name: "x", root: tile }], defaults: { k: tile } }))!;
-    expect(ws.version).toBe(layout_version);
-    expect(ws.tabs).toEqual([]);
-    expect(Object.keys(ws.defaults)).toEqual(["k"]);
-  });
   it("repairs sizes that do not match the children", () => {
     const good = { t: "tile", device: "a", stream: "s", view: "trace" };
-    const ws = parseWorkspace(JSON.stringify({ version: layout_version, tabs: [{ name: "", root: { t: "split", dir: "row", kids: [good, good], sizes: [1] } }] }))!;
+    const ws = parseWorkspace(JSON.stringify({ version: layout_version, tabs: [{ root: { t: "split", dir: "row", kids: [good, good], sizes: [1] } }] }))!;
     expect((ws.tabs[0].root as Split).sizes).toEqual([1, 1]);
   });
 });
@@ -388,21 +378,21 @@ describe("groups and moves", () => {
     expect(moveToTab(single, "x", 1)).toBe(single);
   });
 
-  it("keeps groups through the stored form, and reads version 2", () => {
+  it("keeps groups through the stored form, and reads no other version", () => {
     const ws = addTab(emptyWorkspace(), makeSplit("row", [group(1, a, b), c]));
     const read = parseWorkspace(serialiseWorkspace(ws)) as Workspace;
     const root = read.tabs[0].root as Split;
     expect(root.kids[0]).toMatchObject({ t: "group", shown: 1, tiles: [{ view: "trace" }, { view: "trace" }] });
     expect(new Set(tilesOf(root).map((entry) => entry.id)).size).toBe(3);
-    const stored = (root_: unknown, version = 3): Workspace | null => parseWorkspace(JSON.stringify({ version, tabs: [{ name: "", root: root_ }], active: 0 }));
+    const stored = (root_: unknown, version = layout_version): Workspace | null => parseWorkspace(JSON.stringify({ version, tabs: [{ root: root_ }], active: 0 }));
     expect(stored({ t: "group", shown: 7, tiles: [a] })?.tabs[0].root).toMatchObject({ t: "tile" });
     expect(stored({ t: "group", tiles: [a, row] })?.tabs).toEqual([]);
-    expect(stored(row, 2)?.tabs).toHaveLength(1);
+    expect(stored(row, 2)).toBeNull();
   });
 
   it("follows a mode change and copies a tree with groups", () => {
     const offers: Offer[] = [{ stream: "v", view: "vna_logmag" }];
-    const layout: Layout = { name: "", root: makeSplit("row", [group(0, a, b), c]), shown: { d: "s|trace" } };
+    const layout: Layout = { root: makeSplit("row", [group(0, a, b), c]), shown: { d: "s|trace" } };
     const next = followMode(layout, "d", offers, () => makeTile("d", "v", "vna_logmag")) as Layout;
     expect(tilesOf(next.root).map((entry) => entry.view)).toEqual(["vna_logmag"]);
     const back = followMode(next, "d", [{ stream: "s", view: "trace" }], () => a) as Layout;
@@ -510,7 +500,7 @@ describe("the edges of moving, dividing and reading back", () => {
   it("reads only what has the shape, and drops what has not", () => {
     const read = (body: unknown) => parseWorkspace(JSON.stringify(body));
     expect(parseWorkspace("{")).toBeNull();
-    for (const body of [null, [], { tabs: [] }, { version: 1.5 }, { version: 0 }, { version: layout_version + 1 }, { version: "3" }]) {
+    for (const body of [null, [], { tabs: [] }, { version: 1.5 }, { version: layout_version - 1 }, { version: layout_version + 1 }, { version: "3" }]) {
       expect(read(body), JSON.stringify(body)).toBeNull();
     }
     const good = { t: "tile", device: "d", stream: "s", view: "v" };
@@ -526,9 +516,9 @@ describe("the edges of moving, dividing and reading back", () => {
     expect(roots([{ t: "group", tiles: [good, good], shown: 1 }]).tabs[0].root).toMatchObject({ t: "group", shown: 1 });
     expect(roots([{ t: "group", tiles: [good, good], shown: "1" }]).tabs[0].root).toMatchObject({ shown: 0 });
     expect(read({ version: layout_version })!.tabs).toEqual([]);
-    const full = read({ version: layout_version, active: 1, tabs: [{ name: 7, root: good }, { name: "two", root: good, shown: { d: "a" }, modes: { k: good, broken: 1 } }, { root: good, shown: { d: 1 } }], defaults: { a: good, b: 2 } })!;
+    const full = read({ version: layout_version, active: 1, tabs: [{ root: good }, { root: good, shown: { d: "a" }, modes: { k: good, broken: 1 } }, { root: good, shown: { d: 1 } }], defaults: { a: good, b: 2 } })!;
     expect(full.active).toBe(1);
-    expect(full.tabs.map((tab) => tab.name)).toEqual(["", "two", ""]);
+    expect(full.tabs).toHaveLength(3);
     expect(full.tabs[1].shown).toEqual({ d: "a" });
     expect(Object.keys(full.tabs[1].modes!)).toEqual(["k"]);
     expect(full.tabs[2].shown).toBeUndefined();

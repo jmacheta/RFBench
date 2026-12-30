@@ -247,10 +247,9 @@ test("a layout file exports and imports, and a wrong file is refused", async ({ 
   expect(exported.version).toBe(3);
   expect(exported.tabs).toHaveLength(1);
   const tile = (view: string) => ({ ...exported.tabs[0].root.kids[0].kids[0], view });
-  const edited = { ...exported, tabs: [{ name: "Imported", root: { t: "split", dir: "row", kids: [tile("trace"), tile("waterfall")], sizes: [1, 1] } }] };
+  const edited = { ...exported, tabs: [{ root: { t: "split", dir: "row", kids: [tile("trace"), tile("waterfall")], sizes: [1, 1] } }] };
   await page.getByLabel("Layout file").setInputFiles({ name: "layout.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(edited)) });
   await expect(tiles(page)).toHaveCount(2);
-  await expect(page.getByRole("tab", { name: "Imported" })).toBeVisible();
   await page.getByLabel("Layout file").setInputFiles({ name: "bad.json", mimeType: "application/json", buffer: Buffer.from("{}") });
   await expect(page.getByRole("status").filter({ hasText: "not a layout" })).toBeVisible();
   await expect(tiles(page)).toHaveCount(2);
@@ -264,7 +263,7 @@ test("a tile whose view its stream does not offer takes a view that does", async
   await page.getByRole("button", { name: "Export layout" }).click();
   const exported = JSON.parse(await (await import("node:fs/promises")).readFile((await (await download).path())!, "utf8"));
   const tile = (view: string) => ({ ...exported.tabs[0].root.kids[0].kids[0], view });
-  const edited = { ...exported, tabs: [{ name: "Stale", root: { t: "split", dir: "row", kids: [tile("vna_smith"), tile("trace")], sizes: [1, 1] } }] };
+  const edited = { ...exported, tabs: [{ root: { t: "split", dir: "row", kids: [tile("vna_smith"), tile("trace")], sizes: [1, 1] } }] };
   await page.getByLabel("Layout file").setInputFiles({ name: "layout.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(edited)) });
   await expect(tiles(page)).toHaveCount(2);
   await expect(page.getByText(/does not show the stream/)).toHaveCount(0);

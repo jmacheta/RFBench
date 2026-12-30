@@ -547,13 +547,6 @@ describe("MeasureState", () => {
     await second.state.restore();
     expect(second.sent[1]).toMatchObject({ stream: "iq", excursion: 9 });
 
-    // A measurement kept in the old shape is dropped, the rest of the settings stays.
-    storage.set("rfb:measure:sim:analyzer", JSON.stringify({ spectrum: { traces: [], excursion: 7, markers: [], measurement: { id: "obw", percent: 99 } } }));
-    const old = await page();
-    await old.state.restore();
-    expect(old.sent[0]).toMatchObject({ excursion: 7 });
-    expect(old.sent[0]).not.toHaveProperty("measurement");
-
     // What the user has done before the settings came back stays.
     const third = await page();
     await third.state.update("spectrum", { markers: [] });

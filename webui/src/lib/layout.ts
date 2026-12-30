@@ -36,9 +36,7 @@ export interface Split {
 
 export type LayoutNode = Place | Split;
 
-/** An empty name shows the devices' names. */
 export interface Layout {
-  name: string;
   root: LayoutNode;
   shown?: Record<string, string>; // device address → what it offered when the tree was last laid out for it
   modes?: Record<string, LayoutNode>; // the tree as arranged for an earlier offer of a device, by `modeKey`
@@ -389,11 +387,8 @@ export function retarget(node: LayoutNode, device: string, offers: Offer[]): Lay
   return go(node);
 }
 
-export function tabTitle(layout: Layout, nameOf: (device: string) => string): string {
-  if (layout.name !== "") {
-    return layout.name;
-  }
-  return [...new Set(tilesOf(layout.root).map((tile) => nameOf(tile.device)))].join(" + ");
+export function tabTitle(root: LayoutNode, nameOf: (device: string) => string): string {
+  return [...new Set(tilesOf(root).map((tile) => nameOf(tile.device)))].join(" + ");
 }
 
 export function emptyWorkspace(): Workspace {
@@ -422,7 +417,7 @@ export function dropBlankTabs(ws: Workspace, device: string): Workspace {
 }
 
 export function addTab(ws: Workspace, root: LayoutNode): Workspace {
-  return { ...ws, tabs: [...ws.tabs, { name: "", root }], active: ws.tabs.length };
+  return { ...ws, tabs: [...ws.tabs, { root }], active: ws.tabs.length };
 }
 
 /** Only as a new column on the right; the only tile of a tab stays. */
@@ -525,13 +520,7 @@ function readNode(raw: unknown): LayoutNode | null {
   return null;
 }
 
-/** Version 1 named a device by a session id, which a later run may give to another device: its tabs are dropped. */
-const migrations: Record<number, (raw: Record<string, unknown>) => Record<string, unknown>> = {
-  1: (raw) => ({ ...raw, tabs: [], active: 0 }),
-  2: (raw) => raw, // version 3 adds groups
-};
-
-/** A tab or default whose tree is invalid is dropped; null for text that is no workspace or a newer one. */
+/** A tab or default whose tree is invalid is dropped; null for text that is no workspace or one of another version. */
 export function parseWorkspace(text: string): Workspace | null {
   let raw: unknown;
   try {
@@ -539,20 +528,16 @@ export function parseWorkspace(text: string): Workspace | null {
   } catch {
     return null;
   }
-  if (!isRecord(raw) || typeof raw.version !== "number" || !Number.isInteger(raw.version) || raw.version > layout_version || raw.version < 1) {
+  if (!isRecord(raw) || raw.version !== layout_version) {
     return null;
-  }
-  let current: Record<string, unknown> = raw;
-  for (let version = raw.version; version < layout_version; ++version) {
-    current = migrations[version](current);
   }
   const tabs: Layout[] = [];
   const texts = (value: unknown): value is Record<string, string> => isRecord(value) && Object.values(value).every((entry) => typeof entry === "string");
-  for (const tab of Array.isArray(current.tabs) ? current.tabs : []) {
+  for (const tab of Array.isArray(raw.tabs) ? raw.tabs : []) {
     const root = isRecord(tab) ? readNode(tab.root) : null;
     if (root !== null) {
-      const { name, shown, modes } = tab as Record<string, unknown>;
-      const layout: Layout = { name: typeof name === "string" ? name : "", root };
+      const { shown, modes } = tab as Record<string, unknown>;
+      const layout: Layout = { root };
       if (texts(shown)) {
         layout.shown = shown;
       }
@@ -566,12 +551,12 @@ export function parseWorkspace(text: string): Workspace | null {
     }
   }
   const defaults: Record<string, LayoutNode> = {};
-  for (const [kind, tree] of Object.entries(isRecord(current.defaults) ? current.defaults : {})) {
+  for (const [kind, tree] of Object.entries(isRecord(raw.defaults) ? raw.defaults : {})) {
     const root = readNode(tree);
     if (root !== null) {
       defaults[kind] = root;
     }
   }
-  const active = typeof current.active === "number" && current.active >= 0 && current.active < tabs.length ? current.active : 0;
+  const active = typeof raw.active === "number" && raw.active >= 0 && raw.active < tabs.length ? raw.active : 0;
   return { version: layout_version, tabs, active, defaults };
 }

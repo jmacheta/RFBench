@@ -74,4 +74,4 @@ export function rememberNames(devices: OpenDevice[]): void {
 export const colorOf = (address: string, devices: OpenDevice[]): string => deviceColor(Object.keys(seenNames), address, devices.map((device) => device.address));
 
 export const tabTitles = (ws: Workspace, devices: OpenDevice[] = []): string[] =>
-  ws.tabs.map((tab) => tabTitle(tab, (address) => devices.find((device) => device.address === address)?.name ?? seenNames[address] ?? address));
+  ws.tabs.map((tab) => tabTitle(tab.root, (address) => devices.find((device) => device.address === address)?.name ?? seenNames[address] ?? address));
