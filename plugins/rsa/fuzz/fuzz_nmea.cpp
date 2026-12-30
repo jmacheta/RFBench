@@ -1,5 +1,5 @@
 // One NMEA line per input.
-#include "rsa_internal.hpp"
+#include "nmea.hpp"
 
 #include <cmath>
 #include <cstddef>

@@ -18,10 +18,15 @@
 #include <variant>
 #include <vector>
 
+#include "choices.hpp"
+#include "dpx.hpp"
 #include "engine.hpp"
+#include "nmea.hpp"
 #include "rfbench/device/clock.hpp"
 #include "rfbench/device/device.hpp"
 #include "rfbench/plugins/rsa/rsa_device.hpp"
+#include "units.hpp"
+#include "write_state.hpp"
 
 namespace rfbench::plugins::rsa {
 
@@ -45,150 +50,6 @@ constexpr double safe_input_min_attenuation_db = 20.0;
 constexpr double safe_input_min_center_hz = 10e6;
 constexpr double min_display_range_db = 10.0;
 constexpr double max_display_range_db = 200.0;
-constexpr double max_latitude_deg = 90.0;
-constexpr double max_longitude_deg = 180.0;
-
-// `value` is the vendor's; tag_value is "" where the table carries none.
-struct Named {
-  char const *id;
-  char const *label;
-  int value;
-  char const *tag_value = "";
-};
-
-// In schema order.
-constexpr std::array<Named, 6> windows = {{{.id = "kaiser", .label = "Kaiser", .value = v::SpectrumWindow_Kaiser},
-                                           {.id = "mil_6db", .label = "MIL 6 dB", .value = v::SpectrumWindow_Mil6dB},
-                                           {.id = "blackman_harris", .label = "Blackman-Harris", .value = v::SpectrumWindow_BlackmanHarris},
-                                           {.id = "rectangle", .label = "Rectangle", .value = v::SpectrumWindow_Rectangle},
-                                           {.id = "flat_top", .label = "Flat top", .value = v::SpectrumWindow_FlatTop},
-                                           {.id = "hann", .label = "Hann", .value = v::SpectrumWindow_Hann}}};
-constexpr std::array<Named, 4> detectors = {
-    {{.id = "peak", .label = "Positive peak", .value = v::SpectrumDetector_PosPeak, .tag_value = "peak"},
-     {.id = "neg_peak", .label = "Negative peak", .value = v::SpectrumDetector_NegPeak, .tag_value = "neg_peak"},
-     {.id = "rms", .label = "RMS", .value = v::SpectrumDetector_AverageVRMS, .tag_value = "rms"},
-     {.id = "sample", .label = "Sample", .value = v::SpectrumDetector_Sample, .tag_value = "sample"}}};
-// An id that is no shared tag_value carries `vendor:`.
-constexpr std::array<Named, 2> trigger_modes = {{{.id = "auto", .label = "Auto", .value = v::freeRun, .tag_value = "auto"},
-                                                 {.id = "normal", .label = "Normal", .value = v::triggered, .tag_value = "normal"}}};
-constexpr std::array<Named, 2> trigger_sources = {
-    {{.id = "external", .label = "External", .value = v::TriggerSourceExternal, .tag_value = "external"},
-     {.id = "video", .label = "Video (IF power)", .value = v::TriggerSourceIFPowerLevel, .tag_value = "video"}}};
-constexpr std::array<Named, 3> trigger_transitions = {
-    {{.id = "rising", .label = "Rising", .value = v::TriggerTransitionLH, .tag_value = "rising"},
-     {.id = "falling", .label = "Falling", .value = v::TriggerTransitionHL, .tag_value = "falling"},
-     {.id = "either", .label = "Either", .value = v::TriggerTransitionEither, .tag_value = "vendor:either"}}};
-
-// id, label and tag_value are the unit symbol.
-constexpr std::array<Named, 5> units = {{{.id = "dBm", .label = "dBm", .value = v::SpectrumVerticalUnit_dBm, .tag_value = "dBm"},
-                                         {.id = "W", .label = "W", .value = v::SpectrumVerticalUnit_Watt, .tag_value = "W"},
-                                         {.id = "V", .label = "V", .value = v::SpectrumVerticalUnit_Volt, .tag_value = "V"},
-                                         {.id = "A", .label = "A", .value = v::SpectrumVerticalUnit_Amp, .tag_value = "A"},
-                                         {.id = "dBmV", .label = "dBmV", .value = v::SpectrumVerticalUnit_dBmV, .tag_value = "dBmV"}}};
-
-// A tag_value that is no shared id carries `vendor:`.
-constexpr std::array<Named, 4> clock_sources = {
-    {{.id = "internal", .label = "Internal", .value = v::FRS_INTERNAL, .tag_value = "internal"},
-     {.id = "external", .label = "External (10 MHz input)", .value = v::FRS_EXTREF, .tag_value = "external"},
-     {.id = "gnss", .label = "GNSS", .value = v::FRS_GNSS, .tag_value = "vendor:gnss"},
-     {.id = "user", .label = "User setting", .value = v::FRS_USER, .tag_value = "vendor:user"}}};
-constexpr std::array<Named, 5> satellite_systems = {{{.id = "gps_glonass", .label = "GPS and GLONASS", .value = v::GNSS_GPS_GLONASS},
-                                                     {.id = "gps_beidou", .label = "GPS and BeiDou", .value = v::GNSS_GPS_BEIDOU},
-                                                     {.id = "gps", .label = "GPS", .value = v::GNSS_GPS},
-                                                     {.id = "glonass", .label = "GLONASS", .value = v::GNSS_GLONASS},
-                                                     {.id = "beidou", .label = "BeiDou", .value = v::GNSS_BEIDOU}}};
-constexpr std::array<Named, 4> correction_modes = {{{.id = "off", .label = "Off", .value = v::GFRM_OFF},
-                                                    {.id = "freq_track", .label = "Frequency tracking", .value = v::GFRM_FREQTRACK},
-                                                    {.id = "phase_track", .label = "Phase tracking", .value = v::GFRM_PHASETRACK},
-                                                    {.id = "hold", .label = "Hold", .value = v::GFRM_HOLD}}};
-constexpr std::array<Named, 5> correction_states = {{{.id = "off", .label = "Off", .value = v::GFRS_OFF},
-                                                     {.id = "acquiring", .label = "Acquiring", .value = v::GFRS_ACQUIRING},
-                                                     {.id = "freq_tracking", .label = "Frequency tracking", .value = v::GFRS_FREQTRACKING},
-                                                     {.id = "phase_tracking", .label = "Phase tracking", .value = v::GFRS_PHASETRACKING},
-                                                     {.id = "holding", .label = "Holding", .value = v::GFRS_HOLDING}}};
-constexpr std::array<Named, 4> correction_qualities = {{{.id = "invalid", .label = "Invalid", .value = v::GFRQ_INVALID},
-                                                        {.id = "low", .label = "Low", .value = v::GFRQ_LOW},
-                                                        {.id = "medium", .label = "Medium", .value = v::GFRQ_MEDIUM},
-                                                        {.id = "high", .label = "High", .value = v::GFRQ_HIGH}}};
-constexpr std::array<Named, 4> reference_time_sources = {{{.id = "none", .label = "None", .value = v::RTSRC_NONE},
-                                                          {.id = "system", .label = "System clock", .value = v::RTSRC_SYSTEM},
-                                                          {.id = "gnss", .label = "GNSS", .value = v::RTSRC_GNSS},
-                                                          {.id = "user", .label = "User", .value = v::RTSRC_USER}}};
-// `none` until a GGA sentence reports a fix quality above 0; the value is the NMEA quality.
-constexpr std::array<Named, 9> position_fixes = {{{.id = "none", .label = "No fix", .value = 0, .tag_value = "none"},
-                                                  {.id = "gps", .label = "GPS", .value = 1, .tag_value = "vendor:gps"},
-                                                  {.id = "dgps", .label = "DGPS", .value = 2, .tag_value = "vendor:dgps"},
-                                                  {.id = "pps", .label = "PPS", .value = 3, .tag_value = "vendor:pps"},
-                                                  {.id = "rtk", .label = "RTK", .value = 4, .tag_value = "vendor:rtk"},
-                                                  {.id = "float_rtk", .label = "Float RTK", .value = 5, .tag_value = "vendor:float_rtk"},
-                                                  {.id = "estimated", .label = "Estimated", .value = 6, .tag_value = "vendor:estimated"},
-                                                  {.id = "manual", .label = "Manual", .value = 7, .tag_value = "vendor:manual"},
-                                                  {.id = "simulation", .label = "Simulation", .value = 8, .tag_value = "vendor:simulation"}}};
-
-// The load the levels of the linear units refer to.
-constexpr double load_ohm = 50.0;
-// dBmV = dBm + 10 log10(load) + 30 dB.
-inline double dbmv_offset_db() { return (10.0 * std::log10(load_ohm)) + 30.0; }
-
-// W, V, A.
-inline bool unit_is_linear(v::SpectrumVerticalUnits unit) {
-  return unit == v::SpectrumVerticalUnit_Watt || unit == v::SpectrumVerticalUnit_Volt || unit == v::SpectrumVerticalUnit_Amp;
-}
-
-// dBm is the unit the API holds the reference level in.
-inline double from_dbm(double dbm, v::SpectrumVerticalUnits unit) {
-  double const watt = std::pow(10.0, (dbm - 30.0) / 10.0);
-  switch(unit) {
-  case v::SpectrumVerticalUnit_Watt:
-    return watt;
-  case v::SpectrumVerticalUnit_Volt:
-    return std::sqrt(watt * load_ohm);
-  case v::SpectrumVerticalUnit_Amp:
-    return std::sqrt(watt / load_ohm);
-  case v::SpectrumVerticalUnit_dBmV:
-    return dbm + dbmv_offset_db();
-  default:
-    return dbm;
-  }
-}
-
-// An exact zero is -270 dBm, not the log of it.
-inline double dbm_of_watt(double watt) {
-  constexpr double floor_w = 1e-30;
-  return (10.0 * std::log10(std::max(watt, floor_w))) + 30.0;
-}
-
-// A linear value must be above 0.
-inline double to_dbm(double level, v::SpectrumVerticalUnits unit) {
-  switch(unit) {
-  case v::SpectrumVerticalUnit_Watt:
-    return (10.0 * std::log10(level)) + 30.0;
-  case v::SpectrumVerticalUnit_Volt:
-    return (10.0 * std::log10(level * level / load_ohm)) + 30.0;
-  case v::SpectrumVerticalUnit_Amp:
-    return (10.0 * std::log10(level * level * load_ohm)) + 30.0;
-  case v::SpectrumVerticalUnit_dBmV:
-    return level - dbmv_offset_db();
-  default:
-    return level;
-  }
-}
-
-// nullptr when the table holds no such id.
-inline Named const *find_named(std::span<Named const> table, std::string_view id) {
-  auto const found = std::ranges::find_if(table, [id](Named const &named) { return id == named.id; });
-  return found == table.end() ? nullptr : &*found;
-}
-
-// "" when the table holds no such value.
-template <std::size_t Count> std::string name_of(std::array<Named, Count> const &table, int value) {
-  for(Named const &named : table) {
-    if(named.value == value) {
-      return named.id;
-    }
-  }
-  return {};
-}
 
 // The library NUL-terminates a field within its length.
 inline std::string_view text_of(char const *field) { return std::string_view{field, strnlen(field, v::DEVINFO_MAX_STRLEN)}; }
@@ -205,50 +66,6 @@ constexpr double stream_max_rate_hz = 56e6;
 constexpr int stream_rate_steps = 13;
 constexpr double stream_bandwidth_ratio = 5.0 / 7.0;
 constexpr double stream_tick_hz = 112e6;
-
-// The library reports the RBW range only. The traces come in W whatever the bitmap's unit is.
-constexpr double window_change_hz = 1e-3; // below it a center or span is the held one
-constexpr double dpx_max_span_hz = 40e6;
-constexpr std::array<std::int32_t, 6> dpx_widths = {201, 401, 801, 1001, 3001, 5001};
-constexpr std::array<std::int32_t, 3> dpx_points_per_pixel = {1, 3, 5};
-constexpr double dpx_min_level_dbm = -200.0;
-constexpr double dpx_max_level_dbm = 50.0;
-constexpr double dpx_min_level_range_db = 1.0;
-constexpr double dpx_min_persistence_s = 0.05;
-constexpr double dpx_max_persistence_s = 60.0;
-constexpr double dpx_min_line_time_s = 0.001; // also the time resolution of the spectrogram
-constexpr double dpx_max_line_time_s = 10.0;
-constexpr auto dpx_image_every = std::chrono::milliseconds(100);
-constexpr int dpx_trace_count = 3;
-constexpr double sogram_steps = 254.0; // a spectrogram byte: 0 is the bottom level, 254 the top
-constexpr std::array<Named, 5> dpx_trace_types = {{{.id = "average", .label = "Average", .value = v::TraceTypeAverage, .tag_value = "average"},
-                                                   {.id = "max", .label = "Max", .value = v::TraceTypeMax, .tag_value = "vendor:max"},
-                                                   {.id = "max_hold", .label = "Max hold", .value = v::TraceTypeMaxHold, .tag_value = "max_hold"},
-                                                   {.id = "min", .label = "Min", .value = v::TraceTypeMin, .tag_value = "vendor:min"},
-                                                   {.id = "min_hold", .label = "Min hold", .value = v::TraceTypeMinHold, .tag_value = "min_hold"}}};
-// The spectrogram keeps no holds (header: DPX_SetSogramTraceType refuses them).
-constexpr std::array<Named, 3> sogram_trace_types = {{{.id = "average", .label = "Average", .value = v::TraceTypeAverage},
-                                                      {.id = "max", .label = "Max", .value = v::TraceTypeMax},
-                                                      {.id = "min", .label = "Min", .value = v::TraceTypeMin}}};
-
-// Held here and sent before every run of the DPX: the library reports back the actual RBW only.
-struct DpxSettings {
-  double span_hz = 10e6;
-  double rbw_hz = 100e3;    // after a configuration: the library's actual RBW
-  std::int32_t width = 801; // the bitmap's columns
-  std::int32_t points_per_pixel = 1;
-  double top_dbm = 0;
-  double bottom_dbm = -100;
-  double persistence_s = 1;
-  bool infinite_persistence = false;
-  std::array<v::TraceType, dpx_trace_count> traces = {v::TraceTypeMaxHold, v::TraceTypeMin, v::TraceTypeAverage};
-  bool spectrogram = false;
-  double line_time_s = 0.1;
-  v::TraceType spectrogram_trace = v::TraceTypeMax;
-};
-
-// What a preset sets, as after the open.
-[[nodiscard]] device::Values dpx_defaults();
 
 enum class Mode : std::uint8_t { analyzer, iq, dpx };
 
@@ -290,18 +107,6 @@ constexpr GroupFlags status_groups = over_temperature_group | warmup_group | ali
 constexpr GroupFlags family_groups = clock_group | gnss_group | receiver_group | position_group | correction_group | reference_time_group;
 constexpr GroupFlags poll_groups = status_groups | receiver_group | position_group | correction_group | reference_time_group | power_group;
 constexpr GroupFlags all_groups = write_groups | status_groups | gnss_group | family_groups | power_group;
-
-// South and west are negative, the altitude is above mean sea level in m.
-struct Gga {
-  int quality = 0;
-  double latitude_deg = 0;
-  double longitude_deg = 0;
-  double altitude_m = 0;
-  int satellites = 0;
-};
-
-// Without the line end; no value for another sentence or a malformed one.
-[[nodiscard]] std::optional<Gga> parse_gga(std::string_view line);
 
 struct StreamOrigin {
   std::uint64_t ticks = 0;
@@ -384,71 +189,6 @@ struct Pending {
 };
 
 enum class Wait : std::uint8_t { ready, stopped, waiting_for_trigger };
-
-// A boolean goes as 0 or 1, a choice as the vendor's value, a real clamped to the plugin's range.
-struct Setter {
-  std::string_view id;
-  char const *function;
-  int (*send)(Api const &api, double number);
-  std::span<Named const> choices = {}; // NOLINT(readability-redundant-member-init): a designated initializer that omits it warns
-  double low = -std::numeric_limits<double>::infinity();
-  double high = std::numeric_limits<double>::infinity();
-};
-
-// A vendor call of a write, or a value the plugin keeps; sent in list order.
-struct Step {
-  // From `continuous` on nothing goes to the library.
-  enum class Op : std::uint8_t {
-    center,
-    settings,
-    setter,
-    trace,
-    stream_bandwidth,
-    dpx,
-    iq_config,
-    level,
-    output_on,
-    output_off,
-    continuous,
-    display_range,
-    sweep_time,
-    keep_level,
-    nothing
-  };
-  Op op;
-  std::vector<std::size_t> entries; // indices into the request
-  double number = 0;                // the value sent or kept; the slot of a trace
-  Setter const *setter = nullptr;
-};
-
-struct WriteState {
-  // The read-back moved by the entries before this one; a rejected sweep window goes back to the initial center and span.
-  double start_hz = 0;
-  double stop_hz = 0;
-  double center_hz = 0;
-  double span_hz = 0;
-  double initial_center_hz = 0;
-  double initial_span_hz = 0;
-  double sweep_time_s = 0;
-  v::Spectrum_Settings settings{}; // what SetSettings sends; its span is set on sending
-  std::array<bool, 3> trace_enabled{};
-  std::array<v::SpectrumDetectors, 3> trace_detector{};
-  bool auto_attenuation = false;
-  bool generator_on = false;
-  std::optional<double> level_dbm;
-  // Per requested entry, in request order; no value when it was accepted.
-  std::vector<std::optional<std::string>> rejected;
-  // In request order.
-  std::vector<Step> steps;
-  std::vector<std::size_t> sweep_entries;
-  // Set when the derived window fails a range check: every sweep entry is rejected.
-  std::string sweep_problem;
-  bool window_coerced = false; // an edge entry collapsed the window onto the written edge
-  bool zero_span = false;      // the working span is 0
-  bool generator_failed = false;
-  double stream_bandwidth_hz = 0;
-  DpxSettings dpx;
-};
 
 // schema.cpp
 [[nodiscard]] device::Parameter make_parameter(device::Id const &id, std::string const &label, std::string description, device::Type type,
