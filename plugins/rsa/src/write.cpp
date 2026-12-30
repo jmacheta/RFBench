@@ -45,20 +45,6 @@ bool same_as_requested(Id const &id, Value const &requested, Value const &actual
              (linear_level && id == "ref_level" ? 0.0 : absolute_tolerance);
 }
 
-// Which entries of a SPECTRUM_SetSettings call a rejecting status names.
-bool settings_entry_hit(std::string_view entry, int status) {
-  if(status == v::errorParameterTraceLength) {
-    return entry == "sweep.points";
-  }
-  if(status == v::errorSpanIsLessThanRBW) {
-    return entry == "sweep.span" || entry == "rbw";
-  }
-  if(status == v::errorFrequencyOutOfRange) {
-    return entry == "sweep.span" || entry == "sweep.start" || entry == "sweep.stop";
-  }
-  return true;
-}
-
 } // namespace
 
 /**
@@ -109,7 +95,15 @@ Result<void> RsaDevice::send_calls(Values const &changes, WriteState &state) {
       Id const id = call.entries.size() == 1 ? changes[call.entries.front()].first : Id{};
       return std::unexpected{status_error(api, function, status, id)};
     }
-    reject_call_entries(call, status, status_text(api, function, status), changes, state);
+    std::string const message = status_text(api, function, status);
+    for(std::size_t const index : call.entries) {
+      state.rejected[index] = message;
+    }
+    if(call.kind == CallKind::settings) {
+      if(auto const restored = restore_center(changes, message, state); !restored.has_value()) {
+        return restored;
+      }
+    }
     if(call.kind == CallKind::generator_on) {
       state.generator_failed = true;
     }
@@ -117,19 +111,20 @@ Result<void> RsaDevice::send_calls(Values const &changes, WriteState &state) {
   return {};
 }
 
-// A SetSettings status names only the spectrum entries it is about.
-void RsaDevice::reject_call_entries(WriteCall const &call, int status, std::string const &message, Values const &changes, WriteState &state) {
-  if(call.kind == CallKind::settings) {
-    for(std::size_t const index : call.entries) {
-      if(settings_entry_hit(changes[index].first, status)) {
-        state.rejected[index] = message;
-      }
-    }
-    return;
+// A window is taken whole or not at all: after a refused SetSettings the center sent before it goes back.
+Result<void> RsaDevice::restore_center(Values const &changes, std::string const &message, WriteState &state) {
+  auto const center = std::ranges::find(state.calls, CallKind::center, &WriteCall::kind);
+  if(state.sweep_entries.empty() || center == state.calls.end() || center->entries.empty()) {
+    return {};
   }
-  for(std::size_t const index : call.entries) {
+  for(std::size_t const index : center->entries) {
     state.rejected[index] = message;
   }
+  state.center_hz = state.initial_center_hz;
+  if(int const status = api.CONFIG_SetCenterFreq(state.center_hz); ends_write(classify(status))) {
+    return std::unexpected{status_error(api, "CONFIG_SetCenterFreq", status, changes[center->entries.front()].first)};
+  }
+  return {};
 }
 
 // The kept level goes back to what it was.
@@ -299,7 +294,7 @@ Result<WriteReport> RsaDevice::write(Values const &changes, [[maybe_unused]] Pro
   auto const dpx_shape = [this] { return std::tuple{dpx_min_rbw_hz, dpx_max_rbw_hz, dpx.spectrogram}; };
   auto const dpx_shape_before = dpx_shape();
   validate_entries(changes, state);
-  reject_sweep_entries(state);
+  plan_sweep(changes, state);
   if(!state.sweep_entries.empty() && state.sweep_problem.empty()) {
     state.zero_span = state.span_hz == 0;
   }

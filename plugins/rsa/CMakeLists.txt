@@ -27,7 +27,7 @@ rfbench_add_plugin(rsa SOURCES src/plugin.cpp HOSTED)
 target_link_libraries(rfbench_plugin_rsa PRIVATE rfbench_rsa)
 
 if (RFBENCH_TESTS)
-  add_executable(rfbench_ut_rsa tests/ut_rsa.cpp)
+  add_executable(rfbench_ut_rsa tests/ut_rsa.cpp tests/ut_rsa_write.cpp)
   target_link_libraries(rfbench_ut_rsa PRIVATE rfbench_rsa rfbench_test_support GTest::gtest_main)
   target_compile_definitions(
     rfbench_ut_rsa PRIVATE RFBENCH_UT_MODULE_RSA="$<TARGET_FILE:rfbench_plugin_rsa>" RFBENCH_RSA_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data"

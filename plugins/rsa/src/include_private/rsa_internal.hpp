@@ -201,6 +201,7 @@ constexpr double stream_bandwidth_ratio = 5.0 / 7.0;
 constexpr double stream_tick_hz = 112e6;
 
 // The library reports the RBW range only. The traces come in W whatever the bitmap's unit is.
+constexpr double window_change_hz = 1e-3; // below it a center or span is the held one
 constexpr double dpx_max_span_hz = 40e6;
 constexpr std::array<double, 6> dpx_widths = {201, 401, 801, 1001, 3001, 5001};
 constexpr std::array<double, 3> dpx_points_per_pixel = {1, 3, 5};
@@ -577,7 +578,6 @@ private:
   // write_entries.cpp
   void validate_entries(device::Values const &changes, WriteState &state);
   [[nodiscard]] std::string check_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state);
-  [[nodiscard]] std::string check_sweep_entry(device::Id const &id, device::Value const &value, WriteState &state) const;
   [[nodiscard]] std::string check_stream_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state) const;
   [[nodiscard]] std::string check_settings_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state) const;
   [[nodiscard]] std::string check_setter_entry(Setter const &setter, device::Value const &value, std::size_t index, WriteState &state) const;
@@ -587,11 +587,12 @@ private:
   void add_center_call(WriteState &state, std::size_t index) const;
   void add_settings_call(WriteState &state, std::size_t index) const;
   void add_setter_call(WriteState &state, std::string_view id, double number, std::size_t index) const;
-  void reject_sweep_entries(WriteState &state) const;
+  void plan_sweep(device::Values const &changes, WriteState &state);
 
   // write.cpp
   void add_iq_config_call(device::Values const &changes, WriteState &state);
   device::Result<void> send_calls(device::Values const &changes, WriteState &state);
+  device::Result<void> restore_center(device::Values const &changes, std::string const &message, WriteState &state);
   static void reject_call_entries(WriteCall const &call, int status, std::string const &message, device::Values const &changes, WriteState &state);
   void fail_generator_entries(WriteState &state, device::Values const &changes, std::optional<double> const &level_before);
   device::WriteReport build_report(device::Values const &changes, WriteState const &state, device::Values const &before);

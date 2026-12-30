@@ -886,6 +886,12 @@ struct Calls {
        s) {
       return s;
     }
+    if(set.span < set.rbw) {
+      return v::errorSpanIsLessThanRBW;
+    }
+    if(fake().center - (set.span / 2) < 0) {
+      return v::errorFrequencyOutOfRange;
+    }
     fake().settings = set;
     return v::noError;
   }
