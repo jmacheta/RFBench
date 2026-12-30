@@ -1,6 +1,6 @@
 import type uPlot from "uplot";
 import { describe, expect, it, vi } from "vitest";
-import { axisScale, failingPoints, axisValues, scaleFrequency, defaultLevelAxis, drawFailing, limitColor, limitStroke, tickTexts, frameToPlotData, isStale, levelAxis, logSplits, tablePoints, plotPoint, nearestMarker, plotProvenance, stableLevelAxis, type PlotData } from "./plot";
+import { axisScale, failingPoints, axisValues, scaleFrequency, defaultLevelAxis, drawFailing, limitColor, limitStroke, tickTexts, frameToPlotData, isStale, levelAxis, logSplits, tablePoints, zoomWindow, plotPoint, nearestMarker, plotProvenance, stableLevelAxis, type PlotData } from "./plot";
 import type { DecodedFrame } from "./protocol";
 import type { SchemaJson } from "./panel";
 
@@ -356,5 +356,16 @@ describe("pointer on a plot", () => {
     expect(nearestMarker(points, 111)).toBe("M3");
     expect(nearestMarker(points, 121)).toBe("");
     expect(nearestMarker([{ id: "M1", px: Number.NaN }], 0)).toBe("");
+  });
+});
+
+describe("a zoom asked from a list", () => {
+  it("stays within the data, and is none where the window misses it", () => {
+    const xs = [430, 435, 440];
+    expect(zoomWindow(434, 436, xs)).toEqual({ min: 433.96, max: 436.04 });
+    expect(zoomWindow(429, 431, xs)).toEqual({ min: 430, max: 431.04 });
+    expect(zoomWindow(99.9, 100.1, xs)).toBeNull();
+    expect(zoomWindow(500, 501, xs)).toBeNull();
+    expect(zoomWindow(1, 2, [])).toBeNull();
   });
 });

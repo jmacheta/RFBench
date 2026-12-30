@@ -11,7 +11,7 @@
   import type { MeasurementHeadline } from "./lib/measurement";
   import { formatSI, levelText, pointSpacing, readoutText } from "./lib/format";
   import { keyAction, key_help, type KeyAction, type KeyContext } from "./lib/keys";
-  import { nearestMarker, plotPoint, axisScale, axisStyle, axisTitle, cssColor, drawFailing, failingPoints, isLeftOut, limitColor, limitStroke, logSplits, pixelRatio, plot_font, seriesColor, seriesName, tickTexts, type PlotUnit } from "./lib/plot";
+  import { nearestMarker, plotPoint, axisScale, axisStyle, axisTitle, cssColor, drawFailing, failingPoints, isLeftOut, limitColor, limitStroke, logSplits, pixelRatio, plot_font, zoomWindow, seriesColor, seriesName, tickTexts, type PlotUnit } from "./lib/plot";
   import { aspectOf, plotPicture } from "./lib/picture_plot";
   import type { DeviceSession } from "./lib/session.svelte";
   import AxisControl from "./AxisControl.svelte";
@@ -107,9 +107,10 @@
 
   /** Within the data's window, as a drag would. */
   export function zoomTo(from: number, to: number): void {
-    const xs = unit.data.x;
-    const margin = 0.02 * (to - from);
-    plot?.setScale("x", { min: Math.max(xs[0], from - margin), max: Math.min(xs[xs.length - 1], to + margin) });
+    const window = zoomWindow(from, to, unit.data.x);
+    if (window !== null) {
+      plot?.setScale("x", window);
+    }
   }
 
   onMount(() => {

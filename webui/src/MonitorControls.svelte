@@ -58,7 +58,7 @@
   function show(id: number, x: number | null): void {
     selected = id;
     if (x !== null && monitor !== null) {
-      session.runZoom = { stream: monitor.stream, center: x };
+      session.askZoom({ stream: monitor.stream, center: x });
     }
   }
 

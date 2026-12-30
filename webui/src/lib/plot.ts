@@ -501,3 +501,12 @@ export function nearestMarker(markers: { id: string; px: number; py?: number }[]
   }
   return best;
 }
+
+/** `from`–`to` with a little room, within the data as a drag would be; null where the window misses the data. */
+export function zoomWindow(from: number, to: number, xs: ArrayLike<number>): { min: number; max: number } | null {
+  if (xs.length === 0 || to < xs[0] || from > xs[xs.length - 1]) {
+    return null;
+  }
+  const margin = 0.02 * (to - from);
+  return { min: Math.max(xs[0], from - margin), max: Math.min(xs[xs.length - 1], to + margin) };
+}

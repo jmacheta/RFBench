@@ -1,5 +1,6 @@
 /** One session a device for the page, so a device is watched once however many panels show it. */
 
+import { tick } from "svelte";
 import { downloadBlob } from "./download";
 import { levelOffset, levelView, type LevelPoint, type LevelState } from "./level";
 import { decodeBytes } from "./measure";
@@ -758,6 +759,12 @@ export class DeviceSession {
     } catch {
       // without storage it goes with the page
     }
+  }
+
+  /** A zoom for the views open now: one that none takes is dropped. */
+  askZoom(zoom: NonNullable<DeviceSession["runZoom"]>): void {
+    this.runZoom = zoom;
+    void tick().then(() => (this.runZoom = null));
   }
 
   /** `monitor.start`, `monitor.stop`, `monitor.clear` or `monitor.events`; a refusal throws. */

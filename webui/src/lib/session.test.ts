@@ -191,6 +191,14 @@ describe("SessionPool", () => {
     expect((await at("tinysa:a")).runPlan).toEqual(plan);
     vi.unstubAllGlobals();
   });
+  it("drops a zoom no open view took", async () => {
+    const { client } = fakeClient();
+    const session = new SessionPool(client).acquire("d1");
+    session.askZoom({ stream: "spectrum", center: 1e8 });
+    expect(session.runZoom).not.toBeNull();
+    await new Promise((done) => setTimeout(done));
+    expect(session.runZoom).toBeNull();
+  });
   it("tells a refused write of a closed field in the status strip", () => {
     const { client } = fakeClient();
     const session = new SessionPool(client).acquire("d1");
