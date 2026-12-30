@@ -3543,7 +3543,7 @@ rfbench::measure::GateShape shape_of(std::string_view name) { return named<rfben
 
 std::optional<rfbench::measure::Result> run_time_domain(rfbench::measure::TimeDomainSpec spec, std::shared_ptr<Frame const> const &input) {
   Settings settings;
-  settings.time_domain = std::move(spec);
+  settings.time_domain = spec;
   Processor processor{std::move(settings)};
   return processor.process(input, schema(), 1);
 }
@@ -3666,7 +3666,7 @@ TEST(Measure, ALowpassStepSettlesAtTheReflectionForEveryWindow) {
 TEST(Measure, AWindowKeepsThePeakAndRectLeaksMoreThanHannOrKaiser) {
   // The peak stays at its delay with height 1, and the rectangular window's skirt stands above Hann's and Kaiser's.
   auto const delta_f = 1e7;
-  auto sidelobe = [&](std::string window, double tau, std::size_t index, double height_tol) {
+  auto sidelobe = [&](std::string const &window, double tau, std::size_t index, double height_tol) {
     rfbench::measure::TimeDomainSpec spec;
     spec.mode = rfbench::measure::TimeMode::bandpass;
     spec.window = window_of(window);
@@ -5216,7 +5216,7 @@ TEST(Measure, TheTimeGridAndTheGateReachBothEndsOfTheAliasFreeRange) {
   // Points 10 MHz apart: the alias-free range is 100 ns; both may start at −50 ns and stop at 100 ns.
   double const range = 1.0 / bin_step;
   auto const reason = [](rfbench::measure::TimeDomainSpec spec, std::shared_ptr<Frame const> const &frame) {
-    return run_time_domain(std::move(spec), frame).value().time_domain.value().reason;
+    return run_time_domain(spec, frame).value().time_domain.value().reason;
   };
   auto const gate = [](double start, double stop) {
     return rfbench::measure::TimeDomainSpec{.mode = rfbench::measure::TimeMode::bandpass,
