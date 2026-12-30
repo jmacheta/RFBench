@@ -80,6 +80,7 @@ if (RFBENCH_TESTS)
     tests/ut_measurements.cpp
     tests/ut_methods.cpp
     tests/ut_monitor.cpp
+    tests/ut_profile_runs.cpp
     tests/ut_profiles.cpp
     tests/ut_protocol.cpp
     tests/ut_record.cpp
