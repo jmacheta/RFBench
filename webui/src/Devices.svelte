@@ -13,7 +13,7 @@
 
 <script lang="ts">
   import { onMount } from "svelte";
-  import { discover_interval_ms, scheduleDiscovery } from "./lib/discovery";
+  import { scheduleDiscovery } from "./lib/discovery";
   import { errorMessage } from "./lib/format";
   import { displayName } from "./lib/name";
   import type { ProtocolClient } from "./lib/protocol";
@@ -33,11 +33,6 @@
     address: string;
     label?: string;
     serial?: string;
-  }
-
-  interface ClosedEvent {
-    device: string;
-    reason?: { code: string; message: string } | null;
   }
 
   let openDevices = $state<OpenDevice[]>([]);
@@ -136,8 +131,7 @@
         discoveryError = errorMessage(reason);
       },
     );
-    const offClosed = client.on("device.closed", (params) => {
-      const event = params as ClosedEvent;
+    const offClosed = client.on("device.closed", (event) => {
       const lost = openDevices.find((entry) => entry.device === event.device);
       if (lost !== undefined && event.reason != null) {
         closedNotice = `${nameOf(lost)} closed: ${event.reason.message}`;
@@ -145,8 +139,8 @@
       openDevices = openDevices.filter((entry) => entry.device !== event.device);
       delete others[event.device];
     });
-    const offOpening = client.on("device.opening", (params) => {
-      openingNote = (params as { note?: string }).note ?? "";
+    const offOpening = client.on("device.opening", (event) => {
+      openingNote = event.note ?? "";
     });
     const offLost = client.on("connection.lost", () => {
       stop();

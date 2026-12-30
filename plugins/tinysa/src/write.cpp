@@ -52,34 +52,20 @@ Result<WriteResult> TinySaDevice::send_entry(Id const &id, std::string const &co
 }
 
 Result<void> TinySaDevice::read_back_entries(WriteState &state, Progress &progress) {
-  if(state.read_back_rbw) {
-    if(auto const error = refresh_rbw(progress); !error.has_value()) {
-      return std::unexpected(error.error());
+  constexpr std::array<std::pair<unsigned, Result<void> (TinySaDevice::*)(Progress &)>, 6> refreshers{{
+      {read_rbw, &TinySaDevice::refresh_rbw},
+      {read_attenuation, &TinySaDevice::refresh_attenuation},
+      {read_sweep_time, &TinySaDevice::refresh_sweep_time},
+      {read_trace, &TinySaDevice::refresh_trace},
+      {read_ext_gain, &TinySaDevice::refresh_ext_gain},
+      {read_calc, &TinySaDevice::refresh_calc},
+  }};
+  for(auto const &[owed, refresh] : refreshers) {
+    if((state.read_back & owed) == 0) {
+      continue;
     }
-  }
-  if(state.read_back_attenuation) {
-    if(auto const error = refresh_attenuation(progress); !error.has_value()) {
-      return std::unexpected(error.error());
-    }
-  }
-  if(state.read_back_sweep_time) {
-    if(auto const error = refresh_sweep_time(progress); !error.has_value()) {
-      return std::unexpected(error.error());
-    }
-  }
-  if(state.read_back_trace) {
-    if(auto const error = refresh_trace(progress); !error.has_value()) {
-      return std::unexpected(error.error());
-    }
-  }
-  if(state.read_back_ext_gain) {
-    if(auto const error = refresh_ext_gain(progress); !error.has_value()) {
-      return std::unexpected(error.error());
-    }
-  }
-  if(state.read_back_calc) {
-    if(auto const error = refresh_calc(progress); !error.has_value()) {
-      return std::unexpected(error.error());
+    if(auto const done = (this->*refresh)(progress); !done.has_value()) {
+      return done;
     }
   }
   return Result<void>{};
@@ -94,8 +80,7 @@ Result<WriteResult> TinySaDevice::write_rbw(Parameter const &parameter, double w
   auto result = send_and_keep(parameter.id, "rbw " + format_khz(chosen), chosen != wanted, rbw_hz, chosen, state);
   if(taken(result)) {
     rbw_auto = false;
-    state.read_back_rbw = true;
-    state.read_back_sweep_time = true; // the device sets the sweep time from the span and the RBW
+    state.read_back |= read_rbw | read_sweep_time; // the device sets the sweep time from the span and the RBW
     state.round_check.emplace_back(state.index, chosen);
   }
   return result;
@@ -108,30 +93,25 @@ Result<WriteResult> TinySaDevice::write_mode(std::string const &wanted, WriteSta
     return result;
   }
   mode = wanted; // the device prints no mode
-  current_schema = build_schema();
   forget_reset_settings();
-  state.read_back_rbw = true;
-  state.read_back_attenuation = true;
-  state.read_back_sweep_time = true;
+  state.read_back |= read_rbw | read_attenuation | read_sweep_time;
   measurement.reset();
-  if(!in_generator_mode()) {
-    if(auto const window = confirm_window(state.progress); !window.has_value()) {
-      mode.reset(); // the next acquisition sends the mode and reads the window again
-      return std::unexpected(window.error());
+  // A generator that prints no level range keeps the model's.
+  auto const asked = [&]() -> Result<void> {
+    if(!in_generator_mode()) {
+      return confirm_window(state.progress);
     }
-  }
-  if(in_generator_mode()) {
-    // A device that prints no range keeps the model's.
     if(auto const usage = ask("level", state.progress); usage.has_value()) {
       level_range_dbm = parse_range(*usage);
-      current_schema = build_schema();
     }
-  }
-  if(in_generator_mode()) {
-    if(auto const error = refresh_modulations(state.progress); !error.has_value()) {
-      return std::unexpected(error.error());
+    return refresh_modulations(state.progress);
+  }();
+  current_schema = build_schema();
+  if(!asked.has_value()) {
+    if(!in_generator_mode()) {
+      mode.reset(); // the next acquisition sends the mode and reads the window again
     }
-    current_schema = build_schema();
+    return std::unexpected(asked.error());
   }
   return result;
 }
@@ -223,9 +203,7 @@ Result<WriteResult> TinySaDevice::write_measurement(std::string const &wanted, W
     return std::unexpected(low.error());
   }
   if(*low) { // the mode may have changed on the device, which resets these
-    state.read_back_rbw = true;
-    state.read_back_attenuation = true;
-    state.read_back_sweep_time = true;
+    state.read_back |= read_rbw | read_attenuation | read_sweep_time;
   }
   bool const switched_on = wanted == "channel_power";
   auto result = send_and_keep("measurement", switched_on ? measure_command() : "measure off", false, measurement, wanted, state);
@@ -236,11 +214,8 @@ Result<WriteResult> TinySaDevice::write_measurement(std::string const &wanted, W
   if(switched_on) { // the device set these for the measurement
     rbw_auto.reset();
     attenuation_auto.reset();
-    state.read_back_rbw = true;
-    state.read_back_attenuation = true;
-    state.read_back_sweep_time = true;
-    state.read_back_trace = true;
-  } else if(auto const window = send_window(WindowPlan{.indices = {}, .clamped = {}, .start_hz = start_hz, .stop_hz = stop_hz}, state.progress);
+    state.read_back |= read_rbw | read_attenuation | read_sweep_time | read_trace;
+  } else if(auto const window = send_window({.start_hz = start_hz, .stop_hz = stop_hz}, state.progress);
             !window.has_value()) { // `measure off` leaves the measurement's window
     return std::unexpected(window.error());
   }
@@ -258,8 +233,7 @@ Result<WriteResult> TinySaDevice::write_channel_width(Parameter const &parameter
     channel_width_hz = held;
     return result;
   }
-  state.read_back_rbw = true;
-  state.read_back_sweep_time = true;
+  state.read_back |= read_rbw | read_sweep_time;
   return result;
 }
 
@@ -274,108 +248,47 @@ Result<WriteResult> TinySaDevice::apply_number(Parameter const &parameter, doubl
   if(id == "rbw") {
     return write_rbw(parameter, wanted, state);
   }
-  if(id == "attenuation") {
-    double const steps = std::round(chosen);
-    auto result = send_and_keep(id, "attenuate " + format_plain(steps), steps != wanted, attenuation_db, steps, state);
-    if(taken(result)) {
-      attenuation_auto = false;
-      state.read_back_attenuation = true;
-      state.round_check.emplace_back(state.index, steps);
-    }
-    return result;
-  }
-  if(id == "sweep_time" || id == "generator.sweep.time") { // the device's one sweep time
-    auto result = send_and_keep(id, "sweeptime " + format_plain(chosen, sweep_time_decimals), chosen != wanted, sweep_time_s, chosen, state);
-    if(taken(result)) {
-      state.read_back_sweep_time = true;
-      state.round_check.emplace_back(state.index, chosen);
-    }
-    return result;
-  }
-  if(id == "ref_level") {
-    auto result = send_entry(id, "trace reflevel " + format_plain(wanted), false, state);
-    if(taken(result)) {
-      state.read_back_trace = true;
-      state.round_check.emplace_back(state.index, wanted);
-    }
-    return result;
-  }
   if(id == "display.range") {
     auto result = send_entry(id, "trace scale " + format_plain(chosen / display_divisions), chosen != wanted, state);
     if(taken(result)) {
-      state.read_back_trace = true;
+      state.read_back |= read_trace;
       state.round_check.emplace_back(state.index, chosen); // the device rounds the scale up to its ladder
     }
     return result;
   }
-  if(id == "ext_gain") {
-    auto result = send_and_keep(id, "ext_gain " + format_plain(chosen), chosen != wanted, ext_gain_db, chosen, state);
-    if(taken(result)) {
-      state.read_back_ext_gain = true;
-      state.round_check.emplace_back(state.index, chosen);
-    }
-    return result;
-  }
-  if(id == "trigger.level") {
-    return send_and_keep(id, "trigger " + format_plain(wanted), false, trigger_level_dbm, wanted, state);
-  }
   if(id == "measurement.channel_width") {
     return write_channel_width(parameter, wanted, state);
   }
-  if(id.starts_with("generator.sweep.")) {
+  if(id.starts_with("generator.sweep.") && id != "generator.sweep.time") { // the time is the device's one sweep time
     return write_generator_sweep(parameter, wanted, state);
   }
   if(id == "generator.modulation.period" || id == "generator.modulation.on_time") {
     return write_burst_time(parameter, wanted, state);
   }
-  if(id == "generator.modulation.count" || id == "repeat") {
-    return write_count(parameter, wanted, state);
-  }
-  return write_unreported(parameter, wanted, state);
+  return write_setting(parameter, wanted, state);
 }
 
-Result<WriteResult> TinySaDevice::write_count(Parameter const &parameter, double wanted, WriteState &state) {
-  auto const whole = std::llround(fit(parameter, wanted));
-  bool const coerced = static_cast<double>(whole) != wanted;
-  if(parameter.id == "generator.modulation.count") {
-    return send_and_keep(parameter.id, "modulation count " + std::to_string(whole), coerced, burst_count, whole, state);
-  }
-  auto result = send_and_keep(parameter.id, "repeat " + std::to_string(whole), coerced, repeat, whole, state);
-  if(taken(result)) {
-    state.read_back_sweep_time = true; // more samples a point make the sweep longer
-  }
-  return result;
-}
-
-// The plugin's copy answers.
-Result<WriteResult> TinySaDevice::write_unreported(Parameter const &parameter, double wanted, WriteState &state) {
+Result<WriteResult> TinySaDevice::write_setting(Parameter const &parameter, double wanted, WriteState &state) {
   Id const &id = parameter.id;
-  double const chosen = fit(parameter, wanted);
-  struct Setting {
-    std::string_view id;
-    std::string_view command;
-    std::optional<double> TinySaDevice::*copy;
-    bool whole;
-  };
-  static constexpr std::array settings{
-      Setting{.id = "generator.frequency", .command = "freq ", .copy = &TinySaDevice::generator_frequency_hz, .whole = true},
-      Setting{.id = "generator.level", .command = "level ", .copy = &TinySaDevice::generator_level_dbm, .whole = false},
-      Setting{.id = "generator.modulation.frequency", .command = "modulation freq ", .copy = &TinySaDevice::modulation_hz, .whole = true},
-      Setting{.id = "generator.modulation.depth", .command = "modulation depth ", .copy = &TinySaDevice::modulation_depth, .whole = true},
-      Setting{
-          .id = "generator.modulation.deviation", .command = "modulation deviation ", .copy = &TinySaDevice::modulation_deviation_hz, .whole = true},
-      Setting{.id = "generator.level_change", .command = "levelchange ", .copy = &TinySaDevice::level_change_db, .whole = false},
-      Setting{.id = "direct.start", .command = "direct start ", .copy = &TinySaDevice::direct_start_hz, .whole = true},
-      Setting{.id = "direct.stop", .command = "direct stop ", .copy = &TinySaDevice::direct_stop_hz, .whole = true},
-  };
-  std::span<Setting const> const known{settings};
-  auto const setting = std::ranges::find(known, id, &Setting::id);
-  if(setting == known.end()) {
+  Setting const *const setting = find_setting(id);
+  if(setting == nullptr || setting->command.empty()) {
     return rejected(id, "read-only");
   }
+  double const chosen = fit(parameter, wanted);
   double const sent = setting->whole ? std::round(chosen) : chosen;
-  auto result = send_and_keep(id, std::string{setting->command} + format_plain(sent), sent != wanted, this->*(setting->copy), sent, state);
-  if(taken(result) && id == "generator.frequency") {
+  auto result = send_entry(id, std::string{setting->command} + format_plain(sent, setting->decimals), sent != wanted, state);
+  if(!taken(result)) {
+    return result;
+  }
+  keep(setting->copy, Value{sent});
+  state.read_back |= setting->read_back;
+  if(setting->read_back != 0) {
+    state.round_check.emplace_back(state.index, sent); // the device may round it
+  }
+  if(id == "attenuation") {
+    attenuation_auto = false;
+  }
+  if(id == "generator.frequency") {
     sweep_start_hz.reset(); // one frequency ends the sweep
     sweep_stop_hz.reset();
   }
@@ -393,33 +306,19 @@ Result<WriteResult> TinySaDevice::apply_choice(Id const &id, std::string const &
   if(id == "calibration.output") {
     return write_calibration_output(wanted, state);
   }
-  // The device takes the word silently, so the plugin's copy answers.
-  struct Setting {
-    std::string_view id;
-    std::string_view command;
-    std::optional<std::string> TinySaDevice::*copy;
-  };
-  static constexpr std::array settings{
-      Setting{.id = "spur_removal", .command = "spur ", .copy = &TinySaDevice::spur_removal},
-      Setting{.id = "lna2", .command = "lna2 ", .copy = &TinySaDevice::lna2},
-      Setting{.id = "agc", .command = "agc ", .copy = &TinySaDevice::agc},
-      Setting{.id = "avoid", .command = "avoid ", .copy = &TinySaDevice::avoid},
-      Setting{.id = "ultra", .command = "ultra ", .copy = &TinySaDevice::ultra},
-      Setting{.id = "trigger.mode", .command = "trigger ", .copy = &TinySaDevice::trigger_mode},
-      Setting{.id = "trace[1].mode", .command = "calc 1 ", .copy = &TinySaDevice::calc_mode},
-      Setting{.id = "generator.modulation", .command = "modulation ", .copy = &TinySaDevice::modulation},
-  };
-  std::span<Setting const> const known{settings};
-  auto const setting = std::ranges::find(known, id, &Setting::id);
-  if(setting == known.end()) {
+  Setting const *const setting = find_setting(id);
+  if(setting == nullptr || setting->command.empty()) {
     return rejected(id, "read-only");
   }
-  auto result = send_and_keep(id, std::string{setting->command} + wanted, false, this->*(setting->copy), wanted, state);
-  if(taken(result) && id == "generator.modulation") {
-    current_schema = build_schema(); // the burst's trigger action comes and goes with burst
+  // The device takes the word silently, so the plugin's copy answers.
+  auto result = send_entry(id, std::string{setting->command} + wanted, false, state);
+  if(!taken(result)) {
+    return result;
   }
-  if(taken(result) && id == "trace[1].mode") {
-    state.read_back_calc = true; // the read-back is the value
+  keep(setting->copy, Value{wanted});
+  state.read_back |= setting->read_back;
+  if(id == "generator.modulation") {
+    current_schema = build_schema(); // the burst's trigger action comes and goes with burst
   }
   return result;
 }
@@ -432,9 +331,6 @@ Result<WriteResult> TinySaDevice::apply_boolean(Id const &id, bool wanted, Write
   if(id == "generator.output") {
     return write_generator_output(wanted, state);
   }
-  if(id == "direct") {
-    return send_and_keep(id, wanted ? "direct on" : "direct off", false, direct, wanted, state);
-  }
   if(id == "generator.modulation.ctcss") {
     auto result = send_entry(id, wanted ? "modulation ctcss on" : "modulation ctcss off", false, state);
     if(taken(result)) {
@@ -444,21 +340,28 @@ Result<WriteResult> TinySaDevice::apply_boolean(Id const &id, bool wanted, Write
     }
     return result;
   }
-  if(id == "preamp") {
-    return send_and_keep(id, wanted ? "lna on" : "lna off", false, lna, wanted, state);
-  }
   if(id == "rbw.auto") {
     auto result = send_and_keep(id, wanted ? "rbw auto" : "rbw " + format_khz(rbw_hz), false, rbw_auto, wanted, state);
     if(taken(result)) {
-      state.read_back_rbw = true;
-      state.read_back_sweep_time = true; // the device sets the sweep time from the span and the RBW it picked
+      state.read_back |= read_rbw | read_sweep_time; // the device sets the sweep time from the span and the RBW it picked
     }
     return result;
   }
-  auto result =
-      send_and_keep(id, wanted ? "attenuate auto" : "attenuate " + format_plain(std::round(attenuation_db)), false, attenuation_auto, wanted, state);
+  if(id == "attenuation.auto") {
+    auto result = send_and_keep(id, wanted ? "attenuate auto" : "attenuate " + format_plain(std::round(attenuation_db)), false, attenuation_auto,
+                                wanted, state);
+    if(taken(result)) {
+      state.read_back |= read_attenuation;
+    }
+    return result;
+  }
+  Setting const *const setting = find_setting(id);
+  if(setting == nullptr || setting->command.empty()) {
+    return rejected(id, "read-only");
+  }
+  auto result = send_entry(id, std::string{setting->command} + (wanted ? "on" : "off"), false, state);
   if(taken(result)) {
-    state.read_back_attenuation = true;
+    keep(setting->copy, Value{wanted});
   }
   return result;
 }
@@ -504,39 +407,6 @@ void TinySaDevice::collect_changes(Values const &before, WriteReport &report) {
   }
 }
 
-// Sent as one window, or all rejected.
-Result<void> TinySaDevice::apply_window(Values const &changes, WindowPlan const &window, WriteState &state) {
-  if(find_parameter(current_schema.parameters, "sweep.start") == nullptr) { // the mode has no window
-    for(std::size_t const index : window.indices) {
-      auto const &[id, value] = changes[index];
-      state.results[index] = rejected(id, check_change(current_schema.parameters, id, value).value_or("not applied"));
-    }
-    return {};
-  }
-  // place_window_entry keeps the window inside the model range, so only these can still reject it.
-  if(!window.valid_types || window.rejected || window.nonfinite) {
-    reject_window_entries(changes, window, state.results);
-    return {};
-  }
-  if(auto const sent = send_window(window, state.progress); !sent.has_value()) {
-    return sent;
-  }
-  sweep_start_hz.reset(); // the window commands move the device's one sweep window
-  sweep_stop_hz.reset();
-  if(measuring()) { // the measurement follows the window's middle
-    if(auto const again = ask(measure_command(), state.progress); !again.has_value()) {
-      return std::unexpected(again.error());
-    }
-  }
-  // The device recomputes the auto RBW and the sweep time from the span.
-  state.read_back_rbw = true;
-  state.read_back_sweep_time = true;
-  for(std::size_t const index : window.indices) {
-    report_window_entry(changes[index].first, index, window, state);
-  }
-  return {};
-}
-
 Result<WriteReport> TinySaDevice::write(Values const &changes, Progress &progress) {
   auto report = write_values(changes, progress);
   note_changes(true); // the entries before a failed one hold
@@ -550,14 +420,11 @@ Result<WriteReport> TinySaDevice::write_values(Values const &changes, Progress &
   if(auto const kept = keep_pending_scan(progress); !kept.has_value()) { // the frame drops only if a shaping value changes
     return std::unexpected(kept.error());
   }
-  WriteReport report;
-  std::vector<WriteResult> results;
-  results.reserve(changes.size());
+  WriteState state{.progress = progress, .results = {}};
+  state.results.reserve(changes.size());
   for(auto const &[id, value] : changes) {
-    results.push_back(rejected(id, "not applied"));
+    state.results.push_back(rejected(id, "not applied"));
   }
-  std::vector<std::pair<std::size_t, double>> round_check; // entries whose device read-back may differ
-  WriteState state{.results = results, .round_check = round_check, .progress = progress};
 
   // The report compares them afterwards.
   Schema const schema_before = current_schema;
@@ -572,30 +439,27 @@ Result<WriteReport> TinySaDevice::write_values(Values const &changes, Progress &
     if(!applied.has_value()) {
       return std::unexpected(applied.error());
     }
-    results[index] = std::move(*applied);
+    state.results[index] = std::move(*applied);
     return {};
   };
 
   // Ahead of the other entries: a window change makes the device raise a sweeptime below the new span's minimum. A mode entry
   // written before them goes first, since the window belongs to the mode.
-  WindowPlan window = plan_window(changes);
-  std::size_t const first_window = window.indices.empty() ? 0 : window.indices.front();
+  auto const windowed = std::ranges::find_if(changes, [](auto const &change) { return is_window_id(change.first); });
+  auto const first_window = windowed == changes.end() ? std::size_t{0} : static_cast<std::size_t>(windowed - changes.begin());
   auto const goes_first = [&](std::size_t index) { return index < first_window && changes[index].first == "mode"; };
   for(auto const index : iota(std::size_t{0}, first_window)) {
     if(goes_first(index)) {
       if(auto const done = apply(index); !done.has_value()) {
         return std::unexpected(done.error());
       }
-      window = plan_window(changes); // a mode may bring a window of its own
     }
   }
-  if(!window.indices.empty()) {
-    if(auto const done = apply_window(changes, window, state); !done.has_value()) {
-      return std::unexpected(done.error());
-    }
+  if(auto const done = apply_window(changes, state); !done.has_value()) {
+    return std::unexpected(done.error());
   }
   for(auto const index : iota(std::size_t{0}, changes.size())) {
-    if(goes_first(index) || std::ranges::find(window.indices, index) != window.indices.end()) {
+    if(goes_first(index) || is_window_id(changes[index].first)) {
       continue;
     }
     if(auto const done = apply(index); !done.has_value()) {
@@ -607,9 +471,10 @@ Result<WriteReport> TinySaDevice::write_values(Values const &changes, Progress &
     return std::unexpected(error.error());
   }
   report_read_back_values(state);
+  WriteReport report;
   collect_changes(before, report);
   report.schema_changed = current_schema != schema_before;
-  report.results = std::move(results);
+  report.results = std::move(state.results);
   return report;
 }
 
@@ -631,7 +496,7 @@ Result<Bytes> TinySaDevice::capture_screen(Progress &progress) {
       return std::unexpected(Error{.code = Code::cancelled, .message = "tinysa: the capture was ended", .id = ""});
     }
     if(std::chrono::steady_clock::now() >= deadline) {
-      return std::unexpected(device_error("the screen did not come in full"));
+      return std::unexpected(Error{.code = Code::timeout, .message = "tinysa: the screen did not come in full", .id = ""});
     }
     auto const got = stream->read_until(prompt, slice);
     if(!got.has_value()) {

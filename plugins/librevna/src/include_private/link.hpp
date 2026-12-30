@@ -11,7 +11,7 @@
 #include <string>
 #include <string_view>
 
-#include "rfbench/plugins/librevna/librevna_protocol.hpp"
+#include "librevna_protocol.hpp"
 
 namespace rfbench::plugins::librevna {
 

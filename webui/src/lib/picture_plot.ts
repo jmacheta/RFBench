@@ -1,9 +1,10 @@
 /** A second, off-screen uPlot with the options of the one on screen, drawn at the picture's size. */
 
+import { isLeftOut, pictureScale, pixelRatio } from "./picture_mode";
+
 import uPlot from "uplot";
 import { formatQuantity } from "./format";
-import { axisScale, axisStyle, axisTitle, cssColor, isLeftOut, pictureScale, pixelRatio, plot_font, tickTexts } from "./plot";
-import { plot_axis_size, plot_label_size, plot_padding_right } from "./waterfall";
+import { axisScale, axisStyle, axisTitle, cssColor, plot_font, tickTexts, plot_axis_size, plot_label_size, plot_padding_right } from "./plot";
 
 /** Width over height on screen. */
 export const aspectOf = (box: HTMLElement | null, around = { width: 0, height: 0 }): number =>
@@ -109,7 +110,7 @@ export function ageTicks(ages: number[], room: number): { row: number; age: numb
   return ticks;
 }
 
-export interface RowImage {
+interface RowImage {
   image: HTMLCanvasElement; // the newest row on top; only the first `ages.length` rows are drawn
   from: number;
   to: number;

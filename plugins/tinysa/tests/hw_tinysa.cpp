@@ -32,6 +32,7 @@
 #include "rfbench/transport/serial_port.hpp"
 #include "rfbench/transport/usb_serial.hpp"
 
+#include "rfbench/device/helpers.hpp"
 #include "rfbench/plugins/tinysa/tinysa_device.hpp"
 
 namespace {
@@ -40,32 +41,6 @@ using namespace rfbench;
 using namespace rfbench::device;
 using namespace rfbench::plugins::tinysa;
 
-Value const *find_value(Values const &values, std::string_view id) {
-  for(auto const &[value_id, value] : values) {
-    if(value_id == id) {
-      return &value;
-    }
-  }
-  return nullptr;
-}
-
-// The variant has no operator== because Table has none.
-bool value_equals(Value const &left, Value const &right) {
-  if(left.index() != right.index()) {
-    return false;
-  }
-  return std::visit(
-      [&](auto const &lhs) -> bool {
-        using T = std::decay_t<decltype(lhs)>;
-        if constexpr(std::is_same_v<T, device::Table>) {
-          auto const &rhs = std::get<device::Table>(right);
-          return lhs.columns == rhs.columns && lhs.rows == rhs.rows;
-        } else {
-          return lhs == std::get<T>(right);
-        }
-      },
-      left);
-}
 using namespace std::chrono_literals;
 using SteadyTime = std::chrono::steady_clock::time_point;
 
@@ -470,7 +445,6 @@ TEST_F(TinySaHardware, ATinySaSweepsTheFmBand) {
   EXPECT_GE(highest, median + 15.0F) << "no FM station 15 dB above the median of 88-108 MHz";
 }
 
-// The device rounds the scale up to its ladder: 80 dB reads back 100.
 TEST_F(TinySaHardware, ATinySaZeroSpanScanHasATimeAxis) {
   open();
   auto const before = device->read({Id{"sweep.start"}, Id{"sweep.stop"}, Id{"sweep.points"}, Id{"rbw"}, Id{"sweep_time"}}, progress);
@@ -627,6 +601,7 @@ TEST_F(TinySaHardware, ATinySaZeroSpanVideoTriggerAtTheNoiseLevelFiresAtOnce) {
   expect_write_ok({{Id{"trigger.mode"}, Value{"auto"}}}, "trigger back to auto");
 }
 
+// The device rounds the scale up to its ladder: 80 dB reads back 100.
 TEST_F(TinySaHardware, ATinySaWritesAndReadsBackTheDisplayValues) {
   open();
   auto const before = device->read({Id{"ref_level"}, Id{"display.range"}}, progress);
@@ -671,10 +646,10 @@ TEST_F(TinySaHardware, ATinySaWritesAndReadsBackTheControlSettings) {
     ASSERT_TRUE(report.has_value()) << id << ": " << report.error().message;
     ASSERT_EQ(report->results.size(), 1U) << id;
     EXPECT_EQ(report->results[0].outcome, wanted) << id << ": " << report->results[0].message;
-    EXPECT_TRUE(value_equals(report->results[0].value, back_wanted)) << id << ": wrote " << report->results[0].message;
+    EXPECT_TRUE(same_value(report->results[0].value, back_wanted)) << id << ": wrote " << report->results[0].message;
     auto const back = device->read({id}, progress);
     ASSERT_TRUE(back.has_value()) << id << ": " << back.error().message;
-    EXPECT_TRUE(value_equals(back->at(0).second, back_wanted)) << id << " reads back differently";
+    EXPECT_TRUE(same_value(back->at(0).second, back_wanted)) << id << " reads back differently";
   };
   check(Id{"ext_gain"}, Value{5.0}, Outcome::applied, Value{5.0});
   check(Id{"ext_gain"}, Value{150.0}, Outcome::coerced, Value{100.0}); // the device takes any number; the plugin clamps
@@ -999,6 +974,13 @@ TEST_F(TinySaHardware, ACloseDuringAThirtySecondScanReturnsWithin200MsAndTheNext
 
 class RunnerRecorder final : public RunnerEvents {
 public:
+  // What a predicate reads changed outside an event.
+  void notify() {
+    {
+      std::scoped_lock const lock{mutex};
+    }
+    condition.notify_all();
+  }
   void schema([[maybe_unused]] Schema schema, [[maybe_unused]] Values values, [[maybe_unused]] std::uint64_t settings_sequence) override {
     bump("schema");
   }
@@ -1073,7 +1055,7 @@ public:
     std::scoped_lock const lock{mutex};
     for(auto const &event : value_events) {
       for(auto const &[value_id, value] : event) {
-        if(value_id == id && value_equals(value, wanted)) {
+        if(value_id == id && same_value(value, wanted)) {
           return true;
         }
       }
@@ -1152,7 +1134,10 @@ TEST_F(TinySaHardware, ATinySaRunsInARunnerForSixtySeconds) {
   ASSERT_TRUE(recorder.wait_frames(1, 15000ms)) << "no frame while watched";
 
   std::atomic<int> write_state{0}; // 0 pending, 1 ok, 2 failed
-  runner->write({{Id{"rbw"}, Value{1000.0}}}, [&](Result<WriteReport> report) { write_state.store(report.has_value() ? 1 : 2); });
+  runner->write({{Id{"rbw"}, Value{1000.0}}}, [&](Result<WriteReport> report) {
+    write_state.store(report.has_value() ? 1 : 2);
+    recorder.notify();
+  });
   ASSERT_TRUE(recorder.wait_for([&] { return write_state.load() != 0; }, 30000ms)) << "the write never finished";
   ASSERT_EQ(write_state.load(), 1) << "the write during a scan failed";
 
@@ -1162,7 +1147,10 @@ TEST_F(TinySaHardware, ATinySaRunsInARunnerForSixtySeconds) {
     std::this_thread::sleep_for(100ms);
   }
   std::atomic<int> off_state{0};
-  runner->write({{Id{"continuous"}, Value{false}}}, [&](Result<WriteReport> report) { off_state.store(report.has_value() ? 1 : 2); });
+  runner->write({{Id{"continuous"}, Value{false}}}, [&](Result<WriteReport> report) {
+    off_state.store(report.has_value() ? 1 : 2);
+    recorder.notify();
+  });
   ASSERT_TRUE(recorder.wait_for([&] { return off_state.load() != 0; }, 30000ms)) << "the continuous write never finished";
   ASSERT_EQ(off_state.load(), 1);
 
@@ -1206,12 +1194,18 @@ TEST_F(TinySaHardware, ATinySaZeroSpanTriggerWaitsAndCloseEndsTheWait) {
   EXPECT_EQ(recorder.frame_count(), 0U) << "a waiting scan delivered a frame";
   // The runner pauses the acquire, the write discards the waiting scan and applies without a frame.
   std::atomic<int> auto_state{0};
-  runner->write({{Id{"trigger.mode"}, Value{"auto"}}}, [&](Result<WriteReport> report) { auto_state.store(report.has_value() ? 1 : 2); });
+  runner->write({{Id{"trigger.mode"}, Value{"auto"}}}, [&](Result<WriteReport> report) {
+    auto_state.store(report.has_value() ? 1 : 2);
+    recorder.notify();
+  });
   EXPECT_TRUE(recorder.wait_for([&] { return auto_state.load() != 0; }, 30000ms)) << "the write never finished";
   EXPECT_EQ(auto_state.load(), 1) << "the write during the wait failed";
   EXPECT_EQ(recorder.frame_count(), 0U) << "the discarded scan delivered a frame";
   std::atomic<int> normal_state{0};
-  runner->write({{Id{"trigger.mode"}, Value{"normal"}}}, [&](Result<WriteReport> report) { normal_state.store(report.has_value() ? 1 : 2); });
+  runner->write({{Id{"trigger.mode"}, Value{"normal"}}}, [&](Result<WriteReport> report) {
+    normal_state.store(report.has_value() ? 1 : 2);
+    recorder.notify();
+  });
   EXPECT_TRUE(recorder.wait_for([&] { return normal_state.load() != 0; }, 30000ms)) << "the write never finished";
   EXPECT_EQ(normal_state.load(), 1);
   EXPECT_TRUE(recorder.wait_for([&] { return recorder.trigger_wait_count_locked() >= 2; }, 15000ms)) << "the wait did not announce again";

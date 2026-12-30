@@ -8,14 +8,14 @@
 
   let { session, stream, onResult }: { session: DeviceSession; stream: string; onResult: () => void } = $props();
 
-  const run = $derived(session.runStatus ?? (session.runPlan === null ? null : plannedRun(session.runPlan, session.runFields?.steps)));
+  const run = $derived(session.runs.status ?? (session.runs.plan === null ? null : plannedRun(session.runs.plan, session.runs.fields?.steps)));
   const planned = $derived(run?.state === "planned");
   const busy = $derived(run !== null && underWay(run));
-  const off = $derived(session.runPlan?.off ?? []);
-  const time = (id: string): string => (busy ? "" : durationText(session.runEstimate?.steps.find((step) => step.id === id)?.seconds));
+  const off = $derived(session.runs.plan?.off ?? []);
+  const time = (id: string): string => (busy ? "" : durationText(session.runs.estimate?.steps.find((step) => step.id === id)?.seconds));
   $effect(() => {
-    void [session.runPlan, busy];
-    session.askEstimate(baseStream(session.schema, stream));
+    void [session.runs.plan, busy];
+    session.runs.askEstimate(baseStream(session.schema, stream));
   });
   const source = (id: string): string => run?.profile.steps.find((step) => step.id === id)?.source ?? "";
   const remaining = $derived(run === null ? [] : (continueSteps(run, off) ?? run.steps.filter((step) => step.state !== "measured" && step.state !== "off").map((step) => step.id)));
@@ -43,20 +43,20 @@
   }
 
   function act(): void {
-    const plan = session.runPlan;
+    const plan = session.runs.plan;
     if (planned && plan !== null) {
-      void send(() => session.run("start", startParams(baseStream(session.schema, stream), { ...plan, rbw: rbwOf(plan, session.runEstimate) })));
+      void send(() => session.run("start", startParams(baseStream(session.schema, stream), { ...plan, rbw: rbwOf(plan, session.runs.estimate) })));
     } else if (busy) {
       void send(() => session.run("stop"));
     } else if (run !== null) {
-      void send(() => session.run("continue", { steps: continueSteps(run, off), rbw: session.runPlan?.rbw }));
+      void send(() => session.run("continue", { steps: continueSteps(run, off), rbw: session.runs.plan?.rbw }));
     }
   }
 
   function toggle(id: string): void {
-    const plan = session.runPlan;
+    const plan = session.runs.plan;
     if (plan !== null) {
-      session.setPlan({ ...plan, off: plan.off.includes(id) ? plan.off.filter((other) => other !== id) : [...plan.off, id] });
+      session.runs.setPlan({ ...plan, off: plan.off.includes(id) ? plan.off.filter((other) => other !== id) : [...plan.off, id] });
     }
   }
 
@@ -74,7 +74,7 @@
     const items: MenuItem[] = [
       ...(planned ? [] : [{ label: "Zoom", reason: stepSpan(step) === null ? "no window" : undefined, run: () => zoom(step) }]),
       ...(planned ? [] : [{ label: "Measure again", reason: running, run: () => void send(() => session.run("continue", { steps: repeatSteps(run!, step.id) })) }]),
-      { label: off.includes(step.id) ? "Switch on" : "Switch off", reason: session.runPlan === null ? "no profile" : running, run: () => toggle(step.id) },
+      { label: off.includes(step.id) ? "Switch on" : "Switch off", reason: session.runs.plan === null ? "no profile" : running, run: () => toggle(step.id) },
     ];
     const target = event.currentTarget as HTMLElement;
     const box = target.getBoundingClientRect();

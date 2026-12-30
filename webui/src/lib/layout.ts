@@ -24,7 +24,7 @@ export interface Group {
   shown: number;
 }
 
-export type Place = Tile | Group;
+type Place = Tile | Group;
 
 /** Only the ratios of the sizes count. */
 export interface Split {
@@ -59,7 +59,7 @@ export const strip_height = 26;
 let counter = 0;
 
 /** The random part keeps it unique across reloads. */
-export function newTileId(): string {
+function newTileId(): string {
   counter += 1;
   return `t${Math.random().toString(36).slice(2, 8)}${counter}`;
 }

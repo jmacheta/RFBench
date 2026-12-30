@@ -5,11 +5,11 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
-#include <initializer_list>
-#include <optional>
 #include <string>
-#include <tuple>
+#include <string_view>
+#include <type_traits>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace rfbench::plugins::sim {
@@ -21,40 +21,19 @@ namespace {
 // The span divided by this, coerced to the ladder.
 constexpr double auto_rbw_divisor = 500.0;
 
-// Null for another id.
-double *modulation_setting(ToneModulation &modulation, Id const &id) {
-  for(auto const &[name, value] : std::initializer_list<std::pair<std::string_view, double *>>{{"tone.am.depth", &modulation.am_depth},
-                                                                                               {"tone.am.rate", &modulation.am_rate_hz},
-                                                                                               {"tone.fm.deviation", &modulation.fm_deviation_hz},
-                                                                                               {"tone.fm.rate", &modulation.fm_rate_hz},
-                                                                                               {"tone.pm.deviation", &modulation.pm_deviation_rad},
-                                                                                               {"tone.pm.rate", &modulation.pm_rate_hz},
-                                                                                               {"tone.psk.symbol_rate", &modulation.psk_rate_hz}}) {
-    if(id == name) {
-      return value;
-    }
-  }
-  return nullptr;
-}
+// A write of them changes the schema.
+bool changes_schema(std::string_view id) { return id == "mode" || id == "trace[2].enabled" || id == "unit.power"; }
 
-// Null for another id.
-double *extra_setting(Extras &extras, Id const &id) {
-  for(auto const &[name, value] : std::initializer_list<std::pair<std::string_view, double *>>{{"tone.harmonics", &extras.harmonics_dbc},
-                                                                                               {"spur.frequency", &extras.spur_hz},
-                                                                                               {"spur.level", &extras.spur_dbm},
-                                                                                               {"tone.pulse.duty", &extras.duty_percent},
-                                                                                               {"tone.pulse.period", &extras.period_s}}) {
-    if(id == name) {
-      return value;
-    }
+// What the device makes of an accepted value: on the ladder or in the range, a real as a double.
+Value nearest_allowed(Value const &wanted, Parameter const &parameter) {
+  auto const number = as_number(wanted);
+  if(!number.has_value()) {
+    return wanted;
   }
-  return nullptr;
-}
-
-/** Writes the value of `ladder` nearest to `wanted` into `setting`. */
-WriteResult to_ladder(Id const &id, double wanted, auto const &ladder, double &setting) {
-  setting = nearest_on_log_scale(wanted, ladder);
-  return WriteResult{.id = id, .outcome = wanted == setting ? Outcome::applied : Outcome::coerced, .value = Value{setting}, .message = ""};
+  if(!parameter.allowed.empty()) {
+    return Value{nearest_on_log_scale(*number, parameter.allowed)};
+  }
+  return clamped(parameter.type == Type::real ? Value{*number} : wanted, parameter);
 }
 
 // write fills in the value the device holds.
@@ -94,51 +73,42 @@ Result<WriteReport> SimDevice::write(Values const &changes, Progress &progress) 
     report.settings_sequence = settings_sequence;
     return report;
   }
-  std::vector<std::pair<Id, Value>> touched{}; // each id at most once, with the value it had before this write
-  auto touch = [&](Id const &id) {
-    if(find_parameter(schema_for(mode).parameters, id) != nullptr &&
-       std::ranges::none_of(touched, [&](auto const &entry) { return entry.first == id; })) {
-      touched.emplace_back(id, value_of(id));
+  Schema schema = schema_for(mode);
+  Values before;
+  auto const remember = [&] {
+    for(Parameter const &parameter : schema.parameters) {
+      if(find_value(before, parameter.id) == nullptr) {
+        before.emplace_back(parameter.id, value_of(parameter.id));
+      }
     }
   };
-  for(Id const &id : {Id{"sweep.start"}, Id{"sweep.stop"}, Id{"sweep.center"}, Id{"sweep.span"}, Id{"rbw"}, Id{"rbw.auto"}, Id{"vbw"}, Id{"vbw.auto"},
-                      Id{"sweep_time"}, Id{"sweep_time.auto"}, Id{"ref_level"}, Id{"noise_floor"}, Id{"gain"}, Id{"gain.lna"}, Id{"gain.pga"}}) {
-    touch(id); // the side effects of a change land on these: the autos follow the span and RBW, the noise floor
-               // the RBW, a unit write converts ref_level; the whole gain and its parts move each other
-  }
-
-  WindowPlan const window = plan_window(changes, start_hz, stop_hz);
+  remember();
+  Mode const mode_before = mode;
 
   for(auto const &[id, value] : changes) {
-    touch(id);
-    WriteResult result = apply_change(id, value, window);
+    WriteResult result = apply_change(schema, id, value);
     if(result.outcome == Outcome::rejected) {
       result.value = value_of(id);
+    } else if(changes_schema(id)) {
+      schema = schema_for(mode);
+      remember();
     }
     report.results.push_back(std::move(result));
   }
 
-  if(std::ranges::any_of(report.results, [](WriteResult const &result) { return is_window_id(result.id) && result.outcome != Outcome::rejected; })) {
-    start_hz = window.start; // the entries of one write land as one window
-    stop_hz = window.stop;
-  }
+  settle_window(report.results, settings.start_hz, settings.stop_hz);
   recompute_derived();
-  bool shapes_changed = false;
-  bool schema_changed = false;
-  bool mode_changed = false;
-  Schema const now = schema_for(mode);
-  Values values_now;
-  for(auto const &[id, old_value] : touched) {
-    values_now.emplace_back(id, value_of(id));
+  Values now;
+  for(auto const &[id, old_value] : before) {
+    now.emplace_back(id, value_of(id));
   }
-  report.changed = changed_since(touched, std::move(values_now));
-  for(auto const &[id, value] : report.changed) {
-    auto const *const parameter = find_parameter(now.parameters, id);
-    shapes_changed = shapes_changed || parameter == nullptr || parameter->shapes_data;
-    schema_changed = schema_changed || id == "mode" || id == "trace[2].enabled" || id == "unit.power";
-    mode_changed = mode_changed || id == "mode";
-  }
-  if(mode_changed) {
+  report.changed = changed_since(before, std::move(now));
+  report.schema_changed = std::ranges::any_of(report.changed, [](auto const &entry) { return changes_schema(entry.first); });
+  bool const shapes_changed = std::ranges::any_of(report.changed, [&](auto const &entry) {
+    Parameter const *const parameter = find_parameter(schema.parameters, entry.first);
+    return parameter == nullptr || parameter->shapes_data;
+  });
+  if(mode != mode_before) {
     armed_once = false; // an arm belongs to the mode that armed it
   }
   // A shaping change aborts a pending sweep; any other write waits it out and keeps its frame for the next acquire.
@@ -163,235 +133,41 @@ Result<WriteReport> SimDevice::write(Values const &changes, Progress &progress) 
   if(drives_cable) {
     set_cable_signal({.on = mode == Mode::generator && generator_output, .hz = generator_hz, .dbm = generator_dbm});
   }
-  report.schema_changed = schema_changed;
   report.settings_sequence = settings_sequence;
   return report;
 }
 
-bool SimDevice::known_in_any_mode(Id const &id) const {
-  return std::ranges::any_of(std::array{Mode::analyzer, Mode::generator, Mode::iq, Mode::dpx},
-                             [&](Mode candidate) { return find_parameter(schema_for(candidate).parameters, id) != nullptr; });
-}
-
-WriteResult SimDevice::apply_change(Id const &id, Value const &value, WindowPlan const &window) {
-  Schema const schema = schema_for(mode);
-  Parameter const *const parameter = find_parameter(schema.parameters, id);
-  if(parameter == nullptr && known_in_any_mode(id)) {
-    return rejected(id, "not a parameter in this mode");
-  }
-  if(auto reason = check_change(schema.parameters, id, value); reason.has_value()) {
+WriteResult SimDevice::apply_change(Schema const &schema, Id const &id, Value const &value) {
+  if(auto const reason = check_change(schema.parameters, id, value); reason.has_value()) {
     return rejected(id, *reason);
   }
-  if(id == "mode") {
-    return write_mode(id, value);
-  }
-  switch(parameter->type) {
-  case Type::real:
-    return write_real(id, value, window);
-  case Type::integer:
-    return write_integer(id, std::get<std::int64_t>(value));
-  case Type::boolean:
-    return write_boolean(id, std::get<bool>(value));
-  case Type::choice:
-    return write_choice(id, std::get<std::string>(value));
-  default:
-    return rejected(id, "not writable");
-  }
-}
-
-WriteResult SimDevice::write_mode(Id const &id, Value const &value) {
-  mode = mode_from(std::get<std::string>(value));
-  return WriteResult{.id = id, .outcome = Outcome::applied, .value = value, .message = ""};
-}
-
-WriteResult SimDevice::write_real(Id const &id, Value const &value, WindowPlan const &window) {
-  if(is_window_id(id) && window.rejected) {
-    // The negative span rejects every window entry of the write.
-    return rejected(id, "the window must end above its start");
-  }
-  double const wanted = as_number(value).value_or(0.0); // the entry check let only numbers through
-  if(id == "rbw") {
-    rbw_auto = false;
-    return to_ladder(id, wanted, rbw_ladder(), rbw_hz);
-  }
-  if(id == "vbw") {
-    vbw_auto = false;
-    return to_ladder(id, wanted, rbw_ladder(), vbw_hz);
-  }
-  double *setting = modulation_setting(modulation, id);
-  if(setting == nullptr) {
-    setting = extra_setting(extras, id);
-  }
-  if(setting != nullptr) {
-    Schema const now = schema_for(mode);
-    Range const range = find_parameter(now.parameters, id)->ranges.front();
-    double const clamped = std::clamp(wanted, range.min, range.max);
-    *setting = clamped;
-    return WriteResult{.id = id, .outcome = clamped == wanted ? Outcome::applied : Outcome::coerced, .value = Value{clamped}, .message = ""};
-  }
-  if(id == "iq.sample_rate") {
-    return to_ladder(id, wanted, iq_sample_rates, iq_sample_rate_hz);
-  }
-  if(id == "gain" || id == "gain.lna" || id == "gain.pga") {
-    return write_cable_gain(id, wanted);
-  }
-  if(id == "tone.frequency" || id == "generator.frequency" || id == "iq.center") {
-    return write_frequency(id, value, wanted);
-  }
-  if(is_window_id(id)) {
-    return write_window(id, wanted, window);
-  }
-  if(id == "ref_level") {
-    ref_level = std::clamp(wanted, from_dbm(min_ref_level_dbm, unit), from_dbm(max_ref_level_dbm, unit));
-    return WriteResult{.id = id, .outcome = ref_level == wanted ? Outcome::applied : Outcome::coerced, .value = Value{ref_level}, .message = ""};
-  }
-  if(id == "display.range") {
-    double const clamped = std::clamp(wanted, min_display_range_db, max_display_range_db);
-    display_range_db = clamped;
-    return clamped == wanted ? WriteResult{.id = id, .outcome = Outcome::applied, .value = Value{clamped}, .message = ""}
-                             : WriteResult{.id = id, .outcome = Outcome::coerced, .value = Value{clamped}, .message = "outside 10-200, clamped"};
-  }
-  if(id == "sweep_time") {
-    double const clamped = std::clamp(wanted, min_sweep_time_s, max_sweep_time_s);
-    sweep_time_s = clamped;
-    sweep_time_auto = false;
-    return clamped == wanted ? WriteResult{.id = id, .outcome = Outcome::applied, .value = Value{clamped}, .message = ""}
-                             : WriteResult{.id = id, .outcome = Outcome::coerced, .value = Value{clamped}, .message = "outside 0.01-600 s, clamped"};
-  }
-  if(id == "tone.level" || id == "generator.level") {
-    if(id == "tone.level") {
-      tone_dbm = wanted;
-    } else {
-      generator_dbm = wanted;
-    }
+  auto const number = as_number(value);
+  if(is_window_id(id)) { // settled with the other window entries of the write
     return WriteResult{.id = id, .outcome = Outcome::applied, .value = value, .message = ""};
   }
-  return rejected(id, "not writable");
-}
-
-WriteResult SimDevice::write_frequency(Id const &id, Value const &value, double wanted) {
-  if(wanted < 0 || wanted > max_frequency_hz) {
-    double const clamped = std::clamp(wanted, 0.0, max_frequency_hz);
-    if(id == "tone.frequency") {
-      tone_hz = clamped;
-    } else if(id == "generator.frequency") {
-      generator_hz = clamped;
-    } else {
-      iq_center_hz = clamped;
-    }
-    return WriteResult{.id = id, .outcome = Outcome::coerced, .value = Value{clamped}, .message = "outside 0-6 GHz, clamped"};
+  if(id == "gain" || id == "gain.lna" || id == "gain.pga") {
+    return write_cable_gain(id, number.value_or(0));
   }
-  if(id == "tone.frequency") {
-    tone_hz = wanted;
-  } else if(id == "generator.frequency") {
-    generator_hz = wanted;
-  } else {
-    iq_center_hz = wanted;
+  if(id == "mode") {
+    mode = mode_from(std::get<std::string>(value));
+    return WriteResult{.id = id, .outcome = Outcome::applied, .value = value, .message = ""};
   }
-  return WriteResult{.id = id, .outcome = Outcome::applied, .value = value, .message = ""};
-}
-
-WriteResult SimDevice::write_window(Id const &id, double wanted, WindowPlan const &window) {
-  if(window.coerced) {
-    // The window entries of a coerced write report the window the device holds, not their own value.
-    double ends_with = 0;
-    if(id == "sweep.start") {
-      ends_with = window.start;
-    } else if(id == "sweep.stop") {
-      ends_with = window.stop;
-    } else if(id == "sweep.center") {
-      ends_with = (window.start + window.stop) / 2;
-    } else {
-      ends_with = window.stop - window.start;
-    }
-    return WriteResult{.id = id, .outcome = Outcome::coerced, .value = Value{ends_with}, .message = "the window collapsed onto the written edge"};
-  }
-  if(id == "sweep.start") {
-    double const edge = std::clamp(wanted, 0.0, max_frequency_hz);
-    start_hz = edge;
-    return edge == wanted ? WriteResult{.id = id, .outcome = Outcome::applied, .value = Value{edge}, .message = ""}
-                          : WriteResult{.id = id, .outcome = Outcome::coerced, .value = Value{edge}, .message = "the window was clamped to 0-6 GHz"};
-  }
-  if(id == "sweep.stop") {
-    double const edge = std::clamp(wanted, 0.0, max_frequency_hz);
-    stop_hz = edge;
-    return edge == wanted ? WriteResult{.id = id, .outcome = Outcome::applied, .value = Value{edge}, .message = ""}
-                          : WriteResult{.id = id, .outcome = Outcome::coerced, .value = Value{edge}, .message = "the window was clamped to 0-6 GHz"};
-  }
-  if(id == "sweep.center") {
-    double const span = stop_hz - start_hz;
-    auto const raw_start = wanted - (span / 2); // the derived window stays inside 0-6 GHz (the schema range)
-    auto const raw_stop = wanted + (span / 2);
-    std::tie(start_hz, stop_hz) = window_around(wanted, span, 0.0, max_frequency_hz);
-    bool const moved = start_hz != raw_start || stop_hz != raw_stop;
-    return WriteResult{.id = id,
-                       .outcome = moved ? Outcome::coerced : Outcome::applied,
-                       .value = Value{(start_hz + stop_hz) / 2},
-                       .message = moved ? "the window was clamped to 0-6 GHz" : ""};
-  }
-  double const center = (start_hz + stop_hz) / 2;
-  auto const raw_start = center - (wanted / 2);
-  auto const raw_stop = center + (wanted / 2);
-  start_hz = std::clamp(raw_start, 0.0, max_frequency_hz);
-  stop_hz = std::clamp(raw_stop, 0.0, max_frequency_hz);
-  bool const moved = start_hz != raw_start || stop_hz != raw_stop;
-  return WriteResult{.id = id,
-                     .outcome = moved ? Outcome::coerced : Outcome::applied,
-                     .value = Value{stop_hz - start_hz},
-                     .message = moved ? "the window was clamped to 0-6 GHz" : ""};
-}
-
-WriteResult SimDevice::write_integer(Id const &id, std::int64_t wanted) {
-  if(id == "sweep.points") {
-    std::int64_t const clamped = std::clamp<std::int64_t>(wanted, min_sweep_points, max_sweep_points);
-    points = clamped;
-    return clamped == wanted ? WriteResult{.id = id, .outcome = Outcome::applied, .value = Value{clamped}, .message = ""}
-                             : WriteResult{.id = id, .outcome = Outcome::coerced, .value = Value{clamped}, .message = "outside 11-10001, clamped"};
-  }
-  if(id == "iq.overflow_every") {
-    std::int64_t const clamped = std::clamp<std::int64_t>(wanted, 0, 1000);
-    iq_overflow_every = clamped;
-    return clamped == wanted ? WriteResult{.id = id, .outcome = Outcome::applied, .value = Value{clamped}, .message = ""}
-                             : WriteResult{.id = id, .outcome = Outcome::coerced, .value = Value{clamped}, .message = "outside 0-1000, clamped"};
-  }
-  return rejected(id, "not writable");
-}
-
-WriteResult SimDevice::write_boolean(Id const &id, bool wanted) {
-  if(id == "rbw.auto") {
-    rbw_auto = wanted;
-  } else if(id == "vbw.auto") {
-    vbw_auto = wanted;
-  } else if(id == "sweep_time.auto") {
-    sweep_time_auto = wanted;
-  } else if(id == "trace[2].enabled") {
-    trace2 = wanted;
-  } else if(id == "continuous") {
-    continuous = wanted;
-  } else if(id == "generator.output") {
-    generator_output = wanted;
-  } else {
-    // a boolean the write does not handle is never reported applied
-    return rejected(id, "not writable");
-  }
-  return WriteResult{.id = id, .outcome = Outcome::applied, .value = Value{wanted}, .message = ""};
-}
-
-WriteResult SimDevice::write_choice(Id const &id, std::string const &wanted) {
-  if(id == "detector") {
-    detector = wanted;
-  } else if(id == "trace[1].mode") {
-    trace_mode = wanted;
-  } else if(id == "tone.modulation") {
-    modulation.kind = wanted;
-  } else if(id == "antenna") {
-    antenna = wanted;
-  } else {
+  Value const taken = nearest_allowed(value, *find_parameter(schema.parameters, id));
+  if(id == "unit.power") {
     // The reference-level number converts with the unit, as the FSH does, so the axis stays on the trace.
-    ref_level = from_dbm(to_dbm(unit, ref_level), wanted);
-    unit = wanted;
+    settings.ref_level = from_dbm(to_dbm(settings.unit, settings.ref_level), std::get<std::string>(taken));
   }
-  return WriteResult{.id = id, .outcome = Outcome::applied, .value = Value{wanted}, .message = ""};
+  settings.rbw_auto = settings.rbw_auto && id != "rbw";
+  settings.vbw_auto = settings.vbw_auto && id != "vbw";
+  settings.sweep_time_auto = settings.sweep_time_auto && id != "sweep_time";
+  std::visit(
+      [&](auto const member) {
+        if constexpr(!std::is_same_v<decltype(member), std::monostate const>) {
+          *member = std::get<std::remove_pointer_t<std::remove_const_t<decltype(member)>>>(taken);
+        }
+      },
+      setting(id));
+  return WriteResult{.id = id, .outcome = as_number(taken) == number ? Outcome::applied : Outcome::coerced, .value = taken, .message = ""};
 }
 
 Result<Values> SimDevice::run(Id const &action, Values const &arguments, Progress &progress) {
@@ -421,112 +197,111 @@ Result<Values> SimDevice::run(Id const &action, Values const &arguments, Progres
   return std::unexpected(Error{.code = Code::invalid_argument, .message = "sim: unknown action", .id = action});
 }
 
-Value SimDevice::value_of(Id const &id) const {
-  for(auto const &[name, flag] :
-      {std::pair{"rbw.auto", rbw_auto}, std::pair{"vbw.auto", vbw_auto}, std::pair{"sweep_time.auto", sweep_time_auto},
-       std::pair{"trace[2].enabled", trace2}, std::pair{"continuous", continuous}, std::pair{"generator.output", generator_output}}) {
+SimDevice::Setting SimDevice::setting(std::string_view id) {
+  auto const known = std::to_array<std::pair<std::string_view, Setting>>({
+      {"sweep.start", &settings.start_hz},
+      {"sweep.stop", &settings.stop_hz},
+      {"sweep.points", &settings.points},
+      {"rbw", &settings.rbw_hz},
+      {"rbw.auto", &settings.rbw_auto},
+      {"vbw", &settings.vbw_hz},
+      {"vbw.auto", &settings.vbw_auto},
+      {"detector", &settings.detector},
+      {"trace[1].mode", &settings.trace_mode},
+      {"sweep_time", &settings.sweep_time_s},
+      {"sweep_time.auto", &settings.sweep_time_auto},
+      {"unit.power", &settings.unit},
+      {"ref_level", &settings.ref_level},
+      {"display.range", &display_range_db},
+      {"trace[2].enabled", &settings.trace2},
+      {"continuous", &continuous},
+      {"tone.frequency", &settings.tone_hz},
+      {"tone.level", &settings.tone_dbm},
+      {"tone.harmonics", &settings.extras.harmonics_dbc},
+      {"spur.frequency", &settings.extras.spur_hz},
+      {"spur.level", &settings.extras.spur_dbm},
+      {"tone.pulse.duty", &settings.extras.duty_percent},
+      {"tone.pulse.period", &settings.extras.period_s},
+      {"tone.modulation", &modulation.kind},
+      {"tone.am.depth", &modulation.am_depth},
+      {"tone.am.rate", &modulation.am_rate_hz},
+      {"tone.fm.deviation", &modulation.fm_deviation_hz},
+      {"tone.fm.rate", &modulation.fm_rate_hz},
+      {"tone.pm.deviation", &modulation.pm_deviation_rad},
+      {"tone.pm.rate", &modulation.pm_rate_hz},
+      {"tone.psk.symbol_rate", &modulation.psk_rate_hz},
+      {"generator.frequency", &generator_hz},
+      {"generator.level", &generator_dbm},
+      {"generator.output", &generator_output},
+      {"iq.center", &iq_center_hz},
+      {"iq.sample_rate", &iq_sample_rate_hz},
+      {"iq.overflow_every", &iq_overflow_every},
+      {"antenna", &antenna},
+      {"gain.lna", &lna_db},
+      {"gain.pga", &pga_db},
+  });
+  for(auto const &[name, member] : known) {
     if(id == name) {
-      return Value{flag};
+      return member;
     }
   }
-  if(id == "mode") {
-    return Value{mode_name(mode)};
+  return {};
+}
+
+Value SimDevice::value_of(Id const &id) {
+  auto const calculated = [&] {
+    if(id == "mode") {
+      return Value{mode_name(mode)};
+    }
+    if(id == "sweep.center") {
+      return Value{settings.center_hz()};
+    }
+    if(id == "sweep.span") {
+      return Value{settings.span_hz()};
+    }
+    if(id == "noise_floor") {
+      return Value{noise_floor_dbm(settings.rbw_hz)};
+    }
+    if(id == "max_input_level") {
+      return Value{max_input_level_dbm};
+    }
+    if(id == "enbw_ratio") {
+      return Value{enbw_ratio};
+    }
+    return id == "gain" ? Value{lna_db + pga_db} : Value{};
+  };
+  return std::visit(
+      [&](auto const member) {
+        if constexpr(std::is_same_v<decltype(member), std::monostate const>) {
+          return calculated();
+        } else {
+          return Value{*member};
+        }
+      },
+      setting(id));
+}
+
+Values SimDevice::provenance() {
+  Values out;
+  for(Parameter const &parameter : schema_for(mode).parameters) {
+    if(parameter.shapes_data) {
+      out.emplace_back(parameter.id, value_of(parameter.id));
+    }
   }
-  if(id == "sweep.start") {
-    return Value{start_hz};
-  }
-  if(id == "sweep.stop") {
-    return Value{stop_hz};
-  }
-  if(id == "sweep.center") {
-    return Value{(start_hz + stop_hz) / 2};
-  }
-  if(id == "sweep.span") {
-    return Value{stop_hz - start_hz};
-  }
-  if(id == "sweep.points") {
-    return Value{points};
-  }
-  if(id == "rbw") {
-    return Value{rbw_hz};
-  }
-  if(id == "vbw") {
-    return Value{vbw_hz};
-  }
-  if(id == "detector") {
-    return Value{detector};
-  }
-  if(id == "trace[1].mode") {
-    return Value{trace_mode};
-  }
-  if(id == "sweep_time") {
-    return Value{sweep_time_s};
-  }
-  if(id == "unit.power") {
-    return Value{unit};
-  }
-  if(id == "ref_level") {
-    return Value{ref_level};
-  }
-  if(id == "display.range") {
-    return Value{display_range_db};
-  }
-  if(id == "tone.frequency") {
-    return Value{tone_hz};
-  }
-  if(id == "tone.level") {
-    return Value{tone_dbm};
-  }
-  if(id == "tone.modulation") {
-    return Value{modulation.kind};
-  }
-  ToneModulation settings = modulation;
-  Extras signals = extras;
-  double const *setting = modulation_setting(settings, id);
-  if(setting == nullptr) {
-    setting = extra_setting(signals, id);
-  }
-  if(setting != nullptr) {
-    return Value{*setting};
-  }
-  if(id == "noise_floor") {
-    return Value{noise_floor_dbm(rbw_hz)};
-  }
-  if(id == "max_input_level") {
-    return Value{max_input_level_dbm};
-  }
-  if(id == "enbw_ratio") {
-    return Value{enbw_ratio};
-  }
-  if(id == "generator.frequency") {
-    return Value{generator_hz};
-  }
-  if(id == "generator.level") {
-    return Value{generator_dbm};
-  }
-  if(id == "iq.center") {
-    return Value{iq_center_hz};
-  }
-  if(id == "iq.sample_rate") {
-    return Value{iq_sample_rate_hz};
-  }
-  if(id == "iq.overflow_every") {
-    return Value{iq_overflow_every};
-  }
-  return cable_value(id).value_or(Value{});
+  return out;
 }
 
 void SimDevice::recompute_derived() {
-  double const span = stop_hz - start_hz;
-  if(rbw_auto) {
-    rbw_hz = nearest_on_log_scale(span / auto_rbw_divisor, rbw_ladder());
+  double const span = settings.span_hz();
+  if(settings.rbw_auto) {
+    settings.rbw_hz = nearest_on_log_scale(span / auto_rbw_divisor, rbw_ladder());
   }
-  if(vbw_auto) {
-    vbw_hz = rbw_hz;
+  if(settings.vbw_auto) {
+    settings.vbw_hz = settings.rbw_hz;
   }
-  if(sweep_time_auto) {
-    double const auto_sweep_time_s = span <= 0 ? min_sweep_s : 2.0 * span / (rbw_hz * rbw_hz);
-    sweep_time_s = std::clamp(auto_sweep_time_s, min_sweep_time_s, max_sweep_time_s);
+  if(settings.sweep_time_auto) {
+    double const auto_sweep_time_s = span <= 0 ? min_sweep_s : 2.0 * span / (settings.rbw_hz * settings.rbw_hz);
+    settings.sweep_time_s = std::clamp(auto_sweep_time_s, min_sweep_time_s, max_sweep_time_s);
   }
 }
 

@@ -1,4 +1,4 @@
-import { expect, test as base, type Page } from "@playwright/test";
+import { expect, test as base } from "@playwright/test";
 import { card, openSim, openGroup, OwnServer } from "./helpers";
 
 const server = new OwnServer(18450);

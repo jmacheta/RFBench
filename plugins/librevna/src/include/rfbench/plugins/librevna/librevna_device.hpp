@@ -8,26 +8,14 @@
 #include <vector>
 
 #include "rfbench/device/device.hpp"
-#include "rfbench/plugins/librevna/librevna_protocol.hpp"
+#include "rfbench/transport/contract.hpp"
 
 // The LibreVNA over its device protocol on USB: one address form, the open seam a test injects a link into, and the
 // driver. LibreVNA-GUI takes no part at run time or in tests.
 
 namespace rfbench::plugins::librevna {
 
-// Where a LibreVNA is reached: its USB serial.
-struct LibreVnaLocator {
-  std::string serial;
-};
-
-/**
- * Parses the locator of an address, the text between `librevna:` and the options.
- *
- * @param text the serial: non-empty, letters and digits only
- *
- * @return the locator, or Code::invalid_argument naming the faulty part
- */
-[[nodiscard]] device::Result<LibreVnaLocator> parse_librevna_locator(std::string_view text);
+class PacketLink;
 
 // How an open behaves; the default is the production value.
 struct LibreVnaOptions {
@@ -48,7 +36,8 @@ struct LibreVnaOptions {
  * @return the open device, or why the device is not one this plugin drives; a failed open closes the link
  */
 [[nodiscard]] device::Result<std::unique_ptr<device::Device>> open_librevna(std::unique_ptr<PacketLink> link, device::Host &host,
-                                                                            device::Progress &progress, LibreVnaOptions options = {});
+                                                                            device::Progress &progress, LibreVnaOptions options = {})
+    RFBENCH_PRE(link != nullptr);
 
 // The driver of the librevna plugin: name "librevna"; discover lists the LibreVNAs on USB without connecting to anything.
 class LibreVnaDriver final : public device::Driver {

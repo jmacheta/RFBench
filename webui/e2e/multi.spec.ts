@@ -379,7 +379,7 @@ test("the discovery and open lists keep one order over several refreshes", async
 });
 
 test("the All devices button goes to the list and the device link comes back to the layout", async ({ page }) => {
-  const ids = await openThree(page);
+  await openThree(page);
   await preset(page, "2 stacked");
   const button = page.getByRole("button", { name: "All devices" });
   await button.focus();

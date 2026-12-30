@@ -4,7 +4,7 @@
   import { ccdfLevel, gaussianCcdf } from "./lib/iq";
   import { latestFrames } from "./lib/latest";
   import { axisValues, isStale, seriesColor, seriesName, type PlotUnit } from "./lib/plot";
-  import type { JsonValue, SchemaStream } from "./lib/panel";
+  import type { SchemaStream } from "./lib/panel";
   import type { DecodedFrame } from "./lib/protocol";
   import type { DeviceSession } from "./lib/session.svelte";
   import type { TileExports } from "./tile_ops";

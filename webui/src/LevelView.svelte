@@ -1,11 +1,12 @@
 <script lang="ts">
+  import { pixelRatio } from "./lib/picture_mode";
   import { heldMax } from "./lib/level";
   import { getContext, onMount, untrack } from "svelte";
   import { formatQuantity, levelText } from "./lib/format";
   import { latestFrames } from "./lib/latest";
   import type { JsonValue, SchemaStream } from "./lib/panel";
   import type { ViewPicture } from "./lib/picture";
-  import { cssColor, levelAxis, pixelRatio, plot_font } from "./lib/plot";
+  import { cssColor, levelAxis, plot_font } from "./lib/plot";
   import type { DecodedFrame } from "./lib/protocol";
   import type { DeviceSession } from "./lib/session.svelte";
   import { channelLabel } from "./lib/views";

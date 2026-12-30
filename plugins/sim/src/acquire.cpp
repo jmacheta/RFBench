@@ -179,68 +179,36 @@ void SimDevice::arm_sweep() {
   recompute_derived();
   pending = Sweep{};
   pending.running = true;
-  double const duration_s = std::max(sweep_time_s / options.speed, min_sweep_s);
+  double const duration_s = std::max(settings.sweep_time_s / options.speed, min_sweep_s);
   pending.clock_duration_s = duration_s; // the busy rule works on the scaled duration
   pending.end = clock.now() + seconds_duration(duration_s);
   pending.wall_start = std::chrono::system_clock::now();
-  pending.start_hz = start_hz;
-  pending.stop_hz = stop_hz;
-  pending.points = points;
-  pending.rbw_hz = rbw_hz;
-  pending.rbw_auto = rbw_auto;
-  pending.detector = detector;
-  pending.trace_mode = trace_mode;
-  pending.unit = unit;
-  pending.trace2 = trace2;
-  pending.tone_hz = tone_hz;
-  pending.tone_dbm = tone_dbm;
-  pending.extras = extras;
-  pending.vbw_hz = vbw_hz;
-  pending.vbw_auto = vbw_auto;
-  pending.ref_dbm = to_dbm(unit, ref_level); // the overload rule compares the tone against the reference in dBm
-  pending.sweep_time_s = sweep_time_s;
-  pending.sweep_time_auto = sweep_time_auto;
+  pending.settings = settings;
+  pending.provenance = provenance();
   pending.sequence = settings_sequence;
 }
 
 Frame SimDevice::make_frame(Sweep const &sweep) {
+  SweepSettings const &used = sweep.settings;
   Frame frame{};
   frame.stream = "spectrum";
   frame.settings_sequence = sweep.sequence;
   frame.device_sweep_count = sweeps_done;
   // The flag follows the frame, it is not sticky.
-  frame.overload = sweep.tone_dbm - sweep.ref_dbm > overload_margin_db;
-  bool const zero_span = sweep.stop_hz == sweep.start_hz;
-  auto const count = static_cast<std::uint32_t>(sweep.points);
+  frame.overload = used.tone_dbm - to_dbm(used.unit, used.ref_level) > overload_margin_db;
+  bool const zero_span = used.stop_hz == used.start_hz;
+  auto const count = static_cast<std::uint32_t>(used.points);
   if(zero_span) { // zero span: the axis is time from 0 to the sweep time
-    frame.x = Axis{.points = Grid{.start = 0, .stop = sweep.sweep_time_s, .count = count}, .unit = "s"};
+    frame.x = Axis{.points = Grid{.start = 0, .stop = used.sweep_time_s, .count = count}, .unit = "s"};
   } else {
-    frame.x = Axis{.points = Grid{.start = sweep.start_hz, .stop = sweep.stop_hz, .count = count}, .unit = "Hz"};
+    frame.x = Axis{.points = Grid{.start = used.start_hz, .stop = used.stop_hz, .count = count}, .unit = "Hz"};
   }
   frame.time_start = sweep.wall_start;
   frame.time = std::chrono::system_clock::now();
-  frame.provenance = {
-      {Id{"mode"}, Value{std::string{"analyzer"}}},
-      {Id{"sweep.start"}, Value{sweep.start_hz}},
-      {Id{"sweep.stop"}, Value{sweep.stop_hz}},
-      {Id{"sweep.center"}, Value{(sweep.start_hz + sweep.stop_hz) / 2}},
-      {Id{"sweep.span"}, Value{sweep.stop_hz - sweep.start_hz}},
-      {Id{"sweep.points"}, Value{sweep.points}},
-      {Id{"rbw"}, Value{sweep.rbw_hz}},
-      {Id{"rbw.auto"}, Value{sweep.rbw_auto}},
-      {Id{"vbw"}, Value{sweep.vbw_hz}},
-      {Id{"vbw.auto"}, Value{sweep.vbw_auto}},
-      {Id{"enbw_ratio"}, Value{enbw_ratio}},
-      {Id{"detector"}, Value{sweep.detector}},
-      {Id{"trace[1].mode"}, Value{sweep.trace_mode}},
-      {Id{"sweep_time"}, Value{sweep.sweep_time_s}},
-      {Id{"sweep_time.auto"}, Value{sweep.sweep_time_auto}},
-      {Id{"unit.power"}, Value{sweep.unit}},
-      {Id{"trace[2].enabled"}, Value{sweep.trace2}},
-  };
-  auto const point_count = static_cast<std::size_t>(sweep.points);
-  std::vector<std::string> detectors = {sweep.detector};
-  if(sweep.trace2) {
+  frame.provenance = sweep.provenance;
+  auto const point_count = static_cast<std::size_t>(used.points);
+  std::vector<std::string> detectors = {used.detector};
+  if(used.trace2) {
     detectors.emplace_back("sample"); // trace[2] always carries the sample detector
   }
   if(sweep.sequence != held_sequence) {
@@ -248,11 +216,10 @@ Frame SimDevice::make_frame(Sweep const &sweep) {
     max_hold_dbm.clear();
     held_sequence = sweep.sequence; // hold and average restart with a new settings sequence
   }
-  double const floor_dbm = noise_floor_dbm(sweep.rbw_hz);
-  double const center_hz = (sweep.start_hz + sweep.stop_hz) / 2;
-  auto const signals = signals_of(sweep.tone_hz, sweep.tone_dbm, sweep.extras);
-  double const duty = sweep.extras.duty_percent / 100;
-  double const smoothing = std::sqrt(std::min(1.0, sweep.vbw_hz / sweep.rbw_hz)); // of the noise, by the video filter
+  double const floor_dbm = noise_floor_dbm(used.rbw_hz);
+  auto const signals = signals_of(used.tone_hz, used.tone_dbm, used.extras);
+  double const duty = used.extras.duty_percent / 100;
+  double const smoothing = std::sqrt(std::min(1.0, used.vbw_hz / used.rbw_hz)); // of the noise, by the video filter
   std::normal_distribution<double> unit_noise(0.0, 1.0);
   std::exponential_distribution<double> sample_power(1.0);
   for(auto [index, detector_name] : enumerate(detectors)) {
@@ -264,13 +231,13 @@ Frame SimDevice::make_frame(Sweep const &sweep) {
                                   ? floor_dbm + (10.0 * std::log10(sample_power(rng)))
                                   : floor_dbm + shape.offset_db + (shape.sigma_db * smoothing * unit_noise(rng));
       double const place = static_cast<double>(point) / static_cast<double>(point_count - 1);
-      double const at_hz = zero_span ? center_hz : sweep.start_hz + ((sweep.stop_hz - sweep.start_hz) * place);
-      double const time_s = sweep.sweep_time_s * place;
+      double const at_hz = zero_span ? used.center_hz() : used.start_hz + (used.span_hz() * place);
+      double const time_s = used.sweep_time_s * place;
       Heard const heard{.at_hz = at_hz,
-                        .rbw_hz = sweep.rbw_hz,
+                        .rbw_hz = used.rbw_hz,
                         .time_s = time_s,
                         .zero_span = zero_span,
-                        .pulse_on = std::fmod(time_s, sweep.extras.period_s) < duty * sweep.extras.period_s};
+                        .pulse_on = std::fmod(time_s, used.extras.period_s) < duty * used.extras.period_s};
       double power = std::pow(10.0, noise_db / 10.0);
       for(Signal const &signal : signals) {
         power += std::pow(10.0, signal_db(signal, heard, detector_name, duty, rng) / 10.0);
@@ -280,9 +247,9 @@ Frame SimDevice::make_frame(Sweep const &sweep) {
     std::vector<double> const trace = processed_trace(sweep, static_cast<std::size_t>(index), detectors.size(), std::move(raw));
     std::vector<float> data(point_count);
     for(auto [point, level] : enumerate(trace)) {
-      data[static_cast<std::size_t>(point)] = static_cast<float>(from_dbm(level, sweep.unit)); // the frame carries the selected unit
+      data[static_cast<std::size_t>(point)] = static_cast<float>(from_dbm(level, used.unit)); // the frame carries the selected unit
     }
-    frame.channels.push_back(Channel{.id = (index == 0 ? Id{"trace[1]"} : Id{"trace[2]"}), .unit = sweep.unit, .data = std::move(data)});
+    frame.channels.push_back(Channel{.id = (index == 0 ? Id{"trace[1]"} : Id{"trace[2]"}), .unit = used.unit, .data = std::move(data)});
   }
   return frame;
 }
@@ -290,7 +257,7 @@ Frame SimDevice::make_frame(Sweep const &sweep) {
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters) channel_index and channel_count are the slot and the buffer size at the one call site; a slot type would be noise
 std::vector<double> SimDevice::processed_trace(Sweep const &sweep, std::size_t channel_index, std::size_t channel_count, std::vector<double> raw) {
   RFBENCH_ASSERT(channel_index < channel_count && !raw.empty());
-  if(sweep.trace_mode == "max_hold") {
+  if(sweep.settings.trace_mode == "max_hold") {
     if(max_hold_dbm.size() < channel_count) {
       max_hold_dbm.resize(channel_count);
     }
@@ -304,7 +271,7 @@ std::vector<double> SimDevice::processed_trace(Sweep const &sweep, std::size_t c
     }
     return held;
   }
-  if(sweep.trace_mode == "average") {
+  if(sweep.settings.trace_mode == "average") {
     if(power_history.size() < channel_count) {
       power_history.resize(channel_count);
     }
@@ -349,6 +316,7 @@ std::vector<std::complex<float>> half_of(std::vector<std::complex<float>> sample
 Result<void> SimDevice::acquire_iq(Sink &sink) {
   constexpr auto max_lag = std::chrono::milliseconds{100};
   auto due = std::chrono::steady_clock::now();
+  Values const held = provenance(); // a write ends the acquire
   for(;;) {
     if(StopReason const stop = sink.stop_requested(); stop != StopReason::none) {
       return ended_by(stop); // pause and idle stop the block loop without losing the stream position
@@ -366,12 +334,8 @@ Result<void> SimDevice::acquire_iq(Sink &sink) {
     frame.time = std::chrono::system_clock::now();
     frame.time_start = frame.time - std::chrono::duration_cast<std::chrono::system_clock::duration>(std::chrono::duration<double>(block_s));
     frame.gap = gap;
-    frame.provenance = {
-        {Id{"mode"}, Value{std::string{"iq"}}},
-        {Id{"iq.center"}, Value{iq_center_hz}},
-        {Id{"iq.sample_rate"}, Value{iq_sample_rate_hz}},
-    };
-    auto const [signal_hz, amplitude] = options.cable ? hear_cable(frame) : std::pair{tone_hz, 1.0};
+    frame.provenance = held;
+    auto const [signal_hz, amplitude] = options.cable ? hear_cable(frame) : std::pair{settings.tone_hz, 1.0};
     double const delta_hz = signal_hz - iq_center_hz;
     bool const tone_on = std::abs(delta_hz) <= iq_sample_rate_hz / 2 && amplitude > 0;
     std::normal_distribution<double> noise(0.0, 0.001); // -60 dBFS
@@ -403,6 +367,7 @@ Result<void> SimDevice::acquire_iq(Sink &sink) {
 }
 
 Result<void> SimDevice::acquire_dpx(Sink &sink) {
+  Values const held = provenance(); // a write ends the acquire
   for(;;) {
     if(StopReason const stop = sink.stop_requested(); stop != StopReason::none) {
       return ended_by(stop);
@@ -412,14 +377,15 @@ Result<void> SimDevice::acquire_dpx(Sink &sink) {
       dpx_hits.assign(std::size_t{dpx_columns} * dpx_rows, 0.0F);
       dpx_history.clear();
     }
-    double const span = stop_hz - start_hz;
+    double const span = settings.span_hz();
     double const floor_dbm = noise_floor_dbm(std::max(span / 500, 1.0));
     std::normal_distribution<double> noise(0.0, sample_sigma_db);
     std::vector<float> line(dpx_columns);
     for(auto column : iota(std::uint32_t{0}, dpx_columns)) {
-      double const frequency = start_hz + (span * column / (dpx_columns - 1));
-      double const detune = (frequency - tone_hz) / std::max(span / (dpx_columns - 1), 1.0); // the tone is one column wide
-      double const power = std::pow(10.0, (floor_dbm + noise(rng)) / 10.0) + std::pow(10.0, (tone_dbm - (half_power_db * detune * detune)) / 10.0);
+      double const frequency = settings.start_hz + (span * column / (dpx_columns - 1));
+      double const detune = (frequency - settings.tone_hz) / std::max(span / (dpx_columns - 1), 1.0); // the tone is one column wide
+      double const power =
+          std::pow(10.0, (floor_dbm + noise(rng)) / 10.0) + std::pow(10.0, (settings.tone_dbm - (half_power_db * detune * detune)) / 10.0);
       line[column] = static_cast<float>(10.0 * std::log10(power));
     }
     for(float &hits : dpx_hits) {
@@ -443,9 +409,8 @@ Result<void> SimDevice::acquire_dpx(Sink &sink) {
       frame.settings_sequence = settings_sequence;
       frame.time_start = now - dpx_period;
       frame.time = now;
-      frame.x = Axis{.points = Grid{.start = start_hz, .stop = stop_hz, .count = dpx_columns}, .unit = "Hz"};
-      frame.provenance = {
-          {Id{"mode"}, Value{std::string{"dpx"}}}, {Id{"sweep.center"}, Value{(start_hz + stop_hz) / 2}}, {Id{"sweep.span"}, Value{span}}};
+      frame.x = Axis{.points = Grid{.start = settings.start_hz, .stop = settings.stop_hz, .count = dpx_columns}, .unit = "Hz"};
+      frame.provenance = held;
       frame.channels.push_back(std::move(channel));
       return frame;
     };
@@ -455,8 +420,8 @@ Result<void> SimDevice::acquire_dpx(Sink &sink) {
     sink.frame(std::move(persistence));
     std::vector<float> lines;
     std::vector<double> times;
-    for(auto [index, held] : enumerate(dpx_history)) {
-      lines.insert(lines.end(), held.begin(), held.end());
+    for(auto [index, past] : enumerate(dpx_history)) {
+      lines.insert(lines.end(), past.begin(), past.end());
       times.push_back(-std::chrono::duration<double>(dpx_period).count() * static_cast<double>(index));
     }
     Frame spectrogram = make("spectrogram", Channel{.id = "spectrogram", .unit = "dBm", .data = std::move(lines)});
@@ -474,7 +439,7 @@ void SimDevice::show_running_sweep(Sink &sink) {
   RFBENCH_ASSERT(pending.clock_duration_s > 0);
   Frame frame = *pending.frame;
   double const left = std::chrono::duration<double>(pending.end - clock.now()).count() / pending.clock_duration_s;
-  frame.swept = static_cast<std::uint32_t>(std::clamp(1 - left, 0.0, 1.0) * static_cast<double>(pending.points));
+  frame.swept = static_cast<std::uint32_t>(std::clamp(1 - left, 0.0, 1.0) * static_cast<double>(pending.settings.points));
   frame.complete = false;
   frame.device_sweep_count = sweeps_done + 1;
   for(auto &channel : frame.channels) {
@@ -494,7 +459,7 @@ bool SimDevice::deliver_sweep(Sink &sink) {
   // A next sweep announces its own end, so a continuous run of long sweeps does not flicker through not_busy.
   bool const will_arm = continuous || armed_once;
   recompute_derived(); // the next arm's sweep time is what it will announce
-  if(!will_arm || std::max(sweep_time_s / options.speed, min_sweep_s) <= busy_report_s) {
+  if(!will_arm || std::max(settings.sweep_time_s / options.speed, min_sweep_s) <= busy_report_s) {
     clear_busy(sink);
   }
   return options.disconnect_after == 0 || sweeps_done < options.disconnect_after;

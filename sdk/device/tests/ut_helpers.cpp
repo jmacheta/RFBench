@@ -218,4 +218,78 @@ TEST(Helpers, CodeAndOutcomeNamesAreTheProtocolSpelling) {
   EXPECT_FALSE(outcome_from_name("lost").has_value());
 }
 
+std::pair<double, double> edges(WindowPlan const &plan) { return {plan.start_hz, plan.stop_hz}; }
+
+WindowPlan planned(std::vector<std::pair<Id, double>> const &entries, WindowLimits limits = {.low_hz = 100, .high_hz = 1000, .step_hz = 1}) {
+  return plan_window(entries, 200, 300, limits);
+}
+
+TEST(Helpers, AWrittenEdgePushesTheOtherAndALaterEdgeRestoresIt) {
+  auto const pushed = planned({{"sweep.start", 400.4}});
+  EXPECT_EQ(edges(pushed), std::pair(400.0, 400.0));
+  EXPECT_TRUE(pushed.collapsed);
+  auto const restored = planned({{"sweep.start", 400}, {"sweep.stop", 500}});
+  EXPECT_EQ(edges(restored), std::pair(400.0, 500.0));
+  EXPECT_FALSE(restored.collapsed);
+  EXPECT_TRUE(planned({{"sweep.stop", 150}, {"sweep.start", 50}}).collapsed) << "a clamped edge does not restore";
+}
+
+TEST(Helpers, ACenterKeepsTheSpanAndASpanTheCenter) {
+  EXPECT_EQ(edges(planned({{"sweep.center", 500}})), std::pair(450.0, 550.0));
+  EXPECT_EQ(edges(planned({{"sweep.span", 20}})), std::pair(240.0, 260.0));
+  auto const refused = planned({{"sweep.span", -1}});
+  EXPECT_TRUE(refused.rejected);
+  EXPECT_EQ(edges(refused), std::pair(200.0, 300.0));
+  EXPECT_FALSE(planned({{"sweep.points", 5}}).written);
+}
+
+TEST(Helpers, ASpanBelowTheLeastIsWidenedAwayFromTheWrittenEdge) {
+  WindowLimits const limits{.low_hz = 100, .high_hz = 1000, .least_span_hz = 10};
+  auto const at_start = planned({{"sweep.start", 300}}, limits);
+  EXPECT_EQ(edges(at_start), std::pair(300.0, 310.0));
+  EXPECT_TRUE(at_start.collapsed);
+  EXPECT_EQ(edges(planned({{"sweep.stop", 200}}, limits)), std::pair(190.0, 200.0));
+  EXPECT_EQ(edges(planned({{"sweep.start", 1000}}, limits)), std::pair(990.0, 1000.0));
+  EXPECT_EQ(edges(planned({{"sweep.stop", 100}}, limits)), std::pair(100.0, 110.0));
+  EXPECT_EQ(edges(planned({{"sweep.span", 0}}, limits)), std::pair(250.0, 260.0));
+}
+
+// A device that never falls silent, or never answers.
+class EndlessStream final : public rfbench::transport::Stream {
+public:
+  explicit EndlessStream(bool speaks) : speaking{speaks} {}
+  rfbench::transport::Result<void> write(std::string_view /*data*/) override { return {}; }
+  rfbench::transport::Result<std::string> read_until(std::string_view /*delimiter*/, std::chrono::milliseconds /*timeout*/) override {
+    if(speaking) {
+      return std::string{"on\n"};
+    }
+    return std::unexpected(rfbench::transport::Error{.status = rfbench::transport::Status::timeout, .message = "nothing"});
+  }
+  void discard_input() override {}
+
+private:
+  bool speaking;
+};
+
+class Stopping final : public Progress {
+public:
+  void report(double /*fraction*/, std::string_view /*note*/) override {}
+  void busy_until(std::chrono::steady_clock::time_point /*expected_end*/, std::string_view /*note*/) override {}
+  void not_busy() override {}
+  [[nodiscard]] StopReason stop_requested() const override { return stop; }
+  StopReason stop = StopReason::none;
+};
+
+TEST(Helpers, DrainingAndWaitingForAReplyEnd) {
+  using std::chrono::milliseconds;
+  Stopping progress;
+  EndlessStream chatty{true};
+  drain(chatty, "\n", {.quiet = milliseconds(5), .longest = milliseconds(30)}, progress);
+  EndlessStream deaf{false};
+  EXPECT_EQ(read_reply(deaf, "\n", milliseconds(10), progress).error().code, Code::timeout);
+  EXPECT_EQ(read_reply(chatty, "\n", milliseconds(10), progress).value_or(""), "on\n");
+  progress.stop = StopReason::cancel;
+  EXPECT_EQ(read_reply(deaf, "\n", milliseconds(10000), progress).error().code, Code::cancelled);
+}
+
 } // namespace

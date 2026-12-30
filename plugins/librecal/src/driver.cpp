@@ -92,7 +92,7 @@ Result<std::unique_ptr<Device>> LibreCalDriver::open(std::string_view address, H
   auto const port =
       std::ranges::find_if(ports, [&](transport::UsbSerialPort const &entry) { return is_librecal(entry) && entry.serial == parsed->locator; });
   if(port == ports.end()) {
-    return std::unexpected(Error{.code = Code::unsupported, .message = "librecal: no LibreCAL with serial " + parsed->locator, .id = ""});
+    return std::unexpected(Error{.code = Code::disconnected, .message = "librecal: no LibreCAL with serial " + parsed->locator, .id = ""});
   }
   auto serial = open_port(port->path);
   if(!serial.has_value()) {

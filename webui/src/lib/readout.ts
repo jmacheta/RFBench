@@ -1,6 +1,7 @@
 /** What the plot's corner and provenance line say. */
 
-import { formatParts, formatSI, formatValue, levelNumber, levelText, numberText, readoutParts, readoutText } from "./format";
+import type { CornerForm } from "./vna";
+import { formatParts, formatSI, formatValue, levelNumber, levelText, numberText, readoutParts, readoutText, clockText } from "./format";
 import type { SchemaJson } from "./panel";
 import type { DecodedFrame } from "./protocol";
 import { type TraceSetting, type MarkerSetting, type PointFormats, type Readout, type MeasureHeader, measureOfFrame, type MemoryNote, type CornerRow } from "./measure";
@@ -73,12 +74,6 @@ export function calibrationText(frame: DecodedFrame, schema: SchemaJson): string
   return texts;
 }
 
-/** `12:03:44`, or "" without a valid time */
-export function clockOf(frame: DecodedFrame): string {
-  const time = new Date(frame.header.time);
-  return Number.isNaN(time.getTime()) ? "" : time.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
-}
-
 /** "" for a device's trace */
 function rbwOfFft(frame: DecodedFrame): string {
   const rbw = frame.header.provenance["fft.rbw"];
@@ -92,10 +87,10 @@ function rbwOfFft(frame: DecodedFrame): string {
 export function provenanceLine(frame: DecodedFrame, schema: SchemaJson, memories: MemoryNote[] = [], name?: (id: number) => string): string {
   const sweep = frame.header.device_sweep_count ?? frame.header.sequence;
   const shown = memories.map((memory) => {
-    const clock = clockOf(memory.frame);
+    const clock = clockText(memory.frame.header.time);
     return clock === "" ? memory.name : `${memory.name} · ${clock}`;
   });
-  return [clockOf(frame), `sweep ${sweep}`, rbwOfFft(frame), ...measureSegments(measureOfFrame(frame), name), ...shown, ...calibrationText(frame, schema)]
+  return [clockText(frame.header.time), `sweep ${sweep}`, rbwOfFft(frame), ...measureSegments(measureOfFrame(frame), name), ...shown, ...calibrationText(frame, schema)]
     .filter((part) => part !== "")
     .join(" · ");
 }
@@ -150,7 +145,7 @@ function lumped(num: (key: keyof PointFormats) => number, series: boolean, omega
 }
 
 /** The server's `formats` of the point, or those `markersOnChannel` derives for another channel. */
-function complexCorner(formats: PointFormats | null | undefined, format: string | undefined, frequency: number): { y: string; yu: string } {
+function complexCorner(formats: PointFormats | null | undefined, format: CornerForm | undefined, frequency: number): { y: string; yu: string } {
   if (formats === null || formats === undefined) {
     return { y: "—", yu: "" };
   }
@@ -199,7 +194,7 @@ function complexCorner(formats: PointFormats | null | undefined, format: string 
 /** The server's `dy` is a plain difference for a unit without a power scale. */
 const deltaUnit = (readout: Readout): string => (typeof readout.y === "object" || /^(dB|[WV]$)/.test(readout.unit) ? "dB" : readout.unit);
 
-export function cornerRows(readouts: Readout[], xUnit: string, activeId: string, step: number, format?: string): CornerRow[] {
+export function cornerRows(readouts: Readout[], xUnit: string, activeId: string, step: number, format?: CornerForm): CornerRow[] {
   return readouts.map((readout) => {
     const base = { id: readout.id, active: readout.id === activeId, found: readout.found };
     if (!readout.found) {

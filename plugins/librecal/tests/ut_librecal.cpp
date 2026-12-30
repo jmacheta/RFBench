@@ -225,6 +225,17 @@ TEST(LibreCal, ALibreCalSwitchUndoneByALaterEntryIsCoerced) {
   EXPECT_EQ(report->results[1].outcome, Outcome::applied);
 }
 
+TEST(LibreCal, ALibreCalPortWrittenTwiceAnswersEachEntry) {
+  Session session{scripted(
+      {{":PORT 1 OPEN", ""}, {":PORT 1 SHORT", ""}, {":PORT? 1", "SHORT"}, {":PORT? 2", "NONE"}, {":PORT? 3", "NONE"}, {":PORT? 4", "NONE"}})};
+  ASSERT_NE(session.device, nullptr) << session.error;
+  auto const report =
+      session.device->write({{"port[1].standard", Value{std::string{"open"}}}, {"port[1].standard", Value{std::string{"short"}}}}, session.sink);
+  ASSERT_TRUE(report.has_value()) << report.error().message;
+  EXPECT_EQ(report->results[0].outcome, Outcome::coerced);
+  EXPECT_EQ(report->results[1].outcome, Outcome::applied);
+}
+
 TEST(LibreCal, AllPortsSwitchTogether) {
   Session session{scripted({{":PORT 1 LOAD", ""},
                             {":PORT 2 LOAD", ""},
@@ -287,6 +298,14 @@ TEST(LibreCal, ALibreCalAcquireReportsAStandardSwitchedAtTheFrontPanel) {
   EXPECT_EQ(session.sink.changes[0][3].first, "ports.standard");
 }
 
+TEST(LibreCal, ALibreCalPollThatFailsMidwayStillTellsWhatItTook) {
+  Session session{scripted({{":PORT? 1", "OPEN"}, {":PORT? 2", "NONE"}, {":PORT? 3", "NONE"}, {":PORT? 4", "NONE"}, {":TEMP?", "cold"}})};
+  ASSERT_NE(session.device, nullptr) << session.error;
+  EXPECT_FALSE(session.device->acquire(session.sink).has_value());
+  ASSERT_EQ(session.sink.changes.size(), 1U);
+  EXPECT_EQ(session.sink.changes[0].front().first, "port[1].standard");
+}
+
 TEST(LibreCal, ALibreCalAcquireAskedToStopSendsNothing) {
   Session session{scripted({})};
   ASSERT_NE(session.device, nullptr) << session.error;
@@ -313,6 +332,11 @@ TEST(LibreCal, ALibreCalWithFirmwareBeforeTheWholeFileReadIsRefused) {
   EXPECT_TRUE(session.error.contains("0.2.0")) << session.error;
 }
 
+TEST(LibreCal, ALibreCalReleaseCandidateCountsAsItsVersion) {
+  Session const session{scripted({}, "0.2.1-rc1")};
+  EXPECT_NE(session.device, nullptr) << session.error;
+}
+
 TEST(LibreCal, ALibreCalMalformedOrMissingCoefficientReplyIsAnErrorAndNoValue) {
   std::string const num = ":COEFF:NUM? FACTORY P1_OPEN";
   std::string const get = ":COEFF:GET? FACTORY P1_OPEN";
@@ -320,8 +344,8 @@ TEST(LibreCal, ALibreCalMalformedOrMissingCoefficientReplyIsAnErrorAndNoValue) {
       {{{num, "many"}}, "point count"},
       {{{num, "2"}, {get, "ERROR"}}, "does not begin with START"},
       {{{num, "2"}, {get, "START"}, {"", "ERROR"}}, "cannot be read"},
-      {{{num, "2"}, {get, "START"}}, "no reply within 2 s"}, // the END never comes
-      {{{num, "2"}, {get, "START"}, {"", "END"}}, ""},       // a file without its points
+      {{{num, "2"}, {get, "START"}}, "no reply within 2000 ms"}, // the END never comes
+      {{{num, "2"}, {get, "START"}, {"", "END"}}, ""},           // a file without its points
   };
   for(auto const &[exchanges, message] : cases) {
     Session session{scripted(exchanges)};

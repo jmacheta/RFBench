@@ -1,10 +1,10 @@
 <script lang="ts">
   import Menu from "./Menu.svelte";
-  import { axisValues } from "./lib/plot";
+  import { axisValues, levelsOfChannel } from "./lib/plot";
   import { measureOfFrame } from "./lib/measure";
   import { writableParameter } from "./lib/rendered";
   import { measureOf } from "./lib/measure.svelte";
-  import { levelsOfChannel, plotMenu, type Hit, type Levels, type MenuItem } from "./lib/menu";
+  import { plotMenu, type Hit, type Levels, type MenuItem } from "./lib/menu";
   import type { JsonValue, TableValue } from "./lib/panel";
   import type { DecodedFrame } from "./lib/protocol";
   import type { DeviceSession } from "./lib/session.svelte";

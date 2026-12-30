@@ -150,6 +150,47 @@ Result<void> ended_by(StopReason stop) {
   return {};
 }
 
+namespace {
+
+bool ending(Progress const &progress) {
+  auto const stop = progress.stop_requested();
+  return stop == StopReason::close || stop == StopReason::cancel;
+}
+
+constexpr auto reply_slice = std::chrono::milliseconds(50); // the longest wait without a stop check
+
+} // namespace
+
+Result<std::string> read_reply(transport::Stream &stream, std::string_view delimiter, std::chrono::milliseconds timeout, Progress const &progress) {
+  auto const deadline = std::chrono::steady_clock::now() + timeout;
+  for(;;) {
+    if(ending(progress)) {
+      return std::unexpected(Error{.code = Code::cancelled, .message = "the call was ended before the reply", .id = ""});
+    }
+    auto got = stream.read_until(delimiter, reply_slice);
+    if(got.has_value()) {
+      return std::move(*got);
+    }
+    if(got.error().status != transport::Status::timeout) {
+      return std::unexpected(to_device_error(got.error()));
+    }
+    if(std::chrono::steady_clock::now() >= deadline) {
+      return std::unexpected(Error{.code = Code::timeout, .message = "no reply within " + std::to_string(timeout.count()) + " ms", .id = ""});
+    }
+  }
+}
+
+void drain(transport::Stream &stream, std::string_view delimiter, Silence silence, Progress const &progress) {
+  auto const deadline = std::chrono::steady_clock::now() + silence.longest;
+  while(!ending(progress) && std::chrono::steady_clock::now() < deadline) {
+    auto const before = stream.waiting().size();
+    if(!stream.read_until(delimiter, silence.quiet).has_value() && stream.waiting().size() == before) {
+      break;
+    }
+  }
+  stream.discard_input();
+}
+
 Value clamped(Value const &value, Parameter const &parameter) {
   auto const number = as_number(value);
   if(!number.has_value() || parameter.ranges.empty()) {
@@ -178,6 +219,75 @@ std::pair<double, double> window_around(double center, double span, double const
     half = std::min({half, center - low, high - center});
   }
   return {std::max(low, center - half), std::min(high, center + half)};
+}
+
+namespace {
+
+// The edges an entry asks for, before the limits.
+std::pair<double, double> asked_window(std::string_view id, double wanted, WindowPlan const &from, WindowLimits const &limits) {
+  if(id == "sweep.start") {
+    return {wanted, from.stop_hz};
+  }
+  if(id == "sweep.stop") {
+    return {from.start_hz, wanted};
+  }
+  if(id == "sweep.center") {
+    return window_around(wanted, from.stop_hz - from.start_hz, limits.low_hz, limits.high_hz);
+  }
+  double const center = (from.start_hz + from.stop_hz) / 2;
+  return {center - (wanted / 2), center + (wanted / 2)};
+}
+
+// Away from the start, or from the stop when that was written; true when the window had to grow.
+bool widen(WindowPlan &plan, WindowLimits const &limits, bool keep_stop) {
+  double const least = std::min(limits.least_span_hz, limits.high_hz - limits.low_hz);
+  if(plan.stop_hz - plan.start_hz >= least) {
+    return false;
+  }
+  if(keep_stop) {
+    plan.start_hz = std::max(limits.low_hz, plan.stop_hz - least);
+    plan.stop_hz = std::max(plan.stop_hz, plan.start_hz + least);
+  } else {
+    plan.stop_hz = std::min(limits.high_hz, plan.start_hz + least);
+    plan.start_hz = std::min(plan.start_hz, plan.stop_hz - least);
+  }
+  return true;
+}
+
+} // namespace
+
+WindowPlan plan_window(std::span<std::pair<Id, double> const> entries, double start_hz, double stop_hz, WindowLimits const &limits) {
+  auto const [low, high, least, step] = limits;
+  auto const held = [&](double hertz) {
+    double const inside = std::clamp(hertz, low, high);
+    return step > 0 ? std::clamp(std::round(inside / step) * step, low, high) : inside;
+  };
+  WindowPlan plan{.start_hz = start_hz, .stop_hz = stop_hz};
+  for(auto const &[id, wanted] : entries) {
+    if(!is_window_id(id)) {
+      continue;
+    }
+    plan.written = true;
+    if(id == "sweep.span" && wanted < 0) {
+      plan.rejected = true;
+      continue;
+    }
+    auto const [asked_start, asked_stop] = asked_window(id, wanted, plan, limits);
+    bool const clamped = asked_start < low || asked_stop > high || asked_start > high || asked_stop < low;
+    double start = held(asked_start);
+    double stop = held(asked_stop);
+    if(start > stop) {
+      (id == "sweep.start" ? stop : start) = id == "sweep.start" ? start : stop; // the written edge wins
+      plan.collapsed = true;
+    } else if((id == "sweep.start" || id == "sweep.stop") && !clamped) {
+      plan.collapsed = false;
+    }
+    plan.start_hz = start;
+    plan.stop_hz = stop;
+    plan.collapsed = widen(plan, limits, id == "sweep.stop") || plan.collapsed;
+  }
+  widen(plan, limits, false);
+  return plan;
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): id/label and unit/tag are literals at every call

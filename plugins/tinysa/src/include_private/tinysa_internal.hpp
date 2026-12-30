@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "rfbench/device/device.hpp"
+#include "rfbench/device/helpers.hpp"
 #include "rfbench/plugins/tinysa/tinysa_device.hpp"
 #include "rfbench/transport/contract.hpp"
 #include "rfbench/transport/stream.hpp"
@@ -36,6 +37,7 @@ constexpr auto capture_wait = std::chrono::seconds(10); // a whole screen takes 
 constexpr auto scan_wait = std::chrono::minutes(10);    // the least wait for a scan's output before it is given up
 constexpr double scan_limit_factor = 3;                 // or this many times its estimate, when that is longer
 constexpr double display_divisions = 10;
+constexpr double enbw_ratio = 1.065; // assumed Gaussian: the filter's shape is not documented
 constexpr double max_attenuation_db = 31.0;
 constexpr double min_sweep_time_s = 0.003;
 constexpr double max_sweep_time_s = 60.0;
@@ -65,8 +67,8 @@ struct ModelInfo {
   double f_min_hz = 0;
   double f_max_hz = 0;
   std::int64_t max_points = 0;
-  std::vector<double> rbw_allowed_khz; // the device rounds other values
-  double generator_f_max_hz = 0;       // of the low output, where its level is specified
+  std::span<double const> rbw_allowed_khz; // the device rounds other values
+  double generator_f_max_hz = 0;           // of the low output, where its level is specified
   double generator_level_min_dbm = 0;
   double generator_level_max_dbm = 0;
   double max_input_dbm = 0; // absolute maximum at 0 dB internal attenuation
@@ -105,38 +107,40 @@ constexpr std::array<double, 9> ultra_rbw_ladder_khz = {0.2, 1, 3, 10, 30, 100, 
 // NOLINTNEXTLINE(readability-magic-numbers) the Basic's ladder
 constexpr std::array<double, 6> basic_rbw_ladder_khz = {3, 10, 30, 100, 300, 600};
 
-inline ModelInfo model_info(Model model) {
-  switch(model) {
-  case Model::ultra_zs407:
-    return {0,
-            zs407_max_hz,
-            ultra_points,
-            {ultra_rbw_ladder_khz.begin(), ultra_rbw_ladder_khz.end()},
-            generator_zs407_max_hz,
-            generator_level_min_dbm,
-            generator_level_max_dbm,
-            ultra_max_input_dbm};
-  case Model::ultra_other:
-    return {0,
-            ultra_max_hz,
-            ultra_points,
-            {ultra_rbw_ladder_khz.begin(), ultra_rbw_ladder_khz.end()},
-            generator_ultra_other_max_hz,
-            generator_level_min_dbm,
-            generator_level_max_dbm,
-            ultra_max_input_dbm};
-  case Model::basic:
-    return {basic_min_hz,
-            basic_max_hz,
-            basic_points,
-            {basic_rbw_ladder_khz.begin(), basic_rbw_ladder_khz.end()},
-            generator_basic_max_hz,
-            generator_basic_level_min_dbm,
-            generator_basic_level_max_dbm,
-            basic_max_input_dbm};
-  }
-  return {};
-}
+// By Model.
+constexpr std::array model_table{
+    ModelInfo{.f_min_hz = 0,
+              .f_max_hz = zs407_max_hz,
+              .max_points = ultra_points,
+              .rbw_allowed_khz = ultra_rbw_ladder_khz,
+              .generator_f_max_hz = generator_zs407_max_hz,
+              .generator_level_min_dbm = generator_level_min_dbm,
+              .generator_level_max_dbm = generator_level_max_dbm,
+              .max_input_dbm = ultra_max_input_dbm},
+    ModelInfo{.f_min_hz = 0,
+              .f_max_hz = ultra_max_hz,
+              .max_points = ultra_points,
+              .rbw_allowed_khz = ultra_rbw_ladder_khz,
+              .generator_f_max_hz = generator_ultra_other_max_hz,
+              .generator_level_min_dbm = generator_level_min_dbm,
+              .generator_level_max_dbm = generator_level_max_dbm,
+              .max_input_dbm = ultra_max_input_dbm},
+    ModelInfo{.f_min_hz = basic_min_hz,
+              .f_max_hz = basic_max_hz,
+              .max_points = basic_points,
+              .rbw_allowed_khz = basic_rbw_ladder_khz,
+              .generator_f_max_hz = generator_basic_max_hz,
+              .generator_level_min_dbm = generator_basic_level_min_dbm,
+              .generator_level_max_dbm = generator_basic_level_max_dbm,
+              .max_input_dbm = basic_max_input_dbm},
+};
+
+constexpr ModelInfo model_info(Model model) { return model_table.at(static_cast<std::size_t>(model)); }
+
+// The `trace` reply `<n>: dBm <reflevel> <scale>`: the reference level and the dB per division.
+[[nodiscard]] std::optional<std::array<double, 2>> parse_trace(std::string_view text);
+// The levels in dBm of a `scanraw` reply, whose block is located by its length from the last `}`.
+[[nodiscard]] device::Result<std::vector<float>> parse_scanraw(std::string_view output, std::int64_t points) RFBENCH_PRE(points > 0);
 
 // `pixels`: RGB565 big endian.
 [[nodiscard]] device::Bytes png_of_rgb565(std::string_view pixels, std::uint32_t width, std::uint32_t height)
@@ -194,30 +198,20 @@ struct TimedScan {
   double seconds = 0;
 };
 
-struct WindowPlan {
-  std::vector<std::size_t> indices;
-  std::vector<std::size_t> clamped; // the entries whose written or derived value left the model range
-  double start_hz = 0;
-  double stop_hz = 0;
-  bool coerced = false;    // an entry collapsed the window onto the written edge
-  bool valid_types = true; // every entry holds a number
-  bool nonfinite = false;  // a non-finite edge must not reach format_hz
-  bool rejected = false;   // a negative span leaves no edge to keep
-};
-
-void reject_window_entries(device::Values const &changes, WindowPlan const &window, std::vector<device::WriteResult> &results);
+// The read-backs a write owes, in the order they are asked.
+constexpr unsigned read_rbw = 1U << 0U;
+constexpr unsigned read_attenuation = 1U << 1U;
+constexpr unsigned read_sweep_time = 1U << 2U;
+constexpr unsigned read_trace = 1U << 3U;
+constexpr unsigned read_ext_gain = 1U << 4U;
+constexpr unsigned read_calc = 1U << 5U;
 
 struct WriteState {
-  std::vector<device::WriteResult> &results;
-  std::vector<std::pair<std::size_t, double>> &round_check;
   device::Progress &progress;
-  std::size_t index = 0; // the entry being applied
-  bool read_back_rbw = false;
-  bool read_back_attenuation = false;
-  bool read_back_sweep_time = false;
-  bool read_back_trace = false;
-  bool read_back_ext_gain = false;
-  bool read_back_calc = false;
+  std::vector<device::WriteResult> results;
+  std::vector<std::pair<std::size_t, double>> round_check{}; // entries whose device read-back may differ
+  std::size_t index = 0;                                     // the entry being applied
+  unsigned read_back = 0;
 };
 
 // Every method runs on the caller's one thread.
@@ -239,22 +233,39 @@ public:
   device::Result<void> acquire(device::Sink &sink) override;
 
 private:
+  // Where the plugin's copy of a parameter stands.
+  using Copy = std::variant<std::optional<std::string> TinySaDevice::*, std::optional<double> TinySaDevice::*, std::optional<bool> TinySaDevice::*,
+                            std::optional<std::int64_t> TinySaDevice::*, std::string TinySaDevice::*, double TinySaDevice::*, bool TinySaDevice::*,
+                            std::int64_t TinySaDevice::*>;
+  struct Setting {
+    std::string_view id;
+    std::string_view command; // the value follows it; empty: the write has a method of its own
+    Copy copy;
+    bool whole = false;
+    bool resets_with_mode = false; // the device resets it on a mode change
+    int decimals = 6;
+    unsigned read_back = 0;
+  };
+  [[nodiscard]] static std::span<Setting const> settings();
+  [[nodiscard]] static Setting const *find_setting(std::string_view id);
+  // `sent` holds the copy's type, a number for a whole one.
+  void keep(Copy const &copy, device::Value const &sent);
+
   // The replies of earlier commands that come first are skipped.
   device::Result<std::string> read_reply(std::string_view command, device::Progress &progress, std::chrono::milliseconds timeout);
   device::Result<void> drain_stale_input(device::Progress &progress);
 
-  // False: pause or idle ended the wait, or for a command the scan waits for its trigger.
   device::Result<device::Bytes> capture_screen(device::Progress &progress);
   // On a firmware that lists them.
   void add_burst_settings(device::Schema &schema) const;
   device::Result<device::WriteResult> write_burst_time(device::Parameter const &parameter, double wanted, WriteState &state);
-  device::Result<device::WriteResult> write_count(device::Parameter const &parameter, double wanted, WriteState &state);
-  device::Result<device::WriteResult> write_unreported(device::Parameter const &parameter, double wanted, WriteState &state);
+  device::Result<device::WriteResult> write_setting(device::Parameter const &parameter, double wanted, WriteState &state);
   device::Result<void> refresh_ctcss(device::Progress &);
   // From the usage line; asked in the generator mode.
   device::Result<void> refresh_modulations(device::Progress &);
 
-  device::Result<bool> read_scan(device::Progress &progress, device::Sink *sink); // sink: null for a command, which waits for no trigger
+  // False: pause or idle ended the wait, or for a command the scan waits for its trigger.
+  device::Result<bool> read_scan(device::Progress &progress, device::Sink *sink); // sink: null for a command
   device::Result<bool> parse_scan(std::string_view reply, device::Progress &progress);
   void show_running_scan(device::Sink &sink);
   void extend_overdue_scan(SteadyTime now, device::Progress &progress);
@@ -333,16 +344,12 @@ private:
   [[nodiscard]] bool in_generator_mode() const { return mode.has_value() && *mode == "generator"; }
 
   device::Result<void> confirm_window(device::Progress &progress);
-  device::Result<void> send_window(WindowPlan const &window, device::Progress &progress);
+  device::Result<void> send_window(device::WindowPlan const &window, device::Progress &progress);
   // The device's answer is the value.
   device::Result<void> read_back_entries(WriteState &state, device::Progress &progress);
 
-  // Applied in request order on the window the device holds now.
-  [[nodiscard]] WindowPlan plan_window(device::Values const &changes) const;
-  void place_window_entry(device::Id const &id, double wanted, std::size_t index, WindowPlan &plan) const;
-  // Sent as one window, or all rejected.
-  device::Result<void> apply_window(device::Values const &changes, WindowPlan const &window, WriteState &state);
-  void report_window_entry(device::Id const &id, std::size_t index, WindowPlan const &window, WriteState &state);
+  // The write's window entries, sent as one window.
+  device::Result<void> apply_window(device::Values const &changes, WriteState &state);
   void report_read_back_values(WriteState &state);
   void collect_changes(device::Values const &before, device::WriteReport &report);
 
@@ -402,26 +409,7 @@ private:
   double channel_width_hz = default_channel_width_hz;
   std::optional<std::array<double, 3>> channel_power_dbm; // lower, main and upper
   [[nodiscard]] bool measuring() const { return measurement.has_value() && *measurement == "channel_power"; }
-  // A mode change resets them on the device, the RBW and the attenuation with their autos too.
-  void forget_reset_settings() {
-    rbw_auto.reset();
-    attenuation_auto.reset();
-    modulation.reset();
-    modulation_hz.reset();
-    modulation_depth.reset();
-    modulation_deviation_hz.reset();
-    burst_period_s.reset();
-    burst_on_time_s.reset();
-    burst_count.reset();
-    repeat.reset();
-    lna.reset();
-    agc.reset();
-    trigger_mode.reset();
-    trigger_level_dbm.reset();
-    level_change_db.reset();
-    sweep_start_hz.reset();
-    sweep_stop_hz.reset();
-  }
+  void forget_reset_settings(); // a mode change resets them on the device
   TinySaOptions options;
   bool continuous = true;
   bool window_unsure = false;   // zero span at open: perhaps the generator mode's one frequency

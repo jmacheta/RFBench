@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { pixelRatio } from "./lib/picture_mode";
   import type { TileExports } from "./tile_ops";
   import { getContext, onMount } from "svelte";
   import AxisControl from "./AxisControl.svelte";
@@ -9,7 +10,7 @@
   import { largest } from "./lib/iq";
   import { latestFrames } from "./lib/latest";
   import type { ViewPicture } from "./lib/picture";
-  import { cssColor, isStale, pixelRatio, plot_font, plotProvenance } from "./lib/plot";
+  import { cssColor, isStale, plot_font, plotProvenance } from "./lib/plot";
   import type { DecodedFrame } from "./lib/protocol";
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
@@ -155,6 +156,7 @@
     const part = {
       caption: "Constellation",
       aspect: 1,
+      square: true,
       draw: (width: number, height: number) => {
         const el = document.createElement("canvas");
         draw(el, { width, height }, full, points);

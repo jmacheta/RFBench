@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SchemaJson } from "./panel";
-import { kindSignature, noDataText, offersOf, startPreset, viewsFor, views } from "./views";
+import { kindSignature, noDataText, offersOf, startPreset, viewsFor } from "./views";
 
 const analyzer: SchemaJson = {
   parameters: [
@@ -49,7 +49,6 @@ describe("S-parameter views", () => {
       "vna_trend",
     ]);
     expect(viewsFor(analyzer, analyzer.streams![0]).some((view) => view.id.startsWith("vna_"))).toBe(false);
-    expect(views.length).toBe(26);
   });
   it("starts a kind with an S-parameter stream from the 2×2 preset and every other kind from one tile", () => {
     expect(startPreset(vna)).toBe("2x2");

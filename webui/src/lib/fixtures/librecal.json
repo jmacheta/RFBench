@@ -712,7 +712,6 @@
     },
     {
       "access": "read",
-      "advanced": true,
       "allowed": [],
       "auto_of": "",
       "choices": [],
@@ -730,7 +729,6 @@
     },
     {
       "access": "read",
-      "advanced": true,
       "allowed": [],
       "auto_of": "",
       "choices": [],

@@ -1,6 +1,7 @@
 #ifndef RFBENCH_DEVICE_HELPERS_HPP
 #define RFBENCH_DEVICE_HELPERS_HPP
 
+#include <chrono>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -105,6 +106,28 @@ namespace rfbench::device {
 [[nodiscard]] Result<void> ended_by(StopReason stop);
 
 /**
+ * Waits for one reply in short reads, so that a close or cancel ends the wait.
+ *
+ * @param stream the stream
+ * @param delimiter what ends the reply
+ * @param timeout the longest wait
+ * @param progress asked for a stop before each read
+ *
+ * @return the reply with its delimiter; Code::cancelled, Code::timeout or the transport's error
+ */
+[[nodiscard]] Result<std::string> read_reply(transport::Stream &stream, std::string_view delimiter, std::chrono::milliseconds timeout,
+                                             Progress const &progress) RFBENCH_PRE(!delimiter.empty());
+
+/** When a drain ends: after `quiet` without input, at the latest after `longest`. */
+struct Silence {
+  std::chrono::milliseconds quiet;
+  std::chrono::milliseconds longest; // a device may never fall silent
+};
+
+/** Drops input until it falls silent, or a close or cancel. */
+void drain(transport::Stream &stream, std::string_view delimiter, Silence silence, Progress const &progress) RFBENCH_PRE(!delimiter.empty());
+
+/**
  * A number moved to the nearest one the parameter's ranges hold, of the parameter's type.
  *
  * @param value the value
@@ -137,6 +160,36 @@ namespace rfbench::device {
  */
 [[nodiscard]] std::pair<double, double> window_around(double center, double span, double const low, double const high)
     RFBENCH_PRE(span >= 0 && low <= high) RFBENCH_POST(window : low <= window.first && window.first <= window.second && window.second <= high);
+
+/** The window after the entries of a write. */
+struct WindowPlan {
+  double start_hz = 0;
+  double stop_hz = 0;
+  bool written = false;   // an entry was one of the window
+  bool collapsed = false; // the window inverted or was widened, and no later edge entry restored it
+  bool rejected = false;  // a negative span leaves no edge to keep
+};
+
+struct WindowLimits {
+  double low_hz = 0;
+  double high_hz = 0;
+  double least_span_hz = 0;
+  double step_hz = 0; // the edges are multiples of it; 0: any
+};
+
+/**
+ * Plans the window of a write: the window entries act in request order on the window held. A written edge pushes the
+ * other one past it, a center keeps the span as window_around does, a span keeps the center.
+ *
+ * @param entries the entries of the write that passed the check; ids that are not of the window are skipped
+ * @param start_hz the start held now
+ * @param stop_hz the stop held now
+ * @param limits what the device can hold
+ *
+ * @return the plan
+ */
+[[nodiscard]] WindowPlan plan_window(std::span<std::pair<Id, double> const> entries, double start_hz, double stop_hz, WindowLimits const &limits)
+    RFBENCH_PRE(start_hz <= stop_hz && limits.low_hz <= limits.high_hz) RFBENCH_POST(plan : plan.start_hz <= plan.stop_hz);
 
 /**
  * Builds a read-write parameter; the fields not named here keep their defaults.

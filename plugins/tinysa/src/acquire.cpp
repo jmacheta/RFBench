@@ -45,8 +45,7 @@ std::vector<float> levels_in(std::string_view block, std::int64_t points) RFBENC
 
 } // namespace
 
-// The block is located by its length, the `{` exactly points * 3 + 1 bytes before the last `}`: the flush of an aborted scan can
-// precede it.
+// The `{` stands exactly points * 3 + 1 bytes before the last `}`: the flush of an aborted scan can precede the block.
 Result<std::vector<float>> parse_scanraw(std::string_view output, std::int64_t points) {
   auto const block = (static_cast<std::size_t>(points) * 3) + 1;
   auto const close = output.rfind('}');

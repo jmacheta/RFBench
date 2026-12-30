@@ -20,7 +20,6 @@ endif ()
 add_library(
   rfbench_librevna STATIC
   src/acquire.cpp
-  src/address.cpp
   src/compute.cpp
   src/driver.cpp
   src/librevna_device.cpp
@@ -29,7 +28,6 @@ add_library(
   src/read_write.cpp
   src/schema.cpp
   src/settings.cpp
-  src/window.cpp
 )
 target_include_directories(
   rfbench_librevna PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include>
@@ -39,8 +37,7 @@ target_link_libraries(rfbench_librevna PUBLIC rfbench_device rfbench_transport P
 set_target_properties(rfbench_librevna PROPERTIES POSITION_INDEPENDENT_CODE ON CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 
 if (UNIX)
-  rfbench_add_fuzzer(librevna_packet LIBRARY rfbench_librevna)
-  rfbench_add_fuzzer(librevna_locator LIBRARY rfbench_librevna)
+  rfbench_add_fuzzer(librevna_packet LIBRARY rfbench_librevna INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/src/include_private)
 endif ()
 
 rfbench_add_plugin(librevna SOURCES src/plugin.cpp)

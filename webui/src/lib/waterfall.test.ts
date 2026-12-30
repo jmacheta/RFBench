@@ -1,3 +1,4 @@
+import { clockText } from "./format";
 import { describe, expect, it } from "vitest";
 import {
   colorIndex,
@@ -11,7 +12,6 @@ import {
   palettes,
   pushRow,
   resampleMax,
-  rowClock,
   rows_limits,
   waterfallSettings,
   windowKey,
@@ -187,13 +187,13 @@ describe("cursorFrequency", () => {
   });
 });
 
-describe("rowClock", () => {
+describe("clockText", () => {
   it("shows a valid date as its clock time", () => {
-    expect(rowClock("2026-12-13T10:20:30.500Z")).toMatch(/^\d\d:\d\d:\d\d$/);
+    expect(clockText("2026-12-13T10:20:30.500Z")).toMatch(/^\d\d:\d\d:\d\d$/);
   });
   it("shows nothing for a text that is no date", () => {
-    expect(rowClock("")).toBe("");
-    expect(rowClock("not a date")).toBe("");
+    expect(clockText("")).toBe("");
+    expect(clockText("not a date")).toBe("");
   });
 });
 

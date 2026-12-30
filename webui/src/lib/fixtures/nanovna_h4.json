@@ -252,7 +252,13 @@
       "id": "s11.delay",
       "label": "S11 delay",
       "log_scale": false,
-      "ranges": [],
+      "ranges": [
+        {
+          "max": 1e-06,
+          "min": -1e-06,
+          "step": 0.0
+        }
+      ],
       "shapes_data": true,
       "tag": "",
       "type": "real",
@@ -270,7 +276,13 @@
       "id": "s21.offset",
       "label": "S21 offset",
       "log_scale": false,
-      "ranges": [],
+      "ranges": [
+        {
+          "max": 100.0,
+          "min": -100.0,
+          "step": 0.0
+        }
+      ],
       "shapes_data": true,
       "tag": "",
       "type": "real",

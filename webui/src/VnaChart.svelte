@@ -1,9 +1,10 @@
 <script lang="ts">
+  import { isLeftOut, pixelRatio } from "./lib/picture_mode";
   import type { TileExports } from "./tile_ops";
   import { onMount, getContext } from "svelte";
   import AxisControl from "./AxisControl.svelte";
-  import { axisSetting, outside, withAxis, type Range } from "./lib/axis";
-  import { axisValues, cssColor, isLeftOut, isStale, pixelRatio, plot_font, plotProvenance, frameStep } from "./lib/plot";
+  import { axisSetting, withAxis, type Range } from "./lib/axis";
+  import { axisValues, cssColor, isStale, plot_font, plotProvenance, frameStep, levelsOfChannel } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
   import { channelText, memoryTrace, type ViewPicture } from "./lib/picture";
   import PlotBadges from "./PlotBadges.svelte";
@@ -14,15 +15,14 @@
   import { placeMarker } from "./lib/markers";
   import { writableParameter } from "./lib/rendered";
   import { measureOf } from "./lib/measure.svelte";
-  import { levelsOfChannel } from "./lib/menu";
-  import { keyAction, key_help, type KeyContext } from "./lib/keys";
+    import { keyAction, key_help, type KeyContext } from "./lib/keys";
   import { spreadTags, tag_height } from "./lib/cursor_tags";
   import { numberText, pointSpacing, readoutText } from "./lib/format";
   import type { DecodedFrame } from "./lib/protocol";
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
   import { drawnMemories, drawnTraces, holds, memoryDash, traceOfMarker, type DrawnMemory } from "./lib/traces";
-  import { impedanceText, gammaOf, impedance, markersOnChannel, nearestPoint, reactanceCircle, referenceOhm, resistanceCircle, smith_grid, tileChannels } from "./lib/vna";
+  import { impedanceText, gammaOf, impedance, markersOnChannel, nearestPoint, reactanceCircle, referenceOhm, resistanceCircle, smith_grid, tileChannels, smith_readouts } from "./lib/vna";
 
   let {
     session,
@@ -49,7 +49,6 @@
   let menu = $state<PlotMenu | null>(null);
   let canvas = $state<HTMLCanvasElement | null>(null);
   let box = $state<HTMLDivElement | null>(null);
-  let control = $state<AxisControl | null>(null);
   let cursor = $state(-1); // −1 when none
   let observer: ResizeObserver | null = null;
   let size = $state({ width: 0, height: 0 });
@@ -85,8 +84,7 @@
 
   const measure = $derived(measureOf(session));
   const streamId = $derived(stream.id);
-  const smith_readouts = { smith: "R + jX", smith_series: "R + L/C", smith_parallel: "R ∥ L/C", smith_z_mag: "|Z|", smith_y: "G + jB", smith_y_mag: "|Y|" };
-  const smithReadout = $derived(typeof settings.readout === "string" && settings.readout in smith_readouts ? settings.readout : "smith");
+  const smithReadout = $derived((typeof settings.readout === "string" && settings.readout in smith_readouts ? settings.readout : "smith") as keyof typeof smith_readouts);
   const readouts = $derived(
     markersOnChannel(measureOfFrame(frame)?.markers ?? [], channel, (id) => measure.of(streamId).markers.find((marker) => marker.id === id)?.reference, (readout) => {
       const index = readout.memory !== undefined ? -1 : (frame?.channels.findIndex((candidate) => candidate.id === channel && candidate.complex) ?? -1);
@@ -161,6 +159,7 @@
         {
           caption: `${channel.toUpperCase()} ${smith ? "Smith chart" : "polar"}`,
           aspect: 1,
+          square: true,
           draw: (width, height) => {
             const el = document.createElement("canvas");
             draw(el, lines.filter((line) => !isLeftOut(line.name)), { width, height }, "", smith, -1, full);
@@ -535,7 +534,7 @@
       oncontextmenu={(event) => onContextMenu(event)}
     ></canvas>
     {#if !smith}
-      <AxisControl bind:this={control} name="Radius" unit="" width={36} fromZero
+      <AxisControl name="Radius" unit="" width={36} fromZero
         read={() => ({ min: 0, max: full, top: 0, height: size.height })}
         onSet={setRadius} onFit={() => setRadius({ min: 0, max: fitted(values) })} onAuto={() => setRadius("auto")} onReset={() => setRadius(null)} />
     {/if}

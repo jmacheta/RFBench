@@ -20,8 +20,7 @@
   import { displayName, nameParts } from "./lib/name";
   import { chipSummary } from "./lib/summary";
   import { downloadBlob } from "./lib/download";
-  import { exportFileName } from "./lib/export";
-  import type { TilePicture } from "./lib/picture";
+    import type { TilePicture } from "./lib/picture";
   import ExportDialog from "./ExportDialog.svelte";
   import {
     addTab,
@@ -60,7 +59,7 @@
   import type { SchemaJson } from "./lib/panel";
   import type { DeviceSession, SessionPool } from "./lib/session.svelte";
   import { kindSignature, offersOf, startPreset, views } from "./lib/views";
-  import { colorOf, loadWorkspace, rememberNames, saveWorkspace, seenNames, tabTitles } from "./lib/workspace_store";
+  import { colorOf, loadWorkspace, rememberNames, saveWorkspace, tabTitles, nameOf } from "./lib/workspace_store";
   import type { SchemeChoice } from "./lib/theme";
   import type { ProtocolClient } from "./lib/protocol";
   import type { PlaceOps, TileOps } from "./tile_ops";
@@ -249,8 +248,7 @@
 
   onMount(() => {
     void listDevices();
-    return client.on("device.closed", (params) => {
-      const { device, reason } = params as { device: string; reason?: { message: string } | null };
+    return client.on("device.closed", ({ device, reason }) => {
       const lost = devices.find((entry) => entry.id === device);
       if (lost !== undefined) {
         closedReasons[lost.address] = reason?.message ?? "";
@@ -741,7 +739,7 @@
     <SettingsMenu {schemeChoice} {onScheme} />
   </TabBar>
   <div class="not-open">
-    <h2>{seenNames[routeKey ?? ""] ?? deviceId} is not open</h2>
+    <h2>{nameOf(routeKey ?? "") ?? deviceId} is not open</h2>
     {#if routeKey === null}
       <p role="status">This device is not open.</p>
     {:else}

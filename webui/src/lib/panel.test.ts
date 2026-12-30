@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  buildPanel,
+  panelModels,
   convertText,
   rangeText,
   siUnit,
@@ -8,7 +8,6 @@ import {
   sliderPosition,
   sliderValue,
   type ParameterModel,
-  type PanelModel,
   type SchemaJson,
   type SliderModel,
   type TextResult,
@@ -435,24 +434,6 @@ const simAnalyzer: SchemaJson = {
 };
 
 // The sim has none nested by `parent`.
-const nestedGroups: SchemaJson = {
-  device_label: "nested",
-  groups: [
-    { id: "outer", label: "Outer", parent: "" },
-    { id: "inner", label: "Inner", parent: "outer" },
-    { id: "sibling", label: "Sibling", parent: "outer" },
-    { id: "deep", label: "Deep", parent: "inner" },
-  ],
-  parameters: [
-    { id: "p_outer", label: "Outer param", type: "real", group: "outer" },
-    { id: "p_inner", label: "Inner param", type: "real", group: "inner" },
-    { id: "p_sibling", label: "Sibling param", type: "real", group: "sibling" },
-    { id: "p_deep", label: "Deep param", type: "real", group: "deep" },
-  ],
-  actions: [],
-  streams: [],
-};
-
 // The kinds the sim has none of: a log-scale slider, a parameter with two ranges, and the read-only views.
 const otherKinds: SchemaJson = {
   device_label: "other",
@@ -479,80 +460,12 @@ const otherKinds: SchemaJson = {
   streams: [],
 };
 
-/** Through the sections and their nested children. */
-function findParameter(model: PanelModel, id: string): ParameterModel | undefined {
-  for (const section of model.sections) {
-    const found = section.parameters.find((parameter) => parameter.id === id);
-    if (found !== undefined) {
-      return found;
-    }
-    for (const child of section.children) {
-      const nested = findParameter({ sections: [child] }, id);
-      if (nested !== undefined) {
-        return nested;
-      }
-    }
-  }
-  return undefined;
-}
-
-/** In order. */
-function parameterIds(model: PanelModel, sectionId: string): string[] {
-  const section = model.sections.find((entry) => entry.id === sectionId);
-  return section === undefined ? [] : section.parameters.map((parameter) => parameter.id);
-}
-
-describe("buildPanel", () => {
-  it("builds the ungrouped section first and one section per group in schema order", () => {
-    const model = buildPanel(simAnalyzer);
-    expect(model.sections.map((section) => section.id)).toEqual(["", "spectrum", "tone"]);
-    expect(parameterIds(model, "")).toEqual(["mode", "noise_floor", "enbw_ratio"]);
-    expect(parameterIds(model, "spectrum")).toEqual([
-      "sweep.start",
-      "sweep.stop",
-      "sweep.center",
-      "sweep.span",
-      "sweep.points",
-      "rbw",
-      "detector",
-      "trace[1].mode",
-      "sweep_time",
-      "ref_level",
-      "display.range",
-      "trace[2].enabled",
-      "continuous",
-    ]);
-    expect(parameterIds(model, "tone")).toEqual(["tone.frequency", "tone.level"]);
-    const spectrum = model.sections.find((section) => section.id === "spectrum");
-    expect(spectrum?.actions.map((action) => action.id)).toEqual(["single_sweep"]);
-    const top = model.sections.find((section) => section.id === "");
-    expect(top?.actions.map((action) => action.id)).toEqual(["self_test", "calibrate"]);
-  });
-
-  it("nests groups by parent and keeps the schema order at every level", () => {
-    const model = buildPanel(nestedGroups);
-    expect(model.sections.map((section) => section.id)).toEqual(["outer"]);
-    const outer = model.sections[0];
-    expect(outer.parameters.map((parameter) => parameter.id)).toEqual(["p_outer"]);
-    expect(outer.children.map((child) => child.id)).toEqual(["inner", "sibling"]);
-    expect(outer.children[0].parameters.map((parameter) => parameter.id)).toEqual(["p_inner"]);
-    expect(outer.children[0].children.map((child) => child.id)).toEqual(["deep"]);
-    expect(outer.children[0].children[0].parameters.map((parameter) => parameter.id)).toEqual(["p_deep"]);
-    expect(outer.children[1].parameters.map((parameter) => parameter.id)).toEqual(["p_sibling"]);
-    expect(findParameter(model, "p_deep")?.id).toBe("p_deep");
-  });
-
+describe("panelModels", () => {
   it("maps an action's prompt and its long-running and cancellable flags to the model", () => {
-    const model = buildPanel(simAnalyzer);
-    const top = model.sections.find((section) => section.id === "");
+    const { actions } = panelModels(simAnalyzer);
     // No sim action has a prompt, so the fixture's calibrate does.
-    expect(top?.actions.find((action) => action.id === "calibrate")?.prompt).toBe("Connect OPEN to port 1");
-    expect(top?.actions.find((action) => action.id === "calibrate")?.longRunning).toBe(false);
-    expect(top?.actions.find((action) => action.id === "calibrate")?.cancellable).toBe(false);
-    const selfTest = top?.actions.find((action) => action.id === "self_test");
-    expect(selfTest?.prompt).toBe("");
-    expect(selfTest?.longRunning).toBe(true);
-    expect(selfTest?.cancellable).toBe(true);
+    expect(actions.get("calibrate")).toMatchObject({ prompt: "Connect OPEN to port 1", longRunning: false, cancellable: false });
+    expect(actions.get("self_test")).toMatchObject({ prompt: "", longRunning: true, cancellable: true });
   });
 
   it.each([
@@ -575,57 +488,56 @@ describe("buildPanel", () => {
     ["noise_floor", "readonly"],
     ["enbw_ratio", "readonly"],
   ])("gives %s a %s control", (id, kind) => {
-    expect(findParameter(buildPanel(simAnalyzer), id)?.kind).toBe(kind);
+    expect(panelModels(simAnalyzer).parameters.get(id)?.kind).toBe(kind);
   });
 
   it("offers the choices of a choice parameter as select options and the a number parameter in Hz with allowed values without a slider", () => {
-    const model = buildPanel(simAnalyzer);
-    expect(findParameter(model, "mode")?.options).toEqual([
+    const model = panelModels(simAnalyzer);
+    expect(model.parameters.get("mode")?.options).toEqual([
       { value: "analyzer", label: "analyzer" },
       { value: "generator", label: "generator" },
       { value: "iq", label: "iq" },
     ]);
-    expect(findParameter(model, "rbw")?.options).toEqual([]);
-    expect(findParameter(model, "rbw")?.slider).toBeNull();
+    expect(model.parameters.get("rbw")?.options).toEqual([]);
+    expect(model.parameters.get("rbw")?.slider).toBeNull();
   });
 
   it("marks a read access parameter read-only", () => {
-    const model = buildPanel(simAnalyzer);
-    expect(findParameter(model, "noise_floor")?.readOnly).toBe(true);
-    expect(findParameter(model, "enbw_ratio")?.readOnly).toBe(true);
+    const model = panelModels(simAnalyzer);
+    expect(model.parameters.get("noise_floor")?.readOnly).toBe(true);
+    expect(model.parameters.get("enbw_ratio")?.readOnly).toBe(true);
   });
 
   it("shows a table as a table with its columns", () => {
-    const table = findParameter(buildPanel(otherKinds), "a_table");
+    const table = panelModels(otherKinds).parameters.get("a_table");
     expect([table?.kind, table?.columns]).toEqual(["table", ["frequency", "level"]]);
   });
 
   it.each(["a_bytes", "an_array", "an_int_array"])("shows the %s type as read-only", (id) => {
-    expect(findParameter(buildPanel(otherKinds), id)?.kind).toBe("readonly");
+    expect(panelModels(otherKinds).parameters.get(id)?.kind).toBe("readonly");
   });
 
   it("gives the text type a text control", () => {
-    expect(findParameter(buildPanel(otherKinds), "a_text")?.kind).toBe("text");
+    expect(panelModels(otherKinds).parameters.get("a_text")?.kind).toBe("text");
   });
 
   it("does not mark a writable number parameter read-only", () => {
-    expect(findParameter(buildPanel(otherKinds), "log_param")?.readOnly).toBe(false);
+    expect(panelModels(otherKinds).parameters.get("log_param")?.readOnly).toBe(false);
   });
 
   it("attaches an auto_of parameter as the auto switch of its target", () => {
-    const model = buildPanel(simAnalyzer);
-    expect(parameterIds(model, "spectrum")).not.toContain("rbw.auto");
-    expect(parameterIds(model, "spectrum")).not.toContain("sweep_time.auto");
-    const rbw = findParameter(model, "rbw");
-    expect(rbw?.auto?.id).toBe("rbw.auto");
-    expect(rbw?.auto?.kind).toBe("switch");
-    expect(findParameter(model, "sweep_time")?.auto?.id).toBe("sweep_time.auto");
+    const { parameters } = panelModels(simAnalyzer);
+    expect(parameters.has("rbw.auto")).toBe(false);
+    expect(parameters.has("sweep_time.auto")).toBe(false);
+    expect(parameters.get("rbw")?.auto?.id).toBe("rbw.auto");
+    expect(parameters.get("rbw")?.auto?.kind).toBe("switch");
+    expect(parameters.get("sweep_time")?.auto?.id).toBe("sweep_time.auto");
   });
 
   it("adds a slider only to a writable level in dB, dBm or dBFS, never to the display range", () => {
     const level = (more: object): object => ({ id: "p", type: "real", access: "read_write", unit: "dB", ranges: [{ min: -20, max: 10, step: 1 }], ...more });
     const of = (more: object): SliderModel | null | undefined =>
-      findParameter(buildPanel({ ...otherKinds, parameters: [level(more)] } as SchemaJson), "p")?.slider;
+      panelModels({ ...otherKinds, parameters: [level(more)] } as SchemaJson).parameters.get("p")?.slider;
     for (const unit of ["dB", "dBm", "dBFS"]) {
       expect(of({ unit })).toEqual({ min: -20, max: 10, step: 1, stops: null, integer: false });
     }
@@ -653,11 +565,11 @@ describe("buildPanel", () => {
 });
 
 describe("convertText", () => {
-  const model = buildPanel(simAnalyzer);
+  const model = panelModels(simAnalyzer);
 
   /** Fails the test when the model lacks the parameter. */
   function convResult(id: string, text: string): TextResult {
-    const parameter = findParameter(model, id);
+    const parameter = model.parameters.get(id);
     expect(parameter, `the panel has the parameter ${id}`).toBeDefined();
     return parameter === undefined ? { ok: false, reason: "no parameter" } : convertText(parameter, text);
   }
@@ -703,7 +615,7 @@ describe("convertText", () => {
 
   it("snaps a tie to the smaller entry whatever the allowed list's order", () => {
     // Declared descending: 20 kHz is equidistant from 30 kHz and 10 kHz.
-    const rbw = findParameter(model, "rbw");
+    const rbw = model.parameters.get("rbw");
     expect(rbw).toBeDefined();
     const descending: ParameterModel = { ...(rbw as ParameterModel), allowed: [30000, 10000, 3000, 1000] };
     expect(convertText(descending, "20 kHz")).toEqual({ ok: true, value: 10000 });
@@ -766,26 +678,22 @@ describe("sliders at their edges", () => {
 });
 
 describe("what a schema leaves out", () => {
-  const panel = buildPanel({
-    groups: [{ id: "a" }, { id: "b", label: "", parent: "nowhere" }, { id: "c", label: "C", parent: "c" }],
+  const panel = panelModels({
     parameters: [
       { id: "plain", access: "read" },
-      { id: "gain", group: "a", allowed: [7], unit: "dB" },
-      { id: "level", group: "a", type: "real", ranges: [{ min: -10, max: 10, step: 0 }] },
-      { id: "width", group: "a", allowed: [30, 10, 30], unit: "dB" },
-      { id: "choose", group: "a", type: "choice", choices: [{ id: "x", label: "", tag_value: "" }, { id: "y", label: "Why", tag_value: "" }] },
-      { id: "odd", group: "a", type: "mystery" },
-      { id: "lost", group: "missing" },
+      { id: "gain", allowed: [7], unit: "dB" },
+      { id: "level", type: "real", ranges: [{ min: -10, max: 10, step: 0 }] },
+      { id: "width", allowed: [30, 10, 30], unit: "dB" },
+      { id: "choose", type: "choice", choices: [{ id: "x", label: "", tag_value: "" }, { id: "y", label: "Why", tag_value: "" }] },
+      { id: "odd", type: "mystery" },
+      { id: "lost" },
     ],
-    actions: [{ id: "go" }, { id: "stop", label: "", group: "a" }],
+    actions: [{ id: "go" }, { id: "stop", label: "" }],
   });
-  const all = [...panel.sections.flatMap((section) => [...section.parameters])];
-  const find = (id: string) => all.find((entry) => entry.id === id)!;
-  it("names sections, parameters and actions by their ids and keeps the ungrouped ones first", () => {
-    expect(panel.sections.map((section) => [section.id, section.label])).toEqual([["", ""], ["a", "a"], ["b", "b"], ["c", "C"]]);
-    expect(panel.sections[0].parameters.map((entry) => entry.id)).toEqual(["plain", "lost"]);
-    expect(panel.sections[0].actions[0]).toEqual({ id: "go", label: "go", description: "", prompt: "", longRunning: false, cancellable: false, results: [] });
-    expect(panel.sections[1].actions.map((action) => action.label)).toEqual(["stop"]);
+  const find = (id: string) => panel.parameters.get(id)!;
+  it("names parameters and actions by their ids", () => {
+    expect(panel.actions.get("go")).toEqual({ id: "go", label: "go", description: "", prompt: "", longRunning: false, cancellable: false, results: [] });
+    expect(panel.actions.get("stop")?.label).toBe("stop");
   });
   it("is a real number without type, unit, label or description", () => {
     expect(find("plain")).toMatchObject({ label: "plain", description: "", unit: "", type: "real", kind: "readonly", range: "", readOnly: true, columns: [], allowed: [] });
@@ -804,15 +712,10 @@ describe("what a schema leaves out", () => {
     expect(find("level").range).toBe("−10 to 10");
     expect(find("choose").options).toEqual([{ value: "x", label: "x" }, { value: "y", label: "Why" }]);
   });
-  it("leaves out the top section when nothing is ungrouped", () => {
-    expect(buildPanel({ groups: [{ id: "a" }], parameters: [{ id: "p", group: "a" }] }).sections.map((section) => section.id)).toEqual(["a"]);
-    expect(buildPanel({}).sections).toEqual([]);
-    expect(buildPanel({ actions: [{ id: "go" }] }).sections).toHaveLength(1);
-  });
 });
 
 describe("text that is no value", () => {
-  const parameter = (kind: ParameterModel["kind"], type = "real") => buildPanel({ parameters: [{ id: "p", type }] }).sections[0].parameters.map((entry) => ({ ...entry, kind }))[0];
+  const parameter = (kind: ParameterModel["kind"], type = "real") => ({ ...panelModels({ parameters: [{ id: "p", type }] }).parameters.get("p")!, kind });
   it("says why for every kind", () => {
     expect(convertText(parameter("switch"), "yes")).toEqual({ ok: false, reason: "not true or false" });
     expect(convertText(parameter("switch"), " false ")).toEqual({ ok: true, value: false });
@@ -822,46 +725,15 @@ describe("text that is no value", () => {
     expect(convertText(parameter("readonly"), "1")).toEqual({ ok: false, reason: "read-only" });
   });
   it("snaps only over a list of two or more", () => {
-    const one = buildPanel({ parameters: [{ id: "p", allowed: [5] }] }).sections[0].parameters[0];
+    const one = panelModels({ parameters: [{ id: "p", allowed: [5] }] }).parameters.get("p")!;
     expect(convertText(one, "9")).toEqual({ ok: true, value: 9 });
-    const two = buildPanel({ parameters: [{ id: "p", allowed: [5, 9] }] }).sections[0].parameters[0];
+    const two = panelModels({ parameters: [{ id: "p", allowed: [5, 9] }] }).parameters.get("p")!;
     expect(convertText(two, "6")).toEqual({ ok: true, value: 5 });
     expect(convertText(two, "8")).toEqual({ ok: true, value: 9 });
   });
 });
 
-describe("a schema that says the least", () => {
-  // built inside each test: a mutation run sees what a test itself runs
-  const least = () => buildPanel({
-    groups: [{ id: "child", parent: "child" }, { id: "orphan", parent: "gone", label: "" }],
-    parameters: [
-      { id: "bare" },
-      { id: "one", type: "real", allowed: [10] },
-      { id: "pick", type: "choice", choices: [{ id: "a", label: "", tag_value: "" }, { id: "b", label: "B", tag_value: "" }] },
-      { id: "lost", group: "no such group" },
-    ],
-    actions: [{ id: "go" }],
-  });
-  const byId = () => new Map(least().sections.flatMap((section) => section.parameters).map((model) => [model.id, model]));
-
-  it("names things by their ids and takes nothing else for granted", () => {
-    const [panel, parameters] = [least(), byId()];
-    expect(panel.sections.map((section) => section.label)).toEqual(["", "child", "orphan"]); // no group vanishes
-    expect(panel.sections[0].parameters.map((model) => model.id)).toEqual(["bare", "one", "pick", "lost"]);
-    expect(parameters.get("bare")).toMatchObject({ label: "bare", description: "", unit: "", type: "real", allowed: [], columns: [] });
-    expect(panel.sections[0].actions[0]).toMatchObject({ label: "go", description: "", prompt: "", longRunning: false, cancellable: false, results: [] });
-  });
-
-  it("offers a single allowed value beside the field and labels a choice without a label by its id", () => {
-    const parameters = byId();
-    expect(parameters.get("one")?.options).toEqual([{ value: 10, label: "10" }]);
-    expect(parameters.get("one")?.slider ?? null).toBeNull();
-    expect(parameters.get("pick")?.options).toEqual([
-      { value: "a", label: "a" },
-      { value: "b", label: "B" },
-    ]);
-  });
-
+describe("the values a parameter permits", () => {
   it("words the values a number permits, and only for one that can be written", () => {
     expect(rangeText({ id: "x", unit: "Hz", ranges: [{ min: 1e5, max: 6e9, step: 0 }] })).toBe("100 kHz to 6 GHz");
     expect(rangeText({ id: "x", unit: "Hz", allowed: [1e3, 3e3], ranges: [{ min: 1, max: 2, step: 0 }] })).toBe("1 kHz, 3 kHz");

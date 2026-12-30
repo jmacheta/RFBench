@@ -1,5 +1,5 @@
+import { pixelRatio } from "./picture_mode";
 import type { JsonValue } from "./panel";
-import { pixelRatio } from "./plot";
 
 export interface Range {
   min: number;

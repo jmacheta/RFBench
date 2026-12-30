@@ -14,8 +14,6 @@ using namespace rfbench::device;
 
 namespace {
 
-// Assumed Gaussian: the filter's shape is not documented.
-constexpr double enbw_ratio = 1.065;
 // The top of the firmware's gain ladder; it silently takes more.
 constexpr int max_gain_step = 7;
 
@@ -35,6 +33,11 @@ Parameter choice(std::string_view id, std::string_view label, std::string descri
   parameter.choices = std::move(choices);
   parameter.group = std::move(group);
   return parameter;
+}
+
+std::vector<Choice> off_on_auto() {
+  return {Choice{.id = "off", .label = "Off", .tag_value = ""}, Choice{.id = "on", .label = "On", .tag_value = ""},
+          Choice{.id = "auto", .label = "Auto", .tag_value = ""}};
 }
 
 std::vector<Choice> words(std::span<std::string_view const> ids) {
@@ -60,176 +63,6 @@ Parameter grouped(Parameter parameter, std::string group) {
 }
 
 } // namespace
-
-// NOLINTNEXTLINE(readability-function-cognitive-complexity): a flat id-to-value table, the branches are the schema's parameters; splitting it would only scatter the table
-Value TinySaDevice::value_of(Id const &id) const {
-  auto const known = [](auto const &copy) { return copy.has_value() ? Value{*copy} : Value{}; };
-  if(id == "mode") {
-    return known(mode);
-  }
-  if(id == "sweep.start") {
-    return Value{start_hz};
-  }
-  if(id == "sweep.stop") {
-    return Value{stop_hz};
-  }
-  if(id == "sweep.center") {
-    return Value{(start_hz + stop_hz) / 2};
-  }
-  if(id == "sweep.span") {
-    return Value{stop_hz - start_hz};
-  }
-  if(id == "sweep.points") {
-    return Value{points};
-  }
-  if(id == "rbw") {
-    return Value{rbw_hz};
-  }
-  if(id == "rbw.auto") {
-    return known(rbw_auto);
-  }
-  if(id == "attenuation") {
-    return Value{attenuation_db};
-  }
-  if(id == "attenuation.auto") {
-    return known(attenuation_auto);
-  }
-  if(id == "sweep_time") {
-    return Value{sweep_time_s};
-  }
-  if(id == "measurement") {
-    return known(measurement);
-  }
-  if(id == "measurement.channel_width") {
-    return Value{channel_width_hz};
-  }
-  if(id.starts_with("measurement.")) {
-    if(!measuring() || !channel_power_dbm.has_value()) {
-      return Value{};
-    }
-    auto const [lower, main, upper] = *channel_power_dbm;
-    if(id == "measurement.lower_power") {
-      return Value{lower};
-    }
-    return Value{id == "measurement.channel_power" ? main : upper};
-  }
-  if(id == "ref_level") {
-    return Value{ref_level_dbm};
-  }
-  if(id == "display.range") {
-    return Value{scale_db_per_div * display_divisions};
-  }
-  if(id == "preamp") {
-    return known(lna);
-  }
-  if(id == "spur_removal") {
-    return known(spur_removal);
-  }
-  if(id == "ext_gain") {
-    return known(ext_gain_db);
-  }
-  if(id == "lna2") {
-    return known(lna2);
-  }
-  if(id == "agc") {
-    return known(agc);
-  }
-  if(id == "repeat") {
-    return known(repeat);
-  }
-  if(id == "direct") {
-    return known(direct);
-  }
-  if(id == "direct.start") {
-    return known(direct_start_hz);
-  }
-  if(id == "direct.stop") {
-    return known(direct_stop_hz);
-  }
-  if(id == "avoid") {
-    return known(avoid);
-  }
-  if(id == "ultra") {
-    return known(ultra);
-  }
-  if(id == "trace[1].mode") {
-    return known(calc_mode);
-  }
-  if(id == "trigger.mode") {
-    return known(trigger_mode);
-  }
-  if(id == "trigger.level") {
-    return known(trigger_level_dbm);
-  }
-  if(id == "enbw_ratio") {
-    return Value{enbw_ratio};
-  }
-  if(id == "max_input_level") {
-    return Value{info().max_input_dbm};
-  }
-  if(id == "battery") {
-    return Value{battery_v};
-  }
-  if(id == "status") {
-    return Value{status};
-  }
-  if(id == "continuous") {
-    return Value{continuous};
-  }
-  // The device reports no state, so the plugin answers what it wrote.
-  if(id == "generator.frequency") {
-    return known(generator_frequency_hz);
-  }
-  if(id == "generator.level") {
-    return known(generator_level_dbm);
-  }
-  if(id == "generator.output") {
-    return Value{generator_output};
-  }
-  if(id == "calibration.output") {
-    return known(calibration_output);
-  }
-  if(id == "generator.modulation") {
-    return known(modulation);
-  }
-  if(id == "generator.modulation.frequency") {
-    return known(modulation_hz);
-  }
-  if(id == "generator.modulation.depth") {
-    return known(modulation_depth);
-  }
-  if(id == "generator.modulation.deviation") {
-    return known(modulation_deviation_hz);
-  }
-  if(id == "generator.modulation.period") {
-    return known(burst_period_s);
-  }
-  if(id == "generator.modulation.on_time") {
-    return known(burst_on_time_s);
-  }
-  if(id == "generator.modulation.count") {
-    return known(burst_count);
-  }
-  if(id == "generator.modulation.ctcss") {
-    return known(ctcss);
-  }
-  if(id == "generator.level_change") {
-    return known(level_change_db);
-  }
-  if(id == "generator.sweep.start") {
-    return known(sweep_start_hz);
-  }
-  if(id == "generator.sweep.stop") {
-    return known(sweep_stop_hz);
-  }
-  if(id == "generator.sweep.span" && sweep_start_hz.has_value() && sweep_stop_hz.has_value()) {
-    return Value{*sweep_stop_hz - *sweep_start_hz};
-  }
-  if(id == "generator.sweep.time") {
-    return Value{sweep_time_s}; // the one sweep time of the device
-  }
-  return Value{};
-}
 
 Values TinySaDevice::provenance_now() const {
   Values out;
@@ -377,8 +210,7 @@ void TinySaDevice::add_analyzer_settings(Schema &schema) const {
   add(described(param("preamp", "Preamp", Type::boolean, "", "spectrum.preamp", true),
                 "the low-noise amplifier at the input; the device does not report its state."));
   add(choice("spur_removal", "Spur removal", "spurious signals are removed off, on or by the device; the device does not report its state.",
-             {Choice{.id = "off", .label = "Off", .tag_value = ""}, Choice{.id = "on", .label = "On", .tag_value = ""},
-              Choice{.id = "auto", .label = "Auto", .tag_value = ""}},
+             off_on_auto(),
              "setup")); // as in the CONFIG menu
 
   add(real("ref_level", "Reference level", "the top of the display's level axis.", "dBm", "spectrum.ref_level", false));
@@ -458,14 +290,13 @@ Schema TinySaDevice::build_schema() const {
   for(int step = 0; step <= max_gain_step; ++step) {
     gain_ladder.push_back(Choice{.id = std::to_string(step), .label = std::to_string(step), .tag_value = ""});
   }
-  std::vector<Choice> const on_off_auto{Choice{.id = "off", .label = "Off", .tag_value = ""}, Choice{.id = "on", .label = "On", .tag_value = ""},
-                                        Choice{.id = "auto", .label = "Auto", .tag_value = ""}};
   // The receiver gain steps of the LEVEL menu, then the CONFIG menu's items.
   add(choice("lna2", "LNA2", "the second low-noise amplifier; the device does not report its state.", gain_ladder, "amplitude"));
   add(choice("agc", "AGC", "the automatic gain control step; the device does not report its state.", gain_ladder, "amplitude"));
   add(choice("avoid", "Spur avoidance", "the device avoids spurious signals, off, on or automatically; the device does not report its state.",
-             on_off_auto, "setup"));
-  add(choice("ultra", "Ultra mode", "the Ultra's ultra mode, off, on or automatically; the device does not report its state.", on_off_auto, "setup"));
+             off_on_auto(), "setup"));
+  add(choice("ultra", "Ultra mode", "the Ultra's ultra mode, off, on or automatically; the device does not report its state.", off_on_auto(),
+             "setup"));
   add(grouped(ranged(described(param("repeat", "Samples per point", Type::integer, "", "", true),
                                "the samples the device averages for every point; the sweep takes longer. The device does not report it."),
                      1, max_repeat, 1),

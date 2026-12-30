@@ -1,8 +1,9 @@
+import type { CornerForm } from "./vna";
 import { describe, expect, it, vi } from "vitest";
-import { activeMarker, addMarker, adoptMarkers, deleteMarker, detectorParameter, markerKindLabel, markerSummary, noiseDetector, nextMarkerId, placeMarker, setReference, setTrack } from "./markers";
+import { activeMarker, addMarker, deleteMarker, detectorParameter, markerKindLabel, markerSummary, noiseDetector, nextMarkerId, placeMarker, setReference, setTrack } from "./markers";
 import { calibrationText, cornerRows, measureSegments, frameX, plotLevel, plotX, provenanceLine, readoutChannelIndex } from "./readout";
 import { failingOf, limitLevel, addLimitPoint, limitSummary, limitTooltip, newLimit, nextLimitId, nextRippleId, rippleSummary, rippleTooltip, sampleLimitLine, limitPieces, worstLimits, referLimit } from "./limits";
-import { distanceOfSeconds, measureOfFrame, newTransducer, sFormatUnit, sameAxis, moveFixtureUp, secondsOfDistance, speed_of_light, timeDomainNotice, windowCentre, type FixtureSetting, type LimitSetting, type MeasureHeader, type PointFormats, type RippleBandSetting, type RippleTableSetting, type TimeDomainReadout, type TraceEntry, type TraceSetting } from "./measure";
+import { distanceOfSeconds, measureOfFrame, newTransducer, sameAxis, moveFixtureUp, secondsOfDistance, speed_of_light, timeDomainNotice, windowCentre, type FixtureSetting, type LimitSetting, type MeasureHeader, type PointFormats, type RippleBandSetting, type RippleTableSetting, type TimeDomainReadout, type TraceEntry, type TraceSetting } from "./measure";
 import methods from "./fixtures/methods.json";
 import { measureOf } from "./measure.svelte";
 import type { SchemaJson } from "./panel";
@@ -373,7 +374,7 @@ describe("MeasureState", () => {
     const state = measureOf(withChannels(new SessionPool(client).acquire("d1")));
     await vi.waitFor(() => expect(state.methods).not.toEqual([]));
     const mode = (): string => state.of("spectrum").traces[0].mode;
-    const measure = (id?: string): Promise<void> => state.update("spectrum", { measurement: id === undefined ? undefined : { id, fields: {} } });
+    const measure = (id?: string): Promise<boolean> => state.update("spectrum", { measurement: id === undefined ? undefined : { id, fields: {} } });
 
     await measure("toi");
     expect(mode()).toBe("average");
@@ -743,18 +744,6 @@ describe("marker and memory summaries", () => {
     expect(markerSummary({ id: "M3", kind: "peak", enabled: false })).toBe("Peak · off");
     expect(markerSummary({ id: "M4", kind: "x", x: 95e6, memory: 1 }, "S11 mem")).toBe("Fixed · S11 mem");
   });
-  it("adopts the server's effective marker list, keeping what it sent", () => {
-    expect(
-      adoptMarkers([
-        { id: "M1", kind: "peak" },
-        { id: "M2", kind: "next_peak", of: "M1", reference: "M1", trace_no: 1, track: false, enabled: true },
-      ]),
-    ).toEqual([
-      { id: "M1", kind: "peak" },
-      { id: "M2", kind: "next_peak", of: "M1", reference: "M1", trace_no: 1, track: false, enabled: true },
-    ]);
-    expect(adoptMarkers(undefined)).toEqual([]);
-  });
 });
 
 describe("measure header", () => {
@@ -859,7 +848,7 @@ function rippleTable(over: Partial<RippleTableSetting> = {}): RippleTableSetting
 }
 
 describe("S-parameter formats and ripple", () => {
-  function row(format: string | undefined, over: Partial<PointFormats> = {}): { y: string; yu: string } {
+  function row(format: CornerForm | undefined, over: Partial<PointFormats> = {}): { y: string; yu: string } {
     const rows = cornerRows([{ id: "M1", channel: "s11", found: true, unit: "", x: 1e9, y: { re: 0, im: 0.5 }, formats: { ...server_formats, ...over }, warnings: [] }],
       "Hz",
       "",
@@ -887,7 +876,7 @@ describe("S-parameter formats and ripple", () => {
   });
   it("shows a dash for a complex marker whose frame carries no formats", () => {
     // The browser computes no format: without the server's `formats` the corner shows a dash.
-    const bare = (format: string | undefined): { y: string; yu: string } => {
+    const bare = (format: CornerForm | undefined): { y: string; yu: string } => {
       const rows = cornerRows([{ id: "M1", channel: "s11", found: true, unit: "", x: 1e9, y: { re: 0, im: 0.5 }, warnings: [] }], "Hz", "", 1e4, format);
       return { y: rows[0].y, yu: rows[0].yu };
     };
@@ -993,7 +982,7 @@ describe("a skipped limit line", () => {
 
 describe("the Smith chart's marker readouts", () => {
   const formats = { z_r: 30, z_x: 40, z_mag: 50, g: 0.012, b: -0.016, y_mag: 0.02 } as unknown as PointFormats;
-  const corner = (format: string) => {
+  const corner = (format: CornerForm) => {
     const [line] = cornerRows([{ id: "M1", channel: "s11", found: true, unit: "", x: 1e9, y: { re: 0, im: 0.5 }, formats, warnings: [] }], "Hz", "", 1e4, format);
     return `${line.y} ${line.yu}`;
   };
@@ -1066,12 +1055,6 @@ describe("marker edits", () => {
     expect(placeMarker(chain, "M5", 7)[0]).toBe(chain[0]);
     expect(placeMarker(chain, "", 7).at(-1)).toEqual({ id: "M6", kind: "x", x: 7 });
     expect(placeMarker(chain, "", 7, "c", 2).at(-1)).toEqual({ id: "M6", kind: "x", channel: "c", trace_no: 2, x: 7 });
-  });
-  it("adopts every field the server answers with, and no other", () => {
-    const full = { id: "M1", kind: "ndb" as const, channel: "c", memory: 3, trace_no: 2, x: 0, of: "M0", db: 0, reference: "M2", track: false, enabled: false };
-    expect(adoptMarkers([full])).toEqual([full]);
-    expect(Object.keys(adoptMarkers([{ id: "M1", kind: "peak" }])[0])).toEqual(["id", "kind"]);
-    expect(adoptMarkers(undefined)).toEqual([]);
   });
 });
 

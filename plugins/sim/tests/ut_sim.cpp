@@ -611,7 +611,7 @@ public:
   [[nodiscard]] std::filesystem::path data_directory() const override { return {}; }
 };
 
-TEST_F(Sim, ADriverDiscoversTheAnalyzerWithItsIdentityAndInUseFlag) {
+TEST(SimDriverTest, ADriverDiscoversTheAnalyzerWithItsIdentityAndInUseFlag) {
   SimDriver driver;
   EXPECT_EQ(driver.name(), "sim");
   DiscoveryContext context;
@@ -633,7 +633,7 @@ TEST_F(Sim, ADriverDiscoversTheAnalyzerWithItsIdentityAndInUseFlag) {
   EXPECT_FALSE(again[1].in_use);
 }
 
-TEST_F(Sim, ADriverOpenReadsTheAddressOptionsAndRejectsBadOnes) {
+TEST(SimDriverTest, ADriverOpenReadsTheAddressOptionsAndRejectsBadOnes) {
   SimDriver driver;
   NullHost host;
   NullProgress progress;
@@ -686,7 +686,7 @@ TEST_F(Sim, ASimModuleKeepsThroughsInPairsAndKnowsItsIds) {
   ASSERT_TRUE(module->write({{"port[1].standard", Value{std::string{"none"}}}}, progress).has_value());
 }
 
-TEST_F(Sim, ADriverFailOpenMakesOnlyTheFirstReadFail) {
+TEST(SimDriverTest, ADriverFailOpenMakesOnlyTheFirstReadFail) {
   SimDriver driver;
   NullHost host;
   NullProgress progress;
@@ -1595,6 +1595,23 @@ TEST_F(SimVna, ASimVnaPowerSweepCompressesTheGain) {
   auto const moved = window.finish();
   ASSERT_TRUE(post_ok(moved, "write during a power sweep"));
   EXPECT_DOUBLE_EQ(real_value(value_of((*moved)->changed, "sweep.power_stop").value()), -5); // dragged along
+}
+
+TEST_F(SimVna, ASimVnaTellsAWindowThatCollapsedAndRefusesANegativeSpanWhole) {
+  auto inverted = post_write(*runner, {{Id{"sweep.start"}, Value{3e9}}, {Id{"sweep.stop"}, Value{2e9}}});
+  auto const collapsed = inverted.finish();
+  ASSERT_TRUE(post_ok(collapsed, "the inverted window"));
+  for(auto const &result : collapsed.value().value().results) {
+    EXPECT_EQ(result.outcome, Outcome::coerced) << result.id;
+    EXPECT_DOUBLE_EQ(real_value(result.value), 2e9) << result.id;
+  }
+  auto negative = post_write(*runner, {{Id{"sweep.start"}, Value{1e9}}, {Id{"sweep.span"}, Value{-1e6}}});
+  auto const refused = negative.finish();
+  ASSERT_TRUE(post_ok(refused, "the negative span"));
+  for(auto const &result : refused.value().value().results) {
+    EXPECT_EQ(result.outcome, Outcome::rejected) << result.id;
+  }
+  EXPECT_DOUBLE_EQ(real_value(refused.value().value().results.front().value), 2e9);
 }
 
 TEST_F(SimVna, ASimVnaCoercesNumbersOutsideTheirRanges) {

@@ -1,51 +1,21 @@
 /** One session a device for the page, so a device is watched once however many panels show it. */
 
 import { tick } from "svelte";
-import { downloadBlob } from "./download";
+import { downloadBlob, base64Blob } from "./download";
 import { levelOffset, levelView, type LevelPoint, type LevelState } from "./level";
-import { decodeBytes } from "./measure";
-import { layer_chips } from "./rendered";
 import type { MonitorStatus } from "./monitor";
 import type { ResponsePoint, ResponseReference } from "./response";
-import { rbwOf, startParams, underWay, type Profile, type RunEstimate, type RunFields, type RunPlan, type RunStatus } from "./run";
-import { formatQuantity, levelNumber, display_digits, errorMessage, formatValue } from "./format";
+import { Profiles, RunState } from "./run.svelte";
+import { formatQuantity, levelNumber, display_digits, errorMessage, formatValue, clockText } from "./format";
 import { chips, runParameterOf } from "./groups";
 import { displayName } from "./name";
 import { actionModel, type ActionModel, type Jobs, type JsonValue, type SchemaJson, type SchemaParameter } from "./panel";
 import type { ManualSession } from "./calibration";
-import type { DecodedFrame, ProtocolClient } from "./protocol";
-import { plan_prefix } from "./workspace_store";
+import type { DeviceEvent, EventParams } from "./events";
+import type { DecodedFrame, Method, ProtocolClient } from "./protocol";
 
 const run_methods = { start: "run.start", continue: "run.continue", stop: "run.stop", clear: "run.clear" } as const;
 const monitor_methods = { start: "monitor.start", stop: "monitor.stop", clear: "monitor.clear", events: "monitor.events" } as const;
-
-/** A missing or broken entry gives none. */
-function keptPlan(address: string): RunPlan | null {
-  try {
-    const kept = JSON.parse(sessionStorage.getItem(plan_prefix + address) ?? "null") as RunPlan | null;
-    return kept !== null && Array.isArray(kept.profile?.steps) && Array.isArray(kept.off) ? kept : null;
-  } catch {
-    return null;
-  }
-}
-
-interface SchemaEvent {
-  device: string;
-  schema: SchemaJson;
-  jobs?: Jobs;
-}
-
-interface ValuesEvent {
-  device: string;
-  values: Record<string, JsonValue>;
-}
-
-interface BusyEvent {
-  device: string;
-  busy: boolean;
-  until: string | null;
-  note?: string;
-}
 
 export interface RecordingState {
   device: string;
@@ -72,13 +42,6 @@ interface ListEntry {
   address: string;
   label?: string;
   serial?: string;
-}
-
-interface ProgressEvent {
-  operation: string;
-  fraction: number | null;
-  note?: string;
-  point?: LevelPoint | ResponsePoint; // of a level calibration or a response
 }
 
 export interface LevelPrompt {
@@ -123,12 +86,16 @@ interface RunResult {
 
 const log_lines = 20;
 
+/** Undefined leaves the server's error to say it. */
+const outcome = (event: DoneEvent): string | undefined => (event.error === undefined ? "done" : undefined);
+
 export interface Running {
   label: string;
   fraction: number | null;
   note: string;
   cancellable: boolean;
   results?: SchemaParameter[]; // the action's, which name its result entries
+  done?: (event: DoneEvent) => string | void; // a status text of its own
 }
 
 function formatResult(result: Record<string, JsonValue>, declared: SchemaParameter[] = []): string {
@@ -146,7 +113,7 @@ function formatResult(result: Record<string, JsonValue>, declared: SchemaParamet
 function saveFiles(event: DoneEvent, declared: SchemaParameter[] = []): void {
   for (const [id, value] of Object.entries(event.result ?? {})) {
     if (declared.find((entry) => entry.id === id)?.type === "bytes") {
-      downloadBlob(new Blob([decodeBytes((value as { base64: string }).base64).buffer as ArrayBuffer]), id);
+      downloadBlob(base64Blob((value as { base64: string }).base64), id);
     }
   }
 }
@@ -166,7 +133,6 @@ export class DeviceSession {
   values = $state<Record<string, JsonValue>>({});
   schema = $state<SchemaJson | null>(null);
   jobs = $state<Jobs>({});
-  units = $state<Record<string, string>>({});
   error = $state<string | null>(null);
   refreshing = $state(false);
   listed = $state<ListEntry | null>(null);
@@ -177,10 +143,6 @@ export class DeviceSession {
   commandError = $state<string | null>(null);
   // In the order they were opened: chip ids, measure, traces, markers.
   openKeys = $state<string[]>([]);
-  readonly openGroups = $derived(this.openKeys.filter((key) => !layer_chips.includes(key)));
-  readonly measureOpen = $derived(this.openKeys.includes("measure"));
-  readonly tracesOpen = $derived(this.openKeys.includes("traces"));
-  readonly markersOpen = $derived(this.openKeys.includes("markers"));
   // a frame ends it
   progress = $state<{ fraction: number | null; note: string } | null>(null);
   running = $state<Record<string, Running>>({});
@@ -195,13 +157,6 @@ export class DeviceSession {
   operationStatus = $state<{ label: string; text: string; error: boolean } | null>(null);
   level = $state<LevelState | null>(null);
   levelRun = $state<LevelRun | null>(null);
-  runStatus = $state.raw<RunStatus | null>(null);
-  runPlan = $state.raw<RunPlan | null>(null);
-  profiles = $state.raw<Profile[]>([]); // of the standards the server ships
-  runEstimate = $state.raw<RunEstimate | null>(null); // of the next start
-  private estimateTimer: ReturnType<typeof setTimeout> | undefined;
-  private estimates = 0;
-  runFields = $state.raw<RunFields | null>(null); // the form of a profile
   runStarts = $state(0); // starts and continues from this page: its tiles switch to the result
   runZoom = $state.raw<{ start: number; stop: number } | { stream: string; center: number } | null>(null); // asked by the strip or the monitor, taken by the plot
   monitorStatus = $state.raw<MonitorStatus | null>(null);
@@ -215,17 +170,14 @@ export class DeviceSession {
   manual = $state<ManualSession | null>(null);
   manualEnded = $state<string | null>(null);
   manualStep = $state<{ operation: string | null; step: string; done: DoneEvent | null } | null>(null);
-  // Only while a `device.run` waits is an unknown operation's done event this device's.
-  private starting = 0;
-
   // Assigned in the constructor, after the ids they read.
   readonly deviceName: string;
+  readonly runs: RunState;
+  private readonly profiles: Profiles;
   readonly runParameter = $derived(runParameterOf(this.schema));
   readonly singleAction = $derived((this.schema?.actions ?? []).find((candidate) => candidate.tag === "spectrum.single_sweep") ?? null);
   readonly measuresNetwork = $derived((this.schema?.parameters ?? []).some((parameter) => parameter.tag === "vna.parameters"));
   freshStarts = $state(0); // the presets and auto sets that finished here
-  private presetRun: string | null = null;
-  private autosetRun: string | null = null;
   // null when the schema has no such parameter or the value is not known yet
   readonly continuous = $derived.by(() => {
     const parameter = (this.schema?.parameters ?? []).find((candidate) => candidate.tag === "spectrum.continuous");
@@ -242,29 +194,27 @@ export class DeviceSession {
     }
     const end = Date.parse(this.busy.until);
     const left = Math.max(0, Math.ceil((end - this.now) / 1000));
-    const clock = new Date(end).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+    const clock = clockText(end);
     return `busy until ${clock} (${left} s)`;
   });
   readonly stripVisible = $derived(this.busy !== null || Object.keys(this.running).length > 0 || this.writing.length > 0 || this.operationStatus !== null);
-  readonly valueIds = $derived(Object.keys(this.values).sort());
 
   // Closed or left: there is nothing left to unwatch.
   private closed = false;
   private readonly reviveListeners: (() => void)[] = [];
   private readonly presetListeners: (() => void)[] = [];
   private readonly autosetListeners: ((found: FoundSignal | null) => void)[] = [];
-  // The done event is queued before the `device.run` answer; an id seen done must not register afterwards.
   private readonly shownComputed = new Map<string, number>(); // computed stream id → tiles showing it
-  private readonly finished = new Set<string>();
-  private readonly early = new Map<string, DoneEvent>();
   private readonly lastFrames = new Map<string, DecodedFrame>();
   private readonly frameListeners = new Map<string, Set<(frame: DecodedFrame) => void>>();
   private viewers = 0; // the tiles drawing this device; without one it sends values only
   private ticker: ReturnType<typeof setInterval> | null = null;
 
-  constructor(client: ProtocolClient, deviceId: string) {
+  constructor(client: ProtocolClient, deviceId: string, profiles = new Profiles(client)) {
     this.client = client;
     this.deviceId = deviceId;
+    this.profiles = profiles;
+    this.runs = new RunState(client, deviceId, profiles, () => this.listed?.address);
     this.deviceName = $derived(
       this.listed !== null ? displayName(this.listed.label, this.listed.serial, this.listed.address) : (this.schema?.device_label ?? this.deviceId),
     );
@@ -381,54 +331,45 @@ export class DeviceSession {
     };
   }
 
+  /** Events of another device pass by. */
+  private on<Name extends DeviceEvent>(name: Name, handler: (event: EventParams[Name]) => void): void {
+    this.client.on(name, (event) => {
+      if ((event as { device: string }).device === this.deviceId) {
+        handler(event);
+      }
+    });
+  }
+
   start(): void {
     const client = this.client;
-    const deviceId = this.deviceId;
     // The subscriptions live as long as the page.
-    client.on("device.schema", (params) => {
-      const event = params as SchemaEvent;
-      if (event.device !== deviceId) {
-        return;
-      }
+    this.on("device.schema", (event) => {
       const plots = (schema: SchemaJson | null): boolean => schema === null || (schema.streams ?? []).length > 0;
       if (plots(this.schema) !== plots(event.schema)) {
         this.openKeys = plots(event.schema) ? [] : chips(event.schema).map((chip) => chip.id);
       }
       this.schema = event.schema;
       this.jobs = event.jobs ?? {};
-      const next: Record<string, string> = {};
-      for (const parameter of event.schema.parameters ?? []) {
-        next[parameter.id] = parameter.unit ?? "";
-      }
-      this.units = next;
-      this.values = Object.fromEntries(Object.entries(this.values).filter(([valueId]) => valueId in next));
+      const known = new Set((event.schema.parameters ?? []).map((parameter) => parameter.id));
+      this.values = Object.fromEntries(Object.entries(this.values).filter(([valueId]) => known.has(valueId)));
       this.watchStreams();
     });
-    client.on("device.values", (params) => {
-      const event = params as ValuesEvent;
-      if (event.device === deviceId) {
-        this.values = { ...this.values, ...event.values };
-      }
+    this.on("device.values", (event) => {
+      this.values = { ...this.values, ...event.values };
     });
-    client.on("device.closed", (params) => {
-      if ((params as { device: string }).device === deviceId) {
-        this.closed = true;
-        this.level = null;
-        this.levelRun = null;
-        this.manual = null;
-        this.manualEnded = null;
-        this.manualStep = null;
-        this.reviveIfOpen();
-      }
+    this.on("device.closed", () => {
+      this.closed = true;
+      this.level = null;
+      this.levelRun = null;
+      this.manual = null;
+      this.manualEnded = null;
+      this.manualStep = null;
+      this.reviveIfOpen();
     });
-    client.on("device.busy", (params) => {
-      const event = params as BusyEvent;
-      if (event.device === deviceId) {
-        this.setBusy(event.busy ? { until: event.until ?? null, note: event.note ?? "" } : null);
-      }
+    this.on("device.busy", (event) => {
+      this.setBusy(event.busy ? { until: event.until ?? null, note: event.note ?? "" } : null);
     });
-    client.on("operation.progress", (params) => {
-      const event = params as ProgressEvent;
+    client.on("operation.progress", (event) => {
       const held = this.running[event.operation];
       if (held !== undefined) {
         held.fraction = event.fraction ?? null;
@@ -441,75 +382,37 @@ export class DeviceSession {
         this.responseRun.points = [...this.responseRun.points, event.point as ResponsePoint];
       }
     });
-    client.on("device.progress", (params) => {
-      const event = params as { device: string; fraction: number | null; note?: string };
-      if (event.device === deviceId) {
-        this.progress = { fraction: event.fraction ?? null, note: event.note ?? "" };
-      }
+    this.on("device.progress", (event) => {
+      this.progress = { fraction: event.fraction ?? null, note: event.note ?? "" };
     });
-    client.on("device.unresponsive", (params) => {
-      const event = params as { device: string; since: string | null };
-      if (event.device === deviceId) {
-        this.unresponsive = event.since;
-      }
+    this.on("device.unresponsive", (event) => {
+      this.unresponsive = event.since;
     });
-    client.on("device.log", (params) => {
-      const event = params as { device: string; level: string; message: string };
-      if (event.device === deviceId) {
-        this.log = [...this.log.slice(1 - log_lines), { level: event.level, message: event.message }];
-      }
+    this.on("device.log", (event) => {
+      this.log = [...this.log.slice(1 - log_lines), { level: event.level, message: event.message }];
     });
-    client.on("device.recording", (params) => {
-      const event = params as RecordingState;
-      if (event.device === deviceId) {
-        this.recording = event;
-      }
+    this.on("device.recording", (event) => {
+      this.recording = event;
     });
-    client
-      .request<{ profiles?: Profile[]; fields?: RunFields }>("run.profiles")
-      .then((answer) => {
-        this.profiles = answer.profiles ?? [];
-        this.runFields = answer.fields ?? null;
-      })
-      .catch(() => {});
-    client.on("run.status", (params) => {
-      const event = params as { device: string; run: RunStatus | null };
-      if (event.device === deviceId) {
-        this.runStatus = event.run;
-        // A page that did not start it takes the run's profile for the next start.
-        if (event.run !== null && this.runPlan === null) {
-          const off = event.run.steps.filter((step) => step.state === "off").map((step) => step.id);
-          this.setPlan({ profile: event.run.profile, inputs: event.run.inputs, off, rbw: event.run.rbw });
-        }
-      }
+    this.profiles.ask();
+    this.on("run.status", (event) => this.runs.took(event.run));
+    this.on("monitor.status", (event) => {
+      this.monitorStatus = event.monitor;
     });
-    client.on("monitor.status", (params) => {
-      const event = params as { device: string; monitor: MonitorStatus | null };
-      if (event.device === deviceId) {
-        this.monitorStatus = event.monitor;
-      }
+    client.on("operation.done", (event) => this.onDone(event));
+    this.on("calibration.level", (event) => {
+      this.level = { calibration: event.calibration, streams: event.streams };
     });
-    client.on("operation.done", (params) => this.onDone(params as DoneEvent));
-    client.on("calibration.level", (params) => {
-      const event = params as LevelState & { device: string };
-      if (event.device === deviceId) {
-        this.level = { calibration: event.calibration, streams: event.streams };
-      }
-    });
-    client.on("calibration.level.prompt", (params) => {
-      const prompt = params as LevelPrompt;
+    client.on("calibration.level.prompt", (prompt) => {
       if (this.levelRun?.operation === prompt.operation) {
         this.levelRun.prompt = prompt;
       }
     });
-    client.on("calibration.manual", (params) => {
-      const event = params as { device: string; session: ManualSession | null; reason?: string };
-      if (event.device === deviceId) {
-        this.manual = event.session;
-        this.manualEnded = event.reason ?? null;
-        if (event.session === null) {
-          this.manualStep = null;
-        }
+    this.on("calibration.manual", (event) => {
+      this.manual = event.session;
+      this.manualEnded = event.reason ?? null;
+      if (event.session === null) {
+        this.manualStep = null;
       }
     });
     // Without a connection nothing is busy or running; the values and frames stay as last received.
@@ -530,9 +433,8 @@ export class DeviceSession {
         this.manualStep = null;
       }
     });
-    client.on("frame", (params) => {
-      const event = params as DecodedFrame;
-      if (event.header.device === deviceId) {
+    client.on("frame", (event) => {
+      if (event.header.device === this.deviceId) {
         if (event.header.swept === undefined) {
           this.progress = null;
         }
@@ -563,10 +465,7 @@ export class DeviceSession {
           return;
         }
         this.listed = entry;
-        const plan = keptPlan(entry.address) ?? this.runPlan;
-        if (plan !== null) {
-          this.setPlan(plan);
-        }
+        this.runs.restore(entry.address);
       })
       .catch(() => {
         // Best effort: without it the device is named by its schema or id.
@@ -631,84 +530,28 @@ export class DeviceSession {
   }
 
   private onDone(event: DoneEvent): void {
-    this.finished.add(event.operation);
     const held = this.running[event.operation];
-    const text = doneText(event, held?.results);
     if (held === undefined) {
-      if (this.starting === 0) {
-        return; // another device's operation: every session hears every done event
-      }
-      // The done event outran the answer of an instant operation: the run names it once it has the answer.
-      this.early.set(event.operation, event);
-      this.operationStatus = { label: event.operation, text, error: event.error !== undefined };
-      return;
+      return; // another device's operation: every session hears every done event
     }
     delete this.running[event.operation];
     saveFiles(event, held.results);
-    if (this.levelRun?.operation === event.operation) {
-      this.levelRun.done = event;
-      this.levelRun.prompt = null;
-      this.operationStatus = { label: held.label, text: event.error === undefined ? "done" : text, error: event.error !== undefined };
-      return;
-    }
-    if (this.responseRun?.operation === event.operation) {
-      this.responseRun.done = event;
-      this.responseRun.ended = new Date().toISOString();
-      this.operationStatus = { label: held.label, text: event.error === undefined ? "done" : text, error: event.error !== undefined };
-      return;
-    }
-    if (this.presetRun === event.operation) {
-      this.presetRun = null;
-      const refused = ((event.result?.refused ?? []) as { id: string }[]).map(({ id }) => this.schema?.parameters?.find((parameter) => parameter.id === id)?.label || id);
-      this.operationStatus = { label: held.label, text: event.error !== undefined ? text : refused.length === 0 ? "done" : `not set: ${refused.join(", ")}`, error: event.error !== undefined };
-      if (event.error === undefined) {
-        this.freshStarts += 1;
-        for (const listener of this.presetListeners) {
-          listener();
-        }
-      }
-      return;
-    }
-    if (this.autosetRun === event.operation) {
-      this.autosetRun = null;
-      const result = event.result as (FoundSignal & { found: true }) | { found: false } | undefined;
-      const at = result?.found === true ? `${formatQuantity(result.frequency, "Hz", 6)}, ${levelNumber(result.level, result.unit)} ${result.unit}` : "no signal found, nothing changed";
-      this.operationStatus = { label: held.label, text: event.error !== undefined ? text : at, error: event.error !== undefined };
-      if (result?.found === true) {
-        this.setUpFor(result);
-      }
-      return;
-    }
-    if (this.manualStep !== null && this.manualStep.operation === event.operation) {
-      this.manualStep.done = event;
-    }
-    if (this.manualStep?.operation === event.operation || this.calibration?.operation === event.operation) {
-      if (this.calibration?.operation === event.operation) {
-        this.calibration.done = event;
-      }
-      this.operationStatus = { label: held.label, text: event.error === undefined ? "done" : text, error: event.error !== undefined };
-      return;
-    }
+    const text = held.done?.(event) ?? doneText(event, held.results);
     this.operationStatus = { label: held.label, text, error: event.error !== undefined };
   }
 
+  private async startOperation(method: Method, params: Record<string, unknown>, running: Pick<Running, "label" | "cancellable" | "results" | "done">): Promise<string> {
+    // The server answers before the operation reports anything.
+    const { operation } = await this.client.request<RunResult>(method, { ...params, device: this.deviceId });
+    this.running[operation] = { fraction: null, note: "", ...running };
+    return operation;
+  }
+
   async runAction(action: ActionModel, arguments_: Record<string, JsonValue> = {}): Promise<void> {
-    this.starting += 1;
     try {
-      const result = await this.client.request<RunResult>("device.run", { device: this.deviceId, action: action.id, arguments: arguments_ });
-      if (this.finished.has(result.operation)) {
-        const done = this.early.get(result.operation);
-        if (done !== undefined) {
-          saveFiles(done, action.results);
-          this.operationStatus = { label: action.label, text: doneText(done, action.results), error: done.error !== undefined };
-        }
-        return;
-      }
-      this.running[result.operation] = { label: action.label, fraction: null, note: "", cancellable: action.cancellable, results: action.results };
+      await this.startOperation("device.run", { action: action.id, arguments: arguments_ }, { label: action.label, cancellable: action.cancellable, results: action.results });
     } catch (reason) {
       this.operationStatus = { label: action.label, text: errorMessage(reason), error: true };
-    } finally {
-      this.starting -= 1;
     }
   }
 
@@ -720,11 +563,16 @@ export class DeviceSession {
     this.calibration = { operation: null, ecal, done: null };
     this.operationStatus = null;
     try {
-      // The server answers before the operation reports anything.
-      const method = detect ? "calibration.detect" : "calibration.run";
-      const { operation } = await this.client.request<RunResult>(method, { ...params, device: this.deviceId, ecal });
-      this.calibration.operation = operation;
-      this.running[operation] = { label: detect ? "Port detection" : "Calibration", fraction: null, note: "", cancellable: true };
+      this.calibration.operation = await this.startOperation(detect ? "calibration.detect" : "calibration.run", { ...params, ecal }, {
+        label: detect ? "Port detection" : "Calibration",
+        cancellable: true,
+        done: (event) => {
+          if (this.calibration?.operation === event.operation) {
+            this.calibration.done = event;
+          }
+          return outcome(event);
+        },
+      });
     } catch (reason) {
       this.calibration = null;
       throw reason;
@@ -735,29 +583,20 @@ export class DeviceSession {
     this.levelRun = { operation: null, name: params.name, manual: params.generator === "manual", started: Date.now(), check: params.check === true, points: [], prompt: null, done: null };
     this.operationStatus = null;
     try {
-      const { operation } = await this.client.request<RunResult>("calibration.level.run", { ...params, device: this.deviceId });
-      this.levelRun.operation = operation;
-      this.running[operation] = { label: params.check === true ? "Connection check" : "Level calibration", fraction: null, note: "", cancellable: true };
+      this.levelRun.operation = await this.startOperation("calibration.level.run", params, {
+        label: params.check === true ? "Connection check" : "Level calibration",
+        cancellable: true,
+        done: (event) => {
+          if (this.levelRun?.operation === event.operation) {
+            this.levelRun.done = event;
+            this.levelRun.prompt = null;
+          }
+          return outcome(event);
+        },
+      });
     } catch (reason) {
       this.levelRun = null;
       throw reason;
-    }
-  }
-
-  setPlan(plan: RunPlan | null): void {
-    this.runPlan = plan;
-    const address = this.listed?.address;
-    if (address === undefined) {
-      return; // stored when the list names the device
-    }
-    try {
-      if (plan === null) {
-        sessionStorage.removeItem(plan_prefix + address);
-      } else {
-        sessionStorage.setItem(plan_prefix + address, JSON.stringify(plan));
-      }
-    } catch {
-      // without storage it goes with the page
     }
   }
 
@@ -772,25 +611,6 @@ export class DeviceSession {
     return this.client.request<T>(monitor_methods[method], { ...params, device: this.deviceId });
   }
 
-  /** The time of the next start, asked 300 ms after the last change. */
-  askEstimate(stream: string): void {
-    clearTimeout(this.estimateTimer);
-    this.estimateTimer = setTimeout(() => void this.estimate(stream), 300);
-  }
-
-  private async estimate(stream: string): Promise<void> {
-    const plan = this.runPlan;
-    if (plan === null || (this.runStatus !== null && underWay(this.runStatus))) {
-      return;
-    }
-    const asked = ++this.estimates;
-    // A refusal is Start's to say: there is just no time then.
-    const answer = await this.client.request<RunEstimate>("run.estimate", { ...startParams(stream, plan), device: this.deviceId }).catch(() => null);
-    if (asked === this.estimates) {
-      this.runEstimate = answer;
-    }
-  }
-
   /** `run.start`, `run.continue`, `run.stop` or `run.clear`; a refusal throws. */
   async run(method: keyof typeof run_methods, params: Record<string, unknown> = {}): Promise<void> {
     await this.client.request(run_methods[method], { ...params, device: this.deviceId });
@@ -803,9 +623,17 @@ export class DeviceSession {
     this.responseRun = { operation: null, sweep: params.sweep, logarithmic: params.log === true, points: [], done: null, ended: "" };
     this.operationStatus = null;
     try {
-      const { operation } = await this.client.request<RunResult>("response.run", { ...params, device: this.deviceId });
-      this.responseRun.operation = operation;
-      this.running[operation] = { label: "Response", fraction: null, note: "", cancellable: true };
+      this.responseRun.operation = await this.startOperation("response.run", params, {
+        label: "Response",
+        cancellable: true,
+        done: (event) => {
+          if (this.responseRun?.operation === event.operation) {
+            this.responseRun.done = event;
+            this.responseRun.ended = new Date().toISOString();
+          }
+          return outcome(event);
+        },
+      });
     } catch (reason) {
       this.responseRun = null;
       throw reason;
@@ -815,10 +643,19 @@ export class DeviceSession {
   async preset(): Promise<void> {
     this.operationStatus = null;
     this.commandError = null;
+    const done = (event: DoneEvent): string | void => {
+      if (event.error !== undefined) {
+        return;
+      }
+      const refused = ((event.result?.refused ?? []) as { id: string }[]).map(({ id }) => this.schema?.parameters?.find((parameter) => parameter.id === id)?.label || id);
+      this.freshStarts += 1;
+      for (const listener of this.presetListeners) {
+        listener();
+      }
+      return refused.length === 0 ? "done" : `not set: ${refused.join(", ")}`;
+    };
     try {
-      const { operation } = await this.client.request<RunResult>("device.preset", { device: this.deviceId });
-      this.presetRun = operation;
-      this.running[operation] = { label: "Preset", fraction: null, note: "", cancellable: false };
+      await this.startOperation("device.preset", {}, { label: "Preset", cancellable: false, done });
     } catch (reason) {
       this.commandError = errorMessage(reason);
     }
@@ -832,10 +669,19 @@ export class DeviceSession {
       this.setUpFor(null);
       return;
     }
+    const done = (event: DoneEvent): string | void => {
+      if (event.error !== undefined) {
+        return;
+      }
+      const result = event.result as (FoundSignal & { found: true }) | { found: false } | undefined;
+      if (result?.found !== true) {
+        return "no signal found, nothing changed";
+      }
+      this.setUpFor(result);
+      return `${formatQuantity(result.frequency, "Hz", 6)}, ${levelNumber(result.level, result.unit)} ${result.unit}`;
+    };
     try {
-      const { operation } = await this.client.request<RunResult>("device.autoset", { device: this.deviceId });
-      this.autosetRun = operation;
-      this.running[operation] = { label: "Auto set", fraction: null, note: "", cancellable: true };
+      await this.startOperation("device.autoset", {}, { label: "Auto set", cancellable: true, done });
     } catch (reason) {
       this.commandError = errorMessage(reason);
     }
@@ -845,9 +691,16 @@ export class DeviceSession {
     this.manualStep = { operation: null, step, done: null };
     this.operationStatus = null;
     try {
-      const { operation } = await this.client.request<RunResult>("calibration.manual.measure", { device: this.deviceId, step });
-      this.manualStep.operation = operation;
-      this.running[operation] = { label: title, fraction: null, note: "", cancellable: true };
+      this.manualStep.operation = await this.startOperation("calibration.manual.measure", { step }, {
+        label: title,
+        cancellable: true,
+        done: (event) => {
+          if (this.manualStep?.operation === event.operation) {
+            this.manualStep.done = event;
+          }
+          return outcome(event);
+        },
+      });
     } catch (reason) {
       this.manualStep = null;
       throw reason;
@@ -938,9 +791,11 @@ export class DeviceSession {
 export class SessionPool {
   private readonly entries = new Map<string, DeviceSession>();
   private readonly client: ProtocolClient;
+  private readonly profiles: Profiles;
 
   constructor(client: ProtocolClient) {
     this.client = client;
+    this.profiles = new Profiles(client);
   }
 
   acquire(deviceId: string): DeviceSession {
@@ -949,10 +804,10 @@ export class SessionPool {
       // In a root of their own: the teardown of the component that asks first would freeze the deriveds.
       let made: DeviceSession | undefined;
       $effect.root(() => {
-        made = new DeviceSession(this.client, deviceId);
+        made = new DeviceSession(this.client, deviceId, this.profiles);
       });
       // Vitest compiles for the server, where `$effect.root` runs nothing and deriveds are plain getters.
-      session = made ?? new DeviceSession(this.client, deviceId);
+      session = made ?? new DeviceSession(this.client, deviceId, this.profiles);
       this.entries.set(deviceId, session);
       session.start();
     }

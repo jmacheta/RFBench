@@ -197,6 +197,18 @@ TEST(LibreVna, ALibreVnaStatusChangeReachesTheSink) {
   EXPECT_TRUE(std::get<bool>(read_one(session, "status.adc_overload")));
 }
 
+TEST(LibreVna, AFlagThatFlipsDuringAReadIsStillAnnounced) {
+  Session session;
+  ASSERT_TRUE(session.open()) << session.error.message;
+  write_ok(session, {{"continuous", false}}, "no sweeps");
+  session.fake->adc_overload = true;
+  ASSERT_TRUE(session.read({"temperature.cpu"}).has_value());
+  session.sink.request(StopReason::none);
+  ASSERT_TRUE(session.device->acquire(session.sink).has_value());
+  auto const changes = session.sink.received_changes();
+  EXPECT_TRUE(std::ranges::any_of(changes, [](auto const &entry) { return find_value(entry.first, "status.adc_overload") != nullptr; }));
+}
+
 TEST(LibreVna, ALibreVnaMissingPointsMarkTheFrameIncomplete) {
   Session session;
   ASSERT_TRUE(session.open()) << session.error.message;
@@ -213,6 +225,50 @@ TEST(LibreVna, ALibreVnaMissingPointsMarkTheFrameIncomplete) {
   EXPECT_TRUE(std::isnan(s11->at(5).real()));
   EXPECT_TRUE(std::isfinite(s11->at(4).real()));
   EXPECT_TRUE(std::isfinite(s11->at(6).real()));
+}
+
+// A lost Ack leaves open whether the device took the command: it counts as sweeping until a SetIdle is confirmed.
+TEST(LibreVna, ASweepIsNotedUntilTheDeviceConfirmsThatItStopped) {
+  for(PacketType const lost : {PacketType::SetIdle, PacketType::SweepSettings}) {
+    Session session;
+    ASSERT_TRUE(session.open()) << session.error.message;
+    write_ok(session, {{"continuous", false}, {"sweep.points", std::int64_t{11}}, {"if_bandwidth", 10e3}}, "one sweep");
+    ASSERT_TRUE(session.run("single_sweep").has_value());
+    session.fake->lose_acks = lost;
+    EXPECT_FALSE(session.device->acquire(session.sink).has_value());
+    EXPECT_TRUE(std::get<bool>(read_one(session, "sweeping"))) << std::string{packet_name(lost)};
+    session.fake->lose_acks.reset();
+    auto const idles = sent_of_type(session, PacketType::SetIdle).size();
+    session.sink.request(StopReason::idle);
+    ASSERT_TRUE(session.device->acquire(session.sink).has_value());
+    EXPECT_GT(sent_of_type(session, PacketType::SetIdle).size(), idles) << std::string{packet_name(lost)};
+    EXPECT_FALSE(std::get<bool>(read_one(session, "sweeping")));
+  }
+}
+
+TEST(LibreVna, ALostPointLeavesTheAxisWhole) {
+  for(char const *spacing : {"linear", "log"}) {
+    Session session;
+    ASSERT_TRUE(session.open()) << session.error.message;
+    write_ok(
+        session,
+        {{"sweep.start", 100e6}, {"sweep.stop", 200e6}, {"sweep.spacing", text(spacing)}, {"sweep.points", std::int64_t{11}}, {"if_bandwidth", 10e3}},
+        "the sweep");
+    session.fake->skip_point_at = 5;
+    session.sink.request_after_frames(1, StopReason::pause);
+    ASSERT_TRUE(session.device->acquire(session.sink).has_value());
+    auto const axis = session.sink.received_frames().front().x;
+    if(std::string_view{spacing} == "linear") {
+      auto const *const grid = std::get_if<Grid>(&axis.points);
+      ASSERT_NE(grid, nullptr) << spacing;
+      EXPECT_EQ(grid->count, 11U);
+    } else {
+      auto const &points = std::get<std::vector<double>>(axis.points);
+      ASSERT_EQ(points.size(), 11U);
+      EXPECT_TRUE(std::ranges::all_of(points, [](double point) { return std::isfinite(point); }));
+      EXPECT_TRUE(std::ranges::is_sorted(points));
+    }
+  }
 }
 
 TEST(LibreVna, ALibreVnaGeneratorModeDeliversNoFrames) {

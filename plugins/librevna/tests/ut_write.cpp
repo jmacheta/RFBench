@@ -494,6 +494,49 @@ TEST(LibreVna, AReadFetchesTheStoredTablesAndTheCorrection) {
   EXPECT_DOUBLE_EQ(std::get<double>(read_one(session, "temperature.source")), 41.0);
 }
 
+// An empty table is told by a wait alone; the plugin never writes the tables.
+TEST(LibreVna, AReadOfAllFetchesTheStoredTablesOnce) {
+  Session session;
+  ASSERT_TRUE(session.open()) << session.error.message;
+  ASSERT_TRUE(session.read_all().has_value());
+  ASSERT_TRUE(session.read_all().has_value());
+  for(PacketType const type : {PacketType::RequestSourceCal, PacketType::RequestReceiverCal, PacketType::RequestFrequencyCorrection}) {
+    EXPECT_EQ(sent_of_type(session, type).size(), 1U) << std::string{packet_name(type)};
+  }
+  ASSERT_TRUE(session.read({"calibration.source"}).has_value());
+  EXPECT_EQ(sent_of_type(session, PacketType::RequestSourceCal).size(), 2U) << "asked by name, it is fetched again";
+}
+
+TEST(LibreVna, AWriteThatFailsLateStillTakesANewSettingsSequence) {
+  Session session;
+  ASSERT_TRUE(session.open()) << session.error.message;
+  write_ok(session, {{"sweep.points", std::int64_t{11}}, {"if_bandwidth", 10e3}}, "a short sweep");
+  auto const frame = [&] {
+    session.sink.request_after_frames(session.sink.received_frames().size() + 1, StopReason::pause);
+    EXPECT_TRUE(session.device->acquire(session.sink).has_value());
+    return session.sink.received_frames().back().settings_sequence;
+  };
+  auto const before = frame();
+  session.fake->lose_acks = PacketType::Reference;
+  EXPECT_FALSE(session.write({{"sweep.start", 1e9}, {"clock.source", text("external")}}).has_value());
+  session.fake->lose_acks.reset();
+  EXPECT_GT(frame(), before) << "the window has moved";
+}
+
+TEST(LibreVna, TwoEntriesOfOneIdActInOrder) {
+  Session session;
+  ASSERT_TRUE(session.open()) << session.error.message;
+  auto const report =
+      session.write({{"sweep.points", std::int64_t{11}}, {"sweep.points", std::int64_t{21}}, {"continuous", true}, {"continuous", false}});
+  ASSERT_TRUE(report.has_value());
+  EXPECT_EQ(report->results.at(0).outcome, Outcome::coerced);
+  EXPECT_EQ(report->results.at(1).outcome, Outcome::applied);
+  EXPECT_EQ(std::get<std::int64_t>(read_one(session, "sweep.points")), 21);
+  EXPECT_FALSE(std::get<bool>(read_one(session, "continuous")));
+  EXPECT_EQ(report->results.at(2).outcome, Outcome::coerced);
+  EXPECT_EQ(report->results.at(3).outcome, Outcome::applied);
+}
+
 TEST(LibreVna, APllCountsAsUnlockedOnlyOnceItWasRead) {
   Session session;
   ASSERT_TRUE(session.open()) << session.error.message;
