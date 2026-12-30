@@ -588,4 +588,25 @@ TEST_F(Esr, AModeHalfReadFailsTheCallAndNoMore) {
   EXPECT_NO_THROW(write("continuous", false));
 }
 
+TEST_F(Esr, WithoutRangesNoRangeIsAsked) {
+  open();
+  EXPECT_EQ(instrument->count_of("SCAN1:STAR?"), 0U);
+}
+
+TEST_F(Esr, ARangeColumnWithoutAutomaticIsNotSentIt) {
+  two_ranges();
+  instrument->lacks = {"SCAN1:INP:ATT:AUTO", "SCAN2:INP:ATT:AUTO"};
+  open();
+  auto const table = std::get<Table>(read("scan.ranges"));
+  EXPECT_NE(write("scan.ranges", table).outcome, Outcome::rejected);
+}
+
+TEST_F(Esr, ARangeCellThatIsNoNumberIsAnError) {
+  two_ranges();
+  instrument->receiver["SCAN2:STEP"] = "";
+  auto const opened = open_esr(std::make_unique<rfbench::esr_fake::Stream>(instrument), host, sink, {});
+  ASSERT_FALSE(opened.has_value());
+  EXPECT_EQ(opened.error().code, Code::device_error);
+}
+
 } // namespace

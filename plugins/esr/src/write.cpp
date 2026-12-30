@@ -172,6 +172,7 @@ std::optional<std::string> EsrDevice::write_ranges(Table const &table) {
   if(!wanted.has_value()) {
     return wanted.error();
   }
+  auto const automatic = [](std::vector<Choice> const &choices) { return std::ranges::contains(choices, std::string{"auto"}, &Choice::id); };
   std::vector<std::string> commands = {std::format("SCAN:RANG:COUN {}", wanted->size())};
   for(auto const &[index, range] : enumerate(*wanted)) {
     std::string const name = std::format("SCAN{}:", index + 1);
@@ -184,13 +185,17 @@ std::optional<std::string> EsrDevice::write_ranges(Table const &table) {
     add("BAND:RES", text_of(range.rbw_hz));
     add("TIME", text_of(range.time_s));
     if(!limits.attenuation.empty()) {
-      add("INP:ATT:AUTO", range.attenuation == "auto" ? "ON" : "OFF");
+      if(automatic(limits.attenuation)) {
+        add("INP:ATT:AUTO", range.attenuation == "auto" ? "ON" : "OFF");
+      }
       if(range.attenuation != "auto") {
         add("INP:ATT", range.attenuation);
       }
     }
     if(!limits.preamp.empty()) {
-      add("INP:GAIN:AUTO", range.preamp == "auto" ? "ON" : "OFF");
+      if(automatic(limits.preamp)) {
+        add("INP:GAIN:AUTO", range.preamp == "auto" ? "ON" : "OFF");
+      }
       if(range.preamp != "auto") {
         add("INP:GAIN", range.preamp == "on" ? "ON" : "OFF");
       }
