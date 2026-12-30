@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <chrono>
 #include <utility>
 
 #include "rfbench/device/helpers.hpp"
@@ -16,6 +17,9 @@ std::string_view FileDriver::name() const { return "file"; }
 
 std::vector<Found> FileDriver::discover(DiscoveryContext const &context) {
   std::vector<Found> found;
+  if(std::chrono::steady_clock::now() >= context.deadline) {
+    return found;
+  }
   for(auto const &name : list_recordings(directory)) {
     std::string const address = recording_address(name);
     found.push_back(Found{.address = address, .label = "Recording " + name, .serial = "", .in_use = std::ranges::contains(context.open, address)});

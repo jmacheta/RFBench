@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <complex>
 #include <cstdint>
 #include <memory>
@@ -348,6 +349,7 @@ TEST(FileDriver, ListsTheRecordingsAsDevices) {
   FileDriver driver{dir.path};
   DiscoveryContext context;
   context.open = {"file:a"};
+  context.deadline = std::chrono::steady_clock::now() + std::chrono::minutes(1);
   auto const found = driver.discover(context);
   ASSERT_EQ(found.size(), 2U);
   EXPECT_EQ(found[0].address, "file:a");
