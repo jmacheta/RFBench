@@ -38,7 +38,7 @@ std::vector<double> joined_axis(std::vector<ScanRange> const &ranges) {
 }
 
 /** Where two ranges meet the frequency stands twice; the second one goes. */
-void drop_repeated(std::vector<double> &axis, std::vector<std::vector<float>> &traces) {
+void drop_repeated(std::vector<double> &axis, std::span<std::vector<float>> traces) {
   std::size_t kept = 0;
   for(auto const point : iota(std::size_t{0}, axis.size())) {
     if(kept > 0 && axis[point] <= axis[kept - 1]) {
@@ -291,8 +291,7 @@ Result<std::vector<double>> EsrDevice::scan_axis(std::size_t points) {
     if(all.size() == points) {
       return all;
     }
-    std::vector<std::vector<float>> none;
-    drop_repeated(all, none);
+    drop_repeated(all, {});
     if(all.size() == points) {
       return all;
     }

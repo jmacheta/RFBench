@@ -54,11 +54,11 @@ constexpr auto progress_interval = std::chrono::milliseconds(200);
 constexpr unsigned error_bits = 0x3CU;
 constexpr double sweep_overhead_s = 0.3;
 constexpr double max_progress_fraction = 0.99;
-constexpr double fsh4_max_frequency_hz = 3.6e9;
-constexpr double fsh8_max_frequency_hz = 8e9;
-constexpr double fsh13_max_frequency_hz = 13.6e9;
-constexpr double fsh20_max_frequency_hz = 20e9;
-constexpr std::array<std::string_view, 4> models{"FSH4", "FSH8", "FSH13", "FSH20"};
+struct Model {
+  std::string_view name;
+  double top_hz;
+};
+constexpr std::array<Model, 4> models{{{"FSH4", 3.6e9}, {"FSH8", 8e9}, {"FSH13", 13.6e9}, {"FSH20", 20e9}}};
 // As the manual spells them, with the id the schema shows.
 constexpr std::array<std::pair<std::string_view, std::string_view>, 5> detectors{
     {{"APE", "auto_peak"}, {"POS", "peak"}, {"NEG", "neg_peak"}, {"SAMP", "sample"}, {"RMS", "rms"}}};
@@ -200,10 +200,30 @@ struct Identity {
 
 inline std::optional<Identity> read_idn(std::string_view reply) {
   auto const parts = split(reply, ',');
-  if(parts.size() != 4 || parts[0] != "Rohde&Schwarz" || std::ranges::find(models, parts[1]) == models.end()) {
+  if(parts.size() != 4 || parts[0] != "Rohde&Schwarz" || std::ranges::find(models, parts[1], &Model::name) == models.end()) {
     return std::nullopt;
   }
   return Identity{.model = std::string{parts[1]}, .serial = std::string{parts[2]}, .firmware = std::string{parts[3]}};
+}
+
+// The window, sweep time, sequence, unit and provenance of a sweep, as when it was started or asked for.
+struct Taken {
+  double center_hz = 0;
+  double span_hz = 0;
+  double sweep_time_s = 0;
+  std::uint64_t sequence = 1;
+  std::string unit; // the level symbol; the S-parameters have none
+  device::Values provenance;
+};
+
+// The x axis of its trace: the window, the time in zero span.
+inline device::Axis axis_of(Taken const &taken) {
+  constexpr auto count = static_cast<std::uint32_t>(trace_points);
+  if(taken.span_hz == 0) {
+    return device::Axis{.points = device::Grid{.start = 0, .stop = taken.sweep_time_s, .count = count}, .unit = "s"};
+  }
+  return device::Axis{.points = device::Grid{.start = taken.center_hz - (taken.span_hz / 2), .stop = taken.center_hz + (taken.span_hz / 2), .count = count},
+                      .unit = "Hz"};
 }
 
 // Started with INIT and not yet delivered.
@@ -211,12 +231,7 @@ struct Pending {
   SteadyTime start;
   WallTime wall_start;
   WallTime wall_end;
-  std::uint64_t sequence = 1;
-  double center_hz = 0;
-  double span_hz = 0;
-  double sweep_time_s = 0;
-  std::string unit; // the level symbol the trace comes in, captured at the start
-  device::Values provenance;
+  Taken taken;
   double estimate_s = 0;
   bool waiting = false; // the wait for a signal trigger is bounded only by the user
   bool lost = false;
@@ -227,16 +242,10 @@ struct Pending {
   std::string channel;           // captured at the start
 };
 
-// The window, sequence and provenance are those at the query.
 struct TraceRead {
   SteadyTime query_time;
   std::string bytes;
-  double center_hz = 0;
-  double span_hz = 0;
-  double sweep_time_s = 0;
-  std::uint64_t sequence = 1;
-  std::string unit; // captured at the query
-  device::Values provenance;
+  Taken taken; // at the query
 };
 
 // `select` is "" while no factor is selected, a catalog file name, or the device's label when that matches none.
@@ -264,11 +273,7 @@ enum class Await : std::uint8_t { none, esr, flags, cal, trace, phase };
 
 // As at the query, with the flags of the last poll.
 struct NanTrace {
-  double center_hz = 0;
-  double span_hz = 0;
-  double sweep_time_s = 0;
-  std::uint64_t sequence = 1;
-  device::Values provenance;
+  Taken taken;
   FshFlags flags;
   std::string channel;
 };
@@ -466,6 +471,8 @@ private:
   device::Result<bool> operation_ended(std::string const &reply_text);
   device::Result<void> process_esr_reply(Pending &measurement, std::string const &reply_text);
   void report_progress(device::Progress &progress);
+  static void report_sweep(device::Progress &progress, bool waiting, double elapsed_s, double estimate_s);
+  [[nodiscard]] double limit_of(double estimate_s) const;
   [[nodiscard]] double limit_s() const;
   device::Result<Step> acquire_continuous(device::Sink &sink, bool &mode_checked);
   device::Result<Step> begin_watch(device::Sink &sink, bool &mode_checked);
@@ -501,7 +508,7 @@ private:
   std::string model;
   std::string firmware;
   std::string options_text;
-  double max_frequency_hz = fsh20_max_frequency_hz;
+  double max_frequency_hz = models.back().top_hz;
   FshSettings settings;
   FshNanSettings nan_settings;
   std::string cal_status; // the reply of CAL:STAT? after the last measurement; empty until one ran

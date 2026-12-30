@@ -114,8 +114,10 @@ Result<WriteReport> EsrDevice::write(Values const &changes, Progress &progress) 
 
 /** Why the instrument did not take it. */
 std::expected<void, std::string> EsrDevice::apply(Id const &id, Value const &value) {
-  if(auto const level = index_in(id, "level", ".detector"); level.has_value()) {
-    return write_level(*level - 1, std::get<std::string>(value));
+  for(auto const index : iota(std::size_t{0}, max_levels)) {
+    if(id == std::format("level[{}].detector", index + 1)) {
+      return write_level(index, std::get<std::string>(value));
+    }
   }
   if(id == "scan.ranges") {
     return write_ranges(std::get<Table>(value));

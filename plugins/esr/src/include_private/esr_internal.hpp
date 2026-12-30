@@ -44,9 +44,6 @@ inline constexpr std::string_view level_unit = "*"; // of a setting: whatever un
 [[nodiscard]] std::span<Token const> receiver_detectors();
 [[nodiscard]] std::optional<std::string_view> unit_symbol(std::string_view scpi);
 
-/** `level[2].detector` is 2; nothing for another id. */
-[[nodiscard]] std::optional<std::size_t> index_in(std::string_view id, std::string_view name, std::string_view field);
-
 [[nodiscard]] inline device::Error error_of(device::Code code, std::string_view message, device::Id id = {}) {
   return device::Error{.code = code, .message = "esr: " + std::string{message}, .id = std::move(id)};
 }

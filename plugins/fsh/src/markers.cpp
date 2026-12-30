@@ -170,7 +170,7 @@ void FshDevice::restore_marker_state(MarkerState const &found, bool continuous_b
 Result<void> FshDevice::wait_marker_sweep(Progress &progress) {
   bool const waiting = waits_for_trigger(settings.trigger_source);
   double const estimate_s = static_cast<double>(std::max<std::int64_t>(1, settings.sweep_count)) * (settings.sweep_time_s + sweep_overhead_s);
-  double const limit_s = std::max(std::chrono::duration<double>(options.sweep_limit_floor).count(), 2 * estimate_s);
+  double const limit_s = limit_of(estimate_s);
   auto const start = std::chrono::steady_clock::now();
   auto last_report = start;
   for(;;) {
@@ -195,8 +195,7 @@ Result<void> FshDevice::wait_marker_sweep(Progress &progress) {
     }
     if(now - last_report >= progress_interval) {
       last_report = now;
-      progress.report(waiting ? std::numeric_limits<double>::quiet_NaN() : std::min(max_progress_fraction, elapsed / estimate_s),
-                      waiting ? "waiting for trigger" : "sweep");
+      report_sweep(progress, waiting, elapsed, estimate_s);
     }
     std::this_thread::sleep_for(options.poll_interval);
   }

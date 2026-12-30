@@ -50,12 +50,12 @@ Result<void> FshDevice::start_trace() {
   }
   TraceRead trace_read;
   trace_read.query_time = std::chrono::steady_clock::now();
-  trace_read.center_hz = settings.center_hz;
-  trace_read.span_hz = settings.span_hz;
-  trace_read.sweep_time_s = settings.sweep_time_s;
-  trace_read.sequence = sequence;
-  trace_read.unit = std::string{unit_label(settings.unit)};
-  trace_read.provenance = provenance_now();
+  trace_read.taken = Taken{.center_hz = settings.center_hz,
+                           .span_hz = settings.span_hz,
+                           .sweep_time_s = settings.sweep_time_s,
+                           .sequence = sequence,
+                           .unit = std::string{unit_label(settings.unit)},
+                           .provenance = provenance_now()};
   trace = std::move(trace_read);
   return {};
 }
@@ -63,19 +63,12 @@ Result<void> FshDevice::start_trace() {
 Frame FshDevice::frame_of_trace(TraceRead const &trace_read, std::vector<float> levels, WallTime when) const {
   Frame frame;
   frame.stream = "spectrum";
-  frame.settings_sequence = trace_read.sequence;
+  frame.settings_sequence = trace_read.taken.sequence;
   frame.time_start = when;
   frame.time = when;
-  if(trace_read.span_hz == 0) { // zero span: the axis is time
-    frame.x = Axis{.points = Grid{.start = 0, .stop = trace_read.sweep_time_s, .count = static_cast<std::uint32_t>(trace_points)}, .unit = "s"};
-  } else {
-    frame.x = Axis{.points = Grid{.start = trace_read.center_hz - (trace_read.span_hz / 2),
-                                  .stop = trace_read.center_hz + (trace_read.span_hz / 2),
-                                  .count = static_cast<std::uint32_t>(trace_points)},
-                   .unit = "Hz"};
-  }
-  frame.channels.push_back(Channel{.id = Id{"trace[1]"}, .unit = trace_read.unit, .data = std::move(levels)});
-  frame.provenance = trace_read.provenance;
+  frame.x = axis_of(trace_read.taken);
+  frame.channels.push_back(Channel{.id = Id{"trace[1]"}, .unit = trace_read.taken.unit, .data = std::move(levels)});
+  frame.provenance = trace_read.taken.provenance;
   frame.uncalibrated = last_flags.uncalibrated;
   frame.overload = last_flags.overload;
   return frame;

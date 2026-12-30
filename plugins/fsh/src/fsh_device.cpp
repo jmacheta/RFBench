@@ -23,19 +23,6 @@ constexpr std::uint16_t usb_vendor_id = 0x0aad;
 constexpr std::string_view usb_host = "172.16.10.10";
 
 
-double top_frequency_hz(std::string_view model) {
-  if(model == "FSH4") {
-    return fsh4_max_frequency_hz;
-  }
-  if(model == "FSH8") {
-    return fsh8_max_frequency_hz;
-  }
-  if(model == "FSH13") {
-    return fsh13_max_frequency_hz;
-  }
-  return fsh20_max_frequency_hz;
-}
-
 } // namespace
 
 Result<std::unique_ptr<Device>> FshDevice::open_device(std::unique_ptr<transport::Stream> stream, Host &host, Progress &progress,
@@ -57,7 +44,7 @@ Result<std::unique_ptr<Device>> FshDevice::open_device(std::unique_ptr<transport
   }
   opened->model = identity->model;
   opened->firmware = identity->firmware;
-  opened->max_frequency_hz = top_frequency_hz(identity->model);
+  opened->max_frequency_hz = std::ranges::find(models, identity->model, &Model::name)->top_hz;
   auto const opt = opened->ask("*OPT?");
   if(!opt.has_value()) {
     return std::unexpected(opt.error());
@@ -74,29 +61,18 @@ Result<std::unique_ptr<Device>> FshDevice::open_device(std::unique_ptr<transport
   if(*mode != "SAN" && *mode != "NAN") {
     return std::unexpected(device_error(mode_message(*mode), "mode"));
   }
+  ReadPlan plan;
+  plan.power = true;
   if(*mode == "NAN") {
     opened->mode = Mode::network;
     opened->spectrum_unread = true; // the network analyzer mode answers no transducer or GPS query
-    if(auto const ok = opened->read_nan_settings(); !ok.has_value()) {
-      return std::unexpected(ok.error());
-    }
-    if(auto const ok = opened->read_power(); !ok.has_value()) {
-      return std::unexpected(ok.error());
-    }
+    plan.nan_settings = true;
   } else {
     // Only the transducer catalog's directory writes change state, and they are restored.
-    if(auto const ok = opened->read_settings(); !ok.has_value()) {
-      return std::unexpected(ok.error());
-    }
-    if(auto const ok = opened->read_power(); !ok.has_value()) {
-      return std::unexpected(ok.error());
-    }
-    if(auto const ok = opened->read_transducers(); !ok.has_value()) {
-      return std::unexpected(ok.error());
-    }
-    if(auto const ok = opened->read_gps(); !ok.has_value()) {
-      return std::unexpected(ok.error());
-    }
+    plan.settings = plan.transducers = plan.gps = true;
+  }
+  if(auto const ok = opened->query_values(plan, true); !ok.has_value()) {
+    return std::unexpected(ok.error());
   }
   opened->told_schema = opened->schema();
   opened->last_status = std::chrono::steady_clock::now();
@@ -128,7 +104,7 @@ std::vector<Found> FshDriver::discover(DiscoveryContext const &context) {
     return endpoint.has_value() && endpoint->host == usb_host && endpoint->port == default_port;
   };
   for(transport::UsbDevice const &usb : context.usb) {
-    if(usb.vendor_id != usb_vendor_id || std::ranges::find(models, usb.product) == models.end() ||
+    if(usb.vendor_id != usb_vendor_id || std::ranges::find(models, usb.product, &Model::name) == models.end() ||
        std::ranges::any_of(found, on_usb, &Found::address)) {
       continue;
     }

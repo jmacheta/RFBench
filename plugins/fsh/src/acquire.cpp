@@ -405,21 +405,20 @@ Result<void> FshDevice::start_measurement(Sink &sink) {
   Pending measurement;
   measurement.start = std::chrono::steady_clock::now();
   measurement.wall_start = std::chrono::system_clock::now();
-  measurement.sequence = sequence;
-  measurement.center_hz = nan ? nan_settings.center_hz : settings.center_hz;
-  measurement.span_hz = nan ? nan_settings.span_hz : settings.span_hz;
-  measurement.sweep_time_s = nan ? nan_settings.sweep_time_s : settings.sweep_time_s;
+  measurement.taken = Taken{.center_hz = nan ? nan_settings.center_hz : settings.center_hz,
+                            .span_hz = nan ? nan_settings.span_hz : settings.span_hz,
+                            .sweep_time_s = nan ? nan_settings.sweep_time_s : settings.sweep_time_s,
+                            .sequence = sequence,
+                            .unit = nan ? std::string{} : std::string{unit_label(settings.unit)},
+                            .provenance = provenance_now()};
   measurement.mode = mode;
   if(nan) {
     measurement.channel = nan_channel_id(nan_settings.s_parameter); // the S-parameter frame's channel carries no unit
-  } else {
-    measurement.unit = std::string{unit_label(settings.unit)};
   }
-  measurement.provenance = provenance_now();
   // The network analyzer mode carries no trigger parameter; its measurement runs under the source the instrument holds.
   measurement.waiting = !nan && waits_for_trigger(settings.trigger_source);
   auto const sweeps = nan ? nan_settings.sweep_count : settings.sweep_count;
-  measurement.estimate_s = static_cast<double>(std::max<std::int64_t>(1, sweeps)) * (measurement.sweep_time_s + sweep_overhead_s);
+  measurement.estimate_s = static_cast<double>(std::max<std::int64_t>(1, sweeps)) * (measurement.taken.sweep_time_s + sweep_overhead_s);
   measurement.last_report = measurement.start;
   armed = false;
   pending = std::move(measurement);
@@ -495,19 +494,12 @@ Result<void> FshDevice::process_reply(Sink &sink) {
   }
   Frame frame;
   frame.stream = "spectrum";
-  frame.settings_sequence = measurement.sequence;
+  frame.settings_sequence = measurement.taken.sequence;
   frame.time_start = measurement.wall_start;
   frame.time = measurement.wall_end;
-  if(measurement.span_hz == 0) { // zero span: the axis is time
-    frame.x = Axis{.points = Grid{.start = 0, .stop = measurement.sweep_time_s, .count = static_cast<std::uint32_t>(trace_points)}, .unit = "s"};
-  } else {
-    frame.x = Axis{.points = Grid{.start = measurement.center_hz - (measurement.span_hz / 2),
-                                  .stop = measurement.center_hz + (measurement.span_hz / 2),
-                                  .count = static_cast<std::uint32_t>(trace_points)},
-                   .unit = "Hz"};
-  }
-  frame.channels.push_back(Channel{.id = Id{"trace[1]"}, .unit = measurement.unit, .data = std::move(*levels)});
-  frame.provenance = std::move(measurement.provenance);
+  frame.x = axis_of(measurement.taken);
+  frame.channels.push_back(Channel{.id = Id{"trace[1]"}, .unit = measurement.taken.unit, .data = std::move(*levels)});
+  frame.provenance = std::move(measurement.taken.provenance);
   frame.uncalibrated = measurement.flags.uncalibrated;
   frame.overload = measurement.flags.overload;
   pending.reset();
@@ -610,19 +602,23 @@ void FshDevice::report_progress(Progress &progress) {
   auto const now = std::chrono::steady_clock::now();
   if(now - pending->last_report >= progress_interval) {
     pending->last_report = now;
-    if(pending->waiting) {
-      progress.report(std::numeric_limits<double>::quiet_NaN(), "waiting for trigger");
-      return;
-    }
-    auto const elapsed = std::chrono::duration<double>(now - pending->start).count();
-    progress.report(std::min(max_progress_fraction, elapsed / pending->estimate_s), "sweep");
+    report_sweep(progress, pending->waiting, std::chrono::duration<double>(now - pending->start).count(), pending->estimate_s);
   }
 }
 
-// The floor of the options or twice the estimate, whichever is more.
-double FshDevice::limit_s() const {
-  double const estimate = pending.has_value() ? pending->estimate_s : 0;
-  return std::max(std::chrono::duration<double>(options.sweep_limit_floor).count(), 2 * estimate);
+void FshDevice::report_sweep(Progress &progress, bool waiting, double elapsed_s, double estimate_s) {
+  if(waiting) {
+    progress.report(std::numeric_limits<double>::quiet_NaN(), "waiting for trigger");
+    return;
+  }
+  progress.report(std::min(max_progress_fraction, elapsed_s / estimate_s), "sweep");
 }
+
+// The floor of the options or twice the estimate, whichever is more.
+double FshDevice::limit_of(double estimate_s) const {
+  return std::max(std::chrono::duration<double>(options.sweep_limit_floor).count(), 2 * estimate_s);
+}
+
+double FshDevice::limit_s() const { return limit_of(pending.has_value() ? pending->estimate_s : 0); }
 
 } // namespace rfbench::plugins::fsh

@@ -27,13 +27,7 @@ Result<void> FshDevice::finish_nan_measurement(Sink &sink, Pending &measurement,
   }
   WallTime const start = measurement.wall_start;
   WallTime const end = measurement.wall_end;
-  NanTrace const taken{.center_hz = measurement.center_hz,
-                       .span_hz = measurement.span_hz,
-                       .sweep_time_s = measurement.sweep_time_s,
-                       .sequence = measurement.sequence,
-                       .provenance = measurement.provenance,
-                       .flags = measurement.flags,
-                       .channel = measurement.channel};
+  NanTrace const taken{.taken = measurement.taken, .flags = measurement.flags, .channel = measurement.channel};
   auto frame = nan_frame_of(taken, std::move(measurement.magnitudes), std::move(*phases), start, end);
   pending.reset();
   if(!frame.has_value()) {
@@ -118,11 +112,12 @@ Result<Step> FshDevice::read_nan_frame(Sink &sink) {
   if(!phase.has_value()) {
     return std::unexpected(phase.error());
   }
-  NanTrace const taken{.center_hz = nan_settings.center_hz,
-                       .span_hz = nan_settings.span_hz,
-                       .sweep_time_s = nan_settings.sweep_time_s,
-                       .sequence = sequence,
-                       .provenance = provenance_now(),
+  NanTrace const taken{.taken = Taken{.center_hz = nan_settings.center_hz,
+                                      .span_hz = nan_settings.span_hz,
+                                      .sweep_time_s = nan_settings.sweep_time_s,
+                                      .sequence = sequence,
+                                      .unit = {},
+                                      .provenance = provenance_now()},
                        .flags = last_flags,
                        .channel = nan_channel_id(nan_settings.s_parameter)};
   auto const when = std::chrono::system_clock::now();
@@ -204,19 +199,12 @@ Result<Frame> FshDevice::nan_frame_of(NanTrace const &taken, std::vector<float> 
   }
   Frame frame;
   frame.stream = "s_parameters";
-  frame.settings_sequence = taken.sequence;
+  frame.settings_sequence = taken.taken.sequence;
   frame.time_start = start;
   frame.time = end;
-  if(taken.span_hz == 0) { // zero span: the axis is time
-    frame.x = Axis{.points = Grid{.start = 0, .stop = taken.sweep_time_s, .count = static_cast<std::uint32_t>(trace_points)}, .unit = "s"};
-  } else {
-    frame.x = Axis{.points = Grid{.start = taken.center_hz - (taken.span_hz / 2),
-                                  .stop = taken.center_hz + (taken.span_hz / 2),
-                                  .count = static_cast<std::uint32_t>(trace_points)},
-                   .unit = "Hz"};
-  }
+  frame.x = axis_of(taken.taken);
   frame.channels.push_back(Channel{.id = Id{taken.channel}, .unit = "", .data = std::move(data)});
-  frame.provenance = taken.provenance;
+  frame.provenance = taken.taken.provenance;
   frame.uncalibrated = taken.flags.uncalibrated;
   frame.overload = taken.flags.overload;
   return frame;
