@@ -123,7 +123,7 @@ private:
   device::Result<void> start_sweep();
   device::Result<void> note_parameters();
   device::Result<void> show_parameters();
-  device::Result<void> step_sweep(device::Sink &sink, Pending const &sweep);
+  device::Result<void> step_sweep(device::Sink &sink); // while a sweep is pending
   device::Result<void> look_for_changes(device::Sink &sink);
   device::Result<void> idle_step(device::Sink &sink);
   void abort_sweep();

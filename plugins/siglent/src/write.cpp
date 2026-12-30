@@ -108,13 +108,10 @@ std::optional<std::string> SiglentDevice::apply(Id const &id, Value const &value
   if(setting == table.end() || setting->read_only) {
     return "read-only";
   }
-  std::string argument = argument_of(*setting, value);
-  if(setting->type == Type::boolean && setting->command.ends_with(":MODE")) { // a trace
-    if(same_value(held.at(id), value)) {
-      return std::nullopt;
-    }
-    argument = std::get<bool>(value) ? "WRIT" : "BLAN";
+  if(setting->words.has_value() && same_value(held.at(id), value)) {
+    return std::nullopt; // a trace that is on keeps its mode
   }
+  std::string const argument = argument_of(*setting, value);
   if(auto const sent = send(std::format("{} {}", setting->command, argument)); !sent.has_value()) {
     return sent.error().message;
   }

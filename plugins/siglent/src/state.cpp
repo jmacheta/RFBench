@@ -171,8 +171,7 @@ Result<void> SiglentDevice::read_setting(Setting &setting) {
     host.log(Level::info, std::format("siglent: {} is left out: no reply to '{}?'", setting.id, setting.command));
     return {};
   }
-  bool const switches_trace = setting.type == Type::boolean && setting.command.ends_with(":MODE");
-  auto value = switches_trace ? Result<Value>{Value{!trim(**reply).starts_with("BLAN")}} : value_of(setting, **reply);
+  auto value = value_of(setting, **reply);
   if(!value.has_value()) {
     return std::unexpected(value.error());
   }

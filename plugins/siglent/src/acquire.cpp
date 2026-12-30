@@ -31,7 +31,7 @@ Result<void> SiglentDevice::acquire(Sink &sink) {
       }
       return ended_by(stop);
     }
-    auto stepped = pending.has_value() ? step_sweep(sink, *pending) : idle_step(sink);
+    auto stepped = pending.has_value() ? step_sweep(sink) : idle_step(sink);
     if(!stepped.has_value()) {
       abort_sweep(); // the late reply of *OPC? must not answer the next question
       return stepped;
@@ -149,18 +149,18 @@ Result<void> SiglentDevice::start_sweep() {
   return {};
 }
 
-Result<void> SiglentDevice::step_sweep(Sink &sink, Pending const &sweep) {
+Result<void> SiglentDevice::step_sweep(Sink &sink) {
+  Pending const sweep = pending.value();
   auto const ended = scpi.read_reply(options.poll_interval);
   if(ended.has_value()) {
-    Pending const done = sweep;
     pending.reset();
     if(auto const checked = scpi.check_errors(); !checked.has_value()) {
-      armed = armed || done.single;
+      armed = armed || sweep.single;
       return std::unexpected(to_device_error(checked.error()));
     }
-    auto frame = swept_frame(done);
+    auto frame = swept_frame(sweep);
     if(!frame.has_value()) {
-      armed = armed || done.single;
+      armed = armed || sweep.single;
       return std::unexpected(frame.error());
     }
     sink.frame(*std::move(frame));

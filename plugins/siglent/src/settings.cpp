@@ -67,7 +67,8 @@ void add_traces(std::vector<Setting> &list) {
                       .label = name,
                       .type = Type::boolean,
                       .tag = "spectrum.trace_enabled",
-                      .shapes = true});
+                      .shapes = true,
+                      .words = {{"WRIT", "BLAN"}}});
     }
     list.push_back({.id = first ? "detector" : std::format("trace[{}].detector", trace),
                     .command = std::format("DET:TRAC{}", trace),
