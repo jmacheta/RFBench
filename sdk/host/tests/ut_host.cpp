@@ -371,7 +371,7 @@ TEST(Host, AResultBeyondTheMessageLimitEndsTheHostInsteadOfTheCallWaiting) {
   auto const device = server.open("hostile:x?big=run");
   server.watch(device);
   server.send("device.run", {{"device", device}, {"action", "count"}, {"args", json::object()}});
-  EXPECT_TRUE(server.event("device.closed", device).has_value());
+  EXPECT_TRUE(server.event("device.closed", device, 60s).has_value()); // over 64 MB of text are made first
   server.manager.reset();
   EXPECT_NO_CHILDREN();
 }
