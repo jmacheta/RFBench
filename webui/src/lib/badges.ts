@@ -2,7 +2,7 @@ import type { LimitsReport, RippleReport } from "./measure";
 import type { FrameHeader } from "./protocol";
 
 /** dBm */
-export interface InputBadge {
+interface InputBadge {
   state: "near" | "over";
   level: number;
   max: number;

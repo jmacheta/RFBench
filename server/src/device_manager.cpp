@@ -230,7 +230,6 @@ template <DeviceManager::Impl::StartRun Start> void DeviceManager::Impl::do_run_
   QueuedAnswer answered;
   {
     device::Lock const lock{mutex};
-    std::erase_if(jobs, [](auto const &held) { return held.first->finished.load(); });
     answered = answer(
         call.who, call.id,
         [&]() RFBENCH_REQUIRES(mutex) -> Answer {

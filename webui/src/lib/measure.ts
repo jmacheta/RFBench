@@ -2,7 +2,7 @@ import { applies, type DataKind } from "./data_kind";
 import type { LimitState } from "./plot";
 import { measurementsFor, type Measurement, type MeasurementMethod, type MeasurementSetting } from "./measurement";
 import type { JsonValue, SchemaJson } from "./panel";
-import { decodeFrame, type Axis, type DecodedFrame } from "./protocol";
+import { type Axis, type DecodedFrame } from "./protocol";
 
 export type TraceMode = "clear_write" | "average" | "max_hold" | "min_hold" | "view" | "blank";
 
@@ -50,9 +50,9 @@ export function sFormatUnit(format: SFormat): string {
   return s_formats.find((candidate) => candidate.id === format)?.unit ?? "";
 }
 
-export type LimitKind = "upper" | "lower";
+type LimitKind = "upper" | "lower";
 
-export type LimitInterp = "lin" | "log";
+type LimitInterp = "lin" | "log";
 
 /** x in the frame's x unit, y in the line's unit */
 export interface LimitPoint {
@@ -394,20 +394,6 @@ export interface DetectorChange {
   label: string;
 }
 
-export interface AnswerMarker {
-  id: string;
-  kind: MarkerKind;
-  channel?: string;
-  trace_no?: number;
-  memory?: number;
-  x?: number;
-  of?: string;
-  db?: number;
-  reference?: string;
-  track?: boolean;
-  enabled?: boolean;
-}
-
 export function measureOfFrame(frame: DecodedFrame | null): MeasureHeader | null {
   return (frame?.header as { measure?: MeasureHeader } | undefined)?.measure ?? null;
 }
@@ -427,28 +413,6 @@ export function sameAxis(a: Axis | undefined, b: Axis | undefined): boolean {
     return left.length === right.length && left.every((value, index) => value === right[index]);
   }
   return a.start === b.start && a.stop === b.stop && a.count === b.count;
-}
-
-export function decodeBytes(base64: string): Uint8Array {
-  const text = atob(base64);
-  const bytes = new Uint8Array(text.length);
-  for (let index = 0; index < text.length; ++index) {
-    bytes[index] = text.charCodeAt(index);
-  }
-  return bytes;
-}
-
-export function decodeFile(base64: string): DecodedFrame {
-  return decodeFrame(decodeBytes(base64).buffer as ArrayBuffer);
-}
-
-export async function encodeFile(file: File): Promise<string> {
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  let text = "";
-  for (const byte of bytes) {
-    text += String.fromCharCode(byte);
-  }
-  return btoa(text);
 }
 
 /** The midpoint of start and stop where the device has no centre; 0 without either. */

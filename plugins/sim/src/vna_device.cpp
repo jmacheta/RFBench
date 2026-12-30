@@ -4,6 +4,7 @@
 
 #include "rfbench/device/helpers.hpp"
 #include "rfbench/device/segments.hpp"
+#include "rfbench/transport/contract.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -16,7 +17,6 @@
 #include <random>
 #include <string>
 #include <thread>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -37,10 +37,6 @@ constexpr double noise_below_stimulus_db = 110;
 // The power sweep's amplifier: nothing lost up to the knee, then this much per dB of stimulus, so 1 dB is lost at -15 dBm.
 constexpr double compression_knee_dbm = -20;
 constexpr double compression_per_db = 0.2;
-// A center or span write whose window lands this close to the request applied it.
-constexpr double frequency_tolerance_hz = 1e-6;
-
-// A frame reports them as provenance.
 struct VnaSettings {
   double start_hz = 1.5e9;
   double stop_hz = 3.5e9;
@@ -152,6 +148,7 @@ public:
     for(auto const &[id, value] : changes) {
       report.results.push_back(apply(id, value));
     }
+    settle_window(report.results, settings.start_hz, settings.stop_hz);
     bool shapes_changed = false;
     report.changed = changed_since(before, snapshot());
     for(auto const &[id, value] : report.changed) {
@@ -188,7 +185,10 @@ public:
         for(auto const &part : settings.parts()) {
           sweep_s += static_cast<double>(part.points) / part.if_bandwidth_hz / options.speed;
         }
+        Values provenance = snapshot();
+        std::erase_if(provenance, [](auto const &entry) { return entry.first == "continuous"; });
         pending = Pending{.settings = settings,
+                          .provenance = std::move(provenance),
                           .sequence = settings_sequence,
                           .end = clock.now() + seconds_duration(std::max(sweep_s, min_sweep_s)),
                           .wall_start = std::chrono::system_clock::now(),
@@ -209,6 +209,7 @@ public:
 private:
   struct Pending {
     VnaSettings settings;
+    Values provenance;
     std::uint64_t sequence = 0;
     SteadyTime end;
     std::chrono::system_clock::time_point wall_start;
@@ -217,49 +218,45 @@ private:
 
   static std::vector<Id> channels(bool full) { return full ? std::vector<Id>{"s11", "s21", "s12", "s22"} : std::vector<Id>{"s11", "s21"}; }
 
-  /** monostate for an id the VNA does not have */
-  [[nodiscard]] Value value_of(Id const &id) const { return value_in(settings, id); }
-
-  /** monostate for an id the VNA does not have */
-  [[nodiscard]] Value value_in(VnaSettings const &from, Id const &id) const {
+  [[nodiscard]] Value value_of(Id const &id) const {
     if(id == "sweep.start") {
-      return from.start_hz;
+      return settings.start_hz;
     }
     if(id == "sweep.stop") {
-      return from.stop_hz;
+      return settings.stop_hz;
     }
     if(id == "sweep.center") {
-      return (from.start_hz + from.stop_hz) / 2;
+      return (settings.start_hz + settings.stop_hz) / 2;
     }
     if(id == "sweep.span") {
-      return from.stop_hz - from.start_hz;
+      return settings.stop_hz - settings.start_hz;
     }
     if(id == "sweep.points") {
-      return from.points;
+      return settings.points;
     }
     if(id == "if_bandwidth") {
-      return from.if_bandwidth_hz;
+      return settings.if_bandwidth_hz;
     }
     if(id == "generator.level") {
-      return from.level_dbm;
+      return settings.level_dbm;
     }
     if(id == "s_parameters.select") {
-      return std::string{from.full ? "full" : "forward"};
+      return std::string{settings.full ? "full" : "forward"};
     }
     if(id == "sweep.type") {
-      return from.type;
+      return settings.type;
     }
     if(id == "sweep.stimulus_frequency") {
-      return from.stimulus_hz;
+      return settings.stimulus_hz;
     }
     if(id == "sweep.power_start") {
-      return from.power_start_dbm;
+      return settings.power_start_dbm;
     }
     if(id == "sweep.power_stop") {
-      return from.power_stop_dbm;
+      return settings.power_stop_dbm;
     }
     if(id == "sweep.segments") {
-      return to_table(from.segments);
+      return to_table(settings.segments);
     }
     if(id == "calibration.active") {
       return calibration;
@@ -270,17 +267,14 @@ private:
     return std::monostate{};
   }
 
-  [[nodiscard]] Values snapshot() const {
+  [[nodiscard]] Values snapshot() {
     Values values;
-    for(char const *id :
-        {"sweep.start", "sweep.stop", "sweep.center", "sweep.span", "sweep.points", "if_bandwidth", "generator.level", "s_parameters.select",
-         "sweep.type", "sweep.stimulus_frequency", "sweep.power_start", "sweep.power_stop", "sweep.segments", "calibration.active", "continuous"}) {
-      values.emplace_back(id, value_of(id));
+    for(Parameter const &parameter : schema().parameters) {
+      values.emplace_back(parameter.id, value_of(parameter.id));
     }
     return values;
   }
 
-  /** A window edge past the other edge drags it along. */
   WriteResult apply(Id const &id, Value const &value) {
     auto result = [&](Outcome outcome, std::string message = {}) {
       return WriteResult{.id = id, .outcome = outcome, .value = value_of(id), .message = std::move(message)};
@@ -335,26 +329,8 @@ private:
       written.value = value_of(id);
       return written;
     }
-    if(id == "sweep.start" || id == "sweep.stop") {
-      double &edge = id == "sweep.start" ? settings.start_hz : settings.stop_hz;
-      WriteResult written = clamped(wanted, 0, max_frequency_hz, edge);
-      settings.start_hz = std::min(settings.start_hz, edge); // the other edge follows the written one past it
-      settings.stop_hz = std::max(settings.stop_hz, edge);
-      written.value = value_of(id);
-      return written;
-    }
-    if(id == "sweep.center") {
-      std::tie(settings.start_hz, settings.stop_hz) = window_around(wanted, settings.stop_hz - settings.start_hz, 0.0, max_frequency_hz);
-    } else if(wanted < 0) {
-      return result(Outcome::rejected, "sim: a span is not negative");
-    } else {
-      double const center = (settings.start_hz + settings.stop_hz) / 2;
-      settings.start_hz = std::clamp(center - (wanted / 2), 0.0, max_frequency_hz);
-      settings.stop_hz = std::clamp(center + (wanted / 2), 0.0, max_frequency_hz);
-    }
-    WriteResult written = result(Outcome::applied);
-    written.outcome = std::abs(as_number(written.value).value_or(0) - wanted) < frequency_tolerance_hz ? Outcome::applied : Outcome::coerced;
-    return written;
+    RFBENCH_ASSERT(is_window_id(id)); // settled with the other window entries of the write
+    return WriteResult{.id = id, .outcome = Outcome::applied, .value = value, .message = ""};
   }
 
   /** The device under test, or what the calibration module presents. */
@@ -386,11 +362,7 @@ private:
     } else if(taken.type != "segments") {
       frame.x.points = Grid{.start = taken.start_hz, .stop = taken.stop_hz, .count = count};
     }
-    for(char const *id :
-        {"sweep.start", "sweep.stop", "sweep.center", "sweep.span", "sweep.points", "if_bandwidth", "generator.level", "s_parameters.select",
-         "sweep.type", "sweep.stimulus_frequency", "sweep.power_start", "sweep.power_stop", "sweep.segments", "calibration.active"}) {
-      frame.provenance.emplace_back(id, value_in(taken, id));
-    }
+    frame.provenance = sweep.provenance;
     frame.uncalibrated = calibration == "None";
     frame.complete = !options.incomplete;
     std::vector<Id> const ids = channels(taken.full);

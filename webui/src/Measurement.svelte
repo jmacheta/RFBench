@@ -88,24 +88,24 @@
 
   // A stream that can run offers the profile run beside the live methods.
   const runnable = $derived(group === "standards" && session.jobs.run?.includes(baseStream(schema, stream)) === true);
-  const plan = $derived(runnable ? session.runPlan : null);
+  const plan = $derived(runnable ? session.runs.plan : null);
   const custom = "run"; // no method has this id
   const standard_prefix = "standard:";
   // A profile from a file may name a standard the server does not have.
-  const profiles = $derived(plan === null || plan.profile.standard === "" || session.profiles.some((profile) => profile.standard === plan.profile.standard) ? session.profiles : [...session.profiles, plan.profile]);
+  const profiles = $derived(plan === null || plan.profile.standard === "" || session.runs.profiles.some((profile) => profile.standard === plan.profile.standard) ? session.runs.profiles : [...session.runs.profiles, plan.profile]);
   const standards = $derived(runnable ? [...new Set(profiles.map((profile) => profile.standard))] : []);
   const selected = $derived(plan === null ? (chosen?.id ?? "") : plan.profile.standard === "" ? custom : `${standard_prefix}${plan.profile.standard}`);
 
   function pick(id: string): void {
     fieldError = "";
     if (id === custom) {
-      const run = session.runStatus;
-      session.setPlan(run === null || run.profile.standard !== "" ? { profile: customProfile(span()), inputs: {}, off: [] } : { profile: run.profile, inputs: run.inputs, off: [] });
+      const run = session.runs.status;
+      session.runs.setPlan(run === null || run.profile.standard !== "" ? { profile: customProfile(span()), inputs: {}, off: [] } : { profile: run.profile, inputs: run.inputs, off: [] });
     } else if (id.startsWith(standard_prefix)) {
       const profile = pickProfile(profiles, id.slice(standard_prefix.length));
-      session.setPlan(withProfile(session.runPlan, profile!));
-    } else if (session.runPlan !== null && group === "standards") {
-      session.setPlan(null);
+      session.runs.setPlan(withProfile(session.runs.plan, profile!));
+    } else if (session.runs.plan !== null && group === "standards") {
+      session.runs.setPlan(null);
     }
     const method = list.find((candidate) => candidate.id === id);
     const held = settings.measurement;

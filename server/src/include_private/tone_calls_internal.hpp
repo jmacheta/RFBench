@@ -38,18 +38,19 @@ struct Generator {
 };
 
 inline std::pair<double, double> limits_of(device::Parameter const &parameter, double low, double high) RFBENCH_PRE(low <= high) {
-  if(!parameter.ranges.empty()) {
-    low = std::ranges::min(parameter.ranges, {}, &device::Range::min).min;
-    high = std::ranges::max(parameter.ranges, {}, &device::Range::max).max;
+  if(parameter.ranges.empty()) {
+    return {low, high};
   }
-  return {low, high};
+  return {std::ranges::min(parameter.ranges, {}, &device::Range::min).min, std::ranges::max(parameter.ranges, {}, &device::Range::max).max};
 }
 
 // A generator's tone and a receiver that reads its level. Both get their settings back, the generator ends switched off.
-class DeviceManager::Impl::ToneCalls : protected DeviceManager::Impl::JobCalls {
-protected:
+class DeviceManager::Impl::ToneCalls {
+public:
+  using Entry = JobCalls::Entry;
+
   struct Reading {
-    double peak = 0;
+    double raw_peak = 0; // dBFS
     double floor = 0;
     bool clipped = false;
     double level = 0;      // the peak with the receiver's level calibration
@@ -57,29 +58,38 @@ protected:
   };
 
   // `generator` null: the operator sets it
-  ToneCalls(DeviceManager::Impl &manager, std::shared_ptr<Job> run, Entry sdr, Entry generator, LevelReceiver receiver)
-      : JobCalls(manager, std::move(run)), sdr(std::move(sdr)), generator(std::move(generator)), receiver(std::move(receiver)) {}
+  ToneCalls(DeviceManager::Impl &manager, std::shared_ptr<Job> run, Entry sdr, Entry generator, LevelReceiver receiver,
+            std::chrono::milliseconds settle)
+      : calls(manager, std::move(run)), sdr(std::move(sdr)), generator(std::move(generator)), receiver(std::move(receiver)), settle(settle) {
+    RFBENCH_ASSERT(this->sdr != nullptr);
+  }
 
   Result<double> read_number(Entry const &entry, std::string const &id);
-  Result<void> sleep(std::chrono::milliseconds duration);
   Result<void> prepare_generator();
   Result<void> prepare_receiver(std::optional<double> gain = std::nullopt);
   Result<void> tune(double freq_hz);
   Result<Reading> reading(double freq_hz);
-  Result<Reading> sweep_reading(double freq_hz);
+  // Returns what could not be restored.
   [[nodiscard]] std::string restore();
 
-  Entry sdr;
-  Entry generator;
-  LevelReceiver receiver;
-  std::chrono::milliseconds settle{300};
+  JobCalls calls;
+  Entry const sdr;
+  Entry const generator;
+  LevelReceiver const receiver;
   Generator source; // without an output until the generator is prepared
+  LevelInput input; // of the receiver, once prepared
+
+private:
+  Result<void> sleep(std::chrono::milliseconds duration);
+  Result<Reading> sweep_reading(double freq_hz);
+  Result<Reading> iq_reading(double freq_hz);
+
+  std::chrono::milliseconds const settle;
   Values sdr_before;
   Values generator_before;
   std::optional<std::pair<std::string, Value>> mode_before;
   bool generator_touched = false;
-  double rate = 0;
-  LevelInput input;
+  std::optional<double> rate; // read by tune()
 };
 
 } // namespace rfbench::server

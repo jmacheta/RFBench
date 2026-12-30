@@ -3,13 +3,13 @@
   import { baseNumber, nameOf, traceName } from "./lib/traces";
   import Measurement from "./Measurement.svelte";
   import MonitorControls from "./MonitorControls.svelte";
-  import { errorMessage, levelNumber, numberText, formatParts, formatSI, parseQuantity } from "./lib/format";
+  import { numberText, formatParts, formatSI, parseQuantity } from "./lib/format";
   import { addLimitPoint } from "./lib/limits";
   import { distanceOfSeconds, moveFixtureUp, secondsOfDistance, type ExtensionSetting, type FixtureSetting, type PortExtensionSetting } from "./lib/measure";
   import { limitLevel, referLimit, type LimitChange, limitSummary, nextRippleId, rippleSummary } from "./lib/limits";
   import { measureOfFrame, s_formats, sFormatUnit, type LimitSetting, newTransducer, type TransducerKind, type TransducerSetting, type MeasureHeader, type RippleTableSetting, type SFormat } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
-  import { axisValues, frameStep } from "./lib/plot";
+  import { axisValues } from "./lib/plot";
   import type { DecodedFrame } from "./lib/protocol";
   import type { DeviceSession } from "./lib/session.svelte";
   import { applies, dataKind } from "./lib/data_kind";

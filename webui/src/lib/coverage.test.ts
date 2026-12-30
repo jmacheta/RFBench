@@ -12,7 +12,7 @@ import methods from "./fixtures/methods.json";
 import { marker_kinds } from "./markers";
 import { trace_modes } from "./measure";
 import type { SchemaJson } from "./panel";
-import { frame_header_keys, measure_result_keys, job_keys, measure_set_keys, protocol_events, protocol_methods } from "./protocol";
+import { frame_header_keys, measure_result_keys, job_keys, measure_set_keys, protocol_events, protocol_methods } from "./protocol_keys";
 import { drawnWhileOff, markerArguments, renderedIn, traceStreams } from "./rendered";
 import { effectiveTraces } from "./traces";
 import { channelLabel } from "./views";

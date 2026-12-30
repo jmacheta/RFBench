@@ -2,13 +2,13 @@
 
 import type { Range } from "./axis";
 import { fileStamp } from "./export";
-import { formatSI, levelNumber, levelText, numberText } from "./format";
+import { formatSI, levelNumber, levelText, numberText, csvCell, safePart } from "./format";
 import { applies, type Field, type MeasurementArt, type TableRow } from "./measurement";
 import type { LimitState, PlotPoint } from "./plot";
 import type { DecodedFrame } from "./protocol";
 
 /** A number in Hz, channel widths not less than `at_least` Hz, or the value of an input. */
-export type Edge = number | { widths: number; at_least?: number } | { input: string };
+type Edge = number | { widths: number; at_least?: number } | { input: string };
 
 export interface ProfileStep {
   id: string;
@@ -256,12 +256,11 @@ export function resultRange(held: Range | null, run: RunStatus, values: Iterable
 /** One row per emission with its step, and one for a step without any. */
 export function runCsv(run: RunStatus, device: string, time: string): string {
   const line = (text: string): string => text.replace(/[\r\n]+/g, " ");
-  const cell = (text: string): string => (/[",]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text);
   const lines = [`# device=${line(device)}`, `# title=${line(run.title)}`, `# time=${time}`, `# unit=${run.unit}`, `# state=${run.state}`, `# verdict=${verdictText(run) || "none"}`];
   lines.push(...[...run.warnings, ...run.steps.flatMap((step) => step.warnings.map((warning) => `${step.name}: ${warning}`))].map((warning) => `# warning=${line(warning)}`));
   lines.push("step,state,verdict,margin_dB,frequency_Hz,level,limit,emission_margin_dB,stage,harmonic");
   for (const step of run.steps) {
-    const head = [cell(step.name), step.state, step.passed === null ? "" : step.passed ? "PASS" : "FAIL", step.margin ?? ""];
+    const head = [csvCell(step.name), step.state, step.passed === null ? "" : step.passed ? "PASS" : "FAIL", step.margin ?? ""];
     const own = run.emissions.filter((emission) => emission.step === step.id);
     for (const emission of own) {
       lines.push([...head, emission.x, emission.level, emission.limit, emission.margin, emission.stage, emission.harmonic || ""].join(","));
@@ -273,7 +272,7 @@ export function runCsv(run: RunStatus, device: string, time: string): string {
   return `${lines.join("\n")}\n`;
 }
 
-export const runCsvName = (device: string, time: string): string => `${device.replace(/[^A-Za-z0-9._-]+/g, "_")}_run_${fileStamp(time)}.csv`;
+export const runCsvName = (device: string, time: string): string => `${safePart(device)}_run_${fileStamp(time)}.csv`;
 
 export const emissionText = (emission: Emission, unit: string): { x: string; level: string; margin: string; note: string } => ({
   x: hzText(emission.x),
@@ -283,7 +282,7 @@ export const emissionText = (emission: Emission, unit: string): { x: string; lev
 });
 
 /** The limit line as far as the plan alone says it: absolute limits whose edges and inputs are known. */
-export function plannedLimits(plan: RunPlan): RunStatus["limits"] {
+function plannedLimits(plan: RunPlan): RunStatus["limits"] {
   const inputs: Record<string, unknown> = { ...Object.fromEntries(plan.profile.inputs.map((field) => [field.id, field.default])), ...plan.inputs };
   const number = (value: unknown): number => (typeof value === "number" ? value : NaN);
   const edge = (value: Edge): number =>
@@ -346,7 +345,7 @@ export function plannedRun(plan: RunPlan, table?: Field): RunStatus {
 }
 
 /** The next start's steps; undefined for all. */
-export function chosenSteps(plan: RunPlan): string[] | undefined {
+function chosenSteps(plan: RunPlan): string[] | undefined {
   return plan.off.length === 0 ? undefined : plan.profile.steps.map((step) => step.id).filter((id) => !plan.off.includes(id));
 }
 
@@ -391,7 +390,7 @@ export interface RunFields {
 }
 
 /** A value that is not plain, as a cell or a name shows it. */
-export function valueWords(value: unknown): string {
+function valueWords(value: unknown): string {
   const held = value as { widths?: number; at_least?: number; input?: string };
   if (held.input !== undefined) {
     return `input ${held.input}`;

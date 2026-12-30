@@ -33,7 +33,7 @@ export function savePanelPrefs(prefs: PanelPrefs, storage: Pick<Storage, "setIte
   }
 }
 
-export const more_key = "rfb:more";
+const more_key = "rfb:more";
 
 export function loadMore(storage: Pick<Storage, "getItem"> = browserStorage("localStorage")): string[] {
   try {

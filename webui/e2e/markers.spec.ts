@@ -37,7 +37,6 @@ const plot = (page: Page): Locator => tile(page).locator(".plot-canvas");
 const line = (page: Page) => page.getByTestId("trace-provenance").first();
 const row = (page: Page, id: string) => page.getByTestId("readout-corner").first().locator(`[data-marker="${id}"]`);
 const sect = (page: Page, id: string): Locator => markers(page).locator(`.sect[data-marker="${id}"]`);
-const tracesSection = (page: Page, id: number): Locator => page.getByRole("group", { name: "Traces" }).locator(`.sect[data-trace="${id}"]`);
 
 /** For the numbers the specs read back. */
 const si_units: Record<string, number> = { "": 1, ns: 1e-9, µs: 1e-6, ms: 1e-3, s: 1, kHz: 1e3, MHz: 1e6, GHz: 1e9, THz: 1e12 };

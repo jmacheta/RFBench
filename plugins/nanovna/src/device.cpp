@@ -136,6 +136,25 @@ public:
     return report;
   }
 
+  Result<Values> run(Id const &action, Values const & /*arguments*/, Progress & /*progress*/) override {
+    if(action == "single_sweep") {
+      armed = true;
+      return Values{};
+    }
+    return failure(Code::invalid_argument, "no such action", action);
+  }
+
+  Result<void> acquire(Sink &sink) override {
+    if(std::chrono::steady_clock::now() - left > forgotten_after) {
+      pending.reset();
+      std::visit([](auto &dialect) { dialect.interrupted(); }, instrument);
+    }
+    auto const ended = acquire_run(sink);
+    left = std::chrono::steady_clock::now();
+    return ended;
+  }
+
+private:
   Result<Values> read_fresh(std::span<Id const> ids, Progress &progress) {
     Values const known = snapshot();
     std::vector<Id> wanted{ids.begin(), ids.end()};
@@ -189,25 +208,6 @@ public:
     return report;
   }
 
-  Result<Values> run(Id const &action, Values const & /*arguments*/, Progress & /*progress*/) override {
-    if(action == "single_sweep") {
-      armed = true;
-      return Values{};
-    }
-    return failure(Code::invalid_argument, "no such action", action);
-  }
-
-  Result<void> acquire(Sink &sink) override {
-    if(std::chrono::steady_clock::now() - left > forgotten_after) {
-      pending.reset();
-      std::visit([](auto &dialect) { dialect.interrupted(); }, instrument);
-    }
-    auto const ended = acquire_run(sink);
-    left = std::chrono::steady_clock::now();
-    return ended;
-  }
-
-private:
   [[nodiscard]] std::vector<Parameter> const &parameters() const {
     return std::visit([](auto const &dialect) -> auto const & { return dialect.parameters(); }, instrument);
   }

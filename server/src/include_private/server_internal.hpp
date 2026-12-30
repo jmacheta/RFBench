@@ -112,8 +112,7 @@ struct FrameStats {
   double interval_sum_ms = 0; // between two frames
   double interval_max_ms = 0;
   double acquire_sum_ms = 0; // from the start of an acquire to a frame
-  steady_time last_frame{};
-  bool has_last_frame = false;
+  std::optional<steady_time> last_frame;
   steady_time acquire_begin{}; // when the running acquire began
 
   // The acquire that is running keeps its start.
@@ -187,9 +186,14 @@ inline std::vector<std::string> tag_values(std::string_view list) {
   return out;
 }
 
-struct Vna;            // calibration_internal.hpp
-struct MeasurementRun; // run_internal.hpp
-struct Job;            // job_internal.hpp
+struct Vna;                                                         // calibration_internal.hpp
+struct Ecal;                                                        // calibration_internal.hpp
+struct ModuleRequest;                                               // calibration_internal.hpp
+struct MeasurementRun;                                              // run_internal.hpp
+template <typename T> using Parsed = std::expected<T, std::string>; // or why it was refused
+
+struct Job;     // job_internal.hpp
+struct JobKind; // job_internal.hpp
 
 // record.cpp: <serial or device id>_<yyyymmdd-hhmmss>, numbered when a file of one of the extensions has the name.
 [[nodiscard]] std::string unused_file_name(std::filesystem::path const &directory, std::string const &device,
@@ -510,13 +514,14 @@ public:
   void on_closed(DeviceEntry &entry, std::optional<device::Error> reason);
 
   // watch.cpp
-  [[nodiscard]] static std::map<device::Id, std::string> watch_modes(DeviceEntry const &entry, nlohmann::json const &params, std::string &why);
+  [[nodiscard]] static std::map<device::Id, Delivery> default_modes(device::Schema const &schema);
+  [[nodiscard]] static Parsed<std::map<device::Id, Delivery>> watch_modes(DeviceEntry const &entry, nlohmann::json const &params);
   void do_watch(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id,
                 nlohmann::json const &params, RequestLog const &log);
   void do_unwatch(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id,
                   RequestLog const &log);
   [[nodiscard]] static nlohmann::json values_event(DeviceEntry const &entry, device::Values const &values, std::uint64_t sequence);
-  static void merge_values(Cache &cache, device::Values const &values, std::uint64_t sequence);
+  static void merge_values(Cache &cache, device::Values const &values);
   [[nodiscard]] static nlohmann::json fraction_json(double fraction);
   [[nodiscard]] nlohmann::json until_json(std::optional<steady_time> until) const;
   void on_schema(DeviceEntry &entry, device::Schema schema, device::Values values, std::uint64_t sequence);
@@ -603,7 +608,9 @@ public:
   Answer calibration_load(DeviceEntry &entry, nlohmann::json const &params) RFBENCH_REQUIRES(mutex);
   Answer calibration_start(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, Vna const &vna, std::string const &method,
                            nlohmann::json const &params) RFBENCH_REQUIRES(mutex);
-  std::shared_ptr<Job> new_job(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry) RFBENCH_REQUIRES(mutex);
+  std::shared_ptr<Job> new_job(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, JobKind what,
+                               std::shared_ptr<DeviceEntry> const &other = nullptr) RFBENCH_REQUIRES(mutex);
+  void prune_jobs() RFBENCH_REQUIRES(mutex);
   Answer calibration_manual(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, Vna const &vna, std::string const &method,
                             nlohmann::json const &params) RFBENCH_REQUIRES(mutex);
   Answer manual_start(DeviceEntry &entry, Vna const &vna, nlohmann::json const &params) RFBENCH_REQUIRES(mutex);
@@ -619,10 +626,21 @@ public:
   static void label_calibration(DeviceEntry &entry, device::Values &values, bool announce = false);
   void publish_calibration(DeviceEntry &entry) RFBENCH_REQUIRES(mutex);
   [[nodiscard]] static std::shared_ptr<device::Frame const> calibrate_frame(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &raw);
+  // device_events.cpp: the job that runs collects the raw frame
+  static void offer_to_job(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &raw);
+  [[nodiscard]] static nlohmann::json schema_event(DeviceEntry const &entry);
   void stop_jobs();
 
-  class Sequence; // the thread of one VNA calibration or port detection
   class JobCalls; // the calls a job's thread makes on a device and waits for
+
+  // calibration_sequence.cpp: the threads of a calibration with a module and of a manual calibration's step
+  class VnaSweeps;
+  class EcalSequence;
+  class ManualStepSequence;
+  void start_ecal(std::shared_ptr<Job> const &run, std::shared_ptr<DeviceEntry> const &entry, std::shared_ptr<DeviceEntry> const &module,
+                  Vna const &vna, Ecal const &ecal, ModuleRequest request) RFBENCH_REQUIRES(mutex);
+  void start_manual_step(std::shared_ptr<Job> const &run, std::shared_ptr<DeviceEntry> const &entry, Vna const &vna, std::string step)
+      RFBENCH_REQUIRES(mutex);
 
   // level_calibration.cpp, level_sequence.cpp
   void do_level(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &method,

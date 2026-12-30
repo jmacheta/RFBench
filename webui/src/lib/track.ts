@@ -1,6 +1,5 @@
 import { measureOfFrame, type MarkerSetting } from "./measure";
-import { levelsOfChannel } from "./menu";
-import { axisValues } from "./plot";
+import { axisValues, levelsOfChannel } from "./plot";
 import type { DecodedFrame } from "./protocol";
 
 const above_noise = 15; // dB over the median; the highest point of plain noise stands about 10 dB over it

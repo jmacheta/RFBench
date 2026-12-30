@@ -6,9 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
-#include <optional>
-#include <string_view>
-#include <tuple>
+#include <utility>
 #include <vector>
 
 namespace rfbench::plugins::sim {
@@ -32,47 +30,47 @@ double nearest_on_log_scale(double wanted, std::vector<double> const &allowed) {
   return best;
 }
 
-/**
- * An edge outside the range is clamped first. An edge that would invert the window wins and the other collapses onto it:
- * the smallest span is 0.
- */
-WindowPlan plan_window(Values const &changes, double current_start, double current_stop) {
-  WindowPlan plan{.start = current_start, .stop = current_stop};
-  for(auto const &[id, value] : changes) {
-    auto wanted = as_number(value);
-    if(wanted.has_value() && !std::isfinite(*wanted)) {
-      wanted.reset(); // the write rejects the entry, so it moves nothing
-    }
-    if(id == "sweep.span" && wanted.has_value() && *wanted < 0) {
-      plan.rejected = true; // the write inverts without a written edge entry
-      continue;
-    }
-    if(!is_window_id(id) || !wanted.has_value()) {
-      continue;
-    }
-    if(id == "sweep.start") {
-      plan.start = std::clamp(*wanted, 0.0, max_frequency_hz);
-    } else if(id == "sweep.stop") {
-      plan.stop = std::clamp(*wanted, 0.0, max_frequency_hz);
-    } else if(id == "sweep.center") {
-      std::tie(plan.start, plan.stop) = window_around(*wanted, plan.stop - plan.start, 0.0, max_frequency_hz);
-    } else { // the span keeps the current center
-      double const middle = (plan.start + plan.stop) / 2;
-      plan.start = std::clamp(middle - (*wanted / 2), 0.0, max_frequency_hz);
-      plan.stop = std::clamp(middle + (*wanted / 2), 0.0, max_frequency_hz);
-    }
-    if(plan.start > plan.stop) { // only an edge entry can invert the window
-      if(id == "sweep.start") {
-        plan.stop = plan.start;
-      } else {
-        plan.start = plan.stop;
-      }
-      plan.coerced = true;
-    } else if(id == "sweep.start" || id == "sweep.stop") {
-      plan.coerced = false; // a later edge entry that lands as written ends the collapse
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the edges of one window
+void settle_window(std::vector<WriteResult> &results, double &start_hz, double &stop_hz) {
+  constexpr double rounding_hz = 1e-3; // of a center or a span made from two edges
+  std::vector<std::pair<Id, double>> asked;
+  for(WriteResult const &entry : results) {
+    if(is_window_id(entry.id) && entry.outcome != Outcome::rejected) {
+      asked.emplace_back(entry.id, as_number(entry.value).value_or(0));
     }
   }
-  return plan;
+  WindowPlan const plan = plan_window(asked, start_hz, stop_hz, WindowLimits{.low_hz = 0, .high_hz = max_frequency_hz});
+  if(!plan.rejected) {
+    start_hz = plan.start_hz;
+    stop_hz = plan.stop_hz;
+  }
+  auto const held = [&](Id const &id) {
+    if(id == "sweep.start") {
+      return start_hz;
+    }
+    if(id == "sweep.stop") {
+      return stop_hz;
+    }
+    return id == "sweep.center" ? (start_hz + stop_hz) / 2 : stop_hz - start_hz;
+  };
+  auto wanted = asked.cbegin();
+  for(WriteResult &result : results) {
+    if(!is_window_id(result.id) || result.outcome == Outcome::rejected) {
+      continue;
+    }
+    double const now = held(result.id);
+    result.value = Value{now};
+    if(plan.rejected) {
+      result.outcome = Outcome::rejected;
+      result.message = "the window must end above its start";
+    } else if(plan.collapsed) {
+      result.outcome = Outcome::coerced;
+      result.message = "the window collapsed onto the written edge";
+    } else {
+      result.outcome = std::abs(now - wanted->second) < rounding_hz ? Outcome::applied : Outcome::coerced;
+    }
+    ++wanted;
+  }
 }
 
 } // namespace rfbench::plugins::sim

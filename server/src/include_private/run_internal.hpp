@@ -29,7 +29,8 @@ inline measure::LevelUnit level_unit(std::string_view unit) {
 }
 
 // One device's run and its result. The manager mutex guards what changes while its thread runs.
-struct MeasurementRun : measure::RunResult {
+struct MeasurementRun {
+  measure::RunResult result;
   // Of run.start.
   nlohmann::json profile_json;
   nlohmann::json inputs_json;

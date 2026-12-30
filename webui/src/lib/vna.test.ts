@@ -1,34 +1,8 @@
+import { magnitudeDb, roundedRange } from "./plot";
 import { describe, expect, it } from "vitest";
 import type { TimeDomainReadout, ChannelArrays } from "./measure";
 import type { SchemaJson } from "./panel";
-import {
-  all_channels,
-  markersOnChannel,
-  buildLines,
-  curveNotice,
-  memoryLines,
-  delayRange,
-  isTransmission,
-  type Format,
-  gammaOf,
-  impedance,
-  impedanceText,
-  isSParameterStream,
-  magnitudeDb,
-  nearestPoint,
-  phaseDeg,
-  reactanceCircle,
-  resistanceCircle,
-  returnLossDb,
-  roundedRange,
-  sParameterChannels,
-  shownChannels,
-  timeAxis,
-  timeBoxRule,
-  timeResponse,
-  viewFits,
-  vswr,
-} from "./vna";
+import { all_channels, markersOnChannel, buildLines, curveNotice, memoryLines, delayRange, isTransmission, type Format, gammaOf, impedance, impedanceText, isSParameterStream, nearestPoint, phaseDeg, reactanceCircle, resistanceCircle, returnLossDb, sParameterChannels, shownChannels, timeAxis, timeBoxRule, timeResponse, viewFits, vswr } from "./vna";
 
 const vna: SchemaJson = {
   parameters: [

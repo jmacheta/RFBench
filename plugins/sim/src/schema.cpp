@@ -145,9 +145,9 @@ Schema SimDevice::schema_for(Mode mode) const {
     unit_power.shapes_data = true; // a write of it moves the settings sequence and drops a pending sweep
     unit_power.choices = {option("dBm"), option("dBµV"), option("dBmV"), option("V"), option("W")};
     add(unit_power);
-    Parameter ref_level = grouped("ref_level", "Reference level", Type::real, unit, "spectrum");
+    Parameter ref_level = grouped("ref_level", "Reference level", Type::real, settings.unit, "spectrum");
     ref_level.description = "Top of the display's level axis; the plugin holds it, it shapes no data.";
-    ref_level.ranges = {{from_dbm(min_ref_level_dbm, unit), from_dbm(max_ref_level_dbm, unit), 0}};
+    ref_level.ranges = {{from_dbm(min_ref_level_dbm, settings.unit), from_dbm(max_ref_level_dbm, settings.unit), 0}};
     ref_level.tag = "spectrum.ref_level";
     add(ref_level);
     Parameter display_range = grouped("display.range", "Display range", Type::real, "dB", "spectrum");
@@ -177,7 +177,7 @@ Schema SimDevice::schema_for(Mode mode) const {
     spectrum.label = "Spectrum";
     spectrum.kind = StreamKind::trace;
     spectrum.group = "spectrum";
-    spectrum.channels = this->trace2 ? std::vector<Id>{"trace[1]", "trace[2]"} : std::vector<Id>{"trace[1]"};
+    spectrum.channels = settings.trace2 ? std::vector<Id>{"trace[1]", "trace[2]"} : std::vector<Id>{"trace[1]"};
     schema.streams.push_back(spectrum);
   } else if(mode == Mode::generator) {
     for(auto const &[id, label, parameter_unit, tag] : {std::tuple{"generator.frequency", "Frequency", "Hz", "generator.frequency"},

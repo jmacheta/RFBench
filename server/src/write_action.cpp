@@ -19,16 +19,6 @@
 namespace rfbench::server {
 namespace {
 
-// One argument of one action of a schema, or null.
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the action comes before its argument, as in the request
-device::Parameter const *find_argument(device::Schema const &schema, std::string const &action, std::string const &id) {
-  auto const held = std::ranges::find_if(schema.actions, [&](device::Action const &one) { return one.id == action; });
-  if(held == schema.actions.end()) {
-    return nullptr;
-  }
-  return device::find_parameter(held->arguments, id);
-}
-
 // None when it names no list, which reads every value.
 std::expected<std::vector<device::Id>, Refusal> ids_of(nlohmann::json const &params) {
   std::vector<device::Id> ids;
@@ -117,9 +107,10 @@ nlohmann::json write_results(std::vector<WriteSlot> const &slots, std::vector<de
 
 // By the action's declared types; an argument it does not declare converts by its JSON type.
 std::expected<device::Values, device::Error> parse_arguments(device::Schema const &schema, std::string const &action, nlohmann::json const &asked) {
+  auto const held = std::ranges::find(schema.actions, action, &device::Action::id);
   device::Values arguments;
   for(auto const &[argument, value] : asked.items()) {
-    device::Parameter const *const parameter = find_argument(schema, action, argument);
+    device::Parameter const *const parameter = held == schema.actions.end() ? nullptr : device::find_parameter(held->arguments, argument);
     auto converted = parameter != nullptr ? device::value_from_json(value, parameter->type) : device::value_from_json(value);
     if(!converted) {
       return std::unexpected(converted.error());
@@ -173,23 +164,22 @@ void DeviceManager::Impl::answer_read(DeviceEntry &entry, std::weak_ptr<Client> 
     reply_error(who, id, std::string{device::enum_name(result.error().code)}, result.error().message, result.error().id, log);
     return;
   }
-  nlohmann::json differing = nlohmann::json::object();
   {
     device::Lock const lock{mutex};
     // After labelling: the plugin's raw calibration.active is no news.
     device::Values const before = entry.cache.values;
-    merge_values(entry.cache, *result, entry.cache.settings_sequence);
+    merge_values(entry.cache, *result);
     label_calibration(entry, *result);
     check_manual(entry);
+    device::Values differing;
     for(auto const &[vid, value] : *result) {
       auto const held = std::ranges::find_if(before, [&](auto const &item) { return item.first == vid; });
       if(held == before.end() || !device::same_value(held->second, value)) {
-        differing[vid] = device::to_json(value);
+        differing.emplace_back(vid, value);
       }
     }
     if(!differing.empty()) {
-      push_to_watchers(entry, event("device.values",
-                                    {{"device", entry.id}, {"values", std::move(differing)}, {"settings_sequence", entry.cache.settings_sequence}}));
+      push_to_watchers(entry, values_event(entry, differing, entry.cache.settings_sequence));
     }
   }
   reply(who, id, nlohmann::json{{"values", device::to_json(*result)}}, log);

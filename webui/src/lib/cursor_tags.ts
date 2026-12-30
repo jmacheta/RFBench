@@ -1,6 +1,6 @@
+import { drawingPicture, pixelRatio } from "./picture_mode";
 import type uPlot from "uplot";
 
-import { drawingPicture, pixelRatio } from "./plot";
 
 export interface CursorTexts {
   x: string;

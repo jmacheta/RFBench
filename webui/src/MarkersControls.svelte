@@ -5,11 +5,11 @@
   import { measureOfFrame, windowCentre, type MarkerKind, type MarkerSetting, type MeasureHeader } from "./lib/measure";
   import { deltaMarker } from "./lib/menu";
   import { markerTraceNo, memoryName, setMarkerTrace, traceName } from "./lib/traces";
-  import { numberText, formatParts, formatSI, parseQuantity } from "./lib/format";
+  import { numberText, formatParts, formatSI, parseQuantity, errorMessage } from "./lib/format";
   import { applies, dataKind } from "./lib/data_kind";
   import { measureOf } from "./lib/measure.svelte";
   import { markerActions as actionsOf, markerArguments, traceStreams, writableParameter } from "./lib/rendered";
-  import { actionModel, type JsonValue, type SchemaAction, type SchemaParameter } from "./lib/panel";
+  import { actionModel, type SchemaAction, type SchemaParameter } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
 
   let { session }: { session: DeviceSession } = $props();
@@ -65,7 +65,7 @@
     try {
       await session.write(parameter.id, value);
     } catch (reason) {
-      writeError = reason instanceof Error ? reason.message : String(reason);
+      writeError = errorMessage(reason);
     }
   }
 

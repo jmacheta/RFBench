@@ -124,129 +124,17 @@ std::filesystem::path saved_path(std::string const &serial);
 std::vector<Complex> channel_of(device::Frame const &frame, unsigned receiving, unsigned driven);
 std::vector<double> frequencies_of(device::Frame const &frame, std::size_t points);
 
-struct Request {
+// Of a calibration or port detection with a calibration module.
+struct ModuleRequest {
   bool detect_only = false;
   std::vector<std::optional<unsigned>> ports; // per VNA port: the module's port, nothing for an unused or automatic one
   std::vector<bool> automatic;
   std::optional<std::string> set;
   std::optional<double> stimulus_dbm; // of the detection; the device's maximum without
   bool allow_unstable = false;
-  std::shared_ptr<ManualCalibration> session; // of a manual calibration's step, without a module
-  std::string step;                           // the step to measure
 };
 
 using Frame = std::shared_ptr<device::Frame const>;
-
-class DeviceManager::Impl::Sequence : private DeviceManager::Impl::JobCalls {
-public:
-  Sequence(DeviceManager::Impl &manager, std::shared_ptr<Job> run, Entry vna_entry, Entry ecal_entry, Vna vna, Ecal ecal, Request request)
-      : JobCalls(manager, std::move(run)), vna_entry(std::move(vna_entry)), ecal_entry(std::move(ecal_entry)), vna(std::move(vna)),
-        ecal(std::move(ecal)), request(std::move(request)) {}
-
-  void operator()();
-
-private:
-  // A through names its lower port only, the other follows.
-  Result<void> switch_ports(std::map<unsigned, std::string> const &standards) {
-    Values changes;
-    for(auto const &[port, standard] : standards) {
-      RFBENCH_ASSERT(port >= 1 && port <= ecal.ports.size());
-      changes.emplace_back(ecal.ports[port - 1], Value{standard});
-    }
-    return write(ecal_entry, std::move(changes));
-  }
-
-  // The temperature, then the progress event of the step that starts.
-  Result<void> step(std::string const &note) {
-    if(ecal.stable.has_value() && !request.allow_unstable) {
-      auto const values = read(ecal_entry, {*ecal.stable});
-      if(!values) {
-        return std::unexpected(values.error());
-      }
-      Value const *const stable = device::find_value(*values, *ecal.stable);
-      auto const *const held = stable == nullptr ? nullptr : std::get_if<bool>(stable);
-      if(held == nullptr || !*held) {
-        return failed(Code::busy, "the calibration module's temperature is not stable");
-      }
-    }
-    device::Lock const lock{manager.mutex};
-    if(auto const client = manager.clients.find(run->client); client != manager.clients.end()) {
-      client->second->queue->push_text(
-          event("operation.progress",
-                {{"operation", run->operation}, {"fraction", static_cast<double>(steps_done) / static_cast<double>(steps)}, {"note", note}}));
-    }
-    ++steps_done;
-    return {};
-  }
-
-  // A sweep that was under way is discarded and armed again.
-  Result<Frame> sweep() {
-    auto const settings = read(vna_entry, {vna.points.id, vna.bandwidth.id});
-    if(!settings) {
-      return std::unexpected(settings.error());
-    }
-    // The read's round trip also covers the way a relayed frame takes.
-    auto const answered = std::chrono::steady_clock::now();
-    double const points = number_in(*settings, vna.points.id).value_or(0);
-    double const bandwidth = std::max(number_in(*settings, vna.bandwidth.id).value_or(1), 1.0);
-    auto const limit =
-        call_timeout + std::chrono::duration_cast<std::chrono::seconds>(std::chrono::duration<double>(8 * points * average / bandwidth));
-    auto const deadline = std::chrono::steady_clock::now() + limit;
-    for(;;) {
-      {
-        device::Lock const lock{run->mutex};
-        run->frame.reset();
-      }
-      auto const armed =
-          call<Values>(vna_entry, false, [&](device::DeviceRunner &runner, auto done) { runner.run(vna.single_sweep, {}, std::move(done)); });
-      if(!armed) {
-        return std::unexpected(armed.error());
-      }
-      device::Lock lock{run->mutex};
-      if(!run->changed.wait_until(lock, deadline,
-                                  [&]() RFBENCH_REQUIRES(run->mutex) { return run->frame != nullptr || stopped_locked().has_value(); })) {
-        return failed(Code::timeout, "the VNA delivered no sweep");
-      }
-      if(auto error = stopped_locked(); error.has_value()) {
-        return std::unexpected(std::move(*error));
-      }
-      Frame frame = std::exchange(run->frame, nullptr);
-      // The frame's times may be another machine's clock, so only their difference counts.
-      auto const lasted = std::max(frame->time - frame->time_start, std::chrono::system_clock::duration::zero());
-      if(run->arrived - lasted < answered) {
-        continue;
-      }
-      if(!frame->complete) {
-        return failed(Code::device_error, "the VNA's sweep is incomplete");
-      }
-      return frame;
-    }
-  }
-
-  Result<void> detect();
-  Result<nlohmann::json> measure_step();
-  Result<measure::Coefficient> coefficient(std::string const &name, std::size_t width);
-  Result<void> read_coefficients(measure::CalibrationInput &input);
-  Result<Frame> take(std::string const &note, std::map<unsigned, std::string> const &standards, measure::CalibrationInput const &input);
-  Result<void> measure_reflections(measure::CalibrationInput &input);
-  Result<void> measure_throughs(measure::CalibrationInput &input);
-  Result<measure::CalibrationInput> measure_standards();
-  Result<nlohmann::json> calibrate();
-  [[nodiscard]] std::string restore();
-
-  Entry vna_entry;
-  Entry ecal_entry;
-  Vna vna;
-  Ecal ecal;
-  Request request;
-
-  Values before;         // the VNA's settings to put back
-  double average = 1;    // sweeps per frame
-  bool switched = false; // the module's standards were touched
-  std::size_t steps = 1;
-  std::size_t steps_done = 0;
-  nlohmann::json deviations = nlohmann::json::object();
-};
 
 } // namespace rfbench::server
 

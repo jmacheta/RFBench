@@ -3,10 +3,10 @@
   import { getContext, onMount } from "svelte";
   import uPlot from "uplot";
   import { axisSetting, holdRange, withAxis, type Range } from "./lib/axis";
-  import { axisValues, channelValues, frameToPlotData, isStale, levelAxis, plotProvenance, stableLevelAxis, defaultLevelAxis, type PlotData, type PlotMarker, type PlotPoint, type PlotSeries, type PlotUnit, frameStep, tablePoints } from "./lib/plot";
+  import { axisValues, channelValues, frameToPlotData, isStale, levelAxis, plotProvenance, stableLevelAxis, defaultLevelAxis, type PlotData, type PlotMarker, type PlotPoint, type PlotSeries, type PlotUnit, frameStep, tablePoints, levelsOfChannel } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
   import { cornerRows, plotLevel, plotX, readoutChannelIndex } from "./lib/readout";
-  import { measureOfFrame, type LimitCorner, type LimitSetting, type MarkerSetting, type Readout } from "./lib/measure";
+  import { measureOfFrame, type LimitSetting, type MarkerSetting, type Readout } from "./lib/measure";
   import { failingOf, limitPieces, sampleLimitLine, worstLimits } from "./lib/limits";
   import { placeMarker } from "./lib/markers";
   import { artOf, headlineOf, measurementOf, type MeasurementArt } from "./lib/measurement";
@@ -14,7 +14,7 @@
   import { measureOf } from "./lib/measure.svelte";
   import type { KeyAction } from "./lib/keys";
   import { applies, dataKind } from "./lib/data_kind";
-  import { levelsOfChannel, type Levels, type MenuItem } from "./lib/menu";
+  import { type Levels, type MenuItem } from "./lib/menu";
   import PlotMenu from "./PlotMenu.svelte";
   import TracePlot from "./TracePlot.svelte";
   import { plannedRun, resultFrame, resultRange, runArt, runPoints, runSpan, underWay } from "./lib/run";
@@ -52,7 +52,7 @@
 
   let frame = $state<DecodedFrame | null>(null);
   // A stream's run, on its result stream alone.
-  const run = $derived(isRunStream(schema, stream.id) ? (session.runStatus ?? (session.runPlan === null ? null : plannedRun(session.runPlan, session.runFields?.steps))) : null);
+  const run = $derived(isRunStream(schema, stream.id) ? (session.runs.status ?? (session.runs.plan === null ? null : plannedRun(session.runs.plan, session.runs.fields?.steps))) : null);
   // Before the first sweep of a run the last frame is the run's before.
   const shown = $derived(run === null ? frame : resultFrame(run.unit === "" ? null : frame, run, session.deviceId, stream.id, stream.channels?.[0] ?? "trace[1]"));
   const frameXUnit = $derived(shown?.header.x.unit ?? "");
@@ -415,7 +415,7 @@
         return { row, on: all.find((trace) => trace.index === index)?.name ?? "" };
       }),
       facts: [],
-      run: session.runStatus !== null ? run : null,
+      run: session.runs.status !== null ? run : null,
     };
   }
 

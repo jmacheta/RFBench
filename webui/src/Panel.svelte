@@ -5,7 +5,7 @@
   import { inForce } from "./lib/rendered";
   import { isFault } from "./lib/rail";
   import { statusOf } from "./lib/summary";
-  import { buildPanel, type ActionModel, type JsonValue, type ParameterModel, type SchemaJson, type SectionModel } from "./lib/panel";
+  import { panelModels, type ActionModel, type JsonValue, type SchemaJson } from "./lib/panel";
   import { loadMore, saveMore } from "./lib/panel_prefs";
   import type { ProtocolClient } from "./lib/protocol";
 
@@ -33,32 +33,10 @@
     onWrite?: (label: string) => (refused?: string) => void;
   } = $props();
 
-  const model = $derived(schema === null ? null : buildPanel(schema));
-
   const chipList = $derived(schema === null ? [] : chips(schema));
   const open = $derived(openGroup === null ? null : (chipList.find((chip) => chip.id === openGroup) ?? null));
 
-  const models = $derived.by(() => {
-    const parameters = new Map<string, ParameterModel>();
-    const actions = new Map<string, ActionModel>();
-    const collect = (section: SectionModel): void => {
-      for (const parameter of section.parameters) {
-        parameters.set(parameter.id, parameter);
-      }
-      for (const action of section.actions) {
-        actions.set(action.id, action);
-      }
-      for (const child of section.children) {
-        collect(child);
-      }
-    };
-    if (model !== null) {
-      for (const section of model.sections) {
-        collect(section);
-      }
-    }
-    return { parameters, actions };
-  });
+  const models = $derived(panelModels(schema ?? {}));
 
   const frequency = $derived.by(() => {
     const tuned = (schema?.parameters ?? []).find((parameter) => parameter.tag === "receiver.frequency");

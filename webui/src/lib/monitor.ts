@@ -1,7 +1,7 @@
 /** What the panel and the CSV show of `monitor.status`. */
 
 import {fileStamp} from "./export";
-import {formatSI, levelNumber, numberText} from "./format";
+import { formatSI, levelNumber, numberText, clockText, csvCell, safePart } from "./format";
 
 export interface MonitorEvent {
   id: number;
@@ -67,7 +67,7 @@ export function rows(events: MonitorEvent[], unit: string): Row[] {
         const frequency = event.x === undefined ? null : formatSI(event.x, "Hz", 6);
         return {
           id : event.id,
-          time : new Date(event.start).toLocaleTimeString([], {hour12 : false}),
+          time : clockText(event.start),
           duration : length === null ? "" : durationText(length),
           note : event.note ?? "",
           frequency : frequency === null ? "" : `${frequency.mantissa} ${frequency.unit}`,
@@ -80,13 +80,13 @@ export function rows(events: MonitorEvent[], unit: string): Row[] {
       .reverse();
 }
 
-export interface Bar {
+interface Bar {
   from: number; // 0..1 of the axis
   to: number;
   tone: Tone;
 }
 
-export interface Mark {
+interface Mark {
   id: number;
   at: number; // 0..1
 }
@@ -116,18 +116,16 @@ export function timeline(status: MonitorStatus): {bars: Bar[]; marks : Mark[]} {
   return {bars, marks};
 }
 
-const quoted = (text: string): string => (/[",\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text);
-
 /** Times in UTC. */
 export function monitorCsv(events: MonitorEvent[], unit: string): string {
   const header = [ "start_utc", "end_utc", "duration_s", "frequency_Hz", `level_${unit}`, `limit_${unit}`, "margin_dB", "sweeps_over", "note" ];
   const lines = events.map(
       (event) => [event.start, event.end ?? "", seconds(event)?.toFixed(3) ?? "", event.x ?? "", event.level ?? "", event.limit ?? "",
                   event.margin?.toFixed(2) ?? "", event.count ?? "", event.note ?? ""]
-                     .map((value) => quoted(String(value)))
+                     .map((value) => csvCell(String(value)))
                      .join(","),
   );
-  return [ header.map(quoted).join(","), ...lines, "" ].join("\n");
+  return [ header.map(csvCell).join(","), ...lines, "" ].join("\n");
 }
 
-export const monitorCsvName = (device: string, time: string): string => `${device.replace(/[^A-Za-z0-9._-]+/g, "_")}_monitor_${fileStamp(time)}.csv`;
+export const monitorCsvName = (device: string, time: string): string => `${safePart(device)}_monitor_${fileStamp(time)}.csv`;

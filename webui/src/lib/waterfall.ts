@@ -1,28 +1,8 @@
-import { levelText, readoutText } from "./format";
+import { clockText, levelText, readoutText } from "./format";
 
-/** CSS pixels; shared with the trace view, so a waterfall tile above or below one lines up with its plot area. */
-export const plot_axis_size = 50;
-export const plot_label_size = 30;
-export const plot_padding_right = 24;
-
-export const waterfall_rows = 300;
+const waterfall_rows = 300;
 
 export const palette_size = 256;
-
-/** Turbo as packed pixels: alpha 255, then blue, green, red from the top byte, so a little-endian Uint32Array reads as RGBA. */
-export const palette: Uint32Array = (() => {
-  const colors = new Uint32Array(palette_size);
-  for (let index = 0; index < palette_size; ++index) {
-    const x = index / (palette_size - 1);
-    // Turbo, Copyright 2019 Google LLC, Apache-2.0: Anton Mikhailov, polynomial by Ruofei Du
-    const red = 0.13572138 + x * (4.6153926 + x * (-42.66032258 + x * (132.13108234 + x * (-152.94239396 + x * 59.28637943))));
-    const green = 0.09140261 + x * (2.19418839 + x * (4.84296658 + x * (-14.18503333 + x * (4.27729857 + x * 2.82956604))));
-    const blue = 0.1066733 + x * (12.64194608 + x * (-60.58204836 + x * (110.36276771 + x * (-89.90310912 + x * 27.34824973))));
-    const byte = (value: number): number => Math.max(0, Math.min(255, Math.round(value * 255)));
-    colors[index] = (0xff000000 | (byte(blue) << 16) | (byte(green) << 8) | byte(red)) >>> 0;
-  }
-  return colors;
-})();
 
 /** `rgb` takes 0 … 1 and gives 0 … 1. */
 function makePalette(rgb: (x: number) => [number, number, number]): Uint32Array {
@@ -33,6 +13,16 @@ function makePalette(rgb: (x: number) => [number, number, number]): Uint32Array 
   }
   return colors;
 }
+
+/** Turbo as packed pixels: alpha 255, then blue, green, red from the top byte, so a little-endian Uint32Array reads as RGBA. */
+export const palette: Uint32Array = makePalette((x) => [
+  // Turbo, Copyright 2019 Google LLC, Apache-2.0: Anton Mikhailov, polynomial by Ruofei Du
+  0.13572138 + x * (4.6153926 + x * (-42.66032258 + x * (132.13108234 + x * (-152.94239396 + x * 59.28637943)))),
+  0.09140261 + x * (2.19418839 + x * (4.84296658 + x * (-14.18503333 + x * (4.27729857 + x * 2.82956604)))),
+  0.1066733 + x * (12.64194608 + x * (-60.58204836 + x * (110.36276771 + x * (-89.90310912 + x * 27.34824973)))),
+]);
+
+export const pixelCss = (color: number): string => `rgb(${color & 255} ${(color >> 8) & 255} ${(color >> 16) & 255})`;
 
 /** The first is the default. */
 export const palettes: Record<string, Uint32Array> = {
@@ -46,13 +36,10 @@ export const palette_labels: Record<string, string> = { turbo: "Turbo", gray: "G
 /** An unknown id gives the default. */
 export function paletteCss(name: string): string {
   const colors = palettes[name] ?? palette;
-  return `linear-gradient(to right, ${Array.from({ length: 16 }, (_, step) => {
-    const color = colors[Math.round((step * (palette_size - 1)) / 15)];
-    return `rgb(${color & 255} ${(color >> 8) & 255} ${(color >> 16) & 255})`;
-  }).join(", ")})`;
+  return `linear-gradient(to right, ${Array.from({ length: 16 }, (_, step) => pixelCss(colors[Math.round((step * (palette_size - 1)) / 15)])).join(", ")})`;
 }
 
-export interface WaterfallSettings {
+interface WaterfallSettings {
   follow: boolean; // colour scale from the level axis; floor and ceiling apply when false
   floor: number;
   ceiling: number;
@@ -192,16 +179,10 @@ export function cursorFrequency(col: number, width: number, count: number, x: Ar
   return x[best];
 }
 
-/** `12:03:44`, or "" when the text is no valid date */
-export function rowClock(time: string): string {
-  const date = new Date(time);
-  return Number.isNaN(date.getTime()) ? "" : date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
-}
-
 /** A row without a valid time leaves its part out. */
 export function cursorText(channel: string, freq: number, xUnit: string, step: number, time: string, level: number, unit: string): string {
   const parts = [channel, readoutText(freq, xUnit, step)];
-  const clock = rowClock(time);
+  const clock = clockText(time);
   if (clock !== "") {
     parts.push(clock);
   }

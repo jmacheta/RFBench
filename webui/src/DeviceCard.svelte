@@ -92,7 +92,7 @@
   // A result stream holds nothing before a run is chosen.
   const streams = $derived(
     streamsWithData(session.schema, (source) => (measure.of(`${source}.time`).iq_view?.demod ?? "off") !== "off").filter(
-      (candidate) => session.runStatus !== null || !isRunStream(session.schema, candidate.id),
+      (candidate) => session.runs.status !== null || !isRunStream(session.schema, candidate.id),
     ),
   );
   const stream = $derived(streams.some((candidate) => candidate.id === measure.chosen) ? measure.chosen : (streams[0]?.id ?? ""));
@@ -133,8 +133,8 @@
       const offset = chip.id === "amplitude" && takesOffset ? (measure.of(stream).level_offset ?? 0) : 0;
       return [...(offset === 0 ? [] : [`offset ${numberText(offset)} dB`]), ...fft, ...chipSummary(session.shown!.schema, session.shown!.values, chip)];
     }
-    if (chip.id === "standards" && session.runPlan !== null) {
-      return [plannedRun(session.runPlan, session.runFields?.steps).title];
+    if (chip.id === "standards" && session.runs.plan !== null) {
+      return [plannedRun(session.runs.plan, session.runs.fields?.steps).title];
     }
     const settings = measure.of(stream);
     return chip.id === "traces" ? traceSummary(settings, measure.hidden[stream] ?? [], measure.channels(stream), session.schema?.streams?.find((entry) => entry.id === stream)) : chip.id === "markers" ? markerSummary(settings) : measureSummary(measure.methods, settings, chip.id === "standards" ? "standards" : "measure");

@@ -28,15 +28,15 @@ nlohmann::json optional_json(std::optional<double> value) { return value ? nlohm
 nlohmann::json optional_json(std::optional<bool> value) { return value ? nlohmann::json(*value) : nlohmann::json{}; }
 
 nlohmann::json step_json(MeasurementRun const &run, std::size_t index, measure::LevelUnit const &unit) {
-  RunStep const &step = run.steps[index];
-  auto const &about = run.profile.steps[index];
+  RunStep const &step = run.result.steps[index];
+  auto const &about = run.result.profile.steps[index];
   nlohmann::json windows = nlohmann::json::array();
   std::vector<measure::Interval> spans;
   for(RunWindow const &window : step.windows) {
     spans.push_back(window.span);
     windows.push_back({{"start", window.span.from}, {"stop", window.span.to}});
   }
-  auto const [worst, passed] = run.step_verdict(index);
+  auto const [worst, passed] = run.result.step_verdict(index);
   nlohmann::json out{{"id", about.id},
                      {"name", measure::step_name(about, spans)},
                      {"windows", std::move(windows)},
@@ -60,12 +60,12 @@ nlohmann::json step_json(MeasurementRun const &run, std::size_t index, measure::
 // The limit lines over each sweep step's windows, in the stream's unit.
 nlohmann::json limits_json(MeasurementRun const &run, measure::LevelUnit const &unit) {
   nlohmann::json out = nlohmann::json::array();
-  for(measure::LimitPiece const &piece : run.limit_pieces()) {
+  for(measure::LimitPiece const &piece : run.result.limit_pieces()) {
     out.push_back({{"from", piece.from},
                    {"to", piece.to},
                    {"y", unit.value(piece.y)},
                    {"y2", unit.value(piece.y2)},
-                   {"step", run.profile.steps[piece.step].id},
+                   {"step", run.result.profile.steps[piece.step].id},
                    {"margin", optional_json(piece.margin)},
                    {"state", piece.state ? nlohmann::json(std::string{measure::line_state_name(*piece.state)}) : nlohmann::json{}}});
   }
@@ -75,24 +75,24 @@ nlohmann::json limits_json(MeasurementRun const &run, measure::LevelUnit const &
 nlohmann::json run_json(MeasurementRun const &run) {
   auto const unit = level_unit(run.unit);
   nlohmann::json steps = nlohmann::json::array();
-  for(std::size_t index = 0; index < run.steps.size(); ++index) {
+  for(std::size_t index = 0; index < run.result.steps.size(); ++index) {
     steps.push_back(step_json(run, index, unit));
   }
   nlohmann::json emissions = nlohmann::json::array();
-  for(RunEmission const &one : run.emissions) {
+  for(RunEmission const &one : run.result.emissions) {
     emissions.push_back({{"id", one.id},
                          {"x", one.found.x},
                          {"level", unit.value(one.found.level)},
                          {"limit", unit.value(one.found.limit)},
                          {"margin", one.found.margin},
-                         {"step", run.profile.steps[one.step].id},
+                         {"step", run.result.profile.steps[one.step].id},
                          {"stage", one.final ? "final" : "prescan"},
                          {"harmonic", one.harmonic}});
   }
-  auto const verdict = run.verdict();
+  auto const verdict = run.result.verdict();
   return {{"state", run_states[static_cast<std::size_t>(run.state)]},
-          {"title", run.profile.title},
-          {"rbw", run.single ? "single" : "profile"},
+          {"title", run.result.profile.title},
+          {"rbw", run.result.single ? "single" : "profile"},
           {"profile", run.profile_json},
           {"inputs", run.inputs_json},
           {"passed", optional_json(verdict.passed)},
@@ -110,7 +110,7 @@ nlohmann::json run_json(MeasurementRun const &run) {
 /** The result trace in the stream's unit, without the header's time and sequences; nullptr while nothing was swept. */
 std::shared_ptr<device::Frame> result_frame(MeasurementRun const &run, device::Id const &channel) {
   std::vector<measure::Trace const *> traces;
-  for(RunStep const &step : run.steps) {
+  for(RunStep const &step : run.result.steps) {
     for(RunWindow const &window : step.windows) {
       traces.push_back(&window.trace);
     }
@@ -159,10 +159,10 @@ std::optional<std::string> choose_rbw(MeasurementRun &run, nlohmann::json const 
     if(*found != "profile" && *found != "single") {
       return R"(rbw is "profile" or "single")";
     }
-    run.single = *found == "single";
+    run.result.single = *found == "single";
   }
-  auto const allows = [&](std::size_t index) { return swept(index) && run.takes_single_rbw(index); };
-  if(run.single && std::ranges::none_of(iota(std::size_t{0}, run.steps.size()), allows)) {
+  auto const allows = [&](std::size_t index) { return swept(index) && run.result.takes_single_rbw(index); };
+  if(run.result.single && std::ranges::none_of(iota(std::size_t{0}, run.result.steps.size()), allows)) {
     return "no chosen step can be swept with a single RBW";
   }
   return std::nullopt;
@@ -170,22 +170,22 @@ std::optional<std::string> choose_rbw(MeasurementRun &run, nlohmann::json const 
 
 /** Why a limit in dBc would judge nothing: no chosen power step before the chosen sweeps. */
 std::optional<std::string> check_reference(MeasurementRun const &run) {
-  auto const place = run.limit_without_reference();
+  auto const place = run.result.limit_without_reference();
   return place ? std::optional{std::format("limit {}: a limit in dBc needs a power step before the sweeps", *place + 1)} : std::nullopt;
 }
 
 /** The windows of every step within the overall one and what the device sweeps. */
 void plan_windows(MeasurementRun &run, measure::Interval overall, measure::Interval reach) {
   measure::Interval const judged{.from = std::max(overall.from, reach.from), .to = std::min(overall.to, reach.to)};
-  for(std::size_t index = 0; index < run.steps.size(); ++index) {
-    auto const &about = run.profile.steps[index];
-    RunStep &step = run.steps[index];
+  for(std::size_t index = 0; index < run.result.steps.size(); ++index) {
+    auto const &about = run.result.profile.steps[index];
+    RunStep &step = run.result.steps[index];
     if(about.action == measure::StepAction::remeasure) {
       continue;
     }
     // The carrier's power is the reference wherever the overall window lies.
     measure::Interval const within = about.action == measure::StepAction::power ? reach : judged;
-    for(measure::Interval const window : measure::windows_of_step(about, run.inputs)) {
+    for(measure::Interval const window : measure::windows_of_step(about, run.result.inputs)) {
       measure::Interval const span{.from = std::max(window.from, within.from), .to = std::min(window.to, within.to)};
       if(span.to > span.from) {
         step.windows.push_back({.span = span, .trace = {}, .worst = {}});
@@ -280,21 +280,21 @@ std::expected<std::shared_ptr<MeasurementRun>, Refusal> planned_run(device::Sche
   if(!profile) {
     return refused("bad_request", profile.error());
   }
-  run->profile = std::move(*profile);
-  auto const inputs = measure::parse_inputs(run->profile, run->inputs_json);
+  run->result.profile = std::move(*profile);
+  auto const inputs = measure::parse_inputs(run->result.profile, run->inputs_json);
   if(!inputs) {
     return refused("bad_request", inputs.error());
   }
-  run->inputs = *inputs;
-  run->limits = measure::resolve_limits(run->profile, run->inputs);
-  auto const chosen = chosen_steps(params, run->profile);
+  run->result.inputs = *inputs;
+  run->result.limits = measure::resolve_limits(run->result.profile, run->result.inputs);
+  auto const chosen = chosen_steps(params, run->result.profile);
   if(!chosen) {
     return refused("bad_request", chosen.error());
   }
-  run->steps.resize(run->profile.steps.size());
-  for(std::size_t index = 0; *chosen && index < run->steps.size(); ++index) {
-    run->steps[index].chosen = (**chosen)[index];
-    run->steps[index].state = (**chosen)[index] ? StepState::waiting : StepState::off;
+  run->result.steps.resize(run->result.profile.steps.size());
+  for(std::size_t index = 0; *chosen && index < run->result.steps.size(); ++index) {
+    run->result.steps[index].chosen = (**chosen)[index];
+    run->result.steps[index].state = (**chosen)[index] ? StepState::waiting : StepState::off;
   }
   measure::Interval overall{.from = 0, .to = no_top_hz};
   for(auto const &[key, edge] : {std::pair{"start", &overall.from}, std::pair{"stop", &overall.to}}) {
@@ -309,13 +309,13 @@ std::expected<std::shared_ptr<MeasurementRun>, Refusal> planned_run(device::Sche
   RFBENCH_ASSERT(sweeper.has_value());
   auto const readable = readable_of(schema, sweeper->start, std::move(last), level);
   plan_windows(*run, overall, readable.reach);
-  if(std::ranges::none_of(run->steps, [](RunStep const &step) { return step.chosen && !step.windows.empty(); })) {
+  if(std::ranges::none_of(run->result.steps, [](RunStep const &step) { return step.chosen && !step.windows.empty(); })) {
     return refused("bad_request", "the overall window leaves nothing to measure");
   }
   if(auto why = check_reference(*run); why.has_value()) {
     return refused("bad_request", std::move(*why));
   }
-  auto const chosen_one = [&run](std::size_t index) { return run->steps[index].chosen; };
+  auto const chosen_one = [&run](std::size_t index) { return run->result.steps[index].chosen; };
   if(auto why = choose_rbw(*run, params, chosen_one); why.has_value()) {
     return refused("bad_request", std::move(*why));
   }
@@ -332,15 +332,15 @@ void plan_parts(MeasurementRun &run, device::Schema const &schema, device::Value
   auto const sweeper = Sweeper::of(schema);
   RFBENCH_ASSERT(sweeper.has_value());
   double const points = value_of("spectrum.points");
-  for(std::size_t index = 0; index < run.steps.size(); ++index) {
-    RunStep &step = run.steps[index];
+  for(std::size_t index = 0; index < run.result.steps.size(); ++index) {
+    RunStep &step = run.result.steps[index];
     step.sweeps = 0;
     for(RunWindow &window : step.windows) {
-      auto const rbw = run.written_rbw(index);
+      auto const rbw = run.result.written_rbw(index);
       window.rbw = rbw.value_or(value_of("spectrum.rbw"));
       window.parts = measure::split_sweep(window.span.to - window.span.from, window.rbw, points, sweeper->points ? &*sweeper->points : nullptr).parts;
       if(step.chosen) {
-        step.sweeps += window.parts * run.profile.steps[index].conditions.sweeps;
+        step.sweeps += window.parts * run.result.profile.steps[index].conditions.sweeps;
       }
     }
   }
@@ -349,17 +349,17 @@ void plan_parts(MeasurementRun &run, device::Schema const &schema, device::Value
 /** Of all chosen steps; null while nothing is known. */
 nlohmann::json total_seconds(MeasurementRun const &run, measure::SweepTimes const &times) {
   double out = 0;
-  for(std::size_t index = 0; index < run.steps.size(); ++index) {
-    if(!run.steps[index].chosen) {
+  for(std::size_t index = 0; index < run.result.steps.size(); ++index) {
+    if(!run.result.steps[index].chosen) {
       continue;
     }
-    auto const seconds = measure::step_seconds(run, index, times);
+    auto const seconds = measure::step_seconds(run.result, index, times);
     if(!seconds) {
       return nullptr;
     }
     out += *seconds;
-    if(run.profile.steps[index].action != measure::StepAction::remeasure) {
-      out += times.plan_seconds() * static_cast<double>(run.steps[index].windows.size());
+    if(run.result.profile.steps[index].action != measure::StepAction::remeasure) {
+      out += times.plan_seconds() * static_cast<double>(run.result.steps[index].windows.size());
     }
   }
   return out;
@@ -402,7 +402,7 @@ void DeviceManager::Impl::send_result(DeviceEntry &entry, std::optional<ClientId
   frame->settings_sequence = entry.cache.settings_sequence;
   frame->time = std::chrono::system_clock::now();
   frame->time_start = frame->time;
-  frame->provenance = {{device::Id{"run.title"}, device::Value{run.profile.title}},
+  frame->provenance = {{device::Id{"run.title"}, device::Value{run.result.profile.title}},
                        {device::Id{"run.state"}, device::Value{std::string{run_states[static_cast<std::size_t>(run.state)]}}},
                        {device::Id{"run.time"}, device::Value{device::format_iso_utc(frame->time)}}};
   entry.last_frames[frame->stream] = frame;
@@ -455,7 +455,7 @@ Answer DeviceManager::Impl::run_start(ClientId const &client, std::shared_ptr<De
   auto const held = entry->measures.find(std::pair{client, run->stream});
   run->layer = held == entry->measures.end() ? measure::Settings{} : held->second.settings();
   run->unit = unit_of(entry->cache.schema, entry->cache.values, readable.last, run->layer);
-  bool const absolute = std::ranges::any_of(run->limits, [](measure::RunLimit const &one) { return one.limit.unit != "dBc"; });
+  bool const absolute = std::ranges::any_of(run->result.limits, [](measure::RunLimit const &one) { return one.limit.unit != "dBc"; });
   if(!measure::LevelUnit::of(run->unit) && absolute) {
     return refused("bad_request", std::format("{} reads in {}, the limits need dBm", entry->id, run->unit));
   }
@@ -477,41 +477,41 @@ Answer DeviceManager::Impl::run_continue(ClientId const & /*client*/, std::share
   if(auto const stream = swept_stream(entry->cache.schema, run.stream, entry->id); !stream) {
     return std::unexpected(stream.error());
   }
-  auto const named = chosen_steps(params, run.profile);
+  auto const named = chosen_steps(params, run.result.profile);
   if(!named) {
     return refused("bad_request", named.error());
   }
   auto const again = [&](std::size_t index) {
-    if(run.steps[index].windows.empty() && run.profile.steps[index].action != measure::StepAction::remeasure) {
+    if(run.result.steps[index].windows.empty() && run.result.profile.steps[index].action != measure::StepAction::remeasure) {
       return false; // out of the device's range or the overall window
     }
-    return *named ? static_cast<bool>((**named)[index]) : run.steps[index].chosen && run.steps[index].state != StepState::measured;
+    return *named ? static_cast<bool>((**named)[index]) : run.result.steps[index].chosen && run.result.steps[index].state != StepState::measured;
   };
-  if(std::ranges::none_of(iota(std::size_t{0}, run.steps.size()), again)) {
+  if(std::ranges::none_of(iota(std::size_t{0}, run.result.steps.size()), again)) {
     return refused("bad_request", "every chosen step is measured");
   }
-  auto const kept = [&](std::size_t index) { return run.steps[index].chosen || again(index); };
+  auto const kept = [&](std::size_t index) { return run.result.steps[index].chosen || again(index); };
   if(auto why = choose_rbw(run, params, kept); why.has_value()) {
     return refused("bad_request", std::move(*why));
   }
-  for(std::size_t index = 0; index < run.steps.size(); ++index) {
+  for(std::size_t index = 0; index < run.result.steps.size(); ++index) {
     if(!again(index)) {
       continue;
     }
-    RunStep &step = run.steps[index];
+    RunStep &step = run.result.steps[index];
     step.chosen = true;
     step.reset();
-    std::erase_if(run.emissions, [index](RunEmission const &one) { return one.step == index; });
-    if(run.profile.steps[index].action == measure::StepAction::remeasure) {
-      for(RunEmission &one : run.emissions) {
+    std::erase_if(run.result.emissions, [index](RunEmission const &one) { return one.step == index; });
+    if(run.result.profile.steps[index].action == measure::StepAction::remeasure) {
+      for(RunEmission &one : run.result.emissions) {
         one.final = false;
       }
     }
   }
   // New emissions of a repeated sweep are measured again too.
-  for(std::size_t index = 0; index < run.steps.size(); ++index) {
-    if(run.profile.steps[index].action == measure::StepAction::remeasure && run.steps[index].chosen) {
-      run.steps[index].state = StepState::waiting;
+  for(std::size_t index = 0; index < run.result.steps.size(); ++index) {
+    if(run.result.profile.steps[index].action == measure::StepAction::remeasure && run.result.steps[index].chosen) {
+      run.result.steps[index].state = StepState::waiting;
     }
   }
   if(auto why = check_reference(run); why.has_value()) {
@@ -537,31 +537,31 @@ Answer DeviceManager::Impl::run_estimate(ClientId const & /*client*/, std::share
     return std::unexpected(planned.error());
   }
   MeasurementRun &run = **planned;
-  bool const asked = run.single;
+  bool const asked = run.result.single;
   auto const per_step = [&] {
     nlohmann::json out = nlohmann::json::array();
-    for(std::size_t index = 0; index < run.steps.size(); ++index) {
-      if(!run.steps[index].chosen) {
+    for(std::size_t index = 0; index < run.result.steps.size(); ++index) {
+      if(!run.result.steps[index].chosen) {
         continue;
       }
-      auto const seconds = measure::step_seconds(run, index, entry->times);
-      out.push_back({{"id", run.profile.steps[index].id}, {"sweeps", run.steps[index].sweeps}, {"seconds", optional_json(seconds)}});
+      auto const seconds = measure::step_seconds(run.result, index, entry->times);
+      out.push_back({{"id", run.result.profile.steps[index].id}, {"sweeps", run.result.steps[index].sweeps}, {"seconds", optional_json(seconds)}});
     }
     return out;
   };
-  run.single = false;
+  run.result.single = false;
   plan_parts(run, entry->cache.schema, entry->cache.values);
   auto steps = per_step();
   auto const seconds = total_seconds(run, entry->times);
   nlohmann::json single;
-  auto const allows = [&run](std::size_t index) { return run.steps[index].chosen && run.takes_single_rbw(index); };
-  if(std::ranges::any_of(iota(std::size_t{0}, run.steps.size()), allows)) {
-    run.single = true;
+  auto const allows = [&run](std::size_t index) { return run.result.steps[index].chosen && run.result.takes_single_rbw(index); };
+  if(std::ranges::any_of(iota(std::size_t{0}, run.result.steps.size()), allows)) {
+    run.result.single = true;
     plan_parts(run, entry->cache.schema, entry->cache.values);
     // Not from a guess: a sweep at so narrow an RBW has to be timed first.
     bool timed = true;
-    for(std::size_t const index : iota(std::size_t{0}, run.steps.size())) {
-      timed = timed && (!allows(index) || std::ranges::all_of(run.steps[index].windows, [&entry](RunWindow const &window) {
+    for(std::size_t const index : iota(std::size_t{0}, run.result.steps.size())) {
+      timed = timed && (!allows(index) || std::ranges::all_of(run.result.steps[index].windows, [&entry](RunWindow const &window) {
                 return entry->times.reaches((window.span.to - window.span.from) / static_cast<double>(window.parts), measure::single_rbw);
               }));
     }
@@ -596,6 +596,38 @@ Answer DeviceManager::Impl::run_clear(ClientId const & /*client*/, std::shared_p
     publish_run(*entry, true);
   }
   return nlohmann::json::object();
+}
+
+// Outside a run one sweep per settings is timed, against the one before it; a run times its own.
+void DeviceManager::Impl::time_sweep(DeviceEntry &entry, device::Frame const &frame) const {
+  auto const setting = [&entry](char const *tag, device::Values const &values) -> std::optional<device::Value> {
+    auto const *const parameter = device::find_tagged(entry.cache.schema.parameters, tag);
+    auto const *const value = parameter == nullptr ? nullptr : device::find_value(values, parameter->id);
+    return value == nullptr ? std::nullopt : std::optional{*value};
+  };
+  auto const continuous = setting("spectrum.continuous", entry.cache.values);
+  bool const *const running = continuous ? std::get_if<bool>(&*continuous) : nullptr;
+  // Single sweeps are apart by whoever asks for them.
+  if(entry.job != nullptr || !frame.complete || frame.x.unit != "Hz" || running == nullptr || !*running) {
+    entry.sweep_before.reset();
+    return;
+  }
+  auto const now = clock.now();
+  auto const before = std::exchange(entry.sweep_before, std::pair{frame.settings_sequence, now});
+  if(!before || before->first != frame.settings_sequence || entry.timed_sequence == frame.settings_sequence) {
+    return;
+  }
+  auto const rbw = setting("spectrum.rbw", frame.provenance);
+  if(frame.channels.empty()) {
+    return;
+  }
+  auto const count = std::visit([](auto const &data) { return data.size(); }, frame.channels.front().data);
+  auto const points = frequencies_of(frame, count);
+  if(!rbw || points.size() < 2) {
+    return;
+  }
+  entry.timed_sequence = frame.settings_sequence;
+  entry.times.add(points.back() - points.front(), device::as_number(*rbw).value_or(0), std::chrono::duration<double>(now - before->second).count());
 }
 
 } // namespace rfbench::server
