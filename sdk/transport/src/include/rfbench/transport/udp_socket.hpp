@@ -53,8 +53,8 @@ public:
   void multicast_from(std::uint32_t interface_address);
   // False when the datagram could not be sent.
   bool send_to(std::string_view data, std::uint32_t address, std::uint16_t port);
-  // The next datagram, or nullopt when none came within the timeout.
-  [[nodiscard]] std::optional<Datagram> receive(std::chrono::milliseconds timeout);
+  // The next datagram, nullopt when none came within the timeout, an error when the socket failed.
+  [[nodiscard]] Result<std::optional<Datagram>> receive(std::chrono::milliseconds timeout);
 
 private:
   struct Impl;

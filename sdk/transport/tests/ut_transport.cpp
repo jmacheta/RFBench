@@ -18,6 +18,7 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <sys/file.h>
+#include <sys/resource.h>
 #include <termios.h>
 
 #include "posix_io.hpp"
@@ -31,6 +32,7 @@
 #include "rfbench/transport/serial_port.hpp"
 #include "rfbench/transport/stream.hpp"
 #include "rfbench/transport/tcp_socket.hpp"
+#include "rfbench/transport/udp_socket.hpp"
 #include "rfbench/transport/usb_serial.hpp"
 
 namespace {
@@ -69,6 +71,22 @@ public:
 }
 
 } // namespace
+
+#ifndef _WIN32
+TEST(Udp, ASocketThatFailsIsNotTheSameAsSilence) {
+  int const unused = ::open("/dev/null", O_RDWR); // NOLINT(cppcoreguidelines-pro-type-vararg)
+  ::close(unused);
+  auto socket = rfbench::transport::UdpSocket::open(0x7F000001, 0); // takes the number just freed
+  ASSERT_TRUE(socket.has_value());
+  auto const silent = socket->receive(1ms);
+  ASSERT_TRUE(silent.has_value());
+  EXPECT_FALSE(silent->has_value());
+  int const other = ::open("/dev/null", O_RDWR); // NOLINT(cppcoreguidelines-pro-type-vararg)
+  ASSERT_EQ(::dup2(other, unused), unused);      // no socket any more: it polls as readable and recvfrom fails
+  ::close(other);
+  EXPECT_FALSE(socket->receive(1s).has_value());
+}
+#endif
 
 TEST(Recording, ReplaysWhatWasRecorded) {
   auto const file = temporary("round_trip.jsonl");
@@ -128,6 +146,35 @@ TEST(Recording, ARecordingRefusesAFileItCannotCreate) {
   ASSERT_FALSE(refused.has_value());
   EXPECT_EQ(refused.error().message, "cannot write the recording " + file.string());
 }
+
+TEST(Recording, AMemberOfAnotherTypeIsAnErrorWithItsLine) {
+  auto const file = temporary("types.jsonl");
+  std::ofstream{file} << "{\"rfbench_serial_recording\":1}\n{\"dir\":1}\n";
+  auto const wrong_dir = rfbench::transport::replay(file);
+  ASSERT_FALSE(wrong_dir.has_value());
+  EXPECT_NE(wrong_dir.error().message.find("line 2"), std::string::npos) << wrong_dir.error().message;
+  std::ofstream{file} << "{\"rfbench_serial_recording\":\"one\"}\n";
+  EXPECT_FALSE(rfbench::transport::replay(file).has_value());
+}
+
+#ifndef _WIN32
+TEST(Recording, AFileThatCannotBeWrittenFailsOneWrite) {
+  auto const file = temporary("full.jsonl");
+  auto recorder = rfbench::transport::record(std::make_unique<ScriptedStream>(), file);
+  ASSERT_TRUE(recorder.has_value());
+  rlimit before{};
+  ASSERT_EQ(::getrlimit(RLIMIT_FSIZE, &before), 0);
+  auto const previous = std::signal(SIGXFSZ, SIG_IGN);
+  rlimit const full{.rlim_cur = std::filesystem::file_size(file), .rlim_max = before.rlim_max};
+  ASSERT_EQ(::setrlimit(RLIMIT_FSIZE, &full), 0);
+  auto const first = (*recorder)->write("version\r");
+  auto const second = (*recorder)->write("version\r");
+  EXPECT_EQ(::setrlimit(RLIMIT_FSIZE, &before), 0);
+  static_cast<void>(std::signal(SIGXFSZ, previous));
+  EXPECT_FALSE(first.has_value());
+  EXPECT_TRUE(second.has_value()) << "one error, the device goes on";
+}
+#endif
 
 TEST(Recording, ReplayRefusesWhatTheRecordingLacks) {
   auto const file = temporary("mismatch.jsonl");
