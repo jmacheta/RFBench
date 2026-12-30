@@ -72,12 +72,6 @@
     if (source === "manual" && (startHz === null || stopHz === null)) {
       return "A generator set by hand needs a start and a stop frequency.";
     }
-    if (atInput !== null && atInput > limit) {
-      return `${dbm(atInput)} at the receiver input is above the ${dbm(limit)} limit: lower the level or add attenuation.`;
-    }
-    if (!/^[A-Za-z0-9 _-][A-Za-z0-9 _.-]{0,63}$/.test(name)) {
-      return "The name is 1 to 64 letters, digits, spaces, _ . or -.";
-    }
     return null;
   });
   const fraction = $derived(run?.operation == null ? null : (session.running[run.operation]?.fraction ?? null));

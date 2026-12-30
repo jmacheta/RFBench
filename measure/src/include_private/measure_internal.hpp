@@ -300,6 +300,8 @@ inline void warn_narrow(MeasurementResult &out, Limit const &limit, double rbw, 
   }
 }
 
+inline bool detector_suits_noise(Provenance const &prov) { return prov.detector == "sample" || prov.detector == "rms"; }
+
 /** dB; nullopt when the detector or a trace mode allows none, with the reasons in `warnings`. */
 inline std::optional<double> noise_correction(Provenance const &prov, TraceMode mode, std::vector<std::string> &warnings) {
   bool const held =
@@ -308,7 +310,7 @@ inline std::optional<double> noise_correction(Provenance const &prov, TraceMode 
     warnings.emplace_back("held trace");
     return std::nullopt;
   }
-  if(prov.detector != "sample" && prov.detector != "rms") {
+  if(!detector_suits_noise(prov)) {
     warnings.emplace_back("a noise density needs the RMS or sample detector" + (prov.detector.empty() ? std::string{} : ", not " + prov.detector));
     return std::nullopt;
   }

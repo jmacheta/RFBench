@@ -136,7 +136,7 @@
     <div class="lab"><label for={`run-${session.deviceId}-rbw`}>RBW</label></div>
     <select class="box wide" id={`run-${session.deviceId}-rbw`} aria-label="RBW of the run" disabled={busy} value={rbw} onchange={(event) => set({ rbw: event.currentTarget.value as Rbw })}>
       <option value="profile">Per standard</option>
-      <option value="single">10 kHz throughout</option>
+      <option value="single">{hzText(estimate.single.rbw_hz)} throughout</option>
     </select>
   {/if}
 </div>

@@ -102,7 +102,7 @@ it("sends only what was typed: the server has the defaults", () => {
 it("words the time and takes the suggested RBW until one is chosen", () => {
   expect([null, undefined, 0.2, 40, 59.6, 250, 4800].map(durationText)).toEqual(["", "", "≈ 1 s", "≈ 40 s", "≈ 1 min", "≈ 4 min", "≈ 1 h 20 min"]);
   const plan: RunPlan = { profile: customProfile({ start: 0, stop: 1 }), inputs: {}, off: [] };
-  const estimate = { steps: [], seconds: 10, single: { seconds: 9 }, suggested: "single" as const };
+  const estimate = { steps: [], seconds: 10, single: { seconds: 9, rbw_hz: 10e3 }, suggested: "single" as const };
   expect([rbwOf(plan, null), rbwOf(plan, estimate), rbwOf({ ...plan, rbw: "profile" }, estimate)]).toEqual(["profile", "single", "profile"]);
   expect(startParams("spectrum", { ...plan, rbw: "single" }).rbw).toBe("single");
 });

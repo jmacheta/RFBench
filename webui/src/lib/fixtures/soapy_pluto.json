@@ -1097,7 +1097,7 @@
       "log_scale": false,
       "ranges": [],
       "shapes_data": true,
-      "tag": "",
+      "tag": "generator.tracking",
       "type": "boolean",
       "unit": ""
     },

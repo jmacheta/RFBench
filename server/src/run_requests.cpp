@@ -85,6 +85,7 @@ nlohmann::json run_json(MeasurementRun const &run) {
                          {"level", unit.value(one.found.level)},
                          {"limit", unit.value(one.found.limit)},
                          {"margin", one.found.margin},
+                         {"passed", one.found.passed()},
                          {"step", run.result.profile.steps[one.step].id},
                          {"stage", one.final ? "final" : "prescan"},
                          {"harmonic", one.harmonic}});
@@ -569,7 +570,7 @@ Answer DeviceManager::Impl::run_estimate(ClientId const & /*client*/, std::share
                 return entry->times.reaches((window.span.to - window.span.from) / static_cast<double>(window.parts), measure::single_rbw);
               }));
     }
-    single = {{"seconds", timed ? total_seconds(run, entry->times) : nlohmann::json{}}};
+    single = {{"seconds", timed ? total_seconds(run, entry->times) : nlohmann::json{}}, {"rbw_hz", measure::single_rbw}};
     if(asked) {
       steps = per_step();
     }

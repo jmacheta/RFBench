@@ -62,6 +62,7 @@ struct Readout {
   std::optional<PointFormats> formats;       // every format of the point (complex channels)
   std::optional<double> dx;
   std::optional<double> dy; // dB, or the plain difference for a unit without a power scale
+  std::string dy_unit;      // "" without dy
   std::optional<double> left;
   std::optional<double> right;
   std::optional<double> noise; // a noise marker: the noise power density N, in noise_unit

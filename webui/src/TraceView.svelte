@@ -105,7 +105,6 @@
     const begin = counter === null ? 0 : performance.now();
     const result = traceUnits({
       frame: current,
-      schema,
       values,
       settings,
       traceSettings,

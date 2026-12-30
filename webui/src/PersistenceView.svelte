@@ -10,6 +10,7 @@
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
   import type { DecodedFrame } from "./lib/protocol";
   import type { DeviceSession } from "./lib/session.svelte";
+  import { deviceTraceParameters } from "./lib/rendered";
   import { baseNumber } from "./lib/traces";
   import { channelLabel } from "./lib/views";
   import { colorHits, hitRange, traceStreamFor, type Underlay } from "./lib/spectral2d";
@@ -95,7 +96,7 @@
 
   const legend = $derived(
     (traces?.channels ?? []).map((channel) => {
-      const parameter = (schema.parameters ?? []).find((candidate) => candidate.tag === "spectrum.trace_mode" && candidate.id === `${channel}.mode`);
+      const parameter = deviceTraceParameters(schema, channel).mode;
       const value = parameter === undefined ? undefined : session.values[parameter.id];
       const mode = parameter?.choices?.find((choice) => choice.id === value)?.label;
       return { channel, color: baseNumber(channel, traces?.channels ?? []), text: mode === undefined ? channelLabel(stream, channel) : `${channelLabel(stream, channel)} ${mode}` };

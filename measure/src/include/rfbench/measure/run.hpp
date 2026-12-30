@@ -268,6 +268,9 @@ struct Finding {
   double level = 0;
   double limit = 0;
   double margin = 0;
+
+  /** @return true when the level keeps the limit */
+  [[nodiscard]] bool passed() const { return margin >= 0; }
 };
 
 /** The judged point with the smallest margin. */

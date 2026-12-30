@@ -236,7 +236,8 @@ void Generator::add_to_schema(Schema &schema) const {
   schema.groups.push_back(Group{.id = "generator", .label = "Generator", .parent = ""});
   add("generator.output", "Output", "the transmitter; off at every open.", Type::boolean, "", 0, 0).tag = "generator.output";
   add("generator.tracking", "Tracking",
-      "the output follows the receiver's sweep: the trace is the response between the transmitter and the receiver.", Type::boolean, "", 0, 0);
+      "the output follows the receiver's sweep: the trace is the response between the transmitter and the receiver.", Type::boolean, "", 0, 0)
+      .tag = "generator.tracking";
   if(num_channels > 1) {
     Parameter &transmitter = add("generator.channel", "Transmitter", "the TX channel the output uses.", Type::choice, "", 0, 0);
     for(std::size_t const index : std::views::iota(std::size_t{0}, num_channels)) {

@@ -3,7 +3,7 @@ import { axisSetting } from "./axis";
 import { failingOf, limitPieces, sampleLimitLine } from "./limits";
 import { measureOfFrame, type LimitSetting, type MarkerSetting, type Readout, type StreamSettings } from "./measure";
 import { artOf, measurementOf, type MeasurementArt } from "./measurement";
-import type { JsonValue, SchemaJson, TableValue } from "./panel";
+import type { JsonValue, TableValue } from "./panel";
 import { axisValues, channelValues, defaultLevelAxis, frameToPlotData, tablePoints, type PlotData, type PlotMarker, type PlotPoint, type PlotSeries, type PlotUnit } from "./plot";
 import type { DecodedFrame } from "./protocol";
 import { plotLevel, plotX, readoutChannelIndex } from "./readout";
@@ -12,7 +12,6 @@ import { drawnMemories, drawnTraces, holds, mathApplied, memoryDash, type DrawnM
 
 export interface TraceInput {
   frame: DecodedFrame;
-  schema: SchemaJson;
   values: Record<string, JsonValue | undefined>;
   settings: Record<string, JsonValue>; // the tile's
   traceSettings: StreamSettings;
@@ -35,7 +34,7 @@ export interface TraceInput {
 
 /** The plots of one trace frame, and the memory traces in them. */
 export function traceUnits(input: TraceInput): { units: PlotUnit[]; memories: DrawnMemory[] } {
-  const { frame: current, schema, settings, traceSettings, channels, frameXUnit, run, peakTables } = input;
+  const { frame: current, settings, traceSettings, channels, frameXUnit, run, peakTables } = input;
   const data = frameToPlotData(current);
   if (data === null) {
     return { units: [], memories: [] };
@@ -44,7 +43,6 @@ export function traceUnits(input: TraceInput): { units: PlotUnit[]; memories: Dr
   const firstChannel = channels[0] ?? "";
   const header = measureOfFrame(current);
   const drawn = drawnMemories(input.memories, current, traceSettings.traces, channels);
-  const entries = header?.traces ?? [];
   const channelIds = data.series.map((series) => series.id);
   const live = drawnTraces(current, traceSettings.traces, input.hidden, channels);
   const readouts = header?.markers ?? [];

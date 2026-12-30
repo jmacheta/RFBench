@@ -289,7 +289,7 @@ export function markersOnChannel(readouts: Readout[], channel: string, reference
       return readout;
     }
     // what only the marker's own S-parameter has: its crossings and noise density
-    const { left: _left, right: _right, bandwidth: _bandwidth, noise: _noise, dx: _dx, dy: _dy, formats: _formats, ...rest } = readout;
+    const { left: _left, right: _right, bandwidth: _bandwidth, noise: _noise, dx: _dx, dy: _dy, dy_unit: _dy_unit, formats: _formats, ...rest } = readout;
     const trace = traceOf(readout);
     const point = trace === null ? null : at(trace, readout.x);
     if (trace === null || point === null) {
@@ -305,6 +305,7 @@ export function markersOnChannel(readouts: Readout[], channel: string, reference
     if (reference?.x !== undefined && base !== null) {
       read.dx = readout.x - reference.x;
       read.dy = 20 * Math.log10(Math.hypot(point.re, point.im) / Math.hypot(base.re, base.im));
+      read.dy_unit = "dB";
     }
     return read;
   });

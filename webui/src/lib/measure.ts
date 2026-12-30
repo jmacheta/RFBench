@@ -263,6 +263,7 @@ export interface Readout {
   formats?: PointFormats | null; // every format of the point on a complex channel; absent on a real one
   dx?: number;
   dy?: number;
+  dy_unit?: string; // the unit of dy
   left?: number;
   right?: number;
   bandwidth?: number;

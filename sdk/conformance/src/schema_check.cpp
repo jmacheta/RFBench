@@ -98,6 +98,7 @@ std::vector<TagRow> const &tag_table() {
       {"generator.frequency", {{"generator.frequency", "Hz"}}, 1},
       {"generator.level", {{"generator.level", "dBm"}}, 1},
       {"generator.output", {{"generator.output", ""}}, 1},
+      {"generator.tracking", {{"generator.tracking", ""}}, 1},
       {"vna.if_bandwidth", {{"if_bandwidth", "Hz"}}, 1},
       {"vna.segments", {{"sweep.segments", ""}}, 1},
       {"vna.parameters", {{"s_parameters.select", ""}}, 1},

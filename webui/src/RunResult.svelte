@@ -32,7 +32,7 @@
         {/each}
         {#each run.emissions.filter((emission) => emission.step === step.id) as emission (emission.id)}
           {@const shown = emissionText(emission, run.unit)}
-          <tr data-testid="run-emission" class:fail={emission.margin < 0}>
+          <tr data-testid="run-emission" class:fail={!emission.passed}>
             <td title={shown.note === "" ? undefined : "Harmonic"}>{shown.x} <small>{shown.note}</small></td>
             <td>{shown.level}</td>
             <td>{shown.margin}</td>

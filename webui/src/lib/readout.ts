@@ -191,9 +191,6 @@ function complexCorner(formats: PointFormats | null | undefined, format: CornerF
   }
 }
 
-/** The server's `dy` is a plain difference for a unit without a power scale. */
-const deltaUnit = (readout: Readout): string => (typeof readout.y === "object" || /^(dB|[WV]$)/.test(readout.unit) ? "dB" : readout.unit);
-
 export function cornerRows(readouts: Readout[], xUnit: string, activeId: string, step: number, format?: CornerForm): CornerRow[] {
   return readouts.map((readout) => {
     const base = { id: readout.id, active: readout.id === activeId, found: readout.found };
@@ -213,7 +210,7 @@ export function cornerRows(readouts: Readout[], xUnit: string, activeId: string,
     }
     const delta =
       readout.dx !== undefined && readout.dy !== undefined
-        ? `Δ ${readoutText(readout.dx, xUnit, step)} / ${levelText(readout.dy, deltaUnit(readout))}`
+        ? `Δ ${readoutText(readout.dx, xUnit, step)} / ${levelText(readout.dy, readout.dy_unit ?? "dB")}`
         : "";
     const si = (value: number): string => readoutText(value, xUnit, step);
     const extra =

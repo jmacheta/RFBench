@@ -13,7 +13,6 @@ const frame = {
 
 const input: TraceInput = {
   frame,
-  schema: {},
   values: {},
   settings: {},
   traceSettings: { traces: [{ id: 1, source: "trace[1]" }, { id: 2, source: "trace[2]" }], markers: [] } as unknown as StreamSettings,

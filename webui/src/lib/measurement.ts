@@ -82,6 +82,7 @@ export interface Measurement {
   reason?: string; // why there is no value
   passed?: boolean;
   warnings: string[];
+  unsuited_detector?: boolean; // a noise density wants another detector
   rows: ResultRow[];
   art: Art;
   curve?: { x: number; y: number }[];

@@ -507,6 +507,11 @@ TEST(Measure, ADeltaMarkerReportsItsDistanceAndLevelDifference) {
   EXPECT_FALSE(readouts[0].dx.has_value());
   EXPECT_NEAR(readouts[1].dx.value(), -200.0, 1e-9);
   EXPECT_NEAR(readouts[1].dy.value(), -10.0, 1e-9);
+  EXPECT_EQ(readouts[1].dy_unit, "dB");
+  // A unit without a power scale: the plain difference, in that unit.
+  auto const plain = markers(frame({0, 5000, 0, 8000, 0}, "Hz"), {marker("m1", MarkerKind::peak), marker("m2", MarkerKind::next_peak, "m1", 3, "m1")});
+  EXPECT_NEAR(plain[1].dy.value(), -3000.0, 1e-9);
+  EXPECT_EQ(plain[1].dy_unit, "Hz");
 }
 
 TEST(Measure, AnXMarkerReadsTheNearestPointAndIsNotFoundOutsideTheWindow) {
@@ -2073,6 +2078,7 @@ TEST(Measure, ACnrOnAHeldDetectorCarriesThePowersAndNoDensity) {
   EXPECT_FALSE(result->measurement->value.has_value());
   EXPECT_EQ(result->measurement->warnings,
             (std::vector<std::string>{"no ENBW ratio, using 1", "a noise density needs the RMS or sample detector, not peak"}));
+  EXPECT_TRUE(result->measurement->unsuited_detector);
 }
 
 TEST(Measure, ACnrWhoseNoiseBandHoldsNoPointsCarriesTheWarning) {

@@ -90,9 +90,10 @@
 
   // A generator that can also send a fixed carrier says when it does not track.
   const output = $derived(schema?.parameters?.find((parameter) => parameter.tag === "generator.output"));
+  const tracking = $derived(schema?.parameters?.find((parameter) => parameter.tag === "generator.tracking"));
   const normalised = $derived(measure.normalised(stream));
   const normalisable = $derived(
-    output !== undefined && processing && !complex && session.values[output.id] === true && session.values["generator.tracking"] !== false,
+    output !== undefined && processing && !complex && session.values[output.id] === true && (tracking === undefined || session.values[tracking.id] !== false),
   );
 
   const delayUnit = $derived(settings.delay_aperture_unit ?? "pts");
@@ -323,7 +324,7 @@
       <div class="shead">
         <span class="shexpand">
           <span class="dot"></span>
-          <span class="nm">Trace {enable.id.match(/\[(\d+)\]/)?.[1] ?? ""}</span>
+          <span class="nm">{enable.label || enable.id}</span>
           <span class="st">off</span>
         </span>
         <span class="sp">

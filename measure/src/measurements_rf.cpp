@@ -583,6 +583,7 @@ void run_phase_noise(MeasurementResult &out, MeasurementSpec const &spec, Measur
     out.warnings.emplace_back("point spacing above RBW: the carrier may read low");
   }
   auto const correction = noise_correction(prov, mode, out.warnings);
+  out.unsuited_detector = !detector_suits_noise(prov);
   if(!correction.has_value()) {
     return;
   }

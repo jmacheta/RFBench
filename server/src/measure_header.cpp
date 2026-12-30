@@ -110,6 +110,9 @@ nlohmann::json measurement_json(measure::MeasurementResult const &measurement) {
                      {"rows", std::move(rows)}, {"art", art_json(measurement.art)}};
   put(out, "value", measurement.value);
   put(out, "bound", measurement.bound);
+  if(measurement.unsuited_detector) {
+    out["unsuited_detector"] = true;
+  }
   if(!measurement.value.has_value()) {
     out["reason"] = measurement.reason;
   }
@@ -211,6 +214,9 @@ nlohmann::json readout_json(measure::Readout const &readout) {
     if(field->has_value()) {
       out[key] = field->value();
     }
+  }
+  if(readout.dy.has_value()) {
+    out["dy_unit"] = readout.dy_unit;
   }
   if(readout.noise.has_value()) {
     out["noise_unit"] = readout.noise_unit;

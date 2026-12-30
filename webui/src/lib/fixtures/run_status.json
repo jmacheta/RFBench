@@ -593,6 +593,7 @@
      "level": -28.0,
      "limit": -36,
      "margin": -8.0,
+     "passed": false,
      "step": "high",
      "stage": "prescan",
      "harmonic": 2
@@ -603,6 +604,7 @@
      "level": -38.5,
      "limit": -36,
      "margin": 2.5,
+     "passed": true,
      "step": "high",
      "stage": "prescan",
      "harmonic": 3
@@ -1246,6 +1248,7 @@
      "level": -28.02,
      "limit": -36,
      "margin": -7.98,
+     "passed": false,
      "step": "high",
      "stage": "final",
      "harmonic": 2
@@ -1256,6 +1259,7 @@
      "level": -41.2,
      "limit": -36,
      "margin": 5.2,
+     "passed": true,
      "step": "high",
      "stage": "final",
      "harmonic": 3

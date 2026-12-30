@@ -63,8 +63,9 @@ test("a run with a generator measures, saves and calibrates the levels; the stor
   await expect(box.getByRole("button", { name: "Start", exact: true })).toBeDisabled();
   await box.getByLabel("Loss (dB)").fill("20");
   await box.getByLabel("Generator level (dBm)").fill("5");
-  await expect(box.getByRole("alert")).toHaveText(/above the −20 dBm limit/);
-  await expect(box.getByRole("button", { name: "Start", exact: true })).toBeDisabled();
+  await expect(box.getByTestId("level-input")).toHaveText("−15 dBm; limit −20 dBm");
+  await box.getByRole("button", { name: "Start", exact: true }).click();
+  await expect(box.getByRole("alert")).toHaveText(/above the -20 dBm the input may see/);
   await box.getByLabel("Generator level (dBm)").fill("-15");
   await expect(box.getByTestId("level-input")).toHaveText("−35 dBm; limit −20 dBm");
   await box.getByLabel("Start", { exact: true }).fill("10M");

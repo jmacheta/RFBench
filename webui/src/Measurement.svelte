@@ -267,7 +267,7 @@
   </div>
   {#if warnings.length > 0}
     <p class="warning">{warnings.join("; ")}</p>
-    {#if warnings.some((warning) => warning.includes("detector")) && detector !== null}
+    {#if result?.unsuited_detector && detector !== null}
       <button onclick={() => void setDetector()}>Set the detector to {detector.label}</button>
     {/if}
   {/if}

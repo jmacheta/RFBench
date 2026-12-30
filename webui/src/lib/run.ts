@@ -71,18 +71,19 @@ export interface Emission {
   level: number;
   limit: number;
   margin: number;
+  passed: boolean;
   step: string;
   stage: "prescan" | "final";
   harmonic: number;
 }
 
-export type Rbw = "profile" | "single"; // "single": 10 kHz where the steps allow it
+export type Rbw = "profile" | "single"; // "single": one narrow RBW where the steps allow it
 
 /** `run.estimate`. */
 export interface RunEstimate {
   steps: { id: string; sweeps: number; seconds: number | null }[];
   seconds: number | null; // the profile's way
-  single: { seconds: number | null } | null; // null where no step allows 10 kHz
+  single: { seconds: number | null; rbw_hz: number } | null; // null where no step allows it
   suggested: Rbw;
 }
 
@@ -199,7 +200,7 @@ export function runArt(run: RunStatus): MeasurementArt {
 }
 
 export function runPoints(run: RunStatus): PlotPoint[] {
-  return run.emissions.map((emission) => ({ x: emission.x, y: emission.level, final: emission.stage === "final", color: 1, shape: "diamond", fail: emission.margin < 0 }));
+  return run.emissions.map((emission) => ({ x: emission.x, y: emission.level, final: emission.stage === "final", color: 1, shape: "diamond", fail: !emission.passed }));
 }
 
 /** The result's frame with the ends of the run's span, so the axis is whole from the start; `frame` null before the first. */
