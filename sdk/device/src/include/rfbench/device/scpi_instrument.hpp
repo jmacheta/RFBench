@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "rfbench/device/device.hpp"
+#include "rfbench/device/text.hpp"
 #include "rfbench/transport/stream.hpp"
 
 // What plugins of SCPI instruments on the network share: a table of settings that are one command each, and their addresses.
@@ -25,8 +26,6 @@ struct Token {
   std::string_view tag_value;
 };
 
-enum class Form : std::uint8_t { number, integer, flag, choice, text };
-
 /** Another setting that must hold a value for this one to exist. */
 struct When {
   Id id;
@@ -38,7 +37,7 @@ struct Setting {
   Id id = {};
   std::string command = {};
   std::string label = {};
-  Form form = Form::number;
+  Type type = Type::real; // real, integer, boolean, choice or text
   std::string unit = {};
   std::string tag = {};
   std::string group = {};
@@ -90,11 +89,6 @@ struct Setting {
 /** The other way round, uppercase when the table does not have it. */
 [[nodiscard]] std::string scpi_of(std::span<Token const> tokens, std::string_view id);
 
-[[nodiscard]] std::string_view trim(std::string_view text);
-/** The trimmed parts; an empty text has none. */
-[[nodiscard]] std::vector<std::string_view> split(std::string_view text, char separator);
-/** The whole text as a finite number, a leading `+` allowed. */
-[[nodiscard]] std::optional<double> parse_number(std::string_view text);
 [[nodiscard]] std::string text_of(double number);
 
 /** Where an instrument listens. */

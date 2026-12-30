@@ -1,4 +1,5 @@
 #include "rfbench/device/plugin.hpp"
+#include "rfbench/transport/contract.hpp"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -27,7 +28,7 @@ Error mismatch(std::filesystem::path const &path, std::string_view field, std::u
 }
 
 // The module stays mapped.
-Result<std::pair<void *, Entry>> open_module(std::filesystem::path const &path) {
+Result<Entry> open_module(std::filesystem::path const &path) {
 #ifdef _WIN32
   // the module's own directory and the default ones hold the libraries it needs
   HMODULE const handle =
@@ -50,18 +51,17 @@ Result<std::pair<void *, Entry>> open_module(std::filesystem::path const &path) 
   if(entry == nullptr) {
     return std::unexpected(unsupported(path, "no rfbench_plugin_entry"));
   }
-  return std::pair{static_cast<void *>(handle), entry};
+  return entry;
 }
 
 } // namespace
 
 Result<std::shared_ptr<PluginLibrary>> PluginLibrary::load(std::filesystem::path const &path) {
-  auto const module = open_module(path);
-  if(!module.has_value()) {
-    return std::unexpected(module.error());
+  auto const entry = open_module(path);
+  if(!entry.has_value()) {
+    return std::unexpected(entry.error());
   }
-  auto const [handle, entry] = *module;
-  PluginRecord const *const record = entry();
+  PluginRecord const *const record = (*entry)();
   if(record == nullptr) {
     return std::unexpected(unsupported(path, "rfbench_plugin_entry returned no record"));
   }
@@ -91,20 +91,19 @@ Result<std::shared_ptr<PluginLibrary>> PluginLibrary::load(std::filesystem::path
   if(driver == nullptr) {
     return std::unexpected(unsupported(path, "create returned no driver"));
   }
-  return std::shared_ptr<PluginLibrary>(new PluginLibrary(handle, driver, record->destroy));
+  return std::shared_ptr<PluginLibrary>(new PluginLibrary(driver, record->destroy));
 }
 
 std::shared_ptr<PluginLibrary> PluginLibrary::adopt(std::unique_ptr<Driver> driver) {
+  RFBENCH_ASSERT(driver != nullptr);
   return std::shared_ptr<PluginLibrary>(
       // NOLINTNEXTLINE(cppcoreguidelines-owning-memory): the pair of the release
-      new PluginLibrary(nullptr, driver.release(), [](Driver *owned) { delete owned; }));
+      new PluginLibrary(driver.release(), [](Driver *owned) { delete owned; }));
 }
 
-PluginLibrary::PluginLibrary(void *handle, Driver *driver, void (*destroy)(Driver *)) : handle(handle), plugin_driver(driver, destroy) {}
+PluginLibrary::PluginLibrary(Driver *driver, void (*destroy)(Driver *)) : plugin_driver(driver, destroy) {}
 
-PluginLibrary::~PluginLibrary() {
-  plugin_driver.reset(); // the module's own destroy(); the code must outlive what it made
-}
+PluginLibrary::~PluginLibrary() = default;
 
 Driver &PluginLibrary::driver() const { return *plugin_driver; }
 

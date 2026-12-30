@@ -96,11 +96,7 @@ private:
   std::function<void(std::string)> sink;
   std::chrono::steady_clock::time_point last_write;
 
-  void report(std::string line) {
-    if(sink) {
-      sink(cut(std::move(line)));
-    }
-  }
+  void report(std::string line) { sink(cut(std::move(line))); }
 };
 
 } // namespace

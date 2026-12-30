@@ -129,6 +129,61 @@ TEST(Helpers, DefaultsAreClampedAndUnknownOnesLeftOut) {
   EXPECT_FALSE(list[5].default_value.has_value()) << "read-only";
 }
 
+TEST(Helpers, AnExpertMarkKeepsTheDefaultAlreadyGiven) {
+  auto list = parameters();
+  set_defaults(list, {{"rbw", Value{900.0}}});
+  mark_advanced(list, std::array{Advanced{.id = "rbw"}});
+  EXPECT_TRUE(list[0].advanced);
+  EXPECT_TRUE(list[0].default_value.has_value());
+}
+
+TEST(Helpers, ChangedSinceKeepsWhatDiffersAndWhatIsNew) {
+  Values const before{{"a", Value{1.0}}, {"b", Value{true}}};
+  Values const now{{"a", Value{1.0}}, {"b", Value{false}}, {"c", Value{2.0}}};
+  auto const changed = changed_since(before, now);
+  ASSERT_EQ(changed.size(), 2U);
+  EXPECT_EQ(changed[0].first, "b");
+  EXPECT_EQ(changed[1].first, "c");
+}
+
+TEST(Helpers, PickAnswersTheAskedValuesAndRefusesAnUnknownId) {
+  Values const all{{"a", Value{1.0}}, {"b", Value{true}}};
+  EXPECT_EQ(pick(all, {})->size(), 2U);
+  std::vector<Id> const some{"b"};
+  EXPECT_EQ(pick(all, some)->front().first, "b");
+  std::vector<Id> const unknown{"b", "z"};
+  auto const refused = pick(all, unknown);
+  ASSERT_FALSE(refused.has_value());
+  EXPECT_EQ(refused.error().id, "z");
+}
+
+TEST(Helpers, OnlyACloseEndsAnAcquireWithAnError) {
+  EXPECT_TRUE(ended_by(StopReason::pause).has_value());
+  EXPECT_TRUE(ended_by(StopReason::idle).has_value());
+  EXPECT_EQ(ended_by(StopReason::close).error().code, Code::cancelled);
+}
+
+TEST(Helpers, ClampedMovesANumberIntoTheNearestRangeAndLeavesTheRest) {
+  Parameter points = param("points", "Points", Type::integer);
+  points.ranges = {Range{.min = 1, .max = 10, .step = 1}, Range{.min = 100, .max = 200, .step = 1}};
+  EXPECT_TRUE(same_value(clamped(Value{std::int64_t{80}}, points), Value{std::int64_t{100}}));
+  EXPECT_TRUE(same_value(clamped(Value{true}, points), Value{true}));
+  EXPECT_TRUE(same_value(clamped(Value{5.0}, param("free", "Free", Type::real)), Value{5.0}));
+}
+
+TEST(Helpers, OnlyTheGroupsAParameterNamesAreAddedInTheGivenOrder) {
+  Schema schema;
+  schema.parameters = {param("a", "A", Type::real), param("b", "B", Type::real)};
+  schema.parameters[0].group = "second";
+  schema.parameters[1].group = "first";
+  add_used_groups(schema, std::array{Group{.id = "first", .label = "1", .parent = ""}, Group{.id = "unused", .label = "-", .parent = ""},
+                                     Group{.id = "second", .label = "2", .parent = ""}});
+  ASSERT_EQ(schema.groups.size(), 2U);
+  EXPECT_EQ(schema.groups[0].id, "first");
+  EXPECT_EQ(schema.groups[1].id, "second");
+  EXPECT_EQ(single_sweep_action("x").tag, "spectrum.single_sweep");
+}
+
 TEST(Helpers, APresetWritesOutputsFirstAndLeavesWhatAnAutoSwitchSets) {
   Schema schema;
   Parameter automatic = param("rbw.auto", "RBW auto", Type::boolean);

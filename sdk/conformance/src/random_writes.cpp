@@ -13,6 +13,7 @@
 #include "rfbench/conformance/checks.hpp"
 #include "rfbench/conformance/session.hpp"
 #include "rfbench/device/json.hpp"
+#include "rfbench/transport/contract.hpp"
 
 namespace rfbench::conformance {
 
@@ -40,8 +41,14 @@ class Random {
 public:
   explicit Random(std::uint64_t seed) : engine(seed) {}
 
-  std::size_t below(std::size_t bound) { return static_cast<std::size_t>(engine() % bound); }
-  template <class T> T const &pick(std::vector<T> const &from) { return from[below(from.size())]; }
+  std::size_t below(std::size_t bound) {
+    RFBENCH_ASSERT(bound > 0);
+    return static_cast<std::size_t>(engine() % bound);
+  }
+  template <class T> T const &pick(std::vector<T> const &from) {
+    RFBENCH_ASSERT(!from.empty());
+    return from[below(from.size())];
+  }
 
   // Inside the limits, on one, or anywhere.
   double number(Parameter const &parameter) {

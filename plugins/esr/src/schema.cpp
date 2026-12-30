@@ -1,4 +1,5 @@
 #include "esr_internal.hpp"
+#include "rfbench/device/helpers.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -78,8 +79,11 @@ Schema EsrDevice::schema() {
   schema.parameters.push_back(info("info.serial", "Serial number"));
   schema.parameters.push_back(info("info.firmware", "Firmware"));
   schema.parameters.push_back(info("options", "Options"));
-  schema.actions.push_back(action("single_sweep", receiving() ? "Single scan" : "Single sweep",
-                                  "Starts one measurement; its frame comes from acquire.", "spectrum.single_sweep"));
+  Action single = single_sweep_action("Starts one measurement; its frame comes from acquire.");
+  if(receiving()) {
+    single.label = "Single scan";
+  }
+  schema.actions.push_back(std::move(single));
   schema.actions.push_back(action("preset", "Preset", "*RST: the instrument's own default setup, in the receiver mode.", "device.preset"));
   Stream measured;
   measured.id = receiving() ? "scan" : "spectrum";

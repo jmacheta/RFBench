@@ -9,6 +9,7 @@
 #include <string>
 #include <string_view>
 
+#include "rfbench/transport/contract.hpp"
 #include "rfbench/transport/stream.hpp"
 
 namespace rfbench::transport::win32 {
@@ -19,6 +20,9 @@ namespace rfbench::transport::win32 {
  */
 [[nodiscard]] std::unexpected<Error> system_error(std::string const &what, unsigned long code);
 
+/** For a read or write on an open socket: a network that lost the other end is disconnected too. */
+[[nodiscard]] std::unexpected<Error> connection_error(std::string const &what, unsigned long code);
+
 [[nodiscard]] std::wstring widen(std::string_view text);
 
 [[nodiscard]] std::string narrow(std::wstring_view text);
@@ -28,7 +32,7 @@ using ReadSome = std::function<Result<std::size_t>(std::span<char> buffer, std::
 
 /** `pending` holds the bytes after the delimiter for the next call. */
 [[nodiscard]] Result<std::string> read_until(ReadSome const &read_some, std::string &pending, std::string_view delimiter,
-                                             std::chrono::milliseconds timeout);
+                                             std::chrono::milliseconds timeout) RFBENCH_PRE(!delimiter.empty());
 
 } // namespace rfbench::transport::win32
 

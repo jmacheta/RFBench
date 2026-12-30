@@ -7,6 +7,7 @@
 #include <string>
 #include <string_view>
 
+#include "rfbench/transport/contract.hpp"
 #include "rfbench/transport/stream.hpp"
 
 namespace rfbench::transport {
@@ -32,7 +33,7 @@ public:
    * @param dialect its SCPI's differences
    * @param is_aborted tells whether the running call was aborted; any thread's abort may set what it reads
    */
-  Scpi(std::unique_ptr<Stream> stream, ScpiDialect dialect, std::function<bool()> is_aborted);
+  Scpi(std::unique_ptr<Stream> stream, ScpiDialect dialect, std::function<bool()> is_aborted) RFBENCH_PRE(stream != nullptr && is_aborted != nullptr);
 
   /**
    * Sends a command without checking it.

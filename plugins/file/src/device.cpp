@@ -96,11 +96,7 @@ Schema FileDevice::schema() {
                        value_of_file("recording.date", "Recorded at", Type::text, "", "When the recording began, UTC."),
                        value_of_file("recording.datatype", "Sample format", Type::text, "", "The SigMF datatype of the data file.")};
 
-  Action single{};
-  single.id = "single_sweep";
-  single.label = "Single sweep";
-  single.description = "Plays the next tenth of a second.";
-  single.tag = "spectrum.single_sweep";
+  Action single = single_sweep_action("Plays the next tenth of a second.");
   single.group = "playback";
   schema.actions = {single};
 
@@ -197,21 +193,7 @@ Values FileDevice::follow_segment() {
   return {{"iq.center", Value{center}}, {"iq.sample_rate", Value{rate}}};
 }
 
-Result<Values> FileDevice::read(std::span<Id const> ids, [[maybe_unused]] Progress &progress) {
-  Values all = all_values();
-  if(ids.empty()) {
-    return all;
-  }
-  Values values;
-  for(Id const &id : ids) {
-    auto const *const value = find_value(all, id);
-    if(value == nullptr) {
-      return std::unexpected(Error{.code = Code::invalid_argument, .message = "file: unknown parameter", .id = id});
-    }
-    values.emplace_back(id, *value);
-  }
-  return values;
-}
+Result<Values> FileDevice::read(std::span<Id const> ids, [[maybe_unused]] Progress &progress) { return pick(all_values(), ids); }
 
 void FileDevice::correct_position(std::vector<WriteResult> &results) const {
   Value const held{time_of(position)};
@@ -260,10 +242,8 @@ Result<WriteReport> FileDevice::write(Values const &changes, [[maybe_unused]] Pr
   }
   correct_position(report.results); // Run at the end moves it
   static_cast<void>(follow_segment());
-  for(auto &[id, value] : all_values()) {
-    if(auto const *const old = find_value(before, id); old == nullptr || !same_value(*old, value)) {
-      report.changed.emplace_back(id, std::move(value));
-    }
+  for(auto &entry : changed_since(before, all_values())) {
+    report.changed.push_back(std::move(entry));
   }
   reported_position = position;
   report.settings_sequence = settings_sequence;
@@ -358,13 +338,12 @@ StopReason FileDevice::wait_until_due(Sink &sink) const {
 }
 
 Result<void> FileDevice::acquire(Sink &sink) {
-  auto const cancelled = [] { return std::unexpected(Error{.code = Code::cancelled, .message = "file: acquire was ended by close", .id = ""}); };
   for(;;) {
     if(StopReason const stop = wait_until_due(sink); stop != StopReason::none) {
       if(position != reported_position) {
         report_position(sink);
       }
-      return stop == StopReason::close ? Result<void>{cancelled()} : Result<void>{};
+      return ended_by(stop);
     }
     if(!continuous && single_left == 0) {
       return {}; // stopped: the runner calls again after a second, or after a write or an action

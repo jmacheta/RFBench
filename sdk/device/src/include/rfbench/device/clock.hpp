@@ -36,7 +36,7 @@ public:
   /**
    * Moves the clock forward; the runner notices within one timed-wait pass of 10 ms of real time.
    *
-   * @param step the distance to add, never negative in practice
+   * @param step the distance to add, 0 or more
    */
   void advance(std::chrono::nanoseconds step);
 

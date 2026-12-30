@@ -23,12 +23,17 @@
 
 #include "rfbench/device/device.hpp"
 #include "rfbench/device/helpers.hpp"
+#include "rfbench/device/text.hpp"
 #include "rfbench/plugins/fsh/fsh_device.hpp"
 #include "rfbench/transport/contract.hpp"
 #include "rfbench/transport/scpi.hpp"
 #include "rfbench/transport/stream.hpp"
 
 namespace rfbench::plugins::fsh {
+
+using device::parse_number;
+using device::split;
+using device::trim;
 
 using std::views::enumerate;
 using std::views::iota;
@@ -97,46 +102,9 @@ inline std::unexpected<device::Error> cancelled(std::string what) {
   return std::unexpected{device::Error{.code = device::Code::cancelled, .message = "fsh: " + std::move(what), .id = ""}};
 }
 
-inline std::string_view trim(std::string_view text) {
-  auto const space = [](char character) { return character == ' ' || character == '\t' || character == '\r' || character == '\n'; };
-  while(!text.empty() && space(text.front())) {
-    text.remove_prefix(1);
-  }
-  while(!text.empty() && space(text.back())) {
-    text.remove_suffix(1);
-  }
-  return text;
-}
-
-inline std::vector<std::string_view> split(std::string_view text, char separator) {
-  std::vector<std::string_view> parts;
-  for(std::size_t start = 0;;) {
-    auto const end = text.find(separator, start);
-    parts.push_back(trim(text.substr(start, end == std::string_view::npos ? end : end - start)));
-    if(end == std::string_view::npos) {
-      return parts;
-    }
-    start = end + 1;
-  }
-}
-
 /** An empty or short reply is a trace register not filled yet, for about a second after INIT:CONT ON or a settings change. */
 inline bool nan_trace_complete(std::string_view reply) {
   return !trim(reply).empty() && split(reply, ',').size() == static_cast<std::size_t>(trace_points);
-}
-
-// Without a leading '+'; nullopt when the text is no number.
-inline std::optional<double> parse_number(std::string_view text) {
-  text = trim(text);
-  if(text.starts_with('+')) {
-    text.remove_prefix(1);
-  }
-  double value = 0;
-  auto const [end, ec] = std::from_chars(text.data(), text.data() + text.size(), value);
-  if(ec != std::errc{} || end != text.data() + text.size()) {
-    return std::nullopt;
-  }
-  return value;
 }
 
 template <class Table> std::optional<std::string_view> find_name(Table const &table, std::string_view key) {

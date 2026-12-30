@@ -98,13 +98,13 @@ std::string scpi_of(std::span<Token const> tokens, std::string_view id) {
 Result<Value> value_of(Setting const &setting, std::string_view reply) {
   reply = trim(reply);
   auto const number = parse_number(reply);
-  switch(setting.form) {
-  case Form::text: {
+  switch(setting.type) {
+  case Type::text: {
     std::string text{reply};
     std::erase(text, '"');
     return Value{std::string{trim(text)}};
   }
-  case Form::flag:
+  case Type::boolean:
     if(reply == "ON" || reply == "OFF") {
       return Value{reply == "ON"};
     }
@@ -112,20 +112,22 @@ Result<Value> value_of(Setting const &setting, std::string_view reply) {
       return Value{number == 1.0};
     }
     break;
-  case Form::choice:
+  case Type::choice:
     if(!reply.empty()) {
       return Value{id_of(setting.tokens, number.has_value() ? text_of(*number) : std::string{reply})};
     }
     break;
-  case Form::integer:
+  case Type::integer:
     if(number.has_value() && std::abs(*number) < 1e15) { // NOLINT(readability-magic-numbers) whole numbers of a double
       return Value{static_cast<std::int64_t>(std::llround(*number))};
     }
     break;
-  case Form::number:
+  case Type::real:
     if(number.has_value()) {
       return Value{*number};
     }
+    break;
+  default:
     break;
   }
   return refuse(Code::device_error, std::format("it answers '{}' to {}?", reply, setting.command), setting.id);
@@ -138,46 +140,20 @@ std::string argument_of(Setting const &setting, Value const &value) {
   if(auto const *const text = std::get_if<std::string>(&value); text != nullptr) {
     return scpi_of(setting.tokens, *text);
   }
-  double number = as_number(value).value_or(0);
+  auto const held = as_number(value);
+  RFBENCH_ASSERT(held.has_value());
+  double number = held.value_or(0);
   if(setting.range.has_value()) {
     number = std::clamp(number, setting.range->min, setting.range->max);
   }
-  return text_of(setting.form == Form::integer ? std::round(number) : number);
-}
-
-std::string_view trim(std::string_view text) {
-  constexpr std::string_view blanks = " \t\r\n";
-  auto const first = text.find_first_not_of(blanks);
-  return first == std::string_view::npos ? std::string_view{} : text.substr(first, text.find_last_not_of(blanks) - first + 1);
-}
-
-std::vector<std::string_view> split(std::string_view text, char separator) {
-  std::vector<std::string_view> parts;
-  for(auto const part : std::views::split(text, separator)) {
-    parts.push_back(trim(std::string_view{part.begin(), part.end()}));
-  }
-  return parts;
-}
-
-std::optional<double> parse_number(std::string_view text) {
-  text = trim(text);
-  if(text.starts_with('+')) {
-    text.remove_prefix(1);
-  }
-  double number = 0;
-  auto const [end, error] = std::from_chars(text.data(), text.data() + text.size(), number);
-  if(error != std::errc{} || end != text.data() + text.size() || !std::isfinite(number)) {
-    return std::nullopt;
-  }
-  return number;
+  return text_of(setting.type == Type::integer ? std::round(number) : number);
 }
 
 std::string text_of(double number) { return std::format("{}", number); }
 
 Parameter parameter_of(Setting const &setting, std::string unit, std::string_view held) {
-  constexpr std::array types = {Type::real, Type::integer, Type::boolean, Type::choice, Type::text};
-  Parameter parameter =
-      param(setting.id, setting.label, types.at(static_cast<std::size_t>(setting.form)), std::move(unit), setting.tag, setting.shapes);
+  RFBENCH_ASSERT(!setting.id.empty());
+  Parameter parameter = param(setting.id, setting.label, setting.type, std::move(unit), setting.tag, setting.shapes);
   parameter.access = setting.read_only ? Access::read : Access::read_write;
   parameter.group = setting.group;
   parameter.allowed = setting.allowed;
@@ -189,7 +165,7 @@ Parameter parameter_of(Setting const &setting, std::string unit, std::string_vie
   for(auto const &token : setting.tokens) {
     parameter.choices.push_back({.id = std::string{token.id}, .label = std::string{token.label}, .tag_value = std::string{token.tag_value}});
   }
-  if(setting.form == Form::choice && !std::ranges::contains(parameter.choices, held, &Choice::id)) {
+  if(setting.type == Type::choice && !std::ranges::contains(parameter.choices, held, &Choice::id)) {
     parameter.choices.push_back({.id = std::string{held}, .label = scpi_of({}, held), .tag_value = ""});
   }
   return parameter;
@@ -257,7 +233,7 @@ Result<std::unique_ptr<transport::Stream>> connect_endpoint(std::string_view add
     if(key != "record") {
       return refuse(Code::invalid_argument, "unknown option " + key);
     }
-    record = value.empty() ? host.data_directory() / "session.jsonl" : std::filesystem::path{value};
+    record = record_path(value, host);
   }
   auto const endpoint = parse_endpoint(parsed->locator);
   if(!endpoint.has_value()) {
@@ -267,15 +243,7 @@ Result<std::unique_ptr<transport::Stream>> connect_endpoint(std::string_view add
   if(!socket.has_value()) {
     return std::unexpected(to_device_error(socket.error()));
   }
-  std::unique_ptr<transport::Stream> stream = std::make_unique<transport::TcpSocket>(*std::move(socket));
-  if(record.has_value()) {
-    auto recorded = transport::record(std::move(stream), *record);
-    if(!recorded.has_value()) {
-      return std::unexpected(to_device_error(recorded.error()));
-    }
-    stream = *std::move(recorded);
-  }
-  return stream;
+  return recorded(std::make_unique<transport::TcpSocket>(*std::move(socket)), record);
 }
 
 } // namespace rfbench::device::scpi

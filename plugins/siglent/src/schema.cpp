@@ -1,3 +1,4 @@
+#include "rfbench/device/helpers.hpp"
 #include "siglent_internal.hpp"
 
 #include <algorithm>
@@ -65,14 +66,12 @@ Schema SiglentDevice::schema() {
   schema.parameters.push_back(info("info.serial", "Serial number"));
   schema.parameters.push_back(info("info.firmware", "Firmware"));
   schema.parameters.push_back(info("options", "Options"));
-  for(auto const &[id, label] : {std::pair{"bandwidth", "Bandwidth"}, std::pair{"amplitude", "Amplitude"}, std::pair{"sweep", "Sweep"},
-                                 std::pair{"generator", "Tracking generator"}, std::pair{"calibration", "Calibration"}, std::pair{"audio", "Audio"},
-                                 std::pair{"setup", "Setup"}}) {
-    if(std::ranges::contains(schema.parameters, std::string_view{id}, &Parameter::group)) {
-      schema.groups.push_back({.id = id, .label = label, .parent = ""});
-    }
-  }
-  schema.actions.push_back(action("single_sweep", "Single sweep", "Starts one sweep; its frame comes from acquire.", "spectrum.single_sweep"));
+  add_used_groups(
+      schema, std::array{Group{.id = "bandwidth", .label = "Bandwidth", .parent = ""}, Group{.id = "amplitude", .label = "Amplitude", .parent = ""},
+                         Group{.id = "sweep", .label = "Sweep", .parent = ""}, Group{.id = "generator", .label = "Tracking generator", .parent = ""},
+                         Group{.id = "calibration", .label = "Calibration", .parent = ""}, Group{.id = "audio", .label = "Audio", .parent = ""},
+                         Group{.id = "setup", .label = "Setup", .parent = ""}});
+  schema.actions.push_back(single_sweep_action("Starts one sweep; its frame comes from acquire."));
   schema.actions.push_back(action("preset", "Preset", "*RST: the instrument's own default setup.", "device.preset"));
   if(!measures_network()) {
     schema.actions.push_back(action("auto_tune", "Auto tune", "The instrument finds the strongest signal and sets itself up for it.", ""));

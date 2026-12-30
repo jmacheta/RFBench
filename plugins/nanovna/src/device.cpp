@@ -106,18 +106,10 @@ public:
     correction.group = "calibration";
     schema.parameters.push_back(correction);
     schema.parameters.push_back(param("continuous", "Continuous", Type::boolean, "", "spectrum.continuous"));
-    Action single;
-    single.id = "single_sweep";
-    single.label = "Single sweep";
-    single.description = "Arms one sweep; its frame comes from acquire.";
-    single.tag = "spectrum.single_sweep";
-    schema.actions.push_back(single);
-    for(auto const &[id, name] : {std::pair{"bandwidth", "Bandwidth"}, std::pair{"generator", "Generator"}, std::pair{"calibration", "Calibration"},
-                                  std::pair{"status", "Status"}}) {
-      if(std::ranges::contains(schema.parameters, std::string_view{id}, &Parameter::group)) {
-        schema.groups.push_back(Group{.id = id, .label = name, .parent = ""});
-      }
-    }
+    schema.actions.push_back(single_sweep_action("Arms one sweep; its frame comes from acquire."));
+    add_used_groups(
+        schema, std::array{Group{.id = "bandwidth", .label = "Bandwidth", .parent = ""}, Group{.id = "generator", .label = "Generator", .parent = ""},
+                           Group{.id = "calibration", .label = "Calibration", .parent = ""}, Group{.id = "status", .label = "Status", .parent = ""}});
     Stream stream;
     stream.id = "s_parameters";
     stream.label = "S-parameters";
@@ -232,15 +224,8 @@ private:
 
   /** Data under other settings than before gets another settings sequence. */
   Values changes_since(Values const &before) {
-    Values changed;
-    bool shaped = false;
-    for(auto const &[id, old_value] : before) {
-      if(Value now = value_of(id); !same_value(now, old_value)) {
-        shaped = shaped || shapes_data(id);
-        changed.emplace_back(id, std::move(now));
-      }
-    }
-    if(shaped) {
+    Values changed = changed_since(before, snapshot());
+    if(std::ranges::any_of(changed, [&](auto const &entry) { return shapes_data(entry.first); })) {
       ++settings_sequence;
       pending.reset();
     }
@@ -268,12 +253,7 @@ private:
     } else {
       auto const *const own = find_parameter(instrument->parameters, id);
       RFBENCH_ASSERT(own != nullptr);
-      Value wanted = value;
-      if(auto const number = as_number(value); number.has_value() && !own->ranges.empty()) {
-        double const inside = std::clamp(*number, own->ranges.front().min, own->ranges.front().max);
-        wanted = own->type == Type::integer ? Value{static_cast<std::int64_t>(inside)} : Value{inside};
-      }
-      if(auto const sent = instrument->set(id, wanted, progress); !sent.has_value()) {
+      if(auto const sent = instrument->set(id, clamped(value, *own), progress); !sent.has_value()) {
         return std::unexpected(sent.error());
       }
       adopt_window();

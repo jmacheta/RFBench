@@ -13,7 +13,7 @@
 #include "rfbench/device/device.hpp"
 
 // Serialization of the device model types, as the protocol describes it. The server, the process host and the relay use
-// this one codec; a plugin never includes it.
+// this one codec; of the plugins only the remote one needs it.
 
 namespace rfbench::device {
 
@@ -25,7 +25,7 @@ namespace rfbench::device {
  *
  * @return the JSON object, array or scalar
  */
-nlohmann::json to_json(Value const &value);
+[[nodiscard]] nlohmann::json to_json(Value const &value);
 
 /**
  * The text of a message. A device's words may hold any bytes: what is no UTF-8 becomes U+FFFD, where `dump` would throw.
@@ -34,7 +34,7 @@ nlohmann::json to_json(Value const &value);
  *
  * @return the compact JSON text
  */
-std::string json_text(nlohmann::json const &message);
+[[nodiscard]] std::string json_text(nlohmann::json const &message);
 
 /**
  * Decodes one value as the schema's type says it is: boolean a JSON boolean, integer a JSON integer, real any number or
@@ -46,7 +46,7 @@ std::string json_text(nlohmann::json const &message);
  *
  * @return the value, or Code::invalid_argument naming the expected and the found JSON type
  */
-Result<Value> value_from_json(nlohmann::json const &json, Type type);
+[[nodiscard]] Result<Value> value_from_json(nlohmann::json const &json, Type type);
 
 /**
  * Decodes one value without a schema type: a number with a fraction or an exponent is a double, one without an int64,
@@ -57,7 +57,7 @@ Result<Value> value_from_json(nlohmann::json const &json, Type type);
  *
  * @return the value, or Code::invalid_argument when its form does not say
  */
-Result<Value> value_from_json(nlohmann::json const &json);
+[[nodiscard]] Result<Value> value_from_json(nlohmann::json const &json);
 
 /**
  * Converts values into a JSON object {id: value}; nlohmann orders the keys, so decoding returns the entries in key order.
@@ -66,7 +66,7 @@ Result<Value> value_from_json(nlohmann::json const &json);
  *
  * @return the object
  */
-nlohmann::json to_json(Values const &values);
+[[nodiscard]] nlohmann::json to_json(Values const &values);
 
 /**
  * Decodes values by the types of the parameters they belong to; an id the parameters do not hold decodes by its form, as provenance
@@ -77,7 +77,7 @@ nlohmann::json to_json(Values const &values);
  *
  * @return the values in key order, or Code::invalid_argument naming the value that does not decode
  */
-Result<Values> values_from_json(nlohmann::json const &json, std::span<Parameter const> parameters = {});
+[[nodiscard]] Result<Values> values_from_json(nlohmann::json const &json, std::span<Parameter const> parameters = {});
 
 /**
  * Tells whether a JSON text is nested deeper than any message of RFBench, so deep that a recursive walk of the parsed
@@ -87,7 +87,7 @@ Result<Values> values_from_json(nlohmann::json const &json, std::span<Parameter 
  *
  * @return true when it is
  */
-bool nested_too_deep(std::string_view text);
+[[nodiscard]] bool nested_too_deep(std::string_view text);
 
 /**
  * Converts a schema into JSON: objects with the C++ field names, enums as their names, every field written.
@@ -96,7 +96,7 @@ bool nested_too_deep(std::string_view text);
  *
  * @return the object with device_label, groups, parameters, actions and streams
  */
-nlohmann::json to_json(Schema const &schema);
+[[nodiscard]] nlohmann::json to_json(Schema const &schema);
 
 /**
  * Decodes a schema; a missing field is its default.
@@ -105,7 +105,7 @@ nlohmann::json to_json(Schema const &schema);
  *
  * @return the schema, or Code::invalid_argument on a wrong JSON type or an unknown enum name
  */
-Result<Schema> schema_from_json(nlohmann::json const &json);
+[[nodiscard]] Result<Schema> schema_from_json(nlohmann::json const &json);
 
 /**
  * Converts an error into {"code": "<Code name>", "message", "target"}; target is left out when the id is empty.
@@ -114,7 +114,7 @@ Result<Schema> schema_from_json(nlohmann::json const &json);
  *
  * @return the object
  */
-nlohmann::json to_json(Error const &error);
+[[nodiscard]] nlohmann::json to_json(Error const &error);
 
 /**
  * The name of a Code as the protocol spells it ("invalid_argument", "busy", ...).
@@ -123,7 +123,7 @@ nlohmann::json to_json(Error const &error);
  *
  * @return its name
  */
-std::string_view enum_name(Code code);
+[[nodiscard]] std::string_view enum_name(Code code);
 
 /**
  * The Code a protocol name spells.
@@ -132,7 +132,7 @@ std::string_view enum_name(Code code);
  *
  * @return the code, or nothing for another text
  */
-std::optional<Code> code_from_name(std::string_view name);
+[[nodiscard]] std::optional<Code> code_from_name(std::string_view name);
 
 /**
  * The name of an Outcome as the protocol spells it.
@@ -141,7 +141,7 @@ std::optional<Code> code_from_name(std::string_view name);
  *
  * @return "applied", "coerced" or "rejected"
  */
-std::string_view outcome_name(Outcome outcome);
+[[nodiscard]] std::string_view outcome_name(Outcome outcome);
 
 /**
  * The Outcome a protocol name spells.
@@ -150,7 +150,7 @@ std::string_view outcome_name(Outcome outcome);
  *
  * @return the outcome, or nothing for another text
  */
-std::optional<Outcome> outcome_from_name(std::string_view name);
+[[nodiscard]] std::optional<Outcome> outcome_from_name(std::string_view name);
 
 /**
  * Formats a time the way the protocol does: ISO 8601 UTC with microseconds.
@@ -159,7 +159,7 @@ std::optional<Outcome> outcome_from_name(std::string_view name);
  *
  * @return "2026-12-10T10:42:54.123456Z"
  */
-std::string format_iso_utc(std::chrono::system_clock::time_point const &time);
+[[nodiscard]] std::string format_iso_utc(std::chrono::system_clock::time_point const &time);
 
 /**
  * Reads a time written as format_iso_utc writes it (the fraction is optional).
@@ -168,7 +168,7 @@ std::string format_iso_utc(std::chrono::system_clock::time_point const &time);
  *
  * @return the time, or Code::invalid_argument
  */
-Result<std::chrono::system_clock::time_point> parse_iso_utc(std::string_view text);
+[[nodiscard]] Result<std::chrono::system_clock::time_point> parse_iso_utc(std::string_view text);
 
 /**
  * Converts one frame into the protocol's binary message: uint32 little-endian header length, the compact JSON header,
@@ -182,7 +182,7 @@ Result<std::chrono::system_clock::time_point> parse_iso_utc(std::string_view tex
  *
  * @return the message bytes
  */
-std::string encode_frame(Frame const &frame, std::string_view device, nlohmann::json const &extra = nullptr);
+[[nodiscard]] std::string encode_frame(Frame const &frame, std::string_view device, nlohmann::json const &extra = nullptr);
 
 /**
  * Decodes a binary frame message back into its device id and frame.
@@ -191,7 +191,7 @@ std::string encode_frame(Frame const &frame, std::string_view device, nlohmann::
  *
  * @return the device id and the frame, or Code::invalid_argument when a length is wrong
  */
-Result<std::pair<std::string, Frame>> decode_frame(std::string_view bytes);
+[[nodiscard]] Result<std::pair<std::string, Frame>> decode_frame(std::string_view bytes);
 
 } // namespace rfbench::device
 

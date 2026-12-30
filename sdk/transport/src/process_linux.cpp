@@ -22,6 +22,7 @@
 #include <unistd.h>
 
 #include "posix_io.hpp"
+#include "rfbench/transport/contract.hpp"
 #include "rfbench/transport/process.hpp"
 
 // NOLINTBEGIN(readability-redundant-declaration,cppcoreguidelines-avoid-non-const-global-variables): POSIX declares environ as a non-const global;
@@ -183,6 +184,7 @@ Channel::~Channel() {
 
 // NOLINTNEXTLINE(readability-make-member-function-const): it moves bytes through the channel
 Result<std::size_t> Channel::read_some(std::span<char> buffer, std::chrono::milliseconds timeout) {
+  RFBENCH_ASSERT(handle != -1); // not moved from
   auto const ready = posix::wait_for(static_cast<int>(handle), POLLIN, timeout);
   if(!ready.has_value()) {
     return std::unexpected{ready.error()};
@@ -202,6 +204,7 @@ Result<std::size_t> Channel::read_some(std::span<char> buffer, std::chrono::mill
 
 // NOLINTNEXTLINE(readability-make-member-function-const): it moves bytes through the channel
 Result<void> Channel::write_all(std::string_view data, std::chrono::milliseconds timeout) {
+  RFBENCH_ASSERT(handle != -1); // not moved from
   while(!data.empty()) {
     ssize_t const count = ::send(static_cast<int>(handle), data.data(), data.size(), MSG_DONTWAIT | MSG_NOSIGNAL);
     if(count >= 0) {

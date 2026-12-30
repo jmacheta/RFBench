@@ -188,7 +188,7 @@ std::set<std::string> frame_header_keys() {
   frame.y = rfbench::device::Axis{.points = std::vector<double>{0, 1}, .unit = "s"};
   frame.device_sweep_count = 1;
   frame.swept = 1;
-  frame.channels = {{.id = "c", .unit = "dB", .data = std::vector<float>{0, 1}}};
+  frame.channels = {{.id = "c", .unit = "dB", .data = std::vector<float>{0, 1, 2, 3}}};
   auto const extra = rfbench::server::input_warning_json({.state = rfbench::measure::InputState::over, .level = 1, .max = 0});
   auto const message = rfbench::device::encode_frame(frame, "d", extra);
   std::swap(frame.x.points, frame.y->points);

@@ -39,19 +39,7 @@ Result<Values> SiglentDevice::read(std::span<Id const> ids, Progress &progress) 
     }
     look_due = true;
   }
-  Values all = values();
-  if(ids.empty()) {
-    return all;
-  }
-  Values wanted;
-  for(auto const &id : ids) {
-    Value const *const value = find_value(all, id);
-    if(value == nullptr) {
-      return fail(Code::invalid_argument, "not a parameter of the current mode", id);
-    }
-    wanted.emplace_back(id, *value);
-  }
-  return wanted;
+  return pick(values(), ids);
 }
 
 Result<WriteReport> SiglentDevice::write(Values const &changes, Progress &progress) {
@@ -121,7 +109,7 @@ std::optional<std::string> SiglentDevice::apply(Id const &id, Value const &value
     return "read-only";
   }
   std::string argument = argument_of(*setting, value);
-  if(setting->form == Form::flag && setting->command.ends_with(":MODE")) { // a trace
+  if(setting->type == Type::boolean && setting->command.ends_with(":MODE")) { // a trace
     if(same_value(held.at(id), value)) {
       return std::nullopt;
     }
@@ -130,7 +118,7 @@ std::optional<std::string> SiglentDevice::apply(Id const &id, Value const &value
   if(auto const sent = send(std::format("{} {}", setting->command, argument)); !sent.has_value()) {
     return sent.error().message;
   }
-  if(setting->form == Form::flag || setting->form == Form::choice) {
+  if(setting->type == Type::boolean || setting->type == Type::choice) {
     held.insert_or_assign(id, value); // decides which others are in force for the rest of this write
     for(auto &one : table) {
       if(one.when.has_value() && one.when->id == id && !one.answers.has_value() && in_force(one)) {

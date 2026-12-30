@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <iterator>
 #include <limits>
 #include <system_error>
 #include <type_traits>
@@ -78,6 +79,13 @@ Value const *find_value(Values const &values, std::string_view id) {
   return found == values.end() ? nullptr : &found->second;
 }
 
+std::size_t axis_points(Axis const &axis) {
+  auto const *const grid = std::get_if<Grid>(&axis.points);
+  return grid != nullptr ? grid->count : std::get<std::vector<double>>(axis.points).size();
+}
+
+std::size_t frame_points(Frame const &frame) { return axis_points(frame.x) * (frame.y.has_value() ? axis_points(*frame.y) : 1); }
+
 std::optional<double> as_number(Value const &value) {
   if(auto const *number = std::get_if<double>(&value); number != nullptr) {
     return *number;
@@ -109,6 +117,54 @@ bool same_value(Value const &left, Value const &right) {
         }
       },
       left);
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): before and now, in the order of the name
+Values changed_since(Values const &before, Values now) {
+  std::erase_if(now, [&](auto const &entry) {
+    Value const *const old = find_value(before, entry.first);
+    return old != nullptr && same_value(*old, entry.second);
+  });
+  return now;
+}
+
+Result<Values> pick(Values all, std::span<Id const> ids) {
+  if(ids.empty()) {
+    return all;
+  }
+  Values picked;
+  for(Id const &id : ids) {
+    Value const *const value = find_value(all, id);
+    if(value == nullptr) {
+      return std::unexpected(Error{.code = Code::invalid_argument, .message = "unknown parameter", .id = id});
+    }
+    picked.emplace_back(id, *value);
+  }
+  return picked;
+}
+
+Result<void> ended_by(StopReason stop) {
+  if(stop == StopReason::close) {
+    return std::unexpected(Error{.code = Code::cancelled, .message = "acquire was ended by close", .id = ""});
+  }
+  return {};
+}
+
+Value clamped(Value const &value, Parameter const &parameter) {
+  auto const number = as_number(value);
+  if(!number.has_value() || parameter.ranges.empty()) {
+    return value;
+  }
+  double nearest = *number;
+  double distance = std::numeric_limits<double>::infinity();
+  for(Range const &range : parameter.ranges) {
+    double const inside = std::clamp(*number, range.min, range.max);
+    if(std::abs(inside - *number) < distance) {
+      distance = std::abs(inside - *number);
+      nearest = inside;
+    }
+  }
+  return parameter.type == Type::integer ? Value{static_cast<std::int64_t>(nearest)} : Value{nearest};
 }
 
 bool is_window_id(std::string_view id) { return id == "sweep.start" || id == "sweep.stop" || id == "sweep.center" || id == "sweep.span"; }
@@ -151,7 +207,9 @@ void mark_advanced(std::span<Parameter> parameters, std::span<Advanced const> se
   for(Parameter &parameter : parameters) {
     if(auto const found = std::ranges::find(settings, std::string_view{parameter.id}, &Advanced::id); found != settings.end()) {
       parameter.advanced = true;
-      parameter.default_value = found->default_value;
+      if(found->default_value.has_value()) {
+        parameter.default_value = found->default_value;
+      }
     }
   }
 }
@@ -162,23 +220,25 @@ void set_defaults(std::span<Parameter> parameters, Values const &defaults) {
     if(found == nullptr) {
       continue;
     }
-    Value value = *found;
-    if(auto const number = as_number(value); number.has_value() && !parameter.ranges.empty()) {
-      double nearest = *number;
-      double distance = std::numeric_limits<double>::infinity();
-      for(Range const &range : parameter.ranges) {
-        double const inside = std::clamp(*number, range.min, range.max);
-        if(std::abs(inside - *number) < distance) {
-          distance = std::abs(inside - *number);
-          nearest = inside;
-        }
-      }
-      value = parameter.type == Type::integer ? Value{static_cast<std::int64_t>(nearest)} : Value{nearest};
-    }
+    Value value = clamped(*found, parameter);
     if(!check_change(std::array{parameter}, parameter.id, value).has_value()) {
       parameter.default_value = std::move(value);
     }
   }
+}
+
+Action single_sweep_action(std::string description) {
+  Action single;
+  single.id = "single_sweep";
+  single.label = "Single sweep";
+  single.description = std::move(description);
+  single.tag = "spectrum.single_sweep";
+  return single;
+}
+
+void add_used_groups(Schema &schema, std::span<Group const> groups) {
+  std::ranges::copy_if(groups, std::back_inserter(schema.groups),
+                       [&](Group const &group) { return std::ranges::contains(schema.parameters, group.id, &Parameter::group); });
 }
 
 Values preset_values(Schema const &schema) {
@@ -232,6 +292,21 @@ std::filesystem::path user_data_directory(std::string_view name) {
   std::error_code ignored;
   std::filesystem::create_directories(directory, ignored);
   return directory;
+}
+
+std::filesystem::path record_path(std::string_view value, Host const &host) {
+  return value.empty() ? host.data_directory() / "session.jsonl" : std::filesystem::path{value};
+}
+
+Result<std::unique_ptr<transport::Stream>> recorded(std::unique_ptr<transport::Stream> stream, std::optional<std::filesystem::path> const &file) {
+  if(!file.has_value()) {
+    return stream;
+  }
+  auto recording = transport::record(std::move(stream), *file);
+  if(!recording.has_value()) {
+    return std::unexpected(to_device_error(recording.error()));
+  }
+  return *std::move(recording);
 }
 
 } // namespace rfbench::device

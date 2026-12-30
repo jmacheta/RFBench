@@ -65,10 +65,10 @@ Result<std::unique_ptr<Device>> NanoVnaDriver::open(std::string_view address, Ho
     return std::unexpected(parsed.error());
   }
   NanoVnaOptions options;
-  std::optional<std::string> record_path;
+  std::optional<std::filesystem::path> record;
   for(auto const &[key, value] : parsed->options) {
     if(key == "record") {
-      record_path = value.empty() ? (host.data_directory() / "session.jsonl").string() : value;
+      record = record_path(value, host);
     } else if(key == "max_frequency") {
       double limit = 0;
       auto const [end, error] = std::from_chars(value.data(), value.data() + value.size(), limit);
@@ -92,15 +92,11 @@ Result<std::unique_ptr<Device>> NanoVnaDriver::open(std::string_view address, Ho
   if(!serial.has_value()) {
     return std::unexpected(to_device_error(serial.error()));
   }
-  std::unique_ptr<transport::Stream> stream = std::make_unique<transport::SerialPort>(std::move(*serial));
-  if(record_path.has_value()) {
-    auto recorded = transport::record(std::move(stream), *record_path);
-    if(!recorded.has_value()) {
-      return std::unexpected(to_device_error(recorded.error()));
-    }
-    stream = std::move(*recorded);
+  auto stream = recorded(std::make_unique<transport::SerialPort>(std::move(*serial)), record);
+  if(!stream.has_value()) {
+    return std::unexpected(stream.error());
   }
-  return open_nanovna(std::move(stream), options, host, progress);
+  return open_nanovna(std::move(*stream), options, host, progress);
 }
 
 } // namespace rfbench::plugins::nanovna

@@ -62,7 +62,8 @@ inline constexpr std::int64_t max_segmented_points = 10001; // of all segments t
  * @return the segments in ascending order, none overlapping, or why the table cannot be a sweep
  */
 [[nodiscard]] std::expected<std::vector<SweepSegment>, std::string> segments_from(Table const &table, SegmentLimits const &limits)
-    RFBENCH_PRE(limits.frequency.min < limits.frequency.max && limits.points.min >= 2);
+    RFBENCH_PRE(limits.frequency.min < limits.frequency.max && limits.points.min >= 2 && limits.points.min <= limits.points.max &&
+                limits.if_bandwidth.min <= limits.if_bandwidth.max && limits.level.min <= limits.level.max);
 
 /**
  * The first frequency a segment measures: 1 Hz above its start where the segment before it ends there, so that no point stands twice.

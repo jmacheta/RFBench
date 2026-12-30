@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "json_internal.hpp"
+#include "rfbench/device/helpers.hpp"
 #include "rfbench/device/json.hpp"
 #include "rfbench/transport/contract.hpp"
 
@@ -88,18 +89,6 @@ Result<Axis> axis_from_json(nlohmann::json const &json) {
   return fields.finish(std::move(axis));
 }
 
-std::uint64_t axis_count(Axis const &axis) {
-  return std::visit(
-      []<class T>(T const &form) -> std::uint64_t {
-        if constexpr(std::is_same_v<T, Grid>) {
-          return form.count;
-        } else {
-          return form.size();
-        }
-      },
-      axis.points);
-}
-
 Result<Channel> channel_from_json(nlohmann::json const &json) {
   if(!json.is_object()) {
     return std::unexpected(invalid("a frame channel is a JSON object with id, unit and complex, found " + std::string(json.type_name())));
@@ -147,7 +136,7 @@ Result<void> frame_fields_from_header(nlohmann::json const &header, Frame &frame
   if(fields.optional("swept") != nullptr) {
     std::uint64_t swept = 0;
     fields.read("swept", swept);
-    frame.swept = static_cast<std::uint32_t>(std::min(swept, axis_count(frame.x)));
+    frame.swept = static_cast<std::uint32_t>(std::min<std::uint64_t>(swept, std::numeric_limits<std::uint32_t>::max()));
   }
   fields.read("gap", frame.gap);
   fields.read("uncalibrated", frame.uncalibrated);
@@ -165,8 +154,8 @@ Result<void> frame_fields_from_header(nlohmann::json const &header, Frame &frame
 }
 
 Result<void> channel_data_from_message(std::string_view bytes, Frame &frame, std::size_t data_start) {
-  auto const x_count = axis_count(frame.x);
-  auto const y_count = frame.y.has_value() ? axis_count(*frame.y) : 1;
+  std::uint64_t const x_count = axis_points(frame.x);
+  std::uint64_t const y_count = frame.y.has_value() ? axis_points(*frame.y) : 1;
   if(bytes.size() < data_start) {
     return std::unexpected(invalid("a frame message is truncated before its data"));
   }
@@ -209,6 +198,10 @@ Result<void> channel_data_from_message(std::string_view bytes, Frame &frame, std
 } // namespace
 
 std::string encode_frame(Frame const &frame, std::string_view device, nlohmann::json const &extra) {
+  RFBENCH_ASSERT(extra.is_null() || extra.is_object());
+  RFBENCH_ASSERT(std::ranges::all_of(frame.channels, [&](Channel const &channel) {
+    return std::visit([](auto const &data) { return data.size(); }, channel.data) == frame_points(frame);
+  }));
   nlohmann::json channels = nlohmann::json::array();
   for(auto const &channel : frame.channels) {
     channels.push_back(nlohmann::json{
@@ -295,6 +288,9 @@ Result<std::pair<std::string, Frame>> decode_frame(std::string_view bytes) {
   auto const data_start = static_cast<std::size_t>(length_field_bytes) + length + pad;
   if(auto const data = channel_data_from_message(bytes, frame, data_start); !data.has_value()) {
     return std::unexpected(data.error());
+  }
+  if(frame.swept.has_value()) {
+    frame.swept = static_cast<std::uint32_t>(std::min<std::size_t>(*frame.swept, frame_points(frame)));
   }
   return std::pair<std::string, Frame>{*named, std::move(frame)};
 }

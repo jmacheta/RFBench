@@ -7,14 +7,14 @@
 
 namespace rfbench::host {
 
-bool Wire::send(char kind, std::string_view payload, std::chrono::milliseconds timeout) {
+bool Wire::send(Kind kind, std::string_view payload, std::chrono::milliseconds timeout) {
   if(payload.size() > max_message_bytes) {
     return false;
   }
   std::array<char, header_bytes> head{};
   auto const length = static_cast<std::uint32_t>(payload.size());
   std::memcpy(head.data(), &length, sizeof(length)); // both ends run on the same machine
-  head[4] = kind;
+  head[4] = static_cast<char>(kind);
   std::scoped_lock const lock{writing};
   return channel.write_all({head.data(), head.size()}, timeout).has_value() && channel.write_all(payload, timeout).has_value();
 }
@@ -38,7 +38,7 @@ std::expected<std::optional<Message>, std::string> Wire::receive(std::chrono::mi
     if(!in_payload) {
       std::uint32_t length = 0;
       std::memcpy(&length, header.data(), sizeof(length));
-      if(length > max_message_bytes || (header[4] != 'J' && header[4] != 'F')) {
+      if(length > max_message_bytes || (header[4] != static_cast<char>(Kind::json) && header[4] != static_cast<char>(Kind::frame))) {
         return std::unexpected("a message of an unknown kind or beyond the limit");
       }
       payload.resize(length);
@@ -46,7 +46,7 @@ std::expected<std::optional<Message>, std::string> Wire::receive(std::chrono::mi
       continue;
     }
     in_payload = false;
-    return Message{.is_frame = header[4] == 'F', .payload = std::exchange(payload, {})};
+    return Message{.kind = static_cast<Kind>(header[4]), .payload = std::exchange(payload, {})};
   }
 }
 

@@ -14,6 +14,7 @@ add_library(
   src/scpi_instrument.cpp
   src/segments.cpp
   src/sigmf.cpp
+  src/text.cpp
   src/time_text.cpp
 )
 target_include_directories(
@@ -36,6 +37,7 @@ target_sources(
          src/include/rfbench/device/runner.hpp
          src/include/rfbench/device/scan_ranges.hpp
          src/include/rfbench/device/scpi_instrument.hpp
+         src/include/rfbench/device/text.hpp
          src/include/rfbench/device/segments.hpp
          src/include/rfbench/device/sigmf.hpp
 )

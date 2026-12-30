@@ -380,12 +380,7 @@ WriteReport LibreVnaDevice::report_of(WriteState &state) {
   Values const &provenance_before = state.provenance_before;
   WriteReport report;
   report.results = std::move(state.results);
-  for(auto const &[id, value] : snapshot()) {
-    auto const *const held = find_value(before, id);
-    if(held == nullptr || !same_value(*held, value)) {
-      report.changed.emplace_back(id, value);
-    }
-  }
+  report.changed = changed_since(before, snapshot());
   auto const provenance_after = provenance_now();
   bool const moved = provenance_after.size() != provenance_before.size() ||
                      !std::ranges::equal(provenance_after, provenance_before, [](auto const &left, auto const &right) {

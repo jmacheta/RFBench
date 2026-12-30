@@ -167,21 +167,7 @@ public:
   }
 
   using Device::read;
-  Result<Values> read(std::span<Id const> ids, [[maybe_unused]] Progress &progress) override {
-    Values all = snapshot();
-    if(ids.empty()) {
-      return all;
-    }
-    Values values;
-    for(Id const &id : ids) {
-      Value const *const value = find_value(all, id);
-      if(value == nullptr) {
-        return std::unexpected(Error{.code = Code::invalid_argument, .message = "sim: not a parameter of the receiver", .id = id});
-      }
-      values.emplace_back(id, *value);
-    }
-    return values;
-  }
+  Result<Values> read(std::span<Id const> ids, [[maybe_unused]] Progress &progress) override { return pick(snapshot(), ids); }
 
   Result<WriteReport> write(Values const &changes, [[maybe_unused]] Progress &progress) override {
     Values const before = snapshot();
@@ -193,13 +179,10 @@ public:
     auto const parameters = schema().parameters;
     bool shapes_changed = now.size() != before.size();
     report.schema_changed = shapes_changed;
-    for(auto const &[id, value] : now) {
-      Value const *const old_value = find_value(before, id);
-      if(old_value == nullptr || !same_value(value, *old_value)) {
-        shapes_changed = shapes_changed || find_parameter(parameters, id)->shapes_data;
-        report.schema_changed = report.schema_changed || id == "unit.power" || index_in(id, "level", ".detector", max_detectors).has_value();
-        report.changed.emplace_back(id, value);
-      }
+    report.changed = changed_since(before, now);
+    for(auto const &[id, value] : report.changed) {
+      shapes_changed = shapes_changed || find_parameter(parameters, id)->shapes_data;
+      report.schema_changed = report.schema_changed || id == "unit.power" || index_in(id, "level", ".detector", max_detectors).has_value();
     }
     if(shapes_changed) {
       ++settings_sequence;
@@ -232,10 +215,7 @@ public:
     }
     for(;;) {
       if(StopReason const stop = sink.stop_requested(); stop != StopReason::none) {
-        if(stop == StopReason::close) {
-          return std::unexpected(Error{.code = Code::cancelled, .message = "sim: acquire was ended by close", .id = ""});
-        }
-        return Result<void>{}; // the scan stays pending for the next acquire
+        return ended_by(stop); // the scan stays pending for the next acquire
       }
       if(!scan.has_value() && (settings.continuous || armed)) {
         armed = false;
@@ -324,12 +304,7 @@ private:
     display.ranges = {{.min = min_display_range_db, .max = max_display_range_db, .step = 0}};
     schema.parameters.push_back(std::move(display));
     schema.parameters.push_back(param("continuous", "Continuous", Type::boolean, "", "spectrum.continuous", false));
-    Action single;
-    single.id = "single_sweep";
-    single.label = "Single sweep";
-    single.description = "Starts one scan; its frames come from acquire.";
-    single.tag = "spectrum.single_sweep";
-    schema.actions.push_back(std::move(single));
+    schema.actions.push_back(single_sweep_action("Starts one scan; its frames come from acquire."));
     Stream stream;
     stream.id = "scan";
     stream.label = "Scan";

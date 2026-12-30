@@ -121,12 +121,7 @@ public:
     calibrated.access = Access::read;
     schema.parameters.push_back(calibrated);
     schema.parameters.push_back(param("continuous", "Continuous", Type::boolean, "", "spectrum.continuous", false));
-    Action single;
-    single.id = "single_sweep";
-    single.label = "Single sweep";
-    single.description = "Arms one sweep; its frame comes from acquire.";
-    single.tag = "spectrum.single_sweep";
-    schema.actions.push_back(single);
+    schema.actions.push_back(single_sweep_action("Arms one sweep; its frame comes from acquire."));
     Stream stream;
     stream.id = "s_parameters";
     stream.label = "S-parameters";
@@ -149,20 +144,7 @@ public:
   }
 
   using Device::read;
-  Result<Values> read(std::span<Id const> ids, [[maybe_unused]] Progress &progress) override {
-    if(ids.empty()) {
-      return snapshot();
-    }
-    Values values;
-    for(Id const &id : ids) {
-      Value value = value_of(id);
-      if(std::holds_alternative<std::monostate>(value)) {
-        return std::unexpected(Error{.code = Code::invalid_argument, .message = "sim: not a parameter of the VNA", .id = id});
-      }
-      values.emplace_back(id, std::move(value));
-    }
-    return values;
-  }
+  Result<Values> read(std::span<Id const> ids, [[maybe_unused]] Progress &progress) override { return pick(snapshot(), ids); }
 
   Result<WriteReport> write(Values const &changes, [[maybe_unused]] Progress &progress) override {
     Values const before = snapshot();
@@ -171,13 +153,10 @@ public:
       report.results.push_back(apply(id, value));
     }
     bool shapes_changed = false;
-    for(auto const &[id, old_value] : before) {
-      Value now = value_of(id);
-      if(!same_value(now, old_value)) {
-        shapes_changed = shapes_changed || id != "continuous";
-        report.schema_changed = report.schema_changed || id == "s_parameters.select"; // the stream's channels follow it
-        report.changed.emplace_back(id, std::move(now));
-      }
+    report.changed = changed_since(before, snapshot());
+    for(auto const &[id, value] : report.changed) {
+      shapes_changed = shapes_changed || id != "continuous";
+      report.schema_changed = report.schema_changed || id == "s_parameters.select"; // the stream's channels follow it
     }
     if(shapes_changed) {
       ++settings_sequence;
@@ -198,10 +177,7 @@ public:
   Result<void> acquire(Sink &sink) override {
     for(;;) {
       if(StopReason const stop = sink.stop_requested(); stop != StopReason::none) {
-        if(stop == StopReason::close) {
-          return std::unexpected(Error{.code = Code::cancelled, .message = "sim: acquire was ended by close", .id = ""});
-        }
-        return Result<void>{}; // the sweep stays pending for the next acquire
+        return ended_by(stop); // the sweep stays pending for the next acquire
       }
       if(!pending.has_value()) {
         if(!continuous && !armed) {

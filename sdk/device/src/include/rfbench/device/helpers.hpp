@@ -2,6 +2,7 @@
 #define RFBENCH_DEVICE_HELPERS_HPP
 
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -9,6 +10,7 @@
 
 #include "rfbench/device/device.hpp"
 #include "rfbench/transport/contract.hpp"
+#include "rfbench/transport/stream.hpp"
 
 // Lookups, value conversions, parameter builders and the check of a written value, for plugins and the core.
 
@@ -33,6 +35,11 @@ namespace rfbench::device {
  * @return the parameter, or nullptr
  */
 [[nodiscard]] Parameter const *find_tagged(std::span<Parameter const> parameters, std::string_view tag);
+
+[[nodiscard]] std::size_t axis_points(Axis const &axis);
+
+/** The values of each channel of a frame: the points of x, times those of y. */
+[[nodiscard]] std::size_t frame_points(Frame const &frame);
 
 /** "rx[2]." of a setting of a further receiver, "" of the first one's. */
 [[nodiscard]] constexpr std::string_view receiver_prefix(std::string_view id) {
@@ -67,6 +74,45 @@ namespace rfbench::device {
  * @return true when they are the same
  */
 [[nodiscard]] bool same_value(Value const &left, Value const &right);
+
+/**
+ * The values that are not as they were: changed, or not there before.
+ *
+ * @param before the values held before
+ * @param now the values held now
+ *
+ * @return the entries of `now`, in its order
+ */
+[[nodiscard]] Values changed_since(Values const &before, Values now);
+
+/**
+ * What a read answers from all the values of a device.
+ *
+ * @param all every value
+ * @param ids the ids asked for; empty: all
+ *
+ * @return the values of `ids` in their order, or Code::invalid_argument for an id `all` does not hold
+ */
+[[nodiscard]] Result<Values> pick(Values all, std::span<Id const> ids);
+
+/**
+ * What an acquire returns when it is asked to stop.
+ *
+ * @param stop why
+ *
+ * @return Code::cancelled on a close, else nothing
+ */
+[[nodiscard]] Result<void> ended_by(StopReason stop);
+
+/**
+ * A number moved to the nearest one the parameter's ranges hold, of the parameter's type.
+ *
+ * @param value the value
+ * @param parameter the parameter
+ *
+ * @return the value itself where it is no number or the parameter has no ranges
+ */
+[[nodiscard]] Value clamped(Value const &value, Parameter const &parameter);
 
 /**
  * Tells whether an id is one of the sweep window: sweep.start, .stop, .center or .span.
@@ -172,6 +218,17 @@ void set_defaults(std::span<Parameter> parameters, Values const &defaults);
  */
 [[nodiscard]] std::optional<std::string> check_change(std::span<Parameter const> parameters, std::string_view id, Value const &value);
 
+/** The `single_sweep` action of a swept device, with its label and tag. */
+[[nodiscard]] Action single_sweep_action(std::string description);
+
+/**
+ * Appends the groups that a parameter of the schema names, in the order given.
+ *
+ * @param schema the schema
+ * @param groups the groups a parameter may name
+ */
+void add_used_groups(Schema &schema, std::span<Group const> groups);
+
 /**
  * The writable per-user directory $XDG_DATA_HOME/rfbench/<name> (~/.local/share/rfbench/<name>, on Windows
  * %LOCALAPPDATA%\rfbench\<name>), created when missing.
@@ -181,6 +238,20 @@ void set_defaults(std::span<Parameter> parameters, Values const &defaults);
  * @return the directory
  */
 [[nodiscard]] std::filesystem::path user_data_directory(std::string_view name);
+
+/** The file of the address option `record=<value>`; an empty value is session.jsonl in the data directory. */
+[[nodiscard]] std::filesystem::path record_path(std::string_view value, Host const &host);
+
+/**
+ * Records a stream when a file is given.
+ *
+ * @param stream the stream
+ * @param file the recording, or nothing
+ *
+ * @return the recording stream, or `stream` itself; the error of the transport when the file does not open
+ */
+[[nodiscard]] Result<std::unique_ptr<transport::Stream>> recorded(std::unique_ptr<transport::Stream> stream,
+                                                                  std::optional<std::filesystem::path> const &file);
 
 } // namespace rfbench::device
 

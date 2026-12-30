@@ -1,6 +1,7 @@
 #include <utility>
 
 #include "rfbench/device/clock.hpp"
+#include "rfbench/transport/contract.hpp"
 
 namespace rfbench::device {
 
@@ -12,6 +13,7 @@ std::chrono::steady_clock::time_point ManualClock::now() const {
 }
 
 void ManualClock::advance(std::chrono::nanoseconds step) {
+  RFBENCH_ASSERT(step >= std::chrono::nanoseconds{0});
   std::scoped_lock const lock{mutex};
   current_time += step;
 }

@@ -144,7 +144,7 @@ public:
     auto const held = std::ranges::find(values, id, &std::pair<Id, Value>::first);
     RFBENCH_ASSERT(held != values.end());
     if(id == "average.count") {
-      held->second = Value{std::clamp(std::get<std::int64_t>(value), std::int64_t{1}, static_cast<std::int64_t>(most_averages))};
+      held->second = value;
       return {}; // a sweep sends it with its window
     }
     std::string command;

@@ -15,6 +15,7 @@
 #include <system_error>
 #include <vector>
 
+#include "rfbench/device/text.hpp"
 #include "rfbench/measure/measure.hpp"
 
 #include "measure_internal.hpp"
@@ -50,19 +51,6 @@ std::vector<std::string_view> words_of(std::string_view line) {
   return words;
 }
 
-/** The whole word, a leading `+` allowed. */
-std::optional<double> number(std::string_view word) {
-  if(word.starts_with('+')) {
-    word.remove_prefix(1);
-  }
-  double value = 0;
-  auto const [end, error] = std::from_chars(word.data(), word.data() + word.size(), value);
-  if(error != std::errc{} || end != word.data() + word.size() || !std::isfinite(value)) {
-    return std::nullopt;
-  }
-  return value;
-}
-
 /** `words` starts with the `#` one. */
 std::expected<Options, std::string> options_of(std::vector<std::string_view> words) {
   words.front().remove_prefix(1);
@@ -89,7 +77,7 @@ std::expected<Options, std::string> options_of(std::vector<std::string_view> wor
     } else if(word == "RI") {
       options.notation = Notation::real_imag;
     } else if(word == "R" && index + 1 < words.size()) {
-      if(number(words[++index]) != reference_ohm) {
+      if(device::parse_number(words[++index]) != reference_ohm) {
         return std::unexpected("the reference impedance is not 50 ohm");
       }
     } else if(word == "Y" || word == "Z" || word == "H" || word == "G") {
@@ -116,7 +104,7 @@ std::expected<std::optional<FixturePoint>, std::string> point_of(std::vector<std
                                                                  std::vector<FixturePoint> const &points) {
   std::array<double, network_numbers> values{};
   for(auto [index, word] : enumerate(words)) {
-    auto const read = number(word);
+    auto const read = device::parse_number(word);
     if(!read.has_value()) {
       return std::unexpected("not a number");
     }

@@ -125,13 +125,6 @@ inline std::optional<std::size_t> first_channel(device::Frame const &frame, devi
 
 inline bool is_complex(device::Channel const &channel) { return std::holds_alternative<std::vector<std::complex<float>>>(channel.data); }
 
-inline std::uint64_t axis_points(device::Axis const &axis) {
-  if(auto const *points = std::get_if<std::vector<double>>(&axis.points); points != nullptr) {
-    return points->size();
-  }
-  return std::get<device::Grid>(axis.points).count;
-}
-
 inline std::vector<double> x_values(device::Axis const &axis, std::size_t count) {
   if(auto const *points = std::get_if<std::vector<double>>(&axis.points); points != nullptr) {
     std::vector<double> out = *points;

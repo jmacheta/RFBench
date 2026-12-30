@@ -10,6 +10,7 @@
 #include <string_view>
 #include <vector>
 
+#include "rfbench/transport/contract.hpp"
 #include "rfbench/transport/stream.hpp"
 
 namespace rfbench::transport {
@@ -41,7 +42,7 @@ public:
    *
    * @return the count, 0 on a timeout; Status::disconnected when the other end is gone
    */
-  [[nodiscard]] Result<std::size_t> read_some(std::span<char> buffer, std::chrono::milliseconds timeout);
+  [[nodiscard]] Result<std::size_t> read_some(std::span<char> buffer, std::chrono::milliseconds timeout) RFBENCH_PRE(!buffer.empty());
 
   /**
    * Writes all of the bytes.
@@ -75,7 +76,8 @@ public:
    *
    * @return the running program and this end of the channel, or why it cannot be started
    */
-  [[nodiscard]] static Result<Spawned> start_with_channel(std::filesystem::path const &program, std::vector<std::string> arguments);
+  [[nodiscard]] static Result<Spawned> start_with_channel(std::filesystem::path const &program, std::vector<std::string> arguments)
+      RFBENCH_PRE(!program.empty());
 
   ChildProcess(ChildProcess &&other) noexcept;
   ChildProcess &operator=(ChildProcess &&other) noexcept;
@@ -98,7 +100,7 @@ public:
    *
    * @param grace how long the program may take to end
    */
-  void stop(std::chrono::milliseconds grace = std::chrono::seconds{3});
+  void stop(std::chrono::milliseconds grace = std::chrono::seconds{3}) RFBENCH_PRE(grace >= std::chrono::milliseconds{0});
 
 private:
 #ifdef _WIN32

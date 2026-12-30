@@ -10,26 +10,18 @@
 
 #include "rfbench/conformance/checks.hpp"
 #include "rfbench/conformance/session.hpp"
+#include "rfbench/device/helpers.hpp"
 #include "rfbench/test_support/latency.hpp"
 
 namespace rfbench::conformance {
 
 namespace {
 
-using device::Axis;
 using device::Frame;
-using device::Grid;
 using device::Schema;
 using device::StopReason;
 
 using Clock = std::chrono::steady_clock;
-
-std::size_t axis_count(Axis const &axis) {
-  if(std::holds_alternative<Grid>(axis.points)) {
-    return std::get<Grid>(axis.points).count;
-  }
-  return std::get<std::vector<double>>(axis.points).size();
-}
 
 /** False when the write or the action fails. */
 bool start_running(Session &session, Fixture const &fixture) {
@@ -176,10 +168,7 @@ void check_frame_layout(Frame const &frame, Schema const &schema, std::uint64_t 
     channel_ids.push_back(channel.id);
   }
   EXPECT_EQ(channel_ids, stream->channels) << frame.stream << ": the channels are not the stream's, in its order";
-  std::size_t per_channel = axis_count(frame.x);
-  if(frame.y.has_value()) {
-    per_channel *= axis_count(*frame.y);
-  }
+  std::size_t const per_channel = device::frame_points(frame);
   for(auto const &channel : frame.channels) {
     std::size_t const size = std::visit([](auto const &data) { return data.size(); }, channel.data);
     EXPECT_EQ(size, per_channel) << frame.stream << " " << channel.id << " holds " << size << " values";

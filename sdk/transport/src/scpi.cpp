@@ -24,9 +24,7 @@ constexpr std::array<std::string_view, 4> error_names{"a query error", "a device
 } // namespace
 
 Scpi::Scpi(std::unique_ptr<Stream> stream, ScpiDialect dialect, std::function<bool()> is_aborted)
-    : stream{std::move(stream)}, dialect{dialect}, is_aborted{std::move(is_aborted)} {
-  RFBENCH_ASSERT(this->stream != nullptr && this->is_aborted != nullptr);
-}
+    : stream{std::move(stream)}, dialect{dialect}, is_aborted{std::move(is_aborted)} {}
 
 std::string_view Scpi::error_query() const { return dialect.errors == ScpiErrors::queue ? "SYST:ERR?" : "*ESR?"; }
 

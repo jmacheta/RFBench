@@ -15,6 +15,7 @@
 #include <windows.h>
 #endif
 
+#include "messages.hpp"
 #include "rfbench/device/json.hpp"
 #include "rfbench/device/plugin.hpp"
 #include "wire.hpp"
@@ -22,13 +23,10 @@
 namespace {
 
 using namespace rfbench;
+using host::Malformed;
 using nlohmann::json;
 using std::chrono::milliseconds;
 using std::chrono::steady_clock;
-
-struct Malformed : std::runtime_error {
-  using std::runtime_error::runtime_error;
-};
 
 // The server is gone, or sent what it should not.
 class Server {
@@ -66,28 +64,40 @@ public:
     }
   }
 
-  void send(json const &message) { std::ignore = wire.send_json(message); }
+  // A message the server would refuse ends the process, so that no call is left waiting for it.
+  void send(json const &message) {
+    auto const text = device::json_text(message);
+    if(text.size() > host::max_message_bytes) {
+      throw Malformed{"a message beyond the limit"};
+    }
+    std::ignore = wire.send(host::Kind::json, text, milliseconds::max());
+  }
 
-  // NOLINTNEXTLINE(cppcoreguidelines-avoid-const-or-ref-data-members): it borrows what outlives it
-  host::Wire &wire;
+  // One beyond the limit is logged and left out.
+  void send_frame(device::Frame const &frame) {
+    auto const message = device::encode_frame(frame, "");
+    if(message.size() > host::max_message_bytes) {
+      send({{"event", "log"},
+            {"level", static_cast<int>(device::Level::warning)},
+            {"message", "a frame of " + frame.stream + " is beyond the message limit"}});
+      return;
+    }
+    std::ignore = wire.send(host::Kind::frame, message, milliseconds::max());
+  }
 
 private:
   static json parse(host::Message const &message) {
     auto body = host::parse(message.payload);
-    if(message.is_frame || !body.has_value()) {
+    if(message.kind == host::Kind::frame || !body.has_value()) {
       throw Malformed{"a malformed request"};
     }
     return std::move(*body);
   }
 
-  static device::StopReason stop_of(json const &body) {
-    auto const value = body.at("stop").get<int>();
-    if(value < 0 || value > static_cast<int>(device::StopReason::close)) {
-      throw Malformed{"an unknown stop reason"};
-    }
-    return static_cast<device::StopReason>(value);
-  }
+  static device::StopReason stop_of(json const &body) { return host::enum_from(body.at("stop"), device::StopReason::close); }
 
+  // NOLINTNEXTLINE(cppcoreguidelines-avoid-const-or-ref-data-members): it borrows what outlives it
+  host::Wire &wire;
   device::StopReason stop = device::StopReason::none;
 };
 
@@ -106,7 +116,7 @@ public:
   }
   void not_busy() override { server.send({{"event", "not_busy"}}); }
   [[nodiscard]] device::StopReason stop_requested() const override { return last_stop = server.stop_requested(); }
-  void frame(device::Frame frame) override { std::ignore = server.wire.send('F', device::encode_frame(frame, ""), milliseconds::max()); }
+  void frame(device::Frame frame) override { server.send_frame(frame); }
   void changed(device::Values values, std::uint64_t settings_sequence) override {
     server.send({{"event", "changed"}, {"values", device::to_json(values)}, {"sequence", settings_sequence}});
   }
@@ -139,37 +149,6 @@ private:
   std::filesystem::path directory;
 };
 
-device::DiscoveryContext context_from_json(json const &from) {
-  device::DiscoveryContext context;
-  for(auto const &port : from.at("serial_ports")) {
-    context.serial_ports.push_back({.path = port.at("path").get<std::string>(),
-                                    .vendor_id = port.at("vendor").get<std::uint16_t>(),
-                                    .product_id = port.at("product_id").get<std::uint16_t>(),
-                                    .serial = port.at("serial").get<std::string>(),
-                                    .product = port.at("product").get<std::string>(),
-                                    .manufacturer = port.at("manufacturer").get<std::string>()});
-  }
-  for(auto const &item : from.at("usb")) {
-    context.usb.push_back({.vendor_id = item.at("vendor").get<std::uint16_t>(),
-                           .product_id = item.at("product_id").get<std::uint16_t>(),
-                           .serial = item.at("serial").get<std::string>(),
-                           .product = item.at("product").get<std::string>(),
-                           .manufacturer = item.at("manufacturer").get<std::string>()});
-  }
-  context.configured = from.at("configured").get<std::vector<std::string>>();
-  context.open = from.at("open").get<std::vector<std::string>>();
-  context.deadline = steady_clock::now() + milliseconds{from.at("ms").get<std::int64_t>()};
-  return context;
-}
-
-json found_to_json(std::vector<device::Found> const &found) {
-  json list = json::array();
-  for(auto const &item : found) {
-    list.push_back({{"address", item.address}, {"label", item.label}, {"serial", item.serial}, {"in_use", item.in_use}, {"role", item.role}});
-  }
-  return list;
-}
-
 json device_call(device::Device &device, json const &request, Relay &relay) {
   auto const call = request.at("call").get<std::string>();
   auto const failed = [](device::Error const &error) { return json{{"error", device::to_json(error)}}; };
@@ -196,16 +175,7 @@ json device_call(device::Device &device, json const &request, Relay &relay) {
     if(!report.has_value()) {
       return failed(report.error());
     }
-    json results = json::array();
-    for(auto const &result : report->results) {
-      results.push_back(
-          {{"id", result.id}, {"outcome", static_cast<int>(result.outcome)}, {"value", device::to_json(result.value)}, {"message", result.message}});
-    }
-    return {{"result",
-             {{"results", std::move(results)},
-              {"changed", device::to_json(report->changed)},
-              {"sequence", report->settings_sequence},
-              {"schema_changed", report->schema_changed}}}};
+    return {{"result", host::report_to_json(*report)}};
   }
   if(call == "run") {
     auto const action = request.at("action").get<std::string>();
@@ -227,63 +197,42 @@ json device_call(device::Device &device, json const &request, Relay &relay) {
   throw Malformed{"an unknown call"};
 }
 
-// NOLINTNEXTLINE(readability-function-cognitive-complexity): one loop over the calls, in the order they arrive
-void serve(Server &server, std::filesystem::path const &module, std::string const &name) {
-  std::shared_ptr<device::PluginLibrary> library;
-  std::unique_ptr<ForwardedHost> forwarded;
-  std::unique_ptr<device::Device> device;
-  Relay relay{server};
-  bool opened = false; // the driver may still hold a session
-  // The driver's sessions must have ended first: the end of the process ends the threads that do it.
-  auto const close = [&] {
-    device.reset();
-    if(!std::exchange(opened, false)) {
-      return;
+json failure(device::Code code, std::string message) {
+  return {{"error", device::to_json(device::Error{.code = code, .message = std::move(message), .id = ""})}};
+}
+
+// The module of this process, and the device once it is open.
+class HostedPlugin {
+public:
+  HostedPlugin(Server &server, std::filesystem::path module, std::string name)
+      : server(server), module(std::move(module)), name(std::move(name)), relay(server) {}
+
+  // Why the module is not the plugin asked for, or nothing; a loaded one stays.
+  std::optional<json> load() {
+    if(library != nullptr) {
+      return std::nullopt;
     }
-    server.send({{"event", "releasing"}});
-    if(!library->driver().wait_until_released(host::release_patience)) {
-      forwarded->log(device::Level::warning, "the device's session did not end in time");
+    auto loaded = device::PluginLibrary::load(module);
+    if(!loaded.has_value()) {
+      return json{{"error", device::to_json(loaded.error())}};
     }
-  };
-  while(auto const request = server.request()) {
-    auto const call = request->at("call").get<std::string>();
-    if(call == "close") {
-      close();
-      server.send({{"result", json::object()}});
-      return;
+    library = std::move(*loaded);
+    if(library->driver().name() != name) {
+      return failure(device::Code::unsupported, module.string() + " is the plugin " + std::string{library->driver().name()} + ", not " + name);
     }
+    return std::nullopt;
+  }
+
+  // What a call other than close answers; a failed one leaves no session behind.
+  json answer(std::string const &call, json const &request) {
     json reply;
     try {
-      if(library == nullptr) {
-        auto loaded = device::PluginLibrary::load(module);
-        if(!loaded.has_value()) {
-          server.send({{"error", device::to_json(loaded.error())}});
-          return;
-        }
-        library = std::move(*loaded);
-        if(library->driver().name() != name) {
-          server.send({{"error", device::to_json(device::Error{.code = device::Code::unsupported,
-                                                               .message = module.string() + " is the plugin " +
-                                                                          std::string{library->driver().name()} + ", not " + name,
-                                                               .id = ""})}});
-          return;
-        }
-      }
       if(call == "discover") {
-        reply = {{"result", found_to_json(library->driver().discover(context_from_json(request->at("context"))))}};
+        reply = {{"result", host::found_to_json(library->driver().discover(host::context_from_json(request.at("context"))))}};
       } else if(call == "open" && device == nullptr) {
-        forwarded = std::make_unique<ForwardedHost>(server, static_cast<device::Level>(std::clamp(request->at("log_level").get<int>(), 0, 4)),
-                                                    request->at("data_directory").get<std::string>());
-        opened = true;
-        auto result = library->driver().open(request->at("address").get<std::string>(), *forwarded, relay);
-        if(result.has_value()) {
-          device = std::move(*result);
-          reply = {{"result", json::object()}};
-        } else {
-          reply = {{"error", device::to_json(result.error())}};
-        }
+        reply = open(request);
       } else if(device != nullptr) {
-        reply = device_call(*device, *request, relay);
+        reply = device_call(*device, request, relay);
       } else {
         throw Malformed{"a call without a device"};
       }
@@ -292,16 +241,69 @@ void serve(Server &server, std::filesystem::path const &module, std::string cons
     } catch(json::exception const &) {
       throw;
     } catch(std::exception const &e) {
-      reply = {{"error", device::to_json(device::Error{.code = device::Code::device_error, .message = e.what(), .id = ""})}};
+      reply = failure(device::Code::device_error, e.what());
     } catch(...) {
-      reply = {{"error", device::to_json(device::Error{.code = device::Code::device_error, .message = "the device threw an exception", .id = ""})}};
+      reply = failure(device::Code::device_error, "the device threw an exception");
     }
     if(device == nullptr) {
       close(); // a failed open may have left a session that is still ending
     }
-    server.send(reply);
+    return reply;
   }
-  close(); // the server went away
+
+  // The driver's sessions must have ended first: the end of the process ends the threads that do it.
+  void close() {
+    device.reset();
+    if(!std::exchange(opened, false)) {
+      return;
+    }
+    server.send({{"event", "releasing"}});
+    if(!library->driver().wait_until_released(host::release_patience)) {
+      forwarded->log(device::Level::warning, "the device's session did not end in time");
+    }
+  }
+
+private:
+  json open(json const &request) {
+    forwarded = std::make_unique<ForwardedHost>(server, host::enum_from(request.at("log_level"), device::Level::error),
+                                                request.at("data_directory").get<std::string>());
+    opened = true;
+    auto result = library->driver().open(request.at("address").get<std::string>(), *forwarded, relay);
+    if(!result.has_value()) {
+      return {{"error", device::to_json(result.error())}};
+    }
+    device = std::move(*result);
+    return {{"result", json::object()}};
+  }
+
+  // NOLINTNEXTLINE(cppcoreguidelines-avoid-const-or-ref-data-members): it borrows what outlives it
+  Server &server;
+  std::filesystem::path module;
+  std::string name;
+  // in the order of their lifetimes
+  std::shared_ptr<device::PluginLibrary> library;
+  std::unique_ptr<ForwardedHost> forwarded;
+  std::unique_ptr<device::Device> device;
+  Relay relay;
+  bool opened = false; // the driver may still hold a session
+};
+
+void serve(Server &server, std::filesystem::path const &module, std::string const &name) {
+  HostedPlugin plugin{server, module, name};
+  while(auto const request = server.request()) {
+    auto const call = request->at("call").get<std::string>();
+    if(call == "close") {
+      plugin.close();
+      server.send({{"result", json::object()}});
+      return;
+    }
+    if(auto const refused = plugin.load(); refused.has_value()) {
+      server.send(*refused);
+      return;
+    }
+    server.send(plugin.answer(call, *request));
+  }
+  plugin.close(); // the server went away
 }
 
 } // namespace

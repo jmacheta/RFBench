@@ -1,3 +1,4 @@
+#include "rfbench/device/text.hpp"
 #include "sim_internal.hpp"
 
 #include <algorithm>
@@ -5,6 +6,7 @@
 #include <charconv>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -16,26 +18,20 @@ using namespace rfbench::device;
 
 namespace {
 
-template <class Number> std::optional<Number> whole_number(std::string_view text) {
-  Number value{};
-  auto const [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
-  return error == std::errc{} && end == text.data() + text.size() ? std::optional{value} : std::nullopt;
-}
-
 bool take_flag(std::string_view text, bool &out) {
   out = text == "1";
   return out || text == "0";
 }
 
 bool take_count(std::string_view text, std::uint64_t &out) {
-  auto const value = whole_number<std::uint64_t>(text);
-  out = value.value_or(out);
-  return value.has_value();
+  auto const *const last = text.data() + text.size();
+  auto const [end, error] = std::from_chars(text.data(), last, out);
+  return error == std::errc{} && end == last;
 }
 
 bool take_real(std::string_view text, std::pair<double, double> range, double &out) {
-  auto const value = whole_number<double>(text);
-  bool const taken = value.has_value() && *value >= range.first && *value <= range.second; // false for NaN
+  auto const value = parse_number(text);
+  bool const taken = value.has_value() && *value >= range.first && *value <= range.second;
   out = taken ? *value : out;
   return taken;
 }
@@ -104,10 +100,11 @@ constexpr std::array options_known{
 Error invalid(std::string const &message) { return Error{.code = Code::invalid_argument, .message = "sim: " + message, .id = ""}; }
 
 Result<SimOptions> options_of(Address const &address) {
+  std::span<Option const> const known{options_known}; // MSVC's array iterators are no pointers
   SimOptions out;
   for(auto const &[key, text] : address.options) { // an unknown option is a typo, not something to open a device with
-    auto const *const option = std::ranges::find(options_known, key, &Option::key);
-    if(option == options_known.end() || !option->devices.contains(address.locator)) {
+    auto const option = std::ranges::find(known, key, &Option::key);
+    if(option == known.end() || !option->devices.contains(address.locator)) {
       return std::unexpected(invalid(address.locator + " has no option " + key));
     }
     if(!option->take(text, out)) {
