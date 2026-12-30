@@ -1086,4 +1086,17 @@ TEST(Limits, ASpurRangeFromTheCarrierInWidthsInDbcAndPerBandwidth) {
   EXPECT_EQ(result.passed, false);
 }
 
+TEST(Measurements, AToiProductIsNeverTheToneItself) {
+  auto const input = clean_frame(Domain::spectrum, tones({{380, -60}, {400, -20}, {420, -20}, {440, -60}}));
+  // The window is wider than the tones are apart: -20 + (-20 - (-60)) / 2.
+  auto const result = run(of("toi", R"({"window":100})"), input);
+  EXPECT_NEAR(number(result, "toi_lower"), 0, 1e-4);
+  EXPECT_NEAR(number(result, "toi_upper"), 0, 1e-4);
+  EXPECT_DOUBLE_EQ(value_of(row_of(result, "im3_lower").x), 380);
+  // Both given tones find the one signal.
+  auto const one = run(of("toi", R"({"tone1":395,"tone2":405,"window":100})"), clean_frame(Domain::spectrum, tones({{400, -20}})));
+  EXPECT_FALSE(one.value.has_value());
+  EXPECT_EQ(one.reason, "the tones are equal");
+}
+
 } // namespace

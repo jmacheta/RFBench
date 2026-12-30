@@ -152,6 +152,7 @@ TEST(Measure, TheMeasurementSettingsOfEveryKindAreChecked) {
   EXPECT_EQ(refused("obw", R"({"mode":"db_down","db_down":3,"limit":null})"), "");
   EXPECT_EQ(refused("cnr", R"({"stop":10,"noise_offset":20,"noise_bandwidth":4})"), "");
   EXPECT_EQ(refused("harmonics", R"({"count":10})"), "");
+  EXPECT_EQ(refused("toi", R"({"tone1":100,"tone2":100})"), "measurement: the tones are equal");
   EXPECT_EQ(refused("toi", R"({"tone1":100,"tone2":200})"), "");
   EXPECT_EQ(refused("peak_table", R"({"peaks":100})"), "");
   EXPECT_EQ(refused("phase_noise", R"({"sides":"upper"})"), "measurement: sides is not both or better");

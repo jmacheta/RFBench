@@ -628,8 +628,7 @@ void run_toi_side(MeasurementResult &out, Intermod const &intermod, Side const &
     refuse("outside span");
     return;
   }
-  // 2f1 − f2 is known to one and a half spacings.
-  auto const found = search_at(prepared, expected, std::max(intermod.window, 1.5 * spacing_of(prepared)));
+  auto const found = search_at(prepared, expected, intermod.window);
   if(!found.has_value()) {
     refuse("no value");
     return;
@@ -693,7 +692,7 @@ std::optional<std::array<Tone, 2>> tones_of(MeasurementResult &out, MeasurementS
 /** IM3 products at 2f1 − f2 and 2f2 − f1. */
 void run_toi(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInput const &input) {
   Prepared const &prepared = input.prepared;
-  Intermod const intermod{.input = input, .noise = noise_of(prepared.level), .window = number_of_field(spec, "window")};
+  Intermod intermod{.input = input, .noise = noise_of(prepared.level), .window = number_of_field(spec, "window")};
   auto const found_tones = tones_of(out, spec, input, intermod.window);
   if(!found_tones.has_value()) {
     return;
@@ -711,6 +710,12 @@ void run_toi(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInp
   }
   Tone const &low = tones[0].x <= tones[1].x ? tones[0] : tones[1];
   Tone const &high = tones[0].x <= tones[1].x ? tones[1] : tones[0];
+  if(!(low.x < high.x)) {
+    out.warnings.emplace_back("the tones are equal");
+    return;
+  }
+  // 2f1 − f2 is known to one and a half spacings; half a tone spacing away is the tone's side.
+  intermod.window = std::min(std::max(intermod.window, 1.5 * spacing_of(prepared)), std::nextafter((high.x - low.x) / 2, 0.0));
   run_toi_side(out, intermod, {.name = "lower", .expected = (2 * low.x) - high.x, .near_level = low.level, .far_level = high.level});
   run_toi_side(out, intermod, {.name = "upper", .expected = (2 * high.x) - low.x, .near_level = high.level, .far_level = low.level});
   auto const sides_of = [&out](Bound bound) {

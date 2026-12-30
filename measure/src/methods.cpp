@@ -270,6 +270,9 @@ std::optional<std::string> check_toi(MeasurementSpec const &spec) {
   if(optional_field(spec, "tone1").has_value() != optional_field(spec, "tone2").has_value()) {
     return "measurement: toi needs both tones or none";
   }
+  if(auto const tone = optional_field(spec, "tone1"); tone.has_value() && tone == optional_field(spec, "tone2")) {
+    return "measurement: the tones are equal";
+  }
   return std::nullopt;
 }
 
