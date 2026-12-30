@@ -190,6 +190,14 @@ std::array const templates{
              .params = R"({"profile":{"id":"p","limits":[{"start":-2e6,"stop":2e6,"level":-60,"unit":"dBm","from":"zero"}],)"
                        R"("steps":[{"id":"a","action":"sweep","start":9e7,"stop":1.1e8,"conditions":{"rbw":1e5}},{"id":"b","action":"remeasure"}]},)"
                        R"("inputs":{}})"},
+    Template{.method = "run.estimate",
+             .params = R"({"profile":{"id":"p","steps":[{"id":"a","action":"sweep","start":9e7,"stop":1.1e8,"conditions":{"rbw":1e5}}]},"inputs":{}})"},
+    Template{.method = "run.profiles", .params = R"({})"},
+    Template{.method = "measure.methods", .params = R"({})"},
+    Template{.method = "device.autoset", .params = R"({})"},
+    Template{.method = "device.preset", .params = R"({})"},
+    Template{.method = "response.run",
+             .params = R"({"generator":"$other","sweep":"frequency","start":9e7,"stop":1.1e8,"points":3,"level_dbm":-30,"settle_ms":1})"},
     Template{.method = "run.continue", .params = R"({"steps":["a"]})"},
     Template{.method = "run.stop", .params = R"({})"},
     Template{.method = "run.clear", .params = R"({})"},
@@ -438,7 +446,7 @@ private:
     std::vector<std::string> channels{"trace[1]"};
     if(auto const *const schema = schema_of(id); schema != nullptr && !schema->streams.empty()) {
       auto const &stream = source.pick(schema->streams);
-      if(std::string_view{chosen.method}.starts_with("measure.") || std::string_view{chosen.method} == "run.start" ||
+      if(std::string_view{chosen.method}.starts_with("measure.") || std::string_view{chosen.method}.starts_with("run.") ||
          std::string_view{chosen.method} == "monitor.start") {
         params["stream"] = stream.id;
       }
@@ -659,8 +667,9 @@ private:
       return; // sent before the close, text goes first
     }
     auto &last = seen->second.sequences[frame.stream];
-    if(frame.sequence <= last) {
-      last = 0; // a reopened device counts from 1
+    // A frame processed anew comes again, and a run's result counts from 1 after run.clear.
+    if(frame.sequence < last && !frame.stream.ends_with(".run")) {
+      broken("a frame sequence that goes back", {id, frame.stream, last, frame.sequence});
     }
     last = frame.sequence;
     std::size_t const rows = frame.y.has_value() ? points(*frame.y) : 1;
