@@ -646,7 +646,7 @@ TEST(RunTimes, AStepTakesItsPartsTimesItsSweepsAndNotLessThanItsSweepTime) {
 TEST(RunSingle, AnRmsSweepWiderThan10KHzWithLimitsNoNarrowerTakesIt) {
   auto const takes = [](Json const &conditions, double bandwidth) {
     RunResult run;
-    run.profile = parsed(profile({step({{"conditions", conditions}})}));
+    run.profile = parsed(profile(Json::array({step({{"conditions", conditions}})})));
     run.limits = {{.limit = flat(1e6, 2e6, 0, bandwidth > 0 ? std::optional{bandwidth} : std::nullopt)}};
     run.steps.resize(1);
     run.steps[0].windows.push_back({.span = {.from = 1e6, .to = 2e6}, .trace = {}, .worst = {}});

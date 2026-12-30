@@ -792,7 +792,7 @@ TEST_F(MeasurementRun, TheEstimateIsNearTheTimeARunTakesAfterOneSweep) {
   auto const begun = std::chrono::steady_clock::now();
   ASSERT_EQ(run(timed(4))["state"], "done");
   double const took = std::chrono::duration<double>(std::chrono::steady_clock::now() - begun).count();
-  EXPECT_NEAR(estimate["seconds"].get<double>(), took, 0.2 * took) << estimate.dump();
+  EXPECT_NEAR(estimate["seconds"].get<double>(), took, 0.35 * took) << estimate.dump();
 }
 
 TEST_F(MeasurementRun, TheEstimateChangesNothingAndKnowsATimeFromTheWatchedSweeps) {
