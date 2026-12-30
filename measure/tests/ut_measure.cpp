@@ -5569,7 +5569,7 @@ TEST(Measure, PhaseNoiseReadsAKnownSlopeAndItsJitter) {
   EXPECT_EQ(result.warnings, std::vector<std::string>{"no ENBW ratio, using 1"}); // 1 kHz points, 1 kHz RBW
   auto const coarse =
       measurement_of(frame({-90, -90, 0, -90, -90}, "dBm", 1, 0, 8000, {{"rbw", 1000.0}, {"detector", "rms"}}), spec_of("phase_noise"));
-  EXPECT_EQ(coarse.warnings.front(), "point spacing above RBW: the carrier may read low");
+  EXPECT_TRUE(std::ranges::contains(coarse.warnings, std::string{"point spacing above RBW: the carrier may read low"}));
   // 2 * (mean of 1/f^2 over the points 10...100 kHz) * 90 kHz = 1.883e-4 rad^2.
   EXPECT_NEAR(row(result, "jitter_deg").value.value_or(0), 0.7863, 0.001);
   EXPECT_NEAR(row(result, "jitter_s").value.value_or(0), 2.184e-12, 0.005e-12);
@@ -5721,7 +5721,7 @@ TEST(Measure, ASpuriousSearchListsThePeaksByMargin) {
   spec.fields["ranges"] = nlohmann::json::parse(R"([{"start":60,"stop":200,"level":-40}])");
   auto const partly = measurement_of(input, spec);
   EXPECT_FALSE(partly.passed.has_value());
-  EXPECT_EQ(partly.warnings, std::vector<std::string>{"range 1 is partly outside span"});
+  EXPECT_EQ(partly.warnings, (std::vector<std::string>{"no ENBW ratio, using 1", "range 1 is partly outside span"}));
 }
 
 TEST(Measure, ASpuriousRangeWithAGapDoesNotPass) {
@@ -5738,7 +5738,8 @@ TEST(Measure, ASpuriousRangeWithAGapDoesNotPass) {
   auto const holed = measurement_of(input, spec_of("spurious", R"({"ranges":[{"start":0,"stop":40,"level":-50}]})"));
   EXPECT_FALSE(holed.passed.has_value());
   EXPECT_EQ(row(holed, "range1").reason, "has points without a value");
-  EXPECT_EQ(holed.warnings, (std::vector<std::string>{"points without a value are skipped", "range 1 has points without a value"}));
+  EXPECT_EQ(holed.warnings,
+            (std::vector<std::string>{"points without a value are skipped", "no ENBW ratio, using 1", "range 1 has points without a value"}));
 }
 
 TEST(Measure, AToiDoesNotTakeARippleOnAToneForTheOtherTone) {

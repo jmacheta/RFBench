@@ -404,6 +404,9 @@ inline std::vector<std::complex<float>> const *transmission_of(device::Frame con
   return channel == frame.channels.end() ? nullptr : std::get_if<std::vector<std::complex<float>>>(&channel->data);
 }
 
+/** 10·log10 of the power per Hz of `width`. */
+inline double density_db(double power, double width) { return 10.0 * std::log10(power / width); }
+
 // Levels in dB.
 struct Noise {
   double floor = 0; // the median

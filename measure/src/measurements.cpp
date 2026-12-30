@@ -262,7 +262,7 @@ void run_channel_power(MeasurementResult &out, MeasurementSpec const &spec, Meas
   // A density over the whole window would count what was not swept as silent.
   bool const whole = window_covered(out, prepared, window);
   if(whole && window.to > window.from) {
-    row_of(out, "density").value = (10.0 * std::log10(band.power)) - (10.0 * std::log10(window.width()));
+    row_of(out, "density").value = density_db(band.power, window.width());
   }
   if(auto const limit = optional_field(spec, "limit"); limit.has_value()) {
     Row &row = row_of(out, "limit");
@@ -440,7 +440,7 @@ void run_cnr(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInp
   // The correction is for the level of one sample; the mean power of several needs none.
   bool const mean_of_samples = prov.detector == "sample" && noise.count > 1;
   double const density =
-      (10.0 * std::log10(noise.sum / static_cast<double>(noise.count) / prepared.noise_bandwidth)) + (mean_of_samples ? 0.0 : correction.value());
+      density_db(noise.sum / static_cast<double>(noise.count), prepared.noise_bandwidth) + (mean_of_samples ? 0.0 : correction.value());
   row_of(out, "density").value = density;
   if(window.to <= window.from) {
     out.warnings.emplace_back("the carrier window holds no bandwidth");
@@ -475,7 +475,7 @@ void run_noise_figure(MeasurementResult &out, MeasurementSpec const &spec, Measu
   }
   bool const mean_of_samples = prov.detector == "sample" && noise.count > 1;
   double const density =
-      (10.0 * std::log10(noise.sum / static_cast<double>(noise.count) / prepared.noise_bandwidth)) + (mean_of_samples ? 0.0 : correction.value());
+      density_db(noise.sum / static_cast<double>(noise.count), prepared.noise_bandwidth) + (mean_of_samples ? 0.0 : correction.value());
   row_of(out, "density").value = density;
   double const gain = number_of_field(spec, "gain");
   double const whole = density - gain - thermal_density;

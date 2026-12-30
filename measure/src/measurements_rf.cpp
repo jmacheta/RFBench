@@ -131,7 +131,7 @@ struct PhaseNoise {
   /** dBc/Hz */
   [[nodiscard]] double dbc_per_hz(std::pair<double, std::size_t> const &mean) const RFBENCH_PRE(mean.second > 0 && bandwidth > 0) {
     double const own = single && mean.second > 1 ? 0.0 : correction;
-    return (10.0 * std::log10(mean.first)) - (10.0 * std::log10(bandwidth)) + own - carrier.level;
+    return density_db(mean.first, bandwidth) + own - carrier.level;
   }
 };
 
@@ -228,14 +228,6 @@ struct Verdict {
     }
   }
 };
-
-/** RBW times the ENBW ratio */
-double noise_bandwidth_of(MeasurementResult &out, Provenance const &prov) {
-  if(!prov.enbw_ratio.has_value()) {
-    out.warnings.emplace_back("no ENBW ratio, using 1");
-  }
-  return prov.rbw.value_or(0) * prov.enbw_ratio.value_or(1.0);
-}
 
 /** The highest level inside the channel window: the reference of "peak". */
 double peak_reference(Integrated const &levels, Interval window) {
@@ -594,7 +586,7 @@ void run_phase_noise(MeasurementResult &out, MeasurementSpec const &spec, Measur
   }
   PhaseNoise const noise{.prepared = &prepared,
                          .carrier = *carrier,
-                         .bandwidth = noise_bandwidth_of(out, prov),
+                         .bandwidth = prepared.noise_bandwidth,
                          .correction = *correction,
                          .single = prov.detector == "sample" && mode != TraceMode::average,
                          .better = choice_of_field(spec, "sides") == "better",
@@ -654,10 +646,9 @@ void run_sem(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInp
     return;
   }
   out.unit = "dB";
-  double const bandwidth = noise_bandwidth_of(out, input.prov);
   Interval const window{.from = number_of_field(spec, "start"), .to = number_of_field(spec, "stop")};
   bool const to_peak = choice_of_field(spec, "reference") == "peak";
-  Integrated const trace{prepared, {.integration = 0, .noise = bandwidth}};
+  Integrated const trace{prepared, {.integration = 0, .noise = prepared.noise_bandwidth}};
   double const channel = trace.between(window);
   out.art.bands.push_back(window);
   if(!std::isfinite(channel)) {
@@ -671,7 +662,7 @@ void run_sem(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInp
   for(Limit const &segment : limits_of(spec, "segments")) {
     // At or below the noise bandwidth a point is read as it is.
     double const wanted = segment.bandwidth.value_or(0);
-    Integrated const levels{prepared, {.integration = wanted > bandwidth ? wanted : 0, .noise = bandwidth}};
+    Integrated const levels{prepared, {.integration = wanted > prepared.noise_bandwidth ? wanted : 0, .noise = prepared.noise_bandwidth}};
     Anchor const anchor{
         .centre = (window.from + window.to) / 2, .width = window.width(), .reference = to_peak ? peak_reference(levels, window) : channel};
     Row &row = row_of(out, std::format("segment{}", ++place));
@@ -707,9 +698,7 @@ void run_spurious(MeasurementResult &out, MeasurementSpec const &spec, Measureme
                 .carrier = carrier_of(prepared, given, rbw),
                 .width = number_of_field(spec, "width"),
                 .margin = number_of_field(spec, "margin")};
-  if(std::ranges::any_of(search.ranges, [](Limit const &range) { return range.bandwidth.has_value(); })) {
-    search.bandwidth = noise_bandwidth_of(out, input.prov);
-  }
+  search.bandwidth = prepared.noise_bandwidth;
   search.carrier_x = search.carrier.has_value() ? search.carrier->x : given.value_or(0);
   constexpr double excluded_widths = 2.5; // ITU-R SM.329: where the spurious domain begins
   search.exclude = optional_field(spec, "exclude").value_or(excluded_widths * search.width);
