@@ -545,6 +545,16 @@ struct Integrated {
   }
 };
 
+/** The power in `bandwidth` around `centre`, the window moved into `allowed`; all of `allowed` where that is narrower. */
+inline double level_within(Integrated const &levels, double centre, double bandwidth, Interval allowed)
+    RFBENCH_PRE(bandwidth > 0 && allowed.from <= allowed.to) {
+  if(allowed.width() <= bandwidth) {
+    return levels.between(allowed);
+  }
+  double const moved = std::clamp(centre, allowed.from + (bandwidth / 2), allowed.to - (bandwidth / 2));
+  return levels.between({.from = moved - (bandwidth / 2), .to = moved + (bandwidth / 2)});
+}
+
 /** The points at which (100 - percent) / 2 of the power has passed from either end; nullopt: the trace holds none. */
 [[nodiscard]] std::pair<std::optional<double>, std::optional<double>> occupied_edges(Prepared const &prepared, double percent)
     RFBENCH_PRE(percent >= 0 && percent <= 100);

@@ -530,6 +530,43 @@ TEST(Measure, AMaskSegmentInTheLineAtZeroHertzHasNoVerdict) {
   EXPECT_NEAR(partly.margin.value_or(0), 60.0, 1e-4);
 }
 
+// x = 100...200, the RBW 1: a bandwidth of 11 holds eleven points.
+std::optional<rfbench::measure::MeasurementResult> measured_of(rfbench::measure::MeasurementSpec spec, std::vector<float> levels) {
+  Processor processor{measured_settings(std::move(spec))};
+  auto const result = processor.process(measured(std::move(levels), 100, 200), schema(), 1);
+  return result.has_value() ? result->measurement : std::nullopt;
+}
+
+TEST(Measure, ABandwidthBesideTheExcludedCarrierDoesNotReadIt) {
+  std::vector<float> levels(101, -100.0F);
+  levels[50] = 0.0F; // the carrier at 150
+  auto const out = measured_of(spec_of("spurious", R"({"exclude":5,"ranges":[{"start":100,"stop":200,"level":-40,"bandwidth":21}]})"), levels);
+  ASSERT_TRUE(out.has_value());
+  EXPECT_EQ(row(*out, "range1").reason, "no spur");
+  EXPECT_EQ(row(*out, "range1").passed, true);
+}
+
+TEST(Measure, ABandwidthAtTheEndOfTheSpanIsReadInsideIt) {
+  auto const out =
+      measured_of(spec_of("spurious", R"({"exclude":0,"ranges":[{"start":190,"stop":200,"level":-45,"bandwidth":11}]})"), std::vector(101, -50.0F));
+  ASSERT_TRUE(out.has_value());
+  // The range is narrower than the bandwidth: all of it, 10 Hz of -50 dBm per Hz, at every point.
+  EXPECT_NEAR(row(*out, "range1").value.value_or(0), -40.0, 1e-4);
+}
+
+TEST(Measure, AMaskSegmentIsJudgedAtEveryPoint) {
+  auto const out = measured_of(spec_of("sem", R"({"start":140,"stop":160,"segments":[
+    {"from":"zero","start":130.75,"stop":141.75,"level":-30,"bandwidth":11,"unit":"abs"},
+    {"from":"zero","start":195,"stop":250,"level":-30,"bandwidth":11,"unit":"abs"}]})"),
+                               std::vector(101, -50.0F));
+  ASSERT_TRUE(out.has_value());
+  EXPECT_NEAR(row(*out, "segment1").value.value_or(0), -50 + (10 * std::log10(11.0)), 1e-4);
+  EXPECT_EQ(row(*out, "segment1").passed, true);
+  // 5 Hz of it are in the span.
+  EXPECT_NEAR(row(*out, "segment2").value.value_or(0), -50 + (10 * std::log10(5.0)), 1e-4);
+  EXPECT_EQ(row(*out, "segment2").reason, "partly outside span");
+}
+
 TEST(Measure, AnUnevenNoiseFloorHoldsNoTones) {
   constexpr int points = 400;
   std::vector<float> levels;

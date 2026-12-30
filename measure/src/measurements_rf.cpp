@@ -277,9 +277,10 @@ void judge_segment(MeasurementResult &out, Art const &before, Row &row, Integrat
     partly = partly || window.from < prepared.x_min || window.to > prepared.x_max;
     narrow = narrow || window.width() < 2 * levels.half;
     inside = inside || (window.to >= prepared.x_min && window.from <= prepared.x_max);
-    // The bandwidth's window stays inside the segment and the span.
-    double const first = std::max(window.from, prepared.x_min) + levels.half;
-    double const last = std::min(window.to, prepared.x_max) - levels.half;
+    // The bandwidth's window stays inside the segment and what was seen of the span.
+    bool const fits = window.width() >= 2 * levels.half;
+    double const seen_from = prepared.hidden < prepared.x.size() ? prepared.x[prepared.hidden] : prepared.x_max;
+    Interval const allowed{.from = std::max(window.from, seen_from), .to = std::min(window.to, prepared.x_max)};
     std::optional<double> worst;
     for(std::size_t point = 0; point < prepared.x.size(); ++point) {
       double const at_x = prepared.x[point];
@@ -287,10 +288,10 @@ void judge_segment(MeasurementResult &out, Art const &before, Row &row, Integrat
         hidden = hidden || window.contains(at_x);
         continue;
       }
-      if(at_x < first || at_x > last) {
+      if(!fits || !window.contains(at_x)) {
         continue;
       }
-      double const level = levels.at(point);
+      double const level = levels.half > 0 ? level_within(levels, at_x, 2 * levels.half, allowed) : levels.at(point);
       double const limit = limit_of(segment, distance_of(segment, at_x, anchor.centre, anchor.width), anchor.reference);
       worst = std::min(worst.value_or(limit - level), limit - level);
       if(!row.margin.has_value() || limit - level < *row.margin) {
@@ -442,8 +443,23 @@ std::vector<double> levels_of(Search const &search, Limit const &range) {
   double const wanted = range.bandwidth.value_or(0);
   if(wanted > search.bandwidth) {
     Integrated const sums{prepared, {.integration = wanted, .noise = search.bandwidth}};
+    std::vector<Interval> parts;
+    for(Interval const &window : windows_of(range, {.centre = search.carrier_x, .width = search.width})) {
+      parts.append_range(search.searched(window));
+    }
     for(std::size_t point = prepared.hidden; point < levels.size(); ++point) {
-      levels[point] = std::isnan(prepared.power[point]) ? -std::numeric_limits<double>::infinity() : sums.at(point);
+      if(std::isnan(prepared.power[point])) {
+        levels[point] = -std::numeric_limits<double>::infinity();
+        continue;
+      }
+      double const at_x = prepared.x[point];
+      // A point of the range reads inside its part of it, any other inside the span.
+      Interval allowed{.from = prepared.x[prepared.hidden], .to = prepared.x_max};
+      if(auto const part = std::ranges::find_if(parts, [at_x](Interval const &one) { return one.contains(at_x); });
+         part != parts.end() && !search.excludes(at_x)) {
+        allowed = {.from = std::max(part->from, allowed.from), .to = std::min(part->to, allowed.to)};
+      }
+      levels[point] = level_within(sums, at_x, wanted, allowed);
     }
   }
   return levels;

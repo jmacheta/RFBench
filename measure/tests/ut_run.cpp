@@ -318,6 +318,11 @@ TEST(RunJudge, ALimitAsWideAsItsBandwidthGivesOneValueOfItsOwnRange) {
   EXPECT_EQ(judged.level[300], judged.level[400]);
 }
 
+TEST(RunJudge, ALimitPastTheTraceReadsItsWholeBandwidthInsideIt) {
+  auto const judged = judge_trace(noise(-80), rules({.limit = flat(0, 200e3, -60, 10e3)}));
+  EXPECT_NEAR(judged.level[1000], -70, 0.05); // ten noise bandwidths, not the five the trace holds of +-5 kHz
+}
+
 TEST(RunJudge, TheLessStrictOfALevelAndALevelAgainstTheCarrierCounts) {
   RunLimit const either{.limit = flat(0, 100e3, -13), .or_dbc = -70};
   EXPECT_EQ(level_of(either, 30, 0), -13);

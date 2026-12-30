@@ -42,10 +42,8 @@ public:
     } else if(rules.noise_bandwidth > 0 && per > rules.noise_bandwidth * slack) {
       power.emplace(trace, Bandwidths{.integration = per, .noise = rules.noise_bandwidth});
     }
-    // A window as wide as the limit's own bandwidth stays inside the limit: one value.
-    low = limit.limit.start + (per / 2);
-    high = limit.limit.stop - (per / 2);
-    whole = {.from = limit.limit.start, .to = limit.limit.stop};
+    // A window as wide as the limit's own bandwidth stays inside the limit and the trace: one value.
+    allowed = {.from = std::max(limit.limit.start, trace.x_min), .to = std::min(limit.limit.stop, trace.x_max)};
   }
 
   [[nodiscard]] bool wide() const { return mean.has_value(); }
@@ -62,20 +60,14 @@ public:
     if(!power) {
       return read;
     }
-    if(high < low) {
-      return power->between(whole);
-    }
-    double const centre = std::clamp(trace.x[point], low, high);
-    return power->between({.from = centre - (per / 2), .to = centre + (per / 2)});
+    return level_within(*power, trace.x[point], per, allowed);
   }
 
 private:
   Prepared const &trace; // NOLINT(cppcoreguidelines-avoid-const-or-ref-data-members): lives for one judgement
   double per;
   double rbw;
-  double low = 0;
-  double high = 0;
-  Interval whole;
+  Interval allowed;
   std::optional<Integrated> power;
   std::optional<Integrated> mean;
 };
