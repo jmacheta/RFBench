@@ -6,7 +6,7 @@
   import { axisSetting, drawClipSigns, holdRange, levelRange, niceRange, withAxis, type Range } from "./lib/axis";
   import uPlot from "uplot";
   import "uplot/dist/uPlot.min.css";
-  import { nearestMarker, plotPoint, axisScale, axisStyle, axisTitle, axisValues, cssColor, drawFailing, failingPoints, isStale, limitColor, limitStroke, plot_font, plotProvenance, scaleFrequency, tickTexts, type Failing, type LimitPiece, frameStep, magnitudeDb, roundedRange, plot_padding_right, levelsOfChannel } from "./lib/plot";
+  import { fitToBox, setDataKeepingZoom, shownRange, axisScale, axisStyle, axisTitle, axisValues, cssColor, drawFailing, failingPoints, isStale, limitColor, limitStroke, plot_font, plotProvenance, scaleFrequency, tickTexts, type Failing, type LimitPiece, frameStep, magnitudeDb, roundedRange, plot_padding_right, levelsOfChannel } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
   import { channelText, memoryTrace, type ViewPicture } from "./lib/picture";
   import { aspectOf, plotPicture, type EdgeName } from "./lib/picture_plot";
@@ -18,10 +18,10 @@
   import { failingOf, limitPieces, sampleLimitLine, worstLimits } from "./lib/limits";
   import { measureOfFrame, speed_of_light, timeDomainNotice, type MeasureHeader, type Readout, type TimeDomainReadout } from "./lib/measure";
   import { placeMarker } from "./lib/markers";
-  import { writableParameter } from "./lib/rendered";
   import { measureOf } from "./lib/measure.svelte";
     import { cursorTags, drawLineNames } from "./lib/cursor_tags";
-  import { keyAction, key_help, type KeyContext } from "./lib/keys";
+  import { key_help } from "./lib/keys";
+  import { applyKeyAction, markerKey, plotGestures, writeToCenter, zoomOf } from "./lib/plot_gestures";
     import { formatQuantity, levelText, numberText, readoutText } from "./lib/format";
   import type { DecodedFrame } from "./lib/protocol";
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
@@ -69,9 +69,7 @@
   let container = $state<HTMLDivElement | null>(null);
   let plot: uPlot | null = null;
   let plotKey = "";
-  // A change of the data's window refits and drops the zoom; the frames between keep it.
-  let fittedX: [number, number] | null = null;
-  let observer: ResizeObserver | null = null;
+  let fittedX: [number, number] = [0, 0];
   const tileId = getContext<string>("tileId");
   let units = $state({ y: "", y2: "" });
   let ranges: { y: { min: number; max: number } | null; y2: { min: number; max: number } | null } = { y: null, y2: null };
@@ -130,9 +128,6 @@
   const timeDomain = $derived(measure.of(streamId).time_domain);
   const timeDistance = $derived(settings.time_distance === true);
   const timeDb = $derived(settings.time_db === true && timeDomain?.mode === "bandpass");
-  let dragId = "";
-  let downClientX = 0;
-  let dragged = false;
   // `left` is the plot area's left edge.
   let zoom = $state.raw<{ min: number; max: number; left: number; hz: boolean } | null>(null);
 
@@ -141,44 +136,34 @@
   }
 
   function onScale(u: uPlot, key: string): void {
-    const { min, max } = u.scales.x;
-    if (key !== "x" || min === undefined || max === undefined) {
+    if (key !== "x") {
       return;
     }
-    const slack = 1e-9 * (xValues[xValues.length - 1] - xValues[0]);
-    zoom = min <= xValues[0] + slack && max >= xValues[xValues.length - 1] - slack ? null : { min: frameX(min, xUnit), max: frameX(max, xUnit), left: u.over.offsetLeft, hz: xUnit === "Hz" };
-  }
-
-  function frameXAt(event: MouseEvent): number | null {
-    if (plot === null) {
-      return null;
-    }
-    const value = plot.posToVal(plotPoint(plot, event).px, "x");
-    return Number.isFinite(value) ? frameX(value, xUnit) : null;
+    const window = zoomOf(u, xValues, xUnit);
+    zoom = window === null ? null : { ...window, hz: xUnit === "Hz" };
   }
 
   function frameXs(): number[] {
     return frame === null ? [] : axisValues(frame.header.x);
   }
 
-  function markerAt(event: MouseEvent): string {
-    const canvas = plot;
-    // The x of a time domain view is no frequency.
-    if (format === "time" || canvas === null) {
-      return "";
-    }
-    const readouts = measureOfFrame(frame)?.markers ?? []; // the lines stand at every marker's x
-    const at = readouts.flatMap((readout) => (readout.found && readout.x !== undefined ? [{ id: readout.id, px: canvas.valToPos(plotX(readout.x, xUnit), "x") }] : []));
-    return nearestMarker(at, plotPoint(canvas, event).px);
-  }
+  const gestures = plotGestures({
+    plot: () => plot,
+    box: () => container,
+    xUnit: () => xUnit,
+    // The x of a time domain view is no frequency; the lines stand at every marker's x.
+    markers: () => (format === "time" ? [] : (measureOfFrame(frame)?.markers ?? []).flatMap((readout) => (readout.found && readout.x !== undefined ? [{ id: readout.id, x: plotX(readout.x, xUnit) }] : []))),
+    onPick: (id) => measure.pick(streamId, id),
+    onMove: (id, x) => void measure.update(streamId, { markers: placeMarker(measure.of(streamId).markers, id, x) }),
+  });
 
   function onContextMenu(event: MouseEvent, row = ""): void {
     const markable = format !== "time" || row !== "";
-    const hit = row === "" ? markerAt(event) : row;
+    const hit = row === "" ? gestures.markerAt(event) : row;
     const settings = measure.of(streamId);
     const live = traceOfMarker(frame, settings.markers.find((marker) => marker.id === hit), settings.traces, channels, shown);
     void menu?.open(event, {
-      x: markable && row === "" ? frameXAt(event) : null,
+      x: markable && row === "" ? gestures.frameXAt(event) : null,
       hit,
       frame,
       markable,
@@ -188,92 +173,12 @@
     });
   }
 
-  function onPointerDown(event: PointerEvent): void {
-    if (event.button !== 0) {
-      return;
-    }
-    downClientX = event.clientX;
-    dragged = false;
-    dragId = markerAt(event);
-    // uPlot reads drag.x live, so its zoom stays off for the whole gesture.
-    if (plot !== null && plot.cursor.drag !== undefined) {
-      plot.cursor.drag.x = dragId === "";
-    }
-    if (dragId !== "") {
-      measure.pick(streamId, dragId);
-      if (container !== null) {
-        // The drag goes on over the axes; uPlot's zoom gesture is off for it.
-        container.setPointerCapture(event.pointerId);
-        container.style.cursor = "grabbing";
-      }
-    }
-  }
-
-  function onPointerMove(event: PointerEvent): void {
-    if (Math.abs(event.clientX - downClientX) > 3) {
-      dragged = true;
-    }
-    if (dragId !== "") {
-      if (dragged) {
-        const x = frameXAt(event);
-        if (x !== null) {
-          void measure.update(streamId, { markers: placeMarker(measure.of(streamId).markers, dragId, x) });
-        }
-      }
-      return;
-    }
-    if (container !== null) {
-      container.style.cursor = markerAt(event) === "" ? "" : "grab";
-    }
-  }
-
-  function onPointerUp(): void {
-    dragId = "";
-    if (container !== null) {
-      container.style.cursor = "";
-    }
-  }
-
-  async function writeToCenter(x: number): Promise<void> {
-    const parameter = writableParameter(schema, "spectrum.center", session.values);
-    if (parameter === undefined) {
-      return;
-    }
-    await session.command([[parameter.id, x]]);
-  }
-
   function onKeyDown(event: KeyboardEvent): void {
     // No marker is drawn on the time axis.
-    if (format === "time") {
-      return;
-    }
-    const xs = frameXs();
-    if (xs.length === 0) {
-      return;
-    }
-    const readouts = measureOfFrame(frame)?.markers ?? [];
-    const activeId = measure.active(streamId);
-    const activeReadout = readouts.find((readout) => readout.id === activeId);
-    const context: KeyContext = {
-      markers: measure.of(streamId).markers,
-      activeId,
-      activeX: activeReadout !== undefined && activeReadout.found ? (activeReadout.x ?? null) : null,
-      step: xs.length > 1 ? xs[1] - xs[0] : 0,
-      window: xs[xs.length - 1] - xs[0],
-      centre: (xs[0] + xs[xs.length - 1]) / 2,
-    };
-    const action = keyAction(event, context);
-    if (action === null) {
-      return;
-    }
-    event.preventDefault();
-    if (action.type === "markers") {
-      void measure.update(streamId, { markers: action.markers });
-      if (action.pick !== undefined) {
-        measure.pick(streamId, action.pick);
-      }
-    } else {
-      void writeToCenter(action.x);
+    if (format !== "time") {
+      markerKey(event, frameXs(), measure.of(streamId).markers, measure.active(streamId), measureOfFrame(frame)?.markers ?? [], (action) =>
+        applyKeyAction(measure, streamId, action, (x) => void writeToCenter(session, x)),
+      );
     }
   }
 
@@ -281,17 +186,10 @@
     const off = latestFrames(session, stream.id, (next) => {
       frame = next;
     });
-    observer = new ResizeObserver(() => {
-      if (container !== null && plot !== null) {
-        plot.setSize({ width: container.clientWidth, height: container.clientHeight });
-      }
-    });
-    if (container !== null) {
-      observer.observe(container);
-    }
+    const unfit = fitToBox(container, () => plot);
     return () => {
       off();
-      observer?.disconnect();
+      unfit();
       plot?.destroy();
       plot = null;
       plotKey = "";
@@ -382,27 +280,14 @@
     ranges = { y: nextY, y2: format === "magphase" ? axisRange("y2") : null };
     const key = [format, xUnit, format === "time" ? timeAxisScale.unit : "", unitsNow.y, unitsNow.y2, ...[...lines, ...memoryLines].map((line) => `${line.label}:${line.scale}:${line.color}`), scheme].join("|");
     const data = plotData();
-    const extent: [number, number] = [xValues[0], xValues[xValues.length - 1]];
     if (plot === null || key !== plotKey) {
       plot?.destroy();
       zoom = null;
       plotKey = key;
       plot = new uPlot(plotOptions(el.clientWidth, el.clientHeight), data, el);
-      fittedX = extent;
-    } else if (fittedX === null || fittedX[0] !== extent[0] || fittedX[1] !== extent[1]) {
-      // The zoom on the old window goes with it.
-      fittedX = extent;
-      plot.setData(data);
+      fittedX = [xValues[0], xValues[xValues.length - 1]];
     } else {
-      const min = plot.scales.x.min;
-      const max = plot.scales.x.max;
-      if (min === undefined || max === undefined || (min === extent[0] && max === extent[1])) {
-        plot.setData(data);
-      } else {
-        // setScale commits the redraw.
-        plot.setData(data, false);
-        plot.setScale("x", { min, max });
-      }
+      fittedX = setDataKeepingZoom(plot, data, fittedX);
     }
     for (const scale of ["y", "y2"] as const) {
       const fixed = ranges[scale];
@@ -482,11 +367,6 @@
   }
 
   const fitOnce = (scale: "y" | "y2"): void => setRange(scale, fit()[scale]);
-
-  function shownRange(scale: "y" | "y2"): (Range & { top: number; height: number }) | null {
-    const { min, max } = plot?.scales[scale] ?? {};
-    return plot === null || min === undefined || max === undefined ? null : { min, max, top: plot.over.offsetTop, height: plot.over.clientHeight };
-  }
 
   /** The sides stand in `data-clip`. */
   function drawClip(u: uPlot): void {
@@ -960,18 +840,18 @@
       aria-label={format === "time" ? `${view} plot` : `${view} plot; the arrow keys move the marker`}
       tabindex="0"
       title={format === "time" ? undefined : key_help}
-      onpointerdown={onPointerDown}
-      onpointermove={onPointerMove}
-      onpointerup={onPointerUp}
-      onpointerleave={onPointerUp}
-      onpointercancel={onPointerUp}
+      onpointerdown={gestures.onPointerDown}
+      onpointermove={gestures.onPointerMove}
+      onpointerup={gestures.onPointerUp}
+      onpointerleave={gestures.onPointerUp}
+      onpointercancel={gestures.onPointerUp}
       onkeydown={onKeyDown}
       oncontextmenu={(event) => onContextMenu(event)}
     ></div>
-    <AxisControl name={format === "magphase" ? "Magnitude" : "Y"} unit={units.y} read={() => shownRange("y")}
+    <AxisControl name={format === "magphase" ? "Magnitude" : "Y"} unit={units.y} read={() => shownRange(plot, "y")}
       onSet={(range) => setRange("y", range)} onFit={() => fitOnce("y")} onAuto={() => setRange("y", "auto")} onReset={() => setRange("y", null)} />
     {#if format === "magphase"}
-      <AxisControl name="Phase" side="right" unit={units.y2} read={() => shownRange("y2")}
+      <AxisControl name="Phase" side="right" unit={units.y2} read={() => shownRange(plot, "y2")}
         onSet={(range) => setRange("y2", range)} onFit={() => fitOnce("y2")} onAuto={() => setRange("y2", "auto")} onReset={() => setRange("y2", null)} />
     {/if}
     <PlotBadges {session} streamId={stream.id} left="84px" onVisible={onBadgesVisible} />

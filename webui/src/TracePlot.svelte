@@ -10,8 +10,9 @@
   import type { LimitCorner, MarkerSetting } from "./lib/measure";
   import type { MeasurementHeadline } from "./lib/measurement";
   import { formatSI, levelText, pointSpacing, readoutText } from "./lib/format";
-  import { keyAction, key_help, type KeyAction, type KeyContext } from "./lib/keys";
-  import { nearestMarker, plotPoint, axisScale, axisStyle, axisTitle, cssColor, drawFailing, failingPoints, limitColor, limitStroke, logSplits, plot_font, zoomWindow, seriesColor, seriesName, tickTexts, type PlotUnit, plot_padding_right } from "./lib/plot";
+  import { key_help, type KeyAction } from "./lib/keys";
+  import { markerKey, plotGestures, zoomOf } from "./lib/plot_gestures";
+  import { fitToBox, setDataKeepingZoom, shownRange, axisScale, axisStyle, axisTitle, cssColor, drawFailing, failingPoints, limitColor, limitStroke, logSplits, plot_font, zoomWindow, seriesColor, seriesName, tickTexts, type PlotUnit, plot_padding_right } from "./lib/plot";
   import { aspectOf, plotPicture } from "./lib/picture_plot";
   import type { DeviceSession } from "./lib/session.svelte";
   import AxisControl from "./AxisControl.svelte";
@@ -81,21 +82,12 @@
   let plotKey = "";
   let plotXUnit = "";
   // A change of the data's window refits and drops the zoom; the frames between keep it.
-  let fittedX: [number, number] | null = null;
-  let dragId = "";
-  let downClientX = 0;
-  let dragged = false;
-  let observer: ResizeObserver | null = null;
+  let fittedX: [number, number] = [0, 0];
   // null while Autoscale is on
   let fixed: Range | null = null;
   // `left` is the plot area's left edge.
   let zoom = $state.raw<{ min: number; max: number; left: number } | null>(null);
   let badgesShown = $state(false);
-
-  function shownRange(): (Range & { top: number; height: number }) | null {
-    const { min, max } = plot?.scales.y ?? {};
-    return plot === null || min === undefined || max === undefined ? null : { min, max, top: plot.over.offsetTop, height: plot.over.clientHeight };
-  }
 
   export function picture(width: number, height: number): HTMLCanvasElement {
     const names = unit.data.series.map((series, index) => ({ name: seriesName(series), color: seriesColor(series, index), values: series.values }));
@@ -114,17 +106,9 @@
   }
 
   onMount(() => {
-    observer = new ResizeObserver(() => {
-      const el = container;
-      if (el !== null && plot !== null) {
-        plot.setSize({ width: el.clientWidth, height: el.clientHeight });
-      }
-    });
-    if (container !== null) {
-      observer.observe(container);
-    }
+    const unfit = fitToBox(container, () => plot);
     return () => {
-      observer?.disconnect();
+      unfit();
       plot?.destroy();
       plot = null;
       plotKey = "";
@@ -148,29 +132,15 @@
       scheme,
     ].join("|");
     fixed = current.axis;
-    const xs = current.data.x;
-    const extent: [number, number] = [xs[0], xs[xs.length - 1]];
     if (plot === null || key !== plotKey) {
       plot?.destroy();
       zoom = null;
       plotKey = key;
       plot = new uPlot(plotOptions(current, el.clientWidth, el.clientHeight), uPlotData(current), el);
       register?.(plot);
-      fittedX = extent;
-    } else if (fittedX === null || fittedX[0] !== extent[0] || fittedX[1] !== extent[1]) {
-      // The zoom on the old window goes with it.
-      fittedX = extent;
-      plot.setData(uPlotData(current));
+      fittedX = [current.data.x[0], current.data.x[current.data.x.length - 1]];
     } else {
-      const min = plot.scales.x.min;
-      const max = plot.scales.x.max;
-      if (min === undefined || max === undefined || (min === extent[0] && max === extent[1])) {
-        plot.setData(uPlotData(current));
-      } else {
-        // setScale commits the redraw.
-        plot.setData(uPlotData(current), false);
-        plot.setScale("x", { min, max });
-      }
+      fittedX = setDataKeepingZoom(plot, uPlotData(current), fittedX);
     }
     if (fixed !== null && (plot.scales.y.min !== fixed.min || plot.scales.y.max !== fixed.max)) {
       plot.setScale("y", fixed);
@@ -272,7 +242,7 @@
             container.dataset.xMin = String(u.scales.x.min ?? "");
             container.dataset.xMax = String(u.scales.x.max ?? "");
           }
-          zoom = zoomOf(u);
+          zoom = zoomOf(u, u.data[0], plotXUnit);
           onScale?.(u);
         }
       }],
@@ -320,16 +290,6 @@
         { ...axisStyle("y", grid, axis_color), label: axisTitle(data.series[0]?.unit ?? "", current.yName), values: current.logY === true ? powers : ticks },
       ],
     };
-  }
-
-  function zoomOf(u: uPlot): { min: number; max: number; left: number } | null {
-    const xs = u.data[0] as ArrayLike<number>;
-    const { min, max } = u.scales.x;
-    const slack = 1e-9 * (xs[xs.length - 1] - xs[0]);
-    if (min === undefined || max === undefined || (min <= xs[0] + slack && max >= xs[xs.length - 1] - slack)) {
-      return null;
-    }
-    return { min: frameX(min, plotXUnit), max: frameX(max, plotXUnit), left: u.over.offsetLeft };
   }
 
   function resetZoom(): void {
@@ -586,98 +546,25 @@
     return [current.data.x, ...current.data.series.map((series) => (series.values.includes(NaN) ? Array.from(series.values, (value) => (Number.isNaN(value) ? null : value)) : series.values))];
   }
 
-  function frameXAt(event: MouseEvent): number | null {
-    if (plot === null) {
-      return null;
-    }
-    const value = plot.posToVal(plotPoint(plot, event).px, "x");
-    return Number.isFinite(value) ? frameX(value, plotXUnit) : null;
-  }
-
-  function markerAt(event: MouseEvent): string {
-    const canvas = plot;
-    if (canvas === null) {
-      return "";
-    }
-    const { px, py } = plotPoint(canvas, event);
-    const at = unit.markers.map((marker) => ({ id: marker.id, px: canvas.valToPos(marker.x, "x", false), py: canvas.valToPos(marker.y, "y", false) }));
-    return nearestMarker(at.filter((marker) => Number.isFinite(marker.py)), px, py);
-  }
+  const gestures = plotGestures({
+    plot: () => plot,
+    box: () => container,
+    xUnit: () => plotXUnit,
+    markers: () => unit.markers,
+    onPick: (id) => onDown(id),
+    onMove: (id, x) => onMove(id, x),
+  });
 
   function onContextMenu(event: MouseEvent): void {
     const top = plot === null ? NaN : event.clientY - plot.over.getBoundingClientRect().top;
     const level = plot !== null && top >= 0 && top <= plot.over.clientHeight ? Number(plot.posToVal(top, "y").toPrecision(4)) : null;
-    onMenu(event, frameXAt(event), markerAt(event), zoom === null ? undefined : resetZoom, level);
-  }
-
-  function onPointerDown(event: PointerEvent): void {
-    if (event.button !== 0) {
-      return;
-    }
-    downClientX = event.clientX;
-    dragged = false;
-    dragId = markerAt(event);
-    // uPlot reads drag.x live, so its zoom stays off for the whole gesture.
-    if (plot !== null && plot.cursor.drag !== undefined) {
-      plot.cursor.drag.x = dragId === "";
-    }
-    if (dragId !== "") {
-      onDown(dragId);
-      if (container !== null) {
-        // The drag goes on over the axes; uPlot's zoom gesture is off for it.
-        container.setPointerCapture(event.pointerId);
-        container.style.cursor = "grabbing";
-      }
-    }
-  }
-
-  function onPointerMove(event: PointerEvent): void {
-    if (Math.abs(event.clientX - downClientX) > 3) {
-      dragged = true;
-    }
-    if (dragId !== "") {
-      if (dragged) {
-        const x = frameXAt(event);
-        if (x !== null) {
-          onMove(dragId, x);
-        }
-      }
-      return;
-    }
-    if (container !== null) {
-      container.style.cursor = markerAt(event) === "" ? "" : "grab";
-    }
-  }
-
-  function onPointerUp(): void {
-    dragId = "";
-    if (container !== null) {
-      container.style.cursor = "";
-    }
+    onMenu(event, gestures.frameXAt(event), gestures.markerAt(event), zoom === null ? undefined : resetZoom, level);
   }
 
   function onKeyDown(event: KeyboardEvent): void {
-    if (onKey === undefined) {
-      return;
+    if (onKey !== undefined) {
+      markerKey(event, unit.xs, markers, activeId, unit.readouts, onKey);
     }
-    if (unit.xs.length === 0) {
-      return;
-    }
-    const activeReadout = unit.readouts.find((readout) => readout.id === activeId);
-    const context: KeyContext = {
-      markers,
-      activeId,
-      activeX: activeReadout !== undefined && activeReadout.found ? (activeReadout.x ?? null) : null,
-      step: unit.xs.length > 1 ? unit.xs[1] - unit.xs[0] : 0,
-      window: unit.xs[unit.xs.length - 1] - unit.xs[0],
-      centre: (unit.xs[0] + unit.xs[unit.xs.length - 1]) / 2,
-    };
-    const action = keyAction(event, context);
-    if (action === null) {
-      return;
-    }
-    event.preventDefault();
-    onKey(action);
   }
 </script>
 
@@ -692,11 +579,11 @@
     aria-label={onKey === undefined ? `${label} plot` : `${label} plot; the arrow keys move the marker`}
     tabindex="0"
     title={onKey === undefined ? undefined : key_help}
-    onpointerdown={onPointerDown}
-    onpointermove={onPointerMove}
-    onpointerup={onPointerUp}
-    onpointerleave={onPointerUp}
-    onpointercancel={onPointerUp}
+    onpointerdown={gestures.onPointerDown}
+    onpointermove={gestures.onPointerMove}
+    onpointerup={gestures.onPointerUp}
+    onpointerleave={gestures.onPointerUp}
+    onpointercancel={gestures.onPointerUp}
     onkeydown={onKeyDown}
     oncontextmenu={onContextMenu}
   ></div>
@@ -704,7 +591,7 @@
     <AxisControl
       name={unit.trace === undefined ? "Level" : `T${unit.trace} level`}
       unit={unit.data.series[0]?.unit ?? ""}
-      read={shownRange}
+      read={() => shownRange(plot, "y")}
       onSet={onRange}
       {onFit}
       onAuto={onAutoRange}

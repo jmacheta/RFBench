@@ -13,9 +13,9 @@
   import { cornerRows } from "./lib/readout";
   import { measureOfFrame } from "./lib/measure";
   import { placeMarker } from "./lib/markers";
-  import { writableParameter } from "./lib/rendered";
   import { measureOf } from "./lib/measure.svelte";
-    import { keyAction, key_help, type KeyContext } from "./lib/keys";
+    import { key_help } from "./lib/keys";
+  import { applyKeyAction, markerKey, writeToCenter } from "./lib/plot_gestures";
   import { spreadTags, tag_height } from "./lib/cursor_tags";
   import { numberText, pointSpacing, readoutText } from "./lib/format";
   import type { DecodedFrame } from "./lib/protocol";
@@ -437,42 +437,11 @@
     dragId = "";
   }
 
-  async function writeToCenter(x: number): Promise<void> {
-    const parameter = writableParameter(schema, "spectrum.center", session.values);
-    if (parameter === undefined) {
-      return;
-    }
-    await session.command([[parameter.id, x]]);
-  }
-
   function onKeyDown(event: KeyboardEvent): void {
-    const xs = frequencies;
-    if (xs.length < 2) {
-      return;
-    }
-    const readouts = measureOfFrame(frame)?.markers ?? [];
-    const activeId = measure.active(streamId);
-    const activeReadout = readouts.find((readout) => readout.id === activeId);
-    const context: KeyContext = {
-      markers: measure.of(streamId).markers,
-      activeId,
-      activeX: activeReadout !== undefined && activeReadout.found ? (activeReadout.x ?? null) : null,
-      step: xs[1] - xs[0],
-      window: xs[xs.length - 1] - xs[0],
-      centre: (xs[0] + xs[xs.length - 1]) / 2,
-    };
-    const action = keyAction(event, context);
-    if (action === null) {
-      return;
-    }
-    event.preventDefault();
-    if (action.type === "markers") {
-      void measure.update(streamId, { markers: action.markers });
-      if (action.pick !== undefined) {
-        measure.pick(streamId, action.pick);
-      }
-    } else {
-      void writeToCenter(action.x);
+    if (frequencies.length >= 2) {
+      markerKey(event, frequencies, measure.of(streamId).markers, measure.active(streamId), measureOfFrame(frame)?.markers ?? [], (action) =>
+        applyKeyAction(measure, streamId, action, (x) => void writeToCenter(session, x)),
+      );
     }
   }
 

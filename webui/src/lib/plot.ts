@@ -488,3 +488,37 @@ export function zoomWindow(from: number, to: number, xs: ArrayLike<number>): { m
   const margin = 0.02 * (to - from);
   return { min: Math.max(xs[0], from - margin), max: Math.min(xs[xs.length - 1], to + margin) };
 }
+
+/** A new window of the data refits and drops the zoom; the frames between keep it. Returns the window now fitted. */
+export function setDataKeepingZoom(plot: uPlot, data: uPlot.AlignedData, fitted: [number, number]): [number, number] {
+  const xs = data[0];
+  const extent: [number, number] = [xs[0] as number, xs[xs.length - 1] as number];
+  const { min, max } = plot.scales.x;
+  if (fitted[0] !== extent[0] || fitted[1] !== extent[1] || min === undefined || max === undefined || (min === extent[0] && max === extent[1])) {
+    plot.setData(data);
+  } else {
+    // setScale commits the redraw.
+    plot.setData(data, false);
+    plot.setScale("x", { min, max });
+  }
+  return extent;
+}
+
+/** The plot takes the size of its box; returns what stops that. */
+export function fitToBox(box: HTMLElement | null, plot: () => uPlot | null): () => void {
+  const observer = new ResizeObserver(() => {
+    if (box !== null) {
+      plot()?.setSize({ width: box.clientWidth, height: box.clientHeight });
+    }
+  });
+  if (box !== null) {
+    observer.observe(box);
+  }
+  return () => observer.disconnect();
+}
+
+/** A scale's range with where the plot area stands, for the axis control. */
+export function shownRange(plot: uPlot | null, scale: string): (Range & { top: number; height: number }) | null {
+  const { min, max } = plot?.scales[scale] ?? {};
+  return plot === null || min === undefined || max === undefined ? null : { min, max, top: plot.over.offsetTop, height: plot.over.clientHeight };
+}

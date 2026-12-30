@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { applyKeyAction, writeToCenter } from "./lib/plot_gestures";
   import type { TileExports } from "./tile_ops";
   import { getContext, onMount } from "svelte";
   import uPlot from "uplot";
@@ -10,7 +11,6 @@
   import { failingOf, limitPieces, sampleLimitLine, worstLimits } from "./lib/limits";
   import { placeMarker } from "./lib/markers";
   import { artOf, headlineOf, measurementOf, type MeasurementArt } from "./lib/measurement";
-  import { writableParameter } from "./lib/rendered";
   import { measureOf } from "./lib/measure.svelte";
   import type { KeyAction } from "./lib/keys";
   import { applies, dataKind } from "./lib/data_kind";
@@ -314,22 +314,11 @@
   }
 
   function applyAction(action: NonNullable<KeyAction>): void {
-    if (action.type === "markers") {
-      void measure.update(streamId, { markers: action.markers });
-      if (action.pick !== undefined) {
-        measure.pick(streamId, action.pick);
+    applyKeyAction(measure, streamId, action, (x) => {
+      if (frame?.header.x.unit === "Hz") {
+        void writeToCenter(session, x);
       }
-    } else {
-      void writeToCenter(action.x);
-    }
-  }
-
-  async function writeToCenter(x: number): Promise<void> {
-    const parameter = writableParameter(schema, "spectrum.center", session.values);
-    if (frame?.header.x.unit !== "Hz" || parameter === undefined) {
-      return;
-    }
-    await session.command([[parameter.id, x]]);
+    });
   }
 
   function levelsUnder(id: string): Levels | null {

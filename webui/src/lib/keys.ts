@@ -12,6 +12,19 @@ export interface KeyContext {
   centre: number;         // in the x axis's unit
 }
 
+/** One point of the x axis is its first step. */
+export function keyContext(markers: MarkerSetting[], activeId: string, readouts: { id: string; found: boolean; x?: number }[], xs: ArrayLike<number>): KeyContext {
+  const active = readouts.find((readout) => readout.id === activeId);
+  return {
+    markers,
+    activeId,
+    activeX: active !== undefined && active.found ? (active.x ?? null) : null,
+    step: xs.length > 1 ? xs[1] - xs[0] : 0,
+    window: xs[xs.length - 1] - xs[0],
+    centre: (xs[0] + xs[xs.length - 1]) / 2,
+  };
+}
+
 export const key_help = "←/→ move the marker · Shift+←/→ a tenth of the window · ↑/↓ next peak right/left · p peak · n new marker · Delete remove · c to centre";
 
 /** A move fixes the marker at its new x; the caller allows `c` only with a writable centre. */
