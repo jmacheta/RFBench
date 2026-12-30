@@ -2,7 +2,7 @@ import type { CornerForm } from "./vna";
 import { describe, expect, it, vi } from "vitest";
 import { activeMarker, addMarker, deleteMarker, detectorParameter, markerKindLabel, markerSummary, noiseDetector, nextMarkerId, placeMarker, setReference, setTrack } from "./markers";
 import { calibrationText, cornerRows, measureSegments, frameX, plotLevel, plotX, provenanceLine, readoutChannelIndex } from "./readout";
-import { failingOf, limitLevel, addLimitPoint, limitSummary, limitTooltip, newLimit, nextLimitId, nextRippleId, rippleSummary, rippleTooltip, sampleLimitLine, limitPieces, worstLimits, referLimit } from "./limits";
+import { failingOf, limitLevel, addLimitPoint, limitSummary, limitTooltip, newLimit, nextLimitId, nextRippleId, rippleSummary, rippleTooltip, sampleLimitLine, limitPieces, worstLimits, referLimit, windowEdges } from "./limits";
 import { distanceOfSeconds, measureOfFrame, newTransducer, sameAxis, moveFixtureUp, secondsOfDistance, speed_of_light, timeDomainNotice, windowCentre, type FixtureSetting, type LimitSetting, type MeasureHeader, type PointFormats, type RippleBandSetting, type RippleTableSetting, type TimeDomainReadout, type TraceEntry, type TraceSetting } from "./measure";
 import methods from "./fixtures/methods.json";
 import { measureOf } from "./measure.svelte";
@@ -1183,4 +1183,14 @@ describe("frame texts", () => {
 it("says the level offset in the trace line", () => {
   expect(measureSegments({ traces: [], markers: [], level_offset: -20 })).toEqual(["level offset −20 dB"]);
   expect(measureSegments({ traces: [], markers: [] })).toEqual([]);
+});
+
+describe("windowEdges", () => {
+  const schema = { parameters: [{ id: "a", tag: "spectrum.start" }, { id: "b", tag: "spectrum.stop" }] } as unknown as SchemaJson;
+  const frame = { header: { x: { points: [5, 9] } } } as unknown as DecodedFrame;
+
+  it("takes the frame's axis before the schema's window", () => {
+    expect(windowEdges(schema, { a: 1, b: 2 }, frame)).toEqual([5, 9]);
+    expect(windowEdges(schema, { a: 1, b: 2 }, null)).toEqual([1, 2]);
+  });
 });
