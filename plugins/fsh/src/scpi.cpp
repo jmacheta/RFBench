@@ -1,7 +1,7 @@
 #include "fsh_internal.hpp"
+#include "rfbench/transport/block.hpp"
 
 #include <algorithm>
-#include <bit>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -81,7 +81,6 @@ constexpr std::size_t catalog_file_fields = 9;
 constexpr std::size_t real32_header_bytes = 6;
 constexpr std::size_t real32_data_bytes = 2524;
 constexpr std::size_t real32_reply_bytes = real32_header_bytes + real32_data_bytes + 1;
-constexpr std::size_t real32_float_bytes = 4;
 
 // `SYST:POW:STAT?` answers 99.1e+36 when no battery is in the FSH.
 constexpr double battery_absent_charge = 9.9e37;
@@ -506,31 +505,11 @@ Result<std::vector<float>> parse_fsh_real32_trace(std::string_view reply) {
   if(reply.size() != real32_reply_bytes) {
     return bad("the reply has " + std::to_string(reply.size()) + " bytes, not 2531");
   }
-  if(!reply.starts_with("#4")) {
-    return bad("the reply does not start with #4");
+  auto const size = transport::block_size(reply);
+  if(!size.has_value() || !size->has_value() || (*size)->header != real32_header_bytes || (*size)->data != real32_data_bytes) {
+    return bad("the header is not #4 with 2524");
   }
-  std::size_t count = 0;
-  for(std::size_t const digit : iota(std::size_t{2}, real32_header_bytes)) {
-    if(reply[digit] < '0' || reply[digit] > '9') {
-      return bad("the reply's header holds no four digits");
-    }
-    count = (count * 10) + static_cast<std::size_t>(reply[digit] - '0');
-  }
-  if(count != real32_data_bytes) {
-    return bad("the header names " + std::to_string(count) + " bytes, not 2524");
-  }
-  std::vector<float> levels;
-  levels.reserve(trace_points);
-  for(std::size_t const point : iota(std::size_t{0}, static_cast<std::size_t>(trace_points))) {
-    std::size_t const offset = real32_header_bytes + (point * real32_float_bytes);
-    // little endian
-    std::uint32_t bits = 0;
-    for(std::size_t const byte : iota(std::size_t{0}, real32_float_bytes)) {
-      bits |= static_cast<std::uint32_t>(static_cast<unsigned char>(reply[offset + byte])) << (byte * 8);
-    }
-    levels.push_back(std::bit_cast<float>(bits));
-  }
-  return levels;
+  return transport::floats_little_endian(reply.substr(real32_header_bytes, real32_data_bytes));
 }
 
 Result<std::optional<double>> parse_fsh_charge(std::string_view reply) {

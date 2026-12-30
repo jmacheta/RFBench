@@ -1,9 +1,8 @@
 #include "esr_internal.hpp"
+#include "rfbench/transport/block.hpp"
 
 #include <algorithm>
-#include <bit>
 #include <cmath>
-#include <cstring>
 #include <format>
 #include <tuple>
 
@@ -17,38 +16,16 @@ constexpr auto slice = std::chrono::milliseconds(10);
 constexpr unsigned error_bits = 0x3CU; // of *ESR?: query, device, execution and command error
 constexpr std::size_t float_bytes = 4;
 
-struct BlockSize {
-  std::size_t header = 0;
-  std::size_t data = 0;
-};
-
 /** Nothing while the header is not whole. */
-Result<std::optional<BlockSize>> block_size(std::string_view start) {
-  auto const digit = [&start](std::size_t place) -> std::optional<std::size_t> {
-    return start[place] >= '0' && start[place] <= '9' ? std::optional{static_cast<std::size_t>(start[place] - '0')} : std::nullopt;
-  };
-  if(start.size() < 2) {
-    return std::optional<BlockSize>{};
+Result<std::optional<transport::BlockSize>> block_size(std::string_view start) {
+  auto const size = transport::block_size(start);
+  if(!size.has_value()) {
+    return fail(Code::device_error, size.error());
   }
-  auto const digits = digit(1);
-  if(start[0] != '#' || !digits.has_value() || *digits == 0) {
-    return fail(Code::device_error, "the reply is no block of data");
+  if(size->has_value() && (*size)->data > max_scan_points * float_bytes) {
+    return fail(Code::device_error, std::format("the block of {} bytes is too long", (*size)->data));
   }
-  if(start.size() < 2 + *digits) {
-    return std::optional<BlockSize>{};
-  }
-  BlockSize size{.header = 2 + *digits, .data = 0};
-  for(auto const place : iota(std::size_t{2}, size.header)) {
-    auto const next = digit(place);
-    if(!next.has_value()) {
-      return fail(Code::device_error, "the length of the block is no number");
-    }
-    size.data = (size.data * 10) + *next;
-  }
-  if(size.data > max_scan_points * float_bytes) {
-    return fail(Code::device_error, std::format("the block of {} bytes is too long", size.data));
-  }
-  return std::optional{size};
+  return *size;
 }
 
 } // namespace
@@ -61,13 +38,7 @@ Result<std::vector<float>> parse_esr_block(std::string_view block) {
   if(!size->has_value() || block.size() < (*size)->header + (*size)->data || (*size)->data % float_bytes != 0) {
     return fail(Code::device_error, std::format("the block of {} bytes is not whole", block.size()));
   }
-  std::string_view const data = block.substr((*size)->header, (*size)->data);
-  std::vector<float> numbers(data.size() / float_bytes);
-  static_assert(std::endian::native == std::endian::little, "the instrument sends little endian");
-  if(!numbers.empty()) {
-    std::memcpy(numbers.data(), data.data(), data.size());
-  }
-  return numbers;
+  return transport::floats_little_endian(block.substr((*size)->header, (*size)->data));
 }
 
 Result<std::vector<double>> parse_esr_list(std::string_view reply) {

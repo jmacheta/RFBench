@@ -1,4 +1,5 @@
 #include "fsh_internal.hpp"
+#include "rfbench/transport/block.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -25,31 +26,13 @@ constexpr std::size_t real32_header_bytes = 6;
 constexpr std::size_t real32_data_bytes = 2524;
 constexpr std::size_t real32_reply_bytes = real32_header_bytes + real32_data_bytes + 1;
 
-// nullopt while the header is not readable yet or is none; the parse reports the latter.
-std::optional<std::size_t> real32_block_size(std::string_view bytes) {
-  if(bytes.size() < 2 || bytes[0] != '#' || bytes[1] < '0' || bytes[1] > '9') {
-    return std::nullopt;
-  }
-  auto const digits = static_cast<std::size_t>(bytes[1] - '0');
-  if(bytes.size() < 2 + digits) {
-    return std::nullopt;
-  }
-  std::size_t count = 0;
-  for(std::size_t const digit : iota(std::size_t{2}, 2 + digits)) {
-    if(bytes[digit] < '0' || bytes[digit] > '9') {
-      return std::nullopt;
-    }
-    count = (count * 10) + static_cast<std::size_t>(bytes[digit] - '0');
-  }
-  return count + 3 + digits;
-}
-
 // Also when the bytes start with no block header: the parse reports that.
-bool trace_bytes_complete(std::string const &bytes) {
-  if(auto const needed = real32_block_size(bytes); needed.has_value()) {
-    return bytes.size() >= *needed;
+bool trace_bytes_complete(std::string_view bytes) {
+  auto const size = transport::block_size(bytes);
+  if(!size.has_value()) {
+    return true;
   }
-  return bytes.size() >= 2 && (bytes[0] != '#' || bytes[1] < '0' || bytes[1] > '9');
+  return size->has_value() && bytes.size() > (*size)->header + (*size)->data; // the data and the newline
 }
 
 } // namespace
