@@ -218,4 +218,40 @@ TEST(Helpers, CodeAndOutcomeNamesAreTheProtocolSpelling) {
   EXPECT_FALSE(outcome_from_name("lost").has_value());
 }
 
+std::pair<double, double> edges(WindowPlan const &plan) { return {plan.start_hz, plan.stop_hz}; }
+
+WindowPlan planned(std::vector<std::pair<Id, double>> const &entries, WindowLimits limits = {.low_hz = 100, .high_hz = 1000, .step_hz = 1}) {
+  return plan_window(entries, 200, 300, limits);
+}
+
+TEST(Helpers, AWrittenEdgePushesTheOtherAndALaterEdgeRestoresIt) {
+  auto const pushed = planned({{"sweep.start", 400.4}});
+  EXPECT_EQ(edges(pushed), std::pair(400.0, 400.0));
+  EXPECT_TRUE(pushed.collapsed);
+  auto const restored = planned({{"sweep.start", 400}, {"sweep.stop", 500}});
+  EXPECT_EQ(edges(restored), std::pair(400.0, 500.0));
+  EXPECT_FALSE(restored.collapsed);
+  EXPECT_TRUE(planned({{"sweep.stop", 150}, {"sweep.start", 50}}).collapsed) << "a clamped edge does not restore";
+}
+
+TEST(Helpers, ACenterKeepsTheSpanAndASpanTheCenter) {
+  EXPECT_EQ(edges(planned({{"sweep.center", 500}})), std::pair(450.0, 550.0));
+  EXPECT_EQ(edges(planned({{"sweep.span", 20}})), std::pair(240.0, 260.0));
+  auto const refused = planned({{"sweep.span", -1}});
+  EXPECT_TRUE(refused.rejected);
+  EXPECT_EQ(edges(refused), std::pair(200.0, 300.0));
+  EXPECT_FALSE(planned({{"sweep.points", 5}}).written);
+}
+
+TEST(Helpers, ASpanBelowTheLeastIsWidenedAwayFromTheWrittenEdge) {
+  WindowLimits const limits{.low_hz = 100, .high_hz = 1000, .least_span_hz = 10};
+  auto const at_start = planned({{"sweep.start", 300}}, limits);
+  EXPECT_EQ(edges(at_start), std::pair(300.0, 310.0));
+  EXPECT_TRUE(at_start.collapsed);
+  EXPECT_EQ(edges(planned({{"sweep.stop", 200}}, limits)), std::pair(190.0, 200.0));
+  EXPECT_EQ(edges(planned({{"sweep.start", 1000}}, limits)), std::pair(990.0, 1000.0));
+  EXPECT_EQ(edges(planned({{"sweep.stop", 100}}, limits)), std::pair(100.0, 110.0));
+  EXPECT_EQ(edges(planned({{"sweep.span", 0}}, limits)), std::pair(250.0, 260.0));
+}
+
 } // namespace

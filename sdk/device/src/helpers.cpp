@@ -180,6 +180,75 @@ std::pair<double, double> window_around(double center, double span, double const
   return {std::max(low, center - half), std::min(high, center + half)};
 }
 
+namespace {
+
+// The edges an entry asks for, before the limits.
+std::pair<double, double> asked_window(std::string_view id, double wanted, WindowPlan const &from, WindowLimits const &limits) {
+  if(id == "sweep.start") {
+    return {wanted, from.stop_hz};
+  }
+  if(id == "sweep.stop") {
+    return {from.start_hz, wanted};
+  }
+  if(id == "sweep.center") {
+    return window_around(wanted, from.stop_hz - from.start_hz, limits.low_hz, limits.high_hz);
+  }
+  double const center = (from.start_hz + from.stop_hz) / 2;
+  return {center - (wanted / 2), center + (wanted / 2)};
+}
+
+// Away from the start, or from the stop when that was written; true when the window had to grow.
+bool widen(WindowPlan &plan, WindowLimits const &limits, bool keep_stop) {
+  double const least = std::min(limits.least_span_hz, limits.high_hz - limits.low_hz);
+  if(plan.stop_hz - plan.start_hz >= least) {
+    return false;
+  }
+  if(keep_stop) {
+    plan.start_hz = std::max(limits.low_hz, plan.stop_hz - least);
+    plan.stop_hz = std::max(plan.stop_hz, plan.start_hz + least);
+  } else {
+    plan.stop_hz = std::min(limits.high_hz, plan.start_hz + least);
+    plan.start_hz = std::min(plan.start_hz, plan.stop_hz - least);
+  }
+  return true;
+}
+
+} // namespace
+
+WindowPlan plan_window(std::span<std::pair<Id, double> const> entries, double start_hz, double stop_hz, WindowLimits const &limits) {
+  auto const [low, high, least, step] = limits;
+  auto const held = [&](double hertz) {
+    double const inside = std::clamp(hertz, low, high);
+    return step > 0 ? std::clamp(std::round(inside / step) * step, low, high) : inside;
+  };
+  WindowPlan plan{.start_hz = start_hz, .stop_hz = stop_hz};
+  for(auto const &[id, wanted] : entries) {
+    if(!is_window_id(id)) {
+      continue;
+    }
+    plan.written = true;
+    if(id == "sweep.span" && wanted < 0) {
+      plan.rejected = true;
+      continue;
+    }
+    auto const [asked_start, asked_stop] = asked_window(id, wanted, plan, limits);
+    bool const clamped = asked_start < low || asked_stop > high || asked_start > high || asked_stop < low;
+    double start = held(asked_start);
+    double stop = held(asked_stop);
+    if(start > stop) {
+      (id == "sweep.start" ? stop : start) = id == "sweep.start" ? start : stop; // the written edge wins
+      plan.collapsed = true;
+    } else if((id == "sweep.start" || id == "sweep.stop") && !clamped) {
+      plan.collapsed = false;
+    }
+    plan.start_hz = start;
+    plan.stop_hz = stop;
+    plan.collapsed = widen(plan, limits, id == "sweep.stop") || plan.collapsed;
+  }
+  widen(plan, limits, false);
+  return plan;
+}
+
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): id/label and unit/tag are literals at every call
 Parameter param(std::string_view id, std::string_view label, Type type, std::string unit, std::string tag, bool shapes_data) {
   Parameter parameter;

@@ -161,14 +161,40 @@ public:
     return values;
   }
 
+  // The window entries are planned together, on the window a stored setup among the others has brought.
   Result<WriteReport> apply_all(Values const &changes, Progress &progress) {
-    WriteReport report;
+    auto const parameters = schema().parameters;
+    std::vector<std::optional<std::string>> refused;
+    std::vector<std::pair<Id, double>> edges;
     for(auto const &[id, value] : changes) {
-      auto written = apply(id, value, progress);
-      if(!written.has_value()) {
-        return std::unexpected(written.error());
+      refused.push_back(check_change(parameters, id, value));
+      if(refused.back().has_value()) {
+        continue;
       }
-      report.results.push_back(std::move(*written));
+      if(is_window_id(id)) {
+        edges.emplace_back(id, as_number(value).value_or(0));
+      } else if(auto const taken = apply(id, value, progress); !taken.has_value()) {
+        return std::unexpected(taken.error());
+      }
+    }
+    auto const [low, high, step] = instrument->frequencies;
+    auto const plan = plan_window(edges, window.start_hz, window.stop_hz, WindowLimits{.low_hz = low, .high_hz = high, .step_hz = step});
+    if(!plan.rejected) {
+      window.start_hz = plan.start_hz;
+      window.stop_hz = plan.stop_hz;
+    }
+    WriteReport report;
+    for(std::size_t index = 0; index < changes.size(); ++index) {
+      auto const &[id, value] = changes[index];
+      auto reason = refused[index];
+      if(!reason.has_value() && plan.rejected && is_window_id(id)) {
+        reason = "nanovna: a span is not negative";
+      }
+      Outcome outcome = Outcome::rejected;
+      if(!reason.has_value()) {
+        outcome = holds(value, value_of(id)) && !(plan.collapsed && is_window_id(id)) ? Outcome::applied : Outcome::coerced;
+      }
+      report.results.push_back(WriteResult{.id = id, .outcome = outcome, .value = value_of(id), .message = reason.value_or("")});
     }
     return report;
   }
@@ -248,33 +274,20 @@ private:
     return changed;
   }
 
-  Result<WriteResult> apply(Id const &id, Value const &value, Progress &progress) {
-    auto const result = [&](Outcome outcome, std::string message = {}) {
-      return WriteResult{.id = id, .outcome = outcome, .value = value_of(id), .message = std::move(message)};
-    };
-    if(auto const reason = check_change(schema().parameters, id, value); reason.has_value()) {
-      return result(Outcome::rejected, *reason);
-    }
+  /** One entry that is not of the window. */
+  Result<void> apply(Id const &id, Value const &value, Progress &progress) {
     if(id == "continuous") {
       continuous = std::get<bool>(value);
-      return result(Outcome::applied);
-    }
-    if(id == "sweep.points") {
+    } else if(id == "sweep.points") {
       window.points = std::clamp(std::get<std::int64_t>(value), min_points, instrument->max_points);
-    } else if(is_window_id(id)) {
-      if(id == "sweep.span" && as_number(value).value_or(0) < 0) {
-        return result(Outcome::rejected, "nanovna: a span is not negative");
-      }
-      move_window(id, as_number(value).value_or(0));
     } else {
       auto const *const own = find_parameter(instrument->parameters, id);
       RFBENCH_ASSERT(own != nullptr);
-      if(auto const sent = instrument->set(id, clamped(value, *own), progress); !sent.has_value()) {
-        return std::unexpected(sent.error());
-      }
-      adopt_window();
+      auto const sent = instrument->set(id, clamped(value, *own), progress);
+      adopt_window(); // a stored setup may have brought one before it failed
+      return sent;
     }
-    return result(holds(value, value_of(id)) ? Outcome::applied : Outcome::coerced);
+    return {};
   }
 
   static bool holds(Value const &wanted, Value const &held) {
@@ -284,27 +297,6 @@ private:
       return std::abs(*left_number - *right_number) <= same_value_part * std::max(std::abs(*left_number), std::abs(*right_number));
     }
     return same_value(wanted, held);
-  }
-
-  void move_window(Id const &id, double wanted) {
-    auto const [low, high, step] = instrument->frequencies;
-    if(id == "sweep.start" || id == "sweep.stop") {
-      double &edge = id == "sweep.start" ? window.start_hz : window.stop_hz;
-      edge = std::round(std::clamp(wanted, low, high));
-      double const written = edge;
-      window.start_hz = std::min(window.start_hz, written); // the other edge follows the written one past it
-      window.stop_hz = std::max(window.stop_hz, written);
-      return;
-    }
-    if(id == "sweep.center") {
-      std::tie(window.start_hz, window.stop_hz) = window_around(wanted, window.stop_hz - window.start_hz, low, high);
-    } else {
-      double const center = std::midpoint(window.start_hz, window.stop_hz);
-      window.start_hz = std::clamp(center - (wanted / 2), low, high);
-      window.stop_hz = std::clamp(center + (wanted / 2), low, high);
-    }
-    window.start_hz = std::round(window.start_hz);
-    window.stop_hz = std::round(window.stop_hz);
   }
 
   Result<void> acquire_run(Sink &sink) {

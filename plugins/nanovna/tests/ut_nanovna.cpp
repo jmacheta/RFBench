@@ -314,7 +314,7 @@ TEST(NanoVna, ACloseDoesNotWaitForADeafDevice) {
 TEST(NanoVna, TheWindowHoldsWholeHertzAndItsEdgesPushEachOther) {
   Shell session;
   session.window(1e6, 2e6, 11);
-  EXPECT_EQ(session.write("sweep.start", Value{3e6}).outcome, Outcome::applied);
+  EXPECT_EQ(session.write("sweep.start", Value{3e6}).outcome, Outcome::coerced) << "it pushed the stop along";
   EXPECT_PRED2(same_value, session.read("sweep.stop"), Value{3e6});
   auto const fraction = session.write("sweep.start", Value{2000.4});
   EXPECT_EQ(fraction.outcome, Outcome::coerced);
@@ -328,6 +328,26 @@ TEST(NanoVna, TheWindowHoldsWholeHertzAndItsEdgesPushEachOther) {
   EXPECT_PRED2(same_value, session.read("sweep.span"), Value{20e6});
   EXPECT_PRED2(same_value, session.read("sweep.stop"), Value{310e6});
   EXPECT_PRED2(same_value, session.write("sweep.stop", Value{9e9}).value, Value{2e9});
+}
+
+TEST(NanoVna, TheResultsOfAWindowWriteTellTheWindowAfterAllEntries) {
+  Shell session;
+  session.window(1e6, 10e6, 11);
+  auto const report = session.device->write({{"sweep.start", Value{3e6}}, {"sweep.stop", Value{2e6}}}, session.sink);
+  ASSERT_TRUE(report.has_value());
+  for(auto const &result : report->results) {
+    EXPECT_EQ(result.outcome, Outcome::coerced) << result.id;
+    EXPECT_PRED2(same_value, result.value, Value{2e6}) << result.id;
+  }
+}
+
+TEST(NanoVna, ARecallThatFailsLaterStillBringsItsWindow) {
+  Shell session;
+  session.window(5e6, 6e6, 11);
+  session.state->unanswered = "edelay";
+  EXPECT_FALSE(session.device->write({{"calibration.slot", Value{std::string{"2"}}}}, session.sink).has_value());
+  session.state->unanswered.clear();
+  EXPECT_PRED2(same_value, session.read("sweep.stop"), Value{2e6});
 }
 
 TEST(NanoVna, ASingleSweepIsOneFrame) {
