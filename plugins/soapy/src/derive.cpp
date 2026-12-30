@@ -133,6 +133,10 @@ Derivation SoapyDevice::derive_with(double center, double span, double rbw, doub
   if(!derive_rate(derived, guard, rbw_rate)) {
     return derived;
   }
+  if(constexpr double narrowest_span_hz = 1; derived.span > 0 && derived.span < narrowest_span_hz) {
+    derived.span = 0; // the edges of a narrower window can be one number
+    derived.span_coerced = true;
+  }
   if(tracking() && derived.span <= 0) {
     derived.rejection = span > 0 ? "the sample rate is too low for a tracking sweep" : "tracking needs a frequency span";
     return derived;
