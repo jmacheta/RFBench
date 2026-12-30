@@ -78,13 +78,13 @@ private:
       return done;
     }
     swept_at = std::chrono::steady_clock::now();
-    for(std::size_t index = 0; index < data->steps.size(); ++index) {
-      if(!data->steps[index].chosen || data->steps[index].state == StepState::measured) {
+    for(std::size_t index = 0; index < data->result.steps.size(); ++index) {
+      if(!data->result.steps[index].chosen || data->result.steps[index].state == StepState::measured) {
         continue;
       }
       update([&] {
-        data->steps[index].state = StepState::running;
-        data->steps[index].sweep = 0;
+        data->result.steps[index].state = StepState::running;
+        data->result.steps[index].sweep = 0;
         current = index;
       });
       step_started = swept_at;
@@ -92,12 +92,12 @@ private:
       if(!done) {
         return done;
       }
-      update([&] { data->steps[index].state = StepState::measured; });
+      update([&] { data->result.steps[index].state = StepState::measured; });
     }
     return {};
   }
 
-  [[nodiscard]] measure::ProfileStep const &about(std::size_t index) const { return data->profile.steps[index]; }
+  [[nodiscard]] measure::ProfileStep const &about(std::size_t index) const { return data->result.profile.steps[index]; }
 
   // A change of what clients see.
   template <class Change> void update(Change change, bool force = true) {
@@ -108,15 +108,15 @@ private:
 
   void warn(std::size_t index, std::string const &what) {
     device::Lock const lock{sweeps.calls.manager.mutex};
-    if(auto &warnings = data->steps[index].warnings; !std::ranges::contains(warnings, what)) {
+    if(auto &warnings = data->result.steps[index].warnings; !std::ranges::contains(warnings, what)) {
       warnings.push_back(what);
     }
   }
 
   // Writes one window's settings and reads in how many parts it is then swept.
   Result<std::size_t> take_parts(std::size_t index, std::size_t place) {
-    measure::Interval const window = data->steps[index].windows[place].span;
-    if(auto const done = configure(index, data->written_rbw(index), window); !done) {
+    measure::Interval const window = data->result.steps[index].windows[place].span;
+    if(auto const done = configure(index, data->result.written_rbw(index), window); !done) {
       return std::unexpected(done.error());
     }
     auto const parts = split(index, window);
@@ -129,8 +129,8 @@ private:
     }
     update(
         [&] {
-          data->steps[index].windows[place].parts = *parts;
-          data->steps[index].windows[place].rbw = rbw->value_or(0);
+          data->result.steps[index].windows[place].parts = *parts;
+          data->result.steps[index].windows[place].rbw = rbw->value_or(0);
         },
         false);
     return parts;
@@ -138,8 +138,8 @@ private:
 
   // Every window's parts as the device takes them, so that the number of sweeps holds through the run.
   Result<void> plan() {
-    for(std::size_t index = 0; index < data->steps.size(); ++index) {
-      RunStep const &step = data->steps[index];
+    for(std::size_t index = 0; index < data->result.steps.size(); ++index) {
+      RunStep const &step = data->result.steps[index];
       if(!step.chosen || step.state == StepState::measured) {
         continue;
       }
@@ -156,8 +156,8 @@ private:
       }
       update(
           [&] {
-            data->steps[index].sweep = 0;
-            data->steps[index].sweeps = total;
+            data->result.steps[index].sweep = 0;
+            data->result.steps[index].sweeps = total;
           },
           false);
     }
@@ -323,7 +323,7 @@ private:
         used[field] = device::to_json(*value);
       }
     }
-    update([&] { data->steps[index].used = std::move(used); }, false);
+    update([&] { data->result.steps[index].used = std::move(used); }, false);
     return {};
   }
 
@@ -382,9 +382,9 @@ private:
 
   // The limits as the step `index` reads them.
   [[nodiscard]] measure::JudgeRules rules_of(std::size_t index, double rbw, double noise_bandwidth) const {
-    return {.limits = data->limits,
-            .reference = data->reference(),
-            .asked_rbw = data->asked_rbw(index).value_or(0),
+    return {.limits = data->result.limits,
+            .reference = data->result.reference(),
+            .asked_rbw = data->result.asked_rbw(index).value_or(0),
             .rbw = rbw,
             .noise_bandwidth = noise_bandwidth};
   }
@@ -402,17 +402,17 @@ private:
     if(turn == 1) {
       sweeps.entry->times.add_change(std::max(0.0, first_took - took));
     }
-    ++data->steps[index].sweep;
-    data->steps[index].sweeps = std::max(data->steps[index].sweeps, data->steps[index].sweep);
-    double const mean = std::chrono::duration<double>(now - step_started).count() / static_cast<double>(data->steps[index].sweep);
+    ++data->result.steps[index].sweep;
+    data->result.steps[index].sweeps = std::max(data->result.steps[index].sweeps, data->result.steps[index].sweep);
+    double const mean = std::chrono::duration<double>(now - step_started).count() / static_cast<double>(data->result.steps[index].sweep);
     double left = 0;
-    for(std::size_t other = 0; other < data->steps.size(); ++other) {
-      RunStep const &step = data->steps[other];
+    for(std::size_t other = 0; other < data->result.steps.size(); ++other) {
+      RunStep const &step = data->result.steps[other];
       if(!step.chosen || step.state == StepState::measured) {
         continue;
       }
       auto const unswept = static_cast<double>(step.sweeps - std::min(step.sweep, step.sweeps));
-      auto const whole = measure::step_seconds(*data, other, sweeps.entry->times);
+      auto const whole = measure::step_seconds(data->result, other, sweeps.entry->times);
       bool const part = about(other).action != measure::StepAction::remeasure && step.sweeps > 0; // else what is left to remeasure
       left += whole ? *whole * (part ? unswept / static_cast<double>(step.sweeps) : 1) : mean * unswept;
     }
@@ -423,9 +423,9 @@ private:
 
   // The parts of one window, each combined over the step's sweeps; the window's trace grows with each sweep.
   Result<double> sweep_window(std::size_t index, std::size_t place) {
-    measure::Interval const window = data->steps[index].windows[place].span;
+    measure::Interval const window = data->result.steps[index].windows[place].span;
     measure::Conditions const &conditions = about(index).conditions;
-    if(auto const done = configure(index, data->written_rbw(index), window); !done) {
+    if(auto const done = configure(index, data->result.written_rbw(index), window); !done) {
       return std::unexpected(done.error());
     }
     auto const parts = split(index, window);
@@ -482,7 +482,7 @@ private:
         }
         update(
             [&] {
-              RunWindow &held = data->steps[index].windows[place];
+              RunWindow &held = data->result.steps[index].windows[place];
               held.trace = std::move(joined);
               held.worst = worst;
               held.margins = margins;
@@ -508,7 +508,7 @@ private:
     if(trace.x.empty() || trace.x.front() - part.from > spacing || part.to - trace.x.back() > spacing) {
       warn(index,
            trace.x.empty() ? std::string{"a sweep has no points"} : std::format("only {:g} to {:g} Hz was swept", trace.x.front(), trace.x.back()));
-      update([&] { data->steps[index].covered = false; }, false);
+      update([&] { data->result.steps[index].covered = false; }, false);
     }
   }
 
@@ -528,37 +528,37 @@ private:
 
   Result<void> sweep_step(std::size_t index) {
     bool const judged = about(index).action == measure::StepAction::sweep;
-    bool const single = data->sweeps_single(index);
+    bool const single = data->result.sweeps_single(index);
     if(single && about(index).conditions.trace_mode == "max_hold") {
       warn(index, "summed from 10 kHz, a pulsed signal may read high");
     }
     std::vector<measure::Finding> found;
-    for(std::size_t place = 0; place < data->steps[index].windows.size(); ++place) {
+    for(std::size_t place = 0; place < data->result.steps[index].windows.size(); ++place) {
       auto const noise_bandwidth = sweep_window(index, place);
       if(!noise_bandwidth) {
         return std::unexpected(noise_bandwidth.error());
       }
-      RunWindow const &window = data->steps[index].windows[place];
+      RunWindow const &window = data->result.steps[index].windows[place];
       if(about(index).action == measure::StepAction::power) {
         auto const power =
             about(index).highest ? measure::highest_level(window.trace) : measure::window_power(window.trace, window.span, *noise_bandwidth);
         if(!power) {
           warn(index, "no power in the window");
         }
-        update([&] { data->steps[index].power = power; }, false);
+        update([&] { data->result.steps[index].power = power; }, false);
       }
       if(!judged) {
         continue;
       }
       auto const rules = rules_of(index, window.rbw, *noise_bandwidth);
       auto const trace = measure::judge_trace(window.trace, rules);
-      auto const emissions = measure::emissions_of(trace, rules, data->within(), data->layer.excursion);
+      auto const emissions = measure::emissions_of(trace, rules, data->result.within(), data->layer.excursion);
       update(
           [&] {
-            data->steps[index].windows[place].worst = measure::worst_of(trace);
-            data->steps[index].windows[place].margins = trace.margins;
-            data->steps[index].windows[place].beyond = emissions.beyond;
-            data->steps[index].covered = data->steps[index].covered && !trace.gaps;
+            data->result.steps[index].windows[place].worst = measure::worst_of(trace);
+            data->result.steps[index].windows[place].margins = trace.margins;
+            data->result.steps[index].windows[place].beyond = emissions.beyond;
+            data->result.steps[index].covered = data->result.steps[index].covered && !trace.gaps;
           },
           false);
       if(trace.gaps) {
@@ -586,12 +586,12 @@ private:
     std::ranges::stable_sort(found, {}, &measure::Finding::x);
     update([&] {
       for(auto const &one : found) {
-        auto const carrier = data->inputs.carrier.value_or(0);
-        data->emissions.push_back({.id = data->next_emission++,
-                                   .step = index,
-                                   .found = one,
-                                   .prescan_margin = one.margin,
-                                   .harmonic = measure::harmonic_of(one.x, carrier, data->steps[index].windows.front().rbw)});
+        auto const carrier = data->result.inputs.carrier.value_or(0);
+        data->result.emissions.push_back({.id = data->next_emission++,
+                                          .step = index,
+                                          .found = one,
+                                          .prescan_margin = one.margin,
+                                          .harmonic = measure::harmonic_of(one.x, carrier, data->result.steps[index].windows.front().rbw)});
       }
     });
     return {};
@@ -601,7 +601,7 @@ private:
   void measure_occupied(std::size_t index) {
     measure::ProfileStep const &step = about(index);
     measure::Trace joined;
-    for(RunWindow const &window : data->steps[index].windows) {
+    for(RunWindow const &window : data->result.steps[index].windows) {
       joined.x.insert(joined.x.end(), window.trace.x.begin(), window.trace.x.end());
       joined.level.insert(joined.level.end(), window.trace.level.begin(), window.trace.level.end());
     }
@@ -610,10 +610,10 @@ private:
       warn(index, step.down_db ? std::format("the level does not fall {:g} dB inside the window", *step.down_db) : "no power in the window");
       return;
     }
-    auto const fits = measure::fits_inside(step, *found, data->inputs);
+    auto const fits = measure::fits_inside(step, *found, data->result.inputs);
     update([&] {
-      data->steps[index].occupied = found->to - found->from;
-      data->steps[index].fits = fits;
+      data->result.steps[index].occupied = found->to - found->from;
+      data->result.steps[index].fits = fits;
     });
   }
 
@@ -624,8 +624,8 @@ private:
 
   Result<void> remeasure(std::size_t index) {
     measure::ProfileStep const &step = about(index);
-    auto const pending = measure::to_remeasure(*data, index);
-    update([&] { data->steps[index].sweeps = pending.size() * step.conditions.sweeps; });
+    auto const pending = measure::to_remeasure(data->result, index);
+    update([&] { data->result.steps[index].sweeps = pending.size() * step.conditions.sweeps; });
     for(auto const id : pending) {
       if(auto const done = measure_again(index, id); !done) {
         return done;
@@ -636,14 +636,14 @@ private:
 
   Result<void> measure_again(std::size_t index, std::uint32_t id) {
     measure::Conditions const &conditions = about(index).conditions;
-    auto const emission = std::ranges::find(data->emissions, id, &RunEmission::id);
+    auto const emission = std::ranges::find(data->result.emissions, id, &RunEmission::id);
     double const at_x = emission->found.x;
     auto rules = rules_of(emission->step, 0, 0);
     auto const bandwidth = measure::bandwidth_at(rules, at_x);
     // What the step asks, else the limit's reference bandwidth, else what the prescan counted in.
-    double const prescan_rbw =
-        data->sweeps_single(emission->step) ? data->asked_rbw(emission->step).value_or(0) : data->steps[emission->step].windows.front().rbw;
-    double const rbw = data->asked_rbw(index).value_or(bandwidth.value_or(prescan_rbw));
+    double const prescan_rbw = data->result.sweeps_single(emission->step) ? data->result.asked_rbw(emission->step).value_or(0)
+                                                                          : data->result.steps[emission->step].windows.front().rbw;
+    double const rbw = data->result.asked_rbw(index).value_or(bandwidth.value_or(prescan_rbw));
     bool const zero_span = conditions.zero_span && has_zero_span();
     if(conditions.zero_span && !zero_span) {
       warn(index, "no zero span, a narrow sweep is used");
@@ -670,7 +670,7 @@ private:
     last.trace.level = hold.levels();
     auto const final = measure::final_level(
         last.trace, rules, at_x,
-        {.zero_span = zero_span, .detector = data->steps[index].used.value("detector", std::string{}), .on_above = about(index).on_above});
+        {.zero_span = zero_span, .detector = data->result.steps[index].used.value("detector", std::string{}), .on_above = about(index).on_above});
     for(auto const &warning : final.warnings) {
       warn(index, warning);
     }
@@ -698,7 +698,7 @@ private:
     }
     data->seconds_left = result ? std::optional{0.0} : std::nullopt;
     if(!result && current) {
-      if(auto &step = data->steps[*current]; step.state == StepState::running) {
+      if(auto &step = data->result.steps[*current]; step.state == StepState::running) {
         step.state = stopped ? StepState::waiting : StepState::failed;
       }
     }
