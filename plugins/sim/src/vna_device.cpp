@@ -4,6 +4,7 @@
 
 #include "rfbench/device/helpers.hpp"
 #include "rfbench/device/segments.hpp"
+#include "rfbench/transport/contract.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -16,7 +17,6 @@
 #include <random>
 #include <string>
 #include <thread>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -37,9 +37,6 @@ constexpr double noise_below_stimulus_db = 110;
 // The power sweep's amplifier: nothing lost up to the knee, then this much per dB of stimulus, so 1 dB is lost at -15 dBm.
 constexpr double compression_knee_dbm = -20;
 constexpr double compression_per_db = 0.2;
-// A center or span write whose window lands this close to the request applied it.
-constexpr double frequency_tolerance_hz = 1e-6;
-
 struct VnaSettings {
   double start_hz = 1.5e9;
   double stop_hz = 3.5e9;
@@ -151,6 +148,7 @@ public:
     for(auto const &[id, value] : changes) {
       report.results.push_back(apply(id, value));
     }
+    settle_window(report.results, settings.start_hz, settings.stop_hz);
     bool shapes_changed = false;
     report.changed = changed_since(before, snapshot());
     for(auto const &[id, value] : report.changed) {
@@ -277,7 +275,6 @@ private:
     return values;
   }
 
-  /** A window edge past the other edge drags it along. */
   WriteResult apply(Id const &id, Value const &value) {
     auto result = [&](Outcome outcome, std::string message = {}) {
       return WriteResult{.id = id, .outcome = outcome, .value = value_of(id), .message = std::move(message)};
@@ -332,26 +329,8 @@ private:
       written.value = value_of(id);
       return written;
     }
-    if(id == "sweep.start" || id == "sweep.stop") {
-      double &edge = id == "sweep.start" ? settings.start_hz : settings.stop_hz;
-      WriteResult written = clamped(wanted, 0, max_frequency_hz, edge);
-      settings.start_hz = std::min(settings.start_hz, edge); // the other edge follows the written one past it
-      settings.stop_hz = std::max(settings.stop_hz, edge);
-      written.value = value_of(id);
-      return written;
-    }
-    if(id == "sweep.center") {
-      std::tie(settings.start_hz, settings.stop_hz) = window_around(wanted, settings.stop_hz - settings.start_hz, 0.0, max_frequency_hz);
-    } else if(wanted < 0) {
-      return result(Outcome::rejected, "sim: a span is not negative");
-    } else {
-      double const center = (settings.start_hz + settings.stop_hz) / 2;
-      settings.start_hz = std::clamp(center - (wanted / 2), 0.0, max_frequency_hz);
-      settings.stop_hz = std::clamp(center + (wanted / 2), 0.0, max_frequency_hz);
-    }
-    WriteResult written = result(Outcome::applied);
-    written.outcome = std::abs(as_number(written.value).value_or(0) - wanted) < frequency_tolerance_hz ? Outcome::applied : Outcome::coerced;
-    return written;
+    RFBENCH_ASSERT(is_window_id(id)); // settled with the other window entries of the write
+    return WriteResult{.id = id, .outcome = Outcome::applied, .value = value, .message = ""};
   }
 
   /** The device under test, or what the calibration module presents. */

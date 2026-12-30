@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -40,27 +39,6 @@ Value nearest_allowed(Value const &wanted, Parameter const &parameter) {
 // write fills in the value the device holds.
 WriteResult rejected(Id const &id, std::string message) {
   return WriteResult{.id = id, .outcome = Outcome::rejected, .value = Value{}, .message = std::move(message)};
-}
-
-// All window entries of a write report the window they made together.
-WriteResult window_result(Id const &id, double wanted, WindowPlan const &window) {
-  constexpr double rounding_hz = 1e-3; // of a center or a span made from two edges
-  if(window.rejected) {
-    return rejected(id, "the window must end above its start");
-  }
-  double held = window.stop - window.start;
-  if(id == "sweep.start") {
-    held = window.start;
-  } else if(id == "sweep.stop") {
-    held = window.stop;
-  } else if(id == "sweep.center") {
-    held = (window.start + window.stop) / 2;
-  }
-  if(window.coerced) {
-    return WriteResult{.id = id, .outcome = Outcome::coerced, .value = Value{held}, .message = "the window collapsed onto the written edge"};
-  }
-  Outcome const outcome = std::abs(held - wanted) < rounding_hz ? Outcome::applied : Outcome::coerced;
-  return WriteResult{.id = id, .outcome = outcome, .value = Value{held}, .message = ""};
 }
 
 } // namespace
@@ -106,10 +84,9 @@ Result<WriteReport> SimDevice::write(Values const &changes, Progress &progress) 
   };
   remember();
   Mode const mode_before = mode;
-  WindowPlan const window = plan_window(changes, settings.start_hz, settings.stop_hz);
 
   for(auto const &[id, value] : changes) {
-    WriteResult result = apply_change(schema, id, value, window);
+    WriteResult result = apply_change(schema, id, value);
     if(result.outcome == Outcome::rejected) {
       result.value = value_of(id);
     } else if(changes_schema(id)) {
@@ -119,10 +96,7 @@ Result<WriteReport> SimDevice::write(Values const &changes, Progress &progress) 
     report.results.push_back(std::move(result));
   }
 
-  if(std::ranges::any_of(report.results, [](WriteResult const &result) { return is_window_id(result.id) && result.outcome != Outcome::rejected; })) {
-    settings.start_hz = window.start; // the entries of one write land as one window
-    settings.stop_hz = window.stop;
-  }
+  settle_window(report.results, settings.start_hz, settings.stop_hz);
   recompute_derived();
   Values now;
   for(auto const &[id, old_value] : before) {
@@ -163,13 +137,13 @@ Result<WriteReport> SimDevice::write(Values const &changes, Progress &progress) 
   return report;
 }
 
-WriteResult SimDevice::apply_change(Schema const &schema, Id const &id, Value const &value, WindowPlan const &window) {
+WriteResult SimDevice::apply_change(Schema const &schema, Id const &id, Value const &value) {
   if(auto const reason = check_change(schema.parameters, id, value); reason.has_value()) {
     return rejected(id, *reason);
   }
   auto const number = as_number(value);
-  if(is_window_id(id)) {
-    return window_result(id, number.value_or(0), window);
+  if(is_window_id(id)) { // settled with the other window entries of the write
+    return WriteResult{.id = id, .outcome = Outcome::applied, .value = value, .message = ""};
   }
   if(id == "gain" || id == "gain.lna" || id == "gain.pga") {
     return write_cable_gain(id, number.value_or(0));

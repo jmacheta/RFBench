@@ -197,18 +197,10 @@ inline SteadyTime::duration seconds_duration(double seconds) {
   return std::chrono::duration_cast<SteadyTime::duration>(std::chrono::duration<double>(seconds));
 }
 
-// In request order; rejected entries move nothing. coerced: an edge collapsed onto the written one; rejected: a negative span.
-struct WindowPlan {
-  double start = 0;
-  double stop = 0;
-  bool coerced = false;
-  bool rejected = false;
-};
-
 // values.cpp
-double nearest_on_log_scale(double wanted, std::vector<double> const &allowed);
-[[nodiscard]] WindowPlan plan_window(device::Values const &changes, double current_start, double current_stop)
-    RFBENCH_PRE(current_start <= current_stop) RFBENCH_POST(plan : plan.start <= plan.stop);
+[[nodiscard]] double nearest_on_log_scale(double wanted, std::vector<double> const &allowed);
+/** Makes one window of the window entries of a write that were not refused; their values go in as asked and come out as held. */
+void settle_window(std::vector<device::WriteResult> &results, double &start_hz, double &stop_hz) RFBENCH_PRE(start_hz <= stop_hz);
 
 /** A band-pass filter at 2.45 GHz: S11, S21, S12, S22, referred to 50 Ω. */
 [[nodiscard]] std::array<std::complex<double>, 4> band_pass_s_parameters(double frequency_hz);
@@ -317,8 +309,7 @@ private:
   /** Real time, not scaled by speed; false when a stop came first. */
   static bool sleep_real(std::chrono::nanoseconds span, device::Progress &progress) RFBENCH_PRE(span.count() >= 0);
 
-  [[nodiscard]] device::WriteResult apply_change(device::Schema const &schema, device::Id const &id, device::Value const &value,
-                                                 WindowPlan const &window);
+  [[nodiscard]] device::WriteResult apply_change(device::Schema const &schema, device::Id const &id, device::Value const &value);
   [[nodiscard]] device::WriteResult write_cable_gain(device::Id const &id, double wanted);
   // Sets the overload flag; returns the tone's frequency and amplitude, 0 when off.
   [[nodiscard]] std::pair<double, double> hear_cable(device::Frame &frame) const;

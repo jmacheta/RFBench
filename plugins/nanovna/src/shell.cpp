@@ -337,10 +337,12 @@ Result<void> Shell::advance(Sweep &sweep, Progress &progress) {
   }
   return {};
 }
+
 bool Shell::corrected() const {
   auto const *const applied = find_value(held, "calibration.apply");
   return applied != nullptr && std::get<bool>(*applied);
 }
+
 Result<std::string> Shell::ask(std::string_view command, Progress const &progress, milliseconds timeout) {
   if(stale) {
     line.drain(progress);
@@ -358,6 +360,7 @@ Result<std::string> Shell::ask(std::string_view command, Progress const &progres
   auto const echo = reply->find('\n');
   return echo == std::string::npos ? std::string{} : reply->substr(echo + 1);
 }
+
 Result<void> Shell::recall(std::string const &slot, std::optional<Window> &brought, Progress &progress) {
   auto const reply = ask("recall " + slot, progress);
   if(!reply.has_value()) {
@@ -396,17 +399,21 @@ Result<Window> Shell::read_window(Progress &progress) {
   window.points = static_cast<std::int64_t>(std::clamp(fields[2], fewest_points, static_cast<double>(max_sweep_points)));
   return window;
 }
+
 double Shell::bandwidth_hz() const {
   auto const *const value = find_value(held, "if_bandwidth");
   return value == nullptr ? 0 : as_number(*value).value_or(0);
 }
+
 std::int64_t Shell::chunk_points() const {
   double const bandwidth = bandwidth_hz();
   return bandwidth > 0 ? std::clamp(static_cast<std::int64_t>(bandwidth * chunk_s), min_chunk, max_chunk) : unknown_chunk;
 }
+
 milliseconds Shell::scan_timeout(std::int64_t points) const {
   double const bandwidth = bandwidth_hz() > 0 ? bandwidth_hz() : 10; // the slowest any firmware has
   double const expected_s = static_cast<double>(points) * ((2 / bandwidth) + point_overhead_s);
   return reply_timeout + std::chrono::duration_cast<milliseconds>(std::chrono::duration<double>(2 * expected_s));
 }
+
 } // namespace rfbench::plugins::nanovna
