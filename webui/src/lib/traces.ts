@@ -223,7 +223,8 @@ export function traceSummary(trace: TraceSetting, traces: TraceSetting[], channe
   if (mode !== undefined) {
     const label = choiceLabel(mode, values);
     const count = own("average_count");
-    parts.push(label === "Average" && count !== undefined && typeof values[count.id] === "number" ? `${label} ${values[count.id] as number}` : label);
+    const averages = mode.choices?.find((choice) => choice.id === values[mode.id])?.tag_value === "average";
+    parts.push(averages && count !== undefined && typeof values[count.id] === "number" ? `${label} ${values[count.id] as number}` : label);
   }
   if (isBase(trace, channels)) {
     parts.push(choiceLabel(detectorParameter(schema, trace.source), values));

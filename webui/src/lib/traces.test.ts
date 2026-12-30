@@ -90,7 +90,7 @@ describe("a trace's summary", () => {
   const schema = {
     parameters: [
       { id: "detector", tag: "spectrum.detector", type: "choice", choices: [{ id: "pos", label: "Positive peak" }] },
-      { id: "trace[1].mode", tag: "spectrum.trace_mode", type: "choice", choices: [{ id: "average", label: "Average" }] },
+      { id: "trace[1].mode", tag: "spectrum.trace_mode", type: "choice", choices: [{ id: "average", label: "Average", tag_value: "average" }, { id: "rms", label: "Avg", tag_value: "average" }] },
       { id: "trace[1].average_count", tag: "spectrum.average_count", type: "integer" },
     ],
   } as SchemaJson;
@@ -100,6 +100,7 @@ describe("a trace's summary", () => {
     expect(traceSummary(plain(3, "trace[1]", { mode: "average", count: 20 }), [], spectrum, schema, values)).toBe("Average 20");
     expect(traceSummary(average, [], ["s11"], null, {})).toBe("");
     expect(traceSummary(plain(1, "s11", { math: "/T1M1", offset: -3, smoothing: 2 }), [plain(1, "s11")], ["s11"], null, {})).toBe("Clear/write, ÷ S11 mem 1, −3 dB, smoothed 2 %");
+    expect(traceSummary(plain(1, "trace[1]"), [], spectrum, schema, { ...values, "trace[1].mode": "rms" })).toBe("Avg 5, Positive peak");
   });
   it("names the other side of a math", () => {
     const memories = [{ trace: 2, slot: 3, name: "Filter", frame: {} as DecodedFrame, shown: true }];
