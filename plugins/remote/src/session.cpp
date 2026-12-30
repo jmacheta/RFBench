@@ -144,7 +144,8 @@ device::Result<json> Session::request(std::string const &method, json params, de
   if(!waited.has_value()) {
     return std::unexpected(waited.error());
   }
-  if(auto const error = answer->find("error"); error != answer->end()) {
+  json const got = std::move(answer).value_or(json{});
+  if(auto const error = got.find("error"); error != got.end()) {
     device::Error decoded = decode_error(*error);
     auto const code = error->find("code");
     if(code != error->end() && *code == "no_such_device") {
@@ -152,8 +153,8 @@ device::Result<json> Session::request(std::string const &method, json params, de
     }
     return std::unexpected(std::move(decoded));
   }
-  auto const result = answer->find("result");
-  if(result == answer->end() || !result->is_object()) {
+  auto const result = got.find("result");
+  if(result == got.end() || !result->is_object()) {
     fail("the server sent an answer without a result");
     return std::unexpected(lost().value_or(device::Error{.code = device::Code::disconnected, .message = "no result", .id = ""}));
   }

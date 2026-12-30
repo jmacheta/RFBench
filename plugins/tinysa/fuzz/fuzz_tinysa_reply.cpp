@@ -12,6 +12,7 @@ using namespace rfbench::plugins::tinysa;
 namespace {
 
 constexpr std::size_t decoder_count = 9;
+enum class Decoder : std::uint8_t { trace, scan, unit, window, echo, range, channels, line, sized_scan };
 constexpr std::size_t reply_points_modulus = 300;
 
 } // namespace
@@ -22,30 +23,30 @@ extern "C" int LLVMFuzzerTestOneInput(std::uint8_t const *data, std::size_t size
     return 0;
   }
   std::string_view const reply(text.data() + 1, size - 1);
-  switch(data[0] % decoder_count) {
-  case 0:
+  switch(static_cast<Decoder>(data[0] % decoder_count)) {
+  case Decoder::trace:
     std::ignore = parse_trace(reply);
     break;
-  case 1:
+  case Decoder::scan:
     // the point count is the reply length, so the block length check meets counts that match and that do not
     std::ignore = parse_scanraw(reply, static_cast<std::int64_t>(reply.size() % reply_points_modulus) + 1);
     break;
-  case 2:
+  case Decoder::unit:
     std::ignore = parse_with_unit(reply);
     break;
-  case 3:
+  case Decoder::window:
     std::ignore = parse_window(reply);
     break;
-  case 4:
+  case Decoder::echo:
     std::ignore = after_echo(reply, reply.substr(0, data[0] / decoder_count));
     break;
-  case 5:
+  case Decoder::range:
     std::ignore = parse_range(reply);
     break;
-  case 6:
+  case Decoder::channels:
     std::ignore = parse_channels(reply);
     break;
-  case 7:
+  case Decoder::line:
     std::ignore = value_line(reply);
     break;
   default:

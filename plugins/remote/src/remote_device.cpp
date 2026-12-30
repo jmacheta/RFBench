@@ -215,7 +215,7 @@ private:
       return waited;
     }
     if(!brought()) {
-      return std::unexpected(session->mirror.gone.value());
+      return std::unexpected(session->mirror.gone.value_or(device::Error{}));
     }
     watching = true;
     return {};
@@ -274,9 +274,13 @@ private:
       return std::unexpected(waited.error());
     }
     if(!ended_here()) {
-      return std::unexpected(session->mirror.gone.value());
+      return std::unexpected(session->mirror.gone.value_or(device::Error{}));
     }
-    json const &ended = session->last_done()->params;
+    auto const &last = session->last_done();
+    if(!last.has_value()) {
+      return std::unexpected(malformed("no end of the operation"));
+    }
+    json const &ended = last->params;
     if(auto const error = ended.find("error"); error != ended.end()) {
       return std::unexpected(decode_error(*error));
     }

@@ -50,6 +50,7 @@ private:
   void add_channels(device::Frame &frame, std::vector<std::complex<float>> samples) const;
   [[nodiscard]] std::vector<std::size_t> played() const;
   [[nodiscard]] std::string receiver_choice() const;
+  void choose_receiver(std::string_view choice);
   // The block at `position`, which moves past it.
   [[nodiscard]] device::Result<device::Frame> next_block() RFBENCH_PRE(position < recording.samples);
 

@@ -140,6 +140,15 @@ std::vector<std::size_t> FileDevice::played() const {
   return channels;
 }
 
+void FileDevice::choose_receiver(std::string_view choice) {
+  receiver.reset();
+  for(std::size_t channel = 0; channel < recording.info.channels; ++channel) {
+    if(choice == "rx" + std::to_string(channel + 1)) {
+      receiver = channel;
+    }
+  }
+}
+
 std::string FileDevice::receiver_choice() const { return receiver.has_value() ? "rx" + std::to_string(*receiver + 1) : "both"; }
 
 Values FileDevice::all_values() const {
@@ -228,12 +237,7 @@ Result<WriteReport> FileDevice::write(Values const &changes, [[maybe_unused]] Pr
     } else if(id == "receiver") {
       auto const &wanted = std::get<std::string>(value);
       if(wanted != receiver_choice()) {
-        receiver.reset();
-        for(std::size_t channel = 0; channel < recording.info.channels; ++channel) {
-          if(wanted == "rx" + std::to_string(channel + 1)) {
-            receiver = channel;
-          }
-        }
+        choose_receiver(wanted);
         ++settings_sequence;
         report.schema_changed = true; // other channels
       }
