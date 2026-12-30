@@ -197,25 +197,20 @@ std::vector<MonitorEvent> Monitor::end(MonitorTime time, std::string const &note
 
 std::vector<MonitorEvent> Monitor::break_off(MonitorSweep const &sweep) {
   std::vector<MonitorEvent> out;
-  if(last_time) {
-    MonitorTime const since = *last_time;
-    double const interval = seconds(since, sweep.time);
-    if(interval > std::max({gap_s, hold, gap_intervals * last_interval})) {
+  double interval = 0;
+  if(last.has_value()) {
+    interval = seconds(last->time, sweep.time);
+    if(interval > std::max({gap_s, hold, gap_intervals * last->interval})) {
       out = end(sweep.time, "gap");
-      finished.back().start = since;
-      out.back().start = since;
-    } else {
-      last_interval = interval;
-      if(sweep.x.size() != points || sweep.x.front() != first_x || sweep.x.back() != last_x || sweep.unit != unit) {
-        out = end(sweep.time, "settings changed");
-      }
+      finished.back().start = last->time;
+      out.back().start = last->time;
+      interval = last->interval;
+    } else if(sweep.x.size() != last->points || sweep.x.front() != last->first_x || sweep.x.back() != last->last_x || sweep.unit != last->unit) {
+      out = end(sweep.time, "settings changed");
     }
   }
-  last_time = sweep.time;
-  points = sweep.x.size();
-  first_x = sweep.x.front();
-  last_x = sweep.x.back();
-  unit = sweep.unit;
+  last = LastSweep{
+      .time = sweep.time, .interval = interval, .first_x = sweep.x.front(), .last_x = sweep.x.back(), .points = sweep.x.size(), .unit = sweep.unit};
   return out;
 }
 
@@ -262,7 +257,7 @@ std::vector<MonitorEvent> Monitor::add(MonitorSweep const &sweep) {
   }
   bins.add(sweep.time, worst);
 
-  double const spacing = std::abs(last_x - first_x) / static_cast<double>(points - 1);
+  double const spacing = std::abs(last->last_x - last->first_x) / static_cast<double>(last->points - 1);
   double const near = same_place * (sweep.rbw > 0 ? sweep.rbw : spacing);
   std::vector<MonitorGroup> const groups = groups_of(sweep, hysteresis, near);
   std::vector<bool> claimed(groups.size(), false);
