@@ -23,28 +23,28 @@ constexpr double max_record_limit = 1e15;
 
 std::filesystem::path recordings_directory() { return user_data_directory("recordings"); }
 
-// Or why it is none.
-std::optional<std::string> limit_of(nlohmann::json const &params, RecordLimit &limit) {
+Parsed<RecordLimit> record_limit_of(nlohmann::json const &params) {
+  RecordLimit limit;
   auto const seconds = params.find("seconds");
   auto const bytes = params.find("bytes");
   if(seconds != params.end() && bytes != params.end()) {
-    return "give seconds or bytes, not both";
+    return std::unexpected("give seconds or bytes, not both");
   }
   auto const usable = [](nlohmann::json const &value) {
     return value.is_number() && value.get<double>() > 0 && value.get<double>() <= max_record_limit;
   };
   if(bytes != params.end()) {
     if(!usable(*bytes) || bytes->get<double>() < 8) {
-      return "bytes is not a number of at least one sample";
+      return std::unexpected("bytes is not a number of at least one sample");
     }
     limit.bytes = static_cast<std::uint64_t>(bytes->get<double>());
-    return std::nullopt;
+    return limit;
   }
   if(seconds != params.end() && !usable(*seconds)) {
-    return "seconds is not a positive number";
+    return std::unexpected("seconds is not a positive number");
   }
   limit.seconds = seconds != params.end() ? seconds->get<double>() : default_record_seconds;
-  return std::nullopt;
+  return limit;
 }
 
 nlohmann::json listed_recording(std::filesystem::path const &directory, std::string const &name) {
@@ -140,9 +140,9 @@ QueuedAnswer DeviceManager::Impl::do_record_start(MethodCall const &call, std::s
   if(entry.job != nullptr) {
     return queue_reply(call.caller, refused("busy", entry.id + " is in use by a " + entry.job->kind));
   }
-  RecordLimit limit;
-  if(auto const why = limit_of(call.params, limit); why.has_value()) {
-    return queue_reply(call.caller, refused("bad_request", *why));
+  auto const limit = record_limit_of(call.params);
+  if(!limit.has_value()) {
+    return queue_reply(call.caller, refused("bad_request", limit.error()));
   }
   auto const &streams = entry.cache.schema.streams;
   auto const asked = call.params.find("stream");
@@ -172,7 +172,7 @@ QueuedAnswer DeviceManager::Impl::do_record_start(MethodCall const &call, std::s
                         .software = std::string{"rfbench "} + RFBENCH_VERSION,
                         .rate = rate,
                         .level = level_of_recording(entry, *stream),
-                        .limit = limit,
+                        .limit = *limit,
                         .channels = stream->channels.size(),
                         .channel_labels = stream->channel_labels};
   std::string const name = setup.name;

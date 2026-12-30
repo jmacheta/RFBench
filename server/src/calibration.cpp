@@ -32,14 +32,13 @@
 namespace rfbench::server {
 namespace {
 
-std::optional<ModuleRequest> parse_request(nlohmann::json const &params, unsigned vna_ports, std::size_t ecal_ports, std::string &why) {
+Parsed<ModuleRequest> parse_request(nlohmann::json const &params, unsigned vna_ports, std::size_t ecal_ports) {
   ModuleRequest request;
   request.ports.assign(vna_ports, std::nullopt);
   request.automatic.assign(vna_ports, true);
   if(auto const ports = params.find("ports"); ports != params.end()) {
     if(!ports->is_object()) {
-      why = "ports is not an object";
-      return std::nullopt;
+      return std::unexpected("ports is not an object");
     }
     for(auto const &[key, value] : ports->items()) {
       unsigned port = 0;
@@ -49,8 +48,7 @@ std::optional<ModuleRequest> parse_request(nlohmann::json const &params, unsigne
         }
       }
       if(port == 0) {
-        why = "the VNA has no port " + key;
-        return std::nullopt;
+        return std::unexpected("the VNA has no port " + key);
       }
       if(value.is_number_integer() && value.get<std::int64_t>() >= 1 && std::cmp_less_equal(value.get<std::int64_t>(), ecal_ports)) {
         request.ports[port - 1] = static_cast<unsigned>(value.get<std::uint64_t>());
@@ -58,29 +56,25 @@ std::optional<ModuleRequest> parse_request(nlohmann::json const &params, unsigne
       } else if(value == "unused") {
         request.automatic[port - 1] = false;
       } else if(value != "auto") {
-        why = "port " + key + " is not auto, unused or a port of the calibration module";
-        return std::nullopt;
+        return std::unexpected("port " + key + " is not auto, unused or a port of the calibration module");
       }
     }
   }
   if(auto const set = params.find("set"); set != params.end()) {
     if(!set->is_string()) {
-      why = "set is not a string";
-      return std::nullopt;
+      return std::unexpected("set is not a string");
     }
     request.set = set->get<std::string>();
   }
   if(auto const stimulus = params.find("stimulus_dbm"); stimulus != params.end()) {
     if(!stimulus->is_number()) {
-      why = "stimulus_dbm is not a number";
-      return std::nullopt;
+      return std::unexpected("stimulus_dbm is not a number");
     }
     request.stimulus_dbm = stimulus->get<double>();
   }
   if(auto const allow = params.find("allow_unstable"); allow != params.end()) {
     if(!allow->is_boolean()) {
-      why = "allow_unstable is not a boolean";
-      return std::nullopt;
+      return std::unexpected("allow_unstable is not a boolean");
     }
     request.allow_unstable = allow->get<bool>();
   }
@@ -268,10 +262,9 @@ Answer DeviceManager::Impl::calibration_start(ClientId const &client, std::share
   if(auto why = occupied(*module); why.has_value()) {
     return std::unexpected(std::move(*why));
   }
-  std::string why;
-  auto request = parse_request(params, vna.ports, ecal->ports.size(), why);
+  auto request = parse_request(params, vna.ports, ecal->ports.size());
   if(!request.has_value()) {
-    return refused("bad_request", why);
+    return refused("bad_request", std::move(request.error()));
   }
   request->detect_only = detect_only;
 

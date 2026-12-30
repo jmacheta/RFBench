@@ -43,7 +43,7 @@ std::optional<double> bounded(nlohmann::json const &params, char const *key, dou
   if(found == params.end() || found->is_null()) {
     return fallback;
   }
-  if(!found->is_number() || std::isnan(found->get<double>()) || found->get<double>() < 0 || found->get<double>() > high) {
+  if(!found->is_number() || found->get<double>() < 0 || found->get<double>() > high) {
     return std::nullopt;
   }
   return found->get<double>();
@@ -200,9 +200,7 @@ Answer DeviceManager::Impl::monitor_start(ClientId const &client, std::shared_pt
   if(entry->monitor != nullptr && entry->monitor->running) {
     return refused("busy", entry->id + " is being monitored");
   }
-  auto const named = params.find("stream");
-  auto const stream =
-      swept_stream(entry->cache.schema, named != params.end() && named->is_string() ? named->get<std::string>() : std::string{}, entry->id);
+  auto const stream = swept_stream(entry->cache.schema, text_of(params, "stream"), entry->id);
   if(!stream) {
     return std::unexpected(stream.error());
   }

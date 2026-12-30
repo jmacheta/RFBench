@@ -436,9 +436,7 @@ Answer DeviceManager::Impl::run_start(ClientId const &client, std::shared_ptr<De
   if(auto why = occupied(*entry); why.has_value()) {
     return std::unexpected(std::move(*why));
   }
-  auto const name = params.find("stream");
-  auto const stream =
-      swept_stream(entry->cache.schema, name != params.end() && name->is_string() ? name->get<std::string>() : std::string{}, entry->id);
+  auto const stream = swept_stream(entry->cache.schema, text_of(params, "stream"), entry->id);
   if(!stream) {
     return std::unexpected(stream.error());
   }
@@ -524,9 +522,7 @@ Answer DeviceManager::Impl::run_continue(ClientId const & /*client*/, std::share
 
 // NOLINTNEXTLINE(readability-convert-member-functions-to-static): a handler like the others
 Answer DeviceManager::Impl::run_estimate(ClientId const & /*client*/, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) {
-  auto const name = params.find("stream");
-  auto const stream =
-      swept_stream(entry->cache.schema, name != params.end() && name->is_string() ? name->get<std::string>() : std::string{}, entry->id);
+  auto const stream = swept_stream(entry->cache.schema, text_of(params, "stream"), entry->id);
   if(!stream) {
     return std::unexpected(stream.error());
   }
