@@ -497,7 +497,6 @@ private:
   device::Result<void> read_nav_messages();
   device::Result<void> read_power();
 
-  // schema.cpp
   // values.cpp
   // One row per parameter that is read: its Gets (0: none) and the value held of it.
   struct Reading {
