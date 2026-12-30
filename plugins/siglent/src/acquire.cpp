@@ -227,7 +227,7 @@ Result<Frame> SiglentDevice::swept_frame(Pending const &sweep) {
   if(points < 2 || std::ranges::any_of(frame.channels, [&](Channel const &channel) { return points_of(channel) != points; })) {
     return fail(Code::device_error, std::format("the traces do not have the same {} points", points));
   }
-  bool const zero_span = held_number("sweep.span", unknown) == 0;
+  bool const zero_span = !measures_network() && held_number("sweep.span", unknown) == 0; // x is time
   double start = 0;
   double stop = held_number("sweep_time", unknown);
   if(!zero_span) { // asked with each frame: the panel may have moved the window since the last look

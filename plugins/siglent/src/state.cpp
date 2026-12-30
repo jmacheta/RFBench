@@ -77,8 +77,8 @@ std::vector<std::string> SiglentDevice::channels() const {
 }
 
 Values SiglentDevice::values() const {
-  Values all = {{"mode", mode},         {"info.model", identity.model}, {"info.serial", identity.serial}, {"info.firmware", identity.firmware},
-                {"options", installed}, {"continuous", continuous}};
+  Values all = {{"mode", mode},         {"info.model", identity.model}, {"info.serial", identity.serial},        {"info.firmware", identity.firmware},
+                {"options", installed}, {"continuous", continuous},     {"max_input_level", max_input_level_dbm}};
   if(measures_network()) {
     all.emplace_back("s_parameters.select", selected);
   }

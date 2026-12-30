@@ -40,6 +40,8 @@ inline constexpr std::size_t max_traces = 4;
   return std::unexpected{device::Error{.code = code, .message = "siglent: " + std::string{message}, .id = std::move(id)}};
 }
 
+constexpr double max_input_level_dbm = 30; // the data sheets' average power; damage at 33 dBm
+
 class SiglentDevice final : public device::Device {
 public:
   SiglentDevice(std::unique_ptr<transport::Stream> stream, device::Host &host, SiglentOptions options);

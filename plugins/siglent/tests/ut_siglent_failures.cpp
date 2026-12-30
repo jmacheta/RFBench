@@ -119,6 +119,15 @@ TEST_F(SiglentFailures, ATraceSwitchedOnForASweepIsInItsProvenance) {
   EXPECT_EQ(std::get<std::string>(*mode), "clear_write");
 }
 
+TEST_F(SiglentFailures, TheInputHasItsLevelForTheWarning) {
+  open();
+  auto const schema = device->schema();
+  auto const *const parameter = find_parameter(schema.parameters, "max_input_level");
+  ASSERT_NE(parameter, nullptr);
+  EXPECT_EQ(parameter->tag, "device.max_input_level");
+  EXPECT_EQ(std::get<double>(read("max_input_level")), 30.0);
+}
+
 TEST_F(SiglentFailures, AFrameCarriesTheWindowOfTheInstrument) {
   open();
   instrument->analyzer["FREQ:STAR"] = "1000000"; // changed on the panel
