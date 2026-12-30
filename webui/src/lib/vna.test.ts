@@ -247,6 +247,12 @@ describe("markers on a tile of one S-parameter", () => {
   ];
   const trace = { xs: [1, 2], values: [0.1, 0, 0, 0.01], delay: [1e-9, 2e-9], unwrap: [360, "nan"] };
 
+  it("reads no admittance at an open and an infinite one at a short", () => {
+    const at = (re: number) => markersOnChannel([readouts[0]], "s21", () => undefined, () => ({ xs: [1], values: [re, 0] }))[0].formats!;
+    expect([at(1).g, at(1).b].map((value) => Math.abs(value as number))).toEqual([0, 0]);
+    expect(at(-1).g).toBe(Infinity);
+  });
+
   it("reads each marker and its delta on the tile's channel", () => {
     const read = markersOnChannel(readouts, "s21", (id) => (id === "M2" ? "M1" : undefined), () => trace);
     expect(read[0]).toMatchObject({ channel: "s21", y: { re: 0.1, im: 0 } });
