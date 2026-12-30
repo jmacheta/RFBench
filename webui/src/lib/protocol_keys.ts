@@ -253,6 +253,7 @@ type ResultKey =
   | Below<"ripple.tables.bands", RippleBandResult>
   | Below<"time_domain", TimeDomainReadout>
   | Below<"time_domain.faults", TimeDomainFault>
+  | Below<"time_domain.distance", TimeDomainReadout["distance"]>
   | "time_gate.start"
   | "time_gate.stop"
   | "transducers.factors"
