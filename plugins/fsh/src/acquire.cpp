@@ -7,6 +7,7 @@
 #include <complex>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <limits>
 #include <numbers>
 #include <optional>
@@ -22,9 +23,9 @@ using namespace rfbench::device;
 namespace {
 
 constexpr double sweep_margin_s = 0.1; // the first frame of a watch waits one sweep time plus this
-constexpr std::string_view continuous_poll =
-    "STAT:QUES?;:STAT:QUES:POW?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y?;:UNIT:POW?;:SYST:POS:GPS?;:SYST:POS:GPS:CONN?;:SYST:POS:GPS:CORR:FREQ?;:TRIG:SOUR?;:"
-    "TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?"; // one round trip
+// The two status numbers, the settings and the GPS state.
+constexpr std::size_t settings_parts = 27;
+constexpr std::size_t poll_parts = 2 + settings_parts + 3;
 } // namespace
 
 Result<void> FshDevice::acquire(Sink &sink) {
@@ -268,26 +269,35 @@ Result<void> FshDevice::poll_continuous(Sink &sink) {
 }
 
 Result<void> FshDevice::read_poll() {
-  auto const reply = scpi.query(continuous_poll);
+  auto const reply = ask(std::format("STAT:QUES?;:STAT:QUES:POW?;:{};:{}", settings_query, gps_state_query));
   if(!reply.has_value()) {
-    return std::unexpected(lift(reply.error()));
+    return std::unexpected(reply.error());
   }
-  auto const poll = parse_fsh_poll(*reply);
-  if(!poll.has_value()) {
-    return std::unexpected(poll.error());
+  auto const parts = split(*reply, ';');
+  if(parts.size() != poll_parts) {
+    return std::unexpected(device_error(std::format("the status poll reply has {} fields, not {}: '{}'", parts.size(), poll_parts, *reply)));
   }
-  last_flags = poll->flags;
-  settings.ref_level = poll->ref_level;
-  settings.display_range_db = poll->display_range_db;
-  settings.unit = poll->unit;
-  settings.trigger_source = poll->trigger_source;
-  settings.trigger_slope = poll->trigger_slope;
-  settings.impedance_ohm = poll->impedance_ohm;
-  settings.reference = poll->reference;
-  apply_gps_state(FshGpsState{.receiver = poll->gps_receiver, .connected = poll->gps_connected, .correction = poll->gps_correction});
+  auto const joined = [&parts](std::size_t first, std::size_t count) {
+    return parts | std::views::drop(first) | std::views::take(count) | std::views::join_with(';') | std::ranges::to<std::string>();
+  };
+  auto const flags = fsh_flags(joined(0, 2));
+  if(!flags.has_value()) {
+    return std::unexpected(flags.error());
+  }
+  auto const parsed = parse_fsh_settings(joined(2, settings_parts));
+  if(!parsed.has_value()) {
+    return std::unexpected(parsed.error());
+  }
+  auto const gps = parse_fsh_gps_state(joined(2 + settings_parts, 3));
+  if(!gps.has_value()) {
+    return std::unexpected(gps.error());
+  }
+  last_flags = *flags;
+  settings = *parsed;
+  apply_gps_state(*gps);
   if(gps_state.receiver && gps_state.connected) {
     if(auto const ok = read_gps_position(); !ok.has_value()) { // one extra round trip
-      return std::unexpected(ok.error());
+      return ok;
     }
   }
   return {};

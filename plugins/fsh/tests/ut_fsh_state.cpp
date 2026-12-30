@@ -47,4 +47,23 @@ TEST(FshState, ASweepTimeOrCountOutOfReachIsADeviceError) {
   EXPECT_FALSE(parse_fsh_gps_position("1;1,2,3;1,2,3;5;1e300;HIGH").has_value());
 }
 
+TEST(FshState, ACenterTurnedAtThePanelDuringAWatchMovesTheAxisOfTheNextFrame) {
+  auto state = fake_state();
+  keep_settings(*state);
+  auto options = Session::default_options();
+  options.status_interval = 0ms; // a poll before every frame
+  Session session{std::make_unique<FakeFsh>(state), options};
+  ASSERT_TRUE(session.ok()) << session.message();
+  state->held["SAN"]["SWE:TIME"] = "0.001";
+  state->held["SAN"]["FREQ:CENT"] = "200000000";
+  auto sink = session.fresh_sink();
+  sink.idle_after_frames(1);
+  auto const done = session.device().acquire(sink);
+  ASSERT_TRUE(done.has_value()) << done.error().message;
+  auto const frames = sink.frames();
+  ASSERT_EQ(frames.size(), 1U);
+  auto const &grid = std::get<Grid>(frames[0].x.points);
+  EXPECT_DOUBLE_EQ((grid.start + grid.stop) / 2, 200e6);
+}
+
 } // namespace

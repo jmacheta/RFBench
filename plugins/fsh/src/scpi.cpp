@@ -51,20 +51,6 @@ constexpr std::size_t y_scale_field = 24;
 constexpr std::size_t trigger_level_field = 25;
 constexpr std::size_t center_step_field = 26;
 
-// Two status numbers, the reference level, the display range, the unit, three GPS state values, the trigger source, the slope,
-// the impedance and the reference source.
-constexpr std::size_t poll_field_count = 12;
-constexpr std::size_t poll_number_count = 8;
-constexpr std::size_t poll_unit_field = 4;
-constexpr std::size_t poll_trigger_source_field = 8;
-constexpr std::size_t poll_trigger_slope_field = 9;
-constexpr std::size_t poll_reference_field = 11;
-// Indices into the numbers, not the fields.
-constexpr std::size_t poll_gps_receiver_number = 4;
-constexpr std::size_t poll_gps_connected_number = 5;
-constexpr std::size_t poll_gps_correction_number = 6;
-// An index into the numbers, not the fields.
-constexpr std::size_t poll_impedance_number = 7;
 // `STAT:QUES?;:STAT:QUES:POW?`
 constexpr std::size_t status_number_count = 2;
 
@@ -329,53 +315,6 @@ Result<FshSettings> parse_fsh_settings(std::string_view reply) {
   parsed.trigger_level_pct = numbers[trigger_level_field];
   parsed.center_step_hz = numbers[center_step_field];
   return parsed;
-}
-
-Result<FshPoll> parse_fsh_poll(std::string_view reply) {
-  auto const parts = split(reply, ';');
-  if(parts.size() != poll_field_count) {
-    return std::unexpected(
-        device_error("the status poll reply has " + std::to_string(parts.size()) + " fields, not 12: '" + std::string{reply} + "'"));
-  }
-  constexpr std::array<std::size_t, poll_number_count> number_fields{0, 1, 2, 3, 5, 6, 7, 10};
-  std::array<double, poll_number_count> numbers{};
-  for(std::size_t const index : iota(std::size_t{0}, poll_number_count)) {
-    auto const field = number_fields[index];
-    auto const value = parse_number(parts[field]);
-    if(!value.has_value() || (field < 2 && *value < 0)) {
-      return std::unexpected(
-          device_error("the status poll reply's field " + std::to_string(field + 1) + " is no number: '" + std::string{reply} + "'"));
-    }
-    numbers[index] = *value;
-  }
-  if(!find_name(units, parts[poll_unit_field]).has_value()) {
-    return std::unexpected(device_error("the status poll reply's field 5 is no unit: '" + std::string{reply} + "'"));
-  }
-  if(!find_name(trigger_sources, parts[poll_trigger_source_field]).has_value() ||
-     !find_name(trigger_slopes, parts[poll_trigger_slope_field]).has_value() ||
-     !find_name(reference_sources, parts[poll_reference_field]).has_value()) {
-    return std::unexpected(device_error("the status poll reply's field 9, 10 or 12 is not a known name: '" + std::string{reply} + "'"));
-  }
-  for(std::size_t const index : {poll_gps_receiver_number, poll_gps_connected_number}) {
-    if(numbers[index] < 0 || numbers[index] > 1) {
-      return std::unexpected(device_error("the status poll reply's GPS state field is not 0 or 1: '" + std::string{reply} + "'"));
-    }
-  }
-  auto const flags = flags_of(numbers[0], numbers[1]);
-  if(!flags.has_value()) {
-    return std::unexpected(flags.error());
-  }
-  return FshPoll{.flags = *flags,
-                 .ref_level = numbers[2],
-                 .display_range_db = numbers[3],
-                 .unit = std::string{parts[poll_unit_field]},
-                 .gps_receiver = numbers[poll_gps_receiver_number] != 0,
-                 .gps_connected = numbers[poll_gps_connected_number] != 0,
-                 .gps_correction = numbers[poll_gps_correction_number],
-                 .trigger_source = std::string{parts[poll_trigger_source_field]},
-                 .trigger_slope = std::string{parts[poll_trigger_slope_field]},
-                 .impedance_ohm = numbers[poll_impedance_number],
-                 .reference = std::string{parts[poll_reference_field]}};
 }
 
 namespace {

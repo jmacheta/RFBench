@@ -1,7 +1,10 @@
 #ifndef RFBENCH_FSH_TESTS_FAKE_FSH_HPP
 #define RFBENCH_FSH_TESTS_FAKE_FSH_HPP
 
+#include <algorithm>
 #include <chrono>
+#include <ranges>
+#include <vector>
 #include <deque>
 #include <filesystem>
 #include <fstream>
@@ -29,11 +32,11 @@ inline constexpr char const *gps_state_query_text = "SYST:POS:GPS?;:SYST:POS:GPS
 // Sent only while the receiver is on and connected.
 inline constexpr char const *gps_position_query_text =
     "SYST:POS:VAL?;:SYST:POS:LAT?;:SYST:POS:LONG?;:SYST:POS:ALT?;:SYST:POS:GPS:SAT?;:SYST:POS:GPS:QUAL?\n";
-// The flags, the two display values, the unit, the three GPS state values and the trigger, slope, impedance and reference
-// settings.
-inline constexpr char const *status_poll_text =
-    "STAT:QUES?;:STAT:QUES:POW?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y?;:UNIT:POW?;:SYST:POS:GPS?;:SYST:POS:GPS:CONN?;:SYST:POS:GPS:CORR:FREQ?;"
-    ":TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?\n";
+// The flags, the settings and the GPS state.
+inline std::string const status_poll_line = std::string{"STAT:QUES?;:STAT:QUES:POW?;:"} +
+                                            std::string{settings_query_text, std::string_view{settings_query_text}.size() - 1} +
+                                            ";:" + gps_state_query_text;
+inline char const *const status_poll_text = status_poll_line.c_str();
 inline constexpr char const *nan_settings_query_text =
     "FREQ:CENT?;:FREQ:SPAN?;:BAND?;:SWE:TIME?;:SWE:TIME:AUTO?;:SWE:COUN?;:DISP:TRAC:MODE?;:MEAS:FUNC:SEL?;:SOUR:TG:POW?;:CAL:MODE?;:INIT:CONT?\n";
 // The two flags and the eleven settings fields.
@@ -93,6 +96,9 @@ struct FakeState {
   bool refuse_window_writes = false;     // the FREQ:STAR/FREQ:STOP writes change nothing the fake holds
   double nan_start_hz = 950e6;           // the window the settings query answers
   double nan_stop_hz = 1.05e9;
+  // Set by keep_settings: what each single query answers, by mode; the writes change it, a test turns it like a knob.
+  std::map<std::string, std::map<std::string, std::string>> held;
+  std::map<std::string, std::map<std::string, std::string>> preset;
 };
 
 // As the ASCII trace answers.
@@ -113,6 +119,17 @@ inline std::string real32_block() {
   return out + "\n";
 }
 
+// The parts of a compound line, without their leading colons.
+inline std::vector<std::string> parts_of(std::string_view line) {
+  std::vector<std::string> parts;
+  for(auto const piece : std::views::split(line, ';')) {
+    std::string_view part{piece.begin(), piece.end()};
+    part.remove_prefix(part.starts_with(':') ? 1 : 0);
+    parts.emplace_back(part);
+  }
+  return parts;
+}
+
 // Follows INST and FORM, answers the recorded session's queries, the traces and the error queue, and takes the other commands
 // without a reply. The tests change what it holds through the shared state.
 class FakeFsh final : public transport::Stream {
@@ -121,6 +138,9 @@ public:
 
   transport::Result<void> write(std::string_view data) override {
     std::string const line{data.substr(0, data.size() - 1)};
+    if(!state->held.empty() && keep(line)) {
+      return {};
+    }
     if(line.starts_with("INST ")) {
       state->mode = line.substr(5);
     } else if(line == "*RST") {
@@ -176,6 +196,53 @@ public:
     return {};
   }
 
+  // A query line all of whose parts are held, or a write of a held value.
+  bool keep(std::string const &line) {
+    auto &held = state->held[state->mode];
+    auto const parts = parts_of(line);
+    if(line == "*RST") {
+      state->held = state->preset;
+      state->continuous = true;
+      return false;
+    }
+    if(std::ranges::all_of(parts, [](std::string const &part) { return part.ends_with('?'); })) {
+      std::string reply;
+      for(auto const &part : parts) {
+        auto const name = part.substr(0, part.size() - 1);
+        auto const found = held.find(name);
+        if(found == held.end() && name != "INIT:CONT") {
+          return false;
+        }
+        std::string value = name == "INIT:CONT" ? (state->continuous ? "1" : "0") : found->second;
+        value = name == "*ESR" && state->continuous ? "0" : value;
+        reply += (reply.empty() ? "" : ";") + value;
+      }
+      replies.push_back(reply + "\n");
+      return true;
+    }
+    auto const blank = line.find(' ');
+    if(blank == std::string::npos) {
+      return false;
+    }
+    std::string name = line.substr(0, blank);
+    std::string value = line.substr(blank + 1);
+    if(value == "ON" || value == "OFF") {
+      value = value == "ON" ? "1" : "0";
+      name += name.starts_with("CORR:TRAN") ? ":STAT" : "";
+    }
+    std::ranges::replace(value, '\'', '"');
+    if(auto const found = held.find(name); found != held.end()) {
+      found->second = value;
+    }
+    if(state->mode == "NAN" && (name == "FREQ:STAR" || name == "FREQ:STOP")) {
+      double const start = name == "FREQ:STAR" ? std::stod(value) : std::stod(held["FREQ:CENT"]) - (std::stod(held["FREQ:SPAN"]) / 2);
+      double const stop = name == "FREQ:STOP" ? std::stod(value) : std::stod(held["FREQ:CENT"]) + (std::stod(held["FREQ:SPAN"]) / 2);
+      held["FREQ:CENT"] = std::to_string((start + stop) / 2);
+      held["FREQ:SPAN"] = std::to_string(stop - start);
+    }
+    return false; // the branches of write() follow the mode, FORM and INIT:CONT
+  }
+
   // So that a read-back sees what the writes left.
   void refresh_nan_window() {
     std::string const fields = std::to_string((state->nan_start_hz + state->nan_stop_hz) / 2) + ";" +
@@ -214,6 +281,33 @@ inline std::shared_ptr<FakeState> fake_state(char const *mode = "SAN") {
   state->answers["STAT:QUES?;:STAT:QUES:POW?"] = "0;0\n";
   state->answers["CAL:STAT?"] = "NORM\n";
   return state;
+}
+
+// From then on the fake holds what is written, starting with the state of the recorded open.
+inline void keep_settings(FakeState &state) {
+  auto const hold = [&state](std::string const &mode, std::string const &command, std::string reply) {
+    reply.erase(std::ranges::find(reply, '\n'), reply.end());
+    auto const names = parts_of(command);
+    auto const values = parts_of(reply);
+    if(command.ends_with('?') && names.size() == values.size()) {
+      for(std::size_t const index : std::views::iota(std::size_t{0}, names.size())) {
+        state.held[mode].insert_or_assign(names[index].substr(0, names[index].size() - 1), values[index]);
+      }
+    }
+  };
+  for(auto const &[command, reply] : recorded_answers({"AFshOpens"})) {
+    hold("SAN", command, reply);
+  }
+  std::string nan_query{nan_settings_query_text};
+  nan_query.pop_back();
+  hold("NAN", nan_query, "1000000000.000000;100000000.000000;10000.000000;0.010000;1;1;WRIT;S12;-20.000000;0;1\n");
+  for(auto const *mode : {"SAN", "NAN"}) {
+    for(auto const &[name, value] :
+        std::map<std::string, std::string>{{"STAT:QUES", "0"}, {"STAT:QUES:POW", "0"}, {"*ESR", "1"}, {"CAL:STAT", "NORM"}}) {
+      state.held[mode].insert_or_assign(name, value);
+    }
+  }
+  state.preset = state.held;
 }
 
 } // namespace rfbench::fsh_test

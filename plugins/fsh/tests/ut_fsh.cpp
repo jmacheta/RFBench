@@ -394,37 +394,6 @@ TEST(Fsh, FshRepliesOfAnotherShapeAreDeviceErrors) {
   EXPECT_FALSE(none->uncalibrated);
   EXPECT_FALSE(none->overload);
   EXPECT_FALSE(fsh_flags("1").has_value());
-  auto const poll = parse_fsh_poll("1024;4;-30;100;DBUV;1;0;1;IMM;POS;50.000000;INT");
-  ASSERT_TRUE(poll.has_value());
-  EXPECT_TRUE(poll->flags.uncalibrated);
-  EXPECT_TRUE(poll->flags.overload);
-  EXPECT_DOUBLE_EQ(poll->ref_level, -30);
-  EXPECT_DOUBLE_EQ(poll->display_range_db, 100);
-  EXPECT_EQ(poll->unit, "DBUV");
-  EXPECT_TRUE(poll->gps_receiver);
-  EXPECT_FALSE(poll->gps_connected);
-  EXPECT_DOUBLE_EQ(poll->gps_correction, 1);
-  EXPECT_EQ(poll->trigger_source, "IMM");
-  EXPECT_EQ(poll->trigger_slope, "POS");
-  EXPECT_DOUBLE_EQ(poll->impedance_ohm, 50);
-  EXPECT_EQ(poll->reference, "INT");
-  auto const video = parse_fsh_poll("1024;4;-30;100;DBUV;1;0;1;VID;NEG;75.000000;EXT");
-  ASSERT_TRUE(video.has_value());
-  EXPECT_EQ(video->trigger_source, "VID");
-  EXPECT_EQ(video->trigger_slope, "NEG");
-  EXPECT_DOUBLE_EQ(video->impedance_ohm, 75);
-  EXPECT_EQ(video->reference, "EXT");
-  EXPECT_FALSE(parse_fsh_poll("1024;4;-30;100;DBUV;1;0;1;IMM;POS;50.000000").has_value());     // eleven fields
-  EXPECT_FALSE(parse_fsh_poll("1024;4;-30;100").has_value());                                  // four fields
-  EXPECT_FALSE(parse_fsh_poll("1024;4;x;100;DBUV;1;0;1;IMM;POS;50.000000;INT").has_value());   // no number in field 3
-  EXPECT_FALSE(parse_fsh_poll("1024;4;-30;100;XYZ;1;0;1;IMM;POS;50.000000;INT").has_value());  // no unit in field 5
-  EXPECT_FALSE(parse_fsh_poll("1024;4;-30;100;DBUV;2;0;1;IMM;POS;50.000000;INT").has_value()); // the receiver state is not 0 or 1
-  EXPECT_FALSE(parse_fsh_poll("1024;4;-30;100;DBUV;1;2;1;IMM;POS;50.000000;INT").has_value()); // the connection is not 0 or 1
-  EXPECT_FALSE(parse_fsh_poll("1024;4;-30;100;DBUV;1;0;x;IMM;POS;50.000000;INT").has_value()); // no number in the correction
-  EXPECT_FALSE(parse_fsh_poll("1024;4;-30;100;DBUV;1;0;1;XYZ;POS;50.000000;INT").has_value()); // no name in the trigger source
-  EXPECT_FALSE(parse_fsh_poll("1024;4;-30;100;DBUV;1;0;1;IMM;XYZ;50.000000;INT").has_value()); // no name in the slope
-  EXPECT_FALSE(parse_fsh_poll("1024;4;-30;100;DBUV;1;0;1;IMM;POS;x;INT").has_value());         // no number in the impedance
-  EXPECT_FALSE(parse_fsh_poll("1024;4;-30;100;DBUV;1;0;1;IMM;POS;50.000000;XYZ").has_value()); // no name in the reference
   auto const state = parse_fsh_gps_state("0;0;1");
   ASSERT_TRUE(state.has_value());
   EXPECT_FALSE(state->receiver);
@@ -1644,7 +1613,7 @@ TEST(Fsh, AnFshPollSendsNoPositionQueryWhileTheReceiverIsOff) {
   middle.idle_after_frames(1);
   ASSERT_TRUE(session.device().acquire(middle).has_value());
   auto const sent = session.log().writes_from(0);
-  EXPECT_TRUE(std::ranges::find(sent, std::string{status_poll_text}) != sent.end()) << "the polls write the twelve-value line";
+  EXPECT_TRUE(std::ranges::find(sent, std::string{status_poll_text}) != sent.end()) << "the polls write the whole status line";
   EXPECT_TRUE(std::ranges::none_of(sent, [](auto const &written) { return written.starts_with("SYST:POS:VAL?"); }))
       << "a poll sent a position query while the receiver is off";
   for(auto const &[values, sequence] : middle.changed()) {
@@ -1655,7 +1624,7 @@ TEST(Fsh, AnFshPollSendsNoPositionQueryWhileTheReceiverIsOff) {
   }
 }
 
-// Every poll writes the twelve-value line and then the position line.
+// Every poll writes the whole status line and then the position line.
 TEST(Fsh, AnFshPollSendsThePositionQueryWhenTheReceiverIsOnAndConnected) {
   FshOptions options = Session::default_options();
   options.status_interval = 300ms;
@@ -1670,7 +1639,7 @@ TEST(Fsh, AnFshPollSendsThePositionQueryWhenTheReceiverIsOnAndConnected) {
   ASSERT_TRUE(session.device().acquire(first).has_value());
   auto const sent = session.log().writes_from(mark);
   ASSERT_GE(sent.size(), 3U);
-  EXPECT_EQ(sent[1], status_poll_text) << "the poll writes the twelve-value line";
+  EXPECT_EQ(sent[1], status_poll_text) << "the poll writes the whole status line";
   EXPECT_EQ(sent[2], gps_position_query_text) << "the poll writes the position line after it";
   auto const changed = first.changed();
   ASSERT_EQ(changed.size(), 1U);
