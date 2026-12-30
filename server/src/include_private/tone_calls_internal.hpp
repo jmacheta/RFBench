@@ -38,11 +38,10 @@ struct Generator {
 };
 
 inline std::pair<double, double> limits_of(device::Parameter const &parameter, double low, double high) RFBENCH_PRE(low <= high) {
-  if(!parameter.ranges.empty()) {
-    low = std::ranges::min(parameter.ranges, {}, &device::Range::min).min;
-    high = std::ranges::max(parameter.ranges, {}, &device::Range::max).max;
+  if(parameter.ranges.empty()) {
+    return {low, high};
   }
-  return {low, high};
+  return {std::ranges::min(parameter.ranges, {}, &device::Range::min).min, std::ranges::max(parameter.ranges, {}, &device::Range::max).max};
 }
 
 // A generator's tone and a receiver that reads its level. Both get their settings back, the generator ends switched off.
@@ -51,7 +50,7 @@ public:
   using Entry = JobCalls::Entry;
 
   struct Reading {
-    double peak = 0;
+    double raw_peak = 0; // dBFS
     double floor = 0;
     bool clipped = false;
     double level = 0;      // the peak with the receiver's level calibration
@@ -61,7 +60,9 @@ public:
   // `generator` null: the operator sets it
   ToneCalls(DeviceManager::Impl &manager, std::shared_ptr<Job> run, Entry sdr, Entry generator, LevelReceiver receiver,
             std::chrono::milliseconds settle)
-      : calls(manager, std::move(run)), sdr(std::move(sdr)), generator(std::move(generator)), receiver(std::move(receiver)), settle(settle) {}
+      : calls(manager, std::move(run)), sdr(std::move(sdr)), generator(std::move(generator)), receiver(std::move(receiver)), settle(settle) {
+    RFBENCH_ASSERT(this->sdr != nullptr);
+  }
 
   Result<double> read_number(Entry const &entry, std::string const &id);
   Result<void> prepare_generator();
@@ -81,13 +82,14 @@ public:
 private:
   Result<void> sleep(std::chrono::milliseconds duration);
   Result<Reading> sweep_reading(double freq_hz);
+  Result<Reading> iq_reading(double freq_hz);
 
   std::chrono::milliseconds const settle;
   Values sdr_before;
   Values generator_before;
   std::optional<std::pair<std::string, Value>> mode_before;
   bool generator_touched = false;
-  double rate = 0;
+  std::optional<double> rate; // read by tune()
 };
 
 } // namespace rfbench::server

@@ -381,10 +381,10 @@ Result<DeviceManager::Impl::LevelSequence::Probe> DeviceManager::Impl::LevelSequ
     if(!now) {
       return std::unexpected(now.error());
     }
-    bool const clipped = now->clipped || now->peak > clipped_dbfs;
-    bool const weak = now->peak - now->floor < required_snr_db;
+    bool const clipped = now->clipped || now->raw_peak > clipped_dbfs;
+    bool const weak = now->raw_peak - now->floor < required_snr_db;
     if(!clipped && !weak) {
-      return Probe{.peak = now->peak, .level = **set, .flag = ""};
+      return Probe{.peak = now->raw_peak, .level = **set, .flag = ""};
     }
     flag = clipped ? "clipped" : "weak";
     double const next = std::clamp(level + (clipped ? -level_step_db : level_step_db), levels.first, highest_level(freq_hz));
@@ -420,7 +420,7 @@ Result<void> DeviceManager::Impl::LevelSequence::check_tone() {
     if(!quiet) {
       return std::unexpected(quiet.error());
     }
-    off = quiet->peak;
+    off = quiet->raw_peak;
     if(auto const done = set_output(freq_hz, tried, true); !done) {
       return done;
     }
@@ -428,7 +428,7 @@ Result<void> DeviceManager::Impl::LevelSequence::check_tone() {
     if(!heard) {
       return std::unexpected(heard.error());
     }
-    enabled = heard->peak;
+    enabled = heard->raw_peak;
     if(enabled - *off >= tone_seen_db) {
       level_now = tried;
       return {};
@@ -467,14 +467,14 @@ Result<std::optional<double>> DeviceManager::Impl::LevelSequence::measure_point(
     if(!now) {
       return std::unexpected(now.error());
     }
-    if(!lower->has_value() || now->peak - now->floor < tone_seen_db) {
+    if(!lower->has_value() || now->raw_peak - now->floor < tone_seen_db) {
       break;
     }
-    linear = std::abs((taken.peak - now->peak) - (taken.level - **lower)) <= linearity_db;
-    if(linear || now->peak - now->floor < required_snr_db) {
+    linear = std::abs((taken.peak - now->raw_peak) - (taken.level - **lower)) <= linearity_db;
+    if(linear || now->raw_peak - now->floor < required_snr_db) {
       break;
     }
-    taken = {.peak = now->peak, .level = **lower, .flag = ""};
+    taken = {.peak = now->raw_peak, .level = **lower, .flag = ""};
   }
   // Only a lower level confirmed linear bounds the later points: a spur that never follows the generator does not.
   if(!linear) {

@@ -20,6 +20,13 @@ constexpr double sweep_span_hz = 1e6;
 constexpr int tune_tries = 3;
 constexpr std::size_t spectra = 3; // per reading, after one that is dropped
 constexpr auto reading_timeout = std::chrono::seconds(5);
+constexpr double window_part = 32; // of the rate: where the tone is looked for
+constexpr double quarter = 4;
+
+double median(std::vector<double> values) RFBENCH_PRE(!values.empty()) {
+  std::ranges::sort(values);
+  return values[values.size() / 2];
+}
 
 Values known(Values const &held, std::vector<device::Id> const &ids) {
   Values out;
@@ -32,7 +39,8 @@ Values known(Values const &held, std::vector<device::Id> const &ids) {
 }
 
 // The id of a writable setting and of its choice with this meaning, "" without.
-std::pair<std::string, std::string> choice_of(device::Schema const &schema, std::string_view tag, std::string const &meaning) {
+std::pair<std::string, std::string> choice_of(device::Schema const &schema, std::string_view tag, std::string const &meaning)
+    RFBENCH_PRE(!tag.empty() && !meaning.empty()) {
   auto const *const found = device::find_tagged(schema.parameters, tag);
   if(!writable(found)) {
     return {};
@@ -56,6 +64,7 @@ Result<double> DeviceManager::Impl::ToneCalls::read_number(Entry const &entry, s
 }
 
 Result<void> DeviceManager::Impl::ToneCalls::sleep(std::chrono::milliseconds duration) {
+  RFBENCH_ASSERT(duration >= std::chrono::milliseconds::zero());
   device::Lock lock{calls.run->mutex};
   calls.run->changed.wait_for(lock, duration, [&]() RFBENCH_REQUIRES(calls.run->mutex) { return calls.stopped_locked().has_value(); });
   if(auto error = calls.stopped_locked(); error.has_value()) {
@@ -73,6 +82,9 @@ Result<void> DeviceManager::Impl::ToneCalls::prepare_generator() {
     if(auto const *const found = Generator::mode_of(generator->cache.schema); source.output.empty() && found != nullptr) {
       mode = *found;
     }
+  }
+  if(source.output.empty() && mode.id.empty()) {
+    return failed(Code::unsupported, generator->id + " has no generator"); // the schema changed since the request
   }
   if(source.output.empty()) {
     auto const held = calls.read(generator, {mode.id});
@@ -180,18 +192,18 @@ Result<void> DeviceManager::Impl::ToneCalls::prepare_receiver(std::optional<doub
 
 // The center goes a quarter of the rate away from the tone, clear of the offset spike.
 Result<void> DeviceManager::Impl::ToneCalls::tune(double freq_hz) {
+  RFBENCH_ASSERT(freq_hz > 0);
   if(receiver.sweeps()) {
     return taken(calls.write(sdr, {{receiver.tune, Value{std::max(freq_hz, sweep_span_hz / 2)}}}, Accept::coerced));
   }
-  constexpr double quarter = 4;
-  if(rate == 0) {
+  if(!rate.has_value()) {
     auto const now = read_number(sdr, receiver.rate);
     if(!now) {
       return std::unexpected(now.error());
     }
     rate = *now;
   }
-  double const offset = std::min(rate, span_hz) / quarter;
+  double const offset = std::min(*rate, span_hz) / quarter;
   double low = 0;
   {
     device::Lock const lock{calls.manager.mutex};
@@ -247,16 +259,27 @@ Result<DeviceManager::Impl::ToneCalls::Reading> DeviceManager::Impl::ToneCalls::
       if(!tone.has_value()) {
         return failed(Code::device_error, "the received band does not hold the tone's frequency");
       }
-      return Reading{.peak = tone->peak_db, .floor = tone->floor_db, .clipped = frame->overload, .level = tone->peak_db, .unit = channel.unit};
+      return Reading{.raw_peak = tone->peak_db, .floor = tone->floor_db, .clipped = frame->overload, .level = tone->peak_db, .unit = channel.unit};
     }
   }
 }
 
-// The median of some spectra through a flat top window, which reads a tone's level wherever it lies between two bins.
 Result<DeviceManager::Impl::ToneCalls::Reading> DeviceManager::Impl::ToneCalls::reading(double freq_hz) {
+  RFBENCH_ASSERT(freq_hz > 0 && (receiver.sweeps() || rate.has_value()));
   if(auto const waited = sleep(settle); !waited) {
     return std::unexpected(waited.error());
   }
+  {
+    device::Lock const lock{calls.run->mutex};
+    calls.run->frames.clear();
+  }
+  return receiver.sweeps() ? sweep_reading(freq_hz) : iq_reading(freq_hz);
+}
+
+// The median of some spectra through a flat top window, which reads a tone's level wherever it lies between two bins.
+Result<DeviceManager::Impl::ToneCalls::Reading> DeviceManager::Impl::ToneCalls::iq_reading(double freq_hz) {
+  RFBENCH_ASSERT(rate.has_value());
+  double const window_hz = *rate / window_part;
   std::shared_ptr<device::Schema const> schema;
   std::uint64_t sequence = 0;
   {
@@ -264,22 +287,14 @@ Result<DeviceManager::Impl::ToneCalls::Reading> DeviceManager::Impl::ToneCalls::
     schema = sdr->cache.schema_of_iq;
     sequence = sdr->cache.settings_sequence;
   }
-  {
-    device::Lock const lock{calls.run->mutex};
-    calls.run->frames.clear();
-  }
-  if(receiver.sweeps()) {
-    return sweep_reading(freq_hz);
-  }
   measure::IqSpectrum spectrum{{.rbw = 0, .window = measure::SpectrumWindow::flat_top, .detector = measure::SpectrumDetector::average}};
   std::vector<double> peaks;
   std::vector<double> floors;
+  std::shared_ptr<device::Frame const> last; // the last spectrum read
+  double last_peak = 0;
   bool dropped = false;
   bool clipped = false;
-  double offset = 0; // of the level calibration
-  std::string unit;
   auto const deadline = std::chrono::steady_clock::now() + reading_timeout;
-  constexpr double window_part = 32;
   while(peaks.size() < spectra) {
     auto const blocks = calls.take_frames(deadline, sdr->id + " delivered no IQ samples without gaps");
     if(!blocks) {
@@ -294,23 +309,27 @@ Result<DeviceManager::Impl::ToneCalls::Reading> DeviceManager::Impl::ToneCalls::
         if(!std::exchange(dropped, true)) {
           continue;
         }
-        if(auto const tone = measure::find_tone(*frame, 0, freq_hz, rate / window_part); tone.has_value()) {
-          peaks.push_back(tone->peak_db);
-          floors.push_back(tone->floor_db);
-          device::Lock const lock{calls.manager.mutex};
-          auto const calibrated = calls.manager.level_frame(*sdr, frame);
-          offset = measure::find_tone(*calibrated, 0, freq_hz, rate / window_part).value_or(*tone).peak_db - tone->peak_db;
-          unit = calibrated->channels.front().unit;
-        } else {
+        auto const tone = measure::find_tone(*frame, 0, freq_hz, window_hz);
+        if(!tone.has_value()) {
           return failed(Code::device_error, "the received band does not hold the tone's frequency");
         }
+        peaks.push_back(tone->peak_db);
+        floors.push_back(tone->floor_db);
+        last = frame;
+        last_peak = tone->peak_db;
       }
     }
   }
-  std::ranges::sort(peaks);
-  std::ranges::sort(floors);
-  double const peak = peaks[peaks.size() / 2];
-  return Reading{.peak = peak, .floor = floors[floors.size() / 2], .clipped = clipped, .level = peak + offset, .unit = unit};
+  double offset = 0; // of the level calibration
+  std::string unit;
+  {
+    device::Lock const lock{calls.manager.mutex};
+    auto const calibrated = calls.manager.level_frame(*sdr, last);
+    offset = measure::find_tone(*calibrated, 0, freq_hz, window_hz).transform([&](auto const &tone) { return tone.peak_db - last_peak; }).value_or(0);
+    unit = calibrated->channels.front().unit;
+  }
+  double const peak = median(std::move(peaks));
+  return Reading{.raw_peak = peak, .floor = median(std::move(floors)), .clipped = clipped, .level = peak + offset, .unit = unit};
 }
 
 // Returns what could not be restored.
