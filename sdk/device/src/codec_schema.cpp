@@ -15,7 +15,7 @@ Result<Range> range_from_json(nlohmann::json const &json) {
   fields.read("min", range.min);
   fields.read("max", range.max);
   fields.read("step", range.step);
-  return fields.finish(std::move(range));
+  return fields.finish(range);
 }
 
 Result<Choice> choice_from_json(nlohmann::json const &json) {

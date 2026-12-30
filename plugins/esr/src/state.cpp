@@ -127,7 +127,7 @@ Values EsrDevice::values() const {
 EsrDevice::News EsrDevice::take_news() {
   News news;
   Values now = values();
-  Schema const schema_now = schema();
+  Schema schema_now = schema();
   bool shapes = false;
   for(auto const &[id, value] : now) {
     Value const *const old_value = find_value(told, id);

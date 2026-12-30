@@ -15,8 +15,8 @@ namespace {
 
 constexpr std::chrono::milliseconds slice{10};
 constexpr std::string_view terminator = "\n"; // ends every command and reply
-constexpr int most_errors = 32;        // read from a queue at once; more are left there
-constexpr unsigned error_bits = 0x3CU; // query, device-dependent, execution and command error
+constexpr int most_errors = 32;               // read from a queue at once; more are left there
+constexpr unsigned error_bits = 0x3CU;        // query, device-dependent, execution and command error
 constexpr std::array<std::string_view, 4> error_names{"a query error", "a device-dependent error", "an execution error", "a command error"};
 
 [[nodiscard]] std::unexpected<Error> aborted() { return std::unexpected{Error{.status = Status::aborted, .message = "aborted"}}; }
@@ -24,7 +24,7 @@ constexpr std::array<std::string_view, 4> error_names{"a query error", "a device
 } // namespace
 
 Scpi::Scpi(std::unique_ptr<Stream> stream, ScpiDialect dialect, std::function<bool()> is_aborted)
-    : stream{std::move(stream)}, dialect{std::move(dialect)}, is_aborted{std::move(is_aborted)} {
+    : stream{std::move(stream)}, dialect{dialect}, is_aborted{std::move(is_aborted)} {
   RFBENCH_ASSERT(this->stream != nullptr && this->is_aborted != nullptr);
 }
 

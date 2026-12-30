@@ -453,13 +453,12 @@ private:
 [[nodiscard]] std::unique_ptr<rfbench::transport::Scpi>
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the two strings are the recording's file name and its lines; every caller names them
 scpi_replay(std::string const &name, std::string const &lines, bool const &aborted,
-            rfbench::transport::ScpiDialect dialect = {
-                .errors = rfbench::transport::ScpiErrors::event_status, .timeout = 50ms}) {
+            rfbench::transport::ScpiDialect dialect = {.errors = rfbench::transport::ScpiErrors::event_status, .timeout = 50ms}) {
   auto const file = temporary(name);
   std::ofstream{file} << "{\"rfbench_serial_recording\":1}\n" << lines;
   auto stream = rfbench::transport::replay(file);
   EXPECT_TRUE(stream.has_value());
-  return std::make_unique<rfbench::transport::Scpi>(std::move(*stream), std::move(dialect), [&aborted] { return aborted; });
+  return std::make_unique<rfbench::transport::Scpi>(std::move(*stream), dialect, [&aborted] { return aborted; });
 }
 
 } // namespace

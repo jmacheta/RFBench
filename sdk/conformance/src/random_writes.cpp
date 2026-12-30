@@ -92,7 +92,7 @@ private:
 /** What the device said it holds, against what it reads. */
 class Held {
 public:
-  Held(Session &session, Fixture const &fixture) : session(session), fixture(fixture) { schema = session.schema(); }
+  explicit Held(Session &session) : session(session) { schema = session.schema(); }
 
   bool start() {
     auto all = session.read({});
@@ -188,8 +188,7 @@ private:
     take(*all);
   }
 
-  Session &session;       // NOLINT(cppcoreguidelines-avoid-const-or-ref-data-members): both outlive the check
-  Fixture const &fixture; // NOLINT(cppcoreguidelines-avoid-const-or-ref-data-members)
+  Session &session; // NOLINT(cppcoreguidelines-avoid-const-or-ref-data-members): both outlive the check
   std::map<device::Id, Value> held;
 };
 
@@ -202,7 +201,7 @@ void check_random_writes(Fixture const &fixture) {
   }
   std::uint64_t const seed = setting("RFBENCH_RANDOM_SEED", 1);
   Random random{seed};
-  Held held{session, fixture};
+  Held held{session};
   if(!held.start()) {
     return;
   }

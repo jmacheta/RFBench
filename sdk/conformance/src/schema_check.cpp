@@ -281,7 +281,7 @@ void check_golden_schemas(Fixture const &fixture, Schema const &schema) {
 std::optional<std::string> level_unit(Session &session, Schema const &schema) {
   Parameter const *const parameter = device::find_parameter(schema.parameters, "unit.power");
   std::string const &stated = session.fixture().level_unit;
-  std::optional<std::string> const fixed = stated.empty() ? std::nullopt : std::optional{stated};
+  std::optional<std::string> fixed = stated.empty() ? std::nullopt : std::optional{stated};
   if(parameter == nullptr) {
     return fixed;
   }
