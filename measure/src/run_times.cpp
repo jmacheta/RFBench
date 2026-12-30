@@ -13,7 +13,7 @@ namespace {
 constexpr double same_rbw = 1.01;
 constexpr std::size_t remembered = 16; // sweeps of one RBW, older ones count for half
 constexpr double spans_told = 10;      // a sweep tells the time of spans up to this many times its own
-constexpr double narrow_span = 20;     // RBWs a remeasure sweep spans without zero span
+constexpr double narrow_rbws = 10;      // RBWs a remeasure sweep spans without zero span
 
 /** Seconds of one sweep of a step, not less than the sweep time it asks. */
 std::optional<double> one_sweep(SweepTimes const &times, ProfileStep const &step, double span, double rbw) {
@@ -96,6 +96,21 @@ std::vector<std::uint32_t> to_remeasure(RunResult const &run, std::size_t step) 
   return out;
 }
 
+Remeasure RunResult::remeasure_of(std::size_t step, RunEmission const &emission) const {
+  double const at_x = emission.found.x;
+  JudgeRules const rules{.limits = limits, .reference = reference(), .asked_rbw = asked_rbw(emission.step).value_or(0)};
+  auto const bandwidth = bandwidth_at(rules, at_x);
+  auto const &windows = steps[emission.step].windows;
+  auto const found_in = std::ranges::find_if(windows, [at_x](RunWindow const &window) { return window.span.from <= at_x && at_x <= window.span.to; });
+  RFBENCH_ASSERT(!windows.empty());
+  // What the step asks, else the limit's reference bandwidth, else what the prescan counted in.
+  double const prescan_rbw = sweeps_single(emission.step) ? asked_rbw(emission.step).value_or(0)
+                                                          : (found_in == windows.end() ? windows.front() : *found_in).rbw;
+  double const rbw = asked_rbw(step).value_or(bandwidth.value_or(prescan_rbw));
+  double const half = profile.steps[step].conditions.zero_span && zero_span ? 0 : std::max(narrow_rbws * rbw, 2 * bandwidth.value_or(0)) / 2;
+  return {.rbw = rbw, .span = {.from = std::max(at_x - half, 0.0), .to = at_x + half}, .width = 2 * half};
+}
+
 std::optional<double> step_seconds(RunResult const &run, std::size_t step, SweepTimes const &times) {
   RFBENCH_ASSERT(step < run.steps.size());
   ProfileStep const &about = run.profile.steps[step];
@@ -105,8 +120,8 @@ std::optional<double> step_seconds(RunResult const &run, std::size_t step, Sweep
   if(about.action == StepAction::remeasure) {
     for(auto const id : to_remeasure(run, step)) {
       auto const emission = std::ranges::find(run.emissions, id, &RunEmission::id);
-      double const rbw = run.asked_rbw(step).value_or(run.steps[emission->step].windows.front().rbw);
-      auto const each = one_sweep(times, about, about.conditions.zero_span ? 0 : narrow_span * rbw, rbw);
+      Remeasure const again = run.remeasure_of(step, *emission);
+      auto const each = one_sweep(times, about, again.width, again.rbw);
       if(!each) {
         return std::nullopt;
       }

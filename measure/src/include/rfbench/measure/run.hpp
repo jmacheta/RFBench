@@ -377,6 +377,13 @@ struct LimitPiece {
 /** Hz a step is swept with where the run takes one RBW throughout. */
 inline constexpr double single_rbw = 10e3;
 
+/** How an emission is measured again. */
+struct Remeasure {
+  double rbw = 0;       // Hz
+  measure::Interval span; // Hz, a single frequency with zero span
+  double width = 0;     // Hz swept, 0 with zero span
+};
+
 /** What a run was asked and what it has measured so far. */
 struct RunResult {
   Profile profile;
@@ -384,7 +391,8 @@ struct RunResult {
   std::vector<RunLimit> limits;
   std::vector<RunStep> steps; // as many as the profile's
   std::vector<RunEmission> emissions;
-  bool single = false; // the steps that allow it are swept with `single_rbw`
+  bool single = false;    // the steps that allow it are swept with `single_rbw`
+  bool zero_span = false; // the device sweeps a span of 0
 
   /** Hz of the step's conditions; nullopt: as the device has it. */
   [[nodiscard]] std::optional<double> asked_rbw(std::size_t step) const;
@@ -399,6 +407,9 @@ struct RunResult {
   [[nodiscard]] std::optional<double> written_rbw(std::size_t step) const {
     return sweeps_single(step) ? std::optional{single_rbw} : asked_rbw(step);
   }
+
+  /** For the remeasure step @p step; @p emission is one of `emissions`. */
+  [[nodiscard]] Remeasure remeasure_of(std::size_t step, RunEmission const &emission) const;
 
   /** The dBm the limits in dBc count from. */
   [[nodiscard]] std::optional<double> reference() const;
