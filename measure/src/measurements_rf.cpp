@@ -389,40 +389,65 @@ struct Search {
   }
 };
 
-/** The peaks of one range above its limit less the margin. */
-void search_range(std::vector<Spur> &spurs, Search const &search, std::size_t index, std::vector<Point> const &before) {
-  Limit const &range = search.ranges[index];
+/** The levels a range is judged on: in its bandwidth; -inf without a value. */
+std::vector<double> levels_of(Search const &search, Limit const &range) {
   Prepared const &prepared = search.input.prepared;
-  if(!search.anchored(range) || (range.unit == "dBc" && !search.carrier.has_value())) {
-    return;
-  }
   std::vector<double> levels = prepared.level;
   double const wanted = range.bandwidth.value_or(0);
   if(wanted > search.bandwidth) {
     Integrated const sums{prepared, {.integration = wanted, .noise = search.bandwidth}};
     for(std::size_t point = 0; point < levels.size(); ++point) {
-      double const level = sums.at(point);
-      levels[point] = std::isnan(level) ? -std::numeric_limits<double>::infinity() : level;
+      levels[point] = std::isnan(prepared.power[point]) ? -std::numeric_limits<double>::infinity() : sums.at(point);
     }
+  }
+  return levels;
+}
+
+[[nodiscard]] bool excluded(Search const &search, double at_x) { return search.exclude > 0 && std::abs(at_x - search.carrier_x) <= search.exclude; }
+
+/** The peaks of one range above its limit less the margin, and its worst point over the limit where no peak stands for it. */
+void search_range(std::vector<Spur> &spurs, Search const &search, std::size_t index, std::vector<double> const &levels,
+                  std::vector<Point> const &before) {
+  Limit const &range = search.ranges[index];
+  Prepared const &prepared = search.input.prepared;
+  if(!search.anchored(range) || (range.unit == "dBc" && !search.carrier.has_value())) {
+    return;
   }
   double const rbw = search.input.prov.rbw.value_or(0);
   double const near = std::max(2 * spacing_of(prepared), rbw);
+  auto const spur_at = [&](double at_x, double level) {
+    double const limit = limit_of(range, distance_of(range, at_x, search.carrier_x, search.width), search.reference());
+    return Spur{.x = at_x,
+                .level = level,
+                .limit = limit,
+                .margin = limit - level,
+                .range = index,
+                .harmonic = harmonic_of(at_x, search.carrier_x, rbw)};
+  };
   std::vector<bool> taken(before.size());
   for(Peak const &peak : peaks_of(levels)) {
     double const at_x = prepared.x[(peak.first + peak.last) / 2];
     bool const held = take(before, taken, at_x, near);
-    double const limit = limit_of(range, distance_of(range, at_x, search.carrier_x, search.width), search.reference());
-    if(search.range_at(at_x) != index || !(peak.level > limit - search.margin - (held ? hold_db : 0)) ||
-       (search.exclude > 0 && std::abs(at_x - search.carrier_x) <= search.exclude) ||
+    Spur const spur = spur_at(at_x, peak.level);
+    if(search.range_at(at_x) != index || !(peak.level > spur.limit - search.margin - (held ? hold_db : 0)) || excluded(search, at_x) ||
        !stands_out(levels, peak, std::max(search.input.excursion - (held ? hold_db : 0), 0.0))) {
       continue;
     }
-    spurs.push_back({.x = at_x,
-                     .level = peak.level,
-                     .limit = limit,
-                     .margin = limit - peak.level,
-                     .range = index,
-                     .harmonic = harmonic_of(at_x, search.carrier_x, rbw)});
+    spurs.push_back(spur);
+  }
+  std::optional<Spur> worst;
+  for(std::size_t point = 0; point < levels.size(); ++point) {
+    double const at_x = prepared.x[point];
+    if(search.range_at(at_x) != index || excluded(search, at_x) || levels[point] == -std::numeric_limits<double>::infinity()) {
+      continue;
+    }
+    if(Spur const spur = spur_at(at_x, levels[point]); !worst.has_value() || spur.margin < worst->margin) {
+      worst = spur;
+    }
+  }
+  if(worst.has_value() && worst->margin < 0 &&
+     !std::ranges::any_of(spurs, [&](Spur const &spur) { return spur.range == index && spur.margin <= worst->margin; })) {
+    spurs.push_back(*worst);
   }
 }
 
@@ -457,7 +482,8 @@ void judge_offsets(MeasurementResult &out, PhaseNoise const &noise, MeasurementI
 }
 
 /** A range's row, warning and limit line. */
-void report_range(MeasurementResult &out, Search const &search, std::size_t index, std::vector<Spur> const &spurs) {
+void report_range(MeasurementResult &out, Search const &search, std::size_t index, std::vector<double> const &levels,
+                  std::vector<Spur> const &spurs) {
   Row &row = row_of(out, std::format("range{}", index + 1));
   std::string const unseen = search.unseen(search.ranges[index]);
   for(Spur const &spur : spurs) {
@@ -493,11 +519,10 @@ void report_range(MeasurementResult &out, Search const &search, std::size_t inde
     std::optional<double> worst;
     for(std::size_t point = 0; point < prepared.x.size(); ++point) {
       double const at_x = prepared.x[point];
-      if(at_x < window.low || at_x > window.high || std::isnan(prepared.level[point]) ||
-         (search.exclude > 0 && std::abs(at_x - search.carrier_x) <= search.exclude)) {
+      if(at_x < window.low || at_x > window.high || levels[point] == -std::numeric_limits<double>::infinity() || excluded(search, at_x)) {
         continue;
       }
-      double const margin = limit_of(range, distance_of(range, at_x, anchor.centre, anchor.width), anchor.reference) - prepared.level[point];
+      double const margin = limit_of(range, distance_of(range, at_x, anchor.centre, anchor.width), anchor.reference) - levels[point];
       worst = std::min(worst.value_or(margin), margin);
     }
     add_piece(out.art, search.input.previous.art, piece_of(range, window, anchor, worst));
@@ -675,8 +700,11 @@ void run_spurious(MeasurementResult &out, MeasurementSpec const &spec, Measureme
   }
   std::vector<Point> const before = placed_before(input.previous, "spur");
   std::vector<Spur> spurs;
+  std::vector<std::vector<double>> levels;
+  levels.reserve(search.ranges.size());
   for(std::size_t index = 0; index < search.ranges.size(); ++index) {
-    search_range(spurs, search, index, before);
+    levels.push_back(levels_of(search, search.ranges[index]));
+    search_range(spurs, search, index, levels.back(), before);
   }
   std::ranges::sort(spurs, {}, &Spur::margin);
   if(!spurs.empty()) {
@@ -684,7 +712,7 @@ void run_spurious(MeasurementResult &out, MeasurementSpec const &spec, Measureme
   }
   keep_order(spurs, before, std::max(2 * spacing_of(prepared), rbw), [](Spur const &spur) { return -spur.margin; });
   for(std::size_t index = 0; index < search.ranges.size(); ++index) {
-    report_range(out, search, index, spurs);
+    report_range(out, search, index, levels[index], spurs);
   }
   list_spurs(out, spurs, static_cast<std::size_t>(number_of_field(spec, "peaks")));
   if(!out.value.has_value()) {

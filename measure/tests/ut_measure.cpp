@@ -5669,3 +5669,28 @@ TEST(Measure, AHarmonicAndAnIm3ProductAreSearchedAsFarAsTheirToneIsKnown) {
   auto const toi = measurement_of(mask_trace({{40, -10.0F}, {60, -10.0F}, {21, -40.0F}}), spec_of("toi"));
   EXPECT_NEAR(row(toi, "im3_lower").x.value_or(0), 21.0, 1e-9);
 }
+
+TEST(Measure, ASpurAtTheEdgeOfARangeIsListed) {
+  // A skirt that falls from 25 Hz on: at the range's first point, 30 Hz, it is 10 dB over the limit and no peak.
+  std::vector<std::pair<std::size_t, float>> points;
+  for(std::size_t at = 25; at <= 40; ++at) {
+    points.emplace_back(at, -30.0F - (2.0F * static_cast<float>(at - 25)));
+  }
+  auto const result = measurement_of(mask_trace(points), spec_of("spurious", R"({"ranges":[{"start":30,"stop":100,"level":-50}]})"));
+  EXPECT_NEAR(row(result, "spur1").x.value_or(0), 30.0, 1e-9);
+  EXPECT_NEAR(row(result, "range1").margin.value_or(0), -10.0, 1e-5);
+  EXPECT_EQ(result.passed, false);
+}
+
+TEST(Measure, ASpuriousLineIsJudgedInTheBandwidthOfItsRange) {
+  // -55 dBm per 1 Hz from 10 to 90 Hz is -45 dBm in 10 Hz: 5 dB over, for the row and for its line.
+  std::vector<std::pair<std::size_t, float>> points;
+  for(std::size_t at = 10; at <= 90; ++at) {
+    points.emplace_back(at, -55.0F);
+  }
+  auto const result =
+      measurement_of(mask_trace(points), spec_of("spurious", R"({"ranges":[{"start":30,"stop":70,"level":-50,"bandwidth":10}]})"));
+  EXPECT_NEAR(row(result, "range1").margin.value_or(0), -5.0, 1e-4);
+  ASSERT_EQ(result.art.limits.size(), 1U);
+  EXPECT_NEAR(result.art.limits[0].margin.value_or(0), -5.0, 1e-4);
+}
