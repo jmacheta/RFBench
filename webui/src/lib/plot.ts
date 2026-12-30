@@ -260,18 +260,20 @@ export function axisScale(values: Float64Array | number[], unit: string): { fact
   return chosen;
 }
 
+/** re and im back to back, one value a point */
+export function magnitudeDb(values: ArrayLike<number>): Float64Array {
+  const out = new Float64Array(values.length / 2);
+  for (let index = 0; index < out.length; ++index) {
+    const re = values[2 * index];
+    const im = values[2 * index + 1];
+    out[index] = 10 * Math.log10(re * re + im * im);
+  }
+  return out;
+}
+
 /** A complex channel becomes its magnitude in dB. */
 export function channelValues(channel: DecodedChannel): Float64Array {
-  if (!channel.complex) {
-    return Float64Array.from(channel.values);
-  }
-  const values = new Float64Array(channel.values.length / 2);
-  for (let index = 0; index < values.length; ++index) {
-    const re = channel.values[2 * index];
-    const im = channel.values[2 * index + 1];
-    values[index] = 10 * Math.log10(re * re + im * im);
-  }
-  return values;
+  return channel.complex ? magnitudeDb(channel.values) : Float64Array.from(channel.values);
 }
 
 /** null for a 2-D frame: it has a y axis */
@@ -346,41 +348,41 @@ export function levelAxis(values: Record<string, JsonValue | undefined>, schema:
   return { min: ref - range, max: ref };
 }
 
-/** Whole 10 dB steps, so the axis does not rescale on every frame. */
-export function stableLevelAxis(data: PlotData): { min: number; max: number } | null {
+/** null when no value is finite. */
+function extentOf(series: ArrayLike<number>[]): { min: number; max: number } | null {
   let min = Infinity;
   let max = -Infinity;
-  for (const series of data.series) {
-    for (const value of series.values) {
-      if (!Number.isFinite(value)) {
-        continue; // a point without a value
+  for (const values of series) {
+    for (let index = 0; index < values.length; ++index) {
+      if (Number.isFinite(values[index])) {
+        min = Math.min(min, values[index]);
+        max = Math.max(max, values[index]);
       }
-      min = Math.min(min, value);
-      max = Math.max(max, value);
     }
   }
-  if (!Number.isFinite(min) || !Number.isFinite(max)) {
+  return min > max ? null : { min, max };
+}
+
+/** Whole `step`s, so the axis is stable from frame to frame; null when no value is finite. */
+export function roundedRange(series: ArrayLike<number>[], step: number): { min: number; max: number } | null {
+  const extent = extentOf(series);
+  if (extent === null) {
     return null;
   }
-  // the `|| 0` normalises a −0 edge to 0
-  return { min: (Math.floor(min / 10) * 10) || 0, max: (Math.ceil(max / 10) * 10) || 0 };
+  const low = Math.floor(extent.min / step) * step;
+  const high = Math.ceil(extent.max / step) * step;
+  return { min: low || 0, max: high === low ? low + step : high || 0 }; // `|| 0` normalises a −0 edge
 }
+
+export const stableLevelAxis = (data: PlotData): { min: number; max: number } | null => roundedRange(data.series.map((series) => series.values), 10);
 
 /** 100 dB for a level, 40 dB for a ratio; any other unit fits its values. */
 export function defaultLevelAxis(data: PlotData): Range | null {
-  let min = Infinity;
-  let max = -Infinity;
-  for (const series of data.series) {
-    for (const value of series.values) {
-      if (Number.isFinite(value)) {
-        min = Math.min(min, value);
-        max = Math.max(max, value);
-      }
-    }
-  }
-  if (min > max) {
+  const extent = extentOf(data.series.map((series) => series.values));
+  if (extent === null) {
     return null;
   }
+  const { min, max } = extent;
   const unit = data.series[0]?.unit ?? "";
   if (!unit.startsWith("dB")) {
     return niceRange({ min, max });

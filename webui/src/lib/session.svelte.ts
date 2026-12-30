@@ -7,7 +7,7 @@ import { decodeBytes } from "./measure";
 import type { MonitorStatus } from "./monitor";
 import type { ResponsePoint, ResponseReference } from "./response";
 import { rbwOf, startParams, underWay, type Profile, type RunEstimate, type RunFields, type RunPlan, type RunStatus } from "./run";
-import { formatQuantity, levelNumber, display_digits, errorMessage, formatValue } from "./format";
+import { formatQuantity, levelNumber, display_digits, errorMessage, formatValue, clockText } from "./format";
 import { chips, runParameterOf } from "./groups";
 import { displayName } from "./name";
 import { actionModel, type ActionModel, type Jobs, type JsonValue, type SchemaJson, type SchemaParameter } from "./panel";
@@ -233,7 +233,7 @@ export class DeviceSession {
     }
     const end = Date.parse(this.busy.until);
     const left = Math.max(0, Math.ceil((end - this.now) / 1000));
-    const clock = new Date(end).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+    const clock = clockText(end);
     return `busy until ${clock} (${left} s)`;
   });
   readonly stripVisible = $derived(this.busy !== null || Object.keys(this.running).length > 0 || this.writing.length > 0 || this.operationStatus !== null);

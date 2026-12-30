@@ -1,3 +1,4 @@
+import { csvCell, safePart } from "./format";
 import { measureOfFrame, type TraceSetting } from "./measure";
 import { iqViewChannels } from "./iq";
 import { axisValues, channelValues, frameToPlotData } from "./plot";
@@ -193,10 +194,6 @@ export function exportFileName(device: string, stream: string, time: string, ext
   return `${safePart(device)}_${safePart(stream)}_${fileStamp(time)}.${ext}`;
 }
 
-function safePart(text: string): string {
-  return text.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^_+/, "").replace(/_+$/, "");
-}
-
 /** An unparseable time reads as zeros. */
 export function fileStamp(time: string): string {
   const date = new Date(time);
@@ -298,11 +295,6 @@ function timeColumns(input: CsvInput): Column[] {
 function columnHeader(column: Column): string {
   const word = column.unit === "°" ? "deg" : column.unit;
   return word === "" ? column.name : `${column.name}_${word}`;
-}
-
-/** RFC 4180: a memory's name may hold the separator. */
-function csvCell(text: string): string {
-  return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }
 
 function numberText(value: number): string {

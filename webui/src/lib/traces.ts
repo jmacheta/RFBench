@@ -1,6 +1,7 @@
 /** Every channel has a trace of its own, whose number stays when other channels come and go; further ones derive from them. */
 
-import { clockOf } from "./readout";
+import { clockText } from "./format";
+
 import { detectorParameter } from "./markers";
 import { measureOfFrame, sameAxis, trace_modes, type MarkerSetting, type MeasureHeader, type TraceMode, type TraceSetting } from "./measure";
 import type { JsonValue, SchemaJson, SchemaParameter } from "./panel";
@@ -165,7 +166,7 @@ export function drawnMemories(memories: StoredMemory[], frame: DecodedFrame, tra
 export const holds = (memory: Pick<DrawnMemory, "id" | "slot">, marker: MarkerSetting | undefined, channels: string[]): boolean =>
   marker !== undefined && marker.memory === memory.slot && markerTraceNo(marker, channels) === memory.id;
 
-export const memoryTime = (file: DecodedFrame | undefined): string => (file === undefined ? "" : clockOf(file));
+export const memoryTime = (file: DecodedFrame | undefined): string => (file === undefined ? "" : clockText(file.header.time));
 
 export function markerTraceNo(marker: MarkerSetting, channels: string[]): number {
   return marker.channel === undefined || marker.channel === "" || !channels.includes(marker.channel) ? (marker.trace_no ?? 1) : baseNumber(marker.channel, channels);

@@ -5,7 +5,7 @@
   import { axisSetting, drawClipSigns, holdRange, levelRange, niceRange, withAxis, type Range } from "./lib/axis";
   import uPlot from "uplot";
   import "uplot/dist/uPlot.min.css";
-  import { nearestMarker, plotPoint, axisScale, axisStyle, axisTitle, axisValues, cssColor, drawFailing, drawingPicture, failingPoints, isLeftOut, isStale, limitColor, limitStroke, pixelRatio, plot_font, plotProvenance, scaleFrequency, tickTexts, type Failing, type LimitPiece, frameStep } from "./lib/plot";
+  import { nearestMarker, plotPoint, axisScale, axisStyle, axisTitle, axisValues, cssColor, drawFailing, drawingPicture, failingPoints, isLeftOut, isStale, limitColor, limitStroke, pixelRatio, plot_font, plotProvenance, scaleFrequency, tickTexts, type Failing, type LimitPiece, frameStep, magnitudeDb, roundedRange } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
   import { channelText, memoryTrace, type ViewPicture } from "./lib/picture";
   import { aspectOf, plotPicture, type EdgeName } from "./lib/picture_plot";
@@ -28,7 +28,7 @@
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
   import { drawnMemories, drawnTraces, holds, markerTraceNo, memoryDash, memoryName, nameOf, traceOfMarker, type DrawnMemory } from "./lib/traces";
-  import { buildLines, curveNotice, delayRange, isTransmission, magnitudeDb, memoryLines as linesOfMemory, roundedRange, markersOnChannel, tileChannels, timeAxis, timeResponse, type Format, type Line, referenceOhm } from "./lib/vna";
+  import { buildLines, curveNotice, delayRange, isTransmission, memoryLines as linesOfMemory, markersOnChannel, tileChannels, timeAxis, timeResponse, type Format, type Line, referenceOhm } from "./lib/vna";
 
   let {
     session,

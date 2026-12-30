@@ -1,5 +1,7 @@
 /** The components choose what to draw with these functions, so the coverage test sees what they do. */
 
+import { isTraceStream } from "./panel";
+
 import { formatQuantity } from "./format";
 import { iqKind } from "./views";
 import { chips, drawnByCard } from "./groups";
@@ -14,7 +16,7 @@ export const layer_chips: string[] = ["measure", "traces", "markers"];
 export function traceStreams(schema: SchemaJson | null): SchemaStream[] {
   // a constellation and a CCDF have no axis the cards' settings could act on
   return (schema?.streams ?? []).filter(
-    (stream) => (stream.kind ?? "trace") === "trace" && (stream.channels?.length ?? 1) > 0 && !isImage(stream) && !["constellation", "ccdf"].includes(iqKind(stream)),
+    (stream) => isTraceStream(stream) && !isImage(stream) && !["constellation", "ccdf"].includes(iqKind(stream)),
   );
 }
 

@@ -1,8 +1,8 @@
+import { magnitudeDb } from "./plot";
 import { addMarker, deleteMarker, nextMarkerId, placeMarker, setReference } from "./markers";
 import type { MarkerSetting } from "./measure";
 import type { SchemaParameter } from "./panel";
 import type { DecodedChannel } from "./protocol";
-import { magnitudeDb } from "./vna";
 
 /** A disabled one carries the reason. */
 export interface MenuItem {

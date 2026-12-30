@@ -2,6 +2,21 @@ export function errorMessage(reason: unknown): string {
   return reason instanceof Error ? reason.message : String(reason);
 }
 
+/** Local `12:03:44`; "" without a valid time. */
+export function clockText(time: string | number): string {
+  const date = new Date(time);
+  return Number.isNaN(date.getTime()) ? "" : date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+}
+
+export function csvCell(text: string): string {
+  return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+}
+
+/** A part of a file name. */
+export function safePart(text: string): string {
+  return text.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^_+/, "").replace(/_+$/, "");
+}
+
 /** `m` is milli here; in a field in Hz the caller reads it as mega. */
 const input_prefixes: Record<string, number> = {
   p: 1e-12,

@@ -61,6 +61,9 @@ interface SchemaGroup {
   parent?: string;
 }
 
+/** A channel list that is empty has nothing to draw; the frames may be two-dimensional. */
+export const isTraceStream = (stream: SchemaStream): boolean => (stream.kind ?? "trace") === "trace" && (stream.channels?.length ?? 1) > 0;
+
 export interface SchemaStream {
   id: string;
   label?: string;

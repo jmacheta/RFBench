@@ -1,5 +1,7 @@
 /** Decided from the stream's shape and the schema's tags, never from a device name. */
 
+import { isTraceStream } from "./panel";
+
 import type { Offer } from "./layout";
 import type { SchemaJson, SchemaStream } from "./panel";
 import { isImage } from "./spectral2d";
@@ -28,11 +30,6 @@ export function runStream(schema: SchemaJson | null, id: string): string {
   return (schema?.streams ?? []).some((stream) => stream.id === result) ? result : "";
 }
 
-/** A channel list that is empty has nothing to draw; the frames may be two-dimensional. */
-function isTrace(_schema: SchemaJson, stream: SchemaStream): boolean {
-  return (stream.kind ?? "trace") === "trace" && (stream.channels === undefined || stream.channels.length > 0);
-}
-
 /** By the end of the computed streams' ids. */
 const iq_kinds = ["time", "constellation", "demod", "audio", "ccdf"] as const;
 
@@ -43,7 +40,7 @@ export function iqKind(stream: SchemaStream): (typeof iq_kinds)[number] | "" {
 
 /** S-parameters and IQ have their own views. */
 const isSpectrum = (schema: SchemaJson, stream: SchemaStream): boolean =>
-  isTrace(schema, stream) && !isImage(stream) && !isSParameterStream(schema, stream) && iqKind(stream) === "";
+  isTraceStream(stream) && !isImage(stream) && !isSParameterStream(schema, stream) && iqKind(stream) === "";
 
 const isIqTime = (_schema: SchemaJson, stream: SchemaStream): boolean => iqKind(stream) === "time";
 
@@ -51,8 +48,8 @@ const isReading = (_schema: SchemaJson, stream: SchemaStream): boolean => stream
 
 /** In the order a preset fills its tiles with them. */
 export const views: ViewDef[] = [
-  { id: "persistence", label: "Persistence", accepts: (schema, stream) => isTrace(schema, stream) && isImage(stream) && stream.y_unit !== "s" },
-  { id: "spectrogram", label: "Spectrogram", accepts: (schema, stream) => isTrace(schema, stream) && stream.y_unit === "s" },
+  { id: "persistence", label: "Persistence", accepts: (schema, stream) => isTraceStream(stream) && isImage(stream) && stream.y_unit !== "s" },
+  { id: "spectrogram", label: "Spectrogram", accepts: (schema, stream) => isTraceStream(stream) && stream.y_unit === "s" },
   { id: "trace", label: "Trace", accepts: isSpectrum },
   { id: "level", label: "Level", accepts: isReading },
   { id: "level_trend", label: "Level trend", accepts: isReading },

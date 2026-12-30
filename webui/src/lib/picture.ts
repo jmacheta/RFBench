@@ -11,7 +11,7 @@ import type { JsonValue, SchemaJson, SchemaStream } from "./panel";
 import type { DecodedFrame } from "./protocol";
 import { inForce } from "./rendered";
 import { memoryDash, type DrawnMemory } from "./traces";
-import { palettes, palette_size } from "./waterfall";
+import { palettes, palette_size, pixelCss } from "./waterfall";
 
 export interface ColorBar {
   min: number;
@@ -436,7 +436,7 @@ class Page {
       const colors = palettes[bar.palette];
       for (let line = 0; line < room; ++line) {
         const color = colors[Math.round((1 - line / room) * (palette_size - 1))];
-        ctx.fillStyle = `rgb(${color & 255} ${(color >> 8) & 255} ${(color >> 16) & 255})`;
+        ctx.fillStyle = pixelCss(color);
         ctx.fillRect(at, top + line, 12, 1.5);
       }
     });

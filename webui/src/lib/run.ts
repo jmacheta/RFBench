@@ -2,7 +2,7 @@
 
 import type { Range } from "./axis";
 import { fileStamp } from "./export";
-import { formatSI, levelNumber, levelText, numberText } from "./format";
+import { formatSI, levelNumber, levelText, numberText, csvCell, safePart } from "./format";
 import { applies, type Field, type MeasurementArt, type TableRow } from "./measurement";
 import type { LimitState, PlotPoint } from "./plot";
 import type { DecodedFrame } from "./protocol";
@@ -256,12 +256,11 @@ export function resultRange(held: Range | null, run: RunStatus, values: Iterable
 /** One row per emission with its step, and one for a step without any. */
 export function runCsv(run: RunStatus, device: string, time: string): string {
   const line = (text: string): string => text.replace(/[\r\n]+/g, " ");
-  const cell = (text: string): string => (/[",]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text);
   const lines = [`# device=${line(device)}`, `# title=${line(run.title)}`, `# time=${time}`, `# unit=${run.unit}`, `# state=${run.state}`, `# verdict=${verdictText(run) || "none"}`];
   lines.push(...[...run.warnings, ...run.steps.flatMap((step) => step.warnings.map((warning) => `${step.name}: ${warning}`))].map((warning) => `# warning=${line(warning)}`));
   lines.push("step,state,verdict,margin_dB,frequency_Hz,level,limit,emission_margin_dB,stage,harmonic");
   for (const step of run.steps) {
-    const head = [cell(step.name), step.state, step.passed === null ? "" : step.passed ? "PASS" : "FAIL", step.margin ?? ""];
+    const head = [csvCell(step.name), step.state, step.passed === null ? "" : step.passed ? "PASS" : "FAIL", step.margin ?? ""];
     const own = run.emissions.filter((emission) => emission.step === step.id);
     for (const emission of own) {
       lines.push([...head, emission.x, emission.level, emission.limit, emission.margin, emission.stage, emission.harmonic || ""].join(","));
@@ -273,7 +272,7 @@ export function runCsv(run: RunStatus, device: string, time: string): string {
   return `${lines.join("\n")}\n`;
 }
 
-export const runCsvName = (device: string, time: string): string => `${device.replace(/[^A-Za-z0-9._-]+/g, "_")}_run_${fileStamp(time)}.csv`;
+export const runCsvName = (device: string, time: string): string => `${safePart(device)}_run_${fileStamp(time)}.csv`;
 
 export const emissionText = (emission: Emission, unit: string): { x: string; level: string; margin: string; note: string } => ({
   x: hzText(emission.x),
