@@ -32,7 +32,7 @@ std::optional<Dialect> dialect_of(transport::UsbSerialPort const &port) {
   return port.matches(v2_vendor, v2_product, "") ? std::optional{Dialect::registers} : std::nullopt;
 }
 
-std::string label_of(transport::UsbSerialPort const &port) { return port.product.empty() ? "NanoVNA V2" : port.product; }
+std::string label_of(transport::UsbSerialPort const &port) { return port.usb.product.empty() ? "NanoVNA V2" : port.usb.product; }
 
 /** The locator of a nanovna address; "" for any other. */
 std::string locator_of(std::string const &address) {

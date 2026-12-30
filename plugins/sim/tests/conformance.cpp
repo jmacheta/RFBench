@@ -6,16 +6,19 @@
 #include "rfbench/conformance/suite.hpp"
 #include "rfbench/device/clock.hpp"
 #include "rfbench/plugins/sim/sim_device.hpp"
+#include "sim_fixtures.hpp"
 
 namespace {
 
 using rfbench::conformance::Check;
 using rfbench::conformance::Fixture;
+using rfbench::plugins::sim::analyzer_fixture;
 using rfbench::plugins::sim::make_sim_analyzer;
 using rfbench::plugins::sim::make_sim_ecal;
 using rfbench::plugins::sim::make_sim_receiver;
 using rfbench::plugins::sim::make_sim_vna;
 using rfbench::plugins::sim::SimOptions;
+using rfbench::plugins::sim::vna_fixture;
 
 // Real time, with the sweeps run 1000 times faster.
 rfbench::device::SteadyClock const &clock() {
@@ -27,36 +30,21 @@ std::vector<Fixture> fixtures() {
   SimOptions options;
   options.speed = 1000;
 
-  Fixture analyzer;
+  Fixture analyzer = analyzer_fixture();
   analyzer.label = "sim_analyzer";
   analyzer.name = "sim";
   analyzer.golden = "sim";
   analyzer.module = RFBENCH_UT_MODULE_SIM;
   analyzer.open = [options](Check, rfbench::device::Host &, rfbench::device::Progress &) { return make_sim_analyzer(clock(), options); };
-  analyzer.x_units = {{"spectrum", "Hz"}};
-  analyzer.running = rfbench::conformance::Running{.values = {{"continuous", rfbench::device::Value{true}}}, .action = std::nullopt};
-  analyzer.safe_writes = {
-      {"sweep.points", rfbench::device::Value{std::int64_t{201}}, rfbench::device::Value{std::int64_t{1}},
-       "the device accepts it and coerces out-of-range values"},
-      {"rbw", rfbench::device::Value{10000.0}, rfbench::device::Value{1.0e12}, "the device accepts it and coerces out-of-range values"},
-      {"trace[1].mode", rfbench::device::Value{std::string{"max_hold"}}, std::nullopt, "an in-range write the device accepts"},
-      {"continuous", rfbench::device::Value{false}, std::nullopt, "an in-range write the device accepts"},
-      {"unit.power", rfbench::device::Value{std::string{"dBmV"}}, std::nullopt, "an in-range write the device accepts"},
-      {"ref_level", rfbench::device::Value{-30.0}, std::nullopt, "an in-range write the device accepts"},
-  };
-  analyzer.shapes_data_deviations = {{"ref_level", false}};
-  analyzer.cancel_action = rfbench::conformance::CancelAction{.id = "self_test", .arguments = {}};
   analyzer.opt_outs = {{Check::open_close, "", "no device sits behind the sim; open and close have nothing to change"}};
 
-  Fixture vna;
+  Fixture vna = vna_fixture();
   vna.label = "sim_vna";
   vna.name = "sim";
   vna.golden = "sim_vna";
   vna.module = RFBENCH_UT_MODULE_SIM;
   vna.open = [options](Check, rfbench::device::Host &, rfbench::device::Progress &) { return make_sim_vna(clock(), options); };
-  vna.x_units = {{"s_parameters", "Hz"}};
-  vna.opt_outs = {{Check::open_close, "", "no device sits behind the sim; open and close have nothing to change"},
-                  {Check::stop, "cancel", "sim:vna has no cancellable action"}};
+  vna.opt_outs.push_back({Check::open_close, "", "no device sits behind the sim; open and close have nothing to change"});
 
   Fixture iq_mode;
   iq_mode.label = "sim_iq";

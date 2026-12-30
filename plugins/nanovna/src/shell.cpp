@@ -208,14 +208,6 @@ std::span<Setting const> setting_table() {
 }
 
 /** The destructor has no caller to ask. */
-class Quiet final : public Progress {
-public:
-  void report(double /*fraction*/, std::string_view /*note*/) override {}
-  void busy_until(std::chrono::steady_clock::time_point /*expected_end*/, std::string_view /*note*/) override {}
-  void not_busy() override {}
-  [[nodiscard]] StopReason stop_requested() const override { return StopReason::none; }
-};
-
 } // namespace
 
 Shell::Shell(std::unique_ptr<transport::Stream> stream, NanoVnaOptions const &options)
@@ -223,7 +215,7 @@ Shell::Shell(std::unique_ptr<transport::Stream> stream, NanoVnaOptions const &op
 
 Shell::~Shell() {
   if(scanned) {
-    Quiet const quiet;
+    device::SilentProgress const quiet;
     auto const send = [&](std::string const &command) {
       if(line.send(command + "\r").has_value()) {
         std::ignore = line.until(prompt, restore_timeout, quiet);

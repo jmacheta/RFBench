@@ -25,7 +25,7 @@ constexpr std::uint16_t pid_codes_vid = 0x1209;
 constexpr std::uint16_t stm32_vid = 0x0483;
 constexpr std::string_view product = "LibreCAL";
 bool is_librecal(transport::UsbSerialPort const &port) {
-  return (port.vendor_id == pid_codes_vid || port.vendor_id == stm32_vid) && port.product_id == product_id && port.product == product;
+  return (port.usb.vendor_id == pid_codes_vid || port.usb.vendor_id == stm32_vid) && port.usb.product_id == product_id && port.usb.product == product;
 }
 
 // A discovery's probe holds a free port for a moment, and an open that met it would find the port busy: one at a time.
@@ -67,11 +67,14 @@ std::vector<Found> LibreCalDriver::discover(DiscoveryContext const &context) {
     }
     bool in_use = std::ranges::any_of(context.open, [&](std::string const &address) {
       auto const parsed = parse_address(address);
-      return parsed.has_value() && parsed->plugin == "librecal" && parsed->locator == port.serial;
+      return parsed.has_value() && parsed->plugin == "librecal" && parsed->locator == port.usb.serial;
     });
     in_use = in_use || is_held(port.path);
-    found.push_back(
-        Found{.address = "librecal:" + port.serial, .label = port.product, .serial = port.serial, .in_use = in_use, .role = "calibration_module"});
+    found.push_back(Found{.address = "librecal:" + port.usb.serial,
+                          .label = port.usb.product,
+                          .serial = port.usb.serial,
+                          .in_use = in_use,
+                          .role = "calibration_module"});
   }
   return found;
 }
@@ -90,7 +93,7 @@ Result<std::unique_ptr<Device>> LibreCalDriver::open(std::string_view address, H
   }
   auto const ports = transport::list_usb_serial_ports();
   auto const port =
-      std::ranges::find_if(ports, [&](transport::UsbSerialPort const &entry) { return is_librecal(entry) && entry.serial == parsed->locator; });
+      std::ranges::find_if(ports, [&](transport::UsbSerialPort const &entry) { return is_librecal(entry) && entry.usb.serial == parsed->locator; });
   if(port == ports.end()) {
     return std::unexpected(Error{.code = Code::disconnected, .message = "librecal: no LibreCAL with serial " + parsed->locator, .id = ""});
   }

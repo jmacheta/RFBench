@@ -385,10 +385,10 @@ TEST(LibreCal, TheCoefficientParserRefusesWhatIsNotThatFile) {
 TEST(LibreCal, ALibreCalIsFoundByItsUsbIdentity) {
   DiscoveryContext context;
   context.serial_ports = {
-      {.path = "/nowhere/ttyACM0", .vendor_id = 0x1209, .product_id = 0x4122, .serial = "AAA", .product = "LibreCAL", .manufacturer = ""},
-      {.path = "/nowhere/ttyACM1", .vendor_id = 0x0483, .product_id = 0x4122, .serial = "BBB", .product = "LibreCAL", .manufacturer = ""},
-      {.path = "/nowhere/ttyACM2", .vendor_id = 0x1209, .product_id = 0x4121, .serial = "VNA", .product = "LibreCAL", .manufacturer = ""},
-      {.path = "/nowhere/ttyACM3", .vendor_id = 0x1209, .product_id = 0x4122, .serial = "CCC", .product = "Other", .manufacturer = ""}};
+      {.path = "/nowhere/ttyACM0", .usb = {.vendor_id = 0x1209, .product_id = 0x4122, .serial = "AAA", .product = "LibreCAL", .manufacturer = ""}},
+      {.path = "/nowhere/ttyACM1", .usb = {.vendor_id = 0x0483, .product_id = 0x4122, .serial = "BBB", .product = "LibreCAL", .manufacturer = ""}},
+      {.path = "/nowhere/ttyACM2", .usb = {.vendor_id = 0x1209, .product_id = 0x4121, .serial = "VNA", .product = "LibreCAL", .manufacturer = ""}},
+      {.path = "/nowhere/ttyACM3", .usb = {.vendor_id = 0x1209, .product_id = 0x4122, .serial = "CCC", .product = "Other", .manufacturer = ""}}};
   context.open = {"librecal:BBB"};
   LibreCalDriver driver;
   auto const found = driver.discover(context);
@@ -407,7 +407,8 @@ TEST(LibreCal, ALibreCalAnotherProgramHoldsIsListedAsInUse) {
   // NOLINTNEXTLINE(concurrency-mt-unsafe): this test owns the terminal and no other thread calls ptsname
   std::string const slave = ::ptsname(master);
   DiscoveryContext context;
-  context.serial_ports = {{.path = slave, .vendor_id = 0x1209, .product_id = 0x4122, .serial = "AAA", .product = "LibreCAL", .manufacturer = ""}};
+  context.serial_ports = {
+      {.path = slave, .usb = {.vendor_id = 0x1209, .product_id = 0x4122, .serial = "AAA", .product = "LibreCAL", .manufacturer = ""}}};
   LibreCalDriver driver;
   {
     auto const holder = transport::SerialPort::open(slave);

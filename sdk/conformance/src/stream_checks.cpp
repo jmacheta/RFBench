@@ -24,7 +24,8 @@ using device::StopReason;
 using Clock = std::chrono::steady_clock;
 
 /** False when the write or the action fails. */
-bool start_running(Session &session, Fixture const &fixture) {
+bool start_running(Session &session) {
+  Fixture const &fixture = session.fixture();
   if(!fixture.running.has_value()) {
     return true;
   }
@@ -52,10 +53,11 @@ bool start_running(Session &session, Fixture const &fixture) {
  * As the runner does: a call that returns without a stop is called again until the first-frame limit is spent. The time from
  * the stop request to the return; nothing when the stop did not fire.
  */
-std::optional<Clock::duration> acquire_until_stop(Session &session, Fixture const &fixture, Probe::Arm arm) {
+std::optional<Clock::duration> acquire_until_stop(Session &session, StopReason reason) {
+  Fixture const &fixture = session.fixture();
   auto const started = Clock::now();
   while(true) {
-    auto result = session.acquire(fixture.first_frame_limit, arm);
+    auto result = session.acquire(fixture.first_frame_limit, reason);
     // A close ends the call with cancelled; any other error is a failure.
     bool const closed_by_stop = !result.has_value() && result.error().code == device::Code::cancelled && session.probe.requested_at().has_value();
     if(!result.has_value() && !closed_by_stop) {
@@ -111,8 +113,9 @@ bool cancel_opted_out(Fixture const &fixture) {
 }
 
 /** False when no stop fired. */
-bool stop_within(Session &session, Fixture const &fixture, StopReason reason, char const *name) {
-  auto const elapsed = acquire_until_stop(session, fixture, Probe::Arm{.reason = reason, .frame_count = 1, .on_report = false});
+bool stop_within(Session &session, StopReason reason, char const *name) {
+  Fixture const &fixture = session.fixture();
+  auto const elapsed = acquire_until_stop(session, reason);
   if(!elapsed.has_value()) {
     return false;
   }
@@ -122,7 +125,8 @@ bool stop_within(Session &session, Fixture const &fixture, StopReason reason, ch
 }
 
 /** After its first progress report. */
-void check_cancel(Session &session, Fixture const &fixture, Schema const &schema) {
+void check_cancel(Session &session, Schema const &schema) {
+  Fixture const &fixture = session.fixture();
   if(!fixture.cancel_action.has_value()) {
     if(!cancel_opted_out(fixture)) {
       ADD_FAILURE() << "the fixture names no cancel_action; a plugin without one opts out of the cancel part";
@@ -137,8 +141,7 @@ void check_cancel(Session &session, Fixture const &fixture, Schema const &schema
   }
   EXPECT_TRUE(action->long_running) << cancel.id << " is not long_running";
   EXPECT_TRUE(action->cancellable) << cancel.id << " is not cancellable";
-  auto result = session.run(cancel.id, cancel.arguments, fixture.first_frame_limit,
-                            Probe::Arm{.reason = StopReason::cancel, .frame_count = 1, .on_report = true});
+  auto result = session.run(cancel.id, cancel.arguments, fixture.first_frame_limit, StopReason::cancel);
   if(session.probe.timed_out() || session.probe.reports == 0) {
     ADD_FAILURE() << cancel.id << " reports no progress within the first-frame limit";
     return;
@@ -187,10 +190,10 @@ void check_acquire(Fixture const &fixture) {
     return;
   }
   Schema const schema = session.schema();
-  if(!start_running(session, fixture)) {
+  if(!start_running(session)) {
     return;
   }
-  if(!acquire_until_stop(session, fixture, Probe::Arm{.reason = StopReason::idle, .frame_count = 1, .on_report = false}).has_value()) {
+  if(!acquire_until_stop(session, StopReason::idle).has_value()) {
     return;
   }
   if(session.probe.frames.empty()) {
@@ -209,22 +212,22 @@ void check_stop(Fixture const &fixture) {
     return;
   }
   Schema const schema = session.schema();
-  if(!start_running(session, fixture)) {
+  if(!start_running(session)) {
     return;
   }
-  if(!stop_within(session, fixture, StopReason::idle, "idle")) {
+  if(!stop_within(session, StopReason::idle, "idle")) {
     return;
   }
-  if(!stop_within(session, fixture, StopReason::pause, "pause")) {
+  if(!stop_within(session, StopReason::pause, "pause")) {
     return;
   }
   // after a pause the next acquire delivers its frame, not a reply left over from the paused one
-  if(!acquire_until_stop(session, fixture, Probe::Arm{.reason = StopReason::idle, .frame_count = 1, .on_report = false}).has_value()) {
+  if(!acquire_until_stop(session, StopReason::idle).has_value()) {
     return;
   }
   EXPECT_FALSE(session.probe.frames.empty()) << "the acquire after a pause delivers no frame";
-  check_cancel(session, fixture, schema);
-  stop_within(session, fixture, StopReason::close, "close");
+  check_cancel(session, schema);
+  stop_within(session, StopReason::close, "close");
 }
 
 } // namespace rfbench::conformance

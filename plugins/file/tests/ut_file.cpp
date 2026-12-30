@@ -13,6 +13,7 @@
 #include "rfbench/device/plugin.hpp"
 #include "rfbench/device/sigmf.hpp"
 #include "rfbench/plugins/file/file_device.hpp"
+#include "rfbench/test_support/quiet_host.hpp"
 #include "rfbench/test_support/recording_dir.hpp"
 
 namespace {
@@ -20,12 +21,6 @@ namespace {
 using namespace rfbench::device;
 using rfbench::plugins::file::FileDriver;
 using Samples = std::vector<std::complex<float>>;
-
-class SilentHost final : public Host {
-public:
-  void log(Level /*level*/, std::string /*message*/) override {}
-  [[nodiscard]] std::filesystem::path data_directory() const override { return {}; }
-};
 
 // Stops after a number of samples.
 class Collector final : public Sink {
@@ -77,7 +72,7 @@ char const *const two_segments = R"({"global":{"core:datatype":"cf32_le","core:s
 
 std::unique_ptr<Device> open_in(RecordingDir const &dir, std::string const &name) {
   FileDriver driver{dir.path};
-  SilentHost host;
+  rfbench::test_support::QuietHost host{{}};
   Collector progress{0};
   auto device = driver.open("file:" + name, host, progress);
   EXPECT_TRUE(device.has_value()) << (device.has_value() ? "" : device.error().message);
@@ -234,7 +229,7 @@ TEST(FileDevice, ACutOffOrDamagedRecordingOpensWithWhatIsThereOrSaysWhy) {
   dir.write("empty", two_segments, "");
   dir.write("junk", "not json", "12345678");
   FileDriver driver{dir.path};
-  SilentHost host;
+  rfbench::test_support::QuietHost host{{}};
   EXPECT_NE(driver.open("file:empty", host, progress).error().message.find("no samples"), std::string::npos);
   EXPECT_NE(driver.open("file:junk", host, progress).error().message.find("junk"), std::string::npos);
   EXPECT_FALSE(driver.open("file:absent", host, progress).has_value());

@@ -86,7 +86,7 @@ inline void lose_the_connection_everywhere(std::filesystem::path const &recordin
     auto replayed = transport::replay(recording);
     ASSERT_TRUE(replayed.has_value()) << replayed.error().message;
     auto const lost = std::make_shared<bool>(false);
-    FuzzHost host;
+    QuietHost host;
     FuzzSink sink{budget};
     auto device = open(std::make_unique<LossyStream>(std::move(*replayed), calls, lost), host, sink);
     ASSERT_TRUE(device.has_value() || *lost) << device.error().message;

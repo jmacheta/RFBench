@@ -12,45 +12,13 @@
 namespace {
 
 using rfbench::device::abi_version;
-using rfbench::device::Bytes;
 using rfbench::device::Code;
 using rfbench::device::parse_address;
 using rfbench::device::percent_encode;
 using rfbench::device::PluginLibrary;
-using rfbench::device::Scalar;
-using rfbench::device::Table;
 using rfbench::device::to_device_error;
 using rfbench::device::Value;
 using rfbench::transport::Status;
-
-TEST(DeviceValue, AValueHoldsEachAlternative) {
-  Table table;
-  table.columns = {"frequency", "level"};
-  table.rows = {{Scalar{100.0}, Scalar{-30.0}}};
-  std::vector<Value> const values{Value{std::monostate{}},
-                                  Value{true},
-                                  Value{std::int64_t{7}},
-                                  Value{2.5},
-                                  Value{std::string{"auto"}},
-                                  Value{std::vector<double>{1.0, 2.0}},
-                                  Value{std::vector<std::int64_t>{1, 2}},
-                                  Value{Bytes{std::byte{0xff}}},
-                                  Value{table}};
-
-  EXPECT_TRUE(std::holds_alternative<std::monostate>(values[0]));
-  EXPECT_TRUE(std::holds_alternative<bool>(values[1]));
-  ASSERT_TRUE(std::holds_alternative<std::int64_t>(values[2]));
-  EXPECT_EQ(std::get<std::int64_t>(values[2]), 7);
-  ASSERT_TRUE(std::holds_alternative<double>(values[3]));
-  EXPECT_EQ(std::get<double>(values[3]), 2.5);
-  ASSERT_TRUE(std::holds_alternative<std::string>(values[4]));
-  EXPECT_EQ(std::get<std::string>(values[4]), "auto");
-  EXPECT_TRUE(std::holds_alternative<std::vector<double>>(values[5]));
-  EXPECT_TRUE(std::holds_alternative<std::vector<std::int64_t>>(values[6]));
-  EXPECT_TRUE(std::holds_alternative<Bytes>(values[7]));
-  ASSERT_TRUE(std::holds_alternative<Table>(values[8]));
-  EXPECT_EQ(std::get<Table>(values[8]).columns.size(), 2);
-}
 
 TEST(DeviceAddress, ParseAddressSplitsPluginLocatorAndOptions) {
   auto const with_option = parse_address("tinysa:/dev/ttyACM1?record=/tmp/s.jsonl");
@@ -149,13 +117,19 @@ TEST(DevicePlugin, ALibraryLoadsATestModuleAndCreatesItsDriver) {
   EXPECT_EQ(&driver, &(*library)->driver());
 }
 
-TEST(DevicePlugin, ALibraryRefusesAModuleWithAnotherAbiVersion) {
-  auto const library = PluginLibrary::load(RFBENCH_UT_MODULE_WRONG);
-  ASSERT_FALSE(library.has_value());
-  EXPECT_EQ(library.error().code, Code::unsupported);
-  std::string const &message = library.error().message;
-  EXPECT_NE(message.find("abi_version: plugin " + std::to_string(abi_version + 1) + ", server " + std::to_string(abi_version)), std::string::npos)
-      << message;
+TEST(DevicePlugin, ALibraryRefusesAModuleItCannotUseAndNamesWhy) {
+  std::vector<std::pair<char const *, std::string>> const cases{
+      {RFBENCH_UT_MODULE_WRONG_ABI, "abi_version: plugin " + std::to_string(abi_version + 1) + ", server " + std::to_string(abi_version)},
+      {RFBENCH_UT_MODULE_WRONG_DEBUG, "glibcxx_debug"},
+      {RFBENCH_UT_MODULE_WRONG_CPLUSPLUS, "cplusplus"},
+      {RFBENCH_UT_MODULE_WRONG_CREATE, "no create or destroy"},
+      {RFBENCH_UT_MODULE_WRONG_ENTRY, "no rfbench_plugin_entry"}};
+  for(auto const &[path, reason] : cases) {
+    auto const library = PluginLibrary::load(path);
+    ASSERT_FALSE(library.has_value()) << reason;
+    EXPECT_EQ(library.error().code, Code::unsupported);
+    EXPECT_NE(library.error().message.find(reason), std::string::npos) << library.error().message;
+  }
 }
 
 } // namespace

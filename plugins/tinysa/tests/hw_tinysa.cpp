@@ -29,6 +29,7 @@
 #include "rfbench/device/clock.hpp"
 #include "rfbench/device/runner.hpp"
 #include "rfbench/test_support/hw_tiers.hpp"
+#include "rfbench/test_support/quiet_host.hpp"
 #include "rfbench/transport/serial_port.hpp"
 #include "rfbench/transport/usb_serial.hpp"
 
@@ -149,12 +150,6 @@ private:
   std::vector<Values> changed_values;
 };
 
-class QuietHost final : public Host {
-public:
-  void log([[maybe_unused]] Level level, [[maybe_unused]] std::string message) override {}
-  [[nodiscard]] std::filesystem::path data_directory() const override { return std::filesystem::temp_directory_path(); }
-};
-
 // Opened through the driver so that `?record=` works.
 class TinySaHardware : public ::testing::Test {
 protected:
@@ -223,7 +218,7 @@ protected:
     }
   }
 
-  QuietHost host;
+  rfbench::test_support::QuietHost host{std::filesystem::temp_directory_path()};
   BenchSink progress;
   std::optional<std::string> port_path;
   std::unique_ptr<Device> device;
@@ -240,12 +235,12 @@ TEST_F(TinySaHardware, ATinySaIsDiscovered) {
     if(port.path != port_path.value()) {
       continue;
     }
-    bool const stm32_id = port.vendor_id == 0x0483 && port.product_id == 0x5740;
-    bool const tinysa_org_id = port.vendor_id == 0x1781 && port.product_id == 0x0a44;
-    EXPECT_TRUE(stm32_id || tinysa_org_id) << std::hex << port.vendor_id << ":" << port.product_id;
-    EXPECT_TRUE(port.product.starts_with("tinySA"));
+    bool const stm32_id = port.usb.vendor_id == 0x0483 && port.usb.product_id == 0x5740;
+    bool const tinysa_org_id = port.usb.vendor_id == 0x1781 && port.usb.product_id == 0x0a44;
+    EXPECT_TRUE(stm32_id || tinysa_org_id) << std::hex << port.usb.vendor_id << ":" << port.usb.product_id;
+    EXPECT_TRUE(port.usb.product.starts_with("tinySA"));
     // Under the STM32 ID the USB serial is 400 on every unit; the tinysa.org ID carries a unit serial.
-    EXPECT_EQ(found[0].serial, tinysa_org_id ? port.serial : "");
+    EXPECT_EQ(found[0].serial, tinysa_org_id ? port.usb.serial : "");
   }
 }
 
@@ -1108,7 +1103,8 @@ TEST_F(TinySaHardware, ATinySaFrameIntervalIsWithinTenPercentOfItsSweep) {
 
   RunnerRecorder recorder;
   SteadyClock const clock;
-  auto runner = std::make_unique<DeviceRunner>(nullptr, std::move(device), std::make_unique<QuietHost>(), recorder, clock);
+  auto runner = std::make_unique<DeviceRunner>(
+      nullptr, std::move(device), std::make_unique<rfbench::test_support::QuietHost>(std::filesystem::temp_directory_path()), recorder, clock);
   runner->watch();
   ASSERT_TRUE(recorder.wait_frames(5, 30000ms)) << "fewer than 5 frames in the runner";
   auto const all = recorder.frame_intervals();
@@ -1127,7 +1123,8 @@ TEST_F(TinySaHardware, ATinySaRunsInARunnerForSixtySeconds) {
                   "the bounded scan setup");
   RunnerRecorder recorder;
   SteadyClock const clock;
-  auto runner = std::make_unique<DeviceRunner>(nullptr, std::move(device), std::make_unique<QuietHost>(), recorder, clock);
+  auto runner = std::make_unique<DeviceRunner>(
+      nullptr, std::move(device), std::make_unique<rfbench::test_support::QuietHost>(std::filesystem::temp_directory_path()), recorder, clock);
 
   auto const start = std::chrono::steady_clock::now();
   runner->watch();
@@ -1186,7 +1183,8 @@ TEST_F(TinySaHardware, ATinySaZeroSpanTriggerWaitsAndCloseEndsTheWait) {
                   "the zero span waiting for its trigger");
   RunnerRecorder recorder;
   SteadyClock const clock;
-  auto runner = std::make_unique<DeviceRunner>(nullptr, std::move(device), std::make_unique<QuietHost>(), recorder, clock);
+  auto runner = std::make_unique<DeviceRunner>(
+      nullptr, std::move(device), std::make_unique<rfbench::test_support::QuietHost>(std::filesystem::temp_directory_path()), recorder, clock);
   device = nullptr; // the runner owns the device now; the reopen at the end hands it back for the restore
   // EXPECT from here on, not ASSERT: a failure must still reach the reopen, so that the teardown restores trigger.mode.
   runner->watch();

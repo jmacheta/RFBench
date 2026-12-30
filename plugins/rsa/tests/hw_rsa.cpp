@@ -25,6 +25,7 @@
 #include "rfbench/device/clock.hpp"
 #include "rfbench/device/runner.hpp"
 #include "rfbench/test_support/hw_tiers.hpp"
+#include "rfbench/test_support/quiet_host.hpp"
 #include "rfbench/transport/usb_serial.hpp"
 
 #include "rfbench/plugins/rsa/rsa_device.hpp"
@@ -168,12 +169,6 @@ private:
   std::size_t report_count = 0;
 };
 
-class QuietHost final : public Host {
-public:
-  void log([[maybe_unused]] Level level, [[maybe_unused]] std::string message) override {}
-  [[nodiscard]] std::filesystem::path data_directory() const override { return std::filesystem::temp_directory_path(); }
-};
-
 double real_of(Values const &values, std::string_view id) {
   for(auto const &[value_id, value] : values) {
     if(value_id == id && std::holds_alternative<double>(value)) {
@@ -291,7 +286,7 @@ protected:
   Api api{};
   std::string serial;
   bool ready = false;
-  QuietHost host;
+  rfbench::test_support::QuietHost host{std::filesystem::temp_directory_path()};
   BenchSink sink;
   SteadyClock clock;
   std::unique_ptr<Device> device;
@@ -580,7 +575,8 @@ TEST_F(RsaHardware, ARsaCloseDuringAnAcquisitionReturnsWithin200Ms) {
   ASSERT_TRUE(
       write_ok({{Id{"sweep.center"}, Value{1.5e9}}, {Id{"sweep.span"}, Value{3e9}}, {Id{"sweep.points"}, Value{std::int64_t{801}}}}).has_value());
   RunnerRecorder recorder;
-  runner = std::make_unique<DeviceRunner>(nullptr, std::move(device), std::make_unique<QuietHost>(), recorder, clock);
+  runner = std::make_unique<DeviceRunner>(
+      nullptr, std::move(device), std::make_unique<rfbench::test_support::QuietHost>(std::filesystem::temp_directory_path()), recorder, clock);
   guard().note("-- watch");
   runner->watch();
   ASSERT_TRUE(recorder.wait_for([&] { return recorder.progress_count >= 1; }, 20s)) << "no report from the acquisition";
@@ -700,7 +696,8 @@ TEST_F(RsaHardware, ARsaRunsInARunnerForSixtySeconds) {
                         {Id{"ref_level"}, Value{-30.0}}})
                   .has_value());
   RunnerRecorder recorder;
-  runner = std::make_unique<DeviceRunner>(nullptr, std::move(device), std::make_unique<QuietHost>(), recorder, clock);
+  runner = std::make_unique<DeviceRunner>(
+      nullptr, std::move(device), std::make_unique<rfbench::test_support::QuietHost>(std::filesystem::temp_directory_path()), recorder, clock);
   auto const frames_now = [&] {
     std::scoped_lock const lock{recorder.mutex};
     return recorder.frame_count;
@@ -795,7 +792,8 @@ TEST_F(RsaHardware, ARsaVideoTriggerHoldsTheSweepUntilTheLevelIsReached) {
                   .has_value());
   RunnerRecorder recorder;
   // Ends before the recorder it reports to, also after a failed assertion.
-  auto const local_runner = std::make_unique<DeviceRunner>(nullptr, std::move(device), std::make_unique<QuietHost>(), recorder, clock);
+  auto const local_runner = std::make_unique<DeviceRunner>(
+      nullptr, std::move(device), std::make_unique<rfbench::test_support::QuietHost>(std::filesystem::temp_directory_path()), recorder, clock);
   DeviceRunner &trigger_runner = *local_runner;
   RunnerOff const off{trigger_runner, recorder};
   auto const frames_now = [&] {
@@ -1600,7 +1598,8 @@ TEST_F(RsaHardware, ARsaIqStreamSustainsEveryRateWithoutADroppedBlock) {
   }
   // through a DeviceRunner
   IqRecorder recorder;
-  runner = std::make_unique<DeviceRunner>(nullptr, std::move(device), std::make_unique<QuietHost>(), recorder, clock);
+  runner = std::make_unique<DeviceRunner>(
+      nullptr, std::move(device), std::make_unique<rfbench::test_support::QuietHost>(std::filesystem::temp_directory_path()), recorder, clock);
   runner->watch();
   for(auto &row : rows) {
     ASSERT_TRUE(runner_write(*runner, recorder, {{Id{"iq.sample_rate"}, Value{row.rate}}}).has_value());

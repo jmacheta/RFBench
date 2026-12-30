@@ -27,6 +27,7 @@
 #include <unistd.h>
 
 #include "rfbench/device/clock.hpp"
+#include "rfbench/device/helpers.hpp"
 #include "rfbench/device/runner.hpp"
 #include "rfbench/test_support/hw_tiers.hpp"
 
@@ -40,14 +41,6 @@ using namespace rfbench::plugins::soapy;
 using namespace std::chrono_literals;
 using SteadyTime = std::chrono::steady_clock::time_point;
 using std::views::iota;
-
-class NullProgress final : public Progress {
-public:
-  void report([[maybe_unused]] double fraction, [[maybe_unused]] std::string_view text) override {}
-  void busy_until([[maybe_unused]] SteadyTime deadline, [[maybe_unused]] std::string_view reason) override {}
-  void not_busy() override {}
-  [[nodiscard]] StopReason stop_requested() const override { return StopReason::none; }
-};
 
 class QuietHost final : public Host {
 public:
@@ -302,7 +295,7 @@ void expect_seams_continuous(std::vector<float> const &magnitude, std::size_t n_
 }
 
 // The read-back must carry the value the write reported.
-void check_setting(Device &device, NullProgress &progress, Id const &id, Value value) {
+void check_setting(Device &device, rfbench::device::SilentProgress &progress, Id const &id, Value value) {
   auto report = device.write({{id, value}}, progress);
   ASSERT_TRUE(report.has_value()) << (report.has_value() ? "" : report.error().message);
   if(!report.has_value()) {
@@ -336,7 +329,7 @@ void check_setting(Device &device, NullProgress &progress, Id const &id, Value v
 // the autos come last.
 class StartState {
 public:
-  StartState(Device &device, NullProgress &progress, std::vector<Id> const &ids) : device_(&device), progress_(&progress) {
+  StartState(Device &device, rfbench::device::SilentProgress &progress, std::vector<Id> const &ids) : device_(&device), progress_(&progress) {
     // A batched read fails whole on the first unknown id, and the LibreSDR lacks some of the rows.
     for(Id const &id : ids) {
       std::vector<Id> const one{id};
@@ -359,11 +352,11 @@ public:
 
 private:
   Device *device_;
-  NullProgress *progress_;
+  rfbench::device::SilentProgress *progress_;
   Values saved_;
 };
 
-void expect_trace_frame(Device &device, NullProgress &progress) {
+void expect_trace_frame(Device &device, rfbench::device::SilentProgress &progress) {
   CountingSink sink;
   sink.stop_after_trace();
   sink.deadline(std::chrono::steady_clock::now() + 10s);
@@ -425,7 +418,7 @@ protected:
 
   std::string serial;
   QuietHost host;
-  NullProgress progress;
+  rfbench::device::SilentProgress progress;
   SteadyClock clock;
   std::unique_ptr<Device> device;
   std::unique_ptr<DeviceRunner> runner;
@@ -1325,7 +1318,7 @@ protected:
   std::string uri;
   std::string open_error;
   QuietHost host;
-  NullProgress progress;
+  rfbench::device::SilentProgress progress;
   SteadyClock clock;
   std::unique_ptr<SoapyDriver> driver;
   std::unique_ptr<Device> device;

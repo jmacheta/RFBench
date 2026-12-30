@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "messages.hpp"
+#include "rfbench/device/helpers.hpp"
 #include "rfbench/device/json.hpp"
 #include "rfbench/host/hosted.hpp"
 #include "wire.hpp"
@@ -27,14 +28,6 @@ constexpr auto releasing_patience = release_patience + milliseconds{5000};
 constexpr milliseconds schema_patience{10000}; // schema() does no device I/O
 constexpr milliseconds discover_margin{500};
 constexpr auto no_limit = steady_clock::time_point::max();
-
-class Unwatched final : public device::Progress {
-public:
-  void report(double /*fraction*/, std::string_view /*note*/) override {}
-  void busy_until(steady_clock::time_point /*expected_end*/, std::string_view /*note*/) override {}
-  void not_busy() override {}
-  [[nodiscard]] device::StopReason stop_requested() const override { return device::StopReason::none; }
-};
 
 template <class T> T value_or_throw(device::Result<T> result) {
   if(!result.has_value()) {
@@ -67,9 +60,7 @@ public:
   // sessions its driver closed have ended.
   ~Process() {
     wire.reset();
-    for(auto waited = milliseconds{0}; waited < exit_grace && child.is_running(); waited += poll_step) {
-      std::this_thread::sleep_for(poll_step);
-    }
+    std::ignore = child.wait(exit_grace);
     child.stop(exit_grace);
   }
 
@@ -95,7 +86,8 @@ public:
     while(true) {
       auto const message = wire->receive(poll_step); // NOLINT(bugprone-unchecked-optional-access): end() alone resets it, and returns
       if(!message.has_value()) {
-        return std::unexpected(end("ended unexpectedly"));
+        std::string const how = child.wait(poll_step) ? ": " + child.how_it_ended() : std::string{};
+        return std::unexpected(end("ended unexpectedly" + how));
       }
       if(message->has_value()) {
         try {
@@ -210,7 +202,7 @@ public:
       return;
     }
     try {
-      Unwatched progress;
+      device::SilentProgress progress;
       std::ignore = process->call({{"call", "close"}}, progress, nullptr, steady_clock::now() + close_patience);
     } catch(...) { // NOLINT(bugprone-empty-catch): the close of a device must not throw
     }
@@ -218,7 +210,7 @@ public:
 
   // Throws when the host is gone; the runner makes a device_error of it.
   device::Schema schema() override {
-    Unwatched progress;
+    device::SilentProgress progress;
     auto const result = value_or_throw(process->call({{"call", "schema"}}, progress, nullptr, steady_clock::now() + schema_patience));
     auto decoded = value_or_throw(device::schema_from_json(result));
     process->set_types(decoded.parameters);
@@ -290,7 +282,7 @@ private:
 // A host that cannot be started or does not answer: the error is thrown, as by a driver.
 std::vector<device::Found> HostedDriver::discover(device::DiscoveryContext const &context) {
   auto const process = value_or_throw(Process::start(driver_name, module, program, nullptr));
-  Unwatched progress;
+  device::SilentProgress progress;
   auto const result = value_or_throw(process->call({{"call", "discover"}, {"context", context_to_json(context)}}, progress, nullptr,
                                                    std::max(context.deadline, steady_clock::now()) + discover_margin));
   return found_from_json(result);

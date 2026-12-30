@@ -19,6 +19,7 @@
 #include <nlohmann/json.hpp>
 
 #include "civetweb.h"
+#include "rfbench/device/helpers.hpp"
 #include "rfbench/device/json.hpp"
 #include "rfbench/device/runner.hpp"
 #include "rfbench/host/hosted.hpp"
@@ -111,14 +112,6 @@ public:
   std::filesystem::path data_directory() const override { return std::filesystem::temp_directory_path(); }
 };
 
-class NullProgress final : public device::Progress {
-public:
-  void report(double, std::string_view) override {}
-  void busy_until(Clock::time_point, std::string_view) override {}
-  void not_busy() override {}
-  device::StopReason stop_requested() const override { return device::StopReason::none; }
-};
-
 class Consumer final : public device::RunnerEvents {
 public:
   void schema(device::Schema, device::Values, std::uint64_t) override {}
@@ -160,7 +153,7 @@ std::shared_ptr<device::Frame const> runner_stage(Case const &one, Options const
     return nullptr;
   }
   auto host = std::make_unique<NullHost>();
-  NullProgress progress;
+  device::SilentProgress progress;
   auto opened = (*library)->driver().open(one.address, *host, progress);
   if(!opened.has_value()) {
     std::fprintf(stderr, "%s\n", opened.error().message.c_str());

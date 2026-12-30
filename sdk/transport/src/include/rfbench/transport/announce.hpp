@@ -26,6 +26,8 @@ struct Announcement {
   std::string name;           // its host name: 1 to max_announced_name printable ASCII characters without blanks
 };
 
+// The name of this machine as an announcement carries it: printable without blanks, cut at max_announced_name; "rfbench" when there is none.
+[[nodiscard]] std::string announced_name();
 [[nodiscard]] std::string discovery_query();
 [[nodiscard]] bool is_discovery_query(std::string_view packet);
 // The answer packet of an announcement whose fields are within their limits.

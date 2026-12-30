@@ -11,7 +11,6 @@
 // after winsock2.h, whose types it needs
 #include <iphlpapi.h>
 
-#include "rfbench/transport/announce.hpp"
 #include "rfbench/transport/udp_socket.hpp"
 #include "win32_io.hpp"
 
@@ -96,15 +95,7 @@ std::string format_ipv4(std::uint32_t address) {
 std::string host_name() {
   start_winsock();
   std::array<char, 256> text{};
-  std::string out;
-  if(gethostname(text.data(), static_cast<int>(text.size() - 1)) == 0) {
-    for(char const *at = text.data(); *at != '\0' && out.size() < max_announced_name; ++at) {
-      if(*at > ' ' && *at <= '~') {
-        out += *at;
-      }
-    }
-  }
-  return out.empty() ? "rfbench" : out;
+  return gethostname(text.data(), static_cast<int>(text.size() - 1)) == 0 ? std::string{text.data()} : std::string{};
 }
 
 struct UdpSocket::Impl {

@@ -24,6 +24,7 @@ gtest_discover_tests(rfbench_ut_host PROPERTIES TIMEOUT 60)
 
 add_executable(rfbench_conformance_host conformance.cpp)
 target_link_libraries(rfbench_conformance_host PRIVATE rfbench_host rfbench_conformance GTest::gtest_main)
+target_include_directories(rfbench_conformance_host PRIVATE ${PROJECT_SOURCE_DIR}/../../plugins/sim/tests) # the sim fixtures
 target_compile_definitions(
   rfbench_conformance_host PRIVATE RFBENCH_UT_HOST_PROGRAM="$<TARGET_FILE:rfb-plugin-host>" RFBENCH_UT_MODULE_SIM="$<TARGET_FILE:rfbench_plugin_sim>"
 )

@@ -34,6 +34,7 @@ if (RFBENCH_TESTS)
 
   add_executable(rfbench_conformance_remote tests/conformance.cpp)
   target_link_libraries(rfbench_conformance_remote PRIVATE rfbench_remote rfbench_server rfbench_conformance GTest::gtest_main)
+  target_include_directories(rfbench_conformance_remote PRIVATE ../sim/tests) # the sim fixtures
   target_compile_definitions(
     rfbench_conformance_remote PRIVATE RFBENCH_UT_MODULE_REMOTE="$<TARGET_FILE:rfbench_plugin_remote>"
                                        RFBENCH_UT_REMOTE_SERVER_PLUGINS="${server_plugins}"

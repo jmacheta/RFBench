@@ -4,25 +4,13 @@
 
 #include "rfbench/device/device.hpp"
 #include "rfbench/test_support/fuzz_reach.hpp"
+#include "rfbench/test_support/quiet_host.hpp"
 
 #include <chrono>
 #include <cstdint>
-#include <filesystem>
-#include <string>
 #include <string_view>
 
 namespace rfbench::test_support {
-
-/** A host that keeps no log and has no data directory. */
-class FuzzHost final : public device::Host {
-public:
-  void log(device::Level, std::string) override {}
-
-  /**
-   * @return a path that does not exist, so nothing is read from or written to the disk
-   */
-  [[nodiscard]] std::filesystem::path data_directory() const override { return "rfbench-fuzz-no-data-directory"; }
-};
 
 /**
  * The sink of one fuzzed call sequence: the device stops an acquire after its first frame (idle), and every call ends
