@@ -47,17 +47,9 @@ protected:
 
   /** The first monitor.status that satisfies `wanted`; null when none came. */
   Json status(std::function<bool(Json const &)> const &wanted, ClientId const &who) {
-    auto const end = std::chrono::steady_clock::now() + run_limit;
-    while(std::chrono::steady_clock::now() < end) {
-      auto const event = wait_event(*manager, who, "monitor.status", run_limit);
-      if(!event) {
-        break;
-      }
-      if(auto const &monitor = event->at("monitor"); !monitor.is_null() && wanted(monitor)) {
-        return monitor;
-      }
-    }
-    return {};
+    auto const fits = [&](Json const &params) { return !params.at("monitor").is_null() && wanted(params.at("monitor")); };
+    auto const params = until("monitor.status", fits, who);
+    return params.is_null() ? Json() : params.at("monitor");
   }
 
   Json status(std::function<bool(Json const &)> const &wanted) { return status(wanted, client); }

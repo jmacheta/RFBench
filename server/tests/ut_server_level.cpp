@@ -23,7 +23,8 @@
 
 #include "rfbench/device/json.hpp"
 #include "rfbench/server/device_manager.hpp"
-#include "rfbench/test_support/data_directory.hpp"
+
+#include "manager_test.hpp"
 
 namespace {
 
@@ -38,14 +39,11 @@ constexpr double cable_loss_db = 20; // of the simulated cable
 // With the gains at 10 dB each, on antenna a.
 double k_of(double freq_hz) { return -10 + (10 * std::log10(freq_hz / 1e8)); }
 
-class LevelTest : public ::testing::Test {
+class LevelTest : public server_test::ManagerTest {
 protected:
   void SetUp() override {
+    patience = limit;
     start();
-  }
-
-  void TearDown() override {
-    manager.reset();
   }
 
   void start() {
@@ -54,70 +52,10 @@ protected:
     client = hello();
   }
 
-  ClientId hello() {
-    ClientId const who = manager->connect();
-    call("hello", {{"protocol", 2}}, who);
-    return who;
-  }
+  std::string open(std::string const &address) { return ok("device.open", {{"address", address}}).value("device", std::string{}); }
 
-  // Events of the main client are kept, its frames too.
-  std::optional<json> next(ClientId const &who, std::chrono::milliseconds timeout) {
-    auto const outgoing = manager->queue(who)->pop(timeout);
-    if(!outgoing) {
-      return std::nullopt;
-    }
-    if(auto const *text = std::get_if<json>(&*outgoing); text != nullptr) {
-      if(who == client && text->contains("event")) {
-        events.push_back(*text);
-      }
-      return std::optional<json>{std::in_place, *text};
-    }
-    auto decoded = device::decode_frame(*std::get<rfbench::server::EncodedFrame>(*outgoing));
-    if(decoded.has_value() && who == client) {
-      frame = std::move(decoded->second);
-    }
-    return std::optional<json>{std::in_place, json::object()};
-  }
-
-  std::optional<json> wait(std::function<bool(json const &)> const &wanted, ClientId const &who) {
-    auto const end = std::chrono::steady_clock::now() + limit;
-    while(std::chrono::steady_clock::now() < end) {
-      if(auto const message = next(who, std::chrono::milliseconds(50)); message && wanted(*message)) {
-        return std::optional<json>{std::in_place, *message};
-      }
-    }
-    return std::nullopt;
-  }
-
-  json call(std::string const &method, json params, ClientId const &who) {
-    int const id = ++next_id;
-    manager->request(who, {{"id", id}, {"method", method}, {"params", std::move(params)}});
-    auto const answer = wait([id](json const &message) { return message.value("id", 0) == id; }, who);
-    EXPECT_TRUE(answer.has_value()) << method;
-    return answer.value_or(json::object());
-  }
-
-  json call(std::string const &method, json params = json::object()) { return call(method, std::move(params), client); }
-
-  json ok(std::string const &method, json params = json::object()) {
-    json const answer = call(method, std::move(params));
-    EXPECT_TRUE(answer.contains("result")) << method << " " << answer.dump();
-    return answer.value("result", json::object());
-  }
-
-  static std::string code_of(json const &answer) { return answer.contains("error") ? answer["error"].value("code", std::string{}) : std::string{}; }
-
-  std::string open(std::string const &address) {
-    std::string const id = ok("device.open", {{"address", address}}).value("device", std::string{});
-    return id;
-  }
-
+  using ManagerTest::write;
   void write(std::string const &id, json changes) { ok("device.write", {{"device", id}, {"changes", std::move(changes)}}); }
-
-  json value(std::string const &id, std::string const &parameter) {
-    json const result = ok("device.read", {{"device", id}, {"ids", json::array({parameter})}, {"refresh", true}});
-    return result.value("values", json::object()).value(parameter, json{});
-  }
 
   // The generator is left in its analyzer mode: the calibration switches it.
   void bench(std::string const &sdr_options = "cable=1") {
@@ -214,14 +152,8 @@ protected:
     write(sdr, json::array({json::array({"iq.center", freq_hz - 2.5e5})}));
   }
 
-  rfbench::test_support::DataDirectory data; // before the manager, which reads it
-  std::unique_ptr<DeviceManager> manager;
-  ClientId client;
-  std::vector<json> events;
-  std::optional<device::Frame> frame;
   std::string sdr;
   std::string generator;
-  int next_id = 0;
 };
 
 TEST_F(LevelTest, ACalibrationMeasuresKAndTheFramesReadTheGeneratorsLevel) {

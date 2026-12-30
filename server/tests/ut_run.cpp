@@ -92,17 +92,9 @@ protected:
 
   /** The first run.status whose run satisfies `wanted`; null when none came. */
   Json status(std::function<bool(Json const &)> const &wanted, ClientId const &who) {
-    auto const end = std::chrono::steady_clock::now() + run_limit;
-    while(std::chrono::steady_clock::now() < end) {
-      auto const event = wait_event(*manager, who, "run.status", run_limit);
-      if(!event) {
-        break;
-      }
-      if(auto const &run = event->at("run"); !run.is_null() && wanted(run)) {
-        return run;
-      }
-    }
-    return {};
+    auto const fits = [&](Json const &params) { return !params.at("run").is_null() && wanted(params.at("run")); };
+    auto const params = until("run.status", fits, who);
+    return params.is_null() ? Json() : params.at("run");
   }
 
   Json ended(ClientId const &who) {

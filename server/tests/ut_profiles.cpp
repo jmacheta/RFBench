@@ -67,17 +67,12 @@ protected:
   }
 
   Json ended() {
-    auto const end = std::chrono::steady_clock::now() + run_limit;
-    while(std::chrono::steady_clock::now() < end) {
-      auto const event = wait_event(*manager, client, "run.status", run_limit);
-      if(!event) {
-        break;
-      }
-      if(auto const &run = event->at("run"); !run.is_null() && run["state"] != "running" && run["state"] != "stopping") {
-        return run;
-      }
-    }
-    return {};
+    auto const fits = [](Json const &params) {
+      auto const &run = params.at("run");
+      return !run.is_null() && run["state"] != "running" && run["state"] != "stopping";
+    };
+    auto const params = until("run.status", fits, client);
+    return params.is_null() ? Json() : params.at("run");
   }
 
   // The inputs the profile describes: their defaults, then `given`.

@@ -29,10 +29,10 @@
 #include "rfbench/device/json.hpp"
 #include "rfbench/server/device_manager.hpp"
 
-#include "rfbench/test_support/data_directory.hpp"
 #include "sim_internal.hpp"
 
 #include "calibration.hpp"
+#include "manager_test.hpp"
 #include "calibration_internal.hpp"
 
 namespace {
@@ -42,76 +42,23 @@ using rfbench::server::DeviceManager;
 namespace device = rfbench::device;
 using nlohmann::json;
 
-constexpr auto limit = std::chrono::seconds(30);
+using server_test::limit;
 
-class CalibrationTest : public ::testing::Test {
+class CalibrationTest : public server_test::ManagerTest {
 protected:
   void SetUp() override {
     manager = std::make_unique<DeviceManager>(std::vector<std::filesystem::path>{RFBENCH_UT_SERVER_PLUGINS}, std::vector<std::string>{"sim:ecal"});
     client = hello();
   }
 
-  void TearDown() override {
-    manager.reset();
-  }
-
-  ClientId hello() {
-    ClientId const who = manager->connect();
-    call("hello", {{"protocol", 2}}, who);
-    return who;
-  }
-
-  // Every message of a client goes through here, so that no event is lost between two waits.
-  std::optional<json> next(ClientId const &who, std::chrono::milliseconds timeout) {
-    auto const outgoing = manager->queue(who)->pop(timeout);
-    if(!outgoing) {
-      return std::nullopt;
+  void heard(ClientId const &who, json const &text) override {
+    if(who == client && text.value("event", std::string{}) == "calibration.manual") {
+      sessions.push_back(text["params"]);
     }
-    if(auto const *text = std::get_if<json>(&*outgoing); text != nullptr) {
-      if(who == client && text->value("event", std::string{}) == "calibration.manual") {
-        sessions.push_back((*text)["params"]);
-      }
-      return std::optional<json>{std::in_place, *text};
-    }
-    auto decoded = device::decode_frame(*std::get<rfbench::server::EncodedFrame>(*outgoing));
-    if(decoded.has_value() && who == client) {
-      frame = std::move(decoded->second);
-    }
-    return std::optional<json>{std::in_place, json::object()};
   }
+  using ManagerTest::heard;
 
-  std::optional<json> wait(std::function<bool(json const &)> const &wanted, ClientId const &who) {
-    auto const end = std::chrono::steady_clock::now() + limit;
-    while(std::chrono::steady_clock::now() < end) {
-      if(auto const message = next(who, std::chrono::milliseconds(50)); message && wanted(*message)) {
-        return std::optional<json>{std::in_place, *message};
-      }
-    }
-    return std::nullopt;
-  }
-
-  json call(std::string const &method, json params, ClientId const &who) {
-    int const id = ++next_id;
-    manager->request(who, {{"id", id}, {"method", method}, {"params", std::move(params)}});
-    auto const answer = wait([id](json const &message) { return message.value("id", 0) == id; }, who);
-    EXPECT_TRUE(answer.has_value()) << method;
-    return answer.value_or(json::object());
-  }
-
-  json call(std::string const &method, json params = json::object()) { return call(method, std::move(params), client); }
-
-  json ok(std::string const &method, json params = json::object()) {
-    json const answer = call(method, std::move(params));
-    EXPECT_TRUE(answer.contains("result")) << method << " " << answer.dump();
-    return answer.value("result", json::object());
-  }
-
-  static std::string code_of(json const &answer) { return answer.contains("error") ? answer["error"].value("code", std::string{}) : std::string{}; }
-
-  std::string open(std::string const &address) {
-    std::string const id = ok("device.open", {{"address", address}}).value("device", std::string{});
-    return id;
-  }
+  std::string open(std::string const &address) { return ok("device.open", {{"address", address}}).value("device", std::string{}); }
 
   // A manager that is given the VNA's address knows its serial, which a saved calibration needs.
   void configure(std::string const &address) {
@@ -129,6 +76,7 @@ protected:
 
   json values(std::string const &device_id) { return ok("device.read", {{"device", device_id}, {"refresh", true}}).value("values", json::object()); }
 
+  using ManagerTest::write;
   void write(std::string const &device_id, std::string const &id, json value) {
     ok("device.write", {{"device", device_id}, {"changes", json::array({json::array({id, std::move(value)})})}});
   }
@@ -216,17 +164,12 @@ protected:
     }
   }
 
-  rfbench::test_support::DataDirectory data; // before the manager, which reads it
-  std::unique_ptr<DeviceManager> manager;
-  ClientId client;
   std::string vna;
   std::string ecal;
-  std::optional<device::Frame> frame;
   std::vector<std::string> notes;
   double last_fraction = 0;   // of the operation's progress
   std::vector<json> sessions; // the client's calibration.manual events, not yet looked at
   std::chrono::seconds vna_clock_offset{0};
-  int next_id = 0;
 };
 
 TEST_F(CalibrationTest, DetectionFindsSwappedPortsAndRestoresBothDevices) {

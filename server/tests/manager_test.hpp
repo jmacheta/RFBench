@@ -18,6 +18,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "rfbench/device/json.hpp"
 #include "rfbench/server/device_manager.hpp"
 #include "rfbench/test_support/data_directory.hpp"
 
@@ -134,6 +135,7 @@ inline std::optional<nlohmann::json> wait_frame_header(DeviceManager &manager, C
   return std::nullopt;
 }
 
+// The client of the server tests. Every message read through next() is kept: the events of `client` and its last frame.
 class ManagerTest : public ::testing::Test {
 protected:
   void TearDown() override { manager.reset(); }
@@ -142,35 +144,112 @@ protected:
     return nlohmann::json{{"id", id}, {"method", method}, {"params", std::move(params)}};
   }
 
-  ClientId hello() {
-    ClientId const client = manager->connect();
+  virtual void heard(ClientId const &who, nlohmann::json const &text) {
+    if(who == client && text.contains("event")) {
+      events.push_back(text);
+    }
+  }
+
+  virtual void heard(ClientId const &who, [[maybe_unused]] std::string const &from, device::Frame decoded) {
+    if(who == client) {
+      frame = std::move(decoded);
+    }
+  }
+
+  // The next text message of a client, an empty object for a frame.
+  std::optional<nlohmann::json> next(ClientId const &who, std::chrono::milliseconds timeout) {
+    auto const message = next_message(*manager, who, timeout);
+    if(!message) {
+      return std::nullopt;
+    }
+    if(message->frame == nullptr) {
+      heard(who, message->text);
+      return std::optional<nlohmann::json>{std::in_place, message->text};
+    }
+    auto decoded = device::decode_frame(*message->frame);
+    EXPECT_TRUE(decoded.has_value());
+    if(decoded.has_value()) {
+      heard(who, decoded->first, std::move(decoded->second));
+    }
+    return std::optional<nlohmann::json>{std::in_place, nlohmann::json::object()};
+  }
+
+  std::optional<nlohmann::json> wait(std::function<bool(nlohmann::json const &)> const &wanted, ClientId const &who) {
+    auto const end = std::chrono::steady_clock::now() + patience;
+    while(std::chrono::steady_clock::now() < end) {
+      if(auto const message = next(who, std::chrono::milliseconds(50)); message && wanted(*message)) {
+        return std::optional<nlohmann::json>{std::in_place, *message};
+      }
+    }
+    return std::nullopt;
+  }
+
+  // The params of the first such event; null when none came.
+  nlohmann::json until(std::string_view event, std::function<bool(nlohmann::json const &)> const &wanted, ClientId const &who) {
+    auto const found = wait(
+        [&](nlohmann::json const &message) { return message.value("event", std::string{}) == event && wanted(message.at("params")); }, who);
+    return found.has_value() ? found->at("params") : nlohmann::json();
+  }
+
+  // The whole answer.
+  virtual nlohmann::json call(std::string const &method, nlohmann::json params, ClientId const &who) {
     int const id = ++next_id;
-    manager->request(client, request(id, "hello", {{"protocol", 2}}));
-    EXPECT_TRUE(wait_answer(*manager, client, id).has_value());
-    return client;
+    manager->request(who, request(id, method, std::move(params)));
+    auto const answer = wait([id](nlohmann::json const &message) { return message.value("id", nlohmann::json()) == id; }, who);
+    EXPECT_TRUE(answer.has_value()) << method;
+    return answer.value_or(nlohmann::json::object());
+  }
+
+  nlohmann::json call(std::string const &method, nlohmann::json params = nlohmann::json::object()) {
+    return call(method, std::move(params), client);
+  }
+
+  // The result; fails the test on an error.
+  nlohmann::json ok(std::string const &method, nlohmann::json params = nlohmann::json::object()) {
+    nlohmann::json const answer = call(method, std::move(params));
+    EXPECT_TRUE(answer.contains("result")) << method << " " << answer.dump();
+    return answer.value("result", nlohmann::json::object());
+  }
+
+  static std::string code_of(nlohmann::json const &answer) {
+    return answer.contains("error") ? answer["error"].value("code", std::string{}) : std::string{};
+  }
+
+  void write(std::string const &device_id, std::vector<std::pair<std::string, nlohmann::json>> const &changes) {
+    nlohmann::json list = nlohmann::json::array();
+    for(auto const &[id, value] : changes) {
+      list.push_back(nlohmann::json::array({id, value}));
+    }
+    ok("device.write", {{"device", device_id}, {"changes", std::move(list)}});
+  }
+
+  // Read from the device.
+  nlohmann::json value(std::string const &device_id, std::string const &parameter) {
+    auto const result = ok("device.read", {{"device", device_id}, {"ids", nlohmann::json::array({parameter})}, {"refresh", true}});
+    return result.value("values", nlohmann::json::object()).value(parameter, nlohmann::json{});
+  }
+
+  ClientId hello() {
+    ClientId const who = manager->connect();
+    ManagerTest::call("hello", {{"protocol", 2}}, who);
+    return who;
   }
 
   // The empty string when the open failed.
-  std::string open_device(ClientId const &client, std::string const &address) {
-    int const id = ++next_id;
-    manager->request(client, request(id, "device.open", {{"address", address}}));
-    auto const answer = wait_answer(*manager, client, id);
-    EXPECT_TRUE(answer.has_value());
-    if(!answer.has_value() || !answer->contains("result")) {
-      return {};
-    }
-    return (*answer)["result"].value("device", std::string{});
+  std::string open_device(ClientId const &who, std::string const &address) {
+    auto const answer = ManagerTest::call("device.open", {{"address", address}}, who);
+    return answer.contains("result") ? answer["result"].value("device", std::string{}) : std::string{};
   }
 
-  void watch(ClientId const &client, std::string const &device) {
-    int const id = ++next_id;
-    manager->request(client, request(id, "device.watch", {{"device", device}}));
-    EXPECT_TRUE(wait_answer(*manager, client, id).has_value());
-  }
+  void watch(ClientId const &who, std::string const &device_id) { ManagerTest::call("device.watch", {{"device", device_id}}, who); }
 
   rfbench::test_support::DataDirectory data; // before the manager, which reads it
   std::unique_ptr<DeviceManager> manager;
+  ClientId client;
+  std::vector<nlohmann::json> events;
+  std::optional<device::Frame> frame;
   int next_id = 0;
+  std::chrono::seconds patience = limit; // of one wait
 };
 
 class Server : public ManagerTest {
@@ -193,23 +272,16 @@ protected:
     watch(client, device);
   }
 
-  nlohmann::json call(std::string const &method, nlohmann::json params, ClientId const &who) {
-    int const id = ++next_id;
+  using ManagerTest::call;
+  using ManagerTest::write;
+
+  nlohmann::json call(std::string const &method, nlohmann::json params, ClientId const &who) override {
     params["device"] = device;
-    manager->request(who, request(id, method, std::move(params)));
-    return wait_answer(*manager, who, id).value_or(nlohmann::json::object());
+    return ManagerTest::call(method, std::move(params), who);
   }
 
-  void write(std::vector<std::pair<std::string, nlohmann::json>> const &values) {
-    nlohmann::json changes = nlohmann::json::array();
-    for(auto const &[id, value] : values) {
-      changes.push_back(nlohmann::json::array({id, value}));
-    }
-    auto const answer = call("device.write", {{"changes", std::move(changes)}}, client);
-    ASSERT_TRUE(answer.contains("result")) << answer.dump();
-  }
+  void write(std::vector<std::pair<std::string, nlohmann::json>> const &changes) { write(device, changes); }
 
-  ClientId client;
   std::string address;
   std::string device;
 };

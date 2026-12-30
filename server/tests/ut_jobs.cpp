@@ -116,12 +116,6 @@ protected:
                                                            std::vector<std::string>{"sim:ecal"});
   }
 
-  json call(std::string const &method, json params) {
-    int const id = ++next_id;
-    manager->request(client, request(id, method, std::move(params)));
-    return wait_answer(*manager, client, id).value_or(json::object());
-  }
-
   // Refused as unsupported or not; an operation it started is ended.
   bool accepted(std::string const &method, json params) {
     auto const answer = call(method, std::move(params));
@@ -156,7 +150,6 @@ protected:
 
   std::string params_device;
   std::string last; // the answer to the last request of a job
-  server_test::ClientId client;
 };
 
 TEST_F(JobRequests, AJobIsOfferedExactlyWhenItsRequestIsNotUnsupported) {

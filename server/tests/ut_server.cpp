@@ -1592,12 +1592,10 @@ TEST_F(Server, TransducerFilesImportAndExportAndAStoredCorrectedTraceLoadsBack) 
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
   watch(client, device);
-  int id = 200;
   auto const ask = [&](std::string const &method, nlohmann::json params) {
     params["device"] = device;
     params["stream"] = "spectrum";
-    manager->request(client, request(++id, method, std::move(params)));
-    return wait_answer(*manager, client, id).value_or(nlohmann::json::object());
+    return this->call(method, std::move(params), client);
   };
   auto const imported = ask("measure.transducer.import", {{"file", limit_file("# kind=antenna name=Horn 1\nf,db\n1,10\n1e10,10\n")}});
   ASSERT_TRUE(imported.contains("result")) << imported.dump();
@@ -1629,12 +1627,10 @@ TEST_F(Server, AChainOfDisabledFactorsIsKeptForExportAndImport) {
   watch(client, device);
   auto off = loss_params();
   off["enabled"] = false;
-  int id = 400;
   auto const ask = [&](std::string const &method, nlohmann::json params) {
     params["device"] = device;
     params["stream"] = "spectrum";
-    manager->request(client, request(++id, method, std::move(params)));
-    return wait_answer(*manager, client, id).value_or(nlohmann::json::object());
+    return this->call(method, std::move(params), client);
   };
   ASSERT_TRUE(ask("measure.set", {{"transducers", nlohmann::json::array({off})}}).contains("result"));
   auto const exported = ask("measure.transducer.export", {{"name", "cable"}});
@@ -1706,12 +1702,10 @@ TEST_F(Server, ThePortExtensionAndFixturesCorrectAnSParameterStreamAndTheHeaderS
                            {{"device", device}, {"changes", nlohmann::json::array({nlohmann::json::array({"s_parameters.select", "full"})})}}));
   ASSERT_TRUE(wait_answer(*manager, client, 698).has_value());
   ASSERT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &head) { return head["channels"].size() == 4; }).has_value());
-  int id = 700;
   auto const ask = [&](std::string const &method, nlohmann::json params) {
     params["device"] = device;
     params["stream"] = "s_parameters";
-    manager->request(client, request(++id, method, params));
-    return wait_answer(*manager, client, id).value_or(nlohmann::json::object());
+    return this->call(method, std::move(params), client);
   };
   // The sim's DUT is no open.
   auto const fit = ask("measure.extension.auto", {{"port", 1}});
@@ -2301,8 +2295,7 @@ TEST_F(Server, MeasureStoreFromATraceRecordsItsMode) {
   auto const third = [&](std::string const &method, nlohmann::json const &extra) {
     nlohmann::json params{{"device", device}, {"stream", "spectrum"}, {"trace", 2}, {"memory", 3}};
     params.update(extra);
-    manager->request(client, request(++id, method, params));
-    return wait_answer(*manager, client, id).value_or(nlohmann::json::object());
+    return this->call(method, std::move(params), client);
   };
   EXPECT_EQ(third("measure.save", nlohmann::json::object())["error"]["message"], "trace 2 has no memory 3");
   EXPECT_EQ(third("measure.load", {{"file", (*stored)["result"]["file"]}})["result"]["file"], (*stored)["result"]["file"]);
@@ -3420,14 +3413,12 @@ TEST_F(Server, AnExportedLimitLineAndRippleTableImportAsTheyWere) {
   std::string const device = open_device(client, "sim:analyzer");
   ASSERT_FALSE(device.empty());
   watch(client, device);
-  int id = 400;
   auto const call = [&](std::string const &method, nlohmann::json params) {
     params["device"] = device;
     params["stream"] = "spectrum";
-    manager->request(client, request(++id, method, std::move(params)));
-    auto const answer = wait_answer(*manager, client, id);
-    EXPECT_TRUE(answer.has_value() && answer->contains("result")) << method << (answer ? answer->dump() : "");
-    return answer.has_value() && answer->contains("result") ? (*answer)["result"] : nlohmann::json{};
+    auto const answer = this->call(method, std::move(params), client);
+    EXPECT_TRUE(answer.contains("result")) << method << answer.dump();
+    return answer.value("result", nlohmann::json{});
   };
   auto const line = nlohmann::json::parse(
       R"({"id":"mask","name":"the mask","kind":"lower","interp":"log","unit":"dB","channel":"trace[1]","trace_no":2,
@@ -3531,9 +3522,7 @@ protected:
 TEST_F(EvTest, APresetRunsTheDevicesOwnAndThenSetsTheDefaultsItLeaves) {
   ClientId const client = hello();
   auto const ask = [&](std::string const &method, nlohmann::json params) {
-    int const id = ++next_id;
-    manager->request(client, request(id, method, std::move(params)));
-    return wait_answer(*manager, client, id).value_or(nlohmann::json::object());
+    return this->call(method, std::move(params), client);
   };
   std::string const device = open_device(client, "evtest:signals");
   watch(client, device);
@@ -3549,10 +3538,8 @@ TEST_F(EvTest, APresetRunsTheDevicesOwnAndThenSetsTheDefaultsItLeaves) {
 class Autoset : public EvTest {
 protected:
   nlohmann::json ask(std::string const &method, nlohmann::json params = nlohmann::json::object()) {
-    int const id = ++next_id;
     params["device"] = device;
-    manager->request(client, request(id, method, std::move(params)));
-    return wait_answer(*manager, client, id).value_or(nlohmann::json::object());
+    return call(method, std::move(params));
   }
 
   nlohmann::json values() { return ask("device.read", {{"ids", nlohmann::json::array()}, {"refresh", true}})["result"]["values"]; }
@@ -3567,7 +3554,6 @@ protected:
     return wait_event(*manager, client, "operation.done").value_or(nlohmann::json::object())["result"];
   }
 
-  ClientId client;
   std::string device;
   nlohmann::json before;
 };
@@ -4221,13 +4207,10 @@ std::vector<float> frame_levels(std::string const &frame) {
 }
 
 // The tone at 100.1 MHz, 0 dBFS, over a center of 100 MHz.
-class IqServer : public Server {
+class IqServer : public SimAnalyzer {
 protected:
-  ClientId client;
-  std::string device;
-
   void SetUp() override {
-    Server::SetUp();
+    SimAnalyzer::SetUp();
     client = hello();
     device = open_device(client, "sim:analyzer?speed=1000");
     ASSERT_TRUE(ask(client, "device.write",
@@ -4236,11 +4219,7 @@ protected:
   }
 
   nlohmann::json ask(ClientId const &who, std::string const &method, nlohmann::json params) {
-    params["device"] = device;
-    int const id = ++next_id;
-    manager->request(who, request(id, method, std::move(params)));
-    auto const answer = wait_answer(*manager, who, id);
-    return answer.value_or(nlohmann::json{});
+    return call(method, std::move(params), who);
   }
 
   void watch_spectrum(ClientId const &who) { ASSERT_TRUE(ask(who, "device.watch", {{"streams", {{"rx.spectrum", "latest"}}}}).contains("result")); }
@@ -4421,12 +4400,10 @@ TEST_F(Server, MeasureSetTakesTheValuesAtItsLimitsAndKeepsWhatAMarkerAndAFixture
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
   watch(client, device);
-  int id = 900;
   auto const ask = [&](std::string const &method, nlohmann::json params) {
     params["device"] = device;
     params["stream"] = "spectrum";
-    manager->request(client, request(++id, method, params));
-    return wait_answer(*manager, client, id).value_or(nlohmann::json::object());
+    return this->call(method, std::move(params), client);
   };
   std::vector<nlohmann::json> const accepted{
       {{"measurement", {{"id", "harmonics"}, {"fields", {{"count", 2}}}}}},
@@ -4491,7 +4468,7 @@ TEST(BlockQueue, PastItsBoundTheWaitingBlocksAreDroppedAndTheNextPopSaysSo) {
 }
 
 // One row per measurement, from measure.set to the frame header; the values are what the sim generates.
-class SimMeasurements : public Server {
+class SimMeasurements : public SimAnalyzer {
 protected:
   void open(std::string const &address) {
     client = hello();
@@ -4500,24 +4477,8 @@ protected:
     watch(client, device);
   }
 
-  nlohmann::json call(std::string const &method, nlohmann::json params) {
-    int const id = ++next_id;
-    params["device"] = device;
-    manager->request(client, request(id, method, std::move(params)));
-    return wait_answer(*manager, client, id).value_or(nlohmann::json::object());
-  }
-
-  void write(std::vector<std::pair<std::string, nlohmann::json>> const &values) {
-    nlohmann::json changes = nlohmann::json::array();
-    for(auto const &[id, value] : values) {
-      changes.push_back(nlohmann::json::array({id, value}));
-    }
-    auto const answer = call("device.write", {{"changes", std::move(changes)}});
-    ASSERT_TRUE(answer.contains("result")) << answer.dump();
-  }
-
   double number(std::string const &id) {
-    return call("device.read", {{"ids", {id}}, {"refresh", true}})["result"]["values"].value(id, std::numeric_limits<double>::quiet_NaN());
+    return call("device.read", {{"ids", {id}}, {"refresh", true}}, client)["result"]["values"].value(id, std::numeric_limits<double>::quiet_NaN());
   }
 
   /** The `measure.measurement` of an average of ten sweeps. */
@@ -4541,8 +4502,6 @@ protected:
 
   static double at(nlohmann::json const &object, std::string const &key) { return object.value(key, std::numeric_limits<double>::quiet_NaN()); }
 
-  ClientId client;
-  std::string device;
   std::set<std::string> seen;
 };
 
