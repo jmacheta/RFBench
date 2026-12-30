@@ -9,9 +9,9 @@
 
 #include <gtest/gtest.h>
 
+#include "esr_parse.hpp"
 #include "fake_esr.hpp"
 #include "rfbench/device/helpers.hpp"
-#include "esr_parse.hpp"
 #include "rfbench/plugins/esr/esr_device.hpp"
 
 namespace {

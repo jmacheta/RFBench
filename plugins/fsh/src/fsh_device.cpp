@@ -22,7 +22,6 @@ namespace {
 constexpr std::uint16_t usb_vendor_id = 0x0aad;
 constexpr std::string_view usb_host = "172.16.10.10";
 
-
 } // namespace
 
 Result<std::unique_ptr<Device>> FshDevice::open_device(std::unique_ptr<transport::Stream> stream, Host &host, Progress &progress,

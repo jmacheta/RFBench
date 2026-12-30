@@ -4,8 +4,6 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <ranges>
-#include <vector>
 #include <deque>
 #include <filesystem>
 #include <format>
@@ -14,9 +12,11 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <thread>
+#include <vector>
 
 #include "rfbench/transport/stream.hpp"
 
@@ -42,8 +42,9 @@ inline char const *const status_poll_text = status_poll_line.c_str();
 inline constexpr char const *nan_settings_query_text =
     "FREQ:CENT?;:FREQ:SPAN?;:BAND?;:SWE:TIME?;:SWE:TIME:AUTO?;:SWE:COUN?;:DISP:TRAC:MODE?;:MEAS:FUNC:SEL?;:SOUR:TG:POW?;:CAL:MODE?;:INIT:CONT?\n";
 // The two flags and the eleven settings fields.
-inline constexpr char const *nan_status_poll_text = "STAT:QUES?;:STAT:QUES:POW?;:FREQ:CENT?;:FREQ:SPAN?;:BAND?;:SWE:TIME?;:SWE:TIME:AUTO?;:SWE:COUN?;:DISP:"
-                                             "TRAC:MODE?;:MEAS:FUNC:SEL?;:SOUR:TG:POW?;:CAL:MODE?;:INIT:CONT?\n";
+inline constexpr char const *nan_status_poll_text =
+    "STAT:QUES?;:STAT:QUES:POW?;:FREQ:CENT?;:FREQ:SPAN?;:BAND?;:SWE:TIME?;:SWE:TIME:AUTO?;:SWE:COUN?;:DISP:"
+    "TRAC:MODE?;:MEAS:FUNC:SEL?;:SOUR:TG:POW?;:CAL:MODE?;:INIT:CONT?\n";
 
 // `"key":"…"`, its JSON escapes undone.
 inline std::string recorded_field(std::string const &line, std::string const &key) {
@@ -90,7 +91,7 @@ struct FakeState {
   std::string mode = "SAN";
   std::map<std::string, std::string> answers; // by command, with the newline
   bool real32 = false;
-  bool continuous = true; // INIT:CONT; a continuous sweep never ends, so *ESR? stays 0
+  bool continuous = true;                // INIT:CONT; a continuous sweep never ends, so *ESR? stays 0
   std::deque<std::string> trace1_script; // what TRAC:DATA? TRACE1 gives before the default reply, with newlines
   std::string tg_auto = "1";             // what SOUR:TG:AUTO? answers: the generator tracks
   bool tg_auto_no_reply = false;         // SOUR:TG:AUTO? goes unanswered, as the spectrum mode leaves it
@@ -126,12 +127,21 @@ inline std::string as_held(std::string const &name, std::string const &value) {
   static std::map<std::string, std::vector<double>> const steps{
       {"BAND", {1, 3, 10, 30, 100, 300, 1e3, 3e3, 10e3, 30e3, 100e3, 200e3, 300e3, 1e6, 3e6, 5e6}},
       {"BAND:VID", {1, 3, 10, 30, 100, 300, 1e3, 3e3, 10e3, 30e3, 100e3, 300e3, 1e6, 3e6}}};
-  static std::map<std::string, std::pair<double, double>> const limits{
-      {"DISP:TRAC:Y:RLEV:OFFS", {-200, 200}}, {"DISP:TRAC:Y", {1, 150}},   {"DISP:TRAC:Y:RPOS", {0, 10}}, {"INP:ATT", {0, 40}},
-      {"SWE:COUN", {1, 999}},                 {"SWE:TIME", {0, 1000}},     {"TRIG:LEV:VID", {0, 100}},    {"FREQ:CENT:STEP", {1, 20e9}},
-      {"FREQ:OFFS", {-100e9, 100e9}},         {"SOUR:TG:POW", {-40, 0}},
-      {"FREQ:CENT", {9e3, 20e9}},             {"FREQ:SPAN", {0, 20e9}},      {"FREQ:STAR", {0, 20e9}},      {"FREQ:STOP", {0, 20e9}},
-      {"INP:IMP", {50, 75}}};
+  static std::map<std::string, std::pair<double, double>> const limits{{"DISP:TRAC:Y:RLEV:OFFS", {-200, 200}},
+                                                                       {"DISP:TRAC:Y", {1, 150}},
+                                                                       {"DISP:TRAC:Y:RPOS", {0, 10}},
+                                                                       {"INP:ATT", {0, 40}},
+                                                                       {"SWE:COUN", {1, 999}},
+                                                                       {"SWE:TIME", {0, 1000}},
+                                                                       {"TRIG:LEV:VID", {0, 100}},
+                                                                       {"FREQ:CENT:STEP", {1, 20e9}},
+                                                                       {"FREQ:OFFS", {-100e9, 100e9}},
+                                                                       {"SOUR:TG:POW", {-40, 0}},
+                                                                       {"FREQ:CENT", {9e3, 20e9}},
+                                                                       {"FREQ:SPAN", {0, 20e9}},
+                                                                       {"FREQ:STAR", {0, 20e9}},
+                                                                       {"FREQ:STOP", {0, 20e9}},
+                                                                       {"INP:IMP", {50, 75}}};
   if(auto const found = limits.find(name); found != limits.end()) {
     return std::to_string(std::clamp(std::stod(value), found->second.first, found->second.second));
   }

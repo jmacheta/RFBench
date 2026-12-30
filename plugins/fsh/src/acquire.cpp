@@ -437,7 +437,8 @@ Result<void> FshDevice::process_reply(Sink &sink) {
   reply.reset();
   auto const kind = std::exchange(awaiting, Await::none);
   Pending &measurement = *pending;
-  bool const nan = measurement.mode == Mode::network; // the measurement's mode, not the live copy: a sync during the measurement keeps its frames of the mode that ran
+  bool const nan = measurement.mode ==
+                   Mode::network; // the measurement's mode, not the live copy: a sync during the measurement keeps its frames of the mode that ran
   if(kind == Await::esr) {
     return process_esr_reply(measurement, reply_text);
   }

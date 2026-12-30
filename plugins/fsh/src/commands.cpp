@@ -20,8 +20,7 @@ namespace {
 constexpr double min_span_hz = 10; // the smallest span the FSH accepts
 
 // A command no accepted entry asked for is not sent.
-void add_command(std::vector<WriteCommand> &commands, WriteState const &state, WriteCommand command,
-                 std::initializer_list<char const *> ids) {
+void add_command(std::vector<WriteCommand> &commands, WriteState const &state, WriteCommand command, std::initializer_list<char const *> ids) {
   for(auto const *id : ids) {
     if(state.valid.contains(id)) {
       command.entries.push_back(state.valid.at(id));

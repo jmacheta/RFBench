@@ -29,9 +29,7 @@ TEST(FshState, AMarkerActionAfterContinuousOffStillEndsItsSweep) {
 }
 
 TEST(FshState, ASweepTimeOrCountOutOfReachIsADeviceError) {
-  auto const nan_reply = [](char const *time, char const *count) {
-    return std::format("1e9;1e8;1e4;{};1;{};WRIT;S12;-20;0;1", time, count);
-  };
+  auto const nan_reply = [](char const *time, char const *count) { return std::format("1e9;1e8;1e4;{};1;{};WRIT;S12;-20;0;1", time, count); };
   ASSERT_TRUE(parse_fsh_nan_settings(nan_reply("0.01", "1")).has_value());
   for(auto const &reply : {nan_reply("-1", "1"), nan_reply("1e300", "1"), nan_reply("0.01", "1e300"), nan_reply("0.01", "-1")}) {
     auto const parsed = parse_fsh_nan_settings(reply);

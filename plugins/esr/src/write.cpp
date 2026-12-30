@@ -81,7 +81,9 @@ Result<WriteReport> EsrDevice::write(Values const &changes, Progress &progress) 
       if(pending.has_value() && (find_parameter(now, id)->shapes_data || (receiving() && !ranges_in_use && id.starts_with("receiver.")))) {
         abort_measurement();
       }
-      auto const done = id == "mode" ? switch_mode(std::get<std::string>(value), progress).transform_error([](Error const &error) { return error.message; }) : apply(id, value);
+      auto const done = id == "mode"
+                            ? switch_mode(std::get<std::string>(value), progress).transform_error([](Error const &error) { return error.message; })
+                            : apply(id, value);
       if(!done.has_value()) {
         reason = done.error();
       }

@@ -15,11 +15,11 @@
 #include <utility>
 #include <vector>
 
+#include "esr_parse.hpp"
 #include "rfbench/device/device.hpp"
 #include "rfbench/device/helpers.hpp"
 #include "rfbench/device/scan_ranges.hpp"
 #include "rfbench/device/scpi_instrument.hpp"
-#include "esr_parse.hpp"
 #include "rfbench/plugins/esr/esr_device.hpp"
 #include "rfbench/transport/contract.hpp"
 #include "rfbench/transport/scpi.hpp"
@@ -132,8 +132,7 @@ private:
   device::Result<void> read_line(bool conditional);
   device::Result<void> read_levels();
   device::Result<void> probe_range_columns();
-  device::Result<device::ScanRange> read_range(int number)
-      RFBENCH_PRE(number >= 1 && std::cmp_less_equal(number, max_ranges));
+  device::Result<device::ScanRange> read_range(int number) RFBENCH_PRE(number >= 1 && std::cmp_less_equal(number, max_ranges));
   device::Result<device::ScanRange> range_of_receiver();
   device::Result<void> read_ranges();
   device::Result<void> read_lists();

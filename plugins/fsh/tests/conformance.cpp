@@ -3,11 +3,11 @@
 #include <string>
 #include <vector>
 
+#include "fake_fsh.hpp"
 #include "rfbench/conformance/suite.hpp"
 #include "rfbench/device/device.hpp"
 #include "rfbench/plugins/fsh/fsh_device.hpp"
 #include "rfbench/transport/stream.hpp"
-#include "fake_fsh.hpp"
 #include "spy.hpp"
 
 namespace {
@@ -16,10 +16,10 @@ using rfbench::conformance::Check;
 using rfbench::conformance::Fixture;
 using rfbench::device::Value;
 using rfbench::fsh_spy::SpyLog;
+using rfbench::fsh_spy::SpyStream;
 using rfbench::fsh_test::fake_state;
 using rfbench::fsh_test::FakeFsh;
 using rfbench::fsh_test::keep_settings;
-using rfbench::fsh_spy::SpyStream;
 using rfbench::plugins::fsh::FshOptions;
 using rfbench::plugins::fsh::open_fsh;
 using namespace std::chrono_literals;

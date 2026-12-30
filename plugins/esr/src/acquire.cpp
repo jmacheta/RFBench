@@ -330,7 +330,7 @@ Result<void> EsrDevice::read_level_frame(Sink &sink) {
     return std::unexpected(readings.error());
   }
   if(!readings.has_value() || std::ssize(*readings) != active) {
-    readings_refused = true; // until a setting changes
+    readings_refused = true;         // until a setting changes
     look_due = readings.has_value(); // another count: a detector may have been switched at the panel
     host.log(Level::warning,
              "esr: no readings of the receiver: " + (readings.has_value() ? std::format("{} levels", readings->size()) : readings.error().message));

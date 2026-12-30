@@ -58,7 +58,7 @@ public:
   std::vector<double> peak_list; // Hz
   std::vector<double> final_list;
   bool answers_x = true;
-  std::string block_header; // instead of that of a trace
+  std::string block_header;         // instead of that of a trace
   int silent_reads = 0;             // before the next reply comes
   std::string questionable = "256"; // uncalibrated
   std::string power_status = "4";   // IF overload

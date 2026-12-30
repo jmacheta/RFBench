@@ -76,8 +76,7 @@ Parameter real_parameter(std::string_view id, std::string_view label, std::strin
   return param(id, label, Type::real, std::move(unit), std::move(tag), shapes);
 }
 
-Parameter flag_parameter(std::string_view id, std::string_view label, std::string tag, bool shapes,
-                         std::string auto_of = {}) {
+Parameter flag_parameter(std::string_view id, std::string_view label, std::string tag, bool shapes, std::string auto_of = {}) {
   Parameter parameter = param(id, label, Type::boolean, "", std::move(tag), shapes);
   parameter.auto_of = std::move(auto_of);
   return parameter;
@@ -114,9 +113,7 @@ Parameter points_parameter() {
   return points;
 }
 
-Parameter continuous_parameter() {
-  return flag_parameter("continuous", "Continuous", "spectrum.continuous", false);
-}
+Parameter continuous_parameter() { return flag_parameter("continuous", "Continuous", "spectrum.continuous", false); }
 
 // The SETUP key's readings.
 void add_state_parameters(std::vector<Parameter> &out) {
@@ -194,15 +191,12 @@ Schema FshDevice::analyzer_schema() const {
   out.push_back(mode_parameter());
 
   // In the order of the FREQ and SPAN menus.
-  out.push_back(
-      window_parameter("sweep.center", "Center", "spectrum.center", min_center_hz, max_frequency_hz));
-  auto center_step = real_parameter("sweep.center_step", "Center step",
-                                    "Hz", "", false);
+  out.push_back(window_parameter("sweep.center", "Center", "spectrum.center", min_center_hz, max_frequency_hz));
+  auto center_step = real_parameter("sweep.center_step", "Center step", "Hz", "", false);
   center_step.ranges = {Range{.min = 1, .max = max_frequency_hz, .step = 0}};
   center_step.group = "frequency";
   out.push_back(std::move(center_step));
-  auto freq_offset = real_parameter("freq.offset", "Frequency offset",
-                                    "Hz", "", true);
+  auto freq_offset = real_parameter("freq.offset", "Frequency offset", "Hz", "", true);
   freq_offset.ranges = {Range{.min = -max_frequency_offset_hz, .max = max_frequency_offset_hz, .step = 0}};
   freq_offset.group = "frequency";
   out.push_back(std::move(freq_offset));
@@ -237,28 +231,24 @@ Schema FshDevice::analyzer_schema() const {
                                   Choice{.id = "max_hold", .label = "Max hold", .tag_value = "max_hold"},
                                   Choice{.id = "min_hold", .label = "Min hold", .tag_value = "min_hold"},
                                   Choice{.id = "average", .label = "Average", .tag_value = "average"}}));
-  auto count = real_parameter("trace[1].average_count", "Sweep count", "",
-                              "spectrum.average_count", true);
+  auto count = real_parameter("trace[1].average_count", "Sweep count", "", "spectrum.average_count", true);
   count.type = Type::integer;
   count.ranges = {Range{.min = 1, .max = max_sweep_count, .step = 1}};
   count.applies_when = AppliesWhen{.id = "trace[1].mode", .values = {"max_hold", "min_hold", "average"}};
   out.push_back(std::move(count));
 
   // In the order of the AMPT menu; the transducers sit under that key.
-  auto level = real_parameter("ref_level", "Reference level",
-                              std::string{unit_label(settings.unit)}, "spectrum.ref_level", true);
+  auto level = real_parameter("ref_level", "Reference level", std::string{unit_label(settings.unit)}, "spectrum.ref_level", true);
   if(settings.unit != "DUVM" && settings.unit != "V_M" && settings.unit != "W_M2" && settings.unit != "DUAM") {
     // The field units have no range: their conversion to dBm depends on the factor the device holds.
     level.ranges = {
         Range{.min = from_dbm(ref_level_range_min_dbm, settings.unit), .max = from_dbm(ref_level_range_max_dbm, settings.unit), .step = 0}};
   }
   out.push_back(std::move(level));
-  auto display_range =
-      real_parameter("display.range", "Display range", "dB", "spectrum.display_range", false);
+  auto display_range = real_parameter("display.range", "Display range", "dB", "spectrum.display_range", false);
   display_range.ranges = {Range{.min = 1, .max = max_display_range_db, .step = 0}};
   out.push_back(std::move(display_range));
-  auto ref_position = real_parameter("display.ref_position", "Reference position",
-                                     "%", "", false);
+  auto ref_position = real_parameter("display.ref_position", "Reference position", "%", "", false);
   ref_position.ranges = {Range{.min = 0, .max = 10, .step = 0}};
   ref_position.group = "amplitude";
   out.push_back(std::move(ref_position));
@@ -271,8 +261,7 @@ Schema FshDevice::analyzer_schema() const {
   for(auto const name : unit_names()) { // the choices follow the axis unit, and with it the transducer state
     unit_choices.push_back(Choice{.id = std::string{name}, .label = std::string{unit_label(name)}, .tag_value = std::string{unit_label(name)}});
   }
-  out.push_back(choice_parameter("unit.power", "Unit",
-                                 "spectrum.level_unit", std::move(unit_choices)));
+  out.push_back(choice_parameter("unit.power", "Unit", "spectrum.level_unit", std::move(unit_choices)));
   auto offset = real_parameter("ref_level.offset", "Level offset", "dB", "", true);
   offset.ranges = {Range{.min = -max_level_offset_db, .max = max_level_offset_db, .step = 0}};
   offset.group = "amplitude";
@@ -280,11 +269,8 @@ Schema FshDevice::analyzer_schema() const {
   auto attenuation = real_parameter("attenuation", "Attenuation", "dB", "spectrum.attenuation", true);
   attenuation.ranges = {Range{.min = 0, .max = max_attenuation_db, .step = attenuation_step_db}};
   out.push_back(std::move(attenuation));
-  out.push_back(
-      flag_parameter("attenuation.auto", "Attenuation auto", "", true, "attenuation"));
-  auto max_input =
-      real_parameter("max_input_level", "Max input level",
-                     "dBm", "device.max_input_level", false);
+  out.push_back(flag_parameter("attenuation.auto", "Attenuation auto", "", true, "attenuation"));
+  auto max_input = real_parameter("max_input_level", "Max input level", "dBm", "device.max_input_level", false);
   max_input.access = Access::read;
   out.push_back(std::move(max_input));
   out.push_back(flag_parameter("preamp", "Preamp", "spectrum.preamp", true));
@@ -296,8 +282,7 @@ Schema FshDevice::analyzer_schema() const {
   for(std::size_t const slot : iota(std::size_t{0}, transducer_count)) {
     auto const number = std::to_string(slot + 1);
     auto const which = std::string{slot == 0 ? "Primary" : "Secondary"};
-    out.push_back(flag_parameter("correction.transducer[" + number + "].state", which + " on",
-                                 "correction.transducer", true));
+    out.push_back(flag_parameter("correction.transducer[" + number + "].state", which + " on", "correction.transducer", true));
     out.push_back(choice_parameter("correction.transducer[" + number + "].select", which + " factor", "correction.transducer", factor_choices(slot)));
     auto unit = real_parameter("correction.transducer[" + number + "].unit", which + " unit", "", "correction.transducer", true);
     unit.type = Type::text;
@@ -311,13 +296,12 @@ Schema FshDevice::analyzer_schema() const {
   out.push_back(flag_parameter("sweep_time.auto", "Sweep time auto", "", true, "sweep_time"));
   out.push_back(continuous_parameter());
 
-  out.push_back(choice_parameter(
-      "trigger.source", "Trigger source", "spectrum.trigger",
-      {Choice{.id = "free_run", .label = "Free run", .tag_value = "free_run"}, Choice{.id = "external", .label = "External", .tag_value = "external"},
-       Choice{.id = "internal", .label = "Internal", .tag_value = "vendor:internal"},
-       Choice{.id = "video", .label = "Video", .tag_value = "video"}}));
-  auto trigger_level = real_parameter("trigger.level", "Trigger level",
-                                      "%", "spectrum.trigger", true);
+  out.push_back(choice_parameter("trigger.source", "Trigger source", "spectrum.trigger",
+                                 {Choice{.id = "free_run", .label = "Free run", .tag_value = "free_run"},
+                                  Choice{.id = "external", .label = "External", .tag_value = "external"},
+                                  Choice{.id = "internal", .label = "Internal", .tag_value = "vendor:internal"},
+                                  Choice{.id = "video", .label = "Video", .tag_value = "video"}}));
+  auto trigger_level = real_parameter("trigger.level", "Trigger level", "%", "spectrum.trigger", true);
   trigger_level.ranges = {Range{.min = 0, .max = 100, .step = 0}};
   trigger_level.applies_when = AppliesWhen{.id = "trigger.source", .values = {"video"}};
   out.push_back(std::move(trigger_level));
@@ -337,18 +321,15 @@ Schema FshDevice::analyzer_schema() const {
   auto receiver = flag_parameter("gps.receiver", "GPS receiver", "", false);
   receiver.group = "position";
   out.push_back(std::move(receiver));
-  auto latitude =
-      real_parameter("position.latitude", "Latitude", "°", "device.position", false);
+  auto latitude = real_parameter("position.latitude", "Latitude", "°", "device.position", false);
   latitude.access = Access::read;
   latitude.ranges = {Range{.min = -max_latitude_deg, .max = max_latitude_deg, .step = 0}};
   out.push_back(std::move(latitude));
-  auto longitude = real_parameter("position.longitude", "Longitude", "°",
-                                  "device.position", false);
+  auto longitude = real_parameter("position.longitude", "Longitude", "°", "device.position", false);
   longitude.access = Access::read;
   longitude.ranges = {Range{.min = -max_longitude_deg, .max = max_longitude_deg, .step = 0}};
   out.push_back(std::move(longitude));
-  auto altitude = real_parameter("position.altitude", "Altitude", "m",
-                                 "device.position", false);
+  auto altitude = real_parameter("position.altitude", "Altitude", "m", "device.position", false);
   altitude.access = Access::read;
   out.push_back(std::move(altitude));
   auto fix = choice_parameter("position.fix", "Fix", "device.position",
@@ -361,13 +342,11 @@ Schema FshDevice::analyzer_schema() const {
   fix.access = Access::read;
   fix.shapes_data = false; // the choice helper marks it shaping; the position values are no shapes_data
   out.push_back(std::move(fix));
-  auto satellites = real_parameter("position.satellites", "Satellites", "",
-                                   "device.position", false);
+  auto satellites = real_parameter("position.satellites", "Satellites", "", "device.position", false);
   satellites.type = Type::integer;
   satellites.access = Access::read;
   out.push_back(std::move(satellites));
-  auto correction =
-      real_parameter("gps.correction", "Frequency correction", "", "", false);
+  auto correction = real_parameter("gps.correction", "Frequency correction", "", "", false);
   correction.access = Access::read;
   correction.group = "position";
   out.push_back(std::move(correction));
@@ -392,8 +371,7 @@ Schema FshDevice::analyzer_schema() const {
   noise.description = "Noise power density per Hz at a frequency.";
   noise.group = "markers";
   noise.arguments = {action_parameter("frequency", "Frequency", "Hz", Access::read_write)};
-  noise.results = {
-      action_parameter("noise", "Noise", "", Access::read)};
+  noise.results = {action_parameter("noise", "Noise", "", Access::read)};
   noise.long_running = true;
   noise.cancellable = true;
   schema.actions.push_back(std::move(noise));
@@ -403,13 +381,11 @@ Schema FshDevice::analyzer_schema() const {
   ndb.label = "N dB down";
   ndb.description = "The bandwidth N dB below the marker.";
   ndb.group = "markers";
-  ndb.arguments = {
-      action_parameter("frequency", "Frequency", "Hz", Access::read_write),
-      action_parameter("db", "Distance", "dB", Access::read_write)};
-  ndb.results = {
-      action_parameter("left_frequency", "Left frequency", "Hz", Access::read),
-      action_parameter("right_frequency", "Right frequency", "Hz", Access::read),
-      action_parameter("bandwidth", "Bandwidth", "Hz", Access::read)};
+  ndb.arguments = {action_parameter("frequency", "Frequency", "Hz", Access::read_write),
+                   action_parameter("db", "Distance", "dB", Access::read_write)};
+  ndb.results = {action_parameter("left_frequency", "Left frequency", "Hz", Access::read),
+                 action_parameter("right_frequency", "Right frequency", "Hz", Access::read),
+                 action_parameter("bandwidth", "Bandwidth", "Hz", Access::read)};
   ndb.long_running = true;
   ndb.cancellable = true;
   schema.actions.push_back(std::move(ndb));
@@ -446,9 +422,7 @@ Schema FshDevice::nan_schema() const {
   out.push_back(window_parameter("sweep.stop", "Stop", "spectrum.stop", nan_min_frequency_hz, high));
   out.push_back(points_parameter());
 
-  auto if_bandwidth =
-      real_parameter("if_bandwidth", "IF bandwidth", "Hz",
-                     "vna.if_bandwidth", true);
+  auto if_bandwidth = real_parameter("if_bandwidth", "IF bandwidth", "Hz", "vna.if_bandwidth", true);
   if_bandwidth.log_scale = true;
   if_bandwidth.ranges = {Range{.min = nan_min_if_bandwidth_hz, .max = nan_max_if_bandwidth_hz, .step = 0}};
   out.push_back(std::move(if_bandwidth));
@@ -457,14 +431,11 @@ Schema FshDevice::nan_schema() const {
       "s_parameters.select", "S-parameters", "vna.parameters",
       {Choice{.id = "transmission", .label = "S12", .tag_value = "s12"}, Choice{.id = "reflection", .label = "S22", .tag_value = "s22"}}));
 
-  auto level = real_parameter("generator.level", "Level", "dBm",
-                              "generator.level", true);
+  auto level = real_parameter("generator.level", "Level", "dBm", "generator.level", true);
   level.ranges = {Range{.min = nan_min_level_dbm, .max = nan_max_level_dbm, .step = 1}};
   out.push_back(std::move(level));
 
-  auto calibration =
-      real_parameter("calibration.active", "Calibration", "",
-                     "vna.calibration", true);
+  auto calibration = real_parameter("calibration.active", "Calibration", "", "vna.calibration", true);
   calibration.type = Type::text;
   calibration.access = Access::read;
   out.push_back(std::move(calibration));

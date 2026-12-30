@@ -22,9 +22,7 @@ using namespace rfbench::device;
 namespace {
 
 /** An empty or short reply is a trace register not filled yet, for about a second after INIT:CONT ON or a settings change. */
-bool nan_trace_complete(std::string_view reply) {
-  return !trim(reply).empty() && split(reply, ',').size() == static_cast<std::size_t>(trace_points);
-}
+bool nan_trace_complete(std::string_view reply) { return !trim(reply).empty() && split(reply, ',').size() == static_cast<std::size_t>(trace_points); }
 
 } // namespace
 

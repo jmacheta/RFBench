@@ -21,10 +21,10 @@
 #include <variant>
 #include <vector>
 
+#include "fsh_parse.hpp"
 #include "rfbench/device/device.hpp"
 #include "rfbench/device/helpers.hpp"
 #include "rfbench/device/text.hpp"
-#include "fsh_parse.hpp"
 #include "rfbench/plugins/fsh/fsh_device.hpp"
 #include "rfbench/transport/contract.hpp"
 #include "rfbench/transport/scpi.hpp"
@@ -202,7 +202,8 @@ inline device::Axis axis_of(Taken const &taken) {
   if(taken.span_hz == 0) {
     return device::Axis{.points = device::Grid{.start = 0, .stop = taken.sweep_time_s, .count = count}, .unit = "s"};
   }
-  return device::Axis{.points = device::Grid{.start = taken.center_hz - (taken.span_hz / 2), .stop = taken.center_hz + (taken.span_hz / 2), .count = count},
+  return device::Axis{.points =
+                          device::Grid{.start = taken.center_hz - (taken.span_hz / 2), .stop = taken.center_hz + (taken.span_hz / 2), .count = count},
                       .unit = "Hz"};
 }
 
