@@ -56,14 +56,16 @@ Result<Axis> axis_from_json(nlohmann::json const &json) {
     if(!stop.has_value()) {
       return std::unexpected(stop.error());
     }
-    auto const count = field_uint(json, "count");
-    if(!count.has_value()) {
-      return std::unexpected(count.error());
-    }
-    if(*count > std::numeric_limits<std::uint32_t>::max()) {
+    FieldReader fields{json};
+    std::uint64_t count = 0;
+    fields.read("count", count);
+    if(count > std::numeric_limits<std::uint32_t>::max()) {
       return std::unexpected(invalid("an axis count does not fit in 32 bits"));
     }
-    axis.points = Grid{.start = *start, .stop = *stop, .count = static_cast<std::uint32_t>(*count)};
+    axis.points = Grid{.start = *start, .stop = *stop, .count = static_cast<std::uint32_t>(count)};
+    if(auto const checked = fields.finish(true); !checked.has_value()) {
+      return std::unexpected(checked.error());
+    }
   } else if(json.contains("points")) {
     if(!json.at("points").is_array()) {
       return std::unexpected(invalid("an axis's points are a JSON array, found " + std::string(json.at("points").type_name())));
@@ -81,12 +83,9 @@ Result<Axis> axis_from_json(nlohmann::json const &json) {
   } else {
     return std::unexpected(invalid("a frame axis holds start/stop/count or points"));
   }
-  auto unit = field_string(json, "unit");
-  if(!unit.has_value()) {
-    return std::unexpected(unit.error());
-  }
-  axis.unit = std::move(*unit);
-  return axis;
+  FieldReader fields{json};
+  fields.read("unit", axis.unit);
+  return fields.finish(std::move(axis));
 }
 
 std::uint64_t axis_count(Axis const &axis) {
@@ -101,151 +100,67 @@ std::uint64_t axis_count(Axis const &axis) {
       axis.points);
 }
 
-Result<void> channels_from_header(nlohmann::json const &header, Frame &frame) {
-  auto const channels_member = required_field(header, "channels");
-  if(!channels_member.has_value()) {
-    return std::unexpected(channels_member.error());
+Result<Channel> channel_from_json(nlohmann::json const &json) {
+  if(!json.is_object()) {
+    return std::unexpected(invalid("a frame channel is a JSON object with id, unit and complex, found " + std::string(json.type_name())));
   }
-  if(!(*channels_member)->is_array()) {
-    return std::unexpected(invalid("a frame's channels are a JSON array, found " + std::string((*channels_member)->type_name())));
+  FieldReader fields{json};
+  Channel channel{.id = {}, .unit = {}, .data = std::vector<float>{}};
+  bool is_complex = false;
+  fields.read("id", channel.id);
+  fields.read("unit", channel.unit);
+  fields.read("complex", is_complex);
+  if(is_complex) {
+    channel.data = std::vector<std::complex<float>>{};
   }
-  for(auto const &channel : **channels_member) {
-    if(!channel.is_object()) {
-      return std::unexpected(invalid("a frame channel is a JSON object with id, unit and complex, found " + std::string(channel.type_name())));
-    }
-    auto id = field_string(channel, "id");
-    if(!id.has_value()) {
-      return std::unexpected(id.error());
-    }
-    auto unit = field_string(channel, "unit");
-    if(!unit.has_value()) {
-      return std::unexpected(unit.error());
-    }
-    auto const is_complex = field_bool(channel, "complex");
-    if(!is_complex.has_value()) {
-      return std::unexpected(is_complex.error());
-    }
-    Channel &added = frame.channels.emplace_back(Channel{.id = std::move(*id), .unit = std::move(*unit), .data = std::vector<float>{}});
-    if(*is_complex) {
-      added.data = std::vector<std::complex<float>>{};
-    }
-  }
-  return {};
+  return fields.finish(std::move(channel));
 }
 
 Result<void> frame_fields_from_header(nlohmann::json const &header, Frame &frame) {
-  auto stream = field_string(header, "stream");
-  if(!stream.has_value()) {
-    return std::unexpected(stream.error());
+  FieldReader fields{header};
+  fields.read("stream", frame.stream);
+  fields.read("sequence", frame.sequence);
+  fields.read("settings_sequence", frame.settings_sequence);
+  std::string time_start;
+  std::string time;
+  fields.read("time_start", time_start);
+  fields.read("time", time);
+  fields.take(parse_iso_utc(time_start), frame.time_start);
+  fields.take(parse_iso_utc(time), frame.time);
+  if(auto const *const axis = fields.required("x"); axis != nullptr) {
+    fields.take(axis_from_json(*axis), frame.x);
   }
-  auto const sequence = field_uint(header, "sequence");
-  if(!sequence.has_value()) {
-    return std::unexpected(sequence.error());
+  if(auto const *const axis = fields.required("y"); axis != nullptr && !axis->is_null()) {
+    fields.take(axis_from_json(*axis), frame.y);
   }
-  auto const settings_sequence = field_uint(header, "settings_sequence");
-  if(!settings_sequence.has_value()) {
-    return std::unexpected(settings_sequence.error());
+  if(auto const *const channels = fields.required("channels"); channels != nullptr && !channels->is_array()) {
+    return std::unexpected(invalid("a frame's channels are a JSON array, found " + std::string(channels->type_name())));
   }
-  auto const time_start_text = field_string(header, "time_start");
-  if(!time_start_text.has_value()) {
-    return std::unexpected(time_start_text.error());
+  fields.read_all("channels", frame.channels, channel_from_json);
+  if(auto const *const provenance = fields.required("provenance"); provenance != nullptr) {
+    fields.take(values_from_json(*provenance), frame.provenance);
   }
-  auto const time_text = field_string(header, "time");
-  if(!time_text.has_value()) {
-    return std::unexpected(time_text.error());
+  if(auto const *const info = fields.required("info"); info != nullptr) {
+    fields.take(values_from_json(*info), frame.info);
   }
-  auto const time_start = parse_iso_utc(*time_start_text);
-  if(!time_start.has_value()) {
-    return std::unexpected(time_start.error());
+  fields.read("complete", frame.complete);
+  if(fields.optional("swept") != nullptr) {
+    std::uint64_t swept = 0;
+    fields.read("swept", swept);
+    frame.swept = static_cast<std::uint32_t>(std::min(swept, axis_count(frame.x)));
   }
-  auto const time = parse_iso_utc(*time_text);
-  if(!time.has_value()) {
-    return std::unexpected(time.error());
+  fields.read("gap", frame.gap);
+  fields.read("uncalibrated", frame.uncalibrated);
+  fields.read("overload", frame.overload);
+  if(auto const *const sweeps = fields.required("device_sweep_count"); sweeps != nullptr && !sweeps->is_null()) {
+    std::uint64_t count = 0;
+    fields.read("device_sweep_count", count);
+    frame.device_sweep_count = count;
   }
-  auto const x_member = required_field(header, "x");
-  if(!x_member.has_value()) {
-    return std::unexpected(x_member.error());
+  auto const checked = fields.finish(true);
+  if(!checked.has_value()) {
+    return std::unexpected(checked.error());
   }
-  auto x_axis = axis_from_json(**x_member);
-  if(!x_axis.has_value()) {
-    return std::unexpected(x_axis.error());
-  }
-  frame.x = std::move(*x_axis);
-  auto const y_member = required_field(header, "y");
-  if(!y_member.has_value()) {
-    return std::unexpected(y_member.error());
-  }
-  if(!(*y_member)->is_null()) {
-    auto y_axis = axis_from_json(**y_member);
-    if(!y_axis.has_value()) {
-      return std::unexpected(y_axis.error());
-    }
-    frame.y = std::move(*y_axis);
-  }
-  if(auto const channels = channels_from_header(header, frame); !channels.has_value()) {
-    return std::unexpected(channels.error());
-  }
-  auto const provenance_member = required_field(header, "provenance");
-  if(!provenance_member.has_value()) {
-    return std::unexpected(provenance_member.error());
-  }
-  auto provenance = values_from_json(**provenance_member);
-  if(!provenance.has_value()) {
-    return std::unexpected(provenance.error());
-  }
-  frame.provenance = std::move(*provenance);
-  auto const info_member = required_field(header, "info");
-  if(!info_member.has_value()) {
-    return std::unexpected(info_member.error());
-  }
-  auto info = values_from_json(**info_member);
-  if(!info.has_value()) {
-    return std::unexpected(info.error());
-  }
-  frame.info = std::move(*info);
-  auto const complete = field_bool(header, "complete");
-  if(!complete.has_value()) {
-    return std::unexpected(complete.error());
-  }
-  auto const gap = field_bool(header, "gap");
-  if(!gap.has_value()) {
-    return std::unexpected(gap.error());
-  }
-  auto const uncalibrated = field_bool(header, "uncalibrated");
-  if(!uncalibrated.has_value()) {
-    return std::unexpected(uncalibrated.error());
-  }
-  auto const overload = field_bool(header, "overload");
-  if(!overload.has_value()) {
-    return std::unexpected(overload.error());
-  }
-  frame.complete = header.contains("complete") ? *complete : true;
-  if(header.contains("swept")) {
-    auto const swept = field_uint(header, "swept");
-    if(!swept.has_value()) {
-      return std::unexpected(swept.error());
-    }
-    frame.swept = static_cast<std::uint32_t>(std::min<std::uint64_t>(*swept, axis_count(frame.x)));
-  }
-  frame.gap = *gap;
-  frame.uncalibrated = *uncalibrated;
-  frame.overload = *overload;
-  auto const sweep_member = required_field(header, "device_sweep_count");
-  if(!sweep_member.has_value()) {
-    return std::unexpected(sweep_member.error());
-  }
-  if(!(*sweep_member)->is_null()) {
-    auto const count = field_uint(header, "device_sweep_count");
-    if(!count.has_value()) {
-      return std::unexpected(count.error());
-    }
-    frame.device_sweep_count = *count;
-  }
-  frame.stream = std::move(*stream);
-  frame.sequence = *sequence;
-  frame.settings_sequence = *settings_sequence;
-  frame.time_start = *time_start;
-  frame.time = *time;
   return {};
 }
 
@@ -419,19 +334,22 @@ Result<std::pair<std::string, Frame>> decode_frame(std::string_view bytes) {
   }
 
   Frame frame;
-  auto device = field_string(header, "device");
-  if(!device.has_value()) {
-    return std::unexpected(device.error());
+  FieldReader fields{header};
+  std::string device;
+  fields.read("device", device);
+  auto const named = fields.finish(std::move(device));
+  if(!named.has_value()) {
+    return std::unexpected(named.error());
   }
-  if(auto const fields = frame_fields_from_header(header, frame); !fields.has_value()) {
-    return std::unexpected(fields.error());
+  if(auto const read = frame_fields_from_header(header, frame); !read.has_value()) {
+    return std::unexpected(read.error());
   }
   auto const pad = (length_field_bytes - (length % length_field_bytes)) % length_field_bytes;
   auto const data_start = static_cast<std::size_t>(length_field_bytes) + length + pad;
   if(auto const data = channel_data_from_message(bytes, frame, data_start); !data.has_value()) {
     return std::unexpected(data.error());
   }
-  return std::pair<std::string, Frame>{std::move(*device), std::move(frame)};
+  return std::pair<std::string, Frame>{*named, std::move(frame)};
 }
 
 } // namespace rfbench::device
