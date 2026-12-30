@@ -74,8 +74,8 @@
   // A recording starts and ends without this page hearing of it.
   onMount(() => {
     const stop = scheduleDiscovery(
-      load,
-      () => {
+      async () => {
+        await load();
         readFailure = "";
       },
       (reason) => {

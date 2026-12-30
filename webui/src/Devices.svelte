@@ -126,7 +126,6 @@
     });
     const stop = scheduleDiscovery(
       discoverOnce,
-      () => {},
       (reason) => {
         discoveryError = errorMessage(reason);
       },
