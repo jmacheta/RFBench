@@ -300,6 +300,116 @@ bool corrects_differently(Settings const &held, Settings const &next) {
          held.reference_ohm != next.reference_ohm;
 }
 
+/** The transform, and with the gate on the gated response in place of each complex channel. */
+void transform_time_domain(Result &result, Settings const &current) {
+  if(!current.time_domain.has_value() || current.time_domain->mode == "off") {
+    return;
+  }
+  std::vector<std::optional<std::vector<std::complex<float>>>> gated;
+  TimeDomainResult transformed = time_domain_of(*result.frame, *current.time_domain, gated);
+  if(transformed.gate.has_value()) {
+    auto gated_frame = std::make_shared<device::Frame>(*result.frame);
+    std::size_t complex_index = 0;
+    for(auto &channel : gated_frame->channels) {
+      if(!is_complex(channel)) {
+        continue;
+      }
+      if(complex_index < gated.size()) {
+        if(auto &response = gated[complex_index]; response.has_value()) {
+          channel.data = std::move(response.value());
+        }
+      }
+      ++complex_index;
+    }
+    TimeGateSpec const &gate = transformed.gate.value();
+    gated_frame->provenance.emplace_back("time_gate", device::Table{.columns = {"start", "stop"}, .rows = {{gate.start, gate.stop}}});
+    result.frame = std::move(gated_frame);
+  }
+  result.time_domain = std::move(transformed);
+}
+
+void smooth(Result &result, Positions const &positions, Settings const &current) {
+  if(std::ranges::all_of(current.traces, [](TraceSpec const &spec) { return spec.smoothing <= 0; })) {
+    return;
+  }
+  auto smoothed = std::make_shared<device::Frame>(*result.frame);
+  for(auto [index, spec] : enumerate(current.traces)) {
+    if(auto const place = positions[static_cast<std::size_t>(index)]; place.has_value()) {
+      smooth_channel(smoothed->channels[*place], spec.smoothing);
+    }
+  }
+  result.frame = std::move(smoothed);
+}
+
+/** The frame channel a marker, a limit line or a ripple table of a trace reads. */
+std::optional<std::size_t> place_of(device::Frame const &frame, device::Id const &channel, std::uint8_t trace_no, Settings const &current,
+                                    Positions const &positions) {
+  std::size_t const trace = trace_no - 1U;
+  RFBENCH_ASSERT(trace < current.traces.size()); // check() refuses any other
+  return read_channel(frame, channel, positions[trace], current.traces[trace].source);
+}
+
+/** Each trace's math against another trace or a memory, then its offset. */
+void apply_trace_math(Result &result, Positions const &positions, Settings const &current, Memory const *memory) {
+  auto const untouched = [](TraceSpec const &spec) { return spec.math.empty() && spec.offset == 0; };
+  if(std::ranges::all_of(current.traces, untouched)) {
+    return;
+  }
+  auto mathed = std::make_shared<device::Frame>(*result.frame);
+  for(auto [index, spec] : enumerate(current.traces)) {
+    auto const delivered = positions[static_cast<std::size_t>(index)];
+    if(untouched(spec) || !delivered.has_value()) {
+      continue;
+    }
+    std::size_t const position = delivered.value();
+    RFBENCH_ASSERT(position < result.traces.size());
+    TraceResult &entry = result.traces[position];
+    device::Channel &channel = mathed->channels[position];
+    // result.frame still holds the channels before the math.
+    if(auto const math = parse_math(spec.math)) {
+      auto const target = math_target(*math, *result.frame, positions, memory);
+      if(!target.has_value()) {
+        entry.math_reason = target.error();
+      } else if(is_complex(channel) != is_complex(*target.value()) || target.value()->unit != channel.unit) {
+        entry.math_reason = "the units of the two traces differ";
+      } else if(!is_complex(channel) && (math->op == '*' || math->op == '/')) {
+        entry.math_reason = "× and ÷ need a complex trace";
+      } else {
+        math_channel(channel, *target.value(), math->op);
+      }
+    }
+    if(spec.offset != 0 && entry.math_reason.empty() && !offset_channel(channel, spec.offset)) {
+      entry.math_reason = "an offset in dB needs a level";
+    }
+  }
+  result.frame = std::move(mathed);
+}
+
+/** On the same delivered channels as the limit lines. */
+void check_ripple_tables(Result &result, Positions const &positions, Settings const &current) {
+  if(current.ripple.empty()) {
+    return;
+  }
+  std::vector<std::optional<std::size_t>> places;
+  places.reserve(current.ripple.size());
+  for(auto const &table : current.ripple) {
+    places.push_back(place_of(*result.frame, "", table.trace_no, current, positions));
+  }
+  result.ripple = evaluate_ripple(*result.frame, current.ripple, places, current.delay_aperture);
+}
+
+/** Group delay and unwrapped phase of every complex channel. */
+void add_delays(Result &result, DelayAperture const &aperture) {
+  if(!std::ranges::any_of(result.frame->channels, is_complex)) {
+    return;
+  }
+  auto const coords = x_values(result.frame->x, axis_points(result.frame->x));
+  for(auto const &channel : result.frame->channels) {
+    auto const &phase = result.unwrap.emplace_back(unwrapped_phase(channel)); // empty for a real channel
+    result.delay.push_back(phase.size() == coords.size() ? delay_of(phase, coords, aperture) : std::vector<double>{});
+  }
+}
+
 } // namespace
 
 std::optional<TraceMath> parse_math(std::string_view text) {
@@ -336,26 +446,15 @@ void Processor::configure(Settings settings) {
     TraceState &state = history.states[static_cast<std::size_t>(index)];
     if(spec.mode == TraceMode::view && old.mode != TraceMode::view) {
       // The switch to view freezes the last result instead of restarting it.
-      state.frozen = state.last_delivered;
-      state.frozen_count = state.count > 0 ? state.count : 1;
-      state.frozen_sweeps = state.sweeps > 0 ? state.sweeps : 1;
-      state.count = 0;
-      state.sweeps = 0;
-      state.held.clear();
-      state.held_complex.clear();
-      state.last_delivered.reset();
-      state.last_sequence = 0;
-      state.last_sweep_count.reset();
-      state.held_x = device::Axis{};
-      state.held_source.clear();
-      state.held_unit.clear();
-      state.held_provenance.clear();
+      state = TraceState{
+          .frozen = state.last_delivered, .frozen_count = state.count > 0 ? state.count : 1, .frozen_sweeps = state.sweeps > 0 ? state.sweeps : 1};
     } else if(old.mode != spec.mode || old.source != spec.source || old.count != spec.count) {
       state = TraceState{};
     }
   }
   // A changed correction restarts the averages and holds like a changed device setting; a view stays frozen.
-  if(corrects_differently(current, settings)) {
+  bool const corrections = corrects_differently(current, settings);
+  if(corrections) {
     transducer_sum = {};
     for(auto [index, spec] : enumerate(settings.traces)) {
       if(spec.mode != TraceMode::view) {
@@ -363,10 +462,10 @@ void Processor::configure(Settings settings) {
       }
     }
   }
-  if(settings.limits != current.limits || corrects_differently(current, settings)) {
+  if(settings.limits != current.limits || corrections) {
     history.limits_before.reset();
   }
-  if(settings.measurement != current.measurement || settings.excursion != current.excursion || corrects_differently(current, settings)) {
+  if(settings.measurement != current.measurement || settings.excursion != current.excursion || corrections) {
     history.measured.reset();
   }
   std::vector<std::optional<double>> kept(settings.markers.size());
@@ -439,8 +538,8 @@ Result Processor::evaluate(std::shared_ptr<device::Frame const> const &raw, devi
   Positions positions;
   bool const processing = deliver_traces(result, positions, raw->provenance);
   // The gate and then the smoothing rewrite the complex channels before anything below reads them, as the ZNB's gate does.
-  transform_time_domain(result);
-  smooth(result, positions);
+  transform_time_domain(result, current);
+  smooth(result, positions, current);
   if(processing) {
     std::string const device_mode = tag_value_of(*corrected.frame, schema, "spectrum.trace_mode");
     if(!device_mode.empty() && device_mode != "clear_write") {
@@ -451,12 +550,12 @@ Result Processor::evaluate(std::shared_ptr<device::Frame const> const &raw, devi
   history.processed = result.frame;
   history.processed_places = positions;
   measure_frame(result, *corrected.frame, schema);
-  apply_trace_math(result, positions, memory);
+  apply_trace_math(result, positions, current, memory);
   place_markers(result, positions, schema, memory);
   // The limit lines evaluate after the markers: a relative line may reference a marker's readout of this frame.
   check_limit_lines(result, positions, schema);
-  check_ripple_tables(result, positions);
-  add_delays(result);
+  check_ripple_tables(result, positions, current);
+  add_delays(result, current.delay_aperture);
   return result;
 }
 
@@ -556,46 +655,6 @@ bool Processor::deliver_traces(Result &result, Positions &positions, device::Val
   return processing;
 }
 
-void Processor::transform_time_domain(Result &result) const {
-  if(!current.time_domain.has_value() || current.time_domain->mode == "off") {
-    return;
-  }
-  std::vector<std::optional<std::vector<std::complex<float>>>> gated;
-  TimeDomainResult transformed = time_domain_of(*result.frame, *current.time_domain, gated);
-  if(transformed.gate.has_value()) {
-    auto gated_frame = std::make_shared<device::Frame>(*result.frame);
-    std::size_t complex_index = 0;
-    for(auto &channel : gated_frame->channels) {
-      if(!is_complex(channel)) {
-        continue;
-      }
-      if(complex_index < gated.size()) {
-        if(auto &response = gated[complex_index]; response.has_value()) {
-          channel.data = std::move(response.value());
-        }
-      }
-      ++complex_index;
-    }
-    TimeGateSpec const &gate = transformed.gate.value();
-    gated_frame->provenance.emplace_back("time_gate", device::Table{.columns = {"start", "stop"}, .rows = {{gate.start, gate.stop}}});
-    result.frame = std::move(gated_frame);
-  }
-  result.time_domain = std::move(transformed);
-}
-
-void Processor::smooth(Result &result, Positions const &positions) const {
-  if(std::ranges::all_of(current.traces, [](TraceSpec const &spec) { return spec.smoothing <= 0; })) {
-    return;
-  }
-  auto smoothed = std::make_shared<device::Frame>(*result.frame);
-  for(auto [index, spec] : enumerate(current.traces)) {
-    if(auto const place = positions[static_cast<std::size_t>(index)]; place.has_value()) {
-      smooth_channel(smoothed->channels[*place], spec.smoothing);
-    }
-  }
-  result.frame = std::move(smoothed);
-}
-
 void Processor::measure_frame(Result &result, device::Frame const &corrected, device::Schema const &schema) {
   // The measurement reads the channels before the trace math.
   if(!current.measurement.has_value()) {
@@ -623,48 +682,6 @@ void Processor::measure_frame(Result &result, device::Frame const &corrected, de
   history.measured = result.measurement;
 }
 
-void Processor::apply_trace_math(Result &result, Positions const &positions, Memory const *memory) const {
-  auto const untouched = [](TraceSpec const &spec) { return spec.math.empty() && spec.offset == 0; };
-  if(std::ranges::all_of(current.traces, untouched)) {
-    return;
-  }
-  auto mathed = std::make_shared<device::Frame>(*result.frame);
-  for(auto [index, spec] : enumerate(current.traces)) {
-    auto const delivered = positions[static_cast<std::size_t>(index)];
-    if(untouched(spec) || !delivered.has_value()) {
-      continue;
-    }
-    std::size_t const position = delivered.value();
-    RFBENCH_ASSERT(position < result.traces.size());
-    TraceResult &entry = result.traces[position];
-    device::Channel &channel = mathed->channels[position];
-    // result.frame still holds the channels before the math.
-    if(auto const math = parse_math(spec.math)) {
-      auto const target = math_target(*math, *result.frame, positions, memory);
-      if(!target.has_value()) {
-        entry.math_reason = target.error();
-      } else if(is_complex(channel) != is_complex(*target.value()) || target.value()->unit != channel.unit) {
-        entry.math_reason = "the units of the two traces differ";
-      } else if(!is_complex(channel) && (math->op == '*' || math->op == '/')) {
-        entry.math_reason = "× and ÷ need a complex trace";
-      } else {
-        math_channel(channel, *target.value(), math->op);
-      }
-    }
-    if(spec.offset != 0 && entry.math_reason.empty() && !offset_channel(channel, spec.offset)) {
-      entry.math_reason = "an offset in dB needs a level";
-    }
-  }
-  result.frame = std::move(mathed);
-}
-
-std::optional<std::size_t> Processor::place_of(device::Frame const &frame, device::Id const &channel, std::uint8_t trace_no,
-                                               Positions const &positions) const {
-  std::size_t const trace = trace_no - 1U;
-  RFBENCH_ASSERT(trace < current.traces.size()); // check() refuses any other
-  return read_channel(frame, channel, positions[trace], current.traces[trace].source);
-}
-
 void Processor::place_markers(Result &result, Positions const &positions, device::Schema const &schema, Memory const *memory) {
   // A marker that does not track is an x marker at its pin once its search found it.
   std::vector<MarkerSpec> rules = current.markers;
@@ -678,7 +695,7 @@ void Processor::place_markers(Result &result, Positions const &positions, device
   // Else the first delivered channel with the trace's source id.
   std::vector<MarkerPlace> places(rules.size());
   for(auto [index, rule] : enumerate(rules)) {
-    places[static_cast<std::size_t>(index)] = {.channel = place_of(*result.frame, rule.channel, rule.trace_no, positions),
+    places[static_cast<std::size_t>(index)] = {.channel = place_of(*result.frame, rule.channel, rule.trace_no, current, positions),
                                                .mode = current.traces[rule.trace_no - 1U].mode};
   }
   result.markers = evaluate_on_traces(result, rules, schema, memory, current.excursion, places, current.delay_aperture);
@@ -701,34 +718,11 @@ void Processor::check_limit_lines(Result &result, Positions const &positions, de
   std::vector<std::optional<std::size_t>> places;
   places.reserve(current.limits.size());
   for(auto const &line : current.limits) {
-    places.push_back(place_of(*result.frame, line.channel, line.trace_no, positions));
+    places.push_back(place_of(*result.frame, line.channel, line.trace_no, current, positions));
   }
   result.limits = evaluate_limits(*result.frame, schema, current.limits, places, result.markers, current.delay_aperture,
                                   history.limits_before ? &*history.limits_before : nullptr);
   history.limits_before = result.limits;
-}
-
-void Processor::check_ripple_tables(Result &result, Positions const &positions) const {
-  if(current.ripple.empty()) {
-    return;
-  }
-  std::vector<std::optional<std::size_t>> places;
-  places.reserve(current.ripple.size());
-  for(auto const &table : current.ripple) {
-    places.push_back(place_of(*result.frame, "", table.trace_no, positions));
-  }
-  result.ripple = evaluate_ripple(*result.frame, current.ripple, places, current.delay_aperture);
-}
-
-void Processor::add_delays(Result &result) const {
-  if(!std::ranges::any_of(result.frame->channels, is_complex)) {
-    return;
-  }
-  auto const coords = x_values(result.frame->x, axis_points(result.frame->x));
-  for(auto const &channel : result.frame->channels) {
-    auto const &phase = result.unwrap.emplace_back(unwrapped_phase(channel)); // empty for a real channel
-    result.delay.push_back(phase.size() == coords.size() ? delay_of(phase, coords, current.delay_aperture) : std::vector<double>{});
-  }
 }
 
 } // namespace rfbench::measure

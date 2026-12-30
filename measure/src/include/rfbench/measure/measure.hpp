@@ -256,16 +256,16 @@ private:
     std::uint64_t count = 0; // frames since the restart; 0: no frame yet
     std::uint64_t sweeps = 0;
     std::uint64_t last_sequence = 0;
-    std::optional<std::uint64_t> last_sweep_count;
-    device::Axis held_x; // what the result depends on, of the last used frame
-    device::Id held_source;
-    std::string held_unit;
+    std::optional<std::uint64_t> last_sweep_count{};
+    device::Axis held_x{}; // what the result depends on, of the last used frame
+    device::Id held_source{};
+    std::string held_unit{};
     bool held_is_complex = false;
-    device::Values held_provenance;
-    std::vector<double> held; // the power average or the hold of a real source channel
-    std::vector<std::complex<double>> held_complex;
-    std::shared_ptr<device::Channel const> last_delivered; // the last delivered channel, for a switch to view
-    std::shared_ptr<device::Channel const> frozen;         // the view trace's frozen result
+    device::Values held_provenance{};
+    std::vector<double> held{}; // the power average or the hold of a real source channel
+    std::vector<std::complex<double>> held_complex{};
+    std::shared_ptr<device::Channel const> last_delivered{}; // the last delivered channel, for a switch to view
+    std::shared_ptr<device::Channel const> frozen{};         // the view trace's frozen result
     std::uint64_t frozen_count = 0;
     std::uint64_t frozen_sweeps = 0;
   };
@@ -308,49 +308,12 @@ private:
   [[nodiscard]] bool deliver_traces(Result &result, Positions &positions, device::Values const &provenance);
 
   /**
-   * The time domain: the transform's result, and with the gate on the gated response in place of each complex channel.
-   *
-   * @param result the result so far, its frame the processed frame
-   */
-  void transform_time_domain(Result &result) const;
-
-  /**
-   * The smoothing of the traces that ask for it.
-   *
-   * @param result the result so far, its frame the processed frame
-   * @param positions the delivered channel index of each trace
-   */
-  void smooth(Result &result, Positions const &positions) const;
-
-  /**
    * The stream's measurement.
    *
    * @param result the result so far, its frame the processed frame
    * @param schema the device's schema, for the tags of the provenance
    */
   void measure_frame(Result &result, device::Frame const &corrected, device::Schema const &schema);
-
-  /**
-   * Each trace's math against another trace or a memory, then its offset.
-   *
-   * @param result the result so far, its frame the processed frame
-   * @param positions the delivered channel index of each trace
-   * @param memory the client's memory of the stream, or nullptr
-   */
-  void apply_trace_math(Result &result, Positions const &positions, Memory const *memory) const;
-
-  /**
-   * The frame channel a marker, a limit line or a ripple table of a trace reads.
-   *
-   * @param frame the processed frame
-   * @param channel the rule's channel id, "" for none
-   * @param trace_no the rule's trace
-   * @param positions the delivered channel index of each trace
-   *
-   * @return the channel index, or nullopt
-   */
-  [[nodiscard]] std::optional<std::size_t> place_of(device::Frame const &frame, device::Id const &channel, std::uint8_t trace_no,
-                                                    Positions const &positions) const;
 
   /**
    * The marker readouts; a marker that does not track is pinned once found.
@@ -370,21 +333,6 @@ private:
    * @param schema the device's schema, for the tags of the provenance
    */
   void check_limit_lines(Result &result, Positions const &positions, device::Schema const &schema);
-
-  /**
-   * The ripple tables, on the same delivered channels as the limit lines.
-   *
-   * @param result the result so far, its frame the processed frame
-   * @param positions the delivered channel index of each trace
-   */
-  void check_ripple_tables(Result &result, Positions const &positions) const;
-
-  /**
-   * The group delay and the unwrapped phase of every complex channel of the result.
-   *
-   * @param result the result so far, its frame the processed frame
-   */
-  void add_delays(Result &result) const;
 
   // What one frame leaves for the next; a sweep under way changes none of it.
   struct History {
