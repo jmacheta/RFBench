@@ -8,7 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
-#include <functional>
+#include <limits>
 #include <map>
 #include <optional>
 #include <ranges>
@@ -443,16 +443,40 @@ struct Pending {
 
 enum class Wait : std::uint8_t { ready, stopped, waiting_for_trigger };
 
-// `local` sends nothing to the library.
-enum class CallKind : std::uint8_t { plain, local, center, settings, iq_config, generator_on };
+// A boolean goes as 0 or 1, a choice as the vendor's value, a real clamped to the plugin's range.
+struct Setter {
+  std::string_view id;
+  char const *function;
+  int (*send)(Api const &api, double number);
+  std::span<Named const> choices = {}; // NOLINT(readability-redundant-member-init): a designated initializer that omits it warns
+  double low = -std::numeric_limits<double>::infinity();
+  double high = std::numeric_limits<double>::infinity();
+};
 
-// Returns the library's status; `function` receives the vendor function's name.
-using Send = std::function<int(char const *&function)>;
-
-struct WriteCall {
-  CallKind kind = CallKind::plain;
-  Send send;
+// A vendor call of a write, or a value the plugin keeps; sent in list order.
+struct Step {
+  // From `continuous` on nothing goes to the library.
+  enum class Op : std::uint8_t {
+    center,
+    settings,
+    setter,
+    trace,
+    stream_bandwidth,
+    dpx,
+    iq_config,
+    level,
+    output_on,
+    output_off,
+    continuous,
+    display_range,
+    sweep_time,
+    keep_level,
+    nothing
+  };
+  Op op;
   std::vector<std::size_t> entries; // indices into the request
+  double number = 0;                // the value sent or kept; the slot of a trace
+  Setter const *setter = nullptr;
 };
 
 struct WriteState {
@@ -464,37 +488,24 @@ struct WriteState {
   double initial_center_hz = 0;
   double initial_span_hz = 0;
   double sweep_time_s = 0;
-  double rbw_hz = 0;
-  std::int64_t points = 0;
-  v::SpectrumWindows window = v::SpectrumWindow_Kaiser;
-  bool vbw_enabled = false;
-  double vbw_hz = 0;
-  v::SpectrumVerticalUnits unit = v::SpectrumVerticalUnit_dBm;
+  v::Spectrum_Settings settings{}; // what SetSettings sends; its span is set on sending
   std::array<bool, 3> trace_enabled{};
   std::array<v::SpectrumDetectors, 3> trace_detector{};
-  std::array<std::optional<std::size_t>, 3> trace_call; // the call index of traces 2 and 3
   bool auto_attenuation = false;
   bool generator_on = false;
   std::optional<double> level_dbm;
   // Per requested entry, in request order; no value when it was accepted.
   std::vector<std::optional<std::string>> rejected;
   // In request order.
-  std::vector<WriteCall> calls;
+  std::vector<Step> steps;
   std::vector<std::size_t> sweep_entries;
   // Set when the derived window fails a range check: every sweep entry is rejected.
   std::string sweep_problem;
   bool window_coerced = false; // an edge entry collapsed the window onto the written edge
   bool zero_span = false;      // the working span is 0
   bool generator_failed = false;
-  // Created at their first entry; the indices address calls that validation does not erase.
-  std::optional<std::size_t> center_call;
-  std::optional<std::size_t> settings_call;
-  // With its one IQSTREAM_SetAcqBandwidth call.
   double stream_bandwidth_hz = 0;
-  std::optional<std::size_t> stream_call;
-  // With the one configuration call of its entries.
   DpxSettings dpx;
-  std::optional<std::size_t> dpx_call;
 };
 
 // schema.cpp
@@ -502,11 +513,10 @@ struct WriteState {
                                                device::Access access, std::string unit, bool shapes, std::string tag);
 void add_choices(device::Parameter &parameter, std::span<Named const> table);
 
-// Creates the call at the first entry.
-void add_to_shared_call(WriteState &state, std::optional<std::size_t> &call, CallKind kind, std::size_t entry, Send send);
+// The entries of one step share its call: it is created at the first of them.
+void share_step(WriteState &state, Step::Op op, std::size_t entry, double number = 0);
 
-struct Get;    // one Get of the read-back list (read.cpp)
-struct Setter; // a parameter that goes to one vendor function (write_entries.cpp)
+struct Get; // one Get of the read-back list (read.cpp)
 
 // Every method runs on the runner's one thread; the only other thread is the detached close of the destructor.
 class RsaDevice final : public device::Device {
@@ -579,16 +589,13 @@ private:
   [[nodiscard]] std::string check_trace_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state) const;
   [[nodiscard]] std::string check_generator_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state);
   void check_plugin_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state);
-  void add_center_call(WriteState &state, std::size_t index) const;
-  void add_settings_call(WriteState &state, std::size_t index) const;
-  void add_setter_call(WriteState &state, std::string_view id, double number, std::size_t index) const;
   void plan_sweep(device::Values const &changes, WriteState &state);
 
   // write.cpp
-  void add_iq_config_call(device::Values const &changes, WriteState &state);
-  device::Result<void> send_calls(device::Values const &changes, WriteState &state);
+  void add_iq_config_step(device::Values const &changes, WriteState &state);
+  int send_step(Step const &step, WriteState &state, char const *&function);
+  device::Result<void> send_steps(device::Values const &changes, WriteState &state);
   device::Result<void> restore_center(device::Values const &changes, std::string const &message, WriteState &state);
-  static void reject_call_entries(WriteCall const &call, int status, std::string const &message, device::Values const &changes, WriteState &state);
   void fail_generator_entries(WriteState &state, device::Values const &changes, std::optional<double> const &level_before);
   device::WriteReport build_report(device::Values const &changes, WriteState const &state, device::Values const &before);
 

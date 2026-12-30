@@ -18,16 +18,6 @@ namespace rfbench::plugins::rsa {
 
 using namespace rfbench::device;
 
-// A boolean goes as 0 or 1, a choice as the vendor's value, a real clamped to the plugin's range.
-struct Setter {
-  std::string_view id;
-  char const *function;
-  int (*send)(Api const &api, double number);
-  std::span<Named const> choices = {}; // NOLINT(readability-redundant-member-init): a designated initializer that omits it warns
-  double low = -std::numeric_limits<double>::infinity();
-  double high = std::numeric_limits<double>::infinity();
-};
-
 namespace {
 
 bool in_range(double value, double low, double high) {
@@ -117,47 +107,6 @@ bool is_settings_id(std::string_view id) {
   return id == "sweep.points" || id == "rbw" || id == "window" || id == "vbw" || id == "vbw.enabled" || id == "unit.power";
 }
 
-/** A zero span keeps the spectrum setting valid at the narrowest span the RBW allows. */
-int send_settings(Api const &api, v::Spectrum_Settings settings, WriteState const &state, double min_span, bool sweep_given) {
-  if(state.zero_span) {
-    settings.span = std::max(min_span, state.rbw_hz);
-  } else if(sweep_given) {
-    settings.span = state.span_hz;
-  }
-  settings.rbw = state.rbw_hz;
-  settings.traceLength = static_cast<int>(state.points);
-  settings.window = state.window;
-  settings.enableVBW = state.vbw_enabled;
-  settings.vbw = state.vbw_hz;
-  settings.verticalUnit = state.unit;
-  return api.SPECTRUM_SetSettings(settings);
-}
-
-// A failed level switches the output off again.
-int switch_generator_on(Api const &api, double level_dbm, char const *&function) {
-  function = "TRKGEN_SetEnable";
-  int status = api.TRKGEN_SetEnable(true);
-  if(status == v::noError) {
-    function = "TRKGEN_SetOutputLevel";
-    status = api.TRKGEN_SetOutputLevel(level_dbm);
-    if(status != v::noError) {
-      api.TRKGEN_SetEnable(false); // the cleanup call is always made
-    }
-  }
-  return status;
-}
-
-// No vendor call, taken in request order with the others.
-void add_local_call(WriteState &state, std::size_t index, std::function<void()> apply) {
-  state.calls.push_back(WriteCall{.kind = CallKind::local,
-                                  .send =
-                                      [apply = std::move(apply)](char const *& /*function*/) {
-                                        apply();
-                                        return static_cast<int>(v::noError);
-                                      },
-                                  .entries = {index}});
-}
-
 // The sweep entries with their values inside the span and center ranges; a span of 0 is zero span.
 std::vector<std::pair<Id, double>> window_entries(Values const &changes, std::span<std::size_t const> entries, double min_span, double max_span,
                                                   Range const &center) {
@@ -190,41 +139,12 @@ int write_rank(std::pair<Id, Value> const &entry) {
 
 } // namespace
 
-void add_to_shared_call(WriteState &state, std::optional<std::size_t> &call, CallKind kind, std::size_t entry, Send send) {
-  if(!call.has_value()) {
-    call = state.calls.size();
-    state.calls.push_back(WriteCall{.kind = kind, .send = std::move(send), .entries = {}});
+void share_step(WriteState &state, Step::Op op, std::size_t entry, double number) {
+  auto found = std::ranges::find_if(state.steps, [&](Step const &step) { return step.op == op && step.number == number; });
+  if(found == state.steps.end()) {
+    found = state.steps.insert(found, Step{.op = op, .entries = {}, .number = number});
   }
-  state.calls[*call].entries.push_back(entry);
-}
-
-void RsaDevice::add_center_call(WriteState &state, std::size_t index) const {
-  add_to_shared_call(state, state.center_call, CallKind::center, index, [this, &state](char const *&function) {
-    function = "CONFIG_SetCenterFreq";
-    return api.CONFIG_SetCenterFreq(state.center_hz);
-  });
-}
-
-void RsaDevice::add_settings_call(WriteState &state, std::size_t index) const {
-  add_to_shared_call(state, state.settings_call, CallKind::settings, index, [this, &state](char const *&function) {
-    function = "SPECTRUM_SetSettings";
-    bool const sweep_given = !state.sweep_entries.empty() && state.sweep_problem.empty();
-    return send_settings(api, read_back.settings, state, limits.minSpan, sweep_given);
-  });
-}
-
-void RsaDevice::add_setter_call(WriteState &state, std::string_view id, double number, std::size_t index) const {
-  Setter const *const setter = find_setter(id);
-  if(setter == nullptr) {
-    return;
-  }
-  state.calls.push_back(WriteCall{.kind = CallKind::plain,
-                                  .send =
-                                      [this, setter, number](char const *&function) {
-                                        function = setter->function;
-                                        return setter->send(api, number);
-                                      },
-                                  .entries = {index}});
+  found->entries.push_back(entry);
 }
 
 void RsaDevice::validate_entries(Values const &changes, WriteState &state) {
@@ -254,10 +174,10 @@ void RsaDevice::validate_entries(Values const &changes, WriteState &state) {
       continue;
     }
     if(!dpx_entry && is_center_id(id)) {
-      add_center_call(state, index);
+      share_step(state, Step::Op::center, index);
     }
     if(!dpx_entry && is_edge_id(id)) {
-      add_settings_call(state, index);
+      share_step(state, Step::Op::settings, index);
     }
   }
 }
@@ -288,13 +208,13 @@ std::string RsaDevice::check_entry(Id const &id, Value const &value, std::size_t
 // The library has none of these: the plugin keeps them.
 void RsaDevice::check_plugin_entry(Id const &id, Value const &value, std::size_t index, WriteState &state) {
   if(id == "continuous") {
-    add_local_call(state, index, [this, flag = std::get<bool>(value)] { continuous = flag; });
+    state.steps.push_back({.op = Step::Op::continuous, .entries = {index}, .number = std::get<bool>(value) ? 1.0 : 0.0});
   } else if(id == "display.range") {
     double const range = std::clamp(as_number(value).value_or(0), min_display_range_db, max_display_range_db);
-    add_local_call(state, index, [this, range] { display_range_db = range; });
+    state.steps.push_back({.op = Step::Op::display_range, .entries = {index}, .number = range});
   } else if(id == "sweep_time") {
     state.sweep_time_s = std::clamp(as_number(value).value_or(0), min_sweep_time_s, max_sweep_time_s);
-    add_local_call(state, index, [this, time = state.sweep_time_s] { sweep_time_s = time; });
+    state.steps.push_back({.op = Step::Op::sweep_time, .entries = {index}, .number = state.sweep_time_s});
   }
 }
 
@@ -313,17 +233,17 @@ std::string RsaDevice::check_setter_entry(Setter const &setter, Value const &val
   }
   if(setter.id == "ref_level") {
     // The value is in the unit the working state holds; the API takes dBm.
-    if(unit_is_linear(state.unit) && !(number > 0)) {
-      return "the reference level must be above 0 in " + name_of(units, state.unit);
+    if(unit_is_linear(state.settings.verticalUnit) && !(number > 0)) {
+      return "the reference level must be above 0 in " + name_of(units, state.settings.verticalUnit);
     }
-    number = std::clamp(to_dbm(number, state.unit), min_ref_level_dbm, max_ref_level_dbm);
+    number = std::clamp(to_dbm(number, state.settings.verticalUnit), min_ref_level_dbm, max_ref_level_dbm);
   } else if(setter.id == "attenuation.auto") {
     state.auto_attenuation = number != 0;
   } else if(setter.id == "attenuation" && state.auto_attenuation) { // a value written while auto is on turns it off
     state.auto_attenuation = false;
-    add_setter_call(state, "attenuation.auto", 0, index);
+    state.steps.push_back({.op = Step::Op::setter, .entries = {index}, .number = 0, .setter = find_setter("attenuation.auto")});
   }
-  add_setter_call(state, setter.id, number, index);
+  state.steps.push_back({.op = Step::Op::setter, .entries = {index}, .number = number, .setter = &setter});
   return "";
 }
 
@@ -346,10 +266,7 @@ std::string RsaDevice::check_stream_entry(Id const &id, Value const &value, std:
     bandwidth = best * stream_bandwidth_ratio;
   }
   state.stream_bandwidth_hz = std::clamp(bandwidth, read_back.stream_min_bandwidth_hz, read_back.stream_max_bandwidth_hz);
-  add_to_shared_call(state, state.stream_call, CallKind::plain, index, [this, &state](char const *&function) {
-    function = "IQSTREAM_SetAcqBandwidth";
-    return api.IQSTREAM_SetAcqBandwidth(state.stream_bandwidth_hz);
-  });
+  share_step(state, Step::Op::stream_bandwidth, index);
   return "";
 }
 
@@ -357,13 +274,13 @@ std::string RsaDevice::check_settings_entry(Id const &id, Value const &value, st
   if(id == "sweep.points") {
     // An even count goes up to the next odd one: the library takes odd counts only (RSA_API.h), and both limits are odd.
     std::int64_t const clamped = std::clamp<std::int64_t>(std::get<std::int64_t>(value), limits.minTraceLength, limits.maxTraceLength);
-    state.points = clamped + (1 - (clamped % 2));
+    state.settings.traceLength = static_cast<int>(clamped + (1 - (clamped % 2)));
   } else if(id == "rbw") {
-    state.rbw_hz = std::clamp(as_number(value).value_or(0), limits.minRBW, limits.maxRBW);
+    state.settings.rbw = std::clamp(as_number(value).value_or(0), limits.minRBW, limits.maxRBW);
   } else if(id == "vbw") {
-    state.vbw_hz = std::clamp(as_number(value).value_or(0), limits.minVBW, limits.maxVBW);
+    state.settings.vbw = std::clamp(as_number(value).value_or(0), limits.minVBW, limits.maxVBW);
   } else if(id == "vbw.enabled") {
-    state.vbw_enabled = std::get<bool>(value);
+    state.settings.enableVBW = std::get<bool>(value);
   } else {
     bool const unit = id == "unit.power";
     Named const *const named = find_named(unit ? std::span<Named const>{units} : std::span<Named const>{windows}, std::get<std::string>(value));
@@ -371,12 +288,12 @@ std::string RsaDevice::check_settings_entry(Id const &id, Value const &value, st
       return "not one of the choices";
     }
     if(unit) {
-      state.unit = static_cast<v::SpectrumVerticalUnits>(named->value);
+      state.settings.verticalUnit = static_cast<v::SpectrumVerticalUnits>(named->value);
     } else {
-      state.window = static_cast<v::SpectrumWindows>(named->value);
+      state.settings.window = static_cast<v::SpectrumWindows>(named->value);
     }
   }
-  add_settings_call(state, index);
+  share_step(state, Step::Op::settings, index);
   return "";
 }
 
@@ -392,10 +309,7 @@ std::string RsaDevice::check_trace_entry(Id const &id, Value const &value, std::
     }
     state.trace_detector[slot] = static_cast<v::SpectrumDetectors>(named->value);
   }
-  add_to_shared_call(state, state.trace_call[slot], CallKind::plain, index, [this, &state, slot](char const *&function) {
-    function = "SPECTRUM_SetTraceType";
-    return api.SPECTRUM_SetTraceType(static_cast<v::SpectrumTraces>(slot), state.trace_enabled[slot], state.trace_detector[slot]);
-  });
+  share_step(state, Step::Op::trace, index, static_cast<double>(slot));
   return "";
 }
 
@@ -404,43 +318,21 @@ std::string RsaDevice::check_generator_entry(Id const &id, Value const &value, s
   if(id == "generator.level") {
     double const level = as_number(value).value_or(0);
     state.level_dbm = level;
-    if(!state.generator_on) {
-      add_local_call(state, index, [this, level] { generator_level_copy = level; });
-      return "";
-    }
-    state.calls.push_back(WriteCall{.kind = CallKind::plain,
-                                    .send =
-                                        [this, level](char const *&function) {
-                                          function = "TRKGEN_SetOutputLevel";
-                                          int const status = api.TRKGEN_SetOutputLevel(level);
-                                          if(status == v::noError) {
-                                            generator_level_copy = level; // the copy follows every successful level write
-                                          }
-                                          return status;
-                                        },
-                                    .entries = {index}});
+    auto const op = state.generator_on ? Step::Op::level : Step::Op::keep_level;
+    state.steps.push_back({.op = op, .entries = {index}, .number = level});
     return "";
   }
   if(!std::get<bool>(value)) {
-    state.calls.push_back(WriteCall{.kind = CallKind::plain,
-                                    .send =
-                                        [this](char const *&function) {
-                                          function = "TRKGEN_SetEnable";
-                                          return api.TRKGEN_SetEnable(false);
-                                        },
-                                    .entries = {index}});
+    state.steps.push_back({.op = Step::Op::output_off, .entries = {index}});
     state.generator_on = false;
     return "";
   }
   if(state.generator_on) {
-    add_local_call(state, index, [] {}); // already on: nothing to send
+    state.steps.push_back({.op = Step::Op::nothing, .entries = {index}}); // already on
   } else if(!state.level_dbm.has_value()) {
     return "set generator.level first";
   } else {
-    state.calls.push_back(
-        WriteCall{.kind = CallKind::generator_on,
-                  .send = [this, level = state.level_dbm.value()](char const *&function) { return switch_generator_on(api, level, function); },
-                  .entries = {index}});
+    state.steps.push_back({.op = Step::Op::output_on, .entries = {index}, .number = state.level_dbm.value()});
   }
   state.generator_on = true;
   return "";
@@ -475,9 +367,9 @@ void RsaDevice::plan_sweep(Values const &changes, WriteState &state) {
         break;
       }
       if(changes[index].first == "sweep.center" && span_moved) {
-        add_settings_call(state, index);
+        share_step(state, Step::Op::settings, index);
       } else if(changes[index].first == "sweep.span" && center_moved) {
-        add_center_call(state, index);
+        share_step(state, Step::Op::center, index);
       }
     }
   }
@@ -487,9 +379,9 @@ void RsaDevice::plan_sweep(Values const &changes, WriteState &state) {
     }
     state.center_hz = state.initial_center_hz;
     state.span_hz = state.initial_span_hz;
-    // A call without entries is not sent.
-    for(WriteCall &call : state.calls) {
-      std::erase_if(call.entries, [&](std::size_t index) { return state.rejected[index].has_value(); });
+    // A step without entries is not sent.
+    for(Step &step : state.steps) {
+      std::erase_if(step.entries, [&](std::size_t index) { return state.rejected[index].has_value(); });
     }
   }
 }

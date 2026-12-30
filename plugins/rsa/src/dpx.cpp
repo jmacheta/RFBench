@@ -245,8 +245,7 @@ std::string RsaDevice::check_dpx_entry(Id const &id, Value const &value, std::si
   } else if(std::string problem = set_dpx_number(id, as_number(value).value_or(0), settings); !problem.empty()) {
     return problem;
   }
-  add_to_shared_call(state, state.dpx_call, CallKind::plain, index,
-                     [this, &state](char const *&function) { return configure_dpx(state.dpx, function); });
+  share_step(state, Step::Op::dpx, index);
   return "";
 }
 
