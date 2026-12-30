@@ -3,7 +3,7 @@
 import type { Range } from "./axis";
 import { fileStamp } from "./export";
 import { formatSI, levelNumber, levelText, numberText, csvCell, safePart } from "./format";
-import { applies, type Field, type MeasurementArt, type TableRow } from "./measurement";
+import { columnApplies, type Field, type MeasurementArt, type TableRow } from "./measurement";
 import type { LimitState, PlotPoint } from "./plot";
 import type { DecodedFrame } from "./protocol";
 
@@ -469,7 +469,7 @@ function fromRow(table: Field, row: TableRow): Record<string, unknown> {
   const columns = table.columns ?? [];
   const out: Record<string, unknown> = {};
   for (const column of columns) {
-    if (edgeOf(columns, column.id) !== undefined || !applies(table, row, column)) {
+    if (edgeOf(columns, column.id) !== undefined || !columnApplies(table, row, column)) {
       continue;
     }
     let value = cellValue(row, column.id) ?? (column.kind === "choice" && !column.optional ? column.default : undefined);

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { downloadBlob } from "./lib/download";
   import { formatSI, numberText, parseQuantity } from "./lib/format";
-  import { applies, nextRow, unitOf, type Field, type Span, type TableRow } from "./lib/measurement";
+  import { columnApplies, nextRow, unitOf, type Field, type Span, type TableRow } from "./lib/measurement";
   import { parseTable, tableText } from "./lib/table";
 
   let {
@@ -112,7 +112,7 @@
 </script>
 
 {#snippet input(row: TableRow, index: number, column: Field)}
-  {@const off = !applies(table, row, column)}
+  {@const off = !columnApplies(table, row, column)}
   {#if column.kind === "choice"}
     <select aria-label={label(index, column)} disabled={readonly || off} value={row[column.id] ?? column.default ?? ""} onchange={(event) => set(index, { ...row, [column.id]: event.currentTarget.value })}>
       {#each column.options ?? [] as option (option.value)}
