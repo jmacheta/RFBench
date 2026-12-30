@@ -27,6 +27,7 @@
 #include <argparse/argparse.hpp>
 #include <nlohmann/json.hpp>
 
+#include "rfbench/device/json.hpp"
 #include "rfbench/server/announcer.hpp"
 #include "rfbench/server/device_manager.hpp"
 #include "rfbench/server/http_server.hpp"
@@ -266,7 +267,7 @@ int run_devices(CommandLine const &cmd) {
   DeviceManager manager{cmd.plugin_dirs, cmd.configured, {}, cmd.hosting};
   ClientId const client = manager.connect();
   auto const queue = manager.queue(client);
-  manager.request(client, {{"id", 1}, {"method", "hello"}, {"params", {{"protocol", 2}}}});
+  manager.request(client, {{"id", 1}, {"method", "hello"}, {"params", {{"protocol", rfbench::device::protocol_version}}}});
   manager.request(client, {{"id", 2}, {"method", "devices.discover"}});
   // The manager gives the round its 5 s deadline; the wait only covers the queue and the pool.
   auto const answer = wait_answer(queue, 2, std::chrono::seconds(15));

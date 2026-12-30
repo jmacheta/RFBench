@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <filesystem>
+#include <format>
 #include <functional>
 #include <memory>
 #include <string>
@@ -10,6 +11,7 @@
 
 #include "job_internal.hpp"
 #include "measure_json.hpp"
+#include "rfbench/device/json.hpp"
 #include "rfbench/host/hosted.hpp"
 
 namespace rfbench::server {
@@ -439,8 +441,8 @@ std::expected<std::shared_ptr<DeviceManager::Impl::DeviceEntry>, Refusal> Device
 void DeviceManager::Impl::do_hello(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, nlohmann::json const &params,
                                    RequestLog const &log) {
   if(auto const protocol = params.find("protocol"); protocol != params.end()) {
-    if(!protocol->is_number_integer() || *protocol != 2) {
-      reply_error(who, id, "unsupported", "this server speaks protocol 2", "", log);
+    if(!protocol->is_number_integer() || *protocol != device::protocol_version) {
+      reply_error(who, id, "unsupported", std::format("this server speaks protocol {}", device::protocol_version), "", log);
       return;
     }
   }
@@ -450,7 +452,7 @@ void DeviceManager::Impl::do_hello(ClientId const &client, std::weak_ptr<Client>
       found->second->greeted = true;
     }
   }
-  reply(who, id, nlohmann::json{{"server", std::string("rfbench ") + RFBENCH_VERSION}, {"protocol", 2}, {"run", run}}, log);
+  reply(who, id, nlohmann::json{{"server", std::string("rfbench ") + RFBENCH_VERSION}, {"protocol", device::protocol_version}, {"run", run}}, log);
 }
 
 void DeviceManager::Impl::disconnect(ClientId const &client) {
