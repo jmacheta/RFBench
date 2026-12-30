@@ -147,6 +147,13 @@ TEST(Level, TheToneIsTheHighestBinNearTheExpectedFrequencyAboveTheMedian) {
   EXPECT_EQ(tone->floor_db, -80);
   EXPECT_FALSE(find_tone(spectrum, 0, 10, 1).has_value());
   EXPECT_FALSE(find_tone(spectrum, 1, 2, 1).has_value());
+  // A point without a value is no tone and takes no part in the floor.
+  float const gap = std::numeric_limits<float>::quiet_NaN();
+  spectrum.channels[0].data = std::vector<float>{-90, gap, -30, -80, -85};
+  auto const holed = find_tone(spectrum, 0, 1.5, 1);
+  ASSERT_TRUE(holed.has_value());
+  EXPECT_EQ(holed->peak_db, -30);
+  EXPECT_EQ(holed->floor_db, -80); // of -90, -85, -80, -30
 }
 
 TEST(Level, TheGridIsEvenOverLogFrequency) {
