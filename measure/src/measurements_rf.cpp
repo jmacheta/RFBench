@@ -719,7 +719,7 @@ void run_sem(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInp
     out.warnings.emplace_back("no points in the window");
     return;
   }
-  bool const whole = window_covered(out, prepared, window);
+  bool const whole = window_covered(out, swept_of(prepared), window);
   row_of(out, "reference").x = (window.from + window.to) / 2;
   row_of(out, "reference").value = to_peak ? peak_reference(trace, window) : channel;
   std::size_t place = 0;

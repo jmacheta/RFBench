@@ -78,18 +78,6 @@ struct LevelChannel {
 [[nodiscard]] std::optional<double> interpolate(std::span<std::pair<double, double> const> points, double where, bool logarithmic);
 
 /**
- * K at a frequency with the given gains: the points interpolated in dB over log f, the measured gain steps subtracted.
- * Nothing is extrapolated, in frequency or in gain.
- *
- * @param curve the receiver's curve
- * @param at_hz the frequency
- * @param gains element id -> the current value, the ids of the curve's reference
- *
- * @return dBm - dBFS, or why the point is not calibrated
- */
-[[nodiscard]] std::expected<double, std::string> level_k(LevelCurve const &curve, double at_hz, std::map<std::string, double> const &gains);
-
-/**
  * Turns the dBFS channels of a 1-D frame into dBm, each channel on its own: only one whose every point the calibration
  * covers for the receiver, antenna and gains of the frame's provenance. The other channels are left as they are.
  *

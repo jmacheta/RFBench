@@ -41,7 +41,8 @@ void run_cable_loss(MeasurementResult &out, MeasurementSpec const &spec, Measure
     return;
   }
   if(!whole_span) {
-    window_covered(out, Prepared{.x = freqs, .level = {}, .power = {}, .x_min = x_min, .x_max = x_max}, {.from = low, .to = high});
+    double const spacing = freqs.size() < 2 ? 0.0 : (x_max - x_min) / static_cast<double>(freqs.size() - 1);
+    window_covered(out, {.span = {.from = x_min, .to = x_max}, .spacing = spacing}, {.from = low, .to = high});
   }
   std::vector<double> losses;
   for(auto [index, freq] : enumerate(freqs)) {

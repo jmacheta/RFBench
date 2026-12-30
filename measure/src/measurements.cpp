@@ -69,9 +69,9 @@ Band band_of(Prepared const &prepared, double edge_low, double edge_high) RFBENC
 }
 
 /** An end point stands for half a spacing beyond it. */
-bool covers(Prepared const &prepared, Interval window) {
-  double const slack = spacing_of(prepared) / 2;
-  return window.from >= prepared.x_min - slack && window.to <= prepared.x_max + slack;
+bool covers(Swept const &swept, Interval window) {
+  double const slack = swept.spacing / 2;
+  return window.from >= swept.span.from - slack && window.to <= swept.span.to + slack;
 }
 
 Point at_point(Prepared const &prepared, std::size_t point) { return {.x = prepared.x[point], .y = prepared.level[point]}; }
@@ -83,8 +83,8 @@ Interval around(double centre, double width) { return {.from = centre - (width /
 
 } // namespace
 
-bool window_covered(MeasurementResult &out, Prepared const &prepared, Interval window) {
-  bool const whole = covers(prepared, window);
+bool window_covered(MeasurementResult &out, Swept const &swept, Interval window) {
+  bool const whole = covers(swept, window);
   if(!whole) {
     out.warnings.emplace_back("the window is partly outside the span");
   }
@@ -270,7 +270,7 @@ void run_channel_power(MeasurementResult &out, MeasurementSpec const &spec, Meas
   }
   out.value = from_power(band.power, prepared.scale);
   // A density over the whole window would count what was not swept as silent.
-  bool const whole = window_covered(out, prepared, window);
+  bool const whole = window_covered(out, swept_of(prepared), window);
   if(whole && window.to > window.from) {
     row_of(out, "density").value = density_db(band.power, window.width());
   }
@@ -296,9 +296,9 @@ void run_aclr(MeasurementResult &out, MeasurementSpec const &spec, MeasurementIn
     return;
   }
   row_of(out, "channel_power").value = from_power(main.power, prepared.scale);
-  bool const whole = window_covered(out, prepared, window);
+  bool const whole = window_covered(out, swept_of(prepared), window);
   // A band the sweep does not hold as a whole counts as empty.
-  auto const side = [&prepared](Interval part) { return covers(prepared, part) ? band_of(prepared, part.from, part.to) : Band{}; };
+  auto const side = [&prepared](Interval part) { return covers(swept_of(prepared), part) ? band_of(prepared, part.from, part.to) : Band{}; };
   for(std::size_t place = 0; place < bands.size(); ++place) {
     auto const &[offset, bandwidth, relative, limit] = bands[place];
     bool outside = false;
@@ -434,11 +434,11 @@ void run_cnr(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInp
     return;
   }
   Band const noise = band_of(prepared, noise_window.from, noise_window.to);
-  if(noise.count == 0 || !covers(prepared, noise_window)) {
+  if(noise.count == 0 || !covers(swept_of(prepared), noise_window)) {
     out.warnings.emplace_back("the noise band is outside the span");
     return;
   }
-  window_covered(out, prepared, window);
+  window_covered(out, swept_of(prepared), window);
   row_of(out, "carrier").value = from_power(carrier.power, prepared.scale);
   row_of(out, "noise").value = from_power(noise.power, prepared.scale);
   auto const correction = noise_correction(prov, input.mode, out.warnings);

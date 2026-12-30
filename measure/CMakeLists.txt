@@ -76,6 +76,7 @@ if (RFBENCH_TESTS)
     tests/ut_spectrum.cpp
   )
   target_link_libraries(rfbench_ut_measure PRIVATE rfbench_measure rfbench_test_support GTest::gtest_main)
+  target_include_directories(rfbench_ut_measure PRIVATE src/include_private) # level_k
   gtest_discover_tests(rfbench_ut_measure)
 endif ()
 

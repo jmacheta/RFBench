@@ -8,6 +8,7 @@
 #include <expected>
 #include <functional>
 #include <limits>
+#include <map>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -465,6 +466,13 @@ inline double spacing_of(Prepared const &prepared) {
   return prepared.x.size() < 2 ? 0.0 : (prepared.x_max - prepared.x_min) / static_cast<double>(prepared.x.size() - 1);
 }
 
+// What a sweep holds: its first and last point and what they are apart.
+struct Swept {
+  Interval span;
+  double spacing = 0;
+};
+inline Swept swept_of(Prepared const &prepared) { return {.span = {.from = prepared.x_min, .to = prepared.x_max}, .spacing = spacing_of(prepared)}; }
+
 // Hz: the one asked for and the one a point's level is in.
 struct Bandwidths {
   double integration = 0; // 0: the points as read
@@ -590,7 +598,7 @@ struct MeasurementInput {
 [[nodiscard]] Method const *method_of(std::string_view id);
 
 /** Warns when it is not. */
-bool window_covered(MeasurementResult &out, Prepared const &prepared, Interval window);
+bool window_covered(MeasurementResult &out, Swept const &swept, Interval window);
 
 /** The row a method's skeleton holds. */
 [[nodiscard]] inline Row &row_of(MeasurementResult &out, std::string_view id) {
@@ -689,6 +697,10 @@ struct Margin {
 
 /** `point` is x and level; with `unit` the margin is in dB, else in the levels' unit. nullopt outside the line's x range. */
 std::optional<Margin> margin_at(LimitSpec const &line, Point point, Shift shift = {}, LevelUnit const *unit = nullptr);
+
+struct LevelCurve;
+// level.cpp: K at a frequency, the points interpolated in dB over log f, the measured gain steps subtracted; why it is not calibrated.
+[[nodiscard]] std::expected<double, std::string> level_k(LevelCurve const &curve, double at_hz, std::map<std::string, double> const &gains);
 
 } // namespace rfbench::measure
 
