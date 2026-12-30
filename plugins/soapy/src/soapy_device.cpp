@@ -19,6 +19,21 @@ namespace rfbench::plugins::soapy {
 
 using namespace rfbench::device;
 
+std::vector<std::string> unique_ids(std::vector<std::string> const &names) {
+  std::vector<std::string> ids;
+  ids.reserve(names.size());
+  std::map<std::string, int> counts; // base id -> names sanitized to it so far
+  for(std::string const &name : names) {
+    std::string base;
+    for(char const character : name) {
+      base += std::isalnum(static_cast<unsigned char>(character)) != 0 ? static_cast<char>(std::tolower(static_cast<unsigned char>(character))) : '_';
+    }
+    int const count = ++counts[base];
+    ids.push_back(count == 1 ? base : base + "_" + std::to_string(count));
+  }
+  return ids;
+}
+
 namespace {
 
 constexpr double plutosdr_min_rate_hz = 521000;

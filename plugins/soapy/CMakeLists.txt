@@ -6,7 +6,7 @@ add_library(
   src/derive.cpp
   src/drivers.cpp
   src/fft.cpp
-  src/generator.cpp
+  src/generator.cpp src/waveform.cpp
   src/iio_access.cpp
   src/points.cpp
   src/read_write.cpp

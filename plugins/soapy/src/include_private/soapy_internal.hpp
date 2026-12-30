@@ -157,6 +157,9 @@ struct Bounds {
   double min = 0;
   double max = 0;
 };
+// The names as ids: lower case, other characters "_", a number after a repeated one.
+[[nodiscard]] std::vector<std::string> unique_ids(std::vector<std::string> const &names);
+
 // Held per receive channel; `base` is the id without the second receiver's prefix.
 [[nodiscard]] bool is_receiver_control(std::string_view base);
 
