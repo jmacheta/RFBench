@@ -28,6 +28,19 @@ using std::views::iota;
 using SteadyTime = std::chrono::steady_clock::time_point;
 using WallTime = std::chrono::system_clock::time_point;
 
+// What `*IDN?` says of an analyzer this plugin drives.
+struct SiglentIdentity {
+  std::string model; // SSA3032X, SVA1015X, ...
+  std::string serial;
+  std::string firmware;
+  double max_frequency_hz = 0;
+};
+
+// `Siglent[ Technologies],<model>,<serial>,<firmware>`; Code::unsupported when it is no SSA3000X or SVA1000X.
+[[nodiscard]] device::Result<SiglentIdentity> parse_siglent_identity(std::string_view reply);
+// Numbers separated by `,`, one more may follow the last; Code::device_error names the one that is none.
+[[nodiscard]] device::Result<std::vector<float>> parse_siglent_trace(std::string_view reply);
+
 inline constexpr std::string_view analyzer_mode = "analyzer";
 inline constexpr std::string_view network_mode = "network_analyzer";
 inline constexpr std::string_view level_unit = "*"; // of a setting: whatever unit.power selects

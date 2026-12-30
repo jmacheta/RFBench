@@ -14,14 +14,6 @@
 
 namespace rfbench::plugins::siglent {
 
-/** What `*IDN?` says of an analyzer this plugin drives. */
-struct SiglentIdentity {
-  std::string model; // SSA3032X, SVA1015X, ...
-  std::string serial;
-  std::string firmware;
-  double max_frequency_hz = 0;
-};
-
 /** The waits of an open device; tests shorten them. */
 struct SiglentOptions {
   std::chrono::milliseconds status_interval{10000}; // between two looks at settings changed on the front panel
@@ -30,24 +22,6 @@ struct SiglentOptions {
   std::chrono::milliseconds refusal_wait{1000};  // a query without a reply for so long counts as refused
   std::chrono::milliseconds settle_limit{30000}; // after a preset, a change of the mode or an aborted sweep
 };
-
-/**
- * Takes an `*IDN?` reply apart.
- *
- * @param reply `Siglent[ Technologies],<model>,<serial>,<firmware>`
- *
- * @return the identity, or Code::unsupported when it is no SSA3000X or SVA1000X
- */
-[[nodiscard]] device::Result<SiglentIdentity> parse_siglent_identity(std::string_view reply);
-
-/**
- * Reads the numbers of a trace.
- *
- * @param reply numbers separated by `,`; one more may follow the last
- *
- * @return the numbers, or Code::device_error naming the one that is none
- */
-[[nodiscard]] device::Result<std::vector<float>> parse_siglent_trace(std::string_view reply);
 
 /**
  * Opens an analyzer over a stream the caller chose. It reads the identity and every setting and changes none.
