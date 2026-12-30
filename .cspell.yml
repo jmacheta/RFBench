@@ -419,6 +419,8 @@ words:
 - winepath
 - wineprefix
 - wsadata
+- wsaenetreset
+- wsaenotconn
 - wsaeshutdown
 - wsapollfd
 - xadc
