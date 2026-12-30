@@ -17,11 +17,6 @@ using namespace rfbench::device;
 namespace {
 
 // In one line, which is safe: a factor is selected then.
-struct TransducerReadBack {
-  std::string query;
-  std::vector<std::size_t> slots;
-};
-
 // A written mode entry decides, else the copy the plugin holds.
 Mode target_mode_of(Values const &changes, Mode held) {
   for(auto const &entry : changes) {
@@ -35,24 +30,6 @@ Mode target_mode_of(Values const &changes, Mode held) {
     return *text == "network_analyzer" ? Mode::network : Mode::analyzer;
   }
   return held == Mode::network ? Mode::network : Mode::analyzer;
-}
-
-TransducerReadBack transducer_read_back(WriteState const &state) {
-  TransducerReadBack read_back;
-  for(std::size_t const slot : iota(std::size_t{0}, transducer_count)) {
-    if(!state.select_sent[slot] && !state.state_sent[slot]) {
-      continue;
-    }
-    read_back.slots.push_back(slot);
-    if(!read_back.query.empty()) {
-      read_back.query += ";:"; // a bare `;` drops the query that follows
-    }
-    read_back.query += std::string{slot == 0 ? "CORR:TRAN1:STAT?" : "CORR:TRAN2:STAT?"};
-    if(state.select_sent[slot]) {
-      read_back.query += ";:" + std::string{slot == 0 ? "CORR:TRAN1:UNIT?" : "CORR:TRAN2:UNIT?"};
-    }
-  }
-  return read_back;
 }
 
 } // namespace
@@ -216,41 +193,14 @@ Result<void> FshDevice::read_back_transducers(Values const &changes, WriteState 
   if(state.select_sent[1]) {
     transducers[1].select = std::get<std::string>(changes[state.valid.at("correction.transducer[2].select")].second);
   }
-  auto const read_back = transducer_read_back(state);
-  if(read_back.query.empty()) {
-    return {};
-  }
-  auto const reply = ask(read_back.query);
-  if(!reply.has_value()) {
-    return std::unexpected(reply.error());
-  }
-  auto const values = split(*reply, ';');
-  std::size_t expected = 0;
-  for(std::size_t const slot : read_back.slots) {
-    expected += state.select_sent[slot] ? std::size_t{2} : std::size_t{1};
-  }
-  if(values.size() != expected) {
-    return std::unexpected(device_error("the transducer read-back reply has " + std::to_string(values.size()) + " values, not " +
-                                        std::to_string(expected) + ": '" + *reply + "'"));
-  }
-  std::size_t index = 0;
-  for(std::size_t const slot : read_back.slots) {
-    auto const state_number = parse_number(values[index]);
-    if(!state_number.has_value() || (*state_number != 0 && *state_number != 1)) {
-      return std::unexpected(device_error("the transducer read-back holds '" + std::string{values[index]} + "', no 0 or 1"));
-    }
-    transducers[slot].state = *state_number != 0;
-    ++index;
-    if(state.select_sent[slot]) {
-      auto const unit = trim(values[index]);
-      if(unit.empty()) {
-        return std::unexpected(device_error("the transducer read-back holds no unit: '" + *reply + "'"));
-      }
-      transducers[slot].unit = std::string{unit};
-      ++index;
+  // The unit follows a new factor only.
+  TransducerQueries queries;
+  for(std::size_t const slot : iota(std::size_t{0}, transducer_count)) {
+    if(state.select_sent[slot] || state.state_sent[slot]) {
+      queries[slot] = state.select_sent[slot];
     }
   }
-  return {};
+  return query_transducers(queries);
 }
 
 void FshDevice::apply_continuous(Values const &changes, WriteState const &state) {

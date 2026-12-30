@@ -238,7 +238,7 @@ Result<std::string> FshDevice::read_mode() { return ask("INST?"); }
 
 // The state queries go only for a selected transducer: without a factor they get no reply and hang the connection.
 Result<void> FshDevice::read_transducer_state() {
-  std::size_t selected = 0;
+  TransducerQueries queries;
   for(std::size_t const slot : iota(std::size_t{0}, transducer_count)) {
     auto const sel = ask(slot == 0 ? "CORR:TRAN1:SEL?" : "CORR:TRAN2:SEL?");
     if(!sel.has_value()) {
@@ -249,35 +249,47 @@ Result<void> FshDevice::read_transducer_state() {
     transducer.state = !transducer.select.empty();
     transducer.unit.reset();
     if(transducer.state) {
-      ++selected;
+      queries[slot] = true;
     }
   }
-  if(selected == 0) {
-    return {};
-  }
+  return query_transducers(queries);
+}
+
+Result<void> FshDevice::query_transducers(TransducerQueries const &with_unit) {
   std::string line;
+  std::size_t expected = 0;
   for(std::size_t const slot : iota(std::size_t{0}, transducer_count)) {
-    if(!transducers[slot].state) {
+    auto const unit = with_unit[slot];
+    if(!unit.has_value()) {
       continue;
     }
     // The FSH drops a query that follows a bare `;`: the separator is `;:`.
     if(!line.empty()) {
       line += ";:";
     }
-    line += std::string{slot == 0 ? "CORR:TRAN1:STAT?" : "CORR:TRAN2:STAT?"} + ";:" + (slot == 0 ? "CORR:TRAN1:UNIT?" : "CORR:TRAN2:UNIT?");
+    line += slot == 0 ? "CORR:TRAN1:STAT?" : "CORR:TRAN2:STAT?";
+    ++expected;
+    if(*unit) {
+      line += slot == 0 ? ";:CORR:TRAN1:UNIT?" : ";:CORR:TRAN2:UNIT?";
+      ++expected;
+    }
+  }
+  if(line.empty()) {
+    return {};
   }
   auto const reply = ask(line);
   if(!reply.has_value()) {
     return std::unexpected(reply.error());
   }
   auto const values = split(*reply, ';');
-  if(values.size() != 2 * selected) {
+  if(values.size() != expected) {
     return std::unexpected(device_error("the transducer state reply has " + std::to_string(values.size()) + " values, not " +
-                                        std::to_string(2 * selected) + ": '" + *reply + "'"));
+                                        std::to_string(expected) + ": '" + *reply + "'"));
   }
   std::size_t index = 0;
   for(std::size_t const slot : iota(std::size_t{0}, transducer_count)) {
-    if(!transducers[slot].state) {
+    auto const with = with_unit[slot];
+    if(!with.has_value()) {
       continue;
     }
     auto const state_number = parse_number(values[index++]);
@@ -285,6 +297,9 @@ Result<void> FshDevice::read_transducer_state() {
       return std::unexpected(device_error("the transducer state reply holds '" + std::string{values[index - 1]} + "', no 0 or 1"));
     }
     transducers[slot].state = *state_number != 0;
+    if(!*with) {
+      continue;
+    }
     auto const unit = trim(values[index++]);
     if(unit.empty()) {
       return std::unexpected(device_error("the transducer state reply holds no unit: '" + *reply + "'"));

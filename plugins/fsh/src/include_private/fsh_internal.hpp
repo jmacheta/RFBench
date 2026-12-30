@@ -409,6 +409,9 @@ private:
   device::Result<void> read_power();
   device::Result<std::string> read_mode();
   device::Result<void> read_transducer_state();
+  // Per slot: not asked, the state, or the state and the unit.
+  using TransducerQueries = std::array<std::optional<bool>, transducer_count>;
+  device::Result<void> query_transducers(TransducerQueries const &with_unit);
   device::Result<void> read_transducers();
   device::Result<void> read_gps();
   device::Result<void> read_gps_position();
