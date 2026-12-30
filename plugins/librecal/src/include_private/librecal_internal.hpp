@@ -14,6 +14,7 @@
 
 #include "rfbench/device/device.hpp"
 #include "rfbench/plugins/librecal/librecal_device.hpp"
+#include "rfbench/transport/contract.hpp"
 #include "rfbench/transport/stream.hpp"
 
 namespace rfbench::plugins::librecal {
@@ -60,7 +61,8 @@ private:
   std::map<device::Id, device::Table> tables; // the coefficient tables read so far, of coefficient_set
 };
 
-[[nodiscard]] device::Schema build_schema(std::string label, std::size_t ports, std::vector<std::string> const &sets);
+[[nodiscard]] device::Schema build_schema(std::string label, std::size_t ports, std::vector<std::string> const &sets)
+    RFBENCH_PRE(ports >= 1 && !sets.empty());
 
 } // namespace rfbench::plugins::librecal
 

@@ -4,10 +4,10 @@
 #include <vector>
 
 #include "fake_device.hpp"
+#include "librevna_protocol.hpp"
 #include "rfbench/conformance/suite.hpp"
 #include "rfbench/device/device.hpp"
 #include "rfbench/plugins/librevna/librevna_device.hpp"
-#include "librevna_protocol.hpp"
 
 namespace {
 

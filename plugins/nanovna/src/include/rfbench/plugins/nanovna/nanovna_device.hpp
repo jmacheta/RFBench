@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "rfbench/device/device.hpp"
+#include "rfbench/transport/contract.hpp"
 #include "rfbench/transport/stream.hpp"
 
 namespace rfbench::plugins::nanovna {
@@ -32,7 +33,8 @@ struct NanoVnaOptions {
  * @return the open device, or why the device is not one this plugin drives
  */
 [[nodiscard]] device::Result<std::unique_ptr<device::Device>> open_nanovna(std::unique_ptr<transport::Stream> stream, NanoVnaOptions const &options,
-                                                                           device::Host &host, device::Progress &progress);
+                                                                           device::Host &host, device::Progress &progress)
+    RFBENCH_PRE(stream != nullptr);
 
 // The driver of the nanovna plugin. discover matches USB 0483:5740 with a product "NanoVNA…", and 04b4:0008.
 class NanoVnaDriver final : public device::Driver {

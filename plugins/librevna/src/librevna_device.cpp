@@ -18,9 +18,7 @@ LibreVnaDevice::LibreVnaDevice(std::unique_ptr<PacketLink> link_, Host &host_, L
 
 LibreVnaDevice::~LibreVnaDevice() {
   // Close sends nothing: the buffered input goes and the link releases the device with it.
-  if(link != nullptr) {
-    link->discard_input();
-  }
+  link->discard_input();
 }
 
 bool LibreVnaDevice::stop_requested() const {

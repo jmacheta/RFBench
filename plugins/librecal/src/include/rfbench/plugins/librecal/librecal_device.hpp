@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "rfbench/device/device.hpp"
+#include "rfbench/transport/contract.hpp"
 #include "rfbench/transport/stream.hpp"
 
 // The LibreCAL: an electronic calibration module behind a serial SCPI-like port. The device itself is private to the
@@ -26,7 +27,8 @@ namespace rfbench::plugins::librecal {
  *         option line is missing or different, a line has the wrong number of finite values, the frequency does not rise
  *         or the point count differs
  */
-[[nodiscard]] device::Result<device::Table> parse_coefficients(std::string_view file, std::size_t ports, std::size_t points);
+[[nodiscard]] device::Result<device::Table> parse_coefficients(std::string_view file, std::size_t ports, std::size_t points)
+    RFBENCH_PRE(ports == 1 || ports == 2);
 
 /**
  * Opens a LibreCAL over a stream the caller chose: the real device through Driver::open, a test through
@@ -39,7 +41,7 @@ namespace rfbench::plugins::librecal {
  * @return the open module, or why the device is not one this plugin drives
  */
 [[nodiscard]] device::Result<std::unique_ptr<device::Device>> open_librecal(std::unique_ptr<transport::Stream> stream, device::Host &host,
-                                                                            device::Progress &progress);
+                                                                            device::Progress &progress) RFBENCH_PRE(stream != nullptr);
 
 // The driver of the librecal plugin: name "librecal"; discover matches USB 1209:4122 and 0483:4122 with the product
 // "LibreCAL".
