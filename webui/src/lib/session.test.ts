@@ -191,9 +191,9 @@ describe("SessionPool", () => {
       return session;
     };
     const plan = { profile: { steps: [] }, inputs: {}, off: [] } as never;
-    (await at("tinysa:a")).setPlan(plan);
-    expect((await at("tinysa:b")).runPlan).toBeNull();
-    expect((await at("tinysa:a")).runPlan).toEqual(plan);
+    (await at("tinysa:a")).runs.setPlan(plan);
+    expect((await at("tinysa:b")).runs.plan).toBeNull();
+    expect((await at("tinysa:a")).runs.plan).toEqual(plan);
     vi.unstubAllGlobals();
   });
   it("drops a zoom no open view took", async () => {

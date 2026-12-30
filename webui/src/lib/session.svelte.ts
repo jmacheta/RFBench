@@ -7,27 +7,17 @@ import { levelOffset, levelView, type LevelPoint, type LevelState } from "./leve
 import { decodeBytes } from "./measure";
 import type { MonitorStatus } from "./monitor";
 import type { ResponsePoint, ResponseReference } from "./response";
-import { startParams, underWay, type Profile, type RunEstimate, type RunFields, type RunPlan, type RunStatus } from "./run";
+import type { RunStatus } from "./run";
+import { Profiles, RunState } from "./run.svelte";
 import { formatQuantity, levelNumber, display_digits, errorMessage, formatValue, clockText } from "./format";
 import { chips, runParameterOf } from "./groups";
 import { displayName } from "./name";
 import { actionModel, type ActionModel, type Jobs, type JsonValue, type SchemaJson, type SchemaParameter } from "./panel";
 import type { ManualSession } from "./calibration";
 import type { DecodedFrame, Method, ProtocolClient } from "./protocol";
-import { plan_prefix } from "./workspace_store";
 
 const run_methods = { start: "run.start", continue: "run.continue", stop: "run.stop", clear: "run.clear" } as const;
 const monitor_methods = { start: "monitor.start", stop: "monitor.stop", clear: "monitor.clear", events: "monitor.events" } as const;
-
-/** A missing or broken entry gives none. */
-function keptPlan(address: string): RunPlan | null {
-  try {
-    const kept = JSON.parse(sessionStorage.getItem(plan_prefix + address) ?? "null") as RunPlan | null;
-    return kept !== null && Array.isArray(kept.profile?.steps) && Array.isArray(kept.off) ? kept : null;
-  } catch {
-    return null;
-  }
-}
 
 interface SchemaEvent {
   device: string;
@@ -194,13 +184,6 @@ export class DeviceSession {
   operationStatus = $state<{ label: string; text: string; error: boolean } | null>(null);
   level = $state<LevelState | null>(null);
   levelRun = $state<LevelRun | null>(null);
-  runStatus = $state.raw<RunStatus | null>(null);
-  runPlan = $state.raw<RunPlan | null>(null);
-  profiles = $state.raw<Profile[]>([]); // of the standards the server ships
-  runEstimate = $state.raw<RunEstimate | null>(null); // of the next start
-  private estimateTimer: ReturnType<typeof setTimeout> | undefined;
-  private estimates = 0;
-  runFields = $state.raw<RunFields | null>(null); // the form of a profile
   runStarts = $state(0); // starts and continues from this page: its tiles switch to the result
   runZoom = $state.raw<{ start: number; stop: number } | { stream: string; center: number } | null>(null); // asked by the strip or the monitor, taken by the plot
   monitorStatus = $state.raw<MonitorStatus | null>(null);
@@ -216,6 +199,8 @@ export class DeviceSession {
   manualStep = $state<{ operation: string | null; step: string; done: DoneEvent | null } | null>(null);
   // Assigned in the constructor, after the ids they read.
   readonly deviceName: string;
+  readonly runs: RunState;
+  private readonly profiles: Profiles;
   readonly runParameter = $derived(runParameterOf(this.schema));
   readonly singleAction = $derived((this.schema?.actions ?? []).find((candidate) => candidate.tag === "spectrum.single_sweep") ?? null);
   readonly measuresNetwork = $derived((this.schema?.parameters ?? []).some((parameter) => parameter.tag === "vna.parameters"));
@@ -252,9 +237,11 @@ export class DeviceSession {
   private viewers = 0; // the tiles drawing this device; without one it sends values only
   private ticker: ReturnType<typeof setInterval> | null = null;
 
-  constructor(client: ProtocolClient, deviceId: string) {
+  constructor(client: ProtocolClient, deviceId: string, profiles = new Profiles(client)) {
     this.client = client;
     this.deviceId = deviceId;
+    this.profiles = profiles;
+    this.runs = new RunState(client, deviceId, profiles, () => this.listed?.address);
     this.deviceName = $derived(
       this.listed !== null ? displayName(this.listed.label, this.listed.serial, this.listed.address) : (this.schema?.device_label ?? this.deviceId),
     );
@@ -435,21 +422,8 @@ export class DeviceSession {
     this.on("device.recording", (event: RecordingState) => {
       this.recording = event;
     });
-    client
-      .request<{ profiles?: Profile[]; fields?: RunFields }>("run.profiles")
-      .then((answer) => {
-        this.profiles = answer.profiles ?? [];
-        this.runFields = answer.fields ?? null;
-      })
-      .catch(() => {});
-    this.on("run.status", (event: { device: string; run: RunStatus | null }) => {
-      this.runStatus = event.run;
-      // A page that did not start it takes the run's profile for the next start.
-      if (event.run !== null && this.runPlan === null) {
-        const off = event.run.steps.filter((step) => step.state === "off").map((step) => step.id);
-        this.setPlan({ profile: event.run.profile, inputs: event.run.inputs, off, rbw: event.run.rbw });
-      }
-    });
+    this.profiles.ask();
+    this.on("run.status", (event: { device: string; run: RunStatus | null }) => this.runs.took(event.run));
     this.on("monitor.status", (event: { device: string; monitor: MonitorStatus | null }) => {
       this.monitorStatus = event.monitor;
     });
@@ -521,10 +495,7 @@ export class DeviceSession {
           return;
         }
         this.listed = entry;
-        const plan = keptPlan(entry.address) ?? this.runPlan;
-        if (plan !== null) {
-          this.setPlan(plan);
-        }
+        this.runs.restore(entry.address);
       })
       .catch(() => {
         // Best effort: without it the device is named by its schema or id.
@@ -659,23 +630,6 @@ export class DeviceSession {
     }
   }
 
-  setPlan(plan: RunPlan | null): void {
-    this.runPlan = plan;
-    const address = this.listed?.address;
-    if (address === undefined) {
-      return; // stored when the list names the device
-    }
-    try {
-      if (plan === null) {
-        sessionStorage.removeItem(plan_prefix + address);
-      } else {
-        sessionStorage.setItem(plan_prefix + address, JSON.stringify(plan));
-      }
-    } catch {
-      // without storage it goes with the page
-    }
-  }
-
   /** A zoom for the views open now: one that none takes is dropped. */
   askZoom(zoom: NonNullable<DeviceSession["runZoom"]>): void {
     this.runZoom = zoom;
@@ -685,25 +639,6 @@ export class DeviceSession {
   /** `monitor.start`, `monitor.stop`, `monitor.clear` or `monitor.events`; a refusal throws. */
   monitor<T>(method: keyof typeof monitor_methods, params: Record<string, unknown> = {}): Promise<T> {
     return this.client.request<T>(monitor_methods[method], { ...params, device: this.deviceId });
-  }
-
-  /** The time of the next start, asked 300 ms after the last change. */
-  askEstimate(stream: string): void {
-    clearTimeout(this.estimateTimer);
-    this.estimateTimer = setTimeout(() => void this.estimate(stream), 300);
-  }
-
-  private async estimate(stream: string): Promise<void> {
-    const plan = this.runPlan;
-    if (plan === null || (this.runStatus !== null && underWay(this.runStatus))) {
-      return;
-    }
-    const asked = ++this.estimates;
-    // A refusal is Start's to say: there is just no time then.
-    const answer = await this.client.request<RunEstimate>("run.estimate", { ...startParams(stream, plan), device: this.deviceId }).catch(() => null);
-    if (asked === this.estimates) {
-      this.runEstimate = answer;
-    }
   }
 
   /** `run.start`, `run.continue`, `run.stop` or `run.clear`; a refusal throws. */
@@ -886,9 +821,11 @@ export class DeviceSession {
 export class SessionPool {
   private readonly entries = new Map<string, DeviceSession>();
   private readonly client: ProtocolClient;
+  private readonly profiles: Profiles;
 
   constructor(client: ProtocolClient) {
     this.client = client;
+    this.profiles = new Profiles(client);
   }
 
   acquire(deviceId: string): DeviceSession {
@@ -897,10 +834,10 @@ export class SessionPool {
       // In a root of their own: the teardown of the component that asks first would freeze the deriveds.
       let made: DeviceSession | undefined;
       $effect.root(() => {
-        made = new DeviceSession(this.client, deviceId);
+        made = new DeviceSession(this.client, deviceId, this.profiles);
       });
       // Vitest compiles for the server, where `$effect.root` runs nothing and deriveds are plain getters.
-      session = made ?? new DeviceSession(this.client, deviceId);
+      session = made ?? new DeviceSession(this.client, deviceId, this.profiles);
       this.entries.set(deviceId, session);
       session.start();
     }

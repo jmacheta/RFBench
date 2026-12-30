@@ -61,7 +61,7 @@
   const streamCount = $derived((schema?.streams ?? []).filter((candidate) => !isRunStream(schema, candidate.id)).length);
   const result = $derived(runStream(schema, tile.stream));
   const onResult = $derived(isRunStream(schema, tile.stream));
-  const hasRun = $derived(result !== "" && (session.runStatus !== null || session.runPlan !== null));
+  const hasRun = $derived(result !== "" && (session.runs.status !== null || session.runs.plan !== null));
   const computed = $derived(stream?.source === undefined ? "" : stream.id);
 
   // The server computes the streams of IQ only for who asks.
