@@ -29,6 +29,16 @@ std::uint64_t big_endian(std::string_view bytes) {
 
 } // namespace
 
+std::string announced_name() {
+  std::string out;
+  for(char const at : host_name()) {
+    if(at > ' ' && at <= '~' && out.size() < max_announced_name) {
+      out += at;
+    }
+  }
+  return out.empty() ? "rfbench" : out;
+}
+
 std::string discovery_query() {
   std::string packet{query_head};
   packet.resize(discovery_query_size, '\0');
