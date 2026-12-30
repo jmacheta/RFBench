@@ -112,10 +112,11 @@ constexpr std::size_t max_ranges = 32;
 std::size_t piece_of(LimitSpec const &line, LimitPoint const &spot) {
   auto const [first, last] = std::ranges::equal_range(line.points, spot.x, std::less<>{}, &LimitPoint::x);
   auto const place = static_cast<std::size_t>(first - line.points.begin());
-  if(first == last || first->y == spot.y) {
+  // The nearest: a relative line's shift leaves rounding.
+  auto const side = std::ranges::min_element(first, last, {}, [&spot](LimitPoint const &point) { return std::abs(point.y - spot.y); });
+  if(side == first) {
     return place == 0 ? 0 : place - 1;
   }
-  auto const side = std::ranges::find(first, last, spot.y, &LimitPoint::y);
   return std::min(static_cast<std::size_t>(side - line.points.begin()), line.points.size() - 2);
 }
 

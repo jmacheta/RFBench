@@ -3116,7 +3116,7 @@ TEST(Measure, AStepOfARelativeLineIsFoundThroughTheRoundingOfItsShift) {
     ASSERT_TRUE(result.has_value() && result->limits.has_value());
     auto const &pieces = result->limits->lines[0].segments;
     EXPECT_GT(pieces[0].margin.value_or(-1), 0) << level;
-    EXPECT_LT(pieces[2].margin.value_or(1), 20) << level;
+    EXPECT_LT(pieces[2].margin.value_or(1), 0) << level;
   }
 }
 
