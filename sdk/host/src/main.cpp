@@ -66,7 +66,14 @@ public:
     }
   }
 
-  void send(json const &message) { std::ignore = wire.send_json(message); }
+  // A message the server would refuse ends the process, so that no call is left waiting for it.
+  void send(json const &message) {
+    auto const text = device::json_text(message);
+    if(text.size() > host::max_message_bytes) {
+      throw Malformed{"a message beyond the limit"};
+    }
+    std::ignore = wire.send('J', text, milliseconds::max());
+  }
 
   // NOLINTNEXTLINE(cppcoreguidelines-avoid-const-or-ref-data-members): it borrows what outlives it
   host::Wire &wire;
@@ -106,7 +113,16 @@ public:
   }
   void not_busy() override { server.send({{"event", "not_busy"}}); }
   [[nodiscard]] device::StopReason stop_requested() const override { return last_stop = server.stop_requested(); }
-  void frame(device::Frame frame) override { std::ignore = server.wire.send('F', device::encode_frame(frame, ""), milliseconds::max()); }
+  void frame(device::Frame frame) override {
+    auto const message = device::encode_frame(frame, "");
+    if(message.size() > host::max_message_bytes) {
+      server.send({{"event", "log"},
+                   {"level", static_cast<int>(device::Level::warning)},
+                   {"message", "a frame of " + frame.stream + " is beyond the message limit"}});
+      return;
+    }
+    std::ignore = server.wire.send('F', message, milliseconds::max());
+  }
   void changed(device::Values values, std::uint64_t settings_sequence) override {
     server.send({{"event", "changed"}, {"values", device::to_json(values)}, {"sequence", settings_sequence}});
   }

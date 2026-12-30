@@ -330,6 +330,16 @@ TEST(Host, ACrashedHostClosesItsDeviceAndTheDeviceOpensAgain) {
   EXPECT_NO_CHILDREN();
 }
 
+TEST(Host, AResultBeyondTheMessageLimitEndsTheHostInsteadOfTheCallWaiting) {
+  Server server;
+  auto const device = server.open("hostile:x?big=run");
+  server.watch(device);
+  server.send("device.run", {{"device", device}, {"action", "count"}, {"args", json::object()}});
+  EXPECT_TRUE(server.event("device.closed", device).has_value());
+  server.manager.reset();
+  EXPECT_NO_CHILDREN();
+}
+
 TEST(Host, TwoHostsRunAtOnceAndDiscoveryListsAsInProcess) {
   Server server;
   auto const found = server.call("devices.discover", json::object());

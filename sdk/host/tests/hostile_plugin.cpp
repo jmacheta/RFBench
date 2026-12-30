@@ -1,7 +1,7 @@
 // The test-only module of the process host: a device that hangs, aborts or lingers where its address says so.
 // hostile:x?hang=open|write|acquire|close, ?abort=acquire, ?linger=<file> (the session of a closed device ends 4 s later,
 // then the file is written), ?fail=open (after that session began), ?wait=cancel|pause, ?mark=1 (the open writes "opened"
-// into the data directory); the configured address hostile:discover hangs the discovery.
+// into the data directory), ?big=run (the result is beyond the message limit); the configured address hostile:discover hangs the discovery.
 
 #include <atomic>
 #include <chrono>
@@ -92,6 +92,9 @@ public:
   Result<Values> run(Id const &action, Values const & /*arguments*/, Progress &progress) override {
     if(action != "count") {
       return std::unexpected(Error{.code = Code::unsupported, .message = "no such action", .id = action});
+    }
+    if(option("big") == "run") {
+      return Values{{"steps", std::string(std::size_t{65} << 20U, 'x')}};
     }
     progress.report(0.5, "half");
     while(option("wait") == "cancel" && progress.stop_requested() == StopReason::none) {
