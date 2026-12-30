@@ -21,7 +21,9 @@ set_target_properties(rfbench_tinysa PROPERTIES POSITION_INDEPENDENT_CODE ON CXX
 
 if (UNIX)
   rfbench_add_fuzzer(tinysa_reply LIBRARY rfbench_tinysa INCLUDE "${CMAKE_CURRENT_SOURCE_DIR}/src/include_private")
-  rfbench_add_fuzzer(tinysa_state LIBRARY rfbench_tinysa INCLUDE "${RFBench_SOURCE_DIR}/sdk/test_support/include")
+  rfbench_add_fuzzer(
+    tinysa_state LIBRARY rfbench_tinysa INCLUDE "${RFBench_SOURCE_DIR}/sdk/test_support/include" "${CMAKE_CURRENT_SOURCE_DIR}/tests"
+  )
 endif ()
 
 rfbench_add_plugin(tinysa SOURCES src/plugin.cpp)

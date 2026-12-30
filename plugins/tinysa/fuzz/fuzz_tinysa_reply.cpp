@@ -11,7 +11,7 @@ using namespace rfbench::plugins::tinysa;
 
 namespace {
 
-constexpr std::size_t decoder_count = 5;
+constexpr std::size_t decoder_count = 9;
 constexpr std::size_t reply_points_modulus = 300;
 
 } // namespace
@@ -35,6 +35,18 @@ extern "C" int LLVMFuzzerTestOneInput(std::uint8_t const *data, std::size_t size
     break;
   case 3:
     std::ignore = parse_window(reply);
+    break;
+  case 4:
+    std::ignore = after_echo(reply, reply.substr(0, data[0] / decoder_count));
+    break;
+  case 5:
+    std::ignore = parse_range(reply);
+    break;
+  case 6:
+    std::ignore = parse_channels(reply);
+    break;
+  case 7:
+    std::ignore = value_line(reply);
     break;
   default:
     std::ignore = parse_scanraw(reply, static_cast<std::int64_t>(data[0]));
