@@ -673,3 +673,11 @@ TEST(RunSingle, TheFrequencyOfASumIsThatOfTheHighestPointRead) {
 }
 
 } // namespace
+
+TEST(RunJudge, NoiseAtTheEdgeOfASweepIsNoTone) {
+  auto trace = noise(-80);
+  trace.level[0] = -75; // 4.9 dB over the mean of the 5 kHz inside the trace
+  auto asked = rules({.limit = flat(0, 100e3, -60)});
+  asked.asked_rbw = 100;
+  EXPECT_NEAR(judge_trace(trace, asked).level[0], -85, 1e-9);
+}

@@ -53,7 +53,11 @@ public:
   [[nodiscard]] double at(std::size_t point) const {
     double const read = trace.level[point];
     if(mean) {
-      return read - mean->at(point) < tone_db ? read + (10 * std::log10(per / rbw)) : read;
+      // The mean is over the part of the window inside the trace.
+      double const at_x = trace.x[point];
+      double const inside = std::min(at_x + mean->half, trace.x_max) - std::max(at_x - mean->half, trace.x_min);
+      double const around = mean->at(point) + (10 * std::log10(2 * mean->half / inside));
+      return read - around < tone_db ? read + (10 * std::log10(per / rbw)) : read;
     }
     if(!power) {
       return read;
