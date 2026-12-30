@@ -60,6 +60,13 @@ test("a run detects the ports, calibrates, and the chip says so until the sweep 
   await expect(chip).toHaveText("no calibration");
   await expect(dialog(page).getByTestId("cal-temperature")).toHaveText("Stable");
   await expect(dialog(page).getByTestId("cal-sweep")).toContainText("1.5 GHz – 3.5 GHz, 501 points");
+  // The arrows write the minus of the UI, and the field reads it.
+  const stimulus = dialog(page).getByLabel("Stimulus (dBm)");
+  await stimulus.fill("-10");
+  await stimulus.press("ArrowUp");
+  await expect(stimulus).toHaveValue("−9");
+  await expect(dialog(page).getByRole("button", { name: "Start" })).toBeEnabled();
+  await stimulus.fill("");
   await dialog(page).getByRole("button", { name: "Start" }).click();
   await expect(dialog(page).getByText("Calibration done.")).toBeVisible();
   await expect(dialog(page).getByRole("listitem")).toHaveText(["VNA port 1: module port 1", "VNA port 2: module port 2"]);

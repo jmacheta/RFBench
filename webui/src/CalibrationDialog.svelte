@@ -2,7 +2,7 @@
   import { getContext } from "svelte";
   import { assignmentProblem, detectedPorts, deviationLines, isModule, moduleOf, requestPorts, temperatureText } from "./lib/calibration";
   import { downloadBlob } from "./lib/download";
-  import { errorMessage, formatQuantity } from "./lib/format";
+  import { parseQuantity, errorMessage, formatQuantity } from "./lib/format";
   import { decodeBytes, encodeFile } from "./lib/measure";
   import { displayName } from "./lib/name";
   import type { DeviceSession, SessionPool } from "./lib/session.svelte";
@@ -45,7 +45,8 @@
     const value = tagged("vna.calibration");
     return typeof value === "string" && value !== "None" ? value : "";
   });
-  const stimulusProblem = $derived(stimulus.trim() !== "" && !Number.isFinite(Number(stimulus.replace(",", "."))) ? "The stimulus level is not a number." : null);
+  const stimulusLevel = $derived(stimulus.trim() === "" ? null : parseQuantity(stimulus, "dBm"));
+  const stimulusProblem = $derived(stimulusLevel?.ok === false ? "The stimulus level is not a number." : null);
   // A manual calibration under way is shown whatever was chosen.
   $effect(() => {
     if (session.manual !== null) {
@@ -130,7 +131,7 @@
       session.startCalibration(module.deviceId, {
         ports: requestPorts(choices),
         ...(typeof set === "string" ? { set } : {}),
-        ...(stimulus.trim() === "" ? {} : { stimulus_dbm: Number(stimulus.replace(",", ".")) }),
+        ...(stimulusLevel?.ok ? { stimulus_dbm: stimulusLevel.value } : {}),
         ...(unstable ? { allow_unstable: allowUnstable } : {}),
       }, detect),
     );
