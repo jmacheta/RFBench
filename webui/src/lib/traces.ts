@@ -243,3 +243,11 @@ export function traceSummary(trace: TraceSetting, traces: TraceSetting[], channe
   }
   return parts.filter((part) => part !== "").join(", ");
 }
+
+/** The same group delay aperture in the other unit: points either side of `step` Hz, or a width in Hz; without a frame (`step` 0) the defaults. */
+export function apertureIn(unit: "pts" | "hz", value: number, step: number, span: number): number {
+  if (unit === "hz") {
+    return step > 0 ? 2 * value * step : span / 100;
+  }
+  return step > 0 ? Math.max(1, Math.round(value / (2 * step))) : 2;
+}

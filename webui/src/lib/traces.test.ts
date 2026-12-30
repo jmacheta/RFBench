@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { MeasureHeader, TraceSetting } from "./measure";
 import type { SchemaJson } from "./panel";
 import type { DecodedFrame } from "./protocol";
-import { baseNumber, drawnMemories, drawnTraces, effectiveTraces, freeNumber, liveTraces, markerTraceNo, mathLabel, nameOf, offTraceSwitches, setMarkerTrace, traceName, traceSummary, unmeasured } from "./traces";
+import { baseNumber, drawnMemories, drawnTraces, effectiveTraces, freeNumber, liveTraces, markerTraceNo, mathLabel, nameOf, offTraceSwitches, setMarkerTrace, traceName, apertureIn, traceSummary, unmeasured } from "./traces";
 
 const plain = (id: number, source: string, more: Partial<TraceSetting> = {}): TraceSetting => ({ id, source, mode: "clear_write", count: 10, ...more });
 const spectrum = ["trace[1]", "trace[2]"];
@@ -106,5 +106,15 @@ describe("a trace's summary", () => {
     const memories = [{ trace: 2, slot: 3, name: "Filter", frame: {} as DecodedFrame, shown: true }];
     const label = (math: string) => mathLabel(math, [], ["trace[1]", "trace[2]"], memories);
     expect(["", "-T2", "+T2M1", "*T2M3", "/T12", "MEM", "T2", "-T2M"].map(label)).toEqual(["", "− T2", "+ T2 mem 1", "× Filter", "÷ T12", "", "", ""]);
+  });
+});
+
+describe("the delay aperture's unit", () => {
+  it("keeps the width when the unit is switched", () => {
+    expect(apertureIn("hz", 2, 1e6, 0)).toBe(4e6); // 2 points either side of 1 MHz
+    expect(apertureIn("pts", 4e6, 1e6, 0)).toBe(2);
+    expect(apertureIn("pts", 2.5, 1e6, 0)).toBe(1); // a point at least
+    expect(apertureIn("hz", 2, 0, 5e8)).toBe(5e6); // without a frame 1 % of the span
+    expect(apertureIn("pts", 1e6, 0, 5e8)).toBe(2);
   });
 });
