@@ -135,22 +135,7 @@ void DeviceManager::Impl::publish_calibration(DeviceEntry &entry) {
   }
 }
 
-// A job collects the raw frame; an active calibration corrects it.
 std::shared_ptr<device::Frame const> DeviceManager::Impl::calibrate_frame(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &raw) {
-  if(raw->swept.has_value() && entry.job != nullptr && raw->stream == entry.job->stream) {
-    device::Lock const lock{entry.job->mutex};
-    entry.job->arrived = std::chrono::steady_clock::now();
-  }
-  if(!raw->swept.has_value() && entry.job != nullptr && entry.job->device == entry.id && !entry.job->corrected) {
-    if(entry.job->stream.empty()) {
-      device::Lock const lock{entry.job->mutex};
-      entry.job->frame = raw;
-      entry.job->arrived = std::chrono::steady_clock::now();
-      entry.job->changed.notify_all();
-    } else if(raw->stream == entry.job->stream) {
-      entry.job->queue(raw);
-    }
-  }
   if(entry.calibration == nullptr || raw->channels.empty() || !std::holds_alternative<std::vector<std::complex<float>>>(raw->channels.front().data)) {
     return raw;
   }

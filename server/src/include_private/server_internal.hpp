@@ -627,6 +627,9 @@ public:
   static void label_calibration(DeviceEntry &entry, device::Values &values, bool announce = false);
   void publish_calibration(DeviceEntry &entry) RFBENCH_REQUIRES(mutex);
   [[nodiscard]] static std::shared_ptr<device::Frame const> calibrate_frame(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &raw);
+  // device_events.cpp: the job that runs collects the raw frame
+  static void offer_to_job(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &raw);
+  [[nodiscard]] static nlohmann::json schema_event(DeviceEntry const &entry);
   void stop_jobs();
 
   class JobCalls; // the calls a job's thread makes on a device and waits for

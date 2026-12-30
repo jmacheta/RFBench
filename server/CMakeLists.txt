@@ -11,6 +11,7 @@ add_library(
   src/calibration_kits.cpp
   src/calibration_manual.cpp
   src/calibration_sequence.cpp
+  src/device_events.cpp
   src/device_manager.cpp
   src/discovery.cpp
   src/http_server.cpp
