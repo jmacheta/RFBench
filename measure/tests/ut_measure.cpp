@@ -2198,8 +2198,8 @@ TEST(Measure, AGivenFundamentalOutsideTheSpanCarriesNoValue) {
 }
 
 TEST(Measure, AtOiFindsTheTwoHighestTonesAndTheProducts) {
-  // Tones at x = 110 (−20 dBm) and 120 (−25 dBm), products at 100 (−50) and 130 (−45): the lower TOI is −20 + (−20 + 50)/2 = −5 dBm,
-  // the upper −25 + (−25 + 45)/2 = −15 dBm, the value their mean.
+  // Tones at x = 110 (−20 dBm) and 120 (−25 dBm), products at 100 (−50) and 130 (−45): the lower TOI is −20 + (−25 + 50)/2 = −7.5 dBm,
+  // the upper −25 + (−20 + 45)/2 = −12.5 dBm, the value their mean.
   std::vector<float> levels(31, -100.0F);
   levels[0] = -50.0F;
   levels[10] = -20.0F;
@@ -2217,9 +2217,9 @@ TEST(Measure, AtOiFindsTheTwoHighestTonesAndTheProducts) {
   EXPECT_NEAR(*row(*result->measurement, "im3_lower").x, 100.0, 1e-9);
   EXPECT_NEAR(*row(*result->measurement, "im3_lower").value, -50.0, 1e-5);
   ASSERT_TRUE(row(*result->measurement, "toi_lower").value.has_value());
-  EXPECT_NEAR(*row(*result->measurement, "toi_lower").value, -5.0, 1e-3);
+  EXPECT_NEAR(*row(*result->measurement, "toi_lower").value, -7.5, 1e-3);
   ASSERT_TRUE(row(*result->measurement, "toi_upper").value.has_value());
-  EXPECT_NEAR(*row(*result->measurement, "toi_upper").value, -15.0, 1e-3);
+  EXPECT_NEAR(*row(*result->measurement, "toi_upper").value, -12.5, 1e-3);
   ASSERT_TRUE(result->measurement->value.has_value());
   EXPECT_NEAR(*result->measurement->value, -10.0, 1e-3);
 }
@@ -2238,9 +2238,9 @@ TEST(Measure, AGivenTonesReadTheProductsAtTwiceMinusThemselves) {
   EXPECT_NEAR(*row(*result->measurement, "tone1").x, 120.0, 1e-9);
   EXPECT_NEAR(*row(*result->measurement, "tone2").x, 140.0, 1e-9);
   EXPECT_NEAR(*row(*result->measurement, "im3_lower").x, 100.0, 1e-9);
-  EXPECT_NEAR(*row(*result->measurement, "toi_lower").value, -5.0, 1e-3);
+  EXPECT_NEAR(*row(*result->measurement, "toi_lower").value, -7.5, 1e-3);
   EXPECT_NEAR(*row(*result->measurement, "im3_upper").x, 160.0, 1e-9);
-  EXPECT_NEAR(*row(*result->measurement, "toi_upper").value, -15.0, 1e-3);
+  EXPECT_NEAR(*row(*result->measurement, "toi_upper").value, -12.5, 1e-3);
   EXPECT_NEAR(*result->measurement->value, -10.0, 1e-3);
 }
 
@@ -5807,6 +5807,14 @@ TEST(Measure, ASpuriousRangeWithAGapDoesNotPass) {
   EXPECT_EQ(row(holed, "range1").reason, "has points without a value");
   EXPECT_EQ(holed.warnings,
             (std::vector<std::string>{"points without a value are skipped", "no ENBW ratio, using 1", "range 1 has points without a value"}));
+}
+
+TEST(Measure, AToiOfUnequalTonesIsTheSameOnBothSides) {
+  // An intercept of +10 dBm: 2·(−10) − 16 − 2·10 = −56 dBm below the tones, 2·(−16) − 10 − 2·10 = −62 dBm above them.
+  auto const toi = measurement_of(mask_trace({{40, -10.0F}, {60, -16.0F}, {20, -56.0F}, {80, -62.0F}}), spec_of("toi"));
+  EXPECT_NEAR(row(toi, "toi_lower").value.value_or(0), 10.0, 1e-3);
+  EXPECT_NEAR(row(toi, "toi_upper").value.value_or(0), 10.0, 1e-3);
+  EXPECT_NEAR(toi.value.value_or(0), 10.0, 1e-3);
 }
 
 TEST(Measure, AToiDoesNotTakeARippleOnAToneForTheOtherTone) {

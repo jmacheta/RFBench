@@ -1467,14 +1467,14 @@
         "label": "TOI lower",
         "reason": "",
         "unit": "dBm",
-        "value": 7.5
+        "value": 6.0
       },
       {
         "id": "toi_upper",
         "label": "TOI upper",
         "reason": "",
         "unit": "dBm",
-        "value": 4.5
+        "value": 6.0
       }
     ],
     "unit": "dBm",
