@@ -125,22 +125,32 @@ void LibreVnaDevice::accumulate_result(SpectrumAnalyzerPoint const &point, Cycle
 
 bool LibreVnaDevice::acquisition_limit_reached() const { return continuous && acquisition_limit > 0 && frames_delivered >= acquisition_limit; }
 
-void LibreVnaDevice::announce_sweeping(device::Sink &sink) {
-  if(sweeping != told_sweeping) {
-    told_sweeping = sweeping;
-    sink.changed({{"sweeping", sweeping}}, settings_sequence);
+void LibreVnaDevice::announce(device::Sink &sink) {
+  Values changes;
+  auto const tell = [&](char const *id, bool now, bool &was) {
+    if(now != was) {
+      was = now;
+      changes.emplace_back(id, now);
+    }
+  };
+  tell("sweeping", flags.sweeping, told.sweeping);
+  tell("status.pll_unlocked", flags.pll_unlocked, told.pll_unlocked);
+  tell("status.level_error", flags.level_error, told.level_error);
+  tell("status.adc_overload", flags.adc_overload, told.adc_overload);
+  if(!changes.empty()) {
+    sink.changed(std::move(changes), settings_sequence);
   }
 }
 
 Result<bool> LibreVnaDevice::begin_cycle(device::Sink &sink) {
   if((!continuous && !armed) || acquisition_limit_reached()) {
     // No arm, or the limit is reached. A SetIdle that was not confirmed is sent again.
-    if(sweeping) {
+    if(flags.sweeping) {
       if(auto const done = set_idle(); !done.has_value()) {
         return std::unexpected{done.error()};
       }
     }
-    announce_sweeping(sink);
+    announce(sink);
     if(auto const done = read_pass(sink); !done.has_value()) {
       return std::unexpected{done.error()};
     }
@@ -153,7 +163,7 @@ Result<bool> LibreVnaDevice::begin_cycle(device::Sink &sink) {
 }
 
 Result<void> LibreVnaDevice::start_cycle(device::Sink &sink) {
-  if(pending.has_value() || sweeping) {
+  if(pending.has_value() || flags.sweeping) {
     // A sweep a session left running is dropped, the stale datapoints are discarded.
     link->discard_input();
     pending.reset();
@@ -183,13 +193,13 @@ Result<void> LibreVnaDevice::start_cycle(device::Sink &sink) {
     cycle.part_points = cycle.settings.segments.front().points;
   }
   pending = std::move(cycle); // before the settings packet: its own datapoints join it
-  sweeping = true;            // the device may take a packet whose Ack is lost
-  if(auto const done = command(sweep_packet(0), &sink); !done.has_value()) {
+  flags.sweeping = true;            // the device may take a packet whose Ack is lost
+  if(auto const done = command(sweep_packet(0)); !done.has_value()) {
     pending.reset();
     return done;
   }
   armed = false;
-  announce_sweeping(sink);
+  announce(sink);
   return {};
 }
 
@@ -209,7 +219,7 @@ Result<bool> LibreVnaDevice::next_segment(device::Sink &sink) {
     cycle.passes = 0;
     cycle.next_point = 0;
     cycle.last_packet = steady_now();
-    return command(sweep_packet(cycle.segment), &sink);
+    return command(sweep_packet(cycle.segment));
   }();
   if(!sent.has_value()) {
     pending.reset();
@@ -259,7 +269,8 @@ Result<bool> LibreVnaDevice::wait_for_cycle(device::Sink &sink) {
     }
     if(received->has_value()) {
       cycle.last_packet = now;
-      handle_packet(received->value(), &sink);
+      handle_packet(received->value());
+      announce(sink);
       continue;
     }
     if(now - cycle.last_packet >= options.stall_limit) {
@@ -285,7 +296,7 @@ Result<void> LibreVnaDevice::finish_cycle(device::Sink &sink) {
   sink.frame(build_frame(cycle, std::chrono::system_clock::now()));
   ++frames_delivered;
   if(!continuous || acquisition_limit_reached()) {
-    announce_sweeping(sink); // no cycle follows
+    announce(sink); // no cycle follows
   }
   return {};
 }
@@ -301,7 +312,8 @@ Result<void> LibreVnaDevice::read_pass(device::Sink &sink) {
       return std::unexpected{received.error()};
     }
     if(received->has_value()) {
-      handle_packet(received->value(), &sink);
+      handle_packet(received->value());
+      announce(sink);
     }
   }
   return {};
@@ -399,7 +411,7 @@ Frame LibreVnaDevice::build_frame(Cycle const &cycle, WallTime finished, bool pa
   frame.provenance = cycle.provenance;
   // The plugin corrects no errors; the analyzer applies its stored table only with the receiver correction bit.
   frame.uncalibrated = mode == Mode::vna || !cycle.settings.arc;
-  frame.overload = adc_overload;
+  frame.overload = flags.adc_overload;
   frame.complete = !partial && !cycle.lost;
   if(partial) {
     frame.swept = static_cast<std::uint32_t>(swept);
@@ -425,11 +437,11 @@ Result<void> LibreVnaDevice::acquire(device::Sink &sink) {
     case StopReason::pause:
       return {};
     case StopReason::idle:
-      if(pending.has_value() || sweeping) {
+      if(pending.has_value() || flags.sweeping) {
         if(auto const done = set_idle(); !done.has_value()) {
           return done;
         }
-        announce_sweeping(sink);
+        announce(sink);
       }
       return {};
     case StopReason::none:

@@ -249,11 +249,11 @@ private:
   };
 
   // Every send passes the never-send guard.
-  [[nodiscard]] device::Result<void> command(Packet const &packet, device::Sink *sink = nullptr);
-  [[nodiscard]] device::Result<Packet> request(PacketType type, PacketType data_type, device::Sink *sink = nullptr);
+  [[nodiscard]] device::Result<void> command(Packet const &packet);
+  [[nodiscard]] device::Result<Packet> request(PacketType type, PacketType data_type);
   // Nothing when the deadline passes; every other packet is handled on the way.
-  [[nodiscard]] device::Result<std::optional<Packet>> wait_for(SteadyTime deadline, std::initializer_list<PacketType> wanted, device::Sink *sink);
-  void handle_packet(Packet const &packet, device::Sink *sink);
+  [[nodiscard]] device::Result<std::optional<Packet>> wait_for(SteadyTime deadline, std::initializer_list<PacketType> wanted);
+  void handle_packet(Packet const &packet);
   [[nodiscard]] bool stop_requested() const;
   // Does not ask the caller's stop: the device goes idle although the call that asked to stop is ending.
   [[nodiscard]] device::Result<void> set_idle(); // once confirmed: no cycle, not sweeping
@@ -274,11 +274,11 @@ private:
   [[nodiscard]] Packet sweep_packet(std::size_t segment) const;
   [[nodiscard]] Packet generator_packet() const;
   [[nodiscard]] Packet reference_packet() const;
-  void apply_status(DeviceStatus const &status, device::Sink *sink);
+  void apply_status(DeviceStatus const &status);
   [[nodiscard]] std::uint16_t stages_word() const;
 
   // The first point packet names the count; an empty table answers nothing and the deadline ends the collection.
-  [[nodiscard]] device::Result<std::vector<CalPoint>> read_cal_points(PacketType request_type, PacketType point_type, device::Sink *sink);
+  [[nodiscard]] device::Result<std::vector<CalPoint>> read_cal_points(PacketType request_type, PacketType point_type);
 
   [[nodiscard]] device::Result<void> fetch_table(std::optional<device::Table> &slot, PacketType request_type, PacketType point_type);
 
@@ -311,8 +311,8 @@ private:
   [[nodiscard]] bool acquisition_limit_reached() const; // the continuous run delivered its frames
   // False when acquire returns at once: no arm, or the limit is reached.
   device::Result<bool> begin_cycle(device::Sink &sink);
-  // Only when it differs from what the owner was last told.
-  void announce_sweeping(device::Sink &sink);
+  // The flags that differ from what the owner was last told.
+  void announce(device::Sink &sink);
   device::Result<void> start_cycle(device::Sink &sink);
   // True while a segment is still to come, which it starts.
   device::Result<bool> next_segment(device::Sink &sink);
@@ -337,12 +337,16 @@ private:
   device::Schema current_schema;
   bool continuous = true;
   bool armed = false;
-  bool sweeping = false;           // from a settings packet until a confirmed SetIdle
-  bool told_sweeping = false;      // `sweeping` as the owner last got it, by a write's report or a changed event
+  // The read-only flags, as held and as the owner last got them, by a write's report or a changed event.
+  struct Flags {
+    bool sweeping = false; // from a settings packet until a confirmed SetIdle
+    bool pll_unlocked = false;
+    bool level_error = false;
+    bool adc_overload = false;
+  };
+  Flags flags;
+  Flags told;
   bool schema_unannounced = false; // a failed write left a schema no write report carried
-  bool pll_unlocked = false;
-  bool level_error = false;
-  bool adc_overload = false;
   double temp_source_c = 0;                          // temperature.source, from every DeviceStatus packet
   double temp_lo_c = 0;                              // temperature.lo
   double temp_cpu_c = 0;                             // temperature.cpu

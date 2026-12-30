@@ -197,6 +197,18 @@ TEST(LibreVna, ALibreVnaStatusChangeReachesTheSink) {
   EXPECT_TRUE(std::get<bool>(read_one(session, "status.adc_overload")));
 }
 
+TEST(LibreVna, AFlagThatFlipsDuringAReadIsStillAnnounced) {
+  Session session;
+  ASSERT_TRUE(session.open()) << session.error.message;
+  write_ok(session, {{"continuous", false}}, "no sweeps");
+  session.fake->adc_overload = true;
+  ASSERT_TRUE(session.read({"temperature.cpu"}).has_value());
+  session.sink.request(StopReason::none);
+  ASSERT_TRUE(session.device->acquire(session.sink).has_value());
+  auto const changes = session.sink.received_changes();
+  EXPECT_TRUE(std::ranges::any_of(changes, [](auto const &entry) { return find_value(entry.first, "status.adc_overload") != nullptr; }));
+}
+
 TEST(LibreVna, ALibreVnaMissingPointsMarkTheFrameIncomplete) {
   Session session;
   ASSERT_TRUE(session.open()) << session.error.message;

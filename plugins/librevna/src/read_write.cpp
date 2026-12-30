@@ -104,7 +104,7 @@ Result<Values> LibreVnaDevice::read(std::span<Id const> ids, Progress &progress)
     if(!status.has_value()) {
       return std::unexpected{status.error()};
     }
-    apply_status(status.value(), nullptr);
+    apply_status(status.value());
   }
   // The stored values cannot change in a session: a read of everything fetches them once, one by name again.
   auto const due = [&](char const *id, bool held) { return std::ranges::contains(ids, Id{id}) || (everything && !held); };
@@ -119,7 +119,7 @@ Result<Values> LibreVnaDevice::read(std::span<Id const> ids, Progress &progress)
     }
   }
   if(due("frequency.correction", frequency_correction.has_value())) {
-    auto const answer = request(PacketType::RequestFrequencyCorrection, PacketType::FrequencyCorrection, nullptr);
+    auto const answer = request(PacketType::RequestFrequencyCorrection, PacketType::FrequencyCorrection);
     if(!answer.has_value()) {
       return std::unexpected{answer.error()};
     }
@@ -137,7 +137,7 @@ Result<Values> LibreVnaDevice::read(std::span<Id const> ids, Progress &progress)
 }
 
 Result<void> LibreVnaDevice::fetch_table(std::optional<device::Table> &slot, PacketType request_type, PacketType point_type) {
-  auto const rows = read_cal_points(request_type, point_type, nullptr);
+  auto const rows = read_cal_points(request_type, point_type);
   if(!rows.has_value()) {
     return std::unexpected{rows.error()};
   }
@@ -146,7 +146,7 @@ Result<void> LibreVnaDevice::fetch_table(std::optional<device::Table> &slot, Pac
 }
 
 Result<void> LibreVnaDevice::drop_pending() {
-  if(!pending.has_value() && !sweeping) {
+  if(!pending.has_value() && !flags.sweeping) {
     return {};
   }
   link->discard_input();
@@ -452,9 +452,15 @@ Result<WriteReport> LibreVnaDevice::write(Values const &changes, Progress &progr
   report.changed = changed_since(state.before, snapshot());
   report.settings_sequence = settings_sequence;
   report.schema_changed = state.schema_changed;
-  if(std::ranges::contains(report.changed, Id{"sweeping"}, &Values::value_type::first)) {
-    told_sweeping = sweeping;
-  }
+  auto const tells = [&](char const *id, bool Flags::*flag) { // the report's receiver knows these now
+    if(std::ranges::contains(report.changed, Id{id}, &Values::value_type::first)) {
+      told.*flag = flags.*flag;
+    }
+  };
+  tells("sweeping", &Flags::sweeping);
+  tells("status.pll_unlocked", &Flags::pll_unlocked);
+  tells("status.level_error", &Flags::level_error);
+  tells("status.adc_overload", &Flags::adc_overload);
   return report;
 }
 
