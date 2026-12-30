@@ -1,5 +1,7 @@
 /** What an exported picture looks like; kept in the browser. */
 
+import { browserStorage } from "./storage";
+
 export const aspects = { "2:1": 2, "16:9": 16 / 9, "3:2": 3 / 2, "4:3": 4 / 3 };
 export const resolutions = [96, 150, 300, 600];
 export const width_limits = { min: 60, max: 1000 };
@@ -19,9 +21,9 @@ export interface ExportSettings {
 
 export const export_defaults: ExportSettings = { width: 180, unit: "mm", dpi: 300, aspect: "screen", columns: 0, colors: "light", settings: true, traces: true, markers: true, results: true };
 
-const key = "rfbench.export";
+const key = "rfb:export";
 
-export function loadExportSettings(storage: Pick<Storage, "getItem"> = window.localStorage): ExportSettings {
+export function loadExportSettings(storage: Pick<Storage, "getItem"> = browserStorage("localStorage")): ExportSettings {
   let kept: Partial<Record<keyof ExportSettings, unknown>> = {};
   try {
     kept = (JSON.parse(storage.getItem(key) ?? "{}") ?? {}) as typeof kept;
@@ -44,7 +46,7 @@ export function loadExportSettings(storage: Pick<Storage, "getItem"> = window.lo
   };
 }
 
-export const saveExportSettings = (settings: ExportSettings, storage: Pick<Storage, "setItem"> = window.localStorage): void => storage.setItem(key, JSON.stringify(settings));
+export const saveExportSettings = (settings: ExportSettings, storage: Pick<Storage, "setItem"> = browserStorage("localStorage")): void => storage.setItem(key, JSON.stringify(settings));
 
 const lowest = 200; // a plot in a row of several
 const highest = 460;

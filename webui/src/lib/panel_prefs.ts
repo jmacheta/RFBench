@@ -1,3 +1,5 @@
+import { browserStorage } from "./storage";
+
 export interface PanelPrefs {
   open: boolean;
   width: number;
@@ -10,7 +12,7 @@ export const panel_key = "rfb:panel";
 export const panel_width = { min: 256, max: 640, initial: 320, plots: 220 };
 
 /** A missing or broken entry gives the defaults. */
-export function loadPanelPrefs(storage: Pick<Storage, "getItem"> = window.localStorage): PanelPrefs {
+export function loadPanelPrefs(storage: Pick<Storage, "getItem"> = browserStorage("localStorage")): PanelPrefs {
   let raw: Partial<PanelPrefs> = {};
   try {
     raw = (JSON.parse(storage.getItem(panel_key) ?? "{}") ?? {}) as Partial<PanelPrefs>;
@@ -23,7 +25,7 @@ export function loadPanelPrefs(storage: Pick<Storage, "getItem"> = window.localS
     folds: Object.fromEntries(Object.entries(typeof raw.folds === "object" && raw.folds !== null ? raw.folds : {}).filter(([, folded]) => typeof folded === "boolean")),
   };
 }
-export function savePanelPrefs(prefs: PanelPrefs, storage: Pick<Storage, "setItem"> = window.localStorage): void {
+export function savePanelPrefs(prefs: PanelPrefs, storage: Pick<Storage, "setItem"> = browserStorage("localStorage")): void {
   try {
     storage.setItem(panel_key, JSON.stringify(prefs));
   } catch {
@@ -33,7 +35,7 @@ export function savePanelPrefs(prefs: PanelPrefs, storage: Pick<Storage, "setIte
 
 export const more_key = "rfb:more";
 
-export function loadMore(storage: Pick<Storage, "getItem"> = window.localStorage): string[] {
+export function loadMore(storage: Pick<Storage, "getItem"> = browserStorage("localStorage")): string[] {
   try {
     const raw = JSON.parse(storage.getItem(more_key) ?? "[]") as unknown;
     return Array.isArray(raw) ? raw.filter((id): id is string => typeof id === "string") : [];
@@ -42,7 +44,7 @@ export function loadMore(storage: Pick<Storage, "getItem"> = window.localStorage
   }
 }
 
-export function saveMore(id: string, open: boolean, storage: Pick<Storage, "getItem" | "setItem"> = window.localStorage): void {
+export function saveMore(id: string, open: boolean, storage: Pick<Storage, "getItem" | "setItem"> = browserStorage("localStorage")): void {
   const rest = loadMore(storage).filter((held) => held !== id);
   try {
     storage.setItem(more_key, JSON.stringify(open ? [...rest, id] : rest));
