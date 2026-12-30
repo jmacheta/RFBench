@@ -311,6 +311,10 @@ public:
   void open_request(MethodCall const &call);
   void do_open(Caller const &caller, std::string const &address);
   void run_open(std::shared_ptr<DeviceEntry> const &entry);
+  // Out of the table and off its address, unless a reopen has taken them; false when it was not in the table.
+  bool take_out(std::shared_ptr<DeviceEntry> const &entry) RFBENCH_REQUIRES(mutex);
+  // Closes the runner and ends what it fed; joins, so without the mutex.
+  void stop_entry(DeviceEntry &entry);
   void finish_close(std::shared_ptr<DeviceEntry> const &entry);
   void fail_open(std::shared_ptr<DeviceEntry> const &entry, device::Error const &error);
   QueuedAnswer do_close(MethodCall const &call, std::shared_ptr<DeviceEntry> const &entry) RFBENCH_REQUIRES(mutex);

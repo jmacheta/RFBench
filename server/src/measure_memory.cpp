@@ -55,23 +55,29 @@ std::optional<std::string> memory_file(measure::Memory::Slot const &slot, std::s
   return device::encode_frame(*slot.frame, device, nlohmann::json{{"measure", std::move(measure)}});
 }
 
-/** One array per channel, a number a double or "nan", "inf" and "-inf"; empty when the header carries no delay. */
-Parsed<std::vector<std::vector<double>>> file_delay(std::string const &bytes) {
-  std::vector<std::vector<double>> delay;
+/** The header's "measure" object of a frame message, null without one. */
+Parsed<nlohmann::json> measure_part(std::string const &bytes) {
+  char const *const no_frame = "the file is not a frame message";
   if(bytes.size() < 4) {
-    return delay; // file_mode refuses a file this short already
+    return std::unexpected(no_frame);
   }
   std::uint32_t length = 0;
   for(auto const byte : iota(0U, 4U)) {
     length |= static_cast<std::uint32_t>(static_cast<unsigned char>(bytes[byte])) << (byte * 8U);
   }
   auto const header = nlohmann::json::parse(bytes.substr(4, length), nullptr, false);
-  auto const measure = header.is_object() ? header.find("measure") : header.end();
-  if(measure == header.end() || !measure->is_object()) {
-    return delay;
+  if(!header.is_object()) {
+    return std::unexpected(no_frame);
   }
-  auto const field = measure->find("delay");
-  if(field == measure->end()) {
+  auto const measure = header.find("measure");
+  return measure == header.end() || !measure->is_object() ? nlohmann::json{} : *measure;
+}
+
+/** One array per channel, a number a double or "nan", "inf" and "-inf"; empty when the header carries no delay. */
+Parsed<std::vector<std::vector<double>>> file_delay(nlohmann::json const &measure) {
+  std::vector<std::vector<double>> delay;
+  auto const field = measure.find("delay");
+  if(field == measure.end()) {
     return delay;
   }
   if(!field->is_array()) {
@@ -110,24 +116,12 @@ Parsed<std::vector<std::vector<double>>> file_delay(std::string const &bytes) {
 }
 
 /** clear_write when the header carries no measure object. No store makes a `blank`. */
-Parsed<measure::TraceMode> file_mode(std::string const &bytes) {
-  if(bytes.size() < 4) {
-    return std::unexpected("the file is not a frame message");
-  }
-  std::uint32_t length = 0;
-  for(auto const byte : iota(0U, 4U)) {
-    length |= static_cast<std::uint32_t>(static_cast<unsigned char>(bytes[byte])) << (byte * 8U);
-  }
-  auto const header = nlohmann::json::parse(bytes.substr(4, length), nullptr, false);
-  if(!header.is_object()) {
-    return std::unexpected("the file is not a frame message");
-  }
-  auto const measure = header.find("measure");
-  if(measure == header.end() || !measure->is_object()) {
+Parsed<measure::TraceMode> file_mode(nlohmann::json const &measure) {
+  if(measure.is_null()) {
     return measure::TraceMode::clear_write;
   }
-  auto const mode = measure->find("trace_mode");
-  if(mode == measure->end() || !mode->is_string()) {
+  auto const mode = measure.find("trace_mode");
+  if(mode == measure.end() || !mode->is_string()) {
     return std::unexpected("the file's trace_mode is not a trace mode");
   }
   auto const found = lookup(trace_modes, mode->get<std::string>());
@@ -307,11 +301,15 @@ DeviceManager::Impl::MeasureRequest::Reply DeviceManager::Impl::MeasureRequest::
   if(auto const fit = check_memory_file(decoded->second, stream, last_frame); fit.has_value()) {
     return std::unexpected(*fit);
   }
-  auto const mode = file_mode(text);
+  auto const part = measure_part(text);
+  if(!part.has_value()) {
+    return std::unexpected(part.error());
+  }
+  auto const mode = file_mode(*part);
   if(!mode.has_value()) {
     return std::unexpected(mode.error());
   }
-  auto delay = file_delay(text);
+  auto delay = file_delay(*part);
   if(!delay.has_value()) {
     return std::unexpected(delay.error());
   }

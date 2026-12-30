@@ -8,6 +8,7 @@
 #include <nlohmann/json.hpp>
 
 #include "job_internal.hpp"
+#include "write_file.hpp"
 
 namespace rfbench::server {
 
@@ -180,17 +181,7 @@ std::string DeviceManager::Impl::next_device_id(std::string const &plugin, std::
     address_ids[address] = id;
     return id;
   }
-  std::string cleaned;
-  cleaned.reserve(serial.size());
-  for(char const character : serial) {
-    cleaned += ((character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z') || (character >= '0' && character <= '9') ||
-                character == '_' || character == '-')
-                   ? character
-                   : '-';
-  }
-  std::string base = plugin;
-  base += '_';
-  base += cleaned;
+  std::string const base = plugin + "_" + file_safe(serial, '-');
   std::string id = base;
   for(std::uint64_t suffix = 2; taken(id); ++suffix) {
     id = base;
@@ -340,10 +331,7 @@ void DeviceManager::Impl::fail_open(std::shared_ptr<DeviceEntry> const &entry, d
   std::vector<Caller> waiters;
   {
     device::Lock const lock{mutex};
-    auto const found = devices.find(entry->id);
-    if(found != devices.end() && found->second == entry) {
-      devices.erase(found);
-      by_address.erase(entry->address);
+    if(take_out(entry)) {
       waiters.swap(entry->opening);
     }
   }
@@ -379,14 +367,30 @@ QueuedAnswer DeviceManager::Impl::do_close(MethodCall const &call, std::shared_p
   answered.note = "closed " + entry->id + " " + entry->address + " " + entry->label;
   // The task holds the entry until close() has returned, so the runner cannot outlive it.
   pool.post([this, entry] {
-    if(entry->runner != nullptr) {
-      entry->runner->close(); // sends device.closed to the watchers
-      entry->iq_jobs.clear(); // no frame comes any more; joined without the mutex
-      drop_recorder(*entry);
-    }
+    stop_entry(*entry); // sends device.closed to the watchers
     finish_close(entry);
   });
   return answered;
+}
+
+bool DeviceManager::Impl::take_out(std::shared_ptr<DeviceEntry> const &entry) {
+  if(auto const address = by_address.find(entry->address); address != by_address.end() && address->second.lock() == entry) {
+    by_address.erase(address);
+  }
+  auto const found = devices.find(entry->id);
+  if(found == devices.end() || found->second != entry) {
+    return false;
+  }
+  devices.erase(found);
+  return true;
+}
+
+void DeviceManager::Impl::stop_entry(DeviceEntry &entry) {
+  if(entry.runner != nullptr) {
+    entry.runner->close();
+    entry.iq_jobs.clear(); // no frame comes any more; joined without the mutex
+    drop_recorder(entry);
+  }
 }
 
 // The entry leaves the table, and the opens that waited for it run.
@@ -394,12 +398,7 @@ void DeviceManager::Impl::finish_close(std::shared_ptr<DeviceEntry> const &entry
   std::vector<std::function<void()>> waiting;
   {
     device::Lock const lock{mutex};
-    if(auto const found = devices.find(entry->id); found != devices.end() && found->second == entry) {
-      devices.erase(found);
-    }
-    if(auto const address = by_address.find(entry->address); address != by_address.end() && address->second.lock() == entry) {
-      by_address.erase(address);
-    }
+    take_out(entry);
     waiting.swap(entry->after_close);
   }
   for(auto const &open : waiting) {
@@ -424,6 +423,10 @@ void DeviceManager::Impl::push_closed(DeviceEntry const &entry, std::optional<de
 
 // The device closed itself: everyone who asked to open is answered with the error, and a worker closes the runner.
 void DeviceManager::Impl::on_closed(DeviceEntry &entry, std::optional<device::Error> reason) {
+  {
+    device::Lock const lock{mutex};
+    entry.dead = true; // before the monitor ends, so that none starts after it
+  }
   end_monitor(entry, reason.has_value());
   std::vector<Caller> waiters;
   std::shared_ptr<DeviceEntry> held;
@@ -435,7 +438,6 @@ void DeviceManager::Impl::on_closed(DeviceEntry &entry, std::optional<device::Er
     if(found != devices.end() && found->second.get() == &entry) {
       held = found->second;
     }
-    entry.dead = true;
     if(entry.recording) {
       entry.recorder->stop("the device closed");
     }
@@ -462,20 +464,9 @@ void DeviceManager::Impl::on_closed(DeviceEntry &entry, std::optional<device::Er
     pool.post([this, held] {
       {
         device::Lock const lock{mutex};
-        // A reopen may have taken the id and the address over already; only this entry's own rows go.
-        if(auto const found = devices.find(held->id); found != devices.end() && found->second == held) {
-          devices.erase(found);
-        }
-        if(auto const address = by_address.find(held->address); address != by_address.end() && address->second.lock() == held) {
-          by_address.erase(address);
-        }
+        take_out(held); // a reopen may have taken the id and the address over already
       }
-      // The task holds the entry until close() has returned.
-      if(held->runner != nullptr) {
-        held->runner->close();
-        held->iq_jobs.clear();
-        drop_recorder(*held);
-      }
+      stop_entry(*held); // the task holds the entry until close() has returned
     });
   }
 }

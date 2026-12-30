@@ -96,11 +96,7 @@ DeviceManager::Impl::~Impl() {
     by_address.clear();
   }
   for(auto const &entry : entries) {
-    if(entry->runner != nullptr) {
-      entry->runner->close(); // the destructor took the entry out of the table, so it closes the runner
-    }
-    entry->iq_jobs.clear();
-    drop_recorder(*entry);
+    stop_entry(*entry); // the destructor took the entry out of the table, so it closes the runner
   }
   device::Lock const lock{mutex};
   for(auto &[id, client] : clients) {

@@ -432,24 +432,37 @@ void DeviceManager::Impl::publish_run(DeviceEntry &entry, bool force) {
   }
 }
 
+namespace {
+
+std::shared_ptr<device::Frame const> last_raw_of(DeviceEntry const &entry, device::Id const &stream) {
+  auto const found = entry.last_raw.find(stream);
+  return found == entry.last_raw.end() ? nullptr : found->second;
+}
+
+// The run a request's stream and fields ask for.
+auto planned_for(DeviceEntry const &entry, nlohmann::json const &params)
+    -> decltype(planned_run(entry.cache.schema, nullptr, entry.level.get(), device::Id{}, params)) {
+  auto const stream = swept_stream(entry.cache.schema, text_of(params, "stream"), entry.id);
+  if(!stream) {
+    return std::unexpected(stream.error());
+  }
+  return planned_run(entry.cache.schema, last_raw_of(entry, (*stream)->id), entry.level.get(), (*stream)->id, params);
+}
+
+} // namespace
+
 Answer DeviceManager::Impl::run_start(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) {
   if(auto why = occupied(*entry); why.has_value()) {
     return std::unexpected(std::move(*why));
   }
-  auto const stream = swept_stream(entry->cache.schema, text_of(params, "stream"), entry->id);
-  if(!stream) {
-    return std::unexpected(stream.error());
-  }
-  auto const found_raw = entry->last_raw.find((*stream)->id);
-  auto const last_raw = found_raw == entry->last_raw.end() ? nullptr : found_raw->second;
-  auto planned = planned_run(entry->cache.schema, last_raw, entry->level.get(), (*stream)->id, params);
+  auto planned = planned_for(*entry, params);
   if(!planned) {
     return std::unexpected(planned.error());
   }
   auto run = std::move(*planned);
   auto const sweeper = Sweeper::of(entry->cache.schema);
   RFBENCH_ASSERT(sweeper.has_value());
-  auto const readable = readable_of(entry->cache.schema, sweeper->start, last_raw, entry->level.get());
+  auto const readable = readable_of(entry->cache.schema, sweeper->start, last_raw_of(*entry, run->stream), entry->level.get());
   auto const held = entry->measures.find(std::pair{client, run->stream});
   run->layer = held == entry->measures.end() ? measure::Settings{} : held->second.settings();
   run->unit = unit_of(entry->cache.schema, entry->cache.values, readable.last, run->layer);
@@ -522,13 +535,7 @@ Answer DeviceManager::Impl::run_continue(ClientId const & /*client*/, std::share
 
 // NOLINTNEXTLINE(readability-convert-member-functions-to-static): a handler like the others
 Answer DeviceManager::Impl::run_estimate(ClientId const & /*client*/, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) {
-  auto const stream = swept_stream(entry->cache.schema, text_of(params, "stream"), entry->id);
-  if(!stream) {
-    return std::unexpected(stream.error());
-  }
-  auto const found_raw = entry->last_raw.find((*stream)->id);
-  auto const planned =
-      planned_run(entry->cache.schema, found_raw == entry->last_raw.end() ? nullptr : found_raw->second, entry->level.get(), (*stream)->id, params);
+  auto const planned = planned_for(*entry, params);
   if(!planned) {
     return std::unexpected(planned.error());
   }

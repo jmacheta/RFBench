@@ -19,9 +19,8 @@
 #include "rfbench/device/mutex.hpp"
 #include "rfbench/device/runner.hpp"
 
-// The server core: plugin loading, discovery, open and close on a worker pool, one DeviceRunner per device, control
-// holders, watcher sets, the per-device cache and the send queue of every client. It knows nothing of the network; a
-// WebSocket sits in front of it.
+// The server core: plugin loading, discovery, open and close on a worker pool, one DeviceRunner per device, watcher sets,
+// the per-device cache and the send queue of every client. It knows nothing of the network; a WebSocket sits in front of it.
 
 namespace rfbench::server {
 
@@ -200,7 +199,7 @@ public:
   void request(ClientId const &client, nlohmann::json const &message);
 
   /**
-   * Removes a client from every watcher set, releases its control and closes its queue.
+   * Removes a client from every watcher set, cancels its operations and closes its queue.
    *
    * @param client the client that went away
    */
