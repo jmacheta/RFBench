@@ -275,6 +275,14 @@ describe("measure header texts", () => {
     expect(rows[3]).toMatchObject({ found: false, note: "not found — out of window" });
     expect(rows[4]).toMatchObject({ found: false, note: "not found" });
   });
+  it("writes a delta of a unit without a power scale in that unit", () => {
+    const delta = (unit: string): string => cornerRows([{ id: "M2", channel: "t", found: true, unit, x: 1, y: 6000, dx: 0, dy: 5000, warnings: [] }], "s", "", 1)[0].delta;
+    expect(delta("Hz")).toMatch(/ Hz$/);
+    expect(delta("Hz")).not.toContain("dB");
+    for (const unit of ["dBm", "W", "V"]) {
+      expect(delta(unit)).toMatch(/ dB$/);
+    }
+  });
   it("shows interpolated marker positions in the prefix unit, not raw Hz", () => {
     const rows = cornerRows([{ id: "M2", channel: "t", found: true, unit: "dBm", x: 100678300, y: -50, dx: -3260650, dy: -1, warnings: [] }],
       "Hz",
