@@ -315,7 +315,7 @@ TEST(NanoVna, TheWindowHoldsWholeHertzAndItsEdgesPushEachOther) {
   Shell session;
   session.window(1e6, 2e6, 11);
   EXPECT_EQ(session.write("sweep.start", Value{3e6}).outcome, Outcome::coerced) << "it pushed the stop along";
-  EXPECT_PRED2(same_value, session.read("sweep.stop"), Value{3e6});
+  EXPECT_PRED2(same_value, session.read("sweep.stop"), Value{3e6 + 10});
   auto const fraction = session.write("sweep.start", Value{2000.4});
   EXPECT_EQ(fraction.outcome, Outcome::coerced);
   EXPECT_PRED2(same_value, fraction.value, Value{2000.0});
@@ -337,8 +337,9 @@ TEST(NanoVna, TheResultsOfAWindowWriteTellTheWindowAfterAllEntries) {
   ASSERT_TRUE(report.has_value());
   for(auto const &result : report->results) {
     EXPECT_EQ(result.outcome, Outcome::coerced) << result.id;
-    EXPECT_PRED2(same_value, result.value, Value{2e6}) << result.id;
   }
+  EXPECT_PRED2(same_value, report->results.front().value, Value{2e6 - 10});
+  EXPECT_PRED2(same_value, report->results.back().value, Value{2e6});
 }
 
 TEST(NanoVna, ARecallThatFailsLaterStillBringsItsWindow) {
@@ -348,6 +349,25 @@ TEST(NanoVna, ARecallThatFailsLaterStillBringsItsWindow) {
   EXPECT_FALSE(session.device->write({{"calibration.slot", Value{std::string{"2"}}}}, session.sink).has_value());
   session.state->unanswered.clear();
   EXPECT_PRED2(same_value, session.read("sweep.stop"), Value{2e6});
+}
+
+TEST(NanoVna, DelayAndOffsetStayWithinWhatALineHolds) {
+  Shell session;
+  EXPECT_EQ(session.write("s11.delay", Value{1e50}).outcome, Outcome::coerced);
+  EXPECT_EQ(session.write("s21.offset", Value{-1e50}).outcome, Outcome::coerced);
+  EXPECT_EQ(session.state->settings["edelay"], "1000000.000");
+  EXPECT_LE(session.state->longest_line, 63U);
+}
+
+TEST(NanoVna, TheSmallestSpanIsOneHertzAStep) {
+  Shell session;
+  session.window(1e6, 1e6, 11);
+  EXPECT_PRED2(same_value, session.read("sweep.start"), Value{1e6 - 10});
+  auto const span = session.write("sweep.span", Value{0.0});
+  EXPECT_EQ(span.outcome, Outcome::coerced);
+  EXPECT_PRED2(same_value, span.value, Value{10.0});
+  EXPECT_EQ(session.write("sweep.points", Value{std::int64_t{101}}).outcome, Outcome::applied);
+  EXPECT_PRED2(same_value, session.read("sweep.span"), Value{100.0});
 }
 
 TEST(NanoVna, ASingleSweepIsOneFrame) {

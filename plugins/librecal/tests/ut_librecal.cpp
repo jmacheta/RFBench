@@ -321,6 +321,11 @@ TEST(LibreCal, ALibreCalWithFirmwareBeforeTheWholeFileReadIsRefused) {
   EXPECT_TRUE(session.error.contains("0.2.0")) << session.error;
 }
 
+TEST(LibreCal, ALibreCalReleaseCandidateCountsAsItsVersion) {
+  Session const session{scripted({}, "0.2.1-rc1")};
+  EXPECT_NE(session.device, nullptr) << session.error;
+}
+
 TEST(LibreCal, ALibreCalMalformedOrMissingCoefficientReplyIsAnErrorAndNoValue) {
   std::string const num = ":COEFF:NUM? FACTORY P1_OPEN";
   std::string const get = ":COEFF:GET? FACTORY P1_OPEN";

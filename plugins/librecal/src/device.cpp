@@ -255,7 +255,8 @@ Result<void> LibreCalDevice::open(Host &host, Progress &progress) {
   auto const parts = split(fields[3], '.');
   for(auto const &[index, part] : enumerate(parts)) {
     if(index < 3) {
-      version.at(static_cast<std::size_t>(index)) = number<int>(part).value_or(0);
+      // Leading digits: "1-rc1" is 1.
+      std::from_chars(part.data(), part.data() + part.size(), version.at(static_cast<std::size_t>(index)));
     }
   }
   if(version < oldest_firmware) {

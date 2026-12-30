@@ -191,16 +191,18 @@ Result<void> LibreVnaDevice::read_identity() {
   if(!answer.has_value()) {
     return std::unexpected{answer.error()};
   }
+  // The version leads the payload in every protocol; an older one is also shorter.
+  if(auto const &bytes = answer->payload; bytes.size() >= 2) {
+    if(unsigned const told = bytes[0] | (bytes[1] << 8U); told != protocol_version) {
+      return std::unexpected{unsupported_error("the device speaks protocol version " + std::to_string(told) + ", the plugin implements version " +
+                                               std::to_string(protocol_version) + "; it was written for the firmware 1.6.5")};
+    }
+  }
   auto const parsed = parse_device_info(answer->payload);
   if(!parsed.has_value()) {
     return std::unexpected{parsed.error()};
   }
   info = parsed.value();
-  if(info.protocol_version != protocol_version) {
-    return std::unexpected{unsupported_error("the device speaks protocol version " + std::to_string(info.protocol_version) +
-                                             ", the plugin implements version " + std::to_string(protocol_version) +
-                                             "; it was written for the firmware 1.6.5")};
-  }
   if(info.hardware_version != 1 || info.num_ports != 2) {
     return std::unexpected{unsupported_error("the device is hardware " + std::to_string(info.hardware_version) + " with " +
                                              std::to_string(info.num_ports) + " ports; the plugin describes the two-port hardware 1 unit")};

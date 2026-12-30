@@ -30,6 +30,9 @@ constexpr std::int64_t max_sweep_points = 10001; // a sweep is made of scans, so
 constexpr double min_frequency_hz = 1600;
 constexpr double max_frequency_hz = 2e9;
 constexpr double bandwidth_steps = 512;
+// Ample for both, and short enough for the 63 characters of a shell line.
+constexpr double most_delay_s = 1e-6;
+constexpr double most_offset_db = 100;
 constexpr int slot_count = 7;
 constexpr char const *slot_id = "calibration.slot";
 
@@ -393,12 +396,14 @@ private:
     if(id == "s11.delay") {
       Parameter delay = param(id, "S11 delay", Type::real, "s", "", true);
       delay.group = "calibration";
+      delay.ranges = {Range{.min = -most_delay_s, .max = most_delay_s, .step = 0}};
       delay.default_value = Value{0.0};
       return delay;
     }
     if(id == "s21.offset") {
       Parameter offset = param(id, "S21 offset", Type::real, "dB", "", true);
       offset.group = "calibration";
+      offset.ranges = {Range{.min = -most_offset_db, .max = most_offset_db, .step = 0}};
       offset.default_value = Value{0.0};
       return offset;
     }

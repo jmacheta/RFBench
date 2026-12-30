@@ -44,6 +44,7 @@ class FakeDevice {
 public:
   // The bench unit's.
   std::uint16_t protocol_version = 14;
+  std::optional<std::size_t> info_bytes; // the DeviceInfo of an older firmware is shorter
   std::uint8_t fw_major = 1;
   std::uint8_t fw_minor = 6;
   std::uint8_t fw_patch = 5;
@@ -453,6 +454,7 @@ private:
     fake_detail::put<std::uint64_t>(payload, 18000000000); // the harmonic frequency limit, unused
     fake_detail::put<std::uint8_t>(payload, num_ports);
     fake_detail::put<std::uint16_t>(payload, max_dwell_time_us);
+    payload.resize(info_bytes.value_or(payload.size()));
     return payload;
   }
 

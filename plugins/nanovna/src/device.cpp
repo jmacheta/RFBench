@@ -177,12 +177,8 @@ public:
         return std::unexpected(taken.error());
       }
     }
-    auto const [low, high, step] = instrument->frequencies;
-    auto const plan = plan_window(edges, window.start_hz, window.stop_hz, WindowLimits{.low_hz = low, .high_hz = high, .step_hz = step});
-    if(!plan.rejected) {
-      window.start_hz = plan.start_hz;
-      window.stop_hz = plan.stop_hz;
-    }
+    auto const plan = planned(edges);
+    hold(plan.rejected ? planned({}) : plan); // a refused span leaves the edges, the points may still ask for room
     WriteReport report;
     for(std::size_t index = 0; index < changes.size(); ++index) {
       auto const &[id, value] = changes[index];
@@ -246,7 +242,23 @@ private:
     return held == nullptr ? Value{} : *held;
   }
 
-  void adopt_window() { window = std::exchange(instrument->loaded, std::nullopt).value_or(window); }
+  /** The span is at least a hertz a step: a shorter one repeats frequencies. */
+  [[nodiscard]] WindowPlan planned(std::span<std::pair<Id, double> const> entries) const {
+    auto const [low, high, step] = instrument->frequencies;
+    auto const least = static_cast<double>(window.points - 1);
+    return plan_window(entries, window.start_hz, window.stop_hz,
+                       WindowLimits{.low_hz = low, .high_hz = high, .least_span_hz = least, .step_hz = step});
+  }
+
+  void hold(WindowPlan const &plan) {
+    window.start_hz = plan.start_hz;
+    window.stop_hz = plan.stop_hz;
+  }
+
+  void adopt_window() {
+    window = std::exchange(instrument->loaded, std::nullopt).value_or(window);
+    hold(planned({}));
+  }
 
   /** Every parameter, in schema order. */
   [[nodiscard]] Values snapshot() const {
