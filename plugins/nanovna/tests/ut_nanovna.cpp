@@ -472,8 +472,8 @@ TEST(NanoVna, AnAddressIsCheckedBeforeAnythingIsOpened) {
   TestSink sink;
   NanoVnaDriver driver;
   auto const refusal = [&](std::string const &options) { return driver.open("nanovna:/dev/rfbench_none" + options, host, sink).error().code; };
-  EXPECT_EQ(refusal(""), Code::unsupported);
-  EXPECT_EQ(refusal("?max_frequency=6e9"), Code::unsupported);
+  EXPECT_EQ(refusal(""), Code::disconnected);
+  EXPECT_EQ(refusal("?max_frequency=6e9"), Code::disconnected);
   for(char const *options : {"?speed=1", "?max_frequency=fast", "?max_frequency=6e9x", "?max_frequency=1", "?max_frequency=inf"}) {
     EXPECT_EQ(refusal(options), Code::invalid_argument) << options;
   }

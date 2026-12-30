@@ -84,7 +84,7 @@ Schema build_schema(std::string label, std::size_t ports, std::vector<std::strin
                    Type::boolean, "ecal.stable", "temperature"));
   add_read(grouped("heater.power", "Heater power", "The power of the heater.", Type::real, "", "temperature", "W"));
   for(Parameter &parameter : schema.parameters) {
-    parameter.advanced = parameter.group == "temperature";
+    parameter.advanced = parameter.id == "heater.power";
   }
   return schema;
 }
