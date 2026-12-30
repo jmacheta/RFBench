@@ -53,16 +53,11 @@
   let stack = $state<HTMLDivElement | null>(null);
   let states: CanvasState[] = [];
   let channelIdKey = "";
-  let windowId = "";
   let observer: ResizeObserver | null = null;
   const tileId = getContext<string>("tileId");
-  let clipped = $state({ above: false, below: false });
   let open = $state(false);
-  let barMin = $state(0);
-  let barMax = $state(0);
-  let xLeft = $state("");
-  let xRight = $state("");
-  let hover = $state<{ index: number; x: number; y: number; flipX: boolean; flipY: boolean; text: string } | null>(null);
+  type Hover = { index: number; x: number; y: number; flipX: boolean; flipY: boolean; text: string };
+  let hover = $state<Hover | null>(null);
   // The readout follows the rows that scroll under it.
   let lastPointer: { index: number; clientX: number; clientY: number } | null = null;
 
@@ -115,46 +110,54 @@
     });
   });
 
-  $effect(() => {
-    const current = frame;
-    const shown = display;
-    const header = measureOfFrame(current);
-    const chain = header?.transducers ?? null;
+  /** The colour scale of the shown sweep, what lies outside it, and the ends of the axis. */
+  const scaled = $derived.by(() => {
     const data = plot;
-    const list = channels;
-    if (current === null || data === null || data.series.length === 0 || list.length === 0) {
-      updateReadout();
-      return;
+    if (frame === null || data === null || data.series.length === 0) {
+      return null;
     }
-    layoutAll();
+    const header = measureOfFrame(frame);
+    const chain = header?.transducers ?? null;
     // the device's level axis is in dBFS: a calibrated trace stands `levelOffset` above it
     const offset = header?.level_offset ?? 0;
     const moved = (data.series[0].unit === "dBm" ? (session.levelOffset ?? 0) : 0) + offset;
     const level = chain === null && deviceLevel !== null ? { min: deviceLevel.min + moved, max: deviceLevel.max + moved } : null;
     const key = windowKey(data.xUnit, data.x);
-    if (key !== windowId) {
-      windowId = key;
-      xLeft = windowText(data.x[0], data.xUnit, data.x[data.x.length - 1] - data.x[0]);
-      xRight = windowText(data.x[data.x.length - 1], data.xUnit, data.x[data.x.length - 1] - data.x[0]);
-    }
     // Following takes the device's level axis, else the range of the first complete sweep of this window.
     const fallback =
-      level !== null ? null : holdRange(`${tileId}:colour`, `${key}:${chain?.revision}:${offset}:${data.series[0].unit}`, current.header.complete !== false, () => defaultLevelAxis(data));
-    const scale = shown.follow ? (level ?? fallback ?? { min: shown.floor, max: shown.ceiling }) : { min: shown.floor, max: shown.ceiling };
+      level !== null ? null : holdRange(`${tileId}:colour`, `${key}:${chain?.revision}:${offset}:${data.series[0].unit}`, frame.header.complete !== false, () => defaultLevelAxis(data));
+    const scale = display.follow ? (level ?? fallback ?? { min: display.floor, max: display.ceiling }) : { min: display.floor, max: display.ceiling };
     const hits = data.series.map((series) => outside(series.values, scale));
-    const nowClipped = { above: hits.some((hit) => hit.above), below: hits.some((hit) => hit.below) };
-    if (scale.min !== barMin || scale.max !== barMax) {
-      barMin = scale.min;
-      barMax = scale.max;
+    const span = data.x[data.x.length - 1] - data.x[0];
+    return {
+      ...scale,
+      above: hits.some((hit) => hit.above),
+      below: hits.some((hit) => hit.below),
+      key,
+      left: windowText(data.x[0], data.xUnit, span),
+      right: windowText(data.x[data.x.length - 1], data.xUnit, span),
+    };
+  });
+  const ends = $derived(scaled ?? { min: 0, max: 0, above: false, below: false, left: "", right: "" });
+
+  $effect(() => {
+    const current = frame;
+    const shown = display;
+    const scale = scaled;
+    const data = plot;
+    const list = channels;
+    if (current === null || data === null || scale === null || list.length === 0) {
+      updateReadout();
+      return;
     }
+    layoutAll();
     for (const [index, id] of list.entries()) {
       const series = data.series.find((candidate) => candidate.id === id);
       const state = states[index];
       if (series !== undefined && state !== undefined) {
-        drawChannel(state, series, data.x, current, shown, scale, key);
+        drawChannel(state, series, data.x, current, shown, scale, scale.key);
       }
     }
-    clipped = nowClipped;
     updateReadout();
   });
 
@@ -222,8 +225,8 @@
       const newest = Date.parse(state.history[0].time);
       const ages = state.history.map((row) => (newest - Date.parse(row.time)) / 1000);
       const rows = { image: el, from: data.x[0], to: data.x[data.x.length - 1], xUnit: data.xUnit, ages };
-      const bar = { min: barMin, max: barMax, unit: state.history[0].unit, palette: display.palette };
-      return [{ caption: channelLabel(stream, channels[index]), aspect: aspectOf(el, image_axes), draw: (width: number, height: number) => imagePicture(rows, { width, height }), bar }];
+      const scale = { min: ends.min, max: ends.max, unit: state.history[0].unit, palette: display.palette };
+      return [{ caption: channelLabel(stream, channels[index]), aspect: aspectOf(el, image_axes), draw: (width: number, height: number) => imagePicture(rows, { width, height }), bar: scale }];
     });
     const rows = states[0]?.history.length ?? 0;
     return parts.length === 0 ? null : { subject: "", frame, stream, parts, traces: [], markers: [], facts: [{ label: "Rows", value: `${rows} sweeps` }] };
@@ -245,7 +248,7 @@
   function onBarWheel(event: WheelEvent): void {
     event.preventDefault();
     const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
-    setScale(zoomRange({ min: barMin, max: barMax }, event.deltaY > 0 ? 1.25 : 0.8, Math.min(1, Math.max(0, (event.clientX - box.left) / box.width))));
+    setScale(zoomRange({ min: ends.min, max: ends.max }, event.deltaY > 0 ? 1.25 : 0.8, Math.min(1, Math.max(0, (event.clientX - box.left) / box.width))));
   }
 
   let barDrag: { x: number; range: Range; width: number; moved: boolean; held: boolean } | null = null;
@@ -256,7 +259,7 @@
     }
     const bar = event.currentTarget as HTMLElement;
     bar.setPointerCapture(event.pointerId);
-    barDrag = { x: event.clientX, range: { min: barMin, max: barMax }, width: bar.getBoundingClientRect().width, moved: false, held: true };
+    barDrag = { x: event.clientX, range: { min: ends.min, max: ends.max }, width: bar.getBoundingClientRect().width, moved: false, held: true };
   }
 
   function onBarMove(event: PointerEvent): void {
@@ -303,58 +306,43 @@
 
   function onCursorMove(event: PointerEvent): void {
     const target = event.target;
-    if (!(target instanceof Element)) {
-      lastPointer = null;
-      hover = null;
-      return;
-    }
-    const box = target.closest<HTMLElement>(".canvas-box");
+    const box = target instanceof Element ? target.closest<HTMLElement>(".canvas-box") : null;
     const canvas = box === null ? null : box.querySelector<HTMLCanvasElement>("canvas");
     const index = channels.indexOf(canvas?.dataset.channel ?? "");
-    if (index < 0) {
-      lastPointer = null;
-      hover = null;
-      return;
-    }
-    lastPointer = { index, clientX: event.clientX, clientY: event.clientY };
+    lastPointer = index < 0 ? null : { index, clientX: event.clientX, clientY: event.clientY };
     updateReadout();
   }
 
   /** The frequency is of the bin the column's maximum came from. */
-  function updateReadout(): void {
+  function readoutAt(): Hover | null {
     const data = plot;
     const pointer = lastPointer;
     if (pointer === null || data === null) {
-      hover = null;
-      return;
+      return null;
     }
     const state = states[pointer.index];
     const el = state?.el ?? null;
     if (state === undefined || el === null || state.history.length === 0) {
-      hover = null;
-      return;
+      return null;
     }
     const rect = el.getBoundingClientRect();
     const px = pointer.clientX - rect.left;
     const py = pointer.clientY - rect.top;
     const cell = cursorCell(px, py, rect.width, rect.height, el.width, el.height, state.history.length);
     if (cell === null) {
-      hover = null;
-      return;
+      return null;
     }
     const row = state.history[cell.row];
     const level = row.levels[cell.col];
     if (!Number.isFinite(level)) {
-      hover = null;
-      return;
+      return null;
     }
     const series = data.series.find((candidate) => candidate.id === channels[pointer.index]);
     if (series === undefined) {
-      hover = null;
-      return;
+      return null;
     }
     const freq = cursorFrequency(cell.col, el.width, series.values.length, data.x, series.values, frame?.header.x.points !== undefined);
-    hover = {
+    return {
       index: pointer.index,
       x: px,
       y: py,
@@ -362,6 +350,10 @@
       flipY: py * 2 > rect.height,
       text: cursorText(channelLabel(stream, channels[pointer.index]), frameX(freq, data.xUnit), frame?.header.x.unit ?? "", frameX(pointSpacing(data.x), data.xUnit), row.time, level, row.unit),
     };
+  }
+
+  function updateReadout(): void {
+    hover = readoutAt();
   }
 
   function numberField(name: string, text: string): void {
@@ -452,12 +444,12 @@
   </div>
   <PlotMenu bind:this={menu} {session} streamId={stream.id} />
   <Menu bind:this={barMenu} label="Colour scale actions" />
-  <div class="axis"><span>{xLeft}</span><span>{xRight}</span></div>
-  <div class="bar" data-clip={[clipped.above ? "above" : "", clipped.below ? "below" : ""].join(" ").trim()}>
-    <span title={clipped.below ? "Data below the scale" : ""}>{clipped.below ? "◂ " : ""}{numberText(+barMin.toFixed(1))}</span>
+  <div class="axis"><span>{ends.left}</span><span>{ends.right}</span></div>
+  <div class="bar" data-clip={[ends.above ? "above" : "", ends.below ? "below" : ""].join(" ").trim()}>
+    <span title={ends.below ? "Data below the scale" : ""}>{ends.below ? "◂ " : ""}{numberText(+ends.min.toFixed(1))}</span>
     <button type="button" class="ramp" aria-label="Colour scale" title="Click: set scale, wheel: zoom, drag: move" style:background={paletteCss(display.palette)}
       onclick={onBarClick} oncontextmenu={onBarMenu} onwheel={onBarWheel} onpointerdown={onBarDown} onpointermove={onBarMove} onpointerup={onBarUp} onpointercancel={onBarUp}></button>
-    <span title={clipped.above ? "Data above the scale" : ""}>{numberText(+barMax.toFixed(1))} {frame?.channels[0]?.unit ?? ""}{clipped.above ? " ▸" : ""}</span>
+    <span title={ends.above ? "Data above the scale" : ""}>{numberText(+ends.max.toFixed(1))} {frame?.channels[0]?.unit ?? ""}{ends.above ? " ▸" : ""}</span>
   </div>
 </div>
 
