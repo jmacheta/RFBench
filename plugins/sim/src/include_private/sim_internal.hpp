@@ -20,10 +20,14 @@
 
 #include "rfbench/device/clock.hpp"
 #include "rfbench/device/device.hpp"
+#include "rfbench/device/helpers.hpp"
 #include "rfbench/plugins/sim/sim_device.hpp"
 #include "rfbench/transport/contract.hpp"
 
 namespace rfbench::plugins::sim {
+
+using device::from_dbm;
+using device::to_dbm;
 
 using std::views::enumerate;
 using std::views::iota;
@@ -157,39 +161,6 @@ constexpr auto dpx_period = std::chrono::milliseconds(100);
 
 inline std::vector<double> const iq_sample_rates = {1e6, 2e6, 4e6};
 
-// 0 dBm is 223.6 mV at 50 Ω: dBµV = dBm + 106.99, dBmV = dBm + 46.99, V and W linear.
-inline double to_dbm(std::string_view unit, double value) {
-  if(unit == "dBµV") {
-    return value - 106.99;
-  }
-  if(unit == "dBmV") {
-    return value - 46.99;
-  }
-  if(unit == "V") {
-    return 20.0 * std::log10(value) + 13.01;
-  }
-  if(unit == "W") {
-    return 10.0 * std::log10(value) + 30.0;
-  }
-  return value; // dBm
-}
-
-inline double from_dbm(double dbm, std::string_view unit) {
-  if(unit == "dBµV") {
-    return dbm + 106.99;
-  }
-  if(unit == "dBmV") {
-    return dbm + 46.99;
-  }
-  if(unit == "V") {
-    return std::pow(10.0, (dbm - 13.01) / 20.0);
-  }
-  if(unit == "W") {
-    return std::pow(10.0, (dbm - 30.0) / 10.0);
-  }
-  return dbm;
-}
-
 // -174 + 10 log10(RBW * ENBW) + 10 dB noise figure
 inline double noise_floor_dbm(double rbw_hz) RFBENCH_PRE(rbw_hz > 0) { return -174.0 + 10.0 * std::log10(rbw_hz * enbw_ratio) + 10.0; }
 
@@ -216,7 +187,8 @@ void set_ecal_switches(std::array<std::string, ecal_port_count> const &switches)
  * 0: not cabled, which reflects.
  */
 [[nodiscard]] std::array<std::complex<double>, 4> ecal_presents(std::array<std::size_t, 2> const &cabled,
-                                                                std::array<std::string, ecal_port_count> const &switches, double frequency_hz);
+                                                                std::array<std::string, ecal_port_count> const &switches, double frequency_hz)
+    RFBENCH_PRE(cabled[0] <= ecal_port_count && cabled[1] <= ecal_port_count);
 
 /** The raw S-parameters a VNA with the simulated error box reads. */
 [[nodiscard]] std::array<std::complex<double>, 4> through_error_box(std::array<std::complex<double>, 4> const &actual, double frequency_hz);
@@ -248,7 +220,7 @@ struct SweepSettings {
 class SimDevice final : public device::Device {
 public:
   /** A sweep lasts max(sweep_time / speed, 10 ms) on `clock`. */
-  SimDevice(device::Clock const &clock, SimOptions const &options);
+  SimDevice(device::Clock const &clock, SimOptions const &options) RFBENCH_PRE(std::isfinite(options.speed) && options.speed > 0);
   ~SimDevice() override; // a generator that goes away stops sending
 
   device::Schema schema() override;

@@ -713,7 +713,13 @@ public:
     announced_until = std::nullopt;
   }
   [[nodiscard]] StopReason stop_requested() const override { return stop; }
-  void frame([[maybe_unused]] Frame measured) override { stop = StopReason::idle; }
+  void frame(Frame measured) override {
+    stop = StopReason::idle;
+    if(on_frame) {
+      on_frame(measured);
+    }
+  }
+  std::function<void(Frame const &)> on_frame;
   void changed([[maybe_unused]] Values values, [[maybe_unused]] std::uint64_t settings_sequence) override {}
   void schema_changed() override {}
 
@@ -742,6 +748,29 @@ TEST_F(Sim, ASimAcquireEndsItsBusyStateWhenAStopArrivesWithNoSweepPending) {
   ASSERT_TRUE(acquired.has_value());
   EXPECT_EQ(sink.busy_events(), 2); // announced at the arm, cleared at the return
   EXPECT_FALSE(sink.last_until().has_value());
+}
+
+TEST(SimDriverTest, ACabledGeneratorAtZeroHertzIsNotHeard) {
+  ManualClock clock;
+  SimOptions options;
+  options.cable = true;
+  auto generator = make_sim_analyzer(clock, options);
+  auto receiver = make_sim_analyzer(clock, options);
+  NullProgress progress;
+  ASSERT_TRUE(generator->write({{Id{"mode"}, Value{std::string{"generator"}}}}, progress).has_value());
+  ASSERT_TRUE(generator->write({{Id{"generator.frequency"}, Value{0.0}}, {Id{"generator.output"}, Value{true}}}, progress).has_value());
+  ASSERT_TRUE(receiver->write({{Id{"mode"}, Value{std::string{"iq"}}}}, progress).has_value());
+  StopOnFirstFrameSink sink;
+  bool overload = true;
+  sink.on_frame = [&](Frame const &frame) { overload = frame.overload; };
+  std::thread advancer([&] {
+    std::this_thread::sleep_for(30ms);
+    clock.advance(1s);
+  });
+  auto const acquired = receiver->acquire(sink);
+  advancer.join();
+  ASSERT_TRUE(acquired.has_value());
+  EXPECT_FALSE(overload);
 }
 
 TEST_F(Sim, ASimAutoSweepTimeFollowsSpanAndRbw) {

@@ -576,7 +576,7 @@ private:
     scan = Scan{.shown = start, .ends = std::move(ends), .dbm = std::move(dbm), .frame = std::move(frame)};
   }
 
-  void show_scan(Scan &running, Sink &sink) {
+  void show_scan(Scan &running, Sink &sink) RFBENCH_PRE(!running.ends.empty()) {
     auto const now = clock.now();
     if(now >= running.ends.back()) {
       Frame whole = std::move(running.frame);

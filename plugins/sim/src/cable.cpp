@@ -67,7 +67,7 @@ device::WriteResult SimDevice::write_cable_gain(device::Id const &id, double wan
 
 std::pair<double, double> SimDevice::hear_cable(device::Frame &frame) const {
   CableSignal const heard = cable_signal();
-  if(!heard.on) {
+  if(!heard.on || heard.hz <= 0) { // a generator at 0 Hz sends nothing
     return {heard.hz, 0.0};
   }
   double const amplitude = std::pow(10.0, cabled_dbfs(heard, lna_db, pga_db, antenna == "b") / 20.0);
