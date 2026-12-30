@@ -101,10 +101,11 @@ struct Endpoint {
  * Splits the locator of an address.
  *
  * @param locator `<host>[:<port>]`
+ * @param default_port the port of a locator without one
  *
- * @return the host and port (default 5025), or Code::invalid_argument naming the faulty part
+ * @return the host and port, or Code::invalid_argument naming the faulty part
  */
-[[nodiscard]] Result<Endpoint> parse_endpoint(std::string_view locator);
+[[nodiscard]] Result<Endpoint> parse_endpoint(std::string_view locator, std::uint16_t default_port = 5025);
 
 /** What `*IDN?` says of an instrument a plugin drives. */
 struct Named {
@@ -119,12 +120,13 @@ struct Named {
  * @param plugin the plugin's name
  * @param identify the instrument of a reply, nothing when the plugin does not drive it
  * @param label of an instrument that is not asked
+ * @param default_port the port of an address without one
  *
  * @return the instruments that answered
  */
 [[nodiscard]] std::vector<Found> discover_endpoints(DiscoveryContext const &context, std::string_view plugin,
                                                     std::function<std::optional<Named>(std::string_view reply)> const &identify,
-                                                    std::string_view label);
+                                                    std::string_view label, std::uint16_t default_port = 5025);
 
 /**
  * Connects to `<plugin>:<host>[:<port>][?record=<file>]`.
@@ -132,10 +134,12 @@ struct Named {
  * @param address the address
  * @param plugin the plugin's name
  * @param host names the directory of a recording without a file
+ * @param default_port the port of an address without one
  *
  * @return the stream, or why there is none
  */
-[[nodiscard]] Result<std::unique_ptr<transport::Stream>> connect_endpoint(std::string_view address, std::string_view plugin, Host &host);
+[[nodiscard]] Result<std::unique_ptr<transport::Stream>> connect_endpoint(std::string_view address, std::string_view plugin, Host &host,
+                                                                          std::uint16_t default_port = 5025);
 
 } // namespace rfbench::device::scpi
 

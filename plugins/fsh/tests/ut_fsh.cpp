@@ -269,22 +269,6 @@ TEST(Fsh, TheFshModuleLoads) {
   EXPECT_TRUE((*library)->driver().discover(DiscoveryContext{}).empty()); // an empty context touches no network
 }
 
-TEST(Fsh, AnFshAddressIsParsedOrRejected) {
-  auto const plain = parse_fsh_locator("h");
-  ASSERT_TRUE(plain.has_value());
-  EXPECT_EQ(plain->host, "h");
-  EXPECT_EQ(plain->port, 5555);
-  auto const with_port = parse_fsh_locator("h:6000");
-  ASSERT_TRUE(with_port.has_value());
-  EXPECT_EQ(with_port->port, 6000);
-  for(auto const *bad : {"", "h:", "h:x", "h:0", "h:65536", "a:b:c", "fsh:h?speed=2"}) {
-    auto const parsed = parse_fsh_locator(bad);
-    ASSERT_FALSE(parsed.has_value()) << bad;
-    EXPECT_EQ(parsed.error().code, Code::invalid_argument) << bad;
-  }
-  EXPECT_EQ(parse_fsh_locator("h:65535")->port, 65535);
-}
-
 TEST(Fsh, AnIdnReplyIsAnFshOnlyForTheFourModels) {
   EXPECT_TRUE(is_fsh_idn(bench_idn));
   for(auto const *model : {"FSH4", "FSH8", "FSH13"}) {

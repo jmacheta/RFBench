@@ -221,29 +221,6 @@ void FshDevice::abandon_reply() {
   }
 }
 
-Result<FshLocator> parse_fsh_locator(std::string_view locator) {
-  auto const colon = locator.find(':');
-  auto const host = locator.substr(0, colon);
-  if(host.empty()) {
-    return std::unexpected(invalid("the address has no host"));
-  }
-  FshLocator out{.host = std::string{host}, .port = default_port};
-  if(colon == std::string_view::npos) {
-    return out;
-  }
-  auto const port = locator.substr(colon + 1);
-  if(port.contains(':')) {
-    return std::unexpected(invalid("the address has a second ':' after the port"));
-  }
-  unsigned value = 0;
-  auto const [end, ec] = std::from_chars(port.data(), port.data() + port.size(), value);
-  if(port.empty() || ec != std::errc{} || end != port.data() + port.size() || value < 1 || value > 65535) {
-    return std::unexpected(invalid("the port '" + std::string{port} + "' is not a number from 1 to 65535"));
-  }
-  out.port = static_cast<std::uint16_t>(value);
-  return out;
-}
-
 bool is_fsh_idn(std::string_view reply) { return read_idn(reply).has_value(); }
 
 Result<FshSettings> parse_fsh_settings(std::string_view reply) {

@@ -17,12 +17,6 @@
 
 namespace rfbench::plugins::fsh {
 
-// The host and port of an address `fsh:<host>[:<port>]`.
-struct FshLocator {
-  std::string host;
-  std::uint16_t port = 5555;
-};
-
 // The 27 values of the settings query, in the order.
 struct FshSettings {
   double center_hz = 0;
@@ -113,15 +107,6 @@ struct FshOptions {
   std::chrono::milliseconds poll_interval{20};     // the pause between two *ESR? polls, and before a trace is asked again
   std::chrono::milliseconds mode_reply_wait{1000}; // the wait for one INST? reply while the instrument switches modes
 };
-
-/**
- * Splits the locator of an FSH address.
- *
- * @param locator `<host>[:<port>]`, the part of the address between `fsh:` and `?`
- *
- * @return the host and port (default 5555), or Code::invalid_argument naming the faulty part
- */
-[[nodiscard]] device::Result<FshLocator> parse_fsh_locator(std::string_view locator);
 
 /**
  * Tells whether an `*IDN?` reply is that of an FSH4, FSH8, FSH13 or FSH20.
