@@ -303,8 +303,8 @@ struct RunWindow {
   std::vector<std::optional<double>> margins = {}; // per limit of the run
   std::optional<measure::Finding> worst;
   std::optional<measure::Finding> beyond = std::nullopt; // over the limit, not among the emissions
-  double rbw = 0;        // planned, then of its last sweep
-  std::size_t parts = 1; // sweeps it takes to cover the span
+  double rbw = 0;                                        // planned, then of its last sweep
+  std::size_t parts = 1;                                 // sweeps it takes to cover the span
 };
 
 struct RunStep {

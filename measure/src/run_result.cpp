@@ -61,8 +61,8 @@ bool lacks_reference(RunResult const &run, std::size_t step) {
 
 /** Whether the emission's level counts in the bandwidth of `limit` too: the prescan's is in that of the limit it was judged by. */
 bool counts_alike(RunResult const &run, RunEmission const &emission, std::size_t limit) {
-  auto const judge = std::ranges::find_if(
-      run.limits, [&](RunLimit const &one) { return level_of(one, run.reference(), emission.found.x) == emission.found.limit; });
+  auto const judge =
+      std::ranges::find_if(run.limits, [&](RunLimit const &one) { return level_of(one, run.reference(), emission.found.x) == emission.found.limit; });
   return emission.final || judge == run.limits.end() || judge->limit.bandwidth == run.limits[limit].limit.bandwidth;
 }
 

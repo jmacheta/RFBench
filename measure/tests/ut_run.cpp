@@ -635,10 +635,8 @@ TEST(RunFinal, ALevelReadInTooNarrowAnRbwFailsButPassesOnlyWithThatMuchToSpare) 
 
 // Noise of -82 dBm in 1 kHz: 22 dB under one limit, 2 dB under the other.
 TEST(RunFinal, TheFinalLevelIsJudgedByTheLimitWhoseBandwidthItCountsIn) {
-  auto const both = JudgeRules{.limits = {{.limit = flat(0, 100e3, -65, 1e3)}, {.limit = flat(0, 100e3, -60, 100e3)}},
-                               .reference = {},
-                               .rbw = 1000,
-                               .noise_bandwidth = 1000};
+  auto const both = JudgeRules{
+      .limits = {{.limit = flat(0, 100e3, -65, 1e3)}, {.limit = flat(0, 100e3, -60, 100e3)}}, .reference = {}, .rbw = 1000, .noise_bandwidth = 1000};
   auto const found = final_level(noise(-82), both, 50e3, {}).found;
   ASSERT_TRUE(found.has_value());
   EXPECT_NEAR(found->level, -62, 0.05);

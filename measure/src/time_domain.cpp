@@ -69,7 +69,8 @@ constexpr double dtf_sidelobe_tolerance_db = 0.5;
 constexpr double sidelobe_rect_db = -13.3;
 constexpr double sidelobe_hamming_db = -42.7;
 constexpr double sidelobe_hann_db = -31.5;
-constexpr std::array<std::pair<double, double>, 9> sidelobe_kaiser_db{ // by beta
+constexpr std::array<std::pair<double, double>, 9> sidelobe_kaiser_db{
+    // by beta
     {{0, sidelobe_rect_db}, {1, -14.7}, {2, -18.5}, {3, -23.8}, {4, -30.0}, {6, -43.8}, {8, -58.6}, {10, -74.1}, {13, -97.9}}};
 
 double bessel_i0(double arg) {

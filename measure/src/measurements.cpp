@@ -576,6 +576,7 @@ void run_harmonics(MeasurementResult &out, MeasurementSpec const &spec, Measurem
       thd_power += std::pow(10.0, *row.value / 10.0);
     } else {
       row.bound = Bound::max;
+      row.x = expected; // not where the noise happened to be highest
     }
     any = true;
     out.art.marks.push_back({.x = *row.x, .y = from_db(prepared.level[point], prepared.scale), .label = std::format("H{}", n)});
@@ -634,10 +635,10 @@ void run_toi_side(MeasurementResult &out, Intermod const &intermod, Side const &
     return;
   }
   std::size_t const point = found.value();
-  product.x = prepared.x[point];
   Row const *const before = find_row(intermod.input.previous, intercept.id);
   bool const held = before != nullptr && before->value.has_value() && before->bound == Bound::none;
   bool const bound = !resolved(intermod.noise, prepared.level[point], held);
+  product.x = bound ? expected : prepared.x[point];
   // A dip of the noise is no product that low.
   double const level = bound ? std::max(prepared.level[point], intermod.noise.floor) : prepared.level[point];
   product.value = from_db(level, prepared.scale);

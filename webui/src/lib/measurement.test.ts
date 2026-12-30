@@ -41,7 +41,7 @@ interface Row {
 const table: Record<string, Row> = {
   channel_power: { value: "−20.0 dBm", headline: "Channel power|−20.0|dBm|PASS", rows: ["Density||−70.0 dBm/Hz"], limit: "limit −10.0 dBm|10.0 dB|PASS", art: [1, 0, 0, 0, ""] },
   aclr: { value: "−3.0 dBc", headline: "ACLR|−3.0|dBc|", rows: ["Channel power||−20.0 dBm", "A1 lower||−73.8 dBm", "A1 lower rel||−53.8 dBc", "A1 upper||−23.0 dBm", "A1 upper rel||−3.0 dBc"], art: [3, 0, 0, 0, ""] },
-  obw: { value: "100 kHz", headline: "OBW|100|kHz|PASS", rows: ["Lower||100 MHz", "Upper||100.1 MHz", "Center||100.05 MHz", "Center offset||50 kHz"], limit: "limit 200 kHz|100 kHz|PASS", art: [0, 2, 0, 0, ""] },
+  obw: { value: "100.978 kHz", headline: "OBW|100.978|kHz|PASS", rows: ["Lower||99.999507 MHz", "Upper||100.100485 MHz", "Center||100.049996 MHz", "Center offset||49.9963 kHz"], limit: "limit 200 kHz|99.0224 kHz|PASS", art: [0, 2, 0, 0, ""] },
   cnr: { value: "60.00 dB", headline: "C/N|60.00|dB|", rows: ["Carrier||−20.0 dBm", "Noise power||−80.0 dBm", "Noise density||−130.0 dBm/Hz", "C/N0||110.00 dB"], art: [2, 0, 0, 0, ""] },
   harmonics: { value: "−10.0 dBm", headline: "Harmonics|−10.0|dBm|", rows: ["f0|100 MHz|−10.0 dBm", "H2|200 MHz|−30.0 dBc", "H3|300 MHz|−50.0 dBc", "H4|400 MHz|≤ −90.0 dBc", "THD||3.18 %", "THD||−29.96 dB"], art: [0, 0, 0, 0, "f0,H2,H3,H4"] },
   toi: { value: "6.0 dBm", headline: "TOI|6.0|dBm|", rows: ["Tone 1|100 MHz|−20.0 dBm", "Tone 2|100.1 MHz|−23.0 dBm", "IM3 lower|99.9 MHz|−75.0 dBm", "IM3 upper|100.2 MHz|−78.0 dBm", "TOI lower||7.5 dBm", "TOI upper||4.5 dBm"], art: [0, 0, 0, 0, "f1,f2,IM3,IM3"] },
