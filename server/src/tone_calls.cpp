@@ -243,7 +243,7 @@ Result<DeviceManager::Impl::ToneCalls::Reading> DeviceManager::Impl::ToneCalls::
         return failed(Code::invalid_argument, sdr->id + " delivers no spectrum in dB");
       }
       // only around the tone: the span also holds the line at 0 Hz and whatever else is received
-      auto const tone = measure::find_tone(*frame, 0, freq_hz, std::min(sweep_span_hz / 8, freq_hz / 2));
+      auto const tone = measure::find_tone(*frame, freq_hz, std::min(sweep_span_hz / 8, freq_hz / 2));
       if(!tone.has_value()) {
         return failed(Code::device_error, "the received band does not hold the tone's frequency");
       }

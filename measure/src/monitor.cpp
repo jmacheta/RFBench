@@ -199,13 +199,14 @@ std::vector<MonitorEvent> Monitor::break_off(MonitorSweep const &sweep) {
   std::vector<MonitorEvent> out;
   double interval = 0;
   if(last.has_value()) {
-    interval = seconds(last->time, sweep.time);
-    if(interval > std::max({gap_s, hold, gap_intervals * last->interval})) {
+    LastSweep const before = *last;
+    interval = seconds(before.time, sweep.time);
+    if(interval > std::max({gap_s, hold, gap_intervals * before.interval})) {
       out = end(sweep.time, "gap");
-      finished.back().start = last->time;
-      out.back().start = last->time;
-      interval = last->interval;
-    } else if(sweep.x.size() != last->points || sweep.x.front() != last->first_x || sweep.x.back() != last->last_x || sweep.unit != last->unit) {
+      finished.back().start = before.time;
+      out.back().start = before.time;
+      interval = before.interval;
+    } else if(sweep.x.size() != before.points || sweep.x.front() != before.first_x || sweep.x.back() != before.last_x || sweep.unit != before.unit) {
       out = end(sweep.time, "settings changed");
     }
   }
@@ -258,7 +259,7 @@ std::vector<MonitorEvent> Monitor::add(MonitorSweep const &sweep) {
   }
   bins.add(sweep.time, worst);
 
-  double const spacing = std::abs(last->last_x - last->first_x) / static_cast<double>(last->points - 1);
+  double const spacing = std::abs(sweep.x.back() - sweep.x.front()) / static_cast<double>(sweep.x.size() - 1);
   double const near = same_place * (sweep.rbw > 0 ? sweep.rbw : spacing);
   std::vector<MonitorGroup> const groups = groups_of(sweep, hysteresis, near);
   std::vector<bool> claimed(groups.size(), false);
