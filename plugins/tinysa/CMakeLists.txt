@@ -6,6 +6,7 @@ add_library(
   src/png.cpp
   src/read.cpp
   src/schema.cpp
+  src/settings.cpp
   src/shell.cpp
   src/tinysa_device.cpp
   src/window.cpp

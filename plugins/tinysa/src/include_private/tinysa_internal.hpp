@@ -36,6 +36,7 @@ constexpr auto capture_wait = std::chrono::seconds(10); // a whole screen takes 
 constexpr auto scan_wait = std::chrono::minutes(10);    // the least wait for a scan's output before it is given up
 constexpr double scan_limit_factor = 3;                 // or this many times its estimate, when that is longer
 constexpr double display_divisions = 10;
+constexpr double enbw_ratio = 1.065; // assumed Gaussian: the filter's shape is not documented
 constexpr double max_attenuation_db = 31.0;
 constexpr double min_sweep_time_s = 0.003;
 constexpr double max_sweep_time_s = 60.0;
@@ -207,17 +208,20 @@ struct WindowPlan {
 
 void reject_window_entries(device::Values const &changes, WindowPlan const &window, std::vector<device::WriteResult> &results);
 
+// The read-backs a write owes, in the order they are asked.
+constexpr unsigned read_rbw = 1U << 0U;
+constexpr unsigned read_attenuation = 1U << 1U;
+constexpr unsigned read_sweep_time = 1U << 2U;
+constexpr unsigned read_trace = 1U << 3U;
+constexpr unsigned read_ext_gain = 1U << 4U;
+constexpr unsigned read_calc = 1U << 5U;
+
 struct WriteState {
   std::vector<device::WriteResult> &results;
   std::vector<std::pair<std::size_t, double>> &round_check;
   device::Progress &progress;
   std::size_t index = 0; // the entry being applied
-  bool read_back_rbw = false;
-  bool read_back_attenuation = false;
-  bool read_back_sweep_time = false;
-  bool read_back_trace = false;
-  bool read_back_ext_gain = false;
-  bool read_back_calc = false;
+  unsigned read_back = 0;
 };
 
 // Every method runs on the caller's one thread.
@@ -239,6 +243,24 @@ public:
   device::Result<void> acquire(device::Sink &sink) override;
 
 private:
+  // Where the plugin's copy of a parameter stands.
+  using Copy = std::variant<std::optional<std::string> TinySaDevice::*, std::optional<double> TinySaDevice::*, std::optional<bool> TinySaDevice::*,
+                            std::optional<std::int64_t> TinySaDevice::*, std::string TinySaDevice::*, double TinySaDevice::*, bool TinySaDevice::*,
+                            std::int64_t TinySaDevice::*>;
+  struct Setting {
+    std::string_view id;
+    std::string_view command; // the value follows it; empty: the write has a method of its own
+    Copy copy;
+    bool whole = false;
+    bool resets_with_mode = false; // the device resets it on a mode change
+    int decimals = 6;
+    unsigned read_back = 0;
+  };
+  [[nodiscard]] static std::span<Setting const> settings();
+  [[nodiscard]] static Setting const *find_setting(std::string_view id);
+  // `sent` holds the copy's type, a number for a whole one.
+  void keep(Copy const &copy, device::Value const &sent);
+
   // The replies of earlier commands that come first are skipped.
   device::Result<std::string> read_reply(std::string_view command, device::Progress &progress, std::chrono::milliseconds timeout);
   device::Result<void> drain_stale_input(device::Progress &progress);
@@ -248,8 +270,7 @@ private:
   // On a firmware that lists them.
   void add_burst_settings(device::Schema &schema) const;
   device::Result<device::WriteResult> write_burst_time(device::Parameter const &parameter, double wanted, WriteState &state);
-  device::Result<device::WriteResult> write_count(device::Parameter const &parameter, double wanted, WriteState &state);
-  device::Result<device::WriteResult> write_unreported(device::Parameter const &parameter, double wanted, WriteState &state);
+  device::Result<device::WriteResult> write_setting(device::Parameter const &parameter, double wanted, WriteState &state);
   device::Result<void> refresh_ctcss(device::Progress &);
   // From the usage line; asked in the generator mode.
   device::Result<void> refresh_modulations(device::Progress &);
@@ -402,26 +423,7 @@ private:
   double channel_width_hz = default_channel_width_hz;
   std::optional<std::array<double, 3>> channel_power_dbm; // lower, main and upper
   [[nodiscard]] bool measuring() const { return measurement.has_value() && *measurement == "channel_power"; }
-  // A mode change resets them on the device, the RBW and the attenuation with their autos too.
-  void forget_reset_settings() {
-    rbw_auto.reset();
-    attenuation_auto.reset();
-    modulation.reset();
-    modulation_hz.reset();
-    modulation_depth.reset();
-    modulation_deviation_hz.reset();
-    burst_period_s.reset();
-    burst_on_time_s.reset();
-    burst_count.reset();
-    repeat.reset();
-    lna.reset();
-    agc.reset();
-    trigger_mode.reset();
-    trigger_level_dbm.reset();
-    level_change_db.reset();
-    sweep_start_hz.reset();
-    sweep_stop_hz.reset();
-  }
+  void forget_reset_settings(); // a mode change resets them on the device
   TinySaOptions options;
   bool continuous = true;
   bool window_unsure = false;   // zero span at open: perhaps the generator mode's one frequency
