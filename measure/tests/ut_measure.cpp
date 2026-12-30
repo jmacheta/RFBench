@@ -3811,7 +3811,10 @@ TEST(Measure, TheTimeDomainFieldsAreChecked) {
   };
   EXPECT_EQ(refuse(rfbench::measure::TimeDomainSpec{.mode = rfbench::measure::TimeMode::bandpass}), "");
   EXPECT_EQ(refuse(rfbench::measure::TimeDomainSpec{.mode = rfbench::measure::TimeMode::bandpass, .kaiser_beta = -1}),
-            "time_domain kaiser_beta is not a number of at least 0");
+            "time_domain kaiser_beta is not 0 to 100");
+  // std::cyl_bessel_i throws here
+  EXPECT_EQ(refuse(rfbench::measure::TimeDomainSpec{.mode = rfbench::measure::TimeMode::bandpass, .kaiser_beta = 1e9}),
+            "time_domain kaiser_beta is not 0 to 100");
   EXPECT_EQ(refuse(rfbench::measure::TimeDomainSpec{.mode = rfbench::measure::TimeMode::bandpass, .points = 1}),
             "time_domain points is not within 2-10001");
   EXPECT_EQ(refuse(rfbench::measure::TimeDomainSpec{.mode = rfbench::measure::TimeMode::bandpass, .points = 10002}),

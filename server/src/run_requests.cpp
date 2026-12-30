@@ -307,7 +307,7 @@ std::expected<std::shared_ptr<MeasurementRun>, Refusal> planned_run(device::Sche
   }
   auto const sweeper = Sweeper::of(schema);
   RFBENCH_ASSERT(sweeper.has_value());
-  run->result.zero_span = sweeper->span && std::ranges::any_of(sweeper->span->ranges, [](device::Range const &one) { return one.min <= 0; });
+  run->result.zero_span = sweeper->center && sweeper->span && std::ranges::any_of(sweeper->span->ranges, [](device::Range const &one) { return one.min <= 0; });
   auto const readable = readable_of(schema, sweeper->start, std::move(last), level);
   plan_windows(*run, overall, readable.reach);
   if(std::ranges::none_of(run->result.steps, [](RunStep const &step) { return step.chosen && !step.windows.empty(); })) {

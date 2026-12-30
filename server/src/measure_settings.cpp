@@ -127,7 +127,6 @@ Parsed<measure::IqViewSpec> parse_iq_view(Fields const &json) {
   return spec;
 }
 
-/** Reads the fields and their types; check_time_domain refuses the values. */
 constexpr std::array<std::pair<std::string_view, measure::TimeWindow>, 4> time_windows{{
     {"rect", measure::TimeWindow::rect},
     {"hamming", measure::TimeWindow::hamming},
@@ -140,6 +139,7 @@ constexpr std::array<std::pair<std::string_view, measure::GateShape>, 3> gate_sh
     {"wide", measure::GateShape::wide},
 }};
 
+// Reads the types and names; check_time_domain refuses the numbers.
 Parsed<measure::TimeDomainSpec> parse_time_domain(Fields const &json) {
   measure::TimeDomainSpec spec;
   if(!json.is_object()) {

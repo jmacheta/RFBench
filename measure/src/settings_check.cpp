@@ -66,8 +66,8 @@ std::optional<std::string> check_math(std::string const &math, std::size_t numbe
 
 /** The harmonic grid and the alias-free range depend on the frame, so the transform refuses them. */
 std::optional<std::string> check_time_domain(TimeDomainSpec const &spec) {
-  if(!std::isfinite(spec.kaiser_beta) || spec.kaiser_beta < 0) {
-    return "time_domain kaiser_beta is not a number of at least 0";
+  if(!(spec.kaiser_beta >= 0 && spec.kaiser_beta <= max_kaiser_beta)) {
+    return "time_domain kaiser_beta is not 0 to 100";
   }
   if((spec.start.has_value() && !std::isfinite(spec.start.value())) || (spec.stop.has_value() && !std::isfinite(spec.stop.value()))) {
     return "time_domain start or stop is not a number";

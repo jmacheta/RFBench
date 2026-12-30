@@ -37,6 +37,7 @@ struct TimeGateSpec {
 
 // The time grid's point count limit: the settings check and the server's parser both refuse a count above it.
 constexpr std::uint32_t max_time_domain_points = 10001;
+constexpr double max_kaiser_beta = 100; // the Bessel function overflows near 713
 
 // The time domain of a stream: the low-pass or band-pass transform of the S-parameter channels, with its window, time
 // grid, velocity factor, distance-to-fault threshold and gate.
