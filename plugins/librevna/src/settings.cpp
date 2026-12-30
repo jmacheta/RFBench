@@ -346,26 +346,35 @@ Value held_value(Setting const &setting, ModeSettings const &held) {
             return std::string{setting.choices[static_cast<std::size_t>(slot - 1)].id};
           }
         }
-        return slot;
+        if constexpr(std::is_enum_v<std::remove_cvref_t<decltype(slot)>>) {
+          auto const place = static_cast<std::size_t>(slot);
+          RFBENCH_ASSERT(place < setting.choices.size());
+          return std::string{setting.choices[place].id};
+        } else {
+          return slot;
+        }
       },
       setting.member);
 }
 
 void hold_value(Setting const &setting, ModeSettings &held, Value const &value, DeviceInfo const &info) {
   auto const clamped = [&](double number) {
+    RFBENCH_ASSERT(setting.range != nullptr);
     Range const range = setting.range(info);
     return std::clamp(number, range.min, range.max);
   };
   // The write's check let only the listed choices through.
   auto const chosen = [&] {
-    return static_cast<std::size_t>(std::ranges::find(setting.choices, std::get<std::string>(value), &Option::id) - setting.choices.begin());
+    auto const found = std::ranges::find(setting.choices, std::get<std::string>(value), &Option::id);
+    RFBENCH_ASSERT(found != setting.choices.end());
+    return static_cast<std::size_t>(found - setting.choices.begin());
   };
   std::visit(
       [&](auto const member) {
         auto &slot = held.*member;
         using Slot = std::remove_cvref_t<decltype(slot)>;
-        if constexpr(std::is_same_v<Slot, std::string>) {
-          slot = std::get<std::string>(value);
+        if constexpr(std::is_enum_v<Slot>) {
+          slot = static_cast<Slot>(chosen());
         } else if constexpr(std::is_same_v<Slot, bool>) {
           slot = setting.choices.empty() ? std::get<bool>(value) : chosen() == 1;
         } else if constexpr(std::is_same_v<Slot, double>) {
@@ -392,7 +401,7 @@ ModeSettings start_settings(Mode mode) {
             .points = vna_points,
             .if_bandwidth_hz = 1e3,
             .stimulus_dbm = vna_stimulus_dbm,
-            .sparameters = "forward",
+            .sparameters = SParameterSet::forward,
             .segments = {{.start_hz = 1e6, .stop_hz = 1e9, .points = segment_points, .if_bandwidth_hz = 1e3, .level_dbm = vna_stimulus_dbm},
                          {.start_hz = 1e9, .stop_hz = vna_stop_hz, .points = segment_points, .if_bandwidth_hz = 1e3, .level_dbm = vna_stimulus_dbm}}};
   case Mode::sa:
@@ -421,8 +430,8 @@ void LibreVnaDevice::couple_rbw() {
 std::uint16_t LibreVnaDevice::stages_word() const {
   // GUI librevnadriver.cpp:504, :517: the stage count minus one in bits 0-2, then each port's stage; an idle port takes the position
   // after the last excited one.
-  bool const full = active().sparameters == "full";
-  bool const reverse = active().sparameters == "reverse";
+  bool const full = active().sparameters == SParameterSet::full;
+  bool const reverse = active().sparameters == SParameterSet::reverse;
   auto const stages = static_cast<std::uint16_t>(full ? 1 : 0);
   auto const port1_stage = static_cast<std::uint16_t>(reverse ? 1 : 0);
   auto const port2_stage = static_cast<std::uint16_t>(reverse ? 0 : 1); // the second excited port in full, idle in forward
@@ -470,8 +479,8 @@ Packet LibreVnaDevice::sweep_packet(std::size_t segment) const {
   settings.f_stop = static_cast<std::uint64_t>(std::llround(held.stop_hz));
   settings.rbw = static_cast<std::uint32_t>(std::llround(held.rbw_hz));
   settings.points = static_cast<std::uint16_t>(held.points);
-  settings.window = static_cast<std::uint8_t>(option_by_id(dft_windows, held.dft_window)->code);
-  settings.detector = static_cast<std::uint8_t>(option_by_id(detectors, held.detector)->code);
+  settings.window = static_cast<std::uint8_t>(dft_windows.at(static_cast<std::size_t>(held.dft_window)).code);
+  settings.detector = static_cast<std::uint8_t>(detectors.at(static_cast<std::size_t>(held.detector)).code);
   settings.signal_id = held.signal_id;
   // As the GUI derives it (GUI librevnadriver.cpp:568).
   settings.use_dft = held.dft_mode && !held.output && held.rbw_hz <= dft_rbw_limit_hz && held.start_hz != held.stop_hz;

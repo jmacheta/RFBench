@@ -17,6 +17,7 @@
 #include <variant>
 #include <vector>
 
+#include "compute.hpp"
 #include "librevna_protocol.hpp"
 #include "rfbench/device/device.hpp"
 #include "rfbench/device/segments.hpp"
@@ -72,33 +73,34 @@ inline constexpr std::array<Option, 4> analyzer_trace_modes{{{"clear_write", "Cl
                                                              {"min_hold", "Min hold", "min_hold", 0},
                                                              {"average", "Average", "average", 0}}};
 
-[[nodiscard]] Option const *option_by_id(std::span<Option const> options, std::string_view id);
-
-enum class SweepType : std::int64_t { frequency = 1, power = 2, segments = 3 }; // the places of sweep.type's choices
+// The values are the places in the tables of choices.
+enum class SweepType : std::uint8_t { frequency, power, segments };
+enum class Detector : std::uint8_t { peak, neg_peak, normal, sample, average };
+enum class DftWindow : std::uint8_t { none, kaiser, hann, flattop };
 
 // What was sent last, one copy per mode; a fresh open fills it with what a fresh GUI held.
 struct ModeSettings {
   double start_hz = 0;
   double stop_hz = 0;
-  std::int64_t average_count = 1;         // trace[1].average_count: passes per frame of a network sweep, frames in the analyzer's mean
-  std::int64_t points = 0;                // sweep.points, both sweep modes
-  double if_bandwidth_hz = 0;             // network analyzer: if_bandwidth
-  double stimulus_dbm = 0;                // network analyzer: generator.level, the stimulus of the sweep
-  std::string sparameters = "forward";    // network analyzer: s_parameters.select
-  double rbw_hz = 0;                      // analyzer: rbw
-  bool rbw_auto = true;                   // analyzer: rbw.auto, the RBW follows the span
-  std::string detector = "peak";          // analyzer: detector
-  std::string dft_window = "kaiser";      // analyzer: dft_window
-  std::string trace_mode = "clear_write"; // trace[1].mode, both sweep modes
-  double tracking_level_dbm = 0;          // analyzer: generator.level, the tracking generator's
-  double tracking_offset_hz = 0;          // analyzer: generator.offset
-  double frequency_hz = 0;                // generator mode: generator.frequency
-  double level_dbm = 0;                   // generator mode: generator.level
-  std::int64_t port = 1;                  // analyzer and generator mode: generator.port
-  bool output = false;                    // analyzer and generator mode: generator.output
+  std::int64_t average_count = 1;                     // trace[1].average_count: passes per frame of a network sweep, frames in the analyzer's mean
+  std::int64_t points = 0;                            // sweep.points, both sweep modes
+  double if_bandwidth_hz = 0;                         // network analyzer: if_bandwidth
+  double stimulus_dbm = 0;                            // network analyzer: generator.level, the stimulus of the sweep
+  SParameterSet sparameters = SParameterSet::forward; // network analyzer: s_parameters.select
+  double rbw_hz = 0;                                  // analyzer: rbw
+  bool rbw_auto = true;                               // analyzer: rbw.auto, the RBW follows the span
+  Detector detector = Detector::peak;                 // analyzer: detector
+  DftWindow dft_window = DftWindow::kaiser;           // analyzer: dft_window
+  TraceMode trace_mode = TraceMode::clear_write;      // trace[1].mode, both sweep modes
+  double tracking_level_dbm = 0;                      // analyzer: generator.level, the tracking generator's
+  double tracking_offset_hz = 0;                      // analyzer: generator.offset
+  double frequency_hz = 0;                            // generator mode: generator.frequency
+  double level_dbm = 0;                               // generator mode: generator.level
+  std::int64_t port = 1;                              // analyzer and generator mode: generator.port
+  bool output = false;                                // analyzer and generator mode: generator.output
   // The defaults are the GUI's startup ones.
   bool log_spacing = false;                     // sweep.spacing: linear false, log true
-  std::int64_t sweep_type = 1;                  // sweep.type: a SweepType
+  SweepType sweep_type = SweepType::frequency;  // sweep.type
   double stimulus_freq_hz = 1e9;                // sweep.stimulus_frequency, the power sweep's fixed frequency
   double power_start_dbm = -30;                 // sweep.power_start
   double power_stop_dbm = -10;                  // sweep.power_stop
@@ -113,7 +115,7 @@ struct ModeSettings {
   bool asc = false;         // apply_source_correction
   bool port2_trace = false; // trace[2].enabled
 
-  [[nodiscard]] bool sweeps(SweepType type) const { return sweep_type == static_cast<std::int64_t>(type); }
+  [[nodiscard]] bool sweeps(SweepType type) const { return sweep_type == type; }
 };
 
 // From the settings packet to the delivered frame, which carries the mean of the passes.
@@ -145,7 +147,8 @@ struct Cycle {
 };
 
 // A choice over a bool takes the second choice for true, a choice over an integer counts its choices from 1.
-using Member = std::variant<double ModeSettings::*, std::int64_t ModeSettings::*, bool ModeSettings::*, std::string ModeSettings::*>;
+using Member = std::variant<double ModeSettings::*, std::int64_t ModeSettings::*, bool ModeSettings::*, SParameterSet ModeSettings::*,
+                            SweepType ModeSettings::*, Detector ModeSettings::*, DftWindow ModeSettings::*, TraceMode ModeSettings::*>;
 
 // A setting that differs between the modes has one row per mode.
 struct Setting {

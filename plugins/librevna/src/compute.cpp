@@ -3,6 +3,7 @@
 #include "rfbench/transport/contract.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <string>
@@ -54,24 +55,29 @@ template <class T>
 
 } // namespace
 
-std::vector<ExcitedPort> excited_ports(std::string_view sparameters) {
-  if(sparameters == "full") {
-    return {{.port = 1, .stage = 0}, {.port = 2, .stage = 1}};
+std::span<ExcitedPort const> excited_ports(SParameterSet set) {
+  static constexpr std::array<ExcitedPort, 1> forward{{{.port = 1, .stage = 0}}};
+  static constexpr std::array<ExcitedPort, 2> full{{{.port = 1, .stage = 0}, {.port = 2, .stage = 1}}};
+  static constexpr std::array<ExcitedPort, 1> reverse{{{.port = 2, .stage = 0}}};
+  switch(set) {
+  case SParameterSet::full:
+    return full;
+  case SParameterSet::reverse:
+    return reverse;
+  case SParameterSet::forward:
+    break;
   }
-  if(sparameters == "reverse") {
-    return {{.port = 2, .stage = 0}};
-  }
-  return {{.port = 1, .stage = 0}}; // forward, and the copy's default
+  return forward;
 }
 
-std::vector<std::string> sparameter_channels(std::string_view sparameters) {
-  if(sparameters == "full") {
-    return {"s11", "s21", "s12", "s22"};
+std::vector<std::string> sparameter_channels(SParameterSet set) {
+  std::vector<std::string> channels;
+  for(ExcitedPort const &excited : excited_ports(set)) {
+    std::string const from = std::to_string(excited.port);
+    channels.push_back("s1" + from);
+    channels.push_back("s2" + from);
   }
-  if(sparameters == "reverse") {
-    return {"s12", "s22"};
-  }
-  return {"s11", "s21"};
+  return channels;
 }
 
 std::vector<std::complex<double>> sparameters_of(VnaDatapoint const &point, std::span<ExcitedPort const> const ports) {
@@ -101,8 +107,8 @@ std::vector<std::vector<std::complex<double>>> mean_complex(std::span<std::vecto
   return means;
 }
 
-void apply_trace_hold(std::string_view mode, std::span<double const> const current, std::vector<float> &held) {
-  if(mode == "clear_write" || held.size() != current.size()) {
+void apply_trace_hold(TraceMode mode, std::span<double const> const current, std::vector<float> &held) {
+  if(mode == TraceMode::clear_write || held.size() != current.size()) {
     held.assign(current.begin(), current.end()); // the first cycle fills the hold; clear_write overwrites every cycle
     return;
   }
@@ -115,7 +121,7 @@ void apply_trace_hold(std::string_view mode, std::span<double const> const curre
       held.at(index) = value; // a point the first cycle lost
       continue;
     }
-    held.at(index) = mode == "max_hold" ? std::max(held.at(index), value) : std::min(held.at(index), value);
+    held.at(index) = mode == TraceMode::max_hold ? std::max(held.at(index), value) : std::min(held.at(index), value);
   }
 }
 
@@ -135,13 +141,13 @@ void average_levels(std::span<double const> const current, std::int64_t sweeps, 
   }
 }
 
-void apply_trace_hold(std::string_view mode, std::span<std::complex<double> const> const current, std::vector<std::complex<float>> &held) {
-  bool const fresh = mode == "clear_write" || held.size() != current.size();
+void apply_trace_hold(TraceMode mode, std::span<std::complex<double> const> const current, std::vector<std::complex<float>> &held) {
+  bool const fresh = mode == TraceMode::clear_write || held.size() != current.size();
   held.resize(current.size());
   for(std::size_t index = 0; index < held.size(); ++index) {
     std::complex<float> const value{static_cast<float>(current[index].real()), static_cast<float>(current[index].imag())};
     // A NaN compares false and leaves the hold.
-    bool const wins = mode == "max_hold" ? std::abs(value) > std::abs(held[index]) : std::abs(value) < std::abs(held[index]);
+    bool const wins = mode == TraceMode::max_hold ? std::abs(value) > std::abs(held[index]) : std::abs(value) < std::abs(held[index]);
     if(fresh || wins || std::isnan(std::abs(held[index]))) {
       held[index] = value;
     }

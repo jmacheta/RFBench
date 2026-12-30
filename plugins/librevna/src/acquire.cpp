@@ -82,7 +82,7 @@ std::vector<Channel> network_channels(Cycle const &cycle, std::size_t swept, std
 // `sweeps` counts in the average trace mode.
 std::vector<Channel> analyzer_channels(Cycle const &cycle, std::size_t swept, std::int64_t sweeps, std::vector<float> &hold) {
   auto const means = mean_per_point(cycle.level_sums, cycle.counts);
-  if(cycle.settings.trace_mode == "average") {
+  if(cycle.settings.trace_mode == TraceMode::average) {
     average_levels(means, sweeps, hold);
   } else {
     apply_trace_hold(cycle.settings.trace_mode, means, hold);
