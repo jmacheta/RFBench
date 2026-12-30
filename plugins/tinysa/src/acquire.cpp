@@ -118,20 +118,18 @@ Result<bool> TinySaDevice::read_scan(Progress &progress, Sink *sink) {
       }
       continue;
     }
-    std::string_view chunk = *got;
-    if(!after_echo(chunk, scan.command).has_value()) {
+    if(!after_echo(*got, scan.command).has_value()) {
       continue; // the late reply of an earlier command, ahead of the scan's
     }
-    if(chunk.ends_with(prompt)) {
-      chunk.remove_suffix(prompt.size());
-    }
-    scan.raw += chunk; // the prompt arrives after the whole block: the parse sees it complete
-    return parse_scan(progress);
+    return parse_scan(*got, progress);
   }
 }
 
-Result<bool> TinySaDevice::parse_scan(Progress &progress) {
-  auto levels = parse_scanraw(scan.raw, scan.points);
+Result<bool> TinySaDevice::parse_scan(std::string_view reply, Progress &progress) {
+  if(reply.ends_with(prompt)) {
+    reply.remove_suffix(prompt.size());
+  }
+  auto levels = parse_scanraw(reply, scan.points);
   if(!levels.has_value()) {
     scan.active = false; // the prompt arrived, the device answers again
     clear_busy(progress);
@@ -167,36 +165,32 @@ Result<std::optional<Frame>> TinySaDevice::finish_scan(Progress &progress) {
   if(!scan.active) {
     return std::nullopt;
   }
-  bool printed = false;
   if(!scan.waiting_trigger) {
     set_busy(progress, scan.announced_end); // read, write and run announce the remembered end of the pending scan
     auto const done = read_scan(progress, nullptr);
     if(!done.has_value()) {
       return std::unexpected(done.error());
     }
-    if(!*done && !scan.waiting_trigger) {
-      // The device may still be deaf: a command sent now would desync the stream.
-      return std::unexpected(Error{.code = Code::cancelled, .message = "tinysa: the wait for the pending scan was ended", .id = ""});
+    if(*done) {
+      Frame frame = complete_scan();
+      clear_busy(progress);
+      return frame;
     }
-    printed = *done;
   }
-  if(!printed) {
-    // The scan waits for its trigger, so a command discards it. The flushed `{}` may ride the next reply, which the firmware
-    // answers seconds later.
-    scan.active = false;
-    clear_busy(progress);
-    slow_reply = true;
-    return std::nullopt;
-  }
+  // The scan waits for its trigger, so a command discards it. The flushed `{}` may ride the next reply, which the firmware
+  // answers seconds later.
+  RFBENCH_ASSERT(scan.waiting_trigger); // a command is never paused, and a close is an error
   scan.active = false;
-  if(scan.levels.empty()) {
-    clear_busy(progress); // busy must not linger over an error
-    return std::unexpected(device_error("the scan printed no points"));
-  }
-  record_duration(scan);
-  Frame frame = build_frame(scan);
   clear_busy(progress);
-  return frame;
+  slow_reply = true;
+  return std::nullopt;
+}
+
+Frame TinySaDevice::complete_scan() {
+  RFBENCH_ASSERT(scan.active && scan.levels.size() == static_cast<std::size_t>(scan.points));
+  scan.active = false;
+  record_duration(scan);
+  return build_frame(scan);
 }
 
 Result<void> TinySaDevice::keep_pending_scan(Progress &progress) {
@@ -269,7 +263,6 @@ Frame TinySaDevice::build_frame(Scan const &finished) {
   }
   frame.channels.push_back(Channel{.id = Id{"trace[1]"}, .unit = "dBm", .data = finished.levels});
   frame.provenance = finished.provenance;
-  frame.complete = finished.levels.size() == static_cast<std::size_t>(finished.points);
   return frame;
 }
 
@@ -282,14 +275,7 @@ Result<bool> TinySaDevice::finish_running_scan(Sink &sink) {
   if(!*done) {
     return false; // pause or idle; the stop check at the top of acquire ends the call
   }
-  scan.active = false;
-  if(scan.levels.empty()) {
-    clear_busy(sink); // busy must not linger
-    return std::unexpected(device_error("the scan printed no points"));
-  }
-  record_duration(scan);
-  Frame frame = build_frame(scan);
-  sink.frame(std::move(frame));
+  sink.frame(complete_scan());
   if(busy_announced) { // not_busy, unless the next scan announces itself at once
     bool const will_scan = continuous || armed;
     if(!will_scan || estimate_s() <= busy_report_s) {
@@ -303,30 +289,23 @@ Result<void> TinySaDevice::poll_stopped_values(Sink &sink) {
   if(std::chrono::steady_clock::now() < last_vbat + options.vbat_every) {
     return Result<void>{};
   }
-  auto const body = ask("vbat", sink);
-  if(!body.has_value()) {
-    return std::unexpected(body.error());
+  double const battery_before = battery_v;
+  double const ref_level_before = ref_level_dbm;
+  double const scale_before = scale_db_per_div;
+  auto refreshed = refresh_battery(sink);
+  if(refreshed.has_value() && !in_generator_mode()) { // the generator mode has no trace
+    refreshed = refresh_trace(sink);
   }
-  last_vbat = std::chrono::steady_clock::now();
+  if(!refreshed.has_value()) {
+    return refreshed;
+  }
   Values changed;
-  if(auto const volts = parse_with_unit(value_line(*body)); volts.has_value() && *volts != battery_v) {
-    battery_v = *volts;
+  if(battery_v != battery_before) {
     changed.emplace_back(Id{"battery"}, Value{battery_v});
   }
-  if(!in_generator_mode()) { // the generator mode has none
-    auto const trace = ask("trace", sink);
-    if(!trace.has_value()) {
-      return std::unexpected(trace.error());
-    }
-    if(auto const parsed = parse_trace(first_line(*trace)); parsed.has_value()) { // trace 1's line, the first
-      double const new_range = (*parsed)[1] * display_divisions;
-      if((*parsed)[0] != ref_level_dbm || new_range != scale_db_per_div * display_divisions) {
-        ref_level_dbm = (*parsed)[0];
-        scale_db_per_div = (*parsed)[1];
-        changed.emplace_back(Id{"ref_level"}, Value{ref_level_dbm});
-        changed.emplace_back(Id{"display.range"}, Value{new_range});
-      }
-    }
+  if(ref_level_dbm != ref_level_before || scale_db_per_div != scale_before) {
+    changed.emplace_back(Id{"ref_level"}, value_of("ref_level"));
+    changed.emplace_back(Id{"display.range"}, value_of("display.range"));
   }
   if(!changed.empty()) {
     sink.changed(std::move(changed), settings_sequence);
