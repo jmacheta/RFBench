@@ -179,6 +179,23 @@ Result<void> EsrDevice::read_mode() {
   return {};
 }
 
+/** Reads the instrument again; a running measurement of other settings ends. */
+Result<void> EsrDevice::reread() {
+  Values const before = values();
+  if(auto const done = read_mode().and_then([this] { return refresh(); }); !done.has_value()) {
+    return done;
+  }
+  Schema const current_schema = schema();
+  auto const shaping = [&current_schema](auto const &entry) {
+    Parameter const *const parameter = find_parameter(current_schema.parameters, entry.first);
+    return entry.first == "mode" || (parameter != nullptr && parameter->shapes_data);
+  };
+  if(std::ranges::any_of(changed_since(before, values()), shaping)) {
+    abort_measurement();
+  }
+  return {};
+}
+
 /** Everything the current mode has, from the instrument. */
 Result<void> EsrDevice::refresh() {
   return read_settings(false)

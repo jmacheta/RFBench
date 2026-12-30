@@ -536,4 +536,29 @@ TEST_F(Esr, AWindowTurnedAtThePanelIsNotPutOnTheOldAxis) {
   EXPECT_EQ(std::get<Grid>(frame.x.points).start, 1e9);
 }
 
+TEST_F(Esr, AModeChangedAtThePanelAndReadEndsTheRunningScan) {
+  instrument->measurement = 1h;
+  open();
+  ASSERT_TRUE(device->run("single_sweep", {}, sink).has_value());
+  sink.done = [](TestSink const &seen) { return seen.part > 0; };
+  EXPECT_TRUE(device->acquire(sink).has_value());
+  instrument->mode = "SAN";
+  EXPECT_TRUE(device->read({}, sink).has_value());
+  EXPECT_EQ(instrument->count_of("ABOR"), 1U);
+  instrument->measurement = 1ms;
+  auto const frame = watch("spectrum"); // the single scan starts again
+  EXPECT_EQ(frame.stream, "spectrum");
+}
+
+TEST_F(Esr, AWindowTurnedAtThePanelEndsARunningSweep) {
+  instrument->mode = "SAN";
+  instrument->measurement = 1h;
+  open();
+  ASSERT_TRUE(device->run("single_sweep", {}, sink).has_value());
+  instrument->analyzer["FREQ:STAR"] = "1000000000";
+  sink.done = [this](TestSink const &) { return instrument->count_of("ABOR") > 0; };
+  EXPECT_TRUE(device->acquire(sink).has_value());
+  EXPECT_EQ(instrument->count_of("ABOR"), 1U);
+}
+
 } // namespace

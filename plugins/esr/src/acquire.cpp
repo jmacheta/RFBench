@@ -100,7 +100,7 @@ Result<void> EsrDevice::idle_step(Sink &sink) {
 
 /** Settings changed on the front panel. */
 Result<void> EsrDevice::look_for_changes(Sink &sink) {
-  if(auto const done = read_mode().and_then([this] { return refresh(); }); !done.has_value()) {
+  if(auto const done = reread(); !done.has_value()) {
     return done;
   }
   last_look = std::chrono::steady_clock::now();
@@ -150,6 +150,12 @@ Result<void> EsrDevice::start_measurement() {
 }
 
 Result<void> EsrDevice::step_measurement(Sink &sink, Pending const measurement) {
+  // the panel may end the measurement, and then *ESR? never says so
+  if(std::chrono::steady_clock::now() - last_look >= options.status_interval) {
+    if(auto const looked = look_for_changes(sink); !looked.has_value() || !pending.has_value()) {
+      return looked;
+    }
+  }
   auto const ended = measurement_ended();
   if(!ended.has_value()) {
     return std::unexpected(ended.error());

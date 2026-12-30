@@ -45,7 +45,7 @@ std::optional<std::size_t> column_of(Table const &table, std::string_view name) 
 
 Result<Values> EsrDevice::read(std::span<Id const> ids, Progress &progress) {
   Current const running{*this, progress};
-  if(auto const done = read_mode().and_then([this] { return refresh(); }); !done.has_value()) {
+  if(auto const done = reread(); !done.has_value()) {
     return std::unexpected(done.error());
   }
   look_due = true;
