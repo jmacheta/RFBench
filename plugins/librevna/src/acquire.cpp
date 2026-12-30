@@ -193,7 +193,7 @@ Result<void> LibreVnaDevice::start_cycle(device::Sink &sink) {
     cycle.part_points = cycle.settings.segments.front().points;
   }
   pending = std::move(cycle); // before the settings packet: its own datapoints join it
-  flags.sweeping = true;            // the device may take a packet whose Ack is lost
+  flags.sweeping = true;      // the device may take a packet whose Ack is lost
   if(auto const done = command(sweep_packet(0)); !done.has_value()) {
     pending.reset();
     return done;

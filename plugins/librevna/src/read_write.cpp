@@ -198,10 +198,9 @@ void LibreVnaDevice::apply_window(WriteState &state) {
       edges.emplace_back(*entry.id, *wanted);
     }
   }
-  auto const plan = plan_window(edges, active().start_hz, active().stop_hz,
-                                WindowLimits{.low_hz = static_cast<double>(info.min_freq_hz),
-                                             .high_hz = static_cast<double>(info.max_freq_hz),
-                                             .step_hz = 1});
+  auto const plan =
+      plan_window(edges, active().start_hz, active().stop_hz,
+                  WindowLimits{.low_hz = static_cast<double>(info.min_freq_hz), .high_hz = static_cast<double>(info.max_freq_hz), .step_hz = 1});
   if(!plan.written) {
     return;
   }
@@ -391,10 +390,10 @@ Result<void> LibreVnaDevice::write_entries(WriteState &state) {
 
 void LibreVnaDevice::count_settings(WriteState const &state) {
   auto const after = provenance_now();
-  bool const moved = after.size() != state.provenance_before.size() ||
-                     !std::ranges::equal(after, state.provenance_before, [](auto const &left, auto const &right) {
-                       return left.first == right.first && same_value(left.second, right.second);
-                     });
+  bool const moved =
+      after.size() != state.provenance_before.size() || !std::ranges::equal(after, state.provenance_before, [](auto const &left, auto const &right) {
+        return left.first == right.first && same_value(left.second, right.second);
+      });
   if(state.shaping_sent || moved) {
     ++settings_sequence;
   }

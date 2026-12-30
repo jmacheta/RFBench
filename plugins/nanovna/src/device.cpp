@@ -11,6 +11,7 @@
 #include <span>
 #include <tuple>
 #include <utility>
+#include <variant>
 
 namespace rfbench::plugins::nanovna {
 
@@ -73,15 +74,28 @@ namespace {
 constexpr std::array<char const *, 5> window_ids{"sweep.start", "sweep.stop", "sweep.center", "sweep.span", "sweep.points"};
 constexpr char const *correction_id = "calibration.active";
 
+/** The dialect of a device; built in place, as neither moves. */
+using Dialects = std::variant<Shell, Registers>;
+
+[[nodiscard]] Dialects speaking(std::unique_ptr<transport::Stream> stream, NanoVnaOptions const &options) {
+  if(options.dialect == Dialect::shell) {
+    return Dialects{std::in_place_type<Shell>, std::move(stream), options};
+  }
+  return Dialects{std::in_place_type<Registers>, std::move(stream), options};
+}
+
 class NanoVna final : public Device {
 public:
-  NanoVna(std::unique_ptr<Instrument> instrument, std::string product) : instrument{std::move(instrument)}, product{std::move(product)} {}
+  NanoVna(std::unique_ptr<transport::Stream> stream, NanoVnaOptions const &options)
+      : instrument{speaking(std::move(stream), options)}, product{options.product} {}
 
   Result<void> open(Host &host, Progress &progress) {
-    if(auto const opened = instrument->open(progress); !opened.has_value()) {
-      return opened;
+    auto opened = std::visit([&](auto &dialect) { return dialect.open(progress); }, instrument);
+    if(!opened.has_value()) {
+      return std::unexpected(opened.error());
     }
-    adopt_window();
+    identity = std::move(*opened);
+    adopt(identity.window);
     host.log(Level::info, "nanovna: opened " + label());
     return {};
   }
@@ -89,7 +103,7 @@ public:
   Schema schema() override {
     Schema schema;
     schema.device_label = label();
-    Range const frequencies = instrument->frequencies;
+    Range const frequencies = identity.frequencies;
     auto const add = [&](char const *id, char const *name, char const *tag, Range range) {
       schema.parameters.push_back(param(id, name, Type::real, "Hz", tag, true));
       schema.parameters.back().ranges = {range};
@@ -99,9 +113,9 @@ public:
     add("sweep.center", "Center", "spectrum.center", Range{.min = frequencies.min, .max = frequencies.max, .step = 0});
     add("sweep.span", "Span", "spectrum.span", Range{.min = 0, .max = frequencies.max - frequencies.min, .step = 1});
     Parameter points = param("sweep.points", "Points", Type::integer, "", "spectrum.points", true);
-    points.ranges = {Range{.min = min_points, .max = static_cast<double>(instrument->max_points), .step = 1}};
+    points.ranges = {Range{.min = min_points, .max = static_cast<double>(identity.max_points), .step = 1}};
     schema.parameters.push_back(points);
-    schema.parameters.append_range(instrument->parameters);
+    schema.parameters.append_range(parameters());
     Parameter correction = read_only(param(correction_id, "Calibration", Type::text, "", "vna.calibration", true), "The active error correction.");
     correction.group = "calibration";
     schema.parameters.push_back(correction);
@@ -153,7 +167,7 @@ public:
       if(find_value(known, id) == nullptr) {
         return failure(Code::invalid_argument, "unknown parameter " + id, id);
       }
-      if(auto const fresh = instrument->refresh(id, progress); !fresh.has_value()) {
+      if(auto const fresh = std::visit([&](auto &dialect) { return dialect.refresh(id, progress); }, instrument); !fresh.has_value()) {
         return std::unexpected(fresh.error());
       }
       values.emplace_back(id, value_of(id));
@@ -206,7 +220,7 @@ public:
   Result<void> acquire(Sink &sink) override {
     if(std::chrono::steady_clock::now() - left > forgotten_after) {
       pending.reset();
-      instrument->interrupted();
+      std::visit([](auto &dialect) { dialect.interrupted(); }, instrument);
     }
     auto const ended = acquire_run(sink);
     left = std::chrono::steady_clock::now();
@@ -214,7 +228,17 @@ public:
   }
 
 private:
-  [[nodiscard]] std::string label() const { return product + " (firmware " + instrument->firmware + ")"; }
+  [[nodiscard]] std::vector<Parameter> const &parameters() const {
+    return std::visit([](auto const &dialect) -> auto const & { return dialect.parameters(); }, instrument);
+  }
+  [[nodiscard]] Values const &values() const {
+    return std::visit([](auto const &dialect) -> auto const & { return dialect.values(); }, instrument);
+  }
+  [[nodiscard]] bool corrected() const {
+    return std::visit([](auto const &dialect) { return dialect.corrected(); }, instrument);
+  }
+
+  [[nodiscard]] std::string label() const { return product + " (firmware " + identity.firmware + ")"; }
 
   [[nodiscard]] Value value_of(Id const &id) const {
     if(id == "sweep.start") {
@@ -233,18 +257,18 @@ private:
       return window.points;
     }
     if(id == correction_id) {
-      return std::string{instrument->corrected() ? "Device" : "None"};
+      return std::string{corrected() ? "Device" : "None"};
     }
     if(id == "continuous") {
       return continuous;
     }
-    auto const *const held = find_value(instrument->values, id);
+    auto const *const held = find_value(values(), id);
     return held == nullptr ? Value{} : *held;
   }
 
   /** The span is at least a hertz a step: a shorter one repeats frequencies. */
   [[nodiscard]] WindowPlan planned(std::span<std::pair<Id, double> const> entries) const {
-    auto const [low, high, step] = instrument->frequencies;
+    auto const [low, high, step] = identity.frequencies;
     auto const least = static_cast<double>(window.points - 1);
     return plan_window(entries, window.start_hz, window.stop_hz,
                        WindowLimits{.low_hz = low, .high_hz = high, .least_span_hz = least, .step_hz = step});
@@ -255,8 +279,9 @@ private:
     window.stop_hz = plan.stop_hz;
   }
 
-  void adopt_window() {
-    window = std::exchange(instrument->loaded, std::nullopt).value_or(window);
+  /** Where to begin, and what a stored setup brought. */
+  void adopt(Window const &brought) {
+    window = brought;
     hold(planned({}));
   }
 
@@ -265,14 +290,14 @@ private:
     Values values;
     auto const add = [&](Id const &id) { values.emplace_back(id, value_of(id)); };
     std::ranges::for_each(window_ids, add);
-    std::ranges::for_each(instrument->parameters, add, &Parameter::id);
+    std::ranges::for_each(parameters(), add, &Parameter::id);
     add(correction_id);
     add("continuous");
     return values;
   }
 
   [[nodiscard]] bool shapes_data(Id const &id) const {
-    auto const *const own = find_parameter(instrument->parameters, id);
+    auto const *const own = find_parameter(parameters(), id);
     return own != nullptr ? own->shapes_data : id != "continuous";
   }
 
@@ -291,12 +316,15 @@ private:
     if(id == "continuous") {
       continuous = std::get<bool>(value);
     } else if(id == "sweep.points") {
-      window.points = std::clamp(std::get<std::int64_t>(value), min_points, instrument->max_points);
+      window.points = std::clamp(std::get<std::int64_t>(value), min_points, identity.max_points);
     } else {
-      auto const *const own = find_parameter(instrument->parameters, id);
+      auto const *const own = find_parameter(parameters(), id);
       RFBENCH_ASSERT(own != nullptr);
-      auto const sent = instrument->set(id, clamped(value, *own), progress);
-      adopt_window(); // a stored setup may have brought one before it failed
+      std::optional<Window> brought;
+      auto const sent = std::visit([&](auto &dialect) { return dialect.set(id, clamped(value, *own), brought, progress); }, instrument);
+      if(brought.has_value()) {
+        adopt(*brought); // also when a later query failed
+      }
       return sent;
     }
     return {};
@@ -328,7 +356,7 @@ private:
         armed = false;
         pending = Sweep{.window = window, .settings_sequence = settings_sequence, .begun = std::chrono::system_clock::now()};
       }
-      if(auto const advanced = instrument->advance(*pending, sink); !advanced.has_value()) {
+      if(auto const advanced = std::visit([&](auto &dialect) { return dialect.advance(*pending, sink); }, instrument); !advanced.has_value()) {
         pending.reset();
         return advanced;
       }
@@ -354,7 +382,7 @@ private:
     frame.time_start = sweep.begun;
     frame.time = std::chrono::system_clock::now();
     frame.x = Axis{.points = Grid{.start = sweep.window.start_hz,
-                                  .stop = instrument->last_frequency(sweep.window),
+                                  .stop = std::visit([&](auto const &dialect) { return dialect.last_frequency(sweep.window); }, instrument),
                                   .count = static_cast<std::uint32_t>(sweep.window.points)},
                    .unit = "Hz"};
     for(auto &[id, value] : snapshot()) { // a change of a setting ends the sweep, so these are the sweep's
@@ -362,7 +390,7 @@ private:
         frame.provenance.emplace_back(id, std::move(value));
       }
     }
-    frame.uncalibrated = !instrument->corrected();
+    frame.uncalibrated = !corrected();
     frame.complete = whole;
     if(!whole) {
       frame.swept = static_cast<std::uint32_t>(sweep.s11.size());
@@ -375,7 +403,8 @@ private:
     return frame;
   }
 
-  std::unique_ptr<Instrument> instrument;
+  Dialects instrument;
+  Identity identity;
   std::string product;
   Window window;
   bool continuous = true;
@@ -392,9 +421,7 @@ Result<std::unique_ptr<Device>> open_nanovna(std::unique_ptr<transport::Stream> 
   if(host.log_level() == Level::trace) { // outside a recording, which holds the bytes of the device alone
     stream = transport::traced(std::move(stream), [&host](std::string text) { host.log(Level::trace, std::move(text)); });
   }
-  Line line{std::move(stream)};
-  auto instrument = options.dialect == Dialect::shell ? make_shell(std::move(line), options) : make_registers(std::move(line), options);
-  auto device = std::make_unique<NanoVna>(std::move(instrument), options.product);
+  auto device = std::make_unique<NanoVna>(std::move(stream), options);
   if(auto const opened = device->open(host, progress); !opened.has_value()) {
     return std::unexpected(opened.error());
   }

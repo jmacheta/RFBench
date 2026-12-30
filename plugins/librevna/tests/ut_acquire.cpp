@@ -250,9 +250,10 @@ TEST(LibreVna, ALostPointLeavesTheAxisWhole) {
   for(char const *spacing : {"linear", "log"}) {
     Session session;
     ASSERT_TRUE(session.open()) << session.error.message;
-    write_ok(session,
-             {{"sweep.start", 100e6}, {"sweep.stop", 200e6}, {"sweep.spacing", text(spacing)}, {"sweep.points", std::int64_t{11}}, {"if_bandwidth", 10e3}},
-             "the sweep");
+    write_ok(
+        session,
+        {{"sweep.start", 100e6}, {"sweep.stop", 200e6}, {"sweep.spacing", text(spacing)}, {"sweep.points", std::int64_t{11}}, {"if_bandwidth", 10e3}},
+        "the sweep");
     session.fake->skip_point_at = 5;
     session.sink.request_after_frames(1, StopReason::pause);
     ASSERT_TRUE(session.device->acquire(session.sink).has_value());

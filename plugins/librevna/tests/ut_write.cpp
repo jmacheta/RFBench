@@ -526,7 +526,8 @@ TEST(LibreVna, AWriteThatFailsLateStillTakesANewSettingsSequence) {
 TEST(LibreVna, TwoEntriesOfOneIdActInOrder) {
   Session session;
   ASSERT_TRUE(session.open()) << session.error.message;
-  auto const report = session.write({{"sweep.points", std::int64_t{11}}, {"sweep.points", std::int64_t{21}}, {"continuous", true}, {"continuous", false}});
+  auto const report =
+      session.write({{"sweep.points", std::int64_t{11}}, {"sweep.points", std::int64_t{21}}, {"continuous", true}, {"continuous", false}});
   ASSERT_TRUE(report.has_value());
   EXPECT_EQ(report->results.at(0).outcome, Outcome::coerced);
   EXPECT_EQ(report->results.at(1).outcome, Outcome::applied);

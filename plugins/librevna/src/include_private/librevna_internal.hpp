@@ -329,7 +329,7 @@ private:
   };
   Flags flags;
   Flags told;
-  bool schema_unannounced = false; // a failed write left a schema no write report carried
+  bool schema_unannounced = false;                   // a failed write left a schema no write report carried
   double temp_source_c = 0;                          // temperature.source, from every DeviceStatus packet
   double temp_lo_c = 0;                              // temperature.lo
   double temp_cpu_c = 0;                             // temperature.cpu

@@ -85,205 +85,174 @@ std::uint64_t step_of(Window const &window) {
   return static_cast<std::uint64_t>(std::round((window.stop_hz - window.start_hz) / static_cast<double>(window.points - 1)));
 }
 
-class Registers final : public Instrument {
-public:
-  Registers(Line line, NanoVnaOptions options) : Instrument{std::move(line)}, options{std::move(options)} { max_points = most_points; }
+} // namespace
 
-  Registers(Registers const &) = delete;
-  Registers &operator=(Registers const &) = delete;
-  Registers(Registers &&) = delete;
-  Registers &operator=(Registers &&) = delete;
+Registers::Registers(std::unique_ptr<transport::Stream> stream, NanoVnaOptions options) : line{std::move(stream)}, options{std::move(options)} {}
 
-  ~Registers() override {
-    if(usb_mode) {
-      std::string command;
-      append(command, Opcode::write, Register::data_mode, leave_usb_mode, 1);
-      std::ignore = line.send(command);
-    }
-  }
-
-  Result<void> open(Progress &progress) override {
-    if(auto const flushed = line.send(std::string(flush_size, '\0')); !flushed.has_value()) {
-      return flushed;
-    }
-    line.drain();
+Registers::~Registers() {
+  if(usb_mode) {
     std::string command;
-    for(Register const wanted : {Register::hardware, Register::firmware_major, Register::firmware_minor}) {
-      append(command, Opcode::read, wanted, 0, 0);
-    }
-    auto const identity = ask(command, 3, reply_timeout, progress);
-    if(!identity.has_value()) {
-      return std::unexpected(identity.error());
-    }
-    auto const hardware = byte_at(*identity, 0);
-    if(byte_at(*identity, 1) == bootloader) {
-      return failure(Code::unsupported, "the device is in its firmware update mode");
-    }
-    firmware = std::format("{}.{}, hardware {}", byte_at(*identity, 1), byte_at(*identity, 2), hardware);
-    frequencies = Range{.min = min_frequency_hz, .max = options.max_frequency_hz.value_or(top_frequency(options.product, hardware)), .step = 1};
-    loaded = Window{.start_hz = 1e6, .stop_hz = std::min(v2_top_hz, frequencies.max), .points = default_points};
-
-    Parameter averages = param("average.count", "Average count", Type::integer, "", "", true);
-    averages.description = "The measurements taken and averaged at each frequency.";
-    averages.ranges = {Range{.min = 1, .max = most_averages, .step = 1}};
-    averages.default_value = Value{std::int64_t{1}};
-    averages.group = "bandwidth";
-    Parameter level = param("generator.drive", "Drive", Type::choice, "", "", true);
-    level.description = "The source level above 140 MHz, below the highest.";
-    level.choices = {Choice{.id = "3", .label = "Maximum", .tag_value = ""}, Choice{.id = "2", .label = "−3 dB", .tag_value = ""},
-                     Choice{.id = "1", .label = "−6 dB", .tag_value = ""}, Choice{.id = "0", .label = "−9 dB", .tag_value = ""}};
-    level.group = "generator";
-    parameters = {averages, level};
-    values = {{averages.id, Value{std::int64_t{1}}}, {level.id, Value{}}}; // the register does not tell the level before one was set
-    return {};
+    append(command, Opcode::write, Register::data_mode, leave_usb_mode, 1);
+    std::ignore = line.send(command);
   }
-
-  Result<void> refresh(Id const & /*id*/, Progress & /*progress*/) override { return {}; }
-
-  Result<void> set(Id const &id, Value const &value, Progress &progress) override {
-    auto const held = std::ranges::find(values, id, &std::pair<Id, Value>::first);
-    RFBENCH_ASSERT(held != values.end());
-    if(id == "average.count") {
-      held->second = value;
-      return {}; // a sweep sends it with its window
-    }
-    std::string command;
-    append(command, Opcode::write, Register::level, static_cast<std::uint64_t>(std::get<std::string>(value).front() - '0'), 1);
-    append(command, Opcode::read, Register::level, 0, 0);
-    auto const reply = ask(command, 1, reply_timeout, progress);
-    if(!reply.has_value()) {
-      return std::unexpected(reply.error());
-    }
-    auto const *const drive = find_parameter(parameters, id);
-    auto told = std::to_string(byte_at(*reply, 0));
-    if(drive == nullptr || !std::ranges::contains(drive->choices, told, &Choice::id)) {
-      return failure(Code::device_error, "the device answered the level " + told, id);
-    }
-    held->second = std::move(told);
-    return {};
+}
+Result<Identity> Registers::open(Progress &progress) {
+  if(auto const flushed = line.send(std::string(flush_size, '\0')); !flushed.has_value()) {
+    return std::unexpected(flushed.error());
   }
-
-  // The device sweeps on by itself: its records are taken in order, and a hole starts the sweep again at the next record 0.
-  Result<void> advance(Sweep &sweep, Progress &progress) override {
-    if(configured != sweep.settings_sequence) {
-      if(auto const written = configure(sweep); !written.has_value()) {
-        return written;
-      }
-    }
-    std::int64_t const points = sweep.window.points;
-    std::int64_t const each = averages();
-    std::int64_t const missing = ((points - static_cast<std::int64_t>(sweep.s11.size())) * each) - taken;
-    RFBENCH_ASSERT(missing > 0);
-    std::int64_t const count = std::min(missing, chunk_records);
-    std::string command;
-    append(command, Opcode::read_fifo, Register::fifo, static_cast<std::uint64_t>(count), 1);
-    auto const reply = ask(command, static_cast<std::size_t>(count) * record_size, reply_timeout + (count * record_time), progress);
-    if(!reply.has_value()) {
-      configured.reset();
-      return std::unexpected(reply.error());
-    }
-    for(std::size_t offset = 0; offset < reply->size(); offset += record_size) {
-      take(sweep, std::string_view{*reply}.substr(offset, record_size), each);
-    }
-    if(skipped > lost_sweeps * points * each) {
-      configured.reset();
-      return failure(Code::device_error, "the device sends no whole sweep");
-    }
-    return {};
+  line.drain();
+  std::string command;
+  for(Register const wanted : {Register::hardware, Register::firmware_major, Register::firmware_minor}) {
+    append(command, Opcode::read, wanted, 0, 0);
   }
-
-  void interrupted() override { configured.reset(); }
-
-  [[nodiscard]] double last_frequency(Window const &swept) const override {
-    return swept.start_hz + (static_cast<double>(step_of(swept)) * static_cast<double>(swept.points - 1));
+  auto const identity = ask(command, 3, reply_timeout, progress);
+  if(!identity.has_value()) {
+    return std::unexpected(identity.error());
   }
+  auto const hardware = byte_at(*identity, 0);
+  if(byte_at(*identity, 1) == bootloader) {
+    return failure(Code::unsupported, "the device is in its firmware update mode");
+  }
+  auto const firmware = std::format("{}.{}, hardware {}", byte_at(*identity, 1), byte_at(*identity, 2), hardware);
+  Range const frequencies{.min = min_frequency_hz, .max = options.max_frequency_hz.value_or(top_frequency(options.product, hardware)), .step = 1};
+  Window const window{.start_hz = 1e6, .stop_hz = std::min(v2_top_hz, frequencies.max), .points = default_points};
 
-private:
-  [[nodiscard]] std::int64_t averages() const { return std::get<std::int64_t>(*find_value(values, "average.count")); }
+  Parameter averages = param("average.count", "Average count", Type::integer, "", "", true);
+  averages.description = "The measurements taken and averaged at each frequency.";
+  averages.ranges = {Range{.min = 1, .max = most_averages, .step = 1}};
+  averages.default_value = Value{std::int64_t{1}};
+  averages.group = "bandwidth";
+  Parameter level = param("generator.drive", "Drive", Type::choice, "", "", true);
+  level.description = "The source level above 140 MHz, below the highest.";
+  level.choices = {Choice{.id = "3", .label = "Maximum", .tag_value = ""}, Choice{.id = "2", .label = "−3 dB", .tag_value = ""},
+                   Choice{.id = "1", .label = "−6 dB", .tag_value = ""}, Choice{.id = "0", .label = "−9 dB", .tag_value = ""}};
+  level.group = "generator";
+  settings = {averages, level};
+  held = {{averages.id, Value{std::int64_t{1}}}, {level.id, Value{}}}; // the register does not tell the level before one was set
+  return Identity{.firmware = firmware, .frequencies = frequencies, .max_points = most_points, .window = window};
+}
+Result<void> Registers::refresh(Id const & /*id*/, Progress & /*progress*/) { return {}; }
 
-  /** `size` bytes of answer; the mark behind them may also stand among them. */
-  Result<std::string> ask(std::string const &command, std::size_t size, milliseconds timeout, Progress const &progress) {
-    if(auto const sent = line.send(command + static_cast<char>(Opcode::indicate)); !sent.has_value()) {
-      return std::unexpected(sent.error());
+Result<void> Registers::set(Id const &id, Value const &value, std::optional<Window> & /*brought*/, Progress &progress) {
+  auto const entry = std::ranges::find(held, id, &std::pair<Id, Value>::first);
+  RFBENCH_ASSERT(entry != held.end());
+  if(id == "average.count") {
+    entry->second = value;
+    return {}; // a sweep sends it with its window
+  }
+  std::string command;
+  append(command, Opcode::write, Register::level, static_cast<std::uint64_t>(std::get<std::string>(value).front() - '0'), 1);
+  append(command, Opcode::read, Register::level, 0, 0);
+  auto const reply = ask(command, 1, reply_timeout, progress);
+  if(!reply.has_value()) {
+    return std::unexpected(reply.error());
+  }
+  auto const *const drive = find_parameter(settings, id);
+  auto told = std::to_string(byte_at(*reply, 0));
+  if(drive == nullptr || !std::ranges::contains(drive->choices, told, &Choice::id)) {
+    return failure(Code::device_error, "the device answered the level " + told, id);
+  }
+  entry->second = std::move(told);
+  return {};
+}
+Result<void> Registers::advance(Sweep &sweep, Progress &progress) {
+  if(configured != sweep.settings_sequence) {
+    if(auto const written = configure(sweep); !written.has_value()) {
+      return written;
     }
-    std::string reply;
-    while(reply.size() <= size) {
-      auto part = line.until(indicated, timeout, progress);
-      if(!part.has_value()) {
-        line.drain();
-        return part;
-      }
-      reply += *part;
-    }
-    if(reply.size() != size + 1) {
+  }
+  std::int64_t const points = sweep.window.points;
+  std::int64_t const each = averages();
+  std::int64_t const missing = ((points - static_cast<std::int64_t>(sweep.s11.size())) * each) - taken;
+  RFBENCH_ASSERT(missing > 0);
+  std::int64_t const count = std::min(missing, chunk_records);
+  std::string command;
+  append(command, Opcode::read_fifo, Register::fifo, static_cast<std::uint64_t>(count), 1);
+  auto const reply = ask(command, static_cast<std::size_t>(count) * record_size, reply_timeout + (count * record_time), progress);
+  if(!reply.has_value()) {
+    configured.reset();
+    return std::unexpected(reply.error());
+  }
+  for(std::size_t offset = 0; offset < reply->size(); offset += record_size) {
+    take(sweep, std::string_view{*reply}.substr(offset, record_size), each);
+  }
+  if(skipped > lost_sweeps * points * each) {
+    configured.reset();
+    return failure(Code::device_error, "the device sends no whole sweep");
+  }
+  return {};
+}
+double Registers::last_frequency(Window const &swept) {
+  return swept.start_hz + (static_cast<double>(step_of(swept)) * static_cast<double>(swept.points - 1));
+}
+
+std::int64_t Registers::averages() const { return std::get<std::int64_t>(*find_value(held, "average.count")); }
+
+Result<std::string> Registers::ask(std::string const &command, std::size_t size, milliseconds timeout, Progress const &progress) {
+  if(auto const sent = line.send(command + static_cast<char>(Opcode::indicate)); !sent.has_value()) {
+    return std::unexpected(sent.error());
+  }
+  std::string reply;
+  while(reply.size() <= size) {
+    auto part = line.until(indicated, timeout, progress);
+    if(!part.has_value()) {
       line.drain();
-      return failure(Code::device_error, std::format("the device answered {} bytes, not {}", reply.size(), size + 1));
+      return part;
     }
-    reply.pop_back();
-    return reply;
+    reply += *part;
   }
-
-  Result<void> configure(Sweep &sweep) {
-    std::string command;
-    append(command, Opcode::write_8, Register::sweep_start, static_cast<std::uint64_t>(sweep.window.start_hz), 8);
-    append(command, Opcode::write_8, Register::sweep_step, step_of(sweep.window), 8);
-    append(command, Opcode::write_2, Register::sweep_points, static_cast<std::uint64_t>(sweep.window.points), 2);
-    append(command, Opcode::write_2, Register::values_per_frequency, static_cast<std::uint64_t>(averages()), 2);
-    append(command, Opcode::write, Register::fifo, 0, 1); // any value empties it
-    usb_mode = true;
-    if(auto const sent = line.send(command); !sent.has_value()) {
-      return sent;
-    }
-    configured = sweep.settings_sequence;
-    skipped = 0;
+  if(reply.size() != size + 1) {
+    line.drain();
+    return failure(Code::device_error, std::format("the device answered {} bytes, not {}", reply.size(), size + 1));
+  }
+  reply.pop_back();
+  return reply;
+}
+Result<void> Registers::configure(Sweep &sweep) {
+  std::string command;
+  append(command, Opcode::write_8, Register::sweep_start, static_cast<std::uint64_t>(sweep.window.start_hz), 8);
+  append(command, Opcode::write_8, Register::sweep_step, step_of(sweep.window), 8);
+  append(command, Opcode::write_2, Register::sweep_points, static_cast<std::uint64_t>(sweep.window.points), 2);
+  append(command, Opcode::write_2, Register::values_per_frequency, static_cast<std::uint64_t>(averages()), 2);
+  append(command, Opcode::write, Register::fifo, 0, 1); // any value empties it
+  usb_mode = true;
+  if(auto const sent = line.send(command); !sent.has_value()) {
+    return sent;
+  }
+  configured = sweep.settings_sequence;
+  skipped = 0;
+  restart(sweep);
+  return {};
+}
+void Registers::restart(Sweep &sweep) {
+  sweep.s11.clear();
+  sweep.s21.clear();
+  taken = 0;
+  sum_s11 = 0;
+  sum_s21 = 0;
+}
+void Registers::take(Sweep &sweep, std::string_view record, std::int64_t each) {
+  constexpr std::size_t reflected_at = 8;
+  constexpr std::size_t through_at = 16;
+  constexpr std::size_t index_at = 24;
+  std::size_t const index = word_at(record, index_at) & 0xffffU;
+  if(index != sweep.s11.size()) {
+    skipped += 1 + static_cast<std::int64_t>(sweep.s11.size());
     restart(sweep);
-    return {};
+    if(index != 0) {
+      return;
+    }
   }
-
-  void restart(Sweep &sweep) {
-    sweep.s11.clear();
-    sweep.s21.clear();
+  std::complex<double> const reference = complex_at(record, 0);
+  sum_s11 += complex_at(record, reflected_at) / reference;
+  sum_s21 += complex_at(record, through_at) / reference;
+  if(++taken == each) {
+    sweep.s11.emplace_back(sum_s11 / static_cast<double>(each));
+    sweep.s21.emplace_back(sum_s21 / static_cast<double>(each));
     taken = 0;
     sum_s11 = 0;
     sum_s21 = 0;
+    skipped = std::cmp_equal(sweep.s11.size(), sweep.window.points) ? 0 : skipped;
   }
-
-  void take(Sweep &sweep, std::string_view record, std::int64_t each) {
-    constexpr std::size_t reflected_at = 8;
-    constexpr std::size_t through_at = 16;
-    constexpr std::size_t index_at = 24;
-    std::size_t const index = word_at(record, index_at) & 0xffffU;
-    if(index != sweep.s11.size()) {
-      skipped += 1 + static_cast<std::int64_t>(sweep.s11.size());
-      restart(sweep);
-      if(index != 0) {
-        return;
-      }
-    }
-    std::complex<double> const reference = complex_at(record, 0);
-    sum_s11 += complex_at(record, reflected_at) / reference;
-    sum_s21 += complex_at(record, through_at) / reference;
-    if(++taken == each) {
-      sweep.s11.emplace_back(sum_s11 / static_cast<double>(each));
-      sweep.s21.emplace_back(sum_s21 / static_cast<double>(each));
-      taken = 0;
-      sum_s11 = 0;
-      sum_s21 = 0;
-      skipped = std::cmp_equal(sweep.s11.size(), sweep.window.points) ? 0 : skipped;
-    }
-  }
-
-  NanoVnaOptions options;
-  bool usb_mode = false;                   // the first sweep switches the screen of the device to it
-  std::optional<std::uint64_t> configured; // the settings sequence the device sweeps under
-  std::int64_t taken = 0;                  // the records of the point being averaged
-  std::complex<double> sum_s11;
-  std::complex<double> sum_s21;
-  std::int64_t skipped = 0; // records that made no point since the last whole sweep
-};
-
-} // namespace
-
-std::unique_ptr<Instrument> make_registers(Line line, NanoVnaOptions const &options) { return std::make_unique<Registers>(std::move(line), options); }
-
+}
 } // namespace rfbench::plugins::nanovna
