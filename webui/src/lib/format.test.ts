@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { display_digits, fieldParts, formatParts, formatQuantity, formatReadonly, formatSI, formatValue, isQuantityText, levelText, numberText, outcomeText, parseQuantity, pointSpacing, readAlike, readoutText, roundTo, stepText, windowText } from "./format";
+import { display_digits, fieldParts, formatParts, formatQuantity, formatReadonly, formatSI, formatValue, isQuantityText, levelText, numberText, outcomeText, optionalQuantity, parseQuantity, pointSpacing, readAlike, readoutText, roundTo, stepText, windowText } from "./format";
 
 /** Fails the test when the text is no quantity of the unit. */
 function parsed(text: string, unit: string): number {
@@ -303,5 +303,14 @@ describe("the edges of parsing and showing", () => {
   });
   it("shows every value as text", () => {
     expect([null, undefined, true, false, 2, "a", [1]].map(formatValue)).toEqual(["—", "—", "true", "false", "2", "a", "[1]"]);
+  });
+});
+
+describe("a field that may stay empty", () => {
+  it("takes the fallback only when empty, never for a text it cannot read", () => {
+    expect(optionalQuantity("", "Hz", 5)).toBe(5);
+    expect(optionalQuantity("  ", "Hz")).toBeNull();
+    expect(optionalQuantity("900 MHz", "Hz", 5)).toBe(9e8);
+    expect(optionalQuantity("900 MHzz", "Hz", 5)).toBeNull();
   });
 });

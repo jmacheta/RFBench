@@ -287,3 +287,12 @@ export function formatValue(value: unknown): string {
   }
   return JSON.stringify(value);
 }
+
+/** Of a field that may stay empty: the fallback for an empty one only; an unreadable text is null without it. */
+export function optionalQuantity(text: string, unit: string, fallback: number | null = null): number | null {
+  if (text.trim() === "") {
+    return fallback;
+  }
+  const parsed = parseQuantity(text, unit);
+  return parsed.ok ? parsed.value : null;
+}
