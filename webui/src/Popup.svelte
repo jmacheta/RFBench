@@ -45,7 +45,13 @@
 </script>
 
 <button bind:this={button} type="button" class={primary ? "primary" : "quiet"} popovertarget={id} data-offline={offline ? "" : undefined} aria-label={name} title={label} {...attributes}>{#if face !== undefined}{@render face()}{:else}{text}{/if}</button>
-<div bind:this={panel} {id} popover="auto" class="popup" role="group" aria-label={label} onbeforetoggle={place} ontoggle={(event) => onopen?.(event.newState === "open")}>
+<div bind:this={panel} {id} popover="auto" class="popup" role="group" aria-label={label} onbeforetoggle={(event) => {
+  // Told before it shows, so what is rendered for it takes the first Tab; after it hid, so the focus can go back.
+  if (event.newState === "open") {
+    onopen?.(true);
+  }
+  place(event);
+}} ontoggle={(event) => event.newState === "closed" && onopen?.(false)}>
   {@render children(() => panel?.hidePopover())}
 </div>
 
