@@ -1,7 +1,7 @@
 <script lang="ts">
   import { errorMessage } from "./lib/format";
   import type { MenuItem } from "./lib/menu";
-  import { continueSteps, durationText, headline, plannedRun, rbwOf, repeatSteps, startParams, stepProgress, stepSpan, stepText, underWay, type RunStep } from "./lib/run";
+  import { continueSteps, durationText, headline, plannedRun, rbwOf, remainingSteps, repeatSteps, startParams, stepProgress, stepSpan, stepText, underWay, type RunStep } from "./lib/run";
   import type { DeviceSession } from "./lib/session.svelte";
   import { baseStream } from "./lib/views";
   import Menu from "./Menu.svelte";
@@ -18,7 +18,7 @@
     session.runs.askEstimate(baseStream(session.schema, stream));
   });
   const source = (id: string): string => run?.profile.steps.find((step) => step.id === id)?.source ?? "";
-  const remaining = $derived(run === null ? [] : (continueSteps(run, off) ?? run.steps.filter((step) => step.state !== "measured" && step.state !== "off").map((step) => step.id)));
+  const remaining = $derived(run === null ? [] : remainingSteps(run, off));
   const action = $derived(planned ? "Start" : busy ? "Stop" : remaining.length > 0 ? "Continue" : "");
 
   // A narrow tile scrolls the fields: the running one is kept in sight.

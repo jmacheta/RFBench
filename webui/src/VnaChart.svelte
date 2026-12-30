@@ -377,8 +377,4 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .provenance {
-    font-size: 0.85em;
-    overflow-wrap: anywhere;
-  }
 </style>

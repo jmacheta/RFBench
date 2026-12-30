@@ -1,6 +1,6 @@
 import type { CornerForm } from "./vna";
 import { describe, expect, it, vi } from "vitest";
-import { activeMarker, addMarker, deleteMarker, detectorParameter, markerKindLabel, markerSummary, noiseDetector, nextMarkerId, placeMarker, setReference, setTrack } from "./markers";
+import { referenceLevelOf, activeMarker, addMarker, deleteMarker, detectorParameter, markerKindLabel, markerSummary, noiseDetector, nextMarkerId, placeMarker, setReference, setTrack } from "./markers";
 import { calibrationText, cornerRows, measureSegments, frameX, plotLevel, plotX, provenanceLine, readoutChannelIndex } from "./readout";
 import { failingOf, limitLevel, addLimitPoint, limitSummary, limitTooltip, newLimit, nextLimitId, nextRippleId, rippleSummary, rippleTooltip, sampleLimitLine, limitPieces, worstLimits, referLimit, windowEdges } from "./limits";
 import { distanceOfSeconds, measureOfFrame, newTransducer, sameAxis, moveFixtureUp, secondsOfDistance, speed_of_light, timeDomainNotice, windowCentre, type FixtureSetting, type LimitSetting, type MeasureHeader, type PointFormats, type RippleBandSetting, type RippleTableSetting, type TimeDomainReadout, type TraceEntry, type TraceSetting } from "./measure";
@@ -1185,5 +1185,13 @@ describe("windowEdges", () => {
   it("takes the frame's axis before the schema's window", () => {
     expect(windowEdges(schema, { a: 1, b: 2 }, frame)).toEqual([5, 9]);
     expect(windowEdges(schema, { a: 1, b: 2 }, null)).toEqual([1, 2]);
+  });
+});
+
+describe("referenceLevelOf", () => {
+  it("takes the calibration and the offset off, and no difference", () => {
+    expect(referenceLevelOf({ y: -10, unit: "dBm" }, { level_offset: 20 }, -40)).toBe(10);
+    expect(referenceLevelOf({ y: -10, unit: "dB" }, null, null)).toBeNull();
+    expect(referenceLevelOf({ unit: "dBm" }, null, null)).toBeNull();
   });
 });

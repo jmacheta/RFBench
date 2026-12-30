@@ -227,8 +227,4 @@
   .chart-box[data-stale="true"] {
     opacity: 0.35;
   }
-  .provenance {
-    font-size: 0.85em;
-    overflow-wrap: anywhere;
-  }
 </style>

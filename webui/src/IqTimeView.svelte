@@ -194,13 +194,4 @@
     min-width: 0;
     position: relative;
   }
-  .autoscale {
-    display: flex;
-    gap: 0.2rem;
-    align-items: center;
-  }
-  .provenance {
-    font-size: 0.85em;
-    overflow-wrap: anywhere;
-  }
 </style>

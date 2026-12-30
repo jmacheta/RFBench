@@ -114,9 +114,4 @@
     color: var(--text-dim);
     text-align: center;
   }
-  .autoscale {
-    display: flex;
-    gap: 0.2rem;
-    align-items: center;
-  }
 </style>

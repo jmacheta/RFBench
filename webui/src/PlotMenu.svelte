@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { referenceLevelOf } from "./lib/markers";
   import Menu from "./Menu.svelte";
   import { axisValues, levelsOfChannel } from "./lib/plot";
   import { measureOfFrame } from "./lib/measure";
@@ -40,8 +41,7 @@
     return {
       id: press.hit,
       x: readout.found ? (readout.x ?? null) : null,
-      // The reference level is in dBFS: a calibrated reading stands `levelOffset` above it.
-      level: typeof readout.y === "number" && readout.unit !== "dB" ? readout.y - (session.levelOffset ?? 0) - (measureOfFrame(press.frame)?.level_offset ?? 0) : null,
+      level: referenceLevelOf(readout, measureOfFrame(press.frame), session.levelOffset),
       trace: press.levels?.(press.hit) ?? (channel === undefined ? null : { xs: axisValues(press.frame.header.x), levels: levelsOfChannel(channel) }),
     };
   }

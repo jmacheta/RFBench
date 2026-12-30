@@ -2,7 +2,7 @@
   import { downloadBlob } from "./lib/download";
   import { errorMessage, formatSI, parseQuantity } from "./lib/format";
   import type { Span, TableRow } from "./lib/measurement";
-  import { continueSteps, customCopy, durationText, hzText, limitRows, parseProfile, pickProfile, profileText, rbwOf, rowLimits, rowSteps, startParams, stepRows, underWay, withProfile, type Profile, type Rbw, type RunPlan } from "./lib/run";
+  import { continueSteps, customCopy, durationText, hzText, limitRows, parseProfile, pickProfile, profileText, rbwOf, remainingSteps, rowLimits, rowSteps, startParams, stepRows, underWay, withProfile, type Profile, type Rbw, type RunPlan } from "./lib/run";
   import type { DeviceSession } from "./lib/session.svelte";
   import MeasureTableDialog from "./MeasureTableDialog.svelte";
   import RunResult from "./RunResult.svelte";
@@ -18,7 +18,7 @@
   const tables = $derived(session.runs.fields);
   const run = $derived(session.runs.status);
   const busy = $derived(run !== null && underWay(run));
-  const canContinue = $derived(run !== null && !busy && (continueSteps(run, plan.off) ?? run.steps.filter((step) => step.state !== "measured" && step.state !== "off")).length > 0);
+  const canContinue = $derived(run !== null && !busy && remainingSteps(run, plan.off).length > 0);
 
   const estimate = $derived(session.runs.estimate);
   const rbw = $derived(rbwOf(plan, estimate));

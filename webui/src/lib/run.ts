@@ -378,6 +378,11 @@ export function continueSteps(run: RunStatus, off: string[]): string[] | undefin
   return off.length === 0 ? undefined : run.steps.filter((step) => step.state !== "measured" && step.state !== "off" && !off.includes(step.id)).map((step) => step.id);
 }
 
+/** The steps still to measure, chosen in this page or not. */
+export function remainingSteps(run: RunStatus, off: string[]): string[] {
+  return continueSteps(run, off) ?? run.steps.filter((step) => step.state !== "measured" && step.state !== "off").map((step) => step.id);
+}
+
 /** `id` and, where the profile remeasures, that step too: an emission of it gets its final level. */
 export function repeatSteps(run: RunStatus, id: string): string[] {
   return [id, ...run.profile.steps.filter((step) => step.action === "remeasure" && step.id !== id && run.steps.find((own) => own.id === step.id)?.state !== "off").map((step) => step.id)];
