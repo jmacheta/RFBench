@@ -1,5 +1,7 @@
 /** What the plot's corner and provenance line say. */
 
+
+import type { CornerForm } from "./vna";
 import { formatParts, formatSI, formatValue, levelNumber, levelText, numberText, readoutParts, readoutText, clockText } from "./format";
 import type { SchemaJson } from "./panel";
 import type { DecodedFrame } from "./protocol";
@@ -144,7 +146,7 @@ function lumped(num: (key: keyof PointFormats) => number, series: boolean, omega
 }
 
 /** The server's `formats` of the point, or those `markersOnChannel` derives for another channel. */
-function complexCorner(formats: PointFormats | null | undefined, format: string | undefined, frequency: number): { y: string; yu: string } {
+function complexCorner(formats: PointFormats | null | undefined, format: CornerForm | undefined, frequency: number): { y: string; yu: string } {
   if (formats === null || formats === undefined) {
     return { y: "—", yu: "" };
   }
@@ -193,7 +195,7 @@ function complexCorner(formats: PointFormats | null | undefined, format: string 
 /** The server's `dy` is a plain difference for a unit without a power scale. */
 const deltaUnit = (readout: Readout): string => (typeof readout.y === "object" || /^(dB|[WV]$)/.test(readout.unit) ? "dB" : readout.unit);
 
-export function cornerRows(readouts: Readout[], xUnit: string, activeId: string, step: number, format?: string): CornerRow[] {
+export function cornerRows(readouts: Readout[], xUnit: string, activeId: string, step: number, format?: CornerForm): CornerRow[] {
   return readouts.map((readout) => {
     const base = { id: readout.id, active: readout.id === activeId, found: readout.found };
     if (!readout.found) {

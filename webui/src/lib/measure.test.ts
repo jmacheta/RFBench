@@ -1,3 +1,4 @@
+import type { CornerForm } from "./vna";
 import { describe, expect, it, vi } from "vitest";
 import { activeMarker, addMarker, adoptMarkers, deleteMarker, detectorParameter, markerKindLabel, markerSummary, noiseDetector, nextMarkerId, placeMarker, setReference, setTrack } from "./markers";
 import { calibrationText, cornerRows, measureSegments, frameX, plotLevel, plotX, provenanceLine, readoutChannelIndex } from "./readout";
@@ -859,7 +860,7 @@ function rippleTable(over: Partial<RippleTableSetting> = {}): RippleTableSetting
 }
 
 describe("S-parameter formats and ripple", () => {
-  function row(format: string | undefined, over: Partial<PointFormats> = {}): { y: string; yu: string } {
+  function row(format: CornerForm | undefined, over: Partial<PointFormats> = {}): { y: string; yu: string } {
     const rows = cornerRows([{ id: "M1", channel: "s11", found: true, unit: "", x: 1e9, y: { re: 0, im: 0.5 }, formats: { ...server_formats, ...over }, warnings: [] }],
       "Hz",
       "",
@@ -887,7 +888,7 @@ describe("S-parameter formats and ripple", () => {
   });
   it("shows a dash for a complex marker whose frame carries no formats", () => {
     // The browser computes no format: without the server's `formats` the corner shows a dash.
-    const bare = (format: string | undefined): { y: string; yu: string } => {
+    const bare = (format: CornerForm | undefined): { y: string; yu: string } => {
       const rows = cornerRows([{ id: "M1", channel: "s11", found: true, unit: "", x: 1e9, y: { re: 0, im: 0.5 }, warnings: [] }], "Hz", "", 1e4, format);
       return { y: rows[0].y, yu: rows[0].yu };
     };
@@ -993,7 +994,7 @@ describe("a skipped limit line", () => {
 
 describe("the Smith chart's marker readouts", () => {
   const formats = { z_r: 30, z_x: 40, z_mag: 50, g: 0.012, b: -0.016, y_mag: 0.02 } as unknown as PointFormats;
-  const corner = (format: string) => {
+  const corner = (format: CornerForm) => {
     const [line] = cornerRows([{ id: "M1", channel: "s11", found: true, unit: "", x: 1e9, y: { re: 0, im: 0.5 }, formats, warnings: [] }], "Hz", "", 1e4, format);
     return `${line.y} ${line.yu}`;
   };

@@ -22,7 +22,7 @@
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
   import { drawnMemories, drawnTraces, holds, memoryDash, traceOfMarker, type DrawnMemory } from "./lib/traces";
-  import { impedanceText, gammaOf, impedance, markersOnChannel, nearestPoint, reactanceCircle, referenceOhm, resistanceCircle, smith_grid, tileChannels } from "./lib/vna";
+  import { impedanceText, gammaOf, impedance, markersOnChannel, nearestPoint, reactanceCircle, referenceOhm, resistanceCircle, smith_grid, tileChannels, smith_readouts } from "./lib/vna";
 
   let {
     session,
@@ -84,8 +84,7 @@
 
   const measure = $derived(measureOf(session));
   const streamId = $derived(stream.id);
-  const smith_readouts = { smith: "R + jX", smith_series: "R + L/C", smith_parallel: "R ∥ L/C", smith_z_mag: "|Z|", smith_y: "G + jB", smith_y_mag: "|Y|" };
-  const smithReadout = $derived(typeof settings.readout === "string" && settings.readout in smith_readouts ? settings.readout : "smith");
+  const smithReadout = $derived((typeof settings.readout === "string" && settings.readout in smith_readouts ? settings.readout : "smith") as keyof typeof smith_readouts);
   const readouts = $derived(
     markersOnChannel(measureOfFrame(frame)?.markers ?? [], channel, (id) => measure.of(streamId).markers.find((marker) => marker.id === id)?.reference, (readout) => {
       const index = readout.memory !== undefined ? -1 : (frame?.channels.findIndex((candidate) => candidate.id === channel && candidate.complex) ?? -1);

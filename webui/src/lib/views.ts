@@ -47,7 +47,7 @@ const isIqTime = (_schema: SchemaJson, stream: SchemaStream): boolean => iqKind(
 const isReading = (_schema: SchemaJson, stream: SchemaStream): boolean => stream.kind === "reading" && (stream.channels?.length ?? 0) > 0;
 
 /** In the order a preset fills its tiles with them. */
-export const views: ViewDef[] = [
+export const views = [
   { id: "persistence", label: "Persistence", accepts: (schema, stream) => isTraceStream(stream) && isImage(stream) && stream.y_unit !== "s" },
   { id: "spectrogram", label: "Spectrogram", accepts: (schema, stream) => isTraceStream(stream) && stream.y_unit === "s" },
   { id: "trace", label: "Trace", accepts: isSpectrum },
@@ -74,7 +74,9 @@ export const views: ViewDef[] = [
   { id: "phase_noise", label: "Phase noise", accepts: isSpectrum },
   { id: "trend", label: "Marker trend", accepts: isSpectrum },
   { id: "vna_trend", label: "Marker trend", accepts: isSParameterStream },
-];
+] as const satisfies readonly ViewDef[];
+
+export type ViewId = (typeof views)[number]["id"];
 
 /** What a tile shows, before how: a spectrum device in its IQ mode has both. */
 export const dataOf = (view: string): "spectrum" | "iq" => (view.startsWith("iq_") ? "iq" : "spectrum");
@@ -106,7 +108,7 @@ export function kindSignature(schema: SchemaJson): string {
   const kinds = new Set((schema.streams ?? []).map((stream) => isImage(stream) ? "image" : (stream.kind ?? "trace")));
   const spaces = new Set<string>();
   for (const entry of [...(schema.parameters ?? []), ...(schema.actions ?? [])]) {
-    const tag = (entry as { tag?: string }).tag;
+    const tag = entry.tag;
     if (tag !== undefined && tag !== "") {
       spaces.add(tag.split(".")[0]);
     }

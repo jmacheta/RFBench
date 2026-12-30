@@ -185,6 +185,12 @@ export function timeResponse(readout: TimeDomainReadout, index: number, db: bool
 /** The view id without its `vna_` prefix. */
 export type Format = "logmag" | "phase" | "magphase" | "vswr" | "returnloss" | "delay" | "time";
 
+/** What a marker reads on a Smith chart; the first is the default. */
+export const smith_readouts = { smith: "R + jX", smith_series: "R + L/C", smith_parallel: "R ∥ L/C", smith_z_mag: "|Z|", smith_y: "G + jB", smith_y_mag: "|Y|" };
+
+/** What a corner box reads of a complex point; "polar": magnitude and phase. */
+export type CornerForm = Format | keyof typeof smith_readouts | "polar";
+
 export interface Line {
   trace: number;
   name: string; // the trace's name (S11), what an export heads its column with
