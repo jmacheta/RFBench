@@ -40,15 +40,17 @@ Parsed<Place> read_place(nlohmann::json const &params) {
   });
 }
 
-/** A frame message with the slot's trace mode and the server's group delay in the measure header; nullopt for an empty slot. */
+/** A frame message with the slot's trace mode, group delay and unwrapped phase in the measure header; nullopt for an empty slot. */
 std::optional<std::string> memory_file(measure::Memory::Slot const &slot, std::string const &device) {
   if(slot.frame == nullptr) {
     return std::nullopt;
   }
   nlohmann::json measure{{"trace_mode", mode_name(slot.mode)}};
   if(!slot.delay.empty()) {
-    // The browser's own delay of a memory knows only the default aperture.
     measure["delay"] = channel_arrays(slot.delay);
+  }
+  if(auto phase = measure::unwrapped_phase(slot.frame->channels.front()); !phase.empty()) {
+    measure["unwrap"] = channel_arrays({std::move(phase)});
   }
   return device::encode_frame(*slot.frame, device, nlohmann::json{{"measure", std::move(measure)}});
 }

@@ -3,6 +3,7 @@
 #include <utility>
 
 #include "measure_requests_internal.hpp"
+#include "rfbench/measure/run.hpp"
 
 namespace rfbench::server {
 namespace {
@@ -123,7 +124,7 @@ nlohmann::json measurement_json(measure::MeasurementResult const &measurement) {
 
 /** A field without its columns. */
 nlohmann::json column_json(measure::Field const &field) {
-  constexpr std::array kinds{"number", "integer", "choice", "table"};
+  constexpr std::array kinds{"number", "integer", "choice", "table", "text"};
   nlohmann::json out{{"id", field.id}, {"label", field.label}, {"kind", kinds.at(static_cast<std::size_t>(field.kind))}};
   if(field.kind == measure::FieldKind::number || field.kind == measure::FieldKind::integer) {
     out["unit"] = field.unit;
@@ -148,6 +149,9 @@ nlohmann::json column_json(measure::Field const &field) {
   }
   if(!field.role.empty()) {
     out["role"] = field.role;
+  }
+  if(field.more) {
+    out["more"] = true;
   }
   return out;
 }
@@ -409,6 +413,14 @@ nlohmann::json methods_json() {
                                      {"fields", std::move(fields)}});
   }
   return nlohmann::json{{"methods", std::move(methods)}};
+}
+
+nlohmann::json run_fields_json() {
+  nlohmann::json out = nlohmann::json::object();
+  for(auto const &one : measure::run_fields()) {
+    out[one.id] = field_json(one);
+  }
+  return out;
 }
 
 nlohmann::json protocol_names() {

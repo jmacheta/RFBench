@@ -564,9 +564,9 @@ private:
       joined.x.insert(joined.x.end(), window.trace.x.begin(), window.trace.x.end());
       joined.level.insert(joined.level.end(), window.trace.level.begin(), window.trace.level.end());
     }
-    auto const found = measure::occupied_window(joined, step.percent);
+    auto const found = step.down_db ? measure::window_below_peak(joined, *step.down_db) : measure::occupied_window(joined, step.percent);
     if(!found) {
-      warn(index, "no power in the window");
+      warn(index, step.down_db ? std::format("the level does not fall {:g} dB inside the window", *step.down_db) : "no power in the window");
       return;
     }
     auto const fits = measure::fits_inside(step, *found, data->inputs);

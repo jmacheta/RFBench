@@ -86,33 +86,6 @@ export function phaseDeg(values: ArrayLike<number>): Float64Array {
   return out;
 }
 
-/** A step larger than 180° is taken the short way round. */
-export function unwrapDeg(phase: ArrayLike<number>): Float64Array {
-  const out = new Float64Array(phase.length);
-  let offset = 0;
-  for (let index = 0; index < phase.length; ++index) {
-    if (index > 0) {
-      const step = phase[index] - phase[index - 1];
-      offset -= 360 * Math.round(step / 360);
-    }
-    out[index] = phase[index] + offset;
-  }
-  return out;
-}
-
-/** −dφ/dω over `aperture` points either side, fewer at the ends; NaN where these hold no frequency step. */
-export function groupDelay(unwrapped: ArrayLike<number>, frequencyHz: ArrayLike<number>, aperture = 2): Float64Array {
-  const count = unwrapped.length;
-  const out = new Float64Array(count);
-  for (let index = 0; index < count; ++index) {
-    const low = Math.max(0, index - aperture);
-    const high = Math.min(count - 1, index + aperture);
-    const df = frequencyHz[high] - frequencyHz[low];
-    out[index] = df === 0 ? NaN : -(unwrapped[high] - unwrapped[low]) / (360 * df);
-  }
-  return out;
-}
-
 /** Infinity where |Γ| ≥ 1 */
 export function vswr(values: ArrayLike<number>): Float64Array {
   const out = new Float64Array(values.length / 2);
@@ -257,10 +230,18 @@ export interface Line {
   memory?: DrawnMemory;
 }
 
-/** The server's unwrapped phase and group delay where the frame carries them, else the browser's own with a ±2-point slope. */
+/** A channel of the header's `delay` or `unwrap`. */
+const headerValues = (values: (number | string)[], scale = 1): Float64Array => Float64Array.from(values, (value) => (typeof value === "number" ? value * scale : Number.NaN));
+
+/** Which traces of a delay or unwrapped view have no curve: only the server computes these, and an old memory file carries no delay. */
+export function curveNotice(traces: { name: string; values: unknown }[], delay: boolean): string {
+  const missing = traces.filter((trace) => trace.values === undefined || trace.values === null).map((trace) => trace.name);
+  return missing.length === 0 ? "" : `${missing.join(", ")}: no ${delay ? "group delay" : "unwrapped phase"}`;
+}
+
+/** The unwrapped phase and the group delay are the server's: without them in the header there is no curve. */
 export function buildLines(
   current: DecodedFrame,
-  hz: number[],
   shownFormat: Format,
   traces: { id: number; name: string; index: number }[],
   unwrapped: boolean,
@@ -273,19 +254,15 @@ export function buildLines(
     if (channel === undefined || !channel.complex) {
       continue;
     }
-    const wrapped = shownFormat === "phase" || shownFormat === "magphase" || shownFormat === "delay" ? phaseDeg(channel.values) : null;
-    const browserPhase = wrapped === null ? null : unwrapped || shownFormat === "delay" ? unwrapDeg(wrapped) : wrapped;
-    // An unwrapping tile draws the server's unwrapped phase when the frame carries one.
-    const headerUnwrap = unwraps?.[index];
-    const phase =
-      unwrapped && headerUnwrap !== undefined && headerUnwrap !== null
-        ? Float64Array.from(headerUnwrap, (value) => (typeof value === "number" ? value : Number.NaN))
-        : browserPhase;
     if (shownFormat === "logmag" || shownFormat === "magphase") {
       result.push({ trace, color: trace, name, label: shownFormat === "magphase" ? `${name} mag` : name, scale: "y", unit: "dB", values: magnitudeDb(channel.values) });
     }
-    if ((shownFormat === "phase" || shownFormat === "magphase") && phase !== null) {
-      result.push({ trace, color: shownFormat === "magphase" ? ((trace + 5) % 12) + 1 : trace, name, label: shownFormat === "magphase" ? `${name} phase` : name, scale: shownFormat === "magphase" ? "y2" : "y", unit: "°", values: phase });
+    if (shownFormat === "phase" || shownFormat === "magphase") {
+      const server = unwraps?.[index];
+      const phase = !unwrapped ? phaseDeg(channel.values) : server ? headerValues(server) : null;
+      if (phase !== null) {
+        result.push({ trace, color: shownFormat === "magphase" ? ((trace + 5) % 12) + 1 : trace, name, label: shownFormat === "magphase" ? `${name} phase` : name, scale: shownFormat === "magphase" ? "y2" : "y", unit: "°", values: phase });
+      }
     }
     if (shownFormat === "vswr") {
       result.push({ trace, color: trace, name, label: name, scale: "y", unit: "", values: vswr(channel.values) });
@@ -293,21 +270,17 @@ export function buildLines(
     if (shownFormat === "returnloss") {
       result.push({ trace, color: trace, name, label: name, scale: "y", unit: "dB", values: returnLossDb(channel.values) });
     }
-    if (shownFormat === "delay" && browserPhase !== null) {
-      const server = delays?.[index];
-      const values =
-        server === undefined || server === null
-          ? Float64Array.from(groupDelay(browserPhase, hz), (seconds) => seconds * 1e9)
-          : Float64Array.from(server, (value) => (typeof value === "number" ? value * 1e9 : Number.NaN));
-      result.push({ trace, color: trace, name, label: name, scale: "y", unit: "ns", values });
+    const seconds = delays?.[index];
+    if (shownFormat === "delay" && seconds) {
+      result.push({ trace, color: trace, name, label: name, scale: "y", unit: "ns", values: headerValues(seconds, 1e9) });
     }
   }
   return result;
 }
 
-export function memoryLines(memory: DrawnMemory, hz: number[], shownFormat: Format, unwrapped: boolean): Line[] {
+export function memoryLines(memory: DrawnMemory, shownFormat: Format, unwrapped: boolean): Line[] {
   const header = measureOfFrame(memory.frame);
-  return buildLines(memory.frame, hz, shownFormat, [{ id: memory.id, name: memory.name, index: 0 }], unwrapped, header?.delay ?? null, header?.unwrap ?? null).map((line) => ({ ...line, memory }));
+  return buildLines(memory.frame, shownFormat, [{ id: memory.id, name: memory.name, index: 0 }], unwrapped, header?.delay ?? null, header?.unwrap ?? null).map((line) => ({ ...line, memory }));
 }
 
 /** re and im back to back */
@@ -315,17 +288,18 @@ export interface MarkerTrace {
   xs: ArrayLike<number>;
   values: ArrayLike<number>;
   delay?: ArrayLike<number | string> | null;
+  unwrap?: ArrayLike<number | string> | null;
   z0?: number; // Ω
 }
 
-/** Under the server's names; `delay` in s, NaN for none. */
-function pointFormats(re: number, im: number, delay: number, z0?: number): PointFormats {
+/** Under the server's names; `delay` in s and `unwrap` in ° are the header's, NaN for none. */
+function pointFormats(re: number, im: number, delay: number, unwrap: number, z0?: number): PointFormats {
   const mag = Math.hypot(re, im);
   const z = impedance(re, im, z0);
   const square = z.r * z.r + z.x * z.x;
   const [g, b] = [z.r / square, -z.x / square];
   const phase = (Math.atan2(im, re) * 180) / Math.PI;
-  return { logmag: 20 * Math.log10(mag), mag, phase, unwrap: phase, re, im, swr: mag < 1 ? (1 + mag) / (1 - mag) : Infinity, rl: -20 * Math.log10(mag), z_r: z.r, z_x: z.x, z_mag: Math.hypot(z.r, z.x), g, b, y_mag: Math.hypot(g, b), delay };
+  return { logmag: 20 * Math.log10(mag), mag, phase, unwrap, re, im, swr: mag < 1 ? (1 + mag) / (1 - mag) : Infinity, rl: -20 * Math.log10(mag), z_r: z.r, z_x: z.x, z_mag: Math.hypot(z.r, z.x), g, b, y_mag: Math.hypot(g, b), delay };
 }
 
 /** A marker the server evaluated on another S-parameter is read again on this one, and so is its delta's reference. */
@@ -350,8 +324,11 @@ export function markersOnChannel(readouts: Readout[], channel: string, reference
     if (trace === null || point === null) {
       return { ...rest, channel, found: false, warnings: [`no ${channel.toUpperCase()}`] };
     }
-    const delay = trace.delay?.[point.index];
-    const read: Readout = { ...rest, channel, y: { re: point.re, im: point.im }, formats: pointFormats(point.re, point.im, typeof delay === "number" ? delay : NaN, trace.z0) };
+    const served = (values: ArrayLike<number | string> | null | undefined): number => {
+      const value = values?.[point.index];
+      return typeof value === "number" ? value : NaN;
+    };
+    const read: Readout = { ...rest, channel, y: { re: point.re, im: point.im }, formats: pointFormats(point.re, point.im, served(trace.delay), served(trace.unwrap), trace.z0) };
     const reference = readouts.find((candidate) => candidate.id === referenceOf(readout.id));
     const base = reference?.x === undefined || !reference.found ? null : at(trace, reference.x);
     if (reference?.x !== undefined && base !== null) {

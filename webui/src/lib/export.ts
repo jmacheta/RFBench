@@ -258,10 +258,9 @@ function vnaColumns(input: CsvInput): Column[] {
     return timeColumns(input);
   }
   const shown = tileChannels(input.view, input.settings, input.channels);
-  const hz = axisValues(input.frame.header.x);
   const lines = [
-    ...buildLines(input.frame, hz, format as Format, liveOf(input, shown), input.unwrap, header?.delay ?? null, header?.unwrap ?? null),
-    ...memoriesOf(input, shown).flatMap((memory) => memoryLines(memory, hz, format as Format, input.unwrap)),
+    ...buildLines(input.frame, format as Format, liveOf(input, shown), input.unwrap, header?.delay ?? null, header?.unwrap ?? null),
+    ...memoriesOf(input, shown).flatMap((memory) => memoryLines(memory, format as Format, input.unwrap)),
   ];
   return lines.map((line) => ({ name: line.name, unit: line.unit, values: line.values }));
 }

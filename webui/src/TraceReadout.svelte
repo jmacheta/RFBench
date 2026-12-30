@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { measureOfFrame, provenanceLine, type MemoryNote } from "./lib/measure";
+  import { measureOfFrame, type MemoryNote } from "./lib/measure";
+  import { provenanceLine } from "./lib/readout";
   import type { SchemaJson } from "./lib/panel";
   import type { DecodedFrame } from "./lib/protocol";
 

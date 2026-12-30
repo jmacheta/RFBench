@@ -294,9 +294,14 @@ export function measurementSpec(part: Row["part"], port: number): void {
         const bare: number[] = [];
         for (const width of widths) {
           await page.setViewportSize({ width, height: 1080 });
-          // One reading: a plot being rebuilt has no height.
+          // A plot being rebuilt has no height, one not laid out anew yet the old one.
           let height = 0;
-          await expect.poll(async () => (height = await plotHeight(page))).toBeGreaterThan(0);
+          await expect(async () => {
+            height = await plotHeight(page);
+            await page.waitForTimeout(300);
+            expect(height).toBeGreaterThan(0);
+            expect(await plotHeight(page)).toBe(height);
+          }).toPass();
           bare.push(height);
         }
         await page.setViewportSize({ width: 1920, height: 1080 });

@@ -5,8 +5,10 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <numbers>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include <nlohmann/json.hpp>
@@ -126,7 +128,7 @@ TEST_F(Profiles, TheyComeByStandardWithTheNewestVersionFirst) {
       seen,
       (std::vector<std::pair<std::string, std::string>>{
           {s113, v113}, {s220, v33}, {s220, v32}, {s220, v31}, {s328, v22}, {s328, v21}, {s440, v440}, {s893, v893}, {s247, v247}, {sm329, v13}}));
-  EXPECT_EQ(shipped().size(), 47U);
+  EXPECT_EQ(shipped().size(), 48U);
 }
 
 TEST_F(Profiles, EveryShippedTestParsesAndStartsOnTheSim) {
@@ -989,6 +991,36 @@ TEST_F(Profiles, TheOccupiedBandwidthPassesInTheChannelAndTheBandAndFailsOutside
   EXPECT_EQ(narrow_tone("Occupied bandwidth, sub-bands 2 and 3"), false);
   Json const edge{{"carrier", 2482.5e6}, {"width", 2e6}};
   EXPECT_EQ(passed(s328, v22, 2483.49e6, edge), false); // the tone's filter shape ends above 2483.5 MHz
+}
+
+// 15.247(a)(2): 6 dB bandwidth of at least 500 kHz, RBW 100 kHz, peak, max hold.
+TEST_F(Profiles, TheSixDbBandwidthIsAtLeast500kHz) {
+  open();
+  auto const profile = find(s247, v247, "6 dB bandwidth");
+  Json const inputs = filled(profile, {{"carrier", 2.44e9}, {"width", 2e6}});
+  auto const parsed = measure::parse_profile(profile, inputs);
+  auto const &step = parsed.value().steps.front();
+  EXPECT_EQ(step.down_db, 6);
+  EXPECT_EQ(measure::edge_hz(step.min_width.value(), {}), 500e3);
+  EXPECT_EQ(measure::edge_hz(step.conditions.rbw.value(), {}), 100e3);
+  EXPECT_EQ(step.conditions.detector, "peak");
+  EXPECT_EQ(step.conditions.trace_mode, "max_hold");
+  // Two tones 1 MHz apart, the dip between them far under 6 dB: 1 MHz and the 6 dB width of the RBW filter, sqrt(2) RBW.
+  // One tone alone is that filter only.
+  for(auto const &[spur, expected, passes] :
+      {std::tuple{-10.0, 1e6 + (std::numbers::sqrt2 * 100e3), true}, std::tuple{-90.0, std::numbers::sqrt2 * 100e3, false}}) {
+    SCOPED_TRACE(spur);
+    call("device.write",
+         {{"changes", Json::array({Json::array({"tone.frequency", 2.4395e9}), Json::array({"tone.level", -10.0}),
+                                   Json::array({"spur.frequency", 2.4405e9}), Json::array({"spur.level", spur})})}},
+         client);
+    ASSERT_TRUE(start(profile, inputs, 2.43e9, 2.45e9).contains("result"));
+    auto const run = ended();
+    ASSERT_EQ(run["state"], "done") << run.dump();
+    EXPECT_EQ(run["passed"], passes) << run.dump();
+    EXPECT_NEAR(run["steps"][0]["value"].get<double>(), expected, 30e3) << run.dump(); // points every 50 kHz or finer
+    call("run.clear", Json::object(), client);
+  }
 }
 
 } // namespace

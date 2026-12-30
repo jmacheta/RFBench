@@ -8,7 +8,7 @@
 
   let { session, stream, onResult }: { session: DeviceSession; stream: string; onResult: () => void } = $props();
 
-  const run = $derived(session.runStatus ?? (session.runPlan === null ? null : plannedRun(session.runPlan)));
+  const run = $derived(session.runStatus ?? (session.runPlan === null ? null : plannedRun(session.runPlan, session.runFields?.steps)));
   const planned = $derived(run?.state === "planned");
   const busy = $derived(run !== null && underWay(run));
   const off = $derived(session.runPlan?.off ?? []);

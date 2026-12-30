@@ -4,23 +4,10 @@
   import Measurement from "./Measurement.svelte";
   import MonitorControls from "./MonitorControls.svelte";
   import { errorMessage, levelNumber, numberText, formatParts, formatSI, parseQuantity } from "./lib/format";
-  import { addLimitPoint, distanceOfSeconds, moveFixtureUp, secondsOfDistance, type ExtensionSetting, type FixtureSetting, type PortExtensionSetting } from "./lib/measure";
-  import {
-    limitLevel,
-    limitSummary,
-    measureOfFrame,
-    nextRippleId,
-    rippleSummary,
-    s_formats,
-    sFormatUnit,
-    type LimitSetting,
-    newTransducer,
-    type TransducerKind,
-    type TransducerSetting,
-    type MeasureHeader,
-    type RippleTableSetting,
-    type SFormat,
-  } from "./lib/measure";
+  import { addLimitPoint } from "./lib/limits";
+  import { distanceOfSeconds, moveFixtureUp, secondsOfDistance, type ExtensionSetting, type FixtureSetting, type PortExtensionSetting } from "./lib/measure";
+  import { limitLevel, limitSummary, nextRippleId, rippleSummary } from "./lib/limits";
+  import { measureOfFrame, s_formats, sFormatUnit, type LimitSetting, newTransducer, type TransducerKind, type TransducerSetting, type MeasureHeader, type RippleTableSetting, type SFormat } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
   import { axisValues, frameStep } from "./lib/plot";
   import type { DecodedFrame } from "./lib/protocol";

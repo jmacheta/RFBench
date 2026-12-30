@@ -370,7 +370,10 @@ std::span<DeviceManager::Impl::Method const> DeviceManager::Impl::methods() {
              .handle = +[](Impl &impl, MethodCall const &call) { impl.do_run_of<&Impl::run_estimate>(call); }},
       Method{.name = "run.profiles",
              .names_device = false,
-             .handle = +[](Impl &impl, MethodCall const &call) { Impl::reply(call.who, call.id, {{"profiles", impl.profiles}}, call.log); }},
+             .handle =
+                 +[](Impl &impl, MethodCall const &call) {
+                   Impl::reply(call.who, call.id, {{"profiles", impl.profiles}, {"fields", run_fields_json()}}, call.log);
+                 }},
       Method{.name = "response.run",
              .names_device = true,
              .handle = +[](Impl &impl, MethodCall const &call) { impl.do_run_of<&Impl::response_start>(call); }},

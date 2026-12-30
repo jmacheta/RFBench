@@ -6,7 +6,7 @@ import { decodeBytes } from "./measure";
 import { layer_chips } from "./rendered";
 import type { MonitorStatus } from "./monitor";
 import type { ResponsePoint, ResponseReference } from "./response";
-import { rbwOf, startParams, underWay, type Profile, type RunEstimate, type RunPlan, type RunStatus } from "./run";
+import { rbwOf, startParams, underWay, type Profile, type RunEstimate, type RunFields, type RunPlan, type RunStatus } from "./run";
 import { formatQuantity, levelNumber, display_digits, errorMessage, formatValue } from "./format";
 import { chips, runParameterOf } from "./groups";
 import { displayName } from "./name";
@@ -199,6 +199,7 @@ export class DeviceSession {
   runEstimate = $state.raw<RunEstimate | null>(null); // of the next start
   private estimateTimer: ReturnType<typeof setTimeout> | undefined;
   private estimates = 0;
+  runFields = $state.raw<RunFields | null>(null); // the form of a profile
   runStarts = $state(0); // starts and continues from this page: its tiles switch to the result
   runZoom = $state.raw<{ start: number; stop: number } | { stream: string; center: number } | null>(null); // asked by the strip or the monitor, taken by the plot
   monitorStatus = $state.raw<MonitorStatus | null>(null);
@@ -464,8 +465,11 @@ export class DeviceSession {
     });
     this.runPlan = keptPlan(deviceId);
     client
-      .request<{ profiles?: Profile[] }>("run.profiles")
-      .then((answer) => (this.profiles = answer.profiles ?? []))
+      .request<{ profiles?: Profile[]; fields?: RunFields }>("run.profiles")
+      .then((answer) => {
+        this.profiles = answer.profiles ?? [];
+        this.runFields = answer.fields ?? null;
+      })
       .catch(() => {});
     client.on("run.status", (params) => {
       const event = params as { device: string; run: RunStatus | null };

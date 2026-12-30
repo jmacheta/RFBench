@@ -132,13 +132,14 @@ protected:
       return answer["error"]["code"] != "unsupported";
     }
     if(answer["result"].contains("operation")) {
-      call("operation.cancel", {{"operation", answer["result"]["operation"]}});
+      // not waited for: the operation may be done before the answer comes
+      manager->request(client, request(++next_id, "operation.cancel", {{"operation", answer["result"]["operation"]}}));
       EXPECT_TRUE(wait_event(*manager, client, "operation.done").has_value()) << method;
     } else if(method == "record.start") {
       auto const name = answer["result"]["name"];
       call("record.stop", {{"device", params_device}});
-      // the writer ends on its own time
-      while(call("recordings.delete", {{"name", name}}).contains("error")) {
+      // the writer ends on its own time; one that got no samples leaves no file
+      while(call("recordings.delete", {{"name", name}}).value(json::json_pointer("/error/code"), "") == "busy") {
       }
     }
     return true;

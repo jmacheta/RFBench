@@ -3,7 +3,7 @@
 import { formatQuantity } from "./format";
 import { iqKind } from "./views";
 import { chips, drawnByCard } from "./groups";
-import { detectorParameter } from "./measure";
+import { detectorParameter } from "./markers";
 import type { JsonValue, SchemaAction, SchemaJson, SchemaParameter, SchemaStream } from "./panel";
 import { isImage } from "./spectral2d";
 import { offTraceSwitches } from "./traces";

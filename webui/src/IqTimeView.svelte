@@ -11,7 +11,9 @@
   import { axisSetting, holdRange, withAxis, type Range } from "./lib/axis";
   import { demodReadout, iqRange, iqViewChannels } from "./lib/iq";
   import { latestFrames } from "./lib/latest";
-  import { cornerRows, measureOfFrame, placeMarker, plotLevel, plotX, type Readout } from "./lib/measure";
+  import { cornerRows, plotLevel, plotX } from "./lib/readout";
+  import { measureOfFrame, type Readout } from "./lib/measure";
+  import { placeMarker } from "./lib/markers";
   import { measureOf } from "./lib/measure.svelte";
   import { defaultLevelAxis, frameToPlotData, isStale, plotProvenance, stableLevelAxis, type PlotData, type PlotUnit } from "./lib/plot";
   import type { DecodedFrame } from "./lib/protocol";

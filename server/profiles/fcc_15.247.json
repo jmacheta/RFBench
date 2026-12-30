@@ -20,5 +20,12 @@
     {"start": 0, "stop": 25000000000, "from": "band", "level": -30, "unit": "dBc", "bandwidth": 100000, "source": "15.247(d)"}],
   "steps": [
     {"id": "reference", "name": "In-band level", "action": "power", "start": 0, "stop": {"widths": 0.5}, "from": "carrier", "highest": true, "conditions": {"rbw": 100000, "detector": "rms", "trace_mode": "average", "sweeps": 10}, "source": "15.247(d)"},
-    {"id": "outside", "name": "Outside the band", "action": "sweep", "start": 0, "stop": 25000000000, "from": "band", "conditions": {"rbw": 100000, "detector": "rms", "trace_mode": "average", "sweeps": 10}, "source": "15.247(d)"}]}
+    {"id": "outside", "name": "Outside the band", "action": "sweep", "start": 0, "stop": 25000000000, "from": "band", "conditions": {"rbw": 100000, "detector": "rms", "trace_mode": "average", "sweeps": 10}, "source": "15.247(d)"}]},
+ {"id": "FCC 15.247 85 FR 18149 (2020-04) 6 dB bandwidth", "standard": "FCC 15.247", "version": "85 FR 18149 (2020-04)", "test": "6 dB bandwidth",
+  "inputs": [
+    {"id": "carrier", "label": "Carrier", "kind": "number", "unit": "Hz", "min": 9000},
+    {"id": "width", "label": "Signal width", "kind": "number", "unit": "Hz", "min": 100}],
+  "limits": [],
+  "steps": [
+    {"id": "obw", "name": "6 dB bandwidth", "action": "obw", "start": 0, "stop": {"widths": 1}, "from": "carrier", "down_db": 6, "min_width": 500000, "conditions": {"rbw": 100000, "detector": "peak", "trace_mode": "max_hold", "sweeps": 10}, "source": "15.247(a)(2)"}]}
 ]

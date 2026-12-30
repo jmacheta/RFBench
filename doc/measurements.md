@@ -112,7 +112,7 @@ can export. Choose them in the Standards section of a swept analyzer.
 | EN 300 328 | V2.2.2, V2.1.1 | spurious transmit and receive, out of band, occupied bandwidth |
 | EN 300 440 | V2.2.1 | spurious transmit and receive, occupied bandwidth |
 | EN 301 893 | V2.2.1 | spurious transmit and receive, spectral mask (continuous, burst), occupied bandwidth (sub-band 1; sub-bands 2 and 3) |
-| FCC 15.247 | 85 FR 18149 | out of band, with peak power (20 dB) or RMS power (30 dB) |
+| FCC 15.247 | 85 FR 18149 | out of band, with peak power (20 dB) or RMS power (30 dB), 6 dB bandwidth |
 | ITU-R SM.329 | 13 | spurious: category A, category B short range, category B land mobile |
 
 Only what a spectrum analyzer can measure this way is included. Check the standard itself before you rely on a verdict.
@@ -168,9 +168,10 @@ it as JSON:
 | `exclude` | `{"from": "carrier" or "band", "widths", "at_least"}`: a range to leave out |
 | `within`, `on_above` | of `remeasure`: how close to the limit (dB) an emission is measured again; in zero span, the part of the sweep that counts |
 | `percent`, `inside` | of `obw`: the power share (99), and `width`, `channel` or `band` it must fit in |
+| `down_db` | of `obw`, instead of `percent`: the width between the outermost points this many dB under the peak |
 | `min_width` | of `obw` with `inside`: the narrowest that passes, Hz or widths |
 | `highest` | of `power`: the reference is the highest point, not the channel power |
 | `conditions` | `rbw`, `vbw_ratio`, `sweep_time`, `attenuation`, `ref_level`, `detector`, `trace_mode`, `sweeps`, `zero_span`; absent means as the device has it |
 
-At most 64 steps and 64 limits. Any condition can be `{"input": "<id>"}` to be asked for before the start. The inputs
+At most 64 steps and 64 limits. Any other key is refused. Any condition can be `{"input": "<id>"}` to be asked for before the start. The inputs
 `carrier`, `width`, `band_start` and `band_stop` are asked for where the profile uses them.

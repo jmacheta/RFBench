@@ -367,6 +367,26 @@ std::pair<std::optional<double>, std::optional<double>> occupied_edges(Prepared 
   return {lower, upper};
 }
 
+std::pair<std::optional<double>, std::optional<double>> edges_below_peak(Prepared const &prepared, double down) {
+  std::optional<double> lower;
+  std::optional<double> upper;
+  if(prepared.level.empty()) {
+    return {lower, upper};
+  }
+  double const threshold = prepared.level[highest_of(prepared)] - down;
+  auto const reaches = [threshold](double level) { return level >= threshold; };
+  auto const first = static_cast<std::size_t>(std::ranges::find_if(prepared.level, reaches) - prepared.level.begin());
+  auto const last = prepared.level.size() - 1 -
+                    static_cast<std::size_t>(std::ranges::find_if(prepared.level | std::views::reverse, reaches) - prepared.level.rbegin());
+  if(first > 0 && first < prepared.level.size() && std::isfinite(prepared.level[first - 1])) {
+    lower = crossing(prepared, first, first - 1, threshold);
+  }
+  if(last + 1 < prepared.level.size() && std::isfinite(prepared.level[last + 1])) {
+    upper = crossing(prepared, last, last + 1, threshold);
+  }
+  return {lower, upper};
+}
+
 /** From two running sums, or interpolated from the highest point. */
 void run_obw(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInput const &input) {
   Prepared const &prepared = input.prepared;

@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { activeMarker, addMarker, adoptMarkers, calibrationText, cornerRows, failingOf, limitLevel, addLimitPoint, deleteMarker, detectorParameter, distanceOfSeconds, limitSummary, limitTooltip, markerKindLabel, markerSummary, measureOfFrame, measureSegments, newLimit, newTransducer, noiseDetector, sFormatUnit, frameX, nextLimitId, nextMarkerId, nextRippleId, placeMarker, plotLevel, plotX, provenanceLine, readoutChannelIndex, rippleSummary, rippleTooltip, sameAxis, sampleLimitLine, limitPieces, moveFixtureUp, secondsOfDistance, setReference, setTrack, speed_of_light, timeDomainNotice, windowCentre, worstLimit, type FixtureSetting, type LimitSetting, type MeasureHeader, type PointFormats, type RippleBandSetting, type RippleTableSetting, type TimeDomainReadout, type TraceEntry, type TraceSetting } from "./measure";
+import { activeMarker, addMarker, adoptMarkers, deleteMarker, detectorParameter, markerKindLabel, markerSummary, noiseDetector, nextMarkerId, placeMarker, setReference, setTrack } from "./markers";
+import { calibrationText, cornerRows, measureSegments, frameX, plotLevel, plotX, provenanceLine, readoutChannelIndex } from "./readout";
+import { failingOf, limitLevel, addLimitPoint, limitSummary, limitTooltip, newLimit, nextLimitId, nextRippleId, rippleSummary, rippleTooltip, sampleLimitLine, limitPieces, worstLimit } from "./limits";
+import { distanceOfSeconds, measureOfFrame, newTransducer, sFormatUnit, sameAxis, moveFixtureUp, secondsOfDistance, speed_of_light, timeDomainNotice, windowCentre, type FixtureSetting, type LimitSetting, type MeasureHeader, type PointFormats, type RippleBandSetting, type RippleTableSetting, type TimeDomainReadout, type TraceEntry, type TraceSetting } from "./measure";
 import methods from "./fixtures/methods.json";
 import { measureOf } from "./measure.svelte";
 import type { SchemaJson } from "./panel";

@@ -1,21 +1,8 @@
 <script lang="ts">
   import { frameStep } from "./lib/plot";
-  import {
-    cornerRows,
-    deleteMarker,
-    markerKindLabel,
-    marker_kinds,
-    markerSummary,
-    measureOfFrame,
-    nextMarkerId,
-    setReference,
-    setTrack,
-    windowCentre,
-    type MarkerKind,
-    type MarkerSetting,
-    type MeasureHeader,
-    isRelative,
-  } from "./lib/measure";
+  import { cornerRows } from "./lib/readout";
+  import { deleteMarker, markerKindLabel, marker_kinds, markerSummary, nextMarkerId, setReference, setTrack, isRelative } from "./lib/markers";
+  import { measureOfFrame, windowCentre, type MarkerKind, type MarkerSetting, type MeasureHeader } from "./lib/measure";
   import { deltaMarker } from "./lib/menu";
   import { markerTraceNo, memoryName, setMarkerTrace, traceName } from "./lib/traces";
   import { numberText, formatParts, formatSI, parseQuantity } from "./lib/format";

@@ -102,6 +102,9 @@ struct DelayAperture {
  */
 [[nodiscard]] PointFormats point_formats(std::complex<double> const &gamma, double reference_ohm, double delay = NAN, double unwrap = NAN);
 
+/** °, continuous from the first finite value; a non-finite point is NaN there only. */
+[[nodiscard]] std::vector<double> unwrapped_phase(device::Channel const &channel);
+
 /**
  * The group delay −dφ/dω of a complex channel over the aperture, from the unwrapped phase: the slope between the points
  * `value` either side of each point, or, for a Hz aperture, between the first and last point within ±value / 2 of it,

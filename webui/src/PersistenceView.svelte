@@ -4,7 +4,7 @@
   import ColorScale from "./ColorScale.svelte";
   import { axisSetting, withAxis, type Range } from "./lib/axis";
   import { latestFrames } from "./lib/latest";
-  import { plotX } from "./lib/measure";
+  import { plotX } from "./lib/readout";
   import { measureOf } from "./lib/measure.svelte";
   import { axisValues } from "./lib/plot";
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";

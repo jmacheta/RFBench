@@ -1,11 +1,11 @@
 import { applies, type DataKind } from "./data_kind";
-import type { LimitPiece, LimitState } from "./plot";
+import type { LimitState } from "./plot";
 import { measurementsFor, type Measurement, type MeasurementMethod, type MeasurementSetting } from "./measurement";
-import { formatParts, formatSI, formatValue, levelNumber, levelText, numberText, readoutParts, readoutText } from "./format";
-import { type JsonValue, type SchemaJson, type SchemaParameter } from "./panel";
+import type { JsonValue, SchemaJson } from "./panel";
 import { decodeFrame, type Axis, type DecodedFrame } from "./protocol";
 
 export type TraceMode = "clear_write" | "average" | "max_hold" | "min_hold" | "view" | "blank";
+
 export type MarkerKind = "x" | "peak" | "min" | "next_peak" | "peak_left" | "peak_right" | "ndb" | "noise";
 
 export interface TraceSetting {
@@ -51,6 +51,7 @@ export function sFormatUnit(format: SFormat): string {
 }
 
 export type LimitKind = "upper" | "lower";
+
 export type LimitInterp = "lin" | "log";
 
 /** x in the frame's x unit, y in the line's unit */
@@ -104,24 +105,6 @@ export function unsuited(
     patch.markers = settings.markers.map((marker) => (marker.kind === "noise" ? { ...marker, kind: "x" as const } : marker));
   }
   return Object.keys(patch).length === 0 ? null : patch;
-}
-
-export function nextRippleId(tables: RippleTableSetting[]): string {
-  let highest = 0;
-  for (const table of tables) {
-    const number = Number.parseInt(table.id.slice(1), 10);
-    if (Number.isFinite(number)) {
-      highest = Math.max(highest, number);
-    }
-  }
-  return `R${highest + 1}`;
-}
-
-/** `T1 · Log mag · 2 bands` */
-export function rippleSummary(table: RippleTableSetting, trace = `T${table.trace_no ?? 1}`): string {
-  const label = s_formats.find((candidate) => candidate.id === (table.format ?? "logmag"))?.label ?? "Log mag";
-  const bands = table.bands.length;
-  return [trace, label, `${bands} ${bands === 1 ? "band" : "bands"}`].join(" · ");
 }
 
 export interface TimeGateSetting {
@@ -309,27 +292,6 @@ export interface LimitEntry {
   reason: string; // why the line was skipped, "" when it was evaluated
 }
 
-/** In the plot's x unit; undefined for a line without failing ranges. */
-export function failingOf(entry: LimitEntry | undefined, unit: string): { ranges: [number, number][]; worst: number | null } | undefined {
-  if (entry?.passed !== false || entry.ranges === undefined) {
-    return undefined;
-  }
-  return {
-    ranges: entry.ranges.map(([from, to]): [number, number] => [plotX(from, unit), plotX(to, unit)]),
-    worst: entry.worst_x === undefined ? null : plotX(entry.worst_x, unit),
-  };
-}
-
-/** A tenth of the window after the last point; for a line that already reaches the end, the middle of its last segment. */
-export function addLimitPoint(points: LimitPoint[], from: number, to: number): LimitPoint[] {
-  const last = points[points.length - 1];
-  if (last.x < to) {
-    return [...points, { x: Math.min(to, last.x + (to - from) / 10), y: last.y }];
-  }
-  const before = points[points.length - 2] ?? { x: from, y: last.y };
-  return [...points.slice(0, -1), { x: (before.x + last.x) / 2, y: (before.y + last.y) / 2 }, last];
-}
-
 export interface LimitsReport {
   passed?: boolean; // absent: a line was skipped and none failed
   lines: LimitEntry[];
@@ -419,298 +381,16 @@ export const trace_modes: { id: TraceMode; label: string }[] = [
   { id: "blank", label: "Blank" },
 ];
 
-/** The one picked while it exists, otherwise the newest; "" when there is none. */
-export function activeMarker(markers: MarkerSetting[], picked: string): string {
-  return markers.some((marker) => marker.id === picked) ? picked : (markers.at(-1)?.id ?? "");
-}
-
-export function nextMarkerId(markers: MarkerSetting[]): string {
-  let highest = 0;
-  for (const marker of markers) {
-    const number = Number.parseInt(marker.id.slice(1), 10);
-    if (Number.isFinite(number)) {
-      highest = Math.max(highest, number);
-    }
-  }
-  return `M${highest + 1}`;
-}
-
-/** Placed from an earlier marker, which `of` names. */
-export const isRelative = (kind: MarkerKind): boolean => kind === "next_peak" || kind === "peak_left" || kind === "peak_right" || kind === "ndb";
-
-/** A relative kind needs a marker (the newest by default) and inherits its trace and channel, so both resolve on the same one. */
-export function addMarker(markers: MarkerSetting[], kind: MarkerKind, value?: number, of = markers.at(-1)?.id): MarkerSetting[] {
-  const id = nextMarkerId(markers);
-  const source = markers.find((marker) => marker.id === of);
-  const known = source !== undefined;
-  const inherited: Pick<MarkerSetting, "channel" | "trace_no"> = {};
-  if (source?.channel !== undefined) {
-    inherited.channel = source.channel;
-  }
-  if (source?.trace_no !== undefined) {
-    inherited.trace_no = source.trace_no;
-  }
-  switch (kind) {
-    case "peak":
-    case "min":
-      return [...markers, { id, kind }];
-    case "x":
-    case "noise":
-      return [...markers, { id, kind, x: value ?? 0 }];
-    case "next_peak":
-    case "peak_left":
-    case "peak_right":
-      return known ? [...markers, { id, kind, ...inherited, of }] : markers;
-    case "ndb":
-      return known ? [...markers, { id, kind, ...inherited, of, db: value ?? 3 }] : markers;
-  }
-}
-
-/** Switched off, its search runs once more and it stays there. */
-export function setTrack(markers: MarkerSetting[], id: string, track: boolean): MarkerSetting[] {
-  return markers.map((marker) => (marker.id === id ? { ...marker, track: track ? undefined : false } : marker));
-}
-
-/** Also the markers placed relative to it (and theirs), and the deltas to them. */
-export function deleteMarker(markers: MarkerSetting[], id: string): MarkerSetting[] {
-  const gone = new Set([id]);
-  const kept: MarkerSetting[] = [];
-  for (const marker of markers) {
-    if (gone.has(marker.id) || (marker.of !== undefined && gone.has(marker.of))) {
-      gone.add(marker.id);
-      continue;
-    }
-    kept.push(marker);
-  }
-  return kept.map((marker) => (marker.reference !== undefined && gone.has(marker.reference) ? { ...marker, reference: undefined } : marker));
-}
-
-/** `reference` is an earlier marker's id, or "" for none. */
-export function setReference(markers: MarkerSetting[], id: string, reference: string): MarkerSetting[] {
-  return markers.map((marker) => (marker.id === id ? { ...marker, reference: reference === "" ? undefined : reference } : marker));
-}
-
-export function nextLimitId(lines: LimitSetting[]): string {
-  let highest = 0;
-  for (const line of lines) {
-    const number = Number.parseInt(line.id.slice(1), 10);
-    if (Number.isFinite(number)) {
-      highest = Math.max(highest, number);
-    }
-  }
-  return `L${highest + 1}`;
-}
-
-/** `from`…`to` in the frame's x unit. */
-export function newLimit(lines: LimitSetting[], from: number, to: number, unit: string, level = 0): LimitSetting {
-  return { id: nextLimitId(lines), kind: "upper", points: [{ x: from, y: level }, { x: to, y: level }], interp: "lin", unit };
-}
-
-/** The next ten dB above the trace, under the reference level; in a linear unit the trace's own maximum. */
-export function limitLevel(values: Iterable<number>, unit: string, reference?: number): number {
-  let top = -Infinity;
-  for (const value of values) {
-    top = value > top ? value : top; // NaN compares false
-  }
-  if (!Number.isFinite(top)) {
-    return 0;
-  }
-  if (!unit.startsWith("dB")) {
-    return top;
-  }
-  return Math.min(Math.floor(top / 10) * 10 + 10, (reference ?? Infinity) - 5);
-}
-
-/** `Upper · T1 · dBm · 2 points` */
-export function limitSummary(line: LimitSetting, trace = `T${line.trace_no ?? 1}`): string {
-  const parts = [line.kind === "lower" ? "Lower" : "Upper", trace, line.unit, `${line.points.length} points`];
-  if (line.relative === true) {
-    parts.push(line.reference === "ref_level" ? "rel. ref level" : `rel. ${line.reference ?? ""}`);
-  }
-  return parts.join(" · ");
-}
-
-/** One per pair of the line's points; x and shiftX as in `sampleLimitLine`. All open without a verdict. */
-export function limitPieces(line: LimitSetting, entry: LimitEntry | undefined, unit: string, shiftX = 0): LimitPiece[] {
-  const shift = plotX(shiftX, unit);
-  return line.points.slice(1).map((point, at) => ({ from: plotX(line.points[at].x, unit) + shift, to: plotX(point.x, unit) + shift, state: entry?.segments?.[at]?.state ?? null }));
-}
-
-/** NaN where the line does not reach; shiftX is in the frame's x unit. */
-export function sampleLimitLine(line: LimitSetting, xs: ArrayLike<number>, unit: string, shiftX = 0, shiftY = 0): number[] {
-  const points = line.points.map((point) => ({ x: plotX(point.x, unit), y: point.y }));
-  const shift = plotX(shiftX, unit);
-  const log = line.interp === "log";
-  return Array.from(xs, (x) => {
-    const relative = x - shift;
-    const last = points[points.length - 1];
-    if (relative < points[0].x || relative > last.x) {
-      return NaN; // outside the line's x range: no extrapolation
-    }
-    let index = 0;
-    while (index + 2 < points.length && points[index + 1].x <= relative) {
-      ++index;
-    }
-    const left = points[index];
-    const right = points[index + 1];
-    const span = log ? Math.log(right.x) - Math.log(left.x) : right.x - left.x;
-    if (log && (relative <= 0 || left.x <= 0)) {
-      return NaN;
-    }
-    if (span === 0) {
-      return left.y + shiftY;
-    }
-    const offset = log ? Math.log(relative) - Math.log(left.x) : relative - left.x;
-    return left.y + ((right.y - left.y) * offset) / span + shiftY;
-  });
-}
-
 export interface LimitCorner {
   passed: boolean;
   worst: number;
   unit: string;
 }
 
-/** `inf` and `-inf` become the infinities, anything else NaN. */
-function marginNumber(value: number | string | undefined): number | undefined {
-  if (value === undefined) {
-    return undefined;
-  }
-  return typeof value === "number" ? value : formatNumber(value);
-}
-
-export function worstLimit(report: LimitsReport | null | undefined): LimitCorner | null {
-  if (report === null || report === undefined) {
-    return null;
-  }
-  let worst: LimitCorner | null = null;
-  for (const line of report.lines) {
-    const margin = marginNumber(line.worst_margin);
-    if (margin === undefined || Number.isNaN(margin)) {
-      continue;
-    }
-    if (worst === null || margin < worst.worst) {
-      worst = { passed: report.passed !== false, worst: margin, unit: marginUnit(line.unit ?? "") };
-    }
-  }
-  return worst;
-}
-
-/** dB between two levels */
-function marginUnit(unit: string): string {
-  return unit.startsWith("dB") ? "dB" : unit;
-}
-
-function skippedText(entries: { id: string; name: string; passed?: boolean; reason: string }[]): string {
-  return entries
-    .filter((entry) => entry.passed === undefined)
-    .map((entry) => `${entry.name === "" ? entry.id : entry.name} not evaluated: ${entry.reason}`)
-    .join("; ");
-}
-
-export function limitTooltip(report: LimitsReport): string {
-  const failed = report.lines.filter((line) => line.passed === false);
-  if (failed.length === 0) {
-    return report.passed === undefined ? skippedText(report.lines) : "limit lines pass";
-  }
-  return failed
-    .map((line) => {
-      const name = line.name === "" ? line.id : line.name;
-      const margin = marginNumber(line.worst_margin);
-      const unit = line.unit === undefined || line.unit === "" ? "" : ` ${marginUnit(line.unit)}`;
-      const text = margin === undefined || Number.isNaN(margin) ? "" : ` ${cornerNumber(margin)}${unit}`;
-      return `${name} fails${text}`;
-    })
-    .join("; ");
-}
-
-export function rippleTooltip(report: RippleReport): string {
-  const failed: string[] = [];
-  report.tables.forEach((table) => {
-    (table.bands ?? []).forEach((band, index) => {
-      if (band.passed !== false) {
-        return;
-      }
-      const name = table.name === "" ? table.id : table.name;
-      failed.push(`band ${index + 1} of ${name} fails${measuredText(band.measured, table.unit)}`);
-    });
-  });
-  if (failed.length === 0) {
-    return report.passed === undefined ? skippedText(report.tables) : "ripple bands pass";
-  }
-  return failed.join("; ");
-}
-
-function measuredText(value: number | string | undefined, unit: string | undefined): string {
-  if (value === undefined) {
-    return "";
-  }
-  const suffix = unit === undefined || unit === "" ? "" : ` ${unit}`;
-  if (typeof value !== "number") {
-    const symbol = value === "inf" ? "∞" : value === "-inf" ? "−∞" : "—";
-    return ` ${symbol}${suffix}`;
-  }
-  return ` ${numberText(value.toFixed(2))}${suffix}`;
-}
-
-/** Tagged `spectrum.detector` with the id `<id>.detector`, else the stream's `detector` for `trace[1]`. */
-export function detectorParameter(schema: SchemaJson | null, channel: string): SchemaParameter | undefined {
-  const parameters = schema?.parameters ?? [];
-  const own = parameters.find((parameter) => parameter.tag === "spectrum.detector" && parameter.id === `${channel}.detector`);
-  if (own !== undefined) {
-    return own;
-  }
-  return channel === "trace[1]" ? parameters.find((parameter) => parameter.tag === "spectrum.detector") : undefined;
-}
-
 export interface DetectorChange {
   id: string;
   value: string;
   label: string;
-}
-
-/** The RMS detector first; null when the detector is one already or the device offers none. */
-export function noiseDetector(schema: SchemaJson | null, channel: string, values: Record<string, JsonValue>): DetectorChange | null {
-  const parameter = detectorParameter(schema, channel);
-  const suited = ["rms", "sample"].flatMap((name) => (parameter?.choices ?? []).filter((choice) => (choice.tag_value || choice.id) === name));
-  if (parameter === undefined || parameter.access === "read" || suited.length === 0 || suited.some((choice) => choice.id === values[parameter.id])) {
-    return null;
-  }
-  return { id: parameter.id, value: suited[0].id, label: suited[0].label || suited[0].id };
-}
-
-export const marker_kinds: MarkerKind[] = ["peak", "min", "next_peak", "peak_left", "peak_right", "x", "noise", "ndb"];
-
-export function markerKindLabel(kind: MarkerKind): string {
-  switch (kind) {
-    case "x":
-      return "Fixed";
-    case "peak":
-      return "Peak";
-    case "min":
-      return "Min";
-    case "next_peak":
-      return "Next peak";
-    case "peak_left":
-      return "Peak left";
-    case "peak_right":
-      return "Peak right";
-    case "ndb":
-      return "N dB down";
-    case "noise":
-      return "Noise";
-  }
-}
-
-export function markerSummary(marker: MarkerSetting, place = ""): string {
-  const parts = [markerKindLabel(marker.kind), ...(place === "" ? [] : [place])];
-  if (marker.reference !== undefined && marker.reference !== "") {
-    parts.push(`Δ ${marker.reference}`);
-  }
-  if (marker.enabled === false) {
-    parts.push("off");
-  }
-  return parts.join(" · ");
 }
 
 export interface AnswerMarker {
@@ -725,59 +405,6 @@ export interface AnswerMarker {
   reference?: string;
   track?: boolean;
   enabled?: boolean;
-}
-
-/** The server's effective list after the chain rule. */
-export function adoptMarkers(answer: AnswerMarker[] | undefined): MarkerSetting[] {
-  return (answer ?? []).map((marker) => {
-    const out: MarkerSetting = { id: marker.id, kind: marker.kind };
-    if (marker.channel !== undefined) {
-      out.channel = marker.channel;
-    }
-    if (marker.memory !== undefined) {
-      out.memory = marker.memory;
-    }
-    if (marker.trace_no !== undefined) {
-      out.trace_no = marker.trace_no;
-    }
-    if (marker.x !== undefined) {
-      out.x = marker.x;
-    }
-    if (marker.of !== undefined) {
-      out.of = marker.of;
-    }
-    if (marker.db !== undefined) {
-      out.db = marker.db;
-    }
-    if (marker.reference !== undefined) {
-      out.reference = marker.reference;
-    }
-    if (marker.track !== undefined) {
-      out.track = marker.track;
-    }
-    if (marker.enabled !== undefined) {
-      out.enabled = marker.enabled;
-    }
-    return out;
-  });
-}
-
-/** A tracking marker becomes a fixed one there; without a marker a new one is added. */
-export function placeMarker(markers: MarkerSetting[], activeId: string, x: number, channel?: string, traceNo?: number): MarkerSetting[] {
-  const placed = channel === undefined ? {} : { channel };
-  if (activeId === "") {
-    const onTrace = traceNo === undefined ? {} : { trace_no: traceNo };
-    return [...markers, { id: nextMarkerId(markers), kind: "x", ...placed, ...onTrace, x }];
-  }
-  return markers.map((marker) => {
-    if (marker.id !== activeId) {
-      return marker;
-    }
-    if (marker.kind === "x" || marker.kind === "noise") {
-      return { ...marker, ...placed, x };
-    }
-    return { id: marker.id, kind: "x", ...placed, x, reference: marker.reference, trace_no: marker.trace_no, ...(marker.memory === undefined ? {} : { memory: marker.memory }) };
-  });
 }
 
 export function measureOfFrame(frame: DecodedFrame | null): MeasureHeader | null {
@@ -839,126 +466,9 @@ export function windowCentre(schema: SchemaJson, values: Record<string, JsonValu
   return start !== null && stop !== null ? (start + stop) / 2 : 0;
 }
 
-/** `T1 average 7/10`, `T2 max hold 12 of 14 sweeps`, `T3 view`, then `on device average`. */
-export function measureSegments(measure: MeasureHeader | null, name = (id: number): string => `T${id}`): string[] {
-  if (measure === null) {
-    return [];
-  }
-  const segments: string[] = [];
-  for (const entry of measure.traces) {
-    const missed = entry.sweeps > entry.count;
-    switch (entry.mode) {
-      case "average": {
-        let text = `${name(entry.id)} average ${Math.min(entry.count, entry.average_count)}/${entry.average_count}`;
-        if (missed) {
-          text += `, ${entry.sweeps - entry.count} sweeps missed`;
-        }
-        segments.push(text);
-        break;
-      }
-      case "max_hold":
-      case "min_hold": {
-        const hold = entry.mode === "max_hold" ? "max hold" : "min hold";
-        segments.push(
-          missed ? `${name(entry.id)} ${hold} ${entry.count} of ${entry.sweeps} sweeps` : `${name(entry.id)} ${hold} ${entry.count} ${entry.count === 1 ? "sweep" : "sweeps"}`,
-        );
-        break;
-      }
-      case "view":
-        segments.push(`${name(entry.id)} view`);
-        break;
-      case "clear_write":
-      case "blank":
-        break; // a clear_write trace does not process and a blank one carries no entry
-    }
-  }
-  if (measure.device_trace_mode !== undefined) {
-    segments.push(`on device ${measure.device_trace_mode.replace("_", " ")}`);
-  }
-  if (measure.level_offset !== undefined) {
-    segments.push(`level offset ${numberText(measure.level_offset)} dB`);
-  }
-  const chain = measure.transducers;
-  if (chain !== null && chain !== undefined) {
-    segments.push(`transducers ${chain.factors.map((factor) => factor.name).join(", ")}`, ...chain.warnings);
-  }
-  segments.push(...(measure.deembed?.warnings ?? []));
-  return segments;
-}
-
-export function calibrationText(frame: DecodedFrame, schema: SchemaJson): string[] {
-  const provenance = frame.header.provenance;
-  const texts: string[] = [];
-  for (const parameter of schema.parameters ?? []) {
-    if (parameter.tag === "vna.calibration" && provenance[parameter.id] !== undefined) {
-      texts.push(`calibration ${formatValue(provenance[parameter.id])}`);
-    }
-    if (parameter.tag === "correction.transducer" && parameter.type === "boolean" && provenance[parameter.id] === true) {
-      const prefix = parameter.id.slice(0, parameter.id.lastIndexOf("."));
-      const select = (schema.parameters ?? []).find((other) => other.tag === "correction.transducer" && other.type === "choice" && other.id.startsWith(`${prefix}.`));
-      const chosen = select === undefined ? undefined : provenance[select.id];
-      const label = select?.choices?.find((choice) => choice.id === chosen)?.label ?? (chosen === undefined ? "" : formatValue(chosen));
-      texts.push(label === "" ? "transducer on" : `transducer ${label}`);
-    }
-  }
-  if (frame.header.uncalibrated) {
-    texts.push("uncalibrated");
-  }
-  return texts;
-}
-
 export interface MemoryNote {
   name: string;
   frame: DecodedFrame;
-}
-
-/** `12:03:44`, or "" without a valid time */
-export function clockOf(frame: DecodedFrame): string {
-  const time = new Date(frame.header.time);
-  return Number.isNaN(time.getTime()) ? "" : time.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
-}
-
-/** "" for a device's trace */
-function rbwOfFft(frame: DecodedFrame): string {
-  const rbw = frame.header.provenance["fft.rbw"];
-  if (typeof rbw !== "number") {
-    return "";
-  }
-  const parts = formatSI(rbw, "Hz");
-  return `RBW ${parts.mantissa} ${parts.unit}`;
-}
-
-export function provenanceLine(frame: DecodedFrame, schema: SchemaJson, memories: MemoryNote[] = [], name?: (id: number) => string): string {
-  const sweep = frame.header.device_sweep_count ?? frame.header.sequence;
-  const shown = memories.map((memory) => {
-    const clock = clockOf(memory.frame);
-    return clock === "" ? memory.name : `${memory.name} · ${clock}`;
-  });
-  return [clockOf(frame), `sweep ${sweep}`, rbwOfFft(frame), ...measureSegments(measureOfFrame(frame), name), ...shown, ...calibrationText(frame, schema)]
-    .filter((part) => part !== "")
-    .join(" · ");
-}
-
-/** the prefixes the plot scales a Hz axis to (lib/plot.ts) */
-const x_factors: Record<string, number> = { kHz: 1e3, MHz: 1e6, GHz: 1e9 };
-
-export function plotX(x: number, plotUnit: string): number {
-  return x / (x_factors[plotUnit] ?? 1);
-}
-
-export function frameX(x: number, plotUnit: string): number {
-  return x * (x_factors[plotUnit] ?? 1);
-}
-
-/** A complex value reads as its magnitude in dB, as the plot draws it. */
-export function plotLevel(y: Readout["y"]): number | null {
-  if (y === undefined) {
-    return null;
-  }
-  if (typeof y === "number") {
-    return y;
-  }
-  return 10 * Math.log10(y.re * y.re + y.im * y.im);
 }
 
 export interface CornerRow {
@@ -973,134 +483,4 @@ export interface CornerRow {
   extra: string; // the crossings and BW of an N dB down marker or the density of a noise marker, "" for none
   warn: string; // the warnings of a found marker joined with "; ", "" for none
   note: string; // `not found — the warnings`, "" for a found marker
-}
-
-/** `inf` and `-inf` become the infinities, anything else NaN. */
-function formatNumber(value: number | string | undefined): number {
-  if (typeof value === "number") {
-    return value;
-  }
-  return value === "inf" ? Infinity : value === "-inf" ? -Infinity : NaN;
-}
-
-export function cornerNumber(value: number, digits = 2): string {
-  if (Number.isFinite(value)) {
-    return numberText(value.toFixed(digits));
-  }
-  return value === Infinity ? "∞" : value === -Infinity ? "−∞" : "—";
-}
-
-/** R and the L or C in series or in parallel that have the point's impedance. */
-function lumped(num: (key: keyof PointFormats) => number, series: boolean, omega: number): { y: string; yu: string } {
-  const resistance = series ? num("z_r") : 1 / num("g");
-  const reactive = series ? num("z_x") : num("b");
-  if (!Number.isFinite(reactive) || !(omega > 0)) {
-    return { y: "—", yu: "" };
-  }
-  const inductive = reactive > 0 === series;
-  const part = formatParts(inductive === series ? Math.abs(reactive) / omega : 1 / (omega * Math.abs(reactive)), inductive ? "H" : "F", 4);
-  return { y: `${cornerNumber(resistance)} Ω ${series ? "+" : "∥"} ${part.mantissa}`, yu: part.unit };
-}
-
-/** The server's `formats` of the point: the browser computes no format. */
-function complexCorner(formats: PointFormats | null | undefined, format: string | undefined, frequency: number): { y: string; yu: string } {
-  if (formats === null || formats === undefined) {
-    return { y: "—", yu: "" };
-  }
-  const num = (key: keyof PointFormats): number => formatNumber(formats[key]);
-  switch (format) {
-    case "phase":
-      return { y: cornerNumber(num("phase"), 1), yu: "°" };
-    case "vswr":
-      return { y: cornerNumber(num("swr")), yu: "" };
-    case "returnloss":
-      return { y: cornerNumber(num("rl")), yu: "dB" };
-    case "delay": {
-      const seconds = num("delay");
-      if (!Number.isFinite(seconds)) {
-        return { y: "—", yu: "" };
-      }
-      const parts = formatParts(seconds, "s");
-      return { y: parts.mantissa, yu: parts.unit };
-    }
-    case "smith": {
-      const z = { r: num("z_r"), x: num("z_x") };
-      return Number.isFinite(z.r) && Number.isFinite(z.x)
-        ? { y: `${cornerNumber(z.r)} ${z.x < 0 ? "−" : "+"} j${cornerNumber(Math.abs(z.x))}`, yu: "Ω" }
-        : { y: "∞", yu: "Ω" };
-    }
-    case "smith_series":
-    case "smith_parallel":
-      return lumped(num, format === "smith_series", 2 * Math.PI * frequency);
-    case "smith_z_mag":
-      return { y: cornerNumber(num("z_mag")), yu: "Ω |Z|" };
-    case "smith_y": {
-      const y = { g: num("g") * 1000, b: num("b") * 1000 };
-      return Number.isFinite(y.g) && Number.isFinite(y.b)
-        ? { y: `${cornerNumber(y.g)} ${y.b < 0 ? "−" : "+"} j${cornerNumber(Math.abs(y.b))}`, yu: "mS" }
-        : { y: "∞", yu: "mS" };
-    }
-    case "smith_y_mag":
-      return { y: cornerNumber(num("y_mag") * 1000), yu: "mS |Y|" };
-    case "polar":
-      return { y: cornerNumber(num("mag"), 4), yu: `∠ ${cornerNumber(num("phase"), 1)}°` };
-    default:
-      return { y: cornerNumber(num("logmag")), yu: `dB ∠ ${cornerNumber(num("phase"), 1)}°` };
-  }
-}
-
-export function cornerRows(readouts: Readout[], xUnit: string, activeId: string, step: number, format?: string): CornerRow[] {
-  return readouts.map((readout) => {
-    const base = { id: readout.id, active: readout.id === activeId, found: readout.found };
-    if (!readout.found) {
-      const warnings = readout.warnings.join("; ");
-      return { ...base, x: "", xu: "", y: "", yu: "", delta: "", extra: "", warn: "", note: warnings === "" ? "not found" : `not found — ${warnings}` };
-    }
-    const x = readoutParts(readout.x ?? 0, xUnit, step);
-    let y = "";
-    let yu = readout.unit;
-    if (typeof readout.y === "number") {
-      y = levelNumber(readout.y, readout.unit);
-    } else if (readout.y !== undefined) {
-      const complex = complexCorner(readout.formats, format, xUnit === "Hz" ? (readout.x ?? 0) : 0);
-      y = complex.y;
-      yu = complex.yu;
-    }
-    const delta =
-      readout.dx !== undefined && readout.dy !== undefined
-        ? `Δ ${readoutText(readout.dx, xUnit, step)} / ${levelText(readout.dy, "dB")}`
-        : "";
-    const si = (value: number): string => readoutText(value, xUnit, step);
-    const extra =
-      readout.left !== undefined && readout.right !== undefined && readout.bandwidth !== undefined
-        ? `${si(readout.left)} – ${si(readout.right)}, BW ${si(readout.bandwidth)}`
-        : readout.noise !== undefined
-          ? levelText(readout.noise, `${readout.unit}/Hz`)
-          : "";
-    return { ...base, x: x.mantissa, xu: x.unit, y, yu, delta, extra, warn: readout.warnings.join("; "), note: "" };
-  });
-}
-
-/** By `channel`, else the delivered channel of its trace, else the first with the trace's source: a blank trace is not delivered. */
-export function readoutChannelIndex(
-  readout: Readout,
-  setting: MarkerSetting | undefined,
-  channelIds: string[],
-  header: MeasureHeader | null,
-  traces: TraceSetting[],
-  firstChannel: string,
-): number | null {
-  if (!readout.found || (setting?.memory ?? 0) > 0) {
-    return null;
-  }
-  if (setting?.channel !== undefined && setting.channel !== "") {
-    return channelIds.includes(setting.channel) ? channelIds.indexOf(setting.channel) : null;
-  }
-  const traceNo = setting?.trace_no ?? 1;
-  const entry = header?.traces.findIndex((candidate) => candidate.id === traceNo) ?? -1;
-  if (entry >= 0) {
-    return entry;
-  }
-  const source = traces.find((trace) => trace.id === traceNo)?.source ?? firstChannel;
-  return channelIds.includes(source) ? channelIds.indexOf(source) : null;
 }

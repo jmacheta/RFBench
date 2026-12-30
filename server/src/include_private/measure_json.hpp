@@ -22,4 +22,7 @@ namespace rfbench::server {
 /** The answer to `measure.methods`. */
 [[nodiscard]] nlohmann::json methods_json();
 
+/** The tables of a run profile's form, by id. */
+[[nodiscard]] nlohmann::json run_fields_json();
+
 } // namespace rfbench::server

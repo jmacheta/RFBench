@@ -2,7 +2,7 @@
   import { downloadBlob } from "./lib/download";
   import { errorMessage, formatSI, parseQuantity } from "./lib/format";
   import type { Span, TableRow } from "./lib/measurement";
-  import { continueSteps, customCopy, durationText, hzText, limitRows, limit_table, parseProfile, pickProfile, profileText, rbwOf, rowLimits, rowSteps, startParams, stepRows, step_table, underWay, withProfile, type Profile, type Rbw, type RunPlan } from "./lib/run";
+  import { continueSteps, customCopy, durationText, hzText, limitRows, parseProfile, pickProfile, profileText, rbwOf, rowLimits, rowSteps, startParams, stepRows, underWay, withProfile, type Profile, type Rbw, type RunPlan } from "./lib/run";
   import type { DeviceSession } from "./lib/session.svelte";
   import MeasureTableDialog from "./MeasureTableDialog.svelte";
   import RunResult from "./RunResult.svelte";
@@ -15,6 +15,7 @@
   const tests = $derived(profiles.filter((profile) => profile.standard === standard && profile.version === plan.profile.version).map((profile) => profile.test));
   const select = (version: string, test: string): void => session.setPlan(withProfile(plan, pickProfile(profiles, standard, version, test)!));
 
+  const tables = $derived(session.runFields);
   const run = $derived(session.runStatus);
   const busy = $derived(run !== null && underWay(run));
   const canContinue = $derived(run !== null && !busy && (continueSteps(run, plan.off) ?? run.steps.filter((step) => step.state !== "measured" && step.state !== "off")).length > 0);
@@ -140,8 +141,8 @@
   {/if}
 </div>
 <div class="buttons">
-  <button disabled={busy} onclick={() => steps?.open()}>Steps…</button>
-  <button disabled={busy} onclick={() => limits?.open()}>Limits…</button>
+  <button disabled={busy || tables === null} onclick={() => steps?.open()}>Steps…</button>
+  <button disabled={busy || tables === null} onclick={() => limits?.open()}>Limits…</button>
   {#if standard !== ""}
     <button class="copy" disabled={busy} onclick={() => set({ profile: customCopy(plan.profile) })}>Copy to Custom</button>
   {/if}
@@ -164,8 +165,10 @@
 {#if run !== null}
   <RunResult {run} device={session.deviceName} />
 {/if}
-<MeasureTableDialog bind:this={steps} table={step_table} rows={stepRows(plan.profile.steps)} {span} xUnit="Hz" {levelUnit} transposed files={false} readonly={standard !== ""} onchange={(rows: TableRow[]) => set({ profile: { ...plan.profile, steps: rowSteps(rows) } })} />
-<MeasureTableDialog bind:this={limits} table={limit_table} rows={limitRows(plan.profile.limits)} {span} xUnit="Hz" {levelUnit} transposed files={false} readonly={standard !== ""} onchange={(rows: TableRow[]) => set({ profile: { ...plan.profile, limits: rowLimits(rows) } })} />
+{#if tables !== null}
+  <MeasureTableDialog bind:this={steps} table={tables.steps} rows={stepRows(plan.profile.steps, tables.steps)} {span} xUnit="Hz" {levelUnit} transposed files={false} readonly={standard !== ""} onchange={(rows: TableRow[]) => set({ profile: { ...plan.profile, steps: rowSteps(rows, tables.steps) } })} />
+  <MeasureTableDialog bind:this={limits} table={tables.limits} rows={limitRows(plan.profile.limits, tables.limits)} {span} xUnit="Hz" {levelUnit} transposed files={false} readonly={standard !== ""} onchange={(rows: TableRow[]) => set({ profile: { ...plan.profile, limits: rowLimits(rows, tables.limits) } })} />
+{/if}
 
 <style>
   /* a test's name takes the panel's width */

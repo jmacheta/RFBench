@@ -2324,6 +2324,9 @@ TEST_F(Server, AStoredVnaMemoryCarriesTheServersDelay) {
   ASSERT_EQ(measure["delay"].size(), 1U);
   EXPECT_EQ(measure["delay"][0].size(), 501U);
   EXPECT_TRUE(measure["delay"][0][250].is_number());
+  ASSERT_EQ(measure["unwrap"].size(), 1U) << measure.dump();
+  EXPECT_EQ(measure["unwrap"][0].size(), 501U);
+  EXPECT_TRUE(measure["unwrap"][0][250].is_number());
   manager->request(
       client, request(++id, "measure.load", {{"device", device}, {"stream", "s_parameters"}, {"trace", 2}, {"file", (*stored)["result"]["file"]}}));
   auto const loaded = wait_answer(*manager, client, id);

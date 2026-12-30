@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { cornerNumber } from "./lib/measure";
+  import { cornerNumber } from "./lib/readout";
   import type { CornerRow, LimitCorner } from "./lib/measure";
   import type { MeasurementHeadline } from "./lib/measurement";
 

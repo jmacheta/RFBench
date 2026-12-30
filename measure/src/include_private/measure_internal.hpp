@@ -211,9 +211,6 @@ inline std::size_t data_points(device::Channel const &channel) {
   return std::get<std::vector<std::complex<float>>>(channel.data).size();
 }
 
-/** °, continuous from the first finite value; a non-finite point is NaN there only. */
-[[nodiscard]] std::vector<double> unwrapped_phase(device::Channel const &channel);
-
 /** group_delay from a phase already unwrapped. */
 [[nodiscard]] std::vector<double> delay_of(std::vector<double> const &phase, std::vector<double> const &freqs, DelayAperture const &aperture);
 
@@ -420,6 +417,9 @@ struct Integrated {
 
 /** The points at which (100 - percent) / 2 of the power has passed from either end; nullopt: the trace holds none. */
 [[nodiscard]] std::pair<std::optional<double>, std::optional<double>> occupied_edges(Prepared const &prepared, double percent);
+
+/** Where the outermost points `down` dB under the peak cross that level; nullopt: the trace ends or has a gap there. */
+[[nodiscard]] std::pair<std::optional<double>, std::optional<double>> edges_below_peak(Prepared const &prepared, double down);
 
 // A frame as a method reads it; `prepared` and `prov` are empty for the methods that read the channels themselves.
 struct MeasurementInput {

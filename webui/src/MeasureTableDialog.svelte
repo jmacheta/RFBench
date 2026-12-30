@@ -1,7 +1,7 @@
 <script lang="ts">
   import { downloadBlob } from "./lib/download";
   import { formatSI, numberText, parseQuantity } from "./lib/format";
-  import { nextRow, unitOf, type Field, type Span, type TableRow } from "./lib/measurement";
+  import { applies, nextRow, unitOf, type Field, type Span, type TableRow } from "./lib/measurement";
   import { parseTable, tableText } from "./lib/table";
 
   let {
@@ -28,7 +28,9 @@
     onchange: (rows: TableRow[]) => void;
   } = $props();
 
-  const columns = $derived(table.columns ?? []);
+  let more = $state(false);
+  // A rare column shows on demand, and whenever a row says something there.
+  const columns = $derived((table.columns ?? []).filter((column) => !column.more || more || rows.some((row) => row[column.id] !== undefined)));
   const one = $derived(table.label.replace(/s$/, "").toLowerCase());
   const full = $derived(rows.length >= (table.max_rows ?? Infinity));
   let dialog = $state<HTMLDialogElement | null>(null);
@@ -110,8 +112,9 @@
 </script>
 
 {#snippet input(row: TableRow, index: number, column: Field)}
+  {@const off = !applies(table, row, column)}
   {#if column.kind === "choice"}
-    <select aria-label={label(index, column)} disabled={readonly} value={row[column.id] ?? column.default} onchange={(event) => set(index, { ...row, [column.id]: event.currentTarget.value })}>
+    <select aria-label={label(index, column)} disabled={readonly || off} value={row[column.id] ?? column.default ?? ""} onchange={(event) => set(index, { ...row, [column.id]: event.currentTarget.value })}>
       {#each column.options ?? [] as option (option.value)}
         <option value={option.value}>{option.label}</option>
       {/each}
@@ -120,7 +123,7 @@
       {/if}
     </select>
   {:else}
-    <input type="text" {readonly} inputmode={column.kind === "text" ? "text" : "decimal"} aria-label={label(index, column)} value={text(row, column)} onchange={(event) => commit(index, column, event.currentTarget)} />
+    <input type="text" {readonly} disabled={off} inputmode={column.kind === "text" ? "text" : "decimal"} aria-label={label(index, column)} value={text(row, column)} onchange={(event) => commit(index, column, event.currentTarget)} />
   {/if}
 {/snippet}
 
@@ -181,6 +184,9 @@
     {#if !readonly}
       <button disabled={full} onclick={() => put([...rows, nextRow(table, rows, span)])}>+ Add {one}</button>
     {/if}
+    {#if table.columns?.some((column) => column.more)}
+      <label class="more"><input type="checkbox" bind:checked={more} /> More columns</label>
+    {/if}
     {#if files}
       <button onclick={() => fileInput?.click()}>Import</button>
       <button onclick={() => download("json")}>Export JSON</button>
@@ -231,6 +237,11 @@
   }
   .transposed td {
     min-width: 8.5rem;
+  }
+  .more {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
   }
   p[role="alert"] {
     color: var(--danger);

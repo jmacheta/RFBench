@@ -25,7 +25,7 @@ struct MeasurementSpec {
   bool operator==(MeasurementSpec const &) const = default;
 };
 
-enum class FieldKind : std::uint8_t { number, integer, choice, table };
+enum class FieldKind : std::uint8_t { number, integer, choice, table, text };
 
 // One choice of a field.
 struct Option {
@@ -57,6 +57,7 @@ struct Field {
   std::size_t min_rows = 0;
   std::size_t max_rows = 0;
   std::string_view default_rows = {}; // JSON: rows of {column: {"default" | "default_at" | "default_width": ...}}
+  bool more = false;                  // a column a table shows only on demand
 };
 
 // The only limit type of measurements.

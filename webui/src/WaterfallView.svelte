@@ -2,7 +2,8 @@
   import { channelLabel } from "./lib/views";
   import { getContext, onMount } from "svelte";
   import { holdRange, outside, shiftRange, zoomRange, type Range } from "./lib/axis";
-  import { frameX, measureOfFrame } from "./lib/measure";
+  import { frameX } from "./lib/readout";
+  import { measureOfFrame } from "./lib/measure";
   import { axisValues, frameToPlotData, isStale, levelAxis, defaultLevelAxis, stableLevelAxis, type PlotSeries } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
   import PlotBadges from "./PlotBadges.svelte";

@@ -1,6 +1,8 @@
 /** Every channel has a trace of its own, whose number stays when other channels come and go; further ones derive from them. */
 
-import { clockOf, detectorParameter, measureOfFrame, sameAxis, trace_modes, type MarkerSetting, type MeasureHeader, type TraceMode, type TraceSetting } from "./measure";
+import { clockOf } from "./readout";
+import { detectorParameter } from "./markers";
+import { measureOfFrame, sameAxis, trace_modes, type MarkerSetting, type MeasureHeader, type TraceMode, type TraceSetting } from "./measure";
 import type { JsonValue, SchemaJson, SchemaParameter } from "./panel";
 import type { DecodedFrame } from "./protocol";
 
