@@ -206,7 +206,7 @@ struct SweepSettings {
   double sweep_time_s = 0; // from span and RBW while sweep_time_auto
   bool sweep_time_auto = true;
   std::string unit = "dBm"; // a write of it is a schema change
-  double ref_level = -20;   // in unit; plugin-side, shapes no data
+  double ref_level = -20;   // in unit; plugin-side
   bool trace2 = false;
   double tone_hz = start_tone_hz;
   double tone_dbm = -40;

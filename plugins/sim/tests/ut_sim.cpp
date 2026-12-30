@@ -490,7 +490,7 @@ TEST_F(Sim, ASimFrameCarriesProvenanceAndSequence) {
   ASSERT_TRUE(first.device_sweep_count.has_value());
   EXPECT_EQ(*first.device_sweep_count, 1U);
   for(char const *id : {"mode", "sweep.start", "sweep.stop", "sweep.center", "sweep.span", "sweep.points", "rbw", "rbw.auto", "detector",
-                        "trace[1].mode", "sweep_time", "sweep_time.auto", "trace[2].enabled"}) {
+                        "trace[1].mode", "sweep_time", "sweep_time.auto", "trace[2].enabled", "ref_level"}) {
     EXPECT_TRUE(value_of(first.provenance, id).has_value()) << "provenance lacks " << id;
   }
   EXPECT_DOUBLE_EQ(real_value(value_of(first.provenance, "sweep.start").value()), 88e6);
@@ -929,7 +929,7 @@ TEST_F(Sim, ASimRefLevelAndDisplayRangeArePluginSideValues) {
   for(auto const &res : result.value().value().results) {
     EXPECT_EQ(res.outcome, Outcome::applied) << res.id;
   }
-  EXPECT_EQ(result.value().value().settings_sequence, 1U); // kept in the plugin: no shapes_data value changed
+  EXPECT_EQ(result.value().value().settings_sequence, 2U); // ref_level is in the frames, display.range is not
   auto back = post_read(*runner, {Id{"ref_level"}, Id{"display.range"}});
   auto const values = back.finish();
   ASSERT_TRUE(post_ok(values, "read the display values back"));
@@ -1415,7 +1415,7 @@ TEST_F(Sim, ASimToneMoreThanTenDbAboveTheReferenceLevelOverloadsTheFrame) {
   ASSERT_TRUE(collect_frames(1));
   EXPECT_FALSE(frames()[0].frame->overload);
 
-  // The writes are not shapes_data: they wait the pending sweep out, which ends only with the clock. A sweep armed before a write can
+  // The writes wait the pending sweep out, which ends only with the clock. A sweep armed before a write can
   // still deliver after it, so the waits below are on the newest frame.
   auto write = [&](double tone_dbm, double ref_dbm) {
     auto call = post_write(*runner, {{Id{"tone.level"}, Value{tone_dbm}}, {Id{"ref_level"}, Value{ref_dbm}}});
