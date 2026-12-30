@@ -48,17 +48,16 @@ constexpr double nan_sentinel = 1e37;
 constexpr float deg_to_rad = std::numbers::pi_v<float> / 180.0F;
 
 /**
- * Both from one fill of the register: a short TRACE2 drops the magnitudes too. One 5 s limit for the pair; nullopt when a stop
+ * Both from one fill of the register: a short TRACE2 drops the magnitudes too. One 5 s limit for the pair; nothing when a stop
  * ended the pass.
  */
-std::optional<Result<std::pair<std::string, std::string>>> FshDevice::ask_nan_trace_pair(Sink &sink) {
+Result<std::optional<std::pair<std::string, std::string>>> FshDevice::ask_nan_trace_pair(Sink &sink) {
   auto const start = std::chrono::steady_clock::now();
   std::optional<std::string> magnitudes;
   for(;;) {
-    if(auto const stop = continuous_stop(sink); stop.has_value()) {
-      if(!stop->has_value()) {
-        return std::unexpected(stop->error());
-      }
+    if(auto const stop = continuous_stop(sink); !stop.has_value()) {
+      return std::unexpected(stop.error());
+    } else if(*stop != Step::go_on) {
       return std::nullopt; // the call ends with Ok
     }
     if(!magnitudes.has_value()) {
@@ -80,7 +79,7 @@ std::optional<Result<std::pair<std::string, std::string>>> FshDevice::ask_nan_tr
       return std::unexpected(lift(reply.error()));
     }
     if(nan_trace_complete(*reply)) {
-      return std::pair<std::string, std::string>{std::move(*magnitudes), std::move(*reply)};
+      return std::optional{std::pair<std::string, std::string>{std::move(*magnitudes), std::move(*reply)}};
     }
     // The register was cleared after the magnitudes were read: both are asked again.
     magnitudes.reset();
@@ -102,22 +101,22 @@ Result<void> FshDevice::set_up_nan(Sink &sink) {
   return {};
 }
 
-// The Result ends the call; nullopt when the watch goes on.
-std::optional<Result<void>> FshDevice::read_nan_frame(Sink &sink) {
-  auto traces = ask_nan_trace_pair(sink);
+// done when a stop ended the pass.
+Result<Step> FshDevice::read_nan_frame(Sink &sink) {
+  auto const traces = ask_nan_trace_pair(sink);
   if(!traces.has_value()) {
-    return Result<void>{};
+    return std::unexpected(traces.error());
   }
   if(!traces->has_value()) {
-    return fail_acquire(traces->error(), sink);
+    return Step::done;
   }
-  auto mag = parse_fsh_trace(traces->value().first);
+  auto mag = parse_fsh_trace((*traces)->first);
   if(!mag.has_value()) {
-    return fail_acquire(mag.error(), sink);
+    return std::unexpected(mag.error());
   }
-  auto phase = parse_fsh_trace(traces->value().second);
+  auto phase = parse_fsh_trace((*traces)->second);
   if(!phase.has_value()) {
-    return fail_acquire(phase.error(), sink);
+    return std::unexpected(phase.error());
   }
   NanTrace const taken{.center_hz = nan_settings.center_hz,
                        .span_hz = nan_settings.span_hz,
@@ -129,10 +128,10 @@ std::optional<Result<void>> FshDevice::read_nan_frame(Sink &sink) {
   auto const when = std::chrono::system_clock::now();
   auto frame = nan_frame_of(taken, std::move(*mag), std::move(*phase), when, when);
   if(!frame.has_value()) {
-    return fail_acquire(frame.error(), sink);
+    return std::unexpected(frame.error());
   }
   sink.frame(std::move(*frame));
-  return std::nullopt;
+  return Step::go_on;
 }
 
 /**

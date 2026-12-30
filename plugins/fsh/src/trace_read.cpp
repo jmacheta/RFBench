@@ -82,7 +82,7 @@ Frame FshDevice::frame_of_trace(TraceRead const &trace_read, std::vector<float> 
 }
 
 // Nothing when stop() ends the read without an error. A reply invalid until the limit is a device error; an abandoned read leaves ASC.
-Result<std::optional<Frame>> FshDevice::finish_trace(std::function<std::optional<Result<void>>()> const &stop) {
+Result<std::optional<Frame>> FshDevice::finish_trace(std::function<Result<Step>()> const &stop) {
   if(!trace.has_value()) {
     return std::nullopt; // the callers finish a read they started
   }
@@ -94,10 +94,9 @@ Result<std::optional<Frame>> FshDevice::finish_trace(std::function<std::optional
     return std::unexpected{std::move(error)};
   };
   for(;;) {
-    if(auto const ended = stop(); ended.has_value()) {
-      if(!ended->has_value()) {
-        return std::unexpected(ended->error());
-      }
+    if(auto const ended = stop(); !ended.has_value()) {
+      return std::unexpected(ended.error());
+    } else if(*ended != Step::go_on) {
       return std::nullopt;
     }
     bool const complete = trace_bytes_complete(trace->bytes);
@@ -148,12 +147,7 @@ Result<void> FshDevice::read_trace(Sink &sink) {
 
 // For read, write and run: the next acquire delivers held_frame.
 Result<void> FshDevice::hold_trace(Progress &progress) {
-  auto frame = finish_trace([&]() -> std::optional<Result<void>> {
-    if(auto const ok = stopped(progress); !ok.has_value()) {
-      return ok;
-    }
-    return std::nullopt;
-  });
+  auto frame = finish_trace([&] { return stopped(progress).transform([] { return Step::go_on; }); });
   if(!frame.has_value()) {
     return std::unexpected(frame.error());
   }

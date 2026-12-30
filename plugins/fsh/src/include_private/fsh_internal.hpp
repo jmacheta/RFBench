@@ -246,6 +246,9 @@ struct MarkerState {
   std::optional<double> position_hz; // read only while the marker is on
 };
 
+// What a part of acquire says to its caller: carry on, end the call, or run the flow of the mode the instrument is in now.
+enum class Step : std::uint8_t { go_on, done, other_mode };
+
 // cal and phase are the network analyzer's.
 enum class Await : std::uint8_t { none, esr, flags, cal, trace, phase };
 
@@ -438,26 +441,25 @@ private:
   void report_write_changes(device::WriteReport &report, device::Values const &before, bool shapes_sent);
 
   // acquire.cpp, trace_read.cpp
-  device::Result<void> check_mode(device::Sink &sink);
+  device::Result<Step> check_mode(device::Sink &sink);
   device::Result<void> poll_status(device::Sink &sink);
   void report_changes(device::Sink &sink, device::Values const &before);
   device::Result<void> start_measurement(device::Sink &sink);
-  device::Result<bool> start_next_measurement(device::Sink &sink, bool mode_checked);
+  device::Result<Step> start_next_measurement(device::Sink &sink, bool mode_checked);
   device::Result<void> step_measurement(device::Sink &sink);
   device::Result<void> step_lost(device::Sink &sink);
   device::Result<void> process_reply(device::Sink &sink);
   device::Result<bool> operation_ended(std::string const &reply_text);
   device::Result<void> process_esr_reply(Pending &measurement, std::string const &reply_text);
-  [[nodiscard]] static device::Result<void> fail_acquire(device::Error error, device::Sink &sink);
   void report_progress(device::Progress &progress);
   [[nodiscard]] double limit_s() const;
-  device::Result<void> acquire_continuous(device::Sink &sink);
-  std::optional<device::Result<void>> begin_watch(device::Sink &sink, bool &mode_checked);
-  std::optional<device::Result<void>> prepare_watch_pass(device::Sink &sink, bool &mode_checked);
-  std::optional<device::Result<void>> wait_sweep_window(device::Sink &sink, double sweep_time_s);
-  std::optional<device::Result<void>> wait_for_trigger(device::Sink &sink);
-  device::Result<void> acquire_single(device::Sink &sink);
-  std::optional<device::Result<void>> continuous_stop(device::Sink &sink);
+  device::Result<Step> acquire_continuous(device::Sink &sink, bool &mode_checked);
+  device::Result<Step> begin_watch(device::Sink &sink, bool &mode_checked);
+  device::Result<Step> prepare_watch_pass(device::Sink &sink, bool &mode_checked);
+  device::Result<Step> wait_sweep_window(device::Sink &sink, double sweep_time_s);
+  device::Result<Step> wait_for_trigger(device::Sink &sink);
+  device::Result<Step> acquire_single(device::Sink &sink, bool &mode_checked);
+  device::Result<Step> continuous_stop(device::Sink &sink);
   device::Result<void> poll_continuous(device::Sink &sink);
   device::Result<void> read_poll();
   device::Result<void> read_nan_poll();
@@ -465,14 +467,14 @@ private:
   device::Result<void> start_trace();
   device::Result<void> read_trace(device::Sink &sink);
   device::Result<void> hold_trace(device::Progress &progress);
-  device::Result<std::optional<device::Frame>> finish_trace(std::function<std::optional<device::Result<void>>()> const &stop);
+  device::Result<std::optional<device::Frame>> finish_trace(std::function<device::Result<Step>()> const &stop);
   [[nodiscard]] device::Frame frame_of_trace(TraceRead const &trace_read, std::vector<float> levels, WallTime when) const;
 
   // nan_acquire.cpp
   device::Result<void> set_up_nan(device::Sink &sink);
-  std::optional<device::Result<void>> read_nan_frame(device::Sink &sink);
+  device::Result<Step> read_nan_frame(device::Sink &sink);
   device::Result<void> ensure_tg_auto(device::Sink &sink);
-  std::optional<device::Result<std::pair<std::string, std::string>>> ask_nan_trace_pair(device::Sink &sink);
+  device::Result<std::optional<std::pair<std::string, std::string>>> ask_nan_trace_pair(device::Sink &sink);
   device::Result<void> finish_nan_measurement(device::Sink &sink, Pending &measurement, std::string const &reply_text);
   [[nodiscard]] static device::Result<device::Frame> nan_frame_of(NanTrace const &taken, std::vector<float> magnitudes, std::vector<float> phases,
                                                                   WallTime start, WallTime end);
@@ -493,8 +495,6 @@ private:
   std::array<TransducerState, 2> transducers;
   std::string mode = "analyzer";
   bool mode_unreported = false; // a read synced the mode and left the change for the next acquire's mode check
-  bool mode_check_done = false; // the mode check ran in this acquire call
-  bool mode_changed = false;    // the call runs the flow of the new mode
   bool spectrum_unread = false; // opened in the network analyzer mode: transducers and GPS are read when the analyzer mode is first entered
   std::string power_source = "mains";
   std::optional<double> battery_percent;
