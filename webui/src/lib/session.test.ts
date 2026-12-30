@@ -272,7 +272,7 @@ describe("SessionPool", () => {
     const session = new SessionPool(client).acquire("d1");
     emit("operation.done", { operation: "o7", result: {} });
     expect(session.operationStatus).toBeNull();
-    await session.startCalibration("e1", { set: "FACTORY" });
+    await session.calibrate("e1", { set: "FACTORY" });
     expect(requests.at(-1)).toEqual({ method: "calibration.run", params: { device: "d1", ecal: "e1", set: "FACTORY" } });
     expect(session.calibrating).toBe(true);
     emit("operation.progress", { operation: "o1", fraction: 0.5, note: "measuring open" });
@@ -281,7 +281,7 @@ describe("SessionPool", () => {
     expect(session.calibrating).toBe(false);
     expect(session.calibration?.done?.error?.code).toBe("cancelled");
     expect(session.operationStatus).toEqual({ label: "Calibration", text: "cancelled", error: true });
-    await session.startCalibration("e1", {});
+    await session.calibrate("e1", {});
     const running = session.calibration!.operation!;
     emit("operation.done", { operation: running, error: { code: "cancelled", message: "" }, restore_problem: "no answer" });
     expect(session.operationStatus?.text).toBe("cancelled; the devices were not put back: no answer");
@@ -388,7 +388,7 @@ describe("an operation of the session", () => {
     await expect(session.startLevel({ name: "L" })).rejects.toThrow("busy");
     await expect(session.startResponse({ sweep: "level" })).rejects.toThrow("busy");
     await expect(session.measureStep("open", "Open")).rejects.toThrow("busy");
-    await expect(session.startCalibration("e1", {})).rejects.toThrow("busy");
+    await expect(session.calibrate("e1", {})).rejects.toThrow("busy");
     expect([session.levelRun, session.responseRun, session.manualStep, session.calibration]).toEqual([null, null, null, null]);
     await session.preset();
     expect(session.commandError).toBe("busy");

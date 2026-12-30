@@ -1,12 +1,33 @@
 /** A layout names a device by its address, which outlives a server run. */
 
 import { displayName } from "./name";
+import type { ProtocolClient } from "./protocol";
+
+type Client = Pick<ProtocolClient, "request">;
 
 export interface ListedDevice {
   device: string;
   address: string;
   label?: string;
   serial?: string;
+}
+
+/** What discovery finds, open or not. */
+export interface FoundDevice {
+  address: string;
+  label?: string;
+  serial?: string;
+  open: boolean;
+  in_use: boolean;
+  role?: string;
+}
+
+export async function listDevices(client: Client): Promise<ListedDevice[]> {
+  return (await client.request<{ devices: ListedDevice[] }>("devices.list")).devices;
+}
+
+export async function discoverDevices(client: Client): Promise<FoundDevice[]> {
+  return (await client.request<{ devices: FoundDevice[] }>("devices.discover")).devices;
 }
 
 export interface OpenDevice {

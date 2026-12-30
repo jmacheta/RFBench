@@ -3,7 +3,7 @@
   import Devices from "./Devices.svelte";
   import { onMount, tick } from "svelte";
   import { errorMessage } from "./lib/format";
-  import type { ListedDevice } from "./lib/devices";
+  import { listDevices } from "./lib/devices";
   import { freeze } from "./lib/offline";
   import { ProtocolClient } from "./lib/protocol";
   import { SessionPool } from "./lib/session.svelte";
@@ -75,7 +75,7 @@
       const probe = new ProtocolClient();
       try {
         await probe.connect();
-        const { devices } = await probe.request<{ devices: ListedDevice[] }>("devices.list");
+        const devices = await listDevices(probe);
         // A page that never came up has nothing to keep.
         if (pool === null || deviceId === null || devices.some((entry) => entry.device === deviceId || entry.address === deviceId)) {
           window.location.reload();

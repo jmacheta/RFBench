@@ -35,7 +35,7 @@ export const protocol_methods = {
   "device.unwatch": null,
   "device.watch": "lib/session.svelte.ts",
   "device.write": "lib/session.svelte.ts",
-  "devices.discover": "Devices.svelte",
+  "devices.discover": "lib/devices.ts",
   "devices.list": "lib/session.svelte.ts",
   hello: "lib/protocol.ts",
   "measure.clear": "lib/memories.svelte.ts",

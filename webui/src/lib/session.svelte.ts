@@ -559,12 +559,21 @@ export class DeviceSession {
     return (this.calibration !== null && this.calibration.done === null) || (this.manualStep !== null && this.manualStep.done === null);
   }
 
-  async startCalibration(ecal: string, params: Record<string, unknown>, detect = false): Promise<void> {
+  /** Which module port stands at which test port; measures no standard. */
+  detectPorts(ecal: string, params: Record<string, unknown>): Promise<void> {
+    return this.startWithModule("calibration.detect", "Port detection", ecal, params);
+  }
+
+  calibrate(ecal: string, params: Record<string, unknown>): Promise<void> {
+    return this.startWithModule("calibration.run", "Calibration", ecal, params);
+  }
+
+  private async startWithModule(method: "calibration.detect" | "calibration.run", label: string, ecal: string, params: Record<string, unknown>): Promise<void> {
     this.calibration = { operation: null, ecal, done: null };
     this.operationStatus = null;
     try {
-      this.calibration.operation = await this.startOperation(detect ? "calibration.detect" : "calibration.run", { ...params, ecal }, {
-        label: detect ? "Port detection" : "Calibration",
+      this.calibration.operation = await this.startOperation(method, { ...params, ecal }, {
+        label,
         cancellable: true,
         done: (event) => {
           if (this.calibration?.operation === event.operation) {

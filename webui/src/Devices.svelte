@@ -1,11 +1,5 @@
 <script module lang="ts">
-  interface FoundDevice {
-    address: string;
-    label?: string;
-    serial?: string;
-    in_use: boolean;
-    open: boolean;
-  }
+  import type { FoundDevice } from "./lib/devices";
 
   // Outlives the page: coming back shows the list at once.
   let discovered = $state<FoundDevice[] | null>(null);
@@ -13,6 +7,7 @@
 
 <script lang="ts">
   import { onMount } from "svelte";
+  import { discoverDevices, listDevices, type ListedDevice } from "./lib/devices";
   import { scheduleDiscovery } from "./lib/discovery";
   import { errorMessage } from "./lib/format";
   import { displayName } from "./lib/name";
@@ -28,14 +23,7 @@
 
   let { client, pool, schemeChoice, onScheme }: { client: ProtocolClient; pool: SessionPool; schemeChoice: SchemeChoice; onScheme: (choice: SchemeChoice) => void } = $props();
 
-  interface OpenDevice {
-    device: string;
-    address: string;
-    label?: string;
-    serial?: string;
-  }
-
-  let openDevices = $state<OpenDevice[]>([]);
+  let openDevices = $state<ListedDevice[]>([]);
   // Stays until the next open or close.
   let error = $state<string | null>(null);
   let addressError = $state<string | null>(null);
@@ -56,14 +44,13 @@
   }
 
   const listOpen = async (): Promise<void> => {
-    const result = await client.request<{ devices: OpenDevice[] }>("devices.list");
-    openDevices = result.devices;
+    openDevices = await listDevices(client);
   };
 
   const discoverOnce = async (): Promise<void> => {
-    const result = await client.request<{ devices: FoundDevice[] }>("devices.discover");
+    const found = await discoverDevices(client);
     await listOpen();
-    discovered = result.devices.filter((found) => !found.address.startsWith("file:")); // recordings have their own table
+    discovered = found.filter((found) => !found.address.startsWith("file:")); // recordings have their own table
     discoveryError = null;
   };
 
@@ -116,7 +103,7 @@
     ...openDevices.filter((entry) => !(discovered ?? []).some((found) => found.address === entry.address)).map((held) => ({ found: undefined, held })),
   ]);
 
-  const nameOf = (entry: OpenDevice): string => displayName(entry.label, entry.serial, entry.address);
+  const nameOf = (entry: ListedDevice): string => displayName(entry.label, entry.serial, entry.address);
 
   onMount(() => {
     document.title = "RFBench";
