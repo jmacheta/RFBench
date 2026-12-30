@@ -137,10 +137,12 @@ double window_sidelobe_db(std::string_view name, double kaiser_beta) {
     return sidelobe_hann_db;
   }
   if(name == "kaiser") {
+    // NOLINTNEXTLINE(readability-qualified-auto): an iterator, a class with MSVC
     auto const above = std::ranges::upper_bound(sidelobe_kaiser_db, kaiser_beta, {}, &std::pair<double, double>::first);
     if(above == sidelobe_kaiser_db.begin() || above == sidelobe_kaiser_db.end()) {
       return above == sidelobe_kaiser_db.begin() ? sidelobe_rect_db : sidelobe_kaiser_db.back().second;
     }
+    // NOLINTNEXTLINE(readability-qualified-auto): an iterator, a class with MSVC
     auto const below = std::prev(above);
     return std::lerp(below->second, above->second, (kaiser_beta - below->first) / (above->first - below->first));
   }

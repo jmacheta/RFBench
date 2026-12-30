@@ -264,14 +264,14 @@ std::optional<bool> fits_inside(ProfileStep const &step, Interval occupied, RunI
   }
   // parse_inputs guarantees what `inside` names.
   if(step.inside == "width") {
-    return occupied.width() <= inputs.width.value();
+    return occupied.width() <= inputs.width.value_or(0);
   }
   if(step.inside == "channel") {
-    double const half = inputs.width.value() / 2;
-    return occupied.from >= inputs.carrier.value() - half && occupied.to <= inputs.carrier.value() + half;
+    double const half = inputs.width.value_or(0) / 2;
+    return occupied.from >= inputs.carrier.value_or(0) - half && occupied.to <= inputs.carrier.value_or(0) + half;
   }
   if(step.inside == "band") {
-    return occupied.from >= inputs.band_start.value() && occupied.to <= inputs.band_stop.value();
+    return occupied.from >= inputs.band_start.value_or(0) && occupied.to <= inputs.band_stop.value_or(0);
   }
   return step.min_width ? std::optional{true} : std::nullopt;
 }
