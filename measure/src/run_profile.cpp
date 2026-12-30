@@ -362,8 +362,8 @@ std::expected<Conditions, std::string> conditions_in(Json const &step, Json cons
   }
   out.rbw = *rbw;
   struct Number {
-    char const *key;
-    std::optional<double> Conditions::*value;
+    char const *key = nullptr;
+    std::optional<double> Conditions::*value = nullptr;
     std::optional<double> least;
   };
   constexpr std::array<Number, 4> numbers{{{.key = "vbw_ratio", .value = &Conditions::vbw_ratio, .least = 1e-6},

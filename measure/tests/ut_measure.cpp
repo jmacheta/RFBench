@@ -5729,7 +5729,8 @@ TEST(Measure, AtAStepOfALimitTheStricterSideCounts) {
   EXPECT_EQ(spurs.passed, false);
   // A line with a step at 50 Hz: -40 dBm there is 14 dB over an upper line, and 10 dB under a lower line that steps up to -30 there.
   Settings settings = mode(TraceMode::clear_write);
-  rfbench::measure::LimitSpec line{.id = "l1", .name = "step", .unit = "dBm", .points = {{0, -36}, {50, -36}, {50, -54}, {100, -54}}};
+  rfbench::measure::LimitSpec line{
+      .id = "l1", .name = "step", .unit = "dBm", .channel = {}, .reference = {}, .points = {{0, -36}, {50, -36}, {50, -54}, {100, -54}}};
   settings.limits = {line};
   line.id = "l2";
   line.kind = rfbench::measure::LimitKind::lower;
@@ -5761,7 +5762,7 @@ TEST(Measure, AHarmonicInNoiseOfOneLevelIsReadAtItsOwnFrequency) {
 
 TEST(Measure, ASweepUnderWayAndANewLineLeaveNoStateOnTheLimitLines) {
   Settings settings = mode(TraceMode::clear_write);
-  settings.limits = {{.id = "l1", .name = "top", .unit = "dBm", .points = {{0, -10}, {10, -10}}}};
+  settings.limits = {{.id = "l1", .name = "top", .unit = "dBm", .channel = {}, .reference = {}, .points = {{0, -10}, {10, -10}}}};
   Processor processor{settings};
   auto const state_of = [&processor](std::shared_ptr<Frame const> const &input) {
     return processor.process(input, schema(), 1).value().limits.value().lines[0].segments[0].state;

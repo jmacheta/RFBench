@@ -168,7 +168,9 @@ MonitorSweep judge_sweep(device::Frame const &frame, device::Schema const &schem
     auto why = judge_line(line, frame, schema, out);
     judged = judged || why.empty();
     if(!why.empty()) {
-      named = named.empty() ? "line " + (line.name.empty() ? line.id : line.name) + ": " + why : named;
+      if(named.empty()) {
+        named.append("line ").append(line.name.empty() ? line.id : line.name).append(": ").append(why);
+      }
       last = std::move(why);
     }
   }
