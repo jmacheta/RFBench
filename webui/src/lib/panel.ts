@@ -3,7 +3,7 @@ import { formatQuantity, parseQuantity } from "./format";
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 
 /** step 0 means continuous */
-export interface SchemaRange {
+interface SchemaRange {
   min: number;
   max: number;
   step: number;
@@ -55,7 +55,7 @@ export interface SchemaAction {
 }
 
 /** parent "" is top level */
-export interface SchemaGroup {
+interface SchemaGroup {
   id: string;
   label?: string;
   parent?: string;
@@ -95,7 +95,7 @@ export interface SchemaJson {
   streams?: SchemaStream[];
 }
 
-export type ControlKind = "switch" | "number" | "select" | "text" | "table" | "readonly";
+type ControlKind = "switch" | "number" | "select" | "text" | "table" | "readonly";
 
 /** Over the `allowed` values when it has two or more, else over the single entry of `ranges`. */
 export interface SliderModel {
@@ -139,7 +139,7 @@ export function sliderPosition(slider: SliderModel, value: number): number {
   return value;
 }
 
-export interface OptionModel {
+interface OptionModel {
   value: number | string;
   label: string;
 }

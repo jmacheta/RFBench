@@ -5,7 +5,7 @@ export const plot_axis_size = 50;
 export const plot_label_size = 30;
 export const plot_padding_right = 24;
 
-export const waterfall_rows = 300;
+const waterfall_rows = 300;
 
 export const palette_size = 256;
 
@@ -52,7 +52,7 @@ export function paletteCss(name: string): string {
   }).join(", ")})`;
 }
 
-export interface WaterfallSettings {
+interface WaterfallSettings {
   follow: boolean; // colour scale from the level axis; floor and ceiling apply when false
   floor: number;
   ceiling: number;

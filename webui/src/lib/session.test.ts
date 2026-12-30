@@ -71,7 +71,6 @@ describe("SessionPool", () => {
     emit("device.values", { device: "d1", values: { p: 5 } });
     emit("device.values", { device: "other", values: { p: 9 } });
     expect(session.values).toEqual({ p: 5 });
-    expect(session.units).toEqual({ p: "Hz" });
     const seen: string[] = [];
     session.onFrame("s", (frame) => seen.push(frame.header.stream));
     emit("frame", { header: { device: "d1", stream: "s" } });
@@ -245,13 +244,11 @@ describe("SessionPool", () => {
     session.toggleKey("frequency");
     session.toggleKey("measure");
     session.toggleKey("sweep");
-    expect(session.openGroups).toEqual(["frequency", "sweep"]);
-    expect([session.measureOpen, session.tracesOpen]).toEqual([true, false]);
+    expect(session.openKeys).toEqual(["frequency", "measure", "sweep"]);
     session.toggleKey("frequency");
-    expect(session.openGroups).toEqual(["sweep"]);
+    expect(session.openKeys).toEqual(["measure", "sweep"]);
     session.closeLastKey();
-    expect(session.openGroups).toEqual([]);
-    expect(session.measureOpen).toBe(true);
+    expect(session.openKeys).toEqual(["measure"]);
     session.closeLastKey();
     expect(session.openKeys).toEqual([]);
   });

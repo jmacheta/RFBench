@@ -109,7 +109,7 @@ export function ageTicks(ages: number[], room: number): { row: number; age: numb
   return ticks;
 }
 
-export interface RowImage {
+interface RowImage {
   image: HTMLCanvasElement; // the newest row on top; only the first `ages.length` rows are drawn
   from: number;
   to: number;

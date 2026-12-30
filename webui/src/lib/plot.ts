@@ -460,7 +460,7 @@ export function logSplits(min: number, max: number, most: number): number[] {
   return [];
 }
 
-export interface PointTable {
+interface PointTable {
   final: boolean;
   columns: string[];
   rows: (number | string | boolean | null)[][];

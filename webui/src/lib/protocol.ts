@@ -408,7 +408,7 @@ export interface HelloResult {
   run: string; // differs after every start of the server
 }
 
-export interface ErrorBody {
+interface ErrorBody {
   code: string;
   message: string;
   target?: string;
@@ -436,7 +436,7 @@ export interface Axis {
   unit?: string;
 }
 
-export interface ChannelSpec {
+interface ChannelSpec {
   id: string;
   unit: string;
   complex: boolean;

@@ -80,13 +80,13 @@ export function rows(events: MonitorEvent[], unit: string): Row[] {
       .reverse();
 }
 
-export interface Bar {
+interface Bar {
   from: number; // 0..1 of the axis
   to: number;
   tone: Tone;
 }
 
-export interface Mark {
+interface Mark {
   id: number;
   at: number; // 0..1
 }

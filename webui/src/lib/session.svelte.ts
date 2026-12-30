@@ -4,7 +4,6 @@ import { tick } from "svelte";
 import { downloadBlob } from "./download";
 import { levelOffset, levelView, type LevelPoint, type LevelState } from "./level";
 import { decodeBytes } from "./measure";
-import { layer_chips } from "./rendered";
 import type { MonitorStatus } from "./monitor";
 import type { ResponsePoint, ResponseReference } from "./response";
 import { rbwOf, startParams, underWay, type Profile, type RunEstimate, type RunFields, type RunPlan, type RunStatus } from "./run";
@@ -166,7 +165,6 @@ export class DeviceSession {
   values = $state<Record<string, JsonValue>>({});
   schema = $state<SchemaJson | null>(null);
   jobs = $state<Jobs>({});
-  units = $state<Record<string, string>>({});
   error = $state<string | null>(null);
   refreshing = $state(false);
   listed = $state<ListEntry | null>(null);
@@ -177,10 +175,6 @@ export class DeviceSession {
   commandError = $state<string | null>(null);
   // In the order they were opened: chip ids, measure, traces, markers.
   openKeys = $state<string[]>([]);
-  readonly openGroups = $derived(this.openKeys.filter((key) => !layer_chips.includes(key)));
-  readonly measureOpen = $derived(this.openKeys.includes("measure"));
-  readonly tracesOpen = $derived(this.openKeys.includes("traces"));
-  readonly markersOpen = $derived(this.openKeys.includes("markers"));
   // a frame ends it
   progress = $state<{ fraction: number | null; note: string } | null>(null);
   running = $state<Record<string, Running>>({});
@@ -243,7 +237,6 @@ export class DeviceSession {
     return `busy until ${clock} (${left} s)`;
   });
   readonly stripVisible = $derived(this.busy !== null || Object.keys(this.running).length > 0 || this.writing.length > 0 || this.operationStatus !== null);
-  readonly valueIds = $derived(Object.keys(this.values).sort());
 
   // Closed or left: there is nothing left to unwatch.
   private closed = false;
@@ -390,12 +383,8 @@ export class DeviceSession {
       }
       this.schema = event.schema;
       this.jobs = event.jobs ?? {};
-      const next: Record<string, string> = {};
-      for (const parameter of event.schema.parameters ?? []) {
-        next[parameter.id] = parameter.unit ?? "";
-      }
-      this.units = next;
-      this.values = Object.fromEntries(Object.entries(this.values).filter(([valueId]) => valueId in next));
+      const known = new Set((event.schema.parameters ?? []).map((parameter) => parameter.id));
+      this.values = Object.fromEntries(Object.entries(this.values).filter(([valueId]) => known.has(valueId)));
       this.watchStreams();
     });
     client.on("device.values", (params) => {

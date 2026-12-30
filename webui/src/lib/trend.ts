@@ -6,7 +6,7 @@ import type { PlotData } from "./plot";
 /** What is drawn; the CSV holds all of them. */
 export type Quantity = "level" | "phase" | "x" | "measurement";
 
-export interface TrendSeries {
+interface TrendSeries {
   quantity: Quantity;
   name: string; // the marker's id, or the measurement's label
   unit: string;
@@ -126,7 +126,7 @@ export function trendData(trend: Trend, quantity: Quantity): PlotData | null {
   };
 }
 
-export interface TrendFacts {
+interface TrendFacts {
   name: string;
   unit: string;
   now: number;

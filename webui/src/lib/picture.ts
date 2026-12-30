@@ -29,7 +29,7 @@ export interface PicturePart {
   bar?: ColorBar;
 }
 
-export interface Fact {
+interface Fact {
   label: string;
   value: string;
   warn?: boolean;
@@ -126,7 +126,7 @@ export function pictureFacts(frame: DecodedFrame, schema: SchemaJson, values: Re
   return result;
 }
 
-export function traceText(entry: TraceEntry): { what: string; sweeps: string } {
+function traceText(entry: TraceEntry): { what: string; sweeps: string } {
   const mode = trace_modes.find((candidate) => candidate.id === entry.mode)?.label ?? entry.mode;
   return {
     what: mode,
@@ -275,7 +275,7 @@ function resultFacts(frame: DecodedFrame): Fact[] {
 }
 
 // A unit of the page is 0.2 mm, so the text has the same size at every width and resolution.
-export const units_per_mm = 5;
+const units_per_mm = 5;
 const margin = 24;
 const gap = 24;
 const bar_room = 78;
@@ -487,7 +487,7 @@ export const streamTitle = (tile: Pick<TilePicture, "device" | "stream">): strin
 
 const pixelsPerUnit = (settings: ExportSettings): number => settings.dpi / 25.4 / units_per_mm;
 
-export interface PageText {
+interface PageText {
   title: string;
   note: string;
   server: string;

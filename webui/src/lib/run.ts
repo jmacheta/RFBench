@@ -8,7 +8,7 @@ import type { LimitState, PlotPoint } from "./plot";
 import type { DecodedFrame } from "./protocol";
 
 /** A number in Hz, channel widths not less than `at_least` Hz, or the value of an input. */
-export type Edge = number | { widths: number; at_least?: number } | { input: string };
+type Edge = number | { widths: number; at_least?: number } | { input: string };
 
 export interface ProfileStep {
   id: string;
@@ -283,7 +283,7 @@ export const emissionText = (emission: Emission, unit: string): { x: string; lev
 });
 
 /** The limit line as far as the plan alone says it: absolute limits whose edges and inputs are known. */
-export function plannedLimits(plan: RunPlan): RunStatus["limits"] {
+function plannedLimits(plan: RunPlan): RunStatus["limits"] {
   const inputs: Record<string, unknown> = { ...Object.fromEntries(plan.profile.inputs.map((field) => [field.id, field.default])), ...plan.inputs };
   const number = (value: unknown): number => (typeof value === "number" ? value : NaN);
   const edge = (value: Edge): number =>
@@ -346,7 +346,7 @@ export function plannedRun(plan: RunPlan, table?: Field): RunStatus {
 }
 
 /** The next start's steps; undefined for all. */
-export function chosenSteps(plan: RunPlan): string[] | undefined {
+function chosenSteps(plan: RunPlan): string[] | undefined {
   return plan.off.length === 0 ? undefined : plan.profile.steps.map((step) => step.id).filter((id) => !plan.off.includes(id));
 }
 
@@ -391,7 +391,7 @@ export interface RunFields {
 }
 
 /** A value that is not plain, as a cell or a name shows it. */
-export function valueWords(value: unknown): string {
+function valueWords(value: unknown): string {
   const held = value as { widths?: number; at_least?: number; input?: string };
   if (held.input !== undefined) {
     return `input ${held.input}`;
