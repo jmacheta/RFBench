@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "remote_internal.hpp"
+#include "rfbench/device/helpers.hpp"
 #include "rfbench/device/json.hpp"
 
 namespace rfbench::plugins::remote {
@@ -23,22 +24,9 @@ constexpr seconds action_patience{600}; // beyond the last progress an action re
 constexpr seconds heartbeat_every{10};
 constexpr seconds close_patience{1};
 
-// For the close of the device.
-class Unwatched final : public device::Progress {
-public:
-  void report(double /*fraction*/, std::string_view /*note*/) override {}
-  void busy_until(SteadyTime /*expected_end*/, std::string_view /*note*/) override {}
-  void not_busy() override {}
-  [[nodiscard]] device::StopReason stop_requested() const override { return device::StopReason::none; }
-};
-
-device::Error bad_answer(std::string what) {
-  return device::Error{.code = device::Code::io_error, .message = "the server sent " + std::move(what), .id = ""};
-}
-
 class RemoteDevice final : public device::Device {
 public:
-  explicit RemoteDevice(std::unique_ptr<Session> session) : session(std::move(session)) {}
+  explicit RemoteDevice(std::unique_ptr<Session> session) RFBENCH_PRE(session != nullptr) : session(std::move(session)) {}
 
   RemoteDevice(RemoteDevice const &) = delete;
   RemoteDevice &operator=(RemoteDevice const &) = delete;
@@ -49,8 +37,8 @@ public:
   ~RemoteDevice() override {
     if(!session->mirror.device.empty() && !session->lost().has_value()) {
       try {
-        Unwatched progress;
-        session->busy_floor = {}; // a close does not wait out a sweep
+        device::SilentProgress progress;
+        session->forget_busy(); // a close does not wait out a sweep
         std::ignore = session->request("device.close", target(), progress, close_patience);
       } catch(...) { // NOLINT(bugprone-empty-catch): the close of a device must not throw
       }
@@ -64,14 +52,16 @@ public:
     }
     auto const id = opened->find("device");
     if(id == opened->end() || !id->is_string() || id->get<std::string>().empty()) {
-      return std::unexpected(bad_answer("no device id"));
+      return std::unexpected(malformed("no device id"));
     }
     session->mirror.device = id->get<std::string>();
     if(auto const watched = watch(json::object(), progress); !watched.has_value()) {
       return std::unexpected(watched.error());
     }
     seen_schema = session->mirror.schema_version;
-    remember(session->mirror.values);
+    for(auto const &[id, value] : session->mirror.values) {
+      reported[id] = device::to_json(value);
+    }
     return unwatch(progress);
   }
 
@@ -91,14 +81,11 @@ public:
     }
     auto const found = result->find("values");
     if(found == result->end()) {
-      return std::unexpected(bad_answer("a read without values"));
+      return std::unexpected(malformed("a read without values"));
     }
     auto values = decode_values(*found, session->mirror.schema.parameters);
     if(values.has_value()) {
-      for(auto const &[id, value] : *values) {
-        session->mirror.values[id] = value;
-        reported[id] = device::to_json(value);
-      }
+      take(*values);
     }
     return values;
   }
@@ -126,10 +113,7 @@ public:
       // the schema event of a write arrives before its answer
       report->schema_changed = session->mirror.schema_version != seen_schema;
       session->mirror.settings_sequence = report->settings_sequence;
-      for(auto const &[id, value] : report->changed) {
-        session->mirror.values[id] = value;
-        reported[id] = device::to_json(value);
-      }
+      take(report->changed);
     }
     if(!was_watching) {
       std::ignore = unwatch(progress); // a lost connection shows at the next call
@@ -224,17 +208,14 @@ private:
       return {};
     }
     auto const deadline = steady_clock::now() + answer_patience;
-    while(session->mirror.schema_events == schemas || session->mirror.values_events == values) {
-      if(auto const error = session->lost(); error.has_value()) {
-        return std::unexpected(*error);
-      }
-      if(progress.stop_requested() == device::StopReason::close) {
-        return std::unexpected(device::Error{.code = device::Code::cancelled, .message = "closed", .id = ""});
-      }
-      if(steady_clock::now() > deadline) {
-        return std::unexpected(device::Error{.code = device::Code::timeout, .message = "the watch brought no schema", .id = ""});
-      }
-      session->pump(progress, nullptr);
+    auto const brought = [&] { return session->mirror.schema_events != schemas && session->mirror.values_events != values; };
+    auto const waited = session->pump_until([&] { return brought() || session->mirror.gone.has_value(); }, [&] { return deadline; }, progress,
+                                            {.code = device::Code::timeout, .message = "the watch brought no schema", .id = ""});
+    if(!waited.has_value()) {
+      return waited;
+    }
+    if(!brought()) {
+      return std::unexpected(session->mirror.gone.value());
     }
     watching = true;
     return {};
@@ -245,9 +226,7 @@ private:
     streaming = false;
     auto const answer = session->request("device.unwatch", target(), progress, answer_patience);
     session->link->drop_frames();
-    session->busy_floor = {};
-    if(session->busy.has_value()) { // the end of it would not be heard
-      session->busy.reset();
+    if(session->forget_busy()) { // the end of it would not be heard
       progress.not_busy();
     }
     if(!answer.has_value()) {
@@ -260,56 +239,58 @@ private:
     json params = target();
     params["action"] = action;
     params["arguments"] = device::to_json(arguments);
-    session->done.reset();
-    session->operation.reset();
+    session->forget_operation();
     auto const started = session->request("device.run", std::move(params), progress, answer_patience);
     if(!started.has_value()) {
       return std::unexpected(started.error());
     }
     auto const id = started->find("operation");
     if(id == started->end() || !id->is_string()) {
-      return std::unexpected(bad_answer("no operation id"));
+      return std::unexpected(malformed("no operation id"));
     }
     std::string const mine = id->get<std::string>();
     bool cancelled = false;
     auto deadline = steady_clock::now() + action_patience;
     session->resume();
-    while(!session->done.has_value() || session->done->operation != mine) {
-      if(auto const error = session->lost(); error.has_value()) {
-        return std::unexpected(*error);
+    auto const ended_here = [&] { return session->last_done().has_value() && session->last_done()->operation == mine; };
+    auto const step = [&] { // after each pump: passes the progress on and the stop to the server
+      if(auto const operation = session->take_operation(); operation.has_value() && operation->operation == mine) {
+        progress.report(operation->fraction, operation->note);
+        deadline = steady_clock::now() + (cancelled ? answer_patience : action_patience);
       }
-      auto const stop = progress.stop_requested();
-      if(stop != device::StopReason::none && !cancelled) {
+      if(ended_here() || session->mirror.gone.has_value()) {
+        return true;
+      }
+      if(progress.stop_requested() != device::StopReason::none && !cancelled) {
         session->post("operation.cancel", {{"operation", mine}});
         cancelled = true;
         deadline = steady_clock::now() + answer_patience;
       }
-      if(stop == device::StopReason::close) {
-        return std::unexpected(device::Error{.code = device::Code::cancelled, .message = "closed", .id = ""});
-      }
-      if(steady_clock::now() > std::max(deadline, session->busy_floor + answer_patience)) {
-        return std::unexpected(device::Error{.code = device::Code::timeout, .message = "the action " + action + " did not end", .id = action});
-      }
-      session->pump(progress, nullptr);
-      if(session->operation.has_value() && session->operation->operation == mine) {
-        progress.report(session->operation->fraction, session->operation->note);
-        session->operation.reset();
-        deadline = steady_clock::now() + (cancelled ? answer_patience : action_patience);
-      }
+      return false;
+    };
+    auto const waited = session->pump_until(step, [&] { return std::max(deadline, session->busy_end() + answer_patience); }, progress,
+                                            {.code = device::Code::timeout, .message = "the action " + action + " did not end", .id = action});
+    if(!waited.has_value()) {
+      return std::unexpected(waited.error());
     }
-    json const &ended = session->done->params;
+    if(!ended_here()) {
+      return std::unexpected(session->mirror.gone.value());
+    }
+    json const &ended = session->last_done()->params;
     if(auto const error = ended.find("error"); error != ended.end()) {
       return std::unexpected(decode_error(*error));
     }
     auto const result = ended.find("result");
     if(result == ended.end()) {
-      return std::unexpected(bad_answer("an operation without result or error"));
+      return std::unexpected(malformed("an operation without result or error"));
     }
     auto const found = std::ranges::find(session->mirror.schema.actions, action, &device::Action::id);
     return decode_values(*result, found == session->mirror.schema.actions.end() ? std::vector<device::Parameter>{} : found->results);
   }
 
-  void remember(std::map<device::Id, device::Value> const &values) {
+  // What a call answered: the runner has it.
+  void take(device::Values const &values) {
+    keep_known(session->mirror.values, values, session->mirror.schema.parameters);
     for(auto const &[id, value] : values) {
       reported[id] = device::to_json(value);
     }

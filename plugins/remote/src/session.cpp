@@ -2,6 +2,7 @@
 #include <utility>
 
 #include "remote_internal.hpp"
+#include "rfbench/device/json.hpp"
 
 namespace rfbench::plugins::remote {
 namespace {
@@ -22,12 +23,12 @@ device::Result<std::unique_ptr<Session>> Session::connect(ServerAddress const &s
     return std::unexpected(link.error());
   }
   std::unique_ptr<Session> session{new Session(std::move(*link), server.spec, host)};
-  auto const hello = session->request("hello", {{"protocol", 2}}, progress, silence_limit);
+  auto const hello = session->request("hello", {{"protocol", device::protocol_version}}, progress, silence_limit);
   if(!hello.has_value()) {
     return std::unexpected(hello.error());
   }
   auto const protocol = hello->find("protocol");
-  if(protocol == hello->end() || *protocol != 2) {
+  if(protocol == hello->end() || *protocol != device::protocol_version) {
     return std::unexpected(
         device::Error{.code = device::Code::unsupported, .message = "remote " + server.spec + " speaks another protocol version", .id = ""});
   }
@@ -138,22 +139,10 @@ device::Result<json> Session::request(std::string const &method, json params, de
   answer.reset();
   post(method, std::move(params));
   awaited = next_id;
-  std::int64_t const mine = awaited;
-  while(true) {
-    if(answer.has_value() && (*answer)["id"] == mine) {
-      break;
-    }
-    if(auto const error = lost(); error.has_value() && !mirror.gone.has_value()) {
-      return std::unexpected(*error);
-    }
-    if(progress.stop_requested() == device::StopReason::close) {
-      return std::unexpected(device::Error{.code = device::Code::cancelled, .message = "closed", .id = ""});
-    }
-    if(steady_clock::now() > std::max(start + patience, busy_floor + busy_margin)) {
-      return std::unexpected(
-          device::Error{.code = device::Code::timeout, .message = "remote " + server + " did not answer " + method + " in time", .id = ""});
-    }
-    pump(progress, nullptr);
+  auto const waited = pump_until([&] { return answer.has_value(); }, [&] { return std::max(start + patience, busy_floor + busy_margin); }, progress,
+                                 {.code = device::Code::timeout, .message = "remote " + server + " did not answer " + method + " in time", .id = ""});
+  if(!waited.has_value()) {
+    return std::unexpected(waited.error());
   }
   if(auto const error = answer->find("error"); error != answer->end()) {
     device::Error decoded = decode_error(*error);

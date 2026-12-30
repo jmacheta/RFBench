@@ -17,6 +17,9 @@
 
 namespace rfbench::device {
 
+/** The version of the protocol, which `hello` names. */
+inline constexpr int protocol_version = 2;
+
 /**
  * Converts one value into the protocol's JSON: null, boolean, number, string, array of numbers, {"base64": ...} or
  * {"columns", "rows"}; a double reads back as a double, NaN and the infinities as "nan", "inf", "-inf".

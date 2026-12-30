@@ -10,10 +10,6 @@ namespace {
 
 using nlohmann::json;
 
-device::Error malformed(std::string what) {
-  return device::Error{.code = device::Code::io_error, .message = "the server sent " + std::move(what), .id = ""};
-}
-
 // A null value when it is missing.
 json const &member(json const &object, std::string_view name) {
   static json const none;
@@ -22,11 +18,6 @@ json const &member(json const &object, std::string_view name) {
   }
   auto const found = object.find(name);
   return found == object.end() ? none : *found;
-}
-
-std::string text_of(json const &object, std::string_view name) {
-  json const &value = member(object, name);
-  return value.is_string() ? value.get<std::string>() : std::string{};
 }
 
 double fraction_of(json const &object) {
@@ -63,7 +54,17 @@ SteadyTime steady_from_utc(std::chrono::system_clock::time_point utc) {
   return std::chrono::steady_clock::now() + (std::clamp(utc, now - day, now + day) - now);
 }
 
-// Only what the schema holds, so that a server cannot grow the mirror without end.
+} // namespace
+
+device::Error malformed(std::string what) {
+  return device::Error{.code = device::Code::io_error, .message = "the server sent " + std::move(what), .id = ""};
+}
+
+std::string text_of(json const &object, std::string_view name) {
+  json const &value = member(object, name);
+  return value.is_string() ? value.get<std::string>() : std::string{};
+}
+
 void keep_known(std::map<device::Id, device::Value> &values, device::Values decoded, std::vector<device::Parameter> const &parameters) {
   for(auto &[id, value] : decoded) {
     if(std::ranges::find(parameters, id, &device::Parameter::id) != parameters.end()) {
@@ -71,8 +72,6 @@ void keep_known(std::map<device::Id, device::Value> &values, device::Values deco
     }
   }
 }
-
-} // namespace
 
 device::Result<device::Values> decode_values(json const &object, std::vector<device::Parameter> const &parameters) {
   auto values = device::values_from_json(object, parameters);

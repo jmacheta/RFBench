@@ -4,6 +4,7 @@
 // The remote server is untrusted input throughout.
 
 #include <chrono>
+#include <concepts>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -11,12 +12,14 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
 #include <nlohmann/json.hpp>
 
 #include "rfbench/device/device.hpp"
+#include "rfbench/transport/contract.hpp"
 #include "rfbench/transport/udp_socket.hpp"
 
 namespace rfbench::plugins::remote {
@@ -129,6 +132,12 @@ struct Mirror {
 // {id: value} by the types of `parameters`; an id they do not hold decodes by its form.
 device::Result<device::Values> decode_values(nlohmann::json const &object, std::vector<device::Parameter> const &parameters);
 device::Error decode_error(nlohmann::json const &object);
+// Only what the schema holds, so that a server cannot grow the mirror without end.
+void keep_known(std::map<device::Id, device::Value> &values, device::Values decoded, std::vector<device::Parameter> const &parameters);
+// An io_error: "the server sent <what>".
+device::Error malformed(std::string what);
+// Empty when the member is missing or no string.
+std::string text_of(nlohmann::json const &object, std::string_view name);
 device::Result<device::WriteReport> decode_report(nlohmann::json const &result, std::vector<device::Parameter> const &parameters);
 
 class Session {
@@ -142,6 +151,37 @@ public:
   void post(std::string const &method, nlohmann::json params);
   // Pings a quiet server and waits a few milliseconds when there was nothing. True when a frame or an event went through.
   bool pump(device::Progress &progress, device::Sink *sink);
+  // Pumps until `done`; fails when the server is lost, a close is asked or `deadline` passes, with `late`.
+  template <std::invocable Done, std::invocable Deadline>
+  device::Result<void> pump_until(Done done, Deadline deadline, device::Progress &progress, device::Error const &late) {
+    while(!done()) {
+      // a device the server closed still gets its answers: whoever waits for something else ends in `done`
+      if(auto const error = lost(); error.has_value() && !mirror.gone.has_value()) {
+        return std::unexpected(*error);
+      }
+      if(progress.stop_requested() == device::StopReason::close) {
+        return std::unexpected(device::Error{.code = device::Code::cancelled, .message = "closed", .id = ""});
+      }
+      if(std::chrono::steady_clock::now() > deadline()) {
+        return std::unexpected(late);
+      }
+      pump(progress, nullptr);
+    }
+    return {};
+  }
+  // The end of a sweep the server announced is not waited for any more. True when it was busy.
+  bool forget_busy() {
+    busy_floor = {};
+    return std::exchange(busy, std::nullopt).has_value();
+  }
+  [[nodiscard]] SteadyTime busy_end() const { return busy_floor; }
+  // Before a new operation.
+  void forget_operation() {
+    done.reset();
+    operation.reset();
+  }
+  [[nodiscard]] std::optional<DoneNotice> const &last_done() const { return done; }
+  [[nodiscard]] std::optional<OperationNotice> take_operation() { return std::exchange(operation, std::nullopt); }
   // Silence is counted from here.
   void resume();
   // nullopt while the device is reachable.
@@ -149,13 +189,11 @@ public:
 
   Mirror mirror;
   std::unique_ptr<Link> link;
-  std::optional<DoneNotice> done;           // the last finished operation
-  std::optional<OperationNotice> operation; // the last progress of an operation
-  std::optional<SteadyTime> busy;           // what the remote device last said
-  SteadyTime busy_floor{};                  // the latest end it ever announced
+  std::optional<SteadyTime> busy; // what the remote device last said
 
 private:
-  Session(std::unique_ptr<Link> link, std::string server, device::Host *host) : link(std::move(link)), server(std::move(server)), host(host) {}
+  Session(std::unique_ptr<Link> link, std::string server, device::Host *host) RFBENCH_PRE(link != nullptr)
+      : link(std::move(link)), server(std::move(server)), host(host) {}
   void take(nlohmann::json const &message, device::Progress &progress, device::Sink *sink);
   void fail(std::string why);
 
@@ -165,6 +203,9 @@ private:
   std::int64_t awaited = 0;
   std::optional<nlohmann::json> answer;
   std::optional<std::string> broken;
+  std::optional<DoneNotice> done;           // the last finished operation
+  std::optional<OperationNotice> operation; // the last progress of an operation
+  SteadyTime busy_floor{};                  // the latest end the server ever announced
   SteadyTime resumed{};
   SteadyTime pinged{};
 };

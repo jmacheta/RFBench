@@ -159,6 +159,7 @@ struct Inbox {
       stream.frames.pop_front();
       stream.frames.front().first.frame.gap = true;
     }
+    RFBENCH_ASSERT(!stream.frames.empty());
   }
 };
 

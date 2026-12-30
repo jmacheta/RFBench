@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "remote_internal.hpp"
+#include "rfbench/device/helpers.hpp"
 #include "rfbench/plugins/remote/remote.hpp"
 #include "rfbench/transport/announce.hpp"
 
@@ -146,23 +147,9 @@ device::Result<std::pair<ServerAddress, std::string>> split(std::string_view add
   return std::pair{std::move(*server), inner->second};
 }
 
-class Deadline final : public device::Progress {
-public:
-  explicit Deadline(SteadyTime end) : end(end) {}
-  void report(double /*fraction*/, std::string_view /*note*/) override {}
-  void busy_until(SteadyTime /*expected_end*/, std::string_view /*note*/) override {}
-  void not_busy() override {}
-  [[nodiscard]] device::StopReason stop_requested() const override {
-    return std::chrono::steady_clock::now() >= end ? device::StopReason::close : device::StopReason::none;
-  }
-
-private:
-  SteadyTime end;
-};
-
 std::vector<Found> ask(Target const &target, SteadyTime deadline) {
   ServerAddress const &server = target.server;
-  Deadline progress{deadline};
+  device::SilentProgress progress{deadline};
   auto session = Session::connect(server, deadline, progress, nullptr);
   auto const answer = session.has_value() ? (*session)->request("devices.discover", json{{"local", true}}, progress, std::chrono::seconds{30})
                                           : device::Result<json>{std::unexpected(session.error())};
@@ -177,15 +164,11 @@ std::vector<Found> ask(Target const &target, SteadyTime deadline) {
   if(devices == answer->end() || !devices->is_array()) {
     return found;
   }
-  auto const text = [](json const &entry, char const *name) {
-    auto const value = entry.find(name);
-    return value != entry.end() && value->is_string() ? value->get<std::string>() : std::string{};
-  };
   for(auto const &entry : *devices) {
     if(!entry.is_object() || found.size() == max_found) {
       continue;
     }
-    std::string const inner = text(entry, "address");
+    std::string const inner = text_of(entry, "address");
     if(inner.empty() || inner.starts_with(prefix)) { // no chains and no loops
       continue;
     }
@@ -197,14 +180,14 @@ std::vector<Found> ask(Target const &target, SteadyTime deadline) {
     } else {
       continue;
     }
-    std::string const serial = text(entry, "serial");
+    std::string const serial = text_of(entry, "serial");
     auto const in_use = entry.find("in_use");
     // the server is part of the serial: two servers may each hold a device of the same serial
     found.push_back(Found{.address = std::move(address),
-                          .label = text(entry, "label") + " on " + target.name,
+                          .label = text_of(entry, "label") + " on " + target.name,
                           .serial = serial.empty() ? std::string{} : server.spec + "-" + serial,
                           .in_use = in_use != entry.end() && *in_use == true,
-                          .role = text(entry, "role")});
+                          .role = text_of(entry, "role")});
   }
   return found;
 }

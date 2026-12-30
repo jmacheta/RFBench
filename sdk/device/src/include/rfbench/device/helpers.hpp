@@ -2,6 +2,7 @@
 #define RFBENCH_DEVICE_HELPERS_HPP
 
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -41,6 +42,55 @@ namespace rfbench::device {
 
 /** The values of each channel of a frame: the points of x, times those of y. */
 [[nodiscard]] std::size_t frame_points(Frame const &frame);
+
+// 0 dBm is 223.6 mV at 50 Ω: dBµV = dBm + 106.99, dBmV = dBm + 46.99, V and W linear.
+
+/** A level in one of the power units (dBm, dBµV, dBmV, V, W) as dBm. */
+[[nodiscard]] inline double to_dbm(std::string_view unit, double value) {
+  if(unit == "dBµV") {
+    return value - 106.99;
+  }
+  if(unit == "dBmV") {
+    return value - 46.99;
+  }
+  if(unit == "V") {
+    return 20.0 * std::log10(value) + 13.01;
+  }
+  if(unit == "W") {
+    return 10.0 * std::log10(value) + 30.0;
+  }
+  return value; // dBm
+}
+
+/** A level in dBm in one of the power units. */
+[[nodiscard]] inline double from_dbm(double dbm, std::string_view unit) {
+  if(unit == "dBµV") {
+    return dbm + 106.99;
+  }
+  if(unit == "dBmV") {
+    return dbm + 46.99;
+  }
+  if(unit == "V") {
+    return std::pow(10.0, (dbm - 13.01) / 20.0);
+  }
+  if(unit == "W") {
+    return std::pow(10.0, (dbm - 30.0) / 10.0);
+  }
+  return dbm;
+}
+
+/** A Progress that shows nothing and asks for close once `end` has passed. */
+class SilentProgress final : public Progress {
+public:
+  explicit SilentProgress(std::chrono::steady_clock::time_point end = std::chrono::steady_clock::time_point::max()) : end(end) {}
+  void report(double /*fraction*/, std::string_view /*note*/) override {}
+  void busy_until(std::chrono::steady_clock::time_point /*expected_end*/, std::string_view /*note*/) override {}
+  void not_busy() override {}
+  [[nodiscard]] StopReason stop_requested() const override { return std::chrono::steady_clock::now() >= end ? StopReason::close : StopReason::none; }
+
+private:
+  std::chrono::steady_clock::time_point end;
+};
 
 /** "rx[2]." of a setting of a further receiver, "" of the first one's. */
 [[nodiscard]] constexpr std::string_view receiver_prefix(std::string_view id) {
