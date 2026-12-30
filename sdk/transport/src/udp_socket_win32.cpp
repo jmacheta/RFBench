@@ -174,13 +174,16 @@ Result<std::optional<Datagram>> UdpSocket::receive(std::chrono::milliseconds tim
   sockaddr_in from{};
   int size = sizeof(from);
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): the socket API's address types
-  int const length = recvfrom(impl->descriptor, buffer.data(), static_cast<int>(buffer.size()), 0, reinterpret_cast<sockaddr *>(&from), &size);
+  int length = recvfrom(impl->descriptor, buffer.data(), static_cast<int>(buffer.size()), 0, reinterpret_cast<sockaddr *>(&from), &size);
   if(length < 0) {
     int const code = WSAGetLastError();
-    if(code == WSAEMSGSIZE || code == WSAECONNRESET || code == WSAENETRESET || code == WSAEWOULDBLOCK) {
-      return std::nullopt; // a longer datagram, or the reset an earlier send without an answer leaves behind
+    if(code == WSAECONNRESET || code == WSAENETRESET || code == WSAEWOULDBLOCK) {
+      return std::nullopt; // the reset an earlier send without an answer leaves behind
     }
-    return socket_error("cannot receive");
+    if(code != WSAEMSGSIZE) {
+      return socket_error("cannot receive");
+    }
+    length = static_cast<int>(buffer.size()); // the start of a longer datagram
   }
   return Datagram{
       .data = std::string(buffer.data(), static_cast<std::size_t>(length)), .address = ntohl(from.sin_addr.s_addr), .port = ntohs(from.sin_port)};
