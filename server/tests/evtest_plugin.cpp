@@ -13,6 +13,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -395,6 +396,49 @@ private:
   std::uint64_t sequence = 1;
 };
 
+/** A generator that has whole MHz only. */
+class CoarseGenerator final : public Device {
+public:
+  [[nodiscard]] Schema schema() override {
+    Schema schema;
+    schema.device_label = "Event test generator";
+    for(auto const &[id, type, unit] : {std::tuple{"generator.frequency", Type::real, "Hz"}, std::tuple{"generator.level", Type::real, "dBm"},
+                                        std::tuple{"generator.output", Type::boolean, ""}}) {
+      Parameter parameter;
+      parameter.id = parameter.label = parameter.tag = id;
+      parameter.type = type;
+      parameter.unit = unit;
+      parameter.access = Access::read_write;
+      schema.parameters.push_back(std::move(parameter));
+    }
+    return schema;
+  }
+
+  Result<Values> read([[maybe_unused]] std::span<Id const> ids, [[maybe_unused]] Progress &progress) override { return values; }
+
+  Result<WriteReport> write(Values const &changes, [[maybe_unused]] Progress &progress) override {
+    WriteReport report;
+    for(auto const &[id, value] : changes) {
+      auto &held = std::ranges::find(values, id, &std::pair<Id, Value>::first)->second;
+      held = id == "generator.frequency" ? Value{std::round(std::get<double>(value) / 1e6) * 1e6} : value;
+      report.results.push_back(WriteResult{.id = id, .outcome = held == value ? Outcome::applied : Outcome::coerced, .value = held, .message = ""});
+      report.changed.emplace_back(id, held);
+    }
+    report.settings_sequence = ++sequence;
+    return report;
+  }
+
+  Result<Values> run([[maybe_unused]] Id const &action, [[maybe_unused]] Values const &arguments, [[maybe_unused]] Progress &progress) override {
+    return Values{};
+  }
+
+  Result<void> acquire([[maybe_unused]] Sink &sink) override { return {}; }
+
+private:
+  Values values{{"generator.frequency", Value{1e8}}, {"generator.level", Value{-30.0}}, {"generator.output", Value{false}}};
+  std::uint64_t sequence = 1;
+};
+
 Result<bool> option_flag(std::string const &key, std::string_view value) {
   if(value == "0") {
     return false;
@@ -466,6 +510,9 @@ public:
     if(logging) {
       host.log(Level::trace, "the traffic stays in the server log");
       host.log(Level::warning, "the device warns while it opens");
+    }
+    if(parsed->locator == "generator") {
+      return std::make_unique<CoarseGenerator>();
     }
     if(parsed->locator.starts_with("search")) { // search, search-gain, search-empty, search-gain-empty
       return std::make_unique<SearchDevice>(SearchDevice::Options{.attenuator = !parsed->locator.contains("gain"),

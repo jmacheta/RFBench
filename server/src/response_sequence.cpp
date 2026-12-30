@@ -56,6 +56,9 @@ std::expected<ResponseRequest, std::string> parse_response_request(nlohmann::jso
   out.start = number("start", std::nullopt);
   out.stop = number("stop", std::nullopt);
   out.fixed = number(out.levels ? "frequency_hz" : "level_dbm", std::nullopt);
+  if(out.levels && problem.empty() && !(out.fixed > 0)) {
+    return std::unexpected("frequency_hz is not above 0");
+  }
   double const points = number("points", default_points);
   double const settle = number("settle_ms", default_settle_ms);
   if(!problem.empty()) {
@@ -189,10 +192,11 @@ private:
     if(!level) {
       return std::unexpected(level.error());
     }
+    double const asked = request.levels ? request.fixed : step;
+    if(!(std::abs(*freq_hz - asked) <= asked * frequency_tolerance)) {
+      return failed(Code::device_error, std::format("the generator set {:g} Hz instead of {:g} Hz", *freq_hz, asked));
+    }
     if(!request.levels) {
-      if(std::abs(*freq_hz - step) > step * frequency_tolerance) {
-        return failed(Code::device_error, std::format("the generator set {:g} Hz instead of {:g} Hz", *freq_hz, step));
-      }
       if(auto const done = tone.tune(*freq_hz); !done) {
         return done;
       }

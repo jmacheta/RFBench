@@ -47,7 +47,8 @@ protected:
 
   void start() {
     manager.reset();
-    manager = std::make_unique<DeviceManager>(std::vector<std::filesystem::path>{RFBENCH_UT_SERVER_PLUGINS}, std::vector<std::string>{});
+    manager = std::make_unique<DeviceManager>(std::vector<std::filesystem::path>{RFBENCH_UT_SERVER_PLUGINS, RFBENCH_UT_EVTEST},
+                                               std::vector<std::string>{});
     client = hello();
   }
 
@@ -388,6 +389,38 @@ TEST_F(LevelTest, AResponseOverTheLevelFindsWhereTheReceiverCompresses) {
   ASSERT_TRUE(result["compression"].is_object()) << result.dump();
   EXPECT_NEAR(result["compression"]["out"].get<double>(), 0, 1.5); // it clips at full scale
   EXPECT_TRUE(std::ranges::contains(result["points"].back()["flags"], json("overload")));
+}
+
+TEST_F(LevelTest, AResponseOverTheLevelNeedsAFrequencyAboveZero) {
+  bench();
+  json const answer = call("response.run", {{"device", sdr},
+                                            {"generator", generator},
+                                            {"settle_ms", 0},
+                                            {"sweep", "level"},
+                                            {"frequency_hz", 0},
+                                            {"start", -40},
+                                            {"stop", -10},
+                                            {"points", 2}});
+  EXPECT_EQ(code_of(answer), "bad_request") << answer.dump();
+  if(answer.contains("result")) {
+    done(answer["result"].value("operation", std::string{}));
+  }
+}
+
+TEST_F(LevelTest, AResponseOverTheLevelRefusesAGeneratorThatSetsAnotherFrequency) {
+  bench();
+  std::string const coarse = open("evtest:generator");
+  json const end = done(ok("response.run", {{"device", sdr},
+                                            {"generator", coarse},
+                                            {"settle_ms", 0},
+                                            {"sweep", "level"},
+                                            {"frequency_hz", 100.3e6},
+                                            {"start", -40},
+                                            {"stop", -10},
+                                            {"points", 2}})
+                            .value("operation", std::string{}));
+  ASSERT_TRUE(end.contains("error")) << end.dump();
+  EXPECT_EQ(end["error"]["code"], "device_error") << end.dump();
 }
 
 TEST_F(LevelTest, AResponseReadsASweptReceiverAndRefusesWhatIsNone) {

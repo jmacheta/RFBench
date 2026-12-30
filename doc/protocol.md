@@ -276,7 +276,7 @@ The input gets at most -20 dBm. `record.start` writes the active calibration int
 `response.run` steps a `generator` and reads `device`: `sweep` `"frequency"` (default) or `"level"`, `start` to `stop` in
 `points` (2 to 1001), `log` for a log grid. Each `operation.progress` carries `point`: `{"x", "in", "out", "flags"}`
 (`overload`, `weak`). The result has `points`, `floor`, `unit` and `compression` (the 1 dB point). The output is off at the
-end and both devices get their settings back.
+end and both devices get their settings back. A generator that does not set a frequency as asked ends it.
 
 ## Measurement runs
 
