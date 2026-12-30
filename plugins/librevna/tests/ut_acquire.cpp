@@ -234,6 +234,30 @@ TEST(LibreVna, ASweepIsNotedUntilTheDeviceConfirmsThatItStopped) {
   }
 }
 
+TEST(LibreVna, ALostPointLeavesTheAxisWhole) {
+  for(char const *spacing : {"linear", "log"}) {
+    Session session;
+    ASSERT_TRUE(session.open()) << session.error.message;
+    write_ok(session,
+             {{"sweep.start", 100e6}, {"sweep.stop", 200e6}, {"sweep.spacing", text(spacing)}, {"sweep.points", std::int64_t{11}}, {"if_bandwidth", 10e3}},
+             "the sweep");
+    session.fake->skip_point_at = 5;
+    session.sink.request_after_frames(1, StopReason::pause);
+    ASSERT_TRUE(session.device->acquire(session.sink).has_value());
+    auto const axis = session.sink.received_frames().front().x;
+    if(std::string_view{spacing} == "linear") {
+      auto const *const grid = std::get_if<Grid>(&axis.points);
+      ASSERT_NE(grid, nullptr) << spacing;
+      EXPECT_EQ(grid->count, 11U);
+    } else {
+      auto const &points = std::get<std::vector<double>>(axis.points);
+      ASSERT_EQ(points.size(), 11U);
+      EXPECT_TRUE(std::ranges::all_of(points, [](double point) { return std::isfinite(point); }));
+      EXPECT_TRUE(std::ranges::is_sorted(points));
+    }
+  }
+}
+
 TEST(LibreVna, ALibreVnaGeneratorModeDeliversNoFrames) {
   Session session;
   ASSERT_TRUE(session.open()) << session.error.message;

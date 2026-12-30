@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <limits>
 #include <ranges>
 #include <string>
@@ -70,6 +71,29 @@ std::optional<std::size_t> take_point(Cycle &cycle, std::uint16_t point_num, dou
     cycle.next_point = 0;
   }
   return index;
+}
+
+// The coordinate of a point that never came: on the line through the nearest two that did.
+void bridge_gaps(std::vector<double> &values) {
+  std::vector<std::size_t> known;
+  for(std::size_t index = 0; index < values.size(); ++index) {
+    if(std::isfinite(values[index])) {
+      known.push_back(index);
+    }
+  }
+  if(known.size() < 2) {
+    return;
+  }
+  std::size_t next = 1;
+  for(std::size_t index = 0; index < values.size(); ++index) {
+    while(next + 1 < known.size() && known[next] < index) {
+      ++next;
+    }
+    if(!std::isfinite(values[index])) {
+      double const at = (static_cast<double>(index) - static_cast<double>(known[next - 1])) / static_cast<double>(known[next] - known[next - 1]);
+      values[index] = std::lerp(values[known[next - 1]], values[known[next]], at);
+    }
+  }
 }
 
 } // namespace
@@ -285,13 +309,15 @@ Result<void> LibreVnaDevice::read_pass(device::Sink &sink) {
 
 Axis LibreVnaDevice::frame_axis(Cycle const &cycle, bool partial) const {
   auto const size = static_cast<std::size_t>(cycle.points);
-  if(partial && whole_axis.has_value()) {
+  // A lost point has no coordinate either: take what is known from before or from the settings.
+  bool const incomplete = partial || cycle.lost;
+  if(incomplete && whole_axis.has_value()) {
     return *whole_axis;
   }
-  if(partial && cycle.settings.sweeps(SweepType::segments)) {
+  if(incomplete && cycle.settings.sweeps(SweepType::segments)) {
     return frequency_axis(segment_frequencies(cycle.settings.segments));
   }
-  if(partial) {
+  if(partial || (incomplete && !cycle.zero_span && cycle.settings.sweeps(SweepType::frequency) && !cycle.settings.log_spacing)) {
     // The device interpolates the frequencies of the points still to come linearly.
     return Axis{
         .points =
@@ -300,6 +326,7 @@ Axis LibreVnaDevice::frame_axis(Cycle const &cycle, bool partial) const {
   }
   auto const whole = [size](std::vector<double> values) {
     values.resize(size, nan());
+    bridge_gaps(values);
     return values;
   };
   if(cycle.zero_span) {
@@ -376,7 +403,7 @@ Frame LibreVnaDevice::build_frame(Cycle const &cycle, WallTime finished, bool pa
   frame.complete = !partial && !cycle.lost;
   if(partial) {
     frame.swept = static_cast<std::uint32_t>(swept);
-  } else {
+  } else if(!cycle.lost) {
     whole_axis = frame.x;
   }
   frame.gap = false;
