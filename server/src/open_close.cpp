@@ -427,21 +427,17 @@ void DeviceManager::Impl::push_closed(DeviceEntry const &entry, std::optional<de
 
 // The device closed itself: everyone who asked to open is answered with the error, and a worker closes the runner.
 void DeviceManager::Impl::on_closed(DeviceEntry &entry, std::optional<device::Error> reason) {
-  std::shared_ptr<DeviceEntry> held;
-  {
-    device::Lock const lock{mutex};
-    // Held before a reopen can take the id over: it keeps the entry alive through this call, and its runner gets closed.
-    if(auto const found = devices.find(entry.id); found != devices.end() && found->second.get() == &entry) {
-      held = found->second;
-    }
-    entry.dead = true; // before the monitor ends, so that none starts after it
-  }
   end_monitor(entry, reason.has_value());
   std::vector<Caller> waiters;
+  std::shared_ptr<DeviceEntry> held; // keeps the entry alive once a reopen has taken its id
   std::string closed;
   bool closing = false; // device.close is closing it, and finish_close takes it out
   {
     device::Lock const lock{mutex};
+    if(auto const found = devices.find(entry.id); found != devices.end() && found->second.get() == &entry) {
+      held = found->second;
+    }
+    entry.dead = true; // with device.closed in one step: a reopen under the same id is told after it
     if(entry.recording) {
       entry.recorder->stop("the device closed");
     }
@@ -456,6 +452,7 @@ void DeviceManager::Impl::on_closed(DeviceEntry &entry, std::optional<device::Er
       waiters.swap(entry.opening);
     }
   }
+  end_monitor(entry, reason.has_value()); // one that was started since the first call
   if(!closed.empty()) {
     logging::server_log(device::Level::warning, closed);
   }
