@@ -214,7 +214,10 @@ describe("the profile", () => {
   });
 
   it("reads its own export and says why a file is none", () => {
-    expect(parseProfile(profileText(profile))).toEqual(profile);
+    expect(parseProfile(profileText(customCopy(profile)))).toEqual(customCopy(profile));
+    // A file is nobody's standard: its limits may have been changed.
+    const claimed = { ...profile, id: "en_x", standard: "EN X", version: "1", test: "Spurious" };
+    expect(parseProfile(profileText(claimed))).toEqual(customCopy(profile));
     expect(parseProfile("{")).toBe("the file is not JSON");
     expect(parseProfile('{"steps":[]}')).toBe("the file is not a profile: it needs inputs, limits and steps");
     expect(parseProfile('{"inputs":[],"limits":[],"steps":[null]}')).toMatch(/not a profile/);

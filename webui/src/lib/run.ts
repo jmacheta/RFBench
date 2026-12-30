@@ -535,7 +535,7 @@ export const customCopy = (profile: Profile): Profile => ({ ...profile, id: "", 
 
 export const profileText = (profile: Profile): string => `${JSON.stringify(profile, null, 2)}\n`;
 
-/** The server checks the rest; a string is why it is no profile. */
+/** A file is never a standard's. The server checks the rest; a string is why it is no profile. */
 export function parseProfile(text: string): Profile | string {
   let parsed: Partial<Profile>;
   try {
@@ -547,5 +547,5 @@ export function parseProfile(text: string): Profile | string {
   if (!lists.every((list) => Array.isArray(list) && list.every((entry) => typeof entry === "object" && entry !== null))) {
     return "the file is not a profile: it needs inputs, limits and steps";
   }
-  return { id: "", standard: "", version: "", test: "Custom", ...parsed } as Profile;
+  return customCopy(parsed as Profile);
 }

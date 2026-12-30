@@ -142,7 +142,7 @@ the standard allow it; that result replaces the first one.
 ### Your own limits as JSON
 
 *Custom* starts an empty profile; *Copy to Custom* makes a copy of a standard that you can edit. *Import* and *Export* move
-it as JSON:
+it as JSON. An imported profile is always *Custom*, also one saved from a standard:
 
 ```json
 {"standard": "", "version": "", "test": "Custom",
