@@ -61,7 +61,15 @@ if (RFBENCH_TESTS)
     tests/ut_iq_view.cpp
     tests/ut_level.cpp
     tests/ut_levels.cpp
-    tests/ut_measure.cpp
+    tests/ut_burst.cpp
+    tests/ut_limits.cpp
+    tests/ut_markers.cpp
+    tests/ut_phase_noise.cpp
+    tests/ut_spectrum_measurements.cpp
+    tests/ut_time_domain.cpp
+    tests/ut_traces.cpp
+    tests/ut_transducers.cpp
+    tests/ut_vna.cpp
     tests/ut_measurements.cpp
     tests/ut_monitor.cpp
     tests/ut_run.cpp
