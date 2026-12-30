@@ -187,7 +187,7 @@ public:
 
   /**
    * Replaces the settings; a change of a trace's mode, source or count restarts that trace's average or hold, a switch
-   * to `view` freezes its last result. A marker that does not track keeps its place when the new settings hold it
+   * to `view` freezes its last result, shown on its own axis only. A marker that does not track keeps its place when the new settings hold it
    * unchanged.
    *
    * @param settings checked settings
@@ -266,6 +266,7 @@ private:
     std::vector<std::complex<double>> held_complex{};
     std::shared_ptr<device::Channel const> last_delivered{}; // the last delivered channel, for a switch to view
     std::shared_ptr<device::Channel const> frozen{};         // the view trace's frozen result
+    device::Axis shown_x{};                                  // of last_delivered and frozen
     std::uint64_t frozen_count = 0;
     std::uint64_t frozen_sweeps = 0;
   };

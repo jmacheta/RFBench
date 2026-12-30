@@ -443,8 +443,10 @@ void Processor::configure(Settings settings) {
     TraceState &state = history.states[static_cast<std::size_t>(index)];
     if(spec.mode == TraceMode::view && old.mode != TraceMode::view) {
       // The switch to view freezes the last result instead of restarting it.
-      state = TraceState{
-          .frozen = state.last_delivered, .frozen_count = state.count > 0 ? state.count : 1, .frozen_sweeps = state.sweeps > 0 ? state.sweeps : 1};
+      state = TraceState{.frozen = state.last_delivered,
+                         .shown_x = state.shown_x,
+                         .frozen_count = state.count > 0 ? state.count : 1,
+                         .frozen_sweeps = state.sweeps > 0 ? state.sweeps : 1};
     } else if(old.mode != spec.mode || old.source != spec.source || old.count != spec.count) {
       state = TraceState{};
     }
@@ -570,6 +572,7 @@ void Processor::run_trace(TraceSpec const &spec, TraceState &state, device::Fram
       state.frozen = std::make_shared<device::Channel const>(std::move(channel));
       state.frozen_count = 1;
       state.frozen_sweeps = 1;
+      state.shown_x = frame.x;
     }
     channel = *state.frozen;
     entry.count = state.frozen_count;
@@ -635,8 +638,8 @@ bool Processor::deliver_traces(Result &result, Positions &positions, device::Val
       bool const last_use = --uses[*source] == 0;
       device::Channel channel = last_use ? std::move(channels[*source]) : channels[*source];
       run_trace(spec, history.states[static_cast<std::size_t>(index)], *frame, channel, provenance, entry);
-      if(spec.mode == TraceMode::view && data_points(channel) != axis_points(frame->x)) {
-        // A frozen result of another point count cannot ride this frame, whose channels each hold x.count values.
+      if(spec.mode == TraceMode::view && history.states[static_cast<std::size_t>(index)].shown_x != frame->x) {
+        // A frozen result belongs to its own axis; it comes back with it.
         continue;
       }
       delivered.push_back(std::move(channel));
@@ -653,6 +656,7 @@ bool Processor::deliver_traces(Result &result, Positions &positions, device::Val
   for(auto const &[state, position] : std::views::zip(history.states, positions)) {
     if(position.has_value()) {
       state.last_delivered = {result.frame, &result.frame->channels[*position]};
+      state.shown_x = result.frame->x;
     }
   }
   return processing;

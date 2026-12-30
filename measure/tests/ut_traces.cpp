@@ -777,6 +777,22 @@ TEST(Measure, AViewTraceOnAnotherPointCountDeliversNothingAndKeepsTheFreeze) {
   EXPECT_NEAR(std::get<std::vector<float>>(back->frame->channels[0].data)[0], -12.596, 1e-3); // the freeze kept
 }
 
+TEST(Measure, AViewTraceOnAnotherAxisDeliversNothingUntilTheAxisIsBack) {
+  for(bool const from_the_start : {false, true}) {
+    Processor processor{mode(from_the_start ? TraceMode::view : TraceMode::average)};
+    std::ignore = processor.process(frame({-10, -10}, "dBm", 1, 100e6, 200e6), schema(), 1);
+    processor.configure(mode(TraceMode::view));
+    auto const retuned = processor.process(frame({-30, -40}, "dBm", 2, 400e6, 500e6), schema(), 1);
+    ASSERT_TRUE(retuned.has_value());
+    EXPECT_TRUE(retuned->traces.empty()) << from_the_start; // 150 MHz must not show at 450 MHz
+    EXPECT_NEAR(values_of(*retuned)[0], -30.0, 1e-6);
+    auto const back = processor.process(frame({-50, -50}, "dBm", 3, 100e6, 200e6), schema(), 1);
+    ASSERT_TRUE(back.has_value());
+    ASSERT_EQ(back->traces.size(), 1U);
+    EXPECT_NEAR(values_of(*back)[0], -10.0, 1e-6);
+  }
+}
+
 TEST(Measure, ANoiseMarkerUsesTheChannelItsOwnDetectorParameter) {
   // `trace[2]` carries its own `detector` parameter; the stream's stays trace[1]'s.
   device::Schema schema;
