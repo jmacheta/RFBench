@@ -105,7 +105,7 @@ Values EsrDevice::values() const {
   Values all = {{"mode", mode},         {"info.model", identity.model}, {"info.serial", identity.serial}, {"info.firmware", identity.firmware},
                 {"options", installed}, {"continuous", continuous}};
   for(auto const &setting : tables.at(mode)) {
-    if(setting.answers == true && in_force(setting)) {
+    if(setting.answers == true && in_force(setting) && held.contains(setting.id)) { // none held after a mode half read
       Value value = held.at(setting.id);
       if(setting.from_bottom) {
         value = as_number(value).value_or(0) + grid_height(setting);
@@ -205,9 +205,15 @@ Result<void> EsrDevice::refresh() {
       .and_then([this]() -> Result<void> { return receiving() && std::exchange(lists_due, false) ? read_lists() : Result<void>{}; });
 }
 
-/** The known ones in one line; one never asked before alone, because a refused query leaves no reply. */
+/** Once more when the instrument no longer answers one of the line. */
 Result<void> EsrDevice::read_settings(bool conditional) {
-  std::vector<Setting const *> asked;
+  auto const done = read_line(conditional);
+  return done.has_value() || done.error().code != Code::device_error ? done : read_line(conditional);
+}
+
+/** The known ones in one line; one never asked before alone, because a refused query leaves no reply. */
+Result<void> EsrDevice::read_line(bool conditional) {
+  std::vector<Setting *> asked;
   std::string line;
   for(auto &setting : tables.at(mode)) {
     if(setting.when.has_value() != conditional || setting.answers == false || !in_force(setting)) {
@@ -230,12 +236,21 @@ Result<void> EsrDevice::read_settings(bool conditional) {
   if(asked.empty()) {
     return {};
   }
+  auto const forget = [&asked] { // each is asked alone next time, which finds the refused one
+    for(Setting *const setting : asked) {
+      setting->answers.reset();
+    }
+  };
   auto const reply = ask(line);
   if(!reply.has_value()) {
+    if(reply.error().code == Code::device_error) {
+      forget();
+    }
     return std::unexpected(reply.error());
   }
   auto const parts = split(*reply, ';');
   if(parts.size() != asked.size()) {
+    forget();
     if(auto const refused = scpi.check_errors(); !refused.has_value()) { // left in the queue it would fail the next command
       return std::unexpected(to_device_error(refused.error()));
     }

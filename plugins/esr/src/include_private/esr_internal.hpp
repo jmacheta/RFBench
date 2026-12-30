@@ -130,6 +130,7 @@ private:
   device::Result<void> refresh();
   device::Result<void> reread();
   device::Result<void> read_settings(bool conditional);
+  device::Result<void> read_line(bool conditional);
   device::Result<void> read_levels();
   device::Result<void> probe_range_columns();
   device::Result<device::ScanRange> read_range(int number);

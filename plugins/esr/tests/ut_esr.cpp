@@ -329,8 +329,8 @@ TEST_F(Esr, ANumberIsClampedToItsRange) {
 TEST_F(Esr, AQueryThatStopsAnsweringDoesNotFailTheNextCommand) {
   open();
   instrument->lacks = {"INP:COUP"};
-  EXPECT_FALSE(device->read({}, sink).has_value());
-  instrument->lacks.clear();
+  EXPECT_TRUE(device->read({}, sink).has_value());
+  EXPECT_EQ(find_parameter(device->schema().parameters, "input.coupling"), nullptr);
   EXPECT_EQ(write("receiver.time", 0.01).outcome, Outcome::applied);
 }
 
@@ -576,6 +576,16 @@ TEST_F(Esr, AnotherLevelUnitReadsThePeakListAgain) {
   auto const before = instrument->count_of("FORM ASC;:TRAC? PLIST1");
   write("unit.power", "dBm"s);
   EXPECT_EQ(instrument->count_of("FORM ASC;:TRAC? PLIST1"), before + 1);
+}
+
+TEST_F(Esr, AModeHalfReadFailsTheCallAndNoMore) {
+  open();
+  instrument->mode = "SAN";
+  ASSERT_TRUE(device->read({}, sink).has_value());
+  instrument->mode = "REC";
+  instrument->receiver["FREQ:CENT"] = "much";
+  EXPECT_FALSE(device->read({}, sink).has_value());
+  EXPECT_NO_THROW(write("continuous", false));
 }
 
 } // namespace

@@ -83,10 +83,10 @@ Result<void> EsrDevice::acquire(Sink &sink) {
 
 Result<void> EsrDevice::idle_step(Sink &sink) {
   if(look_due || std::chrono::steady_clock::now() - last_look >= options.status_interval) {
-    look_due = false;
     if(auto const looked = look_for_changes(sink); !looked.has_value()) {
       return looked;
     }
+    look_due = false;
   }
   if(continuous || armed) {
     return start_measurement();
