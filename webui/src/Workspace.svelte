@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { altKey } from "./lib/keys";
   import { onDestroy, onMount, setContext, tick, untrack } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
   import type { Attachment } from "svelte/attachments";
@@ -54,6 +55,9 @@
     type Tile as TileNode,
     type Workspace,
     type Zone,
+    closeTab,
+    dropBlankTabs,
+    withRoot,
   } from "./lib/layout";
   import { deviceLink, idOf, openDevicesOf, type ListedDevice, type OpenDevice } from "./lib/devices";
   import type { SchemaJson } from "./lib/panel";
@@ -185,7 +189,12 @@
   }
 
   function setRoot(root: LayoutNode): void {
-    commit({ ...workspace, tabs: workspace.tabs.map((entry, index) => (index === workspace.active ? { ...entry, root } : entry)) });
+    commit(withRoot(workspace, root));
+  }
+
+  function leaveFocus(): void {
+    focusId = null;
+    maximizedId = null;
   }
 
   function startTree(device: string, schema: SchemaJson): LayoutNode {
@@ -227,10 +236,9 @@
 
   /** For a device with nothing to plot. */
   function showCard(address: string): void {
-    const blank = (entry: Layout): boolean => tilesOf(entry.root).every((tile) => tile.device === address && tile.stream === "");
-    const tabs = workspace.tabs.filter((entry) => !blank(entry));
-    if (tabs.length < workspace.tabs.length) {
-      commit({ ...workspace, tabs, active: Math.max(0, Math.min(workspace.active, tabs.length - 1)) });
+    const next = dropBlankTabs(workspace, address);
+    if (next !== workspace) {
+      commit(next);
     }
     setPrefs({ open: true, folds: { ...prefs.folds, [address]: false } });
   }
@@ -247,7 +255,10 @@
   }
 
   onMount(() => {
-    void listDevices();
+    // an open rail asks by itself, above
+    if (!prefs.open) {
+      void listDevices();
+    }
     return client.on("device.closed", ({ device, reason }) => {
       const lost = devices.find((entry) => entry.id === device);
       if (lost !== undefined) {
@@ -257,7 +268,7 @@
     });
   });
 
-  const titleOf = (index: number): string => tabTitles(workspace, devices)[index];
+  const titles = $derived(tabTitles(workspace, devices));
 
   /** The list may give another address: one device can be reachable at two. */
   async function openTileDevice(tileId: string): Promise<void> {
@@ -357,8 +368,7 @@
     if (next.root === before.root) {
       return false;
     }
-    focusId = null;
-    maximizedId = null;
+    leaveFocus();
     return true;
   }
 
@@ -437,10 +447,6 @@
     }
   }
 
-  function withRoot(root: LayoutNode): Workspace {
-    return tab === undefined || root === tab.root ? workspace : { ...workspace, tabs: workspace.tabs.map((entry, index) => (index === workspace.active ? { ...entry, root } : entry)) };
-  }
-
   const sideways = (root: LayoutNode, id: string, side: Side): LayoutNode => moveTile(root, id, neighbourOf(root, id, side), side);
 
   const directions: [Side, string][] = [
@@ -457,13 +463,13 @@
     const root = tab.root;
     const items: MenuItem[] = directions.map(([side, name]) => {
       const next = sideways(root, id, side);
-      return { label: `Move ${name}`, reason: next === root ? "it is already there" : undefined, run: () => void moved(id, withRoot(next)) };
+      return { label: `Move ${name}`, reason: next === root ? "it is already there" : undefined, run: () => void moved(id, withRoot(workspace, next)) };
     });
     placesOf(root).forEach((place, at) => {
       const members = place.t === "tile" ? [place] : place.tiles;
       if (!members.some((tile) => tile.id === id)) {
         const other = shownOf(place);
-        items.push({ label: `Group with tile ${at + 1}: ${tileTitle(other)}`, run: () => void moved(id, withRoot(moveTile(root, id, other.id, "middle"))) });
+        items.push({ label: `Group with tile ${at + 1}: ${tileTitle(other)}`, run: () => void moved(id, withRoot(workspace, moveTile(root, id, other.id, "middle"))) });
       } else if (place.t === "group") {
         const own = place.tiles.findIndex((tile) => tile.id === id);
         for (const [step, name] of [[-1, "left"], [1, "right"]] as const) {
@@ -474,7 +480,7 @@
     });
     workspace.tabs.forEach((_, at) => {
       if (at !== workspace.active) {
-        items.push({ label: `Move to tab ${at + 1}: ${titleOf(at)}`, run: () => void moved(id, moveToTab(workspace, id, at)) });
+        items.push({ label: `Move to tab ${at + 1}: ${titles[at]}`, run: () => void moved(id, moveToTab(workspace, id, at)) });
       }
     });
     return items;
@@ -510,7 +516,7 @@
       const own = others.length < strip.querySelectorAll("[data-tab]").length;
       const next = reorderTile(own ? root : moveTile(root, id, member, "middle"), id, at);
       const edge = at < others.length ? others[at].getBoundingClientRect().left : (others.at(-1)?.getBoundingClientRect().right ?? strip.getBoundingClientRect().left);
-      return drop(withRoot(next), new DOMRect(edge - 2, strip.getBoundingClientRect().top, 4, strip.offsetHeight));
+      return drop(withRoot(workspace, next), new DOMRect(edge - 2, strip.getBoundingClientRect().top, 4, strip.offsetHeight));
     }
     const box = place.getBoundingClientRect();
     const zone: Zone = zoneAt((x - box.left) / box.width, (y - box.top) / box.height);
@@ -520,7 +526,7 @@
       zone === "left" || zone === "right" ? box.width / 2 : box.width,
       zone === "top" || zone === "bottom" ? box.height / 2 : box.height,
     );
-    return drop(withRoot(moveTile(root, id, target, zone)), area);
+    return drop(withRoot(workspace, moveTile(root, id, target, zone)), area);
   }
 
   let preview = $state<DOMRect | null>(null);
@@ -597,8 +603,7 @@
       return;
     }
     setRoot(applyPreset(id, barAddress, offersOf(focusSchema)));
-    focusId = null;
-    maximizedId = null;
+    leaveFocus();
   }
 
   function saveDefault(): void {
@@ -611,33 +616,28 @@
   function reset(): void {
     if (tab !== undefined && focusSchema !== null && barAddress !== null) {
       setRoot(startTree(barAddress, focusSchema));
-      focusId = null;
-      maximizedId = null;
+      leaveFocus();
     }
   }
 
   function newTab(): void {
     if (focusSchema !== null && barAddress !== null) {
       commit(addTab(workspace, startTree(barAddress, focusSchema)));
-      focusId = null;
-      maximizedId = null;
+      leaveFocus();
     }
   }
 
   function selectTab(index: number): void {
     commit({ ...workspace, active: index });
-    focusId = null;
-    maximizedId = null;
+    leaveFocus();
   }
 
-  function closeTab(index: number): void {
-    if (workspace.tabs.length < 2) {
-      return;
+  function removeTab(index: number): void {
+    const next = closeTab(workspace, index);
+    if (next !== workspace) {
+      commit(next);
+      leaveFocus();
     }
-    const tabs = workspace.tabs.filter((_, at) => at !== index);
-    commit({ ...workspace, tabs, active: Math.min(index <= workspace.active ? Math.max(0, workspace.active - 1) : workspace.active, tabs.length - 1) });
-    focusId = null;
-    maximizedId = null;
   }
 
   // Read only for an export.
@@ -647,7 +647,7 @@
   let exportDialog = $state<ReturnType<typeof ExportDialog> | undefined>(undefined);
   let grid = $state<HTMLDivElement | null>(null);
   let maximizedBefore: string | null = null;
-  const exportTabs = $derived(workspace.tabs.map((entry, index) => ({ title: titleOf(index), tiles: tilesOf(entry.root).map((tile) => ({ id: tile.id, title: tileTitle(tile) })) })));
+  const exportTabs = $derived(workspace.tabs.map((entry, index) => ({ title: titles[index], tiles: tilesOf(entry.root).map((tile) => ({ id: tile.id, title: tileTitle(tile) })) })));
   const unseen = $derived(everyTile.filter((tile) => !workspace.tabs.some((entry) => placesOf(entry.root).some((place) => shownOf(place).id === tile.id))));
 
   async function openExport(only?: string): Promise<void> {
@@ -678,8 +678,7 @@
         return;
       }
       commit(imported);
-      focusId = null;
-      maximizedId = null;
+      leaveFocus();
       notice = `Imported ${imported.tabs.length} tab${imported.tabs.length === 1 ? "" : "s"}.`;
     } catch (reason) {
       notice = errorMessage(reason);
@@ -690,14 +689,14 @@
     if (!event.altKey) {
       return;
     }
-    const key = event.key.toLowerCase();
+    const key = altKey(event);
     const side = ({ ArrowLeft: "left", ArrowRight: "right", ArrowUp: "top", ArrowDown: "bottom" } as const)[event.key as "ArrowLeft"];
     if (event.shiftKey && side !== undefined) {
       // Before the focused plot, which takes the arrows for its markers.
       event.preventDefault();
       event.stopPropagation();
       if (movable && tab !== undefined && focused !== undefined) {
-        void moved(focused.id, withRoot(sideways(tab.root, focused.id, side)));
+        void moved(focused.id, withRoot(workspace, sideways(tab.root, focused.id, side)));
       }
       return;
     }
@@ -715,10 +714,10 @@
       event.preventDefault();
       return;
     }
-    if (/^[1-9]$/.test(event.key) && placed[Number(event.key) - 1] !== undefined) {
-      focusId = placed[Number(event.key) - 1].id;
+    if (/^[1-9]$/.test(key) && placed[Number(key) - 1] !== undefined) {
+      focusId = placed[Number(key) - 1].id;
       event.preventDefault();
-    } else if (event.key.toLowerCase() === "m" && focused !== undefined) {
+    } else if (key === "m" && focused !== undefined) {
       toggleMaximize(focused.id);
       event.preventDefault();
     }
@@ -735,7 +734,7 @@
 {#if !listed}
   <p>Reading the open devices…</p>
 {:else if routeKey === null || (routeId === null && !entered)}
-  <TabBar titles={tabTitles(workspace, devices)} active={-1} onSelect={(index) => { selectTab(index); entered = true; }}>
+  <TabBar {titles} active={-1} onSelect={(index) => { selectTab(index); entered = true; }}>
     <SettingsMenu {schemeChoice} {onScheme} />
   </TabBar>
   <div class="not-open">
@@ -751,7 +750,7 @@
   </div>
 {:else}
 <div class="device-screen" class:dragging>
-  <TabBar titles={workspace.tabs.map((_, index) => titleOf(index))} active={workspace.active} onSelect={selectTab} onClose={closeTab} onAdd={newTab} canAdd={focusSchema !== null && offersOf(focusSchema).length > 0}>
+  <TabBar {titles} active={workspace.active} onSelect={selectTab} onClose={removeTab} onAdd={newTab} canAdd={focusSchema !== null && offersOf(focusSchema).length > 0}>
     {#if notice !== null}
       <span class="notice" role="status" title={notice}>{notice}</span>
     {/if}

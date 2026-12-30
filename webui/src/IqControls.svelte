@@ -20,7 +20,7 @@
   const channels = $derived(iq?.channels ?? []);
   let error = $state("");
 
-  let frame = $state<DecodedFrame | null>(null);
+  let frame = $state.raw<DecodedFrame | null>(null);
   $effect(() => {
     frame = null;
     const offs = views.map((view) => session.onFrame(`${source}.${view}`, (next) => (frame = next)));

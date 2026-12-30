@@ -110,7 +110,7 @@
 
   const places = $derived([
     ...settings.traces.map((trace) => ({ value: String(trace.id), label: traceName(trace, channels) })),
-    ...measure.memoriesOf(stream).map(({ trace, slot }) => ({ value: `${trace}M${slot}`, label: memoryName(trace, slot, settings.traces, channels, measure.memoriesOf(stream)) })),
+    ...measure.memory.of(stream).map(({ trace, slot }) => ({ value: `${trace}M${slot}`, label: memoryName(trace, slot, settings.traces, channels, measure.memory.of(stream)) })),
   ]);
   const placeOf = (marker: MarkerSetting): string => `${markerTraceNo(marker, channels)}${marker.memory === undefined ? "" : `M${marker.memory}`}`;
 

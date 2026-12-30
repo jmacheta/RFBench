@@ -1,3 +1,4 @@
+import { parseMath, type TraceMath } from "./traces";
 import { applies, type DataKind } from "./data_kind";
 import type { LimitState } from "./plot";
 import { measurementsFor, type Measurement, type MeasurementMethod, type MeasurementSetting } from "./measurement";
@@ -448,4 +449,15 @@ export interface CornerRow {
   extra: string; // the crossings and BW of an N dB down marker or the density of a noise marker, "" for none
   warn: string; // the warnings of a found marker joined with "; ", "" for none
   note: string; // `not found — the warnings`, "" for a found marker
+}
+
+/** No math and no marker on what is gone. */
+export function without({ traces, markers }: StreamSettings, gone: (place: Omit<TraceMath, "op">) => boolean): Pick<StreamSettings, "traces" | "markers"> {
+  return {
+    traces: traces.map((trace) => {
+      const math = parseMath(trace.math);
+      return math !== null && gone(math) ? { ...trace, math: "" } : trace;
+    }),
+    markers: markers.map((marker) => (marker.memory !== undefined && gone({ trace: marker.trace_no ?? 1, slot: marker.memory }) ? { ...marker, memory: undefined } : marker)),
+  };
 }

@@ -41,7 +41,7 @@
   const channels = $derived(iqViewChannels(view, settings));
   const label = $derived(stream.label || stream.id);
   const autoscale = $derived(settings.autoscale === true);
-  let frame = $state<DecodedFrame | null>(null);
+  let frame = $state.raw<DecodedFrame | null>(null);
   const demodulated = $derived(view === "iq_demod" || view === "iq_audio");
   // With the demodulation off no frames come, and the last one would look current.
   const off = $derived(demodulated && (measure.of(streamId).iq_view?.demod ?? "off") === "off");

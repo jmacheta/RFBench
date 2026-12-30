@@ -29,7 +29,7 @@
 
   const unit_name = "dBc/Hz";
   const tileId = getContext<string>("tileId");
-  let frame = $state<DecodedFrame | null>(null);
+  let frame = $state.raw<DecodedFrame | null>(null);
   onMount(() => latestFrames(session, stream.id, (next) => (frame = next)));
 
   const autoscale = $derived(settings.autoscale === true);

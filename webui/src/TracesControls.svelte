@@ -25,7 +25,7 @@
   const current = $derived(streams.find((candidate) => candidate.id === stream));
   const channels = $derived(current?.channels ?? []);
   const hidden = $derived(measure.hidden[stream] ?? []);
-  const memories = $derived(measure.memoriesOf(stream));
+  const memories = $derived(measure.memory.of(stream));
   const off = $derived(offTraceSwitches(schema, channels));
   const missing = $derived(unmeasured(schema, channels));
   let openRows = $state<Record<string, boolean>>({});
@@ -183,7 +183,7 @@
         {@const mode = drawn(own.mode)}
         {@const detector = drawn(own.detector)}
         {@const count = drawn(own.count)}
-        {@const full = measure.freeSlot(stream, trace.id) === 0}
+        {@const full = measure.memory.freeSlot(stream, trace.id) === 0}
         <div class="sbody">
           <div class="pgrid">
             {#if mode !== undefined}
@@ -263,7 +263,7 @@
             <p class="message">{reasons[trace.id]}</p>
           {/if}
           <div class="bar">
-            <button aria-label={`Store ${name} in a memory`} disabled={full} title={full ? "Clear a memory first" : ""} onclick={() => void measure.store(stream, trace.id)}>Store memory</button>
+            <button aria-label={`Store ${name} in a memory`} disabled={full} title={full ? "Clear a memory first" : ""} onclick={() => void measure.memory.store(stream, trace.id)}>Store memory</button>
             <label class="load" class:full title={full ? "Clear a memory first" : ""}>
               <span>Load…</span>
               <input
@@ -274,7 +274,7 @@
                   const file = event.currentTarget.files?.[0];
                   event.currentTarget.value = "";
                   if (file !== undefined) {
-                    void measure.load(stream, trace.id, file);
+                    void measure.memory.load(stream, trace.id, file);
                   }
                 }}
               />
@@ -283,22 +283,22 @@
         </div>
       {/if}
     </div>
-    {#each measure.memoriesOf(stream, trace.id) as memory (memory.slot)}
+    {#each measure.memory.of(stream, trace.id) as memory (memory.slot)}
       {@const own = nameOfMemory(memory)}
       <div class="sect memory" data-memory="T{memory.trace}M{memory.slot}">
         <div class="shead">
           <span class="shexpand">
             <svg class="dash" viewBox="0 0 18 2" aria-hidden="true"><line x1="0" y1="1" x2="18" y2="1" stroke="var(--uplot-trace-{trace.id})" stroke-width="2" stroke-dasharray={memoryDash(memory.slot).join()} /></svg>
             <input class="nm" type="text" aria-label={`Name of ${own}`} value={own} onchange={(event) => {
-              measure.renameMemory(stream, memory, event.currentTarget.value);
-              event.currentTarget.value = memoryName(memory.trace, memory.slot, traces, channels, measure.memoriesOf(stream));
+              measure.memory.rename(stream, memory, event.currentTarget.value);
+              event.currentTarget.value = memoryName(memory.trace, memory.slot, traces, channels, measure.memory.of(stream));
             }} />
             <span class="st">{memoryTime(memory.frame)}</span>
           </span>
           <span class="sp">
-            <button class="quiet" aria-label={`Save ${own}`} onclick={() => void measure.save(stream, memory, own)}>Save</button>
-            <input type="checkbox" class="switch" aria-label={`Show ${own}`} checked={memory.shown} onchange={(event) => measure.patchMemory(stream, memory, { shown: event.currentTarget.checked })} />
-            <button class="trash" aria-label={`Clear ${own}`} title="Clear the memory" onclick={() => void measure.clear(stream, [memory])}></button>
+            <button class="quiet" aria-label={`Save ${own}`} onclick={() => void measure.memory.save(stream, memory, own)}>Save</button>
+            <input type="checkbox" class="switch" aria-label={`Show ${own}`} checked={memory.shown} onchange={(event) => measure.memory.patch(stream, memory, { shown: event.currentTarget.checked })} />
+            <button class="trash" aria-label={`Clear ${own}`} title="Clear the memory" onclick={() => void measure.memory.clear(stream, [memory])}></button>
           </span>
         </div>
       </div>
