@@ -244,6 +244,10 @@
   }
 
   function onKeyDown(event: KeyboardEvent): void {
+    // No marker is drawn on the time axis.
+    if (format === "time") {
+      return;
+    }
     const xs = frameXs();
     if (xs.length === 0) {
       return;
@@ -954,9 +958,9 @@
       data-stream={stream.id}
       data-stale={stale ? "true" : "false"}
       role="application"
-      aria-label={`${view} plot; the arrow keys move the marker`}
+      aria-label={format === "time" ? `${view} plot` : `${view} plot; the arrow keys move the marker`}
       tabindex="0"
-      title={key_help}
+      title={format === "time" ? undefined : key_help}
       onpointerdown={onPointerDown}
       onpointermove={onPointerMove}
       onpointerup={onPointerUp}

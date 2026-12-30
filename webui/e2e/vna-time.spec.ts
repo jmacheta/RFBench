@@ -245,3 +245,17 @@ test("switching dB in the time view builds its axes anew", async ({ page }) => {
     await page.screenshot({ path: `${shots}/time-db-${scheme}.png` });
   }
 });
+
+test("the time view takes no marker keys", async ({ page }) => {
+  await openVna(page);
+  await harmonicGrid(page);
+  const plot = await tileView(page, "vna_time", "s21");
+  await page.keyboard.press("Escape");
+  await expect(plot).toHaveAttribute("aria-label", "vna_time plot");
+  await plot.focus();
+  await page.keyboard.press("n");
+  await tileView(page, "vna_logmag", "s21");
+  await showRail(page);
+  await page.waitForTimeout(500); // a marker would come with the next sweep
+  await expect(tile(page, 1).getByTestId("readout-corner").locator("[data-marker]")).toHaveCount(0);
+});
