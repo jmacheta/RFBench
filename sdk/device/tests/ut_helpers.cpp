@@ -129,6 +129,14 @@ TEST(Helpers, DefaultsAreClampedAndUnknownOnesLeftOut) {
   EXPECT_FALSE(list[5].default_value.has_value()) << "read-only";
 }
 
+TEST(Helpers, AnExpertMarkKeepsTheDefaultAlreadyGiven) {
+  auto list = parameters();
+  set_defaults(list, {{"rbw", Value{900.0}}});
+  mark_advanced(list, std::array{Advanced{.id = "rbw"}});
+  EXPECT_TRUE(list[0].advanced);
+  EXPECT_TRUE(list[0].default_value.has_value());
+}
+
 TEST(Helpers, APresetWritesOutputsFirstAndLeavesWhatAnAutoSwitchSets) {
   Schema schema;
   Parameter automatic = param("rbw.auto", "RBW auto", Type::boolean);

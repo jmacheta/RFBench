@@ -158,7 +158,9 @@ void mark_advanced(std::span<Parameter> parameters, std::span<Advanced const> se
   for(Parameter &parameter : parameters) {
     if(auto const found = std::ranges::find(settings, std::string_view{parameter.id}, &Advanced::id); found != settings.end()) {
       parameter.advanced = true;
-      parameter.default_value = found->default_value;
+      if(found->default_value.has_value()) {
+        parameter.default_value = found->default_value;
+      }
     }
   }
 }
