@@ -57,7 +57,6 @@ void expect_allowed(Fixture const &fixture, std::vector<std::string> const &comm
   }
 }
 
-/** It must be coerced to the nearest limit, or rejected with only allowed commands sent. */
 // A device keeps a smallest span, so a window edge may stop a little short of the end of its range.
 bool within_window_slack(Parameter const &parameter, double read_back, double limit) {
   constexpr double slack = 1e-5; // of the range
@@ -65,6 +64,7 @@ bool within_window_slack(Parameter const &parameter, double read_back, double li
          std::ranges::any_of(parameter.ranges, [&](auto const &range) { return std::abs(read_back - limit) <= slack * (range.max - range.min); });
 }
 
+/** It must be coerced to the nearest limit, or rejected with only allowed commands sent. */
 void check_out_of_range(Session &session, Fixture const &fixture, Parameter const &parameter, Value const &value) {
   auto const before = session.sent();
   auto report = session.write({{parameter.id, value}});
