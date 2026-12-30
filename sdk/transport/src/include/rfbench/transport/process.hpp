@@ -95,6 +95,20 @@ public:
   [[nodiscard]] bool is_running();
 
   /**
+   * Waits for the program to end.
+   *
+   * @param limit how long to wait at most
+   *
+   * @return true once it has ended
+   */
+  [[nodiscard]] bool wait(std::chrono::milliseconds limit);
+
+  /**
+   * @return "exit code N" or "signal N" once is_running() or wait() has seen the end, else ""
+   */
+  [[nodiscard]] std::string const &how_it_ended() const { return ending; }
+
+  /**
    * Asks the program to end (SIGTERM; on Windows CTRL_BREAK_EVENT) and kills it when it has not ended within the grace time; it does nothing once it
    * has ended.
    *
@@ -114,6 +128,7 @@ private:
 
   int pid; // 0 once the program has ended and was reaped
 #endif
+  std::string ending;
 };
 
 struct Spawned {

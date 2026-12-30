@@ -29,7 +29,7 @@ extern "C" int LLVMFuzzerTestOneInput(std::uint8_t const *data, std::size_t size
   int const timeouts = data[0] % 3;
   auto const drops = static_cast<std::uint8_t>(data[0] >> 2U);
   std::string const input(text.data() + 1, size - 1);
-  test_support::FuzzHost host;
+  test_support::QuietHost host;
   test_support::FuzzSink sink{budget};
   auto opened = plugins::fsh::open_fsh(std::make_unique<test_support::FuzzStream>(input, timeouts, drops), host, sink);
   if(!opened.has_value()) {

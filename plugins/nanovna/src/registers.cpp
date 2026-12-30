@@ -1,6 +1,7 @@
 // The register protocol: an opcode, a register address and little-endian data; only reads are answered.
 
 #include "nanovna_internal.hpp"
+#include "rfbench/transport/contract.hpp"
 
 #include "rfbench/device/helpers.hpp"
 
@@ -60,7 +61,7 @@ double top_frequency(std::string_view product, std::uint8_t hardware) {
 
 std::uint8_t byte_at(std::string_view bytes, std::size_t index) { return static_cast<std::uint8_t>(bytes.at(index)); }
 
-std::uint32_t word_at(std::string_view bytes, std::size_t index) {
+std::uint32_t word_at(std::string_view bytes, std::size_t index) RFBENCH_PRE(index + sizeof(std::uint32_t) <= bytes.size()) {
   std::uint32_t word = 0;
   for(unsigned place = 0; place < sizeof word; ++place) {
     word |= std::uint32_t{byte_at(bytes, index + place)} << (byte_bits * place);
@@ -73,7 +74,7 @@ std::complex<double> complex_at(std::string_view bytes, std::size_t index) {
           static_cast<double>(static_cast<std::int32_t>(word_at(bytes, index + sizeof(std::uint32_t))))};
 }
 
-void append(std::string &out, Opcode opcode, Register target, std::uint64_t value, unsigned size) {
+void append(std::string &out, Opcode opcode, Register target, std::uint64_t value, unsigned size) RFBENCH_PRE(size <= sizeof value) {
   out += static_cast<char>(opcode);
   out += static_cast<char>(target);
   for(unsigned place = 0; place < size; ++place) {
@@ -81,7 +82,7 @@ void append(std::string &out, Opcode opcode, Register target, std::uint64_t valu
   }
 }
 
-std::uint64_t step_of(Window const &window) {
+std::uint64_t step_of(Window const &window) RFBENCH_PRE(window.points >= 2 && window.start_hz <= window.stop_hz) {
   return static_cast<std::uint64_t>(std::round((window.stop_hz - window.start_hz) / static_cast<double>(window.points - 1)));
 }
 
@@ -232,6 +233,7 @@ void Registers::restart(Sweep &sweep) {
   sum_s21 = 0;
 }
 void Registers::take(Sweep &sweep, std::string_view record, std::int64_t each) {
+  RFBENCH_ASSERT(record.size() == record_size && each > 0);
   constexpr std::size_t reflected_at = 8;
   constexpr std::size_t through_at = 16;
   constexpr std::size_t index_at = 24;

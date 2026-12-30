@@ -13,6 +13,7 @@
 #include "fake_esr.hpp"
 #include "rfbench/device/helpers.hpp"
 #include "rfbench/plugins/esr/esr_device.hpp"
+#include "rfbench/test_support/quiet_host.hpp"
 
 namespace {
 
@@ -22,12 +23,6 @@ using namespace std::chrono_literals;
 using namespace std::string_literals;
 using rfbench::esr_fake::Instrument;
 using SteadyTime = std::chrono::steady_clock::time_point;
-
-class QuietHost final : public Host {
-public:
-  void log([[maybe_unused]] Level level, [[maybe_unused]] std::string message) override {}
-  [[nodiscard]] std::filesystem::path data_directory() const override { return {}; }
-};
 
 /** Stops an acquire when the test has seen what it waits for, at the latest after 30 s. */
 class TestSink final : public Sink {
@@ -64,7 +59,7 @@ std::vector<float> levels_of(Frame const &frame, std::size_t channel) { return s
 class Esr : public ::testing::Test {
 protected:
   std::shared_ptr<Instrument> instrument = std::make_shared<Instrument>();
-  QuietHost host;
+  rfbench::test_support::QuietHost host{{}};
   TestSink sink;
   std::unique_ptr<Device> device;
 

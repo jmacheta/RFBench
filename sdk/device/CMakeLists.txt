@@ -2,6 +2,7 @@ project(rfbench_device LANGUAGES CXX)
 
 add_library(
   rfbench_device STATIC
+  src/call_watchdog.cpp
   src/clock.cpp
   src/codec_frame.cpp
   src/codec_schema.cpp

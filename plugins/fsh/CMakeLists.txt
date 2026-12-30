@@ -51,11 +51,9 @@ if (RFBENCH_TESTS)
   add_executable(rfbench_hw_fsh tests/hw_fsh.cpp)
   target_link_libraries(rfbench_hw_fsh PRIVATE rfbench_fsh rfbench_test_support GTest::gtest_main)
   gtest_discover_tests(
-    rfbench_hw_fsh
-    TEST_FILTER
+    rfbench_hw_fsh TEST_FILTER
     "-FshHardware.AFshRunsInARunnerForSixtySeconds:FshHardware.AFshSweepsOnceSeesTheNoiseFloor:FshHardware.AFshMeasuresTheThruOfTheTrackingGenerator"
-    PROPERTIES LABELS hardware
-    TIMEOUT 120
+    PROPERTIES LABELS hardware TIMEOUT 120
   )
   # the semicolon must reach the generated file escaped, or the list flattens and swallows TIMEOUT
   gtest_discover_tests(rfbench_hw_fsh TEST_FILTER "FshHardware.AFshRunsInARunnerForSixtySeconds" PROPERTIES LABELS "hardware\;hw_long" TIMEOUT 120)

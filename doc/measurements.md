@@ -38,15 +38,15 @@ A peak counts only if the trace falls by the *peak excursion* (6 dB) on both sid
 | Channel power | power between start and stop, density per Hz | a window partly outside the span has no value |
 | ACLR | main channel, up to 4 adjacent channels, ratios in dBc | |
 | OBW | width holding a percentage of the power (99 %), or width at a number of dB below the peak | |
-| CNR | carrier, noise density, C/N0 | the noise band must not overlap the carrier |
+| CNR | carrier, noise density, C/N0 | the noise band must not overlap the carrier; the carrier window holds its noise too: C/N reads 0.4 dB high at 10 dB, 3 dB at 0 dB |
 | Harmonics | level of harmonics 2 to 10 in dBc, THD | a harmonic in the noise is a bound and left out of THD |
-| TOI | third-order intercept from two tones | tones are the two highest peaks unless given |
+| TOI | third-order intercept from two tones | tones are the two highest peaks unless given; the result is the mean of both sides in dB |
 | Peak table | highest peaks above a threshold | without a threshold, above the noise |
 | Spurious | peaks over the limits of your ranges, worst first | in the Standards section; the carrier is excluded |
 | Emission mask | smallest margin in each segment | in the Standards section; limits in dBm or dBc |
 | Phase noise | dBc/Hz at chosen offsets, curve, RMS jitter | within 3 dB of the noise floor the value is a bound |
 | Noise figure | noise figure of the receiver, or of a device in front | needs dBm; see below |
-| AM depth | modulation depth and frequency | zero span |
+| AM depth | modulation depth and frequency | zero span; an averaged trace flattens a modulation that is not triggered |
 | Burst power | power on and off, rise, fall, width, period, duty cycle | zero span; needs two whole bursts for period; the power is the mean of all points over the threshold |
 | Gate | mean, peak and minimum inside a time gate | zero span |
 | Cable loss | one-way loss from the reflection of an open or short at the far end | S11 or S22 |

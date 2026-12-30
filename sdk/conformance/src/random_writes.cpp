@@ -146,7 +146,7 @@ public:
   }
 
   void acquire() {
-    auto const result = session.acquire(frame_wait, Probe::Arm{});
+    auto const result = session.acquire(frame_wait, device::StopReason::idle);
     EXPECT_TRUE(result.has_value() || result.error().code == device::Code::cancelled) << "acquire failed: " << result.error().message;
     for(auto const &[values, sequence] : session.probe.changes) {
       take(values);

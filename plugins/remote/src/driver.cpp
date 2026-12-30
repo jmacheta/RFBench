@@ -51,8 +51,13 @@ std::vector<transport::Datagram> search(transport::DiscoveryTarget const &target
     if(left <= std::chrono::milliseconds::zero()) {
       break;
     }
-    if(auto datagram = socket->receive(left); datagram.has_value()) {
-      received.push_back(std::move(*datagram));
+    auto datagram = socket->receive(left);
+    if(!datagram.has_value()) {
+      std::cerr << "remote: no discovery of servers: " + datagram.error().message + "\n";
+      break;
+    }
+    if(datagram->has_value()) {
+      received.push_back(std::move(**datagram));
     }
   }
   return received;

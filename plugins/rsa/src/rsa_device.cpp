@@ -65,16 +65,8 @@ RsaDevice::RsaDevice(Api api, std::string serial, Host &host, Clock const &clock
 
 RsaDevice::~RsaDevice() {
   set_phase(Phase::disconnecting);
-  auto const close_sequence = [api = api, running = running, streaming = streaming, dpx_enabled = dpx_enabled] {
-    if(streaming) {
-      api.IQSTREAM_Stop();
-    }
-    if(dpx_enabled) {
-      api.DPX_SetEnable(false);
-    }
-    if(running) {
-      api.DEVICE_Stop();
-    }
+  auto const close_sequence = [api = api, engine = engine] {
+    engine.abandon(api);
     api.DEVICE_Disconnect();
     release_claim();
   };
@@ -250,11 +242,6 @@ Result<std::unique_ptr<Device>> open_rsa(Api api, std::string_view serial, Host 
 std::optional<std::string> claimed_serial() {
   std::scoped_lock const lock{claim().mutex};
   return claim().serial;
-}
-
-bool disconnect_pending() {
-  std::scoped_lock const lock{claim().mutex};
-  return claim().serial.has_value() && claim().phase == Phase::disconnecting;
 }
 
 bool wait_until_released(std::chrono::milliseconds timeout) {

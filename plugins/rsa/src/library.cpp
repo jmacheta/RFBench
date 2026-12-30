@@ -34,7 +34,8 @@ namespace {
 
 // Remembers the first name that is missing.
 struct Resolver {
-  std::function<void *(char const *)> find_symbol;
+  // NOLINTNEXTLINE(cppcoreguidelines-avoid-const-or-ref-data-members): lives only within resolve_api
+  std::function<void *(char const *)> const &find_symbol;
   std::string missing;
 
   template <class Pointer> void resolve(Pointer &slot, char const *name) {
@@ -97,10 +98,9 @@ std::expected<void *, std::string> open_candidate(std::string const &path) {
 
 } // namespace
 
-std::expected<Api, std::string>
-resolve_api(std::function<void *(char const *)> find_symbol) { // NOLINT(performance-unnecessary-value-param): the signature is the public one
+std::expected<Api, std::string> resolve_api(std::function<void *(char const *)> const &find_symbol) {
   Api api;
-  Resolver resolver{.find_symbol = std::move(find_symbol), .missing = {}};
+  Resolver resolver{.find_symbol = find_symbol, .missing = {}};
 #define X(name) resolver.resolve(api.name, #name);
   RFBENCH_RSA_FUNCTIONS(X)
 #undef X

@@ -123,11 +123,7 @@ void WaveformSource::repeat(std::vector<std::complex<float>> samples) {
 }
 
 std::vector<std::complex<float>> comb_samples(Comb const &comb, double amplitude) {
-  RFBENCH_ASSERT(amplitude >= 0 && amplitude <= 1);
   std::vector<std::complex<float>> samples(comb.size);
-  if(comb.size == 0 || comb.last < comb.first || comb.last >= comb.size) {
-    return samples;
-  }
   std::size_t const tones = comb.last - comb.first + 1;
   for(std::size_t tone = 0; tone < tones; ++tone) {
     double const phase = std::numbers::pi * static_cast<double>(tone) * static_cast<double>(tone) / static_cast<double>(tones);
@@ -551,7 +547,7 @@ Result<void> Generator::start(double sample_rate) {
 
 void Generator::load_source() {
   source.set(modulation, rate);
-  source.repeat(tracking ? comb_samples(comb, modulation.amplitude) : std::vector<std::complex<float>>{});
+  source.repeat(tracking && comb.size > 0 ? comb_samples(comb, modulation.amplitude) : std::vector<std::complex<float>>{});
 }
 
 Result<void> Generator::set_tracking(bool wanted) {

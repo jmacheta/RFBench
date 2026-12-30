@@ -32,6 +32,7 @@
 #include "rfbench/server/device_manager.hpp"
 #include "rfbench/server/http_server.hpp"
 #include "rfbench/server/logging.hpp"
+#include "rfbench/transport/announce.hpp"
 #include "rfbench/transport/udp_socket.hpp"
 
 namespace {
@@ -333,7 +334,7 @@ int run_serve(CommandLine const &cmd) {
     char const *const instance = std::getenv("RFBENCH_INSTANCE");                               // NOLINT(concurrency-mt-unsafe)
     if(cmd.announce && target.has_value() && instance != nullptr) {
       announcer = Announcer::start(
-          *target, cmd.bind, {.instance = std::strtoull(instance, nullptr, 10), .port = server.port(), .name = rfbench::transport::host_name()});
+          *target, cmd.bind, {.instance = std::strtoull(instance, nullptr, 10), .port = server.port(), .name = rfbench::transport::announced_name()});
     }
     if(cmd.open) {
       open_in_browser(server.port());

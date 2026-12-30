@@ -8,6 +8,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <random>
@@ -60,6 +61,7 @@ struct Fake {
 
   double frequency = 100e6;
   double sample_rate = 2e6;
+  bool rate_reads_zero = false;
   double bandwidth = 1e6;
   double gain = 20;
   std::map<std::string, double> element_gains{{"LNA", 20}, {"TIA", 0}};
@@ -90,7 +92,8 @@ struct Fake {
   double reference_clock_rate = 0;
   double master_clock_rate = 40e6;
   std::map<std::string, std::string> device_settings{{"OVERSAMPLING", "0"}};
-  std::map<std::string, std::string> channel_settings{{"ENABLE_GFIR_LPF", "-1"}};
+  std::map<std::string, std::string> channel_settings{{"ENABLE_GFIR_LPF", "-1"},
+                                                      {"CALIBRATE", "0"}}; // the Lime module carries CALIBRATE on every channel
   std::vector<std::string> sensors{"clock_locked", "lms7_temp"};
   std::map<std::string, s::SoapySensorInfo> sensor_infos{{"clock_locked", {.is_bool = true, .unit = "", .name = "Clock Locked"}},
                                                          {"lms7_temp", {.is_bool = false, .unit = "C", .name = "LMS7 Temperature"}}};
@@ -194,117 +197,10 @@ struct Fake {
             second.dc_offset, second.iq_balance,    second.gain_mode_auto};
   }
 
+  // No thread of the test before may still run.
   void reset() {
-    std::scoped_lock const lock{mutex};
-    call_log.clear();
-    setups.clear();
-    driver_key = "lime";
-    hardware_key = "LimeSDR";
-    hardware_info = {{"name", "LimeSDR-USB"}, {"serial", "0009070602503135"}};
-    num_channels = 2;
-    frequency_range = {{70e6, 6e9, 0}};
-    sample_rate_range = {{1, 20e6, 0}, {20e6 + 1, 61e6, 0}};
-    bandwidth_range = {{200e3, 28e6, 0}};
-    gain_range = {0, 72, 1};
-    gain_elements = {"LNA", "TIA"};
-    gain_element_ranges = {{"LNA", {0, 40, 1}}, {"TIA", {0, 20, 1}}, {"VGA", {0, 15, 1}}};
-    antennas = {"LNAP", "LNAW", "BX"};
-    other_gain_elements = {"LNA", "TIA", "VGA"};
-    other_antennas = {"LNAP", "LNAW", "BX", "LNAH"};
-    full_scale = 32767;
-    frequency = 100e6;
-    sample_rate = 2e6;
-    bandwidth = 1e6;
-    gain = 20;
-    element_gains = {{"LNA", 20}, {"TIA", 0}};
-    antenna = "LNAP";
-    frequency_writes.clear();
-    tia_at_filter_tunes.clear();
-    has_dc_offset_mode = true;
-    dc_offset_mode_auto = false;
-    dc_offset = {0.25, -0.5};
-    has_dc_offset = true;
-    has_iq_balance = true;
-    iq_balance = {1.0, 0.0};
-    has_gain_mode = false;
-    gain_mode_auto = false;
-    has_ppm = false;
-    ppm = 0;
-    stale_queue = stale_flight = queued = in_flight = 0;
-    clock_sources = {"internal", "external"};
-    clock_source = "internal";
-    reference_clock_rate = 0;
-    master_clock_rate = 40e6;
-    device_settings = {{"OVERSAMPLING", "0"}};
-    channel_settings = {{"ENABLE_GFIR_LPF", "-1"}, {"CALIBRATE", "0"}}; // the Lime module carries CALIBRATE on every channel
-    sensors = {"clock_locked", "lms7_temp"};
-    sensor_infos = {{"clock_locked", {.is_bool = true, .unit = "", .name = "Clock Locked"}},
-                    {"lms7_temp", {.is_bool = false, .unit = "C", .name = "LMS7 Temperature"}}};
-    sensor_values = {{"clock_locked", "true"}, {"lms7_temp", "35.0"}};
-    channel_sensors = {"lo_locked"};
-    channel_sensor_infos = {{"lo_locked", {.is_bool = true, .unit = "", .name = "LO Locked"}}};
-    channel_sensor_values = {{"lo_locked", "true"}};
-    iio_present = false;
-    iio_attrs.clear();
-    setting_writes.clear();
-    tx_channels = 2;
-    tx_setup_channels.clear();
-    tx_gain_channels.clear();
-    tx_gain_elements = {"PAD", "IAMP"};
-    tx_gain_ranges = {{"PAD", {0, 52, 1}}, {"IAMP", {-12, 12, 1}}};
-    tx_antennas = {"NONE", "BAND1", "BAND2"};
-    tx_bandwidth_range = {{5e6, 40e6, 0}};
-    tx_frequency = 1.2e9;
-    tx_sample_rate = 1e6;
-    tx_bandwidth = 10e6;
-    tx_antenna = "BAND1";
-    tx_gains = {{"PAD", 30}, {"IAMP", 0}};
-    fail_tx.clear();
-    tx_drop_frequency = false;
-    tx_gain_floor.clear();
-    tx_gain_surplus = 0;
-    tx_write_result = 0;
-    tx_stall_once = std::chrono::microseconds{0};
-    tx_stream_open = false;
-    tx_stream_active = false;
-    tx_written = 0;
-    tx_samples.clear();
-    tone_bin = 0;
-    silent_reads.clear();
-    steady_bin = 0;
-    steady_amplitude = 0;
-    tone_amplitude = 1.0;
-    tone_amplitude_mod = 0;
-    tone_mod_rate_hz = 0;
-    burst_reads = 0;
-    dc_amplitude = 0.0;
-    noise_sigma = 0;
-    rng.seed(20261212); // restarts with the script, so a test's frames are reproducible
-    overflow_nth = 0;
-    read_error = 0;
-    block_reads = false;
-    time_jump_ns = 0;
-    time_lag_ns = 0;
-    read_count = 0;
-    setup_count = 0;
-    fail_setups = 0;
-    untunable.clear();
-    refuse_corrections = false;
-    max_read = 0;
-    tone_period = 0;
-    tone_position = 0;
-    no_stream_time = false;
-    refused_setting.clear();
-    activate_count = 0;
-    last_setup_format.clear();
-    cs16_stream = false;
-    stream_channels.clear();
-    second_tone_bin = 8;
-    second_tone_amplitude = 0.5;
-    gain_answers.clear();
-    second = {};
-    antenna_answers.clear();
-    stream_time_ns = 1000000000;
+    std::destroy_at(this);
+    std::construct_at(this);
   }
 
   std::vector<std::size_t> tx_setup_channels; // of the latest TX setup_stream
@@ -717,7 +613,7 @@ public:
   }
   double get_sample_rate(int direction, std::size_t channel) override {
     fake().log("get_sample_rate", direction, channel);
-    return direction == s::soapysdr_tx ? fake().tx_sample_rate : fake().sample_rate;
+    return direction == s::soapysdr_tx ? fake().tx_sample_rate : (fake().rate_reads_zero ? 0 : fake().sample_rate);
   }
   device::Result<void> set_sample_rate(int direction, std::size_t channel, double rate_hz) override {
     if(direction == s::soapysdr_tx) {
@@ -859,9 +755,9 @@ public:
     fake().log("read_stream", -1);
     return fake().read(buffs, num_elems, timeout_us);
   }
-  long long stream_time_ns(void *) override {
+  std::optional<long long> stream_time_ns(void *) override {
     std::scoped_lock const lock{fake().mutex};
-    return fake().no_stream_time ? 0 : fake().stream_time_ns;
+    return fake().no_stream_time ? std::nullopt : std::optional{fake().stream_time_ns};
   }
   long write_stream(void *stream, void const *const *buffs, std::size_t num_elems, long timeout_us) override {
     return stream == &tx_handle ? fake().write(buffs, num_elems, timeout_us) : -5;

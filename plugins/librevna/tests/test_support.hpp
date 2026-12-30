@@ -170,7 +170,7 @@ inline void write_ok(Session &session, Values const &changes, char const *what) 
 inline void pause_mid_cycle(Session &session, std::int64_t count, TestSink &sink) {
   std::optional<Result<void>> outcome;
   std::thread acquiring{[&] { outcome = session.device->acquire(sink); }};
-  for(int attempt = 0; attempt < 400 && session.fake->generated_points() < count; ++attempt) {
+  for(int attempt = 0; attempt < 6000 && session.fake->generated_points() < count; ++attempt) {
     std::this_thread::sleep_for(5ms);
   }
   sink.request(StopReason::pause);

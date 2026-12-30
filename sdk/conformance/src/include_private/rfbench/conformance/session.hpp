@@ -22,12 +22,8 @@ using SteadyTime = std::chrono::steady_clock::time_point;
 /** A stop is requested from the callback that reached its point, on the device's thread. */
 class Probe final : public device::Sink {
 public:
-  /** Fires on the frame_count-th frame, or on the first progress report when on_report. */
-  struct Arm {
-    device::StopReason reason = device::StopReason::idle;
-    std::size_t frame_count = 1;
-    bool on_report = false;
-  };
+  /** What an acquire or a run is first expected to give. */
+  enum class First : std::uint8_t { frame, report };
 
   void report(double fraction, std::string_view note) override;
   void busy_until(SteadyTime expected_end, std::string_view note) override;
@@ -38,8 +34,11 @@ public:
   void changed(device::Values values, std::uint64_t settings_sequence) override;
   void schema_changed() override;
 
-  /** `first_limit`: the wait for the first frame, or the first report when first_is_report; zero for no limit. */
-  void begin(std::chrono::milliseconds first_limit, bool first_is_report, std::optional<Arm> arm = std::nullopt);
+  /**
+   * `first_limit`: the wait for the first frame or report, zero for no limit. `at_first`: the stop requested once it came, none
+   * for no stop.
+   */
+  void begin(First expected_first, std::chrono::milliseconds first_limit, device::StopReason at_first);
 
   [[nodiscard]] bool timed_out() const { return overdue; }
   [[nodiscard]] std::optional<SteadyTime> requested_at() const { return stop_at; }
@@ -52,8 +51,8 @@ private:
   void fire(device::StopReason reason);
 
   device::StopReason fired = device::StopReason::none;
-  std::optional<Arm> armed;
-  bool wait_for_report = false;
+  device::StopReason armed = device::StopReason::none;
+  First first = First::frame;
   std::chrono::milliseconds first_wait{0};
   SteadyTime started_at{};
   mutable bool overdue = false;
@@ -83,16 +82,16 @@ public:
   /** `first_limit`: the wait for the first progress report, zero for no limit. */
   device::Result<device::Values> run(device::Id const &action, device::Values const &arguments,
                                      std::chrono::milliseconds first_limit = std::chrono::milliseconds{0},
-                                     std::optional<Probe::Arm> arm = std::nullopt);
+                                     device::StopReason at_first = device::StopReason::none);
   /** `first_limit`: the wait for the first frame, zero for no limit. */
-  device::Result<void> acquire(std::chrono::milliseconds first_limit, std::optional<Probe::Arm> arm = std::nullopt);
+  device::Result<void> acquire(std::chrono::milliseconds first_limit, device::StopReason at_first = device::StopReason::none);
 
   Probe probe;
   std::uint64_t latest_sequence = 1; // the latest the session has seen
 
 private:
   Fixture const *target;
-  test_support::FuzzHost host;
+  test_support::QuietHost host;
   std::unique_ptr<device::Device> instance;
 };
 

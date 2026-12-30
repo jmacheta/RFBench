@@ -61,7 +61,9 @@ SoapyRangeList to_soapy_ranges(SoapySDR::RangeList const &ranges) {
   SoapyRangeList out;
   out.reserve(ranges.size());
   for(SoapySDR::Range const &range : ranges) {
-    out.push_back(SoapyRange{.min = range.minimum(), .max = range.maximum(), .step = range.step()});
+    if(range.minimum() <= range.maximum()) { // a driver's inverted range would be undefined to clamp into
+      out.push_back(SoapyRange{.min = range.minimum(), .max = range.maximum(), .step = range.step()});
+    }
   }
   return out;
 }
@@ -197,7 +199,6 @@ public:
     double const frequency_hz = lime && direction == SOAPY_SDR_RX && std::abs(wanted_hz - lime_dead_hz) < 1 ? lime_dead_hz + 1 : wanted_hz;
     // LimeSuite stalls the stream for 0.3 s and shifts digitally while it holds different frequencies for the two receivers:
     // the other one is given the same frequency first, or has its own taken away (0: none).
-    constexpr double lime_lo_min_hz = 30e6; // below it LimeSuite mixes digitally
     bool const shared = lime && direction == SOAPY_SDR_RX;
     bool const pair = shared && rx_pair && frequency_hz >= lime_lo_min_hz;
     if(pair && channel == 1 && pair_hz == frequency_hz) {
@@ -207,10 +208,14 @@ public:
     return call(
         [&] {
           pair_hz = shared ? 0 : pair_hz;
+          bool const releases = shared && !rx_pair && holds_frequency[other];
+          if(shared && (releases || frequency_hz < lime_lo_min_hz) && device->getSampleRate(direction, channel) < lime_mixing_rate_hz) {
+            device->setSampleRate(direction, channel, lime_mixing_rate_hz); // the tune fails at a lower one
+          }
           if(pair) {
             device->setFrequency(direction, other, "RF", frequency_hz);
             clear_shift(other);
-          } else if(shared && !rx_pair && holds_frequency[other]) {
+          } else if(releases) {
             device->setFrequency(direction, other, 0);
             clear_shift(other);
             clear_shift(channel);
@@ -494,12 +499,12 @@ public:
       return SOAPY_SDR_STREAM_ERROR;
     }
   }
-  long long stream_time_ns([[maybe_unused]] void *stream) override {
+  std::optional<long long> stream_time_ns([[maybe_unused]] void *stream) override {
     // The clock that stamps the blocks. readStreamStatus carries a time only with an event.
     try {
-      return device->hasHardwareTime() ? device->getHardwareTime() : 0;
+      return device->hasHardwareTime() ? std::optional<long long>{device->getHardwareTime()} : std::nullopt;
     } catch(std::exception const &) {
-      return 0; // a device without a clock reads as no time
+      return std::nullopt; // a device without a clock reads as no time
     }
   }
   void close_stream(void *stream) override {

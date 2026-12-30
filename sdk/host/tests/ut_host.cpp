@@ -318,7 +318,7 @@ TEST(Host, APluginAndItsDataDirectoryMayLieBehindNamesOutsideAscii) {
 
 TEST(HostMessages, EveryPairReadsWhatItWrote) {
   device::DiscoveryContext context;
-  context.serial_ports = {{.path = "/dev/x", .vendor_id = 1, .product_id = 2, .serial = "s", .product = "p", .manufacturer = "m"}};
+  context.serial_ports = {{.path = "/dev/x", .usb = {.vendor_id = 1, .product_id = 2, .serial = "s", .product = "p", .manufacturer = "m"}}};
   context.usb = {{.vendor_id = 3, .product_id = 4, .serial = "t", .product = "q", .manufacturer = "n"}};
   context.configured = {"a:b"};
   context.open = {"c:d"};
@@ -371,7 +371,7 @@ TEST(Host, AResultBeyondTheMessageLimitEndsTheHostInsteadOfTheCallWaiting) {
   auto const device = server.open("hostile:x?big=run");
   server.watch(device);
   server.send("device.run", {{"device", device}, {"action", "count"}, {"args", json::object()}});
-  EXPECT_TRUE(server.event("device.closed", device).has_value());
+  EXPECT_TRUE(server.event("device.closed", device, 60s).has_value()); // over 64 MB of text are made first
   server.manager.reset();
   EXPECT_NO_CHILDREN();
 }

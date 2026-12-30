@@ -120,12 +120,7 @@ std::vector<UsbSerialPort> list_usb_serial_ports(std::filesystem::path const & /
     if(!device.has_value()) {
       return; // not a USB device
     }
-    ports.push_back({.path = name,
-                     .vendor_id = device->vendor_id,
-                     .product_id = device->product_id,
-                     .serial = device->serial,
-                     .product = device->product,
-                     .manufacturer = device->manufacturer});
+    ports.push_back({.path = name, .usb = std::move(*device)});
   });
   std::ranges::sort(ports, {}, &UsbSerialPort::path);
   return ports;

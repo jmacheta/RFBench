@@ -45,6 +45,31 @@ bool same_as_requested(Id const &id, Value const &requested, Value const &actual
              (linear_level && id == "ref_level" ? 0.0 : absolute_tolerance);
 }
 
+/** A zero span keeps the spectrum setting valid at the narrowest span the RBW allows. */
+int send_settings(Api const &api, WriteState const &state, double min_span, bool sweep_given) {
+  v::Spectrum_Settings settings = state.settings;
+  if(state.zero_span) {
+    settings.span = std::max(min_span, settings.rbw);
+  } else if(sweep_given) {
+    settings.span = state.span_hz;
+  }
+  return api.SPECTRUM_SetSettings(settings);
+}
+
+// A failed level switches the output off again.
+int switch_generator_on(Api const &api, double level_dbm, char const *&function) {
+  function = "TRKGEN_SetEnable";
+  int status = api.TRKGEN_SetEnable(true);
+  if(status == v::noError) {
+    function = "TRKGEN_SetOutputLevel";
+    status = api.TRKGEN_SetOutputLevel(level_dbm);
+    if(status != v::noError) {
+      api.TRKGEN_SetEnable(false); // the cleanup call is always made
+    }
+  }
+  return status;
+}
+
 } // namespace
 
 /**
@@ -52,16 +77,12 @@ bool same_as_requested(Id const &id, Value const &requested, Value const &actual
  * and the record holds the sweep time at its rate, up to the longest record.
  */
 int RsaDevice::configure_iq(WriteState const &state, char const *&function) {
-  if(spectrum_enabled || !spectrum_set) {
-    function = "SPECTRUM_SetEnable";
-    if(int const status = api.SPECTRUM_SetEnable(false); status != v::noError) {
-      return status;
-    }
-    spectrum_enabled = false;
-    spectrum_set = true;
+  function = "SPECTRUM_SetEnable";
+  if(int const status = engine.set_spectrum(api, false); status != v::noError) {
+    return status;
   }
   function = "IQBLK_SetIQBandwidth";
-  double const bandwidth = std::clamp(state.rbw_hz, read_back.iq_min_bandwidth_hz, read_back.iq_max_bandwidth_hz);
+  double const bandwidth = std::clamp(state.settings.rbw, read_back.iq_min_bandwidth_hz, read_back.iq_max_bandwidth_hz);
   if(int const status = api.IQBLK_SetIQBandwidth(bandwidth); status != v::noError) {
     return status;
   }
@@ -88,29 +109,83 @@ int RsaDevice::configure_iq(WriteState const &state, char const *&function) {
   return v::noError;
 }
 
+int RsaDevice::send_step(Step const &step, WriteState &state, char const *&function) {
+  switch(step.op) {
+  case Step::Op::center:
+    function = "CONFIG_SetCenterFreq";
+    return api.CONFIG_SetCenterFreq(state.center_hz);
+  case Step::Op::settings:
+    function = "SPECTRUM_SetSettings";
+    return send_settings(api, state, limits.minSpan, !state.sweep_entries.empty() && state.sweep_problem.empty());
+  case Step::Op::setter:
+    function = step.setter->function;
+    return step.setter->send(api, step.number);
+  case Step::Op::trace: { // the enabled flag and the detector of a trace share the call
+    auto const slot = static_cast<std::size_t>(step.number);
+    function = "SPECTRUM_SetTraceType";
+    return api.SPECTRUM_SetTraceType(static_cast<v::SpectrumTraces>(slot), state.trace_enabled[slot], state.trace_detector[slot]);
+  }
+  case Step::Op::stream_bandwidth:
+    function = "IQSTREAM_SetAcqBandwidth";
+    return api.IQSTREAM_SetAcqBandwidth(state.stream_bandwidth_hz);
+  case Step::Op::dpx:
+    return configure_dpx(state.dpx, function);
+  case Step::Op::iq_config:
+    return configure_iq(state, function);
+  case Step::Op::level: {
+    function = "TRKGEN_SetOutputLevel";
+    int const status = api.TRKGEN_SetOutputLevel(step.number);
+    if(status == v::noError) {
+      generator_level_copy = step.number; // the copy follows every successful level write
+    }
+    return status;
+  }
+  case Step::Op::output_on:
+    return switch_generator_on(api, step.number, function);
+  case Step::Op::output_off:
+    function = "TRKGEN_SetEnable";
+    return api.TRKGEN_SetEnable(false);
+  case Step::Op::continuous:
+    continuous = step.number != 0;
+    break;
+  case Step::Op::display_range:
+    display_range_db = step.number;
+    break;
+  case Step::Op::sweep_time:
+    sweep_time_s = step.number;
+    break;
+  case Step::Op::keep_level:
+    generator_level_copy = step.number;
+    break;
+  case Step::Op::nothing:
+    break;
+  }
+  return v::noError;
+}
+
 // In request order. The device stops before the first call that needs it; a lost connection, a timeout or a failed transfer ends the
 // write with its Error.
-Result<void> RsaDevice::send_calls(Values const &changes, WriteState &state) {
-  for(WriteCall const &call : state.calls) {
+Result<void> RsaDevice::send_steps(Values const &changes, WriteState &state) {
+  for(Step const &step : state.steps) {
     char const *function = "";
-    int const status = call.send(function);
+    int const status = send_step(step, state, function);
     if(status == v::noError) {
       continue;
     }
     if(ends_write(classify(status))) {
-      Id const id = call.entries.size() == 1 ? changes[call.entries.front()].first : Id{};
+      Id const id = step.entries.size() == 1 ? changes[step.entries.front()].first : Id{};
       return std::unexpected{status_error(api, function, status, id)};
     }
     std::string const message = status_text(api, function, status);
-    for(std::size_t const index : call.entries) {
+    for(std::size_t const index : step.entries) {
       state.rejected[index] = message;
     }
-    if(call.kind == CallKind::settings) {
+    if(step.op == Step::Op::settings) {
       if(auto const restored = restore_center(changes, message, state); !restored.has_value()) {
         return restored;
       }
     }
-    if(call.kind == CallKind::generator_on) {
+    if(step.op == Step::Op::output_on) {
       state.generator_failed = true;
     }
   }
@@ -119,8 +194,8 @@ Result<void> RsaDevice::send_calls(Values const &changes, WriteState &state) {
 
 // A window is taken whole or not at all: after a refused SetSettings the center sent before it goes back.
 Result<void> RsaDevice::restore_center(Values const &changes, std::string const &message, WriteState &state) {
-  auto const center = std::ranges::find(state.calls, CallKind::center, &WriteCall::kind);
-  if(state.sweep_entries.empty() || center == state.calls.end() || center->entries.empty()) {
+  auto const center = std::ranges::find(state.steps, Step::Op::center, &Step::op);
+  if(state.sweep_entries.empty() || center == state.steps.end() || center->entries.empty()) {
     return {};
   }
   for(std::size_t const index : center->entries) {
@@ -194,15 +269,15 @@ namespace {
 // The library took none of the sweep entries or of the IQ configuration.
 bool span_mode_rejected(WriteState const &state) {
   auto const rejected = [&](std::size_t index) { return state.rejected[index].has_value(); };
-  return std::ranges::any_of(state.sweep_entries, rejected) || std::ranges::any_of(state.calls, [&](WriteCall const &call) {
-           return call.kind == CallKind::iq_config && std::ranges::any_of(call.entries, rejected);
+  return std::ranges::any_of(state.sweep_entries, rejected) || std::ranges::any_of(state.steps, [&](Step const &step) {
+           return step.op == Step::Op::iq_config && std::ranges::any_of(step.entries, rejected);
          });
 }
 
 } // namespace
 
 // The IQ block is configured last when the write ends in zero span and touched the sweep, the RBW or the sweep time.
-void RsaDevice::add_iq_config_call(Values const &changes, WriteState &state) {
+void RsaDevice::add_iq_config_step(Values const &changes, WriteState &state) {
   if(!state.zero_span) {
     return;
   }
@@ -214,9 +289,7 @@ void RsaDevice::add_iq_config_call(Values const &changes, WriteState &state) {
     }
   }
   if(!entries.empty()) {
-    state.calls.push_back(WriteCall{.kind = CallKind::iq_config,
-                                    .send = [this, &state](char const *&function) { return configure_iq(state, function); },
-                                    .entries = std::move(entries)});
+    state.steps.push_back({.op = Step::Op::iq_config, .entries = std::move(entries)});
   }
 }
 
@@ -284,12 +357,8 @@ Result<WriteReport> RsaDevice::write(Values const &changes, [[maybe_unused]] Pro
   state.stop_hz = settings.actualStopFreq;
   state.center_hz = read_back.center_hz;
   state.span_hz = settings.actualStopFreq - settings.actualStartFreq;
-  state.rbw_hz = settings.actualRBW;
-  state.points = settings.traceLength;
-  state.window = settings.window;
-  state.vbw_enabled = settings.enableVBW;
-  state.vbw_hz = settings.vbw;
-  state.unit = settings.verticalUnit;
+  state.settings = settings;
+  state.settings.rbw = settings.actualRBW;
   state.trace_enabled = read_back.trace_enabled;
   state.trace_detector = read_back.trace_detector;
   state.auto_attenuation = read_back.auto_attenuation;
@@ -313,17 +382,17 @@ Result<WriteReport> RsaDevice::write(Values const &changes, [[maybe_unused]] Pro
     state.zero_span = state.span_hz == 0;
   }
   if(mode == Mode::analyzer) {
-    add_iq_config_call(changes, state);
+    add_iq_config_step(changes, state);
   }
 
-  std::erase_if(state.calls, [](WriteCall const &call) { return call.entries.empty(); });
+  std::erase_if(state.steps, [](Step const &step) { return step.entries.empty(); });
   // SPECTRUM_SetSettings goes after CONFIG_SetCenterFreq, whatever the entry order: a wide span is valid only at the new center.
-  auto const center_at = std::ranges::find(state.calls, CallKind::center, &WriteCall::kind);
-  auto const settings_at = std::ranges::find(state.calls, CallKind::settings, &WriteCall::kind);
-  if(center_at != state.calls.end() && settings_at < center_at) {
+  auto const center_at = std::ranges::find(state.steps, Step::Op::center, &Step::op);
+  auto const settings_at = std::ranges::find(state.steps, Step::Op::settings, &Step::op);
+  if(center_at != state.steps.end() && settings_at < center_at) {
     std::rotate(settings_at, settings_at + 1, center_at + 1);
   }
-  bool const needs_call = std::ranges::any_of(state.calls, [](WriteCall const &call) { return call.kind != CallKind::local; });
+  bool const needs_call = std::ranges::any_of(state.steps, [](Step const &step) { return step.op < Step::Op::continuous; });
 
   if(needs_call) {
     if(auto const stopped = stop_run(); !stopped.has_value()) {
@@ -331,7 +400,7 @@ Result<WriteReport> RsaDevice::write(Values const &changes, [[maybe_unused]] Pro
     }
   }
 
-  if(auto const sent = send_calls(changes, state); !sent.has_value()) {
+  if(auto const sent = send_steps(changes, state); !sent.has_value()) {
     ++settings_sequence; // the device may have taken a part: the next frame is not of the settings before
     held_frame.reset();
     return std::unexpected{sent.error()};

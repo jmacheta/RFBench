@@ -48,6 +48,13 @@ private:
   // Values the plugin keeps itself need no command.
   [[nodiscard]] device::Result<void> refresh(device::Id const &id, device::Progress &progress);
   [[nodiscard]] device::Value value_of(device::Id const &id) const;
+  // The port standards, then the one of all ports.
+  [[nodiscard]] device::Values port_values() const;
+  // The refusal, empty when the device took the standard.
+  [[nodiscard]] device::Result<std::string> switch_port(std::size_t port, std::string_view standard, device::Progress &progress);
+  void choose_set(std::string const &wanted, device::Values &changed);
+  [[nodiscard]] device::Result<void> read_back(device::Values const &changes, std::span<std::size_t const> sent, device::Values const &before,
+                                               device::WriteReport &report, device::Progress &progress);
 
   std::unique_ptr<transport::Stream> stream;
   bool stale = false; // a reply may still be on its way
@@ -60,6 +67,9 @@ private:
   std::string coefficient_set;
   std::map<device::Id, device::Table> tables; // the coefficient tables read so far, of coefficient_set
 };
+
+// The columns of a coefficient table of one or two ports.
+[[nodiscard]] std::vector<std::string> coefficient_columns(std::size_t ports) RFBENCH_PRE(ports == 1 || ports == 2);
 
 [[nodiscard]] device::Schema build_schema(std::string label, std::size_t ports, std::vector<std::string> const &sets)
     RFBENCH_PRE(ports >= 1 && !sets.empty());

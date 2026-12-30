@@ -19,33 +19,6 @@ namespace {
 
 [[nodiscard]] double nan() { return std::numeric_limits<double>::quiet_NaN(); }
 
-// A point that has not arrived has a NaN frequency and time.
-void grow_cycle(Cycle &cycle, std::size_t size) RFBENCH_PRE(std::cmp_less_equal(size, cycle.points)) {
-  if(cycle.counts.size() < size) {
-    cycle.counts.resize(size, 0);
-  }
-  if(cycle.level_sums.size() < size) {
-    cycle.level_sums.resize(size, 0);
-  }
-  if(cycle.level2_sums.size() < size) {
-    cycle.level2_sums.resize(size, 0);
-  }
-  if(cycle.power_dbm.size() < size) {
-    cycle.power_dbm.resize(size, nan());
-  }
-  if(cycle.frequencies.size() < size) {
-    cycle.frequencies.resize(size, nan());
-  }
-  if(cycle.times_us.size() < size) {
-    cycle.times_us.resize(size, nan());
-  }
-  for(auto &channel : cycle.sums) {
-    if(channel.size() < size) {
-      channel.resize(size, {0.0, 0.0});
-    }
-  }
-}
-
 // Nothing when the cycle takes no such point.
 std::optional<std::size_t> take_point(Cycle &cycle, std::uint16_t point_num, double frequency_or_us) {
   if(cycle.passes >= cycle.passes_wanted) {
@@ -60,12 +33,8 @@ std::optional<std::size_t> take_point(Cycle &cycle, std::uint16_t point_num, dou
     cycle.lost = true;
   }
   cycle.next_point = static_cast<std::uint16_t>(point_num + 1);
-  grow_cycle(cycle, index + 1);
   cycle.counts.at(index) += 1;
   cycle.frequencies.at(index) = frequency_or_us;
-  if(cycle.zero_span) {
-    cycle.times_us.at(index) = frequency_or_us;
-  }
   if(point_num + 1 == cycle.part_points) {
     cycle.passes += 1;
     cycle.next_point = 0;
@@ -96,12 +65,47 @@ void bridge_gaps(std::vector<double> &values) {
   }
 }
 
+// The points from `swept` on have not arrived: NaN.
+std::vector<Channel> network_channels(Cycle const &cycle, std::size_t swept, std::vector<std::vector<std::complex<float>>> &hold) {
+  auto const means = mean_complex(cycle.sums, cycle.counts);
+  hold.resize(cycle.channels.size());
+  std::vector<Channel> channels;
+  for(std::size_t index = 0; index < cycle.channels.size(); ++index) {
+    apply_trace_hold(cycle.settings.trace_mode, means.at(index), hold.at(index));
+    auto shown = hold.at(index);
+    std::ranges::fill(shown | std::views::drop(swept), std::complex<float>{std::numeric_limits<float>::quiet_NaN(), 0});
+    channels.push_back(Channel{.id = cycle.channels.at(index), .unit = "", .data = std::move(shown)});
+  }
+  return channels;
+}
+
+// `sweeps` counts in the average trace mode.
+std::vector<Channel> analyzer_channels(Cycle const &cycle, std::size_t swept, std::int64_t sweeps, std::vector<float> &hold) {
+  auto const means = mean_per_point(cycle.level_sums, cycle.counts);
+  if(cycle.settings.trace_mode == TraceMode::average) {
+    average_levels(means, sweeps, hold);
+  } else {
+    apply_trace_hold(cycle.settings.trace_mode, means, hold);
+  }
+  std::vector<float> levels;
+  levels.reserve(means.size());
+  for(std::size_t index = 0; index < means.size(); ++index) {
+    levels.push_back(index < swept ? to_dbm(hold.at(index)) : std::numeric_limits<float>::quiet_NaN());
+  }
+  std::vector<Channel> channels{Channel{.id = "trace[1]", .unit = "dBm", .data = std::move(levels)}};
+  if(cycle.settings.port2_trace) {
+    // The plugin's trace modes apply to trace[1] only.
+    std::vector<float> levels2(means.size());
+    std::ranges::transform(mean_per_point(cycle.level2_sums, cycle.counts), levels2.begin(),
+                           [](auto mean) { return to_dbm(static_cast<float>(mean)); });
+    channels.push_back(Channel{.id = "trace[2]", .unit = "dBm", .data = std::move(levels2)});
+  }
+  return channels;
+}
+
 } // namespace
 
 void LibreVnaDevice::accumulate_datapoint(VnaDatapoint const &point, Cycle &cycle) {
-  if(cycle.sums.empty()) {
-    cycle.sums.resize(cycle.channels.size());
-  }
   auto const index = take_point(cycle, point.point_num, static_cast<double>(point.frequency_or_us));
   if(!index.has_value()) {
     return;
@@ -163,6 +167,7 @@ Result<bool> LibreVnaDevice::begin_cycle(device::Sink &sink) {
 }
 
 Result<void> LibreVnaDevice::start_cycle(device::Sink &sink) {
+  RFBENCH_ASSERT(mode != Mode::gen && (!active().sweeps(SweepType::segments) || !active().segments.empty()));
   if(pending.has_value() || flags.sweeping) {
     // A sweep a session left running is dropped, the stale datapoints are discarded.
     link->discard_input();
@@ -191,6 +196,15 @@ Result<void> LibreVnaDevice::start_cycle(device::Sink &sink) {
     cycle.zero_span = false;
     cycle.points = std::ranges::fold_left(cycle.settings.segments | std::views::transform(&SweepSegment::points), std::int64_t{0}, std::plus{});
     cycle.part_points = cycle.settings.segments.front().points;
+  }
+  auto const size = static_cast<std::size_t>(cycle.points);
+  cycle.counts.assign(size, 0);
+  cycle.level_sums.assign(size, 0);
+  cycle.level2_sums.assign(size, 0);
+  cycle.power_dbm.assign(size, nan());
+  cycle.frequencies.assign(size, nan());
+  if(mode == Mode::vna) {
+    cycle.sums.assign(cycle.channels.size(), std::vector<std::complex<double>>(size));
   }
   pending = std::move(cycle); // before the settings packet: its own datapoints join it
   flags.sweeping = true;      // the device may take a packet whose Ack is lost
@@ -283,9 +297,7 @@ Result<bool> LibreVnaDevice::wait_for_cycle(device::Sink &sink) {
 }
 
 Result<void> LibreVnaDevice::finish_cycle(device::Sink &sink) {
-  if(!pending.has_value()) {
-    return {}; // wait_for_cycle delivers true only with a cycle in; the guard keeps the access checked
-  }
+  RFBENCH_ASSERT(pending.has_value());
   Cycle const cycle = std::move(pending.value());
   pending.reset();
   armed = false;
@@ -336,13 +348,12 @@ Axis LibreVnaDevice::frame_axis(Cycle const &cycle, bool partial) const {
             Grid{.start = std::round(cycle.settings.start_hz), .stop = std::round(cycle.settings.stop_hz), .count = static_cast<std::uint32_t>(size)},
         .unit = "Hz"};
   }
-  auto const whole = [size](std::vector<double> values) {
-    values.resize(size, nan());
+  auto const whole = [](std::vector<double> values) {
     bridge_gaps(values);
     return values;
   };
   if(cycle.zero_span) {
-    return time_axis(whole(cycle.times_us));
+    return time_axis(whole(cycle.frequencies)); // the device's times stand in the frequency field
   }
   // A power sweep's axis is the excitation in dBm; a log sweep's frequencies lie on no grid.
   return cycle.settings.sweeps(SweepType::power) ? power_axis(whole(cycle.power_dbm)) : frequency_axis(whole(cycle.frequencies));
@@ -358,54 +369,19 @@ Frame LibreVnaDevice::build_frame(Cycle const &cycle, WallTime finished, bool pa
   std::int64_t const arrived = cycle.part_start + (cycle.passes > 0 ? cycle.part_points : cycle.next_point);
   std::size_t const swept = partial ? std::min(static_cast<std::size_t>(arrived), size) : size;
   frame.x = frame_axis(cycle, partial);
-  std::vector<std::uint32_t> counts = cycle.counts;
-  counts.resize(size, 0);
   if(mode == Mode::vna) {
-    std::vector<std::vector<std::complex<double>>> sums = cycle.sums;
-    sums.resize(cycle.channels.size());
-    for(auto &channel : sums) {
-      channel.resize(size, {0.0, 0.0});
-    }
-    auto const means = mean_complex(sums, counts);
     auto hold = sparameter_hold;
-    hold.resize(cycle.channels.size());
-    for(std::size_t index = 0; index < cycle.channels.size(); ++index) {
-      apply_trace_hold(cycle.settings.trace_mode, means.at(index), hold.at(index));
-      auto shown = hold.at(index);
-      std::ranges::fill(shown | std::views::drop(swept), std::complex<float>{std::numeric_limits<float>::quiet_NaN(), 0});
-      frame.channels.push_back(Channel{.id = cycle.channels.at(index), .unit = "", .data = std::move(shown)});
-    }
+    frame.channels = network_channels(cycle, swept, hold);
     if(!partial) {
       sparameter_hold = std::move(hold);
     }
   } else {
-    std::vector<double> level_sums = cycle.level_sums;
-    level_sums.resize(size, 0);
-    auto const means = mean_per_point(level_sums, counts);
     auto hold = trace_hold; // on the linear levels
     auto const sweeps = hold.size() == size ? std::min(averaged_sweeps + 1, cycle.settings.average_count) : 1;
-    if(cycle.settings.trace_mode == "average") {
-      average_levels(means, sweeps, hold);
-    } else {
-      apply_trace_hold(cycle.settings.trace_mode, means, hold);
-    }
-    std::vector<float> levels;
-    levels.reserve(size);
-    for(std::size_t index = 0; index < size; ++index) {
-      levels.push_back(index < swept ? to_dbm(hold.at(index)) : std::numeric_limits<float>::quiet_NaN());
-    }
+    frame.channels = analyzer_channels(cycle, swept, sweeps, hold);
     if(!partial) {
       averaged_sweeps = sweeps;
       trace_hold = std::move(hold);
-    }
-    frame.channels.push_back(Channel{.id = "trace[1]", .unit = "dBm", .data = std::move(levels)});
-    if(cycle.settings.port2_trace) {
-      // The plugin's trace modes apply to trace[1] only.
-      std::vector<double> level2_sums = cycle.level2_sums;
-      level2_sums.resize(size, 0);
-      std::vector<float> levels2(size);
-      std::ranges::transform(mean_per_point(level2_sums, counts), levels2.begin(), [](auto mean) { return to_dbm(static_cast<float>(mean)); });
-      frame.channels.push_back(Channel{.id = "trace[2]", .unit = "dBm", .data = std::move(levels2)});
     }
   }
   frame.provenance = cycle.provenance;

@@ -70,7 +70,7 @@ public:
  * Wraps a stream so that every exchange is appended to a JSON Lines file with its time since the recording began, one line per write or read:
  * {"t":0.012,"dir":"tx","data":"version\r"} for what the driver sent and "rx" for what it received; bytes that are not UTF-8 are
  * written as "hex" in place of "data". Reads that time out leave no line; a failure that is no timeout leaves {"dir":"eof","data":<message>}
- * for a device that is gone and {"dir":"error","data":<message>} for any other.
+ * for a device that is gone and {"dir":"error","data":<message>} for any other. A file that can no longer be written fails one write.
  *
  * @param inner the stream to record
  * @param file the file to create

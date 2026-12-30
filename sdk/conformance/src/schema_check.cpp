@@ -298,59 +298,68 @@ std::optional<std::string> level_unit(Session &session, Schema const &schema) {
   return choice->tag_value;
 }
 
-} // namespace
+template <class Range> void expect_unique(Range const &range, char const *what) {
+  std::set<std::string> ids;
+  for(auto const &item : range) {
+    EXPECT_TRUE(ids.insert(item.id).second) << what << " id " << item.id << " is not unique";
+  }
+}
 
-// NOLINTNEXTLINE(readability-function-cognitive-complexity): one block per schema rule of the device model, sharing one session and one schema
-void check_schema(Fixture const &fixture) {
-  Session session{fixture, Check::schema};
-  if(!session.opened()) {
+template <class Range> void expect_known_groups(Range const &range, Schema const &schema) {
+  for(auto const &item : range) {
+    EXPECT_TRUE(item.group.empty() || std::ranges::contains(schema.groups, item.group, &device::Group::id))
+        << item.id << " names no group " << item.group;
+  }
+}
+
+void check_groups(Schema const &schema) {
+  for(auto const &group : schema.groups) {
+    EXPECT_TRUE(group.parent.empty() || std::ranges::contains(schema.groups, group.parent, &device::Group::id))
+        << "group " << group.id << " has no parent " << group.parent;
+  }
+  expect_known_groups(schema.parameters, schema);
+  expect_known_groups(schema.actions, schema);
+  expect_known_groups(schema.streams, schema);
+}
+
+/** The row of a tag, or null and a failure for a tag the device model does not define. */
+TagRow const *tag_row(std::string const &tag, std::string const &id) {
+  auto const &table = tag_table();
+  auto const row = std::ranges::find(table, tag, &TagRow::tag);
+  if(row == table.end()) {
+    ADD_FAILURE() << id << " carries tag " << tag << ", which the device model does not define";
+    return nullptr;
+  }
+  return &*row;
+}
+
+void check_ref_unit(Parameter const &parameter, std::optional<std::string> const &unit) {
+  EXPECT_TRUE(unit.has_value()) << "no level unit: the schema has no unit.power and the fixture states no level_unit";
+  if(unit.has_value()) {
+    EXPECT_EQ(parameter.unit, *unit) << parameter.id << " has the wrong unit";
+  }
+}
+
+void check_shapes_data(Parameter const &parameter, TagRow const &row, Fixture const &fixture) {
+  auto const override = std::ranges::find(fixture.shapes_data_deviations, parameter.id, &ShapesOverride::id);
+  bool expected = row.shapes == 1;
+  if(override != fixture.shapes_data_deviations.end()) {
+    expected = override->shapes_data;
+  } else if(row.shapes == -1) {
+    ADD_FAILURE() << parameter.id << ": its shapes_data depends on the device; the fixture must state it";
     return;
   }
-  auto const sent_before = session.sent();
-  Schema const schema = session.schema();
-  if(session.has_log()) {
-    EXPECT_EQ(session.sent(), sent_before) << "schema() sends a command";
-  }
+  EXPECT_EQ(parameter.shapes_data, expected) << parameter.id << " has the wrong shapes_data for " << parameter.tag;
+}
 
-  std::set<std::string> ids;
-  for(auto const &parameter : schema.parameters) {
-    EXPECT_TRUE(ids.insert(parameter.id).second) << "parameter id " << parameter.id << " is not unique";
-    check_fields_fit_type(parameter);
-    check_applies_when(parameter, schema.parameters);
-  }
-  std::set<std::string> groups;
-  for(auto const &group : schema.groups) {
-    EXPECT_TRUE(groups.insert(group.id).second) << "group id " << group.id << " is not unique";
-  }
-  for(auto const &group : schema.groups) {
-    EXPECT_TRUE(group.parent.empty() || groups.contains(group.parent)) << "group " << group.id << " has no parent " << group.parent;
-  }
-  for(auto const &parameter : schema.parameters) {
-    EXPECT_TRUE(parameter.group.empty() || groups.contains(parameter.group)) << parameter.id << " names no group " << parameter.group;
-  }
-  for(auto const &action : schema.actions) {
-    EXPECT_TRUE(action.group.empty() || groups.contains(action.group)) << action.id << " names no group " << action.group;
-  }
-  for(auto const &stream : schema.streams) {
-    EXPECT_TRUE(stream.group.empty() || groups.contains(stream.group)) << stream.id << " names no group " << stream.group;
-  }
-
-  if(std::ranges::any_of(schema.streams, [](auto const &stream) { return stream.kind == device::StreamKind::iq; })) {
-    for(auto const *tag : {"iq.center", "iq.sample_rate"}) {
-      EXPECT_TRUE(device::find_tagged(schema.parameters, tag) != nullptr) << "a schema with an iq stream has no parameter tagged " << tag;
-    }
-    check_iq_settings(schema);
-  }
-
-  auto const &table = tag_table();
+void check_parameter_tags(Session &session, Schema const &schema) {
   std::optional<std::optional<std::string>> ref_unit; // the inner one is empty when there is no unit
   for(auto const &parameter : schema.parameters) {
     if(parameter.tag.empty()) {
       continue;
     }
-    auto const row = std::ranges::find(table, parameter.tag, &TagRow::tag);
-    if(row == table.end()) {
-      ADD_FAILURE() << parameter.id << " carries tag " << parameter.tag << ", which the device model does not define";
+    TagRow const *const row = tag_row(parameter.tag, parameter.id);
+    if(row == nullptr) {
       continue;
     }
     auto const id = normalized(parameter.id);
@@ -363,45 +372,56 @@ void check_schema(Fixture const &fixture) {
       if(!ref_unit.has_value()) {
         ref_unit = level_unit(session, schema);
       }
-      EXPECT_TRUE(ref_unit->has_value()) << "no level unit: the schema has no unit.power and the fixture states no level_unit";
-      if(ref_unit->has_value()) {
-        EXPECT_EQ(parameter.unit, **ref_unit) << parameter.id << " has the wrong unit";
-      }
+      check_ref_unit(parameter, *ref_unit);
     } else if(entry->unit != "*") {
       EXPECT_EQ(parameter.unit, entry->unit) << parameter.id << " has the wrong unit for " << parameter.tag;
     }
-    auto const override = std::ranges::find(fixture.shapes_data_deviations, parameter.id, &ShapesOverride::id);
-    bool expected = row->shapes == 1;
-    if(override != fixture.shapes_data_deviations.end()) {
-      expected = override->shapes_data;
-    } else if(row->shapes == -1) {
-      ADD_FAILURE() << parameter.id << ": its shapes_data depends on the device; the fixture must state it";
-      continue;
-    }
-    EXPECT_EQ(parameter.shapes_data, expected) << parameter.id << " has the wrong shapes_data for " << parameter.tag;
+    check_shapes_data(parameter, *row, session.fixture());
   }
+}
 
+void check_action_tags(Schema const &schema) {
   for(auto const &action : schema.actions) {
     if(action.tag.empty()) {
       continue;
     }
-    auto const row = std::ranges::find(table, action.tag, &TagRow::tag);
-    if(row == table.end()) {
-      ADD_FAILURE() << action.id << " carries tag " << action.tag << ", which the device model does not define";
-      continue;
+    if(TagRow const *const row = tag_row(action.tag, action.id); row != nullptr) {
+      bool const named = std::ranges::any_of(row->ids, [&](IdRow const &entry) { return entry.id == action.id; });
+      EXPECT_TRUE(named) << action.id << " carries tag " << action.tag << " but its id is not one the tag table names";
     }
-    bool const named = std::ranges::any_of(row->ids, [&](IdRow const &entry) { return entry.id == action.id; });
-    EXPECT_TRUE(named) << action.id << " carries tag " << action.tag << " but its id is not one the tag table names";
+  }
+}
+
+} // namespace
+
+void check_schema(Fixture const &fixture) {
+  Session session{fixture, Check::schema};
+  if(!session.opened()) {
+    return;
+  }
+  auto const sent_before = session.sent();
+  Schema const schema = session.schema();
+  if(session.has_log()) {
+    EXPECT_EQ(session.sent(), sent_before) << "schema() sends a command";
   }
 
-  std::set<std::string> action_ids;
-  for(auto const &action : schema.actions) {
-    EXPECT_TRUE(action_ids.insert(action.id).second) << "action id " << action.id << " is not unique";
+  for(auto const &parameter : schema.parameters) {
+    check_fields_fit_type(parameter);
+    check_applies_when(parameter, schema.parameters);
   }
-  std::set<std::string> stream_ids;
-  for(auto const &stream : schema.streams) {
-    EXPECT_TRUE(stream_ids.insert(stream.id).second) << "stream id " << stream.id << " is not unique";
+  expect_unique(schema.parameters, "parameter");
+  expect_unique(schema.groups, "group");
+  expect_unique(schema.actions, "action");
+  expect_unique(schema.streams, "stream");
+  check_groups(schema);
+  if(std::ranges::any_of(schema.streams, [](auto const &stream) { return stream.kind == device::StreamKind::iq; })) {
+    for(auto const *tag : {"iq.center", "iq.sample_rate"}) {
+      EXPECT_TRUE(device::find_tagged(schema.parameters, tag) != nullptr) << "a schema with an iq stream has no parameter tagged " << tag;
+    }
+    check_iq_settings(schema);
   }
+  check_parameter_tags(session, schema);
+  check_action_tags(schema);
   session.close(); // a device may allow one instance per process, and each mode opens its own
   check_golden_schemas(fixture, schema);
 }

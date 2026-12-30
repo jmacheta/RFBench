@@ -23,6 +23,7 @@
 #include "rfbench/device/device.hpp"
 #include "rfbench/device/runner.hpp"
 #include "rfbench/test_support/latency.hpp"
+#include "rfbench/test_support/runner_recorder.hpp"
 
 namespace rfbench::device::fake {
 
@@ -35,28 +36,6 @@ inline Schema with_streams(std::vector<Id> const &ids) {
     schema.streams.push_back(Stream{.id = id});
   }
   return schema;
-}
-
-inline char const *code_name(Code code) {
-  switch(code) {
-  case Code::invalid_argument:
-    return "invalid_argument";
-  case Code::unsupported:
-    return "unsupported";
-  case Code::busy:
-    return "busy";
-  case Code::timeout:
-    return "timeout";
-  case Code::cancelled:
-    return "cancelled";
-  case Code::device_error:
-    return "device_error";
-  case Code::disconnected:
-    return "disconnected";
-  case Code::io_error:
-    return "io_error";
-  }
-  return "?";
 }
 
 inline char const *stop_name(StopReason reason) {
@@ -75,130 +54,9 @@ inline char const *stop_name(StopReason reason) {
   return "?";
 }
 
-struct Entry {
-  std::string kind;               // schema, values, frame, busy, unresponsive, progress, closed, log,
-                                  // done_values, done_write, acquire_begin, acquire, stop, run, at, begin
-  std::uint64_t number = 0;       // settings sequence, frame sequence, operation id, call count
-  std::optional<SteadyTime> time; // busy until, unresponsive since, clock at a device call
-  std::string text;               // note, stream, label, message, code or reason name, "ok"
-  Values values;                  // the values of a values event
-  std::thread::id thread = std::this_thread::get_id();
-};
-
-// The recursive mutex lets a wait_for predicate read the log.
-class Recorder final : public RunnerEvents, public Host {
-public:
-  void schema(Schema schema, Values values, std::uint64_t settings_sequence) override {
-    add(Entry{.kind = "schema", .number = settings_sequence, .text = schema.device_label, .values = std::move(values)});
-  }
-
-  void values(Values values, std::uint64_t settings_sequence) override {
-    add(Entry{.kind = "values", .number = settings_sequence, .values = std::move(values)});
-  }
-
-  std::function<void(Frame const &)> on_frame;
-
-  void frame(std::shared_ptr<Frame const> frame) override {
-    if(on_frame) {
-      on_frame(*frame);
-    }
-    add(Entry{.kind = "frame", .number = frame->sequence, .text = frame->stream});
-  }
-
-  void acquire_started() override { add(Entry{.kind = "acquire_begin"}); }
-
-  void busy(std::optional<SteadyTime> until, std::string note) override { add(Entry{.kind = "busy", .time = until, .text = std::move(note)}); }
-
-  void unresponsive(std::optional<SteadyTime> since) override { add(Entry{.kind = "unresponsive", .time = since}); }
-
-  void progress(OperationId operation, double fraction, std::string note) override {
-    add(Entry{.kind = "progress", .number = operation, .text = std::move(note), .values = {{Id{"f"}, Value{fraction}}}});
-  }
-
-  void closed(std::optional<Error> reason) override {
-    add(Entry{.kind = "closed", .text = reason ? code_name(reason->code) : std::string{"requested"}});
-  }
-
-  void log(Level level, std::string message) override {
-    add(Entry{.kind = "log", .number = static_cast<std::uint64_t>(level), .text = std::move(message)});
-  }
-
-  [[nodiscard]] std::filesystem::path data_directory() const override { return {}; }
-
-  void add(Entry entry) {
-    std::scoped_lock const lock{mutex};
-    entries.push_back(entry);
-    if(on_add) {
-      on_add(entries.back()); // under the recursive mutex, on the caller's thread
-    }
-    condition.notify_all();
-  }
-
-  std::function<void(Entry const &)> on_add; // what an event handler does to the runner
-
-  [[nodiscard]] std::size_t count(std::string_view kind) {
-    std::scoped_lock const lock{mutex};
-    std::size_t n = 0;
-    for(auto const &entry : entries) {
-      n += entry.kind == kind;
-    }
-    return n;
-  }
-
-  [[nodiscard]] std::optional<Entry> last(std::string_view kind) {
-    std::scoped_lock const lock{mutex};
-    for(auto it = entries.rbegin(); it != entries.rend(); ++it) {
-      if(it->kind == kind) {
-        return *it;
-      }
-    }
-    return std::nullopt;
-  }
-
-  // The n-th entry of the kind, or entries.size().
-  [[nodiscard]] std::size_t index_of(std::string_view kind, std::size_t occurrence) {
-    std::scoped_lock const lock{mutex};
-    for(std::size_t index = 0; index < entries.size(); ++index) {
-      if(entries[index].kind == kind && occurrence-- == 0) {
-        return index;
-      }
-    }
-    return entries.size();
-  }
-
-  [[nodiscard]] std::vector<Entry> of(std::string_view kind) {
-    std::scoped_lock const lock{mutex};
-    std::vector<Entry> found;
-    for(auto const &entry : entries) {
-      if(entry.kind == kind) {
-        found.push_back(entry);
-      }
-    }
-    return found;
-  }
-
-  // Predicates touch only this recorder and atomics.
-  template <class Predicate> bool wait_for(Predicate &&predicate, std::chrono::milliseconds timeout = 30s) {
-    std::unique_lock lock{mutex};
-    return condition.wait_for(lock, timeout, [&] { return predicate(); });
-  }
-
-private:
-  mutable std::recursive_mutex mutex;
-  std::condition_variable_any condition;
-  std::vector<Entry> entries;
-};
-
-class HostProxy final : public Host {
-public:
-  explicit HostProxy(Recorder &recorder) : recorder(recorder) {}
-  void log(Level level, std::string message) override { recorder.log(level, std::move(message)); }
-  [[nodiscard]] std::filesystem::path data_directory() const override { return {}; }
-
-private:
-  // NOLINTNEXTLINE(cppcoreguidelines-avoid-const-or-ref-data-members): the proxy borrows the recorder the test owns; a pointer would only add a check that can never fail
-  Recorder &recorder;
-};
+using test_support::Entry;
+using test_support::HostProxy;
+using test_support::Recorder;
 
 // Every method is a script the test installs.
 class FakeDevice final : public Device {

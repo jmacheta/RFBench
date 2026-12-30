@@ -1,6 +1,8 @@
 #include <array>
+#include <cerrno>
 #include <memory>
 #include <string>
+#include <system_error>
 #include <utility>
 
 #include <arpa/inet.h>
@@ -12,7 +14,6 @@
 #include <unistd.h>
 
 #include "posix_io.hpp"
-#include "rfbench/transport/announce.hpp"
 #include "rfbench/transport/udp_socket.hpp"
 
 namespace rfbench::transport {
@@ -68,15 +69,7 @@ std::string format_ipv4(std::uint32_t address) {
 
 std::string host_name() {
   std::array<char, 256> text{};
-  std::string out;
-  if(::gethostname(text.data(), text.size() - 1) == 0) {
-    for(char const *at = text.data(); *at != '\0' && out.size() < max_announced_name; ++at) {
-      if(*at > ' ' && *at <= '~') {
-        out += *at;
-      }
-    }
-  }
-  return out.empty() ? "rfbench" : out;
+  return ::gethostname(text.data(), text.size() - 1) == 0 ? std::string{text.data()} : std::string{};
 }
 
 struct UdpSocket::Impl {
@@ -140,9 +133,12 @@ bool UdpSocket::send_to(std::string_view data, std::uint32_t address, std::uint1
          static_cast<ssize_t>(data.size());
 }
 
-std::optional<Datagram> UdpSocket::receive(std::chrono::milliseconds timeout) {
+Result<std::optional<Datagram>> UdpSocket::receive(std::chrono::milliseconds timeout) {
   auto const ready = posix::wait_for(impl->descriptor, POLLIN, timeout);
-  if(!ready.has_value() || !*ready) {
+  if(!ready.has_value()) {
+    return std::unexpected{ready.error()};
+  }
+  if(!*ready) {
     return std::nullopt;
   }
   std::array<char, 512> buffer{};
@@ -151,7 +147,10 @@ std::optional<Datagram> UdpSocket::receive(std::chrono::milliseconds timeout) {
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): the socket API's address types
   ssize_t const length = ::recvfrom(impl->descriptor, buffer.data(), buffer.size(), MSG_DONTWAIT, reinterpret_cast<sockaddr *>(&from), &size);
   if(length < 0) {
-    return std::nullopt;
+    if(errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) {
+      return std::nullopt;
+    }
+    return std::unexpected{Error{.status = Status::failed, .message = "cannot receive: " + std::system_category().message(errno)}};
   }
   return Datagram{
       .data = std::string(buffer.data(), static_cast<std::size_t>(length)), .address = ntohl(from.sin_addr.s_addr), .port = ntohs(from.sin_port)};

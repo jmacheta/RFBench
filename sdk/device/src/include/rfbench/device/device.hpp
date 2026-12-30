@@ -213,7 +213,7 @@ struct Schema {
   bool operator==(Schema const &) const = default;
 };
 
-// A uniform axis: count values from start to stop.
+// A uniform axis: count values from start to stop. The time axis of an IQ block stops at the end of the block.
 struct Grid {
   double start = 0;
   double stop = 0;

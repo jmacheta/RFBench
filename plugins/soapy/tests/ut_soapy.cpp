@@ -255,6 +255,19 @@ std::int64_t zero_span_tone_bin(double lo_hz, double rate, std::int64_t fft_size
   return ((index - fft_size / 2) % fft_size + fft_size) % fft_size;
 }
 
+// An acquire of another thread is in its read.
+void wait_for_a_read() {
+  for(;;) {
+    {
+      std::scoped_lock const lock{fake::fake().mutex};
+      if(fake::fake().read_count > 0) {
+        return;
+      }
+    }
+    std::this_thread::sleep_for(1ms);
+  }
+}
+
 class Soapy : public testing::Test {
 protected:
   void SetUp() override {
@@ -525,6 +538,14 @@ TEST_F(Soapy, ASoapyReadsBackEverySetting) {
   EXPECT_LT(real(back, "rf.frequency"), 197e6);
   EXPECT_GT(real(back, "rf.sample_rate"), 0.0);
   EXPECT_GT(real(back, "rf.bandwidth"), 0.0);
+}
+
+TEST_F(Soapy, ASoapyADeviceThatReadsNoRateDoesNotAcquire) {
+  open();
+  fake::fake().rate_reads_zero = true;
+  auto const result = dev().acquire(probe);
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().code, Code::device_error);
 }
 
 TEST_F(Soapy, ASoapyIqBlocksHaveTheSizeAndTimestamps) {
@@ -1307,7 +1328,7 @@ TEST_F(Soapy, ASoapyCloseDuringASteppedSweepReturnsWithin200Ms) {
   RunnerRecorder recorder;
   DeviceRunner runner{nullptr, std::move(*opened), std::make_unique<QuietHost>(), recorder, clock};
   runner.watch();
-  std::this_thread::sleep_for(100ms); // let the acquire start and block in a step's read
+  wait_for_a_read();
   auto const start = std::chrono::steady_clock::now();
   runner.close();
   auto const elapsed = std::chrono::steady_clock::now() - start;
@@ -1871,7 +1892,7 @@ TEST_F(Soapy, ASoapyCloseDuringAReadStreamReturnsWithin200Ms) {
   RunnerRecorder recorder;
   DeviceRunner runner{nullptr, std::move(*opened), std::make_unique<QuietHost>(), recorder, clock};
   runner.watch();
-  std::this_thread::sleep_for(100ms); // let acquire start and block in read_stream
+  wait_for_a_read();
   auto const start = std::chrono::steady_clock::now();
   runner.close();
   auto const elapsed = std::chrono::steady_clock::now() - start;
@@ -3555,7 +3576,7 @@ TEST_F(Generator, ASoapyAnFftWindowWhoseRateTheWaveformDoesNotFitIsRefused) {
 }
 
 TEST_F(Generator, ASoapyALowFixedRateNarrowsATrackingSweepToABoundedNumberOfSteps) {
-  open("lime");
+  open("plutosdr");
   (void)written({{Id{"generator.tracking"}, Value{true}}, {Id{"sweep.center"}, Value{1.9e9}}, {Id{"sweep.span"}, Value{3e9}}});
   (void)written({{Id{"rbw"}, Value{1e3}}, {Id{"rf.sample_rate"}, Value{400e3}}});
   EXPECT_LE(real(values(), "sweep.span"), 10'000 * 0.4 * real(values(), "rf.sample_rate"));
@@ -3648,6 +3669,31 @@ protected:
     return probe.frames().back();
   }
 };
+
+// LimeSuite reaches a frequency below 30 MHz only with a sample rate near 2 MS/s or higher.
+TEST_F(Soapy, ALimeHoldsARateThatTunesBelow30MHz) {
+  fake::fake().frequency_range = { {100e3, 3.8e9, 0} };
+  open("lime");
+  static_cast<void>(written({{Id{"sweep.center"}, Value{100e6}}, {Id{"sweep.span"}, Value{100e3}}}));
+  EXPECT_LT(fake::fake().sample_rate, 2e6);
+  static_cast<void>(written({{Id{"sweep.center"}, Value{7e6}}}));
+  EXPECT_DOUBLE_EQ(fake::fake().sample_rate, 2e6);
+  static_cast<void>(written({{Id{"rf.sample_rate"}, Value{1e6}}}));
+  EXPECT_DOUBLE_EQ(fake::fake().sample_rate, 2e6);
+  static_cast<void>(written({{Id{"sweep.center"}, Value{100e6}}}));
+  EXPECT_DOUBLE_EQ(fake::fake().sample_rate, 1e6);
+}
+
+TEST_F(Generator, ALimeOutputBringsTheRateThatTunesBelow30MHz) {
+  open("lime");
+  (void)written({{Id{"sweep.center"}, Value{100e6}}, {Id{"sweep.span"}, Value{100e3}}});
+  EXPECT_LT(fake::fake().sample_rate, 2e6);
+  ASSERT_EQ(output(true).outcome, Outcome::applied);
+  EXPECT_DOUBLE_EQ(fake::fake().sample_rate, 2e6);
+  EXPECT_DOUBLE_EQ(fake::fake().tx_sample_rate, 2e6);
+  ASSERT_EQ(output(false).outcome, Outcome::applied);
+  EXPECT_LT(fake::fake().sample_rate, 2e6);
+}
 
 // LimeSuite tunes the receive filter for the TIA gain in force and keeps it there when the gain changes.
 TEST_F(Soapy, ALimeTunesItsReceiveFilterWithTheTiaAtItsTop) {

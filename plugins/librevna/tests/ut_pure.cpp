@@ -37,19 +37,9 @@ std::vector<std::filesystem::path> recordings() {
   return files;
 }
 
+// What the plugin sends and what the device answers with.
 bool is_listed_for_replay(PacketType type) {
   switch(type) {
-  case PacketType::RequestDeviceInfo:
-  case PacketType::RequestDeviceStatus:
-  case PacketType::RequestSourceCal:
-  case PacketType::RequestReceiverCal:
-  case PacketType::RequestFrequencyCorrection:
-  case PacketType::SetIdle:
-  case PacketType::SweepSettings:
-  case PacketType::SpectrumAnalyzerSettings:
-  case PacketType::Generator:
-  case PacketType::Reference:
-  case PacketType::InitiateSweep:
   case PacketType::Ack:
   case PacketType::Nack:
   case PacketType::DeviceInfo:
@@ -61,7 +51,7 @@ bool is_listed_for_replay(PacketType type) {
   case PacketType::SpectrumAnalyzerResult:
     return true;
   default:
-    return false;
+    return FakeDevice::is_listed(type);
   }
 }
 

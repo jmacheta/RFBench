@@ -39,7 +39,12 @@ std::unique_ptr<Announcer> Announcer::start(transport::DiscoveryTarget const &ta
   announcer->thread = std::jthread{
       [socket = std::move(*opened), answer = transport::encode_announcement(announcement), listening, netmask](std::stop_token const &stop) mutable {
         while(!stop.stop_requested()) {
-          auto const query = socket.receive(std::chrono::milliseconds(200));
+          auto const received = socket.receive(std::chrono::milliseconds(200));
+          if(!received.has_value()) {
+            logging::server_log(device::Level::warning, "this server is no longer announced: " + received.error().message);
+            return;
+          }
+          auto const &query = *received;
           if(query.has_value() && transport::is_discovery_query(query->data) && (query->address & netmask) == (listening & netmask)) {
             static_cast<void>(socket.send_to(answer, query->address, query->port));
           }

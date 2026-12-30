@@ -1,4 +1,5 @@
 #include "siglent_fixture.hpp"
+#include "siglent_internal.hpp"
 
 namespace {
 

@@ -20,6 +20,9 @@ namespace rfbench::plugins::soapy {
 // implementation forwards them unchanged.
 inline constexpr int soapysdr_tx = 0;
 inline constexpr int soapysdr_rx = 1;
+// Below 30 MHz LimeSuite mixes digitally, by at most 15.5 times the sample rate: the rate that reaches 0 Hz.
+inline constexpr double lime_lo_min_hz = 30e6;
+inline constexpr double lime_mixing_rate_hz = 2e6;
 
 // A SoapySDR range copied out of SoapySDR::Range, so the interface does not leak the library's type.
 struct SoapyRange {
@@ -87,8 +90,8 @@ public:
   virtual StreamRead read_stream(void *stream, void *const *buffs, std::size_t num_elems, long timeout_us) = 0;
   // One write of the single TX channel's samples: the samples taken, or a SOAPY_SDR_* error code (< 0).
   virtual long write_stream(void *stream, void const *const *buffs, std::size_t num_elems, long timeout_us) = 0;
-  // The stream's time now, in ns; 0 when the driver reports none.
-  virtual long long stream_time_ns(void *stream) = 0;
+  // The stream's time now, in ns.
+  virtual std::optional<long long> stream_time_ns(void *stream) = 0;
   virtual void close_stream(void *stream) = 0;
 
   // Frontend corrections: the DC offset mode, the manual DC offset and the IQ balance, each behind the device's has_*

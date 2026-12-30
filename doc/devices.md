@@ -65,6 +65,8 @@ Address `soapy:driver=<driver>`, with `serial=` or `uri=` where there is more th
 
 - Levels are in dBFS, not dBm, until you [calibrate the level](calibration.md#level-calibration-of-a-receiver).
 - The tuner leaks at its own frequency, so RFBench keeps it outside the window you ask for.
+- A signal at the tuner frequency minus some offset shows weaker at the tuner frequency plus that offset, where it can look
+  like a signal of its own. **Calibrate RX** on a LimeSDR lowers it.
 - A window wider than the sample rate is swept in steps. IQ is only available without steps.
 - A transmitter is off until you switch the generator output on, and goes off on any fault or when you close the device.
   It has no level in dBm.

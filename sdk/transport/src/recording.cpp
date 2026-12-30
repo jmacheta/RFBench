@@ -70,6 +70,10 @@ public:
     } else {
       append_failure(result.error());
     }
+    if(!file && !reported) {
+      reported = true;
+      return std::unexpected{Error{.status = Status::failed, .message = "cannot write the recording, it ends here"}};
+    }
     return result;
   }
 
@@ -90,6 +94,7 @@ public:
 private:
   std::unique_ptr<Stream> inner;
   std::ofstream file;
+  bool reported = false; // a failed file is one error, then the device goes on unrecorded
   // NOLINTNEXTLINE(cppcoreguidelines-avoid-const-or-ref-data-members): the recording's zero point is fixed when it opens and never moves again
   std::chrono::steady_clock::time_point const start = std::chrono::steady_clock::now();
 
@@ -252,17 +257,21 @@ Result<std::unique_ptr<Stream>> replay(std::filesystem::path const &file) {
     if(!json.is_object()) {
       return unreadable(file.string() + " line " + std::to_string(line) + ": not a JSON object");
     }
-    if(line == 1) {
-      if(json.value(std::string{header_key}, 0) != format_version) {
-        return unreadable(file.string() + " is no serial recording of this version");
+    try {
+      if(line == 1) {
+        if(json.value(std::string{header_key}, 0) != format_version) {
+          return unreadable(file.string() + " is no serial recording of this version");
+        }
+        continue;
       }
-      continue;
+      auto event = event_from_line(json, line);
+      if(!event.has_value()) {
+        return unreadable(file.string() + " line " + std::to_string(line) + ": no dir tx or rx with data or hex, quiet, eof or error");
+      }
+      events.push_back(std::move(*event));
+    } catch(nlohmann::json::type_error const &error) {
+      return unreadable(file.string() + " line " + std::to_string(line) + ": " + error.what());
     }
-    auto event = event_from_line(json, line);
-    if(!event.has_value()) {
-      return unreadable(file.string() + " line " + std::to_string(line) + ": no dir tx or rx with data or hex, quiet, eof or error");
-    }
-    events.push_back(std::move(*event));
   }
   if(line == 1) {
     return unreadable(file.string() + " is empty");

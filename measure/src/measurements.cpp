@@ -602,15 +602,16 @@ struct Intermod {
   double window = 0;
 };
 
-// One IM3 product: "lower" or "upper", where it is expected, and the tone's level on that side.
+// One IM3 product: "lower" or "upper", where it is expected, and the levels of the tone beside it and of the other one.
 struct Side {
   std::string name;
   double expected = 0;
-  double tone_level = 0;
+  double near_level = 0;
+  double far_level = 0;
 };
 
 void run_toi_side(MeasurementResult &out, Intermod const &intermod, Side const &side) {
-  auto const &[name, expected, tone_level] = side;
+  auto const &[name, expected, near_level, far_level] = side;
   Prepared const &prepared = intermod.input.prepared;
   Row &product = row_of(out, "im3_" + name);
   Row &intercept = row_of(out, "toi_" + name);
@@ -637,7 +638,8 @@ void run_toi_side(MeasurementResult &out, Intermod const &intermod, Side const &
   double const level = bound ? std::max(prepared.level[point], intermod.noise.floor) : prepared.level[point];
   product.value = from_db(level, prepared.scale);
   product.bound = bound ? Bound::max : Bound::none;
-  intercept.value = from_db(tone_level + ((tone_level - level) / 2), prepared.scale);
+  // The product at 2f1 − f2 grows with the square of f1 and with f2.
+  intercept.value = from_db(near_level + ((far_level - level) / 2), prepared.scale);
   intercept.bound = bound ? Bound::min : Bound::none;
   out.art.marks.push_back({.x = *product.x, .y = *product.value, .label = "IM3"});
 }
@@ -704,8 +706,8 @@ void run_toi(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInp
   }
   Tone const &low = tones[0].x <= tones[1].x ? tones[0] : tones[1];
   Tone const &high = tones[0].x <= tones[1].x ? tones[1] : tones[0];
-  run_toi_side(out, intermod, {.name = "lower", .expected = (2 * low.x) - high.x, .tone_level = low.level});
-  run_toi_side(out, intermod, {.name = "upper", .expected = (2 * high.x) - low.x, .tone_level = high.level});
+  run_toi_side(out, intermod, {.name = "lower", .expected = (2 * low.x) - high.x, .near_level = low.level, .far_level = high.level});
+  run_toi_side(out, intermod, {.name = "upper", .expected = (2 * high.x) - low.x, .near_level = high.level, .far_level = low.level});
   auto const sides_of = [&out](Bound bound) {
     std::vector<double> found;
     for(auto const *id : {"toi_lower", "toi_upper"}) {

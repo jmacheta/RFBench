@@ -65,7 +65,8 @@ bool within_window_slack(Parameter const &parameter, double read_back, double li
 }
 
 /** It must be coerced to the nearest limit, or rejected with only allowed commands sent. */
-void check_out_of_range(Session &session, Fixture const &fixture, Parameter const &parameter, Value const &value) {
+void check_out_of_range(Session &session, Parameter const &parameter, Value const &value) {
+  Fixture const &fixture = session.fixture();
   auto const before = session.sent();
   auto report = session.write({{parameter.id, value}});
   if(!report.has_value()) {
@@ -310,7 +311,7 @@ void check_write(Fixture const &fixture) {
       EXPECT_EQ(report->settings_sequence, sequence_before) << safe.id << " changed no shapes_data value, the settings sequence moved";
     }
     if(auto const &out_of_range = safe.out_of_range; out_of_range.has_value()) {
-      check_out_of_range(session, fixture, *parameter, out_of_range.value());
+      check_out_of_range(session, *parameter, out_of_range.value());
     }
     if(parameter->type == Type::choice) {
       check_refused(session, safe.id, Value{std::string{"no_such_option"}});

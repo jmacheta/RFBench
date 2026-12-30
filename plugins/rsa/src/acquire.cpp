@@ -5,7 +5,6 @@
 #include <cmath>
 #include <complex>
 #include <cstdint>
-#include <cstring>
 #include <functional>
 #include <limits>
 #include <optional>
@@ -46,7 +45,6 @@ constexpr std::uint32_t stream_status_mask = 0x3F;
 
 // The filter's settling and the transfer (bench: 10 to 130 ms).
 constexpr double zero_span_overhead_s = 0.5;
-constexpr double watt_to_dbm_offset = 30.0;
 constexpr double iq_power_divisor = 2.0 * iq_load_ohm; // W = (I^2 + Q^2) / (2 R) for peak-amplitude I and Q
 
 // Interleaved I, Q samples.
@@ -66,8 +64,7 @@ float reduce_group(std::span<float const> group, v::SpectrumDetectors detector, 
   } else if(detector == v::SpectrumDetector_AverageVRMS) {
     power = std::ranges::fold_left(watts, 0.0, std::plus<>{}) / static_cast<double>(count);
   }
-  constexpr double floor_w = 1e-30; // the log of an exact zero
-  return static_cast<float>(from_dbm((10.0 * std::log10(std::max(power, floor_w))) + watt_to_dbm_offset, unit));
+  return static_cast<float>(from_dbm(dbm_of_watt(power), unit));
 }
 
 void report_wait(Progress &progress, bool waiting_for_trigger, double fraction) {
@@ -144,20 +141,11 @@ Result<Wait> RsaDevice::wait_ready(Progress &progress, bool acquiring) {
 }
 
 Result<void> RsaDevice::start_measurement() {
-  if(zero_span == spectrum_enabled || (zero_span && !spectrum_set)) { // zero span needs it off (also once after open), the spectrum on
-    if(auto const checked = check("SPECTRUM_SetEnable", api.SPECTRUM_SetEnable(!zero_span)); !checked.has_value()) {
-      return std::unexpected{checked.error()};
-    }
-    spectrum_enabled = !zero_span;
-    spectrum_set = true;
+  // zero span needs the spectrum measurement off
+  if(auto const checked = check("SPECTRUM_SetEnable", engine.set_spectrum(api, !zero_span)); !checked.has_value()) {
+    return std::unexpected{checked.error()};
   }
-  if(!running) {
-    if(auto const checked = check("DEVICE_Run", api.DEVICE_Run()); !checked.has_value()) {
-      return std::unexpected{checked.error()};
-    }
-    running = true;
-  }
-  return {};
+  return engine.run(api);
 }
 
 Result<void> RsaDevice::arm_acquisition() {
@@ -294,16 +282,9 @@ Result<Frame> RsaDevice::take_trace(Pending acquisition) {
   if(!channels.has_value()) {
     return std::unexpected{channels.error()};
   }
-  read_back.adc_overrange = (status & v::AcqDataStatus_ADC_OVERRANGE) != 0;
-  read_back.ref_osc_unlock = (status & v::AcqDataStatus_REF_OSC_UNLOCK) != 0;
-  read_back.low_supply = (status & v::AcqDataStatus_LOW_SUPPLY_VOLTAGE) != 0;
-  read_back.data_lost = (status & v::AcqDataStatus_ADC_DATA_LOST) != 0;
+  take_status(status);
   if(auto const events = read_events(); !events.has_value()) {
     return std::unexpected{events.error()};
-  }
-  if((status & v::AcqDataStatus_LOW_SUPPLY_VOLTAGE) != 0 && !low_supply_logged) {
-    low_supply_logged = true;
-    host.log(Level::warning, "RSA reports a low supply voltage (power or USB)");
   }
   Frame frame;
   frame.stream = "spectrum";
@@ -313,15 +294,30 @@ Result<Frame> RsaDevice::take_trace(Pending acquisition) {
   frame.x = Axis{.points = acquisition.grid, .unit = acquisition.zero_span ? "s" : "Hz"};
   frame.channels = std::move(channels.value());
   frame.provenance = acquisition.provenance;
-  frame.info.emplace_back("acq_status", Value{static_cast<std::int64_t>(status)});
+  flag_frame(frame, status);
   frame.complete = true;
-  frame.gap = (status & v::AcqDataStatus_ADC_DATA_LOST) != 0;
-  frame.overload = (status & v::AcqDataStatus_ADC_OVERRANGE) != 0;
-  frame.uncalibrated = (status & v::AcqDataStatus_REF_OSC_UNLOCK) != 0;
   if(!continuous) {
     armed = false;
   }
   return frame;
+}
+
+void RsaDevice::take_status(std::uint32_t status) {
+  read_back.adc_overrange = (status & v::AcqDataStatus_ADC_OVERRANGE) != 0;
+  read_back.ref_osc_unlock = (status & v::AcqDataStatus_REF_OSC_UNLOCK) != 0;
+  read_back.low_supply = (status & v::AcqDataStatus_LOW_SUPPLY_VOLTAGE) != 0;
+  read_back.data_lost = (status & v::AcqDataStatus_ADC_DATA_LOST) != 0;
+  if(read_back.low_supply && !low_supply_logged) {
+    low_supply_logged = true;
+    host.log(Level::warning, "RSA reports a low supply voltage (power or USB)");
+  }
+}
+
+void RsaDevice::flag_frame(Frame &frame, std::uint32_t status) const {
+  frame.gap = read_back.data_lost;
+  frame.overload = read_back.adc_overrange;
+  frame.uncalibrated = read_back.ref_osc_unlock;
+  frame.info.emplace_back("acq_status", Value{static_cast<std::int64_t>(status)});
 }
 
 Result<void> RsaDevice::read_events() {
@@ -362,7 +358,7 @@ Result<void> RsaDevice::finish_pending(Progress &progress) {
     if(auto const checked = check("DEVICE_Stop", api.DEVICE_Stop()); !checked.has_value()) {
       return std::unexpected{checked.error()};
     }
-    running = false;
+    engine.running = false;
     pending.reset();
     return {};
   }
@@ -411,46 +407,23 @@ Result<void> RsaDevice::poll_status(Sink &sink) {
   return {};
 }
 
-// For a vendor call that needs the device idle: the IQ stream or the DPX first, then the run and its pending acquisition.
+// For a vendor call that needs the device idle: the pending acquisition ends with the run.
 Result<void> RsaDevice::stop_run() {
-  if(dpx_enabled) {
-    if(auto const checked = check("DPX_SetEnable", api.DPX_SetEnable(false)); !checked.has_value()) {
-      return std::unexpected{checked.error()};
-    }
-    dpx_enabled = false;
+  if(auto const stopped = engine.stop(api, pending.has_value()); !stopped.has_value()) {
+    return stopped;
   }
-  if(streaming) {
-    if(auto const checked = check("IQSTREAM_Stop", api.IQSTREAM_Stop()); !checked.has_value()) {
-      return std::unexpected{checked.error()};
-    }
-    streaming = false;
-  }
-  if(pending.has_value() || running) {
-    if(auto const checked = check("DEVICE_Stop", api.DEVICE_Stop()); !checked.has_value()) {
-      return std::unexpected{checked.error()};
-    }
-    running = false;
-    pending.reset();
-  }
+  pending.reset();
   return {};
 }
 
-/** The library aborts the process on IQ with the spectrum measurement on, so it is switched off, also once after open. */
 Result<void> RsaDevice::start_stream() {
-  if(spectrum_enabled || !spectrum_set) {
-    if(auto const checked = check("SPECTRUM_SetEnable", api.SPECTRUM_SetEnable(false)); !checked.has_value()) {
-      return std::unexpected{checked.error()};
-    }
-    spectrum_enabled = false;
-    spectrum_set = true;
+  if(auto const checked = check("SPECTRUM_SetEnable", engine.set_spectrum(api, false)); !checked.has_value()) {
+    return std::unexpected{checked.error()};
   }
-  if(!running) {
-    if(auto const checked = check("DEVICE_Run", api.DEVICE_Run()); !checked.has_value()) {
-      return std::unexpected{checked.error()};
-    }
-    running = true;
+  if(auto const started = engine.run(api); !started.has_value()) {
+    return started;
   }
-  if(!streaming) {
+  if(!engine.streaming) {
     if(auto const checked = check("IQSTREAM_SetOutputConfiguration", api.IQSTREAM_SetOutputConfiguration(v::IQSOD_CLIENT, v::IQSODT_SINGLE));
        !checked.has_value()) {
       return std::unexpected{checked.error()};
@@ -459,21 +432,9 @@ Result<void> RsaDevice::start_stream() {
     if(auto const checked = check("IQSTREAM_Start", api.IQSTREAM_Start()); !checked.has_value()) {
       return std::unexpected{checked.error()};
     }
-    streaming = true;
+    engine.streaming = true;
     stream_restarted = true;
   }
-  return {};
-}
-
-/** The device keeps running. */
-Result<void> RsaDevice::stop_stream() {
-  if(!streaming) {
-    return {};
-  }
-  if(auto const checked = check("IQSTREAM_Stop", api.IQSTREAM_Stop()); !checked.has_value()) {
-    return std::unexpected{checked.error()};
-  }
-  streaming = false;
   return {};
 }
 
@@ -483,7 +444,7 @@ Result<void> RsaDevice::finish_stream(StopReason stop) {
     return std::unexpected{Error{.code = Code::cancelled, .message = "closed during the IQ stream", .id = {}}};
   }
   if(stop == StopReason::idle) {
-    return stop_stream();
+    return engine.stop_stream(api);
   }
   return {};
 }
@@ -500,7 +461,6 @@ Result<void> RsaDevice::acquire_stream(Sink &sink) {
   if(auto const checked = check("IQSTREAM_GetIQDataBufferSize", api.IQSTREAM_GetIQDataBufferSize(&block)); !checked.has_value()) {
     return std::unexpected{checked.error()};
   }
-  std::vector<float> samples(2 * static_cast<std::size_t>(block));
   auto const sequence = settings_sequence;
   Values const provenance = provenance_now();
   double const rate = read_back.stream_rate_hz;
@@ -525,7 +485,8 @@ Result<void> RsaDevice::acquire_stream(Sink &sink) {
     last_block = clock.now();
     int length = 0;
     v::IQSTRMIQINFO info{};
-    if(auto const checked = check("IQSTREAM_GetIQData", api.IQSTREAM_GetIQData(samples.data(), &length, &info)); !checked.has_value()) {
+    std::vector<std::complex<float>> data(static_cast<std::size_t>(block)); // the library writes into the frame's samples
+    if(auto const checked = check("IQSTREAM_GetIQData", api.IQSTREAM_GetIQData(data.data(), &length, &info)); !checked.has_value()) {
       return std::unexpected{checked.error()};
     }
     bool const restarted = std::exchange(stream_restarted, false);
@@ -544,8 +505,7 @@ Result<void> RsaDevice::acquire_stream(Sink &sink) {
     frame.x = Axis{.points = Grid{.start = start, .stop = start + duration, .count = static_cast<std::uint32_t>(count)}, .unit = "s"};
     frame.time = std::chrono::system_clock::now();
     frame.time_start = frame.time - std::chrono::duration_cast<std::chrono::system_clock::duration>(std::chrono::duration<double>(duration));
-    std::vector<std::complex<float>> data(count);
-    std::memcpy(static_cast<void *>(data.data()), samples.data(), count * sizeof(std::complex<float>));
+    data.resize(count);
     frame.channels.push_back(Channel{.id = "rx[1]", .unit = "V", .data = std::move(data)});
     frame.provenance = provenance;
     frame.info.emplace_back("acq_status", Value{static_cast<std::int64_t>(status)});

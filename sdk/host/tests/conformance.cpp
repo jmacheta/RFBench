@@ -4,6 +4,7 @@
 
 #include "rfbench/conformance/suite.hpp"
 #include "rfbench/host/hosted.hpp"
+#include "sim_fixtures.hpp"
 
 namespace {
 
@@ -18,7 +19,7 @@ auto hosted(std::string const &address) {
 }
 
 std::vector<Fixture> fixtures() {
-  Fixture analyzer;
+  Fixture analyzer = rfbench::plugins::sim::analyzer_fixture();
   analyzer.label = "hosted_sim_analyzer";
   analyzer.name = "sim";
   analyzer.module = RFBENCH_UT_MODULE_SIM;
@@ -27,28 +28,14 @@ std::vector<Fixture> fixtures() {
                                                                                                        rfbench::device::Progress &progress) {
     return check == Check::random_writes ? fast(check, host, progress) : slow(check, host, progress);
   };
-  analyzer.x_units = {{"spectrum", "Hz"}};
-  analyzer.running = rfbench::conformance::Running{.values = {{"continuous", rfbench::device::Value{true}}}, .action = std::nullopt};
-  analyzer.safe_writes = {
-      {"sweep.points", rfbench::device::Value{std::int64_t{201}}, rfbench::device::Value{std::int64_t{1}}, "coerced by the device"},
-      {"rbw", rfbench::device::Value{10000.0}, rfbench::device::Value{1.0e12}, "coerced by the device"},
-      {"trace[1].mode", rfbench::device::Value{std::string{"max_hold"}}, std::nullopt, "an in-range write"},
-      {"continuous", rfbench::device::Value{false}, std::nullopt, "an in-range write"},
-      {"unit.power", rfbench::device::Value{std::string{"dBmV"}}, std::nullopt, "a write that changes the schema"},
-      {"ref_level", rfbench::device::Value{-30.0}, std::nullopt, "an in-range write"},
-  };
-  analyzer.shapes_data_deviations = {{"ref_level", true}};
-  analyzer.cancel_action = rfbench::conformance::CancelAction{.id = "self_test", .arguments = {}};
   analyzer.opt_outs = {{Check::open_close, "", "no device sits behind the sim; open and close have nothing to change"}};
 
-  Fixture vna;
+  Fixture vna = rfbench::plugins::sim::vna_fixture();
   vna.label = "hosted_sim_vna";
   vna.name = "sim";
   vna.module = RFBENCH_UT_MODULE_SIM;
   vna.open = hosted("sim:vna?speed=1000");
-  vna.x_units = {{"s_parameters", "Hz"}};
-  vna.opt_outs = {{Check::open_close, "", "no device sits behind the sim; open and close have nothing to change"},
-                  {Check::stop, "cancel", "sim:vna has no cancellable action"}};
+  vna.opt_outs.push_back({Check::open_close, "", "no device sits behind the sim; open and close have nothing to change"});
 
   return {analyzer, vna};
 }

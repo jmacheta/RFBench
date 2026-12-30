@@ -26,7 +26,7 @@ struct Ipv4Interface {
 [[nodiscard]] std::optional<std::uint32_t> parse_ipv4(std::string const &text);
 [[nodiscard]] std::string format_ipv4(std::uint32_t address);
 [[nodiscard]] constexpr bool is_loopback(std::uint32_t address) { return (address >> 24U) == 127; }
-// This machine's name as far as it is printable without blanks, cut at 63 characters; "rfbench" when there is none.
+// This machine's name as the system gives it, "" when it gives none.
 [[nodiscard]] std::string host_name();
 
 struct Datagram {
@@ -53,8 +53,8 @@ public:
   void multicast_from(std::uint32_t interface_address);
   // False when the datagram could not be sent.
   bool send_to(std::string_view data, std::uint32_t address, std::uint16_t port);
-  // The next datagram, or nullopt when none came within the timeout.
-  [[nodiscard]] std::optional<Datagram> receive(std::chrono::milliseconds timeout);
+  // The next datagram, nullopt when none came within the timeout, an error when the socket failed.
+  [[nodiscard]] Result<std::optional<Datagram>> receive(std::chrono::milliseconds timeout);
 
 private:
   struct Impl;

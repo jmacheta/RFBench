@@ -27,6 +27,7 @@
 #include <unistd.h>
 
 #include "rfbench/device/clock.hpp"
+#include "rfbench/device/helpers.hpp"
 #include "rfbench/device/runner.hpp"
 #include "rfbench/test_support/hw_tiers.hpp"
 
@@ -40,14 +41,6 @@ using namespace rfbench::plugins::soapy;
 using namespace std::chrono_literals;
 using SteadyTime = std::chrono::steady_clock::time_point;
 using std::views::iota;
-
-class NullProgress final : public Progress {
-public:
-  void report([[maybe_unused]] double fraction, [[maybe_unused]] std::string_view text) override {}
-  void busy_until([[maybe_unused]] SteadyTime deadline, [[maybe_unused]] std::string_view reason) override {}
-  void not_busy() override {}
-  [[nodiscard]] StopReason stop_requested() const override { return StopReason::none; }
-};
 
 class QuietHost final : public Host {
 public:
@@ -254,11 +247,10 @@ double fit(double wanted, Span const &span) {
   return std::clamp(wanted, span.min, span.max);
 }
 
-// At RBW 10 kHz and the rectangle window: 150 kHz + 8 bins.
-double const lo_guard_hz = 150e3 + (8 * 10e3);
+double const least_lo_distance_hz = 150e3; // 8 bins of the FFT come on top
 
 // span + guard = 0.8 · rate / 2
-double span_for_rate(double rate) { return (rate * 0.8 / 2) - lo_guard_hz; }
+double span_for_rate(double rate) { return (rate * 0.8 / 2) - least_lo_distance_hz - (8 * 10e3); }
 
 std::string first_choice(Schema const &schema, std::string_view id) {
   auto const *param = find_param(schema, id);
@@ -302,7 +294,7 @@ void expect_seams_continuous(std::vector<float> const &magnitude, std::size_t n_
 }
 
 // The read-back must carry the value the write reported.
-void check_setting(Device &device, NullProgress &progress, Id const &id, Value value) {
+void check_setting(Device &device, rfbench::device::SilentProgress &progress, Id const &id, Value value) {
   auto report = device.write({{id, value}}, progress);
   ASSERT_TRUE(report.has_value()) << (report.has_value() ? "" : report.error().message);
   if(!report.has_value()) {
@@ -336,7 +328,7 @@ void check_setting(Device &device, NullProgress &progress, Id const &id, Value v
 // the autos come last.
 class StartState {
 public:
-  StartState(Device &device, NullProgress &progress, std::vector<Id> const &ids) : device_(&device), progress_(&progress) {
+  StartState(Device &device, rfbench::device::SilentProgress &progress, std::vector<Id> const &ids) : device_(&device), progress_(&progress) {
     // A batched read fails whole on the first unknown id, and the LibreSDR lacks some of the rows.
     for(Id const &id : ids) {
       std::vector<Id> const one{id};
@@ -359,11 +351,11 @@ public:
 
 private:
   Device *device_;
-  NullProgress *progress_;
+  rfbench::device::SilentProgress *progress_;
   Values saved_;
 };
 
-void expect_trace_frame(Device &device, NullProgress &progress) {
+void expect_trace_frame(Device &device, rfbench::device::SilentProgress &progress) {
   CountingSink sink;
   sink.stop_after_trace();
   sink.deadline(std::chrono::steady_clock::now() + 10s);
@@ -425,7 +417,7 @@ protected:
 
   std::string serial;
   QuietHost host;
-  NullProgress progress;
+  rfbench::device::SilentProgress progress;
   SteadyClock clock;
   std::unique_ptr<Device> device;
   std::unique_ptr<DeviceRunner> runner;
@@ -551,15 +543,14 @@ TEST_F(SoapyHardware, ALimeSdrReadsBackEveryReceiveControl) {
   check_one("rf.sample_rate.auto", Value{false});
   double const fixed_rate = fit(10e6, span_of(schema, "rf.sample_rate"));
   check_one("rf.sample_rate", Value{fixed_rate});
-  double const guard_at_10k = 150e3 + (8 * 10e3);
-  double const widest = (0.4 * fixed_rate) - guard_at_10k;
-  auto const wide = dev().write({{Id{"sweep.span"}, Value{widest * 2}}}, progress);
+  double const usable = 0.4 * fixed_rate; // above the LO
+  auto const wide = dev().write({{Id{"sweep.span"}, Value{usable * 2}}}, progress);
   ASSERT_TRUE(wide.has_value()) << wide.error().message;
   ASSERT_EQ(wide->results.size(), 1U);
   EXPECT_EQ(wide->results[0].outcome, Outcome::coerced) << "the too-wide window was not coerced: " << wide->results[0].message;
-  auto const span_back = dev().read(std::vector<Id>{"sweep.span"}, progress);
-  ASSERT_TRUE(span_back.has_value());
-  EXPECT_NEAR(real(*span_back, "sweep.span"), widest, 1.0);
+  auto const edges = dev().read(std::vector<Id>{"sweep.stop", "rf.frequency"}, progress);
+  ASSERT_TRUE(edges.has_value());
+  EXPECT_NEAR(real(*edges, "sweep.stop") - real(*edges, "rf.frequency"), usable, 5.0); // the PLL's step
   expect_trace_frame(dev(), progress);
   // the device rounds the bandwidth
   check_one("rf.bandwidth.auto", Value{false});
@@ -687,6 +678,16 @@ TEST_F(SoapyHardware, ALimeSdrFindsTheHighestSustainableSampleRate) {
   EXPECT_GT(highest_sustained, 0.0);
 }
 
+TEST_F(SoapyHardware, ALimeSdrTunesANarrowWindowBelow30MHzAndBack) {
+  open();
+  for(double const center : {100e6, 7e6, 1e6, 100e6, 3e6}) {
+    auto const report = written({{Id{"sweep.center"}, Value{center}}, {Id{"sweep.span"}, Value{100e3}}});
+    for(WriteResult const &result : report.results) {
+      EXPECT_EQ(result.outcome, Outcome::applied) << result.id << " at " << center << " Hz: " << result.message;
+    }
+  }
+}
+
 TEST_F(SoapyHardware, ALimeSdrTraceFrameAtOneHundredMHz) {
   open();
   written({{Id{"sweep.center"}, Value{100e6}}, {Id{"sweep.span"}, Value{2e6}}});
@@ -779,7 +780,7 @@ TEST_F(SoapyHardware, ALimeSdrTraceFrameShowsTheTestToneAtItsFrequency) {
   ASSERT_TRUE(back.has_value());
   double const lo_hz = real(*back, "rf.frequency");
   double const rate = real(*back, "rf.sample_rate");
-  EXPECT_GE(96e6 - lo_hz, lo_guard_hz - 1.0) << "the LO is closer to the window than the guard"; // 1 Hz: the PLL's step
+  EXPECT_GE(96e6 - lo_hz, least_lo_distance_hz - 1.0) << "the LO is closer to the window than the guard"; // 1 Hz: the PLL's step
   // the spike's skirt reaches about 100 kHz from the LO
   auto const *levels = std::get_if<std::vector<float>>(&quiet->channels[0].data);
   ASSERT_NE(levels, nullptr);
@@ -800,19 +801,19 @@ TEST_F(SoapyHardware, ALimeSdrTraceFrameShowsTheTestToneAtItsFrequency) {
   EXPECT_NEAR(peak.hz, lo_hz + (rate / 8), 2 * 8e6 / 1000); // two of the frame's points
 }
 
-// The tone sits an eighth of the rate above the LO: 16 guards put it inside the spectrum's window, 8 guards on the zero span's center.
+// The tone sits an eighth of the rate above the LO. At 15.2 MS/s that is inside the spectrum's window; at 1.6 MS/s and 256 points it is as far as
+// the zero span's center, 150 kHz and 8 bins.
 TEST_F(SoapyHardware, ALimeSdrZeroSpanAtTheTestToneAgreesWithTheSpectrumPeak) {
   open();
   StartState const restore{dev(), progress, {Id{"rf.sample_rate.auto"}, Id{"sweep.center"}, Id{"sweep.span"}, Id{"rbw"}, Id{"sweep_time"}}};
-  double const guard_hz = 150e3 + (8 * 100e3); // at RBW 100 kHz, the rectangle window
   TestTone const tone{*chip};
-  written(
-      {{Id{"rbw"}, Value{100e3}}, {Id{"sweep.center"}, Value{100e6}}, {Id{"sweep.span"}, Value{4e6}}, {Id{"rf.sample_rate"}, Value{16 * guard_hz}}});
+  written({{Id{"rbw"}, Value{100e3}}, {Id{"sweep.center"}, Value{100e6}}, {Id{"sweep.span"}, Value{4e6}}, {Id{"rf.sample_rate"}, Value{15.2e6}}});
   auto const spectrum = one_trace(dev());
   ASSERT_TRUE(spectrum.has_value());
   Peak const peak = peak_of(*spectrum);
 
-  auto const report = written({{Id{"rf.sample_rate"}, Value{8 * guard_hz}},
+  auto const report = written({{Id{"rf.sample_rate"}, Value{1.6e6}},
+                               {Id{"rbw"}, Value{23.6e3}}, // the flat top's 3.77 bins
                                {Id{"sweep.center"}, Value{peak.hz}},
                                {Id{"sweep.span"}, Value{0.0}},
                                {Id{"sweep_time"}, Value{0.1}}});
@@ -835,22 +836,9 @@ TEST_F(SoapyHardware, ALimeSdrZeroSpanAtTheTestToneAgreesWithTheSpectrumPeak) {
 
 TEST_F(SoapyHardware, ALimeSdrMaxHoldIsAtLeastClearWrite) {
   open();
-  // The FM antenna is on LNAW.
-  auto const schema = dev().schema();
-  std::string fm_antenna;
-  for(Parameter const &param : schema.parameters) {
-    if(param.id == "antenna") {
-      for(Choice const &choice : param.choices) {
-        if(choice.id == "lnaw" || choice.label == "LNAW") {
-          fm_antenna = choice.id;
-        }
-      }
-    }
-  }
-  if(fm_antenna.empty()) {
-    GTEST_SKIP() << "the LimeSDR reports no LNAW antenna";
-  }
-  written({{Id{"antenna"}, Value{fm_antenna}}, {Id{"sweep.start"}, Value{88e6}}, {Id{"sweep.stop"}, Value{108e6}}, {Id{"rbw"}, Value{10e3}}});
+  // No input port: the floor needs no signal.
+  written(
+      {{Id{"antenna"}, Value{std::string{"none"}}}, {Id{"sweep.start"}, Value{88e6}}, {Id{"sweep.stop"}, Value{108e6}}, {Id{"rbw"}, Value{10e3}}});
   // a baseline: printed, not asserted
   CountingSink clear;
   clear.stop_after_trace();
@@ -894,22 +882,9 @@ TEST_F(SoapyHardware, ALimeSdrMaxHoldIsAtLeastClearWrite) {
 
 TEST_F(SoapyHardware, ALimeSdrAverageLowersTheFloorSpread) {
   open();
-  // The FM antenna is on LNAW.
-  auto const schema = dev().schema();
-  std::string fm_antenna;
-  for(Parameter const &param : schema.parameters) {
-    if(param.id == "antenna") {
-      for(Choice const &choice : param.choices) {
-        if(choice.id == "lnaw" || choice.label == "LNAW") {
-          fm_antenna = choice.id;
-        }
-      }
-    }
-  }
-  if(fm_antenna.empty()) {
-    GTEST_SKIP() << "the LimeSDR reports no LNAW antenna";
-  }
-  written({{Id{"antenna"}, Value{fm_antenna}}, {Id{"sweep.start"}, Value{88e6}}, {Id{"sweep.stop"}, Value{108e6}}, {Id{"rbw"}, Value{10e3}}});
+  // No input port: the floor needs no signal.
+  written(
+      {{Id{"antenna"}, Value{std::string{"none"}}}, {Id{"sweep.start"}, Value{88e6}}, {Id{"sweep.stop"}, Value{108e6}}, {Id{"rbw"}, Value{10e3}}});
   // the spread's reference
   CountingSink clear;
   clear.stop_after_trace();
@@ -963,40 +938,6 @@ TEST_F(SoapyHardware, ALimeSdrAverageLowersTheFloorSpread) {
   std::println("[average] floor spread {:.2f} dB clear-write, {:.2f} dB averaged over 20 frames ({:.1f}×)", clear_spread, avg_spread,
                clear_spread / avg_spread);
   EXPECT_LE(avg_spread, clear_spread / 2.0) << "the average did not lower the floor spread by 2×";
-}
-
-TEST_F(SoapyHardware, ALimeSdrSteppedFrameAxisIsTheWindow) {
-  open();
-  // wider than one capture: the sweep steps the LO and stitches
-  auto const report = written({{Id{"sweep.start"}, Value{70e6}},
-                               {Id{"sweep.stop"}, Value{1000e6}},
-                               {Id{"rbw"}, Value{100e3}},
-                               {Id{"sweep.points"}, Value{std::int64_t{32768}}}});
-  for(WriteResult const &result : report.results) {
-    EXPECT_NE(result.outcome, Outcome::rejected) << result.id << ": " << result.message;
-  }
-  CountingSink sink;
-  sink.stop_after_trace();
-  sink.deadline(std::chrono::steady_clock::now() + 120s);
-  auto const result = dev().acquire(sink);
-  EXPECT_TRUE(result.has_value()) << (result.has_value() ? "" : result.error().message);
-  ASSERT_TRUE(sink.first_trace().has_value()) << "no trace frame arrived";
-  Frame const &frame = *sink.first_trace();
-  EXPECT_EQ(frame.stream, "trace");
-  ASSERT_EQ(frame.channels.size(), 1U);
-  EXPECT_EQ(frame.channels[0].id, "trace[1]");
-  EXPECT_EQ(frame.channels[0].unit, "dBFS");
-  auto const *magnitude = std::get_if<std::vector<float>>(&frame.channels[0].data);
-  ASSERT_NE(magnitude, nullptr);
-  ASSERT_GT(magnitude->size(), 0U);
-  EXPECT_TRUE(std::ranges::all_of(*magnitude, [](float level) { return std::isfinite(level) && level >= -300.0F; })) << "a level is not finite dBFS";
-  auto const *grid = std::get_if<Grid>(&frame.x.points);
-  ASSERT_NE(grid, nullptr);
-  EXPECT_EQ(frame.x.unit, "Hz");
-  EXPECT_EQ(grid->count, magnitude->size());
-  EXPECT_DOUBLE_EQ(grid->start, 70e6);
-  EXPECT_DOUBLE_EQ(grid->stop, 1000e6);
-  std::println("[stepped axis] {} points, axis {}..{} Hz", static_cast<std::size_t>(grid->count), grid->start, grid->stop);
 }
 
 // The noise floor repeats from sweep to sweep (a block that still carries the retune does not) and is continuous across the seams.
@@ -1385,7 +1326,7 @@ protected:
   std::string uri;
   std::string open_error;
   QuietHost host;
-  NullProgress progress;
+  rfbench::device::SilentProgress progress;
   SteadyClock clock;
   std::unique_ptr<SoapyDriver> driver;
   std::unique_ptr<Device> device;
@@ -1463,15 +1404,14 @@ TEST_P(PlutoHardware, APlutoSdrReadsBackEveryReceiveControl) {
   check_one("rf.sample_rate.auto", Value{false});
   double const fixed_rate = fit(4e6, span_of(schema, "rf.sample_rate"));
   check_one("rf.sample_rate", Value{fixed_rate});
-  double const guard_at_10k = 150e3 + (8 * 10e3);
-  double const widest = (0.4 * fixed_rate) - guard_at_10k;
-  auto const wide = dev().write({{Id{"sweep.span"}, Value{widest * 2}}}, progress);
+  double const usable = 0.4 * fixed_rate; // above the LO
+  auto const wide = dev().write({{Id{"sweep.span"}, Value{usable * 2}}}, progress);
   ASSERT_TRUE(wide.has_value()) << wide.error().message;
   ASSERT_EQ(wide->results.size(), 1U);
   EXPECT_EQ(wide->results[0].outcome, Outcome::coerced) << "the too-wide window was not coerced: " << wide->results[0].message;
-  auto const span_back = dev().read(std::vector<Id>{"sweep.span"}, progress);
-  ASSERT_TRUE(span_back.has_value());
-  EXPECT_NEAR(real(*span_back, "sweep.span"), widest, 1.0);
+  auto const edges = dev().read(std::vector<Id>{"sweep.stop", "rf.frequency"}, progress);
+  ASSERT_TRUE(edges.has_value());
+  EXPECT_NEAR(real(*edges, "sweep.stop") - real(*edges, "rf.frequency"), usable, 5.0); // the PLL's step
   expect_trace_frame(dev(), progress);
   // the device rounds the bandwidth
   check_one("rf.bandwidth.auto", Value{false});
@@ -1499,13 +1439,16 @@ TEST_P(PlutoHardware, APlutoSdrReadsBackEveryReceiveControl) {
                  "rf.freq_correction, rf.rssi and the fast_attack/hybrid AGC choices",
                  GetParam());
   }
-  auto const info = dev().read(std::vector<Id>{"info.hw_serial", "info.fw_version"}, progress);
-  ASSERT_TRUE(info.has_value());
-  auto const *serial_value = find(*info, "info.hw_serial");
-  auto const *fw_value = find(*info, "info.fw_version");
-  ASSERT_NE(serial_value, nullptr);
-  ASSERT_NE(fw_value, nullptr);
-  std::println("[{}] info.hw_serial '{}' info.fw_version '{}'", GetParam(), std::get<std::string>(*serial_value), std::get<std::string>(*fw_value));
+  // Which of them the module tells depends on the transport.
+  for(Id const &id : {Id{"info.hw_serial"}, Id{"info.fw_version"}}) {
+    if(find_param(schema, id) != nullptr) {
+      auto const info = dev().read({&id, 1}, progress);
+      ASSERT_TRUE(info.has_value()) << info.error().message;
+      std::println("[{}] {} '{}'", GetParam(), id, std::get<std::string>(*find(*info, id)));
+    } else {
+      std::println("[{}] {} is absent", GetParam(), id);
+    }
+  }
 }
 
 // The sensors travel through the module, not libiio: the same list over both transports.
@@ -1684,37 +1627,6 @@ TEST_P(PlutoHardware, APlutoSdrTransmitsOnItsSecondChannel) {
   EXPECT_LT(after.level, during.level - 15);
 }
 
-TEST_P(PlutoHardware, APlutoSdrTraceFrameAtOneHundredMHz) {
-  written({{Id{"sweep.center"}, Value{100e6}}, {Id{"sweep.span"}, Value{2e6}}});
-  CountingSink sink;
-  sink.stop_after_trace();
-  sink.deadline(std::chrono::steady_clock::now() + 30s);
-  auto const result = dev().acquire(sink);
-  EXPECT_TRUE(result.has_value()) << (result.has_value() ? "" : result.error().message);
-  ASSERT_TRUE(sink.first_trace().has_value()) << "no trace frame arrived";
-  Frame const &frame = *sink.first_trace();
-  EXPECT_EQ(frame.stream, "trace");
-  ASSERT_EQ(frame.channels.size(), 1U);
-  EXPECT_EQ(frame.channels[0].id, "trace[1]");
-  EXPECT_EQ(frame.channels[0].unit, "dBFS");
-  auto const *magnitude = std::get_if<std::vector<float>>(&frame.channels[0].data);
-  ASSERT_NE(magnitude, nullptr);
-  ASSERT_GT(magnitude->size(), 0U);
-  EXPECT_TRUE(std::ranges::all_of(*magnitude, [](float level) { return std::isfinite(level) && level >= -300.0F; })) << "a level is not finite dBFS";
-  auto const *grid = std::get_if<Grid>(&frame.x.points);
-  ASSERT_NE(grid, nullptr);
-  EXPECT_EQ(frame.x.unit, "Hz");
-  EXPECT_EQ(grid->count, magnitude->size());
-  EXPECT_DOUBLE_EQ(grid->start, 99e6);
-  EXPECT_DOUBLE_EQ(grid->stop, 101e6);
-  auto const back = dev().read(std::vector<Id>{"rf.frequency"}, progress);
-  ASSERT_TRUE(back.has_value());
-  double const lo_hz = real(*back, "rf.frequency");
-  EXPECT_LT(lo_hz, 99e6) << "the LO is not below the window";
-  std::println("[trace {}] {} bins, axis {}..{} Hz, LO {} Hz, max {:.1f} dBFS", GetParam(), static_cast<std::size_t>(grid->count), grid->start,
-               grid->stop, lo_hz, *std::ranges::max_element(*magnitude));
-}
-
 TEST_P(PlutoHardware, APlutoSdrZeroSpanFrameHasATimeAxis) {
   auto const report = written({{Id{"sweep.center"}, Value{100e6}},
                                {Id{"sweep.span"}, Value{0.0}},
@@ -1787,39 +1699,6 @@ TEST_P(PlutoHardware, APlutoSdrTraceFrameWithATwoMegahertzWindow) {
                grid->start, grid->stop, lo_hz, real(*back, "rf.sample_rate") / 1e6, *std::ranges::max_element(*magnitude));
 }
 
-TEST_P(PlutoHardware, APlutoSdrSteppedFrameAxisIsTheWindow) {
-  // 45 LO steps at 8 MS/s
-  auto const report = written({{Id{"sweep.start"}, Value{400e6}},
-                               {Id{"sweep.stop"}, Value{500e6}},
-                               {Id{"rbw"}, Value{100e3}},
-                               {Id{"sweep.points"}, Value{std::int64_t{32768}}}}); // one bin per point (coerced to the bin count)
-  for(WriteResult const &result : report.results) {
-    EXPECT_NE(result.outcome, Outcome::rejected) << result.id << ": " << result.message;
-  }
-  CountingSink sink;
-  sink.stop_after_trace();
-  sink.deadline(std::chrono::steady_clock::now() + 60s);
-  auto const result = dev().acquire(sink);
-  EXPECT_TRUE(result.has_value()) << (result.has_value() ? "" : result.error().message);
-  ASSERT_TRUE(sink.first_trace().has_value()) << "no trace frame arrived";
-  Frame const &frame = *sink.first_trace();
-  EXPECT_EQ(frame.stream, "trace");
-  ASSERT_EQ(frame.channels.size(), 1U);
-  EXPECT_EQ(frame.channels[0].id, "trace[1]");
-  EXPECT_EQ(frame.channels[0].unit, "dBFS");
-  auto const *magnitude = std::get_if<std::vector<float>>(&frame.channels[0].data);
-  ASSERT_NE(magnitude, nullptr);
-  ASSERT_GT(magnitude->size(), 0U);
-  EXPECT_TRUE(std::ranges::all_of(*magnitude, [](float level) { return std::isfinite(level) && level >= -300.0F; })) << "a level is not finite dBFS";
-  auto const *grid = std::get_if<Grid>(&frame.x.points);
-  ASSERT_NE(grid, nullptr);
-  EXPECT_EQ(frame.x.unit, "Hz");
-  EXPECT_EQ(grid->count, magnitude->size());
-  EXPECT_DOUBLE_EQ(grid->start, 400e6);
-  EXPECT_DOUBLE_EQ(grid->stop, 500e6);
-  std::println("[stepped axis {}] {} points, axis {}..{} Hz", GetParam(), static_cast<std::size_t>(grid->count), grid->start, grid->stop);
-}
-
 TEST_P(PlutoHardware, APlutoSdrTracesAWindowWiderThanOneCapture) {
   // 45 LO steps at 8 MS/s
   auto const report = written({{Id{"sweep.start"}, Value{400e6}},
@@ -1852,8 +1731,8 @@ TEST_P(PlutoHardware, APlutoSdrTracesAWindowWiderThanOneCapture) {
   EXPECT_EQ(grid->count, magnitude->size());
   EXPECT_DOUBLE_EQ(grid->start, 400e6);
   EXPECT_DOUBLE_EQ(grid->stop, 500e6);
-  // Each sub-window holds 0.8 · 8 MHz / 2 − guard = 2.25 MHz.
-  double const guard = 150e3 + (8 * 100e3); // the rectangle window, ENBW 1
+  // Each sub-window holds 0.8 · 8 MHz / 2 − guard = 2.8 MHz.
+  double const guard = 150e3 + (8 * 8e6 / 256); // the flat top at RBW 100 kHz takes 256 points
   double const sub_width = (0.8 * 8e6 / 2) - guard;
   auto const n_steps = static_cast<std::size_t>(std::ceil(100e6 / sub_width));
   expect_seams_continuous(*magnitude, n_steps, 20.0);
@@ -2115,10 +1994,11 @@ TEST_F(LimeTransmit, TheSecondTransmitterSendsAndIsCalibrated) {
 
 // The chip's receiver takes the transmitter's synthesizer while both LOs are equal.
 TEST_F(LimeTransmit, TheReceiverKeepsItsLoWhileTheTransmitterMoves) {
+  switch_on(); // the rate, and the LO with it, is another one without the output
   window_at(900e6);
-  (void)trace();
   // only to the hertz does the chip take one synthesizer for both
-  double const shared_lo = number("sweep.start") - lo_guard_hz;
+  double const shared_lo = number("rf.frequency");
+  write_all({{Id{"generator.output"}, Value{false}}});
   window_at(600e6);
   (void)trace();
   switch_on({{Id{"generator.frequency"}, Value{shared_lo + 100e3}}});

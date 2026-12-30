@@ -121,13 +121,13 @@ public:
   [[nodiscard]] std::optional<Packet> next_packet();
 
   /** Drops the buffered bytes; a cycle start discards what a stopped sweep left. */
-  void discard() { buffer_.clear(); }
+  void discard() { bytes_held.clear(); }
 
   /** Tells whether the buffer holds nothing, not even a partial packet. */
-  [[nodiscard]] bool empty() const { return buffer_.empty(); }
+  [[nodiscard]] bool empty() const { return bytes_held.empty(); }
 
 private:
-  std::vector<std::uint8_t> buffer_;
+  std::vector<std::uint8_t> bytes_held;
 };
 
 // The length bounds of the plugin's decoder: every field but the payload is 8 bytes, and the bound is the plugin's own

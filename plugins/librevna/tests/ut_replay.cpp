@@ -81,6 +81,62 @@ TEST(LibreVna, ARecordedSwitchOfModesFollowsTheSendsOfTheBench) {
   }
 }
 
+// The writes of hw_librevna.cpp's standard network analyzer sweep.
+std::optional<Frame> replay_sweep(Replayed &session, Values const &changes) {
+  auto const report = session.device->write(changes, session.sink);
+  if(!report.has_value()) {
+    ADD_FAILURE() << report.error().message;
+    return std::nullopt;
+  }
+  TestSink one;
+  one.request_after_frames(1, StopReason::pause);
+  auto const acquired = session.device->acquire(one);
+  EXPECT_TRUE(acquired.has_value()) << (acquired.has_value() ? "" : acquired.error().message);
+  auto frames = one.received_frames();
+  if(frames.empty()) {
+    return std::nullopt;
+  }
+  return std::move(frames.back());
+}
+
+Values standard_network_analyzer() {
+  return {{"mode", Value{std::string{"network_analyzer"}}},
+          {"sweep.start", 400e6},
+          {"sweep.stop", 500e6},
+          {"sweep.points", std::int64_t{101}},
+          {"if_bandwidth", 10e3},
+          {"trace[1].average_count", std::int64_t{1}},
+          {"generator.level", -30.0}};
+}
+
+TEST(LibreVna, ARecordedNetworkSweepOfTheBenchGivesAWholeFrame) {
+  Replayed session;
+  ASSERT_TRUE(session.open("SweepsTheNetworkAnalyzerOnce"));
+  auto const frame = replay_sweep(session, standard_network_analyzer());
+  ASSERT_TRUE(frame.has_value());
+  EXPECT_TRUE(frame->complete);
+  ASSERT_EQ(frame->channels.size(), 2U);
+  auto const *grid = std::get_if<Grid>(&frame->x.points);
+  ASSERT_TRUE(grid != nullptr);
+  EXPECT_EQ(grid->count, 101U);
+  EXPECT_NEAR(grid->start, 400e6, 1.0);
+  EXPECT_NEAR(grid->stop, 500e6, 1.0);
+}
+
+TEST(LibreVna, ARecordedLogSweepOfTheBenchGivesItsFrequencyList) {
+  Replayed session;
+  ASSERT_TRUE(session.open("SweepsLogAndPowerAndPort2"));
+  auto changes = standard_network_analyzer();
+  ASSERT_TRUE(session.device->write(changes, session.sink).has_value());
+  auto const frame = replay_sweep(session, {{"sweep.spacing", Value{std::string{"log"}}}});
+  ASSERT_TRUE(frame.has_value());
+  auto const *frequencies = std::get_if<std::vector<double>>(&frame->x.points);
+  ASSERT_TRUE(frequencies != nullptr);
+  EXPECT_EQ(frequencies->size(), 101U);
+  EXPECT_NEAR(frequencies->front(), 400e6, 1.0);
+  EXPECT_LT(frequencies->at(50), 450e6);
+}
+
 // Under "hex" the message would be lost on the replay.
 TEST(LibreVna, ARecordedErrorLineCarriesItsMessageUnderData) {
   auto fake = std::make_shared<FakeDevice>();
