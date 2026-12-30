@@ -245,7 +245,7 @@ Result<void> FshDevice::read_transducer_state() {
       return std::unexpected(sel.error());
     }
     auto &transducer = transducers[slot];
-    transducer.select = match_selection(unquote(*sel));
+    transducer.select = match_selection(unquote(*sel), slot);
     transducer.state = !transducer.select.empty();
     transducer.unit.reset();
     if(transducer.state) {

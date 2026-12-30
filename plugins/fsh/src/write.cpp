@@ -129,6 +129,7 @@ Result<void> FshDevice::drop_pending_measurement(WriteState const &state) {
   if(auto const cleared = send("*CLS"); !cleared.has_value()) {
     return std::unexpected(cleared.error());
   }
+  armed = true; // the single sweep the write dropped starts again
   pending.reset();
   awaiting = Await::none;
   reply.reset();

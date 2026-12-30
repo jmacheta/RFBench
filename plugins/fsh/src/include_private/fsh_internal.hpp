@@ -140,7 +140,7 @@ constexpr double value_tolerance_rel = 1e-9;
 inline bool matches(device::Value const &requested, device::Value const &read_back) {
   auto const requested_number = device::as_number(requested);
   auto const read_back_number = device::as_number(read_back);
-  if(requested_number.has_value() && read_back_number.has_value() && requested.index() == read_back.index()) {
+  if(requested_number.has_value() && read_back_number.has_value()) {
     return std::abs(*requested_number - *read_back_number) <= value_tolerance_abs + (value_tolerance_rel * std::abs(*requested_number));
   }
   return device::same_value(requested, read_back);
@@ -393,7 +393,7 @@ private:
   device::Result<void> query_values(ReadPlan const &plan, bool full);
 
   // schema.cpp
-  [[nodiscard]] std::string match_selection(std::string_view label) const;
+  [[nodiscard]] std::string match_selection(std::string_view label, std::size_t slot) const;
   [[nodiscard]] std::vector<device::Choice> factor_choices(std::size_t slot) const RFBENCH_PRE(slot < 2);
   [[nodiscard]] std::vector<std::string_view> unit_names() const;
   [[nodiscard]] std::vector<device::Id> readable_ids() const;

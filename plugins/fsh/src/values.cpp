@@ -23,9 +23,11 @@ constexpr double safe_input_min_attenuation_db = 10;
 } // namespace
 
 // The file name when the label is one of the catalog's, else the label as the device answered it.
-std::string FshDevice::match_selection(std::string_view label) const {
+// A primary and a secondary factor may have one name.
+std::string FshDevice::match_selection(std::string_view label, std::size_t slot) const {
+  std::string_view const extension = slot == 0 ? "pritrd" : "sectrd";
   for(auto const &file : transducer_catalog) {
-    if(file.name == label) {
+    if(file.name == label && file.extension == extension) {
       return file.name + "." + file.extension;
     }
   }

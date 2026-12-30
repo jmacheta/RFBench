@@ -81,4 +81,51 @@ TEST(FshState, AUnitTurnedAtThePanelAndReadIsStillToldAsASchemaChange) {
   EXPECT_EQ(sink.schema_changes(), 1U);
 }
 
+TEST(FshState, AFactorNameOfBothKindsSelectsTheOneOfItsSlot) {
+  auto state = fake_state();
+  keep_settings(*state);
+  state->held["SAN"]["MMEM:CAT"] = "1,1,CABLE,pritrd,1,2023,07,25,13,14,48,CABLE,sectrd,1,2023,07,25,13,14,48";
+  state->held["SAN"]["CORR:TRAN2:SEL"] = "\"CABLE\"";
+  Session session{std::make_unique<FakeFsh>(state)};
+  ASSERT_TRUE(session.ok()) << session.message();
+  auto const values = session.read({Id{"correction.transducer[2].select"}});
+  ASSERT_EQ(values.size(), 1U);
+  EXPECT_EQ(std::get<std::string>(values[0].second), "CABLE.sectrd");
+}
+
+TEST(FshState, AnIntegerWrittenToARealIsApplied) {
+  auto state = fake_state();
+  keep_settings(*state);
+  Session session{std::make_unique<FakeFsh>(state)};
+  ASSERT_TRUE(session.ok()) << session.message();
+  auto const report = session.write({{Id{"ref_level"}, Value{std::int64_t{-20}}}});
+  ASSERT_EQ(report.results.size(), 1U);
+  EXPECT_EQ(report.results[0].outcome, Outcome::applied);
+}
+
+TEST(FshState, ASingleSweepDroppedByAWriteOrAMarkerActionStartsAgain) {
+  for(bool const marker : {false, true}) {
+    auto state = fake_state();
+    state->answers.merge(recorded_answers({"AFshReadsTheDeviceMarkerResults"}));
+    Session session{std::make_unique<FakeFsh>(state)};
+    ASSERT_TRUE(session.ok()) << session.message();
+    session.write({{Id{"continuous"}, Value{false}}});
+    ASSERT_TRUE(session.device().run("single_sweep", {}, session.sink()).has_value());
+    state->answers["*ESR?"] = "0\n";
+    auto first = session.fresh_sink();
+    first.stop_after("*CLS;:INIT;*OPC\n", 1, StopReason::pause);
+    ASSERT_TRUE(session.device().acquire(first).has_value());
+    state->answers["*ESR?"] = "1\n";
+    if(marker) {
+      ASSERT_TRUE(session.device().run("noise_marker", {{Id{"frequency"}, Value{433.92e6}}}, session.sink()).has_value());
+    } else {
+      session.write({{Id{"rbw"}, Value{10e3}}});
+    }
+    auto sink = session.fresh_sink();
+    sink.idle_after_frames(1);
+    ASSERT_TRUE(session.device().acquire(sink).has_value());
+    EXPECT_EQ(sink.frames().size(), 1U) << (marker ? "marker" : "write");
+  }
+}
+
 } // namespace

@@ -260,6 +260,7 @@ Result<Values> FshDevice::run_marker_action(Id const &action, Values const &argu
       return std::unexpected(aborted.error());
     }
     pending.reset();
+    armed = true; // it starts again after the action
     awaiting = Await::none;
     reply.reset();
   }
