@@ -9,7 +9,6 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
-#include <map>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -285,70 +284,6 @@ constexpr GroupFlags family_groups = clock_group | gnss_group | receiver_group |
 constexpr GroupFlags poll_groups = status_groups | receiver_group | position_group | correction_group | reference_time_group | power_group;
 constexpr GroupFlags all_groups = write_groups | status_groups | gnss_group | family_groups | power_group;
 
-// 0 when the id reads no Gets.
-inline GroupFlags groups_of(std::string_view id) {
-  static std::map<std::string_view, GroupFlags> const table = {
-      {"sweep.center", center_group},
-      {"sweep.start", settings_group},
-      {"sweep.stop", settings_group},
-      {"sweep.span", settings_group},
-      {"sweep.points", settings_group},
-      {"rbw", settings_group},
-      {"window", settings_group},
-      {"ref_level", reference_group},
-      {"attenuation.auto", attenuation_auto_group},
-      {"attenuation", attenuation_group},
-      {"preamp", preamp_group},
-      {"max_input_level", center_group | attenuation_group},
-      {"detector", detector_group},
-      {"trace[2].enabled", detector_group},
-      {"trace[2].detector", detector_group},
-      {"trace[3].enabled", detector_group},
-      {"trace[3].detector", detector_group},
-      {"vbw", settings_group},
-      {"vbw.enabled", settings_group},
-      {"unit.power", settings_group},
-      {"generator.frequency", center_group},
-      {"iq.center", center_group},
-      {"iq.sample_rate", stream_group},
-      {"iq.bandwidth", stream_group},
-      {"trigger.mode", trigger_group},
-      {"trigger.source", trigger_group},
-      {"trigger.slope", trigger_group},
-      {"trigger.level", trigger_group},
-      {"trigger.position", trigger_group},
-      {"generator.output", generator_group},
-      {"generator.level", generator_group},
-      {"status.over_temperature", over_temperature_group},
-      {"status.warmed_up", warmup_group},
-      {"status.alignment_needed", alignment_group},
-      {"gnss.antenna_power", gnss_group},
-      {"clock.source", clock_group},
-      {"clock.reference_rate", clock_group},
-      {"gps.receiver", receiver_group},
-      {"gnss.system", receiver_group},
-      {"position.latitude", position_group | receiver_group},
-      {"position.longitude", position_group | receiver_group},
-      {"position.altitude", position_group | receiver_group},
-      {"position.fix", position_group | receiver_group},
-      {"position.satellites", position_group | receiver_group},
-      {"gnss.freq_correction", correction_group},
-      {"status.gnss_freq_correction", correction_group},
-      {"status.gnss_freq_quality", correction_group},
-      {"gnss.time_align", correction_group},
-      {"status.gnss_time_aligned", correction_group},
-      {"status.reference_time_source", reference_time_group},
-      {"status.external_power", power_group},
-      {"status.battery_present", power_group},
-      {"status.battery_level", power_group},
-      {"status.battery_charging", power_group},
-      {"status.battery_over_temperature", power_group},
-      {"status.battery_error", power_group},
-  };
-  auto const found = table.find(id);
-  return found == table.end() ? GroupFlags{0} : found->second;
-}
-
 // South and west are negative, the altitude is above mean sea level in m.
 struct Gga {
   int quality = 0;
@@ -562,9 +497,18 @@ private:
   device::Result<void> read_power();
 
   // schema.cpp
+  // values.cpp
+  // One row per parameter that is read: its Gets (0: none) and the value held of it.
+  struct Reading {
+    std::string_view id;
+    GroupFlags groups;
+    device::Value (*held)(RsaDevice const &device);
+  };
+  [[nodiscard]] static Reading const *reading_of(std::string_view id);
+  [[nodiscard]] static GroupFlags groups_of(std::string_view id);
   [[nodiscard]] device::Value value_of(device::Id const &id) const;
-  [[nodiscard]] device::Value reference_value_of(device::Id const &id) const;
-  [[nodiscard]] device::Value power_or_flag_value_of(device::Id const &id) const;
+
+  // schema.cpp
   void add_reference_parameters(std::vector<device::Parameter> &list) const;
   [[nodiscard]] device::Values snapshot() const;
   [[nodiscard]] device::Values provenance_now() const;

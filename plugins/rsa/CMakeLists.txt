@@ -9,6 +9,7 @@ add_library(
   src/read.cpp
   src/rsa_device.cpp
   src/schema.cpp
+  src/values.cpp
   src/write.cpp
   src/write_entries.cpp
 )
