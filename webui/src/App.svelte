@@ -5,14 +5,13 @@
   import { errorMessage } from "./lib/format";
   import type { ListedDevice } from "./lib/devices";
   import { freeze } from "./lib/offline";
-  import { ProtocolClient, type HelloResult } from "./lib/protocol";
+  import { ProtocolClient } from "./lib/protocol";
   import { SessionPool } from "./lib/session.svelte";
   import { deviceOf } from "./lib/name";
   import { startRun } from "./lib/workspace_store";
   import { applyTheme, effectiveScheme, onSystemSchemeChange, storedScheme, storeScheme, type SchemeChoice } from "./lib/theme";
 
   const client = new ProtocolClient();
-  let hello = $state<HelloResult | null>(null);
   let error = $state<string | null>(null);
   let pool = $state<SessionPool | null>(null);
   let route = $state(window.location.hash);
@@ -20,8 +19,9 @@
   // The server answers again, but without the device on screen.
   let restarted = $state(false);
   let screen = $state<HTMLElement | null>(null);
-  let schemeChoice = $state<SchemeChoice>("auto");
-  let scheme = $state<"light" | "dark">("light");
+  let schemeChoice = $state<SchemeChoice>(storedScheme());
+  let system = $state(effectiveScheme("auto"));
+  const scheme = $derived(schemeChoice === "auto" ? system : schemeChoice);
 
   onMount(() => {
     client.on("connection.lost", () => {
@@ -32,14 +32,11 @@
       void tick().then(() => screen !== null && freeze(screen));
       void reconnect();
     });
-    schemeChoice = storedScheme();
-    scheme = effectiveScheme(schemeChoice);
     client
       .connect()
       .then((result) => {
         startRun(result.run);
         pool = new SessionPool(client);
-        hello = result;
       })
       .catch((reason: unknown) => {
         error = errorMessage(reason);
@@ -53,7 +50,7 @@
     };
     window.addEventListener("hashchange", onHashChange);
     const offSystem = onSystemSchemeChange(() => {
-      scheme = effectiveScheme(schemeChoice);
+      system = effectiveScheme("auto");
       applyTheme(schemeChoice);
     });
     return () => {
@@ -66,7 +63,6 @@
 
   function setScheme(choice: SchemeChoice): void {
     schemeChoice = choice;
-    scheme = effectiveScheme(choice);
     applyTheme(choice);
     storeScheme(choice);
   }
@@ -81,7 +77,7 @@
         await probe.connect();
         const { devices } = await probe.request<{ devices: ListedDevice[] }>("devices.list");
         // A page that never came up has nothing to keep.
-        if (hello === null || deviceId === null || devices.some((entry) => entry.device === deviceId || entry.address === deviceId)) {
+        if (pool === null || deviceId === null || devices.some((entry) => entry.device === deviceId || entry.address === deviceId)) {
           window.location.reload();
         } else {
           restarted = true;
@@ -115,9 +111,9 @@
 <main class="app-main" bind:this={screen}>
   {#if error !== null}
     <p role="alert">Could not connect to the server: {error}</p>
-  {:else if hello === null}
+  {:else if pool === null}
     <p>Connecting…</p>
-  {:else if deviceId !== null && pool !== null}
+  {:else if deviceId !== null}
     {#key deviceId}
       <Workspace {client} {pool} {deviceId} {scheme} {schemeChoice} onScheme={setScheme} />
     {/key}

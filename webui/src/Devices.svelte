@@ -26,7 +26,7 @@
   import type { SessionPool } from "./lib/session.svelte";
   import type { SchemeChoice } from "./lib/theme";
 
-  let { client, pool, schemeChoice, onScheme }: { client: ProtocolClient; pool: SessionPool | null; schemeChoice: SchemeChoice; onScheme: (choice: SchemeChoice) => void } = $props();
+  let { client, pool, schemeChoice, onScheme }: { client: ProtocolClient; pool: SessionPool; schemeChoice: SchemeChoice; onScheme: (choice: SchemeChoice) => void } = $props();
 
   interface OpenDevice {
     device: string;
@@ -92,7 +92,7 @@
     try {
       const result = await client.request<{ closed?: boolean; users?: number }>("device.close", { device, ...(force && { force }) });
       if (result.closed === false) {
-        pool?.peek(device)?.leave();
+        pool.peek(device)?.leave();
         others[device] = result.users ?? 1;
       } else {
         delete others[device];
