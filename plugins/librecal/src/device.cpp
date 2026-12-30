@@ -76,22 +76,22 @@ std::optional<std::string> standard_of(std::string_view reply) {
   return std::nullopt;
 }
 
+std::string upper(std::string_view text) {
+  std::string word{text};
+  std::ranges::transform(word, word.begin(), [](char byte) { return byte >= 'a' && byte <= 'z' ? static_cast<char>(byte - 'a' + 'A') : byte; });
+  return word;
+}
+
 std::string argument_of(std::string_view standard) RFBENCH_PRE(!standard.empty()) {
   constexpr std::string_view through = "through";
   if(standard.starts_with(through)) {
     return "THROUGH " + std::string{standard.substr(through.size())};
   }
-  std::string word{standard};
-  std::ranges::transform(word, word.begin(), [](char byte) { return static_cast<char>(byte - 'a' + 'A'); });
-  return word;
+  return upper(standard);
 }
 
 // `coefficients.p12_through` -> `P12_THROUGH`
-std::string file_of(std::string_view id) RFBENCH_PRE(id.starts_with("coefficients.")) {
-  std::string name{id.substr(id.find('.') + 1)};
-  std::ranges::transform(name, name.begin(), [](char byte) { return byte >= 'a' && byte <= 'z' ? static_cast<char>(byte - 'a' + 'A') : byte; });
-  return name;
-}
+std::string file_of(std::string_view id) RFBENCH_PRE(id.starts_with("coefficients.")) { return upper(id.substr(id.find('.') + 1)); }
 
 } // namespace
 
@@ -313,39 +313,60 @@ Result<Values> LibreCalDevice::read(std::span<Id const> ids, Progress &progress)
   return values;
 }
 
-// NOLINTNEXTLINE(readability-function-cognitive-complexity): one pass over the entries, then one read-back
+Result<std::string> LibreCalDevice::switch_port(std::size_t port, std::string_view standard, Progress &progress) {
+  auto const reply = ask(":PORT " + std::to_string(port) + " " + argument_of(standard), progress);
+  if(!reply.has_value()) {
+    return std::unexpected(reply.error());
+  }
+  return reply->empty() ? std::string{} : "the device answered '" + *reply + "'";
+}
+
+// The tables read so far are of the other set.
+void LibreCalDevice::choose_set(std::string const &wanted, Values &changed) {
+  if(wanted == coefficient_set) {
+    return;
+  }
+  coefficient_set = wanted;
+  for(auto const &[table_id, table] : tables) {
+    changed.emplace_back(table_id, Value{});
+  }
+  tables.clear();
+}
+
+Values LibreCalDevice::port_values() const {
+  Values values;
+  for(auto const index : iota(std::size_t{0}, standards.size())) {
+    Id id = "port[" + std::to_string(index + 1) + "].standard";
+    Value value = value_of(id);
+    values.emplace_back(std::move(id), std::move(value));
+  }
+  values.emplace_back(all_ports, value_of(Id{all_ports}));
+  return values;
+}
+
 Result<WriteReport> LibreCalDevice::write(Values const &changes, Progress &progress) {
   WriteReport report;
   report.settings_sequence = 1; // no parameter shapes data
-  auto const before = standards;
-  auto const all_before = value_of(Id{all_ports});
+  Values const before = port_values();
   std::vector<std::size_t> sent; // the results of the ports a command was sent for
   for(auto const &[id, value] : changes) {
     WriteResult result{.id = id, .outcome = Outcome::rejected, .value = {}, .message = ""};
     if(auto const reason = check_change(current_schema.parameters, id, value); reason.has_value()) {
       result.message = *reason;
     } else if(auto const port = port_of(id); port.has_value() || id == all_ports) {
-      result.outcome = Outcome::applied;
       for(auto const number : iota(port.value_or(1), port.value_or(standards.size()) + 1)) {
-        auto const reply = ask(":PORT " + std::to_string(number) + " " + argument_of(std::get<std::string>(value)), progress);
-        if(!reply.has_value()) {
-          return std::unexpected(reply.error());
+        auto refusal = switch_port(number, std::get<std::string>(value), progress);
+        if(!refusal.has_value()) {
+          return std::unexpected(refusal.error());
         }
-        if(!reply->empty()) {
-          result.outcome = Outcome::rejected;
-          result.message = "the device answered '" + *reply + "'";
+        if(!refusal->empty()) {
+          result.message = std::move(*refusal);
         }
       }
+      result.outcome = result.message.empty() ? Outcome::applied : Outcome::rejected;
       sent.push_back(report.results.size());
     } else { // coefficients.set, which the device does not hold
-      auto const &wanted = std::get<std::string>(value);
-      if(wanted != coefficient_set) {
-        coefficient_set = wanted;
-        for(auto const &[table_id, table] : tables) {
-          report.changed.emplace_back(table_id, Value{});
-        }
-        tables.clear();
-      }
+      choose_set(std::get<std::string>(value), report.changed);
       result.outcome = Outcome::applied;
       report.changed.emplace_back(id, value);
     }
@@ -354,34 +375,40 @@ Result<WriteReport> LibreCalDevice::write(Values const &changes, Progress &progr
     }
     report.results.push_back(std::move(result));
   }
-  if(sent.empty()) {
-    return report;
-  }
-  // A through switches two ports and a later entry may undo an earlier one: every port is read back.
-  for(auto const index : iota(std::size_t{0}, standards.size())) {
-    Id const id = "port[" + std::to_string(index + 1) + "].standard";
-    if(auto const ok = refresh(id, progress); !ok.has_value()) {
-      return std::unexpected(ok.error());
-    }
-    bool const written = std::ranges::contains(sent, id, [&](std::size_t result) { return report.results.at(result).id; });
-    if(written || standards.at(index) != before.at(index)) {
-      report.changed.emplace_back(id, value_of(id));
-    }
-  }
-  auto const written_all = std::ranges::contains(sent, all_ports, [&](std::size_t result) { return report.results.at(result).id; });
-  if(written_all || !same_value(value_of(Id{all_ports}), all_before)) {
-    report.changed.emplace_back(Id{all_ports}, value_of(Id{all_ports}));
-  }
-  for(auto const index : sent) {
-    auto &result = report.results.at(index);
-    Value const now = value_of(result.id);
-    auto const &requested = changes.at(index).second; // the results stand in the order of the changes
-    result.value = now;
-    if(result.outcome == Outcome::applied && !same_value(now, requested)) {
-      result.outcome = Outcome::coerced;
+  if(!sent.empty()) {
+    if(auto const done = read_back(changes, sent, before, report, progress); !done.has_value()) {
+      return std::unexpected(done.error());
     }
   }
   return report;
+}
+
+// A through switches two ports and a later entry may undo an earlier one: every port is read back.
+Result<void> LibreCalDevice::read_back(Values const &changes, std::span<std::size_t const> sent, Values const &before, WriteReport &report,
+                                       Progress &progress) {
+  for(auto const &[id, value] : before) {
+    if(id != all_ports) {
+      if(auto const done = refresh(id, progress); !done.has_value()) {
+        return done;
+      }
+    }
+  }
+  Values now = port_values();
+  for(auto const &[held, old] : std::views::zip(now, before)) {
+    bool const written = std::ranges::contains(sent, held.first, [&](std::size_t result) { return report.results.at(result).id; });
+    if(written || !same_value(held.second, old.second)) {
+      report.changed.push_back(std::move(held));
+    }
+  }
+  for(auto const index : sent) {
+    auto &result = report.results.at(index);
+    result.value = value_of(result.id);
+    // The results stand in the order of the changes.
+    if(result.outcome == Outcome::applied && !same_value(result.value, changes.at(index).second)) {
+      result.outcome = Outcome::coerced;
+    }
+  }
+  return {};
 }
 
 Result<Values> LibreCalDevice::run(Id const &action, Values const & /*arguments*/, Progress & /*progress*/) {

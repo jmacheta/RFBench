@@ -38,13 +38,17 @@ bool same_word(std::string_view left, std::string_view right) {
 
 } // namespace
 
+std::vector<std::string> coefficient_columns(std::size_t ports) {
+  if(ports == 1) {
+    return {"frequency", "s11_re", "s11_im"};
+  }
+  return {"frequency", "s11_re", "s11_im", "s21_re", "s21_im", "s12_re", "s12_im", "s22_re", "s22_im"};
+}
+
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the two counts the caller knows about a file
 Result<Table> parse_coefficients(std::string_view file, std::size_t ports, std::size_t points) {
   Table table;
-  table.columns = {"frequency", "s11_re", "s11_im"};
-  if(ports == 2) {
-    table.columns.insert(table.columns.end(), {"s21_re", "s21_im", "s12_re", "s12_im", "s22_re", "s22_im"});
-  }
+  table.columns = coefficient_columns(ports);
   bool option_line = false;
   double previous_hz = -1;
   for(auto const part : std::views::split(file, '\n')) {

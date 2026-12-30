@@ -69,14 +69,14 @@ Schema build_schema(std::string label, std::size_t ports, std::vector<std::strin
   };
   for(auto const port : iota(std::size_t{1}, ports + 1)) {
     std::string const number = std::to_string(port);
-    for(auto const &[key, name] : {std::pair{"open", "open"}, std::pair{"short", "short"}, std::pair{"load", "load"}}) {
-      table("p" + number + "_" + key, "Port " + number + " " + name, {"frequency", "s11_re", "s11_im"});
+    for(std::string const name : {"open", "short", "load"}) {
+      table("p" + number + "_" + name, "Port " + number + " " + name, coefficient_columns(1));
     }
   }
   for(auto const first : iota(std::size_t{1}, ports + 1)) {
     for(auto const second : iota(first + 1, ports + 1)) {
       table("p" + std::to_string(first) + std::to_string(second) + "_through", "Through " + std::to_string(first) + "-" + std::to_string(second),
-            {"frequency", "s11_re", "s11_im", "s21_re", "s21_im", "s12_re", "s12_im", "s22_re", "s22_im"});
+            coefficient_columns(2));
     }
   }
   add_read(grouped("temperature", "Temperature", "The temperature of the standards.", Type::real, "ecal.temperature", "temperature", "°C"));
