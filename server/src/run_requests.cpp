@@ -471,7 +471,9 @@ Answer DeviceManager::Impl::run_continue(ClientId const & /*client*/, std::share
   if(auto why = occupied(*entry); why.has_value()) {
     return std::unexpected(std::move(*why));
   }
-  MeasurementRun &run = *entry->measurement;
+  // a copy takes the changes: a refusal leaves the results as they were
+  auto next = std::make_shared<MeasurementRun>(*entry->measurement);
+  MeasurementRun &run = *next;
   if(auto const stream = swept_stream(entry->cache.schema, run.stream, entry->id); !stream) {
     return std::unexpected(stream.error());
   }
@@ -515,6 +517,7 @@ Answer DeviceManager::Impl::run_continue(ClientId const & /*client*/, std::share
   if(auto why = check_reference(run); why.has_value()) {
     return refused("bad_request", std::move(*why));
   }
+  entry->measurement = std::move(next);
   launch_run(entry);
   return nlohmann::json::object();
 }

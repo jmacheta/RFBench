@@ -628,6 +628,21 @@ TEST_F(MeasurementRun, TheOverallWindowLeavesTheReferenceIn) {
   EXPECT_EQ(run["passed"], true);
 }
 
+TEST_F(MeasurementRun, ARefusedContinueLeavesTheResultsAsTheyWere) {
+  open();
+  auto const steps = Json::array({sweep("first", 150e6, 250e6), power_step(), sweep("second", 250e6, 350e6)});
+  auto const chosen = [](char const *id) { return Json{{"steps", Json::array({id})}}; };
+  ASSERT_EQ(run(profile(steps, Json::array({flat_limit(30e6, 1e9, -5, "dBc")})), {{"steps", {"power", "second"}}})["state"], "done");
+  ASSERT_TRUE(call("run.continue", chosen("first"), client).contains("result"));
+  auto const before = ended();
+  ASSERT_EQ(before["state"], "done") << before.dump();
+  // measured again, the power step comes after a chosen sweep and nothing is left for it to refer to
+  EXPECT_EQ(call("run.continue", chosen("power"), client)["error"]["code"], "bad_request");
+  ClientId const who = hello();
+  watch(who, device);
+  EXPECT_EQ(status([](Json const &) { return true; }, who), before);
+}
+
 TEST_F(MeasurementRun, WhatTheDeviceReachesIsMeasuredAndJudged) {
   open(); // to 6 GHz
   auto const steps = Json::array({sweep("inside", 90e6, 110e6), sweep("top", 5.98e9, 18e9), sweep("beyond", 7e9, 18e9)});
