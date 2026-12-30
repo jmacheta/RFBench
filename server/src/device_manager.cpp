@@ -179,8 +179,12 @@ void DeviceManager::Impl::request(ClientId const &client, nlohmann::json const &
     return;
   }
   nlohmann::json const &id = *id_it;
+  if(!id.is_number_integer() && !id.is_string()) {
+    reply_error(who, nlohmann::json{}, "bad_request", "the id is not an integer or a string", "", unknown);
+    return;
+  }
   std::string const method = method_it->get<std::string>();
-  RequestLog const log{.method = method, .id = id.is_null() ? std::string{"null"} : id.dump(), .begin = clock.now()};
+  RequestLog const log{.method = method, .id = id.dump(), .begin = clock.now()};
   logging::server_log(device::Level::debug, client + " " + log.method + " " + log.id);
   nlohmann::json const none = nlohmann::json::object();
   auto const given = message.find("params");

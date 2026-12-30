@@ -110,6 +110,22 @@ TEST_F(Http, ANonJsonMessageIsAnsweredWithBadRequest) {
   EXPECT_EQ((*answer)["error"]["message"], "the message is not valid JSON") << answer->dump();
 }
 
+TEST_F(Http, AMessageNestedTooDeepIsRefusedAndTheConnectionStays) {
+  WsClient client;
+  ASSERT_TRUE(client.connect(server->port(), std::chrono::steady_clock::now() + limit));
+  constexpr std::size_t levels = 100'000; // a recursive walk of this overflows the stack
+  client.send_raw(R"({"id":)" + std::string(levels, '[') + std::string(levels, ']') + R"(,"method":"hello"})");
+  auto const deep = client.wait_answer(nullptr);
+  ASSERT_TRUE(deep.has_value());
+  EXPECT_EQ((*deep)["error"]["code"], "bad_request") << deep->dump();
+  client.send(nlohmann::json{{"id", 1.5}, {"method", "hello"}, {"params", {{"protocol", 2}}}});
+  auto const fraction = client.wait_answer(nullptr);
+  ASSERT_TRUE(fraction.has_value());
+  EXPECT_EQ((*fraction)["error"]["message"], "the id is not an integer or a string") << fraction->dump();
+  client.send(request(1, "hello", {{"protocol", 2}}));
+  EXPECT_TRUE(client.wait_answer(1).has_value());
+}
+
 TEST_F(Http, AnErrorWithBytesThatAreNoTextIsSent) {
   WsClient client;
   ASSERT_TRUE(client.connect(server->port(), std::chrono::steady_clock::now() + limit));

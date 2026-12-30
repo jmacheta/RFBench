@@ -233,7 +233,7 @@ Parsed<std::vector<Spec>> parse_specs(std::string const &text, std::string_view 
     return imported;
   }
   auto json = nlohmann::json::parse(text, nullptr, false);
-  if(json.is_discarded()) {
+  if(json.is_discarded() || device::nested_too_deep(text)) {
     return std::unexpected("the file is not JSON");
   }
   if(!json.is_array()) {

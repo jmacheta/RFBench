@@ -203,7 +203,9 @@ int HttpServer::Impl::ws_data(struct mg_connection *conn, int bits, char *data, 
     return 1;
   }
   std::string const payload = std::exchange(client->fragments, {});
-  auto const message = nlohmann::json::parse(payload, nullptr, false);
+  // too deep a value overflows the stack when it is dumped or copied
+  auto const message = device::nested_too_deep(payload) ? nlohmann::json(nlohmann::json::value_t::discarded)
+                                                        : nlohmann::json::parse(payload, nullptr, false);
   if(message.is_discarded()) {
     client->queue->push_text({{"id", nullptr}, {"error", {{"code", "bad_request"}, {"message", "the message is not valid JSON"}}}});
     return 1;
