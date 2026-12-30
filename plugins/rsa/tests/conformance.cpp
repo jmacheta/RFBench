@@ -28,12 +28,12 @@ using rfbench::device::Value;
 using rfbench::plugins::rsa::fake::fake;
 using rfbench::plugins::rsa::fake::make_api;
 
-std::vector<rfbench::conformance::ReadOnlyCommand> read_only_commands() {
-  std::vector<rfbench::conformance::ReadOnlyCommand> commands;
-  commands.push_back({"DEVICE_Connect(1)", "the connection call; it changes no parameter"});
-  commands.push_back({"SPECTRUM_GetTraceType(0)", "a getter of the vendor library"});
-  commands.push_back({"SPECTRUM_GetTraceType(1)", "a getter of the vendor library"});
-  commands.push_back({"SPECTRUM_GetTraceType(2)", "a getter of the vendor library"});
+std::vector<std::string> read_only_commands() {
+  std::vector<std::string> commands;
+  commands.emplace_back("DEVICE_Connect(1)");
+  commands.emplace_back("SPECTRUM_GetTraceType(0)");
+  commands.emplace_back("SPECTRUM_GetTraceType(1)");
+  commands.emplace_back("SPECTRUM_GetTraceType(2)");
   for(char const *name : {"DEVICE_Disconnect",
                           "DEVICE_GetAPIVersion",
                           "DEVICE_Search",
@@ -78,7 +78,7 @@ std::vector<rfbench::conformance::ReadOnlyCommand> read_only_commands() {
                           "TRKGEN_GetEnable",
                           "TRKGEN_GetHwInstalled",
                           "TRKGEN_GetOutputLevel"}) {
-    commands.push_back({name, "a getter of the vendor library"});
+    commands.emplace_back(name); // a getter of the vendor library
   }
   return commands;
 }
@@ -107,7 +107,7 @@ std::vector<Fixture> fixtures() {
   };
   fixture.read_only = read_only_commands();
   fixture.x_units = {{"spectrum", "Hz"}};
-  fixture.shapes_data_deviations = {{"ref_level", true, "ref_level sets the input range"}};
+  fixture.shapes_data_deviations = {{"ref_level", true}};
   fixture.safe_writes = {
       {"attenuation.auto", Value{false}, std::nullopt, "an in-range write the device accepts"},
       {"attenuation", Value{10.0}, std::nullopt, "an in-range write the device accepts"},
@@ -127,7 +127,7 @@ std::vector<Fixture> fixtures() {
   };
   iq_mode.x_units = {{"rx", "s"}};
   iq_mode.settings_sequence = 2;
-  iq_mode.level_unit = rfbench::conformance::LevelUnit{.unit = "dBm", .doc = "ref_level and the IQ samples are referred to dBm"};
+  iq_mode.level_unit = "dBm";
   iq_mode.safe_writes = {{"iq.center", Value{200.0e6}, std::nullopt, "an in-range write the device accepts"}};
   iq_mode.opt_outs.push_back({Check::open_close, "", "the mode write of this fixture sends setters; open is checked by the rsa fixture"});
 
@@ -144,7 +144,7 @@ std::vector<Fixture> fixtures() {
   };
   dpx_mode.x_units = {{"spectrum", "Hz"}, {"persistence", "Hz"}, {"spectrogram", "Hz"}};
   dpx_mode.settings_sequence = 3;
-  dpx_mode.level_unit = rfbench::conformance::LevelUnit{.unit = "dBm", .doc = "ref_level and the DPX levels are in dBm"};
+  dpx_mode.level_unit = "dBm";
   dpx_mode.safe_writes = {
       {"sweep.span", Value{20.0e6}, Value{1.0e12}, "the device accepts it and coerces out-of-range values"},
       {"dpx.persistence", Value{2.0}, Value{1.0e9}, "the device accepts it and coerces out-of-range values"},

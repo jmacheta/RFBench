@@ -305,7 +305,7 @@ Fixture fixture(std::string const &fault) {
     return std::make_unique<ScriptedDevice>(fault, log);
   };
   out.sent = [log] { return *log; };
-  out.read_only = {{.command = "ID?", .doc = "asks"}};
+  out.read_only = {"ID?"};
   out.safe_writes = {{.id = "level", .value = Value{5.0}, .out_of_range = Value{20.0}, .doc = ""},
                      {.id = "mode", .value = Value{std::string{"b"}}, .out_of_range = std::nullopt, .doc = ""}};
   out.x_units = {{.stream = "s", .unit = "Hz"}};

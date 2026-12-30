@@ -153,7 +153,7 @@ void DeviceManager::Impl::check_manual(DeviceEntry &entry) {
   }
   for(auto const &[id, value] : entry.manual->held) {
     auto const *const now = device::find_value(entry.cache.values, id);
-    if(now != nullptr && device::to_json(*now) == device::to_json(value)) {
+    if(now != nullptr && device::same_value(*now, value)) {
       continue;
     }
     auto const *const parameter = device::find_parameter(entry.cache.schema.parameters, id);

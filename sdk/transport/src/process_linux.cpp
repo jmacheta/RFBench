@@ -88,32 +88,15 @@ ChildProcess::~ChildProcess() { stop(); }
 
 namespace {
 
-// channel < 0: standard input, output and error on /dev/null; else the channel at descriptor 3 and the output inherited.
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): arguments and environment are both string lists
-Result<int> spawn(std::filesystem::path const &program, std::vector<std::string> const &arguments, std::vector<std::string> const &environment,
-                  int channel) {
+// The channel goes to descriptor 3, the input is /dev/null, output and error are inherited.
+Result<int> spawn(std::filesystem::path const &program, std::vector<std::string> const &arguments, int channel) {
   // everything the child needs is made before fork, which in a threaded program allows only async-signal-safe calls afterwards
   std::string const path = program.string();
-  std::vector<std::string> variables = environment;
-  for(char *const *entry = environ; *entry != nullptr; ++entry) {
-    std::string_view const variable{*entry};
-    std::string_view const name = variable.substr(0, variable.find('='));
-    if(std::ranges::none_of(environment,
-                            [&](std::string const &set) { return set.starts_with(name) && set.size() > name.size() && set[name.size()] == '='; })) {
-      variables.emplace_back(variable);
-    }
-  }
   std::vector<char *> argv{const_cast<char *>(path.c_str())}; // NOLINT(cppcoreguidelines-pro-type-const-cast): execve's signature
   for(std::string const &argument : arguments) {
     argv.push_back(const_cast<char *>(argument.c_str())); // NOLINT(cppcoreguidelines-pro-type-const-cast): execve's signature
   }
   argv.push_back(nullptr);
-  std::vector<char *> envp;
-  envp.reserve(variables.size() + 1);
-  for(std::string &variable : variables) {
-    envp.push_back(variable.data());
-  }
-  envp.push_back(nullptr);
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,hicpp-vararg): open's signature is variadic; without O_CREAT no mode follows the flags
   int const null = ::open("/dev/null", O_RDWR | O_CLOEXEC);
   if(null < 0) {
@@ -125,9 +108,9 @@ Result<int> spawn(std::filesystem::path const &program, std::vector<std::string>
   on_spawner([&] {
     child = ::fork();
     if(child == 0) {
-      // a program with a channel may hang in a library that ignores SIGTERM, and nobody is left to insist
+      // the program may hang in a library that ignores SIGTERM, and nobody is left to insist
       // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,hicpp-vararg): prctl's interface is variadic
-      ::prctl(PR_SET_PDEATHSIG, channel < 0 ? SIGTERM : SIGKILL);
+      ::prctl(PR_SET_PDEATHSIG, SIGKILL);
       if(::getppid() != parent) { // the parent ended before prctl
         ::_exit(exec_failed_status);
       }
@@ -136,18 +119,13 @@ Result<int> spawn(std::filesystem::path const &program, std::vector<std::string>
       ::sigemptyset(&none);
       ::sigprocmask(SIG_SETMASK, &none, nullptr); // NOLINT(concurrency-mt-unsafe): the child has one thread
       ::dup2(null, STDIN_FILENO);
-      if(channel < 0) {
-        ::dup2(null, STDOUT_FILENO);
-        ::dup2(null, STDERR_FILENO);
+      if(channel == channel_descriptor) {
+        ::fcntl(channel, F_SETFD, 0); // NOLINT(cppcoreguidelines-pro-type-vararg,hicpp-vararg): fcntl's interface is variadic
       } else {
-        if(channel == channel_descriptor) {
-          ::fcntl(channel, F_SETFD, 0); // NOLINT(cppcoreguidelines-pro-type-vararg,hicpp-vararg): fcntl's interface is variadic
-        } else {
-          ::dup2(channel, channel_descriptor);
-        }
-        ::close_range(channel_descriptor + 1, ~0U, 0); // the parent's devices and sockets stay with the parent
+        ::dup2(channel, channel_descriptor);
       }
-      ::execve(path.c_str(), argv.data(), envp.data());
+      ::close_range(channel_descriptor + 1, ~0U, 0); // the parent's devices and sockets stay with the parent
+      ::execve(path.c_str(), argv.data(), environ);
       ::_exit(exec_failed_status);
     }
     failure = errno;
@@ -162,16 +140,6 @@ Result<int> spawn(std::filesystem::path const &program, std::vector<std::string>
 
 } // namespace
 
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): arguments and environment are both string lists in the public signature; every caller names them
-Result<ChildProcess> ChildProcess::start(std::filesystem::path const &program, std::vector<std::string> const &arguments,
-                                         std::vector<std::string> const &environment) {
-  auto const child = spawn(program, arguments, environment, -1);
-  if(!child.has_value()) {
-    return std::unexpected{child.error()};
-  }
-  return ChildProcess{*child};
-}
-
 Result<Spawned> ChildProcess::start_with_channel(std::filesystem::path const &program, std::vector<std::string> arguments) {
   std::array<int, 2> ends{};
   if(::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, ends.data()) != 0) {
@@ -183,7 +151,7 @@ Result<Spawned> ChildProcess::start_with_channel(std::filesystem::path const &pr
   if(::access(program.c_str(), X_OK) != 0) { // the fork would succeed and only the exec would fail
     return posix::system_error("start " + program.string());
   }
-  auto const child = spawn(program, arguments, {}, ends[1]);
+  auto const child = spawn(program, arguments, ends[1]);
   if(!child.has_value()) {
     return std::unexpected{child.error()};
   }

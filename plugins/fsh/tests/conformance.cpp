@@ -106,32 +106,30 @@ std::vector<Fixture> fixtures() {
     }
     return device;
   };
-  fixture.unreachable_modes = {{"other", "the mode cannot be entered"}};
+  fixture.unreachable_modes = {"other"};
   fixture.sent = [harness] { return harness->log == nullptr ? std::vector<std::string>{} : commands_of(*harness->log); };
   // *CLS, the directory changes of the transducer read and the error queue change no setting
   fixture.read_only = {
-      {"*IDN?", "the device's identity; it changes no setting"},
-      {"*OPT?", "the device's options; it changes no setting"},
-      {"*CLS", "it clears the status registers and changes no setting"},
-      {"INST?", "the mode read; it changes no setting"},
-      {"FREQ:CENT?;:FREQ:SPAN?;:BAND?;:BAND:AUTO?;:BAND:VID?;:BAND:VID:AUTO?;:DET?;:DISP:TRAC:MODE?;:SWE:COUN?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y:RLEV:"
+      "*IDN?",
+      "*OPT?",
+      "*CLS",
+      "INST?",
+      ("FREQ:CENT?;:FREQ:SPAN?;:BAND?;:BAND:AUTO?;:BAND:VID?;:BAND:VID:AUTO?;:DET?;:DISP:TRAC:MODE?;:SWE:COUN?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y:RLEV:"
        "OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?;:DISP:TRAC:Y?;:UNIT:"
-       "POW?;:FREQ:OFFS?;:DISP:TRAC:Y:RPOS?;:DISP:TRAC:Y:SPAC?;:TRIG:LEV:VID?;:FREQ:CENT:STEP?",
-       "queries of the current settings; they change no setting"},
-      {"SYST:POW:SOUR?", "the power source query; it changes no setting"},
-      {"SYST:POW:STAT?", "the power state query; it changes no setting"},
-      {"MMEM:CDIR?", "the current-directory query; it changes no setting"},
-      {"MMEM:CDIR '\\Public\\Transducers'", "the transducer read's directory change; it changes no setting"},
-      {"SYST:ERR?", "the error-queue query; it changes no setting"},
-      {"MMEM:CAT?", "the directory listing; it changes no setting"},
-      {"MMEM:CDIR '\\Public'", "the directory restored after the transducer read; it changes no setting"},
-      {"CORR:TRAN1:SEL?", "the transducer selection query; it changes no setting"},
-      {"CORR:TRAN2:SEL?", "the transducer selection query; it changes no setting"},
-      {"CORR:TRAN1:STAT?;:CORR:TRAN1:UNIT?;:CORR:TRAN2:STAT?;:CORR:TRAN2:UNIT?", "the transducer state and unit queries; they change no setting"},
-      {"SYST:POS:GPS?;:SYST:POS:GPS:CONN?;:SYST:POS:GPS:CORR:FREQ?", "the GPS state queries; they change no setting"},
-  };
-  fixture.level_unit = rfbench::conformance::LevelUnit{.unit = "dBm", .doc = "an analyzer's level unit is dBm"};
-  fixture.shapes_data_deviations = {{"ref_level", true, "the FSH's ref_level sets the input range"}};
+       "POW?;:FREQ:OFFS?;:DISP:TRAC:Y:RPOS?;:DISP:TRAC:Y:SPAC?;:TRIG:LEV:VID?;:FREQ:CENT:STEP?"),
+      "SYST:POW:SOUR?",
+      "SYST:POW:STAT?",
+      "MMEM:CDIR?",
+      "MMEM:CDIR '\\Public\\Transducers'",
+      "SYST:ERR?",
+      "MMEM:CAT?",
+      "MMEM:CDIR '\\Public'",
+      "CORR:TRAN1:SEL?",
+      "CORR:TRAN2:SEL?",
+      "CORR:TRAN1:STAT?;:CORR:TRAN1:UNIT?;:CORR:TRAN2:STAT?;:CORR:TRAN2:UNIT?",
+      "SYST:POS:GPS?;:SYST:POS:GPS:CONN?;:SYST:POS:GPS:CORR:FREQ?"};
+  fixture.level_unit = "dBm";
+  fixture.shapes_data_deviations = {{"ref_level", true}};
   fixture.x_units = {{"spectrum", "Hz"}};
   // The values the unit tests write before a sweep (AFshSweepsOnce).
   fixture.running = rfbench::conformance::Running{.values = {{"sweep.center", Value{433.92e6}},

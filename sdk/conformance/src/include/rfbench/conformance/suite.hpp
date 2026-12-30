@@ -22,24 +22,11 @@ namespace rfbench::conformance {
 /** The checks of the suite, in run order. */
 enum class Check { schema = 1, open_close, read, write, acquire, stop, errors, module_abi, random_writes };
 
-/** A command that only reads or changes no state the user sees; doc notes why. */
-struct ReadOnlyCommand {
-  std::string command;
-  std::string doc;
-};
-
 /** A value the suite writes to a safe id; out_of_range is tried for the limit check when the type has one. */
 struct SafeWrite {
   device::Id id;
   device::Value value;
   std::optional<device::Value> out_of_range;
-  std::string doc;
-};
-
-/** An out-of-range write the device answers with its own error; command is what it sends then. */
-struct RejectedAfterSend {
-  device::Id id;
-  std::string command;
   std::string doc;
 };
 
@@ -61,36 +48,16 @@ struct StreamUnit {
   std::string unit;
 };
 
-/** The level unit when the schema has no unit.power parameter. */
-struct LevelUnit {
-  std::string unit;
-  std::string doc;
-};
-
-/** The float tolerance of check 3: |a - b| <= absolute + relative * |a|. */
-struct Tolerance {
-  double absolute = 1e-6;
-  double relative = 1e-9;
-  std::string doc = "suite default; the device model states none";
-};
-
 /** A shapes_data value that differs from the default for its tag. */
 struct ShapesOverride {
   device::Id id;
   bool shapes_data = false;
-  std::string doc;
 };
 
 /** An opt-out of one check, or of part of it ("cancel" in check 6), with its reason. */
 struct OptOut {
   Check check;
   std::string part;
-  std::string reason;
-};
-
-/** A mode the offline device cannot enter, so it has no golden schema. */
-struct UnreachableMode {
-  std::string mode;
   std::string reason;
 };
 
@@ -103,14 +70,13 @@ struct Fixture {
   std::function<device::Result<std::unique_ptr<device::Device>>(Check, device::Host &, device::Progress &)> open;
   /** The commands sent so far, with their arguments; empty when the device has no call log. */
   std::function<std::vector<std::string>()> sent;
-  std::vector<ReadOnlyCommand> read_only;
+  /** The commands that only read or change no state the user sees. */
+  std::vector<std::string> read_only;
   std::vector<SafeWrite> safe_writes;
-  std::vector<RejectedAfterSend> rejected_after_send;
   std::optional<Running> running;
   std::uint64_t settings_sequence = 1; // the one the device holds after `open`; above 1 when `open` writes to it
   std::vector<StreamUnit> x_units;
-  std::optional<LevelUnit> level_unit;
-  Tolerance tolerance;
+  std::string level_unit; // only for a schema without unit.power; empty: none
   std::vector<ShapesOverride> shapes_data_deviations;
   std::optional<CancelAction> cancel_action;
   std::chrono::milliseconds stop_limit{500};
@@ -120,7 +86,8 @@ struct Fixture {
   std::string golden = {};
   /** Opens the device in a mode, for one that a write cannot reach after `open`; unset: the suite writes `mode`. */
   std::function<device::Result<std::unique_ptr<device::Device>>(std::string const &, device::Host &, device::Progress &)> open_mode = {};
-  std::vector<UnreachableMode> unreachable_modes = {};
+  /** Modes the offline device cannot enter, so they have no golden schema. */
+  std::vector<std::string> unreachable_modes = {};
 };
 
 /**

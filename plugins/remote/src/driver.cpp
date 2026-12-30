@@ -251,15 +251,6 @@ std::vector<Found> RemoteDriver::discover(device::DiscoveryContext const &contex
   if(servers.empty()) {
     return {};
   }
-  {
-    // A server that asks itself, or two that ask each other, would go round for ever: a round that starts while one is asking answers
-    // with the last result.
-    std::scoped_lock const lock{mutex};
-    if(asking) {
-      return last;
-    }
-    asking = true;
-  }
   std::vector<std::vector<Found>> answers(servers.size());
   {
     std::vector<std::jthread> threads;
@@ -281,9 +272,6 @@ std::vector<Found> RemoteDriver::discover(device::DiscoveryContext const &contex
       found.push_back(std::move(item));
     }
   }
-  std::scoped_lock const lock{mutex};
-  asking = false;
-  last = found;
   return found;
 }
 

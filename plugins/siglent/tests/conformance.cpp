@@ -45,7 +45,7 @@ Fixture fixture_of(std::shared_ptr<Harness> const &harness, std::string const &l
     return rfbench::plugins::siglent::open_siglent(std::make_unique<rfbench::siglent_fake::Stream>(harness->instrument), host, progress, fast());
   };
   fixture.sent = [harness] { return harness->instrument == nullptr ? std::vector<std::string>{} : commands_of(*harness->instrument); };
-  fixture.read_only = {{"*CLS", "it clears the status registers and changes no setting"}};
+  fixture.read_only = {"*CLS"};
   fixture.running = rfbench::conformance::Running{.values = {{"continuous", Value{true}}}, .action = std::nullopt};
   fixture.opt_outs = {{Check::stop, "cancel", "it has no action that can be cancelled"}};
   return fixture;
@@ -55,7 +55,7 @@ std::vector<Fixture> fixtures() {
   auto const harness = std::make_shared<Harness>();
   auto analyzer = fixture_of(harness, "siglent", "SA");
   analyzer.x_units = {{"spectrum", "Hz"}};
-  analyzer.shapes_data_deviations = {{"ref_level", true, "the reference level sets the attenuation"}};
+  analyzer.shapes_data_deviations = {{"ref_level", true}};
   analyzer.safe_writes = {
       {"sweep.center", Value{1.0e9}, Value{1.0e12}, "FREQ:CENT"},
       {"rbw", Value{1.0e5}, std::nullopt, "BWID"},

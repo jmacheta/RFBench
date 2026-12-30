@@ -268,7 +268,7 @@ void check_golden_schemas(Fixture const &fixture, Schema const &schema) {
     return;
   }
   for(auto const &choice : mode->choices) {
-    if(std::ranges::contains(fixture.unreachable_modes, choice.id, &UnreachableMode::mode)) {
+    if(std::ranges::contains(fixture.unreachable_modes, choice.id)) {
       continue;
     }
     if(auto const entered = schema_in_mode(fixture, choice.id); entered.has_value()) {
@@ -280,16 +280,14 @@ void check_golden_schemas(Fixture const &fixture, Schema const &schema) {
 /** From the choice the device reports for unit.power, else the fixture's level unit. */
 std::optional<std::string> level_unit(Session &session, Schema const &schema) {
   Parameter const *const parameter = device::find_parameter(schema.parameters, "unit.power");
+  std::string const &stated = session.fixture().level_unit;
+  std::optional<std::string> fixed = stated.empty() ? std::nullopt : std::optional{stated};
   if(parameter == nullptr) {
-    if(session.fixture().level_unit.has_value()) {
-      return session.fixture().level_unit->unit;
-    }
-    return std::nullopt;
+    return fixed;
   }
   auto values = session.read({"unit.power"});
   if(!values.has_value() || values->empty() || !std::holds_alternative<std::string>(values->front().second)) {
-    // A replay holds no read of unit.power.
-    return session.fixture().level_unit.has_value() ? std::optional<std::string>{session.fixture().level_unit->unit} : std::nullopt;
+    return fixed; // a replay holds no read of unit.power
   }
   auto const &current = std::get<std::string>(values->front().second);
   auto const choice = std::ranges::find(parameter->choices, current, &device::Choice::id);

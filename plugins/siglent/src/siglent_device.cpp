@@ -10,8 +10,7 @@ namespace {
 
 transport::ScpiDialect dialect_of(SiglentOptions const &options) {
   transport::ScpiDialect dialect;
-  dialect.error_query = "*ESR?"; // its manuals have no SYST:ERR?
-  dialect.errors = transport::ScpiErrors::event_status;
+  dialect.errors = transport::ScpiErrors::event_status; // its manuals have no SYST:ERR?
   dialect.timeout = options.reply_limit;
   return dialect;
 }
