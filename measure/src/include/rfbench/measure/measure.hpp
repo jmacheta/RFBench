@@ -124,7 +124,7 @@ struct InputWarning {
  * @param schema the device's schema, for the tag
  * @param values the device's current values, for the parameter's value
  *
- * @return the warning, or nullopt when no maximum is known, no `dBm` real channel takes part, or the level stands
+ * @return the warning, or nullopt when no maximum is known, no real channel in a unit of power or voltage takes part, or the level stands
  * below the near band
  */
 [[nodiscard]] std::optional<InputWarning> input_warning(device::Frame const &frame, device::Schema const &schema, device::Values const &values);

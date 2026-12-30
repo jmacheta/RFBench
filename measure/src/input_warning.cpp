@@ -7,6 +7,7 @@
 #include <variant>
 
 #include "rfbench/device/helpers.hpp"
+#include "rfbench/measure/levels.hpp"
 #include "rfbench/measure/measure.hpp"
 
 #include "measure_internal.hpp"
@@ -45,18 +46,22 @@ std::optional<InputWarning> input_warning(device::Frame const &frame, device::Sc
   if(!maximum.has_value() || !std::isfinite(*maximum)) {
     return std::nullopt;
   }
-  // A complex channel or one in another unit takes no part.
+  // A complex channel or one whose unit is no power takes no part.
   double const leaks_to = leakage_end(frame, schema);
   std::optional<double> level;
   for(auto const &channel : frame.channels) {
-    if(channel.unit != "dBm") {
+    auto const unit = LevelUnit::of(channel.unit);
+    if(!unit.has_value()) {
       continue;
     }
     if(auto const *samples = std::get_if<std::vector<float>>(&channel.data)) {
       auto const coords = x_values(frame.x, samples->size());
       for(auto const [sample, at_x] : std::views::zip(*samples, coords)) {
-        if(std::abs(at_x) > leaks_to && (!level.has_value() || sample > *level)) {
-          level = sample;
+        if(std::abs(at_x) <= leaks_to || std::isnan(sample)) {
+          continue;
+        }
+        if(double const dbm = unit->dbm(sample); !level.has_value() || dbm > *level) {
+          level = dbm;
         }
       }
     }

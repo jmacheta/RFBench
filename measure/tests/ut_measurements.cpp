@@ -265,15 +265,15 @@ std::vector<Case> cases() {
                  .outside = of("aclr", R"({"start":399.5,"stop":499.5,"adjacent":[{"offset":600,"bandwidth":100}]})"),
                  .outside_warning = "adjacent channel A1 is outside the span"});
 
-  // 200 points alike, 400-599 Hz: 1.05 % of the power on each side is 2.1 points.
+  // 200 cells alike, 399.5-599.5 Hz: 1.05 % of the power on each side is 2.1 Hz.
   out.push_back({.id = "obw",
                  .spec = of("obw", R"({"percent":97.9})"),
                  .levels = block(400, 599, -20, -200),
                  .truth =
                      [](MeasurementResult const &result) {
-                       EXPECT_DOUBLE_EQ(number(result, "lower"), 402);
-                       EXPECT_DOUBLE_EQ(number(result, "upper"), 597);
-                       EXPECT_DOUBLE_EQ(number(result), 195);
+                       EXPECT_DOUBLE_EQ(number(result, "lower"), 401.6);
+                       EXPECT_DOUBLE_EQ(number(result, "upper"), 597.4);
+                       EXPECT_DOUBLE_EQ(number(result), 195.8);
                        EXPECT_DOUBLE_EQ(number(result, "centre"), 499.5);
                        EXPECT_DOUBLE_EQ(number(result, "offset"), -0.5);
                      },
@@ -290,7 +290,7 @@ std::vector<Case> cases() {
                        EXPECT_NEAR(number(result, "cn0"), 70, 1e-4);
                        EXPECT_NEAR(number(result, "carrier"), -30, 1e-4);
                        EXPECT_NEAR(number(result, "density"), -100, 1e-4);
-                       EXPECT_NEAR(number(result, "noise"), -100 + (10 * std::log10(101.0)), 1e-4); // 101 points of -100 dBm
+                       EXPECT_NEAR(number(result, "noise"), -80, 1e-4); // 100 Hz of -100 dBm/Hz
                      },
                  .levels_out = {"carrier", "noise"},
                  .densities_out = {"density"},
@@ -1041,7 +1041,7 @@ TEST(Limits, AnAdjacentPairHasItsOwnInDbcOrInTheChannelsUnit) {
 TEST(Limits, AnObwHasItsOwnInHz) {
   auto const input = clean_frame(Domain::spectrum, block(400, 599, -20, -200));
   auto const under = run(of("obw", R"({"percent":97.9,"limit":200})"), input);
-  EXPECT_DOUBLE_EQ(value_of(row_of(under, "limit").margin), 5);
+  EXPECT_NEAR(value_of(row_of(under, "limit").margin), 4.2, 1e-9);
   EXPECT_EQ(under.passed, true);
   EXPECT_EQ(run(of("obw", R"({"percent":97.9,"limit":190})"), input).passed, false);
   EXPECT_FALSE(run(of("obw", R"({"percent":97.9})"), input).passed.has_value());

@@ -259,7 +259,7 @@ std::optional<Tone> find_tone(device::Frame const &frame, std::size_t channel, d
   auto const coords = x_values(frame.x, values->size());
   std::optional<double> peak;
   for(auto [index, value] : enumerate(*values)) {
-    if(std::abs(coords[static_cast<std::size_t>(index)] - at_hz) <= window_hz && (!peak.has_value() || value > *peak)) {
+    if(std::abs(coords[static_cast<std::size_t>(index)] - at_hz) <= window_hz && !std::isnan(value) && (!peak.has_value() || value > *peak)) {
       peak = value;
     }
   }
@@ -267,6 +267,7 @@ std::optional<Tone> find_tone(device::Frame const &frame, std::size_t channel, d
     return std::nullopt;
   }
   std::vector<float> sorted = *values;
+  std::erase_if(sorted, [](float value) { return std::isnan(value); }); // nth_element needs an ordering
   auto const middle = sorted.begin() + static_cast<std::ptrdiff_t>(sorted.size() / 2);
   std::ranges::nth_element(sorted, middle);
   return Tone{.peak_db = *peak, .floor_db = *middle};
