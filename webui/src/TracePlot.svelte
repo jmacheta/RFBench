@@ -63,14 +63,14 @@
     measurement?: MeasurementHeadline | null;
     results?: { label: string; value: string }[];
     warnings?: string[];
-    onDown: (id: string) => void;
-    onMove: (id: string, x: number) => void;
+    onDown?: (id: string) => void;
+    onMove?: (id: string, x: number) => void;
     onKey?: (action: NonNullable<KeyAction>) => void; // unset: a plot without markers of its own
-    onMenu: (event: MouseEvent, x: number | null, hit: string, resetZoom: (() => void) | undefined, level?: number | null) => void;
-    onRange: (range: Range) => void;
-    onFit: () => void;
-    onAutoRange: () => void;
-    onResetRange: () => void;
+    onMenu?: (event: MouseEvent, x: number | null, hit: string, resetZoom: (() => void) | undefined, level?: number | null) => void;
+    onRange?: (range: Range) => void;
+    onFit?: () => void;
+    onAutoRange?: () => void;
+    onResetRange?: () => void;
     onScale?: (plot: uPlot) => void;
     register?: (plot: uPlot | null) => void;
   } = $props();
@@ -333,14 +333,14 @@
     box: () => container,
     xUnit: () => plotXUnit,
     markers: () => unit.markers,
-    onPick: (id) => onDown(id),
-    onMove: (id, x) => onMove(id, x),
+    onPick: (id) => onDown?.(id),
+    onMove: (id, x) => onMove?.(id, x),
   });
 
   function onContextMenu(event: MouseEvent): void {
     const top = plot === null ? NaN : event.clientY - plot.over.getBoundingClientRect().top;
     const level = plot !== null && top >= 0 && top <= plot.over.clientHeight ? Number(plot.posToVal(top, "y").toPrecision(4)) : null;
-    onMenu(event, gestures.frameXAt(event), gestures.markerAt(event), zoom === null ? undefined : resetZoom, level);
+    onMenu?.(event, gestures.frameXAt(event), gestures.markerAt(event), zoom === null ? undefined : resetZoom, level);
   }
 
   function onKeyDown(event: KeyboardEvent): void {
@@ -369,7 +369,7 @@
     onkeydown={onKeyDown}
     oncontextmenu={onContextMenu}
   ></div>
-  {#if unit.logY !== true}
+  {#if unit.logY !== true && onRange !== undefined && onFit !== undefined && onAutoRange !== undefined && onResetRange !== undefined}
     <AxisControl
       name={unit.trace === undefined ? "Level" : `T${unit.trace} level`}
       unit={unit.data.series[0]?.unit ?? ""}
@@ -384,7 +384,7 @@
   {#if zoom !== null}
     <ZoomButtons {session} window={zoom} canSweep={sweeps && frameXUnit === "Hz"} left={zoom.left} low={badgesShown} onReset={resetZoom} />
   {/if}
-  <ReadoutCorner rows={corner} limits={limits} measurement={measurement} {results} {warnings} onMenu={(event, id) => onMenu(event, null, id, undefined)} />
+  <ReadoutCorner rows={corner} limits={limits} measurement={measurement} {results} {warnings} onMenu={(event, id) => onMenu?.(event, null, id, undefined)} />
 </div>
 
 <style>

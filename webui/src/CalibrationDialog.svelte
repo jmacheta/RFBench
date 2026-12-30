@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { discoverDevices, listDevices, type FoundDevice } from "./lib/devices";
   import { getContext, onMount } from "svelte";
   import { assignmentProblem, detectedPorts, deviationLines, isModule, moduleOf, requestPorts, temperatureText } from "./lib/calibration";
   import { downloadBlob, base64Blob, encodeFile } from "./lib/download";
@@ -16,7 +17,7 @@
   let shown = $state(false);
   let others = $state<DeviceSession[]>([]);
   let listed = $state(false);
-  let unopened = $state<{ address: string; label: string }[]>([]);
+  let unopened = $state<FoundDevice[]>([]);
   let opening = $state(false);
   let discovered = $state(false);
   let picked = $state<string | null>(null);
@@ -73,7 +74,7 @@
     dialog?.showModal();
     try {
       await listOpen();
-      const { devices } = await session.client.request<{ devices: { address: string; label: string; open: boolean; role?: string }[] }>("devices.discover");
+      const devices = await discoverDevices(session.client);
       if (!shown) {
         return;
       }
@@ -85,7 +86,7 @@
   }
 
   async function listOpen(): Promise<void> {
-    const { devices } = await session.client.request<{ devices: { device: string }[] }>("devices.list");
+    const devices = await listDevices(session.client);
     if (!shown) {
       return;
     }
@@ -133,14 +134,13 @@
     }
     // Detection measures no standard, so it takes no coefficient set.
     const set = detect ? undefined : (setChoice ?? module.values[ecal.set.id]);
-    void attempt(() =>
-      session.startCalibration(module.deviceId, {
-        ports: requestPorts(choices),
-        ...(typeof set === "string" ? { set } : {}),
-        ...(stimulusLevel?.ok ? { stimulus_dbm: stimulusLevel.value } : {}),
-        ...(unstable ? { allow_unstable: allowUnstable } : {}),
-      }, detect),
-    );
+    const params = {
+      ports: requestPorts(choices),
+      ...(typeof set === "string" ? { set } : {}),
+      ...(stimulusLevel?.ok ? { stimulus_dbm: stimulusLevel.value } : {}),
+      ...(unstable ? { allow_unstable: allowUnstable } : {}),
+    };
+    void attempt(() => (detect ? session.detectPorts(module.deviceId, params) : session.calibrate(module.deviceId, params)));
   }
 
   async function load(params: Record<string, unknown>): Promise<void> {

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { chip_order, chipSections, chips, underMore } from "./groups";
+import { chip_order, chipRow, chipSections, chips, underMore } from "./groups";
 import type { SchemaJson } from "./panel";
 
 /** The sim's analyzer mode, a few untagged parameters and the FSH's transducers. */
@@ -264,4 +264,22 @@ it("shows a device's own level offset without opening More", () => {
   const schema = { parameters: [{ id: "ref_level.offset", advanced: true }, { id: "other", advanced: true }, { id: "plain" }] } as unknown as SchemaJson;
   const chip = { id: "amplitude", label: "Amplitude", parameterIds: [], actionIds: [] };
   expect(underMore(schema, chip, ["ref_level.offset", "other", "plain"])).toEqual(["other"]);
+});
+
+describe("chipRow", () => {
+  const rows = { trace: false, standards: false, bandwidth: false, amplitude: false, record: false };
+
+  it("adds the card's own sections in order, the record last and no mode", () => {
+    const row = chipRow(analyzerSchema(), {}, { trace: true, standards: false, bandwidth: true, amplitude: true, record: true });
+    const ids = row.map((chip) => chip.id);
+    expect(ids).not.toContain("mode");
+    expect(ids).not.toContain("standards");
+    expect(ids.indexOf("traces")).toBeLessThan(ids.indexOf("markers"));
+    expect(ids.at(-1)).toBe("record");
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it("is empty without a schema and nothing to add", () => {
+    expect(chipRow(null, {}, rows)).toEqual([]);
+  });
 });

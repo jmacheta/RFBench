@@ -71,15 +71,15 @@ describe("BadgeHold", () => {
     vi.useFakeTimers();
     const { hold, states } = tracked();
     const failing = { passed: false, lines: [{ id: "L1", name: "", reason: "", passed: false, worst_margin: -10, worst_x: 0, ranges: [], unit: "dBm" }] };
-    hold.note({ ...header(false), measure: { limits: failing } } as FrameHeader);
+    hold.note({ ...header(false), measure: { limits: failing } } as unknown as FrameHeader);
     expect(hold.state().limits).toEqual(failing);
     expect(states).toHaveLength(1);
-    hold.note({ ...header(false), measure: { limits: { ...failing, lines: [{ ...failing.lines[0], worst_margin: -11 }] } } } as FrameHeader); // the margin moves: the tooltip follows
+    hold.note({ ...header(false), measure: { limits: { ...failing, lines: [{ ...failing.lines[0], worst_margin: -11 }] } } } as unknown as FrameHeader); // the margin moves: the tooltip follows
     expect(states).toHaveLength(2);
     hold.note(header(false)); // a frame without verdicts keeps the newest one on screen
     expect(hold.state().limits?.lines[0].worst_margin).toBe(-11);
     expect(states).toHaveLength(2);
-    hold.note({ ...header(false), measure: { limits: { passed: true, lines: [] } } } as FrameHeader);
+    hold.note({ ...header(false), measure: { limits: { passed: true, lines: [] } } } as unknown as FrameHeader);
     expect(states).toHaveLength(3);
     expect(hold.state().limits?.passed).toBe(true);
     hold.dispose();
@@ -92,11 +92,11 @@ describe("BadgeHold", () => {
       passed: false,
       tables: [{ id: "R1", name: "", reason: "", passed: false, unit: "dB", bands: [{ f1: 1e9, f2: 2e9, max: 0.5, passed: false, reason: "", measured: 0.7 }] }],
     };
-    hold.note({ ...header(false), measure: { ripple: failing } } as FrameHeader);
+    hold.note({ ...header(false), measure: { ripple: failing } } as unknown as FrameHeader);
     expect(hold.state().ripple).toEqual(failing);
     expect(states).toHaveLength(1);
     const moved = { ...failing.tables[0].bands[0], measured: 0.8 };
-    hold.note({ ...header(false), measure: { ripple: { ...failing, tables: [{ ...failing.tables[0], bands: [moved] }] } } } as FrameHeader); // the measurement moves: the badge follows
+    hold.note({ ...header(false), measure: { ripple: { ...failing, tables: [{ ...failing.tables[0], bands: [moved] }] } } } as unknown as FrameHeader); // the measurement moves: the badge follows
     expect(states).toHaveLength(2);
     hold.note(header(false)); // a frame without a verdict keeps the newest one on screen
     expect(hold.state().ripple?.tables[0].bands?.[0].measured).toBe(0.8);
@@ -107,12 +107,12 @@ describe("BadgeHold", () => {
   it("shows the gate's interval without a hold, follows it, and turns off with the frame that has no gate", () => {
     vi.useFakeTimers();
     const { hold, states } = tracked();
-    hold.note({ ...header(false), measure: { time_gate: { start: 2e-9, stop: 6e-9 } } } as FrameHeader);
+    hold.note({ ...header(false), measure: { time_gate: { start: 2e-9, stop: 6e-9 } } } as unknown as FrameHeader);
     expect(hold.state().gated).toEqual({ start: 2e-9, stop: 6e-9 });
     expect(states).toHaveLength(1);
-    hold.note({ ...header(false), measure: { time_gate: { start: 2e-9, stop: 8e-9 } } } as FrameHeader);
+    hold.note({ ...header(false), measure: { time_gate: { start: 2e-9, stop: 8e-9 } } } as unknown as FrameHeader);
     expect(states).toHaveLength(2);
-    hold.note({ ...header(false), measure: {} } as FrameHeader); // the gate is off
+    hold.note({ ...header(false), measure: {} } as unknown as FrameHeader); // the gate is off
     expect(hold.state().gated).toBe(null);
     expect(states).toHaveLength(3);
     hold.note(header(false)); // a frame without a measure header keeps the last state
@@ -166,7 +166,7 @@ describe("BadgeHold, the other flags", () => {
     vi.useFakeTimers();
     const { hold, states } = tracked();
     const line = { id: "L1", name: "a", reason: "", passed: true, worst_margin: 1, worst_x: 0, ranges: [], unit: "dBm" };
-    const note = (lines: unknown[], passed = true) => hold.note({ ...header(false), measure: { limits: { passed, lines } } } as FrameHeader);
+    const note = (lines: unknown[], passed = true) => hold.note({ ...header(false), measure: { limits: { passed, lines } } } as unknown as FrameHeader);
     note([line]);
     note([{ ...line }]);
     expect(states).toHaveLength(1);
@@ -192,7 +192,7 @@ describe("BadgeHold, the other flags", () => {
     const { hold, states } = tracked();
     const band = { f1: 1, f2: 2, max: 1, passed: true, reason: "", measured: 0.5 };
     const table = { id: "R1", name: "a", reason: "", passed: true, unit: "dB", bands: [band] };
-    const note = (tables: unknown[], passed = true) => hold.note({ ...header(false), measure: { ripple: { passed, tables } } } as FrameHeader);
+    const note = (tables: unknown[], passed = true) => hold.note({ ...header(false), measure: { ripple: { passed, tables } } } as unknown as FrameHeader);
     note([table]);
     note([{ ...table, bands: [{ ...band }] }]);
     expect(states).toHaveLength(1);
@@ -215,8 +215,8 @@ describe("BadgeHold, the other flags", () => {
   it("emits again when the gate's start moves", () => {
     vi.useFakeTimers();
     const { hold, states } = tracked();
-    hold.note({ ...header(false), measure: { time_gate: { start: 1, stop: 5 } } } as FrameHeader);
-    hold.note({ ...header(false), measure: { time_gate: { start: 2, stop: 5 } } } as FrameHeader);
+    hold.note({ ...header(false), measure: { time_gate: { start: 1, stop: 5 } } } as unknown as FrameHeader);
+    hold.note({ ...header(false), measure: { time_gate: { start: 2, stop: 5 } } } as unknown as FrameHeader);
     expect(states).toHaveLength(2);
     hold.dispose();
   });

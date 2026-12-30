@@ -148,7 +148,7 @@ test("Escape closes what is in front, not a section behind it", async ({ page })
   const picker = page.getByRole("button", { name: "Device of tile 1" });
   await picker.click();
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("listbox", { name: "Devices of tile 1" })).toHaveCount(0);
+  await expect(page.getByRole("group", { name: "Devices of tile 1" })).toHaveCount(0);
   await expect(center).toBeVisible();
   await page.getByRole("button", { name: "Export", exact: true }).click();
   await page.keyboard.press("Escape");

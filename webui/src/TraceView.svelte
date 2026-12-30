@@ -353,13 +353,4 @@
     min-height: 0;
     min-width: 0;
   }
-  .provenance {
-    font-size: 0.85em;
-    overflow-wrap: anywhere;
-  }
-  .autoscale {
-    display: flex;
-    gap: 0.2rem;
-    align-items: center;
-  }
 </style>

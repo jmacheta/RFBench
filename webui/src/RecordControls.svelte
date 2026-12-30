@@ -66,6 +66,9 @@
         <option value="MB">MB</option>
       </select>
       <button title="Record the IQ stream on the server" disabled={!(limit > 0)} onclick={start}>Record</button>
+      {#if !(limit > 0)}
+        <span class="what">{typed.ok ? "Above 0" : typed.reason}</span>
+      {/if}
       {#if status !== null}
         <span class="ended" role="status">{status.name}: {status.reason}, {bytes(status.bytes)}{status.gaps > 0 ? `, ${status.gaps} gaps` : ""}</span>
         <button aria-label="Open the recording {status.name}" title="Plays it back as a device" onclick={() => void openRecording(status.name)}>Open</button>
@@ -92,7 +95,7 @@
     width: 0.6em;
     height: 0.6em;
     border-radius: 50%;
-    background: #b3261e;
+    background: var(--danger);
   }
   .what {
     flex-basis: 100%;

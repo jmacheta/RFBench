@@ -48,10 +48,10 @@
   let frame = $state.raw<DecodedFrame | null>(null);
   let menu = $state<PlotMenu | null>(null);
   let canvas = $state<HTMLCanvasElement | null>(null);
-  let box = $state<HTMLDivElement | null>(null);
   let cursor = $state(-1); // −1 when none
-  let observer: ResizeObserver | null = null;
-  let size = $state({ width: 0, height: 0 });
+  let width = $state(0);
+  let height = $state(0);
+  const size = $derived({ width, height });
   let dragId = "";
   let downX = 0;
   let downY = 0;
@@ -105,17 +105,8 @@
     const off = latestFrames(session, stream.id, (next) => {
       frame = next;
     });
-    observer = new ResizeObserver(() => {
-      if (box !== null) {
-        size = { width: box.clientWidth, height: box.clientHeight };
-      }
-    });
-    if (box !== null) {
-      observer.observe(box);
-    }
     return () => {
       off();
-      observer?.disconnect();
     };
   });
 
@@ -307,7 +298,7 @@
 {/snippet}
 
 <figure class="chart">
-  <div bind:this={box} class="chart-box" data-stale={stale ? "true" : "false"}>
+  <div bind:clientWidth={width} bind:clientHeight={height} class="chart-box" data-stale={stale ? "true" : "false"}>
     <!-- svelte-ignore a11y_no_interactive_element_to_noninteractive_role -->
     <canvas
       bind:this={canvas}
@@ -376,9 +367,5 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-  }
-  .provenance {
-    font-size: 0.85em;
-    overflow-wrap: anywhere;
   }
 </style>

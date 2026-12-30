@@ -38,7 +38,7 @@
 
   const load = async (): Promise<void> => {
     recordings = (await client.request<{ recordings: Recording[] }>("recordings.list")).recordings;
-    logs = (await client.request<{ logs?: Log[] }>("monitor.logs")).logs ?? [];
+    logs = (await client.request<{ logs: Log[] }>("monitor.logs")).logs;
   };
 
   async function remove(name: string): Promise<void> {
@@ -74,8 +74,8 @@
   // A recording starts and ends without this page hearing of it.
   onMount(() => {
     const stop = scheduleDiscovery(
-      load,
-      () => {
+      async () => {
+        await load();
         readFailure = "";
       },
       (reason) => {

@@ -12,17 +12,17 @@
   import RecordControls from "./RecordControls.svelte";
   import SpectrumControls from "./SpectrumControls.svelte";
   import TracesControls from "./TracesControls.svelte";
-  import { formatQuantity, numberText, parseQuantity } from "./lib/format";
+  import { numberText, parseQuantity } from "./lib/format";
   import { nameParts } from "./lib/name";
-  import { chip_order, chips, device_level_offset, type Chip } from "./lib/groups";
+  import { chipRow, chips, device_level_offset, type Chip } from "./lib/groups";
   import { applies, dataKind } from "./lib/data_kind";
   import { levelLine } from "./lib/level";
   import { measureOf } from "./lib/measure.svelte";
   import { measurementsFor } from "./lib/measurement";
-  import { chipSummary, markerSummary, measureSummary, traceSummary } from "./lib/summary";
+  import { chipText } from "./lib/summary";
   import type { Tile } from "./lib/layout";
   import { outputOn, stateChips } from "./lib/rail";
-  import { computedSpectra, streamsWithData, inForce } from "./lib/rendered";
+  import { computedSpectra, streamsWithData } from "./lib/rendered";
   import type { SessionPool } from "./lib/session.svelte";
 
   let {
@@ -52,6 +52,8 @@
   const session = pool.acquire(heldId);
 
   let cardEl = $state<HTMLElement | null>(null);
+  const [model, serial] = $derived(nameParts(session.deviceName));
+  const busy = $derived(Object.keys(session.running).length > 0);
   const hasTrace = $derived((session.schema?.streams ?? []).some((stream) => (stream.kind ?? "trace") === "trace"));
 
   const canAutoset = $derived(hasTrace && (session.measuresNetwork || session.jobs.autoset === true));
@@ -61,32 +63,6 @@
   let levelDialog = $state<LevelDialog | null>(null);
   const hasResponse = $derived(session.jobs.response === true);
   let responseDialog = $state<ResponseDialog | null>(null);
-  const chipRow = $derived.by(() => {
-    const parameters = session.schema?.parameters ?? [];
-    const applies = (id: string): boolean => inForce(parameters.find((parameter) => parameter.id === id), session.values, parameters);
-    const list: Chip[] = session.schema === null ? [] : chips(session.schema).filter((chip) => chip.actionIds.length > 0 || chip.parameterIds.some(applies));
-    for (const [id, label] of [["traces", "Traces"], ["markers", "Markers"], ["measure", "Measure"], ["standards", "Standards"]] as const) {
-      if (hasTrace && (id !== "standards" || hasStandards) && !list.some((chip) => chip.id === id)) {
-        list.push({ id, label, parameterIds: [], actionIds: [] });
-      }
-    }
-    if (spectra.length > 0 && !list.some((chip) => chip.id === "bandwidth")) {
-      list.push({ id: "bandwidth", label: "Bandwidth", parameterIds: [], actionIds: [] });
-    }
-    // The level's unit and calibration are said in Amplitude, whatever else the device puts there.
-    if ((hasLevel || takesOffset) && !list.some((chip) => chip.id === "amplitude")) {
-      list.push({ id: "amplitude", label: "Amplitude", parameterIds: [], actionIds: [] });
-    }
-    const rank = (id: string): number => {
-      const at = chip_order.findIndex((entry) => entry.id === id);
-      return at < 0 ? chip_order.length : at;
-    };
-    list.sort((a, b) => rank(a.id) - rank(b.id));
-    if (session.jobs.record === true || session.recording?.active === true) {
-      list.push({ id: "record", label: "Record", parameterIds: [], actionIds: [] });
-    }
-    return list.filter((chip) => chip.id !== "mode");
-  });
   // What the focused tile shows, until another is picked here.
   const measure = $derived(measureOf(session));
   // A result stream holds nothing before a run is chosen.
@@ -107,37 +83,42 @@
     applies.transducers.includes(dataKind(session.schema, streams.find((candidate) => candidate.id === stream), "")) &&
       !(session.schema?.parameters ?? []).some((parameter) => parameter.id === device_level_offset),
   );
-  const offset_limit_db = 200;
+  const row = $derived(
+    chipRow(session.schema, session.values, {
+      trace: hasTrace,
+      standards: hasStandards,
+      bandwidth: spectra.length > 0,
+      amplitude: hasLevel || takesOffset, // the level's unit and calibration are said there
+      record: session.jobs.record === true || session.recording?.active === true,
+    }),
+  );
   let offsetError = $state("");
-  function commitOffset(input: HTMLInputElement): void {
+  async function commitOffset(input: HTMLInputElement): Promise<void> {
     const text = input.value.trim();
     const parsed = text === "" ? { ok: true as const, value: 0 } : parseQuantity(text, "dB");
-    offsetError = !parsed.ok ? parsed.reason : Math.abs(parsed.value) > offset_limit_db ? `−${offset_limit_db} to ${offset_limit_db} dB` : "";
-    if (parsed.ok && offsetError === "") {
-      void measure.update(stream, { level_offset: parsed.value });
-    }
+    const taken = parsed.ok && (await measure.update(stream, { level_offset: parsed.value }));
+    offsetError = !parsed.ok ? parsed.reason : taken ? "" : (measure.error ?? "");
     input.value = numberText(measure.of(stream).level_offset ?? 0);
   }
   const hasMode = $derived(session.schema !== null && chips(session.schema).some((chip) => chip.id === "mode"));
   function summaryOf(chip: Chip): string[] {
-    const schema = session.schema;
-    if (schema === null) {
+    const shown = session.shown;
+    if (shown === null) {
       return [];
     }
-    if (chip.id === "record") {
-      const status = session.recording;
-      return status?.active === true ? [formatQuantity(status.seconds, "s", 3), formatQuantity(status.bytes, "B", 3)] : ["off"];
-    }
-    if (chip.id !== "traces" && chip.id !== "markers" && chip.id !== "measure" && chip.id !== "standards") {
-      const fft = chip.id !== "bandwidth" || chip.parameterIds.length > 0 ? [] : spectra.map((entry) => measure.of(entry.id).spectrum?.rbw ?? 0).map((rbw) => (rbw === 0 ? "RBW auto" : `RBW ${formatQuantity(rbw, "Hz", 4)}`));
-      const offset = chip.id === "amplitude" && takesOffset ? (measure.of(stream).level_offset ?? 0) : 0;
-      return [...(offset === 0 ? [] : [`offset ${numberText(offset)} dB`]), ...fft, ...chipSummary(session.shown!.schema, session.shown!.values, chip)];
-    }
-    if (chip.id === "standards" && session.runs.plan !== null) {
-      return [plannedRun(session.runs.plan, session.runs.fields?.steps).title];
-    }
-    const settings = measure.of(stream);
-    return chip.id === "traces" ? traceSummary(settings, measure.hidden[stream] ?? [], measure.channels(stream), session.schema?.streams?.find((entry) => entry.id === stream)) : chip.id === "markers" ? markerSummary(settings) : measureSummary(measure.methods, settings, chip.id === "standards" ? "standards" : "measure");
+    return chipText(chip, {
+      schema: shown.schema,
+      values: shown.values,
+      recording: session.recording,
+      rbws: spectra.map((entry) => measure.of(entry.id).spectrum?.rbw ?? 0),
+      offset: takesOffset ? (measure.of(stream).level_offset ?? 0) : 0,
+      planTitle: session.runs.plan === null ? null : plannedRun(session.runs.plan, session.runs.fields?.steps).title,
+      settings: measure.of(stream),
+      hidden: measure.hidden[stream] ?? [],
+      channels: measure.channels(stream),
+      stream: shown.schema.streams?.find((entry) => entry.id === stream),
+      methods: measure.methods,
+    });
   }
   let uncalibrated = $state(false);
   $effect(() => {
@@ -224,9 +205,7 @@
     {#if onCollapse !== undefined}
       <button class="quiet disclose" aria-expanded={!collapsed} aria-label="{collapsed ? "Expand" : "Collapse"} {session.deviceName}" onclick={onCollapse}>{collapsed ? "▸" : "▾"}</button>
     {/if}
-    {#each [nameParts(session.deviceName)] as [model, serial]}
-      <h2 title="{session.deviceName} ({session.deviceId})">{model}{#if serial !== ""}{" "}<small>{serial}</small>{/if}</h2>
-    {/each}
+    <h2 title="{session.deviceName} ({session.deviceId})">{model}{#if serial !== ""}{" "}<small>{serial}</small>{/if}</h2>
     {#if collapsed}
       {#if output !== undefined}
         <span class="chip warn" title={output.title}>{output.label}</span>
@@ -257,10 +236,10 @@
         <button class="single" title="One sweep of {session.deviceName} (Alt+S)" onclick={() => session.runSingle()}>Single</button>
       {/if}
       {#if session.jobs.preset}
-        <button class="single" title="Start settings of {session.deviceName}" disabled={Object.keys(session.running).length > 0} onclick={askPreset}>Preset</button>
+        <button class="single" title="Start settings of {session.deviceName}" disabled={busy} onclick={askPreset}>Preset</button>
       {/if}
       {#if canAutoset}
-        <button class="single" title={session.measuresNetwork ? "Fit the scales, remove the markers" : "Find the strongest signal and set up for it"} disabled={Object.keys(session.running).length > 0} onclick={() => session.autoset()}>Auto set</button>
+        <button class="single" title={session.measuresNetwork ? "Fit the scales, remove the markers" : "Find the strongest signal and set up for it"} disabled={busy} onclick={() => session.autoset()}>Auto set</button>
       {/if}
     </div>
   {/if}
@@ -321,7 +300,7 @@
           </button>
         </h3>
       {/if}
-      {#each chipRow as chip (chip.id)}
+      {#each row as chip (chip.id)}
         {@const open = session.openKeys.includes(chip.id)}
         {#if chip.id === "traces" && streams.length > 1}
           <label class="stream">Traces of

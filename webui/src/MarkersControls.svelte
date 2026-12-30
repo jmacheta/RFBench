@@ -1,7 +1,7 @@
 <script lang="ts">
   import { frameStep } from "./lib/plot";
   import { cornerRows } from "./lib/readout";
-  import { deleteMarker, markerKindLabel, marker_kinds, markerSummary, nextMarkerId, setReference, setTrack, isRelative } from "./lib/markers";
+  import { referenceLevelOf, tracks, deleteMarker, markerKindLabel, marker_kinds, markerSummary, nextMarkerId, setReference, setTrack, isRelative } from "./lib/markers";
   import { measureOfFrame, windowCentre, type MarkerKind, type MarkerSetting, type MeasureHeader } from "./lib/measure";
   import { deltaMarker } from "./lib/menu";
   import { markerTraceNo, memoryName, setMarkerTrace, traceName } from "./lib/traces";
@@ -48,6 +48,7 @@
   const rows = $derived(cornerRows(header?.markers ?? [], frameXUnit || "Hz", active, xStep));
   const readOf = $derived(new Map(rows.filter((row) => row.found).map((row) => [row.id, row])));
   const activeReadout = $derived(header?.markers.find((marker) => marker.id === active) ?? null);
+  const referenceLevel = $derived(activeReadout === null ? null : referenceLevelOf(activeReadout, header, session.levelOffset));
   const centerParameter = $derived(writableParameter(schema, "spectrum.center", session.values));
   const refLevelParameter = $derived(writableParameter(schema, "spectrum.ref_level", session.values));
   let writeError = $state("");
@@ -71,9 +72,6 @@
 
   const offered = $derived(marker_kinds.filter((entry) => entry !== "noise" || applies.noise_marker.includes(kind)));
 
-  function tracks(marker: MarkerSetting): boolean {
-    return marker.kind === "peak" || marker.kind === "min" || marker.kind === "next_peak" || marker.kind === "peak_left" || marker.kind === "peak_right";
-  }
 
   /** Its own x until it is found. */
   function readoutX(marker: MarkerSetting): number | undefined {
@@ -177,11 +175,11 @@
         → Center
       </button>
     {/if}
-    {#if refLevelParameter !== undefined && typeof activeReadout?.y === "number"}
+    {#if refLevelParameter !== undefined && referenceLevel !== null}
       <button
         aria-label="Write the marker to the reference level"
         title="Reference level = active marker"
-        onclick={() => void writeTo(refLevelParameter, typeof activeReadout?.y === "number" ? activeReadout.y - (session.levelOffset ?? 0) - (header?.level_offset ?? 0) : undefined)}
+        onclick={() => void writeTo(refLevelParameter, referenceLevel ?? undefined)}
       >
         → Ref level
       </button>
@@ -317,7 +315,7 @@
                 <option value={earlier.id}>Δ {earlier.id}</option>
               {/each}
             </select>
-            {#if tracks(marker)}
+            {#if tracks(marker.kind)}
               <div class="lab"><label for={`${session.deviceId}-marker-${marker.id}-track`}>Track</label></div>
               <input
                 type="checkbox"

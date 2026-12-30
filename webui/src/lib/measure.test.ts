@@ -1,8 +1,8 @@
 import type { CornerForm } from "./vna";
 import { describe, expect, it, vi } from "vitest";
-import { activeMarker, addMarker, deleteMarker, detectorParameter, markerKindLabel, markerSummary, noiseDetector, nextMarkerId, placeMarker, setReference, setTrack } from "./markers";
+import { referenceLevelOf, activeMarker, addMarker, deleteMarker, detectorParameter, markerKindLabel, markerSummary, noiseDetector, nextMarkerId, placeMarker, setReference, setTrack } from "./markers";
 import { calibrationText, cornerRows, measureSegments, frameX, plotLevel, plotX, provenanceLine, readoutChannelIndex } from "./readout";
-import { failingOf, limitLevel, addLimitPoint, limitSummary, limitTooltip, newLimit, nextLimitId, nextRippleId, rippleSummary, rippleTooltip, sampleLimitLine, limitPieces, worstLimits, referLimit } from "./limits";
+import { failingOf, limitLevel, lineUnit, addLimitPoint, limitSummary, limitTooltip, newLimit, nextLimitId, nextRippleId, rippleSummary, rippleTooltip, sampleLimitLine, limitPieces, worstLimits, referLimit, windowEdges } from "./limits";
 import { distanceOfSeconds, measureOfFrame, newTransducer, sameAxis, moveFixtureUp, secondsOfDistance, speed_of_light, timeDomainNotice, windowCentre, type FixtureSetting, type LimitSetting, type MeasureHeader, type PointFormats, type RippleBandSetting, type RippleTableSetting, type TimeDomainReadout, type TraceEntry, type TraceSetting } from "./measure";
 import methods from "./fixtures/methods.json";
 import { measureOf } from "./measure.svelte";
@@ -546,13 +546,6 @@ describe("MeasureState", () => {
     second.schema(["iq"]);
     await second.state.restore();
     expect(second.sent[1]).toMatchObject({ stream: "iq", excursion: 9 });
-
-    // A measurement kept in the old shape is dropped, the rest of the settings stays.
-    storage.set("rfb:measure:sim:analyzer", JSON.stringify({ spectrum: { traces: [], excursion: 7, markers: [], measurement: { id: "obw", percent: 99 } } }));
-    const old = await page();
-    await old.state.restore();
-    expect(old.sent[0]).toMatchObject({ excursion: 7 });
-    expect(old.sent[0]).not.toHaveProperty("measurement");
 
     // What the user has done before the settings came back stays.
     const third = await page();
@@ -1183,4 +1176,32 @@ describe("frame texts", () => {
 it("says the level offset in the trace line", () => {
   expect(measureSegments({ traces: [], markers: [], level_offset: -20 })).toEqual(["level offset −20 dB"]);
   expect(measureSegments({ traces: [], markers: [] })).toEqual([]);
+});
+
+describe("windowEdges", () => {
+  const schema = { parameters: [{ id: "a", tag: "spectrum.start" }, { id: "b", tag: "spectrum.stop" }] } as unknown as SchemaJson;
+  const frame = { header: { x: { points: [5, 9] } } } as unknown as DecodedFrame;
+
+  it("takes the frame's axis before the schema's window", () => {
+    expect(windowEdges(schema, { a: 1, b: 2 }, frame)).toEqual([5, 9]);
+    expect(windowEdges(schema, { a: 1, b: 2 }, null)).toEqual([1, 2]);
+  });
+});
+
+describe("referenceLevelOf", () => {
+  it("takes the calibration and the offset off, and no difference", () => {
+    expect(referenceLevelOf({ y: -10, unit: "dBm" }, { level_offset: 20 }, -40)).toBe(10);
+    expect(referenceLevelOf({ y: -10, unit: "dB" }, null, null)).toBeNull();
+    expect(referenceLevelOf({ unit: "dBm" }, null, null)).toBeNull();
+  });
+});
+
+describe("the unit of a new limit line", () => {
+  it("is known before the first frame", () => {
+    expect(lineUnit(undefined, true, undefined)).toBe("dB");
+    expect(lineUnit(undefined, false, "dBµV")).toBe("dBµV");
+    expect(lineUnit(undefined, false, undefined)).toBe("dBm");
+    expect(lineUnit({ unit: "", complex: true }, false, "dBm")).toBe("dB");
+    expect(lineUnit({ unit: "dBmV", complex: false }, true, "dBm")).toBe("dBmV");
+  });
 });

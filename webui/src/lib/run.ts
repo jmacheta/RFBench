@@ -3,7 +3,7 @@
 import type { Range } from "./axis";
 import { fileStamp } from "./export";
 import { formatSI, levelNumber, levelText, numberText, csvCell, safePart } from "./format";
-import { applies, type Field, type MeasurementArt, type TableRow } from "./measurement";
+import { columnApplies, type Field, type MeasurementArt, type TableRow } from "./measurement";
 import type { LimitState, PlotPoint } from "./plot";
 import type { DecodedFrame } from "./protocol";
 
@@ -378,6 +378,11 @@ export function continueSteps(run: RunStatus, off: string[]): string[] | undefin
   return off.length === 0 ? undefined : run.steps.filter((step) => step.state !== "measured" && step.state !== "off" && !off.includes(step.id)).map((step) => step.id);
 }
 
+/** The steps still to measure, chosen in this page or not. */
+export function remainingSteps(run: RunStatus, off: string[]): string[] {
+  return continueSteps(run, off) ?? run.steps.filter((step) => step.state !== "measured" && step.state !== "off").map((step) => step.id);
+}
+
 /** `id` and, where the profile remeasures, that step too: an emission of it gets its final level. */
 export function repeatSteps(run: RunStatus, id: string): string[] {
   return [id, ...run.profile.steps.filter((step) => step.action === "remeasure" && step.id !== id && run.steps.find((own) => own.id === step.id)?.state !== "off").map((step) => step.id)];
@@ -464,7 +469,7 @@ function fromRow(table: Field, row: TableRow): Record<string, unknown> {
   const columns = table.columns ?? [];
   const out: Record<string, unknown> = {};
   for (const column of columns) {
-    if (edgeOf(columns, column.id) !== undefined || !applies(table, row, column)) {
+    if (edgeOf(columns, column.id) !== undefined || !columnApplies(table, row, column)) {
       continue;
     }
     let value = cellValue(row, column.id) ?? (column.kind === "choice" && !column.optional ? column.default : undefined);

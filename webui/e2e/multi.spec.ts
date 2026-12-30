@@ -112,11 +112,11 @@ test("the device popup closes on Escape and returns the focus to the list button
   await page.goto(`/#/device/${id}`);
   const button = deviceButton(page, 1);
   await button.click();
-  await expect(page.locator(".devpop")).toHaveCount(1);
+  await expect(page.locator(".devlist .popup:popover-open")).toHaveCount(1);
   await page.keyboard.press("Tab"); // into the popup's options
-  await expect(page.locator('.devpop [role="option"]').first()).toBeFocused();
+  await expect(page.locator(".devlist .popup button").first()).toBeFocused();
   await page.keyboard.press("Escape");
-  await expect(page.locator(".devpop")).toHaveCount(0);
+  await expect(page.locator(".devlist .popup:popover-open")).toHaveCount(0);
   await expect(button).toBeFocused();
   await expect(alerts(page)).toHaveCount(0);
 });
@@ -336,16 +336,16 @@ test("the tabs survive a reload but not a server restart or a new window", async
   await expect(tiles(page)).toHaveCount(1);
 });
 
-test("a version 1 layout with session ids is dropped without an error", async ({ page }) => {
+test("a layout of another version is dropped without an error", async ({ page }) => {
   const [id] = await server.open(addresses[0]);
   await page.goto("/");
   const tile = (device: string) => ({ t: "tile", id: "x", device, stream: "spectrum", view: "trace", settings: {} });
-  await page.evaluate((text) => sessionStorage.setItem("rfb:workspace", text), JSON.stringify({ version: 1, active: 0, defaults: {}, tabs: [{ name: "", root: { t: "split", dir: "row", kids: [tile(id), tile("sim_2")], sizes: [1, 1] } }] }));
+  await page.evaluate((text) => sessionStorage.setItem("rfb:workspace", text), JSON.stringify({ version: 1, active: 0, defaults: {}, tabs: [{ root: { t: "split", dir: "row", kids: [tile(id), tile("sim_2")], sizes: [1, 1] } }] }));
   await page.goto(`/#/device/${id}`);
   await page.reload();
   await expect(tiles(page)).toHaveCount(1);
   await expect(deviceButton(page, 1)).toHaveAttribute("data-address", addresses[0]);
-  expect(JSON.parse((await page.evaluate(() => sessionStorage.getItem("rfb:workspace"))) as string).version).toBe(3);
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem("rfb:workspace"))).toContain(`"version":3`);
   await expect(alerts(page)).toHaveCount(0);
 });
 

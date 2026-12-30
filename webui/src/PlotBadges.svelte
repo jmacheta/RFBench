@@ -116,26 +116,26 @@
     letter-spacing: 0.04em;
     padding: 0.05rem 0.35rem;
     border-radius: var(--radius);
-    color: #fff;
-    background: #b3261e;
+    color: var(--surface);
+    background: var(--danger);
     white-space: nowrap;
   }
   .input {
-    background: #b28600;
+    background: var(--warn);
   }
   .input.over {
-    background: #b3261e;
+    background: var(--danger);
   }
   .limits {
-    background: #b3261e;
+    background: var(--danger);
   }
   .limits.pass {
-    background: #2f9e44;
+    background: var(--ok);
   }
   .limits.skipped {
     background: #5a6068;
   }
   .gated {
-    background: #b28600;
+    background: var(--warn);
   }
 </style>

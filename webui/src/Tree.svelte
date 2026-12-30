@@ -1,5 +1,6 @@
 <script lang="ts">
   import Tree from "./Tree.svelte";
+  import { tabByArrow } from "./lib/keys";
   import Divider from "./Divider.svelte";
   import type { PlaceOps } from "./tile_ops";
   import { minSize, shownOf, type LayoutNode, type Tile } from "./lib/layout";
@@ -17,12 +18,12 @@
   } = $props();
 
   function onTabKeydown(event: KeyboardEvent, tiles: Tile[], at: number): void {
-    const step = event.altKey ? 0 : event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
-    if (step === 0) {
+    const to = tabByArrow(event, at, tiles.length);
+    if (to === null) {
       return;
     }
     event.preventDefault();
-    const next = tiles[(at + step + tiles.length) % tiles.length];
+    const next = tiles[to];
     places.show(next.id);
     const strip = (event.currentTarget as HTMLElement).closest("[data-strip]");
     strip?.querySelector<HTMLElement>(`[data-tab="${next.id}"] [role=tab]`)?.focus();

@@ -396,7 +396,7 @@ export interface DetectorChange {
 }
 
 export function measureOfFrame(frame: DecodedFrame | null): MeasureHeader | null {
-  return (frame?.header as { measure?: MeasureHeader } | undefined)?.measure ?? null;
+  return frame?.header.measure ?? null;
 }
 
 /** The same check as the trace math's axis rule. */

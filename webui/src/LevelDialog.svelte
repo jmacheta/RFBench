@@ -1,10 +1,13 @@
 <script lang="ts">
   import { getContext, tick } from "svelte";
-  import { downloadBlob, base64Blob, encodeFile } from "./lib/download";
-  import { numberText, formatQuantity, errorMessage, parseQuantity } from "./lib/format";
+  import { encodeFile } from "./lib/download";
+  import LevelCurve from "./LevelCurve.svelte";
+  import StoredLevels from "./StoredLevels.svelte";
+  import { numberText, formatQuantity, errorMessage, optionalQuantity, parseQuantity } from "./lib/format";
   import {
     flaggedLines,
     inputLimit,
+    maxInputLevel,
     levelInput,
     rangeText,
     sharedRange,
@@ -12,7 +15,7 @@
     tuneParameter,
     type LevelSummary,
   } from "./lib/level";
-  import { displayName } from "./lib/name";
+  import { Generators } from "./lib/generators.svelte";
   import type { DeviceSession, SessionPool } from "./lib/session.svelte";
 
   let { session }: { session: DeviceSession } = $props();
@@ -22,7 +25,7 @@
 
   let dialog = $state<HTMLDialogElement | null>(null);
   let shown = $state(false);
-  let others = $state<DeviceSession[]>([]);
+  const found = new Generators();
   let list = $state<LevelSummary[]>([]);
   let active = $state<string | null>(null);
   let error = $state<string | null>(null);
@@ -37,31 +40,24 @@
   let name = $state("bench");
   let renamed = $state<string | null>(null); // null until edited
   let setLevel = $state("");
-  let editing = $state<{ name: string; to: string } | null>(null);
-  let deleting = $state<string | null>(null);
   let now = $state(Date.now());
 
   const run = $derived(session.levelRun);
   const step = $derived(run === null || run.check ? chosen : run.done === null ? 3 : 4);
-  const generators = $derived(others.filter((other) => other.jobs.generator === true));
+  const generators = $derived(found.list);
   const generator = $derived(generators.find((other) => other.deviceId === source) ?? null);
-  const nameOf = (entry: DeviceSession): string => (entry.listed === null ? entry.deviceName : displayName(entry.listed.label, entry.listed.serial, entry.listed.address));
-  const sourceName = $derived(source === "manual" ? "Generator set by hand" : generator === null ? "Generator" : nameOf(generator));
+  const sourceName = $derived(source === "manual" ? "Generator set by hand" : generator === null ? "Generator" : generator.deviceName);
   const antenna = $derived(textOf("iq.antenna"));
   const receiver = $derived(textOf("iq.receiver"));
   const input = $derived(levelInput(session.schema, session.values));
   const tag = (entry: DeviceSession | null, wanted: string) => entry?.schema?.parameters?.find((parameter) => parameter.tag === wanted);
   const shared = $derived(sharedRange(tuneParameter(session.schema), tag(generator, "generator.frequency")));
-  const limit = $derived(inputLimit(session.jobs.level, maxInput()));
+  const limit = $derived(inputLimit(session.jobs.level, maxInputLevel(session.schema, session.values)));
 
-  const number = (text: string, unit: string): number | null => {
-    const parsed = parseQuantity(text, unit);
-    return parsed.ok ? parsed.value : null;
-  };
-  const lossDb = $derived(number(loss, "dB"));
-  const levelDbm = $derived(level.trim() === "" ? null : number(level, "dBm"));
-  const startHz = $derived(start.trim() === "" ? null : number(start, "Hz"));
-  const stopHz = $derived(stop.trim() === "" ? null : number(stop, "Hz"));
+  const lossDb = $derived(optionalQuantity(loss, "dB"));
+  const levelDbm = $derived(level.trim() === "" ? null : optionalQuantity(level, "dBm"));
+  const startHz = $derived(start.trim() === "" ? null : optionalQuantity(start, "Hz"));
+  const stopHz = $derived(stop.trim() === "" ? null : optionalQuantity(stop, "Hz"));
   const atInput = $derived(levelDbm !== null && lossFile === null && lossDb !== null ? levelDbm - lossDb : null);
   const problem = $derived.by(() => {
     if (input.both) {
@@ -90,34 +86,11 @@
   const summary = $derived(run?.done?.result as unknown as (LevelSummary & { skipped?: { hz: number; why: string; element?: string }[] }) | undefined);
   const failure = $derived(run?.check === false ? run.done?.error : undefined);
 
-  const chart = $derived.by(() => {
-    const points = run?.points ?? [];
-    const levels = points.flatMap((point) => (point.k_db === undefined ? [] : [point.k_db]));
-    const low = Math.min(...levels, -1);
-    const high = Math.max(...levels, 1);
-    const first = Math.min(...points.map((point) => point.hz), startHz ?? shared?.start ?? Infinity);
-    const last = Math.max(...points.map((point) => point.hz), stopHz ?? shared?.stop ?? 0);
-    const x = (hz: number): number => (last > first ? 45 + (245 * Math.log(hz / first)) / Math.log(last / first) : 167);
-    const y = (k: number): number => 100 - (90 * (k - low)) / (high - low);
-    const marks = points.map((point) => ({
-      x: x(point.hz),
-      y: point.k_db === undefined ? 112 : y(point.k_db),
-      shape: point.k_db === undefined ? "missing" : point.flags.length > 0 ? "flagged" : "good",
-    }));
-    const line = points.filter((point) => point.k_db !== undefined && point.flags.length === 0).sort((a, b) => a.hz - b.hz);
-    return { marks, line: line.map((point) => `${x(point.hz)},${y(point.k_db!)}`).join(" "), first, last, low, high };
-  });
-
   function textOf(wanted: string): string {
     const parameter = tag(session, wanted);
     const value = parameter === undefined ? undefined : session.values[parameter.id];
     const choice = parameter?.choices?.find((entry) => entry.id === value);
     return choice?.label || (typeof value === "string" ? value : "");
-  }
-
-  function maxInput() {
-    const parameter = session.schema?.parameters?.find((entry) => entry.tag === "device.max_input_level");
-    return parameter === undefined ? undefined : session.values[parameter.id];
   }
 
   function dbm(value: number): string {
@@ -127,8 +100,6 @@
   export async function open(): Promise<void> {
     shown = true;
     error = null;
-    editing = null;
-    deleting = null;
     chosen = 1;
     if (session.levelRun?.done != null) {
       session.levelRun = null;
@@ -136,10 +107,7 @@
     dialog?.showModal();
     await attempt(async () => {
       await refresh();
-      const { devices } = await session.client.request<{ devices: { device: string }[] }>("devices.list");
-      if (shown) {
-        others = devices.filter((entry) => entry.device !== session.deviceId).map((entry) => pool.acquire(entry.device));
-      }
+      await found.open(session, pool);
     });
   }
 
@@ -156,22 +124,6 @@
     } catch (reason) {
       error = errorMessage(reason);
     }
-  }
-
-  function manage(method: "calibration.level.load" | "calibration.level.clear" | "calibration.level.rename" | "calibration.level.delete", params: Record<string, unknown> = {}): void {
-    editing = null;
-    deleting = null;
-    void attempt(async () => {
-      await session.client.request(method, { device: session.deviceId, ...params });
-      await refresh();
-    });
-  }
-
-  function exportFile(wanted: string): void {
-    void attempt(async () => {
-      const { file } = await session.client.request<{ file: { base64: string } }>("calibration.level.export", { device: session.deviceId, name: wanted });
-      downloadBlob(base64Blob(file.base64, "application/json"), `level-${wanted}.json`);
-    });
   }
 
   function importFile(file: File): void {
@@ -251,7 +203,7 @@
   });
 </script>
 
-<dialog bind:this={dialog} class="calibration level" aria-labelledby="level-title-{session.deviceId}" onclose={() => { shown = false; others = []; }}>
+<dialog bind:this={dialog} class="calibration level" aria-labelledby="level-title-{session.deviceId}" onclose={() => { shown = false; found.close(); }}>
   {#if shown}
     <h3 id="level-title-{session.deviceId}">Level calibration of {session.deviceName}</h3>
     <ol class="steps" aria-label="Steps">
@@ -265,7 +217,7 @@
       <fieldset>
         <legend>Where the known levels come from</legend>
         {#each generators as entry (entry.deviceId)}
-          <label><input type="radio" name="level-source" checked={source === entry.deviceId} onchange={() => (source = entry.deviceId)} /> {nameOf(entry)}</label>
+          <label><input type="radio" name="level-source" checked={source === entry.deviceId} onchange={() => (source = entry.deviceId)} /> {entry.deviceName}</label>
         {/each}
         {#if generators.length === 0}
           <p class="dim">No open device has a generator. <a href="#/">Devices</a></p>
@@ -283,40 +235,7 @@
         <button class="primary" disabled={source === "" || source === "file"} onclick={() => (chosen = 2)}>Next</button>
       </div>
 
-      <h4>Stored calibrations</h4>
-      {#if list.length === 0}
-        <p class="dim">None yet.</p>
-      {:else}
-        <ul class="stored" aria-label="Stored calibrations">
-          {#each list as entry (entry.name)}
-            <li>
-              <div>
-                <strong>{entry.name}</strong>{entry.name === active ? " (in use)" : ""}
-                <span class="dim">{entry.problem ?? [entry.time?.slice(0, 10), entry.source, rangeText(entry, input)].filter((part) => part).join(", ")}</span>
-              </div>
-              <div class="bar">
-                {#if editing?.name === entry.name}
-                  <input aria-label="New name of {entry.name}" bind:value={editing.to} onkeydown={(event) => { if (event.key === "Enter") { manage("calibration.level.rename", { name: entry.name, to: editing!.to }); } }} />
-                  <button onclick={() => manage("calibration.level.rename", { name: entry.name, to: editing!.to })}>Apply</button>
-                  <button onclick={() => (editing = null)}>Keep</button>
-                {:else if deleting === entry.name}
-                  <span>Delete {entry.name}?</span>
-                  <button onclick={() => manage("calibration.level.delete", { name: entry.name })}>Delete</button>
-                  <button onclick={() => (deleting = null)}>Keep</button>
-                {:else}
-                  <button aria-label="Use {entry.name}" disabled={entry.name === active || entry.problem !== undefined} onclick={() => manage("calibration.level.load", { name: entry.name })}>Use</button>
-                  <button aria-label="Rename {entry.name}" disabled={entry.problem !== undefined} onclick={() => (editing = { name: entry.name, to: entry.name })}>Rename</button>
-                  <button aria-label="Delete {entry.name}" onclick={() => (deleting = entry.name)}>Delete…</button>
-                  <button aria-label="Export {entry.name}" disabled={entry.problem !== undefined} onclick={() => exportFile(entry.name)}>Export</button>
-                {/if}
-              </div>
-            </li>
-          {/each}
-        </ul>
-        <div class="bar">
-          <button disabled={active === null} onclick={() => manage("calibration.level.clear")}>Do not use any</button>
-        </div>
-      {/if}
+      <StoredLevels {session} {list} {active} {input} {attempt} {refresh} />
     {:else if step === 2}
       <svg class="wiring" viewBox="0 0 300 56" role="img" aria-label="{sourceName}, then {lossFile === null ? `${numberText(lossDb ?? 0)} dB attenuator` : lossFile.name}, then antenna {antenna} of {session.deviceName}">
         <rect x="1" y="8" width="88" height="40" />
@@ -397,23 +316,7 @@
         <p role="alert">Device settings not restored: {run!.done.restore_problem}</p>
       {/if}
       {#if run!.points.length > 0}
-        <svg class="curve" viewBox="0 0 300 130" role="img" aria-label="Correction over frequency, {run!.points.length} points">
-          <polyline points={chart.line} />
-          {#each chart.marks as mark, at (at)}
-            {#if mark.shape === "good"}
-              <circle cx={mark.x} cy={mark.y} r="2.5" />
-            {:else if mark.shape === "flagged"}
-              <path class="flagged" d="M{mark.x} {mark.y - 4} l4 7 h-8 z" />
-            {:else}
-              <path class="missing" d="M{mark.x - 3} {mark.y - 3} l6 6 m0 -6 l-6 6" />
-            {/if}
-          {/each}
-          <text x="45" y="128">{formatQuantity(chart.first, "Hz", 3)}</text>
-          <text x="290" y="128" class="end">{formatQuantity(chart.last, "Hz", 3)}</text>
-          <text x="2" y="12">{numberText(+chart.high.toFixed(0))} dB</text>
-          <text x="2" y="102">{numberText(+chart.low.toFixed(0))} dB</text>
-        </svg>
-        <p class="dim">dBm − dBFS over frequency: ● measured, ▲ flagged, ✕ not measured.</p>
+        <LevelCurve points={run!.points} from={startHz ?? shared?.start} to={stopHz ?? shared?.stop} />
       {/if}
       {#if step === 3}
         {#if run!.prompt !== null}
@@ -478,51 +381,20 @@
   p[role="alert"] {
     color: var(--danger);
   }
-  .stored {
-    list-style: none;
-    padding: 0;
-  }
-  .stored li {
-    border-top: var(--border-w) solid var(--border);
-    padding: var(--gap) 0;
-  }
   .grid input {
     min-width: 0;
     max-width: 100%;
   }
-  .wiring,
-  .curve {
+  .wiring {
     width: 100%;
     fill: none;
     stroke: var(--text);
     stroke-width: 1;
   }
-  .wiring text,
-  .curve text {
+  .wiring text {
     fill: var(--text);
     stroke: none;
     font-size: 9px;
     text-anchor: middle;
-  }
-  .curve text {
-    text-anchor: start;
-  }
-  .curve text.end {
-    text-anchor: end;
-  }
-  .curve polyline {
-    stroke: var(--accent);
-  }
-  .curve circle {
-    fill: var(--accent);
-    stroke: none;
-  }
-  .curve .flagged {
-    fill: var(--warn);
-    stroke: none;
-  }
-  .curve .missing {
-    stroke: var(--danger);
-    stroke-width: 1.5;
   }
 </style>

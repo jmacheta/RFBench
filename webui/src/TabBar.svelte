@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
+  import { tabByArrow } from "./lib/keys";
 
   let {
     titles,
@@ -18,6 +19,15 @@
     canAdd?: boolean;
     children: Snippet;
   } = $props();
+
+  function onTabKeydown(event: KeyboardEvent, at: number): void {
+    const to = tabByArrow(event, at, titles.length);
+    if (to !== null) {
+      event.preventDefault();
+      onSelect(to);
+      (event.currentTarget as HTMLElement).closest("[role=tablist]")?.querySelector<HTMLElement>(`[data-workspace-tab="${to}"]`)?.focus();
+    }
+  }
 </script>
 
 <header class="top-bar">
@@ -27,7 +37,7 @@
   <div class="tabs" role="tablist" aria-label="Layouts">
     {#each titles as title, index (index)}
       <span class="tab" class:active={index === active}>
-        <button role="tab" data-workspace-tab={index} aria-selected={index === active} {title} onclick={() => onSelect(index)}>{title}</button>
+        <button role="tab" data-workspace-tab={index} aria-selected={index === active} {title} onclick={() => onSelect(index)} onkeydown={(event) => onTabKeydown(event, index)}>{title}</button>
         {#if onClose !== undefined && titles.length > 1}
           <button class="tab-close" aria-label="Close tab {title}" title="Close tab" onclick={() => onClose(index)}>×</button>
         {/if}

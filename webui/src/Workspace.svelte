@@ -59,11 +59,11 @@
     dropBlankTabs,
     withRoot,
   } from "./lib/layout";
-  import { deviceLink, idOf, openDevicesOf, type ListedDevice, type OpenDevice } from "./lib/devices";
+  import { deviceLink, discoverDevices, idOf, listDevices, openDevicesOf, type OpenDevice } from "./lib/devices";
   import type { SchemaJson } from "./lib/panel";
   import type { DeviceSession, SessionPool } from "./lib/session.svelte";
   import { kindSignature, offersOf, startPreset, views } from "./lib/views";
-  import { colorOf, loadWorkspace, rememberNames, saveWorkspace, tabTitles, nameOf } from "./lib/workspace_store";
+  import { colorOf, loadWorkspace, rememberNames, saveWorkspaceSoon, storePending, tabTitles, nameOf } from "./lib/workspace_store";
   import type { SchemeChoice } from "./lib/theme";
   import type { ProtocolClient } from "./lib/protocol";
   import type { PlaceOps, TileOps } from "./tile_ops";
@@ -98,7 +98,7 @@
   // Another client may have opened one since.
   $effect(() => {
     if (prefs.open) {
-      untrack(() => void listDevices());
+      untrack(() => void refreshDevices());
     }
   });
 
@@ -185,7 +185,7 @@
 
   function commit(next: Workspace): void {
     workspace = next;
-    saveWorkspace(next);
+    saveWorkspaceSoon(next);
   }
 
   function setRoot(root: LayoutNode): void {
@@ -243,10 +243,9 @@
     setPrefs({ open: true, folds: { ...prefs.folds, [address]: false } });
   }
 
-  async function listDevices(): Promise<void> {
+  async function refreshDevices(): Promise<void> {
     try {
-      const result = await client.request<{ devices: ListedDevice[] }>("devices.list");
-      devices = openDevicesOf(result.devices);
+      devices = openDevicesOf(await listDevices(client));
       rememberNames(devices);
       listed = true;
     } catch {
@@ -257,14 +256,14 @@
   onMount(() => {
     // an open rail asks by itself, above
     if (!prefs.open) {
-      void listDevices();
+      void refreshDevices();
     }
     return client.on("device.closed", ({ device, reason }) => {
       const lost = devices.find((entry) => entry.id === device);
       if (lost !== undefined) {
         closedReasons[lost.address] = reason?.message ?? "";
       }
-      void listDevices();
+      void refreshDevices();
     });
   });
 
@@ -277,7 +276,7 @@
       return;
     }
     const result = await client.request<{ device: string }>("device.open", { address: tile.device });
-    await listDevices();
+    await refreshDevices();
     const address = devices.find((entry) => entry.id === result.device)?.address;
     if (address !== undefined && address !== tile.device) {
       patchTile(tileId, { device: address });
@@ -289,8 +288,7 @@
 
   async function findDevices(): Promise<void> {
     try {
-      const result = await client.request<{ devices: (Omit<ListedDevice, "device"> & { open: boolean; in_use: boolean; role?: string })[] }>("devices.discover");
-      found = result.devices
+      found = (await discoverDevices(client))
         .filter((entry) => !entry.open && !entry.in_use && !isModule(entry) && !entry.address.startsWith("file:"))
         .map((entry) => ({ address: entry.address, name: displayName(entry.label, entry.serial, entry.address) }));
     } catch {
@@ -307,7 +305,7 @@
     refusal = null;
     try {
       const result = await client.request<{ device: string }>("device.open", { address });
-      await listDevices();
+      await refreshDevices();
       const at = devices.find((entry) => entry.id === result.device)?.address ?? address;
       if (at !== address) {
         window.location.hash = deviceLink(at);
@@ -401,7 +399,7 @@
       onSplit: (dir) => split(id, dir),
       onMaximize: () => toggleMaximize(id),
       onClose: () => close(id),
-      onDevices: () => void listDevices(),
+      onDevices: () => void refreshDevices(),
       onSchema: (schema) => tile !== undefined && onSchema(tile.device, schema),
       onPicture: (picture) => {
         pictures.set(id, picture);
@@ -725,11 +723,12 @@
 
   const least = $derived(tab === undefined ? { width: 0, height: 0 } : minSize(shown ?? tab.root));
   onDestroy(() => {
+    storePending();
     focusSession = null;
   });
 </script>
 
-<svelte:window onkeydowncapture={onKeydown} />
+<svelte:window onkeydowncapture={onKeydown} onpagehide={storePending} />
 
 {#if !listed}
   <p>Reading the open devices…</p>
@@ -778,7 +777,7 @@
           focusedAddress={focused?.device ?? null}
           focusedStream={focused?.stream ?? ""}
           {client}
-          onOpened={() => void listDevices()}
+          onOpened={() => void refreshDevices()}
           folds={prefs.folds}
           onFold={(address, folded) => setPrefs({ folds: { ...prefs.folds, [address]: folded } })}
           onClose={() => setPrefs({ open: false })}

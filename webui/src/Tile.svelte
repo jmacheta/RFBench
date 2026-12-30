@@ -1,13 +1,13 @@
 <script lang="ts">
   import { levelBadge } from "./lib/level";
-  import { getContext, onDestroy, onMount, setContext, untrack } from "svelte";
+  import { getContext, onDestroy, setContext, untrack } from "svelte";
   import type { JsonValue } from "./lib/panel";
   import type { Tile } from "./lib/layout";
   import TileHandle from "./TileHandle.svelte";
   import type { TileExports, TileOps, TileTools } from "./tile_ops";
   import Popup from "./Popup.svelte";
   import { outputOn } from "./lib/rail";
-  import type { DeviceSession, SessionPool } from "./lib/session.svelte";
+  import type { SessionPool } from "./lib/session.svelte";
   import { baseStream, dataOf, isRunStream, noDataText, offersOf, runStream, views, viewsFor } from "./lib/views";
   import type { ViewId } from "./lib/views";
   import { isStale } from "./lib/plot";
@@ -18,7 +18,9 @@
   import { time_defaults, unsuited } from "./lib/measure";
   import { dataKind } from "./lib/data_kind";
   import { all_channels, tileChannels, viewFits } from "./lib/vna";
-  import { csvPlan, exportFileName, processingLines, tileCsvText, touchstonePlan, touchstoneText, type CsvInput, type TouchstonePlan } from "./lib/export";
+  import { exportFileName, processingLines, tileCsvText, touchstoneText, type CsvInput } from "./lib/export";
+  import { csvState, touchstoneState } from "./lib/tile_export";
+  import DevicePicker from "./DevicePicker.svelte";
   import { forgetRanges } from "./lib/axis";
   import { downloadBlob } from "./lib/download";
   import type { TilePicture } from "./lib/picture";
@@ -162,15 +164,7 @@
   // A fresh view sets it before the old one takes its own back.
   let viewTools = $state.raw<TileTools | null>(null);
   const csvTile = $derived(viewTools?.csv !== undefined || tile.view === "trace" || tile.view.startsWith("iq_") || isVna);
-  const touchstone = $derived<TouchstonePlan>(frame === null ? { kind: null, reason: null, reflection: "", leftOut: [] } : touchstonePlan(frame));
-  const touchstoneReason = $derived(frame === null ? "no frame yet" : touchstone.kind === null ? (touchstone.reason ?? "the frame fits no kind") : "");
-  const touchstoneTitle = $derived(
-    touchstoneReason !== ""
-      ? `Export Touchstone — ${touchstoneReason}`
-      : touchstone.kind === "s1p" && touchstone.leftOut.length > 0
-        ? `Export Touchstone (.s1p) — ${touchstone.leftOut.join(" and ")} ${touchstone.leftOut.length === 1 ? "is" : "are"} left out`
-        : `Export Touchstone (.${touchstone.kind === "s2p" ? "s2p" : "s1p"})`,
-  );
+  const touchstone = $derived(touchstoneState(frame));
 
   function csvInput(frame: DecodedFrame): CsvInput {
     const measure = measureOf(session);
@@ -191,11 +185,7 @@
     };
   }
 
-  // A disabled button shows its reason in the title and the label.
-  const csv = $derived(csvTile && frame !== null ? csvPlan(csvInput(frame)) : null);
-  const csvReason = $derived(frame === null ? "no frame yet" : (csv?.reason ?? ""));
-  const csvTitle = $derived(csvReason === "" ? "Export CSV" : `Export CSV — ${csvReason}`);
-  const csvDisabled = $derived(csvReason !== "");
+  const csv = $derived(csvState(csvTile && frame !== null ? csvInput(frame) : null));
 
   function exportCsv(): void {
     if (frame === null) {
@@ -206,11 +196,12 @@
   }
 
   function exportTouchstone(): void {
-    if (frame === null || touchstone.kind === null) {
+    const { plan } = touchstone;
+    if (frame === null || plan.kind === null) {
       return;
     }
-    const text = touchstoneText(frame, touchstone, session.deviceName, processingLines(measureOf(session).of(tile.stream), frame.header.provenance ?? {}, touchstone.kind === "s2p" ? (stream?.channels ?? []) : [touchstone.reflection]));
-    downloadBlob(new Blob([text], { type: "text/plain" }), exportFileName(session.deviceName, tile.stream, frame.header.time, touchstone.kind));
+    const text = touchstoneText(frame, plan, session.deviceName, processingLines(measureOf(session).of(tile.stream), frame.header.provenance ?? {}, plan.kind === "s2p" ? (stream?.channels ?? []) : [plan.reflection]));
+    downloadBlob(new Blob([text], { type: "text/plain" }), exportFileName(session.deviceName, tile.stream, frame.header.time, plan.kind));
   }
 
   function picture(): TilePicture | null {
@@ -256,57 +247,11 @@
 
   const onSettings = (patch: Record<string, JsonValue>): void => ops.onPatch({ settings: { ...tile.settings, ...patch } });
 
-  let devPop = $state(false);
-  let devBtn = $state<HTMLButtonElement | undefined>(undefined);
-  const deviceName = $derived(ops.devices.find((candidate) => candidate.address === tile.device)?.name ?? session.deviceName);
-  // The serial only where two open devices share the model.
-  const shortName = $derived.by(() => {
-    const model = deviceName.split(" · ")[0];
-    return ops.devices.filter((device) => device.name.split(" · ")[0] === model).length > 1 ? deviceName : model;
-  });
-  function onDocMousedown(event: MouseEvent): void {
-    if (devPop && (!(event.target instanceof Element) || event.target.closest(".devlist") === null)) {
-      devPop = false;
-    }
-  }
-  // The panel behind the popup stays.
-  function onDevKeydown(event: KeyboardEvent): void {
-    if (devPop && event.key === "Escape") {
-      devPop = false;
-      devBtn?.focus();
-      event.preventDefault();
-      event.stopPropagation();
-    }
-  }
-  onMount(() => {
-    window.addEventListener("mousedown", onDocMousedown);
-  });
   $effect(() => {
     if (session.schema !== null && session.listed !== null) {
       untrack(() => void measureOf(session).restore());
     }
   });
-  // Held to leave out the devices with nothing to plot.
-  let listedSessions = $state<Record<string, DeviceSession>>({});
-  $effect(() => {
-    if (!devPop) {
-      return;
-    }
-    untrack(() => ops.onFind());
-    const ids = ops.devices.map((device) => device.id);
-    untrack(() => (listedSessions = Object.fromEntries(ids.map((id) => [id, pool.acquire(id)]))));
-  });
-  const offered = $derived(
-    ops.devices.filter((device) => {
-      const listed = listedSessions[device.id]?.schema;
-      return listed === undefined || listed === null || offersOf(listed).length > 0;
-    }),
-  );
-
-  onDestroy(() => {
-    window.removeEventListener("mousedown", onDocMousedown);
-  });
-
   let handle = $state<ReturnType<typeof TileHandle> | undefined>(undefined);
 
   const focus = (): void => {
@@ -319,15 +264,15 @@
 {#snippet exports(close: () => void)}
   {#if csvTile}
     <!-- A disabled button shows no tooltip of its own. -->
-    <span title={csvTitle}>
-      <button data-offline aria-label={`Export CSV of tile ${ops.index}${csvReason === "" ? "" : ` — ${csvReason}`}`} disabled={csvDisabled} onclick={() => { close(); exportCsv(); }}>CSV</button>
+    <span title={csv.title}>
+      <button data-offline aria-label={`Export CSV of tile ${ops.index}${csv.reason === "" ? "" : ` — ${csv.reason}`}`} disabled={csv.reason !== ""} onclick={() => { close(); exportCsv(); }}>CSV</button>
     </span>
   {/if}
   {#if isVna}
     <!-- A disabled button shows no tooltip of its own. -->
-    <span title={touchstoneTitle}>
-      <button data-offline aria-label={`Export Touchstone of tile ${ops.index}${touchstone.kind === null ? ` — ${touchstoneReason}` : ""}`} disabled={touchstone.kind === null} onclick={() => { close(); exportTouchstone(); }}>
-        {touchstone.kind === null ? "Touchstone" : `Touchstone (.${touchstone.kind})`}
+    <span title={touchstone.title}>
+      <button data-offline aria-label={`Export Touchstone of tile ${ops.index}${touchstone.reason === "" ? "" : ` — ${touchstone.reason}`}`} disabled={touchstone.plan.kind === null} onclick={() => { close(); exportTouchstone(); }}>
+        {touchstone.plan.kind === null ? "Touchstone" : `Touchstone (.${touchstone.plan.kind})`}
       </button>
     </span>
   {/if}
@@ -341,61 +286,7 @@
     {#if outputOn(schema, session.values)}
       <span class="output-mark" title="The generator output is on">output on</span>
     {/if}
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <span class="devlist" onkeydown={onDevKeydown}>
-      <button
-        class="devbtn"
-        bind:this={devBtn}
-        title={deviceName}
-        data-address={tile.device}
-        aria-label="Device of tile {ops.index}"
-        aria-haspopup="listbox"
-        aria-expanded={devPop}
-        onfocus={ops.onDevices}
-        onclick={() => (devPop = !devPop)}>
-        <span class="device-mark" style:background={color} aria-hidden="true"></span>
-        {#if ops.named}
-          <span class="devname">{shortName}</span>
-        {/if}
-        <span class="devarrow" aria-hidden="true">▾</span>
-      </button>
-      {#if devPop}
-        <span class="devpop" role="listbox" aria-label="Devices of tile {ops.index}">
-          {#each offered as device (device.id)}
-            <button
-              role="option"
-              data-address={device.address}
-              aria-selected={device.address === tile.device}
-              title={device.name}
-              onclick={() => {
-                devPop = false;
-                ops.onPatch({ device: device.address, stream: "" });
-              }}>
-              {device.name}
-            </button>
-          {/each}
-          {#each ops.found as device (device.address)}
-            <button
-              role="option"
-              data-address={device.address}
-              aria-selected="false"
-              title="Opens {device.name} and shows it here"
-              onclick={() => {
-                devPop = false;
-                ops.onShow(device.address);
-              }}>
-              {device.name} <small>(not open)</small>
-            </button>
-          {/each}
-          {#if !ops.devices.some((device) => device.address === tile.device)}
-            <!-- The list may not name it yet. -->
-            <button role="option" aria-selected="true" title={session.deviceName} onclick={() => (devPop = false)}>
-              {session.deviceName}
-            </button>
-          {/if}
-        </span>
-      {/if}
-    </span>
+    <DevicePicker {ops} address={tile.device} {session} {color} />
     {#if isVna && !plotless}
       <select aria-label="Channel" value={channel} onchange={(event) => pickChannel(event.currentTarget.value)}>
         {#each channels as id (id)}
@@ -588,7 +479,7 @@
     .tile .view-tools {
       flex-wrap: nowrap;
     }
-    .tile .devlist {
+    .tile :global(.devlist) {
       flex: 0 1 auto;
       min-width: 3rem;
     }
@@ -604,8 +495,8 @@
     }
   }
   .output-mark {
-    background: #b3261e;
-    color: #fff;
+    background: var(--danger);
+    color: var(--surface);
     font-size: var(--t-s);
     font-weight: 700;
     border-radius: var(--radius);
@@ -671,68 +562,6 @@
   }
   .view-tools :global(select) {
     color: var(--text);
-  }
-  .devlist {
-    position: relative;
-    min-width: 0;
-    display: flex;
-  }
-  .devbtn {
-    display: flex;
-    align-items: center;
-    gap: 0.2rem;
-    max-width: clamp(6rem, 40cqw, 16rem);
-    min-width: 0;
-    background: none;
-    border-color: transparent;
-    color: var(--text-dim);
-  }
-  .device-mark {
-    flex: none;
-    width: 9px;
-    height: 9px;
-    margin-right: 3px;
-    border-radius: 2px;
-  }
-  .devname {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    min-width: 0;
-  }
-  .devarrow {
-    flex: none;
-    font-size: 0.8em;
-    color: var(--text-dim);
-  }
-  .devpop {
-    position: absolute;
-    top: 100%;
-    left: 0;
-    z-index: 40;
-    display: flex;
-    flex-direction: column;
-    background: var(--surface);
-    border: var(--border-w) solid var(--border);
-    border-radius: var(--radius);
-    box-shadow: var(--shadow);
-    min-width: 12rem;
-    max-width: 24rem;
-  }
-  .devpop button {
-    display: block;
-    width: 100%;
-    text-align: left;
-    border: none;
-    border-radius: 0;
-    padding: 4px 8px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .devpop button[aria-selected="true"] {
-    background: var(--key-active-bg);
-    color: var(--key-active-text);
   }
   .tile-body {
     flex: 1;

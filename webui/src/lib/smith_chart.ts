@@ -1,7 +1,7 @@
 import { spreadTags, tag_height } from "./cursor_tags";
 import { numberText } from "./format";
-import { isLeftOut, pixelRatio } from "./picture_mode";
-import { cssColor, plot_font } from "./plot";
+import { isLeftOut } from "./picture_mode";
+import { cssColor, plot_font, prepareCanvas } from "./plot";
 import { memoryDash, type DrawnMemory } from "./traces";
 import { gammaOf, reactanceCircle, resistanceCircle, smith_grid } from "./vna";
 
@@ -34,20 +34,10 @@ export interface Plane {
 
 /** One canvas pixel per device pixel, drawn in CSS pixels. */
 export function drawPlane(el: HTMLCanvasElement, { lines, dots, area, smith, marked, top, z0 }: Plane): void {
-  if (area.width === 0 || area.height === 0) {
-    return;
-  }
-  const ratio = pixelRatio();
-  el.width = Math.round(area.width * ratio);
-  el.height = Math.round(area.height * ratio);
-  el.style.width = `${area.width}px`;
-  el.style.height = `${area.height}px`;
-  const ctx = el.getContext("2d");
+  const ctx = prepareCanvas(el, area);
   if (ctx === null) {
     return;
   }
-  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-  ctx.clearRect(0, 0, area.width, area.height);
   const { cx, cy, radius } = geometry(area.width, area.height);
   const grid = cssColor("--uplot-grid", "#c9ccd2");
   const axis = cssColor("--uplot-axis", "#5a6068");

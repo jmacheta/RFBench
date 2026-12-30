@@ -42,12 +42,6 @@ function keptSettings(address: string): Record<string, HeldSettings> {
     if (typeof kept !== "object" || kept === null) {
       return {};
     }
-    // A measurement kept without `fields` is in a shape the server no longer takes.
-    for (const settings of Object.values(kept as Record<string, HeldSettings>)) {
-      if (settings.measurement !== undefined && settings.measurement.fields === undefined) {
-        delete settings.measurement;
-      }
-    }
     return kept as Record<string, HeldSettings>;
   } catch {
     return {};

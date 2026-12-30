@@ -144,3 +144,41 @@ export function statusOf(ids: string[], schema: SchemaJson, values: Record<strin
   const status = parameters.every((parameter) => parameter.access === "read") && parameters.some((parameter) => parameter.tag === "device.fault");
   return status ? parameters.filter((parameter) => parameter.tag === "device.fault" && isFault(values[parameter.id])).map((parameter) => parameter.id) : null;
 }
+
+export interface ChipContext {
+  schema: SchemaJson;
+  values: Record<string, JsonValue>;
+  recording: { active: boolean; seconds: number; bytes: number } | null | undefined;
+  rbws: number[]; // of the computed spectra, 0 is auto
+  offset: number; // layer 2's level offset in dB
+  planTitle: string | null;
+  settings: StreamSettings;
+  hidden: number[];
+  channels: string[];
+  stream: SchemaStream | undefined;
+  methods: MeasurementMethod[];
+}
+
+/** What a section's header says. */
+export function chipText(chip: Chip, context: ChipContext): string[] {
+  const { settings } = context;
+  switch (chip.id) {
+    case "record": {
+      const status = context.recording;
+      return status?.active === true ? [formatQuantity(status.seconds, "s", 3), formatQuantity(status.bytes, "B", 3)] : ["off"];
+    }
+    case "traces":
+      return traceSummary(settings, context.hidden, context.channels, context.stream);
+    case "markers":
+      return markerSummary(settings);
+    case "measure":
+      return measureSummary(context.methods, settings, "measure");
+    case "standards":
+      return context.planTitle === null ? measureSummary(context.methods, settings, "standards") : [context.planTitle];
+    default: {
+      const fft = chip.id !== "bandwidth" || chip.parameterIds.length > 0 ? [] : context.rbws.map((rbw) => (rbw === 0 ? "RBW auto" : `RBW ${formatQuantity(rbw, "Hz", 4)}`));
+      const offset = chip.id === "amplitude" && context.offset !== 0 ? [`offset ${numberText(context.offset)} dB`] : [];
+      return [...offset, ...fft, ...chipSummary(context.schema, context.values, chip)];
+    }
+  }
+}

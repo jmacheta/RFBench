@@ -33,7 +33,7 @@ describe("scheduleDiscovery", () => {
     vi.useFakeTimers();
     const control = controlledDiscover();
     const rounds: number[] = [];
-    const stop = scheduleDiscovery(control.discover, () => rounds.push(1), () => {});
+    const stop = scheduleDiscovery(async () => { await control.discover(); rounds.push(1); }, () => {});
     await Promise.resolve();
     expect(control.started()).toBe(1);
 
@@ -55,7 +55,7 @@ describe("scheduleDiscovery", () => {
   it("never runs two calls at the same time", async () => {
     vi.useFakeTimers();
     const control = controlledDiscover();
-    const stop = scheduleDiscovery(control.discover, () => {}, () => {});
+    const stop = scheduleDiscovery(control.discover, () => {});
     await Promise.resolve();
 
     control.finish();
@@ -79,7 +79,6 @@ describe("scheduleDiscovery", () => {
         calls += 1;
         return Promise.reject(new Error("no plugins answer"));
       },
-      () => {},
       (error) => errors.push(error),
     );
     await vi.advanceTimersByTimeAsync(0);
@@ -95,19 +94,17 @@ describe("scheduleDiscovery", () => {
   it("stops when the list page is left: no call after the running one ends", async () => {
     vi.useFakeTimers();
     const control = controlledDiscover();
-    const rounds: number[] = [];
-    const stop = scheduleDiscovery(control.discover, () => rounds.push(1), () => {});
+    const stop = scheduleDiscovery(control.discover, () => {});
     await Promise.resolve();
 
     stop();
     control.finish();
     await vi.advanceTimersByTimeAsync(discover_interval_ms * 5);
     expect(control.started()).toBe(1);
-    expect(rounds).toHaveLength(0);
   });
 });
 describe("scheduleDiscovery once stopped", () => {
-  it("reports neither the round nor the failure of the call under way, and schedules none", async () => {
+  it("does not report the failure of the call under way, and schedules none", async () => {
     vi.useFakeTimers();
     for (const ends of ["well", "badly"]) {
       let end: () => void = () => {};
@@ -120,7 +117,6 @@ describe("scheduleDiscovery once stopped", () => {
             end = () => (ends === "well" ? done() : fail(new Error("no")));
           });
         },
-        () => reported.push("round"),
         () => reported.push("error"),
       );
       stop();
@@ -133,7 +129,7 @@ describe("scheduleDiscovery once stopped", () => {
   it("cancels the wait for the next call", async () => {
     vi.useFakeTimers();
     let calls = 0;
-    const stop = scheduleDiscovery(async () => void ++calls, () => {}, () => {});
+    const stop = scheduleDiscovery(async () => void ++calls, () => {});
     await vi.advanceTimersByTimeAsync(0);
     stop();
     expect(vi.getTimerCount()).toBe(0);

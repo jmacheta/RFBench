@@ -10,6 +10,14 @@ export function activeMarker(markers: MarkerSetting[], picked: string): string {
   return markers.some((marker) => marker.id === picked) ? picked : (markers.at(-1)?.id ?? "");
 }
 
+/** A marker's reading as the device's reference level, which is in dBFS: without the calibration and the offset; null for a difference. */
+export function referenceLevelOf(readout: { y?: unknown; unit?: string }, header: { level_offset?: number } | null | undefined, levelOffset: number | null): number | null {
+  return typeof readout.y === "number" && readout.unit !== "dB" ? readout.y - (levelOffset ?? 0) - (header?.level_offset ?? 0) : null;
+}
+
+/** The kinds that can follow the signal from sweep to sweep. */
+export const tracks = (kind: MarkerKind): boolean => kind === "peak" || kind === "min" || kind === "next_peak" || kind === "peak_left" || kind === "peak_right";
+
 export const nextMarkerId = (markers: MarkerSetting[]): string => nextId("M", markers);
 
 /** Placed from an earlier marker, which `of` names. */

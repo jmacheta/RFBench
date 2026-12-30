@@ -108,13 +108,13 @@ function defaultValue(spec: DefaultSpec, span: Span): FieldValue | undefined {
   return spec.default as FieldValue | undefined;
 }
 
-/** `specs` override the columns' own defaults. */
 /** Whether a column says something in this row: `when` names another column and its value. */
-export function applies(table: Field, row: TableRow, column: Field): boolean {
+export function columnApplies(table: Field, row: TableRow, column: Field): boolean {
   const { when } = column;
   return when === undefined || (row[when.field] ?? table.columns?.find((other) => other.id === when.field)?.default) === when.value;
 }
 
+/** `specs` override the columns' own defaults. */
 function newRow(table: Field, span: Span, specs: Record<string, DefaultSpec> = {}): TableRow {
   return Object.fromEntries(
     (table.columns ?? []).flatMap((column) => {

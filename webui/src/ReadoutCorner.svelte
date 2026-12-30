@@ -19,7 +19,7 @@
 <!-- No live region: it would announce every frame. -->
 {#if rows.length > 0 || limits.length > 0 || measurement !== null || warnings.length > 0 || results.length > 0}
   <div class="frame">
-  <div class="rocorner" role="group" data-testid="readout-corner" aria-label="Marker readouts">
+  <div class="rocorner" role="list" data-testid="readout-corner" aria-label="Marker readouts">
     {#each rows as row (row.id)}
       <div class="r" class:act={row.active} data-marker={row.id} role="listitem" oncontextmenu={(event) => onMenu?.(event, row.id)}>
         <span class="nm">{row.id}</span>
@@ -121,7 +121,7 @@
     white-space: nowrap;
   }
   .warn {
-    color: #b28600;
+    color: var(--warn);
     white-space: nowrap;
   }
   /* reserved, so digits that come and go move nothing */
@@ -129,7 +129,7 @@
     min-width: 7ch;
   }
   .num.fail {
-    color: #e03131;
+    color: var(--danger);
     font-weight: 700;
   }
   .nf.verdict {
@@ -137,7 +137,7 @@
     font-weight: 700;
   }
   .nf.verdict.fail {
-    color: #e03131;
+    color: var(--danger);
   }
   .r.act .nm,
   .r.act .num {
@@ -154,7 +154,7 @@
   }
   .nf {
     grid-column: 2 / -1;
-    color: #b28600;
+    color: var(--warn);
     white-space: nowrap;
   }
   /* ponytail: one width for every content, measure the content if a longer line ever overflows a wider plot. */

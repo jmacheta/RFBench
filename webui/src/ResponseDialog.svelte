@@ -4,9 +4,9 @@
   import type { Range } from "./lib/axis";
   import { downloadBlob } from "./lib/download";
   import { exportFileName } from "./lib/export";
-  import { errorMessage, formatQuantity, levelText, optionalQuantity, parseQuantity } from "./lib/format";
-  import { sharedRange, tuneParameter } from "./lib/level";
-  import { displayName } from "./lib/name";
+  import { errorMessage, formatQuantity, levelText, optionalQuantity } from "./lib/format";
+  import { maxInputLevel, sharedRange, tuneParameter } from "./lib/level";
+  import { Generators } from "./lib/generators.svelte";
   import { scaleFrequency, type PlotUnit } from "./lib/plot";
   import { responseCsv, responseData, type ResponseResult } from "./lib/response";
   import type { DeviceSession, SessionPool } from "./lib/session.svelte";
@@ -16,7 +16,7 @@
   const pool = getContext<SessionPool>("pool");
   let dialog = $state<HTMLDialogElement | null>(null);
   let shown = $state(false);
-  let others = $state<DeviceSession[]>([]);
+  const found = new Generators();
   let error = $state<string | null>(null);
   let source = $state("");
   let sweep = $state<"frequency" | "level">("frequency");
@@ -30,23 +30,18 @@
   let scheme = $state<"light" | "dark">("light");
 
   const tag = (entry: DeviceSession | null, wanted: string) => entry?.schema?.parameters?.find((parameter) => parameter.tag === wanted);
-  const generators = $derived(others.filter((other) => other.jobs.generator === true));
+  const generators = $derived(found.list);
   const generator = $derived(generators.find((other) => other.deviceId === source) ?? generators[0] ?? null);
   // Unknown while the generator is in another mode.
   const shared = $derived(tag(generator, "generator.frequency") === undefined ? null : sharedRange(tuneParameter(session.schema), tag(generator, "generator.frequency")));
-  const nameOf = (entry: DeviceSession): string => (entry.listed === null ? entry.deviceName : displayName(entry.listed.label, entry.listed.serial, entry.listed.address));
-  const number = (text: string, unit: string): number | null => {
-    const parsed = parseQuantity(text, unit);
-    return parsed.ok ? parsed.value : null;
-  };
 
   const stepUnit = $derived(sweep === "frequency" ? "Hz" : "dBm");
   const request = $derived({
     start: optionalQuantity(ends[sweep].start, stepUnit, sweep === "frequency" ? shared?.start : null),
     stop: optionalQuantity(ends[sweep].stop, stepUnit, sweep === "frequency" ? shared?.stop : null),
-    points: number(points, ""),
-    settle: number(settle, "s"),
-    fixed: sweep === "frequency" ? number(level, "dBm") : number(frequency, "Hz"),
+    points: optionalQuantity(points, ""),
+    settle: optionalQuantity(settle, "s"),
+    fixed: sweep === "frequency" ? optionalQuantity(level, "dBm") : optionalQuantity(frequency, "Hz"),
   });
   const problem = $derived.by(() => {
     const missing = (end: "start" | "stop"): boolean => request[end] === null && ends[sweep][end].trim() === "";
@@ -59,11 +54,7 @@
     return request.start < request.stop ? null : "Start is not below Stop.";
   });
   const highest = $derived(sweep === "frequency" ? request.fixed : request.stop);
-  const maxInput = $derived.by(() => {
-    const parameter = tag(session, "device.max_input_level");
-    const value = parameter === undefined ? undefined : session.values[parameter.id];
-    return typeof value === "number" ? value : null;
-  });
+  const maxInput = $derived(maxInputLevel(session.schema, session.values));
 
   const run = $derived(session.responseRun);
   const running = $derived(run !== null && run.done === null);
@@ -110,10 +101,7 @@
     }
     dialog?.showModal();
     try {
-      const { devices } = await session.client.request<{ devices: { device: string }[] }>("devices.list");
-      if (shown) {
-        others = devices.filter((entry) => entry.device !== session.deviceId).map((entry) => pool.acquire(entry.device));
-      }
+      await found.open(session, pool);
     } catch (reason) {
       error = errorMessage(reason);
     }
@@ -142,10 +130,9 @@
     downloadBlob(new Blob([responseCsv(measured, run!.sweep, unitName, reference, about)], { type: "text/csv" }), exportFileName(session.deviceName, "response", run!.ended, "csv"));
   }
 
-  const nothing = (): void => {};
 </script>
 
-<dialog bind:this={dialog} class="calibration response" aria-label="Response of {session.deviceName}" onclose={() => { shown = false; others = []; }}>
+<dialog bind:this={dialog} class="calibration response" aria-label="Response of {session.deviceName}" onclose={() => { shown = false; found.close(); }}>
   {#if shown}
     <h3>Response</h3>
     {#if generators.length === 0}
@@ -154,7 +141,7 @@
     <div class="fields">
       <label>Generator
         <select value={generator?.deviceId ?? ""} onchange={(event) => (source = event.currentTarget.value)}>
-          {#each generators as entry (entry.deviceId)}<option value={entry.deviceId}>{nameOf(entry)}</option>{/each}
+          {#each generators as entry (entry.deviceId)}<option value={entry.deviceId}>{entry.deviceName}</option>{/each}
         </select>
       </label>
       <label>Sweep
@@ -178,7 +165,7 @@
     </div>
     {#if problem !== null}
       <p role="alert">{problem}</p>
-    {:else if maxInput !== null && highest !== null && highest > maxInput}
+    {:else if maxInput !== undefined && highest !== null && highest > maxInput}
       <p class="warn">{levelText(highest, "dBm")} is above the input's {levelText(maxInput, "dBm")}: use an attenuator.</p>
     {/if}
     {#if error !== null}
@@ -207,9 +194,6 @@
           markers={[]}
           activeId=""
           frameXUnit={run!.sweep === "frequency" ? "Hz" : "dBm"}
-          onDown={nothing}
-          onMove={nothing}
-          onMenu={nothing}
           onRange={(range) => (axis = range)}
           onFit={() => (axis = null)}
           onAutoRange={() => (axis = null)}

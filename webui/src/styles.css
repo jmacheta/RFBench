@@ -499,3 +499,14 @@ dialog.calibration .spacer {
   margin-left: 3px;
   transform: translateY(-50%);
 }
+
+.autoscale {
+  display: flex;
+  gap: 0.2rem;
+  align-items: center;
+}
+
+.provenance {
+  font-size: 0.85em;
+  overflow-wrap: anywhere;
+}

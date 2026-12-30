@@ -20,9 +20,9 @@
   // TRL leaves the list with a third port, and the method in force with it.
   const inForce = $derived(method === "trl" && chosen.length !== 2 ? "known" : method);
   const trl = $derived(inForce === "trl");
+  const typedDelay = $derived(parseQuantity(lineDelay, "s", "ps"));
   const linePs = $derived.by(() => {
-    const parsed = parseQuantity(lineDelay, "s", "ps");
-    return parsed.ok ? Number((parsed.value * 1e12).toPrecision(12)) : 0;
+    return typedDelay.ok ? Number((typedDelay.value * 1e12).toPrecision(12)) : 0;
   });
   const manual = $derived(session.manual);
   const measuring = $derived(session.manualStep !== null && session.manualStep.done === null ? session.manualStep : null);
@@ -95,6 +95,9 @@
   {/if}
   <div class="row">
     <button class="primary" disabled={session.calibrating || chosen.length === 0 || (trl && !(linePs > 0))} onclick={() => void attempt(() => request("calibration.manual.start", { ports: chosen, kits: chosen.map((port) => picked[port] ?? ""), unknown_through: inForce === "unknown" && chosen.length > 1, ...(trl ? { line_delay_ps: linePs } : {}) }))}>Start manual calibration</button>
+    {#if trl && !(linePs > 0)}
+      <span class="reason">Line delay: {typedDelay.ok || lineDelay === "" ? "above 0 ps" : typedDelay.reason}</span>
+    {/if}
   </div>
 {:else}
   <p>{manual.ports.map((port, index) => `Port ${port}: ${manual.kits[index] || "ideal kit"}`).join(", ")}{manual.unknown_through ? ", unknown through" : ""}{manual.line_delay_ps === null ? "" : `, TRL, line ${numberText(Number(manual.line_delay_ps.toPrecision(6)))} ps`}</p>
@@ -184,8 +187,8 @@
   .mark {
     white-space: nowrap;
   }
-  .primary {
-    background: var(--key-active-bg);
-    color: var(--key-active-text);
+  .reason {
+    color: var(--text-dim);
+    font-size: var(--t-s);
   }
 </style>

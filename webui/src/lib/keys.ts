@@ -71,3 +71,9 @@ export function altKey(press: Pick<KeyboardEvent, "key" | "code">): string {
   const typed = press.key.toLowerCase();
   return /^[a-z0-9]$/.test(typed) ? typed : (/^(?:Key|Digit|Numpad)([A-Z0-9])$/.exec(press.code)?.[1].toLowerCase() ?? "");
 }
+
+/** The tab of a row of them that ←/→ goes to from `at`, around the ends; null for another key. */
+export function tabByArrow(press: Pick<KeyboardEvent, "key" | "altKey">, at: number, count: number): number | null {
+  const step = press.altKey ? 0 : press.key === "ArrowLeft" ? -1 : press.key === "ArrowRight" ? 1 : 0;
+  return step === 0 ? null : (at + step + count) % count;
+}

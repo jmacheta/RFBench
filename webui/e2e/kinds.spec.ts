@@ -110,7 +110,7 @@ test("a device with nothing to plot shows its controls, and a tile's device list
   await page.goto(`/#/device/${vna}`);
   await expect(tile(page).locator("[data-vna-view]").or(tile(page).locator(".plot-canvas")).first()).toBeVisible();
   await tile(page).getByRole("button", { name: "Device of tile 1" }).click();
-  await expect(page.getByRole("listbox").getByRole("option")).toHaveCount(1);
+  await expect(page.getByRole("group", { name: "Devices of tile 1" }).getByRole("button")).toHaveCount(1);
 });
 
 test("a device with nothing to plot joins the tab that is there", async ({ page }) => {
@@ -145,7 +145,7 @@ test("a mode switch shows one plot for four, keeps the other device's tile and b
   await expect(tiles).toHaveCount(4);
   const picker = (index: number): Locator => tile(page, index).getByRole("button", { name: `Device of tile ${index}` });
   await picker(2).click();
-  await page.getByRole("listbox").getByRole("option", { name: /network analyzer/ }).click();
+  await page.getByRole("group", { name: "Devices of tile 2" }).getByRole("button", { name: /network analyzer/ }).click();
   await expect(picker(2)).toContainText("network");
   await writeSettings(server, device, [["mode", "analyzer"]]);
   await expect(tiles).toHaveCount(2);

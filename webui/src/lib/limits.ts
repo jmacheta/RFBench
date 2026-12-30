@@ -1,7 +1,8 @@
 /** Limit lines and ripple tables: editing, drawing and their verdicts. */
 
-import type { LimitPiece } from "./plot";
-import type { DecodedChannel } from "./protocol";
+import { axisValues, type LimitPiece } from "./plot";
+import type { SchemaJson } from "./panel";
+import type { DecodedChannel, DecodedFrame } from "./protocol";
 import { numberText, nextId } from "./format";
 import { s_formats, sFormatUnit, type LimitPoint, type LimitSetting, type RippleTableSetting, type LimitEntry, type LimitsReport, type RippleReport, type LimitCorner } from "./measure";
 import { plotX, formatNumber, cornerNumber } from "./readout";
@@ -37,6 +38,11 @@ export function addLimitPoint(points: LimitPoint[], from: number, to: number): L
 }
 
 export const nextLimitId = (lines: LimitSetting[]): string => nextId("L", lines);
+
+/** Of a new line: dB for S-parameters; the display's own unit before the first frame. */
+export function lineUnit(channel: Pick<DecodedChannel, "unit" | "complex"> | undefined, sParameters: boolean, displayUnit: string | undefined): string {
+  return (channel?.complex ?? sParameters) ? "dB" : channel?.unit || displayUnit || "dBm";
+}
 
 /** `from`…`to` in the frame's x unit. */
 export function newLimit(lines: LimitSetting[], from: number, to: number, unit: string, level = 0): LimitSetting {
@@ -208,4 +214,15 @@ function measuredText(value: number | string | undefined, unit: string | undefin
     return ` ${symbol}${suffix}`;
   }
   return ` ${numberText(value.toFixed(2))}${suffix}`;
+}
+
+/** The shown window: the frame's axis, else the schema's. */
+export function windowEdges(schema: SchemaJson | null | undefined, values: Readonly<Record<string, unknown>>, frame: DecodedFrame | null): [number, number] {
+  const xs = frame === null ? [] : axisValues(frame.header.x);
+  const edge = (side: "start" | "stop"): number => {
+    const id = schema?.parameters?.find((parameter) => parameter.tag === `spectrum.${side}`)?.id;
+    const value = id === undefined ? undefined : values[id];
+    return typeof value === "number" ? value : 0;
+  };
+  return [xs[0] ?? edge("start"), xs[xs.length - 1] ?? edge("stop")];
 }

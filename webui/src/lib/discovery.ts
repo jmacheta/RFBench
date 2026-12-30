@@ -4,7 +4,6 @@ export const discover_interval_ms = 2000;
 /** The interval runs from the end of the previous call, so two never overlap. */
 export function scheduleDiscovery(
   discover: () => Promise<void>,
-  onRound: () => void,
   onError: (error: unknown) => void,
 ): () => void {
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -16,9 +15,6 @@ export function scheduleDiscovery(
     }
     try {
       await discover();
-      if (!stopped) {
-        onRound();
-      }
     } catch (error) {
       if (!stopped) {
         onError(error);

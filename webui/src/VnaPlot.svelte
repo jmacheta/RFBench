@@ -485,8 +485,4 @@
     color: var(--danger);
     margin: 0;
   }
-  .provenance {
-    font-size: 0.85em;
-    overflow-wrap: anywhere;
-  }
 </style>
