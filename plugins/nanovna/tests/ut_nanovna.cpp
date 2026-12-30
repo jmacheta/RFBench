@@ -37,7 +37,7 @@ public:
   void report(double /*fraction*/, std::string_view /*note*/) override {}
   void busy_until(std::chrono::steady_clock::time_point /*expected_end*/, std::string_view /*note*/) override {}
   void not_busy() override {}
-  [[nodiscard]] StopReason stop_requested() const override { return stop; }
+  [[nodiscard]] StopReason stop_requested() const override { return paused && paused() ? StopReason::pause : stop; }
   void frame(Frame frame) override {
     whole += frame.complete ? 1 : 0;
     frames.push_back(std::move(frame));
@@ -49,6 +49,7 @@ public:
   void schema_changed() override {}
 
   StopReason stop = StopReason::none;
+  std::function<bool()> paused;
   int wanted = 1;
   int whole = 0;
   std::vector<Frame> frames;
@@ -89,6 +90,20 @@ template <class State, class Stream, Dialect Speaks> struct Session {
 
   void window(double start, double stop, std::int64_t points) {
     EXPECT_TRUE(device->write({{"sweep.start", Value{start}}, {"sweep.stop", Value{stop}}, {"sweep.points", Value{points}}}, sink).has_value());
+  }
+
+  [[nodiscard]] long scans() const {
+    return std::ranges::count_if(state->sent, [](std::string const &command) { return command.starts_with("scan"); });
+  }
+
+  /** Leaves a sweep pending after its first scan. */
+  void begin_sweep() {
+    sink.stop = StopReason::none;
+    sink.paused = [this] { return scans() > 0; };
+    state->sent.clear();
+    EXPECT_TRUE(device->acquire(sink).has_value());
+    sink.paused = {};
+    state->sent.clear();
   }
 
   /** The frames up to the wanted number of whole sweeps. */
@@ -221,6 +236,30 @@ TEST(NanoVna, ARefusedScanIsAnError) {
   EXPECT_TRUE(ended.error().message.contains("frequency range is invalid")) << ended.error().message;
 }
 
+TEST(NanoVna, ASettingThatAReadOrAFailedWriteChangedEndsTheSweep) {
+  Shell session;
+  session.window(10e6, 20e6, 202);
+  auto const again = [&](char const *what) {
+    session.sink.frames.clear();
+    expect_truth(session.sweep().back());
+    EXPECT_TRUE(session.state->sent.front().starts_with("scan 10000000 ")) << what << ": " << session.state->sent.front();
+    return session.sink.frames.back().settings_sequence;
+  };
+  auto const first = session.sweep().back().settings_sequence;
+  session.begin_sweep();
+  session.state->settings["bandwidth"] = "3"; // at the device's keys
+  session.read("if_bandwidth");
+  session.state->sent.clear();
+  auto const second = again("a read");
+  EXPECT_GT(second, first);
+  session.begin_sweep();
+  session.state->unanswered = "edelay";
+  EXPECT_FALSE(session.device->write({{"if_bandwidth", Value{1000.0}}, {"s11.delay", Value{15e-12}}}, session.sink).has_value());
+  session.state->unanswered.clear();
+  session.state->sent.clear();
+  EXPECT_GT(again("a failed write"), second);
+}
+
 TEST(NanoVna, ASweepThatFailedStartsFromItsFirstPoint) {
   Shell session;
   session.window(10e6, 20e6, 202);
@@ -275,8 +314,8 @@ TEST(NanoVna, ACloseDoesNotWaitForADeafDevice) {
 TEST(NanoVna, TheWindowHoldsWholeHertzAndItsEdgesPushEachOther) {
   Shell session;
   session.window(1e6, 2e6, 11);
-  EXPECT_EQ(session.write("sweep.start", Value{3e6}).outcome, Outcome::applied);
-  EXPECT_PRED2(same_value, session.read("sweep.stop"), Value{3e6});
+  EXPECT_EQ(session.write("sweep.start", Value{3e6}).outcome, Outcome::coerced) << "it pushed the stop along";
+  EXPECT_PRED2(same_value, session.read("sweep.stop"), Value{3e6 + 10});
   auto const fraction = session.write("sweep.start", Value{2000.4});
   EXPECT_EQ(fraction.outcome, Outcome::coerced);
   EXPECT_PRED2(same_value, fraction.value, Value{2000.0});
@@ -289,6 +328,46 @@ TEST(NanoVna, TheWindowHoldsWholeHertzAndItsEdgesPushEachOther) {
   EXPECT_PRED2(same_value, session.read("sweep.span"), Value{20e6});
   EXPECT_PRED2(same_value, session.read("sweep.stop"), Value{310e6});
   EXPECT_PRED2(same_value, session.write("sweep.stop", Value{9e9}).value, Value{2e9});
+}
+
+TEST(NanoVna, TheResultsOfAWindowWriteTellTheWindowAfterAllEntries) {
+  Shell session;
+  session.window(1e6, 10e6, 11);
+  auto const report = session.device->write({{"sweep.start", Value{3e6}}, {"sweep.stop", Value{2e6}}}, session.sink);
+  ASSERT_TRUE(report.has_value());
+  for(auto const &result : report->results) {
+    EXPECT_EQ(result.outcome, Outcome::coerced) << result.id;
+  }
+  EXPECT_PRED2(same_value, report->results.front().value, Value{2e6 - 10});
+  EXPECT_PRED2(same_value, report->results.back().value, Value{2e6});
+}
+
+TEST(NanoVna, ARecallThatFailsLaterStillBringsItsWindow) {
+  Shell session;
+  session.window(5e6, 6e6, 11);
+  session.state->unanswered = "edelay";
+  EXPECT_FALSE(session.device->write({{"calibration.slot", Value{std::string{"2"}}}}, session.sink).has_value());
+  session.state->unanswered.clear();
+  EXPECT_PRED2(same_value, session.read("sweep.stop"), Value{2e6});
+}
+
+TEST(NanoVna, DelayAndOffsetStayWithinWhatALineHolds) {
+  Shell session;
+  EXPECT_EQ(session.write("s11.delay", Value{1e50}).outcome, Outcome::coerced);
+  EXPECT_EQ(session.write("s21.offset", Value{-1e50}).outcome, Outcome::coerced);
+  EXPECT_EQ(session.state->settings["edelay"], "1000000.000");
+  EXPECT_LE(session.state->longest_line, 63U);
+}
+
+TEST(NanoVna, TheSmallestSpanIsOneHertzAStep) {
+  Shell session;
+  session.window(1e6, 1e6, 11);
+  EXPECT_PRED2(same_value, session.read("sweep.start"), Value{1e6 - 10});
+  auto const span = session.write("sweep.span", Value{0.0});
+  EXPECT_EQ(span.outcome, Outcome::coerced);
+  EXPECT_PRED2(same_value, span.value, Value{10.0});
+  EXPECT_EQ(session.write("sweep.points", Value{std::int64_t{101}}).outcome, Outcome::applied);
+  EXPECT_PRED2(same_value, session.read("sweep.span"), Value{100.0});
 }
 
 TEST(NanoVna, ASingleSweepIsOneFrame) {
@@ -393,8 +472,8 @@ TEST(NanoVna, AnAddressIsCheckedBeforeAnythingIsOpened) {
   TestSink sink;
   NanoVnaDriver driver;
   auto const refusal = [&](std::string const &options) { return driver.open("nanovna:/dev/rfbench_none" + options, host, sink).error().code; };
-  EXPECT_EQ(refusal(""), Code::unsupported);
-  EXPECT_EQ(refusal("?max_frequency=6e9"), Code::unsupported);
+  EXPECT_EQ(refusal(""), Code::disconnected);
+  EXPECT_EQ(refusal("?max_frequency=6e9"), Code::disconnected);
   for(char const *options : {"?speed=1", "?max_frequency=fast", "?max_frequency=6e9x", "?max_frequency=1", "?max_frequency=inf"}) {
     EXPECT_EQ(refusal(options), Code::invalid_argument) << options;
   }

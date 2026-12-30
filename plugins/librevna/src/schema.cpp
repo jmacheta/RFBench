@@ -250,7 +250,7 @@ Value LibreVnaDevice::value_of(Id const &id) const {
     return std::string{mode_id(mode)};
   }
   if(id == "sweeping") {
-    return sweeping;
+    return flags.sweeping;
   }
   if(id == "firmware") {
     return firmware;
@@ -259,13 +259,13 @@ Value LibreVnaDevice::value_of(Id const &id) const {
     return hardware;
   }
   if(id == "status.pll_unlocked") {
-    return pll_unlocked;
+    return flags.pll_unlocked;
   }
   if(id == "status.level_error") {
-    return level_error;
+    return flags.level_error;
   }
   if(id == "status.adc_overload") {
-    return adc_overload;
+    return flags.adc_overload;
   }
   if(id == "max_input_level") {
     return max_input_level_dbm;

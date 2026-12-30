@@ -7,7 +7,7 @@
 #include "rfbench/conformance/suite.hpp"
 #include "rfbench/device/device.hpp"
 #include "rfbench/plugins/librevna/librevna_device.hpp"
-#include "rfbench/plugins/librevna/librevna_protocol.hpp"
+#include "librevna_protocol.hpp"
 
 namespace {
 

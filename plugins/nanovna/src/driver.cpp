@@ -82,7 +82,10 @@ Result<std::unique_ptr<Device>> NanoVnaDriver::open(std::string_view address, Ho
   }
   auto const ports = transport::list_usb_serial_ports();
   auto const port = std::ranges::find(ports, transport::usb_serial_path(parsed->locator), &transport::UsbSerialPort::path);
-  auto const dialect = port == ports.end() ? std::nullopt : dialect_of(*port);
+  if(port == ports.end()) {
+    return failure(Code::disconnected, "no serial port " + parsed->locator);
+  }
+  auto const dialect = dialect_of(*port);
   if(!dialect.has_value()) {
     return failure(Code::unsupported, parsed->locator + " is no port of a NanoVNA");
   }

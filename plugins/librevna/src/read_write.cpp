@@ -42,30 +42,31 @@ device::Table cal_table(std::span<CalPoint const> rows) {
 
 } // namespace
 
+struct LibreVnaDevice::Entry {
+  Id const *id;
+  Value const *wanted;
+  std::optional<std::string> refused; // why
+};
+
 struct LibreVnaDevice::WriteState {
-  Values changes;
+  std::vector<Entry> entries; // in request order
   Values before;
   Values provenance_before;
-  std::vector<WriteResult> results;
-  std::vector<bool> valid; // the entry passed the checks and is applied
-  std::vector<bool> final; // the entry's result is set (rejected or applied)
-  WindowPlan window;
-  std::vector<SweepSegment> segments; // of a valid write of sweep.segments
-  bool shaping_sent = false;          // the write sent a command for a shapes_data parameter (a mode switch or the generator packet)
+  std::vector<SweepSegment> segments; // of a valid sweep.segments
+  bool window_collapsed = false;
+  bool shaping = false;      // an entry is of a shapes_data parameter
+  bool shaping_sent = false; // a command for such a one went out (a mode switch or the generator packet)
   bool schema_changed = false;
 
-  [[nodiscard]] std::optional<std::size_t> find(std::string_view id) const {
-    for(auto const &[index, change] : enumerate(changes)) {
-      if(change.first == id && valid.at(static_cast<std::size_t>(index)) && !final.at(static_cast<std::size_t>(index))) {
-        return static_cast<std::size_t>(index);
+  /** The entries of an id that are still to be applied, in order. */
+  [[nodiscard]] std::vector<Entry *> of(std::string_view id) {
+    std::vector<Entry *> found;
+    for(Entry &entry : entries) {
+      if(*entry.id == id && !entry.refused.has_value()) {
+        found.push_back(&entry);
       }
     }
-    return std::nullopt;
-  }
-  void reject(std::size_t index, std::string reason) {
-    results.at(index).outcome = Outcome::rejected;
-    results.at(index).message = changes.at(index).first + ": " + std::move(reason);
-    final.at(index) = true;
+    return found;
   }
 };
 
@@ -104,24 +105,22 @@ Result<Values> LibreVnaDevice::read(std::span<Id const> ids, Progress &progress)
     if(!status.has_value()) {
       return std::unexpected{status.error()};
     }
-    apply_status(status.value(), nullptr);
+    apply_status(status.value());
   }
-  if(everything || std::ranges::contains(wanted, Id{"calibration.source"})) {
-    auto const rows = read_cal_points(PacketType::RequestSourceCal, PacketType::SourceCalPoint, nullptr);
-    if(!rows.has_value()) {
-      return std::unexpected{rows.error()};
+  // The stored values cannot change in a session: a read of everything fetches them once, one by name again.
+  auto const due = [&](char const *id, bool held) { return std::ranges::contains(ids, Id{id}) || (everything && !held); };
+  if(due("calibration.source", calibration_source.has_value())) {
+    if(auto const done = fetch_table(calibration_source, PacketType::RequestSourceCal, PacketType::SourceCalPoint); !done.has_value()) {
+      return std::unexpected{done.error()};
     }
-    calibration_source = cal_table(rows.value());
   }
-  if(everything || std::ranges::contains(wanted, Id{"calibration.receiver"})) {
-    auto const rows = read_cal_points(PacketType::RequestReceiverCal, PacketType::ReceiverCalPoint, nullptr);
-    if(!rows.has_value()) {
-      return std::unexpected{rows.error()};
+  if(due("calibration.receiver", calibration_receiver.has_value())) {
+    if(auto const done = fetch_table(calibration_receiver, PacketType::RequestReceiverCal, PacketType::ReceiverCalPoint); !done.has_value()) {
+      return std::unexpected{done.error()};
     }
-    calibration_receiver = cal_table(rows.value());
   }
-  if(everything || std::ranges::contains(wanted, Id{"frequency.correction"})) {
-    auto const answer = request(PacketType::RequestFrequencyCorrection, PacketType::FrequencyCorrection, nullptr);
+  if(due("frequency.correction", frequency_correction.has_value())) {
+    auto const answer = request(PacketType::RequestFrequencyCorrection, PacketType::FrequencyCorrection);
     if(!answer.has_value()) {
       return std::unexpected{answer.error()};
     }
@@ -138,13 +137,21 @@ Result<Values> LibreVnaDevice::read(std::span<Id const> ids, Progress &progress)
   return values;
 }
 
+Result<void> LibreVnaDevice::fetch_table(std::optional<device::Table> &slot, PacketType request_type, PacketType point_type) {
+  auto const rows = read_cal_points(request_type, point_type);
+  if(!rows.has_value()) {
+    return std::unexpected{rows.error()};
+  }
+  slot = cal_table(rows.value());
+  return {};
+}
+
 Result<void> LibreVnaDevice::drop_pending() {
-  if(!pending.has_value() && !sweeping) {
+  if(!pending.has_value() && !flags.sweeping) {
     return {};
   }
   link->discard_input();
   pending.reset();
-  sweeping = false;
   return set_idle();
 }
 
@@ -154,13 +161,11 @@ void LibreVnaDevice::rebuild_schema() {
 }
 
 Result<void> LibreVnaDevice::apply_mode(WriteState &state) {
-  auto const index = state.find("mode");
-  if(!index.has_value()) {
+  auto const modes = state.of("mode");
+  if(modes.empty()) {
     return {};
   }
-  auto const target = mode_from_id(std::get<std::string>(state.changes.at(index.value()).second));
-  state.final.at(index.value()) = true;
-  state.results.at(index.value()).outcome = Outcome::applied;
+  auto const target = mode_from_id(std::get<std::string>(*modes.back()->wanted));
   if(!target.has_value() || target.value() == mode) {
     return {};
   }
@@ -169,16 +174,14 @@ Result<void> LibreVnaDevice::apply_mode(WriteState &state) {
     if(done.error().code != Code::device_error) {
       return done;
     }
-    state.reject(index.value(), done.error().message);
-    for(auto const &[other, change] : enumerate(state.changes)) {
-      if(!state.final.at(static_cast<std::size_t>(other))) {
-        state.reject(static_cast<std::size_t>(other), "the mode switch failed");
+    modes.back()->refused = done.error().message;
+    for(auto &entry : state.entries) {
+      if(!entry.refused.has_value()) {
+        entry.refused = "the mode switch failed";
       }
     }
     return {};
   }
-  pending.reset();
-  sweeping = false;
   frames_delivered = 0; // the acquisition limit's count starts over with the mode
   mode = target.value();
   active().output = false; // the outputs reset with the mode
@@ -188,51 +191,42 @@ Result<void> LibreVnaDevice::apply_mode(WriteState &state) {
   return {};
 }
 
-Result<void> LibreVnaDevice::apply_sparameters(WriteState &state) {
-  // The two entries that change the stream's channels.
-  for(std::string_view const id : {"s_parameters.select", "trace[2].enabled"}) {
-    auto const index = state.find(id);
-    Setting const *const setting = setting_of(id, mode);
-    if(!index.has_value() || setting == nullptr) {
-      continue;
-    }
-    state.final.at(index.value()) = true;
-    state.results.at(index.value()).outcome = Outcome::applied;
-    auto const before = channels_of(mode, active());
-    hold_value(*setting, active(), state.changes.at(index.value()).second, info);
-    if(channels_of(mode, active()) != before) {
-      state.schema_changed = true;
-      rebuild_schema();
+void LibreVnaDevice::apply_window(WriteState &state) {
+  std::vector<std::pair<Id, double>> edges;
+  for(auto const &entry : state.entries) {
+    if(auto const wanted = as_number(*entry.wanted); !entry.refused.has_value() && is_window_id(*entry.id) && wanted.has_value()) {
+      edges.emplace_back(*entry.id, *wanted);
     }
   }
-  return {};
-}
-
-Result<void> LibreVnaDevice::apply_window(WriteState &state) {
-  if(state.window.indices.empty()) {
-    return {};
+  auto const plan =
+      plan_window(edges, active().start_hz, active().stop_hz,
+                  WindowLimits{.low_hz = static_cast<double>(info.min_freq_hz), .high_hz = static_cast<double>(info.max_freq_hz), .step_hz = 1});
+  if(!plan.written) {
+    return;
   }
-  if(state.window.rejected) {
-    for(std::size_t const index : state.window.indices) {
-      state.reject(index, "a negative span leaves no edge to keep");
+  if(plan.rejected) {
+    for(auto &entry : state.entries) {
+      if(!entry.refused.has_value() && is_window_id(*entry.id)) {
+        entry.refused = "a negative span leaves no edge to keep";
+      }
     }
-    return {};
+    return;
   }
   // No command: the edges go out in the next settings packet.
-  active().start_hz = state.window.start_hz;
-  active().stop_hz = state.window.stop_hz;
+  active().start_hz = plan.start_hz;
+  active().stop_hz = plan.stop_hz;
+  state.window_collapsed = plan.collapsed;
   couple_rbw();
-  return {};
 }
 
-Result<void> LibreVnaDevice::send_setting_packet(Packet const &packet, WriteState &state, std::span<std::size_t const> indices) {
+Result<void> LibreVnaDevice::send_setting_packet(Packet const &packet, WriteState &state, std::span<Entry *const> entries) {
   auto const done = command(packet);
   if(!done.has_value()) {
     if(done.error().code != Code::device_error) {
       return done;
     }
-    for(std::size_t const index : indices) {
-      state.reject(index, done.error().message);
+    for(auto *const entry : entries) {
+      entry->refused = done.error().message;
     }
     return {};
   }
@@ -241,8 +235,8 @@ Result<void> LibreVnaDevice::send_setting_packet(Packet const &packet, WriteStat
 }
 
 Result<void> LibreVnaDevice::apply_entries(WriteState &state) {
-  std::vector<std::size_t> generator_indices; // the entries the Generator packet sets; a Nack refuses them
-  std::vector<std::size_t> reference_indices; // the entries the Reference packet sets
+  std::vector<Entry *> generator_entries; // set by the Generator packet; a Nack refuses them
+  std::vector<Entry *> reference_entries; // set by the Reference packet
   // A refused packet leaves the device as it was, and the copies with it.
   ModeSettings const held = active();
   std::string const held_clock = clock_source;
@@ -251,40 +245,34 @@ Result<void> LibreVnaDevice::apply_entries(WriteState &state) {
     clock_source = held_clock;
     reference_output = held_output;
   };
-  auto const take = [&](std::size_t index) {
-    state.final.at(index) = true;
-    state.results.at(index).outcome = Outcome::applied;
-  };
   for(Setting const &setting : setting_table()) {
-    auto const found = state.find(setting.id);
-    if(!found.has_value() || (setting.modes & in_mode(mode)) == 0) {
+    if((setting.modes & in_mode(mode)) == 0) {
       continue;
     }
-    hold_value(setting, active(), state.changes.at(found.value()).second, info);
-    if(setting.id == "rbw") {
-      active().rbw_auto = false; // a written RBW stays
-    } else if(setting.id == "rbw.auto") {
-      couple_rbw();
-    }
-    take(found.value());
-    if(mode == Mode::gen && setting.id.starts_with("generator.")) {
-      generator_indices.push_back(found.value()); // one packet carries all four values
+    for(auto *const entry : state.of(setting.id)) {
+      hold_value(setting, active(), *entry->wanted, info);
+      if(setting.id == "rbw") {
+        active().rbw_auto = false; // a written RBW stays
+      } else if(setting.id == "rbw.auto") {
+        couple_rbw();
+      }
+      if(mode == Mode::gen && setting.id.starts_with("generator.")) {
+        generator_entries.push_back(entry); // one packet carries all four values
+      }
     }
   }
-  if(auto const found = state.find("sweep.segments"); found.has_value()) {
+  if(!state.of("sweep.segments").empty()) {
     active().segments = state.segments;
-    take(found.value());
   }
   // The reference is the device's, not a mode's; one Reference packet carries both.
   for(auto const &[id, copy] : {std::pair{"clock.source", &clock_source}, std::pair{"reference.output", &reference_output}}) {
-    if(auto const found = state.find(id); found.has_value()) {
-      *copy = std::get<std::string>(state.changes.at(found.value()).second);
-      take(found.value());
-      reference_indices.push_back(found.value());
+    for(auto *const entry : state.of(id)) {
+      *copy = std::get<std::string>(*entry->wanted);
+      reference_entries.push_back(entry);
     }
   }
-  if(!generator_indices.empty()) {
-    if(auto const done = send_setting_packet(generator_packet(), state, generator_indices); !done.has_value()) {
+  if(!generator_entries.empty()) {
+    if(auto const done = send_setting_packet(generator_packet(), state, generator_entries); !done.has_value()) {
       // The device may have taken a switch-on whose Ack was lost: it is not left emitting. An off that is not confirmed keeps reading on.
       if(held.output) {
         active().output = true;
@@ -296,156 +284,147 @@ Result<void> LibreVnaDevice::apply_entries(WriteState &state) {
       restore_reference(); // its packet was not sent
       return done;
     }
-    if(state.results.at(generator_indices.front()).outcome == Outcome::rejected) {
+    if(generator_entries.front()->refused.has_value()) {
       active() = held;
     }
   }
-  if(!reference_indices.empty()) {
-    if(auto const done = send_setting_packet(reference_packet(), state, reference_indices); !done.has_value()) {
+  if(!reference_entries.empty()) {
+    if(auto const done = send_setting_packet(reference_packet(), state, reference_entries); !done.has_value()) {
       restore_reference();
       return done;
     }
-    if(state.results.at(reference_indices.front()).outcome == Outcome::rejected) {
+    if(reference_entries.front()->refused.has_value()) {
       restore_reference();
     }
   }
   return {};
 }
 
-void LibreVnaDevice::conclude(WriteState &state) {
-  for(auto const &[position, change] : enumerate(state.changes)) {
-    auto const index = static_cast<std::size_t>(position);
-    auto const &[id, wanted] = change;
-    WriteResult &result = state.results.at(index);
-    if(state.final.at(index) && result.outcome == Outcome::rejected) {
-      continue;
+std::vector<WriteResult> LibreVnaDevice::conclude(WriteState const &state) const {
+  std::vector<WriteResult> results;
+  for(auto const &[id, wanted, refused] : state.entries) {
+    WriteResult result{.id = *id, .outcome = Outcome::rejected, .value = value_of(*id), .message = ""};
+    if(refused.has_value()) {
+      result.message = *id + ": " + *refused;
+    } else {
+      bool matches = same_value(*wanted, result.value);
+      auto const asked = as_number(*wanted);
+      auto const held = as_number(result.value);
+      if(asked.has_value() && held.has_value()) {
+        matches = close_enough(asked.value(), held.value());
+      }
+      matches = matches && !(is_window_id(*id) && state.window_collapsed);
+      result.outcome = matches ? Outcome::applied : Outcome::coerced;
+      if(!matches) {
+        result.message = *id + ": the LibreVNA holds a different value";
+      }
     }
-    result.value = value_of(id);
-    result.outcome = Outcome::applied;
-    result.message.clear();
-    if(id == "continuous") {
-      continue;
-    }
-    bool matches = same_value(wanted, result.value);
-    auto const asked = as_number(wanted);
-    auto const held = as_number(result.value);
-    if(asked.has_value() && held.has_value()) {
-      matches = close_enough(asked.value(), held.value());
-    }
-    if(is_window_id(id) && state.window.collapsed) {
-      matches = false;
-    }
-    if(!matches) {
-      result.outcome = Outcome::coerced;
-      result.message = id + ": the LibreVNA holds a different value";
-    }
+    results.push_back(std::move(result));
   }
+  return results;
 }
 
-bool LibreVnaDevice::validate_entries(WriteState &state) {
+void LibreVnaDevice::validate_entries(WriteState &state) {
   Mode target = mode;
-  for(auto const &[id, value] : state.changes) {
-    if(id == "mode" && !reject_reason(id, value, mode, current_schema).has_value()) {
-      target = mode_from_id(std::get<std::string>(value)).value_or(mode);
+  for(auto const *const entry : state.of("mode")) {
+    if(!reject_reason(*entry->id, *entry->wanted, mode, current_schema).has_value()) {
+      target = mode_from_id(std::get<std::string>(*entry->wanted)).value_or(mode);
     }
   }
   Schema const target_schema = target == mode ? current_schema : build_schema(target);
-  bool shaping = false;
-  for(auto const &[position, change] : enumerate(state.changes)) {
-    auto const index = static_cast<std::size_t>(position);
-    auto const &[id, value] = change;
-    auto reason = reject_reason(id, value, id == "mode" ? mode : target, id == "mode" ? current_schema : target_schema);
-    if(!reason.has_value() && id == "sweep.segments") {
-      auto segments = segments_from(std::get<Table>(value), segment_limits(info));
+  for(auto &[id, wanted, refused] : state.entries) {
+    bool const is_mode = *id == "mode";
+    refused = reject_reason(*id, *wanted, is_mode ? mode : target, is_mode ? current_schema : target_schema);
+    if(!refused.has_value() && *id == "sweep.segments") {
+      auto segments = segments_from(std::get<Table>(*wanted), segment_limits(info));
       if(segments.has_value()) {
         state.segments = std::move(segments.value());
       } else {
-        reason = segments.error();
+        refused = segments.error();
       }
     }
-    if(reason.has_value()) {
-      state.reject(index, reason.value());
-      continue;
+    if(!refused.has_value()) {
+      // `continuous` and `acquisition.limit` are copy only and drop no cycle.
+      auto const *const known = find_parameter(target_schema.parameters, *id);
+      state.shaping = state.shaping || (known != nullptr && known->shapes_data);
     }
-    state.valid.at(index) = true;
-    // `continuous` and `acquisition.limit` are copy only and drop no cycle.
-    auto const *const known = find_parameter(target_schema.parameters, id);
-    shaping = shaping || (known != nullptr && known->shapes_data);
   }
-  return shaping;
 }
 
-WriteReport LibreVnaDevice::report_of(WriteState &state) {
-  Values const &before = state.before;
-  Values const &provenance_before = state.provenance_before;
-  WriteReport report;
-  report.results = std::move(state.results);
-  report.changed = changed_since(before, snapshot());
-  auto const provenance_after = provenance_now();
-  bool const moved = provenance_after.size() != provenance_before.size() ||
-                     !std::ranges::equal(provenance_after, provenance_before, [](auto const &left, auto const &right) {
-                       return left.first == right.first && same_value(left.second, right.second);
-                     });
-  if(state.shaping_sent || moved) {
-    ++settings_sequence;
-  }
-  report.settings_sequence = settings_sequence;
-  report.schema_changed = state.schema_changed;
-  return report;
-}
-
-Result<WriteReport> LibreVnaDevice::write(Values const &changes, Progress &progress) {
-  Current const guard{*this, &progress};
-  WriteState state{.changes = changes,
-                   .before = snapshot(),
-                   .provenance_before = provenance_now(),
-                   .results = {},
-                   .valid = std::vector<bool>(changes.size(), false),
-                   .final = std::vector<bool>(changes.size(), false),
-                   .window = {},
-                   .segments = {}};
-  for(auto const &[id, value] : changes) {
-    state.results.push_back(WriteResult{.id = id, .outcome = Outcome::rejected, .value = value_of(id), .message = ""});
-  }
-  bool const shaping = validate_entries(state);
+Result<void> LibreVnaDevice::write_entries(WriteState &state) {
+  validate_entries(state);
   if(auto const done = apply_mode(state); !done.has_value()) {
-    return std::unexpected{done.error()};
+    return done;
   }
-  if(shaping) {
+  if(state.shaping) {
     // SetIdle when the device is not idle.
     if(auto const dropped = drop_pending(); !dropped.has_value()) {
-      return std::unexpected{dropped.error()};
+      return dropped;
     }
     trace_hold.clear(); // as the GUI's ResetLiveTraces does
     sparameter_hold.clear();
     whole_axis.reset();
   }
-  state.window = plan_window(changes, state.valid, HzRange{.low_hz = active().start_hz, .high_hz = active().stop_hz},
-                             HzRange{.low_hz = static_cast<double>(info.min_freq_hz), .high_hz = static_cast<double>(info.max_freq_hz)});
-  for(auto const &step : {&LibreVnaDevice::apply_sparameters, &LibreVnaDevice::apply_window}) {
-    if(auto const done = (this->*step)(state); !done.has_value()) {
-      return std::unexpected{done.error()};
-    }
+  apply_window(state);
+  auto const channels = channels_of(mode, active());
+  auto const done = apply_entries(state);
+  if(channels_of(mode, active()) != channels) {
+    state.schema_changed = true;
+    rebuild_schema();
   }
-  if(auto const done = apply_entries(state); !done.has_value()) {
-    return std::unexpected{done.error()};
+  if(!done.has_value()) {
+    return done;
   }
   // Either write starts the acquisition limit's count over.
-  if(auto const index = state.find("continuous"); index.has_value()) {
-    continuous = std::get<bool>(changes.at(index.value()).second);
+  for(auto const *const entry : state.of("continuous")) {
+    continuous = std::get<bool>(*entry->wanted);
     frames_delivered = 0;
   }
-  if(auto const index = state.find("acquisition.limit"); index.has_value()) {
-    acquisition_limit = static_cast<std::int64_t>(
-        std::clamp(as_number(changes.at(index.value()).second).value_or(0.0), 0.0, static_cast<double>(max_acquisition_limit)));
+  for(auto const *const entry : state.of("acquisition.limit")) {
+    acquisition_limit =
+        static_cast<std::int64_t>(std::clamp(as_number(*entry->wanted).value_or(0.0), 0.0, static_cast<double>(max_acquisition_limit)));
     frames_delivered = 0;
   }
-  conclude(state);
+  return {};
+}
+
+void LibreVnaDevice::count_settings(WriteState const &state) {
+  auto const after = provenance_now();
+  bool const moved =
+      after.size() != state.provenance_before.size() || !std::ranges::equal(after, state.provenance_before, [](auto const &left, auto const &right) {
+        return left.first == right.first && same_value(left.second, right.second);
+      });
+  if(state.shaping_sent || moved) {
+    ++settings_sequence;
+  }
+}
+
+Result<WriteReport> LibreVnaDevice::write(Values const &changes, Progress &progress) {
+  Current const guard{*this, &progress};
+  WriteState state{.entries = {}, .before = snapshot(), .provenance_before = provenance_now(), .segments = {}};
+  for(auto const &[id, value] : changes) {
+    state.entries.push_back({.id = &id, .wanted = &value, .refused = {}});
+  }
+  auto const done = write_entries(state);
+  count_settings(state); // also after a failure: what was applied until then is in force
+  if(!done.has_value()) {
+    return std::unexpected{done.error()};
+  }
   schema_unannounced = false; // the report carries it
-  auto report = report_of(state);
-  if(std::ranges::contains(report.changed, Id{"sweeping"}, &Values::value_type::first)) {
-    told_sweeping = sweeping;
-  }
+  WriteReport report;
+  report.results = conclude(state);
+  report.changed = changed_since(state.before, snapshot());
+  report.settings_sequence = settings_sequence;
+  report.schema_changed = state.schema_changed;
+  auto const tells = [&](char const *id, bool Flags::*flag) { // the report's receiver knows these now
+    if(std::ranges::contains(report.changed, Id{id}, &Values::value_type::first)) {
+      told.*flag = flags.*flag;
+    }
+  };
+  tells("sweeping", &Flags::sweeping);
+  tells("status.pll_unlocked", &Flags::pll_unlocked);
+  tells("status.level_error", &Flags::level_error);
+  tells("status.adc_overload", &Flags::adc_overload);
   return report;
 }
 

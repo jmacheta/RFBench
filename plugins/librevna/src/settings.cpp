@@ -509,30 +509,16 @@ Packet LibreVnaDevice::generator_packet() const {
   return Packet{.type = PacketType::Generator, .payload = build_generator(settings)};
 }
 
-void LibreVnaDevice::apply_status(DeviceStatus const &status, device::Sink *sink) {
-  // They update with every status packet and carry no changed event.
+void LibreVnaDevice::apply_status(DeviceStatus const &status) {
+  // The temperatures update with every status packet and carry no changed event.
   temp_source_c = static_cast<double>(status.temp_source);
   temp_lo_c = static_cast<double>(status.temp_lo);
   temp_cpu_c = static_cast<double>(status.temp_mcu);
   // GUI librevnadriver.cpp:305. The firmware can send both the lock bit and the temperature of a PLL it has not read yet as 0 for a
   // whole session of good sweeps: that says nothing about the lock.
-  auto const unlocked = (!status.source_locked && status.temp_source != 0) || (!status.lo_locked && status.temp_lo != 0);
-  Values changes;
-  if(unlocked != pll_unlocked) {
-    pll_unlocked = unlocked;
-    changes.emplace_back("status.pll_unlocked", unlocked);
-  }
-  if(status.unlevel != level_error) {
-    level_error = status.unlevel;
-    changes.emplace_back("status.level_error", level_error);
-  }
-  if(status.adc_overload != adc_overload) {
-    adc_overload = status.adc_overload;
-    changes.emplace_back("status.adc_overload", adc_overload);
-  }
-  if(!changes.empty() && sink != nullptr) {
-    sink->changed(std::move(changes), settings_sequence);
-  }
+  flags.pll_unlocked = (!status.source_locked && status.temp_source != 0) || (!status.lo_locked && status.temp_lo != 0);
+  flags.level_error = status.unlevel;
+  flags.adc_overload = status.adc_overload;
 }
 
 } // namespace rfbench::plugins::librevna

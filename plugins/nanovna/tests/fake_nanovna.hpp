@@ -70,6 +70,7 @@ struct ShellState : Common {
   bool scan_fails = false;
   int scans_to_failure = 0; // that many scans on, one fails
   bool empty_slot = false;
+  std::string unanswered; // a command of this name gets no reply
   std::size_t longest_line = 0;
 };
 
@@ -88,7 +89,7 @@ public:
       }
       state->sent.push_back(typed);
       state->longest_line = std::max(state->longest_line, typed.size());
-      if(!state->deaf) {
+      if(!state->deaf && (state->unanswered.empty() || !typed.starts_with(state->unanswered))) {
         output += typed + "\r\n" + answer(typed) + "ch> ";
       }
       typed.clear();

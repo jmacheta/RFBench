@@ -30,6 +30,9 @@ constexpr std::int64_t max_sweep_points = 10001; // a sweep is made of scans, so
 constexpr double min_frequency_hz = 1600;
 constexpr double max_frequency_hz = 2e9;
 constexpr double bandwidth_steps = 512;
+// Ample for both, and short enough for the 63 characters of a shell line.
+constexpr double most_delay_s = 1e-6;
+constexpr double most_offset_db = 100;
 constexpr int slot_count = 7;
 constexpr char const *slot_id = "calibration.slot";
 
@@ -106,41 +109,8 @@ template <int Exponent> Value scaled(std::string_view reply) {
   return value.has_value() ? Value{*value * std::pow(10.0, Exponent)} : Value{};
 }
 
-struct Query {
-  Id id;
-  std::string_view command;
-  Value (*parse)(std::string_view reply); // monostate when the firmware does not know the command
-};
-
 constexpr int pico = -12;
 constexpr int milli = -3;
-
-std::span<Query const> queries() {
-  static std::array const table{Query{.id = "if_bandwidth", .command = "bandwidth", .parse = bandwidth_of},
-                                Query{.id = "generator.drive", .command = "power", .parse = drive_of},
-                                Query{.id = "calibration.apply", .command = "cal", .parse = correction_of},
-                                Query{.id = "s11.delay", .command = "edelay", .parse = scaled<pico>},
-                                Query{.id = "s21.offset", .command = "s21offset", .parse = scaled<0>},
-                                Query{.id = "battery.voltage", .command = "vbat", .parse = scaled<milli>}};
-  return table;
-}
-
-std::string command_for(Id const &id, Value const &value) {
-  if(id == "if_bandwidth") {
-    return std::format("bandwidth {:.0f} 1", as_number(value).value_or(0)); // the second argument makes the first one hertz
-  }
-  if(id == "generator.drive") {
-    auto const &drive = std::get<std::string>(value);
-    return drive == "auto" ? "power 255" : std::format("power {}", (drive.front() - '2') / 2);
-  }
-  if(id == "calibration.apply") {
-    return std::get<bool>(value) ? "cal on" : "cal off";
-  }
-  if(id == "s11.delay") {
-    return std::format("edelay {:.3f}", as_number(value).value_or(0) / std::pow(10.0, pico));
-  }
-  return std::format("s21offset {:.3f}", as_number(value).value_or(0));
-}
 
 /** The highest bandwidth, from the one held now: the highest is a power of two in kHz and the others are parts of it. */
 double highest_bandwidth(std::string_view reply, double held_hz) {
@@ -148,272 +118,295 @@ double highest_bandwidth(std::string_view reply, double held_hz) {
   return 1e3 * std::exp2(std::round(std::log2(held_hz * (index + 1) / 1e3)));
 }
 
-class Shell final : public Instrument {
+Parameter describe_bandwidth(Id const &id, std::string_view reply, Value const &value) {
+  double const highest = highest_bandwidth(reply, as_number(value).value_or(1));
+  Parameter bandwidth = param(id, "IF bandwidth", Type::real, "Hz", "vna.if_bandwidth", true);
+  bandwidth.ranges = {Range{.min = std::floor(highest / bandwidth_steps), .max = highest, .step = 0}};
+  bandwidth.log_scale = true;
+  bandwidth.default_value = Value{1e3};
+  bandwidth.group = "bandwidth";
+  return bandwidth;
+}
+
+Parameter describe_drive(Id const &id, std::string_view /*reply*/, Value const & /*value*/) {
+  Parameter drive = described(param(id, "Drive", Type::choice, "", "", true), "The drive current of the clock generator behind both ports.");
+  drive.choices = {Choice{.id = "auto", .label = "Auto", .tag_value = ""}, Choice{.id = "2ma", .label = "2 mA", .tag_value = ""},
+                   Choice{.id = "4ma", .label = "4 mA", .tag_value = ""}, Choice{.id = "6ma", .label = "6 mA", .tag_value = ""},
+                   Choice{.id = "8ma", .label = "8 mA", .tag_value = ""}};
+  drive.default_value = Value{std::string{"auto"}};
+  drive.group = "generator";
+  return drive;
+}
+
+Parameter describe_correction(Id const &id, std::string_view /*reply*/, Value const & /*value*/) {
+  Parameter apply = described(param(id, "Device calibration", Type::boolean, "", "", true), "Corrects with the calibration held by the device.");
+  apply.group = "calibration";
+  return apply;
+}
+
+Parameter shift(Id const &id, char const *label, char const *unit, double most) {
+  Parameter parameter = param(id, label, Type::real, unit, "", true);
+  parameter.group = "calibration";
+  parameter.default_value = Value{0.0};
+  parameter.ranges = {Range{.min = -most, .max = most, .step = 0}};
+  return parameter;
+}
+
+Parameter describe_delay(Id const &id, std::string_view /*reply*/, Value const & /*value*/) { return shift(id, "S11 delay", "s", most_delay_s); }
+
+Parameter describe_offset(Id const &id, std::string_view /*reply*/, Value const & /*value*/) { return shift(id, "S21 offset", "dB", most_offset_db); }
+
+Parameter describe_battery(Id const &id, std::string_view /*reply*/, Value const & /*value*/) {
+  Parameter battery = read_only(param(id, "Battery", Type::real, "V"), "The battery voltage.");
+  battery.group = "status";
+  return battery;
+}
+
+/** One setting of the shell. */
+struct Setting {
+  Id id;
+  std::string_view command;                                           // the query
+  Value (*parse)(std::string_view reply);                             // monostate when the firmware does not know the command
+  std::string (*format)(Value const &value);                          // the command that sets it; null: read-only
+  Parameter (*describe)(Id const &, std::string_view, Value const &); // from the reply and the value held
+};
+
+std::span<Setting const> setting_table() {
+  static std::array const table{
+      Setting{.id = "if_bandwidth",
+              .command = "bandwidth",
+              .parse = bandwidth_of,
+              // The second argument makes the first one hertz.
+              .format = [](Value const &value) { return std::format("bandwidth {:.0f} 1", as_number(value).value_or(0)); },
+              .describe = describe_bandwidth},
+      Setting{.id = "generator.drive",
+              .command = "power",
+              .parse = drive_of,
+              .format =
+                  [](Value const &value) {
+                    auto const &drive = std::get<std::string>(value);
+                    return drive == "auto" ? std::string{"power 255"} : std::format("power {}", (drive.front() - '2') / 2);
+                  },
+              .describe = describe_drive},
+      Setting{.id = "calibration.apply",
+              .command = "cal",
+              .parse = correction_of,
+              .format = [](Value const &value) { return std::string{std::get<bool>(value) ? "cal on" : "cal off"}; },
+              .describe = describe_correction},
+      Setting{.id = "s11.delay",
+              .command = "edelay",
+              .parse = scaled<pico>,
+              .format = [](Value const &value) { return std::format("edelay {:.3f}", as_number(value).value_or(0) / std::pow(10.0, pico)); },
+              .describe = describe_delay},
+      Setting{.id = "s21.offset",
+              .command = "s21offset",
+              .parse = scaled<0>,
+              .format = [](Value const &value) { return std::format("s21offset {:.3f}", as_number(value).value_or(0)); },
+              .describe = describe_offset},
+      Setting{.id = "battery.voltage", .command = "vbat", .parse = scaled<milli>, .format = nullptr, .describe = describe_battery}};
+  return table;
+}
+
+/** The destructor has no caller to ask. */
+class Quiet final : public Progress {
 public:
-  Shell(Line line, NanoVnaOptions const &options) : Instrument{std::move(line)} {
-    frequencies = Range{.min = min_frequency_hz, .max = options.max_frequency_hz.value_or(max_frequency_hz), .step = 1};
-    max_points = max_sweep_points;
-  }
-
-  Shell(Shell const &) = delete;
-  Shell &operator=(Shell const &) = delete;
-  Shell(Shell &&) = delete;
-  Shell &operator=(Shell &&) = delete;
-
-  /** A scan stops the device's own sweep, and older firmware keeps the scan's points. */
-  ~Shell() override {
-    if(scanned) {
-      Quiet const quiet;
-      auto const send = [&](std::string const &command) {
-        if(line.send(command + "\r").has_value()) {
-          std::ignore = line.until(prompt, restore_timeout, quiet);
-        }
-      };
-      send("sweep " + own_sweep);
-      send("resume");
-    }
-  }
-
-  Result<void> open(Progress &progress) override {
-    line.drain();
-    if(auto const synced = ask("", progress); !synced.has_value()) {
-      return std::unexpected(synced.error());
-    }
-    auto const version = ask("version", progress);
-    if(!version.has_value()) {
-      return std::unexpected(version.error());
-    }
-    auto const lines = lines_of(*version);
-    if(lines.empty() || lines.front().contains('?')) {
-      return failure(Code::unsupported, "'version' answered '" + *version + "'");
-    }
-    firmware = lines.front();
-    if(auto const held = read_window(progress); !held.has_value()) {
-      return held;
-    }
-    for(Query const &query : queries()) {
-      auto const reply = ask(query.command, progress);
-      if(!reply.has_value()) {
-        return std::unexpected(reply.error());
-      }
-      if(Value const value = query.parse(*reply); !std::holds_alternative<std::monostate>(value)) {
-        values.emplace_back(query.id, value);
-        parameters.push_back(parameter_for(query.id, *reply, value));
-      }
-    }
-    Parameter slot =
-        described(param(slot_id, "Stored setup", Type::choice, "", "", true), "Loads the window and the calibration of a slot of the device.");
-    for(int number = 0; number < slot_count; ++number) {
-      slot.choices.push_back(Choice{.id = std::to_string(number), .label = "Slot " + std::to_string(number), .tag_value = ""});
-    }
-    slot.group = "calibration";
-    parameters.push_back(slot);
-    values.emplace_back(slot_id, Value{}); // the device does not tell which one it holds
-    return {};
-  }
-
-  Result<void> refresh(Id const &id, Progress &progress) override {
-    auto const query = std::ranges::find(queries(), id, &Query::id);
-    auto const held = std::ranges::find(values, id, &std::pair<Id, Value>::first);
-    if(query == queries().end() || held == values.end()) {
-      return {};
-    }
-    auto const reply = ask(query->command, progress);
-    if(!reply.has_value()) {
-      return std::unexpected(reply.error());
-    }
-    Value const value = query->parse(*reply);
-    if(std::holds_alternative<std::monostate>(value)) {
-      return failure(Code::device_error, "'" + std::string{query->command} + "' answered '" + *reply + "'", id);
-    }
-    held->second = value;
-    return {};
-  }
-
-  Result<void> set(Id const &id, Value const &value, Progress &progress) override {
-    if(id == slot_id) {
-      return recall(std::get<std::string>(value), progress);
-    }
-    if(auto const sent = ask(command_for(id, value), progress); !sent.has_value()) {
-      return std::unexpected(sent.error());
-    }
-    return refresh(id, progress);
-  }
-
-  Result<void> advance(Sweep &sweep, Progress &progress) override {
-    auto const done = static_cast<std::int64_t>(sweep.s11.size());
-    std::int64_t const points = sweep.window.points;
-    RFBENCH_ASSERT(done < points && points >= 2);
-    // Equal parts, so that none is a single point, which the firmware cannot scan.
-    std::int64_t const size = chunk_points();
-    std::int64_t const parts = (points + size - 1) / size;
-    std::int64_t end = done;
-    for(std::int64_t part = 1; end <= done; ++part) {
-      end = points * part / parts;
-    }
-    RFBENCH_ASSERT(end - done >= 2 && end <= points);
-    auto const frequency = [&](std::int64_t index) {
-      return std::round(std::lerp(sweep.window.start_hz, sweep.window.stop_hz, static_cast<double>(index) / static_cast<double>(points - 1)));
-    };
-    scanned = true;
-    // The mask 6 asks for S11 and S21.
-    auto const reply =
-        ask(std::format("scan {:.0f} {:.0f} {} 6", frequency(done), frequency(end - 1), end - done), progress, scan_timeout(end - done));
-    if(!reply.has_value()) {
-      return std::unexpected(reply.error());
-    }
-    auto const lines = lines_of(*reply);
-    if(std::cmp_not_equal(lines.size(), end - done)) {
-      return failure(Code::device_error, "a scan answered '" + (lines.empty() ? std::string{} : lines.front()) + "'");
-    }
-    for(std::string const &entry : lines) {
-      auto const parts_of_point = numbers_of(entry);
-      if(parts_of_point.size() != 4) {
-        return failure(Code::device_error, "a scan answered '" + entry + "'");
-      }
-      sweep.s11.emplace_back(static_cast<float>(parts_of_point[0]), static_cast<float>(parts_of_point[1]));
-      sweep.s21.emplace_back(static_cast<float>(parts_of_point[2]), static_cast<float>(parts_of_point[3]));
-    }
-    return {};
-  }
-
-  [[nodiscard]] bool corrected() const override {
-    auto const *const applied = find_value(values, "calibration.apply");
-    return applied != nullptr && std::get<bool>(*applied);
-  }
-
-private:
-  /** The destructor has no caller to ask. */
-  class Quiet final : public Progress {
-  public:
-    void report(double /*fraction*/, std::string_view /*note*/) override {}
-    void busy_until(std::chrono::steady_clock::time_point /*expected_end*/, std::string_view /*note*/) override {}
-    void not_busy() override {}
-    [[nodiscard]] StopReason stop_requested() const override { return StopReason::none; }
-  };
-
-  /** The output without the echo and the prompt. */
-  Result<std::string> ask(std::string_view command, Progress const &progress, milliseconds timeout = reply_timeout) {
-    if(stale) {
-      line.drain();
-      stale = false;
-    }
-    if(auto const sent = line.send(std::string{command} + "\r"); !sent.has_value()) {
-      return std::unexpected(sent.error());
-    }
-    auto reply = line.until(prompt, timeout, progress);
-    if(!reply.has_value()) {
-      stale = true;
-      return reply;
-    }
-    reply->resize(reply->size() - prompt.size());
-    auto const echo = reply->find('\n');
-    return echo == std::string::npos ? std::string{} : reply->substr(echo + 1);
-  }
-
-  /** An empty slot loads the defaults of the firmware, and is then not the one held. */
-  Result<void> recall(std::string const &slot, Progress &progress) {
-    auto const reply = ask("recall " + slot, progress);
-    if(!reply.has_value()) {
-      return std::unexpected(reply.error());
-    }
-    if(auto const held = read_window(progress); !held.has_value()) {
-      return held;
-    }
-    for(auto &[id, value] : values) {
-      if(id == slot_id) {
-        value = lines_of(*reply).empty() ? Value{slot} : Value{};
-      } else if(auto const read = refresh(id, progress); !read.has_value()) {
-        return read;
-      }
-    }
-    return {};
-  }
-
-  Result<void> read_window(Progress &progress) {
-    auto const reply = ask("sweep", progress);
-    if(!reply.has_value()) {
-      return std::unexpected(reply.error());
-    }
-    auto const lines = lines_of(*reply);
-    auto const fields = lines.empty() ? std::vector<double>{} : numbers_of(lines.front());
-    if(fields.size() != 3) {
-      return failure(Code::device_error, "'sweep' answered '" + *reply + "'");
-    }
-    own_sweep = lines.front();
-    constexpr double fewest_points = 2;
-    Window window;
-    window.start_hz = std::clamp(fields[0], frequencies.min, frequencies.max);
-    window.stop_hz = std::clamp(fields[1], window.start_hz, frequencies.max);
-    window.points = static_cast<std::int64_t>(std::clamp(fields[2], fewest_points, static_cast<double>(max_points)));
-    loaded = window;
-    return {};
-  }
-
-  [[nodiscard]] double bandwidth_hz() const {
-    auto const *const held = find_value(values, "if_bandwidth");
-    return held == nullptr ? 0 : as_number(*held).value_or(0);
-  }
-
-  [[nodiscard]] std::int64_t chunk_points() const {
-    double const bandwidth = bandwidth_hz();
-    return bandwidth > 0 ? std::clamp(static_cast<std::int64_t>(bandwidth * chunk_s), min_chunk, max_chunk) : unknown_chunk;
-  }
-
-  [[nodiscard]] milliseconds scan_timeout(std::int64_t points) const {
-    double const bandwidth = bandwidth_hz() > 0 ? bandwidth_hz() : 10; // the slowest any firmware has
-    double const expected_s = static_cast<double>(points) * ((2 / bandwidth) + point_overhead_s);
-    return reply_timeout + std::chrono::duration_cast<milliseconds>(std::chrono::duration<double>(2 * expected_s));
-  }
-
-  static Parameter parameter_for(Id const &id, std::string_view reply, Value const &value) {
-    if(id == "if_bandwidth") {
-      double const highest = highest_bandwidth(reply, as_number(value).value_or(1));
-      Parameter bandwidth = param(id, "IF bandwidth", Type::real, "Hz", "vna.if_bandwidth", true);
-      bandwidth.ranges = {Range{.min = std::floor(highest / bandwidth_steps), .max = highest, .step = 0}};
-      bandwidth.log_scale = true;
-      bandwidth.default_value = Value{1e3};
-      bandwidth.group = "bandwidth";
-      return bandwidth;
-    }
-    if(id == "generator.drive") {
-      Parameter drive = described(param(id, "Drive", Type::choice, "", "", true), "The drive current of the clock generator behind both ports.");
-      drive.choices = {Choice{.id = "auto", .label = "Auto", .tag_value = ""}, Choice{.id = "2ma", .label = "2 mA", .tag_value = ""},
-                       Choice{.id = "4ma", .label = "4 mA", .tag_value = ""}, Choice{.id = "6ma", .label = "6 mA", .tag_value = ""},
-                       Choice{.id = "8ma", .label = "8 mA", .tag_value = ""}};
-      drive.default_value = Value{std::string{"auto"}};
-      drive.group = "generator";
-      return drive;
-    }
-    if(id == "calibration.apply") {
-      Parameter apply = described(param(id, "Device calibration", Type::boolean, "", "", true), "Corrects with the calibration held by the device.");
-      apply.group = "calibration";
-      return apply;
-    }
-    if(id == "s11.delay") {
-      Parameter delay = param(id, "S11 delay", Type::real, "s", "", true);
-      delay.group = "calibration";
-      delay.default_value = Value{0.0};
-      return delay;
-    }
-    if(id == "s21.offset") {
-      Parameter offset = param(id, "S21 offset", Type::real, "dB", "", true);
-      offset.group = "calibration";
-      offset.default_value = Value{0.0};
-      return offset;
-    }
-    Parameter battery = read_only(param(id, "Battery", Type::real, "V"), "The battery voltage.");
-    battery.group = "status";
-    return battery;
-  }
-
-  bool stale = false; // a reply may still be on its way
-  bool scanned = false;
-  std::string own_sweep; // the device's sweep as it said it
+  void report(double /*fraction*/, std::string_view /*note*/) override {}
+  void busy_until(std::chrono::steady_clock::time_point /*expected_end*/, std::string_view /*note*/) override {}
+  void not_busy() override {}
+  [[nodiscard]] StopReason stop_requested() const override { return StopReason::none; }
 };
 
 } // namespace
 
-std::unique_ptr<Instrument> make_shell(Line line, NanoVnaOptions const &options) { return std::make_unique<Shell>(std::move(line), options); }
+Shell::Shell(std::unique_ptr<transport::Stream> stream, NanoVnaOptions const &options)
+    : line{std::move(stream)}, frequencies{.min = min_frequency_hz, .max = options.max_frequency_hz.value_or(max_frequency_hz), .step = 1} {}
 
+Shell::~Shell() {
+  if(scanned) {
+    Quiet const quiet;
+    auto const send = [&](std::string const &command) {
+      if(line.send(command + "\r").has_value()) {
+        std::ignore = line.until(prompt, restore_timeout, quiet);
+      }
+    };
+    send("sweep " + own_sweep);
+    send("resume");
+  }
+}
+
+Result<Identity> Shell::open(Progress &progress) {
+  line.drain(progress);
+  if(auto const synced = ask("", progress); !synced.has_value()) {
+    return std::unexpected(synced.error());
+  }
+  auto const version = ask("version", progress);
+  if(!version.has_value()) {
+    return std::unexpected(version.error());
+  }
+  auto const lines = lines_of(*version);
+  if(lines.empty() || lines.front().contains('?')) {
+    return failure(Code::unsupported, "'version' answered '" + *version + "'");
+  }
+  auto const window = read_window(progress);
+  if(!window.has_value()) {
+    return std::unexpected(window.error());
+  }
+  for(Setting const &setting : setting_table()) {
+    auto const reply = ask(setting.command, progress);
+    if(!reply.has_value()) {
+      return std::unexpected(reply.error());
+    }
+    if(Value const value = setting.parse(*reply); !std::holds_alternative<std::monostate>(value)) {
+      held.emplace_back(setting.id, value);
+      settings.push_back(setting.describe(setting.id, *reply, value));
+    }
+  }
+  Parameter slot =
+      described(param(slot_id, "Stored setup", Type::choice, "", "", true), "Loads the window and the calibration of a slot of the device.");
+  for(int number = 0; number < slot_count; ++number) {
+    slot.choices.push_back(Choice{.id = std::to_string(number), .label = "Slot " + std::to_string(number), .tag_value = ""});
+  }
+  slot.group = "calibration";
+  settings.push_back(slot);
+  held.emplace_back(slot_id, Value{}); // the device does not tell which one it holds
+  return Identity{.firmware = lines.front(), .frequencies = frequencies, .max_points = max_sweep_points, .window = *window};
+}
+
+Result<void> Shell::refresh(Id const &id, Progress &progress) {
+  auto const setting = std::ranges::find(setting_table(), id, &Setting::id);
+  auto const entry = std::ranges::find(held, id, &std::pair<Id, Value>::first);
+  if(setting == setting_table().end() || entry == held.end()) {
+    return {};
+  }
+  auto const reply = ask(setting->command, progress);
+  if(!reply.has_value()) {
+    return std::unexpected(reply.error());
+  }
+  Value const value = setting->parse(*reply);
+  if(std::holds_alternative<std::monostate>(value)) {
+    return failure(Code::device_error, "'" + std::string{setting->command} + "' answered '" + *reply + "'", id);
+  }
+  entry->second = value;
+  return {};
+}
+
+Result<void> Shell::set(Id const &id, Value const &value, std::optional<Window> &brought, Progress &progress) {
+  if(id == slot_id) {
+    return recall(std::get<std::string>(value), brought, progress);
+  }
+  auto const setting = std::ranges::find(setting_table(), id, &Setting::id);
+  RFBENCH_ASSERT(setting != setting_table().end() && setting->format != nullptr);
+  if(auto const sent = ask(setting->format(value), progress); !sent.has_value()) {
+    return std::unexpected(sent.error());
+  }
+  return refresh(id, progress);
+}
+
+Result<void> Shell::advance(Sweep &sweep, Progress &progress) {
+  auto const done = static_cast<std::int64_t>(sweep.s11.size());
+  std::int64_t const points = sweep.window.points;
+  RFBENCH_ASSERT(done < points && points >= 2);
+  // Equal parts, so that none is a single point, which the firmware cannot scan.
+  std::int64_t const size = chunk_points();
+  std::int64_t const parts = (points + size - 1) / size;
+  std::int64_t end = done;
+  for(std::int64_t part = 1; end <= done; ++part) {
+    end = points * part / parts;
+  }
+  RFBENCH_ASSERT(end - done >= 2 && end <= points);
+  auto const frequency = [&](std::int64_t index) {
+    return std::round(std::lerp(sweep.window.start_hz, sweep.window.stop_hz, static_cast<double>(index) / static_cast<double>(points - 1)));
+  };
+  scanned = true;
+  // The mask 6 asks for S11 and S21.
+  auto const reply = ask(std::format("scan {:.0f} {:.0f} {} 6", frequency(done), frequency(end - 1), end - done), progress, scan_timeout(end - done));
+  if(!reply.has_value()) {
+    return std::unexpected(reply.error());
+  }
+  auto const lines = lines_of(*reply);
+  if(std::cmp_not_equal(lines.size(), end - done)) {
+    return failure(Code::device_error, "a scan answered '" + (lines.empty() ? std::string{} : lines.front()) + "'");
+  }
+  for(std::string const &entry : lines) {
+    auto const parts_of_point = numbers_of(entry);
+    if(parts_of_point.size() != 4) {
+      return failure(Code::device_error, "a scan answered '" + entry + "'");
+    }
+    sweep.s11.emplace_back(static_cast<float>(parts_of_point[0]), static_cast<float>(parts_of_point[1]));
+    sweep.s21.emplace_back(static_cast<float>(parts_of_point[2]), static_cast<float>(parts_of_point[3]));
+  }
+  return {};
+}
+bool Shell::corrected() const {
+  auto const *const applied = find_value(held, "calibration.apply");
+  return applied != nullptr && std::get<bool>(*applied);
+}
+Result<std::string> Shell::ask(std::string_view command, Progress const &progress, milliseconds timeout) {
+  if(stale) {
+    line.drain(progress);
+    stale = false;
+  }
+  if(auto const sent = line.send(std::string{command} + "\r"); !sent.has_value()) {
+    return std::unexpected(sent.error());
+  }
+  auto reply = line.until(prompt, timeout, progress);
+  if(!reply.has_value()) {
+    stale = true;
+    return reply;
+  }
+  reply->resize(reply->size() - prompt.size());
+  auto const echo = reply->find('\n');
+  return echo == std::string::npos ? std::string{} : reply->substr(echo + 1);
+}
+Result<void> Shell::recall(std::string const &slot, std::optional<Window> &brought, Progress &progress) {
+  auto const reply = ask("recall " + slot, progress);
+  if(!reply.has_value()) {
+    return std::unexpected(reply.error());
+  }
+  auto const window = read_window(progress);
+  if(!window.has_value()) {
+    return std::unexpected(window.error());
+  }
+  brought = *window;
+  for(auto &[id, value] : held) {
+    if(id == slot_id) {
+      value = lines_of(*reply).empty() ? Value{slot} : Value{};
+    } else if(auto const read = refresh(id, progress); !read.has_value()) {
+      return read;
+    }
+  }
+  return {};
+}
+
+Result<Window> Shell::read_window(Progress &progress) {
+  auto const reply = ask("sweep", progress);
+  if(!reply.has_value()) {
+    return std::unexpected(reply.error());
+  }
+  auto const lines = lines_of(*reply);
+  auto const fields = lines.empty() ? std::vector<double>{} : numbers_of(lines.front());
+  if(fields.size() != 3) {
+    return failure(Code::device_error, "'sweep' answered '" + *reply + "'");
+  }
+  own_sweep = lines.front();
+  constexpr double fewest_points = 2;
+  Window window;
+  window.start_hz = std::clamp(fields[0], frequencies.min, frequencies.max);
+  window.stop_hz = std::clamp(fields[1], window.start_hz, frequencies.max);
+  window.points = static_cast<std::int64_t>(std::clamp(fields[2], fewest_points, static_cast<double>(max_sweep_points)));
+  return window;
+}
+double Shell::bandwidth_hz() const {
+  auto const *const value = find_value(held, "if_bandwidth");
+  return value == nullptr ? 0 : as_number(*value).value_or(0);
+}
+std::int64_t Shell::chunk_points() const {
+  double const bandwidth = bandwidth_hz();
+  return bandwidth > 0 ? std::clamp(static_cast<std::int64_t>(bandwidth * chunk_s), min_chunk, max_chunk) : unknown_chunk;
+}
+milliseconds Shell::scan_timeout(std::int64_t points) const {
+  double const bandwidth = bandwidth_hz() > 0 ? bandwidth_hz() : 10; // the slowest any firmware has
+  double const expected_s = static_cast<double>(points) * ((2 / bandwidth) + point_overhead_s);
+  return reply_timeout + std::chrono::duration_cast<milliseconds>(std::chrono::duration<double>(2 * expected_s));
+}
 } // namespace rfbench::plugins::nanovna

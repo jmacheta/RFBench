@@ -20,7 +20,7 @@
 #include "rfbench/device/device.hpp"
 #include "rfbench/device/segments.hpp"
 #include "rfbench/plugins/librevna/librevna_device.hpp"
-#include "rfbench/plugins/librevna/librevna_protocol.hpp"
+#include "librevna_protocol.hpp"
 #include "rfbench/transport/contract.hpp"
 
 namespace rfbench::plugins::librevna {
@@ -33,7 +33,6 @@ using WallTime = std::chrono::system_clock::time_point;
 
 [[nodiscard]] inline SteadyTime steady_now() { return std::chrono::steady_clock::now(); }
 
-constexpr std::chrono::milliseconds slice{10};               // the longest sleep without a stop check
 constexpr std::chrono::milliseconds link_slice{20};          // the longest a single read of the link waits
 constexpr std::chrono::milliseconds progress_interval{100};  // between two progress reports of a cycle
 constexpr std::chrono::milliseconds read_pass_limit{50};     // the read pass of an acquire with nothing to do
@@ -182,23 +181,6 @@ void hold_value(Setting const &setting, ModeSettings &held, device::Value const 
 
 [[nodiscard]] std::vector<std::string> channels_of(Mode mode, ModeSettings const &held);
 
-// window.cpp
-struct WindowPlan {
-  std::vector<std::size_t> indices; // the entries, in request order
-  double start_hz = 0;
-  double stop_hz = 0;
-  bool collapsed = false; // an entry inverted the window and no later edge entry restored it
-  bool rejected = false;  // a negative span leaves no edge to keep
-};
-
-struct HzRange {
-  double low_hz;
-  double high_hz;
-};
-[[nodiscard]] WindowPlan plan_window(device::Values const &changes, std::vector<bool> const &valid, HzRange held, HzRange allowed)
-    RFBENCH_PRE((valid.empty() || valid.size() == changes.size()) && held.low_hz <= held.high_hz && allowed.low_hz <= allowed.high_hz)
-        RFBENCH_POST(plan : plan.start_hz <= plan.stop_hz);
-
 inline device::Error stopped() { return device::Error{.code = device::Code::cancelled, .message = "librevna: stopped", .id = ""}; }
 inline device::Error device_error(std::string message, device::Id id = {}) {
   return device::Error{.code = device::Code::device_error, .message = "librevna: " + std::move(message), .id = std::move(id)};
@@ -249,14 +231,15 @@ private:
   };
 
   // Every send passes the never-send guard.
-  [[nodiscard]] device::Result<void> command(Packet const &packet, device::Sink *sink = nullptr);
-  [[nodiscard]] device::Result<Packet> request(PacketType type, PacketType data_type, device::Sink *sink = nullptr);
+  [[nodiscard]] device::Result<void> command(Packet const &packet);
+  [[nodiscard]] device::Result<Packet> request(PacketType type, PacketType data_type);
   // Nothing when the deadline passes; every other packet is handled on the way.
-  [[nodiscard]] device::Result<std::optional<Packet>> wait_for(SteadyTime deadline, std::initializer_list<PacketType> wanted, device::Sink *sink);
-  void handle_packet(Packet const &packet, device::Sink *sink);
+  [[nodiscard]] device::Result<std::optional<Packet>> wait_for(SteadyTime deadline, std::initializer_list<PacketType> wanted);
+  void handle_packet(Packet const &packet);
   [[nodiscard]] bool stop_requested() const;
   // Does not ask the caller's stop: the device goes idle although the call that asked to stop is ending.
-  [[nodiscard]] device::Result<void> set_idle();
+  [[nodiscard]] device::Result<void> set_idle(); // once confirmed: no cycle, not sweeping
+  [[nodiscard]] device::Result<void> send_idle();
   static void accumulate_datapoint(VnaDatapoint const &point, Cycle &cycle);
   static void accumulate_result(SpectrumAnalyzerPoint const &point, Cycle &cycle);
 
@@ -273,11 +256,13 @@ private:
   [[nodiscard]] Packet sweep_packet(std::size_t segment) const;
   [[nodiscard]] Packet generator_packet() const;
   [[nodiscard]] Packet reference_packet() const;
-  void apply_status(DeviceStatus const &status, device::Sink *sink);
+  void apply_status(DeviceStatus const &status);
   [[nodiscard]] std::uint16_t stages_word() const;
 
   // The first point packet names the count; an empty table answers nothing and the deadline ends the collection.
-  [[nodiscard]] device::Result<std::vector<CalPoint>> read_cal_points(PacketType request_type, PacketType point_type, device::Sink *sink);
+  [[nodiscard]] device::Result<std::vector<CalPoint>> read_cal_points(PacketType request_type, PacketType point_type);
+
+  [[nodiscard]] device::Result<void> fetch_table(std::optional<device::Table> &slot, PacketType request_type, PacketType point_type);
 
   // schema.cpp
   [[nodiscard]] device::Schema build_schema(Mode target) const;
@@ -287,28 +272,29 @@ private:
   [[nodiscard]] static bool known_in_any_mode(device::Id const &id);
 
   // read_write.cpp
+  struct Entry; // of a write
   struct WriteState;
   device::Result<void> drop_pending();
   // The write's report or the next acquire announces it.
   void rebuild_schema();
   device::Result<void> apply_mode(WriteState &state);
-  device::Result<void> apply_sparameters(WriteState &state);
-  device::Result<void> apply_window(WriteState &state);
+  void apply_window(WriteState &state);
   device::Result<void> apply_entries(WriteState &state);
   // A Nack refuses the entries.
-  device::Result<void> send_setting_packet(Packet const &packet, WriteState &state, std::span<std::size_t const> indices);
-  void conclude(WriteState &state);
-  [[nodiscard]] bool validate_entries(WriteState &state);
-  [[nodiscard]] device::WriteReport report_of(WriteState &state);
+  device::Result<void> send_setting_packet(Packet const &packet, WriteState &state, std::span<Entry *const> entries);
+  [[nodiscard]] std::vector<device::WriteResult> conclude(WriteState const &state) const;
+  void validate_entries(WriteState &state);
   [[nodiscard]] static std::optional<std::string> reject_reason(device::Id const &id, device::Value const &value, Mode target,
                                                                 device::Schema const &target_schema);
+  device::Result<void> write_entries(WriteState &state);
+  void count_settings(WriteState const &state);
 
   // acquire.cpp
   [[nodiscard]] bool acquisition_limit_reached() const; // the continuous run delivered its frames
   // False when acquire returns at once: no arm, or the limit is reached.
   device::Result<bool> begin_cycle(device::Sink &sink);
-  // Only when it differs from what the owner was last told.
-  void announce_sweeping(device::Sink &sink);
+  // The flags that differ from what the owner was last told.
+  void announce(device::Sink &sink);
   device::Result<void> start_cycle(device::Sink &sink);
   // True while a segment is still to come, which it starts.
   device::Result<bool> next_segment(device::Sink &sink);
@@ -333,12 +319,16 @@ private:
   device::Schema current_schema;
   bool continuous = true;
   bool armed = false;
-  bool sweeping = false;           // true from a settings packet until SetIdle
-  bool told_sweeping = false;      // `sweeping` as the owner last got it, by a write's report or a changed event
-  bool schema_unannounced = false; // a failed write left a schema no write report carried
-  bool pll_unlocked = false;
-  bool level_error = false;
-  bool adc_overload = false;
+  // The read-only flags, as held and as the owner last got them, by a write's report or a changed event.
+  struct Flags {
+    bool sweeping = false; // from a settings packet until a confirmed SetIdle
+    bool pll_unlocked = false;
+    bool level_error = false;
+    bool adc_overload = false;
+  };
+  Flags flags;
+  Flags told;
+  bool schema_unannounced = false;                   // a failed write left a schema no write report carried
   double temp_source_c = 0;                          // temperature.source, from every DeviceStatus packet
   double temp_lo_c = 0;                              // temperature.lo
   double temp_cpu_c = 0;                             // temperature.cpu

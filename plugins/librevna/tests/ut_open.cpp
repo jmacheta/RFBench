@@ -74,6 +74,14 @@ TEST(LibreVna, ALibreVnaRefusesADeviceWithAnotherProtocolVersion) {
   EXPECT_TRUE(session.device == nullptr);
 }
 
+TEST(LibreVna, AnOlderProtocolWithAShorterDeviceInfoIsNamedToo) {
+  Session session;
+  session.fake->protocol_version = 12;
+  session.fake->info_bytes = 40;
+  EXPECT_FALSE(session.open());
+  EXPECT_EQ(session.error.code, Code::unsupported) << session.error.message;
+}
+
 TEST(LibreVna, ALibreVnaOpenRefusesAnotherHardware) {
   Session hardware;
   hardware.fake->hardware_version = 2;

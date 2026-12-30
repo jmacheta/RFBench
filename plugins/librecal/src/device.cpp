@@ -22,11 +22,11 @@ using namespace rfbench::device;
 namespace {
 
 constexpr auto reply_timeout = std::chrono::milliseconds(2000); // per reply line
-constexpr auto slice = std::chrono::milliseconds(50);           // the longest wait without a stop check
 constexpr auto drain_gap = std::chrono::milliseconds(300);      // a stale reply has ended after this silence
-constexpr std::size_t max_ports = 4;                            // the port numbers of a through name are one digit
-constexpr std::size_t max_file_size = 4U << 20U;                // bounds a reply that never ends
-constexpr std::array<int, 3> oldest_firmware{0, 2, 1};          // the first with the whole-file read
+constexpr auto longest_drain = std::chrono::milliseconds(10000);
+constexpr std::size_t max_ports = 4;                   // the port numbers of a through name are one digit
+constexpr std::size_t max_file_size = 4U << 20U;       // bounds a reply that never ends
+constexpr std::array<int, 3> oldest_firmware{0, 2, 1}; // the first with the whole-file read
 
 constexpr std::string_view all_ports = "ports.standard";
 
@@ -95,32 +95,19 @@ std::string file_of(std::string_view id) {
 } // namespace
 
 Result<std::string> LibreCalDevice::line(Progress &progress) {
-  auto const deadline = std::chrono::steady_clock::now() + reply_timeout;
-  for(;;) {
-    if(auto const stop = progress.stop_requested(); stop == StopReason::close || stop == StopReason::cancel) {
-      stale = true;
-      return std::unexpected(Error{.code = Code::cancelled, .message = "librecal: the call was ended before the reply", .id = ""});
-    }
-    if(std::chrono::steady_clock::now() >= deadline) {
-      stale = true;
-      return std::unexpected(Error{.code = Code::timeout, .message = "librecal: no reply within 2 s", .id = ""});
-    }
-    auto got = stream->read_until(line_end, slice);
-    if(got.has_value()) {
-      got->resize(got->size() - line_end.size());
-      return std::move(*got);
-    }
-    if(got.error().status != transport::Status::timeout) {
-      return std::unexpected(to_device_error(got.error()));
-    }
+  auto got = read_reply(*stream, line_end, reply_timeout, progress);
+  if(!got.has_value()) {
+    stale = true;
+    got.error().message = "librecal: " + got.error().message;
+    return got;
   }
+  got->resize(got->size() - line_end.size());
+  return got;
 }
 
 Result<std::string> LibreCalDevice::ask(std::string_view command, Progress &progress) {
   if(stale) {
-    while(stream->read_until(line_end, drain_gap).has_value()) {
-    }
-    stream->discard_input();
+    drain(*stream, line_end, drain_gap, longest_drain, progress);
     stale = false;
   }
   if(auto const written = stream->write(std::string{command} + std::string{line_end}); !written.has_value()) {
@@ -255,7 +242,8 @@ Result<void> LibreCalDevice::open(Host &host, Progress &progress) {
   auto const parts = split(fields[3], '.');
   for(auto const &[index, part] : enumerate(parts)) {
     if(index < 3) {
-      version.at(static_cast<std::size_t>(index)) = number<int>(part).value_or(0);
+      // Leading digits: "1-rc1" is 1.
+      std::from_chars(part.data(), part.data() + part.size(), version.at(static_cast<std::size_t>(index)));
     }
   }
   if(version < oldest_firmware) {
@@ -386,7 +374,7 @@ Result<WriteReport> LibreCalDevice::write(Values const &changes, Progress &progr
   for(auto const index : sent) {
     auto &result = report.results.at(index);
     Value const now = value_of(result.id);
-    auto const &requested = std::ranges::find(changes, result.id, &std::pair<Id, Value>::first)->second;
+    auto const &requested = changes.at(index).second; // the results stand in the order of the changes
     result.value = now;
     if(result.outcome == Outcome::applied && !same_value(now, requested)) {
       result.outcome = Outcome::coerced;
@@ -401,34 +389,38 @@ Result<Values> LibreCalDevice::run(Id const &action, Values const & /*arguments*
 
 // The front buttons switch standards and the temperature moves. There are no frames.
 Result<void> LibreCalDevice::acquire(Sink &sink) {
-  Values changed;
-  Value const all_before = value_of(Id{all_ports});
+  std::vector<Id> polled;
   for(Parameter const &entry : current_schema.parameters) {
+    if(entry.type != Type::table && entry.id != "coefficients.set" && entry.id != all_ports) {
+      polled.push_back(entry.id);
+    }
+  }
+  auto const held = [&] {
+    Values values;
+    for(Id const &id : polled) {
+      values.emplace_back(id, value_of(id));
+    }
+    values.emplace_back(all_ports, value_of(Id{all_ports}));
+    return values;
+  };
+  Values const before = held();
+  Result<void> ended;
+  for(Id const &id : polled) {
     if(sink.stop_requested() != StopReason::none) {
       break;
     }
-    if(entry.type == Type::table || entry.id == "coefficients.set" || entry.id == all_ports) {
-      continue;
-    }
-    Value const before = value_of(entry.id);
-    if(auto const ok = refresh(entry.id, sink); !ok.has_value()) {
-      if(ok.error().code == Code::cancelled) {
-        break;
+    if(auto const ok = refresh(id, sink); !ok.has_value()) {
+      if(ok.error().code != Code::cancelled) {
+        ended = ok;
       }
-      return std::unexpected(ok.error());
-    }
-    Value const now = value_of(entry.id);
-    if(!same_value(before, now)) {
-      changed.emplace_back(entry.id, now);
+      break;
     }
   }
-  if(Value const now = value_of(Id{all_ports}); !same_value(all_before, now)) {
-    changed.emplace_back(Id{all_ports}, now);
-  }
-  if(!changed.empty()) {
+  // What was read before a failure is told: the next poll compares with it.
+  if(Values changed = changed_since(before, held()); !changed.empty()) {
     sink.changed(std::move(changed), 1);
   }
-  return {};
+  return ended;
 }
 
 } // namespace rfbench::plugins::librecal

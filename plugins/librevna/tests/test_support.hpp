@@ -15,6 +15,7 @@
 
 #include "fake_device.hpp"
 #include "rfbench/device/device.hpp"
+#include "rfbench/device/helpers.hpp"
 #include "rfbench/plugins/librevna/librevna_device.hpp"
 
 namespace rfbench::librevna_test {
@@ -129,11 +130,6 @@ private:
     return true;
   }
 };
-
-inline Value const *find_value(Values const &values, std::string_view id) {
-  auto const found = std::ranges::find(values, id, &Values::value_type::first);
-  return found == values.end() ? nullptr : &found->second;
-}
 
 inline std::vector<Packet> sent_of_type(Session const &session, PacketType type) {
   std::vector<Packet> found;
