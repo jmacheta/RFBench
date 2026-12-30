@@ -165,19 +165,19 @@
     }
   }
 
-  /** The capture phase comes before the rail's own Escape. */
+  // Bubble phase: whatever is in front has had the key.
   function onKeydown(event: KeyboardEvent): void {
-    if (event.key === "Escape" && cardEl?.querySelector("dialog.calibration[open]")) {
-      event.stopImmediatePropagation();
-    } else if (event.key === "Escape" && !collapsed && session.openKeys.length > 0) {
+    if (event.key !== "Escape" || event.defaultPrevented || document.querySelector("dialog[open], :popover-open") !== null) {
+      return;
+    }
+    if (!collapsed && session.openKeys.length > 0) {
       session.closeLastKey();
-      event.stopImmediatePropagation();
+      event.preventDefault();
     }
   }
 </script>
 
-<!-- `capture` without an underscore: `_capture` registers an event that never fires. -->
-<svelte:window onkeydowncapture={onKeydown} />
+<svelte:window onkeydown={onKeydown} />
 
 {#snippet run()}
   {#if session.runParameter !== null}
