@@ -215,9 +215,6 @@ export class DeviceSession {
   manual = $state<ManualSession | null>(null);
   manualEnded = $state<string | null>(null);
   manualStep = $state<{ operation: string | null; step: string; done: DoneEvent | null } | null>(null);
-  // Only while a `device.run` waits is an unknown operation's done event this device's.
-  private starting = 0;
-
   // Assigned in the constructor, after the ids they read.
   readonly deviceName: string;
   readonly runParameter = $derived(runParameterOf(this.schema));
@@ -253,10 +250,7 @@ export class DeviceSession {
   private readonly reviveListeners: (() => void)[] = [];
   private readonly presetListeners: (() => void)[] = [];
   private readonly autosetListeners: ((found: FoundSignal | null) => void)[] = [];
-  // The done event is queued before the `device.run` answer; an id seen done must not register afterwards.
   private readonly shownComputed = new Map<string, number>(); // computed stream id → tiles showing it
-  private readonly finished = new Set<string>();
-  private readonly early = new Map<string, DoneEvent>();
   private readonly lastFrames = new Map<string, DecodedFrame>();
   private readonly frameListeners = new Map<string, Set<(frame: DecodedFrame) => void>>();
   private viewers = 0; // the tiles drawing this device; without one it sends values only
@@ -631,18 +625,11 @@ export class DeviceSession {
   }
 
   private onDone(event: DoneEvent): void {
-    this.finished.add(event.operation);
     const held = this.running[event.operation];
-    const text = doneText(event, held?.results);
     if (held === undefined) {
-      if (this.starting === 0) {
-        return; // another device's operation: every session hears every done event
-      }
-      // The done event outran the answer of an instant operation: the run names it once it has the answer.
-      this.early.set(event.operation, event);
-      this.operationStatus = { label: event.operation, text, error: event.error !== undefined };
-      return;
+      return; // another device's operation: every session hears every done event
     }
+    const text = doneText(event, held.results);
     delete this.running[event.operation];
     saveFiles(event, held.results);
     if (this.levelRun?.operation === event.operation) {
@@ -693,22 +680,11 @@ export class DeviceSession {
   }
 
   async runAction(action: ActionModel, arguments_: Record<string, JsonValue> = {}): Promise<void> {
-    this.starting += 1;
     try {
       const result = await this.client.request<RunResult>("device.run", { device: this.deviceId, action: action.id, arguments: arguments_ });
-      if (this.finished.has(result.operation)) {
-        const done = this.early.get(result.operation);
-        if (done !== undefined) {
-          saveFiles(done, action.results);
-          this.operationStatus = { label: action.label, text: doneText(done, action.results), error: done.error !== undefined };
-        }
-        return;
-      }
       this.running[result.operation] = { label: action.label, fraction: null, note: "", cancellable: action.cancellable, results: action.results };
     } catch (reason) {
       this.operationStatus = { label: action.label, text: errorMessage(reason), error: true };
-    } finally {
-      this.starting -= 1;
     }
   }
 
