@@ -60,28 +60,12 @@ if (RFBENCH_TESTS)
   add_dependencies(rfbench_ut_rsa_hosted rfbench_plugin_rsafake rfb-plugin-host)
   gtest_discover_tests(rfbench_ut_rsa_hosted)
 
-  add_executable(rfbench_hw_rsa tests/hw_rsa.cpp)
+  add_executable(rfbench_hw_rsa tests/hw_rsa.cpp tests/hw_rsa_rf.cpp)
   target_link_libraries(rfbench_hw_rsa PRIVATE rfbench_rsa rfbench_test_support GTest::gtest_main)
-  # gtest splits a filter at the first "-": what follows is the negative list
-  gtest_discover_tests(
-    rfbench_hw_rsa
-    TEST_FILTER
-    "-RsaHardware.ARsaRunsInARunnerForSixtySeconds:RsaHardware.ARsaSpectrumWithTheGeneratorOffShowsTheNoiseFloor:RsaHardware.ARsaSeesTheTrackingResponseAndItFollowsTheGeneratorLevel:RsaHardware.ARsaTeardownLeavesTheDeviceClosedAndReadsTheStateBack:RsaHardware.ARsaVideoTriggerHoldsTheSweepUntilTheLevelIsReached:RsaHardware.ARsaUnitsTracesAndVbwMatchTheDevice:RsaHardware.ARsaMeasuresTheFrameRate:RsaHardware.ARsaOverrangeShowsInTheStatus:RsaHardware.ARsaIfPowerTriggerGatesTheSweepByItsLevelAndSetsTheTriggerEvent:RsaHardware.ARsaZeroSpanOfTheTrackingToneIsAFlatLineAtItsLevel:RsaHardware.ARsaIqStreamOfTheTrackingToneIsItsLevelAtDc:RsaHardware.ARsaIqStreamSustainsEveryRateWithoutADroppedBlock:RsaHardware.ARsaDpxOfTheTrackingToneIsAtItsLevelAtTheCenter"
-    PROPERTIES LABELS hardware
-    TIMEOUT 120
-  )
+  gtest_discover_tests(rfbench_hw_rsa TEST_FILTER "RsaHardware.*" PROPERTIES LABELS hardware TIMEOUT 120)
   # the semicolon must reach the generated file escaped, or the list flattens and swallows TIMEOUT
-  gtest_discover_tests(rfbench_hw_rsa TEST_FILTER "RsaHardware.ARsaRunsInARunnerForSixtySeconds" PROPERTIES LABELS "hardware_rf\;hw_long" TIMEOUT 120)
-  gtest_discover_tests(
-    rfbench_hw_rsa TEST_FILTER "RsaHardware.ARsaMeasuresTheFrameRate:RsaHardware.ARsaIqStreamSustainsEveryRateWithoutADroppedBlock"
-    PROPERTIES LABELS "hardware_rf\;hw_long" TIMEOUT 300
-  )
-  # needs the setup rsa_loopback_<dB>db
-  gtest_discover_tests(
-    rfbench_hw_rsa
-    TEST_FILTER
-    "RsaHardware.ARsaSpectrumWithTheGeneratorOffShowsTheNoiseFloor:RsaHardware.ARsaSeesTheTrackingResponseAndItFollowsTheGeneratorLevel:RsaHardware.ARsaTeardownLeavesTheDeviceClosedAndReadsTheStateBack:RsaHardware.ARsaVideoTriggerHoldsTheSweepUntilTheLevelIsReached:RsaHardware.ARsaUnitsTracesAndVbwMatchTheDevice:RsaHardware.ARsaOverrangeShowsInTheStatus:RsaHardware.ARsaIfPowerTriggerGatesTheSweepByItsLevelAndSetsTheTriggerEvent:RsaHardware.ARsaZeroSpanOfTheTrackingToneIsAFlatLineAtItsLevel:RsaHardware.ARsaIqStreamOfTheTrackingToneIsItsLevelAtDc:RsaHardware.ARsaDpxOfTheTrackingToneIsAtItsLevelAtTheCenter"
-    PROPERTIES LABELS hardware_rf
-    TIMEOUT 120
-  )
+  gtest_discover_tests(rfbench_hw_rsa TEST_FILTER "RsaHardwareLong.*" PROPERTIES LABELS "hardware\;hw_long" TIMEOUT 300)
+  # Rf needs the setup rsa_loopback_<dB>db
+  gtest_discover_tests(rfbench_hw_rsa TEST_FILTER "RsaHardwareRf.*" PROPERTIES LABELS hardware_rf TIMEOUT 120)
+  gtest_discover_tests(rfbench_hw_rsa TEST_FILTER "RsaHardwareRfLong.*" PROPERTIES LABELS "hardware_rf\;hw_long" TIMEOUT 300)
 endif ()
