@@ -33,6 +33,8 @@
     frameXUnit,
     limits,
     measurement,
+    results,
+    warnings,
     onDown,
     onMove,
     onKey,
@@ -57,6 +59,8 @@
     frameXUnit: string;
     limits?: LimitCorner[];
     measurement?: MeasurementHeadline | null;
+    results?: { label: string; value: string }[];
+    warnings?: string[];
     onDown: (id: string) => void;
     onMove: (id: string, x: number) => void;
     onKey?: (action: NonNullable<KeyAction>) => void; // unset: a plot without markers of its own
@@ -710,7 +714,7 @@
   {#if zoom !== null}
     <ZoomButtons {session} window={zoom} canSweep={sweeps && frameXUnit === "Hz"} left={zoom.left} low={badgesShown} onReset={resetZoom} />
   {/if}
-  <ReadoutCorner rows={corner} limits={limits} measurement={measurement} onMenu={(event, id) => onMenu(event, null, id, undefined)} />
+  <ReadoutCorner rows={corner} limits={limits} measurement={measurement} {results} {warnings} onMenu={(event, id) => onMenu(event, null, id, undefined)} />
 </div>
 
 <style>

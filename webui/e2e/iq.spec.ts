@@ -122,6 +122,15 @@ test("an FM tone demodulates: deviation and rate read out, the spectrum stands o
   const result = (name: string) => tile(page).locator(`[data-result="${name}"]`);
   await expect(result("FM deviation ½ p-p")).toContainText(/^.*(4.99|5) kHz/);
   await expect(result("Modulation rate")).toContainText("1 kHz");
+  // A marker's readout joins the results in their box, it does not lie over them.
+  await plot(page).click({ button: "right", position: { x: 300, y: 100 } });
+  await page.getByRole("menuitem", { name: "Add marker here" }).click();
+  await expect(tile(page).locator('[data-marker="M1"]')).toBeVisible();
+  await expect(tile(page).getByTestId("readout-corner")).toHaveCount(1);
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.screenshot({ path: `test-results/demod-corner-${scheme}.png` });
+  }
   await expect(plot(page)).toHaveAttribute("data-y-unit", "Hz");
   await expect(plot(page)).toHaveAttribute("data-x-unit", "ms");
   const before = await range(page);
