@@ -312,6 +312,19 @@ describe("tileCsvText on a VNA tile", () => {
     expect(rows[1]).toEqual(["1000000000", "1", "0", "0.25", "0", "0.5", "0.5"]);
   });
 
+  it("quotes a column whose name holds a comma or a quote", () => {
+    const axis = { start: 1e9, stop: 2e9, count: 1, unit: "Hz" };
+    const text = tileCsvText(
+      vnaInput(makeFrame(axis, [complexChannel("s11", [1, 0])]), {
+        view: "vna_smith",
+        channels: ["s11"],
+        traces: [{ id: 1, source: "s11", mode: "clear_write" }],
+        memories: [stored(1, makeFrame(axis, [complexChannel("s11", [0.5, 0.5])]), 1, 'Filter, 20 "dB"')],
+      }),
+    );
+    expect(text.split("\n")).toContain('frequency_Hz,S11_re,S11_im,"Filter, 20 ""dB""_re","Filter, 20 ""dB""_im"');
+  });
+
   it("writes the time domain view against the server's time grid, in s or metres", () => {
     const time = {
       mode: "bandpass",
