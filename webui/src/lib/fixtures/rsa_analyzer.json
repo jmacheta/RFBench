@@ -749,10 +749,9 @@
       "access": "read_write",
       "allowed": [],
       "applies_when": {
-        "id": "trigger.source",
+        "id": "trigger.mode",
         "values": [
-          "external",
-          "video"
+          "normal"
         ]
       },
       "auto_of": "",

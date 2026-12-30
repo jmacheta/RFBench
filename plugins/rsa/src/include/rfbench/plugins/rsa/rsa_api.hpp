@@ -92,7 +92,7 @@ enum SpectrumVerticalUnits : int {
 
 // The trigger enums, the header's names and values (RSA_API.h 1.0.0014, the trigger chapter).
 enum TriggerMode : int { freeRun = 0, triggered = 1 };
-enum TriggerSource : int { TriggerSourceExternal = 0, TriggerSourceIFPowerLevel = 1, TriggerSourceTime = 2 };
+enum TriggerSource : int { TriggerSourceExternal = 0, TriggerSourceIFPowerLevel = 1 };
 enum TriggerTransition : int { TriggerTransitionLH = 1, TriggerTransitionHL = 2, TriggerTransitionEither = 3 };
 
 /** The spectrum settings and, from SPECTRUM_GetSettings, the values the library actually uses. */
@@ -262,11 +262,9 @@ ReturnStatus SPECTRUM_GetTraceInfo(Spectrum_TraceInfo *);
 ReturnStatus IQBLK_GetMaxIQBandwidth(double *);
 ReturnStatus IQBLK_GetMinIQBandwidth(double *);
 ReturnStatus IQBLK_SetIQBandwidth(double);
-ReturnStatus IQBLK_GetIQBandwidth(double *);
 ReturnStatus IQBLK_GetIQSampleRate(double *);
 ReturnStatus IQBLK_GetMaxIQRecordLength(int *);
 ReturnStatus IQBLK_SetIQRecordLength(int);
-ReturnStatus IQBLK_GetIQRecordLength(int *);
 ReturnStatus IQBLK_AcquireIQData();
 ReturnStatus IQBLK_WaitForIQDataReady(int, bool *);
 ReturnStatus IQBLK_GetIQData(float *, int *, int);
@@ -277,7 +275,6 @@ ReturnStatus IQSTREAM_GetMinAcqBandwidth(double *);
 ReturnStatus IQSTREAM_SetAcqBandwidth(double);
 ReturnStatus IQSTREAM_GetAcqParameters(double *, double *);
 ReturnStatus IQSTREAM_SetOutputConfiguration(IQSOUTDEST, IQSOUTDTYPE);
-ReturnStatus IQSTREAM_SetIQDataBufferSize(int);
 ReturnStatus IQSTREAM_GetIQDataBufferSize(int *);
 ReturnStatus IQSTREAM_Start();
 ReturnStatus IQSTREAM_Stop();
@@ -375,11 +372,9 @@ ReturnStatus DPX_SetSogramTraceType(TraceType);
   X(IQBLK_GetMaxIQBandwidth)                                                                                                                         \
   X(IQBLK_GetMinIQBandwidth)                                                                                                                         \
   X(IQBLK_SetIQBandwidth)                                                                                                                            \
-  X(IQBLK_GetIQBandwidth)                                                                                                                            \
   X(IQBLK_GetIQSampleRate)                                                                                                                           \
   X(IQBLK_GetMaxIQRecordLength)                                                                                                                      \
   X(IQBLK_SetIQRecordLength)                                                                                                                         \
-  X(IQBLK_GetIQRecordLength)                                                                                                                         \
   X(IQBLK_AcquireIQData)                                                                                                                             \
   X(IQBLK_WaitForIQDataReady)                                                                                                                        \
   X(IQBLK_GetIQData)                                                                                                                                 \
@@ -390,7 +385,6 @@ ReturnStatus DPX_SetSogramTraceType(TraceType);
   X(IQSTREAM_SetAcqBandwidth)                                                                                                                        \
   X(IQSTREAM_GetAcqParameters)                                                                                                                       \
   X(IQSTREAM_SetOutputConfiguration)                                                                                                                 \
-  X(IQSTREAM_SetIQDataBufferSize)                                                                                                                    \
   X(IQSTREAM_GetIQDataBufferSize)                                                                                                                    \
   X(IQSTREAM_Start)                                                                                                                                  \
   X(IQSTREAM_Stop)                                                                                                                                   \

@@ -670,13 +670,6 @@ struct Calls {
     fake().iq_bandwidth = bandwidth;
     return v::noError;
   }
-  static v::ReturnStatus IQBLK_GetIQBandwidth(double *out) {
-    if(v::ReturnStatus const s = fake().enter("IQBLK_GetIQBandwidth"); s) {
-      return s;
-    }
-    *out = fake().iq_bandwidth;
-    return v::noError;
-  }
   static v::ReturnStatus IQBLK_GetIQSampleRate(double *out) {
     if(v::ReturnStatus const s = fake().enter("IQBLK_GetIQSampleRate"); s) {
       return s;
@@ -696,13 +689,6 @@ struct Calls {
       return s;
     }
     fake().iq_length = length;
-    return v::noError;
-  }
-  static v::ReturnStatus IQBLK_GetIQRecordLength(int *out) {
-    if(v::ReturnStatus const s = fake().enter("IQBLK_GetIQRecordLength"); s) {
-      return s;
-    }
-    *out = fake().iq_length;
     return v::noError;
   }
   static v::ReturnStatus IQBLK_AcquireIQData() {
@@ -799,13 +785,6 @@ struct Calls {
   }
   static v::ReturnStatus IQSTREAM_SetOutputConfiguration(v::IQSOUTDEST dest, v::IQSOUTDTYPE type) {
     return fake().enter("IQSTREAM_SetOutputConfiguration", std::to_string(static_cast<int>(dest)) + "," + std::to_string(static_cast<int>(type)));
-  }
-  static v::ReturnStatus IQSTREAM_SetIQDataBufferSize(int size) {
-    if(v::ReturnStatus const s = fake().enter("IQSTREAM_SetIQDataBufferSize", std::to_string(size)); s) {
-      return s;
-    }
-    fake().stream_block = size;
-    return v::noError;
   }
   static v::ReturnStatus IQSTREAM_GetIQDataBufferSize(int *out) {
     if(v::ReturnStatus const s = fake().enter("IQSTREAM_GetIQDataBufferSize"); s) {
