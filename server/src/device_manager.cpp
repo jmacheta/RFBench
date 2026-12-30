@@ -198,11 +198,11 @@ std::expected<std::shared_ptr<DeviceEntry>, Refusal> DeviceManager::Impl::find_e
   return found->second;
 }
 
-template <auto Handler, DeviceManager::Impl::Need need> void DeviceManager::Impl::on_device(Impl &impl, MethodCall const &call) {
+template <auto Handler, DeviceManager::Impl::Need Required> void DeviceManager::Impl::on_device(Impl &impl, MethodCall const &call) {
   QueuedAnswer answered;
   {
     device::Lock const lock{impl.mutex};
-    auto const found = impl.find_entry(call.device, need);
+    auto const found = impl.find_entry(call.device, Required);
     if(!found.has_value()) {
       answered = queue_reply(call.caller, std::unexpected(found.error()));
     } else if constexpr(requires { (impl.*Handler)(call, *found); }) {

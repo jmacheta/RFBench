@@ -183,6 +183,7 @@ QueuedAnswer DeviceManager::Impl::do_record_start(MethodCall const &call, std::s
   return answered;
 }
 
+// NOLINTNEXTLINE(readability-convert-member-functions-to-static): a handler like the others
 Answer DeviceManager::Impl::do_record_stop(ClientId const & /*client*/, std::shared_ptr<DeviceEntry> const &entry,
                                            nlohmann::json const & /*params*/) {
   if(entry->recording) {

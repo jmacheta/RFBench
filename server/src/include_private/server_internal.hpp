@@ -195,6 +195,7 @@ void offer_to_job(DeviceEntry &entry, std::shared_ptr<device::Frame const> const
 // watch.cpp
 [[nodiscard]] std::map<device::Id, Delivery> default_modes(device::Schema const &schema);
 [[nodiscard]] Parsed<std::map<device::Id, Delivery>> watch_modes(DeviceEntry const &entry, nlohmann::json const &params);
+
 class DeviceManager::Impl {
 public:
   class DeviceEvents;
@@ -275,7 +276,7 @@ public:
       RFBENCH_REQUIRES(mutex);
   // A method of one device: the lock, the entry and the answer around Handler, which takes (call, entry) or
   // (client, entry, params) and returns an Answer, or a QueuedAnswer when it queued that itself.
-  template <auto Handler, Need need = Need::device> static void on_device(Impl &impl, MethodCall const &call);
+  template <auto Handler, Need Required = Need::device> static void on_device(Impl &impl, MethodCall const &call);
   template <auto Handler> static void call(Impl &impl, MethodCall const &request) { (impl.*Handler)(request); }
   template <auto Handler> static void with_lock(Impl &impl, MethodCall const &call);
   // Handler behind the check that the device is of the kind.
@@ -321,7 +322,7 @@ public:
   void push_closed(DeviceEntry const &entry, std::optional<device::Error> const &reason) RFBENCH_REQUIRES(mutex);
   void on_closed(DeviceEntry &entry, std::optional<device::Error> reason);
 
-  QueuedAnswer do_watch(MethodCall const &call, std::shared_ptr<DeviceEntry> const &entry) RFBENCH_REQUIRES(mutex);
+  QueuedAnswer do_watch(MethodCall const &call, std::shared_ptr<DeviceEntry> const &found) RFBENCH_REQUIRES(mutex);
   Answer do_unwatch(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) RFBENCH_REQUIRES(mutex);
   [[nodiscard]] nlohmann::json until_json(std::optional<steady_time> until) const;
   void on_schema(DeviceEntry &entry, device::Schema schema, device::Values values, std::uint64_t sequence);
@@ -354,7 +355,7 @@ public:
   void deliver_computed(DeviceEntry &entry, IqJob const &job, std::shared_ptr<device::Frame const> const &computed) RFBENCH_REQUIRES(mutex);
 
   // record.cpp
-  QueuedAnswer do_record_start(MethodCall const &call, std::shared_ptr<DeviceEntry> const &entry) RFBENCH_REQUIRES(mutex);
+  QueuedAnswer do_record_start(MethodCall const &call, std::shared_ptr<DeviceEntry> const &found) RFBENCH_REQUIRES(mutex);
   Answer do_record_stop(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) RFBENCH_REQUIRES(mutex);
   void do_recordings_list(MethodCall const &call);
   void do_recordings_delete(MethodCall const &call);
@@ -386,11 +387,11 @@ public:
   void do_cancel(MethodCall const &call);
 
   // calibration.cpp; the mutex is also held for label_calibration and calibrate_frame.
-  Answer calibration_save(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, Vna const &vna, nlohmann::json const &params)
+  Answer calibration_save(ClientId const &client, std::shared_ptr<DeviceEntry> const &held, Vna const &vna, nlohmann::json const &params)
       RFBENCH_REQUIRES(mutex);
-  Answer calibration_clear(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, Vna const &vna, nlohmann::json const &params)
+  Answer calibration_clear(ClientId const &client, std::shared_ptr<DeviceEntry> const &held, Vna const &vna, nlohmann::json const &params)
       RFBENCH_REQUIRES(mutex);
-  Answer calibration_load(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, Vna const &vna, nlohmann::json const &params)
+  Answer calibration_load(ClientId const &client, std::shared_ptr<DeviceEntry> const &held, Vna const &vna, nlohmann::json const &params)
       RFBENCH_REQUIRES(mutex);
   Answer calibration_detect(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, Vna const &vna, nlohmann::json const &params)
       RFBENCH_REQUIRES(mutex);
@@ -401,13 +402,13 @@ public:
   std::shared_ptr<Job> new_job(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, JobKind what,
                                std::shared_ptr<DeviceEntry> const &other = nullptr) RFBENCH_REQUIRES(mutex);
   void prune_jobs() RFBENCH_REQUIRES(mutex);
-  Answer manual_start(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, Vna const &vna, nlohmann::json const &params)
+  Answer manual_start(ClientId const &client, std::shared_ptr<DeviceEntry> const &held, Vna const &vna, nlohmann::json const &params)
       RFBENCH_REQUIRES(mutex);
-  Answer manual_measure(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, Vna const &vna, nlohmann::json const &params)
+  Answer manual_measure(ClientId const &client, std::shared_ptr<DeviceEntry> const &held, Vna const &vna, nlohmann::json const &params)
       RFBENCH_REQUIRES(mutex);
-  Answer manual_solve(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, Vna const &vna, nlohmann::json const &params)
+  Answer manual_solve(ClientId const &client, std::shared_ptr<DeviceEntry> const &held, Vna const &vna, nlohmann::json const &params)
       RFBENCH_REQUIRES(mutex);
-  Answer manual_abandon(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, Vna const &vna, nlohmann::json const &params)
+  Answer manual_abandon(ClientId const &client, std::shared_ptr<DeviceEntry> const &held, Vna const &vna, nlohmann::json const &params)
       RFBENCH_REQUIRES(mutex);
   // calibration_manual.cpp
   void publish_manual(DeviceEntry &entry, std::string const &ended = {}) RFBENCH_REQUIRES(mutex);

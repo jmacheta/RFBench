@@ -93,7 +93,6 @@ struct FrameStats {
   }
 };
 
-struct IqJob;
 struct DeviceMonitor; // monitor_internal.hpp
 
 // The protocol's code, the text and what it is about.
@@ -153,7 +152,6 @@ struct DeviceEntry {
   std::uint64_t timed_sequence = 0;                                  // the settings already timed outside a run
   std::unique_ptr<ActiveCalibration> calibration;
   std::shared_ptr<ManualCalibration> manual; // it outlives its client
-  // And per stream what it last said of the channels.
   std::shared_ptr<measure::LevelCalibration const> level;
   std::map<device::Id, std::vector<measure::LevelChannel>> level_status;
   // Opens that arrived while it was closing.
@@ -162,7 +160,6 @@ struct DeviceEntry {
   std::map<std::pair<ClientId, device::Id>, measure::Processor> measures;
   // Cleared without the mutex once the runner is closed.
   std::vector<std::shared_ptr<IqJob>> iq_jobs;
-  // Per client and trace stream.
   std::map<std::pair<ClientId, device::Id>, measure::Memory> memories;
   std::map<device::Id, std::shared_ptr<device::Frame const>> last_raw; // the last whole sweep before any correction
   // The last one sent, for the check of a measure.load's channel units and a change of layer 2 between two sweeps.

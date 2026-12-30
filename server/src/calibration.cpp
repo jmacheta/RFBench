@@ -153,6 +153,7 @@ std::shared_ptr<device::Frame const> calibrate_frame(DeviceEntry &entry, std::sh
 }
 
 // The server keeps a copy for the VNA's serial.
+// NOLINTNEXTLINE(readability-convert-member-functions-to-static): a handler like the others
 Answer DeviceManager::Impl::calibration_save(ClientId const & /*client*/, std::shared_ptr<DeviceEntry> const &held, Vna const & /*vna*/,
                                              nlohmann::json const & /*params*/) {
   DeviceEntry const &entry = *held;

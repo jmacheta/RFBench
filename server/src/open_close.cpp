@@ -20,7 +20,7 @@ public:
     manager.on_schema(entry, std::move(schema), std::move(values), settings_sequence);
   }
   void values(device::Values values, std::uint64_t settings_sequence) override { manager.on_values(entry, std::move(values), settings_sequence); }
-  void frame(std::shared_ptr<device::Frame const> frame) override { manager.on_frame(entry, std::move(frame)); }
+  void frame(std::shared_ptr<device::Frame const> frame) override { manager.on_frame(entry, frame); }
   void acquire_started() override { manager.on_acquire_started(entry); }
   void busy(std::optional<steady_time> until, std::string note) override { manager.on_busy(entry, until, std::move(note)); }
   void unresponsive(std::optional<steady_time> since) override { manager.on_unresponsive(entry, since); }
@@ -30,7 +30,9 @@ public:
   void closed(std::optional<device::Error> reason) override { manager.on_closed(entry, std::move(reason)); }
 
 private:
+  // NOLINTNEXTLINE(cppcoreguidelines-avoid-const-or-ref-data-members): the manager outlives it
   Impl &manager;
+  // NOLINTNEXTLINE(cppcoreguidelines-avoid-const-or-ref-data-members): the manager outlives it
   DeviceEntry &entry;
 };
 
@@ -62,6 +64,7 @@ public:
   }
 
 private:
+  // NOLINTNEXTLINE(cppcoreguidelines-avoid-const-or-ref-data-members): the manager outlives it
   Impl &manager;
   std::weak_ptr<DeviceEntry> entry;
   std::string plugin;
@@ -90,6 +93,7 @@ public:
   }
 
 private:
+  // NOLINTNEXTLINE(cppcoreguidelines-avoid-const-or-ref-data-members): the manager outlives it
   Impl &manager;
   std::shared_ptr<DeviceEntry> entry;
 };
@@ -423,21 +427,21 @@ void DeviceManager::Impl::push_closed(DeviceEntry const &entry, std::optional<de
 
 // The device closed itself: everyone who asked to open is answered with the error, and a worker closes the runner.
 void DeviceManager::Impl::on_closed(DeviceEntry &entry, std::optional<device::Error> reason) {
+  std::shared_ptr<DeviceEntry> held;
   {
     device::Lock const lock{mutex};
+    // Held before a reopen can take the id over: it keeps the entry alive through this call, and its runner gets closed.
+    if(auto const found = devices.find(entry.id); found != devices.end() && found->second.get() == &entry) {
+      held = found->second;
+    }
     entry.dead = true; // before the monitor ends, so that none starts after it
   }
   end_monitor(entry, reason.has_value());
   std::vector<Caller> waiters;
-  std::shared_ptr<DeviceEntry> held;
   std::string closed;
   bool closing = false; // device.close is closing it, and finish_close takes it out
   {
     device::Lock const lock{mutex};
-    auto const found = devices.find(entry.id);
-    if(found != devices.end() && found->second.get() == &entry) {
-      held = found->second;
-    }
     if(entry.recording) {
       entry.recorder->stop("the device closed");
     }

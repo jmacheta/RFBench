@@ -287,10 +287,12 @@ Answer DeviceManager::Impl::level_run(ClientId const &client, std::shared_ptr<De
   return level_start(client, entry, params);
 }
 
+// NOLINTNEXTLINE(readability-convert-member-functions-to-static): a handler like the others
 Answer DeviceManager::Impl::level_continue(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) {
   return continue_run(entry->job, client, params);
 }
 
+// NOLINTNEXTLINE(readability-convert-member-functions-to-static): a handler like the others
 Answer DeviceManager::Impl::level_list(ClientId const & /*client*/, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const & /*params*/) {
   return nlohmann::json{{"calibrations", list_levels(level_key(entry->serial, entry->address))},
                         {"active", entry->level == nullptr ? nlohmann::json() : nlohmann::json(entry->level->name)}};
@@ -301,6 +303,7 @@ Answer DeviceManager::Impl::level_clear(ClientId const & /*client*/, std::shared
   return nlohmann::json::object();
 }
 
+// NOLINTNEXTLINE(readability-convert-member-functions-to-static): a handler like the others
 Answer DeviceManager::Impl::level_import(ClientId const & /*client*/, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) {
   auto const name = level_name_of(params);
   if(!name.has_value()) {
@@ -341,6 +344,7 @@ Answer DeviceManager::Impl::level_load(ClientId const & /*client*/, std::shared_
   return summary;
 }
 
+// NOLINTNEXTLINE(readability-convert-member-functions-to-static): a handler like the others
 Answer DeviceManager::Impl::level_export(ClientId const & /*client*/, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) {
   auto const name = level_name_of(params);
   if(!name.has_value()) {

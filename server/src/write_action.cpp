@@ -170,6 +170,7 @@ void DeviceManager::Impl::answer_read(DeviceEntry &entry, Caller const &caller, 
   reply(caller, nlohmann::json{{"values", device::to_json(*result)}});
 }
 
+// NOLINTNEXTLINE(readability-convert-member-functions-to-static): a handler like the others
 QueuedAnswer DeviceManager::Impl::do_write(MethodCall const &call, std::shared_ptr<DeviceEntry> const &entry) {
   auto request = parse_changes(entry->cache.schema, call.params);
   if(!request.has_value()) {
