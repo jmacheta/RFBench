@@ -52,31 +52,18 @@ struct Band {
   std::size_t count = 0;
 };
 
-/** Half the way to each neighbour, at an end the whole way to the only one; 0 for a single point. */
-double width_of(std::vector<double> const &grid, std::size_t index) {
-  if(grid.size() < 2) {
-    return 0;
-  }
-  if(index == 0) {
-    return grid[1] - grid[0];
-  }
-  if(index + 1 == grid.size()) {
-    return grid[index] - grid[index - 1];
-  }
-  return (grid[index + 1] - grid[index - 1]) / 2;
-}
-
-/** Each point's power is in the noise bandwidth and counts for the width it stands for: points closer than the RBW are not counted twice. */
+/** The power as the integral over the cells; the sum and the count of the points in the window for a density. */
 Band band_of(Prepared const &prepared, double edge_low, double edge_high) {
   Band band;
   for(auto [position, frequency] : enumerate(prepared.x)) {
     if(frequency < edge_low || frequency > edge_high) {
       continue;
     }
-    auto const index = static_cast<std::size_t>(position);
-    band.power += prepared.power[index] * width_of(prepared.x, index) / prepared.noise_bandwidth;
-    band.sum += prepared.power[index];
+    band.sum += prepared.power[static_cast<std::size_t>(position)];
     ++band.count;
+  }
+  if(band.count != 0) {
+    band.power = Integrated{prepared, {.integration = 0, .noise = prepared.noise_bandwidth}}.linear({.low = edge_low, .high = edge_high});
   }
   return band;
 }
@@ -344,27 +331,13 @@ void run_aclr(MeasurementResult &out, MeasurementSpec const &spec, MeasurementIn
 }
 
 std::pair<std::optional<double>, std::optional<double>> occupied_edges(Prepared const &prepared, double percent) {
-  std::optional<double> lower;
-  std::optional<double> upper;
-  double const total = std::ranges::fold_left(prepared.power, 0.0, std::plus<>());
+  Integrated const sums{prepared, {.integration = 0, .noise = 1}};
+  double const total = sums.running.back();
   double const share = (100.0 - percent) / 200.0 * total;
-  double running = 0;
-  for(auto [index, power] : enumerate(prepared.power)) {
-    running += power;
-    if(running >= share) {
-      lower = prepared.x[static_cast<std::size_t>(index)];
-      break;
-    }
+  if(!(share > 0)) {
+    return {};
   }
-  running = 0;
-  for(auto [index, power] : enumerate(prepared.power | std::views::reverse)) {
-    running += power;
-    if(running >= share) {
-      upper = prepared.x[prepared.power.size() - 1 - static_cast<std::size_t>(index)];
-      break;
-    }
-  }
-  return {lower, upper};
+  return {sums.reaching(share), sums.reaching(total - share)};
 }
 
 std::pair<std::optional<double>, std::optional<double>> edges_below_peak(Prepared const &prepared, double down) {
