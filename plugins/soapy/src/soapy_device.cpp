@@ -172,7 +172,6 @@ Result<void> SoapyDevice::initialize(Progress &progress) {
   span_hz = derived.span;
   fft_size = derived.fft_size;
   stepped = derived.stepped;
-  read_block = static_cast<std::size_t>(fft_size);
   prepare_trace();
 
   if(progress.stop_requested() != StopReason::none) {
@@ -430,7 +429,6 @@ Result<void> SoapyDevice::derive_again() {
   span_hz = derived.span;
   fft_size = derived.fft_size;
   stepped = derived.stepped;
-  read_block = static_cast<std::size_t>(fft_size);
   prepare_trace();
   return {};
 }

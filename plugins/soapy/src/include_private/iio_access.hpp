@@ -5,6 +5,8 @@
 #include <memory>
 #include <optional>
 #include <string>
+
+#include "rfbench/transport/contract.hpp"
 #include <vector>
 
 namespace rfbench::plugins::soapy {
@@ -22,7 +24,7 @@ public:
   IioStream &operator=(IioStream &&) = delete;
 
   /** Starts anew with buffers of this many samples; false when the device refuses. */
-  [[nodiscard]] bool start(std::size_t samples);
+  [[nodiscard]] bool start(std::size_t samples) RFBENCH_PRE(samples > 0);
   void stop();
   [[nodiscard]] bool running() const;
 
@@ -31,9 +33,9 @@ public:
    *
    * @return the samples moved, or the negative errno of libiio
    */
-  [[nodiscard]] long read(void *const *channels, std::size_t samples, bool cs16);
+  [[nodiscard]] long read(void *const *channels, std::size_t samples, bool cs16) RFBENCH_PRE(channels != nullptr);
   /** CF32 with full scale 1.0. */
-  [[nodiscard]] long write(void const *const *channels, std::size_t samples);
+  [[nodiscard]] long write(void const *const *channels, std::size_t samples) RFBENCH_PRE(channels != nullptr);
 
 private:
   std::unique_ptr<Impl> impl;

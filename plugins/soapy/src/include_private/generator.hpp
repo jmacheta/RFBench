@@ -78,7 +78,8 @@ struct Comb {
 };
 
 // Equal levels and quadratic (Newman) phases: a chirp whose crest factor stays low.
-[[nodiscard]] std::vector<std::complex<float>> comb_samples(Comb const &comb, double amplitude);
+[[nodiscard]] std::vector<std::complex<float>> comb_samples(Comb const &comb, double amplitude)
+    RFBENCH_PRE(amplitude >= 0 && amplitude <= 1 && comb.first <= comb.last && comb.last < comb.size);
 
 [[nodiscard]] std::vector<std::string> unique_ids(std::vector<std::string> const &names);
 
@@ -151,7 +152,7 @@ private:
   // Every step runs; the first failure is returned.
   [[nodiscard]] device::Result<void> shut_down();
   [[nodiscard]] device::Result<void> settle(device::Result<void> done);
-  void launch();
+  void launch() RFBENCH_PRE(!thread.joinable() && stream != nullptr);
   void run(std::stop_token const &stop);
   void fail(std::string message);
   [[nodiscard]] double lo_hz() const { return tracking ? tracked_lo_hz + comb.lo_offset_hz(rate) : frequency_hz - modulation.offset_hz; }

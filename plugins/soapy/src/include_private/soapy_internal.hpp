@@ -1,6 +1,7 @@
 #ifndef RFBENCH_PLUGIN_SOAPY_INTERNAL_HPP
 #define RFBENCH_PLUGIN_SOAPY_INTERNAL_HPP
 
+#include <algorithm>
 #include <array>
 #include <charconv>
 #include <chrono>
@@ -155,9 +156,11 @@ struct Bounds {
 [[nodiscard]] std::optional<Bounds> bounds_of(SoapyRangeList const &list);
 [[nodiscard]] bool permits(SoapyRangeList const &ranges, double value);
 // The value itself without ranges.
-[[nodiscard]] double nearest_permitted(SoapyRangeList const &ranges, double value);
+[[nodiscard]] double nearest_permitted(SoapyRangeList const &ranges, double value)
+    RFBENCH_PRE(std::ranges::all_of(ranges, [](SoapyRange const &range) { return range.min <= range.max; }));
 // `distance` below the window where the device tunes there, else above it.
-[[nodiscard]] std::optional<double> lo_beside(SoapyRangeList const &tuning, double start, double stop, double distance);
+[[nodiscard]] std::optional<double> lo_beside(SoapyRangeList const &tuning, double start, double stop, double distance)
+    RFBENCH_PRE(start <= stop && distance >= 0);
 
 // From a step's LO to its sub-window: clear of the noise near the LO when the rate allows.
 [[nodiscard]] double lo_distance(double rate, double guard);
@@ -310,7 +313,7 @@ private:
   [[nodiscard]] device::Result<void> switch_generator_on();
 
   [[nodiscard]] Derivation derive_window(double center, double span, double rbw) const;
-  [[nodiscard]] Derivation derive_with(double center, double span, double rbw, double guard_rbw) const;
+  [[nodiscard]] Derivation derive_with(double center, double span, double rbw, double guard_rbw) const RFBENCH_PRE(span >= 0 && rbw > 0);
   [[nodiscard]] bool derive_rate(Derivation &derived, double guard, double rbw_rate) const;
   void derive_bandwidth(Derivation &derived) const;
   [[nodiscard]] bool derive_lo(Derivation &derived, double guard) const;
@@ -324,13 +327,15 @@ private:
   [[nodiscard]] device::Result<void> set_receive_bandwidth(std::size_t channel_index, double wanted);
   [[nodiscard]] device::Result<void> tune_receiver(std::size_t channel_index, double lo_hz);
   // The receive filter depends on the gain: held at its top while the filter is tuned.
-  [[nodiscard]] device::Result<void> with_filter_gain(std::size_t channel_index, std::function<device::Result<void>()> const &tune);
-  [[nodiscard]] device::Result<void> setup_and_activate(bool activate);
+  [[nodiscard]] device::Result<void> with_filter_gain(std::size_t channel_index, std::function<device::Result<void>()> const &tune)
+      RFBENCH_PRE(tune != nullptr);
+  [[nodiscard]] device::Result<void> setup_and_activate(bool activate) RFBENCH_PRE(stream == nullptr);
   [[nodiscard]] device::Result<void> teardown_stream();
   // One entry per stream channel, the unused second one null.
-  [[nodiscard]] std::array<void *, 2> read_buffers(std::size_t offset = 0) RFBENCH_PRE(offset < read_buffer.size());
+  [[nodiscard]] std::array<void *, 2> read_buffers(std::size_t offset = 0)
+      RFBENCH_PRE(offset < read_buffer.size() && (!cs16 || cs16_buffer.size() == 2 * read_buffer.size()));
   // What was received before now is dropped.
-  void mark_stale();
+  void mark_stale() RFBENCH_PRE(stream != nullptr);
   void drain_queue();
   [[nodiscard]] device::Result<void> send_held_settings(double lo_hz);
   void convert_cs16(std::size_t count) RFBENCH_PRE(count <= read_buffer.size() && 2 * count <= cs16_buffer.size());
@@ -435,7 +440,7 @@ private:
   [[nodiscard]] Bins bins_of(std::span<std::complex<float> const> samples, double lo_hz)
       RFBENCH_PRE(samples.size() == fft_buffer.size() && sample_rate > 0);
   [[nodiscard]] std::size_t zero_span_blocks() const;
-  void accumulate_zero_span(device::Sink &sink, bool gap);
+  void accumulate_zero_span(device::Sink &sink, bool gap) RFBENCH_PRE(sample_rate > 0 && fft_size > 0);
   [[nodiscard]] device::Result<void> acquire_stepped(device::Sink &sink);
   // Drops the stale samples. `dropped`: a stop ended the read.
   [[nodiscard]] device::Result<std::size_t> read_step_block(device::Sink &sink, bool &dropped);
@@ -586,10 +591,10 @@ private:
 
   void *stream = nullptr;
   bool stream_active = false;
-  bool stream_died = false;   // the last read failed or stalled, and no sample came since
-  int dead_runs = 0;          // the acquire calls that failed since then
-  bool mimo = false;          // one stream on both RX channels
-  std::size_t read_block = 0; // == fft_size
+  bool stream_died = false; // the last read failed or stalled, and no sample came since
+  int dead_runs = 0;        // the acquire calls that failed since then
+  bool mimo = false;        // one stream on both RX channels
+  [[nodiscard]] std::size_t block_size() const { return static_cast<std::size_t>(fft_size); }
   std::vector<std::complex<float>> read_buffer;
   std::vector<std::complex<float>> read_buffer2; // the second channel's
   std::vector<std::int16_t> cs16_buffer;         // interleaved I/Q

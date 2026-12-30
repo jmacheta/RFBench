@@ -61,7 +61,9 @@ SoapyRangeList to_soapy_ranges(SoapySDR::RangeList const &ranges) {
   SoapyRangeList out;
   out.reserve(ranges.size());
   for(SoapySDR::Range const &range : ranges) {
-    out.push_back(SoapyRange{.min = range.minimum(), .max = range.maximum(), .step = range.step()});
+    if(range.minimum() <= range.maximum()) { // a driver's inverted range would be undefined to clamp into
+      out.push_back(SoapyRange{.min = range.minimum(), .max = range.maximum(), .step = range.step()});
+    }
   }
   return out;
 }

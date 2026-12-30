@@ -255,6 +255,19 @@ std::int64_t zero_span_tone_bin(double lo_hz, double rate, std::int64_t fft_size
   return ((index - fft_size / 2) % fft_size + fft_size) % fft_size;
 }
 
+// An acquire of another thread is in its read.
+void wait_for_a_read() {
+  for(;;) {
+    {
+      std::scoped_lock const lock{fake::fake().mutex};
+      if(fake::fake().read_count > 0) {
+        return;
+      }
+    }
+    std::this_thread::sleep_for(1ms);
+  }
+}
+
 class Soapy : public testing::Test {
 protected:
   void SetUp() override {
@@ -525,6 +538,14 @@ TEST_F(Soapy, ASoapyReadsBackEverySetting) {
   EXPECT_LT(real(back, "rf.frequency"), 197e6);
   EXPECT_GT(real(back, "rf.sample_rate"), 0.0);
   EXPECT_GT(real(back, "rf.bandwidth"), 0.0);
+}
+
+TEST_F(Soapy, ASoapyADeviceThatReadsNoRateDoesNotAcquire) {
+  open();
+  fake::fake().rate_reads_zero = true;
+  auto const result = dev().acquire(probe);
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().code, Code::device_error);
 }
 
 TEST_F(Soapy, ASoapyIqBlocksHaveTheSizeAndTimestamps) {
@@ -1307,7 +1328,7 @@ TEST_F(Soapy, ASoapyCloseDuringASteppedSweepReturnsWithin200Ms) {
   RunnerRecorder recorder;
   DeviceRunner runner{nullptr, std::move(*opened), std::make_unique<QuietHost>(), recorder, clock};
   runner.watch();
-  std::this_thread::sleep_for(100ms); // let the acquire start and block in a step's read
+  wait_for_a_read();
   auto const start = std::chrono::steady_clock::now();
   runner.close();
   auto const elapsed = std::chrono::steady_clock::now() - start;
@@ -1871,7 +1892,7 @@ TEST_F(Soapy, ASoapyCloseDuringAReadStreamReturnsWithin200Ms) {
   RunnerRecorder recorder;
   DeviceRunner runner{nullptr, std::move(*opened), std::make_unique<QuietHost>(), recorder, clock};
   runner.watch();
-  std::this_thread::sleep_for(100ms); // let acquire start and block in read_stream
+  wait_for_a_read();
   auto const start = std::chrono::steady_clock::now();
   runner.close();
   auto const elapsed = std::chrono::steady_clock::now() - start;

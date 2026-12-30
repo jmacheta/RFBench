@@ -107,7 +107,6 @@ Result<WriteReport> SoapyDevice::write(Values const &changes, Progress &progress
   report.results = std::move(results);
 
   if(state.trace_changed) {
-    read_block = static_cast<std::size_t>(fft_size);
     prepare_trace();
   }
   // The buffered samples still carry the old settings.

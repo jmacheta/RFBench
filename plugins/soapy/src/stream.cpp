@@ -156,7 +156,7 @@ void SoapyDevice::drain_queue() {
   }
   for(std::size_t drained = 0; drained < profile.queue;) {
     std::array const buffs = read_buffers();
-    StreamRead const read = sdr->read_stream(stream, buffs.data(), read_block, 0);
+    StreamRead const read = sdr->read_stream(stream, buffs.data(), block_size(), 0);
     if(read.result <= 0) {
       return;
     }

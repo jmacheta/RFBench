@@ -175,7 +175,6 @@ bool SoapyDevice::run_derivation(WriteState &state, std::string &derive_error) {
   stepped = derived.stepped;
   if(derived.fft_size != fft_size) {
     fft_size = derived.fft_size;
-    read_block = static_cast<std::size_t>(fft_size);
     prepare_trace();
   }
   state.settings_moved = true; // the LO moved with the window: the buffered samples are stale

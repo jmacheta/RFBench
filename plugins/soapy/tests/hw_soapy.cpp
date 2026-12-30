@@ -835,22 +835,9 @@ TEST_F(SoapyHardware, ALimeSdrZeroSpanAtTheTestToneAgreesWithTheSpectrumPeak) {
 
 TEST_F(SoapyHardware, ALimeSdrMaxHoldIsAtLeastClearWrite) {
   open();
-  // The FM antenna is on LNAW.
-  auto const schema = dev().schema();
-  std::string fm_antenna;
-  for(Parameter const &param : schema.parameters) {
-    if(param.id == "antenna") {
-      for(Choice const &choice : param.choices) {
-        if(choice.id == "lnaw" || choice.label == "LNAW") {
-          fm_antenna = choice.id;
-        }
-      }
-    }
-  }
-  if(fm_antenna.empty()) {
-    GTEST_SKIP() << "the LimeSDR reports no LNAW antenna";
-  }
-  written({{Id{"antenna"}, Value{fm_antenna}}, {Id{"sweep.start"}, Value{88e6}}, {Id{"sweep.stop"}, Value{108e6}}, {Id{"rbw"}, Value{10e3}}});
+  // No input port: the floor needs no signal.
+  written(
+      {{Id{"antenna"}, Value{std::string{"none"}}}, {Id{"sweep.start"}, Value{88e6}}, {Id{"sweep.stop"}, Value{108e6}}, {Id{"rbw"}, Value{10e3}}});
   // a baseline: printed, not asserted
   CountingSink clear;
   clear.stop_after_trace();
@@ -894,22 +881,9 @@ TEST_F(SoapyHardware, ALimeSdrMaxHoldIsAtLeastClearWrite) {
 
 TEST_F(SoapyHardware, ALimeSdrAverageLowersTheFloorSpread) {
   open();
-  // The FM antenna is on LNAW.
-  auto const schema = dev().schema();
-  std::string fm_antenna;
-  for(Parameter const &param : schema.parameters) {
-    if(param.id == "antenna") {
-      for(Choice const &choice : param.choices) {
-        if(choice.id == "lnaw" || choice.label == "LNAW") {
-          fm_antenna = choice.id;
-        }
-      }
-    }
-  }
-  if(fm_antenna.empty()) {
-    GTEST_SKIP() << "the LimeSDR reports no LNAW antenna";
-  }
-  written({{Id{"antenna"}, Value{fm_antenna}}, {Id{"sweep.start"}, Value{88e6}}, {Id{"sweep.stop"}, Value{108e6}}, {Id{"rbw"}, Value{10e3}}});
+  // No input port: the floor needs no signal.
+  written(
+      {{Id{"antenna"}, Value{std::string{"none"}}}, {Id{"sweep.start"}, Value{88e6}}, {Id{"sweep.stop"}, Value{108e6}}, {Id{"rbw"}, Value{10e3}}});
   // the spread's reference
   CountingSink clear;
   clear.stop_after_trace();
@@ -963,40 +937,6 @@ TEST_F(SoapyHardware, ALimeSdrAverageLowersTheFloorSpread) {
   std::println("[average] floor spread {:.2f} dB clear-write, {:.2f} dB averaged over 20 frames ({:.1f}×)", clear_spread, avg_spread,
                clear_spread / avg_spread);
   EXPECT_LE(avg_spread, clear_spread / 2.0) << "the average did not lower the floor spread by 2×";
-}
-
-TEST_F(SoapyHardware, ALimeSdrSteppedFrameAxisIsTheWindow) {
-  open();
-  // wider than one capture: the sweep steps the LO and stitches
-  auto const report = written({{Id{"sweep.start"}, Value{70e6}},
-                               {Id{"sweep.stop"}, Value{1000e6}},
-                               {Id{"rbw"}, Value{100e3}},
-                               {Id{"sweep.points"}, Value{std::int64_t{32768}}}});
-  for(WriteResult const &result : report.results) {
-    EXPECT_NE(result.outcome, Outcome::rejected) << result.id << ": " << result.message;
-  }
-  CountingSink sink;
-  sink.stop_after_trace();
-  sink.deadline(std::chrono::steady_clock::now() + 120s);
-  auto const result = dev().acquire(sink);
-  EXPECT_TRUE(result.has_value()) << (result.has_value() ? "" : result.error().message);
-  ASSERT_TRUE(sink.first_trace().has_value()) << "no trace frame arrived";
-  Frame const &frame = *sink.first_trace();
-  EXPECT_EQ(frame.stream, "trace");
-  ASSERT_EQ(frame.channels.size(), 1U);
-  EXPECT_EQ(frame.channels[0].id, "trace[1]");
-  EXPECT_EQ(frame.channels[0].unit, "dBFS");
-  auto const *magnitude = std::get_if<std::vector<float>>(&frame.channels[0].data);
-  ASSERT_NE(magnitude, nullptr);
-  ASSERT_GT(magnitude->size(), 0U);
-  EXPECT_TRUE(std::ranges::all_of(*magnitude, [](float level) { return std::isfinite(level) && level >= -300.0F; })) << "a level is not finite dBFS";
-  auto const *grid = std::get_if<Grid>(&frame.x.points);
-  ASSERT_NE(grid, nullptr);
-  EXPECT_EQ(frame.x.unit, "Hz");
-  EXPECT_EQ(grid->count, magnitude->size());
-  EXPECT_DOUBLE_EQ(grid->start, 70e6);
-  EXPECT_DOUBLE_EQ(grid->stop, 1000e6);
-  std::println("[stepped axis] {} points, axis {}..{} Hz", static_cast<std::size_t>(grid->count), grid->start, grid->stop);
 }
 
 // The noise floor repeats from sweep to sweep (a block that still carries the retune does not) and is continuous across the seams.
@@ -1684,37 +1624,6 @@ TEST_P(PlutoHardware, APlutoSdrTransmitsOnItsSecondChannel) {
   EXPECT_LT(after.level, during.level - 15);
 }
 
-TEST_P(PlutoHardware, APlutoSdrTraceFrameAtOneHundredMHz) {
-  written({{Id{"sweep.center"}, Value{100e6}}, {Id{"sweep.span"}, Value{2e6}}});
-  CountingSink sink;
-  sink.stop_after_trace();
-  sink.deadline(std::chrono::steady_clock::now() + 30s);
-  auto const result = dev().acquire(sink);
-  EXPECT_TRUE(result.has_value()) << (result.has_value() ? "" : result.error().message);
-  ASSERT_TRUE(sink.first_trace().has_value()) << "no trace frame arrived";
-  Frame const &frame = *sink.first_trace();
-  EXPECT_EQ(frame.stream, "trace");
-  ASSERT_EQ(frame.channels.size(), 1U);
-  EXPECT_EQ(frame.channels[0].id, "trace[1]");
-  EXPECT_EQ(frame.channels[0].unit, "dBFS");
-  auto const *magnitude = std::get_if<std::vector<float>>(&frame.channels[0].data);
-  ASSERT_NE(magnitude, nullptr);
-  ASSERT_GT(magnitude->size(), 0U);
-  EXPECT_TRUE(std::ranges::all_of(*magnitude, [](float level) { return std::isfinite(level) && level >= -300.0F; })) << "a level is not finite dBFS";
-  auto const *grid = std::get_if<Grid>(&frame.x.points);
-  ASSERT_NE(grid, nullptr);
-  EXPECT_EQ(frame.x.unit, "Hz");
-  EXPECT_EQ(grid->count, magnitude->size());
-  EXPECT_DOUBLE_EQ(grid->start, 99e6);
-  EXPECT_DOUBLE_EQ(grid->stop, 101e6);
-  auto const back = dev().read(std::vector<Id>{"rf.frequency"}, progress);
-  ASSERT_TRUE(back.has_value());
-  double const lo_hz = real(*back, "rf.frequency");
-  EXPECT_LT(lo_hz, 99e6) << "the LO is not below the window";
-  std::println("[trace {}] {} bins, axis {}..{} Hz, LO {} Hz, max {:.1f} dBFS", GetParam(), static_cast<std::size_t>(grid->count), grid->start,
-               grid->stop, lo_hz, *std::ranges::max_element(*magnitude));
-}
-
 TEST_P(PlutoHardware, APlutoSdrZeroSpanFrameHasATimeAxis) {
   auto const report = written({{Id{"sweep.center"}, Value{100e6}},
                                {Id{"sweep.span"}, Value{0.0}},
@@ -1785,39 +1694,6 @@ TEST_P(PlutoHardware, APlutoSdrTraceFrameWithATwoMegahertzWindow) {
   EXPECT_GT(real(*back, "rf.sample_rate"), 4e6) << "the derived rate does not hold the window in the usable band";
   std::println("[2 MHz window {}] {} bins, axis {}..{} Hz, LO {} Hz at {} MS/s, max {:.1f} dBFS", GetParam(), static_cast<std::size_t>(grid->count),
                grid->start, grid->stop, lo_hz, real(*back, "rf.sample_rate") / 1e6, *std::ranges::max_element(*magnitude));
-}
-
-TEST_P(PlutoHardware, APlutoSdrSteppedFrameAxisIsTheWindow) {
-  // 45 LO steps at 8 MS/s
-  auto const report = written({{Id{"sweep.start"}, Value{400e6}},
-                               {Id{"sweep.stop"}, Value{500e6}},
-                               {Id{"rbw"}, Value{100e3}},
-                               {Id{"sweep.points"}, Value{std::int64_t{32768}}}}); // one bin per point (coerced to the bin count)
-  for(WriteResult const &result : report.results) {
-    EXPECT_NE(result.outcome, Outcome::rejected) << result.id << ": " << result.message;
-  }
-  CountingSink sink;
-  sink.stop_after_trace();
-  sink.deadline(std::chrono::steady_clock::now() + 60s);
-  auto const result = dev().acquire(sink);
-  EXPECT_TRUE(result.has_value()) << (result.has_value() ? "" : result.error().message);
-  ASSERT_TRUE(sink.first_trace().has_value()) << "no trace frame arrived";
-  Frame const &frame = *sink.first_trace();
-  EXPECT_EQ(frame.stream, "trace");
-  ASSERT_EQ(frame.channels.size(), 1U);
-  EXPECT_EQ(frame.channels[0].id, "trace[1]");
-  EXPECT_EQ(frame.channels[0].unit, "dBFS");
-  auto const *magnitude = std::get_if<std::vector<float>>(&frame.channels[0].data);
-  ASSERT_NE(magnitude, nullptr);
-  ASSERT_GT(magnitude->size(), 0U);
-  EXPECT_TRUE(std::ranges::all_of(*magnitude, [](float level) { return std::isfinite(level) && level >= -300.0F; })) << "a level is not finite dBFS";
-  auto const *grid = std::get_if<Grid>(&frame.x.points);
-  ASSERT_NE(grid, nullptr);
-  EXPECT_EQ(frame.x.unit, "Hz");
-  EXPECT_EQ(grid->count, magnitude->size());
-  EXPECT_DOUBLE_EQ(grid->start, 400e6);
-  EXPECT_DOUBLE_EQ(grid->stop, 500e6);
-  std::println("[stepped axis {}] {} points, axis {}..{} Hz", GetParam(), static_cast<std::size_t>(grid->count), grid->start, grid->stop);
 }
 
 TEST_P(PlutoHardware, APlutoSdrTracesAWindowWiderThanOneCapture) {
