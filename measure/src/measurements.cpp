@@ -79,6 +79,8 @@ Interval window_of(MeasurementSpec const &spec) { return {.from = number_of_fiel
 
 Interval around(double centre, double width) { return {.from = centre - (width / 2), .to = centre + (width / 2)}; }
 
+} // namespace
+
 bool window_covered(MeasurementResult &out, Prepared const &prepared, Interval window) {
   // An end point stands for a whole spacing.
   double const spacing = spacing_of(prepared);
@@ -88,6 +90,8 @@ bool window_covered(MeasurementResult &out, Prepared const &prepared, Interval w
   }
   return whole;
 }
+
+namespace {
 
 // An IM3 product or harmonic this far above the noise reads at most 0.5 dB high.
 constexpr double clear_of_noise_db = 10;
@@ -294,7 +298,7 @@ void run_aclr(MeasurementResult &out, MeasurementSpec const &spec, MeasurementIn
     return;
   }
   row_of(out, "channel_power").value = from_power(main.power, prepared.scale);
-  window_covered(out, prepared, window);
+  bool const whole = window_covered(out, prepared, window);
   // A band the sweep does not hold as a whole counts as empty.
   auto const side = [&prepared](Interval part) { return covers(prepared, part.from, part.to) ? band_of(prepared, part.from, part.to) : Band{}; };
   for(std::size_t place = 0; place < bands.size(); ++place) {
@@ -320,7 +324,10 @@ void run_aclr(MeasurementResult &out, MeasurementSpec const &spec, MeasurementIn
       power.value = from_power(part.power, prepared.scale);
       ratio.value = 10.0 * std::log10(part.power / main.power);
       out.value = std::max(out.value.value_or(*ratio.value), *ratio.value);
-      if(limited.limit.has_value()) {
+      if(relative && !whole) {
+        ratio.partial = true;
+        ratio.reason = "window partly outside span";
+      } else if(limited.limit.has_value()) {
         limited.margin = relative ? *limited.limit - *ratio.value : to_db(*limited.limit, prepared.scale) - to_db(*power.value, prepared.scale);
       }
     }

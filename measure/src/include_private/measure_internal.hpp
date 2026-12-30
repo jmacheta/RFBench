@@ -494,6 +494,9 @@ struct MeasurementInput {
 
 [[nodiscard]] Method const *method_of(std::string_view id);
 
+/** Warns when it is not. */
+bool window_covered(MeasurementResult &out, Prepared const &prepared, Interval window);
+
 /** The row a method's skeleton holds. */
 [[nodiscard]] inline Row &row_of(MeasurementResult &out, std::string_view id) {
   auto const found = std::ranges::find(out.rows, id, &Row::id);

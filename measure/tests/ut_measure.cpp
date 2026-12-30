@@ -5694,3 +5694,16 @@ TEST(Measure, ASpuriousLineIsJudgedInTheBandwidthOfItsRange) {
   ASSERT_EQ(result.art.limits.size(), 1U);
   EXPECT_NEAR(result.art.limits[0].margin.value_or(0), -5.0, 1e-4);
 }
+
+TEST(Measure, ALimitInDbcHasNoVerdictAgainstACarrierWindowPartlyOutsideTheSpan) {
+  auto const mask = measurement_of(mask_trace({{90, -20.0F}}),
+                                   spec_of("sem", R"({"start":80,"stop":120,"segments":[{"start":30,"stop":50,"level":-10,"unit":"dBc"}]})"));
+  EXPECT_TRUE(row(mask, "segment1").partial);
+  EXPECT_FALSE(row(mask, "segment1").passed.has_value());
+  EXPECT_FALSE(mask.passed.has_value());
+  EXPECT_FALSE(mask.value.has_value());
+  auto const aclr =
+      measurement_of(mask_trace({{5, -20.0F}}), spec_of("aclr", R"({"start":-10,"stop":10,"adjacent":[{"offset":40,"bandwidth":10,"limit":-10}]})"));
+  EXPECT_TRUE(row(aclr, "a1_upper_rel").partial);
+  EXPECT_FALSE(row(aclr, "a1_upper_rel").passed.has_value());
+}
