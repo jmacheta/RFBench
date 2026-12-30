@@ -292,7 +292,7 @@ protected:
     auto const end = std::chrono::steady_clock::now() + limit;
     while(std::chrono::steady_clock::now() < end) {
       auto frame = wait_decoded_frame(*manager, client, [](nlohmann::json const &) { return true; });
-      if(frame.has_value() && frame->time_start >= begin) {
+      if(frame.has_value() && !frame->swept.has_value() && frame->time_start >= begin) { // no running sweep
         EXPECT_TRUE(frame->complete);
         return frame;
       }
