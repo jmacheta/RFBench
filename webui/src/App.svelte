@@ -7,6 +7,7 @@
   import { freeze } from "./lib/offline";
   import { ProtocolClient, type HelloResult } from "./lib/protocol";
   import { SessionPool } from "./lib/session.svelte";
+  import { deviceOf } from "./lib/name";
   import { startRun } from "./lib/workspace_store";
   import { applyTheme, effectiveScheme, onSystemSchemeChange, storedScheme, storeScheme, type SchemeChoice } from "./lib/theme";
 
@@ -42,6 +43,7 @@
       })
       .catch((reason: unknown) => {
         error = errorMessage(reason);
+        void reconnect();
       });
     // A lost page keeps its screen: another one would come up empty.
     const onHashChange = () => {
@@ -60,9 +62,7 @@
     };
   });
 
-  const deviceId = $derived(
-    route.startsWith("#/device/") ? decodeURIComponent(route.slice("#/device/".length)) : null,
-  );
+  const deviceId = $derived(deviceOf(route));
 
   function setScheme(choice: SchemeChoice): void {
     schemeChoice = choice;
@@ -80,7 +80,8 @@
       try {
         await probe.connect();
         const { devices } = await probe.request<{ devices: ListedDevice[] }>("devices.list");
-        if (deviceId === null || devices.some((entry) => entry.device === deviceId || entry.address === deviceId)) {
+        // A page that never came up has nothing to keep.
+        if (hello === null || deviceId === null || devices.some((entry) => entry.device === deviceId || entry.address === deviceId)) {
           window.location.reload();
         } else {
           restarted = true;
