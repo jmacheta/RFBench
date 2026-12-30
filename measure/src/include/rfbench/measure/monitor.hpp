@@ -131,6 +131,7 @@ private:
     double last_x = 0;
     std::size_t points = 0;
     std::string unit;
+    double rbw = 0;
   };
   std::optional<LastSweep> last;
 };

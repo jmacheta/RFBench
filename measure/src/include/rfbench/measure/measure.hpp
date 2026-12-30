@@ -117,9 +117,9 @@ struct InputWarning {
 };
 
 /**
- * The input level warning of one frame: the maximum of the frame's `dBm` real channels against the value of the schema
- * parameter tagged `device.max_input_level`; `over` at or above the maximum, `near` within 10 dB below it. Channels in
- * any other unit are skipped, not converted.
+ * The input level warning of one frame: the maximum of the frame's real channels in a unit of power or voltage, taken to dBm,
+ * against the value of the schema parameter tagged `device.max_input_level`; `over` at or above the maximum, `near` within
+ * 10 dB below it. Other channels are skipped.
  *
  * @param frame the device's raw frame
  * @param schema the device's schema, for the tag

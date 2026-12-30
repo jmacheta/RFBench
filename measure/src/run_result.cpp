@@ -71,7 +71,7 @@ bool counts_alike(RunResult const &run, RunEmission const &emission, std::size_t
 std::optional<double> margin_of(RunResult const &run, LimitPiece const &piece, RunWindow const &window, std::size_t limit) {
   std::optional<double> out;
   auto const swept = limit < window.margins.size() ? window.margins[limit] : std::nullopt;
-  for(RunEmission const &emission : run.emissions) {
+  auto const take = [&](RunEmission const &emission) {
     if(emission.step == piece.step && emission.found.x >= piece.from && emission.found.x <= piece.to) {
       auto const level = level_of(run.limits[limit], run.reference(), emission.found.x);
       if(level && counts_alike(run, emission, limit)) {
@@ -79,6 +79,11 @@ std::optional<double> margin_of(RunResult const &run, LimitPiece const &piece, R
         out = std::min(out.value_or(margin), margin);
       }
     }
+  };
+  std::ranges::for_each(run.emissions, take);
+  // Over the limit and not listed: it fails its piece too.
+  if(window.beyond.has_value()) {
+    take({.step = piece.step, .found = *window.beyond});
   }
   return out ? out : swept;
 }

@@ -146,6 +146,16 @@ TEST(Monitor, AMovedAxisEndsTheEventsAndIsNoted) {
   EXPECT_DOUBLE_EQ(monitor.events()[2].x, 106e6);
 }
 
+TEST(Monitor, AChangedRbwEndsTheEventsAndIsNoted) {
+  Monitor monitor{1, 2};
+  monitor.add(sweep(0, {{500, -40}}));
+  auto wider = sweep(1, {{500, -40}});
+  wider.rbw = 100e3;
+  auto const finished = monitor.add(wider);
+  ASSERT_EQ(finished.size(), 2U);
+  EXPECT_EQ(finished[1].note, "settings changed");
+}
+
 TEST(Monitor, ADayOfSweepsKeepsItsSize) {
   Monitor monitor{1, 2};
   std::mt19937 random{1}; // NOLINT(cert-msc32-c,cert-msc51-cpp): the same day every run

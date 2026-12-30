@@ -596,6 +596,16 @@ TEST(RunVerdict, AnEmissionBeyondTheListFailsItsStep) {
   EXPECT_EQ(run.step_verdict(1).passed, false);
 }
 
+TEST(RunVerdict, APieceTakesTheMarginOfAnEmissionBeyondTheList) {
+  RunResult run = measured_run();
+  run.emissions = {{.id = 1, .step = 1, .found = {.x = 150e6, .level = -60, .limit = -40, .margin = 20}, .prescan_margin = -2, .final = true}};
+  run.steps[1].windows[0].beyond = Finding{.x = 160e6, .level = -39, .limit = -40, .margin = -1};
+  auto const pieces = run.limit_pieces();
+  ASSERT_EQ(pieces.size(), 2U);
+  EXPECT_EQ(pieces[0].margin, -1);
+  EXPECT_EQ(pieces[0].state, LineState::fail);
+}
+
 TEST(RunVerdict, ALimitInDbcWithoutACarrierLevelPassesNothing) {
   RunResult run = measured_run();
   run.steps[1].windows[0].worst = Finding{.x = 150e6, .margin = 20};

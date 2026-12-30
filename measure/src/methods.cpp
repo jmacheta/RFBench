@@ -266,6 +266,23 @@ std::optional<std::string> check_cnr(MeasurementSpec const &spec) {
   return std::nullopt;
 }
 
+std::optional<std::string> check_obw(MeasurementSpec const &spec) {
+  constexpr double all = 100;
+  if(auto const percent = optional_field(spec, "percent"); percent.has_value() && !(*percent > 0 && *percent < all)) {
+    return "measurement: percent is not between 0 and 100";
+  }
+  return std::nullopt;
+}
+
+std::optional<std::string> check_gate(MeasurementSpec const &spec) {
+  auto const start = optional_field(spec, "gate_start");
+  auto const stop = optional_field(spec, "gate_stop");
+  if(start.has_value() && stop.has_value() && *start > *stop) {
+    return "measurement: gate_start is above gate_stop";
+  }
+  return std::nullopt;
+}
+
 std::optional<std::string> check_toi(MeasurementSpec const &spec) {
   if(optional_field(spec, "tone1").has_value() != optional_field(spec, "tone2").has_value()) {
     return "measurement: toi needs both tones or none";
@@ -344,7 +361,14 @@ constexpr std::array methods{
                  .check = check_window,
                  .run = run_aclr},
                 aclr_fields),
-    with_fields({.id = "obw", .label = "OBW", .headline = "OBW", .group = "measure", .data = "spectrum", .rows = obw_rows, .run = run_obw},
+    with_fields({.id = "obw",
+                 .label = "OBW",
+                 .headline = "OBW",
+                 .group = "measure",
+                 .data = "spectrum",
+                 .rows = obw_rows,
+                 .check = check_obw,
+                 .run = run_obw},
                 obw_fields),
     with_fields({.id = "cnr",
                  .label = "CNR",
@@ -471,6 +495,7 @@ constexpr std::array methods{
                  .power_50ohm = true,
                  .reads = reads_gate,
                  .rows = gate_rows,
+                 .check = check_gate,
                  .run = run_gate},
                 gate_fields),
     Method{.id = "am", .label = "AM depth", .headline = "AM depth", .group = "measure", .data = "zero_span", .rows = am_rows, .run = run_am},

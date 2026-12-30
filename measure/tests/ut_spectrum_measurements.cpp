@@ -135,6 +135,11 @@ TEST(Measure, TheMeasurementSettingsOfEveryKindAreChecked) {
   EXPECT_EQ(refused("aclr", R"({"adjacent":1})"), "measurement: adjacent is not an array");
   EXPECT_EQ(refused("obw", R"({"mode":"x"})"), "measurement: mode is not percent or db_down");
   EXPECT_EQ(refused("obw", R"({"percent":101})"), "measurement: percent is not within 0-100");
+  for(auto const *none : {R"({"percent":0})", R"({"percent":100})"}) {
+    EXPECT_EQ(refused("obw", none), "measurement: percent is not between 0 and 100") << none;
+  }
+  EXPECT_EQ(refused("gate", R"({"gate_start":2,"gate_stop":1})"), "measurement: gate_start is above gate_stop");
+  EXPECT_EQ(refused("gate", R"({"gate_start":1,"gate_stop":1})"), "");
   EXPECT_EQ(refused("obw", R"({"db_down":0})"), "measurement: db_down is not above 0");
   EXPECT_EQ(refused("obw", R"({"limit":0})"), "measurement: limit is not above 0");
   EXPECT_EQ(refused("obw", R"({"limit":"1"})"), "measurement: limit is not a number");

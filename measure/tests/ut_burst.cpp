@@ -563,8 +563,6 @@ TEST(Measure, SettingsAtTheDocumentedLimitsAreAccepted) {
   for(auto const &spec : {
           spec_of("aclr",
                   R"({"adjacent":[{"offset":1,"bandwidth":1},{"offset":2,"bandwidth":1},{"offset":3,"bandwidth":1},{"offset":4,"bandwidth":1}]})"),
-          spec_of("obw", R"({"percent":0})"),
-          spec_of("obw", R"({"percent":100})"),
           spec_of("cnr", R"({"stop":10,"noise_offset":7,"noise_bandwidth":4})"),  // the noise band starts where the carrier ends
           spec_of("cnr", R"({"stop":10,"noise_offset":-7,"noise_bandwidth":4})"), // and ends where it starts
           spec_of("harmonics", R"({"count":2})"),

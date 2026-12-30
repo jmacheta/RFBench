@@ -206,12 +206,18 @@ std::vector<MonitorEvent> Monitor::break_off(MonitorSweep const &sweep) {
       finished.back().start = before.time;
       out.back().start = before.time;
       interval = before.interval;
-    } else if(sweep.x.size() != before.points || sweep.x.front() != before.first_x || sweep.x.back() != before.last_x || sweep.unit != before.unit) {
+    } else if(sweep.x.size() != before.points || sweep.x.front() != before.first_x || sweep.x.back() != before.last_x || sweep.unit != before.unit ||
+              sweep.rbw != before.rbw) {
       out = end(sweep.time, "settings changed");
     }
   }
-  last = LastSweep{
-      .time = sweep.time, .interval = interval, .first_x = sweep.x.front(), .last_x = sweep.x.back(), .points = sweep.x.size(), .unit = sweep.unit};
+  last = LastSweep{.time = sweep.time,
+                   .interval = interval,
+                   .first_x = sweep.x.front(),
+                   .last_x = sweep.x.back(),
+                   .points = sweep.x.size(),
+                   .unit = sweep.unit,
+                   .rbw = sweep.rbw};
   return out;
 }
 
