@@ -29,7 +29,7 @@ nlohmann::json DeviceManager::Impl::values_event(DeviceEntry const &entry, devic
 }
 
 // One entry per id.
-void DeviceManager::Impl::merge_values(Cache &cache, device::Values const &values, std::uint64_t sequence) {
+void DeviceManager::Impl::merge_values(Cache &cache, device::Values const &values) {
   for(auto const &[id, value] : values) {
     auto const found = std::ranges::find_if(cache.values, [&](auto const &held) { return held.first == id; });
     if(found == cache.values.end()) {
@@ -37,9 +37,6 @@ void DeviceManager::Impl::merge_values(Cache &cache, device::Values const &value
     } else {
       found->second = value;
     }
-  }
-  if(sequence != 0) {
-    cache.settings_sequence = sequence;
   }
 }
 

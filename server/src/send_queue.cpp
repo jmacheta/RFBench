@@ -17,24 +17,12 @@
 namespace rfbench::server {
 namespace {
 
-// Null for another message; the queue merges these per id.
+// Null for another message; the queue merges these per id. The server builds them all with values_event().
 std::string const *values_device(nlohmann::json const &message) {
-  if(!message.is_object()) {
+  if(!message.is_object() || message.value("event", "") != "device.values") {
     return nullptr;
   }
-  auto const name = message.find("event");
-  if(name == message.end() || !name->is_string() || *name != "device.values") {
-    return nullptr;
-  }
-  auto const params = message.find("params");
-  if(params == message.end() || !params->is_object()) {
-    return nullptr;
-  }
-  auto const device = params->find("device");
-  if(device == params->end() || !device->is_string()) {
-    return nullptr;
-  }
-  return &device->get_ref<std::string const &>();
+  return &message.at("params").at("device").get_ref<std::string const &>();
 }
 
 } // namespace
@@ -46,27 +34,14 @@ void SendQueue::push_text(nlohmann::json message) {
   }
   std::string const *const device_id = values_device(message);
   // Only when both this and the last queued message are device.values.
-  nlohmann::json const *values = nullptr;
-  if(device_id != nullptr) {
-    auto const &params = message.at("params");
-    if(params.contains("values") && params["values"].is_object()) {
-      values = &params["values"];
-    }
-  }
-  if(values != nullptr && !text.empty()) {
+  if(device_id != nullptr && !text.empty()) {
     nlohmann::json &last = text.back();
     if(std::string const *const last_device = values_device(last); last_device != nullptr && *last_device == *device_id) {
-      auto &last_values = last["params"]["values"];
-      if(last_values.is_object()) {
-        for(auto const &[id, value] : values->items()) {
-          last_values[id] = value;
-        }
-        if(message.at("params").contains("settings_sequence")) {
-          last["params"]["settings_sequence"] = message.at("params").at("settings_sequence"); // the newest value wins
-        }
-        cv.notify_one();
-        return;
-      }
+      auto const &params = message.at("params");
+      last["params"]["values"].update(params.at("values"));
+      last["params"]["settings_sequence"] = params.at("settings_sequence"); // the newest value wins
+      cv.notify_one();
+      return;
     }
   }
   text.push_back(std::move(message));

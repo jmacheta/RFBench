@@ -112,8 +112,7 @@ struct FrameStats {
   double interval_sum_ms = 0; // between two frames
   double interval_max_ms = 0;
   double acquire_sum_ms = 0; // from the start of an acquire to a frame
-  steady_time last_frame{};
-  bool has_last_frame = false;
+  std::optional<steady_time> last_frame;
   steady_time acquire_begin{}; // when the running acquire began
 
   // The acquire that is running keeps its start.
@@ -522,7 +521,7 @@ public:
   void do_unwatch(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id,
                   RequestLog const &log);
   [[nodiscard]] static nlohmann::json values_event(DeviceEntry const &entry, device::Values const &values, std::uint64_t sequence);
-  static void merge_values(Cache &cache, device::Values const &values, std::uint64_t sequence);
+  static void merge_values(Cache &cache, device::Values const &values);
   [[nodiscard]] static nlohmann::json fraction_json(double fraction);
   [[nodiscard]] nlohmann::json until_json(std::optional<steady_time> until) const;
   void on_schema(DeviceEntry &entry, device::Schema schema, device::Values values, std::uint64_t sequence);

@@ -22,16 +22,22 @@ namespace rfbench::server {
 
 namespace {
 
+// 0 keeps what the cache has.
+void keep_sequence(auto &cache, std::uint64_t sequence) {
+  if(sequence != 0) {
+    cache.settings_sequence = sequence;
+  }
+}
+
 void count_frame(FrameStats &stats, steady_time now) {
-  if(stats.has_last_frame) {
-    auto const gap = std::chrono::duration<double, std::milli>(now - stats.last_frame).count();
+  if(stats.last_frame.has_value()) {
+    auto const gap = std::chrono::duration<double, std::milli>(now - *stats.last_frame).count();
     stats.interval_sum_ms += gap;
     stats.interval_max_ms = std::max(stats.interval_max_ms, gap);
   }
   stats.acquire_sum_ms += std::chrono::duration<double, std::milli>(now - stats.acquire_begin).count();
   stats.frames += 1;
   stats.last_frame = now;
-  stats.has_last_frame = true;
   stats.acquire_begin = now; // the next frame of the same acquire measures from here
 }
 
@@ -103,7 +109,8 @@ void DeviceManager::Impl::on_schema(DeviceEntry &entry, device::Schema schema, d
     std::erase_if(entry.cache.values, [&entry](auto const &held) {
       return std::ranges::none_of(entry.cache.schema.parameters, [&held](auto const &parameter) { return parameter.id == held.first; });
     });
-    merge_values(entry.cache, values, sequence);
+    merge_values(entry.cache, values);
+    keep_sequence(entry.cache, sequence);
     label_calibration(entry, values);
     check_manual(entry);
     autoload_level(entry);
@@ -140,7 +147,8 @@ void DeviceManager::Impl::on_schema(DeviceEntry &entry, device::Schema schema, d
 
 void DeviceManager::Impl::on_values(DeviceEntry &entry, device::Values values, std::uint64_t sequence) {
   device::Lock const lock{mutex};
-  merge_values(entry.cache, values, sequence);
+  merge_values(entry.cache, values);
+  keep_sequence(entry.cache, sequence);
   label_calibration(entry, values);
   push_to_watchers(entry, values_event(entry, values, entry.cache.settings_sequence));
   check_manual(entry);
