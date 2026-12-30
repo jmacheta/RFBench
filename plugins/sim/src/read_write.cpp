@@ -76,21 +76,12 @@ Result<Values> SimDevice::read(std::span<Id const> ids, Progress &progress) {
   }
   recompute_derived();
   Values values{};
-  if(ids.empty()) {
-    for(Parameter const &parameter : schema_for(mode).parameters) {
-      if(parameter.access != Access::write) {
-        values.emplace_back(parameter.id, value_of(parameter.id));
-      }
+  for(Parameter const &parameter : schema_for(mode).parameters) {
+    if(parameter.access != Access::write) {
+      values.emplace_back(parameter.id, value_of(parameter.id));
     }
-    return values;
   }
-  for(Id const &id : ids) {
-    if(find_parameter(schema_for(mode).parameters, id) == nullptr) {
-      return std::unexpected(Error{.code = Code::invalid_argument, .message = "sim: not a parameter of this mode", .id = id});
-    }
-    values.emplace_back(id, value_of(id));
-  }
-  return values;
+  return pick(std::move(values), ids);
 }
 
 Result<WriteReport> SimDevice::write(Values const &changes, Progress &progress) {
@@ -136,15 +127,16 @@ Result<WriteReport> SimDevice::write(Values const &changes, Progress &progress) 
   bool schema_changed = false;
   bool mode_changed = false;
   Schema const now = schema_for(mode);
+  Values values_now;
   for(auto const &[id, old_value] : touched) {
-    Value new_value = value_of(id);
-    if(!same_value(new_value, old_value)) {
-      auto const *const parameter = find_parameter(now.parameters, id);
-      shapes_changed = shapes_changed || parameter == nullptr || parameter->shapes_data;
-      schema_changed = schema_changed || id == "mode" || id == "trace[2].enabled" || id == "unit.power";
-      mode_changed = mode_changed || id == "mode";
-      report.changed.emplace_back(id, std::move(new_value));
-    }
+    values_now.emplace_back(id, value_of(id));
+  }
+  report.changed = changed_since(touched, std::move(values_now));
+  for(auto const &[id, value] : report.changed) {
+    auto const *const parameter = find_parameter(now.parameters, id);
+    shapes_changed = shapes_changed || parameter == nullptr || parameter->shapes_data;
+    schema_changed = schema_changed || id == "mode" || id == "trace[2].enabled" || id == "unit.power";
+    mode_changed = mode_changed || id == "mode";
   }
   if(mode_changed) {
     armed_once = false; // an arm belongs to the mode that armed it

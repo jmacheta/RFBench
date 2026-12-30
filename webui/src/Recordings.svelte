@@ -93,7 +93,7 @@
   });
 </script>
 
-{#each [failure, readFailure].filter((text) => text !== "") as text (text)}
+{#each [failure, readFailure].filter((text) => text !== "") as text, at (at)}
   <p role="alert">{text}</p>
 {/each}
 {#if recordings !== null && recordings.length > 0}

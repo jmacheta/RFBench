@@ -5,7 +5,6 @@
 #include <optional>
 #include <set>
 #include <string>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -20,9 +19,15 @@ constexpr std::size_t max_tables = 8;
 constexpr std::size_t max_bands = 64;
 constexpr double infinity = std::numeric_limits<double>::infinity();
 
+struct BandCheck {
+  RippleBandResult result;
+  bool evaluated = false;
+  bool gap = false; // points without a value keep it from passing
+};
+
 /** `levels` is the group delay in s or the unwrapped phase in °, empty for the other formats. */
-std::tuple<RippleBandResult, bool, bool> ripple_band(RippleBandSpec const &band, std::vector<double> const &coords, device::Channel const &channel,
-                                                     SFormat format, std::vector<double> const &levels) {
+BandCheck ripple_band(RippleBandSpec const &band, std::vector<double> const &coords, device::Channel const &channel, SFormat format,
+                      std::vector<double> const &levels) {
   RippleBandResult entry{.f1 = band.f1, .f2 = band.f2, .max = band.max};
   double low = 0;
   double high = 0;
@@ -50,15 +55,15 @@ std::tuple<RippleBandResult, bool, bool> ripple_band(RippleBandSpec const &band,
   // A band not checked everywhere gives no PASS; a failure in the points it has stays one.
   if(gap && (!any || measured <= band.max)) {
     entry.reason = "the trace has no value at points of the band";
-    return {entry, false, true};
+    return {.result = entry, .gap = true};
   }
   if(!any) {
     entry.reason = "the band holds no points";
-    return {entry, false, false};
+    return {.result = entry};
   }
   entry.measured = measured;
   entry.passed = measured <= band.max;
-  return {entry, true, false};
+  return {.result = entry, .evaluated = true};
 }
 
 } // namespace
@@ -131,10 +136,10 @@ std::optional<RippleReport> evaluate_ripple(device::Frame const &frame, std::vec
     bool failed = false;
     bool gap = false;
     for(auto const &band : table.bands) {
-      auto [entry, held, unchecked] = ripple_band(band, coords, channel, table.format, levels);
+      auto [entry, checked, unchecked] = ripple_band(band, coords, channel, table.format, levels);
       gap = gap || unchecked;
-      evaluated = evaluated || held;
-      failed = failed || (held && !entry.passed);
+      evaluated = evaluated || checked;
+      failed = failed || (checked && !entry.passed);
       out.bands.push_back(std::move(entry));
     }
     if(gap && !failed) {

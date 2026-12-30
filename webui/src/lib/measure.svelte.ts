@@ -224,15 +224,20 @@ export class MeasureState {
     return id;
   }
 
-  /** The maths and markers on it go to the plain trace. */
+  /** Its markers, limit lines and ripple tables go to the plain trace of its channel; the maths on it goes. */
   async removeTrace(stream: string, id: number): Promise<void> {
     await this.clear(stream, this.memoriesOf(stream, id));
-    const { traces, markers } = without(this.of(stream), (math) => math.trace === id);
+    const settings = this.of(stream);
+    const { traces, markers } = without(settings, (math) => math.trace === id);
     const source = traces.find((trace) => trace.id === id)?.source ?? "";
     this.hidden[stream] = (this.hidden[stream] ?? []).filter((other) => other !== id);
+    const moved = <T extends { trace_no?: number }>(items: T[]): T[] =>
+      items.map((item) => (item.trace_no === id ? { ...item, trace_no: baseNumber(source, this.channels(stream)) } : item));
     await this.update(stream, {
       traces: traces.filter((trace) => trace.id !== id),
-      markers: markers.map((marker) => (marker.trace_no === id ? { ...marker, trace_no: baseNumber(source, this.channels(stream)) } : marker)),
+      markers: moved(markers),
+      limits: settings.limits && moved(settings.limits),
+      ripple: settings.ripple && moved(settings.ripple),
     });
   }
 

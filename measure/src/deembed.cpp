@@ -396,25 +396,8 @@ std::expected<AutoExtension, std::string> auto_extension(device::Frame const &fr
       step = std::max(step, coords[index] - coords[index - 1]);
     }
   }
-  // The slope of the least-squares line through (x, y), and its value at x = 0.
-  auto const line = [count](std::vector<double> const &across, std::vector<double> const &upward) {
-    double mean_x = 0;
-    double mean_y = 0;
-    for(auto const index : iota(std::size_t{0}, count)) {
-      mean_x += across[index] / static_cast<double>(count);
-      mean_y += upward[index] / static_cast<double>(count);
-    }
-    double over = 0;
-    double under = 0;
-    for(auto const index : iota(std::size_t{0}, count)) {
-      over += (across[index] - mean_x) * (upward[index] - mean_y);
-      under += (across[index] - mean_x) * (across[index] - mean_x);
-    }
-    double const slope = over / under;
-    return std::pair{slope, mean_y - (slope * mean_x)};
-  };
-  auto const [slope, unused] = line(coords, phase);
-  auto const [rising, at_dc] = line(root, loss);
+  double const slope = fit_line(coords, phase).slope;
+  auto const [rising, at_dc] = fit_line(root, loss);
   return AutoExtension{.extension = {.delay = -slope / (4 * std::numbers::pi), .loss = rising, .loss_hz = coords.back(), .dc_loss = at_dc},
                        .max_delay = 1 / (4 * step)};
 }

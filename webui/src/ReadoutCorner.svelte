@@ -3,9 +3,9 @@
   import type { CornerRow, LimitCorner } from "./lib/measure";
   import type { MeasurementHeadline } from "./lib/measurement";
 
-  let { rows, limits = null, measurement = null, warnings = [], results = [], onMenu }: {
+  let { rows, limits = [], measurement = null, warnings = [], results = [], onMenu }: {
     rows: CornerRow[];
-    limits?: LimitCorner | null;
+    limits?: LimitCorner[];
     measurement?: MeasurementHeadline | null;
     warnings?: string[];
     results?: { label: string; value: string }[];
@@ -17,7 +17,7 @@
 </script>
 
 <!-- No live region: it would announce every frame. -->
-{#if rows.length > 0 || limits !== null || measurement !== null || warnings.length > 0 || results.length > 0}
+{#if rows.length > 0 || limits.length > 0 || measurement !== null || warnings.length > 0 || results.length > 0}
   <div class="frame">
   <div class="rocorner" role="group" data-testid="readout-corner" aria-label="Marker readouts">
     {#each rows as row (row.id)}
@@ -62,13 +62,13 @@
         <span class="num">{result.value}</span>
       </div>
     {/each}
-    {#if limits !== null}
+    {#each limits as limit (limit.unit)}
       <div class="r" data-testid="limits-corner">
         <span class="nm">Limits</span>
-        <span class="num" class:fail={!limits.passed}>{cornerNumber(limits.worst)}</span>
-        <span class="u">{limits.unit}</span>
+        <span class="num" class:fail={!limit.passed}>{cornerNumber(limit.worst)}</span>
+        <span class="u">{limit.unit}</span>
       </div>
-    {/if}
+    {/each}
     {#each warnings as warning, at (at)}
       <span class="warn all" data-time-warning>⚠ {warning}</span>
     {/each}

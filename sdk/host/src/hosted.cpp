@@ -5,6 +5,7 @@
 #include <thread>
 #include <utility>
 
+#include "messages.hpp"
 #include "rfbench/device/json.hpp"
 #include "rfbench/host/hosted.hpp"
 #include "wire.hpp"
@@ -35,13 +36,6 @@ public:
   [[nodiscard]] device::StopReason stop_requested() const override { return device::StopReason::none; }
 };
 
-device::Error error_from_json(json const &object) {
-  std::string const name = object.at("code").get<std::string>();
-  return device::Error{.code = device::code_from_name(name).value_or(device::Code::device_error),
-                       .message = object.at("message").get<std::string>(),
-                       .id = object.value("target", "")};
-}
-
 template <class T> T value_or_throw(device::Result<T> result) {
   if(!result.has_value()) {
     throw std::runtime_error(result.error().message);
@@ -51,17 +45,18 @@ template <class T> T value_or_throw(device::Result<T> result) {
 
 class Process {
 public:
+  // `host`: where its log lines go; null for a discovery.
   static device::Result<std::unique_ptr<Process>> start(std::string const &name, std::filesystem::path const &module,
-                                                        std::filesystem::path const &program) {
+                                                        std::filesystem::path const &program, device::Host *host) {
     auto spawned = transport::ChildProcess::start_with_channel(program, {module.string(), name});
     if(!spawned.has_value()) {
       return std::unexpected(device::Error{.code = device::Code::io_error, .message = spawned.error().message, .id = ""});
     }
-    return std::make_unique<Process>(name, std::move(*spawned));
+    return std::make_unique<Process>(name, std::move(*spawned), host);
   }
 
-  Process(std::string name, transport::Spawned spawned)
-      : name(std::move(name)), child(std::move(spawned.process)), wire(std::in_place, std::move(spawned.channel)) {}
+  Process(std::string name, transport::Spawned spawned, device::Host *host)
+      : name(std::move(name)), host(host), child(std::move(spawned.process)), wire(std::in_place, std::move(spawned.channel)) {}
 
   Process(Process const &) = delete;
   Process &operator=(Process const &) = delete;
@@ -80,9 +75,12 @@ public:
 
   [[nodiscard]] bool alive() const { return wire.has_value(); }
 
+  [[nodiscard]] std::span<device::Parameter const> types() const { return parameters; }
+  void set_types(std::vector<device::Parameter> of_schema) { parameters = std::move(of_schema); }
+
   // `limit`: when a host that has not answered is killed.
-  device::Result<json> call(json request, device::Progress &progress, device::Sink *sink, device::Host *host,
-                            steady_clock::time_point limit = no_limit) {
+  device::Result<json> call(json request, device::Progress &progress, device::Sink *sink = nullptr, steady_clock::time_point limit = no_limit) {
+    RFBENCH_ASSERT(request.contains("call"));
     if(!wire.has_value()) {
       return std::unexpected(lost());
     }
@@ -101,7 +99,7 @@ public:
       }
       if(message->has_value()) {
         try {
-          if(auto result = take(**message, progress, sink, host); result.has_value()) {
+          if(auto result = take(**message, progress, sink); result.has_value()) {
             return std::move(*result);
           }
         } catch(std::exception const &e) {
@@ -132,8 +130,8 @@ public:
 
 private:
   // nullopt: the message was an event.
-  std::optional<device::Result<json>> take(Message const &message, device::Progress &progress, device::Sink *sink, device::Host *host) {
-    if(message.is_frame) {
+  std::optional<device::Result<json>> take(Message const &message, device::Progress &progress, device::Sink *sink) {
+    if(message.kind == Kind::frame) {
       auto decoded = value_or_throw(device::decode_frame(message.payload));
       if(sink != nullptr) {
         sink->frame(std::move(decoded.second));
@@ -165,9 +163,9 @@ private:
     } else if(event == "not_busy") {
       progress.not_busy();
     } else if(event == "log") {
-      auto const level = std::clamp(body.at("level").get<int>(), 0, static_cast<int>(device::Level::error));
+      auto const level = enum_from(body.at("level"), device::Level::error);
       if(host != nullptr) {
-        host->log(static_cast<device::Level>(level), body.at("message").get<std::string>());
+        host->log(level, body.at("message").get<std::string>());
       }
     } else if(event == "changed" && sink != nullptr) {
       sink->changed(value_or_throw(device::values_from_json(body.at("values"), parameters)), body.at("sequence").get<std::uint64_t>());
@@ -191,17 +189,16 @@ private:
 
   std::string name;
   std::string reason;
-  bool releasing = false; // the host said so during the running call
+  device::Host *host;
+  std::vector<device::Parameter> parameters; // the last schema's: the types of the values it sends
+  bool releasing = false;                    // the host said so during the running call
   transport::ChildProcess child;
   std::optional<Wire> wire;
-
-public:
-  std::vector<device::Parameter> parameters; // the last schema's: the types of the values it sends
 };
 
 class HostedDevice final : public device::Device {
 public:
-  HostedDevice(std::unique_ptr<Process> process, device::Host &host) : process(std::move(process)), host(host) {}
+  explicit HostedDevice(std::unique_ptr<Process> process) : process(std::move(process)) { RFBENCH_ASSERT(this->process != nullptr); }
 
   HostedDevice(HostedDevice const &) = delete;
   HostedDevice &operator=(HostedDevice const &) = delete;
@@ -214,7 +211,7 @@ public:
     }
     try {
       Unwatched progress;
-      std::ignore = process->call({{"call", "close"}}, progress, nullptr, &host, steady_clock::now() + close_patience);
+      std::ignore = process->call({{"call", "close"}}, progress, nullptr, steady_clock::now() + close_patience);
     } catch(...) { // NOLINT(bugprone-empty-catch): the close of a device must not throw
     }
   }
@@ -222,9 +219,9 @@ public:
   // Throws when the host is gone; the runner makes a device_error of it.
   device::Schema schema() override {
     Unwatched progress;
-    auto const result = value_or_throw(process->call({{"call", "schema"}}, progress, nullptr, &host, steady_clock::now() + schema_patience));
+    auto const result = value_or_throw(process->call({{"call", "schema"}}, progress, nullptr, steady_clock::now() + schema_patience));
     auto decoded = value_or_throw(device::schema_from_json(result));
-    process->parameters = decoded.parameters;
+    process->set_types(decoded.parameters);
     actions = decoded.actions;
     return decoded;
   }
@@ -232,11 +229,11 @@ public:
   using device::Device::read;
   device::Result<device::Values> read(std::span<device::Id const> ids, device::Progress &progress) override {
     json request{{"call", "read"}, {"ids", std::vector<device::Id>(ids.begin(), ids.end())}};
-    auto const result = process->call(std::move(request), progress, nullptr, &host);
+    auto const result = process->call(std::move(request), progress);
     if(!result.has_value()) {
       return std::unexpected(result.error());
     }
-    return device::values_from_json(*result, process->parameters);
+    return device::values_from_json(*result, process->types());
   }
 
   device::Result<device::WriteReport> write(device::Values const &changes, device::Progress &progress) override {
@@ -244,27 +241,17 @@ public:
     for(auto const &[id, value] : changes) {
       list.push_back(json::array({id, device::to_json(value)}));
     }
-    auto const result = process->call({{"call", "write"}, {"changes", std::move(list)}}, progress, nullptr, &host);
+    auto const result = process->call({{"call", "write"}, {"changes", std::move(list)}}, progress);
     if(!result.has_value()) {
       return std::unexpected(result.error());
     }
     try {
-      device::WriteReport report;
-      report.settings_sequence = result->at("sequence").get<std::uint64_t>();
-      report.schema_changed = result->at("schema_changed").get<bool>();
-      if(report.schema_changed) {
-        std::ignore = schema(); // the types of the values below
-      }
-      for(auto const &entry : result->at("results")) {
-        auto const id = entry.at("id").get<std::string>();
-        auto values = value_or_throw(device::values_from_json(json{{id, entry.at("value")}}, process->parameters));
-        report.results.push_back({.id = id,
-                                  .outcome = static_cast<device::Outcome>(std::clamp(entry.at("outcome").get<int>(), 0, 2)),
-                                  .value = std::move(values.front().second),
-                                  .message = entry.at("message").get<std::string>()});
-      }
-      report.changed = value_or_throw(device::values_from_json(result->at("changed"), process->parameters));
-      return report;
+      return report_from_json(*result, [this](bool schema_changed) {
+        if(schema_changed) {
+          std::ignore = schema();
+        }
+        return process->types();
+      });
     } catch(std::exception const &e) {
       return std::unexpected(
           device::Error{.code = device::Code::io_error, .message = std::string{"a malformed write result: "} + e.what(), .id = ""});
@@ -272,7 +259,7 @@ public:
   }
 
   device::Result<device::Values> run(device::Id const &action, device::Values const &arguments, device::Progress &progress) override {
-    auto const result = process->call({{"call", "run"}, {"action", action}, {"arguments", device::to_json(arguments)}}, progress, nullptr, &host);
+    auto const result = process->call({{"call", "run"}, {"action", action}, {"arguments", device::to_json(arguments)}}, progress);
     if(!result.has_value()) {
       return std::unexpected(result.error());
     }
@@ -281,11 +268,11 @@ public:
   }
 
   device::Result<void> acquire(device::Sink &sink) override {
-    auto result = process->call({{"call", "acquire"}}, sink, &sink, &host);
+    auto result = process->call({{"call", "acquire"}}, sink, &sink);
     // The plugin returned on pause, and the stop is idle by now: it has to see idle to stop what it runs.
     if(result.has_value() && result->value("stop", 0) == static_cast<int>(device::StopReason::pause) &&
        sink.stop_requested() == device::StopReason::idle) {
-      result = process->call({{"call", "acquire"}}, sink, &sink, &host);
+      result = process->call({{"call", "acquire"}}, sink, &sink);
     }
     if(!result.has_value()) {
       return std::unexpected(result.error());
@@ -295,67 +282,32 @@ public:
 
 private:
   std::unique_ptr<Process> process;
-  device::Host &host;
   std::vector<device::Action> actions;
 };
-
-json describe(device::DiscoveryContext const &context) {
-  json serial_ports = json::array();
-  for(auto const &port : context.serial_ports) {
-    serial_ports.push_back({{"path", port.path},
-                            {"vendor", port.vendor_id},
-                            {"product_id", port.product_id},
-                            {"serial", port.serial},
-                            {"product", port.product},
-                            {"manufacturer", port.manufacturer}});
-  }
-  json usb = json::array();
-  for(auto const &item : context.usb) {
-    usb.push_back({{"vendor", item.vendor_id},
-                   {"product_id", item.product_id},
-                   {"serial", item.serial},
-                   {"product", item.product},
-                   {"manufacturer", item.manufacturer}});
-  }
-  auto const left = std::chrono::duration_cast<milliseconds>(context.deadline - steady_clock::now());
-  return json{{"serial_ports", std::move(serial_ports)},
-              {"usb", std::move(usb)},
-              {"configured", context.configured},
-              {"open", context.open},
-              {"ms", left.count()}};
-}
 
 } // namespace
 
 // A host that cannot be started or does not answer: the error is thrown, as by a driver.
 std::vector<device::Found> HostedDriver::discover(device::DiscoveryContext const &context) {
-  auto const process = value_or_throw(Process::start(driver_name, module, program));
+  auto const process = value_or_throw(Process::start(driver_name, module, program, nullptr));
   Unwatched progress;
-  auto const result = value_or_throw(process->call({{"call", "discover"}, {"context", describe(context)}}, progress, nullptr, nullptr,
+  auto const result = value_or_throw(process->call({{"call", "discover"}, {"context", context_to_json(context)}}, progress, nullptr,
                                                    std::max(context.deadline, steady_clock::now()) + discover_margin));
-  std::vector<device::Found> found;
-  for(auto const &item : result) {
-    found.push_back({.address = item.at("address").get<std::string>(),
-                     .label = item.at("label").get<std::string>(),
-                     .serial = item.at("serial").get<std::string>(),
-                     .in_use = item.at("in_use").get<bool>(),
-                     .role = item.value("role", "")});
-  }
-  return found;
+  return found_from_json(result);
 }
 
 device::Result<std::unique_ptr<device::Device>> HostedDriver::open(std::string_view address, device::Host &host, device::Progress &progress) {
-  auto process = Process::start(driver_name, module, program);
+  auto process = Process::start(driver_name, module, program, &host);
   if(!process.has_value()) {
     return std::unexpected(process.error());
   }
   json request{
       {"call", "open"}, {"address", address}, {"log_level", static_cast<int>(host.log_level())}, {"data_directory", host.data_directory().string()}};
-  auto const opened = (*process)->call(std::move(request), progress, nullptr, &host);
+  auto const opened = (*process)->call(std::move(request), progress);
   if(!opened.has_value()) {
     return std::unexpected(opened.error());
   }
-  return std::unique_ptr<device::Device>{std::make_unique<HostedDevice>(std::move(*process), host)};
+  return std::unique_ptr<device::Device>{std::make_unique<HostedDevice>(std::move(*process))};
 }
 
 } // namespace rfbench::host

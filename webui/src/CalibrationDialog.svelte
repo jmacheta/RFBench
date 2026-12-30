@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { getContext } from "svelte";
+  import { getContext, onMount } from "svelte";
   import { assignmentProblem, detectedPorts, deviationLines, isModule, moduleOf, requestPorts, temperatureText } from "./lib/calibration";
   import { downloadBlob } from "./lib/download";
-  import { errorMessage, formatQuantity } from "./lib/format";
+  import { parseQuantity, errorMessage, formatQuantity } from "./lib/format";
   import { decodeBytes, encodeFile } from "./lib/measure";
   import { displayName } from "./lib/name";
   import type { DeviceSession, SessionPool } from "./lib/session.svelte";
@@ -45,7 +45,8 @@
     const value = tagged("vna.calibration");
     return typeof value === "string" && value !== "None" ? value : "";
   });
-  const stimulusProblem = $derived(stimulus.trim() !== "" && !Number.isFinite(Number(stimulus.replace(",", "."))) ? "The stimulus level is not a number." : null);
+  const stimulusLevel = $derived(stimulus.trim() === "" ? null : parseQuantity(stimulus, "dBm"));
+  const stimulusProblem = $derived(stimulusLevel?.ok === false ? "The stimulus level is not a number." : null);
   // A manual calibration under way is shown whatever was chosen.
   $effect(() => {
     if (session.manual !== null) {
@@ -74,6 +75,9 @@
     try {
       await listOpen();
       const { devices } = await session.client.request<{ devices: { address: string; label: string; open: boolean; role?: string }[] }>("devices.discover");
+      if (!shown) {
+        return;
+      }
       unopened = devices.filter((entry) => !entry.open && isModule(entry));
     } catch (reason) {
       error = errorMessage(reason);
@@ -98,6 +102,7 @@
       unopened = unopened.filter((entry) => entry.address !== address);
       await listOpen();
       picked = device;
+      allowUnstable = false;
     });
     opening = false;
   }
@@ -108,7 +113,10 @@
     discovered = false;
     unopened = [];
     others = [];
+    allowUnstable = false;
   }
+
+  onMount(() => session.client.on("device.closed", (params) => (others = others.filter((other) => other.deviceId !== (params as { device: string }).device))));
 
   async function attempt(work: () => Promise<void>): Promise<void> {
     error = null;
@@ -130,7 +138,7 @@
       session.startCalibration(module.deviceId, {
         ports: requestPorts(choices),
         ...(typeof set === "string" ? { set } : {}),
-        ...(stimulus.trim() === "" ? {} : { stimulus_dbm: Number(stimulus.replace(",", ".")) }),
+        ...(stimulusLevel?.ok ? { stimulus_dbm: stimulusLevel.value } : {}),
         ...(unstable ? { allow_unstable: allowUnstable } : {}),
       }, detect),
     );
@@ -196,7 +204,7 @@
     {:else if ecal !== null}
       <div class="grid">
         <label for="cal-module">Module</label>
-        <select id="cal-module" value={module.deviceId} disabled={!idle} onchange={(event) => { picked = event.currentTarget.value; setChoice = null; }}>
+        <select id="cal-module" value={module.deviceId} disabled={!idle} onchange={(event) => { picked = event.currentTarget.value; setChoice = null; allowUnstable = false; }}>
           {#each modules as entry (entry.deviceId)}
             <option value={entry.deviceId}>{nameOf(entry)}</option>
           {/each}
@@ -299,7 +307,7 @@
           const file = event.currentTarget.files?.[0];
           event.currentTarget.value = "";
           if (file !== undefined) {
-            void encodeFile(file).then((base64) => load({ file: { base64 } }));
+            void attempt(async () => load({ file: { base64: await encodeFile(file) } }));
           }
         }}
       />

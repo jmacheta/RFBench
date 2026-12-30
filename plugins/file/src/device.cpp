@@ -96,11 +96,7 @@ Schema FileDevice::schema() {
                        value_of_file("recording.date", "Recorded at", Type::text, "", "When the recording began, UTC."),
                        value_of_file("recording.datatype", "Sample format", Type::text, "", "The SigMF datatype of the data file.")};
 
-  Action single{};
-  single.id = "single_sweep";
-  single.label = "Single sweep";
-  single.description = "Plays the next tenth of a second.";
-  single.tag = "spectrum.single_sweep";
+  Action single = single_sweep_action("Plays the next tenth of a second.");
   single.group = "playback";
   schema.actions = {single};
 
@@ -197,20 +193,16 @@ Values FileDevice::follow_segment() {
   return {{"iq.center", Value{center}}, {"iq.sample_rate", Value{rate}}};
 }
 
-Result<Values> FileDevice::read(std::span<Id const> ids, [[maybe_unused]] Progress &progress) {
-  Values all = all_values();
-  if(ids.empty()) {
-    return all;
-  }
-  Values values;
-  for(Id const &id : ids) {
-    auto const *const value = find_value(all, id);
-    if(value == nullptr) {
-      return std::unexpected(Error{.code = Code::invalid_argument, .message = "file: unknown parameter", .id = id});
+Result<Values> FileDevice::read(std::span<Id const> ids, [[maybe_unused]] Progress &progress) { return pick(all_values(), ids); }
+
+void FileDevice::correct_position(std::vector<WriteResult> &results) const {
+  Value const held{time_of(position)};
+  for(auto &result : results) {
+    if(result.id == "position" && result.outcome != Outcome::rejected && !same_value(result.value, held)) {
+      result.outcome = Outcome::coerced;
+      result.value = held;
     }
-    values.emplace_back(id, *value);
   }
-  return values;
 }
 
 Result<WriteReport> FileDevice::write(Values const &changes, [[maybe_unused]] Progress &progress) {
@@ -227,9 +219,7 @@ Result<WriteReport> FileDevice::write(Values const &changes, [[maybe_unused]] Pr
     if(id == "position") {
       double const wanted = as_number(value).value_or(0);
       double const length = time_of(recording.samples);
-      std::uint64_t const target = sample_at(std::clamp(wanted, 0.0, length));
-      jumped = jumped || target != position;
-      position = target;
+      seek(sample_at(std::clamp(wanted, 0.0, length)));
       single_left = 0;
       result.outcome = wanted < 0 || wanted > length ? Outcome::coerced : Outcome::applied;
       result.value = Value{time_of(position)};
@@ -245,23 +235,15 @@ Result<WriteReport> FileDevice::write(Values const &changes, [[maybe_unused]] Pr
     } else {
       continuous = std::get<bool>(value);
       if(continuous && position >= recording.samples) {
-        position = 0; // Run at the end plays it again
-        jumped = true;
+        seek(0); // Run at the end plays it again
       }
     }
     report.results.push_back(std::move(result));
   }
-  for(auto &result : report.results) { // Run at the end moves it
-    if(Value const held{time_of(position)}; result.id == "position" && result.outcome != Outcome::rejected && !same_value(result.value, held)) {
-      result.outcome = Outcome::coerced;
-      result.value = held;
-    }
-  }
+  correct_position(report.results); // Run at the end moves it
   static_cast<void>(follow_segment());
-  for(auto &[id, value] : all_values()) {
-    if(auto const *const old = find_value(before, id); old == nullptr || !same_value(*old, value)) {
-      report.changed.emplace_back(id, std::move(value));
-    }
+  for(auto &entry : changed_since(before, all_values())) {
+    report.changed.push_back(std::move(entry));
   }
   reported_position = position;
   report.settings_sequence = settings_sequence;
@@ -273,8 +255,7 @@ Result<Values> FileDevice::run(Id const &action, [[maybe_unused]] Values const &
     return std::unexpected(Error{.code = Code::unsupported, .message = "file: unknown action", .id = action});
   }
   if(position >= recording.samples) {
-    position = 0;
-    jumped = true;
+    seek(0);
   }
   single_left = static_cast<std::uint64_t>(std::ceil(recording.info.captures[segment_of(position)].rate * single_seconds));
   return Values{};
@@ -326,6 +307,23 @@ void FileDevice::add_channels(Frame &frame, std::vector<std::complex<float>> sam
   }
 }
 
+void FileDevice::seek(std::uint64_t sample) {
+  jumped = jumped || sample != position;
+  position = sample;
+}
+
+bool FileDevice::start_over(Sink &sink) {
+  if(loop) {
+    seek(0);
+    return true;
+  }
+  continuous = false;
+  single_left = 0;
+  reported_position = position;
+  sink.changed({{"continuous", Value{false}}, {"position", Value{time_of(position)}}}, settings_sequence);
+  return false;
+}
+
 StopReason FileDevice::wait_until_due(Sink &sink) const {
   for(;;) {
     if(StopReason const stop = sink.stop_requested(); stop != StopReason::none) {
@@ -340,27 +338,18 @@ StopReason FileDevice::wait_until_due(Sink &sink) const {
 }
 
 Result<void> FileDevice::acquire(Sink &sink) {
-  auto const cancelled = [] { return std::unexpected(Error{.code = Code::cancelled, .message = "file: acquire was ended by close", .id = ""}); };
   for(;;) {
     if(StopReason const stop = wait_until_due(sink); stop != StopReason::none) {
       if(position != reported_position) {
         report_position(sink);
       }
-      return stop == StopReason::close ? Result<void>{cancelled()} : Result<void>{};
+      return ended_by(stop);
     }
     if(!continuous && single_left == 0) {
       return {}; // stopped: the runner calls again after a second, or after a write or an action
     }
-    if(position >= recording.samples) {
-      if(!loop) {
-        continuous = false;
-        single_left = 0;
-        reported_position = position;
-        sink.changed({{"continuous", Value{false}}, {"position", Value{time_of(position)}}}, settings_sequence);
-        return {};
-      }
-      position = 0;
-      jumped = true;
+    if(position >= recording.samples && !start_over(sink)) {
+      return {};
     }
     if(Values changed = follow_segment(); !changed.empty()) {
       sink.changed(std::move(changed), settings_sequence);

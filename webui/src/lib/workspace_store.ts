@@ -1,19 +1,21 @@
 // The tabs last as long as the browser tab and the server run; the saved default layouts stay in localStorage.
 
+import { browserStorage } from "./storage";
 import type { OpenDevice } from "./devices";
 import { emptyWorkspace, parseWorkspace, serialiseWorkspace, tabTitle, type Workspace } from "./layout";
 import { deviceColor } from "./rail";
 
 export const workspace_key = "rfb:workspace";
 export const measure_prefix = "rfb:measure:";
+export const plan_prefix = "rfb:plan:";
 const run_key = "rfb:run";
 
-export function startRun(run: string, storage: Storage = window.sessionStorage): void {
+export function startRun(run: string, storage: Storage = browserStorage("sessionStorage")): void {
   if (storage.getItem(run_key) === run) {
     return;
   }
   for (const key of Object.keys(storage)) {
-    if (key === workspace_key || key.startsWith(measure_prefix)) {
+    if (key === workspace_key || key.startsWith(measure_prefix) || key.startsWith(plan_prefix)) {
       storage.removeItem(key);
     }
   }
@@ -28,11 +30,11 @@ function read(storage: Read): Workspace | null {
   return text === null ? null : parseWorkspace(text);
 }
 
-export function loadWorkspace(session: Read = window.sessionStorage, local: Read = window.localStorage): Workspace {
+export function loadWorkspace(session: Read = browserStorage("sessionStorage"), local: Read = browserStorage("localStorage")): Workspace {
   return read(session) ?? { ...emptyWorkspace(), defaults: read(local)?.defaults ?? {} };
 }
 
-export function saveWorkspace(ws: Workspace, session: Write = window.sessionStorage, local: Write = window.localStorage): void {
+export function saveWorkspace(ws: Workspace, session: Write = browserStorage("sessionStorage"), local: Write = browserStorage("localStorage")): void {
   try {
     session.setItem(workspace_key, serialiseWorkspace(ws));
     local.setItem(workspace_key, serialiseWorkspace({ ...ws, tabs: [], active: 0 }));
@@ -41,14 +43,14 @@ export function saveWorkspace(ws: Workspace, session: Write = window.sessionStor
   }
 }
 
-const names_key = "rfbench.names";
+const names_key = "rfb:names";
 
 /** By address, the first seen first: a closed device keeps its name and colour. */
 export const seenNames: Record<string, string> = storedNames();
 
 function storedNames(): Record<string, string> {
   try {
-    return (JSON.parse(localStorage.getItem(names_key) ?? "{}") ?? {}) as Record<string, string>;
+    return (JSON.parse(browserStorage("localStorage").getItem(names_key) ?? "{}") ?? {}) as Record<string, string>;
   } catch {
     return {}; // a damaged entry only loses the names
   }
@@ -59,7 +61,7 @@ export function rememberNames(devices: OpenDevice[]): void {
     seenNames[device.address] = device.name;
   }
   try {
-    localStorage.setItem(names_key, JSON.stringify(seenNames));
+    browserStorage("localStorage").setItem(names_key, JSON.stringify(seenNames));
   } catch {
     // quota or privacy mode: the names last as long as the page
   }

@@ -100,7 +100,8 @@ struct DelayAperture {
  *
  * @return the formats
  */
-[[nodiscard]] PointFormats point_formats(std::complex<double> const &gamma, double reference_ohm, double delay = NAN, double unwrap = NAN);
+[[nodiscard]] PointFormats point_formats(std::complex<double> const &gamma, double reference_ohm, double delay = NAN, double unwrap = NAN)
+    RFBENCH_PRE(reference_ohm > 0);
 
 /** °, continuous from the first finite value; a non-finite point is NaN there only. */
 [[nodiscard]] std::vector<double> unwrapped_phase(device::Channel const &channel);

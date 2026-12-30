@@ -264,3 +264,31 @@ test("screenshots of the multi-channel waterfall, light and dark", async ({ page
     }
   }
 });
+
+test("a drag of the colour bar moves the scale and opens nothing, a right drag moves nothing", async ({ page }) => {
+  await openSim(page);
+  await showWaterfall(page);
+  await page.keyboard.press("Escape");
+  const bar = page.getByRole("button", { name: "Colour scale" }).first();
+  const lowest = page.locator("section.tile .bar span").first();
+  await expect(lowest).toHaveText(/\d/);
+  const settings = page.getByRole("group", { name: "Waterfall display settings" });
+  const box = (await bar.boundingBox())!;
+  const y = box.y + box.height / 2;
+  const drag = async (button: "left" | "right"): Promise<void> => {
+    await page.mouse.move(box.x + box.width * 0.4, y);
+    await page.mouse.down({ button });
+    await page.mouse.move(box.x + box.width * 0.7, y, { steps: 3 });
+    await page.mouse.up({ button });
+  };
+  const before = (await lowest.textContent())!;
+  await drag("left");
+  await expect(lowest).not.toHaveText(before);
+  await expect(settings).toBeHidden();
+  const moved = (await lowest.textContent())!;
+  await page.getByRole("button", { name: "Colour scale" }).first().dispatchEvent("pointerdown", { button: 2, clientX: box.x, pointerId: 1 });
+  await page.mouse.move(box.x + box.width * 0.2, y, { steps: 3 });
+  await expect(lowest).toHaveText(moved);
+  await bar.click();
+  await expect(settings).toBeVisible();
+});

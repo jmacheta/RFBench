@@ -53,7 +53,7 @@ inline constexpr Field when(Field field, std::string_view other, std::string_vie
 }
 
 template <std::size_t N> constexpr Field choice(std::string_view id, std::string_view label, std::array<Option, N> const &options) {
-  return {.id = id, .label = label, .kind = FieldKind::choice, .choice = options.front().value, .options = options.data(), .option_count = N};
+  return {.id = id, .label = label, .kind = FieldKind::choice, .choice = options.front().value, .options = options};
 }
 
 inline constexpr Field count(std::string_view id, std::string_view label, double min, double max, double value) {

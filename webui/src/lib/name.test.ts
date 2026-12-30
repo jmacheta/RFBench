@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { displayName } from "./name";
+import { deviceOf, displayName } from "./name";
 
 describe("displayName", () => {
   it("names a device by its label and the last six characters of its serial", () => {
@@ -32,5 +32,13 @@ describe("displayName", () => {
 describe("displayName of a serial cut inside a separator", () => {
   it("does not start the short serial with the separator", () => {
     expect(displayName("Simulated VNA", "sim-vna-1", "sim:vna")).toBe("Simulated VNA · vna-1");
+  });
+});
+
+describe("deviceOf", () => {
+  it("reads the device of a link and nothing of a broken one", () => {
+    expect(deviceOf("#/device/sim%3A1")).toBe("sim:1");
+    expect(deviceOf("#/device/%")).toBeNull();
+    expect(deviceOf("#/")).toBeNull();
   });
 });

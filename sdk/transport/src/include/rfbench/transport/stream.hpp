@@ -9,6 +9,8 @@
 #include <string>
 #include <string_view>
 
+#include "rfbench/transport/contract.hpp"
+
 // The byte streams that drivers talk to devices over. A stream is used from one thread at a time.
 
 namespace rfbench::transport {
@@ -75,7 +77,7 @@ public:
  *
  * @return the recording stream, or why the file cannot be written
  */
-[[nodiscard]] Result<std::unique_ptr<Stream>> record(std::unique_ptr<Stream> inner, std::filesystem::path const &file);
+[[nodiscard]] Result<std::unique_ptr<Stream>> record(std::unique_ptr<Stream> inner, std::filesystem::path const &file) RFBENCH_PRE(inner != nullptr);
 
 /**
  * Wraps a stream so that every write and every successful read is reported to the sink, one line each, for a log at the
@@ -89,7 +91,8 @@ public:
  *
  * @return the tracing stream
  */
-[[nodiscard]] std::unique_ptr<Stream> traced(std::unique_ptr<Stream> inner, std::function<void(std::string)> sink);
+[[nodiscard]] std::unique_ptr<Stream> traced(std::unique_ptr<Stream> inner, std::function<void(std::string)> sink)
+    RFBENCH_PRE(inner != nullptr && sink != nullptr);
 
 /**
  * Opens a recording as a stream: a write must send what the recording has next, and a read returns what the recording has next

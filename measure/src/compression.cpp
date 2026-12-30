@@ -49,9 +49,7 @@ std::optional<Compression> compression_point(std::span<std::pair<double, double>
 void run_compression(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInput const &input) {
   device::Frame const &frame = input.frame;
   out.unit = "dBm";
-  constexpr std::array<std::string_view, 2> transmissions{"s21", "s12"};
-  auto const channel = std::ranges::find_if(frame.channels, [&](auto const &one) { return std::ranges::contains(transmissions, one.id); });
-  auto const *const values = channel == frame.channels.end() ? nullptr : std::get_if<std::vector<std::complex<float>>>(&channel->data);
+  auto const *const values = transmission_of(frame);
   if(values == nullptr) {
     out.warnings.emplace_back("no trace of S21 or S12");
     return;

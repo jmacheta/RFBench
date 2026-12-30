@@ -18,7 +18,7 @@ public:
    *
    * @param host a host name or an IP address
    * @param port the port
-   * @param timeout how long the connection may take
+   * @param timeout how long the connection may take; resolving a host name may take longer
    *
    * @return the connection, or why there is none (Status::timeout when the host did not answer in time)
    */

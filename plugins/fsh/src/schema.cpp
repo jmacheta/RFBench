@@ -137,15 +137,6 @@ void add_state_parameters(std::vector<Parameter> &out) {
   out.push_back(std::move(charge));
 }
 
-Action single_sweep_action() {
-  Action single;
-  single.id = "single_sweep";
-  single.label = "Single sweep";
-  single.description = "arms one measurement; its frame comes from acquire.";
-  single.tag = "spectrum.single_sweep";
-  return single;
-}
-
 Action preset_action() {
   Action preset;
   preset.id = "preset";
@@ -395,7 +386,7 @@ Schema FshDevice::analyzer_schema() const {
   correction.group = "position";
   out.push_back(std::move(correction));
 
-  schema.actions.push_back(single_sweep_action());
+  schema.actions.push_back(single_sweep_action("arms one measurement; its frame comes from acquire."));
   schema.actions.push_back(preset_action());
 
   Action counter;
@@ -494,7 +485,7 @@ Schema FshDevice::nan_schema() const {
 
   out.push_back(continuous_parameter());
   add_state_parameters(out);
-  schema.actions.push_back(single_sweep_action());
+  schema.actions.push_back(single_sweep_action("arms one measurement; its frame comes from acquire."));
   schema.actions.push_back(preset_action());
   // The stream's one channel is the selection's, in lowercase.
   schema.streams.push_back(trace_stream("s_parameters", "S-parameters", nan_channel_id(nan_settings.s_parameter)));

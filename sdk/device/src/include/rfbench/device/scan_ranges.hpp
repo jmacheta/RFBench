@@ -1,6 +1,7 @@
 #ifndef RFBENCH_DEVICE_SCAN_RANGES_HPP
 #define RFBENCH_DEVICE_SCAN_RANGES_HPP
 
+#include <algorithm>
 #include <cstddef>
 #include <expected>
 #include <span>
@@ -70,7 +71,8 @@ inline constexpr std::size_t max_scan_points = 200000; // of all ranges together
  * @return the ranges in ascending order, none overlapping, or why the table cannot be a scan
  */
 [[nodiscard]] std::expected<std::vector<ScanRange>, std::string> scan_ranges_from(Table const &table, ScanLimits const &limits)
-    RFBENCH_PRE(limits.frequency.min < limits.frequency.max && !limits.rbws.empty());
+    RFBENCH_PRE(limits.frequency.min < limits.frequency.max && limits.time.min <= limits.time.max && !limits.rbws.empty() &&
+                limits.rbws.front() > 0 && std::ranges::is_sorted(limits.rbws));
 
 /**
  * The frequencies one range measures: its start and every whole step up to its stop.

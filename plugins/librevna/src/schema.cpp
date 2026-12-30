@@ -175,12 +175,7 @@ Schema LibreVnaDevice::build_schema(Mode target) const {
   }
   if(target != Mode::gen) {
     add(described(param("continuous", "Continuous", Type::boolean, "", "spectrum.continuous"), "Sweep continuously; off: sweep only when armed."));
-    Action single;
-    single.id = "single_sweep";
-    single.label = "Single sweep";
-    single.description = "Arms one sweep; its frame comes from acquire.";
-    single.tag = "spectrum.single_sweep";
-    schema.actions.push_back(single);
+    schema.actions.push_back(single_sweep_action("Arms one sweep; its frame comes from acquire."));
     Parameter limit = described(param("acquisition.limit", "Acquisition limit", Type::integer),
                                 "The frames a continuous run delivers before it stops; 0 is unlimited.");
     limit.ranges = {Range{.min = 0, .max = static_cast<double>(max_acquisition_limit), .step = 1}};
@@ -192,13 +187,11 @@ Schema LibreVnaDevice::build_schema(Mode target) const {
     schema.streams.push_back(stream);
   }
   // A group that names a chip of the web UI places its parameters there, the others stand under their label in Setup.
-  for(auto const &[id, label] :
-      {std::pair{"bandwidth", "Bandwidth"}, std::pair{"amplitude", "Amplitude"}, std::pair{"sweep", "Sweep"}, std::pair{"generator", "Generator"},
-       std::pair{"status", "Status"}, std::pair{"reference", "Reference"}, std::pair{"calibration", "Calibration"}}) {
-    if(std::ranges::contains(schema.parameters, std::string_view{id}, &Parameter::group)) {
-      schema.groups.push_back(Group{.id = id, .label = label, .parent = ""});
-    }
-  }
+  add_used_groups(
+      schema, std::array{Group{.id = "bandwidth", .label = "Bandwidth", .parent = ""}, Group{.id = "amplitude", .label = "Amplitude", .parent = ""},
+                         Group{.id = "sweep", .label = "Sweep", .parent = ""}, Group{.id = "generator", .label = "Generator", .parent = ""},
+                         Group{.id = "status", .label = "Status", .parent = ""}, Group{.id = "reference", .label = "Reference", .parent = ""},
+                         Group{.id = "calibration", .label = "Calibration", .parent = ""}});
   mark_advanced(schema.parameters, std::array{
                                        Advanced{.id = "dft_window"},
                                        Advanced{.id = "dft_mode"},

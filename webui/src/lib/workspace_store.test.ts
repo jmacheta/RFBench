@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { addTab, emptyWorkspace, makeTile } from "./layout";
-import { loadWorkspace, measure_prefix, saveWorkspace, startRun, workspace_key } from "./workspace_store";
+import { loadWorkspace, measure_prefix, plan_prefix, saveWorkspace, startRun, workspace_key } from "./workspace_store";
 
 /** Its keys are its own properties, as the browser's. */
 function fake(initial: Record<string, string> = {}): Storage {
@@ -39,11 +39,13 @@ describe("workspace store", () => {
     startRun("1", session);
     saveWorkspace(oneTab, session, fake());
     session.setItem(`${measure_prefix}a`, "{}");
+    session.setItem(`${plan_prefix}a`, "{}");
     startRun("1", session);
     expect(loadWorkspace(session, fake()).tabs).toHaveLength(1);
     startRun("2", session);
     expect(loadWorkspace(session, fake()).tabs).toEqual([]);
     expect(session.getItem(`${measure_prefix}a`)).toBeNull();
+    expect(session.getItem(`${plan_prefix}a`)).toBeNull();
     expect(session.getItem("other")).toBe("kept");
   });
   it("ignores a storage that refuses the write", () => {

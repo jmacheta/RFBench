@@ -1,5 +1,6 @@
 /** Complex data is re and im back to back, as `DecodedChannel` holds it. */
 
+import { numberText } from "./format";
 import { measureOfFrame, type ChannelArrays, type PointFormats, type Readout, type TimeDomainReadout } from "./measure";
 import type { JsonValue, SchemaJson, SchemaStream } from "./panel";
 import type { DecodedFrame } from "./protocol";
@@ -293,11 +294,10 @@ export interface MarkerTrace {
 }
 
 /** Under the server's names; `delay` in s and `unwrap` in ° are the header's, NaN for none. */
-function pointFormats(re: number, im: number, delay: number, unwrap: number, z0?: number): PointFormats {
+function pointFormats(re: number, im: number, delay: number, unwrap: number, z0 = z0_ohm): PointFormats {
   const mag = Math.hypot(re, im);
   const z = impedance(re, im, z0);
-  const square = z.r * z.r + z.x * z.x;
-  const [g, b] = [z.r / square, -z.x / square];
+  const { r: g, x: b } = impedance(-re, -im, 1 / z0); // −Γ gives the admittance, without dividing by an infinite Z
   const phase = (Math.atan2(im, re) * 180) / Math.PI;
   return { logmag: 20 * Math.log10(mag), mag, phase, unwrap, re, im, swr: mag < 1 ? (1 + mag) / (1 - mag) : Infinity, rl: -20 * Math.log10(mag), z_r: z.r, z_x: z.x, z_mag: Math.hypot(z.r, z.x), g, b, y_mag: Math.hypot(g, b), delay };
 }
@@ -337,4 +337,12 @@ export function markersOnChannel(readouts: Readout[], channel: string, reference
     }
     return read;
   });
+}
+
+/** The cursor's impedance on a Smith chart. */
+export function impedanceText(z: { r: number; x: number }): string {
+  if (!Number.isFinite(z.r) || !Number.isFinite(z.x)) {
+    return "Z ∞ Ω";
+  }
+  return `Z ${numberText(z.r.toFixed(2))} ${z.x < 0 ? "−" : "+"} j${numberText(Math.abs(z.x).toFixed(2))} Ω`;
 }

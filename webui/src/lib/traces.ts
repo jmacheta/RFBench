@@ -223,7 +223,8 @@ export function traceSummary(trace: TraceSetting, traces: TraceSetting[], channe
   if (mode !== undefined) {
     const label = choiceLabel(mode, values);
     const count = own("average_count");
-    parts.push(label === "Average" && count !== undefined && typeof values[count.id] === "number" ? `${label} ${values[count.id] as number}` : label);
+    const averages = mode.choices?.find((choice) => choice.id === values[mode.id])?.tag_value === "average";
+    parts.push(averages && count !== undefined && typeof values[count.id] === "number" ? `${label} ${values[count.id] as number}` : label);
   }
   if (isBase(trace, channels)) {
     parts.push(choiceLabel(detectorParameter(schema, trace.source), values));
@@ -241,4 +242,12 @@ export function traceSummary(trace: TraceSetting, traces: TraceSetting[], channe
     parts.push(`smoothed ${trace.smoothing} %`);
   }
   return parts.filter((part) => part !== "").join(", ");
+}
+
+/** The same group delay aperture in the other unit: points either side of `step` Hz, or a width in Hz; without a frame (`step` 0) the defaults. */
+export function apertureIn(unit: "pts" | "hz", value: number, step: number, span: number): number {
+  if (unit === "hz") {
+    return step > 0 ? 2 * value * step : span / 100;
+  }
+  return step > 0 ? Math.max(1, Math.round(value / (2 * step))) : 2;
 }

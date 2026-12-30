@@ -255,7 +255,7 @@ Result<DeviceManager::Impl::ToneCalls::Reading> DeviceManager::Impl::ToneCalls::
         return failed(Code::invalid_argument, sdr->id + " delivers no spectrum in dB");
       }
       // only around the tone: the span also holds the line at 0 Hz and whatever else is received
-      auto const tone = measure::find_tone(*frame, 0, freq_hz, std::min(sweep_span_hz / 8, freq_hz / 2));
+      auto const tone = measure::find_tone(*frame, freq_hz, std::min(sweep_span_hz / 8, freq_hz / 2));
       if(!tone.has_value()) {
         return failed(Code::device_error, "the received band does not hold the tone's frequency");
       }
@@ -309,7 +309,7 @@ Result<DeviceManager::Impl::ToneCalls::Reading> DeviceManager::Impl::ToneCalls::
         if(!std::exchange(dropped, true)) {
           continue;
         }
-        auto const tone = measure::find_tone(*frame, 0, freq_hz, window_hz);
+        auto const tone = measure::find_tone(*frame, freq_hz, window_hz);
         if(!tone.has_value()) {
           return failed(Code::device_error, "the received band does not hold the tone's frequency");
         }
@@ -325,7 +325,7 @@ Result<DeviceManager::Impl::ToneCalls::Reading> DeviceManager::Impl::ToneCalls::
   {
     device::Lock const lock{calls.manager.mutex};
     auto const calibrated = calls.manager.level_frame(*sdr, last);
-    offset = measure::find_tone(*calibrated, 0, freq_hz, window_hz).transform([&](auto const &tone) { return tone.peak_db - last_peak; }).value_or(0);
+    offset = measure::find_tone(*calibrated, freq_hz, window_hz).transform([&](auto const &tone) { return tone.peak_db - last_peak; }).value_or(0);
     unit = calibrated->channels.front().unit;
   }
   double const peak = median(std::move(peaks));

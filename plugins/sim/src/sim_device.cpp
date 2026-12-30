@@ -1,3 +1,4 @@
+#include "rfbench/device/text.hpp"
 #include "sim_internal.hpp"
 
 #include <algorithm>
@@ -5,6 +6,7 @@
 #include <charconv>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -16,26 +18,20 @@ using namespace rfbench::device;
 
 namespace {
 
-template <class Number> std::optional<Number> whole_number(std::string_view text) {
-  Number value{};
-  auto const [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
-  return error == std::errc{} && end == text.data() + text.size() ? std::optional{value} : std::nullopt;
-}
-
 bool take_flag(std::string_view text, bool &out) {
   out = text == "1";
   return out || text == "0";
 }
 
 bool take_count(std::string_view text, std::uint64_t &out) {
-  auto const value = whole_number<std::uint64_t>(text);
-  out = value.value_or(out);
-  return value.has_value();
+  auto const *const last = text.data() + text.size();
+  auto const [end, error] = std::from_chars(text.data(), last, out);
+  return error == std::errc{} && end == last;
 }
 
 bool take_real(std::string_view text, std::pair<double, double> range, double &out) {
-  auto const value = whole_number<double>(text);
-  bool const taken = value.has_value() && *value >= range.first && *value <= range.second; // false for NaN
+  auto const value = parse_number(text);
+  bool const taken = value.has_value() && *value >= range.first && *value <= range.second;
   out = taken ? *value : out;
   return taken;
 }
@@ -54,39 +50,61 @@ constexpr std::string_view flag_text = "0 or 1";
 constexpr std::string_view count_text = "a whole number";
 
 constexpr std::array options_known{
-    Option{"speed", "analyzer vna receiver", "a number from 0.001 to 1e9",
-           [](auto text, auto &out) { return take_real(text, speed_range, out.speed); }},
-    Option{"seed", "analyzer vna receiver", count_text, [](auto text, auto &out) { return take_count(text, out.seed); }},
-    Option{"disconnect_after", "analyzer vna", count_text, [](auto text, auto &out) { return take_count(text, out.disconnect_after); }},
-    Option{"fail_open", "analyzer", flag_text, [](auto text, auto &out) { return take_flag(text, out.fail_open); }},
-    Option{"reject_write", "analyzer", count_text, [](auto text, auto &out) { return take_count(text, out.reject_write); }},
-    Option{"cable", "analyzer", flag_text, [](auto text, auto &out) { return take_flag(text, out.cable); }},
-    Option{"rx_channels", "analyzer", "1 or 2",
-           [](auto text, auto &out) {
-             out.two_receivers = text == "2";
-             return out.two_receivers || text == "1";
-           }},
-    Option{"calibrated", "vna", flag_text, [](auto text, auto &out) { return take_flag(text, out.calibrated); }},
-    Option{"ecal", "vna", "two port digits",
-           [](auto text, auto &out) {
-             out.ecal = text;
-             return text.size() == 2 && text.find_first_not_of("01234") == std::string_view::npos;
-           }},
-    Option{"incomplete", "vna", flag_text, [](auto text, auto &out) { return take_flag(text, out.incomplete); }},
-    Option{"clock_offset", "vna", "a number of seconds",
-           [](auto text, auto &out) { return take_real(text, clock_offset_range, out.clock_offset_s); }},
-    Option{"unstable", "ecal", flag_text, [](auto text, auto &out) { return take_flag(text, out.unstable); }},
-    Option{"fail_write", "ecal", count_text, [](auto text, auto &out) { return take_count(text, out.fail_write); }},
-    Option{"line", "ecal", flag_text, [](auto text, auto &out) { return take_flag(text, out.line); }},
+    Option{.key = "speed",
+           .devices = "analyzer vna receiver",
+           .wants = "a number from 0.001 to 1e9",
+           .take = [](auto text, auto &out) { return take_real(text, speed_range, out.speed); }},
+    Option{.key = "seed",
+           .devices = "analyzer vna receiver",
+           .wants = count_text,
+           .take = [](auto text, auto &out) { return take_count(text, out.seed); }},
+    Option{.key = "disconnect_after",
+           .devices = "analyzer vna",
+           .wants = count_text,
+           .take = [](auto text, auto &out) { return take_count(text, out.disconnect_after); }},
+    Option{
+        .key = "fail_open", .devices = "analyzer", .wants = flag_text, .take = [](auto text, auto &out) { return take_flag(text, out.fail_open); }},
+    Option{.key = "reject_write",
+           .devices = "analyzer",
+           .wants = count_text,
+           .take = [](auto text, auto &out) { return take_count(text, out.reject_write); }},
+    Option{.key = "cable", .devices = "analyzer", .wants = flag_text, .take = [](auto text, auto &out) { return take_flag(text, out.cable); }},
+    Option{.key = "rx_channels",
+           .devices = "analyzer",
+           .wants = "1 or 2",
+           .take =
+               [](auto text, auto &out) {
+                 out.two_receivers = text == "2";
+                 return out.two_receivers || text == "1";
+               }},
+    Option{.key = "calibrated", .devices = "vna", .wants = flag_text, .take = [](auto text, auto &out) { return take_flag(text, out.calibrated); }},
+    Option{.key = "ecal",
+           .devices = "vna",
+           .wants = "two port digits",
+           .take =
+               [](auto text, auto &out) {
+                 out.ecal = text;
+                 return text.size() == 2 && text.find_first_not_of("01234") == std::string_view::npos;
+               }},
+    Option{.key = "incomplete", .devices = "vna", .wants = flag_text, .take = [](auto text, auto &out) { return take_flag(text, out.incomplete); }},
+    Option{.key = "clock_offset",
+           .devices = "vna",
+           .wants = "a number of seconds",
+           .take = [](auto text, auto &out) { return take_real(text, clock_offset_range, out.clock_offset_s); }},
+    Option{.key = "unstable", .devices = "ecal", .wants = flag_text, .take = [](auto text, auto &out) { return take_flag(text, out.unstable); }},
+    Option{
+        .key = "fail_write", .devices = "ecal", .wants = count_text, .take = [](auto text, auto &out) { return take_count(text, out.fail_write); }},
+    Option{.key = "line", .devices = "ecal", .wants = flag_text, .take = [](auto text, auto &out) { return take_flag(text, out.line); }},
 };
 
 Error invalid(std::string const &message) { return Error{.code = Code::invalid_argument, .message = "sim: " + message, .id = ""}; }
 
 Result<SimOptions> options_of(Address const &address) {
+  std::span<Option const> const known{options_known}; // MSVC's array iterators are no pointers
   SimOptions out;
   for(auto const &[key, text] : address.options) { // an unknown option is a typo, not something to open a device with
-    auto const *const option = std::ranges::find(options_known, key, &Option::key);
-    if(option == options_known.end() || !option->devices.contains(address.locator)) {
+    auto const option = std::ranges::find(known, key, &Option::key);
+    if(option == known.end() || !option->devices.contains(address.locator)) {
       return std::unexpected(invalid(address.locator + " has no option " + key));
     }
     if(!option->take(text, out)) {

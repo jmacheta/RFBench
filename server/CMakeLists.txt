@@ -69,22 +69,22 @@ if (RFBENCH_TESTS)
   rfbench_add_plugin(evtest SOURCES tests/evtest_plugin.cpp OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
   add_executable(
     rfbench_ut_server
-    tests/ut_jobs.cpp
-    tests/ut_methods.cpp
-    tests/ut_monitor.cpp
-    tests/ut_profiles.cpp
-    tests/ut_record.cpp
-    tests/ut_rfb.cpp
-    tests/ut_run.cpp
     tests/ut_autoset.cpp
     tests/ut_device_events.cpp
     tests/ut_frame_header.cpp
     tests/ut_iq_server.cpp
+    tests/ut_jobs.cpp
     tests/ut_measure_files.cpp
     tests/ut_measure_set.cpp
     tests/ut_measurements.cpp
+    tests/ut_methods.cpp
+    tests/ut_monitor.cpp
+    tests/ut_profiles.cpp
     tests/ut_protocol.cpp
+    tests/ut_record.cpp
     tests/ut_requests.cpp
+    tests/ut_rfb.cpp
+    tests/ut_run.cpp
     tests/ut_send_queue.cpp
     tests/ut_server.cpp
     tests/ut_server_calibration.cpp

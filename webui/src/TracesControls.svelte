@@ -1,10 +1,11 @@
 <script lang="ts">
-  import { numberText, formatSI, parseQuantity } from "./lib/format";
+  import { commitNumber, numberText, formatSI, parseQuantity } from "./lib/format";
+  import { frameStep } from "./lib/plot";
   import { measureOfFrame, trace_modes, type TraceSetting } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
   import { applies, dataKind } from "./lib/data_kind";
   import { deviceTraceParameters, inForce, traceStreams } from "./lib/rendered";
-  import { isBase, isS, math_signs, memoryDash, memoryName, memoryTime, offTraceSwitches, parseMath, traceName, traceSummary, trace_limit, unmeasured, type StoredMemory } from "./lib/traces";
+  import { isBase, isS, math_signs, memoryDash, memoryName, memoryTime, offTraceSwitches, parseMath, traceName, traceSummary, trace_limit, unmeasured, type StoredMemory, apertureIn } from "./lib/traces";
   import { channelLabel } from "./lib/views";
   import type { SchemaParameter } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
@@ -53,25 +54,20 @@
     }
   }
 
-  function commitNumber(input: HTMLInputElement, label: string, apply: (value: number) => void): void {
-    const parsed = parseQuantity(input.value, "");
-    writeError = parsed.ok ? "" : `${label} is not a number`;
-    if (parsed.ok) {
-      apply(parsed.value);
-    }
-  }
-
   let reasons = $state<Record<number, string>>({});
   let xUnit = $state("");
+  let step = 0; // of the last frame's axis
   $effect(() => {
     reasons = {};
     xUnit = "";
+    step = 0;
     if (stream === "") {
       return;
     }
     return session.onFrame(stream, (frame) => {
       reasons = Object.fromEntries((measureOfFrame(frame)?.traces ?? []).flatMap((entry) => (entry.math_reason ? [[entry.id, entry.math_reason]] : [])));
       xUnit = frame.header.x.unit ?? "";
+      step = frameStep(frame);
     });
   });
   const kind = $derived(dataKind(schema, current, xUnit));
@@ -110,9 +106,14 @@
     return parts.unit === "" ? parts.mantissa : `${parts.mantissa} ${parts.unit}`;
   }
 
+  function switchDelayUnit(unit: "pts" | "hz"): void {
+    const edge = (side: "start" | "stop"): number => Number(session.values[schema?.parameters?.find((parameter) => parameter.tag === `spectrum.${side}`)?.id ?? ""] ?? 0);
+    void measure.update(stream, { delay_aperture: apertureIn(unit, delayValue, step, edge("stop") - edge("start")), delay_aperture_unit: unit });
+  }
+
   function commitDelay(input: HTMLInputElement): void {
     if (delayUnit !== "hz") {
-      commitNumber(input, "Delay aperture", (value) => void measure.update(stream, { delay_aperture: value, delay_aperture_unit: "pts" }));
+      writeError = commitNumber(input, "Delay aperture", "pts", (value) => void measure.update(stream, { delay_aperture: value, delay_aperture_unit: "pts" }));
       return;
     }
     const parsed = parseQuantity(input.value, "Hz", formatSI(delayValue, "Hz").unit);
@@ -150,7 +151,7 @@
     aria-label={label}
     value={numberText(value)}
     {disabled}
-    onchange={(event) => commitNumber(event.currentTarget, text, apply)}
+    onchange={(event) => (writeError = commitNumber(event.currentTarget, text, unit, apply))}
   />
   <span class="unitcol">{unit}</span>
 {/snippet}
@@ -349,7 +350,7 @@
           class="aperture"
           aria-label="Delay aperture unit"
           value={delayUnit}
-          onchange={(event) => void measure.update(stream, { delay_aperture: delayValue, delay_aperture_unit: event.currentTarget.value === "hz" ? "hz" : "pts" })}
+          onchange={(event) => switchDelayUnit(event.currentTarget.value === "hz" ? "hz" : "pts")}
         >
           <option value="pts">pts</option>
           <option value="hz">Hz</option>

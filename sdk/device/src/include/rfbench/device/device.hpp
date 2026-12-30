@@ -67,6 +67,9 @@ struct Address {
  */
 [[nodiscard]] Result<Address> parse_address(std::string_view address);
 
+/** Encodes '?', '&', '=' and '%', for a locator or an option value of an address. */
+[[nodiscard]] std::string percent_encode(std::string_view text);
+
 /**
  * Maps a transport failure to a device error: timeout → timeout, disconnected → disconnected, in_use → busy,
  * aborted → cancelled, device → device_error, failed → io_error.
@@ -215,12 +218,16 @@ struct Grid {
   double start = 0;
   double stop = 0;
   std::uint32_t count = 0;
+
+  bool operator==(Grid const &) const = default;
 };
 
 // The axis of a frame: a uniform grid or explicit points; unit is an SI symbol ("Hz", "s", "m", "dBm").
 struct Axis {
   std::variant<Grid, std::vector<double>> points;
   std::string unit;
+
+  bool operator==(Axis const &) const = default;
 };
 
 // One curve or one set of rows of a frame: x.count values (× y->count for 2-D). unit "" for complex S-parameters.
@@ -331,7 +338,7 @@ public:
    *
    * @return the schema describing the device in its current state
    */
-  virtual Schema schema() = 0;
+  [[nodiscard]] virtual Schema schema() = 0;
 
   /**
    * Reads current values, from the device what it reports and from the plugin's copy what it cannot report.
@@ -341,7 +348,7 @@ public:
    *
    * @return the values, or why the read failed
    */
-  virtual Result<Values> read(std::span<Id const> ids, Progress &progress) = 0;
+  [[nodiscard]] virtual Result<Values> read(std::span<Id const> ids, Progress &progress) = 0;
 
   // read with the ids written in braces, which a std::span takes only with a C++26 library; a derived class names it with
   // `using Device::read;`.
@@ -355,7 +362,7 @@ public:
    *
    * @return what each change did and every value that changed, or why the write failed as a whole
    */
-  virtual Result<WriteReport> write(Values const &changes, Progress &progress) = 0;
+  [[nodiscard]] virtual Result<WriteReport> write(Values const &changes, Progress &progress) = 0;
 
   /**
    * Runs an action; a long_running one reports progress, a cancellable one returns Error{cancelled} on cancel.
@@ -366,7 +373,7 @@ public:
    *
    * @return the action's results, or why it failed
    */
-  virtual Result<Values> run(Id const &action, Values const &arguments, Progress &progress) = 0;
+  [[nodiscard]] virtual Result<Values> run(Id const &action, Values const &arguments, Progress &progress) = 0;
 
   /**
    * Delivers frames and changed values until stop_requested() is not none; it never returns after one frame.
@@ -375,7 +382,7 @@ public:
    *
    * @return nothing, or why the device failed (Code::disconnected closes it)
    */
-  virtual Result<void> acquire(Sink &sink) = 0;
+  [[nodiscard]] virtual Result<void> acquire(Sink &sink) = 0;
 };
 
 // Given to Driver::open; owned by the DeviceRunner; outlives the Device.

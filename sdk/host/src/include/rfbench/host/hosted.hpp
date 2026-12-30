@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "rfbench/device/device.hpp"
+#include "rfbench/transport/contract.hpp"
 
 namespace rfbench::host {
 
@@ -23,7 +24,7 @@ public:
    * @param module the module file
    * @param program the host program, rfb-plugin-host
    */
-  HostedDriver(std::string name, std::filesystem::path module, std::filesystem::path program)
+  HostedDriver(std::string name, std::filesystem::path module, std::filesystem::path program) RFBENCH_PRE(!name.empty() && !program.empty())
       : driver_name(std::move(name)), module(std::move(module)), program(std::move(program)) {}
 
   [[nodiscard]] std::string_view name() const override { return driver_name; }

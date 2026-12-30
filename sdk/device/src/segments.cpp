@@ -124,6 +124,7 @@ double first_frequency(std::span<SweepSegment const> segments, std::size_t index
 }
 
 std::vector<double> segment_frequencies(std::span<SweepSegment const> segments) {
+  RFBENCH_ASSERT(std::ranges::all_of(segments, [](SweepSegment const &segment) { return segment.points >= 2; }));
   std::vector<double> frequencies;
   for(auto const &[position, segment] : enumerate(segments)) {
     double const start = first_frequency(segments, static_cast<std::size_t>(position));

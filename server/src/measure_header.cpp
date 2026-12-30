@@ -141,7 +141,7 @@ nlohmann::json column_json(measure::Field const &field) {
   if(!field.choice.empty()) {
     out["default"] = field.choice;
   }
-  for(auto const &option : std::span{field.options, field.option_count}) {
+  for(auto const &option : field.options) {
     out["options"].push_back(nlohmann::json{{"value", option.value}, {"label", option.label}});
   }
   if(!field.when_field.empty()) {
@@ -405,7 +405,7 @@ nlohmann::json methods_json() {
   nlohmann::json methods = nlohmann::json::array();
   for(auto const &method : measure::measurement_methods()) {
     nlohmann::json fields = nlohmann::json::array();
-    for(auto const &field : method.described()) {
+    for(auto const &field : method.fields) {
       fields.push_back(field_json(field));
     }
     methods.push_back(nlohmann::json{{"id", method.id},

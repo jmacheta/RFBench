@@ -19,6 +19,8 @@
 #include <pthread.h>
 #include <sys/file.h>
 #include <termios.h>
+
+#include "posix_io.hpp"
 #endif
 
 #include "rfbench/test_support/latency.hpp"
@@ -337,6 +339,15 @@ TEST(SerialPort, ASignalDoesNotShortenAWait) {
   EXPECT_GE(waited, 290ms);
 }
 
+TEST(PosixErrors, ALinkTheNetworkLostIsDisconnectedOnAnOpenConnectionOnly) {
+  for(int const code : {ETIMEDOUT, ENOTCONN, EHOSTUNREACH, ENETUNREACH, ENETDOWN, ECONNABORTED}) {
+    errno = code;
+    EXPECT_EQ(rfbench::transport::posix::connection_error("read").error().status, Status::disconnected) << code;
+    errno = code;
+    EXPECT_EQ(rfbench::transport::posix::system_error("connect").error().status, Status::failed) << code;
+  }
+}
+
 TEST(SerialPort, ReportsAPortThatIsGone) {
   auto terminal = std::make_unique<Terminal>();
   auto port = rfbench::transport::SerialPort::open(terminal->slave);
@@ -623,9 +634,12 @@ TEST(Announce, ParsesExactlyWhatItEncodes) {
   EXPECT_FALSE(parse_announcement(changed(4, 2)).has_value()) << "version";
   EXPECT_FALSE(parse_announcement(changed(16, ' ')).has_value()) << "a blank in the name";
   EXPECT_FALSE(parse_announcement(changed(16, '\x1b')).has_value()) << "an escape in the name";
-  EXPECT_FALSE(parse_announcement(rfbench::transport::encode_announcement({.instance = 1, .port = 0, .name = "a"})).has_value()) << "port 0";
-  EXPECT_FALSE(parse_announcement(rfbench::transport::encode_announcement({.instance = 1, .port = 1, .name = ""})).has_value());
-  EXPECT_FALSE(parse_announcement(rfbench::transport::encode_announcement({.instance = 1, .port = 1, .name = std::string(64, 'a')})).has_value());
+  std::string no_port = changed(13, 0);
+  no_port[14] = 0;
+  EXPECT_FALSE(parse_announcement(no_port).has_value()) << "port 0";
+  std::string const head = packet.substr(0, 15); // up to the name's length
+  EXPECT_FALSE(parse_announcement(head + '\0').has_value()) << "no name";
+  EXPECT_FALSE(parse_announcement(head + static_cast<char>(64) + std::string(64, 'a')).has_value()) << "a name too long";
 
   EXPECT_TRUE(rfbench::transport::is_discovery_query(rfbench::transport::discovery_query()));
   EXPECT_FALSE(rfbench::transport::is_discovery_query("RFBQ\x01")) << "shorter than an answer";

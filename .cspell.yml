@@ -404,6 +404,7 @@ words:
 - unwindowed
 - uplot
 - usrp
+- valuenow
 - vbat
 - vite
 - vitest
@@ -418,6 +419,8 @@ words:
 - winepath
 - wineprefix
 - wsadata
+- wsaenetreset
+- wsaenotconn
 - wsaeshutdown
 - wsapollfd
 - xadc

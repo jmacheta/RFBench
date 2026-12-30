@@ -15,6 +15,7 @@ using rfbench::device::abi_version;
 using rfbench::device::Bytes;
 using rfbench::device::Code;
 using rfbench::device::parse_address;
+using rfbench::device::percent_encode;
 using rfbench::device::PluginLibrary;
 using rfbench::device::Scalar;
 using rfbench::device::Table;
@@ -88,6 +89,15 @@ TEST(DeviceAddress, ParseAddressDecodesPercentEncoding) {
   auto const malformed_value = parse_address("sim:x?a=%zz");
   ASSERT_FALSE(malformed_value.has_value());
   EXPECT_EQ(malformed_value.error().code, Code::invalid_argument);
+}
+
+TEST(DeviceAddress, PercentEncodeIsReadBackByParseAddress) {
+  std::string const inner = "file:a?b&c=100% d/e";
+  EXPECT_EQ(percent_encode(inner), "file:a%3Fb%26c%3D100%25 d/e");
+  auto const parsed = parse_address("remote:" + percent_encode(inner) + "?inner=" + percent_encode(inner));
+  ASSERT_TRUE(parsed.has_value());
+  EXPECT_EQ(parsed->locator, inner);
+  EXPECT_EQ(parsed->options.at("inner"), inner);
 }
 
 TEST(DeviceAddress, ParseAddressRejectsAnAddressWithoutPlugin) {

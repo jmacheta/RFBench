@@ -5,9 +5,12 @@
 #include <cmath>
 #include <complex>
 #include <cstdint>
+#include <expected>
+#include <functional>
 #include <limits>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -16,6 +19,7 @@
 
 #include "rfbench/device/device.hpp"
 #include "rfbench/device/helpers.hpp"
+#include "rfbench/measure/levels.hpp"
 #include "rfbench/measure/measure.hpp"
 #include "rfbench/transport/contract.hpp"
 
@@ -120,13 +124,6 @@ inline std::optional<std::size_t> first_channel(device::Frame const &frame, devi
 }
 
 inline bool is_complex(device::Channel const &channel) { return std::holds_alternative<std::vector<std::complex<float>>>(channel.data); }
-
-inline std::uint64_t axis_points(device::Axis const &axis) {
-  if(auto const *points = std::get_if<std::vector<double>>(&axis.points); points != nullptr) {
-    return points->size();
-  }
-  return std::get<device::Grid>(axis.points).count;
-}
 
 inline std::vector<double> x_values(device::Axis const &axis, std::size_t count) {
   if(auto const *points = std::get_if<std::vector<double>>(&axis.points); points != nullptr) {
@@ -352,6 +349,59 @@ struct Prepared {
   [[nodiscard]] bool consistent() const { return level.size() == x.size() && power.size() == x.size() && x_min <= x_max && noise_bandwidth > 0; }
 };
 
+// The top of the parabola through three equally spaced points: `shift` in points from the middle one.
+struct Vertex {
+  double shift = 0;
+  double height = 0;
+};
+
+/** nullopt without a maximum; a minimum is found with all three negated. */
+inline std::optional<Vertex> vertex(double left, double middle, double right) {
+  double const bend = left - (2 * middle) + right;
+  if(!std::isfinite(bend) || !(bend < 0)) {
+    return std::nullopt;
+  }
+  double const shift = 0.5 * (left - right) / bend;
+  return Vertex{.shift = shift, .height = middle - ((left - right) * shift / 4)};
+}
+
+/** The x where the line from `above` to `below` passes `threshold`; `above.x` when it does not start over it. */
+inline double crossing(Point above, Point below, double threshold) {
+  if(!(above.y > threshold) || above.y == below.y) {
+    return above.x;
+  }
+  return above.x + ((above.y - threshold) / (above.y - below.y) * (below.x - above.x));
+}
+
+struct Line {
+  double slope = 0;
+  double offset = 0; // at x = 0
+};
+
+/** The least-squares line; flat through the mean where x does not spread. */
+inline Line fit_line(std::span<double const> x, std::span<double const> y) RFBENCH_PRE(!x.empty() && x.size() == y.size()) {
+  auto const count = static_cast<double>(x.size());
+  double const mean_x = std::ranges::fold_left(x, 0.0, std::plus{}) / count;
+  double const mean_y = std::ranges::fold_left(y, 0.0, std::plus{}) / count;
+  double over = 0;
+  double under = 0;
+  for(auto const &[at_x, at_y] : std::views::zip(x, y)) {
+    over += (at_x - mean_x) * (at_y - mean_y);
+    under += (at_x - mean_x) * (at_x - mean_x);
+  }
+  double const slope = under > 0 ? over / under : 0;
+  return {.slope = slope, .offset = mean_y - (slope * mean_x)};
+}
+
+/** The values of S21 or S12, whichever channel comes first; nullptr: neither is there. */
+inline std::vector<std::complex<float>> const *transmission_of(device::Frame const &frame) {
+  auto const channel = std::ranges::find_if(frame.channels, [](device::Channel const &one) { return one.id == "s21" || one.id == "s12"; });
+  return channel == frame.channels.end() ? nullptr : std::get_if<std::vector<std::complex<float>>>(&channel->data);
+}
+
+/** 10·log10 of the power per Hz of `width`. */
+inline double density_db(double power, double width) { return 10.0 * std::log10(power / width); }
+
 // Levels in dB.
 struct Noise {
   double floor = 0; // the median
@@ -393,11 +443,6 @@ inline double spacing_of(Prepared const &prepared) {
   return prepared.x.size() < 2 ? 0.0 : (prepared.x_max - prepared.x_min) / static_cast<double>(prepared.x.size() - 1);
 }
 
-struct Extent {
-  double low = 0;
-  double high = 0;
-};
-
 // Hz: the one asked for and the one a point's level is in.
 struct Bandwidths {
   double integration = 0; // 0: the points as read
@@ -433,6 +478,7 @@ struct Integrated {
   std::vector<double> running; // the power below each edge
 
   Integrated(Prepared const &trace, Bandwidths widths)
+      RFBENCH_PRE(widths.noise > 0 && widths.integration >= 0 && trace.x.size() == trace.power.size())
       : prepared{&trace}, half{widths.integration / 2}, noise{widths.noise}, edges(trace.x.size() + 1, 0.0), running(trace.x.size() + 1, 0.0) {
     std::size_t const count = trace.x.size();
     if(count == 0) {
@@ -470,33 +516,34 @@ struct Integrated {
   }
 
   /** The power in the window, linear; a window of no width takes the point it lies on. */
-  [[nodiscard]] double linear(Extent extent) const RFBENCH_PRE(extent.low <= extent.high) {
-    if(extent.low < extent.high) {
-      return std::max(below(extent.high) - below(extent.low), 0.0);
+  [[nodiscard]] double linear(Interval extent) const RFBENCH_PRE(extent.from <= extent.to) {
+    if(extent.from < extent.to) {
+      return std::max(below(extent.to) - below(extent.from), 0.0);
     }
     if(prepared->x.empty()) {
       return 0;
     }
-    std::size_t const point = nearest_point(prepared->x, extent.low);
+    std::size_t const point = nearest_point(prepared->x, extent.from);
     double const width = width_of(prepared->x, point);
-    return std::abs(prepared->x[point] - extent.low) <= width / 2 ? prepared->power[point] * width / noise : 0.0;
+    return std::abs(prepared->x[point] - extent.from) <= width / 2 ? prepared->power[point] * width / noise : 0.0;
   }
 
   /** dB scale of the unit */
-  [[nodiscard]] double between(Extent extent) const RFBENCH_PRE(extent.low <= extent.high) { return 10.0 * std::log10(linear(extent)); }
+  [[nodiscard]] double between(Interval extent) const RFBENCH_PRE(extent.from <= extent.to) { return 10.0 * std::log10(linear(extent)); }
 
   /** As read with a bandwidth of 0, else the power in the bandwidth around it. */
   [[nodiscard]] double at(std::size_t point) const RFBENCH_PRE(point < prepared->x.size()) {
     double const x_value = prepared->x[point];
-    return half > 0 ? between({.low = x_value - half, .high = x_value + half}) : prepared->level[point];
+    return half > 0 ? between({.from = x_value - half, .to = x_value + half}) : prepared->level[point];
   }
 };
 
 /** The points at which (100 - percent) / 2 of the power has passed from either end; nullopt: the trace holds none. */
-[[nodiscard]] std::pair<std::optional<double>, std::optional<double>> occupied_edges(Prepared const &prepared, double percent);
+[[nodiscard]] std::pair<std::optional<double>, std::optional<double>> occupied_edges(Prepared const &prepared, double percent)
+    RFBENCH_PRE(percent >= 0 && percent <= 100);
 
 /** Where the outermost points `down` dB under the peak cross that level; nullopt: the trace ends or has a gap there. */
-[[nodiscard]] std::pair<std::optional<double>, std::optional<double>> edges_below_peak(Prepared const &prepared, double down);
+[[nodiscard]] std::pair<std::optional<double>, std::optional<double>> edges_below_peak(Prepared const &prepared, double down) RFBENCH_PRE(down > 0);
 
 // A frame as a method reads it; `prepared` and `prov` are empty for the methods that read the channels themselves.
 struct MeasurementInput {
@@ -534,18 +581,13 @@ inline bool held_value(MeasurementResult const &previous, std::string_view id) {
 /** The places of the frame before: the rows `<id>1`, `<id>2`, … that hold one. */
 [[nodiscard]] std::vector<Point> placed_before(MeasurementResult const &previous, std::string_view id);
 
-/** The parts of the x axis a limit covers: one, or one on each side of the carrier. */
-struct Window {
-  double low = 0;
-  double high = 0;
-};
-
 // Where a limit counts from: the carrier and the channel's width.
 struct Placement {
   double centre = 0;
   double width = 0;
 };
-[[nodiscard]] std::vector<Window> windows_of(Limit const &limit, Placement at_place);
+/** The parts of the x axis a limit covers: one, or one on each side of the carrier. */
+[[nodiscard]] std::vector<Interval> windows_of(Limit const &limit, Placement at_place);
 
 /** How far a point is from where the limit counts from. */
 [[nodiscard]] inline double distance_of(Limit const &limit, double x, double centre, double width) {
@@ -554,6 +596,15 @@ struct Placement {
   }
   return std::abs(x - centre) / (limit.from == "width" ? width : 1.0);
 }
+
+// One row of an ACLR's "adjacent" table: a band on each side of the channel.
+struct Adjacent {
+  double offset = 0; // Hz from the channel's middle
+  double bandwidth = 0;
+  bool relative = true; // the limit is on the ratio in dBc, else on the power
+  std::optional<double> limit;
+};
+[[nodiscard]] std::vector<Adjacent> adjacent_of(MeasurementSpec const &spec);
 
 /** The phase noise offsets and their limits; 1k, 10k, 100k and 1M where the settings name none. */
 [[nodiscard]] std::vector<std::pair<double, std::optional<double>>> noise_offsets(MeasurementSpec const &spec);
@@ -582,12 +633,30 @@ std::vector<Readout> evaluate_on_traces(Result const &result, std::vector<Marker
                                         Memory const *memory, double excursion, std::vector<MarkerPlace> const &live_places,
                                         DelayAperture const &aperture);
 
-// limits.cpp
+// limits.cpp: what the live limit lines and the monitor judge alike.
 /** nullopt outside the line's x range. */
 std::optional<double> line_level(LimitSpec const &line, double at_x);
-/** The reference level's value in y, or the marker's x and level; the marker must sit on the line's channel. */
-std::optional<std::pair<double, double>> reference_shifts(LimitSpec const &line, device::Frame const &frame, device::Schema const &schema,
-                                                          std::vector<Readout> const &markers, std::string const &channel_id, std::string &reason);
+
+// What a relative line's points are offsets from.
+struct Shift {
+  double x = 0;
+  double y = 0;
+};
+
+/** The reference level's value in y, or the marker's x and level; why there is none. The marker must sit on the line's channel. */
+std::expected<Shift, std::string> reference_shifts(LimitSpec const &line, device::Frame const &frame, device::Schema const &schema,
+                                                   std::vector<Readout> const &markers, std::string const &channel_id);
+
+/** Why the line cannot judge a channel in `unit`; nullopt when it can. */
+std::optional<std::string> line_refusal(LimitSpec const &line, bool complex_channel, std::string const &unit);
+
+struct Margin {
+  double limit = 0;  // in the unit of the levels
+  double margin = 0; // negative over the limit
+};
+
+/** `point` is x and level; with `unit` the margin is in dB, else in the levels' unit. nullopt outside the line's x range. */
+std::optional<Margin> margin_at(LimitSpec const &line, Point point, Shift shift = {}, LevelUnit const *unit = nullptr);
 
 } // namespace rfbench::measure
 

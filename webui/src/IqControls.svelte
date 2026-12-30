@@ -1,6 +1,6 @@
 <script lang="ts">
   import { channelLabel, iqKind } from "./lib/views";
-  import { formatSI, parseQuantity } from "./lib/format";
+  import { fieldParts, parseQuantity } from "./lib/format";
   import { demod_modes } from "./lib/iq";
   import { measureOf } from "./lib/measure.svelte";
   import type { IqViewSetting } from "./lib/measure";
@@ -38,11 +38,12 @@
     { id: "high_pass", label: "Post high-pass", unit: "Hz", title: "High-pass of the demodulated signal; empty or 0: off" },
   ];
 
-  function text(value: unknown, unit: string, digits = 4): string {
+  /** Without `digits` the whole value. */
+  function text(value: unknown, unit: string, digits?: number): string {
     if (typeof value !== "number" || value === 0) {
       return "";
     }
-    const parts = formatSI(value, unit, digits);
+    const parts = fieldParts(value, unit, digits);
     return `${parts.mantissa} ${parts.unit}`;
   }
 
@@ -50,19 +51,19 @@
   function limits(id: Field["id"], unit: string): string {
     const info = frame?.header.info ?? {};
     if (id === "offset") {
-      const max = text(info["iqv.offset_max"], unit);
+      const max = text(info["iqv.offset_max"], unit, 4);
       return max === "" ? "" : ` (±${max})`;
     }
-    const min = text(info[`iqv.${id}_min`], unit);
-    return min === "" ? "" : ` (${min} to ${text(info[`iqv.${id}_max`], unit)})`;
+    const min = text(info[`iqv.${id}_min`], unit, 4);
+    return min === "" ? "" : ` (${min} to ${text(info[`iqv.${id}_max`], unit, 4)})`;
   }
 
-  function commit(id: Field["id"], unit: "s" | "Hz", input: HTMLInputElement): void {
+  function commit({ id, label, unit }: Field, input: HTMLInputElement): void {
     let value = 0;
     if (input.value.trim() !== "") {
       const parsed = parseQuantity(input.value, unit);
       if (!parsed.ok || (id !== "offset" && parsed.value < 0)) {
-        error = parsed.ok ? `${id} is negative` : parsed.reason;
+        error = parsed.ok ? `${label} is negative` : parsed.reason;
         return;
       }
       value = parsed.value;
@@ -90,7 +91,7 @@
     title={field.title + limits(field.id, field.unit)}
     placeholder={field.id === "offset" ? "0 Hz" : field.id.endsWith("_pass") ? "Off" : text(frame?.header.provenance?.[`iqv.${field.id}`], field.unit, 3) || "Auto"}
     value={text(setting[field.id], field.unit)}
-    onchange={(event) => commit(field.id, field.unit, event.currentTarget)}
+    onchange={(event) => commit(field, event.currentTarget)}
   />
 {/snippet}
 

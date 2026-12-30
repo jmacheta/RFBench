@@ -137,12 +137,14 @@ double window_sidelobe_db(std::string_view name, double kaiser_beta) {
     return sidelobe_hann_db;
   }
   if(name == "kaiser") {
-    auto const above = std::ranges::upper_bound(sidelobe_kaiser_db, kaiser_beta, {}, &std::pair<double, double>::first);
-    if(above == sidelobe_kaiser_db.begin() || above == sidelobe_kaiser_db.end()) {
-      return above == sidelobe_kaiser_db.begin() ? sidelobe_rect_db : sidelobe_kaiser_db.back().second;
+    auto const past = static_cast<std::size_t>(
+        std::ranges::count_if(sidelobe_kaiser_db, [&](double beta) { return beta <= kaiser_beta; }, &std::pair<double, double>::first));
+    if(past == 0 || past == sidelobe_kaiser_db.size()) {
+      return past == 0 ? sidelobe_rect_db : sidelobe_kaiser_db.back().second;
     }
-    auto const below = std::prev(above);
-    return std::lerp(below->second, above->second, (kaiser_beta - below->first) / (above->first - below->first));
+    auto const &[low_beta, low_db] = sidelobe_kaiser_db.at(past - 1);
+    auto const &[high_beta, high_db] = sidelobe_kaiser_db.at(past);
+    return std::lerp(low_db, high_db, (kaiser_beta - low_beta) / (high_beta - low_beta));
   }
   return sidelobe_rect_db; // rect
 }
@@ -267,15 +269,13 @@ std::vector<TimeDomainFault> dtf_faults(
     double const y_left = mag[(index + count - 1) % count];
     double const y_peak = mag[index];
     double const y_right = mag[index + 1];
-    double const curvature = y_left - (2.0 * y_peak) + y_right;
-    double const offset = curvature != 0.0 ? 0.5 * (y_left - y_right) / curvature : 0.0;
-    double const level = y_peak - (0.25 * (y_left - y_right) * offset);
-    if(level <= 0.0) {
+    Vertex const top = vertex(y_left, y_peak, y_right).value_or(Vertex{.shift = 0, .height = y_peak});
+    if(top.height <= 0.0) {
       continue;
     }
-    double const fault_time = std::max(0.0, grid_t[index] + (offset * bin)); // the first point cannot refine below 0
+    double const fault_time = std::max(0.0, grid_t[index] + (top.shift * bin)); // the first point cannot refine below 0
     faults.push_back(
-        TimeDomainFault{.distance = fault_time * velocity_factor * speed_of_light / round_trip_factor, .level_db = 20.0 * std::log10(level)});
+        TimeDomainFault{.distance = fault_time * velocity_factor * speed_of_light / round_trip_factor, .level_db = 20.0 * std::log10(top.height)});
   }
   std::ranges::stable_sort(faults, [](TimeDomainFault const &lhs, TimeDomainFault const &rhs) { return lhs.level_db > rhs.level_db; });
   faults.resize(std::min<std::size_t>(faults.size(), 10));

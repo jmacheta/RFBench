@@ -47,7 +47,11 @@
     void attempt(() => store(made.kit));
   }
 
+  // The kit asked about: a kit holds a bought kit's coefficients.
+  let deleting = $state("");
+
   function remove(): void {
+    deleting = "";
     void attempt(async () => {
       await session.client.request("calibration.kit.delete", { name: edited });
       saved("");
@@ -107,7 +111,13 @@
   {/if}
   <div class="row">
     <button onclick={save}>Save kit</button>
-    <button disabled={edited === ""} onclick={remove}>Delete kit</button>
+    {#if deleting !== "" && deleting === edited}
+      <span>Delete {edited}?</span>
+      <button onclick={remove}>Delete</button>
+      <button onclick={() => (deleting = "")}>Keep</button>
+    {:else}
+      <button disabled={edited === ""} onclick={() => (deleting = edited)}>Delete kit</button>
+    {/if}
     <button disabled={edited === ""} title="The saved kit as one file" onclick={exportKit}>Export</button>
     <button onclick={() => fileInput?.click()}>Import…</button>
     <input

@@ -296,7 +296,7 @@ TEST_F(EvTest, AnActionThatFailsAnswersDoneWithTheError) {
 
 TEST_F(EvTest, ARecordingWithoutASampleRateIsRefused) {
   ClientId const client = hello();
-  std::string const device = open_device(client, "evtest:norate");
+  std::string const device = open_device(client, "evtest:no_rate");
   ASSERT_FALSE(device.empty());
   manager->request(client, request(100, "record.start", {{"device", device}}));
   auto const answer = wait_answer(*manager, client, 100);

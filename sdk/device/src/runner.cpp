@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -39,11 +40,6 @@ template <class T, class F> Result<T> guard_call(Id id, F &&call) {
   }
 }
 
-std::size_t points_of(Axis const &axis) {
-  auto const *const grid = std::get_if<Grid>(&axis.points);
-  return grid != nullptr ? grid->count : std::get<std::vector<double>>(axis.points).size();
-}
-
 // What a frame breaks of the device model, or "".
 std::string breach_of(Frame const &frame, Schema const &schema) {
   auto const stream = std::ranges::find(schema.streams, frame.stream, &Stream::id);
@@ -53,13 +49,18 @@ std::string breach_of(Frame const &frame, Schema const &schema) {
   if(!std::ranges::equal(frame.channels, stream->channels, {}, &Channel::id)) {
     return "a frame of " + frame.stream + " without exactly the channels of its stream";
   }
-  std::size_t const points = points_of(frame.x) * (frame.y.has_value() ? points_of(*frame.y) : 1);
+  std::size_t const points = frame_points(frame);
   for(auto const &channel : frame.channels) {
     if(std::visit([](auto const &data) { return data.size(); }, channel.data) != points) {
       return "channel " + channel.id + " has another number of values than the axes of " + frame.stream;
     }
   }
-  if(frame.swept.has_value() && (frame.complete || *frame.swept > points)) {
+  return {};
+}
+
+// Apart from the others: `swept` also comes from another server.
+std::string swept_breach_of(Frame const &frame) {
+  if(frame.swept.has_value() && (frame.complete || *frame.swept > frame_points(frame))) {
     return "a running sweep of " + frame.stream + " that is complete or has more points than its axis";
   }
   return {};
@@ -93,6 +94,7 @@ public:
   }
 
   void close() {
+    RFBENCH_ASSERT(std::this_thread::get_id() != runner.get_id());
     {
       Lock const lock{mutex};
       closing = true;
@@ -101,6 +103,7 @@ public:
     if(runner.joinable()) {
       runner.join(); // it has joined the watchdog
     }
+    close_returned = true;
   }
 
   // The public methods enqueue under the lock and return; nothing here calls done or an event.
@@ -139,20 +142,17 @@ public:
     if(operation == 0) { // 0 is the acquire loop; run() never hands it out
       return;
     }
-    {
-      Lock const lock{mutex};
-      if(running_op.has_value() && *running_op == operation) {
-        cancel_op = operation;
+    Lock const lock{mutex};
+    if(running_op.has_value() && *running_op == operation) {
+      cancel_op = operation;
+      return;
+    }
+    for(auto &command : queue) {
+      if(command.operation == operation) {
+        command.cancelled = true;
         return;
       }
-      for(auto &command : queue) {
-        if(command.operation == operation) {
-          command.cancelled = true;
-          return;
-        }
-      }
     }
-    condition.notify_all();
   }
 
   void watch() {
@@ -177,6 +177,7 @@ public:
   void unwatch() {
     {
       Lock const lock{mutex};
+      RFBENCH_ASSERT(watch_count > 0 || closing || fatal);
       if(watch_count > 0) {
         --watch_count;
       }
@@ -198,15 +199,16 @@ private:
     std::move_only_function<void(Result<WriteReport>)> done_write;
   };
 
-  // report is ignored in read and write.
-  class CallProgress final : public Progress {
+  // What a call reports through. quiet ignores progress; only the acquire loop's is handed out as a Sink.
+  class CallSink final : public Sink {
   public:
-    CallProgress(Impl &owner, OperationId operation, bool reports_progress)
-        : owner(owner), operation(operation), reports_progress(reports_progress) {}
+    enum class Call : std::uint8_t { quiet, reporting, acquiring };
+
+    CallSink(Impl &owner, OperationId operation, Call call) : owner(owner), operation(operation), call(call) {}
 
     void report(double fraction, std::string_view note) override {
       owner.heartbeat();
-      if(reports_progress) {
+      if(call != Call::quiet) {
         owner.events.progress(operation, fraction, std::string{note});
       }
     }
@@ -215,30 +217,7 @@ private:
 
     void not_busy() override { owner.report_not_busy(); }
 
-    [[nodiscard]] StopReason stop_requested() const override { return owner.stop_for(operation, false); }
-
-  private:
-    // NOLINTNEXTLINE(cppcoreguidelines-avoid-const-or-ref-data-members): the progress borrows the runner that owns it; a pointer would only add a check that can never fail
-    Impl &owner;
-    OperationId operation;
-    bool reports_progress;
-  };
-
-  // Operation 0; report is sweep progress.
-  class AcquireSink final : public Sink {
-  public:
-    explicit AcquireSink(Impl &owner) : owner(owner) {}
-
-    void report(double fraction, std::string_view note) override {
-      owner.heartbeat();
-      owner.events.progress(0, fraction, std::string{note});
-    }
-
-    void busy_until(SteadyTime expected_end, std::string_view note) override { owner.report_busy_until(expected_end, note); }
-
-    void not_busy() override { owner.report_not_busy(); }
-
-    [[nodiscard]] StopReason stop_requested() const override { return owner.stop_for(0, true); }
+    [[nodiscard]] StopReason stop_requested() const override { return owner.stop_for(operation, call == Call::acquiring); }
 
     void frame(Frame frame) override { owner.emit_frame(std::move(frame)); }
 
@@ -249,6 +228,8 @@ private:
   private:
     // NOLINTNEXTLINE(cppcoreguidelines-avoid-const-or-ref-data-members): the sink borrows the runner that owns it; a pointer would only add a check that can never fail
     Impl &owner;
+    OperationId operation;
+    Call call;
   };
 
   [[nodiscard]] OperationId next_op() {
@@ -259,6 +240,7 @@ private:
   [[nodiscard]] OperationId next_op_locked() RFBENCH_REQUIRES(mutex) { return next_operation_id++; }
 
   void enqueue(Command command) {
+    RFBENCH_ASSERT(!close_returned); // its done would never run
     {
       Lock const lock{mutex};
       queue.push_back(std::move(command));
@@ -325,10 +307,15 @@ private:
   }
 
   // Each breach is logged once.
-  [[nodiscard]] bool kept(std::string const &breach) {
+  [[nodiscard]] bool logged(std::string const &breach) {
     if(!breach.empty() && breaches.insert(breach).second) {
       log(Level::error, "the plugin breaks the device model: " + breach);
     }
+    return breach.empty();
+  }
+
+  [[nodiscard]] bool kept(std::string const &breach) {
+    static_cast<void>(logged(breach));
     RFBENCH_ASSERT(breach.empty());
     return breach.empty();
   }
@@ -340,7 +327,11 @@ private:
   }
 
   void emit_frame(Frame frame) {
-    if(schema_holds() && !kept(breach_of(frame, held_schema))) {
+    {
+      Lock const lock{mutex};
+      RFBENCH_ASSERT(call_active); // a frame comes only out of acquire
+    }
+    if(!logged(swept_breach_of(frame)) || (schema_holds() && !kept(breach_of(frame, held_schema)))) {
       return;
     }
     std::shared_ptr<Frame const> shared;
@@ -356,7 +347,6 @@ private:
         ++sequence;
       }
       heartbeat_locked();
-      RFBENCH_ASSERT(call_active); // a frame comes only out of acquire
       shared = std::make_shared<Frame const>(std::move(frame));
     }
     events.frame(std::move(shared));
@@ -390,11 +380,7 @@ private:
     return current_settings_sequence;
   }
 
-  void log(Level level, std::string message) {
-    if(host != nullptr) {
-      host->log(level, std::move(message));
-    }
-  }
+  void log(Level level, std::string message) { host->log(level, std::move(message)); }
 
   void begin_call(OperationId operation) {
     Lock const lock{mutex};
@@ -426,7 +412,7 @@ private:
 
   [[nodiscard]] Result<Values> call_read(std::span<Id const> ids) {
     begin_call(0);
-    CallProgress progress{*this, 0, false};
+    CallSink progress{*this, 0, CallSink::Call::quiet};
     auto result = guard_call<Values>("", [&] { return device->read(ids, progress); });
     end_call();
     return result;
@@ -434,7 +420,7 @@ private:
 
   [[nodiscard]] Result<WriteReport> call_write(Command const &command) {
     begin_call(command.operation);
-    CallProgress progress{*this, command.operation, false};
+    CallSink progress{*this, command.operation, CallSink::Call::quiet};
     auto result = guard_call<WriteReport>("", [&] { return device->write(command.changes, progress); });
     end_call();
     return result;
@@ -442,7 +428,7 @@ private:
 
   [[nodiscard]] Result<Values> call_run(Command const &command) {
     begin_call(command.operation);
-    CallProgress progress{*this, command.operation, true};
+    CallSink progress{*this, command.operation, CallSink::Call::reporting};
     auto result = guard_call<Values>(command.action, [&] { return device->run(command.action, command.arguments, progress); });
     end_call();
     return result;
@@ -614,7 +600,7 @@ private:
       acquire_last_stop = std::nullopt;
     }
     RFBENCH_ASSERT(device != nullptr);
-    AcquireSink sink{*this};
+    CallSink sink{*this, 0, CallSink::Call::acquiring};
     begin_call(0);
     events.acquire_started();
     auto const result = guard_call<void>("", [&] { return device->acquire(sink); });
@@ -768,6 +754,7 @@ private:
   std::condition_variable condition;
   std::deque<Command> queue RFBENCH_GUARDED_BY(mutex);
   bool closing RFBENCH_GUARDED_BY(mutex) = false;
+  std::atomic<bool> close_returned = false;
   bool fatal RFBENCH_GUARDED_BY(mutex) = false; // closed(error) was emitted; commands wait for close()
   bool watchdog_stop RFBENCH_GUARDED_BY(mutex) = false;
   int watch_count RFBENCH_GUARDED_BY(mutex) = 0;

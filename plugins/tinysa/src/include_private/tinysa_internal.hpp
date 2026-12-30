@@ -184,7 +184,6 @@ struct Scan {
   WallTime wall_start{};
   device::Values provenance; // as the scan was sent
   std::string command;       // the line sent, which the reply echoes
-  std::string raw;           // the block's bytes read so far
   std::uint32_t shown = 0;   // the points of the last running frame
   std::vector<float> levels;
 };
@@ -256,7 +255,7 @@ private:
   device::Result<void> refresh_modulations(device::Progress &);
 
   device::Result<bool> read_scan(device::Progress &progress, device::Sink *sink); // sink: null for a command, which waits for no trigger
-  device::Result<bool> parse_scan(device::Progress &progress);
+  device::Result<bool> parse_scan(std::string_view reply, device::Progress &progress);
   void show_running_scan(device::Sink &sink);
   void extend_overdue_scan(SteadyTime now, device::Progress &progress);
   device::Result<std::optional<device::Frame>> finish_scan(device::Progress &progress); // none when no scan
@@ -265,6 +264,7 @@ private:
   double estimate_s() const;
   static device::Frame build_frame(Scan const &finished)
       RFBENCH_PRE(finished.start_hz <= finished.stop_hz && std::cmp_less_equal(finished.levels.size(), finished.points));
+  device::Frame complete_scan();
   device::Result<bool> finish_running_scan(device::Sink &sink); // false: a stop ended the wait
   device::Result<void> poll_stopped_values(device::Sink &sink);
 
@@ -284,6 +284,8 @@ private:
   }
 
   device::Result<void> refresh_rbw(device::Progress &);
+  device::Result<void> refresh_battery(device::Progress &progress);
+  device::Result<void> refresh_status(device::Progress &progress);
   device::Result<void> refresh_attenuation(device::Progress &);
   device::Result<void> refresh_sweep_time(device::Progress &);
   device::Result<void> refresh_trace(device::Progress &);

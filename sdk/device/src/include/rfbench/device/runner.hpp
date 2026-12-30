@@ -11,6 +11,7 @@
 #include "rfbench/device/clock.hpp"
 #include "rfbench/device/device.hpp"
 #include "rfbench/device/plugin.hpp"
+#include "rfbench/transport/contract.hpp"
 
 // The DeviceRunner: one thread per open device, the only way the server calls a Device. Commands are queued and run in
 // arrival order; results and events come back on the runner thread.
@@ -109,7 +110,7 @@ public:
    * @param watchdog the watchdog's two spans
    */
   DeviceRunner(std::shared_ptr<PluginLibrary> library, std::unique_ptr<Device> device, std::unique_ptr<Host> host, RunnerEvents &events,
-               Clock const &clock, WatchdogTiming const &watchdog = {});
+               Clock const &clock, WatchdogTiming const &watchdog = {}) RFBENCH_PRE(device != nullptr && host != nullptr);
 
   /** Closes the runner (close()). */
   ~DeviceRunner();
@@ -161,7 +162,7 @@ public:
 
   /**
    * Asks the running call to return, cancels queued commands and ends the thread. May be called again after it returned,
-   * not concurrently and not on the runner thread.
+   * not concurrently and not on the runner thread. No command may be queued after it returned.
    */
   void close();
 

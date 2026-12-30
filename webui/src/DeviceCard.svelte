@@ -141,10 +141,8 @@
   }
   let uncalibrated = $state(false);
   $effect(() => {
-    const unsubscribe = (session.schema?.streams ?? [])
-      .filter((stream) => (stream.kind ?? "trace") === "trace")
-      .map((stream) => session.onFrame(stream.id, (frame) => (uncalibrated = frame.header.uncalibrated)));
-    return () => unsubscribe.forEach((stop) => stop());
+    uncalibrated = false;
+    return session.schema === null ? undefined : session.onFrame(stream, (frame) => (uncalibrated = frame.header.uncalibrated));
   });
   const status = $derived(stateChips(session.schema, session.values, uncalibrated));
   const calibratable = $derived(session.jobs.vna !== undefined);
@@ -165,19 +163,19 @@
     }
   }
 
-  /** The capture phase comes before the rail's own Escape. */
+  // Bubble phase: whatever is in front has had the key.
   function onKeydown(event: KeyboardEvent): void {
-    if (event.key === "Escape" && cardEl?.querySelector("dialog.calibration[open]")) {
-      event.stopImmediatePropagation();
-    } else if (event.key === "Escape" && !collapsed && session.openKeys.length > 0) {
+    if (event.key !== "Escape" || event.defaultPrevented || document.querySelector("dialog[open], :popover-open") !== null) {
+      return;
+    }
+    if (!collapsed && session.openKeys.length > 0) {
       session.closeLastKey();
-      event.stopImmediatePropagation();
+      event.preventDefault();
     }
   }
 </script>
 
-<!-- `capture` without an underscore: `_capture` registers an event that never fires. -->
-<svelte:window onkeydowncapture={onKeydown} />
+<svelte:window onkeydown={onKeydown} />
 
 {#snippet run()}
   {#if session.runParameter !== null}
@@ -241,6 +239,16 @@
       <button class="quiet refresh" aria-label="Refresh" title="Read the device's values again" onclick={() => session.refresh()} disabled={session.refreshing}>↻</button>
     {/if}
   </header>
+  <!-- A folded card keeps what its dialogs hold. -->
+  {#if calibratable}
+    <CalibrationDialog bind:this={calibrationDialog} {session} />
+  {/if}
+  {#if hasLevel}
+    <LevelDialog bind:this={levelDialog} {session} />
+  {/if}
+  {#if hasResponse}
+    <ResponseDialog bind:this={responseDialog} {session} />
+  {/if}
   {#if !collapsed}
   {#if session.runParameter !== null || session.singleAction !== null || session.jobs.preset || canAutoset}
     <div class="cardcontrols">
@@ -265,15 +273,6 @@
         <span class="chip" class:cal={chip.cal} class:warn={chip.warn} title={chip.title}>{chip.label}</span>
       {/each}
     </div>
-  {/if}
-  {#if calibratable}
-    <CalibrationDialog bind:this={calibrationDialog} {session} />
-  {/if}
-  {#if hasLevel}
-    <LevelDialog bind:this={levelDialog} {session} />
-  {/if}
-  {#if hasResponse}
-    <ResponseDialog bind:this={responseDialog} {session} />
   {/if}
   {#if session.error !== null}
     <p role="alert">{session.error}</p>

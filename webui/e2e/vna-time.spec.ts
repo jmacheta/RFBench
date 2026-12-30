@@ -227,3 +227,35 @@ test("the filter of the sim is a bandpass, and another reference impedance moves
   await expect(page.getByText("Z0 75 Ω", { exact: true }).first()).toBeAttached();
   //SHOT filter
 });
+
+test("switching dB in the time view builds its axes anew", async ({ page }) => {
+  await openVna(page);
+  await harmonicGrid(page);
+  const vna = await openData(page);
+  await vna.getByLabel("Time domain mode").selectOption("bandpass");
+  const plot = await tileView(page, "vna_time", "s21");
+  await page.keyboard.press("Escape");
+  await expect.poll(async () => Number(await plot.getAttribute("data-peak"))).toBeGreaterThan(0);
+  // The axis title is drawn on the canvas; a plot keeps the one it was built with.
+  const over = await plot.locator(".u-over").elementHandle();
+  await tile(page, 1).getByRole("checkbox", { name: "dB" }).check();
+  await expect.poll(() => over!.evaluate((el) => el.isConnected)).toBe(false);
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.screenshot({ path: `${shots}/time-db-${scheme}.png` });
+  }
+});
+
+test("the time view takes no marker keys", async ({ page }) => {
+  await openVna(page);
+  await harmonicGrid(page);
+  const plot = await tileView(page, "vna_time", "s21");
+  await page.keyboard.press("Escape");
+  await expect(plot).toHaveAttribute("aria-label", "vna_time plot");
+  await plot.focus();
+  await page.keyboard.press("n");
+  await tileView(page, "vna_logmag", "s21");
+  await showRail(page);
+  await page.waitForTimeout(500); // a marker would come with the next sweep
+  await expect(tile(page, 1).getByTestId("readout-corner").locator("[data-marker]")).toHaveCount(0);
+});

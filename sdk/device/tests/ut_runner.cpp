@@ -452,6 +452,33 @@ TEST(DeviceRunner, AFrameReachesTheOwnerWithTheDataThePluginFilled) {
   EXPECT_EQ(delivered.load(), filled.load());
 }
 
+// `swept` also comes from another server, so it ends no build.
+TEST(DeviceRunner, ACompleteFrameThatStillClaimsARunningSweepIsDropped) {
+  Harness harness;
+  std::atomic<bool> sent{false};
+  harness.dev->schema_fn = [] {
+    Schema schema;
+    schema.streams.push_back(Stream{.id = "a", .channels = {}});
+    return schema;
+  };
+  harness.dev->acquire_fn = [&sent](Sink &sink) -> Result<void> {
+    if(!sent.exchange(true)) {
+      Frame frame;
+      frame.stream = "a";
+      frame.x = Axis{.points = Grid{.start = 0, .stop = 1, .count = 2}, .unit = "Hz"};
+      frame.swept = 1;
+      sink.frame(frame);
+      frame.swept.reset();
+      sink.frame(std::move(frame));
+    }
+    return {};
+  };
+  harness.start();
+  harness.runner->watch();
+  ASSERT_TRUE(harness.rec->wait_for([&] { return harness.rec->count("frame") >= 1; }));
+  EXPECT_EQ(harness.rec->count("frame"), 1);
+}
+
 TEST(DeviceRunner, ProgressEveryTenSecondsIsNeverUnresponsive) {
   Harness harness;
   harness.dev->run_fn = [&clock = harness.clock](Id const &, Values const &, Progress &progress) -> Result<Values> {

@@ -1,7 +1,7 @@
 // Hand-computed values.
 
 import { describe, expect, it } from "vitest";
-import { flaggedLines, inputLimit, levelBadge, levelInput, levelLine, levelOffset, levelView, sharedRange, timeLeft, type LevelState } from "./level";
+import { flaggedLines, inputLimit, levelBadge, levelInput, levelLine, heldMax, levelOffset, levelView, sharedRange, timeLeft, type LevelState } from "./level";
 import type { SchemaJson } from "./panel";
 
 const schema: SchemaJson = {
@@ -51,5 +51,14 @@ describe("level calibration", () => {
       "Not used at 5 MHz: no level step read right (compression or a spur).",
     ]);
     expect([timeLeft(0.01, 1), timeLeft(0.5, 30), timeLeft(0.25, 100)]).toEqual(["", "about 30 s left", "about 5 min left"]);
+  });
+});
+
+describe("the held maximum of a reading", () => {
+  it("passes over a reading without a value", () => {
+    expect(heldMax(undefined, -40)).toBe(-40);
+    expect(heldMax(-40, Number.NaN)).toBe(-40);
+    expect(heldMax(undefined, Number.NaN)).toBe(-Infinity);
+    expect(heldMax(-40, -30)).toBe(-30);
   });
 });

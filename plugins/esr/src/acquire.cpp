@@ -71,7 +71,7 @@ Result<void> EsrDevice::acquire(Sink &sink) {
       if(stop == StopReason::idle && !(pending.has_value() && pending->single)) {
         release();
       }
-      return stop == StopReason::close ? fail(Code::cancelled, "acquire was ended by close") : Result<void>{};
+      return ended_by(stop);
     }
     auto const stepped = pending.has_value() ? step_measurement(sink, *pending) : idle_step(sink);
     if(!stepped.has_value()) {

@@ -6,7 +6,7 @@
   import { errorMessage, levelNumber, numberText, formatParts, formatSI, parseQuantity } from "./lib/format";
   import { addLimitPoint } from "./lib/limits";
   import { distanceOfSeconds, moveFixtureUp, secondsOfDistance, type ExtensionSetting, type FixtureSetting, type PortExtensionSetting } from "./lib/measure";
-  import { limitLevel, limitSummary, nextRippleId, rippleSummary } from "./lib/limits";
+  import { limitLevel, referLimit, type LimitChange, limitSummary, nextRippleId, rippleSummary } from "./lib/limits";
   import { measureOfFrame, s_formats, sFormatUnit, type LimitSetting, newTransducer, type TransducerKind, type TransducerSetting, type MeasureHeader, type RippleTableSetting, type SFormat } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
   import { axisValues, frameStep } from "./lib/plot";
@@ -73,6 +73,12 @@
     measure.addLimitLine(stream, from, to, unit, level);
   }
 
+  function refer(line: LimitSetting, change: LimitChange): void {
+    const traceNo = change.trace_no ?? lineTrace(line);
+    const source = settings.traces.find((trace) => trace.id === traceNo)?.source;
+    measure.patchLimitLine(stream, line.id, referLimit(line, change, frame?.channels.find((channel) => channel.id === source)));
+  }
+
   function rippleUnit(table: RippleTableSetting): string {
     return header?.ripple?.tables.find((candidate) => candidate.id === table.id)?.unit ?? sFormatUnit(table.format ?? "logmag");
   }
@@ -110,7 +116,7 @@
 
   const transducers = $derived(settings.transducers ?? []);
   let openTransducers = $state(false);
-  let openFactors = $state<Record<number, boolean>>({});
+  let openFactors = $state<Record<string, boolean>>({});
   let transducerInput = $state<HTMLInputElement | undefined>(undefined);
 
   function setTransducers(next: TransducerSetting[]): void {
@@ -345,7 +351,7 @@
                     id={`${session.deviceId}-limit-${line.id}-trace`}
                     aria-label={`Trace of ${line.id}`}
                     value={String(lineTrace(line))}
-                    onchange={(event) => measure.patchLimitLine(stream, line.id, { trace_no: Number(event.currentTarget.value), channel: undefined })}
+                    onchange={(event) => refer(line, { trace_no: Number(event.currentTarget.value), channel: undefined })}
                   >
                     {#each settings.traces as trace (trace.id)}
                       <option value={String(trace.id)}>{traceName(trace, channels)}</option>
@@ -362,7 +368,7 @@
                     <option value="lin">Linear</option>
                     <option value="log">Log</option>
                   </select>
-                  {#if applies.limit_format.includes(kind)}
+                  {#if applies.s_format.includes(kind)}
                   <div class="lab"><label for={`${session.deviceId}-limit-${line.id}-format`}>Format</label></div>
                   <select
                     class="box wide"
@@ -371,38 +377,20 @@
                     value={line.format ?? "logmag"}
                     disabled={line.relative === true}
                     title={line.relative === true ? "Relative lines are in dB" : "Format to compare"}
-                    onchange={(event) => {
-                      const format = event.currentTarget.value as SFormat;
-                      measure.patchLimitLine(stream, line.id, { format, unit: sFormatUnit(format) });
-                    }}
+                    onchange={(event) => refer(line, { format: event.currentTarget.value as SFormat })}
                   >
                     {#each s_formats as candidate (candidate.id)}
                       <option value={candidate.id}>{candidate.label}{candidate.unit === "" ? "" : ` (${candidate.unit})`}</option>
                     {/each}
                   </select>
                   {/if}
-                  <div class="lab"><label for={`${session.deviceId}-limit-${line.id}-unit`}>Unit</label></div>
-                  <input
-                    class="box"
-                    type="text"
-                    id={`${session.deviceId}-limit-${line.id}-unit`}
-                    aria-label={`Unit of ${line.id}`}
-                    value={line.unit}
-                    onchange={(event) => measure.patchLimitLine(stream, line.id, { unit: event.currentTarget.value })}
-                  />
-                  <span class="unitcol"></span>
                   <div class="lab"><label for={`${session.deviceId}-limit-${line.id}-ref`}>Reference</label></div>
                   <select
                     class="box wide"
                     id={`${session.deviceId}-limit-${line.id}-ref`}
                     aria-label={`Reference of ${line.id}`}
                     value={line.relative === true ? (line.reference ?? "ref_level") : ""}
-                    onchange={(event) =>
-                      measure.patchLimitLine(
-                        stream,
-                        line.id,
-                        event.currentTarget.value === "" ? { relative: undefined, reference: undefined } : { relative: true, reference: event.currentTarget.value },
-                      )}
+                    onchange={(event) => refer(line, { reference: event.currentTarget.value })}
                   >
                     <option value="">None</option>
                     <option value="ref_level">Reference level</option>
@@ -613,7 +601,7 @@
               />
             </div>
           {/each}
-          {#each header?.deembed?.warnings ?? [] as warning (warning)}
+          {#each header?.deembed?.warnings ?? [] as warning, at (at)}
             <p class="twarn" data-testid="deembed-warning">{warning}</p>
           {/each}
         </div>
@@ -631,10 +619,10 @@
       {#if openTransducers}
         <div class="sbody">
           {#each transducers as factor, index (index)}
-            {@const open = openFactors[index] === true}
+            {@const open = openFactors[factor.name] === true}
             <div class="sect" data-transducer={factor.name}>
               <div class="shead">
-                <button class="shexpand" aria-expanded={open} onclick={() => (openFactors[index] = !open)}>
+                <button class="shexpand" aria-expanded={open} onclick={() => (openFactors[factor.name] = !open)}>
                   <span class="nm">{factor.name}</span>
                   <span class="st">{factor.kind} · {factor.points.length} points</span>
                 </button>
@@ -703,7 +691,7 @@
                         inputmode="decimal"
                         id={`${session.deviceId}-transducer-${index}-db${at}`}
                         aria-label={`${factor.name} point ${at + 1} factor`}
-                        value={String(point[1])}
+                        value={numberText(point[1])}
                         onchange={(event) => commitFactor(index, at, 1, event.currentTarget)}
                       />
                       <span class="unitcol">dB</span>
@@ -727,7 +715,7 @@
               {/if}
             </div>
           {/each}
-          {#each header?.transducers?.warnings ?? [] as warning (warning)}
+          {#each header?.transducers?.warnings ?? [] as warning, at (at)}
             <p class="twarn" data-testid="transducer-warning">{warning}</p>
           {/each}
           <div class="bar two">
@@ -801,6 +789,7 @@
                       <option value={String(trace.id)}>{traceName(trace, channels)}</option>
                     {/each}
                   </select>
+                  {#if applies.s_format.includes(kind)}
                   <div class="lab"><label for={`${session.deviceId}-ripple-${table.id}-format`}>Format</label></div>
                   <select
                     class="box wide"
@@ -813,6 +802,7 @@
                       <option value={candidate.id}>{candidate.label}{candidate.unit === "" ? "" : ` (${candidate.unit})`}</option>
                     {/each}
                   </select>
+                  {/if}
                   {#each table.bands as band, index (index)}
                     {@const f1 = xParts(band.f1)}
                     {@const f2 = xParts(band.f2)}

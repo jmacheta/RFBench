@@ -71,22 +71,22 @@ void PointAccumulator::detect(double power, double position) {
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the two ends of a range
-void PointAccumulator::add(Bins const &bins, double from, double to) {
+void PointAccumulator::add(Bins const &bins, double from, double until) {
   double const half = bins.spacing / 2;
   auto const index_at = [&bins](double position) {
     return static_cast<std::size_t>(
         std::clamp(std::floor(((position - bins.first) / bins.spacing) + 0.5), 0.0, static_cast<double>(bins.power.size())));
   };
-  for(std::size_t const index : iota(index_at(from), std::min(index_at(to) + 1, bins.power.size()))) {
+  for(std::size_t const index : iota(index_at(from), std::min(index_at(until) + 1, bins.power.size()))) {
     double const center = bins.first + (static_cast<double>(index) * bins.spacing);
     double const low = std::max(center - half, from);
-    double const high = std::min(center + half, to);
+    double const high = std::min(center + half, until);
     auto const power = static_cast<double>(bins.power[index]);
     if(high > low) {
       add_shares(power, low, high);
     }
     // a bin at the seam of two parts belongs to the second
-    if(detector != Detector::rms && center >= from && (center < to || (center == to && to >= grid.stop))) {
+    if(detector != Detector::rms && center >= from && (center < until || (center == until && until >= grid.stop))) {
       detect(power, center);
     }
   }

@@ -125,7 +125,7 @@ std::vector<Row> channel_power_rows(MeasurementSpec const &spec) { return limit_
 
 std::vector<Row> aclr_rows(MeasurementSpec const &spec) {
   std::vector<Row> out{row("channel_power", "Channel power", "level")};
-  auto const bands = spec.fields.value("adjacent", nlohmann::json::array()).size();
+  auto const bands = adjacent_of(spec).size();
   for(std::size_t band = 1; band <= bands; ++band) {
     for(auto const *side : {"lower", "upper"}) {
       out.push_back(row(std::format("a{}_{}", band, side), std::format("A{} {}", band, side), "level"));
@@ -312,8 +312,7 @@ std::optional<std::string> check_sem(MeasurementSpec const &spec) {
 std::optional<std::string> check_spurious(MeasurementSpec const &spec) { return check_limit_rows(spec, "ranges", number_of_field(spec, "width")); }
 
 template <std::size_t N> constexpr Method with_fields(Method method, std::array<Field, N> const &fields) {
-  method.fields = fields.data();
-  method.field_count = N;
+  method.fields = fields;
   return method;
 }
 
@@ -393,6 +392,7 @@ constexpr std::array methods{
                  .headline = "Phase noise",
                  .group = "measure",
                  .data = "spectrum",
+                 .noise_bandwidth = true,
                  .rows = phase_noise_rows,
                  .check = check_phase_noise,
                  .run = run_phase_noise},
@@ -414,6 +414,7 @@ constexpr std::array methods{
                  .group = "standards",
                  .data = "spectrum",
                  .power_50ohm = true,
+                 .noise_bandwidth = true,
                  .rows = sem_rows,
                  .check = check_sem,
                  .run = run_sem},
@@ -424,6 +425,7 @@ constexpr std::array methods{
                  .group = "standards",
                  .data = "spectrum",
                  .skips_gaps = true,
+                 .noise_bandwidth = true,
                  .rows = spurious_rows,
                  .check = check_spurious,
                  .run = run_spurious},
@@ -492,13 +494,12 @@ std::optional<std::string> check_choice(Field const &field, nlohmann::json const
     return std::nullopt;
   }
   std::string const chosen = value->is_string() ? value->get<std::string>() : std::string{};
-  std::span<Option const> const options{field.options, field.option_count};
-  if(std::ranges::find(options, chosen, &Option::value) != options.end()) {
+  if(std::ranges::find(field.options, chosen, &Option::value) != field.options.end()) {
     return std::nullopt;
   }
   std::string names = "is not ";
-  for(Option const &option : options) {
-    if(&option != options.data()) {
+  for(Option const &option : field.options) {
+    if(&option != field.options.data()) {
       names += " or ";
     }
     names += option.value;
@@ -589,6 +590,7 @@ Method const *method_of(std::string_view id) {
 }
 
 double Limit::level_at(double distance) const {
+  RFBENCH_ASSERT(!level_stop.has_value() || stop > start);
   if(!level_stop.has_value()) {
     return level;
   }
@@ -605,7 +607,7 @@ double number_of_field(MeasurementSpec const &spec, std::string_view id) {
     return *given;
   }
   Method const *const method = method_of(spec.id);
-  Field const *const field = method == nullptr ? nullptr : field_of(method->described(), id);
+  Field const *const field = method == nullptr ? nullptr : field_of(method->fields, id);
   return field == nullptr ? 0 : field->value.value_or(0);
 }
 
@@ -615,14 +617,14 @@ std::string choice_of_field(MeasurementSpec const &spec, std::string_view id) {
     return found->get<std::string>();
   }
   Method const *const method = method_of(spec.id);
-  Field const *const field = method == nullptr ? nullptr : field_of(method->described(), id);
+  Field const *const field = method == nullptr ? nullptr : field_of(method->fields, id);
   return field == nullptr ? std::string{} : std::string{field->choice};
 }
 
 std::vector<Limit> limits_of(MeasurementSpec const &spec, std::string_view id) {
   std::vector<Limit> out;
   Method const *const method = method_of(spec.id);
-  Field const *const table = method == nullptr ? nullptr : field_of(method->described(), id);
+  Field const *const table = method == nullptr ? nullptr : field_of(method->fields, id);
   auto const rows = spec.fields.find(id);
   if(table == nullptr || rows == spec.fields.end() || !rows->is_array()) {
     return out;
@@ -656,11 +658,11 @@ std::optional<std::string> check_measurement(MeasurementSpec const &spec) {
     return "measurement: fields is not an object";
   }
   for(auto const &[key, value] : spec.fields.items()) {
-    if(field_of(method->described(), key) == nullptr) {
+    if(field_of(method->fields, key) == nullptr) {
       return "measurement: unknown field " + key;
     }
   }
-  for(Field const &field : method->described()) {
+  for(Field const &field : method->fields) {
     auto const found = spec.fields.find(field.id);
     nlohmann::json const *const value = found == spec.fields.end() ? nullptr : &*found;
     // A table no row is needed of may be left out; the others are checked as they would be read.

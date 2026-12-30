@@ -9,6 +9,7 @@
 
 #include <windows.h>
 
+#include "rfbench/transport/contract.hpp"
 #include "rfbench/transport/process.hpp"
 #include "win32_io.hpp"
 
@@ -209,6 +210,7 @@ Channel::~Channel() {
 }
 
 Result<std::size_t> Channel::read_some(std::span<char> buffer, std::chrono::milliseconds timeout) {
+  RFBENCH_ASSERT(handle != -1); // not moved from
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr): a HANDLE kept as an integer
   auto *const pipe = reinterpret_cast<HANDLE>(handle);
   return transfer(pipe, timeout, [&](OVERLAPPED *overlapped) {
@@ -217,6 +219,7 @@ Result<std::size_t> Channel::read_some(std::span<char> buffer, std::chrono::mill
 }
 
 Result<void> Channel::write_all(std::string_view data, std::chrono::milliseconds timeout) {
+  RFBENCH_ASSERT(handle != -1); // not moved from
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr): a HANDLE kept as an integer
   auto *const pipe = reinterpret_cast<HANDLE>(handle);
   while(!data.empty()) {

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { downloadBlob } from "./lib/download";
-  import { errorMessage, parseQuantity } from "./lib/format";
+  import { numberText, errorMessage, parseQuantity } from "./lib/format";
   import { monitorCsv, monitorCsvName, rows, timeline, type MonitorEvent } from "./lib/monitor";
   import type { DeviceSession } from "./lib/session.svelte";
 
@@ -55,10 +55,12 @@
     store(parsed.value);
   }
 
+  const shown = (value: number | null): string => (value === null ? "" : numberText(value));
+
   function show(id: number, x: number | null): void {
     selected = id;
     if (x !== null && monitor !== null) {
-      session.runZoom = { stream: monitor.stream, center: x };
+      session.askZoom({ stream: monitor.stream, center: x });
     }
   }
 
@@ -96,15 +98,15 @@
       <div class="pgrid">
         {#if lines === 0}
           <div class="lab"><label for={`${session.deviceId}-monitor-threshold`}>Threshold</label></div>
-          <input class="box" type="text" inputmode="decimal" id={`${session.deviceId}-monitor-threshold`} disabled={running} value={running ? (monitor?.threshold ?? "") : (threshold ?? "")} onchange={(event) => commit(event.currentTarget, "Threshold", unit, (value) => (threshold = value))} />
+          <input class="box" type="text" inputmode="decimal" id={`${session.deviceId}-monitor-threshold`} disabled={running} value={shown(running ? monitor!.threshold : threshold)} onchange={(event) => commit(event.currentTarget, "Threshold", unit, (value) => (threshold = value))} />
           <span class="unitcol">{unit}</span>
         {/if}
         {#if more}
           <div class="lab"><label for={`${session.deviceId}-monitor-hysteresis`}>Hysteresis</label></div>
-          <input class="box" type="text" inputmode="decimal" id={`${session.deviceId}-monitor-hysteresis`} disabled={running} value={hysteresis} onchange={(event) => commit(event.currentTarget, "Hysteresis", "dB", (value) => (hysteresis = value ?? 1))} />
+          <input class="box" type="text" inputmode="decimal" id={`${session.deviceId}-monitor-hysteresis`} disabled={running} value={shown(running ? monitor!.hysteresis_db : hysteresis)} onchange={(event) => commit(event.currentTarget, "Hysteresis", "dB", (value) => (hysteresis = value ?? 1))} />
           <span class="unitcol">dB</span>
           <div class="lab"><label for={`${session.deviceId}-monitor-hold`}>Hold</label></div>
-          <input class="box" type="text" inputmode="decimal" id={`${session.deviceId}-monitor-hold`} disabled={running} value={hold} onchange={(event) => commit(event.currentTarget, "Hold", "s", (value) => (hold = value ?? 2))} />
+          <input class="box" type="text" inputmode="decimal" id={`${session.deviceId}-monitor-hold`} disabled={running} value={shown(running ? monitor!.hold_s : hold)} onchange={(event) => commit(event.currentTarget, "Hold", "s", (value) => (hold = value ?? 2))} />
           <span class="unitcol">s</span>
         {/if}
       </div>

@@ -213,7 +213,7 @@ Result<void> FshDevice::acquire_single(Sink &sink) {
   bool mode_checked = mode_check_done; // acquire checked the mode when the call began in the network analyzer mode
   for(;;) {
     if(auto const stop = sink.stop_requested(); stop != StopReason::none) {
-      return stop == StopReason::close ? cancelled("acquire was ended by close") : Result<void>{};
+      return ended_by(stop);
     }
     if(!pending.has_value()) {
       auto const begin = start_next_measurement(sink, mode_checked);

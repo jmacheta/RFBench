@@ -85,23 +85,13 @@ Result<std::unique_ptr<Device>> TinySaDevice::open_device(std::unique_ptr<Stream
 
   // The open sends no state-changing command; the acquisition sends the mode it needs.
 
-  auto const rbw = device->ask("rbw", progress);
-  if(!rbw.has_value()) {
-    return std::unexpected(rbw.error());
+  auto const settings = device
+                            ->refresh_rbw(progress) // the auto state is not reported
+                            .and_then([&] { return device->refresh_attenuation(progress); })
+                            .and_then([&] { return device->refresh_sweep_time(progress); });
+  if(!settings.has_value()) {
+    return std::unexpected(settings.error());
   }
-  device->rbw_hz = parse_with_unit(value_line(*rbw)).value_or(0); // the auto state is not reported
-
-  auto const attenuate = device->ask("attenuate", progress);
-  if(!attenuate.has_value()) {
-    return std::unexpected(attenuate.error());
-  }
-  device->attenuation_db = parse_with_unit(value_line(*attenuate)).value_or(0);
-
-  auto const sweeptime = device->ask("sweeptime", progress);
-  if(!sweeptime.has_value()) {
-    return std::unexpected(sweeptime.error());
-  }
-  device->sweep_time_s = parse_sweep_time(value_line(*sweeptime));
 
   auto const trace = device->ask("trace", progress);
   if(!trace.has_value()) {
@@ -114,18 +104,10 @@ Result<std::unique_ptr<Device>> TinySaDevice::open_device(std::unique_ptr<Stream
   device->ref_level_dbm = (*display)[0];
   device->scale_db_per_div = (*display)[1];
 
-  auto const vbat = device->ask("vbat", progress);
-  if(!vbat.has_value()) {
-    return std::unexpected(vbat.error());
+  auto const state = device->refresh_battery(progress).and_then([&] { return device->refresh_status(progress); });
+  if(!state.has_value()) {
+    return std::unexpected(state.error());
   }
-  device->battery_v = parse_with_unit(value_line(*vbat)).value_or(0);
-  device->last_vbat = std::chrono::steady_clock::now();
-
-  auto const status = device->ask("status", progress);
-  if(!status.has_value()) {
-    return std::unexpected(status.error());
-  }
-  device->status = std::string{trim(*status)};
 
   device->note_changes(false);
   host.log(Level::info, "tinysa: opened " + device->device_label);

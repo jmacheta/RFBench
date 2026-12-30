@@ -65,7 +65,8 @@ std::vector<double> summed(std::vector<double> const &coords, std::vector<Transd
 }
 
 /** With `antenna` the result is in dB whatever the scale; returns whether a point got no value. */
-bool correct(std::vector<float> &values, Scale scale, std::vector<double> const &total, double offset, bool antenna) {
+bool correct(std::vector<float> &values, Scale scale, std::vector<double> const &total, double offset, bool antenna)
+    RFBENCH_PRE(total.size() == values.size()) {
   bool missing = false;
   for(auto [index, value] : enumerate(values)) {
     double const added = total[static_cast<std::size_t>(index)] + offset;

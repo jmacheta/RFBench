@@ -1,7 +1,7 @@
 import { addMarker, deleteMarker, nextMarkerId, placeMarker } from "./markers";
 import type { MarkerSetting } from "./measure";
 
-export type KeyAction = { type: "markers"; markers: MarkerSetting[] } | { type: "center"; x: number } | null;
+export type KeyAction = { type: "markers"; markers: MarkerSetting[]; pick?: string } | { type: "center"; x: number } | null;
 
 export interface KeyContext {
   markers: MarkerSetting[];
@@ -15,19 +15,30 @@ export interface KeyContext {
 export const key_help = "←/→ move the marker · Shift+←/→ a tenth of the window · ↑/↓ next peak right/left · p peak · n new marker · Delete remove · c to centre";
 
 /** A move fixes the marker at its new x; the caller allows `c` only with a writable centre. */
-export function keyAction(key: string, shift: boolean, context: KeyContext): KeyAction {
+export function keyAction(press: Pick<KeyboardEvent, "key" | "shiftKey" | "ctrlKey" | "metaKey" | "altKey">, context: KeyContext): KeyAction {
+  if (press.ctrlKey || press.metaKey || press.altKey) {
+    return null;
+  }
+  const { key, shiftKey: shift } = press;
   const { markers, activeId, activeX, step, window: width, centre } = context;
   const move = (delta: number): KeyAction =>
     activeId === "" || activeX === null ? null : { type: "markers", markers: placeMarker(markers, activeId, activeX + delta) };
+  const peak = (kind: "peak_left" | "peak_right"): KeyAction => {
+    if (activeId === "") {
+      return null;
+    }
+    const added = addMarker(markers, kind, undefined, activeId);
+    return { type: "markers", markers: added, pick: added[added.length - 1].id };
+  };
   switch (key) {
     case "ArrowLeft":
       return move(shift ? -width / 10 : -step);
     case "ArrowRight":
       return move(shift ? width / 10 : step);
     case "ArrowUp":
-      return activeId === "" ? null : { type: "markers", markers: addMarker(markers, "peak_right", undefined, activeId) };
+      return peak("peak_right");
     case "ArrowDown":
-      return activeId === "" ? null : { type: "markers", markers: addMarker(markers, "peak_left", undefined, activeId) };
+      return peak("peak_left");
     case "p":
       return { type: "markers", markers: addMarker(markers, "peak") };
     case "n":

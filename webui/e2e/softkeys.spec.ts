@@ -140,3 +140,23 @@ test("sections and menus work from the keyboard", async ({ page }) => {
   await expect(entry).toBeHidden();
   await expect(menu).toBeFocused();
 });
+
+test("Escape closes what is in front, not a section behind it", async ({ page }) => {
+  await openSim(page);
+  await openGroup(page, "Frequency");
+  const center = page.getByLabel("Center", { exact: true });
+  const picker = page.getByRole("button", { name: "Device of tile 1" });
+  await picker.click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("listbox", { name: "Devices of tile 1" })).toHaveCount(0);
+  await expect(center).toBeVisible();
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "Export" })).toBeHidden();
+  await expect(center).toBeVisible();
+  await page.getByRole("button", { name: "More for tile 1", exact: true }).press("Enter");
+  await page.keyboard.press("Escape");
+  await expect(center).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(center).toHaveCount(0);
+});

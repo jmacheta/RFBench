@@ -1,3 +1,5 @@
+import { browserStorage } from "./storage";
+
 export type SchemeChoice = "auto" | "light" | "dark";
 
 const scheme_key = "rfb:scheme";
@@ -10,7 +12,7 @@ export function storedScheme(): SchemeChoice {
   if (from_url === "light" || from_url === "dark" || from_url === "auto") {
     return from_url;
   }
-  const stored = window.localStorage.getItem(scheme_key);
+  const stored = browserStorage("localStorage").getItem(scheme_key);
   return stored === "light" || stored === "dark" ? stored : "auto";
 }
 
@@ -23,7 +25,7 @@ export function applyTheme(choice: SchemeChoice): void {
 }
 
 export function storeScheme(choice: SchemeChoice): void {
-  window.localStorage.setItem(scheme_key, choice);
+  browserStorage("localStorage").setItem(scheme_key, choice);
 }
 
 // At import time, before the first paint, so the page never shows the wrong scheme.

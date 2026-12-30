@@ -13,8 +13,6 @@
 #define RFBENCH_GUARDED_BY(mutex) RFBENCH_THREAD_SAFETY(guarded_by(mutex))
 /** The caller holds the mutex. */
 #define RFBENCH_REQUIRES(mutex) RFBENCH_THREAD_SAFETY(requires_capability(mutex))
-/** The caller does not hold the mutex, because the function takes it. */
-#define RFBENCH_EXCLUDES(mutex) RFBENCH_THREAD_SAFETY(locks_excluded(mutex))
 
 namespace rfbench::device {
 

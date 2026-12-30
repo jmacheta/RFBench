@@ -15,6 +15,12 @@ describe("calibration kits", () => {
     expect(kitOf(form)).toEqual({ kit: { name: "k", short: { delay_ps: 31.785 } } });
   });
 
+  it("the minus sign the UI writes is read back", () => {
+    const form = formOf({ name: "k" });
+    form.standards.short.values.delay_ps = "−31,5";
+    expect(kitOf(form)).toEqual({ kit: { name: "k", short: { delay_ps: -31.5 } } });
+  });
+
   it("a kit without a name or with a text in a number field is none", () => {
     expect(kitOf(formOf({ name: "" }))).toEqual({ problem: "The kit needs a name." });
     const form = formOf({ name: "k" });

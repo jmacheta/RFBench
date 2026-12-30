@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <functional>
 #include <numbers>
+#include <ranges>
 #include <span>
 #include <utility>
 #include <vector>
@@ -63,7 +64,8 @@ TEST(SoapyPoints, TheRmsPointsHoldThePowerOfAToneWhereverItLies) {
     auto const window = window_table(kind, fft_size);
     for(double const bins_per_point : {1.0, 1.18, 1.42, 1.77, 2.84}) {
       PointGrid const grid{.start = 100.3, .stop = 900.1, .count = static_cast<std::size_t>(800 / bins_per_point)};
-      for(double position = 500; position < 504; position += 0.1) {
+      for(int const step : std::views::iota(0, 40)) {
+        double const position = 500 + (0.1 * step);
         auto const power = spectrum_of(position, window);
         PointAccumulator trace{grid, Detector::rms};
         trace.add({.power = power}, grid.start, 502); // the seam of two parts lies under the tone
@@ -99,7 +101,7 @@ TEST(SoapyPoints, APointWithoutABinCenterTakesTheBinAroundIt) {
 }
 
 TEST(SoapyPoints, ASweepUnderWayCountsItsWholePoints) {
-  PointAccumulator trace{{.start = 0, .stop = 10, .count = 11}, Detector::rms};
+  PointAccumulator const trace{{.start = 0, .stop = 10, .count = 11}, Detector::rms};
   EXPECT_EQ(trace.whole_until(0), 0U);
   EXPECT_EQ(trace.whole_until(4.4), 4U);
   EXPECT_EQ(trace.whole_until(4.6), 5U);

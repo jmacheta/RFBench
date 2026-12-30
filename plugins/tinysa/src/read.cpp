@@ -83,6 +83,25 @@ Result<void> TinySaDevice::refresh_calc(Progress &progress) {
   return Result<void>{}; // text the plugin cannot parse keeps the last copy
 }
 
+Result<void> TinySaDevice::refresh_battery(Progress &progress) {
+  auto const body = ask("vbat", progress);
+  if(!body.has_value()) {
+    return std::unexpected(body.error());
+  }
+  battery_v = parse_with_unit(value_line(*body)).value_or(battery_v);
+  last_vbat = std::chrono::steady_clock::now();
+  return Result<void>{};
+}
+
+Result<void> TinySaDevice::refresh_status(Progress &progress) {
+  auto const body = ask("status", progress);
+  if(!body.has_value()) {
+    return std::unexpected(body.error());
+  }
+  status = std::string{trim(*body)};
+  return Result<void>{};
+}
+
 // The device measures on its own sweeps, which every scan of the plugin interrupts: one is run to its end (the device then
 // pauses), the values are read and the sweep is resumed.
 Result<void> TinySaDevice::refresh_channel_power(Progress &progress) {
@@ -125,20 +144,10 @@ Result<void> TinySaDevice::refresh_for_read(Id const &id, Progress &progress, bo
     return refresh_ctcss(progress);
   }
   if(id == "battery") {
-    auto const body = ask("vbat", progress);
-    if(!body.has_value()) {
-      return std::unexpected(body.error());
-    }
-    if(auto const volts = parse_with_unit(value_line(*body)); volts.has_value()) {
-      battery_v = *volts;
-    }
-    last_vbat = std::chrono::steady_clock::now();
-  } else if(id == "status") {
-    auto const body = ask("status", progress);
-    if(!body.has_value()) {
-      return std::unexpected(body.error());
-    }
-    status = std::string{trim(*body)};
+    return refresh_battery(progress);
+  }
+  if(id == "status") {
+    return refresh_status(progress);
   }
   return Result<void>{};
 }
@@ -155,7 +164,9 @@ void TinySaDevice::note_changes(bool filled_counts) {
       bool const known = !std::holds_alternative<std::monostate>(value);
       bool const filled = std::holds_alternative<std::monostate>(*old);
       changed = changed || (known && (filled_counts || !filled) && !same_value(value, *old));
-      value = known ? std::move(value) : *old;
+      if(!known) {
+        value = *old;
+      }
     }
     now.emplace_back(parameter.id, std::move(value));
   }

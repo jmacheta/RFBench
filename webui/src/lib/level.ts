@@ -193,3 +193,6 @@ export function timeLeft(fraction: number | null, elapsed_s: number): string {
   const left = (elapsed_s * (1 - fraction)) / fraction;
   return left < 90 ? `about ${numberText(Math.max(1, Math.round(left)))} s left` : `about ${numberText(Math.round(left / 60))} min left`;
 }
+
+/** A reading without a value leaves the maximum as it is. */
+export const heldMax = (held: number | undefined, value: number): number => (Number.isFinite(value) ? Math.max(held ?? -Infinity, value) : (held ?? -Infinity));

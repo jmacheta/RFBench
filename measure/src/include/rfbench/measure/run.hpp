@@ -1,6 +1,7 @@
 #ifndef RFBENCH_MEASURE_RUN_HPP
 #define RFBENCH_MEASURE_RUN_HPP
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -17,6 +18,7 @@
 #include "rfbench/device/device.hpp"
 #include "rfbench/measure/levels.hpp"
 #include "rfbench/measure/measurements.hpp"
+#include "rfbench/transport/contract.hpp"
 
 // A run over several steps: its profile, the planning of the sweeps, the judging and the result trace. Levels are in dBm.
 
@@ -222,7 +224,8 @@ struct Trace {
 class Hold {
 public:
   /** `levels` as many as before; another count starts over. */
-  void add(std::vector<double> const &levels, std::string_view trace_mode);
+  void add(std::vector<double> const &levels, std::string_view trace_mode)
+      RFBENCH_PRE(trace_mode.empty() || trace_mode == "clear_write" || trace_mode == "max_hold" || trace_mode == "average");
 
   [[nodiscard]] std::vector<double> const &levels() const { return held; }
 
@@ -280,17 +283,17 @@ struct Emissions {
  *
  * @param excursion dB a peak stands out by
  */
-[[nodiscard]] Emissions emissions_of(Judged const &judged, JudgeRules const &rules, double within, double excursion);
+[[nodiscard]] Emissions emissions_of(Judged const &judged, JudgeRules const &rules, double within, double excursion) RFBENCH_PRE(excursion >= 0);
 inline constexpr std::size_t max_emissions = 32;
 
 /** dB the noise (the median margin) is under the limit; nullopt: no point is judged. */
 [[nodiscard]] std::optional<double> noise_margin(Judged const &judged);
 
 /** The window that holds `percent` of the trace's power; nullopt: there is none. */
-[[nodiscard]] std::optional<Interval> occupied_window(Trace const &trace, double percent);
+[[nodiscard]] std::optional<Interval> occupied_window(Trace const &trace, double percent) RFBENCH_PRE(percent >= 0 && percent <= 100);
 
 /** The window between the outermost points at least `down_db` under the peak; nullopt: the trace does not fall there on both sides. */
-[[nodiscard]] std::optional<Interval> window_below_peak(Trace const &trace, double down_db);
+[[nodiscard]] std::optional<Interval> window_below_peak(Trace const &trace, double down_db) RFBENCH_PRE(down_db > 0);
 
 /** dBm in the window; nullopt: it holds no point. */
 [[nodiscard]] std::optional<double> window_power(Trace const &trace, Interval window, double noise_bandwidth);
@@ -445,23 +448,24 @@ struct FinalLevel {
   std::vector<std::string> warnings;
 };
 
-[[nodiscard]] FinalLevel final_level(Trace const &trace, JudgeRules const &rules, double at_x, FinalRead const &read);
+[[nodiscard]] FinalLevel final_level(Trace const &trace, JudgeRules const &rules, double at_x, FinalRead const &read)
+    RFBENCH_PRE(trace.x.size() == trace.level.size());
 
 /** dBm of the highest point; nullopt: there is none. */
 [[nodiscard]] std::optional<double> highest_level(Trace const &trace);
 
 /** Whether the occupied bandwidth fits what the step's `inside` names and `min_width`; nullopt: it asks neither. */
-[[nodiscard]] std::optional<bool> fits_inside(ProfileStep const &step, Interval occupied, RunInputs const &inputs);
+[[nodiscard]] std::optional<bool> fits_inside(ProfileStep const &step, Interval occupied, RunInputs const &inputs)
+    RFBENCH_PRE((step.inside != "width" && step.inside != "channel") || inputs.width.has_value())
+        RFBENCH_PRE(step.inside != "channel" || inputs.carrier.has_value())
+            RFBENCH_PRE(step.inside != "band" || (inputs.band_start.has_value() && inputs.band_stop.has_value()));
 
-/** Points of the result trace, x ascending, NaN between parts that do not touch. */
-struct ResultTrace {
-  std::vector<double> x;
-  std::vector<double> level;
-};
 inline constexpr std::size_t max_result_points = 32768;
 
-/** The traces of all windows as one, at most `max_result_points`; where they overlap the earlier one stays. */
-[[nodiscard]] ResultTrace result_trace(std::vector<Trace const *> const &traces);
+/** The traces of all windows as one, x ascending, NaN between parts that do not touch, at most `max_result_points`; where they overlap the
+    earlier one stays. */
+[[nodiscard]] Trace result_trace(std::vector<Trace const *> const &traces)
+    RFBENCH_PRE(std::ranges::all_of(traces, [](Trace const *one) { return one != nullptr && one->x.size() == one->level.size(); }));
 
 } // namespace rfbench::measure
 

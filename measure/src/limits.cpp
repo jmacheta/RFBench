@@ -41,40 +41,65 @@ std::optional<double> line_level(LimitSpec const &line, double at_x) {
   return left.y + ((right.y - left.y) * (offset / span));
 }
 
-/** The reference level's value in y, or the marker's x and level; the marker must sit on the line's channel. */
-std::optional<std::pair<double, double>> reference_shifts(LimitSpec const &line, device::Frame const &frame, device::Schema const &schema,
-                                                          std::vector<Readout> const &markers, std::string const &channel_id, std::string &reason) {
+std::expected<Shift, std::string> reference_shifts(LimitSpec const &line, device::Frame const &frame, device::Schema const &schema,
+                                                   std::vector<Readout> const &markers, std::string const &channel_id) {
   if(line.reference == "ref_level") {
     if(device::find_value(frame.provenance, "transducers") != nullptr) {
-      reason = "the reference level does not include the transducers";
-      return std::nullopt;
+      return std::unexpected{"the reference level does not include the transducers"};
     }
     auto const level = number_of(frame, schema, "spectrum.ref_level");
     if(!level.has_value()) {
-      reason = "no reference level in the provenance";
-      return std::nullopt;
+      return std::unexpected{"no reference level in the provenance"};
     }
     auto const *const stored = device::find_value(frame.provenance, "level_offset");
     auto const *const offset = stored != nullptr ? std::get_if<double>(stored) : nullptr;
-    return std::pair{0.0, level.value() + (offset != nullptr ? *offset : 0.0)};
+    return Shift{.x = 0, .y = level.value() + (offset != nullptr ? *offset : 0.0)};
   }
   auto const found = std::ranges::find_if(markers, [&line](Readout const &readout) { return readout.id == line.reference; });
   if(found == markers.end() || !found->found) {
-    reason = "the reference marker is not found";
-    return std::nullopt;
+    return std::unexpected{"the reference marker is not found"};
   }
   if(found->channel != channel_id) {
-    reason = "the reference marker is on another channel";
-    return std::nullopt;
+    return std::unexpected{"the reference marker is on another channel"};
   }
   if(found->y.has_value()) {
-    return std::pair{found->x, found->y.value()};
+    return Shift{.x = found->x, .y = found->y.value()};
   }
   if(found->value.has_value()) {
-    return std::pair{found->x, 10.0 * std::log10((found->value->real() * found->value->real()) + (found->value->imag() * found->value->imag()))};
+    return Shift{.x = found->x, .y = 10.0 * std::log10(std::norm(*found->value))};
   }
-  reason = "the reference marker is not found";
-  return std::nullopt;
+  return std::unexpected{"the reference marker is not found"};
+}
+
+std::optional<std::string> line_refusal(LimitSpec const &line, bool complex_channel, std::string const &unit) {
+  // A relative line offsets dB from its reference and compares in log mag, whatever its format field says.
+  if(line.relative) {
+    if(line.unit != "dB") {
+      return "a relative line's unit is dB";
+    }
+    if(!complex_channel && !unit.starts_with("dB")) {
+      return "a relative line needs a dB-scale channel";
+    }
+    return std::nullopt;
+  }
+  if(complex_channel) {
+    return std::string_view{line.unit} == s_format_unit(line.format) ? std::nullopt
+                                                                     : std::optional<std::string>{"the line's unit is not the format's unit"};
+  }
+  if(line.format != SFormat::logmag) {
+    return "the format needs a complex channel";
+  }
+  return line.unit == unit ? std::nullopt : std::optional<std::string>{"the line's unit is not the trace's unit"};
+}
+
+std::optional<Margin> margin_at(LimitSpec const &line, Point point, Shift shift, LevelUnit const *unit) {
+  auto const on_line = line_level(line, point.x - shift.x);
+  if(!on_line.has_value()) {
+    return std::nullopt;
+  }
+  double const limit = *on_line + shift.y;
+  double const above = unit != nullptr ? unit->dbm(point.y) - unit->dbm(limit) : point.y - limit;
+  return Margin{.limit = limit, .margin = line.kind == LimitKind::upper ? -above : above};
 }
 
 namespace {
@@ -83,10 +108,16 @@ constexpr std::size_t max_lines = 8;
 constexpr std::size_t max_limit_points = 256;
 constexpr std::size_t max_ranges = 32;
 
-/** The piece of the line `at_x` is in; `at_x` is within the line. */
-std::size_t piece_of(LimitSpec const &line, double at_x) {
-  auto const found = std::ranges::lower_bound(line.points, at_x, std::less<>{}, &LimitPoint::x);
-  return found == line.points.begin() ? 0 : static_cast<std::size_t>(found - line.points.begin()) - 1;
+/** The piece of the line that `spot` lies on: at a step the two sides are two pieces. */
+std::size_t piece_of(LimitSpec const &line, LimitPoint const &spot) {
+  auto const [first, last] = std::ranges::equal_range(line.points, spot.x, std::less<>{}, &LimitPoint::x);
+  auto const place = static_cast<std::size_t>(first - line.points.begin());
+  // The nearest: a relative line's shift leaves rounding.
+  auto const side = std::ranges::min_element(first, last, {}, [&spot](LimitPoint const &point) { return std::abs(point.y - spot.y); });
+  if(side == first) {
+    return place == 0 ? 0 : place - 1;
+  }
+  return std::min(static_cast<std::size_t>(side - line.points.begin()), line.points.size() - 2);
 }
 
 /** The states of the pieces, held against those of the frame before. */
@@ -103,25 +134,18 @@ void colour_pieces(LimitResult &out, LimitsReport const *before) {
   }
 }
 
-/** A relative line is in dB, one on a complex channel in its format's unit, one on a real channel in the channel's. */
-std::optional<std::string> unit_reason(LimitSpec const &line, bool complex_channel, std::string const &unit) {
-  if(line.relative) {
-    return line.unit == "dB" ? std::nullopt : std::optional<std::string>{"a relative line's unit is dB"};
-  }
-  if(complex_channel) {
-    return std::string_view{line.unit} == s_format_unit(line.format) ? std::nullopt
-                                                                     : std::optional<std::string>{"the line's unit is not the format's unit"};
-  }
-  if(line.format != SFormat::logmag) {
-    return std::optional<std::string>{"the format needs a complex channel"};
-  }
-  return line.unit == unit ? std::nullopt : std::optional<std::string>{"the line's unit is not the trace's unit"};
-}
+// What one line is scanned over.
+struct Scan {
+  LimitSpec const &line;          // NOLINT(cppcoreguidelines-avoid-const-or-ref-data-members): a view for one call
+  device::Channel const &channel; // NOLINT(cppcoreguidelines-avoid-const-or-ref-data-members): as above
+  SFormat format = SFormat::logmag;
+  std::vector<double> coords;
+  std::vector<double> const &levels; // NOLINT(cppcoreguidelines-avoid-const-or-ref-data-members): as above
+  Shift shift;
+};
 
-bool scan_points(LimitResult &out, LimitSpec const &line, device::Channel const &channel, SFormat format,
-                 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the x values and the levels are different axes; a wrapper type adds noise
-                 std::vector<double> const &coords, std::vector<double> const &levels, double shift_x, double shift_y)
-    RFBENCH_PRE(coords.size() == data_points(channel)) {
+bool scan_points(LimitResult &out, Scan const &scan) RFBENCH_PRE(scan.coords.size() == data_points(scan.channel)) {
+  auto const &[line, channel, format, coords, levels, shift] = scan;
   bool evaluated = false;
   bool failed = false;
   bool gap = false; // a point inside the line's x range without a value
@@ -131,22 +155,21 @@ bool scan_points(LimitResult &out, LimitSpec const &line, device::Channel const 
     if(!level.has_value()) {
       if(auto const *values = std::get_if<std::vector<float>>(&channel.data);
          values != nullptr && std::isnan((*values)[static_cast<std::size_t>(point)])) {
-        gap = gap || line_level(line, at_x - shift_x).has_value();
+        gap = gap || line_level(line, at_x - shift.x).has_value();
       }
       continue;
     }
-    auto const line_y = line_level(line, at_x - shift_x);
-    if(!line_y.has_value()) {
+    auto const judged = margin_at(line, {.x = at_x, .y = level.value()}, shift);
+    if(!judged.has_value()) {
       continue; // outside the line's x range: no extrapolation
     }
-    auto const limit = line_y.value() + shift_y;
-    auto const margin = line.kind == LimitKind::upper ? limit - level.value() : level.value() - limit;
+    double const margin = judged->margin;
     if(!out.worst_margin.has_value() || margin < out.worst_margin.value()) {
       out.worst_margin = margin;
       out.worst_x = at_x;
     }
     evaluated = true;
-    auto &piece = out.segments[piece_of(line, at_x - shift_x)].margin;
+    auto &piece = out.segments[piece_of(line, {.x = at_x - shift.x, .y = judged->limit - shift.y})].margin;
     piece = std::min(piece.value_or(margin), margin);
     if(margin >= 0) {
       continue;
@@ -241,6 +264,7 @@ std::optional<LimitsReport> evaluate_limits(device::Frame const &frame, device::
     LimitResult result;
     result.id = line.id;
     result.name = line.name;
+    RFBENCH_ASSERT(line.points.size() >= 2);
     result.segments.resize(line.points.size() - 1);
     report.lines.push_back(std::move(result));
     LimitResult &out = report.lines.back();
@@ -251,32 +275,24 @@ std::optional<LimitsReport> evaluate_limits(device::Frame const &frame, device::
     }
     device::Channel const &channel = frame.channels[place.value()];
     bool const complex_channel = is_complex(channel);
-    if(auto refused = unit_reason(line, complex_channel, channel.unit); refused.has_value()) {
-      out.reason = refused.value();
-      continue;
-    }
-    // A relative line offsets dB from its reference: a target in a linear unit would compare nonsense.
-    if(line.relative && !complex_channel && !channel.unit.starts_with("dB")) {
-      out.reason = "a relative line needs a dB-scale channel";
+    if(auto refused = line_refusal(line, complex_channel, channel.unit); refused.has_value()) {
+      out.reason = std::move(*refused);
       continue;
     }
     // A relative line's points are offsets: from the reference level in y, from a marker in x and y.
-    double shift_x = 0;
-    double shift_y = 0;
+    Shift shift;
     if(line.relative) {
-      std::string reason;
-      auto const shifts = reference_shifts(line, frame, schema, markers, channel.id, reason);
-      if(!shifts.has_value()) {
-        out.reason = reason;
+      auto const found = reference_shifts(line, frame, schema, markers, channel.id);
+      if(!found.has_value()) {
+        out.reason = found.error();
         continue;
       }
-      shift_x = shifts->first;
-      shift_y = shifts->second;
+      shift = *found;
     }
     // A relative line compares in log mag dB whatever its format field says.
     SFormat const format = line.relative ? SFormat::logmag : line.format;
     std::vector<double> const levels = format_levels(channel, format, coords, aperture);
-    if(!scan_points(out, line, channel, format, coords, levels, shift_x, shift_y)) {
+    if(!scan_points(out, {.line = line, .channel = channel, .format = format, .coords = coords, .levels = levels, .shift = shift})) {
       continue;
     }
     out.evaluated = true;

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <limits>
 #include <system_error>
 
 #include <windows.h>
@@ -33,6 +34,23 @@ std::unexpected<Error> system_error(std::string const &what, unsigned long code)
   return std::unexpected{Error{.status = status, .message = what + ": " + std::system_category().message(static_cast<int>(code))}};
 }
 
+std::unexpected<Error> connection_error(std::string const &what, unsigned long code) {
+  auto error = system_error(what, code);
+  switch(code) {
+  case 10050: // WSAENETDOWN
+  case 10051: // WSAENETUNREACH
+  case 10052: // WSAENETRESET
+  case 10057: // WSAENOTCONN
+  case 10060: // WSAETIMEDOUT
+  case 10065: // WSAEHOSTUNREACH
+    error.error().status = Status::disconnected;
+    break;
+  default:
+    break;
+  }
+  return error;
+}
+
 std::wstring widen(std::string_view text) {
   int const length = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
   std::wstring wide(static_cast<std::size_t>(length), L'\0');
@@ -48,7 +66,8 @@ std::string narrow(std::wstring_view text) {
 }
 
 Result<std::string> read_until(ReadSome const &read_some, std::string &pending, std::string_view delimiter, std::chrono::milliseconds timeout) {
-  auto const deadline = std::chrono::steady_clock::now() + timeout;
+  constexpr std::chrono::milliseconds longest{std::numeric_limits<int>::max()}; // a longer one would overflow the clock
+  auto const deadline = std::chrono::steady_clock::now() + std::min(timeout, longest);
   std::size_t searched = 0; // the bytes of pending that cannot start the delimiter
   while(true) {
     if(auto const found = pending.find(delimiter, searched); found != std::string::npos) {

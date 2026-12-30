@@ -18,21 +18,12 @@ Result<Values> SoapyDevice::read(std::span<Id const> ids, [[maybe_unused]] Progr
   refresh_sensors();
 
   Values out;
-  if(ids.empty()) {
-    for(Parameter const &param : built_schema.parameters) {
-      if(param.access != Access::write) {
-        out.emplace_back(param.id, value_of(param.id));
-      }
+  for(Parameter const &param : built_schema.parameters) {
+    if(param.access != Access::write) {
+      out.emplace_back(param.id, value_of(param.id));
     }
-    return out;
   }
-  for(Id const &id : ids) {
-    if(find_parameter(built_schema.parameters, id) == nullptr) {
-      return std::unexpected{Error{.code = Code::invalid_argument, .message = "soapy: not a parameter", .id = id}};
-    }
-    out.emplace_back(id, value_of(id));
-  }
-  return out;
+  return pick(std::move(out), ids);
 }
 
 Result<WriteReport> SoapyDevice::write(Values const &changes, Progress &progress) {

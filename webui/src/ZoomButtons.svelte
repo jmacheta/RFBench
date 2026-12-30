@@ -15,11 +15,8 @@
   const stop = $derived(writableParameter(session.schema, "spectrum.stop", session.values));
 
   async function sweep(): Promise<void> {
-    try {
-      await session.writeAll([[start!.id, shown.min], [stop!.id, shown.max]]);
+    if (await session.command([[start!.id, shown.min], [stop!.id, shown.max]])) {
       onReset();
-    } catch (reason) {
-      session.commandError = reason instanceof Error ? reason.message : String(reason);
     }
   }
 </script>

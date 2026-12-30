@@ -7,6 +7,8 @@
 #include <string>
 #include <string_view>
 
+#include "rfbench/transport/contract.hpp"
+
 // The packets by which RFBench servers find each other: a query to a multicast group and to broadcast, and one answer
 // per server, sent back to where the query came from. Everything received is untrusted.
 
@@ -27,7 +29,8 @@ struct Announcement {
 [[nodiscard]] std::string discovery_query();
 [[nodiscard]] bool is_discovery_query(std::string_view packet);
 // The answer packet of an announcement whose fields are within their limits.
-[[nodiscard]] std::string encode_announcement(Announcement const &announcement);
+[[nodiscard]] std::string encode_announcement(Announcement const &announcement)
+    RFBENCH_PRE(announcement.port != 0 && !announcement.name.empty() && announcement.name.size() <= max_announced_name);
 // The announcement of an answer packet; nullopt for anything that is not exactly one.
 [[nodiscard]] std::optional<Announcement> parse_announcement(std::string_view packet);
 

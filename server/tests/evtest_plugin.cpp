@@ -466,7 +466,7 @@ public:
                                             parsed->locator.contains("hot"));
     }
     auto made = std::make_unique<TestDevice>(reports_sweep, parsed->locator == "drop", parsed->locator == "signals", parsed->locator == "lost");
-    made->iq_without_rate = parsed->locator == "norate";
+    made->iq_without_rate = parsed->locator == "no_rate";
     return made;
   }
 };

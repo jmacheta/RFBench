@@ -41,6 +41,7 @@ TcpSocket &TcpSocket::operator=(TcpSocket &&other) noexcept = default;
 TcpSocket::~TcpSocket() = default;
 
 Result<TcpSocket> TcpSocket::connect(std::string const &host, std::uint16_t port, std::chrono::milliseconds timeout) {
+  auto const deadline = std::chrono::steady_clock::now() + timeout; // of the name lookup too
   addrinfo hints{};
   hints.ai_family = AF_UNSPEC;
   hints.ai_socktype = SOCK_STREAM;
@@ -74,14 +75,14 @@ Result<TcpSocket> TcpSocket::connect(std::string const &host, std::uint16_t port
       }
       int code = 0;
       socklen_t size = sizeof(code);
-      if(::getsockopt(descriptor, SOL_SOCKET, SO_ERROR, &code, &size) != 0 || code != 0) {
-        errno = code;
+      bool const asked = ::getsockopt(descriptor, SOL_SOCKET, SO_ERROR, &code, &size) == 0;
+      if(!asked || code != 0) {
+        errno = asked ? code : errno;
         return posix::system_error("connect to " + where);
       }
     }
     return impl;
   };
-  auto const deadline = std::chrono::steady_clock::now() + timeout;
   Result<std::unique_ptr<Impl>> connected = std::unexpected{Error{.status = Status::timeout, .message = where + " does not answer"}};
   for(addrinfo const *address = found; address != nullptr; address = address->ai_next) {
     auto const left = std::chrono::ceil<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
@@ -110,7 +111,7 @@ Result<void> TcpSocket::write(std::string_view data) {
         return std::unexpected{Error{.status = Status::timeout, .message = "the connection does not accept data"}};
       }
     } else {
-      return posix::system_error("send");
+      return posix::connection_error("send");
     }
   }
   return {};
