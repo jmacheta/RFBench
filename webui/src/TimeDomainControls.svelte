@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { formatSI, numberText, parseQuantity } from "./lib/format";
+  import { commitNumber, formatSI, numberText, parseQuantity } from "./lib/format";
   import { distanceOfSeconds, measureOfFrame, secondsOfDistance, time_defaults, type TimeDomainSetting, type TimeGateSetting } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
   import type { DeviceSession } from "./lib/session.svelte";
@@ -155,15 +155,6 @@
     commitGate({ on: true });
   }
 
-  function commitNumber(input: HTMLInputElement, label: string, apply: (value: number) => void): void {
-    const parsed = parseQuantity(input.value, "");
-    if (!parsed.ok) {
-      writeError = `${label} is not a number`;
-      return;
-    }
-    apply(parsed.value);
-  }
-
   function commitTimeMode(value: string): void {
     commitTime({ mode: value as TimeDomainSetting["mode"] });
   }
@@ -227,7 +218,7 @@
               id={`${session.deviceId}-time-beta`}
               aria-label="Kaiser beta"
               value={numberText(time.kaiser_beta)}
-              onchange={(event) => commitNumber(event.currentTarget, "Kaiser β", (value) => commitTime({ kaiser_beta: value }))}
+              onchange={(event) => (writeError = commitNumber(event.currentTarget, "Kaiser β", "", (value) => commitTime({ kaiser_beta: value })))}
             />
             <span class="unitcol"></span>
           {/if}
@@ -267,7 +258,7 @@
             aria-label="Time domain points"
             title="2–10001"
             value={numberText(time.points)}
-            onchange={(event) => commitNumber(event.currentTarget, "Points", (value) => commitTime({ points: value }))}
+            onchange={(event) => (writeError = commitNumber(event.currentTarget, "Points", "", (value) => commitTime({ points: value })))}
           />
           <span class="unitcol"></span>
           <div class="lab"><label for={`${session.deviceId}-time-vf`}>Velocity factor</label></div>
@@ -279,7 +270,7 @@
             aria-label="Velocity factor"
             title="0–1"
             value={numberText(time.velocity_factor)}
-            onchange={(event) => commitNumber(event.currentTarget, "Velocity factor", (value) => commitTime({ velocity_factor: value }))}
+            onchange={(event) => (writeError = commitNumber(event.currentTarget, "Velocity factor", "", (value) => commitTime({ velocity_factor: value })))}
           />
           <span class="unitcol"></span>
           <div class="lab"><label for={`${session.deviceId}-time-dtf`}>DTF threshold</label></div>
@@ -291,7 +282,7 @@
             aria-label="Distance to fault threshold"
             title="Lowest level listed as a fault, relative to full reflection"
             value={numberText(time.dtf_threshold)}
-            onchange={(event) => commitNumber(event.currentTarget, "DTF threshold", (value) => commitTime({ dtf_threshold: value }))}
+            onchange={(event) => (writeError = commitNumber(event.currentTarget, "DTF threshold", "dB", (value) => commitTime({ dtf_threshold: value })))}
           />
           <span class="unitcol">dB</span>
           <div class="lab"><label for={`${session.deviceId}-time-gate`}>Gate</label></div>

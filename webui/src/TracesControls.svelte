@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { numberText, formatSI, parseQuantity } from "./lib/format";
+  import { commitNumber, numberText, formatSI, parseQuantity } from "./lib/format";
   import { frameStep } from "./lib/plot";
   import { measureOfFrame, trace_modes, type TraceSetting } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
@@ -51,14 +51,6 @@
     const id = measure.addTrace(stream);
     if (id > 0) {
       openRows[`T${id}`] = true;
-    }
-  }
-
-  function commitNumber(input: HTMLInputElement, label: string, apply: (value: number) => void): void {
-    const parsed = parseQuantity(input.value, "");
-    writeError = parsed.ok ? "" : `${label} is not a number`;
-    if (parsed.ok) {
-      apply(parsed.value);
     }
   }
 
@@ -121,7 +113,7 @@
 
   function commitDelay(input: HTMLInputElement): void {
     if (delayUnit !== "hz") {
-      commitNumber(input, "Delay aperture", (value) => void measure.update(stream, { delay_aperture: value, delay_aperture_unit: "pts" }));
+      writeError = commitNumber(input, "Delay aperture", "pts", (value) => void measure.update(stream, { delay_aperture: value, delay_aperture_unit: "pts" }));
       return;
     }
     const parsed = parseQuantity(input.value, "Hz", formatSI(delayValue, "Hz").unit);
@@ -159,7 +151,7 @@
     aria-label={label}
     value={numberText(value)}
     {disabled}
-    onchange={(event) => commitNumber(event.currentTarget, text, apply)}
+    onchange={(event) => (writeError = commitNumber(event.currentTarget, text, unit, apply))}
   />
   <span class="unitcol">{unit}</span>
 {/snippet}

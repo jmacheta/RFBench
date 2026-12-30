@@ -296,3 +296,13 @@ export function optionalQuantity(text: string, unit: string, fallback: number | 
   const parsed = parseQuantity(text, unit);
   return parsed.ok ? parsed.value : null;
 }
+
+/** Gives a field's number to `apply`, its own unit beside it or not; "" or why it takes nothing. */
+export function commitNumber(input: { value: string }, label: string, unit: string, apply: (value: number) => void): string {
+  const parsed = parseQuantity(input.value, unit);
+  if (!parsed.ok) {
+    return `${label}: ${parsed.reason}`;
+  }
+  apply(parsed.value);
+  return "";
+}
