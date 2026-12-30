@@ -32,8 +32,8 @@
 namespace rfbench::server {
 namespace {
 
-std::optional<Request> parse_request(nlohmann::json const &params, unsigned vna_ports, std::size_t ecal_ports, std::string &why) {
-  Request request;
+std::optional<ModuleRequest> parse_request(nlohmann::json const &params, unsigned vna_ports, std::size_t ecal_ports, std::string &why) {
+  ModuleRequest request;
   request.ports.assign(vna_ports, std::nullopt);
   request.automatic.assign(vna_ports, true);
   if(auto const ports = params.find("ports"); ports != params.end()) {
@@ -277,7 +277,7 @@ Answer DeviceManager::Impl::calibration_start(ClientId const &client, std::share
 
   auto run = new_job(client, entry, {.kind = "calibration"}, module);
   // The thread needs the mutex for its first progress event, so the answer is queued before that.
-  jobs.emplace_back(run, std::jthread{Sequence{*this, run, entry, module, vna, *ecal, std::move(*request)}});
+  start_ecal(run, entry, module, vna, *ecal, std::move(*request));
   return nlohmann::json{{"operation", run->operation}};
 }
 

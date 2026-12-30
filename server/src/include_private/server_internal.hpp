@@ -188,6 +188,8 @@ inline std::vector<std::string> tag_values(std::string_view list) {
 }
 
 struct Vna;            // calibration_internal.hpp
+struct Ecal;           // calibration_internal.hpp
+struct ModuleRequest;  // calibration_internal.hpp
 struct MeasurementRun; // run_internal.hpp
 struct Job;            // job_internal.hpp
 struct JobKind;        // job_internal.hpp
@@ -624,8 +626,16 @@ public:
   [[nodiscard]] static std::shared_ptr<device::Frame const> calibrate_frame(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &raw);
   void stop_jobs();
 
-  class Sequence; // the thread of one VNA calibration or port detection
   class JobCalls; // the calls a job's thread makes on a device and waits for
+
+  // calibration_sequence.cpp: the threads of a calibration with a module and of a manual calibration's step
+  class VnaSweeps;
+  class EcalSequence;
+  class ManualStepSequence;
+  void start_ecal(std::shared_ptr<Job> const &run, std::shared_ptr<DeviceEntry> const &entry, std::shared_ptr<DeviceEntry> const &module,
+                  Vna const &vna, Ecal const &ecal, ModuleRequest request) RFBENCH_REQUIRES(mutex);
+  void start_manual_step(std::shared_ptr<Job> const &run, std::shared_ptr<DeviceEntry> const &entry, Vna const &vna, std::string step)
+      RFBENCH_REQUIRES(mutex);
 
   // level_calibration.cpp, level_sequence.cpp
   void do_level(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &method,

@@ -235,11 +235,8 @@ Answer DeviceManager::Impl::manual_measure(ClientId const &client, std::shared_p
     return refused("bad_request", "step is no step of the calibration");
   }
   auto run = new_job(client, entry, {.kind = "calibration"});
-  Request request;
-  request.session = entry->manual;
-  request.step = step.get<std::string>();
   // The thread needs the mutex for its first progress event, so the answer is queued before that.
-  jobs.emplace_back(run, std::jthread{Sequence{*this, run, entry, nullptr, vna, Ecal{}, std::move(request)}});
+  start_manual_step(run, entry, vna, step.get<std::string>());
   return json{{"operation", run->operation}};
 }
 
