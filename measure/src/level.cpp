@@ -276,11 +276,11 @@ std::optional<Interval> level_range(device::Frame const &frame, device::Schema c
   return Interval{.from = low.hz, .to = high.hz};
 }
 
-std::optional<Tone> find_tone(device::Frame const &frame, std::size_t channel, double at_hz, double window_hz) {
-  if(channel >= frame.channels.size()) {
+std::optional<Tone> find_tone(device::Frame const &frame, double at_hz, double window_hz) {
+  if(frame.channels.empty()) {
     return std::nullopt;
   }
-  auto const *const values = std::get_if<std::vector<float>>(&frame.channels[channel].data);
+  auto const *const values = std::get_if<std::vector<float>>(&frame.channels.front().data);
   if(values == nullptr || values->empty()) {
     return std::nullopt;
   }

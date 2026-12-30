@@ -292,12 +292,12 @@ Result<DeviceManager::Impl::ToneCalls::Reading> DeviceManager::Impl::ToneCalls::
         if(!std::exchange(dropped, true)) {
           continue;
         }
-        if(auto const tone = measure::find_tone(*frame, 0, freq_hz, rate / window_part); tone.has_value()) {
+        if(auto const tone = measure::find_tone(*frame, freq_hz, rate / window_part); tone.has_value()) {
           peaks.push_back(tone->peak_db);
           floors.push_back(tone->floor_db);
           device::Lock const lock{manager.mutex};
           auto const calibrated = manager.level_frame(*sdr, frame);
-          offset = measure::find_tone(*calibrated, 0, freq_hz, rate / window_part).value_or(*tone).peak_db - tone->peak_db;
+          offset = measure::find_tone(*calibrated, freq_hz, rate / window_part).value_or(*tone).peak_db - tone->peak_db;
           unit = calibrated->channels.front().unit;
         } else {
           return failed(Code::device_error, "the received band does not hold the tone's frequency");

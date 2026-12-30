@@ -312,8 +312,7 @@ std::optional<std::string> check_sem(MeasurementSpec const &spec) {
 std::optional<std::string> check_spurious(MeasurementSpec const &spec) { return check_limit_rows(spec, "ranges", number_of_field(spec, "width")); }
 
 template <std::size_t N> constexpr Method with_fields(Method method, std::array<Field, N> const &fields) {
-  method.fields = fields.data();
-  method.field_count = N;
+  method.fields = fields;
   return method;
 }
 
@@ -495,13 +494,12 @@ std::optional<std::string> check_choice(Field const &field, nlohmann::json const
     return std::nullopt;
   }
   std::string const chosen = value->is_string() ? value->get<std::string>() : std::string{};
-  std::span<Option const> const options{field.options, field.option_count};
-  if(std::ranges::find(options, chosen, &Option::value) != options.end()) {
+  if(std::ranges::find(field.options, chosen, &Option::value) != field.options.end()) {
     return std::nullopt;
   }
   std::string names = "is not ";
-  for(Option const &option : options) {
-    if(&option != options.data()) {
+  for(Option const &option : field.options) {
+    if(&option != field.options.data()) {
       names += " or ";
     }
     names += option.value;
@@ -608,7 +606,7 @@ double number_of_field(MeasurementSpec const &spec, std::string_view id) {
     return *given;
   }
   Method const *const method = method_of(spec.id);
-  Field const *const field = method == nullptr ? nullptr : field_of(method->described(), id);
+  Field const *const field = method == nullptr ? nullptr : field_of(method->fields, id);
   return field == nullptr ? 0 : field->value.value_or(0);
 }
 
@@ -618,14 +616,14 @@ std::string choice_of_field(MeasurementSpec const &spec, std::string_view id) {
     return found->get<std::string>();
   }
   Method const *const method = method_of(spec.id);
-  Field const *const field = method == nullptr ? nullptr : field_of(method->described(), id);
+  Field const *const field = method == nullptr ? nullptr : field_of(method->fields, id);
   return field == nullptr ? std::string{} : std::string{field->choice};
 }
 
 std::vector<Limit> limits_of(MeasurementSpec const &spec, std::string_view id) {
   std::vector<Limit> out;
   Method const *const method = method_of(spec.id);
-  Field const *const table = method == nullptr ? nullptr : field_of(method->described(), id);
+  Field const *const table = method == nullptr ? nullptr : field_of(method->fields, id);
   auto const rows = spec.fields.find(id);
   if(table == nullptr || rows == spec.fields.end() || !rows->is_array()) {
     return out;
@@ -659,11 +657,11 @@ std::optional<std::string> check_measurement(MeasurementSpec const &spec) {
     return "measurement: fields is not an object";
   }
   for(auto const &[key, value] : spec.fields.items()) {
-    if(field_of(method->described(), key) == nullptr) {
+    if(field_of(method->fields, key) == nullptr) {
       return "measurement: unknown field " + key;
     }
   }
-  for(Field const &field : method->described()) {
+  for(Field const &field : method->fields) {
     auto const found = spec.fields.find(field.id);
     nlohmann::json const *const value = found == spec.fields.end() ? nullptr : &*found;
     // A table no row is needed of may be left out; the others are checked as they would be read.

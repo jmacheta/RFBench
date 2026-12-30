@@ -131,17 +131,15 @@ struct Tone {
 };
 
 /**
- * The highest bin within a window around the expected frequency.
+ * The highest bin of the first channel within a window around the expected frequency.
  *
  * @param frame a spectrum frame of one or more level channels over a frequency grid
- * @param channel the channel's index
  * @param at_hz the expected frequency
  * @param window_hz the half width of the search
  *
  * @return the tone, or nothing when the window holds no bin
  */
-[[nodiscard]] std::optional<Tone> find_tone(device::Frame const &frame, std::size_t channel, double at_hz, double window_hz)
-    RFBENCH_PRE(window_hz >= 0);
+[[nodiscard]] std::optional<Tone> find_tone(device::Frame const &frame, double at_hz, double window_hz) RFBENCH_PRE(window_hz >= 0);
 
 /**
  * Frequencies evenly spaced over log f, both ends included.

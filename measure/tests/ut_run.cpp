@@ -202,7 +202,7 @@ std::pair<std::vector<Json>, Json> values_of(Field const &column) {
   }
   if(column.kind == FieldKind::choice) {
     std::vector<Json> good;
-    for(Option const &one : std::span{column.options, column.option_count}) {
+    for(Option const &one : column.options) {
       if(!one.value.empty()) {
         good.emplace_back(one.value == "true" ? Json(true) : Json(one.value));
       }

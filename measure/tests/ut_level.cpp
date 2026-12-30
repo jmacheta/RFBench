@@ -141,16 +141,15 @@ TEST(Level, TheToneIsTheHighestBinNearTheExpectedFrequencyAboveTheMedian) {
   device::Frame spectrum;
   spectrum.x = device::Axis{.points = device::Grid{.start = 0, .stop = 4, .count = 5}, .unit = "Hz"};
   spectrum.channels.push_back(device::Channel{.id = "rx[1]", .unit = "dBFS", .data = std::vector<float>{-10, -90, -30, -80, -85}});
-  auto const tone = find_tone(spectrum, 0, 2.2, 1);
+  auto const tone = find_tone(spectrum, 2.2, 1);
   ASSERT_TRUE(tone.has_value());
   EXPECT_EQ(tone->peak_db, -30) << "the higher bin outside the window is not the tone";
   EXPECT_EQ(tone->floor_db, -80);
-  EXPECT_FALSE(find_tone(spectrum, 0, 10, 1).has_value());
-  EXPECT_FALSE(find_tone(spectrum, 1, 2, 1).has_value());
+  EXPECT_FALSE(find_tone(spectrum, 10, 1).has_value());
   // A point without a value is no tone and takes no part in the floor.
   float const gap = std::numeric_limits<float>::quiet_NaN();
   spectrum.channels[0].data = std::vector<float>{-90, gap, -30, -80, -85};
-  auto const holed = find_tone(spectrum, 0, 1.5, 1);
+  auto const holed = find_tone(spectrum, 1.5, 1);
   ASSERT_TRUE(holed.has_value());
   EXPECT_EQ(holed->peak_db, -30);
   EXPECT_EQ(holed->floor_db, -80); // of -90, -85, -80, -30

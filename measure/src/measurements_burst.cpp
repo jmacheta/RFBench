@@ -27,6 +27,14 @@ struct BurstEdges {
   std::vector<Point> fall;
 };
 
+// The first complete burst and how far its edges may be searched.
+struct BurstSpan {
+  std::size_t first = 0;
+  std::size_t last = 0; // the last point over the threshold
+  std::size_t gap_start = 0;
+  std::size_t fall_bound = 0;
+};
+
 /** Linear between the two points. */
 double power_crossing(Prepared const &prepared, std::size_t i_below, std::size_t i_above, double target)
     RFBENCH_PRE(i_below < prepared.power.size() && i_above < prepared.power.size()) {
@@ -69,9 +77,9 @@ std::optional<double> rise_ninety_x(Prepared const &prepared, std::size_t first,
 }
 
 /** 100 % is the mean of the middle half of the burst: slow edges are not part of its top. */
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): gap_start and fall_bound name different indices; a wrapper type adds noise
-void burst_edges(MeasurementResult &out, Prepared const &prepared, BurstEdges &edges, std::size_t first, std::size_t last, std::size_t gap_start,
-                 std::size_t fall_bound, double off_power) {
+std::optional<BurstEdges> burst_edges(Prepared const &prepared, BurstSpan const &burst, double off_power) {
+  auto const [first, last, gap_start, fall_bound] = burst;
+  BurstEdges edges;
   double on_sum = 0;
   std::size_t const edge = (last - first + 1) / 4;
   for(std::size_t i = first + edge; i <= last - edge; ++i) {
@@ -79,7 +87,7 @@ void burst_edges(MeasurementResult &out, Prepared const &prepared, BurstEdges &e
   }
   double const step = (on_sum / static_cast<double>(last - first + 1 - (2 * edge))) - off_power;
   if(step <= 0) {
-    return;
+    return std::nullopt;
   }
   double const t10 = off_power + (0.1 * step);
   double const t90 = off_power + (0.9 * step);
@@ -90,11 +98,6 @@ void burst_edges(MeasurementResult &out, Prepared const &prepared, BurstEdges &e
   }
   if(t90_x.has_value()) {
     edges.rise.push_back(Point{.x = t90_x.value(), .y = from_power(t90, prepared.scale)});
-  }
-  if(t10_x.has_value() && t90_x.has_value()) {
-    row_of(out, "rise").value = t90_x.value() - t10_x.value();
-  } else {
-    out.warnings.emplace_back("the first burst's rise is not inside the window");
   }
   // When the burst's last on-point already sits below the 90 % point the crossing is searched backwards inside the burst, never past it.
   std::optional<std::size_t> f90_at;
@@ -114,21 +117,28 @@ void burst_edges(MeasurementResult &out, Prepared const &prepared, BurstEdges &e
     }
   }
   if(!f90_at.has_value()) {
-    out.warnings.emplace_back("the first burst's fall is not inside the window");
-    return;
+    return edges;
   }
   double const f90_x = power_crossing(prepared, f90_at.value(), f90_at.value() - 1, t90);
   edges.fall.push_back(Point{.x = f90_x, .y = from_power(t90, prepared.scale)});
-  std::optional<double> f10_x;
   for(std::size_t k = f90_at.value(); k <= fall_bound; ++k) {
     if(prepared.power[k] < t10) {
-      f10_x = power_crossing(prepared, k, k - 1, t10);
-      edges.fall.push_back(Point{.x = f10_x.value(), .y = from_power(t10, prepared.scale)});
+      edges.fall.push_back(Point{.x = power_crossing(prepared, k, k - 1, t10), .y = from_power(t10, prepared.scale)});
       break;
     }
   }
-  if(f10_x.has_value()) {
-    row_of(out, "fall").value = f10_x.value() - f90_x;
+  return edges;
+}
+
+/** A time needs both crossings of its edge. */
+void write_edge_times(MeasurementResult &out, BurstEdges const &edges) {
+  if(edges.rise.size() == 2) {
+    row_of(out, "rise").value = edges.rise[1].x - edges.rise[0].x;
+  } else {
+    out.warnings.emplace_back("the first burst's rise is not inside the window");
+  }
+  if(edges.fall.size() == 2) {
+    row_of(out, "fall").value = edges.fall[1].x - edges.fall[0].x;
   } else {
     out.warnings.emplace_back("the first burst's fall is not inside the window");
   }
@@ -243,8 +253,7 @@ void run_burst(MeasurementResult &out, MeasurementSpec const &spec, MeasurementI
   double off_power = split.off_sum / static_cast<double>(split.off_points.size());
   std::size_t off_adj_count = 0;
   double width = 0;
-  BurstEdges edges;
-  MeasurementResult const before = out; // a refusal shows no edge of what is no burst
+  std::optional<BurstEdges> measured;
   if(!split.complete.empty()) {
     auto const [first, last] = split.complete.front();
     std::size_t const gap_start = split.complete_at.front() > 0 ? split.periods[split.complete_at.front() - 1].second + 1 : 0;
@@ -255,8 +264,9 @@ void run_burst(MeasurementResult &out, MeasurementSpec const &spec, MeasurementI
       --last_on;
     }
     width = power_crossing(prepared, last_on + 1, last_on, threshold_power) - power_crossing(prepared, first - 1, first, threshold_power);
-    burst_edges(out, prepared, edges, first, last_on, gap_start, fall_bound, median_power(prepared, split.off_points));
-    if(auto const adjusted = off_level_excluding_ramps(prepared, split.off_points, edges); adjusted.has_value()) {
+    measured = burst_edges(prepared, {.first = first, .last = last_on, .gap_start = gap_start, .fall_bound = fall_bound},
+                           median_power(prepared, split.off_points));
+    if(auto const adjusted = off_level_excluding_ramps(prepared, split.off_points, measured.value_or(BurstEdges{})); adjusted.has_value()) {
       off_power = adjusted->first;
       off_adj_count = adjusted->second;
     }
@@ -265,10 +275,14 @@ void run_burst(MeasurementResult &out, MeasurementSpec const &spec, MeasurementI
   double const on_power = split.on_sum / static_cast<double>(split.on_count);
   bool const short_runs = static_cast<double>(split.on_count) < noise_run_points * static_cast<double>(split.periods.size());
   if(on_power < off_power * std::pow(10.0, down_db / 10.0) || (short_runs && on_power < noise_ratio * off_power)) {
-    out = before;
     out.warnings.emplace_back("no burst above the threshold");
     return;
   }
+  // Only now: a refusal shows no edge of what is no burst.
+  if(measured.has_value()) {
+    write_edge_times(out, *measured);
+  }
+  BurstEdges const edges = measured.value_or(BurstEdges{});
   out.value = from_power(on_power, prepared.scale);
   for(auto const &[start, end] : split.periods) {
     out.art.bands.push_back({.from = prepared.x[start], .to = prepared.x[end]});
