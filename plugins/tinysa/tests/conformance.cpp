@@ -1,5 +1,4 @@
-// A replay refuses any command the recording does not hold next: each check opens the recording of its own sequence, and one
-// without a recording is opted out.
+// A replay refuses any command the recording does not hold next: the checks that send what no recording holds run on the fake.
 
 #include <filesystem>
 #include <memory>
@@ -10,6 +9,7 @@
 #include "rfbench/device/device.hpp"
 #include "rfbench/plugins/tinysa/tinysa_device.hpp"
 #include "rfbench/transport/stream.hpp"
+#include "fake.hpp"
 #include "spy.hpp"
 
 namespace {
@@ -27,22 +27,23 @@ struct Harness {
 
 std::filesystem::path recording(char const *name) { return std::filesystem::path{RFBENCH_UT_TINYSA_DATA} / (std::string{name} + ".jsonl"); }
 
-// Nothing when there is none.
+// Null: the check runs on the fake, which keeps what it is told.
 char const *recording_of(Check check) {
   switch(check) {
   case Check::acquire:
     return "ATinySaScansOnceWhenArmed";
   case Check::schema:
   case Check::open_close:
+  case Check::errors:
+  case Check::module_abi:
+    return "ATinySaOpens";
   case Check::read:
   case Check::write:
   case Check::stop:
-  case Check::errors:
-  case Check::module_abi:
   case Check::random_writes:
-    return "ATinySaOpens";
+    return nullptr;
   }
-  return "ATinySaOpens";
+  return nullptr;
 }
 
 std::vector<std::string> commands_of(std::vector<std::string> const &writes) {
@@ -65,11 +66,15 @@ std::vector<Fixture> fixtures() {
   fixture.module = RFBENCH_UT_MODULE_TINYSA;
   fixture.open = [harness](Check check, rfbench::device::Host &host,
                            rfbench::device::Progress &progress) -> rfbench::device::Result<std::unique_ptr<rfbench::device::Device>> {
-    auto replayed = transport::replay(recording(recording_of(check)));
+    harness->writes = std::make_shared<std::vector<std::string>>();
+    char const *const name = recording_of(check);
+    if(name == nullptr) {
+      return rfbench::plugins::tinysa::open_tinysa(std::make_unique<rfbench::tinysa_fake::FakeTinySa>(harness->writes), host, progress);
+    }
+    auto replayed = transport::replay(recording(name));
     if(!replayed.has_value()) {
       return std::unexpected(rfbench::device::to_device_error(replayed.error()));
     }
-    harness->writes = std::make_shared<std::vector<std::string>>();
     auto spy = std::make_unique<SpyStream>(std::move(*replayed), harness->writes);
     return rfbench::plugins::tinysa::open_tinysa(std::move(spy), host, progress);
   };
@@ -105,11 +110,16 @@ std::vector<Fixture> fixtures() {
   fixture.x_units = {{"spectrum", "Hz"}};
   fixture.level_unit = "dBm";
   fixture.shapes_data_deviations = {{"ref_level", false}};
+  fixture.safe_writes = {
+      {.id = "sweep.points", .value = Value{std::int64_t{100}}, .out_of_range = Value{std::int64_t{1000000}}, .doc = "kept by the plugin"},
+      {.id = "rbw", .value = Value{30e3}, .out_of_range = Value{1e9}, .doc = "picked from the list"},
+      {.id = "attenuation", .value = Value{10.0}, .out_of_range = Value{100.0}, .doc = "input only"},
+      {.id = "sweep.stop", .value = Value{110e6}, .out_of_range = std::nullopt, .doc = "a window edge"},
+      {.id = "measurement", .value = Value{std::string{"channel_power"}}, .out_of_range = std::nullopt, .doc = "a choice"},
+      {.id = "continuous", .value = Value{false}, .out_of_range = std::nullopt, .doc = "no device command"},
+      {.id = "mode", .value = Value{std::string{"generator"}}, .out_of_range = std::nullopt, .doc = "the generator, output off"},
+  };
   fixture.opt_outs = {
-      {Check::random_writes, "", "a replay takes only the commands it holds"},
-      {Check::read, "", "no recording of the check's sequence: no session replays read({}) right after open"},
-      {Check::write, "", "no recording of the check's sequence: no session replays one-entry writes"},
-      {Check::stop, "", "no recording of the check's sequence: no session replays idle, pause and close on one scan"},
       {Check::stop, "cancel", "its only action, single_sweep, arms one scan and returns; it has no long-running, cancellable action"},
   };
   return {fixture};

@@ -3,6 +3,7 @@
 
 // A tinySA Ultra that keeps what it is told and answers from it.
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstddef>
@@ -72,6 +73,10 @@ private:
       double const middle = (start + stop) / 2;
       start = middle - (value / 2);
       stop = middle + (value / 2);
+    }
+    if(generator) { // the ZS407's low output; the device keeps both edges inside it
+      start = std::clamp(start, 1e5, 9e8);
+      stop = std::clamp(stop, 1e5, 9e8);
     }
   }
 

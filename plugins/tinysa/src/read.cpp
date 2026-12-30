@@ -163,10 +163,8 @@ void TinySaDevice::note_changes(bool filled_counts) {
     if(auto const *const old = find_value(sequenced, parameter.id); old != nullptr) {
       bool const known = !std::holds_alternative<std::monostate>(value);
       bool const filled = std::holds_alternative<std::monostate>(*old);
-      changed = changed || (known && (filled_counts || !filled) && !same_value(value, *old));
-      if(!known) {
-        value = *old;
-      }
+      // Also a known value that the device reset: it may differ now.
+      changed = changed || ((known ? filled_counts || !filled : !filled) && !same_value(value, *old));
     }
     now.emplace_back(parameter.id, std::move(value));
   }

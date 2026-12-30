@@ -2400,6 +2400,22 @@ TEST(TinySa, ATinySaReadOfTheGeneratorSweepTimeAsksTheDevice) {
   EXPECT_EQ(std::get<double>(session.value("generator.sweep.time")), 3.0);
 }
 
+TEST(TinySa, ATinySaModeWriteThatResetsAKnownSettingMovesTheSettingsSequence) {
+  QuietHost host;
+  TestProgress progress;
+  auto device = open_tinysa(std::make_unique<rfbench::tinysa_fake::FakeTinySa>(), host, progress, quick);
+  ASSERT_TRUE(device.has_value()) << device.error().message;
+  auto const sequence = [&](Values const &changes) {
+    auto const report = (*device)->write(changes, progress);
+    EXPECT_TRUE(report.has_value()) << report.error().message;
+    return report.has_value() ? report->settings_sequence : 0;
+  };
+  sequence({{Id{"mode"}, Value{std::string{"analyzer"}}}});
+  auto const before = sequence({{Id{"rbw.auto"}, Value{true}}});
+  // `mode low input` again: the device picks the RBW's state anew
+  EXPECT_GT(sequence({{Id{"mode"}, Value{std::string{"analyzer"}}}}), before);
+}
+
 // What a write sends and in which order, one write after the other on one device.
 TEST(TinySa, ATinySaWritesSendTheirCommandsInOrder) {
   auto const log = std::make_shared<std::vector<std::string>>();
