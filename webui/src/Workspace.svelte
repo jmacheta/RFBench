@@ -63,7 +63,7 @@
   import type { SchemaJson } from "./lib/panel";
   import type { DeviceSession, SessionPool } from "./lib/session.svelte";
   import { kindSignature, offersOf, startPreset, views } from "./lib/views";
-  import { colorOf, loadWorkspace, rememberNames, saveWorkspace, tabTitles, nameOf } from "./lib/workspace_store";
+  import { colorOf, loadWorkspace, rememberNames, saveWorkspaceSoon, storePending, tabTitles, nameOf } from "./lib/workspace_store";
   import type { SchemeChoice } from "./lib/theme";
   import type { ProtocolClient } from "./lib/protocol";
   import type { PlaceOps, TileOps } from "./tile_ops";
@@ -183,20 +183,9 @@
   const focusSchema = $derived<SchemaJson | null>(focusSession?.schema ?? null);
   const kind = $derived(focusSchema === null ? null : kindSignature(focusSchema));
 
-  // A drag commits on each move: stored once per 200 ms, and before the page goes.
-  let saving: ReturnType<typeof setTimeout> | undefined;
-
   function commit(next: Workspace): void {
     workspace = next;
-    saving ??= setTimeout(store, 200);
-  }
-
-  function store(): void {
-    if (saving !== undefined) {
-      clearTimeout(saving);
-      saving = undefined;
-      saveWorkspace(workspace);
-    }
+    saveWorkspaceSoon(next);
   }
 
   function setRoot(root: LayoutNode): void {
@@ -736,12 +725,12 @@
 
   const least = $derived(tab === undefined ? { width: 0, height: 0 } : minSize(shown ?? tab.root));
   onDestroy(() => {
-    store();
+    storePending();
     focusSession = null;
   });
 </script>
 
-<svelte:window onkeydowncapture={onKeydown} onpagehide={store} />
+<svelte:window onkeydowncapture={onKeydown} onpagehide={storePending} />
 
 {#if !listed}
   <p>Reading the open devices…</p>

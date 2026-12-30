@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { addTab, emptyWorkspace, makeTile } from "./layout";
-import { loadWorkspace, measure_prefix, plan_prefix, saveWorkspace, startRun, workspace_key } from "./workspace_store";
+import { loadWorkspace, measure_prefix, plan_prefix, saveWorkspace, saveWorkspaceSoon, startRun, workspace_key } from "./workspace_store";
 
 /** Its keys are its own properties, as the browser's. */
 function fake(initial: Record<string, string> = {}): Storage {
@@ -55,5 +55,19 @@ describe("workspace store", () => {
       },
     };
     expect(() => saveWorkspace(emptyWorkspace(), refusing, refusing)).not.toThrow();
+  });
+});
+
+describe("saveWorkspaceSoon", () => {
+  it("stores the newest once, and before anyone loads", () => {
+    vi.useFakeTimers();
+    const session = fake();
+    vi.stubGlobal("window", { sessionStorage: session, localStorage: fake() });
+    saveWorkspaceSoon(emptyWorkspace());
+    saveWorkspaceSoon(addTab(emptyWorkspace(), makeTile("sim:vna", "s", "trace")));
+    expect(session.getItem(workspace_key)).toBeNull();
+    expect(loadWorkspace().tabs).toHaveLength(1);
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
   });
 });

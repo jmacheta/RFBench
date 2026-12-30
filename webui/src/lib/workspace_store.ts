@@ -31,10 +31,26 @@ function read(storage: Read): Workspace | null {
 }
 
 export function loadWorkspace(session: Read = browserStorage("sessionStorage"), local: Read = browserStorage("localStorage")): Workspace {
+  storePending();
   return read(session) ?? { ...emptyWorkspace(), defaults: read(local)?.defaults ?? {} };
 }
 
+let pending: { ws: Workspace; timer: ReturnType<typeof setTimeout> } | null = null;
+
+/** A drag changes the workspace on each move: stored once per 200 ms, and by `storePending`. */
+export function saveWorkspaceSoon(ws: Workspace): void {
+  pending = { ws, timer: pending?.timer ?? setTimeout(storePending, 200) };
+}
+
+export function storePending(): void {
+  if (pending !== null) {
+    saveWorkspace(pending.ws);
+  }
+}
+
 export function saveWorkspace(ws: Workspace, session: Write = browserStorage("sessionStorage"), local: Write = browserStorage("localStorage")): void {
+  clearTimeout(pending?.timer);
+  pending = null;
   try {
     session.setItem(workspace_key, serialiseWorkspace(ws));
     local.setItem(workspace_key, serialiseWorkspace({ ...ws, tabs: [], active: 0 }));
