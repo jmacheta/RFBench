@@ -28,6 +28,34 @@ describe("marker trend", () => {
     ]);
   });
 
+  it("counts a sweep once, however many tiles hand it in", () => {
+    const trend = new Trend();
+    trend.add(1000, "Hz", [marker("M1", 1e8, -40)], null);
+    trend.add(1000, "Hz", [marker("M1", 1e8, -40)], null);
+    expect(trend.times).toEqual([1000]);
+    trend.clear();
+    trend.add(1000, "Hz", [marker("M1", 1e8, -40)], null);
+    expect(trend.times).toEqual([1000]);
+  });
+
+  it("drops a series that thinning left without a value", () => {
+    const trend = new Trend();
+    trend.add(0, "Hz", [marker("M1", 1e8, -40)], null);
+    trend.add(1, "Hz", [marker("M1", 1e8, -40), marker("M2", 2e8, -50)], null);
+    for (let sweep = 2; sweep <= 9000; ++sweep) {
+      trend.add(sweep, "Hz", [marker("M1", 1e8, -40)], null);
+    }
+    expect(trend.series.every((one) => one.values.some(Number.isFinite))).toBe(true);
+    expect(trendFacts(trend, "level").map((fact) => fact.name)).toEqual(["M1"]);
+  });
+
+  it("states the facts of the series that are drawn, those of the newest unit", () => {
+    const trend = new Trend();
+    trend.add(0, "Hz", [marker("M1", 1e8, -40)], null);
+    trend.add(1, "Hz", [{ ...marker("M2", 1e8, 1), unit: "V" }], null);
+    expect(trendFacts(trend, "level").map((fact) => fact.name)).toEqual(["M2"]);
+  });
+
   it("keeps the levels of a receiver under the names of their detectors", () => {
     const trend = new Trend();
     trend.addLevels(0, [{ name: "Peak", unit: "dBµV", value: 60 }, { name: "Quasi-peak", unit: "dBµV", value: 54 }]);

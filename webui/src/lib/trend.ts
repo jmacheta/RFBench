@@ -21,12 +21,14 @@ export class Trend {
   series: TrendSeries[] = [];
   private skip = 1; // sweeps a sample
   private seen = 0;
+  private last = Number.NaN;
 
   clear(): void {
     this.times = [];
     this.series = [];
     this.skip = 1;
     this.seen = 0;
+    this.last = Number.NaN;
   }
 
   add(time: number, xUnit: string, markers: Readout[], measurement: Measurement | null): void {
@@ -49,6 +51,11 @@ export class Trend {
   }
 
   private sample(time: number, fill: () => void): void {
+    // Every tile of the stream hands in the same sweep.
+    if (time === this.last) {
+      return;
+    }
+    this.last = time;
     if (this.seen++ % this.skip !== 0) {
       return;
     }
@@ -63,6 +70,7 @@ export class Trend {
       const half = (list: number[]): number[] => list.filter((_value, index) => index % 2 === 0);
       this.times = half(this.times);
       this.series.forEach((one) => (one.values = half(one.values)));
+      this.series = this.series.filter((one) => one.values.some(Number.isFinite));
       this.skip *= 2;
     }
   }
@@ -93,10 +101,15 @@ export function trendWindow(seconds: number): number {
 
 const first = (values: number[]): number => values.find((value) => !Number.isNaN(value)) ?? Number.NaN;
 
-/** The x of a marker as its distance from the first one; null with nothing to draw. The series share the first one's unit. */
-export function trendData(trend: Trend, quantity: Quantity): PlotData | null {
+/** Of one quantity, in the unit of the newest series: an axis has one unit. */
+function seriesOf(trend: Trend, quantity: Quantity): TrendSeries[] {
   const all = trend.series.filter((one) => one.quantity === quantity);
-  const series = all.filter((one) => one.unit === all.at(-1)!.unit);
+  return all.filter((one) => one.unit === all.at(-1)!.unit);
+}
+
+/** The x of a marker as its distance from the first one; null with nothing to draw. */
+export function trendData(trend: Trend, quantity: Quantity): PlotData | null {
+  const series = seriesOf(trend, quantity);
   if (series.length === 0 || trend.times.length < 2) {
     return null;
   }
@@ -122,8 +135,7 @@ export interface TrendFacts {
 }
 
 export function trendFacts(trend: Trend, quantity: Quantity): TrendFacts[] {
-  return trend.series
-    .filter((one) => one.quantity === quantity)
+  return seriesOf(trend, quantity)
     .map((one) => {
       const values = one.values.filter((value) => !Number.isNaN(value));
       let low = Infinity;
