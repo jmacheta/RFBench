@@ -257,6 +257,69 @@ Result<Value> untyped_array_from_json(nlohmann::json const &json) {
 
 } // namespace
 
+std::string_view enum_name(Code code) {
+  switch(code) {
+  case Code::invalid_argument:
+    return "invalid_argument";
+  case Code::unsupported:
+    return "unsupported";
+  case Code::busy:
+    return "busy";
+  case Code::timeout:
+    return "timeout";
+  case Code::cancelled:
+    return "cancelled";
+  case Code::device_error:
+    return "device_error";
+  case Code::disconnected:
+    return "disconnected";
+  case Code::io_error:
+    return "io_error";
+  }
+  return "invalid_argument"; // unreachable: every Code is listed
+}
+
+std::optional<Code> code_from_name(std::string_view name) {
+  for(Code const code : {Code::invalid_argument, Code::unsupported, Code::busy, Code::timeout, Code::cancelled, Code::device_error,
+                         Code::disconnected, Code::io_error}) {
+    if(enum_name(code) == name) {
+      return code;
+    }
+  }
+  return std::nullopt;
+}
+
+std::string_view outcome_name(Outcome outcome) {
+  switch(outcome) {
+  case Outcome::applied:
+    return "applied";
+  case Outcome::coerced:
+    return "coerced";
+  case Outcome::rejected:
+    return "rejected";
+  }
+  return "rejected"; // unreachable: every Outcome is listed
+}
+
+std::string json_text(nlohmann::json const &message) { return message.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace); }
+
+std::optional<Outcome> outcome_from_name(std::string_view name) {
+  for(auto const outcome : {Outcome::applied, Outcome::coerced, Outcome::rejected}) {
+    if(outcome_name(outcome) == name) {
+      return outcome;
+    }
+  }
+  return std::nullopt;
+}
+
+nlohmann::json to_json(Error const &error) {
+  nlohmann::json out{{"code", std::string(enum_name(error.code))}, {"message", error.message}};
+  if(!error.id.empty()) {
+    out["target"] = error.id;
+  }
+  return out;
+}
+
 nlohmann::json to_json(Value const &value) {
   return std::visit(
       [](auto const &item) -> nlohmann::json {

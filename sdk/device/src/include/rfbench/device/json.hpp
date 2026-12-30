@@ -151,6 +151,15 @@ std::optional<Code> code_from_name(std::string_view name);
 std::string_view outcome_name(Outcome outcome);
 
 /**
+ * The Outcome a protocol name spells.
+ *
+ * @param name the name, as outcome_name gives it
+ *
+ * @return the outcome, or nothing for another text
+ */
+std::optional<Outcome> outcome_from_name(std::string_view name);
+
+/**
  * Formats a time the way the protocol does: ISO 8601 UTC with microseconds.
  *
  * @param time the time on the system clock

@@ -72,15 +72,6 @@ void keep_known(std::map<device::Id, device::Value> &values, device::Values deco
   }
 }
 
-std::optional<device::Outcome> outcome_of(std::string_view name) {
-  for(auto const outcome : {device::Outcome::applied, device::Outcome::coerced, device::Outcome::rejected}) {
-    if(device::outcome_name(outcome) == name) {
-      return outcome;
-    }
-  }
-  return std::nullopt;
-}
-
 } // namespace
 
 device::Result<device::Values> decode_values(json const &object, std::vector<device::Parameter> const &parameters) {
@@ -114,7 +105,7 @@ device::Result<device::WriteReport> decode_report(json const &result, std::vecto
   report.settings_sequence = *sequence;
   for(auto const &entry : entries) {
     std::string const id = text_of(entry, "id");
-    auto const outcome = outcome_of(text_of(entry, "outcome"));
+    auto const outcome = device::outcome_from_name(text_of(entry, "outcome"));
     auto values = decode_values(json{{id, member(entry, "value")}}, parameters);
     if(!values.has_value()) {
       return std::unexpected(values.error());
