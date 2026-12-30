@@ -557,6 +557,17 @@ TEST(TcpSocket, ReportsAPortThatNobodyListensOnAndAPeerThatCloses) {
   EXPECT_FALSE(rfbench::transport::TcpSocket::connect("no.such.host.invalid", port, 1s).has_value());
 }
 
+TEST(UdpSocket, ReceivesWhatItSendsToItselfCutAt512Bytes) {
+  constexpr std::uint32_t loopback = 0x7F000001;
+  auto socket = rfbench::transport::UdpSocket::open(loopback, 0);
+  ASSERT_TRUE(socket.has_value()) << socket.error().message;
+  ASSERT_TRUE(socket->send_to(std::string(600, 'x'), loopback, socket->port()));
+  auto const datagram = socket->receive(rfbench::test_support::latency(1s));
+  ASSERT_TRUE(datagram.has_value() && datagram->has_value());
+  EXPECT_EQ((*datagram)->data, std::string(512, 'x'));
+  EXPECT_EQ((*datagram)->port, socket->port());
+}
+
 TEST(Scpi, QueriesAndChecksEveryCommandAgainstTheEventStatus) {
   bool const aborted = false;
   auto scpi = scpi_replay("scpi_esr.jsonl",
