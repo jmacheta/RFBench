@@ -199,7 +199,6 @@ public:
     double const frequency_hz = lime && direction == SOAPY_SDR_RX && std::abs(wanted_hz - lime_dead_hz) < 1 ? lime_dead_hz + 1 : wanted_hz;
     // LimeSuite stalls the stream for 0.3 s and shifts digitally while it holds different frequencies for the two receivers:
     // the other one is given the same frequency first, or has its own taken away (0: none).
-    constexpr double lime_lo_min_hz = 30e6; // below it LimeSuite mixes digitally
     bool const shared = lime && direction == SOAPY_SDR_RX;
     bool const pair = shared && rx_pair && frequency_hz >= lime_lo_min_hz;
     if(pair && channel == 1 && pair_hz == frequency_hz) {
@@ -209,10 +208,14 @@ public:
     return call(
         [&] {
           pair_hz = shared ? 0 : pair_hz;
+          bool const releases = shared && !rx_pair && holds_frequency[other];
+          if(shared && (releases || frequency_hz < lime_lo_min_hz) && device->getSampleRate(direction, channel) < lime_mixing_rate_hz) {
+            device->setSampleRate(direction, channel, lime_mixing_rate_hz); // the tune fails at a lower one
+          }
           if(pair) {
             device->setFrequency(direction, other, "RF", frequency_hz);
             clear_shift(other);
-          } else if(shared && !rx_pair && holds_frequency[other]) {
+          } else if(releases) {
             device->setFrequency(direction, other, 0);
             clear_shift(other);
             clear_shift(channel);

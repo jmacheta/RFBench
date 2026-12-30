@@ -3576,7 +3576,7 @@ TEST_F(Generator, ASoapyAnFftWindowWhoseRateTheWaveformDoesNotFitIsRefused) {
 }
 
 TEST_F(Generator, ASoapyALowFixedRateNarrowsATrackingSweepToABoundedNumberOfSteps) {
-  open("lime");
+  open("plutosdr");
   (void)written({{Id{"generator.tracking"}, Value{true}}, {Id{"sweep.center"}, Value{1.9e9}}, {Id{"sweep.span"}, Value{3e9}}});
   (void)written({{Id{"rbw"}, Value{1e3}}, {Id{"rf.sample_rate"}, Value{400e3}}});
   EXPECT_LE(real(values(), "sweep.span"), 10'000 * 0.4 * real(values(), "rf.sample_rate"));
@@ -3669,6 +3669,20 @@ protected:
     return probe.frames().back();
   }
 };
+
+// LimeSuite reaches a frequency below 30 MHz only with a sample rate near 2 MS/s or higher.
+TEST_F(Soapy, ALimeHoldsARateThatTunesBelow30MHz) {
+  fake::fake().frequency_range = { {100e3, 3.8e9, 0} };
+  open("lime");
+  static_cast<void>(written({{Id{"sweep.center"}, Value{100e6}}, {Id{"sweep.span"}, Value{100e3}}}));
+  EXPECT_LT(fake::fake().sample_rate, 2e6);
+  static_cast<void>(written({{Id{"sweep.center"}, Value{7e6}}}));
+  EXPECT_DOUBLE_EQ(fake::fake().sample_rate, 2e6);
+  static_cast<void>(written({{Id{"rf.sample_rate"}, Value{1e6}}}));
+  EXPECT_DOUBLE_EQ(fake::fake().sample_rate, 2e6);
+  static_cast<void>(written({{Id{"sweep.center"}, Value{100e6}}}));
+  EXPECT_DOUBLE_EQ(fake::fake().sample_rate, 1e6);
+}
 
 // LimeSuite tunes the receive filter for the TIA gain in force and keeps it there when the gain changes.
 TEST_F(Soapy, ALimeTunesItsReceiveFilterWithTheTiaAtItsTop) {

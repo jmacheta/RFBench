@@ -434,9 +434,10 @@ private:
   // The tracked tones are periodic in the block, so a tracking sweep takes no window.
   [[nodiscard]] Window effective_window() const { return tracking() ? Window::rectangle : window; }
   // The transmitter must get its samples in time.
-  [[nodiscard]] bool rate_limited_by_output() const {
-    return driver_key == "PlutoSDR" && generator != nullptr && (switching_on || generator->is_on() || generator->is_tracking());
-  }
+  [[nodiscard]] bool rate_limited_by_output() const { return driver_key == "PlutoSDR" && output_runs(); }
+  [[nodiscard]] bool output_runs() const { return generator != nullptr && (switching_on || generator->is_on() || generator->is_tracking()); }
+  // The lowest rate the Lime tunes with. The output's frequency can move below 30 MHz while the rate stands.
+  [[nodiscard]] double lowest_rate_for(double window_start, double guard) const;
   // Short on the plutosdr, so that the stale samples of a retune pass quickly; 0 keeps the driver's own.
   [[nodiscard]] std::size_t wanted_buffer() const;
   // SoapyPlutoSDR gives a receive stream its own buffer length again at every rate write: one set up with a short one is set up

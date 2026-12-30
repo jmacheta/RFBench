@@ -99,6 +99,9 @@ public:
     return StopReason::none;
   }
   void frame(Frame frame) override {
+    if(frame.swept.has_value()) {
+      return; // of a running sweep
+    }
     {
       std::scoped_lock const lock{mutex};
       received_frames.push_back(std::make_shared<Frame>(std::move(frame)));

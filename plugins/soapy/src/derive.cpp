@@ -163,8 +163,10 @@ std::expected<void, std::string> SoapyDevice::derive_rate(Derivation &derived, d
   if(rate_bounds.has_value() && rate_limited_by_output()) {
     rate_bounds->max = std::min(rate_bounds->max, plutosdr_tx_rate_hz);
   }
+  double const floor = lowest_rate_for(derived.center - (derived.span / 2), guard);
   if(!sample_rate_auto) {
-    derived.rate = nearest_permitted(sample_rate_range, rate_bounds.has_value() ? std::min(fixed_sample_rate, rate_bounds->max) : fixed_sample_rate);
+    double const wanted = std::max(fixed_sample_rate, floor);
+    derived.rate = nearest_permitted(sample_rate_range, rate_bounds.has_value() ? std::min(wanted, rate_bounds->max) : wanted);
     if(derived.rate <= 0) {
       return std::unexpected{"the fixed sample rate is not usable"};
     }
@@ -204,7 +206,7 @@ std::expected<void, std::string> SoapyDevice::derive_rate(Derivation &derived, d
   }
   // a wider RBW is coerced on the plutosdr: its link sustains no more
   double const rbw_floor = driver_key == "PlutoSDR" ? std::min(rbw_rate, plutosdr_step_rate_hz) : rbw_rate;
-  double const f_min = std::max(2 * (derived.span + guard) / usable_band_fraction, rbw_floor);
+  double const f_min = std::max({2 * (derived.span + guard) / usable_band_fraction, rbw_floor, floor});
   if(!rate_bounds.has_value()) {
     derived.rate = f_min;
     return {};
@@ -214,6 +216,12 @@ std::expected<void, std::string> SoapyDevice::derive_rate(Derivation &derived, d
     return std::unexpected{"the window needs a sample rate above the device's range"};
   }
   return {};
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): named at the one call
+double SoapyDevice::lowest_rate_for(double window_start, double guard) const {
+  bool const mixing = window_start - std::max(guard, near_lo_strip_hz) < lime_lo_min_hz;
+  return driver == "lime" && (mixing || output_runs()) ? lime_mixing_rate_hz : 0;
 }
 
 // The smallest bandwidth at or above the rate, else the highest; with auto off, the one the user set.
@@ -293,7 +301,6 @@ Result<void> SoapyDevice::set_receive_bandwidth(std::size_t channel_index, doubl
 
 // Below 30 MHz LimeSuite mixes digitally, and a tune there or back from there tunes the receive filter anew.
 Result<void> SoapyDevice::tune_receiver(std::size_t channel_index, double lo_hz) {
-  constexpr double lime_lo_min_hz = 30e6;
   auto const tune = [&] { return sdr->set_frequency(soapysdr_rx, channel_index, lo_hz); };
   if(driver != "lime" || std::min(lo_hz, sdr->get_frequency(soapysdr_rx, channel_index)) >= lime_lo_min_hz) {
     return tune();
