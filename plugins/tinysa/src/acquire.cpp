@@ -356,6 +356,7 @@ Result<void> TinySaDevice::refresh_after_mode(Sink &sink) {
   double const attenuation_before = attenuation_db;
   double const sweep_time_before = sweep_time_s;
   auto const refreshed = refresh_rbw(sink).and_then([&] { return refresh_attenuation(sink); }).and_then([&] { return refresh_sweep_time(sink); });
+  note_changes(false);
   if(!refreshed.has_value()) {
     mode.reset(); // the next acquisition sends the mode and reads them again
     return refreshed;
@@ -377,9 +378,6 @@ Result<void> TinySaDevice::refresh_after_mode(Sink &sink) {
     for(char const *const id : {"sweep.start", "sweep.stop", "sweep.center", "sweep.span"}) {
       changed.emplace_back(Id{id}, value_of(id));
     }
-  }
-  if(!changed.empty()) {
-    ++settings_sequence;
   }
   changed.emplace_back(Id{"mode"}, value_of("mode"));
   sink.changed(std::move(changed), settings_sequence);

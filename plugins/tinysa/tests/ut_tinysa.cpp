@@ -2022,6 +2022,21 @@ TEST(TinySa, ATinySaRefusesToOpenADeviceItCannotUnderstand) {
   }
 }
 
+TEST(TinySa, ATinySaWriteOrReadThatFailsHalfWayStillMovesTheSettingsSequence) {
+  ScriptedSession session;
+  ASSERT_NE(session.device, nullptr);
+  auto const sequence = [&] { return session.device->write({}, session.progress).value().settings_sequence; };
+  auto const at_open = sequence();
+  session.stream->answers["attenuate 10"] = "attenuate 10\r\n";
+  session.stream->answers["attenuate"] = "attenuate\r\n10\r\n";
+  EXPECT_FALSE(session.device->write({{Id{"attenuation"}, Value{10.0}}, {Id{"ext_gain"}, Value{5.0}}}, session.progress).has_value());
+  EXPECT_EQ(sequence(), at_open + 1);
+  session.stream->answers["rbw"] = "rbw\r\n10kHz\r\n"; // from the front panel
+  session.stream->answers.erase("vbat");
+  EXPECT_FALSE(session.device->read(std::vector<Id>{"rbw", "battery"}, session.progress).has_value());
+  EXPECT_EQ(sequence(), at_open + 2);
+}
+
 TEST(TinySa, ATinySaRejectsUnusableValuesWithoutSendingAnything) {
   ScriptedSession session;
   ASSERT_NE(session.device, nullptr);

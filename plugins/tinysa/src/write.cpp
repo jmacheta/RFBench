@@ -492,21 +492,16 @@ void TinySaDevice::report_read_back_values(WriteState &state) {
   }
 }
 
-// True when a shaping value moved.
-bool TinySaDevice::collect_changes(Values const &before, WriteReport &report) {
-  bool shapes_changed = false;
+void TinySaDevice::collect_changes(Values const &before, WriteReport &report) {
   for(auto const &[id, old_value] : before) {
-    Parameter const *parameter = find_parameter(current_schema.parameters, id);
-    if(parameter == nullptr) {
+    if(find_parameter(current_schema.parameters, id) == nullptr) {
       continue; // the write left its mode
     }
     Value new_value = value_of(id);
     if(!same_value(new_value, old_value)) {
       report.changed.emplace_back(id, std::move(new_value));
-      shapes_changed = shapes_changed || parameter->shapes_data;
     }
   }
-  return shapes_changed;
 }
 
 // Sent as one window, or all rejected.
@@ -543,6 +538,15 @@ Result<void> TinySaDevice::apply_window(Values const &changes, WindowPlan const 
 }
 
 Result<WriteReport> TinySaDevice::write(Values const &changes, Progress &progress) {
+  auto report = write_values(changes, progress);
+  note_changes(true); // the entries before a failed one hold
+  if(report.has_value()) {
+    report->settings_sequence = settings_sequence;
+  }
+  return report;
+}
+
+Result<WriteReport> TinySaDevice::write_values(Values const &changes, Progress &progress) {
   if(auto const kept = keep_pending_scan(progress); !kept.has_value()) { // the frame drops only if a shaping value changes
     return std::unexpected(kept.error());
   }
@@ -603,14 +607,9 @@ Result<WriteReport> TinySaDevice::write(Values const &changes, Progress &progres
     return std::unexpected(error.error());
   }
   report_read_back_values(state);
-  bool const shapes_changed = collect_changes(before, report);
-  if(shapes_changed) {
-    ++settings_sequence;
-    pending_frame.reset();
-  }
+  collect_changes(before, report);
   report.schema_changed = current_schema != schema_before;
   report.results = std::move(results);
-  report.settings_sequence = settings_sequence;
   return report;
 }
 

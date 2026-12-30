@@ -127,6 +127,7 @@ Result<std::unique_ptr<Device>> TinySaDevice::open_device(std::unique_ptr<Stream
   }
   device->status = std::string{trim(*status)};
 
+  device->note_changes(false);
   host.log(Level::info, "tinysa: opened " + device->device_label);
   return device;
 }
