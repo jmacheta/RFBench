@@ -4,9 +4,9 @@
 #include <utility>
 #include <vector>
 
-#include "recording_dir.hpp"
 #include "rfbench/conformance/suite.hpp"
 #include "rfbench/plugins/file/file_device.hpp"
+#include "rfbench/test_support/recording_dir.hpp"
 
 namespace {
 

@@ -1,5 +1,5 @@
-#ifndef RFBENCH_PLUGIN_FILE_TEST_RECORDING_DIR_HPP
-#define RFBENCH_PLUGIN_FILE_TEST_RECORDING_DIR_HPP
+#ifndef RFBENCH_TEST_SUPPORT_RECORDING_DIR_HPP
+#define RFBENCH_TEST_SUPPORT_RECORDING_DIR_HPP
 
 #include <chrono>
 #include <cstring>
@@ -13,8 +13,7 @@
 class RecordingDir {
 public:
   RecordingDir()
-      : path(std::filesystem::temp_directory_path() /
-             ("rfbench-ut-file-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()))) {
+      : path(std::filesystem::temp_directory_path() / ("rfbench-ut-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()))) {
     std::filesystem::create_directories(path);
   }
   ~RecordingDir() {

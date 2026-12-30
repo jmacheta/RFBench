@@ -18,6 +18,10 @@ add_executable(rfbench_ut_helpers ut_helpers.cpp)
 target_link_libraries(rfbench_ut_helpers PRIVATE rfbench_device GTest::gtest_main)
 gtest_discover_tests(rfbench_ut_helpers)
 
+add_executable(rfbench_ut_sigmf ut_sigmf.cpp)
+target_link_libraries(rfbench_ut_sigmf PRIVATE rfbench_device rfbench_test_support GTest::gtest_main)
+gtest_discover_tests(rfbench_ut_sigmf)
+
 add_executable(rfbench_ut_segments ut_segments.cpp)
 target_link_libraries(rfbench_ut_segments PRIVATE rfbench_device GTest::gtest_main)
 gtest_discover_tests(rfbench_ut_segments)

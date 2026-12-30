@@ -4,6 +4,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <numeric>
 #include <ranges>
 #include <thread>
 #include <utility>
@@ -131,14 +132,15 @@ Schema FileDevice::schema() {
 }
 
 std::vector<std::size_t> FileDevice::played() const {
-  std::vector<std::size_t> channels;
-  for(std::size_t channel = 0; channel < recording.info.channels; ++channel) {
-    if(receiver == "both" || receiver == "rx" + std::to_string(channel + 1)) {
-      channels.push_back(channel);
-    }
+  if(receiver.has_value()) {
+    return {*receiver};
   }
+  std::vector<std::size_t> channels(recording.info.channels);
+  std::ranges::iota(channels, std::size_t{0});
   return channels;
 }
+
+std::string FileDevice::receiver_choice() const { return receiver.has_value() ? "rx" + std::to_string(*receiver + 1) : "both"; }
 
 Values FileDevice::all_values() const {
   auto const &first = recording.info.captures.front();
@@ -152,7 +154,7 @@ Values FileDevice::all_values() const {
                 {"recording.date", Value{first.datetime}},
                 {"recording.datatype", Value{recording.info.datatype}}};
   if(recording.info.channels > 1) {
-    values.emplace_back("receiver", Value{receiver});
+    values.emplace_back("receiver", Value{receiver_choice()});
   }
   return values;
 }
@@ -225,8 +227,13 @@ Result<WriteReport> FileDevice::write(Values const &changes, [[maybe_unused]] Pr
       result.value = Value{time_of(position)};
     } else if(id == "receiver") {
       auto const &wanted = std::get<std::string>(value);
-      if(wanted != receiver) {
-        receiver = wanted;
+      if(wanted != receiver_choice()) {
+        receiver.reset();
+        for(std::size_t channel = 0; channel < recording.info.channels; ++channel) {
+          if(wanted == "rx" + std::to_string(channel + 1)) {
+            receiver = channel;
+          }
+        }
         ++settings_sequence;
         report.schema_changed = true; // other channels
       }
@@ -297,7 +304,7 @@ void FileDevice::add_channels(Frame &frame, std::vector<std::complex<float>> sam
     frame.channels.push_back(Channel{.id = "rx[1]", .unit = "", .data = std::move(samples)});
     return;
   }
-  frame.provenance.emplace_back("receiver", Value{receiver});
+  frame.provenance.emplace_back("receiver", Value{receiver_choice()});
   for(auto const &[slot, channel] : enumerate(played())) {
     std::vector<std::complex<float>> one(samples.size() / channels);
     for(std::size_t index = 0; index < one.size(); ++index) {
@@ -337,6 +344,33 @@ StopReason FileDevice::wait_until_due(Sink &sink) const {
   }
 }
 
+Result<Frame> FileDevice::next_block() {
+  std::size_t const segment = segment_of(position);
+  auto const &capture = recording.info.captures[segment];
+  std::uint64_t count = std::clamp(static_cast<std::uint64_t>(rate / blocks_per_second), min_block, max_block / recording.info.channels);
+  count = std::min(count, segment_end(segment) - position);
+  if(!continuous) {
+    count = std::min(count, single_left);
+  }
+  auto samples = read_samples(static_cast<std::size_t>(count));
+  if(!samples.has_value()) {
+    return std::unexpected(Error{.code = Code::io_error, .message = "file: the data file cannot be read", .id = ""});
+  }
+  double const seconds = static_cast<double>(count) / rate;
+  // Stream time counts the lost samples, so a gap is a jump of x.
+  double const start = time_of(position) + ((static_cast<double>(capture.global_index) - static_cast<double>(capture.sample_start)) / capture.rate);
+  Frame frame{};
+  frame.stream = "rx";
+  frame.settings_sequence = settings_sequence;
+  frame.x = Axis{.points = Grid{.start = start, .stop = start + seconds, .count = static_cast<std::uint32_t>(count)}, .unit = "s"};
+  frame.gap = std::exchange(jumped, false) || (capture.gap && position == capture.sample_start);
+  frame.provenance = {{"iq.center", Value{center}}, {"iq.sample_rate", Value{rate}}};
+  add_channels(frame, std::move(*samples));
+  position += count;
+  single_left -= std::min(single_left, count);
+  return frame;
+}
+
 Result<void> FileDevice::acquire(Sink &sink) {
   for(;;) {
     if(StopReason const stop = wait_until_due(sink); stop != StopReason::none) {
@@ -354,37 +388,21 @@ Result<void> FileDevice::acquire(Sink &sink) {
     if(Values changed = follow_segment(); !changed.empty()) {
       sink.changed(std::move(changed), settings_sequence);
     }
-    std::size_t const segment = segment_of(position);
-    auto const &capture = recording.info.captures[segment];
-    std::uint64_t count = std::clamp(static_cast<std::uint64_t>(rate / blocks_per_second), min_block, max_block / recording.info.channels);
-    count = std::min(count, segment_end(segment) - position);
-    if(!continuous) {
-      count = std::min(count, single_left);
+    auto block = next_block();
+    if(!block.has_value()) {
+      return std::unexpected(block.error());
     }
-    auto samples = read_samples(static_cast<std::size_t>(count));
-    if(!samples.has_value()) {
-      return std::unexpected(Error{.code = Code::io_error, .message = "file: the data file cannot be read", .id = ""});
-    }
-    double const seconds = static_cast<double>(count) / rate;
-    // Stream time counts the lost samples, so a gap is a jump of x.
-    double const start = time_of(position) + ((static_cast<double>(capture.global_index) - static_cast<double>(capture.sample_start)) / capture.rate);
-    Frame frame{};
-    frame.stream = "rx";
-    frame.settings_sequence = settings_sequence;
-    frame.x = Axis{.points = Grid{.start = start, .stop = start + seconds, .count = static_cast<std::uint32_t>(count)}, .unit = "s"};
-    frame.time_start = std::chrono::system_clock::now();
-    frame.time = frame.time_start + std::chrono::duration_cast<std::chrono::system_clock::duration>(std::chrono::duration<double>(seconds));
-    frame.gap = std::exchange(jumped, false) || (capture.gap && position == capture.sample_start);
-    frame.provenance = {{"iq.center", Value{center}}, {"iq.sample_rate", Value{rate}}};
-    add_channels(frame, std::move(*samples));
+    Frame &frame = *block;
+    auto const seconds = std::chrono::duration<double>(static_cast<double>(frame_points(frame)) / rate);
 
     auto const now = std::chrono::steady_clock::now();
     if(due < now - max_lag) {
       due = now;
     }
-    due += std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(seconds));
-    position += count;
-    single_left -= std::min(single_left, count);
+    // the block's own time, not the time it happened to be read
+    frame.time_start = std::chrono::system_clock::now() - std::chrono::duration_cast<std::chrono::system_clock::duration>(now - due);
+    frame.time = frame.time_start + std::chrono::duration_cast<std::chrono::system_clock::duration>(seconds);
+    due += std::chrono::duration_cast<std::chrono::steady_clock::duration>(seconds);
     sink.frame(std::move(frame));
     if(now >= next_position || (!continuous && single_left == 0)) {
       next_position = now + position_period;
