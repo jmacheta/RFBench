@@ -2850,6 +2850,19 @@ TEST(Measure, TheInputWarningReadsTheHighestOfEveryDbmChannel) {
   EXPECT_DOUBLE_EQ(warning->level, 25.0);
 }
 
+TEST(Measure, TheInputWarningSkipsAPointWithoutAValueAndReadsEveryUnitOfPower) {
+  float const gap = std::numeric_limits<float>::quiet_NaN();
+  auto const holed = rfbench::measure::input_warning(*frame({gap, 25.0F}), max_schema(), max_values());
+  ASSERT_TRUE(holed.has_value());
+  EXPECT_DOUBLE_EQ(holed->level, 25.0);
+  // 131.99 dBµV in 50 ohm are 25 dBm.
+  auto const volts = rfbench::measure::input_warning(*frame({131.99F}, "dBµV"), max_schema(), max_values());
+  ASSERT_TRUE(volts.has_value());
+  EXPECT_EQ(volts->state, rfbench::measure::InputState::over);
+  EXPECT_NEAR(volts->level, 25.0, 1e-4);
+  EXPECT_FALSE(rfbench::measure::input_warning(*frame({200.0F}, "dBFS"), max_schema(), max_values()).has_value());
+}
+
 TEST(Measure, TheInputWarningIgnoresTheAnalyzersOwnLeakageAtZeroHertz) {
   auto limits = max_schema();
   device::Parameter rbw;
