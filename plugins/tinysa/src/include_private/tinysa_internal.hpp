@@ -319,6 +319,12 @@ private:
   device::Result<void> refresh_channel_power(device::Progress &);
   device::Result<bool> ensure_low_input(device::Progress &progress);
   device::Result<void> refresh_after_mode(device::Sink &sink);
+
+  [[nodiscard]] device::Result<device::Values> read_values(std::span<device::Id const> ids, device::Progress &progress);
+  [[nodiscard]] device::Result<device::WriteReport> write_values(device::Values const &changes, device::Progress &progress);
+
+  /** Moves the settings sequence when a shaping value is another one; `filled_counts`: also when it was unknown before. */
+  void note_changes(bool filled_counts);
   device::Result<void> start_next_scan(device::Sink &sink);
   // The finished scan's frame stays for the next acquire.
   device::Result<void> keep_pending_scan(device::Progress &progress);
@@ -336,7 +342,7 @@ private:
   device::Result<void> apply_window(device::Values const &changes, WindowPlan const &window, WriteState &state);
   void report_window_entry(device::Id const &id, std::size_t index, WindowPlan const &window, WriteState &state);
   void report_read_back_values(WriteState &state);
-  [[nodiscard]] bool collect_changes(device::Values const &before, device::WriteReport &report);
+  void collect_changes(device::Values const &before, device::WriteReport &report);
 
   void set_busy(device::Progress &progress, SteadyTime until);
   void clear_busy(device::Progress &progress);
@@ -422,6 +428,7 @@ private:
   double battery_v = 0;
   std::string status;
   std::uint64_t settings_sequence = 1;
+  device::Values sequenced; // the shaping values under that sequence
   bool busy_announced = false;
   bool slow_reply = false; // the first reply after a discarded trigger wait gets 10 s: the firmware answers it seconds later
 

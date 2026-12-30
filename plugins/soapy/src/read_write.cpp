@@ -99,14 +99,14 @@ Result<WriteReport> SoapyDevice::write(Values const &changes, Progress &progress
     fixed_sample_rate = held_fixed_sample_rate;
     fixed_bandwidth = held_fixed_bandwidth;
   }
+  apply_receive_chain(state, results); // the ratio and the LPF follow the rate
+  switch_output_on(state, results);    // on the rate the write ends on, which it may lower: the results are read after it
   fill_window_results(state, results, derived_ok, derive_error);
   fill_rbw_results(state, results, derived_ok, derive_error);
   fill_points_results(state, results);
   fill_rate_results(state, results, derived_ok, derive_error);
   fill_bandwidth_results(state, results, derived_ok, derive_error);
   fill_auto_results(state, results);
-  apply_receive_chain(state, results); // the ratio and the LPF follow the rate
-  switch_output_on(state, results);    // last: on the rate the whole write ends on
   // A refused entry carries what the device holds.
   for(WriteResult &result : results) {
     if(result.outcome == Outcome::rejected) {

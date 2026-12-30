@@ -1658,7 +1658,7 @@ TEST(TinySa, ATinySaStripsTheFlushedEmptyBlockFromAReply) {
 
 // The shell starts anew with the port and answers while the scan of the session before still prints.
 TEST(TinySa, AnOpenSkipsTheRestOfAnAbandonedScan) {
-  for(std::string const &first :
+  for(char const *const first :
       {"sweep\r\nx\x08\xBCx\n\x15x}\x16}88000000 108000000 450\r\n", "x\x08\xBCx\n\x15}sweep\r\n88000000 108000000 450\r\n"}) {
     auto stream = std::make_unique<ScriptedStream>();
     stream->answers = open_answers();
@@ -2020,6 +2020,21 @@ TEST(TinySa, ATinySaRefusesToOpenADeviceItCannotUnderstand) {
     ASSERT_FALSE(device.has_value()) << command;
     EXPECT_EQ(device.error().code, code) << command;
   }
+}
+
+TEST(TinySa, ATinySaWriteOrReadThatFailsHalfWayStillMovesTheSettingsSequence) {
+  ScriptedSession session;
+  ASSERT_NE(session.device, nullptr);
+  auto const sequence = [&] { return session.device->write({}, session.progress).value().settings_sequence; };
+  auto const at_open = sequence();
+  session.stream->answers["attenuate 10"] = "attenuate 10\r\n";
+  session.stream->answers["attenuate"] = "attenuate\r\n10\r\n";
+  EXPECT_FALSE(session.device->write({{Id{"attenuation"}, Value{10.0}}, {Id{"ext_gain"}, Value{5.0}}}, session.progress).has_value());
+  EXPECT_EQ(sequence(), at_open + 1);
+  session.stream->answers["rbw"] = "rbw\r\n10kHz\r\n"; // from the front panel
+  session.stream->answers.erase("vbat");
+  EXPECT_FALSE(session.device->read(std::vector<Id>{"rbw", "battery"}, session.progress).has_value());
+  EXPECT_EQ(sequence(), at_open + 2);
 }
 
 TEST(TinySa, ATinySaRejectsUnusableValuesWithoutSendingAnything) {

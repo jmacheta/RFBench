@@ -52,6 +52,7 @@ private:
   std::ifstream data;
   std::uint64_t position = 0;
   std::uint64_t reported_position = 0;
+  bool jumped = false;           // by a seek or the loop: the next frame does not follow the one before
   std::string receiver = "both"; // the channel played ("rx1", ...) or all of them; only of a recording of several
   double center = 0;
   double rate = 0;

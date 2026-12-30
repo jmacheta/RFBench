@@ -57,6 +57,7 @@ private:
   std::uint32_t modulator = 0;
   std::uint32_t carrier_step = 0;
   std::uint32_t modulator_step = 0;
+  double deviation_step = 0;
   std::vector<std::complex<float>> period; // empty: the modulation
   std::size_t position = 0;
 };

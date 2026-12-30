@@ -143,20 +143,42 @@ Result<void> TinySaDevice::refresh_for_read(Id const &id, Progress &progress, bo
   return Result<void>{};
 }
 
+void TinySaDevice::note_changes(bool filled_counts) {
+  Values now;
+  bool changed = false;
+  for(Parameter const &parameter : current_schema.parameters) {
+    if(!parameter.shapes_data || parameter.access == Access::write) {
+      continue;
+    }
+    Value value = value_of(parameter.id);
+    if(auto const *const old = find_value(sequenced, parameter.id); old != nullptr) {
+      bool const known = !std::holds_alternative<std::monostate>(value);
+      bool const filled = std::holds_alternative<std::monostate>(*old);
+      changed = changed || (known && (filled_counts || !filled) && !same_value(value, *old));
+      value = known ? std::move(value) : *old;
+    }
+    now.emplace_back(parameter.id, std::move(value));
+  }
+  sequenced = std::move(now);
+  if(changed) {
+    ++settings_sequence;
+    pending_frame.reset();
+  }
+}
+
 Result<Values> TinySaDevice::read(std::span<Id const> ids, Progress &progress) {
+  auto values = read_values(ids, progress);
+  note_changes(false); // a change made on the front panel, also when a later query failed
+  return values;
+}
+
+Result<Values> TinySaDevice::read_values(std::span<Id const> ids, Progress &progress) {
   if(auto const kept = keep_pending_scan(progress); !kept.has_value()) {
     return std::unexpected(kept.error());
   }
   std::vector<Id> const wanted = ids.empty() ? readable_ids(current_schema) : std::vector<Id>{ids.begin(), ids.end()};
-  // A change made on the front panel moves the settings sequence too.
-  double const rbw_before = rbw_hz;
   bool channels_refreshed = false; // the three powers share one device sweep
-  double const attenuation_before = attenuation_db;
-  double const sweep_time_before = sweep_time_s;
-  std::optional<double> const ext_gain_before = ext_gain_db;
-  std::optional<std::string> const calc_before = calc_mode;
-  std::optional<bool> const ctcss_before = ctcss;
-  bool trace_refreshed = false; // the two display ids share one `trace` read
+  bool trace_refreshed = false;    // the two display ids share one `trace` read
   Values out;
   for(Id const &id : wanted) {
     Parameter const *parameter = find_parameter(current_schema.parameters, id);
@@ -173,12 +195,6 @@ Result<Values> TinySaDevice::read(std::span<Id const> ids, Progress &progress) {
       channels_refreshed = true;
     }
     out.emplace_back(id, value_of(id));
-  }
-  // Filling a value that was not known is not a change the device made.
-  if(rbw_hz != rbw_before || attenuation_db != attenuation_before || sweep_time_s != sweep_time_before ||
-     (ext_gain_before.has_value() && ext_gain_db != ext_gain_before) || (calc_before.has_value() && calc_mode != calc_before) ||
-     (ctcss_before.has_value() && ctcss != ctcss_before)) {
-    ++settings_sequence; // frames under the old value are stale
   }
   return out;
 }

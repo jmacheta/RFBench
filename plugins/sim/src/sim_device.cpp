@@ -1,8 +1,8 @@
 #include "sim_internal.hpp"
 
 #include <algorithm>
+#include <array>
 #include <charconv>
-#include <cmath>
 #include <memory>
 #include <optional>
 #include <string>
@@ -16,22 +16,84 @@ using namespace rfbench::device;
 
 namespace {
 
-std::optional<double> parse_double(std::string_view text) {
-  double value = 0;
-  auto [ptr, ec] = std::from_chars(text.data(), text.data() + text.size(), value);
-  if(ec == std::errc{} && ptr == text.data() + text.size()) {
-    return value;
-  }
-  return std::nullopt;
+template <class Number> std::optional<Number> whole_number(std::string_view text) {
+  Number value{};
+  auto const [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+  return error == std::errc{} && end == text.data() + text.size() ? std::optional{value} : std::nullopt;
 }
 
-std::optional<std::uint64_t> parse_count(std::string_view text) {
-  std::uint64_t value = 0;
-  auto [ptr, ec] = std::from_chars(text.data(), text.data() + text.size(), value);
-  if(ec == std::errc{} && ptr == text.data() + text.size()) {
-    return value;
+bool take_flag(std::string_view text, bool &out) {
+  out = text == "1";
+  return out || text == "0";
+}
+
+bool take_count(std::string_view text, std::uint64_t &out) {
+  auto const value = whole_number<std::uint64_t>(text);
+  out = value.value_or(out);
+  return value.has_value();
+}
+
+bool take_real(std::string_view text, std::pair<double, double> range, double &out) {
+  auto const value = whole_number<double>(text);
+  bool const taken = value.has_value() && *value >= range.first && *value <= range.second; // false for NaN
+  out = taken ? *value : out;
+  return taken;
+}
+
+constexpr std::pair speed_range{1e-3, 1e9};
+constexpr std::pair clock_offset_range{-1e9, 1e9};
+
+struct Option {
+  std::string_view key;
+  std::string_view devices; // locators
+  std::string_view wants;
+  bool (*take)(std::string_view text, SimOptions &options);
+};
+
+constexpr std::string_view flag_text = "0 or 1";
+constexpr std::string_view count_text = "a whole number";
+
+constexpr std::array options_known{
+    Option{"speed", "analyzer vna receiver", "a number from 0.001 to 1e9",
+           [](auto text, auto &out) { return take_real(text, speed_range, out.speed); }},
+    Option{"seed", "analyzer vna receiver", count_text, [](auto text, auto &out) { return take_count(text, out.seed); }},
+    Option{"disconnect_after", "analyzer vna", count_text, [](auto text, auto &out) { return take_count(text, out.disconnect_after); }},
+    Option{"fail_open", "analyzer", flag_text, [](auto text, auto &out) { return take_flag(text, out.fail_open); }},
+    Option{"reject_write", "analyzer", count_text, [](auto text, auto &out) { return take_count(text, out.reject_write); }},
+    Option{"cable", "analyzer", flag_text, [](auto text, auto &out) { return take_flag(text, out.cable); }},
+    Option{"rx_channels", "analyzer", "1 or 2",
+           [](auto text, auto &out) {
+             out.two_receivers = text == "2";
+             return out.two_receivers || text == "1";
+           }},
+    Option{"calibrated", "vna", flag_text, [](auto text, auto &out) { return take_flag(text, out.calibrated); }},
+    Option{"ecal", "vna", "two port digits",
+           [](auto text, auto &out) {
+             out.ecal = text;
+             return text.size() == 2 && text.find_first_not_of("01234") == std::string_view::npos;
+           }},
+    Option{"incomplete", "vna", flag_text, [](auto text, auto &out) { return take_flag(text, out.incomplete); }},
+    Option{"clock_offset", "vna", "a number of seconds",
+           [](auto text, auto &out) { return take_real(text, clock_offset_range, out.clock_offset_s); }},
+    Option{"unstable", "ecal", flag_text, [](auto text, auto &out) { return take_flag(text, out.unstable); }},
+    Option{"fail_write", "ecal", count_text, [](auto text, auto &out) { return take_count(text, out.fail_write); }},
+    Option{"line", "ecal", flag_text, [](auto text, auto &out) { return take_flag(text, out.line); }},
+};
+
+Error invalid(std::string const &message) { return Error{.code = Code::invalid_argument, .message = "sim: " + message, .id = ""}; }
+
+Result<SimOptions> options_of(Address const &address) {
+  SimOptions out;
+  for(auto const &[key, text] : address.options) { // an unknown option is a typo, not something to open a device with
+    auto const *const option = std::ranges::find(options_known, key, &Option::key);
+    if(option == options_known.end() || !option->devices.contains(address.locator)) {
+      return std::unexpected(invalid(address.locator + " has no option " + key));
+    }
+    if(!option->take(text, out)) {
+      return std::unexpected(invalid(key + " must be " + std::string{option->wants}));
+    }
   }
-  return std::nullopt;
+  return out;
 }
 
 } // namespace
@@ -70,100 +132,19 @@ std::vector<Found> SimDriver::discover(DiscoveryContext const &context) {
   return found;
 }
 
-Result<std::unique_ptr<Device>> SimDriver::open( // NOLINT(readability-function-cognitive-complexity): one check per address option
-    std::string_view address, [[maybe_unused]] Host &host, [[maybe_unused]] Progress &progress) {
-  auto parsed = parse_address(address);
+Result<std::unique_ptr<Device>> SimDriver::open(std::string_view address, Host & /*host*/, Progress & /*progress*/) {
+  auto const parsed = parse_address(address);
   if(!parsed.has_value()) {
     return std::unexpected(parsed.error());
   }
   if(parsed->locator != "analyzer" && parsed->locator != "vna" && parsed->locator != "receiver" && parsed->locator != "ecal") {
-    return std::unexpected(Error{.code = Code::invalid_argument, .message = "sim: unknown device " + parsed->locator, .id = ""});
+    return std::unexpected(invalid("unknown device " + parsed->locator));
   }
-  SimOptions options{};
-  for(auto const &[key, value] : parsed->options) { // an unknown option is a typo, not something to open a device with
-    if(key != "speed" && key != "seed" && key != "disconnect_after" && key != "reject_write" && key != "fail_open" && key != "calibrated" &&
-       key != "ecal" && key != "incomplete" && key != "unstable" && key != "fail_write" && key != "clock_offset" && key != "cable" && key != "line" &&
-       key != "rx_channels") {
-      return std::unexpected(Error{.code = Code::invalid_argument, .message = "sim: unknown option " + key, .id = ""});
-    }
-    (void)value;
+  auto const read = options_of(*parsed);
+  if(!read.has_value()) {
+    return std::unexpected(read.error());
   }
-  auto find = [&](std::string_view key) -> std::optional<std::string_view> {
-    auto const it = parsed->options.find(std::string{key});
-    return it == parsed->options.end() ? std::nullopt : std::optional<std::string_view>{it->second};
-  };
-  if(auto const value = find("speed"); value.has_value()) {
-    auto parsed_value = parse_double(*value);
-    if(!parsed_value.has_value() || *parsed_value <= 0) {
-      return std::unexpected(Error{.code = Code::invalid_argument, .message = "sim: speed must be a positive number", .id = ""});
-    }
-    options.speed = *parsed_value;
-  }
-  if(auto const value = find("seed"); value.has_value()) {
-    auto parsed_value = parse_count(*value);
-    if(!parsed_value.has_value()) {
-      return std::unexpected(Error{.code = Code::invalid_argument, .message = "sim: seed must be a number", .id = ""});
-    }
-    options.seed = *parsed_value;
-  }
-  if(auto const value = find("disconnect_after"); value.has_value()) {
-    auto parsed_value = parse_count(*value);
-    if(!parsed_value.has_value()) {
-      return std::unexpected(Error{.code = Code::invalid_argument, .message = "sim: disconnect_after must be a number", .id = ""});
-    }
-    options.disconnect_after = *parsed_value;
-  }
-  if(auto const value = find("fail_open"); value.has_value()) {
-    if(*value == "1") {
-      options.fail_open = true;
-    } else if(*value != "0") {
-      return std::unexpected(Error{.code = Code::invalid_argument, .message = "sim: fail_open must be 0 or 1", .id = ""});
-    }
-  }
-  if(auto const value = find("calibrated"); value.has_value()) {
-    if(*value == "1") {
-      options.calibrated = true;
-    } else if(*value != "0") {
-      return std::unexpected(Error{.code = Code::invalid_argument, .message = "sim: calibrated must be 0 or 1", .id = ""});
-    }
-  }
-  if(auto const value = find("ecal"); value.has_value()) {
-    if(value->size() != 2 || !std::ranges::all_of(*value, [](char digit) { return digit >= '0' && digit <= '4'; })) {
-      return std::unexpected(Error{.code = Code::invalid_argument, .message = "sim: ecal is two port digits", .id = ""});
-    }
-    options.ecal = *value;
-  }
-  if(auto const value = find("clock_offset"); value.has_value()) {
-    auto parsed_value = parse_double(*value);
-    if(!parsed_value.has_value() || !(std::abs(*parsed_value) <= 1e9)) {
-      return std::unexpected(Error{.code = Code::invalid_argument, .message = "sim: clock_offset must be a number of seconds", .id = ""});
-    }
-    options.clock_offset_s = *parsed_value;
-  }
-  options.cable = find("cable") == "1";
-  options.line = find("line") == "1";
-  if(auto const value = find("rx_channels"); value.has_value()) {
-    if(*value != "1" && *value != "2") {
-      return std::unexpected(Error{.code = Code::invalid_argument, .message = "sim: rx_channels must be 1 or 2", .id = ""});
-    }
-    options.two_receivers = *value == "2";
-  }
-  options.incomplete = find("incomplete") == "1";
-  options.unstable = find("unstable") == "1";
-  if(auto const value = find("fail_write"); value.has_value()) {
-    auto parsed_value = parse_count(*value);
-    if(!parsed_value.has_value()) {
-      return std::unexpected(Error{.code = Code::invalid_argument, .message = "sim: fail_write must be a number", .id = ""});
-    }
-    options.fail_write = *parsed_value;
-  }
-  if(auto const value = find("reject_write"); value.has_value()) {
-    auto parsed_value = parse_count(*value);
-    if(!parsed_value.has_value()) {
-      return std::unexpected(Error{.code = Code::invalid_argument, .message = "sim: reject_write must be a number", .id = ""});
-    }
-    options.reject_write = *parsed_value;
-  }
+  SimOptions const &options = *read;
   if(parsed->locator == "ecal") {
     return make_sim_ecal(options);
   }

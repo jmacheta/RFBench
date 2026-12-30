@@ -453,7 +453,7 @@ void SoapyDevice::build_schema() {
                   {"detector", Value{std::string{"peak"}}},
                   {"trace[1].mode", Value{std::string{"clear_write"}}},
                   {"trace[1].average_count", Value{default_average_count}},
-                  {"trace.window", Value{std::string{"rectangle"}}},
+                  {"trace.window", Value{std::string{"flat_top"}}},
                   {"sweep_time", Value{default_sweep_time_s}},
                   {"ref_level", Value{default_ref_level_dbfs}},
                   {"display.range", Value{default_display_range_db}},
