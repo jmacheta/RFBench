@@ -368,7 +368,7 @@
                     <option value="lin">Linear</option>
                     <option value="log">Log</option>
                   </select>
-                  {#if applies.limit_format.includes(kind)}
+                  {#if applies.s_format.includes(kind)}
                   <div class="lab"><label for={`${session.deviceId}-limit-${line.id}-format`}>Format</label></div>
                   <select
                     class="box wide"
@@ -789,6 +789,7 @@
                       <option value={String(trace.id)}>{traceName(trace, channels)}</option>
                     {/each}
                   </select>
+                  {#if applies.s_format.includes(kind)}
                   <div class="lab"><label for={`${session.deviceId}-ripple-${table.id}-format`}>Format</label></div>
                   <select
                     class="box wide"
@@ -801,6 +802,7 @@
                       <option value={candidate.id}>{candidate.label}{candidate.unit === "" ? "" : ` (${candidate.unit})`}</option>
                     {/each}
                   </select>
+                  {/if}
                   {#each table.bands as band, index (index)}
                     {@const f1 = xParts(band.f1)}
                     {@const f2 = xParts(band.f2)}
