@@ -494,6 +494,19 @@ TEST(LibreVna, AReadFetchesTheStoredTablesAndTheCorrection) {
   EXPECT_DOUBLE_EQ(std::get<double>(read_one(session, "temperature.source")), 41.0);
 }
 
+// An empty table is told by a wait alone; the plugin never writes the tables.
+TEST(LibreVna, AReadOfAllFetchesTheStoredTablesOnce) {
+  Session session;
+  ASSERT_TRUE(session.open()) << session.error.message;
+  ASSERT_TRUE(session.read_all().has_value());
+  ASSERT_TRUE(session.read_all().has_value());
+  for(PacketType const type : {PacketType::RequestSourceCal, PacketType::RequestReceiverCal, PacketType::RequestFrequencyCorrection}) {
+    EXPECT_EQ(sent_of_type(session, type).size(), 1U) << std::string{packet_name(type)};
+  }
+  ASSERT_TRUE(session.read({"calibration.source"}).has_value());
+  EXPECT_EQ(sent_of_type(session, PacketType::RequestSourceCal).size(), 2U) << "asked by name, it is fetched again";
+}
+
 TEST(LibreVna, APllCountsAsUnlockedOnlyOnceItWasRead) {
   Session session;
   ASSERT_TRUE(session.open()) << session.error.message;

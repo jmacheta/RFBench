@@ -106,21 +106,19 @@ Result<Values> LibreVnaDevice::read(std::span<Id const> ids, Progress &progress)
     }
     apply_status(status.value(), nullptr);
   }
-  if(everything || std::ranges::contains(wanted, Id{"calibration.source"})) {
-    auto const rows = read_cal_points(PacketType::RequestSourceCal, PacketType::SourceCalPoint, nullptr);
-    if(!rows.has_value()) {
-      return std::unexpected{rows.error()};
+  // The stored values cannot change in a session: a read of everything fetches them once, one by name again.
+  auto const due = [&](char const *id, bool held) { return std::ranges::contains(ids, Id{id}) || (everything && !held); };
+  if(due("calibration.source", calibration_source.has_value())) {
+    if(auto const done = fetch_table(calibration_source, PacketType::RequestSourceCal, PacketType::SourceCalPoint); !done.has_value()) {
+      return std::unexpected{done.error()};
     }
-    calibration_source = cal_table(rows.value());
   }
-  if(everything || std::ranges::contains(wanted, Id{"calibration.receiver"})) {
-    auto const rows = read_cal_points(PacketType::RequestReceiverCal, PacketType::ReceiverCalPoint, nullptr);
-    if(!rows.has_value()) {
-      return std::unexpected{rows.error()};
+  if(due("calibration.receiver", calibration_receiver.has_value())) {
+    if(auto const done = fetch_table(calibration_receiver, PacketType::RequestReceiverCal, PacketType::ReceiverCalPoint); !done.has_value()) {
+      return std::unexpected{done.error()};
     }
-    calibration_receiver = cal_table(rows.value());
   }
-  if(everything || std::ranges::contains(wanted, Id{"frequency.correction"})) {
+  if(due("frequency.correction", frequency_correction.has_value())) {
     auto const answer = request(PacketType::RequestFrequencyCorrection, PacketType::FrequencyCorrection, nullptr);
     if(!answer.has_value()) {
       return std::unexpected{answer.error()};
@@ -136,6 +134,15 @@ Result<Values> LibreVnaDevice::read(std::span<Id const> ids, Progress &progress)
     values.emplace_back(id, value_of(id));
   }
   return values;
+}
+
+Result<void> LibreVnaDevice::fetch_table(std::optional<device::Table> &slot, PacketType request_type, PacketType point_type) {
+  auto const rows = read_cal_points(request_type, point_type, nullptr);
+  if(!rows.has_value()) {
+    return std::unexpected{rows.error()};
+  }
+  slot = cal_table(rows.value());
+  return {};
 }
 
 Result<void> LibreVnaDevice::drop_pending() {

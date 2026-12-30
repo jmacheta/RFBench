@@ -280,6 +280,8 @@ private:
   // The first point packet names the count; an empty table answers nothing and the deadline ends the collection.
   [[nodiscard]] device::Result<std::vector<CalPoint>> read_cal_points(PacketType request_type, PacketType point_type, device::Sink *sink);
 
+  [[nodiscard]] device::Result<void> fetch_table(std::optional<device::Table> &slot, PacketType request_type, PacketType point_type);
+
   // schema.cpp
   [[nodiscard]] device::Schema build_schema(Mode target) const;
   [[nodiscard]] device::Value value_of(device::Id const &id) const;
