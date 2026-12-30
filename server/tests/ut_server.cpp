@@ -4085,8 +4085,8 @@ std::set<std::string> frame_header_keys() {
 
 TEST_F(SimAnalyzer, APresetSetsTheStartSettingsOfTheModeAndSwitchesTheOutputOff) {
   open();
-  auto const preset_after = [&](nlohmann::json changes) {
-    call("device.write", {{"changes", std::move(changes)}}, client);
+  auto const preset_after = [&](std::vector<std::pair<std::string, nlohmann::json>> const &changes) {
+    write(changes);
     auto const answer = call("device.preset", nlohmann::json::object(), client);
     EXPECT_TRUE(answer.contains("result")) << answer.dump();
     auto const done = wait_event(*manager, client, "operation.done", run_limit).value_or(nlohmann::json::object());
@@ -4098,7 +4098,7 @@ TEST_F(SimAnalyzer, APresetSetsTheStartSettingsOfTheModeAndSwitchesTheOutputOff)
   EXPECT_EQ(now["sweep.stop"], 108e6);
   EXPECT_EQ(now["rbw.auto"], true);
   EXPECT_EQ(now["ref_level"], -20.0);
-  call("device.write", {{"changes", nlohmann::json::array({nlohmann::json::array({"mode", "generator"})})}}, client);
+  write({{"mode", "generator"}});
   now = preset_after({{"generator.level", -10.0}, {"generator.output", true}});
   EXPECT_EQ(now["mode"], "generator");
   EXPECT_EQ(now["generator.output"], false);

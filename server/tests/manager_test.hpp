@@ -12,6 +12,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -195,6 +196,15 @@ protected:
     params["device"] = device;
     manager->request(who, request(id, method, std::move(params)));
     return wait_answer(*manager, who, id).value_or(nlohmann::json::object());
+  }
+
+  void write(std::vector<std::pair<std::string, nlohmann::json>> const &values) {
+    nlohmann::json changes = nlohmann::json::array();
+    for(auto const &[id, value] : values) {
+      changes.push_back(nlohmann::json::array({id, value}));
+    }
+    auto const answer = call("device.write", {{"changes", std::move(changes)}}, client);
+    ASSERT_TRUE(answer.contains("result")) << answer.dump();
   }
 
   ClientId client;
