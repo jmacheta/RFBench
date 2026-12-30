@@ -32,16 +32,16 @@ template <class First, class... Rest> std::string first_error(First const &first
 
 constexpr std::size_t max_rows = 64; // of steps and of limits
 constexpr std::size_t max_sweeps = 1000;
-constexpr double any = -1e300; // no lower bound
 
 /** The field as a number of `least` or more; nullopt when absent or null. */
-std::expected<std::optional<double>, std::string> number_in(Json const &object, char const *key, std::string const &name, double least) {
+std::expected<std::optional<double>, std::string> number_in(Json const &object, char const *key, std::string const &name,
+                                                           std::optional<double> least = {}) {
   auto const found = object.find(key);
   if(found == object.end() || found->is_null()) {
     return std::optional<double>{};
   }
-  if(!found->is_number() || !std::isfinite(found->get<double>()) || found->get<double>() < least) {
-    return std::unexpected(name + key + " is not a number of " + std::format("{:g}", least) + " or more");
+  if(!found->is_number() || !std::isfinite(found->get<double>()) || (least.has_value() && found->get<double>() < *least)) {
+    return std::unexpected(name + key + " is not a number" + (least.has_value() ? std::format(" of {:g} or more", *least) : ""));
   }
   return std::optional{found->get<double>()};
 }
@@ -308,8 +308,8 @@ std::expected<ProfileLimit, std::string> limit_in(Json const &object, std::strin
     out.limit.level_stop = level_stop->get<double>() + offset;
   }
   auto const bandwidth = bandwidth_in(object, "bandwidth", name);
-  auto const or_dbc = number_in(object, "or_dbc", name, any);
-  auto const or_dbm = number_in(object, "or_dbm", name, any);
+  auto const or_dbc = number_in(object, "or_dbc", name);
+  auto const or_dbm = number_in(object, "or_dbm", name);
   if(!bandwidth || !or_dbc || !or_dbm) {
     return std::unexpected(first_error(bandwidth, or_dbc, or_dbm));
   }
@@ -364,12 +364,12 @@ std::expected<Conditions, std::string> conditions_in(Json const &step, Json cons
   struct Number {
     char const *key;
     std::optional<double> Conditions::*value;
-    double least;
+    std::optional<double> least;
   };
   constexpr std::array<Number, 4> numbers{{{.key = "vbw_ratio", .value = &Conditions::vbw_ratio, .least = 1e-6},
                                            {.key = "sweep_time", .value = &Conditions::sweep_time, .least = 1e-9},
                                            {.key = "attenuation", .value = &Conditions::attenuation, .least = 0},
-                                           {.key = "ref_level", .value = &Conditions::ref_level, .least = any}}};
+                                           {.key = "ref_level", .value = &Conditions::ref_level, .least = {}}}};
   for(auto const &one : numbers) {
     auto const value = number_in(*found, one.key, name, one.least);
     if(!value) {
@@ -419,7 +419,7 @@ std::expected<std::optional<Exclusion>, std::string> exclusion_in(Json const &st
 /** What only a remeasure, an obw or a power step has. */
 std::expected<void, std::string> action_fields_in(Json const &object, ProfileStep &out, std::string const &name) {
   auto const within = number_in(object, "within", name, 0);
-  auto const on_above = number_in(object, "on_above", name, any);
+  auto const on_above = number_in(object, "on_above", name);
   auto const percent = number_in(object, "percent", name, 0);
   auto const down_db = number_in(object, "down_db", name, 0);
   auto const inside = option_in(object, "inside", name, fit_targets);
@@ -529,10 +529,10 @@ std::expected<std::vector<InputRange>, std::string> ranges_in(Json const &profil
     if(!id || id->empty()) {
       return std::unexpected("profile: inputs: id is missing");
     }
-    auto const least = number_in(one, "min", "input " + *id + ": ", any);
-    auto const most = number_in(one, "max", "input " + *id + ": ", any);
-    auto const above = number_in(one, "above", "input " + *id + ": ", any);
-    auto const below = number_in(one, "below", "input " + *id + ": ", any);
+    auto const least = number_in(one, "min", "input " + *id + ": ");
+    auto const most = number_in(one, "max", "input " + *id + ": ");
+    auto const above = number_in(one, "above", "input " + *id + ": ");
+    auto const below = number_in(one, "below", "input " + *id + ": ");
     if(!least || !most || !above || !below) {
       return std::unexpected(first_error(least, most, above, below));
     }

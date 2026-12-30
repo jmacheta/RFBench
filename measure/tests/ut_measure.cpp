@@ -5794,3 +5794,30 @@ TEST(Measure, APointWithoutAValueStaysInNoAverageAndNoHold) {
   EXPECT_NEAR(held.levels()[0], -30.0, 1e-9);
   EXPECT_NEAR(held.levels()[1], -20.0, 1e-9);
 }
+
+TEST(Measure, CompressionReadsAPowerSweepFromHighToLow) {
+  // 10 dB of gain up to -10 dBm, then 0.5 dB less per dB: 1 dB of compression at -8 dBm.
+  auto sweep = std::make_shared<Frame>(*frame({0}));
+  std::vector<std::complex<float>> gain;
+  for(int level = 0; level >= -30; --level) {
+    gain.emplace_back(static_cast<float>(std::pow(10, (10 - (0.5 * std::max(level + 10, 0))) / 20)));
+  }
+  sweep->x = {.points = device::Grid{.start = 0, .stop = -30, .count = 31}, .unit = "dBm"};
+  sweep->channels.front() = {.id = "s21", .unit = "", .data = std::move(gain)};
+  Processor processor{measured_settings(spec_of("compression"))};
+  EXPECT_NEAR(processor.process(sweep, schema(), 1).value().measurement.value().value.value_or(0), -8, 1e-3);
+}
+
+TEST(Measure, ABandwidthBelowTheRbwIsWarnedOf) {
+  auto const input = mask_trace({{50, -20.0F}});
+  auto const mask =
+      measurement_of(input, spec_of("sem", R"({"start":45,"stop":55,"segments":[{"start":20,"stop":30,"level":0,"bandwidth":0.5}]})"));
+  EXPECT_TRUE(std::ranges::contains(mask.warnings, std::string{"segment 1: its bandwidth is below the RBW, the levels are read in the RBW"}));
+  auto const spurs = measurement_of(input, spec_of("spurious", R"({"ranges":[{"start":0,"stop":100,"level":0,"bandwidth":0.5}]})"));
+  EXPECT_TRUE(std::ranges::contains(spurs.warnings, std::string{"range 1: its bandwidth is below the RBW, the levels are read in the RBW"}));
+  auto reflection = std::make_shared<Frame>(*complex_frame({{0.5F, 0}, {0.5F, 0}}));
+  reflection->channels.front().id = "s11";
+  auto const cable = rfbench::measure::evaluate_measurement(*reflection, schema(),
+                                                            spec_of("cable_loss", R"({"start":0,"stop":100})"), TraceMode::clear_write, 6);
+  EXPECT_TRUE(std::ranges::contains(cable.warnings, std::string{"the window is partly outside the span"}));
+}

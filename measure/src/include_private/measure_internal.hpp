@@ -295,6 +295,14 @@ inline std::string density_unit(std::string const &unit) {
   return unit == "V" ? "dBV/Hz" : unit + "/Hz";
 }
 
+/** A band narrower than the RBW cannot be read: the levels stay in the RBW. `row` is its row's id, e.g. "range". */
+inline void warn_narrow(MeasurementResult &out, Limit const &limit, double rbw, std::string_view what) {
+  constexpr double rounding = 0.99;
+  if(limit.bandwidth.has_value() && *limit.bandwidth < rounding * rbw) {
+    out.warnings.emplace_back(std::string{what} + ": its bandwidth is below the RBW, the levels are read in the RBW");
+  }
+}
+
 /** dB; nullopt when the detector or a trace mode allows none, with the reasons in `warnings`. */
 inline std::optional<double> noise_correction(Provenance const &prov, TraceMode mode, std::vector<std::string> &warnings) {
   bool const held =

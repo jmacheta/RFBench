@@ -40,6 +40,9 @@ void run_cable_loss(MeasurementResult &out, MeasurementSpec const &spec, Measure
     out.warnings.emplace_back("the window is outside the span");
     return;
   }
+  if(!whole_span) {
+    window_covered(out, Prepared{.x = freqs, .x_min = x_min, .x_max = x_max}, {.from = low, .to = high});
+  }
   std::vector<double> losses;
   for(auto [index, freq] : enumerate(freqs)) {
     if(freq < low || freq > high) {

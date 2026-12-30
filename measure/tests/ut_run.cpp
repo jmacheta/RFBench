@@ -681,3 +681,10 @@ TEST(RunJudge, NoiseAtTheEdgeOfASweepIsNoTone) {
   asked.asked_rbw = 100;
   EXPECT_NEAR(judge_trace(trace, asked).level[0], -85, 1e-9);
 }
+
+TEST(RunProfile, AFieldWithoutABoundIsRefusedWithoutNamingOne) {
+  Json const limit{{"from", "zero"}, {"start", 0}, {"stop", 1}, {"level", -36}, {"unit", "dBm"}, {"or_dbm", "x"}};
+  auto const out = parse_profile(profile(Json::array({step(Json::object())}), Json::array({limit})), Json::object());
+  ASSERT_FALSE(out.has_value());
+  EXPECT_TRUE(out.error().ends_with("or_dbm is not a number")) << out.error();
+}

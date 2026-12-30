@@ -674,6 +674,7 @@ void run_sem(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInp
     Anchor const anchor{
         .centre = (window.from + window.to) / 2, .width = window.to - window.from, .reference = to_peak ? peak_reference(levels, window) : channel};
     Row &row = row_of(out, std::format("segment{}", ++place));
+    warn_narrow(out, segment, input.prov.rbw.value_or(0), std::format("segment {}", place));
     judge_segment(out, input.previous.art, row, levels, segment, anchor);
     // A reference read low makes every dBc margin wrong, a failure too.
     if(segment.unit == "dBc" && !whole) {
@@ -717,6 +718,7 @@ void run_spurious(MeasurementResult &out, MeasurementSpec const &spec, Measureme
   std::vector<std::vector<double>> levels;
   levels.reserve(search.ranges.size());
   for(std::size_t index = 0; index < search.ranges.size(); ++index) {
+    warn_narrow(out, search.ranges[index], rbw, std::format("range {}", index + 1));
     levels.push_back(levels_of(search, search.ranges[index]));
     search_range(spurs, search, index, levels.back(), before);
   }

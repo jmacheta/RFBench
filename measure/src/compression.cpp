@@ -67,6 +67,7 @@ void run_compression(MeasurementResult &out, MeasurementSpec const &spec, Measur
       points.emplace_back(level, level + gain);
     }
   }
+  std::ranges::sort(points); // a sweep may run downwards
   auto const found = compression_point(points, number_of_field(spec, "drop"));
   if(!found.has_value()) {
     out.warnings.emplace_back("the gain does not drop that far");

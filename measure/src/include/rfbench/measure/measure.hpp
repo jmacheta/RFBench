@@ -61,9 +61,10 @@ struct Settings {
   bool operator==(Settings const &other) const = default;
 };
 
+inline constexpr char const *touchstone_file = "touchstone"; // in the provenance of a memory read from one: the math interpolates it
+
 // The memories of one client and trace stream, and the last frame layer 2 processed for the client.
 // The server holds one per (client, stream) and drops it with the client's processors on unwatch or disconnect.
-inline constexpr char const *touchstone_file = "touchstone"; // in the provenance of a memory read from one: the math interpolates it
 
 struct Memory {
   // The stored frame holds its trace's channel alone; a null frame is an empty slot.
@@ -130,17 +131,7 @@ struct InputWarning {
 [[nodiscard]] std::optional<InputWarning> input_warning(device::Frame const &frame, device::Schema const &schema, device::Values const &values);
 
 /**
- * Checks settings against the layer-2 rules.
- *
- * @param settings the settings
- * @param channels the channel ids of the stream
- * @param window the device's last frame's x range (first, last); nullopt when it is unknown and the span rules of the
- * delay aperture and the ripple bands are not checked
- *
- * @return why they are refused, or nullopt when they are valid
- */
-/**
- * The measurement's result on one frame: the ten kinds read the processed frame's first channel, before the trace math.
+ * The measurement's result on one frame: every kind reads the processed frame's first channel, before the trace math.
  *
  * @param frame the (processed) frame
  * @param schema the device's schema, for the tags of the provenance
@@ -155,6 +146,16 @@ struct InputWarning {
 [[nodiscard]] MeasurementResult evaluate_measurement(device::Frame const &frame, device::Schema const &schema, MeasurementSpec const &spec,
                                                      TraceMode mode, double excursion, MeasurementResult const *previous = nullptr);
 
+/**
+ * Checks settings against the layer-2 rules.
+ *
+ * @param settings the settings
+ * @param channels the channel ids of the stream
+ * @param window the device's last frame's x range (first, last); nullopt when it is unknown and the span rules of the
+ * delay aperture and the ripple bands are not checked
+ *
+ * @return why they are refused, or nullopt when they are valid
+ */
 [[nodiscard]] std::optional<std::string> check(Settings const &settings, std::vector<device::Id> const &channels,
                                                std::optional<std::pair<double, double>> const &window = std::nullopt);
 
