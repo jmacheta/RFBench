@@ -111,16 +111,16 @@ public:
     auto const read = [this](std::span<std::uint8_t> buffer, int &transferred, unsigned int wait_ms) {
       return libusb_bulk_transfer(handle, endpoint_data_in, buffer.data(), static_cast<int>(buffer.size()), &transferred, wait_ms);
     };
-    return receive_packet(decoder_, last_byte_, timeout, read, [this] { drain_log(); });
+    return receive_packet(decoder, last_byte, timeout, read, [this] { drain_log(); });
   }
 
-  void discard_input() override { decoder_.discard(); }
+  void discard_input() override { decoder.discard(); }
 
 private:
   libusb_context *context;
   libusb_device_handle *handle;
-  PacketDecoder decoder_;
-  SteadyTime last_byte_ = steady_now();
+  PacketDecoder decoder;
+  SteadyTime last_byte = steady_now();
 
   // Its failures do not matter: the data endpoint reports the device.
   void drain_log() {

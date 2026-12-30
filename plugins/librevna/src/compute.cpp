@@ -25,6 +25,22 @@ constexpr double seconds_from_us = 1e-6;      // the device's zero-span times ar
 
 [[nodiscard]] std::uint8_t port_mask(std::uint8_t port) RFBENCH_PRE(port == 1 || port == 2) { return port == 2 ? source_port2 : source_port1; }
 
+// A grid when the values lie on one within the tolerance, else the list.
+[[nodiscard]] Axis axis_of(std::span<double const> values, std::string unit, double tolerance) {
+  Axis axis{.points = std::vector<double>{values.begin(), values.end()}, .unit = std::move(unit)};
+  if(values.size() < 2) {
+    return axis;
+  }
+  double const step = (values.back() - values.front()) / static_cast<double>(values.size() - 1);
+  bool const uniform = std::ranges::all_of(enumerate(values), [&](auto const &entry) {
+    return std::abs(std::get<1>(entry) - (values.front() + (static_cast<double>(std::get<0>(entry)) * step))) <= tolerance;
+  });
+  if(uniform) {
+    axis.points = Grid{.start = values.front(), .stop = values.back(), .count = static_cast<std::uint32_t>(values.size())};
+  }
+  return axis;
+}
+
 } // namespace
 
 std::vector<ExcitedPort> excited_ports(std::string_view sparameters) {
@@ -132,43 +148,9 @@ void apply_trace_hold(std::string_view mode, std::span<std::complex<double> cons
   }
 }
 
-Axis frequency_axis(std::span<double const> frequencies) {
-  Axis axis;
-  axis.unit = "Hz";
-  if(frequencies.size() < 2) {
-    axis.points = std::vector<double>{frequencies.begin(), frequencies.end()};
-    return axis;
-  }
-  double const step = (frequencies.back() - frequencies.front()) / static_cast<double>(frequencies.size() - 1);
-  bool const uniform = std::ranges::all_of(enumerate(frequencies), [&](auto const &entry) {
-    return std::abs(std::get<1>(entry) - (frequencies.front() + (static_cast<double>(std::get<0>(entry)) * step))) <= uniform_tolerance_hz;
-  });
-  if(uniform) {
-    axis.points = Grid{.start = frequencies.front(), .stop = frequencies.back(), .count = static_cast<std::uint32_t>(frequencies.size())};
-  } else {
-    axis.points = std::vector<double>{frequencies.begin(), frequencies.end()};
-  }
-  return axis;
-}
+Axis frequency_axis(std::span<double const> frequencies) { return axis_of(frequencies, "Hz", uniform_tolerance_hz); }
 
-Axis power_axis(std::span<double const> powers_dbm) {
-  Axis axis;
-  axis.unit = "dBm";
-  if(powers_dbm.size() < 2) {
-    axis.points = std::vector<double>{powers_dbm.begin(), powers_dbm.end()};
-    return axis;
-  }
-  double const step = (powers_dbm.back() - powers_dbm.front()) / static_cast<double>(powers_dbm.size() - 1);
-  bool const uniform = std::ranges::all_of(enumerate(powers_dbm), [&](auto const &entry) {
-    return std::abs(std::get<1>(entry) - (powers_dbm.front() + (static_cast<double>(std::get<0>(entry)) * step))) <= uniform_tolerance_db;
-  });
-  if(uniform) {
-    axis.points = Grid{.start = powers_dbm.front(), .stop = powers_dbm.back(), .count = static_cast<std::uint32_t>(powers_dbm.size())};
-  } else {
-    axis.points = std::vector<double>{powers_dbm.begin(), powers_dbm.end()};
-  }
-  return axis;
-}
+Axis power_axis(std::span<double const> powers_dbm) { return axis_of(powers_dbm, "dBm", uniform_tolerance_db); }
 
 Axis time_axis(std::span<double const> times_us) {
   Axis axis;

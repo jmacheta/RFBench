@@ -172,46 +172,46 @@ Result<std::vector<std::uint8_t>> encode_packet(PacketType type, std::span<std::
   return out;
 }
 
-void PacketDecoder::feed(std::span<std::uint8_t const> bytes) { buffer_.insert(buffer_.end(), bytes.begin(), bytes.end()); }
+void PacketDecoder::feed(std::span<std::uint8_t const> bytes) { bytes_held.insert(bytes_held.end(), bytes.begin(), bytes.end()); }
 
 std::optional<Packet> PacketDecoder::next_packet() {
-  auto const skip = [this](std::size_t count) { buffer_.erase(buffer_.begin(), buffer_.begin() + static_cast<std::ptrdiff_t>(count)); };
+  auto const skip = [this](std::size_t count) { bytes_held.erase(bytes_held.begin(), bytes_held.begin() + static_cast<std::ptrdiff_t>(count)); };
   while(true) {
-    if(buffer_.empty() || buffer_.front() != header_byte) {
-      auto const header = std::ranges::find(buffer_, header_byte);
-      buffer_.erase(buffer_.begin(), header);
-      if(buffer_.empty()) {
+    if(bytes_held.empty() || bytes_held.front() != header_byte) {
+      auto const header = std::ranges::find(bytes_held, header_byte);
+      bytes_held.erase(bytes_held.begin(), header);
+      if(bytes_held.empty()) {
         return std::nullopt;
       }
     }
-    if(buffer_.size() < header_and_type_len) {
+    if(bytes_held.size() < header_and_type_len) {
       return std::nullopt; // the length field has not arrived
     }
-    auto const length = static_cast<std::uint16_t>(static_cast<unsigned>(buffer_[1]) | (static_cast<unsigned>(buffer_[2]) << 8U));
+    auto const length = static_cast<std::uint16_t>(static_cast<unsigned>(bytes_held[1]) | (static_cast<unsigned>(bytes_held[2]) << 8U));
     if(length < minimum_packet_length || length > maximum_packet_length) {
       skip(1); // not a length a packet can have: resynchronise one byte at a time (FW Protocol.cpp:54)
       continue;
     }
-    if(buffer_.size() < length) {
+    if(bytes_held.size() < length) {
       return std::nullopt; // a partial packet stays buffered
     }
-    auto const type = static_cast<PacketType>(buffer_[3]);
+    auto const type = static_cast<PacketType>(bytes_held[3]);
     std::uint32_t crc = 0;
     for(std::size_t index = 0; index < crc_len; ++index) {
-      crc |= static_cast<std::uint32_t>(buffer_[length - crc_len + index]) << (8 * index);
+      crc |= static_cast<std::uint32_t>(bytes_held[length - crc_len + index]) << (8 * index);
     }
     if(type == PacketType::VNADatapoint) {
       if(crc != 0) {
         skip(1);
         continue;
       }
-    } else if(crc != crc32({buffer_.data(), length - crc_len})) {
+    } else if(crc != crc32({bytes_held.data(), length - crc_len})) {
       skip(1);
       continue;
     }
     Packet packet{.type = type,
-                  .payload = {buffer_.begin() + static_cast<std::ptrdiff_t>(header_and_type_len),
-                              buffer_.begin() + static_cast<std::ptrdiff_t>(length - crc_len)}};
+                  .payload = {bytes_held.begin() + static_cast<std::ptrdiff_t>(header_and_type_len),
+                              bytes_held.begin() + static_cast<std::ptrdiff_t>(length - crc_len)}};
     skip(length);
     return packet;
   }

@@ -283,9 +283,7 @@ Result<bool> LibreVnaDevice::wait_for_cycle(device::Sink &sink) {
 }
 
 Result<void> LibreVnaDevice::finish_cycle(device::Sink &sink) {
-  if(!pending.has_value()) {
-    return {}; // wait_for_cycle delivers true only with a cycle in; the guard keeps the access checked
-  }
+  RFBENCH_ASSERT(pending.has_value());
   Cycle const cycle = std::move(pending.value());
   pending.reset();
   armed = false;
