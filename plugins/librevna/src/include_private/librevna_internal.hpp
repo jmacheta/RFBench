@@ -182,23 +182,6 @@ void hold_value(Setting const &setting, ModeSettings &held, device::Value const 
 
 [[nodiscard]] std::vector<std::string> channels_of(Mode mode, ModeSettings const &held);
 
-// window.cpp
-struct WindowPlan {
-  std::vector<std::size_t> indices; // the entries, in request order
-  double start_hz = 0;
-  double stop_hz = 0;
-  bool collapsed = false; // an entry inverted the window and no later edge entry restored it
-  bool rejected = false;  // a negative span leaves no edge to keep
-};
-
-struct HzRange {
-  double low_hz;
-  double high_hz;
-};
-[[nodiscard]] WindowPlan plan_window(device::Values const &changes, std::vector<bool> const &valid, HzRange held, HzRange allowed)
-    RFBENCH_PRE((valid.empty() || valid.size() == changes.size()) && held.low_hz <= held.high_hz && allowed.low_hz <= allowed.high_hz)
-        RFBENCH_POST(plan : plan.start_hz <= plan.stop_hz);
-
 inline device::Error stopped() { return device::Error{.code = device::Code::cancelled, .message = "librevna: stopped", .id = ""}; }
 inline device::Error device_error(std::string message, device::Id id = {}) {
   return device::Error{.code = device::Code::device_error, .message = "librevna: " + std::move(message), .id = std::move(id)};
@@ -290,22 +273,22 @@ private:
   [[nodiscard]] static bool known_in_any_mode(device::Id const &id);
 
   // read_write.cpp
+  struct Entry; // of a write
   struct WriteState;
   device::Result<void> drop_pending();
   // The write's report or the next acquire announces it.
   void rebuild_schema();
   device::Result<void> apply_mode(WriteState &state);
-  device::Result<void> apply_sparameters(WriteState &state);
-  device::Result<void> apply_window(WriteState &state);
+  void apply_window(WriteState &state);
   device::Result<void> apply_entries(WriteState &state);
   // A Nack refuses the entries.
-  device::Result<void> send_setting_packet(Packet const &packet, WriteState &state, std::span<std::size_t const> indices);
-  void conclude(WriteState &state);
-  [[nodiscard]] bool validate_entries(WriteState &state);
-  device::Result<void> write_entries(WriteState &state);
-  void count_settings(WriteState const &state);
+  device::Result<void> send_setting_packet(Packet const &packet, WriteState &state, std::span<Entry *const> entries);
+  [[nodiscard]] std::vector<device::WriteResult> conclude(WriteState const &state) const;
+  void validate_entries(WriteState &state);
   [[nodiscard]] static std::optional<std::string> reject_reason(device::Id const &id, device::Value const &value, Mode target,
                                                                 device::Schema const &target_schema);
+  device::Result<void> write_entries(WriteState &state);
+  void count_settings(WriteState const &state);
 
   // acquire.cpp
   [[nodiscard]] bool acquisition_limit_reached() const; // the continuous run delivered its frames

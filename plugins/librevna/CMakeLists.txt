@@ -29,7 +29,6 @@ add_library(
   src/read_write.cpp
   src/schema.cpp
   src/settings.cpp
-  src/window.cpp
 )
 target_include_directories(
   rfbench_librevna PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include>
