@@ -377,7 +377,7 @@
     };
     const nextY = axisRange("y");
     ranges = { y: nextY, y2: format === "magphase" ? axisRange("y2") : null };
-    const key = [format, xUnit, format === "time" ? timeAxisScale.unit : "", ...[...lines, ...memoryLines].map((line) => `${line.label}:${line.scale}:${line.color}`), scheme].join("|");
+    const key = [format, xUnit, format === "time" ? timeAxisScale.unit : "", unitsNow.y, unitsNow.y2, ...[...lines, ...memoryLines].map((line) => `${line.label}:${line.scale}:${line.color}`), scheme].join("|");
     const data = plotData();
     const extent: [number, number] = [xValues[0], xValues[xValues.length - 1]];
     if (plot === null || key !== plotKey) {

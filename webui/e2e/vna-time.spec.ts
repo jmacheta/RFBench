@@ -227,3 +227,21 @@ test("the filter of the sim is a bandpass, and another reference impedance moves
   await expect(page.getByText("Z0 75 Ω", { exact: true }).first()).toBeAttached();
   //SHOT filter
 });
+
+test("switching dB in the time view builds its axes anew", async ({ page }) => {
+  await openVna(page);
+  await harmonicGrid(page);
+  const vna = await openData(page);
+  await vna.getByLabel("Time domain mode").selectOption("bandpass");
+  const plot = await tileView(page, "vna_time", "s21");
+  await page.keyboard.press("Escape");
+  await expect.poll(async () => Number(await plot.getAttribute("data-peak"))).toBeGreaterThan(0);
+  // The axis title is drawn on the canvas; a plot keeps the one it was built with.
+  const over = await plot.locator(".u-over").elementHandle();
+  await tile(page, 1).getByRole("checkbox", { name: "dB" }).check();
+  await expect.poll(() => over!.evaluate((el) => el.isConnected)).toBe(false);
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.screenshot({ path: `${shots}/time-db-${scheme}.png` });
+  }
+});
