@@ -12,6 +12,7 @@
 
 #include "rfbench/conformance/checks.hpp"
 #include "rfbench/conformance/session.hpp"
+#include "rfbench/device/helpers.hpp"
 #include "rfbench/device/plugin.hpp"
 #include "rfbench/test_support/latency.hpp"
 
@@ -57,6 +58,13 @@ void expect_allowed(Fixture const &fixture, std::vector<std::string> const &comm
 }
 
 /** It must be coerced to the nearest limit, or rejected with only allowed commands sent. */
+// A device keeps a smallest span, so a window edge may stop a little short of the end of its range.
+bool within_window_slack(Parameter const &parameter, double read_back, double limit) {
+  constexpr double slack = 1e-5; // of the range
+  return device::is_window_id(parameter.id) &&
+         std::ranges::any_of(parameter.ranges, [&](auto const &range) { return std::abs(read_back - limit) <= slack * (range.max - range.min); });
+}
+
 void check_out_of_range(Session &session, Fixture const &fixture, Parameter const &parameter, Value const &value) {
   auto const before = session.sent();
   auto report = session.write({{parameter.id, value}});
@@ -75,7 +83,8 @@ void check_out_of_range(Session &session, Fixture const &fixture, Parameter cons
     EXPECT_TRUE(limit.has_value()) << parameter.id << " is coerced, but it has no range or allowed values";
     auto const read_back = as_number(result.value);
     if(limit.has_value() && read_back.has_value()) {
-      EXPECT_TRUE(close_enough(*read_back, *limit)) << parameter.id << " is coerced to " << *read_back << ", not to its nearest limit " << *limit;
+      EXPECT_TRUE(close_enough(*read_back, *limit) || within_window_slack(parameter, *read_back, *limit))
+          << parameter.id << " is coerced to " << *read_back << ", not to its nearest limit " << *limit;
     }
     return;
   }
