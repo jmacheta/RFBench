@@ -283,7 +283,7 @@ device::Result<HttpServer> HttpServer::start(DeviceManager &manager, std::string
   char const *options[] = {"listening_ports",
                            listening.c_str(),
                            "num_threads",
-                           "8",
+                           "50", // a WebSocket holds its thread until it closes
                            "document_root",
                            root.c_str(),
                            "enable_directory_listing",
