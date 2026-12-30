@@ -44,7 +44,7 @@ bool is_spectrum_id(std::string_view id) {
 // An id the mode's schema does not carry ends the read.
 Result<ReadPlan> FshDevice::plan_read(std::vector<Id> const &wanted) const {
   ReadPlan plan;
-  Schema const current_schema = schema_of(mode == "network_analyzer");
+  Schema const current_schema = schema_of(mode);
   for(Id const &id : wanted) {
     Parameter const *const parameter = find_parameter(current_schema.parameters, id);
     if(parameter == nullptr || parameter->access == Access::write) {
@@ -52,7 +52,7 @@ Result<ReadPlan> FshDevice::plan_read(std::vector<Id> const &wanted) const {
     }
     plan.mode = plan.mode || id == "mode";
     plan.power = plan.power || id == "power_source" || id == "battery_percent";
-    if(mode == "network_analyzer") {
+    if(mode == Mode::network) {
       // The ids the plugin's copy answers need no query.
       plan.nan_settings = plan.nan_settings || is_spectrum_id(id);
     } else {
@@ -192,7 +192,7 @@ Result<void> FshDevice::read_nan_settings() {
 
 // The network analyzer mode answers no transducer or GPS query, so they are read on the first entry into the analyzer mode.
 Result<void> FshDevice::read_mode_values() {
-  if(mode == "network_analyzer") {
+  if(mode == Mode::network) {
     return read_nan_settings();
   }
   if(auto const ok = read_settings(); !ok.has_value()) {

@@ -87,7 +87,7 @@ Result<std::unique_ptr<Device>> FshDevice::open_device(std::unique_ptr<transport
     return std::unexpected(device_error(mode_message(*mode), "mode"));
   }
   if(*mode == "NAN") {
-    opened->mode = "network_analyzer";
+    opened->mode = Mode::network;
     opened->spectrum_unread = true; // the network analyzer mode answers no transducer or GPS query
     if(auto const ok = opened->read_nan_settings(); !ok.has_value()) {
       return std::unexpected(ok.error());

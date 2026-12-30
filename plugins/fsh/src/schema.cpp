@@ -181,7 +181,7 @@ std::vector<Choice> FshDevice::factor_choices(std::size_t slot) const {
 }
 
 // The choices of unit.power and ref_level follow the selected unit, so a unit change rebuilds the schema.
-Schema FshDevice::schema_of(bool nan) const { return nan ? nan_schema() : analyzer_schema(); }
+Schema FshDevice::schema_of(Mode of) const { return of == Mode::network ? nan_schema() : analyzer_schema(); }
 
 Schema FshDevice::analyzer_schema() const {
   Schema schema;

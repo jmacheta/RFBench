@@ -105,7 +105,7 @@ Result<Values> parse_ndb_results(std::string_view crossings, std::string_view wi
 
 Result<Values> FshDevice::run(Id const &action, Values const &arguments, Progress &progress) {
   Current const current{*this, progress};
-  if(mode == "network_analyzer" && (action == "frequency_counter" || action == "noise_marker" || action == "ndb_down")) {
+  if(mode == Mode::network && (action == "frequency_counter" || action == "noise_marker" || action == "ndb_down")) {
     return std::unexpected(invalid("the device marker results need the analyzer mode")); // the actions are the spectrum analyzer's
   }
   if(trace.has_value()) { // a trace read in progress is finished first: its block would otherwise be overtaken

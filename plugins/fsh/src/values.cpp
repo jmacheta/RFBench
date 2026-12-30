@@ -191,7 +191,7 @@ Value FshDevice::value_of_spectrum(Id const &id) const {
 
 Value FshDevice::value_of_nan(Id const &id) const {
   if(id == "mode") {
-    return Value{mode};
+    return Value{mode_id(mode)};
   }
   if(id == "sweep.start") {
     return Value{nan_settings.center_hz - (nan_settings.span_hz / 2)};
@@ -223,7 +223,7 @@ Value FshDevice::value_of_nan(Id const &id) const {
 }
 
 Value FshDevice::value_of(Id const &id) const {
-  if(mode == "network_analyzer") {
+  if(mode == Mode::network) {
     return value_of_nan(id);
   }
   if(id.starts_with("correction.transducer")) {
@@ -236,7 +236,7 @@ Value FshDevice::value_of(Id const &id) const {
     return value_of_window(id);
   }
   if(id == "mode") {
-    return Value{mode};
+    return Value{mode_id(mode)};
   }
   if(id == "sweep.points") {
     return Value{trace_points};
@@ -245,7 +245,7 @@ Value FshDevice::value_of(Id const &id) const {
 }
 
 std::vector<Id> FshDevice::readable_ids() const {
-  Schema const current_schema = schema_of(mode == "network_analyzer");
+  Schema const current_schema = schema_of(mode);
   std::vector<Id> ids;
   for(Parameter const &parameter : current_schema.parameters) {
     if(parameter.access != Access::write) {
@@ -265,7 +265,7 @@ Values FshDevice::snapshot() const {
 
 // Without the position ones: the sequence rises for a shaping change only.
 Values FshDevice::shapes_now() const {
-  Schema const current_schema = schema_of(mode == "network_analyzer");
+  Schema const current_schema = schema_of(mode);
   Values out;
   for(Parameter const &parameter : current_schema.parameters) {
     if(parameter.shapes_data && parameter.access != Access::write) {
@@ -277,7 +277,7 @@ Values FshDevice::shapes_now() const {
 
 // With the five `device.position` values; one without a value carries `std::monostate`.
 Values FshDevice::provenance_now() const {
-  Schema const current_schema = schema_of(mode == "network_analyzer");
+  Schema const current_schema = schema_of(mode);
   Values out;
   for(Parameter const &parameter : current_schema.parameters) {
     if(parameter.access != Access::write && (parameter.shapes_data || parameter.tag == "device.position")) {

@@ -37,7 +37,7 @@ Result<void> FshDevice::acquire(Sink &sink) {
   bool mode_checked = false; // one INST? per call, whichever flow asks it
   for(;;) {
     // A call that resumes a pending measurement does not check the mode; the spectrum analyzer's flows check it after a pending trace read.
-    if(mode == "network_analyzer" && !mode_checked && (continuous || !pending.has_value())) {
+    if(mode == Mode::network && !mode_checked && (continuous || !pending.has_value())) {
       auto const checked = check_mode(sink);
       if(!checked.has_value()) {
         return std::unexpected(checked.error());
@@ -82,7 +82,7 @@ Result<Step> FshDevice::continuous_stop(Sink &sink) {
 }
 
 Result<Step> FshDevice::begin_watch(Sink &sink, bool &mode_checked) {
-  if(mode == "network_analyzer") {
+  if(mode == Mode::network) {
     if(auto const ok = set_up_nan(sink); !ok.has_value()) {
       return std::unexpected(ok.error());
     }
@@ -98,7 +98,7 @@ Result<Step> FshDevice::begin_watch(Sink &sink, bool &mode_checked) {
 }
 
 Result<Step> FshDevice::acquire_continuous(Sink &sink, bool &mode_checked) {
-  bool const nan = mode == "network_analyzer";
+  bool const nan = mode == Mode::network;
   if(auto const begun = begin_watch(sink, mode_checked); !begun.has_value() || *begun != Step::go_on) {
     return begun;
   }
@@ -243,7 +243,7 @@ Result<Step> FshDevice::start_next_measurement(Sink &sink, bool mode_checked) {
 // One round trip; no settings or power query.
 Result<void> FshDevice::poll_continuous(Sink &sink) {
   Values const before = snapshot();
-  if(auto const ok = mode == "network_analyzer" ? read_nan_poll() : read_poll(); !ok.has_value()) {
+  if(auto const ok = mode == Mode::network ? read_nan_poll() : read_poll(); !ok.has_value()) {
     return ok;
   }
   last_status = std::chrono::steady_clock::now();
@@ -312,7 +312,7 @@ void FshDevice::tell_changes(Sink &sink) {
 // The GPS only in the spectrum analyzer mode.
 Result<void> FshDevice::poll_status(Sink &sink) {
   Values const before = snapshot();
-  bool const nan = mode == "network_analyzer";
+  bool const nan = mode == Mode::network;
   if(auto const ok = nan ? read_nan_settings() : read_settings(); !ok.has_value()) {
     return ok;
   }
@@ -338,11 +338,11 @@ Result<Step> FshDevice::check_mode(Sink &sink) {
   }
   auto const found = mode_of(*reply);
   if(!found.has_value()) {
-    if(mode != "other" || mode_unreported) { // reported once: a retry in the same mode moves nothing
-      mode = "other";
+    if(mode != Mode::other || mode_unreported) { // reported once: a retry in the same mode moves nothing
+      mode = Mode::other;
       mode_unreported = false;
       ++sequence;
-      sink.changed({{Id{"mode"}, Value{mode}}}, sequence);
+      sink.changed({{Id{"mode"}, Value{mode_id(mode)}}}, sequence);
     }
     return std::unexpected(device_error(mode_message(*reply), "mode"));
   }
@@ -353,7 +353,7 @@ Result<Step> FshDevice::check_mode(Sink &sink) {
     ++sequence;       // the mode is shapes_data
     auto const read = read_mode_values();
     told_schema = schema();
-    sink.changed({{Id{"mode"}, Value{mode}}}, sequence);
+    sink.changed({{Id{"mode"}, Value{mode_id(mode)}}}, sequence);
     sink.schema_changed();
     if(!read.has_value()) {
       return std::unexpected(read.error());
@@ -385,7 +385,7 @@ void FshDevice::report_changes(Sink &sink, Values const &before) {
 
 // The setup is written unchecked: an instrument that refuses one keeps its state, and the *CLS clears the queue entry.
 Result<void> FshDevice::start_measurement(Sink &sink) {
-  bool const nan = mode == "network_analyzer";
+  bool const nan = mode == Mode::network;
   if(nan) {
     if(auto const ok = set_up_nan(sink); !ok.has_value()) {
       return ok;
@@ -409,7 +409,7 @@ Result<void> FshDevice::start_measurement(Sink &sink) {
   measurement.center_hz = nan ? nan_settings.center_hz : settings.center_hz;
   measurement.span_hz = nan ? nan_settings.span_hz : settings.span_hz;
   measurement.sweep_time_s = nan ? nan_settings.sweep_time_s : settings.sweep_time_s;
-  measurement.nan = nan;
+  measurement.mode = mode;
   if(nan) {
     measurement.channel = nan_channel_id(nan_settings.s_parameter); // the S-parameter frame's channel carries no unit
   } else {
@@ -438,7 +438,7 @@ Result<void> FshDevice::process_reply(Sink &sink) {
   reply.reset();
   auto const kind = std::exchange(awaiting, Await::none);
   Pending &measurement = *pending;
-  bool const nan = measurement.nan; // the measurement's mode, not the live copy: a sync during the measurement keeps its frames of the mode that ran
+  bool const nan = measurement.mode == Mode::network; // the measurement's mode, not the live copy: a sync during the measurement keeps its frames of the mode that ran
   if(kind == Await::esr) {
     return process_esr_reply(measurement, reply_text);
   }

@@ -148,13 +148,23 @@ inline bool matches(device::Value const &requested, device::Value const &read_ba
 
 inline std::string mode_message(std::string_view reply) { return "the FSH is in the mode " + std::string{reply} + "; write mode analyzer to return"; }
 
+// other: one the plugin does not drive.
+enum class Mode : std::uint8_t { analyzer, network, other };
+
+// The id of the `mode` parameter, and the reply of INST?.
+inline std::string mode_id(Mode mode) {
+  constexpr std::array<std::string_view, 3> ids{"analyzer", "network_analyzer", "other"};
+  return std::string{ids.at(static_cast<std::size_t>(mode))};
+}
+inline std::string_view scpi_name(Mode mode) { return mode == Mode::network ? "NAN" : "SAN"; }
+
 // nullopt for a third mode.
-inline std::optional<std::string> mode_of(std::string_view reply) {
+inline std::optional<Mode> mode_of(std::string_view reply) {
   if(reply == "SAN") {
-    return "analyzer";
+    return Mode::analyzer;
   }
   if(reply == "NAN") {
-    return "network_analyzer";
+    return Mode::network;
   }
   return std::nullopt;
 }
@@ -213,7 +223,7 @@ struct Pending {
   SteadyTime last_report;
   FshFlags flags;
   std::vector<float> magnitudes; // the TRACE1 reply, waiting for TRACE2
-  bool nan = false;              // the mode at the start: replies and frame follow it, not the live copy
+  Mode mode = Mode::analyzer;    // at the start: replies and frame follow it, not the live copy
   std::string channel;           // captured at the start
 };
 
@@ -335,7 +345,7 @@ public:
   [[nodiscard]] static device::Result<std::unique_ptr<device::Device>> open_device(std::unique_ptr<transport::Stream> stream, device::Host &host,
                                                                                    device::Progress &progress, FshOptions options);
 
-  device::Schema schema() override { return schema_of(mode == "network_analyzer"); }
+  device::Schema schema() override { return schema_of(mode); }
   using device::Device::read;
   device::Result<device::Values> read(std::span<device::Id const> ids, device::Progress &progress) override;
   device::Result<device::WriteReport> write(device::Values const &changes, device::Progress &progress) override;
@@ -417,18 +427,18 @@ private:
   [[nodiscard]] device::Values snapshot() const;
   [[nodiscard]] device::Values shapes_now() const;
   [[nodiscard]] device::Values provenance_now() const;
-  [[nodiscard]] device::Schema schema_of(bool nan) const;
+  [[nodiscard]] device::Schema schema_of(Mode of) const;
   [[nodiscard]] device::Schema analyzer_schema() const;
   [[nodiscard]] device::Schema nan_schema() const;
 
   // write.cpp, commands.cpp
-  [[nodiscard]] std::string check_entry(device::Schema const &target, device::Schema const &other, bool nan, device::Id const &id,
+  [[nodiscard]] std::string check_entry(device::Schema const &target, device::Schema const &other, Mode of, device::Id const &id,
                                         device::Value const &value, bool write_selects, bool state_write) const;
-  void validate_entries(device::Values const &changes, WriteState &state, bool state_write, bool nan) const;
-  [[nodiscard]] WindowPlan plan_window(device::Values const &changes, WriteState const &state, bool nan) const;
+  void validate_entries(device::Values const &changes, WriteState &state, bool state_write, Mode of) const;
+  [[nodiscard]] WindowPlan plan_window(device::Values const &changes, WriteState const &state, Mode of) const;
   static void add_transducer_commands(device::Values const &changes, WriteState const &state, std::vector<WriteCommand> &commands);
   [[nodiscard]] std::vector<WriteCommand> plan_commands(device::Values const &changes, WriteState const &state, WindowPlan const &window,
-                                                        bool nan) const;
+                                                        Mode of) const;
   void add_nan_window_commands(WriteState const &state, WindowPlan const &window, std::vector<WriteCommand> &commands) const;
   [[nodiscard]] bool shapes_id(std::string_view id) const;
   device::Result<void> drop_pending_measurement(WriteState const &state);
@@ -493,7 +503,7 @@ private:
   std::string cal_status; // the reply of CAL:STAT? after the last measurement; empty until one ran
   std::vector<FshTransducerFile> transducer_catalog;
   std::array<TransducerState, 2> transducers;
-  std::string mode = "analyzer";
+  Mode mode = Mode::analyzer;
   bool mode_unreported = false; // a read synced the mode and left the change for the next acquire's mode check
   bool spectrum_unread = false; // opened in the network analyzer mode: transducers and GPS are read when the analyzer mode is first entered
   std::string power_source = "mains";
