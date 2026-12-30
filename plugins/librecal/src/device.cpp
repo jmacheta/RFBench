@@ -22,11 +22,11 @@ using namespace rfbench::device;
 namespace {
 
 constexpr auto reply_timeout = std::chrono::milliseconds(2000); // per reply line
-constexpr auto slice = std::chrono::milliseconds(50);           // the longest wait without a stop check
 constexpr auto drain_gap = std::chrono::milliseconds(300);      // a stale reply has ended after this silence
-constexpr std::size_t max_ports = 4;                            // the port numbers of a through name are one digit
-constexpr std::size_t max_file_size = 4U << 20U;                // bounds a reply that never ends
-constexpr std::array<int, 3> oldest_firmware{0, 2, 1};          // the first with the whole-file read
+constexpr auto longest_drain = std::chrono::milliseconds(10000);
+constexpr std::size_t max_ports = 4;                   // the port numbers of a through name are one digit
+constexpr std::size_t max_file_size = 4U << 20U;       // bounds a reply that never ends
+constexpr std::array<int, 3> oldest_firmware{0, 2, 1}; // the first with the whole-file read
 
 constexpr std::string_view all_ports = "ports.standard";
 
@@ -95,32 +95,19 @@ std::string file_of(std::string_view id) {
 } // namespace
 
 Result<std::string> LibreCalDevice::line(Progress &progress) {
-  auto const deadline = std::chrono::steady_clock::now() + reply_timeout;
-  for(;;) {
-    if(auto const stop = progress.stop_requested(); stop == StopReason::close || stop == StopReason::cancel) {
-      stale = true;
-      return std::unexpected(Error{.code = Code::cancelled, .message = "librecal: the call was ended before the reply", .id = ""});
-    }
-    if(std::chrono::steady_clock::now() >= deadline) {
-      stale = true;
-      return std::unexpected(Error{.code = Code::timeout, .message = "librecal: no reply within 2 s", .id = ""});
-    }
-    auto got = stream->read_until(line_end, slice);
-    if(got.has_value()) {
-      got->resize(got->size() - line_end.size());
-      return std::move(*got);
-    }
-    if(got.error().status != transport::Status::timeout) {
-      return std::unexpected(to_device_error(got.error()));
-    }
+  auto got = read_reply(*stream, line_end, reply_timeout, progress);
+  if(!got.has_value()) {
+    stale = true;
+    got.error().message = "librecal: " + got.error().message;
+    return got;
   }
+  got->resize(got->size() - line_end.size());
+  return got;
 }
 
 Result<std::string> LibreCalDevice::ask(std::string_view command, Progress &progress) {
   if(stale) {
-    while(stream->read_until(line_end, drain_gap).has_value()) {
-    }
-    stream->discard_input();
+    drain(*stream, line_end, drain_gap, longest_drain, progress);
     stale = false;
   }
   if(auto const written = stream->write(std::string{command} + std::string{line_end}); !written.has_value()) {

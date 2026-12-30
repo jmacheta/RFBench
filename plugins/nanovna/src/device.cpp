@@ -19,9 +19,8 @@ using namespace rfbench::device;
 
 namespace {
 
-constexpr auto slice = milliseconds(50); // the longest wait without a stop check
 constexpr auto quiet_time = milliseconds(100);
-constexpr int most_drained = 100; // a device that never falls silent
+constexpr auto longest_drain = milliseconds(10000);
 constexpr auto partial_interval = milliseconds(100);
 constexpr auto forgotten_after = milliseconds(500); // a pause this long ends the sweep
 constexpr double same_value_part = 1e-6;            // a text shell prints and takes decimal numbers
@@ -41,33 +40,14 @@ Result<void> Line::send(std::string_view bytes) {
 }
 
 Result<std::string> Line::until(std::string_view delimiter, milliseconds timeout, Progress const &progress) {
-  auto const deadline = std::chrono::steady_clock::now() + timeout;
-  for(;;) {
-    if(progress.stop_requested() == StopReason::close) {
-      return failure(Code::cancelled, "the call was ended before the reply");
-    }
-    auto got = stream->read_until(delimiter, slice);
-    if(got.has_value()) {
-      return std::move(*got);
-    }
-    if(got.error().status != transport::Status::timeout) {
-      return std::unexpected(to_device_error(got.error()));
-    }
-    if(std::chrono::steady_clock::now() >= deadline) {
-      return failure(Code::timeout, "no reply within " + std::to_string(timeout.count()) + " ms");
-    }
+  auto reply = read_reply(*stream, delimiter, timeout, progress);
+  if(!reply.has_value()) {
+    reply.error().message = "nanovna: " + reply.error().message;
   }
+  return reply;
 }
 
-void Line::drain() {
-  for(int count = 0; count < most_drained; ++count) {
-    auto const before = stream->waiting().size();
-    if(!stream->read_until("\n", quiet_time).has_value() && stream->waiting().size() == before) {
-      break;
-    }
-  }
-  stream->discard_input();
-}
+void Line::drain(Progress const &progress) { device::drain(*stream, "\n", quiet_time, longest_drain, progress); }
 
 namespace {
 

@@ -235,7 +235,7 @@ Shell::~Shell() {
 }
 
 Result<Identity> Shell::open(Progress &progress) {
-  line.drain();
+  line.drain(progress);
   if(auto const synced = ask("", progress); !synced.has_value()) {
     return std::unexpected(synced.error());
   }
@@ -343,7 +343,7 @@ bool Shell::corrected() const {
 }
 Result<std::string> Shell::ask(std::string_view command, Progress const &progress, milliseconds timeout) {
   if(stale) {
-    line.drain();
+    line.drain(progress);
     stale = false;
   }
   if(auto const sent = line.send(std::string{command} + "\r"); !sent.has_value()) {

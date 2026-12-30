@@ -42,10 +42,10 @@ public:
   explicit Line(std::unique_ptr<transport::Stream> stream) : stream{std::move(stream)} {}
 
   [[nodiscard]] device::Result<void> send(std::string_view bytes);
-  /** Up to and including the delimiter; only a close ends the wait early, because the device answers anyway. */
+  /** Up to and including the delimiter. */
   [[nodiscard]] device::Result<std::string> until(std::string_view delimiter, milliseconds timeout, device::Progress const &progress);
   /** Drops what an earlier session left on its way. */
-  void drain();
+  void drain(device::Progress const &progress);
 
 private:
   std::unique_ptr<transport::Stream> stream;

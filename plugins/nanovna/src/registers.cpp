@@ -100,7 +100,7 @@ Result<Identity> Registers::open(Progress &progress) {
   if(auto const flushed = line.send(std::string(flush_size, '\0')); !flushed.has_value()) {
     return std::unexpected(flushed.error());
   }
-  line.drain();
+  line.drain(progress);
   std::string command;
   for(Register const wanted : {Register::hardware, Register::firmware_major, Register::firmware_minor}) {
     append(command, Opcode::read, wanted, 0, 0);
@@ -196,13 +196,13 @@ Result<std::string> Registers::ask(std::string const &command, std::size_t size,
   while(reply.size() <= size) {
     auto part = line.until(indicated, timeout, progress);
     if(!part.has_value()) {
-      line.drain();
+      line.drain(progress);
       return part;
     }
     reply += *part;
   }
   if(reply.size() != size + 1) {
-    line.drain();
+    line.drain(progress);
     return failure(Code::device_error, std::format("the device answered {} bytes, not {}", reply.size(), size + 1));
   }
   reply.pop_back();

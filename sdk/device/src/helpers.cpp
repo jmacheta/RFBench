@@ -150,6 +150,48 @@ Result<void> ended_by(StopReason stop) {
   return {};
 }
 
+namespace {
+
+bool ending(Progress const &progress) {
+  auto const stop = progress.stop_requested();
+  return stop == StopReason::close || stop == StopReason::cancel;
+}
+
+constexpr auto reply_slice = std::chrono::milliseconds(50); // the longest wait without a stop check
+
+} // namespace
+
+Result<std::string> read_reply(transport::Stream &stream, std::string_view delimiter, std::chrono::milliseconds timeout, Progress const &progress) {
+  auto const deadline = std::chrono::steady_clock::now() + timeout;
+  for(;;) {
+    if(ending(progress)) {
+      return std::unexpected(Error{.code = Code::cancelled, .message = "the call was ended before the reply", .id = ""});
+    }
+    auto got = stream.read_until(delimiter, reply_slice);
+    if(got.has_value()) {
+      return std::move(*got);
+    }
+    if(got.error().status != transport::Status::timeout) {
+      return std::unexpected(to_device_error(got.error()));
+    }
+    if(std::chrono::steady_clock::now() >= deadline) {
+      return std::unexpected(Error{.code = Code::timeout, .message = "no reply within " + std::to_string(timeout.count()) + " ms", .id = ""});
+    }
+  }
+}
+
+void drain(transport::Stream &stream, std::string_view delimiter, std::chrono::milliseconds quiet, std::chrono::milliseconds longest,
+           Progress const &progress) {
+  auto const deadline = std::chrono::steady_clock::now() + longest;
+  while(!ending(progress) && std::chrono::steady_clock::now() < deadline) {
+    auto const before = stream.waiting().size();
+    if(!stream.read_until(delimiter, quiet).has_value() && stream.waiting().size() == before) {
+      break;
+    }
+  }
+  stream.discard_input();
+}
+
 Value clamped(Value const &value, Parameter const &parameter) {
   auto const number = as_number(value);
   if(!number.has_value() || parameter.ranges.empty()) {

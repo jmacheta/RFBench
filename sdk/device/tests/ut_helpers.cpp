@@ -254,4 +254,42 @@ TEST(Helpers, ASpanBelowTheLeastIsWidenedAwayFromTheWrittenEdge) {
   EXPECT_EQ(edges(planned({{"sweep.span", 0}}, limits)), std::pair(250.0, 260.0));
 }
 
+// A device that never falls silent, or never answers.
+class EndlessStream final : public rfbench::transport::Stream {
+public:
+  explicit EndlessStream(bool speaks) : speaking{speaks} {}
+  rfbench::transport::Result<void> write(std::string_view /*data*/) override { return {}; }
+  rfbench::transport::Result<std::string> read_until(std::string_view /*delimiter*/, std::chrono::milliseconds /*timeout*/) override {
+    if(speaking) {
+      return std::string{"on\n"};
+    }
+    return std::unexpected(rfbench::transport::Error{.status = rfbench::transport::Status::timeout, .message = "nothing"});
+  }
+  void discard_input() override {}
+
+private:
+  bool speaking;
+};
+
+class Stopping final : public Progress {
+public:
+  void report(double /*fraction*/, std::string_view /*note*/) override {}
+  void busy_until(std::chrono::steady_clock::time_point /*expected_end*/, std::string_view /*note*/) override {}
+  void not_busy() override {}
+  [[nodiscard]] StopReason stop_requested() const override { return stop; }
+  StopReason stop = StopReason::none;
+};
+
+TEST(Helpers, DrainingAndWaitingForAReplyEnd) {
+  using std::chrono::milliseconds;
+  Stopping progress;
+  EndlessStream chatty{true};
+  drain(chatty, "\n", milliseconds(5), milliseconds(30), progress);
+  EndlessStream deaf{false};
+  EXPECT_EQ(read_reply(deaf, "\n", milliseconds(10), progress).error().code, Code::timeout);
+  EXPECT_EQ(read_reply(chatty, "\n", milliseconds(10), progress).value_or(""), "on\n");
+  progress.stop = StopReason::cancel;
+  EXPECT_EQ(read_reply(deaf, "\n", milliseconds(10000), progress).error().code, Code::cancelled);
+}
+
 } // namespace

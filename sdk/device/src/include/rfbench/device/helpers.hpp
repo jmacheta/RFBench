@@ -1,6 +1,7 @@
 #ifndef RFBENCH_DEVICE_HELPERS_HPP
 #define RFBENCH_DEVICE_HELPERS_HPP
 
+#include <chrono>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -103,6 +104,25 @@ namespace rfbench::device {
  * @return Code::cancelled on a close, else nothing
  */
 [[nodiscard]] Result<void> ended_by(StopReason stop);
+
+/**
+ * Waits for one reply in short reads, so that a close or cancel ends the wait.
+ *
+ * @param stream the stream
+ * @param delimiter what ends the reply
+ * @param timeout the longest wait
+ * @param progress asked for a stop before each read
+ *
+ * @return the reply with its delimiter; Code::cancelled, Code::timeout or the transport's error
+ */
+[[nodiscard]] Result<std::string> read_reply(transport::Stream &stream, std::string_view delimiter, std::chrono::milliseconds timeout,
+                                             Progress const &progress) RFBENCH_PRE(!delimiter.empty());
+
+/**
+ * Drops input until none comes for `quiet`, a close or cancel, or `longest` passes: a device may never fall silent.
+ */
+void drain(transport::Stream &stream, std::string_view delimiter, std::chrono::milliseconds quiet, std::chrono::milliseconds longest,
+           Progress const &progress) RFBENCH_PRE(!delimiter.empty());
 
 /**
  * A number moved to the nearest one the parameter's ranges hold, of the parameter's type.
