@@ -152,6 +152,12 @@ inline double from_dbm(double dbm, v::SpectrumVerticalUnits unit) {
   }
 }
 
+// An exact zero is -270 dBm, not the log of it.
+inline double dbm_of_watt(double watt) {
+  constexpr double floor_w = 1e-30;
+  return (10.0 * std::log10(std::max(watt, floor_w))) + 30.0;
+}
+
 // A linear value must be above 0.
 inline double to_dbm(double level, v::SpectrumVerticalUnits unit) {
   switch(unit) {
@@ -203,8 +209,8 @@ constexpr double stream_tick_hz = 112e6;
 // The library reports the RBW range only. The traces come in W whatever the bitmap's unit is.
 constexpr double window_change_hz = 1e-3; // below it a center or span is the held one
 constexpr double dpx_max_span_hz = 40e6;
-constexpr std::array<double, 6> dpx_widths = {201, 401, 801, 1001, 3001, 5001};
-constexpr std::array<double, 3> dpx_points_per_pixel = {1, 3, 5};
+constexpr std::array<std::int32_t, 6> dpx_widths = {201, 401, 801, 1001, 3001, 5001};
+constexpr std::array<std::int32_t, 3> dpx_points_per_pixel = {1, 3, 5};
 constexpr double dpx_min_level_dbm = -200.0;
 constexpr double dpx_max_level_dbm = 50.0;
 constexpr double dpx_min_level_range_db = 1.0;
@@ -228,9 +234,9 @@ constexpr std::array<Named, 3> sogram_trace_types = {{{.id = "average", .label =
 // Held here and sent before every run of the DPX: the library reports back the actual RBW only.
 struct DpxSettings {
   double span_hz = 10e6;
-  double rbw_hz = 100e3; // after a configuration: the library's actual RBW
-  double width = 801;    // the bitmap's columns
-  double points_per_pixel = 1;
+  double rbw_hz = 100e3;    // after a configuration: the library's actual RBW
+  std::int32_t width = 801; // the bitmap's columns
+  std::int32_t points_per_pixel = 1;
   double top_dbm = 0;
   double bottom_dbm = -100;
   double persistence_s = 1;
@@ -452,7 +458,8 @@ void add_choices(device::Parameter &parameter, std::span<Named const> table);
 // The entries of one step share its call: it is created at the first of them.
 void share_step(WriteState &state, Step::Op kind, std::size_t entry, double number = 0);
 
-struct Get; // one Get of the read-back list (read.cpp)
+struct Get;      // one Get of the read-back list (read.cpp)
+struct DpxImage; // what one DPX frame buffer holds (dpx.cpp)
 
 // Every method runs on the runner's one thread; the only other thread is the detached close of the destructor.
 class RsaDevice final : public device::Device {
@@ -522,6 +529,8 @@ private:
   int configure_dpx(DpxSettings settings, char const *&function);
   device::Result<void> start_dpx();
   device::Result<void> acquire_dpx(device::Sink &sink);
+  /** The buffer is given back before anything is reported. */
+  device::Result<DpxImage> copy_dpx_buffer(bool images);
   device::Result<void> take_dpx_frame(device::Sink &sink, device::Values const &provenance);
 
   // write_entries.cpp
@@ -563,6 +572,8 @@ private:
   device::Result<void> finish_pending(device::Progress &progress);
   device::Result<void> poll_status(device::Sink &sink);
   device::Result<void> read_events();
+  void take_status(std::uint32_t status);
+  void flag_frame(device::Frame &frame, std::uint32_t status) const;
   void report_acquisition_flags(device::Sink &sink);
   device::Result<device::Values> align(device::Progress &progress);
   device::Result<device::Values> store_reference();
