@@ -99,15 +99,15 @@ export class BadgeHold {
       this.#input = { state: warning.state, level: warning.level, max: warning.max };
       this.#inputUntil = now + badge_hold_ms;
     }
-    const limits = (header as { measure?: { limits?: LimitsReport | null } }).measure?.limits ?? null;
+    const limits = header.measure?.limits ?? null;
     if (limits !== null) {
       this.#limits = limits; // shown without a hold
     }
-    const ripple = (header as { measure?: { ripple?: RippleReport | null } }).measure?.ripple ?? null;
+    const ripple = header.measure?.ripple ?? null;
     if (ripple !== null) {
       this.#ripple = ripple;
     }
-    const measure = (header as { measure?: { time_gate?: { start: number; stop: number } | null } }).measure;
+    const { measure } = header;
     if (measure !== undefined) {
       // The server writes `time_gate` only while the gate is on.
       this.#gated = measure.time_gate ?? null;

@@ -23,7 +23,7 @@ function makeFrame(x: Axis, channels: DecodedChannel[], measure?: Partial<Measur
     overload: false,
   };
   if (measure !== undefined) {
-    (header as FrameHeader & { measure?: MeasureHeader }).measure = { traces: [], markers: [], ...measure };
+    header.measure = { traces: [], markers: [], ...measure };
   }
   return { header, channels };
 }

@@ -1,4 +1,5 @@
 import type { EventParams } from "./events";
+import type { MeasureHeader } from "./measure";
 import type { Method, ServerEvent } from "./protocol_keys";
 
 export type { Method, ServerEvent };
@@ -68,6 +69,7 @@ export interface FrameHeader {
   uncalibrated: boolean;
   overload: boolean;
   input_warning?: InputWarning | null;
+  measure?: MeasureHeader;
 }
 
 /** A complex channel holds re and im back to back. */

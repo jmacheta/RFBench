@@ -402,7 +402,7 @@ export const measure_result_keys: Record<ResultKey, string | null> = {
   "measurement.warnings": "lib/measurement.ts",
 };
 
-type HeaderKey = keyof FrameHeader | Below<"x", Axis> | Below<"y", Axis> | Below<"channels", ChannelSpec> | Below<"input_warning", InputWarning>;
+type HeaderKey = Exclude<keyof FrameHeader, "measure"> | Below<"x", Axis> | Below<"y", Axis> | Below<"channels", ChannelSpec> | Below<"input_warning", InputWarning>;
 
 export const frame_header_keys: Record<HeaderKey, string | null> = {
   channels: "TraceView.svelte",
