@@ -302,7 +302,8 @@ private:
   device::Result<void> send_setting_packet(Packet const &packet, WriteState &state, std::span<std::size_t const> indices);
   void conclude(WriteState &state);
   [[nodiscard]] bool validate_entries(WriteState &state);
-  [[nodiscard]] device::WriteReport report_of(WriteState &state);
+  device::Result<void> write_entries(WriteState &state);
+  void count_settings(WriteState const &state);
   [[nodiscard]] static std::optional<std::string> reject_reason(device::Id const &id, device::Value const &value, Mode target,
                                                                 device::Schema const &target_schema);
 

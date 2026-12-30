@@ -379,23 +379,56 @@ bool LibreVnaDevice::validate_entries(WriteState &state) {
   return shaping;
 }
 
-WriteReport LibreVnaDevice::report_of(WriteState &state) {
-  Values const &before = state.before;
-  Values const &provenance_before = state.provenance_before;
-  WriteReport report;
-  report.results = std::move(state.results);
-  report.changed = changed_since(before, snapshot());
-  auto const provenance_after = provenance_now();
-  bool const moved = provenance_after.size() != provenance_before.size() ||
-                     !std::ranges::equal(provenance_after, provenance_before, [](auto const &left, auto const &right) {
+Result<void> LibreVnaDevice::write_entries(WriteState &state) {
+  for(auto const &[id, value] : state.changes) {
+    state.results.push_back(WriteResult{.id = id, .outcome = Outcome::rejected, .value = value_of(id), .message = ""});
+  }
+  bool const shaping = validate_entries(state);
+  if(auto const done = apply_mode(state); !done.has_value()) {
+    return done;
+  }
+  if(shaping) {
+    // SetIdle when the device is not idle.
+    if(auto const dropped = drop_pending(); !dropped.has_value()) {
+      return dropped;
+    }
+    trace_hold.clear(); // as the GUI's ResetLiveTraces does
+    sparameter_hold.clear();
+    whole_axis.reset();
+  }
+  state.window = plan_window(state.changes, state.valid, HzRange{.low_hz = active().start_hz, .high_hz = active().stop_hz},
+                             HzRange{.low_hz = static_cast<double>(info.min_freq_hz), .high_hz = static_cast<double>(info.max_freq_hz)});
+  for(auto const &step : {&LibreVnaDevice::apply_sparameters, &LibreVnaDevice::apply_window}) {
+    if(auto const done = (this->*step)(state); !done.has_value()) {
+      return done;
+    }
+  }
+  if(auto const done = apply_entries(state); !done.has_value()) {
+    return done;
+  }
+  // Either write starts the acquisition limit's count over.
+  if(auto const index = state.find("continuous"); index.has_value()) {
+    continuous = std::get<bool>(state.changes.at(index.value()).second);
+    frames_delivered = 0;
+  }
+  if(auto const index = state.find("acquisition.limit"); index.has_value()) {
+    acquisition_limit = static_cast<std::int64_t>(
+        std::clamp(as_number(state.changes.at(index.value()).second).value_or(0.0), 0.0, static_cast<double>(max_acquisition_limit)));
+    frames_delivered = 0;
+  }
+  conclude(state);
+  return {};
+}
+
+void LibreVnaDevice::count_settings(WriteState const &state) {
+  auto const after = provenance_now();
+  bool const moved = after.size() != state.provenance_before.size() ||
+                     !std::ranges::equal(after, state.provenance_before, [](auto const &left, auto const &right) {
                        return left.first == right.first && same_value(left.second, right.second);
                      });
   if(state.shaping_sent || moved) {
     ++settings_sequence;
   }
-  report.settings_sequence = settings_sequence;
-  report.schema_changed = state.schema_changed;
-  return report;
 }
 
 Result<WriteReport> LibreVnaDevice::write(Values const &changes, Progress &progress) {
@@ -408,45 +441,17 @@ Result<WriteReport> LibreVnaDevice::write(Values const &changes, Progress &progr
                    .final = std::vector<bool>(changes.size(), false),
                    .window = {},
                    .segments = {}};
-  for(auto const &[id, value] : changes) {
-    state.results.push_back(WriteResult{.id = id, .outcome = Outcome::rejected, .value = value_of(id), .message = ""});
-  }
-  bool const shaping = validate_entries(state);
-  if(auto const done = apply_mode(state); !done.has_value()) {
+  auto const done = write_entries(state);
+  count_settings(state); // also after a failure: what was applied until then is in force
+  if(!done.has_value()) {
     return std::unexpected{done.error()};
   }
-  if(shaping) {
-    // SetIdle when the device is not idle.
-    if(auto const dropped = drop_pending(); !dropped.has_value()) {
-      return std::unexpected{dropped.error()};
-    }
-    trace_hold.clear(); // as the GUI's ResetLiveTraces does
-    sparameter_hold.clear();
-    whole_axis.reset();
-  }
-  state.window = plan_window(changes, state.valid, HzRange{.low_hz = active().start_hz, .high_hz = active().stop_hz},
-                             HzRange{.low_hz = static_cast<double>(info.min_freq_hz), .high_hz = static_cast<double>(info.max_freq_hz)});
-  for(auto const &step : {&LibreVnaDevice::apply_sparameters, &LibreVnaDevice::apply_window}) {
-    if(auto const done = (this->*step)(state); !done.has_value()) {
-      return std::unexpected{done.error()};
-    }
-  }
-  if(auto const done = apply_entries(state); !done.has_value()) {
-    return std::unexpected{done.error()};
-  }
-  // Either write starts the acquisition limit's count over.
-  if(auto const index = state.find("continuous"); index.has_value()) {
-    continuous = std::get<bool>(changes.at(index.value()).second);
-    frames_delivered = 0;
-  }
-  if(auto const index = state.find("acquisition.limit"); index.has_value()) {
-    acquisition_limit = static_cast<std::int64_t>(
-        std::clamp(as_number(changes.at(index.value()).second).value_or(0.0), 0.0, static_cast<double>(max_acquisition_limit)));
-    frames_delivered = 0;
-  }
-  conclude(state);
   schema_unannounced = false; // the report carries it
-  auto report = report_of(state);
+  WriteReport report;
+  report.results = std::move(state.results);
+  report.changed = changed_since(state.before, snapshot());
+  report.settings_sequence = settings_sequence;
+  report.schema_changed = state.schema_changed;
   if(std::ranges::contains(report.changed, Id{"sweeping"}, &Values::value_type::first)) {
     told_sweeping = sweeping;
   }

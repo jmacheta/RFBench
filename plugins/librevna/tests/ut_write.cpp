@@ -507,6 +507,22 @@ TEST(LibreVna, AReadOfAllFetchesTheStoredTablesOnce) {
   EXPECT_EQ(sent_of_type(session, PacketType::RequestSourceCal).size(), 2U) << "asked by name, it is fetched again";
 }
 
+TEST(LibreVna, AWriteThatFailsLateStillTakesANewSettingsSequence) {
+  Session session;
+  ASSERT_TRUE(session.open()) << session.error.message;
+  write_ok(session, {{"sweep.points", std::int64_t{11}}, {"if_bandwidth", 10e3}}, "a short sweep");
+  auto const frame = [&] {
+    session.sink.request_after_frames(session.sink.received_frames().size() + 1, StopReason::pause);
+    EXPECT_TRUE(session.device->acquire(session.sink).has_value());
+    return session.sink.received_frames().back().settings_sequence;
+  };
+  auto const before = frame();
+  session.fake->lose_acks = PacketType::Reference;
+  EXPECT_FALSE(session.write({{"sweep.start", 1e9}, {"clock.source", text("external")}}).has_value());
+  session.fake->lose_acks.reset();
+  EXPECT_GT(frame(), before) << "the window has moved";
+}
+
 TEST(LibreVna, APllCountsAsUnlockedOnlyOnceItWasRead) {
   Session session;
   ASSERT_TRUE(session.open()) << session.error.message;
