@@ -41,6 +41,17 @@ constexpr double seconds_from_us = 1e-6;      // the device's zero-span times ar
   return axis;
 }
 
+template <class T>
+[[nodiscard]] std::vector<T> means_of(std::span<T const> sums, std::span<std::uint32_t const> counts, T none)
+    RFBENCH_PRE(sums.size() == counts.size()) {
+  std::vector<T> means;
+  means.reserve(counts.size());
+  for(auto const &[sum, count] : std::views::zip(sums, counts)) {
+    means.push_back(count == 0 ? none : sum / static_cast<double>(count));
+  }
+  return means;
+}
+
 } // namespace
 
 std::vector<ExcitedPort> excited_ports(std::string_view sparameters) {
@@ -78,25 +89,14 @@ std::vector<std::complex<double>> sparameters_of(VnaDatapoint const &point, std:
 float to_dbm(float linear) { return static_cast<float>(20.0 * std::log10(static_cast<double>(linear))); }
 
 std::vector<double> mean_per_point(std::span<double const> sums, std::span<std::uint32_t const> const counts) {
-  std::vector<double> means;
-  means.reserve(counts.size());
-  for(std::size_t index = 0; index < counts.size(); ++index) {
-    means.push_back(counts[index] == 0 || index >= sums.size() ? std::numeric_limits<double>::quiet_NaN()
-                                                               : sums[index] / static_cast<double>(counts[index]));
-  }
-  return means;
+  return means_of(sums, counts, std::numeric_limits<double>::quiet_NaN());
 }
 
 std::vector<std::vector<std::complex<double>>> mean_complex(std::span<std::vector<std::complex<double>> const> sums,
                                                             std::span<std::uint32_t const> counts) {
   std::vector<std::vector<std::complex<double>>> means;
   for(std::vector<std::complex<double>> const &channel : sums) {
-    std::vector<std::complex<double>> averaged;
-    averaged.reserve(counts.size());
-    for(std::size_t index = 0; index < counts.size(); ++index) {
-      averaged.push_back(counts[index] == 0 || index >= channel.size() ? nan_value() : channel[index] / static_cast<double>(counts[index]));
-    }
-    means.push_back(std::move(averaged));
+    means.push_back(means_of(std::span{channel}, counts, nan_value()));
   }
   return means;
 }

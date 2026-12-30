@@ -139,8 +139,7 @@ struct Cycle {
   std::vector<double> level2_sums;                     // [point], the analyzer's port 2 levels, trace[2]
   std::vector<double> power_dbm;                       // [point], the excitation of a power sweep, dBm
   std::vector<std::uint32_t> counts;                   // [point], the passes each point arrived in
-  std::vector<double> frequencies;                     // [point], Hz
-  std::vector<double> times_us;                        // [point], the device's µs in zero span
+  std::vector<double> frequencies;                     // [point], Hz; in zero span the device's µs
   bool lost = false;                                   // a point number was missed or repeated within a pass
   std::uint16_t next_point = 0;                        // the point number the next packet should carry
 };
