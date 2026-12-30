@@ -271,15 +271,22 @@ void judge_segment(MeasurementResult &out, Art const &before, Row &row, Integrat
   Prepared const &prepared = *levels.prepared;
   bool partly = false;
   bool narrow = false;
+  bool hidden = false;
+  bool inside = false;
   for(Interval const &window : windows_of(segment, {.centre = anchor.centre, .width = anchor.width})) {
     partly = partly || window.from < prepared.x_min || window.to > prepared.x_max;
     narrow = narrow || window.width() < 2 * levels.half;
+    inside = inside || (window.to >= prepared.x_min && window.from <= prepared.x_max);
     // The bandwidth's window stays inside the segment and the span.
     double const first = std::max(window.from, prepared.x_min) + levels.half;
     double const last = std::min(window.to, prepared.x_max) - levels.half;
     std::optional<double> worst;
     for(std::size_t point = 0; point < prepared.x.size(); ++point) {
       double const at_x = prepared.x[point];
+      if(point < prepared.hidden) {
+        hidden = hidden || window.contains(at_x);
+        continue;
+      }
       if(at_x < first || at_x > last) {
         continue;
       }
@@ -297,11 +304,17 @@ void judge_segment(MeasurementResult &out, Art const &before, Row &row, Integrat
   }
   if(!row.margin.has_value()) {
     row.limit = limit_of(segment, segment.start, anchor.reference);
-    row.reason = narrow ? "narrower than its bandwidth" : "outside span";
-  } else if(partly) {
+    if(narrow) {
+      row.reason = "narrower than its bandwidth";
+    } else if(hidden) {
+      row.reason = "hidden by the line at 0 Hz";
+    } else {
+      row.reason = inside ? "no points" : "outside span";
+    }
+  } else if(partly || hidden) {
     // A part that was not seen can fail, so only a failure is a verdict there.
     row.partial = true;
-    row.reason = "partly outside span";
+    row.reason = partly ? "partly outside span" : "partly hidden by the line at 0 Hz";
   }
 }
 
@@ -329,24 +342,31 @@ struct Search {
   [[nodiscard]] bool anchored(Limit const &range) const { return range.from == "zero" || carrier.has_value(); }
   [[nodiscard]] double reference() const { return carrier.has_value() ? carrier->level : 0; }
 
-  /** The range with the lowest limit among those holding `at_x`; the number of ranges when none does. */
-  [[nodiscard]] std::size_t range_at(double at_x) const {
-    std::size_t out = ranges.size();
-    double lowest = std::numeric_limits<double>::infinity();
+  std::vector<std::size_t> owner = {}; // per point, see assign_owners
+
+  /** Per point the range with the lowest limit among those holding it; the number of ranges where none does. */
+  void assign_owners() {
+    std::vector<double> const &xs = input.prepared.x;
+    owner.assign(xs.size(), ranges.size());
+    std::vector<double> lowest(xs.size(), std::numeric_limits<double>::infinity());
     for(std::size_t index = 0; index < ranges.size(); ++index) {
       Limit const &range = ranges[index];
+      if(!anchored(range)) {
+        continue;
+      }
       for(Interval const &window : windows_of(range, {.centre = carrier_x, .width = width})) {
-        if(!anchored(range) || !window.contains(at_x)) {
-          continue;
-        }
-        double const limit = range.level_at(distance_of(range, at_x, carrier_x, width)) + (range.unit == "dBc" ? reference() : 0);
-        if(limit < lowest) {
-          out = index;
-          lowest = limit;
+        for(std::size_t point = 0; point < xs.size(); ++point) {
+          if(!window.contains(xs[point])) {
+            continue;
+          }
+          double const limit = range.level_at(distance_of(range, xs[point], carrier_x, width)) + (range.unit == "dBc" ? reference() : 0);
+          if(limit < lowest[point]) {
+            owner[point] = index;
+            lowest[point] = limit;
+          }
         }
       }
     }
-    return out;
   }
 
   [[nodiscard]] bool excludes(double at_x) const { return exclude > 0 && std::abs(at_x - carrier_x) <= exclude; }
@@ -375,19 +395,41 @@ struct Search {
     std::size_t outside = 0;
     std::size_t partly = 0;
     bool holed = false;
+    bool left = false; // something is left of it beside the excluded range
+    std::size_t points = 0;
+    std::size_t hidden = 0;
     auto const windows = windows_of(range, {.centre = carrier_x, .width = width});
     for(Interval const &window : windows) {
       outside += window.to < prepared.x_min || window.from > prepared.x_max ? 1U : 0U;
       partly += window.from < prepared.x_min || window.to > prepared.x_max ? 1U : 0U;
-      for(auto [index, at_x] : enumerate(prepared.x)) {
-        holed = holed || (std::isnan(prepared.power[static_cast<std::size_t>(index)]) && window.contains(at_x));
+      left = left || !searched(window).empty();
+      for(std::size_t point = 0; point < prepared.x.size(); ++point) {
+        if(window.contains(prepared.x[point])) {
+          holed = holed || std::isnan(prepared.power[point]);
+          if(!excludes(prepared.x[point])) {
+            ++points;
+            hidden += point < prepared.hidden ? 1U : 0U;
+          }
+        }
       }
     }
     if(outside == windows.size()) {
       return "outside span";
     }
+    if(!left) {
+      return "excluded around the carrier";
+    }
+    if(points == 0) {
+      return "no points";
+    }
+    if(hidden == points) {
+      return "hidden by the line at 0 Hz";
+    }
     if(partly > 0) {
       return "partly outside span";
+    }
+    if(hidden > 0) {
+      return "partly hidden by the line at 0 Hz";
     }
     return holed ? "has points without a value" : "";
   }
@@ -400,7 +442,7 @@ std::vector<double> levels_of(Search const &search, Limit const &range) {
   double const wanted = range.bandwidth.value_or(0);
   if(wanted > search.bandwidth) {
     Integrated const sums{prepared, {.integration = wanted, .noise = search.bandwidth}};
-    for(std::size_t point = 0; point < levels.size(); ++point) {
+    for(std::size_t point = prepared.hidden; point < levels.size(); ++point) {
       levels[point] = std::isnan(prepared.power[point]) ? -std::numeric_limits<double>::infinity() : sums.at(point);
     }
   }
@@ -424,10 +466,11 @@ void search_range(std::vector<Spur> &spurs, Search const &search, std::size_t in
   };
   std::vector<bool> taken(before.size());
   for(Peak const &peak : peaks_of(levels)) {
-    double const at_x = prepared.x[(peak.first + peak.last) / 2];
+    std::size_t const point = (peak.first + peak.last) / 2;
+    double const at_x = prepared.x[point];
     bool const held = take(before, taken, at_x, near);
     Spur const spur = spur_at(at_x, peak.level);
-    if(search.range_at(at_x) != index || !(peak.level > spur.limit - search.margin - (held ? hold_db : 0)) || search.excludes(at_x) ||
+    if(search.owner[point] != index || !(peak.level > spur.limit - search.margin - (held ? hold_db : 0)) || search.excludes(at_x) ||
        !stands_out(levels, peak, std::max(search.input.excursion - (held ? hold_db : 0), 0.0))) {
       continue;
     }
@@ -436,7 +479,7 @@ void search_range(std::vector<Spur> &spurs, Search const &search, std::size_t in
   std::optional<Spur> worst;
   for(std::size_t point = 0; point < levels.size(); ++point) {
     double const at_x = prepared.x[point];
-    if(search.range_at(at_x) != index || search.excludes(at_x) || levels[point] == -std::numeric_limits<double>::infinity()) {
+    if(search.owner[point] != index || search.excludes(at_x) || levels[point] == -std::numeric_limits<double>::infinity()) {
       continue;
     }
     if(Spur const spur = spur_at(at_x, levels[point]); !worst.has_value() || spur.margin < worst->margin) {
@@ -502,7 +545,9 @@ void report_range(MeasurementResult &out, Search const &search, std::size_t inde
   }
   if(!unseen.empty()) {
     std::string_view verb = unseen.starts_with("has") ? "" : " is";
-    if(unseen == "no carrier") {
+    if(unseen == "no points") {
+      verb = " has";
+    } else if(unseen == "no carrier") {
       verb = ":";
     }
     out.warnings.emplace_back(std::format("range {}{} {}", index + 1, verb, unseen));
@@ -711,6 +756,7 @@ void run_spurious(MeasurementResult &out, MeasurementSpec const &spec, Measureme
   } else {
     row_of(out, "carrier").reason = "no carrier";
   }
+  search.assign_owners();
   std::vector<Point> const before = placed_before(input.previous, "spur");
   std::vector<Spur> spurs;
   std::vector<std::vector<double>> levels;

@@ -479,6 +479,57 @@ TEST(Measure, TheLineAtZeroHertzIsNoSignal) {
   EXPECT_LT(above->markers.front().x, 7.0);
 }
 
+// A sweep from 0 Hz whose line covers x = 0 and 1.
+std::vector<float> with_line(std::size_t points) {
+  std::vector<float> levels(points, -100.0F);
+  levels[0] = 12.7F;
+  levels[1] = 12.8F;
+  return levels;
+}
+
+TEST(Measure, ARangeThatWasNotLookedAtHasNoVerdict) {
+  auto levels = with_line(51);
+  levels[20] = -30.0F;
+  Processor processor{measured_settings(spec_of("spurious", R"({"exclude":5,"ranges":[
+    {"start":0,"stop":1,"level":-40,"bandwidth":3},
+    {"start":17,"stop":23,"level":-40},
+    {"start":30.2,"stop":30.8,"level":-40},
+    {"start":1,"stop":5,"level":-40},
+    {"start":30,"stop":35,"level":-40},
+    {"start":30,"stop":35,"level":-20}]})"))};
+  auto const result = processor.process(measured(levels, 0, 50), schema(), 1);
+  ASSERT_TRUE(result.has_value() && result->measurement.has_value());
+  auto const &out = *result->measurement;
+  for(auto const &[id, why] : {std::pair{"range1", "hidden by the line at 0 Hz"}, std::pair{"range2", "excluded around the carrier"},
+                               std::pair{"range3", "no points"}, std::pair{"range4", "partly hidden by the line at 0 Hz"}}) {
+    EXPECT_FALSE(row(out, id).passed.has_value()) << id;
+    EXPECT_EQ(row(out, id).reason, why);
+  }
+  EXPECT_TRUE(row(out, "range4").partial);
+  // Held to the stricter limit of range 5.
+  EXPECT_EQ(row(out, "range5").passed, true);
+  EXPECT_EQ(row(out, "range6").passed, true);
+  EXPECT_EQ(row(out, "range6").reason, "no spur");
+  EXPECT_FALSE(out.passed.has_value());
+}
+
+TEST(Measure, AMaskSegmentInTheLineAtZeroHertzHasNoVerdict) {
+  Processor processor{measured_settings(spec_of("sem", R"({"start":10,"stop":30,"segments":[
+    {"from":"zero","start":0,"stop":1,"level":-40,"unit":"abs"},
+    {"from":"zero","start":1,"stop":10,"level":-40,"unit":"abs"}]})"))};
+  auto const result = processor.process(measured(with_line(51), 0, 50), schema(), 1);
+  ASSERT_TRUE(result.has_value() && result->measurement.has_value());
+  auto const &hidden = row(*result->measurement, "segment1");
+  EXPECT_FALSE(hidden.passed.has_value());
+  EXPECT_FALSE(hidden.margin.has_value());
+  EXPECT_EQ(hidden.reason, "hidden by the line at 0 Hz");
+  auto const &partly = row(*result->measurement, "segment2");
+  EXPECT_FALSE(partly.passed.has_value());
+  EXPECT_TRUE(partly.partial);
+  EXPECT_EQ(partly.reason, "partly hidden by the line at 0 Hz");
+  EXPECT_NEAR(partly.margin.value_or(0), 60.0, 1e-4);
+}
+
 TEST(Measure, AnUnevenNoiseFloorHoldsNoTones) {
   constexpr int points = 400;
   std::vector<float> levels;

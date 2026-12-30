@@ -854,7 +854,8 @@ bool prepare(MeasurementResult &out, Method const &method, MeasurementSpec const
     return false;
   }
   if(!zero_span) {
-    auto const line = static_cast<std::ptrdiff_t>(zero_line(prepared.x, prepared.level));
+    prepared.hidden = zero_line(prepared.x, prepared.level);
+    auto const line = static_cast<std::ptrdiff_t>(prepared.hidden);
     std::fill_n(prepared.level.begin(), line, -std::numeric_limits<double>::infinity());
     std::fill_n(prepared.power.begin(), line, 0.0);
   }

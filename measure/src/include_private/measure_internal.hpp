@@ -351,6 +351,7 @@ struct Prepared {
   double x_min = 0;
   double x_max = 0;
   double noise_bandwidth = 1; // RBW · ENBW ratio, the width the power of one point is in
+  std::size_t hidden = 0;     // the first points, the line at 0 Hz: unseen
 
   [[nodiscard]] bool consistent() const { return level.size() == x.size() && power.size() == x.size() && x_min <= x_max && noise_bandwidth > 0; }
 };
