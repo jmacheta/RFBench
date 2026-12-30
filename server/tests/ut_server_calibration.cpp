@@ -268,14 +268,19 @@ TEST_F(CalibrationTest, ARefreshTellsTheOtherWatchersNothingNewAboutTheCalibrati
   // Answered behind everything queued so far; frames keep coming, so there is no quiet to wait for.
   call("device.read", {{"device", vna}}, other);
   values(vna); // a refresh
+  // what it told `other` is queued before the answer to a request made now
   std::vector<std::string> told;
-  auto const end = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
-  while(std::chrono::steady_clock::now() < end) {
-    if(auto const message = next(other, std::chrono::milliseconds(50));
-       message && message->value("event", std::string{}) == "device.values" && (*message)["params"]["values"].contains("calibration.active")) {
-      told.push_back((*message)["params"]["values"]["calibration.active"].get<std::string>());
-    }
-  }
+  int const barrier = ++next_id;
+  manager->request(other, ManagerTest::request(barrier, "device.read", {{"device", vna}}));
+  auto const answered = wait(
+      [&](json const &message) {
+        if(message.value("event", std::string{}) == "device.values" && message["params"]["values"].contains("calibration.active")) {
+          told.push_back(message["params"]["values"]["calibration.active"].get<std::string>());
+        }
+        return message.value("id", 0) == barrier;
+      },
+      other);
+  ASSERT_TRUE(answered.has_value());
   EXPECT_TRUE(told.empty()) << told.front();
 }
 

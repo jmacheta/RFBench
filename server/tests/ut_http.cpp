@@ -163,7 +163,7 @@ TEST_F(Http, StoppingTheServerWithAClientConnectedReturns) {
 }
 
 // A pulled cable closes nothing: the server's pings find it out.
-TEST_F(Http, AClientThatAnswersNoPingLosesItsControl) {
+TEST_F(Http, AClientThatAnswersNoPingIsDisconnected) {
   server.reset();
   auto started = HttpServer::start(*manager, "127.0.0.1", 0, webui, std::chrono::milliseconds(50));
   ASSERT_TRUE(started.has_value()) << started.error().message;
@@ -176,10 +176,6 @@ TEST_F(Http, AClientThatAnswersNoPingLosesItsControl) {
     client->send(request(1, "hello", {{"protocol", 2}}));
     ASSERT_TRUE(client->wait_answer(1).has_value());
   }
-  silent.send(request(2, "device.open", {{"address", "sim:analyzer"}}));
-  auto const opened = silent.wait_answer(2);
-  ASSERT_TRUE(opened.has_value() && opened->contains("result"));
-  auto const device = (*opened)["result"]["device"];
   EXPECT_TRUE(silent.wait_closed(limit));
   EXPECT_FALSE(alive.wait_closed(std::chrono::milliseconds(700))); // twice what the silent one was given
 }

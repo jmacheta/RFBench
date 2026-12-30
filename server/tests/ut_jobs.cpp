@@ -133,7 +133,9 @@ protected:
       auto const name = answer["result"]["name"];
       call("record.stop", {{"device", params_device}});
       // the writer ends on its own time; one that got no samples leaves no file
-      while(call("recordings.delete", {{"name", name}}).value(json::json_pointer("/error/code"), "") == "busy") {
+      auto const end = std::chrono::steady_clock::now() + server_test::limit;
+      while(call("recordings.delete", {{"name", name}}).value(json::json_pointer("/error/code"), "") == "busy" &&
+            std::chrono::steady_clock::now() < end) {
       }
     }
     return true;

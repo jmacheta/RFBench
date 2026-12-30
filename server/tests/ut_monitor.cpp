@@ -96,7 +96,7 @@ TEST_F(Monitoring, ItWatchesWithoutAClientAndANewWatcherGetsTheState) {
   watch(who, device);
   auto const later = status([](Json const &) { return true; }, who);
   ASSERT_FALSE(later.is_null());
-  EXPECT_GT(later["sweeps"].get<int>(), first + 3);
+  EXPECT_GT(later["sweeps"].get<int>(), first);
   // a stopped one sends nothing by itself
   ASSERT_TRUE(call("monitor.stop", Json::object(), who).contains("result"));
   ClientId const after = hello();

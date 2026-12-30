@@ -55,19 +55,18 @@ TEST_F(EvTest, AnOpenTakesThePluginAndSerialAsItsId) {
 }
 
 TEST_F(EvTest, AWatcherSeesTheOutputOnWhenItsSwitchOnLostItsReply) {
-  ClientId const controller = hello();
+  ClientId const writer = hello();
   ClientId const watcher = hello();
-  std::string const device = open_device(controller, "evtest:lost");
+  std::string const device = open_device(writer, "evtest:lost");
   ASSERT_FALSE(device.empty());
   watch(watcher, device);
   auto const before = wait_values_of(*manager, watcher, "generator.output");
   ASSERT_TRUE(before.has_value());
   EXPECT_EQ((*before)["values"]["generator.output"], false);
 
-  manager->request(controller,
-                   request(++next_id, "device.write",
-                           {{"device", device}, {"changes", nlohmann::json::array({nlohmann::json::array({"generator.output", true})})}}));
-  auto const answer = wait_answer(*manager, controller, next_id);
+  manager->request(writer, request(++next_id, "device.write",
+                                   {{"device", device}, {"changes", nlohmann::json::array({nlohmann::json::array({"generator.output", true})})}}));
+  auto const answer = wait_answer(*manager, writer, next_id);
   ASSERT_TRUE(answer.has_value());
   EXPECT_EQ((*answer)["error"]["code"], "timeout") << answer->dump();
   // The open's own values may still come after the watch's.

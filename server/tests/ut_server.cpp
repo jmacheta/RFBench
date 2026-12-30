@@ -155,7 +155,6 @@ TEST_F(Server, OpeningAnOpenAddressReturnsItsId) {
   ASSERT_TRUE(listed.has_value());
   ASSERT_EQ((*listed)["result"]["devices"].size(), 1U);
   EXPECT_EQ((*listed)["result"]["devices"][0]["device"], first);
-  EXPECT_FALSE((*listed)["result"]["devices"][0].contains("controller"));
 }
 
 TEST_F(Server, DevicesListCarriesTheSerial) {
@@ -452,7 +451,9 @@ TEST_F(Server, ASlowClientGetsOnlyTheNewestFrameAndEveryTextMessage) {
                      request(10 + i, "device.write",
                              {{"device", device}, {"changes", nlohmann::json::array({nlohmann::json::array({"tone.frequency", 101000000.0 + i})})}}));
   }
-  std::this_thread::sleep_for(std::chrono::milliseconds(300));
+  ClientId const other = hello(); // its frames tell how far the sweeps are
+  watch(other, device);
+  ASSERT_TRUE(wait_frame_header(*manager, other, [](nlohmann::json const &head) { return head["sequence"] > 5; }).has_value());
   std::shared_ptr<std::string const> frame;
   std::set<int> answered;
   double last_frequency = 0;
@@ -667,19 +668,26 @@ TEST(ServerLogging, FrameStatisticsAreLoggedForAWatchedDevice) {
   manager.request(client, {{"id", 3}, {"method", "device.watch"}, {"params", {{"device", device}}}});
   ASSERT_TRUE(wait_answer(manager, client, 3).has_value());
 
-  std::this_thread::sleep_for(std::chrono::seconds(1));
+  auto const logged = [&log_file] {
+    std::ifstream const input{log_file};
+    std::ostringstream held;
+    held << input.rdbuf();
+    return held.str();
+  };
+  auto const end = std::chrono::steady_clock::now() + limit;
+  while(!logged().contains("acquire mean") && std::chrono::steady_clock::now() < end) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
 
   manager.request(client, {{"id", 4}, {"method", "device.close"}, {"params", {{"device", device}}}});
   EXPECT_TRUE(wait_answer(manager, client, 4).has_value());
   manager.disconnect(client);
 
-  std::ifstream const input{log_file};
-  std::ostringstream held;
-  held << input.rdbuf();
+  std::string const held = logged();
   std::filesystem::remove(log_file, ignored);
-  EXPECT_NE(held.str().find(device + " sim:analyzer?speed=1000: "), std::string::npos) << held.str();
-  EXPECT_NE(held.str().find("frames/s, interval mean"), std::string::npos) << held.str();
-  EXPECT_NE(held.str().find("acquire mean"), std::string::npos) << held.str();
+  EXPECT_NE(held.find(device + " sim:analyzer?speed=1000: "), std::string::npos) << held;
+  EXPECT_NE(held.find("frames/s, interval mean"), std::string::npos) << held;
+  EXPECT_NE(held.find("acquire mean"), std::string::npos) << held;
 }
 
 } // namespace

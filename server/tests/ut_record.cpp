@@ -13,6 +13,7 @@
 #include <mutex>
 #include <optional>
 #include <regex>
+#include <semaphore>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -251,30 +252,25 @@ TEST(Recorder, TheMetadataIsAlreadyValidWhileItRuns) {
 
 TEST(Recorder, AFullQueueLosesFramesAsAGapWithoutWaiting) {
   Recording run;
-  std::atomic<bool> stalled{false};
-  std::atomic<bool> disk_free{true};
+  std::binary_semaphore stalled{0};
+  std::binary_semaphore disk_free{0};
   std::atomic<int> calls{0};
   RecorderOptions options;
   options.queue_bytes = std::size_t{3} * 8000; // three blocks
   options.disk_reserve = 1;
   options.free_space = [&](std::filesystem::path const &) -> std::uint64_t {
     if(++calls == 2) { // the first is the start's: the writer's first check hangs, a disk that does not keep up
-      stalled = true;
-      while(!disk_free) {
-        std::this_thread::sleep_for(1ms);
-      }
+      stalled.release();
+      static_cast<void>(disk_free.try_acquire_for(limit));
     }
     return std::uint64_t{1} << 40U;
   };
-  disk_free = false;
   ASSERT_TRUE(run.start(options, 10).has_value());
-  while(!stalled) {
-    std::this_thread::sleep_for(1ms);
-  }
+  ASSERT_TRUE(stalled.try_acquire_for(limit));
   for(std::uint64_t index = 1; index <= 10; ++index) {
     run.recorder->push(block(index), iq_schema());
   }
-  disk_free = true;
+  disk_free.release();
   ASSERT_TRUE(run.wait([](RecordStatus const &status) { return status.bytes == std::uint64_t{3} * 8000; }).has_value());
   run.recorder->push(block(11), iq_schema());
   run.recorder->stop("stopped");

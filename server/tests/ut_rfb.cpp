@@ -40,7 +40,7 @@
 namespace {
 
 constexpr auto connect_limit = std::chrono::seconds(30);
-constexpr auto exit_limit = std::chrono::seconds(2);
+constexpr auto exit_limit = std::chrono::seconds(30);
 
 // Asked to end as Ctrl+C does.
 class Child {

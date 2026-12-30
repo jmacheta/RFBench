@@ -35,7 +35,7 @@ namespace {
 
 using namespace server_test;
 
-TEST_F(Server, TheControllerWritesAndGetsValuesBeforeTheResponse) {
+TEST_F(Server, AWritersNewValuesArriveBeforeItsResponse) {
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
@@ -65,17 +65,17 @@ TEST_F(Server, TheControllerWritesAndGetsValuesBeforeTheResponse) {
 }
 
 TEST_F(Server, AWatchersReadIsAnsweredFromTheCache) {
-  ClientId const controller = hello();
+  ClientId const writer = hello();
   ClientId const watcher = hello();
-  std::string const device = open_device(controller, "sim:analyzer?speed=1000");
+  std::string const device = open_device(writer, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
   watch(watcher, device);
   ASSERT_TRUE(wait_event(*manager, watcher, "device.schema").has_value());
 
   // The write moves the noise floor with the RBW.
-  manager->request(controller,
+  manager->request(writer,
                    request(6, "device.write", {{"device", device}, {"changes", nlohmann::json::array({nlohmann::json::array({"rbw", 100000.0})})}}));
-  auto const answer = wait_answer(*manager, controller, 6);
+  auto const answer = wait_answer(*manager, writer, 6);
   ASSERT_TRUE(answer.has_value());
   ASSERT_TRUE(answer->contains("result")) << answer->dump();
   ASSERT_TRUE((*answer)["result"]["changed"].contains("noise_floor")) << answer->dump();
@@ -89,8 +89,8 @@ TEST_F(Server, AWatchersReadIsAnsweredFromTheCache) {
   auto const from_cache = (*cached)["result"]["values"]["noise_floor"].get<double>();
   EXPECT_EQ(from_cache, reported);
 
-  manager->request(controller, request(8, "device.read", {{"device", device}, {"ids", nlohmann::json::array({"noise_floor"})}, {"refresh", true}}));
-  auto const fresh = wait_answer(*manager, controller, 8);
+  manager->request(writer, request(8, "device.read", {{"device", device}, {"ids", nlohmann::json::array({"noise_floor"})}, {"refresh", true}}));
+  auto const fresh = wait_answer(*manager, writer, 8);
   ASSERT_TRUE(fresh.has_value());
   ASSERT_TRUE(fresh->contains("result")) << fresh->dump();
   EXPECT_EQ((*fresh)["result"]["values"]["noise_floor"].get<double>(), reported);
@@ -149,19 +149,19 @@ TEST_F(Server, AWriteWhereEveryEntryIsRefusedAnswersWithTheCurrentSettingsSequen
 }
 
 TEST_F(Server, ARefreshUpdatesTheCacheAndOtherWatchers) {
-  ClientId const controller = hello();
+  ClientId const writer = hello();
   ClientId const watcher = hello();
-  std::string const device = open_device(controller, "sim:analyzer?speed=1000");
+  std::string const device = open_device(writer, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
   watch(watcher, device);
   ASSERT_TRUE(wait_event(*manager, watcher, "device.schema").has_value());
 
-  manager->request(controller,
+  manager->request(writer,
                    request(6, "device.write", {{"device", device}, {"changes", nlohmann::json::array({nlohmann::json::array({"rbw", 100000.0})})}}));
-  ASSERT_TRUE(wait_answer(*manager, controller, 6).has_value());
+  ASSERT_TRUE(wait_answer(*manager, writer, 6).has_value());
 
-  manager->request(controller, request(7, "device.read", {{"device", device}, {"ids", nlohmann::json::array({"noise_floor"})}, {"refresh", true}}));
-  auto const fresh = wait_answer(*manager, controller, 7);
+  manager->request(writer, request(7, "device.read", {{"device", device}, {"ids", nlohmann::json::array({"noise_floor"})}, {"refresh", true}}));
+  auto const fresh = wait_answer(*manager, writer, 7);
   ASSERT_TRUE(fresh.has_value());
   ASSERT_TRUE(fresh->contains("result")) << fresh->dump();
   auto const from_device = (*fresh)["result"]["values"]["noise_floor"].get<double>();

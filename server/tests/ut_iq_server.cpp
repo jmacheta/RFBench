@@ -174,7 +174,13 @@ TEST_F(IqServer, TheSpectrumOfTheSimsIqStreamReachesTheClientWithoutTheSamples) 
 
 TEST_F(IqServer, AWatchWithoutStreamChoicesComputesNoSpectrum) {
   watch(client, device);
-  EXPECT_EQ(wait_frame_header(*manager, client, [](auto const &) { return true; }, std::chrono::seconds(2)), std::nullopt);
+  // another client's spectrum proves that samples come; the first must have got no frame by then
+  ClientId const other = hello();
+  watch_spectrum(other);
+  ASSERT_NE(spectrum(other, [](nlohmann::json const &) { return true; }), nullptr);
+  while(auto const message = next_message(*manager, client, std::chrono::milliseconds(0))) {
+    EXPECT_EQ(message->frame, nullptr);
+  }
 }
 
 TEST_F(IqServer, ANoiseMarkerReadsTheSpectrumsRbwFromItsProvenance) {

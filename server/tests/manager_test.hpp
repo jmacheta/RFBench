@@ -56,7 +56,8 @@ inline std::optional<Message> next_message(DeviceManager &manager, ClientId cons
 
 inline std::vector<nlohmann::json> texts_until(DeviceManager &manager, ClientId const &client, int id) {
   std::vector<nlohmann::json> seen;
-  for(;;) {
+  auto const end = std::chrono::steady_clock::now() + limit; // frames that keep coming do not extend it
+  while(std::chrono::steady_clock::now() < end) {
     auto message = next_message(manager, client);
     if(!message) {
       break; // the queue went quiet
