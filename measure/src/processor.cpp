@@ -338,7 +338,8 @@ std::optional<TraceMath> parse_math(std::string_view text) {
   return TraceMath{.op = operation, .trace = trace - 1, .memory = static_cast<std::uint8_t>(memory)};
 }
 
-Processor::Processor(Settings settings) : current(std::move(settings)), history{.pinned = std::vector<std::optional<double>>(current.markers.size())} {}
+Processor::Processor(Settings settings)
+    : current(std::move(settings)), history{.pinned = std::vector<std::optional<double>>(current.markers.size())} {}
 
 void Processor::configure(Settings settings) {
   for(auto [index, spec] : enumerate(settings.traces)) {
@@ -610,8 +611,8 @@ void Processor::measure_frame(Result &result, device::Schema const &schema) {
   // The measurement reads the channels before the trace math.
   if(current.measurement.has_value()) {
     TraceMode const mode = result.traces.empty() ? TraceMode::clear_write : result.traces.front().mode;
-    result.measurement =
-        evaluate_measurement(*result.frame, schema, *current.measurement, mode, current.excursion, history.measured.has_value() ? &*history.measured : nullptr);
+    result.measurement = evaluate_measurement(*result.frame, schema, *current.measurement, mode, current.excursion,
+                                              history.measured.has_value() ? &*history.measured : nullptr);
     history.measured = result.measurement;
   }
 }

@@ -425,12 +425,8 @@ void search_range(std::vector<Spur> &spurs, Search const &search, std::size_t in
   double const near = std::max(2 * spacing_of(prepared), rbw);
   auto const spur_at = [&](double at_x, double level) {
     double const limit = limit_of(range, distance_of(range, at_x, search.carrier_x, search.width), search.reference());
-    return Spur{.x = at_x,
-                .level = level,
-                .limit = limit,
-                .margin = limit - level,
-                .range = index,
-                .harmonic = harmonic_of(at_x, search.carrier_x, rbw)};
+    return Spur{
+        .x = at_x, .level = level, .limit = limit, .margin = limit - level, .range = index, .harmonic = harmonic_of(at_x, search.carrier_x, rbw)};
   };
   std::vector<bool> taken(before.size());
   for(Peak const &peak : peaks_of(levels)) {

@@ -5702,8 +5702,7 @@ TEST(Measure, ASpuriousLineIsJudgedInTheBandwidthOfItsRange) {
   for(std::size_t at = 10; at <= 90; ++at) {
     points.emplace_back(at, -55.0F);
   }
-  auto const result =
-      measurement_of(mask_trace(points), spec_of("spurious", R"({"ranges":[{"start":30,"stop":70,"level":-50,"bandwidth":10}]})"));
+  auto const result = measurement_of(mask_trace(points), spec_of("spurious", R"({"ranges":[{"start":30,"stop":70,"level":-50,"bandwidth":10}]})"));
   EXPECT_NEAR(row(result, "range1").margin.value_or(0), -5.0, 1e-4);
   ASSERT_EQ(result.art.limits.size(), 1U);
   EXPECT_NEAR(result.art.limits[0].margin.value_or(0), -5.0, 1e-4);
@@ -5810,14 +5809,13 @@ TEST(Measure, CompressionReadsAPowerSweepFromHighToLow) {
 
 TEST(Measure, ABandwidthBelowTheRbwIsWarnedOf) {
   auto const input = mask_trace({{50, -20.0F}});
-  auto const mask =
-      measurement_of(input, spec_of("sem", R"({"start":45,"stop":55,"segments":[{"start":20,"stop":30,"level":0,"bandwidth":0.5}]})"));
+  auto const mask = measurement_of(input, spec_of("sem", R"({"start":45,"stop":55,"segments":[{"start":20,"stop":30,"level":0,"bandwidth":0.5}]})"));
   EXPECT_TRUE(std::ranges::contains(mask.warnings, std::string{"segment 1: its bandwidth is below the RBW, the levels are read in the RBW"}));
   auto const spurs = measurement_of(input, spec_of("spurious", R"({"ranges":[{"start":0,"stop":100,"level":0,"bandwidth":0.5}]})"));
   EXPECT_TRUE(std::ranges::contains(spurs.warnings, std::string{"range 1: its bandwidth is below the RBW, the levels are read in the RBW"}));
   auto reflection = std::make_shared<Frame>(*complex_frame({{0.5F, 0}, {0.5F, 0}}));
   reflection->channels.front().id = "s11";
-  auto const cable = rfbench::measure::evaluate_measurement(*reflection, schema(),
-                                                            spec_of("cable_loss", R"({"start":0,"stop":100})"), TraceMode::clear_write, 6);
+  auto const cable =
+      rfbench::measure::evaluate_measurement(*reflection, schema(), spec_of("cable_loss", R"({"start":0,"stop":100})"), TraceMode::clear_write, 6);
   EXPECT_TRUE(std::ranges::contains(cable.warnings, std::string{"the window is partly outside the span"}));
 }

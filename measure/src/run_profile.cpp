@@ -35,7 +35,7 @@ constexpr std::size_t max_sweeps = 1000;
 
 /** The field as a number of `least` or more; nullopt when absent or null. */
 std::expected<std::optional<double>, std::string> number_in(Json const &object, char const *key, std::string const &name,
-                                                           std::optional<double> least = {}) {
+                                                            std::optional<double> least = {}) {
   auto const found = object.find(key);
   if(found == object.end() || found->is_null()) {
     return std::optional<double>{};
