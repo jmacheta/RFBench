@@ -2,7 +2,6 @@
 
 #include <array>
 #include <cctype>
-#include <cmath>
 #include <cstddef>
 #include <set>
 #include <string>
@@ -48,29 +47,6 @@ constexpr double nan_max_if_bandwidth_hz = 3e6;
 // Whole dB steps.
 constexpr double nan_min_level_dbm = -40;
 constexpr double nan_max_level_dbm = 0;
-
-// 0 dBm is 223.6 mV at 50 Ω.
-constexpr double dbuv_offset_db = 106.99;
-constexpr double dbmv_offset_db = 46.99;
-constexpr double volt_offset_db = 13.01;
-constexpr double watt_offset_db = 30.0;
-
-// At 50 Ω and monotonic, so the ref_level range's limits map to limits. DBM and the field units stay dBm.
-double from_dbm(double dbm, std::string_view scpi) {
-  if(scpi == "DBUV") {
-    return dbm + dbuv_offset_db;
-  }
-  if(scpi == "DBMV") {
-    return dbm + dbmv_offset_db;
-  }
-  if(scpi == "V") {
-    return std::pow(10.0, (dbm - volt_offset_db) / 20.0);
-  }
-  if(scpi == "W") {
-    return std::pow(10.0, (dbm - watt_offset_db) / 10.0);
-  }
-  return dbm;
-}
 
 Parameter real_parameter(std::string_view id, std::string_view label, std::string unit, std::string tag, bool shapes) {
   return param(id, label, Type::real, std::move(unit), std::move(tag), shapes);
@@ -241,8 +217,10 @@ Schema FshDevice::analyzer_schema() const {
   auto level = real_parameter("ref_level", "Reference level", std::string{unit_label(settings.unit)}, "spectrum.ref_level", true);
   if(settings.unit != "DUVM" && settings.unit != "V_M" && settings.unit != "W_M2" && settings.unit != "DUAM") {
     // The field units have no range: their conversion to dBm depends on the factor the device holds.
-    level.ranges = {
-        Range{.min = from_dbm(ref_level_range_min_dbm, settings.unit), .max = from_dbm(ref_level_range_max_dbm, settings.unit), .step = 0}};
+    // DBM and the field units stay dBm; the conversion is monotonic, so limits map to limits.
+    level.ranges = {Range{.min = from_dbm(ref_level_range_min_dbm, unit_label(settings.unit)),
+                          .max = from_dbm(ref_level_range_max_dbm, unit_label(settings.unit)),
+                          .step = 0}};
   }
   out.push_back(std::move(level));
   auto display_range = real_parameter("display.range", "Display range", "dB", "spectrum.display_range", false);

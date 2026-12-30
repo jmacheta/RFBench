@@ -89,9 +89,10 @@ Found found_entry(std::map<std::string, std::string> const &info, std::string co
 } // namespace
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the wire format and the driver are strings the one caller names in order
-SoapyDevice::SoapyDevice(std::unique_ptr<Soapy> sdr, std::string const &format, std::string driver_name, device::Clock const *host_clock)
-    : sdr(std::move(sdr)), stream_format(format), cs16(format == "CS16"), driver(std::move(driver_name)), profile(profile_of(driver)),
-      clock(host_clock) {}
+SoapyDevice::SoapyDevice(std::unique_ptr<Soapy> sdr, std::string const &format, std::string driver_name, device::Host &device_host,
+                         device::Clock const &host_clock)
+    : sdr(std::move(sdr)), host(device_host), stream_format(format), cs16(format == "CS16"), driver(std::move(driver_name)),
+      profile(profile_of(driver)), clock(host_clock) {}
 
 SoapyDevice::~SoapyDevice() {
   // No blocking wait. The generator's destructor, run before sdr's, switches the output off.
@@ -161,18 +162,17 @@ Result<void> SoapyDevice::initialize(Progress &progress) {
   center_hz = frequency + open_guard + (default_span_hz / 2);
   span_hz = default_span_hz;
   rbw_target_hz = default_rbw_hz;
-  Derivation derived = derive_window(center_hz, span_hz, rbw_target_hz);
-  if(derived.ok) {
-    derived = derive_window(center_hz + frequency - derived.lo, span_hz, rbw_target_hz);
+  auto derived = derive_window(center_hz, span_hz, rbw_target_hz);
+  if(derived.has_value()) {
+    derived = derive_window(center_hz + frequency - derived->lo, span_hz, rbw_target_hz);
   }
-  if(!derived.ok) {
-    return std::unexpected{Error{.code = Code::device_error, .message = "soapy: " + derived.rejection, .id = ""}};
+  if(!derived.has_value()) {
+    return std::unexpected{Error{.code = Code::device_error, .message = "soapy: " + derived.error(), .id = ""}};
   }
-  center_hz = derived.center;
-  span_hz = derived.span;
-  fft_size = derived.fft_size;
-  stepped = derived.stepped;
-  read_block = static_cast<std::size_t>(fft_size);
+  center_hz = derived->center;
+  span_hz = derived->span;
+  fft_size = derived->fft_size;
+  stepped = derived->stepped;
   prepare_trace();
 
   if(progress.stop_requested() != StopReason::none) {
@@ -192,10 +192,10 @@ void SoapyDevice::read_settings() {
   bandwidth = sdr->get_bandwidth(soapysdr_rx, channel_index);
   if(profile.cached && !held_settings_sent) {
     // The module's start values are not the device's, and some are none it could have: the first run sends these.
-    if(Derivation const derived = derive_window(center_hz, span_hz, rbw_target_hz); derived.ok) {
-      frequency = derived.lo;
-      sample_rate = derived.rate;
-      bandwidth = bandwidth_range.empty() ? 0 : derived.bandwidth;
+    if(auto const derived = derive_window(center_hz, span_hz, rbw_target_hz); derived.has_value()) {
+      frequency = derived->lo;
+      sample_rate = derived->rate;
+      bandwidth = bandwidth_range.empty() ? 0 : derived->bandwidth;
     }
   }
   for(auto const &[entry_index, receiver_channel] : enumerate(stream_channels())) {
@@ -308,7 +308,7 @@ void SoapyDevice::refresh_sensors() {
 
 // At most once per second of host clock.
 void SoapyDevice::poll_sensors(device::Sink &sink) {
-  auto const now = clock != nullptr ? clock->now() : std::chrono::steady_clock::now();
+  auto const now = clock.now();
   auto const interval = std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(sensor_poll_interval_s));
   // The minimum marks "never polled"; subtracting it would overflow.
   if(last_sensor_poll != std::chrono::steady_clock::time_point::min() && now - last_sensor_poll < interval) {
@@ -418,19 +418,17 @@ Result<void> SoapyDevice::switch_stream(std::size_t new_channel, bool both_chann
 }
 
 Result<void> SoapyDevice::derive_again() {
-  Derivation const derived = derive_window(center_hz, span_hz, rbw_target_hz);
-  if(!derived.ok) {
-    return std::unexpected{Error{.code = Code::device_error, .message = "soapy: " + derived.rejection, .id = ""}};
+  auto const derived = derive_window(center_hz, span_hz, rbw_target_hz);
+  if(!derived.has_value()) {
+    return std::unexpected{Error{.code = Code::device_error, .message = "soapy: " + derived.error(), .id = ""}};
   }
-  std::string error_message;
-  if(!apply_derivation(derived, error_message)) {
-    return std::unexpected{Error{.code = Code::device_error, .message = "soapy: " + error_message, .id = ""}};
+  if(auto const applied = apply_derivation(*derived); !applied.has_value()) {
+    return std::unexpected{Error{.code = Code::device_error, .message = "soapy: " + applied.error().message, .id = ""}};
   }
-  center_hz = derived.center;
-  span_hz = derived.span;
-  fft_size = derived.fft_size;
-  stepped = derived.stepped;
-  read_block = static_cast<std::size_t>(fft_size);
+  center_hz = derived->center;
+  span_hz = derived->span;
+  fft_size = derived->fft_size;
+  stepped = derived->stepped;
   prepare_trace();
   return {};
 }
@@ -481,8 +479,7 @@ Result<std::unique_ptr<Device>> open_soapy(std::unique_ptr<Soapy> sdr, Host &hos
     auto const written = sdr->iio_device_attr_write("ad9361-phy", "ensm_mode", "fdd");
     host.log(Level::warning, "soapy: the AD9361 stood in " + *mode + (written.has_value() ? ", set to fdd" : ", and setting fdd failed"));
   }
-  auto device = std::make_unique<SoapyDevice>(std::move(sdr), stream_format, driver, &clock);
-  device->host = &host;
+  auto device = std::make_unique<SoapyDevice>(std::move(sdr), stream_format, driver, host, clock);
   progress.busy_until(clock.now() + std::chrono::seconds(10), "opening the SDR");
   auto const initialized = device->initialize(progress);
   progress.not_busy();

@@ -7,6 +7,8 @@
 #include <string>
 #include <vector>
 
+#include "rfbench/transport/contract.hpp"
+
 namespace rfbench::plugins::soapy {
 
 // Samples of the AD9361's converters over libiio, for the channel the SoapyPlutoSDR module does not know. It must end before
@@ -22,7 +24,7 @@ public:
   IioStream &operator=(IioStream &&) = delete;
 
   /** Starts anew with buffers of this many samples; false when the device refuses. */
-  [[nodiscard]] bool start(std::size_t samples);
+  [[nodiscard]] bool start(std::size_t samples) RFBENCH_PRE(samples > 0);
   void stop();
   [[nodiscard]] bool running() const;
 
@@ -31,9 +33,9 @@ public:
    *
    * @return the samples moved, or the negative errno of libiio
    */
-  [[nodiscard]] long read(void *const *channels, std::size_t samples, bool cs16);
+  [[nodiscard]] long read(void *const *channels, std::size_t samples, bool cs16) RFBENCH_PRE(channels != nullptr);
   /** CF32 with full scale 1.0. */
-  [[nodiscard]] long write(void const *const *channels, std::size_t samples);
+  [[nodiscard]] long write(void const *const *channels, std::size_t samples) RFBENCH_PRE(channels != nullptr);
 
 private:
   std::unique_ptr<Impl> impl;
@@ -61,9 +63,9 @@ public:
   // `receivers` and transmitters count from 0. Nothing when the device lacks a channel.
   [[nodiscard]] std::unique_ptr<IioStream> stream(bool output, std::vector<std::size_t> const &numbers) const;
 
-  bool device_attr_write(std::string const &device_name, std::string const &attr, std::string const &value) const;
-  bool channel_attr_write(std::string const &device_name, std::string const &channel, std::string const &attr, std::string const &value,
-                          bool output = false) const;
+  [[nodiscard]] bool device_attr_write(std::string const &device_name, std::string const &attr, std::string const &value) const;
+  [[nodiscard]] bool channel_attr_write(std::string const &device_name, std::string const &channel, std::string const &attr, std::string const &value,
+                                        bool output = false) const;
 
 private:
   IioAccess() = default;

@@ -43,6 +43,8 @@ extern "C" int LLVMFuzzerTestOneInput(std::uint8_t const *data, std::size_t size
       std::ignore = parse_device_status(payload);
       std::ignore = parse_vna_datapoint(payload);
       std::ignore = parse_spectrum_analyzer_result(payload);
+      std::ignore = parse_cal_point(payload);
+      std::ignore = parse_frequency_correction(payload);
       check_round_trip(*packet);
     }
   }

@@ -44,7 +44,7 @@ TEST(LibreVna, ASParametersComeOutOfTheReceiverValuesAsTheGuiComputesThem) {
       datapoint_payload(450000000, -3000, 3, {{0.5F, 0.1F}, {0.25F, -0.2F}, {2.0F, 0.0F}}, {descr_of(0, 0x01), descr_of(0, 0x02), descr_of(0, 0x13)});
   auto const forward_point = parse_vna_datapoint(forward);
   ASSERT_TRUE(forward_point.has_value());
-  auto const forward_values = sparameters_of(forward_point.value(), excited_ports("forward"));
+  auto const forward_values = sparameters_of(forward_point.value(), excited_ports(SParameterSet::forward));
   ASSERT_EQ(forward_values.size(), 2U);
   EXPECT_DOUBLE_EQ(forward_values.at(0).real(), 0.25);                       // 0.5 / 2
   EXPECT_DOUBLE_EQ(forward_values.at(0).imag(), static_cast<double>(0.05F)); // 0.1 / 2, the receiver values are float
@@ -57,7 +57,7 @@ TEST(LibreVna, ASParametersComeOutOfTheReceiverValuesAsTheGuiComputesThem) {
                         {descr_of(0, 0x01), descr_of(0, 0x02), descr_of(0, 0x13), descr_of(1, 0x01), descr_of(1, 0x02), descr_of(1, 0x13)});
   auto const full_point = parse_vna_datapoint(full);
   ASSERT_TRUE(full_point.has_value());
-  auto const full_values = sparameters_of(full_point.value(), excited_ports("full"));
+  auto const full_values = sparameters_of(full_point.value(), excited_ports(SParameterSet::full));
   ASSERT_EQ(full_values.size(), 4U);
   EXPECT_DOUBLE_EQ(full_values.at(0).real(), 0.25);    // S11: stage 0
   EXPECT_DOUBLE_EQ(full_values.at(1).real(), 0.125);   // S21: stage 0
@@ -69,7 +69,7 @@ TEST(LibreVna, ASParametersComeOutOfTheReceiverValuesAsTheGuiComputesThem) {
       datapoint_payload(450000000, -3000, 3, {{0.5F, 0.0F}, {0.25F, 0.0F}, {2.0F, 0.0F}}, {descr_of(0, 0x01), descr_of(0, 0x02), descr_of(0, 0x12)});
   auto const reverse_point = parse_vna_datapoint(reverse);
   ASSERT_TRUE(reverse_point.has_value());
-  auto const reverse_values = sparameters_of(reverse_point.value(), excited_ports("reverse"));
+  auto const reverse_values = sparameters_of(reverse_point.value(), excited_ports(SParameterSet::reverse));
   ASSERT_EQ(reverse_values.size(), 2U);
   EXPECT_DOUBLE_EQ(reverse_values.at(0).real(), 0.25);  // S12
   EXPECT_DOUBLE_EQ(reverse_values.at(1).real(), 0.125); // S22
@@ -77,7 +77,7 @@ TEST(LibreVna, ASParametersComeOutOfTheReceiverValuesAsTheGuiComputesThem) {
   auto const bare = datapoint_payload(450000000, -3000, 3, {{0.5F, 0.0F}}, {descr_of(0, 0x01)});
   auto const bare_point = parse_vna_datapoint(bare);
   ASSERT_TRUE(bare_point.has_value());
-  auto const bare_values = sparameters_of(bare_point.value(), excited_ports("forward"));
+  auto const bare_values = sparameters_of(bare_point.value(), excited_ports(SParameterSet::forward));
   ASSERT_EQ(bare_values.size(), 2U);
   EXPECT_TRUE(std::isnan(bare_values.at(0).real()));
   EXPECT_TRUE(std::isnan(bare_values.at(1).real()));
@@ -124,37 +124,37 @@ TEST(LibreVna, ATraceModeHoldsMaxAndMinAcrossCyclesAndClearsOnWrite) {
   // GUI trace.cpp:104
   std::vector<float> held;
   std::vector<double> const first{0.5, 0.25};
-  apply_trace_hold("clear_write", first, held);
+  apply_trace_hold(TraceMode::clear_write, first, held);
   ASSERT_EQ(held.size(), 2U);
   EXPECT_FLOAT_EQ(held.at(0), 0.5F);
 
   std::vector<double> const louder{0.8, 0.1};
-  apply_trace_hold("max_hold", louder, held);
+  apply_trace_hold(TraceMode::max_hold, louder, held);
   EXPECT_FLOAT_EQ(held.at(0), 0.8F);
   EXPECT_FLOAT_EQ(held.at(1), 0.25F);
 
   std::vector<double> const quieter{0.1, 0.9};
-  apply_trace_hold("max_hold", quieter, held);
+  apply_trace_hold(TraceMode::max_hold, quieter, held);
   EXPECT_FLOAT_EQ(held.at(0), 0.8F);
   EXPECT_FLOAT_EQ(held.at(1), 0.9F);
 
   std::vector<float> minimum;
-  apply_trace_hold("min_hold", louder, minimum);
+  apply_trace_hold(TraceMode::min_hold, louder, minimum);
   EXPECT_FLOAT_EQ(minimum.at(0), 0.8F);
-  apply_trace_hold("min_hold", quieter, minimum);
+  apply_trace_hold(TraceMode::min_hold, quieter, minimum);
   EXPECT_FLOAT_EQ(minimum.at(0), 0.1F);
   EXPECT_FLOAT_EQ(minimum.at(1), 0.1F);
 
   minimum.clear();
-  apply_trace_hold("clear_write", louder, minimum);
+  apply_trace_hold(TraceMode::clear_write, louder, minimum);
   EXPECT_FLOAT_EQ(minimum.at(0), 0.8F);
-  apply_trace_hold("clear_write", quieter, minimum);
+  apply_trace_hold(TraceMode::clear_write, quieter, minimum);
   EXPECT_FLOAT_EQ(minimum.at(0), 0.1F);
 
   // A point no pass carried keeps what the hold has.
   std::vector<float> kept{0.5F, 0.25F};
   std::vector<double> const gap{std::numeric_limits<double>::quiet_NaN(), 0.9};
-  apply_trace_hold("max_hold", gap, kept);
+  apply_trace_hold(TraceMode::max_hold, gap, kept);
   EXPECT_FLOAT_EQ(kept.at(0), 0.5F);
   EXPECT_FLOAT_EQ(kept.at(1), 0.9F);
 }
@@ -169,12 +169,12 @@ TEST(LibreVna, APointNoSweepCarriedLeavesTheAverageAsItIs) {
 
 TEST(LibreVna, ASParameterTraceModeHoldsByMagnitude) {
   std::vector<std::complex<float>> held;
-  apply_trace_hold("max_hold", std::vector<std::complex<double>>{{0.0, 0.5}, {0.5, 0.0}}, held);
-  apply_trace_hold("max_hold", std::vector<std::complex<double>>{{-0.8, 0.0}, {0.0, 0.1}}, held);
+  apply_trace_hold(TraceMode::max_hold, std::vector<std::complex<double>>{{0.0, 0.5}, {0.5, 0.0}}, held);
+  apply_trace_hold(TraceMode::max_hold, std::vector<std::complex<double>>{{-0.8, 0.0}, {0.0, 0.1}}, held);
   EXPECT_EQ(held, (std::vector<std::complex<float>>{{-0.8F, 0.0F}, {0.5F, 0.0F}}));
-  apply_trace_hold("min_hold", std::vector<std::complex<double>>{{0.0, -0.2}, {0.9, 0.0}}, held);
+  apply_trace_hold(TraceMode::min_hold, std::vector<std::complex<double>>{{0.0, -0.2}, {0.9, 0.0}}, held);
   EXPECT_EQ(held, (std::vector<std::complex<float>>{{0.0F, -0.2F}, {0.5F, 0.0F}}));
-  apply_trace_hold("clear_write", std::vector<std::complex<double>>{{0.1, 0.0}, {0.1, 0.0}}, held);
+  apply_trace_hold(TraceMode::clear_write, std::vector<std::complex<double>>{{0.1, 0.0}, {0.1, 0.0}}, held);
   EXPECT_EQ(held, (std::vector<std::complex<float>>{{0.1F, 0.0F}, {0.1F, 0.0F}}));
 }
 

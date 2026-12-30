@@ -66,11 +66,6 @@ std::optional<Mode> mode_from_id(std::string_view id) {
   return std::nullopt;
 }
 
-Option const *option_by_id(std::span<Option const> options, std::string_view id) {
-  auto const found = std::ranges::find(options, id, &Option::id);
-  return found == options.end() ? nullptr : &*found;
-}
-
 std::vector<std::string> channels_of(Mode mode, ModeSettings const &held) {
   if(mode == Mode::vna) {
     return sparameter_channels(held.sparameters);

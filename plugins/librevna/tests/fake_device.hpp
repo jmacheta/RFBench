@@ -42,6 +42,26 @@ template <class T> T at(std::span<std::uint8_t const> payload, std::size_t offse
 
 class FakeDevice {
 public:
+  // The packets the plugin sends.
+  static bool is_listed(PacketType type) {
+    switch(type) {
+    case PacketType::RequestDeviceInfo:
+    case PacketType::RequestDeviceStatus:
+    case PacketType::RequestSourceCal:
+    case PacketType::RequestReceiverCal:
+    case PacketType::RequestFrequencyCorrection:
+    case PacketType::SetIdle:
+    case PacketType::SweepSettings:
+    case PacketType::SpectrumAnalyzerSettings:
+    case PacketType::Generator:
+    case PacketType::Reference:
+    case PacketType::InitiateSweep:
+      return true;
+    default:
+      return false;
+    }
+  }
+
   // The bench unit's.
   std::uint16_t protocol_version = 14;
   std::optional<std::size_t> info_bytes; // the DeviceInfo of an older firmware is shorter
@@ -397,25 +417,6 @@ private:
   std::uint16_t gen_next = 0;
   std::int64_t gen_pass = 0;
   std::int64_t points_until_status = -1;
-
-  static bool is_listed(PacketType type) {
-    switch(type) {
-    case PacketType::RequestDeviceInfo:
-    case PacketType::RequestDeviceStatus:
-    case PacketType::RequestSourceCal:
-    case PacketType::RequestReceiverCal:
-    case PacketType::RequestFrequencyCorrection:
-    case PacketType::SetIdle:
-    case PacketType::SweepSettings:
-    case PacketType::SpectrumAnalyzerSettings:
-    case PacketType::Generator:
-    case PacketType::Reference:
-    case PacketType::InitiateSweep:
-      return true;
-    default:
-      return false;
-    }
-  }
 
   void queue(Packet packet) { responses.push_back(std::move(packet)); }
 
