@@ -519,7 +519,7 @@ void run_harmonics(MeasurementResult &out, MeasurementSpec const &spec, Measurem
       out.warnings.emplace_back("the fundamental is outside span");
       return;
     }
-    auto const found = search_at(prepared, fundamental, window);
+    auto const found = search_at(prepared, fundamental, std::max(window, spacing_of(prepared) / 2));
     if(!found.has_value()) {
       out.warnings.emplace_back("the trace has no value at the fundamental");
       return;
@@ -554,7 +554,8 @@ void run_harmonics(MeasurementResult &out, MeasurementSpec const &spec, Measurem
       row.reason = "outside span";
       continue;
     }
-    auto const found = search_at(prepared, expected, window);
+    // The fundamental is known to half a spacing, its harmonic to n times that.
+    auto const found = search_at(prepared, expected, std::max(window, static_cast<double>(n) * spacing_of(prepared) / 2));
     if(!found.has_value()) {
       row.reason = "no value";
       continue;
@@ -619,7 +620,8 @@ void run_toi_side(MeasurementResult &out, Intermod const &intermod, Side const &
     refuse("outside span");
     return;
   }
-  auto const found = search_at(prepared, expected, intermod.window);
+  // 2f1 − f2 is known to one and a half spacings.
+  auto const found = search_at(prepared, expected, std::max(intermod.window, 1.5 * spacing_of(prepared)));
   if(!found.has_value()) {
     refuse("no value");
     return;

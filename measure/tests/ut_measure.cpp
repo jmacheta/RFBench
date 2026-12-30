@@ -5656,3 +5656,16 @@ TEST(Measure, AToiDoesNotTakeARippleOnAToneForTheOtherTone) {
   EXPECT_NEAR(row(result, "tone1").x.value_or(0), 40.0, 1e-9);
   EXPECT_NEAR(row(result, "tone2").x.value_or(0), 60.0, 1e-9);
 }
+
+TEST(Measure, AHarmonicAndAnIm3ProductAreSearchedAsFarAsTheirToneIsKnown) {
+  // 3 MHz points: a 101.4 MHz carrier reads at 102, its 5th harmonic (507) is 3 MHz below 5 · 102.
+  std::vector<float> levels(201, -90.0F);
+  levels[34] = -10.0F;
+  levels[169] = -40.0F;
+  auto const harmonics = measurement_of(frame(levels, "dBm", 1, 0, 600e6, {{"rbw", 3e6}, {"detector", "rms"}}), spec_of("harmonics"));
+  EXPECT_NEAR(row(harmonics, "h5").x.value_or(0), 507e6, 1);
+  EXPECT_NEAR(row(harmonics, "h5").value.value_or(0), -30.0, 1e-5);
+  // Tones at 40 and 60 Hz: the lower product is expected at 20 Hz and stands one point beside it.
+  auto const toi = measurement_of(mask_trace({{40, -10.0F}, {60, -10.0F}, {21, -40.0F}}), spec_of("toi"));
+  EXPECT_NEAR(row(toi, "im3_lower").x.value_or(0), 21.0, 1e-9);
+}
