@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "rfbench/device/helpers.hpp"
+#include "rfbench/transport/contract.hpp"
 
 namespace rfbench::plugins::rsa {
 
@@ -212,7 +213,8 @@ void RsaDevice::check_plugin_entry(Id const &id, Value const &value, std::size_t
   } else if(id == "display.range") {
     double const range = std::clamp(as_number(value).value_or(0), min_display_range_db, max_display_range_db);
     state.steps.push_back({.op = Step::Op::display_range, .entries = {index}, .number = range});
-  } else if(id == "sweep_time") {
+  } else {
+    RFBENCH_ASSERT(id == "sweep_time");
     state.sweep_time_s = std::clamp(as_number(value).value_or(0), min_sweep_time_s, max_sweep_time_s);
     state.steps.push_back({.op = Step::Op::sweep_time, .entries = {index}, .number = state.sweep_time_s});
   }

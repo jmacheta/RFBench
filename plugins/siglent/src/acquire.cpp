@@ -8,6 +8,8 @@
 #include <thread>
 #include <tuple>
 
+#include "rfbench/transport/contract.hpp"
+
 namespace rfbench::plugins::siglent {
 
 using namespace rfbench::device;
@@ -232,6 +234,7 @@ Result<Frame> SiglentDevice::swept_frame(Pending const &sweep) {
     }
     frame.channels.push_back(*std::move(channel));
   }
+  RFBENCH_ASSERT(!frame.channels.empty());
   auto const points_of = [](Channel const &channel) { return std::visit([](auto const &data) { return data.size(); }, channel.data); };
   std::size_t const points = points_of(frame.channels.front());
   if(points < 2 || std::ranges::any_of(frame.channels, [&](Channel const &channel) { return points_of(channel) != points; })) {

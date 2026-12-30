@@ -5,6 +5,7 @@
 #include <cmath>
 
 #include "rfbench/plugins/rsa/rsa_api.hpp"
+#include "rfbench/transport/contract.hpp"
 
 namespace rfbench::plugins::rsa {
 
@@ -43,8 +44,7 @@ inline double dbm_of_watt(double watt) {
   return (10.0 * std::log10(std::max(watt, floor_w))) + 30.0;
 }
 
-// A linear value must be above 0.
-inline double to_dbm(double level, v::SpectrumVerticalUnits unit) {
+inline double to_dbm(double level, v::SpectrumVerticalUnits unit) RFBENCH_PRE(!unit_is_linear(unit) || level > 0) {
   switch(unit) {
   case v::SpectrumVerticalUnit_Watt:
     return (10.0 * std::log10(level)) + 30.0;

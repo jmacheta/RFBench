@@ -4,6 +4,8 @@
 #include <cmath>
 #include <format>
 
+#include "rfbench/transport/contract.hpp"
+
 namespace rfbench::plugins::siglent {
 
 using namespace rfbench::device;
@@ -130,6 +132,7 @@ std::optional<std::string> SiglentDevice::apply(Id const &id, Value const &value
 
 /** Sends what the instrument needs a while for. */
 Result<void> SiglentDevice::lengthy(std::string_view command, Progress &progress, std::string_view note) {
+  RFBENCH_ASSERT(!pending.has_value()); // a running sweep lets nothing through
   progress.busy_until(std::chrono::steady_clock::now() + options.settle_limit, note);
   auto const sent = scpi.write(command);
   auto const settled = sent.has_value() ? settle(options.settle_limit) : std::unexpected(to_device_error(sent.error()));
