@@ -428,7 +428,8 @@ struct Integrated {
       edges[point] = (trace.x[point - 1] + trace.x[point]) / 2;
     }
     for(std::size_t point = 0; point < count; ++point) {
-      running[point + 1] = running[point] + (trace.power[point] * (edges[point + 1] - edges[point]) / noise);
+      double const power = std::isnan(trace.power[point]) ? 0.0 : trace.power[point]; // a gap holds nothing
+      running[point + 1] = running[point] + (power * (edges[point + 1] - edges[point]) / noise);
     }
   }
 

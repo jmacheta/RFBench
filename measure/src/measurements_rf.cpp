@@ -370,15 +370,22 @@ struct Search {
     Prepared const &prepared = input.prepared;
     std::size_t outside = 0;
     std::size_t partly = 0;
+    bool holed = false;
     auto const windows = windows_of(range, {.centre = carrier_x, .width = width});
     for(Window const &window : windows) {
       outside += window.high < prepared.x_min || window.low > prepared.x_max ? 1U : 0U;
       partly += window.low < prepared.x_min || window.high > prepared.x_max ? 1U : 0U;
+      for(auto [index, at_x] : enumerate(prepared.x)) {
+        holed = holed || (std::isnan(prepared.power[static_cast<std::size_t>(index)]) && at_x >= window.low && at_x <= window.high);
+      }
     }
     if(outside == windows.size()) {
       return "outside span";
     }
-    return partly > 0 ? "partly outside span" : "";
+    if(partly > 0) {
+      return "partly outside span";
+    }
+    return holed ? "has points without a value" : "";
   }
 };
 
@@ -470,7 +477,11 @@ void report_range(MeasurementResult &out, Search const &search, std::size_t inde
     row.reason = unseen.empty() ? "no spur" : unseen;
   }
   if(!unseen.empty()) {
-    out.warnings.emplace_back(std::format("range {}{} {}", index + 1, unseen == "no carrier" ? ":" : " is", unseen));
+    std::string_view verb = unseen.starts_with("has") ? "" : " is";
+    if(unseen == "no carrier") {
+      verb = ":";
+    }
+    out.warnings.emplace_back(std::format("range {}{} {}", index + 1, verb, unseen));
   }
   Limit const &range = search.ranges[index];
   if(!search.anchored(range)) {
