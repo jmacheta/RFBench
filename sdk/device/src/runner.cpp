@@ -142,20 +142,17 @@ public:
     if(operation == 0) { // 0 is the acquire loop; run() never hands it out
       return;
     }
-    {
-      Lock const lock{mutex};
-      if(running_op.has_value() && *running_op == operation) {
-        cancel_op = operation;
+    Lock const lock{mutex};
+    if(running_op.has_value() && *running_op == operation) {
+      cancel_op = operation;
+      return;
+    }
+    for(auto &command : queue) {
+      if(command.operation == operation) {
+        command.cancelled = true;
         return;
       }
-      for(auto &command : queue) {
-        if(command.operation == operation) {
-          command.cancelled = true;
-          return;
-        }
-      }
     }
-    condition.notify_all();
   }
 
   void watch() {
@@ -202,15 +199,16 @@ private:
     std::move_only_function<void(Result<WriteReport>)> done_write;
   };
 
-  // report is ignored in read and write.
-  class CallProgress final : public Progress {
+  // What a call reports through. quiet ignores progress; only the acquire loop's is handed out as a Sink.
+  class CallSink final : public Sink {
   public:
-    CallProgress(Impl &owner, OperationId operation, bool reports_progress)
-        : owner(owner), operation(operation), reports_progress(reports_progress) {}
+    enum class Call : std::uint8_t { quiet, reporting, acquiring };
+
+    CallSink(Impl &owner, OperationId operation, Call call) : owner(owner), operation(operation), call(call) {}
 
     void report(double fraction, std::string_view note) override {
       owner.heartbeat();
-      if(reports_progress) {
+      if(call != Call::quiet) {
         owner.events.progress(operation, fraction, std::string{note});
       }
     }
@@ -219,30 +217,7 @@ private:
 
     void not_busy() override { owner.report_not_busy(); }
 
-    [[nodiscard]] StopReason stop_requested() const override { return owner.stop_for(operation, false); }
-
-  private:
-    // NOLINTNEXTLINE(cppcoreguidelines-avoid-const-or-ref-data-members): the progress borrows the runner that owns it; a pointer would only add a check that can never fail
-    Impl &owner;
-    OperationId operation;
-    bool reports_progress;
-  };
-
-  // Operation 0; report is sweep progress.
-  class AcquireSink final : public Sink {
-  public:
-    explicit AcquireSink(Impl &owner) : owner(owner) {}
-
-    void report(double fraction, std::string_view note) override {
-      owner.heartbeat();
-      owner.events.progress(0, fraction, std::string{note});
-    }
-
-    void busy_until(SteadyTime expected_end, std::string_view note) override { owner.report_busy_until(expected_end, note); }
-
-    void not_busy() override { owner.report_not_busy(); }
-
-    [[nodiscard]] StopReason stop_requested() const override { return owner.stop_for(0, true); }
+    [[nodiscard]] StopReason stop_requested() const override { return owner.stop_for(operation, call == Call::acquiring); }
 
     void frame(Frame frame) override { owner.emit_frame(std::move(frame)); }
 
@@ -253,6 +228,8 @@ private:
   private:
     // NOLINTNEXTLINE(cppcoreguidelines-avoid-const-or-ref-data-members): the sink borrows the runner that owns it; a pointer would only add a check that can never fail
     Impl &owner;
+    OperationId operation;
+    Call call;
   };
 
   [[nodiscard]] OperationId next_op() {
@@ -435,7 +412,7 @@ private:
 
   [[nodiscard]] Result<Values> call_read(std::span<Id const> ids) {
     begin_call(0);
-    CallProgress progress{*this, 0, false};
+    CallSink progress{*this, 0, CallSink::Call::quiet};
     auto result = guard_call<Values>("", [&] { return device->read(ids, progress); });
     end_call();
     return result;
@@ -443,7 +420,7 @@ private:
 
   [[nodiscard]] Result<WriteReport> call_write(Command const &command) {
     begin_call(command.operation);
-    CallProgress progress{*this, command.operation, false};
+    CallSink progress{*this, command.operation, CallSink::Call::quiet};
     auto result = guard_call<WriteReport>("", [&] { return device->write(command.changes, progress); });
     end_call();
     return result;
@@ -451,7 +428,7 @@ private:
 
   [[nodiscard]] Result<Values> call_run(Command const &command) {
     begin_call(command.operation);
-    CallProgress progress{*this, command.operation, true};
+    CallSink progress{*this, command.operation, CallSink::Call::reporting};
     auto result = guard_call<Values>(command.action, [&] { return device->run(command.action, command.arguments, progress); });
     end_call();
     return result;
@@ -623,7 +600,7 @@ private:
       acquire_last_stop = std::nullopt;
     }
     RFBENCH_ASSERT(device != nullptr);
-    AcquireSink sink{*this};
+    CallSink sink{*this, 0, CallSink::Call::acquiring};
     begin_call(0);
     events.acquire_started();
     auto const result = guard_call<void>("", [&] { return device->acquire(sink); });

@@ -92,9 +92,8 @@ public:
   ~PluginLibrary();
 
 private:
-  PluginLibrary(void *handle, Driver *driver, void (*destroy)(Driver *));
+  PluginLibrary(Driver *driver, void (*destroy)(Driver *));
 
-  void *handle; // kept until the process ends; never dlclose'd
   std::unique_ptr<Driver, void (*)(Driver *)> plugin_driver;
 };
 
