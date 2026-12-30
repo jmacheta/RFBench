@@ -294,6 +294,16 @@ TEST_F(MeasurementRun, ARangeWiderThanThePointsReachIsSweptInPartsAndTheToneOnTh
   EXPECT_NEAR(run["emissions"][0]["level"].get<double>(), tone_dbm, 0.05);
 }
 
+TEST_F(MeasurementRun, ANarrowSweepTakesNoMorePointsThanItNeedsAndAPowerKeepsThem) {
+  open();
+  auto const before = settings();
+  auto const run = this->run(profile(Json::array({power_step(), sweep("narrow", 210e6, 212e6)}), Json::array({flat_limit(30e6, 1e9, -30)})));
+  ASSERT_EQ(run["state"], "done") << run.dump();
+  EXPECT_EQ(step_of(run, "narrow")["used"]["points"], 101) << run.dump();
+  EXPECT_EQ(step_of(run, "power")["used"]["points"], before["sweep.points"]) << run.dump();
+  EXPECT_EQ(settings(), before);
+}
+
 TEST_F(MeasurementRun, TheResultHasAtMost32768PointsAscendingWithGapsBetweenWindows) {
   open();
   auto const run = this->run(profile(Json::array({sweep("wide", 30e6, 230e6, {{"rbw", 3e3}}), sweep("apart", 400e6, 410e6)}), Json::array()));

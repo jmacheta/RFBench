@@ -275,6 +275,9 @@ TEST(RunPlan, PointsAreNoFartherApartThanHalfTheRbw) {
   points.ranges = {{.min = 11, .max = 10001}};
   EXPECT_EQ(split_sweep(500e3, 1e3, 1001, &points).parts, 1U);
   EXPECT_EQ(split_sweep(500e3, 1e3, 1001, &points).points, std::nullopt);
+  EXPECT_EQ(split_sweep(100e3, 1e3, 1001, &points).points, 401) << "more than four per RBW only take time";
+  EXPECT_EQ(split_sweep(100e3, 1e3, 401, &points).points, std::nullopt);
+  EXPECT_EQ(split_sweep(1e3, 1e3, 1001, &points).points, 101);
   EXPECT_EQ(split_sweep(1e6, 1e3, 1001, &points).points, 2001);
   auto const wide = split_sweep(20e6, 1e3, 1001, &points);
   EXPECT_EQ(wide.points, 10001);

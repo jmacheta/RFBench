@@ -258,6 +258,9 @@ private:
     if(out.too_wide) {
       warn(index, "the points are farther apart than the RBW, a narrow signal may read low or be missed");
     }
+    if(about(index).action != measure::StepAction::sweep && out.points && *out.points < points->value_or(0)) {
+      out.points.reset(); // a power takes every point it can have
+    }
     if(!out.points && out.parts == 1) {
       return 1;
     }
