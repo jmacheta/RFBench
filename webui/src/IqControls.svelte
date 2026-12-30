@@ -1,6 +1,6 @@
 <script lang="ts">
   import { channelLabel, iqKind } from "./lib/views";
-  import { formatSI, parseQuantity } from "./lib/format";
+  import { fieldParts, parseQuantity } from "./lib/format";
   import { demod_modes } from "./lib/iq";
   import { measureOf } from "./lib/measure.svelte";
   import type { IqViewSetting } from "./lib/measure";
@@ -38,11 +38,12 @@
     { id: "high_pass", label: "Post high-pass", unit: "Hz", title: "High-pass of the demodulated signal; empty or 0: off" },
   ];
 
-  function text(value: unknown, unit: string, digits = 4): string {
+  /** Without `digits` the whole value. */
+  function text(value: unknown, unit: string, digits?: number): string {
     if (typeof value !== "number" || value === 0) {
       return "";
     }
-    const parts = formatSI(value, unit, digits);
+    const parts = fieldParts(value, unit, digits);
     return `${parts.mantissa} ${parts.unit}`;
   }
 
@@ -50,11 +51,11 @@
   function limits(id: Field["id"], unit: string): string {
     const info = frame?.header.info ?? {};
     if (id === "offset") {
-      const max = text(info["iqv.offset_max"], unit);
+      const max = text(info["iqv.offset_max"], unit, 4);
       return max === "" ? "" : ` (±${max})`;
     }
-    const min = text(info[`iqv.${id}_min`], unit);
-    return min === "" ? "" : ` (${min} to ${text(info[`iqv.${id}_max`], unit)})`;
+    const min = text(info[`iqv.${id}_min`], unit, 4);
+    return min === "" ? "" : ` (${min} to ${text(info[`iqv.${id}_max`], unit, 4)})`;
   }
 
   function commit(id: Field["id"], unit: "s" | "Hz", input: HTMLInputElement): void {

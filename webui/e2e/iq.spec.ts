@@ -192,3 +192,12 @@ test("the CCDF tells a constant envelope from noise, which lies on the Gaussian 
   await expect.poll(() => read("10 %")).toBeCloseTo(3.6, 0);
   //SHOT ccdf_noise
 });
+
+test("an IQ field shows the whole value it holds", async ({ page }) => {
+  await open(page, "am");
+  await openGroup(page, "Traces", card(page, address));
+  const box = page.getByRole("group", { name: "Traces" }).getByLabel("Filter offset");
+  await box.fill("1.2345 kHz");
+  await box.press("Enter");
+  await expect(box).toHaveValue("1.2345 kHz");
+});
