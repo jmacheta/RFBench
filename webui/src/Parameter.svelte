@@ -121,7 +121,11 @@
   let gone = false;
   onDestroy(() => (gone = true));
 
+  // The number of the newest write of each id: the answers of older ones say nothing about the field.
+  const latest: Record<string, number> = {};
+
   function sendWrite(id: string, next: JsonValue): void {
+    const turn = (latest[id] = (latest[id] ?? 0) + 1);
     sent[id] = next;
     pending[id] = true;
     delete outcomes[id];
@@ -132,6 +136,11 @@
     client
       .request<WriteResponse>("device.write", { device: deviceId, changes: [[id, moved(next, -offset)]] })
       .then((result) => {
+        // The plots grey frames older than the last write.
+        onSettingsSequence?.(result.settings_sequence);
+        if (latest[id] !== turn) {
+          return;
+        }
         pending[id] = false;
         for (const answered of result.results) {
           const entry = { ...answered, value: moved(answered.value, offset) };
@@ -142,10 +151,11 @@
             refused = entry.outcome === "rejected" ? entry.message : undefined;
           }
         }
-        // The plots grey frames older than the last write.
-        onSettingsSequence?.(result.settings_sequence);
       })
       .catch((reason: unknown) => {
+        if (latest[id] !== turn) {
+          return;
+        }
         pending[id] = false;
         outcomes[id] = { outcome: "rejected", value: null, message: errorMessage(reason) };
         refused = errorMessage(reason);

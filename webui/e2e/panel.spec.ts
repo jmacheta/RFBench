@@ -328,3 +328,38 @@ test("More keeps the expert settings aside, remembers that it is open and names 
   await more.click();
   await page.getByLabel("Mode", { exact: true }).selectOption("analyzer");
 });
+
+test("the answer of an older write does not take back a newer one that is under way", async ({ page }) => {
+  // The writes of the tone are held back until the test lets each go.
+  const held: (() => void)[] = [];
+  let answered = 0;
+  await page.routeWebSocket(/\/ws$/, (socket) => {
+    const server = socket.connectToServer();
+    socket.onMessage((message) => {
+      if (String(message).includes('"device.write"') && String(message).includes('"tone.frequency"')) {
+        held.push(() => server.send(message));
+      } else {
+        server.send(message);
+      }
+    });
+    server.onMessage((message) => {
+      answered += String(message).includes('"results"') && String(message).includes('"tone.frequency"') ? 1 : 0;
+      socket.send(message);
+    });
+  });
+  await openSim(page);
+  await openGroup(page, "Setup");
+  const tone = page.getByLabel("Tone frequency", { exact: true });
+  for (const text of ["101M", "102M"]) {
+    await tone.fill(text);
+    await tone.press("Enter");
+  }
+  await expect.poll(() => held.length).toBe(2);
+  held[0]();
+  await expect.poll(() => answered).toBe(1);
+  await page.waitForTimeout(300); // the field would move with the answer
+  await expect(tone).toHaveValue("102");
+  held[1]();
+  await expect.poll(() => answered).toBe(2);
+  await expect(tone).toHaveValue("102");
+});
