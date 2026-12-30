@@ -156,15 +156,15 @@ void DeviceManager::Impl::request(ClientId const &client, nlohmann::json const &
     reply(caller, refused("bad_request", "params is not an object"));
     return;
   }
-  QueuedAnswer ungreeted;
+  QueuedAnswer not_greeted;
   {
     device::Lock const lock{mutex};
     if(!self->greeted && method != "hello") {
-      ungreeted = queue_reply(caller, refused("bad_request", "hello comes first"));
+      not_greeted = queue_reply(caller, refused("bad_request", "hello comes first"));
     }
   }
-  if(!ungreeted.line.empty()) {
-    write_answer(ungreeted); // outside the manager mutex
+  if(!not_greeted.line.empty()) {
+    write_answer(not_greeted); // outside the manager mutex
     return;
   }
   dispatch(client, caller, method, given != message.end() ? *given : none);
