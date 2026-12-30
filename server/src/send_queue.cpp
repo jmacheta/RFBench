@@ -88,7 +88,7 @@ void SendQueue::push_frame(std::string const &device, device::Id const &stream, 
     found = waiting.insert(waiting.end(), Waiting{.device = device, .stream = stream, .frames = {}});
   }
   if(mode->second == "latest") {
-    if(running && !found->frames.empty()) {
+    if(running && !found->frames.empty() && found->whole) {
       return; // a running sweep must not take the place of a whole one
     }
     found->frames.clear(); // a newer frame replaces the unsent one
@@ -96,6 +96,7 @@ void SendQueue::push_frame(std::string const &device, device::Id const &stream, 
   }
   found->bytes += frame->size();
   found->frames.push_back(std::move(frame));
+  found->whole = !running;
   while(found->frames.size() > 1 && (found->frames.size() > all_max_frames || found->bytes > all_max_bytes)) {
     RFBENCH_ASSERT(found->bytes >= found->frames.front()->size());
     found->bytes -= found->frames.front()->size();

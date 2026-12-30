@@ -662,6 +662,24 @@ TEST(SendQueue, TheStreamsTakeTurns) {
   EXPECT_EQ(order, "123123");
 }
 
+TEST(SendQueue, ARunningSweepReplacesAnUnsentRunningOneButNoWholeOne) {
+  SendQueue queue;
+  queue.set_streams("d1", {{"spectrum", "latest"}});
+  auto const push = [&](char const *what, bool running) {
+    queue.push_frame("d1", "spectrum", std::make_shared<std::string const>(what), running);
+  };
+  push("10 %", true);
+  push("90 %", true);
+  EXPECT_EQ(pop_frame(queue), "90 %");
+  push("whole", false);
+  push("next 10 %", true);
+  EXPECT_EQ(pop_frame(queue), "whole");
+  push("10 %", true);
+  push("whole", false);
+  EXPECT_EQ(pop_frame(queue), "whole");
+  EXPECT_EQ(pop_frame(queue), "");
+}
+
 TEST(SendQueue, TextGoesBeforeQueuedFramesAndAFullStreamStarvesNoOther) {
   SendQueue queue;
   queue.set_streams("d1", {{"rx", "all"}, {"spectrum", "latest"}});
