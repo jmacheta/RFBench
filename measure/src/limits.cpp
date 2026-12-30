@@ -108,10 +108,15 @@ constexpr std::size_t max_lines = 8;
 constexpr std::size_t max_limit_points = 256;
 constexpr std::size_t max_ranges = 32;
 
-/** The piece of the line `at_x` is in; `at_x` is within the line. */
-std::size_t piece_of(LimitSpec const &line, double at_x) {
-  auto const found = std::ranges::lower_bound(line.points, at_x, std::less<>{}, &LimitPoint::x);
-  return found == line.points.begin() ? 0 : static_cast<std::size_t>(found - line.points.begin()) - 1;
+/** The piece of the line that `spot` lies on: at a step the two sides are two pieces. */
+std::size_t piece_of(LimitSpec const &line, LimitPoint const &spot) {
+  auto const [first, last] = std::ranges::equal_range(line.points, spot.x, std::less<>{}, &LimitPoint::x);
+  auto const place = static_cast<std::size_t>(first - line.points.begin());
+  if(first == last || first->y == spot.y) {
+    return place == 0 ? 0 : place - 1;
+  }
+  auto const side = std::ranges::find(first, last, spot.y, &LimitPoint::y);
+  return std::min(static_cast<std::size_t>(side - line.points.begin()), line.points.size() - 2);
 }
 
 /** The states of the pieces, held against those of the frame before. */
@@ -163,7 +168,7 @@ bool scan_points(LimitResult &out, Scan const &scan) RFBENCH_PRE(scan.coords.siz
       out.worst_x = at_x;
     }
     evaluated = true;
-    auto &piece = out.segments[piece_of(line, at_x - shift.x)].margin;
+    auto &piece = out.segments[piece_of(line, {.x = at_x - shift.x, .y = judged->limit - shift.y})].margin;
     piece = std::min(piece.value_or(margin), margin);
     if(margin >= 0) {
       continue;

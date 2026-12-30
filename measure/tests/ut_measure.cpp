@@ -5819,6 +5819,10 @@ TEST(Measure, AtAStepOfALimitTheStricterSideCounts) {
   ASSERT_TRUE(result.has_value() && result->limits.has_value());
   EXPECT_NEAR(result->limits->lines[0].worst_margin.value_or(0), -14.0, 1e-5);
   EXPECT_NEAR(result->limits->lines[1].worst_margin.value_or(0), -10.0, 1e-5);
+  // The side it breaks is the one that fails.
+  auto const &pieces = result->limits->lines[0].segments;
+  EXPECT_GT(pieces[0].margin.value_or(-1), 0);
+  EXPECT_NEAR(pieces[2].margin.value_or(0), -14.0, 1e-5);
 }
 
 TEST(Measure, ADensityOfATraceInWattsOrVoltsIsADecibelUnit) {
