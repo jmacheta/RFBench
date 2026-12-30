@@ -1,10 +1,7 @@
 // A uint32 length, the compact JSON header, then the channels' float32 data.
 #include <algorithm>
-#include <array>
 #include <bit>
-#include <charconv>
 #include <cstdint>
-#include <cstdio>
 #include <limits>
 #include <span>
 #include <string>
@@ -25,132 +22,6 @@ constexpr std::uint32_t byte_bits = 8;
 static_assert(std::endian::native == std::endian::little && sizeof(float) == 4);
 // A length is padded up to a multiple of 4.
 constexpr std::uint32_t max_pad_bytes = 3;
-
-// Hinnant's civil-date algorithm: day zero (0000-03-01) is 719468 days before the Unix epoch.
-constexpr std::int64_t era_years = 400;
-constexpr std::int64_t era_days = 146097;
-constexpr std::int64_t era_last_day = era_days - 1;
-constexpr std::int64_t century_days = 36524;
-constexpr std::int64_t four_year_days = 1460;
-constexpr std::int64_t year_days = 365;
-constexpr std::int64_t epoch_shift = 719468;
-constexpr std::int64_t months_per_year = 12;
-// Months count from March, in fives of 30/31 days.
-constexpr std::int64_t march_month_days = 153;
-constexpr std::int64_t months_in_group = 5;
-
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the one caller passes the named locals year, month and day in calendar order
-std::int64_t days_from_civil(std::int64_t year, std::int64_t month, std::int64_t day) {
-  // January and February belong to the year that started the previous March.
-  auto const shifted_year = month >= 3 ? year : year - 1;
-  auto const era = (shifted_year >= 0 ? shifted_year : shifted_year - (era_years - 1)) / era_years;
-  auto const year_of_era = shifted_year - (era * era_years);
-  auto const month_of_march = (month >= 3 ? month : month + months_per_year) - 3;
-  auto const days_before_month = ((march_month_days * month_of_march) + 2) / months_in_group;
-  auto const day_of_year = days_before_month + day - 1;
-  auto const day_of_era = (year_of_era * year_days) + (year_of_era / 4) - (year_of_era / 100) + day_of_year;
-  return (era * era_days) + day_of_era - epoch_shift;
-}
-
-} // namespace
-
-Result<std::chrono::system_clock::time_point> parse_iso_utc(std::string_view text) {
-  auto const fail = [&text](std::string_view why) {
-    return std::unexpected(invalid("a frame time is ISO 8601 UTC with microseconds (" + std::string(why) + "): " + std::string(text)));
-  };
-  if(text.size() < 20 || text.back() != 'Z') {
-    return fail("it must end in Z");
-  }
-  auto const read_int = [&text, &fail](std::size_t pos, std::size_t width) -> Result<std::int64_t> {
-    if(pos + width > text.size()) {
-      return fail("it is too short");
-    }
-    std::int64_t value = 0;
-    auto const [last, error] =
-        std::from_chars(text.data() + static_cast<std::ptrdiff_t>(pos), text.data() + static_cast<std::ptrdiff_t>(pos + width), value);
-    if(error != std::errc{} || last != text.data() + static_cast<std::ptrdiff_t>(pos + width)) {
-      return fail("it holds a number where digits belong");
-    }
-    return value;
-  };
-  // "YYYY-MM-DDTHH:MM:SS.ffffffZ"
-  constexpr std::size_t year_start = 0;
-  constexpr std::size_t year_width = 4;
-  constexpr std::size_t two_digits = 2;
-  constexpr std::size_t month_start = 5;
-  constexpr std::size_t day_start = 8;
-  constexpr std::size_t hour_start = 11;
-  constexpr std::size_t minute_start = 14;
-  constexpr std::size_t second_start = 17;
-  constexpr std::size_t fraction_start = 19; // the '.' of the fraction, or the 'Z' when there is none
-  constexpr std::size_t dash_after_year = 4;
-  constexpr std::size_t dash_after_month = 7;
-  constexpr std::size_t time_separator = 10;
-  constexpr std::size_t colon_after_hour = 13;
-  constexpr std::size_t colon_after_minute = 16;
-  constexpr std::int64_t last_month = 12;
-  constexpr std::int64_t last_day = 31;
-  constexpr std::int64_t last_hour = 23;
-  constexpr std::int64_t last_minute = 59;
-  constexpr std::int64_t last_second = 59;
-  constexpr std::size_t max_fraction_digits = 6;
-  constexpr std::int64_t seconds_per_day = 86400;
-  constexpr std::int64_t seconds_per_hour = 3600;
-  constexpr std::int64_t seconds_per_minute = 60;
-  constexpr std::int64_t nanos_per_second = 1000000000LL;
-  constexpr std::int64_t nanos_per_micro = 1000LL;
-
-  auto const year = read_int(year_start, year_width);
-  auto const month = read_int(month_start, two_digits);
-  auto const day = read_int(day_start, two_digits);
-  auto const hour = read_int(hour_start, two_digits);
-  auto const minute = read_int(minute_start, two_digits);
-  auto const second = read_int(second_start, two_digits);
-  if(!year.has_value() || !month.has_value() || !day.has_value() || !hour.has_value() || !minute.has_value() || !second.has_value()) {
-    return fail("its date or time is not a number");
-  }
-  if(*month < 1 || *month > last_month || *day < 1 || *day > last_day || *hour > last_hour || *minute > last_minute || *second > last_second) {
-    return fail("its date or time is out of range");
-  }
-  if(text[dash_after_year] != '-' || text[dash_after_month] != '-' || text[time_separator] != 'T' || text[colon_after_hour] != ':' ||
-     text[colon_after_minute] != ':') {
-    return fail("it is not YYYY-MM-DDTHH:MM:SS");
-  }
-  std::int64_t micros = 0;
-  std::size_t pos = fraction_start;
-  if(text[pos] == '.') {
-    ++pos;
-    std::int64_t value = 0;
-    std::size_t digits = 0;
-    while(pos < text.size() - 1 && digits < max_fraction_digits && text[pos] >= '0' && text[pos] <= '9') {
-      value = (value * 10) + (text[pos] - '0');
-      ++pos;
-      ++digits;
-    }
-    if(digits == 0) {
-      return fail("the fraction holds no digits");
-    }
-    if(pos != text.size() - 1) {
-      return fail("the fraction is not followed by Z");
-    }
-    static constexpr std::array<std::int64_t, max_fraction_digits> powers_of_ten{1, 10, 100, 1000, 10000, 100000};
-    micros = value * powers_of_ten[max_fraction_digits - digits];
-  } else if(pos != text.size() - 1) {
-    return fail("the seconds are not followed by Z");
-  }
-  auto const seconds =
-      (days_from_civil(*year, *month, *day) * seconds_per_day) + (*hour * seconds_per_hour) + (*minute * seconds_per_minute) + *second;
-  // The system clock holds nanoseconds: a time that cannot convert without overflow is refused.
-  constexpr std::int64_t nanos_max = std::numeric_limits<std::int64_t>::max();
-  constexpr std::int64_t seconds_limit = nanos_max / nanos_per_second;
-  if(seconds > seconds_limit || seconds < -seconds_limit ||
-     (seconds == seconds_limit && micros * nanos_per_micro > nanos_max - (seconds_limit * nanos_per_second))) {
-    return fail("its year is outside the range the system clock can hold");
-  }
-  return std::chrono::system_clock::time_point{std::chrono::seconds(seconds) + std::chrono::microseconds(micros)};
-}
-
-namespace {
 
 nlohmann::json axis_to_json(Axis const &axis) {
   nlohmann::json out;
@@ -464,49 +335,6 @@ std::string_view outcome_name(Outcome outcome) {
     return "rejected";
   }
   return "rejected"; // unreachable: every Outcome is listed
-}
-
-// "2026-12-10T10:42:54.123456Z"
-std::string format_iso_utc(std::chrono::system_clock::time_point const &time) {
-  auto const total_micros = std::chrono::duration_cast<std::chrono::microseconds>(time.time_since_epoch()).count();
-  auto const floor_div = [](std::int64_t value, std::int64_t divisor) {
-    auto const quotient = value / divisor;
-    return value % divisor != 0 && (value < 0) != (divisor < 0) ? quotient - 1 : quotient;
-  };
-  constexpr std::int64_t micros_per_day = 86400000000LL;
-  constexpr std::int64_t micros_per_hour = 3600000000LL;
-  constexpr std::int64_t micros_per_minute = 60000000LL;
-  constexpr std::int64_t micros_per_second = 1000000LL;
-  constexpr std::int64_t seconds_per_minute = 60;
-  auto const days = floor_div(total_micros, micros_per_day);
-  auto const rest = total_micros - (days * micros_per_day); // [0, 86400 s) in microseconds
-  std::int64_t year = 0;
-  std::int64_t month = 0;
-  std::int64_t day = 0;
-  {
-    // The inverse of days_from_civil.
-    auto const shifted = days + epoch_shift;
-    auto const era = floor_div(shifted, era_days);
-    auto const day_of_era = shifted - (era * era_days);
-    auto const year_of_era = ((day_of_era - (day_of_era / four_year_days)) + (day_of_era / century_days) - (day_of_era / era_last_day)) / year_days;
-    year = year_of_era + (era * era_years);
-    auto const day_of_year = day_of_era - ((year_days * year_of_era) + (year_of_era / 4) - (year_of_era / 100));
-    auto const march_month = ((months_in_group * day_of_year) + 2) / march_month_days;
-    day = day_of_year - (((march_month_days * march_month) + 2) / months_in_group) + 1;
-    month = (march_month < 10 ? march_month : march_month - months_per_year) + 3;
-    if(month <= 2) {
-      year += 1;
-    }
-  }
-  // Wide enough for any int64 field, so snprintf cannot truncate.
-  constexpr std::size_t time_text_capacity = 96;
-  std::array<char, time_text_capacity> text{};
-  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,hicpp-vararg): C++26 has no calendar formatter for a time_point; the buffer holds every length
-  (void)std::snprintf(text.data(), text.size(), "%04lld-%02lld-%02lldT%02lld:%02lld:%02lld.%06lldZ", static_cast<long long>(year),
-                      static_cast<long long>(month), static_cast<long long>(day), static_cast<long long>(rest / micros_per_hour),
-                      static_cast<long long>((rest / micros_per_minute) % seconds_per_minute),
-                      static_cast<long long>((rest / micros_per_second) % seconds_per_minute), static_cast<long long>(rest % micros_per_second));
-  return std::string{text.data()};
 }
 
 std::string json_text(nlohmann::json const &message) { return message.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace); }
