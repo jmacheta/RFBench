@@ -34,12 +34,7 @@
     message: string;
   }
 
-  interface WriteResult {
-    id: string;
-    outcome: string;
-    value: JsonValue | null;
-    message: string;
-  }
+  type WriteResult = Outcome & { id: string };
 
   interface WriteResponse {
     results: WriteResult[];
@@ -53,8 +48,6 @@
   let sent = $state<Record<string, JsonValue>>({});
   let invalid = $state<Record<string, boolean>>({});
   let messages = $state<Record<string, string>>({});
-  // A rejected write does not change the prop, so the binding alone would not move the control back.
-  let mirrors = $state<Record<string, JsonValue | null>>({});
 
   const auto = $derived(parameter.auto);
   const autoOn = $derived(autoValue === true);
@@ -76,14 +69,6 @@
     return entries;
   });
 
-  $effect(() => {
-    for (const [id, current] of sources) {
-      if (!pending[id]) {
-        mirrors[id] = current;
-      }
-    }
-  });
-
   const alike = (a: JsonValue | null, b: JsonValue | null): boolean => a === b || (typeof a === "number" && typeof b === "number" && readAlike(a, b, parameter.unit, digits));
 
   // A notice about a write goes when the device moves the value on.
@@ -100,8 +85,9 @@
     }
   });
 
-  function mirror(id: string): JsonValue | null {
-    return mirrors[id] ?? null;
+  // What a control holds: what was sent while unanswered, else the device's; a refusal moves it back.
+  function held(id: string): JsonValue | null {
+    return (pending[id] ? sent[id] : id === parameter.id ? value : autoValue) ?? null;
   }
 
   function parts(current: JsonValue | undefined): { mantissa: string; unit: string } {
@@ -186,7 +172,6 @@
   }
 
   function onControl(id: string, next: JsonValue): void {
-    mirrors[id] = next;
     sendWrite(id, next);
   }
 
@@ -286,7 +271,7 @@
     if (slider === null) {
       return "0";
     }
-    const current = mirror(parameter.id);
+    const current = held(parameter.id);
     return String(sliderPosition(slider, typeof current === "number" ? current : slider.min));
   }
 
@@ -294,7 +279,7 @@
   const fieldId = $derived(`${deviceId}-param-${parameter.id}`);
 
   // The select would render a value outside its choices blank.
-  const choiceValue = $derived(String(mirror(parameter.id) ?? ""));
+  const choiceValue = $derived(String(held(parameter.id) ?? ""));
   const choiceKnown = $derived(parameter.options.some((option) => String(option.value) === choiceValue));
 </script>
 
@@ -325,7 +310,7 @@
           type="checkbox"
           class="switch"
           aria-label={auto.label}
-          checked={mirror(auto.id) === true}
+          checked={held(auto.id) === true}
           disabled={pending[auto.id] === true}
           onchange={(event) => onControl(auto.id, event.currentTarget.checked)}
         />
@@ -410,8 +395,8 @@
       class="switch"
       id={fieldId}
       aria-label={parameter.label}
-      checked={mirror(parameter.id) === true}
-      indeterminate={mirror(parameter.id) === null}
+      checked={held(parameter.id) === true}
+      indeterminate={held(parameter.id) === null}
       title={hint}
       disabled={!mainWritable}
       onchange={(event) => onControl(parameter.id, event.currentTarget.checked)}
@@ -501,7 +486,7 @@
       <select
         class="slider"
         aria-label={`${parameter.label} allowed values`}
-        value={String(mirror(parameter.id) ?? "")}
+        value={String(held(parameter.id) ?? "")}
         disabled={!mainWritable}
         onchange={(event) => onControl(parameter.id, Number(event.currentTarget.value))}
       >
