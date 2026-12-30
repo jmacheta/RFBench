@@ -4,9 +4,7 @@ rfbench_add_plugin(abi_wrong SOURCES module_abi_wrong.cpp OUTPUT_DIRECTORY ${CMA
 
 add_executable(rfbench_ut_device ut_device.cpp)
 target_link_libraries(rfbench_ut_device PRIVATE rfbench_device GTest::gtest_main)
-target_compile_definitions(
-  rfbench_ut_device PRIVATE RFBENCH_UT_MODULE_OK="$<TARGET_FILE:rfbench_plugin_abi_ok>"
-)
+target_compile_definitions(rfbench_ut_device PRIVATE RFBENCH_UT_MODULE_OK="$<TARGET_FILE:rfbench_plugin_abi_ok>")
 
 set(wrong_debug WRONG_DEBUG=1)
 set(wrong_cplusplus WRONG_CPLUSPLUS=1)

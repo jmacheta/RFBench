@@ -659,9 +659,10 @@ private:
     }
     auto const rules = rules_of(emission->step, last.rbw, last.noise_bandwidth);
     last.trace.level = hold.levels();
-    auto const final = measure::final_level(
-        last.trace, rules, emission->found.x,
-        {.zero_span = again.width == 0, .detector = data->result.steps[index].used.value("detector", std::string{}), .on_above = about(index).on_above});
+    auto const final = measure::final_level(last.trace, rules, emission->found.x,
+                                            {.zero_span = again.width == 0,
+                                             .detector = data->result.steps[index].used.value("detector", std::string{}),
+                                             .on_above = about(index).on_above});
     for(auto const &warning : final.warnings) {
       warn(index, warning);
     }
