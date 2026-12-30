@@ -96,7 +96,10 @@ std::optional<Result<Wait>> stop_outcome(StopReason reason, bool acquiring) {
 
 // In slices of acquire_slice_ms.
 Result<Wait> RsaDevice::wait_ready(Progress &progress, bool acquiring) {
-  Pending const &acquisition = pending.value();
+  if(!pending.has_value()) {
+    return Wait::ready; // every caller waits only for an acquisition it armed or found pending
+  }
+  Pending const &acquisition = *pending;
   auto const entered = clock.now();
   auto last_report = entered;
   auto const expected_end =
@@ -557,6 +560,17 @@ Result<void> RsaDevice::acquire_stream(Sink &sink) {
   }
 }
 
+void RsaDevice::deliver_held_frame(Sink &sink) {
+  if(held_frame.has_value()) {
+    sink.frame(std::move(held_frame.value()));
+    held_frame.reset();
+    report_acquisition_flags(sink);
+  }
+}
+
+// The last watcher went: a sweep left pending would be delivered later as a new one.
+Result<void> RsaDevice::end_acquire(StopReason stop) { return stop == StopReason::idle ? stop_run() : Result<void>{}; }
+
 Result<void> RsaDevice::acquire(Sink &sink) {
   if(mode == Mode::iq) {
     return acquire_stream(sink);
@@ -565,35 +579,24 @@ Result<void> RsaDevice::acquire(Sink &sink) {
     return acquire_dpx(sink);
   }
   for(;;) {
-    if(held_frame.has_value()) {
-      sink.frame(std::move(held_frame.value()));
-      held_frame.reset();
-      report_acquisition_flags(sink);
-    }
+    deliver_held_frame(sink);
     if(!pending.has_value()) {
       if(StopReason const stop = sink.stop_requested(); stop != StopReason::none) {
-        return stop == StopReason::idle ? stop_run() : Result<void>{};
+        return end_acquire(stop);
       }
-      if(!continuous && !armed) {
-        return poll_status(sink);
-      }
-      if(auto const polled = poll_status(sink); !polled.has_value()) {
+      if(auto const polled = poll_status(sink); !polled.has_value() || (!continuous && !armed)) {
         return polled;
       }
     }
-    if(auto const started = start_measurement(); !started.has_value()) {
+    if(auto const started = start_measurement().and_then([this] { return arm_acquisition(); }); !started.has_value()) {
       return std::unexpected{started.error()};
-    }
-    if(auto const armed_pending = arm_acquisition(); !armed_pending.has_value()) {
-      return std::unexpected{armed_pending.error()};
     }
     auto const waited = wait_ready(sink, true);
     if(!waited.has_value()) {
       return std::unexpected{waited.error()};
     }
     if(waited.value() == Wait::stopped) {
-      // the last watcher went: a sweep left pending would be delivered later as a new one
-      return sink.stop_requested() == StopReason::idle ? stop_run() : Result<void>{};
+      return end_acquire(sink.stop_requested());
     }
     if(waited.value() == Wait::waiting_for_trigger) {
       return poll_status(sink); // no frame, only the status values that are due

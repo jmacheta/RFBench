@@ -594,6 +594,8 @@ private:
 
   // acquire.cpp
   device::Result<Wait> wait_ready(device::Progress &progress, bool acquiring);
+  void deliver_held_frame(device::Sink &sink);
+  device::Result<void> end_acquire(device::StopReason stop);
   device::Result<void> start_measurement();
   device::Result<void> start_stream();
   device::Result<void> stop_stream();

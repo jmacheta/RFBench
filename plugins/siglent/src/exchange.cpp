@@ -77,7 +77,8 @@ Result<std::optional<std::string>> SiglentDevice::settle(std::chrono::millisecon
     auto const left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
     // after one identity the others follow at once, or their question was lost
     auto reply = scpi.read_reply(answered ? options.refusal_wait : std::max(left, std::chrono::milliseconds{0}));
-    if(!reply.has_value() && !(answered && reply.error().status == transport::Status::timeout)) {
+    bool const no_more = answered && !reply.has_value() && reply.error().status == transport::Status::timeout;
+    if(!reply.has_value() && !no_more) {
       unsettled = true;
       return std::unexpected(to_device_error(reply.error()));
     }

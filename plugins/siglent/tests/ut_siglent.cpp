@@ -7,7 +7,6 @@ using namespace rfbench::device;
 using namespace rfbench::plugins::siglent;
 using namespace std::chrono_literals;
 using namespace std::string_literals;
-using rfbench::siglent_fake::Instrument;
 
 TEST(SiglentReplies, TheModelGivesTheHighestFrequency) {
   EXPECT_EQ(parse_siglent_identity("Siglent,SVA1015,1234567890,100.01.01.06.01").value().max_frequency_hz, 1.5e9);

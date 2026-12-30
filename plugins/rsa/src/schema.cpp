@@ -27,7 +27,6 @@ void add_choices(Parameter &parameter, std::span<Named const> table) {
   }
 }
 
-// NOLINTNEXTLINE(readability-function-cognitive-complexity): a flat id-to-value table, the branches are the schema's parameters; splitting it would only scatter the table
 namespace {
 
 // No value while no fix is valid.
@@ -52,6 +51,7 @@ Value position_value(Id const &id, std::optional<Gga> const &position) {
 
 } // namespace
 
+// NOLINTNEXTLINE(readability-function-cognitive-complexity): a flat id-to-value table, the branches are the schema's parameters; splitting it would only scatter the table
 Value RsaDevice::value_of(Id const &id) const {
   v::Spectrum_Settings const &settings = read_back.settings;
   if(id == "mode") {

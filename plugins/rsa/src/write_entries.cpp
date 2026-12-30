@@ -4,8 +4,8 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
-#include <numeric>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -158,11 +158,28 @@ void add_local_call(WriteState &state, std::size_t index, std::function<void()> 
                                   .entries = {index}});
 }
 
+// The sweep entries with their values inside the span and center ranges; a span of 0 is zero span.
+std::vector<std::pair<Id, double>> window_entries(Values const &changes, std::span<std::size_t const> entries, double min_span, double max_span,
+                                                  Range const &center) {
+  std::vector<std::pair<Id, double>> asked;
+  for(std::size_t const index : entries) {
+    auto const &[id, value] = changes[index];
+    double number = as_number(value).value_or(0);
+    if(id == "sweep.span") {
+      number = number == 0 ? 0 : std::clamp(number, min_span, max_span);
+    } else if(id == "sweep.center") {
+      number = std::clamp(number, center.min, center.max);
+    }
+    asked.emplace_back(id, number);
+  }
+  return asked;
+}
+
 // What the others are read with goes first, and the output comes on behind its level.
 int write_rank(std::pair<Id, Value> const &entry) {
   auto const &[id, value] = entry;
-  bool const *const on = std::get_if<bool>(&value);
-  if(id == "unit.power" || (id == "generator.output" && on != nullptr && !*on)) {
+  bool const *const flag = std::get_if<bool>(&value);
+  if(id == "unit.power" || (id == "generator.output" && flag != nullptr && !*flag)) {
     return 0;
   }
   if(id == "generator.level") {
@@ -211,8 +228,7 @@ void RsaDevice::add_setter_call(WriteState &state, std::string_view id, double n
 }
 
 void RsaDevice::validate_entries(Values const &changes, WriteState &state) {
-  std::vector<std::size_t> order(changes.size());
-  std::iota(order.begin(), order.end(), std::size_t{0});
+  auto order = iota(std::size_t{0}, changes.size()) | std::ranges::to<std::vector>();
   std::ranges::stable_sort(order, {}, [&](std::size_t index) { return write_rank(changes[index]); });
   for(std::size_t const index : order) {
     auto const &[id, value] = changes[index];
@@ -433,17 +449,8 @@ std::string RsaDevice::check_generator_entry(Id const &id, Value const &value, s
 // The window the sweep entries leave: a written edge pushes the other one, a center near 0 narrows the span.
 void RsaDevice::plan_sweep(Values const &changes, WriteState &state) {
   if(!state.sweep_entries.empty() && state.sweep_problem.empty()) {
-    std::vector<std::pair<Id, double>> asked;
-    for(std::size_t const index : state.sweep_entries) {
-      auto const &[id, value] = changes[index];
-      double number = as_number(value).value_or(0);
-      if(id == "sweep.span") {
-        number = number == 0 ? 0 : std::clamp(number, limits.minSpan, limits.maxSpan);
-      } else if(id == "sweep.center") {
-        number = std::clamp(number, min_center_hz, max_center_hz);
-      }
-      asked.emplace_back(id, number);
-    }
+    auto const asked =
+        window_entries(changes, state.sweep_entries, limits.minSpan, limits.maxSpan, Range{.min = min_center_hz, .max = max_center_hz, .step = 0});
     WindowLimits band{.low_hz = 0, .high_hz = max_center_hz + (limits.maxSpan / 2), .least_span_hz = 0, .step_hz = 0};
     WindowPlan plan = plan_window(asked, state.start_hz, state.stop_hz, band);
     if(plan.stop_hz != plan.start_hz || plan.collapsed) { // edges that meet as written are zero span

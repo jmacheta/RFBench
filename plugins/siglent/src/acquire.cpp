@@ -157,7 +157,10 @@ Result<void> SiglentDevice::start_sweep() {
 }
 
 Result<void> SiglentDevice::step_sweep(Sink &sink) {
-  Pending const sweep = pending.value();
+  if(!pending.has_value()) {
+    return {};
+  }
+  Pending const sweep = *pending;
   auto const ended = scpi.read_reply(options.poll_interval);
   if(ended.has_value()) {
     pending.reset();
