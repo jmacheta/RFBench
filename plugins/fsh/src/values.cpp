@@ -16,6 +16,22 @@ using namespace rfbench::device;
 
 namespace {
 
+// A manual's name matches case-insensitively as a prefix of at least three letters, as the GPS quality does.
+std::string calibration_state(std::string_view cal_stat, bool user_calibration) {
+  auto const prefix = [](std::string_view reply, std::string_view name) {
+    if(reply.size() < 3 || reply.size() > name.size()) {
+      return false;
+    }
+    return std::ranges::equal(reply, name.substr(0, reply.size()), [](char given, char manual) {
+      return std::tolower(static_cast<unsigned char>(given)) == std::tolower(static_cast<unsigned char>(manual));
+    });
+  };
+  if(prefix(trim(cal_stat), "APPROXIMATED")) {
+    return "approximated";
+  }
+  return user_calibration ? "user" : "factory";
+}
+
 // Maximum CW input of the data sheet: +30 dBm from 10 dB attenuation up, +20 dBm below.
 constexpr double safe_input_high_dbm = 30;
 constexpr double safe_input_low_dbm = 20;

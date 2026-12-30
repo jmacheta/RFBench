@@ -24,6 +24,7 @@
 #include "rfbench/device/device.hpp"
 #include "rfbench/device/helpers.hpp"
 #include "rfbench/device/text.hpp"
+#include "fsh_parse.hpp"
 #include "rfbench/plugins/fsh/fsh_device.hpp"
 #include "rfbench/transport/contract.hpp"
 #include "rfbench/transport/scpi.hpp"
@@ -107,11 +108,6 @@ inline std::unexpected<device::Error> cancelled(std::string what) {
   return std::unexpected{device::Error{.code = device::Code::cancelled, .message = "fsh: " + std::move(what), .id = ""}};
 }
 
-/** An empty or short reply is a trace register not filled yet, for about a second after INIT:CONT ON or a settings change. */
-inline bool nan_trace_complete(std::string_view reply) {
-  return !trim(reply).empty() && split(reply, ',').size() == static_cast<std::size_t>(trace_points);
-}
-
 template <class Table> std::optional<std::string_view> find_name(Table const &table, std::string_view key) {
   for(auto const &[name, id] : table) {
     if(name == key) {
@@ -174,22 +170,6 @@ inline std::string nan_channel_id(std::string_view scpi) {
   std::string out{scpi};
   std::ranges::transform(out, out.begin(), [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
   return out;
-}
-
-// A manual's name matches case-insensitively as a prefix of at least three letters, as the GPS quality does.
-inline std::string calibration_state(std::string_view cal_stat, bool user_calibration) {
-  auto const prefix = [](std::string_view reply, std::string_view name) {
-    if(reply.size() < 3 || reply.size() > name.size()) {
-      return false;
-    }
-    return std::ranges::equal(reply, name.substr(0, reply.size()), [](char given, char manual) {
-      return std::tolower(static_cast<unsigned char>(given)) == std::tolower(static_cast<unsigned char>(manual));
-    });
-  };
-  if(prefix(trim(cal_stat), "APPROXIMATED")) {
-    return "approximated";
-  }
-  return user_calibration ? "user" : "factory";
 }
 
 struct Identity {

@@ -19,6 +19,7 @@
 #include "rfbench/device/helpers.hpp"
 #include "rfbench/device/scan_ranges.hpp"
 #include "rfbench/device/scpi_instrument.hpp"
+#include "esr_parse.hpp"
 #include "rfbench/plugins/esr/esr_device.hpp"
 #include "rfbench/transport/contract.hpp"
 #include "rfbench/transport/scpi.hpp"

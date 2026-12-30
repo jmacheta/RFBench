@@ -33,6 +33,7 @@
 #include "rfbench/test_support/lossy_stream.hpp"
 #include "rfbench/test_support/posix.hpp"
 
+#include "fsh_parse.hpp"
 #include "rfbench/plugins/fsh/fsh_device.hpp"
 #include "rfbench/test_support/latency.hpp"
 

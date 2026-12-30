@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 
+#include "fsh_parse.hpp"
 #include "fsh_session.hpp"
 
 namespace {

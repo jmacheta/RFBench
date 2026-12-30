@@ -22,7 +22,7 @@ target_link_libraries(rfbench_fsh PUBLIC rfbench_device rfbench_transport)
 set_target_properties(rfbench_fsh PROPERTIES POSITION_INDEPENDENT_CODE ON CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 
 if (UNIX)
-  rfbench_add_fuzzer(fsh_reply LIBRARY rfbench_fsh)
+  rfbench_add_fuzzer(fsh_reply LIBRARY rfbench_fsh INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/src/include_private)
   rfbench_add_fuzzer(fsh_state LIBRARY rfbench_fsh INCLUDE "${RFBench_SOURCE_DIR}/sdk/test_support/include")
 endif ()
 
@@ -31,6 +31,7 @@ target_link_libraries(rfbench_plugin_fsh PRIVATE rfbench_fsh)
 
 if (RFBENCH_TESTS)
   add_executable(rfbench_ut_fsh tests/ut_fsh.cpp tests/ut_fsh_state.cpp)
+  target_include_directories(rfbench_ut_fsh PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/include_private)
   target_link_libraries(rfbench_ut_fsh PRIVATE rfbench_fsh rfbench_test_support GTest::gtest_main)
   target_compile_definitions(
     rfbench_ut_fsh PRIVATE RFBENCH_UT_FSH_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data" RFBENCH_UT_MODULE_FSH="$<TARGET_FILE:rfbench_plugin_fsh>"

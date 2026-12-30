@@ -19,6 +19,15 @@ namespace rfbench::plugins::fsh {
 
 using namespace rfbench::device;
 
+namespace {
+
+/** An empty or short reply is a trace register not filled yet, for about a second after INIT:CONT ON or a settings change. */
+bool nan_trace_complete(std::string_view reply) {
+  return !trim(reply).empty() && split(reply, ',').size() == static_cast<std::size_t>(trace_points);
+}
+
+} // namespace
+
 Result<void> FshDevice::finish_nan_measurement(Sink &sink, Pending &measurement, std::string const &reply_text) {
   auto phases = parse_fsh_trace(reply_text);
   if(!phases.has_value()) {

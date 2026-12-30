@@ -1,4 +1,5 @@
 // The first byte picks the parser, the rest is the reply.
+#include "fsh_parse.hpp"
 #include "rfbench/plugins/fsh/fsh_device.hpp"
 
 #include <cstddef>
