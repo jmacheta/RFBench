@@ -241,7 +241,7 @@ struct Terminal {
 
 TEST(SerialPort, WritesReadsUntilADelimiterAndKeepsTheRest) {
   Terminal const terminal;
-  auto port = rfbench::transport::SerialPort::open(terminal.slave, 115200);
+  auto port = rfbench::transport::SerialPort::open(terminal.slave);
   ASSERT_TRUE(port.has_value());
   ASSERT_TRUE(port->write("hello\r").has_value());
   std::string typed(6, '\0');
@@ -263,11 +263,10 @@ TEST(SerialPort, WritesReadsUntilADelimiterAndKeepsTheRest) {
 
 TEST(SerialPort, IsExclusiveAndRefusesWhatItCannotOpen) {
   Terminal const terminal;
-  auto const first = rfbench::transport::SerialPort::open(terminal.slave, 115200);
+  auto const first = rfbench::transport::SerialPort::open(terminal.slave);
   ASSERT_TRUE(first.has_value());
-  EXPECT_EQ(rfbench::transport::SerialPort::open(terminal.slave, 115200).error().status, Status::in_use);
-  EXPECT_EQ(rfbench::transport::SerialPort::open("/dev/null/none", 115200).error().status, Status::failed);
-  EXPECT_EQ(rfbench::transport::SerialPort::open(terminal.slave, 12345).error().message, "unsupported baud rate 12345");
+  EXPECT_EQ(rfbench::transport::SerialPort::open(terminal.slave).error().status, Status::in_use);
+  EXPECT_EQ(rfbench::transport::SerialPort::open("/dev/null/none").error().status, Status::failed);
 }
 
 TEST(SerialPort, RefusesAPortThatAnotherProgramLocked) {
@@ -276,7 +275,7 @@ TEST(SerialPort, RefusesAPortThatAnotherProgramLocked) {
   int const other = ::open(terminal.slave.c_str(), O_RDWR | O_NOCTTY);
   ASSERT_GE(other, 0);
   ASSERT_EQ(::flock(other, LOCK_EX | LOCK_NB), 0); // a program that ignores the exclusive-open flag, as flock users do
-  EXPECT_EQ(rfbench::transport::SerialPort::open(terminal.slave, 115200).error().status, Status::in_use);
+  EXPECT_EQ(rfbench::transport::SerialPort::open(terminal.slave).error().status, Status::in_use);
   ::close(other);
 }
 
@@ -290,7 +289,7 @@ TEST(SerialPort, RestoresTheSettingsItFoundWhenItCloses) {
   before.c_lflag |= ECHO | ICANON;
   ASSERT_EQ(::tcsetattr(other, TCSANOW, &before), 0);
   {
-    auto const port = rfbench::transport::SerialPort::open(terminal.slave, 115200);
+    auto const port = rfbench::transport::SerialPort::open(terminal.slave);
     ASSERT_TRUE(port.has_value());
     termios during{};
     ASSERT_EQ(::tcgetattr(other, &during), 0);
@@ -314,7 +313,7 @@ void ignore_signal([[maybe_unused]] int signal_number) {}
 
 TEST(SerialPort, ASignalDoesNotShortenAWait) {
   Terminal const terminal;
-  auto port = rfbench::transport::SerialPort::open(terminal.slave, 115200);
+  auto port = rfbench::transport::SerialPort::open(terminal.slave);
   ASSERT_TRUE(port.has_value());
   struct sigaction action{};
   action.sa_handler = ignore_signal;
@@ -340,7 +339,7 @@ TEST(SerialPort, ASignalDoesNotShortenAWait) {
 
 TEST(SerialPort, ReportsAPortThatIsGone) {
   auto terminal = std::make_unique<Terminal>();
-  auto port = rfbench::transport::SerialPort::open(terminal->slave, 115200);
+  auto port = rfbench::transport::SerialPort::open(terminal->slave);
   ASSERT_TRUE(port.has_value());
   terminal.reset();
   EXPECT_EQ(port->read_until("ch> ", 1s).error().status, Status::disconnected);

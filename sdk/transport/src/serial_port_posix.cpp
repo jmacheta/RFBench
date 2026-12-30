@@ -1,4 +1,3 @@
-#include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <string>
@@ -19,8 +18,6 @@ namespace rfbench::transport {
 
 namespace {
 
-constexpr std::array<std::pair<unsigned, speed_t>, 8> speeds{
-    {{9600, B9600}, {19200, B19200}, {38400, B38400}, {57600, B57600}, {115200, B115200}, {230400, B230400}, {460800, B460800}, {921600, B921600}}};
 constexpr std::chrono::milliseconds write_timeout{1000};
 
 using posix::system_error;
@@ -54,11 +51,7 @@ SerialPort::SerialPort(SerialPort &&other) noexcept = default;
 SerialPort &SerialPort::operator=(SerialPort &&other) noexcept = default;
 SerialPort::~SerialPort() = default;
 
-Result<SerialPort> SerialPort::open(std::string const &path, unsigned baud) {
-  auto const *const speed = std::ranges::find(speeds, baud, &std::pair<unsigned, speed_t>::first);
-  if(speed == speeds.end()) {
-    return std::unexpected{Error{.status = Status::failed, .message = "unsupported baud rate " + std::to_string(baud)}};
-  }
+Result<SerialPort> SerialPort::open(std::string const &path) {
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,hicpp-vararg): open's signature is variadic; without O_CREAT no mode follows the flags
   int const descriptor = ::open(path.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
   if(descriptor < 0) {
@@ -78,7 +71,7 @@ Result<SerialPort> SerialPort::open(std::string const &path, unsigned baud) {
   settings.c_cflag &= ~static_cast<tcflag_t>(CSTOPB | CRTSCTS);
   settings.c_cc[VMIN] = 0;
   settings.c_cc[VTIME] = 0;
-  if(::cfsetspeed(&settings, speed->second) != 0 || ::tcsetattr(descriptor, TCSANOW, &settings) != 0 || ::tcflush(descriptor, TCIOFLUSH) != 0) {
+  if(::cfsetspeed(&settings, B115200) != 0 || ::tcsetattr(descriptor, TCSANOW, &settings) != 0 || ::tcflush(descriptor, TCIOFLUSH) != 0) {
     return system_error("configure " + path);
   }
   return SerialPort{std::move(impl)};

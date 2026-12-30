@@ -386,7 +386,7 @@ TEST(LibreCal, ALibreCalAnotherProgramHoldsIsListedAsInUse) {
   context.serial_ports = {{.path = slave, .vendor_id = 0x1209, .product_id = 0x4122, .serial = "AAA", .product = "LibreCAL", .manufacturer = ""}};
   LibreCalDriver driver;
   {
-    auto const holder = transport::SerialPort::open(slave, 115200);
+    auto const holder = transport::SerialPort::open(slave);
     ASSERT_TRUE(holder.has_value());
     EXPECT_TRUE(driver.discover(context).at(0).in_use);
     EXPECT_EQ(::fcntl(master, F_SETFL, O_NONBLOCK), 0); // NOLINT(cppcoreguidelines-pro-type-vararg,hicpp-vararg): fcntl is variadic
@@ -394,7 +394,7 @@ TEST(LibreCal, ALibreCalAnotherProgramHoldsIsListedAsInUse) {
     EXPECT_LT(::read(master, &byte, 1), 0) << "nothing is sent to a held module";
   }
   EXPECT_FALSE(driver.discover(context).at(0).in_use);
-  EXPECT_TRUE(transport::SerialPort::open(slave, 115200).has_value()) << "discovery lets the port go";
+  EXPECT_TRUE(transport::SerialPort::open(slave).has_value()) << "discovery lets the port go";
   ::close(master);
 }
 #endif

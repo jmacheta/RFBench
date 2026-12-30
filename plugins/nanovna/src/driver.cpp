@@ -24,8 +24,6 @@ constexpr std::uint16_t stm32_product = 0x5740;
 constexpr std::uint16_t v2_vendor = 0x04b4;
 constexpr std::uint16_t v2_product = 0x0008;
 constexpr double least_limit_hz = 1e6;
-constexpr unsigned baud_rate = 115200; // ignored by USB CDC
-
 /** Nothing for any other port. The STM32 ID is the tinySA's too, so the product tells them apart. */
 std::optional<Dialect> dialect_of(transport::UsbSerialPort const &port) {
   if(port.matches(stm32_vendor, stm32_product, "NanoVNA")) {
@@ -90,7 +88,7 @@ Result<std::unique_ptr<Device>> NanoVnaDriver::open(std::string_view address, Ho
   }
   options.dialect = *dialect;
   options.product = label_of(*port);
-  auto serial = transport::SerialPort::open(port->path, baud_rate);
+  auto serial = transport::SerialPort::open(port->path);
   if(!serial.has_value()) {
     return std::unexpected(to_device_error(serial.error()));
   }
