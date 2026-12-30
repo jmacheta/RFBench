@@ -199,7 +199,6 @@ Placed place_at_x(Trace const &trace, double at_x, Readout &readout) RFBENCH_PRE
   auto const nearest = std::ranges::min_element(trace.x, {}, [at_x](double point) { return std::abs(point - at_x); });
   auto const index = static_cast<std::size_t>(nearest - trace.x.begin());
   Placed const placed{.found = true, .index = index, .x = trace.x[index], .level = trace.level[index], .channel = trace.channel};
-  fill_value(readout, trace, placed);
   return placed;
 }
 
@@ -223,87 +222,69 @@ std::optional<Placed> next_peak_place(Trace const &trace, Placed const &relative
   return place_extremum(trace, *next, false);
 }
 
-/** `relative` is for next_peak, peak_left, peak_right and ndb, else nullptr. */
-Placed place(MarkerSpec const &spec, Trace const &trace, Placed const *relative, double excursion, Readout &readout) {
+/** The nearest points `down` dB under the marker, on both sides; not found where a side ends or has a gap first. */
+Placed place_ndb(Placed const &marker, Trace const &trace, double down, Readout &readout) {
   std::size_t const count = trace.level.size();
-  if(count == 0) {
+  double const threshold = marker.level - down;
+  std::size_t left = marker.index;
+  while(left > 0 && !(trace.level[left - 1] <= threshold)) {
+    --left;
+  }
+  std::size_t right = marker.index;
+  while(right + 1 < count && !(trace.level[right + 1] <= threshold)) {
+    ++right;
+  }
+  // Neither an end of the trace nor a gap is a crossing.
+  if(left == 0 || right + 1 == count || trace.level[left - 1] == -std::numeric_limits<double>::infinity() ||
+     trace.level[right + 1] == -std::numeric_limits<double>::infinity()) {
     return {};
   }
+  double const left_x = crossing({.x = trace.x[left], .y = trace.level[left]}, {.x = trace.x[left - 1], .y = trace.level[left - 1]}, threshold);
+  double const right_x = crossing({.x = trace.x[right], .y = trace.level[right]}, {.x = trace.x[right + 1], .y = trace.level[right + 1]}, threshold);
+  readout.found = true;
+  readout.left = left_x;
+  readout.right = right_x;
+  readout.x = (left_x + right_x) / 2;
+  if(std::holds_alternative<std::vector<float>>(trace.channel->data)) {
+    readout.y = from_db(threshold, trace.scale);
+  }
+  return Placed{.found = true, .index = marker.index, .x = readout.x, .level = threshold, .channel = trace.channel};
+}
+
+/** `relative` is for next_peak, peak_left, peak_right and ndb, else nullptr. */
+Placed place(MarkerSpec const &spec, Trace const &trace, Placed const *relative, double excursion, Readout &readout) {
+  if(trace.level.empty() || (is_relative(spec.kind) && (relative == nullptr || !relative->found || relative->channel != trace.channel))) {
+    return {};
+  }
+  Placed placed;
   switch(spec.kind) {
   case MarkerKind::x:
-    return place_at_x(trace, spec.x, readout);
-  case MarkerKind::peak: {
-    auto const peaks = peaks_of(trace);
-    if(peaks.empty()) {
-      return {};
-    }
-    // peaks_of sorts stably, so equal levels keep their x order.
-    Placed const placed = place_extremum(trace, peaks.front(), false);
-    fill_value(readout, trace, placed);
-    return placed;
-  }
-  case MarkerKind::min: {
-    Placed const placed = place_extremum(trace, lowest_run(trace), true);
-    fill_value(readout, trace, placed);
-    return placed;
-  }
-  case MarkerKind::next_peak: {
-    if(relative == nullptr || !relative->found || relative->channel != trace.channel) {
-      return {};
-    }
-    auto const placed = next_peak_place(trace, *relative, excursion);
-    if(!placed.has_value()) {
-      return {};
-    }
-    fill_value(readout, trace, placed.value());
-    return placed.value();
-  }
-  case MarkerKind::peak_left:
-  case MarkerKind::peak_right: {
-    if(relative == nullptr || !relative->found || relative->channel != trace.channel) {
-      return {};
-    }
-    Placed const placed = place_directional(trace, *relative, excursion, spec.kind == MarkerKind::peak_left);
-    if(!placed.found) {
-      return {};
-    }
-    fill_value(readout, trace, placed);
-    return placed;
-  }
   case MarkerKind::noise:
-    return place_at_x(trace, spec.x, readout);
-  case MarkerKind::ndb: {
-    if(relative == nullptr || !relative->found || relative->channel != trace.channel) {
-      return {};
+    placed = place_at_x(trace, spec.x, readout);
+    break;
+  case MarkerKind::peak:
+    // peaks_of sorts stably, so equal levels keep their x order.
+    if(auto const peaks = peaks_of(trace); !peaks.empty()) {
+      placed = place_extremum(trace, peaks.front(), false);
     }
-    double const threshold = relative->level - spec.db;
-    std::size_t left = relative->index;
-    while(left > 0 && !(trace.level[left - 1] <= threshold)) {
-      --left;
-    }
-    std::size_t right = relative->index;
-    while(right + 1 < count && !(trace.level[right + 1] <= threshold)) {
-      ++right;
-    }
-    // Neither an end of the trace nor a gap is a crossing.
-    if(left == 0 || right + 1 == count || trace.level[left - 1] == -std::numeric_limits<double>::infinity() ||
-       trace.level[right + 1] == -std::numeric_limits<double>::infinity()) {
-      return {};
-    }
-    double const left_x = crossing({.x = trace.x[left], .y = trace.level[left]}, {.x = trace.x[left - 1], .y = trace.level[left - 1]}, threshold);
-    double const right_x =
-        crossing({.x = trace.x[right], .y = trace.level[right]}, {.x = trace.x[right + 1], .y = trace.level[right + 1]}, threshold);
-    readout.found = true;
-    readout.left = left_x;
-    readout.right = right_x;
-    readout.x = (left_x + right_x) / 2;
-    if(std::holds_alternative<std::vector<float>>(trace.channel->data)) {
-      readout.y = from_db(threshold, trace.scale);
-    }
-    return Placed{.found = true, .index = relative->index, .x = readout.x, .level = threshold, .channel = trace.channel};
+    break;
+  case MarkerKind::min:
+    placed = place_extremum(trace, lowest_run(trace), true);
+    break;
+  case MarkerKind::next_peak:
+    placed = next_peak_place(trace, *relative, excursion).value_or(Placed{});
+    break;
+  case MarkerKind::peak_left:
+  case MarkerKind::peak_right:
+    placed = place_directional(trace, *relative, excursion, spec.kind == MarkerKind::peak_left);
+    break;
+  case MarkerKind::ndb:
+    return place_ndb(*relative, trace, spec.db, readout); // fills its readout itself: two edges and their middle
   }
+  if(placed.found) {
+    fill_value(readout, trace, placed);
   }
-  return {};
+  return placed;
 }
 
 } // namespace
