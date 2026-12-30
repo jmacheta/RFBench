@@ -350,16 +350,24 @@ struct Search {
   [[nodiscard]] bool anchored(Limit const &range) const { return range.from == "zero" || carrier.has_value(); }
   [[nodiscard]] double reference() const { return carrier.has_value() ? carrier->level : 0; }
 
-  /** The first range that holds `at_x`; the number of ranges when none does. */
+  /** The range with the lowest limit among those holding `at_x`; the number of ranges when none does. */
   [[nodiscard]] std::size_t range_at(double at_x) const {
+    std::size_t out = ranges.size();
+    double lowest = std::numeric_limits<double>::infinity();
     for(std::size_t index = 0; index < ranges.size(); ++index) {
-      for(Window const &window : windows_of(ranges[index], {.centre = carrier_x, .width = width})) {
-        if(anchored(ranges[index]) && at_x >= window.low && at_x <= window.high) {
-          return index;
+      Limit const &range = ranges[index];
+      for(Window const &window : windows_of(range, {.centre = carrier_x, .width = width})) {
+        if(!anchored(range) || at_x < window.low || at_x > window.high) {
+          continue;
+        }
+        double const limit = range.level_at(distance_of(range, at_x, carrier_x, width)) + (range.unit == "dBc" ? reference() : 0);
+        if(limit < lowest) {
+          out = index;
+          lowest = limit;
         }
       }
     }
-    return ranges.size();
+    return out;
   }
 
   /** Why the range has no whole verdict, "" when it has. */

@@ -3,6 +3,7 @@
 #include <complex>
 #include <cstddef>
 #include <functional>
+#include <iterator>
 #include <optional>
 #include <ranges>
 #include <set>
@@ -23,7 +24,12 @@ std::optional<double> line_level(LimitSpec const &line, double at_x) {
     return std::nullopt; // past the line's last point: no extrapolation
   }
   if(found->x == at_x) {
-    return found->y;
+    // A step: the stricter side.
+    double out = found->y;
+    for(auto next = std::next(found); next != line.points.end() && next->x == at_x; ++next) {
+      out = line.kind == LimitKind::upper ? std::min(out, next->y) : std::max(out, next->y);
+    }
+    return out;
   }
   if(found == line.points.begin()) {
     return std::nullopt; // before the line's first point: no extrapolation

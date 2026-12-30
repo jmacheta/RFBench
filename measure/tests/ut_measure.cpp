@@ -5720,3 +5720,24 @@ TEST(Measure, ALimitInDbcHasNoVerdictAgainstACarrierWindowPartlyOutsideTheSpan) 
   EXPECT_TRUE(row(aclr, "a1_upper_rel").partial);
   EXPECT_FALSE(row(aclr, "a1_upper_rel").passed.has_value());
 }
+
+TEST(Measure, AtAStepOfALimitTheStricterSideCounts) {
+  // Spurious: -40 dBm at 50 Hz, where a -36 dBm range and a -54 dBm range meet.
+  auto const spurs = measurement_of(mask_trace({{50, -40.0F}}),
+                                    spec_of("spurious", R"({"ranges":[{"start":0,"stop":50,"level":-36},{"start":50,"stop":100,"level":-54}]})"));
+  EXPECT_NEAR(row(spurs, "range2").margin.value_or(0), -14.0, 1e-5);
+  EXPECT_EQ(spurs.passed, false);
+  // A line with a step at 50 Hz: -40 dBm there is 14 dB over an upper line, and 10 dB under a lower line that steps up to -30 there.
+  Settings settings = mode(TraceMode::clear_write);
+  rfbench::measure::LimitSpec line{.id = "l1", .name = "step", .unit = "dBm", .points = {{0, -36}, {50, -36}, {50, -54}, {100, -54}}};
+  settings.limits = {line};
+  line.id = "l2";
+  line.kind = rfbench::measure::LimitKind::lower;
+  line.points = {{0, -90}, {50, -90}, {50, -30}, {51, -90}, {100, -90}};
+  settings.limits.push_back(line);
+  Processor processor{settings};
+  auto const result = processor.process(mask_trace({{50, -40.0F}}), schema(), 1);
+  ASSERT_TRUE(result.has_value() && result->limits.has_value());
+  EXPECT_NEAR(result->limits->lines[0].worst_margin.value_or(0), -14.0, 1e-5);
+  EXPECT_NEAR(result->limits->lines[1].worst_margin.value_or(0), -10.0, 1e-5);
+}
