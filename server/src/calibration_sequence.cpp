@@ -88,8 +88,8 @@ public:
   }
 
   JobCalls calls;
-  Entry const vna_entry;
-  Vna const vna;
+  Entry vna_entry;
+  Vna vna;
   Values before;
   double average = 1; // sweeps per frame
   std::size_t steps = 1;

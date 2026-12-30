@@ -61,7 +61,7 @@ public:
   // Keeps the settings that restore() puts back; `more` is what the job changes beside the sweeper's.
   Result<void> remember(std::vector<device::Id> more = {});
   // Off while several settings are written: a write waits for the sweep under way.
-  Result<void> set_sweeping(bool on);
+  Result<void> set_sweeping(bool enabled);
   // The device may coerce. The next sweep must have reached its sequence.
   Result<device::WriteReport> set(Values changes, When when = When::running);
   [[nodiscard]] std::optional<Value> held_value(device::Id const &id) const;

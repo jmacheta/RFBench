@@ -63,13 +63,13 @@ Result<void> DeviceManager::Impl::SweepCalls::remember(std::vector<device::Id> m
   return {};
 }
 
-Result<void> DeviceManager::Impl::SweepCalls::set_sweeping(bool on) {
-  if(!sweeper.continuous || sweeping == on) {
+Result<void> DeviceManager::Impl::SweepCalls::set_sweeping(bool enabled) {
+  if(!sweeper.continuous || sweeping == enabled) {
     return {};
   }
-  auto const done = set({{sweeper.continuous->id, Value{on}}});
+  auto const done = set({{sweeper.continuous->id, Value{enabled}}});
   if(done) {
-    sweeping = on;
+    sweeping = enabled;
   }
   return taken(done);
 }

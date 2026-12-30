@@ -237,7 +237,7 @@ Result<DeviceManager::Impl::ToneCalls::Reading> DeviceManager::Impl::ToneCalls::
   {
     device::Lock const lock{calls.manager.mutex};
     sequence = sdr->cache.settings_sequence;
-    deadline += 2 * calls.running_sweep(*sdr);
+    deadline += 2 * JobCalls::running_sweep(*sdr);
   }
   bool dropped = false;
   for(;;) {
