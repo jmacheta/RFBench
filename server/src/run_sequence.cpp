@@ -280,26 +280,31 @@ private:
 
   // What the device read back.
   Result<void> report_used(std::size_t index) {
-    std::vector<std::pair<std::string, device::Id>> wanted;
+    struct Wanted {
+      std::string field;
+      device::Id id;
+      device::Parameter const *parameter = nullptr; // whose choices its value is one of
+    };
+    std::vector<Wanted> wanted;
     constexpr std::size_t own = 5; // vbw, sweep time, detector, window, points
     wanted.reserve(sweeper.settings.size() + own);
     for(auto const &[field, id] : sweeper.settings) {
-      wanted.emplace_back(field, id);
+      wanted.push_back({.field = field, .id = id});
     }
     for(auto const &[field, parameter] :
         {std::pair{"vbw", &vbw}, std::pair{"sweep_time", &sweep_time}, std::pair{"detector", &detector}, std::pair{"window", &fft_window}}) {
       bool const asked = parameter != &sweep_time || about(index).conditions.sweep_time; // else what a device states may not be the real one
       if(*parameter && asked) {
-        wanted.emplace_back(field, (*parameter)->id);
+        wanted.push_back({.field = field, .id = (*parameter)->id, .parameter = &**parameter});
       }
     }
     if(sweeper.points) {
-      wanted.emplace_back("points", sweeper.points->id);
+      wanted.push_back({.field = "points", .id = sweeper.points->id, .parameter = &*sweeper.points});
     }
     std::vector<device::Id> ids;
     ids.reserve(wanted.size());
-    for(auto const &[field, id] : wanted) {
-      ids.push_back(id);
+    for(auto const &one : wanted) {
+      ids.push_back(one.id);
     }
     auto const values = last_told(ids);
     if(!values) {
@@ -307,13 +312,13 @@ private:
     }
     auto const &mode = about(index).conditions.trace_mode;
     nlohmann::json used{{"trace_mode", mode.empty() ? std::string{"clear_write"} : mode}};
-    for(auto const &[field, id] : wanted) {
+    for(auto const &[field, id, parameter] : wanted) {
       auto const *const value = device::find_value(*values, id);
       if(value == nullptr || std::holds_alternative<std::monostate>(*value)) {
         continue;
       }
       if(auto const *const text = std::get_if<std::string>(value); text != nullptr) {
-        used[field] = detector ? tag_value_of_choice(*detector, *text) : *text;
+        used[field] = parameter != nullptr ? tag_value_of_choice(*parameter, *text) : *text;
       } else {
         used[field] = device::to_json(*value);
       }
