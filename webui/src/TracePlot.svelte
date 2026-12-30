@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { isLeftOut, pixelRatio } from "./lib/picture_mode";
+  import { pixelRatio } from "./lib/picture_mode";
   import { onMount } from "svelte";
   import uPlot from "uplot";
   import "uplot/dist/uPlot.min.css";
@@ -12,13 +12,14 @@
   import { formatSI, levelText, pointSpacing, readoutText } from "./lib/format";
   import { key_help, type KeyAction } from "./lib/keys";
   import { markerKey, plotGestures, zoomOf } from "./lib/plot_gestures";
-  import { fitToBox, setDataKeepingZoom, shownRange, axisScale, axisStyle, axisTitle, cssColor, drawFailing, failingPoints, limitColor, limitStroke, logSplits, plot_font, zoomWindow, seriesColor, seriesName, tickTexts, type PlotUnit, plot_padding_right } from "./lib/plot";
+  import { fitToBox, setDataKeepingZoom, shownRange, axisScale, axisStyle, axisTitle, cssColor, limitStroke, logSplits, zoomWindow, seriesColor, seriesName, tickTexts, type PlotUnit, plot_padding_right } from "./lib/plot";
   import { aspectOf, plotPicture } from "./lib/picture_plot";
   import type { DeviceSession } from "./lib/session.svelte";
   import AxisControl from "./AxisControl.svelte";
   import type { Underlay } from "./lib/spectral2d";
   import { drawClipSigns, type Range } from "./lib/axis";
-  import { cursorTags, drawLineNames } from "./lib/cursor_tags";
+  import { cursorTags } from "./lib/cursor_tags";
+  import { drawArt, drawDisplayLine, drawLimits, drawMarkers, drawPoints } from "./lib/trace_layers";
 
   let {
     session,
@@ -145,24 +146,6 @@
     if (fixed !== null && (plot.scales.y.min !== fixed.min || plot.scales.y.max !== fixed.max)) {
       plot.setScale("y", fixed);
     }
-    el.dataset.xMin = String(plot.scales.x.min ?? "");
-    el.dataset.xMax = String(plot.scales.x.max ?? "");
-    el.dataset.yMin = String(plot.scales.y.min ?? "");
-    el.dataset.yMax = String(plot.scales.y.max ?? "");
-    // for the specs that drag a marker
-    const drawn = plot;
-    el.dataset.markerPos = unit.markers.map((marker) => `${marker.id}:${Math.round(drawn.valToPos(marker.x, "x", true))},${Math.round(drawn.valToPos(marker.y, "y", true))}`).join(";");
-    el.dataset.memory = current.memoryNames.map((memory) => memory.name).join(",");
-    el.dataset.points = (unit.points ?? []).map((point) => (point.final ? "final" : "peak")).join(",");
-    // for the specs: where the marks and the lines stand, in canvas pixels
-    const spot = (x: number, y: number): string => `${Math.round(drawn.valToPos(x, "x", true))},${Math.round(drawn.valToPos(y, "y", true))}`;
-    el.dataset.pointPos = (unit.points ?? []).map((point) => spot(point.x, point.y)).join(";");
-    // the states of the limit lines' pieces: the art's, then each line's
-    el.dataset.limitStates = [(unit.art?.segments ?? []).map((segment) => segment.state ?? "none"), ...current.data.series.map((series) => (series.pieces ?? []).map((piece) => piece.state ?? "none"))].filter((states) => states.length > 0).map((states) => states.join()).join("|");
-    el.dataset.logX = current.logX ?? "";
-    el.dataset.series = String(current.data.series.length);
-    el.dataset.xUnit = axisScale(current.data.x, current.data.xUnit).unit;
-    el.dataset.yUnit = current.data.series[0]?.unit ?? "";
   });
 
   // A new underlay repaints; the traces' paths stay.
@@ -234,7 +217,7 @@
     const ticks = (_u: uPlot, splits: number[], _axis: number, _space: number, step: number): string[] => tickTexts(splits, step);
     const hooks: uPlot.Hooks.Arrays = {
       drawAxes: [(u) => underlay?.draw(u, plotXUnit)],
-      draw: [drawArt, drawDisplayLine, drawLimits, drawPoints, drawMarkers, drawClip],
+      draw: layers,
       // The split plots share the x scale.
       setScale: [(u, key) => {
         if (key === "x") {
@@ -297,248 +280,47 @@
     plot?.setScale("x", { min: xs[0], max: xs[xs.length - 1] });
   }
 
-  function drawLimits(u: uPlot): void {
-    const failed = unit.data.series.filter((series) => series.failing !== undefined);
-    if (container !== null) {
-      container.dataset.failing = failed.map((series) => series.id).join(",");
-    }
-    const ctx = u.ctx;
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(u.bbox.left, u.bbox.top, u.bbox.width, u.bbox.height);
-    ctx.clip();
-    for (const series of failed) {
-      const at = (index: number): [number, number] => [u.valToPos(unit.data.x[index], "x", true), u.valToPos(series.values[index], "y", true)];
-      drawFailing(ctx, at, failingPoints(unit.data.x, series.values, series.failing!), pixelRatio());
-    }
-    ctx.restore();
-  }
-
-  function drawArt(u: uPlot): void {
-    const art = unit.art;
-    // for the specs: where the pieces stand, in canvas pixels
-    if (container !== null) {
-      const spot = (x: number, y: number): string => `${Math.round(u.valToPos(x, "x", true))},${Math.round(u.valToPos(y, "y", true))}`;
-      container.dataset.segments = (art?.segments ?? []).map((segment) => `${spot(segment.from, segment.y)},${spot(segment.to, segment.y2 ?? segment.y)}`).join(";");
-    }
-    if (art === undefined || art === null) {
-      return;
-    }
-    const ctx = u.ctx;
-    const ratio = pixelRatio();
-    ctx.save();
-    const trace = cssColor("--uplot-trace-1", "#0057b8");
-    ctx.globalAlpha = 0.12;
-    ctx.fillStyle = trace;
-    for (const band of art.bands) {
-      const from = u.valToPos(band.from, "x", true);
-      const to = u.valToPos(band.to, "x", true);
-      if (!Number.isFinite(from) || !Number.isFinite(to)) {
-        continue;
-      }
-      ctx.fillRect(Math.min(from, to), u.bbox.top, Math.abs(to - from), u.bbox.height);
-    }
-    ctx.globalAlpha = 1;
-    ctx.strokeStyle = cssColor("--uplot-axis", "#5a6068");
-    ctx.lineWidth = ratio;
-    for (const line of art.lines) {
-      const x = u.valToPos(line.x, "x", true);
-      if (!Number.isFinite(x)) {
-        continue;
-      }
-      ctx.beginPath();
-      ctx.moveTo(x, u.bbox.top);
-      ctx.lineTo(x, u.bbox.top + u.bbox.height);
-      ctx.stroke();
-    }
-    for (const hline of art.hlines ?? []) {
-      const y = u.valToPos(hline.y, "y", true);
-      if (!Number.isFinite(y)) {
-        continue;
-      }
-      ctx.beginPath();
-      if (hline.dashed === true) {
-        ctx.setLineDash([4 * ratio, 4 * ratio]);
-      }
-      ctx.moveTo(u.bbox.left, y);
-      ctx.lineTo(u.bbox.left + u.bbox.width, y);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(u.bbox.left, u.bbox.top, u.bbox.width, u.bbox.height);
-    ctx.clip();
-    for (const segment of art.segments ?? []) {
-      const from = u.valToPos(segment.from, "x", true);
-      const to = u.valToPos(segment.to, "x", true);
-      const y = u.valToPos(segment.y, "y", true);
-      const end = u.valToPos(segment.y2 ?? segment.y, "y", true);
-      if (![from, to, y, end].every(Number.isFinite)) {
-        continue;
-      }
-      ctx.strokeStyle = limitColor(segment.state);
-      // thicker where over: not by colour alone
-      ctx.lineWidth = (segment.state === "fail" ? 3.5 : 2) * ratio;
-      ctx.beginPath();
-      ctx.setLineDash(segment.dashed === true ? [6 * ratio, 4 * ratio] : []);
-      ctx.moveTo(from, y);
-      ctx.lineTo(to, end);
-      ctx.stroke();
-      if (segment.label !== undefined) {
-        ctx.font = `${11 * ratio}px ${plot_font}`;
-        ctx.textAlign = "right";
-        ctx.fillStyle = cssColor("--text", "#1b1f24");
-        ctx.fillText(segment.label, Math.min(to, u.bbox.left + u.bbox.width) - 2 * ratio, end + 13 * ratio);
-      }
-    }
-    ctx.restore();
-    ctx.font = `${11 * ratio}px ${plot_font}`;
-    ctx.textAlign = "center";
-    ctx.lineJoin = "round";
-    ctx.lineWidth = 3 * ratio;
-    for (const mark of art.marks) {
-      const x = u.valToPos(mark.x, "x", true);
-      const y = u.valToPos(mark.y, "y", true);
-      if (!Number.isFinite(x) || !Number.isFinite(y)) {
-        continue;
-      }
-      const size = 3.5 * ratio;
-      ctx.beginPath();
-      ctx.moveTo(x, y - size);
-      ctx.lineTo(x + size, y);
-      ctx.lineTo(x, y + size);
-      ctx.lineTo(x - size, y);
-      ctx.closePath();
-      ctx.fillStyle = trace;
-      ctx.fill();
-      // A halo of the background keeps the trace line from crossing the name.
-      ctx.strokeStyle = cssColor("--bg", "#ffffff");
-      ctx.strokeText(mark.label, x, y - 6 * ratio - size);
-      ctx.fillStyle = cssColor("--text", "#1b1f24");
-      ctx.fillText(mark.label, x, y - 6 * ratio - size);
-    }
-    ctx.restore();
-  }
-
-  function drawDisplayLine(u: uPlot): void {
-    const level = unit.displayLine;
-    if (container !== null) {
-      container.dataset.displayLine = level === undefined ? "" : String(level);
-    }
-    const y = level === undefined ? NaN : u.valToPos(level, "y", true);
-    const { left, top, width, height } = u.bbox;
-    if (level === undefined || !(y >= top && y <= top + height)) {
-      return;
-    }
-    const ctx = u.ctx;
-    const ratio = pixelRatio();
-    ctx.save();
-    ctx.strokeStyle = ctx.fillStyle = cssColor("--accent", "#0057b8");
-    ctx.lineWidth = ratio;
-    ctx.beginPath();
-    ctx.moveTo(left, y);
-    ctx.lineTo(left + width, y);
-    ctx.stroke();
-    ctx.font = `${11 * ratio}px ${plot_font}`;
-    ctx.textAlign = "left";
-    const below = y - top < 16 * ratio;
-    ctx.textBaseline = below ? "top" : "bottom";
-    ctx.fillText(valueText(level, unit.data.series[0]?.unit ?? ""), left + 4 * ratio, y + (below ? 3 : -2) * ratio);
-    ctx.restore();
-  }
-
-  function drawPoints(u: uPlot): void {
-    const ctx = u.ctx;
-    const ratio = pixelRatio();
-    const size = 5 * ratio;
-    ctx.save();
-    ctx.lineWidth = 2 * ratio;
-    for (const point of unit.points ?? []) {
-      const x = u.valToPos(point.x, "x", true);
-      const y = u.valToPos(point.y, "y", true);
-      if (x < u.bbox.left || x > u.bbox.left + u.bbox.width || y < u.bbox.top || y > u.bbox.top + u.bbox.height) {
-        continue;
-      }
-      const fail = point.fail === true ? cssColor("--danger", "#b3261e") : null;
-      ctx.beginPath();
-      if (point.final || point.shape === "diamond") {
-        ctx.moveTo(x, y - size);
-        ctx.lineTo(x + size, y);
-        ctx.lineTo(x, y + size);
-        ctx.lineTo(x - size, y);
-        ctx.closePath();
-        if (point.final) {
-          ctx.fillStyle = fail ?? cssColor(`--uplot-trace-${point.color}`, "#0057b8");
-          ctx.fill();
-          ctx.lineWidth = ratio;
-        } else {
-          ctx.lineWidth = 2 * ratio;
-        }
-      } else {
-        ctx.moveTo(x - size, y - size);
-        ctx.lineTo(x + size, y + size);
-        ctx.moveTo(x - size, y + size);
-        ctx.lineTo(x + size, y - size);
-        ctx.lineWidth = 2 * ratio;
-      }
-      ctx.strokeStyle = fail ?? cssColor("--text", "#1b1f24");
-      ctx.stroke();
-    }
-    ctx.restore();
-  }
-
-  function drawMarkers(u: uPlot): void {
-    const ctx = u.ctx;
-    const ratio = pixelRatio();
-    ctx.save();
-    ctx.fillStyle = cssColor("--text", "#1b1f24");
-    ctx.font = `${11 * ratio}px ${plot_font}`;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "alphabetic";
-    drawLineNames(u, unit.memoryNames);
-    for (const marker of unit.markers) {
-      if (isLeftOut(marker.id)) {
-        continue;
-      }
-      const cx = u.valToPos(marker.x, "x", true);
-      const cy = u.valToPos(marker.y, "y", true);
-      if (!Number.isFinite(cx) || !Number.isFinite(cy)) {
-        continue;
-      }
-      const size = 5 * ratio;
-      if (marker.left !== undefined && marker.right !== undefined) {
-        const left = u.valToPos(marker.left, "x", true);
-        const right = u.valToPos(marker.right, "x", true);
-        ctx.fillRect(left, cy - ratio, Math.max(right - left, ratio), 2 * ratio);
-        ctx.fillRect(left - ratio, cy - size, 2 * ratio, 2 * size);
-        ctx.fillRect(right - ratio, cy - size, 2 * ratio, 2 * size);
-        ctx.textAlign = "left";
-        ctx.fillText(marker.id, right + 2 * size, cy + 4 * ratio);
-        ctx.textAlign = "center";
-        continue;
-      }
-      ctx.beginPath();
-      ctx.moveTo(cx, cy - 2 * ratio);
-      ctx.lineTo(cx - size, cy - 2 * ratio - 1.6 * size);
-      ctx.lineTo(cx + size, cy - 2 * ratio - 1.6 * size);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillText(marker.id, cx, cy - 7 * ratio - 1.6 * size);
-      if (marker.noise !== undefined) {
-        ctx.fillText(levelText(marker.noise, marker.noise_unit ?? ""), cx, cy + 12 * ratio);
-      }
-    }
-    ctx.restore();
-  }
+  const layers: ((u: uPlot) => void)[] = [
+    (u) => drawArt(u, unit.art),
+    (u) => drawDisplayLine(u, unit.displayLine, (level) => valueText(level, unit.data.series[0]?.unit ?? "")),
+    (u) => drawLimits(u, unit.data.x, unit.data.series.filter((series) => series.failing !== undefined)),
+    (u) => drawPoints(u, unit.points ?? []),
+    (u) => drawMarkers(u, unit.markers, unit.memoryNames),
+    drawClip,
+    describe,
+  ];
 
   /** The sides stand in `data-clip`. */
   function drawClip(u: uPlot): void {
     if (container !== null) {
       container.dataset.clip = unit.logY === true ? "" : drawClipSigns(u, cssColor("--text", "#1b1f24"));
-      container.dataset.yMin = String(u.scales.y.min ?? "");
-      container.dataset.yMax = String(u.scales.y.max ?? "");
     }
+  }
+
+  /** For the specs: what is drawn and where it stands, in canvas pixels. */
+  function describe(u: uPlot): void {
+    const el = container;
+    if (el === null) {
+      return;
+    }
+    const spot = (x: number, y: number): string => `${Math.round(u.valToPos(x, "x", true))},${Math.round(u.valToPos(y, "y", true))}`;
+    el.dataset.xMin = String(u.scales.x.min ?? "");
+    el.dataset.xMax = String(u.scales.x.max ?? "");
+    el.dataset.yMin = String(u.scales.y.min ?? "");
+    el.dataset.yMax = String(u.scales.y.max ?? "");
+    el.dataset.markerPos = unit.markers.map((marker) => `${marker.id}:${spot(marker.x, marker.y)}`).join(";");
+    el.dataset.memory = unit.memoryNames.map((memory) => memory.name).join(",");
+    el.dataset.points = (unit.points ?? []).map((point) => (point.final ? "final" : "peak")).join(",");
+    el.dataset.pointPos = (unit.points ?? []).map((point) => spot(point.x, point.y)).join(";");
+    el.dataset.segments = (unit.art?.segments ?? []).map((segment) => `${spot(segment.from, segment.y)},${spot(segment.to, segment.y2 ?? segment.y)}`).join(";");
+    el.dataset.failing = unit.data.series.filter((series) => series.failing !== undefined).map((series) => series.id).join(",");
+    el.dataset.displayLine = unit.displayLine === undefined ? "" : String(unit.displayLine);
+    // the states of the limit lines' pieces: the art's, then each line's
+    el.dataset.limitStates = [(unit.art?.segments ?? []).map((segment) => segment.state ?? "none"), ...unit.data.series.map((series) => (series.pieces ?? []).map((piece) => piece.state ?? "none"))].filter((states) => states.length > 0).map((states) => states.join()).join("|");
+    el.dataset.logX = unit.logX ?? "";
+    el.dataset.series = String(unit.data.series.length);
+    el.dataset.xUnit = axisScale(unit.data.x, unit.data.xUnit).unit;
+    el.dataset.yUnit = unit.data.series[0]?.unit ?? "";
   }
 
   function uPlotData(current: PlotUnit): uPlot.AlignedData {

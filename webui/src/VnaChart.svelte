@@ -1,10 +1,11 @@
 <script lang="ts">
-  import { isLeftOut, pixelRatio } from "./lib/picture_mode";
+  import { drawPlane, geometry, type PlaneLine } from "./lib/smith_chart";
+  import { isLeftOut } from "./lib/picture_mode";
   import type { TileExports } from "./tile_ops";
   import { onMount, getContext } from "svelte";
   import AxisControl from "./AxisControl.svelte";
   import { axisSetting, withAxis, type Range } from "./lib/axis";
-  import { axisValues, cssColor, isStale, plot_font, plotProvenance, frameStep, levelsOfChannel } from "./lib/plot";
+  import { axisValues, isStale, plotProvenance, frameStep, levelsOfChannel } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
   import { channelText, memoryTrace, type ViewPicture } from "./lib/picture";
   import PlotBadges from "./PlotBadges.svelte";
@@ -16,13 +17,12 @@
   import { measureOf } from "./lib/measure.svelte";
     import { key_help } from "./lib/keys";
   import { applyKeyAction, markerKey, writeToCenter } from "./lib/plot_gestures";
-  import { spreadTags, tag_height } from "./lib/cursor_tags";
   import { numberText, pointSpacing, readoutText } from "./lib/format";
   import type { DecodedFrame } from "./lib/protocol";
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
-  import { drawnMemories, drawnTraces, holds, memoryDash, traceOfMarker, type DrawnMemory } from "./lib/traces";
-  import { impedanceText, gammaOf, impedance, markersOnChannel, nearestPoint, reactanceCircle, referenceOhm, resistanceCircle, smith_grid, tileChannels, smith_readouts } from "./lib/vna";
+  import { drawnMemories, drawnTraces, holds, traceOfMarker } from "./lib/traces";
+  import { impedanceText, impedance, markersOnChannel, nearestPoint, referenceOhm, tileChannels, smith_readouts } from "./lib/vna";
 
   let {
     session,
@@ -59,12 +59,6 @@
 
   const stale = $derived(isStale(frame?.header.settings_sequence ?? 0, session.lastWriteSequence));
   const provenanceText = $derived(frame === null ? "" : plotProvenance(frame.header.provenance, schema));
-  interface PlaneLine {
-    id: number;
-    name: string;
-    values: Float32Array;
-    stored: DrawnMemory | null;
-  }
   const lines = $derived.by((): PlaneLine[] => {
     const current = frame;
     if (current === null) {
@@ -93,7 +87,6 @@
   );
   const corner = $derived(cornerRows(readouts, frame?.header.x.unit ?? "", measure.active(streamId), frameStep(frame), smith ? smithReadout : "polar"));
   let showProvenance = $state(false);
-  let markerDots: { id: string; re: number; im: number }[] = [];
 
   const radiusSetting = $derived(smith ? null : axisSetting(settings, "radius", ""));
   const fitted = (trace: Float32Array | null): number => {
@@ -107,9 +100,6 @@
   const setRadius = (range: Range | "auto" | null): void => onSettings({ ranges: withAxis(settings, "radius", range) });
 
   const z0 = $derived(referenceOhm(frame?.header));
-
-  // CSS pixels, for the labels at the rim
-  const label_margin = 26;
 
   onMount(() => {
     const off = latestFrames(session, stream.id, (next) => {
@@ -129,8 +119,8 @@
     };
   });
 
-  $effect(() => {
-    markerDots = readouts.flatMap((readout) => {
+  const markerDots = $derived(
+    readouts.flatMap((readout) => {
       const y = readout.y;
       if (readout.channel !== channel || y === undefined || typeof y !== "object") {
         return [];
@@ -140,9 +130,14 @@
         return [];
       }
       return [{ id: readout.id, re: y.re, im: y.im }];
-    });
+    }),
+  );
+
+  $effect(() => {
+    // the colours come from the style sheet
+    void scheme;
     if (canvas !== null) {
-      draw(canvas, lines, size, `${scheme} ${z0}`, smith, cursor, full);
+      drawPlane(canvas, { lines, dots: markerDots, area: size, smith, marked: cursor, top: full, z0 });
     }
   });
 
@@ -162,7 +157,7 @@
           square: true,
           draw: (width, height) => {
             const el = document.createElement("canvas");
-            draw(el, lines.filter((line) => !isLeftOut(line.name)), { width, height }, "", smith, -1, full);
+            drawPlane(el, { lines: lines.filter((line) => !isLeftOut(line.name)), dots: markerDots, area: { width, height }, smith, marked: -1, top: full, z0 });
             return el;
           },
         },
@@ -171,174 +166,6 @@
       markers: cornerRows(readouts, current.header.x.unit ?? "", "", frameStep(current), smith ? smithReadout : "polar").map((row) => ({ row, on: channel.toUpperCase() })),
       facts: smith ? [{ label: "Reference impedance", value: `${numberText(z0)} Ω` }] : [],
     };
-  }
-
-  function geometry(width: number, height: number): { cx: number; cy: number; radius: number } {
-    // the labels at the sides are wider than high
-    return { cx: width / 2, cy: height / 2, radius: Math.max(10, Math.min(width / 2 - 2 * label_margin, height / 2 - label_margin)) };
-  }
-
-  /** One canvas pixel per device pixel, drawn in CSS pixels; `_scheme` only makes a colour change redraw. */
-  function draw(el: HTMLCanvasElement, lines: PlaneLine[], area: { width: number; height: number }, _scheme: string, isSmith: boolean, marked: number, top: number): void {
-    if (area.width === 0 || area.height === 0) {
-      return;
-    }
-    const ratio = pixelRatio();
-    el.width = Math.round(area.width * ratio);
-    el.height = Math.round(area.height * ratio);
-    el.style.width = `${area.width}px`;
-    el.style.height = `${area.height}px`;
-    const ctx = el.getContext("2d");
-    if (ctx === null) {
-      return;
-    }
-    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-    ctx.clearRect(0, 0, area.width, area.height);
-    const { cx, cy, radius } = geometry(area.width, area.height);
-    const grid = cssColor("--uplot-grid", "#c9ccd2");
-    const axis = cssColor("--uplot-axis", "#5a6068");
-    ctx.font = `11px ${plot_font}`;
-    ctx.lineWidth = 1;
-    const circle = (x: number, y: number, r: number): void => {
-      ctx.beginPath();
-      ctx.arc(x, y, r, 0, 2 * Math.PI);
-      ctx.stroke();
-    };
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(cx, cy, radius, 0, 2 * Math.PI);
-    ctx.clip();
-    ctx.strokeStyle = grid;
-    if (isSmith) {
-      for (const r of smith_grid) {
-        const c = resistanceCircle(r);
-        circle(cx + c.cx * radius, cy - c.cy * radius, c.radius * radius);
-      }
-      for (const x of smith_grid.flatMap((entry) => [entry, -entry])) {
-        const c = reactanceCircle(x);
-        circle(cx + c.cx * radius, cy - c.cy * radius, c.radius * radius);
-      }
-    } else {
-      for (const r of [0.2, 0.4, 0.6, 0.8]) {
-        circle(cx, cy, r * radius);
-      }
-      for (let angle = 0; angle < 180; angle += 30) {
-        const dx = Math.cos((angle * Math.PI) / 180) * radius;
-        const dy = Math.sin((angle * Math.PI) / 180) * radius;
-        ctx.beginPath();
-        ctx.moveTo(cx - dx, cy + dy);
-        ctx.lineTo(cx + dx, cy - dy);
-        ctx.stroke();
-      }
-    }
-    ctx.beginPath();
-    ctx.moveTo(cx - radius, cy);
-    ctx.lineTo(cx + radius, cy);
-    ctx.stroke();
-    ctx.restore();
-    ctx.strokeStyle = axis;
-    circle(cx, cy, radius);
-    ctx.fillStyle = axis;
-    if (isSmith) {
-      ctx.textAlign = "center";
-      ctx.textBaseline = "bottom";
-      for (const r of [0, ...smith_grid]) {
-        const g = gammaOf(r, 0);
-        ctx.fillText(numberText(Number((r * z0).toPrecision(4))), cx + g.re * radius + (r === 0 ? 8 : 0), cy - 2);
-      }
-      ctx.textBaseline = "middle";
-      for (const x of smith_grid.flatMap((entry) => [entry, -entry])) {
-        const g = gammaOf(0, x);
-        ctx.textAlign = g.re > 0.1 ? "left" : g.re < -0.1 ? "right" : "center";
-        ctx.fillText(`${x > 0 ? "+" : "−"}j${numberText(Number((Math.abs(x) * z0).toPrecision(4)))}`, cx + g.re * (radius + 6), cy - g.im * (radius + 8));
-      }
-    } else {
-      ctx.textAlign = "center";
-      ctx.textBaseline = "bottom";
-      for (const r of [0.2, 0.4, 0.6, 0.8]) {
-        ctx.fillText(numberText(+(r * top).toPrecision(3)), cx + r * radius - 8, cy - 2);
-      }
-      ctx.textBaseline = "middle";
-      for (let angle = -150; angle <= 180; angle += 30) {
-        const a = (angle * Math.PI) / 180;
-        ctx.textAlign = Math.abs(Math.cos(a)) < 0.1 ? "center" : Math.cos(a) > 0 ? "left" : "right";
-        ctx.fillText(`${angle}°`, cx + Math.cos(a) * (radius + 5), cy - Math.sin(a) * (radius + 8));
-      }
-    }
-    el.dataset.points = "0";
-    el.dataset.radius = String(top);
-    el.dataset.clip = "";
-    const trace = lines.find((line) => line.stored === null)?.values ?? new Float32Array(0);
-    const drawn = lines.filter((line) => line.values.length >= 2);
-    if (drawn.length === 0) {
-      return;
-    }
-    // What the radius cuts off is marked in the corner.
-    const unit = radius / top;
-    let beyond = false;
-    for (const line of smith ? [] : drawn) {
-      for (let index = 0; index + 1 < line.values.length; index += 2) {
-        beyond ||= Math.hypot(line.values[index], line.values[index + 1]) > top * (1 + 1e-6);
-      }
-    }
-    ctx.save();
-    if (beyond) {
-      el.dataset.clip = "above";
-      ctx.fillStyle = axis;
-      ctx.textAlign = "left";
-      ctx.textBaseline = "top";
-      ctx.fillText("▲ outside the range", 4, 4);
-      ctx.beginPath();
-      ctx.arc(cx, cy, radius, 0, 2 * Math.PI);
-      ctx.clip();
-    }
-    ctx.lineWidth = 1.5;
-    const starts: { name: string; color: string; x: number; y: number }[] = [];
-    for (const line of drawn) {
-      const [x0, y0] = [cx + line.values[0] * unit, cy - line.values[1] * unit];
-      const color = cssColor(`--uplot-trace-${line.id}`, "#0057b8");
-      ctx.strokeStyle = ctx.fillStyle = color;
-      ctx.setLineDash(line.stored === null ? [] : memoryDash(line.stored.slot));
-      ctx.beginPath();
-      ctx.moveTo(x0, y0);
-      for (let index = 2; index + 1 < line.values.length; index += 2) {
-        ctx.lineTo(cx + line.values[index] * unit, cy - line.values[index + 1] * unit);
-      }
-      ctx.stroke();
-      ctx.setLineDash([]);
-      if (line.stored === null) {
-        // The first point shows the direction of the trace.
-        ctx.beginPath();
-        ctx.arc(x0, y0, 3, 0, 2 * Math.PI);
-        ctx.fill();
-      }
-      if (Number.isFinite(x0 + y0)) {
-        starts.push({ name: line.name, color, x: x0 + 4, y: y0 - 4 - tag_height });
-      }
-    }
-    const tops = spreadTags(starts.map(({ y }) => y), area.height);
-    ctx.textAlign = "left";
-    ctx.textBaseline = "bottom";
-    for (const [at, { name, color, x }] of starts.length > 1 ? starts.entries() : []) {
-      ctx.fillStyle = color;
-      ctx.fillText(name, x, tops[at] + tag_height);
-    }
-    if (marked >= 0 && marked < trace.length / 2) {
-      ctx.strokeStyle = axis;
-      circle(cx + trace[2 * marked] * unit, cy - trace[2 * marked + 1] * unit, 5);
-    }
-    ctx.strokeStyle = cssColor("--accent", "#0057b8");
-    ctx.lineWidth = 1.5;
-    for (const dot of markerDots.filter(({ id }) => !isLeftOut(id))) {
-      const [x, y] = [cx + dot.re * unit, cy - dot.im * unit];
-      circle(x, y, 4);
-      ctx.fillStyle = cssColor("--text", "#1b1f24");
-      ctx.textAlign = "left";
-      ctx.textBaseline = "bottom";
-      ctx.fillText(dot.id, x + 6, y - 3);
-    }
-    ctx.restore();
-    el.dataset.points = String(trace.length / 2);
   }
 
   function planeOf(event: { clientX: number; clientY: number }): { re: number; im: number; radius: number } | null {
