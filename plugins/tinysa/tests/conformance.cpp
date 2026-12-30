@@ -5,11 +5,11 @@
 #include <string>
 #include <vector>
 
+#include "fake.hpp"
 #include "rfbench/conformance/suite.hpp"
 #include "rfbench/device/device.hpp"
 #include "rfbench/plugins/tinysa/tinysa_device.hpp"
 #include "rfbench/transport/stream.hpp"
-#include "fake.hpp"
 #include "spy.hpp"
 
 namespace {

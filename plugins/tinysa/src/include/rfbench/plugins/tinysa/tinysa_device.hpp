@@ -35,7 +35,8 @@ struct TinySaOptions {
  * @return the open analyzer, or why the device is not one this plugin drives
  */
 [[nodiscard]] device::Result<std::unique_ptr<device::Device>> open_tinysa(std::unique_ptr<transport::Stream> stream, device::Host &host,
-                                                                          device::Progress &progress, TinySaOptions options = {});
+                                                                          device::Progress &progress, TinySaOptions options = {})
+    RFBENCH_PRE(stream != nullptr);
 
 // The driver of the tinysa plugin: name "tinysa"; discover matches USB 0483:5740 or 1781:0a44 with a product starting "tinySA".
 class TinySaDriver final : public device::Driver {

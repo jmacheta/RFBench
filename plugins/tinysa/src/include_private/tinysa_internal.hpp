@@ -159,7 +159,7 @@ constexpr ModelInfo model_info(Model model) { return model_table.at(static_cast<
 [[nodiscard]] std::string format_hz(double frequency_hz) RFBENCH_PRE(std::isfinite(frequency_hz));
 [[nodiscard]] std::string format_khz(double rbw_hz);
 // Trailing zeros cut, never `e` notation.
-[[nodiscard]] std::string format_plain(double value, int decimals = 6) RFBENCH_PRE(std::isfinite(value) && decimals >= 0 && decimals < 16);
+[[nodiscard]] std::string format_plain(double value, int decimals = 6) RFBENCH_PRE(std::isfinite(value) && decimals >= 1 && decimals <= 9);
 
 // Three lines `channel[n] : <power>`.
 [[nodiscard]] std::optional<std::array<double, 3>> parse_channels(std::string_view text);
@@ -266,11 +266,11 @@ private:
 
   // False: pause or idle ended the wait, or for a command the scan waits for its trigger.
   device::Result<bool> read_scan(device::Progress &progress, device::Sink *sink); // sink: null for a command
-  device::Result<bool> parse_scan(std::string_view reply, device::Progress &progress);
-  void show_running_scan(device::Sink &sink);
+  device::Result<bool> parse_scan(std::string_view reply, device::Progress &progress) RFBENCH_PRE(scan.active);
+  void show_running_scan(device::Sink &sink) RFBENCH_PRE(scan.active);
   void extend_overdue_scan(SteadyTime now, device::Progress &progress);
   device::Result<std::optional<device::Frame>> finish_scan(device::Progress &progress); // none when no scan
-  device::Result<void> start_scan(device::Progress &progress);
+  device::Result<void> start_scan(device::Progress &progress) RFBENCH_PRE(!scan.active && points > 0);
   void record_duration(Scan const &finished);
   double estimate_s() const;
   static device::Frame build_frame(Scan const &finished)
@@ -320,7 +320,8 @@ private:
   device::Result<device::WriteResult> apply_boolean(device::Id const &id, bool wanted, WriteState &state);
   device::Result<device::WriteResult> apply_choice(device::Id const &id, std::string const &wanted, WriteState &state);
   device::Result<device::WriteResult> apply_number(device::Parameter const &parameter, double wanted, WriteState &state);
-  device::Result<device::WriteResult> write_rbw(device::Parameter const &parameter, double wanted, WriteState &state);
+  device::Result<device::WriteResult> write_rbw(device::Parameter const &parameter, double wanted, WriteState &state)
+      RFBENCH_PRE(!parameter.allowed.empty());
   device::Result<device::WriteResult> write_mode(std::string const &wanted, WriteState &state);
   device::Result<device::WriteResult> write_generator_sweep(device::Parameter const &parameter, double wanted, WriteState &state);
   device::Result<device::WriteResult> write_generator_output(bool wanted, WriteState &state);
@@ -329,7 +330,7 @@ private:
   [[nodiscard]] std::string measure_command() const;
   device::Result<device::WriteResult> write_measurement(std::string const &wanted, WriteState &state);
   device::Result<device::WriteResult> write_channel_width(device::Parameter const &parameter, double wanted, WriteState &state);
-  device::Result<void> refresh_channel_power(device::Progress &);
+  device::Result<void> refresh_channel_power(device::Progress &) RFBENCH_PRE(measuring());
   device::Result<bool> ensure_low_input(device::Progress &progress);
   device::Result<void> refresh_after_mode(device::Sink &sink);
 
@@ -344,7 +345,8 @@ private:
   [[nodiscard]] bool in_generator_mode() const { return mode.has_value() && *mode == "generator"; }
 
   device::Result<void> confirm_window(device::Progress &progress);
-  device::Result<void> send_window(device::WindowPlan const &window, device::Progress &progress);
+  device::Result<void> send_window(device::WindowPlan const &window, device::Progress &progress)
+      RFBENCH_PRE(std::isfinite(window.start_hz) && std::isfinite(window.stop_hz) && window.start_hz <= window.stop_hz);
   // The device's answer is the value.
   device::Result<void> read_back_entries(WriteState &state, device::Progress &progress);
 
