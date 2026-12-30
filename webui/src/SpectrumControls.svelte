@@ -47,7 +47,7 @@
     />
     <span class="unitcol"></span>
     <div class="lab"><label for="{id}-window">Window</label></div>
-    <select class="box wide" id="{id}-window" aria-label="Spectrum window" value={fft.window ?? "blackman_harris"} onchange={(event) => update({ window: event.currentTarget.value as SpectrumSetting["window"] })}>
+    <select class="box wide" id="{id}-window" aria-label="Spectrum window" value={fft.window ?? "flat_top"} onchange={(event) => update({ window: event.currentTarget.value as SpectrumSetting["window"] })}>
       <option value="rectangle">Rectangle</option>
       <option value="hann">Hann</option>
       <option value="blackman_harris">Blackman-Harris</option>

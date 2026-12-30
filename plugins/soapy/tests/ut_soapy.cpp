@@ -759,6 +759,18 @@ TEST_F(Soapy, ASoapyTraceFrameAxisIsTheWindow) {
   EXPECT_EQ(grid->count, static_cast<std::uint32_t>(last - first + 1));
 }
 
+TEST_F(Soapy, ASoapySpanBelowOneHertzIsZeroSpan) {
+  open();
+  auto const report = written({{Id{"sweep.center"}, Value{1e9}}, {Id{"sweep.span"}, Value{1e-12}}});
+  EXPECT_EQ(report.results.at(1).outcome, Outcome::coerced);
+  EXPECT_DOUBLE_EQ(real(values(), "sweep.span"), 0.0);
+  acquire_trace_until(1);
+  auto const frames = probe.frames();
+  Frame const *trace = find_trace(frames);
+  ASSERT_NE(trace, nullptr);
+  EXPECT_EQ(trace->x.unit, "s");
+}
+
 TEST_F(Soapy, ASoapyZeroSpanFrameCarriesATimeAxis) {
   open();
   (void)written(

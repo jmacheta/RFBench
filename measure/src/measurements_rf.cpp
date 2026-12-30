@@ -370,6 +370,23 @@ struct Search {
     return out;
   }
 
+  [[nodiscard]] bool excludes(double at_x) const { return exclude > 0 && std::abs(at_x - carrier_x) <= exclude; }
+
+  /** What the excluded range around the carrier leaves of a window. */
+  [[nodiscard]] std::vector<Window> searched(Window const &window) const {
+    if(!(exclude > 0) || window.high <= carrier_x - exclude || window.low >= carrier_x + exclude) {
+      return {window};
+    }
+    std::vector<Window> out;
+    if(window.low < carrier_x - exclude) {
+      out.push_back({.low = window.low, .high = carrier_x - exclude});
+    }
+    if(window.high > carrier_x + exclude) {
+      out.push_back({.low = carrier_x + exclude, .high = window.high});
+    }
+    return out;
+  }
+
   /** Why the range has no whole verdict, "" when it has. */
   [[nodiscard]] std::string unseen(Limit const &range) const {
     if(!anchored(range) || (range.unit == "dBc" && !carrier.has_value())) {
@@ -411,8 +428,6 @@ std::vector<double> levels_of(Search const &search, Limit const &range) {
   return levels;
 }
 
-[[nodiscard]] bool excluded(Search const &search, double at_x) { return search.exclude > 0 && std::abs(at_x - search.carrier_x) <= search.exclude; }
-
 /** The peaks of one range above its limit less the margin, and its worst point over the limit where no peak stands for it. */
 void search_range(std::vector<Spur> &spurs, Search const &search, std::size_t index, std::vector<double> const &levels,
                   std::vector<Point> const &before) {
@@ -433,7 +448,7 @@ void search_range(std::vector<Spur> &spurs, Search const &search, std::size_t in
     double const at_x = prepared.x[(peak.first + peak.last) / 2];
     bool const held = take(before, taken, at_x, near);
     Spur const spur = spur_at(at_x, peak.level);
-    if(search.range_at(at_x) != index || !(peak.level > spur.limit - search.margin - (held ? hold_db : 0)) || excluded(search, at_x) ||
+    if(search.range_at(at_x) != index || !(peak.level > spur.limit - search.margin - (held ? hold_db : 0)) || search.excludes(at_x) ||
        !stands_out(levels, peak, std::max(search.input.excursion - (held ? hold_db : 0), 0.0))) {
       continue;
     }
@@ -442,7 +457,7 @@ void search_range(std::vector<Spur> &spurs, Search const &search, std::size_t in
   std::optional<Spur> worst;
   for(std::size_t point = 0; point < levels.size(); ++point) {
     double const at_x = prepared.x[point];
-    if(search.range_at(at_x) != index || excluded(search, at_x) || levels[point] == -std::numeric_limits<double>::infinity()) {
+    if(search.range_at(at_x) != index || search.excludes(at_x) || levels[point] == -std::numeric_limits<double>::infinity()) {
       continue;
     }
     if(Spur const spur = spur_at(at_x, levels[point]); !worst.has_value() || spur.margin < worst->margin) {
@@ -519,11 +534,15 @@ void report_range(MeasurementResult &out, Search const &search, std::size_t inde
   }
   Anchor const anchor{.centre = search.carrier_x, .width = search.width, .reference = search.reference()};
   Prepared const &prepared = search.input.prepared;
+  std::vector<Window> parts;
   for(Window const &window : windows_of(range, {.centre = search.carrier_x, .width = search.width})) {
+    parts.append_range(search.searched(window));
+  }
+  for(Window const &window : parts) {
     std::optional<double> worst;
     for(std::size_t point = 0; point < prepared.x.size(); ++point) {
       double const at_x = prepared.x[point];
-      if(at_x < window.low || at_x > window.high || levels[point] == -std::numeric_limits<double>::infinity() || excluded(search, at_x)) {
+      if(at_x < window.low || at_x > window.high || levels[point] == -std::numeric_limits<double>::infinity() || search.excludes(at_x)) {
         continue;
       }
       double const margin = limit_of(range, distance_of(range, at_x, anchor.centre, anchor.width), anchor.reference) - levels[point];
@@ -671,12 +690,17 @@ void run_sem(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInp
         .centre = (window.from + window.to) / 2, .width = window.to - window.from, .reference = to_peak ? peak_reference(levels, window) : channel};
     Row &row = row_of(out, std::format("segment{}", ++place));
     warn_narrow(out, segment, input.prov.rbw.value_or(0), std::format("segment {}", place));
+    std::size_t const pieces = out.art.limits.size();
     judge_segment(out, input.previous.art, row, levels, segment, anchor);
     // A reference read low makes every dBc margin wrong, a failure too.
     if(segment.unit == "dBc" && !whole) {
       row.margin.reset();
       row.partial = true;
       row.reason = "window partly outside span";
+      for(LimitSegment &piece : out.art.limits | std::views::drop(pieces)) {
+        piece.margin.reset();
+        piece.state.reset();
+      }
     } else if(row.margin.has_value()) {
       out.value = std::min(out.value.value_or(*row.margin), *row.margin);
     }

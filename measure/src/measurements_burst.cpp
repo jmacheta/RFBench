@@ -15,8 +15,11 @@
 namespace rfbench::measure {
 namespace {
 
-constexpr std::string_view zero_span_caveat = "the envelope is the level filtered by the RBW and read by the channel's detector;"
-                                              " rise and fall faster than about 1/RBW are not resolved";
+constexpr std::string_view zero_span_caveat = "rise and fall are limited by the RBW";
+
+// Peaks of noise: so few points long, and no higher over the rest.
+constexpr double noise_run_points = 3;
+constexpr double noise_ratio = 16; // 12 dB
 
 // The first burst's 10 % and 90 % points.
 struct BurstEdges {
@@ -65,15 +68,16 @@ std::optional<double> rise_ninety_x(Prepared const &prepared, std::size_t first,
   return std::nullopt;
 }
 
-/** The levels are of the linear power step from the off level to the mean on level. */
+/** 100 % is the mean of the middle half of the burst: slow edges are not part of its top. */
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): gap_start and fall_bound name different indices; a wrapper type adds noise
 void burst_edges(MeasurementResult &out, Prepared const &prepared, BurstEdges &edges, std::size_t first, std::size_t last, std::size_t gap_start,
                  std::size_t fall_bound, double off_power) {
   double on_sum = 0;
-  for(std::size_t i = first; i <= last; ++i) {
+  std::size_t const edge = (last - first + 1) / 4;
+  for(std::size_t i = first + edge; i <= last - edge; ++i) {
     on_sum += prepared.power[i];
   }
-  double const step = (on_sum / static_cast<double>(last - first + 1)) - off_power;
+  double const step = (on_sum / static_cast<double>(last - first + 1 - (2 * edge))) - off_power;
   if(step <= 0) {
     return;
   }
@@ -206,6 +210,18 @@ ThresholdSplit split_at_threshold(Prepared const &prepared, double threshold_pow
   return split;
 }
 
+/** Of the points below the threshold: ramps do not move it. */
+double median_power(Prepared const &prepared, std::vector<std::size_t> const &points) RFBENCH_PRE(!points.empty()) {
+  std::vector<double> power;
+  power.reserve(points.size());
+  for(std::size_t const point : points) {
+    power.push_back(prepared.power[point]);
+  }
+  auto const middle = power.begin() + static_cast<std::ptrdiff_t>(power.size() / 2);
+  std::ranges::nth_element(power, middle);
+  return *middle;
+}
+
 } // namespace
 
 void run_burst(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInput const &input) {
@@ -239,19 +255,21 @@ void run_burst(MeasurementResult &out, MeasurementSpec const &spec, MeasurementI
       --last_on;
     }
     width = power_crossing(prepared, last_on + 1, last_on, threshold_power) - power_crossing(prepared, first - 1, first, threshold_power);
-    burst_edges(out, prepared, edges, first, last, gap_start, fall_bound, off_power);
+    burst_edges(out, prepared, edges, first, last_on, gap_start, fall_bound, median_power(prepared, split.off_points));
     if(auto const adjusted = off_level_excluding_ramps(prepared, split.off_points, edges); adjusted.has_value()) {
       off_power = adjusted->first;
       off_adj_count = adjusted->second;
     }
   }
   // Less than `db` above the off level is a reason, never bursts of noise.
-  if(split.on_sum / static_cast<double>(split.on_count) < off_power * std::pow(10.0, down_db / 10.0)) {
+  double const on_power = split.on_sum / static_cast<double>(split.on_count);
+  bool const short_runs = static_cast<double>(split.on_count) < noise_run_points * static_cast<double>(split.periods.size());
+  if(on_power < off_power * std::pow(10.0, down_db / 10.0) || (short_runs && on_power < noise_ratio * off_power)) {
     out = before;
     out.warnings.emplace_back("no burst above the threshold");
     return;
   }
-  out.value = from_power(split.on_sum / static_cast<double>(split.on_count), prepared.scale);
+  out.value = from_power(on_power, prepared.scale);
   for(auto const &[start, end] : split.periods) {
     out.art.bands.push_back({.from = prepared.x[start], .to = prepared.x[end]});
   }

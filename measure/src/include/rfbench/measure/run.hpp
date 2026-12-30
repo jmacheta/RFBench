@@ -248,15 +248,13 @@ struct Judged {
   std::vector<double> margin;                 // limit - level, dB; negative fails
   std::vector<std::optional<double>> margins; // per limit of the rules: its smallest
   bool wide = false;                          // the RBW is wider than a limit's reference bandwidth
+  bool gaps = false;                          // a limit holds a point without a level
 };
 
 [[nodiscard]] Judged judge_trace(Trace const &trace, JudgeRules const &rules);
 
 /** dBm of the limit at `at_x`; nullopt: it does not judge there, as one in dBc without a reference. */
 [[nodiscard]] std::optional<double> level_of(RunLimit const &limit, std::optional<double> reference, double at_x);
-
-/** The smallest of the limits that hold `at_x`; nullopt: none. */
-[[nodiscard]] std::optional<double> limit_at(JudgeRules const &rules, double at_x);
 
 /** Hz: the widest reference bandwidth of the limits that hold `at_x`; nullopt: each is per the RBW of the sweep. */
 [[nodiscard]] std::optional<double> bandwidth_at(JudgeRules const &rules, double at_x);
@@ -272,13 +270,17 @@ struct Finding {
 /** The judged point with the smallest margin. */
 [[nodiscard]] std::optional<Finding> worst_of(Judged const &judged);
 
+struct Emissions {
+  std::vector<Finding> found;    // the smallest margin first, at most `max_emissions`
+  std::optional<Finding> beyond; // over its limit, but no longer in the list
+};
+
 /**
- * The peaks less than `within` dB under their limit or over it, the smallest margin first, at most `max_emissions`; the worst
- * point too where no peak stands for it.
+ * The peaks less than `within` dB under their limit or over it, and whatever else is over it.
  *
  * @param excursion dB a peak stands out by
  */
-[[nodiscard]] std::vector<Finding> emissions_of(Judged const &judged, JudgeRules const &rules, double within, double excursion);
+[[nodiscard]] Emissions emissions_of(Judged const &judged, JudgeRules const &rules, double within, double excursion);
 inline constexpr std::size_t max_emissions = 32;
 
 /** dB the noise (the median margin) is under the limit; nullopt: no point is judged. */
@@ -300,8 +302,9 @@ struct RunWindow {
   measure::Trace trace;                            // as far as it was swept, dBm
   std::vector<std::optional<double>> margins = {}; // per limit of the run
   std::optional<measure::Finding> worst;
-  double rbw = 0;        // planned, then of its last sweep
-  std::size_t parts = 1; // sweeps it takes to cover the span
+  std::optional<measure::Finding> beyond = std::nullopt; // over the limit, not among the emissions
+  double rbw = 0;                                        // planned, then of its last sweep
+  std::size_t parts = 1;                                 // sweeps it takes to cover the span
 };
 
 struct RunStep {
@@ -329,6 +332,7 @@ struct RunStep {
     for(RunWindow &window : windows) {
       window.trace = {};
       window.worst.reset();
+      window.beyond.reset();
       window.margins.clear();
     }
   }
@@ -431,13 +435,13 @@ void take_smallest(std::vector<std::optional<double>> &into, std::vector<std::op
 /** How the sweep around an emission was taken. */
 struct FinalRead {
   bool zero_span = false;
-  std::string detector;                          // of the sweep, a tag value
+  std::string detector = {};                     // of the sweep, a tag value
   std::optional<double> on_above = std::nullopt; // zero span: dB from the maximum of the part that counts
 };
 
-/** The level of an emission measured again; nullopt: the sweep holds none. */
+/** An emission measured again; nullopt: the sweep holds no level, or no limit is there. */
 struct FinalLevel {
-  std::optional<double> level;
+  std::optional<Finding> found;
   std::vector<std::string> warnings;
 };
 

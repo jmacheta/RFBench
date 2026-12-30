@@ -234,9 +234,18 @@ function quantity(value: number, unit: string, xUnit = "", step = 0): string {
 
 export const verdictOf = (passed: boolean | undefined): "PASS" | "FAIL" | "" => (passed === undefined ? "" : passed ? "PASS" : "FAIL");
 
+const marginNumber = (value: number): string => numberText(value.toFixed(1));
+
+/** Whether the headline is a margin: that of its worst row. */
+const isMargin = ({ value, unit, rows }: Measurement): boolean => unit === "dB" && rows.some((row) => row.margin !== undefined && row.margin === value);
+
 /** The panel's line of the result itself. */
 export function valueText(measurement: Measurement, xUnit: string, step = 0): string {
-  return measurement.value === undefined ? measurement.reason || "—" : sign(measurement.bound) + quantity(measurement.value, measurement.unit, xUnit, step);
+  const { value, unit } = measurement;
+  if (value === undefined) {
+    return measurement.reason || "—";
+  }
+  return sign(measurement.bound) + (isMargin(measurement) ? `${marginNumber(value)} dB` : quantity(value, unit, xUnit, step));
 }
 
 export interface RowText {
@@ -249,18 +258,36 @@ export interface RowText {
   verdict: "PASS" | "FAIL" | "";
 }
 
-/** A refusal of the whole result is said once, not in every row. */
-export function rowTexts(measurement: Measurement | null, xUnit: string, step = 0): RowText[] {
-  return (measurement?.rows ?? []).map((row) => ({
+/** The row whose limit judges the headline: it has no value of its own. */
+const headline_row = "limit";
+
+function rowText(measurement: Measurement, row: ResultRow, xUnit: string, step: number): RowText {
+  const plain = row.unit === "Hz" || row.unit === "s";
+  const margin = row.margin === undefined ? "" : (row.bound === "max" ? "≥ " : "") + (plain ? quantity(row.margin, row.unit, xUnit, step) : `${marginNumber(row.margin)} dB`);
+  const isValue = row.limit === undefined && row.value !== undefined && row.value === row.margin;
+  const limit = row.limit === undefined ? "" : `limit ${quantity(row.limit, row.unit, xUnit, step)}`;
+  const why = row.value !== undefined && row.passed === undefined ? (row.reason ?? "") : "";
+  return {
     id: row.id,
     label: row.label,
     x: row.x === undefined ? "" : quantity(row.x, row.x_unit ?? xUnit, xUnit, step),
-    value: row.value !== undefined ? sign(row.bound) + quantity(row.value, row.unit, xUnit, step) : (row.reason !== measurement!.reason && row.reason) || "—",
-    limit: row.limit === undefined ? "" : `limit ${quantity(row.limit, row.unit, xUnit, step)}`,
+    value: isValue ? margin : row.value !== undefined ? sign(row.bound) + quantity(row.value, row.unit, xUnit, step) : (row.reason !== measurement.reason && row.reason) || "—",
+    limit: [why, limit].filter((text) => text !== "").join(", "),
     // At most this level leaves at least this margin.
-    margin: row.margin === undefined ? "" : (row.bound === "max" ? "≥ " : "") + quantity(row.margin, row.unit === "Hz" || row.unit === "s" ? row.unit : "dB", xUnit, step),
+    margin: isValue ? "" : margin,
     verdict: verdictOf(row.passed),
-  }));
+  };
+}
+
+/** A refusal of the whole result is said once, not in every row. */
+export function rowTexts(measurement: Measurement | null, xUnit: string, step = 0): RowText[] {
+  return (measurement?.rows ?? []).filter((row) => row.id !== headline_row).map((row) => rowText(measurement!, row, xUnit, step));
+}
+
+/** The limit and margin of the headline itself. */
+export function headlineLimit(measurement: Measurement | null, xUnit: string, step = 0): RowText | null {
+  const row = measurement?.rows.find((candidate) => candidate.id === headline_row);
+  return row === undefined ? null : rowText(measurement!, row, xUnit, step);
 }
 
 export interface MeasurementHeadline {
@@ -280,7 +307,7 @@ export function headlineOf(measurement: Measurement | null, step = 0): Measureme
   const verdict = verdictOf(measurement.passed);
   return {
     label: measurement.label,
-    value: value === undefined ? "" : sign(measurement.bound) + (parts === null ? levelNumber(value, unit) : parts.mantissa),
+    value: value === undefined ? "" : sign(measurement.bound) + (parts !== null ? parts.mantissa : isMargin(measurement) ? marginNumber(value) : levelNumber(value, unit)),
     unit: value === undefined ? "" : (parts?.unit ?? unit),
     note: (value === undefined && measurement.reason) || measurement.warnings.join("; "),
     ...(verdict === "" ? {} : { verdict: { text: verdict, fail: verdict === "FAIL" } }),
@@ -307,19 +334,19 @@ export function artOf(measurement: Measurement | null): MeasurementArt | null {
 /** A field's unit as written; "x" is the frame's. */
 export const unitOf = (field: Field, xUnit: string, levelUnit: string): string => ({ x: xUnit, hz: "Hz", s: "s", m: "m", percent: "%", db: "dB", level: levelUnit, "": "" })[field.unit ?? ""];
 
-/** What the server took for an empty field: the value, or else the x, of the row with its id, in its unit. "" without one. */
-export function takenText(field: Field, rows: ResultRow[], xUnit: string, levelUnit: string): string {
+/** What the server took for an empty field: the value, or else the x, of the row with its id, in its unit. */
+export function takenParts(field: Field, rows: ResultRow[], xUnit: string, levelUnit: string): { text: string; unit: string } | null {
   const row = rows.find((candidate) => candidate.id === field.id);
   const unit = unitOf(field, xUnit, levelUnit);
   const read = row?.unit === unit ? row.value : (row?.x_unit ?? xUnit) === unit ? row?.x : undefined;
   if (read === undefined) {
-    return "";
+    return null;
   }
   if (field.unit !== "x" && field.unit !== "hz" && field.unit !== "s") {
-    return levelNumber(read, unit);
+    return { text: levelNumber(read, unit), unit };
   }
   const parts = formatSI(read, unit);
-  return `${parts.mantissa} ${parts.unit}`;
+  return { text: parts.mantissa, unit: parts.unit };
 }
 
 /** The rows that are points of the result's curve: those in its unit. */

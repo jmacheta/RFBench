@@ -23,8 +23,6 @@ constexpr std::uint16_t product_id = 0x4122;
 constexpr std::uint16_t pid_codes_vid = 0x1209;
 constexpr std::uint16_t stm32_vid = 0x0483;
 constexpr std::string_view product = "LibreCAL";
-constexpr unsigned baud_rate = 115200; // the value is ignored by USB CDC
-
 bool is_librecal(transport::UsbSerialPort const &port) {
   return (port.vendor_id == pid_codes_vid || port.vendor_id == stm32_vid) && port.product_id == product_id && port.product == product;
 }
@@ -34,13 +32,13 @@ std::mutex port_mutex; // NOLINT(cppcoreguidelines-avoid-non-const-global-variab
 
 transport::Result<transport::SerialPort> open_port(std::string const &path) {
   std::scoped_lock const lock{port_mutex};
-  return transport::SerialPort::open(path, baud_rate);
+  return transport::SerialPort::open(path);
 }
 
 // It refuses at its lock, before a setting is touched; a free port is closed again.
 bool is_held(std::string const &path) {
   std::scoped_lock const lock{port_mutex};
-  auto const probe = transport::SerialPort::open(path, baud_rate);
+  auto const probe = transport::SerialPort::open(path);
   return !probe.has_value() && probe.error().status == transport::Status::in_use;
 }
 

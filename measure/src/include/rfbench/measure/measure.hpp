@@ -328,7 +328,7 @@ private:
    * @param result the result so far, its frame the processed frame
    * @param schema the device's schema, for the tags of the provenance
    */
-  void measure_frame(Result &result, device::Schema const &schema);
+  void measure_frame(Result &result, device::Frame const &corrected, device::Schema const &schema);
 
   /**
    * Each trace's math against another trace or a memory, then its offset.

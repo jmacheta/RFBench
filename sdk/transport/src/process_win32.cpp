@@ -1,9 +1,7 @@
 // The program runs in a job that kills it when this process ends, however it ends.
-#include <algorithm>
 #include <array>
 #include <atomic>
 #include <charconv>
-#include <cwctype>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -36,34 +34,6 @@ void append_argument(std::wstring &line, std::wstring_view argument) {
   line += L'"';
 }
 
-// The given variables, then this process's that they do not set.
-std::wstring environment_block(std::vector<std::string> const &environment) {
-  std::vector<std::wstring> set;
-  set.reserve(environment.size());
-  std::wstring block;
-  for(std::string const &variable : environment) {
-    set.push_back(win32::widen(variable));
-    block += set.back();
-    block += L'\0';
-  }
-  wchar_t *const inherited = GetEnvironmentStringsW();
-  for(wchar_t const *entry = inherited; entry != nullptr && *entry != L'\0'; entry += std::wstring_view{entry}.size() + 1) {
-    std::wstring_view const variable{entry};
-    std::wstring_view const name = variable.substr(0, variable.find(L'=', 1)); // "=C:=..." entries start with '='
-    if(std::ranges::none_of(set, [&](std::wstring const &given) {
-         return given.size() > name.size() && given[name.size()] == L'=' &&
-                std::ranges::equal(name, std::wstring_view{given}.substr(0, name.size()),
-                                   [](wchar_t a, wchar_t b) { return std::towupper(a) == std::towupper(b); });
-       })) {
-      block += variable;
-      block += L'\0';
-    }
-  }
-  FreeEnvironmentStringsW(inherited);
-  block += L'\0';
-  return block;
-}
-
 } // namespace
 
 ChildProcess::ChildProcess(int pid, void *process, void *job) noexcept : pid{pid}, process{process}, job{job} {}
@@ -92,14 +62,13 @@ struct Started {
 };
 
 // inherit: the handles the program gets, all inheritable.
-Result<Started> spawn(std::filesystem::path const &program, std::vector<std::string> const &arguments, std::vector<std::string> const &environment,
-                      std::vector<HANDLE> inherit, HANDLE input, HANDLE output, HANDLE error) {
+Result<Started> spawn(std::filesystem::path const &program, std::vector<std::string> const &arguments, std::vector<HANDLE> inherit, HANDLE input,
+                      HANDLE output, HANDLE error) {
   std::wstring line;
   append_argument(line, program.native());
   for(std::string const &argument : arguments) {
     append_argument(line, win32::widen(argument));
   }
-  std::wstring block = environment_block(environment);
   // only the listed handles: a program started on another thread must not get this one's channel
   SIZE_T bytes = 0;
   InitializeProcThreadAttributeList(nullptr, 1, 0, &bytes);
@@ -121,9 +90,9 @@ Result<Started> spawn(std::filesystem::path const &program, std::vector<std::str
   startup.lpAttributeList = attributes;
   PROCESS_INFORMATION started{};
   // suspended until it is in the job; its own process group is what CTRL_BREAK_EVENT addresses
-  BOOL const created = CreateProcessW(program.c_str(), line.data(), nullptr, nullptr, TRUE,
-                                      CREATE_SUSPENDED | CREATE_NEW_PROCESS_GROUP | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
-                                      block.data(), nullptr, &startup.StartupInfo, &started);
+  BOOL const created =
+      CreateProcessW(program.c_str(), line.data(), nullptr, nullptr, TRUE, CREATE_SUSPENDED | CREATE_NEW_PROCESS_GROUP | EXTENDED_STARTUPINFO_PRESENT,
+                     nullptr, nullptr, &startup.StartupInfo, &started);
   DWORD const failure = GetLastError();
   DeleteProcThreadAttributeList(attributes);
   if(created == FALSE) {
@@ -168,21 +137,6 @@ template <class Start> Result<std::size_t> transfer(HANDLE handle, std::chrono::
 
 } // namespace
 
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): arguments and environment are both string lists in the public signature; every caller names them
-Result<ChildProcess> ChildProcess::start(std::filesystem::path const &program, std::vector<std::string> const &arguments,
-                                         std::vector<std::string> const &environment) {
-  HANDLE const null = open_null();
-  if(null == INVALID_HANDLE_VALUE) {
-    return win32::system_error("open NUL", GetLastError());
-  }
-  auto const started = spawn(program, arguments, environment, {null}, null, null, null);
-  CloseHandle(null);
-  if(!started.has_value()) {
-    return std::unexpected{started.error()};
-  }
-  return ChildProcess{static_cast<int>(started->pid), started->process, started->job};
-}
-
 Result<Spawned> ChildProcess::start_with_channel(std::filesystem::path const &program, std::vector<std::string> arguments) {
   static std::atomic<unsigned> counter{0};
   std::wstring const name = L"\\\\.\\pipe\\rfbench-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64()) + L"-" +
@@ -215,7 +169,7 @@ Result<Spawned> ChildProcess::start_with_channel(std::filesystem::path const &pr
       handles.push_back(copy);
     }
   }
-  auto const started = spawn(program, arguments, {}, handles, null, outputs[0], outputs[1]);
+  auto const started = spawn(program, arguments, handles, null, outputs[0], outputs[1]);
   for(HANDLE const output : outputs) {
     if(output != null) {
       CloseHandle(output);

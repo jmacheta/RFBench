@@ -80,6 +80,23 @@ private:
   std::optional<Integrated> mean;
 };
 
+/** The mean power of the levels at or above `least`, dB. */
+double mean_of(std::vector<double> const &levels, double least) {
+  double sum = 0;
+  std::size_t count = 0;
+  for(double const level : levels) {
+    if(level >= least) {
+      sum += std::pow(10.0, level / 10.0);
+      ++count;
+    }
+  }
+  return count == 0 ? std::numeric_limits<double>::quiet_NaN() : 10 * std::log10(sum / static_cast<double>(count));
+}
+
+Finding finding_at(Judged const &judged, std::size_t point) RFBENCH_PRE(point < judged.x.size()) {
+  return {.x = judged.x[point], .level = judged.level[point], .limit = judged.limit[point], .margin = judged.margin[point]};
+}
+
 } // namespace
 
 std::optional<double> level_of(RunLimit const &limit, std::optional<double> reference, double at_x) {
@@ -134,7 +151,11 @@ Judged judge_trace(Trace const &trace, JudgeRules const &rules) {
     Referred const levels{prepared, limit, rules};
     for(std::size_t point = 0; point < count; ++point) {
       auto const level = level_of(limit, rules.reference, trace.x[point]);
-      if(!level || std::isnan(trace.level[point])) {
+      if(!level) {
+        continue;
+      }
+      if(std::isnan(trace.level[point])) {
+        out.gaps = true;
         continue;
       }
       out.wide = out.wide || levels.wide();
@@ -145,16 +166,6 @@ Judged judge_trace(Trace const &trace, JudgeRules const &rules) {
         out.limit[point] = *level;
         out.margin[point] = *level - read;
       }
-    }
-  }
-  return out;
-}
-
-std::optional<double> limit_at(JudgeRules const &rules, double at_x) {
-  std::optional<double> out;
-  for(RunLimit const &limit : rules.limits) {
-    if(auto const level = level_of(limit, rules.reference, at_x)) {
-      out = std::min(out.value_or(*level), *level);
     }
   }
   return out;
@@ -171,35 +182,56 @@ std::optional<double> bandwidth_at(JudgeRules const &rules, double at_x) {
 }
 
 std::optional<Finding> worst_of(Judged const &judged) {
-  std::optional<Finding> out;
+  std::optional<std::size_t> worst;
   for(std::size_t point = 0; point < judged.x.size(); ++point) {
-    if(!std::isnan(judged.margin[point]) && (!out || judged.margin[point] < out->margin)) {
-      out = Finding{.x = judged.x[point], .level = judged.level[point], .limit = judged.limit[point], .margin = judged.margin[point]};
+    if(!std::isnan(judged.margin[point]) && (!worst || judged.margin[point] < judged.margin[*worst])) {
+      worst = point;
     }
   }
-  return out;
+  return worst ? std::optional{finding_at(judged, *worst)} : std::nullopt;
 }
 
-std::vector<Finding> emissions_of(Judged const &judged, JudgeRules const &rules, double within, double excursion) {
+Emissions emissions_of(Judged const &judged, JudgeRules const &rules, double within, double excursion) {
   std::vector<double> levels = judged.level;
   std::ranges::replace_if(levels, [](double level) { return std::isnan(level); }, -std::numeric_limits<double>::infinity());
-  std::vector<Finding> out;
+  Emissions out;
   auto const near = [&rules](double at_x) { return std::max(rules.rbw, bandwidth_at(rules, at_x).value_or(0)); };
   auto const listed = [&out, &near](double at_x) {
-    return std::ranges::any_of(out, [&](Finding const &one) { return std::abs(one.x - at_x) <= near(at_x); });
+    return std::ranges::any_of(out.found, [&](Finding const &one) { return std::abs(one.x - at_x) <= near(at_x); });
   };
   for(Peak const &peak : peaks_of(levels)) {
     std::size_t const point = (peak.first + peak.last) / 2;
     if(!(judged.margin[point] < within) || !stands_out(levels, peak, excursion) || listed(judged.x[point])) {
       continue;
     }
-    out.push_back({.x = judged.x[point], .level = judged.level[point], .limit = judged.limit[point], .margin = judged.margin[point]});
+    out.found.push_back(finding_at(judged, point));
   }
-  if(auto const worst = worst_of(judged); worst && worst->margin < within && !listed(worst->x)) {
-    out.push_back(*worst);
+  std::vector<Finding> rest; // what no such peak stands for
+  if(auto const worst = worst_of(judged); worst && worst->margin < within) {
+    rest.push_back(*worst);
   }
-  std::ranges::stable_sort(out, {}, &Finding::margin);
-  out.resize(std::min(out.size(), max_emissions));
+  std::vector<double> over = judged.margin;
+  std::ranges::transform(over, over.begin(), [](double margin) { return margin < 0 ? -margin : -std::numeric_limits<double>::infinity(); });
+  for(Peak const &peak : peaks_of(over)) {
+    std::size_t const point = (peak.first + peak.last) / 2;
+    if(judged.margin[point] < 0) {
+      rest.push_back(finding_at(judged, point));
+    }
+  }
+  std::ranges::stable_sort(rest, {}, &Finding::margin);
+  std::size_t const most = out.found.size() + max_emissions + 1; // enough to know that some are left out
+  for(Finding const &one : rest) {
+    if(out.found.size() < most && !listed(one.x)) {
+      out.found.push_back(one);
+    }
+  }
+  std::ranges::stable_sort(out.found, {}, &Finding::margin);
+  if(out.found.size() > max_emissions) {
+    if(Finding const &next = out.found[max_emissions]; next.margin < 0) {
+      out.beyond = next;
+    }
+    out.found.resize(max_emissions);
+  }
   return out;
 }
 
@@ -257,6 +289,61 @@ std::optional<double> window_power(Trace const &trace, Interval window, double n
   Prepared const prepared = prepare_trace(trace);
   double const power = Integrated{prepared, {.integration = 0, .noise = noise_bandwidth}}.between({.low = window.from, .high = window.to});
   return std::isfinite(power) ? std::optional{power} : std::nullopt;
+}
+
+namespace {
+
+/** One level against every limit at `at_x`. An RBW below a limit's bandwidth may have read noise low: that level can fail, but not pass. */
+FinalLevel judge_zero_span(double level, JudgeRules const &rules, double at_x) {
+  FinalLevel out;
+  bool unsure = false;
+  for(RunLimit const &limit : rules.limits) {
+    auto const allowed = level_of(limit, rules.reference, at_x);
+    if(!allowed) {
+      continue;
+    }
+    double const margin = *allowed - level;
+    double const per = per_of(limit, rules);
+    unsure = unsure || (per > rules.rbw * bandwidth_slack && margin < 10 * std::log10(per / rules.rbw));
+    if(!out.found || margin < out.found->margin) {
+      out.found = Finding{.x = at_x, .level = level, .limit = *allowed, .margin = margin};
+    }
+  }
+  if(out.found && out.found->margin >= 0 && unsure) {
+    out.found.reset();
+    out.warnings.emplace_back("the RBW is below the reference bandwidth, a level near its limit is not decided");
+  }
+  return out;
+}
+
+} // namespace
+
+FinalLevel final_level(Trace const &trace, JudgeRules const &rules, double at_x, FinalRead const &read) {
+  auto const bandwidth = bandwidth_at(rules, at_x);
+  if(read.zero_span) {
+    auto const top = highest_level(trace);
+    if(!top) {
+      return {};
+    }
+    double const least = read.on_above ? *top + *read.on_above : -std::numeric_limits<double>::infinity();
+    FinalLevel out = judge_zero_span(read.detector == "peak" ? *top : mean_of(trace.level, least), rules, at_x);
+    if(bandwidth && rules.rbw > *bandwidth * bandwidth_slack) {
+      out.warnings.emplace_back("the RBW is wider than the reference bandwidth, final levels of noise read high");
+    }
+    return out;
+  }
+  JudgeRules here = rules; // a limit that ends beside the emission does not hold it
+  std::erase_if(here.limits, [&](RunLimit const &limit) { return !level_of(limit, rules.reference, at_x); });
+  auto const judged = judge_trace(trace, here);
+  double const near = std::max(rules.rbw, bandwidth.value_or(0) / 2);
+  FinalLevel out;
+  for(std::size_t point = 0; point < judged.x.size(); ++point) {
+    if(std::abs(judged.x[point] - at_x) <= near && !std::isnan(judged.margin[point]) && (!out.found || judged.margin[point] < out.found->margin)) {
+      out.found = finding_at(judged, point);
+      out.found->x = at_x;
+    }
+  }
+  return out;
 }
 
 } // namespace rfbench::measure

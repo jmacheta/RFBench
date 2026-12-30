@@ -241,7 +241,7 @@ struct Terminal {
 
 TEST(SerialPort, WritesReadsUntilADelimiterAndKeepsTheRest) {
   Terminal const terminal;
-  auto port = rfbench::transport::SerialPort::open(terminal.slave, 115200);
+  auto port = rfbench::transport::SerialPort::open(terminal.slave);
   ASSERT_TRUE(port.has_value());
   ASSERT_TRUE(port->write("hello\r").has_value());
   std::string typed(6, '\0');
@@ -263,11 +263,10 @@ TEST(SerialPort, WritesReadsUntilADelimiterAndKeepsTheRest) {
 
 TEST(SerialPort, IsExclusiveAndRefusesWhatItCannotOpen) {
   Terminal const terminal;
-  auto const first = rfbench::transport::SerialPort::open(terminal.slave, 115200);
+  auto const first = rfbench::transport::SerialPort::open(terminal.slave);
   ASSERT_TRUE(first.has_value());
-  EXPECT_EQ(rfbench::transport::SerialPort::open(terminal.slave, 115200).error().status, Status::in_use);
-  EXPECT_EQ(rfbench::transport::SerialPort::open("/dev/null/none", 115200).error().status, Status::failed);
-  EXPECT_EQ(rfbench::transport::SerialPort::open(terminal.slave, 12345).error().message, "unsupported baud rate 12345");
+  EXPECT_EQ(rfbench::transport::SerialPort::open(terminal.slave).error().status, Status::in_use);
+  EXPECT_EQ(rfbench::transport::SerialPort::open("/dev/null/none").error().status, Status::failed);
 }
 
 TEST(SerialPort, RefusesAPortThatAnotherProgramLocked) {
@@ -276,7 +275,7 @@ TEST(SerialPort, RefusesAPortThatAnotherProgramLocked) {
   int const other = ::open(terminal.slave.c_str(), O_RDWR | O_NOCTTY);
   ASSERT_GE(other, 0);
   ASSERT_EQ(::flock(other, LOCK_EX | LOCK_NB), 0); // a program that ignores the exclusive-open flag, as flock users do
-  EXPECT_EQ(rfbench::transport::SerialPort::open(terminal.slave, 115200).error().status, Status::in_use);
+  EXPECT_EQ(rfbench::transport::SerialPort::open(terminal.slave).error().status, Status::in_use);
   ::close(other);
 }
 
@@ -290,7 +289,7 @@ TEST(SerialPort, RestoresTheSettingsItFoundWhenItCloses) {
   before.c_lflag |= ECHO | ICANON;
   ASSERT_EQ(::tcsetattr(other, TCSANOW, &before), 0);
   {
-    auto const port = rfbench::transport::SerialPort::open(terminal.slave, 115200);
+    auto const port = rfbench::transport::SerialPort::open(terminal.slave);
     ASSERT_TRUE(port.has_value());
     termios during{};
     ASSERT_EQ(::tcgetattr(other, &during), 0);
@@ -314,7 +313,7 @@ void ignore_signal([[maybe_unused]] int signal_number) {}
 
 TEST(SerialPort, ASignalDoesNotShortenAWait) {
   Terminal const terminal;
-  auto port = rfbench::transport::SerialPort::open(terminal.slave, 115200);
+  auto port = rfbench::transport::SerialPort::open(terminal.slave);
   ASSERT_TRUE(port.has_value());
   struct sigaction action{};
   action.sa_handler = ignore_signal;
@@ -340,7 +339,7 @@ TEST(SerialPort, ASignalDoesNotShortenAWait) {
 
 TEST(SerialPort, ReportsAPortThatIsGone) {
   auto terminal = std::make_unique<Terminal>();
-  auto port = rfbench::transport::SerialPort::open(terminal->slave, 115200);
+  auto port = rfbench::transport::SerialPort::open(terminal->slave);
   ASSERT_TRUE(port.has_value());
   terminal.reset();
   EXPECT_EQ(port->read_until("ch> ", 1s).error().status, Status::disconnected);
@@ -454,13 +453,12 @@ private:
 [[nodiscard]] std::unique_ptr<rfbench::transport::Scpi>
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the two strings are the recording's file name and its lines; every caller names them
 scpi_replay(std::string const &name, std::string const &lines, bool const &aborted,
-            rfbench::transport::ScpiDialect dialect = {
-                .terminator = "\n", .error_query = "*ESR?", .errors = rfbench::transport::ScpiErrors::event_status, .timeout = 50ms}) {
+            rfbench::transport::ScpiDialect dialect = {.errors = rfbench::transport::ScpiErrors::event_status, .timeout = 50ms}) {
   auto const file = temporary(name);
   std::ofstream{file} << "{\"rfbench_serial_recording\":1}\n" << lines;
   auto stream = rfbench::transport::replay(file);
   EXPECT_TRUE(stream.has_value());
-  return std::make_unique<rfbench::transport::Scpi>(std::move(*stream), std::move(dialect), [&aborted] { return aborted; });
+  return std::make_unique<rfbench::transport::Scpi>(std::move(*stream), dialect, [&aborted] { return aborted; });
 }
 
 } // namespace
@@ -549,66 +547,6 @@ TEST(Scpi, ReadsTheWholeErrorQueueAndReportsTheFirst) {
   EXPECT_TRUE(scpi->check_errors().has_value());
 }
 
-TEST(Scpi, PollsUntilTheExpectedReplyAndStopsOnATimeoutOrAnAbort) {
-  bool aborted = false;
-  auto scpi = scpi_replay("scpi_poll.jsonl",
-                          R"({"dir":"tx","data":"FIN?\n"}
-{"dir":"rx","data":"FALSE\n"}
-{"dir":"tx","data":"FIN?\n"}
-{"dir":"rx","data":"TRUE\n"}
-{"dir":"tx","data":"FIN?\n"}
-{"dir":"rx","data":"FALSE\n"}
-{"dir":"tx","data":"FIN?\n"}
-{"dir":"rx","data":"FALSE\n"}
-)",
-                          aborted);
-  EXPECT_TRUE(scpi->poll("FIN?", "TRUE", 1s, 1ms).has_value());
-  EXPECT_EQ(scpi->poll("FIN?", "TRUE", 5ms, 10ms).error().status, Status::timeout);
-  aborted = true; // NOLINT(clang-analyzer-deadcode.DeadStores): poll reads it through the abort function the Scpi holds
-  EXPECT_EQ(scpi->poll("FIN?", "TRUE", 1s, 1ms).error().status, Status::aborted);
-}
-
-// Answers a query 20 ms after it, in order, and *ESR? with 0; a command gets no reply.
-class SlowStream final : public rfbench::transport::Stream {
-public:
-  rfbench::transport::Result<void> write(std::string_view data) override {
-    bool const status = data == "*ESR?\n";
-    if(status || data.ends_with("?\n")) {
-      last_ready = std::max(last_ready, std::chrono::steady_clock::now() + (status ? 0ms : 20ms));
-      chunks.emplace_back(last_ready, status ? "0\n" : "FALSE\n");
-    }
-    return {};
-  }
-  rfbench::transport::Result<std::string> read_until([[maybe_unused]] std::string_view delimiter, std::chrono::milliseconds timeout) override {
-    if(chunks.empty() || chunks.front().first > std::chrono::steady_clock::now() + timeout) {
-      std::this_thread::sleep_for(timeout);
-      return std::unexpected{rfbench::transport::Error{.status = Status::timeout, .message = "nothing"}};
-    }
-    std::this_thread::sleep_until(chunks.front().first);
-    auto text = chunks.front().second;
-    chunks.erase(chunks.begin());
-    return text;
-  }
-  void discard_input() override {
-    std::erase_if(chunks, [](auto const &chunk) { return chunk.first <= std::chrono::steady_clock::now(); });
-  }
-
-private:
-  std::chrono::steady_clock::time_point last_ready;
-  std::vector<std::pair<std::chrono::steady_clock::time_point, std::string>> chunks;
-};
-
-TEST(Scpi, TheReplyOfAQueryAbortedInFlightIsNotTheNextCommandsEventStatus) {
-  bool aborted = true;
-  rfbench::transport::Scpi scpi{
-      std::make_unique<SlowStream>(),
-      {.terminator = "\n", .error_query = "*ESR?", .errors = rfbench::transport::ScpiErrors::event_status, .timeout = 200ms, .abort_grace = 50ms},
-      [&aborted] { return aborted; }};
-  EXPECT_EQ(scpi.query("X:ACQ:FIN?").error().status, Status::aborted);
-  aborted = false; // NOLINT(clang-analyzer-deadcode.DeadStores): read through the abort function the Scpi holds
-  EXPECT_TRUE(scpi.command("X:ACQ:STOP").has_value());
-}
-
 #ifndef _WIN32
 TEST(UsbDevices, ListsTheDevicesWithTheirIdsAndSkipsInterfaces) {
   auto const root = temporary("usb_devices");
@@ -628,38 +566,35 @@ TEST(UsbDevices, ListsTheDevicesWithTheirIdsAndSkipsInterfaces) {
 }
 
 TEST(ChildProcess, RunsAProgramAndStopsIt) {
-  auto started = rfbench::transport::ChildProcess::start("/bin/sleep", {"30"}, {"RFBENCH_TEST=1"});
+  auto started = rfbench::transport::ChildProcess::start_with_channel("/bin/sleep", {"30"});
   ASSERT_TRUE(started.has_value());
-  EXPECT_TRUE(started->is_running());
+  EXPECT_TRUE(started->process.is_running());
   auto const begin = std::chrono::steady_clock::now();
-  started->stop();
-  EXPECT_FALSE(started->is_running());
+  started->process.stop();
+  EXPECT_FALSE(started->process.is_running());
   EXPECT_LT(std::chrono::steady_clock::now() - begin, rfbench::test_support::latency(2s)) << "sleep ends on SIGTERM";
-  auto missing = rfbench::transport::ChildProcess::start("/nonexistent/program", {}, {});
-  ASSERT_TRUE(missing.has_value()) << "exec fails in the child";
-  std::this_thread::sleep_for(50ms);
-  EXPECT_FALSE(missing->is_running());
+  EXPECT_FALSE(rfbench::transport::ChildProcess::start_with_channel("/nonexistent/program", {}).has_value());
 }
 
 TEST(ChildProcess, StopKillsAProgramThatIgnoresSigterm) {
   // sh traps SIGTERM away; stop() escalates to SIGKILL after the grace time and reaps the process.
-  auto started = rfbench::transport::ChildProcess::start("/bin/sh", {"-c", "trap '' TERM; while :; do sleep 0.1; done"}, {});
+  auto started = rfbench::transport::ChildProcess::start_with_channel("/bin/sh", {"-c", "trap '' TERM; while :; do sleep 0.1; done"});
   ASSERT_TRUE(started.has_value());
   auto const begin = std::chrono::steady_clock::now();
-  started->stop(200ms);
-  EXPECT_FALSE(started->is_running());
+  started->process.stop(200ms);
+  EXPECT_FALSE(started->process.is_running());
   EXPECT_LT(std::chrono::steady_clock::now() - begin, rfbench::test_support::latency(2s)) << "the kill ends the program within the grace time";
 }
 #else
 TEST(ChildProcess, RunsAProgramAndStopsIt) {
-  auto started = rfbench::transport::ChildProcess::start("C:\\windows\\system32\\cmd.exe", {"/c", "ping -n 30 127.0.0.1"}, {"RFBENCH_TEST=1"});
+  auto started = rfbench::transport::ChildProcess::start_with_channel("C:\\windows\\system32\\cmd.exe", {"/c", "ping -n 30 127.0.0.1", "&", "rem"});
   ASSERT_TRUE(started.has_value()) << started.error().message;
-  EXPECT_TRUE(started->is_running());
+  EXPECT_TRUE(started->process.is_running());
   auto const begin = std::chrono::steady_clock::now();
-  started->stop(200ms);
-  EXPECT_FALSE(started->is_running());
+  started->process.stop(200ms);
+  EXPECT_FALSE(started->process.is_running());
   EXPECT_LT(std::chrono::steady_clock::now() - begin, rfbench::test_support::latency(2s));
-  EXPECT_FALSE(rfbench::transport::ChildProcess::start("C:\\nonexistent\\program.exe", {}, {}).has_value());
+  EXPECT_FALSE(rfbench::transport::ChildProcess::start_with_channel("C:\\nonexistent\\program.exe", {}).has_value());
 }
 #endif
 

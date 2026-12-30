@@ -219,7 +219,6 @@ struct WriteState {
   bool read_back_trace = false;
   bool read_back_ext_gain = false;
   bool read_back_calc = false;
-  bool schema_changed = false;
 };
 
 // Every method runs on the caller's one thread.

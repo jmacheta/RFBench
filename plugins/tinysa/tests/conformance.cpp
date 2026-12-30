@@ -93,20 +93,8 @@ std::vector<Fixture> fixtures() {
   };
   fixture.sent = [harness] { return commands_of(*harness->writes); };
   // every one a read, and the bare line end that syncs the shell
-  fixture.read_only = {
-      {"", "the bare line end that syncs the shell; it changes nothing"},
-      {"version", "the firmware version query; it changes nothing"},
-      {"info", "the device's info query; it changes nothing"},
-      {"sweep", "the sweep window query (start, stop, points); it changes nothing"},
-      {"rbw", "the resolution bandwidth query; it changes nothing"},
-      {"attenuate", "the input attenuation query; it changes nothing"},
-      {"sweeptime", "the sweep time query; it changes nothing"},
-      {"trace", "the trace display query (unit, reference level, scale); it changes nothing"},
-      {"vbat", "the battery voltage query; it changes nothing"},
-      {"status", "the device status query; it changes nothing"},
-      {"calc 1", "the trace 1 calc mode query; it changes nothing"},
-      {"ext_gain", "the external gain query; it changes nothing"},
-  };
+  // the empty command is the bare line end that syncs the shell; the rest are queries
+  fixture.read_only = {"", "version", "info", "sweep", "rbw", "attenuate", "sweeptime", "trace", "vbat", "status", "calc 1", "ext_gain"};
   // the recording holds it between the open and the scan
   fixture.running = rfbench::conformance::Running{.values = {{"sweep.center", Value{98e6}},
                                                              {"sweep.span", Value{1e6}},
@@ -115,8 +103,8 @@ std::vector<Fixture> fixtures() {
                                                              {"sweep_time", Value{0.1}}},
                                                   .action = std::nullopt};
   fixture.x_units = {{"spectrum", "Hz"}};
-  fixture.level_unit = rfbench::conformance::LevelUnit{.unit = "dBm", .doc = "the device reports levels in dBm"};
-  fixture.shapes_data_deviations = {{"ref_level", false, "the tinySA's ref_level is a display value"}};
+  fixture.level_unit = "dBm";
+  fixture.shapes_data_deviations = {{"ref_level", false}};
   fixture.opt_outs = {
       {Check::random_writes, "", "a replay takes only the commands it holds"},
       {Check::read, "", "no recording of the check's sequence: no session replays read({}) right after open"},
