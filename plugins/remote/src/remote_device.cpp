@@ -168,7 +168,9 @@ public:
         return {};
       }
       if(armed.has_value()) {
-        if(auto const swept = run_watched(*std::exchange(armed, std::nullopt), {}, sink); !swept.has_value()) {
+        auto const action = std::move(*armed);
+        armed.reset();
+        if(auto const swept = run_watched(action, {}, sink); !swept.has_value()) {
           return std::unexpected(swept.error());
         }
         continue;
