@@ -450,7 +450,7 @@ struct WriteState {
 void add_choices(device::Parameter &parameter, std::span<Named const> table);
 
 // The entries of one step share its call: it is created at the first of them.
-void share_step(WriteState &state, Step::Op op, std::size_t entry, double number = 0);
+void share_step(WriteState &state, Step::Op kind, std::size_t entry, double number = 0);
 
 struct Get; // one Get of the read-back list (read.cpp)
 
@@ -519,7 +519,7 @@ private:
   // dpx.cpp
   [[nodiscard]] device::Schema build_dpx_schema(device::Schema schema) const;
   [[nodiscard]] std::optional<device::Value> dpx_value_of(device::Id const &id) const;
-  [[nodiscard]] std::string check_dpx_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state);
+  [[nodiscard]] static std::string check_dpx_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state);
   int configure_dpx(DpxSettings settings, char const *&function);
   device::Result<void> start_dpx();
   device::Result<void> acquire_dpx(device::Sink &sink);
@@ -530,14 +530,14 @@ private:
   [[nodiscard]] std::string check_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state);
   [[nodiscard]] std::string check_stream_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state) const;
   [[nodiscard]] std::string check_settings_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state) const;
-  [[nodiscard]] std::string check_setter_entry(Setter const &setter, device::Value const &value, std::size_t index, WriteState &state) const;
-  [[nodiscard]] std::string check_trace_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state) const;
-  [[nodiscard]] std::string check_generator_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state);
-  void check_plugin_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state);
+  [[nodiscard]] static std::string check_setter_entry(Setter const &setter, device::Value const &value, std::size_t index, WriteState &state);
+  [[nodiscard]] static std::string check_trace_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state);
+  [[nodiscard]] static std::string check_generator_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state);
+  static void check_plugin_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state);
   void plan_sweep(device::Values const &changes, WriteState &state);
 
   // write.cpp
-  void add_iq_config_step(device::Values const &changes, WriteState &state);
+  static void add_iq_config_step(device::Values const &changes, WriteState &state);
   int send_step(Step const &step, WriteState &state, char const *&function);
   device::Result<void> send_steps(device::Values const &changes, WriteState &state);
   device::Result<void> restore_center(device::Values const &changes, std::string const &message, WriteState &state);

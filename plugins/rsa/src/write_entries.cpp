@@ -139,10 +139,10 @@ int write_rank(std::pair<Id, Value> const &entry) {
 
 } // namespace
 
-void share_step(WriteState &state, Step::Op op, std::size_t entry, double number) {
-  auto found = std::ranges::find_if(state.steps, [&](Step const &step) { return step.op == op && step.number == number; });
+void share_step(WriteState &state, Step::Op kind, std::size_t entry, double number) {
+  auto found = std::ranges::find_if(state.steps, [&](Step const &step) { return step.op == kind && step.number == number; });
   if(found == state.steps.end()) {
-    found = state.steps.insert(found, Step{.op = op, .entries = {}, .number = number});
+    found = state.steps.insert(found, Step{.op = kind, .entries = {}, .number = number});
   }
   found->entries.push_back(entry);
 }
@@ -218,7 +218,7 @@ void RsaDevice::check_plugin_entry(Id const &id, Value const &value, std::size_t
   }
 }
 
-std::string RsaDevice::check_setter_entry(Setter const &setter, Value const &value, std::size_t index, WriteState &state) const {
+std::string RsaDevice::check_setter_entry(Setter const &setter, Value const &value, std::size_t index, WriteState &state) {
   double number = 0;
   if(auto const *const flag = std::get_if<bool>(&value); flag != nullptr) {
     number = *flag ? 1 : 0;
@@ -298,7 +298,7 @@ std::string RsaDevice::check_settings_entry(Id const &id, Value const &value, st
 }
 
 // The enabled flag and the detector of a trace share one SPECTRUM_SetTraceType.
-std::string RsaDevice::check_trace_entry(Id const &id, Value const &value, std::size_t index, WriteState &state) const {
+std::string RsaDevice::check_trace_entry(Id const &id, Value const &value, std::size_t index, WriteState &state) {
   std::size_t const slot = id.starts_with("trace[2]") ? 1 : 2;
   if(id.ends_with(".enabled")) {
     state.trace_enabled[slot] = std::get<bool>(value);
@@ -318,8 +318,8 @@ std::string RsaDevice::check_generator_entry(Id const &id, Value const &value, s
   if(id == "generator.level") {
     double const level = as_number(value).value_or(0);
     state.level_dbm = level;
-    auto const op = state.generator_on ? Step::Op::level : Step::Op::keep_level;
-    state.steps.push_back({.op = op, .entries = {index}, .number = level});
+    auto const kind = state.generator_on ? Step::Op::level : Step::Op::keep_level;
+    state.steps.push_back({.op = kind, .entries = {index}, .number = level});
     return "";
   }
   if(!std::get<bool>(value)) {
