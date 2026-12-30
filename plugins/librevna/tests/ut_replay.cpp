@@ -18,27 +18,6 @@ using namespace rfbench::plugins::librevna;
 // Nothing when the bench has not made it yet.
 std::filesystem::path recording(std::string const &name) { return std::filesystem::path{RFBENCH_UT_LIBREVNA_DATA} / ("ALibreVna" + name + ".jsonl"); }
 
-// A recording whose sends carry none of the three request types is stale: the bench has to make it again.
-bool recording_predates_stored_table_reads(std::filesystem::path const &path) {
-  std::ifstream file(path);
-  std::string line;
-  bool saw_stored_table_request = false;
-  while(std::getline(file, line) && !saw_stored_table_request) {
-    if(line.find(R"("dir":"tx")") == std::string::npos) {
-      continue;
-    }
-    auto const hex_start = line.find(R"("hex":")");
-    if(hex_start == std::string::npos || line.size() < hex_start + 7 + 8) {
-      continue;
-    }
-    // The type is the packet's fourth byte: characters 6-7 of the hex field.
-    std::string const type_hex = line.substr(hex_start + 7 + 6, 2);
-    saw_stored_table_request =
-        type_hex == "10" || type_hex == "11" || type_hex == "15"; // RequestSourceCal, RequestReceiverCal, RequestFrequencyCorrection
-  }
-  return !saw_stored_table_request;
-}
-
 template <class T> T read_typed(Values const &held, std::string const &id) {
   auto const *found = find_value(held, id);
   if(found == nullptr) {
@@ -75,12 +54,6 @@ struct Replayed {
 };
 
 TEST(LibreVna, ARecordedOpenOfTheBenchLibreVnaGivesItsSchema) {
-  if(!std::filesystem::exists(recording("IsDiscoveredAndOpens"))) {
-    GTEST_SKIP() << "the recording is re-made by the bench run";
-  }
-  if(recording_predates_stored_table_reads(recording("IsDiscoveredAndOpens"))) {
-    GTEST_SKIP() << "the recording is re-made by the bench run (it predates the stored-table reads)";
-  }
   Replayed session;
   ASSERT_TRUE(session.open("IsDiscoveredAndOpens"));
   auto const schema = session.device->schema();
@@ -97,9 +70,6 @@ TEST(LibreVna, ARecordedOpenOfTheBenchLibreVnaGivesItsSchema) {
 }
 
 TEST(LibreVna, ARecordedSwitchOfModesFollowsTheSendsOfTheBench) {
-  if(!std::filesystem::exists(recording("SwitchesModes"))) {
-    GTEST_SKIP() << "the recording is re-made by the bench run";
-  }
   Replayed session;
   ASSERT_TRUE(session.open("SwitchesModes"));
   for(auto const *mode : {"analyzer", "network_analyzer", "analyzer", "generator", "analyzer"}) {

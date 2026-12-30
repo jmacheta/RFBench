@@ -322,9 +322,7 @@ TEST(LibreVna, AFrequencyCorrectionParsesToItsPpm) {
 // The never-send guard covers the tx lines only: an rx table is the device's answer to a read.
 TEST(LibreVna, ARecordedPacketDecodesToItsDocumentFields) {
   auto const files = recordings();
-  if(files.empty()) {
-    GTEST_SKIP() << "no recordings in tests/data yet: they are re-made by the bench run";
-  }
+  ASSERT_FALSE(files.empty());
   int packets = 0;
   for(auto const &file : files) {
     std::ifstream input{file};
@@ -371,9 +369,7 @@ TEST(LibreVna, ARecordedPacketDecodesToItsDocumentFields) {
 
 TEST(LibreVna, NoLibreVnaRecordingContainsAnUnlistedPacket) {
   auto const files = recordings();
-  if(files.empty()) {
-    GTEST_SKIP() << "no recordings in tests/data yet: they are re-made by the bench run";
-  }
+  ASSERT_FALSE(files.empty());
   for(auto const &file : files) {
     std::ifstream input{file};
     std::string line;

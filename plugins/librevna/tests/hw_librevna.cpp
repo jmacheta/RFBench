@@ -47,25 +47,6 @@ std::optional<std::filesystem::path> record_dir() {
 
 double seconds_since(Clock::time_point since) { return std::chrono::duration<double>(Clock::now() - since).count(); }
 
-bool same_value(Value const &left, Value const &right) {
-  if(left.index() != right.index()) {
-    return false;
-  }
-  if(auto const *text = std::get_if<std::string>(&left); text != nullptr) {
-    return *text == std::get<std::string>(right);
-  }
-  if(auto const *flag = std::get_if<bool>(&left); flag != nullptr) {
-    return *flag == std::get<bool>(right);
-  }
-  if(auto const *integer = std::get_if<std::int64_t>(&left); integer != nullptr) {
-    return *integer == std::get<std::int64_t>(right);
-  }
-  if(auto const *number = std::get_if<double>(&left); number != nullptr) {
-    return *number == std::get<double>(right);
-  }
-  return true;
-}
-
 bool same_values(Values const &left, Values const &right) {
   if(left.size() != right.size()) {
     return false;
