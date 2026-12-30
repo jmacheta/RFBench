@@ -276,7 +276,7 @@ DeviceManager::Impl::MeasureRequest::Reply DeviceManager::Impl::MeasureRequest::
   if(bytes->size() > max_fixture_file_bytes) {
     return std::unexpected("the file is too large");
   }
-  auto points = measure::parse_s2p(to_string(*bytes));
+  auto points = measure::parse_touchstone(to_string(*bytes), 2);
   if(!points.has_value()) {
     return std::unexpected(points.error());
   }

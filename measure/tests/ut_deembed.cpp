@@ -26,7 +26,7 @@ using rfbench::measure::auto_extension;
 using rfbench::measure::ExtensionSpec;
 using rfbench::measure::FixtureMode;
 using rfbench::measure::FixtureSpec;
-using rfbench::measure::parse_s2p;
+using rfbench::measure::parse_touchstone;
 using rfbench::measure::Processor;
 using rfbench::measure::Settings;
 namespace device = rfbench::device;
@@ -294,32 +294,32 @@ TEST(Deembed, AChangedExtensionRestartsAHoldAndSettingsAreChecked) {
 }
 
 TEST(Touchstone, TheThreeNotationsAndTheUnitsRead) {
-  auto const real_imag = parse_s2p("! c\n# kHz S RI R 50\r\n1 1 2 3 4 5 6 7 8 ! c\r\n2 1 2 3 4 5 6 7 8\n");
+  auto const real_imag = parse_touchstone("! c\n# kHz S RI R 50\r\n1 1 2 3 4 5 6 7 8 ! c\r\n2 1 2 3 4 5 6 7 8\n", 2);
   ASSERT_TRUE(real_imag.has_value()) << real_imag.error();
   ASSERT_EQ(real_imag->size(), 2U);
   EXPECT_DOUBLE_EQ((*real_imag)[0].f, 1e3);
   // S11, S21, S12, S22
   expect_near((*real_imag)[0].s[1], {3, 4});
   expect_near((*real_imag)[0].s[2], {5, 6});
-  auto const polar = parse_s2p("# MHz MA\n+1 2 90 1 0 1 0 1 180\n");
+  auto const polar = parse_touchstone("# MHz MA\n+1 2 90 1 0 1 0 1 180\n", 2);
   ASSERT_TRUE(polar.has_value()) << polar.error();
   EXPECT_DOUBLE_EQ((*polar)[0].f, 1e6);
   expect_near((*polar)[0].s[0], {0, 2});
   expect_near((*polar)[0].s[3], {-1, 0});
-  auto const decibel = parse_s2p("#dB\n1 20 0 0 0 0 0 -20 0\n");
+  auto const decibel = parse_touchstone("#dB\n1 20 0 0 0 0 0 -20 0\n", 2);
   ASSERT_TRUE(decibel.has_value()) << decibel.error();
   EXPECT_DOUBLE_EQ((*decibel)[0].f, 1e9);
   expect_near((*decibel)[0].s[0], {10, 0});
   expect_near((*decibel)[0].s[3], {0.1, 0});
   // Noise data after the network data is left out.
-  auto const noise = parse_s2p("# Hz RI\n1 0 0 1 0 1 0 0 0\n2 0 0 1 0 1 0 0 0\n1 1 0.5 30 0.2\n2 1 0.5 30 0.2\n");
+  auto const noise = parse_touchstone("# Hz RI\n1 0 0 1 0 1 0 0 0\n2 0 0 1 0 1 0 0 0\n1 1 0.5 30 0.2\n2 1 0.5 30 0.2\n", 2);
   ASSERT_TRUE(noise.has_value()) << noise.error();
   EXPECT_EQ(noise->size(), 2U);
 }
 
 TEST(Touchstone, AMalformedFileIsRefusedWithItsLine) {
   auto const why = [](char const *text) {
-    auto const parsed = parse_s2p(text);
+    auto const parsed = parse_touchstone(text, 2);
     return parsed.has_value() ? std::string{} : parsed.error();
   };
   EXPECT_EQ(why("# S R 75\n"), "line 1: the reference impedance is not 50 ohm");

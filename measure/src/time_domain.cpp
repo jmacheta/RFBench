@@ -38,9 +38,6 @@ constexpr double gate_kaiser_beta = 6.0;
 constexpr double hamming_alpha = 0.54;
 constexpr double hamming_beta = 0.46;
 
-constexpr int bessel_max_terms = 200;
-constexpr double bessel_convergence = 1e-18;
-
 // The pulse travels to the fault and back: t·vf·c / 2.
 constexpr double round_trip_factor = 2.0;
 
@@ -74,20 +71,6 @@ constexpr std::array<std::pair<double, double>, 9> sidelobe_kaiser_db{
     // by beta
     {{0, sidelobe_rect_db}, {1, -14.7}, {2, -18.5}, {3, -23.8}, {4, -30.0}, {6, -43.8}, {8, -58.6}, {10, -74.1}, {13, -97.9}}};
 
-double bessel_i0(double arg) {
-  double const quarter = (arg / 2.0) * (arg / 2.0);
-  double term = 1.0;
-  double sum = 1.0;
-  for(int m = 1; m < bessel_max_terms; ++m) {
-    term *= quarter / (static_cast<double>(m) * static_cast<double>(m));
-    sum += term;
-    if(term <= sum * bessel_convergence) {
-      break;
-    }
-  }
-  return sum;
-}
-
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the band position and the Kaiser beta are the window's own two quantities
 double window_value(TimeWindow window, double band_pos, double kaiser_beta) {
   if(window == TimeWindow::hann) {
@@ -99,7 +82,7 @@ double window_value(TimeWindow window, double band_pos, double kaiser_beta) {
   if(window == TimeWindow::kaiser) {
     double const radius = (2.0 * band_pos) - 1.0;
     double const arg = kaiser_beta * std::sqrt(std::max(0.0, 1.0 - (radius * radius)));
-    return bessel_i0(arg) / bessel_i0(kaiser_beta);
+    return std::cyl_bessel_i(0.0, arg) / std::cyl_bessel_i(0.0, kaiser_beta);
   }
   return 1.0; // rect
 }
@@ -177,7 +160,7 @@ double gate_window(GateShape shape, double time, double start, double stop) {
   // The right half of the symmetric window, rescaled to reach 0 at the edge's outer end.
   double const edge_frac = distance / width;
   double const arg = gate_kaiser_beta * std::sqrt(std::max(0.0, 1.0 - (edge_frac * edge_frac)));
-  return (bessel_i0(arg) - 1.0) / (bessel_i0(gate_kaiser_beta) - 1.0);
+  return (std::cyl_bessel_i(0.0, arg) - 1.0) / (std::cyl_bessel_i(0.0, gate_kaiser_beta) - 1.0);
 }
 
 /** Quadratic, clamped to the grid's ends; `grid_t` ascends. */

@@ -129,17 +129,8 @@ struct AutoExtension {
 [[nodiscard]] std::expected<AutoExtension, std::string> auto_extension(device::Frame const &frame, unsigned port) RFBENCH_PRE(port == 1 || port == 2);
 
 /**
- * Parses a Touchstone 1.1 two-port file of S-parameters with a 50 ohm reference; noise data after the network data
- * is ignored.
- *
- * @param text the file
- *
- * @return the points, or why the file is refused, with the line number
- */
-[[nodiscard]] std::expected<std::vector<FixturePoint>, std::string> parse_s2p(std::string_view text);
-
-/**
- * As parse_s2p, of a file of one or two ports; the one value of a one-port point is s[0].
+ * Parses a Touchstone 1.1 file of one or two ports with a 50 ohm reference; noise data after the network data is ignored.
+ * The one value of a one-port point is s[0].
  *
  * @param text  the file
  * @param ports 1 or 2
