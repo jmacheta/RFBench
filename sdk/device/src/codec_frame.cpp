@@ -198,6 +198,10 @@ Result<void> channel_data_from_message(std::string_view bytes, Frame &frame, std
 } // namespace
 
 std::string encode_frame(Frame const &frame, std::string_view device, nlohmann::json const &extra) {
+  RFBENCH_ASSERT(extra.is_null() || extra.is_object());
+  RFBENCH_ASSERT(std::ranges::all_of(frame.channels, [&](Channel const &channel) {
+    return std::visit([](auto const &data) { return data.size(); }, channel.data) == frame_points(frame);
+  }));
   nlohmann::json channels = nlohmann::json::array();
   for(auto const &channel : frame.channels) {
     channels.push_back(nlohmann::json{

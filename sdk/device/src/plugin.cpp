@@ -1,4 +1,5 @@
 #include "rfbench/device/plugin.hpp"
+#include "rfbench/transport/contract.hpp"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -95,6 +96,7 @@ Result<std::shared_ptr<PluginLibrary>> PluginLibrary::load(std::filesystem::path
 }
 
 std::shared_ptr<PluginLibrary> PluginLibrary::adopt(std::unique_ptr<Driver> driver) {
+  RFBENCH_ASSERT(driver != nullptr);
   return std::shared_ptr<PluginLibrary>(
       // NOLINTNEXTLINE(cppcoreguidelines-owning-memory): the pair of the release
       new PluginLibrary(nullptr, driver.release(), [](Driver *owned) { delete owned; }));

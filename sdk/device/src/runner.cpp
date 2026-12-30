@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -54,7 +55,12 @@ std::string breach_of(Frame const &frame, Schema const &schema) {
       return "channel " + channel.id + " has another number of values than the axes of " + frame.stream;
     }
   }
-  if(frame.swept.has_value() && (frame.complete || *frame.swept > points)) {
+  return {};
+}
+
+// Apart from the others: `swept` also comes from another server.
+std::string swept_breach_of(Frame const &frame) {
+  if(frame.swept.has_value() && (frame.complete || *frame.swept > frame_points(frame))) {
     return "a running sweep of " + frame.stream + " that is complete or has more points than its axis";
   }
   return {};
@@ -88,6 +94,7 @@ public:
   }
 
   void close() {
+    RFBENCH_ASSERT(std::this_thread::get_id() != runner.get_id());
     {
       Lock const lock{mutex};
       closing = true;
@@ -96,6 +103,7 @@ public:
     if(runner.joinable()) {
       runner.join(); // it has joined the watchdog
     }
+    close_returned = true;
   }
 
   // The public methods enqueue under the lock and return; nothing here calls done or an event.
@@ -172,6 +180,7 @@ public:
   void unwatch() {
     {
       Lock const lock{mutex};
+      RFBENCH_ASSERT(watch_count > 0 || closing || fatal);
       if(watch_count > 0) {
         --watch_count;
       }
@@ -254,6 +263,7 @@ private:
   [[nodiscard]] OperationId next_op_locked() RFBENCH_REQUIRES(mutex) { return next_operation_id++; }
 
   void enqueue(Command command) {
+    RFBENCH_ASSERT(!close_returned); // its done would never run
     {
       Lock const lock{mutex};
       queue.push_back(std::move(command));
@@ -320,10 +330,15 @@ private:
   }
 
   // Each breach is logged once.
-  [[nodiscard]] bool kept(std::string const &breach) {
+  [[nodiscard]] bool logged(std::string const &breach) {
     if(!breach.empty() && breaches.insert(breach).second) {
       log(Level::error, "the plugin breaks the device model: " + breach);
     }
+    return breach.empty();
+  }
+
+  [[nodiscard]] bool kept(std::string const &breach) {
+    static_cast<void>(logged(breach));
     RFBENCH_ASSERT(breach.empty());
     return breach.empty();
   }
@@ -335,7 +350,11 @@ private:
   }
 
   void emit_frame(Frame frame) {
-    if(schema_holds() && !kept(breach_of(frame, held_schema))) {
+    {
+      Lock const lock{mutex};
+      RFBENCH_ASSERT(call_active); // a frame comes only out of acquire
+    }
+    if(!logged(swept_breach_of(frame)) || (schema_holds() && !kept(breach_of(frame, held_schema)))) {
       return;
     }
     std::shared_ptr<Frame const> shared;
@@ -351,7 +370,6 @@ private:
         ++sequence;
       }
       heartbeat_locked();
-      RFBENCH_ASSERT(call_active); // a frame comes only out of acquire
       shared = std::make_shared<Frame const>(std::move(frame));
     }
     events.frame(std::move(shared));
@@ -385,11 +403,7 @@ private:
     return current_settings_sequence;
   }
 
-  void log(Level level, std::string message) {
-    if(host != nullptr) {
-      host->log(level, std::move(message));
-    }
-  }
+  void log(Level level, std::string message) { host->log(level, std::move(message)); }
 
   void begin_call(OperationId operation) {
     Lock const lock{mutex};
@@ -763,6 +777,7 @@ private:
   std::condition_variable condition;
   std::deque<Command> queue RFBENCH_GUARDED_BY(mutex);
   bool closing RFBENCH_GUARDED_BY(mutex) = false;
+  std::atomic<bool> close_returned = false;
   bool fatal RFBENCH_GUARDED_BY(mutex) = false; // closed(error) was emitted; commands wait for close()
   bool watchdog_stop RFBENCH_GUARDED_BY(mutex) = false;
   int watch_count RFBENCH_GUARDED_BY(mutex) = 0;

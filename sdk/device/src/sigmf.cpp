@@ -1,4 +1,5 @@
 #include "rfbench/device/sigmf.hpp"
+#include "rfbench/transport/contract.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -148,12 +149,16 @@ bool is_safe_file_name(std::string_view name) {
 }
 
 std::filesystem::path recording_path(std::filesystem::path const &directory, std::string_view name, std::string_view extension) {
+  RFBENCH_ASSERT(!name.empty());
   std::u8string file{name.begin(), name.end()};
   file.append(extension.begin(), extension.end());
   return directory / file;
 }
 
-std::string recording_address(std::string_view name) { return "file:" + percent_encode(name); }
+std::string recording_address(std::string_view name) {
+  RFBENCH_ASSERT(!name.empty());
+  return "file:" + percent_encode(name);
+}
 
 Result<SigmfMeta> parse_sigmf_meta(std::string_view text) {
   if(text.size() > sigmf_max_meta_bytes || nested_too_deep(text)) {

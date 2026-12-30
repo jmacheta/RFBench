@@ -140,7 +140,8 @@ std::string argument_of(Setting const &setting, Value const &value) {
   if(auto const *const text = std::get_if<std::string>(&value); text != nullptr) {
     return scpi_of(setting.tokens, *text);
   }
-  double number = as_number(value).value_or(0);
+  RFBENCH_ASSERT(as_number(value).has_value());
+  double number = *as_number(value);
   if(setting.range.has_value()) {
     number = std::clamp(number, setting.range->min, setting.range->max);
   }
@@ -150,6 +151,7 @@ std::string argument_of(Setting const &setting, Value const &value) {
 std::string text_of(double number) { return std::format("{}", number); }
 
 Parameter parameter_of(Setting const &setting, std::string unit, std::string_view held) {
+  RFBENCH_ASSERT(!setting.id.empty());
   Parameter parameter = param(setting.id, setting.label, setting.type, std::move(unit), setting.tag, setting.shapes);
   parameter.access = setting.read_only ? Access::read : Access::read_write;
   parameter.group = setting.group;
