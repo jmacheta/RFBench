@@ -226,7 +226,7 @@ TEST(FileDevice, SeeksStopsAtTheEndWithoutLoopAndPlaysAgainOnRun) {
   ASSERT_TRUE(device->acquire(sink).has_value()); // returns at the end
   ASSERT_EQ(sink.samples.size(), two_count - seek_to);
   EXPECT_EQ(sink.samples.front(), written[seek_to]);
-  EXPECT_FALSE(sink.frames.front().gap);
+  EXPECT_TRUE(sink.frames.front().gap) << "after a seek";
   EXPECT_TRUE(same_value(*find_value(sink.seen, "continuous"), Value{false}));
 
   report = device->write({{"continuous", Value{true}}, {"position", Value{past_the_end_s}}}, progress);
@@ -237,6 +237,27 @@ TEST(FileDevice, SeeksStopsAtTheEndWithoutLoopAndPlaysAgainOnRun) {
   Collector again{10};
   ASSERT_TRUE(device->acquire(again).has_value());
   EXPECT_EQ(again.samples.front(), written[0]);
+
+  report = device->write({{"position", Value{past_the_end_s}}, {"continuous", Value{true}}}, progress);
+  ASSERT_TRUE(report.has_value());
+  EXPECT_EQ(report->results.at(0).outcome, Outcome::coerced) << "Run at the end moved it to the start";
+  EXPECT_EQ(as_number(report->results.at(0).value), 0.0);
+}
+
+TEST(FileDevice, ASingleSweepAtTheEndRunsAtTheRateOfTheFirstSegment) {
+  RecordingDir const dir;
+  constexpr std::size_t count = 3000;
+  dir.write("rates", R"({"global":{"core:datatype":"cf32_le","core:sample_rate":10000},"captures":[
+      {"core:sample_start":0,"core:frequency":1e6},{"core:sample_start":2000,"core:frequency":1e6,"rfbench:sample_rate":1000000}]})",
+            bytes_of(ramp(count)));
+  auto const device = open_in(dir, "rates");
+  ASSERT_NE(device, nullptr);
+  Collector progress{0};
+  ASSERT_TRUE(device->write({{"continuous", Value{false}}, {"position", Value{99.0}}}, progress).has_value());
+  ASSERT_TRUE(device->run("single_sweep", {}, progress).has_value());
+  Collector sink{100000};
+  ASSERT_TRUE(device->acquire(sink).has_value());
+  EXPECT_EQ(sink.samples.size(), 1000U);
 }
 
 TEST(FileDevice, ASingleSweepPlaysATenthOfASecondAndLoopStartsOver) {
@@ -260,6 +281,11 @@ TEST(FileDevice, ASingleSweepPlaysATenthOfASecondAndLoopStartsOver) {
   EXPECT_GE(std::chrono::steady_clock::now() - began, std::chrono::milliseconds{80});
   EXPECT_EQ(sink.samples.size(), tenth_of_a_second); // the samples looped
   EXPECT_EQ(sink.samples[short_count], sink.samples[0]);
+  std::size_t at = 0;
+  for(Frame const &frame : sink.frames) {
+    EXPECT_EQ(frame.gap, at != 0 && at % short_count == 0) << at;
+    at += std::get<Grid>(frame.x.points).count;
+  }
 }
 
 TEST(FileDevice, ACutOffOrDamagedRecordingOpensWithWhatIsThereOrSaysWhy) {

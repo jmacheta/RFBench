@@ -358,6 +358,7 @@ std::vector<Readout> evaluate_markers(device::Frame const &frame, device::Schema
                     .left = {},
                     .right = {},
                     .noise = {},
+                    .noise_unit = {},
                     .warnings = {}};
     MarkerPlace const &spot = places[static_cast<std::size_t>(position)];
     if(!spot.channel.has_value()) {

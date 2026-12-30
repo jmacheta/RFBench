@@ -346,6 +346,8 @@ std::vector<std::complex<float>> half_of(std::vector<std::complex<float>> sample
 } // namespace
 
 Result<void> SimDevice::acquire_iq(Sink &sink) {
+  constexpr auto max_lag = std::chrono::milliseconds{100};
+  auto due = std::chrono::steady_clock::now();
   for(;;) {
     if(StopReason const stop = sink.stop_requested(); stop != StopReason::none) {
       if(stop == StopReason::close) {
@@ -394,7 +396,9 @@ Result<void> SimDevice::acquire_iq(Sink &sink) {
     if(options.disconnect_after != 0 && iq_blocks >= options.disconnect_after) {
       return std::unexpected(Error{.code = Code::disconnected, .message = "sim: the simulated device went away", .id = ""});
     }
-    if(!sleep_real(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::duration<double>(block_s)), sink)) {
+    auto const now = std::chrono::steady_clock::now();
+    due = std::max(due + seconds_duration(block_s), now - max_lag);
+    if(due > now && !sleep_real(due - now, sink)) {
       if(sink.stop_requested() == StopReason::close) {
         return std::unexpected(Error{.code = Code::cancelled, .message = "sim: acquire was ended by close", .id = ""});
       }
