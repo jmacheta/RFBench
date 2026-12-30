@@ -66,7 +66,7 @@ protected:
   Result<void> prepare_receiver(std::optional<double> gain = std::nullopt);
   Result<void> tune(double freq_hz);
   Result<Reading> reading(double freq_hz);
-  Result<Reading> sweep_reading();
+  Result<Reading> sweep_reading(double freq_hz);
   [[nodiscard]] std::string restore();
 
   Entry sdr;

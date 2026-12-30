@@ -460,6 +460,23 @@ TEST_F(LevelTest, AResponseReadsASweptReceiverAndRefusesWhatIsNone) {
   EXPECT_EQ(far["error"]["message"], "the devices share 0 to 6000 MHz") << far.dump();
 }
 
+TEST_F(LevelTest, AResponseOfASweptReceiverReadsTheToneNotAStrongerLineBeside) {
+  bench();
+  std::string const analyzer = open("sim:analyzer?speed=20&seed=2"); // its own -40 dBm line at 100 MHz, inside the sweep
+  json const end = done(ok("response.run", {{"device", analyzer},
+                                            {"generator", generator},
+                                            {"settle_ms", 0},
+                                            {"start", 100.3e6},
+                                            {"stop", 100.4e6},
+                                            {"points", 2},
+                                            {"level_dbm", -30}})
+                            .value("operation", std::string{}));
+  ASSERT_TRUE(end.contains("result")) << end.dump();
+  for(json const &point : end["result"]["points"]) {
+    EXPECT_LT(point["out"].get<double>(), -60) << point.dump();
+  }
+}
+
 TEST_F(LevelTest, ALostReceiverEndsTheRunWithTheOutputOff) {
   bench("cable=1&disconnect_after=60");
   json const end = run(request({{"points", 40}, {"max_points", 40}}));
