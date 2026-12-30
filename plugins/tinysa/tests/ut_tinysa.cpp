@@ -24,6 +24,7 @@
 
 #include <gtest/gtest.h>
 
+#include "fake.hpp"
 #include "spy.hpp"
 
 #include "rfbench/device/plugin.hpp"
@@ -2525,6 +2526,98 @@ TEST(TinySa, ATinySaReadOfTheGeneratorSweepTimeAsksTheDevice) {
   session.set("mode", Value{std::string{"generator"}});
   session.stream->answers["sweeptime"] = "sweeptime\r\n3s\r\n";
   EXPECT_EQ(std::get<double>(session.value("generator.sweep.time")), 3.0);
+}
+
+// What a write sends and in which order, one write after the other on one device.
+TEST(TinySa, ATinySaWritesSendTheirCommandsInOrder) {
+  auto const log = std::make_shared<std::vector<std::string>>();
+  QuietHost host;
+  TestProgress progress;
+  auto device = open_tinysa(std::make_unique<rfbench::tinysa_fake::FakeTinySa>(log), host, progress, quick);
+  ASSERT_TRUE(device.has_value()) << device.error().message;
+  auto const sent = [&](Values const &changes) {
+    log->clear();
+    auto const report = (*device)->write(changes, progress);
+    EXPECT_TRUE(report.has_value()) << report.error().message;
+    std::string out;
+    for(auto const &command : *log) {
+      out += (out.empty() ? "" : "; ") + command;
+    }
+    std::string rejected;
+    for(auto const &result : report.has_value() ? report->results : std::vector<WriteResult>{}) {
+      if(result.outcome == Outcome::rejected) {
+        rejected += " !" + result.id;
+      }
+    }
+    return out + rejected;
+  };
+  auto const word = [](char const *text) { return Value{std::string{text}}; };
+  struct Step {
+    Values changes;
+    std::string_view commands;
+  };
+  std::vector<Step> const steps{
+      {{{Id{"sweep.start"}, Value{90e6}}, {Id{"sweep.stop"}, Value{100e6}}}, "sweep stop 100000000; sweep start 90000000; rbw; sweeptime"},
+      {{{Id{"sweep.start"}, Value{120e6}}, {Id{"sweep.stop"}, Value{130e6}}}, "sweep stop 130000000; sweep start 120000000; rbw; sweeptime"},
+      {{{Id{"rbw"}, Value{11e3}}, {Id{"sweep_time"}, Value{0.5}}, {Id{"sweep.span"}, Value{2e6}}, {Id{"sweep.center"}, Value{98e6}}},
+       "sweep start 97000000; sweep stop 99000000; rbw 10; sweeptime 0.5; rbw; sweeptime"},
+      {{{Id{"sweep.span"}, Value{-1.0}}, {Id{"sweep.start"}, Value{90e6}}}, " !sweep.span !sweep.start"},
+      {{{Id{"sweep.points"}, Value{std::int64_t{200}}}, {Id{"continuous"}, Value{true}}}, ""},
+      {{{Id{"rbw.auto"}, Value{true}}}, "rbw auto; rbw; sweeptime"},
+      {{{Id{"rbw.auto"}, Value{false}}}, "rbw 100; rbw; sweeptime"},
+      {{{Id{"attenuation"}, Value{3.4}}}, "attenuate 3; attenuate"},
+      {{{Id{"attenuation.auto"}, Value{true}}}, "attenuate auto; attenuate"},
+      {{{Id{"attenuation.auto"}, Value{false}}}, "attenuate 30; attenuate"},
+      {{{Id{"sweep_time"}, Value{0.25}}}, "sweeptime 0.25; sweeptime"},
+      {{{Id{"ref_level"}, Value{-30.0}}, {Id{"display.range"}, Value{60.0}}}, "trace reflevel -30; trace scale 6; trace"},
+      {{{Id{"preamp"}, Value{true}}}, "lna on"},
+      {{{Id{"spur_removal"}, word("off")}}, "spur off"},
+      {{{Id{"ext_gain"}, Value{3.0}}}, "ext_gain 3; ext_gain"},
+      {{{Id{"lna2"}, word("3")}}, "lna2 3"},
+      {{{Id{"agc"}, word("auto")}}, "agc auto"},
+      {{{Id{"avoid"}, word("on")}}, "avoid on"},
+      {{{Id{"ultra"}, word("off")}}, "ultra off"},
+      {{{Id{"repeat"}, Value{std::int64_t{4}}}}, "repeat 4; sweeptime"},
+      {{{Id{"direct"}, Value{true}}, {Id{"direct.start"}, Value{9e8}}, {Id{"direct.stop"}, Value{1e9}}},
+       "direct on; direct start 900000000; direct stop 1000000000"},
+      {{{Id{"trigger.mode"}, word("normal")}, {Id{"trigger.level"}, Value{-40.0}}}, "trigger normal; trigger -40"},
+      {{{Id{"trace[1].mode"}, word("maxh")}}, "calc 1 maxh; calc 1"},
+      {{{Id{"calibration.output"}, word("10")}}, "caloutput 10"},
+      {{{Id{"measurement"}, word("channel_power")}}, "mode low input; measure channel_power 98000000 200000; rbw; attenuate; sweeptime; trace"},
+      {{{Id{"measurement.channel_width"}, Value{1e5}}}, "measure channel_power 98000000 100000; rbw; sweeptime"},
+      {{{Id{"sweep.center"}, Value{99e6}}}, "sweep stop 100000000; sweep start 98000000; measure channel_power 99000000 100000; rbw; sweeptime"},
+      {{{Id{"measurement"}, word("off")}}, "measure off; sweep start 98000000; sweep stop 100000000"},
+      {{{Id{"measurement.channel_width"}, Value{2e5}}},
+       "sweep start 95000000; sweep stop 100000000; mode low output; level; modulation; modulation ctcss; freq 433000000; rbw; attenuate; sweeptime"},
+      {{{Id{"sweep.start"}, Value{95e6}}, {Id{"mode"}, word("generator")}, {Id{"generator.frequency"}, Value{433e6}}}, "level -30; output on"},
+      {{{Id{"generator.level"}, Value{-30.0}}, {Id{"generator.output"}, Value{true}}}, "output off"},
+      {{{Id{"generator.output"}, Value{false}}}, "modulation burst"},
+      {{{Id{"generator.modulation"}, word("burst")}}, "modulation period 0.002; modulation ontime 0.0005; modulation count 3"},
+      {{{Id{"generator.modulation.period"}, Value{2e-3}},
+        {Id{"generator.modulation.on_time"}, Value{5e-4}},
+        {Id{"generator.modulation.count"}, Value{std::int64_t{3}}}},
+       "modulation fm"},
+      {{{Id{"generator.modulation"}, word("fm")}}, "modulation freq 1000; modulation deviation 3000; modulation ctcss on; modulation ctcss"},
+      {{{Id{"generator.modulation.frequency"}, Value{1000.4}},
+        {Id{"generator.modulation.deviation"}, Value{3000.0}},
+        {Id{"generator.modulation.ctcss"}, Value{true}}},
+       "modulation depth 80"},
+      {{{Id{"generator.modulation.depth"}, Value{80.0}}},
+       "sweep start 100000000; sweep; sweep stop 200000000; sweep; sweep span 50000000; sweep; sweeptime 2; sweeptime"},
+      {{{Id{"generator.sweep.start"}, Value{1e8}},
+        {Id{"generator.sweep.stop"}, Value{2e8}},
+        {Id{"generator.sweep.span"}, Value{5e7}},
+        {Id{"generator.sweep.time"}, Value{2.0}}},
+       "levelchange -10.5"},
+      {{{Id{"generator.level_change"}, Value{-10.5}}}, "caloutput off !sweep.start"},
+      {{{Id{"sweep.start"}, Value{90e6}}, {Id{"calibration.output"}, word("off")}},
+       "mode low input; sweep start 91000000; sweep stop 92000000; rbw; attenuate; sweeptime !generator.output"},
+      {{{Id{"generator.output"}, Value{false}}, {Id{"mode"}, word("analyzer")}, {Id{"sweep.start"}, Value{91e6}}, {Id{"sweep.stop"}, Value{92e6}}},
+       "mode low input; sweep start 91000000; sweep stop 92000000; rbw; attenuate; sweeptime !generator.output"},
+  };
+  for(auto const &step : steps) {
+    EXPECT_EQ(sent(step.changes), step.commands) << step.changes.front().first;
+  }
 }
 
 TEST(TinySa, ALostConnectionIsReportedWhereverItHappens) {
