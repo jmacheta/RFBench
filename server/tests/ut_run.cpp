@@ -471,8 +471,8 @@ TEST_F(MeasurementRun, ANewWatcherGetsTheStateOfARunUnderWay) {
 }
 
 TEST_F(MeasurementRun, ARejectedSettingFailsTheRunAndTheDeviceIsRestored) {
-  // The continuous run, then two writes per window planned, then per window swept.
-  open("speed=1000&reject_write=8");
+  // Sweeping off, two writes per window planned, then per window two and sweeping on, off before the next.
+  open("speed=1000&reject_write=10");
   auto const before = settings();
   auto const run = this->run(slow_profile());
   ASSERT_EQ(run["state"], "failed") << run.dump();
@@ -480,6 +480,31 @@ TEST_F(MeasurementRun, ARejectedSettingFailsTheRunAndTheDeviceIsRestored) {
   EXPECT_EQ(step_of(run, "second")["state"], "failed");
   EXPECT_EQ(step_of(run, "first")["state"], "measured");
   EXPECT_EQ(settings(), before);
+}
+
+// A write during a sweep waits for its end, on a slow device longer than the run lasts.
+TEST_F(MeasurementRun, TheDeviceRestsWhileAStepIsSetUp) {
+  open("speed=1000");
+  ASSERT_TRUE(start(slow_profile()).contains("result"));
+  bool sweeps = settings(client)["continuous"].get<bool>();
+  int moves = 0;
+  while(auto const message = next_message(*manager, client)) {
+    if(message->frame != nullptr || !message->text.contains("event")) {
+      continue;
+    }
+    auto const &params = message->text["params"];
+    if(message->text["event"] == "device.values") {
+      sweeps = params["values"].value("continuous", sweeps);
+      if(params["values"].value("sweep.start", 0.0) >= 150e6) { // the steps', not what is set back
+        EXPECT_FALSE(sweeps) << params.dump();
+        ++moves;
+      }
+    } else if(message->text["event"] == "run.status" && params["run"]["state"] != "running") {
+      EXPECT_EQ(params["run"]["state"], "done");
+      break;
+    }
+  }
+  EXPECT_GE(moves, 3) << "two windows planned, the first set again";
 }
 
 TEST_F(MeasurementRun, ALostDeviceEndsTheRun) {

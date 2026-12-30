@@ -81,7 +81,6 @@ protected:
   SweepCalls(DeviceManager::Impl &manager, std::shared_ptr<Job> run, Entry entry, Sweeper sweeper)
       : JobCalls(manager, std::move(run)), entry(std::move(entry)), sweeper(std::move(sweeper)) {}
 
-  // The continuous run goes on: without it no sweep comes.
   Result<void> remember(std::vector<device::Id> more = {}) {
     others = std::move(more);
     std::vector<device::Id> ids{sweeper.start, sweeper.stop};
@@ -107,10 +106,19 @@ protected:
       return std::unexpected(held.error());
     }
     before = std::move(*held);
-    if(sweeper.continuous) {
-      return set({{sweeper.continuous->id, Value{true}}});
-    }
     return {};
+  }
+
+  // Off while several settings are written: a write waits for the sweep under way.
+  Result<void> set_sweeping(bool on) {
+    if(!sweeper.continuous || sweeping == on) {
+      return {};
+    }
+    auto done = set({{sweeper.continuous->id, Value{on}}});
+    if(done) {
+      sweeping = on;
+    }
+    return done;
   }
 
   // The next sweep must have reached its sequence.
@@ -282,6 +290,7 @@ protected:
   Values before;
   std::vector<device::Id> others; // what the run changes beside the sweeper's settings
   std::uint64_t sequence = 0;     // of the last write
+  std::optional<bool> sweeping;   // what was written last
 };
 
 // run_requests.cpp

@@ -190,7 +190,7 @@ private:
     if(images != nullptr) {
       ids.push_back(images->id);
     }
-    if(auto const done = remember(std::move(ids)); !done) {
+    if(auto const done = remember(std::move(ids)).and_then([this] { return set_sweeping(true); }); !done) {
       return done;
     }
     std::erase_if(setup, [&](auto const &change) { return change.first == stepped; });

@@ -188,6 +188,9 @@ private:
 
   // The window and the step's conditions in one write; `rbw` overrides theirs.
   Result<void> configure(std::size_t index, std::optional<double> rbw, measure::Interval window) {
+    if(auto const done = set_sweeping(false); !done) {
+      return done;
+    }
     measure::Conditions const &conditions = about(index).conditions;
     auto const number_value = [](std::optional<double> value) { return value ? std::optional{Value{*value}} : std::nullopt; };
     Values changes;
@@ -438,6 +441,9 @@ private:
           return std::unexpected(done.error());
         }
       }
+      if(auto const done = set_sweeping(true); !done) {
+        return std::unexpected(done.error());
+      }
       measure::Hold hold;
       measure::Trace own;
       std::optional<measure::Finding> worst;
@@ -628,7 +634,7 @@ private:
     if(auto const done = configure(index, rbw, {.from = std::max(at_x - half, 0.0), .to = at_x + half}); !done) {
       return done;
     }
-    if(auto const done = report_used(index); !done) {
+    if(auto const done = report_used(index).and_then([this] { return set_sweeping(true); }); !done) {
       return done;
     }
     measure::Hold hold;
