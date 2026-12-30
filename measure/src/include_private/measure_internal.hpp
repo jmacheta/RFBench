@@ -287,6 +287,14 @@ inline bool stands_out(std::vector<double> const &levels, Peak const &peak, doub
 // The mean of the logarithm of an exponentially distributed power sits 2.51 dB below the logarithm of its mean.
 inline constexpr double log_average_correction = 2.51;
 
+/** The unit of 10·log10 of a power per Hz. */
+inline std::string density_unit(std::string const &unit) {
+  if(unit == "W") {
+    return "dBW/Hz";
+  }
+  return unit == "V" ? "dBV/Hz" : unit + "/Hz";
+}
+
 /** dB; nullopt when the detector or a trace mode allows none, with the reasons in `warnings`. */
 inline std::optional<double> noise_correction(Provenance const &prov, TraceMode mode, std::vector<std::string> &warnings) {
   bool const held =

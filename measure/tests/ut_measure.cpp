@@ -5741,3 +5741,20 @@ TEST(Measure, AtAStepOfALimitTheStricterSideCounts) {
   EXPECT_NEAR(result->limits->lines[0].worst_margin.value_or(0), -14.0, 1e-5);
   EXPECT_NEAR(result->limits->lines[1].worst_margin.value_or(0), -10.0, 1e-5);
 }
+
+TEST(Measure, ADensityOfATraceInWattsOrVoltsIsADecibelUnit) {
+  for(auto const &[unit, density] : {std::pair{"W", "dBW/Hz"}, std::pair{"V", "dBV/Hz"}, std::pair{"dBm", "dBm/Hz"}}) {
+    Processor processor{measured_settings(spec_of("channel_power", R"({"start":0,"stop":1})"))};
+    auto const result = processor.process(frame({1e-3F, 1e-3F}, unit, 1, 0, 1, {{"rbw", 1.0}}), schema(), 1);
+    ASSERT_TRUE(result.has_value() && result->measurement.has_value());
+    EXPECT_EQ(row(*result->measurement, "density").unit, density);
+  }
+}
+
+TEST(Measure, AHarmonicInNoiseOfOneLevelIsReadAtItsOwnFrequency) {
+  // 10 Hz points, the fundamental at 200 Hz: H3 is searched 15 Hz around 600 Hz, where every point reads -100 dBm.
+  std::vector<float> levels(101, -100.0F);
+  levels[20] = -50.0F;
+  auto const result = measurement_of(frame(levels, "dBm", 1, 0, 1000, {{"rbw", 10.0}}), spec_of("harmonics", R"({"count":3})"));
+  EXPECT_NEAR(row(result, "h3").x.value_or(0), 600.0, 1e-9);
+}

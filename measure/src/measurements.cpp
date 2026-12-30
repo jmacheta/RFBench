@@ -930,7 +930,7 @@ void finish(MeasurementResult &out, std::string const &channel_unit, std::string
     } else if(row.unit == "x") {
       row.unit = x_unit;
     } else if(row.unit == "density") {
-      row.unit = channel_unit + "/Hz";
+      row.unit = density_unit(channel_unit);
     }
     if(row.x.has_value() && row.x_unit.empty()) {
       row.x_unit = x_unit;

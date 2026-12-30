@@ -305,6 +305,7 @@ export const measure_result_keys: Record<ResultKey, string | null> = {
   "markers.id": "MarkersControls.svelte",
   "markers.left": "TracePlot.svelte",
   "markers.noise": "MarkersControls.svelte",
+  "markers.noise_unit": "lib/readout.ts",
   "markers.right": "MarkersControls.svelte",
   "markers.memory": "MarkersControls.svelte",
   "markers.unit": "MarkersControls.svelte",

@@ -289,7 +289,7 @@ describe("measure header texts", () => {
     expect(rows[0]).toMatchObject({ x: "12", xu: "ms" });
   });
   it("carries a noise marker's density and a found marker's warnings", () => {
-    const rows = cornerRows([{ id: "M1", channel: "t", found: true, unit: "dBm", x: 100e6, y: -163.7, noise: -163.7, warnings: ["ENBW correction"] }],
+    const rows = cornerRows([{ id: "M1", channel: "t", found: true, unit: "dBm", x: 100e6, y: -163.7, noise: -163.7, noise_unit: "dBm/Hz", warnings: ["ENBW correction"] }],
       "Hz",
       "M1",
       1e4,
