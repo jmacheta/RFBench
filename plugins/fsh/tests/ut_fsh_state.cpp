@@ -128,4 +128,42 @@ TEST(FshState, ASingleSweepDroppedByAWriteOrAMarkerActionStartsAgain) {
   }
 }
 
+TEST(FshState, ACloseAfterASingleSweepLetsThePanelSweepAgain) {
+  auto state = fake_state();
+  Session session{std::make_unique<FakeFsh>(state)};
+  ASSERT_TRUE(session.ok()) << session.message();
+  session.write({{Id{"continuous"}, Value{false}}});
+  ASSERT_TRUE(session.device().run("single_sweep", {}, session.sink()).has_value());
+  auto sink = session.fresh_sink();
+  sink.idle_after_frames(1);
+  ASSERT_TRUE(session.device().acquire(sink).has_value());
+  session.take().reset();
+  EXPECT_TRUE(state->continuous);
+}
+
+TEST(FshState, APresetForgetsTheTraceFormatAndTheArmedSweep) {
+  auto state = fake_state();
+  keep_settings(*state);
+  state->held["SAN"]["SWE:TIME"] = "0.001";
+  state->preset = state->held;
+  Session session{std::make_unique<FakeFsh>(state)};
+  ASSERT_TRUE(session.ok()) << session.message();
+  auto watched = session.fresh_sink();
+  watched.stop_after("TRAC:DATA? TRACE1\n", 1, StopReason::pause);
+  ASSERT_TRUE(session.device().acquire(watched).has_value());
+  ASSERT_TRUE(session.device().run("preset", {}, session.sink()).has_value());
+  auto sink = session.fresh_sink();
+  sink.idle_after_frames(2);
+  auto const again = session.device().acquire(sink);
+  EXPECT_TRUE(again.has_value()) << again.error().message;
+
+  session.write({{Id{"continuous"}, Value{false}}});
+  ASSERT_TRUE(session.device().run("single_sweep", {}, session.sink()).has_value());
+  ASSERT_TRUE(session.device().run("preset", {}, session.sink()).has_value());
+  auto const mark = session.log().size();
+  auto after = session.fresh_sink();
+  ASSERT_TRUE(session.device().acquire(after).has_value());
+  EXPECT_EQ(session.log().count_writes("*CLS;:INIT;*OPC\n", "", mark), 0);
+}
+
 } // namespace

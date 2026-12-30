@@ -162,7 +162,7 @@ void FshDevice::restore_marker_state(MarkerState const &found, bool continuous_b
   std::ignore = scpi.write("CALC:MARK1:FUNC:NDBD " + std::format("{:g}", found.ndb_distance_db));
   std::ignore = scpi.write(std::string{"CALC:MARK1:FUNC:NDBD:STAT "} + (found.ndb ? "ON" : "OFF"));
   if(continuous_before) {
-    std::ignore = scpi.write("INIT:CONT ON");
+    std::ignore = set_continuous(true);
   }
 }
 
@@ -307,7 +307,7 @@ Result<Values> FshDevice::run_marker_action(Id const &action, Values const &argu
   if(!turned_on.has_value()) {
     return restore_and_fail(turned_on.error());
   }
-  std::ignore = scpi.write("INIT:CONT OFF"); // the sweep of the action is a single measurement
+  std::ignore = set_continuous(false); // the sweep of the action is a single measurement
   std::ignore = scpi.write("*CLS;:INIT;*OPC");
   if(auto const swept = wait_marker_sweep(progress); !swept.has_value()) {
     if(swept.error().code == Code::cancelled || swept.error().code == Code::timeout) {

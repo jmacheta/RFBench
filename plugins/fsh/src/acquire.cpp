@@ -66,15 +66,13 @@ std::optional<Result<void>> FshDevice::continuous_stop(Sink &sink) {
     return cancelled("acquire was ended by close");
   }
   if(stop == StopReason::idle) {
-    std::vector<std::string_view> commands;
-    if(std::exchange(real32, false)) {
-      commands.emplace_back("FORM ASC"); // the instrument does not stay in REAL,32
+    if(std::exchange(real32, false)) { // the instrument does not stay in REAL,32
+      if(auto const sent = scpi.write("FORM ASC"); !sent.has_value()) {
+        return fail_acquire(lift(sent.error()), sink);
+      }
     }
-    if(std::exchange(sweeping, false)) {
-      commands.emplace_back("INIT:CONT ON"); // the front panel's normal state
-    }
-    for(auto const command : commands) {
-      if(auto const sent = scpi.write(command); !sent.has_value()) {
+    if(std::exchange(sweeping, false) || held_still) {
+      if(auto const sent = set_continuous(true); !sent.has_value()) {
         return fail_acquire(lift(sent.error()), sink);
       }
     }
@@ -158,7 +156,7 @@ std::optional<Result<void>> FshDevice::prepare_watch_pass(Sink &sink, bool &mode
     }
   }
   if(!sweeping) {
-    if(auto const sent = scpi.write("INIT:CONT ON"); !sent.has_value()) {
+    if(auto const sent = set_continuous(true); !sent.has_value()) {
       return fail_acquire(lift(sent.error()), sink);
     }
     sweeping = true;
@@ -411,7 +409,7 @@ Result<void> FshDevice::start_measurement(Sink &sink) {
     real32 = false;
   }
   // In continuous sweep mode the overall measurement never ends and the *ESR? poll never completes (manual).
-  std::ignore = scpi.write("INIT:CONT OFF");
+  std::ignore = set_continuous(false);
   if(!nan) {
     std::ignore = scpi.write("TRIG:SOUR " + std::string{find_scpi(trigger_sources, settings.trigger_source).value_or(settings.trigger_source)});
   }

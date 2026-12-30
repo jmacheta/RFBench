@@ -188,6 +188,8 @@ public:
       state->mode = line.substr(5);
     } else if(line == "*RST") {
       state->mode = "SAN";
+      state->real32 = false;
+      state->continuous = true;
     } else if(line == "INST?") {
       replies.push_back(state->mode + "\n");
     } else if(line.starts_with("FORM ")) {

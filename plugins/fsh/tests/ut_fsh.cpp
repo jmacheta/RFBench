@@ -2535,7 +2535,7 @@ TEST(Fsh, AnFshPauseDuringASweepLeavesItPending) {
       << "stop checks are at most 50 ms apart";
 }
 
-TEST(Fsh, AnFshCloseDuringASweepReturnsAtOnceAndTheDestructorOnlyAborts) {
+TEST(Fsh, AnFshCloseDuringASweepReturnsAtOnceAndTheDestructorAbortsAndResumes) {
   Session session{"AFshCloseDuringASweepReturnsWithin200Ms"};
   ASSERT_TRUE(session.ok()) << session.message();
   session.write(standard_write());
@@ -2551,11 +2551,11 @@ TEST(Fsh, AnFshCloseDuringASweepReturnsAtOnceAndTheDestructorOnlyAborts) {
   ASSERT_FALSE(done.has_value());
   EXPECT_EQ(done.error().code, Code::cancelled);
   auto device = session.take();
-  device.reset(); // the destructor writes ABOR and reads nothing
+  device.reset(); // the destructor writes and reads nothing
   auto const entries = session.log().entries();
   ASSERT_FALSE(entries.empty());
   EXPECT_TRUE(entries.back().write);
-  EXPECT_EQ(entries.back().data, "ABOR\n");
+  EXPECT_EQ(entries.back().data, "INIT:CONT ON\n");
   EXPECT_EQ(session.log().count_writes("ABOR\n", ""), 1);
 }
 

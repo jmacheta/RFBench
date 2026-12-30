@@ -319,8 +319,8 @@ public:
       std::ignore = scpi.write("FORM ASC");
       real32 = false;
     }
-    if(sweeping) {
-      std::ignore = scpi.write("INIT:CONT ON"); // the front panel's normal state
+    if(sweeping || held_still) {
+      std::ignore = set_continuous(true); // the front panel's normal state
     }
   }
   FshDevice(FshDevice const &) = delete;
@@ -357,6 +357,12 @@ private:
   [[nodiscard]] device::Error late(std::string_view what) const {
     auto const seconds = std::chrono::duration<double>(options.reply_limit).count();
     return device::Error{.code = device::Code::timeout, .message = std::format("fsh: no {} within {:g} s", what, seconds), .id = ""};
+  }
+
+  /** INIT:CONT, unchecked. */
+  transport::Result<void> set_continuous(bool on) {
+    held_still = !on;
+    return scpi.write(on ? "INIT:CONT ON" : "INIT:CONT OFF");
   }
 
   // scpi.cpp
@@ -506,6 +512,7 @@ private:
   std::optional<std::string> reply; // the reply of the awaited query once read, not yet used
 
   bool sweeping = false;      // the INIT:CONT ON of this watch is in effect
+  bool held_still = false;    // INIT:CONT OFF of this plugin is in effect
   bool real32 = false;        // the instrument is in FORM REAL,32
   SteadyTime sweep_started{}; // when the wait for the next frame began
   std::optional<TraceRead> trace;

@@ -173,6 +173,9 @@ Result<Values> FshDevice::preset(Progress &progress) {
     }
   }
   sweeping = false; // the next watch sends INIT:CONT ON again
+  held_still = false;
+  real32 = false; // *RST goes back to ASCII
+  armed = false;
   spectrum_unread = true;
   if(auto const ok = read_mode_values(); !ok.has_value()) {
     return std::unexpected(ok.error());
@@ -265,7 +268,7 @@ void FshDevice::apply_continuous(Values const &changes, WriteState const &state)
   }
   continuous = std::get<bool>(changes[state.valid.at("continuous")].second);
   if(!continuous && sweeping) {
-    std::ignore = scpi.write("INIT:CONT OFF"); // unchecked, no read-back
+    std::ignore = set_continuous(false);
     sweeping = false;
   }
 }
