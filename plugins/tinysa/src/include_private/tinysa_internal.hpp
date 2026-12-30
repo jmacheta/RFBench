@@ -67,8 +67,8 @@ struct ModelInfo {
   double f_min_hz = 0;
   double f_max_hz = 0;
   std::int64_t max_points = 0;
-  std::vector<double> rbw_allowed_khz; // the device rounds other values
-  double generator_f_max_hz = 0;       // of the low output, where its level is specified
+  std::span<double const> rbw_allowed_khz; // the device rounds other values
+  double generator_f_max_hz = 0;           // of the low output, where its level is specified
   double generator_level_min_dbm = 0;
   double generator_level_max_dbm = 0;
   double max_input_dbm = 0; // absolute maximum at 0 dB internal attenuation
@@ -107,38 +107,40 @@ constexpr std::array<double, 9> ultra_rbw_ladder_khz = {0.2, 1, 3, 10, 30, 100, 
 // NOLINTNEXTLINE(readability-magic-numbers) the Basic's ladder
 constexpr std::array<double, 6> basic_rbw_ladder_khz = {3, 10, 30, 100, 300, 600};
 
-inline ModelInfo model_info(Model model) {
-  switch(model) {
-  case Model::ultra_zs407:
-    return {0,
-            zs407_max_hz,
-            ultra_points,
-            {ultra_rbw_ladder_khz.begin(), ultra_rbw_ladder_khz.end()},
-            generator_zs407_max_hz,
-            generator_level_min_dbm,
-            generator_level_max_dbm,
-            ultra_max_input_dbm};
-  case Model::ultra_other:
-    return {0,
-            ultra_max_hz,
-            ultra_points,
-            {ultra_rbw_ladder_khz.begin(), ultra_rbw_ladder_khz.end()},
-            generator_ultra_other_max_hz,
-            generator_level_min_dbm,
-            generator_level_max_dbm,
-            ultra_max_input_dbm};
-  case Model::basic:
-    return {basic_min_hz,
-            basic_max_hz,
-            basic_points,
-            {basic_rbw_ladder_khz.begin(), basic_rbw_ladder_khz.end()},
-            generator_basic_max_hz,
-            generator_basic_level_min_dbm,
-            generator_basic_level_max_dbm,
-            basic_max_input_dbm};
-  }
-  return {};
-}
+// By Model.
+constexpr std::array model_table{
+    ModelInfo{.f_min_hz = 0,
+              .f_max_hz = zs407_max_hz,
+              .max_points = ultra_points,
+              .rbw_allowed_khz = ultra_rbw_ladder_khz,
+              .generator_f_max_hz = generator_zs407_max_hz,
+              .generator_level_min_dbm = generator_level_min_dbm,
+              .generator_level_max_dbm = generator_level_max_dbm,
+              .max_input_dbm = ultra_max_input_dbm},
+    ModelInfo{.f_min_hz = 0,
+              .f_max_hz = ultra_max_hz,
+              .max_points = ultra_points,
+              .rbw_allowed_khz = ultra_rbw_ladder_khz,
+              .generator_f_max_hz = generator_ultra_other_max_hz,
+              .generator_level_min_dbm = generator_level_min_dbm,
+              .generator_level_max_dbm = generator_level_max_dbm,
+              .max_input_dbm = ultra_max_input_dbm},
+    ModelInfo{.f_min_hz = basic_min_hz,
+              .f_max_hz = basic_max_hz,
+              .max_points = basic_points,
+              .rbw_allowed_khz = basic_rbw_ladder_khz,
+              .generator_f_max_hz = generator_basic_max_hz,
+              .generator_level_min_dbm = generator_basic_level_min_dbm,
+              .generator_level_max_dbm = generator_basic_level_max_dbm,
+              .max_input_dbm = basic_max_input_dbm},
+};
+
+constexpr ModelInfo model_info(Model model) { return model_table.at(static_cast<std::size_t>(model)); }
+
+// The `trace` reply `<n>: dBm <reflevel> <scale>`: the reference level and the dB per division.
+[[nodiscard]] std::optional<std::array<double, 2>> parse_trace(std::string_view text);
+// The levels in dBm of a `scanraw` reply, whose block is located by its length from the last `}`.
+[[nodiscard]] device::Result<std::vector<float>> parse_scanraw(std::string_view output, std::int64_t points) RFBENCH_PRE(points > 0);
 
 // `pixels`: RGB565 big endian.
 [[nodiscard]] device::Bytes png_of_rgb565(std::string_view pixels, std::uint32_t width, std::uint32_t height)
@@ -205,10 +207,10 @@ constexpr unsigned read_ext_gain = 1U << 4U;
 constexpr unsigned read_calc = 1U << 5U;
 
 struct WriteState {
-  std::vector<device::WriteResult> &results;
-  std::vector<std::pair<std::size_t, double>> &round_check;
   device::Progress &progress;
-  std::size_t index = 0; // the entry being applied
+  std::vector<device::WriteResult> results;
+  std::vector<std::pair<std::size_t, double>> round_check{}; // entries whose device read-back may differ
+  std::size_t index = 0;                                     // the entry being applied
   unsigned read_back = 0;
 };
 
@@ -253,7 +255,6 @@ private:
   device::Result<std::string> read_reply(std::string_view command, device::Progress &progress, std::chrono::milliseconds timeout);
   device::Result<void> drain_stale_input(device::Progress &progress);
 
-  // False: pause or idle ended the wait, or for a command the scan waits for its trigger.
   device::Result<device::Bytes> capture_screen(device::Progress &progress);
   // On a firmware that lists them.
   void add_burst_settings(device::Schema &schema) const;
@@ -263,7 +264,8 @@ private:
   // From the usage line; asked in the generator mode.
   device::Result<void> refresh_modulations(device::Progress &);
 
-  device::Result<bool> read_scan(device::Progress &progress, device::Sink *sink); // sink: null for a command, which waits for no trigger
+  // False: pause or idle ended the wait, or for a command the scan waits for its trigger.
+  device::Result<bool> read_scan(device::Progress &progress, device::Sink *sink); // sink: null for a command
   device::Result<bool> parse_scan(std::string_view reply, device::Progress &progress);
   void show_running_scan(device::Sink &sink);
   void extend_overdue_scan(SteadyTime now, device::Progress &progress);

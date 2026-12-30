@@ -30,6 +30,7 @@ target_link_libraries(rfbench_plugin_tinysa PRIVATE rfbench_tinysa)
 if (RFBENCH_TESTS)
   add_executable(rfbench_ut_tinysa tests/ut_tinysa.cpp)
   target_link_libraries(rfbench_ut_tinysa PRIVATE rfbench_tinysa rfbench_test_support GTest::gtest_main)
+  target_include_directories(rfbench_ut_tinysa PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/include_private)
   target_compile_definitions(
     rfbench_ut_tinysa PRIVATE RFBENCH_UT_TINYSA_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data"
                               RFBENCH_UT_MODULE_TINYSA="$<TARGET_FILE:rfbench_plugin_tinysa>"

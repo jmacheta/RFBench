@@ -26,6 +26,7 @@
 
 #include "fake.hpp"
 #include "spy.hpp"
+#include "tinysa_internal.hpp"
 
 #include "rfbench/device/plugin.hpp"
 #include "rfbench/test_support/lossy_stream.hpp"
@@ -310,15 +311,6 @@ struct ScriptedSession {
     }
   }
 };
-
-[[maybe_unused]] Value const *find_value(Values const &values, std::string_view id) {
-  for(auto const &[value_id, value] : values) {
-    if(value_id == id) {
-      return &value;
-    }
-  }
-  return nullptr;
-}
 
 // The recorder's escapes undone; "" for a line without data.
 std::string line_data(std::string_view line) {
@@ -621,9 +613,9 @@ TEST(TinySa, ATinySaOpenReadsTheUnreportedStatesAsNoValue) {
   }
 }
 
-// The plugin does not know the device's mode after the open, so the first acquisition sends it.
 Values short_window(); // defined below with the sessions that write it
 
+// The plugin does not know the device's mode after the open, so the first acquisition sends it.
 TEST(TinySa, ATinySaAcquireSendsTheModeOnce) {
   auto stream = transport::replay(recording("ATinySaScansOnceWhenArmed"));
   ASSERT_TRUE(stream.has_value()) << stream.error().message;
@@ -1004,123 +996,34 @@ TEST(TinySa, ATinySaMeasuresChannelPower) {
   EXPECT_TRUE(device.write({{Id{"measurement"}, Value{std::string{"off"}}}}, progress).has_value());
 }
 
-TEST(TinySa, ATinySaWritesAndReadsBackSweepStart) {
+TEST(TinySa, ATinySaWritesAndReadsBackTheMatrix) {
   auto matrix = open_matrix();
   ASSERT_TRUE(matrix.report.has_value());
-  auto const *result = result_for(*matrix.report, "sweep.start");
-  ASSERT_TRUE(result != nullptr);
-  EXPECT_EQ(result->outcome, Outcome::applied);
-  ASSERT_TRUE(std::get_if<double>(&result->value) != nullptr);
-  EXPECT_DOUBLE_EQ(std::get<double>(result->value), 88e6);
-}
-
-TEST(TinySa, ATinySaWritesAndReadsBackSweepStop) {
-  auto matrix = open_matrix();
-  ASSERT_TRUE(matrix.report.has_value());
-  auto const *result = result_for(*matrix.report, "sweep.stop");
-  ASSERT_TRUE(result != nullptr);
-  EXPECT_EQ(result->outcome, Outcome::applied);
-  EXPECT_DOUBLE_EQ(std::get<double>(result->value), 108e6);
-}
-
-TEST(TinySa, ATinySaWritesAndReadsBackSweepCenter) {
-  auto matrix = open_matrix();
-  ASSERT_TRUE(matrix.report.has_value());
-  auto const *result = result_for(*matrix.report, "sweep.center");
-  ASSERT_TRUE(result != nullptr);
-  EXPECT_EQ(result->outcome, Outcome::applied); // the center derives from the window start and stop
-  EXPECT_DOUBLE_EQ(std::get<double>(result->value), 98e6);
-}
-
-TEST(TinySa, ATinySaWritesAndReadsBackSweepSpan) {
-  auto matrix = open_matrix();
-  ASSERT_TRUE(matrix.report.has_value());
-  auto const *result = result_for(*matrix.report, "sweep.span");
-  ASSERT_TRUE(result != nullptr);
-  EXPECT_EQ(result->outcome, Outcome::applied);
-  EXPECT_DOUBLE_EQ(std::get<double>(result->value), 20e6);
-}
-
-TEST(TinySa, ATinySaWritesAndReadsBackSweepPoints) {
-  auto matrix = open_matrix();
-  ASSERT_TRUE(matrix.report.has_value());
-  auto const *result = result_for(*matrix.report, "sweep.points");
-  ASSERT_TRUE(result != nullptr);
-  EXPECT_EQ(result->outcome, Outcome::applied); // no device command: the copy and the scan argument move
-  ASSERT_TRUE(std::get_if<std::int64_t>(&result->value) != nullptr);
-  EXPECT_EQ(std::get<std::int64_t>(result->value), 450);
-}
-
-TEST(TinySa, ATinySaWritesAndReadsBackRbw) {
-  auto matrix = open_matrix();
-  ASSERT_TRUE(matrix.report.has_value());
-  auto const *result = result_for(*matrix.report, "rbw");
-  ASSERT_TRUE(result != nullptr);
-  EXPECT_NE(result->outcome, Outcome::rejected);
-  EXPECT_DOUBLE_EQ(std::get<double>(result->value), 10e3); // the device's `rbw` answer
-}
-
-TEST(TinySa, ATinySaWritesAndReadsBackRbwAuto) {
-  auto matrix = open_matrix();
-  ASSERT_TRUE(matrix.report.has_value());
-  auto const *result = result_for(*matrix.report, "rbw.auto");
-  ASSERT_TRUE(result != nullptr);
-  EXPECT_EQ(result->outcome, Outcome::applied);
-  EXPECT_FALSE(std::get<bool>(result->value));
-}
-
-TEST(TinySa, ATinySaWritesAndReadsBackAttenuation) {
-  auto matrix = open_matrix();
-  ASSERT_TRUE(matrix.report.has_value());
-  auto const *result = result_for(*matrix.report, "attenuation");
-  ASSERT_TRUE(result != nullptr);
-  EXPECT_NE(result->outcome, Outcome::rejected);
-  EXPECT_DOUBLE_EQ(std::get<double>(result->value), 0.0); // read back from `attenuate`
-}
-
-TEST(TinySa, ATinySaWritesAndReadsBackAttenuationAuto) {
-  auto matrix = open_matrix();
-  ASSERT_TRUE(matrix.report.has_value());
-  auto const *result = result_for(*matrix.report, "attenuation.auto");
-  ASSERT_TRUE(result != nullptr);
-  EXPECT_EQ(result->outcome, Outcome::applied);
-  EXPECT_FALSE(std::get<bool>(result->value));
-}
-
-TEST(TinySa, ATinySaWritesAndReadsBackSweepTime) {
-  auto matrix = open_matrix();
-  ASSERT_TRUE(matrix.report.has_value());
-  auto const *result = result_for(*matrix.report, "sweep_time");
-  ASSERT_TRUE(result != nullptr);
-  EXPECT_NE(result->outcome, Outcome::rejected);
-  EXPECT_GT(std::get<double>(result->value), 0.0); // the device raises 0.5 s to its minimum for the span
-}
-
-TEST(TinySa, ATinySaWritesAndReadsBackPreamp) {
-  auto matrix = open_matrix();
-  ASSERT_TRUE(matrix.report.has_value());
-  auto const *result = result_for(*matrix.report, "preamp");
-  ASSERT_TRUE(result != nullptr);
-  EXPECT_EQ(result->outcome, Outcome::applied); // the device reports no LNA state; the copy answers
-  EXPECT_FALSE(std::get<bool>(result->value));
-}
-
-TEST(TinySa, ATinySaWritesAndReadsBackSpurRemoval) {
-  auto matrix = open_matrix();
-  ASSERT_TRUE(matrix.report.has_value());
-  auto const *result = result_for(*matrix.report, "spur_removal");
-  ASSERT_TRUE(result != nullptr);
-  EXPECT_EQ(result->outcome, Outcome::applied);
-  EXPECT_EQ(std::get<std::string>(result->value), "auto");
-}
-
-TEST(TinySa, ATinySaWritesAndReadsBackContinuous) {
-  auto matrix = open_matrix();
-  ASSERT_TRUE(matrix.report.has_value());
-  auto const *result = result_for(*matrix.report, "continuous");
-  ASSERT_TRUE(result != nullptr);
-  EXPECT_EQ(result->outcome, Outcome::applied); // no device command: acquire decides the scanning
-  EXPECT_TRUE(std::get<bool>(result->value));
+  struct Expected {
+    char const *id;
+    Value value;
+    bool may_coerce = false;
+  };
+  // sweep.center derives from start and stop; rbw and attenuation are the device's answers
+  for(auto const &[id, value, may_coerce] :
+      {Expected{"sweep.start", Value{88e6}}, Expected{"sweep.stop", Value{108e6}}, Expected{"sweep.center", Value{98e6}},
+       Expected{"sweep.span", Value{20e6}}, Expected{"sweep.points", Value{std::int64_t{450}}}, Expected{"rbw", Value{10e3}, true},
+       Expected{"rbw.auto", Value{false}}, Expected{"attenuation", Value{0.0}, true}, Expected{"attenuation.auto", Value{false}},
+       Expected{"preamp", Value{false}}, Expected{"spur_removal", Value{std::string{"auto"}}}, Expected{"continuous", Value{true}}}) {
+    SCOPED_TRACE(id);
+    auto const *result = result_for(*matrix.report, id);
+    ASSERT_TRUE(result != nullptr);
+    if(may_coerce) {
+      EXPECT_NE(result->outcome, Outcome::rejected);
+    } else {
+      EXPECT_EQ(result->outcome, Outcome::applied);
+    }
+    EXPECT_EQ(result->value, value);
+  }
+  auto const *sweep_time = result_for(*matrix.report, "sweep_time");
+  ASSERT_TRUE(sweep_time != nullptr);
+  EXPECT_NE(sweep_time->outcome, Outcome::rejected);
+  EXPECT_GT(std::get<double>(sweep_time->value), 0.0); // the device raises 0.5 s to its minimum for the span
 }
 
 TEST(TinySa, ATraceReplyParsesToReferenceLevelAndScale) {
@@ -1602,20 +1505,10 @@ TEST(TinySa, ATinySaReportsTheMaximumInputOfItsModel) {
   for(auto const &[version, info, expected_dbm] :
       {std::tuple{"tinySA4_v1.4-347", "tinySA ULTRA+ ZS407", 6.0}, std::tuple{"tinySA_v0.1-123", "tinySA", 10.0}}) {
     auto stream = std::make_unique<ScriptedStream>();
-    stream->answers = {
-        {"", "?\r\n"},
-        {"version", std::string{"version\r\n"} + version + "\r\n"},
-        {"info", std::string{"info\r\n"} + info + "\r\n"},
-        {"sweep", "sweep\r\n88000000 108000000 290\r\n"},
-        {"rbw", "rbw\r\n100kHz\r\n"},
-        {"attenuate", "attenuate\r\n30\r\n"},
-        {"sweeptime", "sweeptime\r\n192ms\r\n"},
-        {"trace", "trace\r\n1: dBm -20.000000000 10.000000000 \r\n"},
-        {"vbat", "vbat\r\n4275 mV\r\n"},
-        {"status", "status\r\nready\r\n"},
-        // asked in the generator mode
-        {"modulation", "modulation\r\nusage: modulation off|am|fm|freq|depth|deviation|burst|period|ontime|count|trigger|ctcss [value]\r\n"},
-        {"modulation ctcss", "modulation ctcss\r\noff\r\n"}};
+    stream->answers = open_answers();
+    stream->answers["version"] = std::string{"version\r\n"} + version + "\r\n";
+    stream->answers["info"] = std::string{"info\r\n"} + info + "\r\n";
+    stream->answers["sweep"] = "sweep\r\n88000000 108000000 290\r\n";
     QuietHost host;
     TestProgress progress;
     auto device = open_tinysa(std::move(stream), host, progress);
@@ -1635,20 +1528,10 @@ TEST(TinySa, ATinySaReportsTheMaximumInputOfItsModel) {
 // It rides the first reply after the discard, ahead of a value or on its own line.
 TEST(TinySa, ATinySaStripsTheFlushedEmptyBlockFromAReply) {
   auto stream = std::make_unique<ScriptedStream>();
-  stream->answers = {
-      {"", "?\r\n"}, // the sync's empty line: the shell answers `?`
-      {"version", "version\r\n{}tinySA4_v1.4-347\r\n"},
-      {"info", "info\r\n{}\r\ntinySA ULTRA+ ZS407\r\n"},
-      {"sweep", "sweep\r\n{}88000000 108000000 450\r\n"},
-      {"rbw", "rbw\r\n100kHz\r\n"},
-      {"attenuate", "attenuate\r\n30\r\n"},
-      {"sweeptime", "sweeptime\r\n192ms\r\n"},
-      {"trace", "trace\r\n1: dBm -20.000000000 10.000000000 \r\n"},
-      {"vbat", "vbat\r\n4275 mV\r\n"},
-      {"status", "status\r\nready\r\n"},
-      // asked in the generator mode
-      {"modulation", "modulation\r\nusage: modulation off|am|fm|freq|depth|deviation|burst|period|ontime|count|trigger|ctcss [value]\r\n"},
-      {"modulation ctcss", "modulation ctcss\r\noff\r\n"}};
+  stream->answers = open_answers();
+  stream->answers["version"] = "version\r\n{}tinySA4_v1.4-347\r\n";
+  stream->answers["info"] = "info\r\n{}\r\ntinySA ULTRA+ ZS407\r\n";
+  stream->answers["sweep"] = "sweep\r\n{}88000000 108000000 450\r\n";
   QuietHost host;
   TestProgress progress;
   auto device = open_tinysa(std::move(stream), host, progress);
@@ -1679,20 +1562,7 @@ TEST(TinySa, AnOpenSkipsTheRestOfAnAbandonedScan) {
 
 TEST(TinySa, ATinySaRejectsTheControlWritesWithoutSendingAnything) {
   auto stream = std::make_unique<ScriptedStream>();
-  stream->answers = {
-      {"", "?\r\n"},
-      {"version", "version\r\ntinySA4_v1.4-347\r\n"},
-      {"info", "info\r\ntinySA ULTRA+ ZS407\r\n"},
-      {"sweep", "sweep\r\n88000000 108000000 450\r\n"},
-      {"rbw", "rbw\r\n100kHz\r\n"},
-      {"attenuate", "attenuate\r\n30\r\n"},
-      {"sweeptime", "sweeptime\r\n192ms\r\n"},
-      {"trace", "trace\r\n1: dBm -20.000000000 10.000000000 \r\n"},
-      {"vbat", "vbat\r\n4275 mV\r\n"},
-      {"status", "status\r\nready\r\n"},
-      // asked in the generator mode
-      {"modulation", "modulation\r\nusage: modulation off|am|fm|freq|depth|deviation|burst|period|ontime|count|trigger|ctcss [value]\r\n"},
-      {"modulation ctcss", "modulation ctcss\r\noff\r\n"}};
+  stream->answers = open_answers();
   ScriptedStream const *const spy = stream.get();
   QuietHost host;
   TestProgress progress;
@@ -2628,6 +2498,14 @@ TEST(TinySa, ATinySaRefusesAWindowEntryThatFailsTheCheckAlone) {
   EXPECT_EQ(report->results.at(0).outcome, Outcome::rejected);
   EXPECT_EQ(report->results.at(1).outcome, Outcome::applied);
   EXPECT_DOUBLE_EQ(std::get<double>(report->results.at(1).value), 100e6);
+}
+
+TEST(TinySa, ATinySaScreenThatDoesNotComeIsATimeout) {
+  ScriptedSession session;
+  ASSERT_NE(session.device, nullptr);
+  auto const result = session.device->run("screen.capture", {}, session.progress);
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().code, Code::timeout);
 }
 
 TEST(TinySa, ALostConnectionIsReportedWhereverItHappens) {

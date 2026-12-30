@@ -611,7 +611,7 @@ public:
   [[nodiscard]] std::filesystem::path data_directory() const override { return {}; }
 };
 
-TEST_F(Sim, ADriverDiscoversTheAnalyzerWithItsIdentityAndInUseFlag) {
+TEST(SimDriverTest, ADriverDiscoversTheAnalyzerWithItsIdentityAndInUseFlag) {
   SimDriver driver;
   EXPECT_EQ(driver.name(), "sim");
   DiscoveryContext context;
@@ -633,7 +633,7 @@ TEST_F(Sim, ADriverDiscoversTheAnalyzerWithItsIdentityAndInUseFlag) {
   EXPECT_FALSE(again[1].in_use);
 }
 
-TEST_F(Sim, ADriverOpenReadsTheAddressOptionsAndRejectsBadOnes) {
+TEST(SimDriverTest, ADriverOpenReadsTheAddressOptionsAndRejectsBadOnes) {
   SimDriver driver;
   NullHost host;
   NullProgress progress;
@@ -686,7 +686,7 @@ TEST_F(Sim, ASimModuleKeepsThroughsInPairsAndKnowsItsIds) {
   ASSERT_TRUE(module->write({{"port[1].standard", Value{std::string{"none"}}}}, progress).has_value());
 }
 
-TEST_F(Sim, ADriverFailOpenMakesOnlyTheFirstReadFail) {
+TEST(SimDriverTest, ADriverFailOpenMakesOnlyTheFirstReadFail) {
   SimDriver driver;
   NullHost host;
   NullProgress progress;

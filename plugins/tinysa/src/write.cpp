@@ -93,28 +93,25 @@ Result<WriteResult> TinySaDevice::write_mode(std::string const &wanted, WriteSta
     return result;
   }
   mode = wanted; // the device prints no mode
-  current_schema = build_schema();
   forget_reset_settings();
   state.read_back |= read_rbw | read_attenuation | read_sweep_time;
   measurement.reset();
-  if(!in_generator_mode()) {
-    if(auto const window = confirm_window(state.progress); !window.has_value()) {
-      mode.reset(); // the next acquisition sends the mode and reads the window again
-      return std::unexpected(window.error());
+  // A generator that prints no level range keeps the model's.
+  auto const asked = [&]() -> Result<void> {
+    if(!in_generator_mode()) {
+      return confirm_window(state.progress);
     }
-  }
-  if(in_generator_mode()) {
-    // A device that prints no range keeps the model's.
     if(auto const usage = ask("level", state.progress); usage.has_value()) {
       level_range_dbm = parse_range(*usage);
-      current_schema = build_schema();
     }
-  }
-  if(in_generator_mode()) {
-    if(auto const error = refresh_modulations(state.progress); !error.has_value()) {
-      return std::unexpected(error.error());
+    return refresh_modulations(state.progress);
+  }();
+  current_schema = build_schema();
+  if(!asked.has_value()) {
+    if(!in_generator_mode()) {
+      mode.reset(); // the next acquisition sends the mode and reads the window again
     }
-    current_schema = build_schema();
+    return std::unexpected(asked.error());
   }
   return result;
 }
@@ -423,14 +420,11 @@ Result<WriteReport> TinySaDevice::write_values(Values const &changes, Progress &
   if(auto const kept = keep_pending_scan(progress); !kept.has_value()) { // the frame drops only if a shaping value changes
     return std::unexpected(kept.error());
   }
-  WriteReport report;
-  std::vector<WriteResult> results;
-  results.reserve(changes.size());
+  WriteState state{.progress = progress, .results = {}};
+  state.results.reserve(changes.size());
   for(auto const &[id, value] : changes) {
-    results.push_back(rejected(id, "not applied"));
+    state.results.push_back(rejected(id, "not applied"));
   }
-  std::vector<std::pair<std::size_t, double>> round_check; // entries whose device read-back may differ
-  WriteState state{.results = results, .round_check = round_check, .progress = progress};
 
   // The report compares them afterwards.
   Schema const schema_before = current_schema;
@@ -445,7 +439,7 @@ Result<WriteReport> TinySaDevice::write_values(Values const &changes, Progress &
     if(!applied.has_value()) {
       return std::unexpected(applied.error());
     }
-    results[index] = std::move(*applied);
+    state.results[index] = std::move(*applied);
     return {};
   };
 
@@ -477,9 +471,10 @@ Result<WriteReport> TinySaDevice::write_values(Values const &changes, Progress &
     return std::unexpected(error.error());
   }
   report_read_back_values(state);
+  WriteReport report;
   collect_changes(before, report);
   report.schema_changed = current_schema != schema_before;
-  report.results = std::move(results);
+  report.results = std::move(state.results);
   return report;
 }
 
@@ -501,7 +496,7 @@ Result<Bytes> TinySaDevice::capture_screen(Progress &progress) {
       return std::unexpected(Error{.code = Code::cancelled, .message = "tinysa: the capture was ended", .id = ""});
     }
     if(std::chrono::steady_clock::now() >= deadline) {
-      return std::unexpected(device_error("the screen did not come in full"));
+      return std::unexpected(Error{.code = Code::timeout, .message = "tinysa: the screen did not come in full", .id = ""});
     }
     auto const got = stream->read_until(prompt, slice);
     if(!got.has_value()) {

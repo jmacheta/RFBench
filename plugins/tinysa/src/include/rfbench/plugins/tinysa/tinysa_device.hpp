@@ -1,13 +1,10 @@
 #ifndef RFBENCH_PLUGIN_TINYSA_DEVICE_HPP
 #define RFBENCH_PLUGIN_TINYSA_DEVICE_HPP
 
-#include <array>
 #include <chrono>
 #include <cstdint>
 #include <memory>
-#include <optional>
 #include <string_view>
-#include <vector>
 
 #include "rfbench/device/device.hpp"
 #include "rfbench/transport/contract.hpp"
@@ -17,26 +14,6 @@
 // sources; tests reach it through open_tinysa with a replay stream and the Device interface.
 
 namespace rfbench::plugins::tinysa {
-
-/**
- * Takes the `trace` reply apart.
- *
- * @param text the reply body `<n>: dBm <reflevel> <scale> `, plain decimals
- *
- * @return the reference level in dBm and the scale in dB per division, nullopt when the text is not that shape
- */
-[[nodiscard]] std::optional<std::array<double, 2>> parse_trace(std::string_view text);
-
-/**
- * Takes the `scanraw` reply apart: the data block located by its length — the `{` exactly `points`·3 + 1 bytes before
- * the last `}` — and its `points` levels in dBm. Whatever precedes the block (the aborted-scan flush) is ignored.
- *
- * @param output the reply the device printed for one `scanraw`
- * @param points the points the scan asked for
- *
- * @return one level per point, or the device error when no `{ … }` block of that length is there
- */
-[[nodiscard]] device::Result<std::vector<float>> parse_scanraw(std::string_view output, std::int64_t points) RFBENCH_PRE(points > 0);
 
 // Tuning of the waits of an open device; the defaults are the product's, tests shorten them.
 struct TinySaOptions {
@@ -60,7 +37,7 @@ struct TinySaOptions {
 [[nodiscard]] device::Result<std::unique_ptr<device::Device>> open_tinysa(std::unique_ptr<transport::Stream> stream, device::Host &host,
                                                                           device::Progress &progress, TinySaOptions options = {});
 
-// The driver of the tinysa plugin: name "tinysa"; discover matches USB 0483:5740 with a product starting "tinySA".
+// The driver of the tinysa plugin: name "tinysa"; discover matches USB 0483:5740 or 1781:0a44 with a product starting "tinySA".
 class TinySaDriver final : public device::Driver {
 public:
   [[nodiscard]] std::string_view name() const override;

@@ -35,6 +35,11 @@ Parameter choice(std::string_view id, std::string_view label, std::string descri
   return parameter;
 }
 
+std::vector<Choice> off_on_auto() {
+  return {Choice{.id = "off", .label = "Off", .tag_value = ""}, Choice{.id = "on", .label = "On", .tag_value = ""},
+          Choice{.id = "auto", .label = "Auto", .tag_value = ""}};
+}
+
 std::vector<Choice> words(std::span<std::string_view const> ids) {
   std::vector<Choice> choices;
   for(std::string_view const id : ids) {
@@ -205,8 +210,7 @@ void TinySaDevice::add_analyzer_settings(Schema &schema) const {
   add(described(param("preamp", "Preamp", Type::boolean, "", "spectrum.preamp", true),
                 "the low-noise amplifier at the input; the device does not report its state."));
   add(choice("spur_removal", "Spur removal", "spurious signals are removed off, on or by the device; the device does not report its state.",
-             {Choice{.id = "off", .label = "Off", .tag_value = ""}, Choice{.id = "on", .label = "On", .tag_value = ""},
-              Choice{.id = "auto", .label = "Auto", .tag_value = ""}},
+             off_on_auto(),
              "setup")); // as in the CONFIG menu
 
   add(real("ref_level", "Reference level", "the top of the display's level axis.", "dBm", "spectrum.ref_level", false));
@@ -286,14 +290,13 @@ Schema TinySaDevice::build_schema() const {
   for(int step = 0; step <= max_gain_step; ++step) {
     gain_ladder.push_back(Choice{.id = std::to_string(step), .label = std::to_string(step), .tag_value = ""});
   }
-  std::vector<Choice> const on_off_auto{Choice{.id = "off", .label = "Off", .tag_value = ""}, Choice{.id = "on", .label = "On", .tag_value = ""},
-                                        Choice{.id = "auto", .label = "Auto", .tag_value = ""}};
   // The receiver gain steps of the LEVEL menu, then the CONFIG menu's items.
   add(choice("lna2", "LNA2", "the second low-noise amplifier; the device does not report its state.", gain_ladder, "amplitude"));
   add(choice("agc", "AGC", "the automatic gain control step; the device does not report its state.", gain_ladder, "amplitude"));
   add(choice("avoid", "Spur avoidance", "the device avoids spurious signals, off, on or automatically; the device does not report its state.",
-             on_off_auto, "setup"));
-  add(choice("ultra", "Ultra mode", "the Ultra's ultra mode, off, on or automatically; the device does not report its state.", on_off_auto, "setup"));
+             off_on_auto(), "setup"));
+  add(choice("ultra", "Ultra mode", "the Ultra's ultra mode, off, on or automatically; the device does not report its state.", off_on_auto(),
+             "setup"));
   add(grouped(ranged(described(param("repeat", "Samples per point", Type::integer, "", "", true),
                                "the samples the device averages for every point; the sweep takes longer. The device does not report it."),
                      1, max_repeat, 1),
