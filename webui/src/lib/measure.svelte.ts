@@ -261,8 +261,8 @@ export class MeasureState {
     this.picked[stream] = id;
   }
 
-  /** The answer's marker list is the effective one after the chain rule. */
-  async update(stream: string, patch: Partial<HeldSettings>): Promise<void> {
+  /** Whether the server took it; its marker list is the effective one after the chain rule. */
+  async update(stream: string, patch: Partial<HeldSettings>): Promise<boolean> {
     const held = this.of(stream);
     const next = { ...held, ...("measurement" in patch ? averagedTrace(this.methods, held, patch.measurement?.id) : {}), ...patch };
     const sent = this.storedOf(stream, next);
@@ -286,6 +286,7 @@ export class MeasureState {
     if (answer !== null) {
       this.remember(stream);
     }
+    return answer !== null;
   }
 
   private async importList(method: Method, stream: string, key: "limits" | "ripple" | "transducers" | "fixtures", file: File, params: Record<string, unknown> = {}): Promise<void> {
@@ -486,8 +487,7 @@ export class MeasureState {
       return;
     }
     const slot = this.memoriesOf(stream, 1).find((memory) => memory.name === through)?.slot ?? this.freeSlot(stream, 1);
-    await this.store(stream, 1, slot, through);
-    if (this.error === null) {
+    if (await this.store(stream, 1, slot, through)) {
       await this.updateTrace(stream, 1, { math: `-T1M${slot}` });
     }
   }
@@ -497,11 +497,11 @@ export class MeasureState {
     return math?.op === "-" && math.trace === 1 && math.slot > 0;
   }
 
-  async store(stream: string, id: number, slot?: number, name = ""): Promise<void> {
+  async store(stream: string, id: number, slot?: number, name = ""): Promise<boolean> {
     if (this.accepted[stream] === undefined) {
       await this.update(stream, {}); // the server has no traces before the first settings
     }
-    await this.fetchMemory(stream, id, slot ?? this.freeSlot(stream, id), name, "measure.store");
+    return this.fetchMemory(stream, id, slot ?? this.freeSlot(stream, id), name, "measure.store");
   }
 
   /** Also the math and the markers on them. */
@@ -531,10 +531,10 @@ export class MeasureState {
     await this.fetchMemory(stream, id, this.freeSlot(stream, id), file.name.replace(/\.rfb$/i, ""), "measure.load", { file: { base64 } });
   }
 
-  private async fetchMemory(stream: string, trace: number, slot: number, name: string, method: Method, params: Record<string, unknown> = {}): Promise<void> {
+  private async fetchMemory(stream: string, trace: number, slot: number, name: string, method: Method, params: Record<string, unknown> = {}): Promise<boolean> {
     if (slot === 0) {
       this.error = `All ${memory_limit} memories of the trace are taken`;
-      return;
+      return false;
     }
     const key = slotKey(stream, trace, slot);
     this.filling.add(key);
@@ -544,6 +544,7 @@ export class MeasureState {
       const others = this.memoriesOf(stream).filter((memory) => memory.trace !== trace || memory.slot !== slot);
       this.setMemories(stream, [...others, { trace, slot, name: this.freeName(stream, { trace, slot }, name), frame: decodeFile(answer.file.base64), shown: true }]);
     }
+    return answer !== null;
   }
 
   /** A refusal is shown on the card and answers null. */

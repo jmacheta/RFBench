@@ -374,7 +374,7 @@ describe("MeasureState", () => {
     const state = measureOf(withChannels(new SessionPool(client).acquire("d1")));
     await vi.waitFor(() => expect(state.methods).not.toEqual([]));
     const mode = (): string => state.of("spectrum").traces[0].mode;
-    const measure = (id?: string): Promise<void> => state.update("spectrum", { measurement: id === undefined ? undefined : { id, fields: {} } });
+    const measure = (id?: string): Promise<boolean> => state.update("spectrum", { measurement: id === undefined ? undefined : { id, fields: {} } });
 
     await measure("toi");
     expect(mode()).toBe("average");
