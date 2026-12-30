@@ -1,6 +1,8 @@
 #include <array>
+#include <cerrno>
 #include <memory>
 #include <string>
+#include <system_error>
 #include <utility>
 
 #include <arpa/inet.h>
@@ -131,9 +133,12 @@ bool UdpSocket::send_to(std::string_view data, std::uint32_t address, std::uint1
          static_cast<ssize_t>(data.size());
 }
 
-std::optional<Datagram> UdpSocket::receive(std::chrono::milliseconds timeout) {
+Result<std::optional<Datagram>> UdpSocket::receive(std::chrono::milliseconds timeout) {
   auto const ready = posix::wait_for(impl->descriptor, POLLIN, timeout);
-  if(!ready.has_value() || !*ready) {
+  if(!ready.has_value()) {
+    return std::unexpected{ready.error()};
+  }
+  if(!*ready) {
     return std::nullopt;
   }
   std::array<char, 512> buffer{};
@@ -142,7 +147,10 @@ std::optional<Datagram> UdpSocket::receive(std::chrono::milliseconds timeout) {
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): the socket API's address types
   ssize_t const length = ::recvfrom(impl->descriptor, buffer.data(), buffer.size(), MSG_DONTWAIT, reinterpret_cast<sockaddr *>(&from), &size);
   if(length < 0) {
-    return std::nullopt;
+    if(errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) {
+      return std::nullopt;
+    }
+    return std::unexpected{Error{.status = Status::failed, .message = "cannot receive: " + std::system_category().message(errno)}};
   }
   return Datagram{
       .data = std::string(buffer.data(), static_cast<std::size_t>(length)), .address = ntohl(from.sin_addr.s_addr), .port = ntohs(from.sin_port)};

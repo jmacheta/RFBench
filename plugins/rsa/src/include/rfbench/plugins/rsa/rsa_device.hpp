@@ -34,7 +34,7 @@ namespace rfbench::plugins::rsa {
  *
  * @return the functions, or the name of the first one that is missing
  */
-[[nodiscard]] std::expected<Api, std::string> resolve_api(std::function<void *(char const *)> find_symbol);
+[[nodiscard]] std::expected<Api, std::string> resolve_api(std::function<void *(char const *)> const &find_symbol);
 
 /**
  * Loads the first candidate that opens and has every function.
@@ -60,13 +60,6 @@ namespace rfbench::plugins::rsa {
  * @return true when no claim exists
  */
 [[nodiscard]] bool wait_until_released(std::chrono::milliseconds timeout);
-
-/**
- * Tells whether a closed analyzer is still being disconnected: only then does a claim end by itself.
- *
- * @return true from the close of a device until its disconnect has finished
- */
-[[nodiscard]] bool disconnect_pending();
 
 /**
  * Opens the analyzer with the given serial through an already loaded library.

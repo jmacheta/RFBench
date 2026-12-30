@@ -4,11 +4,13 @@ add_library(
   rfbench_rsa STATIC
   src/acquire.cpp
   src/dpx.cpp
+  src/engine.cpp
   src/library.cpp
   src/nmea.cpp
   src/read.cpp
   src/rsa_device.cpp
   src/schema.cpp
+  src/values.cpp
   src/write.cpp
   src/write_entries.cpp
 )
@@ -27,7 +29,10 @@ rfbench_add_plugin(rsa SOURCES src/plugin.cpp HOSTED)
 target_link_libraries(rfbench_plugin_rsa PRIVATE rfbench_rsa)
 
 if (RFBENCH_TESTS)
-  add_executable(rfbench_ut_rsa tests/ut_rsa.cpp tests/ut_rsa_acquire.cpp tests/ut_rsa_write.cpp)
+  add_executable(
+    rfbench_ut_rsa tests/ut_rsa.cpp tests/ut_rsa_acquire.cpp tests/ut_rsa_dpx.cpp tests/ut_rsa_iq.cpp tests/ut_rsa_reference.cpp
+                   tests/ut_rsa_write.cpp
+  )
   target_link_libraries(rfbench_ut_rsa PRIVATE rfbench_rsa rfbench_test_support GTest::gtest_main)
   target_compile_definitions(
     rfbench_ut_rsa PRIVATE RFBENCH_UT_MODULE_RSA="$<TARGET_FILE:rfbench_plugin_rsa>" RFBENCH_RSA_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data"
@@ -55,28 +60,12 @@ if (RFBENCH_TESTS)
   add_dependencies(rfbench_ut_rsa_hosted rfbench_plugin_rsafake rfb-plugin-host)
   gtest_discover_tests(rfbench_ut_rsa_hosted)
 
-  add_executable(rfbench_hw_rsa tests/hw_rsa.cpp)
+  add_executable(rfbench_hw_rsa tests/hw_rsa.cpp tests/hw_rsa_rf.cpp)
   target_link_libraries(rfbench_hw_rsa PRIVATE rfbench_rsa rfbench_test_support GTest::gtest_main)
-  # gtest splits a filter at the first "-": what follows is the negative list
-  gtest_discover_tests(
-    rfbench_hw_rsa
-    TEST_FILTER
-    "-RsaHardware.ARsaRunsInARunnerForSixtySeconds:RsaHardware.ARsaSpectrumWithTheGeneratorOffShowsTheNoiseFloor:RsaHardware.ARsaSeesTheTrackingResponseAndItFollowsTheGeneratorLevel:RsaHardware.ARsaTeardownLeavesTheDeviceClosedAndReadsTheStateBack:RsaHardware.ARsaVideoTriggerHoldsTheSweepUntilTheLevelIsReached:RsaHardware.ARsaUnitsTracesAndVbwMatchTheDevice:RsaHardware.ARsaMeasuresTheFrameRate:RsaHardware.ARsaOverrangeShowsInTheStatus:RsaHardware.ARsaIfPowerTriggerGatesTheSweepByItsLevelAndSetsTheTriggerEvent:RsaHardware.ARsaZeroSpanOfTheTrackingToneIsAFlatLineAtItsLevel:RsaHardware.ARsaIqStreamOfTheTrackingToneIsItsLevelAtDc:RsaHardware.ARsaIqStreamSustainsEveryRateWithoutADroppedBlock:RsaHardware.ARsaDpxOfTheTrackingToneIsAtItsLevelAtTheCenter"
-    PROPERTIES LABELS hardware
-    TIMEOUT 120
-  )
+  gtest_discover_tests(rfbench_hw_rsa TEST_FILTER "RsaHardware.*" PROPERTIES LABELS hardware TIMEOUT 120)
   # the semicolon must reach the generated file escaped, or the list flattens and swallows TIMEOUT
-  gtest_discover_tests(rfbench_hw_rsa TEST_FILTER "RsaHardware.ARsaRunsInARunnerForSixtySeconds" PROPERTIES LABELS "hardware_rf\;hw_long" TIMEOUT 120)
-  gtest_discover_tests(
-    rfbench_hw_rsa TEST_FILTER "RsaHardware.ARsaMeasuresTheFrameRate:RsaHardware.ARsaIqStreamSustainsEveryRateWithoutADroppedBlock"
-    PROPERTIES LABELS "hardware_rf\;hw_long" TIMEOUT 300
-  )
-  # needs the setup rsa_loopback_<dB>db
-  gtest_discover_tests(
-    rfbench_hw_rsa
-    TEST_FILTER
-    "RsaHardware.ARsaSpectrumWithTheGeneratorOffShowsTheNoiseFloor:RsaHardware.ARsaSeesTheTrackingResponseAndItFollowsTheGeneratorLevel:RsaHardware.ARsaTeardownLeavesTheDeviceClosedAndReadsTheStateBack:RsaHardware.ARsaVideoTriggerHoldsTheSweepUntilTheLevelIsReached:RsaHardware.ARsaUnitsTracesAndVbwMatchTheDevice:RsaHardware.ARsaOverrangeShowsInTheStatus:RsaHardware.ARsaIfPowerTriggerGatesTheSweepByItsLevelAndSetsTheTriggerEvent:RsaHardware.ARsaZeroSpanOfTheTrackingToneIsAFlatLineAtItsLevel:RsaHardware.ARsaIqStreamOfTheTrackingToneIsItsLevelAtDc:RsaHardware.ARsaDpxOfTheTrackingToneIsAtItsLevelAtTheCenter"
-    PROPERTIES LABELS hardware_rf
-    TIMEOUT 120
-  )
+  gtest_discover_tests(rfbench_hw_rsa TEST_FILTER "RsaHardwareLong.*" PROPERTIES LABELS "hardware\;hw_long" TIMEOUT 300)
+  # Rf needs the setup rsa_loopback_<dB>db
+  gtest_discover_tests(rfbench_hw_rsa TEST_FILTER "RsaHardwareRf.*" PROPERTIES LABELS hardware_rf TIMEOUT 120)
+  gtest_discover_tests(rfbench_hw_rsa TEST_FILTER "RsaHardwareRfLong.*" PROPERTIES LABELS "hardware_rf\;hw_long" TIMEOUT 300)
 endif ()

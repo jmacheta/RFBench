@@ -1,4 +1,4 @@
-#include "rfbench/plugins/siglent/siglent_device.hpp"
+#include "siglent_internal.hpp"
 
 #include <cstddef>
 #include <cstdint>

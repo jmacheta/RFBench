@@ -160,10 +160,14 @@ bool UdpSocket::send_to(std::string_view data, std::uint32_t address, std::uint1
   return sendto(impl->descriptor, data.data(), length, 0, reinterpret_cast<sockaddr const *>(&target), sizeof(target)) == length;
 }
 
-std::optional<Datagram> UdpSocket::receive(std::chrono::milliseconds timeout) {
+Result<std::optional<Datagram>> UdpSocket::receive(std::chrono::milliseconds timeout) {
   constexpr std::chrono::milliseconds longest{std::numeric_limits<int>::max()};
   WSAPOLLFD request{.fd = impl->descriptor, .events = POLLRDNORM, .revents = 0};
-  if(WSAPoll(&request, 1, static_cast<int>(std::clamp(timeout, std::chrono::milliseconds{0}, longest).count())) <= 0) {
+  int const ready = WSAPoll(&request, 1, static_cast<int>(std::clamp(timeout, std::chrono::milliseconds{0}, longest).count()));
+  if(ready < 0) {
+    return socket_error("cannot receive");
+  }
+  if(ready == 0) {
     return std::nullopt;
   }
   std::array<char, 512> buffer{};
@@ -172,7 +176,11 @@ std::optional<Datagram> UdpSocket::receive(std::chrono::milliseconds timeout) {
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): the socket API's address types
   int const length = recvfrom(impl->descriptor, buffer.data(), static_cast<int>(buffer.size()), 0, reinterpret_cast<sockaddr *>(&from), &size);
   if(length < 0) {
-    return std::nullopt; // a longer datagram, or the reset an earlier unreachable send leaves behind
+    int const code = WSAGetLastError();
+    if(code == WSAEMSGSIZE || code == WSAECONNRESET || code == WSAENETRESET || code == WSAEWOULDBLOCK) {
+      return std::nullopt; // a longer datagram, or the reset an earlier send without an answer leaves behind
+    }
+    return socket_error("cannot receive");
   }
   return Datagram{
       .data = std::string(buffer.data(), static_cast<std::size_t>(length)), .address = ntohl(from.sin_addr.s_addr), .port = ntohs(from.sin_port)};

@@ -19,6 +19,18 @@ namespace rfbench::plugins::rsa {
 using namespace rfbench::device;
 using namespace std::chrono_literals;
 
+struct DpxImage {
+  std::vector<device::Channel> traces;
+  std::vector<float> bitmap;
+  std::vector<float> lines; // the spectrogram, newest first
+  std::vector<double> line_times;
+  std::size_t columns = 0;
+  std::uint32_t bitmap_rows = 0;
+  std::uint32_t status = 0; // acqDataStatus
+  std::int64_t fft_count = 0;
+  std::int32_t fft_per_frame = 0;
+};
+
 namespace {
 
 constexpr int dpx_slice_ms = 40;    // DPX_WaitForDataReady's timeout
@@ -28,7 +40,7 @@ constexpr std::size_t stream_persistence = 1;
 constexpr std::size_t stream_spectrogram = 2;
 
 // `allowed` ascends.
-double nearest(auto const &allowed, double value) RFBENCH_PRE(!std::ranges::empty(allowed)) {
+std::int32_t nearest(auto const &allowed, double value) RFBENCH_PRE(!std::ranges::empty(allowed)) {
   return *std::ranges::min_element(allowed, {}, [value](double choice) { return std::abs(choice - value); });
 }
 
@@ -245,8 +257,7 @@ std::string RsaDevice::check_dpx_entry(Id const &id, Value const &value, std::si
   } else if(std::string problem = set_dpx_number(id, as_number(value).value_or(0), settings); !problem.empty()) {
     return problem;
   }
-  add_to_shared_call(state, state.dpx_call, CallKind::plain, index,
-                     [this, &state](char const *&function) { return configure_dpx(state.dpx, function); });
+  share_step(state, Step::Op::dpx, index);
   return "";
 }
 
@@ -256,13 +267,9 @@ std::string RsaDevice::check_dpx_entry(Id const &id, Value const &value, std::si
  */
 int RsaDevice::configure_dpx(DpxSettings settings, char const *&function) {
   settings.span_hz = std::clamp(settings.span_hz, limits.minSpan, dpx_max_span_hz);
-  if(spectrum_enabled || !spectrum_set) {
-    function = "SPECTRUM_SetEnable";
-    if(int const status = api.SPECTRUM_SetEnable(false); status != v::noError) {
-      return status;
-    }
-    spectrum_enabled = false;
-    spectrum_set = true;
+  function = "SPECTRUM_SetEnable";
+  if(int const status = engine.set_spectrum(api, false); status != v::noError) {
+    return status;
   }
   function = "DPX_GetRBWRange";
   double min_rbw = 0;
@@ -272,9 +279,8 @@ int RsaDevice::configure_dpx(DpxSettings settings, char const *&function) {
   }
   settings.rbw_hz = std::clamp(settings.rbw_hz, min_rbw, max_rbw);
   function = "DPX_SetParameters";
-  if(int const status = api.DPX_SetParameters(settings.span_hz, settings.rbw_hz, static_cast<std::int32_t>(settings.width),
-                                              static_cast<std::int32_t>(settings.points_per_pixel), v::VerticalUnit_dBm, settings.top_dbm,
-                                              settings.bottom_dbm, settings.infinite_persistence, settings.persistence_s, false);
+  if(int const status = api.DPX_SetParameters(settings.span_hz, settings.rbw_hz, settings.width, settings.points_per_pixel, v::VerticalUnit_dBm,
+                                              settings.top_dbm, settings.bottom_dbm, settings.infinite_persistence, settings.persistence_s, false);
      status != v::noError) {
     return status;
   }
@@ -312,7 +318,7 @@ int RsaDevice::configure_dpx(DpxSettings settings, char const *&function) {
 }
 
 Result<void> RsaDevice::start_dpx() {
-  if(dpx_enabled && running) {
+  if(engine.dpx && engine.running) {
     return {};
   }
   if(auto const stopped = stop_run(); !stopped.has_value()) { // enabled, but the run failed
@@ -325,67 +331,53 @@ Result<void> RsaDevice::start_dpx() {
   if(auto const checked = check("DPX_SetEnable", api.DPX_SetEnable(true)); !checked.has_value()) {
     return std::unexpected{checked.error()};
   }
-  dpx_enabled = true;
+  engine.dpx = true;
   dpx_image_time.reset();
   dpx_frame_time = {};
-  if(auto const checked = check("DEVICE_Run", api.DEVICE_Run()); !checked.has_value()) {
-    return std::unexpected{checked.error()};
-  }
-  running = true;
-  return {};
+  return engine.run(api);
 }
 
-/** The bitmap and the spectrogram at most every 100 ms: the bitmap holds its history, so a skipped one loses nothing. */
-Result<void> RsaDevice::take_dpx_frame(Sink &sink, Values const &provenance) {
+Result<DpxImage> RsaDevice::copy_dpx_buffer(bool images) {
   v::DPX_FrameBuffer buffer{};
   if(auto const checked = check("DPX_GetFrameBuffer", api.DPX_GetFrameBuffer(&buffer)); !checked.has_value()) {
     return std::unexpected{checked.error()};
   }
-  auto const now = clock.now();
-  bool const images = !dpx_image_time.has_value() || now - *dpx_image_time >= dpx_image_every;
-  auto const points = static_cast<std::size_t>(dpx.width * dpx.points_per_pixel);
+  auto const points = static_cast<std::size_t>(dpx.width) * static_cast<std::size_t>(dpx.points_per_pixel);
   auto const width = static_cast<std::size_t>(dpx.width);
   bool const bad = std::cmp_not_equal(buffer.numSpectrumTraces, dpx_trace_count) || buffer.spectrumTraces == nullptr ||
                    buffer.spectrumBitmap == nullptr || std::cmp_not_equal(buffer.spectrumTraceLength, points) ||
                    std::cmp_not_equal(buffer.spectrumBitmapWidth, width) || buffer.spectrumBitmapHeight < 2 ||
                    buffer.spectrumBitmapSize != buffer.spectrumBitmapWidth * buffer.spectrumBitmapHeight;
-  std::vector<Channel> traces;
-  std::vector<float> bitmap;
-  std::vector<float> lines;
-  std::vector<double> line_times;
-  std::size_t columns = 0;
+  DpxImage image;
   if(!bad) {
     for(int trace = 0; trace < dpx_trace_count; ++trace) { // the library gives W, the frames dBm
       std::vector<float> data(points);
-      std::ranges::transform(std::span<float const>{buffer.spectrumTraces[trace], points}, data.begin(), [](float watt) {
-        constexpr double floor_w = 1e-30; // the log of an exact zero
-        constexpr double dbm_of_1w = 30.0;
-        return static_cast<float>((10.0 * std::log10(std::max(static_cast<double>(watt), floor_w))) + dbm_of_1w);
-      });
-      traces.push_back(Channel{.id = "trace[" + std::to_string(trace + 1) + "]", .unit = "dBm", .data = std::move(data)});
+      std::ranges::transform(std::span<float const>{buffer.spectrumTraces[trace], points}, data.begin(),
+                             [](float watt) { return static_cast<float>(dbm_of_watt(watt)); });
+      image.traces.push_back(Channel{.id = "trace[" + std::to_string(trace + 1) + "]", .unit = "dBm", .data = std::move(data)});
     }
     if(images) {
-      bitmap.assign(buffer.spectrumBitmap, buffer.spectrumBitmap + buffer.spectrumBitmapSize);
+      image.bitmap.assign(buffer.spectrumBitmap, buffer.spectrumBitmap + buffer.spectrumBitmapSize);
       // Newest first; only the valid rows go out, scaled back to dBm.
       if(dpx.spectrogram && buffer.sogramBitmap != nullptr && buffer.sogramBitmapTimestampArray != nullptr && buffer.sogramBitmapWidth > 0 &&
          buffer.sogramBitmapSize == buffer.sogramBitmapWidth * buffer.sogramBitmapHeight) {
-        columns = static_cast<std::size_t>(buffer.sogramBitmapWidth);
+        image.columns = static_cast<std::size_t>(buffer.sogramBitmapWidth);
         auto const valid = static_cast<std::size_t>(std::clamp(buffer.sogramBitmapNumValidLines, 0, buffer.sogramBitmapHeight));
         double const step = (dpx.top_dbm - dpx.bottom_dbm) / sogram_steps;
-        lines.resize(columns * valid);
-        std::ranges::transform(std::span<std::uint8_t const>{buffer.sogramBitmap, lines.size()}, lines.begin(),
+        image.lines.resize(image.columns * valid);
+        std::ranges::transform(std::span<std::uint8_t const>{buffer.sogramBitmap, image.lines.size()}, image.lines.begin(),
                                [&](std::uint8_t value) { return static_cast<float>(dpx.bottom_dbm + (value * step)); });
-        line_times.resize(valid);
+        image.line_times.resize(valid);
         for(auto const line : iota(std::size_t{0}, valid)) { // seconds before the newest line
-          line_times[line] = (buffer.sogramBitmapTimestampArray[line] - buffer.sogramBitmapTimestampArray[0]) / stream_tick_hz;
+          image.line_times[line] = (buffer.sogramBitmapTimestampArray[line] - buffer.sogramBitmapTimestampArray[0]) / stream_tick_hz;
         }
       }
     }
   }
-  auto const bitmap_rows = static_cast<std::uint32_t>(std::max(buffer.spectrumBitmapHeight, 0));
-  auto const status = buffer.acqDataStatus;
-  auto const fft_count = buffer.fftCount;
-  auto const fft_per_frame = buffer.fftPerFrame;
+  image.bitmap_rows = static_cast<std::uint32_t>(std::max(buffer.spectrumBitmapHeight, 0));
+  image.status = buffer.acqDataStatus;
+  image.fft_count = buffer.fftCount;
+  image.fft_per_frame = buffer.fftPerFrame;
   if(auto const checked = check("DPX_FinishFrameBuffer", api.DPX_FinishFrameBuffer()); !checked.has_value()) {
     return std::unexpected{checked.error()};
   }
@@ -393,18 +385,25 @@ Result<void> RsaDevice::take_dpx_frame(Sink &sink, Values const &provenance) {
     return std::unexpected{
         Error{.code = Code::device_error, .message = "RSA DPX_GetFrameBuffer returned a buffer of another size than set", .id = {}}};
   }
-  read_back.adc_overrange = (status & v::AcqDataStatus_ADC_OVERRANGE) != 0;
-  read_back.ref_osc_unlock = (status & v::AcqDataStatus_REF_OSC_UNLOCK) != 0;
-  read_back.low_supply = (status & v::AcqDataStatus_LOW_SUPPLY_VOLTAGE) != 0;
-  read_back.data_lost = (status & v::AcqDataStatus_ADC_DATA_LOST) != 0;
+  return image;
+}
+
+/** The bitmap and the spectrogram at most every 100 ms: the bitmap holds its history, so a skipped one loses nothing. */
+Result<void> RsaDevice::take_dpx_frame(Sink &sink, Values const &provenance) {
+  auto const now = clock.now();
+  bool const images = !dpx_image_time.has_value() || now - *dpx_image_time >= dpx_image_every;
+  auto image = copy_dpx_buffer(images);
+  if(!image.has_value()) {
+    return std::unexpected{image.error()};
+  }
+  take_status(image->status);
   auto const flag = [&](Frame &frame) {
-    frame.gap = read_back.data_lost;
-    frame.overload = read_back.adc_overrange;
-    frame.uncalibrated = read_back.ref_osc_unlock;
-    frame.info.emplace_back("acq_status", Value{static_cast<std::int64_t>(status)});
-    frame.info.emplace_back("fft_count", Value{static_cast<std::int64_t>(fft_count)});
-    frame.info.emplace_back("fft_per_frame", Value{static_cast<std::int64_t>(fft_per_frame)});
+    flag_frame(frame, image->status);
+    frame.info.emplace_back("fft_count", Value{image->fft_count});
+    frame.info.emplace_back("fft_per_frame", Value{static_cast<std::int64_t>(image->fft_per_frame)});
   };
+  auto const points = static_cast<std::size_t>(dpx.width) * static_cast<std::size_t>(dpx.points_per_pixel);
+  auto const width = static_cast<std::size_t>(dpx.width);
   double const low = read_back.center_hz - (dpx.span_hz / 2);
   double const high = read_back.center_hz + (dpx.span_hz / 2);
   auto const frequency_axis = [&](std::size_t count) {
@@ -412,7 +411,7 @@ Result<void> RsaDevice::take_dpx_frame(Sink &sink, Values const &provenance) {
   };
   Frame spectrum = dpx_frame("spectrum", settings_sequence, provenance, dpx_frame_time[stream_trace]);
   spectrum.x = frequency_axis(points);
-  spectrum.channels = std::move(traces);
+  spectrum.channels = std::move(image->traces);
   flag(spectrum);
   sink.frame(std::move(spectrum));
   if(!images) {
@@ -422,15 +421,15 @@ Result<void> RsaDevice::take_dpx_frame(Sink &sink, Values const &provenance) {
   Frame persistence = dpx_frame("persistence", settings_sequence, provenance, dpx_frame_time[stream_persistence]);
   persistence.x = frequency_axis(width);
   // row 0 is the top level
-  persistence.y = Axis{.points = Grid{.start = dpx.top_dbm, .stop = dpx.bottom_dbm, .count = bitmap_rows}, .unit = "dBm"};
-  persistence.channels = {Channel{.id = "persistence", .unit = "", .data = std::move(bitmap)}};
+  persistence.y = Axis{.points = Grid{.start = dpx.top_dbm, .stop = dpx.bottom_dbm, .count = image->bitmap_rows}, .unit = "dBm"};
+  persistence.channels = {Channel{.id = "persistence", .unit = "", .data = std::move(image->bitmap)}};
   flag(persistence);
   sink.frame(std::move(persistence));
-  if(!line_times.empty()) {
+  if(!image->line_times.empty()) {
     Frame spectrogram = dpx_frame("spectrogram", settings_sequence, provenance, dpx_frame_time[stream_spectrogram]);
-    spectrogram.x = frequency_axis(columns);
-    spectrogram.y = Axis{.points = std::move(line_times), .unit = "s"};
-    spectrogram.channels = {Channel{.id = "spectrogram", .unit = "dBm", .data = std::move(lines)}};
+    spectrogram.x = frequency_axis(image->columns);
+    spectrogram.y = Axis{.points = std::move(image->line_times), .unit = "s"};
+    spectrogram.channels = {Channel{.id = "spectrogram", .unit = "dBm", .data = std::move(image->lines)}};
     flag(spectrogram);
     sink.frame(std::move(spectrogram));
   }
