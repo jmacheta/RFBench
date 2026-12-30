@@ -243,8 +243,11 @@ public:
       pending.reset();
       return out;
     }
-    if(late.has_value() && silent_reads > 0 && --silent_reads == 0) {
-      pending = std::exchange(late, std::nullopt);
+    if(late.has_value() && silent_reads > 0) {
+      --silent_reads;
+      if(silent_reads == 0) {
+        pending = std::exchange(late, std::nullopt);
+      }
     }
     if(read_failure.has_value()) {
       return std::unexpected(transport::Error{.status = *read_failure, .message = "the scripted stream fails"});
@@ -2511,7 +2514,7 @@ TEST(TinySa, ATinySaAsksForTheWindowAgainWhenTheFirstQueryFailed) {
   EXPECT_FALSE(session.device->acquire(session.progress).has_value());
   answers["sweep"] = "sweep\r\n0 900000000 450\r\n";
   session.progress.pause_after_checks(20);
-  (void)session.device->acquire(session.progress);
+  EXPECT_TRUE(session.device->acquire(session.progress).has_value());
   EXPECT_EQ(std::ranges::count(session.stream->writes, std::string{"scanraw 0 900000000 450\r"}), 1);
 }
 

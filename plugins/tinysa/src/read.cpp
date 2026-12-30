@@ -155,7 +155,9 @@ void TinySaDevice::note_changes(bool filled_counts) {
       bool const known = !std::holds_alternative<std::monostate>(value);
       bool const filled = std::holds_alternative<std::monostate>(*old);
       changed = changed || (known && (filled_counts || !filled) && !same_value(value, *old));
-      value = known ? std::move(value) : *old;
+      if(!known) {
+        value = *old;
+      }
     }
     now.emplace_back(parameter.id, std::move(value));
   }

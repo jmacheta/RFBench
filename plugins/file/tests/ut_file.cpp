@@ -255,9 +255,18 @@ TEST(FileDevice, ASingleSweepAtTheEndRunsAtTheRateOfTheFirstSegment) {
   Collector progress{0};
   ASSERT_TRUE(device->write({{"continuous", Value{false}}, {"position", Value{99.0}}}, progress).has_value());
   ASSERT_TRUE(device->run("single_sweep", {}, progress).has_value());
-  Collector sink{100000};
+  constexpr std::size_t expected = 1000; // a tenth of a second at 10 kS/s
+  Collector sink{10 * expected};
   ASSERT_TRUE(device->acquire(sink).has_value());
-  EXPECT_EQ(sink.samples.size(), 1000U);
+  EXPECT_EQ(sink.samples.size(), expected);
+}
+
+void expect_a_gap_at_every(std::size_t length, std::vector<Frame> const &frames) {
+  std::size_t index = 0;
+  for(Frame const &frame : frames) {
+    EXPECT_EQ(frame.gap, index != 0 && index % length == 0) << index;
+    index += std::get<Grid>(frame.x.points).count;
+  }
 }
 
 TEST(FileDevice, ASingleSweepPlaysATenthOfASecondAndLoopStartsOver) {
@@ -281,11 +290,7 @@ TEST(FileDevice, ASingleSweepPlaysATenthOfASecondAndLoopStartsOver) {
   EXPECT_GE(std::chrono::steady_clock::now() - began, std::chrono::milliseconds{80});
   EXPECT_EQ(sink.samples.size(), tenth_of_a_second); // the samples looped
   EXPECT_EQ(sink.samples[short_count], sink.samples[0]);
-  std::size_t at = 0;
-  for(Frame const &frame : sink.frames) {
-    EXPECT_EQ(frame.gap, at != 0 && at % short_count == 0) << at;
-    at += std::get<Grid>(frame.x.points).count;
-  }
+  expect_a_gap_at_every(short_count, sink.frames);
 }
 
 TEST(FileDevice, ACutOffOrDamagedRecordingOpensWithWhatIsThereOrSaysWhy) {

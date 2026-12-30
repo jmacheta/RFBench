@@ -32,6 +32,10 @@ private:
   // Returns why acquire ends, none when it goes on.
   device::StopReason wait_until_due(device::Sink &sink) const;
   void report_position(device::Sink &sink);
+  void correct_position(std::vector<device::WriteResult> &results) const;
+  void seek(std::uint64_t sample) RFBENCH_PRE(sample <= recording.samples);
+  /** At the end: goes back to the start, or without `loop` stops and returns false. */
+  bool start_over(device::Sink &sink);
   [[nodiscard]] device::Values all_values() const;
   [[nodiscard]] std::size_t segment_of(std::uint64_t sample) const RFBENCH_POST(out : out < recording.info.captures.size());
   [[nodiscard]] std::uint64_t segment_end(std::size_t segment) const RFBENCH_PRE(segment < recording.info.captures.size());

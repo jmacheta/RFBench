@@ -11,8 +11,8 @@
 
 namespace rfbench::plugins::soapy {
 
-enum class Detector { peak, neg_peak, sample, rms };
-enum class TraceMode { clear_write, max_hold, min_hold, average };
+enum class Detector : std::uint8_t { peak, neg_peak, sample, rms };
+enum class TraceMode : std::uint8_t { clear_write, max_hold, min_hold, average };
 
 [[nodiscard]] Detector detector_of(std::string_view id);
 [[nodiscard]] TraceMode trace_mode_of(std::string_view id);
@@ -39,8 +39,8 @@ class PointAccumulator {
 public:
   PointAccumulator(PointGrid grid, Detector detector) RFBENCH_PRE(grid.count > 0 && grid.start < grid.stop);
 
-  /** Takes what lies in [from, to]; the parts of one sweep meet without a bin twice or missing. */
-  void add(Bins const &bins, double from, double to) RFBENCH_PRE(bins.spacing > 0 && from < to);
+  /** Takes what lies in [from, until]; the parts of one sweep meet without a bin twice or missing. */
+  void add(Bins const &bins, double from, double until) RFBENCH_PRE(bins.spacing > 0 && from < until);
 
   /** Linear power; NaN for a point that nothing was added to. */
   [[nodiscard]] std::vector<float> points() const;

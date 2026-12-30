@@ -213,6 +213,16 @@ Result<Values> FileDevice::read(std::span<Id const> ids, [[maybe_unused]] Progre
   return values;
 }
 
+void FileDevice::correct_position(std::vector<WriteResult> &results) const {
+  Value const held{time_of(position)};
+  for(auto &result : results) {
+    if(result.id == "position" && result.outcome != Outcome::rejected && !same_value(result.value, held)) {
+      result.outcome = Outcome::coerced;
+      result.value = held;
+    }
+  }
+}
+
 Result<WriteReport> FileDevice::write(Values const &changes, [[maybe_unused]] Progress &progress) {
   Schema const now = schema();
   Values const before = all_values();
@@ -227,9 +237,7 @@ Result<WriteReport> FileDevice::write(Values const &changes, [[maybe_unused]] Pr
     if(id == "position") {
       double const wanted = as_number(value).value_or(0);
       double const length = time_of(recording.samples);
-      std::uint64_t const target = sample_at(std::clamp(wanted, 0.0, length));
-      jumped = jumped || target != position;
-      position = target;
+      seek(sample_at(std::clamp(wanted, 0.0, length)));
       single_left = 0;
       result.outcome = wanted < 0 || wanted > length ? Outcome::coerced : Outcome::applied;
       result.value = Value{time_of(position)};
@@ -245,18 +253,12 @@ Result<WriteReport> FileDevice::write(Values const &changes, [[maybe_unused]] Pr
     } else {
       continuous = std::get<bool>(value);
       if(continuous && position >= recording.samples) {
-        position = 0; // Run at the end plays it again
-        jumped = true;
+        seek(0); // Run at the end plays it again
       }
     }
     report.results.push_back(std::move(result));
   }
-  for(auto &result : report.results) { // Run at the end moves it
-    if(Value const held{time_of(position)}; result.id == "position" && result.outcome != Outcome::rejected && !same_value(result.value, held)) {
-      result.outcome = Outcome::coerced;
-      result.value = held;
-    }
-  }
+  correct_position(report.results); // Run at the end moves it
   static_cast<void>(follow_segment());
   for(auto &[id, value] : all_values()) {
     if(auto const *const old = find_value(before, id); old == nullptr || !same_value(*old, value)) {
@@ -273,8 +275,7 @@ Result<Values> FileDevice::run(Id const &action, [[maybe_unused]] Values const &
     return std::unexpected(Error{.code = Code::unsupported, .message = "file: unknown action", .id = action});
   }
   if(position >= recording.samples) {
-    position = 0;
-    jumped = true;
+    seek(0);
   }
   single_left = static_cast<std::uint64_t>(std::ceil(recording.info.captures[segment_of(position)].rate * single_seconds));
   return Values{};
@@ -326,6 +327,23 @@ void FileDevice::add_channels(Frame &frame, std::vector<std::complex<float>> sam
   }
 }
 
+void FileDevice::seek(std::uint64_t sample) {
+  jumped = jumped || sample != position;
+  position = sample;
+}
+
+bool FileDevice::start_over(Sink &sink) {
+  if(loop) {
+    seek(0);
+    return true;
+  }
+  continuous = false;
+  single_left = 0;
+  reported_position = position;
+  sink.changed({{"continuous", Value{false}}, {"position", Value{time_of(position)}}}, settings_sequence);
+  return false;
+}
+
 StopReason FileDevice::wait_until_due(Sink &sink) const {
   for(;;) {
     if(StopReason const stop = sink.stop_requested(); stop != StopReason::none) {
@@ -351,16 +369,8 @@ Result<void> FileDevice::acquire(Sink &sink) {
     if(!continuous && single_left == 0) {
       return {}; // stopped: the runner calls again after a second, or after a write or an action
     }
-    if(position >= recording.samples) {
-      if(!loop) {
-        continuous = false;
-        single_left = 0;
-        reported_position = position;
-        sink.changed({{"continuous", Value{false}}, {"position", Value{time_of(position)}}}, settings_sequence);
-        return {};
-      }
-      position = 0;
-      jumped = true;
+    if(position >= recording.samples && !start_over(sink)) {
+      return {};
     }
     if(Values changed = follow_segment(); !changed.empty()) {
       sink.changed(std::move(changed), settings_sequence);

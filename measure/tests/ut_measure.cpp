@@ -2526,6 +2526,7 @@ TEST(Measure, AnEnvelopeIsReadFromOneSweepWhateverTheTraceMode) {
     for(std::uint64_t sweep = 1; sweep <= 20; ++sweep) {
       double const start = phase(rng);
       std::vector<float> levels;
+      levels.reserve(400);
       for(int point = 0; point < 400; ++point) {
         levels.push_back(static_cast<float>(-20 + (20 * std::log10(1 + (0.8 * std::sin(start + (point * 2 * std::numbers::pi / 100)))))));
       }

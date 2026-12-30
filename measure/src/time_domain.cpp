@@ -137,12 +137,14 @@ double window_sidelobe_db(std::string_view name, double kaiser_beta) {
     return sidelobe_hann_db;
   }
   if(name == "kaiser") {
-    auto const above = std::ranges::upper_bound(sidelobe_kaiser_db, kaiser_beta, {}, &std::pair<double, double>::first);
-    if(above == sidelobe_kaiser_db.begin() || above == sidelobe_kaiser_db.end()) {
-      return above == sidelobe_kaiser_db.begin() ? sidelobe_rect_db : sidelobe_kaiser_db.back().second;
+    auto const past = static_cast<std::size_t>(
+        std::ranges::count_if(sidelobe_kaiser_db, [&](double beta) { return beta <= kaiser_beta; }, &std::pair<double, double>::first));
+    if(past == 0 || past == sidelobe_kaiser_db.size()) {
+      return past == 0 ? sidelobe_rect_db : sidelobe_kaiser_db.back().second;
     }
-    auto const below = std::prev(above);
-    return std::lerp(below->second, above->second, (kaiser_beta - below->first) / (above->first - below->first));
+    auto const &[low_beta, low_db] = sidelobe_kaiser_db.at(past - 1);
+    auto const &[high_beta, high_db] = sidelobe_kaiser_db.at(past);
+    return std::lerp(low_db, high_db, (kaiser_beta - low_beta) / (high_beta - low_beta));
   }
   return sidelobe_rect_db; // rect
 }
