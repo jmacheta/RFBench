@@ -476,6 +476,7 @@
       "auto_of": "",
       "choices": [],
       "columns": [],
+      "default_value": 0.1,
       "description": "the time one line of the spectrogram covers.",
       "group": "sweep",
       "id": "dpx.spectrogram.line_time",
@@ -521,6 +522,7 @@
         }
       ],
       "columns": [],
+      "default_value": "max",
       "description": "how a spectrogram line combines its spectra.",
       "group": "sweep",
       "id": "dpx.spectrogram.detector",

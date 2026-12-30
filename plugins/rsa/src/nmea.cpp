@@ -1,5 +1,7 @@
 #include "rsa_internal.hpp"
 
+#include "rfbench/device/text.hpp"
+
 #include <charconv>
 #include <cmath>
 #include <cstdint>
@@ -14,38 +16,15 @@ namespace rfbench::plugins::rsa {
 namespace {
 
 constexpr int max_quality = 8;
+constexpr int max_satellites = 99; // the field has two digits
 constexpr double minutes_per_degree = 60.0;
 constexpr std::size_t talker_sentence_size = 5; // "GPGGA", "GNGGA", ...
-
-// Empty fields stay.
-std::vector<std::string_view> split_fields(std::string_view body) {
-  std::vector<std::string_view> fields;
-  std::size_t begin = 0;
-  for(;;) {
-    std::size_t const end = body.find(',', begin);
-    if(end == std::string_view::npos) {
-      fields.push_back(body.substr(begin));
-      return fields;
-    }
-    fields.push_back(body.substr(begin, end - begin));
-    begin = end + 1;
-  }
-}
-
-template <class Number> std::optional<Number> number_of(std::string_view field) {
-  Number number{};
-  auto const [end, error] = std::from_chars(field.data(), field.data() + field.size(), number);
-  if(error != std::errc{} || end != field.data() + field.size()) {
-    return std::nullopt;
-  }
-  return number;
-}
 
 // ddmm.mmmm (dddmm.mmmm) and its hemisphere letter; no value outside the axis's range.
 std::optional<double> degrees_of(std::pair<std::string_view, std::string_view> const &field_and_hemisphere, double limit_deg, char positive,
                                  char negative) {
   auto const &[field, hemisphere] = field_and_hemisphere;
-  auto const value = number_of<double>(field);
+  auto const value = device::parse_number(field);
   if(!value.has_value() || hemisphere.size() != 1 || (hemisphere[0] != positive && hemisphere[0] != negative)) {
     return std::nullopt;
   }
@@ -84,29 +63,30 @@ std::optional<Gga> parse_gga(std::string_view line) {
       return std::nullopt;
     }
   }
-  auto const fields = split_fields(body);
+  auto const fields = device::split(body, ',');
   if(fields.size() < gga_field_count || fields[0].size() != talker_sentence_size || !fields[0].ends_with("GGA")) {
     return std::nullopt;
   }
-  auto const quality = number_of<int>(fields[6]);
-  if(!quality.has_value() || *quality < 0 || *quality > max_quality) {
+  auto const quality = device::parse_number(fields[6]);
+  if(!quality.has_value() || *quality < 0 || *quality > max_quality || std::floor(*quality) != *quality) {
     return std::nullopt;
   }
   Gga gga;
-  gga.quality = *quality;
+  gga.quality = static_cast<int>(*quality);
   if(*quality == 0) {
     return gga; // no fix: the coordinate fields are empty or stale
   }
   auto const latitude = degrees_of({fields[2], fields[3]}, max_latitude_deg, 'N', 'S');
   auto const longitude = degrees_of({fields[4], fields[5]}, max_longitude_deg, 'E', 'W');
-  auto const satellites = number_of<int>(fields[7]);
-  auto const altitude = number_of<double>(fields[9]);
-  if(!latitude.has_value() || !longitude.has_value() || !satellites.has_value() || !altitude.has_value()) {
+  auto const satellites = device::parse_number(fields[7]);
+  auto const altitude = device::parse_number(fields[9]);
+  if(!latitude.has_value() || !longitude.has_value() || !satellites.has_value() || *satellites < 0 || *satellites > max_satellites ||
+     !altitude.has_value()) {
     return std::nullopt;
   }
   gga.latitude_deg = *latitude;
   gga.longitude_deg = *longitude;
-  gga.satellites = *satellites;
+  gga.satellites = static_cast<int>(*satellites);
   gga.altitude_m = *altitude;
   return gga;
 }

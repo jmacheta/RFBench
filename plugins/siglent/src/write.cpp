@@ -37,7 +37,7 @@ Result<Values> SiglentDevice::read(std::span<Id const> ids, Progress &progress) 
     if(auto const done = read_mode().and_then([this] { return refresh(); }); !done.has_value()) {
       return std::unexpected(done.error());
     }
-    look_due = true;
+    news_due = true;
   }
   return pick(values(), ids);
 }
@@ -108,13 +108,10 @@ std::optional<std::string> SiglentDevice::apply(Id const &id, Value const &value
   if(setting == table.end() || setting->read_only) {
     return "read-only";
   }
-  std::string argument = argument_of(*setting, value);
-  if(setting->type == Type::boolean && setting->command.ends_with(":MODE")) { // a trace
-    if(same_value(held.at(id), value)) {
-      return std::nullopt;
-    }
-    argument = std::get<bool>(value) ? "WRIT" : "BLAN";
+  if(setting->words.has_value() && same_value(held.at(id), value)) {
+    return std::nullopt; // a trace that is on keeps its mode
   }
+  std::string const argument = argument_of(*setting, value);
   if(auto const sent = send(std::format("{} {}", setting->command, argument)); !sent.has_value()) {
     return sent.error().message;
   }
@@ -145,6 +142,9 @@ Result<void> SiglentDevice::lengthy(std::string_view command, Progress &progress
 }
 
 Result<void> SiglentDevice::switch_mode(std::string_view target, Progress &progress) {
+  if(target == mode) {
+    return {};
+  }
   release();
   armed = false;
   return lengthy(target == network_mode ? "INST VNA" : "INST SA", progress, "mode").and_then([this] { return read_mode(); }).and_then([this] {

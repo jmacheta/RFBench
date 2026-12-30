@@ -100,7 +100,6 @@ Result<Wait> RsaDevice::wait_ready(Progress &progress, bool acquiring) {
     return Wait::ready; // every caller waits only for an acquisition it armed or found pending
   }
   Pending const &acquisition = *pending;
-  RFBENCH_ASSERT(acquisition.estimate_s >= 0);
   auto const entered = clock.now();
   auto last_report = entered;
   auto const expected_end =
@@ -286,8 +285,10 @@ Result<std::vector<Channel>> RsaDevice::read_iq_channels(Pending const &acquisit
 }
 
 Result<Frame> RsaDevice::take_trace(Pending acquisition) {
-  last_duration = clock.now() - acquisition.start;
-  last_duration_sequence = acquisition.settings_sequence;
+  if(read_back.trigger_mode != v::triggered) { // a wait for a trigger is no sweep time
+    last_duration = clock.now() - acquisition.start;
+    last_duration_sequence = acquisition.settings_sequence;
+  }
   std::uint16_t status = 0;
   auto channels = acquisition.zero_span ? read_iq_channels(acquisition, status) : read_spectrum_channels(acquisition, status);
   if(!channels.has_value()) {
@@ -459,6 +460,7 @@ Result<void> RsaDevice::start_stream() {
       return std::unexpected{checked.error()};
     }
     streaming = true;
+    stream_restarted = true;
   }
   return {};
 }
@@ -507,6 +509,9 @@ Result<void> RsaDevice::acquire_stream(Sink &sink) {
     if(StopReason const stop = sink.stop_requested(); stop != StopReason::none) {
       return finish_stream(stop);
     }
+    if(auto const polled = poll_status(sink); !polled.has_value()) {
+      return polled;
+    }
     bool ready = false;
     if(auto const checked = check("IQSTREAM_WaitForIQDataReady", api.IQSTREAM_WaitForIQDataReady(acquire_slice_ms, &ready)); !checked.has_value()) {
       return std::unexpected{checked.error()};
@@ -523,17 +528,18 @@ Result<void> RsaDevice::acquire_stream(Sink &sink) {
     if(auto const checked = check("IQSTREAM_GetIQData", api.IQSTREAM_GetIQData(samples.data(), &length, &info)); !checked.has_value()) {
       return std::unexpected{checked.error()};
     }
-    if(!stream_origin_set || stream_origin_sequence != sequence) {
-      stream_origin_ticks = info.timestamp;
-      stream_origin_sequence = sequence;
-      stream_origin_set = true;
+    bool const restarted = std::exchange(stream_restarted, false);
+    bool const continued = stream_origin.has_value() && stream_origin->sequence == sequence;
+    // the device's clock may start again with a run: a timestamp before the origin starts a new one
+    if(!continued || info.timestamp < stream_origin->ticks) {
+      stream_origin = StreamOrigin{.ticks = info.timestamp, .sequence = sequence};
     }
     auto const count = static_cast<std::size_t>(std::clamp(length, 0, block));
     std::uint32_t const status = info.acqStatus & stream_status_mask;
     Frame frame;
     frame.stream = "rx";
     frame.settings_sequence = sequence;
-    double const start = static_cast<double>(info.timestamp - stream_origin_ticks) / stream_tick_hz;
+    double const start = static_cast<double>(info.timestamp - stream_origin->ticks) / stream_tick_hz;
     double const duration = static_cast<double>(count) / rate;
     frame.x = Axis{.points = Grid{.start = start, .stop = start + duration, .count = static_cast<std::uint32_t>(count)}, .unit = "s"};
     frame.time = std::chrono::system_clock::now();
@@ -544,7 +550,8 @@ Result<void> RsaDevice::acquire_stream(Sink &sink) {
     frame.provenance = provenance;
     frame.info.emplace_back("acq_status", Value{static_cast<std::int64_t>(status)});
     frame.complete = true;
-    frame.gap = (status & (v::IQSTRM_STATUS_XFER_DISCONTINUITY | v::IQSTRM_STATUS_IBUFFOVFLOW | v::IQSTRM_STATUS_OBUFFOVFLOW)) != 0;
+    frame.gap = (restarted && continued) ||
+                (status & (v::IQSTRM_STATUS_XFER_DISCONTINUITY | v::IQSTRM_STATUS_IBUFFOVFLOW | v::IQSTRM_STATUS_OBUFFOVFLOW)) != 0;
     frame.overload = (status & v::IQSTRM_STATUS_OVERRANGE) != 0;
     read_back.adc_overrange = frame.overload;
     read_back.data_lost = frame.gap;
@@ -552,6 +559,17 @@ Result<void> RsaDevice::acquire_stream(Sink &sink) {
     report_acquisition_flags(sink);
   }
 }
+
+void RsaDevice::deliver_held_frame(Sink &sink) {
+  if(held_frame.has_value()) {
+    sink.frame(std::move(held_frame.value()));
+    held_frame.reset();
+    report_acquisition_flags(sink);
+  }
+}
+
+// The last watcher went: a sweep left pending would be delivered later as a new one.
+Result<void> RsaDevice::end_acquire(StopReason stop) { return stop == StopReason::idle ? stop_run() : Result<void>{}; }
 
 Result<void> RsaDevice::acquire(Sink &sink) {
   if(mode == Mode::iq) {
@@ -561,31 +579,24 @@ Result<void> RsaDevice::acquire(Sink &sink) {
     return acquire_dpx(sink);
   }
   for(;;) {
-    if(held_frame.has_value()) {
-      sink.frame(std::move(held_frame.value()));
-      held_frame.reset();
-      report_acquisition_flags(sink);
-    }
+    deliver_held_frame(sink);
     if(!pending.has_value()) {
-      if(sink.stop_requested() != StopReason::none) {
-        return {};
+      if(StopReason const stop = sink.stop_requested(); stop != StopReason::none) {
+        return end_acquire(stop);
       }
-      if(!continuous && !armed) {
-        return poll_status(sink);
+      if(auto const polled = poll_status(sink); !polled.has_value() || (!continuous && !armed)) {
+        return polled;
       }
     }
-    if(auto const started = start_measurement(); !started.has_value()) {
+    if(auto const started = start_measurement().and_then([this] { return arm_acquisition(); }); !started.has_value()) {
       return std::unexpected{started.error()};
-    }
-    if(auto const armed_pending = arm_acquisition(); !armed_pending.has_value()) {
-      return std::unexpected{armed_pending.error()};
     }
     auto const waited = wait_ready(sink, true);
     if(!waited.has_value()) {
       return std::unexpected{waited.error()};
     }
     if(waited.value() == Wait::stopped) {
-      return {};
+      return end_acquire(sink.stop_requested());
     }
     if(waited.value() == Wait::waiting_for_trigger) {
       return poll_status(sink); // no frame, only the status values that are due
@@ -620,6 +631,9 @@ Result<Values> RsaDevice::align(Progress &progress) {
 }
 
 Result<Values> RsaDevice::store_reference() {
+  if(auto const stopped = stop_run(); !stopped.has_value()) {
+    return std::unexpected{stopped.error()};
+  }
   if(auto const stored = check("CONFIG_SetFreqRefUserSetting", api.CONFIG_SetFreqRefUserSetting(nullptr)); !stored.has_value()) {
     return std::unexpected{stored.error()};
   }
@@ -637,6 +651,7 @@ Result<Values> RsaDevice::preset() {
     return std::unexpected{done.error()};
   }
   zero_span = false;
+  held_frame.reset();
   ++settings_sequence;
   if(auto const refreshed = refresh(all_groups & ~power_group); !refreshed.has_value()) {
     return std::unexpected{refreshed.error()};

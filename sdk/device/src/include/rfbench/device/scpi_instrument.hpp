@@ -8,6 +8,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "rfbench/device/device.hpp"
@@ -49,7 +50,9 @@ struct Setting {
   std::optional<When> when = {};
   bool advanced = false;
   bool read_only = false;
-  bool from_bottom = false;         // the instrument holds the level at the bottom of its grid
+  bool from_bottom = false; // the instrument holds the level at the bottom of its grid
+  /** Of a flag whose words are not ON and OFF: on, off. Any reply but the off word is on. */
+  std::optional<std::pair<std::string_view, std::string_view>> words = {};
   std::optional<bool> answers = {}; // unset until the instrument was asked once
 };
 

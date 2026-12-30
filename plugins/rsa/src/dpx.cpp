@@ -92,7 +92,9 @@ Values dpx_defaults() {
           {"trace[1].mode", Value{std::string{name_of(dpx_trace_types, start.traces[0])}}},
           {"trace[2].mode", Value{std::string{name_of(dpx_trace_types, start.traces[1])}}},
           {"trace[3].mode", Value{std::string{name_of(dpx_trace_types, start.traces[2])}}},
-          {"dpx.spectrogram", Value{start.spectrogram}}};
+          {"dpx.spectrogram", Value{start.spectrogram}},
+          {"dpx.spectrogram.line_time", Value{start.line_time_s}},
+          {"dpx.spectrogram.detector", Value{std::string{name_of(sogram_trace_types, start.spectrogram_trace)}}}};
 }
 
 // The DPX has its own center, span, RBW, levels, traces, bitmap and spectrogram, and no trigger: it runs free.
@@ -310,11 +312,11 @@ int RsaDevice::configure_dpx(DpxSettings settings, char const *&function) {
 }
 
 Result<void> RsaDevice::start_dpx() {
-  if(dpx_enabled) {
+  if(dpx_enabled && running) {
     return {};
   }
-  if(auto const stopped = stop_run(); !stopped.has_value()) {
-    return std::unexpected{stopped.error()};
+  if(auto const stopped = stop_run(); !stopped.has_value()) { // enabled, but the run failed
+    return stopped;
   }
   char const *function = "";
   if(int const status = configure_dpx(dpx, function); status != v::noError) {
@@ -445,6 +447,9 @@ Result<void> RsaDevice::acquire_dpx(Sink &sink) {
         return std::unexpected{Error{.code = Code::cancelled, .message = "closed during the DPX stream", .id = {}}};
       }
       return stop == StopReason::idle ? stop_run() : Result<void>{};
+    }
+    if(auto const polled = poll_status(sink); !polled.has_value()) {
+      return polled;
     }
     if(auto const started = start_dpx(); !started.has_value()) {
       return std::unexpected{started.error()};

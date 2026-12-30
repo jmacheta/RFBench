@@ -71,8 +71,11 @@ public:
                                                 {"CALC:PAR:COUN", "1"},      {"INIT:CONT", "1"},          {"FORM", "ASCii"}};
   /** Of the network analyzer's traces: parameter and format. */
   std::map<int, std::pair<std::string, std::string>> shown = {{1, {"S11", "SMIT"}}, {2, {"S11", "MLOG"}}};
-  std::set<std::string> lacks;   // queries it leaves without a reply
-  std::set<std::string> refuses; // commands
+  std::set<std::string> lacks;       // queries it leaves without a reply
+  std::set<std::string> refuses;     // commands
+  std::set<std::string> fails_once;  // lines that set the error bit, once
+  std::set<std::string> silent_once; // lines that get lost, once
+  std::chrono::milliseconds identity_takes{0};
   std::string mode = "SA";
   std::string greeting;
   std::string identity = "Siglent Technologies,SVA1032X,SVA1XEAX0R0001,3.2.2.6.3R1";
@@ -114,6 +117,7 @@ private:
   std::vector<std::string> waiting; // behind an *OPC?
   std::string output;
   std::optional<Clock::time_point> ends;
+  Clock::time_point identity_ready{}; // the next *IDN? is answered from then on
   int errors = 0;
   int selected = 1;
 
@@ -123,7 +127,20 @@ private:
       if(line == "*OPC?" && ends.has_value() && Clock::now() < *ends) {
         return;
       }
+      if(line == "*IDN?" && Clock::now() < identity_ready) {
+        return;
+      }
       waiting.erase(waiting.begin());
+      if(line == "*IDN?") {
+        identity_ready = Clock::now() + identity_takes;
+      }
+      if(silent_once.erase(line) > 0) {
+        continue;
+      }
+      if(fails_once.erase(line) > 0) {
+        std::ignore = refuse();
+        continue;
+      }
       if(auto const reply = one(line); reply.has_value()) {
         output += *reply + "\n";
       }

@@ -45,20 +45,6 @@ bool same_as_requested(Id const &id, Value const &requested, Value const &actual
              (linear_level && id == "ref_level" ? 0.0 : absolute_tolerance);
 }
 
-// Which entries of a SPECTRUM_SetSettings call a rejecting status names.
-bool settings_entry_hit(std::string_view entry, int status) {
-  if(status == v::errorParameterTraceLength) {
-    return entry == "sweep.points";
-  }
-  if(status == v::errorSpanIsLessThanRBW) {
-    return entry == "sweep.span" || entry == "rbw";
-  }
-  if(status == v::errorFrequencyOutOfRange) {
-    return entry == "sweep.span" || entry == "sweep.start" || entry == "sweep.stop";
-  }
-  return true;
-}
-
 } // namespace
 
 /**
@@ -75,12 +61,13 @@ int RsaDevice::configure_iq(WriteState const &state, char const *&function) {
     spectrum_set = true;
   }
   function = "IQBLK_SetIQBandwidth";
-  read_back.iq_bandwidth_hz = std::clamp(state.rbw_hz, read_back.iq_min_bandwidth_hz, read_back.iq_max_bandwidth_hz);
-  if(int const status = api.IQBLK_SetIQBandwidth(read_back.iq_bandwidth_hz); status != v::noError) {
+  double const bandwidth = std::clamp(state.rbw_hz, read_back.iq_min_bandwidth_hz, read_back.iq_max_bandwidth_hz);
+  if(int const status = api.IQBLK_SetIQBandwidth(bandwidth); status != v::noError) {
     return status;
   }
   function = "IQBLK_GetIQSampleRate";
-  if(int const status = api.IQBLK_GetIQSampleRate(&read_back.iq_rate_hz); status != v::noError) {
+  double rate = 0; // held once the library took the record
+  if(int const status = api.IQBLK_GetIQSampleRate(&rate); status != v::noError) {
     return status;
   }
   function = "IQBLK_GetMaxIQRecordLength";
@@ -89,11 +76,16 @@ int RsaDevice::configure_iq(WriteState const &state, char const *&function) {
     return status;
   }
   // whole samples that stay inside the range of sweep_time
-  auto const fewest = std::max<std::int64_t>(min_iq_length, std::llround(std::ceil(min_sweep_time_s * read_back.iq_rate_hz)));
-  auto const most = std::max(fewest, std::min<std::int64_t>(longest, std::llround(std::floor(max_sweep_time_s * read_back.iq_rate_hz))));
-  read_back.iq_length = static_cast<int>(std::clamp<std::int64_t>(std::llround(state.sweep_time_s * read_back.iq_rate_hz), fewest, most));
+  auto const fewest = std::max<std::int64_t>(min_iq_length, std::llround(std::ceil(min_sweep_time_s * rate)));
+  auto const most = std::max(fewest, std::min<std::int64_t>(longest, std::llround(std::floor(max_sweep_time_s * rate))));
+  auto const length = static_cast<int>(std::clamp<std::int64_t>(std::llround(state.sweep_time_s * rate), fewest, most));
   function = "IQBLK_SetIQRecordLength";
-  return api.IQBLK_SetIQRecordLength(read_back.iq_length);
+  if(int const status = api.IQBLK_SetIQRecordLength(length); status != v::noError) {
+    return status;
+  }
+  read_back.iq_rate_hz = rate;
+  read_back.iq_length = length;
+  return v::noError;
 }
 
 // In request order. The device stops before the first call that needs it; a lost connection, a timeout or a failed transfer ends the
@@ -109,7 +101,15 @@ Result<void> RsaDevice::send_calls(Values const &changes, WriteState &state) {
       Id const id = call.entries.size() == 1 ? changes[call.entries.front()].first : Id{};
       return std::unexpected{status_error(api, function, status, id)};
     }
-    reject_call_entries(call, status, status_text(api, function, status), changes, state);
+    std::string const message = status_text(api, function, status);
+    for(std::size_t const index : call.entries) {
+      state.rejected[index] = message;
+    }
+    if(call.kind == CallKind::settings) {
+      if(auto const restored = restore_center(changes, message, state); !restored.has_value()) {
+        return restored;
+      }
+    }
     if(call.kind == CallKind::generator_on) {
       state.generator_failed = true;
     }
@@ -117,19 +117,20 @@ Result<void> RsaDevice::send_calls(Values const &changes, WriteState &state) {
   return {};
 }
 
-// A SetSettings status names only the spectrum entries it is about.
-void RsaDevice::reject_call_entries(WriteCall const &call, int status, std::string const &message, Values const &changes, WriteState &state) {
-  if(call.kind == CallKind::settings) {
-    for(std::size_t const index : call.entries) {
-      if(settings_entry_hit(changes[index].first, status)) {
-        state.rejected[index] = message;
-      }
-    }
-    return;
+// A window is taken whole or not at all: after a refused SetSettings the center sent before it goes back.
+Result<void> RsaDevice::restore_center(Values const &changes, std::string const &message, WriteState &state) {
+  auto const center = std::ranges::find(state.calls, CallKind::center, &WriteCall::kind);
+  if(state.sweep_entries.empty() || center == state.calls.end() || center->entries.empty()) {
+    return {};
   }
-  for(std::size_t const index : call.entries) {
+  for(std::size_t const index : center->entries) {
     state.rejected[index] = message;
   }
+  state.center_hz = state.initial_center_hz;
+  if(int const status = api.CONFIG_SetCenterFreq(state.center_hz); ends_write(classify(status))) {
+    return std::unexpected{status_error(api, "CONFIG_SetCenterFreq", status, changes[center->entries.front()].first)};
+  }
+  return {};
 }
 
 // The kept level goes back to what it was.
@@ -205,13 +206,17 @@ void RsaDevice::add_iq_config_call(Values const &changes, WriteState &state) {
   if(!state.zero_span) {
     return;
   }
+  std::vector<std::size_t> entries;
   for(auto const [position, entry] : enumerate(changes)) {
     auto const index = static_cast<std::size_t>(position);
     if((is_window_id(entry.first) || entry.first == "rbw" || entry.first == "sweep_time") && !state.rejected[index].has_value()) {
-      state.calls.push_back(WriteCall{
-          .kind = CallKind::iq_config, .send = [this, &state](char const *&function) { return configure_iq(state, function); }, .entries = {index}});
-      return;
+      entries.push_back(index);
     }
+  }
+  if(!entries.empty()) {
+    state.calls.push_back(WriteCall{.kind = CallKind::iq_config,
+                                    .send = [this, &state](char const *&function) { return configure_iq(state, function); },
+                                    .entries = std::move(entries)});
   }
 }
 
@@ -249,6 +254,10 @@ Result<bool> RsaDevice::apply_mode(Values const &changes, WriteState &state) {
     }
     mode = wanted;
     mode_changed = true;
+    if(mode == Mode::iq) { // only a spectrum reports these
+      read_back.ref_osc_unlock = false;
+      read_back.low_supply = false;
+    }
     built_schema = build_schema();
     if(auto const refreshed = refresh(stream_group); !refreshed.has_value()) {
       return std::unexpected{refreshed.error()};
@@ -299,7 +308,7 @@ Result<WriteReport> RsaDevice::write(Values const &changes, [[maybe_unused]] Pro
   auto const dpx_shape = [this] { return std::tuple{dpx_min_rbw_hz, dpx_max_rbw_hz, dpx.spectrogram}; };
   auto const dpx_shape_before = dpx_shape();
   validate_entries(changes, state);
-  reject_sweep_entries(state);
+  plan_sweep(changes, state);
   if(!state.sweep_entries.empty() && state.sweep_problem.empty()) {
     state.zero_span = state.span_hz == 0;
   }
@@ -323,6 +332,8 @@ Result<WriteReport> RsaDevice::write(Values const &changes, [[maybe_unused]] Pro
   }
 
   if(auto const sent = send_calls(changes, state); !sent.has_value()) {
+    ++settings_sequence; // the device may have taken a part: the next frame is not of the settings before
+    held_frame.reset();
     return std::unexpected{sent.error()};
   }
   if(state.generator_failed) {

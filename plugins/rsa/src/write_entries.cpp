@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <limits>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -157,6 +158,36 @@ void add_local_call(WriteState &state, std::size_t index, std::function<void()> 
                                   .entries = {index}});
 }
 
+// The sweep entries with their values inside the span and center ranges; a span of 0 is zero span.
+std::vector<std::pair<Id, double>> window_entries(Values const &changes, std::span<std::size_t const> entries, double min_span, double max_span,
+                                                  Range const &center) {
+  std::vector<std::pair<Id, double>> asked;
+  for(std::size_t const index : entries) {
+    auto const &[id, value] = changes[index];
+    double number = as_number(value).value_or(0);
+    if(id == "sweep.span") {
+      number = number == 0 ? 0 : std::clamp(number, min_span, max_span);
+    } else if(id == "sweep.center") {
+      number = std::clamp(number, center.min, center.max);
+    }
+    asked.emplace_back(id, number);
+  }
+  return asked;
+}
+
+// What the others are read with goes first, and the output comes on behind its level.
+int write_rank(std::pair<Id, Value> const &entry) {
+  auto const &[id, value] = entry;
+  bool const *const flag = std::get_if<bool>(&value);
+  if(id == "unit.power" || (id == "generator.output" && flag != nullptr && !*flag)) {
+    return 0;
+  }
+  if(id == "generator.level") {
+    return 2;
+  }
+  return id == "generator.output" ? 3 : 1;
+}
+
 } // namespace
 
 void add_to_shared_call(WriteState &state, std::optional<std::size_t> &call, CallKind kind, std::size_t entry, Send send) {
@@ -197,10 +228,10 @@ void RsaDevice::add_setter_call(WriteState &state, std::string_view id, double n
 }
 
 void RsaDevice::validate_entries(Values const &changes, WriteState &state) {
-  for(auto const [position, entry] : enumerate(changes)) {
-    auto const index = static_cast<std::size_t>(position);
-    Id const &id = entry.first;
-    Value const &value = entry.second;
+  auto order = iota(std::size_t{0}, changes.size()) | std::ranges::to<std::vector>();
+  std::ranges::stable_sort(order, {}, [&](std::size_t index) { return write_rank(changes[index]); });
+  for(std::size_t const index : order) {
+    auto const &[id, value] = changes[index];
     if(id == "mode") {
       continue; // settled before the validation (apply_mode)
     }
@@ -209,8 +240,8 @@ void RsaDevice::validate_entries(Values const &changes, WriteState &state) {
     // A sweep entry of this mode takes part in the window check, and one that fails rejects them all.
     if(!dpx_entry && is_window_id(id) && find_parameter(built_schema.parameters, id) != nullptr) {
       state.sweep_entries.push_back(index);
-      if(problem.empty()) {
-        problem = check_sweep_entry(id, value, state);
+      if(problem.empty() && id == "sweep.span" && as_number(value).value_or(0) < 0) {
+        problem = "the window must end above its start";
       }
       if(!problem.empty()) {
         state.sweep_problem = problem;
@@ -293,59 +324,6 @@ std::string RsaDevice::check_setter_entry(Setter const &setter, Value const &val
     add_setter_call(state, "attenuation.auto", 0, index);
   }
   add_setter_call(state, setter.id, number, index);
-  return "";
-}
-
-// The written edge wins over the other one, and the working values move with the entries.
-std::string RsaDevice::check_sweep_entry(Id const &id, Value const &value, WriteState &state) const {
-  double const number = as_number(value).value_or(0);
-  if(id == "sweep.span" && number < 0) { // a negative span has no edge to keep
-    return "the window must end above its start";
-  }
-  double low = std::max(0.0, min_center_hz - (limits.maxSpan / 2));
-  double high = max_center_hz + (limits.maxSpan / 2);
-  if(id == "sweep.center") {
-    low = min_center_hz;
-    high = max_center_hz;
-  } else if(id == "sweep.span") {
-    low = 0; // zero span; a span between 0 and minSpan is coerced up to minSpan below
-    high = limits.maxSpan;
-  }
-  double wanted = std::clamp(number, low, high);
-  if(id == "sweep.span" && wanted > 0 && wanted < limits.minSpan) {
-    wanted = limits.minSpan;
-  }
-  if(id == "sweep.start") {
-    state.start_hz = wanted;
-    if(state.start_hz > state.stop_hz) { // the written edge wins; the other moves toward it, minSpan the smallest span
-      state.span_hz = limits.minSpan;
-      state.stop_hz = state.start_hz + state.span_hz;
-      state.window_coerced = true;
-    } else {
-      state.span_hz = state.stop_hz - state.start_hz;
-      state.window_coerced = false; // a later edge entry that lands as written ends the collapse
-    }
-    state.center_hz = (state.start_hz + state.stop_hz) / 2;
-  } else if(id == "sweep.stop") {
-    state.stop_hz = wanted;
-    if(state.stop_hz < state.start_hz) {
-      state.span_hz = limits.minSpan;
-      state.start_hz = state.stop_hz - state.span_hz;
-      state.window_coerced = true;
-    } else {
-      state.span_hz = state.stop_hz - state.start_hz;
-      state.window_coerced = false; // a later edge entry that lands as written ends the collapse
-    }
-    state.center_hz = (state.start_hz + state.stop_hz) / 2;
-  } else if(id == "sweep.center") {
-    state.center_hz = wanted;
-    state.start_hz = state.center_hz - (state.span_hz / 2);
-    state.stop_hz = state.center_hz + (state.span_hz / 2);
-  } else {
-    state.span_hz = wanted;
-    state.start_hz = state.center_hz - (state.span_hz / 2);
-    state.stop_hz = state.center_hz + (state.span_hz / 2);
-  }
   return "";
 }
 
@@ -468,16 +446,39 @@ std::string RsaDevice::check_generator_entry(Id const &id, Value const &value, s
   return "";
 }
 
-// The working center and span go back to what the write started with.
-void RsaDevice::reject_sweep_entries(WriteState &state) const {
+// The window the sweep entries leave: a written edge pushes the other one, a center near 0 narrows the span.
+void RsaDevice::plan_sweep(Values const &changes, WriteState &state) {
   if(!state.sweep_entries.empty() && state.sweep_problem.empty()) {
-    bool const zero = state.span_hz == 0 && state.start_hz == state.stop_hz; // zero span: the window is the center
-    if(!(state.start_hz < state.stop_hz) && !zero) {
-      state.sweep_problem = "start must be below stop";
-    } else if(!in_range(state.center_hz, min_center_hz, max_center_hz)) {
+    auto const asked =
+        window_entries(changes, state.sweep_entries, limits.minSpan, limits.maxSpan, Range{.min = min_center_hz, .max = max_center_hz, .step = 0});
+    WindowLimits band{.low_hz = 0, .high_hz = max_center_hz + (limits.maxSpan / 2), .least_span_hz = 0, .step_hz = 0};
+    WindowPlan plan = plan_window(asked, state.start_hz, state.stop_hz, band);
+    if(plan.stop_hz != plan.start_hz || plan.collapsed) { // edges that meet as written are zero span
+      band.least_span_hz = limits.minSpan;
+      plan = plan_window(asked, state.start_hz, state.stop_hz, band);
+    }
+    state.start_hz = plan.start_hz;
+    state.stop_hz = plan.stop_hz;
+    state.center_hz = (plan.start_hz + plan.stop_hz) / 2;
+    state.span_hz = plan.stop_hz - plan.start_hz;
+    state.window_coerced = plan.collapsed;
+    if(!in_range(state.center_hz, min_center_hz, max_center_hz)) {
       state.sweep_problem = "the center is outside the center frequency range";
-    } else if(!zero && !in_range(state.span_hz, limits.minSpan, limits.maxSpan)) {
+    } else if(state.span_hz > limits.maxSpan) {
       state.sweep_problem = "the span is outside the span range";
+    }
+    // a center that moved the span, or a span that moved the center, needs the other call too
+    bool const span_moved = state.span_hz != 0 && std::abs(state.span_hz - state.initial_span_hz) > window_change_hz;
+    bool const center_moved = std::abs(state.center_hz - state.initial_center_hz) > window_change_hz;
+    for(std::size_t const index : state.sweep_entries) {
+      if(!state.sweep_problem.empty()) {
+        break;
+      }
+      if(changes[index].first == "sweep.center" && span_moved) {
+        add_settings_call(state, index);
+      } else if(changes[index].first == "sweep.span" && center_moved) {
+        add_center_call(state, index);
+      }
     }
   }
   if(!state.sweep_problem.empty()) {

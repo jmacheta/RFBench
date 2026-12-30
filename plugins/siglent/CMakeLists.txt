@@ -26,7 +26,7 @@ rfbench_add_plugin(siglent SOURCES src/plugin.cpp)
 target_link_libraries(rfbench_plugin_siglent PRIVATE rfbench_siglent)
 
 if (RFBENCH_TESTS)
-  add_executable(rfbench_ut_siglent tests/ut_siglent.cpp)
+  add_executable(rfbench_ut_siglent tests/ut_siglent.cpp tests/ut_siglent_failures.cpp)
   target_link_libraries(rfbench_ut_siglent PRIVATE rfbench_siglent rfbench_test_support GTest::gtest_main)
   gtest_discover_tests(rfbench_ut_siglent)
 

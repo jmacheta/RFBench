@@ -134,6 +134,7 @@ public:
   double stream_bandwidth = 40e6;
   bool streaming = false;
   std::uint64_t stream_ticks = 1000; // the timestamp of the next block
+  bool upside_down = false;          // the window read back ends below its start
   int stream_blocks = 0;
   bool gnss_power = false;
   v::FREQREF_SOURCE ref_source = v::FRS_INTERNAL;
@@ -151,6 +152,7 @@ public:
     failures.clear();
     call_counts.clear();
     coercions.clear();
+    upside_down = false;
     call_log.clear();
     version = "1.0.0014";
     devices = {{"B010676", "RSA507A", 1}};
@@ -670,13 +672,6 @@ struct Calls {
     fake().iq_bandwidth = bandwidth;
     return v::noError;
   }
-  static v::ReturnStatus IQBLK_GetIQBandwidth(double *out) {
-    if(v::ReturnStatus const s = fake().enter("IQBLK_GetIQBandwidth"); s) {
-      return s;
-    }
-    *out = fake().iq_bandwidth;
-    return v::noError;
-  }
   static v::ReturnStatus IQBLK_GetIQSampleRate(double *out) {
     if(v::ReturnStatus const s = fake().enter("IQBLK_GetIQSampleRate"); s) {
       return s;
@@ -696,13 +691,6 @@ struct Calls {
       return s;
     }
     fake().iq_length = length;
-    return v::noError;
-  }
-  static v::ReturnStatus IQBLK_GetIQRecordLength(int *out) {
-    if(v::ReturnStatus const s = fake().enter("IQBLK_GetIQRecordLength"); s) {
-      return s;
-    }
-    *out = fake().iq_length;
     return v::noError;
   }
   static v::ReturnStatus IQBLK_AcquireIQData() {
@@ -800,13 +788,6 @@ struct Calls {
   static v::ReturnStatus IQSTREAM_SetOutputConfiguration(v::IQSOUTDEST dest, v::IQSOUTDTYPE type) {
     return fake().enter("IQSTREAM_SetOutputConfiguration", std::to_string(static_cast<int>(dest)) + "," + std::to_string(static_cast<int>(type)));
   }
-  static v::ReturnStatus IQSTREAM_SetIQDataBufferSize(int size) {
-    if(v::ReturnStatus const s = fake().enter("IQSTREAM_SetIQDataBufferSize", std::to_string(size)); s) {
-      return s;
-    }
-    fake().stream_block = size;
-    return v::noError;
-  }
   static v::ReturnStatus IQSTREAM_GetIQDataBufferSize(int *out) {
     if(v::ReturnStatus const s = fake().enter("IQSTREAM_GetIQDataBufferSize"); s) {
       return s;
@@ -886,6 +867,12 @@ struct Calls {
        s) {
       return s;
     }
+    if(set.span < set.rbw) {
+      return v::errorSpanIsLessThanRBW;
+    }
+    if(fake().center - (set.span / 2) < 0) {
+      return v::errorFrequencyOutOfRange;
+    }
     fake().settings = set;
     return v::noError;
   }
@@ -896,6 +883,9 @@ struct Calls {
     *out = fake().settings;
     out->actualStartFreq = fake().center - out->span / 2;
     out->actualStopFreq = fake().center + out->span / 2;
+    if(fake().upside_down) {
+      std::swap(out->actualStartFreq, out->actualStopFreq);
+    }
     out->actualRBW = fake().coerced_rbw(out->rbw);
     out->actualVBW = 0; // the device reads 0 even with the VBW on
     out->actualFreqStepSize = out->span / (out->traceLength - 1);

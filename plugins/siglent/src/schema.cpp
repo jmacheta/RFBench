@@ -61,6 +61,10 @@ Schema SiglentDevice::schema() {
       schema.parameters.push_back(parameter_for(setting));
     }
   }
+  Parameter level = param("max_input_level", "Max input level", Type::real, "dBm", "device.max_input_level");
+  level.access = Access::read;
+  level.group = "amplitude";
+  schema.parameters.push_back(std::move(level));
   schema.parameters.push_back(param("continuous", "Continuous", Type::boolean, "", "spectrum.continuous"));
   schema.parameters.push_back(info("info.model", "Model"));
   schema.parameters.push_back(info("info.serial", "Serial number"));

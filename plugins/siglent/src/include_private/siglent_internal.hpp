@@ -40,6 +40,8 @@ inline constexpr std::size_t max_traces = 4;
   return std::unexpected{device::Error{.code = code, .message = "siglent: " + std::string{message}, .id = std::move(id)}};
 }
 
+constexpr double max_input_level_dbm = 30; // the data sheets' average power; damage at 33 dBm
+
 class SiglentDevice final : public device::Device {
 public:
   SiglentDevice(std::unique_ptr<transport::Stream> stream, device::Host &host, SiglentOptions options);
@@ -105,6 +107,7 @@ private:
   [[nodiscard]] std::vector<std::string> channels() const;
   [[nodiscard]] device::Values values() const;
   News take_news();
+  void tell(device::Sink &sink);
   device::Result<void> read_mode();
   device::Result<void> refresh();
   device::Result<void> read_setting(Setting &setting);
@@ -121,7 +124,7 @@ private:
   device::Result<void> start_sweep();
   device::Result<void> note_parameters();
   device::Result<void> show_parameters();
-  device::Result<void> step_sweep(device::Sink &sink, Pending const &sweep);
+  device::Result<void> step_sweep(device::Sink &sink); // while a sweep is pending
   device::Result<void> look_for_changes(device::Sink &sink);
   device::Result<void> idle_step(device::Sink &sink);
   void abort_sweep();
@@ -136,6 +139,7 @@ private:
   device::Progress *current = nullptr;
   transport::Scpi scpi;
   bool unsettled = false; // the reply of an aborted sweep may still come
+  int identities_due = 0; // `*IDN?` sent and not yet answered
 
   SiglentIdentity identity;
   std::string identity_reply;
@@ -148,6 +152,7 @@ private:
   device::Schema told_schema;
 
   bool look_due = false; // something changed outside a write; the next acquire tells
+  bool news_due = false; // a read saw values the host may not know
   bool continuous = false;
   bool armed = false;
   bool found_continuous = false;     // on the instrument, before this plugin ran a sweep

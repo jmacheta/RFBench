@@ -204,6 +204,7 @@
       "auto_of": "",
       "choices": [],
       "columns": [],
+      "default_value": 0.1,
       "description": "the length of one zero-span sweep; the level over it is the frame.",
       "group": "",
       "id": "sweep_time",
@@ -748,10 +749,9 @@
       "access": "read_write",
       "allowed": [],
       "applies_when": {
-        "id": "trigger.source",
+        "id": "trigger.mode",
         "values": [
-          "external",
-          "video"
+          "normal"
         ]
       },
       "auto_of": "",

@@ -105,6 +105,9 @@ Result<Value> value_of(Setting const &setting, std::string_view reply) {
     return Value{std::string{trim(text)}};
   }
   case Type::boolean:
+    if(setting.words.has_value()) {
+      return Value{!reply.starts_with(setting.words->second)};
+    }
     if(reply == "ON" || reply == "OFF") {
       return Value{reply == "ON"};
     }
@@ -135,6 +138,9 @@ Result<Value> value_of(Setting const &setting, std::string_view reply) {
 
 std::string argument_of(Setting const &setting, Value const &value) {
   if(auto const *const flag = std::get_if<bool>(&value); flag != nullptr) {
+    if(setting.words.has_value()) {
+      return std::string{*flag ? setting.words->first : setting.words->second};
+    }
     return *flag ? "ON" : "OFF";
   }
   if(auto const *const text = std::get_if<std::string>(&value); text != nullptr) {

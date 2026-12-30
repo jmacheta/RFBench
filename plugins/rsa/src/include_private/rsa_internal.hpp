@@ -201,6 +201,7 @@ constexpr double stream_bandwidth_ratio = 5.0 / 7.0;
 constexpr double stream_tick_hz = 112e6;
 
 // The library reports the RBW range only. The traces come in W whatever the bitmap's unit is.
+constexpr double window_change_hz = 1e-3; // below it a center or span is the held one
 constexpr double dpx_max_span_hz = 40e6;
 constexpr std::array<double, 6> dpx_widths = {201, 401, 801, 1001, 3001, 5001};
 constexpr std::array<double, 3> dpx_points_per_pixel = {1, 3, 5};
@@ -360,13 +361,9 @@ struct Gga {
 // Without the line end; no value for another sentence or a malformed one.
 [[nodiscard]] std::optional<Gga> parse_gga(std::string_view line);
 
-// No value while no fix is valid.
-struct Position {
-  int fix = 0; // the NMEA quality; 0 = none
-  std::optional<double> latitude_deg;
-  std::optional<double> longitude_deg;
-  std::optional<double> altitude_m;
-  std::optional<std::int64_t> satellites;
+struct StreamOrigin {
+  std::uint64_t ticks = 0;
+  std::uint64_t sequence = 0;
 };
 
 // The last read-back of everything the library reports.
@@ -394,7 +391,7 @@ struct ReadBack {
   std::optional<double> ref_rate_hz; // no value while the library says the external reference is not enabled
   bool gnss_enabled = false;
   std::optional<v::GNSS_SATSYS> gnss_system; // no value while the receiver is off
-  Position position;
+  std::optional<Gga> position;               // no value while no fix is valid
   v::GFR_MODE correction_mode = v::GFRM_OFF;
   v::GFR_STATE correction_state = v::GFRS_OFF;
   v::GFR_QUALITY correction_quality = v::GFRQ_INVALID;
@@ -405,7 +402,6 @@ struct ReadBack {
   // The bandwidth range is read at open, the others are what the last zero-span write set.
   double iq_min_bandwidth_hz = 0;
   double iq_max_bandwidth_hz = 0;
-  double iq_bandwidth_hz = 0;
   double iq_rate_hz = 0;
   int iq_length = 0;
   // The bandwidth range is read at open.
@@ -577,7 +573,6 @@ private:
   // write_entries.cpp
   void validate_entries(device::Values const &changes, WriteState &state);
   [[nodiscard]] std::string check_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state);
-  [[nodiscard]] std::string check_sweep_entry(device::Id const &id, device::Value const &value, WriteState &state) const;
   [[nodiscard]] std::string check_stream_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state) const;
   [[nodiscard]] std::string check_settings_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state) const;
   [[nodiscard]] std::string check_setter_entry(Setter const &setter, device::Value const &value, std::size_t index, WriteState &state) const;
@@ -587,17 +582,20 @@ private:
   void add_center_call(WriteState &state, std::size_t index) const;
   void add_settings_call(WriteState &state, std::size_t index) const;
   void add_setter_call(WriteState &state, std::string_view id, double number, std::size_t index) const;
-  void reject_sweep_entries(WriteState &state) const;
+  void plan_sweep(device::Values const &changes, WriteState &state);
 
   // write.cpp
   void add_iq_config_call(device::Values const &changes, WriteState &state);
   device::Result<void> send_calls(device::Values const &changes, WriteState &state);
+  device::Result<void> restore_center(device::Values const &changes, std::string const &message, WriteState &state);
   static void reject_call_entries(WriteCall const &call, int status, std::string const &message, device::Values const &changes, WriteState &state);
   void fail_generator_entries(WriteState &state, device::Values const &changes, std::optional<double> const &level_before);
   device::WriteReport build_report(device::Values const &changes, WriteState const &state, device::Values const &before);
 
   // acquire.cpp
   device::Result<Wait> wait_ready(device::Progress &progress, bool acquiring);
+  void deliver_held_frame(device::Sink &sink);
+  device::Result<void> end_acquire(device::StopReason stop);
   device::Result<void> start_measurement();
   device::Result<void> start_stream();
   device::Result<void> stop_stream();
@@ -643,13 +641,12 @@ private:
   DpxSettings dpx;           // the settings of the DPX mode
   double dpx_min_rbw_hz = 0; // the RBW range of the DPX span, from the last configuration
   double dpx_max_rbw_hz = 0;
-  bool dpx_enabled = false;                 // DPX_SetEnable(true) is in effect
-  std::optional<SteadyTime> dpx_image_time; // when the last 2-D frames went out
-  std::array<WallTime, 3> dpx_frame_time{}; // the end of the last frame of the trace, persistence and spectrogram streams
-  bool streaming = false;                   // IQSTREAM_Start is in effect
-  bool stream_origin_set = false;           // the timestamp of the settings sequence's first block
-  std::uint64_t stream_origin_ticks = 0;
-  std::uint64_t stream_origin_sequence = 0;
+  bool dpx_enabled = false;                   // DPX_SetEnable(true) is in effect
+  std::optional<SteadyTime> dpx_image_time;   // when the last 2-D frames went out
+  std::array<WallTime, 3> dpx_frame_time{};   // the end of the last frame of the trace, persistence and spectrogram streams
+  bool streaming = false;                     // IQSTREAM_Start is in effect
+  std::optional<StreamOrigin> stream_origin;  // the timestamp of the settings sequence's first block
+  bool stream_restarted = false;              // the next block follows a start of the stream
   bool zero_span = false;                     // the span is 0: the acquisitions are IQ blocks
   double sweep_time_s = default_sweep_time_s; // the window of a zero-span sweep; the library has no sweep time
   bool armed = false;

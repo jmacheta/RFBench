@@ -162,6 +162,10 @@ Result<void> RsaDevice::refresh_settings(GroupFlags groups) {
   if(auto const read = run_gets(setting_gets, groups); !read.has_value()) {
     return std::unexpected{read.error()};
   }
+  if(!(read_back.settings.actualStartFreq <= read_back.settings.actualStopFreq)) {
+    return std::unexpected{
+        Error{.code = Code::device_error, .message = "the analyzer reports a window that ends below its start", .id = "sweep.span"}};
+  }
   if((groups & detector_group) != 0) {
     for(auto const trace : iota(0, 3)) {
       bool enabled = false;
@@ -269,7 +273,7 @@ Result<void> RsaDevice::refresh_receiver() {
   }
   read_back.gnss_system.reset();
   if(!read_back.gnss_enabled) {
-    read_back.position = Position{};
+    read_back.position.reset();
     nmea_pending.clear();
     return {};
   }
@@ -312,14 +316,7 @@ Result<void> RsaDevice::read_nav_messages() {
     nmea_pending.clear();
   }
   if(latest.has_value()) {
-    read_back.position = Position{};
-    if(latest->quality > 0) {
-      read_back.position.fix = latest->quality;
-      read_back.position.latitude_deg = latest->latitude_deg;
-      read_back.position.longitude_deg = latest->longitude_deg;
-      read_back.position.altitude_m = latest->altitude_m;
-      read_back.position.satellites = latest->satellites;
-    }
+    read_back.position = latest->quality > 0 ? latest : std::nullopt;
   }
   return {};
 }
