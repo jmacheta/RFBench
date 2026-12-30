@@ -14,7 +14,7 @@ using namespace rfbench::device;
 
 namespace {
 
-enum class WindowEdge { start, stop, center, span };
+enum class WindowEdge : std::uint8_t { start, stop, center, span };
 
 WindowEdge window_edge_of(Id const &id) {
   if(id == "sweep.start") {
