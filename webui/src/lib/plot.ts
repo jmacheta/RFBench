@@ -1,52 +1,19 @@
+import { pictureScale } from "./picture_mode";
 import type uPlot from "uplot";
 import { levelRange, niceRange, type Range } from "./axis";
 import { display_digits, formatQuantity, formatValue, numberText, pointSpacing } from "./format";
-import type { MeasureHeader, Readout } from "./measure";
+import type { Readout } from "./measure";
 import type { MeasurementArt } from "./measurement";
 import type { Axis, DecodedChannel, DecodedFrame } from "./protocol";
 import type { JsonValue, SchemaJson } from "./panel";
-import { plot_axis_size, plot_label_size } from "./waterfall";
 
 /** A canvas reads no custom property. */
 export const plot_font = '"RFBench Sans", system-ui, sans-serif';
 
-// null while the page draws itself
-let picture_ratio: number | null = null;
-let left_out: ReadonlySet<string> = new Set();
-
-export const drawingPicture = (): boolean => picture_ratio !== null;
-
-/** The display's, or the picture's while one is drawn. */
-export const pixelRatio = (): number => picture_ratio ?? (window.devicePixelRatio || 1);
-
-/** uPlot knows only the display's ratio. */
-export const pictureScale = (): number => pixelRatio() / (window.devicePixelRatio || 1);
-
-/** In its own colours and pixel ratio; `draw` must not wait for anything, so the page never shows in them. */
-export function inPicture<T>(ratio: number, colors: "light" | "dark", draw: () => T): T {
-  const root = document.documentElement;
-  const scheme = root.dataset.scheme;
-  picture_ratio = ratio;
-  root.dataset.scheme = colors;
-  try {
-    return draw();
-  } finally {
-    picture_ratio = null;
-    root.dataset.scheme = scheme;
-  }
-}
-
-/** `names` holds keys of traces and ids of markers. */
-export function leavingOut<T>(names: ReadonlySet<string>, draw: () => T): T {
-  left_out = names;
-  try {
-    return draw();
-  } finally {
-    left_out = new Set();
-  }
-}
-
-export const isLeftOut = (name: string): boolean => left_out.has(name);
+/** CSS pixels; shared with the trace view, so a waterfall tile above or below one lines up with its plot area. */
+export const plot_axis_size = 50;
+export const plot_label_size = 30;
+export const plot_padding_right = 24;
 
 /** `fallback` while the property is not set */
 export function cssColor(name: string, fallback: string): string {
@@ -274,6 +241,15 @@ export function magnitudeDb(values: ArrayLike<number>): Float64Array {
 /** A complex channel becomes its magnitude in dB. */
 export function channelValues(channel: DecodedChannel): Float64Array {
   return channel.complex ? magnitudeDb(channel.values) : Float64Array.from(channel.values);
+}
+
+/** A complex one's magnitude. */
+export function levelsOfChannel(channel: DecodedChannel): ArrayLike<number> {
+  if (channel.complex) {
+    return magnitudeDb(channel.values);
+  }
+  const factor = channel.unit === "W" ? 10 : channel.unit === "V" ? 20 : 0;
+  return factor === 0 ? channel.values : Float64Array.from(channel.values, (value) => factor * Math.log10(value));
 }
 
 /** null for a 2-D frame: it has a y axis */

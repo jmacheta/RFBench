@@ -3,11 +3,11 @@
   import TileHandle from "./TileHandle.svelte";
   import type { TileOps } from "./tile_ops";
   import { errorMessage } from "./lib/format";
-  import { seenNames } from "./lib/workspace_store";
+  import { nameOf } from "./lib/workspace_store";
 
   let { tile, ops }: { tile: Tile; ops: TileOps } = $props();
 
-  const name = $derived(seenNames[tile.device] ?? tile.device);
+  const name = $derived(nameOf(tile.device) ?? tile.device);
   let opening = $state(false);
   let failure = $state<string | null>(null);
 

@@ -1,17 +1,17 @@
 <script lang="ts">
+  import { isLeftOut, pixelRatio } from "./lib/picture_mode";
   import { onMount } from "svelte";
   import uPlot from "uplot";
   import "uplot/dist/uPlot.min.css";
   import PlotBadges from "./PlotBadges.svelte";
   import ZoomButtons from "./ZoomButtons.svelte";
   import ReadoutCorner from "./ReadoutCorner.svelte";
-  import { plot_padding_right } from "./lib/waterfall";
-  import { cornerRows, frameX } from "./lib/readout";
+    import { cornerRows, frameX } from "./lib/readout";
   import type { LimitCorner, MarkerSetting } from "./lib/measure";
   import type { MeasurementHeadline } from "./lib/measurement";
   import { formatSI, levelText, pointSpacing, readoutText } from "./lib/format";
   import { keyAction, key_help, type KeyAction, type KeyContext } from "./lib/keys";
-  import { nearestMarker, plotPoint, axisScale, axisStyle, axisTitle, cssColor, drawFailing, failingPoints, isLeftOut, limitColor, limitStroke, logSplits, pixelRatio, plot_font, zoomWindow, seriesColor, seriesName, tickTexts, type PlotUnit } from "./lib/plot";
+  import { nearestMarker, plotPoint, axisScale, axisStyle, axisTitle, cssColor, drawFailing, failingPoints, limitColor, limitStroke, logSplits, plot_font, zoomWindow, seriesColor, seriesName, tickTexts, type PlotUnit, plot_padding_right } from "./lib/plot";
   import { aspectOf, plotPicture } from "./lib/picture_plot";
   import type { DeviceSession } from "./lib/session.svelte";
   import AxisControl from "./AxisControl.svelte";

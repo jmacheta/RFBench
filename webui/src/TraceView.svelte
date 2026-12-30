@@ -3,7 +3,7 @@
   import { getContext, onMount } from "svelte";
   import uPlot from "uplot";
   import { axisSetting, holdRange, withAxis, type Range } from "./lib/axis";
-  import { axisValues, channelValues, frameToPlotData, isStale, levelAxis, plotProvenance, stableLevelAxis, defaultLevelAxis, type PlotData, type PlotMarker, type PlotPoint, type PlotSeries, type PlotUnit, frameStep, tablePoints } from "./lib/plot";
+  import { axisValues, channelValues, frameToPlotData, isStale, levelAxis, plotProvenance, stableLevelAxis, defaultLevelAxis, type PlotData, type PlotMarker, type PlotPoint, type PlotSeries, type PlotUnit, frameStep, tablePoints, levelsOfChannel } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
   import { cornerRows, plotLevel, plotX, readoutChannelIndex } from "./lib/readout";
   import { measureOfFrame, type LimitCorner, type LimitSetting, type MarkerSetting, type Readout } from "./lib/measure";
@@ -14,7 +14,7 @@
   import { measureOf } from "./lib/measure.svelte";
   import type { KeyAction } from "./lib/keys";
   import { applies, dataKind } from "./lib/data_kind";
-  import { levelsOfChannel, type Levels, type MenuItem } from "./lib/menu";
+  import { type Levels, type MenuItem } from "./lib/menu";
   import PlotMenu from "./PlotMenu.svelte";
   import TracePlot from "./TracePlot.svelte";
   import { plannedRun, resultFrame, resultRange, runArt, runPoints, runSpan, underWay } from "./lib/run";

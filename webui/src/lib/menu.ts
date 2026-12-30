@@ -1,8 +1,6 @@
-import { magnitudeDb } from "./plot";
 import { addMarker, deleteMarker, nextMarkerId, placeMarker, setReference } from "./markers";
 import type { MarkerSetting } from "./measure";
 import type { SchemaParameter } from "./panel";
-import type { DecodedChannel } from "./protocol";
 
 /** A disabled one carries the reason. */
 export interface MenuItem {
@@ -44,15 +42,6 @@ export interface MenuContext {
   write: (parameter: SchemaParameter, value: number) => void;
   resetZoom?: () => void;    // only while zoomed
   extra?: MenuItem[];        // a view's own entries, as a group of their own
-}
-
-/** A complex one's magnitude. */
-export function levelsOfChannel(channel: DecodedChannel): ArrayLike<number> {
-  if (channel.complex) {
-    return magnitudeDb(channel.values);
-  }
-  const factor = channel.unit === "W" ? 10 : channel.unit === "V" ? 20 : 0;
-  return factor === 0 ? channel.values : Float64Array.from(channel.values, (value) => factor * Math.log10(value));
 }
 
 /** On each side the level falls the excursion below it before it rises above it again or the trace ends. */

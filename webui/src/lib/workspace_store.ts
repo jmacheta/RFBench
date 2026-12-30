@@ -46,7 +46,7 @@ export function saveWorkspace(ws: Workspace, session: Write = browserStorage("se
 const names_key = "rfb:names";
 
 /** By address, the first seen first: a closed device keeps its name and colour. */
-export const seenNames: Record<string, string> = storedNames();
+const seenNames: Record<string, string> = storedNames();
 
 function storedNames(): Record<string, string> {
   try {
@@ -55,6 +55,10 @@ function storedNames(): Record<string, string> {
     return {}; // a damaged entry only loses the names
   }
 }
+
+/** Read where it is shown: the list does not tell when it changes. */
+export const nameOf = (address: string): string | undefined => seenNames[address];
+export const knownAddresses = (): string[] => Object.keys(seenNames);
 
 export function rememberNames(devices: OpenDevice[]): void {
   for (const device of devices) {

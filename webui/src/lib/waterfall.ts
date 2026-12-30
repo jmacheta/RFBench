@@ -1,10 +1,5 @@
 import { clockText, levelText, readoutText } from "./format";
 
-/** CSS pixels; shared with the trace view, so a waterfall tile above or below one lines up with its plot area. */
-export const plot_axis_size = 50;
-export const plot_label_size = 30;
-export const plot_padding_right = 24;
-
 const waterfall_rows = 300;
 
 export const palette_size = 256;

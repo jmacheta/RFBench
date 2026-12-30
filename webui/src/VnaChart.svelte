@@ -1,9 +1,10 @@
 <script lang="ts">
+  import { isLeftOut, pixelRatio } from "./lib/picture_mode";
   import type { TileExports } from "./tile_ops";
   import { onMount, getContext } from "svelte";
   import AxisControl from "./AxisControl.svelte";
   import { axisSetting, outside, withAxis, type Range } from "./lib/axis";
-  import { axisValues, cssColor, isLeftOut, isStale, pixelRatio, plot_font, plotProvenance, frameStep } from "./lib/plot";
+  import { axisValues, cssColor, isStale, plot_font, plotProvenance, frameStep, levelsOfChannel } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
   import { channelText, memoryTrace, type ViewPicture } from "./lib/picture";
   import PlotBadges from "./PlotBadges.svelte";
@@ -14,8 +15,7 @@
   import { placeMarker } from "./lib/markers";
   import { writableParameter } from "./lib/rendered";
   import { measureOf } from "./lib/measure.svelte";
-  import { levelsOfChannel } from "./lib/menu";
-  import { keyAction, key_help, type KeyContext } from "./lib/keys";
+    import { keyAction, key_help, type KeyContext } from "./lib/keys";
   import { spreadTags, tag_height } from "./lib/cursor_tags";
   import { numberText, pointSpacing, readoutText } from "./lib/format";
   import type { DecodedFrame } from "./lib/protocol";
@@ -161,6 +161,7 @@
         {
           caption: `${channel.toUpperCase()} ${smith ? "Smith chart" : "polar"}`,
           aspect: 1,
+          square: true,
           draw: (width, height) => {
             const el = document.createElement("canvas");
             draw(el, lines.filter((line) => !isLeftOut(line.name)), { width, height }, "", smith, -1, full);

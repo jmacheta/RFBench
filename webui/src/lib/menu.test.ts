@@ -1,5 +1,6 @@
+import { levelsOfChannel } from "./plot";
 import { describe, expect, it } from "vitest";
-import { deltaMarker, levelsOfChannel, nextPeakX, plotMenu, type Hit, type MenuContext } from "./menu";
+import { deltaMarker, nextPeakX, plotMenu, type Hit, type MenuContext } from "./menu";
 import type { MarkerSetting } from "./measure";
 
 const center = { id: "center" };
