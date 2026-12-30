@@ -493,4 +493,39 @@ TEST_F(Esr, APresetIsToldWithTheModeItLeadsTo) {
   EXPECT_EQ(std::get<std::string>(*find_value(sink.told, "mode")), "receiver");
 }
 
+TEST_F(Esr, TheReadingsGoOnWithADetectorSwitchedOnAtThePanel) {
+  open();
+  EXPECT_EQ(watch("level").channels.size(), 1U);
+  instrument->receiver["DET:REC"] = "AVER,QPE";
+  sink.frames.clear();
+  sink.done = [](TestSink const &seen) { return seen.last_of("level") != nullptr && seen.last_of("level")->channels.size() == 2; };
+  EXPECT_TRUE(device->acquire(sink).has_value());
+  ASSERT_NE(sink.last_of("level"), nullptr);
+  EXPECT_EQ(sink.last_of("level")->channels.size(), 2U);
+}
+
+TEST_F(Esr, ARangeAndAReferenceLevelWrittenAtOnceGiveThatLevel) {
+  open();
+  for(Values const &changes : {Values{{"display.range", 50.0}, {"ref_level", 0.0}}, Values{{"ref_level", 10.0}, {"display.range", 80.0}}}) {
+    auto const report = device->write(changes, sink);
+    ASSERT_TRUE(report.has_value());
+    for(auto const &result : report->results) {
+      EXPECT_EQ(result.outcome, Outcome::applied) << result.id;
+    }
+  }
+  EXPECT_EQ(instrument->receiver["DISP:TRAC:Y:BOTT"], "-70");
+}
+
+TEST_F(Esr, AReceiverSettingWrittenDuringAScanWithoutRangesStartsItAgain) {
+  instrument->measurement = 1h;
+  open();
+  ASSERT_TRUE(device->run("single_sweep", {}, sink).has_value());
+  sink.done = [](TestSink const &seen) { return seen.part > 0; };
+  EXPECT_TRUE(device->acquire(sink).has_value());
+  write("receiver.rbw", 120e3);
+  EXPECT_EQ(instrument->count_of("ABOR"), 1U);
+  instrument->measurement = 1ms;
+  EXPECT_EQ(watch("scan").provenance.empty(), false);
+}
+
 } // namespace

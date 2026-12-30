@@ -14,12 +14,12 @@ namespace {
 
 constexpr std::size_t max_peaks = 500;
 
-/** The mode decides what the others are, the unit what a level means, and an automatic goes off with a value written after it. */
+/** The mode decides what the others are, unit and range what a level means, and an automatic goes off with a value written after it. */
 int write_rank(Parameter const *parameter, Id const &id) {
   if(id == "mode") {
     return 0;
   }
-  if(id == "unit.power" || (parameter != nullptr && !parameter->auto_of.empty())) {
+  if(id == "unit.power" || id == "display.range" || (parameter != nullptr && !parameter->auto_of.empty())) {
     return 1;
   }
   return 2;
@@ -75,7 +75,8 @@ Result<WriteReport> EsrDevice::write(Values const &changes, Progress &progress) 
     auto reason = check_change(now, id, value);
     if(!reason.has_value()) {
       sent = true;
-      if(pending.has_value() && find_parameter(now, id)->shapes_data) {
+      // without ranges the scan follows the receiver
+      if(pending.has_value() && (find_parameter(now, id)->shapes_data || (receiving() && !ranges_in_use && id.starts_with("receiver.")))) {
         abort_measurement();
       }
       reason =
@@ -133,8 +134,8 @@ std::optional<std::string> EsrDevice::apply(Id const &id, Value const &value) {
   if(!sent.has_value()) {
     return sent.error().message;
   }
+  held.insert_or_assign(id, wanted); // later entries are computed from it
   if(!setting->tokens.empty() || setting->type == Type::boolean) {
-    held.insert_or_assign(id, value); // decides which others are in force for the rest of this write
     bool const brings_new = std::ranges::any_of(
         table, [&](Setting const &one) { return one.when.has_value() && one.when->id == id && !one.answers.has_value() && in_force(one); });
     if(auto const done = brings_new ? read_settings(true) : Result<void>{}; !done.has_value()) {

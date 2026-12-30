@@ -106,6 +106,7 @@ Result<void> EsrDevice::look_for_changes(Sink &sink) {
   last_look = std::chrono::steady_clock::now();
   News news = take_news();
   if(!news.values.empty()) {
+    readings_refused = false;
     sink.changed(std::move(news.values), sequence);
   }
   if(news.schema) {
@@ -298,6 +299,7 @@ Result<void> EsrDevice::read_level_frame(Sink &sink) {
   }
   if(!readings.has_value() || std::ssize(*readings) != active) {
     readings_refused = true; // until a setting changes
+    look_due = readings.has_value(); // another count: a detector may have been switched at the panel
     host.log(Level::warning,
              "esr: no readings of the receiver: " + (readings.has_value() ? std::format("{} levels", readings->size()) : readings.error().message));
     return {};
