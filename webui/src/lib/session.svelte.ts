@@ -13,15 +13,15 @@ import { displayName } from "./name";
 import { actionModel, type ActionModel, type Jobs, type JsonValue, type SchemaJson, type SchemaParameter } from "./panel";
 import type { ManualSession } from "./calibration";
 import type { DecodedFrame, ProtocolClient } from "./protocol";
+import { plan_prefix } from "./workspace_store";
 
-const plan_key = "rfbench.run.";
 const run_methods = { start: "run.start", continue: "run.continue", stop: "run.stop", clear: "run.clear" } as const;
 const monitor_methods = { start: "monitor.start", stop: "monitor.stop", clear: "monitor.clear", events: "monitor.events" } as const;
 
 /** A missing or broken entry gives none. */
-function keptPlan(device: string): RunPlan | null {
+function keptPlan(address: string): RunPlan | null {
   try {
-    const kept = JSON.parse(sessionStorage.getItem(plan_key + device) ?? "null") as RunPlan | null;
+    const kept = JSON.parse(sessionStorage.getItem(plan_prefix + address) ?? "null") as RunPlan | null;
     return kept !== null && Array.isArray(kept.profile?.steps) && Array.isArray(kept.off) ? kept : null;
   } catch {
     return null;
@@ -463,7 +463,6 @@ export class DeviceSession {
         this.recording = event;
       }
     });
-    this.runPlan = keptPlan(deviceId);
     client
       .request<{ profiles?: Profile[]; fields?: RunFields }>("run.profiles")
       .then((answer) => {
@@ -562,6 +561,10 @@ export class DeviceSession {
           return;
         }
         this.listed = entry;
+        const plan = keptPlan(entry.address) ?? this.runPlan;
+        if (plan !== null) {
+          this.setPlan(plan);
+        }
       })
       .catch(() => {
         // Best effort: without it the device is named by its schema or id.
@@ -741,11 +744,15 @@ export class DeviceSession {
 
   setPlan(plan: RunPlan | null): void {
     this.runPlan = plan;
+    const address = this.listed?.address;
+    if (address === undefined) {
+      return; // stored when the list names the device
+    }
     try {
       if (plan === null) {
-        sessionStorage.removeItem(plan_key + this.deviceId);
+        sessionStorage.removeItem(plan_prefix + address);
       } else {
-        sessionStorage.setItem(plan_key + this.deviceId, JSON.stringify(plan));
+        sessionStorage.setItem(plan_prefix + address, JSON.stringify(plan));
       }
     } catch {
       // without storage it goes with the page

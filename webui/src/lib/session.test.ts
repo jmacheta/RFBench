@@ -175,6 +175,22 @@ describe("SessionPool", () => {
     await session.write("center", 2);
     expect(session.lastWriteSequence).toBe(7);
   });
+  it("keeps a run plan by the device's address, not by an id a restarted server gives to another", async () => {
+    const kept = new Map<string, string>();
+    vi.stubGlobal("sessionStorage", { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => kept.set(key, value), removeItem: (key: string) => kept.delete(key) });
+    const at = async (address: string) => {
+      const { client } = fakeClient();
+      client.request = (() => Promise.resolve({ devices: [{ device: "tinysa_1", address }] })) as typeof client.request;
+      const session = new SessionPool(client).acquire("tinysa_1");
+      await new Promise((done) => setTimeout(done));
+      return session;
+    };
+    const plan = { profile: { steps: [] }, inputs: {}, off: [] } as never;
+    (await at("tinysa:a")).setPlan(plan);
+    expect((await at("tinysa:b")).runPlan).toBeNull();
+    expect((await at("tinysa:a")).runPlan).toEqual(plan);
+    vi.unstubAllGlobals();
+  });
   it("tells a refused write of a closed field in the status strip", () => {
     const { client } = fakeClient();
     const session = new SessionPool(client).acquire("d1");

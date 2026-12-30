@@ -6,6 +6,7 @@ import { deviceColor } from "./rail";
 
 export const workspace_key = "rfb:workspace";
 export const measure_prefix = "rfb:measure:";
+export const plan_prefix = "rfb:plan:";
 const run_key = "rfb:run";
 
 export function startRun(run: string, storage: Storage = window.sessionStorage): void {
@@ -13,7 +14,7 @@ export function startRun(run: string, storage: Storage = window.sessionStorage):
     return;
   }
   for (const key of Object.keys(storage)) {
-    if (key === workspace_key || key.startsWith(measure_prefix)) {
+    if (key === workspace_key || key.startsWith(measure_prefix) || key.startsWith(plan_prefix)) {
       storage.removeItem(key);
     }
   }
