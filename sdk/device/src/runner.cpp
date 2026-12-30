@@ -39,11 +39,6 @@ template <class T, class F> Result<T> guard_call(Id id, F &&call) {
   }
 }
 
-std::size_t points_of(Axis const &axis) {
-  auto const *const grid = std::get_if<Grid>(&axis.points);
-  return grid != nullptr ? grid->count : std::get<std::vector<double>>(axis.points).size();
-}
-
 // What a frame breaks of the device model, or "".
 std::string breach_of(Frame const &frame, Schema const &schema) {
   auto const stream = std::ranges::find(schema.streams, frame.stream, &Stream::id);
@@ -53,7 +48,7 @@ std::string breach_of(Frame const &frame, Schema const &schema) {
   if(!std::ranges::equal(frame.channels, stream->channels, {}, &Channel::id)) {
     return "a frame of " + frame.stream + " without exactly the channels of its stream";
   }
-  std::size_t const points = points_of(frame.x) * (frame.y.has_value() ? points_of(*frame.y) : 1);
+  std::size_t const points = frame_points(frame);
   for(auto const &channel : frame.channels) {
     if(std::visit([](auto const &data) { return data.size(); }, channel.data) != points) {
       return "channel " + channel.id + " has another number of values than the axes of " + frame.stream;

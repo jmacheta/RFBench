@@ -1,4 +1,5 @@
 // Encoding a decoded frame again must give a message that decodes to the same encoding.
+#include "rfbench/device/helpers.hpp"
 #include "rfbench/device/json.hpp"
 
 #include <complex>
@@ -12,20 +13,11 @@
 
 namespace {
 
-using rfbench::device::Axis;
 using rfbench::device::Frame;
-using rfbench::device::Grid;
-
-std::uint64_t axis_size(Axis const &axis) {
-  if(std::holds_alternative<Grid>(axis.points)) {
-    return std::get<Grid>(axis.points).count;
-  }
-  return std::get<std::vector<double>>(axis.points).size();
-}
 
 // x.count (× y.count) values per channel.
 void check_channel_sizes(Frame const &frame) {
-  auto const values = axis_size(frame.x) * (frame.y.has_value() ? axis_size(*frame.y) : 1U);
+  auto const values = rfbench::device::frame_points(frame);
   for(auto const &channel : frame.channels) {
     auto const size = std::holds_alternative<std::vector<float>>(channel.data) ? std::get<std::vector<float>>(channel.data).size()
                                                                                : std::get<std::vector<std::complex<float>>>(channel.data).size();

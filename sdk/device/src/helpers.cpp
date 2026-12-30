@@ -78,6 +78,13 @@ Value const *find_value(Values const &values, std::string_view id) {
   return found == values.end() ? nullptr : &found->second;
 }
 
+std::size_t axis_points(Axis const &axis) {
+  auto const *const grid = std::get_if<Grid>(&axis.points);
+  return grid != nullptr ? grid->count : std::get<std::vector<double>>(axis.points).size();
+}
+
+std::size_t frame_points(Frame const &frame) { return axis_points(frame.x) * (frame.y.has_value() ? axis_points(*frame.y) : 1); }
+
 std::optional<double> as_number(Value const &value) {
   if(auto const *number = std::get_if<double>(&value); number != nullptr) {
     return *number;

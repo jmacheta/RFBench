@@ -819,6 +819,21 @@ struct FrameTime {
 
 class CodecTime : public ::testing::TestWithParam<FrameTime> {};
 
+TEST(CodecFrame, ARunningSweepIsCutAtThePointsOfBothAxes) {
+  Frame frame;
+  frame.stream = "waterfall";
+  frame.x = Axis{.points = Grid{.start = 1, .stop = 2, .count = 2}, .unit = "Hz"};
+  frame.y = Axis{.points = Grid{.start = 0, .stop = 1, .count = 2}, .unit = "s"};
+  frame.channels = {Channel{.id = "a", .unit = "dBm", .data = std::vector<float>(4)}};
+  frame.complete = false;
+  for(auto const &[swept, kept] : {std::pair{3U, 3U}, std::pair{10U, 4U}}) {
+    frame.swept = swept;
+    auto const decoded = decode_frame(encode_frame(frame, "d1"));
+    ASSERT_TRUE(decoded.has_value());
+    EXPECT_EQ(decoded->second.swept, kept);
+  }
+}
+
 } // namespace
 
 TEST_P(CodecTime, AFrameTimeIsWrittenAndReadAsItsUtcInstant) {
