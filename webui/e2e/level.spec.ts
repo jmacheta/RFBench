@@ -124,6 +124,12 @@ test("a generator set by hand is asked for, and a run can be cancelled from the 
   const asked = box.getByRole("alert").filter({ hasText: "Set the generator to" });
   await expect(asked).toContainText("100 MHz");
   await expect(asked).toContainText("output off");
+  // A level that cannot be read is not replaced by the asked one.
+  await asked.getByRole("textbox").fill("-28 dBn");
+  await asked.getByRole("button", { name: "Continue" }).press("Enter");
+  await expect(box.getByRole("alert").filter({ hasText: "Level: unknown unit" })).toBeVisible();
+  await expect(asked).toContainText("output off");
+  await asked.getByRole("textbox").fill("");
   await asked.getByRole("button", { name: "Continue" }).press("Enter");
   await expect(asked).toContainText("output on");
   await box.getByRole("button", { name: "Cancel" }).press("Enter");

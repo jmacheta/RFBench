@@ -204,14 +204,21 @@
     if (run == null || prompt == null) {
       return;
     }
-    const set = number(setLevel, "dBm");
-    run.prompt = null;
+    const set = setLevel.trim() === "" ? null : parseQuantity(setLevel, "dBm");
+    if (set !== null && !set.ok) {
+      error = `Level: ${set.reason}`;
+      return;
+    }
     void attempt(async () => {
       await session.client.request("calibration.level.continue", {
         device: session.deviceId,
         operation: prompt.operation,
-        ...(set === null || set === prompt.level_dbm ? {} : { level_dbm: set }),
+        ...(set === null || set.value === prompt.level_dbm ? {} : { level_dbm: set.value }),
       });
+      // Only now: a refusal leaves the prompt to answer again.
+      if (run.prompt === prompt) {
+        run.prompt = null;
+      }
       setLevel = "";
     });
   }
