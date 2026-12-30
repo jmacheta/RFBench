@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "rfbench/measure/run.hpp"
+#include "rfbench/transport/contract.hpp"
 
 namespace rfbench::measure {
 namespace {
@@ -85,6 +86,7 @@ bool SweepTimes::reaches(double span, double rbw) const {
 }
 
 std::vector<std::uint32_t> to_remeasure(RunResult const &run, std::size_t step) {
+  RFBENCH_ASSERT(step < run.steps.size());
   std::vector<std::uint32_t> out;
   for(RunEmission const &one : run.emissions) {
     if(!one.final && one.prescan_margin < run.profile.steps[step].within) {
@@ -95,6 +97,7 @@ std::vector<std::uint32_t> to_remeasure(RunResult const &run, std::size_t step) 
 }
 
 std::optional<double> step_seconds(RunResult const &run, std::size_t step, SweepTimes const &times) {
+  RFBENCH_ASSERT(step < run.steps.size());
   ProfileStep const &about = run.profile.steps[step];
   // A single sweep was timed with the move before it.
   double const move = about.conditions.sweeps > 1 ? times.change_seconds() : 0;
@@ -113,7 +116,7 @@ std::optional<double> step_seconds(RunResult const &run, std::size_t step, Sweep
   }
   for(RunWindow const &window : run.steps[step].windows) {
     auto const parts = static_cast<double>(window.parts);
-    auto const each = one_sweep(times, about, (window.span.to - window.span.from) / parts, window.rbw);
+    auto const each = one_sweep(times, about, window.span.width() / parts, window.rbw);
     if(!each) {
       return std::nullopt;
     }

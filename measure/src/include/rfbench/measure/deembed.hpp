@@ -12,6 +12,7 @@
 
 #include "rfbench/device/device.hpp"
 #include "rfbench/measure/transducers.hpp"
+#include "rfbench/transport/contract.hpp"
 
 // The port extension, the fixtures and their Touchstone files, and the reference impedance.
 
@@ -125,7 +126,7 @@ struct AutoExtension {
  *
  * @return the fit, or why there is none
  */
-[[nodiscard]] std::expected<AutoExtension, std::string> auto_extension(device::Frame const &frame, unsigned port);
+[[nodiscard]] std::expected<AutoExtension, std::string> auto_extension(device::Frame const &frame, unsigned port) RFBENCH_PRE(port == 1 || port == 2);
 
 /**
  * Parses a Touchstone 1.1 two-port file of S-parameters with a 50 ohm reference; noise data after the network data
@@ -145,7 +146,8 @@ struct AutoExtension {
  *
  * @return the points, or why the file is refused, with the line number
  */
-[[nodiscard]] std::expected<std::vector<FixturePoint>, std::string> parse_touchstone(std::string_view text, unsigned ports);
+[[nodiscard]] std::expected<std::vector<FixturePoint>, std::string> parse_touchstone(std::string_view text, unsigned ports)
+    RFBENCH_PRE(ports == 1 || ports == 2);
 
 } // namespace rfbench::measure
 

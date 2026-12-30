@@ -255,24 +255,8 @@ std::array<Complex, 3> reciprocal(OnePort const &first, OnePort const &second, T
   Complex const a22 = 1.0 + (second.source_match * b22);
   Complex const both = thru.raw_s21[index] * thru.raw_s12[index] / (first.tracking * second.tracking);
   Complex const determinant = (a11 * a22) - (first.source_match * second.source_match * both);
-  return {((b11 * a22) - (both * second.source_match)) / determinant,
-          both * (a22 - (b22 * second.source_match)) * (a11 - (b11 * first.source_match)) / (determinant * determinant),
+  return {((b11 * a22) - (both * second.source_match)) / determinant, both / (determinant * determinant),
           ((b22 * a11) - (both * first.source_match)) / determinant};
-}
-
-// The phase a straight line through the points has at 0 Hz.
-double phase_at_zero(std::vector<double> const &frequencies, std::vector<double> const &phases)
-    RFBENCH_PRE(!frequencies.empty() && frequencies.size() == phases.size()) {
-  auto const count = static_cast<double>(frequencies.size());
-  double const middle = std::ranges::fold_left(frequencies, 0.0, std::plus{}) / count;
-  double const mean = std::ranges::fold_left(phases, 0.0, std::plus{}) / count;
-  double slope = 0;
-  double spread = 0;
-  for(auto const &[frequency, phase] : std::views::zip(frequencies, phases)) {
-    slope += (frequency - middle) * (phase - mean);
-    spread += (frequency - middle) * (frequency - middle);
-  }
-  return spread > 0 ? mean - (slope / spread * middle) : mean;
 }
 
 // A root's sign is lost where it turns by 90° between two points.
@@ -313,7 +297,7 @@ std::expected<Coefficient, std::string> found_through(ThroughStandard const &thr
   if(phases.empty()) {
     return std::unexpected("no sweep point lies inside the frequency range of the standards");
   }
-  if(std::cos(phase_at_zero(out.frequencies_hz, phases)) < 0) {
+  if(std::cos(fit_line(out.frequencies_hz, phases).offset) < 0) {
     for(std::size_t entry = 0; entry < out.values.size(); entry += 4) {
       out.values[entry + 1] *= -1.0;
       out.values[entry + 2] *= -1.0;
@@ -346,17 +330,6 @@ std::optional<Parameters> parameters_of(device::Frame &frame, std::vector<unsign
     }
   }
   return out;
-}
-
-bool same_axis(device::Axis const &left, device::Axis const &right) {
-  if(left.unit != right.unit || left.points.index() != right.points.index()) {
-    return false;
-  }
-  if(auto const *grid = std::get_if<device::Grid>(&left.points); grid != nullptr) {
-    auto const &other = std::get<device::Grid>(right.points);
-    return grid->start == other.start && grid->stop == other.stop && grid->count == other.count;
-  }
-  return std::get<std::vector<double>>(left.points) == std::get<std::vector<double>>(right.points);
 }
 
 } // namespace
@@ -494,7 +467,7 @@ Corrected Calibration::apply(device::Frame &frame, std::optional<double> fixed_h
 
   std::size_t const width = stride();
   std::optional<double> const at_hz = by_frequency ? std::nullopt : fixed_hz;
-  if(cached_valid.size() != points || cached_fixed_hz != at_hz || !same_axis(cached_axis, frame.x)) {
+  if(cached_valid.size() != points || cached_fixed_hz != at_hz || cached_axis != frame.x) {
     std::vector<double> const coords = by_frequency ? x_values(frame.x, points) : std::vector<double>(points, fixed_hz.value_or(0.0));
     cached_terms.assign(points * width, {});
     cached_valid.assign(points, 0);

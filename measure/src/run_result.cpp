@@ -5,6 +5,7 @@
 #include <limits>
 
 #include "rfbench/measure/run.hpp"
+#include "rfbench/transport/contract.hpp"
 
 namespace rfbench::measure {
 namespace {
@@ -118,11 +119,13 @@ double RunResult::within() const {
 }
 
 std::optional<double> RunResult::asked_rbw(std::size_t step) const {
+  RFBENCH_ASSERT(step < profile.steps.size());
   auto const &rbw = profile.steps[step].conditions.rbw;
   return rbw ? std::optional{edge_hz(*rbw, inputs)} : std::nullopt;
 }
 
 bool RunResult::takes_single_rbw(std::size_t step) const {
+  RFBENCH_ASSERT(step < steps.size() && steps.size() == profile.steps.size());
   auto const &about = profile.steps[step];
   auto const asked = asked_rbw(step);
   if(about.action != StepAction::sweep || about.conditions.detector != "rms" || !asked || !(*asked > single_rbw)) {
@@ -136,11 +139,13 @@ bool RunResult::takes_single_rbw(std::size_t step) const {
 }
 
 bool RunResult::judges(std::size_t step) const {
+  RFBENCH_ASSERT(step < profile.steps.size());
   auto const &one = profile.steps[step];
   return one.action == StepAction::sweep || (one.action == StepAction::obw && (!one.inside.empty() || one.min_width));
 }
 
 StepVerdict RunResult::step_verdict(std::size_t step) const {
+  RFBENCH_ASSERT(step < steps.size() && steps.size() == profile.steps.size());
   StepVerdict out;
   auto const action = profile.steps[step].action;
   if(!judges(step) && action != StepAction::remeasure) {
@@ -239,6 +244,7 @@ std::optional<std::size_t> RunResult::limit_without_reference() const {
 }
 
 void take_smallest(std::vector<std::optional<double>> &into, std::vector<std::optional<double>> const &more) {
+  RFBENCH_ASSERT(into.empty() || into.size() == more.size());
   into.resize(more.size());
   for(std::size_t place = 0; place < more.size(); ++place) {
     if(auto const &one = more[place]) {
@@ -253,18 +259,19 @@ bool noise_near_limit(Judged const &judged) {
 }
 
 std::optional<bool> fits_inside(ProfileStep const &step, Interval occupied, RunInputs const &inputs) {
-  if(step.min_width && occupied.to - occupied.from < edge_hz(*step.min_width, inputs)) {
+  if(step.min_width && occupied.width() < edge_hz(*step.min_width, inputs)) {
     return false;
   }
+  // parse_inputs guarantees what `inside` names.
   if(step.inside == "width") {
-    return occupied.to - occupied.from <= inputs.width.value_or(0);
+    return occupied.width() <= inputs.width.value();
   }
   if(step.inside == "channel") {
-    double const half = inputs.width.value_or(0) / 2;
-    return occupied.from >= inputs.carrier.value_or(0) - half && occupied.to <= inputs.carrier.value_or(0) + half;
+    double const half = inputs.width.value() / 2;
+    return occupied.from >= inputs.carrier.value() - half && occupied.to <= inputs.carrier.value() + half;
   }
   if(step.inside == "band") {
-    return occupied.from >= inputs.band_start.value_or(0) && occupied.to <= inputs.band_stop.value_or(0);
+    return occupied.from >= inputs.band_start.value() && occupied.to <= inputs.band_stop.value();
   }
   return step.min_width ? std::optional{true} : std::nullopt;
 }

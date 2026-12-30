@@ -39,13 +39,13 @@ public:
     double const slack = limit.limit.bandwidth ? 1 : bandwidth_slack;
     if(per > 0 && rbw > per * bandwidth_slack) {
       mean.emplace(trace, Bandwidths{.integration = around_rbws * rbw, .noise = around_rbws * rbw});
-    } else if(per > rules.noise_bandwidth * slack) {
+    } else if(rules.noise_bandwidth > 0 && per > rules.noise_bandwidth * slack) {
       power.emplace(trace, Bandwidths{.integration = per, .noise = rules.noise_bandwidth});
     }
     // A window as wide as the limit's own bandwidth stays inside the limit: one value.
     low = limit.limit.start + (per / 2);
     high = limit.limit.stop - (per / 2);
-    whole = {.low = limit.limit.start, .high = limit.limit.stop};
+    whole = {.from = limit.limit.start, .to = limit.limit.stop};
   }
 
   [[nodiscard]] bool wide() const { return mean.has_value(); }
@@ -66,7 +66,7 @@ public:
       return power->between(whole);
     }
     double const centre = std::clamp(trace.x[point], low, high);
-    return power->between({.low = centre - (per / 2), .high = centre + (per / 2)});
+    return power->between({.from = centre - (per / 2), .to = centre + (per / 2)});
   }
 
 private:
@@ -75,7 +75,7 @@ private:
   double rbw;
   double low = 0;
   double high = 0;
-  Extent whole;
+  Interval whole;
   std::optional<Integrated> power;
   std::optional<Integrated> mean;
 };
@@ -135,7 +135,7 @@ void Hold::add(std::vector<double> const &levels, std::string_view trace_mode) {
 }
 
 Judged judge_trace(Trace const &trace, JudgeRules const &rules) {
-  RFBENCH_ASSERT(trace.x.size() == trace.level.size());
+  RFBENCH_ASSERT(trace.x.size() == trace.level.size()); // not a precondition: GCC 16 fails on one here
   std::size_t const count = trace.x.size();
   Judged out{.x = trace.x,
              .level = trace.level,
@@ -283,11 +283,14 @@ double peak_near(Trace const &trace, double at_x, double half) {
 }
 
 std::optional<double> window_power(Trace const &trace, Interval window, double noise_bandwidth) {
+  if(!(noise_bandwidth > 0)) {
+    return std::nullopt;
+  }
   if(trace.x.size() < 2) {
     return std::nullopt;
   }
   Prepared const prepared = prepare_trace(trace);
-  double const power = Integrated{prepared, {.integration = 0, .noise = noise_bandwidth}}.between({.low = window.from, .high = window.to});
+  double const power = Integrated{prepared, {.integration = 0, .noise = noise_bandwidth}}.between(window);
   return std::isfinite(power) ? std::optional{power} : std::nullopt;
 }
 

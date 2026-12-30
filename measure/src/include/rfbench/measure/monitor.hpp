@@ -124,12 +124,15 @@ private:
   std::uint64_t next_id = 0;
   std::uint64_t dropped_count = 0;
   // Of the last sweep: its axis, to tell a change of settings and a gap.
-  std::optional<MonitorTime> last_time;
-  double last_interval = 0; // s
-  double first_x = 0;
-  double last_x = 0;
-  std::size_t points = 0;
-  std::string unit;
+  struct LastSweep {
+    MonitorTime time{};
+    double interval = 0; // s, from the sweep before; a gap is no interval
+    double first_x = 0;
+    double last_x = 0;
+    std::size_t points = 0;
+    std::string unit;
+  };
+  std::optional<LastSweep> last;
 };
 
 } // namespace rfbench::measure

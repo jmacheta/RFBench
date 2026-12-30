@@ -18,27 +18,28 @@
 namespace rfbench::measure {
 namespace {
 
-constexpr std::array<std::pair<std::string_view, SFormat>, 8> format_names{{
-    {"logmag", SFormat::logmag},
-    {"phase", SFormat::phase},
-    {"delay", SFormat::delay},
-    {"swr", SFormat::swr},
-    {"mag", SFormat::mag},
-    {"re", SFormat::re},
-    {"im", SFormat::im},
-    {"unwrap", SFormat::unwrap},
-}};
+struct FormatText {
+  std::string_view name;
+  std::string_view unit;
+};
 
-constexpr std::array<std::pair<SFormat, std::string_view>, 8> format_units{{
-    {SFormat::logmag, "dB"},
-    {SFormat::phase, "°"},
-    {SFormat::delay, "s"},
-    {SFormat::swr, ""},
-    {SFormat::mag, ""},
-    {SFormat::re, ""},
-    {SFormat::im, ""},
-    {SFormat::unwrap, "°"},
+// In the order of SFormat.
+constexpr std::array<FormatText, 8> format_texts{{
+    {.name = "logmag", .unit = "dB"},
+    {.name = "phase", .unit = "°"},
+    {.name = "delay", .unit = "s"},
+    {.name = "swr", .unit = ""},
+    {.name = "mag", .unit = ""},
+    {.name = "re", .unit = ""},
+    {.name = "im", .unit = ""},
+    {.name = "unwrap", .unit = "°"},
 }};
+static_assert(static_cast<std::size_t>(SFormat::unwrap) + 1 == format_texts.size());
+
+FormatText const &text_of(SFormat format) {
+  RFBENCH_ASSERT(static_cast<std::size_t>(format) < format_texts.size());
+  return format_texts[static_cast<std::size_t>(format)];
+}
 
 constexpr double infinity = std::numeric_limits<double>::infinity();
 
@@ -49,21 +50,13 @@ constexpr double radians_to_degrees = 180.0 / std::numbers::pi;
 
 std::optional<SFormat> s_format(std::string_view name) {
   // NOLINTNEXTLINE(readability-qualified-auto): an iterator, a class with MSVC
-  auto const found = std::ranges::find(format_names, name, &std::pair<std::string_view, SFormat>::first);
-  return found == format_names.end() ? std::nullopt : std::optional<SFormat>{found->second};
+  auto const found = std::ranges::find(format_texts, name, &FormatText::name);
+  return found == format_texts.end() ? std::nullopt : std::optional{static_cast<SFormat>(found - format_texts.begin())};
 }
 
-std::string_view s_format_name(SFormat format) {
-  // NOLINTNEXTLINE(readability-qualified-auto): an iterator, a class with MSVC
-  auto const found = std::ranges::find(format_names, format, &std::pair<std::string_view, SFormat>::second);
-  return found == format_names.end() ? std::string_view{"logmag"} : found->first;
-}
+std::string_view s_format_name(SFormat format) { return text_of(format).name; }
 
-std::string_view s_format_unit(SFormat format) {
-  // NOLINTNEXTLINE(readability-qualified-auto): an iterator, a class with MSVC
-  auto const found = std::ranges::find(format_units, format, &std::pair<SFormat, std::string_view>::first);
-  return found == format_units.end() ? std::string_view{""} : found->second;
-}
+std::string_view s_format_unit(SFormat format) { return text_of(format).unit; }
 
 std::vector<double> unwrapped_phase(device::Channel const &channel) {
   auto const *const values = std::get_if<std::vector<std::complex<float>>>(&channel.data);

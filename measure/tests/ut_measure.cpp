@@ -1846,6 +1846,13 @@ TEST(Measure, AFlatNoiseFloorGivesTheChannelPowerAndItsDensity) {
   EXPECT_EQ(result->measurement->warnings, std::vector<std::string>{"no ENBW ratio, using 1"});
 }
 
+TEST(Measure, AWindowMoreThanHalfAPointPastTheSpanIsPartlyOutside) {
+  Processor processor{measured_settings(spec_of("channel_power", R"({"start":0,"stop":9.7})"))};
+  auto const result = processor.process(measured(std::vector<float>(10, -100.0F), 0, 9), schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  EXPECT_TRUE(std::ranges::contains(result->measurement->warnings, std::string{"the window is partly outside the span"}));
+}
+
 TEST(Measure, AnAclrReadsTheMainChannelAndBothAdjacentSides) {
   // 2 Hz bands on 1 Hz points (half, whole, half): every ratio is 10·log10(2·10⁻⁴ / 2·10⁻²) = −20 dBc.
   std::vector<float> levels(21, -100.0F);
@@ -3091,6 +3098,28 @@ TEST(Measure, ARelativeLineFollowsTheReferenceLevel) {
   EXPECT_TRUE(skipped->limits->passed);
 }
 
+TEST(Measure, AStepOfARelativeLineIsFoundThroughTheRoundingOfItsShift) {
+  device::Schema tags;
+  device::Parameter ref;
+  ref.id = "ref_level";
+  ref.type = device::Type::real;
+  ref.tag = "spectrum.ref_level";
+  tags.parameters = {ref};
+  for(int tenths = 1; tenths < 100; ++tenths) {
+    double const level = -tenths / 10.0;
+    auto line = limit_line("L1", {{0, -0.1}, {1, -0.1}, {1, -20.3}, {2, -20.3}});
+    line.relative = true;
+    line.unit = "dB";
+    line.reference = "ref_level";
+    Processor processor{with_limits({line})};
+    auto const result = processor.process(frame({-90, -15, -90}, "dBm", 1, 0, 2, {{"ref_level", device::Value{level}}}), tags, 1);
+    ASSERT_TRUE(result.has_value() && result->limits.has_value());
+    auto const &pieces = result->limits->lines[0].segments;
+    EXPECT_GT(pieces[0].margin.value_or(-1), 0) << level;
+    EXPECT_LT(pieces[2].margin.value_or(1), 20) << level;
+  }
+}
+
 TEST(Measure, ARelativeLineIgnoresItsFormat) {
   // A relative line compares in log mag dB whatever its format field says.
   device::Schema tags;
@@ -3354,6 +3383,18 @@ TEST(Measure, AFormatOfAGammaIsTheTextbookValue) {
   EXPECT_NEAR(reactance.y_mag, 0.02, 1e-12);
   // The delay travels through untouched.
   EXPECT_DOUBLE_EQ(rfbench::measure::point_formats({0, 0}, 50, 1.2e-9).delay, 1.2e-9);
+}
+
+TEST(Measure, AReferenceImpedanceOfZeroInAFrameCountsAsNone) {
+  auto input = *complex_frame({{0, 0.5F}, {0, 0.5F}});
+  input.provenance.emplace_back("reference_ohm", rfbench::device::Value{0.0});
+  auto spec = marker("m1", MarkerKind::x);
+  spec.x = 1;
+  std::vector<MarkerSpec> const specs{spec};
+  auto const readouts = rfbench::measure::evaluate_markers(input, {}, specs, places_of(specs, input, TraceMode::clear_write), 0);
+  ASSERT_EQ(readouts.size(), 1U);
+  ASSERT_TRUE(readouts[0].formats.has_value());
+  EXPECT_NEAR(readouts[0].formats->z_r, 30.0, 1e-3);
 }
 
 TEST(Measure, AComplexReadoutCarriesTheFormatsOfItsPoint) {
@@ -5550,6 +5591,14 @@ std::shared_ptr<Frame const> mask_trace(std::vector<std::pair<std::size_t, float
 
 } // namespace
 
+TEST(Measure, AnRbwOfZeroIsNoRbwAndAnEnbwRatioOfZeroIsNone) {
+  auto const none = measurement_of(frame({-10, -20}, "dBm", 1, 0, 1, {{"rbw", 0.0}}), spec_of("channel_power", R"({"start":0,"stop":1})"));
+  EXPECT_EQ(none.warnings, std::vector<std::string>{"no RBW in the provenance"});
+  auto const ratio =
+      measurement_of(frame({-10, -20}, "dBm", 1, 0, 1, {{"rbw", 1.0}, {"enbw_ratio", 0.0}}), spec_of("channel_power", R"({"start":0,"stop":1})"));
+  EXPECT_EQ(ratio.warnings, std::vector<std::string>{"no ENBW ratio, using 1"});
+}
+
 TEST(Measure, PhaseNoiseReadsAKnownSlopeAndItsJitter) {
   auto const result = measurement_of(noisy_carrier(), spec_of("phase_noise", R"({"int_start":10000,"int_stop":100000})"));
   EXPECT_NEAR(row(result, "carrier").x.value_or(0), 1e9, 1e-3);
@@ -5563,7 +5612,7 @@ TEST(Measure, PhaseNoiseReadsAKnownSlopeAndItsJitter) {
   EXPECT_EQ(result.warnings, std::vector<std::string>{"no ENBW ratio, using 1"}); // 1 kHz points, 1 kHz RBW
   auto const coarse =
       measurement_of(frame({-90, -90, 0, -90, -90}, "dBm", 1, 0, 8000, {{"rbw", 1000.0}, {"detector", "rms"}}), spec_of("phase_noise"));
-  EXPECT_EQ(coarse.warnings.front(), "point spacing above RBW: the carrier may read low");
+  EXPECT_TRUE(std::ranges::contains(coarse.warnings, std::string{"point spacing above RBW: the carrier may read low"}));
   // 2 * (mean of 1/f^2 over the points 10...100 kHz) * 90 kHz = 1.883e-4 rad^2.
   EXPECT_NEAR(row(result, "jitter_deg").value.value_or(0), 0.7863, 0.001);
   EXPECT_NEAR(row(result, "jitter_s").value.value_or(0), 2.184e-12, 0.005e-12);
@@ -5715,7 +5764,7 @@ TEST(Measure, ASpuriousSearchListsThePeaksByMargin) {
   spec.fields["ranges"] = nlohmann::json::parse(R"([{"start":60,"stop":200,"level":-40}])");
   auto const partly = measurement_of(input, spec);
   EXPECT_FALSE(partly.passed.has_value());
-  EXPECT_EQ(partly.warnings, std::vector<std::string>{"range 1 is partly outside span"});
+  EXPECT_EQ(partly.warnings, (std::vector<std::string>{"no ENBW ratio, using 1", "range 1 is partly outside span"}));
 }
 
 TEST(Measure, ASpuriousRangeWithAGapDoesNotPass) {
@@ -5732,7 +5781,8 @@ TEST(Measure, ASpuriousRangeWithAGapDoesNotPass) {
   auto const holed = measurement_of(input, spec_of("spurious", R"({"ranges":[{"start":0,"stop":40,"level":-50}]})"));
   EXPECT_FALSE(holed.passed.has_value());
   EXPECT_EQ(row(holed, "range1").reason, "has points without a value");
-  EXPECT_EQ(holed.warnings, (std::vector<std::string>{"points without a value are skipped", "range 1 has points without a value"}));
+  EXPECT_EQ(holed.warnings,
+            (std::vector<std::string>{"points without a value are skipped", "no ENBW ratio, using 1", "range 1 has points without a value"}));
 }
 
 TEST(Measure, AToiDoesNotTakeARippleOnAToneForTheOtherTone) {

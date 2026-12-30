@@ -50,8 +50,7 @@ struct Field {
   std::string_view when_field = {};                   // shown only while that field holds `when_value`
   std::string_view when_value = {};
   std::string_view role = {}; // "window_start", "window_stop" or "carrier"
-  Option const *options = nullptr;
-  std::size_t option_count = 0;
+  std::span<Option const> options = {};
   Field const *columns = nullptr; // a table's
   std::size_t column_count = 0;
   std::size_t min_rows = 0;
@@ -109,9 +108,13 @@ struct Row {
   double hold = 1;      // the margin that ends a failure
 };
 
+/** A part of the x axis, both ends included. */
 struct Interval {
   double from = 0;
   double to = 0;
+
+  [[nodiscard]] bool contains(double x) const { return x >= from && x <= to; }
+  [[nodiscard]] double width() const { return to - from; }
 };
 
 inline constexpr double line_close_db = 6; // less margin than that is close
@@ -180,8 +183,7 @@ struct Method {
   std::string_view group;    // "measure" or "standards"
   std::string_view data;     // "spectrum", "zero_span", "sparam" or "sparam_power"
   bool average = false;      // it wants an averaged trace
-  Field const *fields = nullptr;
-  std::size_t field_count = 0;
+  std::span<Field const> fields = {};
   // What it needs of the frame.
   bool channels = false;    // reads the frame's S-parameters itself; else the first channel as power with the RBW
   bool power_50ohm = false; // a power in 50 ohm
@@ -191,8 +193,6 @@ struct Method {
   std::vector<Row> (*rows)(MeasurementSpec const &spec) = nullptr;
   std::optional<std::string> (*check)(MeasurementSpec const &spec) = nullptr; // rules across fields
   void (*run)(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInput const &input) = nullptr;
-
-  [[nodiscard]] std::span<Field const> described() const { return {fields, field_count}; }
 };
 
 /** Every measurement, in the order a UI lists them. */

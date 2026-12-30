@@ -50,8 +50,10 @@ std::pair<std::string, std::string> input_of(device::Frame const &frame, device:
 
 std::string hz_text(double at_hz) { return std::format("{:.4g} MHz", at_hz / 1e6); }
 
-LevelCurve const *curve_of(device::Frame const &frame, device::Schema const &schema, std::string_view channel, LevelCalibration const &calibration) {
-  auto const [receiver, prefix] = input_of(frame, schema, channel);
+/** `input` is input_of the channel. */
+LevelCurve const *curve_of(device::Frame const &frame, device::Schema const &schema, std::pair<std::string, std::string> const &input,
+                           LevelCalibration const &calibration) {
+  auto const &[receiver, prefix] = input;
   auto const port = std::ranges::find_if(
       schema.parameters, [&](device::Parameter const &one) { return one.tag == "iq.antenna" && device::receiver_prefix(one.id) == prefix; });
   std::string const antenna = port == schema.parameters.end() ? std::string{} : text_of(frame, port->id);
@@ -60,13 +62,82 @@ LevelCurve const *curve_of(device::Frame const &frame, device::Schema const &sch
   return curve == calibration.curves.end() ? nullptr : &*curve;
 }
 
+using Table = std::vector<std::pair<double, double>>;
+
+// A curve at the set gains, made once per channel and frame.
+struct CurveAt {
+  struct Step {
+    std::string element;
+    std::optional<double> value; // the set gain; nullopt: none
+    Table over_f;                // Hz -> dB off the reference
+  };
+  Table points;            // Hz -> K, without the doubtful points
+  std::vector<Step> steps; // the elements off their reference or without a value
+};
+
+CurveAt curve_at(LevelCurve const &curve, std::map<std::string, double> const &gains) {
+  CurveAt out;
+  out.points.reserve(curve.points.size());
+  for(auto const &point : curve.points) {
+    if(point.flags.empty()) { // a doubtful point is kept to be shown, never used
+      out.points.emplace_back(point.hz, point.k_db);
+    }
+  }
+  for(auto const &[element, reference] : curve.reference) {
+    auto const value = gains.find(element);
+    if(value == gains.end()) {
+      out.steps.push_back({.element = element, .value = std::nullopt, .over_f = {}});
+      continue;
+    }
+    if(std::abs(value->second - reference) <= gain_tolerance_db) {
+      continue;
+    }
+    CurveAt::Step step{.element = element, .value = value->second, .over_f = {}};
+    for(auto const &table : curve.gains) {
+      if(table.element != element) {
+        continue;
+      }
+      // a table without this value (too weak there) bounds the range only at its ends
+      if(auto const delta = interpolate(table.steps, value->second, false); delta.has_value()) {
+        step.over_f.emplace_back(table.hz, *delta);
+      }
+    }
+    out.steps.push_back(std::move(step));
+  }
+  return out;
+}
+
+std::expected<double, std::string> k_at(CurveAt const &curve, double at_hz) {
+  auto k_db = interpolate(curve.points, at_hz, true);
+  if(!k_db.has_value()) {
+    if(curve.points.empty()) {
+      return std::unexpected("the calibration has no points");
+    }
+    auto const *const side = at_hz < curve.points.front().first ? " is below" : " is above";
+    return std::unexpected(hz_text(at_hz) + side + " the calibrated range (" + hz_text(curve.points.front().first) + " to " +
+                           hz_text(curve.points.back().first) + ")");
+  }
+  for(auto const &step : curve.steps) {
+    if(!step.value.has_value()) {
+      return std::unexpected("no value of " + step.element);
+    }
+    auto const delta = interpolate(step.over_f, at_hz, true);
+    if(!delta.has_value()) {
+      return std::unexpected(std::format("{} {:g} dB is not calibrated here", step.element, *step.value));
+    }
+    *k_db -= *delta;
+  }
+  return *k_db;
+}
+
 // Or says why it stays in dBFS.
 LevelChannel correct_channel(device::Channel &channel, device::Frame const &frame, device::Schema const &schema, std::vector<double> const &coords,
                              LevelCalibration const &calibration) {
   LevelChannel out{.id = channel.id, .covered = false, .why = {}, .offset_db = 0};
   auto &values = std::get<std::vector<float>>(channel.data);
-  std::string const prefix = input_of(frame, schema, channel.id).second;
-  auto const *const curve = curve_of(frame, schema, channel.id, calibration);
+  auto const input = input_of(frame, schema, channel.id);
+  std::string const &prefix = input.second;
+  auto const *const curve = curve_of(frame, schema, input, calibration);
   if(curve == nullptr) {
     out.why = "not calibrated for this receiver and antenna";
     return out;
@@ -81,9 +152,10 @@ LevelChannel correct_channel(device::Channel &channel, device::Frame const &fram
     }
     gains[element] = *number;
   }
+  CurveAt const at_gains = curve_at(*curve, gains);
   std::vector<double> k_db(values.size());
   for(auto [index, value] : enumerate(k_db)) {
-    auto const found = level_k(*curve, coords[static_cast<std::size_t>(index)], gains);
+    auto const found = k_at(at_gains, coords[static_cast<std::size_t>(index)]);
     if(!found.has_value()) {
       out.why = found.error();
       return out;
@@ -129,20 +201,6 @@ std::optional<double> interpolate(std::span<std::pair<double, double> const> poi
 
 namespace {
 
-std::optional<double> gain_delta(LevelCurve const &curve, std::string const &element, double value, double at_hz) {
-  std::vector<std::pair<double, double>> over_f;
-  for(auto const &table : curve.gains) {
-    if(table.element != element) {
-      continue;
-    }
-    auto const delta = interpolate(table.steps, value, false);
-    if(delta.has_value()) { // a table without this value (too weak there) bounds the range only at its ends
-      over_f.emplace_back(table.hz, *delta);
-    }
-  }
-  return interpolate(over_f, at_hz, true);
-}
-
 std::optional<double> step_of(std::span<GainTable const> tables, std::string const &element, double value) {
   auto const table = std::ranges::find(tables, element, &GainTable::element);
   if(table == tables.end()) {
@@ -170,37 +228,7 @@ double gain_miss(std::span<GainTable const> low, std::span<GainTable const> midd
 }
 
 std::expected<double, std::string> level_k(LevelCurve const &curve, double at_hz, std::map<std::string, double> const &gains) {
-  std::vector<std::pair<double, double>> points;
-  points.reserve(curve.points.size());
-  for(auto const &point : curve.points) {
-    if(point.flags.empty()) { // a doubtful point is kept to be shown, never used
-      points.emplace_back(point.hz, point.k_db);
-    }
-  }
-  auto k_db = interpolate(points, at_hz, true);
-  if(!k_db.has_value()) {
-    if(points.empty()) {
-      return std::unexpected("the calibration has no points");
-    }
-    auto const *const side = at_hz < points.front().first ? " is below" : " is above";
-    return std::unexpected(hz_text(at_hz) + side + " the calibrated range (" + hz_text(points.front().first) + " to " + hz_text(points.back().first) +
-                           ")");
-  }
-  for(auto const &[element, reference] : curve.reference) {
-    auto const value = gains.find(element);
-    if(value == gains.end()) {
-      return std::unexpected("no value of " + element);
-    }
-    if(std::abs(value->second - reference) <= gain_tolerance_db) {
-      continue;
-    }
-    auto const delta = gain_delta(curve, element, value->second, at_hz);
-    if(!delta.has_value()) {
-      return std::unexpected(std::format("{} {:g} dB is not calibrated here", element, value->second));
-    }
-    *k_db -= *delta;
-  }
-  return *k_db;
+  return k_at(curve_at(curve, gains), at_hz);
 }
 
 std::vector<LevelChannel> apply_level(device::Frame &frame, device::Schema const &schema, LevelCalibration const &calibration) {
@@ -236,7 +264,7 @@ std::vector<LevelChannel> apply_level(device::Frame &frame, device::Schema const
 
 std::optional<Interval> level_range(device::Frame const &frame, device::Schema const &schema, LevelCalibration const &calibration) {
   auto const channel = std::ranges::find_if(frame.channels, [](device::Channel const &one) { return one.unit == "dBFS"; });
-  auto const *const curve = channel == frame.channels.end() ? nullptr : curve_of(frame, schema, channel->id, calibration);
+  auto const *const curve = channel == frame.channels.end() ? nullptr : curve_of(frame, schema, input_of(frame, schema, channel->id), calibration);
   if(curve == nullptr) {
     return std::nullopt;
   }
@@ -248,11 +276,11 @@ std::optional<Interval> level_range(device::Frame const &frame, device::Schema c
   return Interval{.from = low.hz, .to = high.hz};
 }
 
-std::optional<Tone> find_tone(device::Frame const &frame, std::size_t channel, double at_hz, double window_hz) {
-  if(channel >= frame.channels.size()) {
+std::optional<Tone> find_tone(device::Frame const &frame, double at_hz, double window_hz) {
+  if(frame.channels.empty()) {
     return std::nullopt;
   }
-  auto const *const values = std::get_if<std::vector<float>>(&frame.channels[channel].data);
+  auto const *const values = std::get_if<std::vector<float>>(&frame.channels.front().data);
   if(values == nullptr || values->empty()) {
     return std::nullopt;
   }

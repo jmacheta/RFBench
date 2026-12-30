@@ -21,9 +21,7 @@ void run_filter(MeasurementResult &out, MeasurementSpec const &spec, Measurement
   device::Frame const &frame = input.frame;
   double const down = number_of_field(spec, "db_down");
   out.unit = "Hz";
-  constexpr std::array<std::string_view, 2> transmissions{"s21", "s12"};
-  auto const channel = std::ranges::find_if(frame.channels, [&](auto const &one) { return std::ranges::contains(transmissions, one.id); });
-  auto const *const values = channel == frame.channels.end() ? nullptr : std::get_if<std::vector<std::complex<float>>>(&channel->data);
+  auto const *const values = transmission_of(frame);
   if(values == nullptr) {
     out.warnings.emplace_back("no trace of S21 or S12");
     return;
@@ -51,9 +49,7 @@ void run_filter(MeasurementResult &out, MeasurementSpec const &spec, Measurement
   double const wanted = top->second - down;
   auto const low = [&](auto const &point) { return point.second <= wanted; };
   auto const edge = [&](auto const &inside, auto const &outside) {
-    double const fall = inside.second - outside.second;
-    double const share = std::isfinite(fall) ? (inside.second - wanted) / fall : 0;
-    return inside.first + ((outside.first - inside.first) * share);
+    return crossing({.x = inside.first, .y = inside.second}, {.x = outside.first, .y = outside.second}, wanted);
   };
   std::optional<double> lower;
   std::optional<double> upper;

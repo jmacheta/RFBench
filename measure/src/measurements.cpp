@@ -53,7 +53,7 @@ struct Band {
 };
 
 /** The power as the integral over the cells; the sum and the count of the points in the window for a density. */
-Band band_of(Prepared const &prepared, double edge_low, double edge_high) {
+Band band_of(Prepared const &prepared, double edge_low, double edge_high) RFBENCH_PRE(edge_low <= edge_high && prepared.noise_bandwidth > 0) {
   Band band;
   for(auto [position, frequency] : enumerate(prepared.x)) {
     if(frequency < edge_low || frequency > edge_high) {
@@ -63,16 +63,18 @@ Band band_of(Prepared const &prepared, double edge_low, double edge_high) {
     ++band.count;
   }
   if(band.count != 0) {
-    band.power = Integrated{prepared, {.integration = 0, .noise = prepared.noise_bandwidth}}.linear({.low = edge_low, .high = edge_high});
+    band.power = Integrated{prepared, {.integration = 0, .noise = prepared.noise_bandwidth}}.linear({.from = edge_low, .to = edge_high});
   }
   return band;
 }
 
-/** A part of a band has no power to compare. */
-bool covers(Prepared const &prepared, double edge_low, double edge_high) {
-  double const slack = (prepared.x_max - prepared.x_min) / static_cast<double>(std::max<std::size_t>(prepared.x.size() - 1, 1)) / 2;
-  return edge_low >= prepared.x_min - slack && edge_high <= prepared.x_max + slack;
+/** An end point stands for half a spacing beyond it. */
+bool covers(Prepared const &prepared, Interval window) {
+  double const slack = spacing_of(prepared) / 2;
+  return window.from >= prepared.x_min - slack && window.to <= prepared.x_max + slack;
 }
+
+Point at_point(Prepared const &prepared, std::size_t point) { return {.x = prepared.x[point], .y = prepared.level[point]}; }
 
 // The channel window of the settings.
 Interval window_of(MeasurementSpec const &spec) { return {.from = number_of_field(spec, "start"), .to = number_of_field(spec, "stop")}; }
@@ -82,9 +84,7 @@ Interval around(double centre, double width) { return {.from = centre - (width /
 } // namespace
 
 bool window_covered(MeasurementResult &out, Prepared const &prepared, Interval window) {
-  // An end point stands for a whole spacing.
-  double const spacing = spacing_of(prepared);
-  bool const whole = window.from >= prepared.x_min - spacing && window.to <= prepared.x_max + spacing;
+  bool const whole = covers(prepared, window);
   if(!whole) {
     out.warnings.emplace_back("the window is partly outside the span");
   }
@@ -137,17 +137,6 @@ std::optional<std::size_t> search_at(Prepared const &prepared, double expected, 
   auto const nearest = std::ranges::min_element(prepared.x, {}, [expected](double value) { return std::abs(value - expected); });
   auto const point = static_cast<std::size_t>(nearest - prepared.x.begin());
   return gap_at(prepared, point) ? std::nullopt : std::optional<std::size_t>{point};
-}
-
-/** Linear between the two points. */
-double crossing(Prepared const &prepared, std::size_t above, std::size_t below, double threshold)
-    RFBENCH_PRE(above < prepared.level.size() && below < prepared.level.size()) {
-  double const high = prepared.level[above];
-  double const low = prepared.level[below];
-  if(!(high > threshold) || high == low) {
-    return prepared.x[above];
-  }
-  return prepared.x[above] + ((high - threshold) / (high - low) * (prepared.x[below] - prepared.x[above]));
 }
 
 } // namespace
@@ -215,37 +204,47 @@ std::vector<Point> placed_before(MeasurementResult const &previous, std::string_
   }
 }
 
-std::vector<Window> windows_of(Limit const &limit, Placement at_place) {
+std::vector<Interval> windows_of(Limit const &limit, Placement at_place) {
   auto const [centre, width] = at_place;
   if(limit.from == "zero") {
-    return {{.low = limit.start, .high = limit.stop}};
+    return {{.from = limit.start, .to = limit.stop}};
   }
   double const unit = limit.from == "width" ? width : 1;
-  std::vector<Window> out;
+  std::vector<Interval> out;
   if(limit.side != "upper") {
-    out.push_back({.low = centre - (limit.stop * unit), .high = centre - (limit.start * unit)});
+    out.push_back({.from = centre - (limit.stop * unit), .to = centre - (limit.start * unit)});
   }
   if(limit.side != "lower") {
-    out.push_back({.low = centre + (limit.start * unit), .high = centre + (limit.stop * unit)});
+    out.push_back({.from = centre + (limit.start * unit), .to = centre + (limit.stop * unit)});
   }
   // From the carrier itself both sides are one window.
   if(out.size() == 2 && limit.start == 0) {
-    return {{.low = out[0].low, .high = out[1].high}};
+    return {{.from = out[0].from, .to = out[1].to}};
   }
   return out;
 }
 
 std::vector<Interval> reads_window(MeasurementSpec const &spec, MeasurementInput const & /*input*/) { return {window_of(spec)}; }
 
+std::vector<Adjacent> adjacent_of(MeasurementSpec const &spec) {
+  std::vector<Adjacent> out;
+  for(auto const &row : spec.fields.value("adjacent", nlohmann::json::array())) {
+    auto const limit = row.find("limit");
+    out.push_back({.offset = row.value("offset", 0.0),
+                   .bandwidth = row.value("bandwidth", 0.0),
+                   .relative = row.value("unit", std::string{"dBc"}) == "dBc",
+                   .limit = limit != row.end() && limit->is_number() ? std::optional{limit->get<double>()} : std::nullopt});
+  }
+  return out;
+}
+
 std::vector<Interval> reads_aclr(MeasurementSpec const &spec, MeasurementInput const & /*input*/) {
   Interval const main = window_of(spec);
   std::vector<Interval> out{main};
   double const centre = (main.from + main.to) / 2;
-  for(auto const &band : spec.fields.value("adjacent", nlohmann::json::array())) {
-    double const offset = band.value("offset", 0.0);
-    double const bandwidth = band.value("bandwidth", 0.0);
-    out.push_back(around(centre - offset, bandwidth));
-    out.push_back(around(centre + offset, bandwidth));
+  for(Adjacent const &band : adjacent_of(spec)) {
+    out.push_back(around(centre - band.offset, band.bandwidth));
+    out.push_back(around(centre + band.offset, band.bandwidth));
   }
   return out;
 }
@@ -273,7 +272,7 @@ void run_channel_power(MeasurementResult &out, MeasurementSpec const &spec, Meas
   // A density over the whole window would count what was not swept as silent.
   bool const whole = window_covered(out, prepared, window);
   if(whole && window.to > window.from) {
-    row_of(out, "density").value = (10.0 * std::log10(band.power)) - (10.0 * std::log10(window.to - window.from));
+    row_of(out, "density").value = density_db(band.power, window.width());
   }
   if(auto const limit = optional_field(spec, "limit"); limit.has_value()) {
     Row &row = row_of(out, "limit");
@@ -287,16 +286,10 @@ void run_channel_power(MeasurementResult &out, MeasurementSpec const &spec, Meas
 void run_aclr(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInput const &input) {
   Prepared const &prepared = input.prepared;
   Interval const window = window_of(spec);
-  nlohmann::json const bands = spec.fields.value("adjacent", nlohmann::json::array());
+  std::vector<Adjacent> const bands = adjacent_of(spec);
   out.unit = "dBc";
-  out.art.bands.push_back(window);
+  out.art.bands = reads_aclr(spec, input);
   double const centre = (window.from + window.to) / 2;
-  for(auto const &band_spec : bands) {
-    double const offset = band_spec.value("offset", 0.0);
-    double const bandwidth = band_spec.value("bandwidth", 0.0);
-    out.art.bands.push_back(around(centre - offset, bandwidth));
-    out.art.bands.push_back(around(centre + offset, bandwidth));
-  }
   Band const main = band_of(prepared, window.from, window.to);
   if(main.count == 0) {
     out.warnings.emplace_back("no points in the window");
@@ -305,21 +298,16 @@ void run_aclr(MeasurementResult &out, MeasurementSpec const &spec, MeasurementIn
   row_of(out, "channel_power").value = from_power(main.power, prepared.scale);
   bool const whole = window_covered(out, prepared, window);
   // A band the sweep does not hold as a whole counts as empty.
-  auto const side = [&prepared](Interval part) { return covers(prepared, part.from, part.to) ? band_of(prepared, part.from, part.to) : Band{}; };
+  auto const side = [&prepared](Interval part) { return covers(prepared, part) ? band_of(prepared, part.from, part.to) : Band{}; };
   for(std::size_t place = 0; place < bands.size(); ++place) {
-    nlohmann::json const &band_spec = bands[place];
-    double const offset = band_spec.value("offset", 0.0);
-    double const bandwidth = band_spec.value("bandwidth", 0.0);
-    bool const relative = band_spec.value("unit", std::string{"dBc"}) == "dBc";
+    auto const &[offset, bandwidth, relative, limit] = bands[place];
     bool outside = false;
     for(auto const &[name, sign] : {std::pair{"lower", -1.0}, std::pair{"upper", 1.0}}) {
       Band const part = side(around(centre + (sign * offset), bandwidth));
       Row &power = row_of(out, std::format("a{}_{}", place + 1, name));
       Row &ratio = row_of(out, std::format("a{}_{}_rel", place + 1, name));
       Row &limited = relative ? ratio : power;
-      if(auto const found = band_spec.find("limit"); found != band_spec.end() && found->is_number()) {
-        limited.limit = found->get<double>();
-      }
+      limited.limit = limit;
       if(part.count == 0) {
         outside = true;
         power.reason = "outside the span";
@@ -364,10 +352,10 @@ std::pair<std::optional<double>, std::optional<double>> edges_below_peak(Prepare
   auto const last = prepared.level.size() - 1 -
                     static_cast<std::size_t>(std::ranges::find_if(prepared.level | std::views::reverse, reaches) - prepared.level.rbegin());
   if(first > 0 && first < prepared.level.size() && std::isfinite(prepared.level[first - 1])) {
-    lower = crossing(prepared, first, first - 1, threshold);
+    lower = crossing(at_point(prepared, first), at_point(prepared, first - 1), threshold);
   }
   if(last + 1 < prepared.level.size() && std::isfinite(prepared.level[last + 1])) {
-    upper = crossing(prepared, last, last + 1, threshold);
+    upper = crossing(at_point(prepared, last), at_point(prepared, last + 1), threshold);
   }
   return {lower, upper};
 }
@@ -384,13 +372,13 @@ void run_obw(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInp
     double const threshold = prepared.level[peak] - down;
     for(std::size_t index = peak; index-- > 0;) {
       if(prepared.level[index] <= threshold) {
-        lower = crossing(prepared, index + 1, index, threshold);
+        lower = crossing(at_point(prepared, index + 1), at_point(prepared, index), threshold);
         break;
       }
     }
     for(std::size_t index = peak; index + 1 < prepared.level.size(); ++index) {
       if(prepared.level[index + 1] <= threshold) {
-        upper = crossing(prepared, index, index + 1, threshold);
+        upper = crossing(at_point(prepared, index), at_point(prepared, index + 1), threshold);
         break;
       }
     }
@@ -427,17 +415,16 @@ void run_cnr(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInp
   Prepared const &prepared = input.prepared;
   Provenance const &prov = input.prov;
   out.unit = "dB";
-  Interval const window = window_of(spec);
-  Interval const noise_window =
-      around(((window.from + window.to) / 2) + number_of_field(spec, "noise_offset"), number_of_field(spec, "noise_bandwidth"));
-  out.art.bands = {window, noise_window};
+  out.art.bands = reads_cnr(spec, input);
+  Interval const window = out.art.bands[0];
+  Interval const noise_window = out.art.bands[1];
   Band const carrier = band_of(prepared, window.from, window.to);
   if(carrier.count == 0) {
     out.warnings.emplace_back("no points in the window");
     return;
   }
   Band const noise = band_of(prepared, noise_window.from, noise_window.to);
-  if(noise.count == 0 || !covers(prepared, noise_window.from, noise_window.to)) {
+  if(noise.count == 0 || !covers(prepared, noise_window)) {
     out.warnings.emplace_back("the noise band is outside the span");
     return;
   }
@@ -451,7 +438,7 @@ void run_cnr(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInp
   // The correction is for the level of one sample; the mean power of several needs none.
   bool const mean_of_samples = prov.detector == "sample" && noise.count > 1;
   double const density =
-      (10.0 * std::log10(noise.sum / static_cast<double>(noise.count) / prepared.noise_bandwidth)) + (mean_of_samples ? 0.0 : correction.value());
+      density_db(noise.sum / static_cast<double>(noise.count), prepared.noise_bandwidth) + (mean_of_samples ? 0.0 : correction.value());
   row_of(out, "density").value = density;
   if(window.to <= window.from) {
     out.warnings.emplace_back("the carrier window holds no bandwidth");
@@ -459,7 +446,7 @@ void run_cnr(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInp
   }
   double const cn0 = (10.0 * std::log10(carrier.power)) - density;
   row_of(out, "cn0").value = cn0;
-  out.value = cn0 - (10.0 * std::log10(window.to - window.from));
+  out.value = cn0 - (10.0 * std::log10(window.width()));
 }
 
 /** The receiver's input ends in 50 ohm at room temperature, or what stands before it does. */
@@ -486,7 +473,7 @@ void run_noise_figure(MeasurementResult &out, MeasurementSpec const &spec, Measu
   }
   bool const mean_of_samples = prov.detector == "sample" && noise.count > 1;
   double const density =
-      (10.0 * std::log10(noise.sum / static_cast<double>(noise.count) / prepared.noise_bandwidth)) + (mean_of_samples ? 0.0 : correction.value());
+      density_db(noise.sum / static_cast<double>(noise.count), prepared.noise_bandwidth) + (mean_of_samples ? 0.0 : correction.value());
   row_of(out, "density").value = density;
   double const gain = number_of_field(spec, "gain");
   double const whole = density - gain - thermal_density;
@@ -780,10 +767,11 @@ void run_peak_table(MeasurementResult &out, MeasurementSpec const &spec, Measure
 namespace {
 
 /** With a warning where it is a guess or the points miss signals. */
-void set_noise_bandwidth(MeasurementResult &out, Prepared &prepared, double rbw, std::optional<double> enbw_ratio) {
+void set_noise_bandwidth(MeasurementResult &out, Prepared &prepared, double rbw, std::optional<double> enbw_ratio) RFBENCH_PRE(rbw > 0) {
   constexpr double rounding = 1.01; // a spacing of one RBW is fine, whatever the grid's rounding
-  prepared.noise_bandwidth = rbw * enbw_ratio.value_or(1.0);
-  if(!enbw_ratio.has_value()) {
+  bool const known = enbw_ratio.has_value() && *enbw_ratio > 0;
+  prepared.noise_bandwidth = rbw * (known ? *enbw_ratio : 1.0);
+  if(!known) {
     out.warnings.emplace_back("no ENBW ratio, using 1");
   }
   if((prepared.x_max - prepared.x_min) > rounding * rbw * static_cast<double>(prepared.x.size() - 1)) {
@@ -808,7 +796,7 @@ bool refused_for_chain(MeasurementResult &out, Method const &method, Measurement
       method.reads == nullptr ? std::vector<Interval>{{.from = prepared.x_min, .to = prepared.x_max}} : method.reads(spec, input);
   for(std::size_t point = 0; point < prepared.x.size(); ++point) {
     double const at_x = prepared.x[point];
-    if(gap_at(prepared, point) && std::ranges::any_of(read, [at_x](Interval const &part) { return at_x >= part.from && at_x <= part.to; })) {
+    if(gap_at(prepared, point) && std::ranges::any_of(read, [at_x](Interval const &part) { return part.contains(at_x); })) {
       out.warnings.emplace_back("the trace has points without a value");
       return true;
     }
@@ -851,7 +839,7 @@ bool prepare(MeasurementResult &out, Method const &method, MeasurementSpec const
   }
   input.prov = provenance_inputs(frame, schema);
   input.prov.detector = detector_of(frame, schema, channel.id);
-  if(!input.prov.rbw.has_value()) {
+  if(!input.prov.rbw.has_value() || !(*input.prov.rbw > 0)) {
     out.warnings.emplace_back("no RBW in the provenance");
     return false;
   }

@@ -25,9 +25,7 @@ constexpr double zero_leakage_rbws = 1.5;
 
 // Below 0 without an RBW.
 double leakage_end(device::Frame const &frame, device::Schema const &schema) {
-  auto const *const parameter = frame.x.unit == "Hz" ? device::find_tagged(schema.parameters, "spectrum.rbw") : nullptr;
-  auto const *const value = parameter == nullptr ? nullptr : device::find_value(frame.provenance, parameter->id);
-  auto const rbw = value == nullptr ? std::nullopt : device::as_number(*value);
+  auto const rbw = frame.x.unit == "Hz" ? number_of(frame, schema, "spectrum.rbw") : std::nullopt;
   return rbw.has_value() ? *rbw * zero_leakage_rbws : -1;
 }
 
