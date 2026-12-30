@@ -22,7 +22,8 @@ std::vector<Found> FileDriver::discover(DiscoveryContext const &context) {
   }
   for(auto const &name : list_recordings(directory)) {
     std::string const address = recording_address(name);
-    found.push_back(Found{.address = address, .label = "Recording " + name, .serial = "", .in_use = std::ranges::contains(context.open, address)});
+    found.push_back(Found{
+        .address = address, .label = "Recording " + name, .serial = "", .in_use = std::ranges::contains(context.open, address), .role = "recording"});
   }
   return found;
 }

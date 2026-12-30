@@ -28,6 +28,7 @@ nlohmann::json optional_json(std::optional<double> value) { return value ? nlohm
 nlohmann::json optional_json(std::optional<bool> value) { return value ? nlohmann::json(*value) : nlohmann::json{}; }
 
 nlohmann::json step_json(MeasurementRun const &run, std::size_t index, measure::LevelUnit const &unit) {
+  RFBENCH_ASSERT(index < run.result.steps.size() && run.result.steps.size() == run.result.profile.steps.size());
   RunStep const &step = run.result.steps[index];
   auto const &about = run.result.profile.steps[index];
   nlohmann::json windows = nlohmann::json::array();

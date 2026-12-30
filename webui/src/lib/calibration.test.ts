@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assignmentProblem, calibrationChipText, detectedPorts, deviationLines, stepInstruction, stepTitle, isModule, moduleOf, requestPorts, temperatureText } from "./calibration";
+import { assignmentProblem, calibrationChipText, detectedPorts, deviationLines, stepInstruction, stepTitle, moduleOf, requestPorts, temperatureText } from "./calibration";
 import type { SchemaJson } from "./panel";
 
 const parameter = (id: string, tag: string, extra = {}) => ({ id, tag, ...extra });
@@ -43,13 +43,6 @@ describe("calibration", () => {
     expect(temperatureText(undefined, undefined)).toBe("Unknown");
     expect(detectedPorts({ ports: [{ port: 1, ecal_port: 2 }, { port: 2, ecal_port: null }] })).toEqual(["VNA port 1: module port 2", "VNA port 2: unused"]);
     expect(detectedPorts(undefined)).toEqual([]);
-  });
-});
-
-describe("isModule", () => {
-  it("goes by the discovered role, not by the address", () => {
-    expect(isModule({ role: "calibration_module" })).toBe(true);
-    expect(isModule({})).toBe(false);
   });
 });
 

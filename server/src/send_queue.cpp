@@ -49,7 +49,7 @@ void SendQueue::push_text(nlohmann::json message) {
 }
 
 void SendQueue::push_frame(std::string const &device, device::Id const &stream, EncodedFrame frame, bool running) {
-  RFBENCH_ASSERT(frame != nullptr);
+  RFBENCH_ASSERT(frame != nullptr && !device.empty() && !stream.empty());
   device::Lock const lock{mutex};
   if(closed) {
     return;
@@ -116,6 +116,7 @@ bool SendQueue::wants(std::string const &device, device::Id const &stream) const
 }
 
 std::optional<Outgoing> SendQueue::pop(std::chrono::milliseconds timeout) {
+  RFBENCH_ASSERT(timeout >= std::chrono::milliseconds::zero());
   device::Lock lock{mutex};
   auto const has_frame = [](Waiting const &one) { return !one.frames.empty(); };
   cv.wait_for(lock, timeout, [&]() RFBENCH_REQUIRES(mutex) { return closed || !text.empty() || std::ranges::any_of(waiting, has_frame); });

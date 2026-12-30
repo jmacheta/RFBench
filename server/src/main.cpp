@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <expected>
 #include <filesystem>
 #include <iostream>
 #include <memory>
@@ -150,9 +151,12 @@ Level level_from_name(std::string const &name) {
   return Level::info;
 }
 
-/** nullopt when the command line is not covered: `error` and `usage_text` then say why. */
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): error and usage_text are different outputs; a wrapper type adds noise
-std::optional<CommandLine> parse_command_line(int argc, char **argv, std::string &error, std::string &usage_text) {
+struct UsageError {
+  std::string message;
+  std::string usage;
+};
+
+std::expected<CommandLine, UsageError> parse_command_line(int argc, char **argv) {
   argparse::ArgumentParser program{"rfb", RFBENCH_VERSION};
   program.add_description("Controls RF measurement instruments from a web browser. Without a command: serve --open.");
 
@@ -210,14 +214,13 @@ std::optional<CommandLine> parse_command_line(int argc, char **argv, std::string
   try {
     program.parse_args(argc, argv);
   } catch(std::exception const &failure) {
-    error = failure.what();
-    usage_text = program.usage();
+    std::string usage = program.usage();
     if(argc > 1 && std::string_view{argv[1]} == "devices") {
-      usage_text = devices.usage();
+      usage = devices.usage();
     } else if(argc > 1 && std::string_view{argv[1]} == "serve") {
-      usage_text = serve.usage();
+      usage = serve.usage();
     }
-    return std::nullopt;
+    return std::unexpected(UsageError{.message = failure.what(), .usage = std::move(usage)});
   }
 
   auto const used = [&](std::string const &name) { return program.is_subcommand_used(name); };
@@ -239,9 +242,7 @@ std::optional<CommandLine> parse_command_line(int argc, char **argv, std::string
     auto const split = text.find('=');
     std::string const choice = split == std::string::npos ? "" : text.substr(split + 1);
     if(choice != "on" && choice != "off") {
-      error = "--plugin-host expects <name>=on or <name>=off, not " + text;
-      usage_text = program.usage();
-      return std::nullopt;
+      return std::unexpected(UsageError{.message = "--plugin-host expects <name>=on or <name>=off, not " + text, .usage = program.usage()});
     }
     cmd.hosting.overrides[text.substr(0, split)] = choice == "on";
   }
@@ -378,28 +379,27 @@ void use_own_soapy_modules([[maybe_unused]] std::filesystem::path const &directo
 
 // NOLINTNEXTLINE(bugprone-exception-escape): a top-level catch would change how an unexpected failure exits, which is out of scope here
 int main(int argc, char **argv) {
-  std::string error;
-  std::string usage_text;
-  auto const cmd = parse_command_line(argc, argv, error, usage_text);
+  auto const cmd = parse_command_line(argc, argv);
   if(!cmd.has_value()) {
-    std::cerr << "rfb: " << error << '\n' << usage_text;
+    std::cerr << "rfb: " << cmd.error().message << '\n' << cmd.error().usage;
     return exit_usage;
   }
   CommandLine options = *cmd;
+  auto const here = executable_dir(argv[0]);
   if(options.plugin_dirs.empty()) {
-    options.plugin_dirs = {executable_dir(argv[0]) / "plugins"};
+    options.plugin_dirs = {here / "plugins"};
   }
   if(options.webui.empty()) {
-    options.webui = executable_dir(argv[0]) / "webui";
+    options.webui = here / "webui";
   }
-  options.profiles = executable_dir(argv[0]) / "profiles";
+  options.profiles = here / "profiles";
 #ifdef _WIN32
-  options.hosting.program = executable_dir(argv[0]) / "rfb-plugin-host.exe";
+  options.hosting.program = here / "rfb-plugin-host.exe";
 #else
-  options.hosting.program = executable_dir(argv[0]) / "rfb-plugin-host";
+  options.hosting.program = here / "rfb-plugin-host";
 #endif
   set_discovery_environment();
-  use_own_soapy_modules(executable_dir(argv[0]));
+  use_own_soapy_modules(here);
   rfbench::server::logging::start(options.log_level, options.log_file);
   if(options.subcommand == "devices") {
     return run_devices(options);

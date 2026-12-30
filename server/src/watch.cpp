@@ -111,6 +111,7 @@ void DeviceManager::Impl::push_state(DeviceEntry const &entry, SendQueue &queue)
   if(entry.cache.unresponsive_since.has_value()) {
     queue.push_text(event("device.unresponsive", {{"device", entry.id}, {"since", until_json(entry.cache.unresponsive_since)}}));
   }
+  RFBENCH_ASSERT(!entry.recording || entry.recorder != nullptr);
   if(entry.recording) {
     queue.push_text(recording_event(entry, entry.recorder->status()));
   }
@@ -118,6 +119,7 @@ void DeviceManager::Impl::push_state(DeviceEntry const &entry, SendQueue &queue)
 
 QueuedAnswer DeviceManager::Impl::do_watch(MethodCall const &call, std::shared_ptr<DeviceEntry> const &found) {
   DeviceEntry &entry = *found;
+  RFBENCH_ASSERT(entry.runner != nullptr); // find_entry gives only ready entries
   ClientId const &client = call.client;
   auto const held = clients.find(client);
   if(held == clients.end()) {

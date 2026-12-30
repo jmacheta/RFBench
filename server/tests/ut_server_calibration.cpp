@@ -357,7 +357,7 @@ TEST_F(CalibrationTest, ASavedCalibrationLoadsOnlyForItsVna) {
   json other = json::parse(text);
   other["vna_serial"] = "another";
   json const refused = load(other.dump());
-  EXPECT_EQ(code_of(refused), "bad_request");
+  EXPECT_EQ(code_of(refused), "other_device");
   EXPECT_NE(refused["error"].value("message", std::string{}).find("another"), std::string::npos);
   EXPECT_TRUE(load(other.dump(), true).contains("result"));
 
@@ -426,7 +426,7 @@ TEST_F(CalibrationTest, ARecordedBenchCalibrationLoadsForItsOwnVnaOnly) {
   std::string const text{std::istreambuf_iterator<char>{recorded}, {}};
   ASSERT_FALSE(text.empty());
   json const file = file_json(text);
-  EXPECT_EQ(code_of(call("calibration.load", {{"device", vna}, {"file", file}})), "bad_request");
+  EXPECT_EQ(code_of(call("calibration.load", {{"device", vna}, {"file", file}})), "other_device");
   EXPECT_EQ(ok("calibration.load", {{"device", vna}, {"file", file}, {"force", true}})["calibration"], "SOLT 1,2 · 1 MHz–6 GHz");
 }
 

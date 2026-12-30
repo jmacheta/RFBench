@@ -215,7 +215,7 @@ Answer DeviceManager::Impl::calibration_load(ClientId const & /*client*/, std::s
   }
   bool const force = params.value("force", nlohmann::json()) == true;
   if(*serial != entry.serial && !force) {
-    return refused("bad_request", "the calibration belongs to the VNA " + serial->get<std::string>());
+    return refused("other_device", "the calibration belongs to the VNA " + serial->get<std::string>());
   }
   auto const input = read_input(json);
   if(!input.has_value()) {

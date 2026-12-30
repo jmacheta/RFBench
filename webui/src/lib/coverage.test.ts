@@ -181,3 +181,14 @@ it("a shared id has one type and one unit", () => {
   }
   expect(clashes).toEqual([]);
 });
+
+describe("the UI knows no device", () => {
+  const src = new URL("../", import.meta.url);
+  const plugins = readdirSync(new URL("../../../plugins/", import.meta.url)).join("|");
+  const address = new RegExp(`["'\x60](${plugins}):["'\x60]|\\b(${plugins}):[A-Za-z0-9]`);
+
+  it("names no plugin's address", () => {
+    const files = readdirSync(src, { recursive: true, encoding: "utf8" }).filter((file) => /\.(svelte|ts)$/.test(file) && !/test|fixtures/.test(file));
+    expect(files.filter((file) => address.test(readFileSync(new URL(file, src), "utf8")))).toEqual([]);
+  });
+});

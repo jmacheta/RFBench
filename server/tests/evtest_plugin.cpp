@@ -72,10 +72,15 @@ constexpr std::array<Listing, 6> listings = {
 
 class TestDevice final : public Device {
 public:
-  TestDevice(bool reports_sweep, bool disconnects, bool signals, bool loses_replies)
-      : reports_sweep(reports_sweep), disconnects(disconnects), signals(signals), loses_replies(loses_replies) {}
+  struct Options {
+    bool reports_sweep = false;
+    bool disconnects = false;     // acquire reports the device gone
+    bool signals = false;         // acquire delivers the measurement signals
+    bool loses_replies = false;   // a write switches the output on and answers with a timeout
+    bool iq_without_rate = false; // an IQ stream and no sample rate
+  };
 
-  bool iq_without_rate = false; // an IQ stream and no sample rate
+  explicit TestDevice(Options options) : options(options) {}
 
   [[nodiscard]] Schema schema() override {
     Schema schema;
@@ -87,7 +92,7 @@ public:
     broken.type = Type::real;
     broken.access = Access::read_write;
     schema.parameters.push_back(std::move(broken));
-    if(loses_replies) {
+    if(options.loses_replies) {
       Parameter generator;
       generator.id = "generator.output";
       generator.label = "Output";
@@ -107,10 +112,10 @@ public:
     fail.label = "Fail";
     fail.description = "Fails with a device error.";
     schema.actions.push_back(std::move(fail));
-    if(iq_without_rate) {
+    if(options.iq_without_rate) {
       schema.streams.push_back(Stream{.id = "rx", .label = "rx", .kind = StreamKind::iq, .channels = {"rx[1]"}, .group = "", .source = {}});
     }
-    if(signals) {
+    if(options.signals) {
       Parameter rbw;
       rbw.id = "rbw";
       rbw.label = "RBW";
@@ -140,14 +145,14 @@ public:
         return std::unexpected(Error{.code = Code::device_error, .message = "the device refused the read", .id = "broken"});
       }
     }
-    if(loses_replies) {
+    if(options.loses_replies) {
       return Values{{"generator.output", Value{output}}};
     }
     return Values{};
   }
 
   Result<WriteReport> write(Values const &changes, [[maybe_unused]] Progress &progress) override {
-    if(loses_replies) { // the device takes the change and its reply never comes
+    if(options.loses_replies) { // the device takes the change and its reply never comes
       output = true;
       return std::unexpected(Error{.code = Code::timeout, .message = "no reply", .id = "generator.output"});
     }
@@ -181,15 +186,15 @@ public:
   }
 
   Result<void> acquire(Sink &sink) override {
-    if(signals) {
+    if(options.signals) {
       emit_signals(sink, sequence);
       std::this_thread::sleep_for(std::chrono::milliseconds(20));
       return {};
     }
-    if(disconnects) {
+    if(options.disconnects) {
       return std::unexpected(Error{.code = Code::disconnected, .message = "the device went away", .id = ""});
     }
-    if(!reports_sweep) {
+    if(!options.reports_sweep) {
       return {}; // the runner calls acquire again a second later
     }
     while(sink.stop_requested() == StopReason::none) {
@@ -235,10 +240,7 @@ private:
     emit("reflection", "", 1000.0, "Hz", std::vector<std::complex<float>>(count, {0.5F, 0.0F}));
   }
 
-  bool reports_sweep;
-  bool disconnects;   // acquire reports the device gone
-  bool signals;       // acquire delivers the measurement signals
-  bool loses_replies; // a write switches the output on and answers with a timeout
+  Options options;
   bool output = false;
   std::uint64_t sequence = 1;
   bool preset_ran = false;
@@ -250,18 +252,25 @@ private:
  */
 class SearchDevice final : public Device {
 public:
-  SearchDevice(bool attenuator, bool signal, bool images, bool hot) : attenuator(attenuator), signal(signal), images(images), hot(hot) {
+  struct Options {
+    bool attenuator = true;
+    bool signal = true;
+    bool images = false; // one at 2 GHz while they are not rejected, and a line at 0 Hz
+    bool hot = false;    // overloads from a gain of 30 dB
+  };
+
+  explicit SearchDevice(Options options) : options(options) {
     values = {{"sweep.start", Value{1e9}},
               {"sweep.stop", Value{2e9}},
               {"continuous", Value{false}},
               {"ref_level", Value{0.0}},
               {"window", Value{"rectangle"}}};
-    if(attenuator) {
-      values.insert(values.end(), {{"attenuation", Value{0.0}}, {"attenuation.auto", images ? Value{} : Value{true}}});
+    if(options.attenuator) {
+      values.insert(values.end(), {{"attenuation", Value{0.0}}, {"attenuation.auto", options.images ? Value{} : Value{true}}});
     } else {
       values.emplace_back("gain", Value{30.0});
     }
-    if(images) {
+    if(options.images) {
       values.emplace_back("signal_id", Value{false});
     }
   }
@@ -284,10 +293,10 @@ public:
     add("sweep.start", Type::real, "Hz", "spectrum.start", 3e9);
     add("sweep.stop", Type::real, "Hz", "spectrum.stop", 3e9);
     add("continuous", Type::boolean, "", "spectrum.continuous", 0);
-    add("ref_level", Type::real, attenuator ? "dBm" : "dBFS", "spectrum.ref_level", 30);
+    add("ref_level", Type::real, options.attenuator ? "dBm" : "dBFS", "spectrum.ref_level", 30);
     schema.parameters.back().ranges = {{.min = -200, .max = 30, .step = 0}};
-    schema.parameters.back().shapes_data = attenuator;
-    if(attenuator) {
+    schema.parameters.back().shapes_data = options.attenuator;
+    if(options.attenuator) {
       add("attenuation", Type::real, "dB", "spectrum.attenuation", 31);
       add("attenuation.auto", Type::boolean, "", "", 0);
       schema.parameters.back().auto_of = "attenuation";
@@ -300,7 +309,7 @@ public:
     for(char const *id : {"rectangle", "flat_top"}) {
       schema.parameters.back().choices.push_back(rfbench::device::Choice{.id = id, .label = id, .tag_value = id});
     }
-    if(images) {
+    if(options.images) {
       add("signal_id", Type::boolean, "", "spectrum.image_rejection", 0);
     }
     schema.streams.push_back(Stream{.id = "spectrum", .label = "", .kind = StreamKind::trace, .channels = {"trace[1]"}, .group = "", .source = {}});
@@ -309,7 +318,7 @@ public:
 
   Result<Values> read([[maybe_unused]] std::span<Id const> ids, [[maybe_unused]] Progress &progress) override {
     Values out = values;
-    if(attenuator) {
+    if(options.attenuator) {
       out.emplace_back("least_attenuation", Value{least_attenuation});
     }
     return out;
@@ -346,8 +355,8 @@ private:
     constexpr std::uint32_t count = 1001;
     double const start = number("sweep.start");
     double const step = (number("sweep.stop") - start) / (count - 1);
-    double const set = attenuator ? number("attenuation") : number("gain");
-    double const floor = attenuator ? set - 95 : -120 + (set / 2);
+    double const set = options.attenuator ? number("attenuation") : number("gain");
+    double const floor = options.attenuator ? set - 95 : -120 + (set / 2);
     std::vector<float> levels(count);
     auto const put = [&](double frequency, double level) {
       auto const point = static_cast<std::ptrdiff_t>(std::lround((frequency - start) / step));
@@ -358,32 +367,29 @@ private:
     for(std::size_t point = 0; point < levels.size(); ++point) {
       levels[point] = static_cast<float>(floor + static_cast<double>(point % 7));
     }
-    if(images) {
+    if(options.images) {
       put(0, -20);
       put(start, number("sweep.stop") - start < 2e9 ? -30 : -200); // higher than the signal, at the edge of a narrow window
       if(!std::get<bool>(std::ranges::find(values, Id{"signal_id"}, &std::pair<Id, Value>::first)->second)) {
         put(2e9, -40);
       }
     }
-    put(500e6, attenuator ? floor + 25 : -80);
-    if(signal) {
-      put(1.2345e9, std::max(floor, attenuator ? -60 : -110 + set));
+    put(500e6, options.attenuator ? floor + 25 : -80);
+    if(options.signal) {
+      put(1.2345e9, std::max(floor, options.attenuator ? -60 : -110 + set));
     }
     Frame frame;
     frame.stream = "spectrum";
-    frame.overload = hot && set >= 30;
+    frame.overload = options.hot && set >= 30;
     frame.settings_sequence = sequence;
     frame.x = Axis{.points = Grid{.start = start, .stop = start + (step * (count - 1)), .count = count}, .unit = "Hz"};
-    frame.channels.push_back(Channel{.id = "trace[1]", .unit = attenuator ? "dBm" : "dBFS", .data = std::move(levels)});
+    frame.channels.push_back(Channel{.id = "trace[1]", .unit = options.attenuator ? "dBm" : "dBFS", .data = std::move(levels)});
     sink.frame(std::move(frame));
   }
 
   [[nodiscard]] double number(char const *id) const { return std::get<double>(std::ranges::find(values, id, &std::pair<Id, Value>::first)->second); }
 
-  bool attenuator;
-  bool signal;
-  bool images; // one at 2 GHz while they are not rejected, and a line at 0 Hz
-  bool hot;    // overloads from a gain of 30 dB
+  Options options;
   Values values;
   double least_attenuation = 31;
   std::uint64_t sequence = 1;
@@ -462,12 +468,16 @@ public:
       host.log(Level::warning, "the device warns while it opens");
     }
     if(parsed->locator.starts_with("search")) { // search, search-gain, search-empty, search-gain-empty
-      return std::make_unique<SearchDevice>(!parsed->locator.contains("gain"), !parsed->locator.contains("empty"), parsed->locator.contains("images"),
-                                            parsed->locator.contains("hot"));
+      return std::make_unique<SearchDevice>(SearchDevice::Options{.attenuator = !parsed->locator.contains("gain"),
+                                                                  .signal = !parsed->locator.contains("empty"),
+                                                                  .images = parsed->locator.contains("images"),
+                                                                  .hot = parsed->locator.contains("hot")});
     }
-    auto made = std::make_unique<TestDevice>(reports_sweep, parsed->locator == "drop", parsed->locator == "signals", parsed->locator == "lost");
-    made->iq_without_rate = parsed->locator == "no_rate";
-    return made;
+    return std::make_unique<TestDevice>(TestDevice::Options{.reports_sweep = reports_sweep,
+                                                            .disconnects = parsed->locator == "drop",
+                                                            .signals = parsed->locator == "signals",
+                                                            .loses_replies = parsed->locator == "lost",
+                                                            .iq_without_rate = parsed->locator == "no_rate"});
   }
 };
 

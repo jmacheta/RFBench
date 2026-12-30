@@ -2,12 +2,10 @@
 // formulas.
 
 #include <array>
-#include <chrono>
 #include <cmath>
 #include <complex>
 #include <cstddef>
 #include <cstdint>
-#include <iostream>
 #include <memory>
 #include <numbers>
 #include <string>
@@ -333,30 +331,6 @@ TEST(Touchstone, AMalformedFileIsRefusedWithItsLine) {
   EXPECT_EQ(why("# RI\n1 0 0\n"), "line 2: a two-port line holds 9 numbers");
   EXPECT_EQ(why("# RI\n2 0 0 1 0 1 0 0 0\n2 0 0 1 0 1 0 0 0\n"), "line 3: the frequencies are not ascending from 0");
   EXPECT_EQ(why("# RI\n"), "line 2: the file holds no data");
-}
-
-TEST(Deembed, AFullCorrectionOfALargeTraceIsTimed) {
-  Settings settings;
-  settings.extension.on = true;
-  settings.extension.ports[0] = {.delay = 1e-10, .loss = 0.5};
-  std::vector<FixtureSpec> fixtures{fixture(net_a, 1), fixture(net_b, 2, 2)};
-  for(auto &one : fixtures) {
-    one.points.clear();
-    for(int index = 0; index < 1024; ++index) {
-      one.points.push_back({.f = 0.5e9 + (index * 3.5e6), .s = net_a});
-    }
-  }
-  auto const frame = s_frame(measured, {0, 1, 2, 3}, 10001);
-  auto const run = [&frame](ExtensionSpec const &extension, std::vector<FixtureSpec> const &list) {
-    constexpr int rounds = 50;
-    auto const begin = std::chrono::steady_clock::now();
-    for(int round = 0; round < rounds; ++round) {
-      EXPECT_TRUE(apply_deembed(frame, {}, extension, list).applied);
-    }
-    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count() / rounds;
-  };
-  std::cout << "10001 points, four channels: extension " << run(settings.extension, {}) << " ms, two fixtures " << run({}, fixtures) << " ms, both "
-            << run(settings.extension, fixtures) << " ms\n";
 }
 
 } // namespace

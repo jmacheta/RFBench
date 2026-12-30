@@ -188,7 +188,7 @@ private:
     if(!stepped.empty()) {
       ids.push_back(stepped);
     }
-    if(images != nullptr) {
+    if(images) {
       ids.push_back(images->id);
     }
     if(auto const done = sweeps.remember(std::move(ids)).and_then([this] { return sweeps.set_sweeping(true); }); !done) {
@@ -256,7 +256,7 @@ private:
   }
 
   void add_images(Values &changes, double span) const {
-    if(images != nullptr) {
+    if(images) {
       std::erase_if(changes, [&](auto const &change) { return change.first == images->id; });
       changes.emplace_back(images->id, Value{span <= image_span_hz});
     }
@@ -394,7 +394,7 @@ private:
         return std::unexpected(closer.error());
       }
       auto const same = std::ranges::find_if(closer->peaks, [&](Peak const &peak) { return std::abs(peak.x - signal.x) <= 3 * spacing; });
-      bool const image = images != nullptr && next <= image_span_hz && span > image_span_hz;
+      bool const image = images && next <= image_span_hz && span > image_span_hz;
       if(same == closer->peaks.end() && (image || closer->zero)) {
         return std::optional<nlohmann::json>{};
       }
@@ -447,7 +447,7 @@ private:
   device::Id stepped;        // the attenuation or the gain, "" without either
   std::vector<double> steps; // from the least sensitive
   bool attenuates = true;
-  device::Parameter const *images = device::find_tagged(schema.parameters, "spectrum.image_rejection");
+  std::optional<device::Parameter> images = tagged(schema, "spectrum.image_rejection");
   std::size_t at = 0;
   bool whole = true;                      // the window
   std::vector<std::optional<Look>> looks; // of the whole range, by step

@@ -49,6 +49,7 @@ Result<device::WriteReport> DeviceManager::Impl::JobCalls::write(Entry const &en
 Result<std::deque<std::shared_ptr<device::Frame const>>> DeviceManager::Impl::JobCalls::take_frames(std::chrono::steady_clock::time_point deadline,
                                                                                                     std::string const &what) {
   device::Lock lock{run->mutex};
+  RFBENCH_ASSERT(!run->stream.empty());
   // frames that keep coming do not move the deadline
   if(std::chrono::steady_clock::now() > deadline ||
      !run->changed.wait_until(lock, deadline, [&]() RFBENCH_REQUIRES(run->mutex) { return !run->frames.empty() || stopped_locked().has_value(); })) {

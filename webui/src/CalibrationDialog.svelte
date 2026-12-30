@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { discoverDevices, listDevices, type FoundDevice } from "./lib/devices";
+  import { discoverDevices, isModule, listDevices, type FoundDevice } from "./lib/devices";
   import { getContext, onMount } from "svelte";
-  import { assignmentProblem, detectedPorts, deviationLines, isModule, moduleOf, requestPorts, temperatureText } from "./lib/calibration";
+  import { assignmentProblem, detectedPorts, deviationLines, moduleOf, requestPorts, temperatureText } from "./lib/calibration";
   import { downloadBlob, base64Blob, encodeFile } from "./lib/download";
   import { parseQuantity, errorMessage, formatQuantity } from "./lib/format";
+  import { ProtocolError } from "./lib/protocol";
   import { displayName } from "./lib/name";
   import type { DeviceSession, SessionPool } from "./lib/session.svelte";
   import type { JsonValue } from "./lib/panel";
@@ -150,7 +151,7 @@
         session.calibration = null;
       } catch (reason) {
         // The one refusal the user can override.
-        if (errorMessage(reason).includes("belongs to the VNA") && params.force !== true) {
+        if (reason instanceof ProtocolError && reason.code === "other_device" && params.force !== true) {
           mismatch = { ...params, force: true };
         }
         throw reason;

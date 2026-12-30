@@ -109,7 +109,7 @@ class DeviceManager::Impl::JobCalls {
 public:
   using Entry = std::shared_ptr<DeviceEntry>;
 
-  JobCalls(DeviceManager::Impl &manager, std::shared_ptr<Job> run) : manager(manager), run(std::move(run)) {}
+  JobCalls(DeviceManager::Impl &manager, std::shared_ptr<Job> run) : manager(manager), run(std::move(run)) { RFBENCH_ASSERT(this->run != nullptr); }
 
   [[nodiscard]] std::optional<Error> stopped_locked() const RFBENCH_REQUIRES(run->mutex);
   [[nodiscard]] std::optional<Error> stopped() const;
@@ -117,6 +117,7 @@ public:
   [[nodiscard]] static std::chrono::steady_clock::duration running_sweep(DeviceEntry const &entry);
 
   template <class T, class Enqueue> Result<T> call(Entry const &entry, When when, Enqueue enqueue) {
+    RFBENCH_ASSERT(entry != nullptr);
     bool const restoring = when == When::restoring;
     if(!restoring) {
       if(auto error = stopped(); error.has_value()) {

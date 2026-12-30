@@ -17,7 +17,6 @@
   import { loadPanelPrefs, panel_width, savePanelPrefs, type PanelPrefs } from "./lib/panel_prefs";
   import { errorMessage } from "./lib/format";
   import { chips } from "./lib/groups";
-  import { isModule } from "./lib/calibration";
   import { displayName, nameParts } from "./lib/name";
   import { chipSummary } from "./lib/summary";
   import { downloadBlob } from "./lib/download";
@@ -59,7 +58,7 @@
     dropBlankTabs,
     withRoot,
   } from "./lib/layout";
-  import { deviceLink, discoverDevices, idOf, listDevices, openDevicesOf, type OpenDevice } from "./lib/devices";
+  import { deviceLink, discoverDevices, idOf, isModule, isRecording, listDevices, openDevicesOf, type OpenDevice } from "./lib/devices";
   import type { SchemaJson } from "./lib/panel";
   import type { DeviceSession, SessionPool } from "./lib/session.svelte";
   import { kindSignature, offersOf, startPreset, views } from "./lib/views";
@@ -289,7 +288,7 @@
   async function findDevices(): Promise<void> {
     try {
       found = (await discoverDevices(client))
-        .filter((entry) => !entry.open && !entry.in_use && !isModule(entry) && !entry.address.startsWith("file:"))
+        .filter((entry) => !entry.open && !entry.in_use && !isModule(entry) && !isRecording(entry))
         .map((entry) => ({ address: entry.address, name: displayName(entry.label, entry.serial, entry.address) }));
     } catch {
       // the list keeps the open ones

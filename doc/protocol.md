@@ -19,7 +19,7 @@ Event: `{"event": "device.values", "params": {...}}`.
 `method`, or names an unknown method gets `bad_request`. Times are ISO 8601 UTC with microseconds.
 
 Error codes: `invalid_argument`, `unsupported`, `busy`, `timeout`, `cancelled`, `device_error`, `disconnected`,
-`io_error`, `no_such_device`, `bad_request`. `target` names the parameter or action, when there is one. An error means the
+`io_error`, `no_such_device`, `bad_request`, `other_device`. `target` names the parameter or action, when there is one. An error means the
 call was not carried out. A write the device refused is not an error: it is a result with `outcome` `rejected`.
 
 ## A first session
@@ -62,7 +62,7 @@ after closing and reopening.
 | Method | Params | Result |
 | --- | --- | --- |
 | `hello` | `{"protocol": 2}` | `{"server", "protocol", "run"}`; `run` changes on every server start |
-| `devices.discover` | `{"local": bool}` optional | `{"devices": [{"address", "label", "serial", "in_use", "open", "role"?}]}`; `local`: without other servers' devices |
+| `devices.discover` | `{"local": bool}` optional | `{"devices": [{"address", "label", "serial", "in_use", "open", "role"?}]}`; `local`: without other servers' devices; `role`: `calibration_module` or `recording` |
 | `devices.list` | | `{"devices": [{"device", "address", "label", "serial", "role"?}]}`: the open ones |
 | `device.open` | `{"address"}` | `{"device"}` |
 | `device.close` | `{"device", "force"?}` | `{"closed": true}`, or `{"closed": false, "users": n}` when others use it |
@@ -85,7 +85,7 @@ after closing and reopening.
 | `calibration.run` | as detect, and `"set"?` | `{"operation"}` |
 | `calibration.clear` | `{"device"}` | `{}` |
 | `calibration.save` | `{"device"}` | `{"file": <Bytes>}`; the server keeps a copy for the VNA's serial |
-| `calibration.load` | `{"device", "file"?, "force"?}` | `{"calibration"}`; `force`: of another VNA |
+| `calibration.load` | `{"device", "file"?, "force"?}` | `{"calibration"}`; `force`: of another VNA, else `other_device` |
 | `calibration.manual.start` | `{"device", "ports": [1, 2], "kits"?, "unknown_through"?, "line_delay_ps"?}` | `{}` |
 | `calibration.manual.measure` | `{"device", "step"}` | `{"operation"}` |
 | `calibration.manual.solve` | `{"device"}` | `{"calibration"}` |
@@ -181,6 +181,8 @@ Delivery, per stream in `device.watch`:
 - `latest` (default for traces): at most one frame waits; a newer one replaces it.
 - `all`: up to 1024 frames or 64 MiB wait; the oldest are dropped. A jump of `sequence` shows it.
 - `none` (default for IQ streams and streams computed from them).
+
+A held frame processed anew (`measure.set`) comes again with its `sequence`; otherwise a stream's `sequence` only rises.
 
 No frame of a device follows the answer to its `device.unwatch` or its `device.closed`.
 
