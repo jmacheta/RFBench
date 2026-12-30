@@ -36,8 +36,9 @@
   let size = $state({ width: 0, height: 0 });
   let showProvenance = $state(false);
 
-  const points = $derived(frame?.channels.find((channel) => channel.complex)?.values ?? null);
-  const unit = $derived(frame?.channels[0]?.unit ?? "");
+  const channel = $derived(frame?.channels.find((entry) => entry.complex));
+  const points = $derived(channel?.values ?? null);
+  const unit = $derived(channel?.unit ?? "");
   const stale = $derived(isStale(frame?.header.settings_sequence ?? 0, session.lastWriteSequence));
   const provenanceText = $derived(frame === null ? "" : plotProvenance(frame.header.provenance, session.schema as SchemaJson));
 
@@ -175,6 +176,9 @@
 
 <figure class="chart">
   <div bind:this={box} class="chart-box" data-stale={stale ? "true" : "false"}>
+    {#if frame === null}
+      <p>Waiting for samples…</p>
+    {/if}
     <canvas
       bind:this={canvas}
       data-stream={stream.id}

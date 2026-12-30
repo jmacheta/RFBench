@@ -201,3 +201,36 @@ test("an IQ field shows the whole value it holds", async ({ page }) => {
   await box.press("Enter");
   await expect(box).toHaveValue("1.2345 kHz");
 });
+
+test("a refused IQ value is named by its label", async ({ page }) => {
+  await open(page, "am");
+  await openGroup(page, "Traces", card(page, address));
+  const group = page.getByRole("group", { name: "Traces" });
+  await group.getByLabel("Demodulation").selectOption("fm");
+  await group.getByLabel("Post high-pass").fill("-1 kHz");
+  await group.getByLabel("Post high-pass").press("Enter");
+  await expect(group).toContainText("Post high-pass is negative");
+});
+
+test("a CCDF without a peak / average still reads its levels", async ({ page }) => {
+  await page.routeWebSocket(/\/ws$/, (socket) => {
+    const server = socket.connectToServer();
+    server.onMessage((message) => {
+      if (typeof message === "string") {
+        socket.send(message);
+        return;
+      }
+      const length = message.readUInt32LE(0);
+      const header = JSON.parse(message.subarray(4, 4 + length).toString());
+      delete header.info?.["ccdf.papr"];
+      const head = Buffer.from(JSON.stringify(header));
+      const prefix = Buffer.alloc(4);
+      prefix.writeUInt32LE(head.length);
+      socket.send(Buffer.concat([prefix, head, Buffer.alloc((4 - (head.length % 4)) % 4), message.subarray(4 + length + ((4 - (length % 4)) % 4))]));
+    });
+  });
+  await open(page, "fm");
+  await show(page, "rx.ccdf|iq_ccdf");
+  await expect(tile(page).locator('[data-result="10 %"] .num')).toHaveText(/\d/);
+  await expect(tile(page).locator('[data-result="10 %"] .num')).not.toHaveText(/NaN/);
+});

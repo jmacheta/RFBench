@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import type { Range } from "./lib/axis";
   import { numberText, parseQuantity } from "./lib/format";
   import { palette_labels, paletteCss, palettes } from "./lib/waterfall";
@@ -26,9 +27,9 @@
     const next = range === null ? null : { ...range, [end]: typed.ok ? typed.value : NaN };
     if (next !== null && next.min < next.max) {
       onRange(next);
-    } else {
-      input.value = shown(range?.[end]);
     }
+    // Also when the value did not change, or what was typed stays.
+    void tick().then(() => (input.value = shown(range?.[end])));
   }
 </script>
 

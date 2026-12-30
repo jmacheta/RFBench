@@ -58,12 +58,12 @@
     return min === "" ? "" : ` (${min} to ${text(info[`iqv.${id}_max`], unit, 4)})`;
   }
 
-  function commit(id: Field["id"], unit: "s" | "Hz", input: HTMLInputElement): void {
+  function commit({ id, label, unit }: Field, input: HTMLInputElement): void {
     let value = 0;
     if (input.value.trim() !== "") {
       const parsed = parseQuantity(input.value, unit);
       if (!parsed.ok || (id !== "offset" && parsed.value < 0)) {
-        error = parsed.ok ? `${id} is negative` : parsed.reason;
+        error = parsed.ok ? `${label} is negative` : parsed.reason;
         return;
       }
       value = parsed.value;
@@ -91,7 +91,7 @@
     title={field.title + limits(field.id, field.unit)}
     placeholder={field.id === "offset" ? "0 Hz" : field.id.endsWith("_pass") ? "Off" : text(frame?.header.provenance?.[`iqv.${field.id}`], field.unit, 3) || "Auto"}
     value={text(setting[field.id], field.unit)}
-    onchange={(event) => commit(field.id, field.unit, event.currentTarget)}
+    onchange={(event) => commit(field, event.currentTarget)}
   />
 {/snippet}
 
