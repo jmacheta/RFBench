@@ -7,6 +7,7 @@
 #include <complex>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <limits>
 #include <numbers>
 #include <optional>
@@ -22,9 +23,9 @@ using namespace rfbench::device;
 namespace {
 
 constexpr double sweep_margin_s = 0.1; // the first frame of a watch waits one sweep time plus this
-constexpr std::string_view continuous_poll =
-    "STAT:QUES?;:STAT:QUES:POW?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y?;:UNIT:POW?;:SYST:POS:GPS?;:SYST:POS:GPS:CONN?;:SYST:POS:GPS:CORR:FREQ?;:TRIG:SOUR?;:"
-    "TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?"; // one round trip
+// The two status numbers, the settings and the GPS state.
+constexpr std::size_t settings_parts = 27;
+constexpr std::size_t poll_parts = 2 + settings_parts + 3;
 } // namespace
 
 Result<void> FshDevice::acquire(Sink &sink) {
@@ -33,144 +34,134 @@ Result<void> FshDevice::acquire(Sink &sink) {
     sink.frame(*held_frame);
     held_frame.reset();
   }
-  mode_check_done = false;
-  mode_changed = false;
+  bool mode_checked = false; // one INST? per call, whichever flow asks it
   for(;;) {
     // A call that resumes a pending measurement does not check the mode; the spectrum analyzer's flows check it after a pending trace read.
-    if(mode == "network_analyzer" && !mode_check_done && (continuous || !pending.has_value())) {
-      if(auto const ok = check_mode(sink); !ok.has_value()) {
-        return fail_acquire(ok.error(), sink);
+    if(mode == Mode::network && !mode_checked && (continuous || !pending.has_value())) {
+      auto const checked = check_mode(sink);
+      if(!checked.has_value()) {
+        return std::unexpected(checked.error());
       }
-      if(mode_changed) {
-        mode_changed = false;
+      mode_checked = true;
+      if(*checked == Step::other_mode) {
         continue;
       }
     }
-    auto ran = continuous ? acquire_continuous(sink) : acquire_single(sink);
-    if(ran.has_value() && mode_changed) {
-      mode_changed = false;
-      continue; // the mode changed under the call: it runs the flow of the new mode
+    auto const ran = continuous ? acquire_continuous(sink, mode_checked) : acquire_single(sink, mode_checked);
+    if(!ran.has_value()) {
+      return std::unexpected(ran.error());
     }
-    return ran;
+    if(*ran != Step::other_mode) {
+      return {};
+    }
   }
 }
 
-// Close ends with cancelled, idle turns the sweep off, a pause leaves it running; nullopt while no stop holds.
-std::optional<Result<void>> FshDevice::continuous_stop(Sink &sink) {
+// Close ends with cancelled, idle turns the sweep off, a pause leaves it running.
+Result<Step> FshDevice::continuous_stop(Sink &sink) {
   auto const stop = sink.stop_requested();
   if(stop == StopReason::none) {
-    return std::nullopt;
+    return Step::go_on;
   }
   if(stop == StopReason::close) {
     return cancelled("acquire was ended by close");
   }
   if(stop == StopReason::idle) {
-    std::vector<std::string_view> commands;
-    if(std::exchange(real32, false)) {
-      commands.emplace_back("FORM ASC"); // the instrument does not stay in REAL,32
+    if(std::exchange(real32, false)) { // the instrument does not stay in REAL,32
+      if(auto const sent = scpi.write("FORM ASC"); !sent.has_value()) {
+        return std::unexpected(lift(sent.error()));
+      }
     }
-    if(std::exchange(sweeping, false)) {
-      commands.emplace_back("INIT:CONT ON"); // the front panel's normal state
-    }
-    for(auto const command : commands) {
-      if(auto const sent = scpi.write(command); !sent.has_value()) {
-        return fail_acquire(lift(sent.error()), sink);
+    if(std::exchange(sweeping, false) || held_still) {
+      if(auto const sent = set_continuous(true); !sent.has_value()) {
+        return std::unexpected(lift(sent.error()));
       }
     }
   }
-  return Result<void>{};
+  return Step::done;
 }
 
-// The returned Result ends the call; nullopt when the watch goes on.
-std::optional<Result<void>> FshDevice::begin_watch(Sink &sink, bool &mode_checked) {
-  if(mode == "network_analyzer") {
+Result<Step> FshDevice::begin_watch(Sink &sink, bool &mode_checked) {
+  if(mode == Mode::network) {
     if(auto const ok = set_up_nan(sink); !ok.has_value()) {
-      return fail_acquire(ok.error(), sink);
+      return std::unexpected(ok.error());
     }
   } else if(trace.has_value()) {
     if(auto const ok = read_trace(sink); !ok.has_value()) {
-      return fail_acquire(ok.error(), sink);
+      return std::unexpected(ok.error());
     }
-  } else if(!mode_checked) { // one INST? per call: a handoff from the other mode's flow has asked it already
-    if(auto const ok = check_mode(sink); !ok.has_value()) {
-      return fail_acquire(ok.error(), sink);
-    }
+  } else if(!mode_checked) {
     mode_checked = true;
-    if(mode_changed) {
-      return Result<void>{}; // the mode changed under the call: acquire runs the flow of the new mode
-    }
+    return check_mode(sink);
   }
-  return std::nullopt;
+  return Step::go_on;
 }
 
-Result<void> FshDevice::acquire_continuous(Sink &sink) {
-  bool const nan = mode == "network_analyzer";
-  bool mode_checked = mode_check_done; // acquire checked the mode when the call began in the network analyzer mode
-  if(auto const ended = begin_watch(sink, mode_checked); ended.has_value()) {
-    return *ended;
+Result<Step> FshDevice::acquire_continuous(Sink &sink, bool &mode_checked) {
+  bool const nan = mode == Mode::network;
+  if(auto const begun = begin_watch(sink, mode_checked); !begun.has_value() || *begun != Step::go_on) {
+    return begun;
   }
   for(;;) {
-    if(auto const pass = prepare_watch_pass(sink, mode_checked); pass.has_value()) {
-      return *pass;
+    if(auto const pass = prepare_watch_pass(sink, mode_checked); !pass.has_value() || *pass != Step::go_on) {
+      return pass;
     }
     if(!nan && waits_for_trigger(settings.trigger_source)) {
-      if(auto const waited = wait_for_trigger(sink); waited.has_value()) {
-        return *waited;
+      if(auto const waited = wait_for_trigger(sink); !waited.has_value() || *waited != Step::go_on) {
+        return waited;
       }
       continue; // the poll is due: the next pass reads it, and a changed source resumes the normal steps
     }
-    if(auto const waited = wait_sweep_window(sink, nan ? nan_settings.sweep_time_s : settings.sweep_time_s); waited.has_value()) {
-      return *waited;
+    if(auto const waited = wait_sweep_window(sink, nan ? nan_settings.sweep_time_s : settings.sweep_time_s);
+       !waited.has_value() || *waited != Step::go_on) {
+      return waited;
     }
     if(nan) {
-      if(auto const pass = read_nan_frame(sink); pass.has_value()) {
-        return *pass;
+      if(auto const pass = read_nan_frame(sink); !pass.has_value() || *pass != Step::go_on) {
+        return pass;
       }
       continue;
     }
     if(auto const started = start_trace(); !started.has_value()) {
-      return fail_acquire(started.error(), sink);
+      return std::unexpected(started.error());
     }
     if(auto const ok = read_trace(sink); !ok.has_value()) {
-      return fail_acquire(ok.error(), sink);
+      return std::unexpected(ok.error());
     }
   }
 }
 
-// The returned Result ends the call; nullopt when the pass may read its trace.
-std::optional<Result<void>> FshDevice::prepare_watch_pass(Sink &sink, bool &mode_checked) {
-  if(auto const stop = continuous_stop(sink); stop.has_value()) {
+// go_on when the pass may read its trace.
+Result<Step> FshDevice::prepare_watch_pass(Sink &sink, bool &mode_checked) {
+  if(auto const stop = continuous_stop(sink); !stop.has_value() || *stop != Step::go_on) {
     return stop;
   }
   if(!mode_checked) {
     mode_checked = true;
-    if(auto const ok = check_mode(sink); !ok.has_value()) {
-      return fail_acquire(ok.error(), sink);
-    }
-    if(mode_changed) {
-      return Result<void>{}; // the mode changed under the call: acquire runs the flow of the new mode
+    if(auto const checked = check_mode(sink); !checked.has_value() || *checked != Step::go_on) {
+      return checked;
     }
   }
   if(std::chrono::steady_clock::now() - last_status >= options.status_interval) {
     if(auto const ok = poll_continuous(sink); !ok.has_value()) {
-      return fail_acquire(ok.error(), sink);
+      return std::unexpected(ok.error());
     }
   }
   if(!sweeping) {
-    if(auto const sent = scpi.write("INIT:CONT ON"); !sent.has_value()) {
-      return fail_acquire(lift(sent.error()), sink);
+    if(auto const sent = set_continuous(true); !sent.has_value()) {
+      return std::unexpected(lift(sent.error()));
     }
     sweeping = true;
     sweep_started = std::chrono::steady_clock::now();
   }
-  return std::nullopt;
+  return Step::go_on;
 }
 
 // No query is written while the FSH waits for a signal; the wait ends at the poll that is due.
-std::optional<Result<void>> FshDevice::wait_for_trigger(Sink &sink) {
+Result<Step> FshDevice::wait_for_trigger(Sink &sink) {
   auto last_report = SteadyTime{};
   for(;;) {
-    if(auto const stop = continuous_stop(sink); stop.has_value()) {
+    if(auto const stop = continuous_stop(sink); !stop.has_value() || *stop != Step::go_on) {
       return stop;
     }
     auto const now = std::chrono::steady_clock::now();
@@ -180,25 +171,25 @@ std::optional<Result<void>> FshDevice::wait_for_trigger(Sink &sink) {
     }
     auto const left = last_status + options.status_interval - now;
     if(left <= SteadyTime::duration::zero()) {
-      return std::nullopt;
+      return Step::go_on;
     }
     std::this_thread::sleep_for(std::min<SteadyTime::duration>(left, slice));
   }
 }
 
-// `sweep_time_s` is the mode's copy; nullopt when the window elapsed.
-std::optional<Result<void>> FshDevice::wait_sweep_window(Sink &sink, double sweep_time_s) {
+// `sweep_time_s` is the mode's copy; go_on when the window elapsed.
+Result<Step> FshDevice::wait_sweep_window(Sink &sink, double sweep_time_s) {
   RFBENCH_ASSERT(sweep_time_s >= 0);
   auto const wait_s = sweep_time_s + sweep_margin_s;
   auto last_report = sweep_started;
   for(;;) {
-    if(auto const stop = continuous_stop(sink); stop.has_value()) {
+    if(auto const stop = continuous_stop(sink); !stop.has_value() || *stop != Step::go_on) {
       return stop;
     }
     auto const now = std::chrono::steady_clock::now();
     auto const elapsed = std::chrono::duration<double>(now - sweep_started).count();
     if(elapsed >= wait_s) {
-      return std::nullopt;
+      return Step::go_on;
     }
     if(now - last_report >= progress_interval) {
       last_report = now;
@@ -209,85 +200,88 @@ std::optional<Result<void>> FshDevice::wait_sweep_window(Sink &sink, double swee
   }
 }
 
-Result<void> FshDevice::acquire_single(Sink &sink) {
-  bool mode_checked = mode_check_done; // acquire checked the mode when the call began in the network analyzer mode
+Result<Step> FshDevice::acquire_single(Sink &sink, bool &mode_checked) {
   for(;;) {
     if(auto const stop = sink.stop_requested(); stop != StopReason::none) {
-      return ended_by(stop);
+      return ended_by(stop).transform([] { return Step::done; });
     }
     if(!pending.has_value()) {
-      auto const begin = start_next_measurement(sink, mode_checked);
-      if(!begin.has_value()) {
-        return fail_acquire(begin.error(), sink);
-      }
-      if(!*begin) {
-        return {};
+      auto const begun = start_next_measurement(sink, mode_checked);
+      if(!begun.has_value() || *begun != Step::go_on) {
+        return begun;
       }
       mode_checked = true;
       continue;
     }
     if(auto const stepped = step_measurement(sink); !stepped.has_value()) {
-      return fail_acquire(stepped.error(), sink);
+      return std::unexpected(stepped.error());
     }
   }
 }
 
-// False ends the call: continuous is off and nothing is armed.
-Result<bool> FshDevice::start_next_measurement(Sink &sink, bool mode_checked) {
-  bool const status_due = std::chrono::steady_clock::now() - last_status >= options.status_interval;
-  if(!mode_checked || status_due) {
-    Result<void> ok = mode_checked ? Result<void>{} : check_mode(sink);
-    if(ok.has_value() && status_due && !mode_changed) {
-      ok = poll_status(sink); // no poll after a mode change: the new mode polls its own
+// done: continuous is off and nothing is armed.
+Result<Step> FshDevice::start_next_measurement(Sink &sink, bool mode_checked) {
+  if(!mode_checked) {
+    if(auto const checked = check_mode(sink); !checked.has_value() || *checked != Step::go_on) {
+      return checked; // no poll after a mode change: the new mode polls its own
     }
-    if(!ok.has_value()) {
+  }
+  if(std::chrono::steady_clock::now() - last_status >= options.status_interval) {
+    if(auto const ok = poll_status(sink); !ok.has_value()) {
       return std::unexpected(ok.error());
-    }
-    if(mode_changed) {
-      return false; // the mode changed under the call: acquire runs the flow of the new mode
     }
   }
   if(!continuous && !armed) {
-    return false;
+    return Step::done;
   }
   if(auto const started = start_measurement(sink); !started.has_value()) {
     return std::unexpected(started.error());
   }
-  return true;
+  return Step::go_on;
 }
 
 // One round trip; no settings or power query.
 Result<void> FshDevice::poll_continuous(Sink &sink) {
   Values const before = snapshot();
-  std::string const selected = schema_selection();
-  if(auto const ok = mode == "network_analyzer" ? read_nan_poll() : read_poll(); !ok.has_value()) {
+  if(auto const ok = mode == Mode::network ? read_nan_poll() : read_poll(); !ok.has_value()) {
     return ok;
   }
-  finish_poll(sink, before, selected);
+  last_status = std::chrono::steady_clock::now();
+  report_changes(sink, before);
+  tell_changes(sink);
   return {};
 }
 
 Result<void> FshDevice::read_poll() {
-  auto const reply = scpi.query(continuous_poll);
+  auto const reply = ask(std::format("STAT:QUES?;:STAT:QUES:POW?;:{};:{}", settings_query, gps_state_query));
   if(!reply.has_value()) {
-    return std::unexpected(lift(reply.error()));
+    return std::unexpected(reply.error());
   }
-  auto const poll = parse_fsh_poll(*reply);
-  if(!poll.has_value()) {
-    return std::unexpected(poll.error());
+  auto const parts = split(*reply, ';');
+  if(parts.size() != poll_parts) {
+    return std::unexpected(device_error(std::format("the status poll reply has {} fields, not {}: '{}'", parts.size(), poll_parts, *reply)));
   }
-  last_flags = poll->flags;
-  settings.ref_level = poll->ref_level;
-  settings.display_range_db = poll->display_range_db;
-  settings.unit = poll->unit;
-  settings.trigger_source = poll->trigger_source;
-  settings.trigger_slope = poll->trigger_slope;
-  settings.impedance_ohm = poll->impedance_ohm;
-  settings.reference = poll->reference;
-  apply_gps_state(FshGpsState{.receiver = poll->gps_receiver, .connected = poll->gps_connected, .correction = poll->gps_correction});
+  auto const joined = [&parts](std::size_t first, std::size_t count) {
+    return parts | std::views::drop(first) | std::views::take(count) | std::views::join_with(';') | std::ranges::to<std::string>();
+  };
+  auto const flags = fsh_flags(joined(0, 2));
+  if(!flags.has_value()) {
+    return std::unexpected(flags.error());
+  }
+  auto const parsed = parse_fsh_settings(joined(2, settings_parts));
+  if(!parsed.has_value()) {
+    return std::unexpected(parsed.error());
+  }
+  auto const gps = parse_fsh_gps_state(joined(2 + settings_parts, 3));
+  if(!gps.has_value()) {
+    return std::unexpected(gps.error());
+  }
+  last_flags = *flags;
+  settings = *parsed;
+  apply_gps_state(*gps);
   if(gps_state.receiver && gps_state.connected) {
     if(auto const ok = read_gps_position(); !ok.has_value()) { // one extra round trip
-      return std::unexpected(ok.error());
+      return ok;
     }
   }
   return {};
@@ -307,14 +301,10 @@ Result<void> FshDevice::read_nan_poll() {
   return {};
 }
 
-// The level unit, or the network analyzer's selection.
-std::string FshDevice::schema_selection() const { return mode == "network_analyzer" ? nan_settings.s_parameter : settings.unit; }
-
-void FshDevice::finish_poll(Sink &sink, Values const &before, std::string const &selected) {
-  last_status = std::chrono::steady_clock::now();
-  report_changes(sink, before);
-  if(schema_selection() != selected) {
-    built_schema = build_schema();
+// Also a change a read has synced, as the schema told is kept apart.
+void FshDevice::tell_changes(Sink &sink) {
+  if(auto now = schema(); now != told_schema) {
+    told_schema = std::move(now);
     sink.schema_changed();
   }
 }
@@ -322,8 +312,7 @@ void FshDevice::finish_poll(Sink &sink, Values const &before, std::string const 
 // The GPS only in the spectrum analyzer mode.
 Result<void> FshDevice::poll_status(Sink &sink) {
   Values const before = snapshot();
-  std::string const selected = schema_selection();
-  bool const nan = mode == "network_analyzer";
+  bool const nan = mode == Mode::network;
   if(auto const ok = nan ? read_nan_settings() : read_settings(); !ok.has_value()) {
     return ok;
   }
@@ -335,24 +324,25 @@ Result<void> FshDevice::poll_status(Sink &sink) {
       return ok;
     }
   }
-  finish_poll(sink, before, selected);
+  last_status = std::chrono::steady_clock::now();
+  report_changes(sink, before);
+  tell_changes(sink);
   return {};
 }
 
 // Also reports a change that a read synced and left unreported; a third mode ends the call with its message.
-Result<void> FshDevice::check_mode(Sink &sink) {
+Result<Step> FshDevice::check_mode(Sink &sink) {
   auto const reply = read_mode();
   if(!reply.has_value()) {
     return std::unexpected(reply.error());
   }
-  mode_check_done = true;
   auto const found = mode_of(*reply);
   if(!found.has_value()) {
-    if(mode != "other" || mode_unreported) { // reported once: a retry in the same mode moves nothing
-      mode = "other";
+    if(mode != Mode::other || mode_unreported) { // reported once: a retry in the same mode moves nothing
+      mode = Mode::other;
       mode_unreported = false;
       ++sequence;
-      sink.changed({{Id{"mode"}, Value{mode}}}, sequence);
+      sink.changed({{Id{"mode"}, Value{mode_id(mode)}}}, sequence);
     }
     return std::unexpected(device_error(mode_message(*reply), "mode"));
   }
@@ -362,13 +352,15 @@ Result<void> FshDevice::check_mode(Sink &sink) {
     sweeping = false; // the sweep state belongs to the mode; the next watch sends INIT:CONT ON again
     ++sequence;       // the mode is shapes_data
     auto const read = read_mode_values();
-    built_schema = build_schema();
-    sink.changed({{Id{"mode"}, Value{mode}}}, sequence);
+    told_schema = schema();
+    sink.changed({{Id{"mode"}, Value{mode_id(mode)}}}, sequence);
     sink.schema_changed();
-    mode_changed = true;
-    return read;
+    if(!read.has_value()) {
+      return std::unexpected(read.error());
+    }
+    return Step::other_mode;
   }
-  return {};
+  return Step::go_on;
 }
 
 // A shapes_data change raises the sequence.
@@ -376,6 +368,7 @@ void FshDevice::report_changes(Sink &sink, Values const &before) {
   Values changed;
   bool shapes = false;
   auto const after = snapshot();
+  RFBENCH_ASSERT(before.size() == after.size()); // compared by place
   for(auto const &[entry_index, value] : enumerate(after)) {
     auto const index = static_cast<std::size_t>(entry_index);
     if(!same_value(before[index].second, value.second)) {
@@ -393,7 +386,8 @@ void FshDevice::report_changes(Sink &sink, Values const &before) {
 
 // The setup is written unchecked: an instrument that refuses one keeps its state, and the *CLS clears the queue entry.
 Result<void> FshDevice::start_measurement(Sink &sink) {
-  bool const nan = mode == "network_analyzer";
+  RFBENCH_ASSERT(!pending.has_value());
+  bool const nan = mode == Mode::network;
   if(nan) {
     if(auto const ok = set_up_nan(sink); !ok.has_value()) {
       return ok;
@@ -403,7 +397,7 @@ Result<void> FshDevice::start_measurement(Sink &sink) {
     real32 = false;
   }
   // In continuous sweep mode the overall measurement never ends and the *ESR? poll never completes (manual).
-  std::ignore = scpi.write("INIT:CONT OFF");
+  std::ignore = set_continuous(false);
   if(!nan) {
     std::ignore = scpi.write("TRIG:SOUR " + std::string{find_scpi(trigger_sources, settings.trigger_source).value_or(settings.trigger_source)});
   }
@@ -413,21 +407,20 @@ Result<void> FshDevice::start_measurement(Sink &sink) {
   Pending measurement;
   measurement.start = std::chrono::steady_clock::now();
   measurement.wall_start = std::chrono::system_clock::now();
-  measurement.sequence = sequence;
-  measurement.center_hz = nan ? nan_settings.center_hz : settings.center_hz;
-  measurement.span_hz = nan ? nan_settings.span_hz : settings.span_hz;
-  measurement.sweep_time_s = nan ? nan_settings.sweep_time_s : settings.sweep_time_s;
-  measurement.nan = nan;
+  measurement.taken = Taken{.center_hz = nan ? nan_settings.center_hz : settings.center_hz,
+                            .span_hz = nan ? nan_settings.span_hz : settings.span_hz,
+                            .sweep_time_s = nan ? nan_settings.sweep_time_s : settings.sweep_time_s,
+                            .sequence = sequence,
+                            .unit = nan ? std::string{} : std::string{unit_label(settings.unit)},
+                            .provenance = provenance_now()};
+  measurement.mode = mode;
   if(nan) {
     measurement.channel = nan_channel_id(nan_settings.s_parameter); // the S-parameter frame's channel carries no unit
-  } else {
-    measurement.unit = std::string{unit_label(settings.unit)};
   }
-  measurement.provenance = provenance_now();
   // The network analyzer mode carries no trigger parameter; its measurement runs under the source the instrument holds.
   measurement.waiting = !nan && waits_for_trigger(settings.trigger_source);
   auto const sweeps = nan ? nan_settings.sweep_count : settings.sweep_count;
-  measurement.estimate_s = static_cast<double>(std::max<std::int64_t>(1, sweeps)) * (measurement.sweep_time_s + sweep_overhead_s);
+  measurement.estimate_s = static_cast<double>(std::max<std::int64_t>(1, sweeps)) * (measurement.taken.sweep_time_s + sweep_overhead_s);
   measurement.last_report = measurement.start;
   armed = false;
   pending = std::move(measurement);
@@ -437,25 +430,15 @@ Result<void> FshDevice::start_measurement(Sink &sink) {
   return {};
 }
 
-Result<void> FshDevice::fail_acquire(Error error, Sink &sink) {
-  if(error.code == Code::cancelled) {
-    if(auto const stop = sink.stop_requested(); stop == StopReason::pause || stop == StopReason::idle) {
-      return {}; // an abort of a wait for a pause or idle ends the call without an error
-    }
-  }
-  return std::unexpected{std::move(error)};
-}
-
 // *ESR? polls the end, the flags open the trace read; the network analyzer adds CAL:STAT? and the second trace.
 Result<void> FshDevice::process_reply(Sink &sink) {
-  if(!reply.has_value() || !pending.has_value()) {
-    return {}; // the callers hand it the reply of a running measurement
-  }
+  RFBENCH_ASSERT(reply.has_value() && pending.has_value());
   std::string const reply_text = *reply;
   reply.reset();
   auto const kind = std::exchange(awaiting, Await::none);
   Pending &measurement = *pending;
-  bool const nan = measurement.nan; // the measurement's mode, not the live copy: a sync during the measurement keeps its frames of the mode that ran
+  bool const nan = measurement.mode ==
+                   Mode::network; // the measurement's mode, not the live copy: a sync during the measurement keeps its frames of the mode that ran
   if(kind == Await::esr) {
     return process_esr_reply(measurement, reply_text);
   }
@@ -512,19 +495,12 @@ Result<void> FshDevice::process_reply(Sink &sink) {
   }
   Frame frame;
   frame.stream = "spectrum";
-  frame.settings_sequence = measurement.sequence;
+  frame.settings_sequence = measurement.taken.sequence;
   frame.time_start = measurement.wall_start;
   frame.time = measurement.wall_end;
-  if(measurement.span_hz == 0) { // zero span: the axis is time
-    frame.x = Axis{.points = Grid{.start = 0, .stop = measurement.sweep_time_s, .count = static_cast<std::uint32_t>(trace_points)}, .unit = "s"};
-  } else {
-    frame.x = Axis{.points = Grid{.start = measurement.center_hz - (measurement.span_hz / 2),
-                                  .stop = measurement.center_hz + (measurement.span_hz / 2),
-                                  .count = static_cast<std::uint32_t>(trace_points)},
-                   .unit = "Hz"};
-  }
-  frame.channels.push_back(Channel{.id = Id{"trace[1]"}, .unit = measurement.unit, .data = std::move(*levels)});
-  frame.provenance = std::move(measurement.provenance);
+  frame.x = axis_of(measurement.taken);
+  frame.channels.push_back(Channel{.id = Id{"trace[1]"}, .unit = measurement.taken.unit, .data = std::move(*levels)});
+  frame.provenance = std::move(measurement.taken.provenance);
   frame.uncalibrated = measurement.flags.uncalibrated;
   frame.overload = measurement.flags.overload;
   pending.reset();
@@ -621,25 +597,30 @@ Result<void> FshDevice::step_measurement(Sink &sink) {
 }
 
 void FshDevice::report_progress(Progress &progress) {
-  if(!pending.has_value()) {
-    return; // the callers report the progress of a running measurement
-  }
+  RFBENCH_ASSERT(pending.has_value());
   auto const now = std::chrono::steady_clock::now();
   if(now - pending->last_report >= progress_interval) {
     pending->last_report = now;
-    if(pending->waiting) {
-      progress.report(std::numeric_limits<double>::quiet_NaN(), "waiting for trigger");
-      return;
-    }
-    auto const elapsed = std::chrono::duration<double>(now - pending->start).count();
-    progress.report(std::min(max_progress_fraction, elapsed / pending->estimate_s), "sweep");
+    report_sweep(progress, pending->waiting, std::chrono::duration<double>(now - pending->start).count(), pending->estimate_s);
   }
 }
 
+void FshDevice::report_sweep(Progress &progress, bool waiting, double elapsed_s, double estimate_s) {
+  if(waiting) {
+    progress.report(std::numeric_limits<double>::quiet_NaN(), "waiting for trigger");
+    return;
+  }
+  progress.report(std::min(max_progress_fraction, elapsed_s / estimate_s), "sweep");
+}
+
 // The floor of the options or twice the estimate, whichever is more.
+double FshDevice::limit_of(double estimate_s) const {
+  return std::max(std::chrono::duration<double>(options.sweep_limit_floor).count(), 2 * estimate_s);
+}
+
 double FshDevice::limit_s() const {
-  double const estimate = pending.has_value() ? pending->estimate_s : 0;
-  return std::max(std::chrono::duration<double>(options.sweep_limit_floor).count(), 2 * estimate);
+  RFBENCH_ASSERT(pending.has_value());
+  return limit_of(pending->estimate_s);
 }
 
 } // namespace rfbench::plugins::fsh

@@ -38,7 +38,10 @@ std::vector<double> joined_axis(std::vector<ScanRange> const &ranges) {
 }
 
 /** Where two ranges meet the frequency stands twice; the second one goes. */
-void drop_repeated(std::vector<double> &axis, std::vector<std::vector<float>> &traces) {
+void drop_repeated(std::vector<double> &axis, std::span<std::vector<float>> traces) {
+  for([[maybe_unused]] auto const &trace : traces) {
+    RFBENCH_ASSERT(trace.size() == axis.size());
+  }
   std::size_t kept = 0;
   for(auto const point : iota(std::size_t{0}, axis.size())) {
     if(kept > 0 && axis[point] <= axis[kept - 1]) {
@@ -56,7 +59,7 @@ void drop_repeated(std::vector<double> &axis, std::vector<std::vector<float>> &t
   }
 }
 
-std::vector<double> between(double start, double stop, std::size_t points) {
+std::vector<double> between(double start, double stop, std::size_t points) RFBENCH_PRE(points >= 1) {
   double const step = points > 1 ? (stop - start) / static_cast<double>(points - 1) : 0;
   return iota(std::size_t{0}, points) | std::views::transform([=](std::size_t point) { return start + (static_cast<double>(point) * step); }) |
          std::ranges::to<std::vector>();
@@ -75,7 +78,10 @@ Result<void> EsrDevice::acquire(Sink &sink) {
     }
     auto const stepped = pending.has_value() ? step_measurement(sink, *pending) : idle_step(sink);
     if(!stepped.has_value()) {
-      pending.reset();
+      if(pending.has_value()) {
+        std::ignore = scpi.write("ABOR"); // else the instrument goes on measuring
+        pending.reset();
+      }
       return stepped;
     }
   }
@@ -83,10 +89,10 @@ Result<void> EsrDevice::acquire(Sink &sink) {
 
 Result<void> EsrDevice::idle_step(Sink &sink) {
   if(look_due || std::chrono::steady_clock::now() - last_look >= options.status_interval) {
-    look_due = false;
     if(auto const looked = look_for_changes(sink); !looked.has_value()) {
       return looked;
     }
+    look_due = false;
   }
   if(continuous || armed) {
     return start_measurement();
@@ -100,12 +106,13 @@ Result<void> EsrDevice::idle_step(Sink &sink) {
 
 /** Settings changed on the front panel. */
 Result<void> EsrDevice::look_for_changes(Sink &sink) {
-  if(auto const done = read_mode().and_then([this] { return refresh(); }); !done.has_value()) {
+  if(auto const done = reread(); !done.has_value()) {
     return done;
   }
   last_look = std::chrono::steady_clock::now();
   News news = take_news();
   if(!news.values.empty()) {
+    readings_refused = false;
     sink.changed(std::move(news.values), sequence);
   }
   if(news.schema) {
@@ -128,6 +135,7 @@ double EsrDevice::expected_seconds() const {
 }
 
 Result<void> EsrDevice::start_measurement() {
+  RFBENCH_ASSERT(!pending.has_value());
   bool const single = std::exchange(armed, false);
   if(receiving() && held_text("scan.method") == "cw") {
     return fail(Code::unsupported, "it scans at a fixed frequency; choose a scan method", "scan.method");
@@ -149,6 +157,12 @@ Result<void> EsrDevice::start_measurement() {
 }
 
 Result<void> EsrDevice::step_measurement(Sink &sink, Pending const measurement) {
+  // the panel may end the measurement, and then *ESR? never says so
+  if(std::chrono::steady_clock::now() - last_look >= options.status_interval) {
+    if(auto const looked = look_for_changes(sink); !looked.has_value() || !pending.has_value()) {
+      return looked;
+    }
+  }
   auto const ended = measurement_ended();
   if(!ended.has_value()) {
     return std::unexpected(ended.error());
@@ -159,7 +173,9 @@ Result<void> EsrDevice::step_measurement(Sink &sink, Pending const measurement) 
     if(!frame.has_value()) {
       return std::unexpected(frame.error());
     }
-    sink.frame(*std::move(frame));
+    if(frame->has_value()) {
+      sink.frame(**std::move(frame));
+    }
     return {};
   }
   double const elapsed_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - measurement.start).count();
@@ -203,12 +219,30 @@ Frame EsrDevice::frame_of(std::string_view stream_id, WallTime start) const {
   return frame;
 }
 
-Result<Frame> EsrDevice::measured_frame(Pending const &measurement) {
-  auto const status = ask("STAT:QUES?;:STAT:QUES:POW?");
+/** FREQ:STAR and FREQ:STOP as held; nothing for a scan of ranges. */
+std::optional<std::pair<double, double>> EsrDevice::held_window() const {
+  if(receiving()) {
+    return ranges_in_use || ranges.empty() ? std::nullopt : std::optional{std::pair{ranges.front().start_hz, ranges.front().stop_hz}};
+  }
+  if(!held.contains("sweep.start") || !held.contains("sweep.stop")) {
+    return std::nullopt;
+  }
+  return std::pair{held_number("sweep.start", 0), held_number("sweep.stop", 0)};
+}
+
+/** Nothing when the window was turned at the panel: the trace is not of the held axis. */
+Result<std::optional<Frame>> EsrDevice::measured_frame(Pending const &measurement) {
+  auto const window = held_window();
+  auto const status = ask(window.has_value() ? "STAT:QUES?;:STAT:QUES:POW?;:FREQ:STAR?;:FREQ:STOP?" : "STAT:QUES?;:STAT:QUES:POW?");
   if(!status.has_value()) {
     return std::unexpected(status.error());
   }
   auto const registers = split(*status, ';');
+  if(window.has_value() && (registers.size() != 4 || parse_number(registers[2]) != window->first || parse_number(registers[3]) != window->second)) {
+    look_due = true;
+    armed = armed || measurement.single;
+    return std::nullopt;
+  }
   auto const bits = [&registers](std::size_t which) {
     constexpr double all_bits = 0xFFFF;
     return static_cast<unsigned>(std::clamp(which < registers.size() ? parse_number(registers[which]).value_or(0) : 0.0, 0.0, all_bits));
@@ -261,8 +295,7 @@ Result<std::vector<double>> EsrDevice::scan_axis(std::size_t points) {
     if(all.size() == points) {
       return all;
     }
-    std::vector<std::vector<float>> none;
-    drop_repeated(all, none);
+    drop_repeated(all, {});
     if(all.size() == points) {
       return all;
     }
@@ -297,7 +330,8 @@ Result<void> EsrDevice::read_level_frame(Sink &sink) {
     return std::unexpected(readings.error());
   }
   if(!readings.has_value() || std::ssize(*readings) != active) {
-    readings_refused = true; // until a setting changes
+    readings_refused = true;         // until a setting changes
+    look_due = readings.has_value(); // another count: a detector may have been switched at the panel
     host.log(Level::warning,
              "esr: no readings of the receiver: " + (readings.has_value() ? std::format("{} levels", readings->size()) : readings.error().message));
     return {};

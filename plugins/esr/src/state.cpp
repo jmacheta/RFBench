@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <limits>
 #include <utility>
 
 namespace rfbench::plugins::esr {
@@ -78,7 +79,10 @@ ScanLimits EsrDevice::scan_limits() const {
   constexpr int highest_db = 75;
   constexpr int step_db = 5;
   auto const plain = [](std::string id, std::string label) { return Choice{.id = std::move(id), .label = std::move(label), .tag_value = ""}; };
-  auto const answered = [this](RangeColumn column) { return range_columns.empty() || range_columns[std::to_underlying(column)]; };
+  // before the first range: as the receiver itself has the setting
+  auto const answered = [this](RangeColumn column, std::string_view receiver_id) {
+    return range_columns.empty() ? held.contains(receiver_id) : range_columns[std::to_underlying(column)];
+  };
   ScanLimits limits;
   // NOLINTBEGIN(readability-magic-numbers): the instrument's values
   limits.frequency = {.min = 10, .max = identity.max_frequency_hz, .step = 0};
@@ -86,16 +90,21 @@ ScanLimits EsrDevice::scan_limits() const {
   limits.rbws = {10, 30, 100, 200, 300, 1e3, 3e3, 9e3, 10e3, 30e3, 100e3, 120e3, 300e3, 1e6, 3e6, 10e6};
   // NOLINTEND(readability-magic-numbers)
   limits.max_ranges = max_ranges;
-  if(answered(RangeColumn::attenuation)) {
-    limits.attenuation.push_back(plain("auto", "Auto"));
+  if(answered(RangeColumn::attenuation, "receiver.attenuation")) {
+    if(answered(RangeColumn::attenuation_auto, "receiver.attenuation.auto")) {
+      limits.attenuation.push_back(plain("auto", "Auto"));
+    }
     for(int decibels = 0; decibels <= highest_db; decibels += step_db) {
       limits.attenuation.push_back(plain(std::to_string(decibels), std::format("{} dB", decibels)));
     }
   }
-  if(answered(RangeColumn::preamp)) {
-    limits.preamp = {plain("off", "Off"), plain("on", "On"), plain("auto", "Auto")};
+  if(answered(RangeColumn::preamp, "receiver.preamp")) {
+    limits.preamp = {plain("off", "Off"), plain("on", "On")};
+    if(answered(RangeColumn::preamp_auto, "receiver.preamp.auto")) {
+      limits.preamp.push_back(plain("auto", "Auto"));
+    }
   }
-  if(answered(RangeColumn::input)) {
+  if(answered(RangeColumn::input, "receiver.input")) {
     limits.input = {plain("1", "Input 1"), plain("2", "Input 2")};
   }
   return limits;
@@ -105,7 +114,7 @@ Values EsrDevice::values() const {
   Values all = {{"mode", mode},         {"info.model", identity.model}, {"info.serial", identity.serial}, {"info.firmware", identity.firmware},
                 {"options", installed}, {"continuous", continuous}};
   for(auto const &setting : tables.at(mode)) {
-    if(setting.answers == true && in_force(setting)) {
+    if(setting.answers == true && in_force(setting) && held.contains(setting.id)) { // none held after a mode half read
       Value value = held.at(setting.id);
       if(setting.from_bottom) {
         value = as_number(value).value_or(0) + grid_height(setting);
@@ -179,6 +188,23 @@ Result<void> EsrDevice::read_mode() {
   return {};
 }
 
+/** Reads the instrument again; a running measurement of other settings ends. */
+Result<void> EsrDevice::reread() {
+  Values const before = values();
+  if(auto const done = read_mode().and_then([this] { return refresh(); }); !done.has_value()) {
+    return done;
+  }
+  Schema const current_schema = schema();
+  auto const shaping = [&current_schema](auto const &entry) {
+    Parameter const *const parameter = find_parameter(current_schema.parameters, entry.first);
+    return entry.first == "mode" || (parameter != nullptr && parameter->shapes_data);
+  };
+  if(std::ranges::any_of(changed_since(before, values()), shaping)) {
+    abort_measurement();
+  }
+  return {};
+}
+
 /** Everything the current mode has, from the instrument. */
 Result<void> EsrDevice::refresh() {
   return read_settings(false)
@@ -188,15 +214,24 @@ Result<void> EsrDevice::refresh() {
       .and_then([this]() -> Result<void> { return receiving() && std::exchange(lists_due, false) ? read_lists() : Result<void>{}; });
 }
 
-/** The known ones in one line; one never asked before alone, because a refused query leaves no reply. */
+/** Once more when the instrument no longer answers one of the line. */
 Result<void> EsrDevice::read_settings(bool conditional) {
-  std::vector<Setting const *> asked;
+  auto const done = read_line(conditional);
+  return done.has_value() || done.error().code != Code::device_error ? done : read_line(conditional);
+}
+
+/** The known ones in one line; one never asked before alone, because a refused query leaves no reply. */
+Result<void> EsrDevice::read_line(bool conditional) {
+  std::vector<Setting *> asked;
   std::string line;
   for(auto &setting : tables.at(mode)) {
     if(setting.when.has_value() != conditional || setting.answers == false || !in_force(setting)) {
       continue;
     }
     if(!setting.answers.has_value()) {
+      if(current != nullptr) {
+        current->report(std::numeric_limits<double>::quiet_NaN(), "reading settings");
+      }
       auto const reply = ask(setting.command + "?");
       if(!reply.has_value() && reply.error().code != Code::device_error) {
         return std::unexpected(reply.error());
@@ -213,12 +248,21 @@ Result<void> EsrDevice::read_settings(bool conditional) {
   if(asked.empty()) {
     return {};
   }
+  auto const forget = [&asked] { // each is asked alone next time, which finds the refused one
+    for(Setting *const setting : asked) {
+      setting->answers.reset();
+    }
+  };
   auto const reply = ask(line);
   if(!reply.has_value()) {
+    if(reply.error().code == Code::device_error) {
+      forget();
+    }
     return std::unexpected(reply.error());
   }
   auto const parts = split(*reply, ';');
   if(parts.size() != asked.size()) {
+    forget();
     if(auto const refused = scpi.check_errors(); !refused.has_value()) { // left in the queue it would fail the next command
       return std::unexpected(to_device_error(refused.error()));
     }
@@ -267,6 +311,7 @@ Result<void> EsrDevice::probe_range_columns() {
 }
 
 Result<ScanRange> EsrDevice::read_range(int number) {
+  RFBENCH_ASSERT(range_columns.size() == range_queries.size());
   std::string line;
   for(auto const &[column, query] : enumerate(range_queries)) {
     if(range_columns[static_cast<std::size_t>(column)]) {
@@ -279,10 +324,18 @@ Result<ScanRange> EsrDevice::read_range(int number) {
   }
   std::array<std::string_view, range_queries.size()> cells{};
   auto const parts = split(*reply, ';');
+  if(std::cmp_not_equal(parts.size(), std::ranges::count(range_columns, true))) {
+    return fail(Code::device_error, std::format("range {} has other columns than asked: '{}'", number, *reply), "scan.ranges");
+  }
   std::size_t next = 0;
   for(auto const column : iota(std::size_t{0}, cells.size())) {
-    if(range_columns[column] && next < parts.size()) {
-      cells.at(column) = parts[next++];
+    if(!range_columns[column]) {
+      continue;
+    }
+    cells.at(column) = parts[next++];
+    bool const numeric = column <= std::to_underlying(RangeColumn::attenuation);
+    if(numeric && !parse_number(cells.at(column)).has_value()) {
+      return fail(Code::device_error, std::format("range {} holds '{}', no number", number, cells.at(column)), "scan.ranges");
     }
   }
   auto const text = [&cells](RangeColumn column) { return cells.at(std::to_underlying(column)); };
@@ -320,9 +373,6 @@ Result<ScanRange> EsrDevice::range_of_receiver() {
 }
 
 Result<void> EsrDevice::read_ranges() {
-  if(auto const probed = range_columns.empty() ? probe_range_columns() : Result<void>{}; !probed.has_value()) {
-    return probed;
-  }
   auto const count_reply = ask("SCAN:RANG:COUN?");
   if(!count_reply.has_value()) {
     return std::unexpected(count_reply.error());
@@ -332,6 +382,10 @@ Result<void> EsrDevice::read_ranges() {
     return fail(Code::device_error, std::format("it answers '{}' to SCAN:RANG:COUN?", *count_reply), "scan.ranges");
   }
   ranges_in_use = *count >= 1;
+  // only with a range: the instrument may refuse to be asked about none
+  if(auto const probed = ranges_in_use && range_columns.empty() ? probe_range_columns() : Result<void>{}; !probed.has_value()) {
+    return probed;
+  }
   std::vector<ScanRange> found;
   for(auto const number : iota(1, std::max(1, static_cast<int>(*count)) + 1)) {
     auto range = ranges_in_use ? read_range(number) : range_of_receiver();

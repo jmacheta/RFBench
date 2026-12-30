@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <map>
 #include <optional>
 #include <ranges>
@@ -14,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "esr_parse.hpp"
 #include "rfbench/device/device.hpp"
 #include "rfbench/device/helpers.hpp"
 #include "rfbench/device/scan_ranges.hpp"
@@ -42,9 +44,6 @@ inline constexpr std::string_view level_unit = "*"; // of a setting: whatever un
 [[nodiscard]] std::vector<Setting> settings_of(std::string_view mode, double max_frequency_hz);
 [[nodiscard]] std::span<Token const> receiver_detectors();
 [[nodiscard]] std::optional<std::string_view> unit_symbol(std::string_view scpi);
-
-/** `level[2].detector` is 2; nothing for another id. */
-[[nodiscard]] std::optional<std::size_t> index_in(std::string_view id, std::string_view name, std::string_view field);
 
 [[nodiscard]] inline device::Error error_of(device::Code code, std::string_view message, device::Id id = {}) {
   return device::Error{.code = code, .message = "esr: " + std::string{message}, .id = std::move(id)};
@@ -128,10 +127,12 @@ private:
   News take_news();
   device::Result<void> read_mode();
   device::Result<void> refresh();
+  device::Result<void> reread();
   device::Result<void> read_settings(bool conditional);
+  device::Result<void> read_line(bool conditional);
   device::Result<void> read_levels();
   device::Result<void> probe_range_columns();
-  device::Result<device::ScanRange> read_range(int number);
+  device::Result<device::ScanRange> read_range(int number) RFBENCH_PRE(number >= 1 && std::cmp_less_equal(number, max_ranges));
   device::Result<device::ScanRange> range_of_receiver();
   device::Result<void> read_ranges();
   device::Result<void> read_lists();
@@ -144,10 +145,10 @@ private:
   [[nodiscard]] static device::Table list_table(std::vector<Peak> const &list, bool final);
 
   // write.cpp
-  std::optional<std::string> apply(device::Id const &id, device::Value const &value);
-  std::optional<std::string> write_level(std::size_t index, std::string const &detector);
-  std::optional<std::string> write_ranges(device::Table const &table);
-  std::optional<std::string> write_peaks(device::Table const &table);
+  std::expected<void, std::string> apply(device::Id const &id, device::Value const &value);
+  std::expected<void, std::string> write_level(std::size_t index, std::string const &detector) RFBENCH_PRE(index < max_levels);
+  std::expected<void, std::string> write_ranges(device::Table const &table);
+  std::expected<void, std::string> write_peaks(device::Table const &table);
   device::Result<void> switch_mode(std::string_view target, device::Progress &progress);
   device::Result<device::Values> preset(device::Progress &progress);
   device::Result<device::Values> measure_peaks(device::Progress &progress);
@@ -161,7 +162,8 @@ private:
   void release();
   [[nodiscard]] double expected_seconds() const;
   [[nodiscard]] device::Frame frame_of(std::string_view stream, WallTime start) const;
-  device::Result<device::Frame> measured_frame(Pending const &measurement);
+  [[nodiscard]] std::optional<std::pair<double, double>> held_window() const;
+  device::Result<std::optional<device::Frame>> measured_frame(Pending const &measurement);
   device::Result<std::vector<double>> scan_axis(std::size_t points);
   device::Result<void> read_level_frame(device::Sink &sink);
 

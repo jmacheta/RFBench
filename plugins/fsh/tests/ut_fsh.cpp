@@ -26,13 +26,14 @@
 
 #include <gtest/gtest.h>
 
-#include "spy.hpp"
+#include "fsh_session.hpp"
 
 #include "rfbench/device/helpers.hpp"
 #include "rfbench/device/plugin.hpp"
 #include "rfbench/test_support/lossy_stream.hpp"
 #include "rfbench/test_support/posix.hpp"
 
+#include "fsh_parse.hpp"
 #include "rfbench/plugins/fsh/fsh_device.hpp"
 #include "rfbench/test_support/latency.hpp"
 
@@ -42,12 +43,10 @@ using namespace rfbench;
 using namespace rfbench::device;
 using namespace rfbench::plugins::fsh;
 using namespace std::chrono_literals;
-using SteadyTime = std::chrono::steady_clock::time_point;
+using namespace rfbench::fsh_test;
 
 constexpr char const *bench_idn = "Rohde&Schwarz,FSH20,120655/030,V3.50";
 constexpr char const *keysight_idn = "Keysight Technologies,N9320B,CN0000,A.01";
-
-std::filesystem::path recording(char const *name) { return std::filesystem::path{RFBENCH_UT_FSH_DATA} / (std::string{name} + ".jsonl"); }
 
 bool value_equals(Value const &left, Value const &right) {
   if(left.index() != right.index()) {
@@ -66,155 +65,7 @@ bool value_equals(Value const &left, Value const &right) {
       left);
 }
 
-Value const *find(Values const &values, std::string_view id) {
-  for(auto const &[name, value] : values) {
-    if(name == id) {
-      return &value;
-    }
-  }
-  return nullptr;
-}
-
-using rfbench::fsh_spy::Entry;
-using rfbench::fsh_spy::SpyLog;
-using rfbench::fsh_spy::SpyStream;
-
 // Stops by a rule on the spy's log, after a number of frames, or at a time.
-class TestSink final : public Sink {
-public:
-  explicit TestSink(std::shared_ptr<SpyLog> log) : log{std::move(log)} {}
-
-  void report(double fraction, std::string_view note) override {
-    std::scoped_lock const lock{mutex};
-    report_fractions.push_back(fraction);
-    report_notes.emplace_back(note);
-  }
-  void busy_until([[maybe_unused]] SteadyTime expected_end, std::string_view note) override {
-    std::scoped_lock const lock{mutex};
-    ++busy_calls;
-    busy_note_log.emplace_back(note);
-  }
-  void not_busy() override {
-    std::scoped_lock const lock{mutex};
-    ++not_busy_calls;
-  }
-  [[nodiscard]] StopReason stop_requested() const override {
-    std::scoped_lock const lock{mutex};
-    stop_check_times.push_back(std::chrono::steady_clock::now());
-    if(close_at.has_value() && std::chrono::steady_clock::now() >= *close_at) {
-      return StopReason::close;
-    }
-    if(rule.has_value() && log->count_writes(rule->command, rule->since, rule->first) >= rule->k) {
-      return rule->reason;
-    }
-    if(idle_after != 0 && received_frames.size() >= idle_after) {
-      return StopReason::idle;
-    }
-    return StopReason::none;
-  }
-  void frame(Frame frame) override {
-    std::scoped_lock const lock{mutex};
-    received_frames.push_back(std::move(frame));
-  }
-  void changed(Values values, std::uint64_t sequence) override {
-    std::scoped_lock const lock{mutex};
-    received_changes.emplace_back(std::move(values), sequence);
-  }
-  void schema_changed() override {
-    std::scoped_lock const lock{mutex};
-    ++schema_change_count;
-  }
-
-  // At the first stop check after the k-th write of `command` since the last write of `since`.
-  void stop_after(std::string command, int count, StopReason reason, std::string since = {}) {
-    std::scoped_lock const lock{mutex};
-    rule = Rule{.command = std::move(command), .k = count, .reason = reason, .since = std::move(since), .first = log->size()};
-  }
-  void clear_rule() {
-    std::scoped_lock const lock{mutex};
-    rule.reset();
-  }
-  void idle_after_frames(std::size_t count) {
-    std::scoped_lock const lock{mutex};
-    idle_after = count;
-  }
-  // The wait for a trigger is bounded only by the user.
-  void close_in(std::chrono::milliseconds delay) {
-    std::scoped_lock const lock{mutex};
-    close_at = std::chrono::steady_clock::now() + delay;
-  }
-
-  [[nodiscard]] std::vector<Frame> frames() const {
-    std::scoped_lock const lock{mutex};
-    return received_frames;
-  }
-  [[nodiscard]] std::vector<double> reports() const {
-    std::scoped_lock const lock{mutex};
-    return report_fractions;
-  }
-  [[nodiscard]] std::vector<std::string> notes() const {
-    std::scoped_lock const lock{mutex};
-    return report_notes;
-  }
-  [[nodiscard]] std::vector<std::pair<Values, std::uint64_t>> changed() const {
-    std::scoped_lock const lock{mutex};
-    return received_changes;
-  }
-  [[nodiscard]] std::size_t schema_changes() const {
-    std::scoped_lock const lock{mutex};
-    return schema_change_count;
-  }
-  [[nodiscard]] std::size_t busy_count() const {
-    std::scoped_lock const lock{mutex};
-    return busy_calls;
-  }
-  [[nodiscard]] std::vector<std::string> busy_notes() const {
-    std::scoped_lock const lock{mutex};
-    return busy_note_log;
-  }
-  [[nodiscard]] std::size_t not_busy_count() const {
-    std::scoped_lock const lock{mutex};
-    return not_busy_calls;
-  }
-  [[nodiscard]] std::vector<SteadyTime> stop_times() const {
-    std::scoped_lock const lock{mutex};
-    return stop_check_times;
-  }
-  void forget_stop_times() {
-    std::scoped_lock const lock{mutex};
-    stop_check_times.clear();
-  }
-
-private:
-  struct Rule {
-    std::string command;
-    int k;
-    StopReason reason;
-    std::string since;
-    std::size_t first; // the log index the rule was set at: earlier writes do not count
-  };
-  std::shared_ptr<SpyLog> log;
-  mutable std::mutex mutex;
-  mutable std::vector<SteadyTime> stop_check_times;
-  std::optional<Rule> rule;
-  std::optional<SteadyTime> close_at;
-  std::size_t idle_after = 0;
-  std::vector<Frame> received_frames;
-  std::vector<double> report_fractions;
-  std::vector<std::string> report_notes;
-  std::vector<std::pair<Values, std::uint64_t>> received_changes;
-  std::size_t schema_change_count = 0;
-  std::size_t busy_calls = 0;
-  std::size_t not_busy_calls = 0;
-  std::vector<std::string> busy_note_log;
-};
-
-class QuietHost final : public Host {
-public:
-  void log([[maybe_unused]] Level level, [[maybe_unused]] std::string message) override {}
-  [[nodiscard]] std::filesystem::path data_directory() const override { return std::filesystem::temp_directory_path(); }
-};
-
 // Tells a plugin which level it keeps.
 class LoggingHost final : public Host {
 public:
@@ -276,74 +127,6 @@ double trace_median(Frame const &frame) {
   return static_cast<double>(levels[levels.size() / 2]);
 }
 
-// The recording behind a spy, and the device opened on it.
-class Session {
-public:
-  explicit Session(char const *name, FshOptions options = default_options()) : spy_log{std::make_shared<SpyLog>()}, test_sink{spy_log} {
-    auto replayed = transport::replay(recording(name));
-    if(!replayed.has_value()) {
-      open_message = replayed.error().message;
-      return;
-    }
-    open_on(std::move(*replayed), options);
-  }
-  // A session on a stream the test scripts (FakeFsh) instead of a recording.
-  explicit Session(std::unique_ptr<transport::Stream> stream, FshOptions options = default_options())
-      : spy_log{std::make_shared<SpyLog>()}, test_sink{spy_log} {
-    open_on(std::move(stream), options);
-  }
-
-  static FshOptions default_options() {
-    FshOptions options;
-    options.status_interval = 1h; // the hardware tests' value
-    // A replayed reply comes at once: the waits only pace what the recording does not hold.
-    options.reply_limit = 500ms;
-    options.poll_interval = 0ms;
-    options.mode_reply_wait = 1ms;
-    return options;
-  }
-
-  [[nodiscard]] bool ok() const { return opened_device != nullptr; }
-  [[nodiscard]] std::string const &message() const { return open_message; }
-  [[nodiscard]] std::optional<Code> const &code() const { return open_code; }
-  Device &device() { return *opened_device; }
-  std::unique_ptr<Device> take() { return std::move(opened_device); }
-  SpyLog &log() { return *spy_log; }
-  std::shared_ptr<SpyLog> log_ptr() { return spy_log; }
-  TestSink &sink() { return test_sink; }
-  // On the same log, for one acquire call.
-  [[nodiscard]] TestSink fresh_sink() const { return TestSink{spy_log}; }
-
-  WriteReport write(Values const &changes) {
-    auto report = opened_device->write(changes, test_sink);
-    EXPECT_TRUE(report.has_value()) << (report.has_value() ? "" : report.error().message);
-    return report.has_value() ? *report : WriteReport{};
-  }
-  Values read(std::vector<Id> const &ids = {}) {
-    auto values = opened_device->read(ids, test_sink);
-    EXPECT_TRUE(values.has_value()) << (values.has_value() ? "" : values.error().message);
-    return values.has_value() ? *values : Values{};
-  }
-
-private:
-  void open_on(std::unique_ptr<transport::Stream> stream, FshOptions const &options) {
-    auto opened = open_fsh(std::make_unique<SpyStream>(std::move(stream), spy_log), host, test_sink, options);
-    if(!opened.has_value()) {
-      open_code = opened.error().code;
-      open_message = opened.error().message;
-      return;
-    }
-    opened_device = std::move(*opened);
-  }
-
-  QuietHost host;
-  std::shared_ptr<SpyLog> spy_log;
-  TestSink test_sink;
-  std::unique_ptr<Device> opened_device;
-  std::string open_message;
-  std::optional<Code> open_code;
-};
-
 // As hw_fsh.cpp makes it.
 Values standard_write() {
   return {{Id{"sweep.center"}, Value{433.92e6}},
@@ -367,198 +150,6 @@ Values standard_nan_write() {
           {Id{"if_bandwidth"}, Value{10e3}},
           {Id{"s_parameters.select"}, Value{std::string{"transmission"}}},
           {Id{"generator.level"}, Value{-20.0}}};
-}
-
-constexpr char const *settings_query_text =
-    "FREQ:CENT?;:FREQ:SPAN?;:BAND?;:BAND:AUTO?;:BAND:VID?;:BAND:VID:AUTO?;:DET?;:DISP:TRAC:MODE?;:SWE:COUN?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:"
-    "Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?;:DISP:TRAC:"
-    "Y?;:UNIT:POW?;:FREQ:OFFS?;:DISP:TRAC:Y:RPOS?;:DISP:TRAC:Y:SPAC?;:TRIG:LEV:VID?;:FREQ:CENT:STEP?\n";
-
-// The open, every read and every poll send it.
-constexpr char const *gps_state_query_text = "SYST:POS:GPS?;:SYST:POS:GPS:CONN?;:SYST:POS:GPS:CORR:FREQ?\n";
-// Sent only while the receiver is on and connected.
-constexpr char const *gps_position_query_text =
-    "SYST:POS:VAL?;:SYST:POS:LAT?;:SYST:POS:LONG?;:SYST:POS:ALT?;:SYST:POS:GPS:SAT?;:SYST:POS:GPS:QUAL?\n";
-// The flags, the two display values, the unit, the three GPS state values and the trigger, slope, impedance and reference
-// settings.
-constexpr char const *status_poll_text =
-    "STAT:QUES?;:STAT:QUES:POW?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y?;:UNIT:POW?;:SYST:POS:GPS?;:SYST:POS:GPS:CONN?;:SYST:POS:GPS:CORR:FREQ?;"
-    ":TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?\n";
-constexpr char const *nan_settings_query_text =
-    "FREQ:CENT?;:FREQ:SPAN?;:BAND?;:SWE:TIME?;:SWE:TIME:AUTO?;:SWE:COUN?;:DISP:TRAC:MODE?;:MEAS:FUNC:SEL?;:SOUR:TG:POW?;:CAL:MODE?;:INIT:CONT?\n";
-// The two flags and the eleven settings fields.
-constexpr char const *nan_status_poll_text = "STAT:QUES?;:STAT:QUES:POW?;:FREQ:CENT?;:FREQ:SPAN?;:BAND?;:SWE:TIME?;:SWE:TIME:AUTO?;:SWE:COUN?;:DISP:"
-                                             "TRAC:MODE?;:MEAS:FUNC:SEL?;:SOUR:TG:POW?;:CAL:MODE?;:INIT:CONT?\n";
-
-// `"key":"…"`, its JSON escapes undone.
-std::string recorded_field(std::string const &line, std::string const &key) {
-  auto const begin = line.find("\"" + key + "\":\"");
-  std::string out;
-  if(begin == std::string::npos) {
-    return out;
-  }
-  for(std::size_t at = begin + key.size() + 4; at < line.size() && line[at] != '"'; ++at) {
-    if(line[at] != '\\') {
-      out += line[at];
-      continue;
-    }
-    ++at;
-    out += line[at] == 'n' ? '\n' : line[at]; // the recordings hold only the escapes n, quote and backslash
-  }
-  return out;
-}
-
-// By command, without its newline.
-std::map<std::string, std::string> recorded_answers(std::initializer_list<char const *> names) {
-  std::map<std::string, std::string> answers;
-  for(char const *name : names) {
-    std::ifstream input{recording(name)};
-    std::optional<std::string> command;
-    for(std::string line; std::getline(input, line);) {
-      auto const direction = recorded_field(line, "dir");
-      if(direction == "tx") {
-        command = recorded_field(line, "data");
-        command->pop_back();
-      } else if(direction == "rx" && command.has_value()) {
-        answers.try_emplace(*command, recorded_field(line, "data"));
-        command.reset();
-      }
-    }
-  }
-  return answers;
-}
-
-constexpr char const *marker_save_query_text_for_fake =
-    "CALC:MARK1:STAT?;:CALC:MARK1:COUN:STAT?;:CALC:MARK1:FUNC:NOIS:STAT?;:CALC:MARK1:FUNC:NDBD:STAT?;:CALC:MARK1:FUNC:NDBD?";
-
-struct FakeState {
-  std::string mode = "SAN";
-  std::map<std::string, std::string> answers; // by command, with the newline
-  bool real32 = false;
-  std::deque<std::string> trace1_script; // what TRAC:DATA? TRACE1 gives before the default reply, with newlines
-  std::string tg_auto = "1";             // what SOUR:TG:AUTO? answers: the generator tracks
-  bool tg_auto_no_reply = false;         // SOUR:TG:AUTO? goes unanswered, as the spectrum mode leaves it
-  bool tg_auto_rederives_window = false; // SOUR:TG:AUTO ON and the window writes move the window, as on the device
-  bool refuse_window_writes = false;     // the FREQ:STAR/FREQ:STOP writes change nothing the fake holds
-  double nan_start_hz = 950e6;           // the window the settings query answers
-  double nan_stop_hz = 1.05e9;
-};
-
-// As the ASCII trace answers.
-std::string ascii_trace(std::string const &value) {
-  std::string out;
-  for(int point = 0; point < 631; ++point) {
-    out += (point == 0 ? "" : ",") + value;
-  }
-  return out + "\n";
-}
-
-// 631 values of 1.0.
-std::string real32_block() {
-  std::string out = "#42524";
-  for(int point = 0; point < 631; ++point) {
-    out += std::string{"\x00\x00\x80\x3F", 4};
-  }
-  return out + "\n";
-}
-
-// Follows INST and FORM, answers the recorded session's queries, the traces and the error queue, and takes the other commands
-// without a reply. The tests change what it holds through the shared state.
-class FakeFsh final : public transport::Stream {
-public:
-  explicit FakeFsh(std::shared_ptr<FakeState> state) : state{std::move(state)} {}
-
-  transport::Result<void> write(std::string_view data) override {
-    std::string const line{data.substr(0, data.size() - 1)};
-    if(line.starts_with("INST ")) {
-      state->mode = line.substr(5);
-    } else if(line == "*RST") {
-      state->mode = "SAN";
-    } else if(line == "INST?") {
-      replies.push_back(state->mode + "\n");
-    } else if(line.starts_with("FORM ")) {
-      state->real32 = line == "FORM REAL,32";
-    } else if(line == "SYST:ERR?") {
-      replies.emplace_back("0,\"No error\"\n");
-    } else if(line == "TRAC:DATA? TRACE1") {
-      if(!state->trace1_script.empty()) {
-        replies.push_back(state->trace1_script.front());
-        state->trace1_script.pop_front();
-      } else {
-        replies.push_back(state->real32 ? real32_block() : ascii_trace("-10"));
-      }
-    } else if(line == "TRAC:DATA? TRACE2") {
-      replies.push_back(ascii_trace("0"));
-    } else if(line == "SOUR:TG:AUTO?") {
-      if(!state->tg_auto_no_reply) {
-        replies.push_back(state->tg_auto + "\n");
-      }
-    } else if(line == "SOUR:TG:AUTO ON") {
-      state->tg_auto = "1";
-      if(state->tg_auto_rederives_window) {
-        // The window the device re-derives to on the write.
-        state->nan_start_hz = 949990700.0;
-        state->nan_stop_hz = 1050009000.0;
-        refresh_nan_window();
-      }
-    } else if(state->tg_auto_rederives_window && line.starts_with("FREQ:STAR ")) {
-      if(!state->refuse_window_writes) {
-        state->nan_start_hz = std::stod(line.substr(10));
-        refresh_nan_window();
-      }
-    } else if(state->tg_auto_rederives_window && line.starts_with("FREQ:STOP ")) {
-      if(!state->refuse_window_writes) {
-        state->nan_stop_hz = std::stod(line.substr(10));
-        refresh_nan_window();
-      }
-    } else if(line == "FREQ:STAR?") {
-      replies.push_back(std::to_string(state->nan_start_hz) + "\n");
-    } else if(line == "FREQ:STOP?") {
-      replies.push_back(std::to_string(state->nan_stop_hz) + "\n");
-    } else if(auto const found = state->answers.find(line); found != state->answers.end()) {
-      replies.push_back(found->second);
-    }
-    return {};
-  }
-
-  // So that a read-back sees what the writes left.
-  void refresh_nan_window() {
-    std::string const fields = std::to_string((state->nan_start_hz + state->nan_stop_hz) / 2) + ";" +
-                               std::to_string(state->nan_stop_hz - state->nan_start_hz) + ";10000.000000;0.010000;1;1;WRIT;S12;-20.000000;0;1\n";
-    state->answers[std::string{nan_settings_query_text}.substr(0, std::string_view{nan_settings_query_text}.size() - 1)] = fields;
-    state->answers[std::string{nan_status_poll_text}.substr(0, std::string_view{nan_status_poll_text}.size() - 1)] = "0;0;" + fields;
-  }
-  transport::Result<std::string> read_until(std::string_view /*delimiter*/, std::chrono::milliseconds timeout) override {
-    if(replies.empty()) {
-      std::this_thread::sleep_for(timeout);
-      return std::unexpected{transport::Error{.status = transport::Status::timeout, .message = "fake: no reply"}};
-    }
-    auto reply = std::move(replies.front());
-    replies.pop_front();
-    return reply;
-  }
-  void discard_input() override { replies.clear(); }
-
-private:
-  std::shared_ptr<FakeState> state;
-  std::deque<std::string> replies;
-};
-
-// The network analyzer mode answers a 1 GHz center with a 100 MHz span, the transmission selection and a short sweep.
-std::shared_ptr<FakeState> fake_state(char const *mode = "SAN") {
-  auto state = std::make_shared<FakeState>();
-  state->mode = mode;
-  state->answers = recorded_answers({"AFshOpens"});
-  for(auto const *query : {nan_settings_query_text, nan_status_poll_text}) {
-    std::string key{query};
-    key.pop_back();
-    state->answers[key] = std::string{query == nan_status_poll_text ? "0;0;" : ""} +
-                          "1000000000.000000;100000000.000000;10000.000000;0.010000;1;1;WRIT;S12;-20.000000;0;1\n";
-  }
-  state->answers["*ESR?"] = "1\n";
-  state->answers["STAT:QUES?;:STAT:QUES:POW?"] = "0;0\n";
-  state->answers["CAL:STAT?"] = "NORM\n";
-  return state;
 }
 
 // In schema order; the hardware test reads them in one targeted read.
@@ -679,22 +270,6 @@ TEST(Fsh, TheFshModuleLoads) {
   EXPECT_TRUE((*library)->driver().discover(DiscoveryContext{}).empty()); // an empty context touches no network
 }
 
-TEST(Fsh, AnFshAddressIsParsedOrRejected) {
-  auto const plain = parse_fsh_locator("h");
-  ASSERT_TRUE(plain.has_value());
-  EXPECT_EQ(plain->host, "h");
-  EXPECT_EQ(plain->port, 5555);
-  auto const with_port = parse_fsh_locator("h:6000");
-  ASSERT_TRUE(with_port.has_value());
-  EXPECT_EQ(with_port->port, 6000);
-  for(auto const *bad : {"", "h:", "h:x", "h:0", "h:65536", "a:b:c", "fsh:h?speed=2"}) {
-    auto const parsed = parse_fsh_locator(bad);
-    ASSERT_FALSE(parsed.has_value()) << bad;
-    EXPECT_EQ(parsed.error().code, Code::invalid_argument) << bad;
-  }
-  EXPECT_EQ(parse_fsh_locator("h:65535")->port, 65535);
-}
-
 TEST(Fsh, AnIdnReplyIsAnFshOnlyForTheFourModels) {
   EXPECT_TRUE(is_fsh_idn(bench_idn));
   for(auto const *model : {"FSH4", "FSH8", "FSH13"}) {
@@ -804,37 +379,6 @@ TEST(Fsh, FshRepliesOfAnotherShapeAreDeviceErrors) {
   EXPECT_FALSE(none->uncalibrated);
   EXPECT_FALSE(none->overload);
   EXPECT_FALSE(fsh_flags("1").has_value());
-  auto const poll = parse_fsh_poll("1024;4;-30;100;DBUV;1;0;1;IMM;POS;50.000000;INT");
-  ASSERT_TRUE(poll.has_value());
-  EXPECT_TRUE(poll->flags.uncalibrated);
-  EXPECT_TRUE(poll->flags.overload);
-  EXPECT_DOUBLE_EQ(poll->ref_level, -30);
-  EXPECT_DOUBLE_EQ(poll->display_range_db, 100);
-  EXPECT_EQ(poll->unit, "DBUV");
-  EXPECT_TRUE(poll->gps_receiver);
-  EXPECT_FALSE(poll->gps_connected);
-  EXPECT_DOUBLE_EQ(poll->gps_correction, 1);
-  EXPECT_EQ(poll->trigger_source, "IMM");
-  EXPECT_EQ(poll->trigger_slope, "POS");
-  EXPECT_DOUBLE_EQ(poll->impedance_ohm, 50);
-  EXPECT_EQ(poll->reference, "INT");
-  auto const video = parse_fsh_poll("1024;4;-30;100;DBUV;1;0;1;VID;NEG;75.000000;EXT");
-  ASSERT_TRUE(video.has_value());
-  EXPECT_EQ(video->trigger_source, "VID");
-  EXPECT_EQ(video->trigger_slope, "NEG");
-  EXPECT_DOUBLE_EQ(video->impedance_ohm, 75);
-  EXPECT_EQ(video->reference, "EXT");
-  EXPECT_FALSE(parse_fsh_poll("1024;4;-30;100;DBUV;1;0;1;IMM;POS;50.000000").has_value());     // eleven fields
-  EXPECT_FALSE(parse_fsh_poll("1024;4;-30;100").has_value());                                  // four fields
-  EXPECT_FALSE(parse_fsh_poll("1024;4;x;100;DBUV;1;0;1;IMM;POS;50.000000;INT").has_value());   // no number in field 3
-  EXPECT_FALSE(parse_fsh_poll("1024;4;-30;100;XYZ;1;0;1;IMM;POS;50.000000;INT").has_value());  // no unit in field 5
-  EXPECT_FALSE(parse_fsh_poll("1024;4;-30;100;DBUV;2;0;1;IMM;POS;50.000000;INT").has_value()); // the receiver state is not 0 or 1
-  EXPECT_FALSE(parse_fsh_poll("1024;4;-30;100;DBUV;1;2;1;IMM;POS;50.000000;INT").has_value()); // the connection is not 0 or 1
-  EXPECT_FALSE(parse_fsh_poll("1024;4;-30;100;DBUV;1;0;x;IMM;POS;50.000000;INT").has_value()); // no number in the correction
-  EXPECT_FALSE(parse_fsh_poll("1024;4;-30;100;DBUV;1;0;1;XYZ;POS;50.000000;INT").has_value()); // no name in the trigger source
-  EXPECT_FALSE(parse_fsh_poll("1024;4;-30;100;DBUV;1;0;1;IMM;XYZ;50.000000;INT").has_value()); // no name in the slope
-  EXPECT_FALSE(parse_fsh_poll("1024;4;-30;100;DBUV;1;0;1;IMM;POS;x;INT").has_value());         // no number in the impedance
-  EXPECT_FALSE(parse_fsh_poll("1024;4;-30;100;DBUV;1;0;1;IMM;POS;50.000000;XYZ").has_value()); // no name in the reference
   auto const state = parse_fsh_gps_state("0;0;1");
   ASSERT_TRUE(state.has_value());
   EXPECT_FALSE(state->receiver);
@@ -2054,7 +1598,7 @@ TEST(Fsh, AnFshPollSendsNoPositionQueryWhileTheReceiverIsOff) {
   middle.idle_after_frames(1);
   ASSERT_TRUE(session.device().acquire(middle).has_value());
   auto const sent = session.log().writes_from(0);
-  EXPECT_TRUE(std::ranges::find(sent, std::string{status_poll_text}) != sent.end()) << "the polls write the twelve-value line";
+  EXPECT_TRUE(std::ranges::find(sent, std::string{status_poll_text}) != sent.end()) << "the polls write the whole status line";
   EXPECT_TRUE(std::ranges::none_of(sent, [](auto const &written) { return written.starts_with("SYST:POS:VAL?"); }))
       << "a poll sent a position query while the receiver is off";
   for(auto const &[values, sequence] : middle.changed()) {
@@ -2065,7 +1609,7 @@ TEST(Fsh, AnFshPollSendsNoPositionQueryWhileTheReceiverIsOff) {
   }
 }
 
-// Every poll writes the twelve-value line and then the position line.
+// Every poll writes the whole status line and then the position line.
 TEST(Fsh, AnFshPollSendsThePositionQueryWhenTheReceiverIsOnAndConnected) {
   FshOptions options = Session::default_options();
   options.status_interval = 300ms;
@@ -2080,7 +1624,7 @@ TEST(Fsh, AnFshPollSendsThePositionQueryWhenTheReceiverIsOnAndConnected) {
   ASSERT_TRUE(session.device().acquire(first).has_value());
   auto const sent = session.log().writes_from(mark);
   ASSERT_GE(sent.size(), 3U);
-  EXPECT_EQ(sent[1], status_poll_text) << "the poll writes the twelve-value line";
+  EXPECT_EQ(sent[1], status_poll_text) << "the poll writes the whole status line";
   EXPECT_EQ(sent[2], gps_position_query_text) << "the poll writes the position line after it";
   auto const changed = first.changed();
   ASSERT_EQ(changed.size(), 1U);
@@ -2976,7 +2520,7 @@ TEST(Fsh, AnFshPauseDuringASweepLeavesItPending) {
       << "stop checks are at most 50 ms apart";
 }
 
-TEST(Fsh, AnFshCloseDuringASweepReturnsAtOnceAndTheDestructorOnlyAborts) {
+TEST(Fsh, AnFshCloseDuringASweepReturnsAtOnceAndTheDestructorAbortsAndResumes) {
   Session session{"AFshCloseDuringASweepReturnsWithin200Ms"};
   ASSERT_TRUE(session.ok()) << session.message();
   session.write(standard_write());
@@ -2992,11 +2536,11 @@ TEST(Fsh, AnFshCloseDuringASweepReturnsAtOnceAndTheDestructorOnlyAborts) {
   ASSERT_FALSE(done.has_value());
   EXPECT_EQ(done.error().code, Code::cancelled);
   auto device = session.take();
-  device.reset(); // the destructor writes ABOR and reads nothing
+  device.reset(); // the destructor writes and reads nothing
   auto const entries = session.log().entries();
   ASSERT_FALSE(entries.empty());
   EXPECT_TRUE(entries.back().write);
-  EXPECT_EQ(entries.back().data, "ABOR\n");
+  EXPECT_EQ(entries.back().data, "INIT:CONT ON\n");
   EXPECT_EQ(session.log().count_writes("ABOR\n", ""), 1);
 }
 

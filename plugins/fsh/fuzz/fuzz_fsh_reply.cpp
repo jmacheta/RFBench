@@ -1,4 +1,5 @@
 // The first byte picks the parser, the rest is the reply.
+#include "fsh_parse.hpp"
 #include "rfbench/plugins/fsh/fsh_device.hpp"
 
 #include <cstddef>
@@ -11,7 +12,7 @@ using namespace rfbench::plugins::fsh;
 
 namespace {
 
-enum class Parser : std::uint8_t { locator, settings, poll, gps_state, gps_position, flags, trace, charge, catalog, count };
+enum class Parser : std::uint8_t { settings, gps_state, gps_position, flags, trace, charge, catalog, count };
 
 } // namespace
 
@@ -22,14 +23,8 @@ extern "C" int LLVMFuzzerTestOneInput(std::uint8_t const *data, std::size_t size
   }
   std::string_view const reply(text.data() + 1, size - 1);
   switch(static_cast<Parser>(data[0] % static_cast<std::uint8_t>(Parser::count))) {
-  case Parser::locator:
-    std::ignore = parse_fsh_locator(reply);
-    break;
   case Parser::settings:
     std::ignore = parse_fsh_settings(reply);
-    break;
-  case Parser::poll:
-    std::ignore = parse_fsh_poll(reply);
     break;
   case Parser::gps_state:
     std::ignore = parse_fsh_gps_state(reply);

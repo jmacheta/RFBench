@@ -54,11 +54,11 @@ std::string changed_case(std::string_view text, int (*convert)(int)) {
 
 std::string key_of(Endpoint const &endpoint) { return changed_case(std::format("{}:{}", endpoint.host, endpoint.port), std::tolower); }
 
-std::optional<Endpoint> endpoint_of(Result<Address> const &parsed, std::string_view plugin) {
+std::optional<Endpoint> endpoint_of(Result<Address> const &parsed, std::string_view plugin, std::uint16_t default_port) {
   if(!parsed.has_value() || parsed->plugin != plugin) {
     return std::nullopt;
   }
-  auto endpoint = parse_endpoint(parsed->locator);
+  auto endpoint = parse_endpoint(parsed->locator, default_port);
   return endpoint.has_value() ? std::optional{*std::move(endpoint)} : std::nullopt;
 }
 
@@ -177,8 +177,8 @@ Parameter parameter_of(Setting const &setting, std::string unit, std::string_vie
   return parameter;
 }
 
-Result<Endpoint> parse_endpoint(std::string_view locator) {
-  Endpoint result;
+Result<Endpoint> parse_endpoint(std::string_view locator, std::uint16_t default_port) {
+  Endpoint result{.host = {}, .port = default_port};
   auto const colon = locator.find(':');
   result.host = locator.substr(0, colon);
   if(result.host.empty()) {
@@ -195,18 +195,19 @@ Result<Endpoint> parse_endpoint(std::string_view locator) {
 }
 
 std::vector<Found> discover_endpoints(DiscoveryContext const &context, std::string_view plugin,
-                                      std::function<std::optional<Named>(std::string_view reply)> const &identify, std::string_view label) {
+                                      std::function<std::optional<Named>(std::string_view reply)> const &identify, std::string_view label,
+                                      std::uint16_t default_port) {
   auto const left = [&context] { return std::chrono::duration_cast<std::chrono::milliseconds>(context.deadline - std::chrono::steady_clock::now()); };
   std::set<std::string> open;
   for(auto const &address : context.open) {
-    if(auto const endpoint = endpoint_of(parse_address(address), plugin); endpoint.has_value()) {
+    if(auto const endpoint = endpoint_of(parse_address(address), plugin, default_port); endpoint.has_value()) {
       open.insert(key_of(*endpoint));
     }
   }
   std::set<std::string> seen;
   std::vector<Found> found;
   for(auto const &address : context.configured) {
-    auto const endpoint = endpoint_of(parse_address(address), plugin);
+    auto const endpoint = endpoint_of(parse_address(address), plugin, default_port);
     if(!endpoint.has_value() || !seen.insert(key_of(*endpoint)).second) {
       continue;
     }
@@ -226,7 +227,8 @@ std::vector<Found> discover_endpoints(DiscoveryContext const &context, std::stri
   return found;
 }
 
-Result<std::unique_ptr<transport::Stream>> connect_endpoint(std::string_view address, std::string_view plugin, Host &host) {
+Result<std::unique_ptr<transport::Stream>> connect_endpoint(std::string_view address, std::string_view plugin, Host &host,
+                                                            std::uint16_t default_port) {
   auto const parsed = parse_address(address);
   if(!parsed.has_value()) {
     return std::unexpected(parsed.error());
@@ -241,7 +243,7 @@ Result<std::unique_ptr<transport::Stream>> connect_endpoint(std::string_view add
     }
     record = record_path(value, host);
   }
-  auto const endpoint = parse_endpoint(parsed->locator);
+  auto const endpoint = parse_endpoint(parsed->locator, default_port);
   if(!endpoint.has_value()) {
     return std::unexpected(endpoint.error());
   }

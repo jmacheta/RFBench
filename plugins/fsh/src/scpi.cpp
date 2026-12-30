@@ -1,7 +1,7 @@
 #include "fsh_internal.hpp"
+#include "rfbench/transport/block.hpp"
 
 #include <algorithm>
-#include <bit>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -51,20 +51,6 @@ constexpr std::size_t y_scale_field = 24;
 constexpr std::size_t trigger_level_field = 25;
 constexpr std::size_t center_step_field = 26;
 
-// Two status numbers, the reference level, the display range, the unit, three GPS state values, the trigger source, the slope,
-// the impedance and the reference source.
-constexpr std::size_t poll_field_count = 12;
-constexpr std::size_t poll_number_count = 8;
-constexpr std::size_t poll_unit_field = 4;
-constexpr std::size_t poll_trigger_source_field = 8;
-constexpr std::size_t poll_trigger_slope_field = 9;
-constexpr std::size_t poll_reference_field = 11;
-// Indices into the numbers, not the fields.
-constexpr std::size_t poll_gps_receiver_number = 4;
-constexpr std::size_t poll_gps_connected_number = 5;
-constexpr std::size_t poll_gps_correction_number = 6;
-// An index into the numbers, not the fields.
-constexpr std::size_t poll_impedance_number = 7;
 // `STAT:QUES?;:STAT:QUES:POW?`
 constexpr std::size_t status_number_count = 2;
 
@@ -95,10 +81,15 @@ constexpr std::size_t catalog_file_fields = 9;
 constexpr std::size_t real32_header_bytes = 6;
 constexpr std::size_t real32_data_bytes = 2524;
 constexpr std::size_t real32_reply_bytes = real32_header_bytes + real32_data_bytes + 1;
-constexpr std::size_t real32_float_bytes = 4;
 
 // `SYST:POW:STAT?` answers 99.1e+36 when no battery is in the FSH.
 constexpr double battery_absent_charge = 9.9e37;
+
+// Beyond these a number from the instrument is no sweep time or count; they also keep the conversions defined.
+constexpr double max_sweep_time_s = 1e6;
+constexpr double max_count = 1e9;
+
+bool within(double number, double limit) { return number >= 0 && number <= limit; }
 
 // A reply matches a name as a case-insensitive prefix of at least three letters.
 constexpr std::array<std::pair<std::string_view, std::string_view>, 5> qualities{
@@ -230,29 +221,6 @@ void FshDevice::abandon_reply() {
   }
 }
 
-Result<FshLocator> parse_fsh_locator(std::string_view locator) {
-  auto const colon = locator.find(':');
-  auto const host = locator.substr(0, colon);
-  if(host.empty()) {
-    return std::unexpected(invalid("the address has no host"));
-  }
-  FshLocator out{.host = std::string{host}, .port = default_port};
-  if(colon == std::string_view::npos) {
-    return out;
-  }
-  auto const port = locator.substr(colon + 1);
-  if(port.contains(':')) {
-    return std::unexpected(invalid("the address has a second ':' after the port"));
-  }
-  unsigned value = 0;
-  auto const [end, ec] = std::from_chars(port.data(), port.data() + port.size(), value);
-  if(port.empty() || ec != std::errc{} || end != port.data() + port.size() || value < 1 || value > 65535) {
-    return std::unexpected(invalid("the port '" + std::string{port} + "' is not a number from 1 to 65535"));
-  }
-  out.port = static_cast<std::uint16_t>(value);
-  return out;
-}
-
 bool is_fsh_idn(std::string_view reply) { return read_idn(reply).has_value(); }
 
 Result<FshSettings> parse_fsh_settings(std::string_view reply) {
@@ -271,6 +239,9 @@ Result<FshSettings> parse_fsh_settings(std::string_view reply) {
       return bad("field " + std::to_string(field + 1) + " of the settings reply is no number");
     }
     numbers[field] = *value;
+  }
+  if(!within(numbers[sweep_time_field], max_sweep_time_s) || !within(numbers[sweep_count_field], max_count)) {
+    return bad("the settings reply's sweep time or sweep count is out of reach");
   }
   auto const holds = [&](std::size_t field, std::initializer_list<std::string_view> names) {
     return std::ranges::find(names, parts[field]) != names.end();
@@ -322,53 +293,6 @@ Result<FshSettings> parse_fsh_settings(std::string_view reply) {
   return parsed;
 }
 
-Result<FshPoll> parse_fsh_poll(std::string_view reply) {
-  auto const parts = split(reply, ';');
-  if(parts.size() != poll_field_count) {
-    return std::unexpected(
-        device_error("the status poll reply has " + std::to_string(parts.size()) + " fields, not 12: '" + std::string{reply} + "'"));
-  }
-  constexpr std::array<std::size_t, poll_number_count> number_fields{0, 1, 2, 3, 5, 6, 7, 10};
-  std::array<double, poll_number_count> numbers{};
-  for(std::size_t const index : iota(std::size_t{0}, poll_number_count)) {
-    auto const field = number_fields[index];
-    auto const value = parse_number(parts[field]);
-    if(!value.has_value() || (field < 2 && *value < 0)) {
-      return std::unexpected(
-          device_error("the status poll reply's field " + std::to_string(field + 1) + " is no number: '" + std::string{reply} + "'"));
-    }
-    numbers[index] = *value;
-  }
-  if(!find_name(units, parts[poll_unit_field]).has_value()) {
-    return std::unexpected(device_error("the status poll reply's field 5 is no unit: '" + std::string{reply} + "'"));
-  }
-  if(!find_name(trigger_sources, parts[poll_trigger_source_field]).has_value() ||
-     !find_name(trigger_slopes, parts[poll_trigger_slope_field]).has_value() ||
-     !find_name(reference_sources, parts[poll_reference_field]).has_value()) {
-    return std::unexpected(device_error("the status poll reply's field 9, 10 or 12 is not a known name: '" + std::string{reply} + "'"));
-  }
-  for(std::size_t const index : {poll_gps_receiver_number, poll_gps_connected_number}) {
-    if(numbers[index] < 0 || numbers[index] > 1) {
-      return std::unexpected(device_error("the status poll reply's GPS state field is not 0 or 1: '" + std::string{reply} + "'"));
-    }
-  }
-  auto const flags = flags_of(numbers[0], numbers[1]);
-  if(!flags.has_value()) {
-    return std::unexpected(flags.error());
-  }
-  return FshPoll{.flags = *flags,
-                 .ref_level = numbers[2],
-                 .display_range_db = numbers[3],
-                 .unit = std::string{parts[poll_unit_field]},
-                 .gps_receiver = numbers[poll_gps_receiver_number] != 0,
-                 .gps_connected = numbers[poll_gps_connected_number] != 0,
-                 .gps_correction = numbers[poll_gps_correction_number],
-                 .trigger_source = std::string{parts[poll_trigger_source_field]},
-                 .trigger_slope = std::string{parts[poll_trigger_slope_field]},
-                 .impedance_ohm = numbers[poll_impedance_number],
-                 .reference = std::string{parts[poll_reference_field]}};
-}
-
 namespace {
 
 // The messages name the settings' fields; the poll passes the parts after its two status numbers.
@@ -385,6 +309,9 @@ Result<FshNanSettings> nan_settings_from(std::string_view reply, std::span<std::
       return bad("field " + std::to_string(field + 1) + " of the network analyzer settings reply is no number");
     }
     numbers[index] = *value;
+  }
+  if(!within(numbers[3], max_sweep_time_s) || !within(numbers[nan_sweep_count_number], max_count)) {
+    return bad("the network analyzer settings reply's sweep time or sweep count is out of reach");
   }
   if(!find_name(trace_modes, parts[nan_trace_mode_field]).has_value()) {
     return bad("field 7 of the network analyzer settings reply is no trace mode");
@@ -500,7 +427,7 @@ Result<FshGpsPosition> parse_fsh_gps_position(std::string_view reply) {
     return bad("field 4 of the position reply is no number");
   }
   auto const satellites = parse_number(parts[4]);
-  if(!satellites.has_value()) {
+  if(!satellites.has_value() || !within(*satellites, max_count)) {
     return bad("field 5 of the position reply is no number");
   }
   FshGpsPosition position;
@@ -555,31 +482,11 @@ Result<std::vector<float>> parse_fsh_real32_trace(std::string_view reply) {
   if(reply.size() != real32_reply_bytes) {
     return bad("the reply has " + std::to_string(reply.size()) + " bytes, not 2531");
   }
-  if(!reply.starts_with("#4")) {
-    return bad("the reply does not start with #4");
+  auto const size = transport::block_size(reply);
+  if(!size.has_value() || !size->has_value() || (*size)->header != real32_header_bytes || (*size)->data != real32_data_bytes) {
+    return bad("the header is not #4 with 2524");
   }
-  std::size_t count = 0;
-  for(std::size_t const digit : iota(std::size_t{2}, real32_header_bytes)) {
-    if(reply[digit] < '0' || reply[digit] > '9') {
-      return bad("the reply's header holds no four digits");
-    }
-    count = (count * 10) + static_cast<std::size_t>(reply[digit] - '0');
-  }
-  if(count != real32_data_bytes) {
-    return bad("the header names " + std::to_string(count) + " bytes, not 2524");
-  }
-  std::vector<float> levels;
-  levels.reserve(trace_points);
-  for(std::size_t const point : iota(std::size_t{0}, static_cast<std::size_t>(trace_points))) {
-    std::size_t const offset = real32_header_bytes + (point * real32_float_bytes);
-    // little endian
-    std::uint32_t bits = 0;
-    for(std::size_t const byte : iota(std::size_t{0}, real32_float_bytes)) {
-      bits |= static_cast<std::uint32_t>(static_cast<unsigned char>(reply[offset + byte])) << (byte * 8);
-    }
-    levels.push_back(std::bit_cast<float>(bits));
-  }
-  return levels;
+  return transport::floats_little_endian(reply.substr(real32_header_bytes, real32_data_bytes));
 }
 
 Result<std::optional<double>> parse_fsh_charge(std::string_view reply) {

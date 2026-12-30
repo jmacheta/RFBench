@@ -1,12 +1,11 @@
 #include "fsh_internal.hpp"
+#include "rfbench/device/scpi_instrument.hpp"
 
 #include <algorithm>
-#include <cctype>
 #include <chrono>
 #include <cstdint>
 #include <memory>
 #include <optional>
-#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -14,39 +13,14 @@
 
 #include "rfbench/device/helpers.hpp"
 #include "rfbench/transport/stream.hpp"
-#include "rfbench/transport/tcp_socket.hpp"
 
 namespace rfbench::plugins::fsh {
 
 using namespace rfbench::device;
-using namespace std::chrono_literals;
-
 namespace {
 
 constexpr std::uint16_t usb_vendor_id = 0x0aad;
 constexpr std::string_view usb_host = "172.16.10.10";
-constexpr auto connect_time = std::chrono::milliseconds(3000); // TcpSocket::connect
-
-std::string lower(std::string_view text) {
-  std::string out{text};
-  std::ranges::transform(out, out.begin(), [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
-  return out;
-}
-
-std::string canonical_key(FshLocator const &locator) { return lower(locator.host) + ":" + std::to_string(locator.port); }
-
-double top_frequency_hz(std::string_view model) {
-  if(model == "FSH4") {
-    return fsh4_max_frequency_hz;
-  }
-  if(model == "FSH8") {
-    return fsh8_max_frequency_hz;
-  }
-  if(model == "FSH13") {
-    return fsh13_max_frequency_hz;
-  }
-  return fsh20_max_frequency_hz;
-}
 
 } // namespace
 
@@ -69,7 +43,7 @@ Result<std::unique_ptr<Device>> FshDevice::open_device(std::unique_ptr<transport
   }
   opened->model = identity->model;
   opened->firmware = identity->firmware;
-  opened->max_frequency_hz = top_frequency_hz(identity->model);
+  opened->max_frequency_hz = std::ranges::find(models, identity->model, &Model::name)->top_hz;
   auto const opt = opened->ask("*OPT?");
   if(!opt.has_value()) {
     return std::unexpected(opt.error());
@@ -86,131 +60,65 @@ Result<std::unique_ptr<Device>> FshDevice::open_device(std::unique_ptr<transport
   if(*mode != "SAN" && *mode != "NAN") {
     return std::unexpected(device_error(mode_message(*mode), "mode"));
   }
+  ReadPlan plan;
+  plan.power = true;
   if(*mode == "NAN") {
-    opened->mode = "network_analyzer";
+    opened->mode = Mode::network;
     opened->spectrum_unread = true; // the network analyzer mode answers no transducer or GPS query
-    if(auto const ok = opened->read_nan_settings(); !ok.has_value()) {
-      return std::unexpected(ok.error());
-    }
-    if(auto const ok = opened->read_power(); !ok.has_value()) {
-      return std::unexpected(ok.error());
-    }
+    plan.nan_settings = true;
   } else {
     // Only the transducer catalog's directory writes change state, and they are restored.
-    if(auto const ok = opened->read_settings(); !ok.has_value()) {
-      return std::unexpected(ok.error());
-    }
-    if(auto const ok = opened->read_power(); !ok.has_value()) {
-      return std::unexpected(ok.error());
-    }
-    if(auto const ok = opened->read_transducers(); !ok.has_value()) {
-      return std::unexpected(ok.error());
-    }
-    if(auto const ok = opened->read_gps(); !ok.has_value()) {
-      return std::unexpected(ok.error());
-    }
+    plan.settings = plan.transducers = plan.gps = true;
   }
-  opened->built_schema = opened->build_schema();
+  if(auto const ok = opened->query_values(plan, true); !ok.has_value()) {
+    return std::unexpected(ok.error());
+  }
+  opened->told_schema = opened->schema();
   opened->last_status = std::chrono::steady_clock::now();
-  host.log(Level::info, "fsh: opened " + opened->built_schema.device_label);
+  host.log(Level::info, "fsh: opened " + opened->told_schema.device_label);
   return opened;
 }
 
 Result<std::unique_ptr<Device>> open_fsh(std::unique_ptr<transport::Stream> stream, Host &host, Progress &progress, FshOptions options) {
+  RFBENCH_ASSERT(stream != nullptr);
   return FshDevice::open_device(std::move(stream), host, progress, options);
 }
 
 std::string_view FshDriver::name() const { return "fsh"; }
 
 std::vector<Found> FshDriver::discover(DiscoveryContext const &context) {
-  auto const left = [&] { return std::chrono::duration_cast<std::chrono::milliseconds>(context.deadline - std::chrono::steady_clock::now()); };
-  auto const locator_of = [](std::string_view address) -> std::optional<FshLocator> {
+  auto found = device::scpi::discover_endpoints(
+      context, "fsh",
+      [](std::string_view reply) -> std::optional<device::scpi::Named> {
+        auto identity = read_idn(reply);
+        return identity.has_value() ? std::optional{device::scpi::Named{.label = "R&S " + identity->model, .serial = std::move(identity->serial)}}
+                                    : std::nullopt;
+      },
+      "R&S FSH", default_port);
+  auto const on_usb = [](std::string_view address) {
     auto const parsed = parse_address(address);
     if(!parsed.has_value() || parsed->plugin != "fsh") {
-      return std::nullopt;
+      return false;
     }
-    auto const locator = parse_fsh_locator(parsed->locator);
-    return locator.has_value() ? std::optional<FshLocator>{*locator} : std::nullopt;
+    auto const endpoint = device::scpi::parse_endpoint(parsed->locator, default_port);
+    return endpoint.has_value() && endpoint->host == usb_host && endpoint->port == default_port;
   };
-  std::set<std::string> open;
-  for(auto const &address : context.open) {
-    if(auto const locator = locator_of(address); locator.has_value()) {
-      open.insert(canonical_key(*locator));
-    }
-  }
-  std::set<std::string> seen;
-  std::set<std::string> listed;
-  std::vector<Found> found;
-  for(auto const &address : context.configured) {
-    auto const locator = locator_of(address);
-    if(!locator.has_value() || !seen.insert(canonical_key(*locator)).second) {
-      continue;
-    }
-    if(open.contains(canonical_key(*locator))) {
-      listed.insert(canonical_key(*locator));
-      found.push_back(Found{.address = address, .label = "R&S FSH", .serial = "", .in_use = true});
-      continue;
-    }
-    if(left() <= 0ms) {
-      continue;
-    }
-    auto socket = transport::TcpSocket::connect(locator->host, locator->port, std::min<std::chrono::milliseconds>(connect_time, left()));
-    if(!socket.has_value() || !socket->write("*IDN?\n").has_value()) {
-      continue;
-    }
-    auto const reply = socket->read_until("\n", std::max<std::chrono::milliseconds>(0ms, std::min<std::chrono::milliseconds>(2000ms, left())));
-    if(!reply.has_value()) {
-      continue;
-    }
-    if(auto const identity = read_idn(trim(*reply)); identity.has_value()) {
-      listed.insert(canonical_key(*locator));
-      found.push_back(Found{.address = address, .label = "R&S " + identity->model, .serial = identity->serial, .in_use = false});
-    }
-  }
   for(transport::UsbDevice const &usb : context.usb) {
-    if(usb.vendor_id != usb_vendor_id || std::ranges::find(models, usb.product) == models.end()) {
-      continue;
-    }
-    FshLocator const locator{.host = std::string{usb_host}, .port = default_port};
-    if(listed.contains(canonical_key(locator))) {
+    if(usb.vendor_id != usb_vendor_id || std::ranges::find(models, usb.product, &Model::name) == models.end() ||
+       std::ranges::any_of(found, on_usb, &Found::address)) {
       continue;
     }
     found.push_back(Found{.address = "fsh:" + std::string{usb_host},
                           .label = "R&S " + usb.product + " on USB",
                           .serial = "",
-                          .in_use = open.contains(canonical_key(locator))});
+                          .in_use = std::ranges::any_of(context.open, on_usb)});
   }
   return found;
 }
 
 Result<std::unique_ptr<Device>> FshDriver::open(std::string_view address, Host &host, Progress &progress) {
-  auto const parsed = parse_address(address);
-  if(!parsed.has_value()) {
-    return std::unexpected(parsed.error());
-  }
-  if(parsed->plugin != "fsh") {
-    return std::unexpected(invalid("the address '" + std::string{address} + "' is not an fsh address"));
-  }
-  std::optional<std::filesystem::path> record;
-  for(auto const &[key, value] : parsed->options) {
-    if(key != "record") {
-      return std::unexpected(invalid("unknown option " + key));
-    }
-    record = record_path(value, host);
-  }
-  auto const locator = parse_fsh_locator(parsed->locator);
-  if(!locator.has_value()) {
-    return std::unexpected(locator.error());
-  }
-  auto socket = transport::TcpSocket::connect(locator->host, locator->port, connect_time);
-  if(!socket.has_value()) {
-    return std::unexpected(to_device_error(socket.error()));
-  }
-  auto stream = recorded(std::make_unique<transport::TcpSocket>(std::move(*socket)), record);
-  if(!stream.has_value()) {
-    return std::unexpected(stream.error());
-  }
-  return open_fsh(std::move(*stream), host, progress);
+  auto stream = device::scpi::connect_endpoint(address, "fsh", host, default_port);
+  return stream.has_value() ? open_fsh(*std::move(stream), host, progress) : std::unexpected(stream.error());
 }
 
 } // namespace rfbench::plugins::fsh

@@ -1,4 +1,5 @@
 // The first byte picks the parser, the rest is the reply.
+#include "esr_parse.hpp"
 #include "rfbench/device/scpi_instrument.hpp"
 #include "rfbench/plugins/esr/esr_device.hpp"
 

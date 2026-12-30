@@ -16,6 +16,22 @@ using namespace rfbench::device;
 
 namespace {
 
+// A manual's name matches case-insensitively as a prefix of at least three letters, as the GPS quality does.
+std::string calibration_state(std::string_view cal_stat, bool user_calibration) {
+  auto const prefix = [](std::string_view reply, std::string_view name) {
+    if(reply.size() < 3 || reply.size() > name.size()) {
+      return false;
+    }
+    return std::ranges::equal(reply, name.substr(0, reply.size()), [](char given, char manual) {
+      return std::tolower(static_cast<unsigned char>(given)) == std::tolower(static_cast<unsigned char>(manual));
+    });
+  };
+  if(prefix(trim(cal_stat), "APPROXIMATED")) {
+    return "approximated";
+  }
+  return user_calibration ? "user" : "factory";
+}
+
 // Maximum CW input of the data sheet: +30 dBm from 10 dB attenuation up, +20 dBm below.
 constexpr double safe_input_high_dbm = 30;
 constexpr double safe_input_low_dbm = 20;
@@ -23,9 +39,11 @@ constexpr double safe_input_min_attenuation_db = 10;
 } // namespace
 
 // The file name when the label is one of the catalog's, else the label as the device answered it.
-std::string FshDevice::match_selection(std::string_view label) const {
+// A primary and a secondary factor may have one name.
+std::string FshDevice::match_selection(std::string_view label, std::size_t slot) const {
+  std::string_view const extension = slot == 0 ? "pritrd" : "sectrd";
   for(auto const &file : transducer_catalog) {
-    if(file.name == label) {
+    if(file.name == label && file.extension == extension) {
       return file.name + "." + file.extension;
     }
   }
@@ -189,7 +207,7 @@ Value FshDevice::value_of_spectrum(Id const &id) const {
 
 Value FshDevice::value_of_nan(Id const &id) const {
   if(id == "mode") {
-    return Value{mode};
+    return Value{mode_id(mode)};
   }
   if(id == "sweep.start") {
     return Value{nan_settings.center_hz - (nan_settings.span_hz / 2)};
@@ -221,7 +239,7 @@ Value FshDevice::value_of_nan(Id const &id) const {
 }
 
 Value FshDevice::value_of(Id const &id) const {
-  if(mode == "network_analyzer") {
+  if(mode == Mode::network) {
     return value_of_nan(id);
   }
   if(id.starts_with("correction.transducer")) {
@@ -234,7 +252,7 @@ Value FshDevice::value_of(Id const &id) const {
     return value_of_window(id);
   }
   if(id == "mode") {
-    return Value{mode};
+    return Value{mode_id(mode)};
   }
   if(id == "sweep.points") {
     return Value{trace_points};
@@ -243,8 +261,9 @@ Value FshDevice::value_of(Id const &id) const {
 }
 
 std::vector<Id> FshDevice::readable_ids() const {
+  Schema const current_schema = schema_of(mode);
   std::vector<Id> ids;
-  for(Parameter const &parameter : built_schema.parameters) {
+  for(Parameter const &parameter : current_schema.parameters) {
     if(parameter.access != Access::write) {
       ids.push_back(parameter.id);
     }
@@ -262,8 +281,9 @@ Values FshDevice::snapshot() const {
 
 // Without the position ones: the sequence rises for a shaping change only.
 Values FshDevice::shapes_now() const {
+  Schema const current_schema = schema_of(mode);
   Values out;
-  for(Parameter const &parameter : built_schema.parameters) {
+  for(Parameter const &parameter : current_schema.parameters) {
     if(parameter.shapes_data && parameter.access != Access::write) {
       out.emplace_back(parameter.id, value_of(parameter.id));
     }
@@ -273,8 +293,9 @@ Values FshDevice::shapes_now() const {
 
 // With the five `device.position` values; one without a value carries `std::monostate`.
 Values FshDevice::provenance_now() const {
+  Schema const current_schema = schema_of(mode);
   Values out;
-  for(Parameter const &parameter : built_schema.parameters) {
+  for(Parameter const &parameter : current_schema.parameters) {
     if(parameter.access != Access::write && (parameter.shapes_data || parameter.tag == "device.position")) {
       out.emplace_back(parameter.id, value_of(parameter.id));
     }

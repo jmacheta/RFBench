@@ -105,7 +105,7 @@ Result<Values> parse_ndb_results(std::string_view crossings, std::string_view wi
 
 Result<Values> FshDevice::run(Id const &action, Values const &arguments, Progress &progress) {
   Current const current{*this, progress};
-  if(mode == "network_analyzer" && (action == "frequency_counter" || action == "noise_marker" || action == "ndb_down")) {
+  if(mode == Mode::network && (action == "frequency_counter" || action == "noise_marker" || action == "ndb_down")) {
     return std::unexpected(invalid("the device marker results need the analyzer mode")); // the actions are the spectrum analyzer's
   }
   if(trace.has_value()) { // a trace read in progress is finished first: its block would otherwise be overtaken
@@ -162,7 +162,7 @@ void FshDevice::restore_marker_state(MarkerState const &found, bool continuous_b
   std::ignore = scpi.write("CALC:MARK1:FUNC:NDBD " + std::format("{:g}", found.ndb_distance_db));
   std::ignore = scpi.write(std::string{"CALC:MARK1:FUNC:NDBD:STAT "} + (found.ndb ? "ON" : "OFF"));
   if(continuous_before) {
-    std::ignore = scpi.write("INIT:CONT ON");
+    std::ignore = set_continuous(true);
   }
 }
 
@@ -170,7 +170,7 @@ void FshDevice::restore_marker_state(MarkerState const &found, bool continuous_b
 Result<void> FshDevice::wait_marker_sweep(Progress &progress) {
   bool const waiting = waits_for_trigger(settings.trigger_source);
   double const estimate_s = static_cast<double>(std::max<std::int64_t>(1, settings.sweep_count)) * (settings.sweep_time_s + sweep_overhead_s);
-  double const limit_s = std::max(std::chrono::duration<double>(options.sweep_limit_floor).count(), 2 * estimate_s);
+  double const limit_s = limit_of(estimate_s);
   auto const start = std::chrono::steady_clock::now();
   auto last_report = start;
   for(;;) {
@@ -195,8 +195,7 @@ Result<void> FshDevice::wait_marker_sweep(Progress &progress) {
     }
     if(now - last_report >= progress_interval) {
       last_report = now;
-      progress.report(waiting ? std::numeric_limits<double>::quiet_NaN() : std::min(max_progress_fraction, elapsed / estimate_s),
-                      waiting ? "waiting for trigger" : "sweep");
+      report_sweep(progress, waiting, elapsed, estimate_s);
     }
     std::this_thread::sleep_for(options.poll_interval);
   }
@@ -260,6 +259,7 @@ Result<Values> FshDevice::run_marker_action(Id const &action, Values const &argu
       return std::unexpected(aborted.error());
     }
     pending.reset();
+    armed = true; // it starts again after the action
     awaiting = Await::none;
     reply.reset();
   }
@@ -306,9 +306,7 @@ Result<Values> FshDevice::run_marker_action(Id const &action, Values const &argu
   if(!turned_on.has_value()) {
     return restore_and_fail(turned_on.error());
   }
-  if(continuous_before) {
-    std::ignore = scpi.write("INIT:CONT OFF"); // the sweep of the action is a single measurement
-  }
+  std::ignore = set_continuous(false); // the sweep of the action is a single measurement
   std::ignore = scpi.write("*CLS;:INIT;*OPC");
   if(auto const swept = wait_marker_sweep(progress); !swept.has_value()) {
     if(swept.error().code == Code::cancelled || swept.error().code == Code::timeout) {

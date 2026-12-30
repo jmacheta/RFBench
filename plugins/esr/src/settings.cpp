@@ -386,12 +386,4 @@ std::optional<std::string_view> unit_symbol(std::string_view scpi) {
   return found == std::span{other_units}.end() ? std::nullopt : std::optional{found->second};
 }
 
-std::optional<std::size_t> index_in(std::string_view id, std::string_view name, std::string_view field) {
-  if(!id.starts_with(name) || !id.ends_with(field) || id.size() != name.size() + field.size() + 3) {
-    return std::nullopt;
-  }
-  char const digit = id[name.size() + 1];
-  return digit >= '1' && digit <= '9' ? std::optional{static_cast<std::size_t>(digit - '0')} : std::nullopt;
-}
-
 } // namespace rfbench::plugins::esr

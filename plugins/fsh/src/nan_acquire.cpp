@@ -19,6 +19,13 @@ namespace rfbench::plugins::fsh {
 
 using namespace rfbench::device;
 
+namespace {
+
+/** An empty or short reply is a trace register not filled yet, for about a second after INIT:CONT ON or a settings change. */
+bool nan_trace_complete(std::string_view reply) { return !trim(reply).empty() && split(reply, ',').size() == static_cast<std::size_t>(trace_points); }
+
+} // namespace
+
 Result<void> FshDevice::finish_nan_measurement(Sink &sink, Pending &measurement, std::string const &reply_text) {
   auto phases = parse_fsh_trace(reply_text);
   if(!phases.has_value()) {
@@ -27,13 +34,7 @@ Result<void> FshDevice::finish_nan_measurement(Sink &sink, Pending &measurement,
   }
   WallTime const start = measurement.wall_start;
   WallTime const end = measurement.wall_end;
-  NanTrace const taken{.center_hz = measurement.center_hz,
-                       .span_hz = measurement.span_hz,
-                       .sweep_time_s = measurement.sweep_time_s,
-                       .sequence = measurement.sequence,
-                       .provenance = measurement.provenance,
-                       .flags = measurement.flags,
-                       .channel = measurement.channel};
+  NanTrace const taken{.taken = measurement.taken, .flags = measurement.flags, .channel = measurement.channel};
   auto frame = nan_frame_of(taken, std::move(measurement.magnitudes), std::move(*phases), start, end);
   pending.reset();
   if(!frame.has_value()) {
@@ -48,17 +49,18 @@ constexpr double nan_sentinel = 1e37;
 constexpr float deg_to_rad = std::numbers::pi_v<float> / 180.0F;
 
 /**
- * Both from one fill of the register: a short TRACE2 drops the magnitudes too. One 5 s limit for the pair; nullopt when a stop
+ * Both from one fill of the register: a short TRACE2 drops the magnitudes too. One 5 s limit for the pair; nothing when a stop
  * ended the pass.
  */
-std::optional<Result<std::pair<std::string, std::string>>> FshDevice::ask_nan_trace_pair(Sink &sink) {
+Result<std::optional<std::pair<std::string, std::string>>> FshDevice::ask_nan_trace_pair(Sink &sink) {
   auto const start = std::chrono::steady_clock::now();
   std::optional<std::string> magnitudes;
   for(;;) {
-    if(auto const stop = continuous_stop(sink); stop.has_value()) {
-      if(!stop->has_value()) {
-        return std::unexpected(stop->error());
-      }
+    auto const stop = continuous_stop(sink);
+    if(!stop.has_value()) {
+      return std::unexpected(stop.error());
+    }
+    if(*stop != Step::go_on) {
       return std::nullopt; // the call ends with Ok
     }
     if(!magnitudes.has_value()) {
@@ -80,7 +82,7 @@ std::optional<Result<std::pair<std::string, std::string>>> FshDevice::ask_nan_tr
       return std::unexpected(lift(reply.error()));
     }
     if(nan_trace_complete(*reply)) {
-      return std::pair<std::string, std::string>{std::move(*magnitudes), std::move(*reply)};
+      return std::optional{std::pair<std::string, std::string>{std::move(*magnitudes), std::move(*reply)}};
     }
     // The register was cleared after the magnitudes were read: both are asked again.
     magnitudes.reset();
@@ -102,37 +104,38 @@ Result<void> FshDevice::set_up_nan(Sink &sink) {
   return {};
 }
 
-// The Result ends the call; nullopt when the watch goes on.
-std::optional<Result<void>> FshDevice::read_nan_frame(Sink &sink) {
-  auto traces = ask_nan_trace_pair(sink);
+// done when a stop ended the pass.
+Result<Step> FshDevice::read_nan_frame(Sink &sink) {
+  auto const traces = ask_nan_trace_pair(sink);
   if(!traces.has_value()) {
-    return Result<void>{};
+    return std::unexpected(traces.error());
   }
   if(!traces->has_value()) {
-    return fail_acquire(traces->error(), sink);
+    return Step::done;
   }
-  auto mag = parse_fsh_trace(traces->value().first);
+  auto mag = parse_fsh_trace((*traces)->first);
   if(!mag.has_value()) {
-    return fail_acquire(mag.error(), sink);
+    return std::unexpected(mag.error());
   }
-  auto phase = parse_fsh_trace(traces->value().second);
+  auto phase = parse_fsh_trace((*traces)->second);
   if(!phase.has_value()) {
-    return fail_acquire(phase.error(), sink);
+    return std::unexpected(phase.error());
   }
-  NanTrace const taken{.center_hz = nan_settings.center_hz,
-                       .span_hz = nan_settings.span_hz,
-                       .sweep_time_s = nan_settings.sweep_time_s,
-                       .sequence = sequence,
-                       .provenance = provenance_now(),
+  NanTrace const taken{.taken = Taken{.center_hz = nan_settings.center_hz,
+                                      .span_hz = nan_settings.span_hz,
+                                      .sweep_time_s = nan_settings.sweep_time_s,
+                                      .sequence = sequence,
+                                      .unit = {},
+                                      .provenance = provenance_now()},
                        .flags = last_flags,
                        .channel = nan_channel_id(nan_settings.s_parameter)};
   auto const when = std::chrono::system_clock::now();
   auto frame = nan_frame_of(taken, std::move(*mag), std::move(*phase), when, when);
   if(!frame.has_value()) {
-    return fail_acquire(frame.error(), sink);
+    return std::unexpected(frame.error());
   }
   sink.frame(std::move(*frame));
-  return std::nullopt;
+  return Step::go_on;
 }
 
 /**
@@ -205,19 +208,12 @@ Result<Frame> FshDevice::nan_frame_of(NanTrace const &taken, std::vector<float> 
   }
   Frame frame;
   frame.stream = "s_parameters";
-  frame.settings_sequence = taken.sequence;
+  frame.settings_sequence = taken.taken.sequence;
   frame.time_start = start;
   frame.time = end;
-  if(taken.span_hz == 0) { // zero span: the axis is time
-    frame.x = Axis{.points = Grid{.start = 0, .stop = taken.sweep_time_s, .count = static_cast<std::uint32_t>(trace_points)}, .unit = "s"};
-  } else {
-    frame.x = Axis{.points = Grid{.start = taken.center_hz - (taken.span_hz / 2),
-                                  .stop = taken.center_hz + (taken.span_hz / 2),
-                                  .count = static_cast<std::uint32_t>(trace_points)},
-                   .unit = "Hz"};
-  }
+  frame.x = axis_of(taken.taken);
   frame.channels.push_back(Channel{.id = Id{taken.channel}, .unit = "", .data = std::move(data)});
-  frame.provenance = taken.provenance;
+  frame.provenance = taken.taken.provenance;
   frame.uncalibrated = taken.flags.uncalibrated;
   frame.overload = taken.flags.overload;
   return frame;

@@ -18,7 +18,7 @@ target_link_libraries(rfbench_esr PUBLIC rfbench_device rfbench_transport)
 set_target_properties(rfbench_esr PROPERTIES POSITION_INDEPENDENT_CODE ON CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 
 if (UNIX)
-  rfbench_add_fuzzer(esr_reply LIBRARY rfbench_esr)
+  rfbench_add_fuzzer(esr_reply LIBRARY rfbench_esr INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/src/include_private)
   rfbench_add_fuzzer(esr_state LIBRARY rfbench_esr INCLUDE "${RFBench_SOURCE_DIR}/sdk/test_support/include")
 endif ()
 
@@ -27,6 +27,7 @@ target_link_libraries(rfbench_plugin_esr PRIVATE rfbench_esr)
 
 if (RFBENCH_TESTS)
   add_executable(rfbench_ut_esr tests/ut_esr.cpp)
+  target_include_directories(rfbench_ut_esr PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/include_private)
   target_link_libraries(rfbench_ut_esr PRIVATE rfbench_esr rfbench_test_support GTest::gtest_main)
   gtest_discover_tests(rfbench_ut_esr)
 

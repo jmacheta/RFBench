@@ -9,6 +9,7 @@
 
 #include <gtest/gtest.h>
 
+#include "esr_parse.hpp"
 #include "fake_esr.hpp"
 #include "rfbench/device/helpers.hpp"
 #include "rfbench/plugins/esr/esr_device.hpp"
@@ -329,8 +330,8 @@ TEST_F(Esr, ANumberIsClampedToItsRange) {
 TEST_F(Esr, AQueryThatStopsAnsweringDoesNotFailTheNextCommand) {
   open();
   instrument->lacks = {"INP:COUP"};
-  EXPECT_FALSE(device->read({}, sink).has_value());
-  instrument->lacks.clear();
+  EXPECT_TRUE(device->read({}, sink).has_value());
+  EXPECT_EQ(find_parameter(device->schema().parameters, "input.coupling"), nullptr);
   EXPECT_EQ(write("receiver.time", 0.01).outcome, Outcome::applied);
 }
 
@@ -491,6 +492,154 @@ TEST_F(Esr, APresetIsToldWithTheModeItLeadsTo) {
   sink.done = [](TestSink const &seen) { return seen.schemas > 0; };
   EXPECT_TRUE(device->acquire(sink).has_value());
   EXPECT_EQ(std::get<std::string>(*find_value(sink.told, "mode")), "receiver");
+}
+
+TEST_F(Esr, TheReadingsGoOnWithADetectorSwitchedOnAtThePanel) {
+  open();
+  EXPECT_EQ(watch("level").channels.size(), 1U);
+  instrument->receiver["DET:REC"] = "AVER,QPE";
+  sink.frames.clear();
+  sink.done = [](TestSink const &seen) { return seen.last_of("level") != nullptr && seen.last_of("level")->channels.size() == 2; };
+  EXPECT_TRUE(device->acquire(sink).has_value());
+  ASSERT_NE(sink.last_of("level"), nullptr);
+  EXPECT_EQ(sink.last_of("level")->channels.size(), 2U);
+}
+
+TEST_F(Esr, ARangeAndAReferenceLevelWrittenAtOnceGiveThatLevel) {
+  open();
+  for(Values const &changes : {Values{{"display.range", 50.0}, {"ref_level", 0.0}}, Values{{"ref_level", 10.0}, {"display.range", 80.0}}}) {
+    auto const report = device->write(changes, sink);
+    ASSERT_TRUE(report.has_value());
+    for(auto const &result : report->results) {
+      EXPECT_EQ(result.outcome, Outcome::applied) << result.id;
+    }
+  }
+  EXPECT_EQ(instrument->receiver["DISP:TRAC:Y:BOTT"], "-70");
+}
+
+TEST_F(Esr, AReceiverSettingWrittenDuringAScanWithoutRangesStartsItAgain) {
+  instrument->measurement = 1h;
+  open();
+  ASSERT_TRUE(device->run("single_sweep", {}, sink).has_value());
+  sink.done = [](TestSink const &seen) { return seen.part > 0; };
+  EXPECT_TRUE(device->acquire(sink).has_value());
+  write("receiver.rbw", 120e3);
+  EXPECT_EQ(instrument->count_of("ABOR"), 1U);
+  instrument->measurement = 1ms;
+  EXPECT_EQ(watch("scan").provenance.empty(), false);
+}
+
+TEST_F(Esr, AWindowTurnedAtThePanelIsNotPutOnTheOldAxis) {
+  instrument->mode = "SAN";
+  open();
+  instrument->analyzer["FREQ:STAR"] = "1000000000";
+  auto const frame = measure("spectrum");
+  EXPECT_EQ(std::get<Grid>(frame.x.points).start, 1e9);
+}
+
+TEST_F(Esr, AModeChangedAtThePanelAndReadEndsTheRunningScan) {
+  instrument->measurement = 1h;
+  open();
+  ASSERT_TRUE(device->run("single_sweep", {}, sink).has_value());
+  sink.done = [](TestSink const &seen) { return seen.part > 0; };
+  EXPECT_TRUE(device->acquire(sink).has_value());
+  instrument->mode = "SAN";
+  EXPECT_TRUE(device->read({}, sink).has_value());
+  EXPECT_EQ(instrument->count_of("ABOR"), 1U);
+  instrument->measurement = 1ms;
+  auto const frame = watch("spectrum"); // the single scan starts again
+  EXPECT_EQ(frame.stream, "spectrum");
+}
+
+TEST_F(Esr, AWindowTurnedAtThePanelEndsARunningSweep) {
+  instrument->mode = "SAN";
+  instrument->measurement = 1h;
+  open();
+  ASSERT_TRUE(device->run("single_sweep", {}, sink).has_value());
+  instrument->analyzer["FREQ:STAR"] = "1000000000";
+  sink.done = [this](TestSink const &) { return instrument->count_of("ABOR") > 0; };
+  EXPECT_TRUE(device->acquire(sink).has_value());
+  EXPECT_EQ(instrument->count_of("ABOR"), 1U);
+}
+
+TEST_F(Esr, ARefreshReadsAPeakListMadeAtThePanel) {
+  open();
+  instrument->peak_list = {2e6};
+  auto const values = device->read({}, sink);
+  ASSERT_TRUE(values.has_value());
+  EXPECT_EQ(std::get<Table>(*find_value(*values, "scan.peaks")).rows.size(), 1U);
+  EXPECT_EQ(std::get<Table>(read("scan.peaks")).rows.size(), 1U);
+}
+
+TEST_F(Esr, AnotherLevelUnitReadsThePeakListAgain) {
+  open();
+  instrument->peak_list = {2e6};
+  auto const before = instrument->count_of("FORM ASC;:TRAC? PLIST1");
+  write("unit.power", "dBm"s);
+  EXPECT_EQ(instrument->count_of("FORM ASC;:TRAC? PLIST1"), before + 1);
+}
+
+TEST_F(Esr, AModeHalfReadFailsTheCallAndNoMore) {
+  open();
+  instrument->mode = "SAN";
+  ASSERT_TRUE(device->read({}, sink).has_value());
+  instrument->mode = "REC";
+  instrument->receiver["FREQ:CENT"] = "much";
+  EXPECT_FALSE(device->read({}, sink).has_value());
+  EXPECT_NO_THROW(write("continuous", false));
+}
+
+TEST_F(Esr, WithoutRangesNoRangeIsAsked) {
+  open();
+  EXPECT_EQ(instrument->count_of("SCAN1:STAR?"), 0U);
+}
+
+TEST_F(Esr, ARangeColumnWithoutAutomaticIsNotSentIt) {
+  two_ranges();
+  instrument->lacks = {"SCAN1:INP:ATT:AUTO", "SCAN2:INP:ATT:AUTO"};
+  open();
+  auto const table = std::get<Table>(read("scan.ranges"));
+  EXPECT_NE(write("scan.ranges", table).outcome, Outcome::rejected);
+}
+
+TEST_F(Esr, ARangeCellThatIsNoNumberIsAnError) {
+  two_ranges();
+  instrument->receiver["SCAN2:STEP"] = "";
+  auto const opened = open_esr(std::make_unique<rfbench::esr_fake::Stream>(instrument), host, sink, {});
+  ASSERT_FALSE(opened.has_value());
+  EXPECT_EQ(opened.error().code, Code::device_error);
+}
+
+TEST_F(Esr, ACancelEndsTheWaitForAReply) {
+  open();
+  instrument->silent_reads = 1'000'000;
+  sink.reason = StopReason::cancel;
+  sink.done = [](TestSink const &) { return true; };
+  auto const start = std::chrono::steady_clock::now();
+  EXPECT_FALSE(device->read({}, sink).has_value());
+  EXPECT_LT(std::chrono::steady_clock::now() - start, 10s);
+  instrument->silent_reads = 0;
+}
+
+TEST_F(Esr, ABlockLongerThanAnyScanIsRefusedAtItsHeader) {
+  instrument->block_header = "#9999999999";
+  open();
+  ASSERT_TRUE(device->run("single_sweep", {}, sink).has_value());
+  auto const ended = device->acquire(sink);
+  ASSERT_FALSE(ended.has_value());
+  EXPECT_TRUE(ended.error().message.contains("too long")) << ended.error().message;
+}
+
+TEST_F(Esr, AnErrorDuringAMeasurementAbortsIt) {
+  instrument->measurement = 1h;
+  open();
+  ASSERT_TRUE(device->run("single_sweep", {}, sink).has_value());
+  sink.done = [](TestSink const &seen) { return seen.part > 0; };
+  EXPECT_TRUE(device->acquire(sink).has_value());
+  instrument->mode = "RTIM";
+  sink.done = [](TestSink const &) { return false; };
+  EXPECT_FALSE(device->acquire(sink).has_value());
+  EXPECT_EQ(instrument->count_of("ABOR"), 1U);
 }
 
 } // namespace

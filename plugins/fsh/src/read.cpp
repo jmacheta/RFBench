@@ -20,12 +20,7 @@ using namespace std::chrono_literals;
 namespace {
 
 constexpr auto late_reply_time = std::chrono::milliseconds(300); // an INST? reply to an abandoned poll arrives within it
-constexpr std::string_view settings_query =
-    "FREQ:CENT?;:FREQ:SPAN?;:BAND?;:BAND:AUTO?;:BAND:VID?;:BAND:VID:AUTO?;:DET?;:DISP:TRAC:MODE?;:SWE:COUN?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:"
-    "Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?;:DISP:TRAC:"
-    "Y?;:UNIT:POW?;:FREQ:OFFS?;:DISP:TRAC:Y:RPOS?;:DISP:TRAC:Y:SPAC?;:TRIG:LEV:VID?;:FREQ:CENT:STEP?";
 constexpr std::string_view transducer_dir = "\\Public\\Transducers";
-constexpr std::string_view gps_state_query = "SYST:POS:GPS?;:SYST:POS:GPS:CONN?;:SYST:POS:GPS:CORR:FREQ?"; // one round trip
 // Sent only while the receiver is on and connected.
 constexpr std::string_view gps_position_query = "SYST:POS:VAL?;:SYST:POS:LAT?;:SYST:POS:LONG?;:SYST:POS:ALT?;:SYST:POS:GPS:SAT?;:SYST:POS:GPS:QUAL?";
 
@@ -49,14 +44,15 @@ bool is_spectrum_id(std::string_view id) {
 // An id the mode's schema does not carry ends the read.
 Result<ReadPlan> FshDevice::plan_read(std::vector<Id> const &wanted) const {
   ReadPlan plan;
+  Schema const current_schema = schema_of(mode);
   for(Id const &id : wanted) {
-    Parameter const *const parameter = find_parameter(built_schema.parameters, id);
+    Parameter const *const parameter = find_parameter(current_schema.parameters, id);
     if(parameter == nullptr || parameter->access == Access::write) {
       return std::unexpected(Error{.code = Code::invalid_argument, .message = "fsh: not a readable parameter", .id = id});
     }
     plan.mode = plan.mode || id == "mode";
     plan.power = plan.power || id == "power_source" || id == "battery_percent";
-    if(mode == "network_analyzer") {
+    if(mode == Mode::network) {
       // The ids the plugin's copy answers need no query.
       plan.nan_settings = plan.nan_settings || is_spectrum_id(id);
     } else {
@@ -83,7 +79,6 @@ Result<bool> FshDevice::sync_mode(std::vector<Id> &wanted, ReadPlan &plan) {
   }
   mode = *found;
   mode_unreported = true;
-  built_schema = build_schema(); // rebuilt again once its values are read
   wanted = readable_ids();
   auto replanned = plan_read(wanted);
   if(!replanned.has_value()) {
@@ -155,12 +150,12 @@ Result<Values> FshDevice::read(std::span<Id const> ids, Progress &progress) {
      !ok.has_value()) { // a synced read is the read of every id: the full transducer path
     return std::unexpected(ok.error());
   }
-  if(synced) {
-    built_schema = build_schema(); // the schema follows the values of the new mode
-  }
   if(!synced &&
      !std::ranges::equal(before, shapes_now(), [](auto const &first, auto const &second) { return same_value(first.second, second.second); })) {
     ++sequence; // the position values are no shapes_data
+  }
+  if(schema() != told_schema) {
+    last_status = SteadyTime{}; // the next acquire polls and tells
   }
   Values out;
   for(Id const &id : wanted) {
@@ -197,7 +192,7 @@ Result<void> FshDevice::read_nan_settings() {
 
 // The network analyzer mode answers no transducer or GPS query, so they are read on the first entry into the analyzer mode.
 Result<void> FshDevice::read_mode_values() {
-  if(mode == "network_analyzer") {
+  if(mode == Mode::network) {
     return read_nan_settings();
   }
   if(auto const ok = read_settings(); !ok.has_value()) {
@@ -243,46 +238,58 @@ Result<std::string> FshDevice::read_mode() { return ask("INST?"); }
 
 // The state queries go only for a selected transducer: without a factor they get no reply and hang the connection.
 Result<void> FshDevice::read_transducer_state() {
-  std::size_t selected = 0;
+  TransducerQueries queries;
   for(std::size_t const slot : iota(std::size_t{0}, transducer_count)) {
     auto const sel = ask(slot == 0 ? "CORR:TRAN1:SEL?" : "CORR:TRAN2:SEL?");
     if(!sel.has_value()) {
       return std::unexpected(sel.error());
     }
     auto &transducer = transducers[slot];
-    transducer.select = match_selection(unquote(*sel));
+    transducer.select = match_selection(unquote(*sel), slot);
     transducer.state = !transducer.select.empty();
     transducer.unit.reset();
     if(transducer.state) {
-      ++selected;
+      queries[slot] = true;
     }
   }
-  if(selected == 0) {
-    return {};
-  }
+  return query_transducers(queries);
+}
+
+Result<void> FshDevice::query_transducers(TransducerQueries const &with_unit) {
   std::string line;
+  std::size_t expected = 0;
   for(std::size_t const slot : iota(std::size_t{0}, transducer_count)) {
-    if(!transducers[slot].state) {
+    auto const unit = with_unit[slot];
+    if(!unit.has_value()) {
       continue;
     }
     // The FSH drops a query that follows a bare `;`: the separator is `;:`.
     if(!line.empty()) {
       line += ";:";
     }
-    line += std::string{slot == 0 ? "CORR:TRAN1:STAT?" : "CORR:TRAN2:STAT?"} + ";:" + (slot == 0 ? "CORR:TRAN1:UNIT?" : "CORR:TRAN2:UNIT?");
+    line += slot == 0 ? "CORR:TRAN1:STAT?" : "CORR:TRAN2:STAT?";
+    ++expected;
+    if(*unit) {
+      line += slot == 0 ? ";:CORR:TRAN1:UNIT?" : ";:CORR:TRAN2:UNIT?";
+      ++expected;
+    }
+  }
+  if(line.empty()) {
+    return {};
   }
   auto const reply = ask(line);
   if(!reply.has_value()) {
     return std::unexpected(reply.error());
   }
   auto const values = split(*reply, ';');
-  if(values.size() != 2 * selected) {
+  if(values.size() != expected) {
     return std::unexpected(device_error("the transducer state reply has " + std::to_string(values.size()) + " values, not " +
-                                        std::to_string(2 * selected) + ": '" + *reply + "'"));
+                                        std::to_string(expected) + ": '" + *reply + "'"));
   }
   std::size_t index = 0;
   for(std::size_t const slot : iota(std::size_t{0}, transducer_count)) {
-    if(!transducers[slot].state) {
+    auto const with = with_unit[slot];
+    if(!with.has_value()) {
       continue;
     }
     auto const state_number = parse_number(values[index++]);
@@ -290,6 +297,9 @@ Result<void> FshDevice::read_transducer_state() {
       return std::unexpected(device_error("the transducer state reply holds '" + std::string{values[index - 1]} + "', no 0 or 1"));
     }
     transducers[slot].state = *state_number != 0;
+    if(!*with) {
+      continue;
+    }
     auto const unit = trim(values[index++]);
     if(unit.empty()) {
       return std::unexpected(device_error("the transducer state reply holds no unit: '" + *reply + "'"));

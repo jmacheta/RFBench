@@ -1,4 +1,5 @@
 #include "fsh_internal.hpp"
+#include "rfbench/transport/block.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -25,37 +26,20 @@ constexpr std::size_t real32_header_bytes = 6;
 constexpr std::size_t real32_data_bytes = 2524;
 constexpr std::size_t real32_reply_bytes = real32_header_bytes + real32_data_bytes + 1;
 
-// nullopt while the header is not readable yet or is none; the parse reports the latter.
-std::optional<std::size_t> real32_block_size(std::string_view bytes) {
-  if(bytes.size() < 2 || bytes[0] != '#' || bytes[1] < '0' || bytes[1] > '9') {
-    return std::nullopt;
-  }
-  auto const digits = static_cast<std::size_t>(bytes[1] - '0');
-  if(bytes.size() < 2 + digits) {
-    return std::nullopt;
-  }
-  std::size_t count = 0;
-  for(std::size_t const digit : iota(std::size_t{2}, 2 + digits)) {
-    if(bytes[digit] < '0' || bytes[digit] > '9') {
-      return std::nullopt;
-    }
-    count = (count * 10) + static_cast<std::size_t>(bytes[digit] - '0');
-  }
-  return count + 3 + digits;
-}
-
 // Also when the bytes start with no block header: the parse reports that.
-bool trace_bytes_complete(std::string const &bytes) {
-  if(auto const needed = real32_block_size(bytes); needed.has_value()) {
-    return bytes.size() >= *needed;
+bool trace_bytes_complete(std::string_view bytes) {
+  auto const size = transport::block_size(bytes);
+  if(!size.has_value()) {
+    return true;
   }
-  return bytes.size() >= 2 && (bytes[0] != '#' || bytes[1] < '0' || bytes[1] > '9');
+  return size->has_value() && bytes.size() > (*size)->header + (*size)->data; // the data and the newline
 }
 
 } // namespace
 
 // The format is written only when the instrument is not already in REAL,32.
 Result<void> FshDevice::start_trace() {
+  RFBENCH_ASSERT(!trace.has_value());
   if(!real32) {
     if(auto const sent = scpi.write("FORM REAL,32"); !sent.has_value()) {
       return std::unexpected(lift(sent.error()));
@@ -67,12 +51,12 @@ Result<void> FshDevice::start_trace() {
   }
   TraceRead trace_read;
   trace_read.query_time = std::chrono::steady_clock::now();
-  trace_read.center_hz = settings.center_hz;
-  trace_read.span_hz = settings.span_hz;
-  trace_read.sweep_time_s = settings.sweep_time_s;
-  trace_read.sequence = sequence;
-  trace_read.unit = std::string{unit_label(settings.unit)};
-  trace_read.provenance = provenance_now();
+  trace_read.taken = Taken{.center_hz = settings.center_hz,
+                           .span_hz = settings.span_hz,
+                           .sweep_time_s = settings.sweep_time_s,
+                           .sequence = sequence,
+                           .unit = std::string{unit_label(settings.unit)},
+                           .provenance = provenance_now()};
   trace = std::move(trace_read);
   return {};
 }
@@ -80,29 +64,20 @@ Result<void> FshDevice::start_trace() {
 Frame FshDevice::frame_of_trace(TraceRead const &trace_read, std::vector<float> levels, WallTime when) const {
   Frame frame;
   frame.stream = "spectrum";
-  frame.settings_sequence = trace_read.sequence;
+  frame.settings_sequence = trace_read.taken.sequence;
   frame.time_start = when;
   frame.time = when;
-  if(trace_read.span_hz == 0) { // zero span: the axis is time
-    frame.x = Axis{.points = Grid{.start = 0, .stop = trace_read.sweep_time_s, .count = static_cast<std::uint32_t>(trace_points)}, .unit = "s"};
-  } else {
-    frame.x = Axis{.points = Grid{.start = trace_read.center_hz - (trace_read.span_hz / 2),
-                                  .stop = trace_read.center_hz + (trace_read.span_hz / 2),
-                                  .count = static_cast<std::uint32_t>(trace_points)},
-                   .unit = "Hz"};
-  }
-  frame.channels.push_back(Channel{.id = Id{"trace[1]"}, .unit = trace_read.unit, .data = std::move(levels)});
-  frame.provenance = trace_read.provenance;
+  frame.x = axis_of(trace_read.taken);
+  frame.channels.push_back(Channel{.id = Id{"trace[1]"}, .unit = trace_read.taken.unit, .data = std::move(levels)});
+  frame.provenance = trace_read.taken.provenance;
   frame.uncalibrated = last_flags.uncalibrated;
   frame.overload = last_flags.overload;
   return frame;
 }
 
 // Nothing when stop() ends the read without an error. A reply invalid until the limit is a device error; an abandoned read leaves ASC.
-Result<std::optional<Frame>> FshDevice::finish_trace(std::function<std::optional<Result<void>>()> const &stop) {
-  if(!trace.has_value()) {
-    return std::nullopt; // the callers finish a read they started
-  }
+Result<std::optional<Frame>> FshDevice::finish_trace(std::function<Result<Step>()> const &stop) {
+  RFBENCH_ASSERT(trace.has_value());
   auto const give_up = [this](Error error) -> Result<std::optional<Frame>> {
     raw_stream->discard_input();
     trace.reset();
@@ -111,10 +86,11 @@ Result<std::optional<Frame>> FshDevice::finish_trace(std::function<std::optional
     return std::unexpected{std::move(error)};
   };
   for(;;) {
-    if(auto const ended = stop(); ended.has_value()) {
-      if(!ended->has_value()) {
-        return std::unexpected(ended->error());
-      }
+    auto const ended = stop();
+    if(!ended.has_value()) {
+      return std::unexpected(ended.error());
+    }
+    if(*ended != Step::go_on) {
       return std::nullopt;
     }
     bool const complete = trace_bytes_complete(trace->bytes);
@@ -165,12 +141,7 @@ Result<void> FshDevice::read_trace(Sink &sink) {
 
 // For read, write and run: the next acquire delivers held_frame.
 Result<void> FshDevice::hold_trace(Progress &progress) {
-  auto frame = finish_trace([&]() -> std::optional<Result<void>> {
-    if(auto const ok = stopped(progress); !ok.has_value()) {
-      return ok;
-    }
-    return std::nullopt;
-  });
+  auto frame = finish_trace([&] { return stopped(progress).transform([] { return Step::go_on; }); });
   if(!frame.has_value()) {
     return std::unexpected(frame.error());
   }

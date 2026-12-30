@@ -20,9 +20,7 @@ namespace {
 constexpr double min_span_hz = 10; // the smallest span the FSH accepts
 
 // A command no accepted entry asked for is not sent.
-void add_command(std::vector<WriteCommand> &commands, WriteState const &state, std::string text, std::initializer_list<char const *> ids,
-                 int transducer = -1, bool is_select = false) {
-  WriteCommand command{.text = std::move(text), .entries = {}, .transducer = transducer, .is_select = is_select};
+void add_command(std::vector<WriteCommand> &commands, WriteState const &state, WriteCommand command, std::initializer_list<char const *> ids) {
   for(auto const *id : ids) {
     if(state.valid.contains(id)) {
       command.entries.push_back(state.valid.at(id));
@@ -43,6 +41,7 @@ struct Row {
   std::string_view pattern = {};
   std::span<std::pair<std::string_view, std::string_view> const> names = {};
   std::optional<bool> only = {};
+  ReadBack read_back = ReadBack::settings;
 };
 // NOLINTEND(readability-redundant-member-init)
 
@@ -76,7 +75,7 @@ constexpr auto after_window = std::to_array<Row>({
     {.id = "trigger.level", .command = "TRIG:LEV:VID ", .pattern = "{:g}"},
     {.id = "trigger.slope", .command = "TRIG:SLOP ", .names = trigger_slopes},
     {.id = "clock.source", .command = "ROSC:SOUR ", .names = reference_sources},
-    {.id = "gps.receiver", .command = "SYST:POS:GPS "},
+    {.id = "gps.receiver", .command = "SYST:POS:GPS ", .read_back = ReadBack::gps},
 });
 // The level first, so that a lower level holds before anything else restarts a sweep.
 constexpr auto nan_before_window = std::to_array<Row>({
@@ -106,7 +105,7 @@ void add_rows(std::vector<WriteCommand> &commands, std::span<Row const> rows, Va
       double const number = as_number(value).value_or(0);
       argument = std::vformat(row.pattern, std::make_format_args(number));
     }
-    add_command(commands, state, std::string{row.command} + argument, {row.id});
+    add_command(commands, state, {.text = std::string{row.command} + argument, .read_back = row.read_back}, {row.id});
   }
 }
 
@@ -114,10 +113,10 @@ void add_rows(std::vector<WriteCommand> &commands, std::span<Row const> rows, Va
 
 // The entries act in request order. An edge that would leave the span negative collapses the window onto the written edge;
 // a negative sweep.span rejects every window entry.
-WindowPlan FshDevice::plan_window(Values const &changes, WriteState const &state, bool nan) const {
+WindowPlan FshDevice::plan_window(Values const &changes, WriteState const &state, Mode in_mode) const {
   WindowPlan plan{};
-  plan.center = nan ? nan_settings.center_hz : settings.center_hz; // the window the device holds now seeds the candidate
-  plan.span = nan ? nan_settings.span_hz : settings.span_hz;
+  plan.center = in_mode == Mode::network ? nan_settings.center_hz : settings.center_hz; // the window the device holds now seeds the candidate
+  plan.span = in_mode == Mode::network ? nan_settings.span_hz : settings.span_hz;
   for(auto const &[entry_index, entry] : enumerate(changes)) {
     auto const index = static_cast<std::size_t>(entry_index);
     auto const &id = entry.first;
@@ -168,18 +167,25 @@ WindowPlan FshDevice::plan_window(Values const &changes, WriteState const &state
 // SELect before the state whatever the request order, and both before unit.power: a field-strength factor moves the axis
 // when it is switched on.
 void FshDevice::add_transducer_commands(Values const &changes, WriteState const &state, std::vector<WriteCommand> &commands) {
-  for(int const slot : {0, 1}) {
+  for(std::size_t const slot : iota(std::size_t{0}, transducer_count)) {
     std::string const number = std::to_string(slot + 1);
     std::string const id = "correction.transducer[" + number + "]";
     auto const select = id + ".select";
     auto const state_id = id + ".state";
     if(state.valid.contains(select)) {
-      add_command(commands, state, "CORR:TRAN" + number + ":SEL '" + std::get<std::string>(changes[state.valid.at(select)].second) + "'",
-                  {select.c_str()}, slot, true);
+      add_command(commands, state,
+                  {.text = "CORR:TRAN" + number + ":SEL '" + std::get<std::string>(changes[state.valid.at(select)].second) + "'",
+                   .read_back = ReadBack::transducer,
+                   .slot = slot,
+                   .is_select = true},
+                  {select.c_str()});
     }
     if(state.valid.contains(state_id)) {
-      add_command(commands, state, "CORR:TRAN" + number + (std::get<bool>(changes[state.valid.at(state_id)].second) ? " ON" : " OFF"),
-                  {state_id.c_str()}, slot);
+      add_command(commands, state,
+                  {.text = "CORR:TRAN" + number + (std::get<bool>(changes[state.valid.at(state_id)].second) ? " ON" : " OFF"),
+                   .read_back = ReadBack::transducer,
+                   .slot = slot},
+                  {state_id.c_str()});
     }
   }
 }
@@ -193,7 +199,7 @@ void FshDevice::add_nan_window_commands(WriteState const &state, WindowPlan cons
   auto const moved = [](double first, double second) { return std::abs(first - second) > value_tolerance_abs; };
   auto const stop_first = new_start >= old_stop;
   auto const add = [&](char const *command, double edge) {
-    add_command(commands, state, command + std::format("{:.0f}", edge), {"sweep.start", "sweep.stop"});
+    add_command(commands, state, {.text = command + std::format("{:.0f}", edge)}, {"sweep.start", "sweep.stop"});
   };
   if(stop_first && moved(new_stop, old_stop)) {
     add("FREQ:STOP ", new_stop);
@@ -206,10 +212,10 @@ void FshDevice::add_nan_window_commands(WriteState const &state, WindowPlan cons
   }
 }
 
-std::vector<WriteCommand> FshDevice::plan_commands(Values const &changes, WriteState const &state, WindowPlan const &window, bool nan) const {
+std::vector<WriteCommand> FshDevice::plan_commands(Values const &changes, WriteState const &state, WindowPlan const &window, Mode in_mode) const {
   std::vector<WriteCommand> commands;
   bool const windowed = !window.rejected && !window.entries.empty();
-  if(nan) {
+  if(in_mode == Mode::network) {
     add_rows(commands, nan_before_window, changes, state);
     if(windowed) {
       add_nan_window_commands(state, window, commands);
@@ -221,9 +227,9 @@ std::vector<WriteCommand> FshDevice::plan_commands(Values const &changes, WriteS
   add_rows(commands, before_window, changes, state);
   if(windowed) {
     // FREQ:MODE cannot be read back, and the window setters need the frequency domain.
-    add_command(commands, state, "FREQ:MODE SWE", {"sweep.start", "sweep.stop", "sweep.span", "sweep.center"});
-    add_command(commands, state, "FREQ:SPAN " + std::format("{:.3f}", window.span), {"sweep.start", "sweep.stop", "sweep.span"});
-    add_command(commands, state, "FREQ:CENT " + std::format("{:.3f}", window.center), {"sweep.start", "sweep.stop", "sweep.center"});
+    add_command(commands, state, {.text = "FREQ:MODE SWE"}, {"sweep.start", "sweep.stop", "sweep.span", "sweep.center"});
+    add_command(commands, state, {.text = "FREQ:SPAN " + std::format("{:.3f}", window.span)}, {"sweep.start", "sweep.stop", "sweep.span"});
+    add_command(commands, state, {.text = "FREQ:CENT " + std::format("{:.3f}", window.center)}, {"sweep.start", "sweep.stop", "sweep.center"});
   }
   add_rows(commands, after_window, changes, state);
   return commands;
