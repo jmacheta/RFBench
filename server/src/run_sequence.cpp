@@ -547,19 +547,28 @@ private:
       }
       auto const rules = rules_of(index, window.rbw, *noise_bandwidth);
       auto const trace = measure::judge_trace(window.trace, rules);
+      auto const emissions = measure::emissions_of(trace, rules, data->within(), data->layer.excursion);
       update(
           [&] {
             data->steps[index].windows[place].worst = measure::worst_of(trace);
             data->steps[index].windows[place].margins = trace.margins;
+            data->steps[index].windows[place].beyond = emissions.beyond;
+            data->steps[index].covered = data->steps[index].covered && !trace.gaps;
           },
           false);
+      if(trace.gaps) {
+        warn(index, "no level at points of a limit");
+      }
+      if(emissions.beyond) {
+        warn(index, std::format("more than {} emissions, the rest is judged as swept", measure::max_emissions));
+      }
       if(trace.wide) {
         warn(index, "the RBW is wider than the reference bandwidth, noise is corrected, tones are not");
       }
       if(measure::noise_near_limit(trace)) {
         warn(index, "noise less than 12 dB below the limit");
       }
-      for(measure::Finding one : measure::emissions_of(trace, rules, data->within(), data->layer.excursion)) {
+      for(measure::Finding one : emissions.found) {
         if(single) { // the sum over the bandwidth is flat around a tone: its frequency is that of the highest point read
           one.x = measure::peak_near(window.trace, one.x, rules.asked_rbw / 2);
         }
@@ -659,13 +668,12 @@ private:
     for(auto const &warning : final.warnings) {
       warn(index, warning);
     }
-    auto const limit = measure::limit_at(rules, at_x);
-    if(!limit || !final.level) {
+    if(!final.found) {
       warn(index, std::format("no final level at {:g} Hz", at_x));
       return {};
     }
     update([&] {
-      emission->found = {.x = at_x, .level = *final.level, .limit = *limit, .margin = *limit - *final.level};
+      emission->found = *final.found;
       emission->final = true;
     });
     return {};

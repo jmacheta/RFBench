@@ -452,7 +452,7 @@ Result Processor::evaluate(std::shared_ptr<device::Frame const> const &raw, devi
   // Before the trace math.
   processed = result.frame;
   processed_places = positions;
-  measure_frame(result, schema);
+  measure_frame(result, *corrected.frame, schema);
   apply_trace_math(result, positions, memory);
   place_markers(result, positions, schema, memory);
   // The limit lines evaluate after the markers: a relative line may reference a marker's readout of this frame.
@@ -598,14 +598,30 @@ void Processor::smooth(Result &result, Positions const &positions) const {
   result.frame = std::move(smoothed);
 }
 
-void Processor::measure_frame(Result &result, device::Schema const &schema) {
+void Processor::measure_frame(Result &result, device::Frame const &corrected, device::Schema const &schema) {
   // The measurement reads the channels before the trace math.
-  if(current.measurement.has_value()) {
-    TraceMode const mode = result.traces.empty() ? TraceMode::clear_write : result.traces.front().mode;
-    result.measurement =
-        evaluate_measurement(*result.frame, schema, *current.measurement, mode, current.excursion, measured.has_value() ? &*measured : nullptr);
-    measured = result.measurement;
+  if(!current.measurement.has_value()) {
+    return;
   }
+  TraceMode mode = result.traces.empty() ? TraceMode::clear_write : result.traces.front().mode;
+  std::shared_ptr<device::Frame const> frame = result.frame;
+  Method const *method = method_of(current.measurement->id);
+  bool const envelope = method != nullptr && method->data == "zero_span";
+  if(envelope && (mode == TraceMode::average || mode == TraceMode::max_hold || mode == TraceMode::min_hold)) {
+    // The sweeps start anywhere in the envelope: only one of them shows it.
+    auto const source = std::ranges::find(corrected.channels, result.traces.front().source, &device::Channel::id);
+    RFBENCH_ASSERT(source != corrected.channels.end());
+    auto single = std::make_shared<device::Frame>(corrected);
+    single->channels = {*source};
+    frame = std::move(single);
+    mode = TraceMode::clear_write;
+  }
+  result.measurement = evaluate_measurement(*frame, schema, *current.measurement, mode, current.excursion, measured ? &*measured : nullptr);
+  std::string const device_mode = envelope ? tag_value_of(corrected, schema, "spectrum.trace_mode") : std::string{};
+  if(!device_mode.empty() && device_mode != "clear_write") {
+    result.measurement->warnings.emplace_back("the device averages or holds its sweeps: not the envelope of one");
+  }
+  measured = result.measurement;
 }
 
 void Processor::apply_trace_math(Result &result, Positions const &positions, Memory const *memory) const {

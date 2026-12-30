@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numbers>
 #include <random>
 #include <span>
 #include <string>
@@ -319,11 +320,8 @@ TEST(RunJudge, ALimitAsWideAsItsBandwidthGivesOneValueOfItsOwnRange) {
 
 TEST(RunJudge, TheLessStrictOfALevelAndALevelAgainstTheCarrierCounts) {
   RunLimit const either{.limit = flat(0, 100e3, -13), .or_dbc = -70};
-  auto with = rules(either);
-  with.reference = 30;
-  EXPECT_EQ(limit_at(with, 0), -13);
-  with.reference = 60;
-  EXPECT_EQ(limit_at(with, 0), -10);
+  EXPECT_EQ(level_of(either, 30, 0), -13);
+  EXPECT_EQ(level_of(either, 60, 0), -10);
 }
 
 TEST(RunJudge, AnAbsoluteLevelHoldsALimitInDbcUp) {
@@ -369,12 +367,53 @@ TEST(RunJudge, EmissionsArePeaksNearTheirLimitTheSmallestMarginFirst) {
   trace.level[500] = -50; // over
   trace.level[800] = -70; // 10 dB under: not listed
   auto const judge = rules({.limit = flat(0, 100e3, -60)});
-  auto const found = emissions_of(judge_trace(trace, judge), judge, 6, 6);
+  auto const found = emissions_of(judge_trace(trace, judge), judge, 6, 6).found;
   ASSERT_EQ(found.size(), 2U);
   EXPECT_EQ(found[0].x, 50e3);
   EXPECT_EQ(found[0].margin, -10);
   EXPECT_EQ(found[1].x, 20e3);
   EXPECT_EQ(noise_margin(judge_trace(trace, judge)), 30);
+}
+
+TEST(RunJudge, ASecondHumpOverTheLimitIsListedThoughItDoesNotStandOut) {
+  auto trace = noise(-90);
+  for(std::size_t point = 400; point < 600; ++point) {
+    trace.level[point] = -61 + (4 * std::pow(std::cos((static_cast<double>(point) - 450) * std::numbers::pi / 100), 2));
+  }
+  trace.level[550] = -57.5; // the lower of two, 3 dB between them
+  auto const judge = rules({.limit = flat(0, 100e3, -60)});
+  auto const found = emissions_of(judge_trace(trace, judge), judge, 6, 6).found;
+  ASSERT_GE(found.size(), 2U);
+  EXPECT_EQ(found[0].x, 45e3);
+  EXPECT_TRUE(std::ranges::any_of(found, [](Finding const &one) { return std::abs(one.x - 55e3) <= 1e3; }));
+}
+
+TEST(RunJudge, TheFlankOfAStrongToneIsNoEmissionOfItsOwn) {
+  auto trace = noise(-90);
+  for(std::size_t point = 460; point <= 540; ++point) {
+    trace.level[point] = -10 - (0.12 * std::pow(static_cast<double>(point) - 500, 2));
+  }
+  auto const judge = rules({.limit = flat(0, 100e3, -60)});
+  EXPECT_EQ(emissions_of(judge_trace(trace, judge), judge, 6, 6).found.size(), 1U);
+}
+
+TEST(RunJudge, AnEmissionThatNoLongerFitsTheListIsKeptAside) {
+  auto trace = noise(-90);
+  for(std::size_t tone = 0; tone < 40; ++tone) {
+    trace.level[(tone * 25) + 5] = -50 + (0.1 * static_cast<double>(tone));
+  }
+  auto const judge = rules({.limit = flat(0, 100e3, -60)});
+  auto const out = emissions_of(judge_trace(trace, judge), judge, 6, 6);
+  EXPECT_EQ(out.found.size(), max_emissions);
+  ASSERT_TRUE(out.beyond.has_value());
+  EXPECT_NEAR(out.beyond->margin, -10.7, 1e-9);
+}
+
+TEST(RunJudge, OnlyAPointWithoutALevelInsideALimitIsAGap) {
+  auto trace = noise(-90);
+  trace.level[100] = nan;
+  EXPECT_TRUE(judge_trace(trace, rules({.limit = flat(0, 100e3, -60)})).gaps);
+  EXPECT_FALSE(judge_trace(trace, rules({.limit = flat(50e3, 100e3, -60)})).gaps);
 }
 
 TEST(RunJudge, AnEmissionUnderAStricterLimitComesBeforeAHigherOne) {
@@ -383,7 +422,7 @@ TEST(RunJudge, AnEmissionUnderAStricterLimitComesBeforeAHigherOne) {
   trace.level[500] = -50;
   JudgeRules const two{
       .limits = {{.limit = flat(0, 100e3, -60)}, {.limit = flat(15e3, 25e3, -75)}}, .reference = {}, .rbw = 1000, .noise_bandwidth = 1000};
-  auto const found = emissions_of(judge_trace(trace, two), two, 6, 6);
+  auto const found = emissions_of(judge_trace(trace, two), two, 6, 6).found;
   ASSERT_EQ(found.size(), 2U);
   EXPECT_EQ(found[0].x, 20e3);
   EXPECT_EQ(found[1].x, 50e3);
@@ -400,7 +439,7 @@ TEST(RunJudge, NoiseChangesNeitherTheVerdictNorWhatIsListed) {
     }
     trace.level[200] = -63;
     auto const judged = judge_trace(trace, judge);
-    auto const found = emissions_of(judged, judge, 6, 6);
+    auto const found = emissions_of(judged, judge, 6, 6).found;
     ASSERT_EQ(found.size(), 1U) << frame;
     ASSERT_EQ(found.front().x, 20e3) << frame;
     ASSERT_EQ(found.front().margin, 3) << frame;
@@ -497,6 +536,43 @@ TEST(RunVerdict, AnEmissionDecidesItsStepOnceItIsMeasuredAgain) {
   EXPECT_EQ(run.verdict().passed, std::nullopt);
 }
 
+TEST(RunVerdict, NothingPassesWithAnEmissionThatWasNotMeasuredAgain) {
+  RunResult run = measured_run();
+  run.emissions = {{.id = 1, .step = 1, .found = {.x = 150e6, .level = -55, .limit = -50, .margin = 5}, .prescan_margin = 2, .final = true},
+                   {.id = 2, .step = 1, .found = {.x = 160e6, .level = -49, .limit = -50, .margin = -1}, .prescan_margin = -1}};
+  EXPECT_EQ(run.step_verdict(1).passed, std::nullopt);
+  EXPECT_EQ(run.step_verdict(2).passed, std::nullopt);
+  run.emissions[0].found.margin = -5;
+  EXPECT_EQ(run.step_verdict(2).passed, false);
+}
+
+TEST(RunVerdict, AnEmissionBeyondTheListFailsItsStep) {
+  RunResult run = measured_run();
+  run.emissions = {{.id = 1, .step = 1, .found = {.x = 150e6, .level = -60, .limit = -50, .margin = 10}, .prescan_margin = -2, .final = true}};
+  run.steps[1].windows[0].worst = Finding{.x = 150e6, .margin = -2};
+  EXPECT_EQ(run.step_verdict(1).passed, true);
+  run.steps[1].windows[0].beyond = Finding{.x = 160e6, .margin = -1};
+  EXPECT_EQ(run.step_verdict(1).passed, false);
+}
+
+TEST(RunVerdict, ALimitInDbcWithoutACarrierLevelPassesNothing) {
+  RunResult run = measured_run();
+  run.steps[1].windows[0].worst = Finding{.x = 150e6, .margin = 20};
+  EXPECT_EQ(run.step_verdict(1).passed, true);
+  run.steps[0].power.reset();
+  EXPECT_EQ(run.step_verdict(1).passed, std::nullopt);
+}
+
+// -20 to -40 dBm, not below 30 dB under a carrier of 0 dBm.
+TEST(RunVerdict, AnAbsoluteLimitBendsWhereTheLevelUnderTheCarrierTakesOver) {
+  RunResult run = measured_run();
+  run.limits = {{.limit = {.start = 100e6, .stop = 200e6, .level = -20, .level_stop = -40, .unit = "dBm"}, .or_dbc = -30}};
+  auto const pieces = run.limit_pieces();
+  ASSERT_EQ(pieces.size(), 2U);
+  EXPECT_EQ(pieces[0].to, 150e6);
+  EXPECT_EQ(pieces[1].y, -30);
+}
+
 TEST(RunVerdict, APieceTakesTheMarginOfItsTraceOrOfItsEmission) {
   RunResult run = measured_run();
   auto pieces = run.limit_pieces();
@@ -541,18 +617,39 @@ TEST(RunVerdict, ALimitInDbcNeedsAChosenPowerStepBeforeTheSweeps) {
 TEST(RunFinal, AZeroSpanReadsThePeakOrTheMeanOfTheBurst) {
   Trace const burst{.x = {0, 1, 2, 3}, .level = {-20, -90, -90, -90}};
   auto const judge = rules({.limit = flat(0, 100e3, -60)});
-  EXPECT_EQ(final_level(burst, judge, 0, {.zero_span = true, .detector = "peak"}).level, -20);
-  EXPECT_NEAR(*final_level(burst, judge, 0, {.zero_span = true, .detector = "rms"}).level, -26.02, 0.01);
-  EXPECT_EQ(final_level(burst, judge, 0, {.zero_span = true, .detector = "rms", .on_above = -26}).level, -20);
-  auto const narrow = rules({.limit = flat(0, 100e3, -60, 10e3)});
-  EXPECT_EQ(final_level(burst, narrow, 0, {.zero_span = true, .detector = "rms"}).warnings.size(), 1U);
+  EXPECT_EQ(final_level(burst, judge, 0, {.zero_span = true, .detector = "peak"}).found->level, -20);
+  EXPECT_NEAR(final_level(burst, judge, 0, {.zero_span = true, .detector = "rms"}).found->level, -26.02, 0.01);
+  EXPECT_EQ(final_level(burst, judge, 0, {.zero_span = true, .detector = "rms", .on_above = -26}).found->level, -20);
+}
+
+// 1 kHz RBW for a limit in 10 kHz: noise may be 10 dB higher than read.
+TEST(RunFinal, ALevelReadInTooNarrowAnRbwFailsButPassesOnlyWithThatMuchToSpare) {
+  auto const with_limit = [](double level) {
+    return final_level({.x = {0, 1}, .level = {nan, -50}}, rules({.limit = flat(0, 100e3, level, 10e3)}), 0, {.zero_span = true});
+  };
+  EXPECT_EQ(with_limit(-60).found->margin, -10);
+  EXPECT_EQ(with_limit(-45).found, std::nullopt);
+  EXPECT_EQ(with_limit(-45).warnings.size(), 1U);
+  EXPECT_EQ(with_limit(-39).found->margin, 11);
+}
+
+// Noise of -82 dBm in 1 kHz: 22 dB under one limit, 2 dB under the other.
+TEST(RunFinal, TheFinalLevelIsJudgedByTheLimitWhoseBandwidthItCountsIn) {
+  auto const both = JudgeRules{.limits = {{.limit = flat(0, 100e3, -65, 1e3)}, {.limit = flat(0, 100e3, -60, 100e3)}},
+                               .reference = {},
+                               .rbw = 1000,
+                               .noise_bandwidth = 1000};
+  auto const found = final_level(noise(-82), both, 50e3, {}).found;
+  ASSERT_TRUE(found.has_value());
+  EXPECT_NEAR(found->level, -62, 0.05);
+  EXPECT_NEAR(found->margin, 2, 0.05);
 }
 
 TEST(RunFinal, ANarrowSweepReadsTheHighestPointNearTheEmission) {
   auto trace = noise(-90);
   trace.level[500] = -30;
   trace.level[900] = -10;
-  EXPECT_EQ(final_level(trace, rules({.limit = flat(0, 100e3, -60)}), 50e3, {}).level, -30);
+  EXPECT_EQ(final_level(trace, rules({.limit = flat(0, 100e3, -60)}), 50e3, {}).found->level, -30);
 }
 
 TEST(RunFinal, TheOccupiedBandwidthFitsTheChannelOrTheBand) {

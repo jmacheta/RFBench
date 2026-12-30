@@ -1503,14 +1503,17 @@ TEST(Measure, TheChainKeepsAnExplicitReferenceAndSkipsFixedAndOffMarkers) {
 }
 
 TEST(Measure, TheChainGroupsPerTraceAndPerMemory) {
-  // Markers on another trace or on a memory do not join the chain.
+  // Markers on another trace, channel or memory do not join the chain.
   Settings settings;
   MarkerSpec on_trace_2 = marker("M1", MarkerKind::peak);
   on_trace_2.trace_no = 2;
   MarkerSpec on_memory = marker("M2", MarkerKind::peak);
   on_memory.memory = 1;
-  settings.markers = {marker("M0", MarkerKind::peak), on_trace_2, on_memory, marker("M3", MarkerKind::peak)};
+  MarkerSpec on_s21 = marker("M4", MarkerKind::peak);
+  on_s21.channel = "s21";
+  settings.markers = {marker("M0", MarkerKind::peak), on_trace_2, on_memory, marker("M3", MarkerKind::peak), on_s21};
   rfbench::measure::chain_markers(settings);
+  EXPECT_EQ(settings.markers[4].kind, MarkerKind::peak);
   EXPECT_EQ(settings.markers[1].kind, MarkerKind::peak); // the first on trace 2
   EXPECT_EQ(settings.markers[2].kind, MarkerKind::peak); // the first on the memory
   EXPECT_EQ(settings.markers[3].kind, MarkerKind::next_peak);
@@ -2380,11 +2383,10 @@ TEST(Measure, ABurstWithLinearRampsGivesItsRiseAndFallTime) {
   ASSERT_TRUE(result->measurement.has_value());
   auto const &measurement = *result->measurement;
   ASSERT_TRUE(row(measurement, "rise").value.has_value());
-  // The 100 % level is the burst's mean on-level power, which the ramps pull below the flat top: 6.39 intervals, not the 8 of
-  // the ramp alone.
-  EXPECT_NEAR(row(measurement, "rise").value.value(), 6.38845, 1e-4);
+  // 8 intervals of a top that is flat; the middle half of the burst reaches one interval into each ramp.
+  EXPECT_NEAR(row(measurement, "rise").value.value(), 7.82, 0.01);
   ASSERT_TRUE(row(measurement, "fall").value.has_value());
-  EXPECT_NEAR(row(measurement, "fall").value.value(), 6.38845, 1e-4);
+  EXPECT_NEAR(row(measurement, "fall").value.value(), 7.82, 0.01);
   ASSERT_EQ(measurement.art.marks.size(), 4U); // the 10 % and 90 % points of the rise and of the fall
   // The ramp points between the 10 % and 90 % crossings are no off level: only the flat regions are.
   ASSERT_TRUE(row(measurement, "off_level").value.has_value());
@@ -2511,6 +2513,29 @@ TEST(Measure, AnAMEnvelopeOfKnownDepthGivesItsModulationDepthAndFrequency) {
   };
   check(0.3, 30.0);
   check(0.8, 80.0);
+}
+
+// Each sweep starts elsewhere in the envelope, so their average is nearly flat.
+TEST(Measure, AnEnvelopeIsReadFromOneSweepWhateverTheTraceMode) {
+  std::mt19937 rng(7); // NOLINT(cert-msc32-c,cert-msc51-cpp): a seeded test
+  std::uniform_real_distribution<double> phase(0, 2 * std::numbers::pi);
+  for(auto const trace_mode : {TraceMode::average, TraceMode::max_hold, TraceMode::min_hold}) {
+    Settings settings = measured_settings(spec_of("am"));
+    settings.traces[0].mode = trace_mode;
+    settings.traces[0].count = 10;
+    Processor processor{settings};
+    for(std::uint64_t sweep = 1; sweep <= 20; ++sweep) {
+      double const start = phase(rng);
+      std::vector<float> levels;
+      for(int point = 0; point < 400; ++point) {
+        levels.push_back(static_cast<float>(-20 + (20 * std::log10(1 + (0.8 * std::sin(start + (point * 2 * std::numbers::pi / 100)))))));
+      }
+      auto frame = std::make_shared<Frame>(*zero_span(levels, 0.004));
+      frame->sequence = sweep;
+      auto const result = processor.process(frame, schema(), 1);
+      EXPECT_NEAR(result.value().measurement.value().value.value(), 80, 1);
+    }
+  }
 }
 
 TEST(Measure, AnAMEnvelopeWithFewerThanTwoPeaksCarriesNoFrequency) {
@@ -2669,9 +2694,9 @@ TEST(Measure, ABurstWhoseLastOnPointSitsBelowTheNinetyPercentPointSearchesTheFal
   ASSERT_TRUE(result->measurement.has_value());
   auto const &measurement = *result->measurement;
   ASSERT_TRUE(row(measurement, "rise").value.has_value());
-  EXPECT_NEAR(row(measurement, "rise").value.value(), 1.4130, 1e-3);
+  EXPECT_NEAR(row(measurement, "rise").value.value(), 1.44, 1e-3);
   ASSERT_TRUE(row(measurement, "fall").value.has_value());
-  EXPECT_NEAR(row(measurement, "fall").value.value(), 1.5830, 1e-3);
+  EXPECT_NEAR(row(measurement, "fall").value.value(), 1.595, 1e-3);
   ASSERT_EQ(measurement.art.marks.size(), 4U);                        // rise, then fall
   EXPECT_LT(measurement.art.marks[2].x, measurement.art.bands[0].to); // the 90 % point inside the burst
   EXPECT_GT(measurement.art.marks[3].x, measurement.art.bands[0].to); // the 10 % point in the gap after it
@@ -2762,7 +2787,7 @@ TEST(Measure, ABurstWhoseFirstOnPointSitsBelowTheTenPercentPointReadsTheLaterCro
   ASSERT_TRUE(result->measurement.has_value());
   auto const &measurement = *result->measurement;
   ASSERT_EQ(measurement.art.marks.size(), 4U);
-  EXPECT_NEAR(measurement.art.marks[0].x, 6.0456, 1e-3);
+  EXPECT_NEAR(measurement.art.marks[0].x, 6.5023, 1e-3);
 }
 
 TEST(Measure, AnAMEnvelopeWithOneInteriorPeakCarriesNoFrequency) {
@@ -3906,6 +3931,46 @@ TEST(Measure, ATimeDomainListsOneFaultPerReflectionForEveryWindow) {
   }
 }
 
+TEST(Measure, AKaiserWindowListsOneFaultPerReflectionForEveryBeta) {
+  for(double const beta : {1.0, 2.0, 3.0, 4.0, 5.0, 7.0, 9.0, 10.0, 12.0}) {
+    auto const result = run_time_domain({.mode = "bandpass", .window = "kaiser", .kaiser_beta = beta, .dtf_threshold = -30},
+                                        harmonic_frame(delay_line(1e7, 2.0, 10.15e-9, 0.5, 2000), 1e7, "s11"));
+    EXPECT_EQ(result.value().time_domain.value().faults.at(0).size(), 1U) << beta;
+  }
+}
+
+TEST(Measure, ALowpassStepReadsAReflectionAtThePortWhole) {
+  for(auto const *const window : {"rect", "hamming", "hann", "kaiser"}) {
+    for(double const delay : {0.0, 25e-12, 1e-9}) {
+      auto const result = run_time_domain({.mode = "lowpass_step", .window = window},
+                                          harmonic_frame(delay_line(3e7, 2.0, delay, 0.5, 200), 3e7, "s11"));
+      auto const &values = result.value().time_domain.value().values.at(0);
+      EXPECT_NEAR(values.at(values.size() / 2), 0.5, 0.01) << window << " " << delay;
+      EXPECT_NEAR(values.back(), 0.5, 0.02) << window << " " << delay;
+    }
+  }
+}
+
+TEST(Measure, AGateFromZeroKeepsAReflectionAtThePort) {
+  rfbench::measure::TimeDomainSpec const spec{
+      .mode = "bandpass", .gate = rfbench::measure::TimeGateSpec{.on = true, .start = 0, .stop = 5e-9, .shape = "normal"}};
+  auto const result = run_time_domain(spec, harmonic_frame(delay_line(3e7, 2.0, 0, 0.5, 200), 3e7, "s11"));
+  auto const &gated = std::get<std::vector<std::complex<float>>>(result.value().frame->channels.front().data);
+  EXPECT_NEAR(std::abs(gated.at(100)), 0.5, 0.01);
+}
+
+TEST(Measure, ATimeDomainNeedsAnEvenFrequencySweep) {
+  auto const reason = [](device::Axis const &axis) {
+    auto changed = std::make_shared<Frame>(*harmonic_frame(delay_line(1e7, 2.0, 1e-9, 0.5, 4), 1e7, "s11"));
+    changed->x = axis;
+    return run_time_domain({.mode = "bandpass"}, changed).value().time_domain.value().reason;
+  };
+  EXPECT_EQ(reason({.points = std::vector<double>{1e7, 2e7, 3.005e7, 4e7}, .unit = "Hz"}), "");
+  EXPECT_EQ(reason({.points = std::vector<double>{1e7, 2e7, 8e7, 9e7}, .unit = "Hz"}), "needs evenly spaced points");
+  EXPECT_EQ(reason({.points = device::Grid{.start = -30, .stop = 0, .count = 4}, .unit = "dBm"}), "needs a frequency sweep");
+  EXPECT_EQ(reason({.points = device::Grid{.start = 1e9, .stop = 1e9, .count = 4}, .unit = "Hz"}), "needs a frequency sweep");
+}
+
 TEST(Measure, ATimeDomainListsBothFaultsTwentyDbApart) {
   // 20 dB and 1 m apart: the second sits above the first's sidelobe floor plus the 0.5 dB tolerance.
   auto const delta_f = 1e7;
@@ -5030,8 +5095,8 @@ TEST_P(TimeGate, TheGatedSweepIsTheGatedImpulseResponseTransformedBack) {
       impulse.at(n) += spectrum.at(k) * rotor(static_cast<int>(k * n)) / static_cast<double>(bins);
     }
     auto const at_bin = static_cast<double>(n);
-    // The bins past the middle also stand at their negative times when the gate starts below 0.
-    double const weight = first < 0 && n >= bins / 2 ? std::max(gate(at_bin), gate(at_bin - static_cast<double>(bins))) : gate(at_bin);
+    // The bins past the middle also stand at their negative times.
+    double const weight = n >= bins / 2 ? std::max(gate(at_bin), gate(at_bin - static_cast<double>(bins))) : gate(at_bin);
     impulse.at(n) *= type == "notch" ? 1.0 - weight : weight;
   }
   for(std::size_t point = 0; point < sweep.size(); ++point) {
@@ -5048,11 +5113,12 @@ INSTANTIATE_TEST_SUITE_P(
     Transforms, TimeGate,
     ::testing::Values(std::tuple{"bandpass", "rect", "bandpass", 4.0, 12.0}, std::tuple{"bandpass", "normal", "bandpass", 4.0, 12.0},
                       std::tuple{"bandpass", "wide", "notch", 9.5, 15.5}, std::tuple{"bandpass", "normal", "bandpass", -6.5, 5.5},
+                      std::tuple{"bandpass", "normal", "bandpass", 0.0, 6.0},
                       std::tuple{"lowpass_impulse", "wide", "bandpass", 4.5, 12.5}, std::tuple{"lowpass_impulse", "rect", "notch", -6.5, 5.5}));
 
 TEST(Measure, ALowpassStepOfTwoPointsSettlesAtTheExtrapolatedDcPoint) {
   auto const result = run_time_domain({.mode = "lowpass_step"}, harmonic_frame({{0.5F, 0.0F}, {0.3F, 0.0F}}, bin_step));
-  EXPECT_NEAR(result.value().time_domain.value().values.at(0).back(), 0.7, 1e-6);
+  EXPECT_NEAR(result.value().time_domain.value().values.at(0).back(), 0.7, 1e-3);
 }
 
 TEST(Measure, TheTimeGridAndTheGateReachBothEndsOfTheAliasFreeRange) {

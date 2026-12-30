@@ -223,12 +223,12 @@ std::optional<std::string> check(Settings const &settings, std::vector<device::I
 }
 
 void chain_markers(Settings &settings) {
-  std::map<std::pair<std::uint8_t, std::uint8_t>, std::vector<std::size_t>> groups;
+  std::map<std::tuple<std::uint8_t, std::uint8_t, std::string_view>, std::vector<std::size_t>> groups;
   for(auto [index, marker] : enumerate(settings.markers)) {
     if(!marker.enabled || !marker.track || (marker.kind != MarkerKind::peak && marker.kind != MarkerKind::next_peak)) {
       continue;
     }
-    groups[{marker.memory, marker.trace_no}].push_back(static_cast<std::size_t>(index));
+    groups[{marker.memory, marker.trace_no, marker.channel}].push_back(static_cast<std::size_t>(index));
   }
   for(auto &[place, indices] : groups) {
     for(std::size_t position = 1; position < indices.size(); ++position) {
