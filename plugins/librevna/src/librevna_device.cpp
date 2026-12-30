@@ -141,6 +141,15 @@ void LibreVnaDevice::handle_packet(Packet const &packet, device::Sink *sink) {
 }
 
 Result<void> LibreVnaDevice::set_idle() {
+  if(auto const done = send_idle(); !done.has_value()) {
+    return done;
+  }
+  pending.reset();
+  sweeping = false;
+  return {};
+}
+
+Result<void> LibreVnaDevice::send_idle() {
   Current const no_abort{*this, nullptr};
   return command(Packet{.type = PacketType::SetIdle, .payload = {}});
 }

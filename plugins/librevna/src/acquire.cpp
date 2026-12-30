@@ -110,7 +110,12 @@ void LibreVnaDevice::announce_sweeping(device::Sink &sink) {
 
 Result<bool> LibreVnaDevice::begin_cycle(device::Sink &sink) {
   if((!continuous && !armed) || acquisition_limit_reached()) {
-    // No arm, or the limit is reached: the device is idle, since the last cycle ended with SetIdle.
+    // No arm, or the limit is reached. A SetIdle that was not confirmed is sent again.
+    if(sweeping) {
+      if(auto const done = set_idle(); !done.has_value()) {
+        return std::unexpected{done.error()};
+      }
+    }
     announce_sweeping(sink);
     if(auto const done = read_pass(sink); !done.has_value()) {
       return std::unexpected{done.error()};
@@ -127,13 +132,10 @@ Result<void> LibreVnaDevice::start_cycle(device::Sink &sink) {
   if(pending.has_value() || sweeping) {
     // A sweep a session left running is dropped, the stale datapoints are discarded.
     link->discard_input();
+    pending.reset();
     if(auto const done = set_idle(); !done.has_value()) {
-      pending.reset();
-      sweeping = false;
       return done;
     }
-    pending.reset();
-    sweeping = false;
   }
   // A single sweep is started by the settings packet too: the firmware's standby flow did not work on the bench.
   Cycle cycle;
@@ -157,11 +159,11 @@ Result<void> LibreVnaDevice::start_cycle(device::Sink &sink) {
     cycle.part_points = cycle.settings.segments.front().points;
   }
   pending = std::move(cycle); // before the settings packet: its own datapoints join it
+  sweeping = true;            // the device may take a packet whose Ack is lost
   if(auto const done = command(sweep_packet(0), &sink); !done.has_value()) {
     pending.reset();
     return done;
   }
-  sweeping = true;
   armed = false;
   announce_sweeping(sink);
   return {};
@@ -173,7 +175,7 @@ Result<bool> LibreVnaDevice::next_segment(device::Sink &sink) {
   }
   auto const sent = [&]() -> Result<void> {
     // The segment's own points still on their way are beyond its passes and do not join.
-    if(auto const done = set_idle(); !done.has_value()) {
+    if(auto const done = send_idle(); !done.has_value()) {
       return done;
     }
     Cycle &cycle = pending.value();
@@ -187,7 +189,6 @@ Result<bool> LibreVnaDevice::next_segment(device::Sink &sink) {
   }();
   if(!sent.has_value()) {
     pending.reset();
-    sweeping = false;
     return std::unexpected{sent.error()};
   }
   return true;
@@ -226,7 +227,6 @@ Result<bool> LibreVnaDevice::wait_for_cycle(device::Sink &sink) {
     auto const now = steady_now();
     if(!received.has_value()) {
       pending.reset();
-      sweeping = false;
       return std::unexpected{received.error()};
     }
     if(now - cycle.last_progress >= progress_interval) {
@@ -241,7 +241,6 @@ Result<bool> LibreVnaDevice::wait_for_cycle(device::Sink &sink) {
     if(now - cycle.last_packet >= options.stall_limit) {
       std::ignore = set_idle(); // best effort
       pending.reset();
-      sweeping = false;
       return std::unexpected{Error{.code = Code::timeout, .message = "librevna: the sweep stalled", .id = ""}};
     }
   }
@@ -254,7 +253,6 @@ Result<void> LibreVnaDevice::finish_cycle(device::Sink &sink) {
   }
   Cycle const cycle = std::move(pending.value());
   pending.reset();
-  sweeping = false;
   armed = false;
   if(auto const done = set_idle(); !done.has_value()) {
     // set_idle does not ask the caller's stop.
@@ -396,7 +394,6 @@ Result<void> LibreVnaDevice::acquire(device::Sink &sink) {
     case StopReason::close:
     case StopReason::cancel:
       pending.reset();
-      sweeping = false;
       return std::unexpected{stopped()};
     case StopReason::pause:
       return {};
@@ -405,8 +402,6 @@ Result<void> LibreVnaDevice::acquire(device::Sink &sink) {
         if(auto const done = set_idle(); !done.has_value()) {
           return done;
         }
-        pending.reset();
-        sweeping = false;
         announce_sweeping(sink);
       }
       return {};

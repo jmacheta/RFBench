@@ -215,6 +215,25 @@ TEST(LibreVna, ALibreVnaMissingPointsMarkTheFrameIncomplete) {
   EXPECT_TRUE(std::isfinite(s11->at(6).real()));
 }
 
+// A lost Ack leaves open whether the device took the command: it counts as sweeping until a SetIdle is confirmed.
+TEST(LibreVna, ASweepIsNotedUntilTheDeviceConfirmsThatItStopped) {
+  for(PacketType const lost : {PacketType::SetIdle, PacketType::SweepSettings}) {
+    Session session;
+    ASSERT_TRUE(session.open()) << session.error.message;
+    write_ok(session, {{"continuous", false}, {"sweep.points", std::int64_t{11}}, {"if_bandwidth", 10e3}}, "one sweep");
+    ASSERT_TRUE(session.run("single_sweep").has_value());
+    session.fake->lose_acks = lost;
+    EXPECT_FALSE(session.device->acquire(session.sink).has_value());
+    EXPECT_TRUE(std::get<bool>(read_one(session, "sweeping"))) << std::string{packet_name(lost)};
+    session.fake->lose_acks.reset();
+    auto const idles = sent_of_type(session, PacketType::SetIdle).size();
+    session.sink.request(StopReason::idle);
+    ASSERT_TRUE(session.device->acquire(session.sink).has_value());
+    EXPECT_GT(sent_of_type(session, PacketType::SetIdle).size(), idles) << std::string{packet_name(lost)};
+    EXPECT_FALSE(std::get<bool>(read_one(session, "sweeping")));
+  }
+}
+
 TEST(LibreVna, ALibreVnaGeneratorModeDeliversNoFrames) {
   Session session;
   ASSERT_TRUE(session.open()) << session.error.message;

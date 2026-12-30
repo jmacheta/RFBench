@@ -144,7 +144,6 @@ Result<void> LibreVnaDevice::drop_pending() {
   }
   link->discard_input();
   pending.reset();
-  sweeping = false;
   return set_idle();
 }
 
@@ -177,8 +176,6 @@ Result<void> LibreVnaDevice::apply_mode(WriteState &state) {
     }
     return {};
   }
-  pending.reset();
-  sweeping = false;
   frames_delivered = 0; // the acquisition limit's count starts over with the mode
   mode = target.value();
   active().output = false; // the outputs reset with the mode

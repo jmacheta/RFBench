@@ -256,7 +256,8 @@ private:
   void handle_packet(Packet const &packet, device::Sink *sink);
   [[nodiscard]] bool stop_requested() const;
   // Does not ask the caller's stop: the device goes idle although the call that asked to stop is ending.
-  [[nodiscard]] device::Result<void> set_idle();
+  [[nodiscard]] device::Result<void> set_idle(); // once confirmed: no cycle, not sweeping
+  [[nodiscard]] device::Result<void> send_idle();
   static void accumulate_datapoint(VnaDatapoint const &point, Cycle &cycle);
   static void accumulate_result(SpectrumAnalyzerPoint const &point, Cycle &cycle);
 
@@ -333,7 +334,7 @@ private:
   device::Schema current_schema;
   bool continuous = true;
   bool armed = false;
-  bool sweeping = false;           // true from a settings packet until SetIdle
+  bool sweeping = false;           // from a settings packet until a confirmed SetIdle
   bool told_sweeping = false;      // `sweeping` as the owner last got it, by a write's report or a changed event
   bool schema_unannounced = false; // a failed write left a schema no write report carried
   bool pll_unlocked = false;
