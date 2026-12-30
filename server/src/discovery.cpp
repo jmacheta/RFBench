@@ -21,8 +21,9 @@ void log_failed(std::string_view plugin, std::string_view what) {
 
 // One task per driver on the worker pool, one shared deadline. `local`: without the plugin that lists other servers' devices,
 // so that servers which find each other do not ask each other round and round.
-void DeviceManager::Impl::do_discover(std::weak_ptr<Client> const &who, nlohmann::json const &id, bool local, RequestLog const &log) {
-  post([this, who, id, local, log] { discover_round(who, id, local, log); });
+void DeviceManager::Impl::do_discover(MethodCall const &call) {
+  auto const local = call.params.find("local");
+  pool.post([this, caller = call.caller, local_only = local != call.params.end() && *local == true] { discover_round(caller, local_only); });
 }
 
 device::DiscoveryContext DeviceManager::Impl::discovery_context(std::vector<std::string> configured_addresses) {
@@ -64,7 +65,7 @@ void DeviceManager::Impl::probe_serial(std::string const &address, std::shared_p
   probed.insert(address);
 }
 
-void DeviceManager::Impl::discover_round(std::weak_ptr<Client> const &who, nlohmann::json const &id, bool local, RequestLog const &log) {
+void DeviceManager::Impl::discover_round(Caller const &caller, bool local) {
   device::DiscoveryContext const context = discovery_context(configured);
 
   auto const found = std::make_shared<std::vector<device::Found>>();
@@ -75,11 +76,11 @@ void DeviceManager::Impl::discover_round(std::weak_ptr<Client> const &who, nlohm
   }
   auto const remaining = std::make_shared<std::atomic<std::size_t>>(libraries.size());
   if(libraries.empty()) {
-    finish_discover(who, id, found, log);
+    finish_discover(caller, found);
     return;
   }
   for(auto const &[name, library] : libraries) {
-    post([this, who, id, context, library, found, found_mutex, remaining, log] {
+    pool.post([this, caller, context, library, found, found_mutex, remaining] {
       try {
         auto const result = library->driver().discover(context);
         device::Lock const lock{*found_mutex};
@@ -90,7 +91,7 @@ void DeviceManager::Impl::discover_round(std::weak_ptr<Client> const &who, nlohm
         log_failed(library->driver().name(), "an exception without a text");
       }
       if(--*remaining == 0) {
-        finish_discover(who, id, found, log);
+        finish_discover(caller, found);
       }
     });
   }
@@ -101,8 +102,7 @@ auto DeviceManager::Impl::listing_key(std::string const &address, std::string co
   return std::make_tuple(address.substr(0, address.find(':')), label, address);
 }
 
-void DeviceManager::Impl::finish_discover(std::weak_ptr<Client> const &who, nlohmann::json const &id,
-                                          std::shared_ptr<std::vector<device::Found>> const &found, RequestLog const &log) {
+void DeviceManager::Impl::finish_discover(Caller const &caller, std::shared_ptr<std::vector<device::Found>> const &found) {
   nlohmann::json devices = nlohmann::json::array();
   std::ranges::sort(*found, [](device::Found const &left, device::Found const &right) {
     return listing_key(left.address, left.label) < listing_key(right.address, right.label);
@@ -121,7 +121,7 @@ void DeviceManager::Impl::finish_discover(std::weak_ptr<Client> const &who, nloh
       devices.push_back(std::move(listed));
     }
   }
-  reply(who, id, nlohmann::json{{"devices", std::move(devices)}}, log);
+  reply(caller, nlohmann::json{{"devices", std::move(devices)}});
 }
 
 device::Found const *DeviceManager::Impl::discovered_of(std::string const &address) {
@@ -130,7 +130,7 @@ device::Found const *DeviceManager::Impl::discovered_of(std::string const &addre
 }
 
 // Without an open that has not answered yet.
-void DeviceManager::Impl::do_list(std::weak_ptr<Client> const &who, nlohmann::json const &id, RequestLog const &log) {
+void DeviceManager::Impl::do_list(MethodCall const &call) {
   nlohmann::json listed = nlohmann::json::array();
   {
     device::Lock const lock{mutex};
@@ -147,7 +147,7 @@ void DeviceManager::Impl::do_list(std::weak_ptr<Client> const &who, nlohmann::js
     return listing_key(left["address"].get<std::string>(), left["label"].get<std::string>()) <
            listing_key(right["address"].get<std::string>(), right["label"].get<std::string>());
   });
-  reply(who, id, nlohmann::json{{"devices", std::move(listed)}}, log);
+  reply(call.caller, nlohmann::json{{"devices", std::move(listed)}});
 }
 
 } // namespace rfbench::server

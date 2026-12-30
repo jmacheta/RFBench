@@ -119,6 +119,15 @@ Answer rename_level(std::string const &key, measure::LevelCalibration &calibrati
   return nlohmann::json::object();
 }
 
+// The request's "name".
+std::expected<std::string, Refusal> level_name_of(nlohmann::json const &params) {
+  auto const named = params.find("name");
+  if(named == params.end() || !named->is_string() || !valid_level_name(named->get<std::string>())) {
+    return refused("bad_request", "name is not 1-64 letters, digits, spaces, '_', '.' or '-'");
+  }
+  return named->get<std::string>();
+}
+
 } // namespace
 
 std::optional<LevelReceiver> LevelReceiver::of(device::Schema const &schema) {
@@ -187,7 +196,7 @@ LevelInput level_input(LevelReceiver const &receiver, device::Values const &valu
   return out;
 }
 
-nlohmann::json DeviceManager::Impl::level_event(DeviceEntry const &entry) {
+nlohmann::json level_event(DeviceEntry const &entry) {
   nlohmann::json streams = nlohmann::json::object();
   for(auto const &[stream, channels] : entry.level_status) {
     nlohmann::json list = nlohmann::json::array();
@@ -238,7 +247,7 @@ void DeviceManager::Impl::autoload_level(DeviceEntry &entry) {
 }
 
 // The samples stay as they are: K of each channel is given for the center and gains set now.
-nlohmann::json DeviceManager::Impl::level_of_recording(DeviceEntry const &entry, device::Stream const &stream) {
+nlohmann::json level_of_recording(DeviceEntry const &entry, device::Stream const &stream) {
   if(entry.level == nullptr) {
     return nullptr;
   }
@@ -271,90 +280,99 @@ std::shared_ptr<device::Frame const> DeviceManager::Impl::level_frame(DeviceEntr
   return corrected;
 }
 
-Answer DeviceManager::Impl::level_request(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, std::string const &method,
-                                          nlohmann::json const &params) {
-  auto const receiver = LevelReceiver::of(entry->cache.schema);
-  if(!receiver.has_value()) {
-    return refused("unsupported", entry->id + " has no IQ stream with a center it can tune");
+Answer DeviceManager::Impl::level_run(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) {
+  if(auto why = occupied(*entry); why.has_value()) {
+    return std::unexpected(std::move(*why));
   }
-  if(method == "calibration.level.continue") {
-    return continue_run(entry->job, client, params);
+  return level_start(client, entry, params);
+}
+
+// NOLINTNEXTLINE(readability-convert-member-functions-to-static): a handler like the others
+Answer DeviceManager::Impl::level_continue(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) {
+  return continue_run(entry->job, client, params);
+}
+
+// NOLINTNEXTLINE(readability-convert-member-functions-to-static): a handler like the others
+Answer DeviceManager::Impl::level_list(ClientId const & /*client*/, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const & /*params*/) {
+  return nlohmann::json{{"calibrations", list_levels(level_key(entry->serial, entry->address))},
+                        {"active", entry->level == nullptr ? nlohmann::json() : nlohmann::json(entry->level->name)}};
+}
+
+Answer DeviceManager::Impl::level_clear(ClientId const & /*client*/, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const & /*params*/) {
+  activate_level(*entry, nullptr);
+  return nlohmann::json::object();
+}
+
+// NOLINTNEXTLINE(readability-convert-member-functions-to-static): a handler like the others
+Answer DeviceManager::Impl::level_import(ClientId const & /*client*/, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) {
+  auto const name = level_name_of(params);
+  if(!name.has_value()) {
+    return std::unexpected(name.error());
+  }
+  auto const receiver = LevelReceiver::of(entry->cache.schema);
+  RFBENCH_ASSERT(receiver.has_value()); // of_receiver
+  return import_level(level_key(entry->serial, entry->address), params, *receiver, entry->cache.values);
+}
+
+Answer DeviceManager::Impl::level_delete(ClientId const & /*client*/, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) {
+  auto const name = level_name_of(params);
+  if(!name.has_value()) {
+    return std::unexpected(name.error());
+  }
+  std::error_code failed_to; // a damaged file too
+  if(!std::filesystem::remove(level_directory(level_key(entry->serial, entry->address)) / (*name + ".json"), failed_to)) {
+    return refused("bad_request", "there is no level calibration " + *name);
+  }
+  if(entry->level != nullptr && entry->level->name == *name) {
+    activate_level(*entry, nullptr);
+  }
+  return nlohmann::json::object();
+}
+
+Answer DeviceManager::Impl::level_load(ClientId const & /*client*/, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) {
+  auto const name = level_name_of(params);
+  if(!name.has_value()) {
+    return std::unexpected(name.error());
   }
   std::string const key = level_key(entry->serial, entry->address);
-  if(method == "calibration.level.list") {
-    return nlohmann::json{{"calibrations", list_levels(key)},
-                          {"active", entry->level == nullptr ? nlohmann::json() : nlohmann::json(entry->level->name)}};
-  }
-  if(entry->job != nullptr) {
-    return refused("busy", entry->id + " is in use by a " + entry->job->kind);
-  }
-  if(method == "calibration.level.run") {
-    if(auto why = occupied(*entry); why.has_value()) {
-      return std::unexpected(std::move(*why));
-    }
-    return level_start(client, entry, params);
-  }
-  if(method == "calibration.level.clear") {
-    activate_level(*entry, nullptr);
-    return nlohmann::json::object();
-  }
-  auto const named = params.find("name");
-  if(named == params.end() || !named->is_string() || !valid_level_name(named->get<std::string>())) {
-    return refused("bad_request", "name is not 1-64 letters, digits, spaces, '_', '.' or '-'");
-  }
-  auto const name = named->get<std::string>();
-  bool const active = entry->level != nullptr && entry->level->name == name;
-  if(method == "calibration.level.import") {
-    return import_level(key, params, *receiver, entry->cache.values);
-  }
-  std::error_code failed_to;
-  if(method == "calibration.level.delete") { // a damaged file too
-    if(!std::filesystem::remove(level_directory(key) / (name + ".json"), failed_to)) {
-      return refused("bad_request", "there is no level calibration " + name);
-    }
-    if(active) {
-      activate_level(*entry, nullptr);
-    }
-    return nlohmann::json::object();
-  }
-  auto read = read_level(key, name);
+  auto read = read_level(key, *name);
   if(!read.has_value()) {
     return refused("bad_request", read.error());
   }
-  if(method == "calibration.level.load") {
-    auto summary = level_summary(*read);
-    activate_level(*entry, std::make_shared<measure::LevelCalibration const>(std::move(*read)));
-    return summary;
+  auto summary = level_summary(*read);
+  activate_level(*entry, std::make_shared<measure::LevelCalibration const>(std::move(*read)));
+  return summary;
+}
+
+// NOLINTNEXTLINE(readability-convert-member-functions-to-static): a handler like the others
+Answer DeviceManager::Impl::level_export(ClientId const & /*client*/, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) {
+  auto const name = level_name_of(params);
+  if(!name.has_value()) {
+    return std::unexpected(name.error());
   }
-  if(method == "calibration.level.export") {
-    return file_reply(device::json_text(level_json(*read)));
+  std::string const key = level_key(entry->serial, entry->address);
+  auto read = read_level(key, *name);
+  if(!read.has_value()) {
+    return refused("bad_request", read.error());
+  }
+  return file_reply(device::json_text(level_json(*read)));
+}
+
+Answer DeviceManager::Impl::level_rename(ClientId const & /*client*/, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) {
+  auto const name = level_name_of(params);
+  if(!name.has_value()) {
+    return std::unexpected(name.error());
+  }
+  std::string const key = level_key(entry->serial, entry->address);
+  auto read = read_level(key, *name);
+  if(!read.has_value()) {
+    return refused("bad_request", read.error());
   }
   auto const renamed = rename_level(key, *read, params);
-  if(renamed.has_value() && active) {
+  if(renamed.has_value() && entry->level != nullptr && entry->level->name == *name) {
     activate_level(*entry, std::make_shared<measure::LevelCalibration const>(std::move(*read)));
   }
   return renamed;
-}
-
-// ponytail: the files are read and written under the manager mutex, small and rare; on the worker pool if not.
-void DeviceManager::Impl::do_level(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id,
-                                   std::string const &method, // NOLINT(bugprone-easily-swappable-parameters)
-                                   std::string const &device_id, nlohmann::json const &params, RequestLog const &log) {
-  QueuedAnswer answered;
-  {
-    device::Lock const lock{mutex};
-    answered = answer(
-        who, id,
-        [&]() RFBENCH_REQUIRES(mutex) -> Answer {
-          auto const found = find_entry(device_id);
-          if(!found.has_value()) {
-            return std::unexpected(found.error());
-          }
-          return level_request(client, *found, method, params);
-        }(),
-        log);
-  }
-  write_answer(answered);
 }
 
 } // namespace rfbench::server

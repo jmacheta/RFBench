@@ -39,83 +39,43 @@ std::string statistics_line(std::string const &device_id, std::string const &add
 
 } // namespace
 
-// Null when the client is gone: a response to it is dropped.
-std::shared_ptr<SendQueue> DeviceManager::Impl::queue_of(std::weak_ptr<Client> const &who) {
+std::shared_ptr<SendQueue> queue_of(std::weak_ptr<Client> const &who) {
   auto const client = who.lock();
   return client != nullptr ? client->queue : nullptr;
 }
 
-void DeviceManager::Impl::reply(std::weak_ptr<Client> const &who, nlohmann::json const &id, nlohmann::json result, RequestLog const &log) {
-  auto const client = who.lock();
+QueuedAnswer queue_reply(Caller const &caller, Answer answer) {
+  auto const client = caller.who.lock();
   if(client == nullptr) {
-    return; // the client is gone
+    return {};
   }
-  auto const queued = queue_answer(client->queue, client->id, id, std::move(result), log);
-  logging::server_log(queued.level, queued.line);
+  RequestLog const &log = caller.log;
+  if(answer.has_value()) {
+    client->queue->push_text(nlohmann::json{{"id", caller.id}, {"result", std::move(*answer)}});
+    return QueuedAnswer{.line = answer_line(client->id, log, "ok"), .level = device::Level::debug};
+  }
+  Refusal &refusal = answer.error();
+  std::string line = answer_line(client->id, log, refusal.code) + ": " + refusal.message;
+  nlohmann::json body{{"code", std::move(refusal.code)}, {"message", std::move(refusal.message)}};
+  if(!refusal.target.empty()) {
+    body["target"] = std::move(refusal.target);
+  }
+  client->queue->push_text(nlohmann::json{{"id", caller.id}, {"error", std::move(body)}});
+  return QueuedAnswer{.line = std::move(line), .level = device::Level::warning};
 }
 
-// Nothing when the client is gone.
-void DeviceManager::Impl::reply_event(std::weak_ptr<Client> const &who, nlohmann::json message) {
+void reply(Caller const &caller, Answer answer) { write_answer(queue_reply(caller, std::move(answer))); }
+
+void reply_event(std::weak_ptr<Client> const &who, nlohmann::json message) {
   if(auto const queue = queue_of(who)) {
     queue->push_text(std::move(message));
   }
 }
 
-void DeviceManager::Impl::reply_error(std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &code, std::string message,
-                                      std::string target, RequestLog const &log) {
-  auto const client = who.lock();
-  if(client == nullptr) {
-    return;
+void write_answer(QueuedAnswer const &queued) {
+  if(!queued.note.empty()) {
+    logging::server_log(queued.note_level, queued.note);
   }
-  auto const queued = queue_error(client->queue, client->id, id, code, std::move(message), std::move(target), log);
-  logging::server_log(queued.level, queued.line);
-}
-
-QueuedAnswer DeviceManager::Impl::queue_answer(std::shared_ptr<SendQueue> const &queue, ClientId const &client, nlohmann::json const &id,
-                                               nlohmann::json result, RequestLog const &log) {
-  if(queue == nullptr) {
-    return {}; // the client is gone
-  }
-  queue->push_text(nlohmann::json{{"id", id}, {"result", std::move(result)}});
-  return QueuedAnswer{.line = answer_line(client, log, "ok"), .level = device::Level::debug};
-}
-
-QueuedAnswer DeviceManager::Impl::queue_error(std::shared_ptr<SendQueue> const &queue, ClientId const &client, nlohmann::json const &id,
-                                              std::string const &code, std::string message, std::string target, RequestLog const &log) {
-  if(queue == nullptr) {
-    return {}; // the client is gone
-  }
-  std::string line = client + " " + log.method + " " + log.id + " " + code + " " + std::to_string(elapsed_ms(log.begin)) + " ms: " + message;
-  nlohmann::json body{{"code", code}, {"message", std::move(message)}};
-  if(!target.empty()) {
-    body["target"] = std::move(target);
-  }
-  queue->push_text(nlohmann::json{{"id", id}, {"error", std::move(body)}});
-  return QueuedAnswer{.line = std::move(line), .level = device::Level::warning};
-}
-
-QueuedAnswer DeviceManager::Impl::refuse(std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &code, std::string message,
-                                         RequestLog const &log, std::string target) {
-  auto const client = who.lock();
-  if(client == nullptr) {
-    return {};
-  }
-  return queue_error(client->queue, client->id, id, code, std::move(message), std::move(target), log);
-}
-
-QueuedAnswer DeviceManager::Impl::refuse(std::weak_ptr<Client> const &who, nlohmann::json const &id, Refusal const &refusal, RequestLog const &log) {
-  return refuse(who, id, refusal.code, refusal.message, log);
-}
-
-QueuedAnswer DeviceManager::Impl::answer(std::weak_ptr<Client> const &who, nlohmann::json const &id, Answer result, RequestLog const &log) {
-  if(!result.has_value()) {
-    return refuse(who, id, result.error(), log);
-  }
-  auto const client = who.lock();
-  return client == nullptr ? QueuedAnswer{} : queue_answer(client->queue, client->id, id, std::move(*result), log);
-}
-
-void DeviceManager::Impl::write_answer(QueuedAnswer const &queued) {
   if(!queued.line.empty()) {
     logging::server_log(queued.level, queued.line);
   }
