@@ -12,6 +12,7 @@
 #include <string>
 #include <thread>
 #include <utility>
+#include <variant>
 
 #include "call_watchdog.hpp"
 #include "rfbench/device/helpers.hpp"
@@ -110,33 +111,15 @@ public:
   // The public methods enqueue under the lock and return; nothing here calls done or an event.
 
   void post_read(std::vector<Id> ids, std::move_only_function<void(Result<Values>)> done) {
-    Command command;
-    command.kind = Command::Kind::read;
-    command.operation = next_op();
-    command.ids = std::move(ids);
-    command.done_values = std::move(done);
-    enqueue(std::move(command));
+    enqueue(Read{.ids = std::move(ids), .done = std::move(done)});
   }
 
   void post_write(Values changes, std::move_only_function<void(Result<WriteReport>)> done) {
-    Command command;
-    command.kind = Command::Kind::write;
-    command.operation = next_op();
-    command.changes = std::move(changes);
-    command.done_write = std::move(done);
-    enqueue(std::move(command));
+    enqueue(Write{.changes = std::move(changes), .done = std::move(done)});
   }
 
   OperationId post_run(Id action, Values arguments, std::move_only_function<void(Result<Values>)> done) {
-    Command command;
-    command.kind = Command::Kind::run;
-    command.operation = next_op();
-    command.action = std::move(action);
-    command.arguments = std::move(arguments);
-    command.done_values = std::move(done);
-    auto const operation = command.operation;
-    enqueue(std::move(command));
-    return operation;
+    return enqueue(Run{.action = std::move(action), .arguments = std::move(arguments), .done = std::move(done)});
   }
 
   void cancel(OperationId operation) {
@@ -163,10 +146,7 @@ public:
         return;
       }
       if(++watch_count == 1) {
-        Command read;
-        read.kind = Command::Kind::internal_read;
-        read.operation = next_op_locked();
-        queue.push_back(std::move(read));
+        queue.push_back(Command{.operation = next_operation_id++, .cancelled = false, .call = WatchRead{}});
         // A request-stop acquire may be finishing right now and would re-arm a 1 s deadline over ours.
         acquire_now = true;
         pending_idle_acquire = false;
@@ -187,17 +167,50 @@ public:
   }
 
 private:
-  // done runs on the runner thread.
-  struct Command {
-    enum class Kind : std::uint8_t { internal_read, read, write, run } kind = Kind::read;
-    OperationId operation = 0;
-    bool cancelled = false;
+  // The calls a command makes. done runs on the runner thread; fail() answers a command that never ran.
+  struct WatchRead {
+    void fail(Error) {}
+  };
+
+  struct Read {
     std::vector<Id> ids;
+    std::move_only_function<void(Result<Values>)> done;
+
+    void fail(Error error) {
+      if(done) {
+        done(std::unexpected(std::move(error)));
+      }
+    }
+  };
+
+  struct Write {
     Values changes;
+    std::move_only_function<void(Result<WriteReport>)> done;
+
+    void fail(Error error) {
+      if(done) {
+        done(std::unexpected(std::move(error)));
+      }
+    }
+  };
+
+  struct Run {
     Id action;
     Values arguments;
-    std::move_only_function<void(Result<Values>)> done_values;
-    std::move_only_function<void(Result<WriteReport>)> done_write;
+    std::move_only_function<void(Result<Values>)> done;
+
+    void fail(Error error) {
+      error.id = action;
+      if(done) {
+        done(std::unexpected(std::move(error)));
+      }
+    }
+  };
+
+  struct Command {
+    OperationId operation = 0;
+    bool cancelled = false;
+    std::variant<WatchRead, Read, Write, Run> call;
   };
 
   // What a call reports through. quiet ignores progress; only the acquire loop's is handed out as a Sink.
@@ -233,20 +246,16 @@ private:
     Call call;
   };
 
-  [[nodiscard]] OperationId next_op() {
-    Lock const lock{mutex};
-    return next_op_locked();
-  }
-
-  [[nodiscard]] OperationId next_op_locked() RFBENCH_REQUIRES(mutex) { return next_operation_id++; }
-
-  void enqueue(Command command) {
+  template <class Call> OperationId enqueue(Call call) {
     RFBENCH_ASSERT(!close_returned); // its done would never run
+    OperationId operation = 0;
     {
       Lock const lock{mutex};
-      queue.push_back(std::move(command));
+      operation = next_operation_id++;
+      queue.push_back(Command{.operation = operation, .cancelled = false, .call = std::move(call)});
     }
     condition.notify_all();
+    return operation;
   }
 
   // In this order: close, cancel (the running command), idle then pause (in acquire).
@@ -393,18 +402,18 @@ private:
     return result;
   }
 
-  [[nodiscard]] Result<WriteReport> call_write(Command const &command) {
-    begin_call(command.operation);
-    CallSink progress{*this, command.operation, CallSink::Call::quiet};
-    auto result = guard_call<WriteReport>("", [&] { return device->write(command.changes, progress); });
+  [[nodiscard]] Result<WriteReport> call_write(OperationId operation, Values const &changes) {
+    begin_call(operation);
+    CallSink progress{*this, operation, CallSink::Call::quiet};
+    auto result = guard_call<WriteReport>("", [&] { return device->write(changes, progress); });
     end_call();
     return result;
   }
 
-  [[nodiscard]] Result<Values> call_run(Command const &command) {
-    begin_call(command.operation);
-    CallSink progress{*this, command.operation, CallSink::Call::reporting};
-    auto result = guard_call<Values>(command.action, [&] { return device->run(command.action, command.arguments, progress); });
+  [[nodiscard]] Result<Values> call_run(OperationId operation, Run const &run) {
+    begin_call(operation);
+    CallSink progress{*this, operation, CallSink::Call::reporting};
+    auto result = guard_call<Values>(run.action, [&] { return device->run(run.action, run.arguments, progress); });
     end_call();
     return result;
   }
@@ -416,38 +425,34 @@ private:
       complete_cancelled(command, "the runner cancelled");
       return std::nullopt;
     }
-    std::optional<Error> gone;
-    auto const note = [&gone](auto const &result) {
-      if(!result.has_value() && result.error().code == Code::disconnected) {
-        gone = result.error();
-      }
-    };
-    switch(command.kind) {
-    case Command::Kind::internal_read:
-      gone = emit_all_values("the watch read failed: ");
-      break;
-    case Command::Kind::read: {
-      auto result = call_read(command.ids);
-      note(result);
-      if(command.done_values) {
-        command.done_values(std::move(result));
-      }
-      break;
+    return std::visit([this, operation = command.operation](auto &call) { return perform(call, operation); }, command.call);
+  }
+
+  template <class T> [[nodiscard]] static std::optional<Error> gone_by(Result<T> const &result) {
+    return !result.has_value() && result.error().code == Code::disconnected ? std::optional{result.error()} : std::nullopt;
+  }
+
+  [[nodiscard]] std::optional<Error> perform(WatchRead const &, OperationId) { return emit_all_values("the watch read failed: "); }
+
+  [[nodiscard]] std::optional<Error> perform(Read &read, OperationId) {
+    auto result = call_read(read.ids);
+    auto gone = gone_by(result);
+    if(read.done) {
+      read.done(std::move(result));
     }
-    case Command::Kind::write: {
-      auto result = call_write(command);
-      if(!result.has_value()) {
-        note(result);
-        // The device may have taken a part of it, a mode switch too: the owner gets what the plugin holds now.
-        if(!gone.has_value() && !is_closing()) {
-          gone = reread_schema();
-        }
-        if(command.done_write) {
-          command.done_write(std::move(result));
-        }
-        break;
+    return gone;
+  }
+
+  [[nodiscard]] std::optional<Error> perform(Write &write, OperationId operation) {
+    auto result = call_write(operation, write.changes);
+    auto gone = gone_by(result);
+    if(!result.has_value()) {
+      // The device may have taken a part of it, a mode switch too: the owner gets what the plugin holds now.
+      if(!gone.has_value() && !is_closing()) {
+        gone = reread_schema();
       }
-      static_cast<void>(kept(breach_of(*result, command.changes))); // the server fills in a result that is missing
+    } else {
+      static_cast<void>(kept(breach_of(*result, write.changes))); // the server fills in a result that is missing
       std::uint64_t const sequence = result->settings_sequence;
       if(sequence != 0) {
         Lock const lock{mutex};
@@ -458,22 +463,21 @@ private:
       }
       drop_unknown(result->changed);
       events.values(result->changed, sequence);
-      if(command.done_write) {
-        command.done_write(std::move(result));
-      }
-      break;
     }
-    case Command::Kind::run: {
-      auto result = call_run(command);
-      note(result);
-      if(!gone.has_value() && !is_closing() && is_preset(command.action)) { // it moves any setting, the mode too, also when it fails halfway
-        gone = reread_schema();
-      }
-      if(command.done_values) {
-        command.done_values(std::move(result));
-      }
-      break;
+    if(write.done) {
+      write.done(std::move(result));
     }
+    return gone;
+  }
+
+  [[nodiscard]] std::optional<Error> perform(Run &run, OperationId operation) {
+    auto result = call_run(operation, run);
+    auto gone = gone_by(result);
+    if(!gone.has_value() && !is_closing() && is_preset(run.action)) { // it moves any setting, the mode too, also when it fails halfway
+      gone = reread_schema();
+    }
+    if(run.done) {
+      run.done(std::move(result));
     }
     return gone;
   }
@@ -522,14 +526,7 @@ private:
         running_op = std::nullopt;
       }
     }
-    Error error{.code = Code::cancelled, .message = why, .id = command.action};
-    if(command.kind == Command::Kind::write) {
-      if(command.done_write) {
-        command.done_write(std::unexpected(std::move(error)));
-      }
-    } else if(command.done_values) {
-      command.done_values(std::unexpected(std::move(error)));
-    }
+    std::visit([why](auto &call) { call.fail(Error{.code = Code::cancelled, .message = why, .id = ""}); }, command.call);
   }
 
   // A failure emits closed(error) and no schema event.
@@ -640,7 +637,7 @@ private:
         queue.pop_front();
         running_op = command.operation; // a cancel arriving before the call starts must already find it running
         // A write or an action may start the device or arm a sweep: acquire follows at once.
-        acquire_now = acquire_now || command.kind == Command::Kind::write || command.kind == Command::Kind::run;
+        acquire_now = acquire_now || std::holds_alternative<Write>(command.call) || std::holds_alternative<Run>(command.call);
         lock.unlock();
         if(auto gone = execute(command)) {
           fail(std::move(*gone));
