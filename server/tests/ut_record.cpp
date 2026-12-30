@@ -285,6 +285,13 @@ TEST(Recorder, AFullQueueLosesFramesAsAGapWithoutWaiting) {
   EXPECT_EQ(meta["captures"][1]["core:global_index"], 10000);
 }
 
+TEST(Recorder, LeavesNoDataFileWhenItsMetadataCannotBeWritten) {
+  Recording run;
+  std::filesystem::create_directories(run.data().replace_extension(".sigmf-meta") / "taken");
+  EXPECT_FALSE(run.start({}, 1).has_value());
+  EXPECT_FALSE(std::filesystem::exists(run.data()));
+}
+
 TEST(Recorder, RefusesALimitTheDiskCannotHoldAndStopsAtTheReserve) {
   std::atomic<std::uint64_t> free_bytes{2'000'000};
   RecorderOptions options;
@@ -581,6 +588,12 @@ TEST_F(RecordServer, BothReceiversAreRecordedAlignedAndPlayedBackWithTheReceiver
   ASSERT_TRUE(until([&] { return iq_of(1) != frames.end() && spectrum_of(1); }));
   Samples const &one = samples_in(*iq_of(1));
   EXPECT_FALSE(std::ranges::search(second, one).empty()); // a run of the second channel's samples
+}
+
+TEST_F(RecordServer, AByteLimitBelowOneSampleOfEveryChannelIsRefused) {
+  auto const sim = ask(client, "device.open", {{"address", "sim:analyzer?rx_channels=2"}}).value("device", "");
+  ASSERT_EQ(write(sim, "mode", "iq").value("outcome", ""), "applied");
+  EXPECT_EQ(ask(client, "record.start", {{"device", sim}, {"bytes", 8}}).value("code", ""), "bad_request");
 }
 
 TEST_F(RecordServer, AnyClientStopsARecordingAndItOutlivesItsStarter) {

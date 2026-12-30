@@ -92,6 +92,9 @@ device::Result<std::unique_ptr<Recorder>> Recorder::start(Setup setup, RecorderO
   std::unique_ptr<Recorder> recorder{new Recorder{std::move(setup), std::move(options), std::move(report)}};
   recorder->data.open(file_of(recorder->setup, device::sigmf_data_extension), std::ios::binary | std::ios::trunc);
   if(!recorder->data.is_open() || !recorder->write_meta(false)) {
+    recorder->data.close();
+    std::error_code ignored;
+    std::filesystem::remove(file_of(recorder->setup, device::sigmf_data_extension), ignored);
     return std::unexpected(device::Error{.code = device::Code::io_error, .message = "the recording's files cannot be created", .id = ""});
   }
   recorder->writer = std::jthread{[&self = *recorder] { self.run(); }};
