@@ -26,6 +26,7 @@
 #include "calibration_internal.hpp"
 #include "write_file.hpp"
 
+#include "rfbench/device/json.hpp"
 #include "rfbench/device/helpers.hpp"
 
 namespace rfbench::server {

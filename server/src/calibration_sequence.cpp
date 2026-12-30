@@ -439,7 +439,7 @@ std::string DeviceManager::Impl::Sequence::restore() {
 }
 
 void DeviceManager::Impl::Sequence::operator()() {
-  auto result = request.session == nullptr ? calibrate() : measure_step();
+  auto result = guarded([this] { return request.session == nullptr ? calibrate() : measure_step(); });
   std::string const problem = restore();
   {
     device::Lock const lock{manager.mutex};

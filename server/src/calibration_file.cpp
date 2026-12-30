@@ -8,6 +8,7 @@
 
 #include "calibration_internal.hpp"
 
+#include "rfbench/device/json.hpp"
 #include "rfbench/device/helpers.hpp"
 
 namespace rfbench::server {
@@ -195,7 +196,7 @@ std::expected<std::unique_ptr<ActiveCalibration>, std::string> make_calibration(
   file.update(
       {{"format", file_format}, {"version", 1}, {"level_dbm", level_dbm}, {"time", device::format_iso_utc(std::chrono::system_clock::now())}});
   return std::make_unique<ActiveCalibration>(ActiveCalibration{
-      .correction = std::move(*correction), .level_dbm = level_dbm, .trl = file.value("method", nlohmann::json()) == "trl", .file = file.dump()});
+      .correction = std::move(*correction), .level_dbm = level_dbm, .trl = file.value("method", nlohmann::json()) == "trl", .file = device::json_text(file)});
 }
 
 std::optional<std::string> unseen_port(measure::CalibrationInput const &input) {

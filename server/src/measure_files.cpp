@@ -4,6 +4,7 @@
 #include <sstream>
 #include <utility>
 
+#include "rfbench/device/json.hpp"
 #include "measure_requests_internal.hpp"
 
 namespace rfbench::server {

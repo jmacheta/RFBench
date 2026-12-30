@@ -4,6 +4,7 @@
 #include <system_error>
 #include <variant>
 
+#include "rfbench/device/json.hpp"
 #include "level_internal.hpp"
 
 namespace rfbench::server {
@@ -323,7 +324,7 @@ Answer DeviceManager::Impl::level_request(ClientId const &client, std::shared_pt
     return summary;
   }
   if(method == "calibration.level.export") {
-    return file_reply(level_json(*read).dump());
+    return file_reply(device::json_text(level_json(*read)));
   }
   auto const renamed = rename_level(key, *read, params);
   if(renamed.has_value() && active) {

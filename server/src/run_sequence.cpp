@@ -59,7 +59,7 @@ public:
         sweep_time(tagged(schema, "spectrum.sweep_time")), fft_window(tagged(schema, "spectrum.window")) {}
 
   void operator()() {
-    auto const result = execute();
+    auto const result = guarded([this] { return execute(); });
     finish_run(result, restore());
   }
 

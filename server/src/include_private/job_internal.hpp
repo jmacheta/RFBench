@@ -206,6 +206,15 @@ protected:
     }
   }
 
+  // What `work` throws fails the job: out of its thread it would end the server, with a generator's output still on.
+  static auto guarded(auto const &work) -> decltype(work()) {
+    try {
+      return work();
+    } catch(std::exception const &error) {
+      return failed(Code::device_error, error.what());
+    }
+  }
+
   // `writes` makes restoring calls and hands each result to `report`; a lost device is skipped. Returns what could not be put back.
   std::string restore_with(auto const &writes) {
     std::string problem;

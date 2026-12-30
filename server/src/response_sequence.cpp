@@ -97,7 +97,7 @@ public:
   }
 
   void operator()() {
-    auto result = sweep();
+    auto result = guarded([this] { return sweep(); });
     std::string const problem = restore();
     finish(std::move(result), problem, {sdr, generator});
   }

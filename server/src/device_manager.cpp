@@ -137,7 +137,11 @@ void DeviceManager::Impl::worker_loop() {
       task = std::move(tasks.front());
       tasks.pop_front();
     }
-    task();
+    try {
+      task();
+    } catch(std::exception const &error) { // out of the thread it would end the server
+      logging::server_log(device::Level::error, std::string{"a task failed: "} + error.what());
+    }
   }
 }
 

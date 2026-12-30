@@ -684,7 +684,7 @@ Result<nlohmann::json> DeviceManager::Impl::LevelSequence::calibrate() {
 }
 
 void DeviceManager::Impl::LevelSequence::operator()() {
-  auto result = calibrate();
+  auto result = guarded([this] { return calibrate(); });
   std::string const problem = restore();
   finish(std::move(result), problem, {sdr, generator});
 }
