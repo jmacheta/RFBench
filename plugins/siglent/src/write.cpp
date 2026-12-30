@@ -23,18 +23,10 @@ int write_rank(Parameter const *parameter, Id const &id) {
   return 2;
 }
 
-bool took(Value const &wanted, Value const &now) {
-  constexpr double relative = 1e-6;
-  auto const left = as_number(wanted);
-  auto const right = as_number(now);
-  return left.has_value() && right.has_value() ? std::abs(*left - *right) <= relative * std::max(std::abs(*left), std::abs(*right))
-                                               : same_value(wanted, now);
-}
-
 } // namespace
 
 Result<Values> SiglentDevice::read(std::span<Id const> ids, Progress &progress) {
-  Current const running{*this, progress};
+  ProgressScope const running{current, progress};
   if(!pending.has_value()) { // a running sweep lets nothing through; its settings are those held
     if(auto const done = read_mode().and_then([this] { return refresh(); }); !done.has_value()) {
       return std::unexpected(done.error());
@@ -45,13 +37,9 @@ Result<Values> SiglentDevice::read(std::span<Id const> ids, Progress &progress) 
 }
 
 Result<WriteReport> SiglentDevice::write(Values const &changes, Progress &progress) {
-  Current const running{*this, progress};
+  ProgressScope const running{current, progress};
   auto const parameters = schema().parameters;
-  std::vector<std::size_t> order = iota(std::size_t{0}, changes.size()) | std::ranges::to<std::vector>();
-  std::ranges::stable_sort(order, {}, [&](std::size_t index) {
-    Id const &id = changes[index].first;
-    return write_rank(find_parameter(parameters, id), id);
-  });
+  auto const order = write_order(parameters, changes, write_rank);
   WriteReport report;
   report.results.resize(changes.size());
   bool sent = false;
@@ -92,7 +80,7 @@ Result<WriteReport> SiglentDevice::write(Values const &changes, Progress &progre
       result.outcome = took(changes[static_cast<std::size_t>(index)].second, result.value) ? Outcome::applied : Outcome::coerced;
     }
   }
-  News news = take_news();
+  auto news = take_news();
   report.changed = std::move(news.values);
   report.schema_changed = news.schema;
   report.settings_sequence = sequence;
@@ -156,7 +144,7 @@ Result<void> SiglentDevice::switch_mode(std::string_view target, Progress &progr
 }
 
 Result<Values> SiglentDevice::run(Id const &action, [[maybe_unused]] Values const &arguments, Progress &progress) {
-  Current const running{*this, progress};
+  ProgressScope const running{current, progress};
   if(action == "single_sweep") {
     abort_sweep();
     armed = true;

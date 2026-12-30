@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -93,6 +94,97 @@ struct Setting {
 [[nodiscard]] std::string scpi_of(std::span<Token const> tokens, std::string_view id);
 
 [[nodiscard]] std::string text_of(double number);
+
+/** The values the instrument holds, by id. */
+using Held = std::map<std::string, Value, std::less<>>;
+
+/**
+ * @param held the values
+ * @param id of a text
+ *
+ * @return the text, empty when none is held
+ */
+[[nodiscard]] std::string held_text(Held const &held, std::string_view id);
+
+/**
+ * @param held the values
+ * @param id of a number
+ * @param otherwise the number when none is held
+ *
+ * @return the number
+ */
+[[nodiscard]] double held_number(Held const &held, std::string_view id, double otherwise);
+
+/**
+ * Whether a setting exists now: what it depends on, and what that depends on, holds the value it needs.
+ *
+ * @param held the values
+ * @param table the settings of the current mode
+ * @param setting one of them
+ *
+ * @return whether it is in force
+ */
+[[nodiscard]] bool in_force(Held const &held, std::span<Setting const> table, Setting const &setting);
+
+/**
+ * @param wanted what was written
+ * @param now what the instrument holds
+ *
+ * @return whether it took the value; a reply can have seven digits
+ */
+[[nodiscard]] bool took(Value const &wanted, Value const &now);
+
+/**
+ * The order in which the changes of a write are sent.
+ *
+ * @param parameters of the schema
+ * @param changes of the write
+ * @param rank of one change, the lower the earlier; the parameter is null for an unknown id
+ *
+ * @return the indices of the changes; equal ranks keep their order
+ */
+[[nodiscard]] std::vector<std::size_t> write_order(std::vector<Parameter> const &parameters, Values const &changes,
+                                                   int (*rank)(Parameter const *parameter, Id const &id));
+
+/** What the host was last told. */
+class Told {
+public:
+  /** What it does not know yet. */
+  struct News {
+    Values values;
+    bool schema = false;
+  };
+
+  /**
+   * From here on the host knows it.
+   *
+   * @param now the values
+   * @param schema_now the schema
+   * @param sequence of the settings, raised when a changed value shapes the data
+   *
+   * @return the changed values, and whether the schema changed
+   */
+  [[nodiscard]] News take(Values now, Schema schema_now, std::uint64_t &sequence);
+
+private:
+  Values values;
+  Schema schema;
+};
+
+/** Makes a call's Progress the one the waits ask, until the end of the scope. */
+class ProgressScope {
+public:
+  ProgressScope(Progress *&current, Progress &progress) : slot{&current}, previous{std::exchange(current, &progress)} {}
+  ~ProgressScope() { *slot = previous; }
+  ProgressScope(ProgressScope const &) = delete;
+  ProgressScope &operator=(ProgressScope const &) = delete;
+  ProgressScope(ProgressScope &&) = delete;
+  ProgressScope &operator=(ProgressScope &&) = delete;
+
+private:
+  Progress **slot;
+  Progress *previous;
+};
 
 /** Where an instrument listens. */
 struct Endpoint {

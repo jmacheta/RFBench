@@ -119,7 +119,7 @@ Result<void> FshDevice::query_values(ReadPlan const &plan, bool full) {
 }
 
 Result<Values> FshDevice::read(std::span<Id const> ids, Progress &progress) {
-  Current const current{*this, progress};
+  device::scpi::ProgressScope const running{current, progress};
   if(trace.has_value()) { // a trace read in progress is finished first: its block would otherwise be overtaken
     if(auto const ok = hold_trace(progress); !ok.has_value()) {
       return std::unexpected(ok.error());

@@ -30,24 +30,9 @@ bool nearly(double left, double right) {
   return std::abs(left - right) <= relative * std::max(std::abs(left), std::abs(right));
 }
 
-bool took(Value const &wanted, Value const &now) {
-  auto const left = as_number(wanted);
-  auto const right = as_number(now);
-  return left.has_value() && right.has_value() ? nearly(*left, *right) : same_value(wanted, now);
-}
-
 std::optional<std::size_t> column_of(Table const &table, std::string_view name) {
   auto const place = static_cast<std::size_t>(std::ranges::find(table.columns, name) - table.columns.begin());
   return place < table.columns.size() ? std::optional{place} : std::nullopt;
-}
-
-std::vector<std::size_t> write_order(std::vector<Parameter> const &parameters, Values const &changes) {
-  std::vector<std::size_t> order = iota(std::size_t{0}, changes.size()) | std::ranges::to<std::vector>();
-  std::ranges::stable_sort(order, {}, [&](std::size_t index) {
-    Id const &id = changes[index].first;
-    return write_rank(find_parameter(parameters, id), id);
-  });
-  return order;
 }
 
 /** What the write became: the value held now, and applied or coerced. */
@@ -104,7 +89,7 @@ std::vector<std::string> range_commands(std::vector<ScanRange> const &wanted, Sc
 } // namespace
 
 Result<Values> EsrDevice::read(std::span<Id const> ids, Progress &progress) {
-  Current const running{*this, progress};
+  ProgressScope const running{current, progress};
   lists_due = lists_due || ids.empty() || std::ranges::any_of(ids, [](Id const &id) { return id == "scan.peaks" || id == "scan.final"; });
   if(auto const done = reread(); !done.has_value()) {
     return std::unexpected(done.error());
@@ -114,9 +99,9 @@ Result<Values> EsrDevice::read(std::span<Id const> ids, Progress &progress) {
 }
 
 Result<WriteReport> EsrDevice::write(Values const &changes, Progress &progress) {
-  Current const running{*this, progress};
+  ProgressScope const running{current, progress};
   auto const parameters = schema().parameters;
-  auto const order = write_order(parameters, changes);
+  auto const order = write_order(parameters, changes, write_rank);
   WriteReport report;
   report.results.resize(changes.size());
   bool sent = false;
@@ -159,7 +144,7 @@ Result<WriteReport> EsrDevice::write(Values const &changes, Progress &progress) 
   for(auto const &[index, result] : enumerate(report.results)) {
     judge(result, changes[static_cast<std::size_t>(index)].second, now);
   }
-  News news = take_news();
+  auto news = take_news();
   report.changed = std::move(news.values);
   report.schema_changed = news.schema;
   report.settings_sequence = sequence;
@@ -274,7 +259,7 @@ Result<void> EsrDevice::switch_mode(std::string_view target, Progress &progress)
 }
 
 Result<Values> EsrDevice::run(Id const &action, [[maybe_unused]] Values const &arguments, Progress &progress) {
-  Current const running{*this, progress};
+  ProgressScope const running{current, progress};
   if(action == "single_sweep") {
     abort_measurement();
     armed = true;
@@ -320,7 +305,7 @@ Result<Values> EsrDevice::measure_peaks(Progress &progress) {
     return std::unexpected(to_device_error(sent.error()));
   }
   auto const start = std::chrono::steady_clock::now();
-  double const expected_s = held_number("final.time", 1) * static_cast<double>(peaks.size());
+  double const expected_s = held_number(held, "final.time", 1) * static_cast<double>(peaks.size());
   for(;;) {
     if(auto const stop = progress.stop_requested(); stop == StopReason::cancel || stop == StopReason::close) {
       std::ignore = scpi.write("ABOR");

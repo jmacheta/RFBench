@@ -29,7 +29,7 @@ constexpr std::size_t poll_parts = 2 + settings_parts + 3;
 } // namespace
 
 Result<void> FshDevice::acquire(Sink &sink) {
-  Current const current{*this, sink};
+  device::scpi::ProgressScope const running{current, sink};
   if(held_frame.has_value()) { // a frame finished by read, write or run is delivered before the call's own work
     sink.frame(*held_frame);
     held_frame.reset();

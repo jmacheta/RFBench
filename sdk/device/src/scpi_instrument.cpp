@@ -8,6 +8,7 @@
 #include <cmath>
 #include <format>
 #include <iterator>
+#include <numeric>
 #include <ranges>
 #include <set>
 #include <system_error>
@@ -252,6 +253,76 @@ Result<std::unique_ptr<transport::Stream>> connect_endpoint(std::string_view add
     return std::unexpected(to_device_error(socket.error()));
   }
   return recorded(std::make_unique<transport::TcpSocket>(*std::move(socket)), record);
+}
+
+std::string held_text(Held const &held, std::string_view id) {
+  auto const found = held.find(id);
+  auto const *const text = found == held.end() ? nullptr : std::get_if<std::string>(&found->second);
+  return text == nullptr ? std::string{} : *text;
+}
+
+double held_number(Held const &held, std::string_view id, double otherwise) {
+  auto const found = held.find(id);
+  return found == held.end() ? otherwise : as_number(found->second).value_or(otherwise);
+}
+
+bool in_force(Held const &held, std::span<Setting const> table, Setting const &setting) {
+  std::optional<When> const *when = &setting.when;
+  while(when->has_value()) {
+    auto const found = held.find((*when)->id);
+    if(found == held.end()) {
+      return false;
+    }
+    auto const *const flag = std::get_if<bool>(&found->second);
+    if(flag != nullptr ? *flag != ((*when)->value == "true") : !same_value(found->second, Value{(*when)->value})) {
+      return false;
+    }
+    auto const other = std::ranges::find(table, (*when)->id, &Setting::id);
+    if(other == table.end()) {
+      return true;
+    }
+    when = &other->when;
+  }
+  return true;
+}
+
+bool took(Value const &wanted, Value const &now) {
+  constexpr double relative = 1e-6;
+  auto const left = as_number(wanted);
+  auto const right = as_number(now);
+  return left.has_value() && right.has_value() ? std::abs(*left - *right) <= relative * std::max(std::abs(*left), std::abs(*right))
+                                               : same_value(wanted, now);
+}
+
+std::vector<std::size_t> write_order(std::vector<Parameter> const &parameters, Values const &changes,
+                                     int (*rank)(Parameter const *parameter, Id const &id)) {
+  std::vector<std::size_t> order(changes.size());
+  std::ranges::iota(order, std::size_t{0});
+  std::ranges::stable_sort(order, {}, [&](std::size_t index) {
+    Id const &id = changes[index].first;
+    return rank(find_parameter(parameters, id), id);
+  });
+  return order;
+}
+
+Told::News Told::take(Values now, Schema schema_now, std::uint64_t &sequence) {
+  News news;
+  bool shapes = false;
+  for(auto const &[id, value] : now) {
+    Value const *const old_value = find_value(values, id);
+    if(old_value == nullptr || !same_value(value, *old_value)) {
+      Parameter const *const parameter = find_parameter(schema_now.parameters, id);
+      shapes = shapes || (parameter != nullptr && parameter->shapes_data);
+      news.values.emplace_back(id, value);
+    }
+  }
+  news.schema = schema_now != schema;
+  values = std::move(now);
+  schema = std::move(schema_now);
+  if(shapes) {
+    ++sequence;
+  }
+  return news;
 }
 
 } // namespace rfbench::device::scpi

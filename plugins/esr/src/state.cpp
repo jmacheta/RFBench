@@ -30,36 +30,13 @@ std::string switch_id(bool automatic, bool switched_on) {
 
 } // namespace
 
-std::string EsrDevice::held_text(std::string_view id) const {
-  auto const found = held.find(id);
-  auto const *const text = found == held.end() ? nullptr : std::get_if<std::string>(&found->second);
-  return text == nullptr ? std::string{} : *text;
-}
-
-double EsrDevice::held_number(std::string_view id, double otherwise) const {
-  auto const found = held.find(id);
-  return found == held.end() ? otherwise : as_number(found->second).value_or(otherwise);
-}
-
-bool EsrDevice::in_force(Setting const &setting) const {
-  if(!setting.when.has_value()) {
-    return true;
-  }
-  auto const found = held.find(setting.when->id);
-  if(found == held.end()) {
-    return false;
-  }
-  auto const *const flag = std::get_if<bool>(&found->second);
-  return flag != nullptr ? *flag == (setting.when->value == "true") : same_value(found->second, Value{setting.when->value});
-}
-
 double EsrDevice::grid_height(Setting const &setting) const {
   constexpr double usual_db = 100;
-  return setting.from_bottom ? held_number("display.range", usual_db) : 0;
+  return setting.from_bottom ? held_number(held, "display.range", usual_db) : 0;
 }
 
 std::string EsrDevice::unit() const {
-  std::string const id = held_text("unit.power");
+  std::string const id = held_text(held, "unit.power");
   if(id.empty()) {
     return "dBm";
   }
@@ -133,27 +110,7 @@ Values EsrDevice::values() const {
   return all;
 }
 
-EsrDevice::News EsrDevice::take_news() {
-  News news;
-  Values now = values();
-  Schema schema_now = schema();
-  bool shapes = false;
-  for(auto const &[id, value] : now) {
-    Value const *const old_value = find_value(told, id);
-    if(old_value == nullptr || !same_value(value, *old_value)) {
-      Parameter const *const parameter = find_parameter(schema_now.parameters, id);
-      shapes = shapes || (parameter != nullptr && parameter->shapes_data);
-      news.values.emplace_back(id, value);
-    }
-  }
-  news.schema = schema_now != told_schema;
-  told = std::move(now);
-  told_schema = std::move(schema_now);
-  if(shapes) {
-    ++sequence;
-  }
-  return news;
-}
+device::scpi::Told::News EsrDevice::take_news() { return told.take(values(), schema(), sequence); }
 
 Result<void> EsrDevice::read_mode() {
   auto const reply = ask("INST?");
@@ -361,15 +318,15 @@ Result<ScanRange> EsrDevice::range_of_receiver() {
     return fail(Code::device_error, std::format("it answers '{}' to FREQ:STAR? and FREQ:STOP?", *window), "scan.ranges");
   }
   auto const flag = [this](std::string_view id) { return held.contains(id) && same_value(held.find(id)->second, Value{true}); };
-  double const width = held_number("receiver.rbw", 0);
+  double const width = held_number(held, "receiver.rbw", 0);
   return ScanRange{.start_hz = parse_number(ends.front()).value_or(0),
                    .stop_hz = parse_number(ends.back()).value_or(0),
                    .step_hz = width / 3, // about what the instrument takes from the bandwidth
                    .rbw_hz = width,
-                   .time_s = held_number("receiver.time", 0),
-                   .attenuation = flag("receiver.attenuation.auto") ? "auto" : text_of(held_number("receiver.attenuation", 0)),
+                   .time_s = held_number(held, "receiver.time", 0),
+                   .attenuation = flag("receiver.attenuation.auto") ? "auto" : text_of(held_number(held, "receiver.attenuation", 0)),
                    .preamp = switch_id(flag("receiver.preamp.auto"), flag("receiver.preamp")),
-                   .input = held_text("receiver.input") == "2" ? "2" : "1"};
+                   .input = held_text(held, "receiver.input") == "2" ? "2" : "1"};
 }
 
 Result<void> EsrDevice::read_ranges() {
@@ -423,7 +380,7 @@ Result<void> EsrDevice::read_lists() {
       return std::unexpected(measured.error());
     }
     for(auto &peak : *measured) {
-      peak.detector = held_text(std::format("final[{}].detector", trace));
+      peak.detector = held_text(held, std::format("final[{}].detector", trace));
     }
     found_peaks.append_range(*searched);
     found_finals.append_range(*measured);
