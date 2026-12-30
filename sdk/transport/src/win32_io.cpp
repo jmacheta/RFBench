@@ -33,6 +33,23 @@ std::unexpected<Error> system_error(std::string const &what, unsigned long code)
   return std::unexpected{Error{.status = status, .message = what + ": " + std::system_category().message(static_cast<int>(code))}};
 }
 
+std::unexpected<Error> connection_error(std::string const &what, unsigned long code) {
+  auto error = system_error(what, code);
+  switch(code) {
+  case 10050: // WSAENETDOWN
+  case 10051: // WSAENETUNREACH
+  case 10052: // WSAENETRESET
+  case 10057: // WSAENOTCONN
+  case 10060: // WSAETIMEDOUT
+  case 10065: // WSAEHOSTUNREACH
+    error.error().status = Status::disconnected;
+    break;
+  default:
+    break;
+  }
+  return error;
+}
+
 std::wstring widen(std::string_view text) {
   int const length = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
   std::wstring wide(static_cast<std::size_t>(length), L'\0');

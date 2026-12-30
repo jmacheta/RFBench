@@ -19,6 +19,9 @@ namespace rfbench::transport::win32 {
  */
 [[nodiscard]] std::unexpected<Error> system_error(std::string const &what, unsigned long code);
 
+/** For a read or write on an open socket: a network that lost the other end is disconnected too. */
+[[nodiscard]] std::unexpected<Error> connection_error(std::string const &what, unsigned long code);
+
 [[nodiscard]] std::wstring widen(std::string_view text);
 
 [[nodiscard]] std::string narrow(std::wstring_view text);

@@ -22,6 +22,15 @@ std::unexpected<Error> system_error(std::string const &what) {
   return std::unexpected{Error{.status = status, .message = what + ": " + std::generic_category().message(code)}};
 }
 
+std::unexpected<Error> connection_error(std::string const &what) {
+  int const code = errno;
+  auto error = system_error(what);
+  if(code == ETIMEDOUT || code == ENOTCONN || code == EHOSTUNREACH || code == ENETUNREACH || code == ENETDOWN || code == ECONNABORTED) {
+    error.error().status = Status::disconnected;
+  }
+  return error;
+}
+
 Result<bool> wait_for(int descriptor, short events, std::chrono::milliseconds timeout) {
   constexpr std::chrono::milliseconds longest{std::numeric_limits<int>::max()};
   auto const deadline = std::chrono::steady_clock::now() + std::min(timeout, longest); // a longer wait would overflow poll's int
@@ -72,7 +81,7 @@ Result<std::string> read_until(int descriptor, std::string &pending, std::string
     } else if(count == 0) { // readable and empty: the other end hung up
       return std::unexpected{Error{.status = Status::disconnected, .message = "the connection was closed"}};
     } else if(errno != EAGAIN && errno != EINTR) {
-      return system_error("read");
+      return connection_error("read");
     }
   }
 }

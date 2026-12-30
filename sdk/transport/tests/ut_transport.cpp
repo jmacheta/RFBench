@@ -19,6 +19,8 @@
 #include <pthread.h>
 #include <sys/file.h>
 #include <termios.h>
+
+#include "posix_io.hpp"
 #endif
 
 #include "rfbench/test_support/latency.hpp"
@@ -335,6 +337,15 @@ TEST(SerialPort, ASignalDoesNotShortenAWait) {
   ASSERT_FALSE(result.has_value());
   EXPECT_EQ(result.error().status, Status::timeout);
   EXPECT_GE(waited, 290ms);
+}
+
+TEST(PosixErrors, ALinkTheNetworkLostIsDisconnectedOnAnOpenConnectionOnly) {
+  for(int const code : {ETIMEDOUT, ENOTCONN, EHOSTUNREACH, ENETUNREACH, ENETDOWN, ECONNABORTED}) {
+    errno = code;
+    EXPECT_EQ(rfbench::transport::posix::connection_error("read").error().status, Status::disconnected) << code;
+    errno = code;
+    EXPECT_EQ(rfbench::transport::posix::system_error("connect").error().status, Status::failed) << code;
+  }
 }
 
 TEST(SerialPort, ReportsAPortThatIsGone) {
