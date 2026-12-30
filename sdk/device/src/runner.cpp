@@ -13,6 +13,7 @@
 #include <thread>
 #include <utility>
 
+#include "call_watchdog.hpp"
 #include "rfbench/device/helpers.hpp"
 #include "rfbench/device/mutex.hpp"
 #include "rfbench/device/runner.hpp"
@@ -77,7 +78,8 @@ class DeviceRunner::Impl {
 public:
   Impl(std::shared_ptr<PluginLibrary> library, std::unique_ptr<Device> device, std::unique_ptr<Host> host, RunnerEvents &events, Clock const &clock,
        WatchdogTiming const &watchdog)
-      : library(std::move(library)), device(std::move(device)), host(std::move(host)), events(events), clock(clock), watchdog_timing(watchdog) {
+      : library(std::move(library)), device(std::move(device)), host(std::move(host)), events(events), clock(clock),
+        watchdog(clock, watchdog, [&events](std::optional<SteadyTime> since) { events.unresponsive(since); }) {
     RFBENCH_ASSERT(this->device != nullptr);
   }
 
@@ -88,8 +90,6 @@ public:
   ~Impl() = default;
 
   void start() {
-    // First: the runner thread may halt and join it as early as its start failure, and must see a fully assigned thread object.
-    watchdog = std::jthread([this] { watchdog_loop(); });
     runner = std::jthread([this] { run(); });
   }
 
@@ -99,9 +99,10 @@ public:
       Lock const lock{mutex};
       closing = true;
     }
+    watchdog.mute();
     condition.notify_all();
     if(runner.joinable()) {
-      runner.join(); // it has joined the watchdog
+      runner.join(); // it has halted the watchdog
     }
     close_returned = true;
   }
@@ -207,7 +208,7 @@ private:
     CallSink(Impl &owner, OperationId operation, Call call) : owner(owner), operation(operation), call(call) {}
 
     void report(double fraction, std::string_view note) override {
-      owner.heartbeat();
+      owner.watchdog.heartbeat();
       if(call != Call::quiet) {
         owner.events.progress(operation, fraction, std::string{note});
       }
@@ -272,37 +273,13 @@ private:
     return StopReason::none;
   }
 
-  void heartbeat() {
-    Lock const lock{mutex};
-    heartbeat_locked();
-  }
-
-  void heartbeat_locked() RFBENCH_REQUIRES(mutex) {
-    if(call_active) {
-      auto expected = clock.now() + watchdog_timing.heartbeat_span;
-      if(busy_floor.has_value() && *busy_floor > expected) {
-        expected = *busy_floor;
-      }
-      expected_end = expected;
-      ++heartbeat_sequence;
-    }
-  }
-
   void report_busy_until(SteadyTime expected_end, std::string_view note) {
-    {
-      Lock const lock{mutex};
-      busy_floor = expected_end;
-      heartbeat_locked();
-    }
+    watchdog.busy_until(expected_end);
     events.busy(expected_end, std::string{note});
   }
 
   void report_not_busy() {
-    {
-      Lock const lock{mutex};
-      busy_floor = std::nullopt;
-      heartbeat_locked();
-    }
+    watchdog.not_busy();
     events.busy(std::nullopt, "");
   }
 
@@ -327,10 +304,7 @@ private:
   }
 
   void emit_frame(Frame frame) {
-    {
-      Lock const lock{mutex};
-      RFBENCH_ASSERT(call_active); // a frame comes only out of acquire
-    }
+    RFBENCH_ASSERT(watchdog.active()); // a frame comes only out of acquire
     if(!logged(swept_breach_of(frame)) || (schema_holds() && !kept(breach_of(frame, held_schema)))) {
       return;
     }
@@ -346,9 +320,9 @@ private:
       if(!frame.swept.has_value()) {
         ++sequence;
       }
-      heartbeat_locked();
       shared = std::make_shared<Frame const>(std::move(frame));
     }
+    watchdog.heartbeat();
     events.frame(std::move(shared));
   }
 
@@ -364,15 +338,17 @@ private:
       if(settings_sequence != 0) {
         current_settings_sequence = settings_sequence;
       }
-      heartbeat_locked();
     }
+    watchdog.heartbeat();
     events.values(std::move(values), settings_sequence);
   }
 
   void mark_schema_pending() {
-    Lock const lock{mutex};
-    schema_pending = true;
-    heartbeat_locked();
+    {
+      Lock const lock{mutex};
+      schema_pending = true;
+    }
+    watchdog.heartbeat();
   }
 
   [[nodiscard]] std::uint64_t settings_sequence() {
@@ -383,17 +359,16 @@ private:
   void log(Level level, std::string message) { host->log(level, std::move(message)); }
 
   void begin_call(OperationId operation) {
-    Lock const lock{mutex};
-    RFBENCH_ASSERT(!call_active);
-    running_op = operation;
-    call_active = true;
-    heartbeat_locked(); // the call start counts as the first heartbeat
+    {
+      Lock const lock{mutex};
+      running_op = operation;
+    }
+    watchdog.begin();
   }
 
   void end_call() {
+    watchdog.end();
     Lock const lock{mutex};
-    RFBENCH_ASSERT(call_active);
-    call_active = false;
     running_op = std::nullopt;
     cancel_op = std::nullopt;
   }
@@ -528,8 +503,9 @@ private:
       Lock const lock{mutex};
       fatal = true;
     }
+    watchdog.mute();
     device.reset();
-    halt_watchdog();
+    watchdog.halt();
     events.closed(std::move(reason));
   }
 
@@ -553,18 +529,6 @@ private:
       }
     } else if(command.done_values) {
       command.done_values(std::unexpected(std::move(error)));
-    }
-  }
-
-  // The closed event must be last, so nothing may follow it.
-  void halt_watchdog() {
-    {
-      Lock const lock{mutex};
-      watchdog_stop = true;
-    }
-    condition.notify_all();
-    if(watchdog.joinable()) {
-      watchdog.join();
     }
   }
 
@@ -701,43 +665,13 @@ private:
       return fatal;
     }();
     if(!closed_emitted) {
-      halt_watchdog(); // closed is the last event
+      watchdog.halt(); // closed is the last event
       events.closed(std::nullopt);
     }
   }
 
   [[nodiscard]] bool has_work_locked() RFBENCH_REQUIRES(mutex) {
     return !queue.empty() || pending_idle_acquire || (watch_count > 0 && (acquire_now || clock.now() >= acquire_deadline));
-  }
-
-  // Only this thread emits unresponsive. The predicate stays false while it works, so an active call does not turn the poll
-  // into a spin.
-  void watchdog_loop() {
-    for(;;) {
-      Lock lock{mutex};
-      condition.wait_for(lock, wait_pass, [this]() RFBENCH_REQUIRES(mutex) { return watchdog_stop; });
-      if(watchdog_stop) {
-        return;
-      }
-      if(closing || fatal) { // closed is the last event
-        continue;
-      }
-      if(unresponsive_reported && (!call_active || heartbeat_sequence != reported_heartbeat_sequence)) {
-        unresponsive_reported = false;
-        lock.unlock();
-        events.unresponsive(std::nullopt);
-        continue;
-      }
-      if(call_active && !unresponsive_reported && expected_end != SteadyTime::max()) {
-        if(clock.now() >= expected_end + watchdog_timing.unresponsive_after) {
-          unresponsive_reported = true;
-          reported_heartbeat_sequence = heartbeat_sequence;
-          auto const since = expected_end;
-          lock.unlock();
-          events.unresponsive(since);
-        }
-      }
-    }
   }
 
   std::shared_ptr<PluginLibrary> library;
@@ -748,7 +682,6 @@ private:
   RunnerEvents &events;
   Clock const &clock;
   // NOLINTEND(cppcoreguidelines-avoid-const-or-ref-data-members)
-  WatchdogTiming watchdog_timing;
 
   Mutex mutex;
   std::condition_variable condition;
@@ -756,7 +689,6 @@ private:
   bool closing RFBENCH_GUARDED_BY(mutex) = false;
   std::atomic<bool> close_returned = false;
   bool fatal RFBENCH_GUARDED_BY(mutex) = false; // closed(error) was emitted; commands wait for close()
-  bool watchdog_stop RFBENCH_GUARDED_BY(mutex) = false;
   int watch_count RFBENCH_GUARDED_BY(mutex) = 0;
   bool pending_idle_acquire RFBENCH_GUARDED_BY(mutex) = false;
   bool acquire_now RFBENCH_GUARDED_BY(mutex) = false; // watch() took the count 0→1: start acquire as soon as the queued read is done
@@ -768,20 +700,13 @@ private:
   std::optional<OperationId> cancel_op RFBENCH_GUARDED_BY(mutex);
   std::uint64_t next_operation_id RFBENCH_GUARDED_BY(mutex) = 1;
 
-  bool call_active RFBENCH_GUARDED_BY(mutex) = false;
-  SteadyTime expected_end RFBENCH_GUARDED_BY(mutex);
-  std::optional<SteadyTime> busy_floor RFBENCH_GUARDED_BY(mutex);
-  bool unresponsive_reported RFBENCH_GUARDED_BY(mutex) = false;
-  std::uint64_t heartbeat_sequence RFBENCH_GUARDED_BY(mutex) = 0;
-  std::uint64_t reported_heartbeat_sequence RFBENCH_GUARDED_BY(mutex) = 0;
-
   std::uint64_t current_settings_sequence RFBENCH_GUARDED_BY(mutex) = 1;
   std::map<Id, std::uint64_t> stream_sequences RFBENCH_GUARDED_BY(mutex);
   Schema held_schema; // the runner thread alone uses it
   std::set<std::string> breaches;
 
+  CallWatchdog watchdog;
   std::jthread runner;
-  std::jthread watchdog;
 };
 
 DeviceRunner::DeviceRunner(std::shared_ptr<PluginLibrary> library, std::unique_ptr<Device> device, std::unique_ptr<Host> host, RunnerEvents &events,
