@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { altKey, keyAction, key_help, type KeyContext } from "./keys";
+import { altKey, keyAction, key_help, type KeyContext, tabByArrow } from "./keys";
 
 /** One peak marker active at 100 MHz on a 20 MHz window. */
 const context: KeyContext = {
@@ -79,5 +79,14 @@ describe("altKey", () => {
     expect(altKey({ key: "µ", code: "KeyM" })).toBe("m");
     expect(altKey({ key: "&", code: "Digit1" })).toBe("1");
     expect(altKey({ key: "ArrowLeft", code: "ArrowLeft" })).toBe("");
+  });
+});
+
+describe("tabByArrow", () => {
+  it("goes around the ends and leaves other keys", () => {
+    expect(tabByArrow({ key: "ArrowLeft", altKey: false }, 0, 3)).toBe(2);
+    expect(tabByArrow({ key: "ArrowRight", altKey: false }, 2, 3)).toBe(0);
+    expect(tabByArrow({ key: "ArrowRight", altKey: true }, 0, 3)).toBeNull();
+    expect(tabByArrow({ key: "a", altKey: false }, 0, 3)).toBeNull();
   });
 });

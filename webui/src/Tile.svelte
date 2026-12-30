@@ -495,8 +495,8 @@
     }
   }
   .output-mark {
-    background: #b3261e;
-    color: #fff;
+    background: var(--danger);
+    color: var(--surface);
     font-size: var(--t-s);
     font-weight: 700;
     border-radius: var(--radius);
