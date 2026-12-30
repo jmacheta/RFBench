@@ -12,6 +12,7 @@
 #include "rfbench/plugins/remote/remote.hpp"
 #include "rfbench/server/device_manager.hpp"
 #include "rfbench/server/http_server.hpp"
+#include "sim_fixtures.hpp"
 
 namespace {
 
@@ -49,7 +50,7 @@ auto relayed(std::string const &inner) {
 }
 
 std::vector<Fixture> fixtures() {
-  Fixture analyzer;
+  Fixture analyzer = rfbench::plugins::sim::analyzer_fixture();
   analyzer.label = "remote_sim_analyzer";
   analyzer.name = "remote";
   analyzer.module = RFBENCH_UT_MODULE_REMOTE;
@@ -58,27 +59,14 @@ std::vector<Fixture> fixtures() {
                    fast = relayed("sim:analyzer%3Fspeed%3D100000")](Check check, rfbench::device::Host &host, rfbench::device::Progress &progress) {
     return check == Check::random_writes ? fast(check, host, progress) : slow(check, host, progress);
   };
-  analyzer.x_units = {{"spectrum", "Hz"}};
-  analyzer.running = rfbench::conformance::Running{.values = {{"continuous", rfbench::device::Value{true}}}, .action = std::nullopt};
-  analyzer.safe_writes = {
-      {"sweep.points", rfbench::device::Value{std::int64_t{201}}, rfbench::device::Value{std::int64_t{1}}, "coerced by the remote device"},
-      {"rbw", rfbench::device::Value{10000.0}, rfbench::device::Value{1.0e12}, "coerced by the remote device"},
-      {"trace[1].mode", rfbench::device::Value{std::string{"max_hold"}}, std::nullopt, "an in-range write"},
-      {"continuous", rfbench::device::Value{false}, std::nullopt, "an in-range write"},
-      {"unit.power", rfbench::device::Value{std::string{"dBmV"}}, std::nullopt, "a write that changes the schema"},
-      {"ref_level", rfbench::device::Value{-30.0}, std::nullopt, "an in-range write"},
-  };
-  analyzer.shapes_data_deviations = {{"ref_level", false}};
-  analyzer.cancel_action = rfbench::conformance::CancelAction{.id = "self_test", .arguments = {}};
   analyzer.opt_outs = {{Check::open_close, "", "the relay has no call log"}};
 
-  Fixture vna;
+  Fixture vna = rfbench::plugins::sim::vna_fixture();
   vna.label = "remote_sim_vna";
   vna.name = "remote";
   vna.module = RFBENCH_UT_MODULE_REMOTE;
   vna.open = relayed("sim:vna%3Fspeed%3D1000");
-  vna.x_units = {{"s_parameters", "Hz"}};
-  vna.opt_outs = {{Check::open_close, "", "the relay has no call log"}, {Check::stop, "cancel", "sim:vna has no cancellable action"}};
+  vna.opt_outs.push_back({Check::open_close, "", "the relay has no call log"});
 
   return {analyzer, vna};
 }

@@ -22,6 +22,7 @@
 #include <gtest/gtest.h>
 
 #include "rfbench/device/clock.hpp"
+#include "rfbench/device/helpers.hpp"
 #include "rfbench/device/plugin.hpp"
 #include "rfbench/device/runner.hpp"
 #include "rfbench/device/segments.hpp"
@@ -467,14 +468,6 @@ TEST_F(Sim, ASimArmedSweepDoesNotSurviveAModeChange) {
   EXPECT_FALSE(swept) << "the armed sweep survived the round trip through generator mode";
 }
 
-class NullProgress final : public Progress {
-public:
-  void report([[maybe_unused]] double fraction, [[maybe_unused]] std::string_view note) override {}
-  void busy_until([[maybe_unused]] SteadyTime until, [[maybe_unused]] std::string_view note) override {}
-  void not_busy() override {}
-  [[nodiscard]] StopReason stop_requested() const override { return StopReason::none; }
-};
-
 TEST(SimDriverTest, ADriverDiscoversTheAnalyzerWithItsIdentityAndInUseFlag) {
   SimDriver driver;
   EXPECT_EQ(driver.name(), "sim");
@@ -500,7 +493,7 @@ TEST(SimDriverTest, ADriverDiscoversTheAnalyzerWithItsIdentityAndInUseFlag) {
 TEST(SimDriverTest, ADriverOpenReadsTheAddressOptionsAndRejectsBadOnes) {
   SimDriver driver;
   rfbench::test_support::QuietHost host{{}};
-  NullProgress progress;
+  rfbench::device::SilentProgress progress;
   EXPECT_TRUE(driver.open("sim:analyzer", host, progress).has_value());
   EXPECT_TRUE(driver.open("sim:analyzer?speed=1000&seed=3&disconnect_after=5&fail_open=1", host, progress).has_value());
   auto const reject = [&](std::string_view address) {
@@ -527,7 +520,7 @@ TEST(SimDriverTest, ADriverOpenReadsTheAddressOptionsAndRejectsBadOnes) {
 
 TEST_F(Sim, ASimModuleKeepsThroughsInPairsAndKnowsItsIds) {
   auto const module = make_sim_ecal({});
-  NullProgress progress;
+  rfbench::device::SilentProgress progress;
   auto const standards = [&] {
     auto const values = module->read(std::vector<Id>{"port[1].standard", "port[2].standard", "port[3].standard", "port[4].standard"}, progress);
     std::vector<std::string> out;
@@ -553,7 +546,7 @@ TEST_F(Sim, ASimModuleKeepsThroughsInPairsAndKnowsItsIds) {
 TEST(SimDriverTest, ADriverFailOpenMakesOnlyTheFirstReadFail) {
   SimDriver driver;
   rfbench::test_support::QuietHost host{{}};
-  NullProgress progress;
+  rfbench::device::SilentProgress progress;
   auto const device = driver.open("sim:analyzer?fail_open=1", host, progress);
   ASSERT_TRUE(device.has_value());
   auto const first = (*device)->read({}, progress);
@@ -599,7 +592,7 @@ private:
 TEST_F(Sim, ASimAcquireEndsItsBusyStateWhenAStopArrivesWithNoSweepPending) {
   ManualClock clock;
   auto device = make_sim_analyzer(clock, SimOptions{});
-  NullProgress progress;
+  rfbench::device::SilentProgress progress;
   auto written = device->write({{Id{"sweep_time"}, Value{600.0}}}, progress); // continuous: acquire will re-arm
   ASSERT_TRUE(written.has_value());
   StopOnFirstFrameSink sink;
@@ -620,7 +613,7 @@ TEST(SimDriverTest, ACabledGeneratorAtZeroHertzIsNotHeard) {
   options.cable = true;
   auto generator = make_sim_analyzer(clock, options);
   auto receiver = make_sim_analyzer(clock, options);
-  NullProgress progress;
+  rfbench::device::SilentProgress progress;
   ASSERT_TRUE(generator->write({{Id{"mode"}, Value{std::string{"generator"}}}}, progress).has_value());
   ASSERT_TRUE(generator->write({{Id{"generator.frequency"}, Value{0.0}}, {Id{"generator.output"}, Value{true}}}, progress).has_value());
   ASSERT_TRUE(receiver->write({{Id{"mode"}, Value{std::string{"iq"}}}}, progress).has_value());
