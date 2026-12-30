@@ -47,6 +47,28 @@ struct Swept {
   double noise_bandwidth = 0;
 };
 
+void append(measure::Trace &into, measure::Trace const &more) {
+  into.x.insert(into.x.end(), more.x.begin(), more.x.end());
+  into.level.insert(into.level.end(), more.level.begin(), more.level.end());
+}
+
+/** The parts of a window so far: their points, the worst finding and each limit's smallest margin. */
+struct Joined {
+  measure::Trace trace;
+  std::optional<measure::Finding> worst;
+  std::vector<std::optional<double>> margins;
+
+  [[nodiscard]] Joined with(measure::Trace const &own, measure::Judged const &judged) const {
+    Joined out = *this;
+    append(out.trace, own);
+    if(auto const found = measure::worst_of(judged); found && (!out.worst || found->margin <= out.worst->margin)) {
+      out.worst = found;
+    }
+    measure::take_smallest(out.margins, judged.margins);
+    return out;
+  }
+};
+
 } // namespace
 
 class DeviceManager::Impl::RunSequence {
@@ -438,9 +460,7 @@ private:
       return std::unexpected(done.error());
     }
     double noise_bandwidth = 0;
-    measure::Trace done_parts;
-    std::optional<measure::Finding> done_worst;
-    std::vector<std::optional<double>> done_margins;
+    Joined done_parts;
     double const width = (window.to - window.from) / static_cast<double>(*parts);
     for(std::size_t part = 0; part < *parts; ++part) {
       bool const last = part + 1 == *parts;
@@ -456,8 +476,7 @@ private:
       }
       measure::Hold hold;
       measure::Trace own;
-      std::optional<measure::Finding> worst;
-      std::vector<std::optional<double>> margins;
+      Joined joined;
       for(std::size_t turn = 0; turn < conditions.sweeps; ++turn) {
         auto const swept = sweep(index);
         if(!swept) {
@@ -469,34 +488,21 @@ private:
         own.x = kept.x;
         hold.add(kept.level, conditions.trace_mode);
         own.level = hold.levels();
-        measure::Trace joined = done_parts;
-        joined.x.insert(joined.x.end(), own.x.begin(), own.x.end());
-        joined.level.insert(joined.level.end(), own.level.begin(), own.level.end());
         // The window is judged whole at its end; meanwhile part by part.
-        if(about(index).action == measure::StepAction::sweep) {
-          auto const judged = measure::judge_trace(own, rules_of(index, swept->rbw, noise_bandwidth));
-          worst = measure::worst_of(judged);
-          margins = done_margins;
-          measure::take_smallest(margins, judged.margins);
-          if(done_worst && (!worst || done_worst->margin < worst->margin)) {
-            worst = done_worst;
-          }
-        }
+        bool const judged = about(index).action == measure::StepAction::sweep;
+        joined = done_parts.with(own, judged ? measure::judge_trace(own, rules_of(index, swept->rbw, noise_bandwidth)) : measure::Judged{});
         update(
             [&] {
               RunWindow &held = data->result.steps[index].windows[place];
-              held.trace = std::move(joined);
-              held.worst = worst;
-              held.margins = margins;
+              held.trace = joined.trace;
+              held.worst = joined.worst;
+              held.margins = joined.margins;
               held.rbw = swept->rbw;
               count(index, turn, high - low, swept->rbw);
             },
             false);
       }
-      done_worst = worst;
-      done_margins = margins;
-      done_parts.x.insert(done_parts.x.end(), own.x.begin(), own.x.end());
-      done_parts.level.insert(done_parts.level.end(), own.level.begin(), own.level.end());
+      done_parts = std::move(joined);
     }
     return noise_bandwidth;
   }
@@ -610,8 +616,7 @@ private:
     measure::ProfileStep const &step = about(index);
     measure::Trace joined;
     for(RunWindow const &window : data->result.steps[index].windows) {
-      joined.x.insert(joined.x.end(), window.trace.x.begin(), window.trace.x.end());
-      joined.level.insert(joined.level.end(), window.trace.level.begin(), window.trace.level.end());
+      append(joined, window.trace);
     }
     auto const found = step.down_db ? measure::window_below_peak(joined, *step.down_db) : measure::occupied_window(joined, step.percent);
     if(!found) {
