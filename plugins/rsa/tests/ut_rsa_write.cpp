@@ -33,4 +33,24 @@ TEST_F(Rsa, ACenterNearZeroNarrowsTheSpan) {
   EXPECT_DOUBLE_EQ(real(values({"sweep.start"}), "sweep.start"), 0);
 }
 
+TEST_F(Rsa, ALevelBehindTheOutputInTheSameWriteIsSetBeforeTheOutputComesOn) {
+  open();
+  fake().clear_calls();
+  auto const first = written({{Id{"generator.output"}, Value{true}}, {Id{"generator.level"}, Value{-30.0}}});
+  EXPECT_EQ(result_for(first, "generator.output").outcome, Outcome::applied) << result_for(first, "generator.output").message;
+  EXPECT_EQ(mutating(fake().calls()), (std::vector<std::string>{"TRKGEN_SetEnable(1)", "TRKGEN_SetOutputLevel(-30)"}));
+
+  written({{Id{"generator.output"}, Value{false}}, {Id{"generator.level"}, Value{-3.0}}});
+  fake().clear_calls();
+  written({{Id{"generator.output"}, Value{true}}, {Id{"generator.level"}, Value{-30.0}}});
+  EXPECT_EQ(mutating(fake().calls()), (std::vector<std::string>{"TRKGEN_SetEnable(1)", "TRKGEN_SetOutputLevel(-30)"}));
+}
+
+TEST_F(Rsa, TheUnitIsWrittenBeforeALevel) {
+  open();
+  auto const report = written({{Id{"ref_level"}, Value{20.0}}, {Id{"unit.power"}, Value{std::string{"dBmV"}}}});
+  EXPECT_EQ(result_for(report, "ref_level").outcome, Outcome::applied) << result_for(report, "ref_level").message;
+  EXPECT_NEAR(real(values({"ref_level"}), "ref_level"), 20.0, 1e-9);
+}
+
 } // namespace

@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <numeric>
 #include <optional>
 #include <span>
 #include <string>
@@ -157,6 +158,19 @@ void add_local_call(WriteState &state, std::size_t index, std::function<void()> 
                                   .entries = {index}});
 }
 
+// What the others are read with goes first, and the output comes on behind its level.
+int write_rank(std::pair<Id, Value> const &entry) {
+  auto const &[id, value] = entry;
+  bool const *const on = std::get_if<bool>(&value);
+  if(id == "unit.power" || (id == "generator.output" && on != nullptr && !*on)) {
+    return 0;
+  }
+  if(id == "generator.level") {
+    return 2;
+  }
+  return id == "generator.output" ? 3 : 1;
+}
+
 } // namespace
 
 void add_to_shared_call(WriteState &state, std::optional<std::size_t> &call, CallKind kind, std::size_t entry, Send send) {
@@ -197,10 +211,11 @@ void RsaDevice::add_setter_call(WriteState &state, std::string_view id, double n
 }
 
 void RsaDevice::validate_entries(Values const &changes, WriteState &state) {
-  for(auto const [position, entry] : enumerate(changes)) {
-    auto const index = static_cast<std::size_t>(position);
-    Id const &id = entry.first;
-    Value const &value = entry.second;
+  std::vector<std::size_t> order(changes.size());
+  std::iota(order.begin(), order.end(), std::size_t{0});
+  std::ranges::stable_sort(order, {}, [&](std::size_t index) { return write_rank(changes[index]); });
+  for(std::size_t const index : order) {
+    auto const &[id, value] = changes[index];
     if(id == "mode") {
       continue; // settled before the validation (apply_mode)
     }
