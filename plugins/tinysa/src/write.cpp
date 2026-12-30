@@ -218,7 +218,7 @@ Result<WriteResult> TinySaDevice::write_measurement(std::string const &wanted, W
     rbw_auto.reset();
     attenuation_auto.reset();
     state.read_back |= read_rbw | read_attenuation | read_sweep_time | read_trace;
-  } else if(auto const window = send_window(WindowPlan{.indices = {}, .clamped = {}, .start_hz = start_hz, .stop_hz = stop_hz}, state.progress);
+  } else if(auto const window = send_window({.start_hz = start_hz, .stop_hz = stop_hz}, state.progress);
             !window.has_value()) { // `measure off` leaves the measurement's window
     return std::unexpected(window.error());
   }
@@ -410,38 +410,6 @@ void TinySaDevice::collect_changes(Values const &before, WriteReport &report) {
   }
 }
 
-// Sent as one window, or all rejected.
-Result<void> TinySaDevice::apply_window(Values const &changes, WindowPlan const &window, WriteState &state) {
-  if(find_parameter(current_schema.parameters, "sweep.start") == nullptr) { // the mode has no window
-    for(std::size_t const index : window.indices) {
-      auto const &[id, value] = changes[index];
-      state.results[index] = rejected(id, check_change(current_schema.parameters, id, value).value_or("not applied"));
-    }
-    return {};
-  }
-  // place_window_entry keeps the window inside the model range, so only these can still reject it.
-  if(!window.valid_types || window.rejected || window.nonfinite) {
-    reject_window_entries(changes, window, state.results);
-    return {};
-  }
-  if(auto const sent = send_window(window, state.progress); !sent.has_value()) {
-    return sent;
-  }
-  sweep_start_hz.reset(); // the window commands move the device's one sweep window
-  sweep_stop_hz.reset();
-  if(measuring()) { // the measurement follows the window's middle
-    if(auto const again = ask(measure_command(), state.progress); !again.has_value()) {
-      return std::unexpected(again.error());
-    }
-  }
-  // The device recomputes the auto RBW and the sweep time from the span.
-  state.read_back |= read_rbw | read_sweep_time;
-  for(std::size_t const index : window.indices) {
-    report_window_entry(changes[index].first, index, window, state);
-  }
-  return {};
-}
-
 Result<WriteReport> TinySaDevice::write(Values const &changes, Progress &progress) {
   auto report = write_values(changes, progress);
   note_changes(true); // the entries before a failed one hold
@@ -483,24 +451,21 @@ Result<WriteReport> TinySaDevice::write_values(Values const &changes, Progress &
 
   // Ahead of the other entries: a window change makes the device raise a sweeptime below the new span's minimum. A mode entry
   // written before them goes first, since the window belongs to the mode.
-  WindowPlan window = plan_window(changes);
-  std::size_t const first_window = window.indices.empty() ? 0 : window.indices.front();
+  auto const windowed = std::ranges::find_if(changes, [](auto const &change) { return is_window_id(change.first); });
+  auto const first_window = windowed == changes.end() ? std::size_t{0} : static_cast<std::size_t>(windowed - changes.begin());
   auto const goes_first = [&](std::size_t index) { return index < first_window && changes[index].first == "mode"; };
   for(auto const index : iota(std::size_t{0}, first_window)) {
     if(goes_first(index)) {
       if(auto const done = apply(index); !done.has_value()) {
         return std::unexpected(done.error());
       }
-      window = plan_window(changes); // a mode may bring a window of its own
     }
   }
-  if(!window.indices.empty()) {
-    if(auto const done = apply_window(changes, window, state); !done.has_value()) {
-      return std::unexpected(done.error());
-    }
+  if(auto const done = apply_window(changes, state); !done.has_value()) {
+    return std::unexpected(done.error());
   }
   for(auto const index : iota(std::size_t{0}, changes.size())) {
-    if(goes_first(index) || std::ranges::find(window.indices, index) != window.indices.end()) {
+    if(goes_first(index) || is_window_id(changes[index].first)) {
       continue;
     }
     if(auto const done = apply(index); !done.has_value()) {

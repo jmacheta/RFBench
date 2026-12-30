@@ -2618,6 +2618,18 @@ TEST(TinySa, ATinySaWritesSendTheirCommandsInOrder) {
   }
 }
 
+TEST(TinySa, ATinySaRefusesAWindowEntryThatFailsTheCheckAlone) {
+  ScriptedSession session;
+  ASSERT_NE(session.device, nullptr);
+  session.stream->answers["sweep stop 100000000"] = "sweep stop 100000000\r\n";
+  session.stream->answers["sweep start 88000000"] = "sweep start 88000000\r\n";
+  auto const report = session.device->write({{Id{"sweep.start"}, Value{std::string{"low"}}}, {Id{"sweep.stop"}, Value{100e6}}}, session.progress);
+  ASSERT_TRUE(report.has_value()) << report.error().message;
+  EXPECT_EQ(report->results.at(0).outcome, Outcome::rejected);
+  EXPECT_EQ(report->results.at(1).outcome, Outcome::applied);
+  EXPECT_DOUBLE_EQ(std::get<double>(report->results.at(1).value), 100e6);
+}
+
 TEST(TinySa, ALostConnectionIsReportedWhereverItHappens) {
   rfbench::test_support::lose_the_connection_everywhere(
       recording("ATinySaScansOnceWhenArmed"),

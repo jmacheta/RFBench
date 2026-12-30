@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "rfbench/device/device.hpp"
+#include "rfbench/device/helpers.hpp"
 #include "rfbench/plugins/tinysa/tinysa_device.hpp"
 #include "rfbench/transport/contract.hpp"
 #include "rfbench/transport/stream.hpp"
@@ -195,19 +196,6 @@ struct TimedScan {
   double seconds = 0;
 };
 
-struct WindowPlan {
-  std::vector<std::size_t> indices;
-  std::vector<std::size_t> clamped; // the entries whose written or derived value left the model range
-  double start_hz = 0;
-  double stop_hz = 0;
-  bool coerced = false;    // an entry collapsed the window onto the written edge
-  bool valid_types = true; // every entry holds a number
-  bool nonfinite = false;  // a non-finite edge must not reach format_hz
-  bool rejected = false;   // a negative span leaves no edge to keep
-};
-
-void reject_window_entries(device::Values const &changes, WindowPlan const &window, std::vector<device::WriteResult> &results);
-
 // The read-backs a write owes, in the order they are asked.
 constexpr unsigned read_rbw = 1U << 0U;
 constexpr unsigned read_attenuation = 1U << 1U;
@@ -354,16 +342,12 @@ private:
   [[nodiscard]] bool in_generator_mode() const { return mode.has_value() && *mode == "generator"; }
 
   device::Result<void> confirm_window(device::Progress &progress);
-  device::Result<void> send_window(WindowPlan const &window, device::Progress &progress);
+  device::Result<void> send_window(device::WindowPlan const &window, device::Progress &progress);
   // The device's answer is the value.
   device::Result<void> read_back_entries(WriteState &state, device::Progress &progress);
 
-  // Applied in request order on the window the device holds now.
-  [[nodiscard]] WindowPlan plan_window(device::Values const &changes) const;
-  void place_window_entry(device::Id const &id, double wanted, std::size_t index, WindowPlan &plan) const;
-  // Sent as one window, or all rejected.
-  device::Result<void> apply_window(device::Values const &changes, WindowPlan const &window, WriteState &state);
-  void report_window_entry(device::Id const &id, std::size_t index, WindowPlan const &window, WriteState &state);
+  // The write's window entries, sent as one window.
+  device::Result<void> apply_window(device::Values const &changes, WriteState &state);
   void report_read_back_values(WriteState &state);
   void collect_changes(device::Values const &before, device::WriteReport &report);
 
