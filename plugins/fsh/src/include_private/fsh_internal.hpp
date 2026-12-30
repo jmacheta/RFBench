@@ -330,7 +330,7 @@ public:
       : options{options}, raw_stream{stream.get()},
         scpi{std::move(stream),
              transport::ScpiDialect{
-                 .terminator = "\n", .error_query = "SYST:ERR?", .errors = transport::ScpiErrors::queue, .timeout = options.reply_limit},
+                 .errors = transport::ScpiErrors::queue, .timeout = options.reply_limit},
              // A pause or idle waits for the reply in flight: an aborted query's late reply would become the next one's.
              [this] {
                if(current == nullptr) {

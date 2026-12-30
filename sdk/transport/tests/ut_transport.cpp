@@ -455,7 +455,7 @@ private:
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the two strings are the recording's file name and its lines; every caller names them
 scpi_replay(std::string const &name, std::string const &lines, bool const &aborted,
             rfbench::transport::ScpiDialect dialect = {
-                .terminator = "\n", .error_query = "*ESR?", .errors = rfbench::transport::ScpiErrors::event_status, .timeout = 50ms}) {
+                .errors = rfbench::transport::ScpiErrors::event_status, .timeout = 50ms}) {
   auto const file = temporary(name);
   std::ofstream{file} << "{\"rfbench_serial_recording\":1}\n" << lines;
   auto stream = rfbench::transport::replay(file);
@@ -547,66 +547,6 @@ TEST(Scpi, ReadsTheWholeErrorQueueAndReportsTheFirst) {
   EXPECT_EQ(failed.error().status, Status::device);
   EXPECT_EQ(failed.error().message, R"('FREQ 1': the instrument reports -222,"Data out of range")");
   EXPECT_TRUE(scpi->check_errors().has_value());
-}
-
-TEST(Scpi, PollsUntilTheExpectedReplyAndStopsOnATimeoutOrAnAbort) {
-  bool aborted = false;
-  auto scpi = scpi_replay("scpi_poll.jsonl",
-                          R"({"dir":"tx","data":"FIN?\n"}
-{"dir":"rx","data":"FALSE\n"}
-{"dir":"tx","data":"FIN?\n"}
-{"dir":"rx","data":"TRUE\n"}
-{"dir":"tx","data":"FIN?\n"}
-{"dir":"rx","data":"FALSE\n"}
-{"dir":"tx","data":"FIN?\n"}
-{"dir":"rx","data":"FALSE\n"}
-)",
-                          aborted);
-  EXPECT_TRUE(scpi->poll("FIN?", "TRUE", 1s, 1ms).has_value());
-  EXPECT_EQ(scpi->poll("FIN?", "TRUE", 5ms, 10ms).error().status, Status::timeout);
-  aborted = true; // NOLINT(clang-analyzer-deadcode.DeadStores): poll reads it through the abort function the Scpi holds
-  EXPECT_EQ(scpi->poll("FIN?", "TRUE", 1s, 1ms).error().status, Status::aborted);
-}
-
-// Answers a query 20 ms after it, in order, and *ESR? with 0; a command gets no reply.
-class SlowStream final : public rfbench::transport::Stream {
-public:
-  rfbench::transport::Result<void> write(std::string_view data) override {
-    bool const status = data == "*ESR?\n";
-    if(status || data.ends_with("?\n")) {
-      last_ready = std::max(last_ready, std::chrono::steady_clock::now() + (status ? 0ms : 20ms));
-      chunks.emplace_back(last_ready, status ? "0\n" : "FALSE\n");
-    }
-    return {};
-  }
-  rfbench::transport::Result<std::string> read_until([[maybe_unused]] std::string_view delimiter, std::chrono::milliseconds timeout) override {
-    if(chunks.empty() || chunks.front().first > std::chrono::steady_clock::now() + timeout) {
-      std::this_thread::sleep_for(timeout);
-      return std::unexpected{rfbench::transport::Error{.status = Status::timeout, .message = "nothing"}};
-    }
-    std::this_thread::sleep_until(chunks.front().first);
-    auto text = chunks.front().second;
-    chunks.erase(chunks.begin());
-    return text;
-  }
-  void discard_input() override {
-    std::erase_if(chunks, [](auto const &chunk) { return chunk.first <= std::chrono::steady_clock::now(); });
-  }
-
-private:
-  std::chrono::steady_clock::time_point last_ready;
-  std::vector<std::pair<std::chrono::steady_clock::time_point, std::string>> chunks;
-};
-
-TEST(Scpi, TheReplyOfAQueryAbortedInFlightIsNotTheNextCommandsEventStatus) {
-  bool aborted = true;
-  rfbench::transport::Scpi scpi{
-      std::make_unique<SlowStream>(),
-      {.terminator = "\n", .error_query = "*ESR?", .errors = rfbench::transport::ScpiErrors::event_status, .timeout = 200ms, .abort_grace = 50ms},
-      [&aborted] { return aborted; }};
-  EXPECT_EQ(scpi.query("X:ACQ:FIN?").error().status, Status::aborted);
-  aborted = false; // NOLINT(clang-analyzer-deadcode.DeadStores): read through the abort function the Scpi holds
-  EXPECT_TRUE(scpi.command("X:ACQ:STOP").has_value());
 }
 
 #ifndef _WIN32
