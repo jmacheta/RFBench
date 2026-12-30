@@ -15,8 +15,7 @@
 namespace rfbench::measure {
 namespace {
 
-constexpr std::string_view zero_span_caveat = "the envelope is the level filtered by the RBW and read by the channel's detector;"
-                                              " rise and fall faster than about 1/RBW are not resolved";
+constexpr std::string_view zero_span_caveat = "rise and fall are limited by the RBW";
 
 // Peaks of noise: so few points long, and no higher over the rest.
 constexpr double noise_run_points = 3;

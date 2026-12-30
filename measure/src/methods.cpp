@@ -189,7 +189,7 @@ std::vector<Row> phase_noise_rows(MeasurementSpec const &spec) {
   if(limited) {
     out.push_back(row("worst", "Worst margin", "dB"));
   }
-  for(auto &&one : {row("carrier", "Carrier", "level"), row("jitter_deg", "RMS jitter", "°"), row("jitter_s", "RMS jitter", "s"),
+  for(auto &&one : {row("carrier", "Carrier", "level"), row("jitter_deg", "RMS phase", "°"), row("jitter_s", "RMS jitter", "s"),
                     row("int_start", "Integrated from", "Hz"), row("int_stop", "Integrated to", "Hz")}) {
     out.push_back(one);
   }

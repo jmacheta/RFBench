@@ -4,7 +4,7 @@
   import { measureOfFrame, type MeasureHeader } from "./lib/measure";
   import { noiseDetector } from "./lib/markers";
   import { measureOf } from "./lib/measure.svelte";
-  import { fieldShown, measurementOf, measurementsFor, newSetting, rowTexts, takenText, unitOf, valueText, verdictOf, type Field, type FieldValue, type MeasurementMethod, type TableRow } from "./lib/measurement";
+  import { fieldShown, measurementOf, measurementsFor, newSetting, headlineLimit, rowTexts, takenParts, unitOf, valueText, verdictOf, type Field, type FieldValue, type MeasurementMethod, type TableRow } from "./lib/measurement";
   import { axisValues, frameStep } from "./lib/plot";
   import type { DecodedFrame } from "./lib/protocol";
   import { traceStreams } from "./lib/rendered";
@@ -48,6 +48,7 @@
   const values = $derived(settings.measurement?.fields ?? {});
   const result = $derived(chosen !== null && header?.measurement?.id === chosen.id ? measurementOf(header) : null);
   const rows = $derived(rowTexts(result, xUnit, step));
+  const judged = $derived(headlineLimit(result, xUnit, step));
   // A row that had a limit keeps its second line under the same settings, so nothing moves when one is gone for a frame.
   const limited = new Set<string>();
   let limitedFor = "";
@@ -133,7 +134,7 @@
     const value = values[field.id];
     const unit = unitOf(field, xUnit, levelUnit);
     if (typeof value !== "number") {
-      return { text: "", unit };
+      return { text: "", unit: taken(field)?.unit ?? (prefixed(field) ? "" : unit) };
     }
     if (!prefixed(field)) {
       return { text: numberText(value), unit };
@@ -142,7 +143,8 @@
     return { text: parts.mantissa, unit: parts.unit };
   }
 
-  const placeholder = (field: Field): string => takenText(field, result?.rows ?? [], xUnit, levelUnit) || (field.optional === true && prefixed(field) ? "auto" : "");
+  const taken = (field: Field): { text: string; unit: string } | null => takenParts(field, result?.rows ?? [], xUnit, levelUnit);
+  const placeholder = (field: Field): string => taken(field)?.text ?? (field.optional === true && prefixed(field) ? "auto" : "");
 
   function commit(field: Field, input: HTMLInputElement): void {
     fieldError = "";
@@ -155,7 +157,7 @@
       return;
     }
     const unit = shown(field).unit;
-    const parsed = parseQuantity(input.value, siUnit(field) || unit, unit);
+    const parsed = parseQuantity(input.value, siUnit(field) || unit, unit || siUnit(field));
     if (!parsed.ok) {
       fieldError = parsed.reason;
       return;
@@ -257,7 +259,7 @@
     {#if result === null}
       {@render line(chosen.label, "", "waiting for a sweep", "", "", "", false, "")}
     {:else}
-      {@render line(result.label, "", valueText(result, xUnit, step), "", "", verdictOf(result.passed), result.passed !== undefined, "")}
+      {@render line(result.label, "", valueText(result, xUnit, step), judged?.limit ?? "", judged?.margin ?? "", verdictOf(result.passed), judged !== null || result.passed !== undefined, "")}
       {#each rows as row (row.id)}
         {@render line(row.label, row.x, row.value, row.limit, row.margin, row.verdict, limits.has(row.id), row.id)}
       {/each}

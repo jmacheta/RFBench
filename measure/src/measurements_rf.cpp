@@ -362,6 +362,23 @@ struct Search {
     return ranges.size();
   }
 
+  [[nodiscard]] bool excludes(double at_x) const { return exclude > 0 && std::abs(at_x - carrier_x) <= exclude; }
+
+  /** What the excluded range around the carrier leaves of a window. */
+  [[nodiscard]] std::vector<Window> searched(Window const &window) const {
+    if(!(exclude > 0) || window.high <= carrier_x - exclude || window.low >= carrier_x + exclude) {
+      return {window};
+    }
+    std::vector<Window> out;
+    if(window.low < carrier_x - exclude) {
+      out.push_back({.low = window.low, .high = carrier_x - exclude});
+    }
+    if(window.high > carrier_x + exclude) {
+      out.push_back({.low = carrier_x + exclude, .high = window.high});
+    }
+    return out;
+  }
+
   /** Why the range has no whole verdict, "" when it has. */
   [[nodiscard]] std::string unseen(Limit const &range) const {
     if(!anchored(range) || (range.unit == "dBc" && !carrier.has_value())) {
@@ -405,8 +422,7 @@ void search_range(std::vector<Spur> &spurs, Search const &search, std::size_t in
     double const at_x = prepared.x[(peak.first + peak.last) / 2];
     bool const held = take(before, taken, at_x, near);
     double const limit = limit_of(range, distance_of(range, at_x, search.carrier_x, search.width), search.reference());
-    if(search.range_at(at_x) != index || !(peak.level > limit - search.margin - (held ? hold_db : 0)) ||
-       (search.exclude > 0 && std::abs(at_x - search.carrier_x) <= search.exclude) ||
+    if(search.range_at(at_x) != index || !(peak.level > limit - search.margin - (held ? hold_db : 0)) || search.excludes(at_x) ||
        !stands_out(levels, peak, std::max(search.input.excursion - (held ? hold_db : 0), 0.0))) {
       continue;
     }
@@ -478,12 +494,15 @@ void report_range(MeasurementResult &out, Search const &search, std::size_t inde
   }
   Anchor const anchor{.centre = search.carrier_x, .width = search.width, .reference = search.reference()};
   Prepared const &prepared = search.input.prepared;
+  std::vector<Window> parts;
   for(Window const &window : windows_of(range, {.centre = search.carrier_x, .width = search.width})) {
+    parts.append_range(search.searched(window));
+  }
+  for(Window const &window : parts) {
     std::optional<double> worst;
     for(std::size_t point = 0; point < prepared.x.size(); ++point) {
       double const at_x = prepared.x[point];
-      if(at_x < window.low || at_x > window.high || std::isnan(prepared.level[point]) ||
-         (search.exclude > 0 && std::abs(at_x - search.carrier_x) <= search.exclude)) {
+      if(at_x < window.low || at_x > window.high || std::isnan(prepared.level[point]) || search.excludes(at_x)) {
         continue;
       }
       double const margin = limit_of(range, distance_of(range, at_x, anchor.centre, anchor.width), anchor.reference) - prepared.level[point];

@@ -12,7 +12,8 @@ import {
   headlineOf,
   curveRows,
   limitCurve,
-  takenText,
+  headlineLimit,
+  takenParts,
   measurementOf,
   newSetting,
   nextRow,
@@ -32,14 +33,15 @@ interface Row {
   value: string;
   headline: string; // label|value|unit|verdict
   rows: string[]; // label|x|value|limit|margin|verdict, trailing empty ones left out
+  limit?: string; // of the headline: limit|margin|verdict
   art?: [bands: number, lines: number, levels: number, limits: number, marks: string];
   x?: string; // the frame's x unit
 }
 
 const table: Record<string, Row> = {
-  channel_power: { value: "−20.0 dBm", headline: "Channel power|−20.0|dBm|PASS", rows: ["Density||−70.0 dBm/Hz", "Limit||−20.0 dBm|limit −10.0 dBm|10.00 dB|PASS"], art: [1, 0, 0, 0, ""] },
+  channel_power: { value: "−20.0 dBm", headline: "Channel power|−20.0|dBm|PASS", rows: ["Density||−70.0 dBm/Hz"], limit: "limit −10.0 dBm|10.0 dB|PASS", art: [1, 0, 0, 0, ""] },
   aclr: { value: "−3.0 dBc", headline: "ACLR|−3.0|dBc|", rows: ["Channel power||−20.0 dBm", "A1 lower||−73.8 dBm", "A1 lower rel||−53.8 dBc", "A1 upper||−23.0 dBm", "A1 upper rel||−3.0 dBc"], art: [3, 0, 0, 0, ""] },
-  obw: { value: "100 kHz", headline: "OBW|100|kHz|PASS", rows: ["Lower||100 MHz", "Upper||100.1 MHz", "Center||100.05 MHz", "Center offset||50 kHz", "Limit||100 kHz|limit 200 kHz|100 kHz|PASS"], art: [0, 2, 0, 0, ""] },
+  obw: { value: "100 kHz", headline: "OBW|100|kHz|PASS", rows: ["Lower||100 MHz", "Upper||100.1 MHz", "Center||100.05 MHz", "Center offset||50 kHz"], limit: "limit 200 kHz|100 kHz|PASS", art: [0, 2, 0, 0, ""] },
   cnr: { value: "60.00 dB", headline: "C/N|60.00|dB|", rows: ["Carrier||−20.0 dBm", "Noise power||−80.0 dBm", "Noise density||−130.0 dBm/Hz", "C/N0||110.00 dB"], art: [2, 0, 0, 0, ""] },
   harmonics: { value: "−10.0 dBm", headline: "Harmonics|−10.0|dBm|", rows: ["f0|100 MHz|−10.0 dBm", "H2|200 MHz|−30.0 dBc", "H3|300 MHz|−50.0 dBc", "H4|400 MHz|≤ −90.0 dBc", "THD||3.18 %", "THD||−29.96 dB"], art: [0, 0, 0, 0, "f0,H2,H3,H4"] },
   toi: { value: "6.0 dBm", headline: "TOI|6.0|dBm|", rows: ["Tone 1|100 MHz|−20.0 dBm", "Tone 2|100.1 MHz|−23.0 dBm", "IM3 lower|99.9 MHz|−75.0 dBm", "IM3 upper|100.2 MHz|−78.0 dBm", "TOI lower||7.5 dBm", "TOI upper||4.5 dBm"], art: [0, 0, 0, 0, "f1,f2,IM3,IM3"] },
@@ -47,16 +49,16 @@ const table: Record<string, Row> = {
   phase_noise: {
     value: "≤ −110.0 dBc/Hz",
     headline: "Phase noise|≤ −110.0|dBc/Hz|PASS",
-    rows: ["L(f)|10 kHz|≤ −110.0 dBc/Hz|limit −100.0 dBc/Hz|≥ 10.00 dB|PASS", "L(f)|100 kHz|−49.2 dBc/Hz", "Worst margin|10 kHz|10.00 dB||10.00 dB|PASS", "Carrier|100 MHz|−20.0 dBm", "RMS jitter||40.5°", "RMS jitter||1.126 ns", "Integrated from||3 kHz", "Integrated to||1 MHz"],
+    rows: ["L(f)|10 kHz|≤ −110.0 dBc/Hz|limit −100.0 dBc/Hz|≥ 10.0 dB|PASS", "L(f)|100 kHz|−49.2 dBc/Hz", "Worst margin|10 kHz|10.0 dB|||PASS", "Carrier|100 MHz|−20.0 dBm", "RMS phase||40.5°", "RMS jitter||1.126 ns", "Integrated from||3 kHz", "Integrated to||1 MHz"],
     art: [0, 5, 0, 0, ""],
   },
   noise_figure: { value: "43.98 dB", headline: "Noise figure|43.98|dB|", rows: ["Noise||−130.0 dBm/Hz"], art: [1, 0, 0, 0, ""] },
-  sem: { value: "−27.00 dB", headline: "Mask margin|−27.00|dB|FAIL", rows: ["Reference|100 MHz|−20.0 dBm", "Segment 1|100.1 MHz|−23.0 dBm|limit −50.0 dBm|−27.00 dB|FAIL", "Segment 2|99.1 MHz|−100.0 dBm|limit −90.0 dBm|10.00 dB|PASS"], art: [1, 0, 0, 4, ""] },
+  sem: { value: "−27.0 dB", headline: "Mask margin|−27.0|dB|FAIL", rows: ["Reference|100 MHz|−20.0 dBm", "Segment 1|100.1 MHz|−23.0 dBm|limit −50.0 dBm|−27.0 dB|FAIL", "Segment 2|99.1 MHz|−100.0 dBm|limit −90.0 dBm|10.0 dB|PASS"], art: [1, 0, 0, 4, ""] },
   spurious: {
-    value: "−17.00 dB",
-    headline: "Spur margin|−17.00|dB|FAIL",
-    rows: ["Carrier|100 MHz|−20.0 dBm", "Range 1|100.1 MHz|−23.0 dBm|limit −40.0 dBm|−17.00 dB|FAIL", "Found||1", "Spur 1 R1|100.1 MHz|−23.0 dBm|limit −40.0 dBm|−17.00 dB|FAIL", "Spur 2||—", "Spur 3||—", "Spur 4||—"],
-    art: [0, 0, 0, 1, "1"],
+    value: "−17.0 dB",
+    headline: "Spur margin|−17.0|dB|FAIL",
+    rows: ["Carrier|100 MHz|−20.0 dBm", "Range 1|100.1 MHz|−23.0 dBm|limit −40.0 dBm|−17.0 dB|FAIL", "Found||1", "Spur 1 R1|100.1 MHz|−23.0 dBm|limit −40.0 dBm|−17.0 dB|FAIL", "Spur 2||—", "Spur 3||—", "Spur 4||—"],
+    art: [0, 0, 0, 2, "1"],
   },
   filter: { value: "301.538462 MHz", headline: "Bandpass bandwidth|301.538462|MHz|", rows: ["Lower||299.230769 MHz", "Upper||600.769231 MHz", "Center||450 MHz", "Q||1.492", "Insertion loss||1.00 dB"], art: [0, 2, 0, 0, ""] },
   compression: { value: "−5.0 dBm", headline: "Compression|−5.0|dBm|", rows: ["Gain||10.00 dB", "Output||4.0 dBm"] },
@@ -89,6 +91,8 @@ describe.each(methods)("$id", ({ id }) => {
     expect(valueText(measurement, x)).toBe(row.value);
     expect(`${headline.label}|${headline.value}|${headline.unit}|${headline.verdict?.text ?? ""}`).toBe(row.headline);
     expect(joined(measurement, x)).toEqual(row.rows);
+    const limit = headlineLimit(measurement, x);
+    expect(limit === null ? undefined : [limit.limit, limit.margin, limit.verdict].join("|")).toBe(row.limit);
     expect([art.bands.length, art.lines.length, art.hlines!.length, art.segments!.length, art.marks.map((mark) => mark.label).join()]).toEqual(row.art ?? [0, 0, 0, 0, ""]);
     expect(said(measurement, x)).not.toMatch(nonsense);
   });
@@ -102,7 +106,7 @@ describe.each(methods)("$id", ({ id }) => {
       warnings: ["no signal above the noise"],
       rows: measurement.rows.map((entry) => ({ id: entry.id, label: entry.label, unit: entry.unit, reason: "no signal above the noise" })),
     };
-    expect(rowTexts(refused, x).map((entry) => entry.value)).toEqual(measurement.rows.map(() => "—"));
+    expect(rowTexts(refused, x).map((entry) => entry.value)).toEqual(measurement.rows.filter((entry) => entry.id !== "limit").map(() => "—"));
     expect(valueText(refused, x)).toBe("no signal above the noise");
     expect(headlineOf(refused)).toMatchObject({ value: "", unit: "", note: "no signal above the noise" });
     expect(said(refused, x)).not.toMatch(nonsense);
@@ -117,9 +121,15 @@ describe.each(methods)("$id", ({ id }) => {
 
 it("says bounds, a failing limit and a refused window", () => {
   expect(joined(read(results.bound), "Hz").slice(3, 5)).toEqual(["H4|400 MHz|≤ −90.0 dBc", "H5|500 MHz|≤ −90.0 dBc"]);
-  expect(joined(read(results.failing), "Hz").at(-1)).toBe("A1 upper rel||−3.0 dBc|limit −30.0 dBc|−27.00 dB|FAIL");
+  expect(joined(read(results.failing), "Hz").at(-1)).toBe("A1 upper rel||−3.0 dBc|limit −30.0 dBc|−27.0 dB|FAIL");
   expect(headlineOf(read(results.failing))!.verdict).toEqual({ text: "FAIL", fail: true });
   expect([valueText(read(results.refusal), "Hz"), ...joined(read(results.refusal), "Hz")]).toEqual(["no points in the window", "Density||—"]);
+});
+
+it("says why a judged row has no verdict", () => {
+  const measurement = read({ id: "sem", label: "Mask margin", unit: "dB", value: 12.34, warnings: [], art: {}, rows: [{ id: "segment1", label: "Segment 1", unit: "dBm", reason: "partly outside span", x: 1e6, value: -80, limit: -67.66, margin: 12.34 }] });
+  expect(joined(measurement, "Hz")).toEqual(["Segment 1|1 MHz|−80.0 dBm|partly outside span, limit −67.7 dBm|12.3 dB"]);
+  expect(valueText(measurement, "Hz")).toBe("12.3 dB");
 });
 
 it("keeps a row's own reason, and reads the server's null as absent", () => {
@@ -154,9 +164,9 @@ it("shows what the server took only in the field's own unit", () => {
   const rows = read(results.phase_noise).rows;
   const field = (id: string): Field => method("phase_noise").fields.find((candidate) => candidate.id === id)!;
   // The carrier row's value is a level; its x is the frequency.
-  expect(takenText(field("carrier"), rows, "Hz", "dBm")).toBe("100 MHz");
-  expect(takenText(field("int_start"), rows, "Hz", "dBm")).toBe("3 kHz");
-  expect(takenText(field("carrier"), [], "Hz", "dBm")).toBe("");
+  expect(takenParts(field("carrier"), rows, "Hz", "dBm")).toEqual({ text: "100", unit: "MHz" });
+  expect(takenParts(field("int_start"), rows, "Hz", "dBm")).toEqual({ text: "3", unit: "kHz" });
+  expect(takenParts(field("carrier"), [], "Hz", "dBm")).toBeNull();
 });
 
 const span = { start: 90e6, stop: 110e6 };

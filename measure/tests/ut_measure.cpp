@@ -1672,8 +1672,7 @@ Settings measured_settings(rfbench::measure::MeasurementSpec spec) {
 }
 
 // Every zero-span result carries it.
-constexpr char const *zero_span_caveat = "the envelope is the level filtered by the RBW and read by the channel's detector;"
-                                         " rise and fall faster than about 1/RBW are not resolved";
+constexpr char const *zero_span_caveat = "rise and fall are limited by the RBW";
 
 // One real channel on the time axis from 0 to stop in s, with the RBW in the provenance.
 std::shared_ptr<Frame const> zero_span(std::vector<float> values, double stop = 0, std::string unit = "dBm",
@@ -3942,8 +3941,8 @@ TEST(Measure, AKaiserWindowListsOneFaultPerReflectionForEveryBeta) {
 TEST(Measure, ALowpassStepReadsAReflectionAtThePortWhole) {
   for(auto const *const window : {"rect", "hamming", "hann", "kaiser"}) {
     for(double const delay : {0.0, 25e-12, 1e-9}) {
-      auto const result = run_time_domain({.mode = "lowpass_step", .window = window},
-                                          harmonic_frame(delay_line(3e7, 2.0, delay, 0.5, 200), 3e7, "s11"));
+      auto const result =
+          run_time_domain({.mode = "lowpass_step", .window = window}, harmonic_frame(delay_line(3e7, 2.0, delay, 0.5, 200), 3e7, "s11"));
       auto const &values = result.value().time_domain.value().values.at(0);
       EXPECT_NEAR(values.at(values.size() / 2), 0.5, 0.01) << window << " " << delay;
       EXPECT_NEAR(values.back(), 0.5, 0.02) << window << " " << delay;
@@ -3952,8 +3951,8 @@ TEST(Measure, ALowpassStepReadsAReflectionAtThePortWhole) {
 }
 
 TEST(Measure, AGateFromZeroKeepsAReflectionAtThePort) {
-  rfbench::measure::TimeDomainSpec const spec{
-      .mode = "bandpass", .gate = rfbench::measure::TimeGateSpec{.on = true, .start = 0, .stop = 5e-9, .shape = "normal"}};
+  rfbench::measure::TimeDomainSpec const spec{.mode = "bandpass",
+                                              .gate = rfbench::measure::TimeGateSpec{.on = true, .start = 0, .stop = 5e-9, .shape = "normal"}};
   auto const result = run_time_domain(spec, harmonic_frame(delay_line(3e7, 2.0, 0, 0.5, 200), 3e7, "s11"));
   auto const &gated = std::get<std::vector<std::complex<float>>>(result.value().frame->channels.front().data);
   EXPECT_NEAR(std::abs(gated.at(100)), 0.5, 0.01);
@@ -5113,8 +5112,8 @@ INSTANTIATE_TEST_SUITE_P(
     Transforms, TimeGate,
     ::testing::Values(std::tuple{"bandpass", "rect", "bandpass", 4.0, 12.0}, std::tuple{"bandpass", "normal", "bandpass", 4.0, 12.0},
                       std::tuple{"bandpass", "wide", "notch", 9.5, 15.5}, std::tuple{"bandpass", "normal", "bandpass", -6.5, 5.5},
-                      std::tuple{"bandpass", "normal", "bandpass", 0.0, 6.0},
-                      std::tuple{"lowpass_impulse", "wide", "bandpass", 4.5, 12.5}, std::tuple{"lowpass_impulse", "rect", "notch", -6.5, 5.5}));
+                      std::tuple{"bandpass", "normal", "bandpass", 0.0, 6.0}, std::tuple{"lowpass_impulse", "wide", "bandpass", 4.5, 12.5},
+                      std::tuple{"lowpass_impulse", "rect", "notch", -6.5, 5.5}));
 
 TEST(Measure, ALowpassStepOfTwoPointsSettlesAtTheExtrapolatedDcPoint) {
   auto const result = run_time_domain({.mode = "lowpass_step"}, harmonic_frame({{0.5F, 0.0F}, {0.3F, 0.0F}}, bin_step));
@@ -5688,6 +5687,11 @@ TEST(Measure, ASpuriousSearchListsThePeaksByMargin) {
   EXPECT_FALSE(row(result, "spur3").value.has_value());
   EXPECT_EQ(result.passed, false);
   EXPECT_NEAR(result.value.value_or(0), -10.0, 1e-5);
+  // The limit's line leaves out what is excluded around the carrier.
+  ASSERT_EQ(result.art.limits.size(), 3U);
+  EXPECT_EQ(result.art.limits[0].to, 18);
+  EXPECT_EQ(result.art.limits[1].from, 22);
+  EXPECT_EQ(result.art.limits[1].to, 60);
   spec.fields["peaks"] = 1;
   auto const first = measurement_of(input, spec);
   EXPECT_EQ(first.art.marks.size(), 1U);
