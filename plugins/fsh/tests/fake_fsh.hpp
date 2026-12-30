@@ -3,10 +3,12 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <ranges>
 #include <vector>
 #include <deque>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <initializer_list>
 #include <map>
@@ -117,6 +119,47 @@ inline std::string real32_block() {
     out += std::string{"\x00\x00\x80\x3F", 4};
   }
   return out + "\n";
+}
+
+// As the FSH holds a number: inside its limits, a bandwidth on its step.
+inline std::string as_held(std::string const &name, std::string const &value) {
+  static std::map<std::string, std::vector<double>> const steps{
+      {"BAND", {1, 3, 10, 30, 100, 300, 1e3, 3e3, 10e3, 30e3, 100e3, 200e3, 300e3, 1e6, 3e6, 5e6}},
+      {"BAND:VID", {1, 3, 10, 30, 100, 300, 1e3, 3e3, 10e3, 30e3, 100e3, 300e3, 1e6, 3e6}}};
+  static std::map<std::string, std::pair<double, double>> const limits{
+      {"DISP:TRAC:Y:RLEV:OFFS", {-200, 200}}, {"DISP:TRAC:Y", {1, 150}},   {"DISP:TRAC:Y:RPOS", {0, 10}}, {"INP:ATT", {0, 40}},
+      {"SWE:COUN", {1, 999}},                 {"SWE:TIME", {0, 1000}},     {"TRIG:LEV:VID", {0, 100}},    {"FREQ:CENT:STEP", {1, 20e9}},
+      {"FREQ:OFFS", {-100e9, 100e9}},         {"SOUR:TG:POW", {-40, 0}},
+      {"FREQ:CENT", {9e3, 20e9}},             {"FREQ:SPAN", {0, 20e9}},      {"FREQ:STAR", {0, 20e9}},      {"FREQ:STOP", {0, 20e9}},
+      {"INP:IMP", {50, 75}}};
+  if(auto const found = limits.find(name); found != limits.end()) {
+    return std::to_string(std::clamp(std::stod(value), found->second.first, found->second.second));
+  }
+  if(auto const found = steps.find(name); found != steps.end()) {
+    double const wanted = std::stod(value);
+    return std::to_string(std::ranges::min(found->second, {}, [wanted](double step) { return std::abs(step - wanted); }));
+  }
+  return value;
+}
+
+// A level in another unit at 50 ohm, as the FSH converts its reference level with the unit.
+inline double level_in(double level, std::string const &from, std::string const &to) {
+  auto const dbm = [&]() {
+    if(from == "DBUV" || from == "DBMV") {
+      return level - (from == "DBUV" ? 106.99 : 46.99);
+    }
+    if(from == "V") {
+      return (20 * std::log10(level)) + 13.01;
+    }
+    return from == "W" ? (10 * std::log10(level)) + 30 : level;
+  }();
+  if(to == "DBUV" || to == "DBMV") {
+    return dbm + (to == "DBUV" ? 106.99 : 46.99);
+  }
+  if(to == "V") {
+    return std::pow(10, (dbm - 13.01) / 20);
+  }
+  return to == "W" ? std::pow(10, (dbm - 30) / 10) : dbm;
 }
 
 // The parts of a compound line, without their leading colons.
@@ -231,8 +274,16 @@ public:
       name += name.starts_with("CORR:TRAN") ? ":STAT" : "";
     }
     std::ranges::replace(value, '\'', '"');
+    if(name == "UNIT:POW") {
+      auto &level = held["DISP:TRAC:Y:RLEV"];
+      level = std::format("{}", level_in(std::stod(level), held[name], value));
+    }
     if(auto const found = held.find(name); found != held.end()) {
-      found->second = value;
+      if(name == "DISP:TRAC:Y:RLEV") { // its limits are in dBm
+        double const dbm = std::clamp(level_in(std::stod(value), held["UNIT:POW"], "DBM"), -120.0, 30.0);
+        value = std::format("{}", level_in(dbm, "DBM", held["UNIT:POW"]));
+      }
+      found->second = as_held(name, value);
     }
     if(state->mode == "NAN" && (name == "FREQ:STAR" || name == "FREQ:STOP")) {
       double const start = name == "FREQ:STAR" ? std::stod(value) : std::stod(held["FREQ:CENT"]) - (std::stod(held["FREQ:SPAN"]) / 2);
