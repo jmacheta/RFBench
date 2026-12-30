@@ -117,7 +117,7 @@ void DeviceManager::Impl::label_calibration(DeviceEntry &entry, device::Values &
     value = label_of(*entry.calibration, level == nullptr ? std::nullopt : number_in(entry.cache.values, level->id));
   }
   auto const cached = std::ranges::find(entry.cache.values, parameter->id, &std::pair<device::Id, device::Value>::first);
-  bool const differs = cached == entry.cache.values.end() || device::to_json(cached->second) != device::to_json(value);
+  bool const differs = cached == entry.cache.values.end() || !device::same_value(cached->second, value);
   merge_values(entry.cache, {{parameter->id, value}}, 0);
   if(outgoing != values.end()) {
     outgoing->second = std::move(value);

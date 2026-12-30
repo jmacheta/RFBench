@@ -3,8 +3,6 @@
 #include <algorithm>
 #include <format>
 
-#include "rfbench/device/json.hpp"
-
 namespace rfbench::plugins::siglent {
 
 using namespace rfbench::device;
@@ -104,10 +102,9 @@ SiglentDevice::News SiglentDevice::take_news() {
       news.values.emplace_back(id, value);
     }
   }
-  std::string text = json_text(to_json(schema_now));
-  news.schema = text != told_schema;
+  news.schema = schema_now != told_schema;
   told = std::move(now);
-  told_schema = std::move(text);
+  told_schema = std::move(schema_now);
   if(shapes) {
     ++sequence;
   }

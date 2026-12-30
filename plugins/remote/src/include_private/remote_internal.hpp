@@ -113,7 +113,7 @@ using Notice = std::variant<std::monostate, LogNotice, BusyNotice, SweepNotice, 
 struct Mirror {
   std::string device; // at the remote server; empty until it answered device.open
   device::Schema schema;
-  std::string schema_text; // canonical JSON, to tell a change
+  device::Schema received_schema; // to tell a change
   std::uint64_t schema_version = 0;
   std::uint64_t schema_events = 0;
   std::map<device::Id, device::Value> values;

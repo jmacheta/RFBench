@@ -151,12 +151,12 @@ device::Result<Notice> Mirror::apply(json const &message) {
     if(!decoded.has_value()) {
       return std::unexpected(malformed("a schema that does not decode: " + decoded.error().message));
     }
-    std::string text = device::to_json(*decoded).dump(-1, ' ', false, json::error_handler_t::replace);
+    device::Schema received = *decoded;
     // The server here computes its own spectra of IQ.
     std::erase_if(decoded->streams, [](device::Stream const &stream) { return !stream.source.empty(); });
     ++schema_events;
-    if(text != schema_text) {
-      schema_text = std::move(text);
+    if(received != received_schema) {
+      received_schema = std::move(received);
       schema = std::move(*decoded);
       ++schema_version;
     }
