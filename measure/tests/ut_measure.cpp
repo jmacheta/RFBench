@@ -5632,3 +5632,20 @@ TEST(Measure, ASpuriousSearchListsThePeaksByMargin) {
   EXPECT_FALSE(partly.passed.has_value());
   EXPECT_EQ(partly.warnings, std::vector<std::string>{"range 1 is partly outside span"});
 }
+
+TEST(Measure, ASpuriousRangeWithAGapDoesNotPass) {
+  // Nothing at 0...9 Hz; a spur at 50 Hz, 20 dB over the limit.
+  std::vector<std::pair<std::size_t, float>> points{{50, -30.0F}};
+  for(std::size_t at = 0; at < 10; ++at) {
+    points.emplace_back(at, std::numeric_limits<float>::quiet_NaN());
+  }
+  auto const input = mask_trace(points);
+  // With a bandwidth above the RBW the spur behind the gap is still seen: -30 dBm in one 1 Hz cell and two cells of -80 dBm.
+  auto const wide = measurement_of(input, spec_of("spurious", R"({"ranges":[{"start":20,"stop":100,"level":-50,"bandwidth":3}]})"));
+  EXPECT_NEAR(row(wide, "range1").margin.value_or(0), -20.0, 1e-3);
+  EXPECT_EQ(wide.passed, false);
+  auto const holed = measurement_of(input, spec_of("spurious", R"({"ranges":[{"start":0,"stop":40,"level":-50}]})"));
+  EXPECT_FALSE(holed.passed.has_value());
+  EXPECT_EQ(row(holed, "range1").reason, "has points without a value");
+  EXPECT_EQ(holed.warnings, (std::vector<std::string>{"points without a value are skipped", "range 1 has points without a value"}));
+}
