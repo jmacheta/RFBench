@@ -15,7 +15,11 @@ export interface KeyContext {
 export const key_help = "←/→ move the marker · Shift+←/→ a tenth of the window · ↑/↓ next peak right/left · p peak · n new marker · Delete remove · c to centre";
 
 /** A move fixes the marker at its new x; the caller allows `c` only with a writable centre. */
-export function keyAction(key: string, shift: boolean, context: KeyContext): KeyAction {
+export function keyAction(press: Pick<KeyboardEvent, "key" | "shiftKey" | "ctrlKey" | "metaKey" | "altKey">, context: KeyContext): KeyAction {
+  if (press.ctrlKey || press.metaKey || press.altKey) {
+    return null;
+  }
+  const { key, shiftKey: shift } = press;
   const { markers, activeId, activeX, step, window: width, centre } = context;
   const move = (delta: number): KeyAction =>
     activeId === "" || activeX === null ? null : { type: "markers", markers: placeMarker(markers, activeId, activeX + delta) };

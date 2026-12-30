@@ -665,7 +665,7 @@
       window: unit.xs[unit.xs.length - 1] - unit.xs[0],
       centre: (unit.xs[0] + unit.xs[unit.xs.length - 1]) / 2,
     };
-    const action = keyAction(event.key, event.shiftKey, context);
+    const action = keyAction(event, context);
     if (action === null) {
       return;
     }
