@@ -10,6 +10,8 @@ vi.mock("./download", () => ({ downloadBlob: vi.fn() }));
 function fakeClient(open: string[] = []) {
   const handlers = new Map<string, Set<(params: unknown) => void>>();
   const requests: { method: string; params: unknown }[] = [];
+  let operations = 0;
+  const refused = new Set<string>(); // methods the server turns down
   const client = {
     on(name: string, handler: (params: unknown) => void) {
       const set = handlers.get(name) ?? new Set();
@@ -19,11 +21,15 @@ function fakeClient(open: string[] = []) {
     },
     request(method: string, params: unknown) {
       requests.push({ method, params });
-      return Promise.resolve({ devices: open.map((device) => ({ device })), results: [], operation: "o1" });
+      if (refused.has(method)) {
+        return Promise.reject(new Error("busy"));
+      }
+      const operation = ["device.watch", "devices.list", "run.profiles"].includes(method) ? "" : `o${++operations}`;
+      return Promise.resolve({ devices: open.map((device) => ({ device })), results: [], operation });
     },
   };
   const emit = (name: string, params: unknown) => handlers.get(name)?.forEach((handler) => handler(params));
-  return { client: client as unknown as ProtocolClient, requests, emit };
+  return { client: client as unknown as ProtocolClient, requests, emit, refused };
 }
 
 describe("SessionPool", () => {
@@ -314,5 +320,80 @@ describe("an action's result", () => {
     emit("device.log", { device: "d2", level: "info", message: "other" });
     expect(session.log).toHaveLength(20);
     expect(session.log.at(-1)?.message).toBe("line 24");
+  });
+});
+
+describe("an operation of the session", () => {
+  const started = () => {
+    const fake = fakeClient();
+    const session = new SessionPool(fake.client).acquire("d1");
+    return { ...fake, session };
+  };
+
+  it("names what a preset did not set and tells the listeners", async () => {
+    const { session, emit } = started();
+    let presets = 0;
+    session.onPreset(() => ++presets);
+    emit("device.schema", { device: "d1", schema: { parameters: [{ id: "rbw", label: "RBW" }], streams: [{ id: "s" }] } });
+    await session.preset();
+    expect(session.running.o1).toMatchObject({ label: "Preset", cancellable: false });
+    emit("operation.done", { operation: "o1", result: { refused: [{ id: "rbw" }, { id: "x" }] } });
+    expect(session.operationStatus).toEqual({ label: "Preset", text: "not set: RBW, x", error: false });
+    expect([session.freshStarts, presets]).toEqual([1, 1]);
+    await session.preset();
+    emit("operation.done", { operation: "o2", error: { code: "io", message: "gone" } });
+    expect(session.operationStatus).toEqual({ label: "Preset", text: "gone", error: true });
+    expect([session.freshStarts, presets, session.running]).toEqual([1, 1, {}]);
+  });
+
+  it("says what auto set found and sets up for it, and changes nothing without a signal", async () => {
+    const { session, emit } = started();
+    const found: unknown[] = [];
+    session.onAutoset((signal) => found.push(signal));
+    await session.autoset();
+    emit("operation.done", { operation: "o1", result: { found: false } });
+    expect(session.operationStatus).toEqual({ label: "Auto set", text: "no signal found, nothing changed", error: false });
+    expect(found).toEqual([]);
+    await session.autoset();
+    emit("operation.done", { operation: "o2", result: { found: true, frequency: 100e6, level: -20, unit: "dBm", stream: "s", channel: "c" } });
+    expect(session.operationStatus?.text).toBe("100 MHz, −20.0 dBm");
+    expect([found.length, session.freshStarts]).toEqual([1, 1]);
+  });
+
+  it("keeps a level calibration, a response and a manual step with their points and outcomes", async () => {
+    const { session, emit } = started();
+    await session.startLevel({ name: "L" });
+    await session.startResponse({ sweep: "frequency" });
+    await session.measureStep("open", "Open");
+    expect(Object.values(session.running).map((held) => held.label)).toEqual(["Level calibration", "Response", "Open"]);
+    emit("operation.progress", { operation: "o1", fraction: 0.5, point: { x: 1 } });
+    emit("operation.progress", { operation: "o2", fraction: 0.5, point: { x: 2 } });
+    expect([session.levelRun?.points, session.responseRun?.points]).toEqual([[{ x: 1 }], [{ x: 2 }]]);
+    emit("operation.done", { operation: "o1", result: {} });
+    expect([session.levelRun?.done?.operation, session.responseRun?.done]).toEqual(["o1", null]);
+    expect(session.operationStatus).toEqual({ label: "Level calibration", text: "done", error: false });
+    emit("operation.done", { operation: "o2", error: { code: "cancelled", message: "" } });
+    expect(session.responseRun?.ended).not.toBe("");
+    expect(session.operationStatus).toEqual({ label: "Response", text: "cancelled", error: true });
+    emit("operation.done", { operation: "o3", result: {} });
+    expect(session.manualStep?.done?.operation).toBe("o3");
+    expect(session.operationStatus).toEqual({ label: "Open", text: "done", error: false });
+  });
+
+  it("drops what a refused start had set up", async () => {
+    const { session, refused } = started();
+    for (const method of ["calibration.level.run", "response.run", "calibration.manual.measure", "calibration.run", "device.preset", "device.autoset"]) {
+      refused.add(method);
+    }
+    await expect(session.startLevel({ name: "L" })).rejects.toThrow("busy");
+    await expect(session.startResponse({ sweep: "level" })).rejects.toThrow("busy");
+    await expect(session.measureStep("open", "Open")).rejects.toThrow("busy");
+    await expect(session.startCalibration("e1", {})).rejects.toThrow("busy");
+    expect([session.levelRun, session.responseRun, session.manualStep, session.calibration]).toEqual([null, null, null, null]);
+    await session.preset();
+    expect(session.commandError).toBe("busy");
+    session.commandError = null;
+    await session.autoset();
+    expect([session.commandError, session.running]).toEqual(["busy", {}]);
   });
 });
