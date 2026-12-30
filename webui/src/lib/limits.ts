@@ -39,6 +39,11 @@ export function addLimitPoint(points: LimitPoint[], from: number, to: number): L
 
 export const nextLimitId = (lines: LimitSetting[]): string => nextId("L", lines);
 
+/** Of a new line: dB for S-parameters; the display's own unit before the first frame. */
+export function lineUnit(channel: Pick<DecodedChannel, "unit" | "complex"> | undefined, sParameters: boolean, displayUnit: string | undefined): string {
+  return (channel?.complex ?? sParameters) ? "dB" : channel?.unit || displayUnit || "dBm";
+}
+
 /** `from`…`to` in the frame's x unit. */
 export function newLimit(lines: LimitSetting[], from: number, to: number, unit: string, level = 0): LimitSetting {
   return { id: nextLimitId(lines), kind: "upper", points: [{ x: from, y: level }, { x: to, y: level }], interp: "lin", unit };

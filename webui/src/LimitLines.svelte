@@ -2,7 +2,7 @@
   import type { DecodedFrame } from "./lib/protocol";
   import type { DeviceSession } from "./lib/session.svelte";
   import { measureOf } from "./lib/measure.svelte";
-  import { addLimitPoint, limitLevel, limitSummary, referLimit, windowEdges, type LimitChange } from "./lib/limits";
+  import { addLimitPoint, limitLevel, limitSummary, lineUnit, referLimit, windowEdges, type LimitChange } from "./lib/limits";
   import { measureOfFrame, s_formats, type LimitSetting, type SFormat } from "./lib/measure";
   import { traceStreams } from "./lib/rendered";
   import { baseNumber, nameOf, traceName } from "./lib/traces";
@@ -23,12 +23,11 @@
   let openLimits = $state(false);
   let openSects = $state<Record<string, boolean>>({});
 
-  /** `dB` on a complex channel. */
   function addLine(): void {
     const [from, to] = edges();
     const channel = frame?.channels[0];
-    const unit = channel === undefined ? "dBm" : channel.complex === true ? "dB" : channel.unit === "" ? "dBm" : channel.unit;
     const reference = session.shown?.schema.parameters?.find((parameter) => parameter.tag === "spectrum.ref_level");
+    const unit = lineUnit(channel, applies.s_format.includes(kind), reference?.unit);
     const top = reference === undefined || reference.unit !== unit ? undefined : session.shown?.values[reference.id];
     const level = channel === undefined || channel.complex ? 0 : limitLevel(channel.values, unit, typeof top === "number" ? top : undefined);
     measure.addLimitLine(stream, from, to, unit, level);

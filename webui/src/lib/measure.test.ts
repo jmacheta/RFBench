@@ -2,7 +2,7 @@ import type { CornerForm } from "./vna";
 import { describe, expect, it, vi } from "vitest";
 import { referenceLevelOf, activeMarker, addMarker, deleteMarker, detectorParameter, markerKindLabel, markerSummary, noiseDetector, nextMarkerId, placeMarker, setReference, setTrack } from "./markers";
 import { calibrationText, cornerRows, measureSegments, frameX, plotLevel, plotX, provenanceLine, readoutChannelIndex } from "./readout";
-import { failingOf, limitLevel, addLimitPoint, limitSummary, limitTooltip, newLimit, nextLimitId, nextRippleId, rippleSummary, rippleTooltip, sampleLimitLine, limitPieces, worstLimits, referLimit, windowEdges } from "./limits";
+import { failingOf, limitLevel, lineUnit, addLimitPoint, limitSummary, limitTooltip, newLimit, nextLimitId, nextRippleId, rippleSummary, rippleTooltip, sampleLimitLine, limitPieces, worstLimits, referLimit, windowEdges } from "./limits";
 import { distanceOfSeconds, measureOfFrame, newTransducer, sameAxis, moveFixtureUp, secondsOfDistance, speed_of_light, timeDomainNotice, windowCentre, type FixtureSetting, type LimitSetting, type MeasureHeader, type PointFormats, type RippleBandSetting, type RippleTableSetting, type TimeDomainReadout, type TraceEntry, type TraceSetting } from "./measure";
 import methods from "./fixtures/methods.json";
 import { measureOf } from "./measure.svelte";
@@ -1193,5 +1193,15 @@ describe("referenceLevelOf", () => {
     expect(referenceLevelOf({ y: -10, unit: "dBm" }, { level_offset: 20 }, -40)).toBe(10);
     expect(referenceLevelOf({ y: -10, unit: "dB" }, null, null)).toBeNull();
     expect(referenceLevelOf({ unit: "dBm" }, null, null)).toBeNull();
+  });
+});
+
+describe("the unit of a new limit line", () => {
+  it("is known before the first frame", () => {
+    expect(lineUnit(undefined, true, undefined)).toBe("dB");
+    expect(lineUnit(undefined, false, "dBµV")).toBe("dBµV");
+    expect(lineUnit(undefined, false, undefined)).toBe("dBm");
+    expect(lineUnit({ unit: "", complex: true }, false, "dBm")).toBe("dB");
+    expect(lineUnit({ unit: "dBmV", complex: false }, true, "dBm")).toBe("dBmV");
   });
 });
