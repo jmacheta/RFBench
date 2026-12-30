@@ -313,6 +313,7 @@ TEST(FileDriver, ListsTheRecordingsAsDevices) {
   EXPECT_TRUE(found[0].in_use);
   EXPECT_EQ(found[1].address, "file:b one");
   EXPECT_FALSE(found[1].in_use);
+  EXPECT_EQ(found[0].role, "recording");
 }
 
 TEST(FileDriver, TheModuleLoads) {

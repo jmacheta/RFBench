@@ -67,6 +67,10 @@ export function isModule(found: { role?: string }): boolean {
   return found.role === "calibration_module";
 }
 
+export function isRecording(found: { role?: string }): boolean {
+  return found.role === "recording";
+}
+
 export interface ManualStep {
   step: string;
   standard: "open" | "short" | "load" | "through" | "line";

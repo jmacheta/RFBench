@@ -6,6 +6,7 @@
 </script>
 
 <script lang="ts">
+  import { isRecording } from "./lib/calibration";
   import { onMount } from "svelte";
   import { discoverDevices, listDevices, type ListedDevice } from "./lib/devices";
   import { scheduleDiscovery } from "./lib/discovery";
@@ -50,7 +51,7 @@
   const discoverOnce = async (): Promise<void> => {
     const found = await discoverDevices(client);
     await listOpen();
-    discovered = found.filter((found) => !found.address.startsWith("file:")); // recordings have their own table
+    discovered = found.filter((found) => !isRecording(found)); // recordings have their own table
     discoveryError = null;
   };
 
@@ -165,7 +166,7 @@
         }
       }}
     >
-      <input type="text" bind:value={address} placeholder="Address, e.g. fsh:192.168.1.20" aria-label="Address" aria-invalid={addressError !== null} aria-describedby={addressError === null ? undefined : "address-error"} oninput={() => (addressError = null)} />
+      <input type="text" bind:value={address} placeholder="Address" aria-label="Address" aria-invalid={addressError !== null} aria-describedby={addressError === null ? undefined : "address-error"} oninput={() => (addressError = null)} />
       <button type="submit" disabled={opening !== null || address.trim() === ""}>Open address</button>
     </form>
   </div>

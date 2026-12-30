@@ -62,7 +62,7 @@ after closing and reopening.
 | Method | Params | Result |
 | --- | --- | --- |
 | `hello` | `{"protocol": 2}` | `{"server", "protocol", "run"}`; `run` changes on every server start |
-| `devices.discover` | `{"local": bool}` optional | `{"devices": [{"address", "label", "serial", "in_use", "open", "role"?}]}`; `local`: without other servers' devices |
+| `devices.discover` | `{"local": bool}` optional | `{"devices": [{"address", "label", "serial", "in_use", "open", "role"?}]}`; `local`: without other servers' devices; `role`: `calibration_module` or `recording` |
 | `devices.list` | | `{"devices": [{"device", "address", "label", "serial", "role"?}]}`: the open ones |
 | `device.open` | `{"address"}` | `{"device"}` |
 | `device.close` | `{"device", "force"?}` | `{"closed": true}`, or `{"closed": false, "users": n}` when others use it |
