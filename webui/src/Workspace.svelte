@@ -248,8 +248,7 @@
 
   onMount(() => {
     void listDevices();
-    return client.on("device.closed", (params) => {
-      const { device, reason } = params as { device: string; reason?: { message: string } | null };
+    return client.on("device.closed", ({ device, reason }) => {
       const lost = devices.find((entry) => entry.id === device);
       if (lost !== undefined) {
         closedReasons[lost.address] = reason?.message ?? "";

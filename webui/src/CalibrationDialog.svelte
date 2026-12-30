@@ -116,7 +116,7 @@
     allowUnstable = false;
   }
 
-  onMount(() => session.client.on("device.closed", (params) => (others = others.filter((other) => other.deviceId !== (params as { device: string }).device))));
+  onMount(() => session.client.on("device.closed", (event) => (others = others.filter((other) => other.deviceId !== event.device))));
 
   async function attempt(work: () => Promise<void>): Promise<void> {
     error = null;

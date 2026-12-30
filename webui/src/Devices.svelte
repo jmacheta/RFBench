@@ -35,11 +35,6 @@
     serial?: string;
   }
 
-  interface ClosedEvent {
-    device: string;
-    reason?: { code: string; message: string } | null;
-  }
-
   let openDevices = $state<OpenDevice[]>([]);
   // Stays until the next open or close.
   let error = $state<string | null>(null);
@@ -136,8 +131,7 @@
         discoveryError = errorMessage(reason);
       },
     );
-    const offClosed = client.on("device.closed", (params) => {
-      const event = params as ClosedEvent;
+    const offClosed = client.on("device.closed", (event) => {
       const lost = openDevices.find((entry) => entry.device === event.device);
       if (lost !== undefined && event.reason != null) {
         closedNotice = `${nameOf(lost)} closed: ${event.reason.message}`;
@@ -145,8 +139,8 @@
       openDevices = openDevices.filter((entry) => entry.device !== event.device);
       delete others[event.device];
     });
-    const offOpening = client.on("device.opening", (params) => {
-      openingNote = (params as { note?: string }).note ?? "";
+    const offOpening = client.on("device.opening", (event) => {
+      openingNote = event.note ?? "";
     });
     const offLost = client.on("connection.lost", () => {
       stop();

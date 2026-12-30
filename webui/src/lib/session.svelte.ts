@@ -1,41 +1,25 @@
 /** One session a device for the page, so a device is watched once however many panels show it. */
 
 
+
+
 import { tick } from "svelte";
 import { downloadBlob } from "./download";
 import { levelOffset, levelView, type LevelPoint, type LevelState } from "./level";
 import { decodeBytes } from "./measure";
 import type { MonitorStatus } from "./monitor";
 import type { ResponsePoint, ResponseReference } from "./response";
-import type { RunStatus } from "./run";
 import { Profiles, RunState } from "./run.svelte";
 import { formatQuantity, levelNumber, display_digits, errorMessage, formatValue, clockText } from "./format";
 import { chips, runParameterOf } from "./groups";
 import { displayName } from "./name";
 import { actionModel, type ActionModel, type Jobs, type JsonValue, type SchemaJson, type SchemaParameter } from "./panel";
 import type { ManualSession } from "./calibration";
+import type { DeviceEvent, EventParams } from "./events";
 import type { DecodedFrame, Method, ProtocolClient } from "./protocol";
 
 const run_methods = { start: "run.start", continue: "run.continue", stop: "run.stop", clear: "run.clear" } as const;
 const monitor_methods = { start: "monitor.start", stop: "monitor.stop", clear: "monitor.clear", events: "monitor.events" } as const;
-
-interface SchemaEvent {
-  device: string;
-  schema: SchemaJson;
-  jobs?: Jobs;
-}
-
-interface ValuesEvent {
-  device: string;
-  values: Record<string, JsonValue>;
-}
-
-interface BusyEvent {
-  device: string;
-  busy: boolean;
-  until: string | null;
-  note?: string;
-}
 
 export interface RecordingState {
   device: string;
@@ -62,13 +46,6 @@ interface ListEntry {
   address: string;
   label?: string;
   serial?: string;
-}
-
-interface ProgressEvent {
-  operation: string;
-  fraction: number | null;
-  note?: string;
-  point?: LevelPoint | ResponsePoint; // of a level calibration or a response
 }
 
 export interface LevelPrompt {
@@ -359,10 +336,10 @@ export class DeviceSession {
   }
 
   /** Events of another device pass by. */
-  private on<T extends { device: string }>(name: Parameters<ProtocolClient["on"]>[0], handler: (event: T) => void): void {
-    this.client.on(name, (params) => {
-      if ((params as T).device === this.deviceId) {
-        handler(params as T);
+  private on<Name extends DeviceEvent>(name: Name, handler: (event: EventParams[Name]) => void): void {
+    this.client.on(name, (event) => {
+      if ((event as { device: string }).device === this.deviceId) {
+        handler(event);
       }
     });
   }
@@ -370,7 +347,7 @@ export class DeviceSession {
   start(): void {
     const client = this.client;
     // The subscriptions live as long as the page.
-    this.on("device.schema", (event: SchemaEvent) => {
+    this.on("device.schema", (event) => {
       const plots = (schema: SchemaJson | null): boolean => schema === null || (schema.streams ?? []).length > 0;
       if (plots(this.schema) !== plots(event.schema)) {
         this.openKeys = plots(event.schema) ? [] : chips(event.schema).map((chip) => chip.id);
@@ -381,7 +358,7 @@ export class DeviceSession {
       this.values = Object.fromEntries(Object.entries(this.values).filter(([valueId]) => known.has(valueId)));
       this.watchStreams();
     });
-    this.on("device.values", (event: ValuesEvent) => {
+    this.on("device.values", (event) => {
       this.values = { ...this.values, ...event.values };
     });
     this.on("device.closed", () => {
@@ -393,11 +370,10 @@ export class DeviceSession {
       this.manualStep = null;
       this.reviveIfOpen();
     });
-    this.on("device.busy", (event: BusyEvent) => {
+    this.on("device.busy", (event) => {
       this.setBusy(event.busy ? { until: event.until ?? null, note: event.note ?? "" } : null);
     });
-    client.on("operation.progress", (params) => {
-      const event = params as ProgressEvent;
+    client.on("operation.progress", (event) => {
       const held = this.running[event.operation];
       if (held !== undefined) {
         held.fraction = event.fraction ?? null;
@@ -410,34 +386,33 @@ export class DeviceSession {
         this.responseRun.points = [...this.responseRun.points, event.point as ResponsePoint];
       }
     });
-    this.on("device.progress", (event: { device: string; fraction: number | null; note?: string }) => {
+    this.on("device.progress", (event) => {
       this.progress = { fraction: event.fraction ?? null, note: event.note ?? "" };
     });
-    this.on("device.unresponsive", (event: { device: string; since: string | null }) => {
+    this.on("device.unresponsive", (event) => {
       this.unresponsive = event.since;
     });
-    this.on("device.log", (event: { device: string; level: string; message: string }) => {
+    this.on("device.log", (event) => {
       this.log = [...this.log.slice(1 - log_lines), { level: event.level, message: event.message }];
     });
-    this.on("device.recording", (event: RecordingState) => {
+    this.on("device.recording", (event) => {
       this.recording = event;
     });
     this.profiles.ask();
-    this.on("run.status", (event: { device: string; run: RunStatus | null }) => this.runs.took(event.run));
-    this.on("monitor.status", (event: { device: string; monitor: MonitorStatus | null }) => {
+    this.on("run.status", (event) => this.runs.took(event.run));
+    this.on("monitor.status", (event) => {
       this.monitorStatus = event.monitor;
     });
-    client.on("operation.done", (params) => this.onDone(params as DoneEvent));
-    this.on("calibration.level", (event: LevelState & { device: string }) => {
+    client.on("operation.done", (event) => this.onDone(event));
+    this.on("calibration.level", (event) => {
       this.level = { calibration: event.calibration, streams: event.streams };
     });
-    client.on("calibration.level.prompt", (params) => {
-      const prompt = params as LevelPrompt;
+    client.on("calibration.level.prompt", (prompt) => {
       if (this.levelRun?.operation === prompt.operation) {
         this.levelRun.prompt = prompt;
       }
     });
-    this.on("calibration.manual", (event: { device: string; session: ManualSession | null; reason?: string }) => {
+    this.on("calibration.manual", (event) => {
       this.manual = event.session;
       this.manualEnded = event.reason ?? null;
       if (event.session === null) {
@@ -462,8 +437,7 @@ export class DeviceSession {
         this.manualStep = null;
       }
     });
-    client.on("frame", (params) => {
-      const event = params as DecodedFrame;
+    client.on("frame", (event) => {
       if (event.header.device === this.deviceId) {
         if (event.header.swept === undefined) {
           this.progress = null;

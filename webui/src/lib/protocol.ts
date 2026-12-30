@@ -1,3 +1,4 @@
+import type { EventParams } from "./events";
 import type { Method, ServerEvent } from "./protocol_keys";
 
 export type { Method, ServerEvent };
@@ -251,15 +252,15 @@ export class ProtocolClient {
   }
 
   /** Also `"frame"` for the decoded binary frames and `"connection.lost"`. */
-  on(event: ServerEvent | "frame" | "connection.lost", handler: (params: unknown) => void): () => void {
+  on<Name extends ServerEvent | "frame" | "connection.lost">(event: Name, handler: (params: EventParams[Name]) => void): () => void {
     let handlers = this.#handlers.get(event);
     if (handlers === undefined) {
       handlers = new Set();
       this.#handlers.set(event, handlers);
     }
-    handlers.add(handler);
+    handlers.add(handler as (params: unknown) => void);
     return () => {
-      handlers.delete(handler);
+      handlers.delete(handler as (params: unknown) => void);
     };
   }
 
