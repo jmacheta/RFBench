@@ -37,7 +37,7 @@ Result<Values> SiglentDevice::read(std::span<Id const> ids, Progress &progress) 
     if(auto const done = read_mode().and_then([this] { return refresh(); }); !done.has_value()) {
       return std::unexpected(done.error());
     }
-    look_due = true;
+    news_due = true;
   }
   return pick(values(), ids);
 }

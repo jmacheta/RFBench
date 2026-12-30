@@ -107,6 +107,7 @@ private:
   [[nodiscard]] std::vector<std::string> channels() const;
   [[nodiscard]] device::Values values() const;
   News take_news();
+  void tell(device::Sink &sink);
   device::Result<void> read_mode();
   device::Result<void> refresh();
   device::Result<void> read_setting(Setting &setting);
@@ -151,6 +152,7 @@ private:
   device::Schema told_schema;
 
   bool look_due = false; // something changed outside a write; the next acquire tells
+  bool news_due = false; // a read saw values the host may not know
   bool continuous = false;
   bool armed = false;
   bool found_continuous = false;     // on the instrument, before this plugin ran a sweep

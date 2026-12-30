@@ -45,6 +45,8 @@ Result<void> SiglentDevice::idle_step(Sink &sink) {
     if(auto looked = look_for_changes(sink); !looked.has_value()) {
       return looked;
     }
+  } else if(news_due) {
+    tell(sink);
   }
   if(continuous || armed) {
     return start_sweep();
@@ -59,6 +61,12 @@ Result<void> SiglentDevice::look_for_changes(Sink &sink) {
     return done;
   }
   last_look = std::chrono::steady_clock::now();
+  tell(sink);
+  return {};
+}
+
+void SiglentDevice::tell(Sink &sink) {
+  news_due = false;
   News news = take_news();
   if(!news.values.empty()) {
     sink.changed(std::move(news.values), sequence);
@@ -66,7 +74,6 @@ Result<void> SiglentDevice::look_for_changes(Sink &sink) {
   if(news.schema) {
     sink.schema_changed();
   }
-  return {};
 }
 
 double SiglentDevice::expected_seconds() const {

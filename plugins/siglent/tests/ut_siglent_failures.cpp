@@ -128,6 +128,15 @@ TEST_F(SiglentFailures, TheInputHasItsLevelForTheWarning) {
   EXPECT_EQ(std::get<double>(read("max_input_level")), 30.0);
 }
 
+TEST_F(SiglentFailures, AReadIsNotFollowedByASecondOne) {
+  options.status_interval = 1h;
+  open();
+  ASSERT_TRUE(device->read({}, sink).has_value());
+  instrument->sent.clear();
+  measure();
+  EXPECT_EQ(instrument->count_of("INST?"), 0U);
+}
+
 TEST_F(SiglentFailures, AFrameCarriesTheWindowOfTheInstrument) {
   open();
   instrument->analyzer["FREQ:STAR"] = "1000000"; // changed on the panel
