@@ -15,8 +15,10 @@
 
 namespace rfbench::transport {
 
-// Why a call failed: timeout continues (the call may be repeated), the others do not. aborted and device come from protocols over a stream
-// (SCPI): the caller's abort, and an error the instrument reported.
+/**
+ * Why a call failed: after a timeout a read may be repeated (a write that timed out may have sent a part), after the others
+ * not. aborted and device come from protocols over a stream (SCPI): the caller's abort, and an error the instrument reported.
+ */
 enum class Status { timeout, disconnected, in_use, failed, aborted, device };
 
 struct Error {
@@ -82,7 +84,7 @@ public:
 /**
  * Wraps a stream so that every write and every successful read is reported to the sink, one line each, for a log at the
  * trace level. A write reports "> <text>", a read "< <text> (+<ms> ms)" with the milliseconds since the previous write;
- * bytes that are printable ASCII (CR and LF as \r and \n) are shown as text, any others as "<N bytes: 0a 1b ...>" with
+ * bytes that are printable ASCII (CR and LF as \r and \n) are shown as text, any others as "N bytes: 0a 1b" with
  * their first 16 bytes, and a line longer than 200 characters is cut with "…". The bytes pass through unchanged, so a
  * recording of the wrapped stream stays byte-identical.
  *

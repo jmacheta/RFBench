@@ -79,18 +79,6 @@ public:
   device::Result<void> acquire(device::Sink &sink) override;
 
 private:
-  /** The progress of the running call, whose stop ends every wait. */
-  struct Current {
-    Current(EsrDevice &device, device::Progress &progress) : owner{&device}, previous{std::exchange(device.current, &progress)} {}
-    ~Current() { owner->current = previous; }
-    Current(Current const &) = delete;
-    Current &operator=(Current const &) = delete;
-    Current(Current &&) = delete;
-    Current &operator=(Current &&) = delete;
-    EsrDevice *owner;
-    device::Progress *previous;
-  };
-
   /** One measurement the instrument runs. */
   struct Pending {
     SteadyTime start;
@@ -111,20 +99,13 @@ private:
   // state.cpp
   [[nodiscard]] bool receiving() const { return mode == receiver_mode; }
   [[nodiscard]] std::string init_command() const { return receiving() ? "INIT2" : "INIT"; }
-  [[nodiscard]] bool in_force(Setting const &setting) const;
-  [[nodiscard]] std::string held_text(std::string_view id) const;
-  [[nodiscard]] double held_number(std::string_view id, double otherwise) const;
+  [[nodiscard]] bool in_force(Setting const &setting) const { return device::scpi::in_force(held, tables.at(mode), setting); }
   [[nodiscard]] double grid_height(Setting const &setting) const;
   [[nodiscard]] std::string unit() const;
   [[nodiscard]] std::vector<std::size_t> shown_traces() const;
   [[nodiscard]] device::ScanLimits scan_limits() const;
   [[nodiscard]] device::Values values() const;
-  /** What the host does not know yet; from here on it does. */
-  struct News {
-    device::Values values;
-    bool schema = false;
-  };
-  News take_news();
+  device::scpi::Told::News take_news();
   device::Result<void> read_mode();
   device::Result<void> refresh();
   device::Result<void> reread();
@@ -178,16 +159,15 @@ private:
   std::string installed; // *OPT?
   std::string mode;
   std::map<std::string, std::vector<Setting>, std::less<>> tables; // of each mode
-  std::map<std::string, device::Value, std::less<>> held;
+  device::scpi::Held held;
   std::array<std::string, max_levels> levels{"off", "off", "off"};
   std::vector<device::ScanRange> ranges;
   std::vector<bool> range_columns; // which of range_queries the receiver answers; empty until asked
   bool ranges_in_use = false;      // else the scan follows the settings of the receiver itself
   std::vector<Peak> peaks;
   std::vector<Peak> finals;
-  device::Values told; // what the host knows
-  device::Schema told_schema;
-  bool look_due = false; // something changed outside a write; the next acquire tells
+  device::scpi::Told told; // what the host knows
+  bool look_due = false;   // something changed outside a write; the next acquire tells
 
   bool continuous = false;
   bool armed = false;

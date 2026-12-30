@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -16,11 +17,8 @@ namespace {
 constexpr std::size_t max_line = 200;
 // of a binary exchange
 constexpr std::size_t shown_bytes = 16;
-constexpr std::string_view hex_digits = "0123456789abcdef";
 constexpr std::uint32_t first_printable_ascii = 0x20U;
 constexpr std::uint32_t last_printable_ascii = 0x7EU;
-constexpr std::uint32_t hex_digit_bits = 4;
-constexpr std::uint32_t hex_digit_mask = 0xFU;
 
 /** Printable ASCII, CR and LF. */
 [[nodiscard]] bool is_text(std::string_view data) {
@@ -34,17 +32,13 @@ constexpr std::uint32_t hex_digit_mask = 0xFU;
 [[nodiscard]] std::string render(std::string_view data) {
   if(!is_text(data)) {
     std::string text = std::to_string(data.size()) + " bytes:";
-    for(std::size_t shown = 0; shown < data.size() && shown < shown_bytes; ++shown) {
-      auto const value = static_cast<unsigned char>(data[shown]);
-      text += ' ';
-      text += hex_digits[value >> hex_digit_bits];
-      text += hex_digits[value & hex_digit_mask];
+    for(char const byte : data.substr(0, shown_bytes)) {
+      text += std::format(" {:02x}", static_cast<unsigned char>(byte));
     }
     return text;
   }
   std::string text;
-  text.reserve(data.size());
-  for(char const byte : data) {
+  for(char const byte : data.substr(0, max_line)) { // cut() drops the rest anyway
     if(byte == '\r') {
       text += "\\r";
     } else if(byte == '\n') {

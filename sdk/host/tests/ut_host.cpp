@@ -28,6 +28,7 @@
 #include "rfbench/device/json.hpp"
 #include "rfbench/host/hosted.hpp"
 #include "rfbench/server/device_manager.hpp"
+#include "rfbench/test_support/latency.hpp"
 #include "rfbench/transport/process.hpp"
 
 namespace {
@@ -410,7 +411,7 @@ TEST(Host, TheMarkerFileAndTheOverrideDecideWhereAPluginRuns) {
 void expect_bounded_shutdown(Server &server) {
   auto const begin = steady_clock::now();
   server.manager.reset();
-  EXPECT_LT(steady_clock::now() - begin, 8s);
+  EXPECT_LT(steady_clock::now() - begin, test_support::latency(8s));
   EXPECT_NO_CHILDREN();
 }
 
@@ -542,7 +543,7 @@ TEST(Host, AKilledServerTakesItsHostsWithIt) {
   ::waitpid(server, nullptr, 0);
   ASSERT_EQ(hosts.size(), 2U);
   for(pid_t const pid : hosts) {
-    bool const ended = gone(pid, 5s);
+    bool const ended = gone(pid, test_support::latency(5s));
     EXPECT_TRUE(ended) << "host " << pid << " outlived its server";
     if(!ended) {
       ::kill(pid, SIGKILL);
@@ -570,7 +571,7 @@ TEST(Host, AHostThatBreaksTheProtocolIsStopped) {
     auto const opened = driver.open("hostile:x", listener, listener);
     ASSERT_FALSE(opened.has_value());
     EXPECT_EQ(opened.error().code, device::Code::disconnected) << opened.error().message;
-    EXPECT_LT(steady_clock::now() - begin, 5s);
+    EXPECT_LT(steady_clock::now() - begin, test_support::latency(5s));
     EXPECT_NO_CHILDREN();
   }
   std::filesystem::remove(script);
@@ -591,17 +592,20 @@ TEST(Host, AChildInheritsNoOtherDescriptor) {
       child = "/proc/" + std::to_string(pid);
     }
   }
-  std::string name;
-  for(auto const end = steady_clock::now() + 2s; name != "sleep" && steady_clock::now() < end; std::this_thread::sleep_for(10ms)) {
-    std::ifstream{child / "comm"} >> name;
-  }
-  std::this_thread::sleep_for(100ms); // the program's own start
+  // until the program and its loader have no other file open
+  std::set<std::string> const expected{"0", "1", "2", "3"};
   std::set<std::string> held;
-  for(auto const &entry : std::filesystem::directory_iterator{child / "fd"}) {
-    held.insert(entry.path().filename().string());
+  std::string name;
+  for(auto const end = steady_clock::now() + test_support::latency(2s); (name != "sleep" || held != expected) && steady_clock::now() < end;
+      std::this_thread::sleep_for(10ms)) {
+    std::ifstream{child / "comm"} >> name;
+    held.clear();
+    for(auto const &entry : std::filesystem::directory_iterator{child / "fd"}) {
+      held.insert(entry.path().filename().string());
+    }
   }
   ::close(open_in_parent);
-  EXPECT_EQ(held, (std::set<std::string>{"0", "1", "2", "3"}));
+  EXPECT_EQ(held, expected);
 }
 
 #endif

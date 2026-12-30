@@ -260,7 +260,7 @@ void FshDevice::report_write_changes(WriteReport &report, Values const &before, 
 }
 
 Result<WriteReport> FshDevice::write(Values const &changes, Progress &progress) {
-  Current const current{*this, progress};
+  device::scpi::ProgressScope const running{current, progress};
   if(trace.has_value()) { // a trace read in progress is finished first: its block would otherwise be overtaken
     if(auto const ok = hold_trace(progress); !ok.has_value()) {
       return std::unexpected(ok.error());

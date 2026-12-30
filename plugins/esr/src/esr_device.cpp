@@ -55,7 +55,7 @@ EsrDevice::~EsrDevice() {
 }
 
 Result<void> EsrDevice::open(Progress &progress) {
-  Current const running{*this, progress};
+  ProgressScope const running{current, progress};
   auto const reply = ask("*IDN?");
   if(!reply.has_value()) {
     return std::unexpected(reply.error());

@@ -24,41 +24,8 @@ std::string calibration_name(std::string const &type) {
 
 } // namespace
 
-std::string SiglentDevice::held_text(std::string_view id) const {
-  auto const found = held.find(id);
-  auto const *const text = found == held.end() ? nullptr : std::get_if<std::string>(&found->second);
-  return text == nullptr ? std::string{} : *text;
-}
-
-double SiglentDevice::held_number(std::string_view id, double otherwise) const {
-  auto const found = held.find(id);
-  return found == held.end() ? otherwise : as_number(found->second).value_or(otherwise);
-}
-
-/** Also when the setting it depends on depends on another. */
-bool SiglentDevice::in_force(Setting const &setting) const {
-  auto const &table = tables.at(mode);
-  std::optional<When> const *when = &setting.when;
-  while(when->has_value()) {
-    auto const found = held.find((*when)->id);
-    if(found == held.end()) {
-      return false;
-    }
-    auto const *const flag = std::get_if<bool>(&found->second);
-    if(flag != nullptr ? *flag != ((*when)->value == "true") : !same_value(found->second, Value{(*when)->value})) {
-      return false;
-    }
-    auto const other = std::ranges::find(table, (*when)->id, &Setting::id);
-    if(other == table.end()) {
-      return true;
-    }
-    when = &other->when;
-  }
-  return true;
-}
-
 std::string SiglentDevice::unit() const {
-  std::string const symbol = held_text("unit.power");
+  std::string const symbol = held_text(held, "unit.power");
   return symbol.empty() ? "dBm" : symbol;
 }
 
@@ -84,33 +51,13 @@ Values SiglentDevice::values() const {
   }
   for(auto const &setting : tables.at(mode)) {
     if(available(setting) && held.contains(setting.id)) { // a refresh may have failed
-      all.emplace_back(setting.id, setting.type == Type::text ? Value{calibration_name(held_text(setting.id))} : held.at(setting.id));
+      all.emplace_back(setting.id, setting.type == Type::text ? Value{calibration_name(held_text(held, setting.id))} : held.at(setting.id));
     }
   }
   return all;
 }
 
-SiglentDevice::News SiglentDevice::take_news() {
-  News news;
-  Values now = values();
-  Schema schema_now = schema();
-  bool shapes = false;
-  for(auto const &[id, value] : now) {
-    Value const *const old_value = find_value(told, id);
-    if(old_value == nullptr || !same_value(value, *old_value)) {
-      Parameter const *const parameter = find_parameter(schema_now.parameters, id);
-      shapes = shapes || (parameter != nullptr && parameter->shapes_data);
-      news.values.emplace_back(id, value);
-    }
-  }
-  news.schema = schema_now != told_schema;
-  told = std::move(now);
-  told_schema = std::move(schema_now);
-  if(shapes) {
-    ++sequence;
-  }
-  return news;
-}
+device::scpi::Told::News SiglentDevice::take_news() { return told.take(values(), schema(), sequence); }
 
 Result<void> SiglentDevice::read_mode() {
   auto const reply = ask("INST?");

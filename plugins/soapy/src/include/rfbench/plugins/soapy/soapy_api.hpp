@@ -20,6 +20,13 @@ namespace rfbench::plugins::soapy {
 // implementation forwards them unchanged.
 inline constexpr int soapysdr_tx = 0;
 inline constexpr int soapysdr_rx = 1;
+// readStream and writeStream codes (SoapySDR/Errors.h)
+inline constexpr long soapysdr_timeout = -1;
+inline constexpr long soapysdr_stream_error = -2;
+inline constexpr long soapysdr_corruption = -3;
+inline constexpr long soapysdr_overflow = -4;
+inline constexpr long soapysdr_not_supported = -5;
+inline constexpr long soapysdr_underflow = -7;
 // Below 30 MHz LimeSuite mixes digitally, by at most 15.5 times the sample rate: the rate that reaches 0 Hz.
 inline constexpr double lime_lo_min_hz = 30e6;
 inline constexpr double lime_mixing_rate_hz = 2e6;

@@ -7,7 +7,7 @@
 
 #include <gtest/gtest.h>
 
-#include "generator.hpp"
+#include "waveform.hpp"
 
 namespace rfbench::plugins::soapy {
 

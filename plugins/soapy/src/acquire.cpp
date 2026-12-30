@@ -22,13 +22,6 @@ using namespace rfbench::device;
 
 namespace {
 
-// readStream codes (SoapySDR/Errors.h)
-constexpr long soapysdr_timeout = -1;
-constexpr long soapysdr_stream_error = -2;
-constexpr long soapysdr_corruption = -3;
-constexpr long soapysdr_overflow = -4;
-constexpr long soapysdr_not_supported = -5;
-
 // Short enough that a close is seen within ~50 ms.
 constexpr long read_timeout_us = 50000;
 

@@ -35,7 +35,7 @@ Action action(std::string_view id, std::string_view label, std::string_view desc
 } // namespace
 
 Parameter EsrDevice::parameter_of(Setting const &setting) const {
-  std::string const now = held_text(setting.id);
+  std::string const now = held_text(held, setting.id);
   Parameter parameter = scpi::parameter_of(setting, setting.unit == level_unit ? unit() : setting.unit, now);
   if(!installed.contains("K53")) {
     std::erase_if(parameter.choices, [&now](Choice const &choice) { return choice.id == "time_domain" && now != choice.id; });

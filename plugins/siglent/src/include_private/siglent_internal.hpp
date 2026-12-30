@@ -74,18 +74,6 @@ public:
   device::Result<void> acquire(device::Sink &sink) override;
 
 private:
-  /** The progress of the running call, whose stop ends every wait. */
-  struct Current {
-    Current(SiglentDevice &device, device::Progress &progress) : owner{&device}, previous{std::exchange(device.current, &progress)} {}
-    ~Current() { owner->current = previous; }
-    Current(Current const &) = delete;
-    Current &operator=(Current const &) = delete;
-    Current(Current &&) = delete;
-    Current &operator=(Current &&) = delete;
-    SiglentDevice *owner;
-    device::Progress *previous;
-  };
-
   /** One sweep the instrument runs; until it ends the instrument answers nothing else. */
   struct Pending {
     SteadyTime start;
@@ -93,12 +81,6 @@ private:
     std::uint64_t sequence = 0;
     double expected_s = 0; // NaN when unknown
     bool single = false;
-  };
-
-  /** What the host does not know yet. */
-  struct News {
-    device::Values values;
-    bool schema = false;
   };
 
   // exchange.cpp
@@ -112,14 +94,12 @@ private:
 
   // state.cpp
   [[nodiscard]] bool measures_network() const { return mode == network_mode; }
-  [[nodiscard]] bool in_force(Setting const &setting) const;
+  [[nodiscard]] bool in_force(Setting const &setting) const { return device::scpi::in_force(held, tables.at(mode), setting); }
   [[nodiscard]] bool available(Setting const &setting) const { return setting.answers == true && in_force(setting); }
-  [[nodiscard]] std::string held_text(std::string_view id) const;
-  [[nodiscard]] double held_number(std::string_view id, double otherwise) const;
   [[nodiscard]] std::string unit() const;
   [[nodiscard]] std::vector<std::string> channels() const;
   [[nodiscard]] device::Values values() const;
-  News take_news();
+  device::scpi::Told::News take_news();
   void tell(device::Sink &sink);
   device::Result<void> read_mode();
   device::Result<void> refresh();
@@ -159,10 +139,9 @@ private:
   std::string installed;
   std::string mode;
   std::map<std::string, std::vector<Setting>, std::less<>> tables; // of each mode
-  std::map<std::string, device::Value, std::less<>> held;
+  device::scpi::Held held;
   std::string selected = "s11_s21"; // S-parameters; the instrument has traces instead
-  device::Values told;              // what the host knows
-  device::Schema told_schema;
+  device::scpi::Told told;          // what the host knows
 
   bool look_due = false; // something changed outside a write; the next acquire tells
   bool news_due = false; // a read saw values the host may not know

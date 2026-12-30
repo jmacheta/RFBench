@@ -19,6 +19,21 @@ namespace rfbench::plugins::soapy {
 
 using namespace rfbench::device;
 
+std::vector<std::string> unique_ids(std::vector<std::string> const &names) {
+  std::vector<std::string> ids;
+  ids.reserve(names.size());
+  std::map<std::string, int> counts; // base id -> names sanitized to it so far
+  for(std::string const &name : names) {
+    std::string base;
+    for(char const character : name) {
+      base += std::isalnum(static_cast<unsigned char>(character)) != 0 ? static_cast<char>(std::tolower(static_cast<unsigned char>(character))) : '_';
+    }
+    int const count = ++counts[base];
+    ids.push_back(count == 1 ? base : base + "_" + std::to_string(count));
+  }
+  return ids;
+}
+
 namespace {
 
 constexpr double plutosdr_min_rate_hz = 521000;
@@ -48,7 +63,7 @@ Value sensor_value_of(SoapySensorInfo const &info, std::optional<std::string> co
     return Value{};
   }
   if(info.is_bool) {
-    return Value{*raw == "true" || *raw == "1"};
+    return Value{attribute_on(*raw)};
   }
   auto const number = parse_number(*raw);
   return number.has_value() ? Value{*number} : Value{};
@@ -275,10 +290,10 @@ void SoapyDevice::read_receive_controls() {
   auto const bb_dc = sdr->iio_device_attr_read("ad9361-phy", "bb_dc_offset_tracking_en");
   pluto_dc_offset_mode = bb_dc.has_value();
   if(pluto_dc_offset_mode) {
-    bb_dc_offset_tracking = *bb_dc == "true" || *bb_dc == "1";
+    bb_dc_offset_tracking = attribute_on(*bb_dc);
   }
   auto const quadrature = sdr->iio_device_attr_read("ad9361-phy", "quadrature_tracking_en");
-  iq_tracking = quadrature.has_value() ? std::optional<bool>{*quadrature == "true" || *quadrature == "1"} : std::nullopt;
+  iq_tracking = quadrature.has_value() ? std::optional<bool>{attribute_on(*quadrature)} : std::nullopt;
   auto const xo_correction = sdr->iio_device_attr_read("ad9361-phy", "xo_correction");
   freq_correction_present = xo_correction.has_value();
   if(xo_correction.has_value()) {
@@ -296,14 +311,17 @@ void SoapyDevice::read_receive_controls() {
   }
 }
 
-void SoapyDevice::refresh_sensors() {
+Values SoapyDevice::changed_sensors() {
+  Values changed;
   for(Sensor &sensor : sensors) {
     auto const raw = sensor.is_channel ? sdr->read_sensor(soapysdr_rx, channel, sensor.name) : sdr->read_sensor(sensor.name);
     Value const value = sensor_value_of(sensor.info, raw);
-    if(value.index() != 0) { // a failed read keeps the last value
+    if(value.index() != 0 && !same_value(sensor.value, value)) {
       sensor.value = value;
+      changed.emplace_back(Id{sensor.id}, value);
     }
   }
+  return changed;
 }
 
 // At most once per second of host clock.
@@ -315,18 +333,7 @@ void SoapyDevice::poll_sensors(device::Sink &sink) {
     return;
   }
   last_sensor_poll = now;
-  Values changed;
-  for(Sensor &sensor : sensors) {
-    auto const raw = sensor.is_channel ? sdr->read_sensor(soapysdr_rx, channel, sensor.name) : sdr->read_sensor(sensor.name);
-    Value const value = sensor_value_of(sensor.info, raw);
-    if(value.index() == 0) {
-      continue; // a failed read keeps the last value
-    }
-    if(!same_value(sensor.value, value)) {
-      sensor.value = value;
-      changed.emplace_back(Id{sensor.id}, value);
-    }
-  }
+  Values changed = changed_sensors();
   if(generator != nullptr) {
     bool const output = generator->reads_on();
     std::string const why = generator->fault();

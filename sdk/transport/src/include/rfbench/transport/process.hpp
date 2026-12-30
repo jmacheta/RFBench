@@ -15,8 +15,10 @@
 
 namespace rfbench::transport {
 
-// One end of a two-way byte channel between a program and the child it started, reachable by these two only: a socket
-// pair on Linux, a pipe on Windows. One thread may read while another writes.
+/**
+ * One end of a two-way byte channel between a program and the child it started, reachable by these two only: a socket
+ * pair on Linux, a pipe on Windows. One thread may read while another writes.
+ */
 class Channel {
 public:
   /**
@@ -63,8 +65,10 @@ private:
 
 struct Spawned;
 
-// A program that this one runs (the plugin host). It is stopped when the object goes, and it ends with this process,
-// also when this process is killed.
+/**
+ * A program that this one runs (the plugin host). It is stopped when the object goes, and it ends with this process,
+ * also when this process is killed.
+ */
 class ChildProcess {
 public:
   /**

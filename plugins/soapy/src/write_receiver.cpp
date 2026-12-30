@@ -29,9 +29,12 @@ WriteResult read_back_result(Id id, bool as_asked, Value value) {
   return WriteResult{.id = std::move(id), .outcome = as_asked ? Outcome::applied : Outcome::coerced, .value = std::move(value), .message = {}};
 }
 
-bool attribute_on(std::string const &text) { return text == "true" || text == "1"; }
-
 } // namespace
+
+bool is_receiver_control(std::string_view base) {
+  return base == "gain" || base.starts_with("gain.") || base == "antenna" || base == "agc.mode" || base.starts_with("rf.dc_offset") ||
+         base.starts_with("rf.iq_balance.");
+}
 
 WriteResult SoapyDevice::write_receiver_control(Control const &control, Value const &value, WriteState &state) {
   state.settings_moved = true; // the buffered samples are stale
@@ -50,7 +53,7 @@ WriteResult SoapyDevice::write_receiver_control(Control const &control, Value co
   if(control.base == "rf.dc_offset_mode") {
     return write_dc_offset_mode(control, value);
   }
-  return control.base.starts_with("rf.dc_offset.") ? write_dc_offset_component(control, value) : write_iq_balance_component(control, value);
+  return write_correction(control, value);
 }
 
 WriteResult SoapyDevice::write_gain(Control const &control, Value const &value) {
@@ -148,9 +151,7 @@ void SoapyDevice::remember_receive_setting(Id const &id, Value const &value) {
   }
   bool const second = id.starts_with(second_receiver_prefix);
   Id const base = second ? id.substr(second_receiver_prefix.size()) : id;
-  bool const per_channel = base == "gain" || base.starts_with("gain.") || base == "antenna" || base == "agc.mode" ||
-                           base.starts_with("rf.dc_offset") || base.starts_with("rf.iq_balance.");
-  if(!per_channel) {
+  if(!is_receiver_control(base)) {
     return;
   }
   Values &settings = receive_settings[stream_channels()[second ? 1 : 0]];
@@ -266,32 +267,20 @@ WriteResult SoapyDevice::write_dc_offset_mode(Control const &control, Value cons
   return read_back_result(control.id, now == wanted, Value{now});
 }
 
-WriteResult SoapyDevice::write_dc_offset_component(Control const &control, Value const &value) {
+WriteResult SoapyDevice::write_correction(Control const &control, Value const &value) {
   double const number = as_number(value).value_or(0);
+  bool const offset = control.base.starts_with("rf.dc_offset.");
   bool const real_part = control.base.ends_with("re");
   std::size_t const channel_index = stream_channels()[control.slot];
-  std::complex<double> &held = receivers.at(control.slot).dc_offset;
+  Receiver &receiver = receivers.at(control.slot);
+  std::complex<double> &held = offset ? receiver.dc_offset : receiver.iq_balance;
   std::complex<double> wanted = held; // the held value moves only with the device's read-back
   real_part ? wanted.real(number) : wanted.imag(number);
-  if(auto const set = sdr->set_dc_offset(soapysdr_rx, channel_index, wanted); !set.has_value()) {
+  auto const set = offset ? sdr->set_dc_offset(soapysdr_rx, channel_index, wanted) : sdr->set_iq_balance(soapysdr_rx, channel_index, wanted);
+  if(!set.has_value()) {
     return rejected(control.id, set.error().message);
   }
-  held = sdr->get_dc_offset(soapysdr_rx, channel_index);
-  double const component = real_part ? held.real() : held.imag();
-  return read_back_result(control.id, values_equal(component, number), Value{component});
-}
-
-WriteResult SoapyDevice::write_iq_balance_component(Control const &control, Value const &value) {
-  double const number = as_number(value).value_or(0);
-  bool const real_part = control.base.ends_with("re");
-  std::size_t const channel_index = stream_channels()[control.slot];
-  std::complex<double> &held = receivers.at(control.slot).iq_balance;
-  std::complex<double> wanted = held; // the held value moves only with the device's read-back
-  real_part ? wanted.real(number) : wanted.imag(number);
-  if(auto const set = sdr->set_iq_balance(soapysdr_rx, channel_index, wanted); !set.has_value()) {
-    return rejected(control.id, set.error().message);
-  }
-  held = sdr->get_iq_balance(soapysdr_rx, channel_index);
+  held = offset ? sdr->get_dc_offset(soapysdr_rx, channel_index) : sdr->get_iq_balance(soapysdr_rx, channel_index);
   double const component = real_part ? held.real() : held.imag();
   return read_back_result(control.id, values_equal(component, number), Value{component});
 }
