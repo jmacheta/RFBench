@@ -79,33 +79,49 @@ nlohmann::json DeviceManager::Impl::fraction_json(double fraction) { return std:
 // null for time_point::max() and for no end at all.
 nlohmann::json DeviceManager::Impl::until_json(std::optional<steady_time> until) const { return until_of(until, steady_base, system_base); }
 
-// The kind's default, then what the client asked for.
-std::map<device::Id, std::string> DeviceManager::Impl::watch_modes(DeviceEntry const &entry, nlohmann::json const &params, std::string &why) {
-  std::map<device::Id, std::string> modes;
-  for(auto const &stream : entry.cache.schema.streams) {
+namespace {
+
+std::optional<Delivery> delivery_of(std::string_view text) {
+  if(text == "none") {
+    return Delivery::none;
+  }
+  if(text == "latest") {
+    return Delivery::latest;
+  }
+  return text == "all" ? std::optional{Delivery::all} : std::nullopt;
+}
+
+} // namespace
+
+std::map<device::Id, Delivery> DeviceManager::Impl::default_modes(device::Schema const &schema) {
+  std::map<device::Id, Delivery> modes;
+  for(auto const &stream : schema.streams) {
     // IQ and the streams computed from it cost bandwidth or time: only on request
     bool const on_request = stream.kind == device::StreamKind::iq || !stream.source.empty();
-    modes.emplace(stream.id, on_request ? std::string{"none"} : std::string{"latest"});
+    modes.emplace(stream.id, on_request ? Delivery::none : Delivery::latest);
   }
+  return modes;
+}
+
+// The kind's default, then what the client asked for.
+Parsed<std::map<device::Id, Delivery>> DeviceManager::Impl::watch_modes(DeviceEntry const &entry, nlohmann::json const &params) {
+  auto modes = default_modes(entry.cache.schema);
   auto const streams = params.find("streams");
   if(streams == params.end()) {
     return modes;
   }
   if(!streams->is_object()) {
-    why = "streams is not an object";
-    return {};
+    return std::unexpected("streams is not an object");
   }
   for(auto const &[stream, mode] : streams->items()) {
     if(!mode.is_string()) {
-      why = "the mode of " + stream + " is not a string";
-      return {};
+      return std::unexpected("the mode of " + stream + " is not a string");
     }
-    std::string const text = mode.get<std::string>();
-    if(text != "latest" && text != "all" && text != "none") {
-      why = "the mode of " + stream + " is not latest, all or none";
-      return {};
+    auto const delivery = delivery_of(mode.get<std::string>());
+    if(!delivery.has_value()) {
+      return std::unexpected("the mode of " + stream + " is not latest, all or none");
     }
-    modes[stream] = text;
+    modes[stream] = *delivery;
   }
   return modes;
 }
@@ -146,13 +162,12 @@ void DeviceManager::Impl::do_watch(ClientId const &client, std::weak_ptr<Client>
       if(held == clients.end()) {
         return {};
       }
-      std::string why;
-      auto const modes = watch_modes(entry, params, why);
-      if(!why.empty()) {
-        return refuse(who, id, "bad_request", why, log);
+      auto const modes = watch_modes(entry, params);
+      if(!modes.has_value()) {
+        return refuse(who, id, "bad_request", modes.error(), log);
       }
       std::shared_ptr<SendQueue> const &queue = held->second->queue;
-      queue->set_streams(device_id, modes);
+      queue->set_streams(device_id, *modes);
       entry.users.insert(client);
       bool const first = entry.watchers.insert(client).second;
       auto const queued = queue_answer(queue, client, id, nlohmann::json::object(), log);
@@ -238,12 +253,11 @@ void DeviceManager::Impl::on_schema(DeviceEntry &entry, device::Schema schema, d
        })) {
       entry.recorder->stop("the device left the IQ mode");
     }
-    std::string why;
-    auto const defaults = watch_modes(entry, nlohmann::json::object(), why);
+    auto const defaults = default_modes(entry.cache.schema);
     for(auto const &client : entry.watchers) { // a schema with new streams: the watchers get their kind defaults
       auto const held = clients.find(client);
       if(held != clients.end()) {
-        held->second->queue->set_streams(entry.id, defaults, true);
+        held->second->queue->add_streams(entry.id, defaults);
       }
     }
     push_to_watchers(entry, schema_event(entry));

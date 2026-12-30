@@ -187,12 +187,14 @@ inline std::vector<std::string> tag_values(std::string_view list) {
   return out;
 }
 
-struct Vna;            // calibration_internal.hpp
-struct Ecal;           // calibration_internal.hpp
-struct ModuleRequest;  // calibration_internal.hpp
-struct MeasurementRun; // run_internal.hpp
-struct Job;            // job_internal.hpp
-struct JobKind;        // job_internal.hpp
+struct Vna;                                                         // calibration_internal.hpp
+struct Ecal;                                                        // calibration_internal.hpp
+struct ModuleRequest;                                               // calibration_internal.hpp
+struct MeasurementRun;                                              // run_internal.hpp
+template <typename T> using Parsed = std::expected<T, std::string>; // or why it was refused
+
+struct Job;     // job_internal.hpp
+struct JobKind; // job_internal.hpp
 
 // record.cpp: <serial or device id>_<yyyymmdd-hhmmss>, numbered when a file of one of the extensions has the name.
 [[nodiscard]] std::string unused_file_name(std::filesystem::path const &directory, std::string const &device,
@@ -513,7 +515,8 @@ public:
   void on_closed(DeviceEntry &entry, std::optional<device::Error> reason);
 
   // watch.cpp
-  [[nodiscard]] static std::map<device::Id, std::string> watch_modes(DeviceEntry const &entry, nlohmann::json const &params, std::string &why);
+  [[nodiscard]] static std::map<device::Id, Delivery> default_modes(device::Schema const &schema);
+  [[nodiscard]] static Parsed<std::map<device::Id, Delivery>> watch_modes(DeviceEntry const &entry, nlohmann::json const &params);
   void do_watch(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id,
                 nlohmann::json const &params, RequestLog const &log);
   void do_unwatch(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id,

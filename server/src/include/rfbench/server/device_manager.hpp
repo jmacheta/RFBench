@@ -34,6 +34,9 @@ using EncodedFrame = std::shared_ptr<std::string const>;
 // What leaves the server for one client: a text message or a frame.
 using Outgoing = std::variant<nlohmann::json, EncodedFrame>;
 
+/** How a client gets a stream's frames: not at all, the newest one, or all of them in a bounded queue. */
+enum class Delivery : std::uint8_t { none, latest, all };
+
 // One client's outgoing messages. Text is never dropped and goes first; per (device, stream) a "latest" stream keeps the
 // newest frame, an "all" stream keeps a bounded queue that drops its oldest, and a "none" stream gets nothing.
 class SendQueue {
@@ -61,16 +64,23 @@ public:
    * @param frame the encoded frame
    * @param running whether it shows a sweep not at its end; in "latest" mode it then replaces no whole sweep that waits
    */
-  void push_frame(std::string const &device, device::Id const &stream, EncodedFrame frame, bool running = false);
+  void push_frame(std::string const &device, device::Id const &stream, EncodedFrame frame, bool running);
 
   /**
    * Sets what the client wants of one device's streams.
    *
    * @param device the device id
-   * @param modes the delivery mode of every stream of that device: "latest", "all" or "none"
-   * @param only_new when true, only the streams that have no mode yet are set
+   * @param modes the delivery mode of every stream of that device
    */
-  void set_streams(std::string const &device, std::map<device::Id, std::string> const &modes, bool only_new = false);
+  void set_streams(std::string const &device, std::map<device::Id, Delivery> const &modes);
+
+  /**
+   * As set_streams(), for the streams that have no mode yet.
+   *
+   * @param device the device id
+   * @param modes the delivery mode of every stream of that device
+   */
+  void add_streams(std::string const &device, std::map<device::Id, Delivery> const &modes);
 
   /**
    * Tells whether the client receives the frames of one stream of a device.
@@ -102,6 +112,8 @@ public:
   void close();
 
 private:
+  void set_stream(std::string const &device, device::Id const &stream, Delivery mode) RFBENCH_REQUIRES(mutex);
+
   struct Waiting {
     std::string device;
     device::Id stream;
@@ -115,7 +127,7 @@ private:
   std::deque<nlohmann::json> text RFBENCH_GUARDED_BY(mutex);
   std::vector<Waiting> waiting RFBENCH_GUARDED_BY(mutex); // one per stream that had a frame; kept when empty, so a push allocates nothing
   std::size_t turn RFBENCH_GUARDED_BY(mutex) = 0;         // where pop looks first, one past the stream it took from
-  std::map<std::pair<std::string, device::Id>, std::string> stream_modes RFBENCH_GUARDED_BY(mutex); // per (device, stream): latest, all or none
+  std::map<std::pair<std::string, device::Id>, Delivery> stream_modes RFBENCH_GUARDED_BY(mutex); // per (device, stream)
   bool closed RFBENCH_GUARDED_BY(mutex) = false;
 };
 

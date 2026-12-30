@@ -80,14 +80,14 @@ void SendQueue::push_frame(std::string const &device, device::Id const &stream, 
     return;
   }
   auto const mode = stream_modes.find(std::make_pair(device, stream));
-  if(mode == stream_modes.end() || mode->second == "none") {
+  if(mode == stream_modes.end() || mode->second == Delivery::none) {
     return; // the client does not want this stream
   }
   auto found = std::ranges::find_if(waiting, [&](Waiting const &one) { return one.device == device && one.stream == stream; });
   if(found == waiting.end()) {
     found = waiting.insert(waiting.end(), Waiting{.device = device, .stream = stream, .frames = {}});
   }
-  if(mode->second == "latest") {
+  if(mode->second == Delivery::latest) {
     if(running && !found->frames.empty() && found->whole) {
       return; // a running sweep must not take the place of a whole one
     }
@@ -105,15 +105,25 @@ void SendQueue::push_frame(std::string const &device, device::Id const &stream, 
   cv.notify_one();
 }
 
-void SendQueue::set_streams(std::string const &device, std::map<device::Id, std::string> const &modes, bool only_new) {
+void SendQueue::set_stream(std::string const &device, device::Id const &stream, Delivery mode) {
+  stream_modes[{device, stream}] = mode;
+  if(mode == Delivery::none) {
+    std::erase_if(waiting, [&](Waiting const &one) { return one.device == device && one.stream == stream; });
+  }
+}
+
+void SendQueue::set_streams(std::string const &device, std::map<device::Id, Delivery> const &modes) {
   device::Lock const lock{mutex};
   for(auto const &[stream, mode] : modes) {
-    if(only_new && stream_modes.contains({device, stream})) {
-      continue;
-    }
-    stream_modes[{device, stream}] = mode;
-    if(mode == "none") {
-      std::erase_if(waiting, [&](Waiting const &one) { return one.device == device && one.stream == stream; });
+    set_stream(device, stream, mode);
+  }
+}
+
+void SendQueue::add_streams(std::string const &device, std::map<device::Id, Delivery> const &modes) {
+  device::Lock const lock{mutex};
+  for(auto const &[stream, mode] : modes) {
+    if(!stream_modes.contains({device, stream})) {
+      set_stream(device, stream, mode);
     }
   }
 }
@@ -127,7 +137,7 @@ void SendQueue::forget(std::string const &device) {
 bool SendQueue::wants(std::string const &device, device::Id const &stream) const {
   device::Lock const lock{mutex};
   auto const found = stream_modes.find(std::make_pair(device, stream));
-  return found != stream_modes.end() && found->second != "none";
+  return found != stream_modes.end() && found->second != Delivery::none;
 }
 
 std::optional<Outgoing> SendQueue::pop(std::chrono::milliseconds timeout) {
