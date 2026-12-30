@@ -38,7 +38,7 @@ public:
    * `first_limit`: the wait for the first frame or report, zero for no limit. `at_first`: the stop requested once it came, none
    * for no stop.
    */
-  void begin(First first, std::chrono::milliseconds first_limit, device::StopReason at_first);
+  void begin(First expected_first, std::chrono::milliseconds first_limit, device::StopReason at_first);
 
   [[nodiscard]] bool timed_out() const { return overdue; }
   [[nodiscard]] std::optional<SteadyTime> requested_at() const { return stop_at; }

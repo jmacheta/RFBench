@@ -6,6 +6,7 @@
 
 #include "rfbench/device/plugin.hpp"
 
+// NOLINTBEGIN(cppcoreguidelines-macro-usage): the build sets them
 #ifndef WRONG_ABI
 #define WRONG_ABI 0
 #endif
@@ -15,6 +16,7 @@
 #ifndef WRONG_CPLUSPLUS
 #define WRONG_CPLUSPLUS 0
 #endif
+// NOLINTEND(cppcoreguidelines-macro-usage)
 
 namespace {
 

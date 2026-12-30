@@ -64,13 +64,13 @@ void Probe::changed(device::Values values, std::uint64_t settings_sequence) { ch
 
 void Probe::schema_changed() {}
 
-void Probe::begin(First expected, std::chrono::milliseconds first_limit, device::StopReason at_first) {
+void Probe::begin(First expected_first, std::chrono::milliseconds first_limit, device::StopReason at_first) {
   frames.clear();
   reports = 0;
   changes.clear();
   fired = device::StopReason::none;
   armed = at_first;
-  first = expected;
+  first = expected_first;
   first_wait = first_limit;
   started_at = std::chrono::steady_clock::now();
   overdue = false;

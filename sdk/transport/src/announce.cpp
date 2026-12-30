@@ -31,9 +31,9 @@ std::uint64_t big_endian(std::string_view bytes) {
 
 std::string announced_name() {
   std::string out;
-  for(char const at : host_name()) {
-    if(at > ' ' && at <= '~' && out.size() < max_announced_name) {
-      out += at;
+  for(char const letter : host_name()) {
+    if(letter > ' ' && letter <= '~' && out.size() < max_announced_name) {
+      out += letter;
     }
   }
   return out.empty() ? "rfbench" : out;

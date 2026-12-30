@@ -167,7 +167,7 @@ public:
 private:
   // The calls a command makes. done runs on the runner thread; fail() answers a command that never ran.
   struct WatchRead {
-    void fail(Error) {}
+    void fail(Error const & /*error*/) {}
   };
 
   struct Read {
@@ -430,9 +430,11 @@ private:
     return !result.has_value() && result.error().code == Code::disconnected ? std::optional{result.error()} : std::nullopt;
   }
 
-  [[nodiscard]] std::optional<Error> perform(WatchRead const &, OperationId) { return emit_all_values("the watch read failed: "); }
+  [[nodiscard]] std::optional<Error> perform(WatchRead const & /*call*/, OperationId /*operation*/) {
+    return emit_all_values("the watch read failed: ");
+  }
 
-  [[nodiscard]] std::optional<Error> perform(Read &read, OperationId) {
+  [[nodiscard]] std::optional<Error> perform(Read &read, OperationId /*operation*/) {
     auto result = call_read(read.ids);
     auto gone = gone_by(result);
     if(read.done) {

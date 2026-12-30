@@ -332,8 +332,26 @@ TagRow const *tag_row(std::string const &tag, std::string const &id) {
   return &*row;
 }
 
+void check_ref_unit(Parameter const &parameter, std::optional<std::string> const &unit) {
+  EXPECT_TRUE(unit.has_value()) << "no level unit: the schema has no unit.power and the fixture states no level_unit";
+  if(unit.has_value()) {
+    EXPECT_EQ(parameter.unit, *unit) << parameter.id << " has the wrong unit";
+  }
+}
+
+void check_shapes_data(Parameter const &parameter, TagRow const &row, Fixture const &fixture) {
+  auto const override = std::ranges::find(fixture.shapes_data_deviations, parameter.id, &ShapesOverride::id);
+  bool expected = row.shapes == 1;
+  if(override != fixture.shapes_data_deviations.end()) {
+    expected = override->shapes_data;
+  } else if(row.shapes == -1) {
+    ADD_FAILURE() << parameter.id << ": its shapes_data depends on the device; the fixture must state it";
+    return;
+  }
+  EXPECT_EQ(parameter.shapes_data, expected) << parameter.id << " has the wrong shapes_data for " << parameter.tag;
+}
+
 void check_parameter_tags(Session &session, Schema const &schema) {
-  Fixture const &fixture = session.fixture();
   std::optional<std::optional<std::string>> ref_unit; // the inner one is empty when there is no unit
   for(auto const &parameter : schema.parameters) {
     if(parameter.tag.empty()) {
@@ -353,22 +371,11 @@ void check_parameter_tags(Session &session, Schema const &schema) {
       if(!ref_unit.has_value()) {
         ref_unit = level_unit(session, schema);
       }
-      EXPECT_TRUE(ref_unit->has_value()) << "no level unit: the schema has no unit.power and the fixture states no level_unit";
-      if(ref_unit->has_value()) {
-        EXPECT_EQ(parameter.unit, **ref_unit) << parameter.id << " has the wrong unit";
-      }
+      check_ref_unit(parameter, *ref_unit);
     } else if(entry->unit != "*") {
       EXPECT_EQ(parameter.unit, entry->unit) << parameter.id << " has the wrong unit for " << parameter.tag;
     }
-    auto const override = std::ranges::find(fixture.shapes_data_deviations, parameter.id, &ShapesOverride::id);
-    bool expected = row->shapes == 1;
-    if(override != fixture.shapes_data_deviations.end()) {
-      expected = override->shapes_data;
-    } else if(row->shapes == -1) {
-      ADD_FAILURE() << parameter.id << ": its shapes_data depends on the device; the fixture must state it";
-      continue;
-    }
-    EXPECT_EQ(parameter.shapes_data, expected) << parameter.id << " has the wrong shapes_data for " << parameter.tag;
+    check_shapes_data(parameter, *row, session.fixture());
   }
 }
 
