@@ -1,12 +1,13 @@
 <script lang="ts">
-  import { drawingPicture, isLeftOut, pixelRatio } from "./lib/picture_mode";
+  import { vnaScene, type VnaScene } from "./lib/vna_scene";
+  import { drawLimitArt, drawMarkerLines, drawTimeArt } from "./lib/vna_layers";
   import type { TileExports } from "./tile_ops";
   import { getContext, onMount } from "svelte";
   import AxisControl from "./AxisControl.svelte";
-  import { axisSetting, drawClipSigns, holdRange, levelRange, niceRange, withAxis, type Range } from "./lib/axis";
+  import { axisSetting, drawClipSigns, holdRange, withAxis, type Range } from "./lib/axis";
   import uPlot from "uplot";
   import "uplot/dist/uPlot.min.css";
-  import { fitToBox, setDataKeepingZoom, shownRange, axisScale, axisStyle, axisTitle, axisValues, cssColor, drawFailing, failingPoints, isStale, limitColor, limitStroke, plot_font, plotProvenance, scaleFrequency, tickTexts, type Failing, type LimitPiece, frameStep, magnitudeDb, roundedRange, plot_padding_right, levelsOfChannel } from "./lib/plot";
+  import { fitToBox, setDataKeepingZoom, shownRange, axisStyle, axisTitle, axisValues, cssColor, isStale, limitColor, plotProvenance, tickTexts, frameStep, plot_padding_right, levelsOfChannel } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
   import { channelText, memoryTrace, type ViewPicture } from "./lib/picture";
   import { aspectOf, plotPicture, type EdgeName } from "./lib/picture_plot";
@@ -15,19 +16,19 @@
   import ReadoutCorner from "./ReadoutCorner.svelte";
   import ZoomButtons from "./ZoomButtons.svelte";
   import { cornerRows, frameX, plotX } from "./lib/readout";
-  import { failingOf, limitPieces, sampleLimitLine, worstLimits } from "./lib/limits";
-  import { measureOfFrame, speed_of_light, timeDomainNotice, type MeasureHeader, type Readout, type TimeDomainReadout } from "./lib/measure";
+  import { worstLimits } from "./lib/limits";
+  import { measureOfFrame, timeDomainNotice, type Readout } from "./lib/measure";
   import { placeMarker } from "./lib/markers";
   import { measureOf } from "./lib/measure.svelte";
-    import { cursorTags, drawLineNames } from "./lib/cursor_tags";
+    import { cursorTags } from "./lib/cursor_tags";
   import { key_help } from "./lib/keys";
   import { applyKeyAction, markerKey, plotGestures, writeToCenter, zoomOf } from "./lib/plot_gestures";
     import { formatQuantity, levelText, numberText, readoutText } from "./lib/format";
   import type { DecodedFrame } from "./lib/protocol";
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
-  import { drawnMemories, drawnTraces, holds, markerTraceNo, memoryDash, memoryName, nameOf, traceOfMarker, type DrawnMemory } from "./lib/traces";
-  import { buildLines, curveNotice, delayRange, isTransmission, memoryLines as linesOfMemory, markersOnChannel, tileChannels, timeAxis, timeResponse, type Format, type Line, referenceOhm } from "./lib/vna";
+  import { markerTraceNo, memoryDash, memoryName, nameOf, traceOfMarker } from "./lib/traces";
+  import { markersOnChannel, tileChannels, type Format, type Line, referenceOhm } from "./lib/vna";
 
   let {
     session,
@@ -45,16 +46,6 @@
     view: string;
   } = $props();
 
-  interface GateArt {
-    start: number;
-    stop: number;
-    notch: boolean;
-  }
-  interface FaultArt {
-    x: number;
-    label: string;
-  }
-
   const format = $derived(view.replace(/^vna_/, "") as Format);
   /** where the unit does not tell it */
   const axis_names: Partial<Record<Format, string>> = { logmag: "Magnitude", magphase: "Magnitude", returnloss: "Return loss", vswr: "VSWR", delay: "Group delay", time: "Magnitude" };
@@ -71,16 +62,7 @@
   let plotKey = "";
   let fittedX: [number, number] = [0, 0];
   const tileId = getContext<string>("tileId");
-  let units = $state({ y: "", y2: "" });
-  let ranges: { y: { min: number; max: number } | null; y2: { min: number; max: number } | null } = { y: null, y2: null };
-  let lines: Line[] = [];
-  let memoryLines: Line[] = [];
-  let memoryNames: { name: string; x: number; y: number }[] = [];
-  let xValues = new Float64Array(0);
-  let xUnit = "";
-  // The values stay in s or m; only the ticks and the label take the prefix.
-  let timeAxisScale = { factor: 1, unit: "" };
-  let fit: () => { y: Range | null; y2: Range | null } = () => ({ y: null, y2: null });
+  let ranges: { y: Range | null; y2: Range | null } = { y: null, y2: null };
 
   const stale = $derived(isStale(frame?.header.settings_sequence ?? 0, session.lastWriteSequence));
   const provenanceText = $derived(frame === null ? "" : plotProvenance(frame.header.provenance, schema));
@@ -100,25 +82,8 @@
   });
   const corner = $derived(format === "time" ? [] : cornerRows(readouts, frame?.header.x.unit ?? "", measure.active(streamId), frameStep(frame), format).map((row, at) => (shown.length > 1 ? { ...row, extra: `${readouts[at].channel.toUpperCase()} ${row.extra}` } : row)));
   const limitCorner = $derived(worstLimits(measureOfFrame(frame)?.limits));
-  let missing = $state("");
-
-  function curveNoticeOf(header: MeasureHeader | null | undefined, live: { name: string; index: number }[], drawn: DrawnMemory[]): string {
-    const delay = format === "delay";
-    if (!delay && !(unwrap && (format === "phase" || format === "magphase"))) {
-      return "";
-    }
-    const key = delay ? "delay" : "unwrap";
-    const traces = [...live.map(({ name, index }) => ({ name, values: header?.[key]?.[index] })), ...drawn.map((memory) => ({ name: memory.name, values: measureOfFrame(memory.frame)?.[key]?.[0] }))];
-    return curveNotice(traces, delay);
-  }
-
   const timeNotice = $derived(format === "time" ? timeDomainNotice(measureOfFrame(frame)) : { reason: "", warnings: [] });
   let showProvenance = $state(false);
-  let markerPoints: { id: string; x: number }[] = [];
-  let limitArt: { id: string; values: number[]; pieces: LimitPiece[]; failing?: Failing }[] = [];
-  let rippleArt: { id: string; label: string; bands: { from: number; to: number; passed: boolean | null }[] }[] = [];
-  let gateArt: GateArt | null = null;
-  let faultArt: FaultArt[] = [];
   let badgesShown = $state(false);
 
   function onBadgesVisible(visible: boolean): void {
@@ -128,19 +93,27 @@
   const timeDomain = $derived(measure.of(streamId).time_domain);
   const timeDistance = $derived(settings.time_distance === true);
   const timeDb = $derived(settings.time_db === true && timeDomain?.mode === "bandpass");
+  const scene = $derived(
+    frame === null
+      ? null
+      : vnaScene({ frame, format, unwrap, timeDistance, timeDb, channels, shown, settings: measure.of(streamId), hidden: measure.hidden[streamId] ?? [], memories: measure.memoriesOf(streamId), lineShown: (id) => measure.lineShown(streamId, id), readouts }),
+  );
+  const units = $derived(scene?.units ?? { y: "", y2: "" });
   // `left` is the plot area's left edge.
   let zoom = $state.raw<{ min: number; max: number; left: number; hz: boolean } | null>(null);
 
   function resetZoom(): void {
-    plot?.setScale("x", { min: xValues[0], max: xValues[xValues.length - 1] });
+    if (scene !== null) {
+      plot?.setScale("x", { min: scene.xValues[0], max: scene.xValues[scene.xValues.length - 1] });
+    }
   }
 
   function onScale(u: uPlot, key: string): void {
-    if (key !== "x") {
+    if (key !== "x" || scene === null) {
       return;
     }
-    const window = zoomOf(u, xValues, xUnit);
-    zoom = window === null ? null : { ...window, hz: xUnit === "Hz" };
+    const window = zoomOf(u, scene.xValues, scene.xUnit);
+    zoom = window === null ? null : { ...window, hz: scene.xUnit === "Hz" };
   }
 
   function frameXs(): number[] {
@@ -150,9 +123,9 @@
   const gestures = plotGestures({
     plot: () => plot,
     box: () => container,
-    xUnit: () => xUnit,
+    xUnit: () => scene?.xUnit ?? "",
     // The x of a time domain view is no frequency; the lines stand at every marker's x.
-    markers: () => (format === "time" ? [] : (measureOfFrame(frame)?.markers ?? []).flatMap((readout) => (readout.found && readout.x !== undefined ? [{ id: readout.id, x: plotX(readout.x, xUnit) }] : []))),
+    markers: () => (format === "time" ? [] : (measureOfFrame(frame)?.markers ?? []).flatMap((readout) => (readout.found && readout.x !== undefined ? [{ id: readout.id, x: plotX(readout.x, scene?.xUnit ?? "") }] : []))),
     onPick: (id) => measure.pick(streamId, id),
     onMove: (id, x) => void measure.update(streamId, { markers: placeMarker(measure.of(streamId).markers, id, x) }),
   });
@@ -199,92 +172,33 @@
   $effect(() => {
     const el = container;
     const current = frame;
-    if (el === null || current === null) {
+    const drawn = scene;
+    if (el === null || current === null || drawn === null) {
       return;
     }
-    const header = measureOfFrame(current);
-    const traces = measure.of(streamId).traces;
-    const live = drawnTraces(current, traces, measure.hidden[streamId] ?? [], channels).filter((trace) => shown.includes(trace.source));
-    const time = format === "time" ? (header?.time_domain ?? null) : null;
-    if (time !== null) {
-      // Markers, memories, limit lines and ripple bands live on the frequency axis.
-      xValues = Float64Array.from(timeAxis(time, shown[0] ?? "", timeDistance), (value) =>
-        typeof value === "number" ? value : Number.NaN,
-      );
-      xUnit = timeDistance ? "m" : "s";
-      timeAxisScale = axisScale(xValues, xUnit);
-      lines = live.flatMap(({ id, name, index }) =>
-        time.channels[index] == null ? [] : [{ trace: id, color: id, name, label: name, scale: "y" as const, unit: timeDb ? "dB" : "", values: timeResponse(time, index, timeDb) }],
-      );
-      memoryLines = [];
-      memoryNames = [];
-      missing = "";
-      markerPoints = [];
-      limitArt = [];
-      el.dataset.limitStates = "";
-      rippleArt = [];
-      gateArt = gateArtOf(header);
-      faultArt = faultArtOf(time, live);
-      el.dataset.memory = "";
-      el.dataset.bands = "";
-    } else {
-      const hz = axisValues(current.header.x);
-      const scaled = scaleFrequency(hz, current.header.x.unit ?? "");
-      xValues = Float64Array.from(scaled.values);
-      xUnit = scaled.unit;
-      const drawn = drawnMemories(measure.memoriesOf(streamId), current, traces, channels).filter((memory) => shown.includes(memory.source));
-      el.dataset.memory = drawn.map((memory) => memory.name).join(",");
-      markerPoints = readouts.flatMap((readout) => {
-        if (!readout.found || readout.x === undefined || !shown.includes(readout.channel)) {
-          return [];
-        }
-        const setting = measure.of(streamId).markers.find((marker) => marker.id === readout.id);
-        if (readout.memory !== undefined && !drawn.some((memory) => holds(memory, setting, channels))) {
-          return [];
-        }
-        return [{ id: readout.id, x: plotX(readout.x, xUnit) }];
-      });
-      lines = buildLines(current, format, live, unwrap, header?.delay ?? null, header?.unwrap ?? null);
-      memoryLines = drawn.flatMap((memory) => linesOfMemory(memory, format, unwrap));
-      missing = curveNoticeOf(header, live, drawn);
-      memoryNames = drawn.flatMap((memory) => {
-        const line = memoryLines.find((candidate) => candidate.memory === memory);
-        return line === undefined ? [] : [{ name: memory.name, x: xValues[line.values.length - 1] ?? 0, y: line.values[line.values.length - 1] ?? 0 }];
-      });
-      limitArt = limitArtOf(current);
-      el.dataset.limitStates = limitArt.map((line) => line.pieces.map((piece) => piece.state ?? "none").join(",")).join("|");
-      rippleArt = rippleArtOf(current);
-      // for the specs that check a band is drawn
-      el.dataset.bands = rippleArt.map((table) => `${table.id}:${table.bands.map((band) => `${band.from}|${band.to}`).join(",")}`).join(";");
-      gateArt = null;
-      faultArt = [];
-    }
-    // A line above the trace still shows.
-    const ranged = [...lines, ...limitArt.map((line) => ({ trace: 0, color: 0, name: line.id, label: line.id, scale: "y" as const, unit: "", values: Float64Array.from(line.values) }))];
-    const unitsNow = {
-      y: ranged.find((line) => line.scale === "y")?.unit || (format === "time" ? (timeDb ? "dB" : "") : (ranged[0]?.unit ?? "")),
-      y2: ranged.find((line) => line.scale === "y2")?.unit ?? "",
-    };
-    units = unitsNow;
+    const { xValues, xUnit, lines, memoryLines, units } = drawn;
+    el.dataset.memory = drawn.memories.join(",");
+    el.dataset.limitStates = drawn.limitArt.map((line) => line.pieces.map((piece) => piece.state ?? "none").join(",")).join("|");
+    // for the specs that check a band is drawn
+    el.dataset.bands = drawn.rippleArt.map((table) => `${table.id}:${table.bands.map((band) => `${band.from}|${band.to}`).join(",")}`).join(";");
     const shownData = [format, unwrap, timeDb, timeDistance, xUnit, xValues[0], xValues[xValues.length - 1], lines.map((line) => line.label).join(",")].join(":");
     const complete = current.header.complete !== false && lines.length > 0;
-    fit = () => rangesOf(ranged, format, unwrap);
     const axisRange = (scale: "y" | "y2"): Range | null => {
-      const own = axisSetting(settings, scale, unitsNow[scale]);
+      const own = axisSetting(settings, scale, units[scale]);
       if (own === "auto") {
-        return fit()[scale];
+        return drawn.fit()[scale];
       }
-      return own ?? holdRange(`${tileId}:${scale}`, shownData, complete, () => fit()[scale]);
+      return own ?? holdRange(`${tileId}:${scale}`, shownData, complete, () => drawn.fit()[scale]);
     };
     const nextY = axisRange("y");
     ranges = { y: nextY, y2: format === "magphase" ? axisRange("y2") : null };
-    const key = [format, xUnit, format === "time" ? timeAxisScale.unit : "", unitsNow.y, unitsNow.y2, ...[...lines, ...memoryLines].map((line) => `${line.label}:${line.scale}:${line.color}`), scheme].join("|");
-    const data = plotData();
+    const key = [format, xUnit, format === "time" ? drawn.timeAxisScale.unit : "", units.y, units.y2, ...[...lines, ...memoryLines].map((line) => `${line.label}:${line.scale}:${line.color}`), scheme].join("|");
+    const data = plotData(drawn);
     if (plot === null || key !== plotKey) {
       plot?.destroy();
       zoom = null;
       plotKey = key;
-      plot = new uPlot(plotOptions(el.clientWidth, el.clientHeight), data, el);
+      plot = new uPlot(plotOptions(drawn, el.clientWidth, el.clientHeight), data, el);
       fittedX = [xValues[0], xValues[xValues.length - 1]];
     } else {
       fittedX = setDataKeepingZoom(plot, data, fittedX);
@@ -301,23 +215,25 @@
     el.dataset.yMax = String(plot.scales.y.max ?? "");
     // for the specs that drag a marker
     const canvas = plot;
-    el.dataset.markerPos = markerPoints.map((marker) => `${marker.id}:${Math.round(canvas.valToPos(marker.x, "x", true))}`).join(";");
+    el.dataset.markerPos = drawn.markerPoints.map((marker) => `${marker.id}:${Math.round(canvas.valToPos(marker.x, "x", true))}`).join(";");
     el.dataset.channels = lines.map((line) => line.label).join(",");
     // for the specs that check what it draws
     el.dataset.peak = format === "time" ? String(peakOf(lines, xValues)) : "";
-    el.dataset.faults = format === "time" ? faultArt.map((mark) => `${mark.x}|${mark.label}`).join(";") : "";
+    el.dataset.faults = format === "time" ? drawn.faultArt.map((mark) => `${mark.x}|${mark.label}`).join(";") : "";
   });
 
   /** uPlot skips null only. */
-  function plotData(): uPlot.AlignedData {
+  function plotData({ xValues, lines, memoryLines }: VnaScene): uPlot.AlignedData {
     return [xValues, ...[...lines, ...memoryLines].map((line) => Array.from(line.values, (value) => (Number.isFinite(value) ? value : null)))];
   }
 
   function picture(): ViewPicture | null {
     const current = frame;
-    if (current === null || lines.length === 0) {
+    const shot = scene;
+    if (current === null || shot === null || shot.lines.length === 0) {
       return null;
     }
+    const { lines, memoryLines, limitArt, gateArt, xUnit } = shot;
     const drawn = [...lines, ...memoryLines];
     // Two axes have no free edge to name the lines at.
     const edge = (): EdgeName[] =>
@@ -346,7 +262,7 @@
       subject: names,
       frame: current,
       stream,
-      parts: [{ caption: names, aspect: aspectOf(container), draw: (width, height) => plotPicture(plotOptions, plotData(), plot, { width, height }, edge(), drawn.map((line) => line.label)) }],
+      parts: [{ caption: names, aspect: aspectOf(container), draw: (width, height) => plotPicture((w, h) => plotOptions(shot, w, h), plotData(shot), plot, { width, height }, edge(), drawn.map((line) => line.label)) }],
       traces: drawn.map((line) => {
         const source = traces.find((trace) => trace.id === line.trace)?.source ?? "";
         return line.memory !== undefined ? memoryTrace(line.label, line.memory, colorOf(line)) : { key: line.label, name: line.label, color: colorOf(line), ...channelText(current, schema, source, line.trace) };
@@ -366,7 +282,7 @@
     onSettings({ ranges: withAxis(settings, scale, range, units[scale]) });
   }
 
-  const fitOnce = (scale: "y" | "y2"): void => setRange(scale, fit()[scale]);
+  const fitOnce = (scale: "y" | "y2"): void => setRange(scale, scene?.fit()[scale] ?? null);
 
   /** The sides stand in `data-clip`. */
   function drawClip(u: uPlot): void {
@@ -394,191 +310,12 @@
     return at;
   }
 
-  function gateArtOf(header: MeasureHeader | null): GateArt | null {
-    const gate = header?.time_gate;
-    if (gate === null || gate === undefined) {
-      return null;
-    }
-    return { start: gate.start * distanceFactor(), stop: gate.stop * distanceFactor(), notch: timeDomain?.gate?.type === "notch" };
-  }
-
-  function faultArtOf(time: TimeDomainReadout, live: { source: string; index: number }[]): FaultArt[] {
-    const marks: FaultArt[] = [];
-    const vf = timeDomain?.velocity_factor ?? 1;
-    for (const { source: id, index } of live) {
-      const list = time.faults[index] ?? [];
-      // The server's fault distance is t·vf·c/2; distanceFactor() is 1 in time mode, so it cannot serve here.
-      const rule = (vf * speed_of_light) / (isTransmission(id) ? 1 : 2);
-      for (const fault of list) {
-        const x = timeDistance ? fault.distance : fault.distance / rule;
-        marks.push({ x, label: formatQuantity(x, xUnit, 4) });
-      }
-    }
-    return marks;
-  }
-
-  /** t·vf·c/2 for a reflection, t·vf·c for a transmission */
-  function distanceFactor(): number {
-    if (!timeDistance) {
-      return 1;
-    }
-    const vf = timeDomain?.velocity_factor ?? 1;
-    return (vf * speed_of_light) / (isTransmission(shown[0] ?? "") ? 1 : 2);
-  }
-
-  /** The same resolution as the server's `read_channel`. */
-  function ruleChannel(channel: string | undefined, traceNo: number | undefined): string {
-    if (channel !== undefined && channel !== "") {
-      return channel;
-    }
-    const source = measure.of(streamId).traces.find((candidate) => candidate.id === (traceNo ?? 1))?.source ?? "";
-    return source === "" ? (channels[0] ?? "") : source;
-  }
-
-  /** Stable from frame to frame; the group delay reads only the points within 30 dB of the peak. */
-  function rangesOf(drawn: Line[], shownFormat: Format, unwrapped: boolean): typeof ranges {
-    // A drawn limit line has trace 0, so it finds none.
-    const live = frame === null ? [] : drawnTraces(frame, measure.of(streamId).traces, [], channels);
-    const magnitudesOf = (line: Line | undefined): Float64Array | null => {
-      const index = live.find((trace) => trace.id === line?.trace)?.index;
-      return frame === null || index === undefined ? null : magnitudeDb(frame.channels[index].values);
-    };
-    const on = (scale: "y" | "y2"): Float64Array[] => drawn.filter((line) => line.scale === scale).map((line) => line.values);
-    // An unwrapped phase walks wherever noise takes it: only the points near the peak count.
-    const phaseRange = (values: Float64Array[]) => (unwrapped ? atLeast(roundedRange(values.map((line, index) => overNoise(line, index)), 90), 180) : { min: -180, max: 180 });
-    const overNoise = (values: Float64Array, index: number): Float64Array => {
-      const magnitudes = magnitudesOf(drawn.filter((line) => line.unit === "°")[index]);
-      if (magnitudes === null) {
-        return values;
-      }
-      const peak = magnitudes.reduce((top, value) => Math.max(top, value), -Infinity);
-      return values.map((value, at) => (magnitudes[at] >= peak - 30 ? value : Number.NaN));
-    };
-    // At least 40 dB, so a flat trace does not fill the plot with its ripple.
-    const decibels = (values: Float64Array[]): Range | null => {
-      const range = roundedRange(values, 10);
-      return range === null ? null : levelRange(range.min, range.max, 40);
-    };
-    switch (shownFormat) {
-      case "logmag":
-      case "returnloss":
-        return { y: decibels(on("y")), y2: null };
-      case "magphase":
-        return { y: decibels(on("y")), y2: phaseRange(on("y2")) };
-      case "phase":
-        return { y: phaseRange(on("y")), y2: null };
-      case "vswr": {
-        const top = roundedRange(on("y"), 1)?.max ?? 2;
-        return { y: { min: 1, max: Math.min(Math.max(top, 2), 10) }, y2: null };
-      }
-      case "delay": {
-        let range: { min: number; max: number } | null = null;
-        drawn.forEach((line) => {
-          const magnitudes = magnitudesOf(line);
-          const own = magnitudes === null ? null : delayRange(line.values, magnitudes);
-          if (own !== null) {
-            range = range === null ? own : { min: Math.min(range.min, own.min), max: Math.max(range.max, own.max) };
-            return;
-          }
-          for (const value of line.values) {
-            if (Number.isFinite(value)) {
-              range = range === null ? { min: value, max: value } : { min: Math.min(range.min, value), max: Math.max(range.max, value) };
-            }
-          }
-        });
-        return { y: range === null ? null : niceRange(atLeast(range, 10)), y2: null }; // at least 10 ns
-      }
-      case "time": {
-        // The margin keeps the axis still on a noisy trace.
-        let range: { min: number; max: number } | null = null;
-        for (const values of on("y")) {
-          for (const value of values) {
-            if (Number.isFinite(value)) {
-              range = range === null ? { min: value, max: value } : { min: Math.min(range.min, value), max: Math.max(range.max, value) };
-            }
-          }
-        }
-        if (range === null) {
-          return { y: null, y2: null };
-        }
-        const margin = (range.max - range.min) * 0.1 || 1;
-        const fitted = { min: Math.min(range.min, 0), max: range.max + margin };
-        return { y: niceRange(atLeast(fitted, timeDb ? 40 : 0.1)), y2: null };
-      }
-    }
-  }
-
-  function atLeast<R extends Range | null>(range: R, span: number): R {
-    if (range === null || range.max - range.min >= span) {
-      return range;
-    }
-    const middle = (range.min + range.max) / 2;
-    return { min: middle - span / 2, max: middle + span / 2 } as R;
-  }
-
-  /** "" for magnitude with phase: it mixes two scales. */
-  function limitFormatOf(shownFormat: Format): string {
-    if (shownFormat === "magphase") {
-      return "";
-    }
-    return shownFormat === "vswr" ? "swr" : shownFormat;
-  }
-
-  /** A delay line is in seconds, the view in nanoseconds. */
-  function limitArtOf(current: DecodedFrame): typeof limitArt {
-    const wanted = limitFormatOf(format);
-    if (wanted === "") {
-      return [];
-    }
-    const header = measureOfFrame(current);
-    const out: typeof limitArt = [];
-    for (const line of measure.of(streamId).limits ?? []) {
-      if (line.relative === true || (line.format ?? "logmag") !== wanted || !measure.lineShown(streamId, line.id)) {
-        continue;
-      }
-      if (!shown.includes(ruleChannel(line.channel, line.trace_no))) {
-        continue;
-      }
-      const values = sampleLimitLine(line, xValues, xUnit, 0, 0);
-      const entry = header?.limits?.lines.find((candidate) => candidate.id === line.id);
-      out.push({
-        id: line.id,
-        failing: failingOf(entry, xUnit),
-        values: format === "delay" ? values.map((value) => value * 1e9) : values,
-        pieces: limitPieces(line, entry, xUnit),
-      });
-    }
-    return out;
-  }
-
-  function rippleArtOf(current: DecodedFrame): { id: string; label: string; bands: { from: number; to: number; passed: boolean | null }[] }[] {
-    const wanted = limitFormatOf(format);
-    if (wanted === "") {
-      return [];
-    }
-    const header = measureOfFrame(current);
-    return (measure.of(streamId).ripple ?? []).flatMap((table) => {
-      if ((table.format ?? "logmag") !== wanted) {
-        return [];
-      }
-      if (!shown.includes(ruleChannel(undefined, table.trace_no))) {
-        return [];
-      }
-      const result = header?.ripple?.tables.find((candidate) => candidate.id === table.id);
-      return [{
-        id: table.id,
-        label: table.name === undefined || table.name === "" ? table.id : table.name,
-        bands: table.bands.map((band, index) => ({ from: plotX(band.f1, xUnit), to: plotX(band.f2, xUnit), passed: result?.bands?.[index]?.passed ?? null })),
-      }];
-    });
-  }
-
   /** uPlot would write `0` for `0.00000002`. */
-  function timeTick(value: number): string {
-    return numberText(Number((value / timeAxisScale.factor).toPrecision(12)));
+  function timeTick(value: number, factor: number): string {
+    return numberText(Number((value / factor).toPrecision(12)));
   }
 
-  function plotOptions(width: number, height: number): uPlot.Options {
+  function plotOptions({ xUnit, timeAxisScale, lines, memoryLines }: VnaScene, width: number, height: number): uPlot.Options {
     const grid = cssColor("--uplot-grid", "#c9ccd2");
     const axisColor = cssColor("--uplot-axis", "#5a6068");
     const rangeOf = (scale: "y" | "y2") => (_u: uPlot, min: number, max: number): uPlot.Range.MinMax => {
@@ -589,7 +326,7 @@
     const ticks = (_u: uPlot, splits: number[], _axis: number, _space: number, step: number): string[] => tickTexts(splits, step);
     const xAxis: uPlot.Axis = { ...axisStyle("x", grid, axisColor), label: axisTitle(format === "time" ? timeAxisScale.unit : xUnit), values: ticks };
     if (format === "time") {
-      xAxis.values = (_u: uPlot, splits: number[]) => splits.map((value) => timeTick(value));
+      xAxis.values = (_u: uPlot, splits: number[]) => splits.map((value) => timeTick(value, timeAxisScale.factor));
     }
     const axes: uPlot.Axis[] = [
       xAxis,
@@ -629,171 +366,16 @@
       series: [{}, ...drawn.map((line) => ({ label: line.label, scale: line.scale, stroke: cssColor(colorOf(line), "#0057b8"), width: 1.5, ...(line.memory === undefined ? {} : { dash: memoryDash(line.memory.slot) }) }))],
       axes,
       hooks: {
-        draw: [drawLimitArt, drawTimeArt, drawMarkers, drawClip],
+        // the scene of the moment: the plot outlives a frame
+        draw: [
+          (u) => scene !== null && drawLimitArt(u, scene),
+          (u) => scene !== null && format === "time" && drawTimeArt(u, scene, badgesShown),
+          (u) => scene !== null && drawMarkerLines(u, scene, container?.parentElement?.querySelector(".rocorner")),
+          drawClip,
+        ],
         setScale: [onScale],
       },
     };
-  }
-
-  function drawLimitArt(u: uPlot): void {
-    const ctx = u.ctx;
-    const ratio = pixelRatio();
-    const colorOf = (passed: boolean | null): string => limitColor(passed === null ? null : passed ? "pass" : "fail");
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(u.bbox.left, u.bbox.top, u.bbox.width, u.bbox.height);
-    ctx.clip();
-    ctx.font = `${11 * ratio}px ${plot_font}`;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "top";
-    for (const table of rippleArt) {
-      for (const band of table.bands) {
-        const x1 = u.valToPos(band.from, "x", true);
-        const x2 = u.valToPos(band.to, "x", true);
-        if (!Number.isFinite(x1) || !Number.isFinite(x2)) {
-          continue;
-        }
-        ctx.fillStyle = `${colorOf(band.passed)}24`; // ~14 %
-        ctx.fillRect(x1, u.bbox.top, x2 - x1, u.bbox.height);
-        ctx.strokeStyle = colorOf(band.passed);
-        ctx.setLineDash([4 * ratio, 4 * ratio]);
-        ctx.beginPath();
-        ctx.moveTo(x1, u.bbox.top);
-        ctx.lineTo(x1, u.bbox.top + u.bbox.height);
-        ctx.moveTo(x2, u.bbox.top);
-        ctx.lineTo(x2, u.bbox.top + u.bbox.height);
-        ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.fillStyle = cssColor("--text", "#1b1f24");
-        ctx.fillText(table.label, (x1 + x2) / 2, u.bbox.top + 2 * ratio);
-      }
-    }
-    ctx.setLineDash([4 * ratio, 4 * ratio]);
-    ctx.lineWidth = 2 * ratio;
-    for (const line of limitArt) {
-      ctx.strokeStyle = limitStroke(u, line.pieces);
-      ctx.beginPath();
-      let open = false;
-      for (let index = 0; index < line.values.length && index < xValues.length; ++index) {
-        const value = line.values[index];
-        if (!Number.isFinite(value)) {
-          open = false;
-          continue;
-        }
-        const cx = u.valToPos(xValues[index], "x", true);
-        const cy = u.valToPos(value, "y", true);
-        if (open) {
-          ctx.lineTo(cx, cy);
-        } else {
-          ctx.moveTo(cx, cy);
-          open = true;
-        }
-      }
-      ctx.stroke();
-      if (line.failing !== undefined) {
-        const at = (index: number): [number, number] => [u.valToPos(xValues[index], "x", true), u.valToPos(line.values[index], "y", true)];
-        drawFailing(ctx, at, failingPoints(xValues, line.values, line.failing), ratio);
-      }
-    }
-    ctx.restore();
-  }
-
-  function drawTimeArt(u: uPlot): void {
-    if (format !== "time") {
-      return;
-    }
-    const ctx = u.ctx;
-    const ratio = pixelRatio();
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(u.bbox.left, u.bbox.top, u.bbox.width, u.bbox.height);
-    ctx.clip();
-    ctx.font = `${11 * ratio}px ${plot_font}`;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "top";
-    if (gateArt !== null) {
-      const x1 = u.valToPos(gateArt.start, "x", true);
-      const x2 = u.valToPos(gateArt.stop, "x", true);
-      if (Number.isFinite(x1) && Number.isFinite(x2)) {
-        const color = gateArt.notch ? "#b28600" : "#0057b8";
-        ctx.fillStyle = `${color}24`; // ~14 %
-        ctx.fillRect(Math.min(x1, x2), u.bbox.top, Math.abs(x2 - x1), u.bbox.height);
-        ctx.strokeStyle = color;
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(x1, u.bbox.top);
-        ctx.lineTo(x1, u.bbox.top + u.bbox.height);
-        ctx.moveTo(x2, u.bbox.top);
-        ctx.lineTo(x2, u.bbox.top + u.bbox.height);
-        ctx.stroke();
-      }
-    }
-    ctx.strokeStyle = "#b28600";
-    ctx.setLineDash([3 * ratio, 3 * ratio]);
-    // Labels of close faults would overlap: each takes the first row where it fits, below the badges.
-    const placed: { row: number; x1: number; x2: number }[] = [];
-    const rowStep = 13 * ratio;
-    const rowTop = u.bbox.top + (badgesShown ? 26 : 14) * ratio;
-    for (const fault of faultArt) {
-      const cx = u.valToPos(fault.x, "x", true);
-      if (!Number.isFinite(cx)) {
-        continue;
-      }
-      ctx.beginPath();
-      ctx.moveTo(cx, u.bbox.top);
-      ctx.lineTo(cx, u.bbox.top + u.bbox.height);
-      ctx.stroke();
-      const half = ctx.measureText(fault.label).width / 2;
-      const right = u.bbox.left + u.bbox.width;
-      const lx = Math.min(Math.max(cx, u.bbox.left + half + 2 * ratio), right - half - 2 * ratio);
-      const x1 = lx - half;
-      const x2 = lx + half;
-      let row = 0;
-      while (placed.some((mark) => mark.row === row && x1 < mark.x2 && x2 > mark.x1)) {
-        ++row;
-      }
-      placed.push({ row, x1, x2 });
-      const ty = rowTop + row * rowStep;
-      ctx.fillStyle = cssColor("--surface", "#ffffff");
-      ctx.globalAlpha = 0.85;
-      ctx.fillRect(x1 - 2 * ratio, ty - 1 * ratio, x2 - x1 + 4 * ratio, 12 * ratio);
-      ctx.globalAlpha = 1;
-      ctx.fillStyle = cssColor("--text", "#1b1f24");
-      ctx.fillText(fault.label, lx, ty);
-    }
-    ctx.setLineDash([]);
-    ctx.restore();
-  }
-
-  function drawMarkers(u: uPlot): void {
-    const ctx = u.ctx;
-    const ratio = pixelRatio();
-    ctx.save();
-    ctx.strokeStyle = cssColor("--uplot-axis", "#5a6068");
-    ctx.fillStyle = cssColor("--text", "#1b1f24");
-    ctx.font = `${11 * ratio}px ${plot_font}`;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "top";
-    drawLineNames(u, memoryNames);
-    // A name under the readout corner moves below it.
-    const canvas = ctx.canvas.getBoundingClientRect();
-    const box = drawingPicture() ? undefined : container?.parentElement?.querySelector(".rocorner")?.getBoundingClientRect();
-    for (const marker of markerPoints) {
-      const cx = u.valToPos(marker.x, "x", true);
-      if (isLeftOut(marker.id) || !Number.isFinite(cx) || cx < u.bbox.left || cx > u.bbox.left + u.bbox.width) {
-        continue;
-      }
-      ctx.beginPath();
-      ctx.moveTo(cx, u.bbox.top);
-      ctx.lineTo(cx, u.bbox.top + u.bbox.height);
-      ctx.stroke();
-      const half = ctx.measureText(marker.id).width / 2;
-      const beside = half + 3 * ratio;
-      const nx = cx + (cx + beside + half > u.bbox.left + u.bbox.width ? -beside : beside);
-      const under = box !== undefined && nx + half > (box.left - canvas.left) * ratio && nx - half < (box.right - canvas.left) * ratio;
-      ctx.fillText(marker.id, nx, under ? (box.bottom - canvas.top + 2) * ratio : u.bbox.top + 2 * ratio);
-    }
-    ctx.restore();
   }
 
   const tile = getContext<TileExports | undefined>("exports");
@@ -864,8 +446,8 @@
     <p class="message">Time domain is off: Traces › Time domain</p>
   {:else if timeNotice.reason !== ""}
     <p class="message" data-time-reason>{timeNotice.reason}</p>
-  {:else if missing !== ""}
-    <p class="message" data-curve-reason>{missing}</p>
+  {:else if (scene?.missing ?? "") !== ""}
+    <p class="message" data-curve-reason>{scene?.missing}</p>
   {/if}
   {#if showProvenance}
     <p class="provenance">{provenanceText}</p>
