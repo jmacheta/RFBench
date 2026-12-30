@@ -147,6 +147,8 @@ std::expected<LevelRequest, std::string> parse_level_request(nlohmann::json cons
   out.max_gain_points =
       static_cast<std::size_t>(number("max_gain_points", 0, most_gain_points)
                                    .value_or(static_cast<double>(hand ? out.gain_points : std::max(out.gain_points, auto_gain_max))));
+  out.gain_points = std::min(out.gain_points, out.max_gain_points);
+  out.points = std::min(out.points, out.max_points);
   out.settle = std::chrono::milliseconds{static_cast<int>(number("settle_ms", 0, longest_settle_ms).value_or(default_settle_ms))};
   if(!problem.empty()) {
     return std::unexpected(problem);
@@ -490,8 +492,8 @@ Result<std::optional<double>> DeviceManager::Impl::LevelSequence::measure_point(
 
 // The grid, then midpoints where the line between two points misses, until the point limit.
 Result<void> DeviceManager::Impl::LevelSequence::measure_points() {
-  auto const grid = measure::log_grid(range.first, range.second, std::min(request.points, request.max_points));
-  steps = request.max_points + (std::min(request.gain_points, request.max_gain_points) * receiver.gains.size());
+  auto const grid = measure::log_grid(range.first, range.second, request.points);
+  steps = request.max_points + (request.gain_points * receiver.gains.size());
   std::deque<std::pair<std::pair<double, double>, std::pair<double, double>>> intervals; // (Hz, K) at both ends
   std::optional<std::pair<double, double>> last;
   for(double const freq_hz : grid) {

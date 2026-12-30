@@ -12,6 +12,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <utility>
@@ -294,6 +295,17 @@ TEST_F(LevelTest, CompressionAndALeakDoNotSpoilTheOtherPoints) {
       EXPECT_EQ(point.at("flags"), json::array({"nonlinear"}));
     }
   }
+}
+
+TEST_F(LevelTest, TheGainStepsStartAtNoMoreFrequenciesThanTheirLimit) {
+  bench();
+  json const done_run = run(request({{"gain_points", 5}, {"max_gain_points", 2}}));
+  ASSERT_TRUE(done_run.contains("result")) << done_run.dump();
+  std::set<double> stepped;
+  for(auto const &table : exported_curve("bench")["gains"]) {
+    stepped.insert(table["hz"].get<double>());
+  }
+  EXPECT_EQ(stepped.size(), 2U);
 }
 
 TEST_F(LevelTest, AGeneratorSetByHandIsAskedForEveryLevel) {
