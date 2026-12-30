@@ -78,20 +78,46 @@ constexpr std::string_view hex_digits = "0123456789abcdef";
                .id = ""};
 }
 
+struct ContextExit {
+  void operator()(libusb_context *context) const { libusb_exit(context); }
+};
+struct ListFree {
+  void operator()(libusb_device **devices) const { libusb_free_device_list(devices, 1); }
+};
+struct HandleClose {
+  void operator()(libusb_device_handle *handle) const { libusb_close(handle); }
+};
+using Context = std::unique_ptr<libusb_context, ContextExit>;
+using DeviceList = std::unique_ptr<libusb_device *, ListFree>;
+using Handle = std::unique_ptr<libusb_device_handle, HandleClose>;
+
+// No handle when the device has another serial.
+[[nodiscard]] Result<Handle> open_with_serial(libusb_device *device, std::uint8_t serial_index, std::string const &serial) {
+  libusb_device_handle *raw = nullptr;
+  if(auto const opened = libusb_open(device, &raw); opened != 0) {
+    return std::unexpected{usb_error(opened, "opening the LibreVNA")};
+  }
+  Handle handle{raw};
+  std::array<char, 64> text{};
+  if(libusb_get_string_descriptor_ascii(raw, serial_index,
+                                        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): the libusb signature takes unsigned char*
+                                        reinterpret_cast<unsigned char *>(text.data()), static_cast<int>(text.size())) <= 0 ||
+     std::string_view{text.data()} != serial) {
+    handle.reset();
+  }
+  return handle;
+}
+
 // The destructor sends nothing.
 class UsbLink final : public PacketLink {
 public:
-  UsbLink(libusb_context *context, libusb_device_handle *handle) RFBENCH_PRE(context != nullptr && handle != nullptr)
-      : context{context}, handle{handle} {}
+  UsbLink(Context context, Handle handle) RFBENCH_PRE(context != nullptr && handle != nullptr)
+      : context{std::move(context)}, handle{std::move(handle)} {}
   UsbLink(UsbLink const &) = delete;
   UsbLink &operator=(UsbLink const &) = delete;
   UsbLink(UsbLink &&) = delete;
   UsbLink &operator=(UsbLink &&) = delete;
-  ~UsbLink() override {
-    libusb_release_interface(handle, interface_number);
-    libusb_close(handle);
-    libusb_exit(context);
-  }
+  ~UsbLink() override { libusb_release_interface(handle.get(), interface_number); }
 
   [[nodiscard]] Result<void> send(Packet const &packet) override {
     auto wire = encode_packet(packet.type, packet.payload);
@@ -100,7 +126,7 @@ public:
     }
     int transferred = 0;
     auto const wanted = static_cast<int>(wire->size());
-    auto const done = libusb_bulk_transfer(handle, endpoint_data_out, wire->data(), wanted, &transferred, send_timeout_ms);
+    auto const done = libusb_bulk_transfer(handle.get(), endpoint_data_out, wire->data(), wanted, &transferred, send_timeout_ms);
     if(done != 0 || transferred != wanted) {
       return std::unexpected{usb_error(done != 0 ? done : LIBUSB_ERROR_IO, "sending " + std::string{packet_name(packet.type)})};
     }
@@ -109,7 +135,7 @@ public:
 
   [[nodiscard]] Result<std::optional<Packet>> receive(std::chrono::milliseconds timeout) override {
     auto const read = [this](std::span<std::uint8_t> buffer, int &transferred, unsigned int wait_ms) {
-      return libusb_bulk_transfer(handle, endpoint_data_in, buffer.data(), static_cast<int>(buffer.size()), &transferred, wait_ms);
+      return libusb_bulk_transfer(handle.get(), endpoint_data_in, buffer.data(), static_cast<int>(buffer.size()), &transferred, wait_ms);
     };
     return receive_packet(decoder, last_byte, timeout, read, [this] { drain_log(); });
   }
@@ -117,8 +143,8 @@ public:
   void discard_input() override { decoder.discard(); }
 
 private:
-  libusb_context *context;
-  libusb_device_handle *handle;
+  Context context; // exits after the handle is closed
+  Handle handle;
   PacketDecoder decoder;
   SteadyTime last_byte = steady_now();
 
@@ -126,7 +152,7 @@ private:
   void drain_log() {
     std::array<std::uint8_t, 64> buffer{};
     int transferred = 0;
-    std::ignore = libusb_bulk_transfer(handle, endpoint_log_in, buffer.data(), static_cast<int>(buffer.size()), &transferred, log_timeout_ms);
+    std::ignore = libusb_bulk_transfer(handle.get(), endpoint_log_in, buffer.data(), static_cast<int>(buffer.size()), &transferred, log_timeout_ms);
   }
 };
 
@@ -380,50 +406,39 @@ Result<std::optional<Packet>> receive_packet(PacketDecoder &decoder, SteadyTime 
 }
 
 Result<std::unique_ptr<PacketLink>> open_usb_link(std::string const &serial) {
-  libusb_context *context = nullptr;
-  if(auto const init = libusb_init(&context); init != 0) {
+  libusb_context *raw_context = nullptr;
+  if(auto const init = libusb_init(&raw_context); init != 0) {
     return std::unexpected{usb_error(init, "initialising libusb")};
   }
-  libusb_device **devices = nullptr;
-  auto const count = libusb_get_device_list(context, &devices);
+  Context context{raw_context};
+  libusb_device **raw_devices = nullptr;
+  auto const count = libusb_get_device_list(context.get(), &raw_devices);
   if(count < 0) {
-    libusb_exit(context);
     return std::unexpected{usb_error(static_cast<int>(count), "listing the USB devices")};
   }
+  DeviceList const devices{raw_devices};
   std::optional<Error> first_failure;
-  for(libusb_device *const *entry = devices; *entry != nullptr; ++entry) {
+  for(libusb_device *const *entry = devices.get(); *entry != nullptr; ++entry) {
     libusb_device_descriptor descriptor{};
     if(libusb_get_device_descriptor(*entry, &descriptor) != 0 || descriptor.idVendor != usb_vendor_id || descriptor.idProduct != usb_product_id ||
        descriptor.iSerialNumber == 0) {
       continue;
     }
-    libusb_device_handle *handle = nullptr;
-    auto const opened = libusb_open(*entry, &handle);
-    if(opened != 0) {
+    auto handle = open_with_serial(*entry, descriptor.iSerialNumber, serial);
+    if(!handle.has_value()) {
       if(!first_failure.has_value()) {
-        first_failure = usb_error(opened, "opening the LibreVNA");
+        first_failure = handle.error();
       }
       continue;
     }
-    std::array<char, 64> text{};
-    if(libusb_get_string_descriptor_ascii(handle, descriptor.iSerialNumber,
-                                          // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): the libusb signature takes unsigned char*
-                                          reinterpret_cast<unsigned char *>(text.data()), static_cast<int>(text.size())) <= 0 ||
-       std::string_view{text.data()} != serial) {
-      libusb_close(handle);
+    if(*handle == nullptr) {
       continue;
     }
-    if(auto const claimed = libusb_claim_interface(handle, interface_number); claimed != 0) {
-      libusb_close(handle);
-      libusb_free_device_list(devices, 1);
-      libusb_exit(context); // every other exit path releases the context; a failed claim must not leak it
+    if(auto const claimed = libusb_claim_interface(handle->get(), interface_number); claimed != 0) {
       return std::unexpected{usb_error(claimed, "claiming the interface of the LibreVNA " + serial)};
     }
-    libusb_free_device_list(devices, 1);
-    return std::make_unique<UsbLink>(context, handle);
+    return std::make_unique<UsbLink>(std::move(context), std::move(*handle));
   }
-  libusb_free_device_list(devices, 1);
-  libusb_exit(context);
   if(first_failure.has_value()) {
     return std::unexpected{*first_failure};
   }
