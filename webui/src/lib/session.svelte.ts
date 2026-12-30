@@ -303,7 +303,7 @@ export class DeviceSession {
   }
 
   noteWrite = (sequence: number): void => {
-    this.lastWriteSequence = sequence;
+    this.lastWriteSequence = Math.max(this.lastWriteSequence, sequence);
   };
 
   /** Named as pending after `pending_after_ms`, also when its chip is closed. */
@@ -854,7 +854,7 @@ export class DeviceSession {
     this.commandError = null;
     this.runPending = run;
     try {
-      await this.write(parameter.id, run);
+      await this.send([[parameter.id, run]]);
     } catch (reason) {
       this.commandError = errorMessage(reason);
     }
@@ -880,10 +880,16 @@ export class DeviceSession {
 
   /** In order; the first `rejected` outcome throws as `write` does. */
   async writeAll(changes: [string, unknown][]): Promise<void> {
-    const response = await this.client.request<{ results?: { outcome: string; message?: string }[] }>("device.write", {
+    await this.send(changes, this.noteWrite);
+  }
+
+  /** `written` greys the frames of older settings, also when an entry was refused. */
+  private async send(changes: [string, unknown][], written?: (sequence: number) => void): Promise<void> {
+    const response = await this.client.request<{ results?: { outcome: string; message?: string }[]; settings_sequence?: number }>("device.write", {
       device: this.deviceId,
       changes,
     });
+    written?.(response.settings_sequence ?? 0);
     const refused = response.results?.find((entry) => entry.outcome === "rejected");
     if (refused !== undefined) {
       throw new Error(refused.message ?? "rejected");

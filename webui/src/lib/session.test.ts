@@ -160,6 +160,21 @@ describe("SessionPool", () => {
     expect(await session.command([["center", 2]])).toBe(true);
     expect(session.commandError).toBeNull();
   });
+  it("greys the older frames after a write from anywhere, but not after Run/Stop", async () => {
+    const { client, emit } = fakeClient();
+    let sequence = 7;
+    client.request = (() => Promise.resolve({ results: [{ outcome: "applied" }], settings_sequence: sequence })) as typeof client.request;
+    const session = new SessionPool(client).acquire("d1");
+    await session.command([["center", 1]]);
+    expect(session.lastWriteSequence).toBe(7);
+    emit("device.schema", { device: "d1", schema: { parameters: [{ id: "run", type: "boolean", access: "read_write", tag: "spectrum.continuous" }] } });
+    sequence = 9;
+    await session.setContinuous(false);
+    expect(session.lastWriteSequence).toBe(7);
+    sequence = 3; // a late answer
+    await session.write("center", 2);
+    expect(session.lastWriteSequence).toBe(7);
+  });
   it("tells a refused write of a closed field in the status strip", () => {
     const { client } = fakeClient();
     const session = new SessionPool(client).acquire("d1");
