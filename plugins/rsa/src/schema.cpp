@@ -641,6 +641,7 @@ Schema RsaDevice::build_schema() const {
                                    {"generator.output", Value{false}},
                                    {"unit.power", Value{std::string{"dBm"}}},
                                    {"trigger.mode", Value{std::string{"auto"}}},
+                                   {"sweep_time", Value{default_sweep_time_s}},
                                    {"continuous", Value{true}}});
   if(mode == Mode::dpx) {
     set_defaults(schema.parameters, dpx_defaults());

@@ -65,4 +65,86 @@ TEST_F(Rsa, ASweepPendingWhenTheLastWatcherWentIsStopped) {
   EXPECT_EQ(fake().count_of("SPECTRUM_AcquireTrace"), 1) << "a new sweep, not the old one";
 }
 
+TEST_F(Rsa, AnIqStreamStartedAgainBeginsWithAGap) {
+  open();
+  written({{Id{"mode"}, Value{std::string{"iq"}}}});
+  ASSERT_TRUE(acquire_until(1).has_value());
+  EXPECT_FALSE(probe.frames().back().gap);
+  probe.script([] { return StopReason::idle; });
+  ASSERT_TRUE(dev().acquire(probe).has_value());
+  ASSERT_TRUE(acquire_until(2).has_value());
+  EXPECT_TRUE(probe.frames().back().gap);
+}
+
+TEST_F(Rsa, AnIqTimestampThatStartsAgainGivesANewOrigin) {
+  open();
+  written({{Id{"mode"}, Value{std::string{"iq"}}}});
+  ASSERT_TRUE(acquire_until(1).has_value());
+  probe.script([] { return StopReason::idle; });
+  ASSERT_TRUE(dev().acquire(probe).has_value());
+  fake().stream_ticks = 0;
+  ASSERT_TRUE(acquire_until(2).has_value());
+  EXPECT_DOUBLE_EQ(std::get<Grid>(probe.frames().back().x.points).start, 0);
+}
+
+TEST_F(Rsa, ADpxThatFailedToRunIsStartedAgain) {
+  open();
+  written({{Id{"mode"}, Value{std::string{"dpx"}}}});
+  fake().fail("DEVICE_Run", 3004);
+  EXPECT_FALSE(acquire_until(1).has_value());
+  ASSERT_TRUE(acquire_until(1).has_value());
+  EXPECT_FALSE(probe.frames().empty());
+}
+
+// The server writes the defaults back after the library's preset.
+TEST_F(Rsa, TheDefaultsOfAPresetCoverTheSweepTimeAndTheSpectrogram) {
+  open();
+  auto const default_of = [&](char const *id) {
+    Schema const schema = dev().schema();
+    Parameter const *const parameter = parameter_of(schema, id);
+    return parameter != nullptr && parameter->default_value.has_value() ? *parameter->default_value : Value{};
+  };
+  written({{Id{"sweep.span"}, Value{0.0}}});
+  EXPECT_EQ(default_of("sweep_time"), Value{0.1});
+  written({{Id{"mode"}, Value{std::string{"dpx"}}}});
+  written({{Id{"dpx.spectrogram"}, Value{true}}});
+  EXPECT_EQ(default_of("dpx.spectrogram.line_time"), Value{0.1});
+  EXPECT_EQ(default_of("dpx.spectrogram.detector"), Value{std::string{"max"}});
+}
+
+TEST_F(Rsa, APresetForgetsTheFrameAReadHeld) {
+  open();
+  fake().ready_after = 3;
+  probe.pause_after_waits(1);
+  ASSERT_TRUE(dev().acquire(probe).has_value());
+  probe.script({});
+  values(); // finishes the sweep and holds its frame
+  ASSERT_TRUE(dev().run("preset", {}, probe).has_value());
+  fake().clear_calls();
+  ASSERT_TRUE(acquire_until(1).has_value());
+  EXPECT_EQ(fake().count_of("SPECTRUM_AcquireTrace"), 1);
+}
+
+TEST_F(Rsa, TheReferenceIsStoredWithTheDeviceStopped) {
+  open();
+  fake().ready_after = 1000;
+  probe.pause_after_waits(1);
+  ASSERT_TRUE(dev().acquire(probe).has_value());
+  fake().clear_calls();
+  ASSERT_TRUE(dev().run("store_reference", {}, probe).has_value());
+  ASSERT_TRUE(contains(fake().calls(), "DEVICE_Stop"));
+  EXPECT_LT(position(fake().calls(), "DEVICE_Stop"), position(fake().calls(), "CONFIG_SetFreqRefUserSetting"));
+}
+
+TEST_F(Rsa, TheFlagsOnlyASpectrumReportsDoNotStayInIqMode) {
+  open();
+  fake().trace_info.acqDataStatus = rfbench::plugins::rsa::vendor::AcqDataStatus_REF_OSC_UNLOCK;
+  ASSERT_TRUE(acquire_until(1).has_value());
+  EXPECT_TRUE(std::get<bool>(*find(values({"status.ref_osc_unlock"}), "status.ref_osc_unlock")));
+  written({{Id{"mode"}, Value{std::string{"iq"}}}});
+  auto const now = values({"status.ref_osc_unlock", "status.low_supply"});
+  EXPECT_FALSE(std::get<bool>(*find(now, "status.ref_osc_unlock")));
+  EXPECT_FALSE(std::get<bool>(*find(now, "status.low_supply")));
+}
+
 } // namespace

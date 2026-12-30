@@ -370,6 +370,11 @@ struct Position {
   std::optional<std::int64_t> satellites;
 };
 
+struct StreamOrigin {
+  std::uint64_t ticks = 0;
+  std::uint64_t sequence = 0;
+};
+
 // The last read-back of everything the library reports.
 struct ReadBack {
   double center_hz = 0;
@@ -644,13 +649,12 @@ private:
   DpxSettings dpx;           // the settings of the DPX mode
   double dpx_min_rbw_hz = 0; // the RBW range of the DPX span, from the last configuration
   double dpx_max_rbw_hz = 0;
-  bool dpx_enabled = false;                 // DPX_SetEnable(true) is in effect
-  std::optional<SteadyTime> dpx_image_time; // when the last 2-D frames went out
-  std::array<WallTime, 3> dpx_frame_time{}; // the end of the last frame of the trace, persistence and spectrogram streams
-  bool streaming = false;                   // IQSTREAM_Start is in effect
-  bool stream_origin_set = false;           // the timestamp of the settings sequence's first block
-  std::uint64_t stream_origin_ticks = 0;
-  std::uint64_t stream_origin_sequence = 0;
+  bool dpx_enabled = false;                   // DPX_SetEnable(true) is in effect
+  std::optional<SteadyTime> dpx_image_time;   // when the last 2-D frames went out
+  std::array<WallTime, 3> dpx_frame_time{};   // the end of the last frame of the trace, persistence and spectrogram streams
+  bool streaming = false;                     // IQSTREAM_Start is in effect
+  std::optional<StreamOrigin> stream_origin;  // the timestamp of the settings sequence's first block
+  bool stream_restarted = false;              // the next block follows a start of the stream
   bool zero_span = false;                     // the span is 0: the acquisitions are IQ blocks
   double sweep_time_s = default_sweep_time_s; // the window of a zero-span sweep; the library has no sweep time
   bool armed = false;

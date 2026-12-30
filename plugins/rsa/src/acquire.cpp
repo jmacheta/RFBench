@@ -461,6 +461,7 @@ Result<void> RsaDevice::start_stream() {
       return std::unexpected{checked.error()};
     }
     streaming = true;
+    stream_restarted = true;
   }
   return {};
 }
@@ -528,17 +529,18 @@ Result<void> RsaDevice::acquire_stream(Sink &sink) {
     if(auto const checked = check("IQSTREAM_GetIQData", api.IQSTREAM_GetIQData(samples.data(), &length, &info)); !checked.has_value()) {
       return std::unexpected{checked.error()};
     }
-    if(!stream_origin_set || stream_origin_sequence != sequence) {
-      stream_origin_ticks = info.timestamp;
-      stream_origin_sequence = sequence;
-      stream_origin_set = true;
+    bool const restarted = std::exchange(stream_restarted, false);
+    bool const continued = stream_origin.has_value() && stream_origin->sequence == sequence;
+    // the device's clock may start again with a run: a timestamp before the origin starts a new one
+    if(!continued || info.timestamp < stream_origin->ticks) {
+      stream_origin = StreamOrigin{.ticks = info.timestamp, .sequence = sequence};
     }
     auto const count = static_cast<std::size_t>(std::clamp(length, 0, block));
     std::uint32_t const status = info.acqStatus & stream_status_mask;
     Frame frame;
     frame.stream = "rx";
     frame.settings_sequence = sequence;
-    double const start = static_cast<double>(info.timestamp - stream_origin_ticks) / stream_tick_hz;
+    double const start = static_cast<double>(info.timestamp - stream_origin->ticks) / stream_tick_hz;
     double const duration = static_cast<double>(count) / rate;
     frame.x = Axis{.points = Grid{.start = start, .stop = start + duration, .count = static_cast<std::uint32_t>(count)}, .unit = "s"};
     frame.time = std::chrono::system_clock::now();
@@ -549,7 +551,8 @@ Result<void> RsaDevice::acquire_stream(Sink &sink) {
     frame.provenance = provenance;
     frame.info.emplace_back("acq_status", Value{static_cast<std::int64_t>(status)});
     frame.complete = true;
-    frame.gap = (status & (v::IQSTRM_STATUS_XFER_DISCONTINUITY | v::IQSTRM_STATUS_IBUFFOVFLOW | v::IQSTRM_STATUS_OBUFFOVFLOW)) != 0;
+    frame.gap = (restarted && continued) ||
+                (status & (v::IQSTRM_STATUS_XFER_DISCONTINUITY | v::IQSTRM_STATUS_IBUFFOVFLOW | v::IQSTRM_STATUS_OBUFFOVFLOW)) != 0;
     frame.overload = (status & v::IQSTRM_STATUS_OVERRANGE) != 0;
     read_back.adc_overrange = frame.overload;
     read_back.data_lost = frame.gap;
@@ -629,6 +632,9 @@ Result<Values> RsaDevice::align(Progress &progress) {
 }
 
 Result<Values> RsaDevice::store_reference() {
+  if(auto const stopped = stop_run(); !stopped.has_value()) {
+    return std::unexpected{stopped.error()};
+  }
   if(auto const stored = check("CONFIG_SetFreqRefUserSetting", api.CONFIG_SetFreqRefUserSetting(nullptr)); !stored.has_value()) {
     return std::unexpected{stored.error()};
   }
@@ -646,6 +652,7 @@ Result<Values> RsaDevice::preset() {
     return std::unexpected{done.error()};
   }
   zero_span = false;
+  held_frame.reset();
   ++settings_sequence;
   if(auto const refreshed = refresh(all_groups & ~power_group); !refreshed.has_value()) {
     return std::unexpected{refreshed.error()};
