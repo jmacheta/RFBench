@@ -160,25 +160,35 @@ std::expected<measure::Kit, Refusal> stored_kit(std::string const &name) {
   return *kit;
 }
 
-Answer kit_request(std::string const &method, json const &params) {
+Answer kit_list(json const & /*params*/) {
   auto kits = read_kits();
   if(!kits.has_value()) {
     return std::unexpected(kits.error());
   }
-  if(method == "calibration.kit.list") {
-    return json{{"kits", std::move(*kits)}};
+  return json{{"kits", std::move(*kits)}};
+}
+
+Answer kit_delete(json const &params) {
+  auto kits = read_kits();
+  if(!kits.has_value()) {
+    return std::unexpected(kits.error());
   }
-  if(method == "calibration.kit.delete") {
-    auto const name = params.find("name");
-    if(name == params.end() || !name->is_string()) {
-      return refused("bad_request", "there is no name");
-    }
-    auto const found = named(*kits, name->get<std::string>());
-    if(found == kits->end()) {
-      return refused("bad_request", "there is no kit " + name->get<std::string>());
-    }
-    kits->erase(found);
-    return write_kits(*kits);
+  auto const name = params.find("name");
+  if(name == params.end() || !name->is_string()) {
+    return refused("bad_request", "there is no name");
+  }
+  auto const found = named(*kits, name->get<std::string>());
+  if(found == kits->end()) {
+    return refused("bad_request", "there is no kit " + name->get<std::string>());
+  }
+  kits->erase(found);
+  return write_kits(*kits);
+}
+
+Answer kit_save(json const &params) {
+  auto kits = read_kits();
+  if(!kits.has_value()) {
+    return std::unexpected(kits.error());
   }
   auto const kit = params.find("kit");
   if(kit == params.end()) {

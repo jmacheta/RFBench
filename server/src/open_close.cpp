@@ -38,7 +38,7 @@ void DeviceManager::Impl::send_opening(std::shared_ptr<DeviceEntry> const &entry
   params["note"] = std::move(note);
   nlohmann::json const text = event("device.opening", std::move(params));
   for(auto const &waiter : entry->opening) {
-    if(auto const client = waiter.client.lock()) {
+    if(auto const client = waiter.who.lock()) {
       client->queue->push_text(text);
     }
   }
@@ -64,17 +64,15 @@ std::shared_ptr<device::Mutex> DeviceManager::Impl::open_mutex(std::string const
 }
 
 // The open device's id at once, or a waiter of the open still running.
-QueuedAnswer DeviceManager::Impl::answer_open(std::weak_ptr<Client> const &who, nlohmann::json const &id, DeviceEntry &entry,
-                                              RequestLog const &log) const {
-  auto const client = who.lock();
-  if(client == nullptr) {
+QueuedAnswer DeviceManager::Impl::answer_open(Caller const &caller, DeviceEntry &entry) const {
+  if(caller.who.expired()) {
     return {};
   }
-  add_user(entry, who);
+  add_user(entry, caller.who);
   if(entry.ready()) {
-    return queue_answer(client->queue, client->id, id, nlohmann::json{{"device", entry.id}}, log);
+    return queue_reply(caller, nlohmann::json{{"device", entry.id}});
   }
-  entry.opening.push_back(OpenWaiter{.id = id, .client = who, .log = log}); // answered with that open's result
+  entry.opening.push_back(caller); // answered with that open's result
   return {};
 }
 
@@ -121,10 +119,9 @@ std::string DeviceManager::Impl::next_device_id(std::string const &plugin, std::
 }
 
 // The table takes the entry, and the request waits for its result.
-std::shared_ptr<DeviceManager::Impl::DeviceEntry> DeviceManager::Impl::start_open(std::weak_ptr<Client> const &who, nlohmann::json const &id,
-                                                                                  std::string const &address,
+std::shared_ptr<DeviceManager::Impl::DeviceEntry> DeviceManager::Impl::start_open(Caller const &caller, std::string const &address,
                                                                                   std::shared_ptr<device::PluginLibrary> const &library,
-                                                                                  std::string const &plugin, RequestLog const &log) {
+                                                                                  std::string const &plugin) {
   auto entry = std::make_shared<DeviceEntry>();
   entry->address = address;
   entry->plugin = plugin;
@@ -137,28 +134,37 @@ std::shared_ptr<DeviceManager::Impl::DeviceEntry> DeviceManager::Impl::start_ope
   entry->events = std::make_shared<DeviceEvents>(*this, *entry);
   devices.insert_or_assign(entry->id, entry);
   by_address.emplace(address, entry);
-  entry->opening.push_back(OpenWaiter{.id = id, .client = who, .log = log});
-  add_user(*entry, who);
+  entry->opening.push_back(caller);
+  add_user(*entry, caller.who);
   return entry;
 }
 
+void DeviceManager::Impl::open_request(MethodCall const &call) {
+  auto const address = call.params.find("address");
+  if(address == call.params.end() || !address->is_string()) {
+    reply(call.caller, refused("bad_request", "there is no address"));
+    return;
+  }
+  do_open(call.caller, address->get<std::string>());
+}
+
 // NOLINTNEXTLINE(readability-function-cognitive-complexity): cohesive device.open handler; extracting it risks changing the message order
-void DeviceManager::Impl::do_open(std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &address, RequestLog const &log) {
+void DeviceManager::Impl::do_open(Caller const &caller, std::string const &address) {
   auto const parsed = device::parse_address(address);
   if(!parsed) {
-    reply_error(who, id, std::string{device::enum_name(parsed.error().code)}, parsed.error().message, parsed.error().id, log);
+    reply(caller, std::unexpected(Refusal::of(parsed.error())));
     return;
   }
   std::shared_ptr<DeviceEntry> entry;
   QueuedAnswer answered;
   std::shared_ptr<device::PluginLibrary> probe; // set when the serial of the address must be asked of the plugin first
   bool handled = false;                         // answered, or recorded as the waiter of an open still running
-  auto const retry = [this, who, id, address, log] { do_open(who, id, address, log); };
+  auto const retry = [this, caller, address] { do_open(caller, address); };
   {
     device::Lock const lock{mutex};
     auto const found_library = loaded_plugins.find(parsed->plugin);
     if(found_library == loaded_plugins.end()) {
-      answered = refuse(who, id, "invalid_argument", "there is no plugin named " + parsed->plugin, log);
+      answered = queue_reply(caller, refused("invalid_argument", "there is no plugin named " + parsed->plugin));
     } else {
       auto const held = by_address.find(address);
       if(held != by_address.end()) {
@@ -167,17 +173,17 @@ void DeviceManager::Impl::do_open(std::weak_ptr<Client> const &who, nlohmann::js
           open->after_close.emplace_back(retry); // once the old runner has closed and device.closed is out
           handled = true;
         } else if(open != nullptr && !open->dead) {
-          answered = answer_open(who, id, *open, log);
+          answered = answer_open(caller, *open);
           handled = true;
         } else {
           by_address.erase(held); // the device that held the address is gone
         }
       }
-      if(!handled && who.lock() != nullptr && discovered_of(address) == nullptr && !probed.contains(address)) {
+      if(!handled && !caller.who.expired() && discovered_of(address) == nullptr && !probed.contains(address)) {
         probe = found_library->second;
         handled = true;
       }
-      if(!handled && who.lock() != nullptr) {
+      if(!handled && !caller.who.expired()) {
         // One device reachable at two addresses answers with the open one's id.
         std::string const serial = discovered_of(address) != nullptr ? discovered_of(address)->serial : std::string{};
         if(!serial.empty()) {
@@ -191,7 +197,7 @@ void DeviceManager::Impl::do_open(std::weak_ptr<Client> const &who, nlohmann::js
               if(open->closing) {
                 open->after_close.emplace_back(retry);
               } else {
-                answered = answer_open(who, id, *open, log);
+                answered = answer_open(caller, *open);
               }
               handled = true;
               break;
@@ -199,7 +205,7 @@ void DeviceManager::Impl::do_open(std::weak_ptr<Client> const &who, nlohmann::js
           }
         }
         if(!handled) {
-          entry = start_open(who, id, address, found_library->second, parsed->plugin, log);
+          entry = start_open(caller, address, found_library->second, parsed->plugin);
         }
       }
     }
@@ -224,7 +230,7 @@ void DeviceManager::Impl::run_open(std::shared_ptr<DeviceEntry> const &entry) {
   {
     device::Lock const lock{mutex};
     if(!entry->opening.empty()) {
-      opening_client = entry->opening.front().client;
+      opening_client = entry->opening.front().who;
     }
   }
   auto host = std::make_unique<PluginHost>(*this, entry, entry->plugin, std::move(opening_client));
@@ -250,7 +256,7 @@ void DeviceManager::Impl::run_open(std::shared_ptr<DeviceEntry> const &entry) {
 
 // Answers everyone who asked with the error.
 void DeviceManager::Impl::fail_open(std::shared_ptr<DeviceEntry> const &entry, device::Error const &error) {
-  std::vector<OpenWaiter> waiters;
+  std::vector<Caller> waiters;
   {
     device::Lock const lock{mutex};
     auto const found = devices.find(entry->id);
@@ -261,66 +267,45 @@ void DeviceManager::Impl::fail_open(std::shared_ptr<DeviceEntry> const &entry, d
     }
   }
   for(auto const &waiter : waiters) {
-    reply_error(waiter.client, waiter.id, std::string{device::enum_name(error.code)}, error.message, error.id, waiter.log);
+    reply(waiter, std::unexpected(Refusal::of(error)));
   }
 }
 
 // Closes the device when nobody else uses it, or with `force`. The entry keeps its id and address until the runner has closed
 // on the worker pool; an open of that device waits for it (finish_close).
-void DeviceManager::Impl::do_close(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id,
-                                   nlohmann::json const &params, RequestLog const &log) {
-  std::shared_ptr<DeviceEntry> entry;
-  std::string closed;
-  bool closes = false;
-  QueuedAnswer answered;
-  {
-    device::Lock const lock{mutex};
-    answered = [&]() RFBENCH_REQUIRES(mutex) -> QueuedAnswer {
-      auto const found = find_entry(device_id, Need::use);
-      if(!found.has_value()) {
-        return refuse(who, id, found.error(), log);
-      }
-      auto const force = params.find("force");
-      if(force != params.end() && !force->is_boolean()) {
-        return refuse(who, id, "bad_request", "force is not a boolean", log);
-      }
-      entry = *found;
-      entry->users.erase(client);
-      if(!entry->users.empty() && (force == params.end() || !force->get<bool>())) {
-        if(entry->watchers.erase(client) > 0) {
-          entry->runner->unwatch();
-          queue_of(who)->forget(device_id);
-        }
-        drop_measures(*entry, client);
-        return answer(who, id, nlohmann::json{{"closed", false}, {"users", entry->users.size()}}, log);
-      }
-      closed = "closed " + entry->id + " " + entry->address + " " + entry->label;
-      entry->closing = true;
-      if(auto const closer = who.lock()) {
-        entry->closer = closer->id;
-      }
-      closes = true;
-      if(entry->recording) {
-        entry->recorder->stop("the device was closed");
-      }
-      return answer(who, id, nlohmann::json{{"closed", true}}, log);
-    }();
+QueuedAnswer DeviceManager::Impl::do_close(MethodCall const &call, std::shared_ptr<DeviceEntry> const &entry) {
+  auto const force = call.params.find("force");
+  if(force != call.params.end() && !force->is_boolean()) {
+    return queue_reply(call.caller, refused("bad_request", "force is not a boolean"));
   }
-  if(!closed.empty()) {
-    logging::server_log(device::Level::info, closed);
+  entry->users.erase(call.client);
+  if(!entry->users.empty() && (force == call.params.end() || !force->get<bool>())) {
+    if(entry->watchers.erase(call.client) > 0) {
+      entry->runner->unwatch();
+      queue_of(call.caller.who)->forget(entry->id);
+    }
+    drop_measures(*entry, call.client);
+    return queue_reply(call.caller, nlohmann::json{{"closed", false}, {"users", entry->users.size()}});
   }
-  write_answer(answered);
-  if(closes) {
-    // The task holds the entry until close() has returned, so the runner cannot outlive it.
-    post([this, entry] {
-      if(entry->runner != nullptr) {
-        entry->runner->close(); // sends device.closed to the watchers
-        entry->iq_jobs.clear(); // no frame comes any more; joined without the mutex
-        drop_recorder(*entry);
-      }
-      finish_close(entry);
-    });
+  entry->closing = true;
+  if(auto const closer = call.caller.who.lock()) {
+    entry->closer = closer->id;
   }
+  if(entry->recording) {
+    entry->recorder->stop("the device was closed");
+  }
+  QueuedAnswer answered = queue_reply(call.caller, nlohmann::json{{"closed", true}});
+  answered.note = "closed " + entry->id + " " + entry->address + " " + entry->label;
+  // The task holds the entry until close() has returned, so the runner cannot outlive it.
+  post([this, entry] {
+    if(entry->runner != nullptr) {
+      entry->runner->close(); // sends device.closed to the watchers
+      entry->iq_jobs.clear(); // no frame comes any more; joined without the mutex
+      drop_recorder(*entry);
+    }
+    finish_close(entry);
+  });
+  return answered;
 }
 
 // The entry leaves the table, and the opens that waited for it run.
@@ -359,7 +344,7 @@ void DeviceManager::Impl::push_closed(DeviceEntry const &entry, std::optional<de
 // The device closed itself: everyone who asked to open is answered with the error, and a worker closes the runner.
 void DeviceManager::Impl::on_closed(DeviceEntry &entry, std::optional<device::Error> reason) {
   end_monitor(entry, reason.has_value());
-  std::vector<OpenWaiter> waiters;
+  std::vector<Caller> waiters;
   std::shared_ptr<DeviceEntry> held;
   std::string closed;
   bool closing = false; // device.close is closing it, and finish_close takes it out
@@ -389,7 +374,7 @@ void DeviceManager::Impl::on_closed(DeviceEntry &entry, std::optional<device::Er
   }
   if(reason.has_value()) {
     for(auto const &waiter : waiters) {
-      reply_error(waiter.client, waiter.id, std::string{device::enum_name(reason->code)}, reason->message, reason->id, waiter.log);
+      reply(waiter, std::unexpected(Refusal::of(*reason)));
     }
   }
   if(reason.has_value() && held != nullptr && !closing) {

@@ -162,7 +162,9 @@ std::shared_ptr<device::Frame const> DeviceManager::Impl::calibrate_frame(Device
 }
 
 // The server keeps a copy for the VNA's serial.
-Answer DeviceManager::Impl::calibration_save(DeviceEntry const &entry) {
+Answer DeviceManager::Impl::calibration_save(ClientId const & /*client*/, std::shared_ptr<DeviceEntry> const &held, Vna const & /*vna*/,
+                                             nlohmann::json const & /*params*/) {
+  DeviceEntry const &entry = *held;
   if(entry.calibration == nullptr) {
     return refused("bad_request", "there is no calibration");
   }
@@ -173,14 +175,24 @@ Answer DeviceManager::Impl::calibration_save(DeviceEntry const &entry) {
   return file_reply(file);
 }
 
-Answer DeviceManager::Impl::calibration_clear(DeviceEntry &entry) {
+Answer DeviceManager::Impl::calibration_clear(ClientId const & /*client*/, std::shared_ptr<DeviceEntry> const &held, Vna const & /*vna*/,
+                                              nlohmann::json const & /*params*/) {
+  DeviceEntry &entry = *held;
+  if(entry.job != nullptr) {
+    return refused("busy", entry.id + " is in use by a " + entry.job->kind);
+  }
   entry.calibration.reset();
   publish_calibration(entry);
   return nlohmann::json::object();
 }
 
 // The request's file, or the server's copy for the VNA.
-Answer DeviceManager::Impl::calibration_load(DeviceEntry &entry, nlohmann::json const &params) {
+Answer DeviceManager::Impl::calibration_load(ClientId const & /*client*/, std::shared_ptr<DeviceEntry> const &held, Vna const & /*vna*/,
+                                             nlohmann::json const &params) {
+  DeviceEntry &entry = *held;
+  if(entry.job != nullptr) {
+    return refused("busy", entry.id + " is in use by a " + entry.job->kind);
+  }
   char const *const too_large = "the calibration file is too large";
   std::string text;
   if(auto const file = params.find("file"); file != params.end()) {
@@ -235,8 +247,11 @@ Answer DeviceManager::Impl::calibration_load(DeviceEntry &entry, nlohmann::json 
   return nlohmann::json{{"calibration", label_of(*entry.calibration, std::nullopt)}};
 }
 
-Answer DeviceManager::Impl::calibration_start(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, Vna const &vna,
-                                              std::string const &method, nlohmann::json const &params) {
+Answer DeviceManager::Impl::calibration_start(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, Vna const &vna, bool detect_only,
+                                              nlohmann::json const &params) {
+  if(auto why = occupied(*entry); why.has_value()) {
+    return std::unexpected(std::move(*why));
+  }
   auto const named = params.find("ecal");
   if(named == params.end() || !named->is_string()) {
     return refused("bad_request", "there is no ecal");
@@ -258,7 +273,7 @@ Answer DeviceManager::Impl::calibration_start(ClientId const &client, std::share
   if(!request.has_value()) {
     return refused("bad_request", why);
   }
-  request->detect_only = method == "calibration.detect";
+  request->detect_only = detect_only;
 
   auto run = new_job(client, entry, {.kind = "calibration"}, module);
   // The thread needs the mutex for its first progress event, so the answer is queued before that.
@@ -290,49 +305,14 @@ std::shared_ptr<Job> DeviceManager::Impl::new_job(ClientId const &client, std::s
   return run;
 }
 
-// `device` is the VNA. ponytail: save and load do their file, JSON and solving under the manager mutex, a few ten ms for 4501
-// points; on the worker pool if frames of other devices must not wait for it.
-void DeviceManager::Impl::do_calibration(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id,
-                                         std::string const &method, // NOLINT(bugprone-easily-swappable-parameters)
-                                         std::string const &device_id, nlohmann::json const &params, RequestLog const &log) {
-  QueuedAnswer answered;
-  {
-    device::Lock const lock{mutex};
-    answered = answer(
-        who, id,
-        [&]() RFBENCH_REQUIRES(mutex) -> Answer {
-          auto const found = find_entry(device_id);
-          if(!found.has_value()) {
-            return std::unexpected(found.error());
-          }
-          auto const &entry = *found;
-          auto const vna = Vna::of(entry->cache.schema);
-          if(!vna.has_value()) {
-            return refused("unsupported", device_id + " is not a network analyzer in its current mode");
-          }
-          if(method == "calibration.save") {
-            return calibration_save(*entry);
-          }
-          if(method.starts_with("calibration.manual.")) {
-            return calibration_manual(client, entry, *vna, method, params);
-          }
-          if(entry->job != nullptr) {
-            return refused("busy", device_id + " is in use by a " + entry->job->kind);
-          }
-          if(method == "calibration.clear") {
-            return calibration_clear(*entry);
-          }
-          if(method == "calibration.load") {
-            return calibration_load(*entry, params);
-          }
-          if(auto why = occupied(*entry); why.has_value()) {
-            return std::unexpected(std::move(*why));
-          }
-          return calibration_start(client, entry, *vna, method, params);
-        }(),
-        log);
-  }
-  write_answer(answered);
+Answer DeviceManager::Impl::calibration_detect(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, Vna const &vna,
+                                               nlohmann::json const &params) {
+  return calibration_start(client, entry, vna, true, params);
+}
+
+Answer DeviceManager::Impl::calibration_run(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, Vna const &vna,
+                                            nlohmann::json const &params) {
+  return calibration_start(client, entry, vna, false, params);
 }
 
 // Waits for the threads, which restore the devices.

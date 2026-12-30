@@ -93,7 +93,7 @@ void DeviceManager::Impl::offer_to_job(DeviceEntry &entry, std::shared_ptr<devic
 
 // Everyone who asked to open is answered now.
 void DeviceManager::Impl::on_schema(DeviceEntry &entry, device::Schema schema, device::Values values, std::uint64_t sequence) {
-  std::vector<OpenWaiter> waiters;
+  std::vector<Caller> waiters;
   std::string opened;
   {
     device::Lock const lock{mutex};
@@ -141,7 +141,7 @@ void DeviceManager::Impl::on_schema(DeviceEntry &entry, device::Schema schema, d
     logging::server_log(device::Level::info, opened);
   }
   for(auto const &waiter : waiters) {
-    reply(waiter.client, waiter.id, nlohmann::json{{"device", entry.id}}, waiter.log);
+    reply(waiter, nlohmann::json{{"device", entry.id}});
   }
 }
 

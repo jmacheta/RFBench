@@ -116,76 +116,54 @@ void DeviceManager::Impl::push_state(DeviceEntry const &entry, SendQueue &queue)
   }
 }
 
-void DeviceManager::Impl::do_watch(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id,
-                                   nlohmann::json const &params, RequestLog const &log) {
-  QueuedAnswer answered;
-  {
-    device::Lock const lock{mutex};
-    answered = [&]() RFBENCH_REQUIRES(mutex) -> QueuedAnswer {
-      auto const found = find_entry(device_id);
-      if(!found.has_value()) {
-        return refuse(who, id, found.error(), log);
-      }
-      DeviceEntry &entry = **found;
-      auto const held = clients.find(client);
-      if(held == clients.end()) {
-        return {};
-      }
-      auto const modes = watch_modes(entry, params);
-      if(!modes.has_value()) {
-        return refuse(who, id, "bad_request", modes.error(), log);
-      }
-      std::shared_ptr<SendQueue> const &queue = held->second->queue;
-      queue->set_streams(device_id, *modes);
-      entry.users.insert(client);
-      bool const first = entry.watchers.insert(client).second;
-      auto const queued = queue_answer(queue, client, id, nlohmann::json::object(), log);
-      if(first) {                            // a client that watches again only changes its stream choices
-        entry.stats.new_window(clock.now()); // the frame statistics start with the first watcher
-        if(entry.cache.has_schema) {
-          queue->push_text(schema_event(entry));
-          queue->push_text(run_event(entry));
-          queue->push_text(values_event(entry, entry.cache.values, entry.cache.settings_sequence));
-        }
-        push_state(entry, *queue);
-        if(entry.monitor != nullptr) {
-          queue->push_text(monitor_event(entry));
-        }
-        if(entry.level != nullptr) {
-          queue->push_text(level_event(entry));
-        }
-        if(entry.manual != nullptr) {
-          queue->push_text(manual_event(entry));
-        }
-        entry.runner->watch(); // the runner reads every value and starts the acquire loop
-      }
-      send_result(entry, client); // for a new watcher of the result
-      return queued;
-    }();
+QueuedAnswer DeviceManager::Impl::do_watch(MethodCall const &call, std::shared_ptr<DeviceEntry> const &found) {
+  DeviceEntry &entry = *found;
+  ClientId const &client = call.client;
+  auto const held = clients.find(client);
+  if(held == clients.end()) {
+    return {};
   }
-  write_answer(answered);
+  auto const modes = watch_modes(entry, call.params);
+  if(!modes.has_value()) {
+    return queue_reply(call.caller, refused("bad_request", modes.error()));
+  }
+  std::shared_ptr<SendQueue> const &queue = held->second->queue;
+  queue->set_streams(entry.id, *modes);
+  entry.users.insert(client);
+  bool const first = entry.watchers.insert(client).second;
+  auto const queued = queue_reply(call.caller, nlohmann::json::object());
+  if(first) {                            // a client that watches again only changes its stream choices
+    entry.stats.new_window(clock.now()); // the frame statistics start with the first watcher
+    if(entry.cache.has_schema) {
+      queue->push_text(schema_event(entry));
+      queue->push_text(run_event(entry));
+      queue->push_text(values_event(entry, entry.cache.values, entry.cache.settings_sequence));
+    }
+    push_state(entry, *queue);
+    if(entry.monitor != nullptr) {
+      queue->push_text(monitor_event(entry));
+    }
+    if(entry.level != nullptr) {
+      queue->push_text(level_event(entry));
+    }
+    if(entry.manual != nullptr) {
+      queue->push_text(manual_event(entry));
+    }
+    entry.runner->watch(); // the runner reads every value and starts the acquire loop
+  }
+  send_result(entry, client); // for a new watcher of the result
+  return queued;
 }
 
-void DeviceManager::Impl::do_unwatch(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id,
-                                     RequestLog const &log) {
-  QueuedAnswer answered;
-  {
-    device::Lock const lock{mutex};
-    answered = [&]() RFBENCH_REQUIRES(mutex) -> QueuedAnswer {
-      auto const found = find_entry(device_id);
-      if(!found.has_value()) {
-        return refuse(who, id, found.error(), log);
-      }
-      DeviceEntry &entry = **found;
-      if(entry.watchers.erase(client) > 0) {
-        entry.runner->unwatch(); // the runner's watch count follows the watcher set, one per client
-        queue_of(who)->forget(device_id);
-      }
-      drop_measures(entry, client);
-      return queue_answer(queue_of(who), client, id, nlohmann::json::object(), log);
-    }();
+Answer DeviceManager::Impl::do_unwatch(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const & /*params*/) {
+  if(entry->watchers.erase(client) > 0) {
+    entry->runner->unwatch(); // the runner's watch count follows the watcher set, one per client
+    if(auto const held = clients.find(client); held != clients.end()) {
+      held->second->queue->forget(entry->id);
+    }
   }
-  write_answer(answered);
+  drop_measures(*entry, client);
+  return nlohmann::json::object();
 }
 
 } // namespace rfbench::server
