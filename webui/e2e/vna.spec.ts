@@ -174,3 +174,35 @@ for (const [width, height] of [[1920, 1080], [1366, 768]] as const) {
     await page.screenshot({ path: `test-results/vna-${width}x${height}.png` });
   });
 }
+
+test("the uncalibrated chip of the card does not outlive its schema", async ({ page }) => {
+  let drop = false;
+  let again = (): void => {};
+  await page.routeWebSocket(/\/ws$/, (socket) => {
+    const server = socket.connectToServer();
+    server.onMessage((message) => {
+      if (typeof message === "string") {
+        if (message.includes('"device.schema"')) {
+          again = () => socket.send(message);
+        }
+        socket.send(message);
+      } else if (!drop) {
+        const length = message.readUInt32LE(0);
+        const header = JSON.parse(message.subarray(4, 4 + length).toString());
+        const head = Buffer.from(JSON.stringify({ ...header, uncalibrated: true }));
+        const prefix = Buffer.alloc(4);
+        prefix.writeUInt32LE(head.length);
+        socket.send(Buffer.concat([prefix, head, Buffer.alloc((4 - (head.length % 4)) % 4), message.subarray(4 + length + ((4 - (length % 4)) % 4))]));
+      }
+    });
+  });
+  const address = "sim:vna?speed=5&calibrated=1";
+  const [id] = await server.open(address);
+  await page.goto(`/#/device/${id}`);
+  await showRail(page);
+  const state = card(page, address).getByRole("button", { name: /^Calibration:/ }).locator(".summary");
+  await expect(state).toHaveText("uncalibrated");
+  drop = true;
+  again();
+  await expect(state).toHaveText("SOLT");
+});

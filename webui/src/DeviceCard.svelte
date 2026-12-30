@@ -141,10 +141,8 @@
   }
   let uncalibrated = $state(false);
   $effect(() => {
-    const unsubscribe = (session.schema?.streams ?? [])
-      .filter((stream) => (stream.kind ?? "trace") === "trace")
-      .map((stream) => session.onFrame(stream.id, (frame) => (uncalibrated = frame.header.uncalibrated)));
-    return () => unsubscribe.forEach((stop) => stop());
+    uncalibrated = false;
+    return session.schema === null ? undefined : session.onFrame(stream, (frame) => (uncalibrated = frame.header.uncalibrated));
   });
   const status = $derived(stateChips(session.schema, session.values, uncalibrated));
   const calibratable = $derived(session.jobs.vna !== undefined);
