@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { idOf, openDevicesOf } from "./devices";
+import { idOf, isModule, openDevicesOf } from "./devices";
 
 const listed = [
   { device: "d2", address: "sim:analyzer", label: "Simulated analyzer", serial: "sim-1" },
@@ -21,5 +21,12 @@ describe("open devices", () => {
     for (let round = 0; round < 5; ++round) {
       expect(openDevicesOf(listed).map((entry) => entry.address)).toEqual(["sim:analyzer", "sim:analyzer?seed=2"]);
     }
+  });
+});
+
+describe("isModule", () => {
+  it("goes by the discovered role, not by the address", () => {
+    expect(isModule({ role: "calibration_module" })).toBe(true);
+    expect(isModule({})).toBe(false);
   });
 });

@@ -23,6 +23,14 @@ export interface FoundDevice {
   role?: string;
 }
 
+export function isModule(found: { role?: string }): boolean {
+  return found.role === "calibration_module";
+}
+
+export function isRecording(found: { role?: string }): boolean {
+  return found.role === "recording";
+}
+
 export async function listDevices(client: Client): Promise<ListedDevice[]> {
   return (await client.request<{ devices: ListedDevice[] }>("devices.list")).devices;
 }

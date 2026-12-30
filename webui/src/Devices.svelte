@@ -6,9 +6,8 @@
 </script>
 
 <script lang="ts">
-  import { isRecording } from "./lib/calibration";
-  import { onMount } from "svelte";
-  import { discoverDevices, listDevices, type ListedDevice } from "./lib/devices";
+    import { onMount } from "svelte";
+  import { discoverDevices, isRecording, listDevices, type ListedDevice } from "./lib/devices";
   import { scheduleDiscovery } from "./lib/discovery";
   import { errorMessage } from "./lib/format";
   import { displayName } from "./lib/name";

@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { discoverDevices, listDevices, type FoundDevice } from "./lib/devices";
+  import { discoverDevices, isModule, listDevices, type FoundDevice } from "./lib/devices";
   import { getContext, onMount } from "svelte";
-  import { assignmentProblem, detectedPorts, deviationLines, isModule, moduleOf, requestPorts, temperatureText } from "./lib/calibration";
+  import { assignmentProblem, detectedPorts, deviationLines, moduleOf, requestPorts, temperatureText } from "./lib/calibration";
   import { downloadBlob, base64Blob, encodeFile } from "./lib/download";
   import { parseQuantity, errorMessage, formatQuantity } from "./lib/format";
   import { ProtocolError } from "./lib/protocol";
