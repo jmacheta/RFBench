@@ -722,8 +722,8 @@ Answer DeviceManager::Impl::level_start(ClientId const &client, std::shared_ptr<
     if(generator == entry || !generates(generator->cache.schema)) {
       return refused("unsupported", generator->id + " is not a generator");
     }
-    if(generator->job != nullptr) {
-      return refused("busy", generator->id + " is in use by a calibration");
+    if(auto why = occupied(*generator); why.has_value()) {
+      return std::unexpected(std::move(*why));
     }
   }
   auto run = new_job(client, entry);

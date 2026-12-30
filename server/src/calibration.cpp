@@ -265,8 +265,8 @@ Answer DeviceManager::Impl::calibration_start(ClientId const &client, std::share
   if(!ecal.has_value()) {
     return refused("unsupported", module->id + " is not a calibration module");
   }
-  if(module->job != nullptr) {
-    return refused("busy", module->id + " is in use by a calibration");
+  if(auto why = occupied(*module); why.has_value()) {
+    return std::unexpected(std::move(*why));
   }
   std::string why;
   auto request = parse_request(params, vna.ports, ecal->ports.size(), why);
@@ -327,7 +327,7 @@ void DeviceManager::Impl::do_calibration(ClientId const &client, std::weak_ptr<C
             return calibration_manual(client, entry, *vna, method, params);
           }
           if(entry->job != nullptr) {
-            return refused("busy", device_id + " is being calibrated");
+            return refused("busy", device_id + " is in use by a " + entry->job->kind);
           }
           if(method == "calibration.clear") {
             return calibration_clear(*entry);
@@ -335,8 +335,8 @@ void DeviceManager::Impl::do_calibration(ClientId const &client, std::weak_ptr<C
           if(method == "calibration.load") {
             return calibration_load(*entry, params);
           }
-          if(entry->manual != nullptr) {
-            return refused("busy", "a manual calibration of " + device_id + " is under way; finish or cancel it");
+          if(auto why = occupied(*entry); why.has_value()) {
+            return std::unexpected(std::move(*why));
           }
           return calibration_start(client, entry, *vna, method, params);
         }(),

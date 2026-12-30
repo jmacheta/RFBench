@@ -148,6 +148,9 @@ void DeviceManager::Impl::do_record_start(ClientId const &client, std::weak_ptr<
       if(entry.recording) {
         return refuse(who, id, "busy", device_id + " is recording", log);
       }
+      if(entry.job != nullptr) {
+        return refuse(who, id, "busy", device_id + " is in use by a " + entry.job->kind, log);
+      }
       RecordLimit limit;
       if(auto const why = limit_of(params, limit); why.has_value()) {
         return refuse(who, id, "bad_request", *why, log);

@@ -477,6 +477,24 @@ TEST_F(LevelTest, AResponseOfASweptReceiverReadsTheToneNotAStrongerLineBeside) {
   }
 }
 
+TEST_F(LevelTest, ARecordingAndACalibrationRefuseEachOther) {
+  bench();
+  ok("device.watch", {{"device", sdr}});
+  ok("record.start", {{"device", sdr}, {"seconds", 60}});
+  json const refused = call("calibration.level.run", request());
+  EXPECT_EQ(code_of(refused), "busy") << refused.dump();
+  EXPECT_EQ(refused["error"]["message"], sdr + " is recording") << refused.dump();
+  ok("record.stop", {{"device", sdr}});
+  ASSERT_TRUE(
+      wait([](json const &message) { return message.value("event", "") == "device.recording" && message["params"]["active"] == false; }, client)
+          .has_value());
+
+  running(request({{"points", 40}, {"max_points", 40}}));
+  json const recording = call("record.start", {{"device", sdr}, {"seconds", 60}});
+  EXPECT_EQ(code_of(recording), "busy") << recording.dump();
+  EXPECT_EQ(recording["error"]["message"], sdr + " is in use by a calibration") << recording.dump();
+}
+
 TEST_F(LevelTest, ALostReceiverEndsTheRunWithTheOutputOff) {
   bench("cable=1&disconnect_after=60");
   json const end = run(request({{"points", 40}, {"max_points", 40}}));
