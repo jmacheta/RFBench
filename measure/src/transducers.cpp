@@ -23,9 +23,6 @@ constexpr std::size_t max_factors = 8;
 constexpr std::size_t max_factor_points = 1024;
 // The rounding a grid's computed x may carry past a table's edge.
 constexpr double edge_tolerance = 1e-9;
-constexpr double dbuv_per_dbmv = 60;
-constexpr double dbuv_per_dbv = 120;
-constexpr double dbuv_per_dbw = dbuv_per_dbm + 30;
 
 /** Linear in dB over log f; NaN outside the table, whose points ascend in f. */
 double factor_at(std::vector<TransducerPoint> const &points, double freq) RFBENCH_PRE(!points.empty()) {
@@ -150,25 +147,6 @@ Corrected correct_channels(device::Frame &frame, Added const &added, TransducerS
 }
 
 } // namespace
-
-std::optional<double> to_dbuv(std::string_view unit) {
-  if(unit == "dBm") {
-    return dbuv_per_dbm;
-  }
-  if(unit == "dBµV") {
-    return 0;
-  }
-  if(unit == "dBmV") {
-    return dbuv_per_dbmv;
-  }
-  if(unit == "dBV" || unit == "V") {
-    return dbuv_per_dbv;
-  }
-  if(unit == "W") {
-    return dbuv_per_dbw;
-  }
-  return std::nullopt;
-}
 
 std::optional<std::string> check_transducers(std::vector<TransducerSpec> const &chain) {
   if(chain.size() > max_factors) {

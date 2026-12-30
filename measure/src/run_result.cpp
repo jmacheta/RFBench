@@ -102,6 +102,38 @@ std::optional<double> bend_of(RunLimit const &limit, std::optional<double> refer
   return std::lerp(within.from, within.to, low / (low - high));
 }
 
+// Where one limit line crosses one window, in two pieces where it bends.
+struct Crossing {
+  std::size_t step;
+  std::size_t window;
+  std::size_t limit;
+};
+
+void add_pieces(std::vector<LimitPiece> &out, RunResult const &run, Crossing const &cross, std::optional<double> carrier) {
+  RunLimit const &line = run.limits[cross.limit];
+  RunWindow const &window = run.steps[cross.step].windows[cross.window];
+  Interval const held{.from = std::max(window.span.from, line.limit.start), .to = std::min(window.span.to, line.limit.stop)};
+  LimitPiece piece{.step = cross.step, .from = held.from, .to = held.to, .margin = {}, .state = {}};
+  auto const low = level_of(line, carrier, piece.from);
+  auto const high = level_of(line, carrier, piece.to);
+  if(!(piece.to > piece.from) || !low || !high) {
+    return;
+  }
+  piece.margin = margin_of(run, piece, window, cross.limit);
+  piece.state = line_state(piece.margin, run.within());
+  piece.y = *low;
+  piece.y2 = *high;
+  if(auto const bend = bend_of(line, carrier, held)) {
+    LimitPiece first = piece;
+    first.to = *bend;
+    first.y2 = level_of(line, carrier, *bend).value_or(*low);
+    out.push_back(first);
+    piece.from = *bend;
+    piece.y = first.y2;
+  }
+  out.push_back(piece);
+}
+
 } // namespace
 
 std::optional<double> RunResult::reference() const {
@@ -197,28 +229,8 @@ std::vector<LimitPiece> RunResult::limit_pieces() const {
       continue;
     }
     for(std::size_t window = 0; window < steps[index].windows.size(); ++window) {
-      Interval const span = steps[index].windows[window].span;
       for(std::size_t limit = 0; limit < limits.size(); ++limit) {
-        Interval const held{.from = std::max(span.from, limits[limit].limit.start), .to = std::min(span.to, limits[limit].limit.stop)};
-        LimitPiece piece{.step = index, .from = held.from, .to = held.to, .margin = {}, .state = {}};
-        auto const low = level_of(limits[limit], carrier, piece.from);
-        auto const high = level_of(limits[limit], carrier, piece.to);
-        if(!(piece.to > piece.from) || !low || !high) {
-          continue;
-        }
-        piece.margin = margin_of(*this, piece, steps[piece.step].windows[window], limit);
-        piece.state = line_state(piece.margin, within());
-        piece.y = *low;
-        piece.y2 = *high;
-        if(auto const bend = bend_of(limits[limit], carrier, held)) {
-          LimitPiece first = piece;
-          first.to = *bend;
-          first.y2 = level_of(limits[limit], carrier, *bend).value_or(*low);
-          out.push_back(first);
-          piece.from = *bend;
-          piece.y = first.y2;
-        }
-        out.push_back(piece);
+        add_pieces(out, *this, {.step = index, .window = window, .limit = limit}, carrier);
       }
     }
   }
