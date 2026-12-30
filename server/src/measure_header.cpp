@@ -227,6 +227,9 @@ nlohmann::json limits_json(measure::LimitsReport const &report) {
   for(auto const &line : report.lines) {
     complete = complete && line.evaluated;
     nlohmann::json entry{{"id", line.id}, {"name", line.name}, {"reason", line.reason}};
+    if(line.shift.has_value()) {
+      entry["shift"] = nlohmann::json{line.shift->x, line.shift->y};
+    }
     if(line.evaluated) {
       entry["passed"] = line.passed;
       if(line.worst_margin.has_value()) {

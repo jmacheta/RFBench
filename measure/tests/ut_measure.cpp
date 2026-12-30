@@ -3112,6 +3112,16 @@ TEST(Measure, ARelativeLineFollowsTheReferenceLevel) {
   EXPECT_DOUBLE_EQ(*line->worst_margin, -5.0);
   EXPECT_DOUBLE_EQ(line->worst_x, 0.0);
   EXPECT_EQ(line->unit, "dBm");
+  ASSERT_TRUE(line->shift.has_value());
+  EXPECT_EQ(line->shift->y, -30.0);
+  // A level calibration moved the trace to dBm by 20 dB: the reference level moves with it.
+  auto calibrated = provenance;
+  calibrated.emplace_back("level_calibration.trace[1]", device::Value{20.0});
+  Processor moved{processor.settings()};
+  auto const over = moved.process(frame({-35, -45, -55}, "dBm", 1, 0, 2, calibrated), tags, 1);
+  ASSERT_TRUE(over.has_value() && over->limits.has_value());
+  EXPECT_DOUBLE_EQ(over->limits->lines[0].worst_margin.value_or(0), 15.0);
+  EXPECT_EQ(over->limits->lines[0].shift.value_or(rfbench::measure::LimitPoint{}).y, -10.0);
   Processor without{processor.settings()};
   auto const skipped = without.process(frame({-35, -45, -55}), tags, 1);
   ASSERT_TRUE(skipped.has_value());

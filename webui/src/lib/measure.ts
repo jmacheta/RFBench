@@ -291,6 +291,7 @@ export interface LimitEntry {
   ranges?: [number, number][];
   segments?: { state: LimitState; margin: number | null }[]; // one per pair of the line's points
   unit?: string; // the unit the margins are in
+  shift?: [number, number]; // a relative line: x and y of its reference
   reason: string; // why the line was skipped, "" when it was evaluated
 }
 

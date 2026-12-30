@@ -7,6 +7,7 @@
 #include <variant>
 #include <vector>
 
+#include "rfbench/device/helpers.hpp"
 #include "rfbench/measure/level.hpp"
 
 namespace {
@@ -106,6 +107,7 @@ TEST(Level, EachReceiverGetsItsOwnCurveAndAnUncoveredChannelStaysInDbfs) {
   EXPECT_EQ(both.channels[0].unit, "dBm");
   EXPECT_EQ(levels(both, 0), (std::vector<float>{-40, -20}));
   EXPECT_EQ(levels(both, 1), (std::vector<float>{-51, -29})) << "rx2 at its own gain";
+  EXPECT_NE(device::find_value(both.provenance, "level_calibration.trace[2]"), nullptr);
 
   auto other = frame("Hz", {{"receiver", std::string{"rx1"}}, {"antenna", std::string{"lnah"}}, {"gain.lna", 10.0}}, {"trace[1]"});
   status = apply_level(other, tagged(), calibration);

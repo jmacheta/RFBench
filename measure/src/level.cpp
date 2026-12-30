@@ -258,6 +258,9 @@ std::vector<LevelChannel> apply_level(device::Frame &frame, device::Schema const
       coords.assign(values->size(), *center + shift.value_or(0));
     }
     out.push_back(correct_channel(channel, frame, schema, coords, calibration));
+    if(out.back().covered) { // the reference level is still in dBFS: a line relative to it takes this along
+      frame.provenance.emplace_back("level_calibration." + channel.id, device::Value{out.back().offset_db});
+    }
   }
   return out;
 }

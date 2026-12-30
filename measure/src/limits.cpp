@@ -53,7 +53,9 @@ std::expected<Shift, std::string> reference_shifts(LimitSpec const &line, device
     }
     auto const *const stored = device::find_value(frame.provenance, "level_offset");
     auto const *const offset = stored != nullptr ? std::get_if<double>(stored) : nullptr;
-    return Shift{.x = 0, .y = level.value() + (offset != nullptr ? *offset : 0.0)};
+    auto const *const held = device::find_value(frame.provenance, "level_calibration." + channel_id);
+    auto const *const calibrated = held != nullptr ? std::get_if<double>(held) : nullptr;
+    return Shift{.x = 0, .y = level.value() + (offset != nullptr ? *offset : 0.0) + (calibrated != nullptr ? *calibrated : 0.0)};
   }
   auto const found = std::ranges::find_if(markers, [&line](Readout const &readout) { return readout.id == line.reference; });
   if(found == markers.end() || !found->found) {
@@ -275,20 +277,21 @@ std::optional<LimitsReport> evaluate_limits(device::Frame const &frame, device::
     }
     device::Channel const &channel = frame.channels[place.value()];
     bool const complex_channel = is_complex(channel);
+    // A relative line's points are offsets: from the reference level in y, from a marker in x and y. The UI draws it
+    // at the shift, so it is named also for a line that is not evaluated.
+    std::expected<Shift, std::string> const found = line.relative ? reference_shifts(line, frame, schema, markers, channel.id) : Shift{};
+    if(line.relative && found.has_value()) {
+      out.shift = LimitPoint{.x = found->x, .y = found->y};
+    }
     if(auto refused = line_refusal(line, complex_channel, channel.unit); refused.has_value()) {
       out.reason = std::move(*refused);
       continue;
     }
-    // A relative line's points are offsets: from the reference level in y, from a marker in x and y.
-    Shift shift;
-    if(line.relative) {
-      auto const found = reference_shifts(line, frame, schema, markers, channel.id);
-      if(!found.has_value()) {
-        out.reason = found.error();
-        continue;
-      }
-      shift = *found;
+    if(!found.has_value()) {
+      out.reason = found.error();
+      continue;
     }
+    Shift const shift = *found;
     // A relative line compares in log mag dB whatever its format field says.
     SFormat const format = line.relative ? SFormat::logmag : line.format;
     std::vector<double> const levels = format_levels(channel, format, coords, aperture);

@@ -222,7 +222,8 @@ stream `S` the schema also has computed streams `S.spectrum`, `S.time`, `S.const
 | `iq_view` | on the other computed streams: `source`, `span`, `offset`, `bandwidth`, `demod` (`am`, `fm`, `pm`), `low_pass`, `high_pass`, `deemphasis` |
 
 A processed frame's `measure` header holds `traces`, `markers` (`id`, `found`, `x`, `y`, `dx`, `dy`, ...), `limits` and
-`ripple` (`passed`, per line `worst_margin`, failing `ranges` and `segments` with `state` `pass`, `close` or `fail`),
+`ripple` (`passed`, per line `worst_margin`, failing `ranges` and `segments` with `state` `pass`, `close` or `fail`; a
+relative limit line also `shift` `[x, y]`, the reference it stands on),
 `measurement` (`label`, `value`, `unit`, `bound`, `passed`, `warnings`, `rows`, and `art` to draw), `delay` and `unwrap`
 for S-parameters, `time_domain` and `transducers`.
 
