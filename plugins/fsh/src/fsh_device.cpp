@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "rfbench/device/helpers.hpp"
 #include "rfbench/transport/stream.hpp"
 #include "rfbench/transport/tcp_socket.hpp"
 
@@ -190,12 +191,12 @@ Result<std::unique_ptr<Device>> FshDriver::open(std::string_view address, Host &
   if(parsed->plugin != "fsh") {
     return std::unexpected(invalid("the address '" + std::string{address} + "' is not an fsh address"));
   }
-  std::optional<std::string> record_path;
+  std::optional<std::filesystem::path> record;
   for(auto const &[key, value] : parsed->options) {
     if(key != "record") {
       return std::unexpected(invalid("unknown option " + key));
     }
-    record_path = value.empty() ? (host.data_directory() / "session.jsonl").string() : value;
+    record = record_path(value, host);
   }
   auto const locator = parse_fsh_locator(parsed->locator);
   if(!locator.has_value()) {
@@ -205,15 +206,11 @@ Result<std::unique_ptr<Device>> FshDriver::open(std::string_view address, Host &
   if(!socket.has_value()) {
     return std::unexpected(to_device_error(socket.error()));
   }
-  std::unique_ptr<transport::Stream> stream = std::make_unique<transport::TcpSocket>(std::move(*socket));
-  if(record_path.has_value()) {
-    auto recorded = transport::record(std::move(stream), *record_path);
-    if(!recorded.has_value()) {
-      return std::unexpected(to_device_error(recorded.error()));
-    }
-    stream = std::move(*recorded);
+  auto stream = recorded(std::make_unique<transport::TcpSocket>(std::move(*socket)), record);
+  if(!stream.has_value()) {
+    return std::unexpected(stream.error());
   }
-  return open_fsh(std::move(stream), host, progress);
+  return open_fsh(std::move(*stream), host, progress);
 }
 
 } // namespace rfbench::plugins::fsh

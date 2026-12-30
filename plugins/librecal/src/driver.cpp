@@ -9,6 +9,7 @@
 #include <string>
 #include <utility>
 
+#include "rfbench/device/helpers.hpp"
 #include "rfbench/transport/serial_port.hpp"
 #include "rfbench/transport/usb_serial.hpp"
 
@@ -80,12 +81,12 @@ Result<std::unique_ptr<Device>> LibreCalDriver::open(std::string_view address, H
   if(!parsed.has_value()) {
     return std::unexpected(parsed.error());
   }
-  std::optional<std::string> record_path;
+  std::optional<std::filesystem::path> record;
   for(auto const &[key, value] : parsed->options) {
     if(key != "record") {
       return std::unexpected(Error{.code = Code::invalid_argument, .message = "librecal: unknown option " + key, .id = ""});
     }
-    record_path = value.empty() ? (host.data_directory() / "session.jsonl").string() : value;
+    record = record_path(value, host);
   }
   auto const ports = transport::list_usb_serial_ports();
   auto const port =
@@ -97,15 +98,11 @@ Result<std::unique_ptr<Device>> LibreCalDriver::open(std::string_view address, H
   if(!serial.has_value()) {
     return std::unexpected(to_device_error(serial.error()));
   }
-  std::unique_ptr<Stream> stream = std::make_unique<transport::SerialPort>(std::move(*serial));
-  if(record_path.has_value()) {
-    auto recorded = transport::record(std::move(stream), *record_path);
-    if(!recorded.has_value()) {
-      return std::unexpected(to_device_error(recorded.error()));
-    }
-    stream = std::move(*recorded);
+  auto stream = recorded(std::make_unique<transport::SerialPort>(std::move(*serial)), record);
+  if(!stream.has_value()) {
+    return std::unexpected(stream.error());
   }
-  return open_librecal(std::move(stream), host, progress);
+  return open_librecal(std::move(*stream), host, progress);
 }
 
 } // namespace rfbench::plugins::librecal

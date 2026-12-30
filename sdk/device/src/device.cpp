@@ -38,6 +38,22 @@ Error invalid(std::string message) { return Error{.code = Code::invalid_argument
 
 } // namespace
 
+std::string percent_encode(std::string_view text) {
+  std::string out;
+  out.reserve(text.size());
+  for(char const character : text) {
+    if(std::string_view{"?&=%"}.contains(character)) {
+      auto const byte = static_cast<unsigned char>(character);
+      out += '%';
+      out += hex_digits[byte / hex_digits.size()];
+      out += hex_digits[byte % hex_digits.size()];
+    } else {
+      out += character;
+    }
+  }
+  return out;
+}
+
 Result<Address> parse_address(std::string_view address) {
   auto const colon = address.find(':');
   if(colon == std::string_view::npos || colon == 0) {

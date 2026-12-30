@@ -7,6 +7,7 @@
 #include <system_error>
 
 #include "level_internal.hpp"
+#include "rfbench/device/text.hpp"
 #include "write_file.hpp"
 
 namespace rfbench::server {
@@ -36,21 +37,6 @@ std::optional<std::string> check(measure::LevelCurve const &curve) {
 }
 
 std::filesystem::path file_of(std::string const &key, std::string const &name) { return level_directory(key) / (name + ".json"); }
-
-std::optional<double> number_of_text(std::string_view text) {
-  while(!text.empty() && (text.front() == ' ' || text.front() == '\t')) {
-    text.remove_prefix(1);
-  }
-  while(!text.empty() && (text.back() == ' ' || text.back() == '\t' || text.back() == '\r')) {
-    text.remove_suffix(1);
-  }
-  double value = 0;
-  auto const [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
-  if(error != std::errc{} || end != text.data() + text.size() || !std::isfinite(value)) {
-    return std::nullopt;
-  }
-  return value;
-}
 
 } // namespace
 
@@ -135,7 +121,7 @@ std::expected<std::vector<measure::LevelPoint>, std::string> parse_level_csv(std
   for(auto const part : std::views::split(text, '\n')) {
     std::string_view const row{part};
     auto const comma = row.find(',');
-    auto const freq_hz = number_of_text(row.substr(0, comma));
+    auto const freq_hz = device::parse_number(row.substr(0, comma));
     if(!freq_hz.has_value()) {
       if(out.empty()) {
         continue; // the header
@@ -145,7 +131,7 @@ std::expected<std::vector<measure::LevelPoint>, std::string> parse_level_csv(std
       }
       return std::unexpected("a CSV row is not Hz,dB");
     }
-    auto const gain_db = comma == std::string_view::npos ? std::nullopt : number_of_text(row.substr(comma + 1));
+    auto const gain_db = comma == std::string_view::npos ? std::nullopt : device::parse_number(row.substr(comma + 1));
     if(!gain_db.has_value()) {
       return std::unexpected("a CSV row is not Hz,dB");
     }

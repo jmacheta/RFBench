@@ -67,6 +67,9 @@ struct Address {
  */
 [[nodiscard]] Result<Address> parse_address(std::string_view address);
 
+/** Encodes '?', '&', '=' and '%', for a locator or an option value of an address. */
+[[nodiscard]] std::string percent_encode(std::string_view text);
+
 /**
  * Maps a transport failure to a device error: timeout → timeout, disconnected → disconnected, in_use → busy,
  * aborted → cancelled, device → device_error, failed → io_error.

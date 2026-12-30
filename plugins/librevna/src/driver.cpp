@@ -1,5 +1,6 @@
 #include "librevna_internal.hpp"
 #include "link.hpp"
+#include "rfbench/device/helpers.hpp"
 
 #include <algorithm>
 #include <memory>
@@ -44,12 +45,12 @@ Result<std::unique_ptr<Device>> LibreVnaDriver::open(std::string_view address, H
   if(parsed->plugin != plugin_name) {
     return std::unexpected{invalid_error("the address '" + std::string{address} + "' is not a librevna address")};
   }
-  std::optional<std::string> record_path;
+  std::optional<std::filesystem::path> record;
   for(auto const &[key, value] : parsed->options) {
     if(key != "record") {
       return std::unexpected{invalid_error("unknown option " + key)};
     }
-    record_path = value.empty() ? (host.data_directory() / "session.jsonl").string() : value;
+    record = record_path(value, host);
   }
   auto const locator = parse_librevna_locator(parsed->locator);
   if(!locator.has_value()) {
@@ -60,8 +61,8 @@ Result<std::unique_ptr<Device>> LibreVnaDriver::open(std::string_view address, H
     return std::unexpected{opened.error()};
   }
   std::unique_ptr<PacketLink> link = std::move(opened.value());
-  if(record_path.has_value()) {
-    auto recorded = record_packets(std::move(link), record_path.value());
+  if(record.has_value()) {
+    auto recorded = record_packets(std::move(link), *record);
     if(!recorded.has_value()) {
       return std::unexpected{recorded.error()};
     }

@@ -153,23 +153,7 @@ std::filesystem::path recording_path(std::filesystem::path const &directory, std
   return directory / file;
 }
 
-std::string recording_address(std::string_view name) {
-  std::string address = "file:";
-  for(char const character : name) {
-    if(character == '?') {
-      address += "%3F";
-    } else if(character == '&') {
-      address += "%26";
-    } else if(character == '=') {
-      address += "%3D";
-    } else if(character == '%') {
-      address += "%25";
-    } else {
-      address += character;
-    }
-  }
-  return address;
-}
+std::string recording_address(std::string_view name) { return "file:" + percent_encode(name); }
 
 Result<SigmfMeta> parse_sigmf_meta(std::string_view text) {
   if(text.size() > sigmf_max_meta_bytes || nested_too_deep(text)) {

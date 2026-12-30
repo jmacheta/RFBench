@@ -2,6 +2,7 @@
 #define RFBENCH_DEVICE_HELPERS_HPP
 
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -9,6 +10,7 @@
 
 #include "rfbench/device/device.hpp"
 #include "rfbench/transport/contract.hpp"
+#include "rfbench/transport/stream.hpp"
 
 // Lookups, value conversions, parameter builders and the check of a written value, for plugins and the core.
 
@@ -181,6 +183,20 @@ void set_defaults(std::span<Parameter> parameters, Values const &defaults);
  * @return the directory
  */
 [[nodiscard]] std::filesystem::path user_data_directory(std::string_view name);
+
+/** The file of the address option `record=<value>`; an empty value is session.jsonl in the data directory. */
+[[nodiscard]] std::filesystem::path record_path(std::string_view value, Host const &host);
+
+/**
+ * Records a stream when a file is given.
+ *
+ * @param stream the stream
+ * @param file the recording, or nothing
+ *
+ * @return the recording stream, or `stream` itself; the error of the transport when the file does not open
+ */
+[[nodiscard]] Result<std::unique_ptr<transport::Stream>> recorded(std::unique_ptr<transport::Stream> stream,
+                                                                  std::optional<std::filesystem::path> const &file);
 
 } // namespace rfbench::device
 

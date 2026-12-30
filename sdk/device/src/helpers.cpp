@@ -234,4 +234,19 @@ std::filesystem::path user_data_directory(std::string_view name) {
   return directory;
 }
 
+std::filesystem::path record_path(std::string_view value, Host const &host) {
+  return value.empty() ? host.data_directory() / "session.jsonl" : std::filesystem::path{value};
+}
+
+Result<std::unique_ptr<transport::Stream>> recorded(std::unique_ptr<transport::Stream> stream, std::optional<std::filesystem::path> const &file) {
+  if(!file.has_value()) {
+    return stream;
+  }
+  auto recording = transport::record(std::move(stream), *file);
+  if(!recording.has_value()) {
+    return std::unexpected(to_device_error(recording.error()));
+  }
+  return *std::move(recording);
+}
+
 } // namespace rfbench::device

@@ -1,3 +1,4 @@
+#include "rfbench/device/text.hpp"
 #include "sim_internal.hpp"
 
 #include <algorithm>
@@ -15,15 +16,6 @@ namespace rfbench::plugins::sim {
 using namespace rfbench::device;
 
 namespace {
-
-std::optional<double> parse_double(std::string_view text) {
-  double value = 0;
-  auto [ptr, ec] = std::from_chars(text.data(), text.data() + text.size(), value);
-  if(ec == std::errc{} && ptr == text.data() + text.size()) {
-    return value;
-  }
-  return std::nullopt;
-}
 
 std::optional<std::uint64_t> parse_count(std::string_view text) {
   std::uint64_t value = 0;
@@ -93,7 +85,7 @@ Result<std::unique_ptr<Device>> SimDriver::open( // NOLINT(readability-function-
     return it == parsed->options.end() ? std::nullopt : std::optional<std::string_view>{it->second};
   };
   if(auto const value = find("speed"); value.has_value()) {
-    auto parsed_value = parse_double(*value);
+    auto parsed_value = parse_number(*value);
     if(!parsed_value.has_value() || *parsed_value <= 0) {
       return std::unexpected(Error{.code = Code::invalid_argument, .message = "sim: speed must be a positive number", .id = ""});
     }
@@ -134,7 +126,7 @@ Result<std::unique_ptr<Device>> SimDriver::open( // NOLINT(readability-function-
     options.ecal = *value;
   }
   if(auto const value = find("clock_offset"); value.has_value()) {
-    auto parsed_value = parse_double(*value);
+    auto parsed_value = parse_number(*value);
     if(!parsed_value.has_value() || !(std::abs(*parsed_value) <= 1e9)) {
       return std::unexpected(Error{.code = Code::invalid_argument, .message = "sim: clock_offset must be a number of seconds", .id = ""});
     }

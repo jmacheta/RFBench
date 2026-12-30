@@ -145,33 +145,6 @@ std::string argument_of(Setting const &setting, Value const &value) {
   return text_of(setting.form == Form::integer ? std::round(number) : number);
 }
 
-std::string_view trim(std::string_view text) {
-  constexpr std::string_view blanks = " \t\r\n";
-  auto const first = text.find_first_not_of(blanks);
-  return first == std::string_view::npos ? std::string_view{} : text.substr(first, text.find_last_not_of(blanks) - first + 1);
-}
-
-std::vector<std::string_view> split(std::string_view text, char separator) {
-  std::vector<std::string_view> parts;
-  for(auto const part : std::views::split(text, separator)) {
-    parts.push_back(trim(std::string_view{part.begin(), part.end()}));
-  }
-  return parts;
-}
-
-std::optional<double> parse_number(std::string_view text) {
-  text = trim(text);
-  if(text.starts_with('+')) {
-    text.remove_prefix(1);
-  }
-  double number = 0;
-  auto const [end, error] = std::from_chars(text.data(), text.data() + text.size(), number);
-  if(error != std::errc{} || end != text.data() + text.size() || !std::isfinite(number)) {
-    return std::nullopt;
-  }
-  return number;
-}
-
 std::string text_of(double number) { return std::format("{}", number); }
 
 Parameter parameter_of(Setting const &setting, std::string unit, std::string_view held) {
@@ -257,7 +230,7 @@ Result<std::unique_ptr<transport::Stream>> connect_endpoint(std::string_view add
     if(key != "record") {
       return refuse(Code::invalid_argument, "unknown option " + key);
     }
-    record = value.empty() ? host.data_directory() / "session.jsonl" : std::filesystem::path{value};
+    record = record_path(value, host);
   }
   auto const endpoint = parse_endpoint(parsed->locator);
   if(!endpoint.has_value()) {
@@ -267,15 +240,7 @@ Result<std::unique_ptr<transport::Stream>> connect_endpoint(std::string_view add
   if(!socket.has_value()) {
     return std::unexpected(to_device_error(socket.error()));
   }
-  std::unique_ptr<transport::Stream> stream = std::make_unique<transport::TcpSocket>(*std::move(socket));
-  if(record.has_value()) {
-    auto recorded = transport::record(std::move(stream), *record);
-    if(!recorded.has_value()) {
-      return std::unexpected(to_device_error(recorded.error()));
-    }
-    stream = *std::move(recorded);
-  }
-  return stream;
+  return recorded(std::make_unique<transport::TcpSocket>(*std::move(socket)), record);
 }
 
 } // namespace rfbench::device::scpi
