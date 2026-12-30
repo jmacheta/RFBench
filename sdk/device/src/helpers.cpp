@@ -180,12 +180,11 @@ Result<std::string> read_reply(transport::Stream &stream, std::string_view delim
   }
 }
 
-void drain(transport::Stream &stream, std::string_view delimiter, std::chrono::milliseconds quiet, std::chrono::milliseconds longest,
-           Progress const &progress) {
-  auto const deadline = std::chrono::steady_clock::now() + longest;
+void drain(transport::Stream &stream, std::string_view delimiter, Silence silence, Progress const &progress) {
+  auto const deadline = std::chrono::steady_clock::now() + silence.longest;
   while(!ending(progress) && std::chrono::steady_clock::now() < deadline) {
     auto const before = stream.waiting().size();
-    if(!stream.read_until(delimiter, quiet).has_value() && stream.waiting().size() == before) {
+    if(!stream.read_until(delimiter, silence.quiet).has_value() && stream.waiting().size() == before) {
       break;
     }
   }

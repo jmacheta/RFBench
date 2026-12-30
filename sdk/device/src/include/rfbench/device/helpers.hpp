@@ -118,11 +118,14 @@ namespace rfbench::device {
 [[nodiscard]] Result<std::string> read_reply(transport::Stream &stream, std::string_view delimiter, std::chrono::milliseconds timeout,
                                              Progress const &progress) RFBENCH_PRE(!delimiter.empty());
 
-/**
- * Drops input until none comes for `quiet`, a close or cancel, or `longest` passes: a device may never fall silent.
- */
-void drain(transport::Stream &stream, std::string_view delimiter, std::chrono::milliseconds quiet, std::chrono::milliseconds longest,
-           Progress const &progress) RFBENCH_PRE(!delimiter.empty());
+/** When a drain ends: after `quiet` without input, at the latest after `longest`. */
+struct Silence {
+  std::chrono::milliseconds quiet;
+  std::chrono::milliseconds longest; // a device may never fall silent
+};
+
+/** Drops input until it falls silent, or a close or cancel. */
+void drain(transport::Stream &stream, std::string_view delimiter, Silence silence, Progress const &progress) RFBENCH_PRE(!delimiter.empty());
 
 /**
  * A number moved to the nearest one the parameter's ranges hold, of the parameter's type.

@@ -90,8 +90,8 @@ void bridge_gaps(std::vector<double> &values) {
       ++next;
     }
     if(!std::isfinite(values[index])) {
-      double const at = (static_cast<double>(index) - static_cast<double>(known[next - 1])) / static_cast<double>(known[next] - known[next - 1]);
-      values[index] = std::lerp(values[known[next - 1]], values[known[next]], at);
+      double const part = (static_cast<double>(index) - static_cast<double>(known[next - 1])) / static_cast<double>(known[next] - known[next - 1]);
+      values[index] = std::lerp(values[known[next - 1]], values[known[next]], part);
     }
   }
 }
@@ -203,7 +203,7 @@ Result<void> LibreVnaDevice::start_cycle(device::Sink &sink) {
   return {};
 }
 
-Result<bool> LibreVnaDevice::next_segment(device::Sink &sink) {
+Result<bool> LibreVnaDevice::next_segment() {
   if(!pending.has_value() || !pending->settings.sweeps(SweepType::segments) || pending->segment + 1 == pending->settings.segments.size()) {
     return false;
   }
@@ -246,7 +246,7 @@ Result<bool> LibreVnaDevice::wait_for_cycle(device::Sink &sink) {
   while(pending.has_value()) {
     Cycle &cycle = pending.value(); // only this function drops it below, and returns when it does
     if(cycle.passes >= cycle.passes_wanted) {
-      auto const more = next_segment(sink);
+      auto const more = next_segment();
       if(!more.has_value()) {
         return std::unexpected{more.error()};
       }

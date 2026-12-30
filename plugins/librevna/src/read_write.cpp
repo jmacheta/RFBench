@@ -234,17 +234,8 @@ Result<void> LibreVnaDevice::send_setting_packet(Packet const &packet, WriteStat
   return {};
 }
 
-Result<void> LibreVnaDevice::apply_entries(WriteState &state) {
-  std::vector<Entry *> generator_entries; // set by the Generator packet; a Nack refuses them
-  std::vector<Entry *> reference_entries; // set by the Reference packet
-  // A refused packet leaves the device as it was, and the copies with it.
-  ModeSettings const held = active();
-  std::string const held_clock = clock_source;
-  std::string const held_output = reference_output;
-  auto const restore_reference = [&] {
-    clock_source = held_clock;
-    reference_output = held_output;
-  };
+std::vector<LibreVnaDevice::Entry *> LibreVnaDevice::hold_settings(WriteState &state) {
+  std::vector<Entry *> generator_entries;
   for(Setting const &setting : setting_table()) {
     if((setting.modes & in_mode(mode)) == 0) {
       continue;
@@ -261,6 +252,20 @@ Result<void> LibreVnaDevice::apply_entries(WriteState &state) {
       }
     }
   }
+  return generator_entries;
+}
+
+Result<void> LibreVnaDevice::apply_entries(WriteState &state) {
+  std::vector<Entry *> reference_entries; // set by the Reference packet
+  // A refused packet leaves the device as it was, and the copies with it.
+  ModeSettings const held = active();
+  std::string const held_clock = clock_source;
+  std::string const held_output = reference_output;
+  auto const restore_reference = [&] {
+    clock_source = held_clock;
+    reference_output = held_output;
+  };
+  auto const generator_entries = hold_settings(state); // a Nack of the Generator packet refuses them
   if(!state.of("sweep.segments").empty()) {
     active().segments = state.segments;
   }

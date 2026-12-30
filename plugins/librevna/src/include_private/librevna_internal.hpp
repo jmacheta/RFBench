@@ -17,10 +17,10 @@
 #include <variant>
 #include <vector>
 
+#include "librevna_protocol.hpp"
 #include "rfbench/device/device.hpp"
 #include "rfbench/device/segments.hpp"
 #include "rfbench/plugins/librevna/librevna_device.hpp"
-#include "librevna_protocol.hpp"
 #include "rfbench/transport/contract.hpp"
 
 namespace rfbench::plugins::librevna {
@@ -279,6 +279,8 @@ private:
   void rebuild_schema();
   device::Result<void> apply_mode(WriteState &state);
   void apply_window(WriteState &state);
+  // The entries of the settings table, into the copies; those the Generator packet sets come back.
+  [[nodiscard]] std::vector<Entry *> hold_settings(WriteState &state);
   device::Result<void> apply_entries(WriteState &state);
   // A Nack refuses the entries.
   device::Result<void> send_setting_packet(Packet const &packet, WriteState &state, std::span<Entry *const> entries);
@@ -297,7 +299,7 @@ private:
   void announce(device::Sink &sink);
   device::Result<void> start_cycle(device::Sink &sink);
   // True while a segment is still to come, which it starts.
-  device::Result<bool> next_segment(device::Sink &sink);
+  device::Result<bool> next_segment();
   void report_progress(Cycle const &cycle, device::Sink &sink); // and the partial frame of a growing sweep
   device::Result<void> finish_cycle(device::Sink &sink);
   device::Result<void> read_pass(device::Sink &sink);
