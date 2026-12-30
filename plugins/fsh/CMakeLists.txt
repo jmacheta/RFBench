@@ -52,15 +52,12 @@ if (RFBENCH_TESTS)
   gtest_discover_tests(
     rfbench_hw_fsh
     TEST_FILTER
-    "-FshHardware.AFshRunsInARunnerForSixtySeconds:FshHardware.AFshKeepsTheRbwAndAttenuationAcrossACloseAndOpen:FshHardware.AFshSweepsOnceSeesTheNoiseFloor:FshHardware.AFshMeasuresTheThruOfTheTrackingGenerator"
+    "-FshHardware.AFshRunsInARunnerForSixtySeconds:FshHardware.AFshSweepsOnceSeesTheNoiseFloor:FshHardware.AFshMeasuresTheThruOfTheTrackingGenerator"
     PROPERTIES LABELS hardware
     TIMEOUT 120
   )
   # the semicolon must reach the generated file escaped, or the list flattens and swallows TIMEOUT
   gtest_discover_tests(rfbench_hw_fsh TEST_FILTER "FshHardware.AFshRunsInARunnerForSixtySeconds" PROPERTIES LABELS "hardware\;hw_long" TIMEOUT 120)
-  gtest_discover_tests(
-    rfbench_hw_fsh TEST_FILTER "FshHardware.AFshKeepsTheRbwAndAttenuationAcrossACloseAndOpen" PROPERTIES LABELS hardware TIMEOUT 60
-  )
   # needs the setup fsh_input_10db
   gtest_discover_tests(
     rfbench_hw_fsh TEST_FILTER "FshHardware.AFshSweepsOnceSeesTheNoiseFloor:FshHardware.AFshMeasuresTheThruOfTheTrackingGenerator"

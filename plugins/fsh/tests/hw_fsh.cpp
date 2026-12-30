@@ -221,6 +221,9 @@ std::string scpi_number(double value) {
   return buffer.data();
 }
 
+// %g has six digits: too few for a frequency.
+std::string scpi_hz(double value) { return std::format("{:.3f}", value); }
+
 // Of a trigger, impedance or reference choice id.
 std::string scpi_name(std::string_view id) {
   if(id == "free_run") {
@@ -970,29 +973,14 @@ TEST_F(FshHardware, AFshWritesAndReadsBackTheDisplayRange) {
   EXPECT_DOUBLE_EQ(std::get<double>(*find(*back, "display.range")), range0);
 }
 
-TEST_F(FshHardware, AFshKeepsTheRbwAndAttenuationAcrossACloseAndOpen) {
-  open();
-  write_ok({{Id{"rbw"}, Value{10e3}}, {Id{"attenuation"}, Value{15.0}}}, "RBW 10 kHz, attenuation 15 dB");
-  auto const before = device->read({Id{"rbw"}, Id{"attenuation"}}, progress);
-  ASSERT_TRUE(before.has_value()) << before.error().message;
-  ASSERT_NE(find(*before, "rbw"), nullptr);
-  ASSERT_NE(find(*before, "attenuation"), nullptr);
-  EXPECT_DOUBLE_EQ(std::get<double>(*find(*before, "rbw")), 10e3);
-  EXPECT_DOUBLE_EQ(std::get<double>(*find(*before, "attenuation")), 15.0);
-
-  device.reset(); // the instrument keeps its settings
-  auto reopened = connect(false, {});
-  ASSERT_TRUE(reopened.has_value()) << reopened.error().message;
-  device = std::move(*reopened);
-
-  auto const after = device->read({Id{"rbw"}, Id{"attenuation"}}, progress);
-  ASSERT_TRUE(after.has_value()) << after.error().message;
-  EXPECT_DOUBLE_EQ(std::get<double>(*find(*after, "rbw")), 10e3) << "the next open reset the RBW";
-  EXPECT_DOUBLE_EQ(std::get<double>(*find(*after, "attenuation")), 15.0) << "the next open reset the attenuation";
-}
-
 TEST_F(FshHardware, AFshKeepsTheRbwAndAttenuationAndTheOpenChangesNothing) {
   open();
+  auto const found = device->read({Id{"rbw"}, Id{"rbw.auto"}, Id{"attenuation"}, Id{"attenuation.auto"}}, progress);
+  ASSERT_TRUE(found.has_value()) << found.error().message;
+  restore_lines = {std::get<bool>(*find(*found, "rbw.auto")) ? std::string{"BAND:AUTO ON"}
+                                                             : "BAND " + scpi_hz(std::get<double>(*find(*found, "rbw"))),
+                   std::get<bool>(*find(*found, "attenuation.auto")) ? std::string{"INP:ATT:AUTO ON"}
+                                                                     : "INP:ATT " + scpi_number(std::get<double>(*find(*found, "attenuation")))};
   write_ok({{Id{"rbw"}, Value{10e3}}, {Id{"attenuation"}, Value{15.0}}}, "RBW 10 kHz, attenuation 15 dB");
 
   device.reset(); // the instrument keeps its settings
@@ -1140,6 +1128,8 @@ TEST_F(FshHardware, AFshSelectsAndSwitchesATransducerFactor) {
   }
   ASSERT_FALSE(chosen.empty()) << "no DBVM primary factor in the catalog";
   std::println("the chosen primary: {}", chosen);
+  // A failed assertion must not leave a factor on.
+  restore_lines = {"CORR:TRAN1 OFF", "CORR:TRAN2 OFF", "UNIT:POW " + unit0, "DISP:TRAC:Y:RLEV " + scpi_number(rlev0)};
 
   // The written file name reads back, and the schema does not change: the axis stands.
   auto const sel_report = write({{Id{"correction.transducer[1].select"}, Value{chosen}}}, "select");
@@ -1236,7 +1226,7 @@ TEST_F(FshHardware, AFshCoercesAWindowWithStartAboveStop) {
   ASSERT_TRUE(before.has_value()) << before.error().message;
   double const start0 = std::get<double>(*find(*before, "sweep.start"));
   double const stop0 = std::get<double>(*find(*before, "sweep.stop"));
-  restore_lines = {"FREQ:STAR " + scpi_number(start0), "FREQ:STOP " + scpi_number(stop0)};
+  restore_lines = {"FREQ:STAR " + scpi_hz(start0), "FREQ:STOP " + scpi_hz(stop0)};
 
   auto const above = write({{Id{"sweep.start"}, Value{stop0 + 10e6}}}, "start above stop");
   ASSERT_EQ(above.results.size(), 1U);
@@ -1566,7 +1556,7 @@ TEST_F(FshHardware, AFshWritesAndReadsBackTheMinorSettings) {
   double const level0 = std::get<double>(*find(*found, "trigger.level"));
   std::println("the five as found: offset {} step {} position {} scale {} level {}", show(*find(*found, "freq.offset")),
                show(*find(*found, "sweep.center_step")), show(*find(*found, "display.ref_position")), scale0, show(*find(*found, "trigger.level")));
-  restore_lines = {"FREQ:OFFS " + scpi_number(offset0), "FREQ:CENT:STEP " + scpi_number(step0), "DISP:TRAC:Y:RPOS " + scpi_number(position0),
+  restore_lines = {"FREQ:OFFS " + scpi_hz(offset0), "FREQ:CENT:STEP " + scpi_hz(step0), "DISP:TRAC:Y:RPOS " + scpi_number(position0),
                    "DISP:TRAC:Y:SPAC " + std::string{scale0 == "linear" ? "LIN" : "LOG"}, "TRIG:LEV:VID " + scpi_number(level0)};
 
   write_ok(standard_write(), "standard");
@@ -1793,7 +1783,7 @@ TEST_F(FshHardware, AFshWritesAndReadsBackTheNetworkAnalyzerSettings) {
   std::println("[M] NAN settings as found: window {} to {} Hz, IF bandwidth {} Hz, select {}, level {} dBm", start0, stop0, bandwidth0, select0,
                level0);
   // Also when one of the test's asserts fails before the found values go back.
-  restore_lines = {"FREQ:STAR " + scpi_number(start0), "FREQ:STOP " + scpi_number(stop0),
+  restore_lines = {"FREQ:STAR " + scpi_hz(start0), "FREQ:STOP " + scpi_hz(stop0),
                    "MEAS:FUNC:SEL " + std::string{select0 == "reflection" ? "S22" : "S12"}, "SOUR:TG:POW " + scpi_number(level0)};
 
   auto const report = write(standard_nan_write(), "standard NAN");
