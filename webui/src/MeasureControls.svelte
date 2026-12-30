@@ -116,7 +116,7 @@
 
   const transducers = $derived(settings.transducers ?? []);
   let openTransducers = $state(false);
-  let openFactors = $state<Record<number, boolean>>({});
+  let openFactors = $state<Record<string, boolean>>({});
   let transducerInput = $state<HTMLInputElement | undefined>(undefined);
 
   function setTransducers(next: TransducerSetting[]): void {
@@ -601,7 +601,7 @@
               />
             </div>
           {/each}
-          {#each header?.deembed?.warnings ?? [] as warning (warning)}
+          {#each header?.deembed?.warnings ?? [] as warning, at (at)}
             <p class="twarn" data-testid="deembed-warning">{warning}</p>
           {/each}
         </div>
@@ -619,10 +619,10 @@
       {#if openTransducers}
         <div class="sbody">
           {#each transducers as factor, index (index)}
-            {@const open = openFactors[index] === true}
+            {@const open = openFactors[factor.name] === true}
             <div class="sect" data-transducer={factor.name}>
               <div class="shead">
-                <button class="shexpand" aria-expanded={open} onclick={() => (openFactors[index] = !open)}>
+                <button class="shexpand" aria-expanded={open} onclick={() => (openFactors[factor.name] = !open)}>
                   <span class="nm">{factor.name}</span>
                   <span class="st">{factor.kind} · {factor.points.length} points</span>
                 </button>
@@ -691,7 +691,7 @@
                         inputmode="decimal"
                         id={`${session.deviceId}-transducer-${index}-db${at}`}
                         aria-label={`${factor.name} point ${at + 1} factor`}
-                        value={String(point[1])}
+                        value={numberText(point[1])}
                         onchange={(event) => commitFactor(index, at, 1, event.currentTarget)}
                       />
                       <span class="unitcol">dB</span>
@@ -715,7 +715,7 @@
               {/if}
             </div>
           {/each}
-          {#each header?.transducers?.warnings ?? [] as warning (warning)}
+          {#each header?.transducers?.warnings ?? [] as warning, at (at)}
             <p class="twarn" data-testid="transducer-warning">{warning}</p>
           {/each}
           <div class="bar two">

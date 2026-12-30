@@ -17,7 +17,9 @@
 
   const ports = $derived(Array.from({ length: session.jobs.vna?.ports ?? 0 }, (_, index) => index + 1));
   const chosen = $derived(ports.filter((port) => !unused.includes(port)));
-  const trl = $derived(method === "trl" && chosen.length === 2);
+  // TRL leaves the list with a third port, and the method in force with it.
+  const inForce = $derived(method === "trl" && chosen.length !== 2 ? "known" : method);
+  const trl = $derived(inForce === "trl");
   const linePs = $derived.by(() => {
     const parsed = parseQuantity(lineDelay, "s", "ps");
     return parsed.ok ? Number((parsed.value * 1e12).toPrecision(12)) : 0;
@@ -72,7 +74,7 @@
     <div class="row">
       <label>
         Method
-        <select bind:value={method}>
+        <select value={inForce} onchange={(event) => (method = event.currentTarget.value as typeof method)}>
           <option value="known">SOLT</option>
           <option value="unknown" title="Any passive cable or adapter; a kit's through delay helps with a long one">SOLT, unknown through</option>
           {#if chosen.length === 2}
@@ -92,7 +94,7 @@
     <KitEditor {session} {kits} start={picked[chosen[0]] ?? ""} {saved} />
   {/if}
   <div class="row">
-    <button class="primary" disabled={session.calibrating || chosen.length === 0 || (trl && !(linePs > 0))} onclick={() => void attempt(() => request("calibration.manual.start", { ports: chosen, kits: chosen.map((port) => picked[port] ?? ""), unknown_through: method === "unknown" && chosen.length > 1, ...(trl ? { line_delay_ps: linePs } : {}) }))}>Start manual calibration</button>
+    <button class="primary" disabled={session.calibrating || chosen.length === 0 || (trl && !(linePs > 0))} onclick={() => void attempt(() => request("calibration.manual.start", { ports: chosen, kits: chosen.map((port) => picked[port] ?? ""), unknown_through: inForce === "unknown" && chosen.length > 1, ...(trl ? { line_delay_ps: linePs } : {}) }))}>Start manual calibration</button>
   </div>
 {:else}
   <p>{manual.ports.map((port, index) => `Port ${port}: ${manual.kits[index] || "ideal kit"}`).join(", ")}{manual.unknown_through ? ", unknown through" : ""}{manual.line_delay_ps === null ? "" : `, TRL, line ${numberText(Number(manual.line_delay_ps.toPrecision(6)))} ps`}</p>

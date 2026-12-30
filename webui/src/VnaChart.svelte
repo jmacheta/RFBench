@@ -22,7 +22,7 @@
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
   import { drawnMemories, drawnTraces, holds, memoryDash, traceOfMarker, type DrawnMemory } from "./lib/traces";
-  import { gammaOf, impedance, markersOnChannel, nearestPoint, reactanceCircle, referenceOhm, resistanceCircle, smith_grid, tileChannels } from "./lib/vna";
+  import { impedanceText, gammaOf, impedance, markersOnChannel, nearestPoint, reactanceCircle, referenceOhm, resistanceCircle, smith_grid, tileChannels } from "./lib/vna";
 
   let {
     session,
@@ -485,8 +485,7 @@
     const im = values[2 * index + 1];
     const frequency = frequencies[index] === undefined ? "" : readoutText(frequencies[index], frame?.header.x.unit ?? "", pointSpacing(frequencies));
     if (smith) {
-      const z = impedance(re, im, z0);
-      return `${frequency}  Z ${numberText(z.r.toFixed(2))} ${z.x < 0 ? "−" : "+"} j${numberText(Math.abs(z.x).toFixed(2))} Ω`;
+      return `${frequency}  ${impedanceText(impedance(re, im, z0))}`;
     }
     return `${frequency}  |${channel.toUpperCase()}| ${numberText(Math.hypot(re, im).toFixed(4))} ∠ ${numberText(((Math.atan2(im, re) * 180) / Math.PI).toFixed(1))}°`;
   }

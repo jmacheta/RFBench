@@ -1,5 +1,6 @@
 /** Complex data is re and im back to back, as `DecodedChannel` holds it. */
 
+import { numberText } from "./format";
 import { measureOfFrame, type ChannelArrays, type PointFormats, type Readout, type TimeDomainReadout } from "./measure";
 import type { JsonValue, SchemaJson, SchemaStream } from "./panel";
 import type { DecodedFrame } from "./protocol";
@@ -336,4 +337,12 @@ export function markersOnChannel(readouts: Readout[], channel: string, reference
     }
     return read;
   });
+}
+
+/** The cursor's impedance on a Smith chart. */
+export function impedanceText(z: { r: number; x: number }): string {
+  if (!Number.isFinite(z.r) || !Number.isFinite(z.x)) {
+    return "Z ∞ Ω";
+  }
+  return `Z ${numberText(z.r.toFixed(2))} ${z.x < 0 ? "−" : "+"} j${numberText(Math.abs(z.x).toFixed(2))} Ω`;
 }

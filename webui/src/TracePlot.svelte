@@ -240,7 +240,7 @@
       });
     const window_ticks = {
       splits: (u: uPlot, _axis: number, min: number, max: number): number[] => {
-        const most = u.bbox.width / window.devicePixelRatio / 60;
+        const most = u.bbox.width / pixelRatio() / 60;
         const splits = logSplits(min, max, most);
         return splits.length > 2 ? splits : Array.from({ length: 5 }, (_, at) => Number((min + (at / 4) * (max - min)).toPrecision(4)));
       },

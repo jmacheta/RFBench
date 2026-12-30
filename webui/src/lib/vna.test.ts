@@ -12,6 +12,7 @@ import {
   type Format,
   gammaOf,
   impedance,
+  impedanceText,
   isSParameterStream,
   magnitudeDb,
   nearestPoint,
@@ -276,5 +277,12 @@ describe("viewFits", () => {
     expect(fitting("s11")).toEqual(views);
     expect(fitting("s21")).toEqual(["vna_logmag", "vna_phase", "vna_polar", "vna_magphase"]);
     expect(fitting(all_channels)).toEqual(["vna_logmag", "vna_phase"]);
+  });
+});
+
+describe("the chart cursor's impedance", () => {
+  it("reads ∞ at an open, not the words of a number", () => {
+    expect(impedanceText({ r: 50, x: -25.5 })).toBe("Z 50.00 − j25.50 Ω");
+    expect(impedanceText({ r: Infinity, x: Infinity })).toBe("Z ∞ Ω");
   });
 });

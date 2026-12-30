@@ -335,7 +335,7 @@
         <input id="level-loss" type="text" inputmode="decimal" bind:value={loss} disabled={lossFile !== null} />
         <label for="level-s2p">or S2P file</label>
         <span>
-          <input id="level-s2p" type="file" accept=".s2p" onchange={(event) => { const file = event.currentTarget.files?.[0]; if (file !== undefined) { void encodeFile(file).then((base64) => (lossFile = { name: file.name, base64 })); } }} />
+          <input id="level-s2p" type="file" accept=".s2p" onchange={(event) => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ""; if (file !== undefined) { void attempt(async () => (lossFile = { name: file.name, base64: await encodeFile(file) })); } }} />
           {#if lossFile !== null}
             {lossFile.name} <button onclick={() => (lossFile = null)}>Remove</button>
           {/if}
