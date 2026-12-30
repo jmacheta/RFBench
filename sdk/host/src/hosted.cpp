@@ -80,6 +80,7 @@ public:
 
   // `limit`: when a host that has not answered is killed.
   device::Result<json> call(json request, device::Progress &progress, device::Sink *sink = nullptr, steady_clock::time_point limit = no_limit) {
+    RFBENCH_ASSERT(request.contains("call"));
     if(!wire.has_value()) {
       return std::unexpected(lost());
     }
@@ -197,7 +198,7 @@ private:
 
 class HostedDevice final : public device::Device {
 public:
-  explicit HostedDevice(std::unique_ptr<Process> process) : process(std::move(process)) {}
+  explicit HostedDevice(std::unique_ptr<Process> process) : process(std::move(process)) { RFBENCH_ASSERT(this->process != nullptr); }
 
   HostedDevice(HostedDevice const &) = delete;
   HostedDevice &operator=(HostedDevice const &) = delete;

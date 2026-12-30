@@ -9,6 +9,7 @@
 
 #include <windows.h>
 
+#include "rfbench/transport/contract.hpp"
 #include "rfbench/transport/process.hpp"
 #include "win32_io.hpp"
 
@@ -62,7 +63,8 @@ struct Started {
 };
 
 // inherit: the handles the program gets, all inheritable.
-Result<Started> spawn(std::filesystem::path const &program, std::vector<std::string> const &arguments, std::vector<HANDLE> inherit, HANDLE input, HANDLE output, HANDLE error) {
+Result<Started> spawn(std::filesystem::path const &program, std::vector<std::string> const &arguments, std::vector<HANDLE> inherit, HANDLE input,
+                      HANDLE output, HANDLE error) {
   std::wstring line;
   append_argument(line, program.native());
   for(std::string const &argument : arguments) {
@@ -89,9 +91,9 @@ Result<Started> spawn(std::filesystem::path const &program, std::vector<std::str
   startup.lpAttributeList = attributes;
   PROCESS_INFORMATION started{};
   // suspended until it is in the job; its own process group is what CTRL_BREAK_EVENT addresses
-  BOOL const created = CreateProcessW(program.c_str(), line.data(), nullptr, nullptr, TRUE,
-                                      CREATE_SUSPENDED | CREATE_NEW_PROCESS_GROUP | EXTENDED_STARTUPINFO_PRESENT,
-                                      nullptr, nullptr, &startup.StartupInfo, &started);
+  BOOL const created =
+      CreateProcessW(program.c_str(), line.data(), nullptr, nullptr, TRUE, CREATE_SUSPENDED | CREATE_NEW_PROCESS_GROUP | EXTENDED_STARTUPINFO_PRESENT,
+                     nullptr, nullptr, &startup.StartupInfo, &started);
   DWORD const failure = GetLastError();
   DeleteProcThreadAttributeList(attributes);
   if(created == FALSE) {
@@ -208,6 +210,7 @@ Channel::~Channel() {
 }
 
 Result<std::size_t> Channel::read_some(std::span<char> buffer, std::chrono::milliseconds timeout) {
+  RFBENCH_ASSERT(handle != -1); // not moved from
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr): a HANDLE kept as an integer
   auto *const pipe = reinterpret_cast<HANDLE>(handle);
   return transfer(pipe, timeout, [&](OVERLAPPED *overlapped) {
@@ -216,6 +219,7 @@ Result<std::size_t> Channel::read_some(std::span<char> buffer, std::chrono::mill
 }
 
 Result<void> Channel::write_all(std::string_view data, std::chrono::milliseconds timeout) {
+  RFBENCH_ASSERT(handle != -1); // not moved from
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr): a HANDLE kept as an integer
   auto *const pipe = reinterpret_cast<HANDLE>(handle);
   while(!data.empty()) {

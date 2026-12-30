@@ -634,9 +634,12 @@ TEST(Announce, ParsesExactlyWhatItEncodes) {
   EXPECT_FALSE(parse_announcement(changed(4, 2)).has_value()) << "version";
   EXPECT_FALSE(parse_announcement(changed(16, ' ')).has_value()) << "a blank in the name";
   EXPECT_FALSE(parse_announcement(changed(16, '\x1b')).has_value()) << "an escape in the name";
-  EXPECT_FALSE(parse_announcement(rfbench::transport::encode_announcement({.instance = 1, .port = 0, .name = "a"})).has_value()) << "port 0";
-  EXPECT_FALSE(parse_announcement(rfbench::transport::encode_announcement({.instance = 1, .port = 1, .name = ""})).has_value());
-  EXPECT_FALSE(parse_announcement(rfbench::transport::encode_announcement({.instance = 1, .port = 1, .name = std::string(64, 'a')})).has_value());
+  std::string no_port = changed(13, 0);
+  no_port[14] = 0;
+  EXPECT_FALSE(parse_announcement(no_port).has_value()) << "port 0";
+  std::string const head = packet.substr(0, 15); // up to the name's length
+  EXPECT_FALSE(parse_announcement(head + '\0').has_value()) << "no name";
+  EXPECT_FALSE(parse_announcement(head + static_cast<char>(64) + std::string(64, 'a')).has_value()) << "a name too long";
 
   EXPECT_TRUE(rfbench::transport::is_discovery_query(rfbench::transport::discovery_query()));
   EXPECT_FALSE(rfbench::transport::is_discovery_query("RFBQ\x01")) << "shorter than an answer";

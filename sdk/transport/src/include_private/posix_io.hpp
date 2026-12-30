@@ -18,7 +18,7 @@ namespace rfbench::transport::posix {
 [[nodiscard]] std::unexpected<Error> connection_error(std::string const &what);
 
 /** `events`: POLLIN or POLLOUT; false on a timeout. A signal does not shorten the wait. */
-[[nodiscard]] Result<bool> wait_for(int descriptor, short events, std::chrono::milliseconds timeout);
+[[nodiscard]] Result<bool> wait_for(int descriptor, short events, std::chrono::milliseconds timeout) RFBENCH_PRE(descriptor >= 0);
 
 /** `pending` holds the bytes after the delimiter for the next call. The descriptor is non-blocking. */
 [[nodiscard]] Result<std::string> read_until(int descriptor, std::string &pending, std::string_view delimiter, std::chrono::milliseconds timeout)

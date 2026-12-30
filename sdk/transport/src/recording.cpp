@@ -74,6 +74,7 @@ public:
   }
 
   [[nodiscard]] Result<std::string> read_until(std::string_view delimiter, std::chrono::milliseconds timeout) override {
+    RFBENCH_ASSERT(!delimiter.empty());
     auto result = inner->read_until(delimiter, timeout);
     if(result.has_value()) {
       append("rx", *result);
@@ -146,6 +147,7 @@ public:
   }
 
   [[nodiscard]] Result<std::string> read_until(std::string_view delimiter, std::chrono::milliseconds timeout) override {
+    RFBENCH_ASSERT(!delimiter.empty());
     if(auto const gone = ended(); gone.has_value()) {
       return std::unexpected{*gone};
     }

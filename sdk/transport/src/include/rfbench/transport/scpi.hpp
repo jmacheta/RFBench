@@ -7,6 +7,7 @@
 #include <string>
 #include <string_view>
 
+#include "rfbench/transport/contract.hpp"
 #include "rfbench/transport/stream.hpp"
 
 namespace rfbench::transport {
@@ -18,7 +19,7 @@ enum class ScpiErrors { queue, event_status };
 // What differs between instruments' SCPI; a SCPI profile describes it.
 struct ScpiDialect {
   ScpiErrors errors = ScpiErrors::queue;
-  std::chrono::milliseconds timeout{5000};  // for a reply
+  std::chrono::milliseconds timeout{5000}; // for a reply
 };
 
 // SCPI over a stream: commands, queries and the instrument's errors. Every wait reads in slices of 10 ms and ends
@@ -32,7 +33,7 @@ public:
    * @param dialect its SCPI's differences
    * @param is_aborted tells whether the running call was aborted; any thread's abort may set what it reads
    */
-  Scpi(std::unique_ptr<Stream> stream, ScpiDialect dialect, std::function<bool()> is_aborted);
+  Scpi(std::unique_ptr<Stream> stream, ScpiDialect dialect, std::function<bool()> is_aborted) RFBENCH_PRE(stream != nullptr && is_aborted != nullptr);
 
   /**
    * Sends a command without checking it.

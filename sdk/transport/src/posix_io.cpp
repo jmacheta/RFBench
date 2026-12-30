@@ -56,7 +56,8 @@ Result<bool> wait_for(int descriptor, short events, std::chrono::milliseconds ti
 }
 
 Result<std::string> read_until(int descriptor, std::string &pending, std::string_view delimiter, std::chrono::milliseconds timeout) {
-  auto const deadline = std::chrono::steady_clock::now() + timeout;
+  constexpr std::chrono::milliseconds longest{std::numeric_limits<int>::max()}; // a longer one would overflow the clock
+  auto const deadline = std::chrono::steady_clock::now() + std::min(timeout, longest);
   std::size_t searched = 0; // the bytes of pending that cannot start the delimiter
   while(true) {
     if(auto const found = pending.find(delimiter, searched); found != std::string::npos) {
