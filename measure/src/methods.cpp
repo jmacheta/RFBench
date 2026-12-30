@@ -125,7 +125,7 @@ std::vector<Row> channel_power_rows(MeasurementSpec const &spec) { return limit_
 
 std::vector<Row> aclr_rows(MeasurementSpec const &spec) {
   std::vector<Row> out{row("channel_power", "Channel power", "level")};
-  auto const bands = spec.fields.value("adjacent", nlohmann::json::array()).size();
+  auto const bands = adjacent_of(spec).size();
   for(std::size_t band = 1; band <= bands; ++band) {
     for(auto const *side : {"lower", "upper"}) {
       out.push_back(row(std::format("a{}_{}", band, side), std::format("A{} {}", band, side), "level"));

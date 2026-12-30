@@ -324,17 +324,16 @@ void run_burst(MeasurementResult &out, MeasurementSpec const &spec, MeasurementI
 
 void run_gate(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInput const &input) {
   Prepared const &prepared = input.prepared;
-  double const start = optional_field(spec, "gate_start").value_or(prepared.x_min);
-  double const stop = optional_field(spec, "gate_stop").value_or(prepared.x_max);
-  out.art.lines = {start, stop};
-  out.art.bands.push_back({.from = start, .to = stop});
+  Interval const gate = reads_gate(spec, input).front();
+  out.art.lines = {gate.from, gate.to};
+  out.art.bands.push_back(gate);
   double gate_sum = 0;
   std::size_t gate_count = 0;
   std::optional<double> peak_level;
   std::optional<double> min_level;
   for(auto [index, time] : enumerate(prepared.x)) {
     auto const point = static_cast<std::size_t>(index);
-    if(time < start || time > stop) {
+    if(!gate.contains(time)) {
       continue;
     }
     gate_sum += prepared.power[point];

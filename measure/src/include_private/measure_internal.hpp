@@ -602,6 +602,15 @@ struct Placement {
   return std::abs(x - centre) / (limit.from == "width" ? width : 1.0);
 }
 
+// One row of an ACLR's "adjacent" table: a band on each side of the channel.
+struct Adjacent {
+  double offset = 0; // Hz from the channel's middle
+  double bandwidth = 0;
+  bool relative = true; // the limit is on the ratio in dBc, else on the power
+  std::optional<double> limit;
+};
+[[nodiscard]] std::vector<Adjacent> adjacent_of(MeasurementSpec const &spec);
+
 /** The phase noise offsets and their limits; 1k, 10k, 100k and 1M where the settings name none. */
 [[nodiscard]] std::vector<std::pair<double, std::optional<double>>> noise_offsets(MeasurementSpec const &spec);
 

@@ -226,15 +226,25 @@ std::vector<Interval> windows_of(Limit const &limit, Placement at_place) {
 
 std::vector<Interval> reads_window(MeasurementSpec const &spec, MeasurementInput const & /*input*/) { return {window_of(spec)}; }
 
+std::vector<Adjacent> adjacent_of(MeasurementSpec const &spec) {
+  std::vector<Adjacent> out;
+  for(auto const &row : spec.fields.value("adjacent", nlohmann::json::array())) {
+    auto const limit = row.find("limit");
+    out.push_back({.offset = row.value("offset", 0.0),
+                   .bandwidth = row.value("bandwidth", 0.0),
+                   .relative = row.value("unit", std::string{"dBc"}) == "dBc",
+                   .limit = limit != row.end() && limit->is_number() ? std::optional{limit->get<double>()} : std::nullopt});
+  }
+  return out;
+}
+
 std::vector<Interval> reads_aclr(MeasurementSpec const &spec, MeasurementInput const & /*input*/) {
   Interval const main = window_of(spec);
   std::vector<Interval> out{main};
   double const centre = (main.from + main.to) / 2;
-  for(auto const &band : spec.fields.value("adjacent", nlohmann::json::array())) {
-    double const offset = band.value("offset", 0.0);
-    double const bandwidth = band.value("bandwidth", 0.0);
-    out.push_back(around(centre - offset, bandwidth));
-    out.push_back(around(centre + offset, bandwidth));
+  for(Adjacent const &band : adjacent_of(spec)) {
+    out.push_back(around(centre - band.offset, band.bandwidth));
+    out.push_back(around(centre + band.offset, band.bandwidth));
   }
   return out;
 }
@@ -276,16 +286,10 @@ void run_channel_power(MeasurementResult &out, MeasurementSpec const &spec, Meas
 void run_aclr(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInput const &input) {
   Prepared const &prepared = input.prepared;
   Interval const window = window_of(spec);
-  nlohmann::json const bands = spec.fields.value("adjacent", nlohmann::json::array());
+  std::vector<Adjacent> const bands = adjacent_of(spec);
   out.unit = "dBc";
-  out.art.bands.push_back(window);
+  out.art.bands = reads_aclr(spec, input);
   double const centre = (window.from + window.to) / 2;
-  for(auto const &band_spec : bands) {
-    double const offset = band_spec.value("offset", 0.0);
-    double const bandwidth = band_spec.value("bandwidth", 0.0);
-    out.art.bands.push_back(around(centre - offset, bandwidth));
-    out.art.bands.push_back(around(centre + offset, bandwidth));
-  }
   Band const main = band_of(prepared, window.from, window.to);
   if(main.count == 0) {
     out.warnings.emplace_back("no points in the window");
@@ -296,19 +300,14 @@ void run_aclr(MeasurementResult &out, MeasurementSpec const &spec, MeasurementIn
   // A band the sweep does not hold as a whole counts as empty.
   auto const side = [&prepared](Interval part) { return covers(prepared, part) ? band_of(prepared, part.from, part.to) : Band{}; };
   for(std::size_t place = 0; place < bands.size(); ++place) {
-    nlohmann::json const &band_spec = bands[place];
-    double const offset = band_spec.value("offset", 0.0);
-    double const bandwidth = band_spec.value("bandwidth", 0.0);
-    bool const relative = band_spec.value("unit", std::string{"dBc"}) == "dBc";
+    auto const &[offset, bandwidth, relative, limit] = bands[place];
     bool outside = false;
     for(auto const &[name, sign] : {std::pair{"lower", -1.0}, std::pair{"upper", 1.0}}) {
       Band const part = side(around(centre + (sign * offset), bandwidth));
       Row &power = row_of(out, std::format("a{}_{}", place + 1, name));
       Row &ratio = row_of(out, std::format("a{}_{}_rel", place + 1, name));
       Row &limited = relative ? ratio : power;
-      if(auto const found = band_spec.find("limit"); found != band_spec.end() && found->is_number()) {
-        limited.limit = found->get<double>();
-      }
+      limited.limit = limit;
       if(part.count == 0) {
         outside = true;
         power.reason = "outside the span";
@@ -416,10 +415,9 @@ void run_cnr(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInp
   Prepared const &prepared = input.prepared;
   Provenance const &prov = input.prov;
   out.unit = "dB";
-  Interval const window = window_of(spec);
-  Interval const noise_window =
-      around(((window.from + window.to) / 2) + number_of_field(spec, "noise_offset"), number_of_field(spec, "noise_bandwidth"));
-  out.art.bands = {window, noise_window};
+  out.art.bands = reads_cnr(spec, input);
+  Interval const window = out.art.bands[0];
+  Interval const noise_window = out.art.bands[1];
   Band const carrier = band_of(prepared, window.from, window.to);
   if(carrier.count == 0) {
     out.warnings.emplace_back("no points in the window");

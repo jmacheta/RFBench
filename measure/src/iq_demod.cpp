@@ -2,6 +2,7 @@
 #include <cmath>
 #include <complex>
 #include <cstddef>
+#include <cstdint>
 #include <format>
 #include <numbers>
 #include <optional>
@@ -269,9 +270,11 @@ void deemphasize(std::vector<double> &values, double tau, double rate) RFBENCH_P
 
 void add_warning(std::string &warning, std::string const &text) { warning += (warning.empty() ? "" : "; ") + text; }
 
-std::optional<double> &number(Demodulated &out, std::string_view name) RFBENCH_PRE(std::ranges::contains(demod_result_ids, name)) {
-  return out.numbers[static_cast<std::size_t>(std::ranges::find(demod_result_ids, name) - demod_result_ids.begin())];
-}
+// The indices of demod_result_ids.
+enum class DemodNumber : std::uint8_t { peak_pos, peak_neg, half_peak, rms, rate, carrier_error, carrier_power, sinad, thd };
+static_assert(static_cast<std::size_t>(DemodNumber::thd) + 1 == demod_result_ids.size());
+
+std::optional<double> &number(Demodulated &out, DemodNumber which) { return out.numbers[static_cast<std::size_t>(which)]; }
 
 struct Series {
   std::vector<double> values;    // the envelope, the frequency in Hz or the unwrapped phase in rad
@@ -369,10 +372,10 @@ void add_swing(Demodulated &out, std::span<double const> settled) RFBENCH_PRE(!s
   for(double const value : settled) {
     squares += value * value;
   }
-  number(out, "peak_pos") = *high;
-  number(out, "peak_neg") = -*low;
-  number(out, "half_peak") = (*high - *low) / 2;
-  number(out, "rms") = std::sqrt(squares / static_cast<double>(settled.size()));
+  number(out, DemodNumber::peak_pos) = *high;
+  number(out, DemodNumber::peak_neg) = -*low;
+  number(out, DemodNumber::half_peak) = (*high - *low) / 2;
+  number(out, DemodNumber::rms) = std::sqrt(squares / static_cast<double>(settled.size()));
 }
 
 double energy(std::vector<double> const &values) {
@@ -395,8 +398,8 @@ void add_distortion(Demodulated &out, std::vector<double> const &settled, double
   for(std::size_t harmonic = 1; harmonic < harmonics; ++harmonic) {
     distortion += all.amplitude(harmonic) * all.amplitude(harmonic);
   }
-  number(out, "sinad") = 10 * std::log10(total / std::max(rest, total * lowest_power));
-  number(out, "thd") = 100 * std::sqrt(distortion) / all.amplitude(0);
+  number(out, DemodNumber::sinad) = 10 * std::log10(total / std::max(rest, total * lowest_power));
+  number(out, DemodNumber::thd) = 100 * std::sqrt(distortion) / all.amplitude(0);
 }
 
 // Carson's rule
@@ -447,7 +450,7 @@ Demodulated demodulate(std::span<std::complex<float> const> samples, double rate
 
   Fit const trend = tone.found ? tone.model : fit(series.values, 0, degree_of(spec.demod), 0);
   double const level = spec.demod == Demod::am ? trend.poly[0] : std::sqrt(series.power);
-  number(out, "carrier_power") = (20 * std::log10(std::max(level, lowest_power))) + (volts ? 10 : 0);
+  number(out, DemodNumber::carrier_power) = (20 * std::log10(std::max(level, lowest_power))) + (volts ? 10 : 0);
   std::vector<double> signal = without(series.values, trend, false);
   if(spec.demod == Demod::am) {
     double const scale = level > 0 ? 100 / level : 0;
@@ -462,12 +465,12 @@ Demodulated demodulate(std::span<std::complex<float> const> samples, double rate
     add_warning(out.warning, "the capture is shorter than two periods of the modulation");
   }
   if(carrier && (spec.demod == Demod::am || !short_capture)) {
-    number(out, "carrier_error") = carrier_error(series, trend, rate, spec.demod);
+    number(out, DemodNumber::carrier_error) = carrier_error(series, trend, rate, spec.demod);
   }
   if(carrier && !short_capture) {
     add_swing(out, settled);
     if(tone.found) {
-      number(out, "rate") = tone_hz;
+      number(out, DemodNumber::rate) = tone_hz;
       add_distortion(out, settled, tone.model.omega);
       // On the fitted tone, before the post-detection filters.
       if(double const needed = carson(spec.demod, tone.model.amplitude(0), tone_hz); needed > bandwidth) {
