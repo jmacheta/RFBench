@@ -36,8 +36,7 @@ using std::views::iota;
 
 // Fraction of the sample rate, below the anti-alias roll-off.
 constexpr double usable_band_fraction = 0.8;
-// In bins of the requested RBW: twice the widest main-lobe half-width of the windows (Blackman-Harris, 4 bins), with the
-// power-of-two rounding of the FFT size between.
+// In bins of the requested RBW: above the widest main-lobe half-width of the windows (flat top, 5 bins).
 constexpr int lo_guard_bins = 8;
 // The skirt of the LimeSDR's DC spike stays above the noise floor this far from the LO.
 constexpr double lo_guard_hz = 150e3;
@@ -558,7 +557,7 @@ private:
   double display_range = default_display_range_db;
 
   std::int64_t fft_size = 0;
-  Window window = Window::rectangle;
+  Window window = Window::flat_top;
   bool stepped = false; // the window is wider than one capture and is swept in LO steps
   bool switching_on = false;
   std::size_t stream_buffer = 0; // the length the receive stream was set up with
@@ -580,6 +579,7 @@ private:
   // A frame made from a clipped block carries `overload`.
   bool block_clipped = false;
   bool zero_span_clipped = false;
+  std::chrono::system_clock::time_point sweep_started;
   bool step_clipped = false;
   // The bin group levels of every step of the sweep before.
   std::vector<std::vector<float>> tracked_levels;

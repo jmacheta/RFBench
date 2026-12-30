@@ -32,7 +32,7 @@ if (UNIX)
 endif ()
 
 if (RFBENCH_TESTS)
-  add_executable(rfbench_ut_soapy tests/ut_points.cpp tests/ut_soapy.cpp)
+  add_executable(rfbench_ut_soapy tests/ut_points.cpp tests/ut_soapy.cpp tests/ut_waveform.cpp)
   target_include_directories(rfbench_ut_soapy PRIVATE src/include_private)
   target_link_libraries(rfbench_ut_soapy PRIVATE rfbench_soapy rfbench_test_support GTest::gtest_main)
   target_compile_definitions(rfbench_ut_soapy PRIVATE RFBENCH_UT_MODULE_SOAPY="$<TARGET_FILE:rfbench_plugin_soapy>")

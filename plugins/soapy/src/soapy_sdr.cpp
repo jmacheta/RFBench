@@ -439,10 +439,10 @@ public:
   }
   // A throw in the destructor, which deactivates too, would end the process.
   device::Result<void> activate_stream(void *stream) override {
-    if(stream == own_receive.get() && stream != nullptr) {
+    if(stream == &own_receive) {
       return start_own_receive();
     }
-    if(stream == own_transmit.get() && stream != nullptr) {
+    if(stream == &own_transmit) {
       return start_own_transmit();
     }
     try {
@@ -503,12 +503,12 @@ public:
     }
   }
   void close_stream(void *stream) override {
-    if(stream != nullptr && stream == own_receive.get()) {
+    if(stream == &own_receive) {
       own_receive.reset();
       power_lo(receive_lo, false);
       return;
     }
-    if(stream != nullptr && stream == own_transmit.get()) {
+    if(stream == &own_transmit) {
       own_transmit.reset();
       power_lo(transmit_lo, false);
       return;
@@ -545,13 +545,12 @@ private:
     return {};
   }
 
+  // The handle is the slot's address: the transmitter's thread ends its own stream while the other one is read.
   [[nodiscard]] IioStream *own_of(void const *stream) const {
-    for(auto const *own : {&own_receive, &own_transmit}) {
-      if(stream != nullptr && stream == own->get()) {
-        return own->get();
-      }
+    if(stream == &own_receive) {
+      return own_receive.get();
     }
-    return nullptr;
+    return stream == &own_transmit ? own_transmit.get() : nullptr;
   }
   static long stream_code(long result) {
     if(result >= 0) {
@@ -577,7 +576,7 @@ private:
       own_length = length == kwargs.end() ? 0 : std::stoul(length->second);
       own_cs16 = format == "CS16";
     }
-    return static_cast<void *>(slot.get());
+    return static_cast<void *>(&slot);
   }
   device::Result<void> start_own_receive() {
     constexpr double buffers_per_second = 100;

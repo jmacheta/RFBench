@@ -876,7 +876,7 @@
         }
       ],
       "columns": [],
-      "default_value": "rectangle",
+      "default_value": "flat_top",
       "description": "the FFT window of the trace.",
       "group": "bandwidth",
       "id": "trace.window",

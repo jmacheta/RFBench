@@ -134,6 +134,9 @@ std::array<void *, 2> SoapyDevice::read_buffers(std::size_t offset) {
 }
 
 void SoapyDevice::mark_stale() {
+  // Without a new settings sequence the run goes on, over a hole.
+  gap_pending = true;
+  iq_time_s += sample_rate > 0 ? static_cast<double>(block_fill) / sample_rate : 0;
   block_fill = 0;
   stale_samples = 0;
   stale_before_ns = 0;
