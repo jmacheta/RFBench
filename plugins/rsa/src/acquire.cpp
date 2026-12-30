@@ -286,8 +286,10 @@ Result<std::vector<Channel>> RsaDevice::read_iq_channels(Pending const &acquisit
 }
 
 Result<Frame> RsaDevice::take_trace(Pending acquisition) {
-  last_duration = clock.now() - acquisition.start;
-  last_duration_sequence = acquisition.settings_sequence;
+  if(read_back.trigger_mode != v::triggered) { // a wait for a trigger is no sweep time
+    last_duration = clock.now() - acquisition.start;
+    last_duration_sequence = acquisition.settings_sequence;
+  }
   std::uint16_t status = 0;
   auto channels = acquisition.zero_span ? read_iq_channels(acquisition, status) : read_spectrum_channels(acquisition, status);
   if(!channels.has_value()) {
@@ -507,6 +509,9 @@ Result<void> RsaDevice::acquire_stream(Sink &sink) {
     if(StopReason const stop = sink.stop_requested(); stop != StopReason::none) {
       return finish_stream(stop);
     }
+    if(auto const polled = poll_status(sink); !polled.has_value()) {
+      return polled;
+    }
     bool ready = false;
     if(auto const checked = check("IQSTREAM_WaitForIQDataReady", api.IQSTREAM_WaitForIQDataReady(acquire_slice_ms, &ready)); !checked.has_value()) {
       return std::unexpected{checked.error()};
@@ -567,11 +572,14 @@ Result<void> RsaDevice::acquire(Sink &sink) {
       report_acquisition_flags(sink);
     }
     if(!pending.has_value()) {
-      if(sink.stop_requested() != StopReason::none) {
-        return {};
+      if(StopReason const stop = sink.stop_requested(); stop != StopReason::none) {
+        return stop == StopReason::idle ? stop_run() : Result<void>{};
       }
       if(!continuous && !armed) {
         return poll_status(sink);
+      }
+      if(auto const polled = poll_status(sink); !polled.has_value()) {
+        return polled;
       }
     }
     if(auto const started = start_measurement(); !started.has_value()) {
@@ -585,7 +593,8 @@ Result<void> RsaDevice::acquire(Sink &sink) {
       return std::unexpected{waited.error()};
     }
     if(waited.value() == Wait::stopped) {
-      return {};
+      // the last watcher went: a sweep left pending would be delivered later as a new one
+      return sink.stop_requested() == StopReason::idle ? stop_run() : Result<void>{};
     }
     if(waited.value() == Wait::waiting_for_trigger) {
       return poll_status(sink); // no frame, only the status values that are due

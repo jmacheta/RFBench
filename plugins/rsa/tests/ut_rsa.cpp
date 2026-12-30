@@ -1230,12 +1230,13 @@ TEST_F(Rsa, ARsaWaitsInSlicesOfAtMost40MsAndStopsPausesOrCancelsWithinOne) {
   EXPECT_EQ(closed.error().code, Code::cancelled);
   EXPECT_EQ(fake().count_of("SPECTRUM_WaitForTraceReady"), 2) << "no wait after the stop request";
 
-  // idle returns at once and leaves the acquisition pending
+  // idle ends the pending acquisition
   fake().clear_calls();
   probe.script([] { return StopReason::idle; });
   EXPECT_TRUE(dev().acquire(probe).has_value());
   EXPECT_EQ(fake().count_of("SPECTRUM_WaitForTraceReady"), 0);
   EXPECT_EQ(fake().count_of("SPECTRUM_AcquireTrace"), 0);
+  EXPECT_TRUE(contains(fake().calls(), "DEVICE_Stop"));
 }
 
 TEST_F(Rsa, ARsaReadDuringAnAcquisitionKeepsTheHeldFrameAndAcquireDeliversItFirst) {

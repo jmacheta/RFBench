@@ -446,6 +446,9 @@ Result<void> RsaDevice::acquire_dpx(Sink &sink) {
       }
       return stop == StopReason::idle ? stop_run() : Result<void>{};
     }
+    if(auto const polled = poll_status(sink); !polled.has_value()) {
+      return polled;
+    }
     if(auto const started = start_dpx(); !started.has_value()) {
       return std::unexpected{started.error()};
     }
