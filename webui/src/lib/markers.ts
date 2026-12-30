@@ -1,7 +1,7 @@
 /** Editing and naming the markers. */
 
 import type { JsonValue, SchemaJson, SchemaParameter } from "./panel";
-import type { MarkerKind, MarkerSetting, DetectorChange, AnswerMarker } from "./measure";
+import type { MarkerKind, MarkerSetting, DetectorChange } from "./measure";
 
 /** The one picked while it exists, otherwise the newest; "" when there is none. */
 export function activeMarker(markers: MarkerSetting[], picked: string): string {
@@ -126,41 +126,6 @@ export function markerSummary(marker: MarkerSetting, place = ""): string {
     parts.push("off");
   }
   return parts.join(" · ");
-}
-
-/** The server's effective list after the chain rule. */
-export function adoptMarkers(answer: AnswerMarker[] | undefined): MarkerSetting[] {
-  return (answer ?? []).map((marker) => {
-    const out: MarkerSetting = { id: marker.id, kind: marker.kind };
-    if (marker.channel !== undefined) {
-      out.channel = marker.channel;
-    }
-    if (marker.memory !== undefined) {
-      out.memory = marker.memory;
-    }
-    if (marker.trace_no !== undefined) {
-      out.trace_no = marker.trace_no;
-    }
-    if (marker.x !== undefined) {
-      out.x = marker.x;
-    }
-    if (marker.of !== undefined) {
-      out.of = marker.of;
-    }
-    if (marker.db !== undefined) {
-      out.db = marker.db;
-    }
-    if (marker.reference !== undefined) {
-      out.reference = marker.reference;
-    }
-    if (marker.track !== undefined) {
-      out.track = marker.track;
-    }
-    if (marker.enabled !== undefined) {
-      out.enabled = marker.enabled;
-    }
-    return out;
-  });
 }
 
 /** A tracking marker becomes a fixed one there; without a marker a new one is added. */

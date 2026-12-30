@@ -394,20 +394,6 @@ export interface DetectorChange {
   label: string;
 }
 
-export interface AnswerMarker {
-  id: string;
-  kind: MarkerKind;
-  channel?: string;
-  trace_no?: number;
-  memory?: number;
-  x?: number;
-  of?: string;
-  db?: number;
-  reference?: string;
-  track?: boolean;
-  enabled?: boolean;
-}
-
 export function measureOfFrame(frame: DecodedFrame | null): MeasureHeader | null {
   return (frame?.header as { measure?: MeasureHeader } | undefined)?.measure ?? null;
 }

@@ -1,6 +1,6 @@
 import type { CornerForm } from "./vna";
 import { describe, expect, it, vi } from "vitest";
-import { activeMarker, addMarker, adoptMarkers, deleteMarker, detectorParameter, markerKindLabel, markerSummary, noiseDetector, nextMarkerId, placeMarker, setReference, setTrack } from "./markers";
+import { activeMarker, addMarker, deleteMarker, detectorParameter, markerKindLabel, markerSummary, noiseDetector, nextMarkerId, placeMarker, setReference, setTrack } from "./markers";
 import { calibrationText, cornerRows, measureSegments, frameX, plotLevel, plotX, provenanceLine, readoutChannelIndex } from "./readout";
 import { failingOf, limitLevel, addLimitPoint, limitSummary, limitTooltip, newLimit, nextLimitId, nextRippleId, rippleSummary, rippleTooltip, sampleLimitLine, limitPieces, worstLimits, referLimit } from "./limits";
 import { distanceOfSeconds, measureOfFrame, newTransducer, sameAxis, moveFixtureUp, secondsOfDistance, speed_of_light, timeDomainNotice, windowCentre, type FixtureSetting, type LimitSetting, type MeasureHeader, type PointFormats, type RippleBandSetting, type RippleTableSetting, type TimeDomainReadout, type TraceEntry, type TraceSetting } from "./measure";
@@ -744,18 +744,6 @@ describe("marker and memory summaries", () => {
     expect(markerSummary({ id: "M3", kind: "peak", enabled: false })).toBe("Peak · off");
     expect(markerSummary({ id: "M4", kind: "x", x: 95e6, memory: 1 }, "S11 mem")).toBe("Fixed · S11 mem");
   });
-  it("adopts the server's effective marker list, keeping what it sent", () => {
-    expect(
-      adoptMarkers([
-        { id: "M1", kind: "peak" },
-        { id: "M2", kind: "next_peak", of: "M1", reference: "M1", trace_no: 1, track: false, enabled: true },
-      ]),
-    ).toEqual([
-      { id: "M1", kind: "peak" },
-      { id: "M2", kind: "next_peak", of: "M1", reference: "M1", trace_no: 1, track: false, enabled: true },
-    ]);
-    expect(adoptMarkers(undefined)).toEqual([]);
-  });
 });
 
 describe("measure header", () => {
@@ -1067,12 +1055,6 @@ describe("marker edits", () => {
     expect(placeMarker(chain, "M5", 7)[0]).toBe(chain[0]);
     expect(placeMarker(chain, "", 7).at(-1)).toEqual({ id: "M6", kind: "x", x: 7 });
     expect(placeMarker(chain, "", 7, "c", 2).at(-1)).toEqual({ id: "M6", kind: "x", channel: "c", trace_no: 2, x: 7 });
-  });
-  it("adopts every field the server answers with, and no other", () => {
-    const full = { id: "M1", kind: "ndb" as const, channel: "c", memory: 3, trace_no: 2, x: 0, of: "M0", db: 0, reference: "M2", track: false, enabled: false };
-    expect(adoptMarkers([full])).toEqual([full]);
-    expect(Object.keys(adoptMarkers([{ id: "M1", kind: "peak" }])[0])).toEqual(["id", "kind"]);
-    expect(adoptMarkers(undefined)).toEqual([]);
   });
 });
 

@@ -2,8 +2,8 @@
 
 import { downloadBlob } from "./download";
 import { errorMessage } from "./format";
-import { activeMarker, addMarker, adoptMarkers } from "./markers";
-import { decodeBytes, decodeFile, encodeFile, type AnswerMarker, type HeldSettings, type LimitSetting, type StreamSettings, type TraceSetting } from "./measure";
+import { activeMarker, addMarker } from "./markers";
+import { decodeBytes, decodeFile, encodeFile, type HeldSettings, type MarkerSetting, type LimitSetting, type StreamSettings, type TraceSetting } from "./measure";
 import { newLimit } from "./limits";
 import { averagedTrace, type MeasurementMethod } from "./measurement";
 import type { Method, ProtocolClient } from "./protocol";
@@ -270,7 +270,7 @@ export class MeasureState {
     const mine = (this.updates[stream] ?? 0) + 1;
     this.updates[stream] = mine;
     this.sentFor[stream] = this.channels(stream).join();
-    const answer = await this.ask<{ markers?: AnswerMarker[] }>("measure.set", { stream, ...next, raised: undefined });
+    const answer = await this.ask<{ markers?: MarkerSetting[] }>("measure.set", { stream, ...next, raised: undefined });
     if (answer !== null) {
       this.accepted[stream] = sent;
     } else if (this.updates[stream] === mine) {
@@ -280,7 +280,7 @@ export class MeasureState {
     // The answer to an earlier change does not know the later ones: it would take back a marker set meanwhile.
     if (answer !== null && answer.markers !== undefined && this.updates[stream] === mine) {
       const held = this.streams[stream] ?? emptySettings();
-      this.streams[stream] = { ...held, markers: adoptMarkers(answer.markers) };
+      this.streams[stream] = { ...held, markers: answer.markers ?? [] };
       this.accepted[stream] = $state.snapshot(this.streams[stream]) as HeldSettings;
     }
     if (answer !== null) {
