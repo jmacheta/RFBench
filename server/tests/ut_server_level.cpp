@@ -99,12 +99,7 @@ protected:
 
   json exported_curve(std::string const &name) {
     auto const file = ok("calibration.level.export", {{"device", sdr}, {"name", name}})["file"];
-    auto const bytes = std::get<device::Bytes>(device::value_from_json(file, device::Type::bytes).value());
-    std::string text;
-    for(std::byte const byte : bytes) {
-      text += static_cast<char>(byte);
-    }
-    return json::parse(text)["curves"][0];
+    return json::parse(server_test::file_text(file))["curves"][0];
   }
 
   std::string running(json params) {
@@ -460,22 +455,15 @@ TEST_F(LevelTest, ShuttingDownRestoresTheGenerator) {
 
 TEST_F(LevelTest, FilesAreKeptListedRenamedImportedAndLoadedAgain) {
   bench("cable=1&rx_channels=2");
-  auto const bytes_of = [](std::string const &text) {
-    device::Bytes bytes;
-    for(char const byte : text) {
-      bytes.push_back(static_cast<std::byte>(byte));
-    }
-    return device::to_json(device::Value{std::move(bytes)});
-  };
   auto const named = [&](json more) {
     more["device"] = sdr;
     return more;
   };
-  json const imported = ok("calibration.level.import", named({{"name", "table"}, {"file", bytes_of("Hz,dB\n1e7,-20\n1e9,0\n")}}));
+  json const imported = ok("calibration.level.import", named({{"name", "table"}, {"file", server_test::file_json("Hz,dB\n1e7,-20\n1e9,0\n")}}));
   EXPECT_EQ(imported["curves"][0]["points"], 2);
-  EXPECT_EQ(code_of(call("calibration.level.import", named({{"name", "../x"}, {"file", bytes_of("1e7,0\n1e9,0\n")}}))), "bad_request");
-  EXPECT_EQ(code_of(call("calibration.level.import", named({{"name", "bad"}, {"file", bytes_of("1e9,0\n1e7,zero\n")}}))), "bad_request");
-  EXPECT_EQ(code_of(call("calibration.level.import", named({{"name", "bad"}, {"file", bytes_of("{\"format\":\"else\"}")}}))), "bad_request");
+  EXPECT_EQ(code_of(call("calibration.level.import", named({{"name", "../x"}, {"file", server_test::file_json("1e7,0\n1e9,0\n")}}))), "bad_request");
+  EXPECT_EQ(code_of(call("calibration.level.import", named({{"name", "bad"}, {"file", server_test::file_json("1e9,0\n1e7,zero\n")}}))), "bad_request");
+  EXPECT_EQ(code_of(call("calibration.level.import", named({{"name", "bad"}, {"file", server_test::file_json("{\"format\":\"else\"}")}}))), "bad_request");
   EXPECT_EQ(code_of(call("calibration.level.import", named({{"name", "bad"}, {"file", nullptr}}))), "bad_request");
   EXPECT_EQ(code_of(call("calibration.level.import", named({{"name", "bad"}}))), "bad_request");
 

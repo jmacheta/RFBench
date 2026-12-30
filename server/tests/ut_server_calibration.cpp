@@ -42,6 +42,7 @@ using rfbench::server::DeviceManager;
 namespace device = rfbench::device;
 using nlohmann::json;
 
+using server_test::file_json;
 using server_test::limit;
 
 class CalibrationTest : public server_test::ManagerTest {
@@ -346,11 +347,7 @@ TEST_F(CalibrationTest, ASavedCalibrationLoadsOnlyForItsVna) {
   auto const bytes = std::get<device::Bytes>(*device::value_from_json(file, device::Type::bytes));
   std::string const text{reinterpret_cast<char const *>(bytes.data()), bytes.size()}; // NOLINT
   auto const load = [&](std::string const &changed, bool force = false) {
-    device::Bytes out;
-    for(char const byte : changed) {
-      out.push_back(static_cast<std::byte>(byte));
-    }
-    return call("calibration.load", {{"device", vna}, {"file", device::to_json(device::Value{out})}, {"force", force}});
+    return call("calibration.load", {{"device", vna}, {"file", file_json(changed)}, {"force", force}});
   };
   json other = json::parse(text);
   other["vna_serial"] = "another";
@@ -423,11 +420,7 @@ TEST_F(CalibrationTest, ARecordedBenchCalibrationLoadsForItsOwnVnaOnly) {
   std::ifstream recorded{RFBENCH_UT_SERVER_DATA "/librevna_librecal_solt.json", std::ios::binary};
   std::string const text{std::istreambuf_iterator<char>{recorded}, {}};
   ASSERT_FALSE(text.empty());
-  device::Bytes bytes;
-  for(char const byte : text) {
-    bytes.push_back(static_cast<std::byte>(byte));
-  }
-  json const file = device::to_json(device::Value{bytes});
+  json const file = file_json(text);
   EXPECT_EQ(code_of(call("calibration.load", {{"device", vna}, {"file", file}})), "bad_request");
   EXPECT_EQ(ok("calibration.load", {{"device", vna}, {"file", file}, {"force", true}})["calibration"], "SOLT 1,2 · 1 MHz–6 GHz");
 }

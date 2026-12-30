@@ -111,6 +111,28 @@ inline std::optional<nlohmann::json> wait_event(DeviceManager &manager, ClientId
   }
 }
 
+// The bytes parameter of an uploaded or downloaded file.
+inline nlohmann::json file_json(std::string_view text) {
+  device::Bytes raw;
+  raw.reserve(text.size());
+  for(char const letter : text) {
+    raw.push_back(static_cast<std::byte>(letter));
+  }
+  return device::to_json(device::Value{std::move(raw)});
+}
+
+inline std::string file_text(nlohmann::json const &file) {
+  auto const decoded = device::value_from_json(file, device::Type::bytes);
+  EXPECT_TRUE(decoded.has_value()) << file.dump();
+  std::string out;
+  if(decoded.has_value()) {
+    for(std::byte const byte : std::get<device::Bytes>(decoded.value())) {
+      out += static_cast<char>(byte);
+    }
+  }
+  return out;
+}
+
 // A uint32 little-endian length, the JSON header, the padding and the channels.
 inline nlohmann::json frame_header(std::shared_ptr<std::string const> const &frame) {
   std::uint32_t length = 0;

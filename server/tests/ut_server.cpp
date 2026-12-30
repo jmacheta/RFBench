@@ -1099,30 +1099,8 @@ TEST_F(Server, AnyClientCancelsAnOperation) {
   EXPECT_EQ((*done)["error"]["code"], "cancelled");
 }
 
-// The frame statistics are logged every 10 s.
 using server_test::frame_header;
-nlohmann::json frame_header(std::string const &bytes) {
-  std::uint32_t length = 0;
-  for(std::size_t const byte : {0U, 1U, 2U, 3U}) {
-    length |= static_cast<std::uint32_t>(static_cast<unsigned char>(bytes.at(byte))) << (8U * byte);
-  }
-  return nlohmann::json::parse(bytes.substr(4, length));
-}
-
-std::optional<nlohmann::json> wait_frame(DeviceManager &manager, ClientId const &client, std::function<bool(nlohmann::json const &)> const &accept) {
-  auto const end = std::chrono::steady_clock::now() + limit;
-  while(std::chrono::steady_clock::now() < end) {
-    auto message = next_message(manager, client, std::chrono::milliseconds(200));
-    if(!message.has_value() || message->frame == nullptr) {
-      continue;
-    }
-    nlohmann::json header = frame_header(*message->frame);
-    if(accept(header)) {
-      return std::optional<nlohmann::json>{std::move(header)};
-    }
-  }
-  return std::nullopt;
-}
+nlohmann::json frame_header(std::string const &bytes) { return frame_header(std::make_shared<std::string const>(bytes)); }
 
 /** From 3 counted sweeps or more. The device is stopped, as a running one may replace the first frames before the client takes them. */
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): a test helper
@@ -1144,7 +1122,7 @@ bool counts_anew_after_a_reset(DeviceManager &manager, ClientId const &client, s
   // the frames may come before the answers: the sweep that ran at the stop, and this one
   ask("measure.reset", {{"stream", "spectrum"}});
   ask("device.run", {{"action", "single_sweep"}});
-  auto const anew = wait_frame(
+  auto const anew = wait_frame_header(
       manager, client, [](nlohmann::json const &head) { return head.contains("measure") && head["measure"]["traces"][0]["count"].get<int>() < 3; });
   run(true);
   return answered() && anew.has_value();
@@ -1169,12 +1147,7 @@ device::Frame load_test_frame(device::Id const &stream, device::Id const &channe
 
 /** {"base64": ...}; `extra` holds the header fields beyond the frame's own. */
 nlohmann::json frame_file(device::Frame const &frame, nlohmann::json const &extra = nullptr) {
-  std::string const bytes = device::encode_frame(frame, "d1", extra);
-  device::Bytes raw(bytes.size());
-  for(std::size_t index = 0; index < bytes.size(); ++index) {
-    raw[index] = static_cast<std::byte>(bytes[index]);
-  }
-  return device::to_json(device::Value{std::move(raw)});
+  return file_json(device::encode_frame(frame, "d1", extra));
 }
 
 TEST_F(Server, MeasureSetSendsTheClientProcessedFramesWithItsMarkerReadouts) {
@@ -1200,7 +1173,7 @@ TEST_F(Server, MeasureSetSendsTheClientProcessedFramesWithItsMarkerReadouts) {
   EXPECT_EQ(markers_answer[1]["kind"], "next_peak");
   EXPECT_EQ(markers_answer[1]["of"], "m1");
   EXPECT_EQ(markers_answer[3]["track"], false);
-  auto const header = wait_frame(
+  auto const header = wait_frame_header(
       *manager, client, [](nlohmann::json const &head) { return head.contains("measure") && head["measure"]["traces"][0]["count"].get<int>() >= 4; });
   ASSERT_TRUE(header.has_value());
   auto const &measure = (*header)["measure"];
@@ -1225,7 +1198,7 @@ TEST_F(Server, MeasureSetSendsTheClientProcessedFramesWithItsMarkerReadouts) {
   EXPECT_TRUE(counts_anew_after_a_reset(*manager, client, device));
   manager->request(client, request(52, "measure.set", {{"device", device}, {"stream", "spectrum"}}));
   ASSERT_TRUE(wait_answer(*manager, client, 52).has_value());
-  EXPECT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &head) { return !head.contains("measure"); }).has_value());
+  EXPECT_TRUE(wait_frame_header(*manager, client, [](nlohmann::json const &head) { return !head.contains("measure"); }).has_value());
 }
 
 TEST_F(Server, MeasureSetRefusesSettingsThatBreakARule) {
@@ -1266,27 +1239,6 @@ TEST_F(Server, MeasureSetRefusesSettingsThatBreakARule) {
   EXPECT_EQ((*missing)["error"]["code"], "no_such_device");
 }
 
-nlohmann::json limit_file(std::string const &text) {
-  device::Bytes raw(text.size());
-  for(std::size_t index = 0; index < text.size(); ++index) {
-    raw[index] = static_cast<std::byte>(text[index]);
-  }
-  return device::to_json(device::Value{std::move(raw)});
-}
-
-std::string limit_file_text(nlohmann::json const &file) {
-  auto const decoded = device::value_from_json(file, device::Type::bytes);
-  if(!decoded.has_value()) {
-    return {};
-  }
-  auto const &raw = std::get<device::Bytes>(decoded.value());
-  std::string out(raw.size(), '\0');
-  for(std::size_t index = 0; index < raw.size(); ++index) {
-    out[index] = static_cast<char>(raw[index]);
-  }
-  return out;
-}
-
 // Flat, over the whole frequency range.
 nlohmann::json limit_params(double level) {
   nlohmann::json points = nlohmann::json::array();
@@ -1305,7 +1257,7 @@ TEST_F(Server, LimitLinesReachTheFrameHeaderWithTheirVerdicts) {
       client, request(50, "measure.set", {{"device", device}, {"stream", "spectrum"}, {"limits", nlohmann::json::array({limit_params(-50.0)})}}));
   ASSERT_TRUE(wait_answer(*manager, client, 50).has_value());
   auto const header =
-      wait_frame(*manager, client, [](nlohmann::json const &head) { return head.contains("measure") && head["measure"].contains("limits"); });
+      wait_frame_header(*manager, client, [](nlohmann::json const &head) { return head.contains("measure") && head["measure"].contains("limits"); });
   ASSERT_TRUE(header.has_value());
   auto const &limits = (*header)["measure"]["limits"];
   EXPECT_FALSE(limits["passed"].get<bool>());
@@ -1320,7 +1272,7 @@ TEST_F(Server, LimitLinesReachTheFrameHeaderWithTheirVerdicts) {
   manager->request(
       client, request(51, "measure.set", {{"device", device}, {"stream", "spectrum"}, {"limits", nlohmann::json::array({limit_params(-30.0)})}}));
   ASSERT_TRUE(wait_answer(*manager, client, 51).has_value());
-  auto const passing = wait_frame(*manager, client, [](nlohmann::json const &head) {
+  auto const passing = wait_frame_header(*manager, client, [](nlohmann::json const &head) {
     return head.contains("measure") && head["measure"].contains("limits") && head["measure"]["limits"]["passed"].get<bool>();
   });
   ASSERT_TRUE(passing.has_value());
@@ -1330,7 +1282,7 @@ TEST_F(Server, LimitLinesReachTheFrameHeaderWithTheirVerdicts) {
   other["unit"] = "dBuV";
   manager->request(client, request(52, "measure.set", {{"device", device}, {"stream", "spectrum"}, {"limits", nlohmann::json::array({other})}}));
   ASSERT_TRUE(wait_answer(*manager, client, 52).has_value());
-  auto const skipped = wait_frame(*manager, client, [](nlohmann::json const &head) {
+  auto const skipped = wait_frame_header(*manager, client, [](nlohmann::json const &head) {
     return head.contains("measure") && head["measure"].contains("limits") &&
            !head["measure"]["limits"]["lines"][0]["reason"].get<std::string>().empty();
   });
@@ -1347,7 +1299,7 @@ TEST_F(Server, LimitImportParsesCsvAndExportReturnsTheLine) {
   manager->request(
       client,
       request(++id, "measure.limit.import",
-              {{"device", device}, {"stream", "spectrum"}, {"file", limit_file("# unit=dBm interp=lin kind=upper\nx,y\n9e6,-10\n1.1e8,-30\n")}}));
+              {{"device", device}, {"stream", "spectrum"}, {"file", file_json("# unit=dBm interp=lin kind=upper\nx,y\n9e6,-10\n1.1e8,-30\n")}}));
   auto const answer = wait_answer(*manager, client, id);
   ASSERT_TRUE(answer.has_value());
   ASSERT_TRUE(answer->contains("result")) << answer->dump();
@@ -1361,14 +1313,14 @@ TEST_F(Server, LimitImportParsesCsvAndExportReturnsTheLine) {
   EXPECT_DOUBLE_EQ(lines[0]["points"][0]["x"].get<double>(), 9e6);
   EXPECT_DOUBLE_EQ(lines[0]["points"][1]["y"].get<double>(), -30.0);
   auto const header =
-      wait_frame(*manager, client, [](nlohmann::json const &head) { return head.contains("measure") && head["measure"].contains("limits"); });
+      wait_frame_header(*manager, client, [](nlohmann::json const &head) { return head.contains("measure") && head["measure"].contains("limits"); });
   ASSERT_TRUE(header.has_value());
   ASSERT_EQ((*header)["measure"]["limits"]["lines"].size(), 1U);
   EXPECT_EQ((*header)["measure"]["limits"]["lines"][0]["id"], "L1");
   manager->request(client, request(++id, "measure.limit.export", {{"device", device}, {"stream", "spectrum"}, {"id", "L1"}}));
   auto const json_answer = wait_answer(*manager, client, id);
   ASSERT_TRUE(json_answer.has_value());
-  auto const exported = nlohmann::json::parse(limit_file_text((*json_answer)["result"]["file"]));
+  auto const exported = nlohmann::json::parse(file_text((*json_answer)["result"]["file"]));
   EXPECT_EQ(exported["id"], "L1");
   EXPECT_EQ(exported["unit"], "dBm");
   ASSERT_EQ(exported["points"].size(), 2U);
@@ -1376,7 +1328,7 @@ TEST_F(Server, LimitImportParsesCsvAndExportReturnsTheLine) {
   manager->request(client, request(++id, "measure.limit.export", {{"device", device}, {"stream", "spectrum"}, {"id", "L1"}, {"format", "csv"}}));
   auto const csv_answer = wait_answer(*manager, client, id);
   ASSERT_TRUE(csv_answer.has_value());
-  EXPECT_EQ(limit_file_text((*csv_answer)["result"]["file"]), "# unit=dBm interp=lin kind=upper\nx,y\n9e+06,-10\n1.1e+08,-30\n");
+  EXPECT_EQ(file_text((*csv_answer)["result"]["file"]), "# unit=dBm interp=lin kind=upper\nx,y\n9e+06,-10\n1.1e+08,-30\n");
   manager->request(client, request(++id, "measure.limit.export", {{"device", device}, {"stream", "spectrum"}, {"id", "L9"}}));
   auto const missing = wait_answer(*manager, client, id);
   ASSERT_TRUE(missing.has_value());
@@ -1402,7 +1354,7 @@ TEST_F(Server, LimitImportMergesJsonLinesAndRefusesBrokenRules) {
   };
   auto const replaced = nlohmann::json::array({flat("L1", "lower", -60.0), flat("L2", "upper", -20.0)});
   manager->request(client,
-                   request(++id, "measure.limit.import", {{"device", device}, {"stream", "spectrum"}, {"file", limit_file(replaced.dump())}}));
+                   request(++id, "measure.limit.import", {{"device", device}, {"stream", "spectrum"}, {"file", file_json(replaced.dump())}}));
   auto const answer = wait_answer(*manager, client, id);
   ASSERT_TRUE(answer.has_value());
   ASSERT_TRUE(answer->contains("result")) << answer->dump();
@@ -1418,7 +1370,7 @@ TEST_F(Server, LimitImportMergesJsonLinesAndRefusesBrokenRules) {
           {{"device", device},
            {"stream", "spectrum"},
            {"file",
-            limit_file(
+            file_json(
                 R"({"id": "L3", "kind": "upper", "unit": "dB", "relative": true, "reference": "m9", "points": [{"x": 0, "y": 0}, {"x": 1, "y": 0}]})")}}));
   auto const refused = wait_answer(*manager, client, id);
   ASSERT_TRUE(refused.has_value());
@@ -1470,7 +1422,7 @@ TEST_F(Server, LimitImportRefusesMalformedFiles) {
   };
   int id = 80;
   for(auto const &[file, reason] : refused) {
-    manager->request(client, request(++id, "measure.limit.import", {{"device", device}, {"stream", "spectrum"}, {"file", limit_file(file)}}));
+    manager->request(client, request(++id, "measure.limit.import", {{"device", device}, {"stream", "spectrum"}, {"file", file_json(file)}}));
     auto const answer = wait_answer(*manager, client, id);
     ASSERT_TRUE(answer.has_value()) << file;
     ASSERT_TRUE(answer->contains("error")) << file << " " << answer->dump();
@@ -1574,7 +1526,7 @@ TEST_F(Server, ATransducerCorrectsTheTraceAndTheHeaderNamesTheChain) {
                                     {"limits", nlohmann::json::array({limit_params(-35.0)})},
                                     {"transducers", nlohmann::json::array({loss_params()})}}));
   ASSERT_TRUE(wait_answer(*manager, client, 50).has_value());
-  auto const header = wait_frame(*manager, client, [](nlohmann::json const &head) {
+  auto const header = wait_frame_header(*manager, client, [](nlohmann::json const &head) {
     return head.contains("measure") && head["measure"].contains("transducers") && head["measure"].contains("limits");
   });
   ASSERT_TRUE(header.has_value());
@@ -1597,16 +1549,16 @@ TEST_F(Server, TransducerFilesImportAndExportAndAStoredCorrectedTraceLoadsBack) 
     params["stream"] = "spectrum";
     return this->call(method, std::move(params), client);
   };
-  auto const imported = ask("measure.transducer.import", {{"file", limit_file("# kind=antenna name=Horn 1\nf,db\n1,10\n1e10,10\n")}});
+  auto const imported = ask("measure.transducer.import", {{"file", file_json("# kind=antenna name=Horn 1\nf,db\n1,10\n1e10,10\n")}});
   ASSERT_TRUE(imported.contains("result")) << imported.dump();
   EXPECT_EQ(imported["result"]["transducers"][0]["name"], "Horn 1");
   EXPECT_EQ(imported["result"]["transducers"][0]["kind"], "antenna");
   auto const csv = ask("measure.transducer.export", {{"name", "Horn 1"}, {"format", "csv"}});
-  EXPECT_EQ(limit_file_text(csv["result"]["file"]), "# kind=antenna name=Horn 1\nf,db\n1,10\n1e+10,10\n");
+  EXPECT_EQ(file_text(csv["result"]["file"]), "# kind=antenna name=Horn 1\nf,db\n1,10\n1e+10,10\n");
   auto const json = ask("measure.transducer.export", {{"name", "Horn 1"}});
-  auto const again = ask("measure.transducer.import", {{"file", limit_file(limit_file_text(json["result"]["file"]))}});
+  auto const again = ask("measure.transducer.import", {{"file", file_json(file_text(json["result"]["file"]))}});
   EXPECT_EQ(again["result"]["transducers"].size(), 1U) << again.dump(); // the same name replaces
-  ASSERT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &head) {
+  ASSERT_TRUE(wait_frame_header(*manager, client, [](nlohmann::json const &head) {
                 return head.contains("measure") && head["measure"].contains("transducers");
               }).has_value());
   // The corrected trace is in dBµV/m, the device's in dBm: its file still loads.
@@ -1616,7 +1568,7 @@ TEST_F(Server, TransducerFilesImportAndExportAndAStoredCorrectedTraceLoadsBack) 
   EXPECT_TRUE(loaded.contains("result")) << loaded.dump();
   auto const missing = ask("measure.transducer.export", {{"name", "nothing"}});
   EXPECT_EQ(missing["error"]["message"], "the stream has no transducer nothing");
-  auto const broken = ask("measure.transducer.import", {{"file", limit_file("# kind=cable name=x\nf,db\n")}});
+  auto const broken = ask("measure.transducer.import", {{"file", file_json("# kind=cable name=x\nf,db\n")}});
   EXPECT_EQ(broken["error"]["message"], "the CSV header's kind is not loss, gain or antenna");
 }
 
@@ -1635,7 +1587,7 @@ TEST_F(Server, AChainOfDisabledFactorsIsKeptForExportAndImport) {
   ASSERT_TRUE(ask("measure.set", {{"transducers", nlohmann::json::array({off})}}).contains("result"));
   auto const exported = ask("measure.transducer.export", {{"name", "cable"}});
   ASSERT_TRUE(exported.contains("result")) << exported.dump();
-  auto const imported = ask("measure.transducer.import", {{"file", limit_file("# kind=loss name=pad\nf,db\n1,1\n2,1\n")}});
+  auto const imported = ask("measure.transducer.import", {{"file", file_json("# kind=loss name=pad\nf,db\n1,1\n2,1\n")}});
   ASSERT_TRUE(imported.contains("result")) << imported.dump();
   EXPECT_EQ(imported["result"]["transducers"].size(), 2U) << imported.dump();
 }
@@ -1648,7 +1600,7 @@ TEST_F(Server, ATransducerFileWithAMissingOrOutOfRangeNumberIsRefused) {
   for(std::string const row : {"100,", ",1", "100,1e999", "1e999,1"}) {
     manager->request(client,
                      request(++id, "measure.transducer.import",
-                             {{"device", device}, {"stream", "spectrum"}, {"file", limit_file("# kind=loss name=x\nf,db\n1,1\n" + row + "\n")}}));
+                             {{"device", device}, {"stream", "spectrum"}, {"file", file_json("# kind=loss name=x\nf,db\n1,1\n" + row + "\n")}}));
     auto const answer = wait_answer(*manager, client, id);
     ASSERT_TRUE(answer.has_value());
     EXPECT_EQ((*answer)["error"]["message"], "the CSV row is not f,db") << row;
@@ -1665,7 +1617,7 @@ TEST_F(Server, TheTransducerRevisionFollowsTheValuesAndNotTheNames) {
     manager->request(client,
                      request(++id, "measure.set", {{"device", device}, {"stream", "spectrum"}, {"transducers", nlohmann::json::array({factor})}}));
     EXPECT_TRUE(wait_answer(*manager, client, id).has_value());
-    auto const header = wait_frame(*manager, client, [&factor](nlohmann::json const &head) {
+    auto const header = wait_frame_header(*manager, client, [&factor](nlohmann::json const &head) {
       return head.contains("measure") && head["measure"].contains("transducers") &&
              head["measure"]["transducers"]["factors"][0]["name"] == factor["name"];
     });
@@ -1701,7 +1653,7 @@ TEST_F(Server, ThePortExtensionAndFixturesCorrectAnSParameterStreamAndTheHeaderS
                    request(698, "device.write",
                            {{"device", device}, {"changes", nlohmann::json::array({nlohmann::json::array({"s_parameters.select", "full"})})}}));
   ASSERT_TRUE(wait_answer(*manager, client, 698).has_value());
-  ASSERT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &head) { return head["channels"].size() == 4; }).has_value());
+  ASSERT_TRUE(wait_frame_header(*manager, client, [](nlohmann::json const &head) { return head["channels"].size() == 4; }).has_value());
   auto const ask = [&](std::string const &method, nlohmann::json params) {
     params["device"] = device;
     params["stream"] = "s_parameters";
@@ -1713,10 +1665,10 @@ TEST_F(Server, ThePortExtensionAndFixturesCorrectAnSParameterStreamAndTheHeaderS
   EXPECT_TRUE(fit["error"]["message"].get<std::string>().starts_with("the reflection is not close to total")) << fit.dump();
   EXPECT_EQ(ask("measure.extension.auto", {{"port", 3}})["error"]["message"], "port is not 1 or 2");
 
-  auto const bad = ask("measure.fixture.import", {{"port", 1}, {"name", "pad"}, {"file", limit_file("# GHz RI\n1 0 0\n")}});
+  auto const bad = ask("measure.fixture.import", {{"port", 1}, {"name", "pad"}, {"file", file_json("# GHz RI\n1 0 0\n")}});
   EXPECT_EQ(bad["error"]["message"], "line 2: a two-port line holds 9 numbers");
   std::string const through = "# GHz S RI R 50\n0.000001 0 0 0.5 0 0.5 0 0 0\n10 0 0 0.5 0 0.5 0 0 0\n";
-  auto const imported = ask("measure.fixture.import", {{"port", 1}, {"name", "pad"}, {"file", limit_file(through)}});
+  auto const imported = ask("measure.fixture.import", {{"port", 1}, {"name", "pad"}, {"file", file_json(through)}});
   ASSERT_TRUE(imported.contains("result")) << imported.dump();
   nlohmann::json fixtures = imported["result"]["fixtures"];
   ASSERT_EQ(fixtures.size(), 1U);
@@ -1728,7 +1680,7 @@ TEST_F(Server, ThePortExtensionAndFixturesCorrectAnSParameterStreamAndTheHeaderS
   other["points"] = nlohmann::json::array(
       {nlohmann::json::array({1e6, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8}), nlohmann::json::array({2e9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2, 0.1})});
   ASSERT_TRUE(ask("measure.set", {{"fixtures", {fixtures[0], other}}}).contains("result"));
-  auto const again = ask("measure.fixture.import", {{"port", 1}, {"name", "pad"}, {"file", limit_file(through)}});
+  auto const again = ask("measure.fixture.import", {{"port", 1}, {"name", "pad"}, {"file", file_json(through)}});
   ASSERT_TRUE(again.contains("result")) << again.dump();
   auto const kept = std::ranges::find_if(again["result"]["fixtures"], [](nlohmann::json const &one) { return one["name"] == "other"; });
   ASSERT_NE(kept, again["result"]["fixtures"].end());
@@ -1740,7 +1692,7 @@ TEST_F(Server, ThePortExtensionAndFixturesCorrectAnSParameterStreamAndTheHeaderS
   EXPECT_EQ(fixtures[0]["vna_side"], 1);
   EXPECT_EQ(fixtures[0]["points"][1], nlohmann::json::array({10e9, 0.0, 0.0, 0.5, 0.0, 0.5, 0.0, 0.0, 0.0}));
   // Frames of the two fixtures may still be on their way.
-  auto const header = wait_frame(*manager, client, [](nlohmann::json const &head) {
+  auto const header = wait_frame_header(*manager, client, [](nlohmann::json const &head) {
     return head.contains("measure") && head["measure"].contains("deembed") && head["provenance"].value("fixtures", "") == "port 1: de-embed pad";
   });
   ASSERT_TRUE(header.has_value());
@@ -1754,16 +1706,16 @@ TEST_F(Server, ThePortExtensionAndFixturesCorrectAnSParameterStreamAndTheHeaderS
     wide += " 1.2345678901234e-01 -1.2345678901234e-01 9.8765432109876e-01 -1.2345678901234e-02 9.8765432109876e-01 "
             "-1.2345678901234e-02 1.2345678901234e-01 -1.2345678901234e-01\n";
   }
-  auto const replaced = ask("measure.fixture.import", {{"port", 1}, {"name", "pad"}, {"file", limit_file(wide)}});
+  auto const replaced = ask("measure.fixture.import", {{"port", 1}, {"name", "pad"}, {"file", file_json(wide)}});
   ASSERT_TRUE(replaced.contains("result")) << replaced.dump();
   EXPECT_EQ(replaced["result"]["fixtures"][0]["points"].size(), 2001U);
-  auto const more = ask("measure.fixture.import", {{"port", 1}, {"name", "pad"}, {"file", limit_file(wide + "9e9 0 0 1 0 1 0 0 0\n")}});
+  auto const more = ask("measure.fixture.import", {{"port", 1}, {"name", "pad"}, {"file", file_json(wide + "9e9 0 0 1 0 1 0 0 0\n")}});
   EXPECT_EQ(more["error"]["message"], "fixture pad: a fixture holds 2-2001 points");
 
   nlohmann::json const extension{{"on", true}, {"ports", {{{"delay", 1e-10}}, {{"loss", 0.5}, {"loss_hz", 1e9}}}}};
   auto const set = ask("measure.set", {{"fixtures", fixtures}, {"port_extension", extension}});
   ASSERT_TRUE(set.contains("result")) << set.dump();
-  EXPECT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &head) {
+  EXPECT_TRUE(wait_frame_header(*manager, client, [](nlohmann::json const &head) {
                 return head.contains("provenance") && head["provenance"].contains("port_extension") && head["provenance"].contains("fixtures");
               }).has_value());
   fixtures[0]["mode"] = "add";
@@ -1771,7 +1723,7 @@ TEST_F(Server, ThePortExtensionAndFixturesCorrectAnSParameterStreamAndTheHeaderS
   EXPECT_EQ(ask("measure.set", {{"port_extension", {{"on", 1}}}})["error"]["message"],
             "port_extension is not {on, ports: [port 1, port 2]} with numbers");
   ASSERT_TRUE(ask("measure.set", nlohmann::json::object()).contains("result"));
-  EXPECT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &head) {
+  EXPECT_TRUE(wait_frame_header(*manager, client, [](nlohmann::json const &head) {
                 return !head.contains("provenance") || !head["provenance"].contains("port_extension");
               }).has_value());
 }
@@ -1787,7 +1739,7 @@ TEST_F(Server, FixturesAreNotOfferedOnASpectrumStream) {
   ASSERT_TRUE(set.has_value());
   EXPECT_EQ((*set)["error"]["message"], why);
   manager->request(client, request(801, "measure.fixture.import",
-                                   {{"device", device}, {"stream", "spectrum"}, {"port", 1}, {"name", "a"}, {"file", limit_file("")}}));
+                                   {{"device", device}, {"stream", "spectrum"}, {"port", 1}, {"name", "a"}, {"file", file_json("")}}));
   auto const imported = wait_answer(*manager, client, 801);
   ASSERT_TRUE(imported.has_value());
   EXPECT_EQ((*imported)["error"]["message"], why);
@@ -1801,7 +1753,7 @@ TEST_F(Server, RippleImportParsesCsvAndExportReturnsTheTable) {
   int id = 100;
   manager->request(
       client, request(++id, "measure.ripple.import",
-                      {{"device", device}, {"stream", "spectrum"}, {"file", limit_file("# trace=1 format=logmag\nf1,f2,max\n9e6,1.08e8,0.5\n")}}));
+                      {{"device", device}, {"stream", "spectrum"}, {"file", file_json("# trace=1 format=logmag\nf1,f2,max\n9e6,1.08e8,0.5\n")}}));
   auto const answer = wait_answer(*manager, client, id);
   ASSERT_TRUE(answer.has_value());
   ASSERT_TRUE(answer->contains("result")) << answer->dump();
@@ -1816,14 +1768,14 @@ TEST_F(Server, RippleImportParsesCsvAndExportReturnsTheTable) {
   manager->request(client, request(++id, "measure.ripple.export", {{"device", device}, {"stream", "spectrum"}, {"id", "R1"}}));
   auto const json_answer = wait_answer(*manager, client, id);
   ASSERT_TRUE(json_answer.has_value());
-  auto const exported = nlohmann::json::parse(limit_file_text((*json_answer)["result"]["file"]));
+  auto const exported = nlohmann::json::parse(file_text((*json_answer)["result"]["file"]));
   EXPECT_EQ(exported["id"], "R1");
   ASSERT_EQ(exported["bands"].size(), 1U);
   EXPECT_DOUBLE_EQ(exported["bands"][0]["f2"].get<double>(), 1.08e8);
   manager->request(client, request(++id, "measure.ripple.export", {{"device", device}, {"stream", "spectrum"}, {"id", "R1"}, {"format", "csv"}}));
   auto const csv_answer = wait_answer(*manager, client, id);
   ASSERT_TRUE(csv_answer.has_value());
-  EXPECT_EQ(limit_file_text((*csv_answer)["result"]["file"]), "# trace=1\nf1,f2,max\n9e+06,1.08e+08,0.5\n");
+  EXPECT_EQ(file_text((*csv_answer)["result"]["file"]), "# trace=1\nf1,f2,max\n9e+06,1.08e+08,0.5\n");
   manager->request(client, request(++id, "measure.ripple.export", {{"device", device}, {"stream", "spectrum"}, {"id", "R9"}}));
   auto const missing = wait_answer(*manager, client, id);
   ASSERT_TRUE(missing.has_value());
@@ -1854,7 +1806,7 @@ TEST_F(Server, RippleImportRefusesMalformedFiles) {
   };
   int id = 110;
   for(auto const &[file, reason] : refused) {
-    manager->request(client, request(++id, "measure.ripple.import", {{"device", device}, {"stream", "spectrum"}, {"file", limit_file(file)}}));
+    manager->request(client, request(++id, "measure.ripple.import", {{"device", device}, {"stream", "spectrum"}, {"file", file_json(file)}}));
     auto const answer = wait_answer(*manager, client, id);
     ASSERT_TRUE(answer.has_value()) << file;
     ASSERT_TRUE(answer->contains("error")) << file << " " << answer->dump();
@@ -1868,12 +1820,12 @@ TEST_F(Server, TheVnaFormatsAndDelayReachTheFrameHeader) {
   std::string const device = open_device(client, "sim:vna?speed=1000");
   ASSERT_FALSE(device.empty());
   watch(client, device);
-  auto const first = wait_frame(*manager, client, [](nlohmann::json const &) { return true; });
+  auto const first = wait_frame_header(*manager, client, [](nlohmann::json const &) { return true; });
   ASSERT_TRUE(first.has_value()); // the span rules read the device's last frame from here on
   nlohmann::json const markers = nlohmann::json::array({{{"id", "m1"}, {"kind", "x"}, {"x", 1500000000.0}}});
   manager->request(client, request(50, "measure.set", {{"device", device}, {"stream", "s_parameters"}, {"markers", markers}}));
   ASSERT_TRUE(wait_answer(*manager, client, 50).has_value());
-  auto const header = wait_frame(*manager, client, [](nlohmann::json const &head) {
+  auto const header = wait_frame_header(*manager, client, [](nlohmann::json const &head) {
     return head.contains("measure") && head["measure"].contains("delay") && head["measure"]["markers"].size() == 1;
   });
   ASSERT_TRUE(header.has_value());
@@ -1899,7 +1851,7 @@ TEST_F(Server, TheVnaFormatsAndDelayReachTheFrameHeader) {
       request(51, "measure.set",
               {{"device", device}, {"stream", "s_parameters"}, {"markers", markers}, {"limits", nlohmann::json::array({phase_line(180.0)})}}));
   ASSERT_TRUE(wait_answer(*manager, client, 51).has_value());
-  auto const passing = wait_frame(*manager, client, [](nlohmann::json const &head) {
+  auto const passing = wait_frame_header(*manager, client, [](nlohmann::json const &head) {
     return head.contains("measure") && head["measure"].contains("limits") && head["measure"]["limits"]["passed"].get<bool>();
   });
   ASSERT_TRUE(passing.has_value());
@@ -1912,7 +1864,7 @@ TEST_F(Server, TheVnaFormatsAndDelayReachTheFrameHeader) {
                                     {"markers", markers},
                                     {"limits", nlohmann::json::array({phase_line(marker_phase - 10.0)})}}));
   ASSERT_TRUE(wait_answer(*manager, client, 52).has_value());
-  auto const failing = wait_frame(*manager, client, [](nlohmann::json const &head) {
+  auto const failing = wait_frame_header(*manager, client, [](nlohmann::json const &head) {
     return head.contains("measure") && head["measure"].contains("limits") && !head["measure"]["limits"]["passed"].get<bool>();
   });
   ASSERT_TRUE(failing.has_value());
@@ -1925,7 +1877,7 @@ TEST_F(Server, TheVnaFormatsAndDelayReachTheFrameHeader) {
                            {{"device", device}, {"stream", "s_parameters"}, {"markers", markers}, {"ripple", nlohmann::json::array({vna_table})}}));
   ASSERT_TRUE(wait_answer(*manager, client, 53).has_value());
   auto const rippled =
-      wait_frame(*manager, client, [](nlohmann::json const &head) { return head.contains("measure") && head["measure"].contains("ripple"); });
+      wait_frame_header(*manager, client, [](nlohmann::json const &head) { return head.contains("measure") && head["measure"].contains("ripple"); });
   ASSERT_TRUE(rippled.has_value());
   auto const &report = (*rippled)["measure"]["ripple"];
   ASSERT_EQ(report["tables"].size(), 1U);
@@ -1976,7 +1928,7 @@ TEST_F(Server, StopOnFailStopsTheContinuousRun) {
       request(90, "measure.set",
               {{"device", device}, {"stream", "spectrum"}, {"limits", nlohmann::json::array({limit_params(-50.0)})}, {"stop_on_fail", true}}));
   ASSERT_TRUE(wait_answer(*manager, client, 90).has_value());
-  auto const header = wait_frame(*manager, client, [](nlohmann::json const &head) {
+  auto const header = wait_frame_header(*manager, client, [](nlohmann::json const &head) {
     return head.contains("measure") && head["measure"].contains("limits") && !head["measure"]["limits"]["passed"].get<bool>();
   });
   ASSERT_TRUE(header.has_value());
@@ -2020,13 +1972,13 @@ TEST_F(Server, ADeviceStopsMeasuringWhenItsLastWatcherLeaves) {
     ClientId const client = hello();
     ASSERT_EQ(open_device(client, "sim:analyzer?speed=1000"), device);
     watch(client, device);
-    ASSERT_TRUE(wait_frame(*manager, client, any).has_value());
+    ASSERT_TRUE(wait_frame_header(*manager, client, any).has_value());
     leave(client, device);
     std::this_thread::sleep_for(std::chrono::milliseconds(50)); // the measurement that was running
     auto const next_sequence = [&] {
       ClientId const looker = hello();
       watch(looker, device);
-      auto const frame = wait_frame(*manager, looker, any);
+      auto const frame = wait_frame_header(*manager, looker, any);
       manager->disconnect(looker);
       return frame.has_value() ? (*frame)["sequence"].get<std::int64_t>() : -1;
     };
@@ -2060,18 +2012,18 @@ TEST_F(Server, TwoClientsKeepTheirOwnLayer2Settings) {
       return head.contains("measure") && head["measure"]["traces"][0]["mode"] == mode && head["measure"]["traces"][0]["count"].get<int>() >= 3;
     };
   };
-  EXPECT_TRUE(wait_frame(*manager, first, held("max_hold")).has_value());
-  EXPECT_TRUE(wait_frame(*manager, second, held("min_hold")).has_value());
-  EXPECT_TRUE(wait_frame(*manager, plain, [](nlohmann::json const &head) { return !head.contains("measure"); }).has_value());
+  EXPECT_TRUE(wait_frame_header(*manager, first, held("max_hold")).has_value());
+  EXPECT_TRUE(wait_frame_header(*manager, second, held("min_hold")).has_value());
+  EXPECT_TRUE(wait_frame_header(*manager, plain, [](nlohmann::json const &head) { return !head.contains("measure"); }).has_value());
   EXPECT_TRUE(counts_anew_after_a_reset(*manager, first, device));
-  auto const kept = wait_frame(*manager, second, [](nlohmann::json const &head) { return head.contains("measure"); });
+  auto const kept = wait_frame_header(*manager, second, [](nlohmann::json const &head) { return head.contains("measure"); });
   ASSERT_TRUE(kept.has_value());
   EXPECT_GE((*kept)["measure"]["traces"][0]["count"].get<int>(), 3);
 
   manager->request(second, request(73, "device.unwatch", {{"device", device}}));
   ASSERT_TRUE(wait_answer(*manager, second, 73).has_value());
   watch(second, device);
-  EXPECT_TRUE(wait_frame(*manager, second, [](nlohmann::json const &head) { return !head.contains("measure"); }).has_value());
+  EXPECT_TRUE(wait_frame_header(*manager, second, [](nlohmann::json const &head) { return !head.contains("measure"); }).has_value());
 }
 
 TEST_F(Server, MeasureStoreClearSaveLoadRoundTrip) {
@@ -2079,7 +2031,7 @@ TEST_F(Server, MeasureStoreClearSaveLoadRoundTrip) {
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
   watch(client, device);
-  ASSERT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &) { return true; }).has_value());
+  ASSERT_TRUE(wait_frame_header(*manager, client, [](nlohmann::json const &) { return true; }).has_value());
   manager->request(client, request(80, "measure.store", {{"device", device}, {"stream", "spectrum"}}));
   auto const stored = wait_answer(*manager, client, 80);
   ASSERT_TRUE(stored.has_value());
@@ -2114,7 +2066,7 @@ TEST_F(Server, MeasureLoadRefusesAMalformedOrMismatchedFile) {
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
   watch(client, device);
-  ASSERT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &) { return true; }).has_value());
+  ASSERT_TRUE(wait_frame_header(*manager, client, [](nlohmann::json const &) { return true; }).has_value());
   std::vector<nlohmann::json> const refused = {
       nlohmann::json{{"base64", "not base64!"}},
       nlohmann::json(nullptr),
@@ -2136,7 +2088,7 @@ TEST_F(Server, MeasureMathReplacesTheChannelsAndAMarkerCanSitOnAMemory) {
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
   watch(client, device);
-  ASSERT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &) { return true; }).has_value());
+  ASSERT_TRUE(wait_frame_header(*manager, client, [](nlohmann::json const &) { return true; }).has_value());
   manager->request(client, request(90, "measure.store", {{"device", device}, {"stream", "spectrum"}}));
   ASSERT_TRUE(wait_answer(*manager, client, 90).has_value());
   nlohmann::json const markers = nlohmann::json::array({{{"id", "m1"}, {"kind", "peak"}, {"memory", 1}}});
@@ -2149,7 +2101,7 @@ TEST_F(Server, MeasureMathReplacesTheChannelsAndAMarkerCanSitOnAMemory) {
   ASSERT_TRUE(answer.has_value());
   EXPECT_EQ((*answer)["result"]["markers"][0]["memory"], 1) << answer->dump();
   auto const header =
-      wait_frame(*manager, client, [](nlohmann::json const &head) { return head.contains("measure") && !head["measure"]["markers"].empty(); });
+      wait_frame_header(*manager, client, [](nlohmann::json const &head) { return head.contains("measure") && !head["measure"]["markers"].empty(); });
   ASSERT_TRUE(header.has_value());
   auto const &measure = (*header)["measure"];
   EXPECT_FALSE(measure["traces"][0].contains("math_reason"));
@@ -2158,19 +2110,7 @@ TEST_F(Server, MeasureMathReplacesTheChannelsAndAMarkerCanSitOnAMemory) {
   EXPECT_TRUE(measure["markers"][0]["found"].get<bool>());
 }
 
-nlohmann::json file_measure(nlohmann::json const &file) {
-  auto decoded = device::value_from_json(file, device::Type::bytes);
-  EXPECT_TRUE(decoded.has_value());
-  if(!decoded.has_value()) {
-    return {};
-  }
-  auto const &bytes = std::get<device::Bytes>(decoded.value());
-  std::string text(bytes.size(), '\0');
-  for(std::size_t index = 0; index < bytes.size(); ++index) {
-    text[index] = static_cast<char>(bytes[index]);
-  }
-  return frame_header(text).at("measure");
-}
+nlohmann::json file_measure(nlohmann::json const &file) { return frame_header(file_text(file)).at("measure"); }
 
 TEST_F(Server, MeasureSetCarriesThePerTraceHeader) {
   ClientId const client = hello();
@@ -2182,7 +2122,7 @@ TEST_F(Server, MeasureSetCarriesThePerTraceHeader) {
       nlohmann::json::array({{{"id", 1}, {"mode", "max_hold"}}, {{"id", 2}, {"source", "trace[1]"}, {"mode", "average"}, {"count", 4}}});
   manager->request(client, request(92, "measure.set", {{"device", device}, {"stream", "spectrum"}, {"traces", traces}}));
   ASSERT_TRUE(wait_answer(*manager, client, 92).has_value());
-  auto const header = wait_frame(
+  auto const header = wait_frame_header(
       *manager, client, [](nlohmann::json const &head) { return head.contains("measure") && head["measure"]["traces"][0]["count"].get<int>() >= 4; });
   ASSERT_TRUE(header.has_value());
   auto const &measure = (*header)["measure"];
@@ -2211,7 +2151,7 @@ TEST_F(Server, MeasureSetWithOneTraceLeavesTheOthersBlank) {
       request(93, "measure.set",
               {{"device", device}, {"stream", "spectrum"}, {"traces", nlohmann::json::array({{{"id", 1}, {"mode", "average"}, {"count", 3}}})}}));
   ASSERT_TRUE(wait_answer(*manager, client, 93).has_value());
-  auto const header = wait_frame(
+  auto const header = wait_frame_header(
       *manager, client, [](nlohmann::json const &head) { return head.contains("measure") && head["measure"]["traces"][0]["count"].get<int>() >= 3; });
   ASSERT_TRUE(header.has_value());
   auto const &measure = (*header)["measure"];
@@ -2263,13 +2203,13 @@ TEST_F(Server, MeasureStoreFromATraceRecordsItsMode) {
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
   watch(client, device);
-  ASSERT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &) { return true; }).has_value());
+  ASSERT_TRUE(wait_frame_header(*manager, client, [](nlohmann::json const &) { return true; }).has_value());
   // The list names trace 2 only, so every other is blank.
   manager->request(client,
                    request(94, "measure.set",
                            {{"device", device}, {"stream", "spectrum"}, {"traces", nlohmann::json::array({{{"id", 2}, {"mode", "max_hold"}}})}}));
   ASSERT_TRUE(wait_answer(*manager, client, 94).has_value());
-  ASSERT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &head) {
+  ASSERT_TRUE(wait_frame_header(*manager, client, [](nlohmann::json const &head) {
                 return head.contains("measure") && head["measure"]["traces"][0]["count"].get<int>() >= 3;
               }).has_value());
   std::vector<std::pair<std::uint32_t, std::string>> const refusals{
@@ -2367,7 +2307,7 @@ TEST_F(Server, AStoredVnaMemoryCarriesTheServersDelay) {
   std::string const device = open_device(client, "sim:vna?speed=1000");
   ASSERT_FALSE(device.empty());
   watch(client, device);
-  ASSERT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &) { return true; }).has_value());
+  ASSERT_TRUE(wait_frame_header(*manager, client, [](nlohmann::json const &) { return true; }).has_value());
   int id = 140;
   manager->request(client, request(++id, "measure.store", {{"device", device}, {"stream", "s_parameters"}}));
   auto const stored = wait_answer(*manager, client, id);
@@ -2395,28 +2335,20 @@ TEST_F(Server, ATouchstoneFileIsLoadedAsAMemory) {
   std::string const device = open_device(client, "sim:vna?speed=1000");
   ASSERT_FALSE(device.empty());
   watch(client, device);
-  ASSERT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &) { return true; }).has_value());
-  auto const file = [](std::string_view text) {
-    device::Bytes raw;
-    std::ranges::transform(text, std::back_inserter(raw), [](char letter) { return static_cast<std::byte>(letter); });
-    return device::to_json(device::Value{std::move(raw)});
-  };
+  ASSERT_TRUE(wait_frame_header(*manager, client, [](nlohmann::json const &) { return true; }).has_value());
   int id = 160;
   auto const load = [&](std::string const &source, std::string_view text) {
     nlohmann::json const traces = nlohmann::json::array({{{"id", 2}, {"mode", "clear_write"}, {"source", source}}});
     manager->request(client, request(++id, "measure.set", {{"device", device}, {"stream", "s_parameters"}, {"traces", traces}}));
     auto const set = wait_answer(*manager, client, id).value_or(nlohmann::json::object());
     EXPECT_TRUE(set.contains("result")) << set.dump();
-    manager->request(client, request(++id, "measure.load", {{"device", device}, {"stream", "s_parameters"}, {"trace", 2}, {"file", file(text)}}));
+    manager->request(client, request(++id, "measure.load", {{"device", device}, {"stream", "s_parameters"}, {"trace", 2}, {"file", file_json(text)}}));
     return wait_answer(*manager, client, id).value_or(nlohmann::json::object());
   };
   std::string_view const two = "! two ports\n# MHz S RI R 50\n1 0.1 0 0.2 0 0.3 0 0.4 0\n2 0.1 0 0.2 -0.5 0.3 0 0.4 0\n";
   auto const loaded = load("s21", two);
   ASSERT_TRUE(loaded.contains("result")) << loaded.dump();
-  auto const bytes = std::get<device::Bytes>(device::value_from_json(loaded["result"]["file"], device::Type::bytes).value());
-  std::string text(bytes.size(), '\0');
-  std::ranges::transform(bytes, text.begin(), [](std::byte byte) { return std::to_integer<char>(byte); });
-  auto const frame = device::decode_frame(text);
+  auto const frame = device::decode_frame(file_text(loaded["result"]["file"]));
   ASSERT_TRUE(frame.has_value());
   EXPECT_EQ(std::get<std::vector<double>>(frame->second.x.points), (std::vector<double>{1e6, 2e6}));
   EXPECT_EQ(frame->second.channels.front().id, "s21");
@@ -2437,7 +2369,7 @@ TEST_F(Server, MeasureLoadFitsAProcessedFrameByChannelId) {
   nlohmann::json const traces = nlohmann::json::array({{{"id", 1}, {"mode", "max_hold"}}, {{"id", 2}, {"mode", "average"}, {"count", 4}}});
   manager->request(client, request(120, "measure.set", {{"device", device}, {"stream", "spectrum"}, {"traces", traces}}));
   ASSERT_TRUE(wait_answer(*manager, client, 120).has_value());
-  ASSERT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &head) {
+  ASSERT_TRUE(wait_frame_header(*manager, client, [](nlohmann::json const &head) {
                 return head.contains("measure") && head["measure"]["traces"][0]["count"].get<int>() >= 3;
               }).has_value());
   manager->request(client, request(121, "measure.store", {{"device", device}, {"stream", "spectrum"}}));
@@ -2465,7 +2397,7 @@ TEST_F(Server, MeasureSetParsesTraceMathAndAnswersTheEffectiveTraces) {
   ASSERT_TRUE(answer.has_value());
   ASSERT_TRUE(answer->contains("result")) << answer->dump();
   auto const header =
-      wait_frame(*manager, client, [](nlohmann::json const &head) { return head.contains("measure") && head["measure"]["traces"].size() == 2; });
+      wait_frame_header(*manager, client, [](nlohmann::json const &head) { return head.contains("measure") && head["measure"]["traces"].size() == 2; });
   ASSERT_TRUE(header.has_value());
   auto const &entries = (*header)["measure"]["traces"];
   EXPECT_EQ(entries[1]["id"], 2);
@@ -2499,7 +2431,7 @@ TEST_F(Server, MeasureSetParsesTheMeasurementAndCarriesItInTheHeader) {
                                     {"measurement", measurement_of({{"id", "channel_power"}, {"start", 99e6}, {"stop", 101e6}})}}));
   ASSERT_TRUE(wait_answer(*manager, client, 142).has_value());
   auto const header =
-      wait_frame(*manager, client, [](nlohmann::json const &head) { return head.contains("measure") && head["measure"].contains("measurement"); });
+      wait_frame_header(*manager, client, [](nlohmann::json const &head) { return head.contains("measure") && head["measure"].contains("measurement"); });
   ASSERT_TRUE(header.has_value());
   auto const &measurement = (*header)["measure"]["measurement"];
   EXPECT_EQ(measurement["id"], "channel_power");
@@ -2522,7 +2454,7 @@ TEST_F(Server, MeasureSetCarriesTheAclrResultInTheHeader) {
                             {"measurement", measurement_of({{"id", "aclr"}, {"start", 99.9e6}, {"stop", 100.1e6}, {"adjacent", adjacent}})}}));
   ASSERT_TRUE(wait_answer(*manager, client, 143).has_value());
   auto const header =
-      wait_frame(*manager, client, [](nlohmann::json const &head) { return head.contains("measure") && head["measure"].contains("measurement"); });
+      wait_frame_header(*manager, client, [](nlohmann::json const &head) { return head.contains("measure") && head["measure"].contains("measurement"); });
   ASSERT_TRUE(header.has_value());
   auto const &measurement = (*header)["measure"]["measurement"];
   EXPECT_EQ(measurement["id"], "aclr");
@@ -2549,7 +2481,7 @@ TEST_F(Server, MeasureSetCarriesTheTransmitterResultsInTheHeader) {
   auto const result_of = [&](nlohmann::json const &flat) {
     manager->request(client, request(++id, "measure.set", {{"device", device}, {"stream", "spectrum"}, {"measurement", measurement_of(flat)}}));
     EXPECT_TRUE(wait_answer(*manager, client, id).has_value());
-    auto const header = wait_frame(*manager, client, [&](nlohmann::json const &head) {
+    auto const header = wait_frame_header(*manager, client, [&](nlohmann::json const &head) {
       return head.contains("measure") && head["measure"].contains("measurement") && head["measure"]["measurement"]["id"] == flat["id"];
     });
     return by_id(header.has_value() ? (*header)["measure"]["measurement"] : nlohmann::json::object());
@@ -2591,7 +2523,7 @@ TEST_F(Server, MeasureSetParsesAMarkerSwitchedOffAndAnswersItDisabled) {
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
   watch(client, device);
-  ASSERT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &) { return true; }).has_value());
+  ASSERT_TRUE(wait_frame_header(*manager, client, [](nlohmann::json const &) { return true; }).has_value());
   nlohmann::json const markers = nlohmann::json::array({{{"id", "m1"}, {"kind", "peak"}, {"enabled", false}}, {{"id", "m2"}, {"kind", "peak"}}});
   manager->request(client, request(143, "measure.set", {{"device", device}, {"stream", "spectrum"}, {"markers", markers}}));
   auto const answer = wait_answer(*manager, client, 143);
@@ -2603,7 +2535,7 @@ TEST_F(Server, MeasureSetParsesAMarkerSwitchedOffAndAnswersItDisabled) {
   EXPECT_FALSE(effective[0]["enabled"].get<bool>());
   EXPECT_TRUE(effective[1]["enabled"].get<bool>());
   auto const header =
-      wait_frame(*manager, client, [](nlohmann::json const &head) { return head.contains("measure") && head["measure"]["markers"].size() == 1; });
+      wait_frame_header(*manager, client, [](nlohmann::json const &head) { return head.contains("measure") && head["measure"]["markers"].size() == 1; });
   ASSERT_TRUE(header.has_value());
   EXPECT_EQ((*header)["measure"]["markers"][0]["id"], "m2");
 }
@@ -2613,15 +2545,10 @@ TEST_F(Server, MeasureLoadRefusesAFileHeaderWhoseTraceModeIsNotValid) {
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
   watch(client, device);
-  ASSERT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &) { return true; }).has_value());
+  ASSERT_TRUE(wait_frame_header(*manager, client, [](nlohmann::json const &) { return true; }).has_value());
   auto file = [](nlohmann::json const &measure) {
     device::Frame const frame = load_test_frame("spectrum", "trace[1]", "dBm");
-    std::string const bytes = device::encode_frame(frame, "d1", nlohmann::json{{"measure", measure}});
-    device::Bytes raw(bytes.size());
-    for(std::size_t index = 0; index < bytes.size(); ++index) {
-      raw[index] = static_cast<std::byte>(bytes[index]);
-    }
-    return device::to_json(device::Value{std::move(raw)});
+    return file_json(device::encode_frame(frame, "d1", nlohmann::json{{"measure", measure}}));
   };
   std::vector<std::pair<nlohmann::json, std::string>> const refused = {
       {file({{"trace_mode", "blank"}}), "the file's trace_mode is not a trace mode"},
@@ -2699,7 +2626,7 @@ TEST_F(Server, MeasureLoadRefusesAFileWhoseHeaderHasNoTraceMode) {
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
   watch(client, device);
-  ASSERT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &) { return true; }).has_value());
+  ASSERT_TRUE(wait_frame_header(*manager, client, [](nlohmann::json const &) { return true; }).has_value());
   manager->request(
       client, request(3, "measure.load",
                       {{"device", device},
@@ -2717,7 +2644,7 @@ TEST_F(Server, MeasureLoadOfAFileWithoutAMeasureHeaderIsAccepted) {
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
   watch(client, device);
-  ASSERT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &) { return true; }).has_value());
+  ASSERT_TRUE(wait_frame_header(*manager, client, [](nlohmann::json const &) { return true; }).has_value());
   manager->request(
       client,
       request(3, "measure.load", {{"device", device}, {"stream", "spectrum"}, {"file", frame_file(load_test_frame("spectrum", "trace[1]", "dBm"))}}));
@@ -2791,7 +2718,7 @@ TEST_F(Server, MeasureHeaderNamesTheDeviceTraceModeOnceItIsNotClearWrite) {
       request(120, "measure.set",
               {{"device", device}, {"stream", "spectrum"}, {"traces", nlohmann::json::array({{{"id", 1}, {"mode", "average"}, {"count", 4}}})}}));
   ASSERT_TRUE(wait_answer(*manager, client, 120).has_value());
-  auto const clear = wait_frame(
+  auto const clear = wait_frame_header(
       *manager, client, [](nlohmann::json const &head) { return head.contains("measure") && head["measure"]["traces"][0]["count"].get<int>() >= 2; });
   ASSERT_TRUE(clear.has_value());
   EXPECT_FALSE((*clear)["measure"].contains("device_trace_mode"));
@@ -2799,7 +2726,7 @@ TEST_F(Server, MeasureHeaderNamesTheDeviceTraceModeOnceItIsNotClearWrite) {
   manager->request(client, request(121, "device.write",
                                    {{"device", device}, {"changes", nlohmann::json::array({nlohmann::json::array({"trace[1].mode", "average"})})}}));
   ASSERT_TRUE(wait_answer(*manager, client, 121).has_value());
-  auto const averaged = wait_frame(
+  auto const averaged = wait_frame_header(
       *manager, client, [](nlohmann::json const &head) { return head.contains("measure") && head["measure"].contains("device_trace_mode"); });
   ASSERT_TRUE(averaged.has_value());
   EXPECT_EQ((*averaged)["measure"]["device_trace_mode"], "average");
@@ -2815,7 +2742,7 @@ TEST_F(Server, ASecondMeasureSetReplacesTheSettingsOfTheSameStream) {
       request(130, "measure.set",
               {{"device", device}, {"stream", "spectrum"}, {"traces", nlohmann::json::array({{{"id", 1}, {"mode", "average"}, {"count", 4}}})}}));
   ASSERT_TRUE(wait_answer(*manager, client, 130).has_value());
-  ASSERT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &head) {
+  ASSERT_TRUE(wait_frame_header(*manager, client, [](nlohmann::json const &head) {
                 return head.contains("measure") && head["measure"]["traces"][0]["average_count"] == 4;
               }).has_value());
 
@@ -2824,7 +2751,7 @@ TEST_F(Server, ASecondMeasureSetReplacesTheSettingsOfTheSameStream) {
       request(131, "measure.set",
               {{"device", device}, {"stream", "spectrum"}, {"traces", nlohmann::json::array({{{"id", 1}, {"mode", "average"}, {"count", 2}}})}}));
   ASSERT_TRUE(wait_answer(*manager, client, 131).has_value());
-  EXPECT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &head) {
+  EXPECT_TRUE(wait_frame_header(*manager, client, [](nlohmann::json const &head) {
                 return head.contains("measure") && head["measure"]["traces"][0]["average_count"] == 2;
               }).has_value());
 }
@@ -2859,7 +2786,7 @@ TEST_F(Server, MeasureLoadFitsAChannelTheDevicesLastFrameLacks) {
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
   watch(client, device);
-  ASSERT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &) { return true; }).has_value());
+  ASSERT_TRUE(wait_frame_header(*manager, client, [](nlohmann::json const &) { return true; }).has_value());
   manager->request(client, request(150, "device.unwatch", {{"device", device}}));
   ASSERT_TRUE(wait_answer(*manager, client, 150).has_value());
   // Trace 2 comes on after the last frame was taken: the frame has trace[1] only.
@@ -3273,7 +3200,7 @@ TEST_F(Server, TheTimeDomainReachesTheFrameHeaderAndProvenance) {
   std::string const device = open_device(client, "sim:vna?speed=1000");
   ASSERT_FALSE(device.empty());
   watch(client, device);
-  auto const first = wait_frame(*manager, client, [](nlohmann::json const &) { return true; });
+  auto const first = wait_frame_header(*manager, client, [](nlohmann::json const &) { return true; });
   ASSERT_TRUE(first.has_value());
   // The gate has to sit inside the alias-free range 1/Δf.
   auto const &axis_x = (*first)["x"];
@@ -3285,7 +3212,7 @@ TEST_F(Server, TheTimeDomainReachesTheFrameHeaderAndProvenance) {
       client, request(++id, "measure.set",
                       {{"device", device}, {"stream", "s_parameters"}, {"time_domain", nlohmann::json{{"mode", "bandpass"}, {"window", "rect"}}}}));
   ASSERT_TRUE(wait_answer(*manager, client, id).has_value());
-  auto const plain = wait_frame(*manager, client, [](nlohmann::json const &head) {
+  auto const plain = wait_frame_header(*manager, client, [](nlohmann::json const &head) {
     return head.contains("measure") && head["measure"].contains("time_domain") && !head["measure"].contains("time_gate");
   });
   ASSERT_TRUE(plain.has_value());
@@ -3305,7 +3232,7 @@ TEST_F(Server, TheTimeDomainReachesTheFrameHeaderAndProvenance) {
                            {{"device", device}, {"stream", "s_parameters"}, {"time_domain", nlohmann::json{{"mode", "bandpass"}, {"gate", gate}}}}));
   ASSERT_TRUE(wait_answer(*manager, client, id).has_value());
   auto const gated =
-      wait_frame(*manager, client, [](nlohmann::json const &head) { return head.contains("measure") && head["measure"].contains("time_gate"); });
+      wait_frame_header(*manager, client, [](nlohmann::json const &head) { return head.contains("measure") && head["measure"].contains("time_gate"); });
   ASSERT_TRUE(gated.has_value());
   EXPECT_DOUBLE_EQ((*gated)["measure"]["time_gate"]["start"].get<double>(), 0.1 * alias_free);
   EXPECT_DOUBLE_EQ((*gated)["measure"]["time_gate"]["stop"].get<double>(), 0.2 * alias_free);
@@ -3321,7 +3248,7 @@ TEST_F(Server, TheTimeDomainReachesTheFrameHeaderAndProvenance) {
       client, request(++id, "measure.set",
                       {{"device", device}, {"stream", "s_parameters"}, {"time_domain", nlohmann::json{{"mode", "bandpass"}, {"gate", bad_gate}}}}));
   ASSERT_TRUE(wait_answer(*manager, client, id).has_value());
-  auto const refused = wait_frame(*manager, client, [](nlohmann::json const &head) {
+  auto const refused = wait_frame_header(*manager, client, [](nlohmann::json const &head) {
     return head.contains("measure") && head["measure"].contains("time_domain") &&
            !head["measure"]["time_domain"]["reason"].get<std::string>().empty();
   });
@@ -3389,7 +3316,7 @@ TEST_F(Server, AnUnreadableLimitRippleOrTransducerFileIsRefusedWithItsReason) {
     return (*answer)["error"]["message"].get<std::string>();
   };
   for(auto const &[kind, file, why] : imports) {
-    EXPECT_EQ(refusal("measure." + kind + ".import", {{"file", limit_file(file)}}), why) << kind << ": " << file.substr(0, 80);
+    EXPECT_EQ(refusal("measure." + kind + ".import", {{"file", file_json(file)}}), why) << kind << ": " << file.substr(0, 80);
   }
   for(std::string const kind : {"limit", "ripple", "transducer"}) {
     EXPECT_EQ(refusal("measure." + kind + ".import", nlohmann::json::object()), "file is missing") << kind;
@@ -3400,9 +3327,9 @@ TEST_F(Server, AnUnreadableLimitRippleOrTransducerFileIsRefusedWithItsReason) {
   EXPECT_EQ(refusal("measure.ripple.export", {{"id", "R1"}}), "the stream has no ripple table R1");
   EXPECT_EQ(refusal("measure.transducer.export", {{"name", "a"}}), "the stream has no transducer a");
   // Windows line ends and blank rows.
-  EXPECT_EQ(refusal("measure.limit.import", {{"file", limit_file("# unit=dBm interp=lin\r\n\r\nx,y\r\n1,0\r\n2,0\r\n")}}), "not refused");
-  EXPECT_EQ(refusal("measure.ripple.import", {{"file", limit_file("# trace=1\nf1,f2,max\n99000000,101000000,3\n")}}), "not refused");
-  EXPECT_EQ(refusal("measure.transducer.import", {{"file", limit_file(R"({"name":"a","kind":"loss","points":[[1,0],[2,0]]})")}}), "not refused");
+  EXPECT_EQ(refusal("measure.limit.import", {{"file", file_json("# unit=dBm interp=lin\r\n\r\nx,y\r\n1,0\r\n2,0\r\n")}}), "not refused");
+  EXPECT_EQ(refusal("measure.ripple.import", {{"file", file_json("# trace=1\nf1,f2,max\n99000000,101000000,3\n")}}), "not refused");
+  EXPECT_EQ(refusal("measure.transducer.import", {{"file", file_json(R"({"name":"a","kind":"loss","points":[[1,0],[2,0]]})")}}), "not refused");
   EXPECT_EQ(refusal("measure.limit.export", {{"id", "L1"}, {"format", "xml"}}), "format is not json or csv");
   EXPECT_EQ(refusal("measure.ripple.export", {{"id", "R1"}, {"format", 1}}), "format is not json or csv");
   EXPECT_EQ(refusal("measure.transducer.export", {{"name", "a"}, {"format", "xml"}}), "format is not json or csv");
@@ -3425,15 +3352,15 @@ TEST_F(Server, AnExportedLimitLineAndRippleTableImportAsTheyWere) {
           "relative":true,"reference":"ref_level","points":[{"x":9000000,"y":-10},{"x":110000000,"y":-30.5}]})");
   auto const table =
       nlohmann::json::parse(R"({"id":"flat","name":"the band","format":"mag","trace_no":3,"bands":[{"f1":9000000,"f2":110000000,"max":1.5}]})");
-  auto const imported_line = call("measure.limit.import", {{"file", limit_file(line.dump())}})["limits"];
-  auto const imported_table = call("measure.ripple.import", {{"file", limit_file(table.dump())}})["ripple"];
+  auto const imported_line = call("measure.limit.import", {{"file", file_json(line.dump())}})["limits"];
+  auto const imported_table = call("measure.ripple.import", {{"file", file_json(table.dump())}})["ripple"];
   ASSERT_EQ(imported_line.size(), 1U);
   ASSERT_EQ(imported_table.size(), 1U);
   EXPECT_EQ(imported_line[0], line);
   EXPECT_EQ(imported_table[0], table);
-  EXPECT_EQ(nlohmann::json::parse(limit_file_text(call("measure.limit.export", {{"id", "mask"}})["file"])), line);
-  EXPECT_EQ(nlohmann::json::parse(limit_file_text(call("measure.ripple.export", {{"id", "flat"}})["file"])), table);
-  EXPECT_EQ(limit_file_text(call("measure.ripple.export", {{"id", "flat"}, {"format", "csv"}})["file"]),
+  EXPECT_EQ(nlohmann::json::parse(file_text(call("measure.limit.export", {{"id", "mask"}})["file"])), line);
+  EXPECT_EQ(nlohmann::json::parse(file_text(call("measure.ripple.export", {{"id", "flat"}})["file"])), table);
+  EXPECT_EQ(file_text(call("measure.ripple.export", {{"id", "flat"}, {"format", "csv"}})["file"]),
             "# trace=3 format=mag\nf1,f2,max\n9e+06,1.1e+08,1.5\n");
 }
 
@@ -3461,7 +3388,7 @@ TEST_F(Server, AMemoryFilesDelayKeepsNonFiniteValuesAndAMalformedOneIsRefused) {
   for(auto const &values : {nlohmann::json{"nan", "inf"}, nlohmann::json{"-inf", 2.5}}) {
     auto const answer = load(file(nlohmann::json::array({values})));
     ASSERT_TRUE(answer.contains("result")) << answer.dump();
-    auto const saved = limit_file_text(answer["result"]["file"]);
+    auto const saved = file_text(answer["result"]["file"]);
     EXPECT_EQ(frame_header(saved)["measure"]["delay"][0], values) << saved.substr(4);
   }
 }
@@ -3691,7 +3618,7 @@ TEST_F(EvTest, EveryMeasurementKindReachesTheHeaderUnderItsKeys) {
     auto const answer = wait_answer(*manager, client, id);
     ASSERT_TRUE(answer.has_value());
     ASSERT_TRUE(answer->contains("result")) << answer->dump();
-    auto const header = wait_frame(*manager, client, [&](nlohmann::json const &head) {
+    auto const header = wait_frame_header(*manager, client, [&](nlohmann::json const &head) {
       return head["stream"] == one.stream && head.contains("measure") && head["measure"].contains("measurement") &&
              head["measure"]["measurement"]["id"] == spec["id"];
     });
@@ -4434,12 +4361,12 @@ TEST_F(Server, MeasureSetTakesTheValuesAtItsLimitsAndKeepsWhatAMarkerAndAFixture
   EXPECT_EQ(markers[3]["db"], 6.0);
   EXPECT_FALSE(markers[3].contains("x"));
 
-  auto const imported = ask("measure.ripple.import", {{"file", limit_file("# trace=12 format=logmag\nf1,f2,max\n9e6,1.08e8,0.5\n")}});
+  auto const imported = ask("measure.ripple.import", {{"file", file_json("# trace=12 format=logmag\nf1,f2,max\n9e6,1.08e8,0.5\n")}});
   ASSERT_TRUE(imported.contains("result")) << imported.dump();
   EXPECT_EQ(imported["result"]["ripple"][0]["trace_no"], 12);
   for(char const *trace : {"0", "13"}) {
     auto const refused =
-        ask("measure.ripple.import", {{"file", limit_file(std::string{"# trace="} + trace + " format=logmag\nf1,f2,max\n9e6,1.08e8,0.5\n")}});
+        ask("measure.ripple.import", {{"file", file_json(std::string{"# trace="} + trace + " format=logmag\nf1,f2,max\n9e6,1.08e8,0.5\n")}});
     EXPECT_EQ(refused["error"]["message"], "ripple R2: trace_no is not within 1-12") << trace;
   }
 }
