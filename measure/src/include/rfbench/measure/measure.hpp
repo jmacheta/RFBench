@@ -340,6 +340,8 @@ private:
     std::array<TraceState, trace_limit> states{};
     std::optional<MeasurementResult> measured{};
     std::optional<LimitsReport> limits_before{};
+    device::Axis axis{}; // of the frame those two come from
+    device::Values provenance{};
     std::shared_ptr<device::Frame const> processed{}; // the last frame delivered for the client, before the math
     Positions processed_places{};
   };

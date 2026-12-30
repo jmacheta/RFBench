@@ -33,6 +33,11 @@ bool same_values(device::Values const &left, device::Values const &right) {
       left, right, [](auto const &one, auto const &other) { return one.first == other.first && device::same_value(one.second, other.second); });
 }
 
+/** Whether what was held from a frame on `axis` with `held` still belongs with this one. */
+bool same_setup(device::Axis const &axis, device::Values const &held, device::Frame const &frame, device::Values const &provenance) {
+  return axis == frame.x && same_values(provenance, held);
+}
+
 /** By `channel`, else the trace's delivered channel, else the first delivered one with the trace's source id. */
 std::optional<std::size_t> read_channel(device::Frame const &frame, device::Id const &channel, std::optional<std::size_t> delivered,
                                         device::Id const &source) {
@@ -477,8 +482,8 @@ void Processor::reset() {
 }
 
 bool Processor::advance(TraceState &state, device::Frame const &frame, device::Channel const &source, device::Values const &provenance) {
-  if(state.count == 0 || state.held_x != frame.x || source.id != state.held_source || source.unit != state.held_unit ||
-     is_complex(source) != state.held_is_complex || !same_values(provenance, state.held_provenance)) {
+  if(state.count == 0 || !same_setup(state.held_x, state.held_provenance, frame, provenance) || source.id != state.held_source ||
+     source.unit != state.held_unit || is_complex(source) != state.held_is_complex) {
     state.count = 0;
     state.sweeps = 0;
     state.held.clear();
@@ -527,6 +532,12 @@ Result Processor::evaluate(std::shared_ptr<device::Frame const> const &raw, devi
   result.corrected = corrected.applied;
   result.correction_warnings = std::move(corrected.warnings);
   // The device's own provenance restarts holds: the chain's entry carries factor names, and a rename changes no value.
+  if(!same_setup(history.axis, history.provenance, *raw, raw->provenance)) {
+    history.measured.reset();
+    history.limits_before.reset();
+    history.axis = raw->x;
+    history.provenance = raw->provenance;
+  }
   Positions positions;
   bool const processing = deliver_traces(result, positions, raw->provenance);
   // The gate and then the smoothing rewrite the complex channels before anything below reads them, as the ZNB's gate does.

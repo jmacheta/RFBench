@@ -848,4 +848,33 @@ TEST(Measure, ASweepUnderWayAndANewLineLeaveNoStateOnTheLimitLines) {
   EXPECT_EQ(state_of(frame({-10.5F, -10.5F}, "dBm", 4, 0, 10)), rfbench::measure::LineState::close);
 }
 
+TEST(Measure, AChangedDeviceSettingForgetsWhatTheFrameBeforeHeld) {
+  auto const at = [](float level, std::size_t top, double att, double stop, std::uint64_t sequence) {
+    std::vector<float> levels(11, level);
+    levels[top] += 0.1F;
+    return frame(std::move(levels), "dBm", sequence, 0, stop, {{"rbw", 1.0}, {"att", att}});
+  };
+  Settings settings = mode(TraceMode::clear_write);
+  settings.measurement = spec_of("channel_power", R"({"start":0,"stop":10,"limit":-10.5})");
+  settings.limits = {limit_line("l1", {{0, -20.5}, {10, -20.5}})};
+  settings.markers = {marker("m1", MarkerKind::peak)};
+  settings.markers.front().track = false;
+  // Another attenuation, another span, and none: -10 dBm fails at -10.5, -11.1 dBm is only 0.6 dB under it.
+  for(auto const &[att, stop, kept] : {std::tuple{20.0, 10.0, false}, std::tuple{10.0, 10.5, false}, std::tuple{10.0, 10.0, true}}) {
+    Processor processor{settings};
+    auto const first = processor.process(at(-20.0F, 3, 10.0, 10, 1), schema(), 1).value();
+    ASSERT_EQ(first.measurement.value().passed, false);
+    auto partial = std::make_shared<Frame>(*at(-30.0F, 3, 30.0, 10, 2));
+    partial->swept = 1;
+    std::ignore = processor.process(partial, schema(), 1);
+    auto const next = processor.process(at(-21.1F, 7, att, stop, 3), schema(), 1).value();
+    EXPECT_EQ(next.measurement.value().passed, !kept) << att << ' ' << stop;
+    EXPECT_EQ(next.limits.value().lines[0].segments[0].state, kept ? rfbench::measure::LineState::fail : rfbench::measure::LineState::close)
+        << att << ' ' << stop;
+    if(stop == 10.0) {
+      EXPECT_DOUBLE_EQ(next.markers.front().x, 3.0) << att;
+    }
+  }
+}
+
 } // namespace
