@@ -117,6 +117,9 @@ constexpr double value_tolerance_rel = 1e-9;
   return std::abs(lhs - rhs) <= value_tolerance_abs + (value_tolerance_rel * std::abs(lhs));
 }
 
+// A device attribute or sensor that says it is on.
+[[nodiscard]] inline bool attribute_on(std::string const &text) { return text == "true" || text == "1"; }
+
 // libstdc++'s floating-point from_chars takes const char*, not an iterator.
 [[nodiscard]] inline std::optional<double> parse_number(std::string const &text) {
   double value = 0;
@@ -154,6 +157,9 @@ struct Bounds {
   double min = 0;
   double max = 0;
 };
+// Held per receive channel; `base` is the id without the second receiver's prefix.
+[[nodiscard]] bool is_receiver_control(std::string_view base);
+
 [[nodiscard]] std::optional<Bounds> bounds_of(SoapyRangeList const &list);
 [[nodiscard]] bool permits(SoapyRangeList const &ranges, double value);
 // The value itself without ranges.
@@ -338,7 +344,7 @@ private:
   void read_gains(std::size_t slot);
   void read_sensors();
   void read_receive_controls();
-  void refresh_sensors();
+  device::Values changed_sensors(); // reads them all; a failed read keeps the last value
   void poll_sensors(device::Sink &sink);
   // A failed rebuild restores the previous channel set.
   [[nodiscard]] device::Result<void> switch_stream(std::size_t new_channel, bool both_channels);
@@ -384,8 +390,8 @@ private:
   static device::WriteResult write_oversampling(std::size_t index, device::Value const &value, WriteState &state);
   static device::WriteResult write_gfir(std::size_t index, device::Value const &value, WriteState &state);
   [[nodiscard]] device::WriteResult write_dc_offset_mode(Control const &control, device::Value const &value);
-  [[nodiscard]] device::WriteResult write_dc_offset_component(Control const &control, device::Value const &value);
-  [[nodiscard]] device::WriteResult write_iq_balance_component(Control const &control, device::Value const &value);
+  // rf.dc_offset.* or rf.iq_balance.*
+  [[nodiscard]] device::WriteResult write_correction(Control const &control, device::Value const &value);
   [[nodiscard]] device::WriteResult write_iq_tracking(device::Value const &value, WriteState &state);
   [[nodiscard]] device::WriteResult write_agc_mode(Control const &control, device::Value const &value);
   [[nodiscard]] device::WriteResult write_freq_correction(device::Value const &value, WriteState &state);

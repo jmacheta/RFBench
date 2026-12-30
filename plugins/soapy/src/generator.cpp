@@ -14,6 +14,7 @@
 
 #include "fft.hpp"
 #include "rfbench/transport/contract.hpp"
+#include "soapy_internal.hpp"
 
 namespace rfbench::plugins::soapy {
 
@@ -21,13 +22,8 @@ using namespace rfbench::device;
 
 namespace {
 
-// Share of the sample rate, each side of the LO: below the anti-alias roll-off.
-constexpr double usable_half_band = 0.4;
 constexpr std::size_t block_size = 4096;
 constexpr long write_timeout_us = 50000;
-// writeStream codes (SoapySDR/Errors.h)
-constexpr long soapysdr_timeout = -1;
-constexpr long soapysdr_underflow = -7;
 // ponytail: underruns are estimated from the host clock where the driver reports none; a shorter gap is within the jitter of
 // the writes and the samples the driver holds.
 constexpr auto underrun_slack = std::chrono::milliseconds(10);
@@ -62,16 +58,15 @@ std::uint32_t phase_step(double offset_hz, double sample_rate) {
 
 constexpr std::array<std::string_view, 4> waveform_ids = {"cw", "am", "fm", "two_tone"};
 
-double span_min(std::vector<SoapyRange> const &ranges) { return ranges.empty() ? 0 : ranges.front().min; }
-double span_max(std::vector<SoapyRange> const &ranges) { return ranges.empty() ? 0 : ranges.back().max; }
+Bounds span_of(SoapyRangeList const &ranges) { return bounds_of(ranges).value_or(Bounds{}); }
 // A value between two ranges goes to the upper one, as SoapyLMS7 does with its TX filter.
-double clamp_to(double value, std::vector<SoapyRange> const &ranges) {
+double clamp_upward(double value, SoapyRangeList const &ranges) {
   for(SoapyRange const &range : ranges) {
     if(value <= range.max) {
       return std::max(value, range.min);
     }
   }
-  return ranges.empty() ? value : span_max(ranges);
+  return ranges.empty() ? value : span_of(ranges).max;
 }
 
 Result<void> invalid(std::string message) {
@@ -192,7 +187,7 @@ bool Generator::read_capabilities() {
   antenna_ids = unique_ids(antennas);
   antenna = sdr.get_antenna(soapysdr_tx, channel);
   bandwidth = sdr.get_bandwidth(soapysdr_tx, channel);
-  double const held_lo = clamp_to(sdr.get_frequency(soapysdr_tx, channel), frequency_range);
+  double const held_lo = clamp_upward(sdr.get_frequency(soapysdr_tx, channel), frequency_range);
   frequency_hz = held_lo + modulation.offset_hz;
   modulation.amplitude = std::pow(10.0, level_dbfs / 20);
   return true;
@@ -245,8 +240,8 @@ void Generator::add_to_schema(Schema &schema) const {
     choices(add("generator.antenna", "TX antenna", "the transmit antenna port.", Type::choice, "", 0, 0), antenna_ids, antennas);
   }
   AppliesWhen const fixed_carrier{.id = "generator.tracking", .values = {"false"}};
-  Parameter &carrier = add("generator.frequency", "Frequency", "the carrier: the TX LO plus the offset.", Type::real, "Hz", span_min(frequency_range),
-                           span_max(frequency_range));
+  Parameter &carrier = add("generator.frequency", "Frequency", "the carrier: the TX LO plus the offset.", Type::real, "Hz",
+                           span_of(frequency_range).min, span_of(frequency_range).max);
   carrier.tag = "generator.frequency";
   carrier.applies_when = fixed_carrier;
   add("generator.offset", "LO offset", "the carrier's baseband frequency, which keeps the LO leakage off the carrier.", Type::real, "Hz",
@@ -269,8 +264,8 @@ void Generator::add_to_schema(Schema &schema) const {
         element_ranges[index].min, element_ranges[index].max);
   }
   if(!bandwidth_range.empty()) {
-    add("generator.bandwidth", "TX bandwidth", "the analogue bandwidth of the transmit filter.", Type::real, "Hz", span_min(bandwidth_range),
-        span_max(bandwidth_range));
+    add("generator.bandwidth", "TX bandwidth", "the analogue bandwidth of the transmit filter.", Type::real, "Hz", span_of(bandwidth_range).min,
+        span_of(bandwidth_range).max);
   }
   auto &count = add("generator.underruns", "TX underruns", "how often the transmitter ran out of samples.", Type::integer, "", 0, 0);
   count.access = Access::read;
@@ -384,10 +379,10 @@ WriteResult Generator::write(Id const &id, Value const &value) {
     auto const found = std::ranges::find(antenna_ids, *text);
     next_antenna = antennas[static_cast<std::size_t>(found - antenna_ids.begin())];
   } else if(id == "generator.frequency") {
-    applied = carrier = clamp_to(clamp_to(number, frequency_range) - wanted.offset_hz, frequency_range) + wanted.offset_hz;
+    applied = carrier = clamp_upward(clamp_upward(number, frequency_range) - wanted.offset_hz, frequency_range) + wanted.offset_hz;
   } else if(id == "generator.offset") {
     applied = wanted.offset_hz = std::clamp(number, -modulation_limit_hz, modulation_limit_hz);
-    carrier = clamp_to(clamp_to(carrier, frequency_range) - applied, frequency_range) + applied;
+    carrier = clamp_upward(clamp_upward(carrier, frequency_range) - applied, frequency_range) + applied;
   } else if(id == "generator.digital_level") {
     applied = level = std::clamp(number, level_floor_dbfs, 0.0);
     wanted.amplitude = std::pow(10.0, level / 20);
@@ -401,7 +396,7 @@ WriteResult Generator::write(Id const &id, Value const &value) {
   } else if(id == "generator.spacing") {
     applied = wanted.spacing_hz = std::clamp(number, 1.0, modulation_limit_hz);
   } else if(id == "generator.bandwidth") {
-    applied = next_bandwidth = clamp_to(number, bandwidth_range);
+    applied = next_bandwidth = clamp_upward(number, bandwidth_range);
   } else {
     for(std::size_t index = 0; index < elements.size(); ++index) {
       if(id == "generator.gain." + element_ids[index]) {
@@ -465,14 +460,14 @@ WriteResult Generator::write(Id const &id, Value const &value) {
     return result;
   }
   result.value = value_of(id);
-  bool const as_asked = text != nullptr || std::abs(applied - number) <= 1e-6 + (1e-9 * std::abs(number));
+  bool const as_asked = text != nullptr || values_equal(number, applied);
   result.outcome = as_asked ? Outcome::applied : Outcome::coerced;
   return result;
 }
 
 std::optional<std::string> Generator::refusal(Modulation const &wanted, double sample_rate) const {
   // The tracked tones are the receiver's own bins, inside its band by construction.
-  if(!tracking && wanted.reach_hz() > usable_half_band * sample_rate) {
+  if(!tracking && wanted.reach_hz() > usable_band_fraction / 2 * sample_rate) {
     return "the waveform reaches " + std::to_string(std::llround(wanted.reach_hz())) + " Hz from the TX LO, more than the sample rate " +
            std::to_string(std::llround(sample_rate)) + " S/s holds; lower the offset and the modulation, or widen the span";
   }

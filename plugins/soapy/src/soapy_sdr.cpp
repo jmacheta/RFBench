@@ -11,7 +11,6 @@
 #include <atomic>
 #include <bit>
 #include <cerrno>
-#include <charconv>
 #include <cmath>
 #include <complex>
 #include <cstdio>
@@ -30,6 +29,7 @@
 #include "rfbench/plugins/soapy/soapy_device.hpp"
 
 #include "iio_access.hpp"
+#include "soapy_internal.hpp"
 
 namespace rfbench::plugins::soapy {
 namespace {
@@ -40,15 +40,6 @@ constexpr double lime_dead_hz = 1200e6;
 
 constexpr char const *phy = "ad9361-phy";
 constexpr double transmit_attenuation_db = 89; // the largest; the module counts its TX gain up from it
-
-// "73.000000 dB"
-std::optional<double> leading_number(std::optional<std::string> const &text) {
-  double number = 0;
-  if(!text.has_value() || std::from_chars(text->data(), text->data() + text->size(), number).ec != std::errc{}) {
-    return std::nullopt;
-  }
-  return number;
-}
 
 // The plutosdr module holds its libiio context in a file-static that the first make creates and the first destructor
 // destroys, so a second open plutosdr would dangle: it is refused.
@@ -538,7 +529,7 @@ private:
     if(!iio.has_value()) {
       return 0;
     }
-    double const read = leading_number(iio->channel_attr_read(phy, "voltage1", "hardwaregain", output)).value_or(0);
+    double const read = parse_number(iio->channel_attr_read(phy, "voltage1", "hardwaregain", output).value_or("")).value_or(0);
     return output ? read + transmit_attenuation_db : read; // the module counts the attenuation from its largest
   }
   device::Result<void> set_own_gain(int direction, double gain_db) {

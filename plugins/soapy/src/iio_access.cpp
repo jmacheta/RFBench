@@ -1,6 +1,7 @@
 // Loaded at run time, because only libiio's runtime library is needed: the SoapyPlutoSDR module already loads it.
 
 #include "iio_access.hpp"
+#include "rfbench/transport/contract.hpp"
 
 #include <algorithm>
 #include <array>
@@ -150,6 +151,21 @@ std::optional<IioAccess> IioAccess::open(std::string const &uri) {
   return access;
 }
 
+namespace {
+
+// Nothing when the attribute is absent or unreadable.
+std::optional<std::string> attribute_text(auto const &read) {
+  std::array<char, 64> buffer{};
+  auto const length = read(buffer.data(), buffer.size() - 1);
+  if(length < 0) {
+    return std::nullopt;
+  }
+  buffer[static_cast<std::size_t>(length)] = '\0';
+  return std::string(buffer.data());
+}
+
+} // namespace
+
 // Here Impl is complete, as its unique_ptr needs.
 IioAccess::~IioAccess() = default;
 IioAccess::IioAccess(IioAccess &&) = default;
@@ -157,46 +173,28 @@ IioAccess &IioAccess::operator=(IioAccess &&) = default;
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the device and attribute names are distinct libiio identifiers
 std::optional<std::string> IioAccess::device_attr_read(std::string const &device_name, std::string const &attr) const {
-  if(!impl || impl->context == nullptr) {
-    return std::nullopt;
-  }
+  RFBENCH_ASSERT(impl != nullptr); // not moved from
   const struct iio_device *const device = impl->device(device_name);
   if(device == nullptr) {
     return std::nullopt;
   }
-  std::array<char, 64> buffer{};
-  ssize_t const read = impl->device_attr_read(device, attr.c_str(), buffer.data(), buffer.size() - 1);
-  if(read < 0) {
-    return std::nullopt; // absent or unreadable
-  }
-  buffer[static_cast<std::size_t>(read)] = '\0';
-  return std::string(buffer.data());
+  return attribute_text([&](char *data, std::size_t size) { return impl->device_attr_read(device, attr.c_str(), data, size); });
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the device, channel and attribute names are distinct libiio identifiers
 std::optional<std::string> IioAccess::channel_attr_read(std::string const &device_name, std::string const &channel, std::string const &attr,
                                                         bool output) const {
-  if(!impl || impl->context == nullptr) {
-    return std::nullopt;
-  }
+  RFBENCH_ASSERT(impl != nullptr); // not moved from
   const struct iio_channel *const chn = impl->channel(device_name, channel, output);
   if(chn == nullptr) {
     return std::nullopt;
   }
-  std::array<char, 64> buffer{};
-  ssize_t const read = impl->channel_attr_read(chn, attr.c_str(), buffer.data(), buffer.size() - 1);
-  if(read < 0) {
-    return std::nullopt;
-  }
-  buffer[static_cast<std::size_t>(read)] = '\0';
-  return std::string(buffer.data());
+  return attribute_text([&](char *data, std::size_t size) { return impl->channel_attr_read(chn, attr.c_str(), data, size); });
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the device and attribute names are distinct libiio identifiers
 bool IioAccess::device_attr_write(std::string const &device_name, std::string const &attr, std::string const &value) const {
-  if(!impl || impl->context == nullptr) {
-    return false;
-  }
+  RFBENCH_ASSERT(impl != nullptr); // not moved from
   const struct iio_device *const device = impl->device(device_name);
   if(device == nullptr) {
     return false;
@@ -207,9 +205,7 @@ bool IioAccess::device_attr_write(std::string const &device_name, std::string co
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the device, channel and attribute names are distinct libiio identifiers
 bool IioAccess::channel_attr_write(std::string const &device_name, std::string const &channel, std::string const &attr, std::string const &value,
                                    bool output) const {
-  if(!impl || impl->context == nullptr) {
-    return false;
-  }
+  RFBENCH_ASSERT(impl != nullptr); // not moved from
   const struct iio_channel *const chn = impl->channel(device_name, channel, output);
   if(chn == nullptr) {
     return false;
