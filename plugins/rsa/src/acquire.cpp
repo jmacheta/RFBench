@@ -144,20 +144,11 @@ Result<Wait> RsaDevice::wait_ready(Progress &progress, bool acquiring) {
 }
 
 Result<void> RsaDevice::start_measurement() {
-  if(zero_span == spectrum_enabled || (zero_span && !spectrum_set)) { // zero span needs it off (also once after open), the spectrum on
-    if(auto const checked = check("SPECTRUM_SetEnable", api.SPECTRUM_SetEnable(!zero_span)); !checked.has_value()) {
-      return std::unexpected{checked.error()};
-    }
-    spectrum_enabled = !zero_span;
-    spectrum_set = true;
+  // zero span needs the spectrum measurement off
+  if(auto const checked = check("SPECTRUM_SetEnable", engine.set_spectrum(api, !zero_span)); !checked.has_value()) {
+    return std::unexpected{checked.error()};
   }
-  if(!running) {
-    if(auto const checked = check("DEVICE_Run", api.DEVICE_Run()); !checked.has_value()) {
-      return std::unexpected{checked.error()};
-    }
-    running = true;
-  }
-  return {};
+  return engine.run(api);
 }
 
 Result<void> RsaDevice::arm_acquisition() {
@@ -362,7 +353,7 @@ Result<void> RsaDevice::finish_pending(Progress &progress) {
     if(auto const checked = check("DEVICE_Stop", api.DEVICE_Stop()); !checked.has_value()) {
       return std::unexpected{checked.error()};
     }
-    running = false;
+    engine.running = false;
     pending.reset();
     return {};
   }
@@ -411,46 +402,23 @@ Result<void> RsaDevice::poll_status(Sink &sink) {
   return {};
 }
 
-// For a vendor call that needs the device idle: the IQ stream or the DPX first, then the run and its pending acquisition.
+// For a vendor call that needs the device idle: the pending acquisition ends with the run.
 Result<void> RsaDevice::stop_run() {
-  if(dpx_enabled) {
-    if(auto const checked = check("DPX_SetEnable", api.DPX_SetEnable(false)); !checked.has_value()) {
-      return std::unexpected{checked.error()};
-    }
-    dpx_enabled = false;
+  if(auto const stopped = engine.stop(api, pending.has_value()); !stopped.has_value()) {
+    return stopped;
   }
-  if(streaming) {
-    if(auto const checked = check("IQSTREAM_Stop", api.IQSTREAM_Stop()); !checked.has_value()) {
-      return std::unexpected{checked.error()};
-    }
-    streaming = false;
-  }
-  if(pending.has_value() || running) {
-    if(auto const checked = check("DEVICE_Stop", api.DEVICE_Stop()); !checked.has_value()) {
-      return std::unexpected{checked.error()};
-    }
-    running = false;
-    pending.reset();
-  }
+  pending.reset();
   return {};
 }
 
-/** The library aborts the process on IQ with the spectrum measurement on, so it is switched off, also once after open. */
 Result<void> RsaDevice::start_stream() {
-  if(spectrum_enabled || !spectrum_set) {
-    if(auto const checked = check("SPECTRUM_SetEnable", api.SPECTRUM_SetEnable(false)); !checked.has_value()) {
-      return std::unexpected{checked.error()};
-    }
-    spectrum_enabled = false;
-    spectrum_set = true;
+  if(auto const checked = check("SPECTRUM_SetEnable", engine.set_spectrum(api, false)); !checked.has_value()) {
+    return std::unexpected{checked.error()};
   }
-  if(!running) {
-    if(auto const checked = check("DEVICE_Run", api.DEVICE_Run()); !checked.has_value()) {
-      return std::unexpected{checked.error()};
-    }
-    running = true;
+  if(auto const started = engine.run(api); !started.has_value()) {
+    return started;
   }
-  if(!streaming) {
+  if(!engine.streaming) {
     if(auto const checked = check("IQSTREAM_SetOutputConfiguration", api.IQSTREAM_SetOutputConfiguration(v::IQSOD_CLIENT, v::IQSODT_SINGLE));
        !checked.has_value()) {
       return std::unexpected{checked.error()};
@@ -459,21 +427,9 @@ Result<void> RsaDevice::start_stream() {
     if(auto const checked = check("IQSTREAM_Start", api.IQSTREAM_Start()); !checked.has_value()) {
       return std::unexpected{checked.error()};
     }
-    streaming = true;
+    engine.streaming = true;
     stream_restarted = true;
   }
-  return {};
-}
-
-/** The device keeps running. */
-Result<void> RsaDevice::stop_stream() {
-  if(!streaming) {
-    return {};
-  }
-  if(auto const checked = check("IQSTREAM_Stop", api.IQSTREAM_Stop()); !checked.has_value()) {
-    return std::unexpected{checked.error()};
-  }
-  streaming = false;
   return {};
 }
 
@@ -483,7 +439,7 @@ Result<void> RsaDevice::finish_stream(StopReason stop) {
     return std::unexpected{Error{.code = Code::cancelled, .message = "closed during the IQ stream", .id = {}}};
   }
   if(stop == StopReason::idle) {
-    return stop_stream();
+    return engine.stop_stream(api);
   }
   return {};
 }

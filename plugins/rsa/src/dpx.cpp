@@ -255,13 +255,9 @@ std::string RsaDevice::check_dpx_entry(Id const &id, Value const &value, std::si
  */
 int RsaDevice::configure_dpx(DpxSettings settings, char const *&function) {
   settings.span_hz = std::clamp(settings.span_hz, limits.minSpan, dpx_max_span_hz);
-  if(spectrum_enabled || !spectrum_set) {
-    function = "SPECTRUM_SetEnable";
-    if(int const status = api.SPECTRUM_SetEnable(false); status != v::noError) {
-      return status;
-    }
-    spectrum_enabled = false;
-    spectrum_set = true;
+  function = "SPECTRUM_SetEnable";
+  if(int const status = engine.set_spectrum(api, false); status != v::noError) {
+    return status;
   }
   function = "DPX_GetRBWRange";
   double min_rbw = 0;
@@ -311,7 +307,7 @@ int RsaDevice::configure_dpx(DpxSettings settings, char const *&function) {
 }
 
 Result<void> RsaDevice::start_dpx() {
-  if(dpx_enabled && running) {
+  if(engine.dpx && engine.running) {
     return {};
   }
   if(auto const stopped = stop_run(); !stopped.has_value()) { // enabled, but the run failed
@@ -324,14 +320,10 @@ Result<void> RsaDevice::start_dpx() {
   if(auto const checked = check("DPX_SetEnable", api.DPX_SetEnable(true)); !checked.has_value()) {
     return std::unexpected{checked.error()};
   }
-  dpx_enabled = true;
+  engine.dpx = true;
   dpx_image_time.reset();
   dpx_frame_time = {};
-  if(auto const checked = check("DEVICE_Run", api.DEVICE_Run()); !checked.has_value()) {
-    return std::unexpected{checked.error()};
-  }
-  running = true;
-  return {};
+  return engine.run(api);
 }
 
 /** The bitmap and the spectrogram at most every 100 ms: the bitmap holds its history, so a skipped one loses nothing. */

@@ -65,16 +65,8 @@ RsaDevice::RsaDevice(Api api, std::string serial, Host &host, Clock const &clock
 
 RsaDevice::~RsaDevice() {
   set_phase(Phase::disconnecting);
-  auto const close_sequence = [api = api, running = running, streaming = streaming, dpx_enabled = dpx_enabled] {
-    if(streaming) {
-      api.IQSTREAM_Stop();
-    }
-    if(dpx_enabled) {
-      api.DPX_SetEnable(false);
-    }
-    if(running) {
-      api.DEVICE_Stop();
-    }
+  auto const close_sequence = [api = api, engine = engine] {
+    engine.abandon(api);
     api.DEVICE_Disconnect();
     release_claim();
   };

@@ -18,6 +18,7 @@
 #include <variant>
 #include <vector>
 
+#include "engine.hpp"
 #include "rfbench/device/clock.hpp"
 #include "rfbench/device/device.hpp"
 #include "rfbench/plugins/rsa/rsa_device.hpp"
@@ -549,7 +550,6 @@ private:
   device::Result<void> end_acquire(device::StopReason stop);
   device::Result<void> start_measurement();
   device::Result<void> start_stream();
-  device::Result<void> stop_stream();
   device::Result<void> finish_stream(device::StopReason stop);
   device::Result<void> acquire_stream(device::Sink &sink);
   device::Result<device::Values> preset();
@@ -592,18 +592,14 @@ private:
   DpxSettings dpx;           // the settings of the DPX mode
   double dpx_min_rbw_hz = 0; // the RBW range of the DPX span, from the last configuration
   double dpx_max_rbw_hz = 0;
-  bool dpx_enabled = false;                   // DPX_SetEnable(true) is in effect
   std::optional<SteadyTime> dpx_image_time;   // when the last 2-D frames went out
   std::array<WallTime, 3> dpx_frame_time{};   // the end of the last frame of the trace, persistence and spectrogram streams
-  bool streaming = false;                     // IQSTREAM_Start is in effect
   std::optional<StreamOrigin> stream_origin;  // the timestamp of the settings sequence's first block
   bool stream_restarted = false;              // the next block follows a start of the stream
   bool zero_span = false;                     // the span is 0: the acquisitions are IQ blocks
   double sweep_time_s = default_sweep_time_s; // the window of a zero-span sweep; the library has no sweep time
   bool armed = false;
-  bool spectrum_enabled = false;
-  bool spectrum_set = false; // SPECTRUM_SetEnable was called since open: the library's state is known, not assumed
-  bool running = false;
+  Engine engine;
   bool busy_set = false; // the busy state currently reported to the Progress
   bool low_supply_logged = false;
   std::uint64_t settings_sequence = 1;

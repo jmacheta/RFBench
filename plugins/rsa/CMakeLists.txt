@@ -4,6 +4,7 @@ add_library(
   rfbench_rsa STATIC
   src/acquire.cpp
   src/dpx.cpp
+  src/engine.cpp
   src/library.cpp
   src/nmea.cpp
   src/read.cpp

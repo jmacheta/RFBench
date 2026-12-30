@@ -77,13 +77,9 @@ int switch_generator_on(Api const &api, double level_dbm, char const *&function)
  * and the record holds the sweep time at its rate, up to the longest record.
  */
 int RsaDevice::configure_iq(WriteState const &state, char const *&function) {
-  if(spectrum_enabled || !spectrum_set) {
-    function = "SPECTRUM_SetEnable";
-    if(int const status = api.SPECTRUM_SetEnable(false); status != v::noError) {
-      return status;
-    }
-    spectrum_enabled = false;
-    spectrum_set = true;
+  function = "SPECTRUM_SetEnable";
+  if(int const status = engine.set_spectrum(api, false); status != v::noError) {
+    return status;
   }
   function = "IQBLK_SetIQBandwidth";
   double const bandwidth = std::clamp(state.settings.rbw, read_back.iq_min_bandwidth_hz, read_back.iq_max_bandwidth_hz);
