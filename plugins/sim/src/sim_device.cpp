@@ -5,6 +5,7 @@
 #include <charconv>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -104,10 +105,11 @@ constexpr std::array options_known{
 Error invalid(std::string const &message) { return Error{.code = Code::invalid_argument, .message = "sim: " + message, .id = ""}; }
 
 Result<SimOptions> options_of(Address const &address) {
+  std::span<Option const> const known{options_known}; // MSVC's array iterators are no pointers
   SimOptions out;
   for(auto const &[key, text] : address.options) { // an unknown option is a typo, not something to open a device with
-    auto const *const option = std::ranges::find(options_known, key, &Option::key);
-    if(option == options_known.end() || !option->devices.contains(address.locator)) {
+    auto const option = std::ranges::find(known, key, &Option::key);
+    if(option == known.end() || !option->devices.contains(address.locator)) {
       return std::unexpected(invalid(address.locator + " has no option " + key));
     }
     if(!option->take(text, out)) {
