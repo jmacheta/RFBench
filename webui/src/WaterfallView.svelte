@@ -47,7 +47,7 @@
   const display = $derived(waterfallSettings(settings));
   const schema = $derived(session.schema as SchemaJson);
 
-  let frame = $state<DecodedFrame | null>(null);
+  let frame = $state.raw<DecodedFrame | null>(null);
   let menu = $state<PlotMenu | null>(null);
   let barMenu = $state<ReturnType<typeof Menu> | undefined>(undefined);
   let stack = $state<HTMLDivElement | null>(null);

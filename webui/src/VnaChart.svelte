@@ -45,7 +45,7 @@
   const channel = $derived(tileChannels(view, settings, channels)[0] ?? "");
   const schema = $derived(session.schema as SchemaJson);
 
-  let frame = $state<DecodedFrame | null>(null);
+  let frame = $state.raw<DecodedFrame | null>(null);
   let menu = $state<PlotMenu | null>(null);
   let canvas = $state<HTMLCanvasElement | null>(null);
   let box = $state<HTMLDivElement | null>(null);

@@ -55,7 +55,7 @@
   const unwrap = $derived(settings.unwrap === true);
   const schema = $derived(session.schema as SchemaJson);
 
-  let frame = $state<DecodedFrame | null>(null);
+  let frame = $state.raw<DecodedFrame | null>(null);
   let menu = $state<PlotMenu | null>(null);
   let container = $state<HTMLDivElement | null>(null);
   let plot: uPlot | null = null;

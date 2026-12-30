@@ -27,7 +27,7 @@
   let fieldError = $state("");
   let fileInput = $state<HTMLInputElement | undefined>(undefined);
 
-  let frame = $state<DecodedFrame | null>(null);
+  let frame = $state.raw<DecodedFrame | null>(null);
   let header = $state<MeasureHeader | null>(null);
   // The edge unit until a frame arrives.
   const pointUnit = $derived(frame?.header.x.unit ?? edgeUnit);

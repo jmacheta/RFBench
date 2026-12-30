@@ -139,7 +139,7 @@
 
   const level = $derived(levelBadge(session.level, tile.stream));
   let uncalibrated = $state(false);
-  let frame = $state<DecodedFrame | null>(null);
+  let frame = $state.raw<DecodedFrame | null>(null);
   $effect(() => {
     const id = tile.stream;
     uncalibrated = false;

@@ -51,7 +51,7 @@
   const lastWriteSequence = $derived(session.lastWriteSequence);
   let showProvenance = $state(false);
 
-  let frame = $state<DecodedFrame | null>(null);
+  let frame = $state.raw<DecodedFrame | null>(null);
   // A stream's run, on its result stream alone.
   const run = $derived(isRunStream(schema, stream.id) ? (session.runs.status ?? (session.runs.plan === null ? null : plannedRun(session.runs.plan, session.runs.fields?.steps))) : null);
   // Before the first sweep of a run the last frame is the run's before.
