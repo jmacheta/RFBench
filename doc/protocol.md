@@ -63,7 +63,7 @@ after closing and reopening.
 | --- | --- | --- |
 | `hello` | `{"protocol": 2}` | `{"server", "protocol", "run"}`; `run` changes on every server start |
 | `devices.discover` | `{"local": bool}` optional | `{"devices": [{"address", "label", "serial", "in_use", "open", "role"?}]}`; `local`: without other servers' devices |
-| `devices.list` | | `{"devices": [{"device", "address", "label", "serial"}]}`: the open ones |
+| `devices.list` | | `{"devices": [{"device", "address", "label", "serial", "role"?}]}`: the open ones |
 | `device.open` | `{"address"}` | `{"device"}` |
 | `device.close` | `{"device", "force"?}` | `{"closed": true}`, or `{"closed": false, "users": n}` when others use it |
 | `device.watch` | `{"device", "streams"?: {stream: "latest" \| "all" \| "none"}}` | `{}`, then `device.schema`, `device.values` and frames |

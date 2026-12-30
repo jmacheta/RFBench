@@ -8,6 +8,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "calibration_internal.hpp"
 #include "server_internal.hpp"
 
 namespace rfbench::server {
@@ -138,7 +139,11 @@ void DeviceManager::Impl::do_list(MethodCall const &call) {
       if(!entry->ready()) {
         continue;
       }
-      listed.push_back(nlohmann::json{{"device", device_id}, {"address", entry->address}, {"label", entry->label}, {"serial", entry->serial}});
+      nlohmann::json item{{"device", device_id}, {"address", entry->address}, {"label", entry->label}, {"serial", entry->serial}};
+      if(Ecal::of(entry->cache.schema).has_value()) {
+        item["role"] = "calibration_module";
+      }
+      listed.push_back(std::move(item));
     }
   }
   // Sorted like the discovery list, so the order does not follow the ids' text order.
