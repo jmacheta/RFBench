@@ -136,6 +136,7 @@ private:
   device::Progress *current = nullptr;
   transport::Scpi scpi;
   bool unsettled = false; // the reply of an aborted sweep may still come
+  int identities_due = 0; // `*IDN?` sent and not yet answered
 
   SiglentIdentity identity;
   std::string identity_reply;

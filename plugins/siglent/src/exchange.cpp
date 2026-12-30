@@ -70,19 +70,27 @@ Result<std::optional<std::string>> SiglentDevice::settle(std::chrono::millisecon
   if(auto const sent = scpi.write("*IDN?"); !sent.has_value()) {
     return std::unexpected(to_device_error(sent.error()));
   }
+  ++identities_due;
   std::optional<std::string> late;
+  bool answered = false;
   for(;;) {
     auto const left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
-    auto reply = scpi.read_reply(std::max(left, std::chrono::milliseconds{0}));
-    if(!reply.has_value()) {
+    // after one identity the others follow at once, or their question was lost
+    auto reply = scpi.read_reply(answered ? options.refusal_wait : std::max(left, std::chrono::milliseconds{0}));
+    if(!reply.has_value() && !(answered && reply.error().status == transport::Status::timeout)) {
       unsettled = true;
       return std::unexpected(to_device_error(reply.error()));
     }
-    if(*reply == identity_reply) {
+    if(!reply.has_value() || (*reply == identity_reply && --identities_due == 0)) {
+      identities_due = 0;
       unsettled = false;
       return late;
     }
-    late = *std::move(reply);
+    if(*reply == identity_reply) {
+      answered = true;
+    } else {
+      late = *std::move(reply);
+    }
   }
 }
 

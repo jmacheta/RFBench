@@ -145,6 +145,9 @@ Result<void> SiglentDevice::lengthy(std::string_view command, Progress &progress
 }
 
 Result<void> SiglentDevice::switch_mode(std::string_view target, Progress &progress) {
+  if(target == mode) {
+    return {};
+  }
   release();
   armed = false;
   return lengthy(target == network_mode ? "INST VNA" : "INST SA", progress, "mode").and_then([this] { return read_mode(); }).and_then([this] {

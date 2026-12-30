@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <format>
+#include <utility>
 
 namespace rfbench::plugins::siglent {
 
@@ -82,7 +83,7 @@ Values SiglentDevice::values() const {
     all.emplace_back("s_parameters.select", selected);
   }
   for(auto const &setting : tables.at(mode)) {
-    if(available(setting)) {
+    if(available(setting) && held.contains(setting.id)) { // a refresh may have failed
       all.emplace_back(setting.id, setting.type == Type::text ? Value{calibration_name(held_text(setting.id))} : held.at(setting.id));
     }
   }
@@ -123,6 +124,12 @@ Result<void> SiglentDevice::read_mode() {
   }
   std::string_view const found = name == "sa" ? analyzer_mode : network_mode;
   if(found != mode) {
+    // asked first: a lost reply leaves the mode as it was, and the next look asks again
+    auto const running = ask("INIT:CONT?");
+    if(!running.has_value()) {
+      return std::unexpected(running.error());
+    }
+    found_continuous = is_on(*running);
     mode = found;
     held.clear();
     put_back.clear();
@@ -130,23 +137,20 @@ Result<void> SiglentDevice::read_mode() {
     if(!tables.contains(mode)) {
       tables.emplace(mode, settings_of(mode, identity.max_frequency_hz));
     }
-    auto const running = ask("INIT:CONT?");
-    if(!running.has_value()) {
-      return std::unexpected(running.error());
-    }
-    found_continuous = is_on(*running);
   }
   return {};
 }
 
 /** Everything the current mode has, from the instrument. A setting stands after the one it depends on. */
 Result<void> SiglentDevice::refresh() {
+  auto previous = std::exchange(held, {}); // half a refresh is not kept
   for(bool const conditional : {false, true}) {
     for(auto &setting : tables.at(mode)) {
       if(setting.when.has_value() != conditional || setting.answers == false || !in_force(setting)) {
         continue;
       }
       if(auto const done = read_setting(setting); !done.has_value()) {
+        held = std::move(previous);
         return done;
       }
     }
