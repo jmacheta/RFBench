@@ -4,6 +4,7 @@ add_library(
   rfbench_device STATIC
   src/clock.cpp
   src/codec_frame.cpp
+  src/time_text.cpp
   src/codec_schema.cpp
   src/codec_value.cpp
   src/device.cpp

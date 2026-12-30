@@ -77,18 +77,6 @@ public:
    */
   [[nodiscard]] static Result<Spawned> start_with_channel(std::filesystem::path const &program, std::vector<std::string> arguments);
 
-  /**
-   * Starts a program with its standard input and output on /dev/null (NUL).
-   *
-   * @param program the executable
-   * @param arguments the arguments after the program's name
-   * @param environment variables NAME=value set for it on top of the engine's own
-   *
-   * @return the running program, or why it cannot be started
-   */
-  [[nodiscard]] static Result<ChildProcess> start(std::filesystem::path const &program, std::vector<std::string> const &arguments,
-                                                  std::vector<std::string> const &environment);
-
   ChildProcess(ChildProcess &&other) noexcept;
   ChildProcess &operator=(ChildProcess &&other) noexcept;
   ChildProcess(ChildProcess const &) = delete;

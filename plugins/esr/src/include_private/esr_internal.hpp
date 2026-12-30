@@ -183,9 +183,9 @@ private:
   bool ranges_in_use = false;      // else the scan follows the settings of the receiver itself
   std::vector<Peak> peaks;
   std::vector<Peak> finals;
-  device::Values told;     // what the host knows
-  std::string told_schema; // as JSON
-  bool look_due = false;   // something changed outside a write; the next acquire tells
+  device::Values told; // what the host knows
+  device::Schema told_schema;
+  bool look_due = false; // something changed outside a write; the next acquire tells
 
   bool continuous = false;
   bool armed = false;

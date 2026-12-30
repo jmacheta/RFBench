@@ -52,9 +52,10 @@ std::vector<Fixture> fixtures() {
     return rfbench::plugins::esr::open_esr(std::make_unique<rfbench::esr_fake::Stream>(harness->instrument), host, progress, fast());
   };
   receiver.sent = [harness] { return harness->instrument == nullptr ? std::vector<std::string>{} : commands_of(*harness->instrument); };
-  receiver.read_only = {{"*CLS", "it clears the status registers and changes no setting"}};
+  receiver.read_only = {"*CLS"};
   receiver.x_units = {{"scan", "Hz"}, {"level", "s"}};
-  receiver.shapes_data_deviations = {{"ref_level", false, "the bottom of the grid moves no level"}};
+  // the bottom of the grid moves no level
+  receiver.shapes_data_deviations = {{"ref_level", false}};
   receiver.running = rfbench::conformance::Running{.values = {{"continuous", Value{true}}}, .action = std::nullopt};
   receiver.safe_writes = {
       {"receiver.frequency", Value{30.0e6}, Value{1.0e12}, "FREQ:CENT"},
@@ -73,7 +74,7 @@ std::vector<Fixture> fixtures() {
     return rfbench::plugins::esr::open_esr(std::make_unique<rfbench::esr_fake::Stream>(harness->instrument), host, progress, fast());
   };
   analyzer.x_units = {{"spectrum", "Hz"}};
-  analyzer.shapes_data_deviations = {{"ref_level", true, "the reference level sets the attenuation"}};
+  analyzer.shapes_data_deviations = {{"ref_level", true}};
   analyzer.safe_writes = {
       {"sweep.center", Value{1.0e9}, Value{1.0e12}, "FREQ:CENT"},
       {"sweep.points", Value{std::int64_t{1001}}, Value{std::int64_t{1}}, "SWE:POIN"},

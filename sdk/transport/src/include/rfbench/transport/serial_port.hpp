@@ -8,18 +8,17 @@
 
 namespace rfbench::transport {
 
-// A serial port in raw mode, 8 data bits, no parity, one stop bit, opened exclusively so that no other program can open it meanwhile.
+// A serial port in raw mode, 8 data bits, no parity, one stop bit, 115200 baud (a USB CDC device ignores it), opened exclusively so that no other program can open it meanwhile.
 class SerialPort final : public Stream {
 public:
   /**
    * Opens a port.
    *
    * @param path the device file, e.g. /dev/ttyACM1
-   * @param baud the baud rate: 9600 to 921600 in the usual steps
    *
    * @return the port, or why it cannot be used (Status::in_use when another program has it)
    */
-  [[nodiscard]] static Result<SerialPort> open(std::string const &path, unsigned baud);
+  [[nodiscard]] static Result<SerialPort> open(std::string const &path);
 
   SerialPort(SerialPort &&other) noexcept;
   SerialPort &operator=(SerialPort &&other) noexcept;

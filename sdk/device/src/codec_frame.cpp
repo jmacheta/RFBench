@@ -1,10 +1,7 @@
 // A uint32 length, the compact JSON header, then the channels' float32 data.
 #include <algorithm>
-#include <array>
 #include <bit>
-#include <charconv>
 #include <cstdint>
-#include <cstdio>
 #include <limits>
 #include <span>
 #include <string>
@@ -25,132 +22,6 @@ constexpr std::uint32_t byte_bits = 8;
 static_assert(std::endian::native == std::endian::little && sizeof(float) == 4);
 // A length is padded up to a multiple of 4.
 constexpr std::uint32_t max_pad_bytes = 3;
-
-// Hinnant's civil-date algorithm: day zero (0000-03-01) is 719468 days before the Unix epoch.
-constexpr std::int64_t era_years = 400;
-constexpr std::int64_t era_days = 146097;
-constexpr std::int64_t era_last_day = era_days - 1;
-constexpr std::int64_t century_days = 36524;
-constexpr std::int64_t four_year_days = 1460;
-constexpr std::int64_t year_days = 365;
-constexpr std::int64_t epoch_shift = 719468;
-constexpr std::int64_t months_per_year = 12;
-// Months count from March, in fives of 30/31 days.
-constexpr std::int64_t march_month_days = 153;
-constexpr std::int64_t months_in_group = 5;
-
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the one caller passes the named locals year, month and day in calendar order
-std::int64_t days_from_civil(std::int64_t year, std::int64_t month, std::int64_t day) {
-  // January and February belong to the year that started the previous March.
-  auto const shifted_year = month >= 3 ? year : year - 1;
-  auto const era = (shifted_year >= 0 ? shifted_year : shifted_year - (era_years - 1)) / era_years;
-  auto const year_of_era = shifted_year - (era * era_years);
-  auto const month_of_march = (month >= 3 ? month : month + months_per_year) - 3;
-  auto const days_before_month = ((march_month_days * month_of_march) + 2) / months_in_group;
-  auto const day_of_year = days_before_month + day - 1;
-  auto const day_of_era = (year_of_era * year_days) + (year_of_era / 4) - (year_of_era / 100) + day_of_year;
-  return (era * era_days) + day_of_era - epoch_shift;
-}
-
-} // namespace
-
-Result<std::chrono::system_clock::time_point> parse_iso_utc(std::string_view text) {
-  auto const fail = [&text](std::string_view why) {
-    return std::unexpected(invalid("a frame time is ISO 8601 UTC with microseconds (" + std::string(why) + "): " + std::string(text)));
-  };
-  if(text.size() < 20 || text.back() != 'Z') {
-    return fail("it must end in Z");
-  }
-  auto const read_int = [&text, &fail](std::size_t pos, std::size_t width) -> Result<std::int64_t> {
-    if(pos + width > text.size()) {
-      return fail("it is too short");
-    }
-    std::int64_t value = 0;
-    auto const [last, error] =
-        std::from_chars(text.data() + static_cast<std::ptrdiff_t>(pos), text.data() + static_cast<std::ptrdiff_t>(pos + width), value);
-    if(error != std::errc{} || last != text.data() + static_cast<std::ptrdiff_t>(pos + width)) {
-      return fail("it holds a number where digits belong");
-    }
-    return value;
-  };
-  // "YYYY-MM-DDTHH:MM:SS.ffffffZ"
-  constexpr std::size_t year_start = 0;
-  constexpr std::size_t year_width = 4;
-  constexpr std::size_t two_digits = 2;
-  constexpr std::size_t month_start = 5;
-  constexpr std::size_t day_start = 8;
-  constexpr std::size_t hour_start = 11;
-  constexpr std::size_t minute_start = 14;
-  constexpr std::size_t second_start = 17;
-  constexpr std::size_t fraction_start = 19; // the '.' of the fraction, or the 'Z' when there is none
-  constexpr std::size_t dash_after_year = 4;
-  constexpr std::size_t dash_after_month = 7;
-  constexpr std::size_t time_separator = 10;
-  constexpr std::size_t colon_after_hour = 13;
-  constexpr std::size_t colon_after_minute = 16;
-  constexpr std::int64_t last_month = 12;
-  constexpr std::int64_t last_day = 31;
-  constexpr std::int64_t last_hour = 23;
-  constexpr std::int64_t last_minute = 59;
-  constexpr std::int64_t last_second = 59;
-  constexpr std::size_t max_fraction_digits = 6;
-  constexpr std::int64_t seconds_per_day = 86400;
-  constexpr std::int64_t seconds_per_hour = 3600;
-  constexpr std::int64_t seconds_per_minute = 60;
-  constexpr std::int64_t nanos_per_second = 1000000000LL;
-  constexpr std::int64_t nanos_per_micro = 1000LL;
-
-  auto const year = read_int(year_start, year_width);
-  auto const month = read_int(month_start, two_digits);
-  auto const day = read_int(day_start, two_digits);
-  auto const hour = read_int(hour_start, two_digits);
-  auto const minute = read_int(minute_start, two_digits);
-  auto const second = read_int(second_start, two_digits);
-  if(!year.has_value() || !month.has_value() || !day.has_value() || !hour.has_value() || !minute.has_value() || !second.has_value()) {
-    return fail("its date or time is not a number");
-  }
-  if(*month < 1 || *month > last_month || *day < 1 || *day > last_day || *hour > last_hour || *minute > last_minute || *second > last_second) {
-    return fail("its date or time is out of range");
-  }
-  if(text[dash_after_year] != '-' || text[dash_after_month] != '-' || text[time_separator] != 'T' || text[colon_after_hour] != ':' ||
-     text[colon_after_minute] != ':') {
-    return fail("it is not YYYY-MM-DDTHH:MM:SS");
-  }
-  std::int64_t micros = 0;
-  std::size_t pos = fraction_start;
-  if(text[pos] == '.') {
-    ++pos;
-    std::int64_t value = 0;
-    std::size_t digits = 0;
-    while(pos < text.size() - 1 && digits < max_fraction_digits && text[pos] >= '0' && text[pos] <= '9') {
-      value = (value * 10) + (text[pos] - '0');
-      ++pos;
-      ++digits;
-    }
-    if(digits == 0) {
-      return fail("the fraction holds no digits");
-    }
-    if(pos != text.size() - 1) {
-      return fail("the fraction is not followed by Z");
-    }
-    static constexpr std::array<std::int64_t, max_fraction_digits> powers_of_ten{1, 10, 100, 1000, 10000, 100000};
-    micros = value * powers_of_ten[max_fraction_digits - digits];
-  } else if(pos != text.size() - 1) {
-    return fail("the seconds are not followed by Z");
-  }
-  auto const seconds =
-      (days_from_civil(*year, *month, *day) * seconds_per_day) + (*hour * seconds_per_hour) + (*minute * seconds_per_minute) + *second;
-  // The system clock holds nanoseconds: a time that cannot convert without overflow is refused.
-  constexpr std::int64_t nanos_max = std::numeric_limits<std::int64_t>::max();
-  constexpr std::int64_t seconds_limit = nanos_max / nanos_per_second;
-  if(seconds > seconds_limit || seconds < -seconds_limit ||
-     (seconds == seconds_limit && micros * nanos_per_micro > nanos_max - (seconds_limit * nanos_per_second))) {
-    return fail("its year is outside the range the system clock can hold");
-  }
-  return std::chrono::system_clock::time_point{std::chrono::seconds(seconds) + std::chrono::microseconds(micros)};
-}
-
-namespace {
 
 nlohmann::json axis_to_json(Axis const &axis) {
   nlohmann::json out;
@@ -185,14 +56,16 @@ Result<Axis> axis_from_json(nlohmann::json const &json) {
     if(!stop.has_value()) {
       return std::unexpected(stop.error());
     }
-    auto const count = field_uint(json, "count");
-    if(!count.has_value()) {
-      return std::unexpected(count.error());
-    }
-    if(*count > std::numeric_limits<std::uint32_t>::max()) {
+    FieldReader fields{json};
+    std::uint64_t count = 0;
+    fields.read("count", count);
+    if(count > std::numeric_limits<std::uint32_t>::max()) {
       return std::unexpected(invalid("an axis count does not fit in 32 bits"));
     }
-    axis.points = Grid{.start = *start, .stop = *stop, .count = static_cast<std::uint32_t>(*count)};
+    axis.points = Grid{.start = *start, .stop = *stop, .count = static_cast<std::uint32_t>(count)};
+    if(auto const checked = fields.finish(true); !checked.has_value()) {
+      return std::unexpected(checked.error());
+    }
   } else if(json.contains("points")) {
     if(!json.at("points").is_array()) {
       return std::unexpected(invalid("an axis's points are a JSON array, found " + std::string(json.at("points").type_name())));
@@ -210,12 +83,9 @@ Result<Axis> axis_from_json(nlohmann::json const &json) {
   } else {
     return std::unexpected(invalid("a frame axis holds start/stop/count or points"));
   }
-  auto unit = field_string(json, "unit");
-  if(!unit.has_value()) {
-    return std::unexpected(unit.error());
-  }
-  axis.unit = std::move(*unit);
-  return axis;
+  FieldReader fields{json};
+  fields.read("unit", axis.unit);
+  return fields.finish(std::move(axis));
 }
 
 std::uint64_t axis_count(Axis const &axis) {
@@ -230,151 +100,67 @@ std::uint64_t axis_count(Axis const &axis) {
       axis.points);
 }
 
-Result<void> channels_from_header(nlohmann::json const &header, Frame &frame) {
-  auto const channels_member = required_field(header, "channels");
-  if(!channels_member.has_value()) {
-    return std::unexpected(channels_member.error());
+Result<Channel> channel_from_json(nlohmann::json const &json) {
+  if(!json.is_object()) {
+    return std::unexpected(invalid("a frame channel is a JSON object with id, unit and complex, found " + std::string(json.type_name())));
   }
-  if(!(*channels_member)->is_array()) {
-    return std::unexpected(invalid("a frame's channels are a JSON array, found " + std::string((*channels_member)->type_name())));
+  FieldReader fields{json};
+  Channel channel{.id = {}, .unit = {}, .data = std::vector<float>{}};
+  bool is_complex = false;
+  fields.read("id", channel.id);
+  fields.read("unit", channel.unit);
+  fields.read("complex", is_complex);
+  if(is_complex) {
+    channel.data = std::vector<std::complex<float>>{};
   }
-  for(auto const &channel : **channels_member) {
-    if(!channel.is_object()) {
-      return std::unexpected(invalid("a frame channel is a JSON object with id, unit and complex, found " + std::string(channel.type_name())));
-    }
-    auto id = field_string(channel, "id");
-    if(!id.has_value()) {
-      return std::unexpected(id.error());
-    }
-    auto unit = field_string(channel, "unit");
-    if(!unit.has_value()) {
-      return std::unexpected(unit.error());
-    }
-    auto const is_complex = field_bool(channel, "complex");
-    if(!is_complex.has_value()) {
-      return std::unexpected(is_complex.error());
-    }
-    Channel &added = frame.channels.emplace_back(Channel{.id = std::move(*id), .unit = std::move(*unit), .data = std::vector<float>{}});
-    if(*is_complex) {
-      added.data = std::vector<std::complex<float>>{};
-    }
-  }
-  return {};
+  return fields.finish(std::move(channel));
 }
 
 Result<void> frame_fields_from_header(nlohmann::json const &header, Frame &frame) {
-  auto stream = field_string(header, "stream");
-  if(!stream.has_value()) {
-    return std::unexpected(stream.error());
+  FieldReader fields{header};
+  fields.read("stream", frame.stream);
+  fields.read("sequence", frame.sequence);
+  fields.read("settings_sequence", frame.settings_sequence);
+  std::string time_start;
+  std::string time;
+  fields.read("time_start", time_start);
+  fields.read("time", time);
+  fields.take(parse_iso_utc(time_start), frame.time_start);
+  fields.take(parse_iso_utc(time), frame.time);
+  if(auto const *const axis = fields.required("x"); axis != nullptr) {
+    fields.take(axis_from_json(*axis), frame.x);
   }
-  auto const sequence = field_uint(header, "sequence");
-  if(!sequence.has_value()) {
-    return std::unexpected(sequence.error());
+  if(auto const *const axis = fields.required("y"); axis != nullptr && !axis->is_null()) {
+    fields.take(axis_from_json(*axis), frame.y);
   }
-  auto const settings_sequence = field_uint(header, "settings_sequence");
-  if(!settings_sequence.has_value()) {
-    return std::unexpected(settings_sequence.error());
+  if(auto const *const channels = fields.required("channels"); channels != nullptr && !channels->is_array()) {
+    return std::unexpected(invalid("a frame's channels are a JSON array, found " + std::string(channels->type_name())));
   }
-  auto const time_start_text = field_string(header, "time_start");
-  if(!time_start_text.has_value()) {
-    return std::unexpected(time_start_text.error());
+  fields.read_all("channels", frame.channels, channel_from_json);
+  if(auto const *const provenance = fields.required("provenance"); provenance != nullptr) {
+    fields.take(values_from_json(*provenance), frame.provenance);
   }
-  auto const time_text = field_string(header, "time");
-  if(!time_text.has_value()) {
-    return std::unexpected(time_text.error());
+  if(auto const *const info = fields.required("info"); info != nullptr) {
+    fields.take(values_from_json(*info), frame.info);
   }
-  auto const time_start = parse_iso_utc(*time_start_text);
-  if(!time_start.has_value()) {
-    return std::unexpected(time_start.error());
+  fields.read("complete", frame.complete);
+  if(fields.optional("swept") != nullptr) {
+    std::uint64_t swept = 0;
+    fields.read("swept", swept);
+    frame.swept = static_cast<std::uint32_t>(std::min(swept, axis_count(frame.x)));
   }
-  auto const time = parse_iso_utc(*time_text);
-  if(!time.has_value()) {
-    return std::unexpected(time.error());
+  fields.read("gap", frame.gap);
+  fields.read("uncalibrated", frame.uncalibrated);
+  fields.read("overload", frame.overload);
+  if(auto const *const sweeps = fields.required("device_sweep_count"); sweeps != nullptr && !sweeps->is_null()) {
+    std::uint64_t count = 0;
+    fields.read("device_sweep_count", count);
+    frame.device_sweep_count = count;
   }
-  auto const x_member = required_field(header, "x");
-  if(!x_member.has_value()) {
-    return std::unexpected(x_member.error());
+  auto const checked = fields.finish(true);
+  if(!checked.has_value()) {
+    return std::unexpected(checked.error());
   }
-  auto x_axis = axis_from_json(**x_member);
-  if(!x_axis.has_value()) {
-    return std::unexpected(x_axis.error());
-  }
-  frame.x = std::move(*x_axis);
-  auto const y_member = required_field(header, "y");
-  if(!y_member.has_value()) {
-    return std::unexpected(y_member.error());
-  }
-  if(!(*y_member)->is_null()) {
-    auto y_axis = axis_from_json(**y_member);
-    if(!y_axis.has_value()) {
-      return std::unexpected(y_axis.error());
-    }
-    frame.y = std::move(*y_axis);
-  }
-  if(auto const channels = channels_from_header(header, frame); !channels.has_value()) {
-    return std::unexpected(channels.error());
-  }
-  auto const provenance_member = required_field(header, "provenance");
-  if(!provenance_member.has_value()) {
-    return std::unexpected(provenance_member.error());
-  }
-  auto provenance = values_from_json(**provenance_member);
-  if(!provenance.has_value()) {
-    return std::unexpected(provenance.error());
-  }
-  frame.provenance = std::move(*provenance);
-  auto const info_member = required_field(header, "info");
-  if(!info_member.has_value()) {
-    return std::unexpected(info_member.error());
-  }
-  auto info = values_from_json(**info_member);
-  if(!info.has_value()) {
-    return std::unexpected(info.error());
-  }
-  frame.info = std::move(*info);
-  auto const complete = field_bool(header, "complete");
-  if(!complete.has_value()) {
-    return std::unexpected(complete.error());
-  }
-  auto const gap = field_bool(header, "gap");
-  if(!gap.has_value()) {
-    return std::unexpected(gap.error());
-  }
-  auto const uncalibrated = field_bool(header, "uncalibrated");
-  if(!uncalibrated.has_value()) {
-    return std::unexpected(uncalibrated.error());
-  }
-  auto const overload = field_bool(header, "overload");
-  if(!overload.has_value()) {
-    return std::unexpected(overload.error());
-  }
-  frame.complete = header.contains("complete") ? *complete : true;
-  if(header.contains("swept")) {
-    auto const swept = field_uint(header, "swept");
-    if(!swept.has_value()) {
-      return std::unexpected(swept.error());
-    }
-    frame.swept = static_cast<std::uint32_t>(std::min<std::uint64_t>(*swept, axis_count(frame.x)));
-  }
-  frame.gap = *gap;
-  frame.uncalibrated = *uncalibrated;
-  frame.overload = *overload;
-  auto const sweep_member = required_field(header, "device_sweep_count");
-  if(!sweep_member.has_value()) {
-    return std::unexpected(sweep_member.error());
-  }
-  if(!(*sweep_member)->is_null()) {
-    auto const count = field_uint(header, "device_sweep_count");
-    if(!count.has_value()) {
-      return std::unexpected(count.error());
-    }
-    frame.device_sweep_count = *count;
-  }
-  frame.stream = std::move(*stream);
-  frame.sequence = *sequence;
-  frame.settings_sequence = *settings_sequence;
-  frame.time_start = *time_start;
-  frame.time = *time;
   return {};
 }
 
@@ -421,103 +207,6 @@ Result<void> channel_data_from_message(std::string_view bytes, Frame &frame, std
 }
 
 } // namespace
-
-std::string_view enum_name(Code code) {
-  switch(code) {
-  case Code::invalid_argument:
-    return "invalid_argument";
-  case Code::unsupported:
-    return "unsupported";
-  case Code::busy:
-    return "busy";
-  case Code::timeout:
-    return "timeout";
-  case Code::cancelled:
-    return "cancelled";
-  case Code::device_error:
-    return "device_error";
-  case Code::disconnected:
-    return "disconnected";
-  case Code::io_error:
-    return "io_error";
-  }
-  return "invalid_argument"; // unreachable: every Code is listed
-}
-
-std::optional<Code> code_from_name(std::string_view name) {
-  for(Code const code : {Code::invalid_argument, Code::unsupported, Code::busy, Code::timeout, Code::cancelled, Code::device_error,
-                         Code::disconnected, Code::io_error}) {
-    if(enum_name(code) == name) {
-      return code;
-    }
-  }
-  return std::nullopt;
-}
-
-std::string_view outcome_name(Outcome outcome) {
-  switch(outcome) {
-  case Outcome::applied:
-    return "applied";
-  case Outcome::coerced:
-    return "coerced";
-  case Outcome::rejected:
-    return "rejected";
-  }
-  return "rejected"; // unreachable: every Outcome is listed
-}
-
-// "2026-12-10T10:42:54.123456Z"
-std::string format_iso_utc(std::chrono::system_clock::time_point const &time) {
-  auto const total_micros = std::chrono::duration_cast<std::chrono::microseconds>(time.time_since_epoch()).count();
-  auto const floor_div = [](std::int64_t value, std::int64_t divisor) {
-    auto const quotient = value / divisor;
-    return value % divisor != 0 && (value < 0) != (divisor < 0) ? quotient - 1 : quotient;
-  };
-  constexpr std::int64_t micros_per_day = 86400000000LL;
-  constexpr std::int64_t micros_per_hour = 3600000000LL;
-  constexpr std::int64_t micros_per_minute = 60000000LL;
-  constexpr std::int64_t micros_per_second = 1000000LL;
-  constexpr std::int64_t seconds_per_minute = 60;
-  auto const days = floor_div(total_micros, micros_per_day);
-  auto const rest = total_micros - (days * micros_per_day); // [0, 86400 s) in microseconds
-  std::int64_t year = 0;
-  std::int64_t month = 0;
-  std::int64_t day = 0;
-  {
-    // The inverse of days_from_civil.
-    auto const shifted = days + epoch_shift;
-    auto const era = floor_div(shifted, era_days);
-    auto const day_of_era = shifted - (era * era_days);
-    auto const year_of_era = ((day_of_era - (day_of_era / four_year_days)) + (day_of_era / century_days) - (day_of_era / era_last_day)) / year_days;
-    year = year_of_era + (era * era_years);
-    auto const day_of_year = day_of_era - ((year_days * year_of_era) + (year_of_era / 4) - (year_of_era / 100));
-    auto const march_month = ((months_in_group * day_of_year) + 2) / march_month_days;
-    day = day_of_year - (((march_month_days * march_month) + 2) / months_in_group) + 1;
-    month = (march_month < 10 ? march_month : march_month - months_per_year) + 3;
-    if(month <= 2) {
-      year += 1;
-    }
-  }
-  // Wide enough for any int64 field, so snprintf cannot truncate.
-  constexpr std::size_t time_text_capacity = 96;
-  std::array<char, time_text_capacity> text{};
-  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,hicpp-vararg): C++26 has no calendar formatter for a time_point; the buffer holds every length
-  (void)std::snprintf(text.data(), text.size(), "%04lld-%02lld-%02lldT%02lld:%02lld:%02lld.%06lldZ", static_cast<long long>(year),
-                      static_cast<long long>(month), static_cast<long long>(day), static_cast<long long>(rest / micros_per_hour),
-                      static_cast<long long>((rest / micros_per_minute) % seconds_per_minute),
-                      static_cast<long long>((rest / micros_per_second) % seconds_per_minute), static_cast<long long>(rest % micros_per_second));
-  return std::string{text.data()};
-}
-
-std::string json_text(nlohmann::json const &message) { return message.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace); }
-
-nlohmann::json to_json(Error const &error) {
-  nlohmann::json out{{"code", std::string(enum_name(error.code))}, {"message", error.message}};
-  if(!error.id.empty()) {
-    out["target"] = error.id;
-  }
-  return out;
-}
 
 std::string encode_frame(Frame const &frame, std::string_view device, nlohmann::json const &extra) {
   nlohmann::json channels = nlohmann::json::array();
@@ -591,19 +280,22 @@ Result<std::pair<std::string, Frame>> decode_frame(std::string_view bytes) {
   }
 
   Frame frame;
-  auto device = field_string(header, "device");
-  if(!device.has_value()) {
-    return std::unexpected(device.error());
+  FieldReader fields{header};
+  std::string device;
+  fields.read("device", device);
+  auto const named = fields.finish(std::move(device));
+  if(!named.has_value()) {
+    return std::unexpected(named.error());
   }
-  if(auto const fields = frame_fields_from_header(header, frame); !fields.has_value()) {
-    return std::unexpected(fields.error());
+  if(auto const read = frame_fields_from_header(header, frame); !read.has_value()) {
+    return std::unexpected(read.error());
   }
   auto const pad = (length_field_bytes - (length % length_field_bytes)) % length_field_bytes;
   auto const data_start = static_cast<std::size_t>(length_field_bytes) + length + pad;
   if(auto const data = channel_data_from_message(bytes, frame, data_start); !data.has_value()) {
     return std::unexpected(data.error());
   }
-  return std::pair<std::string, Frame>{std::move(*device), std::move(frame)};
+  return std::pair<std::string, Frame>{*named, std::move(frame)};
 }
 
 } // namespace rfbench::device

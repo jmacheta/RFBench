@@ -159,6 +159,8 @@ TEST(Helpers, CodeAndOutcomeNamesAreTheProtocolSpelling) {
   EXPECT_EQ(outcome_name(Outcome::applied), "applied");
   EXPECT_EQ(outcome_name(Outcome::coerced), "coerced");
   EXPECT_EQ(outcome_name(Outcome::rejected), "rejected");
+  EXPECT_EQ(outcome_from_name("coerced"), Outcome::coerced);
+  EXPECT_FALSE(outcome_from_name("lost").has_value());
 }
 
 } // namespace

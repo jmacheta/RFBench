@@ -1,5 +1,4 @@
 #include <algorithm>
-#include <array>
 #include <chrono>
 #include <limits>
 #include <string>
@@ -15,7 +14,6 @@ namespace rfbench::transport {
 
 namespace {
 
-constexpr std::array<unsigned, 8> speeds{9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600};
 constexpr std::chrono::milliseconds write_timeout{1000};
 
 using win32::system_error;
@@ -68,10 +66,7 @@ SerialPort::SerialPort(SerialPort &&other) noexcept = default;
 SerialPort &SerialPort::operator=(SerialPort &&other) noexcept = default;
 SerialPort::~SerialPort() = default;
 
-Result<SerialPort> SerialPort::open(std::string const &path, unsigned baud) {
-  if(std::ranges::find(speeds, baud) == speeds.end()) {
-    return std::unexpected{Error{.status = Status::failed, .message = "unsupported baud rate " + std::to_string(baud)}};
-  }
+Result<SerialPort> SerialPort::open(std::string const &path) {
   // COM10 and above open only with the device namespace
   std::string const device = path.starts_with("\\\\") ? path : "\\\\.\\" + path;
   HANDLE const port =
@@ -87,7 +82,7 @@ Result<SerialPort> SerialPort::open(std::string const &path, unsigned baud) {
   }
   impl->original = settings;
   impl->has_original = true;
-  settings.BaudRate = baud;
+  settings.BaudRate = CBR_115200;
   settings.ByteSize = 8;
   settings.Parity = NOPARITY;
   settings.StopBits = ONESTOPBIT;

@@ -3,7 +3,6 @@
 #include "rfbench/test_support/fuzz_stream.hpp"
 #include "rfbench/transport/scpi.hpp"
 
-#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -17,7 +16,6 @@ extern "C" int LLVMFuzzerTestOneInput(std::uint8_t const *data, std::size_t size
     return 0;
   }
   rfbench::transport::ScpiDialect dialect;
-  dialect.terminator = std::array<std::string, 3>{"\n", "\r", "\r\n"}[data[0] % 3];
   dialect.errors = (data[0] & 0x04U) != 0 ? rfbench::transport::ScpiErrors::event_status : rfbench::transport::ScpiErrors::queue;
   dialect.timeout = std::chrono::milliseconds(20);
   auto const timeouts = static_cast<int>(data[1] % 3);
@@ -27,7 +25,6 @@ extern "C" int LLVMFuzzerTestOneInput(std::uint8_t const *data, std::size_t size
   std::ignore = scpi.query("*IDN?");
   std::ignore = scpi.command("INIT");
   std::ignore = scpi.check_errors();
-  std::ignore = scpi.poll("*OPC?", "1", std::chrono::milliseconds(20), std::chrono::milliseconds(0));
   std::ignore = scpi.read_reply(std::chrono::milliseconds(20));
   return 0;
 }

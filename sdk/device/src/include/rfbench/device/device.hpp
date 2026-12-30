@@ -86,6 +86,8 @@ using Scalar = std::variant<std::monostate, bool, std::int64_t, double, std::str
 struct Table {
   std::vector<std::string> columns;      // column ids, e.g. {"frequency", "level"}
   std::vector<std::vector<Scalar>> rows; // each row has one cell per column
+
+  bool operator==(Table const &) const = default;
 };
 
 // What a parameter holds. std::monostate means "no value" (a read-only value the device does not report now). Numbers are
@@ -105,6 +107,8 @@ struct Range {
   double min = 0;
   double max = 0;
   double step = 0;
+
+  bool operator==(Range const &) const = default;
 };
 
 // One option of a choice parameter; tag_value is the option's meaning under the parameter's tag, "" when none.
@@ -112,12 +116,16 @@ struct Choice {
   std::string id;
   std::string label;
   std::string tag_value;
+
+  bool operator==(Choice const &) const = default;
 };
 
 // When a parameter is in force: only while the parameter `id` holds one of `values`, a choice id or "true" or "false".
 struct AppliesWhen {
   Id id;
   std::vector<std::string> values;
+
+  bool operator==(AppliesWhen const &) const = default;
 };
 
 // One setting or value of the device, as the panel shows it.
@@ -144,6 +152,8 @@ struct Parameter {
   std::optional<AppliesWhen> applies_when = {};         // unset: always in force; else the UI shows it only while this holds
   bool advanced = false;                                // an expert setting: the UI shows it under "More"
   std::optional<Value> default_value = {};              // what a preset sets; unset: a preset leaves it
+
+  bool operator==(Parameter const &) const = default;
 };
 
 // An operation the device runs; argument and result ids are local to the action.
@@ -158,6 +168,8 @@ struct Action {
   bool cancellable = false;
   std::string tag;
   std::string group;
+
+  bool operator==(Action const &) const = default;
 };
 
 // trace: one frame per sweep; iq: consecutive blocks of samples; reading: one value per channel and frame, x its time.
@@ -173,6 +185,8 @@ struct Stream {
   Id source;               // a trace stream the server computes from the `iq` stream of this id; "" for the device's own
   std::string y_unit = {}; // the unit of the y axis of two-dimensional frames, "s" when the rows are time; "" for one-dimensional frames
   std::vector<std::string> channel_labels = {}; // what a client calls each channel, in channel order; empty: by its id
+
+  bool operator==(Stream const &) const = default;
 };
 
 // A box of the panel; parent "" = top level; display order = schema order.
@@ -180,6 +194,8 @@ struct Group {
   Id id;
   std::string label;
   std::string parent;
+
+  bool operator==(Group const &) const = default;
 };
 
 // The device in its current state: a parameter the current mode does not have is absent, ranges and choices are the current
@@ -190,6 +206,8 @@ struct Schema {
   std::vector<Parameter> parameters;
   std::vector<Action> actions;
   std::vector<Stream> streams;
+
+  bool operator==(Schema const &) const = default;
 };
 
 // A uniform axis: count values from start to stop.

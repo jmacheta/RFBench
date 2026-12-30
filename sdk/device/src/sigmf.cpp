@@ -10,6 +10,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "json_internal.hpp"
 #include "rfbench/device/json.hpp"
 
 namespace rfbench::device {
@@ -23,9 +24,7 @@ constexpr double min_rate = 1;
 // Sample indices stay exact as doubles.
 constexpr std::uint64_t max_index = std::uint64_t{1} << 53U;
 
-std::unexpected<Error> refused(std::string why) {
-  return std::unexpected(Error{.code = Code::invalid_argument, .message = std::move(why), .id = ""});
-}
+std::unexpected<Error> refused(std::string why) { return std::unexpected(invalid(std::move(why))); }
 
 // Null when absent.
 nlohmann::json const *member(nlohmann::json const &object, char const *key) {
