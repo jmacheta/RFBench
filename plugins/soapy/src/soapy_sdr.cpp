@@ -496,12 +496,12 @@ public:
       return SOAPY_SDR_STREAM_ERROR;
     }
   }
-  long long stream_time_ns([[maybe_unused]] void *stream) override {
+  std::optional<long long> stream_time_ns([[maybe_unused]] void *stream) override {
     // The clock that stamps the blocks. readStreamStatus carries a time only with an event.
     try {
-      return device->hasHardwareTime() ? device->getHardwareTime() : 0;
+      return device->hasHardwareTime() ? std::optional<long long>{device->getHardwareTime()} : std::nullopt;
     } catch(std::exception const &) {
-      return 0; // a device without a clock reads as no time
+      return std::nullopt; // a device without a clock reads as no time
     }
   }
   void close_stream(void *stream) override {

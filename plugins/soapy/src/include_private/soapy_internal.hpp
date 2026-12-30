@@ -9,6 +9,7 @@
 #include <complex>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <limits>
 #include <map>
 #include <memory>
@@ -166,8 +167,6 @@ struct Bounds {
 [[nodiscard]] double lo_distance(double rate, double guard);
 
 struct Derivation {
-  bool ok = false;
-  std::string rejection; // why the window entries are rejected
   double center = 0;
   double span = 0;
   double rbw = 0;  // what was asked, at most what the smallest FFT holds
@@ -205,20 +204,12 @@ struct SweepStep {
   double lo = 0;
 };
 
-enum class WindowEdge { start, stop, center, span };
-
 struct Sensor {
   std::string id; // a mapped one or "status.<the device's name sanitized>"
   std::string name;
   bool is_channel = false; // read from the current RX channel's list rather than the global one
   SoapySensorInfo info;
   device::Value value; // monostate until one arrives
-};
-
-struct WindowEntry {
-  std::size_t index = 0;
-  double wanted = 0;
-  WindowEdge kind = WindowEdge::start;
 };
 
 constexpr std::string_view second_receiver_prefix = "rx[2].";
@@ -254,13 +245,7 @@ struct Control {
 };
 
 struct WriteState {
-  std::vector<WindowEntry> window_entries;
-  std::vector<std::size_t> rbw_entries;
-  std::vector<std::pair<std::size_t, std::int64_t>> points_entries;
-  // Index and request.
-  std::vector<std::pair<std::size_t, double>> rate_entries;
-  std::vector<std::pair<std::size_t, double>> bandwidth_entries;
-  std::vector<std::pair<std::size_t, bool>> auto_entries;
+  std::vector<std::size_t> derived_entries; // results that are read back after the derivation
   std::vector<std::pair<std::size_t, std::int64_t>> oversampling_entries;
   std::vector<std::pair<std::size_t, bool>> gfir_entries;
   double center = 0; // the window the entries have moved it to
@@ -269,6 +254,7 @@ struct WriteState {
   bool window_coerced = false;  // an inversion or a clamp: every window entry reads back coerced
   bool window_rejected = false; // a negative span: every window entry is rejected and nothing is sent
   bool window_touched = false;
+  bool rate_touched = false; // the rate, the bandwidth or their autos
   bool rbw_touched = false;
   bool receiver_changed = false; // the stream was rebuilt on another channel set
   bool trace_changed = false;
@@ -282,7 +268,7 @@ struct WriteState {
 // Every method runs on the runner's one thread; only the generator has a thread of its own.
 class SoapyDevice final : public device::Device {
 public:
-  SoapyDevice(std::unique_ptr<Soapy> sdr, std::string const &format, std::string driver_name, device::Clock const *clock);
+  SoapyDevice(std::unique_ptr<Soapy> sdr, std::string const &format, std::string driver_name, device::Host &host, device::Clock const &clock);
   ~SoapyDevice() override;
   SoapyDevice(SoapyDevice const &) = delete;
   SoapyDevice &operator=(SoapyDevice const &) = delete;
@@ -301,24 +287,25 @@ public:
   device::Result<device::Values> run(device::Id const &action, device::Values const &arguments, device::Progress &progress) override;
   device::Result<void> acquire(device::Sink &sink) override;
 
-  device::Host *host = nullptr;
-
 private:
-  device::Result<void> start_stream();
+  [[nodiscard]] device::Result<void> start_stream();
   void restart_run();
-  device::Result<void> acquire_run(device::Sink &sink);
+  [[nodiscard]] device::Result<void> acquire_run(device::Sink &sink);
   // generator.output false switches off where it stands, true is applied last.
   [[nodiscard]] device::WriteResult write_generator(std::size_t index, device::Id const &id, device::Value const &value, WriteState &state);
   void switch_output_on(WriteState &state, std::vector<device::WriteResult> &results);
   [[nodiscard]] device::Result<void> switch_generator_on();
 
-  [[nodiscard]] Derivation derive_window(double center, double span, double rbw) const;
-  [[nodiscard]] Derivation derive_with(double center, double span, double rbw, double guard_rbw) const RFBENCH_PRE(span >= 0 && rbw > 0);
-  [[nodiscard]] bool derive_rate(Derivation &derived, double guard, double rbw_rate) const;
+  [[nodiscard]] std::expected<Derivation, std::string> derive_window(double center, double span, double rbw) const;
+  [[nodiscard]] std::expected<Derivation, std::string> derive_with(double center, double span, double rbw, double guard_rbw) const
+      RFBENCH_PRE(span >= 0 && rbw > 0);
+  [[nodiscard]] std::expected<void, std::string> derive_rate(Derivation &derived, double guard, double rbw_rate) const;
   void derive_bandwidth(Derivation &derived) const;
-  [[nodiscard]] bool derive_lo(Derivation &derived, double guard) const;
+  [[nodiscard]] std::expected<void, std::string> derive_lo(Derivation &derived, double guard) const;
   static void derive_fft_size(Derivation &derived, double enbw, double rbw) RFBENCH_PRE(derived.rate > 0 && enbw > 0 && rbw > 0);
-  [[nodiscard]] bool apply_derivation(Derivation const &derived, std::string &error_message);
+  [[nodiscard]] device::Result<void> apply_derivation(Derivation const &derived);
+  // The receiver's part of it, while the output is paused.
+  [[nodiscard]] device::Result<void> write_derivation(Derivation const &derived);
   [[nodiscard]] CropIndices crop_indices(double lo, double edge_start, double edge_stop) const
       RFBENCH_PRE(sample_rate > 0 && fft_size > 0 && edge_start <= edge_stop)
           RFBENCH_POST(out : out.first <= out.last && std::cmp_less(out.last, fft_size));
@@ -384,7 +371,7 @@ private:
   [[nodiscard]] device::WriteResult write_ppm(device::Value const &value, WriteState &state);
   [[nodiscard]] device::WriteResult write_element_gain(Control const &control, device::Value const &value);
   [[nodiscard]] device::WriteResult write_antenna(Control const &control, device::Value const &value);
-  device::Result<device::WriteResult> write_receiver(device::Value const &value, WriteState &state);
+  [[nodiscard]] device::Result<device::WriteResult> write_receiver(device::Value const &value, WriteState &state);
   [[nodiscard]] device::WriteResult write_trace_window(std::size_t index, device::Value const &value, WriteState &state);
   [[nodiscard]] device::WriteResult write_points(std::size_t index, device::Value const &value, WriteState &state);
   [[nodiscard]] device::WriteResult write_detector(device::Value const &value);
@@ -404,10 +391,6 @@ private:
   [[nodiscard]] device::WriteResult write_freq_correction(device::Value const &value, WriteState &state);
   [[nodiscard]] device::WriteResult write_clock_source(device::Value const &value);
   [[nodiscard]] device::WriteResult write_clock_reference_rate(device::Value const &value);
-  void fill_rate_results(WriteState const &state, std::vector<device::WriteResult> &results, bool derived_ok, std::string const &derive_error) const;
-  void fill_bandwidth_results(WriteState const &state, std::vector<device::WriteResult> &results, bool derived_ok,
-                              std::string const &derive_error) const;
-  void fill_auto_results(WriteState const &state, std::vector<device::WriteResult> &results) const;
   void apply_receive_chain(WriteState &state, std::vector<device::WriteResult> &results);
   void apply_gfir(bool requested, device::WriteResult &result);
   // The passband follows the bandwidth the receiver holds; nothing while rf.gfir is off.
@@ -416,11 +399,10 @@ private:
   void remember_receive_setting(device::Id const &id, device::Value const &value);
   [[nodiscard]] std::string replay_receive_settings();
   [[nodiscard]] device::Result<std::optional<std::string>> write_attribute(std::string const &attribute, std::string const &text);
-  bool run_derivation(WriteState &state, std::string &derive_error);
-  void fill_window_results(WriteState const &state, std::vector<device::WriteResult> &results, bool derived_ok,
-                           std::string const &derive_error) const;
-  void fill_rbw_results(WriteState const &state, std::vector<device::WriteResult> &results, bool derived_ok, std::string const &derive_error);
-  void fill_points_results(WriteState const &state, std::vector<device::WriteResult> &results);
+  // Success too where nothing is to derive.
+  [[nodiscard]] device::Result<void> run_derivation(WriteState &state);
+  void fill_derived(WriteState const &state, device::Values const &changes, device::Result<void> const &derivation,
+                    std::vector<device::WriteResult> &results) const;
   [[nodiscard]] device::Values reported_values() const;
   void report_changes(device::WriteReport &report, device::Values const &before, bool stream_changed);
   // One slot per stream channel.
@@ -442,8 +424,8 @@ private:
   [[nodiscard]] std::size_t zero_span_blocks() const;
   void accumulate_zero_span(device::Sink &sink, bool gap) RFBENCH_PRE(sample_rate > 0 && fft_size > 0);
   [[nodiscard]] device::Result<void> acquire_stepped(device::Sink &sink);
-  // Drops the stale samples. `dropped`: a stop ended the read.
-  [[nodiscard]] device::Result<std::size_t> read_step_block(device::Sink &sink, bool &dropped);
+  // Drops the stale samples. False: a stop ended the read.
+  [[nodiscard]] device::Result<bool> read_step_block(device::Sink &sink);
   // close ends it with the cancellation, idle stops the hardware stream, pause keeps it running.
   [[nodiscard]] device::Result<void> finish_run(device::StopReason stop);
   [[nodiscard]] SweepPlan sweep_plan() const RFBENCH_POST(plan : plan.n_steps > 0 && plan.start <= plan.stop);
@@ -465,12 +447,12 @@ private:
     }
   }
   [[nodiscard]] device::Result<void> derive_again();
-  // `dropped`: a stop ended the step.
-  [[nodiscard]] device::Result<void> sweep_step(std::size_t step, SweepPlan const &plan, device::Sink &sink, std::vector<PointAccumulator> &traces,
-                                                bool &dropped);
+  // False: a stop ended the step.
+  [[nodiscard]] device::Result<bool> sweep_step(std::size_t step, SweepPlan const &plan, device::Sink &sink, std::vector<PointAccumulator> &traces);
   [[nodiscard]] device::Frame make_stepped_trace_frame(std::span<PointAccumulator const> traces, std::optional<double> until);
 
   std::unique_ptr<Soapy> sdr;
+  device::Host &host;
   std::unique_ptr<Generator> generator; // after sdr, so it goes first; null without a TX channel
   bool reported_output = false;         // what the clients were last told, so a fault is reported once
   // A receiver that stands still (an AD9361 outside `fdd`) repeats one value.
@@ -550,7 +532,7 @@ private:
   std::vector<Sensor> sensors;
   // The minimum marks "never polled", so the first acquire's poll is due.
   std::chrono::steady_clock::time_point last_sensor_poll = std::chrono::steady_clock::time_point::min();
-  device::Clock const *clock = nullptr;
+  device::Clock const &clock;
 
   // The LO, the rate and the FFT size derive from them.
   double center_hz = default_frequency_hz;

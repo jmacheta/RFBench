@@ -63,9 +63,9 @@ public:
   // `receivers` and transmitters count from 0. Nothing when the device lacks a channel.
   [[nodiscard]] std::unique_ptr<IioStream> stream(bool output, std::vector<std::size_t> const &numbers) const;
 
-  bool device_attr_write(std::string const &device_name, std::string const &attr, std::string const &value) const;
-  bool channel_attr_write(std::string const &device_name, std::string const &channel, std::string const &attr, std::string const &value,
-                          bool output = false) const;
+  [[nodiscard]] bool device_attr_write(std::string const &device_name, std::string const &attr, std::string const &value) const;
+  [[nodiscard]] bool channel_attr_write(std::string const &device_name, std::string const &channel, std::string const &attr, std::string const &value,
+                                        bool output = false) const;
 
 private:
   IioAccess() = default;

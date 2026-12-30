@@ -87,8 +87,8 @@ public:
   virtual StreamRead read_stream(void *stream, void *const *buffs, std::size_t num_elems, long timeout_us) = 0;
   // One write of the single TX channel's samples: the samples taken, or a SOAPY_SDR_* error code (< 0).
   virtual long write_stream(void *stream, void const *const *buffs, std::size_t num_elems, long timeout_us) = 0;
-  // The stream's time now, in ns; 0 when the driver reports none.
-  virtual long long stream_time_ns(void *stream) = 0;
+  // The stream's time now, in ns.
+  virtual std::optional<long long> stream_time_ns(void *stream) = 0;
   virtual void close_stream(void *stream) = 0;
 
   // Frontend corrections: the DC offset mode, the manual DC offset and the IQ balance, each behind the device's has_*

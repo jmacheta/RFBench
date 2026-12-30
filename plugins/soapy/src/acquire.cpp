@@ -203,15 +203,14 @@ void SoapyDevice::accumulate_zero_span(Sink &sink, bool gap) {
 }
 
 // Drops the blocks that still carry the previous LO. `dropped`: a stop ended the read.
-Result<std::size_t> SoapyDevice::read_step_block(Sink &sink, bool &dropped) {
+Result<bool> SoapyDevice::read_step_block(Sink &sink) {
   std::size_t filled = 0;
   long long expected_ns = 0; // of the next read
-  auto progressed = std::chrono::steady_clock::now();
+  auto progressed = clock.now();
   while(filled < block_size()) {
     StopReason const read_stop = sink.stop_requested();
     if(read_stop != StopReason::none) {
-      dropped = true;
-      return 0;
+      return false;
     }
     std::array const buffs = read_buffers(filled);
     StreamRead const read = sdr->read_stream(stream, buffs.data(), block_size() - filled, read_timeout_us);
@@ -219,7 +218,7 @@ Result<std::size_t> SoapyDevice::read_step_block(Sink &sink, bool &dropped) {
       filled = 0; // samples were lost: the block starts again
     }
     if(read.result == 0 || read.result == soapysdr_timeout || read.result == soapysdr_overflow) {
-      if(std::chrono::steady_clock::now() - progressed >= stall_limit) {
+      if(clock.now() - progressed >= stall_limit) {
         stream_died = true;
         return std::unexpected{stalled_receiver()};
       }
@@ -230,7 +229,7 @@ Result<std::size_t> SoapyDevice::read_step_block(Sink &sink, bool &dropped) {
       return std::unexpected{
           Error{.code = error_code_of(read.result), .message = "soapy: readStream failed with code " + std::to_string(read.result), .id = ""}};
     }
-    progressed = std::chrono::steady_clock::now();
+    progressed = clock.now();
     stream_died = false;
     dead_runs = 0;
     bool const stale = read.has_time() && read.time_ns < stale_before_ns;
@@ -260,7 +259,7 @@ Result<std::size_t> SoapyDevice::read_step_block(Sink &sink, bool &dropped) {
   if(mimo) {
     block_clipped = block_clipped || block_clips({read_buffer2.data(), filled});
   }
-  return filled;
+  return true;
 }
 
 // idle stops the hardware stream, pause keeps it running.
@@ -320,11 +319,10 @@ std::size_t SoapyDevice::wanted_buffer() const {
   return std::bit_ceil(std::max(shortest, static_cast<std::size_t>(sample_rate / buffers_per_second)));
 }
 
-Result<void> SoapyDevice::sweep_step(std::size_t step, SweepPlan const &plan, Sink &sink, std::vector<PointAccumulator> &traces, bool &dropped) {
+Result<bool> SoapyDevice::sweep_step(std::size_t step, SweepPlan const &plan, Sink &sink, std::vector<PointAccumulator> &traces) {
   StopReason const step_stop = sink.stop_requested();
   if(step_stop != StopReason::none) {
-    dropped = true;
-    return {};
+    return false;
   }
   auto const [sub_start, sub_stop, lo_hz] = step_of(plan, step);
   for(std::size_t const channel_index : stream_channels()) {
@@ -344,14 +342,9 @@ Result<void> SoapyDevice::sweep_step(std::size_t step, SweepPlan const &plan, Si
   std::vector<float> levels;
   for(bool again = false;; again = true) {
     mark_stale(); // the previous LO and the retune; on the second capture, the blocks queued while the signal was lost
-    bool dropped_read = false;
-    auto const block = read_step_block(sink, dropped_read);
-    if(dropped_read) {
-      dropped = true;
-      return {};
-    }
-    if(!block.has_value()) {
-      return std::unexpected(block.error());
+    auto const block = read_step_block(sink);
+    if(!block.has_value() || !*block) {
+      return block;
     }
     levels.clear();
     for(auto const &[one, samples] : std::views::zip(spectra, received())) {
@@ -374,7 +367,7 @@ Result<void> SoapyDevice::sweep_step(std::size_t step, SweepPlan const &plan, Si
     trace.add({.power = one, .first = lo_hz - (sample_rate / 2), .spacing = bin_hz}, sub_start, sub_stop);
   }
   sink.report(static_cast<double>(step + 1) / static_cast<double>(plan.n_steps), "sweep");
-  return {};
+  return true;
 }
 
 // The iq stream delivers nothing while the LO jumps. A write or a stop drops the partial sweep.
@@ -397,16 +390,17 @@ Result<void> SoapyDevice::acquire_stepped(Sink &sink) {
     bool dropped = false;
     step_clipped = false;
     sweep_started = std::chrono::system_clock::now();
-    auto shown = clock != nullptr ? clock->now() : std::chrono::steady_clock::now();
+    auto shown = clock.now();
     for(std::size_t const step : iota(std::size_t{0}, plan.n_steps)) {
-      auto const stepped = sweep_step(step, plan, sink, traces, dropped);
-      if(!stepped.has_value()) {
-        return std::unexpected(stepped.error());
+      auto const taken = sweep_step(step, plan, sink, traces);
+      if(!taken.has_value()) {
+        return std::unexpected(taken.error());
       }
-      if(dropped) {
+      if(!*taken) {
+        dropped = true;
         break;
       }
-      auto const now = clock != nullptr ? clock->now() : std::chrono::steady_clock::now();
+      auto const now = clock.now();
       if(step + 1 < plan.n_steps && now - shown >= running_interval) {
         shown = now;
         sink.frame(make_stepped_trace_frame(traces, step_of(plan, step).stop));
@@ -430,7 +424,7 @@ Frame SoapyDevice::make_stepped_trace_frame(std::span<PointAccumulator const> tr
 void SoapyDevice::count_by_host_clock(double block_s) {
   constexpr double loss_s = 0.25;    // above what the driver's and the link's buffers hold back (4 buffers of 1/60 s)
   constexpr double account_s = 60.0; // a fresh origin after this: the two clocks drift apart
-  auto const now = clock != nullptr ? clock->now() : std::chrono::steady_clock::now();
+  auto const now = clock.now();
   double const elapsed = host_origin.has_value() ? std::chrono::duration<double>(now - *host_origin).count() : account_s;
   if(elapsed >= account_s) {
     host_origin = now;
@@ -466,8 +460,8 @@ void SoapyDevice::watch_for_constant(Sink &sink, std::size_t count) {
     return;
   }
   receiver_fault = fault;
-  if(!fault.empty() && host != nullptr) {
-    host->log(Level::warning, "soapy: " + fault);
+  if(!fault.empty()) {
+    host.log(Level::warning, "soapy: " + fault);
   }
   sink.changed({{Id{"status.receiver_fault"}, Value{fault}}}, settings_sequence);
 }
@@ -613,7 +607,7 @@ Result<void> SoapyDevice::acquire_run(Sink &sink) {
   if(stepped) {
     return acquire_stepped(sink);
   }
-  auto progressed = std::chrono::steady_clock::now();
+  auto progressed = clock.now();
   for(;;) {
     StopReason const stop = sink.stop_requested();
     if(stop != StopReason::none) {
@@ -633,7 +627,7 @@ Result<void> SoapyDevice::acquire_run(Sink &sink) {
       iq_time_s += sample_rate > 0 ? static_cast<double>(block_size()) / sample_rate : 0;
     }
     if(read.result == 0 || read.result == soapysdr_timeout || read.result == soapysdr_overflow) {
-      if(std::chrono::steady_clock::now() - progressed >= stall_limit) {
+      if(clock.now() - progressed >= stall_limit) {
         stream_died = true;
         return std::unexpected{stalled_receiver()};
       }
@@ -647,7 +641,7 @@ Result<void> SoapyDevice::acquire_run(Sink &sink) {
     if(accept_samples(read)) {
       deliver_block(sink);
     }
-    progressed = std::chrono::steady_clock::now(); // after the delivery: a slow sink is no stall of the stream
+    progressed = clock.now(); // after the delivery: a slow sink is no stall of the stream
     stream_died = false;
     dead_runs = 0;
   }

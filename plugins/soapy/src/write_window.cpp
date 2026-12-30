@@ -14,6 +14,8 @@ using namespace rfbench::device;
 
 namespace {
 
+enum class WindowEdge { start, stop, center, span };
+
 WindowEdge window_edge_of(Id const &id) {
   if(id == "sweep.start") {
     return WindowEdge::start;
@@ -44,7 +46,7 @@ WriteResult SoapyDevice::write_window_entry(std::size_t index, Id const &id, Val
   }
   // The entry keeps the request, so the comparison below reports the coercion.
   double const edge = kind != WindowEdge::span && freq_bounds.has_value() ? std::clamp(number, freq_bounds->min, freq_bounds->max) : number;
-  state.window_entries.push_back(WindowEntry{.index = index, .wanted = number, .kind = kind});
+  state.derived_entries.push_back(index);
   state.window_touched = true;
   if(kind == WindowEdge::start) {
     double const stop_now =
@@ -87,7 +89,7 @@ WriteResult SoapyDevice::write_rbw(std::size_t index, Value const &value, WriteS
     result.message = "not a positive number";
     return result;
   }
-  state.rbw_entries.push_back(index);
+  state.derived_entries.push_back(index);
   state.rbw_touched = true;
   state.rbw_target = number;
   return result;
@@ -99,7 +101,7 @@ WriteResult SoapyDevice::write_points(std::size_t index, Value const &value, Wri
   result.id = "sweep.points";
   auto const wanted = std::get<std::int64_t>(value);
   points = std::clamp<std::int64_t>(wanted, min_sweep_points, max_trace_points);
-  state.points_entries.emplace_back(index, wanted);
+  state.derived_entries.push_back(index);
   return result;
 }
 
@@ -109,7 +111,8 @@ WriteResult SoapyDevice::write_sample_rate(std::size_t index, Value const &value
   double const number = as_number(value).value_or(0);
   sample_rate_auto = false;
   fixed_sample_rate = nearest_permitted(sample_rate_range, number);
-  state.rate_entries.emplace_back(index, number);
+  state.rate_touched = true;
+  state.derived_entries.push_back(index);
   return result;
 }
 
@@ -119,7 +122,8 @@ WriteResult SoapyDevice::write_bandwidth(std::size_t index, Value const &value, 
   double const number = as_number(value).value_or(0);
   bandwidth_auto = false;
   fixed_bandwidth = nearest_permitted(bandwidth_range, number);
-  state.bandwidth_entries.emplace_back(index, number);
+  state.rate_touched = true;
+  state.derived_entries.push_back(index);
   return result;
 }
 
@@ -139,141 +143,67 @@ WriteResult SoapyDevice::write_auto(std::size_t index, Id const &flag_id, Value 
       fixed_bandwidth = bandwidth;
     }
   }
-  state.auto_entries.emplace_back(index, enabled);
+  state.rate_touched = true;
+  state.derived_entries.push_back(index);
   result.outcome = Outcome::applied;
   result.value = value_of(flag_id);
   return result;
 }
 
-// True when the device took the derivation's settings.
-bool SoapyDevice::run_derivation(WriteState &state, std::string &derive_error) {
-  bool const derives = state.rbw_touched || !state.rate_entries.empty() || !state.bandwidth_entries.empty() || !state.auto_entries.empty() ||
-                       (!state.window_rejected && state.window_touched);
-  if(!derives) {
-    return false;
+Result<void> SoapyDevice::run_derivation(WriteState &state) {
+  if(!state.rbw_touched && !state.rate_touched && (state.window_rejected || !state.window_touched)) {
+    return {};
   }
-  Derivation const derived =
+  auto const derived =
       state.window_rejected ? derive_window(center_hz, span_hz, state.rbw_target) : derive_window(state.center, state.span, state.rbw_target);
-  if(!derived.ok) {
-    derive_error = derived.rejection;
-    return false;
+  if(!derived.has_value()) {
+    return std::unexpected{Error{.code = Code::device_error, .message = derived.error(), .id = ""}};
   }
-  if(!apply_derivation(derived, derive_error)) {
+  if(auto const applied = apply_derivation(*derived); !applied.has_value()) {
     // The settings are read again, so a read shows what the device holds.
     std::size_t const channel_index = stream_channels().front();
     frequency = sdr->get_frequency(soapysdr_rx, channel_index);
     sample_rate = sdr->get_sample_rate(soapysdr_rx, channel_index);
     bandwidth = sdr->get_bandwidth(soapysdr_rx, channel_index);
-    return false;
+    return applied;
   }
-  if(derived.span_coerced) {
+  if(derived->span_coerced) {
     state.window_coerced = true; // the fixed rate shrank the span: every window entry reads back coerced
   }
-  center_hz = derived.center;
-  span_hz = derived.span;
-  rbw_target_hz = derived.rbw;
-  stepped = derived.stepped;
-  if(derived.fft_size != fft_size) {
-    fft_size = derived.fft_size;
+  center_hz = derived->center;
+  span_hz = derived->span;
+  rbw_target_hz = derived->rbw;
+  stepped = derived->stepped;
+  if(derived->fft_size != fft_size) {
+    fft_size = derived->fft_size;
     prepare_trace();
   }
   state.settings_moved = true; // the LO moved with the window: the buffered samples are stale
-  return true;
+  return {};
 }
 
-void SoapyDevice::fill_window_results(WriteState const &state, std::vector<WriteResult> &results, bool derived_ok,
-                                      std::string const &derive_error) const {
-  double const final_start = center_hz - (span_hz / 2);
-  double const final_stop = center_hz + (span_hz / 2);
-  for(WindowEntry const &entry : state.window_entries) {
-    WriteResult &result = results[entry.index];
-    if(state.window_rejected) {
+// Reads back what each entry asked for. The points and the autos hold whether or not the derivation did.
+void SoapyDevice::fill_derived(WriteState const &state, Values const &changes, Result<void> const &derivation,
+                               std::vector<WriteResult> &results) const {
+  for(std::size_t const index : state.derived_entries) {
+    WriteResult &result = results[index];
+    bool const window_entry = result.id.starts_with("sweep.") && result.id != "sweep.points";
+    bool const derived = result.id != "sweep.points" && !result.id.ends_with(".auto");
+    if(window_entry && state.window_rejected) {
       result.outcome = Outcome::rejected;
       result.message = "the window must end above its start";
       continue;
     }
-    if(!derived_ok) {
+    if(derived && !derivation.has_value()) {
       result.outcome = Outcome::rejected;
-      result.message = derive_error;
+      result.message = derivation.error().message;
       continue;
     }
-    double held = 0;
-    switch(entry.kind) {
-    case WindowEdge::start:
-      held = final_start;
-      break;
-    case WindowEdge::stop:
-      held = final_stop;
-      break;
-    case WindowEdge::center:
-      held = center_hz;
-      break;
-    case WindowEdge::span:
-      held = span_hz;
-      break;
-    }
-    result.outcome = state.window_coerced || !values_equal(entry.wanted, held) ? Outcome::coerced : Outcome::applied;
-    result.value = Value{held};
-  }
-}
-
-void SoapyDevice::fill_rbw_results(WriteState const &state, std::vector<WriteResult> &results, bool derived_ok, std::string const &derive_error) {
-  double const resolved_rbw = sample_rate > 0 && fft_size > 0 ? enbw_of(effective_window()) * sample_rate / static_cast<double>(fft_size) : 0.0;
-  for(std::size_t const index : state.rbw_entries) {
-    WriteResult &result = results[index];
-    if(!derived_ok) {
-      result.outcome = Outcome::rejected;
-      result.message = derive_error;
-      continue;
-    }
-    result.outcome = values_equal(resolved_rbw, state.rbw_target) ? Outcome::applied : Outcome::coerced;
-    result.value = Value{resolved_rbw};
-  }
-}
-
-void SoapyDevice::fill_points_results(WriteState const &state, std::vector<WriteResult> &results) {
-  for(auto const &[index, wanted] : state.points_entries) {
-    WriteResult &result = results[index];
-    std::int64_t const applied = std::min(points, static_cast<std::int64_t>(frame_bin_count()));
-    result.outcome = applied == wanted ? Outcome::applied : Outcome::coerced;
-    result.value = Value{applied};
-  }
-}
-
-void SoapyDevice::fill_rate_results(WriteState const &state, std::vector<WriteResult> &results, bool derived_ok,
-                                    std::string const &derive_error) const {
-  for(auto const &[index, wanted] : state.rate_entries) {
-    WriteResult &result = results[index];
-    if(!derived_ok) {
-      result.outcome = Outcome::rejected;
-      result.message = derive_error;
-      continue;
-    }
-    result.outcome = values_equal(sample_rate, wanted) ? Outcome::applied : Outcome::coerced;
-    result.value = Value{sample_rate};
-  }
-}
-
-void SoapyDevice::fill_bandwidth_results(WriteState const &state, std::vector<WriteResult> &results, bool derived_ok,
-                                         std::string const &derive_error) const {
-  for(auto const &[index, wanted] : state.bandwidth_entries) {
-    WriteResult &result = results[index];
-    if(!derived_ok) {
-      result.outcome = Outcome::rejected;
-      result.message = derive_error;
-      continue;
-    }
-    result.outcome = values_equal(bandwidth, wanted) ? Outcome::applied : Outcome::coerced;
-    result.value = Value{bandwidth};
-  }
-}
-
-void SoapyDevice::fill_auto_results(WriteState const &state, std::vector<WriteResult> &results) const {
-  for(auto const &[index, wanted] : state.auto_entries) {
-    WriteResult &result = results[index];
-    bool const now = result.id == "rf.sample_rate.auto" ? sample_rate_auto : bandwidth_auto;
-    result.outcome = now == wanted ? Outcome::applied : Outcome::coerced;
-    result.value = Value{now};
+    Value const &wanted = changes[index].second;
+    result.value = value_of(result.id);
+    auto const number = as_number(wanted);
+    bool const same = number.has_value() ? values_equal(*number, as_number(result.value).value_or(0)) : result.value == wanted;
+    result.outcome = same && !(window_entry && state.window_coerced) ? Outcome::applied : Outcome::coerced;
   }
 }
 

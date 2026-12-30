@@ -21,9 +21,9 @@ constexpr float cs16_full_scale = 2048.0F;
 // Written here because SoapyLMS7 needs the rate configured before activateStream and the open writes nothing. The LO is not
 // written: the window was placed around the one the device holds.
 Result<void> SoapyDevice::apply_stream_settings() {
-  Derivation const derived = derive_window(center_hz, span_hz, rbw_target_hz);
-  if(!derived.ok) {
-    return std::unexpected{Error{.code = Code::device_error, .message = "soapy: " + derived.rejection, .id = ""}};
+  auto const derived = derive_window(center_hz, span_hz, rbw_target_hz);
+  if(!derived.has_value()) {
+    return std::unexpected{Error{.code = Code::device_error, .message = "soapy: " + derived.error(), .id = ""}};
   }
   std::vector<std::size_t> const channels = stream_channels();
   bool const transmitting = generator != nullptr && generator->is_on();
@@ -32,17 +32,17 @@ Result<void> SoapyDevice::apply_stream_settings() {
   }
   for(std::size_t const channel_index : channels) {
     forget_stream_buffer();
-    if(auto const set = sdr->set_sample_rate(soapysdr_rx, channel_index, derived.rate); !set.has_value()) {
+    if(auto const set = sdr->set_sample_rate(soapysdr_rx, channel_index, derived->rate); !set.has_value()) {
       return std::unexpected(set.error());
     }
     if(!bandwidth_range.empty()) {
-      if(auto const set = set_receive_bandwidth(channel_index, derived.bandwidth); !set.has_value()) {
+      if(auto const set = set_receive_bandwidth(channel_index, derived->bandwidth); !set.has_value()) {
         return std::unexpected(set.error());
       }
     }
   }
   if(profile.cached && !held_settings_sent) {
-    if(auto const sent = send_held_settings(derived.lo); !sent.has_value()) {
+    if(auto const sent = send_held_settings(derived->lo); !sent.has_value()) {
       return sent;
     }
   }
@@ -140,9 +140,9 @@ void SoapyDevice::mark_stale() {
   block_fill = 0;
   stale_samples = 0;
   stale_before_ns = 0;
-  if(long long const now_ns = sdr->stream_time_ns(stream); now_ns > 0) {
+  if(auto const now_ns = sdr->stream_time_ns(stream); now_ns.has_value()) {
     double const in_flight_s = sample_rate > 0 ? static_cast<double>(profile.in_flight) / sample_rate : 0;
-    stale_before_ns = now_ns + settle_ns + std::llround(in_flight_s * 1e9);
+    stale_before_ns = *now_ns + settle_ns + std::llround(in_flight_s * 1e9);
     return;
   }
   drain_queue();

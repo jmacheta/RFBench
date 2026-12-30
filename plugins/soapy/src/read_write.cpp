@@ -65,8 +65,8 @@ Result<WriteReport> SoapyDevice::write(Values const &changes, Progress &progress
     }
   }
 
-  std::string derive_error;
-  bool const derived_ok = run_derivation(state, derive_error);
+  auto const derivation = run_derivation(state);
+  bool const derived_ok = derivation.has_value();
   if(state.tracking_entry.has_value()) {
     auto const [index, was] = *state.tracking_entry;
     if(derived_ok) {
@@ -74,14 +74,14 @@ Result<WriteReport> SoapyDevice::write(Values const &changes, Progress &progress
     } else {
       (void)generator->set_tracking(was); // NOLINT(bugprone-unused-return-value): the output is off since the entry
       results[index].outcome = Outcome::rejected;
-      results[index].message = derive_error;
+      results[index].message = derivation.error().message;
     }
   }
   if(state.fft_window_entry.has_value() && !derived_ok) {
     auto const [index, was] = *state.fft_window_entry;
     window = was;
     results[index].outcome = Outcome::rejected;
-    results[index].message = derive_error;
+    results[index].message = derivation.error().message;
   }
   if(!derived_ok) {
     // A refused write leaves the autos and the fixed values as they were.
@@ -92,12 +92,7 @@ Result<WriteReport> SoapyDevice::write(Values const &changes, Progress &progress
   }
   apply_receive_chain(state, results); // the ratio and the LPF follow the rate
   switch_output_on(state, results);    // on the rate the write ends on, which it may lower: the results are read after it
-  fill_window_results(state, results, derived_ok, derive_error);
-  fill_rbw_results(state, results, derived_ok, derive_error);
-  fill_points_results(state, results);
-  fill_rate_results(state, results, derived_ok, derive_error);
-  fill_bandwidth_results(state, results, derived_ok, derive_error);
-  fill_auto_results(state, results);
+  fill_derived(state, changes, derivation, results);
   // A refused entry carries what the device holds.
   for(WriteResult &result : results) {
     if(result.outcome == Outcome::rejected) {
@@ -255,8 +250,9 @@ void SoapyDevice::switch_output_on(WriteState &state, std::vector<WriteResult> &
   Result<void> done{};
   if(!generator->is_on()) {
     switching_on = true;
-    Derivation const derived = derive_window(center_hz, span_hz, rbw_target_hz);
-    if(rate_limited_by_output() && derived.ok && (derived.rate != sample_rate || derived.stepped != stepped || derived.fft_size != fft_size)) {
+    auto const derived = derive_window(center_hz, span_hz, rbw_target_hz);
+    if(rate_limited_by_output() && derived.has_value() &&
+       (derived->rate != sample_rate || derived->stepped != stepped || derived->fft_size != fft_size)) {
       done = derive_again(); // the window on a rate the transmitter holds
     } else if(stream == nullptr || !stream_active) {
       done = apply_stream_settings();
