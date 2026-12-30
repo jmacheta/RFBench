@@ -71,15 +71,15 @@ std::optional<Carrier> carrier_of(Prepared const &prepared, std::optional<double
 }
 
 /** Of the point nearest the middle when none is in the extent. */
-std::optional<std::pair<double, std::size_t>> mean_power(Prepared const &prepared, Extent extent) RFBENCH_PRE(extent.low <= extent.high) {
-  double const middle = (extent.low + extent.high) / 2;
+std::optional<std::pair<double, std::size_t>> mean_power(Prepared const &prepared, Interval extent) RFBENCH_PRE(extent.from <= extent.to) {
+  double const middle = (extent.from + extent.to) / 2;
   if(middle < prepared.x_min || middle > prepared.x_max) {
     return std::nullopt;
   }
   double sum = 0;
   std::size_t count = 0;
-  auto const from = std::ranges::lower_bound(prepared.x, extent.low);
-  for(auto at_point = static_cast<std::size_t>(from - prepared.x.begin()); at_point < prepared.x.size() && prepared.x[at_point] <= extent.high;
+  auto const from = std::ranges::lower_bound(prepared.x, extent.from);
+  for(auto at_point = static_cast<std::size_t>(from - prepared.x.begin()); at_point < prepared.x.size() && prepared.x[at_point] <= extent.to;
       ++at_point) {
     sum += prepared.power[at_point];
     ++count;
@@ -117,9 +117,9 @@ struct PhaseNoise {
   double floor = 0;      // the floor beside the carrier, linear power
 
   /** Of the better one when asked for. */
-  [[nodiscard]] std::optional<std::pair<double, std::size_t>> sidebands(Extent offsets) const {
-    auto const upper = mean_power(*prepared, {.low = carrier.x + offsets.low, .high = carrier.x + offsets.high});
-    auto const lower = mean_power(*prepared, {.low = carrier.x - offsets.high, .high = carrier.x - offsets.low});
+  [[nodiscard]] std::optional<std::pair<double, std::size_t>> sidebands(Interval offsets) const {
+    auto const upper = mean_power(*prepared, {.from = carrier.x + offsets.from, .to = carrier.x + offsets.to});
+    auto const lower = mean_power(*prepared, {.from = carrier.x - offsets.to, .to = carrier.x - offsets.from});
     if(!upper.has_value() || !lower.has_value()) {
       return upper.has_value() ? upper : lower;
     }
@@ -139,8 +139,8 @@ struct PhaseNoise {
 /** The lower of the mean powers of the span's two outer tenths. */
 double floor_of(Prepared const &prepared) {
   double const width = (prepared.x_max - prepared.x_min) * floor_share;
-  auto const left = mean_power(prepared, {.low = prepared.x_min, .high = prepared.x_min + width});
-  auto const right = mean_power(prepared, {.low = prepared.x_max - width, .high = prepared.x_max});
+  auto const left = mean_power(prepared, {.from = prepared.x_min, .to = prepared.x_min + width});
+  auto const right = mean_power(prepared, {.from = prepared.x_max - width, .to = prepared.x_max});
   return std::min(left.value_or(std::pair{0.0, std::size_t{0}}).first, right.value_or(std::pair{0.0, std::size_t{0}}).first);
 }
 
@@ -255,7 +255,7 @@ double noise_bandwidth_of(MeasurementResult &out, Provenance const &prov) {
 double peak_reference(Integrated const &levels, Interval window) {
   double best = -std::numeric_limits<double>::infinity();
   for(std::size_t point = 0; point < levels.prepared->x.size(); ++point) {
-    if(levels.prepared->x[point] >= window.from && levels.prepared->x[point] <= window.to) {
+    if(window.contains(levels.prepared->x[point])) {
       best = std::max(best, levels.at(point));
     }
   }
@@ -281,10 +281,10 @@ void add_piece(Art &art, Art const &before, LimitSegment piece) {
 }
 
 /** The limit's line over a window, with the worst margin of the points it holds there. */
-LimitSegment piece_of(Limit const &limit, Window const &window, Anchor const &anchor, std::optional<double> margin) {
-  double const near = limit_of(limit, distance_of(limit, window.low, anchor.centre, anchor.width), anchor.reference);
-  double const far = limit_of(limit, distance_of(limit, window.high, anchor.centre, anchor.width), anchor.reference);
-  return {.from = window.low, .to = window.high, .y = near, .y2 = far, .margin = margin};
+LimitSegment piece_of(Limit const &limit, Interval const &window, Anchor const &anchor, std::optional<double> margin) {
+  double const near = limit_of(limit, distance_of(limit, window.from, anchor.centre, anchor.width), anchor.reference);
+  double const far = limit_of(limit, distance_of(limit, window.to, anchor.centre, anchor.width), anchor.reference);
+  return {.from = window.from, .to = window.to, .y = near, .y2 = far, .margin = margin};
 }
 
 /** The worst point of one limit of the mask into `row`, and its line into the art. */
@@ -292,12 +292,12 @@ void judge_segment(MeasurementResult &out, Art const &before, Row &row, Integrat
   Prepared const &prepared = *levels.prepared;
   bool partly = false;
   bool narrow = false;
-  for(Window const &window : windows_of(segment, {.centre = anchor.centre, .width = anchor.width})) {
-    partly = partly || window.low < prepared.x_min || window.high > prepared.x_max;
-    narrow = narrow || window.high - window.low < 2 * levels.half;
+  for(Interval const &window : windows_of(segment, {.centre = anchor.centre, .width = anchor.width})) {
+    partly = partly || window.from < prepared.x_min || window.to > prepared.x_max;
+    narrow = narrow || window.width() < 2 * levels.half;
     // The bandwidth's window stays inside the segment and the span.
-    double const first = std::max(window.low, prepared.x_min) + levels.half;
-    double const last = std::min(window.high, prepared.x_max) - levels.half;
+    double const first = std::max(window.from, prepared.x_min) + levels.half;
+    double const last = std::min(window.to, prepared.x_max) - levels.half;
     std::optional<double> worst;
     for(std::size_t point = 0; point < prepared.x.size(); ++point) {
       double const at_x = prepared.x[point];
@@ -356,8 +356,8 @@ struct Search {
     double lowest = std::numeric_limits<double>::infinity();
     for(std::size_t index = 0; index < ranges.size(); ++index) {
       Limit const &range = ranges[index];
-      for(Window const &window : windows_of(range, {.centre = carrier_x, .width = width})) {
-        if(!anchored(range) || at_x < window.low || at_x > window.high) {
+      for(Interval const &window : windows_of(range, {.centre = carrier_x, .width = width})) {
+        if(!anchored(range) || !window.contains(at_x)) {
           continue;
         }
         double const limit = range.level_at(distance_of(range, at_x, carrier_x, width)) + (range.unit == "dBc" ? reference() : 0);
@@ -373,16 +373,16 @@ struct Search {
   [[nodiscard]] bool excludes(double at_x) const { return exclude > 0 && std::abs(at_x - carrier_x) <= exclude; }
 
   /** What the excluded range around the carrier leaves of a window. */
-  [[nodiscard]] std::vector<Window> searched(Window const &window) const {
-    if(!(exclude > 0) || window.high <= carrier_x - exclude || window.low >= carrier_x + exclude) {
+  [[nodiscard]] std::vector<Interval> searched(Interval const &window) const {
+    if(!(exclude > 0) || window.to <= carrier_x - exclude || window.from >= carrier_x + exclude) {
       return {window};
     }
-    std::vector<Window> out;
-    if(window.low < carrier_x - exclude) {
-      out.push_back({.low = window.low, .high = carrier_x - exclude});
+    std::vector<Interval> out;
+    if(window.from < carrier_x - exclude) {
+      out.push_back({.from = window.from, .to = carrier_x - exclude});
     }
-    if(window.high > carrier_x + exclude) {
-      out.push_back({.low = carrier_x + exclude, .high = window.high});
+    if(window.to > carrier_x + exclude) {
+      out.push_back({.from = carrier_x + exclude, .to = window.to});
     }
     return out;
   }
@@ -397,11 +397,11 @@ struct Search {
     std::size_t partly = 0;
     bool holed = false;
     auto const windows = windows_of(range, {.centre = carrier_x, .width = width});
-    for(Window const &window : windows) {
-      outside += window.high < prepared.x_min || window.low > prepared.x_max ? 1U : 0U;
-      partly += window.low < prepared.x_min || window.high > prepared.x_max ? 1U : 0U;
+    for(Interval const &window : windows) {
+      outside += window.to < prepared.x_min || window.from > prepared.x_max ? 1U : 0U;
+      partly += window.from < prepared.x_min || window.to > prepared.x_max ? 1U : 0U;
       for(auto [index, at_x] : enumerate(prepared.x)) {
-        holed = holed || (std::isnan(prepared.power[static_cast<std::size_t>(index)]) && at_x >= window.low && at_x <= window.high);
+        holed = holed || (std::isnan(prepared.power[static_cast<std::size_t>(index)]) && window.contains(at_x));
       }
     }
     if(outside == windows.size()) {
@@ -476,7 +476,7 @@ void judge_offsets(MeasurementResult &out, PhaseNoise const &noise, MeasurementI
   for(std::size_t place = 0; place < offsets.size(); ++place) {
     double const offset = offsets[place].first;
     Row &row = row_of(out, std::format("offset{}", place + 1));
-    auto const mean = noise.sidebands({.low = offset * (1 - offset_window), .high = offset * (1 + offset_window)});
+    auto const mean = noise.sidebands({.from = offset * (1 - offset_window), .to = offset * (1 + offset_window)});
     if(offset < nearest_rbws * input.prov.rbw.value_or(0)) {
       row.reason = "below 3 RBW";
     } else if(!mean.has_value()) {
@@ -534,15 +534,15 @@ void report_range(MeasurementResult &out, Search const &search, std::size_t inde
   }
   Anchor const anchor{.centre = search.carrier_x, .width = search.width, .reference = search.reference()};
   Prepared const &prepared = search.input.prepared;
-  std::vector<Window> parts;
-  for(Window const &window : windows_of(range, {.centre = search.carrier_x, .width = search.width})) {
+  std::vector<Interval> parts;
+  for(Interval const &window : windows_of(range, {.centre = search.carrier_x, .width = search.width})) {
     parts.append_range(search.searched(window));
   }
-  for(Window const &window : parts) {
+  for(Interval const &window : parts) {
     std::optional<double> worst;
     for(std::size_t point = 0; point < prepared.x.size(); ++point) {
       double const at_x = prepared.x[point];
-      if(at_x < window.low || at_x > window.high || levels[point] == -std::numeric_limits<double>::infinity() || search.excludes(at_x)) {
+      if(!window.contains(at_x) || levels[point] == -std::numeric_limits<double>::infinity() || search.excludes(at_x)) {
         continue;
       }
       double const margin = limit_of(range, distance_of(range, at_x, anchor.centre, anchor.width), anchor.reference) - levels[point];
@@ -621,10 +621,10 @@ void run_phase_noise(MeasurementResult &out, MeasurementSpec const &spec, Measur
   auto const steps = farthest > nearest ? static_cast<int>(std::ceil(std::log10(farthest / nearest) * curve_per_decade)) : 0;
   LimitLine const line = limit_line(offsets);
   for(int step = 0; step < steps; ++step) {
-    Extent const bin{.low = nearest * std::pow(10.0, step / curve_per_decade),
-                     .high = std::min(nearest * std::pow(10.0, (step + 1) / curve_per_decade), farthest)};
+    Interval const bin{.from = nearest * std::pow(10.0, step / curve_per_decade),
+                       .to = std::min(nearest * std::pow(10.0, (step + 1) / curve_per_decade), farthest)};
     if(auto const mean = noise.sidebands(bin); mean.has_value()) {
-      Point const step_point{.x = std::sqrt(bin.low * bin.high), .y = noise.dbc_per_hz(*mean)};
+      Point const step_point{.x = std::sqrt(bin.from * bin.to), .y = noise.dbc_per_hz(*mean)};
       out.curve.push_back(step_point);
       if(auto const limit = limit_at(line, step_point.x); limit.has_value()) {
         verdict.take({.x = step_point.x, .y = *limit - step_point.y}, mean->first <= 2 * noise.floor);
@@ -672,7 +672,7 @@ void run_sem(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInp
   Interval const window{.from = number_of_field(spec, "start"), .to = number_of_field(spec, "stop")};
   bool const to_peak = choice_of_field(spec, "reference") == "peak";
   Integrated const trace{prepared, {.integration = 0, .noise = bandwidth}};
-  double const channel = trace.between({.low = window.from, .high = window.to});
+  double const channel = trace.between(window);
   out.art.bands.push_back(window);
   if(!std::isfinite(channel)) {
     out.warnings.emplace_back("no points in the window");
@@ -687,7 +687,7 @@ void run_sem(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInp
     double const wanted = segment.bandwidth.value_or(0);
     Integrated const levels{prepared, {.integration = wanted > bandwidth ? wanted : 0, .noise = bandwidth}};
     Anchor const anchor{
-        .centre = (window.from + window.to) / 2, .width = window.to - window.from, .reference = to_peak ? peak_reference(levels, window) : channel};
+        .centre = (window.from + window.to) / 2, .width = window.width(), .reference = to_peak ? peak_reference(levels, window) : channel};
     Row &row = row_of(out, std::format("segment{}", ++place));
     warn_narrow(out, segment, input.prov.rbw.value_or(0), std::format("segment {}", place));
     std::size_t const pieces = out.art.limits.size();

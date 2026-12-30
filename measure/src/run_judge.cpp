@@ -45,7 +45,7 @@ public:
     // A window as wide as the limit's own bandwidth stays inside the limit: one value.
     low = limit.limit.start + (per / 2);
     high = limit.limit.stop - (per / 2);
-    whole = {.low = limit.limit.start, .high = limit.limit.stop};
+    whole = {.from = limit.limit.start, .to = limit.limit.stop};
   }
 
   [[nodiscard]] bool wide() const { return mean.has_value(); }
@@ -66,7 +66,7 @@ public:
       return power->between(whole);
     }
     double const centre = std::clamp(trace.x[point], low, high);
-    return power->between({.low = centre - (per / 2), .high = centre + (per / 2)});
+    return power->between({.from = centre - (per / 2), .to = centre + (per / 2)});
   }
 
 private:
@@ -75,7 +75,7 @@ private:
   double rbw;
   double low = 0;
   double high = 0;
-  Extent whole;
+  Interval whole;
   std::optional<Integrated> power;
   std::optional<Integrated> mean;
 };
@@ -287,7 +287,7 @@ std::optional<double> window_power(Trace const &trace, Interval window, double n
     return std::nullopt;
   }
   Prepared const prepared = prepare_trace(trace);
-  double const power = Integrated{prepared, {.integration = 0, .noise = noise_bandwidth}}.between({.low = window.from, .high = window.to});
+  double const power = Integrated{prepared, {.integration = 0, .noise = noise_bandwidth}}.between(window);
   return std::isfinite(power) ? std::optional{power} : std::nullopt;
 }
 

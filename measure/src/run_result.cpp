@@ -253,11 +253,11 @@ bool noise_near_limit(Judged const &judged) {
 }
 
 std::optional<bool> fits_inside(ProfileStep const &step, Interval occupied, RunInputs const &inputs) {
-  if(step.min_width && occupied.to - occupied.from < edge_hz(*step.min_width, inputs)) {
+  if(step.min_width && occupied.width() < edge_hz(*step.min_width, inputs)) {
     return false;
   }
   if(step.inside == "width") {
-    return occupied.to - occupied.from <= inputs.width.value_or(0);
+    return occupied.width() <= inputs.width.value_or(0);
   }
   if(step.inside == "channel") {
     double const half = inputs.width.value_or(0) / 2;

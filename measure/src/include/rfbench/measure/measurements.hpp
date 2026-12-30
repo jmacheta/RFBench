@@ -109,9 +109,13 @@ struct Row {
   double hold = 1;      // the margin that ends a failure
 };
 
+/** A part of the x axis, both ends included. */
 struct Interval {
   double from = 0;
   double to = 0;
+
+  [[nodiscard]] bool contains(double x) const { return x >= from && x <= to; }
+  [[nodiscard]] double width() const { return to - from; }
 };
 
 inline constexpr double line_close_db = 6; // less margin than that is close

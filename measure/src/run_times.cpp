@@ -113,7 +113,7 @@ std::optional<double> step_seconds(RunResult const &run, std::size_t step, Sweep
   }
   for(RunWindow const &window : run.steps[step].windows) {
     auto const parts = static_cast<double>(window.parts);
-    auto const each = one_sweep(times, about, (window.span.to - window.span.from) / parts, window.rbw);
+    auto const each = one_sweep(times, about, window.span.width() / parts, window.rbw);
     if(!each) {
       return std::nullopt;
     }

@@ -44,9 +44,7 @@ Trace result_trace(std::vector<Trace const *> const &traces) {
       continue;
     }
     double const spacing = count > 1 ? (trace->x.back() - trace->x.front()) / static_cast<double>(count - 1) : 0;
-    auto const is_covered = [&](double at_x) {
-      return std::ranges::any_of(covered, [at_x](Interval const &one) { return at_x >= one.from && at_x <= one.to; });
-    };
+    auto const is_covered = [&](double at_x) { return std::ranges::any_of(covered, [at_x](Interval const &one) { return one.contains(at_x); }); };
     std::size_t first = 0;
     for(std::size_t point = 0; point <= count; ++point) {
       if(point == count || is_covered(trace->x[point])) {

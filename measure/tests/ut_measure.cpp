@@ -1846,6 +1846,13 @@ TEST(Measure, AFlatNoiseFloorGivesTheChannelPowerAndItsDensity) {
   EXPECT_EQ(result->measurement->warnings, std::vector<std::string>{"no ENBW ratio, using 1"});
 }
 
+TEST(Measure, AWindowMoreThanHalfAPointPastTheSpanIsPartlyOutside) {
+  Processor processor{measured_settings(spec_of("channel_power", R"({"start":0,"stop":9.7})"))};
+  auto const result = processor.process(measured(std::vector<float>(10, -100.0F), 0, 9), schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  EXPECT_TRUE(std::ranges::contains(result->measurement->warnings, std::string{"the window is partly outside the span"}));
+}
+
 TEST(Measure, AnAclrReadsTheMainChannelAndBothAdjacentSides) {
   // 2 Hz bands on 1 Hz points (half, whole, half): every ratio is 10·log10(2·10⁻⁴ / 2·10⁻²) = −20 dBc.
   std::vector<float> levels(21, -100.0F);

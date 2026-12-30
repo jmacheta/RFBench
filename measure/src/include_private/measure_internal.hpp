@@ -393,11 +393,6 @@ inline double spacing_of(Prepared const &prepared) {
   return prepared.x.size() < 2 ? 0.0 : (prepared.x_max - prepared.x_min) / static_cast<double>(prepared.x.size() - 1);
 }
 
-struct Extent {
-  double low = 0;
-  double high = 0;
-};
-
 // Hz: the one asked for and the one a point's level is in.
 struct Bandwidths {
   double integration = 0; // 0: the points as read
@@ -470,25 +465,25 @@ struct Integrated {
   }
 
   /** The power in the window, linear; a window of no width takes the point it lies on. */
-  [[nodiscard]] double linear(Extent extent) const RFBENCH_PRE(extent.low <= extent.high) {
-    if(extent.low < extent.high) {
-      return std::max(below(extent.high) - below(extent.low), 0.0);
+  [[nodiscard]] double linear(Interval extent) const RFBENCH_PRE(extent.from <= extent.to) {
+    if(extent.from < extent.to) {
+      return std::max(below(extent.to) - below(extent.from), 0.0);
     }
     if(prepared->x.empty()) {
       return 0;
     }
-    std::size_t const point = nearest_point(prepared->x, extent.low);
+    std::size_t const point = nearest_point(prepared->x, extent.from);
     double const width = width_of(prepared->x, point);
-    return std::abs(prepared->x[point] - extent.low) <= width / 2 ? prepared->power[point] * width / noise : 0.0;
+    return std::abs(prepared->x[point] - extent.from) <= width / 2 ? prepared->power[point] * width / noise : 0.0;
   }
 
   /** dB scale of the unit */
-  [[nodiscard]] double between(Extent extent) const RFBENCH_PRE(extent.low <= extent.high) { return 10.0 * std::log10(linear(extent)); }
+  [[nodiscard]] double between(Interval extent) const RFBENCH_PRE(extent.from <= extent.to) { return 10.0 * std::log10(linear(extent)); }
 
   /** As read with a bandwidth of 0, else the power in the bandwidth around it. */
   [[nodiscard]] double at(std::size_t point) const RFBENCH_PRE(point < prepared->x.size()) {
     double const x_value = prepared->x[point];
-    return half > 0 ? between({.low = x_value - half, .high = x_value + half}) : prepared->level[point];
+    return half > 0 ? between({.from = x_value - half, .to = x_value + half}) : prepared->level[point];
   }
 };
 
@@ -534,18 +529,13 @@ inline bool held_value(MeasurementResult const &previous, std::string_view id) {
 /** The places of the frame before: the rows `<id>1`, `<id>2`, … that hold one. */
 [[nodiscard]] std::vector<Point> placed_before(MeasurementResult const &previous, std::string_view id);
 
-/** The parts of the x axis a limit covers: one, or one on each side of the carrier. */
-struct Window {
-  double low = 0;
-  double high = 0;
-};
-
 // Where a limit counts from: the carrier and the channel's width.
 struct Placement {
   double centre = 0;
   double width = 0;
 };
-[[nodiscard]] std::vector<Window> windows_of(Limit const &limit, Placement at_place);
+/** The parts of the x axis a limit covers: one, or one on each side of the carrier. */
+[[nodiscard]] std::vector<Interval> windows_of(Limit const &limit, Placement at_place);
 
 /** How far a point is from where the limit counts from. */
 [[nodiscard]] inline double distance_of(Limit const &limit, double x, double centre, double width) {
