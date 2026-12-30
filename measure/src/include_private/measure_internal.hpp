@@ -302,6 +302,21 @@ inline void warn_narrow(MeasurementResult &out, Limit const &limit, double rbw, 
 
 inline bool detector_suits_noise(Provenance const &prov) { return prov.detector == "sample" || prov.detector == "rms"; }
 
+/** Hz: RBW · ENBW ratio, the ratio 1 with a warning when unknown; nullopt with the reason without an RBW. 0 is as unknown. */
+inline std::optional<double> noise_bandwidth_of(Provenance const &prov, std::vector<std::string> &warnings) {
+  double const rbw = prov.rbw.value_or(0);
+  if(!(rbw > 0)) {
+    warnings.emplace_back("no RBW in the provenance");
+    return std::nullopt;
+  }
+  double const ratio = prov.enbw_ratio.value_or(0);
+  if(ratio > 0) {
+    return rbw * ratio;
+  }
+  warnings.emplace_back("no ENBW ratio, using 1");
+  return rbw;
+}
+
 /** dB; nullopt when the detector or a trace mode allows none, with the reasons in `warnings`. */
 inline std::optional<double> noise_correction(Provenance const &prov, TraceMode mode, std::vector<std::string> &warnings) {
   bool const held =

@@ -411,6 +411,16 @@ void run_obw(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInp
   }
 }
 
+namespace {
+
+/** dB per Hz of the band's mean power. The correction is for the level of one sample; the mean of several needs none. */
+double mean_density(Band const &noise, Prepared const &prepared, Provenance const &prov, double correction) RFBENCH_PRE(noise.count > 0) {
+  bool const mean_of_samples = prov.detector == "sample" && noise.count > 1;
+  return density_db(noise.sum / static_cast<double>(noise.count), prepared.noise_bandwidth) + (mean_of_samples ? 0.0 : correction);
+}
+
+} // namespace
+
 void run_cnr(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInput const &input) {
   Prepared const &prepared = input.prepared;
   Provenance const &prov = input.prov;
@@ -436,10 +446,7 @@ void run_cnr(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInp
   if(!correction.has_value()) {
     return;
   }
-  // The correction is for the level of one sample; the mean power of several needs none.
-  bool const mean_of_samples = prov.detector == "sample" && noise.count > 1;
-  double const density =
-      density_db(noise.sum / static_cast<double>(noise.count), prepared.noise_bandwidth) + (mean_of_samples ? 0.0 : correction.value());
+  double const density = mean_density(noise, prepared, prov, correction.value());
   row_of(out, "density").value = density;
   if(window.to <= window.from) {
     out.warnings.emplace_back("the carrier window holds no bandwidth");
@@ -473,9 +480,7 @@ void run_noise_figure(MeasurementResult &out, MeasurementSpec const &spec, Measu
   if(!correction.has_value()) {
     return;
   }
-  bool const mean_of_samples = prov.detector == "sample" && noise.count > 1;
-  double const density =
-      density_db(noise.sum / static_cast<double>(noise.count), prepared.noise_bandwidth) + (mean_of_samples ? 0.0 : correction.value());
+  double const density = mean_density(noise, prepared, prov, correction.value());
   row_of(out, "density").value = density;
   double const gain = number_of_field(spec, "gain");
   double const whole = density - gain - thermal_density;
@@ -771,13 +776,10 @@ void run_peak_table(MeasurementResult &out, MeasurementSpec const &spec, Measure
 namespace {
 
 /** With a warning where it is a guess or the points miss signals. */
-void set_noise_bandwidth(MeasurementResult &out, Prepared &prepared, double rbw, std::optional<double> enbw_ratio) RFBENCH_PRE(rbw > 0) {
+void set_noise_bandwidth(MeasurementResult &out, Prepared &prepared, Provenance const &prov) RFBENCH_PRE(prov.rbw.value_or(0) > 0) {
   constexpr double rounding = 1.01; // a spacing of one RBW is fine, whatever the grid's rounding
-  bool const known = enbw_ratio.has_value() && *enbw_ratio > 0;
-  prepared.noise_bandwidth = rbw * (known ? *enbw_ratio : 1.0);
-  if(!known) {
-    out.warnings.emplace_back("no ENBW ratio, using 1");
-  }
+  prepared.noise_bandwidth = noise_bandwidth_of(prov, out.warnings).value_or(1);
+  double const rbw = prov.rbw.value_or(0);
   if((prepared.x_max - prepared.x_min) > rounding * rbw * static_cast<double>(prepared.x.size() - 1)) {
     out.warnings.emplace_back("point spacing above RBW: a narrow signal between the points is missed");
   }
@@ -860,7 +862,7 @@ bool prepare(MeasurementResult &out, Method const &method, MeasurementSpec const
     std::fill_n(prepared.power.begin(), line, 0.0);
   }
   if(method.noise_bandwidth) {
-    set_noise_bandwidth(out, prepared, *input.prov.rbw, input.prov.enbw_ratio);
+    set_noise_bandwidth(out, prepared, input.prov);
   }
   return true;
 }
