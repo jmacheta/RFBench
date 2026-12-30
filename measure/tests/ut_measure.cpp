@@ -21,6 +21,7 @@
 
 #include "rfbench/device/helpers.hpp"
 #include "rfbench/measure/measure.hpp"
+#include "rfbench/measure/run.hpp"
 #include "rfbench/test_support/latency.hpp"
 
 namespace {
@@ -5775,4 +5776,21 @@ TEST(Measure, ASweepUnderWayAndANewLineLeaveNoStateOnTheLimitLines) {
   settings.limits[0].points = {{0, -10.25}, {10, -10.25}};
   processor.configure(settings);
   EXPECT_EQ(state_of(frame({-10.5F, -10.5F}, "dBm", 4, 0, 10)), rfbench::measure::LineState::close);
+}
+
+TEST(Measure, APointWithoutAValueStaysInNoAverageAndNoHold) {
+  float const gap = std::numeric_limits<float>::quiet_NaN();
+  for(auto const trace_mode : {TraceMode::average, TraceMode::max_hold, TraceMode::min_hold}) {
+    Processor processor{mode(trace_mode, 10)};
+    static_cast<void>(processor.process(frame({gap, -20}, "dBm", 1), schema(), 1));
+    static_cast<void>(processor.process(frame({-30, gap}, "dBm", 2), schema(), 1));
+    auto const values = values_of(processor.process(frame({-30, -20}, "dBm", 3), schema(), 1).value());
+    EXPECT_NEAR(values[0], -30.0F, 1e-4);
+    EXPECT_NEAR(values[1], -20.0F, 1e-4);
+  }
+  rfbench::measure::Hold held;
+  held.add({std::numeric_limits<double>::quiet_NaN(), -20}, "average");
+  held.add({-30, std::numeric_limits<double>::quiet_NaN()}, "average");
+  EXPECT_NEAR(held.levels()[0], -30.0, 1e-9);
+  EXPECT_NEAR(held.levels()[1], -20.0, 1e-9);
 }

@@ -101,17 +101,23 @@ void accumulate(TraceSpec const &spec, std::uint64_t count, std::vector<Held> &h
       continue;
     }
     Held const next = static_cast<Held>(value);
+    // One point without a value must not stay: what is held is replaced, what arrives is left out.
+    bool const take = first || std::isnan(level(acc));
     switch(spec.mode) {
     case TraceMode::average:
-      acc += (into(next) - acc) * weight;
+      if(take) {
+        acc = into(next);
+      } else if(!std::isnan(level(next))) {
+        acc += (into(next) - acc) * weight;
+      }
       value = static_cast<Sample>(back(acc));
       break;
     case TraceMode::max_hold:
-      acc = first || level(next) > level(acc) ? next : acc;
+      acc = take || level(next) > level(acc) ? next : acc;
       value = static_cast<Sample>(acc);
       break;
     case TraceMode::min_hold:
-      acc = first || level(next) < level(acc) ? next : acc;
+      acc = take || level(next) < level(acc) ? next : acc;
       value = static_cast<Sample>(acc);
       break;
     case TraceMode::clear_write:

@@ -103,7 +103,9 @@ void Hold::add(std::vector<double> const &levels, std::string_view trace_mode) {
   for(std::size_t point = 0; point < held.size(); ++point) {
     if(trace_mode == "max_hold") {
       held[point] = std::fmax(held[point], levels[point]);
-    } else {
+    } else if(std::isnan(held[point])) {
+      held[point] = levels[point];
+    } else if(!std::isnan(levels[point])) {
       double const mean =
           to_power(held[point], Scale::db) + ((to_power(levels[point], Scale::db) - to_power(held[point], Scale::db)) / static_cast<double>(count));
       held[point] = from_power(mean, Scale::db);
