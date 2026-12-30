@@ -766,6 +766,28 @@ TEST_F(Remote, AnIpv6ServerIsReachedByItsAddressInBrackets) {
   EXPECT_NE(opened("remote:[::1]:" + std::to_string(http->port()) + "?inner=sim:vna"), nullptr);
 }
 
+TEST_F(Remote, ASingleSweepArmedBeforeAnyoneWatchesIsDelivered) {
+  Server const origin;
+  Server local;
+  Observer client{local};
+  std::string const vna = client.open(origin.address("sim:vna%3Fspeed%3D100"));
+  json const stopped = json::array({json::array({"continuous", false})});
+  ASSERT_TRUE(client.call("device.write", {{"device", vna}, {"changes", stopped}}).contains("result"));
+  ASSERT_TRUE(client.call("device.run", {{"device", vna}, {"action", "single_sweep"}}).contains("result"));
+  bool armed = false;
+  for(auto const end = Clock::now() + 10s; !armed && Clock::now() < end;) {
+    auto const message = client.take();
+    armed = message.has_value() && message->value("event", "") == "operation.done";
+  }
+  ASSERT_TRUE(armed);
+  std::this_thread::sleep_for(100ms); // a sweep lasts 10 ms: one that did not wait has gone by
+  ASSERT_TRUE(client.call("device.watch", {{"device", vna}}).contains("result"));
+  for(auto const end = Clock::now() + 5s; client.frames.empty() && Clock::now() < end;) {
+    std::ignore = client.take();
+  }
+  EXPECT_FALSE(client.frames.empty());
+}
+
 TEST_F(Remote, ARelayedVnaIsCalibratedWithALocalModule) {
   Server const origin;
   Server local;

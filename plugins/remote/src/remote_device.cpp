@@ -124,6 +124,10 @@ public:
   device::Result<device::Values> run(device::Id const &action, device::Values const &arguments, device::Progress &progress) override {
     bool const was_watching = watching;
     if(!was_watching) {
+      if(is_single_sweep(action)) { // the server would sweep at once, with nobody to take the frame
+        armed = action;
+        return device::Values{};
+      }
       if(auto const watched = watch(modes(false), progress); !watched.has_value()) {
         return std::unexpected(watched.error());
       }
@@ -163,6 +167,12 @@ public:
         sink.schema_changed();
         return {};
       }
+      if(armed.has_value()) {
+        if(auto const swept = run_watched(*std::exchange(armed, std::nullopt), {}, sink); !swept.has_value()) {
+          return std::unexpected(swept.error());
+        }
+        continue;
+      }
       report_changes(sink);
       if(session->pump(sink, &sink)) {
         heard = steady_clock::now();
@@ -175,6 +185,11 @@ public:
 
 private:
   [[nodiscard]] json target() const { return json{{"device", session->mirror.device}}; }
+
+  [[nodiscard]] bool is_single_sweep(device::Id const &action) const {
+    auto const found = std::ranges::find(session->mirror.schema.actions, action, &device::Action::id);
+    return found != session->mirror.schema.actions.end() && found->tag == "spectrum.single_sweep";
+  }
 
   // None for a watch that only follows the state.
   [[nodiscard]] json modes(bool frames) const {
@@ -323,6 +338,7 @@ private:
   std::unique_ptr<Session> session;
   bool watching = false;
   bool streaming = false;           // the watch asks for frames
+  std::optional<device::Id> armed;  // a single sweep asked for while nobody watched
   std::uint64_t watched_schema = 0; // the schema whose streams the watch names
   std::uint64_t seen_schema = 0;    // the schema the runner was last given
   std::uint64_t told_values = 0;
