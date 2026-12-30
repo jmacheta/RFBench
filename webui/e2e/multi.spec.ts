@@ -345,7 +345,7 @@ test("a layout of another version is dropped without an error", async ({ page })
   await page.reload();
   await expect(tiles(page)).toHaveCount(1);
   await expect(deviceButton(page, 1)).toHaveAttribute("data-address", addresses[0]);
-  expect(JSON.parse((await page.evaluate(() => sessionStorage.getItem("rfb:workspace"))) as string).version).toBe(3);
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem("rfb:workspace"))).toContain(`"version":3`);
   await expect(alerts(page)).toHaveCount(0);
 });
 

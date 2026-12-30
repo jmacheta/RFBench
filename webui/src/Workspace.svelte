@@ -183,9 +183,20 @@
   const focusSchema = $derived<SchemaJson | null>(focusSession?.schema ?? null);
   const kind = $derived(focusSchema === null ? null : kindSignature(focusSchema));
 
+  // A drag commits on each move: stored once per 200 ms, and before the page goes.
+  let saving: ReturnType<typeof setTimeout> | undefined;
+
   function commit(next: Workspace): void {
     workspace = next;
-    saveWorkspace(next);
+    saving ??= setTimeout(store, 200);
+  }
+
+  function store(): void {
+    if (saving !== undefined) {
+      clearTimeout(saving);
+      saving = undefined;
+      saveWorkspace(workspace);
+    }
   }
 
   function setRoot(root: LayoutNode): void {
@@ -725,11 +736,12 @@
 
   const least = $derived(tab === undefined ? { width: 0, height: 0 } : minSize(shown ?? tab.root));
   onDestroy(() => {
+    store();
     focusSession = null;
   });
 </script>
 
-<svelte:window onkeydowncapture={onKeydown} />
+<svelte:window onkeydowncapture={onKeydown} onpagehide={store} />
 
 {#if !listed}
   <p>Reading the open devices…</p>
