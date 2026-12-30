@@ -345,7 +345,7 @@ TEST(LibreCal, ALibreCalMalformedOrMissingCoefficientReplyIsAnErrorAndNoValue) {
       {{{num, "2"}, {get, "ERROR"}}, "does not begin with START"},
       {{{num, "2"}, {get, "START"}, {"", "ERROR"}}, "cannot be read"},
       {{{num, "2"}, {get, "START"}}, "no reply within 2000 ms"}, // the END never comes
-      {{{num, "2"}, {get, "START"}, {"", "END"}}, ""},       // a file without its points
+      {{{num, "2"}, {get, "START"}, {"", "END"}}, ""},           // a file without its points
   };
   for(auto const &[exchanges, message] : cases) {
     Session session{scripted(exchanges)};

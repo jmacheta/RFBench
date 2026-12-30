@@ -107,7 +107,7 @@ Result<std::string> LibreCalDevice::line(Progress &progress) {
 
 Result<std::string> LibreCalDevice::ask(std::string_view command, Progress &progress) {
   if(stale) {
-    drain(*stream, line_end, drain_gap, longest_drain, progress);
+    drain(*stream, line_end, {.quiet = drain_gap, .longest = longest_drain}, progress);
     stale = false;
   }
   if(auto const written = stream->write(std::string{command} + std::string{line_end}); !written.has_value()) {

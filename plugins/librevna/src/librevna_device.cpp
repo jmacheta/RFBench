@@ -18,9 +18,7 @@ LibreVnaDevice::LibreVnaDevice(std::unique_ptr<PacketLink> link_, Host &host_, L
 
 LibreVnaDevice::~LibreVnaDevice() {
   // Close sends nothing: the buffered input goes and the link releases the device with it.
-  if(link != nullptr) {
-    link->discard_input();
-  }
+  link->discard_input();
 }
 
 bool LibreVnaDevice::stop_requested() const {
@@ -193,7 +191,7 @@ Result<void> LibreVnaDevice::read_identity() {
   }
   // The version leads the payload in every protocol; an older one is also shorter.
   if(auto const &bytes = answer->payload; bytes.size() >= 2) {
-    if(unsigned const told = bytes[0] | (bytes[1] << 8U); told != protocol_version) {
+    if(unsigned const told = static_cast<unsigned>(bytes[0]) | (static_cast<unsigned>(bytes[1]) << 8U); told != protocol_version) {
       return std::unexpected{unsupported_error("the device speaks protocol version " + std::to_string(told) + ", the plugin implements version " +
                                                std::to_string(protocol_version) + "; it was written for the firmware 1.6.5")};
     }

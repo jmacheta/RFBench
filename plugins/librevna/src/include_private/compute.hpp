@@ -7,8 +7,8 @@
 #include <string_view>
 #include <vector>
 
-#include "rfbench/device/device.hpp"
 #include "librevna_protocol.hpp"
+#include "rfbench/device/device.hpp"
 #include "rfbench/transport/contract.hpp"
 
 // The same results as the LibreVNA GUI's.

@@ -47,7 +47,7 @@ Result<std::string> Line::until(std::string_view delimiter, milliseconds timeout
   return reply;
 }
 
-void Line::drain(Progress const &progress) { device::drain(*stream, "\n", quiet_time, longest_drain, progress); }
+void Line::drain(Progress const &progress) { device::drain(*stream, "\n", {.quiet = quiet_time, .longest = longest_drain}, progress); }
 
 namespace {
 

@@ -284,7 +284,7 @@ TEST(Helpers, DrainingAndWaitingForAReplyEnd) {
   using std::chrono::milliseconds;
   Stopping progress;
   EndlessStream chatty{true};
-  drain(chatty, "\n", milliseconds(5), milliseconds(30), progress);
+  drain(chatty, "\n", {.quiet = milliseconds(5), .longest = milliseconds(30)}, progress);
   EndlessStream deaf{false};
   EXPECT_EQ(read_reply(deaf, "\n", milliseconds(10), progress).error().code, Code::timeout);
   EXPECT_EQ(read_reply(chatty, "\n", milliseconds(10), progress).value_or(""), "on\n");
