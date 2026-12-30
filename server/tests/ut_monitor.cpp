@@ -125,6 +125,22 @@ TEST_F(Monitoring, AChangeOfSettingsEndsTheEventAndIsNoted) {
   EXPECT_EQ(log_lines(name).size(), 3U); // stored while it runs
 }
 
+TEST_F(Monitoring, AnEventThatCannotBeWrittenStaysReported) {
+  open_at_the_tone();
+  auto const name = start()["result"]["name"].get<std::string>();
+  ASSERT_FALSE(status(has_signal).is_null());
+  auto const file = data.path / "rfbench" / "monitors" / (name + ".jsonl");
+  std::filesystem::remove(file);
+  std::filesystem::create_directory(file); // nothing can be appended to it
+  write(Json::array({Json::array({"sweep.center", 300.5e6})}));
+  auto const ended = status([](Json const &one) { return one["events"].size() >= 2; });
+  ASSERT_FALSE(ended.is_null());
+  auto const sweeps = ended["sweeps"].get<int>();
+  auto const later = status([sweeps](Json const &one) { return one["sweeps"] > sweeps; });
+  ASSERT_FALSE(later.is_null());
+  EXPECT_EQ(later["problem"], "the events cannot be written");
+}
+
 TEST_F(Monitoring, StopKeepsTheEventsOnDiskAndARestartedServerListsThem) {
   open_at_the_tone();
   auto const name = start()["result"]["name"].get<std::string>();
