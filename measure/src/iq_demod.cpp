@@ -13,6 +13,7 @@
 #include "pocketfft_hdronly.h"
 
 #include "iq_demod.hpp"
+#include "measure_internal.hpp"
 
 namespace rfbench::measure {
 namespace {
@@ -198,8 +199,8 @@ Tone strongest_tone(std::vector<double> const &values, std::size_t degree, doubl
   if(peak + 1 < found.bins.size() && top > 0) {
     double const below = std::log(std::norm(found.bins[peak - 1]) + 1e-300);
     double const above = std::log(std::norm(found.bins[peak + 1]) + 1e-300);
-    double const curve = below - (2 * std::log(top)) + above;
-    offset = curve < 0 ? std::clamp(0.5 * (below - above) / curve, -0.5, 0.5) : 0;
+    auto const fitted = vertex(below, std::log(top), above);
+    offset = fitted.has_value() ? std::clamp(fitted->shift, -0.5, 0.5) : 0;
   }
   double const bin_omega = two_pi / static_cast<double>(found.size);
   Tone tone{.model = fit(values, (static_cast<double>(peak) + offset) * bin_omega, degree, 1)};

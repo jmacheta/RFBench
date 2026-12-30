@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "rfbench/measure/level.hpp"
 #include "rfbench/measure/measure.hpp"
 #include "rfbench/transport/contract.hpp"
 
@@ -60,11 +61,9 @@ std::optional<Carrier> carrier_of(Prepared const &prepared, std::optional<double
   if(top > 0 && top + 1 < prepared.x.size()) {
     double const left = prepared.level[top - 1];
     double const right = prepared.level[top + 1];
-    double const bend = left - (2 * out.level) + right;
-    if(std::isfinite(bend) && bend < 0) {
-      double const shift = (left - right) / (2 * bend);
-      out.x += shift * (prepared.x[top + 1] - prepared.x[top]);
-      out.level -= (left - right) * shift / 4;
+    if(auto const peak = vertex(left, out.level, right); peak.has_value()) {
+      out.x += peak->shift * (prepared.x[top + 1] - prepared.x[top]);
+      out.level = peak->height;
     }
   }
   return out;
@@ -211,19 +210,6 @@ LimitLine limit_line(std::vector<std::pair<double, std::optional<double>>> const
   auto const rest = std::ranges::unique(line, {}, &std::pair<double, double>::first);
   line.erase(rest.begin(), rest.end());
   return line;
-}
-
-/** Linear in dB over log f, nullopt outside. */
-std::optional<double> limit_at(LimitLine const &line, double offset) {
-  auto const above = std::ranges::lower_bound(line, offset, {}, &std::pair<double, double>::first);
-  if(above == line.end() || (above == line.begin() && offset < above->first)) {
-    return std::nullopt;
-  }
-  if(above->first == offset) {
-    return above->second;
-  }
-  auto const below = std::prev(above);
-  return std::lerp(below->second, above->second, std::log(offset / below->first) / std::log(above->first / below->first));
 }
 
 // The smallest margin along the limit line and whether a limit is left undecided.
@@ -626,7 +612,7 @@ void run_phase_noise(MeasurementResult &out, MeasurementSpec const &spec, Measur
     if(auto const mean = noise.sidebands(bin); mean.has_value()) {
       Point const step_point{.x = std::sqrt(bin.from * bin.to), .y = noise.dbc_per_hz(*mean)};
       out.curve.push_back(step_point);
-      if(auto const limit = limit_at(line, step_point.x); limit.has_value()) {
+      if(auto const limit = interpolate(line, step_point.x, true); limit.has_value()) {
         verdict.take({.x = step_point.x, .y = *limit - step_point.y}, mean->first <= 2 * noise.floor);
       }
     }

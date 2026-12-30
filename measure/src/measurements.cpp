@@ -74,6 +74,8 @@ bool covers(Prepared const &prepared, Interval window) {
   return window.from >= prepared.x_min - slack && window.to <= prepared.x_max + slack;
 }
 
+Point at_point(Prepared const &prepared, std::size_t point) { return {.x = prepared.x[point], .y = prepared.level[point]}; }
+
 // The channel window of the settings.
 Interval window_of(MeasurementSpec const &spec) { return {.from = number_of_field(spec, "start"), .to = number_of_field(spec, "stop")}; }
 
@@ -135,17 +137,6 @@ std::optional<std::size_t> search_at(Prepared const &prepared, double expected, 
   auto const nearest = std::ranges::min_element(prepared.x, {}, [expected](double value) { return std::abs(value - expected); });
   auto const point = static_cast<std::size_t>(nearest - prepared.x.begin());
   return gap_at(prepared, point) ? std::nullopt : std::optional<std::size_t>{point};
-}
-
-/** Linear between the two points. */
-double crossing(Prepared const &prepared, std::size_t above, std::size_t below, double threshold)
-    RFBENCH_PRE(above < prepared.level.size() && below < prepared.level.size()) {
-  double const high = prepared.level[above];
-  double const low = prepared.level[below];
-  if(!(high > threshold) || high == low) {
-    return prepared.x[above];
-  }
-  return prepared.x[above] + ((high - threshold) / (high - low) * (prepared.x[below] - prepared.x[above]));
 }
 
 } // namespace
@@ -362,10 +353,10 @@ std::pair<std::optional<double>, std::optional<double>> edges_below_peak(Prepare
   auto const last = prepared.level.size() - 1 -
                     static_cast<std::size_t>(std::ranges::find_if(prepared.level | std::views::reverse, reaches) - prepared.level.rbegin());
   if(first > 0 && first < prepared.level.size() && std::isfinite(prepared.level[first - 1])) {
-    lower = crossing(prepared, first, first - 1, threshold);
+    lower = crossing(at_point(prepared, first), at_point(prepared, first - 1), threshold);
   }
   if(last + 1 < prepared.level.size() && std::isfinite(prepared.level[last + 1])) {
-    upper = crossing(prepared, last, last + 1, threshold);
+    upper = crossing(at_point(prepared, last), at_point(prepared, last + 1), threshold);
   }
   return {lower, upper};
 }
@@ -382,13 +373,13 @@ void run_obw(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInp
     double const threshold = prepared.level[peak] - down;
     for(std::size_t index = peak; index-- > 0;) {
       if(prepared.level[index] <= threshold) {
-        lower = crossing(prepared, index + 1, index, threshold);
+        lower = crossing(at_point(prepared, index + 1), at_point(prepared, index), threshold);
         break;
       }
     }
     for(std::size_t index = peak; index + 1 < prepared.level.size(); ++index) {
       if(prepared.level[index + 1] <= threshold) {
-        upper = crossing(prepared, index, index + 1, threshold);
+        upper = crossing(at_point(prepared, index), at_point(prepared, index + 1), threshold);
         break;
       }
     }

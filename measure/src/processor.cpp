@@ -28,17 +28,6 @@
 namespace rfbench::measure {
 namespace {
 
-bool same_axis(device::Axis const &held, device::Axis const &other) {
-  if(held.unit != other.unit || held.points.index() != other.points.index()) {
-    return false;
-  }
-  if(auto const *grid = std::get_if<device::Grid>(&held.points); grid != nullptr) {
-    auto const &next = std::get<device::Grid>(other.points);
-    return grid->start == next.start && grid->stop == next.stop && grid->count == next.count;
-  }
-  return std::get<std::vector<double>>(held.points) == std::get<std::vector<double>>(other.points);
-}
-
 bool same_values(device::Values const &left, device::Values const &right) {
   return std::ranges::equal(
       left, right, [](auto const &one, auto const &other) { return one.first == other.first && device::same_value(one.second, other.second); });
@@ -239,7 +228,7 @@ std::expected<std::shared_ptr<device::Channel const>, std::string> math_target(T
   if(device::find_value(stored->provenance, touchstone_file) != nullptr) {
     return resampled(*stored, frame.x).transform([](device::Channel channel) { return std::make_shared<device::Channel const>(std::move(channel)); });
   }
-  if(!same_axis(stored->x, frame.x)) {
+  if(stored->x != frame.x) {
     return std::unexpected("the memory's x axis does not match the frame's");
   }
   if(reference_outdated(stored->provenance, frame.provenance)) {
@@ -397,7 +386,7 @@ void Processor::reset() {
 }
 
 bool Processor::advance(TraceState &state, device::Frame const &frame, device::Channel const &source, device::Values const &provenance) {
-  if(state.count == 0 || !same_axis(state.held_x, frame.x) || source.id != state.held_source || source.unit != state.held_unit ||
+  if(state.count == 0 || state.held_x != frame.x || source.id != state.held_source || source.unit != state.held_unit ||
      is_complex(source) != state.held_is_complex || !same_values(provenance, state.held_provenance)) {
     state.count = 0;
     state.sweeps = 0;

@@ -21,7 +21,6 @@ namespace {
 constexpr std::string_view spacing_warning = "point spacing above RBW / 2";
 constexpr std::string_view window_warning = "out of window";
 // The vertex of the parabola through three points lies at middle − (left − right) · offset / 4.
-constexpr double vertex_factor = 0.25;
 
 struct Trace {
   device::Channel const *channel = nullptr;
@@ -94,16 +93,15 @@ Placed place_extremum(Trace const &trace, Peak const &peak, bool is_min)
   double const left = trace.level[index - 1];
   double const middle = trace.level[index];
   double const right = trace.level[index + 1];
-  double const curvature = left - (2 * middle) + right;
-  bool const proper = is_min ? curvature > 0 : curvature < 0;
-  if(!proper || !std::isfinite(curvature)) {
+  double const sign = is_min ? -1 : 1;
+  auto const top = vertex(sign * left, sign * middle, sign * right);
+  if(!top.has_value()) {
     return placed;
   }
-  double const offset = 0.5 * (left - right) / curvature; // in points
-  double const step = offset >= 0 ? trace.x[index + 1] - trace.x[index] : trace.x[index] - trace.x[index - 1];
-  RFBENCH_ASSERT(std::abs(offset) <= 0.5);
-  placed.x = trace.x[index] + (offset * step);
-  placed.level = middle - (vertex_factor * (left - right) * offset);
+  double const step = top->shift >= 0 ? trace.x[index + 1] - trace.x[index] : trace.x[index] - trace.x[index - 1];
+  RFBENCH_ASSERT(std::abs(top->shift) <= 0.5);
+  placed.x = trace.x[index] + (top->shift * step);
+  placed.level = sign * top->height;
   return placed;
 }
 
@@ -147,16 +145,6 @@ Placed place_directional(Trace const &trace, Placed const &relative, double excu
     }
   }
   return {};
-}
-
-/** Linear between the two points. */
-double crossing(Trace const &trace, std::size_t above, std::size_t below, double threshold) {
-  double const high = trace.level[above];
-  double const low = trace.level[below];
-  if(!(high > threshold) || high == low) {
-    return trace.x[above];
-  }
-  return trace.x[above] + ((high - threshold) / (high - low) * (trace.x[below] - trace.x[above]));
 }
 
 /** In the unit for a real channel, the point itself for a complex one. */
@@ -302,8 +290,9 @@ Placed place(MarkerSpec const &spec, Trace const &trace, Placed const *relative,
        trace.level[right + 1] == -std::numeric_limits<double>::infinity()) {
       return {};
     }
-    double const left_x = crossing(trace, left, left - 1, threshold);
-    double const right_x = crossing(trace, right, right + 1, threshold);
+    double const left_x = crossing({.x = trace.x[left], .y = trace.level[left]}, {.x = trace.x[left - 1], .y = trace.level[left - 1]}, threshold);
+    double const right_x =
+        crossing({.x = trace.x[right], .y = trace.level[right]}, {.x = trace.x[right + 1], .y = trace.level[right + 1]}, threshold);
     readout.found = true;
     readout.left = left_x;
     readout.right = right_x;

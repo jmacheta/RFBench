@@ -5,9 +5,11 @@
 #include <cmath>
 #include <complex>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -351,6 +353,56 @@ struct Prepared {
 
   [[nodiscard]] bool consistent() const { return level.size() == x.size() && power.size() == x.size() && x_min <= x_max && noise_bandwidth > 0; }
 };
+
+// The top of the parabola through three equally spaced points: `shift` in points from the middle one.
+struct Vertex {
+  double shift = 0;
+  double height = 0;
+};
+
+/** nullopt without a maximum; a minimum is found with all three negated. */
+inline std::optional<Vertex> vertex(double left, double middle, double right) {
+  double const bend = left - (2 * middle) + right;
+  if(!std::isfinite(bend) || !(bend < 0)) {
+    return std::nullopt;
+  }
+  double const shift = 0.5 * (left - right) / bend;
+  return Vertex{.shift = shift, .height = middle - ((left - right) * shift / 4)};
+}
+
+/** The x where the line from `above` to `below` passes `threshold`; `above.x` when it does not start over it. */
+inline double crossing(Point above, Point below, double threshold) {
+  if(!(above.y > threshold) || above.y == below.y) {
+    return above.x;
+  }
+  return above.x + ((above.y - threshold) / (above.y - below.y) * (below.x - above.x));
+}
+
+struct Line {
+  double slope = 0;
+  double offset = 0; // at x = 0
+};
+
+/** The least-squares line; flat through the mean where x does not spread. */
+inline Line fit_line(std::span<double const> x, std::span<double const> y) RFBENCH_PRE(!x.empty() && x.size() == y.size()) {
+  auto const count = static_cast<double>(x.size());
+  double const mean_x = std::ranges::fold_left(x, 0.0, std::plus{}) / count;
+  double const mean_y = std::ranges::fold_left(y, 0.0, std::plus{}) / count;
+  double over = 0;
+  double under = 0;
+  for(auto const &[at_x, at_y] : std::views::zip(x, y)) {
+    over += (at_x - mean_x) * (at_y - mean_y);
+    under += (at_x - mean_x) * (at_x - mean_x);
+  }
+  double const slope = under > 0 ? over / under : 0;
+  return {.slope = slope, .offset = mean_y - (slope * mean_x)};
+}
+
+/** The values of S21 or S12, whichever channel comes first; nullptr: neither is there. */
+inline std::vector<std::complex<float>> const *transmission_of(device::Frame const &frame) {
+  auto const channel = std::ranges::find_if(frame.channels, [](device::Channel const &one) { return one.id == "s21" || one.id == "s12"; });
+  return channel == frame.channels.end() ? nullptr : std::get_if<std::vector<std::complex<float>>>(&channel->data);
+}
 
 // Levels in dB.
 struct Noise {

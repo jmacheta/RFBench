@@ -215,12 +215,16 @@ struct Grid {
   double start = 0;
   double stop = 0;
   std::uint32_t count = 0;
+
+  bool operator==(Grid const &) const = default;
 };
 
 // The axis of a frame: a uniform grid or explicit points; unit is an SI symbol ("Hz", "s", "m", "dBm").
 struct Axis {
   std::variant<Grid, std::vector<double>> points;
   std::string unit;
+
+  bool operator==(Axis const &) const = default;
 };
 
 // One curve or one set of rows of a frame: x.count values (× y->count for 2-D). unit "" for complex S-parameters.
