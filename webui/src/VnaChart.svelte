@@ -66,7 +66,7 @@
     }
     const traces = measure.of(streamId).traces;
     const live = drawnTraces(current, traces, measure.hidden[streamId] ?? [], channels).filter((trace) => trace.source === channel && current.channels[trace.index].complex);
-    const stored = drawnMemories(measure.memoriesOf(streamId), current, traces, channels).filter((memory) => memory.source === channel);
+    const stored = drawnMemories(measure.memory.of(streamId), current, traces, channels).filter((memory) => memory.source === channel);
     return [
       ...live.map(({ id, name, index }) => ({ id, name, values: current.channels[index].values, stored: null })),
       ...stored.map((memory) => ({ id: memory.id, name: memory.name, values: memory.frame.channels[0].values, stored: memory })),

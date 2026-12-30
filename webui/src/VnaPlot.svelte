@@ -96,7 +96,7 @@
   const scene = $derived(
     frame === null
       ? null
-      : vnaScene({ frame, format, unwrap, timeDistance, timeDb, channels, shown, settings: measure.of(streamId), hidden: measure.hidden[streamId] ?? [], memories: measure.memoriesOf(streamId), lineShown: (id) => measure.lineShown(streamId, id), readouts }),
+      : vnaScene({ frame, format, unwrap, timeDistance, timeDb, channels, shown, settings: measure.of(streamId), hidden: measure.hidden[streamId] ?? [], memories: measure.memory.of(streamId), lineShown: (id) => measure.lineShown(streamId, id), readouts }),
   );
   const units = $derived(scene?.units ?? { y: "", y2: "" });
   // `left` is the plot area's left edge.
@@ -275,7 +275,7 @@
   function markerPlace(readout: Readout): string {
     const setting = measure.of(streamId).markers.find((marker) => marker.id === readout.id);
     const name = setting === undefined || readout.channel !== measure.of(streamId).traces.find((trace) => trace.id === markerTraceNo(setting, channels))?.source ? readout.channel.toUpperCase() : nameOf(markerTraceNo(setting, channels), measure.of(streamId).traces, channels);
-    return readout.memory === undefined || setting === undefined ? name : memoryName(markerTraceNo(setting, channels), readout.memory, measure.of(streamId).traces, channels, measure.memoriesOf(streamId));
+    return readout.memory === undefined || setting === undefined ? name : memoryName(markerTraceNo(setting, channels), readout.memory, measure.of(streamId).traces, channels, measure.memory.of(streamId));
   }
 
   function setRange(scale: "y" | "y2", range: Range | "auto" | null): void {

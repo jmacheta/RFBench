@@ -183,7 +183,7 @@
       channels: stream?.channels ?? [],
       traces: settings.traces,
       hidden: measure.hidden[tile.stream] ?? [],
-      memories: measure.memoriesOf(tile.stream),
+      memories: measure.memory.of(tile.stream),
       settings: tile.settings,
       unwrap: tile.settings.unwrap === true,
       timeDb: tile.settings.time_db === true && settings.time_domain?.mode === "bandpass",

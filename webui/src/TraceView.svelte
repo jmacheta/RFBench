@@ -111,7 +111,7 @@
       settings,
       traceSettings,
       hidden,
-      memories: measure.memoriesOf(streamId),
+      memories: measure.memory.of(streamId),
       channels,
       frameXUnit,
       run,
@@ -191,7 +191,7 @@
     }
     const setting = traceSettings.markers.find((candidate) => candidate.id === id);
     const stored = readout.memory !== undefined;
-    const source = !stored ? frame : setting === undefined ? undefined : measure.memoriesOf(streamId).find((memory) => holds({ id: memory.trace, slot: memory.slot }, setting, channels))?.frame;
+    const source = !stored ? frame : setting === undefined ? undefined : measure.memory.of(streamId).find((memory) => holds({ id: memory.trace, slot: memory.slot }, setting, channels))?.frame;
     const index = !stored ? readoutChannelIndex(readout, setting, frame.channels.map((channel) => channel.id), header, traceSettings.traces, firstChannel) : 0;
     const channel = index === null ? undefined : source?.channels[index];
     return source === undefined || channel === undefined ? null : { xs: axisValues(source.header.x), levels: levelsOfChannel(channel) };
@@ -260,7 +260,7 @@
         const readout = readouts[at];
         const setting = traceSettings.markers.find((marker) => marker.id === readout.id);
         if (readout.memory !== undefined && setting !== undefined) {
-          return { row, on: memoryName(markerTraceNo(setting, channels), readout.memory, traceSettings.traces, channels, measure.memoriesOf(streamId)) };
+          return { row, on: memoryName(markerTraceNo(setting, channels), readout.memory, traceSettings.traces, channels, measure.memory.of(streamId)) };
         }
         const index = readoutChannelIndex(readout, setting, channelIds, header, traceSettings.traces, firstChannel);
         return { row, on: all.find((trace) => trace.index === index)?.name ?? "" };
