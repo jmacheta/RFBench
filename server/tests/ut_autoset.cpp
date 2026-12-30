@@ -106,6 +106,16 @@ TEST_F(Autoset, WithoutASignalTheSettingsComeBackAndTheAttenuatorWasNeverOff) {
   EXPECT_EQ(now, before);
 }
 
+TEST_F(Autoset, TheSettingsComeBackFromADeviceThatDoesNotSayItsEdges) {
+  for(char const *address : {"evtest:search-empty-nostop", "evtest:search-empty-reversed"}) {
+    EXPECT_EQ(run(address), (nlohmann::json{{"found", false}})) << address;
+    auto const now = values();
+    for(char const *id : {"window", "continuous", "attenuation.auto"}) {
+      EXPECT_EQ(now[id], before[id]) << address << " " << id;
+    }
+  }
+}
+
 TEST_F(Autoset, AReceiverWithoutAnAttenuatorRaisesItsGain) {
   auto const result = run("evtest:search-gain");
   EXPECT_EQ(result["found"], true) << result.dump();
