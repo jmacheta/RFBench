@@ -191,7 +191,8 @@ std::array const templates{
                        R"("steps":[{"id":"a","action":"sweep","start":9e7,"stop":1.1e8,"conditions":{"rbw":1e5}},{"id":"b","action":"remeasure"}]},)"
                        R"("inputs":{}})"},
     Template{.method = "run.estimate",
-             .params = R"({"profile":{"id":"p","steps":[{"id":"a","action":"sweep","start":9e7,"stop":1.1e8,"conditions":{"rbw":1e5}}]},"inputs":{}})"},
+             .params =
+                 R"({"profile":{"id":"p","steps":[{"id":"a","action":"sweep","start":9e7,"stop":1.1e8,"conditions":{"rbw":1e5}}]},"inputs":{}})"},
     Template{.method = "run.profiles", .params = R"({})"},
     Template{.method = "measure.methods", .params = R"({})"},
     Template{.method = "device.autoset", .params = R"({})"},

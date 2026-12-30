@@ -287,7 +287,8 @@ DeviceManager::Impl::MeasureRequest::Reply DeviceManager::Impl::MeasureRequest::
   }
   auto const text = to_string(*bytes);
   // a frame message begins with the length of its header, its fourth byte is 0
-  if(text.size() > 3 && text[3] != '\0' && !stream.channels.empty() && std::ranges::contains(s_parameters, std::string_view{stream.channels.front()})) {
+  if(text.size() > 3 && text[3] != '\0' && !stream.channels.empty() &&
+     std::ranges::contains(s_parameters, std::string_view{stream.channels.front()})) {
     auto frame = touchstone_frame(text, stream, current().traces[place->trace].source);
     if(!frame.has_value()) {
       return std::unexpected(frame.error());
