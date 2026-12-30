@@ -1,5 +1,7 @@
 // What the plugin leaves the instrument and the schema in, on FakeFsh.
 
+#include <format>
+
 #include <gtest/gtest.h>
 
 #include "fsh_session.hpp"
@@ -23,6 +25,26 @@ TEST(FshState, AMarkerActionAfterContinuousOffStillEndsItsSweep) {
   auto const done = session.device().run("noise_marker", {{Id{"frequency"}, Value{433.92e6}}}, session.sink());
   ASSERT_TRUE(done.has_value()) << done.error().message;
   EXPECT_FALSE(state->continuous) << "continuous is off: the sweep stays off";
+}
+
+TEST(FshState, ASweepTimeOrCountOutOfReachIsADeviceError) {
+  auto const nan_reply = [](char const *time, char const *count) {
+    return std::format("1e9;1e8;1e4;{};1;{};WRIT;S12;-20;0;1", time, count);
+  };
+  ASSERT_TRUE(parse_fsh_nan_settings(nan_reply("0.01", "1")).has_value());
+  for(auto const &reply : {nan_reply("-1", "1"), nan_reply("1e300", "1"), nan_reply("0.01", "1e300"), nan_reply("0.01", "-1")}) {
+    auto const parsed = parse_fsh_nan_settings(reply);
+    ASSERT_FALSE(parsed.has_value()) << reply;
+    EXPECT_EQ(parsed.error().code, Code::device_error);
+  }
+  auto const settings = [](char const *time, char const *count) {
+    return std::format("4e8;2e6;1e4;0;1e5;1;RMS;WRIT;{};-30;0;15;0;0;{};1;IMM;POS;50;INT;100;DBM;0;10;LOG;50;1e6", count, time);
+  };
+  ASSERT_TRUE(parse_fsh_settings(settings("0.1", "1")).has_value());
+  EXPECT_FALSE(parse_fsh_settings(settings("-1", "1")).has_value());
+  EXPECT_FALSE(parse_fsh_settings(settings("1e300", "1")).has_value());
+  EXPECT_FALSE(parse_fsh_settings(settings("0.1", "1e300")).has_value());
+  EXPECT_FALSE(parse_fsh_gps_position("1;1,2,3;1,2,3;5;1e300;HIGH").has_value());
 }
 
 } // namespace

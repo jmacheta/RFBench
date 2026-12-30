@@ -100,6 +100,12 @@ constexpr std::size_t real32_float_bytes = 4;
 // `SYST:POW:STAT?` answers 99.1e+36 when no battery is in the FSH.
 constexpr double battery_absent_charge = 9.9e37;
 
+// Beyond these a number from the instrument is no sweep time or count; they also keep the conversions defined.
+constexpr double max_sweep_time_s = 1e6;
+constexpr double max_count = 1e9;
+
+bool within(double number, double limit) { return number >= 0 && number <= limit; }
+
 // A reply matches a name as a case-insensitive prefix of at least three letters.
 constexpr std::array<std::pair<std::string_view, std::string_view>, 5> qualities{
     {{"INSufficient", "insufficient"}, {"LOW", "low"}, {"MEDium", "medium"}, {"HIGh", "high"}, {"EXCellent", "excellent"}}};
@@ -272,6 +278,9 @@ Result<FshSettings> parse_fsh_settings(std::string_view reply) {
     }
     numbers[field] = *value;
   }
+  if(!within(numbers[sweep_time_field], max_sweep_time_s) || !within(numbers[sweep_count_field], max_count)) {
+    return bad("the settings reply's sweep time or sweep count is out of reach");
+  }
   auto const holds = [&](std::size_t field, std::initializer_list<std::string_view> names) {
     return std::ranges::find(names, parts[field]) != names.end();
   };
@@ -385,6 +394,9 @@ Result<FshNanSettings> nan_settings_from(std::string_view reply, std::span<std::
       return bad("field " + std::to_string(field + 1) + " of the network analyzer settings reply is no number");
     }
     numbers[index] = *value;
+  }
+  if(!within(numbers[3], max_sweep_time_s) || !within(numbers[nan_sweep_count_number], max_count)) {
+    return bad("the network analyzer settings reply's sweep time or sweep count is out of reach");
   }
   if(!find_name(trace_modes, parts[nan_trace_mode_field]).has_value()) {
     return bad("field 7 of the network analyzer settings reply is no trace mode");
@@ -500,7 +512,7 @@ Result<FshGpsPosition> parse_fsh_gps_position(std::string_view reply) {
     return bad("field 4 of the position reply is no number");
   }
   auto const satellites = parse_number(parts[4]);
-  if(!satellites.has_value()) {
+  if(!satellites.has_value() || !within(*satellites, max_count)) {
     return bad("field 5 of the position reply is no number");
   }
   FshGpsPosition position;
