@@ -103,6 +103,37 @@ TEST_F(Server, LimitImportParsesCsvAndExportReturnsTheLine) {
   EXPECT_EQ((*missing)["error"]["message"], "the stream has no limit line L9");
 }
 
+TEST_F(Server, ARelativeLimitLineKeepsItsReferenceThroughCsv) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer");
+  ASSERT_FALSE(device.empty());
+  watch(client, device);
+  auto const ask = [&](std::string const &method, nlohmann::json params) {
+    params["device"] = device;
+    params["stream"] = "spectrum";
+    return this->call(method, std::move(params), client);
+  };
+  nlohmann::json const line{{"id", "L1"},
+                            {"kind", "upper"},
+                            {"unit", "dB"},
+                            {"points", {{{"x", 9e7}, {"y", -30}}, {{"x", 1.1e8}, {"y", -30}}}},
+                            {"channel", "trace[1]"},
+                            {"trace_no", 2},
+                            {"relative", true},
+                            {"reference", "M1"}};
+  nlohmann::json const markers = nlohmann::json::array({{{"id", "M1"}, {"kind", "peak"}}});
+  auto const set = ask("measure.set", {{"markers", markers}, {"limits", nlohmann::json::array({line})}});
+  ASSERT_TRUE(set.contains("result")) << set.dump();
+  auto const exported = ask("measure.limit.export", {{"id", "L1"}, {"format", "csv"}});
+  ASSERT_TRUE(exported.contains("result")) << exported.dump();
+  auto const imported = ask("measure.limit.import", {{"file", exported["result"]["file"]}});
+  ASSERT_TRUE(imported.contains("result")) << imported.dump();
+  nlohmann::json const &back = imported["result"]["limits"].back();
+  for(char const *key : {"channel", "trace_no", "relative", "reference"}) {
+    EXPECT_EQ(back.value(key, nlohmann::json{}), line[key]) << key << ": " << back.dump();
+  }
+}
+
 TEST_F(Server, LimitImportMergesJsonLinesAndRefusesBrokenRules) {
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer");

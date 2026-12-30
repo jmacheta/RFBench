@@ -236,7 +236,7 @@ fixtures a Touchstone 1.1 `.s2p` up to 512 KiB.
 
 | File | CSV |
 | --- | --- |
-| limit | `# unit=dBm interp=lin kind=upper`, then `x,y`, then one point per row |
+| limit | `# unit=dBm interp=lin kind=upper`, then `x,y`, then one point per row; also `format=`, `trace=`, `channel=`, and `reference=` on a relative line |
 | ripple | `# trace=1 format=logmag`, then `f1,f2,max` |
 | transducer | `# kind=loss name=cable`, then `f,db` |
 | memory | one binary frame message, as sent |
