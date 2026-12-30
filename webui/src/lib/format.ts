@@ -43,10 +43,12 @@ const quantity_number = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?/;
 
 export type QuantityResult = { ok: true; value: number } | { ok: false; reason: string };
 
+/** A decimal comma and U+2212, which `numberText` writes, read as `Number` wants them. */
+export const plainNumber = (text: string): string => text.trim().replaceAll(",", ".").replaceAll("−", "-");
+
 /** A decimal comma or point, an SI prefix and the parameter's own unit are accepted. */
 export function parseQuantity(text: string, unit: string, shown = unit): QuantityResult {
-  // U+2212 as well: numberText writes it, so a shown value can be entered again.
-  const trimmed = text.trim().replaceAll(",", ".").replaceAll("−", "-");
+  const trimmed = plainNumber(text);
   const match = quantity_number.exec(trimmed);
   if (match === null) {
     return { ok: false, reason: "not a number" };
@@ -209,6 +211,9 @@ const si_s: { unit: string; factor: number }[] = [
 
 /** The unit with the shortest exact text, the larger one on a tie: 868 Hz, 8.68 kHz, 1.1 GHz, 120 ms. */
 export function formatSI(exact: number, unit: string, digits = fieldDigits(exact)): ValueParts {
+  if (unit !== "Hz" && unit !== "s") {
+    return formatParts(exact, unit, digits);
+  }
   const value = Number.isFinite(exact) ? Number(exact.toPrecision(digits)) : exact;
   const table = unit === "s" ? si_s : si_hz;
   if (!Number.isFinite(value) || value === 0) {
@@ -245,7 +250,7 @@ export function formatParts(value: number, unit: string, digits = fieldDigits(va
 }
 
 export function fieldParts(value: number, unit: string, digits = fieldDigits(value)): ValueParts {
-  return unit === "Hz" || unit === "s" ? formatSI(value, unit, digits) : formatParts(value, unit, digits);
+  return formatSI(value, unit, digits);
 }
 
 export function readAlike(a: number, b: number, unit: string, digits = fieldDigits(a)): boolean {
@@ -281,4 +286,23 @@ export function formatValue(value: unknown): string {
     return String(value);
   }
   return JSON.stringify(value);
+}
+
+/** Of a field that may stay empty: the fallback for an empty one only; an unreadable text is null without it. */
+export function optionalQuantity(text: string, unit: string, fallback: number | null = null): number | null {
+  if (text.trim() === "") {
+    return fallback;
+  }
+  const parsed = parseQuantity(text, unit);
+  return parsed.ok ? parsed.value : null;
+}
+
+/** Gives a field's number to `apply`, its own unit beside it or not; "" or why it takes nothing. */
+export function commitNumber(input: { value: string }, label: string, unit: string, apply: (value: number) => void): string {
+  const parsed = parseQuantity(input.value, unit);
+  if (!parsed.ok) {
+    return `${label}: ${parsed.reason}`;
+  }
+  apply(parsed.value);
+  return "";
 }

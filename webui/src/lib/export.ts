@@ -46,7 +46,7 @@ export function tileCsvText(input: CsvInput): string {
     lines.push(`# ${oneLine(id)}=${provenanceText(value)}`);
   }
   lines.push(...factLines(input.frame).map((line) => `# ${line}`));
-  lines.push([x.header, ...columns.map(columnHeader)].join(","));
+  lines.push([x.header, ...columns.map(columnHeader)].map(csvCell).join(","));
   for (let index = 0; index < x.values.length; ++index) {
     const cells = [numberText(x.values[index])];
     for (const column of columns) {
@@ -298,6 +298,11 @@ function timeColumns(input: CsvInput): Column[] {
 function columnHeader(column: Column): string {
   const word = column.unit === "°" ? "deg" : column.unit;
   return word === "" ? column.name : `${column.name}_${word}`;
+}
+
+/** RFC 4180: a memory's name may hold the separator. */
+function csvCell(text: string): string {
+  return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }
 
 function numberText(value: number): string {

@@ -4,7 +4,7 @@
   import type { Range } from "./lib/axis";
   import { downloadBlob } from "./lib/download";
   import { exportFileName } from "./lib/export";
-  import { errorMessage, formatQuantity, levelText, parseQuantity } from "./lib/format";
+  import { errorMessage, formatQuantity, levelText, optionalQuantity, parseQuantity } from "./lib/format";
   import { sharedRange, tuneParameter } from "./lib/level";
   import { displayName } from "./lib/name";
   import { scaleFrequency, type PlotUnit } from "./lib/plot";
@@ -42,14 +42,15 @@
 
   const stepUnit = $derived(sweep === "frequency" ? "Hz" : "dBm");
   const request = $derived({
-    start: number(ends[sweep].start, stepUnit) ?? (sweep === "frequency" ? shared?.start : null) ?? null,
-    stop: number(ends[sweep].stop, stepUnit) ?? (sweep === "frequency" ? shared?.stop : null) ?? null,
+    start: optionalQuantity(ends[sweep].start, stepUnit, sweep === "frequency" ? shared?.start : null),
+    stop: optionalQuantity(ends[sweep].stop, stepUnit, sweep === "frequency" ? shared?.stop : null),
     points: number(points, ""),
     settle: number(settle, "s"),
     fixed: sweep === "frequency" ? number(level, "dBm") : number(frequency, "Hz"),
   });
   const problem = $derived.by(() => {
-    if (sweep === "frequency" && (request.start === null || request.stop === null)) {
+    const missing = (end: "start" | "stop"): boolean => request[end] === null && ends[sweep][end].trim() === "";
+    if (sweep === "frequency" && (missing("start") || missing("stop"))) {
       return "Enter Start and Stop.";
     }
     if (request.start === null || request.stop === null || request.points === null || request.settle === null || request.fixed === null) {

@@ -1,5 +1,6 @@
 /** One session a device for the page, so a device is watched once however many panels show it. */
 
+import { tick } from "svelte";
 import { downloadBlob } from "./download";
 import { levelOffset, levelView, type LevelPoint, type LevelState } from "./level";
 import { decodeBytes } from "./measure";
@@ -13,15 +14,15 @@ import { displayName } from "./name";
 import { actionModel, type ActionModel, type Jobs, type JsonValue, type SchemaJson, type SchemaParameter } from "./panel";
 import type { ManualSession } from "./calibration";
 import type { DecodedFrame, ProtocolClient } from "./protocol";
+import { plan_prefix } from "./workspace_store";
 
-const plan_key = "rfbench.run.";
 const run_methods = { start: "run.start", continue: "run.continue", stop: "run.stop", clear: "run.clear" } as const;
 const monitor_methods = { start: "monitor.start", stop: "monitor.stop", clear: "monitor.clear", events: "monitor.events" } as const;
 
 /** A missing or broken entry gives none. */
-function keptPlan(device: string): RunPlan | null {
+function keptPlan(address: string): RunPlan | null {
   try {
-    const kept = JSON.parse(sessionStorage.getItem(plan_key + device) ?? "null") as RunPlan | null;
+    const kept = JSON.parse(sessionStorage.getItem(plan_prefix + address) ?? "null") as RunPlan | null;
     return kept !== null && Array.isArray(kept.profile?.steps) && Array.isArray(kept.off) ? kept : null;
   } catch {
     return null;
@@ -91,6 +92,7 @@ export interface LevelPrompt {
 export interface LevelRun {
   operation: string | null;
   name: string;
+  manual: boolean; // the generator is set by hand
   started: number;
   check: boolean; // only whether the tone arrives
   points: LevelPoint[];
@@ -303,7 +305,7 @@ export class DeviceSession {
   }
 
   noteWrite = (sequence: number): void => {
-    this.lastWriteSequence = sequence;
+    this.lastWriteSequence = Math.max(this.lastWriteSequence, sequence);
   };
 
   /** Named as pending after `pending_after_ms`, also when its chip is closed. */
@@ -463,7 +465,6 @@ export class DeviceSession {
         this.recording = event;
       }
     });
-    this.runPlan = keptPlan(deviceId);
     client
       .request<{ profiles?: Profile[]; fields?: RunFields }>("run.profiles")
       .then((answer) => {
@@ -562,6 +563,10 @@ export class DeviceSession {
           return;
         }
         this.listed = entry;
+        const plan = keptPlan(entry.address) ?? this.runPlan;
+        if (plan !== null) {
+          this.setPlan(plan);
+        }
       })
       .catch(() => {
         // Best effort: without it the device is named by its schema or id.
@@ -727,7 +732,7 @@ export class DeviceSession {
   }
 
   async startLevel(params: Record<string, unknown> & { name: string; check?: boolean }): Promise<void> {
-    this.levelRun = { operation: null, name: params.name, started: Date.now(), check: params.check === true, points: [], prompt: null, done: null };
+    this.levelRun = { operation: null, name: params.name, manual: params.generator === "manual", started: Date.now(), check: params.check === true, points: [], prompt: null, done: null };
     this.operationStatus = null;
     try {
       const { operation } = await this.client.request<RunResult>("calibration.level.run", { ...params, device: this.deviceId });
@@ -741,15 +746,25 @@ export class DeviceSession {
 
   setPlan(plan: RunPlan | null): void {
     this.runPlan = plan;
+    const address = this.listed?.address;
+    if (address === undefined) {
+      return; // stored when the list names the device
+    }
     try {
       if (plan === null) {
-        sessionStorage.removeItem(plan_key + this.deviceId);
+        sessionStorage.removeItem(plan_prefix + address);
       } else {
-        sessionStorage.setItem(plan_key + this.deviceId, JSON.stringify(plan));
+        sessionStorage.setItem(plan_prefix + address, JSON.stringify(plan));
       }
     } catch {
       // without storage it goes with the page
     }
+  }
+
+  /** A zoom for the views open now: one that none takes is dropped. */
+  askZoom(zoom: NonNullable<DeviceSession["runZoom"]>): void {
+    this.runZoom = zoom;
+    void tick().then(() => (this.runZoom = null));
   }
 
   /** `monitor.start`, `monitor.stop`, `monitor.clear` or `monitor.events`; a refusal throws. */
@@ -854,7 +869,7 @@ export class DeviceSession {
     this.commandError = null;
     this.runPending = run;
     try {
-      await this.write(parameter.id, run);
+      await this.send([[parameter.id, run]]);
     } catch (reason) {
       this.commandError = errorMessage(reason);
     }
@@ -866,12 +881,30 @@ export class DeviceSession {
     await this.writeAll([[id, value]]);
   }
 
+  /** `writeAll` for a button or a key: a refusal stands in `commandError`. */
+  async command(changes: [string, unknown][]): Promise<boolean> {
+    this.commandError = null;
+    try {
+      await this.writeAll(changes);
+      return true;
+    } catch (reason) {
+      this.commandError = errorMessage(reason);
+      return false;
+    }
+  }
+
   /** In order; the first `rejected` outcome throws as `write` does. */
   async writeAll(changes: [string, unknown][]): Promise<void> {
-    const response = await this.client.request<{ results?: { outcome: string; message?: string }[] }>("device.write", {
+    await this.send(changes, this.noteWrite);
+  }
+
+  /** `written` greys the frames of older settings, also when an entry was refused. */
+  private async send(changes: [string, unknown][], written?: (sequence: number) => void): Promise<void> {
+    const response = await this.client.request<{ results?: { outcome: string; message?: string }[]; settings_sequence?: number }>("device.write", {
       device: this.deviceId,
       changes,
     });
+    written?.(response.settings_sequence ?? 0);
     const refused = response.results?.find((entry) => entry.outcome === "rejected");
     if (refused !== undefined) {
       throw new Error(refused.message ?? "rejected");

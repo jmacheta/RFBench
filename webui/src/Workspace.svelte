@@ -793,6 +793,7 @@
         index={0}
         mins={[panel_width.min, panel_width.plots]}
         label="Resize the device panel"
+        resetText="the default width"
         total={() => workArea?.clientWidth ?? 0}
         onSizes={([width]) => setPrefs({ width: Math.round(Math.min(panel_width.max, width)) })}
         onReset={() => setPrefs({ width: panel_width.initial })}

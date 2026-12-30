@@ -6,7 +6,6 @@
   import { seriesColor, seriesName, frameStep } from "./lib/plot";
   import { channelLabel } from "./lib/views";
   import PlotMenu from "./PlotMenu.svelte";
-  import ReadoutCorner from "./ReadoutCorner.svelte";
   import TraceReadout from "./TraceReadout.svelte";
   import { axisSetting, holdRange, withAxis, type Range } from "./lib/axis";
   import { demodReadout, iqRange, iqViewChannels } from "./lib/iq";
@@ -150,6 +149,8 @@
         {unit}
         {scheme}
         {stale}
+        results={readout?.rows}
+        warnings={readout?.warnings}
         streamId={stream.id}
         label={label}
         markers={measure.of(streamId).markers}
@@ -168,9 +169,6 @@
         onResetRange={() => setRange(null)}
         onMenu={(event, x, hit, resetZoom) => void menu?.open(event, { x, hit, frame, markable: true, channel: channels[0], resetZoom })}
       />
-      {#if readout !== null}
-        <ReadoutCorner rows={[]} results={readout.rows} warnings={readout.warnings} />
-      {/if}
     {/if}
   </div>
   <PlotMenu bind:this={menu} {session} streamId={stream.id} />

@@ -478,3 +478,35 @@ export function tablePoints(tables: PointTable[], channels: string[], shown: str
     });
   });
 }
+
+/** The pointer in the units `posToVal` and `valToPos` take: CSS pixels from the plot area's corner (`bbox` is in canvas pixels). */
+export function plotPoint(plot: uPlot, event: { clientX: number; clientY: number }): { px: number; py: number } {
+  const area = plot.over.getBoundingClientRect();
+  return { px: event.clientX - area.left, py: event.clientY - area.top };
+}
+
+/** Within 8 px in x at any height: on a noisy trace the point jumps with every sweep. */
+export function nearestMarker(markers: { id: string; px: number; py?: number }[], px: number, py = 0): string {
+  let best = "";
+  let bestDx = 8;
+  let bestDy = Infinity;
+  for (const marker of markers) {
+    const dx = Math.abs(marker.px - px);
+    const dy = Math.abs((marker.py ?? py) - py);
+    if (dx < bestDx || (dx === bestDx && dy < bestDy)) {
+      bestDx = dx;
+      bestDy = dy;
+      best = marker.id;
+    }
+  }
+  return best;
+}
+
+/** `from`–`to` with a little room, within the data as a drag would be; null where the window misses the data. */
+export function zoomWindow(from: number, to: number, xs: ArrayLike<number>): { min: number; max: number } | null {
+  if (xs.length === 0 || to < xs[0] || from > xs[xs.length - 1]) {
+    return null;
+  }
+  const margin = 0.02 * (to - from);
+  return { min: Math.max(xs[0], from - margin), max: Math.min(xs[xs.length - 1], to + margin) };
+}

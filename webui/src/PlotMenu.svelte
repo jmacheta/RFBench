@@ -28,11 +28,7 @@
   }
 
   async function write(id: string, value: JsonValue): Promise<void> {
-    try {
-      await session.write(id, value);
-    } catch (reason) {
-      session.commandError = reason instanceof Error ? reason.message : String(reason);
-    }
+    await session.command([[id, value]]);
   }
 
   function hitOf(press: Press): Hit | null {

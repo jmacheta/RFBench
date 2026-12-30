@@ -26,3 +26,15 @@ export function nameParts(name: string): [string, string] {
   const found = serial_part.exec(name);
   return found === null ? [name, ""] : [found[1], found[2]];
 }
+
+/** The device of `#/device/…`; null for another page and for a broken link. */
+export function deviceOf(hash: string): string | null {
+  if (!hash.startsWith("#/device/")) {
+    return null;
+  }
+  try {
+    return decodeURIComponent(hash.slice("#/device/".length));
+  } catch {
+    return null;
+  }
+}

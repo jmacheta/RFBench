@@ -22,7 +22,7 @@
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
   import { drawnMemories, drawnTraces, holds, memoryDash, traceOfMarker, type DrawnMemory } from "./lib/traces";
-  import { gammaOf, impedance, markersOnChannel, nearestPoint, reactanceCircle, referenceOhm, resistanceCircle, smith_grid, tileChannels } from "./lib/vna";
+  import { impedanceText, gammaOf, impedance, markersOnChannel, nearestPoint, reactanceCircle, referenceOhm, resistanceCircle, smith_grid, tileChannels } from "./lib/vna";
 
   let {
     session,
@@ -443,10 +443,7 @@
     if (parameter === undefined) {
       return;
     }
-    try {
-      await session.client.request("device.write", { device: session.deviceId, changes: [[parameter.id, x]] });
-    } catch {
-    }
+    await session.command([[parameter.id, x]]);
   }
 
   function onKeyDown(event: KeyboardEvent): void {
@@ -465,13 +462,16 @@
       window: xs[xs.length - 1] - xs[0],
       centre: (xs[0] + xs[xs.length - 1]) / 2,
     };
-    const action = keyAction(event.key, event.shiftKey, context);
+    const action = keyAction(event, context);
     if (action === null) {
       return;
     }
     event.preventDefault();
     if (action.type === "markers") {
       void measure.update(streamId, { markers: action.markers });
+      if (action.pick !== undefined) {
+        measure.pick(streamId, action.pick);
+      }
     } else {
       void writeToCenter(action.x);
     }
@@ -485,8 +485,7 @@
     const im = values[2 * index + 1];
     const frequency = frequencies[index] === undefined ? "" : readoutText(frequencies[index], frame?.header.x.unit ?? "", pointSpacing(frequencies));
     if (smith) {
-      const z = impedance(re, im, z0);
-      return `${frequency}  Z ${numberText(z.r.toFixed(2))} ${z.x < 0 ? "−" : "+"} j${numberText(Math.abs(z.x).toFixed(2))} Ω`;
+      return `${frequency}  ${impedanceText(impedance(re, im, z0))}`;
     }
     return `${frequency}  |${channel.toUpperCase()}| ${numberText(Math.hypot(re, im).toFixed(4))} ∠ ${numberText(((Math.atan2(im, re) * 180) / Math.PI).toFixed(1))}°`;
   }
@@ -531,6 +530,7 @@
         cursor = -1;
         dragId = "";
       }}
+      onpointercancel={onPointerUp}
       onkeydown={onKeyDown}
       oncontextmenu={(event) => onContextMenu(event)}
     ></canvas>

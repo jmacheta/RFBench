@@ -68,3 +68,27 @@ test("a double click on a divider makes the parts equal, nested and between spli
   await between.dblclick();
   expect(Math.abs((await part(0)) - (await part(1)))).toBeLessThan(3);
 });
+
+test("the panel's divider says where it stands and what a double click sets", async ({ page }) => {
+  await openSim(page);
+  await showRail(page);
+  const divider = page.getByRole("separator", { name: "Resize the device panel" });
+  await expect(divider).toHaveAttribute("title", "Drag to resize, double click for the default width");
+  await expect(divider).toHaveAttribute("aria-valuenow", /^\d+$/);
+});
+
+test("a broken link and a first connection that fails still come up", async ({ page }) => {
+  let refused = false;
+  await page.routeWebSocket(/\/ws$/, (socket) => {
+    if (refused) {
+      socket.connectToServer();
+    } else {
+      refused = true;
+      void socket.close();
+    }
+  });
+  await page.goto("/#/device/%");
+  await expect(page.getByRole("alert")).toContainText("Could not connect");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.locator("main")).not.toBeEmpty();
+});

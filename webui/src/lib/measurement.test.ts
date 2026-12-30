@@ -166,6 +166,7 @@ it("shows what the server took only in the field's own unit", () => {
   // The carrier row's value is a level; its x is the frequency.
   expect(takenParts(field("carrier"), rows, "Hz", "dBm")).toEqual({ text: "100", unit: "MHz" });
   expect(takenParts(field("int_start"), rows, "Hz", "dBm")).toEqual({ text: "3", unit: "kHz" });
+  expect(takenParts({ ...field("carrier"), unit: "x" }, [{ id: "carrier", x: 1500, x_unit: "m" } as never], "m", "dBm")).toEqual({ text: "1.5", unit: "km" });
   expect(takenParts(field("carrier"), [], "Hz", "dBm")).toBeNull();
 });
 

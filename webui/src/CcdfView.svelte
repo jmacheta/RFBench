@@ -66,7 +66,7 @@
       ...[10, 1, 0.1, 0.01].map((percent) => {
         const samples = Number(frame?.header.provenance["iqv.samples"] ?? 0);
         const level = percent * samples < 100 ? null : ccdfLevel(xs, curve, percent); // rarer than one sample
-        return { label: `${percent} %`, value: level === null ? "–" : levelText(Math.min(level, Number(info["ccdf.papr"])), "dB") };
+        return { label: `${percent} %`, value: level === null ? "–" : levelText(typeof info["ccdf.papr"] === "number" ? Math.min(level, info["ccdf.papr"]) : level, "dB") };
       }),
     ];
   });

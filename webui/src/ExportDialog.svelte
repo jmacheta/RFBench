@@ -80,6 +80,9 @@
     }
   }
 
+  // Those of the picture, which name the file.
+  let kept: TilePicture[] = [];
+
   function draw(): void {
     const tiles = untrack(() => chosen);
     canvas = null;
@@ -89,7 +92,9 @@
       return;
     }
     const hidden = new Map([...leftOut].map(([key, traces]) => [key, new Set(traces)]));
-    const drawn = drawPicture(() => tiles.flatMap((id) => read(id) ?? []), $state.snapshot(settings), { title, note, server }, hidden);
+    const pictures = tiles.flatMap((id) => read(id) ?? []);
+    const drawn = drawPicture(() => pictures, $state.snapshot(settings), { title, note, server }, hidden);
+    kept = pictures;
     canvas = drawn;
     pixels = { width: drawn.width, height: drawn.height };
     paper?.replaceChildren(drawn);
@@ -99,6 +104,7 @@
   $effect(() => {
     void [chosen.join(), JSON.stringify(settings), title, note, JSON.stringify([...leftOut].map(([key, traces]) => [key, ...traces]))];
     pixels = null; // nothing to save until it is drawn
+    message = "";
     if (!shown) {
       return;
     }
@@ -146,16 +152,16 @@
   const too_large = "The picture is too large for this browser: choose a lower resolution.";
 
   async function save(): Promise<void> {
-    const pictures = chosen.flatMap((id) => read(id) ?? []);
+    const pictures = kept;
     const blob = canvas === null ? null : await pngOf(canvas, settings.dpi);
     if (blob === null) {
       message = too_large;
       return;
     }
     const devices = [...new Set(pictures.map((picture) => picture.device))];
-    const names = [...new Set(pictures.map((picture) => picture.stream.id))];
+    const streamIds = [...new Set(pictures.map((picture) => picture.stream.id))];
     const time = pictures.map((picture) => picture.frame.header.time).sort().at(-1) ?? "";
-    downloadBlob(blob, exportFileName(devices.length === 1 ? devices[0] : "rfbench", names.length === 1 ? names[0] : "export", time, "png"));
+    downloadBlob(blob, exportFileName(devices.length === 1 ? devices[0] : "rfbench", streamIds.length === 1 ? streamIds[0] : "export", time, "png"));
     dialog?.close();
   }
 

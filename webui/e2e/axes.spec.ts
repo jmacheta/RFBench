@@ -236,3 +236,16 @@ test("a range set on an axis stays with the tile, moves by wheel and drag and go
   await phase.getByRole("button", { name: "Set", exact: true }).click();
   await expect(tile(page, 3).locator("[data-vna-view]")).toHaveAttribute("data-y2-max", "90");
 });
+
+test("a sideways scroll and the browser's zoom keys leave an axis as it is", async ({ page }) => {
+  await open(page, "sim:vna?speed=5");
+  const plot = tile(page, 1).locator("[data-vna-view]");
+  await expect(plot).toHaveAttribute("data-y-min", /-?\d/);
+  const held = await plot.getAttribute("data-y-min");
+  const handle = tile(page, 1).getByRole("button", { name: "Y axis range" });
+  await handle.hover();
+  await page.mouse.wheel(80, 0);
+  await handle.press("Control+-");
+  await page.waitForTimeout(300);
+  await expect(plot).toHaveAttribute("data-y-min", held!);
+});

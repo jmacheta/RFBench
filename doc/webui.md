@@ -72,8 +72,8 @@ Keys on a focused plot:
 | Key | Action |
 | --- | --- |
 | arrows left, right | move the active marker (Shift: faster) |
-| arrows up, down | next peak |
-| `p`, `n` | peak, next peak |
+| arrows up, down | new marker at the next peak right or left of the active one, and makes it active |
+| `p`, `n` | new marker at the peak, at the centre |
 | `c` | marker to center |
 | Delete | remove the marker |
 

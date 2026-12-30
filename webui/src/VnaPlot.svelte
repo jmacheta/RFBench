@@ -5,7 +5,7 @@
   import { axisSetting, drawClipSigns, holdRange, levelRange, niceRange, withAxis, type Range } from "./lib/axis";
   import uPlot from "uplot";
   import "uplot/dist/uPlot.min.css";
-  import { axisScale, axisStyle, axisTitle, axisValues, cssColor, drawFailing, drawingPicture, failingPoints, isLeftOut, isStale, limitColor, limitStroke, pixelRatio, plot_font, plotProvenance, scaleFrequency, tickTexts, type Failing, type LimitPiece, frameStep } from "./lib/plot";
+  import { nearestMarker, plotPoint, axisScale, axisStyle, axisTitle, axisValues, cssColor, drawFailing, drawingPicture, failingPoints, isLeftOut, isStale, limitColor, limitStroke, pixelRatio, plot_font, plotProvenance, scaleFrequency, tickTexts, type Failing, type LimitPiece, frameStep } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
   import { channelText, memoryTrace, type ViewPicture } from "./lib/picture";
   import { aspectOf, plotPicture, type EdgeName } from "./lib/picture_plot";
@@ -14,7 +14,7 @@
   import ReadoutCorner from "./ReadoutCorner.svelte";
   import ZoomButtons from "./ZoomButtons.svelte";
   import { cornerRows, frameX, plotX } from "./lib/readout";
-  import { failingOf, limitPieces, sampleLimitLine, worstLimit } from "./lib/limits";
+  import { failingOf, limitPieces, sampleLimitLine, worstLimits } from "./lib/limits";
   import { measureOfFrame, speed_of_light, timeDomainNotice, type MeasureHeader, type Readout, type TimeDomainReadout } from "./lib/measure";
   import { placeMarker } from "./lib/markers";
   import { writableParameter } from "./lib/rendered";
@@ -104,7 +104,7 @@
     });
   });
   const corner = $derived(format === "time" ? [] : cornerRows(readouts, frame?.header.x.unit ?? "", measure.active(streamId), frameStep(frame), format).map((row, at) => (shown.length > 1 ? { ...row, extra: `${readouts[at].channel.toUpperCase()} ${row.extra}` } : row)));
-  const limitCorner = $derived(worstLimit(measureOfFrame(frame)?.limits));
+  const limitCorner = $derived(worstLimits(measureOfFrame(frame)?.limits));
   let missing = $state("");
 
   function curveNoticeOf(header: MeasureHeader | null | undefined, live: { name: string; index: number }[], drawn: DrawnMemory[]): string {
@@ -156,8 +156,7 @@
     if (plot === null) {
       return null;
     }
-    const rect = plot.root.getBoundingClientRect();
-    const value = plot.posToVal(event.clientX - rect.left - plot.bbox.left, "x");
+    const value = plot.posToVal(plotPoint(plot, event).px, "x");
     return Number.isFinite(value) ? frameX(value, xUnit) : null;
   }
 
@@ -166,32 +165,14 @@
   }
 
   function markerAt(event: MouseEvent): string {
+    const canvas = plot;
     // The x of a time domain view is no frequency.
-    if (format === "time") {
+    if (format === "time" || canvas === null) {
       return "";
     }
-    const xs = frameXs();
     const readouts = measureOfFrame(frame)?.markers ?? []; // the lines stand at every marker's x
-    const x = frameXAt(event);
-    if (x === null || xs.length < 2 || readouts.length === 0 || plot === null) {
-      return "";
-    }
-    const spacing = (xs[xs.length - 1] - xs[0]) / (xs.length - 1);
-    // A marker is a vertical line, so only x matters.
-    const hit = Math.max((8 * (xs[xs.length - 1] - xs[0])) / plot.bbox.width, spacing);
-    let best = "";
-    let bestDistance = hit;
-    for (const readout of readouts) {
-      if (!readout.found || readout.x === undefined) {
-        continue;
-      }
-      const distance = Math.abs(readout.x - x);
-      if (distance <= bestDistance) {
-        bestDistance = distance;
-        best = readout.id;
-      }
-    }
-    return best;
+    const at = readouts.flatMap((readout) => (readout.found && readout.x !== undefined ? [{ id: readout.id, px: canvas.valToPos(plotX(readout.x, xUnit), "x") }] : []));
+    return nearestMarker(at, plotPoint(canvas, event).px);
   }
 
   function onContextMenu(event: MouseEvent, row = ""): void {
@@ -224,6 +205,8 @@
     if (dragId !== "") {
       measure.pick(streamId, dragId);
       if (container !== null) {
+        // The drag goes on over the axes; uPlot's zoom gesture is off for it.
+        container.setPointerCapture(event.pointerId);
         container.style.cursor = "grabbing";
       }
     }
@@ -259,13 +242,14 @@
     if (parameter === undefined) {
       return;
     }
-    try {
-      await session.client.request("device.write", { device: session.deviceId, changes: [[parameter.id, x]] });
-    } catch {
-    }
+    await session.command([[parameter.id, x]]);
   }
 
   function onKeyDown(event: KeyboardEvent): void {
+    // No marker is drawn on the time axis.
+    if (format === "time") {
+      return;
+    }
     const xs = frameXs();
     if (xs.length === 0) {
       return;
@@ -281,13 +265,16 @@
       window: xs[xs.length - 1] - xs[0],
       centre: (xs[0] + xs[xs.length - 1]) / 2,
     };
-    const action = keyAction(event.key, event.shiftKey, context);
+    const action = keyAction(event, context);
     if (action === null) {
       return;
     }
     event.preventDefault();
     if (action.type === "markers") {
       void measure.update(streamId, { markers: action.markers });
+      if (action.pick !== undefined) {
+        measure.pick(streamId, action.pick);
+      }
     } else {
       void writeToCenter(action.x);
     }
@@ -396,7 +383,7 @@
     };
     const nextY = axisRange("y");
     ranges = { y: nextY, y2: format === "magphase" ? axisRange("y2") : null };
-    const key = [format, xUnit, format === "time" ? timeAxisScale.unit : "", ...[...lines, ...memoryLines].map((line) => `${line.label}:${line.scale}:${line.color}`), scheme].join("|");
+    const key = [format, xUnit, format === "time" ? timeAxisScale.unit : "", unitsNow.y, unitsNow.y2, ...[...lines, ...memoryLines].map((line) => `${line.label}:${line.scale}:${line.color}`), scheme].join("|");
     const data = plotData();
     const extent: [number, number] = [xValues[0], xValues[xValues.length - 1]];
     if (plot === null || key !== plotKey) {
@@ -973,13 +960,14 @@
       data-stream={stream.id}
       data-stale={stale ? "true" : "false"}
       role="application"
-      aria-label={`${view} plot; the arrow keys move the marker`}
+      aria-label={format === "time" ? `${view} plot` : `${view} plot; the arrow keys move the marker`}
       tabindex="0"
-      title={key_help}
+      title={format === "time" ? undefined : key_help}
       onpointerdown={onPointerDown}
       onpointermove={onPointerMove}
       onpointerup={onPointerUp}
-      onpointerleave={() => (dragId = "")}
+      onpointerleave={onPointerUp}
+      onpointercancel={onPointerUp}
       onkeydown={onKeyDown}
       oncontextmenu={(event) => onContextMenu(event)}
     ></div>

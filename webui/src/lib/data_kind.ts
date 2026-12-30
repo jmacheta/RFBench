@@ -37,5 +37,5 @@ export const applies = {
   trace_processing: [...real, "sparam", "sparam_zero_span", "sparam_power"] as DataKind[],
   complex_processing: ["sparam", "sparam_zero_span", "sparam_power"] as DataKind[],
   transducers: real,                                    // a factor corrects a level
-  limit_format: ["sparam", "sparam_zero_span", "sparam_power"] as DataKind[],
+  s_format: ["sparam", "sparam_zero_span", "sparam_power"] as DataKind[], // of a limit line or a ripple table
 };

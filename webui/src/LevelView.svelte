@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { heldMax } from "./lib/level";
   import { getContext, onMount, untrack } from "svelte";
   import { formatQuantity, levelText } from "./lib/format";
   import { latestFrames } from "./lib/latest";
@@ -25,7 +26,7 @@
       const now = `${tuned === undefined ? "" : next.header.provenance[tuned.id]}:${next.channels.map((channel) => channel.unit).join()}`;
       const held = now === at ? untrack(() => highest) : {};
       at = now;
-      highest = Object.fromEntries(next.channels.map((channel) => [channel.id, Math.max(held[channel.id] ?? -Infinity, channel.values[0])]));
+      highest = Object.fromEntries(next.channels.map((channel) => [channel.id, heldMax(held[channel.id], channel.values[0])]));
     }),
   );
   onMount(() => latestFrames(session, stream.id, (next) => (frame = next)));
@@ -35,7 +36,7 @@
   const rows = $derived(
     (frame?.channels ?? []).map((channel) => {
       const value = channel.values[0];
-      const most = Math.max(highest[channel.id] ?? value, value);
+      const most = heldMax(highest[channel.id], value);
       return { id: channel.id, name: channelLabel(stream, channel.id), text: levelText(value, channel.unit), share: share(value), most: levelText(most, channel.unit), mostShare: share(most) };
     }),
   );

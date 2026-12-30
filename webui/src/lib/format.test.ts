@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { display_digits, fieldParts, formatParts, formatQuantity, formatReadonly, formatSI, formatValue, isQuantityText, levelText, numberText, outcomeText, parseQuantity, pointSpacing, readAlike, readoutText, roundTo, stepText, windowText } from "./format";
+import { commitNumber, display_digits, fieldParts, formatParts, formatQuantity, formatReadonly, formatSI, formatValue, isQuantityText, levelText, numberText, outcomeText, optionalQuantity, parseQuantity, pointSpacing, readAlike, readoutText, roundTo, stepText, windowText } from "./format";
 
 /** Fails the test when the text is no quantity of the unit. */
 function parsed(text: string, unit: string): number {
@@ -303,5 +303,25 @@ describe("the edges of parsing and showing", () => {
   });
   it("shows every value as text", () => {
     expect([null, undefined, true, false, 2, "a", [1]].map(formatValue)).toEqual(["—", "—", "true", "false", "2", "a", "[1]"]);
+  });
+});
+
+describe("a field that may stay empty", () => {
+  it("takes the fallback only when empty, never for a text it cannot read", () => {
+    expect(optionalQuantity("", "Hz", 5)).toBe(5);
+    expect(optionalQuantity("  ", "Hz")).toBeNull();
+    expect(optionalQuantity("900 MHz", "Hz", 5)).toBe(9e8);
+    expect(optionalQuantity("900 MHzz", "Hz", 5)).toBeNull();
+  });
+});
+
+describe("a number typed beside its unit", () => {
+  it("takes the unit, and says why it takes nothing", () => {
+    const taken: number[] = [];
+    const commit = (value: string, unit: string): string => commitNumber({ value }, "Offset", unit, (number) => taken.push(number));
+    expect([commit("-3 dB", "dB"), commit("20 %", "%"), commit("7", "")]).toEqual(["", "", ""]);
+    expect(commit("-3 dBm", "dB")).toBe("Offset: unknown unit `dBm`");
+    expect(commit("x", "")).toBe("Offset: not a number");
+    expect(taken).toEqual([-3, 20, 7]);
   });
 });

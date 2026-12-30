@@ -36,7 +36,7 @@
   let stop = $state("");
   let level = $state("");
   let name = $state("bench");
-  let renamed = $state("");
+  let renamed = $state<string | null>(null); // null until edited
   let setLevel = $state("");
   let editing = $state<{ name: string; to: string } | null>(null);
   let deleting = $state<string | null>(null);
@@ -185,7 +185,7 @@
   }
 
   function begin(check: boolean): void {
-    renamed = name;
+    renamed = null;
     void attempt(() =>
       session.startLevel({
         name,
@@ -204,21 +204,28 @@
     if (run == null || prompt == null) {
       return;
     }
-    const set = number(setLevel, "dBm");
-    run.prompt = null;
+    const set = setLevel.trim() === "" ? null : parseQuantity(setLevel, "dBm");
+    if (set !== null && !set.ok) {
+      error = `Level: ${set.reason}`;
+      return;
+    }
     void attempt(async () => {
       await session.client.request("calibration.level.continue", {
         device: session.deviceId,
         operation: prompt.operation,
-        ...(set === null || set === prompt.level_dbm ? {} : { level_dbm: set }),
+        ...(set === null || set.value === prompt.level_dbm ? {} : { level_dbm: set.value }),
       });
+      // Only now: a refusal leaves the prompt to answer again.
+      if (run.prompt === prompt) {
+        run.prompt = null;
+      }
       setLevel = "";
     });
   }
 
   function save(): void {
     void attempt(async () => {
-      if (summary !== undefined && renamed !== summary.name) {
+      if (summary !== undefined && renamed !== null && renamed !== summary.name) {
         await session.client.request("calibration.level.rename", { device: session.deviceId, name: summary.name, to: renamed });
       }
       session.levelRun = null;
@@ -328,7 +335,7 @@
         <input id="level-loss" type="text" inputmode="decimal" bind:value={loss} disabled={lossFile !== null} />
         <label for="level-s2p">or S2P file</label>
         <span>
-          <input id="level-s2p" type="file" accept=".s2p" onchange={(event) => { const file = event.currentTarget.files?.[0]; if (file !== undefined) { void encodeFile(file).then((base64) => (lossFile = { name: file.name, base64 })); } }} />
+          <input id="level-s2p" type="file" accept=".s2p" onchange={(event) => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ""; if (file !== undefined) { void attempt(async () => (lossFile = { name: file.name, base64: await encodeFile(file) })); } }} />
           {#if lossFile !== null}
             {lossFile.name} <button onclick={() => (lossFile = null)}>Remove</button>
           {/if}
@@ -384,7 +391,7 @@
           <p class="dim">{line}</p>
         {/each}
       {/if}
-      {#if run!.done !== null && source === "manual"}
+      {#if run!.done !== null && run!.manual}
         <p role="status">Switch the output of your generator off.</p>
       {/if}
       {#if run!.done?.restore_problem !== undefined}
@@ -419,7 +426,7 @@
       {:else if summary !== undefined}
         <div class="grid">
           <label for="level-saved">Name</label>
-          <input id="level-saved" type="text" bind:value={renamed} />
+          <input id="level-saved" type="text" value={renamed ?? run!.name} oninput={(event) => (renamed = event.currentTarget.value)} />
         </div>
         <div class="bar"><button class="primary" onclick={save}>Save</button></div>
       {:else}

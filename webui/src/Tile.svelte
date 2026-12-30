@@ -268,17 +268,17 @@
       devPop = false;
     }
   }
-  // Stops here, so a rail open behind the popup does not hide as well.
-  function onDocKeydown(event: KeyboardEvent): void {
+  // The panel behind the popup stays.
+  function onDevKeydown(event: KeyboardEvent): void {
     if (devPop && event.key === "Escape") {
       devPop = false;
       devBtn?.focus();
-      event.stopImmediatePropagation();
+      event.preventDefault();
+      event.stopPropagation();
     }
   }
   onMount(() => {
     window.addEventListener("mousedown", onDocMousedown);
-    window.addEventListener("keydown", onDocKeydown);
   });
   $effect(() => {
     if (session.schema !== null && session.listed !== null) {
@@ -304,7 +304,6 @@
 
   onDestroy(() => {
     window.removeEventListener("mousedown", onDocMousedown);
-    window.removeEventListener("keydown", onDocKeydown);
   });
 
   let handle = $state<ReturnType<typeof TileHandle> | undefined>(undefined);
@@ -341,7 +340,8 @@
     {#if outputOn(schema, session.values)}
       <span class="output-mark" title="The generator output is on">output on</span>
     {/if}
-    <span class="devlist">
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <span class="devlist" onkeydown={onDevKeydown}>
       <button
         class="devbtn"
         bind:this={devBtn}

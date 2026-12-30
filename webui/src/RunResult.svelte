@@ -15,7 +15,7 @@
 <section class="result" aria-label="Run result">
   <p class="verdict" class:pass={run.passed === true} class:fail={run.passed === false} data-testid="run-verdict">{verdict || " "}</p>
   {#if run.problem !== ""}<p class="fail" role="alert">{run.problem}</p>{/if}
-  {#each run.warnings as warning (warning)}<p class="warning">{warning}</p>{/each}
+  {#each run.warnings as warning, at (at)}<p class="warning">{warning}</p>{/each}
   <table>
     <thead>
       <tr><th scope="col">Frequency</th><th scope="col">{run.unit}</th><th scope="col">Margin dB</th><th scope="col"><span class="sr-only">Stage</span></th></tr>
@@ -27,7 +27,7 @@
           <th scope="rowgroup" title={step.name}>{step.name}</th>
           <td colspan="3" class={said.tone}>{said.text}</td>
         </tr>
-        {#each step.warnings as warning (warning)}
+        {#each step.warnings as warning, at (at)}
           <tr><td colspan="4" class="warning">{warning}</td></tr>
         {/each}
         {#each run.emissions.filter((emission) => emission.step === step.id) as emission (emission.id)}

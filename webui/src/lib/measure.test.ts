@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { activeMarker, addMarker, adoptMarkers, deleteMarker, detectorParameter, markerKindLabel, markerSummary, noiseDetector, nextMarkerId, placeMarker, setReference, setTrack } from "./markers";
 import { calibrationText, cornerRows, measureSegments, frameX, plotLevel, plotX, provenanceLine, readoutChannelIndex } from "./readout";
-import { failingOf, limitLevel, addLimitPoint, limitSummary, limitTooltip, newLimit, nextLimitId, nextRippleId, rippleSummary, rippleTooltip, sampleLimitLine, limitPieces, worstLimit } from "./limits";
+import { failingOf, limitLevel, addLimitPoint, limitSummary, limitTooltip, newLimit, nextLimitId, nextRippleId, rippleSummary, rippleTooltip, sampleLimitLine, limitPieces, worstLimits, referLimit } from "./limits";
 import { distanceOfSeconds, measureOfFrame, newTransducer, sFormatUnit, sameAxis, moveFixtureUp, secondsOfDistance, speed_of_light, timeDomainNotice, windowCentre, type FixtureSetting, type LimitSetting, type MeasureHeader, type PointFormats, type RippleBandSetting, type RippleTableSetting, type TimeDomainReadout, type TraceEntry, type TraceSetting } from "./measure";
 import methods from "./fixtures/methods.json";
 import { measureOf } from "./measure.svelte";
@@ -274,6 +274,14 @@ describe("measure header texts", () => {
     expect(rows[2]).toMatchObject({ y: "−6.02", yu: "dB ∠ 90.0°" });
     expect(rows[3]).toMatchObject({ found: false, note: "not found — out of window" });
     expect(rows[4]).toMatchObject({ found: false, note: "not found" });
+  });
+  it("writes a delta of a unit without a power scale in that unit", () => {
+    const delta = (unit: string): string => cornerRows([{ id: "M2", channel: "t", found: true, unit, x: 1, y: 6000, dx: 0, dy: 5000, warnings: [] }], "s", "", 1)[0].delta;
+    expect(delta("Hz")).toMatch(/ 5 kHz$/);
+    expect(delta("Hz")).not.toContain("dB");
+    for (const unit of ["dBm", "W", "V"]) {
+      expect(delta(unit)).toMatch(/ dB$/);
+    }
   });
   it("shows interpolated marker positions in the prefix unit, not raw Hz", () => {
     const rows = cornerRows([{ id: "M2", channel: "t", found: true, unit: "dBm", x: 100678300, y: -50, dx: -3260650, dy: -1, warnings: [] }],
@@ -632,6 +640,16 @@ describe("MeasureState", () => {
     expect(state.of("spectrum").traces.map((trace) => [trace.id, trace.math ?? ""])).toEqual([[1, ""], [2, ""]]);
     expect(state.of("spectrum").markers).toEqual([{ id: "M1", kind: "peak", trace_no: 2 }]);
   });
+  it("moves a removed trace's limit lines and ripple tables to its channel's plain trace", async () => {
+    const { state, sent } = recorded();
+    const id = state.addTrace("spectrum");
+    await state.updateTrace("spectrum", id, { source: "trace[2]" });
+    await state.update("spectrum", { limits: [{ id: "L1", trace_no: id }] as never, ripple: [{ id: "R1", trace_no: id }] as never });
+    await state.removeTrace("spectrum", id);
+    const last = sent.at(-1)!.params;
+    expect(last.limits).toEqual([{ id: "L1", trace_no: 2 }]);
+    expect(last.ripple).toEqual([{ id: "R1", trace_no: 2 }]);
+  });
   it("drops the memory of a trace that reads another channel", async () => {
     const { state } = recorded();
     const id = state.addTrace("spectrum");
@@ -786,7 +804,7 @@ describe("limit lines", () => {
     expect(sampleLimitLine(line, [1, 2, 0.5], "MHz", 1e6, -10)).toEqual([-10, -10, NaN]);
   });
   it("takes the readout corner's worst margin from the evaluated lines", () => {
-    expect(worstLimit(null)).toBe(null);
+    expect(worstLimits(null)).toEqual([]);
     const report = {
       passed: false,
       lines: [
@@ -795,10 +813,13 @@ describe("limit lines", () => {
         { id: "L3", name: "", reason: "", passed: false, worst_margin: -10, worst_x: 2e6, ranges: [[2e6, 2e6] as [number, number]], unit: "dBm" },
       ],
     };
-    expect(worstLimit(report)).toEqual({ passed: false, worst: -10, unit: "dB" });
-    expect(worstLimit({ passed: true, lines: [{ id: "L1", name: "", reason: "skipped" }] })).toBe(null);
+    expect(worstLimits(report)).toEqual([{ passed: false, worst: -10, unit: "dB" }]);
+    expect(worstLimits({ passed: true, lines: [{ id: "L1", name: "", reason: "skipped" }] })).toEqual([]);
+    // Margins of different units are not compared.
+    const swr = { id: "L4", name: "", reason: "", passed: true, worst_margin: 0.5, worst_x: 0, ranges: [], unit: "" };
+    expect(worstLimits({ passed: false, lines: [report.lines[2], swr] })).toEqual([{ passed: false, worst: -10, unit: "dB" }, { passed: true, worst: 0.5, unit: "" }]);
     // An SWR of +∞ against an upper line.
-    expect(worstLimit({ passed: false, lines: [{ id: "L1", name: "", reason: "", passed: false, worst_margin: "-inf", worst_x: 0, ranges: [], unit: "" }] })).toEqual({ passed: false, worst: -Infinity, unit: "" });
+    expect(worstLimits({ passed: false, lines: [{ id: "L1", name: "", reason: "", passed: false, worst_margin: "-inf", worst_x: 0, ranges: [], unit: "" }] })).toEqual([{ passed: false, worst: -Infinity, unit: "" }]);
   });
   it("names the failing lines in the badge's tooltip", () => {
     expect(limitTooltip({ passed: true, lines: [] })).toBe("limit lines pass");
@@ -1055,6 +1076,20 @@ describe("marker edits", () => {
 });
 
 describe("limit line sampling and verdict texts", () => {
+  it("takes a line's unit from its reference and the trace, and starts its values anew", () => {
+    const line = limit({ points: [{ x: 1, y: -50 }, { x: 2, y: -40 }], unit: "dBm" });
+    const real = { unit: "dBm", complex: false, values: new Float32Array([-63]) };
+    const relative = { ...line, ...referLimit(line, { reference: "ref_level" }, real) };
+    expect(relative).toMatchObject({ relative: true, reference: "ref_level", unit: "dB", points: [{ x: 1, y: 0 }, { x: 2, y: 0 }] });
+    const offset = { ...relative, points: [{ x: 1, y: -10 }, { x: 2, y: -10 }] };
+    expect(referLimit(offset, { reference: "M1" }, real)).toEqual({ relative: true, reference: "M1", unit: "dB" });
+    expect(referLimit(offset, { reference: "" }, real)).toMatchObject({ relative: undefined, reference: undefined, unit: "dBm", points: [{ x: 1, y: -60 }, { x: 2, y: -60 }] });
+    const complex = { unit: "", complex: true, values: new Float32Array([0, 1]) };
+    expect(referLimit(line, { format: "swr" }, complex)).toEqual({ format: "swr", unit: "" });
+    expect(referLimit(offset, { reference: "" }, complex)).toMatchObject({ unit: "dB", points: [{ x: 1, y: 0 }, { x: 2, y: 0 }] });
+    // Without a frame the unit stays.
+    expect(referLimit(line, { trace_no: 2 }, undefined)).toEqual({ trace_no: 2, unit: "dBm" });
+  });
   it("follows the middle segments, linearly or on a log axis, shifted", () => {
     const line = limit({ points: [{ x: 1, y: 0 }, { x: 10, y: 10 }, { x: 100, y: 30 }, { x: 1000, y: 0 }] });
     expect(sampleLimitLine(line, [0, 1, 5.5, 10, 55, 100, 550, 1000, 1001], "Hz")).toEqual([NaN, 0, 5, 10, 20, 30, 15, 0, NaN]);
@@ -1067,11 +1102,11 @@ describe("limit line sampling and verdict texts", () => {
   });
   it("takes the smallest evaluated margin", () => {
     const line = (worst_margin: number | string | undefined, unit?: string) => ({ id: "L", name: "", reason: "", passed: false, worst_margin, unit, ranges: [] });
-    expect(worstLimit(null)).toBeNull();
-    expect(worstLimit(undefined)).toBeNull();
-    expect(worstLimit({ passed: false, lines: [line("nan"), line(undefined)] })).toBeNull();
-    expect(worstLimit({ passed: false, lines: [line(2, "dB"), line("-inf", "dBm"), line(-5)] })).toEqual({ passed: false, worst: -Infinity, unit: "dB" });
-    expect(worstLimit({ passed: true, lines: [line(2), line(3, "V")] })).toEqual({ passed: true, worst: 2, unit: "" });
+    expect(worstLimits(null)).toEqual([]);
+    expect(worstLimits(undefined)).toEqual([]);
+    expect(worstLimits({ passed: false, lines: [line("nan"), line(undefined)] })).toEqual([]);
+    expect(worstLimits({ passed: false, lines: [line(2, "dB"), line("-inf", "dBm"), line(-5)] })).toEqual([{ passed: false, worst: -Infinity, unit: "dB" }, { passed: false, worst: -5, unit: "" }]);
+    expect(worstLimits({ passed: true, lines: [line(2), line(3, "V")] })).toEqual([{ passed: false, worst: 2, unit: "" }, { passed: false, worst: 3, unit: "V" }]);
   });
   it("words failing lines and bands with what they measured", () => {
     const line = { id: "L1", name: "", reason: "", passed: false, worst_margin: "nan", ranges: [] };

@@ -284,3 +284,31 @@ test("the export dialog saves the chosen plots of every tab and device at the ch
   expect(one.name).toMatch(/_s_parameters_\d{8}-\d{6}\.png$/);
   expect(pngFacts(await readFile((await one.file.path()) as string))).toMatchObject({ width: 531, perMetre: 5906 });
 });
+
+test("an exported picture is named by the sweep it shows", async ({ page }) => {
+  let later = false;
+  await page.routeWebSocket(/\/ws$/, (socket) => {
+    const server = socket.connectToServer();
+    server.onMessage((message) => {
+      if (typeof message === "string" || !later) {
+        socket.send(message);
+        return;
+      }
+      const length = message.readUInt32LE(0);
+      const header = JSON.parse(message.subarray(4, 4 + length).toString());
+      const head = Buffer.from(JSON.stringify({ ...header, time: "2099-01-01T00:00:00Z" }));
+      const prefix = Buffer.alloc(4);
+      prefix.writeUInt32LE(head.length);
+      socket.send(Buffer.concat([prefix, head, Buffer.alloc((4 - (head.length % 4)) % 4), message.subarray(4 + length + ((4 - (length % 4)) % 4))]));
+    });
+  });
+  await openDevice(page, "sim:analyzer");
+  await expect(tile(page, 1).locator(".plot-canvas")).toHaveAttribute("data-series", "1");
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Export" });
+  await expect(dialog.getByTestId("export-size")).toHaveText(/× \d/);
+  later = true;
+  await page.waitForTimeout(1500);
+  const [file] = await Promise.all([page.waitForEvent("download"), dialog.getByRole("button", { name: "Save PNG" }).click()]);
+  expect(file.suggestedFilename()).not.toContain("2099");
+});

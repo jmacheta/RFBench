@@ -60,6 +60,13 @@ test("a run detects the ports, calibrates, and the chip says so until the sweep 
   await expect(chip).toHaveText("no calibration");
   await expect(dialog(page).getByTestId("cal-temperature")).toHaveText("Stable");
   await expect(dialog(page).getByTestId("cal-sweep")).toContainText("1.5 GHz – 3.5 GHz, 501 points");
+  // The arrows write the minus of the UI, and the field reads it.
+  const stimulus = dialog(page).getByLabel("Stimulus (dBm)");
+  await stimulus.fill("-10");
+  await stimulus.press("ArrowUp");
+  await expect(stimulus).toHaveValue("−9");
+  await expect(dialog(page).getByRole("button", { name: "Start" })).toBeEnabled();
+  await stimulus.fill("");
   await dialog(page).getByRole("button", { name: "Start" }).click();
   await expect(dialog(page).getByText("Calibration done.")).toBeVisible();
   await expect(dialog(page).getByRole("listitem")).toHaveText(["VNA port 1: module port 1", "VNA port 2: module port 2"]);
@@ -223,6 +230,10 @@ test("a manual calibration with an own kit: every step, a reload in the middle, 
   const exported = readFileSync(await download.path(), "utf8");
   expect(JSON.parse(exported)).toEqual({ name: "bench", open: { c0: 49.4 } });
   await editor.getByRole("button", { name: "Delete kit" }).click();
+  await editor.getByRole("button", { name: "Keep" }).click();
+  await expect(dialog(page).getByLabel("Kit on port 1", { exact: true })).toHaveValue("bench");
+  await editor.getByRole("button", { name: "Delete kit" }).click();
+  await editor.getByRole("button", { name: "Delete", exact: true }).click();
   await expect(dialog(page).getByLabel("Kit on port 1", { exact: true })).toHaveValue("");
   await editor.getByLabel("Kit file").setInputFiles({ name: "k.json", mimeType: "application/json", buffer: Buffer.from(exported) });
   await expect(dialog(page).getByLabel("Kit on port 1", { exact: true })).toHaveValue("bench");
@@ -308,4 +319,13 @@ test("a held setting that changes ends a manual calibration and the dialog says 
   await vnaCard.getByRole("button", { name: /^Calibration:/ }).click();
   await expect(dialog(page).getByRole("alert")).toContainText(/The manual calibration ended: .* changed/);
   await expect(begin).toBeEnabled();
+});
+
+test("a module closed while the dialog is open is no longer offered", async ({ page }) => {
+  const [other] = await server.open("sim:ecal?line=1");
+  await openDialog(page);
+  const modules = dialog(page).getByLabel("Module", { exact: true }).locator("option");
+  await expect(modules).toHaveCount(2);
+  await server.rpc("device.close", { device: other, force: true });
+  await expect(modules).toHaveCount(1);
 });

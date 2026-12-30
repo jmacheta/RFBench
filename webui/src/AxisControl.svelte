@@ -79,7 +79,7 @@
 
   function onWheel(event: WheelEvent): void {
     const range = read();
-    if (range === null) {
+    if (range === null || event.deltaY === 0) {
       return;
     }
     event.preventDefault();
@@ -120,7 +120,7 @@
 
   function onKeydown(event: KeyboardEvent): void {
     const range = read();
-    if (range === null) {
+    if (range === null || event.ctrlKey || event.metaKey || event.altKey) {
       return;
     }
     if (event.key === "ArrowUp" || event.key === "ArrowDown") {

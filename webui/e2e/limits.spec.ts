@@ -155,3 +155,30 @@ test("a limit point's x shows in SI units and reads back what was typed", async 
   await expect(x).toHaveValue("95");
   await expect(x.locator("xpath=following-sibling::span[1]")).toHaveText("MHz");
 });
+
+test("a line made relative to the reference level is taken by the server, with nothing typed for its unit", async ({ page }) => {
+  await openLimits(page);
+  await page.getByTestId("add-limit").click();
+  await sect(page, "L1").locator(".shexpand").click();
+  await page.getByLabel("Reference of L1").selectOption("ref_level");
+  await expect(sect(page, "L1")).toContainText("dB · 2 points");
+  await expect(page.getByLabel("L1 point 1 y")).toHaveValue("0");
+  // The server takes it and says what else it needs: this device states no reference level.
+  await expect(sect(page, "L1").locator("xpath=..")).toContainText("Not evaluated: no reference level");
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.screenshot({ path: `test-results/limit-relative-${scheme}.png` });
+  }
+});
+
+test("a ripple table of a spectrum offers no format a spectrum cannot have", async ({ page }) => {
+  await openLimits(page);
+  await page.getByTestId("ripple").locator(".shexpand").click();
+  await page.getByTestId("add-ripple").click();
+  const table = page.getByTestId("ripple").locator('.sect[data-ripple="R1"]');
+  if ((await table.locator(".shexpand").getAttribute("aria-expanded")) !== "true") {
+    await table.locator(".shexpand").click();
+  }
+  await expect(page.getByLabel("Trace of R1")).toBeVisible();
+  await expect(page.getByLabel("Format of R1")).toHaveCount(0);
+});

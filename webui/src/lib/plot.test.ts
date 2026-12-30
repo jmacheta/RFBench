@@ -1,6 +1,6 @@
 import type uPlot from "uplot";
 import { describe, expect, it, vi } from "vitest";
-import { axisScale, failingPoints, axisValues, scaleFrequency, defaultLevelAxis, drawFailing, limitColor, limitStroke, tickTexts, frameToPlotData, isStale, levelAxis, logSplits, tablePoints, plotProvenance, stableLevelAxis, type PlotData } from "./plot";
+import { axisScale, failingPoints, axisValues, scaleFrequency, defaultLevelAxis, drawFailing, limitColor, limitStroke, tickTexts, frameToPlotData, isStale, levelAxis, logSplits, tablePoints, zoomWindow, plotPoint, nearestMarker, plotProvenance, stableLevelAxis, type PlotData } from "./plot";
 import type { DecodedFrame } from "./protocol";
 import type { SchemaJson } from "./panel";
 
@@ -342,5 +342,30 @@ describe("tablePoints", () => {
       { x: 1e6, y: 44, final: true, color: 1 },
     ]);
     expect(tablePoints([peaks], channels, ["trace[2]"])).toHaveLength(1);
+  });
+});
+
+describe("pointer on a plot", () => {
+  it("is measured in CSS pixels from the plot area, not from the canvas-pixel box", () => {
+    const plot = { over: { getBoundingClientRect: () => ({ left: 70, top: 20 }) }, bbox: { left: 120, top: 30 } } as unknown as uPlot;
+    expect(plotPoint(plot, { clientX: 100, clientY: 50 })).toEqual({ px: 30, py: 30 });
+  });
+  it("grabs the nearest marker within 8 px in x, by height among equals", () => {
+    const points = [{ id: "M1", px: 100, py: 10 }, { id: "M2", px: 100, py: 200 }, { id: "M3", px: 112 }];
+    expect(nearestMarker(points, 103, 190)).toBe("M2");
+    expect(nearestMarker(points, 111)).toBe("M3");
+    expect(nearestMarker(points, 121)).toBe("");
+    expect(nearestMarker([{ id: "M1", px: Number.NaN }], 0)).toBe("");
+  });
+});
+
+describe("a zoom asked from a list", () => {
+  it("stays within the data, and is none where the window misses it", () => {
+    const xs = [430, 435, 440];
+    expect(zoomWindow(434, 436, xs)).toEqual({ min: 433.96, max: 436.04 });
+    expect(zoomWindow(429, 431, xs)).toEqual({ min: 430, max: 431.04 });
+    expect(zoomWindow(99.9, 100.1, xs)).toBeNull();
+    expect(zoomWindow(500, 501, xs)).toBeNull();
+    expect(zoomWindow(1, 2, [])).toBeNull();
   });
 });
