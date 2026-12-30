@@ -21,7 +21,7 @@ extern "C" int LLVMFuzzerTestOneInput(std::uint8_t const *data, std::size_t size
   std::string const text(data, data + size);
   int const timeouts = data[0] % 3;
   auto const drops = static_cast<std::uint8_t>(data[0] >> 2U);
-  test_support::FuzzHost host;
+  test_support::QuietHost host;
   test_support::FuzzSink sink{budget};
   plugins::esr::EsrOptions options;
   options.reply_limit = std::chrono::milliseconds(0);

@@ -68,7 +68,7 @@ TEST(DeviceRunner, AWriteDuringAcquirePausesItAndEmitsValuesBeforeDone) {
   harness.runner->watch();
   ASSERT_TRUE(harness.rec->wait_for([&] { return harness.acquire_calls() >= 1; }));
   harness.runner->write(Values{{Id{"written"}, Value{2.0}}}, [rec = harness.rec](Result<WriteReport> result) {
-    rec->add(Entry{.kind = "done_write", .text = result ? "ok" : code_name(result.error().code)});
+    rec->add(Entry{.kind = "done_write", .text = result ? "ok" : std::string{enum_name(result.error().code)}});
   });
 
   ASSERT_TRUE(harness.rec->wait_for([&] { return harness.rec->count("done_write") >= 1; }));
@@ -101,7 +101,7 @@ TEST(DeviceRunner, AFailedWriteEmitsWhatThePluginHoldsNowBeforeDone) {
   ASSERT_TRUE(harness.rec->wait_for([&] { return harness.rec->count("schema") >= 1; }));
   auto const write = [&harness] {
     harness.runner->write(Values{{Id{"output"}, Value{true}}}, [rec = harness.rec](Result<WriteReport> result) {
-      rec->add(Entry{.kind = "done_write", .text = result ? "ok" : code_name(result.error().code)});
+      rec->add(Entry{.kind = "done_write", .text = result ? "ok" : std::string{enum_name(result.error().code)}});
     });
   };
 
@@ -249,7 +249,7 @@ TEST(DeviceRunner, AnExceptionBecomesADeviceError) {
 
   harness.start();
   harness.runner->read(std::vector<Id>{Id{"x"}}, [rec = harness.rec](Result<Values> result) {
-    rec->add(Entry{.kind = "done_values", .text = result ? "ok" : code_name(result.error().code)});
+    rec->add(Entry{.kind = "done_values", .text = result ? "ok" : std::string{enum_name(result.error().code)}});
   });
   ASSERT_TRUE(harness.rec->wait_for([&] { return harness.rec->count("done_values") >= 1; }));
   EXPECT_EQ(harness.rec->last("done_values")->text, "device_error"); // the runner wraps exceptions
@@ -535,7 +535,7 @@ TEST(DeviceRunner, CancelOfTheRunningActionRequestsCancel) {
   };
   harness.start();
   auto const operation = harness.runner->run(Id{"long"}, Values{}, [rec = harness.rec](Result<Values> result) {
-    rec->add(Entry{.kind = "done_values", .text = result ? "ok" : code_name(result.error().code)});
+    rec->add(Entry{.kind = "done_values", .text = result ? "ok" : std::string{enum_name(result.error().code)}});
   });
   ASSERT_TRUE(harness.rec->wait_for([&] { return harness.rec->count("run") >= 1; })); // the action is the running call
   harness.runner->cancel(operation);
@@ -560,7 +560,7 @@ TEST(DeviceRunner, CancelOfAQueuedActionCompletesItAsCancelled) {
   auto const first = harness.runner->run(Id{"a"}, Values{}, [rec = harness.rec](Result<Values>) { rec->add(Entry{.kind = "done_first"}); });
   ASSERT_TRUE(harness.rec->wait_for([&] { return harness.rec->count("run") >= 1; }));
   auto const second = harness.runner->run(Id{"b"}, Values{}, [rec = harness.rec](Result<Values> result) {
-    rec->add(Entry{.kind = "done_cancelled", .text = result ? "ok" : code_name(result.error().code)});
+    rec->add(Entry{.kind = "done_cancelled", .text = result ? "ok" : std::string{enum_name(result.error().code)}});
   });
   harness.runner->cancel(second); // queued: completed as cancelled, it never reaches the device
   release = true;
@@ -585,7 +585,7 @@ TEST(DeviceRunner, AWriteQueuedAtCloseCompletesAsCancelled) {
   harness.runner->run(Id{"a"}, Values{}, [](Result<Values>) {});
   ASSERT_TRUE(harness.rec->wait_for([&] { return harness.rec->count("run") >= 1; }));
   harness.runner->write(Values{{Id{"x"}, Value{1.0}}}, [rec = harness.rec](Result<WriteReport> result) {
-    rec->add(Entry{.kind = "done_write", .text = result ? "ok" : code_name(result.error().code)});
+    rec->add(Entry{.kind = "done_write", .text = result ? "ok" : std::string{enum_name(result.error().code)}});
   });
   harness.runner->close();
   ASSERT_EQ(harness.rec->count("done_write"), 1U);
@@ -664,7 +664,7 @@ TEST(DeviceRunner, AFailedStartClosesTheRunnerAndCommandsWaitForClose) {
   EXPECT_EQ(harness.rec->count("schema"), 0U);
 
   harness.runner->read(std::vector<Id>{}, [rec = harness.rec](Result<Values> result) {
-    rec->add(Entry{.kind = "done_values", .text = result ? "ok" : code_name(result.error().code)});
+    rec->add(Entry{.kind = "done_values", .text = result ? "ok" : std::string{enum_name(result.error().code)}});
   });
   std::this_thread::sleep_for(100ms); // several runner passes: the command stays queued after closed(error)
   EXPECT_EQ(harness.rec->count("done_values"), 0U);

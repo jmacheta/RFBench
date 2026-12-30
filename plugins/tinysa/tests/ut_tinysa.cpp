@@ -30,6 +30,7 @@
 
 #include "rfbench/device/plugin.hpp"
 #include "rfbench/test_support/lossy_stream.hpp"
+#include "rfbench/test_support/quiet_host.hpp"
 #include "rfbench/transport/usb_serial.hpp"
 
 #include "rfbench/plugins/tinysa/tinysa_device.hpp"
@@ -135,12 +136,6 @@ private:
   std::vector<Values> changed_values;
 };
 
-class QuietHost final : public Host {
-public:
-  void log([[maybe_unused]] Level level, [[maybe_unused]] std::string message) override {}
-  [[nodiscard]] std::filesystem::path data_directory() const override { return std::filesystem::temp_directory_path(); }
-};
-
 // Tells a plugin which level it keeps.
 class LoggingHost final : public Host {
 public:
@@ -205,7 +200,7 @@ public:
   TestProgress &progress() { return test_progress; }
 
 private:
-  QuietHost host;
+  rfbench::test_support::QuietHost host{std::filesystem::temp_directory_path()};
   TestProgress test_progress;
   std::unique_ptr<Device> opened_device;
   std::string open_message;
@@ -292,7 +287,7 @@ std::map<std::string, std::string> open_answers() {
 constexpr TinySaOptions quick{.command_timeout = 200ms};
 
 struct ScriptedSession {
-  QuietHost host;
+  rfbench::test_support::QuietHost host{std::filesystem::temp_directory_path()};
   TestProgress progress;
   ScriptedStream *stream = nullptr;
   std::unique_ptr<Device> device;
@@ -582,7 +577,7 @@ TEST(TinySa, ATinySaOpenSendsNoResetCommand) {
   ASSERT_TRUE(stream.has_value()) << stream.error().message;
   auto spy = std::make_unique<SpyStream>(std::move(*stream));
   SpyStream const &log = *spy;
-  QuietHost host;
+  rfbench::test_support::QuietHost host{std::filesystem::temp_directory_path()};
   TestProgress progress;
   auto device = open_tinysa(std::move(spy), host, progress);
   ASSERT_TRUE(device.has_value()) << (device.has_value() ? "" : device.error().message);
@@ -621,7 +616,7 @@ TEST(TinySa, ATinySaAcquireSendsTheModeOnce) {
   ASSERT_TRUE(stream.has_value()) << stream.error().message;
   auto spy = std::make_unique<SpyStream>(std::move(*stream));
   SpyStream const &log = *spy;
-  QuietHost host;
+  rfbench::test_support::QuietHost host{std::filesystem::temp_directory_path()};
   TestProgress progress;
   progress.pause_after_frames(1); // one frame ends the call
   auto device = open_tinysa(std::move(spy), host, progress);
@@ -666,7 +661,7 @@ TEST(TinySa, ATinySaWithAnImpossibleSweepIsRefused) {
     auto stream = std::make_unique<ScriptedStream>();
     stream->answers = open_answers();
     stream->answers["sweep"] = "sweep\r\n" + sweep + "\r\n";
-    QuietHost host;
+    rfbench::test_support::QuietHost host{std::filesystem::temp_directory_path()};
     TestProgress progress;
     EXPECT_FALSE(open_tinysa(std::move(stream), host, progress, quick).has_value()) << sweep;
   }
@@ -677,7 +672,7 @@ TEST(TinySa, ATinySaSwitchOnWhoseReplyIsLostSwitchesTheOutputOffAgain) {
   stream->answers = open_answers();
   stream->answers.insert({{"mode low output", "mode low output\r\n"}, {"output off", "output off\r\n"}}); // no answer to output on
   ScriptedStream *const spy = stream.get();
-  QuietHost host;
+  rfbench::test_support::QuietHost host{std::filesystem::temp_directory_path()};
   TestProgress progress;
   auto device = open_tinysa(std::move(stream), host, progress, quick);
   ASSERT_TRUE(device.has_value()) << (device.has_value() ? "" : device.error().message);
@@ -693,7 +688,7 @@ TEST(TinySa, ATinySaLostSwitchOnWhoseOffFailsReadsOn) {
   auto stream = std::make_unique<ScriptedStream>();
   stream->answers = open_answers();
   stream->answers.insert({{"mode low output", "mode low output\r\n"}}); // no answer to output on, none to output off
-  QuietHost host;
+  rfbench::test_support::QuietHost host{std::filesystem::temp_directory_path()};
   TestProgress progress;
   auto device = open_tinysa(std::move(stream), host, progress, quick);
   ASSERT_TRUE(device.has_value()) << (device.has_value() ? "" : device.error().message);
@@ -740,7 +735,7 @@ TEST(TinySa, ATinySaGeneratorModeWrites) {
                           {"output on", "output on\r\n"},
                           {"output off", "output off\r\n"}});
   ScriptedStream *const spy = stream.get();
-  QuietHost host;
+  rfbench::test_support::QuietHost host{std::filesystem::temp_directory_path()};
   TestProgress progress;
   auto device = open_tinysa(std::move(stream), host, progress);
   ASSERT_TRUE(device.has_value()) << (device.has_value() ? "" : device.error().message);
@@ -1495,7 +1490,7 @@ private:
 };
 
 TEST(TinySa, ATinySaDrainsPendingInputAtOpen) {
-  QuietHost host;
+  rfbench::test_support::QuietHost host{std::filesystem::temp_directory_path()};
   TestProgress progress;
   auto device = open_tinysa(std::make_unique<DrainStream>(), host, progress);
   ASSERT_TRUE(device.has_value()) << (device.has_value() ? "" : device.error().message);
@@ -1511,7 +1506,7 @@ TEST(TinySa, ATinySaReportsTheMaximumInputOfItsModel) {
     stream->answers["version"] = std::string{"version\r\n"} + version + "\r\n";
     stream->answers["info"] = std::string{"info\r\n"} + info + "\r\n";
     stream->answers["sweep"] = "sweep\r\n88000000 108000000 290\r\n";
-    QuietHost host;
+    rfbench::test_support::QuietHost host{std::filesystem::temp_directory_path()};
     TestProgress progress;
     auto device = open_tinysa(std::move(stream), host, progress);
     ASSERT_TRUE(device.has_value()) << (device.has_value() ? "" : device.error().message);
@@ -1534,7 +1529,7 @@ TEST(TinySa, ATinySaStripsTheFlushedEmptyBlockFromAReply) {
   stream->answers["version"] = "version\r\n{}tinySA4_v1.4-347\r\n";
   stream->answers["info"] = "info\r\n{}\r\ntinySA ULTRA+ ZS407\r\n";
   stream->answers["sweep"] = "sweep\r\n{}88000000 108000000 450\r\n";
-  QuietHost host;
+  rfbench::test_support::QuietHost host{std::filesystem::temp_directory_path()};
   TestProgress progress;
   auto device = open_tinysa(std::move(stream), host, progress);
   ASSERT_TRUE(device.has_value()) << (device.has_value() ? "" : device.error().message);
@@ -1552,7 +1547,7 @@ TEST(TinySa, AnOpenSkipsTheRestOfAnAbandonedScan) {
     auto stream = std::make_unique<ScriptedStream>();
     stream->answers = open_answers();
     stream->answers["sweep"] = first;
-    QuietHost host;
+    rfbench::test_support::QuietHost host{std::filesystem::temp_directory_path()};
     TestProgress progress;
     auto device = open_tinysa(std::move(stream), host, progress, quick);
     ASSERT_TRUE(device.has_value()) << device.error().message;
@@ -1566,7 +1561,7 @@ TEST(TinySa, ATinySaRejectsTheControlWritesWithoutSendingAnything) {
   auto stream = std::make_unique<ScriptedStream>();
   stream->answers = open_answers();
   ScriptedStream const *const spy = stream.get();
-  QuietHost host;
+  rfbench::test_support::QuietHost host{std::filesystem::temp_directory_path()};
   TestProgress progress;
   auto device = open_tinysa(std::move(stream), host, progress);
   ASSERT_TRUE(device.has_value()) << (device.has_value() ? "" : device.error().message);
@@ -1890,7 +1885,7 @@ TEST(TinySa, ATinySaRefusesToOpenADeviceItCannotUnderstand) {
     auto stream = std::make_unique<ScriptedStream>();
     stream->answers = open_answers();
     stream->answers[command] = reply;
-    QuietHost host;
+    rfbench::test_support::QuietHost host{std::filesystem::temp_directory_path()};
     TestProgress progress;
     auto const device = open_tinysa(std::move(stream), host, progress);
     ASSERT_FALSE(device.has_value()) << command;
@@ -2401,7 +2396,7 @@ TEST(TinySa, ATinySaReadOfTheGeneratorSweepTimeAsksTheDevice) {
 }
 
 TEST(TinySa, ATinySaModeWriteThatResetsAKnownSettingMovesTheSettingsSequence) {
-  QuietHost host;
+  rfbench::test_support::QuietHost host{std::filesystem::temp_directory_path()};
   TestProgress progress;
   auto device = open_tinysa(std::make_unique<rfbench::tinysa_fake::FakeTinySa>(), host, progress, quick);
   ASSERT_TRUE(device.has_value()) << device.error().message;
@@ -2419,7 +2414,7 @@ TEST(TinySa, ATinySaModeWriteThatResetsAKnownSettingMovesTheSettingsSequence) {
 // What a write sends and in which order, one write after the other on one device.
 TEST(TinySa, ATinySaWritesSendTheirCommandsInOrder) {
   auto const log = std::make_shared<std::vector<std::string>>();
-  QuietHost host;
+  rfbench::test_support::QuietHost host{std::filesystem::temp_directory_path()};
   TestProgress progress;
   auto device = open_tinysa(std::make_unique<rfbench::tinysa_fake::FakeTinySa>(log), host, progress, quick);
   ASSERT_TRUE(device.has_value()) << device.error().message;

@@ -16,6 +16,7 @@
 #include "fake_siglent.hpp"
 #include "rfbench/device/helpers.hpp"
 #include "rfbench/plugins/siglent/siglent_device.hpp"
+#include "rfbench/test_support/quiet_host.hpp"
 
 namespace siglent_test {
 
@@ -25,12 +26,6 @@ using namespace std::chrono_literals;
 using namespace std::string_literals;
 using rfbench::siglent_fake::Instrument;
 using SteadyTime = std::chrono::steady_clock::time_point;
-
-class QuietHost final : public Host {
-public:
-  void log([[maybe_unused]] Level level, [[maybe_unused]] std::string message) override {}
-  [[nodiscard]] std::filesystem::path data_directory() const override { return {}; }
-};
 
 /** Stops an acquire when the test has seen what it waits for, at the latest after 30 s. */
 class TestSink final : public Sink {
@@ -64,7 +59,7 @@ inline std::vector<float> levels_of(Frame const &frame, std::size_t channel) { r
 class Siglent : public ::testing::Test {
 protected:
   std::shared_ptr<Instrument> instrument = std::make_shared<Instrument>();
-  QuietHost host;
+  rfbench::test_support::QuietHost host{{}};
   TestSink sink;
   std::unique_ptr<Device> device;
   SiglentOptions options{.status_interval = 50ms, .poll_interval = 1ms, .reply_limit = 10s, .refusal_wait = 20ms};

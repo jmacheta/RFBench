@@ -130,7 +130,7 @@ void call(Device &device, Input &input) {
 
 extern "C" int LLVMFuzzerTestOneInput(std::uint8_t const *data, std::size_t size) {
   Input input{{data, size}};
-  test_support::FuzzHost host;
+  test_support::QuietHost host;
   test_support::FuzzSink sink{budget};
   constexpr auto at_once = std::chrono::milliseconds(0);
   plugins::tinysa::TinySaOptions const options{

@@ -53,7 +53,7 @@ extern "C" int LLVMFuzzerTestOneInput(std::uint8_t const *data, std::size_t size
   constexpr auto budget = std::chrono::milliseconds(300);
   bool const shell = (data[0] & 1U) != 0;
   bool const averages = (data[0] & 2U) != 0;
-  test_support::FuzzHost host;
+  test_support::QuietHost host;
   test_support::FuzzSink sink{budget};
   NanoVnaOptions const options{.dialect = shell ? Dialect::shell : Dialect::registers, .product = "fuzz", .max_frequency_hz = {}};
   auto opened = open_nanovna(std::make_unique<Answers>(std::string(data + 1, data + size)), options, host, sink);

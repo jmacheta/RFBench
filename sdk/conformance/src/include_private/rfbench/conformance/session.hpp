@@ -92,7 +92,7 @@ public:
 
 private:
   Fixture const *target;
-  test_support::FuzzHost host;
+  test_support::QuietHost host;
   std::unique_ptr<device::Device> instance;
 };
 

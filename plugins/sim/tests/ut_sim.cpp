@@ -25,152 +25,22 @@
 #include "rfbench/device/plugin.hpp"
 #include "rfbench/device/runner.hpp"
 #include "rfbench/device/segments.hpp"
+#include "rfbench/test_support/quiet_host.hpp"
 
 #include "rfbench/plugins/sim/sim_device.hpp"
 #include "rfbench/test_support/latency.hpp"
+#include "rfbench/test_support/runner_recorder.hpp"
 
 namespace {
 
 using namespace rfbench::device;
 using namespace rfbench::plugins::sim;
-using SteadyTime = std::chrono::steady_clock::time_point;
+using rfbench::test_support::SteadyTime;
 using namespace std::chrono_literals;
 
-struct Entry {
-  std::string kind;               // schema, values, frame, busy, unresponsive, progress, closed, log, done
-  std::uint64_t number = 0;       // settings sequence, frame sequence, operation id
-  std::optional<SteadyTime> time; // busy until, unresponsive since
-  std::string text;               // label, stream id, note, code name or "requested"
-  Values values;                  // the values of a values event, or the fraction of a progress event
-  std::shared_ptr<Frame const> frame;
-  std::optional<Schema> schema;
-  std::thread::id thread = std::this_thread::get_id();
-};
-
-// The recursive mutex lets a wait predicate read the log.
-class Recorder final : public RunnerEvents, public Host {
-public:
-  void schema(Schema schema, Values values, std::uint64_t settings_sequence) override {
-    add(Entry{.kind = "schema", .number = settings_sequence, .text = schema.device_label, .values = std::move(values), .schema = std::move(schema)});
-  }
-
-  void values(Values values, std::uint64_t settings_sequence) override {
-    add(Entry{.kind = "values", .number = settings_sequence, .values = std::move(values)});
-  }
-
-  void frame(std::shared_ptr<Frame const> frame) override {
-    add(Entry{.kind = "frame", .number = frame->sequence, .text = frame->stream, .frame = std::move(frame)});
-  }
-
-  void busy(std::optional<SteadyTime> until, std::string note) override { add(Entry{.kind = "busy", .time = until, .text = std::move(note)}); }
-
-  void unresponsive(std::optional<SteadyTime> since) override { add(Entry{.kind = "unresponsive", .time = since}); }
-
-  void progress(OperationId operation, double fraction, std::string note) override {
-    add(Entry{.kind = "progress", .number = operation, .text = std::move(note), .values = {{Id{"f"}, Value{fraction}}}});
-  }
-
-  void closed(std::optional<Error> reason) override {
-    add(Entry{.kind = "closed", .text = reason.has_value() ? code_name(reason->code) : std::string{"requested"}});
-  }
-
-  void log(Level level, std::string message) override {
-    add(Entry{.kind = "log", .number = static_cast<std::uint64_t>(level), .text = std::move(message)});
-  }
-
-  [[nodiscard]] std::filesystem::path data_directory() const override { return {}; }
-
-  void add(Entry entry) {
-    std::scoped_lock const lock{mutex};
-    entries.push_back(std::move(entry));
-    condition.notify_all();
-  }
-
-  [[nodiscard]] std::size_t count(std::string_view kind) {
-    std::scoped_lock const lock{mutex};
-    std::size_t total = 0;
-    for(auto const &entry : entries) {
-      if(entry.kind == kind && (entry.frame == nullptr || !entry.frame->swept.has_value())) { // not the running sweeps
-        ++total;
-      }
-    }
-    return total;
-  }
-
-  [[nodiscard]] std::optional<Entry> last(std::string_view kind) {
-    std::scoped_lock const lock{mutex};
-    for(auto const &entry : entries | std::views::reverse) {
-      if(entry.kind == kind) {
-        return entry;
-      }
-    }
-    return std::nullopt;
-  }
-
-  [[nodiscard]] std::vector<Entry> of(std::string_view kind) {
-    std::scoped_lock const lock{mutex};
-    std::vector<Entry> found;
-    for(auto const &entry : entries) {
-      if(entry.kind == kind) {
-        found.push_back(entry);
-      }
-    }
-    return found;
-  }
-
-  // The n-th entry of the kind in the whole log, or the log size.
-  [[nodiscard]] std::size_t index_of(std::string_view kind, std::size_t occurrence) {
-    std::scoped_lock const lock{mutex};
-    for(std::size_t i = 0; i < entries.size(); ++i) {
-      if(entries[i].kind == kind && occurrence-- == 0) {
-        return i;
-      }
-    }
-    return entries.size();
-  }
-
-  template <class Predicate> bool wait_for(Predicate const &predicate, std::chrono::milliseconds timeout = 30s) {
-    std::unique_lock lock{mutex};
-    return condition.wait_for(lock, timeout, [&] { return predicate(); });
-  }
-
-  [[nodiscard]] static char const *code_name(Code code) {
-    switch(code) {
-    case Code::invalid_argument:
-      return "invalid_argument";
-    case Code::unsupported:
-      return "unsupported";
-    case Code::busy:
-      return "busy";
-    case Code::timeout:
-      return "timeout";
-    case Code::cancelled:
-      return "cancelled";
-    case Code::device_error:
-      return "device_error";
-    case Code::disconnected:
-      return "disconnected";
-    case Code::io_error:
-      return "io_error";
-    }
-    return "?";
-  }
-
-private:
-  mutable std::recursive_mutex mutex;
-  std::condition_variable_any condition;
-  std::vector<Entry> entries;
-};
-
-class HostProxy final : public Host {
-public:
-  explicit HostProxy(Recorder &recorder) : recorder(&recorder) {}
-  void log(Level level, std::string message) override { recorder->log(level, std::move(message)); }
-  [[nodiscard]] std::filesystem::path data_directory() const override { return {}; }
-
-private:
-  Recorder *recorder;
-};
+using rfbench::test_support::Entry;
+using rfbench::test_support::HostProxy;
+using rfbench::test_support::Recorder;
 
 class Sim : public ::testing::Test {
 protected:
@@ -605,12 +475,6 @@ public:
   [[nodiscard]] StopReason stop_requested() const override { return StopReason::none; }
 };
 
-class NullHost final : public Host {
-public:
-  void log([[maybe_unused]] Level level, [[maybe_unused]] std::string message) override {}
-  [[nodiscard]] std::filesystem::path data_directory() const override { return {}; }
-};
-
 TEST(SimDriverTest, ADriverDiscoversTheAnalyzerWithItsIdentityAndInUseFlag) {
   SimDriver driver;
   EXPECT_EQ(driver.name(), "sim");
@@ -635,7 +499,7 @@ TEST(SimDriverTest, ADriverDiscoversTheAnalyzerWithItsIdentityAndInUseFlag) {
 
 TEST(SimDriverTest, ADriverOpenReadsTheAddressOptionsAndRejectsBadOnes) {
   SimDriver driver;
-  NullHost host;
+  rfbench::test_support::QuietHost host{{}};
   NullProgress progress;
   EXPECT_TRUE(driver.open("sim:analyzer", host, progress).has_value());
   EXPECT_TRUE(driver.open("sim:analyzer?speed=1000&seed=3&disconnect_after=5&fail_open=1", host, progress).has_value());
@@ -688,7 +552,7 @@ TEST_F(Sim, ASimModuleKeepsThroughsInPairsAndKnowsItsIds) {
 
 TEST(SimDriverTest, ADriverFailOpenMakesOnlyTheFirstReadFail) {
   SimDriver driver;
-  NullHost host;
+  rfbench::test_support::QuietHost host{{}};
   NullProgress progress;
   auto const device = driver.open("sim:analyzer?fail_open=1", host, progress);
   ASSERT_TRUE(device.has_value());
