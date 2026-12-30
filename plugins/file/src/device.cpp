@@ -227,7 +227,9 @@ Result<WriteReport> FileDevice::write(Values const &changes, [[maybe_unused]] Pr
     if(id == "position") {
       double const wanted = as_number(value).value_or(0);
       double const length = time_of(recording.samples);
-      position = sample_at(std::clamp(wanted, 0.0, length));
+      std::uint64_t const target = sample_at(std::clamp(wanted, 0.0, length));
+      jumped = jumped || target != position;
+      position = target;
       single_left = 0;
       result.outcome = wanted < 0 || wanted > length ? Outcome::coerced : Outcome::applied;
       result.value = Value{time_of(position)};
@@ -244,9 +246,16 @@ Result<WriteReport> FileDevice::write(Values const &changes, [[maybe_unused]] Pr
       continuous = std::get<bool>(value);
       if(continuous && position >= recording.samples) {
         position = 0; // Run at the end plays it again
+        jumped = true;
       }
     }
     report.results.push_back(std::move(result));
+  }
+  for(auto &result : report.results) { // Run at the end moves it
+    if(Value const held{time_of(position)}; result.id == "position" && result.outcome != Outcome::rejected && !same_value(result.value, held)) {
+      result.outcome = Outcome::coerced;
+      result.value = held;
+    }
   }
   static_cast<void>(follow_segment());
   for(auto &[id, value] : all_values()) {
@@ -265,8 +274,9 @@ Result<Values> FileDevice::run(Id const &action, [[maybe_unused]] Values const &
   }
   if(position >= recording.samples) {
     position = 0;
+    jumped = true;
   }
-  single_left = static_cast<std::uint64_t>(std::ceil(rate * single_seconds));
+  single_left = static_cast<std::uint64_t>(std::ceil(recording.info.captures[segment_of(position)].rate * single_seconds));
   return Values{};
 }
 
@@ -350,13 +360,14 @@ Result<void> FileDevice::acquire(Sink &sink) {
         return {};
       }
       position = 0;
+      jumped = true;
     }
     if(Values changed = follow_segment(); !changed.empty()) {
       sink.changed(std::move(changed), settings_sequence);
     }
     std::size_t const segment = segment_of(position);
     auto const &capture = recording.info.captures[segment];
-    std::uint64_t count = std::clamp(static_cast<std::uint64_t>(rate / blocks_per_second), min_block, max_block);
+    std::uint64_t count = std::clamp(static_cast<std::uint64_t>(rate / blocks_per_second), min_block, max_block / recording.info.channels);
     count = std::min(count, segment_end(segment) - position);
     if(!continuous) {
       count = std::min(count, single_left);
@@ -374,7 +385,7 @@ Result<void> FileDevice::acquire(Sink &sink) {
     frame.x = Axis{.points = Grid{.start = start, .stop = start + seconds, .count = static_cast<std::uint32_t>(count)}, .unit = "s"};
     frame.time_start = std::chrono::system_clock::now();
     frame.time = frame.time_start + std::chrono::duration_cast<std::chrono::system_clock::duration>(std::chrono::duration<double>(seconds));
-    frame.gap = capture.gap && position == capture.sample_start;
+    frame.gap = std::exchange(jumped, false) || (capture.gap && position == capture.sample_start);
     frame.provenance = {{"iq.center", Value{center}}, {"iq.sample_rate", Value{rate}}};
     add_channels(frame, std::move(*samples));
 

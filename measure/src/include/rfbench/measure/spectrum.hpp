@@ -19,7 +19,7 @@ enum class SpectrumDetector { average, peak }; // how the FFTs of one update com
 // The settings of one computed spectrum.
 struct SpectrumSpec {
   double rbw = 0; // Hz, the noise bandwidth of the window; 0: automatic (4096 points over the sample rate)
-  SpectrumWindow window = SpectrumWindow::blackman_harris;
+  SpectrumWindow window = SpectrumWindow::flat_top;
   SpectrumDetector detector = SpectrumDetector::average;
 
   bool operator==(SpectrumSpec const &other) const = default;

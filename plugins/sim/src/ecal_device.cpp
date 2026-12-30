@@ -105,15 +105,17 @@ public:
 
   using Device::read;
   Result<Values> read(std::span<Id const> ids, [[maybe_unused]] Progress &progress) override {
+    auto const known = schema().parameters;
     std::vector<Id> wanted{ids.begin(), ids.end()};
     bool const everything = wanted.empty();
     if(everything) {
-      for(auto const &parameter : schema().parameters) {
-        wanted.push_back(parameter.id);
-      }
+      std::ranges::copy(known | std::views::transform(&Parameter::id), std::back_inserter(wanted));
     }
     Values values;
     for(Id const &id : wanted) {
+      if(!std::ranges::contains(known, id, &Parameter::id)) {
+        return std::unexpected(Error{.code = Code::invalid_argument, .message = "sim: unknown parameter", .id = id});
+      }
       // As on a LibreCAL, a read of every value carries no table: a table is read by its id.
       values.emplace_back(id, everything && id.starts_with("coefficients.") && id != "coefficients.set" ? Value{} : value_of(id));
     }
@@ -132,28 +134,27 @@ public:
     for(auto const &[id, value] : changes) {
       WriteResult result{.id = id, .outcome = Outcome::applied, .value = value, .message = ""};
       if(auto const reason = check_change(known.parameters, id, value); reason.has_value()) {
-        result = WriteResult{.id = id, .outcome = Outcome::rejected, .value = value_of(id), .message = *reason};
+        result = WriteResult{.id = id,
+                             .outcome = Outcome::rejected,
+                             .value = std::ranges::contains(known.parameters, id, &Parameter::id) ? value_of(id) : Value{},
+                             .message = *reason};
       } else if(std::size_t const port = port_of(id); port != 0) {
         // A through sets both ends; either end leaving it frees the other.
         auto const &wanted = std::get<std::string>(value);
-        std::string &held = switches.at(port - 1);
-        if(two_ended(held)) {
-          switches.at(static_cast<std::size_t>(held.back() - '1')) = "none";
-        }
-        held = wanted;
+        release(switches, port);
         if(two_ended(wanted)) {
-          switches.at(static_cast<std::size_t>(wanted.back() - '1')) = wanted.substr(0, wanted.size() - 1) + std::to_string(port);
+          auto const other = static_cast<std::size_t>(wanted.back() - '0');
+          release(switches, other);
+          switches.at(other - 1) = wanted.substr(0, wanted.size() - 1) + std::to_string(port);
         }
+        switches.at(port - 1) = wanted;
       }
       report.results.push_back(std::move(result));
     }
     set_ecal_switches(switches);
-    for(auto const &[id, value] : changes) {
-      report.changed.emplace_back(id, value_of(id));
-    }
     for(auto const index : iota(std::size_t{0}, ecal_port_count)) {
       Id const id = "port[" + std::to_string(index + 1) + "].standard";
-      if(switches.at(index) != before.at(index) && find_value(report.changed, id) == nullptr) { // the other end of a through
+      if(switches.at(index) != before.at(index)) {
         report.changed.emplace_back(id, switches.at(index));
       }
     }
@@ -183,6 +184,14 @@ private:
   }
 
   static bool two_ended(std::string const &standard) { return standard.back() >= '1' && standard.back() <= '4'; } // names the other port
+
+  /** Opens the port and, of a through, its other end. */
+  static void release(std::array<std::string, ecal_port_count> &switches, std::size_t port) {
+    auto const held = std::exchange(switches.at(port - 1), "none");
+    if(two_ended(held)) {
+      switches.at(static_cast<std::size_t>(held.back() - '1')) = "none";
+    }
+  }
 
   static std::size_t port_of(Id const &id) {
     for(auto const port : iota(std::size_t{1}, ecal_port_count + 1)) {

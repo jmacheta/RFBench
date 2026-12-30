@@ -92,7 +92,7 @@ test("phase noise, the emission mask and the spurious search show their results"
   await page.getByRole("button", { name: "Edit offsets…" }).click();
   await setField(page, "Offset 2 limit", "-150");
   await expect(verdict).toContainText("FAIL");
-  await expect(rows.filter({ hasText: "Worst margin" })).toContainText(/−\d+\.\d\d dB/);
+  await expect(rows.filter({ hasText: "Worst margin" })).toContainText(/−\d+\.\d dB/);
   await expect(headline).toHaveText("FAIL");
   await expect(lines.filter({ hasText: "FAIL" })).toHaveCount(1);
   for (const scheme of ["light", "dark"] as const) {
@@ -145,7 +145,7 @@ test("phase noise, the emission mask and the spurious search show their results"
   await dialog.getByRole("button", { name: "Close" }).click();
   await expect(headline).toHaveText("FAIL");
   await expect(rows.filter({ hasText: "Carrier" })).toContainText(/\b100(\.0+)? MHz/);
-  await expect(rows.filter({ hasText: "Range 1" })).toContainText(/limit −60\.0 dBm.*−\d+\.\d\d dB.*FAIL/);
+  await expect(rows.filter({ hasText: "Range 1" })).toContainText(/limit −60\.0 dBm.*−\d+\.\d dB.*FAIL/);
   await page.screenshot({ path: "test-results/spurious-1920x1080.png" });
   expect(problems).toEqual([]);
 });

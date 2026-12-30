@@ -14,6 +14,7 @@ add_library(
   src/scpi_instrument.cpp
   src/segments.cpp
   src/sigmf.cpp
+  src/time_text.cpp
 )
 target_include_directories(
   rfbench_device PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include>

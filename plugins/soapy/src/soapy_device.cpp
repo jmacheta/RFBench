@@ -157,7 +157,7 @@ Result<void> SoapyDevice::initialize(Progress &progress) {
 
   // The open writes nothing: the default window is placed so that its LO is the one the device holds.
   frequency = fit(sdr->get_frequency(soapysdr_rx, channel), frequency_range, default_frequency_hz);
-  double const open_guard = profile.lo_guard_hz + (lo_guard_bins * default_rbw_hz / enbw_of(Window::rectangle));
+  double const open_guard = profile.lo_guard_hz + (lo_guard_bins * default_rbw_hz / enbw_of(window));
   center_hz = frequency + open_guard + (default_span_hz / 2);
   span_hz = default_span_hz;
   rbw_target_hz = default_rbw_hz;

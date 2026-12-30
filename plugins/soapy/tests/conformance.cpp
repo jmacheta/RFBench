@@ -15,10 +15,10 @@ using rfbench::conformance::Fixture;
 using rfbench::device::Value;
 using rfbench::plugins::soapy::fake::fake;
 
-std::vector<rfbench::conformance::ReadOnlyCommand> read_only_commands() {
-  std::vector<rfbench::conformance::ReadOnlyCommand> commands;
+std::vector<std::string> read_only_commands() {
+  std::vector<std::string> commands;
   for(char const *name : {"driver_key", "hardware_key", "hardware_info"}) {
-    commands.push_back({name, "the device's identity"});
+    commands.emplace_back(name); // the device's identity
   }
   for(char const *name : {"num_channels",
                           "frequency_range",
@@ -57,7 +57,7 @@ std::vector<rfbench::conformance::ReadOnlyCommand> read_only_commands() {
                           "iio_device_attr_read",
                           "iio_channel_attr_read"}) {
     for(char const *direction : {"", " 0", " 1"}) {
-      commands.push_back({std::string{name} + direction, "the device's ranges, settings and sensors"});
+      commands.push_back(std::string{name} + direction); // the device's ranges, settings and sensors
     }
   }
   return commands;
@@ -84,8 +84,8 @@ std::vector<Fixture> fixtures() {
   };
   fixture.read_only = read_only_commands();
   fixture.x_units = {{"spectrum", "Hz"}, {"trace", "Hz"}, {"iq", "s"}};
-  fixture.level_unit = rfbench::conformance::LevelUnit{.unit = "dBFS", .doc = "an SDR's level unit is dBFS"};
-  fixture.shapes_data_deviations = {{"ref_level", false, "ref_level on an SDR is a display value"}};
+  fixture.level_unit = "dBFS";
+  fixture.shapes_data_deviations = {{"ref_level", false}};
   fixture.safe_writes = {
       {"sweep.center", Value{101.0e6}, Value{1.0e12}, "the center inside the device's range"},
       {"display.range", Value{80.0}, std::nullopt, "a plugin-side display value"},

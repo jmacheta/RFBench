@@ -3,6 +3,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <map>
+#include <ranges>
 #include <set>
 #include <thread>
 #include <tuple>
@@ -63,23 +64,45 @@ struct Target {
   std::string name;                              // shown beside its devices
 };
 
+/** The one with the server's host and port: one server under two spellings keeps the first. */
+Target &target_of(std::vector<Target> &servers, ServerAddress const &server) {
+  auto const same =
+      std::ranges::find_if(servers, [&](Target const &held) { return held.server.port == server.port && (held.server.host == server.host); });
+  return same != servers.end() ? *same : servers.emplace_back(Target{.server = server, .configured = {}, .all = false, .name = server.host});
+}
+
+/** The servers of RFBENCH_REMOTES. */
+void add_listed(std::vector<Target> &servers) {
+  char const *const variable = std::getenv("RFBENCH_REMOTES"); // NOLINT(concurrency-mt-unsafe): nothing here sets it
+  for(auto const part : std::string_view{variable == nullptr ? "" : variable} | std::views::split(',')) {
+    std::string_view item{part};
+    item.remove_prefix(std::min(item.find_first_not_of(' '), item.size()));
+    item.remove_suffix(item.size() - (item.find_last_not_of(' ') + 1));
+    if(item.empty()) {
+      continue;
+    }
+    if(auto const server = parse_server(item); server.has_value()) {
+      target_of(servers, *server).all = true;
+    } else {
+      std::cerr << "remote: RFBENCH_REMOTES: " + server.error().message + "\n";
+    }
+  }
+}
+
 // They list everything.
-void add_neighbours(std::map<std::string, Target> &servers, SteadyTime deadline) {
+void add_neighbours(std::vector<Target> &servers, SteadyTime deadline) {
   // Only a process that says so searches: rfb does, a test does not unless it asks for its own loopback port.
   auto const discovery = transport::discovery_target(std::getenv("RFBENCH_DISCOVERY")); // NOLINT(concurrency-mt-unsafe)
   if(discovery.has_value()) {
     char const *const instance = std::getenv("RFBENCH_INSTANCE"); // NOLINT(concurrency-mt-unsafe): set before any thread
     std::uint64_t const own = instance == nullptr ? 0 : std::strtoull(instance, nullptr, 10);
     for(Neighbour const &found : neighbours(search(*discovery, deadline), own)) {
-      // one server under two spellings keeps the configured one
-      auto const named = std::ranges::find_if(servers, [&](auto const &held) {
-        return held.second.server.port == found.port && (held.second.server.host == found.address || held.second.server.host == found.name);
-      });
-      std::string const spec = named != servers.end() ? named->first : found.address + ":" + std::to_string(found.port);
-      Target &target = servers[spec];
-      if(named == servers.end()) {
-        target.server = ServerAddress{.spec = spec, .host = found.address, .port = found.port};
-      }
+      auto const named =
+          std::ranges::find_if(servers, [&](Target const &held) { return held.server.port == found.port && held.server.host == found.name; });
+      Target &target =
+          named != servers.end()
+              ? *named
+              : target_of(servers, {.spec = found.address + ":" + std::to_string(found.port), .host = found.address, .port = found.port});
       target.name = found.name;
       target.all = true;
     }
@@ -145,7 +168,8 @@ std::vector<Found> ask(Target const &target, SteadyTime deadline) {
                                           : device::Result<json>{std::unexpected(session.error())};
   if(!answer.has_value()) {
     // the plugin has no log channel outside an open device
-    std::cerr << "remote: discovery of " + server.spec + " failed: " + answer.error().message + "\n";
+    bool const late = std::chrono::steady_clock::now() >= deadline;
+    std::cerr << "remote: discovery of " + server.spec + " failed: " + (late ? "no answer in time" : answer.error().message) + "\n";
     return {};
   }
   std::vector<Found> found;
@@ -225,48 +249,23 @@ std::vector<Found> RemoteDriver::discover(device::DiscoveryContext const &contex
     return {};
   }
   // a server of RFBENCH_REMOTES and one that answered the query list everything
-  std::map<std::string, Target> servers;
+  std::vector<Target> servers;
   for(std::string const &address : context.configured) {
     if(auto const parts = split(address); parts.has_value()) {
-      Target &target = servers[parts->first.spec];
-      target.server = parts->first;
-      target.name = parts->first.host;
-      target.configured.emplace(parts->second, address);
+      target_of(servers, parts->first).configured.emplace(parts->second, address);
     }
   }
-  char const *const variable = std::getenv("RFBENCH_REMOTES"); // NOLINT(concurrency-mt-unsafe): nothing here sets it
-  std::string_view list = variable == nullptr ? std::string_view{} : std::string_view{variable};
-  while(!list.empty()) {
-    auto const comma = list.find(',');
-    std::string_view const item = list.substr(0, comma);
-    list = comma == std::string_view::npos ? std::string_view{} : list.substr(comma + 1);
-    if(auto const server = parse_server(item); server.has_value()) {
-      Target &target = servers[server->spec];
-      target.server = *server;
-      target.name = server->host;
-      target.all = true;
-    }
-  }
+  add_listed(servers);
   add_neighbours(servers, context.deadline);
   if(servers.empty()) {
     return {};
-  }
-  {
-    // A server that asks itself, or two that ask each other, would go round for ever: a round that starts while one is asking answers
-    // with the last result.
-    std::scoped_lock const lock{mutex};
-    if(asking) {
-      return last;
-    }
-    asking = true;
   }
   std::vector<std::vector<Found>> answers(servers.size());
   {
     std::vector<std::jthread> threads;
     threads.reserve(servers.size());
-    std::size_t index = 0;
-    for(auto const &[spec, target] : servers) {
-      threads.emplace_back([&answer = answers[index++], &target, deadline = context.deadline] {
+    for(auto const &[target, answer] : std::views::zip(servers, answers)) {
+      threads.emplace_back([&answer, &target, deadline = context.deadline] {
         try {
           answer = ask(target, deadline);
         } catch(...) { // NOLINT(bugprone-empty-catch): a server that cannot be asked lists nothing
@@ -281,9 +280,6 @@ std::vector<Found> RemoteDriver::discover(device::DiscoveryContext const &contex
       found.push_back(std::move(item));
     }
   }
-  std::scoped_lock const lock{mutex};
-  asking = false;
-  last = found;
   return found;
 }
 

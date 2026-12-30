@@ -124,6 +124,7 @@
     "markers.left",
     "markers.memory",
     "markers.noise",
+    "markers.noise_unit",
     "markers.right",
     "markers.unit",
     "markers.warnings",

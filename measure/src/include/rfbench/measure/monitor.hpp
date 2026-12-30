@@ -28,7 +28,7 @@ struct MonitorSweep {
   std::vector<double> margin; // dB, negative over the limit; NaN: not judged
   std::string unit;
   double rbw = 0;      // 0: unknown
-  std::string problem; // why nothing is judged
+  std::string problem; // why nothing is judged, or which line is not
 };
 
 /**
@@ -39,7 +39,7 @@ struct MonitorSweep {
  * @param lines absolute lines or lines relative to the reference level; empty: the threshold counts
  * @param threshold an upper limit in the channel's unit, for no lines
  *
- * @return the sweep, with `problem` set when no point can be judged
+ * @return the sweep, with `problem` set when no point can be judged or a line is out
  */
 [[nodiscard]] MonitorSweep judge_sweep(device::Frame const &frame, device::Schema const &schema, std::vector<LimitSpec> const &lines,
                                        std::optional<double> threshold);

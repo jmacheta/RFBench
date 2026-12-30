@@ -27,8 +27,6 @@ constexpr std::uint16_t stm32_pid = 0x5740;
 constexpr std::uint16_t tinysa_org_vid = 0x1781;
 constexpr std::uint16_t tinysa_org_pid = 0x0a44;
 
-constexpr unsigned baud_rate = 115200; // ignored by USB CDC
-
 bool is_tinysa(transport::UsbSerialPort const &port) {
   return port.matches(stm32_vid, stm32_pid, "tinySA") || port.matches(tinysa_org_vid, tinysa_org_pid, "tinySA");
 }
@@ -129,6 +127,7 @@ Result<std::unique_ptr<Device>> TinySaDevice::open_device(std::unique_ptr<Stream
   }
   device->status = std::string{trim(*status)};
 
+  device->note_changes(false);
   host.log(Level::info, "tinysa: opened " + device->device_label);
   return device;
 }
@@ -202,7 +201,7 @@ Result<std::unique_ptr<Device>> TinySaDriver::open(std::string_view address, Hos
         Error{.code = Code::unsupported, .message = "tinysa: " + parsed->locator + " answers '" + port->product + "', no tinySA", .id = ""});
   }
 
-  auto serial = transport::SerialPort::open(port->path, baud_rate);
+  auto serial = transport::SerialPort::open(port->path);
   if(!serial.has_value()) {
     return std::unexpected(to_device_error(serial.error()));
   }

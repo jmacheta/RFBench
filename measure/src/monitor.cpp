@@ -90,28 +90,27 @@ std::string refusal(LimitSpec const &line, std::string const &unit) {
   return line.unit == unit ? std::string{} : "the line's unit is not the trace's unit";
 }
 
-/** Takes into `out` the points where `line` is worse than what is there. */
-void judge_line(LimitSpec const &line, device::Frame const &frame, device::Schema const &schema, LevelUnit const *scale, MonitorSweep &out) {
+/** Takes into `out` the points where `line` is worse than what is there; why it cannot judge, "" when it can. */
+std::string judge_line(LimitSpec const &line, device::Frame const &frame, device::Schema const &schema, MonitorSweep &out) {
   auto const channel = line.channel.empty() ? frame.channels.begin() : std::ranges::find(frame.channels, line.channel, &device::Channel::id);
   auto const *const values = channel == frame.channels.end() ? nullptr : std::get_if<std::vector<float>>(&channel->data);
   if(values == nullptr || values->size() != out.x.size()) {
-    out.problem = "the line's trace delivers no channel";
-    return;
+    return "the line's trace delivers no channel";
   }
   if(auto why = refusal(line, channel->unit); !why.empty()) {
-    out.problem = std::move(why);
-    return;
+    return why;
   }
   std::pair<double, double> shift{0, 0};
   if(line.relative) {
     std::string why;
     auto const shifts = reference_shifts(line, frame, schema, {}, channel->id, why);
     if(!shifts) {
-      out.problem = std::move(why);
-      return;
+      return why;
     }
     shift = *shifts;
   }
+  auto const unit = LevelUnit::of(channel->unit);
+  LevelUnit const *const scale = unit ? &*unit : nullptr;
   for(std::size_t point = 0; point < out.x.size(); ++point) {
     auto const value = static_cast<double>((*values)[point]);
     auto const judged = judge_point(line, out.x[point], value, shift, scale);
@@ -121,6 +120,7 @@ void judge_line(LimitSpec const &line, device::Frame const &frame, device::Schem
       out.margin[point] = judged->margin;
     }
   }
+  return {};
 }
 
 std::optional<double> worse(std::optional<double> one, std::optional<double> other) {
@@ -161,9 +161,20 @@ MonitorSweep judge_sweep(device::Frame const &frame, device::Schema const &schem
     }
     return out;
   }
+  std::string named;
+  std::string last;
+  bool judged = false;
   for(LimitSpec const &line : lines) {
-    judge_line(line, frame, schema, scale, out);
+    auto why = judge_line(line, frame, schema, out);
+    judged = judged || why.empty();
+    if(!why.empty()) {
+      if(named.empty()) {
+        named.append("line ").append(line.name.empty() ? line.id : line.name).append(": ").append(why);
+      }
+      last = std::move(why);
+    }
   }
+  out.problem = judged ? named : last;
   return out;
 }
 

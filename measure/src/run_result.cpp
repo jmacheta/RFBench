@@ -1,4 +1,4 @@
-// The verdicts of a run, the pieces of its limit lines and the levels measured again.
+// The verdicts of a run and the pieces of its limit lines.
 
 #include <algorithm>
 #include <cmath>
@@ -10,22 +10,8 @@ namespace rfbench::measure {
 namespace {
 
 constexpr double noise_under_limit_db = 12;
-constexpr double bandwidth_slack = 1.01;
 
-/** The mean power of the levels at or above `least`, dB. */
-double mean_of(std::vector<double> const &levels, double least) {
-  double sum = 0;
-  std::size_t count = 0;
-  for(double const level : levels) {
-    if(level >= least) {
-      sum += std::pow(10.0, level / 10.0);
-      ++count;
-    }
-  }
-  return count == 0 ? std::numeric_limits<double>::quiet_NaN() : 10 * std::log10(sum / static_cast<double>(count));
-}
-
-/** Whether the profile measures emissions again and that is still to come for one of this step. */
+/** Whether an emission of this step, or one this step measures again, has no final level yet. */
 bool awaits_again(RunResult const &run, std::size_t step) {
   for(std::size_t index = 0; index < run.steps.size(); ++index) {
     auto const &one = run.profile.steps[index];
@@ -33,7 +19,7 @@ bool awaits_again(RunResult const &run, std::size_t step) {
       continue;
     }
     if(std::ranges::any_of(run.emissions, [&](RunEmission const &emission) {
-         return emission.step == step && !emission.final && emission.prescan_margin < one.within;
+         return (index == step || emission.step == step) && !emission.final && emission.prescan_margin < one.within;
        })) {
       return true;
     }
@@ -55,37 +41,60 @@ std::optional<Finding> worst_of_step(RunResult const &run, std::size_t step) {
       take(emission.found);
     }
   }
-  if(!out) {
-    for(RunWindow const &window : run.steps[step].windows) {
-      if(window.worst) {
-        take(*window.worst);
-      }
+  bool const listed = out.has_value();
+  for(RunWindow const &window : run.steps[step].windows) {
+    if(auto const &one = listed ? window.beyond : window.worst) {
+      take(*one);
     }
   }
   return out;
 }
 
+/** Whether a limit in dBc over the step's windows has no carrier level to count from. */
+bool lacks_reference(RunResult const &run, std::size_t step) {
+  return !run.reference() && std::ranges::any_of(run.limits, [&](RunLimit const &one) {
+    return one.limit.unit == "dBc" && std::ranges::any_of(run.steps[step].windows, [&one](RunWindow const &window) {
+             return one.limit.start < window.span.to && one.limit.stop > window.span.from;
+           });
+  });
+}
+
+/** Whether the emission's level counts in the bandwidth of `limit` too: the prescan's is in that of the limit it was judged by. */
+bool counts_alike(RunResult const &run, RunEmission const &emission, std::size_t limit) {
+  auto const judge =
+      std::ranges::find_if(run.limits, [&](RunLimit const &one) { return level_of(one, run.reference(), emission.found.x) == emission.found.limit; });
+  return emission.final || judge == run.limits.end() || judge->limit.bandwidth == run.limits[limit].limit.bandwidth;
+}
+
 /** The margin of one limit over one window; an emission stands for its piece, with the level measured last. */
 std::optional<double> margin_of(RunResult const &run, LimitPiece const &piece, RunWindow const &window, std::size_t limit) {
   std::optional<double> out;
+  auto const swept = limit < window.margins.size() ? window.margins[limit] : std::nullopt;
   for(RunEmission const &emission : run.emissions) {
     if(emission.step == piece.step && emission.found.x >= piece.from && emission.found.x <= piece.to) {
-      if(auto const level = level_of(run.limits[limit], run.reference(), emission.found.x)) {
+      auto const level = level_of(run.limits[limit], run.reference(), emission.found.x);
+      if(level && counts_alike(run, emission, limit)) {
         double const margin = *level - emission.found.level;
         out = std::min(out.value_or(margin), margin);
       }
     }
   }
-  return out || limit >= window.margins.size() ? out : window.margins[limit];
+  return out ? out : swept;
 }
 
-/** Where a sloped limit in dBc crosses its absolute one within from…to: the drawn line bends there. */
+/** Where a sloped limit crosses the level that holds it up within from…to: the drawn line bends there. */
 std::optional<double> bend_of(RunLimit const &limit, std::optional<double> reference, Interval within) {
-  if(!limit.or_dbm || !reference) {
+  std::optional<double> floor = limit.or_dbm;
+  if(limit.or_dbc && reference) {
+    floor = std::max(floor.value_or(*reference + *limit.or_dbc), *reference + *limit.or_dbc);
+  }
+  bool const relative = limit.limit.unit == "dBc";
+  if(!floor || (relative && !reference)) {
     return std::nullopt;
   }
-  double const low = limit.limit.level_at(within.from) + *reference - *limit.or_dbm;
-  double const high = limit.limit.level_at(within.to) + *reference - *limit.or_dbm;
+  double const above = (relative ? *reference : 0) - *floor;
+  double const low = limit.limit.level_at(within.from) + above;
+  double const high = limit.limit.level_at(within.to) + above;
   if(!(low * high < 0)) {
     return std::nullopt;
   }
@@ -138,14 +147,15 @@ StepVerdict RunResult::step_verdict(std::size_t step) const {
     return out;
   }
   out.worst = worst_of_step(*this, step);
-  if(steps[step].state != StepState::measured || awaits_again(*this, step)) {
+  bool const waits = awaits_again(*this, step);
+  if(steps[step].state != StepState::measured || (waits && action != StepAction::remeasure)) {
     return out;
   }
   if(action == StepAction::obw) {
     out.passed = steps[step].fits;
   } else if(out.worst && out.worst->margin < 0) {
     out.passed = false;
-  } else if(out.worst && steps[step].covered) {
+  } else if(out.worst && steps[step].covered && !waits && !lacks_reference(*this, step)) {
     out.passed = true;
   }
   return out;
@@ -240,37 +250,6 @@ void take_smallest(std::vector<std::optional<double>> &into, std::vector<std::op
 bool noise_near_limit(Judged const &judged) {
   auto const margin = noise_margin(judged);
   return margin && *margin < noise_under_limit_db;
-}
-
-FinalLevel final_level(Trace const &trace, JudgeRules const &rules, double at_x, FinalRead const &read) {
-  FinalLevel out;
-  auto const bandwidth = bandwidth_at(rules, at_x);
-  double level = -std::numeric_limits<double>::infinity();
-  if(read.zero_span) {
-    if(bandwidth && rules.rbw * bandwidth_slack < *bandwidth) {
-      out.warnings.emplace_back("the RBW is below the reference bandwidth, final levels read low");
-    }
-    if(bandwidth && rules.rbw > *bandwidth * bandwidth_slack) {
-      out.warnings.emplace_back("the RBW is wider than the reference bandwidth, final levels of noise read high");
-    }
-    if(!trace.level.empty()) {
-      double const top = std::ranges::max(trace.level);
-      double const least = read.on_above ? top + *read.on_above : -std::numeric_limits<double>::infinity();
-      level = read.detector == "peak" ? top : mean_of(trace.level, least);
-    }
-  } else {
-    auto const judged = judge_trace(trace, rules);
-    double const near = std::max(rules.rbw, bandwidth.value_or(0) / 2);
-    for(std::size_t point = 0; point < judged.x.size(); ++point) {
-      if(std::abs(judged.x[point] - at_x) <= near && judged.level[point] > level) {
-        level = judged.level[point];
-      }
-    }
-  }
-  if(std::isfinite(level)) {
-    out.level = level;
-  }
-  return out;
 }
 
 std::optional<bool> fits_inside(ProfileStep const &step, Interval occupied, RunInputs const &inputs) {

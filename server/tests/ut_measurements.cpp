@@ -51,7 +51,7 @@ TEST_F(EvTest, EveryMeasurementKindReachesTheHeaderUnderItsKeys) {
        {{"/value", 3.3333}, {"/row/lower/value", 298.33}, {"/row/upper/value", 301.67}, {"/row/centre/value", 300}, {"/row/offset/value", -200}}},
       {"tones",
        R"({"id":"cnr","start":290,"stop":310,"noise_offset":400,"noise_bandwidth":20})",
-       {{"/row/carrier/value", -10}, {"/row/noise/value", -95.23}}},
+       {{"/row/carrier/value", -10}, {"/row/noise/value", -96.99}}},
       {"tones",
        R"({"id":"harmonics","fundamental":200,"count":3})",
        {{"/row/f0/x", 200},

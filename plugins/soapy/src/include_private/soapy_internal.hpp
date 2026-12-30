@@ -8,7 +8,6 @@
 #include <complex>
 #include <cstddef>
 #include <cstdint>
-#include <deque>
 #include <limits>
 #include <map>
 #include <memory>
@@ -25,6 +24,7 @@
 
 #include "fft.hpp"
 #include "generator.hpp"
+#include "points.hpp"
 #include "rfbench/plugins/soapy/soapy_api.hpp"
 #include "rfbench/plugins/soapy/soapy_device.hpp"
 #include "rfbench/transport/contract.hpp"
@@ -36,8 +36,7 @@ using std::views::iota;
 
 // Fraction of the sample rate, below the anti-alias roll-off.
 constexpr double usable_band_fraction = 0.8;
-// In bins of the requested RBW: twice the widest main-lobe half-width of the windows (Blackman-Harris, 4 bins), with the
-// power-of-two rounding of the FFT size between.
+// In bins of the requested RBW: above the widest main-lobe half-width of the windows (flat top, 5 bins).
 constexpr int lo_guard_bins = 8;
 // The skirt of the LimeSDR's DC spike stays above the noise floor this far from the LO.
 constexpr double lo_guard_hz = 150e3;
@@ -421,15 +420,22 @@ private:
   void report_changes(device::WriteReport &report, device::Values const &before, bool stream_changed);
   // One slot per stream channel.
   void clear_trace_hold();
-  void apply_trace_mode(std::vector<float> &values, std::size_t slot) RFBENCH_PRE(slot < max_hold.size());
-  void average_frame(std::vector<float> &values, std::size_t slot) RFBENCH_PRE(slot < power_ring.size() && average_count > 0);
   [[nodiscard]] device::Frame make_iq_frame(std::size_t count, bool gap) RFBENCH_PRE(count <= read_buffer.size());
-  [[nodiscard]] device::Frame make_trace_frame(std::size_t count, bool gap);
-  // In dBFS, fft-shifted.
-  [[nodiscard]] std::vector<float> trace_magnitude(std::size_t count, std::span<std::complex<float> const> samples)
-      RFBENCH_PRE(count <= samples.size() && count <= fft_buffer.size());
+  // `until`: the sweep is under way and has come this far on the axis.
+  [[nodiscard]] device::Frame make_trace_frame(std::span<PointAccumulator const> traces, std::string_view unit, std::optional<double> until)
+      RFBENCH_PRE(!traces.empty() && traces.size() <= trace_holds.size());
+  [[nodiscard]] device::Frame make_block_trace_frame(bool gap);
+  [[nodiscard]] PointGrid frequency_grid() const RFBENCH_POST(grid : grid.count > 0);
+  // The block of each stream channel.
+  [[nodiscard]] std::vector<std::span<std::complex<float> const>> received() const {
+    return mimo ? std::vector<std::span<std::complex<float> const>>{read_buffer, read_buffer2}
+                : std::vector<std::span<std::complex<float> const>>{read_buffer};
+  }
+  // Valid until the next call.
+  [[nodiscard]] Bins bins_of(std::span<std::complex<float> const> samples, double lo_hz)
+      RFBENCH_PRE(samples.size() == fft_buffer.size() && sample_rate > 0);
   [[nodiscard]] std::size_t zero_span_blocks() const;
-  void accumulate_zero_span(device::Sink &sink, std::size_t count, bool gap);
+  void accumulate_zero_span(device::Sink &sink, bool gap);
   [[nodiscard]] device::Result<void> acquire_stepped(device::Sink &sink);
   // Drops the stale samples. `dropped`: a stop ended the read.
   [[nodiscard]] device::Result<std::size_t> read_step_block(device::Sink &sink, bool &dropped);
@@ -455,11 +461,9 @@ private:
   }
   [[nodiscard]] device::Result<void> derive_again();
   // `dropped`: a stop ended the step.
-  [[nodiscard]] device::Result<void> sweep_step(std::size_t step, SweepPlan const &plan, device::Sink &sink, std::vector<std::vector<float>> &bins,
+  [[nodiscard]] device::Result<void> sweep_step(std::size_t step, SweepPlan const &plan, device::Sink &sink, std::vector<PointAccumulator> &traces,
                                                 bool &dropped);
-  [[nodiscard]] device::Frame make_running_trace_frame(double start, double stop, std::vector<std::vector<float>> bins)
-      RFBENCH_PRE(!bins.empty() && start <= stop);
-  [[nodiscard]] device::Frame make_stepped_trace_frame(double start, double stop, std::vector<std::vector<float>> bins);
+  [[nodiscard]] device::Frame make_stepped_trace_frame(std::span<PointAccumulator const> traces, std::optional<double> until);
 
   std::unique_ptr<Soapy> sdr;
   std::unique_ptr<Generator> generator; // after sdr, so it goes first; null without a TX channel
@@ -553,7 +557,7 @@ private:
   double display_range = default_display_range_db;
 
   std::int64_t fft_size = 0;
-  Window window = Window::rectangle;
+  Window window = Window::flat_top;
   bool stepped = false; // the window is wider than one capture and is swept in LO steps
   bool switching_on = false;
   std::size_t stream_buffer = 0; // the length the receive stream was set up with
@@ -566,18 +570,16 @@ private:
   std::int64_t average_count = default_average_count;
 
   // Restarted with the settings sequence or a mode write; one slot per stream channel.
-  std::uint64_t held_sequence = 0;
-  std::array<std::vector<double>, 2> max_hold;
-  std::array<std::vector<double>, 2> min_hold;
-  std::array<std::deque<std::vector<double>>, 2> power_ring; // the power of the last average_count frames
+  std::array<TraceHold, 2> trace_holds;
 
   // Restarted with the settings sequence.
-  std::array<std::vector<float>, 2> zero_span_levels; // one envelope per stream channel
+  std::array<std::vector<float>, 2> zero_span_power; // of each block, per stream channel
   bool zero_span_gap = false;
 
   // A frame made from a clipped block carries `overload`.
   bool block_clipped = false;
   bool zero_span_clipped = false;
+  std::chrono::system_clock::time_point sweep_started;
   bool step_clipped = false;
   // The bin group levels of every step of the sweep before.
   std::vector<std::vector<float>> tracked_levels;
@@ -593,6 +595,7 @@ private:
   std::vector<std::int16_t> cs16_buffer;         // interleaved I/Q
   std::vector<std::int16_t> cs16_buffer2;        // the second channel's
   std::vector<std::complex<float>> fft_buffer;
+  std::vector<float> spectrum; // the last block's
   std::vector<float> window_coefficients;
   double window_gain = 1.0; // the sum of window_coefficients
 

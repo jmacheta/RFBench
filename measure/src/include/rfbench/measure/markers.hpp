@@ -64,7 +64,8 @@ struct Readout {
   std::optional<double> dy; // dB, or the plain difference for a unit without a power scale
   std::optional<double> left;
   std::optional<double> right;
-  std::optional<double> noise; // a noise marker: the noise power density N, in the unit per Hz
+  std::optional<double> noise; // a noise marker: the noise power density N, in noise_unit
+  std::string noise_unit;      // "" without a density
   std::vector<std::string> warnings;
 };
 

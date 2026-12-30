@@ -287,6 +287,22 @@ inline bool stands_out(std::vector<double> const &levels, Peak const &peak, doub
 // The mean of the logarithm of an exponentially distributed power sits 2.51 dB below the logarithm of its mean.
 inline constexpr double log_average_correction = 2.51;
 
+/** The unit of 10·log10 of a power per Hz. */
+inline std::string density_unit(std::string const &unit) {
+  if(unit == "W") {
+    return "dBW/Hz";
+  }
+  return unit == "V" ? "dBV/Hz" : unit + "/Hz";
+}
+
+/** A band narrower than the RBW cannot be read: the levels stay in the RBW. `row` is its row's id, e.g. "range". */
+inline void warn_narrow(MeasurementResult &out, Limit const &limit, double rbw, std::string_view what) {
+  constexpr double rounding = 0.99;
+  if(limit.bandwidth.has_value() && *limit.bandwidth < rounding * rbw) {
+    out.warnings.emplace_back(std::string{what} + ": its bandwidth is below the RBW, the levels are read in the RBW");
+  }
+}
+
 /** dB; nullopt when the detector or a trace mode allows none, with the reasons in `warnings`. */
 inline std::optional<double> noise_correction(Provenance const &prov, TraceMode mode, std::vector<std::string> &warnings) {
   bool const held =
@@ -388,25 +404,86 @@ struct Bandwidths {
   double noise = 0;
 };
 
+/** Half the way to each neighbour, at an end the whole way to the only one; 0 for a single point. */
+inline double width_of(std::vector<double> const &grid, std::size_t index) {
+  if(grid.size() < 2) {
+    return 0;
+  }
+  if(index == 0) {
+    return grid[1] - grid[0];
+  }
+  if(index + 1 == grid.size()) {
+    return grid[index] - grid[index - 1];
+  }
+  return (grid[index + 1] - grid[index - 1]) / 2;
+}
+
+/** The point nearest to `at_x`. */
+inline std::size_t nearest_point(std::vector<double> const &grid, double at_x) RFBENCH_PRE(!grid.empty()) {
+  auto const nearest = std::ranges::min_element(grid, {}, [at_x](double value) { return std::abs(value - at_x); });
+  return static_cast<std::size_t>(nearest - grid.begin());
+}
+
+// The power over x. A point owns the cell from half way to its left neighbour to half way to its right one; an end point's cell ends at it.
 struct Integrated {
   Prepared const *prepared = nullptr;
   double half = 0;  // half the integration bandwidth, x unit
-  double scale = 0; // spacing over noise bandwidth
-  std::vector<double> running;
+  double noise = 1; // the width the power of one point is in
+  std::vector<double> edges;
+  std::vector<double> running; // the power below each edge
 
   Integrated(Prepared const &trace, Bandwidths widths)
-      : prepared{&trace}, half{widths.integration / 2}, scale{spacing_of(trace) / widths.noise}, running(trace.x.size() + 1, 0.0) {
-    for(std::size_t point = 0; point < trace.x.size(); ++point) {
-      running[point + 1] = running[point] + trace.power[point];
+      : prepared{&trace}, half{widths.integration / 2}, noise{widths.noise}, edges(trace.x.size() + 1, 0.0), running(trace.x.size() + 1, 0.0) {
+    std::size_t const count = trace.x.size();
+    if(count == 0) {
+      return;
+    }
+    edges.front() = trace.x.front();
+    edges.back() = trace.x.back();
+    for(std::size_t point = 1; point < count; ++point) {
+      edges[point] = (trace.x[point - 1] + trace.x[point]) / 2;
+    }
+    for(std::size_t point = 0; point < count; ++point) {
+      double const power = std::isnan(trace.power[point]) ? 0.0 : trace.power[point]; // a gap holds nothing
+      running[point + 1] = running[point] + (power * (edges[point + 1] - edges[point]) / noise);
     }
   }
 
-  /** dB scale of the unit */
-  [[nodiscard]] double between(Extent extent) const RFBENCH_PRE(extent.low <= extent.high) {
-    auto const from = std::ranges::lower_bound(prepared->x, extent.low) - prepared->x.begin();
-    auto const past = std::ranges::upper_bound(prepared->x, extent.high) - prepared->x.begin();
-    return 10.0 * std::log10((running[static_cast<std::size_t>(past)] - running[static_cast<std::size_t>(from)]) * scale);
+  /** Linear inside a cell. */
+  [[nodiscard]] double below(double at_x) const {
+    auto const past = static_cast<std::size_t>(std::ranges::upper_bound(edges, at_x) - edges.begin());
+    if(past == 0) {
+      return 0;
+    }
+    if(past == edges.size()) {
+      return running.back();
+    }
+    double const share = (at_x - edges[past - 1]) / (edges[past] - edges[past - 1]);
+    return running[past - 1] + (share * (running[past] - running[past - 1]));
   }
+
+  /** The x below which `power` lies, 0 < power <= all of it. */
+  [[nodiscard]] double reaching(double power) const RFBENCH_PRE(power > 0 && power <= running.back()) {
+    auto const past = static_cast<std::size_t>(std::ranges::lower_bound(running, power) - running.begin());
+    double const share = (power - running[past - 1]) / (running[past] - running[past - 1]);
+    return edges[past - 1] + (share * (edges[past] - edges[past - 1]));
+  }
+
+  /** The power in the window, linear; a window of no width takes the point it lies on. */
+  [[nodiscard]] double linear(Extent extent) const RFBENCH_PRE(extent.low <= extent.high) {
+    if(extent.low < extent.high) {
+      return std::max(below(extent.high) - below(extent.low), 0.0);
+    }
+    if(prepared->x.empty()) {
+      return 0;
+    }
+    std::size_t const point = nearest_point(prepared->x, extent.low);
+    double const width = width_of(prepared->x, point);
+    return std::abs(prepared->x[point] - extent.low) <= width / 2 ? prepared->power[point] * width / noise : 0.0;
+  }
+
+  /** dB scale of the unit */
+  [[nodiscard]] double between(Extent extent) const RFBENCH_PRE(extent.low <= extent.high) { return 10.0 * std::log10(linear(extent)); }
 
   /** As read with a bandwidth of 0, else the power in the bandwidth around it. */
   [[nodiscard]] double at(std::size_t point) const RFBENCH_PRE(point < prepared->x.size()) {
@@ -432,6 +509,9 @@ struct MeasurementInput {
 };
 
 [[nodiscard]] Method const *method_of(std::string_view id);
+
+/** Warns when it is not. */
+bool window_covered(MeasurementResult &out, Prepared const &prepared, Interval window);
 
 /** The row a method's skeleton holds. */
 [[nodiscard]] inline Row &row_of(MeasurementResult &out, std::string_view id) {

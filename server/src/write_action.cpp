@@ -183,7 +183,7 @@ void DeviceManager::Impl::answer_read(DeviceEntry &entry, std::weak_ptr<Client> 
     check_manual(entry);
     for(auto const &[vid, value] : *result) {
       auto const held = std::ranges::find_if(before, [&](auto const &item) { return item.first == vid; });
-      if(held == before.end() || device::to_json(held->second) != device::to_json(value)) {
+      if(held == before.end() || !device::same_value(held->second, value)) {
         differing[vid] = device::to_json(value);
       }
     }

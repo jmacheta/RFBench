@@ -338,6 +338,15 @@ TEST_F(Remote, AConfiguredAddressIsListedAsWrittenAndAloneOfItsServer) {
   EXPECT_EQ(found[0].address, server.address("sim:vna"));
 }
 
+TEST_F(Remote, AServerNamedTwiceIsListedOnceAndAWrongNameIsPassedOver) {
+  Server const server;
+  std::string const list = " , no server, " + server.name + " , 127.0.0.1:0" + server.name.substr(server.name.find(':') + 1) + "," + server.name;
+  ::setenv("RFBENCH_REMOTES", list.c_str(), 1); // NOLINT(concurrency-mt-unsafe): no thread reads it now
+  auto const found = discovered(driver, {server.address("sim:vna")});
+  ::unsetenv("RFBENCH_REMOTES"); // NOLINT(concurrency-mt-unsafe): the discovery has ended
+  EXPECT_EQ(found.size(), 3U);
+}
+
 TEST_F(Remote, AServerThatAcceptsAndNeverAnswersCostsNoMoreThanTheDeadline) {
   auto const listener = ::socket(AF_INET, SOCK_STREAM, 0);
   ASSERT_GE(listener, 0);

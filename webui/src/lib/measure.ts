@@ -266,6 +266,7 @@ export interface Readout {
   right?: number;
   bandwidth?: number;
   noise?: number;
+  noise_unit?: string;
   warnings: string[];
   memory?: number; // read on that memory of the trace
 }

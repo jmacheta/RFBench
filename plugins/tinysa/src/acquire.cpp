@@ -241,6 +241,9 @@ Result<void> TinySaDevice::start_scan(Progress &progress) {
 }
 
 void TinySaDevice::record_duration(Scan const &finished) {
+  if(finished.zero_span_trigger) {
+    return; // mostly the wait for the trigger
+  }
   auto const elapsed = std::chrono::steady_clock::now() - finished.scan_start;
   timed_scan = TimedScan{.sequence = finished.sequence, .seconds = std::chrono::duration<double>(elapsed).count()};
 }
@@ -340,10 +343,10 @@ Result<bool> TinySaDevice::ensure_low_input(Progress &progress) {
   if(!body.has_value()) {
     return std::unexpected(body.error());
   }
-  mode = "analyzer";
   if(auto const window = confirm_window(progress); !window.has_value()) {
-    return std::unexpected(window.error());
+    return std::unexpected(window.error()); // the mode stays unset: the next acquisition sends it again
   }
+  mode = "analyzer";
   return true;
 }
 
@@ -352,12 +355,13 @@ Result<void> TinySaDevice::refresh_after_mode(Sink &sink) {
   double const rbw_before = rbw_hz;
   double const attenuation_before = attenuation_db;
   double const sweep_time_before = sweep_time_s;
-  bool const window_moved = std::exchange(window_replaced, false);
   auto const refreshed = refresh_rbw(sink).and_then([&] { return refresh_attenuation(sink); }).and_then([&] { return refresh_sweep_time(sink); });
+  note_changes(false);
   if(!refreshed.has_value()) {
     mode.reset(); // the next acquisition sends the mode and reads them again
     return refreshed;
   }
+  bool const window_moved = std::exchange(window_replaced, false);
   Values changed;
   if(rbw_hz != rbw_before) {
     rbw_auto.reset();
@@ -374,9 +378,6 @@ Result<void> TinySaDevice::refresh_after_mode(Sink &sink) {
     for(char const *const id : {"sweep.start", "sweep.stop", "sweep.center", "sweep.span"}) {
       changed.emplace_back(Id{id}, value_of(id));
     }
-  }
-  if(!changed.empty()) {
-    ++settings_sequence;
   }
   changed.emplace_back(Id{"mode"}, value_of("mode"));
   sink.changed(std::move(changed), settings_sequence);

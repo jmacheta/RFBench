@@ -217,7 +217,7 @@ stream `S` the schema also has computed streams `S.spectrum`, `S.time`, `S.const
 | `port_extension` | `{"on", "ports": [{"delay", "loss", "loss_hz", "dc_loss"}, ...]}` |
 | `fixtures` | up to 8: `name`, `port`, `mode` (`deembed`, `embed`), `vna_side`, `enabled`, `points` |
 | `reference_ohm` | reference impedance (50) |
-| `spectrum` | on `S.spectrum`: `rbw`, `window`, `detector` (`average`, `peak`) |
+| `spectrum` | on `S.spectrum`: `rbw`, `window` (`flat_top`), `detector` (`average`, `peak`) |
 | `iq_view` | on the other computed streams: `source`, `span`, `offset`, `bandwidth`, `demod` (`am`, `fm`, `pm`), `low_pass`, `high_pass`, `deemphasis` |
 
 A processed frame's `measure` header holds `traces`, `markers` (`id`, `found`, `x`, `y`, `dx`, `dy`, ...), `limits` and
@@ -323,7 +323,7 @@ below the limit less `hysteresis_db`. `x`, `level`, `limit` and `margin` (dB, ne
 sweep, `count` the sweeps over the limit, `end` the last sweep it was seen. An entry with a `note` (`settings changed`
 when the axis moved, `gap`, `device lost`, `device closed`) has no signal. `events` holds the newest 1000 of `total`,
 oldest first; `dropped` counts those beyond 10000 that are gone. `timeline` is the worst margin per bin and its state (`close` within 6 dB), up to 720 bins;
-`bin_s` doubles when they are full. `problem` says why nothing is judged.
+`bin_s` doubles when they are full. `problem` says why nothing is judged, or which line is not.
 
 Every finished entry is appended to the log, a JSON object per line after a first line that describes the monitor. A
 monitor goes on when its client leaves; it ends on `monitor.stop` or with the device.

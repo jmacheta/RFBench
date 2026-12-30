@@ -24,39 +24,39 @@
         "label": "Channel power",
         "reason": "",
         "unit": "dBm",
-        "value": -19.9999956571
+        "value": -19.9999957005
       },
       {
         "id": "a1_lower",
         "label": "A1 lower",
         "reason": "",
         "unit": "dBm",
-        "value": -73.8066895193
+        "value": -73.8171361319
       },
       {
         "id": "a1_lower_rel",
         "label": "A1 lower rel",
         "reason": "",
         "unit": "dBc",
-        "value": -53.8066938623
+        "value": -53.8171404314
       },
       {
         "id": "a1_upper",
         "label": "A1 upper",
         "reason": "",
         "unit": "dBm",
-        "value": -22.9999913347
+        "value": -22.9999914213
       },
       {
         "id": "a1_upper_rel",
         "label": "A1 upper rel",
         "reason": "",
         "unit": "dBc",
-        "value": -2.99999567764
+        "value": -2.99999572086
       }
     ],
     "unit": "dBc",
-    "value": -2.99999567764,
+    "value": -2.99999572086,
     "warnings": []
   },
   "am": {
@@ -333,7 +333,7 @@
     "unit": "dBm",
     "value": -20.0,
     "warnings": [
-      "the envelope is the level filtered by the RBW and read by the channel's detector; rise and fall faster than about 1/RBW are not resolved"
+      "rise and fall are limited by the RBW"
     ]
   },
   "cable_loss": {
@@ -385,22 +385,22 @@
         "label": "Density",
         "reason": "",
         "unit": "dBm/Hz",
-        "value": -69.9999956571
+        "value": -69.9999957005
       },
       {
         "id": "limit",
         "label": "Limit",
         "limit": -10.0,
-        "margin": 9.99999565706,
+        "margin": 9.99999570049,
         "passed": true,
         "reason": "",
         "state": "pass",
         "unit": "dBm",
-        "value": -19.9999956571
+        "value": -19.9999957005
       }
     ],
     "unit": "dBm",
-    "value": -19.9999956571,
+    "value": -19.9999957005,
     "warnings": []
   },
   "cnr": {
@@ -424,14 +424,14 @@
         "label": "Carrier",
         "reason": "",
         "unit": "dBm",
-        "value": -19.9999956571
+        "value": -19.9999957005
       },
       {
         "id": "noise",
         "label": "Noise power",
         "reason": "",
         "unit": "dBm",
-        "value": -79.9567862622
+        "value": -80.0000000174
       },
       {
         "id": "density",
@@ -445,11 +445,11 @@
         "label": "C/N0",
         "reason": "",
         "unit": "dB",
-        "value": 110.000004343
+        "value": 110.0000043
       }
     ],
     "unit": "dB",
-    "value": 60.0000043429,
+    "value": 60.0000042995,
     "warnings": []
   },
   "compression": {
@@ -502,47 +502,47 @@
         "label": "Channel power",
         "reason": "",
         "unit": "dBm",
-        "value": -19.9999956571
+        "value": -19.9999957005
       },
       {
         "id": "a1_lower",
         "label": "A1 lower",
         "reason": "",
         "unit": "dBm",
-        "value": -73.8066895193
+        "value": -73.8171361319
       },
       {
         "id": "a1_lower_rel",
         "label": "A1 lower rel",
         "limit": -30.0,
-        "margin": 23.8066938623,
+        "margin": 23.8171404314,
         "passed": true,
         "reason": "",
         "state": "pass",
         "unit": "dBc",
-        "value": -53.8066938623
+        "value": -53.8171404314
       },
       {
         "id": "a1_upper",
         "label": "A1 upper",
         "reason": "",
         "unit": "dBm",
-        "value": -22.9999913347
+        "value": -22.9999914213
       },
       {
         "id": "a1_upper_rel",
         "label": "A1 upper rel",
         "limit": -30.0,
-        "margin": -27.0000043224,
+        "margin": -27.0000042791,
         "passed": false,
         "reason": "",
         "state": "fail",
         "unit": "dBc",
-        "value": -2.99999567764
+        "value": -2.99999572086
       }
     ],
     "unit": "dBc",
-    "value": -2.99999567764,
+    "value": -2.99999572086,
     "warnings": []
   },
   "filter": {
@@ -750,10 +750,10 @@
     "art": {
       "lines": [
         {
-          "x": 100000000.0
+          "x": 99999507.4929
         },
         {
-          "x": 100100000.0
+          "x": 100100485.045
         }
       ]
     },
@@ -766,43 +766,43 @@
         "label": "Lower",
         "reason": "",
         "unit": "Hz",
-        "value": 100000000.0
+        "value": 99999507.4929
       },
       {
         "id": "upper",
         "label": "Upper",
         "reason": "",
         "unit": "Hz",
-        "value": 100100000.0
+        "value": 100100485.045
       },
       {
         "id": "centre",
         "label": "Center",
         "reason": "",
         "unit": "Hz",
-        "value": 100050000.0
+        "value": 100049996.269
       },
       {
         "id": "offset",
         "label": "Center offset",
         "reason": "",
         "unit": "Hz",
-        "value": 50000.0
+        "value": 49996.268722
       },
       {
         "id": "limit",
         "label": "Limit",
         "limit": 200000.0,
-        "margin": 100000.0,
+        "margin": 99022.4483808,
         "passed": true,
         "reason": "",
         "state": "pass",
         "unit": "Hz",
-        "value": 100000.0
+        "value": 100977.551619
       }
     ],
     "unit": "Hz",
-    "value": 100000.0,
+    "value": 100977.551619,
     "warnings": []
   },
   "peak_table": {
@@ -1164,7 +1164,7 @@
       },
       {
         "id": "jitter_deg",
-        "label": "RMS jitter",
+        "label": "RMS phase",
         "reason": "",
         "unit": "°",
         "value": 40.5429767588
@@ -1233,15 +1233,15 @@
           "from": 99600000.0,
           "state": "pass",
           "to": 99940000.0,
-          "y": -49.9999956571,
-          "y2": -49.9999956571
+          "y": -49.9999957005,
+          "y2": -49.9999957005
         },
         {
           "from": 100060000.0,
           "state": "fail",
           "to": 100400000.0,
-          "y": -49.9999956571,
-          "y2": -49.9999956571
+          "y": -49.9999957005,
+          "y2": -49.9999957005
         },
         {
           "from": 99100000.0,
@@ -1268,15 +1268,15 @@
         "label": "Reference",
         "reason": "",
         "unit": "dBm",
-        "value": -19.9999956571,
+        "value": -19.9999957005,
         "x": 100000000.0,
         "x_unit": "Hz"
       },
       {
         "id": "segment1",
         "label": "Segment 1",
-        "limit": -49.9999956571,
-        "margin": -26.9999956571,
+        "limit": -49.9999957005,
+        "margin": -26.9999957005,
         "passed": false,
         "reason": "",
         "state": "fail",
@@ -1300,7 +1300,7 @@
       }
     ],
     "unit": "dB",
-    "value": -26.9999956571,
+    "value": -26.9999957005,
     "warnings": []
   },
   "spurious": {
@@ -1308,6 +1308,13 @@
       "limits": [
         {
           "from": 99000000.0,
+          "state": "pass",
+          "to": 99950000.0,
+          "y": -40.0,
+          "y2": -40.0
+        },
+        {
+          "from": 100050000.0,
           "state": "fail",
           "to": 101000000.0,
           "y": -40.0,

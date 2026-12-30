@@ -653,6 +653,37 @@ TEST_F(Sim, ADriverOpenReadsTheAddressOptionsAndRejectsBadOnes) {
   reject("sim:analyzer?sped=1000"); // a typo in an option name is refused, not ignored
   EXPECT_TRUE(driver.open("sim:vna?calibrated=1&speed=10", host, progress).has_value());
   reject("sim:vna?calibrated=2");
+  reject("sim:analyzer?speed=nan");
+  reject("sim:analyzer?speed=1e-300");
+  reject("sim:analyzer?cable=yes");
+  reject("sim:vna?rx_channels=2"); // another device's
+  reject("sim:vna?ecal=15");
+  reject("sim:ecal?line=true");
+}
+
+TEST_F(Sim, ASimModuleKeepsThroughsInPairsAndKnowsItsIds) {
+  auto const module = make_sim_ecal({});
+  NullProgress progress;
+  auto const standards = [&] {
+    auto const values = module->read(std::vector<Id>{"port[1].standard", "port[2].standard", "port[3].standard", "port[4].standard"}, progress);
+    std::vector<std::string> out;
+    for(auto const &[id, value] : values.value_or(Values{})) {
+      out.push_back(std::get<std::string>(value));
+    }
+    return out;
+  };
+  ASSERT_TRUE(module->write({{"port[2].standard", Value{std::string{"through3"}}}}, progress).has_value());
+  EXPECT_EQ(standards(), (std::vector<std::string>{"none", "through3", "through2", "none"}));
+  auto const report =
+      module->write({{"port[1].standard", Value{std::string{"through3"}}}, {"port[4].standard", Value{std::string{"none"}}}}, progress);
+  EXPECT_EQ(standards(), (std::vector<std::string>{"through3", "none", "through1", "none"}));
+  ASSERT_TRUE(report.has_value());
+  EXPECT_EQ(report->changed.size(), 3U) << "port 4 did not change";
+  EXPECT_FALSE(module->read(std::vector<Id>{"nothing"}, progress).has_value());
+  auto const refused = module->write({{"nothing", Value{1.0}}}, progress);
+  ASSERT_TRUE(refused.has_value());
+  EXPECT_TRUE(std::holds_alternative<std::monostate>(refused->results.at(0).value));
+  ASSERT_TRUE(module->write({{"port[1].standard", Value{std::string{"none"}}}}, progress).has_value());
 }
 
 TEST_F(Sim, ADriverFailOpenMakesOnlyTheFirstReadFail) {

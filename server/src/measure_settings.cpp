@@ -80,7 +80,7 @@ Parsed<measure::SpectrumSpec> parse_spectrum(Fields const &json) {
   if(!read_number(json, "rbw", spec.rbw)) {
     return std::unexpected("spectrum.rbw is not a number");
   }
-  std::string window = "blackman_harris";
+  std::string window = "flat_top";
   std::string detector = "average";
   std::optional<measure::SpectrumWindow> found_window;
   if(read_string(json, "window", window)) {

@@ -36,17 +36,19 @@ void check_module_abi(Fixture const &fixture);
 void check_random_writes(Fixture const &fixture);
 
 /** The value has the parameter's type and lies inside its limits. */
-void check_value(device::Parameter const &parameter, device::Value const &value, Tolerance const &tolerance);
+void check_value(device::Parameter const &parameter, device::Value const &value);
 /** Everything of a frame but its x unit. */
 void check_frame_layout(device::Frame const &frame, device::Schema const &schema, std::uint64_t latest_sequence);
 
+// the device model states no float tolerance
+inline constexpr double absolute_tolerance = 1e-6;
+inline constexpr double relative_tolerance = 1e-9;
+
 /** |a - b| <= absolute + relative * |a| */
-inline bool close_enough(double a, double b, Tolerance const &tolerance) {
-  return std::abs(a - b) <= tolerance.absolute + tolerance.relative * std::abs(a);
-}
+inline bool close_enough(double a, double b) { return std::abs(a - b) <= absolute_tolerance + relative_tolerance * std::abs(a); }
 
 /** False for different types. */
-bool value_equal(device::Value const &left, device::Value const &right, Tolerance const &tolerance);
+bool value_equal(device::Value const &left, device::Value const &right);
 
 /** Nothing when the parameter has no range and no allowed values. */
 std::optional<double> nearest_limit(device::Parameter const &parameter, double value);

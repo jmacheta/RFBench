@@ -17,14 +17,11 @@ enum class ScpiErrors { queue, event_status };
 
 // What differs between instruments' SCPI; a SCPI profile describes it.
 struct ScpiDialect {
-  std::string terminator = "\n";         // ends every command and reply
-  std::string error_query = "SYST:ERR?"; // asks for the next error
   ScpiErrors errors = ScpiErrors::queue;
-  std::chrono::milliseconds timeout{5000};  // for a reply
-  std::chrono::milliseconds abort_grace{0}; // an aborted call waits this long for the reply it asked for and drops it
+  std::chrono::milliseconds timeout{5000}; // for a reply
 };
 
-// SCPI over a stream: commands, queries, the instrument's errors and completion by polling. Every wait reads in slices of 10 ms and ends
+// SCPI over a stream: commands, queries and the instrument's errors. Every wait reads in slices of 10 ms and ends
 // with Status::aborted as soon as the abort function says so, so that a driver's abort ends a call at once.
 class Scpi {
 public:
@@ -73,19 +70,6 @@ public:
   [[nodiscard]] Result<void> check_errors();
 
   /**
-   * Repeats a query until its reply is the expected one: completion by polling (a status, a finished flag) instead of a blocking *OPC?.
-   *
-   * @param query the query without its terminator
-   * @param expected the reply that ends the wait
-   * @param timeout how long to poll; when it passes the call fails with Status::timeout and may be repeated
-   * @param interval the pause between two queries
-   *
-   * @return nothing once the reply came, or why it did not
-   */
-  [[nodiscard]] Result<void> poll(std::string_view query, std::string_view expected, std::chrono::milliseconds timeout,
-                                  std::chrono::milliseconds interval);
-
-  /**
    * Reads one reply in short slices.
    *
    * @param timeout how long to wait
@@ -95,6 +79,8 @@ public:
   [[nodiscard]] Result<std::string> read_reply(std::chrono::milliseconds timeout);
 
 private:
+  [[nodiscard]] std::string_view error_query() const;
+
   std::unique_ptr<Stream> stream;
   ScpiDialect dialect;
   std::function<bool()> is_aborted;

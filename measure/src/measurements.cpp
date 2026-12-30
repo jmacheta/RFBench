@@ -52,31 +52,18 @@ struct Band {
   std::size_t count = 0;
 };
 
-/** Half the way to each neighbour, at an end the whole way to the only one; 0 for a single point. */
-double width_of(std::vector<double> const &grid, std::size_t index) {
-  if(grid.size() < 2) {
-    return 0;
-  }
-  if(index == 0) {
-    return grid[1] - grid[0];
-  }
-  if(index + 1 == grid.size()) {
-    return grid[index] - grid[index - 1];
-  }
-  return (grid[index + 1] - grid[index - 1]) / 2;
-}
-
-/** Each point's power is in the noise bandwidth and counts for the width it stands for: points closer than the RBW are not counted twice. */
+/** The power as the integral over the cells; the sum and the count of the points in the window for a density. */
 Band band_of(Prepared const &prepared, double edge_low, double edge_high) {
   Band band;
   for(auto [position, frequency] : enumerate(prepared.x)) {
     if(frequency < edge_low || frequency > edge_high) {
       continue;
     }
-    auto const index = static_cast<std::size_t>(position);
-    band.power += prepared.power[index] * width_of(prepared.x, index) / prepared.noise_bandwidth;
-    band.sum += prepared.power[index];
+    band.sum += prepared.power[static_cast<std::size_t>(position)];
     ++band.count;
+  }
+  if(band.count != 0) {
+    band.power = Integrated{prepared, {.integration = 0, .noise = prepared.noise_bandwidth}}.linear({.low = edge_low, .high = edge_high});
   }
   return band;
 }
@@ -92,6 +79,8 @@ Interval window_of(MeasurementSpec const &spec) { return {.from = number_of_fiel
 
 Interval around(double centre, double width) { return {.from = centre - (width / 2), .to = centre + (width / 2)}; }
 
+} // namespace
+
 bool window_covered(MeasurementResult &out, Prepared const &prepared, Interval window) {
   // An end point stands for a whole spacing.
   double const spacing = spacing_of(prepared);
@@ -101,6 +90,8 @@ bool window_covered(MeasurementResult &out, Prepared const &prepared, Interval w
   }
   return whole;
 }
+
+namespace {
 
 // An IM3 product or harmonic this far above the noise reads at most 0.5 dB high.
 constexpr double clear_of_noise_db = 10;
@@ -131,7 +122,12 @@ std::optional<std::size_t> search_at(Prepared const &prepared, double expected, 
     if(std::abs(frequency - expected) > window || gap_at(prepared, point)) {
       continue;
     }
-    if(!best.has_value() || prepared.level[point] > prepared.level[best.value()]) {
+    // Of equal levels the nearest.
+    auto const better = [&](std::size_t other) {
+      return prepared.level[point] > prepared.level[other] ||
+             (prepared.level[point] == prepared.level[other] && std::abs(frequency - expected) < std::abs(prepared.x[other] - expected));
+    };
+    if(!best.has_value() || better(best.value())) {
       best = point;
     }
   }
@@ -307,7 +303,7 @@ void run_aclr(MeasurementResult &out, MeasurementSpec const &spec, MeasurementIn
     return;
   }
   row_of(out, "channel_power").value = from_power(main.power, prepared.scale);
-  window_covered(out, prepared, window);
+  bool const whole = window_covered(out, prepared, window);
   // A band the sweep does not hold as a whole counts as empty.
   auto const side = [&prepared](Interval part) { return covers(prepared, part.from, part.to) ? band_of(prepared, part.from, part.to) : Band{}; };
   for(std::size_t place = 0; place < bands.size(); ++place) {
@@ -333,7 +329,10 @@ void run_aclr(MeasurementResult &out, MeasurementSpec const &spec, MeasurementIn
       power.value = from_power(part.power, prepared.scale);
       ratio.value = 10.0 * std::log10(part.power / main.power);
       out.value = std::max(out.value.value_or(*ratio.value), *ratio.value);
-      if(limited.limit.has_value()) {
+      if(relative && !whole) {
+        ratio.partial = true;
+        ratio.reason = "window partly outside span";
+      } else if(limited.limit.has_value()) {
         limited.margin = relative ? *limited.limit - *ratio.value : to_db(*limited.limit, prepared.scale) - to_db(*power.value, prepared.scale);
       }
     }
@@ -344,27 +343,13 @@ void run_aclr(MeasurementResult &out, MeasurementSpec const &spec, MeasurementIn
 }
 
 std::pair<std::optional<double>, std::optional<double>> occupied_edges(Prepared const &prepared, double percent) {
-  std::optional<double> lower;
-  std::optional<double> upper;
-  double const total = std::ranges::fold_left(prepared.power, 0.0, std::plus<>());
+  Integrated const sums{prepared, {.integration = 0, .noise = 1}};
+  double const total = sums.running.back();
   double const share = (100.0 - percent) / 200.0 * total;
-  double running = 0;
-  for(auto [index, power] : enumerate(prepared.power)) {
-    running += power;
-    if(running >= share) {
-      lower = prepared.x[static_cast<std::size_t>(index)];
-      break;
-    }
+  if(!(share > 0)) {
+    return {};
   }
-  running = 0;
-  for(auto [index, power] : enumerate(prepared.power | std::views::reverse)) {
-    running += power;
-    if(running >= share) {
-      upper = prepared.x[prepared.power.size() - 1 - static_cast<std::size_t>(index)];
-      break;
-    }
-  }
-  return {lower, upper};
+  return {sums.reaching(share), sums.reaching(total - share)};
 }
 
 std::pair<std::optional<double>, std::optional<double>> edges_below_peak(Prepared const &prepared, double down) {
@@ -546,7 +531,7 @@ void run_harmonics(MeasurementResult &out, MeasurementSpec const &spec, Measurem
       out.warnings.emplace_back("the fundamental is outside span");
       return;
     }
-    auto const found = search_at(prepared, fundamental, window);
+    auto const found = search_at(prepared, fundamental, std::max(window, spacing_of(prepared) / 2));
     if(!found.has_value()) {
       out.warnings.emplace_back("the trace has no value at the fundamental");
       return;
@@ -581,7 +566,8 @@ void run_harmonics(MeasurementResult &out, MeasurementSpec const &spec, Measurem
       row.reason = "outside span";
       continue;
     }
-    auto const found = search_at(prepared, expected, window);
+    // The fundamental is known to half a spacing, its harmonic to n times that.
+    auto const found = search_at(prepared, expected, std::max(window, static_cast<double>(n) * spacing_of(prepared) / 2));
     if(!found.has_value()) {
       row.reason = "no value";
       continue;
@@ -595,6 +581,7 @@ void run_harmonics(MeasurementResult &out, MeasurementSpec const &spec, Measurem
       thd_power += std::pow(10.0, *row.value / 10.0);
     } else {
       row.bound = Bound::max;
+      row.x = expected; // not where the noise happened to be highest
     }
     any = true;
     out.art.marks.push_back({.x = *row.x, .y = from_db(prepared.level[point], prepared.scale), .label = std::format("H{}", n)});
@@ -646,16 +633,17 @@ void run_toi_side(MeasurementResult &out, Intermod const &intermod, Side const &
     refuse("outside span");
     return;
   }
-  auto const found = search_at(prepared, expected, intermod.window);
+  // 2f1 − f2 is known to one and a half spacings.
+  auto const found = search_at(prepared, expected, std::max(intermod.window, 1.5 * spacing_of(prepared)));
   if(!found.has_value()) {
     refuse("no value");
     return;
   }
   std::size_t const point = found.value();
-  product.x = prepared.x[point];
   Row const *const before = find_row(intermod.input.previous, intercept.id);
   bool const held = before != nullptr && before->value.has_value() && before->bound == Bound::none;
   bool const bound = !resolved(intermod.noise, prepared.level[point], held);
+  product.x = bound ? expected : prepared.x[point];
   // A dip of the noise is no product that low.
   double const level = bound ? std::max(prepared.level[point], intermod.noise.floor) : prepared.level[point];
   product.value = from_db(level, prepared.scale);
@@ -665,8 +653,9 @@ void run_toi_side(MeasurementResult &out, Intermod const &intermod, Side const &
   out.art.marks.push_back({.x = *product.x, .y = *product.value, .label = "IM3"});
 }
 
-/** The two tones given, or the two highest peaks; nullopt with the reason in `out`. */
-std::optional<std::array<Tone, 2>> tones_of(MeasurementResult &out, MeasurementSpec const &spec, Prepared const &prepared, double window) {
+/** The two tones given, or the two highest peaks that stand out by the excursion; nullopt with the reason in `out`. */
+std::optional<std::array<Tone, 2>> tones_of(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInput const &input, double window) {
+  Prepared const &prepared = input.prepared;
   std::array<Tone, 2> tones;
   auto const first = optional_field(spec, "tone1");
   auto const second = optional_field(spec, "tone2");
@@ -686,9 +675,12 @@ std::optional<std::array<Tone, 2>> tones_of(MeasurementResult &out, MeasurementS
       tones[static_cast<std::size_t>(position)] = Tone{.x = prepared.x[point], .level = prepared.level[point]};
     }
   } else {
-    auto const found = peaks_of(prepared.level);
+    auto found = peaks_of(prepared.level);
+    bool const several = found.size() >= 2;
+    double const excursion = std::max(input.excursion - (held_value(input.previous, "tone1") ? hold_db : 0), 0.0);
+    std::erase_if(found, [&](Peak const &peak) { return !stands_out(prepared.level, peak, excursion); });
     if(found.size() < 2) {
-      out.warnings.emplace_back("fewer than two peaks");
+      out.warnings.emplace_back(several ? "no two tones above the noise" : "fewer than two peaks");
       return std::nullopt;
     }
     std::array<Peak, 2> const top{found[0], found[1]};
@@ -706,7 +698,7 @@ std::optional<std::array<Tone, 2>> tones_of(MeasurementResult &out, MeasurementS
 void run_toi(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInput const &input) {
   Prepared const &prepared = input.prepared;
   Intermod const intermod{.input = input, .noise = noise_of(prepared.level), .window = number_of_field(spec, "window")};
-  auto const found_tones = tones_of(out, spec, prepared, intermod.window);
+  auto const found_tones = tones_of(out, spec, input, intermod.window);
   if(!found_tones.has_value()) {
     return;
   }
@@ -939,7 +931,7 @@ void finish(MeasurementResult &out, std::string const &channel_unit, std::string
     } else if(row.unit == "x") {
       row.unit = x_unit;
     } else if(row.unit == "density") {
-      row.unit = channel_unit + "/Hz";
+      row.unit = density_unit(channel_unit);
     }
     if(row.x.has_value() && row.x_unit.empty()) {
       row.x_unit = x_unit;

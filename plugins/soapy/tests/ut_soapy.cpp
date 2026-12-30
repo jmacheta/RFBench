@@ -273,6 +273,12 @@ protected:
     device = std::move(*opened);
     return *device;
   }
+  // One bin per tone: the tests that count bins.
+  Device &open_with_rectangle(std::string const &driver = "") {
+    Device &opened = open(driver);
+    (void)written({{Id{"trace.window"}, Value{"rectangle"}}});
+    return opened;
+  }
   Device &dev() { return *device; }
   Result<WriteReport> write(Values const &changes) { return dev().write(changes, probe); }
   WriteReport written(Values const &changes) {
@@ -461,8 +467,8 @@ TEST_F(Soapy, ASoapyOpenWritesNothingAndReadsTheDevicesValues) {
   auto const *antenna = find(back, "antenna");
   ASSERT_NE(antenna, nullptr);
   EXPECT_EQ(std::get<std::string>(*antenna), "lnap");
-  // the window starts at the LO + the guard: 150 kHz and 8 bins of rate / 512, with rate = 2 · (2 MHz + guard) / 0.8
-  EXPECT_NEAR(real(back, "sweep.center"), 101e6 + (228125 / (1 - (2.5 / 64))), 1);
+  // the window starts at the LO + the guard: 150 kHz and 8 bins of rate / 2048, with rate = 2 · (2 MHz + guard) / 0.8
+  EXPECT_NEAR(real(back, "sweep.center"), 101e6 + (169531.25 / (1 - (2.5 / 256))), 1);
   EXPECT_DOUBLE_EQ(real(back, "rf.frequency"), 100e6); // the LO the device holds, unwritten
   EXPECT_DOUBLE_EQ(real(back, "rf.sample_rate"), 2e6); // the rate the device holds, unwritten
   EXPECT_DOUBLE_EQ(real(back, "rf.bandwidth"), 1e6);   // the bandwidth the device holds, unwritten
@@ -701,7 +707,7 @@ TEST_F(Soapy, ASoapyFftOfAKnownToneFindsTheBinAndLevel) {
   // 100.003 MHz once the 96–104 MHz window is written
   fake::fake().tone_bin = 414;
   fake::fake().tone_amplitude = 1.0;
-  open();
+  open_with_rectangle();
   (void)written({{Id{"sweep.start"}, Value{96e6}}, {Id{"sweep.stop"}, Value{104e6}}});
   acquire_until(2);
   auto const frames = probe.frames(); // the frames outlive the pointer into them
@@ -723,7 +729,7 @@ TEST_F(Soapy, ASoapyFftOfAKnownToneFindsTheBinAndLevel) {
 }
 
 TEST_F(Soapy, ASoapyPlacesTheLoOutsideTheWindow) {
-  open();
+  open_with_rectangle();
   // the guard at RBW 10 kHz is 150 kHz + 8 bins = 230 kHz
   (void)written({{Id{"sweep.start"}, Value{96e6}}, {Id{"sweep.stop"}, Value{104e6}}});
   auto const back = values();
@@ -739,7 +745,7 @@ TEST_F(Soapy, ASoapyPlacesTheLoOutsideTheWindow) {
 }
 
 TEST_F(Soapy, ASoapyTraceFrameAxisIsTheWindow) {
-  open();
+  open_with_rectangle();
   (void)written({{Id{"sweep.start"}, Value{96e6}}, {Id{"sweep.stop"}, Value{104e6}}});
   acquire_until(2);
   auto const frames = probe.frames();
@@ -757,6 +763,18 @@ TEST_F(Soapy, ASoapyTraceFrameAxisIsTheWindow) {
   auto const [first, last] =
       crop_bins(real(back, "rf.frequency"), real(back, "rf.sample_rate"), std::get<std::int64_t>(*find(back, "trace.fft_size")), 96e6, 104e6);
   EXPECT_EQ(grid->count, static_cast<std::uint32_t>(last - first + 1));
+}
+
+TEST_F(Soapy, ASoapySpanBelowOneHertzIsZeroSpan) {
+  open();
+  auto const report = written({{Id{"sweep.center"}, Value{1e9}}, {Id{"sweep.span"}, Value{1e-12}}});
+  EXPECT_EQ(report.results.at(1).outcome, Outcome::coerced);
+  EXPECT_DOUBLE_EQ(real(values(), "sweep.span"), 0.0);
+  acquire_trace_until(1);
+  auto const frames = probe.frames();
+  Frame const *trace = find_trace(frames);
+  ASSERT_NE(trace, nullptr);
+  EXPECT_EQ(trace->x.unit, "s");
 }
 
 TEST_F(Soapy, ASoapyZeroSpanFrameCarriesATimeAxis) {
@@ -864,7 +882,7 @@ TEST_F(Soapy, ASoapyTheFakeDcSpikeStaysOutsideTheFrame) {
   fake::fake().dc_amplitude = 2.0;
   fake::fake().tone_bin = 414;
   fake::fake().tone_amplitude = 1.0;
-  open();
+  open_with_rectangle();
   (void)written({{Id{"sweep.start"}, Value{96e6}}, {Id{"sweep.stop"}, Value{104e6}}});
   acquire_until(2);
   auto const frames = probe.frames();
@@ -885,7 +903,7 @@ TEST_F(Soapy, ASoapyTheFakeDcSpikeStaysOutsideTheFrame) {
 }
 
 TEST_F(Soapy, ASoapyRbwSetsTheFftSizeAndReadsBackTheResolvedValue) {
-  open(); // the derived default: FFT 512 at 5.575 MS/s
+  open_with_rectangle(); // the derived default: FFT 512 at 5.575 MS/s
   EXPECT_EQ(std::get<std::int64_t>(*find(values(), "trace.fft_size")), 512);
   // The window needs 5.975 MS/s, where the smallest FFT resolves only 23.3 kHz: the rate rises to 256 · rbw / ENBW = 7.68 MS/s.
   auto const report = written({{Id{"rbw"}, Value{30e3}}});
@@ -913,7 +931,7 @@ TEST_F(Soapy, ASoapyTheRbwItReadsBackWrittenAgainChangesNothing) {
 // A driver that hands out what is left in its buffer returns a block in pieces.
 TEST_F(Soapy, ASoapySteppedSweepJoinsShortReadsIntoOneBlock) {
   fake::fake().tone_bin = 1000;
-  open();
+  open_with_rectangle();
   double const capture_hz = (0.8 * 61e6 / 2) - 230e3;
   double const span = 3.5 * capture_hz;
   (void)written({{Id{"sweep.start"}, Value{200e6}}, {Id{"sweep.stop"}, Value{200e6 + span}}});
@@ -931,6 +949,44 @@ TEST_F(Soapy, ASoapySteppedSweepJoinsShortReadsIntoOneBlock) {
   std::vector<float> sorted = *magnitude;
   std::ranges::sort(sorted);
   EXPECT_LT(sorted[sorted.size() / 2], -80.0F) << "a step transformed a partial block";
+}
+
+TEST_F(Soapy, ASoapyAStepWithLostSamplesStartsItsBlockAgain) {
+  open();
+  (void)written({{Id{"sweep.start"}, Value{200e6}}, {Id{"sweep.stop"}, Value{400e6}}});
+  auto const fft_size = static_cast<std::size_t>(std::get<std::int64_t>(*find(values(), "trace.fft_size")));
+  fake::fake().max_read = fft_size / 2;
+  fake::fake().time_jump_ns = 1000000; // after every read: no two pieces fit together
+  probe.stop_after_reads(200, StopReason::pause);
+  ASSERT_TRUE(dev().acquire(probe).has_value());
+  auto const frames = probe.frames();
+  EXPECT_EQ(find_trace(frames), nullptr) << "a block was made of pieces with a hole between";
+}
+
+TEST_F(Soapy, ASoapyRewritingAHeldValueDuringTheIqRunSetsGap) {
+  open();
+  acquire_until(3);
+  auto const before = probe.frames();
+  auto const gain = real(values(), "gain");
+  (void)written({{Id{"gain"}, Value{gain}}});
+  acquire_until(before.size() + 2);
+  auto const frames = probe.frames();
+  auto const next = std::ranges::find(frames.begin() + static_cast<long>(before.size()), frames.end(), Id{"iq"}, &Frame::stream);
+  ASSERT_NE(next, frames.end());
+  EXPECT_EQ(next->settings_sequence, before.back().settings_sequence);
+  EXPECT_TRUE(next->gap);
+}
+
+TEST_F(Soapy, ASoapyATraceStartsWhenItsSamplesDid) {
+  open();
+  (void)written({{Id{"sweep.start"}, Value{200e6}}, {Id{"sweep.stop"}, Value{400e6}}});
+  auto const begin = std::chrono::system_clock::now();
+  acquire_trace_until(1);
+  auto const frames = probe.frames();
+  Frame const *const trace = find_trace(frames);
+  ASSERT_NE(trace, nullptr);
+  EXPECT_GE(trace->time_start, begin);
+  EXPECT_LT(trace->time_start, trace->time);
 }
 
 TEST_F(Soapy, ASoapyReportsAReceiveStreamThatDeliversNothing) {
@@ -1142,7 +1198,7 @@ TEST_F(Soapy, ASoapyASteppedToneLandsInTheRightBin) {
   // bin 5096 after the shift: in the 3rd sub-window at frame index 2 · (bins a step) + (5096 − the crop's first bin)
   fake::fake().tone_bin = 1000;
   fake::fake().tone_amplitude = 1.0;
-  open();
+  open_with_rectangle();
   double const capture_hz = (0.8 * 61e6 / 2) - 230e3;
   double const span = 3.5 * capture_hz;
   double const start = 200e6;
@@ -1172,7 +1228,7 @@ TEST_F(Soapy, ASoapyTheSteppedFrameHoldsNoDcSpike) {
   fake::fake().dc_amplitude = 2.0;
   fake::fake().tone_bin = 1000;
   fake::fake().tone_amplitude = 1.0;
-  open();
+  open_with_rectangle();
   double const capture_hz = (0.8 * 61e6 / 2) - 230e3;
   double const span = 3.5 * capture_hz;
   (void)written({{Id{"sweep.start"}, Value{200e6}}, {Id{"sweep.stop"}, Value{200e6 + span}}});
@@ -1224,7 +1280,7 @@ TEST_F(Soapy, ASoapyALongSteppedSweepShowsTheStepsItHasDone) {
 }
 
 TEST_F(Soapy, ASoapyMaxTracePointsCoercesTheRbw) {
-  open();
+  open_with_rectangle();
   // RBW 1 kHz would give 200e6 · 16384 / 61e6 = 53600 points, over the 32768 cap; the smallest that fits is FFT 8192, 7446.3 Hz.
   auto const report = written({{Id{"sweep.start"}, Value{200e6}}, {Id{"sweep.stop"}, Value{400e6}}, {Id{"rbw"}, Value{1e3}}});
   ASSERT_EQ(report.results.size(), 3U);
@@ -1316,7 +1372,7 @@ TEST_F(Soapy, ASoapyTheDetectorCombinesTheBinsIntoThePoints) {
   fake::fake().noise_sigma = 0.03;
   fake::fake().tone_bin = 416;
   fake::fake().tone_amplitude = 1.0;
-  open();
+  open_with_rectangle();
   (void)written({{Id{"sweep.start"}, Value{96e6}}, {Id{"sweep.stop"}, Value{104e6}}});
   (void)written({{Id{"sweep.points"}, Value{std::int64_t{101}}}});
   auto const back = values();
@@ -1364,7 +1420,7 @@ TEST_F(Soapy, ASoapyTheDetectorCombinesTheBinsIntoThePoints) {
 TEST_F(Soapy, ASoapyMaxHoldKeepsAToneThatIsGoneInLaterFrames) {
   fake::fake().tone_bin = 414;
   fake::fake().tone_amplitude = 1.0;
-  open();
+  open_with_rectangle();
   (void)written({{Id{"sweep.start"}, Value{96e6}}, {Id{"sweep.stop"}, Value{104e6}}});
   auto const back = values();
   std::int64_t const fft_size = std::get<std::int64_t>(*find(back, "trace.fft_size"));
@@ -1387,7 +1443,7 @@ TEST_F(Soapy, ASoapyMaxHoldKeepsAToneThatIsGoneInLaterFrames) {
 TEST_F(Soapy, ASoapyMinHoldKeepsTheLowestLevelAcrossFrames) {
   fake::fake().tone_bin = 414;
   fake::fake().tone_amplitude = 0.0;
-  open();
+  open_with_rectangle();
   (void)written({{Id{"sweep.start"}, Value{96e6}}, {Id{"sweep.stop"}, Value{104e6}}});
   auto const back = values();
   std::int64_t const fft_size = std::get<std::int64_t>(*find(back, "trace.fft_size"));
@@ -1431,7 +1487,7 @@ TEST_F(Soapy, ASoapyTheAverageLowersTheNoiseSpreadAndKeepsTheMean) {
 TEST_F(Soapy, ASoapyAWindowWriteRestartsTheHoldAndAverage) {
   fake::fake().tone_bin = 414;
   fake::fake().tone_amplitude = 1.0;
-  open();
+  open_with_rectangle();
   (void)written({{Id{"sweep.start"}, Value{96e6}}, {Id{"sweep.stop"}, Value{104e6}}});
   auto const back = values();
   std::int64_t const fft_size = std::get<std::int64_t>(*find(back, "trace.fft_size"));
@@ -1459,7 +1515,7 @@ TEST_F(Soapy, ASoapyAWindowWriteRestartsTheHoldAndAverage) {
 TEST_F(Soapy, ASoapyTheModeWriteRestartsTheHoldAndAverage) {
   fake::fake().tone_bin = 414;
   fake::fake().tone_amplitude = 1.0;
-  open();
+  open_with_rectangle();
   (void)written({{Id{"sweep.start"}, Value{96e6}}, {Id{"sweep.stop"}, Value{104e6}}});
   auto const back = values();
   std::int64_t const fft_size = std::get<std::int64_t>(*find(back, "trace.fft_size"));
@@ -1486,7 +1542,7 @@ TEST_F(Soapy, ASoapyTheModeWriteRestartsTheHoldAndAverage) {
 TEST_F(Soapy, ASoapyTheSteppedSweepWithMaxHoldKeepsTheTone) {
   fake::fake().tone_bin = 1000;
   fake::fake().tone_amplitude = 1.0;
-  open();
+  open_with_rectangle();
   double const capture_hz = (0.8 * 61e6 / 2) - 230e3;
   double const span = 3.5 * capture_hz;
   double const start = 200e6;
@@ -1610,7 +1666,7 @@ TEST_F(Soapy, ASoapyAToneBetweenTwoBinsReadsItsLevelWithTheFlatTopWindow) {
 }
 
 TEST_F(Soapy, ASoapyCenterAndSpanKeepEachOther) {
-  open(); // the window 99–101 MHz
+  open_with_rectangle(); // the window 99–101 MHz
   (void)written({{Id{"sweep.center"}, Value{200e6}}});
   auto const back = values();
   EXPECT_DOUBLE_EQ(real(back, "sweep.start"), 199e6) << "center did not keep the span";
@@ -1651,7 +1707,7 @@ TEST_F(Soapy, ASoapyCenterAndSpanKeepEachOther) {
 }
 
 TEST_F(Soapy, ASoapyDerivesTheRateAboveARangeGap) {
-  open();
+  open_with_rectangle();
   // The range has a gap between 20 MHz and 20 MHz + 1. Span 7771875.2 Hz with 2048 points needs 2 · (7771875.2 + 228125) / 0.8 =
   // 20000000.5 Hz, inside the gap: the next range above serves.
   (void)written({{Id{"sweep.span"}, Value{7771875.2}}});
@@ -1824,7 +1880,8 @@ TEST_F(Soapy, ASoapyCloseDuringAReadStreamReturnsWithin200Ms) {
 }
 
 TEST_F(Soapy, ASoapyFixedSampleRateConstrainsTheSpan) {
-  open();
+  open_with_rectangle();
+  fake::fake().frequency_writes.clear();
   (void)written({{Id{"rf.sample_rate.auto"}, Value{false}}, {Id{"rf.sample_rate"}, Value{10e6}}});
   ASSERT_DOUBLE_EQ(real(values(), "rf.sample_rate"), 10e6);
   // clamped, never stepped: 0.4 · rate − guard around the same center; the guard is 150 kHz and 8 bins of 10 MHz / 1024
@@ -2319,7 +2376,7 @@ TEST_F(Soapy, ASoapyMimoFramesCarryBothChannelTones) {
   fake::fake().tone_amplitude = 1.0;
   fake::fake().second_tone_bin = 600;
   fake::fake().second_tone_amplitude = 0.5;
-  open("lime");
+  open_with_rectangle("lime");
   (void)written({{Id{"receiver"}, Value{std::string{"both"}}}});
   (void)written({{Id{"sweep.start"}, Value{96e6}}, {Id{"sweep.stop"}, Value{104e6}}});
   acquire_until(2); // one iq and one trace frame
@@ -2516,7 +2573,7 @@ TEST_F(Soapy, ASoapyMimoSteppedSweepDeliversBothChannels) {
   fake::fake().tone_amplitude = 1.0;
   fake::fake().second_tone_bin = 1400;
   fake::fake().second_tone_amplitude = 0.5;
-  open("lime");
+  open_with_rectangle("lime");
   (void)written({{Id{"receiver"}, Value{std::string{"both"}}}});
   double const step_hz = (0.8 * 30.72e6 / 2) - 6e6; // the link carries two channels at half the highest rate
   double const span = 4.5 * step_hz;
@@ -2596,7 +2653,7 @@ TEST_F(Soapy, ASoapyMimoHoldsEachChannelSeparately) {
   fake::fake().tone_amplitude = 1.0;
   fake::fake().second_tone_bin = 600;
   fake::fake().second_tone_amplitude = 0.5;
-  open("lime");
+  open_with_rectangle("lime");
   (void)written({{Id{"receiver"}, Value{std::string{"both"}}},
                  {Id{"trace[1].mode"}, Value{std::string{"max_hold"}}},
                  {Id{"sweep.start"}, Value{96e6}},
@@ -2780,7 +2837,7 @@ TEST_F(Soapy, ASoapySweepDropsWhatWasReceivedBeforeTheRetune) {
 }
 
 TEST_F(Soapy, ASoapyReadInPiecesMakesWholeBlocks) {
-  open();
+  open_with_rectangle();
   fake::fake().tone_period = 512;
   fake::fake().max_read = 200;
   acquire_trace_until(1);
@@ -3537,6 +3594,21 @@ TEST_F(Generator, ASoapySwitchesOnWhenTheLimeIampCannotGoAsLowAsAsked) {
   auto const result = output(true);
   EXPECT_EQ(result.outcome, Outcome::applied) << result.message;
   EXPECT_DOUBLE_EQ(real(values(), "generator.gain.iamp"), -6.02);
+}
+
+TEST_F(Generator, ASoapyRefusesAnIampFarAboveANegativeGain) {
+  fake::fake().tx_gain_floor["IAMP"] = 0;
+  open("lime");
+  (void)written({{Id{"generator.gain.iamp"}, Value{-12.0}}});
+  EXPECT_EQ(output(true).outcome, Outcome::rejected);
+}
+
+TEST_F(Generator, ASoapyReportsTheRateTheOutputLeaves) {
+  open_pluto();
+  auto const report = written({{Id{"rf.sample_rate.auto"}, Value{false}}, {Id{"rf.sample_rate"}, Value{8e6}}, {Id{"generator.output"}, Value{true}}});
+  ASSERT_EQ(report.results.at(2).outcome, Outcome::applied) << report.results.at(2).message;
+  EXPECT_EQ(report.results.at(1).outcome, Outcome::coerced);
+  EXPECT_DOUBLE_EQ(as_number(report.results.at(1).value).value_or(0), real(values(), "rf.sample_rate"));
 }
 
 namespace {

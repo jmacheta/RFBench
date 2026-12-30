@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <numbers>
 
 #include "soapy_internal.hpp"
 
@@ -10,7 +11,6 @@ namespace rfbench::plugins::soapy {
 namespace {
 
 constexpr double two_pi = 6.283185307179586; // 2*pi; M_PI is not standard
-constexpr double db_floor = -300.0;
 
 constexpr double blackman_harris_a0 = 0.35875;
 constexpr double blackman_harris_a1 = 0.48829;
@@ -89,14 +89,29 @@ void fft_shift(std::span<std::complex<float>> samples) {
   std::ranges::rotate(samples.begin(), samples.begin() + static_cast<std::ptrdiff_t>(samples.size() / 2), samples.end());
 }
 
-std::vector<float> magnitude_dbfs(std::span<std::complex<float> const> spectrum, double coherent_gain) {
+std::vector<float> power_spectrum(std::span<std::complex<float> const> spectrum, double coherent_gain) {
+  auto const scale = static_cast<float>(1 / coherent_gain);
   std::vector<float> out(spectrum.size());
-  for(std::size_t const index : iota(std::size_t{0}, spectrum.size())) {
-    double const magnitude = std::abs(spectrum[index]);
-    double const level_db = std::max(db_floor, 20.0 * std::log10(std::max(magnitude, 1e-15) / coherent_gain));
-    out[index] = static_cast<float>(level_db);
-  }
+  std::ranges::transform(spectrum, out.begin(), [scale](std::complex<float> const &bin) { return std::norm(bin * scale); });
   return out;
+}
+
+float tone_power(std::span<std::complex<float> const> samples, std::span<float const> window, double cycles_per_sample) {
+  constexpr std::size_t renewed_every = 256; // the rounding of the products stays small
+  std::complex<double> const turn = std::polar(1.0, -2 * std::numbers::pi * cycles_per_sample);
+  std::complex<double> phasor{1, 0};
+  std::complex<double> sum{0, 0};
+  double gain = 0;
+  for(std::size_t const index : iota(std::size_t{0}, samples.size())) {
+    if(index % renewed_every == 0) {
+      phasor = std::polar(1.0, -2 * std::numbers::pi * std::fmod(cycles_per_sample * static_cast<double>(index), 1.0));
+    }
+    auto const weight = static_cast<double>(window[index]);
+    sum += std::complex<double>{samples[index]} * weight * phasor;
+    gain += weight;
+    phasor *= turn;
+  }
+  return static_cast<float>(std::norm(sum) / (gain * gain));
 }
 
 } // namespace rfbench::plugins::soapy

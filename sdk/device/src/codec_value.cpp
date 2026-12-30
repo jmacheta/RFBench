@@ -257,6 +257,69 @@ Result<Value> untyped_array_from_json(nlohmann::json const &json) {
 
 } // namespace
 
+std::string_view enum_name(Code code) {
+  switch(code) {
+  case Code::invalid_argument:
+    return "invalid_argument";
+  case Code::unsupported:
+    return "unsupported";
+  case Code::busy:
+    return "busy";
+  case Code::timeout:
+    return "timeout";
+  case Code::cancelled:
+    return "cancelled";
+  case Code::device_error:
+    return "device_error";
+  case Code::disconnected:
+    return "disconnected";
+  case Code::io_error:
+    return "io_error";
+  }
+  return "invalid_argument"; // unreachable: every Code is listed
+}
+
+std::optional<Code> code_from_name(std::string_view name) {
+  for(Code const code : {Code::invalid_argument, Code::unsupported, Code::busy, Code::timeout, Code::cancelled, Code::device_error,
+                         Code::disconnected, Code::io_error}) {
+    if(enum_name(code) == name) {
+      return code;
+    }
+  }
+  return std::nullopt;
+}
+
+std::string_view outcome_name(Outcome outcome) {
+  switch(outcome) {
+  case Outcome::applied:
+    return "applied";
+  case Outcome::coerced:
+    return "coerced";
+  case Outcome::rejected:
+    return "rejected";
+  }
+  return "rejected"; // unreachable: every Outcome is listed
+}
+
+std::string json_text(nlohmann::json const &message) { return message.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace); }
+
+std::optional<Outcome> outcome_from_name(std::string_view name) {
+  for(auto const outcome : {Outcome::applied, Outcome::coerced, Outcome::rejected}) {
+    if(outcome_name(outcome) == name) {
+      return outcome;
+    }
+  }
+  return std::nullopt;
+}
+
+nlohmann::json to_json(Error const &error) {
+  nlohmann::json out{{"code", std::string(enum_name(error.code))}, {"message", error.message}};
+  if(!error.id.empty()) {
+    out["target"] = error.id;
+  }
+  return out;
+}
+
 nlohmann::json to_json(Value const &value) {
   return std::visit(
       [](auto const &item) -> nlohmann::json {
@@ -408,7 +471,7 @@ nlohmann::json to_json(Values const &values) {
   return out;
 }
 
-Result<Values> values_from_json(nlohmann::json const &json, std::vector<Parameter> const &parameters) {
+Result<Values> values_from_json(nlohmann::json const &json, std::span<Parameter const> parameters) {
   if(!json.is_object()) {
     return std::unexpected(invalid("values are a JSON object {id: value}, found " + std::string(json.type_name())));
   }
@@ -444,21 +507,6 @@ bool nested_too_deep(std::string_view text) {
     }
   }
   return false;
-}
-
-Result<Values> values_from_json(nlohmann::json const &json) {
-  if(!json.is_object()) {
-    return std::unexpected(invalid("values are a JSON object {id: value}, found " + std::string(json.type_name())));
-  }
-  Values values;
-  for(auto const &[id, value] : json.items()) {
-    auto decoded = value_from_json(value);
-    if(!decoded.has_value()) {
-      return std::unexpected(decoded.error());
-    }
-    values.emplace_back(id, std::move(*decoded));
-  }
-  return values;
 }
 
 } // namespace rfbench::device

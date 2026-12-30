@@ -358,6 +358,7 @@ std::vector<Readout> evaluate_markers(device::Frame const &frame, device::Schema
                     .left = {},
                     .right = {},
                     .noise = {},
+                    .noise_unit = {},
                     .warnings = {}};
     MarkerPlace const &spot = places[static_cast<std::size_t>(position)];
     if(!spot.channel.has_value()) {
@@ -392,6 +393,7 @@ std::vector<Readout> evaluate_markers(device::Frame const &frame, device::Schema
     }
     if(where.found && spec.kind == MarkerKind::noise) {
       readout.noise = noise_density(trace, where.index, prov, spot.mode, readout.warnings);
+      readout.noise_unit = readout.noise.has_value() ? density_unit(readout.unit) : "";
     }
     // A reference on another channel is found, without dx and dy.
     if(Placed const *reference = placed_of(spec.reference);

@@ -14,7 +14,6 @@
 #include <string>
 #include <string_view>
 #include <system_error>
-#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -102,17 +101,23 @@ void accumulate(TraceSpec const &spec, std::uint64_t count, std::vector<Held> &h
       continue;
     }
     Held const next = static_cast<Held>(value);
+    // One point without a value must not stay: what is held is replaced, what arrives is left out.
+    bool const take = first || std::isnan(level(acc));
     switch(spec.mode) {
     case TraceMode::average:
-      acc += (into(next) - acc) * weight;
+      if(take) {
+        acc = into(next);
+      } else if(!std::isnan(level(next))) {
+        acc += (into(next) - acc) * weight;
+      }
       value = static_cast<Sample>(back(acc));
       break;
     case TraceMode::max_hold:
-      acc = first || level(next) > level(acc) ? next : acc;
+      acc = take || level(next) > level(acc) ? next : acc;
       value = static_cast<Sample>(acc);
       break;
     case TraceMode::min_hold:
-      acc = first || level(next) < level(acc) ? next : acc;
+      acc = take || level(next) < level(acc) ? next : acc;
       value = static_cast<Sample>(acc);
       break;
     case TraceMode::clear_write:
@@ -333,12 +338,13 @@ std::optional<TraceMath> parse_math(std::string_view text) {
   return TraceMath{.op = operation, .trace = trace - 1, .memory = static_cast<std::uint8_t>(memory)};
 }
 
-Processor::Processor(Settings settings) : current(std::move(settings)), pinned(current.markers.size()) {}
+Processor::Processor(Settings settings)
+    : current(std::move(settings)), history{.pinned = std::vector<std::optional<double>>(current.markers.size())} {}
 
 void Processor::configure(Settings settings) {
   for(auto [index, spec] : enumerate(settings.traces)) {
     TraceSpec const &old = current.traces[static_cast<std::size_t>(index)];
-    TraceState &state = states[static_cast<std::size_t>(index)];
+    TraceState &state = history.states[static_cast<std::size_t>(index)];
     if(spec.mode == TraceMode::view && old.mode != TraceMode::view) {
       // The switch to view freezes the last result instead of restarting it.
       state.frozen = state.last_delivered;
@@ -364,27 +370,30 @@ void Processor::configure(Settings settings) {
     transducer_sum = {};
     for(auto [index, spec] : enumerate(settings.traces)) {
       if(spec.mode != TraceMode::view) {
-        states[static_cast<std::size_t>(index)] = TraceState{};
+        history.states[static_cast<std::size_t>(index)] = TraceState{};
       }
     }
   }
+  if(settings.limits != current.limits || corrects_differently(current, settings)) {
+    history.limits_before.reset();
+  }
   if(settings.measurement != current.measurement || settings.excursion != current.excursion || corrects_differently(current, settings)) {
-    measured.reset();
+    history.measured.reset();
   }
   std::vector<std::optional<double>> kept(settings.markers.size());
   for(auto [index, marker] : enumerate(settings.markers)) {
     if(auto const old = std::ranges::find(current.markers, marker); old != current.markers.end()) {
-      kept[static_cast<std::size_t>(index)] = pinned[static_cast<std::size_t>(old - current.markers.begin())];
+      kept[static_cast<std::size_t>(index)] = history.pinned[static_cast<std::size_t>(old - current.markers.begin())];
     }
   }
   current = std::move(settings);
-  pinned = std::move(kept);
+  history.pinned = std::move(kept);
 }
 
 void Processor::reset() {
-  states = {};
-  measured.reset();
-  limits_before.reset();
+  history.states = {};
+  history.measured.reset();
+  history.limits_before.reset();
 }
 
 bool Processor::advance(TraceState &state, device::Frame const &frame, device::Channel const &source, device::Values const &provenance) {
@@ -422,9 +431,9 @@ std::optional<Result> Processor::process(std::shared_ptr<device::Frame const> co
   }
   if(raw->swept.has_value()) {
     // The averages and holds count only whole sweeps.
-    auto kept = std::tuple{states, pinned, processed, processed_places, measured};
+    auto kept = history;
     auto result = evaluate(raw, schema, memory);
-    std::tie(states, pinned, processed, processed_places, measured) = std::move(kept);
+    history = std::move(kept);
     return result;
   }
   return evaluate(raw, schema, memory);
@@ -450,9 +459,9 @@ Result Processor::evaluate(std::shared_ptr<device::Frame const> const &raw, devi
     }
   }
   // Before the trace math.
-  processed = result.frame;
-  processed_places = positions;
-  measure_frame(result, schema);
+  history.processed = result.frame;
+  history.processed_places = positions;
+  measure_frame(result, *corrected.frame, schema);
   apply_trace_math(result, positions, memory);
   place_markers(result, positions, schema, memory);
   // The limit lines evaluate after the markers: a relative line may reference a marker's readout of this frame.
@@ -505,7 +514,7 @@ bool Processor::deliver_traces(Result &result, Positions &positions, device::Val
   bool processing = false;
   bool as_it_is = true; // every trace shows its channel unprocessed, in the frame's order
   std::size_t next = 0;
-  for(auto const &[spec, state, source] : std::views::zip(current.traces, states, sources)) {
+  for(auto const &[spec, state, source] : std::views::zip(current.traces, history.states, sources)) {
     if(!source.has_value()) {
       state = TraceState{};
       continue;
@@ -534,7 +543,7 @@ bool Processor::deliver_traces(Result &result, Positions &positions, device::Val
     if(!as_it_is) {
       bool const last_use = --uses[*source] == 0;
       device::Channel channel = last_use ? std::move(channels[*source]) : channels[*source];
-      run_trace(spec, states[static_cast<std::size_t>(index)], *frame, channel, provenance, entry);
+      run_trace(spec, history.states[static_cast<std::size_t>(index)], *frame, channel, provenance, entry);
       if(spec.mode == TraceMode::view && data_points(channel) != axis_points(frame->x)) {
         // A frozen result of another point count cannot ride this frame, whose channels each hold x.count values.
         continue;
@@ -550,7 +559,7 @@ bool Processor::deliver_traces(Result &result, Positions &positions, device::Val
     assembled->channels = std::move(delivered);
     result.frame = std::move(assembled);
   }
-  for(auto const &[state, position] : std::views::zip(states, positions)) {
+  for(auto const &[state, position] : std::views::zip(history.states, positions)) {
     if(position.has_value()) {
       state.last_delivered = {result.frame, &result.frame->channels[*position]};
     }
@@ -598,14 +607,31 @@ void Processor::smooth(Result &result, Positions const &positions) const {
   result.frame = std::move(smoothed);
 }
 
-void Processor::measure_frame(Result &result, device::Schema const &schema) {
+void Processor::measure_frame(Result &result, device::Frame const &corrected, device::Schema const &schema) {
   // The measurement reads the channels before the trace math.
-  if(current.measurement.has_value()) {
-    TraceMode const mode = result.traces.empty() ? TraceMode::clear_write : result.traces.front().mode;
-    result.measurement =
-        evaluate_measurement(*result.frame, schema, *current.measurement, mode, current.excursion, measured.has_value() ? &*measured : nullptr);
-    measured = result.measurement;
+  if(!current.measurement.has_value()) {
+    return;
   }
+  TraceMode mode = result.traces.empty() ? TraceMode::clear_write : result.traces.front().mode;
+  std::shared_ptr<device::Frame const> frame = result.frame;
+  Method const *method = method_of(current.measurement->id);
+  bool const envelope = method != nullptr && method->data == "zero_span";
+  if(envelope && (mode == TraceMode::average || mode == TraceMode::max_hold || mode == TraceMode::min_hold)) {
+    // The sweeps start anywhere in the envelope: only one of them shows it.
+    auto const source = std::ranges::find(corrected.channels, result.traces.front().source, &device::Channel::id);
+    RFBENCH_ASSERT(source != corrected.channels.end());
+    auto single = std::make_shared<device::Frame>(corrected);
+    single->channels = {*source};
+    frame = std::move(single);
+    mode = TraceMode::clear_write;
+  }
+  result.measurement =
+      evaluate_measurement(*frame, schema, *current.measurement, mode, current.excursion, history.measured ? &*history.measured : nullptr);
+  std::string const device_mode = envelope ? tag_value_of(corrected, schema, "spectrum.trace_mode") : std::string{};
+  if(!device_mode.empty() && device_mode != "clear_write") {
+    result.measurement->warnings.emplace_back("the device averages or holds its sweeps: not the envelope of one");
+  }
+  history.measured = result.measurement;
 }
 
 void Processor::apply_trace_math(Result &result, Positions const &positions, Memory const *memory) const {
@@ -653,9 +679,9 @@ std::optional<std::size_t> Processor::place_of(device::Frame const &frame, devic
 void Processor::place_markers(Result &result, Positions const &positions, device::Schema const &schema, Memory const *memory) {
   // A marker that does not track is an x marker at its pin once its search found it.
   std::vector<MarkerSpec> rules = current.markers;
-  RFBENCH_ASSERT(pinned.size() == rules.size());
+  RFBENCH_ASSERT(history.pinned.size() == rules.size());
   for(auto [index, rule] : enumerate(rules)) {
-    if(auto const &pin = pinned[static_cast<std::size_t>(index)]; pin.has_value()) {
+    if(auto const &pin = history.pinned[static_cast<std::size_t>(index)]; pin.has_value()) {
       rule.kind = MarkerKind::x;
       rule.x = pin.value();
     }
@@ -673,7 +699,7 @@ void Processor::place_markers(Result &result, Positions const &positions, device
     if(rule.enabled && !rule.track && searched) {
       auto const found = std::ranges::find_if(result.markers, [&rule](Readout const &readout) { return readout.id == rule.id; });
       if(found != result.markers.end() && found->found) {
-        pinned[static_cast<std::size_t>(index)] = found->x;
+        history.pinned[static_cast<std::size_t>(index)] = found->x;
       }
     }
   }
@@ -689,8 +715,8 @@ void Processor::check_limit_lines(Result &result, Positions const &positions, de
     places.push_back(place_of(*result.frame, line.channel, line.trace_no, positions));
   }
   result.limits = evaluate_limits(*result.frame, schema, current.limits, places, result.markers, current.delay_aperture,
-                                  limits_before ? &*limits_before : nullptr);
-  limits_before = result.limits;
+                                  history.limits_before ? &*history.limits_before : nullptr);
+  history.limits_before = result.limits;
 }
 
 void Processor::check_ripple_tables(Result &result, Positions const &positions) const {

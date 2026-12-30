@@ -4,6 +4,7 @@
 #include <chrono>
 #include <nlohmann/json.hpp>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -68,23 +69,15 @@ Result<Value> value_from_json(nlohmann::json const &json);
 nlohmann::json to_json(Values const &values);
 
 /**
- * Decodes values without a schema type, for provenance and info.
- *
- * @param json a JSON object {id: value}
- *
- * @return the values in key order, or Code::invalid_argument when an entry does not decode
- */
-Result<Values> values_from_json(nlohmann::json const &json);
-
-/**
- * Decodes values by the types of the parameters they belong to; an id the parameters do not hold decodes by its form.
+ * Decodes values by the types of the parameters they belong to; an id the parameters do not hold decodes by its form, as provenance
+ * and info do.
  *
  * @param json a JSON object {id: value}
  * @param parameters the parameters that give the types
  *
  * @return the values in key order, or Code::invalid_argument naming the value that does not decode
  */
-Result<Values> values_from_json(nlohmann::json const &json, std::vector<Parameter> const &parameters);
+Result<Values> values_from_json(nlohmann::json const &json, std::span<Parameter const> parameters = {});
 
 /**
  * Tells whether a JSON text is nested deeper than any message of RFBench, so deep that a recursive walk of the parsed
@@ -149,6 +142,15 @@ std::optional<Code> code_from_name(std::string_view name);
  * @return "applied", "coerced" or "rejected"
  */
 std::string_view outcome_name(Outcome outcome);
+
+/**
+ * The Outcome a protocol name spells.
+ *
+ * @param name the name, as outcome_name gives it
+ *
+ * @return the outcome, or nothing for another text
+ */
+std::optional<Outcome> outcome_from_name(std::string_view name);
 
 /**
  * Formats a time the way the protocol does: ISO 8601 UTC with microseconds.

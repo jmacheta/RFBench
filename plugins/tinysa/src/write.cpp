@@ -103,7 +103,6 @@ Result<WriteResult> TinySaDevice::write_rbw(Parameter const &parameter, double w
 
 // Each mode has a schema of its own.
 Result<WriteResult> TinySaDevice::write_mode(std::string const &wanted, WriteState &state) {
-  auto const before = std::pair{in_generator_mode(), level_range_dbm};
   auto result = send_entry("mode", wanted == "analyzer" ? "mode low input" : "mode low output", false, state);
   if(!taken(result)) {
     return result;
@@ -117,6 +116,7 @@ Result<WriteResult> TinySaDevice::write_mode(std::string const &wanted, WriteSta
   measurement.reset();
   if(!in_generator_mode()) {
     if(auto const window = confirm_window(state.progress); !window.has_value()) {
+      mode.reset(); // the next acquisition sends the mode and reads the window again
       return std::unexpected(window.error());
     }
   }
@@ -133,7 +133,6 @@ Result<WriteResult> TinySaDevice::write_mode(std::string const &wanted, WriteSta
     }
     current_schema = build_schema();
   }
-  state.schema_changed = before != std::pair{in_generator_mode(), level_range_dbm};
   return result;
 }
 
@@ -418,7 +417,6 @@ Result<WriteResult> TinySaDevice::apply_choice(Id const &id, std::string const &
   auto result = send_and_keep(id, std::string{setting->command} + wanted, false, this->*(setting->copy), wanted, state);
   if(taken(result) && id == "generator.modulation") {
     current_schema = build_schema(); // the burst's trigger action comes and goes with burst
-    state.schema_changed = takes_burst;
   }
   if(taken(result) && id == "trace[1].mode") {
     state.read_back_calc = true; // the read-back is the value
@@ -494,21 +492,16 @@ void TinySaDevice::report_read_back_values(WriteState &state) {
   }
 }
 
-// True when a shaping value moved.
-bool TinySaDevice::collect_changes(Values const &before, WriteReport &report) {
-  bool shapes_changed = false;
+void TinySaDevice::collect_changes(Values const &before, WriteReport &report) {
   for(auto const &[id, old_value] : before) {
-    Parameter const *parameter = find_parameter(current_schema.parameters, id);
-    if(parameter == nullptr) {
+    if(find_parameter(current_schema.parameters, id) == nullptr) {
       continue; // the write left its mode
     }
     Value new_value = value_of(id);
     if(!same_value(new_value, old_value)) {
       report.changed.emplace_back(id, std::move(new_value));
-      shapes_changed = shapes_changed || parameter->shapes_data;
     }
   }
-  return shapes_changed;
 }
 
 // Sent as one window, or all rejected.
@@ -545,6 +538,15 @@ Result<void> TinySaDevice::apply_window(Values const &changes, WindowPlan const 
 }
 
 Result<WriteReport> TinySaDevice::write(Values const &changes, Progress &progress) {
+  auto report = write_values(changes, progress);
+  note_changes(true); // the entries before a failed one hold
+  if(report.has_value()) {
+    report->settings_sequence = settings_sequence;
+  }
+  return report;
+}
+
+Result<WriteReport> TinySaDevice::write_values(Values const &changes, Progress &progress) {
   if(auto const kept = keep_pending_scan(progress); !kept.has_value()) { // the frame drops only if a shaping value changes
     return std::unexpected(kept.error());
   }
@@ -558,6 +560,7 @@ Result<WriteReport> TinySaDevice::write(Values const &changes, Progress &progres
   WriteState state{.results = results, .round_check = round_check, .progress = progress};
 
   // The report compares them afterwards.
+  Schema const schema_before = current_schema;
   Values before;
   for(Id const &id : readable_ids(current_schema)) {
     before.emplace_back(id, value_of(id));
@@ -575,7 +578,7 @@ Result<WriteReport> TinySaDevice::write(Values const &changes, Progress &progres
 
   // Ahead of the other entries: a window change makes the device raise a sweeptime below the new span's minimum. A mode entry
   // written before them goes first, since the window belongs to the mode.
-  WindowPlan const window = plan_window(changes);
+  WindowPlan window = plan_window(changes);
   std::size_t const first_window = window.indices.empty() ? 0 : window.indices.front();
   auto const goes_first = [&](std::size_t index) { return index < first_window && changes[index].first == "mode"; };
   for(auto const index : iota(std::size_t{0}, first_window)) {
@@ -583,6 +586,7 @@ Result<WriteReport> TinySaDevice::write(Values const &changes, Progress &progres
       if(auto const done = apply(index); !done.has_value()) {
         return std::unexpected(done.error());
       }
+      window = plan_window(changes); // a mode may bring a window of its own
     }
   }
   if(!window.indices.empty()) {
@@ -603,14 +607,9 @@ Result<WriteReport> TinySaDevice::write(Values const &changes, Progress &progres
     return std::unexpected(error.error());
   }
   report_read_back_values(state);
-  bool const shapes_changed = collect_changes(before, report);
-  if(shapes_changed) {
-    ++settings_sequence;
-    pending_frame.reset();
-  }
-  report.schema_changed = state.schema_changed;
+  collect_changes(before, report);
+  report.schema_changed = current_schema != schema_before;
   report.results = std::move(results);
-  report.settings_sequence = settings_sequence;
   return report;
 }
 

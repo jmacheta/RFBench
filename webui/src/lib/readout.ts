@@ -222,7 +222,7 @@ export function cornerRows(readouts: Readout[], xUnit: string, activeId: string,
       readout.left !== undefined && readout.right !== undefined && readout.bandwidth !== undefined
         ? `${si(readout.left)} – ${si(readout.right)}, BW ${si(readout.bandwidth)}`
         : readout.noise !== undefined
-          ? levelText(readout.noise, `${readout.unit}/Hz`)
+          ? levelText(readout.noise, readout.noise_unit ?? "")
           : "";
     return { ...base, x: x.mantissa, xu: x.unit, y, yu, delta, extra, warn: readout.warnings.join("; "), note: "" };
   });

@@ -92,7 +92,7 @@ private:
 /** What the device said it holds, against what it reads. */
 class Held {
 public:
-  Held(Session &session, Fixture const &fixture) : session(session), fixture(fixture) { schema = session.schema(); }
+  explicit Held(Session &session) : session(session) { schema = session.schema(); }
 
   bool start() {
     auto all = session.read({});
@@ -120,8 +120,8 @@ public:
     for(auto const &[id, value] : report->changed) {
       auto const *const parameter = device::find_parameter(schema.parameters, id);
       auto const known = held.find(id);
-      shapes_changed = shapes_changed || (parameter != nullptr && parameter->shapes_data &&
-                                          (known == held.end() || !value_equal(known->second, value, fixture.tolerance)));
+      shapes_changed =
+          shapes_changed || (parameter != nullptr && parameter->shapes_data && (known == held.end() || !value_equal(known->second, value)));
     }
     EXPECT_GE(report->settings_sequence, before) << "the settings sequence went back";
     if(shapes_changed) {
@@ -175,11 +175,11 @@ private:
         continue;
       }
       if(parameter.tag != "spectrum.start" && parameter.tag != "spectrum.stop") { // center and span may put an edge outside its range
-        check_value(parameter, *value, fixture.tolerance);
+        check_value(parameter, *value);
       }
       auto const known = held.find(parameter.id);
       if(parameter.access == Access::read_write) {
-        if(known == held.end() || !value_equal(known->second, *value, fixture.tolerance)) {
+        if(known == held.end() || !value_equal(known->second, *value)) {
           ADD_FAILURE() << parameter.id << " reads " << device::to_json(*value).dump() << ", the last report said "
                         << (known == held.end() ? "nothing" : device::to_json(known->second).dump());
         }
@@ -188,8 +188,7 @@ private:
     take(*all);
   }
 
-  Session &session;       // NOLINT(cppcoreguidelines-avoid-const-or-ref-data-members): both outlive the check
-  Fixture const &fixture; // NOLINT(cppcoreguidelines-avoid-const-or-ref-data-members)
+  Session &session; // NOLINT(cppcoreguidelines-avoid-const-or-ref-data-members): both outlive the check
   std::map<device::Id, Value> held;
 };
 
@@ -202,7 +201,7 @@ void check_random_writes(Fixture const &fixture) {
   }
   std::uint64_t const seed = setting("RFBENCH_RANDOM_SEED", 1);
   Random random{seed};
-  Held held{session, fixture};
+  Held held{session};
   if(!held.start()) {
     return;
   }

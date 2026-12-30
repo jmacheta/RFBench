@@ -145,7 +145,7 @@ private:
   std::map<std::string, device::Value, std::less<>> held;
   std::string selected = "s11_s21"; // S-parameters; the instrument has traces instead
   device::Values told;              // what the host knows
-  std::string told_schema;          // as JSON
+  device::Schema told_schema;
 
   bool look_due = false; // something changed outside a write; the next acquire tells
   bool continuous = false;

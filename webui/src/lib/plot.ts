@@ -149,7 +149,7 @@ export interface PlotMarker {
   left?: number;
   right?: number;
   noise?: number;
-  unit?: string;
+  noise_unit?: string;
 }
 
 /** A cross for a peak, a diamond for its final measurement; `color` is the trace's slot. */

@@ -243,6 +243,9 @@ public:
       pending.reset();
       return out;
     }
+    if(late.has_value() && silent_reads > 0 && --silent_reads == 0) {
+      pending = std::exchange(late, std::nullopt);
+    }
     if(read_failure.has_value()) {
       return std::unexpected(transport::Error{.status = *read_failure, .message = "the scripted stream fails"});
     }
@@ -252,9 +255,11 @@ public:
   [[nodiscard]] std::string_view waiting() const override { return arrived; }
   void discard_input() override {}
 
-  std::string arrived;                           // the start of an answer that has not ended
-  std::map<std::string, std::string> answers;    // by command, without its \r
-  std::vector<std::string> writes;               // every write, in order
+  std::string arrived;                        // the start of an answer that has not ended
+  std::map<std::string, std::string> answers; // by command, without its \r
+  std::vector<std::string> writes;            // every write, in order
+  std::optional<std::string> late;            // comes after `silent_reads` reads without an answer
+  int silent_reads = 0;
   std::optional<transport::Status> read_failure; // a read with no answer fails this way instead of timing out
 
 private:
@@ -1653,7 +1658,7 @@ TEST(TinySa, ATinySaStripsTheFlushedEmptyBlockFromAReply) {
 
 // The shell starts anew with the port and answers while the scan of the session before still prints.
 TEST(TinySa, AnOpenSkipsTheRestOfAnAbandonedScan) {
-  for(std::string const &first :
+  for(char const *const first :
       {"sweep\r\nx\x08\xBCx\n\x15x}\x16}88000000 108000000 450\r\n", "x\x08\xBCx\n\x15}sweep\r\n88000000 108000000 450\r\n"}) {
     auto stream = std::make_unique<ScriptedStream>();
     stream->answers = open_answers();
@@ -1973,6 +1978,23 @@ TEST(TinySa, ATinySaWriteEarlyInAZeroSpanTriggerScanDoesNotWaitForTheTrigger) {
   EXPECT_EQ(report->results.at(0).outcome, Outcome::applied);
 }
 
+TEST(TinySa, ATinySaTriggerThatCameLateDoesNotLengthenTheNextWait) {
+  ScriptedSession session{quick, "100000000 100000000 1"};
+  ASSERT_NE(session.device, nullptr);
+  auto &answers = session.stream->answers;
+  answers["mode low input"] = "mode low input\r\n";
+  answers["trigger normal"] = "trigger normal\r\n";
+  ASSERT_TRUE(session.device->write({{Id{"trigger.mode"}, Value{std::string{"normal"}}}}, session.progress).has_value());
+  session.stream->late = "scanraw 100000000 100000000 1\r\n{x\x01\x01}";
+  session.stream->silent_reads = 50; // 2.5 s
+  session.progress.pause_after_checks(75);
+  auto const acquired = session.device->acquire(session.progress);
+  ASSERT_TRUE(acquired.has_value()) << acquired.error().message;
+  EXPECT_EQ(session.progress.frames().size(), 1U);
+  EXPECT_EQ(std::ranges::count(session.progress.busy_notes(), std::string{"scanning"}), 0)
+      << "the wait for the trigger counts as the scan's duration";
+}
+
 TEST(TinySa, ATinySaCloseDuringAZeroSpanTriggerWaitReturnsAtOnce) {
   auto session = open_zero_span_waiting();
   ASSERT_TRUE(session->ok());
@@ -1998,6 +2020,21 @@ TEST(TinySa, ATinySaRefusesToOpenADeviceItCannotUnderstand) {
     ASSERT_FALSE(device.has_value()) << command;
     EXPECT_EQ(device.error().code, code) << command;
   }
+}
+
+TEST(TinySa, ATinySaWriteOrReadThatFailsHalfWayStillMovesTheSettingsSequence) {
+  ScriptedSession session;
+  ASSERT_NE(session.device, nullptr);
+  auto const sequence = [&] { return session.device->write({}, session.progress).value().settings_sequence; };
+  auto const at_open = sequence();
+  session.stream->answers["attenuate 10"] = "attenuate 10\r\n";
+  session.stream->answers["attenuate"] = "attenuate\r\n10\r\n";
+  EXPECT_FALSE(session.device->write({{Id{"attenuation"}, Value{10.0}}, {Id{"ext_gain"}, Value{5.0}}}, session.progress).has_value());
+  EXPECT_EQ(sequence(), at_open + 1);
+  session.stream->answers["rbw"] = "rbw\r\n10kHz\r\n"; // from the front panel
+  session.stream->answers.erase("vbat");
+  EXPECT_FALSE(session.device->read(std::vector<Id>{"rbw", "battery"}, session.progress).has_value());
+  EXPECT_EQ(sequence(), at_open + 2);
 }
 
 TEST(TinySa, ATinySaRejectsUnusableValuesWithoutSendingAnything) {
@@ -2410,6 +2447,17 @@ TEST(TinySa, ATinySaSchemaHoldsOnlyWhatItsModeHas) {
   EXPECT_EQ(parameter_ids(*session.device), analyzer);
 }
 
+TEST(TinySa, ATinySaTellsOfTheNewSchemaWhateverFollowsTheMode) {
+  GeneratorSession session;
+  ASSERT_NE(session.device, nullptr);
+  session.stream->answers["modulation"] = "modulation\r\nusage: modulation off|am|fm|freq|depth|deviation [value]\r\n";
+  auto const report = session.device->write({{Id{"mode"}, Value{std::string{"generator"}}}, {Id{"generator.modulation"}, Value{std::string{"am"}}}},
+                                            session.progress);
+  ASSERT_TRUE(report.has_value()) << report.error().message;
+  EXPECT_EQ(report->results.at(1).outcome, Outcome::applied);
+  EXPECT_TRUE(report->schema_changed);
+}
+
 TEST(TinySa, ATinySaRejectedEntryCarriesTheHeldValue) {
   ScriptedSession session;
   ASSERT_NE(session.device, nullptr);
@@ -2436,6 +2484,35 @@ TEST(TinySa, ATinySaWindowFollowsTheModeWrittenBeforeIt) {
   ASSERT_TRUE(report.has_value()) << report.error().message;
   EXPECT_EQ(report->results.at(1).outcome, Outcome::applied);
   EXPECT_EQ(session.sent("sweep start 90000000"), 1U);
+}
+
+// Opened in the generator mode, the device tells that mode's one frequency.
+TEST(TinySa, ATinySaPlansTheWindowOnceTheAnalyzersIsKnown) {
+  ScriptedSession session{quick, "10000000 10000000 450"};
+  ASSERT_NE(session.device, nullptr);
+  auto &answers = session.stream->answers;
+  answers["mode low input"] = "mode low input\r\n";
+  answers["sweep"] = "sweep\r\n0 900000000 450\r\n";
+  for(char const *const command : {"sweep start 50000000", "sweep stop 900000000", "sweep stop 50000000"}) {
+    answers[command] = std::string{command} + "\r\n";
+  }
+  auto const report = session.device->write({{Id{"mode"}, Value{std::string{"analyzer"}}}, {Id{"sweep.start"}, Value{50e6}}}, session.progress);
+  ASSERT_TRUE(report.has_value()) << report.error().message;
+  EXPECT_EQ(std::ranges::count(session.stream->writes, std::string{"sweep stop 50000000\r"}), 0);
+  EXPECT_EQ(std::ranges::count(session.stream->writes, std::string{"sweep stop 900000000\r"}), 1);
+}
+
+TEST(TinySa, ATinySaAsksForTheWindowAgainWhenTheFirstQueryFailed) {
+  ScriptedSession session{quick, "10000000 10000000 450"};
+  ASSERT_NE(session.device, nullptr);
+  auto &answers = session.stream->answers;
+  answers["mode low input"] = "mode low input\r\n";
+  answers.erase("sweep");
+  EXPECT_FALSE(session.device->acquire(session.progress).has_value());
+  answers["sweep"] = "sweep\r\n0 900000000 450\r\n";
+  session.progress.pause_after_checks(20);
+  (void)session.device->acquire(session.progress);
+  EXPECT_EQ(std::ranges::count(session.stream->writes, std::string{"scanraw 0 900000000 450\r"}), 1);
 }
 
 // The device has one sweep time.

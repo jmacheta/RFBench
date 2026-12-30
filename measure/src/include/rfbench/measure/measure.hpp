@@ -61,9 +61,10 @@ struct Settings {
   bool operator==(Settings const &other) const = default;
 };
 
+inline constexpr char const *touchstone_file = "touchstone"; // in the provenance of a memory read from one: the math interpolates it
+
 // The memories of one client and trace stream, and the last frame layer 2 processed for the client.
 // The server holds one per (client, stream) and drops it with the client's processors on unwatch or disconnect.
-inline constexpr char const *touchstone_file = "touchstone"; // in the provenance of a memory read from one: the math interpolates it
 
 struct Memory {
   // The stored frame holds its trace's channel alone; a null frame is an empty slot.
@@ -124,23 +125,13 @@ struct InputWarning {
  * @param schema the device's schema, for the tag
  * @param values the device's current values, for the parameter's value
  *
- * @return the warning, or nullopt when no maximum is known, no `dBm` real channel takes part, or the level stands
+ * @return the warning, or nullopt when no maximum is known, no real channel in a unit of power or voltage takes part, or the level stands
  * below the near band
  */
 [[nodiscard]] std::optional<InputWarning> input_warning(device::Frame const &frame, device::Schema const &schema, device::Values const &values);
 
 /**
- * Checks settings against the layer-2 rules.
- *
- * @param settings the settings
- * @param channels the channel ids of the stream
- * @param window the device's last frame's x range (first, last); nullopt when it is unknown and the span rules of the
- * delay aperture and the ripple bands are not checked
- *
- * @return why they are refused, or nullopt when they are valid
- */
-/**
- * The measurement's result on one frame: the ten kinds read the processed frame's first channel, before the trace math.
+ * The measurement's result on one frame: every kind reads the processed frame's first channel, before the trace math.
  *
  * @param frame the (processed) frame
  * @param schema the device's schema, for the tags of the provenance
@@ -155,6 +146,16 @@ struct InputWarning {
 [[nodiscard]] MeasurementResult evaluate_measurement(device::Frame const &frame, device::Schema const &schema, MeasurementSpec const &spec,
                                                      TraceMode mode, double excursion, MeasurementResult const *previous = nullptr);
 
+/**
+ * Checks settings against the layer-2 rules.
+ *
+ * @param settings the settings
+ * @param channels the channel ids of the stream
+ * @param window the device's last frame's x range (first, last); nullopt when it is unknown and the span rules of the
+ * delay aperture and the ripple bands are not checked
+ *
+ * @return why they are refused, or nullopt when they are valid
+ */
 [[nodiscard]] std::optional<std::string> check(Settings const &settings, std::vector<device::Id> const &channels,
                                                std::optional<std::pair<double, double>> const &window = std::nullopt);
 
@@ -238,14 +239,14 @@ public:
    *
    * @return the frame; a null frame: none delivered yet
    */
-  [[nodiscard]] std::shared_ptr<device::Frame const> const &last_processed() const { return processed; }
+  [[nodiscard]] std::shared_ptr<device::Frame const> const &last_processed() const { return history.processed; }
 
   /**
    * Where each trace's channel stands on the last processed frame.
    *
    * @return the channel index of each trace
    */
-  [[nodiscard]] Positions const &last_places() const { return processed_places; }
+  [[nodiscard]] Positions const &last_places() const { return history.processed_places; }
 
 private:
   [[nodiscard]] Result evaluate(std::shared_ptr<device::Frame const> const &raw, device::Schema const &schema, Memory const *memory);
@@ -327,7 +328,7 @@ private:
    * @param result the result so far, its frame the processed frame
    * @param schema the device's schema, for the tags of the provenance
    */
-  void measure_frame(Result &result, device::Schema const &schema);
+  void measure_frame(Result &result, device::Frame const &corrected, device::Schema const &schema);
 
   /**
    * Each trace's math against another trace or a memory, then its offset.
@@ -385,14 +386,19 @@ private:
    */
   void add_delays(Result &result) const;
 
+  // What one frame leaves for the next; a sweep under way changes none of it.
+  struct History {
+    std::vector<std::optional<double>> pinned; // per marker: the x a marker that does not track stays at, once found
+    std::array<TraceState, trace_limit> states{};
+    std::optional<MeasurementResult> measured{};
+    std::optional<LimitsReport> limits_before{};
+    std::shared_ptr<device::Frame const> processed{}; // the last frame delivered for the client, before the math
+    Positions processed_places{};
+  };
+
   Settings current;
   TransducerSum transducer_sum;
-  std::vector<std::optional<double>> pinned; // per marker: the x a marker that does not track stays at, once found
-  std::array<TraceState, trace_limit> states;
-  std::optional<MeasurementResult> measured;      // of the frame before
-  std::optional<LimitsReport> limits_before;      // of the frame before
-  std::shared_ptr<device::Frame const> processed; // the last frame delivered for the client, before the math
-  Positions processed_places;
+  History history;
 };
 
 } // namespace rfbench::measure
