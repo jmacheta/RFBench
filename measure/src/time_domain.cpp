@@ -3,6 +3,7 @@
 #include <cmath>
 #include <complex>
 #include <cstddef>
+#include <expected>
 #include <numbers>
 #include <optional>
 #include <ranges>
@@ -88,14 +89,14 @@ double bessel_i0(double arg) {
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the band position and the Kaiser beta are the window's own two quantities
-double window_value(std::string_view name, double band_pos, double kaiser_beta) {
-  if(name == "hann") {
+double window_value(TimeWindow window, double band_pos, double kaiser_beta) {
+  if(window == TimeWindow::hann) {
     return 0.5 * (1.0 - std::cos(two_pi * band_pos));
   }
-  if(name == "hamming") {
+  if(window == TimeWindow::hamming) {
     return hamming_alpha - (hamming_beta * std::cos(two_pi * band_pos));
   }
-  if(name == "kaiser") {
+  if(window == TimeWindow::kaiser) {
     double const radius = (2.0 * band_pos) - 1.0;
     double const arg = kaiser_beta * std::sqrt(std::max(0.0, 1.0 - (radius * radius)));
     return bessel_i0(arg) / bessel_i0(kaiser_beta);
@@ -104,11 +105,11 @@ double window_value(std::string_view name, double band_pos, double kaiser_beta) 
 }
 
 /** The right half of the symmetric window: index 0 is DC with weight 1, index k the harmonic k·Δf. */
-std::vector<double> lowpass_window(std::string_view name, std::size_t count, double kaiser_beta) {
+std::vector<double> lowpass_window(TimeWindow window, std::size_t count, double kaiser_beta) {
   std::vector<double> weights(count + 1);
   for(auto index : iota(std::size_t{0}, count + 1)) {
     double const band_pos = count > 0 ? 0.5 + (0.5 * (static_cast<double>(index) / static_cast<double>(count))) : 0.5;
-    weights[index] = window_value(name, band_pos, kaiser_beta);
+    weights[index] = window_value(window, band_pos, kaiser_beta);
   }
   return weights;
 }
@@ -129,14 +130,14 @@ std::complex<double> dc_extrapolation(std::vector<std::complex<double>> const &s
 }
 
 /** dB re its peak, negative */
-double window_sidelobe_db(std::string_view name, double kaiser_beta) {
-  if(name == "hamming") {
+double window_sidelobe_db(TimeWindow window, double kaiser_beta) {
+  if(window == TimeWindow::hamming) {
     return sidelobe_hamming_db;
   }
-  if(name == "hann") {
+  if(window == TimeWindow::hann) {
     return sidelobe_hann_db;
   }
-  if(name == "kaiser") {
+  if(window == TimeWindow::kaiser) {
     auto const past = static_cast<std::size_t>(
         std::ranges::count_if(sidelobe_kaiser_db, [&](double beta) { return beta <= kaiser_beta; }, &std::pair<double, double>::first));
     if(past == 0 || past == sidelobe_kaiser_db.size()) {
@@ -161,14 +162,14 @@ std::uint64_t next_pow2(std::uint64_t bound) {
  * `normal` and `wide` are 1 over the interval and taper beyond each edge with a Kaiser half-window, half the interval wide
  * and as wide as it.
  */
-double gate_window(std::string_view shape, double time, double start, double stop) {
-  if(shape == "rect") {
+double gate_window(GateShape shape, double time, double start, double stop) {
+  if(shape == GateShape::rect) {
     return (time >= start && time <= stop) ? 1.0 : 0.0;
   }
   if(time >= start && time <= stop) {
     return 1.0;
   }
-  double const width = shape == "wide" ? (stop - start) : 0.5 * (stop - start);
+  double const width = shape == GateShape::wide ? (stop - start) : 0.5 * (stop - start);
   double const distance = time < start ? start - time : time - stop;
   if(distance >= width) {
     return 0.0;
@@ -291,46 +292,47 @@ struct GridInfo {
   double stop = 0.0;
 };
 
-/** The time grid may start at −1/(2Δf). Fills `grid`; returns why it is refused. */
-std::optional<std::string> check_grid(device::Axis const &axis, TimeDomainSpec const &spec, GridInfo &grid) {
-  bool const lowpass = spec.mode == "lowpass_impulse" || spec.mode == "lowpass_step";
+/** The time grid may start at −1/(2Δf). Else why it is refused. */
+std::expected<GridInfo, std::string> check_grid(device::Axis const &axis, TimeDomainSpec const &spec) {
+  GridInfo grid;
+  bool const lowpass = spec.mode == TimeMode::lowpass_impulse || spec.mode == TimeMode::lowpass_step;
   std::size_t const axis_count = axis_points(axis);
   std::vector<double> const freqs = x_values(axis, axis_count);
   if(axis.unit != "Hz" || axis_count < 2 || !(freqs.back() > freqs.front())) {
-    return "needs a frequency sweep";
+    return std::unexpected("needs a frequency sweep");
   }
   double const f_start = freqs.front();
   grid.span = freqs.back() - f_start;
   grid.delta_f = grid.span / static_cast<double>(axis_count - 1);
   for(auto const [index, freq] : enumerate(freqs)) {
     if(!(std::abs(freq - f_start - (static_cast<double>(index) * grid.delta_f)) <= even_tolerance * grid.delta_f)) {
-      return "needs evenly spaced points";
+      return std::unexpected("needs evenly spaced points");
     }
   }
   if(lowpass && std::abs(f_start - grid.delta_f) > lowpass_start_tolerance * grid.delta_f) {
-    return "low-pass needs start equal to the frequency step";
+    return std::unexpected("low-pass needs start equal to the frequency step");
   }
   grid.alias_free = 1.0 / grid.delta_f;
   grid.wrapped = std::min(0.5, dtf_wrap_guard * grid.delta_f / grid.span);
   grid.start = spec.start.value_or(0.0);
   // A step falls back to 0 where its negative times begin.
-  grid.stop = spec.stop.value_or(spec.mode == "lowpass_step" ? grid.alias_free * (1.0 - grid.wrapped) : grid.alias_free);
+  grid.stop = spec.stop.value_or(spec.mode == TimeMode::lowpass_step ? grid.alias_free * (1.0 - grid.wrapped) : grid.alias_free);
   if(grid.start < -0.5 * grid.alias_free || grid.stop < -0.5 * grid.alias_free || grid.start > grid.alias_free || grid.stop > grid.alias_free) {
-    return "time outside the alias-free range";
+    return std::unexpected("time outside the alias-free range");
   }
   if(grid.start > grid.stop) {
-    return "the time stop is below its start";
+    return std::unexpected("the time stop is below its start");
   }
   if(spec.gate.has_value() && spec.gate->on) {
     TimeGateSpec const &gate = spec.gate.value();
     if(gate.stop <= gate.start) {
-      return "the gate's stop is not above its start";
+      return std::unexpected("the gate's stop is not above its start");
     }
     if(gate.start < -0.5 * grid.alias_free || gate.stop > grid.alias_free) {
-      return "the gate is outside the time range";
+      return std::unexpected("the gate is outside the time range");
     }
   }
-  return std::nullopt;
+  return grid;
 }
 
 // The windowed one for the display, the unwindowed one for the gate.
@@ -342,7 +344,7 @@ struct Spectra {
 };
 
 /** Zero-padded to a power of two at least max(4·N, points): a peak between two bins reads within 0.25 %. */
-Spectra bandpass_spectra(std::vector<std::complex<double>> const &samples, std::string_view name, double kaiser_beta, std::size_t points) {
+Spectra bandpass_spectra(std::vector<std::complex<double>> const &samples, TimeWindow window, double kaiser_beta, std::size_t points) {
   Spectra out;
   std::size_t const count = samples.size();
   out.grid_len = static_cast<std::size_t>(next_pow2(std::max<std::uint64_t>(4 * count, points)));
@@ -350,7 +352,7 @@ Spectra bandpass_spectra(std::vector<std::complex<double>> const &samples, std::
   out.raw.assign(out.grid_len, std::complex<double>{0.0, 0.0});
   double sum = 0.0;
   for(auto index : iota(std::size_t{0}, count)) {
-    double const weight = window_value(name, count > 1 ? static_cast<double>(index) / static_cast<double>(count - 1) : 0.0, kaiser_beta);
+    double const weight = window_value(window, count > 1 ? static_cast<double>(index) / static_cast<double>(count - 1) : 0.0, kaiser_beta);
     out.windowed[index] = weight * samples[index];
     out.raw[index] = samples[index];
     sum += weight;
@@ -364,7 +366,7 @@ Spectra bandpass_spectra(std::vector<std::complex<double>> const &samples, std::
  * DC, the harmonics 1…N and their conjugate mirrors, zero-padded to a power of two at least max(8·N, points):
  * a reflection between two bins reads within 2 %.
  */
-Spectra lowpass_spectra(std::vector<std::complex<double>> const &samples, std::string_view name, double kaiser_beta, std::size_t points) {
+Spectra lowpass_spectra(std::vector<std::complex<double>> const &samples, TimeWindow window, double kaiser_beta, std::size_t points) {
   Spectra out;
   std::size_t const count = samples.size();
   std::vector<std::complex<double>> extended(count + 1);
@@ -372,7 +374,7 @@ Spectra lowpass_spectra(std::vector<std::complex<double>> const &samples, std::s
   for(auto index : iota(std::size_t{1}, count + 1)) {
     extended[index] = samples[index - 1];
   }
-  std::vector<double> const weights = lowpass_window(name, count, kaiser_beta);
+  std::vector<double> const weights = lowpass_window(window, count, kaiser_beta);
   out.grid_len = static_cast<std::size_t>(next_pow2(std::max<std::uint64_t>(8 * count, points)));
   out.windowed.assign(out.grid_len, std::complex<double>{0.0, 0.0});
   out.raw.assign(out.grid_len, std::complex<double>{0.0, 0.0});
@@ -410,7 +412,7 @@ void step_of(std::vector<std::complex<double>> const &time_response, std::size_t
 std::vector<std::complex<float>> gate_back(std::vector<std::complex<double>> const &raw, std::size_t grid_len, double delta_f,
                                            TimeGateSpec const &gate, bool bandpass, std::size_t count)
     RFBENCH_PRE(raw.size() == grid_len && delta_f > 0 && gate.start < gate.stop && count < grid_len) {
-  bool const notch = gate.type == "notch";
+  bool const notch = gate.notch;
   double const alias_free = 1.0 / delta_f;
   // A second inverse FFT: the first one's response is windowed.
   std::vector<std::complex<double>> raw_time(grid_len);
@@ -445,10 +447,11 @@ struct ChannelTransform {
 
 /** The display is the magnitude for a band-pass, the real response for a low-pass impulse, its cumulative sum for a step. */
 ChannelTransform transform_channel(std::vector<std::complex<float>> const &points_f, std::string const &channel_id, TimeDomainSpec const &spec,
-                                   std::size_t points, std::vector<double> const &time_grid, GridInfo const &grid)
-    RFBENCH_PRE(time_grid.size() == points && grid.delta_f > 0) {
+                                   std::vector<double> const &time_grid, GridInfo const &grid)
+    RFBENCH_PRE(time_grid.size() == spec.points && grid.delta_f > 0) {
+  std::size_t const points = spec.points;
   ChannelTransform out;
-  bool const bandpass = spec.mode == "bandpass";
+  bool const bandpass = spec.mode == TimeMode::bandpass;
   std::size_t const count = points_f.size();
   std::vector<std::complex<double>> samples(count);
   for(auto [index, value] : enumerate(points_f)) {
@@ -470,7 +473,7 @@ ChannelTransform transform_channel(std::vector<std::complex<float>> const &point
     fft_time[index] = static_cast<double>(index) / (static_cast<double>(spectra.grid_len) * grid.delta_f);
     fft_response[index] = bandpass ? std::abs(time_response[index]) / spectra.norm : time_response[index].real() / spectra.norm;
   }
-  if(spec.mode == "lowpass_step") {
+  if(spec.mode == TimeMode::lowpass_step) {
     // Two points less, so that reading the default stop between points stays before the edge.
     auto const wrapped = static_cast<std::size_t>(grid.wrapped * static_cast<double>(spectra.grid_len));
     step_of(time_response, wrapped > 2 ? wrapped - 2 : 0, fft_response);
@@ -496,16 +499,17 @@ ChannelTransform transform_channel(std::vector<std::complex<float>> const &point
 
 } // namespace
 
-TimeDomainResult time_domain_of(device::Frame const &frame, TimeDomainSpec const &spec,
-                                std::vector<std::optional<std::vector<std::complex<float>>>> &gated) {
-  TimeDomainResult out;
+TimeDomainOfFrame time_domain_of(device::Frame const &frame, TimeDomainSpec const &spec) {
+  TimeDomainOfFrame done;
+  TimeDomainResult &out = done.result;
   out.mode = spec.mode;
 
-  GridInfo grid;
-  if(auto const why = check_grid(frame.x, spec, grid); why.has_value()) {
-    out.reason = why.value();
-    return out;
+  auto const checked = check_grid(frame.x, spec);
+  if(!checked.has_value()) {
+    out.reason = checked.error();
+    return done;
   }
+  GridInfo const &grid = *checked;
   // Echoed only once the transform runs: the badge and the provenance say that the gate is applied.
   if(spec.gate.has_value() && spec.gate->on) {
     out.gate = spec.gate;
@@ -525,10 +529,10 @@ TimeDomainResult time_domain_of(device::Frame const &frame, TimeDomainSpec const
     reflection[index] = time_grid[index] * velocity_factor * speed_of_light / round_trip_factor;
     transmission[index] = time_grid[index] * velocity_factor * speed_of_light;
   }
-  out.distance["reflection"] = std::move(reflection);
-  out.distance["transmission"] = std::move(transmission);
+  out.reflection_distance = std::move(reflection);
+  out.transmission_distance = std::move(transmission);
 
-  gated.clear();
+  done.gated.resize(frame.channels.size());
   out.values.resize(frame.channels.size());
   out.faults.resize(frame.channels.size());
   for(auto const &[position, channel] : enumerate(frame.channels)) {
@@ -536,17 +540,17 @@ TimeDomainResult time_domain_of(device::Frame const &frame, TimeDomainSpec const
     if(points_f == nullptr) {
       continue; // a real channel carries no time domain
     }
-    ChannelTransform result = transform_channel(*points_f, channel.id, spec, points, time_grid, grid);
+    ChannelTransform result = transform_channel(*points_f, channel.id, spec, time_grid, grid);
     if(result.has_nan) {
       out.warnings.push_back("the channel " + channel.id + " holds NaN points, treated as 0");
     }
     auto const index = static_cast<std::size_t>(position);
     out.values[index] = std::move(result.response);
     out.faults[index] = std::move(result.faults);
-    gated.emplace_back(std::move(result.gated_s));
+    done.gated[index] = std::move(result.gated_s);
   }
 
-  return out;
+  return done;
 }
 
 } // namespace rfbench::measure

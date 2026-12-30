@@ -332,6 +332,8 @@ export const measure_result_keys: Record<ResultKey, string | null> = {
   time_domain: "TimeDomainControls.svelte",
   "time_domain.channels": "TimeDomainControls.svelte",
   "time_domain.distance": "TimeDomainControls.svelte",
+  "time_domain.distance.reflection": "lib/vna.ts",
+  "time_domain.distance.transmission": "lib/vna.ts",
   "time_domain.faults": "lib/vna_scene.ts",
   "time_domain.faults.distance": "lib/vna_scene.ts",
   "time_domain.faults.level_db": "lib/measure.ts",

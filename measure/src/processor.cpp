@@ -302,24 +302,16 @@ bool corrects_differently(Settings const &held, Settings const &next) {
 
 /** The transform, and with the gate on the gated response in place of each complex channel. */
 void transform_time_domain(Result &result, Settings const &current) {
-  if(!current.time_domain.has_value() || current.time_domain->mode == "off") {
+  if(!current.time_domain.has_value() || current.time_domain->mode == TimeMode::off) {
     return;
   }
-  std::vector<std::optional<std::vector<std::complex<float>>>> gated;
-  TimeDomainResult transformed = time_domain_of(*result.frame, *current.time_domain, gated);
+  auto [transformed, gated] = time_domain_of(*result.frame, *current.time_domain);
   if(transformed.gate.has_value()) {
     auto gated_frame = std::make_shared<device::Frame>(*result.frame);
-    std::size_t complex_index = 0;
-    for(auto &channel : gated_frame->channels) {
-      if(!is_complex(channel)) {
-        continue;
+    for(auto [channel, response] : std::views::zip(gated_frame->channels, gated)) {
+      if(response.has_value()) {
+        channel.data = std::move(response.value());
       }
-      if(complex_index < gated.size()) {
-        if(auto &response = gated[complex_index]; response.has_value()) {
-          channel.data = std::move(response.value());
-        }
-      }
-      ++complex_index;
     }
     TimeGateSpec const &gate = transformed.gate.value();
     gated_frame->provenance.emplace_back("time_gate", device::Table{.columns = {"start", "stop"}, .rows = {{gate.start, gate.stop}}});

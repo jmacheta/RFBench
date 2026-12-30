@@ -165,9 +165,10 @@ std::set<std::string> result_keys() {
     // NOLINTEND(clang-diagnostic-missing-designated-field-initializers)
     result.delay = {{1}};
     result.unwrap = {{1}};
-    measure::TimeDomainResult time_domain{.mode = "bandpass"};
+    measure::TimeDomainResult time_domain{.mode = measure::TimeMode::bandpass};
     time_domain.time = {0};
-    time_domain.distance = {{"*", {1}}};
+    time_domain.reflection_distance = {1};
+    time_domain.transmission_distance = {1};
     time_domain.values = {{1}};
     time_domain.faults = {{{.distance = 1, .level_db = 1}}};
     time_domain.gate = measure::TimeGateSpec{.on = true};

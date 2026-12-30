@@ -128,14 +128,38 @@ Parsed<measure::IqViewSpec> parse_iq_view(Fields const &json) {
 }
 
 /** Reads the fields and their types; check_time_domain refuses the values. */
+constexpr std::array<std::pair<std::string_view, measure::TimeWindow>, 4> time_windows{{
+    {"rect", measure::TimeWindow::rect},
+    {"hamming", measure::TimeWindow::hamming},
+    {"hann", measure::TimeWindow::hann},
+    {"kaiser", measure::TimeWindow::kaiser},
+}};
+constexpr std::array<std::pair<std::string_view, measure::GateShape>, 3> gate_shapes{{
+    {"rect", measure::GateShape::rect},
+    {"normal", measure::GateShape::normal},
+    {"wide", measure::GateShape::wide},
+}};
+
 Parsed<measure::TimeDomainSpec> parse_time_domain(Fields const &json) {
   measure::TimeDomainSpec spec;
   if(!json.is_object()) {
     return std::unexpected("time_domain is not an object");
   }
-  if(!read_string(json, "mode", spec.mode) || !read_string(json, "window", spec.window)) {
+  std::string mode = "off";
+  std::string window = "rect";
+  if(!read_string(json, "mode", mode) || !read_string(json, "window", window)) {
     return std::unexpected("time_domain mode or window is not a string");
   }
+  auto const found_mode = lookup(time_modes, mode);
+  if(!found_mode.has_value()) {
+    return std::unexpected("time_domain mode is not off, lowpass_impulse, lowpass_step or bandpass");
+  }
+  auto const found_window = lookup(time_windows, window);
+  if(!found_window.has_value()) {
+    return std::unexpected("time_domain window is not rect, hamming, hann or kaiser");
+  }
+  spec.mode = *found_mode;
+  spec.window = *found_window;
   if(!read_number(json, "kaiser_beta", spec.kaiser_beta) || !read_number(json, "velocity_factor", spec.velocity_factor) ||
      !read_number(json, "dtf_threshold", spec.dtf_threshold)) {
     return std::unexpected("time_domain kaiser_beta, velocity_factor or dtf_threshold is not a number");
@@ -151,12 +175,22 @@ Parsed<measure::TimeDomainSpec> parse_time_domain(Fields const &json) {
       return std::unexpected("time_domain gate is not an object");
     }
     measure::TimeGateSpec parsed_gate;
+    std::string shape = "rect";
+    std::string type = "bandpass";
     Fields const nested{.json = *gate, .scope = "time_domain.gate."};
     if(!read_bool(nested, "on", parsed_gate.on) || !read_number(nested, "start", parsed_gate.start) ||
-       !read_number(nested, "stop", parsed_gate.stop) || !read_string(nested, "shape", parsed_gate.shape) ||
-       !read_string(nested, "type", parsed_gate.type)) {
+       !read_number(nested, "stop", parsed_gate.stop) || !read_string(nested, "shape", shape) || !read_string(nested, "type", type)) {
       return std::unexpected("a time_domain gate must be an object with the gate fields");
     }
+    auto const found_shape = lookup(gate_shapes, shape);
+    if(!found_shape.has_value()) {
+      return std::unexpected("time_domain gate shape is not rect, normal or wide");
+    }
+    if(type != "bandpass" && type != "notch") {
+      return std::unexpected("time_domain gate type is not bandpass or notch");
+    }
+    parsed_gate.shape = *found_shape;
+    parsed_gate.notch = type == "notch";
     spec.gate = parsed_gate;
   }
   return spec;

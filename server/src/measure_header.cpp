@@ -284,13 +284,13 @@ nlohmann::json ripple_json(measure::RippleReport const &report) {
 }
 
 nlohmann::json time_domain_json(measure::TimeDomainResult const &time_domain_result) {
-  nlohmann::json out{{"mode", time_domain_result.mode}, {"reason", time_domain_result.reason}, {"warnings", time_domain_result.warnings}};
+  nlohmann::json out{{"mode", mode_name(time_domain_result.mode)}, {"reason", time_domain_result.reason}, {"warnings", time_domain_result.warnings}};
   out["time"] = limited_array(time_domain_result.time);
-  nlohmann::json distance = nlohmann::json::object();
-  for(auto const &[kind, values] : time_domain_result.distance) {
-    distance[kind] = limited_array(values);
+  out["distance"] = nlohmann::json::object();
+  if(!time_domain_result.time.empty()) {
+    out["distance"] = {{"reflection", limited_array(time_domain_result.reflection_distance)},
+                       {"transmission", limited_array(time_domain_result.transmission_distance)}};
   }
-  out["distance"] = std::move(distance);
   out["channels"] = channel_arrays(time_domain_result.values);
   nlohmann::json faults = nlohmann::json::array();
   for(auto const &list : time_domain_result.faults) {

@@ -66,16 +66,6 @@ std::optional<std::string> check_math(std::string const &math, std::size_t numbe
 
 /** The harmonic grid and the alias-free range depend on the frame, so the transform refuses them. */
 std::optional<std::string> check_time_domain(TimeDomainSpec const &spec) {
-  constexpr std::array modes{"off", "lowpass_impulse", "lowpass_step", "bandpass"};
-  constexpr std::array windows{"rect", "hamming", "hann", "kaiser"};
-  constexpr std::array shapes{"rect", "normal", "wide"};
-  constexpr std::array types{"bandpass", "notch"};
-  if(std::ranges::find(modes, std::string_view{spec.mode}) == modes.end()) {
-    return "time_domain mode is not off, lowpass_impulse, lowpass_step or bandpass";
-  }
-  if(std::ranges::find(windows, std::string_view{spec.window}) == windows.end()) {
-    return "time_domain window is not rect, hamming, hann or kaiser";
-  }
   if(!std::isfinite(spec.kaiser_beta) || spec.kaiser_beta < 0) {
     return "time_domain kaiser_beta is not a number of at least 0";
   }
@@ -93,12 +83,6 @@ std::optional<std::string> check_time_domain(TimeDomainSpec const &spec) {
   }
   if(spec.gate.has_value()) {
     TimeGateSpec const &gate = spec.gate.value();
-    if(std::ranges::find(shapes, std::string_view{gate.shape}) == shapes.end()) {
-      return "time_domain gate shape is not rect, normal or wide";
-    }
-    if(std::ranges::find(types, std::string_view{gate.type}) == types.end()) {
-      return "time_domain gate type is not bandpass or notch";
-    }
     if(!std::isfinite(gate.start) || !std::isfinite(gate.stop)) {
       return "time_domain gate start or stop is not a number";
     }
@@ -244,7 +228,7 @@ bool active(Settings const &settings) {
   bool const processing = std::ranges::any_of(settings.traces, [](TraceSpec const &spec) {
     return (spec.mode != TraceMode::clear_write && spec.mode != TraceMode::blank) || !spec.math.empty() || spec.offset != 0 || spec.smoothing > 0;
   });
-  bool const time_domain_on = settings.time_domain.has_value() && settings.time_domain->mode != "off";
+  bool const time_domain_on = settings.time_domain.has_value() && settings.time_domain->mode != TimeMode::off;
   return processing || !settings.markers.empty() || settings.measurement.has_value() || !settings.limits.empty() || !settings.ripple.empty() ||
          settings.delay_aperture != DelayAperture{} || time_domain_on || !settings.transducers.empty() || settings.level_offset != 0 ||
          settings.spectrum.has_value() || settings.iq_view.has_value() || settings.extension.on || !settings.fixtures.empty() ||

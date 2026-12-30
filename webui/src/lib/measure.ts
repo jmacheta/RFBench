@@ -346,7 +346,7 @@ export interface TimeDomainReadout {
   reason: string; // why the transform refused, "" when it computed
   warnings: string[]; // the reasons it carried, e.g. a NaN point treated as 0
   time: (number | string)[]; // the time grid, s, one per output point
-  distance: Record<string, (number | string)[]>; // the distance grid in m, keyed `reflection` and `transmission`
+  distance: { reflection?: (number | string)[]; transmission?: (number | string)[] }; // m, empty when refused
   channels: ChannelArrays; // the response of each channel of the frame, null for a real one
   faults: TimeDomainFault[][]; // the distance-to-fault list of each channel, empty for a transmission
 }

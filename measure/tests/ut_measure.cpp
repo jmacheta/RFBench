@@ -3529,6 +3529,18 @@ std::vector<std::complex<float>> delay_line(double delta_f, double mult, double 
   return values;
 }
 
+// The names of the parameterised cases.
+template <class Value> Value named(std::string_view name, std::initializer_list<std::string_view> names) {
+  return static_cast<Value>(std::ranges::find(names, name) - names.begin());
+}
+rfbench::measure::TimeMode mode_of(std::string_view name) {
+  return named<rfbench::measure::TimeMode>(name, {"off", "lowpass_impulse", "lowpass_step", "bandpass"});
+}
+rfbench::measure::TimeWindow window_of(std::string_view name) {
+  return named<rfbench::measure::TimeWindow>(name, {"rect", "hamming", "hann", "kaiser"});
+}
+rfbench::measure::GateShape shape_of(std::string_view name) { return named<rfbench::measure::GateShape>(name, {"rect", "normal", "wide"}); }
+
 std::optional<rfbench::measure::Result> run_time_domain(rfbench::measure::TimeDomainSpec spec, std::shared_ptr<Frame const> const &input) {
   Settings settings;
   settings.time_domain = std::move(spec);
@@ -3543,7 +3555,7 @@ TEST(Measure, ABandpassTransformOfADelayLinePeaksAtItsDelayWithBothDistances) {
   auto const tau = 25e-9;
   auto const speed_of_light = 299792458.0;
   rfbench::measure::TimeDomainSpec spec;
-  spec.mode = "bandpass";
+  spec.mode = rfbench::measure::TimeMode::bandpass;
   auto result = run_time_domain(spec, harmonic_frame(delay_line(delta_f, 1.0, tau, 1.0, 2000), delta_f, "s21"));
   ASSERT_TRUE(result.has_value());
   ASSERT_TRUE(result->time_domain.has_value());
@@ -3553,8 +3565,8 @@ TEST(Measure, ABandpassTransformOfADelayLinePeaksAtItsDelayWithBothDistances) {
   EXPECT_EQ(argmax, 250U);
   EXPECT_NEAR(time[argmax], tau, 1e-10);
   EXPECT_NEAR(values[argmax], 1.0, 1e-3);
-  EXPECT_NEAR(result->time_domain->distance.at("transmission")[argmax], tau * speed_of_light, 1e-6);
-  EXPECT_NEAR(result->time_domain->distance.at("reflection")[argmax], tau * speed_of_light / 2.0, 1e-6);
+  EXPECT_NEAR(result->time_domain->transmission_distance[argmax], tau * speed_of_light, 1e-6);
+  EXPECT_NEAR(result->time_domain->reflection_distance[argmax], tau * speed_of_light / 2.0, 1e-6);
 }
 
 TEST(Measure, ABandpassPeakOfADelayBetweenTwoBinsReadsItsDelayAndLevel) {
@@ -3563,7 +3575,7 @@ TEST(Measure, ABandpassPeakOfADelayBetweenTwoBinsReadsItsDelayAndLevel) {
   auto const delta_f = 1e7;
   auto const tau = 20.1e-9;
   rfbench::measure::TimeDomainSpec spec;
-  spec.mode = "bandpass";
+  spec.mode = rfbench::measure::TimeMode::bandpass;
   auto result = run_time_domain(spec, harmonic_frame(delay_line(delta_f, 1.0, tau, 1.0, 2000), delta_f, "s21"));
   ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
   auto const &values = result->time_domain->values.at(0);
@@ -3580,14 +3592,14 @@ TEST(Measure, AMismatchOnAMatchedLinePeaksInBandpassAtTheRoundTrip) {
   auto const tau = 1e-9;
   auto const speed_of_light = 299792458.0;
   rfbench::measure::TimeDomainSpec spec;
-  spec.mode = "bandpass";
+  spec.mode = rfbench::measure::TimeMode::bandpass;
   auto result = run_time_domain(spec, harmonic_frame(delay_line(delta_f, 2.0, tau, 0.3, 2000), delta_f, "s11"));
   ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
   auto const &values = result->time_domain->values.at(0);
   auto const argmax = static_cast<std::size_t>(std::ranges::max_element(values) - values.begin());
   EXPECT_EQ(argmax, 20U);
   EXPECT_NEAR(values[argmax], 0.3, 1.5e-3);
-  EXPECT_NEAR(result->time_domain->distance.at("reflection")[argmax], 2.0 * tau * speed_of_light / 2.0, 0.01);
+  EXPECT_NEAR(result->time_domain->reflection_distance[argmax], 2.0 * tau * speed_of_light / 2.0, 0.01);
 }
 
 TEST(Measure, AVelocityFactorScalesTheDistanceGrid) {
@@ -3596,13 +3608,13 @@ TEST(Measure, AVelocityFactorScalesTheDistanceGrid) {
   auto const tau = 25e-9;
   auto const speed_of_light = 299792458.0;
   rfbench::measure::TimeDomainSpec spec;
-  spec.mode = "bandpass";
+  spec.mode = rfbench::measure::TimeMode::bandpass;
   spec.velocity_factor = 0.66;
   auto result = run_time_domain(spec, harmonic_frame(delay_line(delta_f, 1.0, tau, 1.0, 2000), delta_f, "s21"));
   ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
   auto const argmax = 250U;
-  EXPECT_NEAR(result->time_domain->distance.at("transmission")[argmax], tau * 0.66 * speed_of_light, 1e-6);
-  EXPECT_NEAR(result->time_domain->distance.at("reflection")[argmax], tau * 0.66 * speed_of_light / 2.0, 1e-6);
+  EXPECT_NEAR(result->time_domain->transmission_distance[argmax], tau * 0.66 * speed_of_light, 1e-6);
+  EXPECT_NEAR(result->time_domain->reflection_distance[argmax], tau * 0.66 * speed_of_light / 2.0, 1e-6);
 }
 
 TEST(Measure, ALowpassImpulseOfAnOpenLinePeaksAtTheRoundTripDelay) {
@@ -3610,7 +3622,7 @@ TEST(Measure, ALowpassImpulseOfAnOpenLinePeaksAtTheRoundTripDelay) {
   auto const delta_f = 1e7;
   auto const tau = 1e-9;
   rfbench::measure::TimeDomainSpec spec;
-  spec.mode = "lowpass_impulse";
+  spec.mode = rfbench::measure::TimeMode::lowpass_impulse;
   auto result = run_time_domain(spec, harmonic_frame(delay_line(delta_f, 2.0, tau, 1.0, 2000), delta_f, "s11"));
   ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
   auto const &values = result->time_domain->values.at(0);
@@ -3628,7 +3640,7 @@ TEST(Measure, ALowpassStepOfAnOpenShortAndMismatchSettlesAtTheReflection) {
   auto const tau = 1e-9;
   for(auto [rho, expected] : {std::pair{1.0, 1.0}, {-1.0, -1.0}, {0.3, 0.3}}) {
     rfbench::measure::TimeDomainSpec spec;
-    spec.mode = "lowpass_step";
+    spec.mode = rfbench::measure::TimeMode::lowpass_step;
     auto result = run_time_domain(spec, harmonic_frame(delay_line(delta_f, 2.0, tau, rho, 2000), delta_f, "s11"));
     ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
     auto const &values = result->time_domain->values.at(0);
@@ -3642,8 +3654,8 @@ TEST(Measure, ALowpassStepSettlesAtTheReflectionForEveryWindow) {
   auto const tau = 1e-9;
   for(auto const *const window : {"rect", "hamming", "hann", "kaiser"}) {
     rfbench::measure::TimeDomainSpec spec;
-    spec.mode = "lowpass_step";
-    spec.window = window;
+    spec.mode = rfbench::measure::TimeMode::lowpass_step;
+    spec.window = window_of(window);
     auto result = run_time_domain(spec, harmonic_frame(delay_line(delta_f, 2.0, tau, 0.3, 2000), delta_f, "s11"));
     ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
     auto const &values = result->time_domain->values.at(0);
@@ -3656,8 +3668,8 @@ TEST(Measure, AWindowKeepsThePeakAndRectLeaksMoreThanHannOrKaiser) {
   auto const delta_f = 1e7;
   auto sidelobe = [&](std::string window, double tau, std::size_t index, double height_tol) {
     rfbench::measure::TimeDomainSpec spec;
-    spec.mode = "bandpass";
-    spec.window = std::move(window);
+    spec.mode = rfbench::measure::TimeMode::bandpass;
+    spec.window = window_of(window);
     auto result = run_time_domain(spec, harmonic_frame(delay_line(delta_f, 1.0, tau, 1.0, 2000), delta_f, "s21"));
     EXPECT_TRUE(result.has_value() && result->time_domain.has_value());
     auto const &values = result->time_domain->values.at(0);
@@ -3693,13 +3705,13 @@ TEST(Measure, ANonHarmonicGridIsRefusedForLowpassButAcceptedForBandpass) {
     return out;
   };
   rfbench::measure::TimeDomainSpec lowpass;
-  lowpass.mode = "lowpass_impulse";
+  lowpass.mode = rfbench::measure::TimeMode::lowpass_impulse;
   auto refused = run_time_domain(lowpass, non_harmonic("s11"));
   ASSERT_TRUE(refused.has_value() && refused->time_domain.has_value());
   EXPECT_EQ(refused->time_domain->reason, "low-pass needs start equal to the frequency step");
   EXPECT_TRUE(refused->time_domain->values.empty());
   rfbench::measure::TimeDomainSpec bandpass;
-  bandpass.mode = "bandpass";
+  bandpass.mode = rfbench::measure::TimeMode::bandpass;
   auto accepted = run_time_domain(bandpass, non_harmonic("s21"));
   ASSERT_TRUE(accepted.has_value() && accepted->time_domain.has_value());
   EXPECT_EQ(accepted->time_domain->reason, "");
@@ -3710,7 +3722,7 @@ TEST(Measure, ATimeBeyondTheAliasFreeRangeIsRefused) {
   // The alias-free range is 1/Δf = 100 ns.
   auto const delta_f = 1e7;
   rfbench::measure::TimeDomainSpec spec;
-  spec.mode = "bandpass";
+  spec.mode = rfbench::measure::TimeMode::bandpass;
   spec.stop = 2e-7;
   auto result = run_time_domain(spec, harmonic_frame(delay_line(delta_f, 1.0, 25e-9, 1.0, 2000), delta_f, "s21"));
   ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
@@ -3723,13 +3735,13 @@ TEST(Measure, ATimeGridPastTheRangeOrDescendingIsRefused) {
   auto const delta_f = 1e7;
   auto const frame = harmonic_frame(delay_line(delta_f, 1.0, 25e-9, 1.0, 2000), delta_f, "s21");
   rfbench::measure::TimeDomainSpec past;
-  past.mode = "bandpass";
+  past.mode = rfbench::measure::TimeMode::bandpass;
   past.start = 2e-7; // past the 100 ns range, the stop defaults to it
   auto first = run_time_domain(past, frame);
   ASSERT_TRUE(first.has_value() && first->time_domain.has_value());
   EXPECT_EQ(first->time_domain->reason, "time outside the alias-free range");
   rfbench::measure::TimeDomainSpec descending;
-  descending.mode = "bandpass";
+  descending.mode = rfbench::measure::TimeMode::bandpass;
   descending.start = 8e-8;
   descending.stop = 2e-8; // both inside the range, but the start is above the stop
   auto second = run_time_domain(descending, frame);
@@ -3797,24 +3809,20 @@ TEST(Measure, TheTimeDomainFieldsAreChecked) {
     settings.time_domain = time_domain;
     return rfbench::measure::check(settings, {"s11"}).value_or("");
   };
-  EXPECT_EQ(refuse(rfbench::measure::TimeDomainSpec{.mode = "bandpass"}), "");
-  EXPECT_EQ(refuse(rfbench::measure::TimeDomainSpec{.mode = "bogus"}), "time_domain mode is not off, lowpass_impulse, lowpass_step or bandpass");
-  EXPECT_EQ(refuse(rfbench::measure::TimeDomainSpec{.mode = "bandpass", .window = "bogus"}),
-            "time_domain window is not rect, hamming, hann or kaiser");
-  EXPECT_EQ(refuse(rfbench::measure::TimeDomainSpec{.mode = "bandpass", .kaiser_beta = -1}), "time_domain kaiser_beta is not a number of at least 0");
-  EXPECT_EQ(refuse(rfbench::measure::TimeDomainSpec{.mode = "bandpass", .points = 1}), "time_domain points is not within 2-10001");
-  EXPECT_EQ(refuse(rfbench::measure::TimeDomainSpec{.mode = "bandpass", .points = 10002}), "time_domain points is not within 2-10001");
-  EXPECT_EQ(refuse(rfbench::measure::TimeDomainSpec{.mode = "bandpass", .velocity_factor = 0}),
+  EXPECT_EQ(refuse(rfbench::measure::TimeDomainSpec{.mode = rfbench::measure::TimeMode::bandpass}), "");
+  EXPECT_EQ(refuse(rfbench::measure::TimeDomainSpec{.mode = rfbench::measure::TimeMode::bandpass, .kaiser_beta = -1}),
+            "time_domain kaiser_beta is not a number of at least 0");
+  EXPECT_EQ(refuse(rfbench::measure::TimeDomainSpec{.mode = rfbench::measure::TimeMode::bandpass, .points = 1}),
+            "time_domain points is not within 2-10001");
+  EXPECT_EQ(refuse(rfbench::measure::TimeDomainSpec{.mode = rfbench::measure::TimeMode::bandpass, .points = 10002}),
+            "time_domain points is not within 2-10001");
+  EXPECT_EQ(refuse(rfbench::measure::TimeDomainSpec{.mode = rfbench::measure::TimeMode::bandpass, .velocity_factor = 0}),
             "time_domain velocity_factor is not above 0 and at most 1");
-  EXPECT_EQ(refuse(rfbench::measure::TimeDomainSpec{.mode = "bandpass", .velocity_factor = 2}),
+  EXPECT_EQ(refuse(rfbench::measure::TimeDomainSpec{.mode = rfbench::measure::TimeMode::bandpass, .velocity_factor = 2}),
             "time_domain velocity_factor is not above 0 and at most 1");
-  EXPECT_EQ(refuse(rfbench::measure::TimeDomainSpec{.mode = "bandpass", .dtf_threshold = std::numeric_limits<double>::quiet_NaN()}),
+  EXPECT_EQ(refuse(rfbench::measure::TimeDomainSpec{.mode = rfbench::measure::TimeMode::bandpass,
+                                                    .dtf_threshold = std::numeric_limits<double>::quiet_NaN()}),
             "time_domain dtf_threshold is not a number");
-  auto gated = rfbench::measure::TimeDomainSpec{.mode = "bandpass"};
-  gated.gate = rfbench::measure::TimeGateSpec{.shape = "bogus"};
-  EXPECT_EQ(refuse(gated), "time_domain gate shape is not rect, normal or wide");
-  gated.gate = rfbench::measure::TimeGateSpec{.type = "bogus"};
-  EXPECT_EQ(refuse(gated), "time_domain gate type is not bandpass or notch");
 }
 
 TEST(Measure, TwoFaultsAreListedByDistanceAndLevel) {
@@ -3828,7 +3836,7 @@ TEST(Measure, TwoFaultsAreListedByDistanceAndLevel) {
     first[k] += second[k];
   }
   rfbench::measure::TimeDomainSpec spec;
-  spec.mode = "bandpass";
+  spec.mode = rfbench::measure::TimeMode::bandpass;
   spec.dtf_threshold = -13;
   auto result = run_time_domain(spec, harmonic_frame(first, delta_f, "s11"));
   ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
@@ -3847,7 +3855,7 @@ TEST(Measure, ANanPointIsTreatedAsZeroAndWarned) {
   auto values = delay_line(delta_f, 1.0, 25e-9, 1.0, 2000);
   values[1000] = {std::numeric_limits<float>::quiet_NaN(), 0.0F};
   rfbench::measure::TimeDomainSpec spec;
-  spec.mode = "bandpass";
+  spec.mode = rfbench::measure::TimeMode::bandpass;
   auto result = run_time_domain(spec, harmonic_frame(values, delta_f, "s11"));
   ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
   bool warned = false;
@@ -3865,7 +3873,7 @@ TEST(Measure, AnOverOneReflectionIsCarriedAsItIs) {
   // The LibreVNA's noise can put |S11| slightly above 1: the transform does not clamp it.
   auto const delta_f = 1e7;
   rfbench::measure::TimeDomainSpec spec;
-  spec.mode = "bandpass";
+  spec.mode = rfbench::measure::TimeMode::bandpass;
   auto result = run_time_domain(spec, harmonic_frame(delay_line(delta_f, 1.0, 25e-9, 1.2, 2000), delta_f, "s11"));
   ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
   auto const &values = result->time_domain->values.at(0);
@@ -3884,8 +3892,8 @@ TEST(Measure, ABandpassGateKeepsOneReflectionAndANotchRemovesIt) {
   }
   auto const kept = [&input, delta_f](bool notch) {
     rfbench::measure::TimeDomainSpec spec;
-    spec.mode = "bandpass";
-    spec.gate = rfbench::measure::TimeGateSpec{.on = true, .start = 18e-9, .stop = 22e-9, .shape = "wide", .type = notch ? "notch" : "bandpass"};
+    spec.mode = rfbench::measure::TimeMode::bandpass;
+    spec.gate = rfbench::measure::TimeGateSpec{.on = true, .start = 18e-9, .stop = 22e-9, .shape = rfbench::measure::GateShape::wide, .notch = notch};
     Settings settings;
     settings.time_domain = spec;
     Processor processor{std::move(settings)};
@@ -3915,8 +3923,8 @@ TEST(Measure, ALowpassStepOfAnOpenAndAShortHoldsAtTheReflectionForEveryWindow) {
   for(auto const *const window : {"rect", "hamming", "hann", "kaiser"}) {
     for(auto [rho, expected] : {std::pair{1.0, 1.0}, {-1.0, -1.0}}) {
       rfbench::measure::TimeDomainSpec spec;
-      spec.mode = "lowpass_step";
-      spec.window = window;
+      spec.mode = rfbench::measure::TimeMode::lowpass_step;
+      spec.window = window_of(window);
       auto result = run_time_domain(spec, harmonic_frame(delay_line(delta_f, 2.0, 10.15e-9, rho, 2000), delta_f, "s11"));
       ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
       auto const &values = result->time_domain->values.at(0);
@@ -3937,8 +3945,8 @@ TEST(Measure, ALowpassImpulseBetweenTwoBinsReadsItsLevel) {
   auto const delta_f = 1e7;
   for(auto const *const window : {"rect", "hamming", "hann", "kaiser"}) {
     rfbench::measure::TimeDomainSpec spec;
-    spec.mode = "lowpass_impulse";
-    spec.window = window;
+    spec.mode = rfbench::measure::TimeMode::lowpass_impulse;
+    spec.window = window_of(window);
     spec.points = 10001;
     auto result = run_time_domain(spec, harmonic_frame(delay_line(delta_f, 2.0, 1.00625e-9, 1.0, 2000), delta_f, "s11"));
     ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
@@ -3961,9 +3969,9 @@ TEST(Measure, ABandpassGateKeepsOneReflectionForEveryWindowAndShape) {
   for(auto const *const window : {"rect", "hamming", "hann", "kaiser"}) {
     for(auto const *const shape : {"rect", "normal", "wide"}) {
       rfbench::measure::TimeDomainSpec spec;
-      spec.mode = "bandpass";
-      spec.window = window;
-      spec.gate = rfbench::measure::TimeGateSpec{.on = true, .start = 18e-9, .stop = 22e-9, .shape = shape, .type = "bandpass"};
+      spec.mode = rfbench::measure::TimeMode::bandpass;
+      spec.window = window_of(window);
+      spec.gate = rfbench::measure::TimeGateSpec{.on = true, .start = 18e-9, .stop = 22e-9, .shape = shape_of(shape), .notch = false};
       auto result = run_time_domain(spec, harmonic_frame(input, delta_f, "s11"));
       ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
       ASSERT_TRUE(result->time_domain->gate.has_value()) << window << " " << shape;
@@ -3982,8 +3990,8 @@ TEST(Measure, ANormalGateKeepsAReflectionOneNsOffCentre) {
   // 0.1 dB; a full Kaiser bell took 6.3 dB.
   auto const delta_f = 1e7;
   rfbench::measure::TimeDomainSpec spec;
-  spec.mode = "bandpass";
-  spec.gate = rfbench::measure::TimeGateSpec{.on = true, .start = 18e-9, .stop = 22e-9, .shape = "normal", .type = "bandpass"};
+  spec.mode = rfbench::measure::TimeMode::bandpass;
+  spec.gate = rfbench::measure::TimeGateSpec{.on = true, .start = 18e-9, .stop = 22e-9, .shape = rfbench::measure::GateShape::normal, .notch = false};
   auto result = run_time_domain(spec, harmonic_frame(delay_line(delta_f, 2.0, 9.5e-9, 1.0, 2000), delta_f, "s11"));
   ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
   auto const &gated_s = std::get<std::vector<std::complex<float>>>(result->frame->channels.front().data);
@@ -3998,8 +4006,8 @@ TEST(Measure, ATimeDomainListsOneFaultPerReflectionForEveryWindow) {
   auto const speed_of_light = 299792458.0;
   for(auto const *const window : {"rect", "hamming", "hann", "kaiser"}) {
     rfbench::measure::TimeDomainSpec spec;
-    spec.mode = "bandpass";
-    spec.window = window;
+    spec.mode = rfbench::measure::TimeMode::bandpass;
+    spec.window = window_of(window);
     auto result = run_time_domain(spec, harmonic_frame(delay_line(delta_f, 2.0, 10.15e-9, 0.5, 2000), delta_f, "s11"));
     ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
     auto const &found = result->time_domain->faults.at(0);
@@ -4011,8 +4019,9 @@ TEST(Measure, ATimeDomainListsOneFaultPerReflectionForEveryWindow) {
 
 TEST(Measure, AKaiserWindowListsOneFaultPerReflectionForEveryBeta) {
   for(double const beta : {1.0, 2.0, 3.0, 4.0, 5.0, 7.0, 9.0, 10.0, 12.0}) {
-    auto const result = run_time_domain({.mode = "bandpass", .window = "kaiser", .kaiser_beta = beta, .dtf_threshold = -30},
-                                        harmonic_frame(delay_line(1e7, 2.0, 10.15e-9, 0.5, 2000), 1e7, "s11"));
+    auto const result = run_time_domain(
+        {.mode = rfbench::measure::TimeMode::bandpass, .window = rfbench::measure::TimeWindow::kaiser, .kaiser_beta = beta, .dtf_threshold = -30},
+        harmonic_frame(delay_line(1e7, 2.0, 10.15e-9, 0.5, 2000), 1e7, "s11"));
     EXPECT_EQ(result.value().time_domain.value().faults.at(0).size(), 1U) << beta;
   }
 }
@@ -4020,8 +4029,8 @@ TEST(Measure, AKaiserWindowListsOneFaultPerReflectionForEveryBeta) {
 TEST(Measure, ALowpassStepReadsAReflectionAtThePortWhole) {
   for(auto const *const window : {"rect", "hamming", "hann", "kaiser"}) {
     for(double const delay : {0.0, 25e-12, 1e-9}) {
-      auto const result =
-          run_time_domain({.mode = "lowpass_step", .window = window}, harmonic_frame(delay_line(3e7, 2.0, delay, 0.5, 200), 3e7, "s11"));
+      auto const result = run_time_domain({.mode = rfbench::measure::TimeMode::lowpass_step, .window = window_of(window)},
+                                          harmonic_frame(delay_line(3e7, 2.0, delay, 0.5, 200), 3e7, "s11"));
       auto const &values = result.value().time_domain.value().values.at(0);
       EXPECT_NEAR(values.at(values.size() / 2), 0.5, 0.01) << window << " " << delay;
       EXPECT_NEAR(values.back(), 0.5, 0.02) << window << " " << delay;
@@ -4030,8 +4039,9 @@ TEST(Measure, ALowpassStepReadsAReflectionAtThePortWhole) {
 }
 
 TEST(Measure, AGateFromZeroKeepsAReflectionAtThePort) {
-  rfbench::measure::TimeDomainSpec const spec{.mode = "bandpass",
-                                              .gate = rfbench::measure::TimeGateSpec{.on = true, .start = 0, .stop = 5e-9, .shape = "normal"}};
+  rfbench::measure::TimeDomainSpec const spec{
+      .mode = rfbench::measure::TimeMode::bandpass,
+      .gate = rfbench::measure::TimeGateSpec{.on = true, .start = 0, .stop = 5e-9, .shape = rfbench::measure::GateShape::normal}};
   auto const result = run_time_domain(spec, harmonic_frame(delay_line(3e7, 2.0, 0, 0.5, 200), 3e7, "s11"));
   auto const &gated = std::get<std::vector<std::complex<float>>>(result.value().frame->channels.front().data);
   EXPECT_NEAR(std::abs(gated.at(100)), 0.5, 0.01);
@@ -4041,7 +4051,7 @@ TEST(Measure, ATimeDomainNeedsAnEvenFrequencySweep) {
   auto const reason = [](device::Axis const &axis) {
     auto changed = std::make_shared<Frame>(*harmonic_frame(delay_line(1e7, 2.0, 1e-9, 0.5, 4), 1e7, "s11"));
     changed->x = axis;
-    return run_time_domain({.mode = "bandpass"}, changed).value().time_domain.value().reason;
+    return run_time_domain({.mode = rfbench::measure::TimeMode::bandpass}, changed).value().time_domain.value().reason;
   };
   EXPECT_EQ(reason({.points = std::vector<double>{1e7, 2e7, 3.005e7, 4e7}, .unit = "Hz"}), "");
   EXPECT_EQ(reason({.points = std::vector<double>{1e7, 2e7, 8e7, 9e7}, .unit = "Hz"}), "needs evenly spaced points");
@@ -4059,7 +4069,7 @@ TEST(Measure, ATimeDomainListsBothFaultsTwentyDbApart) {
     first[k] += second[k];
   }
   rfbench::measure::TimeDomainSpec spec;
-  spec.mode = "bandpass";
+  spec.mode = rfbench::measure::TimeMode::bandpass;
   auto result = run_time_domain(spec, harmonic_frame(first, delta_f, "s11"));
   ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
   auto const &found = result->time_domain->faults.at(0);
@@ -4077,7 +4087,7 @@ TEST(Measure, ATimeDomainMasksTheWrappedSideOfTheTZeroResponse) {
   auto const delta_f = 1e7;
   auto const speed_of_light = 299792458.0;
   rfbench::measure::TimeDomainSpec spec;
-  spec.mode = "bandpass";
+  spec.mode = rfbench::measure::TimeMode::bandpass;
   auto result = run_time_domain(spec, harmonic_frame(delay_line(delta_f, 2.0, 0.025e-9, 1.0, 2000), delta_f, "s11"));
   ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
   auto const &found = result->time_domain->faults.at(0);
@@ -4091,8 +4101,8 @@ TEST(Measure, ATimeDomainListsTheTZeroReflectionItselfAndNoneOfItsWrap) {
   auto const delta_f = 1e7;
   for(auto const *const window : {"rect", "hamming", "hann", "kaiser"}) {
     rfbench::measure::TimeDomainSpec spec;
-    spec.mode = "bandpass";
-    spec.window = window;
+    spec.mode = rfbench::measure::TimeMode::bandpass;
+    spec.window = window_of(window);
     auto result = run_time_domain(spec, harmonic_frame(delay_line(delta_f, 1.0, 0.0, 1.0, 2000), delta_f, "s11"));
     ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
     auto const &found = result->time_domain->faults.at(0);
@@ -4106,8 +4116,8 @@ TEST(Measure, AGateAcrossZeroKeepsAReflectionAtZeroWhole) {
   // The gate may start down to -1/(2 Δf): the bins past the middle of the transform map to negative time.
   auto const delta_f = 1e7;
   rfbench::measure::TimeDomainSpec spec;
-  spec.mode = "bandpass";
-  spec.gate = rfbench::measure::TimeGateSpec{.on = true, .start = -1e-9, .stop = 1e-9, .shape = "rect", .type = "bandpass"};
+  spec.mode = rfbench::measure::TimeMode::bandpass;
+  spec.gate = rfbench::measure::TimeGateSpec{.on = true, .start = -1e-9, .stop = 1e-9, .shape = rfbench::measure::GateShape::rect, .notch = false};
   auto result = run_time_domain(spec, harmonic_frame(delay_line(delta_f, 2.0, 0.0, 1.0, 2000), delta_f, "s11"));
   ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
   EXPECT_EQ(result->time_domain->reason, "");
@@ -4128,7 +4138,7 @@ TEST(Measure, ATimeDomainMasksTheWrappedSkirtWhenTheSearchStartsPastTheTZeroLobe
     values[k] += fault[k];
   }
   rfbench::measure::TimeDomainSpec spec;
-  spec.mode = "bandpass";
+  spec.mode = rfbench::measure::TimeMode::bandpass;
   spec.start = 1e-9;
   auto result = run_time_domain(spec, harmonic_frame(values, delta_f, "s11"));
   ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
@@ -4144,8 +4154,8 @@ TEST(Measure, ATaperedGateWithANegativeStartKeepsTheNegativeTimeRepresentative) 
   // taper alone gives it a small positive-time weight.
   auto const delta_f = 1e7;
   rfbench::measure::TimeDomainSpec spec;
-  spec.mode = "bandpass";
-  spec.gate = rfbench::measure::TimeGateSpec{.on = true, .start = -49e-9, .stop = 2e-9, .shape = "wide", .type = "bandpass"};
+  spec.mode = rfbench::measure::TimeMode::bandpass;
+  spec.gate = rfbench::measure::TimeGateSpec{.on = true, .start = -49e-9, .stop = 2e-9, .shape = rfbench::measure::GateShape::wide, .notch = false};
   auto result = run_time_domain(spec, harmonic_frame(delay_line(delta_f, 2.0, 26e-9, 1.0, 2000), delta_f, "s11"));
   ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
   EXPECT_EQ(result->time_domain->reason, "");
@@ -4957,7 +4967,8 @@ TEST(Measure, SettingsAtTheDocumentedLimitsAreAccepted) {
   settings.transducers[1].kind = TransducerKind::antenna;
   settings.transducers[1].enabled = false;
   for(std::uint32_t const points : {2U, 10001U}) {
-    settings.time_domain = rfbench::measure::TimeDomainSpec{.mode = "bandpass", .kaiser_beta = 0, .points = points, .velocity_factor = 1};
+    settings.time_domain =
+        rfbench::measure::TimeDomainSpec{.mode = rfbench::measure::TimeMode::bandpass, .kaiser_beta = 0, .points = points, .velocity_factor = 1};
     EXPECT_EQ(refusal(settings), "") << points;
   }
 }
@@ -5113,8 +5124,8 @@ class TimeGate : public ::testing::TestWithParam<std::tuple<std::string, std::st
 TEST_P(TimeWindow, TheImpulseResponseIsTheWindowedSpectrumsSumOverTheWindowsSum) {
   auto const &[mode, window] = GetParam();
   bool const lowpass = mode == "lowpass_impulse";
-  auto const result =
-      run_time_domain({.mode = mode, .window = window, .start = seconds_of(-8), .stop = seconds_of(55), .points = bins}, sweep_frame());
+  auto const result = run_time_domain(
+      {.mode = mode_of(mode), .window = window_of(window), .start = seconds_of(-8), .stop = seconds_of(55), .points = bins}, sweep_frame());
   auto const &out = result.value().time_domain.value();
   auto const spectrum = spectrum_of(lowpass);
   std::array<double, bins> weights{};
@@ -5150,11 +5161,13 @@ INSTANTIATE_TEST_SUITE_P(Transforms, TimeWindow,
 TEST_P(TimeGate, TheGatedSweepIsTheGatedImpulseResponseTransformedBack) {
   auto const &[mode, shape, type, first, last] = GetParam();
   bool const lowpass = mode == "lowpass_impulse";
-  auto const result = run_time_domain(
-      {.mode = mode,
-       .points = bins,
-       .gate = rfbench::measure::TimeGateSpec{.on = true, .start = seconds_of(first), .stop = seconds_of(last), .shape = shape, .type = type}},
-      sweep_frame());
+  auto const result =
+      run_time_domain({.mode = mode_of(mode),
+                       .points = bins,
+                       .gate =
+                           rfbench::measure::TimeGateSpec{
+                               .on = true, .start = seconds_of(first), .stop = seconds_of(last), .shape = shape_of(shape), .notch = type == "notch"}},
+                      sweep_frame());
   ASSERT_EQ(result.value().time_domain.value().reason, "");
   auto const &gated = std::get<std::vector<std::complex<float>>>(result.value().frame->channels.front().data);
   // 1 inside the gate; `normal` and `wide` taper beyond each edge over half and the whole of its width.
@@ -5195,7 +5208,7 @@ INSTANTIATE_TEST_SUITE_P(
                       std::tuple{"lowpass_impulse", "rect", "notch", -6.5, 5.5}));
 
 TEST(Measure, ALowpassStepOfTwoPointsSettlesAtTheExtrapolatedDcPoint) {
-  auto const result = run_time_domain({.mode = "lowpass_step"}, harmonic_frame({{0.5F, 0.0F}, {0.3F, 0.0F}}, bin_step));
+  auto const result = run_time_domain({.mode = rfbench::measure::TimeMode::lowpass_step}, harmonic_frame({{0.5F, 0.0F}, {0.3F, 0.0F}}, bin_step));
   EXPECT_NEAR(result.value().time_domain.value().values.at(0).back(), 0.7, 1e-3);
 }
 
@@ -5206,16 +5219,17 @@ TEST(Measure, TheTimeGridAndTheGateReachBothEndsOfTheAliasFreeRange) {
     return run_time_domain(std::move(spec), frame).value().time_domain.value().reason;
   };
   auto const gate = [](double start, double stop) {
-    return rfbench::measure::TimeDomainSpec{.mode = "bandpass", .gate = rfbench::measure::TimeGateSpec{.on = true, .start = start, .stop = stop}};
+    return rfbench::measure::TimeDomainSpec{.mode = rfbench::measure::TimeMode::bandpass,
+                                            .gate = rfbench::measure::TimeGateSpec{.on = true, .start = start, .stop = stop}};
   };
   auto const frame = sweep_frame();
-  EXPECT_EQ(reason({.mode = "bandpass", .start = -0.5 * range, .stop = range}, frame), "");
+  EXPECT_EQ(reason({.mode = rfbench::measure::TimeMode::bandpass, .start = -0.5 * range, .stop = range}, frame), "");
   EXPECT_EQ(reason(gate(-0.5 * range, range), frame), "");
-  EXPECT_EQ(reason({.mode = "bandpass", .start = -0.5 * range, .stop = -0.5 * range}, frame), "");
-  EXPECT_EQ(reason({.mode = "bandpass", .start = range, .stop = range}, frame), "");
-  EXPECT_EQ(reason({.mode = "bandpass", .start = -0.6 * range}, frame), "time outside the alias-free range");
-  EXPECT_EQ(reason({.mode = "bandpass", .stop = -0.6 * range}, frame), "time outside the alias-free range");
-  EXPECT_EQ(reason({.mode = "bandpass", .stop = 1.1 * range}, frame), "time outside the alias-free range");
+  EXPECT_EQ(reason({.mode = rfbench::measure::TimeMode::bandpass, .start = -0.5 * range, .stop = -0.5 * range}, frame), "");
+  EXPECT_EQ(reason({.mode = rfbench::measure::TimeMode::bandpass, .start = range, .stop = range}, frame), "");
+  EXPECT_EQ(reason({.mode = rfbench::measure::TimeMode::bandpass, .start = -0.6 * range}, frame), "time outside the alias-free range");
+  EXPECT_EQ(reason({.mode = rfbench::measure::TimeMode::bandpass, .stop = -0.6 * range}, frame), "time outside the alias-free range");
+  EXPECT_EQ(reason({.mode = rfbench::measure::TimeMode::bandpass, .stop = 1.1 * range}, frame), "time outside the alias-free range");
   EXPECT_EQ(reason(gate(1e-9, 1e-9), frame), "the gate's stop is not above its start");
   EXPECT_EQ(reason(gate(-0.6 * range, 0), frame), "the gate is outside the time range");
   EXPECT_EQ(reason(gate(0, 1.1 * range), frame), "the gate is outside the time range");
@@ -5224,7 +5238,7 @@ TEST(Measure, TheTimeGridAndTheGateReachBothEndsOfTheAliasFreeRange) {
   auto const off_by = [&reason](double share) {
     auto frame_off = std::make_shared<Frame>(*sweep_frame());
     frame_off->x.points = device::Grid{.start = bin_step * (1 + share), .stop = bin_step * (8 + share), .count = 8};
-    return reason({.mode = "lowpass_impulse"}, frame_off);
+    return reason({.mode = rfbench::measure::TimeMode::lowpass_impulse}, frame_off);
   };
   EXPECT_EQ(off_by(0.005), "");
   EXPECT_EQ(off_by(-0.005), "");
@@ -5234,7 +5248,7 @@ TEST(Measure, TheTimeGridAndTheGateReachBothEndsOfTheAliasFreeRange) {
 TEST(Measure, AFaultAtTheSearchsEdgeIsListedWithItsDistanceInTheCable) {
   // On bin 256 of the transform's 8192, searched from and to that very time, on a cable of 0.66.
   double const echo = 256.0 / (8192.0 * bin_step);
-  auto const result = run_time_domain({.mode = "bandpass", .start = echo, .stop = echo, .velocity_factor = 0.66},
+  auto const result = run_time_domain({.mode = rfbench::measure::TimeMode::bandpass, .start = echo, .stop = echo, .velocity_factor = 0.66},
                                       harmonic_frame(delay_line(bin_step, 2.0, echo / 2, 0.5, 2000), bin_step, "s11"));
   auto const &faults = result.value().time_domain.value().faults.at(0);
   ASSERT_EQ(faults.size(), 1U);
@@ -5245,7 +5259,7 @@ TEST(Measure, ASweepFarFromZeroListsOneFaultForOneReflection) {
   // 1 GHz to 1.2 GHz: the resolution is that of the 200 MHz span, not of the highest frequency.
   auto frame = std::make_shared<Frame>(*harmonic_frame(delay_line(1e6, 2.0, 100e-9, 0.5, 201), 1e6, "s11"));
   frame->x.points = device::Grid{.start = 1e9, .stop = 1.2e9, .count = 201};
-  auto const result = run_time_domain({.mode = "bandpass"}, frame);
+  auto const result = run_time_domain({.mode = rfbench::measure::TimeMode::bandpass}, frame);
   EXPECT_EQ(result.value().time_domain.value().faults.at(0).size(), 1U);
 }
 

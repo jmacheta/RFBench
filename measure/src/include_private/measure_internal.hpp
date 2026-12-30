@@ -329,12 +329,16 @@ inline std::optional<double> noise_correction(Provenance const &prov, TraceMode 
 /** Returns why they are refused. */
 [[nodiscard]] std::optional<std::string> check_deembed(ExtensionSpec const &extension, std::vector<FixtureSpec> const &fixtures);
 
+struct TimeDomainOfFrame {
+  TimeDomainResult result;
+  std::vector<std::optional<std::vector<std::complex<float>>>> gated; // per channel of the frame, set with the gate on
+};
+
 /**
  * The transform for the header's `time_domain`; with the gate on, also the gated S of each complex channel, which replaces its data
  * for every later step.
  */
-[[nodiscard]] TimeDomainResult time_domain_of(device::Frame const &frame, TimeDomainSpec const &spec,
-                                              std::vector<std::optional<std::vector<std::complex<float>>>> &gated);
+[[nodiscard]] TimeDomainOfFrame time_domain_of(device::Frame const &frame, TimeDomainSpec const &spec);
 
 // A point without a value has level -inf, which wins no search, and power NaN.
 struct Prepared {

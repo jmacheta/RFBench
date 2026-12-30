@@ -2,7 +2,6 @@
 #define RFBENCH_MEASURE_TIME_DOMAIN_HPP
 
 #include <cstdint>
-#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -13,14 +12,18 @@
 
 namespace rfbench::measure {
 
-// The time gate of a stream's time domain: a window in the time domain on the transformed response; `type` `bandpass`
-// keeps the interval, `notch` removes it.
+enum class GateShape : std::uint8_t { rect, normal, wide }; // `normal`: Kaiser edges, β = 6
+enum class TimeMode : std::uint8_t { off, lowpass_impulse, lowpass_step, bandpass };
+enum class TimeWindow : std::uint8_t { rect, hamming, hann, kaiser };
+
+// The time gate of a stream's time domain: a window in the time domain on the transformed response, keeping the
+// interval or with `notch` removing it.
 struct TimeGateSpec {
-  bool on = false;               // false: the gate does not apply
-  double start = 0;              // the gate's low edge, s
-  double stop = 0;               // the gate's high edge, s
-  std::string shape = "rect";    // `rect`, `normal` (a Kaiser-edged window, β = 6) or `wide`
-  std::string type = "bandpass"; // `bandpass` (keeps the interval) or `notch` (removes it)
+  bool on = false;  // false: the gate does not apply
+  double start = 0; // the gate's low edge, s
+  double stop = 0;  // the gate's high edge, s
+  GateShape shape = GateShape::rect;
+  bool notch = false;
 
   /**
    * Whether two gates are the same rule.
@@ -38,8 +41,8 @@ constexpr std::uint32_t max_time_domain_points = 10001;
 // The time domain of a stream: the low-pass or band-pass transform of the S-parameter channels, with its window, time
 // grid, velocity factor, distance-to-fault threshold and gate.
 struct TimeDomainSpec {
-  std::string mode = "off";                        // `off`, `lowpass_impulse`, `lowpass_step` or `bandpass`
-  std::string window = "rect";                     // `rect`, `hamming`, `hann` or `kaiser`
+  TimeMode mode = TimeMode::off;
+  TimeWindow window = TimeWindow::rect;
   double kaiser_beta = 6;                          // the Kaiser window's β, used by `kaiser`
   std::optional<double> start = std::nullopt;      // the time grid's low edge, s; nullopt: 0
   std::optional<double> stop = std::nullopt;       // the time grid's high edge, s; nullopt: the alias-free range's edge
@@ -76,14 +79,15 @@ struct TimeDomainFault {
 // The time domain's result of one frame: the time grid, the distance grid per channel kind, one response and
 // one distance-to-fault list per channel.
 struct TimeDomainResult {
-  std::string mode;                                         // the mode that produced it
-  std::string reason = {};                                  // why the transform refused, "" when it computed
-  std::vector<std::string> warnings = {};                   // the reasons it carried, e.g. a NaN point treated as 0
-  std::vector<double> time = {};                            // the time grid, s, one per output point
-  std::map<std::string, std::vector<double>> distance = {}; // the distance grid in m, keyed `reflection` and `transmission`
-  std::vector<std::vector<double>> values = {};             // one response per channel of the frame, empty for a real one
-  std::vector<std::vector<TimeDomainFault>> faults = {};    // the distance-to-fault list of each channel
-  std::optional<TimeGateSpec> gate = std::nullopt;          // the gate when it is on
+  TimeMode mode = TimeMode::off;                         // the mode that produced it
+  std::string reason = {};                               // why the transform refused, "" when it computed
+  std::vector<std::string> warnings = {};                // the reasons it carried, e.g. a NaN point treated as 0
+  std::vector<double> time = {};                         // the time grid, s, one per output point
+  std::vector<double> reflection_distance = {};          // m, the grid's way there and back halved
+  std::vector<double> transmission_distance = {};        // m
+  std::vector<std::vector<double>> values = {};          // one response per channel of the frame, empty for a real one
+  std::vector<std::vector<TimeDomainFault>> faults = {}; // the distance-to-fault list of each channel
+  std::optional<TimeGateSpec> gate = std::nullopt;       // the gate when it is on
 
   /**
    * Whether two results are the same.
