@@ -167,6 +167,7 @@ Result<bool> LibreVnaDevice::begin_cycle(device::Sink &sink) {
 }
 
 Result<void> LibreVnaDevice::start_cycle(device::Sink &sink) {
+  RFBENCH_ASSERT(mode != Mode::gen && (!active().sweeps(SweepType::segments) || !active().segments.empty()));
   if(pending.has_value() || flags.sweeping) {
     // A sweep a session left running is dropped, the stale datapoints are discarded.
     link->discard_input();

@@ -443,6 +443,7 @@ std::uint16_t LibreVnaDevice::stages_word() const {
 }
 
 Packet LibreVnaDevice::sweep_packet(std::size_t segment) const {
+  RFBENCH_ASSERT(mode != Mode::gen && (segment == 0 || segment < active().segments.size()));
   ModeSettings const &held = active();
   if(mode == Mode::vna) {
     // The stimulus frequency of a power sweep is both edges, the power endpoints the excitation (GUI vna.cpp:2037).
