@@ -17,9 +17,7 @@ namespace rfbench::conformance {
 
 namespace {
 
-using device::Axis;
 using device::Frame;
-using device::Grid;
 using device::Schema;
 using device::StopReason;
 

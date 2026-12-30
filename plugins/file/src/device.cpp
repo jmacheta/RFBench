@@ -310,7 +310,6 @@ StopReason FileDevice::wait_until_due(Sink &sink) const {
 }
 
 Result<void> FileDevice::acquire(Sink &sink) {
-  auto const cancelled = [] { return std::unexpected(Error{.code = Code::cancelled, .message = "file: acquire was ended by close", .id = ""}); };
   for(;;) {
     if(StopReason const stop = wait_until_due(sink); stop != StopReason::none) {
       if(position != reported_position) {

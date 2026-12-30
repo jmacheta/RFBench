@@ -140,8 +140,9 @@ std::string argument_of(Setting const &setting, Value const &value) {
   if(auto const *const text = std::get_if<std::string>(&value); text != nullptr) {
     return scpi_of(setting.tokens, *text);
   }
-  RFBENCH_ASSERT(as_number(value).has_value());
-  double number = *as_number(value);
+  auto const held = as_number(value);
+  RFBENCH_ASSERT(held.has_value());
+  double number = held.value_or(0);
   if(setting.range.has_value()) {
     number = std::clamp(number, setting.range->min, setting.range->max);
   }

@@ -119,6 +119,7 @@ bool same_value(Value const &left, Value const &right) {
       left);
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): before and now, in the order of the name
 Values changed_since(Values const &before, Values now) {
   std::erase_if(now, [&](auto const &entry) {
     Value const *const old = find_value(before, entry.first);

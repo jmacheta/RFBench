@@ -24,6 +24,7 @@
 #endif
 
 #include "messages.hpp"
+#include "rfbench/device/helpers.hpp"
 #include "rfbench/device/json.hpp"
 #include "rfbench/host/hosted.hpp"
 #include "rfbench/server/device_manager.hpp"
@@ -335,7 +336,7 @@ TEST(HostMessages, EveryPairReadsWhatItWrote) {
   report.changed = {{"level", 2.0}};
   report.settings_sequence = 7;
   report.schema_changed = true;
-  std::vector<device::Parameter> const types{{.id = "level", .label = "Level", .type = device::Type::real}};
+  std::vector<device::Parameter> const types{device::param("level", "Level", device::Type::real)};
   bool asked_after_a_change = false;
   auto const read = host::report_from_json(host::report_to_json(report), [&](bool schema_changed) {
     asked_after_a_change = schema_changed;
