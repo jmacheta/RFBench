@@ -53,11 +53,11 @@ TEST(SendQueue, QueuedValuesAreMergedPerId) {
   ASSERT_TRUE(second.has_value());
   EXPECT_EQ(std::get<nlohmann::json>(*second)["params"]["device"], "d2");
 
-  queue.set_streams("d1", {{"spectrum", "latest"}, {"rx", "none"}});
+  queue.set_streams("d1", {{"spectrum", Delivery::latest}, {"rx", Delivery::none}});
   auto const bytes = [](std::string const &what) { return std::make_shared<std::string const>(what); };
-  queue.push_frame("d1", "rx", bytes("dropped"));
-  queue.push_frame("d1", "spectrum", bytes("older"));
-  queue.push_frame("d1", "spectrum", bytes("newer"));
+  queue.push_frame("d1", "rx", bytes("dropped"), false);
+  queue.push_frame("d1", "spectrum", bytes("older"), false);
+  queue.push_frame("d1", "spectrum", bytes("newer"), false);
   auto const frame = queue.pop(std::chrono::milliseconds(100));
   ASSERT_TRUE(frame.has_value());
   EXPECT_EQ(*std::get<rfbench::server::EncodedFrame>(*frame), "newer");
@@ -66,9 +66,9 @@ TEST(SendQueue, QueuedValuesAreMergedPerId) {
 
 TEST(SendQueue, ANoneStreamDropsTheFrameItAlreadyHolds) {
   SendQueue queue;
-  queue.set_streams("d1", {{"spectrum", "latest"}});
-  queue.push_frame("d1", "spectrum", std::make_shared<std::string const>("held"));
-  queue.set_streams("d1", {{"spectrum", "none"}});
+  queue.set_streams("d1", {{"spectrum", Delivery::latest}});
+  queue.push_frame("d1", "spectrum", std::make_shared<std::string const>("held"), false);
+  queue.set_streams("d1", {{"spectrum", Delivery::none}});
   EXPECT_FALSE(queue.pop(std::chrono::milliseconds(10)).has_value());
 }
 
@@ -83,14 +83,14 @@ void push_numbered(SendQueue &queue, std::string const &stream, std::size_t coun
   for(std::size_t i = 0; i < count; ++i) {
     std::string bytes = std::to_string(i);
     bytes.resize(std::max(size, bytes.size()), ' ');
-    queue.push_frame("d1", stream, std::make_shared<std::string const>(std::move(bytes)));
+    queue.push_frame("d1", stream, std::make_shared<std::string const>(std::move(bytes)), false);
   }
 }
 
 TEST(SendQueue, AnAllStreamKeepsItsFramesInOrderAndDropsTheOldestPast1024) {
   // The client never pops while the frames come in.
   SendQueue queue;
-  queue.set_streams("d1", {{"rx", "all"}});
+  queue.set_streams("d1", {{"rx", Delivery::all}});
   push_numbered(queue, "rx", SendQueue::all_max_frames + 3);
   for(std::size_t i = 3; i < SendQueue::all_max_frames + 3; ++i) {
     ASSERT_EQ(pop_frame(queue), std::to_string(i));
@@ -100,7 +100,7 @@ TEST(SendQueue, AnAllStreamKeepsItsFramesInOrderAndDropsTheOldestPast1024) {
 
 TEST(SendQueue, AnAllStreamHoldsNoMoreThanItsByteBound) {
   SendQueue queue;
-  queue.set_streams("d1", {{"rx", "all"}});
+  queue.set_streams("d1", {{"rx", Delivery::all}});
   constexpr std::size_t size = std::size_t{1} << 20U;
   constexpr std::size_t kept = SendQueue::all_max_bytes / size;
   push_numbered(queue, "rx", kept + 5, size);
@@ -114,15 +114,15 @@ TEST(SendQueue, AnAllStreamHoldsNoMoreThanItsByteBound) {
   EXPECT_EQ(first, 5U);
 
   // A single frame over the bound is still delivered.
-  queue.push_frame("d1", "rx", std::make_shared<std::string const>(SendQueue::all_max_bytes + 1, 'x'));
+  queue.push_frame("d1", "rx", std::make_shared<std::string const>(SendQueue::all_max_bytes + 1, 'x'), false);
   EXPECT_EQ(pop_frame(queue).size(), SendQueue::all_max_bytes + 1);
 }
 
 TEST(SendQueue, TheStreamsTakeTurns) {
   SendQueue queue;
-  queue.set_streams("d1", {{"1", "all"}, {"2", "all"}, {"3", "all"}});
+  queue.set_streams("d1", {{"1", Delivery::all}, {"2", Delivery::all}, {"3", Delivery::all}});
   for(std::string const stream : {"1", "1", "2", "2", "3", "3"}) {
-    queue.push_frame("d1", stream, std::make_shared<std::string const>(stream));
+    queue.push_frame("d1", stream, std::make_shared<std::string const>(stream), false);
   }
   std::string order;
   for(std::string frame = pop_frame(queue); !frame.empty(); frame = pop_frame(queue)) {
@@ -133,7 +133,7 @@ TEST(SendQueue, TheStreamsTakeTurns) {
 
 TEST(SendQueue, ARunningSweepReplacesAnUnsentRunningOneButNoWholeOne) {
   SendQueue queue;
-  queue.set_streams("d1", {{"spectrum", "latest"}});
+  queue.set_streams("d1", {{"spectrum", Delivery::latest}});
   auto const push = [&](char const *what, bool running) { queue.push_frame("d1", "spectrum", std::make_shared<std::string const>(what), running); };
   push("10 %", true);
   push("90 %", true);
@@ -149,10 +149,10 @@ TEST(SendQueue, ARunningSweepReplacesAnUnsentRunningOneButNoWholeOne) {
 
 TEST(SendQueue, AForgottenDeviceHasNoFrameLeftAndGetsNoMore) {
   SendQueue queue;
-  queue.set_streams("d1", {{"rx", "all"}});
-  queue.set_streams("d2", {{"rx", "all"}});
+  queue.set_streams("d1", {{"rx", Delivery::all}});
+  queue.set_streams("d2", {{"rx", Delivery::all}});
   push_numbered(queue, "rx", 3);
-  queue.push_frame("d2", "rx", std::make_shared<std::string const>("other"));
+  queue.push_frame("d2", "rx", std::make_shared<std::string const>("other"), false);
   queue.forget("d1");
   push_numbered(queue, "rx", 1);
   EXPECT_EQ(pop_frame(queue), "other");
@@ -161,9 +161,9 @@ TEST(SendQueue, AForgottenDeviceHasNoFrameLeftAndGetsNoMore) {
 
 TEST(SendQueue, TextGoesBeforeQueuedFramesAndAFullStreamStarvesNoOther) {
   SendQueue queue;
-  queue.set_streams("d1", {{"rx", "all"}, {"spectrum", "latest"}});
+  queue.set_streams("d1", {{"rx", Delivery::all}, {"spectrum", Delivery::latest}});
   push_numbered(queue, "rx", 3);
-  queue.push_frame("d1", "spectrum", std::make_shared<std::string const>("trace"));
+  queue.push_frame("d1", "spectrum", std::make_shared<std::string const>("trace"), false);
   queue.push_text({{"id", 1}, {"result", nlohmann::json::object()}});
   auto const first = queue.pop(std::chrono::milliseconds(0));
   ASSERT_TRUE(first.has_value());

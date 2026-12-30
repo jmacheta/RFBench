@@ -179,14 +179,12 @@ std::vector<double> gain_values(device::Parameter const &gain) {
 
 } // namespace
 
-class DeviceManager::Impl::LevelSequence : private DeviceManager::Impl::ToneCalls {
+class DeviceManager::Impl::LevelSequence {
 public:
-  LevelSequence(DeviceManager::Impl &manager, std::shared_ptr<Job> run, Entry sdr, Entry generator, LevelReceiver receiver, LevelRequest request,
-                double limit_dbm)
-      : ToneCalls(manager, std::move(run), std::move(sdr), std::move(generator), std::move(receiver)), request(std::move(request)),
-        limit_dbm(limit_dbm) {
-    settle = this->request.settle;
-  }
+  LevelSequence(DeviceManager::Impl &manager, std::shared_ptr<Job> run, JobCalls::Entry sdr, JobCalls::Entry generator, LevelReceiver receiver,
+                LevelRequest request, double limit_dbm)
+      : tone(manager, std::move(run), std::move(sdr), std::move(generator), std::move(receiver), request.settle), request(std::move(request)),
+        limit_dbm(limit_dbm) {}
 
   void operator()();
 
@@ -218,6 +216,7 @@ private:
   [[nodiscard]] double highest_level(double freq_hz) const;
   void progress(std::string const &note, nlohmann::json point = {});
 
+  ToneCalls tone;
   LevelRequest request;
   double limit_dbm;
 
@@ -237,11 +236,11 @@ private:
 void DeviceManager::Impl::LevelSequence::progress(std::string const &note, nlohmann::json point) {
   constexpr double almost = 0.99;
   double const fraction = std::min(almost, static_cast<double>(steps_done) / static_cast<double>(steps));
-  nlohmann::json params{{"operation", run->operation}, {"fraction", fraction}, {"note", note}};
+  nlohmann::json params{{"operation", tone.calls.run->operation}, {"fraction", fraction}, {"note", note}};
   if(!point.is_null()) {
     params["point"] = std::move(point);
   }
-  tell_client("operation.progress", std::move(params));
+  tone.calls.tell_client("operation.progress", std::move(params));
 }
 
 // The range asked for, or all the generator and the receiver share.
@@ -249,15 +248,15 @@ Result<void> DeviceManager::Impl::LevelSequence::choose_range() {
   constexpr double unbounded = 1e12;
   std::pair<double, double> shared{0, unbounded};
   {
-    device::Lock const lock{manager.mutex};
-    if(auto const *const tune = device::find_parameter(sdr->cache.schema.parameters, receiver.tune); tune != nullptr) {
+    device::Lock const lock{tone.calls.manager.mutex};
+    if(auto const *const tune = device::find_parameter(tone.sdr->cache.schema.parameters, tone.receiver.tune); tune != nullptr) {
       shared = limits_of(*tune, shared.first, shared.second);
     }
   }
-  if(!source.output.empty()) {
-    auto const offered = limits_of(source.frequency, 0, unbounded);
+  if(!tone.source.output.empty()) {
+    auto const offered = limits_of(tone.source.frequency, 0, unbounded);
     shared = {std::max(shared.first, offered.first), std::min(shared.second, offered.second)};
-    levels = limits_of(source.level, levels.first, levels.second);
+    levels = limits_of(tone.source.level, levels.first, levels.second);
   }
   range = {request.start_hz.value_or(std::max(shared.first, lowest_default_hz)), request.stop_hz.value_or(shared.second)};
   if(range.first >= range.second || range.first < shared.first || range.second > shared.second || range.second >= unbounded) {
@@ -276,12 +275,12 @@ Result<void> DeviceManager::Impl::LevelSequence::choose_range() {
 }
 
 Result<void> DeviceManager::Impl::LevelSequence::prepare() {
-  if(generator != nullptr) {
-    if(auto const done = prepare_generator(); !done) {
+  if(tone.generator != nullptr) {
+    if(auto const done = tone.prepare_generator(); !done) {
       return done;
     }
   }
-  if(auto const done = prepare_receiver(request.gain); !done) {
+  if(auto const done = tone.prepare_receiver(request.gain); !done) {
     return done;
   }
   return choose_range();
@@ -301,22 +300,24 @@ Result<std::optional<double>> DeviceManager::Impl::LevelSequence::prompt(double 
     return std::optional<double>{level_now.value_or(level)};
   }
   {
-    device::Lock const lock{manager.mutex};
-    device::Lock const run_lock{run->mutex};
-    run->prompting = true;
-    run->answered_level_dbm.reset();
-    if(auto const client = manager.clients.find(run->client); client != manager.clients.end()) {
+    device::Lock const lock{tone.calls.manager.mutex};
+    device::Lock const run_lock{tone.calls.run->mutex};
+    tone.calls.run->prompting = true;
+    tone.calls.run->answered_level_dbm.reset();
+    if(auto const client = tone.calls.manager.clients.find(tone.calls.run->client); client != tone.calls.manager.clients.end()) {
       client->second->queue->push_text(
-          event("calibration.level.prompt", {{"operation", run->operation}, {"frequency_hz", freq_hz}, {"level_dbm", level}, {"output", output}}));
+          event("calibration.level.prompt",
+                {{"operation", tone.calls.run->operation}, {"frequency_hz", freq_hz}, {"level_dbm", level}, {"output", output}}));
     }
   }
-  device::Lock lock{run->mutex};
-  run->changed.wait(lock, [&]() RFBENCH_REQUIRES(run->mutex) { return !run->prompting || stopped_locked().has_value(); });
-  if(auto error = stopped_locked(); error.has_value()) {
+  device::Lock lock{tone.calls.run->mutex};
+  tone.calls.run->changed.wait(
+      lock, [&]() RFBENCH_REQUIRES(tone.calls.run->mutex) { return !tone.calls.run->prompting || tone.calls.stopped_locked().has_value(); });
+  if(auto error = tone.calls.stopped_locked(); error.has_value()) {
     return std::unexpected(std::move(*error));
   }
   prompted = asked;
-  double const set = run->answered_level_dbm.value_or(level);
+  double const set = tone.calls.run->answered_level_dbm.value_or(level);
   if(output && set - loss_at(request.loss, freq_hz).value_or(0) > limit_dbm) {
     return failed(Code::invalid_argument, std::format("{:g} dBm from the generator is above the input limit: switch it off", set));
   }
@@ -325,7 +326,7 @@ Result<std::optional<double>> DeviceManager::Impl::LevelSequence::prompt(double 
 
 Result<std::optional<double>> DeviceManager::Impl::LevelSequence::set_generator(double freq_hz, double level) {
   level = std::min(level, highest_level(freq_hz));
-  if(generator == nullptr) {
+  if(tone.generator == nullptr) {
     auto set = prompt(freq_hz, level, true);
     if(set && set->has_value()) {
       level_now = *set;
@@ -333,14 +334,16 @@ Result<std::optional<double>> DeviceManager::Impl::LevelSequence::set_generator(
     return set;
   }
   // What the generator reads back is what counts.
-  if(auto const written = apply(generator, {{source.level.id, Value{level}}, {source.frequency.id, Value{freq_hz}}}); !written) {
+  if(auto const written =
+         tone.calls.write(tone.generator, {{tone.source.level.id, Value{level}}, {tone.source.frequency.id, Value{freq_hz}}}, Accept::coerced);
+     !written) {
     return std::unexpected(written.error());
   }
-  auto const has_hz = read_number(generator, source.frequency.id);
+  auto const has_hz = tone.read_number(tone.generator, tone.source.frequency.id);
   if(!has_hz) {
     return std::unexpected(has_hz.error());
   }
-  auto const has_level = read_number(generator, source.level.id);
+  auto const has_level = tone.read_number(tone.generator, tone.source.level.id);
   if(!has_level) {
     return std::unexpected(has_level.error());
   }
@@ -356,11 +359,11 @@ Result<std::optional<double>> DeviceManager::Impl::LevelSequence::set_generator(
 }
 
 Result<void> DeviceManager::Impl::LevelSequence::set_output(double freq_hz, double level, bool enabled) {
-  if(generator == nullptr) {
+  if(tone.generator == nullptr) {
     auto const done = prompt(freq_hz, level, enabled);
     return done ? Result<void>{} : std::unexpected(done.error());
   }
-  return write(generator, {{source.output, Value{enabled}}});
+  return taken(tone.calls.write(tone.generator, {{tone.source.output, Value{enabled}}}, Accept::exact));
 }
 
 // The level is lowered while the receiver clips, raised while the tone is in the noise.
@@ -374,14 +377,14 @@ Result<DeviceManager::Impl::LevelSequence::Probe> DeviceManager::Impl::LevelSequ
     if(!set->has_value()) {
       return Probe{.peak = 0, .level = level, .flag = "frequency"};
     }
-    auto const now = reading(freq_hz);
+    auto const now = tone.reading(freq_hz);
     if(!now) {
       return std::unexpected(now.error());
     }
-    bool const clipped = now->clipped || now->peak > clipped_dbfs;
-    bool const weak = now->peak - now->floor < required_snr_db;
+    bool const clipped = now->clipped || now->raw_peak > clipped_dbfs;
+    bool const weak = now->raw_peak - now->floor < required_snr_db;
     if(!clipped && !weak) {
-      return Probe{.peak = now->peak, .level = **set, .flag = ""};
+      return Probe{.peak = now->raw_peak, .level = **set, .flag = ""};
     }
     flag = clipped ? "clipped" : "weak";
     double const next = std::clamp(level + (clipped ? -level_step_db : level_step_db), levels.first, highest_level(freq_hz));
@@ -397,7 +400,7 @@ Result<DeviceManager::Impl::LevelSequence::Probe> DeviceManager::Impl::LevelSequ
 Result<void> DeviceManager::Impl::LevelSequence::check_tone() {
   double const freq_hz = std::sqrt(range.first * range.second);
   progress("checking that the tone arrives");
-  if(auto const tuned = tune(freq_hz); !tuned) {
+  if(auto const tuned = tone.tune(freq_hz); !tuned) {
     return tuned;
   }
   double level = std::min(request.level_dbm.value_or(start_input_dbm + loss_at(request.loss, freq_hz).value_or(0)), highest_level(freq_hz));
@@ -405,7 +408,7 @@ Result<void> DeviceManager::Impl::LevelSequence::check_tone() {
   std::optional<double> off;
   double enabled = 0;
   for(double const tried : {level, std::max(level, highest_level(freq_hz))}) {
-    if(generator != nullptr) {
+    if(tone.generator != nullptr) {
       if(auto const set = set_generator(freq_hz, tried); !set) {
         return std::unexpected(set.error());
       }
@@ -413,19 +416,19 @@ Result<void> DeviceManager::Impl::LevelSequence::check_tone() {
     if(auto const done = set_output(freq_hz, tried, false); !done) {
       return done;
     }
-    auto const quiet = reading(freq_hz);
+    auto const quiet = tone.reading(freq_hz);
     if(!quiet) {
       return std::unexpected(quiet.error());
     }
-    off = quiet->peak;
+    off = quiet->raw_peak;
     if(auto const done = set_output(freq_hz, tried, true); !done) {
       return done;
     }
-    auto const heard = reading(freq_hz);
+    auto const heard = tone.reading(freq_hz);
     if(!heard) {
       return std::unexpected(heard.error());
     }
-    enabled = heard->peak;
+    enabled = heard->raw_peak;
     if(enabled - *off >= tone_seen_db) {
       level_now = tried;
       return {};
@@ -438,7 +441,7 @@ Result<void> DeviceManager::Impl::LevelSequence::check_tone() {
 
 // The linearity is checked where the server drives the generator. K, or nothing.
 Result<std::optional<double>> DeviceManager::Impl::LevelSequence::measure_point(double freq_hz) {
-  if(auto const tuned = tune(freq_hz); !tuned) {
+  if(auto const tuned = tone.tune(freq_hz); !tuned) {
     return std::unexpected(tuned.error());
   }
   double const loss = loss_at(request.loss, freq_hz).value_or(0);
@@ -455,23 +458,23 @@ Result<std::optional<double>> DeviceManager::Impl::LevelSequence::measure_point(
   Probe taken = *found;
   bool linear = true;
   // A step down must read as that step: where it does not, the higher level compresses and the lower one counts.
-  while(generator != nullptr && taken.level - level_step_db >= levels.first) {
+  while(tone.generator != nullptr && taken.level - level_step_db >= levels.first) {
     auto const lower = set_generator(freq_hz, taken.level - level_step_db);
     if(!lower) {
       return std::unexpected(lower.error());
     }
-    auto const now = reading(freq_hz);
+    auto const now = tone.reading(freq_hz);
     if(!now) {
       return std::unexpected(now.error());
     }
-    if(!lower->has_value() || now->peak - now->floor < tone_seen_db) {
+    if(!lower->has_value() || now->raw_peak - now->floor < tone_seen_db) {
       break;
     }
-    linear = std::abs((taken.peak - now->peak) - (taken.level - **lower)) <= linearity_db;
-    if(linear || now->peak - now->floor < required_snr_db) {
+    linear = std::abs((taken.peak - now->raw_peak) - (taken.level - **lower)) <= linearity_db;
+    if(linear || now->raw_peak - now->floor < required_snr_db) {
       break;
     }
-    taken = {.peak = now->peak, .level = **lower, .flag = ""};
+    taken = {.peak = now->raw_peak, .level = **lower, .flag = ""};
   }
   // Only a lower level confirmed linear bounds the later points: a spur that never follows the generator does not.
   if(!linear) {
@@ -493,7 +496,7 @@ Result<std::optional<double>> DeviceManager::Impl::LevelSequence::measure_point(
 // The grid, then midpoints where the line between two points misses, until the point limit.
 Result<void> DeviceManager::Impl::LevelSequence::measure_points() {
   auto const grid = measure::log_grid(range.first, range.second, request.points);
-  steps = request.max_points + (request.gain_points * receiver.gains.size());
+  steps = request.max_points + (request.gain_points * tone.receiver.gains.size());
   std::deque<std::pair<std::pair<double, double>, std::pair<double, double>>> intervals; // (Hz, K) at both ends
   std::optional<std::pair<double, double>> last;
   for(double const freq_hz : grid) {
@@ -534,13 +537,13 @@ Result<void> DeviceManager::Impl::LevelSequence::measure_points() {
 
 // The others stay at the reference.
 Result<void> DeviceManager::Impl::LevelSequence::measure_element(double freq_hz, device::Parameter const &gain, Probe const &reference) {
-  double const set = input.gains.at(gain.id);
+  double const set = tone.input.gains.at(gain.id);
   measure::GainTable table{.element = gain.id, .hz = freq_hz, .steps = {{set, 0}}};
   for(double const value : gain_values(gain)) {
-    if(auto const written = apply(sdr, {{gain.id, Value{value}}}); !written) {
-      return written;
+    if(auto const written = tone.calls.write(tone.sdr, {{gain.id, Value{value}}}, Accept::coerced); !written) {
+      return taken(written);
     }
-    auto const taken = read_number(sdr, gain.id);
+    auto const taken = tone.read_number(tone.sdr, gain.id);
     if(!taken) {
       return std::unexpected(taken.error());
     }
@@ -561,11 +564,11 @@ Result<void> DeviceManager::Impl::LevelSequence::measure_element(double freq_hz,
   gains.push_back(std::move(table));
   ++steps_done;
   progress(std::format("{:g} MHz: gain steps of {}", freq_hz / 1e6, gain.id));
-  return apply(sdr, {{gain.id, Value{set}}});
+  return taken(tone.calls.write(tone.sdr, {{gain.id, Value{set}}}, Accept::coerced));
 }
 
 Result<std::vector<measure::GainTable>> DeviceManager::Impl::LevelSequence::measure_gains_at(double freq_hz) {
-  if(auto const tuned = tune(freq_hz); !tuned) {
+  if(auto const tuned = tone.tune(freq_hz); !tuned) {
     return std::unexpected(tuned.error());
   }
   double const loss = loss_at(request.loss, freq_hz).value_or(0);
@@ -580,8 +583,8 @@ Result<std::vector<measure::GainTable>> DeviceManager::Impl::LevelSequence::meas
   }
   // Never above the reference's level: a step made up by a stronger generator would hide its compression.
   double const ceiling = std::exchange(linear_up_to, std::min(linear_up_to, reference->level));
-  for(auto const &gain : receiver.gains) {
-    if(!input.gains.contains(gain.id)) {
+  for(auto const &gain : tone.receiver.gains) {
+    if(!tone.input.gains.contains(gain.id)) {
       continue;
     }
     if(auto const done = measure_element(freq_hz, gain, *reference); !done) {
@@ -643,25 +646,26 @@ Result<void> DeviceManager::Impl::LevelSequence::measure_gains() {
 }
 
 Result<nlohmann::json> DeviceManager::Impl::LevelSequence::save() {
-  device::Lock const lock{manager.mutex};
-  std::string const key = level_key(sdr->serial, sdr->address);
+  device::Lock const lock{tone.calls.manager.mutex};
+  std::string const key = level_key(tone.sdr->serial, tone.sdr->address);
   measure::LevelCalibration calibration;
   if(auto held = read_level(key, request.name); held.has_value()) {
     calibration = std::move(*held); // the other receivers and antennas stay
   }
   std::erase_if(calibration.curves,
-                [&](measure::LevelCurve const &curve) { return curve.receiver == input.receiver && curve.antenna == input.antenna; });
-  calibration.curves.push_back({.receiver = input.receiver, .antenna = input.antenna, .reference = input.gains, .points = points, .gains = gains});
+                [&](measure::LevelCurve const &curve) { return curve.receiver == tone.input.receiver && curve.antenna == tone.input.antenna; });
+  calibration.curves.push_back(
+      {.receiver = tone.input.receiver, .antenna = tone.input.antenna, .reference = tone.input.gains, .points = points, .gains = gains});
   calibration.name = request.name;
   calibration.time = device::format_iso_utc(std::chrono::system_clock::now());
-  calibration.source = generator == nullptr ? "generator set by hand" : "generator " + generator->label;
+  calibration.source = tone.generator == nullptr ? "generator set by hand" : "generator " + tone.generator->label;
   if(auto const written = write_level(key, calibration); !written.has_value()) {
     return failed(Code::device_error, written.error());
   }
   nlohmann::json result = level_summary(calibration);
   result["skipped"] = skipped;
-  if(sdr->ready()) {
-    manager.activate_level(*sdr, std::make_shared<measure::LevelCalibration const>(std::move(calibration)));
+  if(tone.sdr->ready()) {
+    tone.calls.manager.activate_level(*tone.sdr, std::make_shared<measure::LevelCalibration const>(std::move(calibration)));
   }
   return result;
 }
@@ -686,9 +690,9 @@ Result<nlohmann::json> DeviceManager::Impl::LevelSequence::calibrate() {
 }
 
 void DeviceManager::Impl::LevelSequence::operator()() {
-  auto result = guarded([this] { return calibrate(); });
-  std::string const problem = restore();
-  finish(std::move(result), problem, {sdr, generator});
+  auto result = JobCalls::guarded([this] { return calibrate(); });
+  std::string const problem = tone.restore();
+  tone.calls.finish(std::move(result), problem, {tone.sdr, tone.generator});
 }
 
 Answer DeviceManager::Impl::level_start(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) {
@@ -728,14 +732,7 @@ Answer DeviceManager::Impl::level_start(ClientId const &client, std::shared_ptr<
       return std::unexpected(std::move(*why));
     }
   }
-  auto run = new_job(client, entry);
-  {
-    device::Lock const lock{run->mutex};
-    run->stream = receiver->stream;
-  }
-  if(generator != nullptr) {
-    generator->job = run;
-  }
+  auto run = new_job(client, entry, {.kind = "calibration", .stream = receiver->stream}, generator);
   // The thread needs the mutex for its first event, so the answer is queued before that.
   jobs.emplace_back(run, std::jthread{LevelSequence{*this, run, entry, generator, std::move(*receiver), std::move(*request), limit}});
   return nlohmann::json{{"operation", run->operation}};

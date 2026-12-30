@@ -26,6 +26,7 @@ namespace server_test {
 
 namespace device = rfbench::device;
 using rfbench::server::ClientId;
+using rfbench::server::Delivery;
 using rfbench::server::DeviceManager;
 using rfbench::server::SendQueue;
 

@@ -13,32 +13,189 @@
 
 namespace rfbench::server {
 
+// What both calibration sequences do on the VNA: its settings held and put back, progress and single sweeps.
+class DeviceManager::Impl::VnaSweeps {
+public:
+  using Entry = JobCalls::Entry;
+
+  VnaSweeps(DeviceManager::Impl &manager, std::shared_ptr<Job> run, Entry vna_entry, Vna vna)
+      : calls(manager, std::move(run)), vna_entry(std::move(vna_entry)), vna(std::move(vna)) {}
+
+  // The values restore() writes back; what the device cannot say cannot be written back.
+  void keep(Values held) {
+    std::erase_if(held, [](auto const &one) { return std::holds_alternative<std::monostate>(one.second); });
+    before = std::move(held);
+  }
+
+  // The progress event of the step that starts.
+  void progress(std::string const &note) {
+    calls.tell_client(
+        "operation.progress",
+        {{"operation", calls.run->operation}, {"fraction", static_cast<double>(steps_done) / static_cast<double>(steps)}, {"note", note}});
+    ++steps_done;
+  }
+
+  // A sweep that was under way is discarded and armed again.
+  Result<Frame> sweep() {
+    auto const settings = calls.read(vna_entry, {vna.points.id, vna.bandwidth.id});
+    if(!settings) {
+      return std::unexpected(settings.error());
+    }
+    // The read's round trip also covers the way a relayed frame takes.
+    auto const answered = std::chrono::steady_clock::now();
+    double const points = number_in(*settings, vna.points.id).value_or(0);
+    double const bandwidth = std::max(number_in(*settings, vna.bandwidth.id).value_or(1), 1.0);
+    auto const limit =
+        call_timeout + std::chrono::duration_cast<std::chrono::seconds>(std::chrono::duration<double>(8 * points * average / bandwidth));
+    auto const deadline = std::chrono::steady_clock::now() + limit;
+    for(;;) {
+      {
+        device::Lock const lock{calls.run->mutex};
+        calls.run->frame.reset();
+      }
+      auto const armed = calls.call<Values>(vna_entry, When::running,
+                                            [&](device::DeviceRunner &runner, auto done) { runner.run(vna.single_sweep, {}, std::move(done)); });
+      if(!armed) {
+        return std::unexpected(armed.error());
+      }
+      device::Lock lock{calls.run->mutex};
+      if(!calls.run->changed.wait_until(lock, deadline, [&]() RFBENCH_REQUIRES(calls.run->mutex) {
+           return calls.run->frame != nullptr || calls.stopped_locked().has_value();
+         })) {
+        return failed(Code::timeout, "the VNA delivered no sweep");
+      }
+      if(auto error = calls.stopped_locked(); error.has_value()) {
+        return std::unexpected(std::move(*error));
+      }
+      Frame frame = std::exchange(calls.run->frame, nullptr);
+      // The frame's times may be another machine's clock, so only their difference counts.
+      auto const lasted = std::max(frame->time - frame->time_start, std::chrono::system_clock::duration::zero());
+      if(calls.run->arrived - lasted < answered) {
+        continue;
+      }
+      if(!frame->complete) {
+        return failed(Code::device_error, "the VNA's sweep is incomplete");
+      }
+      return frame;
+    }
+  }
+
+  // Writes the VNA's settings back, through calls.restore_with().
+  void restore(auto const &report) {
+    if(!before.empty()) {
+      report(calls.write(vna_entry, before, Accept::exact, When::restoring));
+    }
+  }
+
+  JobCalls calls;
+  Entry const vna_entry;
+  Vna const vna;
+  Values before;
+  double average = 1; // sweeps per frame
+  std::size_t steps = 1;
+
+private:
+  std::size_t steps_done = 0;
+};
+
+class DeviceManager::Impl::EcalSequence {
+public:
+  using Entry = JobCalls::Entry;
+
+  EcalSequence(VnaSweeps sweeps, Entry ecal_entry, Ecal ecal, ModuleRequest request)
+      : sweeps(std::move(sweeps)), ecal_entry(std::move(ecal_entry)), ecal(std::move(ecal)), request(std::move(request)) {}
+
+  void operator()();
+
+private:
+  // A through names its lower port only, the other follows.
+  Result<void> switch_ports(std::map<unsigned, std::string> const &standards) {
+    Values changes;
+    for(auto const &[port, standard] : standards) {
+      RFBENCH_ASSERT(port >= 1 && port <= ecal.ports.size());
+      changes.emplace_back(ecal.ports[port - 1], Value{standard});
+    }
+    return taken(sweeps.calls.write(ecal_entry, std::move(changes), Accept::exact));
+  }
+
+  // The temperature, then the progress event of the step that starts.
+  Result<void> step(std::string const &note) {
+    if(ecal.stable.has_value() && !request.allow_unstable) {
+      auto const values = sweeps.calls.read(ecal_entry, {*ecal.stable});
+      if(!values) {
+        return std::unexpected(values.error());
+      }
+      Value const *const stable = device::find_value(*values, *ecal.stable);
+      auto const *const held = stable == nullptr ? nullptr : std::get_if<bool>(stable);
+      if(held == nullptr || !*held) {
+        return failed(Code::busy, "the calibration module's temperature is not stable");
+      }
+    }
+    sweeps.progress(note);
+    return {};
+  }
+
+  Result<void> detect();
+  Result<measure::Coefficient> coefficient(std::string const &name, std::size_t width);
+  Result<void> read_coefficients(measure::CalibrationInput &input);
+  Result<Frame> take(std::string const &note, std::map<unsigned, std::string> const &standards, measure::CalibrationInput const &input);
+  Result<void> measure_reflections(measure::CalibrationInput &input);
+  Result<void> measure_throughs(measure::CalibrationInput &input);
+  Result<measure::CalibrationInput> measure_standards();
+  Result<nlohmann::json> calibrate();
+  [[nodiscard]] std::string restore();
+
+  VnaSweeps sweeps;
+  Entry ecal_entry;
+  Ecal ecal;
+  ModuleRequest request;
+
+  bool switched = false; // the module's standards were touched
+  nlohmann::json deviations = nlohmann::json::object();
+};
+
+// One standard of a manual calibration, which the user has connected.
+class DeviceManager::Impl::ManualStepSequence {
+public:
+  ManualStepSequence(VnaSweeps sweeps, std::shared_ptr<ManualCalibration> session, std::string step)
+      : sweeps(std::move(sweeps)), session(std::move(session)), step(std::move(step)) {}
+
+  void operator()();
+
+private:
+  Result<nlohmann::json> measure_step();
+
+  VnaSweeps sweeps;
+  std::shared_ptr<ManualCalibration> session;
+  std::string step;
+};
+
 // NOLINTNEXTLINE(readability-function-cognitive-complexity): the steps of one sequence, each with its error return
-Result<void> DeviceManager::Impl::Sequence::detect() {
+Result<void> DeviceManager::Impl::EcalSequence::detect() {
   auto const count = static_cast<unsigned>(ecal.ports.size());
   std::vector<unsigned> all;
-  for(unsigned port = 1; port <= vna.ports; ++port) {
+  for(unsigned port = 1; port <= sweeps.vna.ports; ++port) {
     all.push_back(port);
   }
-  device::Choice const *choice = choice_with(vna.select, all);
+  device::Choice const *choice = choice_with(sweeps.vna.select, all);
   if(choice == nullptr) { // no choice excites every port: each is measured by the choice with the most parameters
-    choice = &*std::ranges::max_element(vna.select.choices, {}, [](auto const &one) { return one.tag_value.size(); });
+    choice = &*std::ranges::max_element(sweeps.vna.select.choices, {}, [](auto const &one) { return one.tag_value.size(); });
   }
-  double const lowest = vna.start.ranges.empty() ? 0 : vna.start.ranges.front().min;
+  double const lowest = sweeps.vna.start.ranges.empty() ? 0 : sweeps.vna.start.ranges.front().min;
   double const frequency = lowest > 0 ? lowest : detection_frequency_hz;
-  double const level = request.stimulus_dbm.value_or(vna.level.ranges.empty() ? 0 : vna.level.ranges.front().max);
-  Values settings{{vna.select.id, Value{choice->id}},
-                  {vna.start.id, Value{frequency}},
-                  {vna.stop.id, Value{frequency}},
-                  {vna.points.id, Value{std::int64_t{2}}},
-                  {vna.bandwidth.id, Value{detection_if_bandwidth_hz}},
-                  {vna.level.id, Value{level}}};
-  if(vna.average.has_value()) {
-    settings.emplace_back(vna.average->id, Value{std::int64_t{1}});
+  double const level = request.stimulus_dbm.value_or(sweeps.vna.level.ranges.empty() ? 0 : sweeps.vna.level.ranges.front().max);
+  Values settings{{sweeps.vna.select.id, Value{choice->id}},
+                  {sweeps.vna.start.id, Value{frequency}},
+                  {sweeps.vna.stop.id, Value{frequency}},
+                  {sweeps.vna.points.id, Value{std::int64_t{2}}},
+                  {sweeps.vna.bandwidth.id, Value{detection_if_bandwidth_hz}},
+                  {sweeps.vna.level.id, Value{level}}};
+  if(sweeps.vna.average.has_value()) {
+    settings.emplace_back(sweeps.vna.average->id, Value{std::int64_t{1}});
   }
-  double const user_average = std::exchange(average, 1.0);
-  if(auto const written = write(vna_entry, std::move(settings)); !written) {
-    return written;
+  double const user_average = std::exchange(sweeps.average, 1.0);
+  if(auto const written = sweeps.calls.write(sweeps.vna_entry, std::move(settings), Accept::exact); !written) {
+    return taken(written);
   }
 
   std::vector<std::vector<std::optional<Complex>>> measurements;
@@ -62,12 +219,12 @@ Result<void> DeviceManager::Impl::Sequence::detect() {
     if(auto const done = switch_ports(standards); !done) {
       return done;
     }
-    auto const frame = sweep();
+    auto const frame = sweeps.sweep();
     if(!frame) {
       return std::unexpected(frame.error());
     }
-    auto &measurement = measurements.emplace_back(vna.ports);
-    for(unsigned port = 1; port <= vna.ports; ++port) {
+    auto &measurement = measurements.emplace_back(sweeps.vna.ports);
+    for(unsigned port = 1; port <= sweeps.vna.ports; ++port) {
       if(auto const values = channel_of(**frame, port, port); !values.empty()) {
         measurement[port - 1] = values.front();
       }
@@ -89,17 +246,17 @@ Result<void> DeviceManager::Impl::Sequence::detect() {
       deviations[std::to_string(index + 1)] = port.deviations;
     }
   }
-  logging::server_log(device::Level::info, "calibration " + run->operation + ": port deviations " + deviations.dump());
-  average = user_average;
+  logging::server_log(device::Level::info, "calibration " + sweeps.calls.run->operation + ": port deviations " + deviations.dump());
+  sweeps.average = user_average;
   return {};
 }
 
-Result<measure::Coefficient> DeviceManager::Impl::Sequence::coefficient(std::string const &name, std::size_t width) {
+Result<measure::Coefficient> DeviceManager::Impl::EcalSequence::coefficient(std::string const &name, std::size_t width) {
   auto const id = ecal.table(name);
   if(!id.has_value()) {
     return failed(Code::unsupported, "the calibration module has no coefficient " + name);
   }
-  auto const values = read(ecal_entry, {*id});
+  auto const values = sweeps.calls.read(ecal_entry, {*id});
   if(!values) {
     return std::unexpected(values.error());
   }
@@ -128,13 +285,13 @@ Result<measure::Coefficient> DeviceManager::Impl::Sequence::coefficient(std::str
 }
 
 // Each port's one-port standards, then each pair's through.
-Result<void> DeviceManager::Impl::Sequence::read_coefficients(measure::CalibrationInput &input) {
+Result<void> DeviceManager::Impl::EcalSequence::read_coefficients(measure::CalibrationInput &input) {
   if(auto const ready = step("reading coefficients"); !ready) {
     return ready;
   }
   if(request.set.has_value()) {
-    if(auto const done = write(ecal_entry, {{ecal.set, Value{*request.set}}}); !done) {
-      return done;
+    if(auto const done = sweeps.calls.write(ecal_entry, {{ecal.set, Value{*request.set}}}, Accept::exact); !done) {
+      return taken(done);
     }
   }
   for(auto &port : input.ports) {
@@ -165,8 +322,8 @@ Result<void> DeviceManager::Impl::Sequence::read_coefficients(measure::Calibrati
 }
 
 // The sweep has every S-parameter between the calibrated ports.
-Result<Frame> DeviceManager::Impl::Sequence::take(std::string const &note, std::map<unsigned, std::string> const &standards,
-                                                  measure::CalibrationInput const &input) {
+Result<Frame> DeviceManager::Impl::EcalSequence::take(std::string const &note, std::map<unsigned, std::string> const &standards,
+                                                      measure::CalibrationInput const &input) {
   if(auto const ready = step(note); !ready) {
     return std::unexpected(ready.error());
   }
@@ -174,7 +331,7 @@ Result<Frame> DeviceManager::Impl::Sequence::take(std::string const &note, std::
   if(auto const done = switch_ports(standards); !done) {
     return std::unexpected(done.error());
   }
-  auto frame = sweep();
+  auto frame = sweeps.sweep();
   if(!frame) {
     return frame;
   }
@@ -192,7 +349,7 @@ Result<Frame> DeviceManager::Impl::Sequence::take(std::string const &note, std::
 }
 
 // On every port at once; a port that reads open and short alike is not connected.
-Result<void> DeviceManager::Impl::Sequence::measure_reflections(measure::CalibrationInput &input) {
+Result<void> DeviceManager::Impl::EcalSequence::measure_reflections(measure::CalibrationInput &input) {
   for(std::string const standard : {"open", "short", "load"}) {
     std::map<unsigned, std::string> standards;
     for(auto const &port : input.ports) {
@@ -221,7 +378,7 @@ Result<void> DeviceManager::Impl::Sequence::measure_reflections(measure::Calibra
 }
 
 // The other ports of the module are switched off.
-Result<void> DeviceManager::Impl::Sequence::measure_throughs(measure::CalibrationInput &input) {
+Result<void> DeviceManager::Impl::EcalSequence::measure_throughs(measure::CalibrationInput &input) {
   for(auto &thru : input.throughs) {
     auto const ecal_of = [&](unsigned vna_port) { return std::ranges::find(input.ports, vna_port, &measure::PortStandards::vna_port)->ecal_port; };
     unsigned const low = std::min(ecal_of(thru.first), ecal_of(thru.second));
@@ -246,7 +403,7 @@ Result<void> DeviceManager::Impl::Sequence::measure_throughs(measure::Calibratio
   return {};
 }
 
-Result<measure::CalibrationInput> DeviceManager::Impl::Sequence::measure_standards() {
+Result<measure::CalibrationInput> DeviceManager::Impl::EcalSequence::measure_standards() {
   measure::CalibrationInput input;
   for(auto [index, port] : enumerate(request.ports)) {
     if(port.has_value()) {
@@ -273,27 +430,28 @@ Result<measure::CalibrationInput> DeviceManager::Impl::Sequence::measure_standar
 }
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity): the steps of one sequence, each with its error return
-Result<nlohmann::json> DeviceManager::Impl::Sequence::calibrate() {
+Result<nlohmann::json> DeviceManager::Impl::EcalSequence::calibrate() {
   RFBENCH_ASSERT(ecal_entry != nullptr && request.automatic.size() == request.ports.size());
-  std::vector<device::Id> ids{vna.select.id, vna.start.id, vna.stop.id, vna.points.id, vna.bandwidth.id, vna.level.id, vna.continuous.id};
-  if(vna.average.has_value()) {
-    ids.push_back(vna.average->id);
+  std::vector<device::Id> ids{sweeps.vna.select.id,    sweeps.vna.start.id, sweeps.vna.stop.id,      sweeps.vna.points.id,
+                              sweeps.vna.bandwidth.id, sweeps.vna.level.id, sweeps.vna.continuous.id};
+  if(sweeps.vna.average.has_value()) {
+    ids.push_back(sweeps.vna.average->id);
   }
-  auto held = read(vna_entry, ids);
+  auto held = sweeps.calls.read(sweeps.vna_entry, ids);
   if(!held) {
     return std::unexpected(held.error());
   }
-  before = std::move(*held);
-  if(vna.average.has_value()) {
-    average = number_in(before, vna.average->id).value_or(1);
+  sweeps.keep(std::move(*held));
+  if(sweeps.vna.average.has_value()) {
+    sweeps.average = number_in(sweeps.before, sweeps.vna.average->id).value_or(1);
   }
 
   bool const automatic = std::ranges::contains(request.automatic, true);
   auto const assigned = static_cast<std::size_t>(std::ranges::count_if(
       iota(std::size_t{0}, request.ports.size()), [&](std::size_t port) { return request.automatic[port] || request.ports[port].has_value(); }));
   std::size_t const measuring = request.detect_only ? 0 : 4 + (assigned * (assigned - (assigned > 0 ? 1 : 0)) / 2);
-  steps = std::max<std::size_t>((automatic ? ecal.ports.size() + 1 : 0) + measuring, 1);
-  if(auto const written = write(vna_entry, {{vna.continuous.id, Value{false}}}); !written) {
+  sweeps.steps = std::max<std::size_t>((automatic ? ecal.ports.size() + 1 : 0) + measuring, 1);
+  if(auto const written = sweeps.calls.write(sweeps.vna_entry, {{sweeps.vna.continuous.id, Value{false}}}, Accept::exact); !written) {
     return std::unexpected(written.error());
   }
   if(automatic) {
@@ -323,17 +481,17 @@ Result<nlohmann::json> DeviceManager::Impl::Sequence::calibrate() {
       used.push_back(static_cast<unsigned>(index + 1));
     }
   }
-  device::Choice const *const choice = choice_with(vna.select, used);
+  device::Choice const *const choice = choice_with(sweeps.vna.select, used);
   if(choice == nullptr) {
     return failed(Code::unsupported, "the VNA measures no set of S-parameters of these ports");
   }
   Values settings;
-  for(auto const &[id, value] : before) {
-    if(id != vna.continuous.id) {
-      settings.emplace_back(id, id == vna.select.id ? Value{choice->id} : value);
+  for(auto const &[id, value] : sweeps.before) {
+    if(id != sweeps.vna.continuous.id) {
+      settings.emplace_back(id, id == sweeps.vna.select.id ? Value{choice->id} : value);
     }
   }
-  if(auto const written = write(vna_entry, std::move(settings)); !written) {
+  if(auto const written = sweeps.calls.write(sweeps.vna_entry, std::move(settings), Accept::exact); !written) {
     return std::unexpected(written.error());
   }
 
@@ -341,11 +499,11 @@ Result<nlohmann::json> DeviceManager::Impl::Sequence::calibrate() {
   if(!input) {
     return std::unexpected(input.error());
   }
-  double const level = number_in(before, vna.level.id).value_or(0);
+  double const level = number_in(sweeps.before, sweeps.vna.level.id).value_or(0);
   nlohmann::json about{{"set", request.set.value_or("")}};
   {
-    device::Lock const lock{manager.mutex};
-    about.update({{"vna_serial", vna_entry->serial}, {"ecal_serial", ecal_entry->serial}});
+    device::Lock const lock{sweeps.calls.manager.mutex};
+    about.update({{"vna_serial", sweeps.vna_entry->serial}, {"ecal_serial", ecal_entry->serial}});
   }
   auto active = make_calibration(*input, level, about);
   if(!active) {
@@ -353,48 +511,49 @@ Result<nlohmann::json> DeviceManager::Impl::Sequence::calibrate() {
   }
   result["calibration"] = label_of(**active, std::nullopt);
   {
-    device::Lock const lock{manager.mutex};
-    if(!vna_entry->ready()) {
-      return failed(Code::disconnected, vna_entry->id + " was lost");
+    device::Lock const lock{sweeps.calls.manager.mutex};
+    if(!sweeps.vna_entry->ready()) {
+      return failed(Code::disconnected, sweeps.vna_entry->id + " was lost");
     }
-    vna_entry->calibration = std::move(*active);
-    manager.publish_calibration(*vna_entry);
+    sweeps.vna_entry->calibration = std::move(*active);
+    sweeps.calls.manager.publish_calibration(*sweeps.vna_entry);
   }
   return result;
 }
 
 // The user has connected it; the VNA sweeps it once.
-Result<nlohmann::json> DeviceManager::Impl::Sequence::measure_step() {
-  std::vector<device::Id> ids{vna.select.id, vna.continuous.id};
-  if(vna.average.has_value()) {
-    ids.push_back(vna.average->id);
+Result<nlohmann::json> DeviceManager::Impl::ManualStepSequence::measure_step() {
+  std::vector<device::Id> ids{sweeps.vna.select.id, sweeps.vna.continuous.id};
+  if(sweeps.vna.average.has_value()) {
+    ids.push_back(sweeps.vna.average->id);
   }
-  auto held = read(vna_entry, ids);
+  auto held = sweeps.calls.read(sweeps.vna_entry, ids);
   if(!held) {
     return std::unexpected(held.error());
   }
-  if(vna.average.has_value()) {
-    average = number_in(*held, vna.average->id).value_or(1);
+  if(sweeps.vna.average.has_value()) {
+    sweeps.average = number_in(*held, sweeps.vna.average->id).value_or(1);
   }
+  Values kept;
   for(auto const &[id, value] : *held) {
-    if(id == vna.select.id || id == vna.continuous.id) {
-      before.emplace_back(id, value);
+    if(id == sweeps.vna.select.id || id == sweeps.vna.continuous.id) {
+      kept.emplace_back(id, value);
     }
   }
-  auto const &session = *request.session;
-  auto const step_of = std::ranges::find(session.steps, request.step, &ManualStep::id);
-  RFBENCH_ASSERT(step_of != session.steps.end()); // manual_measure() refuses any other
-  device::Choice const *const choice = choice_with(vna.select, session.ports);
+  sweeps.keep(std::move(kept));
+  auto const step_of = std::ranges::find(session->steps, step, &ManualStep::id);
+  RFBENCH_ASSERT(step_of != session->steps.end()); // manual_measure() refuses any other
+  device::Choice const *const choice = choice_with(sweeps.vna.select, session->ports);
   if(choice == nullptr) {
     return failed(Code::unsupported, "the VNA measures no set of S-parameters of these ports");
   }
-  if(auto const written = write(vna_entry, {{vna.continuous.id, Value{false}}, {vna.select.id, Value{choice->id}}}); !written) {
+  if(auto const written =
+         sweeps.calls.write(sweeps.vna_entry, {{sweeps.vna.continuous.id, Value{false}}, {sweeps.vna.select.id, Value{choice->id}}}, Accept::exact);
+     !written) {
     return std::unexpected(written.error());
   }
-  if(auto const ready = step("measuring " + step_of->id); !ready) {
-    return std::unexpected(ready.error());
-  }
-  auto const frame = sweep();
+  sweeps.progress("measuring " + step_of->id);
+  auto const frame = sweeps.sweep();
   if(!frame) {
     return std::unexpected(frame.error());
   }
@@ -413,41 +572,55 @@ Result<nlohmann::json> DeviceManager::Impl::Sequence::measure_step() {
   if(std::ranges::any_of(raw, [](auto const &one) { return one.empty(); })) {
     return failed(Code::device_error, "the VNA's sweep lacks an S-parameter of " + step_of->id);
   }
-  device::Lock const lock{manager.mutex};
-  if(vna_entry->manual != request.session) {
+  device::Lock const lock{sweeps.calls.manager.mutex};
+  if(sweeps.vna_entry->manual != session) {
     return failed(Code::cancelled, "the manual calibration was ended");
   }
-  request.session->frequencies = frequencies_of(**frame, raw.front().size());
-  request.session->measured[step_of->id] = std::move(raw);
+  session->frequencies = frequencies_of(**frame, raw.front().size());
+  session->measured[step_of->id] = std::move(raw);
   return nlohmann::json{{"step", step_of->id}};
 }
 
 // Every port of the module `none`, the VNA's settings back. Returns what could not be restored.
-std::string DeviceManager::Impl::Sequence::restore() {
-  return restore_with([&](auto const &report) {
+std::string DeviceManager::Impl::EcalSequence::restore() {
+  return sweeps.calls.restore_with([&](auto const &report) {
     if(switched) {
       Values changes;
       for(auto const &id : ecal.ports) {
         changes.emplace_back(id, Value{std::string{"none"}});
       }
-      report(write(ecal_entry, std::move(changes), true));
+      report(sweeps.calls.write(ecal_entry, std::move(changes), Accept::exact, When::restoring));
     }
-    if(!before.empty()) {
-      report(write(vna_entry, before, true));
-    }
+    sweeps.restore(report);
   });
 }
 
-void DeviceManager::Impl::Sequence::operator()() {
-  auto result = guarded([this] { return request.session == nullptr ? calibrate() : measure_step(); });
+void DeviceManager::Impl::EcalSequence::operator()() {
+  auto result = JobCalls::guarded([this] { return calibrate(); });
   std::string const problem = restore();
+  sweeps.calls.finish(std::move(result), problem, {sweeps.vna_entry, ecal_entry});
+}
+
+void DeviceManager::Impl::ManualStepSequence::operator()() {
+  auto result = JobCalls::guarded([this] { return measure_step(); });
+  std::string const problem = sweeps.calls.restore_with([&](auto const &report) { sweeps.restore(report); });
   {
-    device::Lock const lock{manager.mutex};
-    if(vna_entry->manual != nullptr && vna_entry->manual == request.session) {
-      manager.publish_manual(*vna_entry); // the step's done mark, before `operation.done`
+    device::Lock const lock{sweeps.calls.manager.mutex};
+    if(sweeps.vna_entry->manual != nullptr && sweeps.vna_entry->manual == session) {
+      sweeps.calls.manager.publish_manual(*sweeps.vna_entry); // the step's done mark, before `operation.done`
     }
   }
-  finish(std::move(result), problem, {vna_entry, ecal_entry});
+  sweeps.calls.finish(std::move(result), problem, {sweeps.vna_entry});
+}
+
+void DeviceManager::Impl::start_ecal(std::shared_ptr<Job> const &run, std::shared_ptr<DeviceEntry> const &entry,
+                                     std::shared_ptr<DeviceEntry> const &module, Vna const &vna, Ecal const &ecal, ModuleRequest request) {
+  jobs.emplace_back(run, std::jthread{EcalSequence{VnaSweeps{*this, run, entry, vna}, module, ecal, std::move(request)}});
+}
+
+void DeviceManager::Impl::start_manual_step(std::shared_ptr<Job> const &run, std::shared_ptr<DeviceEntry> const &entry, Vna const &vna,
+                                            std::string step) {
+  jobs.emplace_back(run, std::jthread{ManualStepSequence{VnaSweeps{*this, run, entry, vna}, entry->manual, std::move(step)}});
 }
 
 } // namespace rfbench::server

@@ -26,7 +26,6 @@
 namespace rfbench::server {
 
 // Or why the request is refused.
-template <typename T> using Parsed = std::expected<T, std::string>;
 
 constexpr std::int64_t last_trace = measure::trace_limit;
 

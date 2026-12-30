@@ -133,23 +133,24 @@ Values start_values(device::Schema const &schema, Sweeper const &sweeper) {
 
 } // namespace
 
-class DeviceManager::Impl::AutosetSequence : private DeviceManager::Impl::SweepCalls {
+class DeviceManager::Impl::AutosetSequence {
 public:
-  AutosetSequence(DeviceManager::Impl &manager, std::shared_ptr<Job> run, Entry entry, Sweeper sweeper, device::Schema schema, std::string stream)
-      : SweepCalls(manager, std::move(run), std::move(entry), std::move(sweeper)), schema(std::move(schema)), stream_id(std::move(stream)) {}
+  AutosetSequence(DeviceManager::Impl &manager, std::shared_ptr<Job> run, JobCalls::Entry entry, Sweeper sweeper, device::Schema schema,
+                  std::string stream)
+      : sweeps(manager, std::move(run), std::move(entry), std::move(sweeper)), schema(std::move(schema)), stream_id(std::move(stream)) {}
 
   void operator()() {
-    auto result = guarded([this] { return search(); });
+    auto result = JobCalls::guarded([this] { return search(); });
     bool const found = result.has_value() && (*result)["found"] == true;
-    std::string const problem = found ? std::string{} : restore();
-    finish(std::move(result), problem, {entry});
+    std::string const problem = found ? std::string{} : sweeps.restore();
+    sweeps.calls.finish(std::move(result), problem, {sweeps.entry});
   }
 
 private:
   Result<nlohmann::json> search() {
-    range = {ends_of(schema, sweeper.start).first, ends_of(schema, sweeper.stop).second};
+    range = {ends_of(schema, sweeps.sweeper.start).first, ends_of(schema, sweeps.sweeper.stop).second};
     if(!(range.first < range.second)) {
-      return failed(Code::unsupported, entry->id + " states no frequency range");
+      return failed(Code::unsupported, sweeps.entry->id + " states no frequency range");
     }
     if(auto const ready = prepare(); !ready) {
       return std::unexpected(ready.error());
@@ -175,13 +176,13 @@ private:
   }
 
   Result<void> prepare() {
-    Values setup = start_values(schema, sweeper);
+    Values setup = start_values(schema, sweeps.sweeper);
     plan_steps();
     std::vector<device::Id> ids;
     for(auto const &[id, value] : setup) {
       ids.push_back(id);
     }
-    for(auto const &[target, automatic] : sweeper.automatic) {
+    for(auto const &[target, automatic] : sweeps.sweeper.automatic) {
       ids.push_back(target);
     }
     if(!stepped.empty()) {
@@ -190,7 +191,7 @@ private:
     if(images != nullptr) {
       ids.push_back(images->id);
     }
-    if(auto const done = remember(std::move(ids)).and_then([this] { return set_sweeping(true); }); !done) {
+    if(auto const done = sweeps.remember(std::move(ids)).and_then([this] { return sweeps.set_sweeping(true); }); !done) {
       return done;
     }
     std::erase_if(setup, [&](auto const &change) { return change.first == stepped; });
@@ -199,12 +200,12 @@ private:
     }
     add_rbw(setup, range.second - range.first);
     add_images(setup, range.second - range.first);
-    return set_window(range.first, range.second, std::move(setup));
+    return sweeps.set_window(range.first, range.second, std::move(setup));
   }
 
   // The attenuation from its highest value down, never to 0, else the gain from its lowest value up, never to the top.
   void plan_steps() {
-    if(auto const attenuation = setting("attenuation")) {
+    if(auto const attenuation = sweeps.setting("attenuation")) {
       stepped = *attenuation;
       auto const [low, high] = ends_of(schema, stepped);
       for(int count = 0; high - (count * step_db) > std::max(low, 0.0); ++count) {
@@ -224,12 +225,12 @@ private:
   }
 
   void add_step(Values &changes, std::size_t step) const RFBENCH_PRE(step < steps.size()) {
-    if(auto const found = sweeper.automatic.find(stepped); found != sweeper.automatic.end()) {
+    if(auto const found = sweeps.sweeper.automatic.find(stepped); found != sweeps.sweeper.automatic.end()) {
       std::erase_if(changes, [&](auto const &change) { return change.first == found->second; });
       changes.emplace_back(found->second, Value{false});
     }
     changes.emplace_back(stepped, Value{steps[step]});
-    auto const reference = setting("ref_level");
+    auto const reference = sweeps.setting("ref_level");
     auto const *const parameter = reference ? device::find_parameter(schema.parameters, *reference) : nullptr;
     if(attenuates && parameter != nullptr && parameter->shapes_data) { // it sets the input range too
       if(auto const unit = measure::LevelUnit::of(parameter->unit); unit && parameter->unit.starts_with("dB")) {
@@ -241,12 +242,12 @@ private:
 
   // Without an automatic one two points share an RBW; one without a range the device fits to the window itself.
   void add_rbw(Values &changes, double span) const {
-    auto const rbw = setting("rbw");
-    if(!rbw || sweeper.automatic.contains(*rbw) || !sweeper.points) {
+    auto const rbw = sweeps.setting("rbw");
+    if(!rbw || sweeps.sweeper.automatic.contains(*rbw) || !sweeps.sweeper.points) {
       return;
     }
-    auto const *const count = device::find_value(before, sweeper.points->id);
-    double const points = count == nullptr ? 0 : device::as_number(*count).value_or(0);
+    auto const count = sweeps.held_value(sweeps.sweeper.points->id);
+    double const points = count ? device::as_number(*count).value_or(0) : 0;
     auto const [low, high] = ends_of(schema, *rbw);
     if(points > 1 && low < high) {
       std::erase_if(changes, [&](auto const &change) { return change.first == *rbw; });
@@ -262,13 +263,13 @@ private:
   }
 
   Result<Look> look() {
-    auto const frame = take_sweep();
+    auto const frame = sweeps.take_sweep();
     if(!frame) {
       return std::unexpected(frame.error());
     }
     auto seen = look_at(**frame);
     if(!seen) {
-      return failed(Code::invalid_argument, entry->id + " delivers no spectrum in dB");
+      return failed(Code::invalid_argument, sweeps.entry->id + " delivers no spectrum in dB");
     }
     return std::move(*seen);
   }
@@ -279,8 +280,8 @@ private:
     }
     Values changes;
     add_step(changes, step);
-    if(auto const done = set(std::move(changes)); !done) {
-      return done;
+    if(auto const done = sweeps.set(std::move(changes)); !done) {
+      return taken(done);
     }
     at = step;
     return {};
@@ -296,7 +297,7 @@ private:
     add_rbw(changes, span);
     add_images(changes, span);
     whole = true;
-    return set_window(range.first, range.second, std::move(changes));
+    return sweeps.set_window(range.first, range.second, std::move(changes));
   }
 
   // One sweep of the whole range per step.
@@ -369,7 +370,7 @@ private:
     add_rbw(changes, span);
     add_images(changes, span);
     whole = false;
-    if(auto const done = set_window(low, low + span, std::move(changes)); !done) {
+    if(auto const done = sweeps.set_window(low, low + span, std::move(changes)); !done) {
       return std::unexpected(done.error());
     }
     auto seen = look();
@@ -424,10 +425,10 @@ private:
       return std::optional<nlohmann::json>{};
     }
     signal = *there;
-    auto const reference = setting("ref_level");
+    auto const reference = sweeps.setting("ref_level");
     auto const *const parameter = reference ? device::find_parameter(schema.parameters, *reference) : nullptr;
     if(parameter != nullptr && parameter->unit == last->unit) {
-      if(auto const done = set({{parameter->id, Value{std::ceil((signal.level + step_db) / step_db) * step_db}}}); !done) {
+      if(auto const done = sweeps.set({{parameter->id, Value{std::ceil((signal.level + step_db) / step_db) * step_db}}}); !done) {
         return std::unexpected(done.error());
       }
     }
@@ -436,9 +437,10 @@ private:
   }
 
   void tell(std::string const &note, double fraction) {
-    tell_client("operation.progress", {{"operation", run->operation}, {"fraction", fraction}, {"note", note}});
+    sweeps.calls.tell_client("operation.progress", {{"operation", sweeps.calls.run->operation}, {"fraction", fraction}, {"note", note}});
   }
 
+  SweepCalls sweeps;
   device::Schema schema;
   std::string stream_id;
   std::pair<double, double> range;
@@ -462,12 +464,7 @@ Answer DeviceManager::Impl::autoset_start(ClientId const &client, std::shared_pt
   if(!sweeper || streams.empty()) {
     return refused("unsupported", entry->id + " has no swept spectrum with a start and a stop it can set");
   }
-  auto run = new_job(client, entry);
-  run->kind = "auto set";
-  {
-    device::Lock const lock{run->mutex};
-    run->stream = streams.front();
-  }
+  auto run = new_job(client, entry, {.kind = "auto set", .stream = streams.front()});
   jobs.emplace_back(run, std::jthread{AutosetSequence{*this, run, entry, std::move(*sweeper), schema, streams.front()}});
   return nlohmann::json{{"operation", run->operation}};
 }

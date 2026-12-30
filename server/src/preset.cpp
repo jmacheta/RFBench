@@ -9,30 +9,31 @@
 namespace rfbench::server {
 
 // The device's own preset where it has one, then the values its schema names.
-class DeviceManager::Impl::PresetSequence : private DeviceManager::Impl::JobCalls {
+class DeviceManager::Impl::PresetSequence {
 public:
-  PresetSequence(DeviceManager::Impl &manager, std::shared_ptr<Job> run, Entry entry) : JobCalls(manager, std::move(run)), entry(std::move(entry)) {}
+  PresetSequence(DeviceManager::Impl &manager, std::shared_ptr<Job> run, JobCalls::Entry entry)
+      : calls(manager, std::move(run)), entry(std::move(entry)) {}
 
   void operator()() {
-    finish(guarded([this] { return preset(); }), "", {entry});
+    calls.finish(JobCalls::guarded([this] { return preset(); }), "", {entry});
   }
 
 private:
   [[nodiscard]] device::Schema schema() const {
-    device::Lock const lock{manager.mutex};
+    device::Lock const lock{calls.manager.mutex};
     return entry->cache.schema;
   }
 
   Result<nlohmann::json> preset() {
     auto const before = schema();
     if(auto const *const output = device::find_tagged(before.parameters, "generator.output"); writable(output)) {
-      if(auto const off = write(entry, {{output->id, Value{false}}}); !off) {
+      if(auto const off = calls.write(entry, {{output->id, Value{false}}}, Accept::exact); !off) {
         return std::unexpected(off.error());
       }
     }
     if(auto const own = std::ranges::find(before.actions, std::string_view{"device.preset"}, &device::Action::tag); own != before.actions.end()) {
-      auto const done =
-          call<Values>(entry, false, [&](device::DeviceRunner &runner, auto answered) { runner.run(own->id, {}, std::move(answered)); });
+      auto const done = calls.call<Values>(entry, When::running,
+                                           [&](device::DeviceRunner &runner, auto answered) { runner.run(own->id, {}, std::move(answered)); });
       if(!done) {
         return std::unexpected(done.error());
       }
@@ -59,8 +60,7 @@ private:
     if(changes.empty()) {
       return {};
     }
-    auto report =
-        call<device::WriteReport>(entry, false, [&](device::DeviceRunner &runner, auto done) { runner.write(std::move(changes), std::move(done)); });
+    auto report = calls.write(entry, std::move(changes), Accept::any);
     if(!report) {
       return std::unexpected(report.error());
     }
@@ -68,7 +68,8 @@ private:
     return std::move(report->results);
   }
 
-  Entry entry;
+  JobCalls calls;
+  JobCalls::Entry entry;
 };
 
 Answer DeviceManager::Impl::preset_start(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry,
@@ -80,8 +81,7 @@ Answer DeviceManager::Impl::preset_start(ClientId const &client, std::shared_ptr
   if(!has_preset(schema)) {
     return refused("unsupported", entry->id + " has no preset");
   }
-  auto run = new_job(client, entry);
-  run->kind = "preset";
+  auto run = new_job(client, entry, {.kind = "preset"});
   jobs.emplace_back(run, std::jthread{PresetSequence{*this, run, entry}});
   return nlohmann::json{{"operation", run->operation}};
 }

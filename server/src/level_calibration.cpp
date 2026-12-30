@@ -343,7 +343,6 @@ void DeviceManager::Impl::do_level(ClientId const &client, std::weak_ptr<Client>
   QueuedAnswer answered;
   {
     device::Lock const lock{mutex};
-    std::erase_if(jobs, [](auto const &held) { return held.first->finished.load(); });
     answered = answer(
         who, id,
         [&]() RFBENCH_REQUIRES(mutex) -> Answer {
