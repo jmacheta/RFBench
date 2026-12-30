@@ -1,4 +1,5 @@
-import type { SchemaJson, SchemaParameter } from "./panel";
+import type { JsonValue, SchemaJson, SchemaParameter } from "./panel";
+import { inForce } from "./rendered";
 
 export interface Chip {
   id: string;
@@ -142,4 +143,38 @@ export function chipSections(schema: SchemaJson, chip: string, ids: string[]): S
     const picked: Section = { label: section.label, ids: tables, tables: true };
     return rest.length === 0 ? [picked] : [{ ...section, ids: rest }, { ...picked, continued: true }];
   });
+}
+
+/** What the card adds to the schema's chips. */
+export interface CardRows {
+  trace: boolean;
+  standards: boolean;
+  bandwidth: boolean;
+  amplitude: boolean;
+  record: boolean;
+}
+
+/** The card's sections in order: only those with something in force, `mode` stands above them. */
+export function chipRow(schema: SchemaJson | null, values: Record<string, JsonValue>, rows: CardRows): Chip[] {
+  const parameters = schema?.parameters ?? [];
+  const applies = (id: string): boolean => inForce(parameters.find((parameter) => parameter.id === id), values, parameters);
+  const list = schema === null ? [] : chips(schema).filter((chip) => chip.actionIds.length > 0 || chip.parameterIds.some(applies));
+  const add = (id: string, label: string, wanted: boolean): void => {
+    if (wanted && !list.some((chip) => chip.id === id)) {
+      list.push({ id, label, parameterIds: [], actionIds: [] });
+    }
+  };
+  add("traces", "Traces", rows.trace);
+  add("markers", "Markers", rows.trace);
+  add("measure", "Measure", rows.trace);
+  add("standards", "Standards", rows.trace && rows.standards);
+  add("bandwidth", "Bandwidth", rows.bandwidth);
+  add("amplitude", "Amplitude", rows.amplitude);
+  const rank = (id: string): number => {
+    const at = chip_order.findIndex((entry) => entry.id === id);
+    return at < 0 ? chip_order.length : at;
+  };
+  list.sort((left, right) => rank(left.id) - rank(right.id));
+  add("record", "Record", rows.record);
+  return list.filter((chip) => chip.id !== "mode");
 }

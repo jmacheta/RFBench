@@ -3,7 +3,7 @@ import { chips } from "./groups";
 import type { JsonValue, SchemaJson } from "./panel";
 import fixture from "./fixtures/methods.json";
 import type { MeasurementMethod } from "./measurement";
-import { chipSummary, markerSummary, measureSummary, traceSummary } from "./summary";
+import { chipText, chipSummary, markerSummary, measureSummary, traceSummary, type ChipContext } from "./summary";
 
 const methods = fixture.methods as MeasurementMethod[];
 
@@ -68,5 +68,17 @@ describe("section summaries", () => {
   it("says an option without a tag only while it is on", () => {
     const input: SchemaJson = { parameters: [{ id: "tone", label: "Tone", type: "boolean", group: "input" }] };
     expect([true, false].map((tone) => chipSummary(input, { tone }, chips(input)[0]))).toEqual([["Tone on"], []]);
+  });
+});
+
+describe("chipText", () => {
+  const context = { schema: {}, values: {}, recording: null, rbws: [0, 1000], offset: -3, planTitle: "Plan", settings: { traces: [], markers: [] } } as unknown as ChipContext;
+  const chip = (id: string) => ({ id, label: id, parameterIds: [], actionIds: [] });
+
+  it("says the offset, the computed bandwidth, the plan and a recording", () => {
+    expect(chipText(chip("amplitude"), context)).toEqual(["offset −3 dB"]);
+    expect(chipText(chip("bandwidth"), context)).toEqual(["RBW auto", "RBW 1 kHz"]);
+    expect(chipText(chip("standards"), context)).toEqual(["Plan"]);
+    expect(chipText(chip("record"), context)).toEqual(["off"]);
   });
 });
