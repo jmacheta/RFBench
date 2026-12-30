@@ -628,38 +628,35 @@ TEST(UsbDevices, ListsTheDevicesWithTheirIdsAndSkipsInterfaces) {
 }
 
 TEST(ChildProcess, RunsAProgramAndStopsIt) {
-  auto started = rfbench::transport::ChildProcess::start("/bin/sleep", {"30"}, {"RFBENCH_TEST=1"});
+  auto started = rfbench::transport::ChildProcess::start_with_channel("/bin/sleep", {"30"});
   ASSERT_TRUE(started.has_value());
-  EXPECT_TRUE(started->is_running());
+  EXPECT_TRUE(started->process.is_running());
   auto const begin = std::chrono::steady_clock::now();
-  started->stop();
-  EXPECT_FALSE(started->is_running());
+  started->process.stop();
+  EXPECT_FALSE(started->process.is_running());
   EXPECT_LT(std::chrono::steady_clock::now() - begin, rfbench::test_support::latency(2s)) << "sleep ends on SIGTERM";
-  auto missing = rfbench::transport::ChildProcess::start("/nonexistent/program", {}, {});
-  ASSERT_TRUE(missing.has_value()) << "exec fails in the child";
-  std::this_thread::sleep_for(50ms);
-  EXPECT_FALSE(missing->is_running());
+  EXPECT_FALSE(rfbench::transport::ChildProcess::start_with_channel("/nonexistent/program", {}).has_value());
 }
 
 TEST(ChildProcess, StopKillsAProgramThatIgnoresSigterm) {
   // sh traps SIGTERM away; stop() escalates to SIGKILL after the grace time and reaps the process.
-  auto started = rfbench::transport::ChildProcess::start("/bin/sh", {"-c", "trap '' TERM; while :; do sleep 0.1; done"}, {});
+  auto started = rfbench::transport::ChildProcess::start_with_channel("/bin/sh", {"-c", "trap '' TERM; while :; do sleep 0.1; done"});
   ASSERT_TRUE(started.has_value());
   auto const begin = std::chrono::steady_clock::now();
-  started->stop(200ms);
-  EXPECT_FALSE(started->is_running());
+  started->process.stop(200ms);
+  EXPECT_FALSE(started->process.is_running());
   EXPECT_LT(std::chrono::steady_clock::now() - begin, rfbench::test_support::latency(2s)) << "the kill ends the program within the grace time";
 }
 #else
 TEST(ChildProcess, RunsAProgramAndStopsIt) {
-  auto started = rfbench::transport::ChildProcess::start("C:\\windows\\system32\\cmd.exe", {"/c", "ping -n 30 127.0.0.1"}, {"RFBENCH_TEST=1"});
+  auto started = rfbench::transport::ChildProcess::start_with_channel("C:\\windows\\system32\\cmd.exe", {"/c", "ping -n 30 127.0.0.1", "&", "rem"});
   ASSERT_TRUE(started.has_value()) << started.error().message;
-  EXPECT_TRUE(started->is_running());
+  EXPECT_TRUE(started->process.is_running());
   auto const begin = std::chrono::steady_clock::now();
-  started->stop(200ms);
-  EXPECT_FALSE(started->is_running());
+  started->process.stop(200ms);
+  EXPECT_FALSE(started->process.is_running());
   EXPECT_LT(std::chrono::steady_clock::now() - begin, rfbench::test_support::latency(2s));
-  EXPECT_FALSE(rfbench::transport::ChildProcess::start("C:\\nonexistent\\program.exe", {}, {}).has_value());
+  EXPECT_FALSE(rfbench::transport::ChildProcess::start_with_channel("C:\\nonexistent\\program.exe", {}).has_value());
 }
 #endif
 
