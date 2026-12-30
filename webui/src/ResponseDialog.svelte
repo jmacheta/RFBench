@@ -130,7 +130,6 @@
     downloadBlob(new Blob([responseCsv(measured, run!.sweep, unitName, reference, about)], { type: "text/csv" }), exportFileName(session.deviceName, "response", run!.ended, "csv"));
   }
 
-  const nothing = (): void => {};
 </script>
 
 <dialog bind:this={dialog} class="calibration response" aria-label="Response of {session.deviceName}" onclose={() => { shown = false; found.close(); }}>
@@ -195,9 +194,6 @@
           markers={[]}
           activeId=""
           frameXUnit={run!.sweep === "frequency" ? "Hz" : "dBm"}
-          onDown={nothing}
-          onMove={nothing}
-          onMenu={nothing}
           onRange={(range) => (axis = range)}
           onFit={() => (axis = null)}
           onAutoRange={() => (axis = null)}

@@ -139,7 +139,6 @@
         };
   const csv = (): string | null => (trend.times.length === 0 ? null : trendCsv(trend, [`device=${session.deviceName}`, `stream=${stream.id}`, ...(vna ? [`channel=${only}`] : [])]));
   onMount(() => tile?.tools({ controls: viewControls, menu: () => [], picture, csv }));
-  const nothing = (): void => {};
 </script>
 
 {#snippet viewControls()}
@@ -165,9 +164,6 @@
     markers={[]}
     activeId=""
     frameXUnit="s"
-    onDown={nothing}
-    onMove={nothing}
-    onMenu={nothing}
     onRange={setRange}
     onFit={() => setRange(null)}
     onAutoRange={() => setRange(null)}

@@ -73,7 +73,6 @@
   const picture = (): ViewPicture | null =>
     frame === null || unit === null ? null : { subject: "", frame, stream, parts: [{ caption: "Phase noise", aspect: plot!.aspect(), draw: (width, height) => plot!.picture(width, height) }], traces: [], markers: [], facts: [] };
   onMount(() => tile?.tools({ controls: viewControls, menu: () => [], picture }));
-  const nothing = (): void => {};
 </script>
 
 {#snippet viewControls()}
@@ -98,9 +97,6 @@
     markers={[]}
     activeId=""
     frameXUnit="Hz"
-    onDown={nothing}
-    onMove={nothing}
-    onMenu={nothing}
     onRange={setRange}
     onFit={() => unit !== null && setRange(stableLevelAxis(unit.data))}
     onAutoRange={() => onSettings({ autoscale: true, ranges: {} })}

@@ -87,7 +87,6 @@
           facts: rows,
         };
   onMount(() => tile?.tools({ menu: () => [], picture }));
-  const nothing = (): void => {};
 </script>
 
 <div class="part">
@@ -105,13 +104,6 @@
       markers={[]}
       activeId=""
       frameXUnit="dB"
-      onDown={nothing}
-      onMove={nothing}
-      onMenu={nothing}
-      onRange={nothing}
-      onFit={nothing}
-      onAutoRange={nothing}
-      onResetRange={nothing}
     />
     <ReadoutCorner rows={[]} results={rows} {warnings} />
   {/if}
