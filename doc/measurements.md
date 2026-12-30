@@ -53,6 +53,10 @@ A peak counts only if the trace falls by the *peak excursion* (6 dB) on both sid
 | Filter | bandwidth, center, Q, insertion loss | S21 or S12 |
 | Compression | input level where the gain drops by 1 dB | a VNA power sweep |
 
+A spurious range or mask segment has no verdict when nothing of it was looked at: it lies in the line at 0 Hz of the
+sweep, inside the excluded range around the carrier, or between two points. Partly hidden by that line, it can only fail.
+A limit's bandwidth near an edge is taken inside the range and the span.
+
 **Noise figure:** end the input in 50 ohm at room temperature. Alone this gives the receiver's own figure. With a device of
 known gain in front it gives both; enter the receiver's own figure, measured first, to remove it. Signals in the window
 count as noise.
@@ -172,6 +176,9 @@ it as JSON. An imported profile is always *Custom*, also one saved from a standa
 | `min_width` | of `obw` with `inside`: the narrowest that passes, Hz or widths |
 | `highest` | of `power`: the reference is the highest point, not the channel power |
 | `conditions` | `rbw`, `vbw_ratio`, `sweep_time`, `attenuation`, `ref_level`, `detector`, `trace_mode`, `sweeps`, `zero_span`; absent means as the device has it |
+
+A limit or step that the channel width leaves without a range, or a bandwidth under 1 Hz, is refused. An empty limit is
+left out only where other limits counted from the same place reach its `stop`.
 
 At most 64 steps and 64 limits. Any other key is refused. Any condition can be `{"input": "<id>"}` to be asked for before the start. The inputs
 `carrier`, `width`, `band_start` and `band_stop` are asked for where the profile uses them.
