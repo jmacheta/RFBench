@@ -104,6 +104,7 @@ struct LimitResult {
   std::vector<LimitRange> ranges;       // the failing x ranges, merged, capped
   std::vector<LinePiece> segments = {}; // one per pair of the line's points
   std::string unit;                     // the unit the margins are in
+  std::optional<LimitPoint> shift;      // a relative line's offset from its reference, evaluated or not
 
   /**
    * Whether two results are the same.

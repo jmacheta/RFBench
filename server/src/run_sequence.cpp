@@ -20,7 +20,6 @@ namespace rfbench::server {
 namespace {
 
 constexpr double point_slack = 1e-3; // of the spacing: what a point may miss an edge of a part by
-constexpr double narrow_rbws = 10;   // the span of a sweep around an emission, where the device has no zero span
 constexpr double most_rise = 1.2;    // of the time left from one sweep to the next
 
 /** The choice of a parameter that stands for `tag_value`. */
@@ -622,11 +621,6 @@ private:
     });
   }
 
-  [[nodiscard]] bool has_zero_span() const {
-    return sweeps.sweeper.center && sweeps.sweeper.span &&
-           std::ranges::any_of(sweeps.sweeper.span->ranges, [](device::Range const &one) { return one.min <= 0; });
-  }
-
   Result<void> remeasure(std::size_t index) {
     measure::ProfileStep const &step = about(index);
     auto const pending = measure::to_remeasure(data->result, index);
@@ -642,19 +636,11 @@ private:
   Result<void> measure_again(std::size_t index, std::uint32_t id) {
     measure::Conditions const &conditions = about(index).conditions;
     auto const emission = std::ranges::find(data->result.emissions, id, &RunEmission::id);
-    double const at_x = emission->found.x;
-    auto rules = rules_of(emission->step, 0, 0);
-    auto const bandwidth = measure::bandwidth_at(rules, at_x);
-    // What the step asks, else the limit's reference bandwidth, else what the prescan counted in.
-    double const prescan_rbw = data->result.sweeps_single(emission->step) ? data->result.asked_rbw(emission->step).value_or(0)
-                                                                          : data->result.steps[emission->step].windows.front().rbw;
-    double const rbw = data->result.asked_rbw(index).value_or(bandwidth.value_or(prescan_rbw));
-    bool const zero_span = conditions.zero_span && has_zero_span();
-    if(conditions.zero_span && !zero_span) {
+    measure::Remeasure const again = data->result.remeasure_of(index, *emission);
+    if(conditions.zero_span && !data->result.zero_span) {
       warn(index, "no zero span, a narrow sweep is used");
     }
-    double const half = zero_span ? 0 : std::max(narrow_rbws * rbw, 2 * bandwidth.value_or(0)) / 2;
-    if(auto const done = configure(index, rbw, {.from = std::max(at_x - half, 0.0), .to = at_x + half}); !done) {
+    if(auto const done = configure(index, again.rbw, again.span); !done) {
       return done;
     }
     if(auto const done = report_used(index).and_then([this] { return sweeps.set_sweeping(true); }); !done) {
@@ -669,18 +655,18 @@ private:
       }
       last = std::move(*swept);
       hold.add(last.trace.level, conditions.trace_mode);
-      update([&] { count(index, turn, 2 * half, last.rbw); }, false);
+      update([&] { count(index, turn, again.width, last.rbw); }, false);
     }
-    rules = rules_of(emission->step, last.rbw, last.noise_bandwidth);
+    auto const rules = rules_of(emission->step, last.rbw, last.noise_bandwidth);
     last.trace.level = hold.levels();
     auto const final = measure::final_level(
-        last.trace, rules, at_x,
-        {.zero_span = zero_span, .detector = data->result.steps[index].used.value("detector", std::string{}), .on_above = about(index).on_above});
+        last.trace, rules, emission->found.x,
+        {.zero_span = again.width == 0, .detector = data->result.steps[index].used.value("detector", std::string{}), .on_above = about(index).on_above});
     for(auto const &warning : final.warnings) {
       warn(index, warning);
     }
     if(!final.found) {
-      warn(index, std::format("no final level at {:g} Hz", at_x));
+      warn(index, std::format("no final level at {:g} Hz", emission->found.x));
       return {};
     }
     update([&] {

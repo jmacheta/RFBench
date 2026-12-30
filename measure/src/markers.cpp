@@ -325,6 +325,7 @@ std::vector<Readout> evaluate_markers(device::Frame const &frame, device::Schema
                     .formats = {},
                     .dx = {},
                     .dy = {},
+                    .dy_unit = {},
                     .left = {},
                     .right = {},
                     .noise = {},
@@ -370,6 +371,7 @@ std::vector<Readout> evaluate_markers(device::Frame const &frame, device::Schema
        where.found && reference != nullptr && reference->found && reference->channel == where.channel) {
       readout.dx = where.x - reference->x;
       readout.dy = where.level - reference->level;
+      readout.dy_unit = is_complex(channel) || scale_of(channel.unit) != Scale::plain ? "dB" : channel.unit;
     }
     if(where.found && readout.value.has_value()) {
       auto &unwrapped = unwraps[channel_index];

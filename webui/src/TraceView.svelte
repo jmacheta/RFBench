@@ -52,7 +52,7 @@
 
   let frame = $state.raw<DecodedFrame | null>(null);
   // A stream's run, on its result stream alone.
-  const run = $derived(isRunStream(schema, stream.id) ? (session.runs.status ?? (session.runs.plan === null ? null : plannedRun(session.runs.plan, session.runs.fields?.steps))) : null);
+  const run = $derived(isRunStream(schema, stream.id) ? (session.runs.status ?? (session.runs.plan === null ? null : plannedRun(session.runs.plan, session.runs.fields?.steps, session.runs.estimate?.limits))) : null);
   // Before the first sweep of a run the last frame is the run's before.
   const shown = $derived(run === null ? frame : resultFrame(run.unit === "" ? null : frame, run, session.deviceId, stream.id, stream.channels?.[0] ?? "trace[1]"));
   const frameXUnit = $derived(shown?.header.x.unit ?? "");
@@ -105,7 +105,6 @@
     const begin = counter === null ? 0 : performance.now();
     const result = traceUnits({
       frame: current,
-      schema,
       values,
       settings,
       traceSettings,

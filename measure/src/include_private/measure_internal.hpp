@@ -300,6 +300,8 @@ inline void warn_narrow(MeasurementResult &out, Limit const &limit, double rbw, 
   }
 }
 
+inline bool detector_suits_noise(Provenance const &prov) { return prov.detector == "sample" || prov.detector == "rms"; }
+
 /** dB; nullopt when the detector or a trace mode allows none, with the reasons in `warnings`. */
 inline std::optional<double> noise_correction(Provenance const &prov, TraceMode mode, std::vector<std::string> &warnings) {
   bool const held =
@@ -308,7 +310,7 @@ inline std::optional<double> noise_correction(Provenance const &prov, TraceMode 
     warnings.emplace_back("held trace");
     return std::nullopt;
   }
-  if(prov.detector != "sample" && prov.detector != "rms") {
+  if(!detector_suits_noise(prov)) {
     warnings.emplace_back("a noise density needs the RMS or sample detector" + (prov.detector.empty() ? std::string{} : ", not " + prov.detector));
     return std::nullopt;
   }
@@ -329,12 +331,16 @@ inline std::optional<double> noise_correction(Provenance const &prov, TraceMode 
 /** Returns why they are refused. */
 [[nodiscard]] std::optional<std::string> check_deembed(ExtensionSpec const &extension, std::vector<FixtureSpec> const &fixtures);
 
+struct TimeDomainOfFrame {
+  TimeDomainResult result;
+  std::vector<std::optional<std::vector<std::complex<float>>>> gated; // per channel of the frame, set with the gate on
+};
+
 /**
  * The transform for the header's `time_domain`; with the gate on, also the gated S of each complex channel, which replaces its data
  * for every later step.
  */
-[[nodiscard]] TimeDomainResult time_domain_of(device::Frame const &frame, TimeDomainSpec const &spec,
-                                              std::vector<std::optional<std::vector<std::complex<float>>>> &gated);
+[[nodiscard]] TimeDomainOfFrame time_domain_of(device::Frame const &frame, TimeDomainSpec const &spec);
 
 // A point without a value has level -inf, which wins no search, and power NaN.
 struct Prepared {

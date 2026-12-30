@@ -3,7 +3,7 @@ import { axisSetting } from "./axis";
 import { failingOf, limitPieces, sampleLimitLine } from "./limits";
 import { measureOfFrame, type LimitSetting, type MarkerSetting, type Readout, type StreamSettings } from "./measure";
 import { artOf, measurementOf, type MeasurementArt } from "./measurement";
-import type { JsonValue, SchemaJson, TableValue } from "./panel";
+import type { JsonValue, TableValue } from "./panel";
 import { axisValues, channelValues, defaultLevelAxis, frameToPlotData, tablePoints, type PlotData, type PlotMarker, type PlotPoint, type PlotSeries, type PlotUnit } from "./plot";
 import type { DecodedFrame } from "./protocol";
 import { plotLevel, plotX, readoutChannelIndex } from "./readout";
@@ -12,7 +12,6 @@ import { drawnMemories, drawnTraces, holds, mathApplied, memoryDash, type DrawnM
 
 export interface TraceInput {
   frame: DecodedFrame;
-  schema: SchemaJson;
   values: Record<string, JsonValue | undefined>;
   settings: Record<string, JsonValue>; // the tile's
   traceSettings: StreamSettings;
@@ -35,7 +34,7 @@ export interface TraceInput {
 
 /** The plots of one trace frame, and the memory traces in them. */
 export function traceUnits(input: TraceInput): { units: PlotUnit[]; memories: DrawnMemory[] } {
-  const { frame: current, schema, settings, traceSettings, channels, frameXUnit, run, peakTables } = input;
+  const { frame: current, settings, traceSettings, channels, frameXUnit, run, peakTables } = input;
   const data = frameToPlotData(current);
   if (data === null) {
     return { units: [], memories: [] };
@@ -44,7 +43,6 @@ export function traceUnits(input: TraceInput): { units: PlotUnit[]; memories: Dr
   const firstChannel = channels[0] ?? "";
   const header = measureOfFrame(current);
   const drawn = drawnMemories(input.memories, current, traceSettings.traces, channels);
-  const entries = header?.traces ?? [];
   const channelIds = data.series.map((series) => series.id);
   const live = drawnTraces(current, traceSettings.traces, input.hidden, channels);
   const readouts = header?.markers ?? [];
@@ -99,39 +97,20 @@ export function traceUnits(input: TraceInput): { units: PlotUnit[]; memories: Dr
   const memorySeries = (memories: DrawnMemory[]): PlotSeries[] =>
     memories.map(({ id, slot, name, frame: file }) => ({ id: name, unit: file.channels[0].unit, values: channelValues(file.channels[0]), dash: memoryDash(slot), color: id }));
 
-  /** null when the reference is missing: the line is not drawn then */
-  const referenceShift = (line: LimitSetting): { x: number; y: number } | null => {
-    if (line.relative !== true) {
-      return { x: 0, y: 0 };
-    }
-    if (line.reference === "ref_level") {
-      if ((header?.transducers ?? null) !== null) {
-        return null; // the reference level does not include the transducers
-      }
-      const parameter = (schema.parameters ?? []).find((candidate) => candidate.tag === "spectrum.ref_level");
-      const value = parameter === undefined ? undefined : input.values[parameter.id];
-      return typeof value === "number" ? { x: 0, y: value + (input.levelOffset ?? 0) + (header?.level_offset ?? 0) } : null;
-    }
-    // The server skips a marker on another channel than the line's target.
-    const target = line.channel ?? entries.find((entry) => entry.id === (line.trace_no ?? 1))?.source ?? "";
-    const readout = readouts.find((candidate) => candidate.id === line.reference && candidate.found && candidate.channel === target);
-    const level = readout === undefined || readout.x === undefined ? null : plotLevel(readout.y);
-    return level === null ? null : { x: readout?.x ?? 0, y: level };
-  };
-
   /** The verdict is the server's. */
   const limitSeries = (keeps: (line: LimitSetting) => boolean): PlotSeries[] =>
     (traceSettings.limits ?? []).flatMap((line) => {
       if (!input.lineShown(line.id) || !keeps(line)) {
         return [];
       }
-      const shift = referenceShift(line);
-      if (shift === null) {
+      const entry = header?.limits?.lines.find((candidate) => candidate.id === line.id);
+      // where a relative line stands is the server's: no shift, no reference, no line
+      const [shiftX, shiftY] = line.relative === true ? (entry?.shift ?? []) : [0, 0];
+      if (typeof shiftX !== "number" || typeof shiftY !== "number") {
         return [];
       }
-      const entry = header?.limits?.lines.find((candidate) => candidate.id === line.id);
       const failing = failingOf(entry, data.xUnit);
-      return [{ id: `line:${line.id}`, unit: data.series[0]?.unit ?? "", values: Float64Array.from(sampleLimitLine(line, data.x, data.xUnit, shift.x, shift.y)), dash: [6, 4], pieces: limitPieces(line, entry, data.xUnit, shift.x), failing }];
+      return [{ id: `line:${line.id}`, unit: data.series[0]?.unit ?? "", values: Float64Array.from(sampleLimitLine(line, data.x, data.xUnit, shiftX, shiftY)), dash: [6, 4], pieces: limitPieces(line, entry, data.xUnit, shiftX), failing }];
     });
 
   const names = (unitData: PlotData): { name: string; x: number; y: number }[] =>

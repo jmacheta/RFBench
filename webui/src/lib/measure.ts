@@ -263,6 +263,7 @@ export interface Readout {
   formats?: PointFormats | null; // every format of the point on a complex channel; absent on a real one
   dx?: number;
   dy?: number;
+  dy_unit?: string; // the unit of dy
   left?: number;
   right?: number;
   bandwidth?: number;
@@ -291,6 +292,7 @@ export interface LimitEntry {
   ranges?: [number, number][];
   segments?: { state: LimitState; margin: number | null }[]; // one per pair of the line's points
   unit?: string; // the unit the margins are in
+  shift?: [number, number]; // a relative line: x and y of its reference
   reason: string; // why the line was skipped, "" when it was evaluated
 }
 
@@ -346,7 +348,7 @@ export interface TimeDomainReadout {
   reason: string; // why the transform refused, "" when it computed
   warnings: string[]; // the reasons it carried, e.g. a NaN point treated as 0
   time: (number | string)[]; // the time grid, s, one per output point
-  distance: Record<string, (number | string)[]>; // the distance grid in m, keyed `reflection` and `transmission`
+  distance: { reflection?: (number | string)[]; transmission?: (number | string)[] }; // m, empty when refused
   channels: ChannelArrays; // the response of each channel of the frame, null for a real one
   faults: TimeDomainFault[][]; // the distance-to-fault list of each channel, empty for a transmission
 }

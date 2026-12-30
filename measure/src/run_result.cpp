@@ -158,7 +158,7 @@ StepVerdict RunResult::step_verdict(std::size_t step) const {
   }
   if(action == StepAction::obw) {
     out.passed = steps[step].fits;
-  } else if(out.worst && out.worst->margin < 0) {
+  } else if(out.worst && !out.worst->passed()) {
     out.passed = false;
   } else if(out.worst && steps[step].covered && !waits && !lacks_reference(*this, step)) {
     out.passed = true;

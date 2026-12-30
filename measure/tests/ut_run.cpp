@@ -783,3 +783,25 @@ TEST(RunProfile, AFieldWithoutABoundIsRefusedWithoutNamingOne) {
   ASSERT_FALSE(out.has_value());
   EXPECT_TRUE(out.error().ends_with("or_dbm is not a number")) << out.error();
 }
+
+namespace {
+TEST(RunTimes, AnEmissionIsMeasuredAgainInItsLimitsBandwidthElseInItsOwnWindowsRbw) {
+  RunResult run;
+  run.profile = parsed(profile({step(Json::object()), step({{"id", "again"}})}));
+  run.steps.resize(2);
+  for(double const from : {1e6, 3e6}) {
+    run.steps[0].windows.push_back({.span = {.from = from, .to = from + 1e6}, .trace = {}, .worst = {}});
+    run.steps[0].windows.back().rbw = from / 1000; // 1 and 3 kHz
+  }
+  RunEmission const emission{.id = 1, .step = 0, .found = {.x = 3.5e6}};
+  run.zero_span = true;
+  Remeasure const own = run.remeasure_of(1, emission);
+  EXPECT_DOUBLE_EQ(own.rbw, 3000);
+  EXPECT_DOUBLE_EQ(own.width, 30000); // ten RBWs, the step not asking for zero span
+  EXPECT_DOUBLE_EQ(own.span.from, 3.485e6);
+  run.limits = {{.limit = flat(1e6, 5e6, -30, 100e3)}};
+  Remeasure const limited = run.remeasure_of(1, emission);
+  EXPECT_DOUBLE_EQ(limited.rbw, 100e3);
+  EXPECT_DOUBLE_EQ(limited.width, 1e6); // ten RBWs, more than two bandwidths
+}
+} // namespace

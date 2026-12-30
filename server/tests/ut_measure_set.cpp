@@ -356,7 +356,7 @@ TEST_F(Server, MeasureSetRefusesTimeDomainErrors) {
        "a time_domain gate must be an object with the gate fields"},
       {with(nlohmann::json{{"mode", "nope"}}), "time_domain mode is not off, lowpass_impulse, lowpass_step or bandpass"},
       {with(nlohmann::json{{"mode", "bandpass"}, {"window", "nope"}}), "time_domain window is not rect, hamming, hann or kaiser"},
-      {with(nlohmann::json{{"mode", "bandpass"}, {"kaiser_beta", -1}}), "time_domain kaiser_beta is not a number of at least 0"},
+      {with(nlohmann::json{{"mode", "bandpass"}, {"kaiser_beta", -1}}), "time_domain kaiser_beta is not 0 to 100"},
       {with(nlohmann::json{{"mode", "bandpass"}, {"velocity_factor", 0}}), "time_domain velocity_factor is not above 0 and at most 1"},
       {with(nlohmann::json{{"mode", "bandpass"}, {"velocity_factor", 1.5}}), "time_domain velocity_factor is not above 0 and at most 1"},
       {with(nlohmann::json{{"mode", "bandpass"},

@@ -163,8 +163,9 @@ test("a line made relative to the reference level is taken by the server, with n
   await page.getByLabel("Reference of L1").selectOption("ref_level");
   await expect(sect(page, "L1")).toContainText("dB · 2 points");
   await expect(page.getByLabel("L1 point 1 y")).toHaveValue("0");
-  // The server takes it and says what else it needs: this device states no reference level.
-  await expect(sect(page, "L1").locator("xpath=..")).toContainText("Not evaluated: no reference level");
+  // The sim states its reference level in each frame: the line is evaluated against it.
+  await expect(badge(page)).toHaveText(/PASS|FAIL/);
+  await expect(sect(page, "L1").locator("xpath=..")).not.toContainText("Not evaluated");
   for (const scheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme: scheme });
     await page.screenshot({ path: `test-results/limit-relative-${scheme}.png` });

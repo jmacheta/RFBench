@@ -178,6 +178,4 @@ std::expected<std::vector<FixturePoint>, std::string> parse_touchstone(std::stri
   return points;
 }
 
-std::expected<std::vector<FixturePoint>, std::string> parse_s2p(std::string_view text) { return parse_touchstone(text, 2); }
-
 } // namespace rfbench::measure

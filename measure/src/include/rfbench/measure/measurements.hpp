@@ -168,6 +168,7 @@ struct MeasurementResult {
   std::optional<bool> passed = std::nullopt; // nullopt: no limit, or not decided
   std::string reason = {};                   // why there is no value
   std::vector<std::string> warnings = {};
+  bool unsuited_detector = false; // a noise density wants another detector
   std::vector<Row> rows = {};
   Art art = {};
   std::vector<Point> curve = {}; // phase_noise: L(f), x the offset, y in dBc/Hz

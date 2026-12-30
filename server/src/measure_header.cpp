@@ -110,6 +110,9 @@ nlohmann::json measurement_json(measure::MeasurementResult const &measurement) {
                      {"rows", std::move(rows)}, {"art", art_json(measurement.art)}};
   put(out, "value", measurement.value);
   put(out, "bound", measurement.bound);
+  if(measurement.unsuited_detector) {
+    out["unsuited_detector"] = true;
+  }
   if(!measurement.value.has_value()) {
     out["reason"] = measurement.reason;
   }
@@ -212,6 +215,9 @@ nlohmann::json readout_json(measure::Readout const &readout) {
       out[key] = field->value();
     }
   }
+  if(readout.dy.has_value()) {
+    out["dy_unit"] = readout.dy_unit;
+  }
   if(readout.noise.has_value()) {
     out["noise_unit"] = readout.noise_unit;
   }
@@ -227,6 +233,9 @@ nlohmann::json limits_json(measure::LimitsReport const &report) {
   for(auto const &line : report.lines) {
     complete = complete && line.evaluated;
     nlohmann::json entry{{"id", line.id}, {"name", line.name}, {"reason", line.reason}};
+    if(line.shift.has_value()) {
+      entry["shift"] = nlohmann::json{line.shift->x, line.shift->y};
+    }
     if(line.evaluated) {
       entry["passed"] = line.passed;
       if(line.worst_margin.has_value()) {
@@ -284,13 +293,13 @@ nlohmann::json ripple_json(measure::RippleReport const &report) {
 }
 
 nlohmann::json time_domain_json(measure::TimeDomainResult const &time_domain_result) {
-  nlohmann::json out{{"mode", time_domain_result.mode}, {"reason", time_domain_result.reason}, {"warnings", time_domain_result.warnings}};
+  nlohmann::json out{{"mode", mode_name(time_domain_result.mode)}, {"reason", time_domain_result.reason}, {"warnings", time_domain_result.warnings}};
   out["time"] = limited_array(time_domain_result.time);
-  nlohmann::json distance = nlohmann::json::object();
-  for(auto const &[kind, values] : time_domain_result.distance) {
-    distance[kind] = limited_array(values);
+  out["distance"] = nlohmann::json::object();
+  if(!time_domain_result.time.empty()) {
+    out["distance"] = {{"reflection", limited_array(time_domain_result.reflection_distance)},
+                       {"transmission", limited_array(time_domain_result.transmission_distance)}};
   }
-  out["distance"] = std::move(distance);
   out["channels"] = channel_arrays(time_domain_result.values);
   nlohmann::json faults = nlohmann::json::array();
   for(auto const &list : time_domain_result.faults) {

@@ -72,6 +72,14 @@ std::string name_of(std::array<std::pair<std::string_view, Value>, N> const &tab
   auto const found = std::ranges::find(table, value, &std::pair<std::string_view, Value>::second);
   return std::string{found == table.end() ? otherwise : found->first};
 }
+inline constexpr std::array<std::pair<std::string_view, measure::TimeMode>, 4> time_modes{{
+    {"off", measure::TimeMode::off},
+    {"lowpass_impulse", measure::TimeMode::lowpass_impulse},
+    {"lowpass_step", measure::TimeMode::lowpass_step},
+    {"bandpass", measure::TimeMode::bandpass},
+}};
+
+inline std::string mode_name(measure::TimeMode mode) { return name_of(time_modes, mode, "off"); }
 inline std::string mode_name(measure::TraceMode mode) { return name_of(trace_modes, mode, "clear_write"); }
 inline std::string kind_name(measure::MarkerKind kind) { return name_of(marker_kinds, kind, "peak"); }
 inline std::string kind_name(measure::TransducerKind kind) { return name_of(transducer_kinds, kind, ""); }

@@ -141,6 +141,7 @@ std::set<std::string> result_keys() {
                .limits = {{.from = 0, .to = 1, .y = 1, .y2 = 1}},
                .marks = {{.x = 1, .y = 1, .label = "f1"}}};
     one.curve = {{.x = 1, .y = 1}};
+    one.unsuited_detector = true;
     // A result without a value carries its reason instead.
     measure::Result refused{};
     refused.measurement = measure::MeasurementResult{.id = "toi", .reason = "why"};
@@ -159,15 +160,21 @@ std::set<std::string> result_keys() {
     marker.y.reset();
     marker.value = std::complex<double>{1, 1};
     result.markers.push_back(marker);
-    result.limits = measure::LimitsReport{
-        .passed = true, .lines = {{.id = "L1", .name = {}, .evaluated = true, .worst_margin = 1, .ranges = {{.start = 0, .end = 1}}}}};
+    result.limits = measure::LimitsReport{.passed = true,
+                                          .lines = {{.id = "L1",
+                                                     .name = {},
+                                                     .evaluated = true,
+                                                     .worst_margin = 1,
+                                                     .ranges = {{.start = 0, .end = 1}},
+                                                     .shift = measure::LimitPoint{.x = 1, .y = 1}}}};
     result.ripple = measure::RippleReport{.passed = true, .tables = {{.id = "R1", .name = {}, .evaluated = true, .bands = {{.measured = 1}}}}};
     // NOLINTEND(clang-diagnostic-missing-designated-field-initializers)
     result.delay = {{1}};
     result.unwrap = {{1}};
-    measure::TimeDomainResult time_domain{.mode = "bandpass"};
+    measure::TimeDomainResult time_domain{.mode = measure::TimeMode::bandpass};
     time_domain.time = {0};
-    time_domain.distance = {{"*", {1}}};
+    time_domain.reflection_distance = {1};
+    time_domain.transmission_distance = {1};
     time_domain.values = {{1}};
     time_domain.faults = {{{.distance = 1, .level_db = 1}}};
     time_domain.gate = measure::TimeGateSpec{.on = true};

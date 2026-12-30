@@ -10,6 +10,7 @@ export interface ListedDevice {
   address: string;
   label?: string;
   serial?: string;
+  role?: string;
 }
 
 /** What discovery finds, open or not. */

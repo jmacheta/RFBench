@@ -253,6 +253,7 @@ type ResultKey =
   | Below<"ripple.tables.bands", RippleBandResult>
   | Below<"time_domain", TimeDomainReadout>
   | Below<"time_domain.faults", TimeDomainFault>
+  | Below<"time_domain.distance", TimeDomainReadout["distance"]>
   | "time_gate.start"
   | "time_gate.stop"
   | "transducers.factors"
@@ -277,6 +278,7 @@ export const measure_result_keys: Record<ResultKey, string | null> = {
   "limits.lines.reason": "MarkersControls.svelte",
   "limits.lines.segments": "lib/measure.ts",
   "limits.lines.unit": "MarkersControls.svelte",
+  "limits.lines.shift": "lib/trace_units.ts",
   "limits.lines.worst_margin": "lib/measure.ts",
   "limits.lines.worst_x": "lib/measure.ts",
   "limits.passed": "LimitLines.svelte",
@@ -285,6 +287,7 @@ export const measure_result_keys: Record<ResultKey, string | null> = {
   "markers.channel": "PlotMenu.svelte",
   "markers.dx": "lib/measure.ts",
   "markers.dy": "lib/measure.ts",
+  "markers.dy_unit": "lib/readout.ts",
   "markers.formats": "lib/measure.ts",
   "markers.formats.b": "lib/measure.ts",
   "markers.formats.delay": "lib/readout.ts",
@@ -332,6 +335,8 @@ export const measure_result_keys: Record<ResultKey, string | null> = {
   time_domain: "TimeDomainControls.svelte",
   "time_domain.channels": "TimeDomainControls.svelte",
   "time_domain.distance": "TimeDomainControls.svelte",
+  "time_domain.distance.reflection": "lib/vna.ts",
+  "time_domain.distance.transmission": "lib/vna.ts",
   "time_domain.faults": "lib/vna_scene.ts",
   "time_domain.faults.distance": "lib/vna_scene.ts",
   "time_domain.faults.level_db": "lib/measure.ts",
@@ -400,6 +405,7 @@ export const measure_result_keys: Record<ResultKey, string | null> = {
   "measurement.unit": "lib/measurement.ts",
   "measurement.value": "lib/measurement.ts",
   "measurement.warnings": "lib/measurement.ts",
+  "measurement.unsuited_detector": "Measurement.svelte",
 };
 
 type HeaderKey = Exclude<keyof FrameHeader, "measure"> | Below<"x", Axis> | Below<"y", Axis> | Below<"channels", ChannelSpec> | Below<"input_warning", InputWarning>;

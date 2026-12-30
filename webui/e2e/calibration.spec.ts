@@ -329,3 +329,13 @@ test("a module closed while the dialog is open is no longer offered", async ({ p
   await server.rpc("device.close", { device: other, force: true });
   await expect(modules).toHaveCount(1);
 });
+
+test("opening the dialog does not take the devices that are no module into use", async ({ page }) => {
+  const { chip } = await openDialog(page);
+  await dialog(page).getByRole("button", { name: "Close" }).click();
+  const [other] = await server.open("sim:analyzer"); // after the page took the devices of its cards
+  await chip.click();
+  await expect(dialog(page).getByRole("button", { name: "Detect ports", exact: true })).toBeEnabled();
+  // It stays open for others while the page watches it.
+  expect(await server.rpc("device.close", { device: other })).not.toHaveProperty("closed", false);
+});

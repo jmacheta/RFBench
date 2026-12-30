@@ -163,6 +163,7 @@ TEST_F(MeasurementRun, AHarmonicOverItsLimitFailsWithItsLevelMarginAndNumber) {
     EXPECT_NEAR(one["margin"].get<double>(), -10, 0.05);
     EXPECT_EQ(one["harmonic"], harmonic);
     EXPECT_EQ(one["stage"], "prescan");
+    EXPECT_EQ(one["passed"], false);
     EXPECT_EQ(one["step"], "high");
   }
   auto const step = step_of(run, "high");
@@ -797,6 +798,10 @@ TEST_F(MeasurementRun, TheEstimateIsNearTheTimeARunTakesAfterOneSweep) {
   EXPECT_LT(estimate["steps"][0]["seconds"], estimate["seconds"]); // and the settings before the first sweep
   // 10 kHz was never timed: no time and no suggestion.
   EXPECT_TRUE(estimate["single"]["seconds"].is_null());
+  EXPECT_EQ(estimate["single"]["rbw_hz"], 10e3);
+  // The limit line of the plan, before any sweep: nothing judged yet.
+  ASSERT_FALSE(estimate["limits"].empty()) << estimate.dump();
+  EXPECT_TRUE(estimate["limits"][0]["state"].is_null());
   EXPECT_EQ(estimate["suggested"], "profile");
   auto const begun = std::chrono::steady_clock::now();
   ASSERT_EQ(run(timed(4))["state"], "done");

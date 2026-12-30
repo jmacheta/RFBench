@@ -91,7 +91,7 @@
       return;
     }
     const held = new Set(others.map((other) => other.deviceId));
-    others = [...others, ...devices.filter((entry) => entry.device !== session.deviceId && !held.has(entry.device)).map((entry) => pool.acquire(entry.device))];
+    others = [...others, ...devices.filter((entry) => isModule(entry) && entry.device !== session.deviceId && !held.has(entry.device)).map((entry) => pool.acquire(entry.device))];
     listed = true;
   }
 

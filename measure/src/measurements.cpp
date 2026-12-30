@@ -432,6 +432,7 @@ void run_cnr(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInp
   row_of(out, "carrier").value = from_power(carrier.power, prepared.scale);
   row_of(out, "noise").value = from_power(noise.power, prepared.scale);
   auto const correction = noise_correction(prov, input.mode, out.warnings);
+  out.unsuited_detector = !detector_suits_noise(prov);
   if(!correction.has_value()) {
     return;
   }
@@ -468,6 +469,7 @@ void run_noise_figure(MeasurementResult &out, MeasurementSpec const &spec, Measu
     return;
   }
   auto const correction = noise_correction(prov, input.mode, out.warnings);
+  out.unsuited_detector = !detector_suits_noise(prov);
   if(!correction.has_value()) {
     return;
   }

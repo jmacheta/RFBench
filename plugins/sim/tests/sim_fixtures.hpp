@@ -24,7 +24,7 @@ inline conformance::Fixture analyzer_fixture() {
       {"unit.power", Value{std::string{"dBmV"}}, std::nullopt, "a write that changes the schema"},
       {"ref_level", Value{-30.0}, std::nullopt, "an in-range write the device accepts"},
   };
-  analyzer.shapes_data_deviations = {{"ref_level", false}};
+  analyzer.shapes_data_deviations = {{"ref_level", true}};
   analyzer.cancel_action = conformance::CancelAction{.id = "self_test", .arguments = {}};
   return analyzer;
 }

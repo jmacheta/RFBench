@@ -486,7 +486,7 @@
       "choices": [],
       "columns": [],
       "default_value": -20.0,
-      "description": "Top of the display's level axis; the plugin holds it, it shapes no data.",
+      "description": "Top of the display's level axis, held by the plugin.",
       "group": "spectrum",
       "id": "ref_level",
       "label": "Reference level",
@@ -498,7 +498,7 @@
           "step": 0.0
         }
       ],
-      "shapes_data": false,
+      "shapes_data": true,
       "tag": "spectrum.ref_level",
       "type": "real",
       "unit": "dBm"

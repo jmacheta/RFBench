@@ -277,7 +277,7 @@ describe("measure header texts", () => {
     expect(rows[4]).toMatchObject({ found: false, note: "not found" });
   });
   it("writes a delta of a unit without a power scale in that unit", () => {
-    const delta = (unit: string): string => cornerRows([{ id: "M2", channel: "t", found: true, unit, x: 1, y: 6000, dx: 0, dy: 5000, warnings: [] }], "s", "", 1)[0].delta;
+    const delta = (unit: string): string => cornerRows([{ id: "M2", channel: "t", found: true, unit, x: 1, y: 6000, dx: 0, dy: 5000, dy_unit: unit === "Hz" || unit === "%" ? unit : "dB", warnings: [] }], "s", "", 1)[0].delta;
     expect(delta("Hz")).toMatch(/ 5 kHz$/);
     expect(delta("Hz")).not.toContain("dB");
     for (const unit of ["dBm", "W", "V"]) {

@@ -94,6 +94,10 @@ TEST_F(Server, DiscoverGivesACalibrationModuleItsRole) {
   }
   EXPECT_EQ(roles["sim:ecal"], "calibration_module");
   EXPECT_EQ(roles["sim:analyzer"], "");
+  manager->request(client, request(3, "devices.list"));
+  auto const listed = wait_answer(*manager, client, 3);
+  ASSERT_TRUE(listed.has_value());
+  EXPECT_EQ((*listed)["result"]["devices"][0].value("role", ""), "calibration_module");
 }
 
 TEST_F(Server, DiscoverOrderIsSortedAndStable) {

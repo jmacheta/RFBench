@@ -118,12 +118,7 @@ struct IqSpectrum::State {
     for(auto &samples : pending) {
       samples.clear();
     }
-    for(auto &bins : power) {
-      std::ranges::fill(bins, 0.0);
-    }
-    ffts = 0;
-    overload = false;
-    uncalibrated = false;
+    clear_update();
   }
 
   void build() {

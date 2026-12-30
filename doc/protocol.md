@@ -63,7 +63,7 @@ after closing and reopening.
 | --- | --- | --- |
 | `hello` | `{"protocol": 2}` | `{"server", "protocol", "run"}`; `run` changes on every server start |
 | `devices.discover` | `{"local": bool}` optional | `{"devices": [{"address", "label", "serial", "in_use", "open", "role"?}]}`; `local`: without other servers' devices |
-| `devices.list` | | `{"devices": [{"device", "address", "label", "serial"}]}`: the open ones |
+| `devices.list` | | `{"devices": [{"device", "address", "label", "serial", "role"?}]}`: the open ones |
 | `device.open` | `{"address"}` | `{"device"}` |
 | `device.close` | `{"device", "force"?}` | `{"closed": true}`, or `{"closed": false, "users": n}` when others use it |
 | `device.watch` | `{"device", "streams"?: {stream: "latest" \| "all" \| "none"}}` | `{}`, then `device.schema`, `device.values` and frames |
@@ -76,7 +76,7 @@ after closing and reopening.
 | `operation.cancel` | `{"operation"}` | `{}`; any client may cancel |
 | `run.start` | `{"device", "stream", "profile", "inputs", "steps"?, "start"?, "stop"?, "rbw"?}` | `{}` |
 | `run.continue` | `{"device", "steps"?, "rbw"?}` | `{}`; without `steps`: the chosen ones not yet measured |
-| `run.estimate` | as `run.start` | `{"steps": [{"id", "sweeps", "seconds"}], "seconds", "single": {"seconds"} or null, "suggested"}` |
+| `run.estimate` | as `run.start` | `{"steps": [{"id", "sweeps", "seconds"}], "seconds", "single": {"seconds", "rbw_hz"} or null, "suggested", "limits"}` |
 | `run.stop` | `{"device"}` | `{}` |
 | `run.clear` | `{"device"}` | `{}`; refused while the run is under way |
 | `run.profiles` | | `{"profiles", "fields"}`: the standards' profiles; `fields` are the tables `steps` and `limits` of their form |
@@ -221,9 +221,10 @@ stream `S` the schema also has computed streams `S.spectrum`, `S.time`, `S.const
 | `spectrum` | on `S.spectrum`: `rbw`, `window` (`flat_top`), `detector` (`average`, `peak`) |
 | `iq_view` | on the other computed streams: `source`, `span`, `offset`, `bandwidth`, `demod` (`am`, `fm`, `pm`), `low_pass`, `high_pass`, `deemphasis` |
 
-A processed frame's `measure` header holds `traces`, `markers` (`id`, `found`, `x`, `y`, `dx`, `dy`, ...), `limits` and
-`ripple` (`passed`, per line `worst_margin`, failing `ranges` and `segments` with `state` `pass`, `close` or `fail`),
-`measurement` (`label`, `value`, `unit`, `bound`, `passed`, `warnings`, `rows`, and `art` to draw), `delay` and `unwrap`
+A processed frame's `measure` header holds `traces`, `markers` (`id`, `found`, `x`, `y`, `dx`, `dy`, `dy_unit`, ...), `limits` and
+`ripple` (`passed`, per line `worst_margin`, failing `ranges` and `segments` with `state` `pass`, `close` or `fail`; a
+relative limit line also `shift` `[x, y]`, the reference it stands on),
+`measurement` (`label`, `value`, `unit`, `bound`, `passed`, `warnings`, `unsuited_detector` (a noise density wants another detector), `rows`, and `art` to draw), `delay` and `unwrap`
 for S-parameters, `time_domain` and `transducers`.
 
 ### Files
@@ -284,7 +285,7 @@ end and both devices get their settings back.
 {"state": "running", "title": "...", "unit": "dBm", "passed": null, "judged": 2, "total": 6, "seconds_left": 42,
  "steps": [{"id": "s1", "state": "running", "sweep": 4, "sweeps": 10, "passed": null, "margin": 14.2, "warnings": []}],
  "limits": [{"from": 30e6, "to": 1e9, "y": -36, "y2": -36, "step": "s1", "margin": 4, "state": "close"}],
- "emissions": [{"id": 1, "x": 434e6, "level": -40, "limit": -36, "margin": 4, "stage": "prescan"}]}
+ "emissions": [{"id": 1, "x": 434e6, "level": -40, "limit": -36, "margin": 4, "passed": true, "stage": "prescan"}]}
 ```
 
 `rbw` is `"profile"` (default) or `"single"`: with `single` the sweep steps that ask an RMS detector and an RBW above
@@ -294,9 +295,10 @@ own bandwidth, and a max hold of such sums reads a pulsed signal high (the step 
 
 `run.estimate` changes nothing and is answered while the device sweeps or is busy. `seconds` is the profile's way (the
 steps and the settings before the first sweep),
-`single` the other as `{"seconds"}` (null where no step allows it), `steps` are those of the `rbw` asked; a time is null
+`single` the other as `{"seconds", "rbw_hz"}` (null where no step allows it), `steps` are those of the `rbw` asked; a time is null
 while the server has timed no sweep of the device, for `single` none of 10 kHz or narrower. `suggested` is `single` when
-that is known and not slower. A remeasure step counts the emissions found so far.
+that is known and not slower. A remeasure step counts the emissions found so far. `limits` is the limit line of the plan, as in the run's state,
+empty where no edge or reference is known yet.
 
 `state` is `running`, `stopping`, `stopped`, `done` or `failed` (`problem` says why); a step's is `off`, `waiting`,
 `running`, `measured` or `failed`. The result is the trace stream `<stream>.run`. A run goes on when its client leaves,

@@ -146,9 +146,10 @@ Schema SimDevice::schema_for(Mode mode) const {
     unit_power.choices = {option("dBm"), option("dBµV"), option("dBmV"), option("V"), option("W")};
     add(unit_power);
     Parameter ref_level = grouped("ref_level", "Reference level", Type::real, settings.unit, "spectrum");
-    ref_level.description = "Top of the display's level axis; the plugin holds it, it shapes no data.";
+    ref_level.description = "Top of the display's level axis, held by the plugin.";
     ref_level.ranges = {{from_dbm(min_ref_level_dbm, settings.unit), from_dbm(max_ref_level_dbm, settings.unit), 0}};
     ref_level.tag = "spectrum.ref_level";
+    ref_level.shapes_data = true; // a limit line relative to it reads it from the frame's provenance
     add(ref_level);
     Parameter display_range = grouped("display.range", "Display range", Type::real, "dB", "spectrum");
     display_range.description = "Level span from the reference level down; the plot's y axis follows it.";
