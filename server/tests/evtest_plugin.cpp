@@ -246,7 +246,11 @@ private:
 class SearchDevice final : public Device {
 public:
   SearchDevice(bool attenuator, bool signal, bool images, bool hot) : attenuator(attenuator), signal(signal), images(images), hot(hot) {
-    values = {{"sweep.start", Value{1e9}}, {"sweep.stop", Value{2e9}}, {"continuous", Value{false}}, {"ref_level", Value{0.0}}};
+    values = {{"sweep.start", Value{1e9}},
+              {"sweep.stop", Value{2e9}},
+              {"continuous", Value{false}},
+              {"ref_level", Value{0.0}},
+              {"window", Value{"rectangle"}}};
     if(attenuator) {
       values.insert(values.end(), {{"attenuation", Value{0.0}}, {"attenuation.auto", images ? Value{} : Value{true}}});
     } else {
@@ -286,6 +290,10 @@ public:
       schema.parameters.back().access = Access::read;
     } else {
       add("gain", Type::real, "dB", "iq.gain", 60);
+    }
+    add("window", Type::choice, "", "spectrum.window", 0);
+    for(char const *id : {"rectangle", "flat_top"}) {
+      schema.parameters.back().choices.push_back(rfbench::device::Choice{.id = id, .label = id, .tag_value = id});
     }
     if(images) {
       add("signal_id", Type::boolean, "", "spectrum.image_rejection", 0);

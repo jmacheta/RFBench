@@ -3555,6 +3555,27 @@ TEST_F(Autoset, AReceiverWithoutAnAttenuatorRaisesItsGain) {
   EXPECT_EQ(values()["gain"], 30.0);
 }
 
+TEST_F(Autoset, ARunSweepsWithTheFlatTopWindowAndSetsTheOldOneBack) {
+  client = hello();
+  device = open_device(client, "evtest:search");
+  watch(client, device);
+  before = values();
+  nlohmann::json const step{{"id", "all"}, {"action", "sweep"}, {"start", 1.1e9}, {"stop", 1.3e9}, {"conditions", {{"sweeps", 2}}}};
+  nlohmann::json const limit{{"start", 1e9}, {"stop", 2e9}, {"level", -50}, {"unit", "dBm"}};
+  nlohmann::json const profile{{"steps", nlohmann::json::array({step})}, {"limits", nlohmann::json::array({limit})}};
+  auto const answer = ask("run.start", {{"stream", "spectrum"}, {"profile", profile}});
+  ASSERT_TRUE(answer.contains("result")) << answer.dump();
+  nlohmann::json run;
+  while(run.is_null() || run["state"] == "running") {
+    auto const event = wait_event(*manager, client, "run.status");
+    ASSERT_TRUE(event.has_value());
+    run = event->at("run");
+  }
+  EXPECT_EQ(run["state"], "done") << run.dump();
+  EXPECT_EQ(run["steps"][0]["used"]["window"], "flat_top") << run.dump();
+  EXPECT_EQ(values()["window"], "rectangle");
+}
+
 TEST_F(EvTest, EveryMeasurementKindReachesTheHeaderUnderItsKeys) {
   ClientId const client = hello();
   std::string const device = open_device(client, "evtest:signals");

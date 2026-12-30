@@ -750,7 +750,7 @@ TEST_F(MeasurementRun, TheEstimateIsNearTheTimeARunTakesAfterOneSweep) {
   auto const estimate = call("run.estimate", {{"stream", "spectrum"}, {"profile", timed(4)}}, client)["result"];
   ASSERT_EQ(estimate["steps"].size(), 1U) << estimate.dump();
   EXPECT_EQ(estimate["steps"][0]["sweeps"], 8);
-  EXPECT_EQ(estimate["steps"][0]["seconds"], estimate["seconds"]);
+  EXPECT_LT(estimate["steps"][0]["seconds"], estimate["seconds"]); // and the settings before the first sweep
   // 10 kHz was never timed: no time and no suggestion.
   EXPECT_TRUE(estimate["single"]["seconds"].is_null());
   EXPECT_EQ(estimate["suggested"], "profile");

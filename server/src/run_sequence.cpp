@@ -56,7 +56,7 @@ public:
               std::shared_ptr<MeasurementRun> data)
       : SweepCalls(manager, std::move(calls), std::move(entry), std::move(sweeper)), data(std::move(data)), corrections(this->data->layer),
         detector(tagged(schema, "spectrum.detector")), trace_mode(tagged(schema, "spectrum.trace_mode")), vbw(tagged(schema, "spectrum.vbw")),
-        sweep_time(tagged(schema, "spectrum.sweep_time")) {}
+        sweep_time(tagged(schema, "spectrum.sweep_time")), fft_window(tagged(schema, "spectrum.window")) {}
 
   void operator()() {
     auto const result = execute();
@@ -66,7 +66,7 @@ public:
 private:
   Result<void> execute() {
     std::vector<device::Id> ids;
-    for(auto const &parameter : {detector, trace_mode, vbw, sweep_time}) {
+    for(auto const &parameter : {detector, trace_mode, vbw, sweep_time, fft_window}) {
       if(parameter) {
         ids.push_back(parameter->id);
       }
@@ -145,7 +145,9 @@ private:
       }
       std::size_t sweeps = 0;
       for(std::size_t place = 0; place < step.windows.size() && about(index).action != measure::StepAction::remeasure; ++place) {
+        auto const begun = std::chrono::steady_clock::now();
         auto const taken = take_parts(index, place);
+        update([&] { entry->times.add_plan(std::chrono::duration<double>(std::chrono::steady_clock::now() - begun).count()); }, false);
         // What the device refuses now fails the step in its turn.
         if(!taken && taken.error().code == Code::cancelled) {
           return std::unexpected(taken.error());
@@ -199,6 +201,10 @@ private:
     set_or_back(changes, index, sweep_time ? std::optional{sweep_time->id} : std::nullopt, number_value(conditions.sweep_time), "sweep time");
     set_choice(changes, index, detector, conditions.detector, "detector");
     set_choice(changes, index, trace_mode, choice_for(trace_mode, "clear_write") ? "clear_write" : "", "trace mode");
+    // With another window a tone between two points of an FFT reads low, by up to 4 dB.
+    if(auto const flat = choice_for(fft_window, "flat_top"); fft_window && flat && held_value(fft_window->id)) {
+      changes.emplace_back(fft_window->id, Value{*flat});
+    }
     auto const video = conditions.vbw_ratio;
     std::optional<double> video_hz;
     if(video && rbw) {
@@ -269,11 +275,13 @@ private:
   // What the device read back.
   Result<void> report_used(std::size_t index) {
     std::vector<std::pair<std::string, device::Id>> wanted;
-    wanted.reserve(sweeper.settings.size() + 4); // vbw, sweep time, detector, points
+    constexpr std::size_t own = 5; // vbw, sweep time, detector, window, points
+    wanted.reserve(sweeper.settings.size() + own);
     for(auto const &[field, id] : sweeper.settings) {
       wanted.emplace_back(field, id);
     }
-    for(auto const &[field, parameter] : {std::pair{"vbw", &vbw}, std::pair{"sweep_time", &sweep_time}, std::pair{"detector", &detector}}) {
+    for(auto const &[field, parameter] :
+        {std::pair{"vbw", &vbw}, std::pair{"sweep_time", &sweep_time}, std::pair{"detector", &detector}, std::pair{"window", &fft_window}}) {
       bool const asked = parameter != &sweep_time || about(index).conditions.sweep_time; // else what a device states may not be the real one
       if(*parameter && asked) {
         wanted.emplace_back(field, (*parameter)->id);
@@ -371,10 +379,18 @@ private:
   }
 
   // One sweep answered: timed, counted, and the time left.
-  void count(std::size_t index, double span, double rbw) {
+  void count(std::size_t index, std::size_t turn, double span, double rbw) {
     auto const now = std::chrono::steady_clock::now();
-    entry->times.add(span, rbw, std::chrono::duration<double>(now - swept_at).count());
+    double const took = std::chrono::duration<double>(now - swept_at).count();
     swept_at = now;
+    if(turn == 0 && about(index).conditions.sweeps > 1) {
+      first_took = took;
+    } else {
+      entry->times.add(span, rbw, took);
+    }
+    if(turn == 1) {
+      entry->times.add_change(std::max(0.0, first_took - took));
+    }
     ++data->steps[index].sweep;
     data->steps[index].sweeps = std::max(data->steps[index].sweeps, data->steps[index].sweep);
     double const mean = std::chrono::duration<double>(now - step_started).count() / static_cast<double>(data->steps[index].sweep);
@@ -385,7 +401,9 @@ private:
         continue;
       }
       auto const sweeps = static_cast<double>(step.sweeps - std::min(step.sweep, step.sweeps));
-      left += other == index ? mean * sweeps : measure::step_seconds(*data, other, entry->times).value_or(mean * sweeps);
+      auto const whole = measure::step_seconds(*data, other, entry->times);
+      bool const part = about(other).action != measure::StepAction::remeasure && step.sweeps > 0; // else what is left to remeasure
+      left += whole ? *whole * (part ? sweeps / static_cast<double>(step.sweeps) : 1) : mean * sweeps;
     }
     // ponytail: a longer estimate is taken over at most 20 % per sweep, so that the time left does not jump
     auto const before = data->seconds_left.value_or(0);
@@ -455,7 +473,7 @@ private:
               held.worst = worst;
               held.margins = margins;
               held.rbw = swept->rbw;
-              count(index, high - low, swept->rbw);
+              count(index, turn, high - low, swept->rbw);
             },
             false);
       }
@@ -622,7 +640,7 @@ private:
       }
       last = std::move(*swept);
       hold.add(last.trace.level, conditions.trace_mode);
-      update([&] { count(index, 2 * half, last.rbw); }, false);
+      update([&] { count(index, turn, 2 * half, last.rbw); }, false);
     }
     rules = rules_of(emission->step, last.rbw, last.noise_bandwidth);
     last.trace.level = hold.levels();
@@ -679,9 +697,11 @@ private:
   std::optional<device::Parameter> trace_mode;
   std::optional<device::Parameter> vbw;
   std::optional<device::Parameter> sweep_time;
+  std::optional<device::Parameter> fft_window;
   std::optional<std::size_t> current;             // the step that runs
   std::chrono::steady_clock::time_point swept_at; // the last sweep
   std::chrono::steady_clock::time_point step_started;
+  double first_took = 0; // the first sweep of a window, with the move to it
 };
 
 void DeviceManager::Impl::launch_run(std::shared_ptr<DeviceEntry> const &entry) {

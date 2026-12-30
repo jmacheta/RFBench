@@ -335,9 +335,11 @@ void SoapyDevice::build_schema() {
     list.push_back(std::move(param));
   }
   {
-    auto param = make("trace.window", "Window", "the FFT window of the trace.", Type::choice, "", true, "");
-    param.choices = {Choice{.id = "rectangle", .label = "Rectangle", .tag_value = ""}, Choice{.id = "hann", .label = "Hann", .tag_value = ""},
-                     Choice{.id = "blackman_harris", .label = "Blackman-Harris", .tag_value = ""}};
+    auto param = make("trace.window", "Window", "the FFT window of the trace.", Type::choice, "", true, "spectrum.window");
+    param.choices = {Choice{.id = "rectangle", .label = "Rectangle", .tag_value = "rectangle"},
+                     Choice{.id = "hann", .label = "Hann", .tag_value = "hann"},
+                     Choice{.id = "blackman_harris", .label = "Blackman-Harris", .tag_value = "blackman_harris"},
+                     Choice{.id = "flat_top", .label = "Flat top", .tag_value = "flat_top"}};
     if(generator != nullptr) {
       param.applies_when = AppliesWhen{.id = "generator.tracking", .values = {"false"}}; // a tracking sweep takes no window
     }
@@ -638,6 +640,8 @@ Value SoapyDevice::value_of_reported(Id const &id) const {
       return Value{std::string{"hann"}};
     case Window::blackman_harris:
       return Value{std::string{"blackman_harris"}};
+    case Window::flat_top:
+      return Value{std::string{"flat_top"}};
     }
     return Value{};
   }

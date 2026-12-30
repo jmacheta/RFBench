@@ -93,6 +93,7 @@ constexpr std::size_t stale_buffer = ~std::size_t{0};
 constexpr double enbw_rectangle = 1.0;
 constexpr double enbw_hann = 1.5;
 constexpr double enbw_blackman_harris = 2.0;
+constexpr double enbw_flat_top = 3.77;
 
 [[nodiscard]] inline double enbw_of(Window window) {
   switch(window) {
@@ -102,6 +103,8 @@ constexpr double enbw_blackman_harris = 2.0;
     return enbw_hann;
   case Window::blackman_harris:
     return enbw_blackman_harris;
+  case Window::flat_top:
+    return enbw_flat_top;
   }
   return enbw_rectangle;
 }

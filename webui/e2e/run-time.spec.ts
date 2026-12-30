@@ -52,6 +52,8 @@ test("the time stands before the start and follows the steps, the range and the 
   await expect.poll(seconds).toBeLessThan(both);
   await choice().selectOption("single");
   await expect(choice()).toHaveValue("single");
+  await expect(time()).toHaveText(""); // no sweep at 10 kHz was timed yet
+  await choice().selectOption("profile");
   await expect(time()).toHaveText(/^≈ \d+ (s|min)$/);
 });
 

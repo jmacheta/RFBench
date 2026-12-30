@@ -11,7 +11,7 @@
 
 namespace rfbench::plugins::soapy {
 
-enum class Window { rectangle, hann, blackman_harris };
+enum class Window { rectangle, hann, blackman_harris, flat_top };
 
 [[nodiscard]] std::vector<float> window_table(Window window, std::size_t count) RFBENCH_PRE(count > 0);
 

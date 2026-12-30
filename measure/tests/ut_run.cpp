@@ -635,6 +635,9 @@ TEST(RunTimes, AStepTakesItsPartsTimesItsSweepsAndNotLessThanItsSweepTime) {
   times.add(1e6, 1e3, 2);
   EXPECT_DOUBLE_EQ(*step_seconds(run, 0, times), 24);
   EXPECT_DOUBLE_EQ(*step_seconds(run, 1, times), 20);
+  times.add_change(1.5);
+  EXPECT_DOUBLE_EQ(*step_seconds(run, 0, times), 30); // a move to each part
+  EXPECT_DOUBLE_EQ(*step_seconds(run, 1, times), 20); // one sweep: timed with it
 }
 
 TEST(RunSingle, AnRmsSweepWiderThan10KHzWithLimitsNoNarrowerTakesIt) {

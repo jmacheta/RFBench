@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <expected>
 #include <map>
+#include <numeric>
 #include <optional>
 #include <span>
 #include <string>
@@ -183,6 +184,18 @@ public:
   /** Whether a sweep at this RBW or a narrower one tells of `span`. */
   [[nodiscard]] bool reaches(double span, double rbw) const;
 
+  /** A move to another window: what its first sweep took longer than the next. */
+  void add_change(double seconds) { change = change ? std::midpoint(*change, seconds) : seconds; }
+
+  /** One window written and read back before the first sweep of a run. */
+  void add_plan(double seconds) { plan = plan ? std::midpoint(*plan, seconds) : seconds; }
+
+  /** Seconds of a move, 0 while unknown. */
+  [[nodiscard]] double change_seconds() const { return change.value_or(0); }
+
+  /** Seconds before the first sweep, per window; 0 while unknown. */
+  [[nodiscard]] double plan_seconds() const { return plan.value_or(0); }
+
 private:
   struct Known {
     double widest = 0; // Hz
@@ -192,6 +205,8 @@ private:
   };
   std::map<double, Known> known; // by RBW
   std::optional<double> quickest;
+  std::optional<double> change;
+  std::optional<double> plan;
 };
 
 /** The carrier's harmonic `frequency` sits on, within `tolerance`; 0: none. */

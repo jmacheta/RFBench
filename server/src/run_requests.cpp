@@ -358,6 +358,9 @@ nlohmann::json total_seconds(MeasurementRun const &run, measure::SweepTimes cons
       return nullptr;
     }
     out += *seconds;
+    if(run.profile.steps[index].action != measure::StepAction::remeasure) {
+      out += times.plan_seconds() * static_cast<double>(run.steps[index].windows.size());
+    }
   }
   return out;
 }

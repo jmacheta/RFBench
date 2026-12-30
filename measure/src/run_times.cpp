@@ -96,6 +96,8 @@ std::vector<std::uint32_t> to_remeasure(RunResult const &run, std::size_t step) 
 
 std::optional<double> step_seconds(RunResult const &run, std::size_t step, SweepTimes const &times) {
   ProfileStep const &about = run.profile.steps[step];
+  // A single sweep was timed with the move before it.
+  double const move = about.conditions.sweeps > 1 ? times.change_seconds() : 0;
   double out = 0;
   if(about.action == StepAction::remeasure) {
     for(auto const id : to_remeasure(run, step)) {
@@ -105,7 +107,7 @@ std::optional<double> step_seconds(RunResult const &run, std::size_t step, Sweep
       if(!each) {
         return std::nullopt;
       }
-      out += *each * static_cast<double>(about.conditions.sweeps);
+      out += move + (*each * static_cast<double>(about.conditions.sweeps));
     }
     return out;
   }
@@ -115,7 +117,7 @@ std::optional<double> step_seconds(RunResult const &run, std::size_t step, Sweep
     if(!each) {
       return std::nullopt;
     }
-    out += *each * parts * static_cast<double>(about.conditions.sweeps);
+    out += parts * (move + (*each * static_cast<double>(about.conditions.sweeps)));
   }
   return out;
 }

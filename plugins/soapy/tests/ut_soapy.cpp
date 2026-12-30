@@ -1584,6 +1584,31 @@ TEST_F(Soapy, ASoapyAnotherFftWindowKeepsTheRbw) {
   EXPECT_DOUBLE_EQ(real(values(), "rf.sample_rate"), real(after, "rf.sample_rate")) << "the stream took other settings than the write";
 }
 
+// Halfway between two bins the rectangle window loses 3.9 dB.
+TEST_F(Soapy, ASoapyAToneBetweenTwoBinsReadsItsLevelWithTheFlatTopWindow) {
+  open();
+  (void)written({{Id{"sweep.start"}, Value{99e6}}, {Id{"sweep.stop"}, Value{101e6}}});
+  auto const sweep = [this] {
+    auto const before = probe.frames();
+    acquire_trace_until(static_cast<std::size_t>(std::ranges::count(before, Id{"trace"}, &Frame::stream)) + 1);
+  };
+  auto const highest = [&](char const *window) {
+    (void)written({{Id{"trace.window"}, Value{std::string{window}}}});
+    sweep(); // tunes
+    auto const back = values();
+    auto const fft_size = std::get<std::int64_t>(*find(back, "trace.fft_size"));
+    fake::fake().tone_period = static_cast<std::size_t>(2 * fft_size);
+    fake::fake().tone_position = 0;
+    fake::fake().tone_bin = (2 * zero_span_tone_bin(real(back, "rf.frequency"), real(back, "rf.sample_rate"), fft_size, 100e6)) + 1;
+    sweep();
+    auto const frames = probe.frames();
+    auto const last = std::ranges::find_last(frames, Id{"trace"}, &Frame::stream);
+    return *std::ranges::max_element(std::get<std::vector<float>>(last.front().channels[0].data));
+  };
+  EXPECT_NEAR(highest("rectangle"), -3.9, 0.2);
+  EXPECT_NEAR(highest("flat_top"), 0, 0.05);
+}
+
 TEST_F(Soapy, ASoapyCenterAndSpanKeepEachOther) {
   open(); // the window 99–101 MHz
   (void)written({{Id{"sweep.center"}, Value{200e6}}});

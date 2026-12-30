@@ -289,7 +289,8 @@ end and both devices get their settings back.
 own bandwidth, and a max hold of such sums reads a pulsed signal high (the step says so). Without such a chosen step
 `single` is refused. `run.continue` without `rbw` keeps the run's, and `run.status` reports it.
 
-`run.estimate` changes nothing and is answered while the device sweeps or is busy. `seconds` is the profile's way,
+`run.estimate` changes nothing and is answered while the device sweeps or is busy. `seconds` is the profile's way (the
+steps and the settings before the first sweep),
 `single` the other as `{"seconds"}` (null where no step allows it), `steps` are those of the `rbw` asked; a time is null
 while the server has timed no sweep of the device, for `single` none of 10 kHz or narrower. `suggested` is `single` when
 that is known and not slower. A remeasure step counts the emissions found so far.

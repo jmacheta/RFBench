@@ -638,17 +638,22 @@
         {
           "id": "rectangle",
           "label": "Rectangle",
-          "tag_value": ""
+          "tag_value": "rectangle"
         },
         {
           "id": "hann",
           "label": "Hann",
-          "tag_value": ""
+          "tag_value": "hann"
         },
         {
           "id": "blackman_harris",
           "label": "Blackman-Harris",
-          "tag_value": ""
+          "tag_value": "blackman_harris"
+        },
+        {
+          "id": "flat_top",
+          "label": "Flat top",
+          "tag_value": "flat_top"
         }
       ],
       "columns": [],
@@ -660,7 +665,7 @@
       "log_scale": false,
       "ranges": [],
       "shapes_data": true,
-      "tag": "",
+      "tag": "spectrum.window",
       "type": "choice",
       "unit": ""
     },

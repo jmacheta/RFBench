@@ -305,8 +305,10 @@ WriteResult SoapyDevice::write_trace_window(std::size_t index, Value const &valu
   auto const &wanted = std::get<std::string>(value);
   if(wanted == "rectangle") {
     window = Window::rectangle;
+  } else if(wanted == "hann") {
+    window = Window::hann;
   } else {
-    window = wanted == "hann" ? Window::hann : Window::blackman_harris;
+    window = wanted == "flat_top" ? Window::flat_top : Window::blackman_harris;
   }
   state.trace_changed = true;
   state.rbw_touched = true; // the ENBW sets the FFT size and the guard

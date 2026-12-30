@@ -1,6 +1,7 @@
 #include "fft.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 #include "soapy_internal.hpp"
@@ -16,6 +17,8 @@ constexpr double blackman_harris_a1 = 0.48829;
 constexpr double blackman_harris_a2 = 0.14128;
 constexpr double blackman_harris_a3 = 0.01168;
 
+constexpr std::array flat_top{0.21557895, -0.41663158, 0.277263158, -0.083578947, 0.006947368};
+
 // Periodic, not symmetric.
 double window_at(Window window, std::size_t index, std::size_t count) {
   double const phase = two_pi * static_cast<double>(index) / static_cast<double>(count);
@@ -27,6 +30,13 @@ double window_at(Window window, std::size_t index, std::size_t count) {
   case Window::blackman_harris:
     return blackman_harris_a0 - (blackman_harris_a1 * std::cos(phase)) + (blackman_harris_a2 * std::cos(2 * phase)) -
            (blackman_harris_a3 * std::cos(3 * phase));
+  case Window::flat_top: {
+    double sum = 0;
+    for(std::size_t const term : iota(std::size_t{0}, flat_top.size())) {
+      sum += flat_top.at(term) * std::cos(static_cast<double>(term) * phase);
+    }
+    return sum;
+  }
   }
   return 1.0;
 }
