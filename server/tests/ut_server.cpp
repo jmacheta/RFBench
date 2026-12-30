@@ -680,6 +680,44 @@ TEST(SendQueue, ARunningSweepReplacesAnUnsentRunningOneButNoWholeOne) {
   EXPECT_EQ(pop_frame(queue), "");
 }
 
+TEST(SendQueue, AForgottenDeviceHasNoFrameLeftAndGetsNoMore) {
+  SendQueue queue;
+  queue.set_streams("d1", {{"rx", "all"}});
+  queue.set_streams("d2", {{"rx", "all"}});
+  push_numbered(queue, "rx", 3);
+  queue.push_frame("d2", "rx", std::make_shared<std::string const>("other"));
+  queue.forget("d1");
+  push_numbered(queue, "rx", 1);
+  EXPECT_EQ(pop_frame(queue), "other");
+  EXPECT_EQ(pop_frame(queue), "");
+}
+
+TEST_F(SimAnalyzer, NoFrameFollowsTheAnswerToUnwatchOrDeviceClosed) {
+  open();
+  ClientId const looker = hello();
+  watch(looker, device);
+  auto const any = [](nlohmann::json const &) { return true; };
+  auto const frames_left = [&](ClientId const &who) {
+    int count = 0;
+    while(auto const message = next_message(*manager, who, std::chrono::milliseconds(200))) {
+      count += message->frame != nullptr ? 1 : 0;
+    }
+    return count;
+  };
+
+  ASSERT_TRUE(wait_frame_header(*manager, looker, any).has_value()); // a frame waits for the client too
+  ASSERT_TRUE(call("device.unwatch", nlohmann::json::object(), client).contains("result"));
+  EXPECT_EQ(frames_left(client), 0);
+
+  watch(client, device);
+  while(next_message(*manager, looker, std::chrono::milliseconds(0))) {
+  }
+  ASSERT_TRUE(wait_frame_header(*manager, looker, any).has_value());
+  ASSERT_EQ(call("device.close", {{"force", true}}, looker)["result"]["closed"], true);
+  ASSERT_TRUE(wait_event(*manager, client, "device.closed").has_value());
+  EXPECT_EQ(frames_left(client), 0);
+}
+
 TEST(SendQueue, TextGoesBeforeQueuedFramesAndAFullStreamStarvesNoOther) {
   SendQueue queue;
   queue.set_streams("d1", {{"rx", "all"}, {"spectrum", "latest"}});

@@ -181,6 +181,8 @@ Delivery, per stream in `device.watch`:
 - `all`: up to 1024 frames or 64 MiB wait; the oldest are dropped. A jump of `sequence` shows it.
 - `none` (default for IQ streams and streams computed from them).
 
+No frame of a device follows the answer to its `device.unwatch` or its `device.closed`.
+
 Text messages are never dropped and go before frames. A `device.values` caused by a write arrives before the write's
 response; compare `settings_sequence` to know which settings a frame was measured with.
 

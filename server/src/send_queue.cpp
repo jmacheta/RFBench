@@ -118,6 +118,12 @@ void SendQueue::set_streams(std::string const &device, std::map<device::Id, std:
   }
 }
 
+void SendQueue::forget(std::string const &device) {
+  device::Lock const lock{mutex};
+  std::erase_if(waiting, [&](Waiting const &one) { return one.device == device; });
+  std::erase_if(stream_modes, [&](auto const &one) { return one.first.first == device; });
+}
+
 bool SendQueue::wants(std::string const &device, device::Id const &stream) const {
   device::Lock const lock{mutex};
   auto const found = stream_modes.find(std::make_pair(device, stream));
