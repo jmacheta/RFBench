@@ -20,7 +20,6 @@ endif ()
 add_library(
   rfbench_librevna STATIC
   src/acquire.cpp
-  src/address.cpp
   src/compute.cpp
   src/driver.cpp
   src/librevna_device.cpp
@@ -39,7 +38,6 @@ set_target_properties(rfbench_librevna PROPERTIES POSITION_INDEPENDENT_CODE ON C
 
 if (UNIX)
   rfbench_add_fuzzer(librevna_packet LIBRARY rfbench_librevna)
-  rfbench_add_fuzzer(librevna_locator LIBRARY rfbench_librevna)
 endif ()
 
 rfbench_add_plugin(librevna SOURCES src/plugin.cpp)

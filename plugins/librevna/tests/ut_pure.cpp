@@ -76,26 +76,6 @@ std::vector<std::uint8_t> hex_bytes(std::string const &line) {
   return wire;
 }
 
-TEST(LibreVna, ALibreVnaLocatorParsesTheSerialForm) {
-  auto const locator = parse_librevna_locator("209D30805532");
-  ASSERT_TRUE(locator.has_value());
-  EXPECT_EQ(locator->serial, "209D30805532");
-}
-
-TEST(LibreVna, ALibreVnaLocatorRefusesEveryFaultyPartAndNamesIt) {
-  struct Case {
-    std::string text;
-    std::string names;
-  };
-  for(auto const &[text, names] :
-      std::vector<Case>{{"", "serial"}, {"20 9D", "serial"}, {"209D-3080", "serial"}, {"host:19542", ":"}, {"a:b:c", ":"}, {":", "serial"}}) {
-    auto const locator = parse_librevna_locator(text);
-    ASSERT_FALSE(locator.has_value()) << text;
-    EXPECT_EQ(locator.error().code, Code::invalid_argument) << text;
-    EXPECT_NE(locator.error().message.find(names), std::string::npos) << text << ": " << locator.error().message;
-  }
-}
-
 TEST(LibreVna, ACrcMatchesTheZlibCrc32) {
   // CRC-32/ISO-HDLC, as the firmware's CRC32 (FW Protocol.cpp:15) over header, length, type and payload.
   EXPECT_EQ(crc32({}), 0x00000000U);

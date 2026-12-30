@@ -15,20 +15,6 @@
 
 namespace rfbench::plugins::librevna {
 
-// Where a LibreVNA is reached: its USB serial.
-struct LibreVnaLocator {
-  std::string serial;
-};
-
-/**
- * Parses the locator of an address, the text between `librevna:` and the options.
- *
- * @param text the serial: non-empty, letters and digits only
- *
- * @return the locator, or Code::invalid_argument naming the faulty part
- */
-[[nodiscard]] device::Result<LibreVnaLocator> parse_librevna_locator(std::string_view text);
-
 // How an open behaves; the default is the production value.
 struct LibreVnaOptions {
   std::chrono::milliseconds stall_limit{60000};  // how long a sweep may stay silent before it is abandoned

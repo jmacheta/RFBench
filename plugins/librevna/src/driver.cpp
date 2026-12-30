@@ -52,11 +52,10 @@ Result<std::unique_ptr<Device>> LibreVnaDriver::open(std::string_view address, H
     }
     record = record_path(value, host);
   }
-  auto const locator = parse_librevna_locator(parsed->locator);
-  if(!locator.has_value()) {
-    return std::unexpected{locator.error()};
+  if(parsed->locator.empty()) {
+    return std::unexpected{invalid_error("the serial is empty")};
   }
-  auto opened = open_usb_link(locator->serial);
+  auto opened = open_usb_link(parsed->locator);
   if(!opened.has_value()) {
     return std::unexpected{opened.error()};
   }

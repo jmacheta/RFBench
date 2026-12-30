@@ -33,7 +33,6 @@ using WallTime = std::chrono::system_clock::time_point;
 
 [[nodiscard]] inline SteadyTime steady_now() { return std::chrono::steady_clock::now(); }
 
-constexpr std::chrono::milliseconds slice{10};               // the longest sleep without a stop check
 constexpr std::chrono::milliseconds link_slice{20};          // the longest a single read of the link waits
 constexpr std::chrono::milliseconds progress_interval{100};  // between two progress reports of a cycle
 constexpr std::chrono::milliseconds read_pass_limit{50};     // the read pass of an acquire with nothing to do
