@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { getContext } from "svelte";
+  import { getContext, onMount } from "svelte";
   import { assignmentProblem, detectedPorts, deviationLines, isModule, moduleOf, requestPorts, temperatureText } from "./lib/calibration";
   import { downloadBlob } from "./lib/download";
   import { parseQuantity, errorMessage, formatQuantity } from "./lib/format";
@@ -75,6 +75,9 @@
     try {
       await listOpen();
       const { devices } = await session.client.request<{ devices: { address: string; label: string; open: boolean; role?: string }[] }>("devices.discover");
+      if (!shown) {
+        return;
+      }
       unopened = devices.filter((entry) => !entry.open && isModule(entry));
     } catch (reason) {
       error = errorMessage(reason);
@@ -99,6 +102,7 @@
       unopened = unopened.filter((entry) => entry.address !== address);
       await listOpen();
       picked = device;
+      allowUnstable = false;
     });
     opening = false;
   }
@@ -109,7 +113,10 @@
     discovered = false;
     unopened = [];
     others = [];
+    allowUnstable = false;
   }
+
+  onMount(() => session.client.on("device.closed", (params) => (others = others.filter((other) => other.deviceId !== (params as { device: string }).device))));
 
   async function attempt(work: () => Promise<void>): Promise<void> {
     error = null;
@@ -197,7 +204,7 @@
     {:else if ecal !== null}
       <div class="grid">
         <label for="cal-module">Module</label>
-        <select id="cal-module" value={module.deviceId} disabled={!idle} onchange={(event) => { picked = event.currentTarget.value; setChoice = null; }}>
+        <select id="cal-module" value={module.deviceId} disabled={!idle} onchange={(event) => { picked = event.currentTarget.value; setChoice = null; allowUnstable = false; }}>
           {#each modules as entry (entry.deviceId)}
             <option value={entry.deviceId}>{nameOf(entry)}</option>
           {/each}
@@ -300,7 +307,7 @@
           const file = event.currentTarget.files?.[0];
           event.currentTarget.value = "";
           if (file !== undefined) {
-            void encodeFile(file).then((base64) => load({ file: { base64 } }));
+            void attempt(async () => load({ file: { base64: await encodeFile(file) } }));
           }
         }}
       />

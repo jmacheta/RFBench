@@ -320,3 +320,12 @@ test("a held setting that changes ends a manual calibration and the dialog says 
   await expect(dialog(page).getByRole("alert")).toContainText(/The manual calibration ended: .* changed/);
   await expect(begin).toBeEnabled();
 });
+
+test("a module closed while the dialog is open is no longer offered", async ({ page }) => {
+  const [other] = await server.open("sim:ecal?line=1");
+  await openDialog(page);
+  const modules = dialog(page).getByLabel("Module", { exact: true }).locator("option");
+  await expect(modules).toHaveCount(2);
+  await server.rpc("device.close", { device: other, force: true });
+  await expect(modules).toHaveCount(1);
+});
