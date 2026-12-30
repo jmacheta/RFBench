@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <limits>
 #include <utility>
 
 namespace rfbench::plugins::esr {
@@ -228,6 +229,9 @@ Result<void> EsrDevice::read_line(bool conditional) {
       continue;
     }
     if(!setting.answers.has_value()) {
+      if(current != nullptr) {
+        current->report(std::numeric_limits<double>::quiet_NaN(), "reading settings");
+      }
       auto const reply = ask(setting.command + "?");
       if(!reply.has_value() && reply.error().code != Code::device_error) {
         return std::unexpected(reply.error());

@@ -307,6 +307,7 @@ Result<Values> EsrDevice::measure_peaks(Progress &progress) {
     }
     auto const ended = measurement_ended();
     if(!ended.has_value()) {
+      std::ignore = scpi.write("ABOR"); // a cancel may end the query itself
       return std::unexpected(ended.error());
     }
     if(*ended) {

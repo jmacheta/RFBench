@@ -609,4 +609,36 @@ TEST_F(Esr, ARangeCellThatIsNoNumberIsAnError) {
   EXPECT_EQ(opened.error().code, Code::device_error);
 }
 
+TEST_F(Esr, ACancelEndsTheWaitForAReply) {
+  open();
+  instrument->silent_reads = 1'000'000;
+  sink.reason = StopReason::cancel;
+  sink.done = [](TestSink const &) { return true; };
+  auto const start = std::chrono::steady_clock::now();
+  EXPECT_FALSE(device->read({}, sink).has_value());
+  EXPECT_LT(std::chrono::steady_clock::now() - start, 10s);
+  instrument->silent_reads = 0;
+}
+
+TEST_F(Esr, ABlockLongerThanAnyScanIsRefusedAtItsHeader) {
+  instrument->block_header = "#9999999999";
+  open();
+  ASSERT_TRUE(device->run("single_sweep", {}, sink).has_value());
+  auto const ended = device->acquire(sink);
+  ASSERT_FALSE(ended.has_value());
+  EXPECT_TRUE(ended.error().message.contains("too long")) << ended.error().message;
+}
+
+TEST_F(Esr, AnErrorDuringAMeasurementAbortsIt) {
+  instrument->measurement = 1h;
+  open();
+  ASSERT_TRUE(device->run("single_sweep", {}, sink).has_value());
+  sink.done = [](TestSink const &seen) { return seen.part > 0; };
+  EXPECT_TRUE(device->acquire(sink).has_value());
+  instrument->mode = "RTIM";
+  sink.done = [](TestSink const &) { return false; };
+  EXPECT_FALSE(device->acquire(sink).has_value());
+  EXPECT_EQ(instrument->count_of("ABOR"), 1U);
+}
+
 } // namespace

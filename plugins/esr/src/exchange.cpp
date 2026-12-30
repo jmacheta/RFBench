@@ -45,6 +45,9 @@ Result<std::optional<BlockSize>> block_size(std::string_view start) {
     }
     size.data = (size.data * 10) + *next;
   }
+  if(size.data > max_scan_points * float_bytes) {
+    return fail(Code::device_error, std::format("the block of {} bytes is too long", size.data));
+  }
   return std::optional{size};
 }
 
@@ -119,8 +122,9 @@ Result<std::vector<float>> EsrDevice::ask_block(std::string_view query) {
   std::string block;
   auto deadline = std::chrono::steady_clock::now() + options.reply_limit;
   for(;;) {
-    if(current != nullptr && current->stop_requested() == StopReason::close) {
-      return fail(Code::cancelled, "the device is closing");
+    auto const stop = current == nullptr ? StopReason::none : current->stop_requested();
+    if(stop == StopReason::close || stop == StopReason::cancel) {
+      return fail(Code::cancelled, "the reading was ended");
     }
     auto part = stream->read_until("\n", slice); // a byte of the data may be a line end
     if(part.has_value()) {

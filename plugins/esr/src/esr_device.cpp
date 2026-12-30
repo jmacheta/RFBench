@@ -45,7 +45,7 @@ Result<EsrIdentity> parse_esr_identity(std::string_view reply) {
 EsrDevice::EsrDevice(std::unique_ptr<transport::Stream> stream, Host &host, EsrOptions options)
     : stream{stream.get()}, host{host}, options{options}, scpi{std::move(stream), dialect_of(options), [this] {
                                                                  auto const stop = current == nullptr ? StopReason::none : current->stop_requested();
-                                                                 return stop == StopReason::close;
+                                                                 return stop == StopReason::close || stop == StopReason::cancel;
                                                                }} {}
 
 EsrDevice::~EsrDevice() {

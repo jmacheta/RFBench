@@ -75,7 +75,10 @@ Result<void> EsrDevice::acquire(Sink &sink) {
     }
     auto const stepped = pending.has_value() ? step_measurement(sink, *pending) : idle_step(sink);
     if(!stepped.has_value()) {
-      pending.reset();
+      if(pending.has_value()) {
+        std::ignore = scpi.write("ABOR"); // else the instrument goes on measuring
+        pending.reset();
+      }
       return stepped;
     }
   }
