@@ -1,5 +1,5 @@
 import { expect, test as base, type Page } from "@playwright/test";
-import { card, limitColorsAt, OwnServer, showRail } from "./helpers";
+import { card, limitColorsAt, OwnServer, pixelOf, showRail } from "./helpers";
 
 const server = new OwnServer(18970);
 const address = "sim:analyzer";
@@ -96,15 +96,6 @@ test("a CSV file imported through the chip becomes a drawn line with the server'
   await expect(page.getByTestId("limits-corner").first()).toBeVisible();
 });
 
-/** The canvas pixel of a point of the plot; x in the plot's unit. */
-async function pixelOf(page: Page, x: number, y: number): Promise<{ x: number; y: number }> {
-  const plot = page.locator(".plot-canvas").first();
-  const range = async (name: string): Promise<number> => Number(await plot.getAttribute(`data-${name}`));
-  const [left, right, bottom, top] = [await range("x-min"), await range("x-max"), await range("y-min"), await range("y-max")];
-  const over = await plot.locator(".u-over").evaluate((el: HTMLElement) => ({ x: el.offsetLeft, y: el.offsetTop, width: el.clientWidth, height: el.clientHeight }));
-  return { x: over.x + (over.width * (x - left)) / (right - left), y: over.y + (over.height * (top - y)) / (top - bottom) };
-}
-
 test("each piece of a line has the colour of its state, which holds still in the noise", async ({ page }) => {
   await openLimits(page);
   // Far above the noise, 4 dB above the −40 dBm tone, and far below the noise.
@@ -131,7 +122,7 @@ test("each piece of a line has the colour of its state, which holds still in the
   for (const scheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme: scheme });
     for (const [x, y, state] of [[93, -30, "pass"], [101, -36, "close"], [105, -120, "fail"]] as const) {
-      await expect.poll(async () => limitColorsAt(plot, await pixelOf(page, x, y)), `${scheme} at ${x} MHz`).toContain(state);
+      await expect.poll(async () => limitColorsAt(plot, await pixelOf(plot, x, y)), `${scheme} at ${x} MHz`).toContain(state);
     }
     await page.screenshot({ path: `test-results/limit-colours-${scheme}.png` });
   }

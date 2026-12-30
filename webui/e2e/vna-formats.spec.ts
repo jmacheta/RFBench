@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
-import { card, OwnServer, showRail, tileEntry } from "./helpers";
+import { card, OwnServer, showRail, tileEntry, limitColorsAt, pixelOf } from "./helpers";
 
 const server = new OwnServer(18980);
 const address = "sim:vna?speed=5";
@@ -97,6 +97,26 @@ test("a phase limit line shows its FAIL and its PASS badge", async ({ page }) =>
   }
   await expect(badge).toHaveAttribute("data-passed", "true");
   await expect(badge).toHaveText("PASS");
+});
+
+test("a limit line of a VNA has the colours of its pieces", async ({ page }) => {
+  await openVna(page);
+  const chip = await openMeasure(page, "limit-lines");
+  await page.getByTestId("import-limits").setInputFiles({
+    name: "mask.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from("# unit=dB interp=lin kind=upper\nx,y\n1500000000,9\n2300000000,9\n2300000000,-30\n3500000000,-30\n"),
+  });
+  await expect(chip.locator('.sect[data-limit="L1"]')).toBeVisible();
+  const plot = tile(page, 1).locator(".plot-canvas");
+  await expect.poll(async () => (await plot.getAttribute("data-limit-states"))?.split(",").filter((_, at) => at % 2 === 0)).toEqual(["pass", "fail"]);
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.screenshot({ path: `test-results/vna-limit-${scheme}.png` });
+    for (const [x, y, state] of [[1.9, 9, "pass"], [2.9, -30, "fail"]] as const) {
+      await expect.poll(async () => limitColorsAt(plot, await pixelOf(plot, x, y)), `${scheme} at ${x} GHz`).toContain(state);
+    }
+  }
 });
 
 test("a ripple band shows its bracket and result on the matching view", async ({ page }) => {

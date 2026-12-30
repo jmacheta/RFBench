@@ -211,3 +211,12 @@ export const limitColorsAt = (plot: Locator, at: { x: number; y: number }): Prom
       return count >= 6;
     });
   }, at);
+
+/** The canvas pixel of a point of the plot; x in the plot's unit. */
+export async function pixelOf(plot: Locator, x: number, y: number): Promise<{ x: number; y: number }> {
+  await expect(plot).toHaveAttribute("data-y-max", /\d/); // a plot just built has no range yet
+  const range = async (name: string): Promise<number> => Number(await plot.getAttribute(`data-${name}`));
+  const [left, right, bottom, top] = [await range("x-min"), await range("x-max"), await range("y-min"), await range("y-max")];
+  const over = await plot.locator(".u-over").evaluate((el: HTMLElement) => ({ x: el.offsetLeft, y: el.offsetTop, width: el.clientWidth, height: el.clientHeight }));
+  return { x: over.x + (over.width * (x - left)) / (right - left), y: over.y + (over.height * (top - y)) / (top - bottom) };
+}

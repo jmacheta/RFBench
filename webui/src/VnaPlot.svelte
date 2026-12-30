@@ -339,6 +339,7 @@
       missing = "";
       markerPoints = [];
       limitArt = [];
+      el.dataset.limitStates = "";
       rippleArt = [];
       gateArt = gateArtOf(header);
       faultArt = faultArtOf(time, live);
@@ -369,6 +370,7 @@
         return line === undefined ? [] : [{ name: memory.name, x: xValues[line.values.length - 1] ?? 0, y: line.values[line.values.length - 1] ?? 0 }];
       });
       limitArt = limitArtOf(current);
+      el.dataset.limitStates = limitArt.map((line) => line.pieces.map((piece) => piece.state ?? "none").join(",")).join("|");
       rippleArt = rippleArtOf(current);
       // for the specs that check a band is drawn
       el.dataset.bands = rippleArt.map((table) => `${table.id}:${table.bands.map((band) => `${band.from}|${band.to}`).join(",")}`).join(";");
