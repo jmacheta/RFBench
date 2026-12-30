@@ -3,7 +3,6 @@
 
 // The remote plugin: the devices of another RFBench server as local ones.
 
-#include <mutex>
 #include <string_view>
 #include <vector>
 
@@ -17,11 +16,6 @@ public:
   [[nodiscard]] std::vector<device::Found> discover(device::DiscoveryContext const &context) override;
   [[nodiscard]] device::Result<std::unique_ptr<device::Device>> open(std::string_view address, device::Host &host,
                                                                      device::Progress &progress) override;
-
-private:
-  std::mutex mutex;
-  bool asking = false;             // a round is asking the servers now
-  std::vector<device::Found> last; // what the last finished round found
 };
 
 } // namespace rfbench::plugins::remote
