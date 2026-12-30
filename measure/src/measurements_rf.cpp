@@ -655,6 +655,7 @@ void run_sem(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInp
     out.warnings.emplace_back("no points in the window");
     return;
   }
+  bool const whole = window_covered(out, prepared, window);
   row_of(out, "reference").x = (window.from + window.to) / 2;
   row_of(out, "reference").value = to_peak ? peak_reference(trace, window) : channel;
   std::size_t place = 0;
@@ -666,7 +667,12 @@ void run_sem(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInp
         .centre = (window.from + window.to) / 2, .width = window.to - window.from, .reference = to_peak ? peak_reference(levels, window) : channel};
     Row &row = row_of(out, std::format("segment{}", ++place));
     judge_segment(out, input.previous.art, row, levels, segment, anchor);
-    if(row.margin.has_value()) {
+    // A reference read low makes every dBc margin wrong, a failure too.
+    if(segment.unit == "dBc" && !whole) {
+      row.margin.reset();
+      row.partial = true;
+      row.reason = "window partly outside span";
+    } else if(row.margin.has_value()) {
       out.value = std::min(out.value.value_or(*row.margin), *row.margin);
     }
   }
