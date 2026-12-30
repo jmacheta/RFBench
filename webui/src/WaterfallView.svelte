@@ -4,7 +4,7 @@
   import { holdRange, outside, shiftRange, zoomRange, type Range } from "./lib/axis";
   import { frameX } from "./lib/readout";
   import { measureOfFrame } from "./lib/measure";
-  import { axisValues, frameToPlotData, isStale, levelAxis, defaultLevelAxis, stableLevelAxis, type PlotSeries } from "./lib/plot";
+  import { axisValues, frameToPlotData, isStale, levelAxis, defaultLevelAxis, stableLevelAxis, type PlotSeries, plot_axis_size, plot_label_size, plot_padding_right } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
   import PlotBadges from "./PlotBadges.svelte";
   import Menu from "./Menu.svelte";
@@ -18,25 +18,7 @@
   import type { ViewPicture } from "./lib/picture";
   import { aspectOf, image_axes, imagePicture } from "./lib/picture_plot";
   import { numberText, parseQuantity, pointSpacing, windowText } from "./lib/format";
-  import {
-    colorRow,
-    cursorCell,
-    cursorFrequency,
-    cursorText,
-    palettes,
-    palette_labels,
-    paletteCss,
-    plot_axis_size,
-    plot_label_size,
-    plot_padding_right,
-    pushRow,
-    resampleMax,
-    rows_limits,
-    waterfall_min_height,
-    waterfallSettings,
-    windowKey,
-    type WaterfallRow,
-  } from "./lib/waterfall";
+  import { colorRow, cursorCell, cursorFrequency, cursorText, palettes, palette_labels, paletteCss, pushRow, resampleMax, rows_limits, waterfall_min_height, waterfallSettings, windowKey, type WaterfallRow } from "./lib/waterfall";
 
   let {
     session,

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { card, openGroup, OwnServer, showRail } from "./helpers";
+import { openGroup, OwnServer, showRail } from "./helpers";
 
 const server = new OwnServer(19220);
 const address = "sim:analyzer";

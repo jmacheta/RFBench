@@ -9,6 +9,7 @@
   import { outputOn } from "./lib/rail";
   import type { DeviceSession, SessionPool } from "./lib/session.svelte";
   import { baseStream, dataOf, isRunStream, noDataText, offersOf, runStream, views, viewsFor } from "./lib/views";
+  import type { ViewId } from "./lib/views";
   import { isStale } from "./lib/plot";
   import { viewComponents } from "./view_components";
   import type { DecodedFrame } from "./lib/protocol";
@@ -46,7 +47,7 @@
 
   const schema = $derived(session.schema);
   const stream = $derived((schema?.streams ?? []).find((candidate) => candidate.id === tile.stream));
-  const View = $derived(viewComponents[tile.view]);
+  const View = $derived(viewComponents[tile.view as ViewId]);
   const accepted = $derived(schema !== null && stream !== undefined && viewsFor(schema, stream).some((view) => view.id === tile.view));
   const offers = $derived(schema === null ? [] : offersOf(schema));
   const isVna = $derived(tile.view.startsWith("vna_"));
@@ -61,7 +62,7 @@
   const streamCount = $derived((schema?.streams ?? []).filter((candidate) => !isRunStream(schema, candidate.id)).length);
   const result = $derived(runStream(schema, tile.stream));
   const onResult = $derived(isRunStream(schema, tile.stream));
-  const hasRun = $derived(result !== "" && (session.runStatus !== null || session.runPlan !== null));
+  const hasRun = $derived(result !== "" && (session.runs.status !== null || session.runs.plan !== null));
   const computed = $derived(stream?.source === undefined ? "" : stream.id);
 
   // The server computes the streams of IQ only for who asks.

@@ -28,7 +28,3 @@ export function deviceLink(address: string): string {
 export function idOf(devices: OpenDevice[], address: string): string | null {
   return devices.find((entry) => entry.address === address)?.id ?? null;
 }
-
-export function addressOf(devices: OpenDevice[], id: string): string | null {
-  return devices.find((entry) => entry.id === id)?.address ?? null;
-}

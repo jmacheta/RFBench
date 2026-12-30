@@ -87,7 +87,6 @@ function noiseSpread(frame: Received): number {
   return Math.sqrt(noise.reduce((sum, value) => sum + (value - mean) ** 2, 0) / noise.length);
 }
 
-const tile = (page: Page, index: number): Locator => page.locator("section.tile").nth(index - 1);
 const line = (page: Page) => page.getByTestId("trace-provenance").first();
 const row = (page: Page, id: string) => page.getByTestId("readout-corner").first().locator(`[data-marker="${id}"]`);
 const sect = (page: Page, id: string): Locator => page.getByRole("group", { name: "Markers" }).locator(`.sect[data-marker="${id}"]`);

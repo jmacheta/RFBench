@@ -1,10 +1,9 @@
 <script lang="ts">
   import { getContext, onMount } from "svelte";
   import { assignmentProblem, detectedPorts, deviationLines, isModule, moduleOf, requestPorts, temperatureText } from "./lib/calibration";
-  import { downloadBlob } from "./lib/download";
+  import { downloadBlob, base64Blob, encodeFile } from "./lib/download";
   import { parseQuantity, errorMessage, formatQuantity } from "./lib/format";
-  import { decodeBytes, encodeFile } from "./lib/measure";
-  import { displayName } from "./lib/name";
+    import { displayName } from "./lib/name";
   import type { DeviceSession, SessionPool } from "./lib/session.svelte";
   import type { JsonValue } from "./lib/panel";
   import ManualCalibration from "./ManualCalibration.svelte";
@@ -116,7 +115,7 @@
     allowUnstable = false;
   }
 
-  onMount(() => session.client.on("device.closed", (params) => (others = others.filter((other) => other.deviceId !== (params as { device: string }).device))));
+  onMount(() => session.client.on("device.closed", (event) => (others = others.filter((other) => other.deviceId !== event.device))));
 
   async function attempt(work: () => Promise<void>): Promise<void> {
     error = null;
@@ -169,7 +168,7 @@
   function save(): void {
     void attempt(async () => {
       const { file } = await session.client.request<{ file: { base64: string } }>("calibration.save", { device: session.deviceId });
-      downloadBlob(new Blob([decodeBytes(file.base64).buffer as ArrayBuffer], { type: "application/json" }), `calibration-${session.listed?.serial || session.deviceId}.json`);
+      downloadBlob(base64Blob(file.base64, "application/json"), `calibration-${session.listed?.serial || session.deviceId}.json`);
     });
   }
 

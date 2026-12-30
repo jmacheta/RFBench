@@ -1,4 +1,5 @@
 import type { Component } from "svelte";
+import type { ViewId } from "./lib/views";
 import TraceView from "./TraceView.svelte";
 import LevelView from "./LevelView.svelte";
 import WaterfallView from "./WaterfallView.svelte";
@@ -13,7 +14,7 @@ import TrendView from "./TrendView.svelte";
 import PhaseNoiseView from "./PhaseNoiseView.svelte";
 
 /** Every view takes `session`, `stream`, `settings`, `onSettings`, `scheme` and `view`, its own id. */
-export const viewComponents: Record<string, Component<any>> = {
+export const viewComponents: Record<ViewId, Component<any>> = {
   trace: TraceView,
   level: LevelView,
   level_trend: TrendView,

@@ -13,18 +13,18 @@
   const standard = $derived(plan.profile.standard);
   const versions = $derived([...new Set(profiles.filter((profile) => profile.standard === standard).map((profile) => profile.version))]);
   const tests = $derived(profiles.filter((profile) => profile.standard === standard && profile.version === plan.profile.version).map((profile) => profile.test));
-  const select = (version: string, test: string): void => session.setPlan(withProfile(plan, pickProfile(profiles, standard, version, test)!));
+  const select = (version: string, test: string): void => session.runs.setPlan(withProfile(plan, pickProfile(profiles, standard, version, test)!));
 
-  const tables = $derived(session.runFields);
-  const run = $derived(session.runStatus);
+  const tables = $derived(session.runs.fields);
+  const run = $derived(session.runs.status);
   const busy = $derived(run !== null && underWay(run));
   const canContinue = $derived(run !== null && !busy && (continueSteps(run, plan.off) ?? run.steps.filter((step) => step.state !== "measured" && step.state !== "off")).length > 0);
 
-  const estimate = $derived(session.runEstimate);
+  const estimate = $derived(session.runs.estimate);
   const rbw = $derived(rbwOf(plan, estimate));
   $effect(() => {
     void [plan, busy];
-    session.askEstimate(stream);
+    session.runs.askEstimate(stream);
   });
 
   let message = $state("");
@@ -41,7 +41,7 @@
     }
   }
 
-  const set = (patch: Partial<RunPlan>): void => session.setPlan({ ...plan, ...patch });
+  const set = (patch: Partial<RunPlan>): void => session.runs.setPlan({ ...plan, ...patch });
 
   function shown(value: number | undefined): { text: string; unit: string } {
     if (value === undefined) {

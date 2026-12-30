@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, untrack } from "svelte";
   import { convertText, siUnit, sliderInput, sliderPosition, sliderValue, type JsonValue, type ParameterModel, type SchemaChoice, type TableValue } from "./lib/panel";
-  import { display_digits, errorMessage, fieldParts, formatReadonly, isQuantityText, outcomeText, parseQuantity, readAlike } from "./lib/format";
+  import { display_digits, errorMessage, fieldParts, formatReadonly, outcomeText, parseQuantity, readAlike } from "./lib/format";
   import type { ProtocolClient } from "./lib/protocol";
 
   let {

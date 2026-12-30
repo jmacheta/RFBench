@@ -3,7 +3,7 @@ import { formatQuantity, parseQuantity } from "./format";
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 
 /** step 0 means continuous */
-export interface SchemaRange {
+interface SchemaRange {
   min: number;
   max: number;
   step: number;
@@ -55,11 +55,14 @@ export interface SchemaAction {
 }
 
 /** parent "" is top level */
-export interface SchemaGroup {
+interface SchemaGroup {
   id: string;
   label?: string;
   parent?: string;
 }
+
+/** A channel list that is empty has nothing to draw; the frames may be two-dimensional. */
+export const isTraceStream = (stream: SchemaStream): boolean => (stream.kind ?? "trace") === "trace" && (stream.channels?.length ?? 1) > 0;
 
 export interface SchemaStream {
   id: string;
@@ -95,7 +98,7 @@ export interface SchemaJson {
   streams?: SchemaStream[];
 }
 
-export type ControlKind = "switch" | "number" | "select" | "text" | "table" | "readonly";
+type ControlKind = "switch" | "number" | "select" | "text" | "table" | "readonly";
 
 /** Over the `allowed` values when it has two or more, else over the single entry of `ranges`. */
 export interface SliderModel {
@@ -139,7 +142,7 @@ export function sliderPosition(slider: SliderModel, value: number): number {
   return value;
 }
 
-export interface OptionModel {
+interface OptionModel {
   value: number | string;
   label: string;
 }
@@ -183,18 +186,6 @@ export interface ActionModel {
   longRunning: boolean;
   cancellable: boolean;
   results?: SchemaParameter[];
-}
-
-export interface SectionModel {
-  id: string;
-  label: string;
-  children: SectionModel[];
-  parameters: ParameterModel[];
-  actions: ActionModel[];
-}
-
-export interface PanelModel {
-  sections: SectionModel[];
 }
 
 const readonly_types = new Set(["real_array", "integer_array", "bytes"]);
@@ -299,61 +290,17 @@ export function actionModel(action: SchemaAction): ActionModel {
   };
 }
 
-/** In schema order; an `auto_of` parameter attaches to its target. */
-export function buildPanel(schema: SchemaJson): PanelModel {
-  const sections = new Map<string, SectionModel>();
-  const top: SectionModel = { id: "", label: "", children: [], parameters: [], actions: [] };
-  sections.set("", top);
-  for (const group of schema.groups ?? []) {
-    sections.set(group.id, {
-      id: group.id,
-      label: group.label === undefined || group.label === "" ? group.id : group.label,
-      children: [],
-      parameters: [],
-      actions: [],
-    });
-  }
-  const topLevel: SectionModel[] = [];
-  for (const group of schema.groups ?? []) {
-    const section = sections.get(group.id);
-    if (section === undefined) {
-      continue;
-    }
-    const parent = group.parent === undefined || group.parent === "" ? undefined : sections.get(group.parent);
-    // A group whose parent is missing or itself becomes a top-level section rather than vanishing.
-    if (parent !== undefined && parent.id !== section.id) {
-      parent.children.push(section);
-    } else {
-      topLevel.push(section);
-    }
-  }
-  for (const action of schema.actions ?? []) {
-    const section = sections.get(action.group ?? "") ?? top;
-    section.actions.push(actionModel(action));
-  }
-  const models = new Map<string, ParameterModel>();
+/** An `auto_of` parameter is drawn by its target and only reached through it. */
+export function panelModels(schema: SchemaJson): { parameters: Map<string, ParameterModel>; actions: Map<string, ActionModel> } {
+  const parameters = new Map((schema.parameters ?? []).map((parameter) => [parameter.id, parameterModel(parameter)]));
   for (const parameter of schema.parameters ?? []) {
-    models.set(parameter.id, parameterModel(parameter));
-  }
-  for (const parameter of schema.parameters ?? []) {
-    const model = models.get(parameter.id);
-    if (model === undefined) {
-      continue;
-    }
-    const target = parameter.auto_of === undefined || parameter.auto_of === "" ? undefined : models.get(parameter.auto_of);
+    const target = parameters.get(parameter.auto_of ?? "");
     if (target !== undefined) {
-      target.auto = model;
-      continue;
+      target.auto = parameters.get(parameter.id) ?? null;
+      parameters.delete(parameter.id);
     }
-    const section = sections.get(parameter.group ?? "") ?? top;
-    section.parameters.push(model);
   }
-  const ordered: SectionModel[] = [];
-  if (top.parameters.length > 0 || top.actions.length > 0) {
-    ordered.push(top);
-  }
-  ordered.push(...topLevel);
-  return { sections: ordered };
+  return { parameters, actions: new Map((schema.actions ?? []).map((action) => [action.id, actionModel(action)])) };
 }
 
 export type TextResult = { ok: true; value: JsonValue } | { ok: false; reason: string };

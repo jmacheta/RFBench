@@ -1,3 +1,4 @@
+import { csvCell, safePart } from "./format";
 import { measureOfFrame, type TraceSetting } from "./measure";
 import { iqViewChannels } from "./iq";
 import { axisValues, channelValues, frameToPlotData } from "./plot";
@@ -6,7 +7,7 @@ import type { JsonValue } from "./panel";
 import { drawnMemories, drawnTraces, isBase, mathLabel, type DrawnMemory, type StoredMemory } from "./traces";
 import { buildLines, memoryLines, referenceOhm, tileChannels, timeAxis, timeResponse, type Format } from "./vna";
 
-export interface ExportColumn {
+interface ExportColumn {
   header: string;
   values: ArrayLike<number>;
 }
@@ -57,7 +58,7 @@ export function tileCsvText(input: CsvInput): string {
   return `${lines.join("\n")}\n`;
 }
 
-export function factLines(frame: DecodedFrame): string[] {
+function factLines(frame: DecodedFrame): string[] {
   const header = measureOfFrame(frame);
   const point = (value: unknown): string => (typeof value === "object" && value !== null ? JSON.stringify(value) : String(value));
   return [
@@ -138,7 +139,7 @@ export function touchstonePlan(frame: DecodedFrame): TouchstonePlan {
   return { kind: null, reason: `Touchstone needs one reflection channel or all four S-parameters; the frame lacks ${missing.join(", ")}`, reflection: "", leftOut: [] };
 }
 
-export interface ProcessingSettings {
+interface ProcessingSettings {
   time_domain?: { gate?: { on?: boolean; start?: number; stop?: number } };
   traces?: TraceSetting[];
 }
@@ -191,10 +192,6 @@ export function touchstoneText(frame: DecodedFrame, plan: TouchstonePlan, device
 
 export function exportFileName(device: string, stream: string, time: string, ext: string): string {
   return `${safePart(device)}_${safePart(stream)}_${fileStamp(time)}.${ext}`;
-}
-
-function safePart(text: string): string {
-  return text.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^_+/, "").replace(/_+$/, "");
 }
 
 /** An unparseable time reads as zeros. */
@@ -298,11 +295,6 @@ function timeColumns(input: CsvInput): Column[] {
 function columnHeader(column: Column): string {
   const word = column.unit === "°" ? "deg" : column.unit;
   return word === "" ? column.name : `${column.name}_${word}`;
-}
-
-/** RFC 4180: a memory's name may hold the separator. */
-function csvCell(text: string): string {
-  return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }
 
 function numberText(value: number): string {

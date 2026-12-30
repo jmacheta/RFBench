@@ -1,9 +1,9 @@
 /** Held in the browser and sent whole with `measure.set` on every change. */
 
-import { downloadBlob } from "./download";
+import { downloadBlob, base64Blob, decodeFile, encodeFile } from "./download";
 import { errorMessage } from "./format";
-import { activeMarker, addMarker, adoptMarkers } from "./markers";
-import { decodeBytes, decodeFile, encodeFile, type AnswerMarker, type HeldSettings, type LimitSetting, type RippleTableSetting, type StreamSettings, type TraceSetting, type TransducerSetting } from "./measure";
+import { activeMarker, addMarker } from "./markers";
+import { type HeldSettings, type MarkerSetting, type LimitSetting, type StreamSettings, type TraceSetting } from "./measure";
 import { newLimit } from "./limits";
 import { averagedTrace, type MeasurementMethod } from "./measurement";
 import type { Method, ProtocolClient } from "./protocol";
@@ -15,7 +15,7 @@ import { writableParameter } from "./rendered";
 import { measure_prefix } from "./workspace_store";
 
 function download(base64: string, name: string): void {
-  downloadBlob(new Blob([decodeBytes(base64).buffer as ArrayBuffer]), name);
+  downloadBlob(base64Blob(base64), name);
 }
 
 const settings_key = (address: string): string => `${measure_prefix}${address}`;
@@ -261,8 +261,8 @@ export class MeasureState {
     this.picked[stream] = id;
   }
 
-  /** The answer's marker list is the effective one after the chain rule. */
-  async update(stream: string, patch: Partial<HeldSettings>): Promise<void> {
+  /** Whether the server took it; its marker list is the effective one after the chain rule. */
+  async update(stream: string, patch: Partial<HeldSettings>): Promise<boolean> {
     const held = this.of(stream);
     const next = { ...held, ...("measurement" in patch ? averagedTrace(this.methods, held, patch.measurement?.id) : {}), ...patch };
     const sent = this.storedOf(stream, next);
@@ -270,7 +270,7 @@ export class MeasureState {
     const mine = (this.updates[stream] ?? 0) + 1;
     this.updates[stream] = mine;
     this.sentFor[stream] = this.channels(stream).join();
-    const answer = await this.ask<{ markers?: AnswerMarker[] }>("measure.set", { stream, ...next, raised: undefined });
+    const answer = await this.ask<{ markers?: MarkerSetting[] }>("measure.set", { stream, ...next, raised: undefined });
     if (answer !== null) {
       this.accepted[stream] = sent;
     } else if (this.updates[stream] === mine) {
@@ -280,12 +280,13 @@ export class MeasureState {
     // The answer to an earlier change does not know the later ones: it would take back a marker set meanwhile.
     if (answer !== null && answer.markers !== undefined && this.updates[stream] === mine) {
       const held = this.streams[stream] ?? emptySettings();
-      this.streams[stream] = { ...held, markers: adoptMarkers(answer.markers) };
+      this.streams[stream] = { ...held, markers: answer.markers ?? [] };
       this.accepted[stream] = $state.snapshot(this.streams[stream]) as HeldSettings;
     }
     if (answer !== null) {
       this.remember(stream);
     }
+    return answer !== null;
   }
 
   private async importList(method: Method, stream: string, key: "limits" | "ripple" | "transducers" | "fixtures", file: File, params: Record<string, unknown> = {}): Promise<void> {
@@ -312,8 +313,8 @@ export class MeasureState {
     return { ...settings, traces: [...changed, ...away] };
   }
 
-  reset(stream: string): Promise<void> {
-    return this.send("measure.reset", { stream });
+  async reset(stream: string): Promise<void> {
+    await this.ask("measure.reset", { stream });
   }
 
   memoriesOf(stream: string, trace?: number): StoredMemory[] {
@@ -486,8 +487,7 @@ export class MeasureState {
       return;
     }
     const slot = this.memoriesOf(stream, 1).find((memory) => memory.name === through)?.slot ?? this.freeSlot(stream, 1);
-    await this.store(stream, 1, slot, through);
-    if (this.error === null) {
+    if (await this.store(stream, 1, slot, through)) {
       await this.updateTrace(stream, 1, { math: `-T1M${slot}` });
     }
   }
@@ -497,11 +497,11 @@ export class MeasureState {
     return math?.op === "-" && math.trace === 1 && math.slot > 0;
   }
 
-  async store(stream: string, id: number, slot?: number, name = ""): Promise<void> {
+  async store(stream: string, id: number, slot?: number, name = ""): Promise<boolean> {
     if (this.accepted[stream] === undefined) {
       await this.update(stream, {}); // the server has no traces before the first settings
     }
-    await this.fetchMemory(stream, id, slot ?? this.freeSlot(stream, id), name, "measure.store");
+    return this.fetchMemory(stream, id, slot ?? this.freeSlot(stream, id), name, "measure.store");
   }
 
   /** Also the math and the markers on them. */
@@ -531,10 +531,10 @@ export class MeasureState {
     await this.fetchMemory(stream, id, this.freeSlot(stream, id), file.name.replace(/\.rfb$/i, ""), "measure.load", { file: { base64 } });
   }
 
-  private async fetchMemory(stream: string, trace: number, slot: number, name: string, method: Method, params: Record<string, unknown> = {}): Promise<void> {
+  private async fetchMemory(stream: string, trace: number, slot: number, name: string, method: Method, params: Record<string, unknown> = {}): Promise<boolean> {
     if (slot === 0) {
       this.error = `All ${memory_limit} memories of the trace are taken`;
-      return;
+      return false;
     }
     const key = slotKey(stream, trace, slot);
     this.filling.add(key);
@@ -544,6 +544,7 @@ export class MeasureState {
       const others = this.memoriesOf(stream).filter((memory) => memory.trace !== trace || memory.slot !== slot);
       this.setMemories(stream, [...others, { trace, slot, name: this.freeName(stream, { trace, slot }, name), frame: decodeFile(answer.file.base64), shown: true }]);
     }
+    return answer !== null;
   }
 
   /** A refusal is shown on the card and answers null. */
@@ -555,10 +556,6 @@ export class MeasureState {
       this.error = errorMessage(reason);
       return null;
     }
-  }
-
-  private async send(method: Method, params: Record<string, unknown>): Promise<void> {
-    await this.ask(method, params);
   }
 }
 

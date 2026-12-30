@@ -1,52 +1,19 @@
+import { pictureScale } from "./picture_mode";
 import type uPlot from "uplot";
 import { levelRange, niceRange, type Range } from "./axis";
 import { display_digits, formatQuantity, formatValue, numberText, pointSpacing } from "./format";
-import type { MeasureHeader, Readout } from "./measure";
+import type { Readout } from "./measure";
 import type { MeasurementArt } from "./measurement";
 import type { Axis, DecodedChannel, DecodedFrame } from "./protocol";
 import type { JsonValue, SchemaJson } from "./panel";
-import { plot_axis_size, plot_label_size } from "./waterfall";
 
 /** A canvas reads no custom property. */
 export const plot_font = '"RFBench Sans", system-ui, sans-serif';
 
-// null while the page draws itself
-let picture_ratio: number | null = null;
-let left_out: ReadonlySet<string> = new Set();
-
-export const drawingPicture = (): boolean => picture_ratio !== null;
-
-/** The display's, or the picture's while one is drawn. */
-export const pixelRatio = (): number => picture_ratio ?? (window.devicePixelRatio || 1);
-
-/** uPlot knows only the display's ratio. */
-export const pictureScale = (): number => pixelRatio() / (window.devicePixelRatio || 1);
-
-/** In its own colours and pixel ratio; `draw` must not wait for anything, so the page never shows in them. */
-export function inPicture<T>(ratio: number, colors: "light" | "dark", draw: () => T): T {
-  const root = document.documentElement;
-  const scheme = root.dataset.scheme;
-  picture_ratio = ratio;
-  root.dataset.scheme = colors;
-  try {
-    return draw();
-  } finally {
-    picture_ratio = null;
-    root.dataset.scheme = scheme;
-  }
-}
-
-/** `names` holds keys of traces and ids of markers. */
-export function leavingOut<T>(names: ReadonlySet<string>, draw: () => T): T {
-  left_out = names;
-  try {
-    return draw();
-  } finally {
-    left_out = new Set();
-  }
-}
-
-export const isLeftOut = (name: string): boolean => left_out.has(name);
+/** CSS pixels; shared with the trace view, so a waterfall tile above or below one lines up with its plot area. */
+export const plot_axis_size = 50;
+export const plot_label_size = 30;
+export const plot_padding_right = 24;
 
 /** `fallback` while the property is not set */
 export function cssColor(name: string, fallback: string): string {
@@ -260,18 +227,29 @@ export function axisScale(values: Float64Array | number[], unit: string): { fact
   return chosen;
 }
 
+/** re and im back to back, one value a point */
+export function magnitudeDb(values: ArrayLike<number>): Float64Array {
+  const out = new Float64Array(values.length / 2);
+  for (let index = 0; index < out.length; ++index) {
+    const re = values[2 * index];
+    const im = values[2 * index + 1];
+    out[index] = 10 * Math.log10(re * re + im * im);
+  }
+  return out;
+}
+
 /** A complex channel becomes its magnitude in dB. */
 export function channelValues(channel: DecodedChannel): Float64Array {
-  if (!channel.complex) {
-    return Float64Array.from(channel.values);
+  return channel.complex ? magnitudeDb(channel.values) : Float64Array.from(channel.values);
+}
+
+/** A complex one's magnitude. */
+export function levelsOfChannel(channel: DecodedChannel): ArrayLike<number> {
+  if (channel.complex) {
+    return magnitudeDb(channel.values);
   }
-  const values = new Float64Array(channel.values.length / 2);
-  for (let index = 0; index < values.length; ++index) {
-    const re = channel.values[2 * index];
-    const im = channel.values[2 * index + 1];
-    values[index] = 10 * Math.log10(re * re + im * im);
-  }
-  return values;
+  const factor = channel.unit === "W" ? 10 : channel.unit === "V" ? 20 : 0;
+  return factor === 0 ? channel.values : Float64Array.from(channel.values, (value) => factor * Math.log10(value));
 }
 
 /** null for a 2-D frame: it has a y axis */
@@ -346,41 +324,41 @@ export function levelAxis(values: Record<string, JsonValue | undefined>, schema:
   return { min: ref - range, max: ref };
 }
 
-/** Whole 10 dB steps, so the axis does not rescale on every frame. */
-export function stableLevelAxis(data: PlotData): { min: number; max: number } | null {
+/** null when no value is finite. */
+function extentOf(series: ArrayLike<number>[]): { min: number; max: number } | null {
   let min = Infinity;
   let max = -Infinity;
-  for (const series of data.series) {
-    for (const value of series.values) {
-      if (!Number.isFinite(value)) {
-        continue; // a point without a value
+  for (const values of series) {
+    for (let index = 0; index < values.length; ++index) {
+      if (Number.isFinite(values[index])) {
+        min = Math.min(min, values[index]);
+        max = Math.max(max, values[index]);
       }
-      min = Math.min(min, value);
-      max = Math.max(max, value);
     }
   }
-  if (!Number.isFinite(min) || !Number.isFinite(max)) {
+  return min > max ? null : { min, max };
+}
+
+/** Whole `step`s, so the axis is stable from frame to frame; null when no value is finite. */
+export function roundedRange(series: ArrayLike<number>[], step: number): { min: number; max: number } | null {
+  const extent = extentOf(series);
+  if (extent === null) {
     return null;
   }
-  // the `|| 0` normalises a −0 edge to 0
-  return { min: (Math.floor(min / 10) * 10) || 0, max: (Math.ceil(max / 10) * 10) || 0 };
+  const low = Math.floor(extent.min / step) * step;
+  const high = Math.ceil(extent.max / step) * step;
+  return { min: low || 0, max: high === low ? low + step : high || 0 }; // `|| 0` normalises a −0 edge
 }
+
+export const stableLevelAxis = (data: PlotData): { min: number; max: number } | null => roundedRange(data.series.map((series) => series.values), 10);
 
 /** 100 dB for a level, 40 dB for a ratio; any other unit fits its values. */
 export function defaultLevelAxis(data: PlotData): Range | null {
-  let min = Infinity;
-  let max = -Infinity;
-  for (const series of data.series) {
-    for (const value of series.values) {
-      if (Number.isFinite(value)) {
-        min = Math.min(min, value);
-        max = Math.max(max, value);
-      }
-    }
-  }
-  if (min > max) {
+  const extent = extentOf(data.series.map((series) => series.values));
+  if (extent === null) {
     return null;
   }
+  const { min, max } = extent;
   const unit = data.series[0]?.unit ?? "";
   if (!unit.startsWith("dB")) {
     return niceRange({ min, max });
@@ -460,7 +438,7 @@ export function logSplits(min: number, max: number, most: number): number[] {
   return [];
 }
 
-export interface PointTable {
+interface PointTable {
   final: boolean;
   columns: string[];
   rows: (number | string | boolean | null)[][];

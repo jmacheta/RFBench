@@ -1,6 +1,6 @@
 <script lang="ts">
   import { getContext, tick } from "svelte";
-  import { downloadBlob } from "./lib/download";
+  import { downloadBlob, base64Blob, encodeFile } from "./lib/download";
   import { numberText, formatQuantity, errorMessage, parseQuantity } from "./lib/format";
   import {
     flaggedLines,
@@ -12,8 +12,7 @@
     tuneParameter,
     type LevelSummary,
   } from "./lib/level";
-  import { decodeBytes, encodeFile } from "./lib/measure";
-  import { displayName } from "./lib/name";
+    import { displayName } from "./lib/name";
   import type { DeviceSession, SessionPool } from "./lib/session.svelte";
 
   let { session }: { session: DeviceSession } = $props();
@@ -171,7 +170,7 @@
   function exportFile(wanted: string): void {
     void attempt(async () => {
       const { file } = await session.client.request<{ file: { base64: string } }>("calibration.level.export", { device: session.deviceId, name: wanted });
-      downloadBlob(new Blob([decodeBytes(file.base64).buffer as ArrayBuffer], { type: "application/json" }), `level-${wanted}.json`);
+      downloadBlob(base64Blob(file.base64, "application/json"), `level-${wanted}.json`);
     });
   }
 

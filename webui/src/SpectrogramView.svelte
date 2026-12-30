@@ -6,7 +6,7 @@
   import { axisSetting, holdRange, withAxis, type Range } from "./lib/axis";
   import { formatQuantity, levelText, pointSpacing, readoutText, windowText } from "./lib/format";
   import { latestFrames } from "./lib/latest";
-  import { axisValues, isStale, levelAxis, stableLevelAxis } from "./lib/plot";
+  import { axisValues, isStale, levelAxis, stableLevelAxis, plot_axis_size, plot_label_size, plot_padding_right } from "./lib/plot";
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
   import type { DecodedFrame } from "./lib/protocol";
   import type { DeviceSession } from "./lib/session.svelte";
@@ -14,7 +14,7 @@
   import type { ViewPicture } from "./lib/picture";
   import { aspectOf, image_axes, imagePicture } from "./lib/picture_plot";
   import { colorLevels } from "./lib/spectral2d";
-  import { palettes, plot_axis_size, plot_label_size, plot_padding_right } from "./lib/waterfall";
+  import { palettes } from "./lib/waterfall";
 
   let {
     session,

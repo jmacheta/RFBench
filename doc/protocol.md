@@ -49,6 +49,7 @@ after closing and reopening.
   another; every watcher sees them. One operation, calibration or recording runs at a time (`busy`).
 - A run, auto set, preset and response or level calibration make their devices `busy`; the run and the calibrations hold
   them until done. `operation.progress` and `operation.done` go to the client that started the operation.
+- The answer of a request that starts an operation comes before its events.
 - The server drops a client that answers no ping for about 35 s. That ends its watches and cancels its calibration.
 
 ## Methods and events

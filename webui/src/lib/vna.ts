@@ -1,5 +1,7 @@
 /** Complex data is re and im back to back, as `DecodedChannel` holds it. */
 
+import { magnitudeDb } from "./plot";
+
 import { numberText } from "./format";
 import { measureOfFrame, type ChannelArrays, type PointFormats, type Readout, type TimeDomainReadout } from "./measure";
 import type { JsonValue, SchemaJson, SchemaStream } from "./panel";
@@ -67,17 +69,6 @@ export function timeBoxRule(timeDistance: boolean, channel: string): { unit: "s"
   return { unit: timeDistance ? "m" : "s", reflection: !isTransmission(channel) };
 }
 
-/** re and im back to back, one value a point */
-export function magnitudeDb(values: ArrayLike<number>): Float64Array {
-  const out = new Float64Array(values.length / 2);
-  for (let index = 0; index < out.length; ++index) {
-    const re = values[2 * index];
-    const im = values[2 * index + 1];
-    out[index] = 10 * Math.log10(re * re + im * im);
-  }
-  return out;
-}
-
 /** −180 … 180° */
 export function phaseDeg(values: ArrayLike<number>): Float64Array {
   const out = new Float64Array(values.length / 2);
@@ -98,13 +89,7 @@ export function vswr(values: ArrayLike<number>): Float64Array {
 }
 
 export function returnLossDb(values: ArrayLike<number>): Float64Array {
-  const out = new Float64Array(values.length / 2);
-  for (let index = 0; index < out.length; ++index) {
-    const re = values[2 * index];
-    const im = values[2 * index + 1];
-    out[index] = -10 * Math.log10(re * re + im * im);
-  }
-  return out;
+  return magnitudeDb(values).map((db) => -db);
 }
 
 /** Ω; Infinity for Γ = 1 */
@@ -155,26 +140,6 @@ export function nearestPoint(values: ArrayLike<number>, re: number, im: number):
   return best;
 }
 
-/** Whole `step`s, so the axis is stable from frame to frame; null when no value is finite. */
-export function roundedRange(series: ArrayLike<number>[], step: number): { min: number; max: number } | null {
-  let min = Infinity;
-  let max = -Infinity;
-  for (const values of series) {
-    for (let index = 0; index < values.length; ++index) {
-      if (Number.isFinite(values[index])) {
-        min = Math.min(min, values[index]);
-        max = Math.max(max, values[index]);
-      }
-    }
-  }
-  if (!Number.isFinite(min)) {
-    return null;
-  }
-  const low = Math.floor(min / step) * step;
-  const high = Math.ceil(max / step) * step;
-  return { min: low || 0, max: high === low ? low + step : high || 0 };
-}
-
 /** Only points within `windowDb` of the peak: outside a filter's pass band the delay of noise would swamp the axis. */
 export function delayRange(delays: ArrayLike<number>, magnitudes: ArrayLike<number>, windowDb = 30): { min: number; max: number } | null {
   let peak = -Infinity;
@@ -219,6 +184,12 @@ export function timeResponse(readout: TimeDomainReadout, index: number, db: bool
 
 /** The view id without its `vna_` prefix. */
 export type Format = "logmag" | "phase" | "magphase" | "vswr" | "returnloss" | "delay" | "time";
+
+/** What a marker reads on a Smith chart; the first is the default. */
+export const smith_readouts = { smith: "R + jX", smith_series: "R + L/C", smith_parallel: "R ∥ L/C", smith_z_mag: "|Z|", smith_y: "G + jB", smith_y_mag: "|Y|" };
+
+/** What a corner box reads of a complex point; "polar": magnitude and phase. */
+export type CornerForm = Format | keyof typeof smith_readouts | "polar";
 
 export interface Line {
   trace: number;

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { commitNumber, numberText, formatSI, parseQuantity } from "./lib/format";
+  import { commitNumber, numberText, formatSI, parseQuantity, errorMessage } from "./lib/format";
   import { frameStep } from "./lib/plot";
   import { measureOfFrame, trace_modes, type TraceSetting } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
@@ -43,7 +43,7 @@
     try {
       await session.write(parameter, value);
     } catch (reason) {
-      writeError = reason instanceof Error ? reason.message : String(reason);
+      writeError = errorMessage(reason);
     }
   }
 
