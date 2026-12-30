@@ -40,7 +40,8 @@ void append_argument(std::wstring &line, std::wstring_view argument) {
 ChildProcess::ChildProcess(int pid, void *process, void *job) noexcept : pid{pid}, process{process}, job{job} {}
 
 ChildProcess::ChildProcess(ChildProcess &&other) noexcept
-    : pid{std::exchange(other.pid, 0)}, process{std::exchange(other.process, nullptr)}, job{std::exchange(other.job, nullptr)} {}
+    : pid{std::exchange(other.pid, 0)}, process{std::exchange(other.process, nullptr)}, job{std::exchange(other.job, nullptr)},
+      ending{std::move(other.ending)} {}
 
 ChildProcess &ChildProcess::operator=(ChildProcess &&other) noexcept {
   if(this != &other) {
@@ -48,6 +49,7 @@ ChildProcess &ChildProcess::operator=(ChildProcess &&other) noexcept {
     pid = std::exchange(other.pid, 0);
     process = std::exchange(other.process, nullptr);
     job = std::exchange(other.job, nullptr);
+    ending = std::move(other.ending);
   }
   return *this;
 }
@@ -239,11 +241,22 @@ Result<void> Channel::write_all(std::string_view data, std::chrono::milliseconds
 
 bool ChildProcess::is_running() {
   if(process != nullptr && WaitForSingleObject(process, 0) == WAIT_OBJECT_0) {
+    DWORD code = 0;
+    if(GetExitCodeProcess(process, &code) != 0) {
+      ending = "exit code " + std::to_string(code);
+    }
     CloseHandle(std::exchange(process, nullptr));
     CloseHandle(std::exchange(job, nullptr));
     pid = 0;
   }
   return process != nullptr;
+}
+
+bool ChildProcess::wait(std::chrono::milliseconds limit) {
+  if(process != nullptr) {
+    WaitForSingleObject(process, static_cast<DWORD>(limit.count()));
+  }
+  return !is_running();
 }
 
 void ChildProcess::stop(std::chrono::milliseconds grace) {
@@ -252,7 +265,7 @@ void ChildProcess::stop(std::chrono::milliseconds grace) {
   }
   // a program without this process's console does not get the event and is terminated when the grace time is over
   GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, static_cast<DWORD>(pid));
-  if(WaitForSingleObject(process, static_cast<DWORD>(grace.count())) != WAIT_OBJECT_0) {
+  if(!wait(grace)) {
     TerminateProcess(process, 1);
     WaitForSingleObject(process, INFINITE);
   }

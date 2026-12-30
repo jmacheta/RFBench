@@ -67,9 +67,7 @@ public:
   // sessions its driver closed have ended.
   ~Process() {
     wire.reset();
-    for(auto waited = milliseconds{0}; waited < exit_grace && child.is_running(); waited += poll_step) {
-      std::this_thread::sleep_for(poll_step);
-    }
+    std::ignore = child.wait(exit_grace);
     child.stop(exit_grace);
   }
 
@@ -95,7 +93,8 @@ public:
     while(true) {
       auto const message = wire->receive(poll_step); // NOLINT(bugprone-unchecked-optional-access): end() alone resets it, and returns
       if(!message.has_value()) {
-        return std::unexpected(end("ended unexpectedly"));
+        std::string const how = child.wait(poll_step) ? ": " + child.how_it_ended() : std::string{};
+        return std::unexpected(end("ended unexpectedly" + how));
       }
       if(message->has_value()) {
         try {

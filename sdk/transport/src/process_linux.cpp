@@ -75,12 +75,13 @@ void on_spawner(std::function<void()> task) {
 
 ChildProcess::ChildProcess(int pid) noexcept : pid{pid} {}
 
-ChildProcess::ChildProcess(ChildProcess &&other) noexcept : pid{std::exchange(other.pid, 0)} {}
+ChildProcess::ChildProcess(ChildProcess &&other) noexcept : pid{std::exchange(other.pid, 0)}, ending{std::move(other.ending)} {}
 
 ChildProcess &ChildProcess::operator=(ChildProcess &&other) noexcept {
   if(this != &other) {
     stop();
     pid = std::exchange(other.pid, 0);
+    ending = std::move(other.ending);
   }
   return *this;
 }
@@ -226,10 +227,20 @@ Result<void> Channel::write_all(std::string_view data, std::chrono::milliseconds
 }
 
 bool ChildProcess::is_running() {
-  if(pid != 0 && ::waitpid(pid, nullptr, WNOHANG) == pid) {
+  int status = 0;
+  if(pid != 0 && ::waitpid(pid, &status, WNOHANG) == pid) {
     pid = 0;
+    // NOLINTNEXTLINE(hicpp-signed-bitwise): the macros of <sys/wait.h>
+    ending = WIFSIGNALED(status) ? "signal " + std::to_string(WTERMSIG(status)) : "exit code " + std::to_string(WEXITSTATUS(status));
   }
   return pid != 0;
+}
+
+bool ChildProcess::wait(std::chrono::milliseconds limit) {
+  for(auto waited = std::chrono::milliseconds{0}; waited < limit && is_running(); waited += wait_step) {
+    std::this_thread::sleep_for(wait_step);
+  }
+  return !is_running();
 }
 
 void ChildProcess::stop(std::chrono::milliseconds grace) {
@@ -237,10 +248,7 @@ void ChildProcess::stop(std::chrono::milliseconds grace) {
     return;
   }
   ::kill(pid, SIGTERM);
-  for(auto waited = std::chrono::milliseconds{0}; waited < grace && is_running(); waited += wait_step) {
-    std::this_thread::sleep_for(wait_step);
-  }
-  if(is_running()) {
+  if(!wait(grace)) {
     ::kill(pid, SIGKILL);
     ::waitpid(pid, nullptr, 0);
     pid = 0;
