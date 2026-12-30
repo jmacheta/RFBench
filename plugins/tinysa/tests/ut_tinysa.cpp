@@ -1658,7 +1658,7 @@ TEST(TinySa, ATinySaStripsTheFlushedEmptyBlockFromAReply) {
 
 // The shell starts anew with the port and answers while the scan of the session before still prints.
 TEST(TinySa, AnOpenSkipsTheRestOfAnAbandonedScan) {
-  for(std::string const &first :
+  for(char const *const first :
       {"sweep\r\nx\x08\xBCx\n\x15x}\x16}88000000 108000000 450\r\n", "x\x08\xBCx\n\x15}sweep\r\n88000000 108000000 450\r\n"}) {
     auto stream = std::make_unique<ScriptedStream>();
     stream->answers = open_answers();
