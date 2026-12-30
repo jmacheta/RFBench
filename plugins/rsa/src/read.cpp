@@ -162,6 +162,10 @@ Result<void> RsaDevice::refresh_settings(GroupFlags groups) {
   if(auto const read = run_gets(setting_gets, groups); !read.has_value()) {
     return std::unexpected{read.error()};
   }
+  if(!(read_back.settings.actualStartFreq <= read_back.settings.actualStopFreq)) {
+    return std::unexpected{
+        Error{.code = Code::device_error, .message = "the analyzer reports a window that ends below its start", .id = "sweep.span"}};
+  }
   if((groups & detector_group) != 0) {
     for(auto const trace : iota(0, 3)) {
       bool enabled = false;

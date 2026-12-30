@@ -188,4 +188,12 @@ TEST_F(Rsa, AWriteThatEndsInATimeoutRaisesTheSettingsSequence) {
   EXPECT_GT(probe.frames().back().settings_sequence, before);
 }
 
+TEST_F(Rsa, AWindowReadBackUpsideDownIsADeviceError) {
+  open();
+  fake().upside_down = true;
+  auto const read = dev().read(std::vector<Id>{}, probe);
+  ASSERT_FALSE(read.has_value());
+  EXPECT_EQ(read.error().code, Code::device_error);
+}
+
 } // namespace

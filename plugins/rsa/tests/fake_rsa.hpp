@@ -134,6 +134,7 @@ public:
   double stream_bandwidth = 40e6;
   bool streaming = false;
   std::uint64_t stream_ticks = 1000; // the timestamp of the next block
+  bool upside_down = false; // the window read back ends below its start
   int stream_blocks = 0;
   bool gnss_power = false;
   v::FREQREF_SOURCE ref_source = v::FRS_INTERNAL;
@@ -151,6 +152,7 @@ public:
     failures.clear();
     call_counts.clear();
     coercions.clear();
+    upside_down = false;
     call_log.clear();
     version = "1.0.0014";
     devices = {{"B010676", "RSA507A", 1}};
@@ -881,6 +883,9 @@ struct Calls {
     *out = fake().settings;
     out->actualStartFreq = fake().center - out->span / 2;
     out->actualStopFreq = fake().center + out->span / 2;
+    if(fake().upside_down) {
+      std::swap(out->actualStartFreq, out->actualStopFreq);
+    }
     out->actualRBW = fake().coerced_rbw(out->rbw);
     out->actualVBW = 0; // the device reads 0 even with the VBW on
     out->actualFreqStepSize = out->span / (out->traceLength - 1);
