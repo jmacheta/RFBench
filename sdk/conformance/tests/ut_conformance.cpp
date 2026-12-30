@@ -333,8 +333,8 @@ std::string failures(Fixture const &target, Check check) {
 }
 
 TEST(Conformance, ADeviceThatKeepsEveryRulePassesEveryCheck) {
-  for(auto const check :
-      {Check::schema, Check::open_close, Check::read, Check::write, Check::acquire, Check::stop, Check::errors, Check::module_abi}) {
+  for(auto const check : {Check::schema, Check::open_close, Check::read, Check::write, Check::acquire, Check::stop, Check::errors, Check::module_abi,
+                          Check::random_writes}) {
     EXPECT_EQ(failures(fixture(""), check), "") << static_cast<int>(check);
   }
 }
@@ -408,6 +408,10 @@ TEST(Conformance, EveryCheckFailsOnADeviceThatBreaksItsRule) {
       {Check::stop, "go is not cancellable", "go is not cancellable"},
       {Check::stop, "go reports nothing", "reports no progress"},
       {Check::stop, "go ignores a cancel", "ended without cancellation"},
+      {Check::random_writes, "changed differs", "the last report said"},
+      {Check::random_writes, "the sequence stays", "the settings sequence did not rise"},
+      {Check::random_writes, "read is out of range", "outside its range"},
+      {Check::random_writes, "not in changed", "the last report said"},
   };
   for(auto const &one : broken) {
     auto const said = failures(fixture(one.fault), one.check);
